@@ -6,7 +6,9 @@ Signum turns a Linux computer with a sound card into an HF data modem
 for P1, P2 and P3 links, the protocol family widely used for e-mail
 over HF radio. Host programs such as Pat (Winlink) use it through a
 virtual serial port exactly as they would a hardware modem of the
-classic class (terminal commands and WA8DED/CRC host mode). You watch
+classic class (terminal commands and WA8DED/CRC host mode), and
+programs written for the VARA HF modem use it through a VARA-style TCP
+interface. You watch
 and drive it from a browser GUI modelled on a hardware front panel, a
 terminal front panel, telnet or a WebSocket. It runs on anything from
 a Raspberry Pi 4 up (though note that you WILL need a heat sink and a
@@ -65,6 +67,12 @@ IC-7610, etc., as they share similar TX/RX characteristics.
 - **Host-mode serial port** (a pty) for Pat and other host programs:
   terminal mode with the classic command set, WA8DED host mode with and
   without CRC.
+- **VARA-style host interface** (TCP ports 8300 and 8301) for programs
+  written for VARA HF: Pat's `varahf` driver, Winlink Express and others.
+  Over the air the links are still P1/P2/P3, so the other station is a
+  P1/P2/P3 station, not a VARA one. It also lets Pat **answer calls** in
+  these modes, which its `pactor` driver cannot: a peer-to-peer Winlink
+  listener. Tested with Pat on both ends ([details](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301)).
 - **Browser GUI**: a hardware-style front panel (lamps, seven-segment
   readouts, tuning row, UTC and local clocks), receive waterfall, every
   setting on one Configure tab (live, or kept in a settings file for the next
@@ -178,7 +186,15 @@ Connect Pat: in Pat's `config.json`
 ```
 
 and `pat connect pactor:///CALL` (`pactor` is Pat's own name for this class
-of modem).
+of modem). Or through the VARA-style interface, which also lets Pat answer
+calls (`pat --listen varahf http`):
+
+```json
+"varahf": {"addr": "127.0.0.1:8300", "rig": "", "ptt_ctrl": false}
+```
+
+and `pat connect varahf:///CALL`. Keep `ptt_ctrl` false: Signum keys the
+radio itself.
 
 ## Documentation
 
@@ -186,7 +202,7 @@ The [user guide](docs/md/README.md):
 
 - [Installing](docs/md/install.md) and [Getting started](docs/md/getting-started.md)
 - [The GUI and the TUI](docs/md/gui.md)
-- [Connecting programs](docs/md/connections.md): Pat, gateways and listeners (`PDuplex 1`), telnet, WebSocket, logins
+- [Connecting programs](docs/md/connections.md): Pat, gateways and listeners (`PDuplex 1`), telnet, the VARA-style interface, WebSocket, logins
 - [Radio set-up](docs/md/radio-setup.md): sound card, PTT, levels, calibration;
   the [Icom IC-7300](docs/md/radio-ic7300.md) step by step
 - [Modes and speed levels](docs/md/modes.md), [Console commands and host mode](docs/md/commands.md)

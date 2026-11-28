@@ -9,8 +9,8 @@
 #   signum-loopback status     what is running, with the URLs
 #   signum-loopback reset      delete both stations' settings and keys (stations stopped first)
 #
-# Station A: GUI http://127.0.0.1:8771/, telnet 127.0.0.1:3001, pty /tmp/ttysignumA
-# Station B: GUI http://127.0.0.1:8772/, telnet 127.0.0.1:3002, pty /tmp/ttysignumB
+# Station A: GUI http://127.0.0.1:8771/, telnet 127.0.0.1:3001, VARA 127.0.0.1:8300 (data 8301), pty /tmp/ttysignumA
+# Station B: GUI http://127.0.0.1:8772/, telnet 127.0.0.1:3002, VARA 127.0.0.1:8302 (data 8303), pty /tmp/ttysignumB
 # Calls default to TESTA and TESTB. In A's terminal: C TESTB, then type.
 # Logs: $XDG_STATE_HOME/signum/loopback-A.log and -B.log (default ~/.local/state/signum).
 # Options after -- go to both stations (signum --help lists them).
@@ -95,22 +95,26 @@ start() {
 		touch "$run/loaded-aloop"
 		for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '\[Loopback' /proc/asound/cards && break; sleep 0.3; done
 	fi
-	local s call dev ws tn pty port busy sd
-	for port in 8771 8772 3001 3002; do
+	local s call dev ws tn vp pty port busy sd
+	for port in 8771 8772 3001 3002 8300 8301 8302 8303; do
 		busy=$( (ss -ltn 2> /dev/null || true) | awk -v p=":$port" '$4 ~ p"$"' )
 		[ -z "$busy" ] || { echo "signum-loopback: port $port is in use"; exit 1; }
 	done
+	# --key-dir exists only in a build with encryption (./configure --enable-encryption)
+	local keys=()
 	for s in A B; do
-		if [ $s = A ]; then call=$callA dev=0 ws=8771 tn=3001; else call=$callB dev=1 ws=8772 tn=3002; fi
+		keys=()
+		"$bin" --help 2>&1 | grep -q -- '--key-dir' && keys=(--key-dir "$statedir/$s/keys")
+		if [ $s = A ]; then call=$callA dev=0 ws=8771 tn=3001 vp=8300; else call=$callB dev=1 ws=8772 tn=3002 vp=8302; fi
 		pty=/tmp/ttysignum$s
 		sd=$statedir/$s
 		mkdir -p "$sd/keys" && chmod 700 "$sd" "$sd/keys"
-		nohup setsid "$bin" --config "$sd/signum.conf" --key-dir "$sd/keys" \
+		nohup setsid "$bin" --config "$sd/signum.conf" "${keys[@]}" \
 			--call "$call" --alsa "plughw:CARD=Loopback,DEV=$dev,SUBDEV=0" --ptt none --no-autocal \
-			--ws "127.0.0.1:$ws" --telnet "$tn" --pty "$pty" "${extra[@]}" \
+			--ws "127.0.0.1:$ws" --telnet "$tn" --vara "$vp" --pty "$pty" "${extra[@]}" \
 			> "$logdir/loopback-$s.log" 2>&1 < /dev/null &
 		echo $! > "$run/$s.pid"
-		echo "$call, GUI http://127.0.0.1:$ws/, telnet 127.0.0.1:$tn, pty $pty, log $logdir/loopback-$s.log, files $sd" > "$run/$s.info"
+		echo "$call, GUI http://127.0.0.1:$ws/, telnet 127.0.0.1:$tn, VARA 127.0.0.1:$vp/$((vp + 1)), pty $pty, log $logdir/loopback-$s.log, files $sd" > "$run/$s.info"
 	done
 	sleep 2
 	for s in A B; do

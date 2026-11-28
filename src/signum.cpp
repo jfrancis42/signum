@@ -45,6 +45,7 @@
 #include "ic7300_cli.hpp"
 #include "json_mini.hpp"
 #include "telnet.hpp"
+#include "vara.hpp"
 #include "async_out.hpp"
 #include "audio_rec.hpp"
 #include "ptt.hpp"
@@ -402,6 +403,9 @@ static void usage(FILE *f)
 	    "  --telnet PORT          the command interpreter on raw TCP/telnet (default %d; 0 = off)\n"
 	    "  --telnet-bind ADDR     its address (default 127.0.0.1; 0.0.0.0 for every interface)\n"
 	    "  --telnet-auth PASS     a password prompt before the interpreter attaches (default open)\n"
+	    "  --vara PORT            VARA-style host interface: commands on PORT, data on PORT+1 (default %d; 0 = off)\n"
+	    "  --vara-bind ADDR       its address (default 127.0.0.1; 0.0.0.0 for every interface: no password)\n"
+	    "  --vara-ptt on|off      send PTT ON/OFF to the VARA client (default off: Signum keys the radio itself)\n"
 	    "  --config FILE          the settings file (default ~/.config/signum/signum.conf; env SIGNUM_CONFIG):\n"
 	    "                         \"option = value\" lines, read first, so the command line overrides it; the GUI's\n"
 	    "                         Configure tab writes it\n"
@@ -436,7 +440,7 @@ static void usage(FILE *f)
 	    "                         if Signum dies while keyed. Asks for YES; the sound card must be free (Signum not running)\n"
 	    "  --ic7300-serial N      which radio, when there is more than one\n"
 	    "  --i-understand-this-overwrites-my-ic7300-settings   (scripts) confirm without typing YES\n"
-	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort);
+	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort, signum::kVaraDefaultPort);
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	signum::crypto::crypto_usage(f);
 #endif
@@ -477,6 +481,7 @@ int main(int argc, char **argv)
 	bool alc_warn = true;                          // --alc-warn (ALCwarn): on by default (owner, 2026-11-23)
 	bool peer_marker = true;                       // --peer-marker (PEERmark): on by default (owner, 2026-11-16)
 	signum::TelnetServer telnet;
+	signum::VaraServer vara;
 	// The settings file first (src/start_config.hpp), then the command line, which wins.
 	signum::StartConfig scfg;
 	scfg.path = signum::StartConfig::default_path();
@@ -543,6 +548,9 @@ int main(int argc, char **argv)
 		else if (a == "--telnet") { telnet.port = std::atoi(val()); telnet.port_given = true; if (telnet.port < 0 || telnet.port > 65535) { std::fprintf(stderr, "bad --telnet\n"); return 2; } }
 		else if (a == "--telnet-bind") telnet.bind_addr = val();
 		else if (a == "--telnet-auth") telnet.password = val();
+		else if (a == "--vara") { vara.port = std::atoi(val()); vara.port_given = true; if (vara.port < 0 || vara.port > 65534) { std::fprintf(stderr, "bad --vara (0 = off, 1-65534)\n"); return 2; } }
+		else if (a == "--vara-bind") vara.bind_addr = val();
+		else if (a == "--vara-ptt") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --vara-ptt (on|off)\n"); return 2; } vara.ptt_notify = v == "on"; }
 		else if (a == "--quiet") quiet = true;
 		else if (a == "--version") {
 			std::printf("Signum %s\nCopyright (C) 2026 Jeff Francis, N0GQ\n"
@@ -747,6 +755,7 @@ int main(int argc, char **argv)
 		std::string err;
 		if (!signum::frontend_start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!telnet.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+		if (!vara.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 	}
 	g_ppid0 = getppid();
 	for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, on_stop_signal);   // (before PR_SET_PDEATHSIG: never killed unlogged)
@@ -822,6 +831,7 @@ int main(int argc, char **argv)
 		pty.fd >= 0 ? pty.pump(core) : void();
 		signum::frontend_pump(core);
 		telnet.pump();
+		vara.pump();
 	};
 
 	// ================= the FIFO link (lockstep) =================
@@ -869,6 +879,7 @@ int main(int argc, char **argv)
 		std::printf("[fifo] done after %.1f s of audio\n", n / 9600.0);
 		signum::frontend_stop();
 		telnet.stop();
+		vara.stop();
 		return 0;
 	}
 
@@ -1123,6 +1134,7 @@ int main(int argc, char **argv)
 	if (g_stop) g_out.say_str(g_so, stop_text(can_key));
 	signum::frontend_stop();
 	telnet.stop();
+	vara.stop();
 	g_out.finish();
 	return 0;
 }

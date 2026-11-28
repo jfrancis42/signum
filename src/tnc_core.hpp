@@ -66,8 +66,26 @@ public:
 	// "call","role":"caller|callee|"","plevel","level","unsent","unacked","held","rx_bytes","tx_bytes",
 	// "link_s","reason"}; "" when not provided.
 	virtual std::string link_json() const { return ""; }
+	// The link now, as values (the VARA-style interface, src/vara.hpp, polls it every period).
+	struct LinkState {
+		enum State { STANDBY, CALLING, CONNECTED } state = STANDBY;   // CALLING: a call being placed or answered
+		bool caller = false;          // we placed the call (CALLING, CONNECTED)
+		int plevel = 0;               // 1-3 while CONNECTED
+		std::string remote;           // the other station (CALLING, CONNECTED)
+		size_t tx_pending = 0;        // bytes given to the link and not yet acknowledged (held, unsent, unacked)
+		int busy = -1;                // the channel in standby: 1 busy, 0 free; -1 not evaluated (a link)
+		bool transmitting = false;    // the modem keys the transmitter now
+		bool snr_valid = false;       // snr_db: the received signal's SNR on a link
+		double snr_db = 0;
+	};
+	virtual LinkState link_state() const { return LinkState(); }
+	// Answer incoming calls (the default) or not (VARA's LISTEN OFF); kept across station rebuilds.
+	virtual void set_answer_calls(bool) {}
+	// A line for the modem's log (written off the loop's thread, as the modem's own lines).
+	virtual void log(const std::string &) {}
 
 	// ---- events -----------------------------------------------------------------
+	// on_rx adds a listener (the GUI's and the VARA interface's both receive the text); the others replace.
 	virtual void on_rx(std::function<void(const std::string &text)> f) = 0;          // received link text
 	virtual void on_link(std::function<void(bool up, const std::string &call)> f) = 0;
 	virtual void on_log(std::function<void(const std::string &line)> f) = 0;          // the modem's log lines

@@ -414,6 +414,7 @@ public:
 	// Our connect text as callee (the firmware's "CMSG": LinBPQ turns it off,
 	// and its BBS then speaks first). Empty: the first P3 packet is idle.
 	void set_greeting(const std::string &g) { cfg_.p3_greeting = g; }
+	bool answer() const { return answer_; }
 	void set_answer(bool on)
 	{
 		answer_ = on;

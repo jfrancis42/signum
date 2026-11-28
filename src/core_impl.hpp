@@ -131,7 +131,10 @@ public:
 		return st().changeover_key(break_in_only ? fmodem::P1Station::KEY_BK : fmodem::P1Station::KEY_BK | fmodem::P1Station::KEY_CHO);
 	}
 	std::string link_json() const override;
-	void on_rx(std::function<void(const std::string &)> f) override { on_rx_ = std::move(f); }
+	void on_rx(std::function<void(const std::string &)> f) override { on_rx_.push_back(std::move(f)); }
+	LinkState link_state() const override;
+	void set_answer_calls(bool on) override { answer_calls_ = on; st().set_answer(on); }
+	void log(const std::string &line) override { log_line(line, last_t_); }
 	void on_link(std::function<void(bool, const std::string &)> f) override { on_link_ = std::move(f); }
 	void on_log(std::function<void(const std::string &)> f) override { on_log_ = std::move(f); }
 	void on_monitor(std::function<void(const std::string &, const std::string &)> f) override { on_monitor_ = std::move(f); }
@@ -235,7 +238,9 @@ private:
 	std::string panel_json_;
 	MonitorThread mon_;
 	bool listen_was_ = false;
-	std::function<void(const std::string &)> on_panel_, on_rx_, on_log_;
+	std::function<void(const std::string &)> on_panel_, on_log_;
+	std::vector<std::function<void(const std::string &)>> on_rx_;
+	bool answer_calls_ = true;                      // set_answer_calls (applied again after a station rebuild)
 	std::function<void(bool, const std::string &)> on_link_;
 	std::string last_reason_, last_call_;           // the last link's end and call (link_json)
 	std::function<void(const std::string &, const std::string &)> on_monitor_;

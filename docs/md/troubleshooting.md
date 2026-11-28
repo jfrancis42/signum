@@ -15,6 +15,7 @@ the terminal with `signum --no-tui`, `~/.local/state/signum/tnc.log` under
 | a PTT or pty error, exit status 1 | the serial port does not exist or you lack permission (`dialout` group, then log in again) |
 | `[ws] bind 127.0.0.1:8770: Address already in use`, exit status 1 | another Signum (or another program) has port 8770: give `--ws 127.0.0.1:PORT` or stop the other one |
 | `[telnet] ...: telnet off` | port 3000 is taken; Signum runs without telnet. `--telnet PORT` picks another |
+| `[vara] ...: VARA interface off` | port 8300 or 8301 is taken (VARA itself under Wine, another Signum); Signum runs without the VARA interface. `--vara PORT` picks another |
 | `[ws] no GUI directory found` | Signum cannot find its `www/` directory: give `--gui DIR`, or reinstall |
 | `signum-start: ... not built (make)` | build first, or `--bin PATH` |
 
@@ -183,13 +184,39 @@ reference unit.
 - **Pat** sends neither (its start-up commands are `MYcall`, `PTCH 31`, `MAXE
   35`, `REM 0`, `CHOB 0`, `TONES 4`, `MARK 1600`, `SPACE 1400`, `CWID 0`,
   `CONType 3`, `MODE 0`, `DATE`, `TIME`). As the calling client it does not
-  need to: the gateway it calls hands over and breaks in. Pat cannot answer
-  calls in these modes (its driver has no listener), so "Pat as the called
-  station" is not possible with Signum or with the reference unit.
+  need to: the gateway it calls hands over and breaks in. Pat's `pactor`
+  driver cannot answer calls (it has no listener). To have Pat answer calls,
+  use its `varahf` driver on Signum's [VARA-style
+  interface](connections.md#the-vara-style-interface-ports-8300-and-8301),
+  which turns Auto break-in on by itself.
 - If you must run a program that answers calls and cannot send `PD 1`, set
   Auto break-in on in Signum's settings (`pduplex = on` in the settings file
   or `--pduplex on`). More: [Running a gateway or peer-to-peer
   listener](connections.md#running-a-gateway-or-peer-to-peer-listener-set-pduplex-1).
+
+## A VARA program cannot connect, or the link fails
+
+- **The program cannot reach the modem:** check that Signum's log shows
+  `[vara] VARA-style interface on tcp 127.0.0.1:8300`, and that the program
+  points at that address and port (data on the next port). If the log says
+  `VARA interface off`, the port is taken: VARA itself (under Wine) or
+  another Signum. Give `--vara PORT`.
+- **The call is never answered:** the other station must be a P1/P2/P3
+  station. A VARA gateway, or anyone running VARA, never hears a call from
+  Signum. Use a gateway listed for these modes.
+- **Pat waits before calling:** Signum reports `BUSY ON` while its busy
+  detector hears a signal, and Pat waits for `BUSY OFF` (or asks you). The
+  detector clears about 4 s after the channel goes quiet, also after a link.
+- **The link starts, then fails at the first turnaround,** or the radio
+  stays keyed: the program is keying the radio too. Set Pat's
+  `"ptt_ctrl": false` (or the program's own PTT setting to none). Signum
+  keys the radio itself.
+- **Nothing answers my calls in, as a listener:** a VARA program must send
+  `LISTEN ON` (Pat does when started with `--listen varahf`). While a VARA
+  client is connected, Signum answers no calls until then.
+- **`WRONG`** to a command: the log says which (`[vara] command not
+  supported: ...`). VARA-only features (CQ frames, VARA's encryption) have
+  no counterpart in these modes.
 
 ## The GUI does not load
 
@@ -232,9 +259,16 @@ the reference unit's.
 **Does Signum control my radio's frequency?** No. Use the radio, Pat's
 rig control, or another program. Signum only keys the transmitter.
 
-**Which programs can use it?** Pat (tested). Other programs written for
-hardware modems with the classic terminal-mode commands and WA8DED/CRC host
-mode should work, on the pty, telnet or the WebSocket shell.
+**Which programs can use it?** Pat (tested, through the pty and through the
+VARA-style interface). Other programs written for hardware modems with the
+classic terminal-mode commands and WA8DED/CRC host mode should work, on the
+pty, telnet or the WebSocket shell; programs written for VARA HF, on the
+[VARA-style interface](connections.md#the-vara-style-interface-ports-8300-and-8301).
+
+**Can Signum talk to VARA stations?** No. The VARA-style interface lets
+programs written for VARA *use* Signum, but on the air the links are still
+P1, P2 and P3. VARA's radio protocol is not published, and Signum does not
+implement it.
 
 **Can I run it on a Raspberry Pi?** A Pi 4 or faster
 ([Minimum hardware](performance.md#minimum-hardware)).

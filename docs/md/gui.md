@@ -412,6 +412,8 @@ advanced), playback buffer (`--prime-ms`, 5-500 ms, default 40, advanced).
 **Connections & logins** (next start; [Connecting programs](connections.md)):
 serial port (`--pty`, an absolute path or `none`), telnet port (`--telnet`,
 0 = off) and address (`--telnet-bind`), telnet password (`--telnet-auth`),
+VARA port (`--vara`, 0 = off), address (`--vara-bind`) and PTT messages
+(`--vara-ptt`),
 GUI / WebSocket address (`--ws`), no GUI / WebSocket (`--no-ws`), GUI login
 (`--web-auth`), WebSocket login (`--ws-auth`), GUI directory (`--gui`), quiet
 (`--quiet`). Passwords are never shown again: the field says "set (hidden)"

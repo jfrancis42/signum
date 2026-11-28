@@ -1,14 +1,16 @@
 # Connecting programs
 
-Signum offers its command interpreter in four ways. Each connection gets its
-own interpreter (its own terminal or host mode), and all of them act on the
-one modem, so a program on the serial port and a person on telnet see the
-same link.
+Signum offers its command interpreter in four ways, and VARA's host
+interface for programs written for VARA. Each connection gets its own
+interpreter (its own terminal or host mode), and all of them act on the one
+modem, so a program on the serial port and a person on telnet see the same
+link.
 
 | Connection | Default | For |
 |---|---|---|
 | host-mode serial port (pty) | `/tmp/ttysignum0` | Pat and other host programs; serial terminal programs |
 | telnet / raw TCP | `127.0.0.1:3000` | a person with `telnet` or `nc`; programs with a plain socket |
+| VARA-style interface | `127.0.0.1:8300` (data 8301) | programs written for VARA HF: Pat's `varahf`, Winlink Express, ... |
 | WebSocket command shell | `ws://127.0.0.1:8770/shell` | programs that prefer WebSockets |
 | JSON WebSocket API | `ws://127.0.0.1:8770/` | the GUI, the TUI, your own front ends |
 
@@ -141,7 +143,9 @@ a peer-to-peer listener), turn on automatic changeover: **`PDuplex 1`**
   `PD` alone shows the setting.
 - **The calling side does not need it:** Pat as a calling client works with
   Signum at `PD 0`, because the gateway it calls hands over and breaks in.
-  Pat cannot answer calls in these modes (its driver has no listener).
+  Pat's `pactor` driver cannot answer calls (it has no listener); its
+  `varahf` driver can, through the [VARA-style interface](#the-vara-style-interface-ports-8300-and-8301),
+  which turns automatic changeover on by itself.
   Leave it off for keyboard QSOs too, where each operator ends a turn with
   Ctrl-Y.
 
@@ -217,6 +221,113 @@ as the pty: terminal mode and `JHOST1`/`JHOST4` host mode.
   connection carries raw frames with no telnet processing either way. Type
   the password (if any) before entering host mode.
 
+## The VARA-style interface (ports 8300 and 8301)
+
+Programs written for the VARA HF modem can drive Signum: Pat's `varahf`
+transport, Winlink Express's VARA HF sessions, and other programs that speak
+VARA's TCP protocol. Signum offers VARA's two ports: commands on **8300**
+(CR-terminated text lines) and the link's data on **8301** (raw bytes).
+
+**What it is and what it is not.** This is VARA's *host interface*, not
+VARA's radio protocol. Over the air nothing changes: Signum still makes
+P1, P2 and P3 links, so the station at the other end must be a P1/P2/P3
+station (a gateway listed for those modes, another Signum, or a hardware
+modem). A VARA gateway or a VarAC user running VARA will not hear you. What
+the interface gives you is a second way for programs to use Signum, and one
+new ability: a VARA client can **answer calls**. Pat's `pactor` driver
+cannot listen, but its `varahf` driver can, so Pat can now be a
+peer-to-peer listener on these modes.
+
+### Pat
+
+In Pat's `config.json`:
+
+```json
+"varahf": {"addr": "127.0.0.1:8300", "bandwidth": 2300, "rig": "", "ptt_ctrl": false}
+```
+
+then `pat connect varahf:///CALL` (a gateway) or
+`pat connect 'varahf:///CALL?p2p=true'` (a peer). To answer calls:
+`pat --listen varahf http` (or add `"varahf"` to `"listen"` in the config).
+
+- Leave `"rig"` empty and `"ptt_ctrl": false`. **Signum keys the radio
+  itself**; Pat keying it as well, through Hamlib, would be too slow for
+  these modes' turnaround and would hold the transmitter on into the other
+  station's answer. A rig in Pat for frequency control alone is fine, as
+  long as `ptt_ctrl` stays false.
+- `"bandwidth": 500` limits the links to P2 (500 Hz). 2300 and 2750
+  allow P3 when the station's own `MYLevel` allows it.
+- Pat's `pactor` transport (the pty) still works as before. Use one or the
+  other, not both at once: they drive the same modem.
+
+### Winlink Express and other programs
+
+Point the program's VARA HF TNC settings at the computer running Signum,
+port 8300 (data port 8301). Signum runs on Linux. A Windows program on
+another computer reaches it over the network: start Signum with
+`--vara-bind 0.0.0.0` (see [Security](#logins-and-security) below), or
+better, use an SSH tunnel. Programs other than Pat are not tested yet.
+VARA-only extras (VarAC's CQ frames, VARA's encryption) have no counterpart
+here and are refused with `WRONG`.
+
+### What a VARA client changes, and what it gets back
+
+While a VARA program is connected to the command port, Signum behaves as
+VARA does. **Everything is put back when it disconnects** (after any link
+has ended):
+
+| While a VARA client is connected | Why |
+|---|---|
+| calls are answered only after `LISTEN ON` | VARA's default is `LISTEN OFF` |
+| automatic changeover on (`PDuplex 1`) | a VARA program never hands over itself; VARA changes direction by itself |
+| no connect text (`CMsg 0`) | the host program speaks first, as on VARA |
+| `MYCALL` sets the station's call | the first call given; calls 2-5 are accepted but not answered to |
+| `BW500` limits links to P2 | VARA's narrow mode; `BW2300`/`BW2750` allow P3 again |
+
+If the command connection drops during a link, Signum ends the link
+(orderly; a call still being placed is aborted). A new connection to a port
+replaces the old one, so a program restarted after a crash gets in straight
+away.
+
+**Commands Signum takes:** `MYCALL`, `LISTEN ON|OFF`, `CONNECT src dst`,
+`DISCONNECT` (after everything sent has been acknowledged), `ABORT`
+(at once), `BW500|BW2300|BW2750`, `CHAT ON|OFF` (`ON` includes `LISTEN ON`
+and turns on `SN` reports), and `VERSION` (answers `VERSION Signum x.y.z`).
+`COMPRESSION`, `PUBLIC`, `CWID`, `WINLINK SESSION` and `P2P SESSION` are
+answered `OK` and change nothing: compression is the protocol's own, and
+the call timing is fixed by these modes. Anything else gets `WRONG`.
+
+**What Signum sends:**
+
+| Message | When |
+|---|---|
+| `OK`, `WRONG` | the answer to each command |
+| `CONNECTED src dst bw` | a link is up; `bw` is 2300 for a P3 link, 500 for P1 and P2 |
+| `DISCONNECTED` | a link ended, a call was not answered, or nothing was connected when `DISCONNECT` came |
+| `PENDING`, `CANCELPENDING` | a call to us is being answered, and the answer failed |
+| `BUFFER n` | bytes given to the link and not yet acknowledged by the other station (on every change, at most 10 times a second; 0 always at once) |
+| `BUSY ON`, `BUSY OFF` | the channel, from the busy detector (the GUI's [Free / Busy lamp](gui.md#the-front-panel)), while no link is up. Pat waits for `BUSY OFF` before it calls |
+| `SN x` | the received signal-to-noise ratio with each block of data, only with `CHAT ON` |
+| `IAMALIVE` | every 60 s |
+| `PTT ON`, `PTT OFF` | only with `--vara-ptt on`: for a program that shows it; never let it key the radio |
+
+### Options
+
+| Option | Effect |
+|---|---|
+| `--vara PORT` | commands on PORT, data on PORT + 1 (default 8300); `0` turns it off |
+| `--vara-bind ADDR` | the address (default `127.0.0.1`; `0.0.0.0` for every interface) |
+| `--vara-ptt on\|off` | send `PTT ON`/`PTT OFF` (default off) |
+
+- If the default port is taken (VARA itself running under Wine, say),
+  Signum says so and runs without the interface. A port you give with
+  `--vara` that cannot be opened stops it.
+- The same options are in the [settings file](options.md#the-settings-file)
+  (`vara = 8300`, ...) and on the GUI's **Configure** tab.
+- `signum-loopback` gives station A ports 8300/8301 and station B
+  8302/8303, so two VARA programs on one computer can call each other
+  without a radio.
+
 ## The WebSocket command shell: `ws://127.0.0.1:8770/shell`
 
 A raw byte stream to the command interpreter over a WebSocket, exactly as a
@@ -274,12 +385,16 @@ Anyone who can reach its ports can control it **and key your radio**.
 | `--ws-auth USER:PASS` | the JSON API and `/shell` |
 | `--web-auth-file F`, `--ws-auth-file F` | the same, read from the first line of file F that is not a `#` comment (Signum warns if others can read the file) |
 | `--telnet-auth PASS` | the telnet port (a password prompt) |
+| (none) | the VARA interface: VARA's protocol has no login, so keep it on `127.0.0.1` or behind an SSH tunnel |
 
 - Listening on another address than 127.0.0.1 without both web logins makes
   Signum print a warning at start.
 - There is no encryption (no TLS). Across a network you do not trust, use an
   SSH tunnel instead of opening the ports:
-  `ssh -L 8770:127.0.0.1:8770 -L 3000:127.0.0.1:3000 radio-pi`.
+  `ssh -L 8770:127.0.0.1:8770 -L 3000:127.0.0.1:3000 radio-pi`
+  (add `-L 8300:127.0.0.1:8300 -L 8301:127.0.0.1:8301` for the VARA interface).
+- `--vara-bind` on another address than 127.0.0.1 makes Signum print a
+  warning at start: anyone who can reach the port can key your radio.
 - With `--ws-auth`, programs log in with an `Authorization: Basic` header,
   `?auth=BASE64(USER:PASS)` on the URL, or (JSON API only) an
   `{"type":"auth","user":...,"pass":...}` message first. The TUI takes
@@ -287,6 +402,6 @@ Anyone who can reach its ports can control it **and key your radio**.
 
 ## Two Signums on one computer
 
-Give each its own pty, WebSocket port and telnet port, e.g.
-`--pty /tmp/ttysignum1 --ws 127.0.0.1:8771 --telnet 3001`. A WebSocket port
+Give each its own pty, WebSocket port, telnet port and VARA port, e.g.
+`--pty /tmp/ttysignum1 --ws 127.0.0.1:8771 --telnet 3001 --vara 8302`. A WebSocket port
 in use stops the second one. `signum-loopback` does this for you.

@@ -14,8 +14,9 @@ signum \- P1/P2/P3 HF data modem with the classic host-mode interface
 start|stop|status
 .SH DESCRIPTION
 Signum is an HF data modem (P1, P2 and P3) behind the classic host-mode
-serial interface on a pty, with a web GUI, a WebSocket API, a command shell
-and a command interpreter on raw TCP (telnet). \fBsignum-start\fR runs it
+serial interface on a pty, with a web GUI, a WebSocket API, a command shell,
+a command interpreter on raw TCP (telnet), and a VARA-style TCP host
+interface for programs written for VARA HF. \fBsignum-start\fR runs it
 together with the terminal front panel; \fBsignum-loopback\fR runs two
 stations joined by the ALSA loopback for trying it without a radio.
 .SH OPTIONS
@@ -166,6 +167,16 @@ Command interpreter on TCP (default 3000; 0 = off), with
 .BI \-\-telnet\-bind " ADDR"
 and
 .BI \-\-telnet\-auth " PASS".
+.TP
+.BI \-\-vara " PORT"
+VARA-style host interface for programs written for VARA HF (Pat's varahf,
+Winlink Express): commands on PORT, data on PORT+1 (default 8300; 0 = off),
+with
+.BI \-\-vara\-bind " ADDR"
+(default 127.0.0.1; no login) and
+.BI \-\-vara\-ptt " on|off"
+(send PTT ON/OFF to the client; default off). Over the air the links are
+still P1/P2/P3.
 .TP
 .BI \-\-ws " [ADDR:]PORT"
 GUI and WebSocket address (default 127.0.0.1:8770);

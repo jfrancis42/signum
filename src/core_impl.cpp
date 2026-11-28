@@ -111,12 +111,13 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		if (on_link_) on_link_(e.up, e.call);
 	};
 	for (const auto &e : ev) if (e.up) link_event(e);
-	if (!r.empty() && on_rx_) on_rx_(r);
+	if (!r.empty()) for (auto &f : on_rx_) f(r);
 	for (const auto &e : ev) if (!e.up) link_event(e);
 	std::string lg = st().take_log();
 	for (auto &h : hosts_) lg += h.second->take_log();
 	if (!lg.empty()) log_line(lg, t);
 	stn_.tick_idle();                         // parameters that need a new station, once idle
+	if (st().answer() != answer_calls_) st().set_answer(answer_calls_);   // (a rebuilt station answers by default)
 	if (health_.update(t)) { panel_.last.clear(); }      // a new CPU state or reason: the panel goes out again
 	{ const std::string l = health_.take_log(); if (!l.empty()) log_line(l, t); }
 	sh_.alc.service(t, st().link_up(), st().link_plevel());
@@ -139,6 +140,22 @@ std::string CoreImpl::link_json() const
 	char b[48];
 	std::snprintf(b, sizeof b, ",\"link_s\":%.1f", s.link_seconds());
 	return j + b + ",\"reason\":" + jsonm::quote(up || setup ? std::string() : last_reason_) + "}";
+}
+
+Core::LinkState CoreImpl::link_state() const
+{
+	const fmodem::P2Station &s = stn_.st();
+	LinkState L;
+	const bool up = s.link_up(), setup = s.setting_up() || sh_.tune.active();
+	L.state = up ? LinkState::CONNECTED : setup ? LinkState::CALLING : LinkState::STANDBY;
+	L.caller = (up || setup) && (s.caller() || sh_.tune.active());
+	L.plevel = up ? s.link_plevel() : 0;
+	if (up || setup) L.remote = s.remote().empty() ? sh_.calling : s.remote();
+	L.tx_pending = s.tx_unsent() + s.tx_unacked() + (sh_.held ? sh_.held() : 0);
+	L.busy = s.busy_lamp();
+	L.transmitting = s.ptt() || sh_.tune.active();
+	L.snr_valid = s.rx_snr(L.snr_db);
+	return L;
 }
 
 std::string CoreImpl::settings_json() const

@@ -9,7 +9,7 @@ installing it to working stations and finding faults.
 | [Installing](install.md) | package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building with or without encryption, `make install`, what goes where, real-time priority set-up |
 | [Getting started](getting-started.md) | trying it with no radio (`signum-loopback`), `signum-start`, a first link on the air |
 | [The GUI and the TUI](gui.md) | the browser GUI: front panel, every tab, card and setting; the terminal front panel |
-| [Connecting programs](connections.md) | the host-mode serial port and Pat, running a gateway or peer-to-peer listener (`PDuplex 1`), telnet (port 3000), the WebSocket shell and API (port 8770), logins and security |
+| [Connecting programs](connections.md) | the host-mode serial port and Pat, running a gateway or peer-to-peer listener (`PDuplex 1`), telnet (port 3000), the VARA-style interface for programs written for VARA (ports 8300/8301), the WebSocket shell and API (port 8770), logins and security |
 | [Radio set-up](radio-setup.md) | the sound card, PTT (RTS, DTR, CI-V, rigctld) and why not VOX, audio levels, tones, the tuning (the radio's own tune cycle or a tone) for an automatic tuner, timing calibration |
 | [Icom IC-7300](radio-ic7300.md) | the IC-7300 with its built-in USB sound card and USB keying: the zero-effort set-up (Signum configures the radio itself, after a backup; command line or GUI), and the same for a hardware modem on the ACC socket instead (flip back and forth), the same by hand menu by menu, keying by RTS rather than CI-V, every menu setting, the Linux side, Signum's settings, setting the levels step by step |
 | [Modes and speed levels](modes.md) | P1, P2 and P3 in plain terms, ARQ links, speed levels, Listen mode, unproto |
@@ -33,6 +33,7 @@ toolchain in [pdf/README.md](../pdf/README.md).
 | JSON WebSocket API | `ws://127.0.0.1:8770/` |
 | WebSocket command shell | `ws://127.0.0.1:8770/shell` |
 | telnet (command interpreter) | `127.0.0.1:3000` |
+| VARA-style interface (commands / data) | `127.0.0.1:8300` / `8301` |
 | host-mode serial port (for Pat) | `/tmp/ttysignum0` |
 | calibration file | `~/.config/signum/calibration.conf` (optional) |
 | log under `signum-start` | `~/.local/state/signum/tnc.log` |

@@ -75,6 +75,9 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--telnet PORT` | 3000 | the command interpreter on TCP; `0` = off |
 | `--telnet-bind ADDR` | `127.0.0.1` | its address; `0.0.0.0` for every interface |
 | `--telnet-auth PASS` | open | a password prompt before the interpreter attaches |
+| `--vara PORT` | 8300 | the [VARA-style interface](connections.md#the-vara-style-interface-ports-8300-and-8301): commands on PORT, data on PORT + 1; `0` = off |
+| `--vara-bind ADDR` | `127.0.0.1` | its address; `0.0.0.0` for every interface (it has no login) |
+| `--vara-ptt on\|off` | off | send `PTT ON`/`PTT OFF` to the VARA client (Signum keys the radio itself either way) |
 | `--ws [ADDR:]PORT` | `127.0.0.1:8770` | the GUI, the WebSocket API and `/shell` |
 | `--no-ws` | | none of them |
 | `--web-auth USER:PASS` | open | a login for the GUI pages |

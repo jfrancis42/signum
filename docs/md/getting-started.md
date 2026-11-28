@@ -26,6 +26,7 @@ for your password. `stop` tries to unload it again if the script loaded it.
 | call | `TESTA` | `TESTB` |
 | GUI | http://127.0.0.1:8771/ | http://127.0.0.1:8772/ |
 | telnet | `127.0.0.1:3001` | `127.0.0.1:3002` |
+| VARA-style interface (commands / data) | `127.0.0.1:8300` / `8301` | `127.0.0.1:8302` / `8303` |
 | host-mode serial port (pty) | `/tmp/ttysignumA` | `/tmp/ttysignumB` |
 | sound device | `plughw:CARD=Loopback,DEV=0,SUBDEV=0` | `plughw:CARD=Loopback,DEV=1,SUBDEV=0` |
 | log | `~/.local/state/signum/loopback-A.log` | `~/.local/state/signum/loopback-B.log` |

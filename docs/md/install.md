@@ -183,7 +183,7 @@ What goes where (with the default prefix `/usr/local`):
 
 | What | Where |
 |---|---|
-| `signum`, `signum-start`, `signum-loopback` | `/usr/local/bin` |
+| `signum`, `signum-start`, `signum-loopback`, `signum-gps-time-setup` | `/usr/local/bin` |
 | the browser GUI | `/usr/local/share/signum/www` |
 | the TUI `signum-tui`, the LCD front panel `signum-panel` and the example client `ws-shell-example.py` | `/usr/local/share/signum/tui` |
 | example systemd units `signum.service`, `signum-cpufreq.service`, `signum-panel.service` and others (not enabled) | `/usr/local/share/signum/examples` |

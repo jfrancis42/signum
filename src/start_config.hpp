@@ -55,7 +55,9 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"tune-hz", StartOpt::INT, 300, 2700, nullptr},
 	    {"tune-db", StartOpt::INT, -30, 0, nullptr},
 	    {"alsa", StartOpt::TEXT, 0, 0, nullptr},
+	    {"alsa-mixer", StartOpt::TEXT, 0, 0, nullptr},
 	    {"ptt", StartOpt::PTT, 0, 0, nullptr},
+	    {"rig-freq", StartOpt::WSADDR, 0, 0, nullptr},
 	    {"max-key", StartOpt::NUM, 1, 600, nullptr},
 	    {"tx-gain", StartOpt::NUM, -40, 20, nullptr},
 	    {"cpu-clock", StartOpt::CHOICE, 0, 0, "auto|max|off"},
@@ -79,6 +81,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"ws-auth", StartOpt::CRED, 0, 0, nullptr},
 	    {"gui", StartOpt::PATH, 0, 0, nullptr},
 	    {"quiet", StartOpt::FLAG, 0, 0, nullptr},
+	    {"radio", StartOpt::CHOICE, 0, 0, "auto|ic7300|ft891|none"},
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	    // encryption (docs/md/encryption.md); none of these exist in a build without encryption (the default)
 	    {"encryption", StartOpt::CHOICE, 0, 0, "on|verify|off"},
@@ -207,6 +210,28 @@ public:
 	{
 		for (const auto &kv : values) if (kv.first == k) return true;
 		return false;
+	}
+	// The radio's own settings (radio = NAME: docs/md/options.md "More than one radio"): the options that
+	// belong to the radio and its interface rather than to the station. With a radio named, they come from
+	// radio-NAME.conf beside the settings file, and the settings file's own lines for them are not used.
+	static bool radio_key(const std::string &k)
+	{
+		static const char *const r[] = {"alsa", "alsa-mixer", "ptt", "rig-freq", "tx-gain", "prime-ms", "rt-latency", "audio-ppm", "cal", "autocal-state",
+		                                "autocal-max-ms", "no-autocal", "tune-tone", "tune-method", "tune-hz", "tune-db", "alc-warn"};
+		for (const char *x : r) if (k == x) return true;
+		return false;
+	}
+	static std::string radio_path(const std::string &settings, const std::string &name)
+	{
+		const size_t sl = settings.rfind('/');
+		return (sl == std::string::npos ? std::string(".") : settings.substr(0, sl)) + "/radio-" + name + ".conf";
+	}
+	// Without the radio's options (they come from the radio's file).
+	void drop_radio_keys(std::vector<std::string> *dropped = nullptr)
+	{
+		std::vector<std::pair<std::string, std::string>> keep;
+		for (const auto &kv : values) { if (radio_key(kv.first)) { if (dropped) dropped->push_back(kv.first); } else keep.push_back(kv); }
+		values.swap(keep);
 	}
 	// Set (value non-empty) or remove (value empty) one option in the file, keeping every
 	// other line. "" or why not.

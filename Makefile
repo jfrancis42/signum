@@ -101,14 +101,14 @@ install: build/signum
 	  $(DESTDIR)$(datadir)/doc/signum/docs/md $(DESTDIR)$(datadir)/doc/signum/docs/images
 	install -m 755 build/signum $(DESTDIR)$(bindir)/signum
 	$(if $(DESTDIR),@echo "note: DESTDIR set: the package should run setcap $(CAPS) on $(bindir)/signum",$(call setcap,$(DESTDIR)$(bindir)/signum))
-	for s in signum-start signum-loopback; do \
+	for s in signum-start signum-loopback signum-gps-time-setup; do \
 	  sed 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $$s > $(DESTDIR)$(bindir)/$$s && chmod 755 $(DESTDIR)$(bindir)/$$s; done
 	cp -R www/. $(DESTDIR)$(datadir)/signum/www/
 	install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
 	install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf
 	install -m 644 dist/signum.service $(DESTDIR)$(datadir)/signum/examples/signum.service
 	install -m 644 dist/signum-cpufreq.service $(DESTDIR)$(datadir)/signum/examples/signum-cpufreq.service
-	install -m 644 dist/rigctld-signum.service dist/pat-signum.service dist/signum-panel.service dist/signum-panel.default $(DESTDIR)$(datadir)/signum/examples/
+	install -m 644 dist/rigctld-signum.service dist/rigctld-ft891.service dist/pat-signum.service dist/signum-panel.service dist/signum-panel.default $(DESTDIR)$(datadir)/signum/examples/
 	install -m 644 dist/signum.1 $(DESTDIR)$(mandir)/man1/signum.1
 	install -m 644 COPYING README.md $(DESTDIR)$(datadir)/doc/signum/
 	install -m 644 docs/*.pdf docs/signum.1.txt $(DESTDIR)$(datadir)/doc/signum/docs/
@@ -116,7 +116,7 @@ install: build/signum
 	install -m 644 docs/images/*.png $(DESTDIR)$(datadir)/doc/signum/docs/images/
 
 uninstall:
-	rm -f $(DESTDIR)$(bindir)/signum $(DESTDIR)$(bindir)/signum-start $(DESTDIR)$(bindir)/signum-loopback
+	rm -f $(DESTDIR)$(bindir)/signum $(DESTDIR)$(bindir)/signum-start $(DESTDIR)$(bindir)/signum-loopback $(DESTDIR)$(bindir)/signum-gps-time-setup
 	rm -rf $(DESTDIR)$(datadir)/signum $(DESTDIR)$(datadir)/doc/signum
 	rm -f $(DESTDIR)$(sysconfdir)/signum/calibration.conf $(DESTDIR)$(mandir)/man1/signum.1
 	-rmdir $(DESTDIR)$(sysconfdir)/signum $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir) 2>/dev/null

@@ -1,0 +1,130 @@
+# Release history
+
+What each version added and fixed, newest first. Packages for 1.0.2 and
+later are on the [releases page](https://github.com/jfrancis42/signum/releases).
+
+## 1.3.0 (2026-11-30)
+
+**New: a second radio — the Yaesu FT-891 with a Digirig.** Signum now sets up an FT-891 for you, the way it
+already does an IC-7300 ([Yaesu FT-891](radio-ft891.md)).
+
+- `signum --configure-my-ft891-and-overwrite-its-settings` reads **every** setting the radio has, saves them
+  all to a backup, then sets it up for Signum over CAT (plain USB, the rear DATA jack, the filters, DSP off),
+  each change read back. It writes the radio's own options to `radio-ft891.conf` and `radio = auto` to the
+  settings file. `--detect-ft891`, `--backup-ft891-settings` and `--restore-ft891-settings` round it out.
+- Tested on the air: P3 Winlink links through a gateway, with Pat setting the frequency through a new example
+  `rigctld-ft891.service`.
+- It uses plain **USB**, not DATA-USB, on purpose — DATA-USB's OTHER SHIFT moves the carrier off the dial
+  ([why](radio-ft891.md#why-usb-and-not-data-usb)).
+
+**New: more than one radio.** `radio = auto` (or `--radio`) uses the settings of the radio plugged in, each
+radio's own options in `radio-NAME.conf` beside the settings file, so swapping an IC-7300 for an FT-891 needs
+only a restart ([More than one radio](options.md#more-than-one-radio)). New `--alsa-mixer` sets a sound card's
+mixer at every start (a Digirig forgets its gains when unplugged), and `--rig-freq` reads the front panel's
+radio kHz from rigctld for a radio keyed another way (RTS), so the GUI shows the frequency without `--ptt rig:`.
+
+**New: the clock from GPS in the field.** `signum-gps-time-setup` (opt-in) sets up chrony and gpsd so the clock
+comes from the network when there is one and from a USB GPS when there is not — for a field station with no
+internet and no clock battery ([The clock](running.md#the-clock-network-first-gps-when-there-is-none)).
+
+**The LCD front panel** now shows the **UTC and local** clocks side by side, in a bright **VFD blue** that reads
+far more easily than the old red ([The LCD front panel](lcd.md)).
+
+**Fixed: a slow sound card's clock drift.** A card whose playback runs at a different rate than its capture (a
+Digirig's C-Media chip drifts ~130 ppm) made the transmit/receive round trip grow over a long session, until
+links failed. Signum now holds the playback queue at the measured round trip, continuously, for any device —
+it dropped or added about a millisecond a minute on the bench and kept the round trip flat.
+
+
+
+**New: a front panel on a 3.5" SPI LCD.** `signum-panel` shows the GUI's
+front panel, cut down and with the same look, on a 480x320 ILI9488 screen
+wired to a Raspberry Pi's SPI bus ([The LCD front panel](lcd.md),
+[wiring and first start](display.md)).
+
+- It shows your call, the UTC clock, the CPU health and TNC lamps, and the
+  two-line display. It also shows the Channel, Link, RX audio and mode
+  lamps, the TX and RX speed levels, quality, frequency offset, and the CPU
+  temperature with a warning lamp. In an encryption build, it shows the
+  encryption state with the SAS.
+- It is a separate program, a WebSocket client like the GUI and the TUI, so
+  it cannot slow the modem down. It sends the screen only what changed.
+- `--sim [ADDR:]PORT` shows the same pixels in a browser, and `--demo` shows
+  made-up states without Signum.
+- The `.deb` installs `signum-panel.service`, enabled but idle until
+  `/etc/default/signum-panel` sets its options. It runs as a new system user
+  `signum-panel` in the `spi` and `gpio` groups. The `.deb` now recommends
+  `python3-pil` and `fonts-dejavu-core`.
+
+Also: the README shows the screen and has a VARA compatibility table. No
+change to the modem.
+
+## 1.1.0 (2026-11-28)
+
+**New: a VARA-style host interface.** Programs written for VARA HF drive
+Signum through VARA's TCP ports: commands on 8300, data on 8301
+([the VARA-style interface](connections.md#the-vara-style-interface-ports-8300-and-8301)).
+
+- Over the air the links are still P1, P2 and P3. A station running VARA
+  does not hear Signum.
+- Pat can answer calls in these modes through its `varahf` driver, which its
+  `pactor` driver cannot do.
+- While a VARA program is connected, Signum behaves as VARA does. Calls are
+  answered only after `LISTEN ON`, automatic changeover is on, no connect
+  text is sent, `MYCALL` sets the call, and `BW500` limits links to P2.
+  Everything is put back when the program disconnects.
+- New options `--vara`, `--vara-bind` and `--vara-ptt`, also in the settings
+  file and on the GUI's Configure tab.
+
+Fixed:
+
+- `signum-loopback` failed at once in a build without encryption (the
+  default, and the 1.0.2 packages) with `unknown argument --key-dir`.
+- `signum-loopback` gives station A VARA ports 8300/8301 and station B
+  8302/8303.
+
+## 1.0.2 (2026-11-27)
+
+- **Real-time priority under an rtprio limit.** Without capabilities,
+  Signum used to get real-time priority only if the user's rtprio limit was
+  80 or more, and none at all otherwise. It now takes what the limit allows,
+  with the decoders one below it, and says so in the log.
+- **Locked memory only when it is safe.** Later memory is locked only with
+  `cap_ipc_lock` or an unlimited memlock limit. Under a small limit, a new
+  thread's stack could otherwise fail to start.
+- **Ready-built packages:** a `.deb` and a tarball for 64-bit x86 and ARM,
+  with the debug symbols in a separate file. They are installed and tested on
+  Debian 12 and 13, Ubuntu 22.04 and 24.04, and Fedora before each release.
+
+## 1.0.1 (2026-11-26)
+
+Fixed:
+
+- **The busy detector held busy too long after a strong signal:** 6 to 8 s
+  instead of the 3.75 s hang. It now clears 4.3 s after a signal ends, at
+  any level. Digital silence after a signal no longer counts as a signal.
+  The detection threshold and onset are unchanged.
+- The build has no compiler warnings.
+
+## 1.0.0 (2026-11-26)
+
+The first public release:
+
+- P1, P2 and P3 ARQ links at every speed level, with short and long packets,
+  Huffman and PMC compression, memory ARQ, automatic speed changes,
+  break-in and changeover.
+- Automatic changeover (`PDuplex 1`) for gateways and peer-to-peer
+  listeners. Unproto in every mode, and Listen mode.
+- A host-mode serial port for Pat and other host programs: terminal mode
+  with the classic commands, and WA8DED host mode with and without CRC.
+- The browser GUI with a hardware-style front panel, the terminal front
+  panel (TUI), telnet, a WebSocket command shell and a JSON WebSocket API.
+- PTT by RTS, DTR, Icom CI-V or rigctld, with a key-down watchdog.
+  Optional tuning before each call.
+- One-step IC-7300 set-up, and self-calibration of the audio path's timing
+  and the sound card's clock.
+- Real-time priority, the CPU clock held up during links, the CPU health
+  lamp, and adaptive CPU features for small computers.
+- Optional encryption between two Signums, for non-amateur use only.
+- Detection of a Signum at the other end, and `signum-loopback` for trying
+  it without a radio.

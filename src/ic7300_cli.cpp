@@ -265,6 +265,10 @@ int ic7300_main(const Ic7300Args &a)
 		StartConfig sc;
 		sc.path = a.config == "none" ? std::string() : a.config.empty() ? StartConfig::default_path() : a.config;
 		sc.load();
+		if (!sc.path.empty() && !sc.get("radio").empty()) {   // radio = ...: the radio's own options go to radio-ic7300.conf
+			sc.path = StartConfig::radio_path(sc.path, "ic7300");
+			sc.load();
+		}
 		if (sc.path.empty()) { std::printf("  No settings file (--no-config): start Signum with these options yourself:\n"); }
 		else std::printf("  Signum's settings file %s now has:\n", sc.path.c_str());
 		for (const auto &kv : ic::signum_settings(r)) {

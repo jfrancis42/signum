@@ -1,0 +1,141 @@
+#!/bin/bash
+# signum-gps-time-setup: set the clock from the network when there is one and from a GPS when there is not
+# (docs/md/running.md "The clock: network first, GPS when there is none"). Opt-in: nothing in Signum's package runs it.
+#
+#   sudo signum-gps-time-setup [--device DEV] [--yes]     install and configure chrony and gpsd
+#   sudo signum-gps-time-setup --undo                     remove this script's configuration (the packages stay)
+#   signum-gps-time-setup --check                         what is set up now, and where the time comes from
+#
+# What it does:
+#   - installs chrony (the time daemon; it replaces systemd-timesyncd) and gpsd if they are missing (apt);
+#   - keeps chrony's network servers (the distribution's pools) and adds the GPS as a reference clock in
+#     /etc/chrony/conf.d/signum-gps.conf: GPS time from gpsd's NMEA (shared memory 0, about 0.1 s good) and its PPS
+#     (shared memory 1, to the microsecond, when the GPS and its wiring provide one). chrony chooses: the network
+#     servers while they answer, the GPS when they do not (a station in the field), and it steps a clock that is far
+#     off (a Raspberry Pi has no clock battery) at the first good source;
+#   - gpsd (/etc/default/gpsd): runs at boot and keeps reading the GPS with no client (-n, which chrony needs);
+#     USB GPS receivers found by gpsd's own rules (USBAUTO), or --device DEV (a /dev/serial/by-id/ path is best).
+#     A port that belongs to a radio or a Digirig is refused: gpsd opening it would raise RTS and could key the radio.
+#
+# Pat can read the position from the same gpsd (Pat's "gpsd" setting); Signum does not use gpsd.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+set -u
+conf=/etc/chrony/conf.d/signum-gps.conf
+gpsd_def=/etc/default/gpsd
+device= yes=0 mode=setup
+while [ $# -gt 0 ]; do
+	case $1 in
+		--device) device=${2:-}; shift ;;
+		--yes) yes=1 ;;
+		--undo) mode=undo ;;
+		--check) mode=check ;;
+		-h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		*) echo "signum-gps-time-setup: unknown argument $1 (--help)" >&2; exit 2 ;;
+	esac
+	shift
+done
+
+check() {
+	echo "chrony: $(dpkg-query -W -f '${Status}' chrony 2>/dev/null | grep -q 'ok installed' && echo installed || echo 'not installed')," \
+	     "$(systemctl is-active chrony 2>/dev/null)"
+	echo "gpsd:   $(dpkg-query -W -f '${Status}' gpsd 2>/dev/null | grep -q 'ok installed' && echo installed || echo 'not installed')," \
+	     "$(systemctl is-active gpsd 2>/dev/null)"
+	[ -f "$conf" ] && echo "this script's chrony configuration: $conf" || echo "this script's chrony configuration: none"
+	grep -ls '^[[:space:]]*refclock[[:space:]]\+SHM' /etc/chrony/chrony.conf /etc/chrony/conf.d/*.conf 2>/dev/null | sed 's/^/GPS reference clock configured in: /'
+	if command -v chronyc >/dev/null; then echo; chronyc -n sources 2>/dev/null; echo; chronyc tracking 2>/dev/null | grep -E 'Reference ID|System time|Leap status'; fi
+}
+
+if [ $mode = check ]; then check; exit 0; fi
+[ "$(id -u)" = 0 ] || { echo "signum-gps-time-setup: run it as root (sudo)" >&2; exit 1; }
+
+if [ $mode = undo ]; then
+	if [ -f "$conf" ]; then rm -f "$conf"; echo "removed $conf"; else echo "no $conf: nothing to remove"; fi
+	[ -f "$gpsd_def.signum-before" ] && { mv "$gpsd_def.signum-before" "$gpsd_def"; echo "put back $gpsd_def as it was"; }
+	systemctl restart chrony 2>/dev/null && echo "chrony restarted"
+	systemctl restart gpsd 2>/dev/null
+	echo "chrony and gpsd are still installed; remove them with apt if you want."
+	exit 0
+fi
+
+# --device: not a radio's or a Digirig's serial port
+if [ -n "$device" ]; then
+	[ -e "$device" ] || { echo "signum-gps-time-setup: $device does not exist" >&2; exit 1; }
+	real=$(readlink -f "$device")
+	why=
+	for p in /dev/serial/by-id/*; do
+		[ "$(readlink -f "$p")" = "$real" ] || continue
+		case $p in *IC-7300*) why="an IC-7300's port" ;; *CP2105*) why="an FT-891's (or another radio's) CP2105 port" ;; esac
+	done
+	# a Digirig: a serial chip with a C-Media sound card behind the same USB hub
+	usb=$(readlink -f "/sys/class/tty/$(basename "$real")/device" 2>/dev/null)
+	while [ -n "$usb" ] && [ "$usb" != / ] && [ ! -f "$usb/idVendor" ]; do usb=$(dirname "$usb"); done
+	if [ -n "$usb" ] && [ "$usb" != / ]; then
+		hub=$(dirname "$usb")
+		for c in /sys/class/sound/card*; do
+			cu=$(readlink -f "$c/device" 2>/dev/null); cu=$(dirname "$cu")
+			[ "$(dirname "$cu")" = "$hub" ] && [ "$(cat "$cu/idVendor" 2>/dev/null)" = 0d8c ] && why="a Digirig's PTT port (a C-Media sound card beside it)"
+		done
+	fi
+	if [ -n "$why" ]; then
+		echo "signum-gps-time-setup: $device is $why, not a GPS. gpsd opening it would raise RTS and could key the" >&2
+		echo "  radio. Give the GPS's own port." >&2
+		exit 1
+	fi
+fi
+
+echo "This sets the clock from the network first and from a GPS when there is no network:"
+echo "  - installs chrony (replacing systemd-timesyncd) and gpsd if missing"
+echo "  - writes $conf (the GPS as a reference clock; the network servers stay)"
+echo "  - sets gpsd to start at boot and read ${device:-USB GPS receivers (its own rules)} with no client"
+if [ $yes = 0 ]; then
+	printf "Go ahead? [y/N] "
+	read -r a
+	case $a in y|Y|yes|YES) ;; *) echo "nothing changed"; exit 1 ;; esac
+fi
+
+missing=
+for pkg in chrony gpsd; do dpkg-query -W -f '${Status}' $pkg 2>/dev/null | grep -q 'ok installed' || missing="$missing $pkg"; done
+if [ -n "$missing" ]; then
+	echo "installing:$missing"
+	DEBIAN_FRONTEND=noninteractive apt-get install -y $missing || { echo "signum-gps-time-setup: apt-get failed" >&2; exit 1; }
+fi
+
+# chrony: the GPS beside the network servers (unless a GPS reference clock is configured already)
+other=$(grep -ls '^[[:space:]]*refclock[[:space:]]\+SHM' /etc/chrony/chrony.conf /etc/chrony/conf.d/*.conf 2>/dev/null | grep -v "^$conf$")
+if [ -n "$other" ]; then
+	echo "chrony: a GPS reference clock is configured already ($other): left as it is"
+else
+	mkdir -p /etc/chrony/conf.d
+	cat > "$conf" <<'EOF'
+# Written by signum-gps-time-setup: the GPS (through gpsd) as a fallback beside the network servers.
+# chrony uses the network servers while they answer and the GPS when they do not; --undo removes this file.
+# GPS: gpsd's NMEA time, good to about 0.1 s (delay 0.2 keeps it behind any network server)
+refclock SHM 0 refid GPS precision 1e-1 offset 0.0 delay 0.2
+# PPS: the GPS's pulse per second, to the microsecond, when there is one (none: this source stays silent)
+refclock SHM 1 refid PPS precision 1e-7 lock GPS
+EOF
+	echo "wrote $conf"
+fi
+grep -qs '^[[:space:]]*confdir[[:space:]]\+/etc/chrony/conf.d' /etc/chrony/chrony.conf ||
+	echo "note: /etc/chrony/chrony.conf has no 'confdir /etc/chrony/conf.d': add it, or copy $conf's lines into chrony.conf"
+
+# gpsd: at boot, reading with no client
+[ -f "$gpsd_def" ] && [ ! -f "$gpsd_def.signum-before" ] && cp -p "$gpsd_def" "$gpsd_def.signum-before"
+opts=$(sed -n 's/^GPSD_OPTIONS="\(.*\)"/\1/p' "$gpsd_def" 2>/dev/null)
+case " $opts " in *" -n "*) ;; *) opts="-n${opts:+ $opts}" ;; esac
+cat > "$gpsd_def" <<EOF
+# gpsd's settings (written by signum-gps-time-setup; the earlier file: $gpsd_def.signum-before)
+START_DAEMON="true"
+DEVICES="$device"
+GPSD_OPTIONS="$opts"
+USBAUTO="$([ -n "$device" ] && echo false || echo true)"
+EOF
+echo "wrote $gpsd_def"
+systemctl enable gpsd.socket gpsd >/dev/null 2>&1
+systemctl restart gpsd chrony
+echo
+check
+echo
+echo "The GPS shows as GPS (and PPS) in chronyc sources once it has a fix; '#*' marks the source in use."

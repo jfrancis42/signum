@@ -43,6 +43,10 @@
 #include "core_impl.hpp"
 #include "start_config.hpp"
 #include "ic7300_cli.hpp"
+#include "ft891_cli.hpp"
+#include "radio_select.hpp"
+#include "alsa_mixer.hpp"
+#include "radio/rig_freq.hpp"
 #include "json_mini.hpp"
 #include "telnet.hpp"
 #include "vara.hpp"
@@ -344,6 +348,8 @@ static void usage(FILE *f)
 	    "  --audio-in F --audio-out F   instead: the lockstep FIFO link (tests, a second instance, the emulator)\n"
 	    "  --pace                 FIFO link at real time (else as fast as the peer)\n"
 	    "  --duration S           FIFO link: stop after S s of audio (default: run until stopped)\n"
+	    "  --rig-freq HOST:PORT   the front panel's radio kHz from Hamlib's rigctld there, for a radio keyed some other\n"
+	    "                         way (RTS); read in standby only, never set (--ptt rig: reads it already)\n"
 	    "  --ptt SPEC             rts:TTY | dtr:TTY | civ:TTY:ADDR[:BAUD] | rig[:HOST[:PORT]] | vox | none\n"
 	    "                         (civ: ADDR, the radio's CI-V address in hex, is required: IC-7300 94)\n"
 	    "                         (vox cannot meet the P1/P2/P3 turnaround: the far station's answers are lost)\n"
@@ -440,6 +446,22 @@ static void usage(FILE *f)
 	    "                         if Signum dies while keyed. Asks for YES; the sound card must be free (Signum not running)\n"
 	    "  --ic7300-serial N      which radio, when there is more than one\n"
 	    "  --i-understand-this-overwrites-my-ic7300-settings   (scripts) confirm without typing YES\n"
+	    "\nYaesu FT-891 with a Digirig (docs/md/radio-ft891.md; one action, then Signum exits):\n"
+	    "  --detect-ft891         find the FT-891 (CAT port, Digirig) and show what the set-up would change; changes nothing\n"
+	    "  --backup-ft891-settings   save ALL the radio's settings (every menu item, operating settings, VFOs, memories)\n"
+	    "                         to ~/.config/signum/ft891-backup-SERIAL-TIME.conf; changes nothing\n"
+	    "  --configure-my-ft891-and-overwrite-its-settings\n"
+	    "                         set the radio up for Signum over CAT (USB, rear DATA jack in, filters, DSP off, ...)\n"
+	    "                         after saving all its settings to such a backup (asks you to type YES); writes the\n"
+	    "                         radio's own Signum settings to radio-ft891.conf and radio = auto to the settings file\n"
+	    "  --ft891-ptt digirig|usb   keying: the Digirig's RTS on the DATA jack's PTT pin (default), or RTS of the\n"
+	    "                         radio's own USB port\n"
+	    "  --ft891-power W        with the set-up: also set the transmit power (5-100 W)\n"
+	    "  --restore-ft891-settings FILE   write such a backup back (every menu item and operating setting that differs)\n"
+	    "  --ft891-serial N       which radio (the CP2105's USB serial number), when there is more than one\n"
+	    "  --i-understand-this-overwrites-my-ft891-settings   (scripts) confirm without typing YES\n"
+	    "  --radio auto|ic7300|ft891|none   whose own settings (sound card, PTT, TX gain, ...) to use: radio-NAME.conf\n"
+	    "                         beside the settings file; auto: the radio plugged in (also radio = ... in the file)\n"
 	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort, signum::kVaraDefaultPort);
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	signum::crypto::crypto_usage(f);
@@ -457,6 +479,9 @@ int main(int argc, char **argv)
 		if (!help) {
 			if (!signum::ic7300_args(argc, argv, ia, e)) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
 			if (ia.any()) return signum::ic7300_main(ia);
+			signum::Ft891Args fa;                      // the FT-891 set-up (src/ft891_cli.hpp)
+			if (!signum::ft891_args(argc, argv, fa, e)) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
+			if (fa.any()) return signum::ft891_main(fa);
 		}
 	}
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
@@ -468,7 +493,7 @@ int main(int argc, char **argv)
 	cfg.inline_status = false;                     // link texts come from the host interface
 	cfg.p3_greeting = "\rSignum: P1/P2/P3 station\r";   // the callee's connect text (CMsg 0: none)
 	signum::HostParams par;
-	std::string pty_path = "/tmp/ttysignum0", alsa, ain, aout, cal_path = default_cal_path();
+	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, ain, aout, cal_path = default_cal_path();
 	radio::PttSpec ptt_spec; bool ptt_given = false;
 	double max_key_s = 90, duration = -1, prime_ms = -1, rx_noise = 0, audio_ppm_cli = 0;
 	bool pace = false, rtl_given = false, quiet = false, ppm_given = false, no_autocal = false;
@@ -493,7 +518,38 @@ int main(int argc, char **argv)
 	}
 	scfg.load();
 	for (const auto &w : scfg.warnings) std::fprintf(stderr, "[config] %s\n", w.c_str());
-	std::vector<std::string> args_s = scfg.args();
+	// radio = NAME (or --radio NAME): the radio's own options from radio-NAME.conf; auto: the radio plugged in
+	signum::StartConfig rcfg;
+	std::string radio_name = scfg.get("radio"), radio_why;
+	for (int i = 1; i + 1 < argc; i++) if (!std::strcmp(argv[i], "--radio")) radio_name = argv[i + 1];
+	bool radio_unknown = false;                      // auto found no radio: none of the radio's own options at all
+	if (radio_name == "auto") {
+		radio_name = signum::detect_radio(radio_why);
+		radio_unknown = radio_name == "none";
+		std::printf("[radio] auto: %s%s\n", radio_why.c_str(), radio_unknown ? ": no radio's settings (Signum stops without a sound card; a service restarts it until a radio is there)"
+		                                                                     : (": using radio-" + radio_name + ".conf").c_str());
+	}
+	std::vector<std::string> args_s;
+	if (radio_unknown) {                             // not the settings file's own (an old radio's): they would open the wrong one
+		signum::StartConfig base = scfg;
+		base.drop_radio_keys();
+		args_s = base.args();
+	} else if (!radio_name.empty() && radio_name != "none" && !scfg.path.empty()) {
+		rcfg.path = signum::StartConfig::radio_path(scfg.path, radio_name);
+		if (!rcfg.load()) std::fprintf(stderr, "[radio] %s: no such file: no settings for the %s (run its set-up, or write the file)\n", rcfg.path.c_str(), radio_name.c_str());
+		for (const auto &w : rcfg.warnings) std::fprintf(stderr, "[config] %s\n", w.c_str());
+		signum::StartConfig base = scfg;
+		std::vector<std::string> dropped;
+		base.drop_radio_keys(&dropped);
+		if (!dropped.empty()) {
+			std::string d;
+			for (const auto &k : dropped) d += " " + k;
+			std::printf("[radio] %s (radio = %s): its own options come from %s, not from the settings file:%s\n", radio_name.c_str(), radio_name.c_str(), rcfg.path.c_str(), d.c_str());
+		}
+		for (auto &kv : rcfg.values) if (!signum::StartConfig::radio_key(kv.first)) std::fprintf(stderr, "[radio] %s: %s is not one of the radio's options (used anyway)\n", rcfg.path.c_str(), kv.first.c_str());
+		args_s = base.args();
+		for (const auto &x : rcfg.args()) args_s.push_back(x);
+	} else args_s = scfg.args();
 	const size_t n_file_args = args_s.size();
 	for (int i = 1; i < argc; i++) args_s.push_back(argv[i]);
 	std::vector<char *> av{argv[0]};
@@ -507,9 +563,12 @@ int main(int argc, char **argv)
 		auto val = [&]() -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "%s needs a value\n", a.c_str()); std::exit(2); } return argv[++i]; };
 		if (a == "--no-config") continue;
 		if (a == "--config") { val(); continue; }
+		if (a == "--radio") { const std::string r = val(); if (r != "auto" && r != "ic7300" && r != "ft891" && r != "none") { std::fprintf(stderr, "--radio: auto, ic7300, ft891 or none\n"); return 2; } continue; }
 		if (a == "--call") cfg.mycall = val();
 		else if (a == "--pty") pty_path = val();
 		else if (a == "--alsa") alsa = val();
+		else if (a == "--alsa-mixer") alsa_mixer = val();
+		else if (a == "--rig-freq") rig_freq_spec = val();
 		else if (a == "--audio-in") ain = val();
 		else if (a == "--audio-out") aout = val();
 		else if (a == "--pace") pace = true;
@@ -572,7 +631,7 @@ int main(int argc, char **argv)
 			const bool secret = k > 0 && (args_s[k - 1] == "--telnet-auth" || args_s[k - 1] == "--web-auth" || args_s[k - 1] == "--ws-auth");
 			shown += " " + (secret ? std::string("***") : x);
 		}
-		std::printf("[config] settings file %s:%s\n", scfg.path.c_str(), shown.empty() ? " (no options)" : shown.c_str());
+		std::printf("[config] settings file %s%s:%s\n", scfg.path.c_str(), rcfg.read ? (" and " + rcfg.path).c_str() : "", shown.empty() ? " (no options)" : shown.c_str());
 	}
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	if (crypto_opt.ack_none && crypto_opt.encryption == "on") crypto_opt.encryption = "off";      // --encryption-ack none wins over encryption = on from the file (verify needs none)
@@ -705,14 +764,22 @@ int main(int argc, char **argv)
 			for (const auto &kv : m) j += (j.size() > 1 ? "," : "") + jsonm::quote(kv.first) + ":" + jsonm::quote(mask(kv.first, kv.second));
 			return j + "}";
 		};
-		core.startup_json_fn = [&scfg, running, obj]() {
+		core.startup_json_fn = [&scfg, &rcfg, running, obj]() {
 			std::string opts;
 			for (const auto &o : signum::start_opts()) opts += (opts.empty() ? "" : ",") + jsonm::quote(o.key);
-			return "{\"file\":" + jsonm::quote(scfg.path) + ",\"read\":" + (scfg.read ? "true" : "false") + ",\"values\":" + obj(scfg.values) +
+			std::vector<std::pair<std::string, std::string>> vals = scfg.values;   // with a radio named: its own options from its file
+			if (!rcfg.path.empty()) {
+				signum::StartConfig b = scfg;
+				b.drop_radio_keys();
+				vals = b.values;
+				for (const auto &kv : rcfg.values) vals.push_back(kv);
+			}
+			return "{\"file\":" + jsonm::quote(scfg.path) + ",\"radio_file\":" + jsonm::quote(rcfg.path) + ",\"read\":" + (scfg.read ? "true" : "false") + ",\"values\":" + obj(vals) +
 			       ",\"running\":" + obj(running) + ",\"options\":[" + opts + "]}";
 		};
-		core.startup_set_fn = [&scfg](const std::string &k, const std::string &v) {
-			return scfg.set(k, v, [](const std::string &x) { radio::PttSpec p; return p.parse(x); });
+		core.startup_set_fn = [&scfg, &rcfg](const std::string &k, const std::string &v) {
+			signum::StartConfig &c = !rcfg.path.empty() && signum::StartConfig::radio_key(k) ? rcfg : scfg;   // a radio's own option: its file
+			return c.set(k, v, [](const std::string &x) { radio::PttSpec p; return p.parse(x); });
 		};
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 		// The NOT-AMATEUR acknowledgement lives in the settings file, once given (docs/md/encryption.md "Acknowledgement").
@@ -835,6 +902,12 @@ int main(int argc, char **argv)
 	};
 
 	// ================= the FIFO link (lockstep) =================
+	radio::RigFreq rig_freq;                          // --rig-freq: the front panel's frequency from rigctld (src/radio/rig_freq.hpp)
+	const bool rig_freq_on = !rig_freq_spec.empty() && !(ptt_given && ptt_spec.kind == radio::PttKind::RIG);   // (rig: PTT reads it already)
+	if (rig_freq_on) {
+		if (rig_freq.start(rig_freq_spec)) std::printf("[rig] the front panel's frequency from rigctld at %s (read in standby only)\n", rig_freq_spec.c_str());
+		else std::printf("[rig] --rig-freq %s: not HOST:PORT (ignored)\n", rig_freq_spec.c_str());
+	}
 	if (fifo) {
 		const int fin = ::open(ain.c_str(), O_RDONLY | O_NONBLOCK);       // (the emulator's open order)
 		const int fout = ::open(aout.c_str(), O_WRONLY);
@@ -869,6 +942,7 @@ int main(int argc, char **argv)
 			if (ptt_given) g_ptt.external_tx(core.tune().radio_tuning(), mono_s());
 			if (ptt_given) { const bool want = core.key(); if (want != keyed) { keyed = want; core.alc_key(keyed); } g_ptt.set(keyed, mono_s()); }
 			if (ptt_given && n % 960 == 0) { g_ptt.freq_poll(core.rig_standby()); core.rig_freq(g_ptt.freq_hz(mono_s())); }   // the panel's frequency (rig:)
+			if (rig_freq_on && n % 960 == 0) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }        // (--rig-freq)
 			period_done();
 			if (pace) {                                // real time: wait for the wall clock
 				const double ahead = double(n) / 9600.0 - (mono_s() - t0);
@@ -918,6 +992,12 @@ int main(int argc, char **argv)
 		if (g_cpu.unpinnable()) core.health().set_clock_unpinned(true, "the CPU clock cannot be held up (scaling_min_freq is not writable)");
 		else if (cpu_mode == signum::CpuClock::OFF) core.health().set_clock_unpinned(true, "Signum does not hold the CPU clock up (--cpu-clock off: the governor decides)");
 	}
+	if (!alsa_mixer.empty()) {                         // --alsa-mixer: the card's controls, before the audio (src/alsa_mixer.hpp)
+		std::vector<std::string> ml;
+		const bool ok = signum::apply_mixer(alsa, alsa_mixer, ml);
+		for (const auto &l : ml) std::printf("[mixer] %s\n", l.c_str());
+		if (!ok) std::printf("[mixer] not every control was set (--alsa-mixer %s)\n", alsa_mixer.c_str());
+	}
 	snd_pcm_t *cap = open_pcm(alsa.c_str(), SND_PCM_STREAM_CAPTURE, 4800);
 	// The playback buffer holds the prime and 50 ms more (fix 257): it was 100 ms whatever the prime, so a
 	// prime above ~95 ms was cut to what fitted (--prime-ms 150 measured a 102 ms software round trip)
@@ -941,6 +1021,7 @@ int main(int argc, char **argv)
 	long play_dropped = 0;
 	double t_read = 0, work_ms = 0;                   // this period's work (read to write): a long one drains the playback queue
 	double play_ref_sum = 0; long play_ref_n = 0;
+	long play_trimmed = 0, play_trim_logged = 0; uint64_t play_trim_n = 0;   // the playback queue held at the round trip (below)
 	auto resync = [&](const char *why) {
 		play_wait = false;
 		snd_pcm_drop(cap); snd_pcm_drop(play);
@@ -1044,9 +1125,41 @@ int main(int argc, char **argv)
 		}
 		if (ptt_given) { g_ptt.external_tx(core.tune().radio_tuning(), mono_s()); g_ptt.set(keyed, mono_s()); }     // the watchdog's service
 		if (ptt_given) { g_ptt.freq_poll(core.rig_standby()); core.rig_freq(g_ptt.freq_hz(mono_s())); }   // the panel's frequency (rig:)
+		if (rig_freq_on) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }                     // (--rig-freq)
 		if (g_cpu.want(core.st().link_up() || core.st().setting_up()) && cpu_mode == signum::CpuClock::AUTO)
 			g_out.say(g_so, "%8.3f [cpu] CPU clock %s\n", n / 9600.0, g_cpu.high() ? "at its maximum (link)" : "back to the governor's minimum (standby)");
+		hw_out.resize(size_t(kPeriod) * 5);              // (a trim below may have changed its length)
 		for (size_t i = 0; i < kPeriod; i++) rs_out.up(txp[i], &hw_out[i * 5]);
+		// Hold the playback queue at the round trip while nothing is sent. A card whose playback runs at another
+		// rate than its capture (a Digirig's C-Media chip: playback ~135 ppm slower, measured 2026-11-30) fills or
+		// drains the queue a little every period, since one playback frame is written per capture frame: the round
+		// trip grew from 63 to 167 ms in 13 minutes, every transmission went out that much later than the timing
+		// assumes, and links failed. Silence is dropped or added (at most 1 ms a period) to put the queue back at
+		// its reference (the first 400 periods); never while keyed or with audio to send. SIGNUM_PLAY_TRIM=0: off.
+		long trim = 0;
+		static const bool trim_on = !std::getenv("SIGNUM_PLAY_TRIM") || std::strcmp(std::getenv("SIGNUM_PLAY_TRIM"), "0") != 0;
+		if (trim_on && !play_wait && !keyed && unkey_in < 0 && play_ref_n >= 400) {
+			bool quiet = true;
+			for (size_t i = 0; i < kPeriod && quiet; i++) quiet = txp[i] == 0;
+			snd_pcm_sframes_t dpl = 0, avc = snd_pcm_avail(cap);
+			if (quiet && snd_pcm_delay(play, &dpl) == 0 && avc >= 0) {
+				// as the reference is read: after this period's write (so with it in the queue)
+				const long off = long(dpl + avc) + long(hw_out.size()) - std::lround(play_ref());
+				if (off > 24 || off < -24) trim = std::max(-48L, std::min(48L, off));   // > 0.5 ms off: up to 1 ms back
+			}
+		}
+		if (trim != 0) {
+			play_trimmed += trim;
+			if (trim > 0) hw_out.resize(hw_out.size() - size_t(trim));
+			else hw_out.resize(hw_out.size() + size_t(-trim), 0);
+		}
+		if (n % (60 * 9600) < kPeriod && play_trimmed != play_trim_logged) {
+			const double ppm = double(play_trimmed - play_trim_logged) / (double(n - play_trim_n) * 5.0) * 1e6;
+			g_out.say(g_so, "%8.3f [rt] playback held at the round trip: %ld frames of silence %s in the last %.0f s (the card's playback %s than its capture by about %.0f ppm)\n",
+			          n / 9600.0, std::labs(play_trimmed - play_trim_logged), play_trimmed > play_trim_logged ? "dropped" : "added", (n - play_trim_n) / 9600.0,
+			          play_trimmed > play_trim_logged ? "slower" : "faster", std::fabs(ppm));
+			play_trim_logged = play_trimmed; play_trim_n = n;
+		}
 		if (play_wait) play_resume(hw_out);
 		else if (snd_pcm_writei(play, hw_out.data(), hw_out.size()) < 0) {
 			xruns++;

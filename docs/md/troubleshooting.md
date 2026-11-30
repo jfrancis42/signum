@@ -247,6 +247,21 @@ The log line `[rt] no real-time priority` means the capabilities are missing
 | `Not confirmed: standard input is not a terminal` | run it in a terminal and type `YES`, or (scripts only) add `--i-understand-this-overwrites-my-ic7300-settings` |
 | `note: ... also has /dev/ttyUSB0 open` | another program (a rig-control program, a running Signum) uses the port too; the set-up asks again when it loses an answer. Stop that program if the set-up fails |
 
+## The FT-891 set-up
+
+| Message | Cause and fix |
+|---|---|
+| `No FT-891 found: no CP2105 USB serial chip` | the radio is off or its USB cable is out (`lsusb` shows 10c4:ea70; `ls /dev/serial/by-id/` a `...CP2105...-if00-port0` link) |
+| `no answer to ID at any CAT rate` | the radio is off, or another program holds the CAT port: stop rigctld first (`systemctl stop rigctld-ft891`) |
+| `it answers ID0xxx, not an FT-891` | another Yaesu with the same USB chip: not supported by this set-up |
+| `More than one CP2105` | add `--ft891-serial N` (the USB serial numbers are listed) |
+| `More than one Digirig` / `No single Digirig` | the radio is still set up, but the sound card and PTT are not filled in: write `alsa`, `alsa-mixer` and `ptt` in `radio-ft891.conf` yourself ([by hand](radio-ft891.md#signums-settings)) |
+| `the radio is transmitting` | wait until it is not; nothing was changed |
+| a setting `read back ..., not ...` or `the radio refused it (?;)` | the set-up went on with the rest and says so at the end; the backup puts everything back (`--restore-ft891-settings FILE`). Report the item and your radio's firmware versions (menu 18-01 to 18-03, in the backup) |
+| a gateway does not answer, or the busy lamp lights on a clear channel | the radio is in DATA-USB with OTHER SHIFT: the carrier is 1.5 kHz off the dial ([why USB](radio-ft891.md#why-usb-and-not-data-usb)); run the set-up |
+| the speaker rumbles, little above 1.5 kHz | DATA-USB with OTHER SHIFT 0: as above |
+| `[radio] auto: both an IC-7300 and an FT-891 ...` | name one: `radio = ft891` (or `--radio ft891`) |
+
 ## FAQ
 
 **Does Signum work with a hardware P1/P2/P3 modem on the other end?**

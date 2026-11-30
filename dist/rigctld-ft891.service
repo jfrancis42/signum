@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+# Example only: not enabled. Hamlib rigctld for a Yaesu FT-891 (docs/md/radio-ft891.md), so Pat can change its
+# frequency. No PTT: Signum keys the FT-891 itself (the Digirig's RTS). It listens where an IC-7300's rigctld
+# (rigctld-signum.service) does, 127.0.0.1:4532, so one Pat configuration works with either radio.
+# Bound to the radio's USB serial port: systemd starts it when the port appears (at boot, or when the radio is
+# plugged in) and stops it when the port goes, so it runs only while this radio is connected. Set the port in
+# BindsTo=, After=, ExecStart= and WantedBy= (BindsTo/After/WantedBy take the port's device unit:
+#   systemd-escape --path --suffix=device /dev/serial/by-id/usb-Silicon_Labs_CP2105_...-if00-port0
+# ), the CAT rate (menu 05-06, 9600 here), then
+#   systemctl daemon-reload && systemctl enable rigctld-ft891
+# (enable reports that the device unit does not exist yet: that is expected).
+[Unit]
+Description=rigctld for Signum's FT-891
+BindsTo=dev-serial-by\x2did-CHANGE\x2dME.device
+After=dev-serial-by\x2did-CHANGE\x2dME.device network.target
+
+[Service]
+User=signum
+SupplementaryGroups=dialout
+ExecStart=/usr/bin/rigctld -m 1036 -r /dev/serial/by-id/CHANGE-ME -s 9600 -T 127.0.0.1 -t 4532 --set-conf=serial_handshake=None
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=dev-serial-by\x2did-CHANGE\x2dME.device

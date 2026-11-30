@@ -45,15 +45,27 @@ already extremely tight on a Pi 4 (within a few percent).
 Note that timing is incredibly critical with this modem (it's the
 protocol itself, not the implementation). Shifting a reply by plus or
 minus two milliseconds can be the difference between success and
-failure. Thus far, I've only been able to make the modem work
-successfully using an IC-7300 with the built-in USB soundcard and RTS
-TX keying. Will it work with a Digirig or a SignaLink and another
-radio? I won't rule out that it can't be done, but I haven't managed
-it yet. I've tried with a KX2, an FT-817, and an FT-891. Thus far, I
-simply cannot switch TX/RX within the tight tolerances required. There
-is still work to be done there. I'd be surprised if the modem didn't
-work correctly with other Icom models, such as the IC-705, IC-7200,
-IC-7610, etc., as they share similar TX/RX characteristics.
+failure, and the radio has to switch between transmit and receive
+quickly and consistently. Two set-ups are tested and work on the air,
+and Signum can configure either radio for you in one step (after
+saving all of its settings to a file), or you can set it up by hand
+from the docs:
+
+- an **Icom IC-7300** with its built-in USB sound card and RTS keying
+  ([Icom IC-7300](docs/md/radio-ic7300.md));
+- a **Yaesu FT-891 with a Digirig** on its rear DATA jack, keyed by the
+  Digirig's RTS line, in plain USB mode
+  ([Yaesu FT-891](docs/md/radio-ft891.md)). P3 Winlink links with a
+  gateway work; the whole audio path is slower than the IC-7300's (about
+  59 ms round trip against 20), which Signum calibrates for.
+
+Other radios are untested. An earlier attempt with a KX2 could not
+switch TX/RX within the tolerances required, and an earlier FT-891
+attempt failed too before the set-up above. I'd be surprised if
+the modem didn't work with other Icom models with a USB sound card, such
+as the IC-705, IC-7200 and IC-7610, as they share similar TX/RX
+characteristics. A radio with a separate interface (Digirig, SignaLink)
+needs its keying on a hardware line (RTS or DTR), not VOX.
 
 ## Features
 
@@ -101,6 +113,15 @@ IC-7610, etc., as they share similar TX/RX characteristics.
   up its settings, sets its menus for Signum over CI-V (each setting read
   back; never its power or frequency) and fills in the sound card and PTT;
   a restore puts the radio back. Command line or GUI.
+- **Yaesu FT-891 set-up in one step** (with a Digirig): Signum finds the
+  radio and the Digirig, saves **every** setting the radio has (all menu
+  items, VFOs, memory channels) to a file, sets it up for Signum over CAT
+  (plain USB, rear DATA jack in, filters, DSP off; each setting read back;
+  never the frequency or memories), and fills in the sound card, its mixer
+  and PTT. A restore puts the radio back. Command line.
+- **More than one radio:** `radio = auto` uses the settings of the radio
+  plugged in (each radio's own file), so swapping an IC-7300 for an FT-891
+  needs only a restart.
 - **Self-calibration** of the audio path's timing and the sound card's clock
   error from normal links.
 - **Made for small computers:** real-time priority, the CPU clock held up
@@ -117,6 +138,10 @@ IC-7610, etc., as they share similar TX/RX characteristics.
   before encryption; never a fallback to clear text; a **Verify** mode
   proves the other station's key without encrypting. Not compatible
   with any other modem's AES ([Encryption](docs/md/encryption.md)).
+- **The clock from GPS in the field:** `signum-gps-time-setup` (opt-in)
+  sets chrony and gpsd up so the clock comes from the network when there
+  is one and from a USB GPS when there is not
+  ([details](docs/md/running.md#the-clock-network-first-gps-when-there-is-none)).
 - **Try it without a radio:** `signum-loopback` runs two stations joined by
   the ALSA loopback driver for testing, evaluation, and development (or just playing around).
 - **Automatic Detection of a Signum Peer** Signum can detect when the
@@ -191,6 +216,15 @@ signum-start --call N0CALL
 [details](docs/md/radio-ic7300.md#zero-effort-set-up)). To use the radio with a hardware modem on its ACC socket instead, and back, there is a second
 set-up ([details](docs/md/radio-ic7300.md#using-the-radio-with-an-external-modem-instead)).
 
+A **Yaesu FT-891 with a Digirig** (the radio's USB cable for CAT, the Digirig on its rear DATA jack) is set up the
+same way, after a backup of every setting it has
+([details](docs/md/radio-ft891.md)):
+
+```
+signum --configure-my-ft891-and-overwrite-its-settings --ft891-power 25
+signum-start --call N0CALL
+```
+
 Connect Pat: in Pat's `config.json`
 
 ```json
@@ -212,11 +246,12 @@ radio itself.
 
 The [user guide](docs/md/README.md):
 
+- [Release history](docs/md/releases.md): what each version added and fixed
 - [Installing](docs/md/install.md) and [Getting started](docs/md/getting-started.md)
 - [The GUI and the TUI](docs/md/gui.md), [the LCD front panel](docs/md/lcd.md) and [its wiring](docs/md/display.md)
 - [Connecting programs](docs/md/connections.md): Pat, gateways and listeners (`PDuplex 1`), telnet, the VARA-style interface, WebSocket, logins
 - [Radio set-up](docs/md/radio-setup.md): sound card, PTT, levels, calibration;
-  the [Icom IC-7300](docs/md/radio-ic7300.md) step by step
+  the [Icom IC-7300](docs/md/radio-ic7300.md) and the [Yaesu FT-891 with a Digirig](docs/md/radio-ft891.md) step by step
 - [Modes and speed levels](docs/md/modes.md), [Console commands and host mode](docs/md/commands.md)
 - [Hardware and performance](docs/md/performance.md): real-time priority, CPU clock, CPU health
 - [Running Signum](docs/md/running.md) (systemd service), [Command-line options and the settings file](docs/md/options.md)

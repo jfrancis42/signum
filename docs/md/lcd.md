@@ -19,7 +19,7 @@ The panel needs the WebSocket on (`--ws`, the default `127.0.0.1:8770`).
 
 | Where | What |
 |---|---|
-| top bar | your call, the UTC clock, the **CPU** lamp (green: keeping up, amber: busy, red blinking: starved; [the CPU health lamp](performance.md)), the **TNC** lamp (green: connected to Signum's WebSocket, red: not) |
+| top bar | your call, the **UTC** and **local** clocks (bright blue, a vintage VFD look, so they read at a glance), the **CPU** lamp (green: keeping up, amber: busy, red blinking: starved; [the CPU health lamp](performance.md)), the **TNC** lamp (green: connected to Signum's WebSocket, red: not) |
 | display | the GUI's two-line display: the link state (`---STBY---`, `CALL N0BBB`, `P3 N0BBB`) and `OUTGOING` / `INCOMING` during a call or link, your call in standby; `NO CONNECTION TO THE TNC` while Signum cannot be reached |
 | Channel, Link | Free/Busy, Connect/Call, Send/Chg-over, Traffic/Error, TX: the GUI's lamps, lit by the same rules ([The front panel](gui.md#the-front-panel)) |
 | RX audio | Low, OK, High/Clip ([Receive audio level](gui.md#receive-audio-level)) |

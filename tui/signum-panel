@@ -16,7 +16,7 @@ the two-line dot-matrix display (the GUI's own 5x7 font and geometry), the lamps
 Connect/Call, Send/Chg-over, Traffic/Error, TX, the RX audio lamps (Low, OK, High/Clip), the mode lamps
 P1 P2 P3 with the speed level each way (TX, RX), the encryption state (a build with encryption only),
 and three readouts: link quality, frequency offset, CPU temperature (with its lamp: amber from 70 C,
-red from 80 C). The top bar: our call, the UTC clock, the CPU lamp (green OK, amber busy, red starved,
+red from 80 C). The top bar: our call, the UTC and local clocks (VFD blue), the CPU lamp (green OK, amber busy, red starved,
 blinking) and the TNC lamp (green: connected to the TNC's WebSocket).
 
 The lamp rules are signum-tui's (loaded from the same directory), so the three front ends agree.
@@ -83,6 +83,9 @@ LED = {"off": (0x28, 0x30, 0x28), "green": (0x3d, 0xff, 0x74), "red": (0xff, 0x3
 LABEL = {"g": (0x8f, 0xe9, 0xa8), "r": (0xff, 0x9a, 0x92), "y": (0xff, 0xe0, 0x8a), "n": (225, 232, 240)}
 CAP = (220, 228, 236, 140)
 SEG_ON, SEG_OFF = (0xff, 0x3b, 0x2f), (0x2c, 0x0c, 0x0a)
+SEG_HOT = (255, 150, 120)                 # the hot core of a lit red segment
+# the clocks: a vintage VFD look (bright cyan-blue on near-black), far easier to read than the red readouts
+CLOCK_ON, CLOCK_OFF, CLOCK_HOT = (0x4c, 0xd4, 0xff), (0x0a, 0x17, 0x22), (0xd2, 0xf2, 0xff)
 DOT_OFF = (0x0f, 0x22, 0x16)
 CRYPTO_COL = {"green": (0x5d, 0xff, 0x8c), "yellow": (0xff, 0xd2, 0x3a), "red": (0xff, 0x5a, 0x4f), "dim": (0x6f, 0x7d, 0x8a)}
 
@@ -400,10 +403,11 @@ def seg_draw(d, ox, oy, cells, k, lit_fill, off_fill, colon_lit, only_lit=False)
         x += CELL_P
 
 
-def seg_cell_sprite(ch, dp, dh, fx, fy):
+def seg_cell_sprite(ch, dp, dh, fx, fy, col=SEG_ON, hot=SEG_HOT):
     """One lit digit cell (or a colon: ch ":") of a readout, glow included, cached; drawn at the sub-pixel offset
-    (fx, fy) (quarter pixels) so that it lands exactly on the dark segments under it. Its origin at (m, m)."""
-    key = ("seg", ch, dp, dh, fx, fy)
+    (fx, fy) (quarter pixels) so that it lands exactly on the dark segments under it. Its origin at (m, m).
+    col/hot: the segment colour and its hot core (the clock passes VFD blue; the readouts keep red)."""
+    key = ("seg", ch, dp, dh, fx, fy, col)
     if key in _sprites:
         return _sprites[key]
     k = dh / 22 * S
@@ -412,22 +416,22 @@ def seg_cell_sprite(ch, dp, dh, fx, fy):
     w, h = round(seg_width(cells, k)) + (2 * m + 1) * S, round(22 * k) + (2 * m + 1) * S
     shape = Image.new("L", (w, h), 0)
     seg_draw(ImageDraw.Draw(shape), (m + fx) * S, (m + fy) * S, cells, k, 255, None, True, only_lit=True)
-    img = Image.new("RGBA", (w, h), SEG_ON + (0,))
+    img = Image.new("RGBA", (w, h), col + (0,))
     img.putalpha(shape.filter(ImageFilter.GaussianBlur(max(1.0, 0.9 * k))).point(lambda v: v * 170 // 255))
-    core = Image.new("RGBA", (w, h), SEG_ON + (255,))
+    core = Image.new("RGBA", (w, h), col + (255,))
     core.putalpha(shape)
     img.alpha_composite(core)
     # a hot core: the middle of each segment a little lighter
-    hot = Image.new("RGBA", (w, h), (255, 150, 120, 255))
-    hot.putalpha(shape.filter(ImageFilter.MinFilter(5)).point(lambda v: v * 70 // 255))
-    img.alpha_composite(hot)
+    hotimg = Image.new("RGBA", (w, h), hot + (255,))
+    hotimg.putalpha(shape.filter(ImageFilter.MinFilter(5)).point(lambda v: v * 70 // 255))
+    img.alpha_composite(hotimg)
     out = (downsample(img), m)
     _sprites[key] = out
     return out
 
 
-def seg_blit(img, sx, sy, text, n, dh):
-    """The lit cells of a readout whose dark cells are at (sx, sy)."""
+def seg_blit(img, sx, sy, text, n, dh, col=SEG_ON, hot=SEG_HOT):
+    """The lit cells of a readout whose dark cells are at (sx, sy). col/hot: the segment colour (clock = blue)."""
     cells = seg_cells(text, n)
     k = dh / 22
     lit = bool(str(text).strip(" :"))
@@ -438,7 +442,7 @@ def seg_blit(img, sx, sy, text, n, dh):
             px, py = sx + (x - 2) * k, sy
             ix, iy = math.floor(px), math.floor(py)
             fx, fy = round((px - ix) * S) / S, round((py - iy) * S) / S
-            spr, m = seg_cell_sprite(":" if colon else c["d"], c.get("dp", False), dh, fx, fy)
+            spr, m = seg_cell_sprite(":" if colon else c["d"], c.get("dp", False), dh, fx, fy, col, hot)
             img.paste(spr, (ix - m, iy - m), spr)
         x += COLON_P if colon else CELL_P
 
@@ -521,15 +525,17 @@ def background(lay):
                     cx = ox + ch * (DM["cols"] * p + DM["gap"]) + k * p + p / 2
                     cy = oy + line * (DM["rows"] * p + DM["lgap"]) + r * p + p / 2
                     d.ellipse(sc((cx - 1.85, cy - 1.85, cx + 1.85, cy + 1.85)), fill=DOT_OFF)
-    # the UTC clock (top bar): a small seven-segment window
+    # the clocks (top bar): UTC and local side by side, a vintage VFD blue so they read at a glance
     cells = seg_cells("88:88:88", 6)
     k = 13 / 22
     cw = seg_width(cells, k) + 8
-    cx0 = (W - cw) / 2 - 6
-    lay.segs["clock"] = (cx0 + 4, 4.5, 6, 13, "88:88:88")
-    window(big, (cx0, 2, cx0 + cw, 22), 3, (0x12, 0x04, 0x04), (0x1a, 0x07, 0x06))
-    seg_draw(d, (cx0 + 4) * S, 4.5 * S, cells, k * S, SEG_OFF, SEG_OFF, False)
-    engraved(big, cx0 + cw + 15, 7, "UTC", 10, 1.2)
+    lblw, gap = 24, 14                        # room for each "UTC"/"LCL" label, and between the two clocks
+    cx0 = round((W - (2 * cw + 2 * lblw + gap)) / 2) + 6   # centred between our call (left) and the CPU/TNC lamps (right)
+    for seg_key, cx, lab in (("clock", cx0, "UTC"), ("clock_local", cx0 + cw + lblw + gap, "LCL")):
+        lay.segs[seg_key] = (cx + 4, 4.5, 6, 13, "88:88:88")
+        window(big, (cx, 2, cx + cw, 22), 3, (0x05, 0x0c, 0x14), (0x08, 0x12, 0x1c))
+        seg_draw(d, (cx + 4) * S, 4.5 * S, cells, k * S, CLOCK_OFF, CLOCK_OFF, False)
+        engraved(big, cx + cw + 12, 7, lab, 10, 1.2)
     # the top bar's lamps: CPU and TNC
     f = font(LABEL_PX * S, *COND_BOLD)
     for key, label, x in (("CPU", "CPU", 386), ("TNC", "TNC", 436)):
@@ -633,6 +639,7 @@ def view(st, now):
     v = {"live": live}
     v["mycall"] = d.get("mycall") or st.mycall or ""
     v["clock"] = time.strftime("%H:%M:%S", time.gmtime(now))
+    v["clock_local"] = time.strftime("%H:%M:%S", time.localtime(now))
     if live:
         role = d.get("role")
         second = ("OUTGOING" if role == "caller" else "INCOMING" if role == "callee" else "") \
@@ -708,9 +715,12 @@ class Renderer:
                 img.paste(spr, (round(cx - dd / 2 - m), round(cy - dd / 2 - m)), spr)
         # the readouts, the level windows and the clock
         for key, (sx, sy, n, dh, _) in lay.segs.items():
-            text = v["clock"] if key == "clock" else v.get(key, "")
+            text = v.get(key, "")
             if text != "":
-                seg_blit(img, sx, sy, text, n, dh)
+                if key.startswith("clock"):
+                    seg_blit(img, sx, sy, text, n, dh, CLOCK_ON, CLOCK_HOT)
+                else:
+                    seg_blit(img, sx, sy, text, n, dh)
         # the encryption window: the state in its colour
         if lay.cr_win:
             x0, y0, x1, y1 = lay.cr_win

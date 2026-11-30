@@ -13,7 +13,7 @@ prefix=${1:-/usr/local}
 if [ "$prefix" = /usr ]; then etc=/etc; else etc=$prefix/etc; fi
 
 if [ $un = yes ]; then
-	rm -f "$prefix/bin/signum" "$prefix/bin/signum-start" "$prefix/bin/signum-loopback" "$prefix/share/man/man1/signum.1.gz"
+	rm -f "$prefix/bin/signum" "$prefix/bin/signum-start" "$prefix/bin/signum-loopback" "$prefix/bin/signum-gps-time-setup" "$prefix/share/man/man1/signum.1.gz"
 	rm -rf "$prefix/share/signum" "$prefix/share/doc/signum"
 	rm -f "$etc/signum/calibration.conf"; rmdir "$etc/signum" 2>/dev/null || true
 	echo "Signum removed from $prefix"
@@ -22,7 +22,7 @@ fi
 
 mkdir -p "$prefix/bin" "$prefix/share/man/man1" "$prefix/share/doc" "$etc/signum"
 install -m 755 "$here/usr/bin/signum" "$prefix/bin/signum"
-for s in signum-start signum-loopback; do
+for s in signum-start signum-loopback signum-gps-time-setup; do
 	sed "s|^datadir=/usr/share/signum|datadir=$prefix/share/signum|" "$here/usr/bin/$s" > "$prefix/bin/$s"
 	chmod 755 "$prefix/bin/$s"
 done

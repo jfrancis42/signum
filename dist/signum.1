@@ -30,6 +30,18 @@ Host-mode serial interface (default /tmp/ttysignum0; \fBnone\fR: no pty).
 .BI \-\-alsa " DEV"
 Sound card (for example plughw:CARD=CODEC), 48 kHz mono.
 .TP
+.BI \-\-alsa\-mixer " NAME=VALUE;..."
+Mixer controls of that sound card set at every start (on/off, a number or max),
+for an interface that forgets them when unplugged (a Digirig).
+.TP
+.BI \-\-rig\-freq " HOST:PORT"
+The front panel's radio frequency from Hamlib's rigctld there, for a radio
+keyed some other way (RTS); read in standby only, never set.
+.TP
+.BI \-\-radio " auto|ic7300|ft891|none"
+Whose own options to use: those in radio\-NAME.conf beside the settings file;
+auto: the radio plugged in, told by its USB serial chip.
+.TP
 .BI \-\-audio\-in " F " \-\-audio\-out " F"
 Lockstep FIFO audio link instead (tests, a second instance).
 .TP
@@ -279,6 +291,42 @@ Which radio, when more than one is plugged in.
 .TP
 .B \-\-i\-understand\-this\-overwrites\-my\-ic7300\-settings
 For scripts: confirm the set-up or restore without typing YES.
+.SS Yaesu FT-891 set-up (with a Digirig)
+One action each, then Signum exits. None changes the frequency or the memory
+channels, and none transmits.
+.TP
+.B \-\-detect\-ft891
+Find the FT-891 (its CP2105 USB port, the CAT rate) and a Digirig, and print
+what the set-up would change. Reads only.
+.TP
+.B \-\-backup\-ft891\-settings
+Save every setting of the radio (all menu items but RESET, the operating
+settings, both VFOs, the memory channels) to
+~/.config/signum/ft891-backup-SERIAL-TIME.conf. Changes nothing.
+.TP
+.B \-\-configure\-my\-ft891\-and\-overwrite\-its\-settings
+RECONFIGURE the radio for Signum over CAT (plain USB, SSB MIC SELECT REAR,
+SSB BFO USB, SSB PTT SELECT DAKY, 3 kHz width, processor, MIC EQ, NB, DNR, DNF,
+notch, VOX and split off, AGC MID), each setting read back, after such a backup
+and your typed YES; then write alsa, alsa\-mixer, ptt, tx\-gain, no\-autocal, rig\-freq and
+autocal\-max\-ms into radio\-ft891.conf, and radio = auto into the settings file.
+.TP
+.BI \-\-ft891\-ptt " digirig|usb"
+Keying: the Digirig's RTS on the rear DATA jack's PTT pin (default), or RTS
+of the radio's own USB keying port.
+.TP
+.BI \-\-ft891\-power " W"
+With the set-up: also set the transmit power in USB (5\-100 W).
+.TP
+.BI \-\-restore\-ft891\-settings " FILE"
+Write such a backup back: every menu item and operating setting that differs,
+each read back, after your typed YES.
+.TP
+.BI \-\-ft891\-serial " N"
+Which radio (its CP2105's USB serial number), when more than one is plugged in.
+.TP
+.B \-\-i\-understand\-this\-overwrites\-my\-ft891\-settings
+For scripts: confirm the set-up or restore without typing YES.
 .SH FILES
 .TP
 .I ~/.config/signum/signum.conf
@@ -287,6 +335,14 @@ Settings read at start (see \-\-config); written 0600 by the GUI.
 .I ~/.config/signum/ic7300-backup-SERIAL-TIME.conf
 An IC-7300's settings saved by the set-up (or \-\-backup\-ic7300\-settings);
 \-\-restore\-ic7300\-settings writes them back.
+.TP
+.I ~/.config/signum/ft891-backup-SERIAL-TIME.conf
+An FT-891's settings, all of them, saved by its set-up (or
+\-\-backup\-ft891\-settings); \-\-restore\-ft891\-settings writes them back.
+.TP
+.I ~/.config/signum/radio-NAME.conf
+A radio's own options (sound card, mixer, PTT, TX gain, calibration and tuning
+options), used with radio = NAME or radio = auto in the settings file.
 .TP
 .I ~/.config/signum/keys/
 Encryption keys: station.key (the private key, 0600), peers, psk, received.

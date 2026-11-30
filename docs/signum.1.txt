@@ -26,6 +26,19 @@ OPTIONS
      --alsa DEV
             Sound card (for example plughw:CARD=CODEC), 48 kHz mono.
 
+     --alsa-mixer NAME=VALUE;...
+            Mixer controls of that sound card set at every start (on/off, a num‐
+            ber or max), for an interface that forgets them  when  unplugged  (a
+            Digirig).
+
+     --rig-freq HOST:PORT
+            The front panel's radio frequency from Hamlib's rigctld there, for a
+            radio keyed some other way (RTS); read in standby only, never set.
+
+     --radio auto|ic7300|ft891|none
+            Whose  own  options to use: those in radio-NAME.conf beside the set‐
+            tings file; auto: the radio plugged in, told by its USB serial chip.
+
      --audio-in F --audio-out F
             Lockstep FIFO audio link instead (tests, a second instance).
 
@@ -287,6 +300,45 @@ OPTIONS
      --i-understand-this-overwrites-my-ic7300-settings
             For scripts: confirm the set-up or restore without typing YES.
 
+   Yaesu FT-891 set-up (with a Digirig)
+     One  action each, then Signum exits. None changes the frequency or the mem‐
+     ory channels, and none transmits.
+
+     --detect-ft891
+            Find the FT-891 (its CP2105 USB port, the CAT rate) and  a  Digirig,
+            and print what the set-up would change. Reads only.
+
+     --backup-ft891-settings
+            Save every setting of the radio (all menu items but RESET, the oper‐
+            ating   settings,   both  VFOs,  the  memory  channels)  to  ~/.con‐
+            fig/signum/ft891-backup-SERIAL-TIME.conf. Changes nothing.
+
+     --configure-my-ft891-and-overwrite-its-settings
+            RECONFIGURE the radio for Signum over CAT (plain USB, SSB MIC SELECT
+            REAR, SSB BFO USB, SSB PTT SELECT DAKY, 3 kHz width, processor,  MIC
+            EQ,  NB,  DNR, DNF, notch, VOX and split off, AGC MID), each setting
+            read back, after such a backup and your typed YES; then write  alsa,
+            alsa-mixer,  ptt,  tx-gain,  no-autocal, rig-freq and autocal-max-ms
+            into radio-ft891.conf, and radio = auto into the settings file.
+
+     --ft891-ptt digirig|usb
+            Keying: the Digirig's RTS on the rear DATA jack's PTT pin (default),
+            or RTS of the radio's own USB keying port.
+
+     --ft891-power W
+            With the set-up: also set the transmit power in USB (5-100 W).
+
+     --restore-ft891-settings FILE
+            Write such a backup back: every menu item and operating setting that
+            differs, each read back, after your typed YES.
+
+     --ft891-serial N
+            Which radio (its CP2105's USB serial number), when more than one  is
+            plugged in.
+
+     --i-understand-this-overwrites-my-ft891-settings
+            For scripts: confirm the set-up or restore without typing YES.
+
 FILES
      ~/.config/signum/signum.conf
             Settings read at start (see --config); written 0600 by the GUI.
@@ -295,44 +347,53 @@ FILES
             An  IC-7300's  settings saved by the set-up (or --backup-ic7300-set‐
             tings); --restore-ic7300-settings writes them back.
 
+     ~/.config/signum/ft891-backup-SERIAL-TIME.conf
+            An  FT-891's  settings,  all  of  them,  saved  by  its  set-up  (or
+            --backup-ft891-settings); --restore-ft891-settings writes them back.
+
+     ~/.config/signum/radio-NAME.conf
+            A  radio's own options (sound card, mixer, PTT, TX gain, calibration
+            and tuning options), used with radio = NAME or radio = auto  in  the
+            settings file.
+
      ~/.config/signum/keys/
-            Encryption keys: station.key (the private key,  0600),  peers,  psk,
+            Encryption  keys:  station.key  (the private key, 0600), peers, psk,
             received.
 
      ~/.config/signum/calibration.conf
-            Timing  calibration;  a commented sample is in the system configura‐
+            Timing calibration; a commented sample is in the  system  configura‐
             tion directory (signum/calibration.conf).
 
      share/signum/www, share/signum/tui
             The GUI and the terminal front panel.
 
 NOTES
-     Real-time scheduling needs setcap cap_sys_nice,cap_ipc_lock+ep on  the  bi‐
-     nary;  make and make install set it (cap_sys_nice,cap_ipc_lock+ep) when run
+     Real-time  scheduling  needs setcap cap_sys_nice,cap_ipc_lock+ep on the bi‐
+     nary; make and make install set it (cap_sys_nice,cap_ipc_lock+ep) when  run
      as root or with password-less sudo, make rt otherwise.
 
-     CPU health. Signum tells when this computer is not keeping up with the  au‐
-     dio  and  the  decodes (information only; CPUadapt is the one control). The
-     state is OK, BUSY or STARVED, from playback underruns and  capture  stalls,
-     late  or thin decodes, computer back-off steps, SL1 rescues and late trans‐
-     mit audio in the last minute (start-up hiccups are  ignored;  it  does  not
-     flap).  It shows as a lamp on the GUI panel (reason in its tooltip), on the
-     TUI's top line, as the console command CPULoad, as the  cpu  field  of  the
-     WebSocket  panel message, and as a [cpu] log line on every change that says
-     what is late, which of no real-time priority, a CPU clock  that  cannot  be
-     held  up  and  other  load apply here, and what to do: stop other programs,
-     make rt, the signum-cpufreq.service unit, or a faster computer.  Only  with
+     CPU  health. Signum tells when this computer is not keeping up with the au‐
+     dio and the decodes (information only; CPUadapt is the  one  control).  The
+     state  is  OK, BUSY or STARVED, from playback underruns and capture stalls,
+     late or thin decodes, computer back-off steps, SL1 rescues and late  trans‐
+     mit  audio  in  the  last minute (start-up hiccups are ignored; it does not
+     flap). It shows as a lamp on the GUI panel (reason in its tooltip), on  the
+     TUI's  top  line,  as  the console command CPULoad, as the cpu field of the
+     WebSocket panel message, and as a [cpu] log line on every change that  says
+     what  is  late,  which of no real-time priority, a CPU clock that cannot be
+     held up and other load apply here, and what to  do:  stop  other  programs,
+     make  rt,  the signum-cpufreq.service unit, or a faster computer. Only with
      --alsa.
 
 COPYRIGHT
-     Copyright  (C)  2026  Jeff Francis, N0GQ.  Signum is licensed under the GNU
-     GPL  version  3  or   later   (GPL-3.0-or-later,   <https://www.gnu.org/li‐
-     censes/gpl-3.0.html>).   This  is free software: you are free to change and
+     Copyright (C) 2026 Jeff Francis, N0GQ.  Signum is licensed  under  the  GNU
+     GPL   version   3   or  later  (GPL-3.0-or-later,  <https://www.gnu.org/li‐
+     censes/gpl-3.0.html>).  This is free software: you are free to  change  and
      redistribute it.  There is NO WARRANTY, to the extent permitted by law.  It
      uses ALSA's libasound (LGPL-2.1-or-later), dynamically linked.
 
 SEE ALSO
-     README.md and the user guide in docs/  (docs/md/README.md)  in  the  source
+     README.md  and  the  user  guide in docs/ (docs/md/README.md) in the source
      tree; the licence text is the file COPYING.
 
 Signum                                2026                             SIGNUM(1)

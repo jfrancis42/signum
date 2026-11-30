@@ -47,7 +47,7 @@ Maintainer: Jeff Francis, N0GQ <https://github.com/jfrancis42/signum>
 Installed-Size: $size
 Depends: $shlibs, libcap2-bin, passwd
 Recommends: python3, alsa-utils, python3-pil, fonts-dejavu-core
-Suggests: pat, libhamlib-utils
+Suggests: pat, libhamlib-utils, chrony, gpsd
 Section: hamradio
 Priority: optional
 Homepage: https://github.com/jfrancis42/signum

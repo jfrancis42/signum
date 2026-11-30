@@ -115,6 +115,51 @@ do not fully trust, set logins (`--web-auth`, `--ws-auth`, `--telnet-auth`,
 [Logins and security](connections.md#logins-and-security)). Keep `rigctld` on
 `127.0.0.1`.
 
+### Two radios: the right one at every start
+
+With more than one radio (an IC-7300 and an FT-891, say), let the services follow the radio that is plugged
+in, at boot and when you swap them:
+
+- **Signum:** `radio = auto` in the settings file, each radio's own options in `radio-NAME.conf`
+  ([More than one radio](options.md#more-than-one-radio)), and **no** `--ptt` or `--alsa` on the unit's command
+  line (they would win for every radio). If Signum starts before the radio's USB devices are there, `auto`
+  finds none, Signum stops for want of a sound card, and the unit's `Restart=on-failure` starts it again 5 s
+  later. After swapping radios, `systemctl restart signum`.
+- **rigctld:** one unit per radio, each bound to its radio's USB serial port with `BindsTo=`, `After=` and
+  `WantedBy=` the port's device unit (`systemd-escape --path --suffix=device /dev/serial/by-id/...`): systemd
+  starts it when the port appears and stops it when it goes. Both listen on `127.0.0.1:4532`, so Pat's one rig
+  entry works with either. The example `rigctld-ft891.service` is written this way; `rigctld-signum.service`
+  (the IC-7300's) can be changed the same way. Do not list them in `signum.service`'s `Wants=` (only in
+  `After=`): Signum would then try to start the absent radio's rigctld too.
+- **Pat:** unchanged.
+
+## The clock: network first, GPS when there is none
+
+P1/P2/P3 links do not need the computer's clock: their timing comes from the signals. Winlink does: message
+dates, and the gateway's view of them, come from it. A Raspberry Pi has no clock battery, and in the field with no
+internet it starts with the time it last saw. A USB GPS fixes that, and `signum-gps-time-setup` sets it up (opt-in:
+the package only suggests chrony and gpsd):
+
+```
+sudo signum-gps-time-setup                 # USB GPS receivers that gpsd's own rules know
+sudo signum-gps-time-setup --device /dev/serial/by-id/usb-u-blox_...-if00   # a given port
+signum-gps-time-setup --check              # where the time comes from now
+sudo signum-gps-time-setup --undo          # remove its configuration (the packages stay)
+```
+
+It installs **chrony** (the time daemon; it replaces systemd-timesyncd) and **gpsd** if they are missing, and adds
+the GPS to chrony beside the distribution's network servers (`/etc/chrony/conf.d/signum-gps.conf`): the GPS's
+NMEA time (good to about 0.1 s) and its PPS pulse (to the microsecond, when the receiver and its wiring give one).
+chrony uses the network servers while they answer and the GPS when they do not, and steps a clock that is far off
+at the first good source. gpsd is set to start at boot and read the GPS with no client attached (`-n`, which
+chrony needs). A GPS reference clock configured already is left as it is.
+
+It refuses a `--device` that is a radio's or a Digirig's serial port (an IC-7300's, a CP2105, or a serial chip with
+a C-Media sound card beside it): gpsd opening such a port raises RTS and could key the radio. gpsd's own udev rules
+in Debian leave Silicon Labs CP210x chips alone for the same reason; do not enable those lines.
+
+Pat can read the station's position from the same gpsd (Pat's `"gpsd"` setting). Signum does not use gpsd.
+
 Use your own `pat@.service` instead only if nothing else is attached to it:
 Pat's packaged template runs `pat http` with Pat's default `config.json`.
 

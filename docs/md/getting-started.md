@@ -75,6 +75,16 @@ you to type `YES`; it never changes the power or frequency):
 ([Zero-effort set-up](radio-ic7300.md#zero-effort-set-up); the GUI has the
 same as **Configure » Radio & audio » Set up my IC-7300…**.)
 
+**A Yaesu FT-891 with a Digirig** (the radio's USB cable for CAT, the
+Digirig on its rear DATA jack): the same, over CAT; it saves every setting
+the radio has first, and sets the power only when asked
+([Yaesu FT-891](radio-ft891.md)):
+
+```
+./build/signum --configure-my-ft891-and-overwrite-its-settings --ft891-power 25
+./signum-start --call N0CALL
+```
+
 `signum-start` starts `signum` and the terminal front panel (TUI) together
 and prints the GUI's address:
 

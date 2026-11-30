@@ -5,13 +5,20 @@ radio's audio, a way to key the transmitter (PTT), and correct audio levels.
 It does not tune the radio or change its mode; set the frequency on the radio
 or with your own rig-control program.
 
-For the **Icom IC-7300** (built-in USB sound card and USB keying) every
-setting on the radio, in Linux and in Signum is on its own page:
-[Icom IC-7300](radio-ic7300.md). Signum can also set an IC-7300 up by
-itself over CI-V, after a backup of the radio's settings:
-`signum --configure-my-ic7300-and-overwrite-its-settings` ([Zero-effort
-set-up](radio-ic7300.md#zero-effort-set-up)). It is the one radio Signum
-changes; for any other radio the settings below are yours to make.
+Two radios are tested on the air and have a page of their own with every
+setting on the radio, in Linux and in Signum, both by hand and done for you:
+
+- the **Icom IC-7300** (built-in USB sound card and USB keying):
+  [Icom IC-7300](radio-ic7300.md). Signum sets it up over CI-V, after a
+  backup of its settings: `signum --configure-my-ic7300-and-overwrite-its-settings`
+  ([Zero-effort set-up](radio-ic7300.md#zero-effort-set-up));
+- the **Yaesu FT-891 with a Digirig** on its rear DATA jack:
+  [Yaesu FT-891](radio-ft891.md). Signum sets it up over CAT, after a
+  backup of every setting it has: `signum --configure-my-ft891-and-overwrite-its-settings`
+  ([Zero-effort set-up](radio-ft891.md#zero-effort-set-up)).
+
+They are the only radios Signum changes; for any other radio the settings
+below are yours to make.
 
 ## The radio
 

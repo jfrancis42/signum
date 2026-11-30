@@ -402,6 +402,9 @@ body:not(.crypto) .crypto-only { display: none !important; }
     <div class="segwin" id="ro_tf"></div><span class="unit">&deg;F</span>
     <i class="led sm" id="L_hot"></i>
   </div>
+  <div class="cputemp" id="gpsgrp" style="display:none" title="GPS (from gpsd): red no GPS, yellow a receiver but no lock, green locked">
+    <span class="cap">GPS</span><i class="led sm" id="L_gps"></i>
+  </div>
   <div class="cputemp" id="cpugrp" data-tip tabindex="0" title="CPU: is this computer keeping up with the audio and the decodes? Green: yes. Yellow (busy) and red (starved): the audio loop or the decodes run late (with CPUadapt on, CPU-bound extras are left out meanwhile). Hover or tap for the reason.">
     <span class="cap" id="cpucap">Computer</span><i class="led sm" id="L_cpu"></i>
   </div>
@@ -1123,6 +1126,10 @@ function cpuHealth(st) {
   const c = online && st && st.cpu && typeof st.cpu === "object" ? st.cpu : null, state = c ? c.state : "";
   setLed(D("L_cpu"), state === "ok" ? "green" : state === "busy" ? "yellow" : state === "starved" ? "red" : "off");
   D("L_cpu").classList.toggle("blink", state === "starved");
+  // the GPS status lamp (--gps): shown only when the panel carries a gps colour
+  const g = online && st && (st.gps === "red" || st.gps === "yellow" || st.gps === "green") ? st.gps : null;
+  D("gpsgrp").style.display = g ? "" : "none";
+  if (g) setLed(D("L_gps"), g);
   const bad = state === "busy" || state === "starved", ap = c && Array.isArray(c.applies) && c.applies.length ? c.applies.join("; ") : "";
   const fb = c && Array.isArray(c.fallbacks) && c.fallbacks.length ? " Fallback (CPUadapt): " + c.fallbacks.join("; ") + "." : "";
   D("cpucap").textContent = bad ? "CPU " + state : "Computer";

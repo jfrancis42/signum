@@ -77,6 +77,7 @@ public:
 		bool transmitting = false;    // the modem keys the transmitter now
 		bool snr_valid = false;       // snr_db: the received signal's SNR on a link
 		double snr_db = 0;
+		size_t rx_bytes = 0, tx_bytes = 0;   // cumulative for the current link (0 in standby)
 	};
 	virtual LinkState link_state() const { return LinkState(); }
 	// Answer incoming calls (the default) or not (VARA's LISTEN OFF); kept across station rebuilds.

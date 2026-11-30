@@ -31,6 +31,7 @@ struct PanelOut {
 	// The radio's frequency (Hz) from the rig control the PTT uses (src/radio/ptt.hpp, rig:): set by the program;
 	// < 0: no rig control, 0: not known (yet, or no answer for 10 s). The panel's "freq_khz".
 	double rig_hz = -1;
+	std::string gps;                                 // the GPS lamp colour ("red"/"yellow"/"green"), or "" for no lamp (--gps off)
 	bool open(const char *path) { f = std::fopen(path, "w"); return f != nullptr; }
 	// settings: the station's MODEM settings (OFDM build), shown by the TUI.
 	template <class S> void update(const S &st, double t, const std::string &settings = "")
@@ -91,6 +92,7 @@ struct PanelOut {
 			j += a;
 			if (rig_hz > 0) { std::snprintf(a, sizeof a, ",\"freq_khz\":%.2f", rig_hz / 1000.0); j += a; }
 			else j += ",\"freq_khz\":null";
+			if (!gps.empty()) j += ",\"gps\":\"" + gps + "\"";   // the GPS status lamp (--gps)
 		}
 		const auto &ps = st.panel_stats();
 		auto letters = [](const std::array<int, 5> &c) { std::string r; for (int k = 0; k < 5; k++) r += (k ? "," : "") + std::to_string(c[size_t(k)]); return r; };

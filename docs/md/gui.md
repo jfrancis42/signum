@@ -34,6 +34,7 @@ at the end of the address (http://127.0.0.1:8770/#terminal).
 | **Signum · CALL**, **P1/P2/P3** | the program, your call sign and the modes |
 | **CPU temp** | the computer's CPU temperature in °C and °F, with a lamp: amber from 70 °C, red from 80 °C. `--.-` when the system does not report a temperature |
 | **Computer** lamp | CPU health: green OK, yellow BUSY, red and blinking STARVED. Hover over it (or tap it) for the reason. See [CPU health](performance.md#cpu-health-ok-busy-starved) |
+| **GPS** lamp | only when `--gps` is on: red no GPS, yellow a receiver but no lock, green locked (from gpsd). See [`--gps`](options.md#audio-and-radio) |
 | **t ... s** | Signum's own clock: seconds of audio since it started |
 | **About** | version, build date and licence |
 | connection pill | `connected`, or `disconnected · retrying` while the page cannot reach Signum (it reconnects by itself) |
@@ -248,7 +249,10 @@ It also stops a call in progress. With no link and no call it does nothing.
   at the left edge shows rows heard while we were transmitting.
 - **Links · this run:** each link since Signum started, newest first: when,
   station, role (caller or callee), mode, best and last level, duration,
-  characters in and out. Not kept across restarts.
+  characters in and out. This list is this run only, but every link is also
+  appended to the persistent [station log](options.md#logging-and-events)
+  (`~/.local/state/signum/stationlog.jsonl`, on unless `--station-log off`),
+  which does survive restarts.
 - **Received text and commands:** received link text; the line below sends
   either a **terminal command** (e.g. `MYcall`, `MYLevel 2`, `C N0CALL`, `D`)
   or, switched to **Send text**, text for the link. In Listen mode, other

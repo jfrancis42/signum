@@ -1,0 +1,164 @@
+// gps.hpp: the GPS status lamp's data source. A gpsd client on a thread of its own (the rig_freq.hpp pattern:
+// non-blocking to the audio loop), feeding the red/yellow/green logic of GpsStatus. The front panel's lamp
+// (LCD and web GUI) reads the colour from the panel JSON.
+//
+//   red    = no GPS        (can't reach gpsd, or gpsd reports no receiver)
+//   yellow = GPS, no lock  (a receiver is present but no 2D/3D fix, or the last fix is stale)
+//   green  = locked        (TPV mode >= 2, fresh)
+//
+// gpsd: connect to HOST:PORT (default 127.0.0.1:2947), send ?WATCH={"enable":true,"json":true}, read the
+// line-delimited JSON (DEVICES/DEVICE/TPV/SKY). Reconnect every ~5 s while gpsd is down (red meanwhile). The
+// status is recomputed on a ~1 s timer too, so a stale fix downgrades green->yellow without a new line.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+#pragma once
+
+#include "rigctl.hpp"          // tcp_connect
+
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+
+namespace signum {
+
+// ---- the red/yellow/green logic (pure, unit-tested) ----
+class GpsStatus {
+public:
+	double fix_stale_s = 5.0;
+
+	void on_connect() { connected_ = true; }
+	void on_disconnect() { connected_ = false; device_ = false; mode_ = 0; tpv_t_ = -1e9; }
+
+	void on_json(const std::string &s, double now)
+	{
+		const std::string cls = str_field(s, "class");
+		if (cls == "TPV") {
+			device_ = true;
+			const int m = int_field(s, "mode", -1);
+			if (m >= 0) mode_ = m;
+			tpv_t_ = now;
+		} else if (cls == "DEVICES") {
+			const size_t k = s.find("\"devices\"");
+			const size_t b = k == std::string::npos ? std::string::npos : s.find('[', k);
+			device_ = b != std::string::npos && s.find('{', b) != std::string::npos && s.find('{', b) < s.find(']', b);
+			if (!device_) { mode_ = 0; tpv_t_ = -1e9; }
+		} else if (cls == "DEVICE") {
+			device_ = true;
+		}
+	}
+
+	const char *status(double now) const
+	{
+		if (!connected_ || !device_) return "red";
+		if (mode_ >= 2 && now - tpv_t_ < fix_stale_s) return "green";
+		return "yellow";
+	}
+	int mode() const { return mode_; }
+
+private:
+	bool connected_ = false, device_ = false;
+	int mode_ = 0;
+	double tpv_t_ = -1e9;
+
+	static std::string str_field(const std::string &s, const char *name)
+	{
+		const std::string key = std::string("\"") + name + "\"";
+		size_t k = s.find(key);
+		if (k == std::string::npos) return "";
+		k = s.find(':', k + key.size());
+		if (k == std::string::npos) return "";
+		k = s.find('"', k);
+		if (k == std::string::npos) return "";
+		const size_t e = s.find('"', k + 1);
+		return e == std::string::npos ? "" : s.substr(k + 1, e - k - 1);
+	}
+	static int int_field(const std::string &s, const char *name, int dflt)
+	{
+		const std::string key = std::string("\"") + name + "\"";
+		size_t k = s.find(key);
+		if (k == std::string::npos) return dflt;
+		k = s.find(':', k + key.size());
+		if (k == std::string::npos) return dflt;
+		k++;
+		while (k < s.size() && (s[k] == ' ' || s[k] == '\t')) k++;
+		if (k >= s.size() || (s[k] != '-' && (s[k] < '0' || s[k] > '9'))) return dflt;
+		return std::atoi(s.c_str() + k);
+	}
+};
+
+// ---- the gpsd client thread ----
+class GpsReader {
+public:
+	~GpsReader() { stop(); }
+	// "HOST:PORT", ":PORT" or "PORT" (127.0.0.1); false if it cannot be parsed.
+	bool start(const std::string &spec)
+	{
+		std::string host = "127.0.0.1", port = spec;
+		const size_t c = spec.rfind(':');
+		if (c != std::string::npos) { if (c > 0) host = spec.substr(0, c); port = spec.substr(c + 1); }
+		char *e = nullptr;
+		const long p = std::strtol(port.c_str(), &e, 10);
+		if (port.empty() || *e || p <= 0 || p > 65535) return false;
+		host_ = host; port_ = int(p);
+		run_ = true;
+		th_ = std::thread([this] { loop(); });
+		return true;
+	}
+	void stop() { run_ = false; if (th_.joinable()) th_.join(); }
+
+	// "red" | "yellow" | "green"
+	const char *color() const { const int s = status_.load(); return s == 2 ? "green" : s == 1 ? "yellow" : "red"; }
+
+private:
+	std::string host_;
+	int port_ = 0;
+	std::atomic<bool> run_{false};
+	std::atomic<int> status_{0};   // 0 red, 1 yellow, 2 green
+	std::thread th_;
+
+	static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+	void publish(const GpsStatus &g) { const char *c = g.status(now()); status_ = c[0] == 'g' ? 2 : c[0] == 'y' ? 1 : 0; }
+
+	void loop()
+	{
+		int fd = -1;
+		double next_try = 0;
+		std::string buf;
+		GpsStatus g;
+		while (run_) {
+			if (fd < 0) {
+				if (now() < next_try) { std::this_thread::sleep_for(std::chrono::milliseconds(200)); continue; }
+				next_try = now() + 5.0;
+				fd = radio::tcp_connect(host_, port_, 1000);
+				if (fd < 0) { g.on_disconnect(); publish(g); continue; }
+				const char *watch = "?WATCH={\"enable\":true,\"json\":true}\n";
+				if (::send(fd, watch, std::strlen(watch), MSG_NOSIGNAL) < 0) { ::close(fd); fd = -1; continue; }
+				g.on_connect(); publish(g); buf.clear();
+			}
+			pollfd pf{fd, POLLIN, 0};
+			const int r = ::poll(&pf, 1, 1000);   // 1 s: also recompute status for staleness
+			if (r > 0 && (pf.revents & POLLIN)) {
+				char d[1024];
+				const ssize_t n = ::recv(fd, d, sizeof d, MSG_DONTWAIT);
+				if (n <= 0) { if (n == 0) { ::close(fd); fd = -1; g.on_disconnect(); } }
+				else {
+					buf.append(d, size_t(n));
+					size_t k;
+					while ((k = buf.find('\n')) != std::string::npos) { g.on_json(buf.substr(0, k), now()); buf.erase(0, k + 1); }
+				}
+			} else if (r < 0) { ::close(fd); fd = -1; g.on_disconnect(); }
+			publish(g);
+		}
+		if (fd >= 0) ::close(fd);
+	}
+};
+
+}  // namespace signum

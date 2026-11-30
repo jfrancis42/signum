@@ -87,6 +87,8 @@ public:
 	// standby (no call, no link, no tuning tone) and passes it here (Hz; -1: no rig control, 0: not known).
 	bool rig_standby() { return !st().link_up() && !st().setting_up() && !sh_.tune.keyed(); }
 	void rig_freq(double hz) { panel_.rig_hz = hz; }
+	double rig_hz() const { return panel_.rig_hz; }   // the panel's current frequency (0 if unknown)
+	void gps_color(const std::string &c) { panel_.gps = c; }   // the GPS status lamp (--gps), from gpsd
 	// Log lines (the modem's, the hosts'): to stdout (the program) and the front ends.
 	std::function<void(const std::string &)> log_out;
 

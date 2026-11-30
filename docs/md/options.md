@@ -32,12 +32,20 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | `--alsa DEV` | (required) | the sound card, e.g. `plughw:CARD=CODEC` ([Radio set-up](radio-setup.md#sound-card---alsa-dev)) |
 | `--alsa-mixer "NAME=VALUE;..."` | | sound-card mixer controls set at every start, before the audio is opened: `on`/`off` for a switch, a whole number (the control's own steps) or `max` for a volume, names as `amixer` shows them. For an interface whose card loses its settings when unplugged, such as a Digirig (`Auto Gain Control=off;Mic Capture Volume=0;Speaker Playback Volume=87`; [FT-891](radio-ft891.md#the-digirig)) |
 | `--rig-freq HOST:PORT` | | the front panel's radio kHz from Hamlib's rigctld there, for a radio keyed some other way (RTS through an interface: the [FT-891](radio-ft891.md#pat-and-rigctld) writes `127.0.0.1:4532`). Read every 2 s in standby only, never set; with `--ptt rig:` not needed (its connection reads it) |
+| `--gps [HOST:PORT]` | off | a GPS status lamp on the front panel (LCD and web GUI), from gpsd (default `127.0.0.1:2947`; `off` to turn it off): **red** no GPS (gpsd unreachable or no receiver), **yellow** a receiver but no lock, **green** locked. Pairs with [`signum-gps-time-setup`](running.md#the-clock-network-first-gps-when-there-is-none), which sets gpsd up |
 | `--radio auto\|ic7300\|ft891\|none` | none | whose own settings to use: the radio's options come from `radio-NAME.conf` beside the settings file; `auto`: the radio plugged in ([More than one radio](#more-than-one-radio)) |
 | `--ptt SPEC` | `none` | `rts:TTY`, `dtr:TTY`, `civ:TTY:ADDR[:BAUD]`, `rig[:HOST[:PORT]]`, `vox` (do not use), `none` ([PTT](radio-setup.md#ptt)) |
 | `--rts TTY` | | the same as `--ptt rts:TTY` |
 | `--max-key S` | 90 | key-down watchdog: the key is dropped after S seconds of continuous transmitting (the GUI takes 1-600 and changes it while running) |
 | `--tx-gain DB` | 0 | output level in dB on top of PSKAmpl ([Audio levels](radio-setup.md#audio-levels)); the GUI takes -40 to 20 and changes it while running (from the next link when one is up) |
 | `--cpu-clock auto\|max\|off` | auto | hold the CPU clock at its maximum while a link is up / always / never ([CPU clock](performance.md#cpu-clock)) |
+
+## Logging and events
+
+| Option | Default | What it does |
+|---|---|---|
+| `--station-log [PATH]` | on | a persistent log book: one JSON line per link appended to `PATH` (default `~/.local/state/signum/stationlog.jsonl`, or `$XDG_STATE_HOME/signum/`). Each record has the start and end (UTC), seconds, the other station, caller/callee, whether it connected, the speed-level range, the frequency (with `--rig-freq` or `--ptt rig:`), the SNR range, and the bytes each way. `off` turns it off. Append-only, `fsync`'d, survives restarts; the web GUI's **Links** list shows this run's links live |
+| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`. Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
 
 ## Icom IC-7300 set-up
 

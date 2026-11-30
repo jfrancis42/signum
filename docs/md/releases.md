@@ -3,6 +3,26 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.4.0 (2026-11-30)
+
+**New: a GPS status lamp on the front panel.** A lamp on the LCD and the web GUI, just left of the CPU lamp,
+from gpsd: **red** no GPS (gpsd unreachable or no receiver), **yellow** a receiver but no lock, **green**
+locked. `--gps` turns it on (default `127.0.0.1:2947`, or a `HOST:PORT`; `off` to turn it off). Pairs with
+`signum-gps-time-setup` ([`--gps`](options.md#audio-and-radio)).
+
+**New: a persistent station log.** `--station-log` (on by default) appends one JSON line per link to
+`~/.local/state/signum/stationlog.jsonl`: the start and end (UTC), the duration, the other station,
+caller/callee, whether it connected, the speed-level range, the frequency (with `--rig-freq` or `--ptt rig:`),
+the SNR range, and the bytes each way. A grep-able log book that survives restarts, appended and `fsync`'d as
+each link ends; `off` turns it off. The web GUI's **Links** list still shows this run's links live
+([`--station-log`](options.md#logging-and-events)).
+
+**New: an event/notification hook.** `--on-event CMD` runs a command on a link event — `connected <call>
+<plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved` — so Signum can drive any
+notifier (a webhook, Signal, MQTT, a lamp) without that living in Signum. It runs non-blocking and off the
+audio loop (a worker thread forks and execs `CMD`), so a slow notifier never delays the modem
+([`--on-event`](options.md#logging-and-events)).
+
 ## 1.3.0 (2026-11-30)
 
 **New: a second radio — the Yaesu FT-891 with a Digirig.** Signum now sets up an FT-891 for you, the way it

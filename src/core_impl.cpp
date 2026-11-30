@@ -155,6 +155,9 @@ Core::LinkState CoreImpl::link_state() const
 	L.busy = s.busy_lamp();
 	L.transmitting = s.ptt() || sh_.tune.active();
 	L.snr_valid = s.rx_snr(L.snr_db);
+	const auto &ps = s.panel_stats();
+	L.rx_bytes = ps.rx_bytes;
+	L.tx_bytes = ps.tx_text;
 	return L;
 }
 

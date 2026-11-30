@@ -125,8 +125,9 @@ MODE_LAMPS = [(("P1", "g"),), (("P2", "g"),), (("P3", "g"),)]
 
 class Layout:
     """Where everything is; crypto: the build has encryption (the encryption window is there)."""
-    def __init__(self, crypto):
+    def __init__(self, crypto, gps=False):
         self.crypto = crypto
+        self.gps = gps                        # a GPS status lamp in the top bar (--gps)
         self.top = (0, 0, W, 24)
         self.clock = (190, 3, 0, 18)          # x, y, (width: set when drawn), height
         self.dm_win = (X0, 27, X1, 27 + DM_H + 8)
@@ -538,7 +539,9 @@ def background(lay):
         engraved(big, cx + cw + 12, 7, lab, 10, 1.2)
     # the top bar's lamps: CPU and TNC
     f = font(LABEL_PX * S, *COND_BOLD)
-    for key, label, x in (("CPU", "CPU", 386), ("TNC", "TNC", 436)):
+    # the GPS lamp sits left of CPU when --gps is on (the cluster shifts left to make room)
+    top_lamps = (("GPS", "GPS", 350), ("CPU", "CPU", 393), ("TNC", "TNC", 436)) if lay.gps else (("CPU", "CPU", 386), ("TNC", "TNC", 436))
+    for key, label, x in top_lamps:
         lay.leds[key] = (x + LED_D_SM / 2, 12, LED_D_SM)
         d.text(sc((x + LED_D_SM + 4, 5)), label, font=f, fill=LABEL["n"] + (190,))
     # the lamp rows
@@ -655,6 +658,8 @@ def view(st, now):
     if cs == "starved" and int(now / 0.55) % 2:
         v["CPU"] = "off"                  # blinking (1.1 s)
     v["TNC"] = "green" if st.connected else "red"
+    g = p.get("gps")                          # the GPS status lamp (--gps): red/yellow/green, or absent
+    v["GPS"] = g if g in ("red", "yellow", "green") else ""
     m = p.get("mode") or {}
     linked = d.get("state") == "connected"
     tx, rx = m.get("tx", m.get("level")), m.get("rx", m.get("level"))
@@ -689,8 +694,9 @@ class Renderer:
 
     def frame(self, v):
         crypto = v["crypto"] is not None
-        if self.lay is None or self.lay.crypto != crypto:
-            self.lay = Layout(crypto)
+        gps = bool(v.get("GPS"))
+        if self.lay is None or self.lay.crypto != crypto or self.lay.gps != gps:
+            self.lay = Layout(crypto, gps)
             self.bg, self.over = background(self.lay)
         lay = self.lay
         img = self.bg.copy()
@@ -1017,7 +1023,7 @@ class Sim:
 
 # ---- made-up states (--demo) -------------------------------------------------------------------------
 def demo_states():
-    base = {"busy": "free", "leds": {}, "audio": {"state": "ok"}, "cpu": {"state": "ok"}, "cpu_temp_c": 52.3, "mode": {}}
+    base = {"busy": "free", "leds": {}, "audio": {"state": "ok"}, "cpu": {"state": "ok"}, "cpu_temp_c": 52.3, "mode": {}, "gps": "green"}
 
     def P(**kw):
         p = dict(base)
@@ -1027,7 +1033,7 @@ def demo_states():
     cr_on = {"on": True, "have_key": True, "psks": [], "link": {"state": "idle"}}
     return [
         (P(text="---STBY---", detail=std), cr_on),
-        (P(text="---STBY---", busy="busy", detail=std, audio={"state": "high"}), cr_on),
+        (P(text="---STBY---", busy="busy", detail=std, audio={"state": "high"}, gps="yellow"), cr_on),
         (P(text="CALL N0BBB", detail={"mycall": "N0GQ", "state": "calling", "role": "caller", "ptt": True},
            leds={"Send/CHO": "green"}), cr_on),
         (P(text="P2 N0BBB", busy="busy", detail={"mycall": "N0GQ", "state": "connected", "role": "caller", "quality": 71, "afc_hz": -3.5},
@@ -1039,7 +1045,7 @@ def demo_states():
          {"on": True, "have_key": True, "link": {"state": "secure", "call": "N0BBB", "pattern": "IK", "sas": "4821 7730", "peer_verified": True}}),
         (P(text="P1 W1AW", busy="busy", cpu={"state": "starved"}, cpu_temp_c=83.0, audio={"state": "clip"},
            detail={"mycall": "N0GQ", "state": "connected", "role": "callee", "quality": 38, "afc_hz": -14.2},
-           leds={"Send/CHO": "red", "Traffic/Error": "red"}, mode={"plevel": 1, "tx": 1, "rx": 2}),
+           gps="red", leds={"Send/CHO": "red", "Traffic/Error": "red"}, mode={"plevel": 1, "tx": 1, "rx": 2}),
          {"on": True, "have_key": True, "link": {"state": "failed", "call": "W1AW", "reason": "no capability record"}}),
     ]
 

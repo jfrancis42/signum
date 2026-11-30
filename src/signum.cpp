@@ -47,6 +47,9 @@
 #include "radio_select.hpp"
 #include "alsa_mixer.hpp"
 #include "radio/rig_freq.hpp"
+#include "radio/gps.hpp"
+#include "event_notify.hpp"
+#include "util/station_log.hpp"
 #include "json_mini.hpp"
 #include "telnet.hpp"
 #include "vara.hpp"
@@ -350,6 +353,12 @@ static void usage(FILE *f)
 	    "  --duration S           FIFO link: stop after S s of audio (default: run until stopped)\n"
 	    "  --rig-freq HOST:PORT   the front panel's radio kHz from Hamlib's rigctld there, for a radio keyed some other\n"
 	    "                         way (RTS); read in standby only, never set (--ptt rig: reads it already)\n"
+	    "  --gps [HOST:PORT]      the GPS status lamp from gpsd (default 127.0.0.1:2947; 'off' to disable): red no\n"
+	    "                         GPS, yellow a receiver but no lock, green locked\n"
+	    "  --on-event CMD         run CMD on events: `CMD <event> [args]` (connected <call> <plevel>, disconnected\n"
+	    "                         <call>, incoming <call>, stuck-key, cpu-starved); non-blocking, off the audio loop\n"
+	    "  --station-log [P]      append one JSON line per link to P (default ~/.local/state/signum/stationlog.jsonl);\n"
+	    "                         `off` to disable (on by default)\n"
 	    "  --ptt SPEC             rts:TTY | dtr:TTY | civ:TTY:ADDR[:BAUD] | rig[:HOST[:PORT]] | vox | none\n"
 	    "                         (civ: ADDR, the radio's CI-V address in hex, is required: IC-7300 94)\n"
 	    "                         (vox cannot meet the P1/P2/P3 turnaround: the far station's answers are lost)\n"
@@ -493,7 +502,7 @@ int main(int argc, char **argv)
 	cfg.inline_status = false;                     // link texts come from the host interface
 	cfg.p3_greeting = "\rSignum: P1/P2/P3 station\r";   // the callee's connect text (CMsg 0: none)
 	signum::HostParams par;
-	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, ain, aout, cal_path = default_cal_path();
+	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, gps_spec, on_event_cmd, station_log_spec = "on", ain, aout, cal_path = default_cal_path();
 	radio::PttSpec ptt_spec; bool ptt_given = false;
 	double max_key_s = 90, duration = -1, prime_ms = -1, rx_noise = 0, audio_ppm_cli = 0;
 	bool pace = false, rtl_given = false, quiet = false, ppm_given = false, no_autocal = false;
@@ -569,6 +578,9 @@ int main(int argc, char **argv)
 		else if (a == "--alsa") alsa = val();
 		else if (a == "--alsa-mixer") alsa_mixer = val();
 		else if (a == "--rig-freq") rig_freq_spec = val();
+		else if (a == "--gps") gps_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
+		else if (a == "--on-event") on_event_cmd = val();
+		else if (a == "--station-log") station_log_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
 		else if (a == "--audio-in") ain = val();
 		else if (a == "--audio-out") aout = val();
 		else if (a == "--pace") pace = true;
@@ -908,6 +920,56 @@ int main(int argc, char **argv)
 		if (rig_freq.start(rig_freq_spec)) std::printf("[rig] the front panel's frequency from rigctld at %s (read in standby only)\n", rig_freq_spec.c_str());
 		else std::printf("[rig] --rig-freq %s: not HOST:PORT (ignored)\n", rig_freq_spec.c_str());
 	}
+	signum::GpsReader gps_reader;                     // --gps: the GPS status lamp from gpsd (src/radio/gps.hpp)
+	bool gps_on = false;
+	if (!gps_spec.empty() && gps_spec != "off") {
+		const std::string g = gps_spec == "on" ? "127.0.0.1:2947" : gps_spec;
+		if (gps_reader.start(g)) { gps_on = true; std::printf("[gps] the GPS status lamp from gpsd at %s\n", g.c_str()); }
+		else std::printf("[gps] --gps %s: not HOST:PORT (ignored)\n", gps_spec.c_str());
+	}
+	signum::EventNotify notifier;                     // --on-event: run a command on key events (src/event_notify.hpp)
+	if (!on_event_cmd.empty()) { notifier.start(on_event_cmd); std::printf("[event] --on-event %s (connected, disconnected, incoming, stuck-key, cpu-starved)\n", on_event_cmd.c_str()); }
+	int ev_state = -1, ev_cpu = 0; std::string ev_remote; long ev_unkeys = 0;
+	auto check_events = [&]() {                        // watched every ~0.1 s; a transition fires the notifier
+		using LS = decltype(core.link_state());
+		const LS L = core.link_state();
+		const int s = int(L.state);
+		if (s != ev_state) {
+			if (L.state == LS::CONNECTED) notifier.emit("connected", {L.remote.empty() ? "?" : L.remote, std::to_string(L.plevel)});
+			else if (L.state == LS::CALLING && !L.caller) notifier.emit("incoming", {L.remote.empty() ? "?" : L.remote});
+			else if (L.state == LS::STANDBY && ev_state > 0) notifier.emit("disconnected", {ev_remote.empty() ? "?" : ev_remote});
+			ev_state = s;
+		}
+		if (!L.remote.empty()) ev_remote = L.remote;
+		const long u = ptt_given ? g_ptt.rig_unkeys() : 0;
+		if (u > ev_unkeys) { notifier.emit("stuck-key"); ev_unkeys = u; }
+		const int c = int(core.health().state());
+		if (c == 2 && ev_cpu != 2) notifier.emit("cpu-starved");   // 2 = STARVED
+		ev_cpu = c;
+	};
+	std::string slog_path;                            // --station-log [off|PATH]: one JSON line per link (src/util/station_log.hpp)
+	if (station_log_spec == "on") {
+		const char *x = ::getenv("XDG_STATE_HOME"), *h = ::getenv("HOME");
+		if (x && *x) slog_path = std::string(x) + "/signum/stationlog.jsonl";
+		else if (h) slog_path = std::string(h) + "/.local/state/signum/stationlog.jsonl";
+	} else if (station_log_spec != "off") slog_path = station_log_spec;
+	signum::StationLog station_log(slog_path);
+	const bool slog_on = !slog_path.empty();
+	size_t slog_rx = 0, slog_tx = 0;
+	if (slog_on) std::printf("[log] --station-log: a line per link appended to %s\n", slog_path.c_str());
+	auto pump_log = [&]() {
+		const auto L = core.link_state();
+		signum::StationLog::Snap sn;
+		sn.state = signum::StationLog::State(int(L.state));
+		sn.caller = L.caller; sn.plevel = L.plevel; sn.remote = L.remote;
+		sn.snr_valid = L.snr_valid; sn.snr_db = L.snr_db;
+		station_log.on_state(sn, double(::time(nullptr)), core.rig_hz() / 1000.0);
+		if (station_log.record_open()) {
+			if (L.rx_bytes >= slog_rx) station_log.add_rx(L.rx_bytes - slog_rx);
+			if (L.tx_bytes >= slog_tx) station_log.add_tx(L.tx_bytes - slog_tx);
+			slog_rx = L.rx_bytes; slog_tx = L.tx_bytes;
+		} else { slog_rx = 0; slog_tx = 0; }
+	};
 	if (fifo) {
 		const int fin = ::open(ain.c_str(), O_RDONLY | O_NONBLOCK);       // (the emulator's open order)
 		const int fout = ::open(aout.c_str(), O_WRONLY);
@@ -943,6 +1005,9 @@ int main(int argc, char **argv)
 			if (ptt_given) { const bool want = core.key(); if (want != keyed) { keyed = want; core.alc_key(keyed); } g_ptt.set(keyed, mono_s()); }
 			if (ptt_given && n % 960 == 0) { g_ptt.freq_poll(core.rig_standby()); core.rig_freq(g_ptt.freq_hz(mono_s())); }   // the panel's frequency (rig:)
 			if (rig_freq_on && n % 960 == 0) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }        // (--rig-freq)
+			if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                                 // (--gps)
+			if (notifier.on() && n % 960 == 0) check_events();                                                              // (--on-event)
+			if (slog_on && n % 960 == 0) pump_log();                                                                        // (--station-log)
 			period_done();
 			if (pace) {                                // real time: wait for the wall clock
 				const double ahead = double(n) / 9600.0 - (mono_s() - t0);
@@ -1126,6 +1191,9 @@ int main(int argc, char **argv)
 		if (ptt_given) { g_ptt.external_tx(core.tune().radio_tuning(), mono_s()); g_ptt.set(keyed, mono_s()); }     // the watchdog's service
 		if (ptt_given) { g_ptt.freq_poll(core.rig_standby()); core.rig_freq(g_ptt.freq_hz(mono_s())); }   // the panel's frequency (rig:)
 		if (rig_freq_on) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }                     // (--rig-freq)
+		if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                             // (--gps)
+		if (notifier.on() && n % 960 == 0) check_events();                                                          // (--on-event)
+		if (slog_on && n % 960 == 0) pump_log();                                                                    // (--station-log)
 		if (g_cpu.want(core.st().link_up() || core.st().setting_up()) && cpu_mode == signum::CpuClock::AUTO)
 			g_out.say(g_so, "%8.3f [cpu] CPU clock %s\n", n / 9600.0, g_cpu.high() ? "at its maximum (link)" : "back to the governor's minimum (standby)");
 		hw_out.resize(size_t(kPeriod) * 5);              // (a trim below may have changed its length)

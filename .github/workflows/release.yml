@@ -62,6 +62,10 @@ jobs:
           signum --version | head -1
           getcap /usr/bin/signum | grep -q cap_sys_nice
           test -f /usr/share/signum/www/index.html
+          test -f /usr/lib/systemd/system/signum-panel.service
+          grep -qx 'PANEL_OPTS=""' /etc/default/signum-panel
+          id signum-panel
+          /usr/share/signum/tui/signum-panel --help >/dev/null
       - name: Install the tarball
         if: ${{ startsWith(matrix.image, 'fedora') }}
         run: |

@@ -104,11 +104,11 @@ install: build/signum
 	for s in signum-start signum-loopback; do \
 	  sed 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $$s > $(DESTDIR)$(bindir)/$$s && chmod 755 $(DESTDIR)$(bindir)/$$s; done
 	cp -R www/. $(DESTDIR)$(datadir)/signum/www/
-	install -m 755 tui/signum-tui tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
+	install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
 	install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf
 	install -m 644 dist/signum.service $(DESTDIR)$(datadir)/signum/examples/signum.service
 	install -m 644 dist/signum-cpufreq.service $(DESTDIR)$(datadir)/signum/examples/signum-cpufreq.service
-	install -m 644 dist/rigctld-signum.service dist/pat-signum.service $(DESTDIR)$(datadir)/signum/examples/
+	install -m 644 dist/rigctld-signum.service dist/pat-signum.service dist/signum-panel.service dist/signum-panel.default $(DESTDIR)$(datadir)/signum/examples/
 	install -m 644 dist/signum.1 $(DESTDIR)$(mandir)/man1/signum.1
 	install -m 644 COPYING README.md $(DESTDIR)$(datadir)/doc/signum/
 	install -m 644 docs/*.pdf docs/signum.1.txt $(DESTDIR)$(datadir)/doc/signum/docs/

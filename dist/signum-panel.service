@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+# The front panel on a 480x320 ILI9488 LCD, or simulated in a browser (docs/md/lcd.md).
+# The .deb installs and enables this unit; it starts only once /etc/default/signum-panel sets PANEL_OPTS
+# (where the panel goes: --spi, --sim, or both). It runs as the system user signum-panel, which the
+# .deb creates and adds to the spi and gpio groups.
+[Unit]
+Description=Signum front panel on the LCD
+After=signum.service network.target
+
+[Service]
+User=signum-panel
+EnvironmentFile=-/etc/default/signum-panel
+# unconfigured: skip quietly (exit 1 skips the unit without failing it, and nothing restarts it)
+ExecCondition=/bin/sh -c 'test -n "$PANEL_OPTS"'
+ExecStart=/usr/local/share/signum/tui/signum-panel $PANEL_OPTS
+Restart=always
+RestartSec=2
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

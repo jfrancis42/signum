@@ -29,7 +29,7 @@ done
 rm -rf "$prefix/share/signum" "$prefix/share/doc/signum"
 cp -R "$here/usr/share/signum" "$prefix/share/signum"
 cp -R "$here/usr/share/doc/signum" "$prefix/share/doc/signum"
-sed -i "s|/usr/bin/signum|$prefix/bin/signum|" "$prefix/share/signum/examples/"*.service
+sed -i "s|/usr/bin/signum|$prefix/bin/signum|; s|/usr/share/signum|$prefix/share/signum|" "$prefix/share/signum/examples/"*.service
 install -m 644 "$here/usr/share/man/man1/signum.1.gz" "$prefix/share/man/man1/signum.1.gz"
 [ -e "$etc/signum/calibration.conf" ] || install -m 644 "$here/etc/signum/calibration.conf" "$etc/signum/calibration.conf"
 

@@ -1,0 +1,10 @@
+# Options for signum-panel.service (docs: /usr/share/doc/signum/docs/md/lcd.md). Empty: the service
+# does not start. After a change: sudo systemctl restart signum-panel
+#
+# The LCD, wired as in the docs (GPIO numbers, not pin numbers):
+#   PANEL_OPTS="--spi /dev/spidev0.0 --dc 24 --rst 25 --bl 18"
+# The simulated screen, for browsers on other computers (http://THIS-COMPUTER:8790/):
+#   PANEL_OPTS="--sim 0.0.0.0:8790"
+# Both at once, or with Signum elsewhere or behind --ws-auth:
+#   PANEL_OPTS="--spi /dev/spidev0.0 --dc 24 --sim 0.0.0.0:8790 --auth USER:PASS ws://127.0.0.1:8770/"
+PANEL_OPTS=""

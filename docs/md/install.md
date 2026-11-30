@@ -185,8 +185,8 @@ What goes where (with the default prefix `/usr/local`):
 |---|---|
 | `signum`, `signum-start`, `signum-loopback` | `/usr/local/bin` |
 | the browser GUI | `/usr/local/share/signum/www` |
-| the TUI `signum-tui` and the example client `ws-shell-example.py` | `/usr/local/share/signum/tui` |
-| example systemd units `signum.service`, `signum-cpufreq.service` (not enabled) | `/usr/local/share/signum/examples` |
+| the TUI `signum-tui`, the LCD front panel `signum-panel` and the example client `ws-shell-example.py` | `/usr/local/share/signum/tui` |
+| example systemd units `signum.service`, `signum-cpufreq.service`, `signum-panel.service` and others (not enabled) | `/usr/local/share/signum/examples` |
 | a commented sample `calibration.conf` | `/usr/local/etc/signum` |
 | the man page `signum.1` | `/usr/local/share/man/man1` |
 | `README.md`, the licence (`COPYING`) and this guide (`docs/`) | `/usr/local/share/doc/signum` |
@@ -194,6 +194,11 @@ What goes where (with the default prefix `/usr/local`):
 The program has the GUI's installed path built in. It also finds a `www/`
 directory beside itself or in the current directory, so the build tree works
 without installing; `--gui DIR` names another one.
+
+The `.deb` uses `/usr` instead of `/usr/local`. It also installs and enables
+`signum-panel.service` (in `/usr/lib/systemd/system`), with its options in
+`/etc/default/signum-panel`. The service stays idle until that file sets
+them ([The LCD front panel](lcd.md)).
 
 `sudo make uninstall` removes everything `make install` put there. Your own
 files under `~/.config/signum` and `~/.local/state/signum` are left alone.

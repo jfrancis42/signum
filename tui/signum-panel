@@ -1,0 +1,1139 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+"""signum-panel: the TNC's front panel on a 480x320 LCD (a 3.5" ILI9488 on SPI), over the TNC's
+WebSocket, or in a browser page that simulates the LCD pixel for pixel.
+
+  signum-panel --sim [ADDR:]PORT [URL]   serve the simulated LCD at http://ADDR:PORT/ (default 127.0.0.1)
+  signum-panel --spi /dev/spidev0.0 --dc N [--rst N] [--bl N] [URL]   drive the LCD
+  signum-panel --png FILE [URL]          write one frame as a PNG and exit
+  signum-panel --demo ...                made-up panel states, one every 4 s (no TNC needed; --step N: one of them)
+
+  URL: the TNC's WebSocket, default ws://127.0.0.1:8770/; --auth USER:PASS for its --ws-auth login.
+
+The panel is the GUI's front panel cut down for a 3.5" screen (docs/md/gui.md "The front panel"):
+the two-line dot-matrix display (the GUI's own 5x7 font and geometry), the lamps Free/Busy,
+Connect/Call, Send/Chg-over, Traffic/Error, TX, the RX audio lamps (Low, OK, High/Clip), the mode lamps
+P1 P2 P3 with the speed level each way (TX, RX), the encryption state (a build with encryption only),
+and three readouts: link quality, frequency offset, CPU temperature (with its lamp: amber from 70 C,
+red from 80 C). The top bar: our call, the UTC clock, the CPU lamp (green OK, amber busy, red starved,
+blinking) and the TNC lamp (green: connected to the TNC's WebSocket).
+
+The lamp rules are signum-tui's (loaded from the same directory), so the three front ends agree.
+
+The LCD (--spi): the ILI9488 in 18-bit colour (the only depth it takes on SPI), landscape, through
+spidev and the GPIO character device; only the parts of the screen that changed are sent. Pins are
+GPIO line numbers (BCM numbering on a Pi). --rotate 180 turns it over; --bgr / --invert for modules
+that need them.
+"""
+
+import argparse
+import ctypes
+import fcntl
+import importlib.machinery
+import importlib.util
+import io
+import math
+import os
+import random
+import struct
+import sys
+import threading
+import time
+
+try:
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+except ImportError:
+    sys.exit("signum-panel needs Pillow (Debian/Ubuntu: apt install python3-pil)")
+
+
+def _load_tui():
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "signum-tui")
+    loader = importlib.machinery.SourceFileLoader("signum_tui", path)
+    spec = importlib.util.spec_from_loader("signum_tui", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+tui = _load_tui()
+
+W, H = 480, 320
+S = 4                      # supersampling of the background and the sprites (drawn at 4x, scaled down)
+
+# ---- fonts ------------------------------------------------------------------------------------------
+FONT_DIRS = ["/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/TTF", "/usr/share/fonts/dejavu",
+             "/usr/share/fonts/truetype", "/usr/local/share/fonts"]
+
+
+def font(size, *names):
+    for n in names:
+        for d in FONT_DIRS:
+            p = os.path.join(d, n)
+            if os.path.exists(p):
+                return ImageFont.truetype(p, size)
+    return ImageFont.load_default(size)
+
+
+COND_BOLD = ("DejaVuSansCondensed-Bold.ttf", "DejaVuSans-Bold.ttf")
+SANS_BOLD = ("DejaVuSans-Bold.ttf",)
+
+# ---- colours (the GUI's) ----------------------------------------------------------------------------
+LED = {"off": (0x28, 0x30, 0x28), "green": (0x3d, 0xff, 0x74), "red": (0xff, 0x3d, 0x33), "yellow": (0xff, 0xd2, 0x3a)}
+LABEL = {"g": (0x8f, 0xe9, 0xa8), "r": (0xff, 0x9a, 0x92), "y": (0xff, 0xe0, 0x8a), "n": (225, 232, 240)}
+CAP = (220, 228, 236, 140)
+SEG_ON, SEG_OFF = (0xff, 0x3b, 0x2f), (0x2c, 0x0c, 0x0a)
+DOT_OFF = (0x0f, 0x22, 0x16)
+CRYPTO_COL = {"green": (0x5d, 0xff, 0x8c), "yellow": (0xff, 0xd2, 0x3a), "red": (0xff, 0x5a, 0x4f), "dim": (0x6f, 0x7d, 0x8a)}
+
+# ---- the GUI's 5x7 font (www/index.html FONT): 5 columns a glyph, bit r = row r -----------------------
+FONT5 = ("0000000000 00005f0000 0007000700 147f147f14 242a7f2a12 2313086462 3649562050 0008070300 001c224100 0041221c00 "
+         "2a1c7f1c2a 08083e0808 0080703000 0808080808 0000606000 2010080402 3e5149453e 00427f4000 7249494946 2141494d33 "
+         "1814127f10 2745454539 3c4a494931 4121110907 3649494936 464949291e 0000140000 0040340000 0008142241 1414141414 "
+         "0041221408 0201590906 3e415d594e 7c1211127c 7f49494936 3e41414122 7f4141413e 7f49494941 7f09090901 3e41415173 "
+         "7f0808087f 00417f4100 2040413f01 7f08142241 7f40404040 7f021c027f 7f0408107f 3e4141413e 7f09090906 3e4151215e "
+         "7f09192946 2649494932 03017f0103 3f4040403f 1f2040201f 3f4038403f 6314081463 0304780403 6159494d43 007f414141 "
+         "0204081020 004141417f 0402010204 4040404040 0003070800 2054547840 7f28444438 3844444428 384444287f 3854545418 "
+         "00087e0902 18a4a49c78 7f08040478 00447d4000 2040403d00 7f10284400 00417f4000 7c0478047c 7c08040478 3844444438 "
+         "fc18242418 18242418fc 7c08040408 4854545424 04043f4424 3c4040207c 1c2040201c 3c4030403c 4428102844 4c9090907c "
+         "4464544c44 0008364100 0000770000 0041360800 0201020402").split()
+
+
+def glyph(ch):
+    c = ord(ch)
+    h = FONT5[c - 32 if 32 <= c <= 126 else 31]
+    return [int(h[i * 2:i * 2 + 2], 16) for i in range(5)]
+
+
+# ---- the layout (final pixels) ----------------------------------------------------------------------
+DM = dict(chars=16, lines=2, cols=5, rows=7, pitch=5, gap=4, lgap=9)
+DM_W = DM["chars"] * DM["cols"] * DM["pitch"] + (DM["chars"] - 1) * DM["gap"]      # 460
+DM_H = DM["lines"] * DM["rows"] * DM["pitch"] + (DM["lines"] - 1) * DM["lgap"]     # 79
+X0, X1 = 6, 474                                                                    # the panel's margins
+
+ROW1 = [[(("Free", "g"), ("Busy", "r"))],
+        [(("Connect", "g"), ("Call", "r")), (("Send", "g"), ("Chg-over", "r")), (("Traffic", "g"), ("Error", "r")), (("TX", "r"),)]]
+ROW1_KEYS = [["Free/Busy"], ["Connect/Call", "Send/Chg-over", "Traffic/Error", "TX"]]
+ROW1_CAPS = ["CHANNEL", "LINK"]
+AUDIO = [(("Low", "y"),), (("OK", "g"),), (("High", "y"), ("Clip", "r"))]
+AUDIO_KEYS = ["A.low", "A.ok", "A.high"]
+MODE_LAMPS = [(("P1", "g"),), (("P2", "g"),), (("P3", "g"),)]
+
+
+class Layout:
+    """Where everything is; crypto: the build has encryption (the encryption window is there)."""
+    def __init__(self, crypto):
+        self.crypto = crypto
+        self.top = (0, 0, W, 24)
+        self.clock = (190, 3, 0, 18)          # x, y, (width: set when drawn), height
+        self.dm_win = (X0, 27, X1, 27 + DM_H + 8)
+        self.dm_org = (X0 + (X1 - X0 - DM_W) // 2, 27 + 4)
+        self.row1 = (116, 146, 148)           # box top, bottom, caption y
+        self.row2 = (163, 193, 195)
+        if crypto:
+            self.cr_win = (100, 211, X1, 237)
+            ry, rh, dh = 242, 50, 37
+        else:
+            self.cr_win = None
+            ry, rh, dh = 222, 60, 44
+        rw = 146
+        gap = (X1 - X0 - 3 * rw) // 2
+        self.ro = [(X0 + i * (rw + gap), ry, X0 + i * (rw + gap) + rw, ry + rh) for i in range(3)]
+        self.ro_digit = dh
+        self.ro_cap_y = ry + rh + 3
+        self.leds = {}                        # lamp key -> (cx, cy, d)
+        self.segs = {}                        # readout key -> (x, y, n cells, digit height)
+
+
+# ---- drawing helpers (on the 4x canvas: coordinates in final pixels, scaled here) --------------------
+def sc(v):
+    return [round(x * S) for x in v] if isinstance(v, (tuple, list)) else round(v * S)
+
+
+def lerp(a, b, t):
+    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(len(a)))
+
+
+def stops_at(stops, t):
+    for i in range(len(stops) - 1):
+        (p0, c0), (p1, c1) = stops[i], stops[i + 1]
+        if t <= p1:
+            return lerp(c0, c1, 0 if p1 == p0 else max(0.0, (t - p0) / (p1 - p0)))
+    return stops[-1][1]
+
+
+def vgrad(w, h, stops):
+    col = Image.new("RGBA", (1, h))
+    px = col.load()
+    for y in range(h):
+        px[0, y] = stops_at(stops, y / max(1, h - 1))
+    return col.resize((w, h))
+
+
+def rmask(size, box, r, fill=255):
+    m = Image.new("L", size, 0)
+    ImageDraw.Draw(m).rounded_rectangle(box, r, fill=fill)
+    return m
+
+
+def window(base, box, r, top, bottom, glow_edge=True):
+    """A recessed window (the GUI's .display / .segwin): two rings, a gradient, an inner shadow."""
+    x0, y0, x1, y1 = sc(box)
+    rr = sc(r)
+    d = ImageDraw.Draw(base, "RGBA")
+    d.rounded_rectangle((x0 - 3 * S, y0 - 3 * S, x1 + 3 * S, y1 + 3 * S), rr + 3 * S, fill=(255, 255, 255, 18))
+    d.rounded_rectangle((x0 - 2 * S, y0 - 2 * S, x1 + 2 * S, y1 + 2 * S), rr + 2 * S, fill=(10, 12, 14, 255))
+    w, h = x1 - x0, y1 - y0
+    g = vgrad(w, h, [(0, top + (255,)), (1, bottom + (255,))])
+    base.paste(g, (x0, y0), rmask((w, h), (0, 0, w - 1, h - 1), rr))
+    # the inner shadow (inset 0 2px 10px black): the outside of the window, moved down, blurred, kept inside
+    m = 12 * S
+    sub = Image.new("L", (w + 2 * m, h + 2 * m), 255)
+    ImageDraw.Draw(sub).rounded_rectangle((m, m + 2 * S, m + w - 1, m + h - 1 + 2 * S), rr, fill=0)
+    sub = sub.filter(ImageFilter.GaussianBlur(5 * S)).crop((m, m, m + w, m + h))
+    sub = ImageChops.multiply(sub, rmask((w, h), (0, 0, w - 1, h - 1), rr)).point(lambda v: v * 230 // 255)
+    sh = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+    sh.putalpha(sub)
+    base.paste(sh, (x0, y0), sh)
+
+
+def glass(overlay, box, r, strength=26):
+    """The glass reflection over a window (linear-gradient 160deg, white 10% fading out by 38%): on the overlay layer
+    (final pixels), drawn over the lit dots and segments."""
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    g = Image.new("L", (w, h), 0)
+    px = g.load()
+    ux, uy = math.sin(math.radians(160)), -math.cos(math.radians(160))   # the CSS gradient's direction
+    span = abs(w * ux) + abs(h * uy)
+    for y in range(h):
+        for x in range(w):
+            t = (x * ux + y * uy) / span
+            px[x, y] = round(strength * max(0.0, 1 - t / 0.38))
+    g = ImageChops.multiply(g, rmask((w, h), (0, 0, w - 1, h - 1), r))
+    lay = Image.new("RGBA", (w, h), (255, 255, 255, 255))
+    lay.putalpha(g)
+    overlay.alpha_composite(lay, (x0, y0))
+
+
+def text_spaced(d, xy, text, fnt, fill, spacing=0.0, anchor_center=False):
+    """Text with letter spacing (the GUI's engraved captions); xy in canvas pixels."""
+    widths = [d.textlength(ch, font=fnt) for ch in text]
+    total = sum(widths) + spacing * (len(text) - 1)
+    x, y = xy
+    if anchor_center:
+        x -= total / 2
+    for ch, cw in zip(text, widths):
+        d.text((x, y), ch, font=fnt, fill=fill)
+        x += cw + spacing
+    return total
+
+
+def engraved(base, cx, y, text, size=11, spacing=1.6, color=CAP):
+    """A silk-screened caption, centred on cx (final pixels): dark shadow above, light text."""
+    d = ImageDraw.Draw(base, "RGBA")
+    f = font(size * S, *COND_BOLD)
+    text_spaced(d, (cx * S, (y - 1) * S), text, f, (0, 0, 0, 150), spacing * S, True)
+    text_spaced(d, (cx * S, y * S), text, f, color, spacing * S, True)
+
+
+def downsample(img):
+    return img.resize((img.width // S, img.height // S), Image.Resampling.BOX)
+
+
+# ---- sprites (drawn at 4x, scaled down, cached) ------------------------------------------------------
+_sprites = {}
+
+
+def radial(size, cx, cy, rad, stops, mask_r=None):
+    """An RGBA radial gradient (stops: (t, rgba)), clipped to a circle of mask_r around the image's centre."""
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    px = img.load()
+    c0 = size / 2
+    for y in range(size):
+        for x in range(size):
+            if mask_r is not None and (x + .5 - c0) ** 2 + (y + .5 - c0) ** 2 > mask_r ** 2:
+                continue
+            t = min(1.0, math.hypot(x + .5 - cx, y + .5 - cy) / rad)
+            px[x, y] = stops_at(stops, t)
+    return img
+
+
+def led_sprite(colour, d):
+    """A lamp of diameter d (final pixels) as the GUI draws it: rings, the coloured body, the highlight, the edge
+    shading, and for a lit lamp its glow. Returns (image, margin): the lamp's top left is at margin."""
+    key = ("led", colour, d)
+    if key in _sprites:
+        return _sprites[key]
+    m = 9                                 # room for the rings and the glow
+    n = (d + 2 * m) * S
+    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    c, r = n / 2, d * S / 2
+    col = LED[colour]
+    lit = colour != "off"
+    if lit:                               # 0 0 14px 3px glow at 55%
+        gl = Image.new("RGBA", (n, n), col + (0,))
+        gm = Image.new("L", (n, n), 0)
+        ImageDraw.Draw(gm).ellipse((c - r - 2 * S, c - r - 2 * S, c + r + 2 * S, c + r + 2 * S), fill=150)
+        gl.putalpha(gm.filter(ImageFilter.GaussianBlur(3.5 * S)))
+        img.alpha_composite(gl)
+    else:                                 # the drop shadow (0 1px 2px 3px black 45%)
+        sm = Image.new("L", (n, n), 0)
+        ImageDraw.Draw(sm).ellipse((c - r - 3 * S, c - r - 2 * S, c + r + 3 * S, c + r + 4 * S), fill=115)
+        sh = Image.new("RGBA", (n, n), (0, 0, 0, 255))
+        sh.putalpha(sm.filter(ImageFilter.GaussianBlur(1.5 * S)))
+        img.alpha_composite(sh)
+    rings = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(rings)
+    rd.ellipse((c - r - 3 * S, c - r - 3 * S, c + r + 3 * S, c + r + 3 * S), fill=(255, 255, 255, 20))
+    rd.ellipse((c - r - 2 * S, c - r - 2 * S, c + r + 2 * S, c + r + 2 * S), fill=(11, 13, 15, 255))
+    img.alpha_composite(rings)
+    body = radial(n, c, c + 0.1 * 2 * r, r, [(0, col + (255,)), (0.7, lerp((0, 0, 0), col, .55) + (255,)),
+                                              (1, lerp((0, 0, 0), col, .25) + (255,))], mask_r=r)
+    img.alpha_composite(body)
+    edge = radial(n, c, c, r, [(0, (0, 0, 0, 0)), (0.55, (0, 0, 0, 0)), (1, (0, 0, 0, 90))], mask_r=r)
+    img.alpha_composite(edge)
+    # the highlight: an ellipse at 22%/12%, 44% x 34% of the lamp
+    hw, hh = 0.44 * 2 * r, 0.34 * 2 * r
+    hx, hy = c - r + 0.22 * 2 * r, c - r + 0.12 * 2 * r
+    hl = Image.new("RGBA", (n, n), (255, 255, 255, 0))
+    hm = Image.new("L", (n, n), 0)
+    hd = ImageDraw.Draw(hm)
+    for k in range(12, 0, -1):            # a soft-edged ellipse: white 85% in the middle, 0 at its edge
+        f = k / 12
+        a = round(217 * (1 - f) ** 1.2 + 10)
+        hd.ellipse((hx + hw / 2 - hw / 2 * f, hy + hh * .4 - hh * .4 * f - hh * .1 * f,
+                    hx + hw / 2 + hw / 2 * f, hy + hh * .4 + hh * .6 * f), fill=a if lit else a // 2)
+    hl.putalpha(hm.filter(ImageFilter.GaussianBlur(0.4 * S)))
+    img.alpha_composite(hl)
+    out = (downsample(img), m)
+    _sprites[key] = out
+    return out
+
+
+def dot_glyph_sprite(ch):
+    """A character of the dot-matrix display, lit (glow included); the cell's top left at (m, m)."""
+    key = ("dm", ch)
+    if key in _sprites:
+        return _sprites[key]
+    p, m = DM["pitch"], 4
+    w, h = (DM["cols"] * p + 2 * m) * S, (DM["rows"] * p + 2 * m) * S
+    g = glyph(ch)
+    lit = [(k, r) for r in range(7) for k in range(5) if g[k] >> r & 1]
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    glow = Image.new("L", (w, h), 0)
+    gd = ImageDraw.Draw(glow)
+    dot = radial(p * S, (p / 2 - .5) * S, (p / 2 - .6) * S, 2.2 * S,
+                 [(0, (0xea, 0xff, 0xef, 255)), (.35, (0x5d, 0xff, 0x8c, 255)), (1, (0x11, 0xa3, 0x3c, 255))], mask_r=1.85 * S)
+    for k, r in lit:
+        cx, cy = (m + k * p + p / 2) * S, (m + r * p + p / 2) * S
+        gd.ellipse((cx - 2.6 * S, cy - 2.6 * S, cx + 2.6 * S, cy + 2.6 * S), fill=200)
+    gl = Image.new("RGBA", (w, h), (80, 255, 130, 255))
+    gl.putalpha(glow.filter(ImageFilter.GaussianBlur(2 * S)).point(lambda v: v * 200 // 255))
+    img.alpha_composite(gl)
+    for k, r in lit:
+        img.alpha_composite(dot, ((m + k * p) * S, (m + r * p) * S))
+    out = (downsample(img), m)
+    _sprites[key] = out
+    return out
+
+
+# the seven-segment geometry (www/index.html SEG_GEOM): a 12 x 22 cell, skewed 7 degrees
+SEGS = {"0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg", "5": "acdfg", "6": "acdefg", "7": "abc",
+        "8": "abcdefg", "9": "abcdfg", "-": "g", " ": ""}
+
+
+def _seg_polys():
+    w, h, t, x0, x1, ya, yg, yd = 12, 22, 2.3, 1.6, 12 - 1.6, 1.6, 11, 22 - 1.6
+    Hs = lambda y: [(x0 + t / 2 + .3, y), (x0 + t, y - t / 2), (x1 - t, y - t / 2), (x1 - t / 2 - .3, y), (x1 - t, y + t / 2), (x0 + t, y + t / 2)]
+    Vs = lambda x, a, b: [(x, a + t / 2 + .3), (x + t / 2, a + t), (x + t / 2, b - t), (x, b - t / 2 - .3), (x - t / 2, b - t), (x - t / 2, a + t)]
+    return {"a": Hs(ya), "g": Hs(yg), "d": Hs(yd), "f": Vs(x0, ya, yg), "b": Vs(x1, ya, yg), "e": Vs(x0, yg, yd), "c": Vs(x1, yg, yd)}, (w + .4, yd)
+
+
+SEG_POLY, SEG_DP = _seg_polys()
+SKEW = math.tan(math.radians(-7))
+CELL_P, COLON_P = 15, 6                 # a digit cell's and a colon's width, in the 22-unit height
+
+
+def seg_cells(text, n):
+    """The GUI's seg7(): '.' lights the previous digit's point, ':' is a colon cell; padded on the left to n digits."""
+    cells = []
+    for ch in str(text):
+        if ch == "." and cells and "d" in cells[-1]:
+            cells[-1]["dp"] = True
+        elif ch == ":":
+            cells.append({"colon": True})
+        else:
+            cells.append({"d": ch if ch in SEGS else " "})
+    while sum(1 for c in cells if "d" in c) < n:
+        cells.insert(0, {"d": " "})
+    return cells
+
+
+def seg_width(cells, k):
+    return (2 + sum(COLON_P if "colon" in c else CELL_P for c in cells) + 1) * k
+
+
+def seg_draw(d, ox, oy, cells, k, lit_fill, off_fill, colon_lit, only_lit=False):
+    """Draw the cells at (ox, oy) on a canvas, k pixels a unit."""
+    x = 2
+    for c in cells:
+        if "colon" in c:
+            for cx, cy in ((x + 2.4, 7.5), (x + 1.6, 15.5)):
+                col = lit_fill if colon_lit else off_fill
+                if col and (colon_lit or not only_lit):
+                    d.ellipse((ox + (cx - 1.4) * k, oy + (cy - 1.4) * k, ox + (cx + 1.4) * k, oy + (cy + 1.4) * k), fill=col)
+            x += COLON_P
+            continue
+        on = SEGS.get(c["d"], "")
+        for s, poly in SEG_POLY.items():
+            lit = s in on
+            if only_lit and not lit:
+                continue
+            pts = [(ox + (x + px + 2.6 + py * SKEW) * k, oy + py * k) for px, py in poly]
+            d.polygon(pts, fill=lit_fill if lit else off_fill)
+        lit = c.get("dp", False)
+        if lit or not only_lit:
+            px, py = SEG_DP
+            cx = ox + (x + px + 2.6 + py * SKEW) * k
+            d.ellipse((cx - 1.3 * k, oy + (py - 1.3) * k, cx + 1.3 * k, oy + (py + 1.3) * k), fill=lit_fill if lit else off_fill)
+        x += CELL_P
+
+
+def seg_cell_sprite(ch, dp, dh, fx, fy):
+    """One lit digit cell (or a colon: ch ":") of a readout, glow included, cached; drawn at the sub-pixel offset
+    (fx, fy) (quarter pixels) so that it lands exactly on the dark segments under it. Its origin at (m, m)."""
+    key = ("seg", ch, dp, dh, fx, fy)
+    if key in _sprites:
+        return _sprites[key]
+    k = dh / 22 * S
+    m = 3
+    cells = [{"colon": True}] if ch == ":" else [{"d": ch, "dp": dp}]
+    w, h = round(seg_width(cells, k)) + (2 * m + 1) * S, round(22 * k) + (2 * m + 1) * S
+    shape = Image.new("L", (w, h), 0)
+    seg_draw(ImageDraw.Draw(shape), (m + fx) * S, (m + fy) * S, cells, k, 255, None, True, only_lit=True)
+    img = Image.new("RGBA", (w, h), SEG_ON + (0,))
+    img.putalpha(shape.filter(ImageFilter.GaussianBlur(max(1.0, 0.9 * k))).point(lambda v: v * 170 // 255))
+    core = Image.new("RGBA", (w, h), SEG_ON + (255,))
+    core.putalpha(shape)
+    img.alpha_composite(core)
+    # a hot core: the middle of each segment a little lighter
+    hot = Image.new("RGBA", (w, h), (255, 150, 120, 255))
+    hot.putalpha(shape.filter(ImageFilter.MinFilter(5)).point(lambda v: v * 70 // 255))
+    img.alpha_composite(hot)
+    out = (downsample(img), m)
+    _sprites[key] = out
+    return out
+
+
+def seg_blit(img, sx, sy, text, n, dh):
+    """The lit cells of a readout whose dark cells are at (sx, sy)."""
+    cells = seg_cells(text, n)
+    k = dh / 22
+    lit = bool(str(text).strip(" :"))
+    x = 2
+    for c in cells:
+        colon = "colon" in c
+        if (colon and lit) or (not colon and (c["d"] != " " or c.get("dp"))):
+            px, py = sx + (x - 2) * k, sy
+            ix, iy = math.floor(px), math.floor(py)
+            fx, fy = round((px - ix) * S) / S, round((py - iy) * S) / S
+            spr, m = seg_cell_sprite(":" if colon else c["d"], c.get("dp", False), dh, fx, fy)
+            img.paste(spr, (ix - m, iy - m), spr)
+        x += COLON_P if colon else CELL_P
+
+
+# ---- the background: everything that never changes, every lamp dark ----------------------------------
+LED_D, LED_D_SM = 13, 11
+LABEL_PX = 12
+
+
+def label_width(lines, f):
+    d = ImageDraw.Draw(Image.new("L", (1, 1)))
+    return max(d.textlength(t.upper(), font=f) for t, _ in lines) / S
+
+
+def lamp_row(bg, lay, ybox, groups, keys, caps, extra=None):
+    """A row of lamp groups, each in an engraved box with its caption under it; keys: the lamp keys (lay.leds).
+    extra: per group, a width added at its right end and a callback drawing into it (x, y0, y1)."""
+    f = font(LABEL_PX * S, *COND_BOLD)
+    top, bot, capy = ybox
+    pad, gap_in, gap_out = 7, 9, 10
+    items = [[LED_D + 4 + label_width(lines, f) for lines in g] for g in groups]
+    ext = [(extra[i][0] if extra and extra[i] else 0) for i in range(len(groups))]
+    nat = [sum(it) + gap_in * (len(it) - 1) + 2 * pad + e for it, e in zip(items, ext)]
+    spare = (X1 - X0) - sum(nat) - gap_out * (len(groups) - 1)
+    widths = [n + spare * n / sum(nat) for n in nat]
+    d = ImageDraw.Draw(bg, "RGBA")
+    x = X0
+    for gi, g in enumerate(groups):
+        gw = widths[gi]
+        # the engraved box (border 1px black 50%, a light edge under it)
+        d.rounded_rectangle(sc((x, top + 1, x + gw, bot + 1)), 6 * S, outline=(255, 255, 255, 14), width=S)
+        d.rounded_rectangle(sc((x, top, x + gw, bot)), 6 * S, outline=(0, 0, 0, 128), width=S)
+        engraved(bg, x + gw / 2, capy, caps[gi])
+        inner = gw - 2 * pad - ext[gi]
+        free = inner - sum(items[gi])
+        step = free / max(1, len(g) - 1) if len(g) > 1 else 0
+        ix = x + pad + (free / 2 if len(g) == 1 else 0)
+        cy = (top + bot) / 2
+        for li, lines in enumerate(g):
+            lay.leds[keys[gi][li]] = (ix + LED_D / 2, cy, LED_D)
+            nl = len(lines)
+            for j, (t, c) in enumerate(lines):
+                ty = cy - nl * 13 / 2 + j * 13 - 1
+                d.text(sc((ix + LED_D + 4, ty)), t.upper(), font=f, fill=LABEL[c] + (205,))
+            ix += items[gi][li] + step
+        if ext[gi]:
+            extra[gi][1](x + gw - pad - ext[gi], top, bot)
+        x += gw + gap_out
+
+
+def background(lay):
+    big = Image.new("RGB", (W * S, H * S))
+    # brushed metal: the GUI's gradient (#2b323a, #1d2228 at 46%, #171b20), fine streaks, a little grain
+    big.paste(vgrad(W * S, H * S, [(0, (0x2b, 0x32, 0x3a, 255)), (.46, (0x1d, 0x22, 0x28, 255)), (1, (0x17, 0x1b, 0x20, 255))]))
+    rnd = random.Random(7)
+    streak = Image.new("L", (1, H * S))
+    sp = streak.load()
+    for y in range(H * S):
+        sp[0, y] = 128 + rnd.randint(-22, 22)
+    streak = streak.resize((W * S, H * S))
+    grain = Image.effect_noise((W * S, H * S), 18).filter(ImageFilter.BoxBlur(1))
+    tex = ImageChops.add(ImageChops.subtract(streak, Image.new("L", streak.size, 128)), ImageChops.subtract(grain, Image.new("L", streak.size, 128)))
+    lay1 = Image.merge("RGBA", (Image.new("L", big.size, 255),) * 3 + (tex.point(lambda v: min(255, v) * 10 // 255),))
+    big.paste(lay1, (0, 0), lay1)
+    tex2 = ImageChops.add(ImageChops.subtract(Image.new("L", streak.size, 128), streak), ImageChops.subtract(Image.new("L", streak.size, 128), grain))
+    lay2 = Image.merge("RGBA", (Image.new("L", big.size, 0),) * 3 + (tex2.point(lambda v: min(255, v) * 14 // 255),))
+    big.paste(lay2, (0, 0), lay2)
+    d = ImageDraw.Draw(big, "RGBA")
+    # the top bar's groove
+    d.line(sc((0, 24.5, W, 24.5)), fill=(0, 0, 0, 115), width=S)
+    d.line(sc((0, 25.5, W, 25.5)), fill=(255, 255, 255, 13), width=S)
+    # the dot-matrix window and its dark dots
+    window(big, lay.dm_win, 6, (0x05, 0x08, 0x06), (0x0b, 0x12, 0x0d))
+    ox, oy = lay.dm_org
+    p = DM["pitch"]
+    for line in range(DM["lines"]):
+        for ch in range(DM["chars"]):
+            for r in range(DM["rows"]):
+                for k in range(DM["cols"]):
+                    cx = ox + ch * (DM["cols"] * p + DM["gap"]) + k * p + p / 2
+                    cy = oy + line * (DM["rows"] * p + DM["lgap"]) + r * p + p / 2
+                    d.ellipse(sc((cx - 1.85, cy - 1.85, cx + 1.85, cy + 1.85)), fill=DOT_OFF)
+    # the UTC clock (top bar): a small seven-segment window
+    cells = seg_cells("88:88:88", 6)
+    k = 13 / 22
+    cw = seg_width(cells, k) + 8
+    cx0 = (W - cw) / 2 - 6
+    lay.segs["clock"] = (cx0 + 4, 4.5, 6, 13, "88:88:88")
+    window(big, (cx0, 2, cx0 + cw, 22), 3, (0x12, 0x04, 0x04), (0x1a, 0x07, 0x06))
+    seg_draw(d, (cx0 + 4) * S, 4.5 * S, cells, k * S, SEG_OFF, SEG_OFF, False)
+    engraved(big, cx0 + cw + 15, 7, "UTC", 10, 1.2)
+    # the top bar's lamps: CPU and TNC
+    f = font(LABEL_PX * S, *COND_BOLD)
+    for key, label, x in (("CPU", "CPU", 386), ("TNC", "TNC", 436)):
+        lay.leds[key] = (x + LED_D_SM / 2, 12, LED_D_SM)
+        d.text(sc((x + LED_D_SM + 4, 5)), label, font=f, fill=LABEL["n"] + (190,))
+    # the lamp rows
+    lamp_row(big, lay, lay.row1, ROW1, ROW1_KEYS, ROW1_CAPS)
+    mode_extra_w = 132
+
+    def mode_windows(x, top, bot):
+        k2 = 15 / 22
+        c3 = seg_cells("888", 3)
+        sw = seg_width(c3, k2) + 6
+        fs = font(10 * S, *COND_BOLD)
+        for i, (name, key) in enumerate((("TX", "tx"), ("RX", "rx"))):
+            wx = x + i * (mode_extra_w / 2) + 20
+            wy0 = (top + bot) / 2 - 10
+            d.text(sc((wx - 14, wy0 + 5)), name, font=fs, fill=LABEL["n"] + (170,))
+            window(big, (wx, wy0, wx + sw, wy0 + 20), 3, (0x12, 0x04, 0x04), (0x1a, 0x07, 0x06))
+            seg_draw(d, (wx + 3) * S, (wy0 + 2.5) * S, c3, k2 * S, SEG_OFF, SEG_OFF, False)
+            lay.segs[key] = (wx + 3, wy0 + 2.5, 3, 15, "888")
+
+    lamp_row(big, lay, lay.row2, [AUDIO, MODE_LAMPS], [AUDIO_KEYS, ["P1", "P2", "P3"]], ["RX AUDIO", "MODE  ·  LEVEL TX / RX"],
+             extra=[None, (mode_extra_w, mode_windows)])
+    # the encryption window
+    if lay.cr_win:
+        x0, y0, x1, y1 = lay.cr_win
+        engraved(big, (X0 + x0) / 2 - 2, (y0 + y1) / 2 - 6, "ENCRYPTION", 11, 1.2)
+        window(big, lay.cr_win, 5, (0x05, 0x08, 0x06), (0x0b, 0x12, 0x0d))
+    # the readouts
+    caps = ["QUALITY %", "OFFSET HZ", "CPU °C"]
+    for i, (key, box) in enumerate(zip(("q", "afc", "temp"), lay.ro)):
+        x0, y0, x1, y1 = box
+        window(big, box, 5, (0x12, 0x04, 0x04), (0x1a, 0x07, 0x06))
+        cells = seg_cells("8888", 4)
+        k = lay.ro_digit / 22
+        sw = seg_width(cells, k)
+        sx, sy = x0 + (x1 - x0 - sw) / 2, y0 + (y1 - y0 - 22 * k) / 2
+        seg_draw(d, sx * S, sy * S, cells, k * S, SEG_OFF, SEG_OFF, False)
+        lay.segs[key] = (sx, sy, 4, lay.ro_digit, "8888")
+        cx = (x0 + x1) / 2
+        engraved(big, cx - (8 if key == "temp" else 0), lay.ro_cap_y, caps[i], 11, 1.6)
+        if key == "temp":
+            lay.leds["HOT"] = (cx + 40, lay.ro_cap_y + 6.5, 9)
+    img = downsample(big)
+    # every lamp dark
+    for key, (cx, cy, dd) in lay.leds.items():
+        spr, m = led_sprite("off", dd)
+        img.paste(spr, (round(cx - dd / 2 - m), round(cy - dd / 2 - m)), spr)
+    # the glass over the windows: drawn last, over whatever is lit
+    over = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    glass(over, lay.dm_win, 6)
+    if lay.cr_win:
+        glass(over, lay.cr_win, 5)
+    for box in lay.ro:
+        glass(over, box, 5, 22)
+    return img, over
+
+
+# ---- the panel's state -> what is lit -----------------------------------------------------------------
+def crypto_view(c):
+    """The encryption window: [(text, colour, bold)] (crypto status c, None: not known)."""
+    if not c:
+        return [("--", "dim", True)]
+    lk = c.get("link") or {}
+    state = lk.get("state") or "idle"
+    verify = c.get("protection") == "verify"
+    call = lk.get("call") or ""
+    if not c.get("on") and not verify and state in ("idle", "plain"):
+        return [("OFF", "dim", True)]
+    if state == "idle" and lk.get("last_failed"):
+        lf = lk["last_failed"]
+        return [("VERIFY" if verify else "ON", "green", True), (f"  last link {lf.get('call', '')} FAILED", "red", False)]
+    if state == "idle":
+        if not c.get("have_key") and not c.get("psks"):
+            return [("NO KEY", "red", True), ("  links refused", "red", False)]
+        return [("VERIFY" if verify else "ON", "green", True), ("  no link", "dim", False)]
+    if state in ("waiting", "handshake"):
+        return [("SETTING UP", "yellow", True), (f"  {call}", "dim", False)]
+    if state == "plain":
+        return [("NOT ENCRYPTED", "dim", True), (f"  {call}", "dim", False)]
+    if state in ("secure", "verified"):
+        head = ("ENCRYPTED", "green", True) if state == "secure" else ("VERIFIED", "green", True)
+        tail = [(f"  {call}", "dim", False)]
+        if state == "verified":
+            tail.append(("  in clear", "yellow", False))
+        if lk.get("sas"):
+            tail.append((f"  SAS {lk['sas']}", "dim", False))
+        return [head] + tail
+    if state == "failed":
+        return [("FAILED", "red", True), ("  link ended", "red", False)]
+    return [(state.upper(), "dim", True)]
+
+
+def view(st, now):
+    """Everything the frame shows, from the TUI's State: a plain dict (compared to decide on a redraw)."""
+    live = st.connected and st.panel is not None
+    p = st.panel or {}
+    d = p.get("detail") or {}
+    lam = tui.lamps(p, d, live) if p else {}
+    v = {"live": live}
+    v["mycall"] = d.get("mycall") or st.mycall or ""
+    v["clock"] = time.strftime("%H:%M:%S", time.gmtime(now))
+    if live:
+        role = d.get("role")
+        second = ("OUTGOING" if role == "caller" else "INCOMING" if role == "callee" else "") \
+            if d.get("state") in ("connected", "calling") else (d.get("mycall") or "")
+        v["dm"] = [p.get("text") or "", second]
+    else:
+        v["dm"] = ["NO CONNECTION", "TO THE TNC" if not st.connected else ""]
+    for k in ROW1_KEYS[0] + ROW1_KEYS[1] + AUDIO_KEYS + ["P1", "P2", "P3"]:
+        v[k] = lam.get(k, "off")
+    cpu = p.get("cpu") if isinstance(p.get("cpu"), dict) else {}
+    cs = cpu.get("state") if live else None
+    v["CPU"] = {"ok": "green", "busy": "yellow", "starved": "red"}.get(cs, "off")
+    if cs == "starved" and int(now / 0.55) % 2:
+        v["CPU"] = "off"                  # blinking (1.1 s)
+    v["TNC"] = "green" if st.connected else "red"
+    m = p.get("mode") or {}
+    linked = d.get("state") == "connected"
+    tx, rx = m.get("tx", m.get("level")), m.get("rx", m.get("level"))
+    pl = m.get("plevel")
+
+    def lvl(x):
+        if not (live and pl in (1, 2, 3) and isinstance(x, int) and x > 0):
+            return ""
+        return ("100", "200")[x - 1] if pl == 1 and x <= 2 else str(x)
+    v["tx"], v["rx"] = lvl(tx), lvl(rx)
+    q = d.get("quality")
+    v["q"] = (str(q) if isinstance(q, int) and q >= 0 else "---") if live and linked else ""
+    if live and linked:
+        af = max(-999.0, min(999.0, float(d.get("afc_hz") or 0)))
+        v["afc"] = f"{af:.1f}" if abs(af) < 100 else f"{af:.0f}"
+    else:
+        v["afc"] = ""
+    t = p.get("cpu_temp_c") if live else None
+    v["temp"] = (f"{t:.1f}" if isinstance(t, (int, float)) else "--.-") if live else ""
+    v["HOT"] = ("red" if t >= 80 else "yellow" if t >= 70 else "off") if isinstance(t, (int, float)) else "off"
+    v["crypto"] = crypto_view(st.crypto if st.connected else None) if st.crypto_built else None
+    return v
+
+
+class Renderer:
+    def __init__(self):
+        self.lay = None
+        self.bg = self.over = None
+        self.f_call = font(15, *SANS_BOLD)
+        self.f_cr_b = font(15, *SANS_BOLD)
+        self.f_cr = font(12, *COND_BOLD)
+
+    def frame(self, v):
+        crypto = v["crypto"] is not None
+        if self.lay is None or self.lay.crypto != crypto:
+            self.lay = Layout(crypto)
+            self.bg, self.over = background(self.lay)
+        lay = self.lay
+        img = self.bg.copy()
+        d = ImageDraw.Draw(img, "RGBA")
+        # our call (top bar, left): engraved-looking white
+        d.text((9, 4), v["mycall"], font=self.f_call, fill=(0, 0, 0, 160))
+        d.text((9, 5), v["mycall"], font=self.f_call, fill=(223, 230, 238, 235))
+        # the display
+        ox, oy = lay.dm_org
+        p = DM["pitch"]
+        for li, text in enumerate(v["dm"]):
+            for ci, ch in enumerate(text.ljust(DM["chars"])[:DM["chars"]]):
+                if ch == " ":
+                    continue
+                spr, m = dot_glyph_sprite(ch)
+                img.paste(spr, (ox + ci * (DM["cols"] * p + DM["gap"]) - m, oy + li * (DM["rows"] * p + DM["lgap"]) - m), spr)
+        # the lamps
+        for key, (cx, cy, dd) in lay.leds.items():
+            c = v.get(key, "off")
+            if c != "off":
+                spr, m = led_sprite(c, dd)
+                img.paste(spr, (round(cx - dd / 2 - m), round(cy - dd / 2 - m)), spr)
+        # the readouts, the level windows and the clock
+        for key, (sx, sy, n, dh, _) in lay.segs.items():
+            text = v["clock"] if key == "clock" else v.get(key, "")
+            if text != "":
+                seg_blit(img, sx, sy, text, n, dh)
+        # the encryption window: the state in its colour
+        if lay.cr_win:
+            x0, y0, x1, y1 = lay.cr_win
+            x = x0 + 9
+            for text, col, bold in v["crypto"]:
+                f = self.f_cr_b if bold else self.f_cr
+                rgb = CRYPTO_COL[col]
+                ty = (y0 + y1) / 2 - (9 if bold else 7.5)
+                if x + d.textlength(text, font=f) > x1 - 6:
+                    break
+                if bold and col != "dim":     # a glow behind the lit word
+                    glow = Image.new("RGBA", (x1 - x0, y1 - y0), rgb + (0,))
+                    gm = Image.new("L", glow.size, 0)
+                    ImageDraw.Draw(gm).text((x - x0, ty - y0), text, font=f, fill=200)
+                    glow.putalpha(gm.filter(ImageFilter.GaussianBlur(2.5)))
+                    img.paste(glow, (x0, y0), glow)
+                d.text((x, ty), text, font=f, fill=rgb + (255,))
+                x += d.textlength(text, font=f)
+        img.paste(self.over, (0, 0), self.over)
+        return img
+
+
+def rgb666(img):
+    """What the ILI9488 shows of a colour: 6 bits a channel (its SPI interface is 18-bit only)."""
+    return img.point(lambda v: (v & 0xFC) | (v >> 6))
+
+
+def dirty(prev, cur, band=32):
+    """The changed rectangles: one bounding box for each band of rows that changed."""
+    if prev is None:
+        return [(0, 0, W, H)]
+    out = []
+    diff = ImageChops.difference(prev, cur)
+    for y in range(0, H, band):
+        bb = diff.crop((0, y, W, min(H, y + band))).getbbox()
+        if bb:
+            out.append((bb[0], y + bb[1], bb[2], y + bb[3]))
+    return out
+
+
+# ---- the LCD: ILI9488 on spidev, pins through the GPIO character device ----------------------------
+def _ioc(direction, typ, nr, size):
+    return (direction << 30) | (size << 16) | (typ << 8) | nr
+
+
+class _LineAttr(ctypes.Structure):
+    _fields_ = [("id", ctypes.c_uint32), ("padding", ctypes.c_uint32), ("value", ctypes.c_uint64)]
+
+
+class _LineCfgAttr(ctypes.Structure):
+    _fields_ = [("attr", _LineAttr), ("mask", ctypes.c_uint64)]
+
+
+class _LineCfg(ctypes.Structure):
+    _fields_ = [("flags", ctypes.c_uint64), ("num_attrs", ctypes.c_uint32), ("padding", ctypes.c_uint32 * 5),
+                ("attrs", _LineCfgAttr * 10)]
+
+
+class _LineReq(ctypes.Structure):
+    _fields_ = [("offsets", ctypes.c_uint32 * 64), ("consumer", ctypes.c_char * 32), ("config", _LineCfg),
+                ("num_lines", ctypes.c_uint32), ("event_buffer_size", ctypes.c_uint32), ("padding", ctypes.c_uint32 * 5),
+                ("fd", ctypes.c_int32)]
+
+
+class _LineValues(ctypes.Structure):
+    _fields_ = [("bits", ctypes.c_uint64), ("mask", ctypes.c_uint64)]
+
+
+GPIO_GET_CHIPINFO = _ioc(2, 0xB4, 0x01, 68)
+GPIO_V2_GET_LINE = _ioc(3, 0xB4, 0x07, ctypes.sizeof(_LineReq))
+GPIO_V2_SET_VALUES = _ioc(3, 0xB4, 0x0F, ctypes.sizeof(_LineValues))
+SPI_WR_MODE, SPI_WR_BITS, SPI_WR_SPEED = _ioc(1, 0x6B, 1, 1), _ioc(1, 0x6B, 3, 1), _ioc(1, 0x6B, 4, 4)
+
+
+def find_gpiochip():
+    """The chip with the header's pins: label pinctrl-* (bcm2835, bcm2711, rp1)."""
+    for n in sorted(os.listdir("/dev")):
+        if not n.startswith("gpiochip"):
+            continue
+        try:
+            fd = os.open("/dev/" + n, os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            buf = bytearray(68)
+            fcntl.ioctl(fd, GPIO_GET_CHIPINFO, buf, True)
+            if bytes(buf[32:64]).split(b"\0")[0].startswith(b"pinctrl-"):
+                return "/dev/" + n
+        finally:
+            os.close(fd)
+    return "/dev/gpiochip0"
+
+
+class Gpio:
+    """Output lines (by offset) through the v2 character-device API."""
+    def __init__(self, chip, lines, initial):
+        self.idx = {ln: i for i, ln in enumerate(lines)}
+        req = _LineReq()
+        for i, ln in enumerate(lines):
+            req.offsets[i] = ln
+        req.consumer = b"signum-panel"
+        req.num_lines = len(lines)
+        req.config.flags = 1 << 3                       # GPIO_V2_LINE_FLAG_OUTPUT
+        req.config.num_attrs = 1
+        req.config.attrs[0].attr.id = 2                 # GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES
+        req.config.attrs[0].attr.value = sum((1 << i) for i, ln in enumerate(lines) if initial.get(ln))
+        req.config.attrs[0].mask = (1 << len(lines)) - 1
+        fd = os.open(chip, os.O_RDWR)
+        try:
+            fcntl.ioctl(fd, GPIO_V2_GET_LINE, req, True)
+        finally:
+            os.close(fd)
+        self.fd = req.fd
+
+    def set(self, line, value):
+        v = _LineValues(bits=(1 << self.idx[line]) if value else 0, mask=1 << self.idx[line])
+        fcntl.ioctl(self.fd, GPIO_V2_SET_VALUES, v, True)
+
+
+class Ili9488:
+    def __init__(self, dev, hz, dc, rst=None, bl=None, chip=None, rotate=0, bgr=True, invert=False):
+        self.fd = os.open(dev, os.O_RDWR)
+        fcntl.ioctl(self.fd, SPI_WR_MODE, struct.pack("B", 0))
+        fcntl.ioctl(self.fd, SPI_WR_BITS, struct.pack("B", 8))
+        fcntl.ioctl(self.fd, SPI_WR_SPEED, struct.pack("I", hz))
+        try:
+            with open("/sys/module/spidev/parameters/bufsiz") as f:
+                self.chunk = int(f.read())
+        except (OSError, ValueError):
+            self.chunk = 4096
+        self.dc, self.rst, self.bl = dc, rst, bl
+        lines = [x for x in (dc, rst, bl) if x is not None]
+        self.gpio = Gpio(chip or find_gpiochip(), lines, {dc: 1, rst: 1, bl: 0} if rst is not None else {dc: 1, bl: 0})
+        self.init(rotate, bgr, invert)
+        if bl is not None:
+            self.gpio.set(bl, 1)
+
+    def _write(self, data):
+        for i in range(0, len(data), self.chunk):
+            os.write(self.fd, data[i:i + self.chunk])
+
+    def cmd(self, c, data=b""):
+        self.gpio.set(self.dc, 0)
+        self._write(bytes([c]))
+        if data:
+            self.gpio.set(self.dc, 1)
+            self._write(bytes(data))
+
+    def init(self, rotate, bgr, invert):
+        if self.rst is not None:
+            self.gpio.set(self.rst, 0)
+            time.sleep(0.02)
+            self.gpio.set(self.rst, 1)
+            time.sleep(0.15)
+        else:
+            self.cmd(0x01)                               # software reset
+            time.sleep(0.15)
+        for c, data in ((0xE0, b"\x00\x03\x09\x08\x16\x0A\x3F\x78\x4C\x09\x0A\x08\x16\x1A\x0F"),   # gamma +
+                        (0xE1, b"\x00\x16\x19\x03\x0F\x05\x32\x45\x46\x04\x0E\x0D\x35\x37\x0F"),   # gamma -
+                        (0xC0, b"\x17\x15"), (0xC1, b"\x41"), (0xC5, b"\x00\x12\x80"),              # power, VCOM
+                        (0x3A, b"\x66"),                                                            # 18 bits a pixel
+                        (0xB0, b"\x00"), (0xB1, b"\xA0"), (0xB4, b"\x02"), (0xB6, b"\x02\x02\x3B"),
+                        (0xB7, b"\xC6"), (0xF7, b"\xA9\x51\x2C\x82")):
+            self.cmd(c, data)
+        # landscape: MV (rows and columns exchanged); 180: MX and MY as well; BGR panel order
+        mad = 0x20 | (0xC0 if rotate == 180 else 0) | (0x08 if bgr else 0)
+        self.cmd(0x36, bytes([mad]))
+        self.cmd(0x21 if invert else 0x20)
+        self.cmd(0x11)                                    # sleep out
+        time.sleep(0.12)
+        self.cmd(0x29)                                    # display on
+
+    def blit(self, img, rects):
+        for x0, y0, x1, y1 in rects:
+            self.cmd(0x2A, struct.pack(">HH", x0, x1 - 1))
+            self.cmd(0x2B, struct.pack(">HH", y0, y1 - 1))
+            self.cmd(0x2C, img.crop((x0, y0, x1, y1)).tobytes())   # RGB888: the controller keeps the top 6 bits
+
+
+# ---- the simulator: the LCD's pixels in a browser page ------------------------------------------------
+SIM_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signum LCD</title><style>
+:root { --bg: #0b0d10; --text: #c9d2dc; --dim: #7d8b99; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px system-ui, sans-serif; }
+main { padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.bezel { background: #050505; padding: 14px 18px; border-radius: 10px; box-shadow: 0 0 0 1px #222, 0 10px 30px rgba(0,0,0,.6); max-width: 100%; box-sizing: border-box; }
+.bezel img { display: block; image-rendering: pixelated; max-width: 100%; height: auto; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+button { background: #1a1f25; color: var(--text); border: 1px solid #333b44; border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+button.on { border-color: #4aa8ff; color: #fff; }
+#info, #cal { color: var(--dim); font-size: 12px; text-align: center; max-width: 640px; }
+#ruler { height: 8px; background: #4aa8ff; border-radius: 2px; }
+</style></head><body><main>
+<div class="bezel"><img id="lcd" width="480" height="320" alt="the simulated LCD"></div>
+<div class="bar" id="scales"><button data-s="1">1x</button><button data-s="2">2x</button><button data-s="3">3x</button><button data-s="true">true size</button></div>
+<div id="info">connecting...</div>
+<div id="cal">True size: the panel is 73.0 x 48.7 mm. Make this bar 50 mm long on your screen:
+<div id="ruler"></div><input type="range" id="ppmm" min="2" max="8" step="0.01"> <span id="ppmv"></span> px/mm</div>
+</main><script>
+const lcd = document.getElementById("lcd"), info = document.getElementById("info");
+let scale = "2", ppmm = 3.78;
+try { scale = localStorage.getItem("scale") || "2"; ppmm = parseFloat(localStorage.getItem("ppmm")) || 3.78; } catch (e) {}
+function apply() {
+  const w = scale === "true" ? 73.0 * ppmm : 480 * parseFloat(scale);
+  lcd.style.width = w + "px";
+  document.getElementById("ruler").style.width = (50 * ppmm) + "px";
+  document.getElementById("ppmm").value = ppmm; document.getElementById("ppmv").textContent = ppmm.toFixed(2);
+  document.getElementById("cal").style.display = scale === "true" ? "" : "none";
+  for (const b of document.querySelectorAll("#scales button")) b.classList.toggle("on", b.dataset.s === scale);
+  try { localStorage.setItem("scale", scale); localStorage.setItem("ppmm", ppmm); } catch (e) {}
+}
+document.getElementById("scales").onclick = e => { if (e.target.dataset.s) { scale = e.target.dataset.s; apply(); } };
+document.getElementById("ppmm").oninput = e => { ppmm = parseFloat(e.target.value); apply(); };
+apply();
+let n = 0;
+async function loop() {
+  for (;;) {
+    try {
+      const r = await fetch("/frame?after=" + n, {cache: "no-store"});
+      if (r.status === 200) {
+        n = parseInt(r.headers.get("X-Frame")) || n;
+        const url = URL.createObjectURL(await r.blob()), old = lcd.src;
+        lcd.src = url; if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        const b = parseInt(r.headers.get("X-Update-Bytes")) || 0;
+        info.textContent = `frame ${n} · last update ${b.toLocaleString()} bytes to the LCD = ${(b * 8 / 32e6 * 1000).toFixed(1)} ms at 32 MHz ` +
+          `(a full screen: 460,800 bytes, 115 ms) · render ${r.headers.get("X-Render-Ms")} ms · colours as the ILI9488 shows them (18-bit)`;
+      }
+    } catch (e) { info.textContent = "signum-panel not reachable: retrying"; await new Promise(f => setTimeout(f, 1000)); }
+  }
+}
+loop();
+</script></body></html>"""
+
+
+class Sim:
+    def __init__(self, addr, port):
+        import http.server
+
+        self.cv = threading.Condition()
+        self.png, self.n, self.bytes, self.ms = None, 0, 0, 0.0
+        sim = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                if self.path in ("/", "/index.html"):
+                    body = SIM_PAGE.encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path.startswith("/frame"):
+                    try:
+                        after = int(self.path.split("after=")[1]) if "after=" in self.path else -1
+                    except ValueError:
+                        after = -1
+                    with sim.cv:
+                        sim.cv.wait_for(lambda: sim.png is not None and sim.n != after, timeout=20)
+                        png, n, b, ms = sim.png, sim.n, sim.bytes, sim.ms
+                    if png is None or n == after:
+                        self.send_response(204)
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(png)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Frame", str(n))
+                    self.send_header("X-Update-Bytes", str(b))
+                    self.send_header("X-Render-Ms", f"{ms:.0f}")
+                    self.end_headers()
+                    self.wfile.write(png)
+                    return
+                self.send_error(404)
+
+        self.srv = http.server.ThreadingHTTPServer((addr, port), Handler)
+        self.srv.daemon_threads = True
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def blit(self, img, rects, ms):
+        buf = io.BytesIO()
+        rgb666(img).save(buf, "PNG")
+        with self.cv:
+            self.png = buf.getvalue()
+            self.n += 1
+            self.bytes = sum((x1 - x0) * (y1 - y0) * 3 + 22 for x0, y0, x1, y1 in rects)
+            self.ms = ms
+            self.cv.notify_all()
+
+
+# ---- made-up states (--demo) -------------------------------------------------------------------------
+def demo_states():
+    base = {"busy": "free", "leds": {}, "audio": {"state": "ok"}, "cpu": {"state": "ok"}, "cpu_temp_c": 52.3, "mode": {}}
+
+    def P(**kw):
+        p = dict(base)
+        p.update(kw)
+        return p
+    std = {"mycall": "N0GQ", "state": "standby"}
+    cr_on = {"on": True, "have_key": True, "psks": [], "link": {"state": "idle"}}
+    return [
+        (P(text="---STBY---", detail=std), cr_on),
+        (P(text="---STBY---", busy="busy", detail=std, audio={"state": "high"}), cr_on),
+        (P(text="CALL N0BBB", detail={"mycall": "N0GQ", "state": "calling", "role": "caller", "ptt": True},
+           leds={"Send/CHO": "green"}), cr_on),
+        (P(text="P2 N0BBB", busy="busy", detail={"mycall": "N0GQ", "state": "connected", "role": "caller", "quality": 71, "afc_hz": -3.5},
+           leds={"Send/CHO": "red", "Traffic/Error": "green"}, mode={"plevel": 2, "tx": 2, "rx": 2}),
+         {"on": True, "have_key": True, "link": {"state": "handshake", "call": "N0BBB", "pattern": "XX"}}),
+        (P(text="P3 N0BBB", busy="busy", cpu_temp_c=71.8, detail={"mycall": "N0GQ", "state": "connected", "role": "caller", "quality": 96,
+                                                                  "afc_hz": 1.2, "ptt": True},
+           leds={"Send/CHO": "green", "Traffic/Error": "green"}, mode={"plevel": 3, "tx": 5, "rx": 4}),
+         {"on": True, "have_key": True, "link": {"state": "secure", "call": "N0BBB", "pattern": "IK", "sas": "4821 7730", "peer_verified": True}}),
+        (P(text="P1 W1AW", busy="busy", cpu={"state": "starved"}, cpu_temp_c=83.0, audio={"state": "clip"},
+           detail={"mycall": "N0GQ", "state": "connected", "role": "callee", "quality": 38, "afc_hz": -14.2},
+           leds={"Send/CHO": "red", "Traffic/Error": "red"}, mode={"plevel": 1, "tx": 1, "rx": 2}),
+         {"on": True, "have_key": True, "link": {"state": "failed", "call": "W1AW", "reason": "no capability record"}}),
+    ]
+
+
+class DemoState:
+    def __init__(self, step=None):
+        self.states = demo_states()
+        self.step = step
+        self.connected, self.crypto_built, self.mycall = True, True, "N0GQ"
+        self.version = 0
+        self.tick(time.time())
+
+    def tick(self, now):
+        i = self.step if self.step is not None else int(now / 4) % len(self.states)
+        self.panel, self.crypto = self.states[i % len(self.states)]
+
+
+# ---- main ---------------------------------------------------------------------------------------------
+def main():
+    ap = argparse.ArgumentParser(description="the TNC's front panel on a 480x320 LCD (ILI9488), or simulated in a browser")
+    ap.add_argument("url", nargs="?", default=tui.DEFAULT_URL, help=f"the TNC's WebSocket (default {tui.DEFAULT_URL})")
+    ap.add_argument("--auth", help="USER:PASS, the TNC's --ws-auth login")
+    ap.add_argument("--sim", metavar="[ADDR:]PORT", help="serve the simulated LCD on this port (default address 127.0.0.1)")
+    ap.add_argument("--png", metavar="FILE", help="write one frame as a PNG (as the LCD shows it) and exit")
+    ap.add_argument("--spi", metavar="DEV", help="the LCD's spidev, e.g. /dev/spidev0.0")
+    ap.add_argument("--spi-hz", type=int, default=32_000_000, help="the SPI clock (default 32000000)")
+    ap.add_argument("--dc", type=int, help="the LCD's D/C pin (GPIO line number)")
+    ap.add_argument("--rst", type=int, help="the LCD's reset pin (none: a software reset)")
+    ap.add_argument("--bl", type=int, help="the backlight pin (none: always on)")
+    ap.add_argument("--gpiochip", help="the GPIO chip (default: the one labelled pinctrl-*)")
+    ap.add_argument("--rotate", type=int, choices=(0, 180), default=0, help="turn the picture over (default 0)")
+    ap.add_argument("--rgb", action="store_true", help="the panel's colour order is RGB (default BGR)")
+    ap.add_argument("--invert", action="store_true", help="colour inversion on (some modules need it)")
+    ap.add_argument("--fps", type=float, default=10.0, help="at most this many frames a second (default 10)")
+    ap.add_argument("--demo", action="store_true", help="made-up panel states, one every 4 s; no TNC")
+    ap.add_argument("--step", type=int, help="with --demo: show only this state (0-5)")
+    ap.add_argument("--bench", type=int, metavar="N", help="render N frames and print the time each took, then exit")
+    a = ap.parse_args()
+    if not (a.sim or a.png or a.spi or a.bench):
+        ap.error("say where the panel goes: --sim PORT, --spi DEV, or --png FILE")
+    if a.spi and a.dc is None:
+        ap.error("--spi needs --dc (the D/C pin)")
+
+    rend = Renderer()
+    if a.bench:
+        st = DemoState(4)
+        t0 = time.perf_counter()
+        rend.frame(view(st, time.time()))
+        print(f"first frame (background, sprites): {(time.perf_counter() - t0) * 1000:.0f} ms")
+        ts = []
+        prev = None
+        for i in range(a.bench):
+            st.step = i % 6
+            st.tick(0)
+            t0 = time.perf_counter()
+            img = rend.frame(view(st, time.time() + i))
+            r = dirty(prev, img)
+            ts.append((time.perf_counter() - t0) * 1000)
+            prev = img
+        ts.sort()
+        print(f"{a.bench} frames: median {ts[len(ts) // 2]:.1f} ms, worst {ts[-1]:.1f} ms (render + change detection)")
+        return
+
+    st = DemoState(a.step) if a.demo else tui.State()
+    if not a.demo:
+        tui.Client(a.url, a.auth, st)
+
+    if a.png:
+        if not a.demo:                    # the panel (and the encryption state, in such a build) or 5 s
+            t_end = time.time() + 5
+            while time.time() < t_end and not (st.panel is not None and (not st.crypto_built or st.crypto is not None)):
+                time.sleep(0.05)
+        rgb666(rend.frame(view(st, time.time()))).save(a.png)
+        return
+
+    outs = []
+    if a.sim:
+        addr, _, port = a.sim.rpartition(":")
+        outs.append(Sim(addr or "127.0.0.1", int(port)))
+        print(f"signum-panel: the simulated LCD at http://{addr or '127.0.0.1'}:{port}/", flush=True)
+    lcd = Ili9488(a.spi, a.spi_hz, a.dc, a.rst, a.bl, a.gpiochip, a.rotate, not a.rgb, a.invert) if a.spi else None
+
+    last_v, prev, min_dt = None, None, 1.0 / max(0.5, a.fps)
+    while True:
+        now = time.time()
+        if a.demo:
+            st.tick(now)
+        v = view(st, now)
+        if v != last_v:
+            t0 = time.perf_counter()
+            img = rend.frame(v)
+            rects = dirty(prev, img)
+            ms = (time.perf_counter() - t0) * 1000
+            if rects:
+                if lcd:
+                    lcd.blit(img, rects)
+                for o in outs:
+                    o.blit(img, rects, ms)
+            prev, last_v = img, v
+        time.sleep(max(0.02, min_dt - (time.time() - now)))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

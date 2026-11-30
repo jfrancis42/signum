@@ -82,6 +82,7 @@ public:
 	bool busy() const { return busy_status_; }       // the host-visible status and the Traffic LED
 	bool busy_lamp() const { return busy_lamp_; }    // the same detector, kept up in any standby (Listen too)
 	bool detecting() const { return detect_; }       // the last decision (no hang)
+	bool silent() const { return silent_; }          // the last 10 ms below kMinRms: nothing can be detected from it
 	double coherence(int t) const { return coh_[t & 1]; }
 	double tone_share() const { return share_; }
 	double above_floor_db() const { return above_db_; }
@@ -163,6 +164,7 @@ private:
 			if (m >= kMinRms * kMinRms) { above_db_ = 10 * std::log10(m / fl); loud = above_db_ >= kAboveFloorDb; }
 		}
 		const bool heard = p >= kMinRms * kMinRms;   // this 10 ms, not the 0.25 s average: silence after a signal detects nothing
+		silent_ = !heard;
 		const bool full = bn_ == kBox;                // tests 1 and 2 once their window is full (inside the start-up hang)
 		detect_ = (heard && full && (coh_[0] > kCoherence || coh_[1] > kCoherence || share_ > kToneShare)) || loud;
 		const double dt = 0.01;
@@ -217,7 +219,7 @@ private:
 	std::array<double, kFloorReadings> floor_r_{};
 	int fi_ = 0, floor_n_ = 0, fn_ = 0;
 	double fsum_ = 0, above_db_ = -99;
-	bool detect_ = false;
+	bool detect_ = false, silent_ = true;
 	double hang_status_ = 0, hang_lamp_ = 0;         // 0 at start-up: busy for the whole hang
 	bool busy_status_ = false, busy_lamp_ = false;
 };

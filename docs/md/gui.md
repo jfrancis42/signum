@@ -502,3 +502,6 @@ the `CRYPTO` commands work on the command line.
 | `/q` or Ctrl-C | quit (under `signum-start` this also stops Signum) |
 
 `signum-tui --once` prints one frame as plain text and exits (for scripts).
+
+For a small screen on the computer itself (a 3.5" LCD on a Raspberry Pi) there is a
+cut-down front panel as well: [The LCD front panel](lcd.md).

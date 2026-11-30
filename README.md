@@ -18,6 +18,12 @@ to incoming transmissions until the CPU cools again).
 
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
+On a Raspberry Pi, a cut-down copy of the same panel can run on a
+3.5" 480x320 SPI LCD beside the radio, with no browser needed. Here it is during a P3 link
+to a Winlink gateway ([The LCD front panel](docs/md/lcd.md)):
+
+![The LCD front panel on a 3.5" ILI9488 screen during a P3 link](docs/images/lcd.jpg)
+
 Memory requirements for running the modem are very modest. Even the
 smallest Pi 4 will run it without issue. It does, however, require a
 fairly substantial amount of CPU. Don't expect to run the modem
@@ -80,6 +86,12 @@ IC-7610, etc., as they share similar TX/RX characteristics.
 - **Terminal front panel (TUI)** for SSH sessions, a **telnet** command
   interpreter (port 3000), a **WebSocket command shell** and a **JSON
   WebSocket API** (port 8770) for your own programs.
+- **LCD front panel** (`signum-panel`) for a 3.5" 480x320 ILI9488 SPI screen
+  on a Raspberry Pi: the GUI's panel cut down, with the same look, the CPU
+  temperature and, in an encryption build, the encryption state. The `.deb`
+  installs it as a systemd service, which starts once its options are set. A browser
+  simulator of the screen lets you try it without one
+  ([LCD front panel](docs/md/lcd.md), [wiring](docs/md/display.md)).
 - **PTT** by RTS or DTR, Icom CI-V, or Hamlib's rigctld; a key-down watchdog
   that is always on, and a check that unkeys a radio held keyed by a second
   keying path. Optional **tuning** before each new call for an
@@ -201,7 +213,7 @@ radio itself.
 The [user guide](docs/md/README.md):
 
 - [Installing](docs/md/install.md) and [Getting started](docs/md/getting-started.md)
-- [The GUI and the TUI](docs/md/gui.md)
+- [The GUI and the TUI](docs/md/gui.md), [the LCD front panel](docs/md/lcd.md) and [its wiring](docs/md/display.md)
 - [Connecting programs](docs/md/connections.md): Pat, gateways and listeners (`PDuplex 1`), telnet, the VARA-style interface, WebSocket, logins
 - [Radio set-up](docs/md/radio-setup.md): sound card, PTT, levels, calibration;
   the [Icom IC-7300](docs/md/radio-ic7300.md) step by step
@@ -230,6 +242,27 @@ them; do not ask them for help with it. Apart from this section and
 the paragraph on the Python SDK, this project calls that hardware "the
 reference unit" and its firmware "the reference firmware", and the
 modes P1, P2 and P3 in order to avoid infringing on Trademarks.
+
+### VARA
+
+Signum also offers VARA HF's host interface (TCP ports 8300 and 8301), so
+programs written for VARA HF can drive it. This is compatibility with
+VARA's *programs*, not with its radio protocol. Over the air the links are
+still P1/P2/P3, so the station at the other end must be a P1/P2/P3 station.
+
+| At your end, or at the other end | Works with Signum |
+|---|---|
+| Pat, `pactor` driver (the serial port) | yes, tested |
+| Pat, `varahf` driver (ports 8300/8301) | yes, tested on both ends of a link; it can also answer calls, which the `pactor` driver cannot |
+| Winlink Express and other VARA HF programs | expected to, through ports 8300/8301; not tested yet |
+| a Winlink gateway listed for P1, P2 or P3, another Signum, the reference unit | yes, over the air |
+| a VARA HF or VARA FM gateway, VarAC, any station running VARA | **no**: Signum does not speak VARA on the air, so neither side hears the other |
+
+VARA-only extras (VarAC's CQ frames, VARA's own encryption) have no
+counterpart in Signum and are refused. Set-up and the full command list:
+[the VARA-style interface](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301).
+VARA is the work of José Alberto Nieto Ros, EA5HVK. Signum is not
+affiliated with or supported by him.
 
 ## The Name
 
@@ -341,6 +374,8 @@ for the full text.
 | websocket-client (Python, optional) | Apache-2.0 | the example shell client (`requirements.txt`); not needed to run Signum |
 | Playwright (Python, optional) | Apache-2.0 | browser checks in the tests only |
 | Pat (optional) | MIT | a separate program; the tests run it if installed |
+| Pillow (Python, optional) | MIT-CMU (HPND) | drawing the LCD front panel (`signum-panel`) only |
+| DejaVu fonts (optional) | Bitstream Vera licence / public domain | the LCD front panel's lettering; read from the system, not shipped |
 | OpenSSL libcrypto 3 (for encryption) | Apache-2.0 | X25519, AES-256-GCM, SHA-256, HMAC, PBKDF2, random numbers; dynamically linked; only with `--enable-encryption` |
 | zstd (libzstd, for encryption) | BSD-3-Clause (or GPL-2.0) | compression before encryption; dynamically linked; only with `--enable-encryption` |
 

@@ -23,7 +23,7 @@ make install DESTDIR="$stage" prefix=/usr bindir=/usr/bin datadir=/usr/share sys
 objcopy --only-keep-debug --compress-debug-sections=zlib "$stage/usr/bin/signum" "$out/signum-$version-linux-$arch.debug"
 objcopy --strip-debug --add-gnu-debuglink="$out/signum-$version-linux-$arch.debug" "$stage/usr/bin/signum"
 # the example units start the installed program
-sed -i 's|/usr/local/bin/signum|/usr/bin/signum|' "$stage"/usr/share/signum/examples/*.service
+sed -i 's|/usr/local/bin/signum|/usr/bin/signum|; s|/usr/local/share/signum|/usr/share/signum|' "$stage"/usr/share/signum/examples/*.service
 gzip -9n "$stage"/usr/share/man/man1/signum.1
 
 # ---- .deb
@@ -45,8 +45,8 @@ Version: $version
 Architecture: $arch
 Maintainer: Jeff Francis, N0GQ <https://github.com/jfrancis42/signum>
 Installed-Size: $size
-Depends: $shlibs, libcap2-bin
-Recommends: python3, alsa-utils
+Depends: $shlibs, libcap2-bin, passwd
+Recommends: python3, alsa-utils, python3-pil, fonts-dejavu-core
 Suggests: pat, libhamlib-utils
 Section: hamradio
 Priority: optional
@@ -55,20 +55,68 @@ Description: P1/P2/P3 HF data modem in software
  Signum turns a Linux computer with a sound card into an HF data modem for
  P1, P2 and P3 links. Host programs such as Pat (Winlink) use it through a
  virtual serial port as they would a hardware modem. Browser GUI, terminal
- front panel, telnet and a WebSocket API. Built without encryption.
+ front panel, a front panel for a 480x320 SPI LCD, telnet and a WebSocket API. Built without encryption.
 EOF
-echo /etc/signum/calibration.conf > "$deb/DEBIAN/conffiles"
+# the LCD front panel's service: installed and enabled, idle until /etc/default/signum-panel says where to draw
+mkdir -p "$deb/usr/lib/systemd/system" "$deb/etc/default"
+cp "$deb/usr/share/signum/examples/signum-panel.service" "$deb/usr/lib/systemd/system/"
+cp dist/signum-panel.default "$deb/etc/default/signum-panel"
+printf '/etc/signum/calibration.conf\n/etc/default/signum-panel\n' > "$deb/DEBIAN/conffiles"
 cat > "$deb/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
-# real-time priority: dpkg does not keep file capabilities, so set them here
 set -e
 if [ "$1" = configure ]; then
+	# real-time priority: dpkg does not keep file capabilities, so set them here
 	setcap cap_sys_nice,cap_ipc_lock+ep /usr/bin/signum 2>/dev/null ||
 		echo "signum: setcap failed; Signum runs without real-time priority (docs: /usr/share/doc/signum/docs/md/performance.md)" >&2
+	# the front panel's user, in the groups that own /dev/spidev* and /dev/gpiochip* where they exist
+	getent passwd signum-panel >/dev/null ||
+		useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin signum-panel
+	for g in spi gpio; do
+		getent group $g >/dev/null && usermod -a -G $g signum-panel
+	done
+fi
+if [ "$1" = configure ] || [ "$1" = abort-upgrade ] || [ "$1" = abort-deconfigure ] || [ "$1" = abort-remove ]; then
+	if command -v deb-systemd-helper >/dev/null; then
+		deb-systemd-helper unmask signum-panel.service >/dev/null || true
+		# was-enabled is true on a first install, and keeps an admin's disable on upgrades
+		if deb-systemd-helper --quiet was-enabled signum-panel.service; then
+			deb-systemd-helper enable signum-panel.service >/dev/null || true
+		else
+			deb-systemd-helper update-state signum-panel.service >/dev/null || true
+		fi
+	fi
+	if [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null || true
+		if command -v deb-systemd-invoke >/dev/null; then
+			deb-systemd-invoke restart signum-panel.service >/dev/null || true
+		fi
+	fi
 fi
 exit 0
 EOF
-chmod 755 "$deb/DEBIAN/postinst"
+cat > "$deb/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ] && [ "$1" = remove ] && command -v deb-systemd-invoke >/dev/null; then
+	deb-systemd-invoke stop signum-panel.service >/dev/null || true
+fi
+exit 0
+EOF
+cat > "$deb/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+[ -d /run/systemd/system ] && systemctl --system daemon-reload >/dev/null || true
+if [ "$1" = remove ] && command -v deb-systemd-helper >/dev/null; then
+	deb-systemd-helper mask signum-panel.service >/dev/null || true
+fi
+if [ "$1" = purge ] && command -v deb-systemd-helper >/dev/null; then
+	deb-systemd-helper purge signum-panel.service >/dev/null || true
+	deb-systemd-helper unmask signum-panel.service >/dev/null || true
+fi
+exit 0
+EOF
+chmod 755 "$deb/DEBIAN/postinst" "$deb/DEBIAN/prerm" "$deb/DEBIAN/postrm"
 dpkg-deb --root-owner-group --build "$deb" "$out/signum_${version}_${arch}.deb"
 
 # ---- tarball

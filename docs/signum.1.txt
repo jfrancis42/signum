@@ -211,21 +211,28 @@ OPTIONS
             --ardop-ptt on|off (send PTT TRUE/FALSE to the client; default off).
             Over the air the links are still P1/P2/P3.
 
+     --metrics [ADDR:]PORT
+            A  read-only Prometheus metrics endpoint (HTTP GET /metrics) for Li‐
+            breNMS, Prometheus or a plain scrape: link  state,  throughput,  CPU
+            health, the xruns, stuck-key count and SNR. Off by default; ADDR de‐
+            fault  127.0.0.1  (use 0.0.0.0 for the LAN). It cannot key the radio
+            or change a setting.
+
      --ws [ADDR:]PORT
-            GUI  and  WebSocket  address (default 127.0.0.1:8770); --no-ws turns
+            GUI and WebSocket address (default  127.0.0.1:8770);  --no-ws  turns
             them off.
 
      --web-auth USER:PASS, --ws-auth USER:PASS
-            Logins for the GUI pages and for the  WebSocket  API  (open  by  de‐
-            fault);  --web-auth-file  F and --ws-auth-file F read USER:PASS from
+            Logins  for  the  GUI  pages  and for the WebSocket API (open by de‐
+            fault); --web-auth-file F and --ws-auth-file F read  USER:PASS  from
             the first line of a file that is not a # comment.
 
      --gui DIR
             Directory served over HTTP (default: the installed www directory).
 
      --config FILE
-            The  settings   file   (default   ~/.config/signum/signum.conf,   or
-            SIGNUM_CONFIG  in the environment): "option = value" lines, the long
+            The   settings   file   (default   ~/.config/signum/signum.conf,  or
+            SIGNUM_CONFIG in the environment): "option = value" lines, the  long
             options without "--", flags on or off. It is read first, so the com‐
             mand line overrides it.  The GUI's Configure tab writes it.
 
@@ -233,69 +240,69 @@ OPTIONS
             No settings file (SIGNUM_CONFIG=none does the same).
 
      --encryption off|verify|on|otp
-            off (default). verify: check the other  Signum's  identity  at  link
-            start  (the  same  keys  and handshake as encryption), then send the
-            data in clear; no acknowledgement; a link where the check cannot  be
-            made  (the  reference  unit,  an  older Signum, an untrusted key) is
-            ended, never  continued  unverified.  on:  encrypt  links  to  other
+            off  (default).  verify:  check  the other Signum's identity at link
+            start (the same keys and handshake as  encryption),  then  send  the
+            data  in clear; no acknowledgement; a link where the check cannot be
+            made (the reference unit, an older  Signum,  an  untrusted  key)  is
+            ended,  never  continued  unverified.  on:  encrypt  links  to other
             Signums (AES over Noise). otp: one-time-pad encryption (information-
-            theoretic)  ——  a  pad  is agreed per link from --pad-dir and marked
-            used before any data; the link ends when the pad runs  out.  Illegal
-            on  the amateur radio bands (USA: 47 CFR 97.113(a)(4)); NOT compati‐
-            ble with the AES of SCS modems (the PTC series)  or  any  other  mo‐
-            dem's;  on and otp never fall back to clear text: a link that cannot
-            be encrypted is ended. on and otp need  --encryption-ack  the  first
+            theoretic) —— a pad is agreed per link  from  --pad-dir  and  marked
+            used  before  any data; the link ends when the pad runs out. Illegal
+            on the amateur radio bands (USA: 47 CFR 97.113(a)(4)); NOT  compati‐
+            ble  with  the  AES  of SCS modems (the PTC series) or any other mo‐
+            dem's; on and otp never fall back to clear text: a link that  cannot
+            be  encrypted  is  ended. on and otp need --encryption-ack the first
             time. Only in a build made with ./configure --enable-encryption (not
             the default).
 
      --encryption-ack NOT-AMATEUR|none
-            The  acknowledgement  that this station is not on the amateur bands.
-            The first time it is given it is stored in the  settings  file  (en‐
-            cryption-ack),  and  --encryption  on then needs no more. none with‐
-            draws it, removes encryption from the settings file too, and  starts
+            The acknowledgement that this station is not on the  amateur  bands.
+            The  first  time  it is given it is stored in the settings file (en‐
+            cryption-ack), and --encryption on then needs no  more.  none  with‐
+            draws  it, removes encryption from the settings file too, and starts
             with encryption off.
 
      --encryption-trust stored|tofu|verified
-            Encryption's  first-contact  policy. tofu (default): a new station's
-            key is stored unverified at first contact; stored: only  a  key  al‐
+            Encryption's first-contact policy. tofu (default): a  new  station's
+            key  is  stored  unverified at first contact; stored: only a key al‐
             ready stored; verified: only keys you verified.
 
      --verify-trust stored|tofu|verified
             The same for verify; default stored.
 
      --sign on|off
-            Verify:  an  authentication  tag  on every record (the data still in
-            clear; a bad tag ends the link).  off  (default):  the  identity  is
-            checked  at  link  start only, and a takeover after the check is not
+            Verify: an authentication tag on every record  (the  data  still  in
+            clear;  a  bad  tag  ends  the link). off (default): the identity is
+            checked at link start only, and a takeover after the  check  is  not
             detected. No extra effect with encryption on.
 
      --encryption-wait S
-            The capability record and the handshake,  each  at  most  S  seconds
+            The  capability  record  and  the  handshake, each at most S seconds
             (10-600, default 60).
 
      --encryption-compression on|off
-            Compress  before  encrypting  (zstd  with a dictionary; default on).
+            Compress before encrypting (zstd with  a  dictionary;  default  on).
             Used only when both Signums have it on; otherwise the records go un‐
             compressed.
 
      --key-dir DIR
-            The encryption keys (default ~/.config/signum/keys; the  environment
+            The  encryption keys (default ~/.config/signum/keys; the environment
             variable SIGNUM_KEY_DIR replaces the default).
 
      --pad-dir DIR
             The  one-time  pads  root  for  --encryption  otp  (default  ~/.con‐
-            fig/signum/pads; the environment  variable  SIGNUM_PAD_DIR  replaces
+            fig/signum/pads;  the  environment  variable SIGNUM_PAD_DIR replaces
             the default). Pads for a station live in DIR/<their callsign>/ (base
             callsign, no SSID).
 
      --make-pad PEER
-            Make  a  one-time pad for PEER from the system CSPRNG, print its id,
-            and exit. With --pad-size BYTES (k/m/g suffix; default  1  MiB)  and
+            Make a one-time pad for PEER from the system CSPRNG, print  its  id,
+            and  exit.  With  --pad-size BYTES (k/m/g suffix; default 1 MiB) and
             --pad-id NAME (default the next number). Copy the exact file to PEER
             out of band —— never over the radio; each pad is single-use.
 
      --keygen, --show-key
-            Make  this  station's key pair if it has none, or show it; print the
+            Make this station's key pair if it has none, or show it;  print  the
             public key and its fingerprint, and exit.
 
      --version, --help
@@ -305,26 +312,26 @@ OPTIONS
      or frequency, and none transmits.
 
      --detect-ic7300
-            Find every IC-7300 (USB serial port, sound card, CI-V rate  and  ad‐
-            dress)  and  print  its  settings  and what the set-up would change.
+            Find  every  IC-7300 (USB serial port, sound card, CI-V rate and ad‐
+            dress) and print its settings and  what  the  set-up  would  change.
             Reads only.
 
      --backup-ic7300-settings
-            Save the radio's settings to  ~/.config/signum/ic7300-backup-SERIAL-
+            Save  the radio's settings to ~/.config/signum/ic7300-backup-SERIAL-
             TIME.conf.  Changes nothing.
 
      --configure-my-ic7300-and-overwrite-its-settings
-            RECONFIGURE  the radio for Signum over CI-V (Connectors menu, USB-D,
+            RECONFIGURE the radio for Signum over CI-V (Connectors menu,  USB-D,
             3.0 kHz filter, AGC MID, NB/NR/notch/COMP/VOX/split/RIT/XIT off, USB
-            SEND = RTS), each setting read back, after a backup of its  settings
-            and  your typed YES; then write alsa, ptt, tx-gain, prime-ms and no-
+            SEND  = RTS), each setting read back, after a backup of its settings
+            and your typed YES; then write alsa, ptt, tx-gain, prime-ms and  no-
             autocal into the settings file.
 
      --configure-my-ic7300-for-an-external-modem-and-overwrite-its-settings
-            The same, for a hardware modem on the radio's ACC socket instead  of
-            Signum  on  USB:  DATA MOD = ACC, USB SEND and USB Keying (CW, RTTY)
-            OFF (nothing on USB can key the radio), the rest as for  Signum,  so
-            either  command brings the radio back from the other. Does not write
+            The  same, for a hardware modem on the radio's ACC socket instead of
+            Signum on USB: DATA MOD = ACC, USB SEND and USB  Keying  (CW,  RTTY)
+            OFF  (nothing  on USB can key the radio), the rest as for Signum, so
+            either command brings the radio back from the other. Does not  write
             the settings file; Signum cannot key the radio until the Signum set-
             up is run again.
 
@@ -339,24 +346,24 @@ OPTIONS
             For scripts: confirm the set-up or restore without typing YES.
 
    Yaesu FT-891 set-up (with a Digirig)
-     One action each, then Signum exits. None changes the frequency or the  mem‐
+     One  action each, then Signum exits. None changes the frequency or the mem‐
      ory channels, and none transmits.
 
      --detect-ft891
-            Find  the  FT-891 (its CP2105 USB port, the CAT rate) and a Digirig,
+            Find the FT-891 (its CP2105 USB port, the CAT rate) and  a  Digirig,
             and print what the set-up would change. Reads only.
 
      --backup-ft891-settings
             Save every setting of the radio (all menu items but RESET, the oper‐
-            ating  settings,  both  VFOs,  the  memory  channels)   to   ~/.con‐
+            ating   settings,   both  VFOs,  the  memory  channels)  to  ~/.con‐
             fig/signum/ft891-backup-SERIAL-TIME.conf. Changes nothing.
 
      --configure-my-ft891-and-overwrite-its-settings
             RECONFIGURE the radio for Signum over CAT (plain USB, SSB MIC SELECT
-            REAR,  SSB BFO USB, SSB PTT SELECT DAKY, 3 kHz width, processor, MIC
-            EQ, NB, DNR, DNF, notch, VOX and split off, AGC MID),  each  setting
-            read  back, after such a backup and your typed YES; then write alsa,
-            alsa-mixer, ptt, tx-gain, no-autocal,  rig-freq  and  autocal-max-ms
+            REAR, SSB BFO USB, SSB PTT SELECT DAKY, 3 kHz width, processor,  MIC
+            EQ,  NB,  DNR, DNF, notch, VOX and split off, AGC MID), each setting
+            read back, after such a backup and your typed YES; then write  alsa,
+            alsa-mixer,  ptt,  tx-gain,  no-autocal, rig-freq and autocal-max-ms
             into radio-ft891.conf, and radio = auto into the settings file.
 
      --ft891-ptt digirig|usb
@@ -371,7 +378,7 @@ OPTIONS
             differs, each read back, after your typed YES.
 
      --ft891-serial N
-            Which  radio (its CP2105's USB serial number), when more than one is
+            Which radio (its CP2105's USB serial number), when more than one  is
             plugged in.
 
      --i-understand-this-overwrites-my-ft891-settings
@@ -382,7 +389,7 @@ FILES
             Settings read at start (see --config); written 0600 by the GUI.
 
      ~/.config/signum/ic7300-backup-SERIAL-TIME.conf
-            An IC-7300's settings saved by the set-up  (or  --backup-ic7300-set‐
+            An  IC-7300's  settings saved by the set-up (or --backup-ic7300-set‐
             tings); --restore-ic7300-settings writes them back.
 
      ~/.config/signum/ft891-backup-SERIAL-TIME.conf
@@ -390,48 +397,48 @@ FILES
             --backup-ft891-settings); --restore-ft891-settings writes them back.
 
      ~/.config/signum/radio-NAME.conf
-            A radio's own options (sound card, mixer, PTT, TX gain,  calibration
-            and  tuning  options), used with radio = NAME or radio = auto in the
+            A  radio's own options (sound card, mixer, PTT, TX gain, calibration
+            and tuning options), used with radio = NAME or radio = auto  in  the
             settings file.
 
      ~/.config/signum/keys/
-            Encryption keys: station.key (the private key,  0600),  peers,  psk,
+            Encryption  keys:  station.key  (the private key, 0600), peers, psk,
             received.
 
      ~/.config/signum/calibration.conf
-            Timing  calibration;  a commented sample is in the system configura‐
+            Timing calibration; a commented sample is in the  system  configura‐
             tion directory (signum/calibration.conf).
 
      share/signum/www, share/signum/tui
             The GUI and the terminal front panel.
 
 NOTES
-     Real-time scheduling needs setcap cap_sys_nice,cap_ipc_lock+ep on  the  bi‐
-     nary;  make and make install set it (cap_sys_nice,cap_ipc_lock+ep) when run
+     Real-time  scheduling  needs setcap cap_sys_nice,cap_ipc_lock+ep on the bi‐
+     nary; make and make install set it (cap_sys_nice,cap_ipc_lock+ep) when  run
      as root or with password-less sudo, make rt otherwise.
 
-     CPU health. Signum tells when this computer is not keeping up with the  au‐
-     dio  and  the  decodes (information only; CPUadapt is the one control). The
-     state is OK, BUSY or STARVED, from playback underruns and  capture  stalls,
-     late  or thin decodes, computer back-off steps, SL1 rescues and late trans‐
-     mit audio in the last minute (start-up hiccups are  ignored;  it  does  not
-     flap).  It shows as a lamp on the GUI panel (reason in its tooltip), on the
-     TUI's top line, as the console command CPULoad, as the  cpu  field  of  the
-     WebSocket  panel message, and as a [cpu] log line on every change that says
-     what is late, which of no real-time priority, a CPU clock  that  cannot  be
-     held  up  and  other  load apply here, and what to do: stop other programs,
-     make rt, the signum-cpufreq.service unit, or a faster computer.  Only  with
+     CPU  health. Signum tells when this computer is not keeping up with the au‐
+     dio and the decodes (information only; CPUadapt is the  one  control).  The
+     state  is  OK, BUSY or STARVED, from playback underruns and capture stalls,
+     late or thin decodes, computer back-off steps, SL1 rescues and late  trans‐
+     mit  audio  in  the  last minute (start-up hiccups are ignored; it does not
+     flap). It shows as a lamp on the GUI panel (reason in its tooltip), on  the
+     TUI's  top  line,  as  the console command CPULoad, as the cpu field of the
+     WebSocket panel message, and as a [cpu] log line on every change that  says
+     what  is  late,  which of no real-time priority, a CPU clock that cannot be
+     held up and other load apply here, and what to  do:  stop  other  programs,
+     make  rt,  the signum-cpufreq.service unit, or a faster computer. Only with
      --alsa.
 
 COPYRIGHT
-     Copyright  (C)  2026  Jeff Francis, N0GQ.  Signum is licensed under the GNU
-     GPL  version  3  or   later   (GPL-3.0-or-later,   <https://www.gnu.org/li‐
-     censes/gpl-3.0.html>).   This  is free software: you are free to change and
+     Copyright (C) 2026 Jeff Francis, N0GQ.  Signum is licensed  under  the  GNU
+     GPL   version   3   or  later  (GPL-3.0-or-later,  <https://www.gnu.org/li‐
+     censes/gpl-3.0.html>).  This is free software: you are free to  change  and
      redistribute it.  There is NO WARRANTY, to the extent permitted by law.  It
      uses ALSA's libasound (LGPL-2.1-or-later), dynamically linked.
 
 SEE ALSO
-     README.md and the user guide in docs/  (docs/md/README.md)  in  the  source
+     README.md  and  the  user  guide in docs/ (docs/md/README.md) in the source
      tree; the licence text is the file COPYING.
 
 Signum                                2026                             SIGNUM(1)

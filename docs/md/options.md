@@ -108,6 +108,7 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--ardop PORT` | 8515 | the [ARDOP interface](connections.md#the-ardop-interface-ports-8515-and-8516): commands on PORT, data on PORT + 1; `0` = off |
 | `--ardop-bind ADDR` | `127.0.0.1` | its address; `0.0.0.0` for every interface (it has no login) |
 | `--ardop-ptt on\|off` | off | send `PTT TRUE`/`PTT FALSE` to the ARDOP client (Signum keys the radio itself either way) |
+| `--metrics [ADDR:]PORT` | off | a read-only [Prometheus metrics endpoint](connections.md#the-metrics-endpoint-prometheus---metrics-addrport) (`GET /metrics`); `ADDR` default `127.0.0.1` (use `0.0.0.0` for the LAN) |
 | `--ws [ADDR:]PORT` | `127.0.0.1:8770` | the GUI, the WebSocket API and `/shell` |
 | `--no-ws` | | none of them |
 | `--web-auth USER:PASS` | open | a login for the GUI pages |

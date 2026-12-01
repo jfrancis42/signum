@@ -54,6 +54,7 @@
 #include "telnet.hpp"
 #include "vara.hpp"
 #include "ardop.hpp"
+#include "metrics.hpp"
 #include "async_out.hpp"
 #include "audio_rec.hpp"
 #include "ptt.hpp"
@@ -425,6 +426,7 @@ static void usage(FILE *f)
 	    "  --ardop PORT           ARDOP host interface: commands on PORT, data on PORT+1 (default %d; 0 = off)\n"
 	    "  --ardop-bind ADDR      its address (default 127.0.0.1; 0.0.0.0 for every interface: no password)\n"
 	    "  --ardop-ptt on|off     send PTT TRUE/FALSE to the ARDOP client (default off: Signum keys the radio itself)\n"
+	    "  --metrics [ADDR:]PORT  Prometheus metrics (read-only HTTP GET /metrics; off by default; ADDR default 127.0.0.1)\n"
 	    "  --config FILE          the settings file (default ~/.config/signum/signum.conf; env SIGNUM_CONFIG):\n"
 	    "                         \"option = value\" lines, read first, so the command line overrides it; the GUI's\n"
 	    "                         Configure tab writes it\n"
@@ -521,6 +523,7 @@ int main(int argc, char **argv)
 	signum::TelnetServer telnet;
 	signum::VaraServer vara;
 	signum::ArdopServer ardop;
+	signum::MetricsServer metrics;
 	// The settings file first (src/start_config.hpp), then the command line, which wins.
 	signum::StartConfig scfg;
 	scfg.path = signum::StartConfig::default_path();
@@ -630,6 +633,7 @@ int main(int argc, char **argv)
 		else if (a == "--ardop") { ardop.port = std::atoi(val()); ardop.port_given = true; if (ardop.port < 0 || ardop.port > 65534) { std::fprintf(stderr, "bad --ardop (0 = off, 1-65534)\n"); return 2; } }
 		else if (a == "--ardop-bind") ardop.bind_addr = val();
 		else if (a == "--ardop-ptt") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --ardop-ptt (on|off)\n"); return 2; } ardop.ptt_notify = v == "on"; }
+		else if (a == "--metrics") { std::string v = val(); const size_t colon = v.rfind(':'); if (colon != std::string::npos) { metrics.bind_addr = v.substr(0, colon); v = v.substr(colon + 1); } metrics.port = std::atoi(v.c_str()); metrics.port_given = true; if (metrics.port < 0 || metrics.port > 65535) { std::fprintf(stderr, "bad --metrics ([ADDR:]PORT)\n"); return 2; } }
 		else if (a == "--quiet") quiet = true;
 		else if (a == "--version") {
 			std::printf("Signum %s\nCopyright (C) 2026 Jeff Francis, N0GQ\n"
@@ -845,6 +849,9 @@ int main(int argc, char **argv)
 		if (!telnet.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!vara.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!ardop.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+		metrics.health = &core.health();
+		{ const bool pg = ptt_given; metrics.stuck_keys = [pg]() -> long { return pg ? g_ptt.rig_unkeys() : 0; }; }
+		if (!metrics.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 	}
 	g_ppid0 = getppid();
 	for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, on_stop_signal);   // (before PR_SET_PDEATHSIG: never killed unlogged)
@@ -922,6 +929,7 @@ int main(int argc, char **argv)
 		telnet.pump();
 		vara.pump();
 		ardop.pump();
+		metrics.pump();
 	};
 
 	// ================= the FIFO link (lockstep) =================
@@ -1031,6 +1039,7 @@ int main(int argc, char **argv)
 		telnet.stop();
 		vara.stop();
 		ardop.stop();
+		metrics.stop();
 		return 0;
 	}
 
@@ -1329,6 +1338,7 @@ int main(int argc, char **argv)
 	telnet.stop();
 	vara.stop();
 	ardop.stop();
+	metrics.stop();
 	g_out.finish();
 	return 0;
 }

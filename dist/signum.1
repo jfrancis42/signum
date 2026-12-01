@@ -212,6 +212,12 @@ transport): commands on PORT, data on PORT+1 (default 8515; 0 = off), with
 (send PTT TRUE/FALSE to the client; default off). Over the air the links are
 still P1/P2/P3.
 .TP
+.BI \-\-metrics " [ADDR:]PORT"
+A read-only Prometheus metrics endpoint (HTTP \fBGET /metrics\fR) for LibreNMS,
+Prometheus or a plain scrape: link state, throughput, CPU health, the xruns,
+stuck-key count and SNR. Off by default; ADDR default 127.0.0.1 (use 0.0.0.0
+for the LAN). It cannot key the radio or change a setting.
+.TP
 .BI \-\-ws " [ADDR:]PORT"
 GUI and WebSocket address (default 127.0.0.1:8770);
 .B \-\-no\-ws

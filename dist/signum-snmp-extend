@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+#
+# signum-snmp-extend: bridge Signum's Prometheus /metrics endpoint to Net-SNMP `extend`, so LibreNMS
+# (or any SNMP poller) can read the modem's metrics and graph them (Device > Graphs > Custom OID).
+#
+# Install on the Signum host and add to /etc/snmp/snmpd.conf, one line per value you want to graph, e.g.:
+#     extend signum_up         /usr/bin/signum-snmp-extend signum_up
+#     extend signum_link_state /usr/bin/signum-snmp-extend signum_link_state
+#     extend signum_tx_bytes   /usr/bin/signum-snmp-extend signum_tx_bytes_total
+#     extend signum_rx_bytes   /usr/bin/signum-snmp-extend signum_rx_bytes_total
+#     extend signum_cpu_state  /usr/bin/signum-snmp-extend signum_cpu_health_state
+#     extend signum_underruns  /usr/bin/signum-snmp-extend 'signum_cpu_events_total{kind="underrun"}'
+# then `systemctl restart snmpd`. Each value appears at NET-SNMP-EXTEND-MIB::nsExtendOutputLine."<name>".
+#
+# With no metric name it prints every numeric metric as `name value` (labels flattened to name_label),
+# handy for a custom LibreNMS application or for a quick look.
+#
+# The metrics URL defaults to http://127.0.0.1:9839/metrics; override with $SIGNUM_METRICS_URL or --url.
+import os
+import sys
+import urllib.request
+
+URL = os.environ.get("SIGNUM_METRICS_URL", "http://127.0.0.1:9839/metrics")
+
+
+def fetch(url):
+    try:
+        with urllib.request.urlopen(url, timeout=4) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
+def parse(text):
+    """{'name' or 'name{labels}': float}, and a flattened 'name_label' form for labelled series"""
+    out = {}
+    for ln in text.splitlines():
+        if not ln or ln.startswith("#"):
+            continue
+        key, _, val = ln.partition(" ")
+        try:
+            v = float(val)
+        except ValueError:
+            continue
+        out[key] = v
+        if "{" in key:                       # flatten e.g. signum_cpu_events_total{kind="underrun"} -> ..._underrun
+            base, _, lab = key.partition("{")
+            vals = [p.split("=", 1)[1].strip('"') for p in lab.rstrip("}").split(",") if "=" in p]
+            out[base + "_" + "_".join(vals)] = v
+    return out
+
+
+def fmt(v):
+    return str(int(v)) if v == int(v) else repr(v)
+
+
+def main():
+    url = URL
+    args = sys.argv[1:]
+    if "--url" in args:
+        i = args.index("--url")
+        url = args[i + 1]
+        del args[i:i + 2]
+    metrics = parse(fetch(url))
+    if not args:                             # no name: print every metric
+        for k in sorted(metrics):
+            print(f"{k} {fmt(metrics[k])}")
+        return
+    name = args[0]
+    # accept the exact series, the flattened form, or a bare name; 0 if the modem/endpoint is down
+    v = metrics.get(name)
+    if v is None and name == "signum_up":
+        v = 0.0
+    print(fmt(v) if v is not None else "0")
+
+
+if __name__ == "__main__":
+    main()

@@ -96,6 +96,10 @@ needs its keying on a hardware line (RTS or DTR), not VOX.
   connected-mode ARQ host protocol, so this is the open counterpart of the
   VARA-style interface. Over the air the links are still P1/P2/P3, and it too
   lets Pat answer calls ([details](docs/md/connections.md#the-ardop-interface-ports-8515-and-8516)).
+- **Prometheus metrics** (`--metrics [ADDR:]PORT`): a read-only `/metrics`
+  endpoint — link state, throughput, CPU health and the "xruns", stuck-key
+  count, SNR — for LibreNMS, Prometheus or a plain scrape. Off by default; safe
+  to bind to the LAN ([monitoring](docs/md/monitoring.md)).
 - **Browser GUI**: a hardware-style front panel (lamps, seven-segment
   readouts, tuning row, UTC and local clocks), receive waterfall, every
   setting on one Configure tab (live, or kept in a settings file for the next

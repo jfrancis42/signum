@@ -3,6 +3,19 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.7.1 (2026-12-01)
+
+**New: a Prometheus `/metrics` endpoint.** `--metrics [ADDR:]PORT` turns on a small **read-only** HTTP
+endpoint that answers `GET /metrics` in the Prometheus text format, so a monitoring system — LibreNMS,
+Prometheus, or a plain `curl` — can watch the modem. It exposes the link (state, role, speed level, SNR,
+transmitting, channel busy, bytes buffered), cumulative throughput and link count, the CPU-health state and
+its load-event counters (the "xruns"), the stuck-key count, the sound-card clock-error warning, and whether
+real-time priority and the pinned clock are in place. It cannot key the radio or change a setting, so it is
+safe to bind to the LAN (`--metrics 0.0.0.0:9839`); a bare port binds `127.0.0.1`. **Off by default.** Also
+in the settings file (`metrics = ...`) and on the GUI's Configure tab. New chapter:
+[Monitoring with LibreNMS](monitoring.md); and [the metrics
+endpoint](connections.md#the-metrics-endpoint-prometheus---metrics-addrport).
+
 ## 1.7.0 (2026-12-01)
 
 **New: an ARDOP host interface.** Programs written for an

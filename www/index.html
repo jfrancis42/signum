@@ -1485,6 +1485,7 @@ const START = [
   ["ardop", "ARDOP port", "num", [0, 65534], "8515", "ARDOP host interface: commands here, data on the next port; 0 = off", "c_net"],
   ["ardop-bind", "ARDOP address", "text", null, "127.0.0.1", "0.0.0.0 for every interface (no password: trusted networks only)", "c_net"],
   ["ardop-ptt", "ARDOP PTT messages", "choice", ["off", "on"], "off", "send PTT TRUE/FALSE to the ARDOP client (Signum keys the radio itself)", "c_net"],
+  ["metrics", "Metrics endpoint", "text", null, "", "Prometheus /metrics (read-only HTTP): [ADDR:]PORT, e.g. 0.0.0.0:9839; empty = off", "c_net"],
   ["ws", "GUI / WebSocket address", "text", null, "127.0.0.1:8770", "[ADDR:]PORT of this GUI, the WebSocket API and /shell", "c_net"],
   ["no-ws", "No GUI / WebSocket", "flag", null, "off", "on: none of them at the next start (this page then cannot be opened)", "c_net"],
   ["web-auth", "GUI login", "secret", null, "open", "USER:PASS for the GUI pages", "c_net"],

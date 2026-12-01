@@ -12,7 +12,8 @@ installing it to working stations and finding faults.
 | [The GUI and the TUI](gui.md) | the browser GUI: front panel, every tab, card and setting; the terminal front panel |
 | [The LCD front panel](lcd.md) | the front panel on a 3.5" 480x320 ILI9488 SPI screen on a Raspberry Pi: wiring, set-up, the service, the browser simulator |
 | [The LCD: wiring and first start](display.md) | connecting the ILI9488 screen to the Pi: pins, checks before powering it, pins kept for touch, the first start and what to do if the picture is wrong |
-| [Connecting programs](connections.md) | the host-mode serial port and Pat, running a gateway or peer-to-peer listener (`PDuplex 1`), telnet (port 3000), the VARA-style interface for programs written for VARA (ports 8300/8301), the ARDOP interface for programs written for an ARDOP TNC (ports 8515/8516), the WebSocket shell and API (port 8770), logins and security |
+| [Connecting programs](connections.md) | the host-mode serial port and Pat, running a gateway or peer-to-peer listener (`PDuplex 1`), telnet (port 3000), the VARA-style interface for programs written for VARA (ports 8300/8301), the ARDOP interface for programs written for an ARDOP TNC (ports 8515/8516), the Prometheus `/metrics` endpoint, the WebSocket shell and API (port 8770), logins and security |
+| [Monitoring with LibreNMS](monitoring.md) | the read-only Prometheus `/metrics` endpoint, scraping it, and a ready-made LibreNMS application (SNMP extend) to watch a Signum station |
 | [Radio set-up](radio-setup.md) | the sound card, PTT (RTS, DTR, CI-V, rigctld) and why not VOX, audio levels, tones, the tuning (the radio's own tune cycle or a tone) for an automatic tuner, timing calibration |
 | [Icom IC-7300](radio-ic7300.md) | the IC-7300 with its built-in USB sound card and USB keying: the zero-effort set-up (Signum configures the radio itself, after a backup; command line or GUI), and the same for a hardware modem on the ACC socket instead (flip back and forth), the same by hand menu by menu, keying by RTS rather than CI-V, every menu setting, the Linux side, Signum's settings, setting the levels step by step |
 | [Yaesu FT-891](radio-ft891.md) | the FT-891 with a Digirig on its DATA jack: the set-up over CAT (after a backup of every setting), what it sets and why, the Digirig's mixer, keying, switching between radios |
@@ -40,6 +41,7 @@ toolchain in [pdf/README.md](../pdf/README.md).
 | telnet (command interpreter) | `127.0.0.1:3000` |
 | VARA-style interface (commands / data) | `127.0.0.1:8300` / `8301` |
 | ARDOP interface (commands / data) | `127.0.0.1:8515` / `8516` |
+| Prometheus metrics (read-only) | `--metrics [ADDR:]PORT` → `/metrics` (off by default) |
 | host-mode serial port (for Pat) | `/tmp/ttysignum0` |
 | calibration file | `~/.config/signum/calibration.conf` (optional) |
 | log under `signum-start` | `~/.local/state/signum/tnc.log` |

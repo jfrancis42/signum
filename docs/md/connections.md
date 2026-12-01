@@ -12,6 +12,7 @@ link.
 | telnet / raw TCP | `127.0.0.1:3000` | a person with `telnet` or `nc`; programs with a plain socket |
 | VARA-style interface | `127.0.0.1:8300` (data 8301) | programs written for VARA HF: Pat's `varahf`, Winlink Express, ... |
 | ARDOP interface | `127.0.0.1:8515` (data 8516) | programs written for an ARDOP TNC: Pat's `ardop`, and others |
+| Prometheus metrics | `ADDR:PORT/metrics` (off by default) | monitoring: LibreNMS, Prometheus, a plain scrape |
 | WebSocket command shell | `ws://127.0.0.1:8770/shell` | programs that prefer WebSockets |
 | JSON WebSocket API | `ws://127.0.0.1:8770/` | the GUI, the TUI, your own front ends |
 
@@ -434,6 +435,41 @@ The **data channel** (port + 1) carries the link's bytes: a host writes
   (`ardop = 8515`, ...) and on the GUI's **Configure** tab.
 - The ARDOP and VARA-style interfaces can both be on at once (different
   ports); a program uses whichever it is written for.
+
+## The metrics endpoint (Prometheus): `--metrics [ADDR:]PORT`
+
+`--metrics PORT` turns on a small **read-only** HTTP endpoint that answers
+`GET /metrics` with the [Prometheus](https://prometheus.io/) text format, so
+a monitoring system — [LibreNMS](monitoring.md), Prometheus, or a plain
+`curl` — can watch the modem. It is **off by default**. Unlike the GUI and
+the host interfaces, it cannot key the radio or change a setting, so it is
+safe to bind to the LAN: `--metrics 0.0.0.0:9839` (or an address,
+`--metrics 10.1.1.5:9839`); a bare `--metrics 9839` binds `127.0.0.1`.
+The option is also in the [settings file](options.md#the-settings-file)
+(`metrics = 0.0.0.0:9839`) and on the GUI's **Configure** tab.
+
+What it exposes (each with `# HELP`/`# TYPE`):
+
+| Metric | What |
+|---|---|
+| `signum_up` | `1` while the modem is running |
+| `signum_info{version,mycall}` | build and station identity |
+| `signum_link_state` | 0 standby, 1 calling, 2 connected |
+| `signum_link_connected`, `signum_link_caller` | a link is up; we placed the call |
+| `signum_link_plevel` | speed level 1-3 while connected |
+| `signum_transmitting`, `signum_channel_busy` | the transmitter is keyed; the channel is busy |
+| `signum_link_snr_db` | received SNR on the link (only while it is valid) |
+| `signum_tx_pending_bytes` | bytes given to the link, not yet acknowledged |
+| `signum_rx_bytes_total`, `signum_tx_bytes_total` | cumulative throughput, across links (counters) |
+| `signum_links_total` | links established since start (counter) |
+| `signum_cpu_health_state` | 0 ok, 1 busy, 2 starved |
+| `signum_cpu_events_total{kind}` | audio/decoder load events — the "xruns" — by kind (counter) |
+| `signum_stuck_key_total` | times the radio was found still keyed after an unkey (with `--ptt rig:`) |
+| `signum_sound_card_ppm_off` | the sound-card clock error being warned about (0 when within range) |
+| `signum_realtime_priority`, `signum_clock_pinned` | real-time priority is on; the CPU clock is held up |
+
+A scrape is cheap and does not touch the audio loop's timing. See
+[Monitoring with LibreNMS](monitoring.md) for a ready-made application.
 
 ## The WebSocket command shell: `ws://127.0.0.1:8770/shell`
 

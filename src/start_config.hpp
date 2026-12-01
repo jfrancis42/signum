@@ -81,6 +81,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"ardop", StartOpt::INT, 0, 65534, nullptr},
 	    {"ardop-bind", StartOpt::TEXT, 0, 0, nullptr},
 	    {"ardop-ptt", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"metrics", StartOpt::TEXT, 0, 0, nullptr},
 	    {"ws", StartOpt::WSADDR, 0, 0, nullptr},
 	    {"no-ws", StartOpt::FLAG, 0, 0, nullptr},
 	    {"web-auth", StartOpt::CRED, 0, 0, nullptr},

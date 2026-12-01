@@ -622,6 +622,8 @@ def crypto_view(c):
         return [("SETTING UP", "yellow", True), (f"  {call}" + ("  pad?" if otp else ""), "dim", False)]
     if state == "plain":
         return [("NOT ENCRYPTED", "dim", True), (f"  {call}", "dim", False)]
+    if lk.get("peer_duress") and state in ("secure", "verified"):   # covert duress alarm from the peer: loud and unmissable
+        return [("PEER DURESS", "red", True), (f"  {call}", "red", False)]
     if state in ("secure", "verified"):
         if state == "secure" and otp:
             ot = lk.get("otp") or {}
@@ -633,6 +635,8 @@ def crypto_view(c):
             return [("OTP", "green", True)] + tail
         head = ("ENCRYPTED", "green", True) if state == "secure" else ("VERIFIED", "green", True)
         tail = [(f"  {call}", "dim", False)]
+        if lk.get("token"):
+            tail.append(("  key in token", "dim", False))
         if state == "verified":
             tail.append(("  in clear", "yellow", False))
         if lk.get("sas"):

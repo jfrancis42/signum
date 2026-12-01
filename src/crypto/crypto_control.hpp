@@ -39,6 +39,10 @@ public:
 	std::string enable_verify();
 	// One-time-pad encryption (otp): needs the NOT-AMATEUR acknowledgement, like encryption on. "" or why not.
 	std::string enable_otp(const std::string &ack);
+	// Unlock the hardware token holding the static key (crypto/token.hpp). If the secret is the configured duress
+	// phrase, the token is unlocked with the real PIN and the next link covertly flags the peer — the return text
+	// is the SAME as a normal unlock so a coercer watching sees nothing. "" or why not.
+	std::string unlock(const std::string &secret);
 	std::string verify_text() const;
 	static std::string sign_text(bool on);
 	// Withdraw the stored acknowledgement: encryption off now (refused while a link is up) and no longer

@@ -287,6 +287,29 @@ OPTIONS
             --pad-id NAME (default the next number). Copy the exact file to PEER
             out of band —— never over the radio; each pad is single-use.
 
+     --key-token SPEC
+            Hold  this station's static key in a hardware token (encryption/ver‐
+            ify  only;  the  private  key  never  enters  this  process).  SPEC:
+            pkcs11:/path/to/module.so[?serial=&id=&label=]   (needs  the  opensc
+            package at run time), mock (a software test double),  or  soft/unset
+            (the  software  key).  See docs/md/token.md, which also explains the
+            key-loss fallback —— set one up first.
+
+     --token-pin PIN
+            Unlock the token at start (unattended); also the PIN for the  duress
+            substitution.  Live  unlock instead: CRYPTO UNLOCK <pin> at the con‐
+            sole or GUI.
+
+     --duress-phrase PHRASE
+            Unlocking with this instead of the PIN brings the link  up  normally
+            but  COVERTLY  flags  the peer as under duress (invisible on the air
+            and on your own screen).
+
+     --key-token-fallback none|soft
+            On a token that will not open: none (default; links needing the sta‐
+            tic key fail until it is present —— switch to OTP  or  a  pre-shared
+            key) or soft (fall back to the software key, if any).
+
      --keygen, --show-key
             Make  this  station's key pair if it has none, or show it; print the
             public key and its fingerprint, and exit.

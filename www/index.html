@@ -1828,7 +1828,10 @@ function crCard() {
   const st = !c ? null : ver && (l.state === "idle" || !l.state) ? ["verify (identity check): no link", "ok-t"] : otp && (l.state === "idle" || !l.state) ? ["OTP (one-time pad): no link", "ok-t"] : !c.on && !otp && (l.state === "idle" || !l.state) ? ["off", "muted"]
     : l.state === "failed" && l.protection === "verify" ? ["FAILED: the link was ended; nothing unverified was sent or passed on", "bad-t"]
     : l.state === "secure" && otp ? ["OTP ENCRYPTED", "ok-t"] : l.state === "handshake" && otp ? ["setting up: agreeing a one-time pad", "warn-t"] : CRSTATE[l.state] || [l.state, ""];
-  crSet("crs_state", st ? `<span class="${st[1]}">${esc(st[0] + (l.state === "handshake" && !otp && l.pattern ? " (" + l.pattern + ")" : ""))}</span>` : '<span class="muted">not known</span>', st ? st[0] : "");
+  const duress = !!l.peer_duress;
+  const duressTag = duress ? '<span class="bad-t">⚠ PEER UNDER DURESS</span> · ' : "";
+  crSet("crs_state", st ? duressTag + `<span class="${st[1]}">${esc(st[0] + (l.state === "handshake" && !otp && l.pattern ? " (" + l.pattern + ")" : ""))}</span>` : '<span class="muted">not known</span>',
+    duress ? "the other station signalled it is under duress: the data is genuine but its operator may be coerced. Do not acknowledge the signal on the air." : st ? st[0] : "");
   const live = l.state && l.state !== "idle";
   crSet("crs_call", live && l.call ? esc(l.call) + ` <span class="muted">(${l.role === "caller" ? "we called" : "they called"})</span>` : dash);
   const comp = (l.features || []).find(f => f.name === "compression");
@@ -1836,7 +1839,7 @@ function crCard() {
   if (otp && l.state === "secure")
     crSet("crs_method", esc(`one-time pad ${o.pad || ""}`) + ` · <span class="${otpPct <= 10 ? "warn-t" : ""}">${otpPct}% pad left</span>` + (comp && comp.agreed ? esc(" · compression " + comp.agreed) : ""),
       "one-time-pad encryption (information-theoretically secure); the link ends when the pad runs out, never clear text");
-  else crSet("crs_method", l.pattern ? esc(`Noise ${l.pattern} · ${l.mode || ""}`) + (vlink ? esc(l.signed ? " · every record signed" : " · checked at link start only") : comp && comp.agreed ? esc(" · compression " + comp.agreed) : "") : dash,
+  else crSet("crs_method", l.pattern ? esc(`Noise ${l.pattern} · ${l.mode || ""}`) + (l.token ? ' · <span class="ok-t">key in hardware token</span>' : "") + (vlink ? esc(l.signed ? " · every record signed" : " · checked at link start only") : comp && comp.agreed ? esc(" · compression " + comp.agreed) : "") : dash,
     vlink ? (l.signed ? "identity check, data in clear; every record carries an authentication tag (a bad tag ends the link)" : "identity check, data in clear; checked at link start only: a station taking the link over after the check is NOT detected") : comp && comp.why ? "compression: " + comp.why : "");
   crSet("crs_sas", l.sas ? `<span class="fp">${esc(l.sas)}</span>` : otp && l.state === "secure" ? '<span class="muted">pad possession is the authentication (no SAS)</span>' : dash, l.sas ? "compare these digits with the other operator by voice on another channel: equal at both ends only if no one sat in the middle" : "");
   crSet("crs_key", l.peer_fingerprint ? `<span class="fp" style="font-size:12px">${esc(l.peer_fingerprint)}</span> ` + (l.peer_verified ? '<span class="ok-t">verified</span>' : '<span class="warn-t">NOT verified</span>') : dash, l.peer_key || "");

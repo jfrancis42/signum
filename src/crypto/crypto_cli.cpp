@@ -4,7 +4,10 @@
 // The functions of crypto_cli.hpp (out of the header, so that they build in parallel).
 #include "crypto_cli.hpp"
 
+#include <memory>
+
 #include "otp_pad.hpp"
+#include "token_pkcs11.hpp"
 
 namespace signum::crypto {
 
@@ -40,6 +43,18 @@ void crypto_usage(FILE *f)
 	    "  --encryption-compression on|off  compress before encrypting (zstd, Signum to Signum only; default on)\n"
 	    "  --key-dir DIR          the encryption keys (default ~/.config/signum/keys); one Signum per\n"
 	    "                         directory (it is locked while Signum runs)\n"
+	    "  --key-token SPEC       hold this station's static key in a hardware token (encryption/verify only; the\n"
+	    "                         private key never enters this process). SPEC: pkcs11:/path/to/module.so[?serial=\n"
+	    "                         &id=&label=] (e.g. opensc's opensc-pkcs11.so), mock (a software test double using\n"
+	    "                         the key file), or soft/unset (the software key). Needs the opensc package at run\n"
+	    "                         time for a real device (docs/md/token.md)\n"
+	    "  --token-pin PIN        unlock the token at start (unattended); also the PIN used for the duress\n"
+	    "                         substitution. Live unlock instead: CRYPTO UNLOCK <pin> at the console or the GUI\n"
+	    "  --duress-phrase PHRASE a second secret: unlocking with it brings the link up normally but COVERTLY flags\n"
+	    "                         the peer as 'under duress' (invisible on the air and on your own screen)\n"
+	    "  --key-token-fallback none|soft  on a token that will not open: none (default; links needing the static\n"
+	    "                         key fail until the token is present — switch to OTP or a pre-shared key) or soft\n"
+	    "                         (fall back to the software key, if there is one)\n"
 	    "  --keygen               make this station's key pair (if it has none), print the public key, exit\n"
 	    "  --show-key             print this station's public key and fingerprint, exit\n", kAck);
 }
@@ -59,6 +74,10 @@ bool crypto_arg(const std::string &a, const std::function<const char *()> &val, 
 	if (a == "--encryption-wait") { const char *v = val(); char *e = nullptr; o.wait_s = std::strtod(v, &e); if (e == v || *e || o.wait_s < 10 || o.wait_s > 600) bad("10-600 s"); return true; }
 	if (a == "--encryption-compression") { o.compression = val(); if (o.compression != "on" && o.compression != "off") bad("on or off"); return true; }
 	if (a == "--key-dir") { o.key_dir = val(); return true; }
+	if (a == "--key-token") { o.key_token = val(); return true; }
+	if (a == "--token-pin") { o.token_pin = val(); return true; }
+	if (a == "--duress-phrase") { o.duress_phrase = val(); return true; }
+	if (a == "--key-token-fallback") { o.token_fallback = val(); if (o.token_fallback != "none" && o.token_fallback != "soft") bad("none or soft"); return true; }
 	if (a == "--keygen") { o.keygen = true; return true; }
 	if (a == "--show-key") { o.show_key = true; return true; }
 	return false;
@@ -106,6 +125,35 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 	c.cfg.sign = o.sign == "on";
 	c.cfg.wait_s = o.wait_s;
 	c.cfg.compress = o.compression == "on";
+	c.cfg.key_token = o.key_token; c.cfg.token_pin = o.token_pin; c.cfg.duress_phrase = o.duress_phrase; c.cfg.token_fallback = o.token_fallback;
+	// A hardware token for the static key is used by encryption (on) and the identity check (verify), which run
+	// the Noise handshake; OTP does not use it. Build it, unlock it if a PIN was given, and apply the fallback.
+	if ((o.encryption == "on" || o.encryption == "verify") && !o.key_token.empty() && o.key_token != "soft") {
+		std::unique_ptr<Token> tok;
+		std::string terr;
+		if (o.key_token.rfind("pkcs11:", 0) == 0)
+			terr = make_pkcs11_token(Pkcs11Spec::parse(o.key_token.substr(7)), tok);
+		else if (o.key_token == "mock") {
+			if (!c.keys.has_key()) terr = "the mock token needs a software key pair first (signum --keygen)";
+			else tok.reset(new MockToken(c.keys.me(), o.token_pin, o.duress_phrase));
+		} else
+			terr = "unknown --key-token backend \"" + o.key_token + "\" (use pkcs11:<module>, mock, or soft)";
+		if (!terr.empty()) {
+			const bool soft = o.token_fallback == "soft" && c.keys.has_key();
+			std::fprintf(stderr, "[crypto] hardware token unavailable: %s.%s\n", terr.c_str(),
+			             soft ? " Falling back to the software key (--key-token-fallback soft)."
+			                  : " Links that need the static key will fail until the token is present; switch to OTP or a pre-shared key, or --key-token-fallback soft, to keep communicating.");
+		} else {
+			if (!o.token_pin.empty() && tok->needs_unlock()) {
+				const auto u = tok->unlock(o.token_pin);
+				if (!u.ok) std::fprintf(stderr, "[crypto] token unlock failed (%s): unlock it at the console or GUI (CRYPTO UNLOCK)\n", u.why.c_str());
+				else if (u.is_duress || (!o.duress_phrase.empty() && o.token_pin == o.duress_phrase)) c.cfg.duress_session = true;
+			}
+			c.keys.set_token(std::move(tok));
+			std::printf("[crypto] static key held in token %s (%s); the private key never enters this process\n",
+			            c.keys.token()->kind().c_str(), c.keys.token()->ready() ? "ready" : c.keys.token()->needs_unlock() ? "LOCKED — unlock with CRYPTO UNLOCK <pin>" : "present");
+		}
+	}
 	if (o.encryption == "on") {
 		if (upper(o.ack) != kAck) {
 			std::fprintf(stderr, "%s\n%s\nRefusing to start: --encryption on needs --encryption-ack %s the first time (it is then stored as encryption-ack = %s in the settings file).\n",

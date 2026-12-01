@@ -48,6 +48,7 @@ What Signum needs, for building it on any distribution.
 | ALSA headers and library | building and running (sound) | `libasound2-dev` | `libasound2-dev` | `alsa-lib-devel` | `alsa-lib` |
 | OpenSSL 3 (libcrypto) | encryption: building and running (only with `--enable-encryption`) | `libssl-dev` | `libssl-dev` | `openssl-devel` | `openssl` |
 | zstd | encryption: building and running (only with `--enable-encryption`) | `libzstd-dev` | `libzstd-dev` | `libzstd-devel` | `zstd` |
+| PKCS#11 module (OpenSC) | only to run a station with `--key-token` (a hardware token / YubiKey); not needed to build or for software keys ([Hardware tokens](token.md)) | `opensc` | `opensc` | `opensc` | `opensc` |
 | `setcap`, `getcap` | real-time priority (recommended) | `libcap2-bin` | `libcap2-bin` | `libcap` | `libcap` |
 | `aplay`, `arecord`, `amixer`, `alsactl` | finding the sound card, checking levels, the mixer (recommended) | `alsa-utils` | `alsa-utils` | `alsa-utils` | `alsa-utils` |
 | Python 3 | the terminal front panel, TUI (recommended; standard library only) | `python3` | `python3` | `python3` | `python` |

@@ -142,6 +142,8 @@ std::string LinkCrypto::status_json() const
 	else j += ",\"changed_key\":null";
 	j += ",\"tx_records\":" + std::to_string(tx_rec_) + ",\"rx_records\":" + std::to_string(rx_rec_) + ",\"tx_bytes\":" + std::to_string(tx_plain_) +
 	     ",\"tx_compressed\":" + std::to_string(tx_comp_) + ",\"tx_chars\":" + std::to_string(tx_chars_) + ",\"rx_bytes\":" + std::to_string(rx_plain_);
+	j += ",\"peer_duress\":" + std::string(peer_duress_ ? "true" : "false");   // the other station signalled coercion (covert)
+	j += ",\"token\":" + std::string(ks_.token_backed() ? "true" : "false");
 	// OTP: the agreed pad and how much is left (the UIs show a remaining gauge; null when this is not an OTP link)
 	if (prot_ == Agreement::OTP && st_ != IDLE && st_ != PLAIN) {
 		j += ",\"otp\":{\"pad\":" + q(otp_pad_id_) + ",\"tx_remaining\":" + std::to_string(otp_ ? otp_->tx_remaining() : 0) +
@@ -165,7 +167,7 @@ std::string LinkCrypto::status_line() const
 		if (prot_ == Agreement::VERIFY)
 			return "link with " + call_ + ": IDENTITY VERIFIED, DATA IN CLEAR (" + mode_text_ + ", " + pattern_ + (agreement_.sign ? ", every record signed" : ", checked at link start only") + "), SAS " + sas_ + ", peer key " + (peer_fp_.empty() ? "-" : peer_fp_) +
 			       (peer_fp_.empty() ? " (" + peer_trust_ + ")" : peer_verified_ ? " (verified)" : " (NOT VERIFIED)");
-		return "link with " + call_ + ": ENCRYPTED (" + mode_text_ + ", " + pattern_ + "), SAS " + sas_ + ", peer key " + (peer_fp_.empty() ? "-" : peer_fp_) + (peer_fp_.empty() ? "" : peer_verified_ ? " (verified)" : " (NOT VERIFIED)");
+		return std::string(peer_duress_ ? "*** PEER UNDER DURESS *** " : "") + "link with " + call_ + ": ENCRYPTED (" + mode_text_ + ", " + pattern_ + (ks_.token_backed() ? ", key in token" : "") + "), SAS " + sas_ + ", peer key " + (peer_fp_.empty() ? "-" : peer_fp_) + (peer_fp_.empty() ? "" : peer_verified_ ? " (verified)" : " (NOT VERIFIED)");
 	default: return "link with " + call_ + ": FAILED: " + reason_;
 	}
 }
@@ -186,6 +188,7 @@ void LinkCrypto::reset_session()
 	tx_rec_ = rx_rec_ = tx_plain_ = tx_comp_ = tx_chars_ = rx_plain_ = 0; tx_n_ = rx_n_ = 0;
 	fail_t_ = -1; discard_noted_ = false; before_noted_ = 0; qrt_wanted_ = false; hand_back_ = false; turn_t_ = -10;
 	prot_ = Agreement::NONE; tx_clear_ = rx_clear_ = false; rxbuf_.clear(); pending_out_.clear(); peer_trust_.clear(); pre_chars_ = 0; pend_t_ = 0;
+	peer_duress_ = false;
 }
 
 Caps LinkCrypto::make_caps() const
@@ -340,6 +343,7 @@ void LinkCrypto::start_handshake(double t)
 	hs_.reset(new Handshake());
 	const bool ik = p == Pattern::IK || p == Pattern::IKpsk2;
 	hs_->init(p, true, prologue(), agreement_.mode == Agreement::PSK_ONLY ? nullptr : &ks_.me(), known && ik ? &known->pub : nullptr, use_psk ? psk : nullptr);
+	if (ks_.token()) hs_->set_static_dh([this](const Key32 &pub, Key32 &o) { return ks_.token()->ecdh(pub, o); });   // static-key DH in the hardware token
 	if (known && ik) { ik_pub_ = known->pub; }
 	pattern_ = pattern_name(p); pat_ = p;
 	Bytes m;
@@ -367,6 +371,7 @@ void LinkCrypto::frame_in(uint8_t type, const Bytes &body, std::string &out)
 	if (type == 'H') { handshake_in(body); return; }
 	if (type == 'C' && prot_ == Agreement::VERIFY) { clear_frame_in(body); return; }
 	if (type == 'D' && prot_ == Agreement::ENCRYPT) { record_data(body, out); return; }
+	if (type == 'U' && prot_ == Agreement::ENCRYPT) { duress_in(body); return; }
 	if (prot_ == Agreement::OTP && (type == 'P' || type == 'A' || type == 'R')) { otp_frame_in(type, body); return; }
 	if (type == 'D' && prot_ == Agreement::OTP) { record_data_otp(body, out); return; }
 	fail("an unknown frame type from the other station", true);
@@ -385,6 +390,7 @@ void LinkCrypto::handshake_in(const Bytes &body)
 		if (psk_p != want_psk || (agreement_.mode == Agreement::PSK_ONLY) != (p == Pattern::NNpsk0)) { fail(std::string("the caller chose a pattern (") + pattern_name(p) + ") the records do not agree on", true); return; }
 		hs_.reset(new Handshake());
 		hs_->init(p, false, prologue(), p == Pattern::NNpsk0 ? nullptr : &ks_.me(), nullptr, want_psk ? ks_.psk(call_) : nullptr);
+		if (ks_.token()) hs_->set_static_dh([this](const Key32 &pub, Key32 &o) { return ks_.token()->ecdh(pub, o); });   // static-key DH in the hardware token
 		pattern_ = pattern_name(p); pat_ = p;
 		if (!hs_->read(Bytes(body.begin() + 1, body.end()), payload)) {
 			fail(p == Pattern::NNpsk0 ? "the handshake failed: the pre-shared keys differ"
@@ -470,7 +476,32 @@ void LinkCrypto::secure()
 	}
 	say("ENCRYPTED: " + call_ + ", " + protocol_name(pat_) + ", " + mode_text_ + ", compression " + agreement_.comp + ". SAS " + sas_ +
 	    (peer_fp_.empty() ? std::string() : ", peer key " + peer_fp_ + " (" + peer_key_note_ + ")") + ". Compare the SAS with the other operator to rule out a station in the middle.");
+	send_duress();                                   // covert: silently warn the peer if this token was unlocked under duress
 	if (!pend_.empty()) pump();
+}
+
+void LinkCrypto::send_duress()
+{
+	// Only when this station's token says the session was unlocked with the duress secret. One encrypted 'U'
+	// marker at the current send nonce (the worker has not started, so the send cipher is ours). SILENT locally
+	// (a coercer watching the screen must see a normal link); a send failure just means the peer is not warned,
+	// never a broken link (the operator must still be able to communicate under coercion).
+	if (!cfg_.duress_session && !(ks_.token() && ks_.token()->is_duress())) return;
+	const uint8_t one = 1;
+	Bytes ct;
+	if (hs_ && hs_->tx().encrypt(nullptr, 0, &one, 1, ct)) send_frame('U', ct);
+}
+
+void LinkCrypto::duress_in(const Bytes &body)
+{
+	if (st_ != SECURE) { fail("a duress marker before the handshake completed", true); return; }
+	Bytes pt;
+	if (!hs_->rx().decrypt(nullptr, 0, body.data(), body.size(), pt) || pt.size() != 1 || pt[0] != 1) { fail("a duress marker failed authentication", true); return; }
+	if (!peer_duress_) {
+		peer_duress_ = true;
+		say("*** " + call_ + " SIGNALS IT IS UNDER DURESS *** the data on this link is genuine, but its operator may be acting under coercion. Handle accordingly; do not acknowledge the duress signal on the air.");
+		notify();
+	}
 }
 
 void LinkCrypto::record_data(const Bytes &body, std::string &out)

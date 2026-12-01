@@ -53,6 +53,7 @@
 #include "json_mini.hpp"
 #include "telnet.hpp"
 #include "vara.hpp"
+#include "ardop.hpp"
 #include "async_out.hpp"
 #include "audio_rec.hpp"
 #include "ptt.hpp"
@@ -421,6 +422,9 @@ static void usage(FILE *f)
 	    "  --vara PORT            VARA-style host interface: commands on PORT, data on PORT+1 (default %d; 0 = off)\n"
 	    "  --vara-bind ADDR       its address (default 127.0.0.1; 0.0.0.0 for every interface: no password)\n"
 	    "  --vara-ptt on|off      send PTT ON/OFF to the VARA client (default off: Signum keys the radio itself)\n"
+	    "  --ardop PORT           ARDOP host interface: commands on PORT, data on PORT+1 (default %d; 0 = off)\n"
+	    "  --ardop-bind ADDR      its address (default 127.0.0.1; 0.0.0.0 for every interface: no password)\n"
+	    "  --ardop-ptt on|off     send PTT TRUE/FALSE to the ARDOP client (default off: Signum keys the radio itself)\n"
 	    "  --config FILE          the settings file (default ~/.config/signum/signum.conf; env SIGNUM_CONFIG):\n"
 	    "                         \"option = value\" lines, read first, so the command line overrides it; the GUI's\n"
 	    "                         Configure tab writes it\n"
@@ -471,7 +475,7 @@ static void usage(FILE *f)
 	    "  --i-understand-this-overwrites-my-ft891-settings   (scripts) confirm without typing YES\n"
 	    "  --radio auto|ic7300|ft891|none   whose own settings (sound card, PTT, TX gain, ...) to use: radio-NAME.conf\n"
 	    "                         beside the settings file; auto: the radio plugged in (also radio = ... in the file)\n"
-	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort, signum::kVaraDefaultPort);
+	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort, signum::kVaraDefaultPort, signum::kArdopDefaultPort);
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	signum::crypto::crypto_usage(f);
 #endif
@@ -516,6 +520,7 @@ int main(int argc, char **argv)
 	bool peer_marker = true;                       // --peer-marker (PEERmark): on by default (owner, 2026-11-16)
 	signum::TelnetServer telnet;
 	signum::VaraServer vara;
+	signum::ArdopServer ardop;
 	// The settings file first (src/start_config.hpp), then the command line, which wins.
 	signum::StartConfig scfg;
 	scfg.path = signum::StartConfig::default_path();
@@ -622,6 +627,9 @@ int main(int argc, char **argv)
 		else if (a == "--vara") { vara.port = std::atoi(val()); vara.port_given = true; if (vara.port < 0 || vara.port > 65534) { std::fprintf(stderr, "bad --vara (0 = off, 1-65534)\n"); return 2; } }
 		else if (a == "--vara-bind") vara.bind_addr = val();
 		else if (a == "--vara-ptt") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --vara-ptt (on|off)\n"); return 2; } vara.ptt_notify = v == "on"; }
+		else if (a == "--ardop") { ardop.port = std::atoi(val()); ardop.port_given = true; if (ardop.port < 0 || ardop.port > 65534) { std::fprintf(stderr, "bad --ardop (0 = off, 1-65534)\n"); return 2; } }
+		else if (a == "--ardop-bind") ardop.bind_addr = val();
+		else if (a == "--ardop-ptt") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --ardop-ptt (on|off)\n"); return 2; } ardop.ptt_notify = v == "on"; }
 		else if (a == "--quiet") quiet = true;
 		else if (a == "--version") {
 			std::printf("Signum %s\nCopyright (C) 2026 Jeff Francis, N0GQ\n"
@@ -836,6 +844,7 @@ int main(int argc, char **argv)
 		if (!signum::frontend_start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!telnet.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!vara.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+		if (!ardop.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 	}
 	g_ppid0 = getppid();
 	for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, on_stop_signal);   // (before PR_SET_PDEATHSIG: never killed unlogged)
@@ -912,6 +921,7 @@ int main(int argc, char **argv)
 		signum::frontend_pump(core);
 		telnet.pump();
 		vara.pump();
+		ardop.pump();
 	};
 
 	// ================= the FIFO link (lockstep) =================
@@ -1020,6 +1030,7 @@ int main(int argc, char **argv)
 		signum::frontend_stop();
 		telnet.stop();
 		vara.stop();
+		ardop.stop();
 		return 0;
 	}
 
@@ -1317,6 +1328,7 @@ int main(int argc, char **argv)
 	signum::frontend_stop();
 	telnet.stop();
 	vara.stop();
+	ardop.stop();
 	g_out.finish();
 	return 0;
 }

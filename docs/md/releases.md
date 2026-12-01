@@ -3,6 +3,23 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.7.0 (2026-12-01)
+
+**New: an ARDOP host interface.** Programs written for an
+[ARDOP](https://github.com/pflarue/ardop) TNC can now drive Signum — Pat's `ardop` transport and
+anything that speaks an ARDOP TNC's host protocol. ARDOP is the **open** connected-mode ARQ host
+protocol, so this is the open counterpart of the VARA-style interface: a command channel on **8515**
+(CR-terminated ASCII — a set echoes `CMD now VALUE`, a query `CMD VALUE`, an error `FAULT <text>`)
+and the link's data, framed, on **8516** (`[length][data]` out, `[length]["ARQ"][data]` in, as an
+ARDOP TNC does). Over the air nothing changes — the links are still P1, P2 and P3, so the far station
+must be a P1/P2/P3 station, not an ARDOP one. As with the VARA interface, an ARDOP client can
+**answer calls**, so Pat can be a peer-to-peer listener (`pat --listen ardop http`). The commands
+Signum takes include `MYCALL`, `GRIDSQUARE`, `ARQBW` (200/500/1000/2000 Hz), `PROTOCOLMODE`,
+`LISTEN`, `ARQCALL`, `DISCONNECT`/`ABORT` and `STATE`; `ARQBW` ≤ 500 limits a link to P2. New options
+`--ardop`, `--ardop-bind` and `--ardop-ptt`, also in the settings file and on the GUI's Configure
+tab. The ARDOP and VARA interfaces can both be on at once. New chapter section:
+[The ARDOP interface](connections.md#the-ardop-interface-ports-8515-and-8516).
+
 ## 1.6.0 (2026-11-30)
 
 **New: one-time-pad encryption (OTP).** A second encryption mode, `--encryption otp`, that protects a link with

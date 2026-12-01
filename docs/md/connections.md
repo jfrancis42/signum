@@ -11,6 +11,7 @@ link.
 | host-mode serial port (pty) | `/tmp/ttysignum0` | Pat and other host programs; serial terminal programs |
 | telnet / raw TCP | `127.0.0.1:3000` | a person with `telnet` or `nc`; programs with a plain socket |
 | VARA-style interface | `127.0.0.1:8300` (data 8301) | programs written for VARA HF: Pat's `varahf`, Winlink Express, ... |
+| ARDOP interface | `127.0.0.1:8515` (data 8516) | programs written for an ARDOP TNC: Pat's `ardop`, and others |
 | WebSocket command shell | `ws://127.0.0.1:8770/shell` | programs that prefer WebSockets |
 | JSON WebSocket API | `ws://127.0.0.1:8770/` | the GUI, the TUI, your own front ends |
 
@@ -327,6 +328,112 @@ the call timing is fixed by these modes. Anything else gets `WRONG`.
 - `signum-loopback` gives station A ports 8300/8301 and station B
   8302/8303, so two VARA programs on one computer can call each other
   without a radio.
+
+## The ARDOP interface (ports 8515 and 8516)
+
+Programs written for an [ARDOP](https://github.com/pflarue/ardop) TNC can
+drive Signum too: Pat's `ardop` transport and anything that speaks an ARDOP
+TNC's host protocol. ARDOP is an **open** connected-mode ARQ host protocol,
+so this is the open counterpart of the VARA-style interface above. Signum
+offers an ARDOP TNC's two ports: a command channel on **8515**
+(CR-terminated ASCII) and the link's data on **8516** (framed).
+
+**What it is and what it is not.** This is ARDOP's *host interface*, not
+ARDOP's radio protocol. Over the air nothing changes: Signum still makes
+P1, P2 and P3 links, so the station at the other end must be a P1/P2/P3
+station (a gateway listed for those modes, another Signum, or a hardware
+modem). A real ARDOP TNC on the air will not hear you, and Signum will not
+hear it. What the interface gives you is one more way for programs to use
+Signum — an open one — and, as with the VARA-style interface, an ARDOP
+client can **answer calls**, so Pat can be a peer-to-peer listener on these
+modes.
+
+### Pat
+
+In Pat's `config.json`:
+
+```json
+"ardop": {"addr": "localhost:8515", "arq_bandwidth": {"Max": 2000}, "rig": "", "ptt_ctrl": false, "cwid_enabled": false}
+```
+
+then `pat connect ardop:///CALL` (a gateway) or
+`pat connect 'ardop:///CALL?p2p=true'` (a peer). To answer calls:
+`pat --listen ardop http` (or add `"ardop"` to `"listen"` in the config).
+
+- Leave `"rig"` empty and `"ptt_ctrl": false`. **Signum keys the radio
+  itself**; Pat keying it as well, through Hamlib, would be too slow for
+  these modes' turnaround and would hold the transmitter on into the other
+  station's answer. A rig in Pat for frequency control alone is fine, as
+  long as `ptt_ctrl` stays false.
+- `"arq_bandwidth": {"Max": 500}` limits the links to P2 (500 Hz). `1000`
+  and `2000` allow P3 when the station's own `MYLevel` allows it. ARDOP's
+  bandwidths are 200, 500, 1000 and 2000 Hz; Signum treats `Max` and
+  `Forced` the same — a cap, never widening a narrow link.
+- Pat's `pactor` transport (the pty) and the `varahf` transport still work
+  as before. Use one at a time: they all drive the same modem.
+
+### What an ARDOP client changes, and what it gets back
+
+While an ARDOP program is connected to the command port, Signum behaves as
+a host-driven ARQ TNC. **Everything is put back when it disconnects** (after
+any link has ended):
+
+| While an ARDOP client is connected | Why |
+|---|---|
+| calls are answered only after `LISTEN TRUE` | an ARDOP host turns listening on itself |
+| automatic changeover on (`PDuplex 1`) | an ARDOP host never hands over itself; ARDOP changes direction by itself |
+| no connect text (`CMsg 0`) | the host program speaks first |
+| `MYCALL` sets the station's call | |
+| `ARQBW` ≤ 500 limits links to P2 | `1000MAX`/`2000MAX` allow P3 again |
+
+If the command connection drops during a link, Signum ends the link
+(orderly; a call still being placed is aborted). A new connection to a port
+replaces the old one, so a program restarted after a crash gets in straight
+away.
+
+**Commands Signum takes** (case-insensitive; a *set* is echoed back as
+`CMD now VALUE`, a *query* as `CMD VALUE`, and an error as `FAULT <text>` —
+there is no generic `OK`): `MYCALL`, `GRIDSQUARE`, `MYAUX`, `ARQBW`
+(`200|500|1000|2000` `MAX|FORCED`), `ARQTIMEOUT`, `PROTOCOLMODE ARQ|FEC`,
+`LISTEN TRUE|FALSE`, `ARQCALL <target> <repeat>`, `DISCONNECT`, `ABORT`,
+`PURGEBUFFER`, `BUFFER`, `STATE`, `INITIALIZE`, `SENDID`, and `VERSION`.
+`AUTOBREAK`, `CODEC`, `FSKONLY`, `CWID`, `DRIVELEVEL`, `FECMODE` and
+`FECREPEATS` are accepted and change nothing (the call timing and
+compression are the protocol's own). Anything else gets `FAULT`.
+
+**What Signum sends:**
+
+| Message | When |
+|---|---|
+| `CMD now VALUE` / `CMD VALUE` | the echo to a set / a query |
+| `FAULT <text>` | a command could not be done |
+| `NEWSTATE <state>` | the protocol state changed: `IDLE` (ready), `ISS` (sending), `IRS` (receiving), `DISC` (disconnected) |
+| `CONNECTED <call> <bw>` | a link is up; `bw` is the agreed 2000 for a P3 link, 500 for P1 and P2 |
+| `DISCONNECTED` | a link ended, a call was not answered, or nothing was connected when `DISCONNECT` came |
+| `TARGET <call>`, `PENDING`, `CANCELPENDING` | a call to us is being decoded and answered, and the answer failed |
+| `STATUS <text>` | a human-readable note (e.g. `STATUS CONNECT TO CALL FAILED!`) |
+| `BUFFER <n>` | bytes given to the link and not yet acknowledged by the other station (on every change, 0 always at once) — Pat waits for `BUFFER 0` to finish sending |
+| `BUSY TRUE`, `BUSY FALSE` | the channel, from the busy detector, while no link is up |
+| `PTT TRUE`, `PTT FALSE` | only with `--ardop-ptt on`: for a program that shows it; never let it key the radio |
+
+The **data channel** (port + 1) carries the link's bytes: a host writes
+`[2-byte length][data]` to send, and Signum delivers received data as
+`[2-byte length]["ARQ"][data]`, as an ARDOP TNC does.
+
+### Options
+
+| Option | Effect |
+|---|---|
+| `--ardop PORT` | commands on PORT, data on PORT + 1 (default 8515); `0` turns it off |
+| `--ardop-bind ADDR` | the address (default `127.0.0.1`; `0.0.0.0` for every interface) |
+| `--ardop-ptt on\|off` | send `PTT TRUE`/`PTT FALSE` (default off) |
+
+- If the default port is taken, Signum says so and runs without the
+  interface. A port you give with `--ardop` that cannot be opened stops it.
+- The same options are in the [settings file](options.md#the-settings-file)
+  (`ardop = 8515`, ...) and on the GUI's **Configure** tab.
+- The ARDOP and VARA-style interfaces can both be on at once (different
+  ports); a program uses whichever it is written for.
 
 ## The WebSocket command shell: `ws://127.0.0.1:8770/shell`
 

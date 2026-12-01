@@ -105,6 +105,9 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--vara PORT` | 8300 | the [VARA-style interface](connections.md#the-vara-style-interface-ports-8300-and-8301): commands on PORT, data on PORT + 1; `0` = off |
 | `--vara-bind ADDR` | `127.0.0.1` | its address; `0.0.0.0` for every interface (it has no login) |
 | `--vara-ptt on\|off` | off | send `PTT ON`/`PTT OFF` to the VARA client (Signum keys the radio itself either way) |
+| `--ardop PORT` | 8515 | the [ARDOP interface](connections.md#the-ardop-interface-ports-8515-and-8516): commands on PORT, data on PORT + 1; `0` = off |
+| `--ardop-bind ADDR` | `127.0.0.1` | its address; `0.0.0.0` for every interface (it has no login) |
+| `--ardop-ptt on\|off` | off | send `PTT TRUE`/`PTT FALSE` to the ARDOP client (Signum keys the radio itself either way) |
 | `--ws [ADDR:]PORT` | `127.0.0.1:8770` | the GUI, the WebSocket API and `/shell` |
 | `--no-ws` | | none of them |
 | `--web-auth USER:PASS` | open | a login for the GUI pages |

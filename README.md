@@ -91,6 +91,11 @@ needs its keying on a hardware line (RTS or DTR), not VOX.
   P1/P2/P3 station, not a VARA one. It also lets Pat **answer calls** in
   these modes, which its `pactor` driver cannot: a peer-to-peer Winlink
   listener. Tested with Pat on both ends ([details](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301)).
+- **ARDOP host interface** (TCP ports 8515 and 8516) for programs written
+  for an ARDOP TNC: Pat's `ardop` transport and others. ARDOP is the *open*
+  connected-mode ARQ host protocol, so this is the open counterpart of the
+  VARA-style interface. Over the air the links are still P1/P2/P3, and it too
+  lets Pat answer calls ([details](docs/md/connections.md#the-ardop-interface-ports-8515-and-8516)).
 - **Browser GUI**: a hardware-style front panel (lamps, seven-segment
   readouts, tuning row, UTC and local clocks), receive waterfall, every
   setting on one Configure tab (live, or kept in a settings file for the next

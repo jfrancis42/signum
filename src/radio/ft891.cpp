@@ -714,7 +714,9 @@ std::vector<std::pair<std::string, std::string>> signum_settings(const Radio &r,
 	else if (d) v.emplace_back("ptt", "rts:" + d->port);
 	v.emplace_back("tx-gain", "0");
 	v.emplace_back("no-autocal", "off");
-	// the GUI's radio kHz from rigctld (rigctld-ft891.service listens there): the keying is RTS, so the PTT reads nothing
+	// the GUI's radio kHz and Pat's QSY: Signum runs its own rigctld (model 1036, the FT-891's own USB CAT port at
+	// 9600) on 127.0.0.1:4532, so no rigctld service is needed; the keying is RTS, so this rigctld does CAT only
+	if (!r.std_port.empty()) v.emplace_back("own-rigctld", "1036:" + r.std_port + ":9600:serial_handshake=None");
 	v.emplace_back("rig-freq", "127.0.0.1:4532");
 	// self-calibration: this radio and the Digirig read 58.7 and 59.2 ms of hardware round trip on two links with a
 	// gateway (above the 45 ms default bound, which keeps out another Signum's reading of ~60 ms more than the

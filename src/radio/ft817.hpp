@@ -90,6 +90,7 @@ struct Plan {
 	Probe probe;
 	uint8_t want_mode = DIG;   // the set-up sets the operating mode to DIG
 	bool tx = false, tx_read = false;
+	int cat_baud = 0;          // the radio's CAT rate as a number (for the own-rigctld line), resolved by configure()
 };
 
 struct Result {
@@ -105,8 +106,14 @@ Result configure(util::SafePort &p, Plan &plan, const std::string &backup_dir, c
 // Put a backup's mode back on the radio (its frequency is shown, not changed). Never transmits.
 Result restore(util::SafePort &p, Plan &plan, const Backup &b, const Say &say);
 
-// Signum's settings for this radio (radio-ft817.conf): alsa = the Digirig's card, ptt = rts:<the port>.
-std::vector<std::pair<std::string, std::string>> signum_settings(const Digirig &d);
+// The radio's CAT rate as a number. If the probe already found it (set a rate), that; otherwise the port's
+// current rate is identified by trying each known rate (a few brief key-ups). Leaves the port at B0.
+int resolve_cat_baud(util::SafePort &p, const Probe &pr);
+
+// Signum's settings for this radio (radio-ft817.conf): alsa = the Digirig's card, ptt = rts:<the port> (keying is
+// always the Digirig's RTS). With cat and a CAT rate, Signum also runs its own rigctld for the frequency (Pat's
+// QSY and the panel): own-rigctld = 1020:<port>:<baud>:... and rig-freq = 127.0.0.1:4532.
+std::vector<std::pair<std::string, std::string>> signum_settings(const Digirig &d, int cat_baud = 0, bool cat = false);
 
 }  // namespace ft817
 }  // namespace radio

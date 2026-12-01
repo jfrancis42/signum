@@ -27,6 +27,7 @@ bool ft817_args(int argc, char **argv, Ft817Args &a, std::string &err)
 		else if (s == "--backup-ft817-settings") a.backup = true;
 		else if (s == "--configure-my-ft817-and-overwrite-its-settings") a.configure = true;
 		else if (s == "--i-understand-this-overwrites-my-ft817-settings") { a.scripted = true; any_opt = true; }
+		else if (s == "--ft817-no-cat") { a.no_cat = true; any_opt = true; }
 		else if (s == "--restore-ft817-settings") { if (!val(a.restore)) return false; }
 		else if (s == "--ft817-serial") { if (!val(a.serial)) return false; any_opt = true; }
 		else if (s == "--config") { if (!val(a.config)) return false; }
@@ -34,7 +35,7 @@ bool ft817_args(int argc, char **argv, Ft817Args &a, std::string &err)
 	}
 	const int n = int(a.detect) + int(a.backup) + int(a.configure) + int(!a.restore.empty());
 	if (n > 1) { err = "--detect-ft817, --backup-ft817-settings, --configure-my-ft817-and-overwrite-its-settings and --restore-ft817-settings: one at a time"; return false; }
-	if (n == 0 && any_opt) { err = "--ft817-serial and --i-understand-this-overwrites-my-ft817-settings go with an FT-817 action (--configure-my-ft817-and-overwrite-its-settings, ...)"; return false; }
+	if (n == 0 && any_opt) { err = "--ft817-serial, --ft817-no-cat and --i-understand-this-overwrites-my-ft817-settings go with an FT-817 action (--configure-my-ft817-and-overwrite-its-settings, ...)"; return false; }
 	return true;
 }
 
@@ -59,11 +60,12 @@ bool confirm(const Ft817Args &a, const char *what)
 // radio-ft817.conf (the Digirig's sound card and RTS keying), and radio = auto into the settings file when it
 // names no radio (so the radio plugged in is used). An IC-7300's own options already in the settings file are
 // copied to radio-ic7300.conf first, so the IC-7300 still works when it is plugged in again.
-int write_settings(const Ft817Args &a, const radio::ft817::Digirig &d)
+int write_settings(const Ft817Args &a, const radio::ft817::Digirig &d, const radio::ft817::Plan &plan)
 {
+	const bool cat = !a.no_cat;
 	if (a.config == "none") {
 		std::printf("  No settings file (--no-config): start Signum with these options yourself:\n");
-		for (const auto &kv : radio::ft817::signum_settings(d)) std::printf("    --%s %s\n", kv.first.c_str(), kv.second.c_str());
+		for (const auto &kv : radio::ft817::signum_settings(d, plan.cat_baud, cat)) std::printf("    --%s %s\n", kv.first.c_str(), kv.second.c_str());
 		return 0;
 	}
 	auto ptt_ok = [](const std::string &x) { radio::PttSpec p; return p.parse(x); };
@@ -93,7 +95,7 @@ int write_settings(const Ft817Args &a, const radio::ft817::Digirig &d)
 	fc.path = StartConfig::radio_path(sc.path, "ft817");
 	fc.load();
 	std::printf("  The FT-817's own settings, %s:\n", fc.path.c_str());
-	for (const auto &kv : radio::ft817::signum_settings(d)) {
+	for (const auto &kv : radio::ft817::signum_settings(d, plan.cat_baud, cat)) {
 		if (kv.first == "tx-gain" && fc.has("tx-gain")) { std::printf("    tx-gain = %s (kept)\n", fc.get("tx-gain").c_str()); continue; }
 		const std::string why = fc.set(kv.first, kv.second, ptt_ok);
 		std::printf("    %s = %s%s\n", kv.first.c_str(), kv.second.c_str(), why.empty() ? "" : ("   (NOT written: " + why + ")").c_str());
@@ -151,6 +153,7 @@ int ft817_main(const Ft817Args &a)
 			            ft::mode_name(plan.want_mode), would ? "" : " (already there)");
 			std::printf("  Nothing was changed (--detect-ft817 only reads).\n");
 			std::printf("  Signum would use: --alsa %s --ptt rts:%s\n", d.alsa.c_str(), d.port.c_str());
+			if (!a.no_cat) std::printf("  and would run its own rigctld (model 1020) for the frequency, so Pat can QSY (--ft817-no-cat to skip it).\n");
 			std::printf("\n  The FT-817's menu items are not reachable over CAT; set them by hand once\n"
 			            "  (docs/md/radio-ft817.md): DIG MODE = USER-U, and the DATA audio levels.\n");
 			continue;
@@ -172,7 +175,8 @@ int ft817_main(const Ft817Args &a)
 			std::printf("  Signum will set the FT-817's operating mode to %s (for data on the ACC jack) and write the\n"
 			            "  Signum settings for this radio. Your current mode (%s) is saved to a backup first, so\n"
 			            "  --restore-ft817-settings can put it back. It does NOT change the frequency and does NOT transmit.\n"
-			            "  Keying will be the Digirig's RTS on the ACC-jack PTT pin.\n", ft::mode_name(plan.want_mode), ft::mode_name(plan.probe.mode_byte));
+			            "  Keying will be the Digirig's RTS on the ACC-jack PTT pin%s.\n", ft::mode_name(plan.want_mode), ft::mode_name(plan.probe.mode_byte),
+			            a.no_cat ? "" : ", and Signum will run its own rigctld for the frequency (Pat's QSY and the panel)");
 		} else {
 			std::printf("  Signum will set this FT-817's operating mode back to %s, from the backup %s.\n"
 			            "  It does not change the frequency and does not transmit.\n", ft::mode_name(bk.mode_byte), a.restore.c_str());
@@ -185,7 +189,7 @@ int ft817_main(const Ft817Args &a)
 		if (!res.backup.empty()) std::printf("  Backup of the mode before: %s\n  To put it back: signum --restore-ft817-settings %s\n", res.backup.c_str(), res.backup.c_str());
 		if (!res.ok) { std::fprintf(stderr, "  %s\n", res.error.c_str()); rc = 1; continue; }
 		if (!a.restore.empty()) { std::printf("  The radio's mode is back as the backup had it.\n"); continue; }
-		if (write_settings(a, d)) rc = 1;
+		if (write_settings(a, d, plan)) rc = 1;
 		std::printf("\n  Set these FT-817 menu items by hand once (they are not reachable over CAT), then start Signum\n"
 		            "  and set the transmit level (docs/md/radio-ft817.md):\n"
 		            "    - menu DIG MODE = USER-U       (so DIG behaves as USB with the ACC-jack audio)\n"

@@ -48,6 +48,7 @@
 #include "radio_select.hpp"
 #include "alsa_mixer.hpp"
 #include "radio/rig_freq.hpp"
+#include "radio/own_rigctld.hpp"
 #include "radio/gps.hpp"
 #include "event_notify.hpp"
 #include "util/station_log.hpp"
@@ -356,6 +357,10 @@ static void usage(FILE *f)
 	    "  --duration S           FIFO link: stop after S s of audio (default: run until stopped)\n"
 	    "  --rig-freq HOST:PORT   the front panel's radio kHz from Hamlib's rigctld there, for a radio keyed some other\n"
 	    "                         way (RTS); read in standby only, never set (--ptt rig: reads it already)\n"
+	    "  --own-rigctld SPEC     Signum runs and supervises its own Hamlib rigctld for this radio, so no separate\n"
+	    "                         rigctld service is needed (Pat's QSY, the panel frequency). SPEC is\n"
+	    "                         MODEL[:DEVICE[:BAUD[:CONF]]] (model from `rigctl -l`; CONF is --set-conf, e.g.\n"
+	    "                         serial_handshake=None). On 127.0.0.1:4532, where --ptt rig:/--rig-freq point\n"
 	    "  --gps [HOST:PORT]      the GPS status lamp from gpsd (default 127.0.0.1:2947; 'off' to disable): red no\n"
 	    "                         GPS, yellow a receiver but no lock, green locked\n"
 	    "  --on-event CMD         run CMD on events: `CMD <event> [args]` (connected <call> <plevel>, disconnected\n"
@@ -522,7 +527,7 @@ int main(int argc, char **argv)
 	cfg.inline_status = false;                     // link texts come from the host interface
 	cfg.p3_greeting = "\rSignum: P1/P2/P3 station\r";   // the callee's connect text (CMsg 0: none)
 	signum::HostParams par;
-	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, gps_spec, on_event_cmd, station_log_spec = "on", ain, aout, cal_path = default_cal_path();
+	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, own_rigctld_spec, gps_spec, on_event_cmd, station_log_spec = "on", ain, aout, cal_path = default_cal_path();
 	radio::PttSpec ptt_spec; bool ptt_given = false;
 	double max_key_s = 90, duration = -1, prime_ms = -1, rx_noise = 0, audio_ppm_cli = 0;
 	bool pace = false, rtl_given = false, quiet = false, ppm_given = false, no_autocal = false;
@@ -600,6 +605,7 @@ int main(int argc, char **argv)
 		else if (a == "--alsa") alsa = val();
 		else if (a == "--alsa-mixer") alsa_mixer = val();
 		else if (a == "--rig-freq") rig_freq_spec = val();
+		else if (a == "--own-rigctld") own_rigctld_spec = val();
 		else if (a == "--gps") gps_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
 		else if (a == "--on-event") on_event_cmd = val();
 		else if (a == "--station-log") station_log_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
@@ -872,6 +878,14 @@ int main(int argc, char **argv)
 	std::signal(SIGALRM, on_alarm);
 	std::signal(SIGPIPE, SIG_IGN);
 	for (int s : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT}) std::signal(s, on_crash);
+	// --own-rigctld: Signum runs its own Hamlib rigctld for this radio (Pat's QSY and the panel frequency), so no
+	// separate rigctld service is needed. Started before the PTT and --rig-freq connect to 127.0.0.1:4532.
+	radio::OwnRigctld own_rigctld;
+	if (!own_rigctld_spec.empty()) {
+		std::string why;
+		if (own_rigctld.start(own_rigctld_spec, 4532, why)) std::printf("[rig] own rigctld: %s\n", own_rigctld.describe().c_str());
+		else std::fprintf(stderr, "[rig] %s (ignored)\n", why.c_str());
+	}
 	const bool can_key = ptt_given && ptt_spec.kind != radio::PttKind::NONE;   // (VOX keys on our audio: it too ends with its parent)
 	if (ptt_given) {
 		if (!g_ptt.open(ptt_spec, max_key_s)) return 1;   // RTS/DTR held low from here on (and not raised by the open: port at B0)

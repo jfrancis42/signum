@@ -266,8 +266,24 @@ Result configure(util::SafePort &p, Plan &plan, const std::string &backup_dir, c
 		if (!c.read_freq_mode(hz, mb) || (mb & 0x7F) != plan.want_mode) { res.error = std::string("the mode did not read back as ") + mode_name(plan.want_mode); return res; }
 		if (say) say("mode", std::string("set to ") + mode_name(plan.want_mode), 1);
 	}
+	plan.cat_baud = resolve_cat_baud(p, plan.probe);
+	if (say) say("CAT rate", std::to_string(plan.cat_baud) + " bps (for the rigctld Signum runs)", 1);
 	res.ok = true;
 	return res;
+}
+
+int resolve_cat_baud(util::SafePort &p, const Probe &pr)
+{
+	if (pr.baud > 0) return pr.baud;              // the probe already set and confirmed a rate
+	Cat c(p);
+	for (int r : rates()) {                       // the port's current rate answered (baud 0): find which one it is
+		p.leave_b0(r);
+		uint32_t hz; uint8_t mb;
+		const bool ok = c.read_freq_mode(hz, mb) && valid_mode(mb);
+		p.to_b0();
+		if (ok) return r;
+	}
+	return 9600;                                  // a sane modern default if none answered (the radio did earlier)
 }
 
 Result restore(util::SafePort &p, Plan &plan, const Backup &b, const Say &say)
@@ -286,11 +302,20 @@ Result restore(util::SafePort &p, Plan &plan, const Backup &b, const Say &say)
 	return res;
 }
 
-std::vector<std::pair<std::string, std::string>> signum_settings(const Digirig &d)
+std::vector<std::pair<std::string, std::string>> signum_settings(const Digirig &d, int cat_baud, bool cat)
 {
 	std::vector<std::pair<std::string, std::string>> v;
 	if (!d.alsa.empty()) v.emplace_back("alsa", d.alsa);
 	if (!d.port.empty()) v.emplace_back("ptt", "rts:" + d.port);   // RTS on the Digirig's port keys the ACC-jack PTT
+	// Pat's QSY and the panel frequency: Signum runs its own rigctld (model 1020, the FT-817) for CAT on the same
+	// Digirig port the keying uses -- the keying open sits at B0 where the chip keeps rigctld's rate. CAT only (no
+	// PTT in rigctld): Signum keys by RTS. The conf matters here more than on the FT-891, whose CAT is on a
+	// separate port: on the FT-817 the Digirig's RTS IS the PTT, so rts_state/dtr_state=OFF stop rigctld's open
+	// from keying the radio, and serial_handshake=None leaves RTS free for keying (not hardware flow control).
+	if (cat && cat_baud > 0 && !d.port.empty()) {
+		v.emplace_back("own-rigctld", "1020:" + d.port + ":" + std::to_string(cat_baud) + ":serial_handshake=None,rts_state=OFF,dtr_state=OFF");
+		v.emplace_back("rig-freq", "127.0.0.1:4532");
+	}
 	return v;
 }
 

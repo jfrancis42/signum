@@ -58,6 +58,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"alsa-mixer", StartOpt::TEXT, 0, 0, nullptr},
 	    {"ptt", StartOpt::PTT, 0, 0, nullptr},
 	    {"rig-freq", StartOpt::WSADDR, 0, 0, nullptr},
+	    {"own-rigctld", StartOpt::TEXT, 0, 0, nullptr},
 	    {"gps", StartOpt::TEXT, 0, 0, nullptr},
 	    {"on-event", StartOpt::TEXT, 0, 0, nullptr},
 	    {"station-log", StartOpt::TEXT, 0, 0, nullptr},
@@ -224,7 +225,7 @@ public:
 	// radio-NAME.conf beside the settings file, and the settings file's own lines for them are not used.
 	static bool radio_key(const std::string &k)
 	{
-		static const char *const r[] = {"alsa", "alsa-mixer", "ptt", "rig-freq", "tx-gain", "prime-ms", "rt-latency", "audio-ppm", "cal", "autocal-state",
+		static const char *const r[] = {"alsa", "alsa-mixer", "ptt", "rig-freq", "own-rigctld", "tx-gain", "prime-ms", "rt-latency", "audio-ppm", "cal", "autocal-state",
 		                                "autocal-max-ms", "no-autocal", "tune-tone", "tune-method", "tune-hz", "tune-db", "alc-warn"};
 		for (const char *x : r) if (k == x) return true;
 		return false;

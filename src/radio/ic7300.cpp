@@ -385,6 +385,13 @@ std::vector<std::pair<std::string, std::string>> signum_settings(const Radio &r)
 	v.emplace_back("tx-gain", g);
 	v.emplace_back("prime-ms", "40");
 	v.emplace_back("no-autocal", "off");
+	// Pat's QSY and the panel frequency: Signum runs its own rigctld (model 3073, the IC-7300's USB CAT at 115200,
+	// CI-V address 0x94) on 127.0.0.1:4532, so no rigctld service is needed. CAT only: Signum keys by RTS, and the
+	// radio keys on RTS (USB SEND = RTS), so rts_state/dtr_state=OFF stop rigctld's open from keying it.
+	if (!r.port.empty()) {
+		v.emplace_back("own-rigctld", "3073:" + r.port + ":115200:civaddr=0x94,rts_state=OFF,dtr_state=OFF");
+		v.emplace_back("rig-freq", "127.0.0.1:4532");
+	}
 	return v;
 }
 

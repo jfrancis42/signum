@@ -168,11 +168,13 @@ alsa-mixer = Auto Gain Control=off;Mic Capture Volume=0;Speaker Playback Volume=
 ptt = rts:/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_<serial>-if00-port0
 tx-gain = 0
 autocal-max-ms = 90
+own-rigctld = 1036:/dev/serial/by-id/usb-Silicon_Labs_CP2105_..._<serial>-if00-port0:9600:serial_handshake=None
 rig-freq = 127.0.0.1:4532
 ```
 
 Then check the levels: band noise with the RX audio lamp **OK**, and the ALC at rest on Signum's tuning tone
-([Transmit level](#transmit-level)). For Pat's frequency control, add rigctld ([Pat and rigctld](#pat-and-rigctld)).
+([Transmit level](#transmit-level)). Signum runs rigctld itself for Pat's frequency control ([Pat and
+rigctld](#pat-and-rigctld)); nothing more to install.
 
 ## The Digirig
 
@@ -228,17 +230,22 @@ stop it); with PTT on that line, the radio may key for about 15-20 ms with no au
 
 ## Pat and rigctld
 
-Pat changes the frequency through Hamlib's rigctld (model 1036, the CAT port at 9600, no PTT: Signum keys the
-radio). The example `rigctld-ft891.service` listens on `127.0.0.1:4532`, where an IC-7300's rigctld does, so Pat's
-rig entry works with either radio, and it is bound to the FT-891's USB port so it runs only while the radio is
-connected ([Two radios](running.md#two-radios-the-right-one-at-every-start)). Gateways are dialled at their listed
-frequency, as with the IC-7300. Signum reads the frequency for the GUI's radio kHz from the same rigctld
-(`rig-freq = 127.0.0.1:4532`, written by the set-up; read in standby only, never set), since its keying (RTS)
-gives it no CAT connection of its own.
+Pat changes the frequency through Hamlib's rigctld (model 1036, the FT-891's own USB CAT port at 9600, no PTT:
+Signum keys the radio by RTS). **Signum runs that rigctld itself** — the set-up writes `own-rigctld =
+1036:<CAT port>:9600:serial_handshake=None` to `radio-ft891.conf`, and Signum launches and supervises rigctld on
+`127.0.0.1:4532` (where an IC-7300's rigctld does too, so Pat's rig entry works with either radio), starting and
+stopping it with Signum. No `rigctld-ft891.service` to install. Gateways are dialled at their listed frequency, as
+with the IC-7300. Signum reads the frequency for the GUI's radio kHz from the same rigctld (`rig-freq =
+127.0.0.1:4532`, written by the set-up; read in standby only, never set), since its keying (RTS) gives it no CAT
+connection of its own.
+
+> The old way — a hand-written `rigctld-ft891.service` you start yourself — still works if you prefer it; just
+> remove the `own-rigctld` line so Signum does not also start one on `4532`. The example service is in `dist/`.
 
 ## Switching between an IC-7300 and the FT-891
 
 With `radio = auto` (the FT-891 set-up writes it), Signum uses the settings of the radio plugged in, each radio's
-own options in `radio-ic7300.conf` and `radio-ft891.conf` ([More than one radio](options.md#more-than-one-radio)).
-Each rigctld starts and stops with its radio's USB port. Swap the cables and restart Signum (or reboot). If both
-radios are plugged in at once, `auto` picks neither; name one (`radio = ft891`).
+own options in `radio-ic7300.conf` and `radio-ft891.conf` ([More than one radio](options.md#more-than-one-radio)),
+including each radio's own `own-rigctld` — so Signum starts the right rigctld for whichever radio it detected. Swap
+the cables and restart Signum (or reboot). If both radios are plugged in at once, `auto` picks neither; name one
+(`radio = ft891`).

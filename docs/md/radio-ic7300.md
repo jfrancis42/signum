@@ -226,6 +226,8 @@ ptt = rts:/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controlle
 tx-gain = 4
 prime-ms = 40
 no-autocal = off
+own-rigctld = 3073:/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_IC-7300_<serial>-if00-port0:115200:civaddr=0x94,rts_state=OFF,dtr_state=OFF
+rig-freq = 127.0.0.1:4532
 ```
 
 These are the values the bench and on-air links ran with: the radio's own codec,
@@ -233,6 +235,17 @@ keying by RTS on its by-id port, TX gain +4 dB with PSK level 140 (the default;
 not a settings-file option), the default 40 ms playback buffer, and
 self-calibration on. Signum starts with them from then on. Your call sign is
 not touched (`call = ...`).
+
+`own-rigctld` tells Signum to **run and supervise its own Hamlib rigctld** for
+the IC-7300 (model 3073, CI-V address 0x94) on `127.0.0.1:4532`, so Pat can
+change the frequency (QSY) and the GUI shows the radio's kHz (`rig-freq`), with
+**no separate rigctld service to install**. That rigctld does CAT **frequency
+only** — Signum keys by RTS — so the conf holds RTS and DTR low
+(`rts_state=OFF,dtr_state=OFF`) and the rigctld shares the radio's one USB port
+with the keying (the keying open sits at speed B0, where the chip keeps
+rigctld's rate). It starts and stops with Signum. If you already run your own
+rigctld on `4532`, stop it first. ([ALC warning](#alc-warning) and the radio's
+tune cycle also use this rigctld.)
 
 ### On the bench
 
@@ -754,7 +767,13 @@ call = N0CALL
 alsa = plughw:CARD=CODEC
 ptt = rts:/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_IC-7300_<serial>-if00-port0
 tx-gain = 4
+own-rigctld = 3073:/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_IC-7300_<serial>-if00-port0:115200:civaddr=0x94,rts_state=OFF,dtr_state=OFF
+rig-freq = 127.0.0.1:4532
 ```
+
+The last two lines have Signum run its own rigctld for Pat's QSY, the frequency
+readout, the ALC warning and the radio's tune cycle, so no separate rigctld is
+needed ([Signum's settings file](#signums-settings-file) above).
 
 **What the two levels do.** PSKAmpl is the reference unit's output level
 setting in mV peak-to-peak (10-1000); TX gain is Signum's own, in dB on top

@@ -10,6 +10,7 @@ namespace signum {
 
 struct Ft817Args {
 	bool detect = false, backup = false, configure = false, scripted = false;
+	bool no_cat = false;       // --ft817-no-cat: key by RTS only, no rigctld, frequency on the dial (no Pat QSY)
 	std::string restore, serial, config;
 	bool any() const { return detect || backup || configure || !restore.empty(); }
 };

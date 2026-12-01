@@ -3,6 +3,24 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.9.0 (2026-12-01)
+
+**New: Signum runs its own `rigctld`, for any radio — no separate rigctld service to install.**
+`--own-rigctld MODEL[:DEVICE[:BAUD[:CONF]]]` has Signum launch and supervise a Hamlib `rigctld` of its
+own on `127.0.0.1:4532`, so Pat's frequency control (QSY) and the front-panel readout work with nothing
+else to set up. It is **model-agnostic** — any radio Hamlib supports (`MODEL` from `rigctl -l`), not only
+the ones Signum has a set-up for; `CONF` is Hamlib's `--set-conf` string. The rigctld dies with Signum and
+is restarted if it exits; keying stays on the proven path (`rts:`/`civ:`), so this rigctld does CAT
+frequency only and can share a single-port radio's one serial port with the keying.
+
+The **IC-7300, FT-891 and FT-817 set-ups now write this for you** (`own-rigctld` + `rig-freq` in
+`radio-NAME.conf`), replacing the hand-written `rigctld-*.service` units — which are no longer needed (the
+examples stay in `dist/`, and a `.deb` upgrade retires an old one it finds so the two do not fight for the
+port). The FT-817 moves from keying through rigctld to direct RTS keying plus this frequency-only rigctld,
+which is lower latency; `--ft817-no-cat` keeps the keying-only set-up (frequency on the dial, no QSY). On a
+radio whose single port carries both CAT and RTS keying (FT-817, IC-7300), the written conf holds RTS and
+DTR low so the rigctld never keys the radio when it opens the port.
+
 ## 1.8.0 (2026-12-01)
 
 **New: Yaesu FT-817 / FT-817ND / FT-818 support.** Signum now sets up an FT-817-family radio through a

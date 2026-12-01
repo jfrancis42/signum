@@ -32,6 +32,7 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | `--alsa DEV` | (required) | the sound card, e.g. `plughw:CARD=CODEC` ([Radio set-up](radio-setup.md#sound-card---alsa-dev)) |
 | `--alsa-mixer "NAME=VALUE;..."` | | sound-card mixer controls set at every start, before the audio is opened: `on`/`off` for a switch, a whole number (the control's own steps) or `max` for a volume, names as `amixer` shows them. For an interface whose card loses its settings when unplugged, such as a Digirig (`Auto Gain Control=off;Mic Capture Volume=0;Speaker Playback Volume=87`; [FT-891](radio-ft891.md#the-digirig)) |
 | `--rig-freq HOST:PORT` | | the front panel's radio kHz from Hamlib's rigctld there, for a radio keyed some other way (RTS through an interface: the [FT-891](radio-ft891.md#pat-and-rigctld) writes `127.0.0.1:4532`). Read every 2 s in standby only, never set; with `--ptt rig:` not needed (its connection reads it) |
+| `--own-rigctld MODEL[:DEVICE[:BAUD[:CONF]]]` | | Signum runs and supervises **its own** Hamlib rigctld for the radio, on `127.0.0.1:4532`, so Pat's frequency control (QSY) and the panel readout need **no separate rigctld service**. Works for **any** radio Hamlib supports (`MODEL` from `rigctl -l`), not only the ones Signum has a set-up for; `DEVICE` is the radio's CAT serial port, `CONF` is Hamlib's `--set-conf` string (e.g. `serial_handshake=None`, `civaddr=0x94`, `rts_state=OFF`). Point `--ptt rig:`/`--rig-freq` at `127.0.0.1:4532`. The rigctld starts and stops with Signum (and is restarted if it exits); stop any rigctld you run yourself on `4532` first. The IC-7300, FT-891 and FT-817 set-ups write this for you |
 | `--gps [HOST:PORT]` | off | a GPS status lamp on the front panel (LCD and web GUI), from gpsd (default `127.0.0.1:2947`; `off` to turn it off): **red** no GPS (gpsd unreachable or no receiver), **yellow** a receiver but no lock, **green** locked. Pairs with [`signum-gps-time-setup`](running.md#the-clock-network-first-gps-when-there-is-none), which sets gpsd up |
 | `--radio auto\|ic7300\|ft891\|ft817\|none` | none | whose own settings to use: the radio's options come from `radio-NAME.conf` beside the settings file; `auto`: the radio plugged in ([More than one radio](#more-than-one-radio)) |
 | `--ptt SPEC` | `none` | `rts:TTY`, `dtr:TTY`, `civ:TTY:ADDR[:BAUD]`, `rig[:HOST[:PORT]]`, `vox` (do not use), `none` ([PTT](radio-setup.md#ptt)) |
@@ -73,7 +74,7 @@ memory channels, and none transmits.
 |---|---|
 | `--detect-ft891` | find the FT-891 (its CP2105 USB port, the CAT rate) and a Digirig; print what the set-up would change. Reads only |
 | `--backup-ft891-settings` | save **all** the radio's settings (every menu item but RESET, the operating settings, both VFOs, the memory channels) to `~/.config/signum/ft891-backup-SERIAL-TIME.conf`. Changes nothing |
-| `--configure-my-ft891-and-overwrite-its-settings` | set the radio up for Signum over CAT, each setting read back, after such a backup and your typed `YES`; then write the radio's own options (`alsa`, `alsa-mixer`, `ptt`, `tx-gain`, `no-autocal`, `rig-freq`, `autocal-max-ms`) to `radio-ft891.conf`, and `radio = auto` to the settings file when it names no radio |
+| `--configure-my-ft891-and-overwrite-its-settings` | set the radio up for Signum over CAT, each setting read back, after such a backup and your typed `YES`; then write the radio's own options (`alsa`, `alsa-mixer`, `ptt`, `tx-gain`, `no-autocal`, `own-rigctld`, `rig-freq`, `autocal-max-ms`) to `radio-ft891.conf`, and `radio = auto` to the settings file when it names no radio |
 | `--ft891-ptt digirig\|usb` | keying: the Digirig's RTS on the rear DATA jack's PTT pin (default; SSB PTT SELECT = DAKY), or RTS of the radio's own USB keying port (SSB PTT SELECT = RTS) |
 | `--ft891-power W` | with the set-up: also set the transmit power in USB (5-100 W) |
 | `--restore-ft891-settings FILE` | write a backup back to its radio, after your typed `YES`: every menu item and operating setting that differs (not the frequency, the memory channels or the CAT rate) |
@@ -91,9 +92,10 @@ None of these changes the frequency, and none transmits.
 |---|---|
 | `--detect-ft817` | find the Digirig/FT-817, read its frequency and mode; print what the set-up would change. Reads only |
 | `--backup-ft817-settings` | save the CAT-readable state (the frequency and mode) to `~/.config/signum/ft817-backup-SERIAL-TIME.conf`. Not a full-menu backup (the menu is not reachable over CAT). Changes nothing |
-| `--configure-my-ft817-and-overwrite-its-settings` | after a backup and your typed `YES`, set the operating mode to DIG (data on the ACC jack), read it back, then write the radio's own options (`alsa`, `ptt`) to `radio-ft817.conf` and `radio = auto` to the settings file. Set the [menu items](radio-ft817.md#the-menu-items-to-set-by-hand-once) (`DIG MODE = USER-U`, levels) by hand |
+| `--configure-my-ft817-and-overwrite-its-settings` | after a backup and your typed `YES`, set the operating mode to DIG (data on the ACC jack), read it back, then write the radio's own options (`alsa`, `ptt`, and `own-rigctld`+`rig-freq` so Signum runs rigctld for Pat's QSY) to `radio-ft817.conf` and `radio = auto` to the settings file. Set the [menu items](radio-ft817.md#the-menu-items-to-set-by-hand-once) (`DIG MODE = USER-U`, levels) by hand |
 | `--restore-ft817-settings FILE` | set the operating mode in such a backup back on the radio |
 | `--ft817-serial N` | which Digirig (its USB serial number), when more than one is plugged in |
+| `--ft817-no-cat` | with the set-up: RTS keying only — write just `alsa` and `ptt`, no rigctld, so the frequency is set on the radio's dial and Pat cannot QSY |
 | `--i-understand-this-overwrites-my-ft817-settings` | for scripts: confirm without typing `YES` |
 
 ## Timing calibration
@@ -204,7 +206,8 @@ logins (`--web-auth`, `--ws-auth`) when the GUI listens beyond this computer.
 
 `radio = NAME` (or `--radio NAME`) keeps each radio's own settings in a file of its own, `radio-NAME.conf` beside
 the settings file: the sound card and its mixer, the PTT, the TX gain, the prime, the calibration and tuning
-options and `alc-warn`. With a radio named, those lines in the settings file itself are not used (the start log
+options, `alc-warn`, and the rigctld Signum runs for it (`own-rigctld`, `rig-freq`). With a radio named, those
+lines in the settings file itself are not used (the start log
 lists them); everything else (call sign, connections, ...) stays in the settings file and is shared.
 
 `radio = auto` picks the radio plugged in, by its USB serial chip alone (nothing is sent to it): an IC-7300's

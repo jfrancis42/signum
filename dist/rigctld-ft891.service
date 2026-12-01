@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Jeff Francis, N0GQ
+# Example only, and NO LONGER NEEDED by default: Signum now runs and supervises its own rigctld
+# (the radio set-up writes `own-rigctld` to radio-NAME.conf; see docs/md/options.md). Kept for anyone
+# who prefers to run rigctld themselves -- then remove `own-rigctld` so Signum does not also start one.
 # Example only: not enabled. Hamlib rigctld for a Yaesu FT-891 (docs/md/radio-ft891.md), so Pat can change its
 # frequency. No PTT: Signum keys the FT-891 itself (the Digirig's RTS). It listens where an IC-7300's rigctld
 # (rigctld-signum.service) does, 127.0.0.1:4532, so one Pat configuration works with either radio.

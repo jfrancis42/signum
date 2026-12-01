@@ -93,6 +93,27 @@ if [ "$1" = configure ] || [ "$1" = abort-upgrade ] || [ "$1" = abort-deconfigur
 		fi
 	fi
 fi
+# Migration: Signum now runs and supervises its OWN Hamlib rigctld (the radio set-up writes
+# own-rigctld to radio-NAME.conf). Older set-ups ran a stand-alone rigctld service and/or a
+# signum.service drop-in that started one; left in place they fight Signum's rigctld for
+# 127.0.0.1:4532 (two processes on one serial port). Retire them. To go back to running
+# rigctld yourself, remove own-rigctld from the radio config and re-enable your service.
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+	for u in rigctld-ft817 rigctld-ft891 rigctld-signum; do
+		if systemctl cat "$u.service" >/dev/null 2>&1; then
+			systemctl stop "$u.service" >/dev/null 2>&1 || true
+			systemctl disable "$u.service" >/dev/null 2>&1 || true
+			rm -f "/etc/systemd/system/$u.service"
+			echo "signum: retired $u.service (Signum now runs rigctld itself; see /usr/share/doc/signum/docs/md/options.md, --own-rigctld)" >&2
+		fi
+	done
+	for d in /etc/systemd/system/signum.service.d/*rigctld*.conf; do
+		[ -e "$d" ] || continue
+		rm -f "$d"
+		echo "signum: removed obsolete signum.service drop-in $d" >&2
+	done
+	systemctl --system daemon-reload >/dev/null 2>&1 || true
+fi
 exit 0
 EOF
 cat > "$deb/DEBIAN/prerm" <<'EOF'

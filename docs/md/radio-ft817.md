@@ -48,8 +48,13 @@ signum --configure-my-ft817-and-overwrite-its-settings
 saves the radio's current mode to a backup, sets the operating mode to **DIG**
 (so the audio is on the ACC jack where the Digirig is), verifies it, and
 writes Signum's own settings for this radio (`radio-ft817.conf`: the Digirig's
-sound card and RTS keying) and `radio = auto` to the settings file. It does
-**not** change the frequency and does **not** transmit.
+sound card, RTS keying, and a rigctld Signum runs itself for the frequency so
+Pat can QSY) and `radio = auto` to the settings file. It does **not** change
+the frequency and does **not** transmit.
+
+Add `--ft817-no-cat` if you want keying only, with the frequency set on the
+radio's own dial and **no** rigctld (so Pat cannot QSY) — see
+[Signum's settings](#signums-settings) below.
 
 `signum --backup-ft817-settings` saves just the CAT-readable state (frequency
 and mode) to `~/.config/signum/ft817-backup-SERIAL-TIME.conf`; it is **not** a
@@ -77,15 +82,30 @@ once (**[A/B/C]** then **[F]**/**[SELECT]** to the menu — see your manual):
 The set-up writes `radio-ft817.conf` beside the settings file:
 
 ```
-alsa = plughw:CARD=Device
-ptt  = rts:/dev/serial/by-id/usb-Silicon_Labs_CP2102N_..._...-if00-port0
+alsa        = plughw:CARD=Device
+ptt         = rts:/dev/serial/by-id/usb-Silicon_Labs_CP2102N_..._...-if00-port0
+own-rigctld = 1020:/dev/serial/by-id/usb-Silicon_Labs_CP2102N_..._...-if00-port0:9600:serial_handshake=None,rts_state=OFF,dtr_state=OFF
+rig-freq    = 127.0.0.1:4532
 ```
 
 `alsa` is the Digirig's sound card; `ptt` keys the ACC-jack PTT by raising the
-Digirig serial port's RTS. There is **no rigctld and no live CAT** during
-operation — you asked for RTS keying, and the one serial port is used for
-keying, so the radio's frequency is set on its own dial. (If you later want
-frequency readout in the GUI, that would need CAT on a second interface.)
+Digirig serial port's RTS. `own-rigctld` tells Signum to **run and supervise
+its own Hamlib rigctld** for the FT-817 (model 1020) on `127.0.0.1:4532` — so
+Pat can change the frequency (QSY) and the GUI shows the radio's kHz
+(`rig-freq`), with **no separate rigctld service to install or start**. That
+rigctld does CAT **frequency only**; Signum still keys by RTS, which is why the
+conf holds RTS and DTR low (`rts_state=OFF,dtr_state=OFF`) so the rigctld never
+keys the radio when it opens the port, and turns hardware flow control off
+(`serial_handshake=None`) so RTS stays free for keying. CAT and keying share
+the one Digirig serial port: the keying open sits at speed B0, where the USB
+chip keeps the rate rigctld set, so the two coexist.
+
+The rigctld starts and stops with Signum (it dies if Signum dies, and Signum
+restarts it if it exits). If you already run your own rigctld on `4532`, stop
+it first.
+
+`--ft817-no-cat` writes just `alsa` and `ptt` (RTS keying, no rigctld): the
+frequency is then set on the radio's own dial and Pat cannot QSY.
 
 With `radio = auto`, Signum uses these whenever the Digirig is the only radio
 plugged in; with an IC-7300 or FT-891 also present, name the radio

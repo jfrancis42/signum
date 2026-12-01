@@ -3,6 +3,19 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.5.0 (2026-11-30)
+
+**New: listen to the radio from the web GUI.** A **Listen** button on the waterfall card streams the modem's
+received audio to your browser, so you can hear the band from anywhere the GUI reaches — no extra software, no
+second connection to the radio. The audio is [Opus](https://opus-codec.org/)-encoded on demand (nothing is sent
+until you press Listen, so it costs nothing otherwise), carried as binary WebSocket frames, and played through
+the Web Audio API with a small jitter buffer. The decoder is vendored into the page, so it works offline on the
+Raspberry Pi's browser as well as the desktop ([Listen](gui.md#status-tab)).
+
+**New dependency: Opus.** `libopus` — `libopus0` at run time (Debian, Ubuntu, Raspberry Pi OS, Mint; Fedora
+`opus`; Arch `opus`), `libopus-dev` to build. It installs in one line everywhere Signum runs, and `./configure`
+checks for it. The `.deb` depends on it automatically.
+
 ## 1.4.0 (2026-11-30)
 
 **New: a GPS status lamp on the front panel.** A lamp on the LCD and the web GUI, just left of the CPU lamp,

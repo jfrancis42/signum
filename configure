@@ -33,7 +33,8 @@ Usage: ./configure [options] [VAR=value ...]
                      the GUI have no encryption features at all (docs/md/encryption.md)
   CXX, CXXFLAGS, LDFLAGS       compiler and flags (environment or VAR=value)
 
-Needs a C++17 compiler and the ALSA headers and library (Debian libasound2-dev,
+Needs a C++17 compiler and the ALSA and Opus headers and libraries (Debian libasound2-dev
+ and libopus-dev,
 Fedora alsa-lib-devel); with --enable-encryption also OpenSSL's libcrypto
 3.0 or later and zstd 1.4 or later (Debian/Ubuntu/Raspberry Pi OS: libssl-dev
 libzstd-dev; Fedora: openssl-devel libzstd-devel; Arch: openssl zstd).
@@ -88,6 +89,16 @@ fi
 if $CXX $CXXFLAGS $acf $LDFLAGS "$t/b.cpp" -o "$t/b" $alibs >/dev/null 2>&1; then echo yes
 else echo no; fail "ALSA headers or library not found. Install libasound2-dev (Debian/Ubuntu) or alsa-lib-devel (Fedora/RHEL), or give CXXFLAGS/LDFLAGS for it"; fi
 
+printf 'checking for Opus (opus/opus.h, -lopus)... '
+cat > "$t/o.cpp" <<'C'
+#include <opus/opus.h>
+int main() { int e = 0; OpusEncoder *enc = opus_encoder_create(48000, 1, OPUS_APPLICATION_AUDIO, &e); opus_encoder_destroy(enc); return e; }
+C
+pcf= plibs=-lopus
+if [ -n "$PKG" ] && $PKG --exists opus 2>/dev/null; then pcf=$($PKG --cflags opus); plibs=$($PKG --libs opus); fi
+if $CXX $CXXFLAGS $pcf $LDFLAGS "$t/o.cpp" -o "$t/o" $plibs >/dev/null 2>&1; then echo yes
+else echo no; fail "Opus headers or library not found (needed for RX-audio monitoring). Install libopus-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), opus-devel (Fedora) or opus (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
+
 ccf= clibs=
 if [ "$crypto" = yes ]; then
 	printf 'checking for OpenSSL 3 libcrypto (X25519, AES-256-GCM)... '
@@ -121,9 +132,9 @@ fi
 cat > config.mk <<M
 # written by ./configure; delete it to go back to the Makefile's defaults
 CXX      = $CXX
-CXXFLAGS = $CXXFLAGS $acf $ccf
+CXXFLAGS = $CXXFLAGS $acf $pcf $ccf
 LDFLAGS  = $LDFLAGS
-LIBS     = $alibs $clibs
+LIBS     = $alibs $plibs $clibs
 CRYPTO   = $crypto
 CRYPTO_LIBS = $clibs
 prefix     = $prefix

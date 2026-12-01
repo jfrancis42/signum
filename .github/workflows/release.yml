@@ -28,7 +28,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            g++-12 make pkg-config libasound2-dev dpkg-dev binutils ca-certificates
+            g++-12 make pkg-config libasound2-dev libopus-dev dpkg-dev binutils ca-certificates
       - uses: actions/checkout@v4
       - name: The tag matches VERSION
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
@@ -69,7 +69,7 @@ jobs:
       - name: Install the tarball
         if: ${{ startsWith(matrix.image, 'fedora') }}
         run: |
-          dnf install -y alsa-lib libcap tar gzip
+          dnf install -y alsa-lib libcap opus tar gzip
           tar xzf signum-*.tar.gz
           ./signum-*/install.sh
           signum --version | head -1

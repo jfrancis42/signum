@@ -296,6 +296,8 @@ table.pk th { color: var(--dim); font: 600 10px var(--sans); letter-spacing: .12
 .cmd button { cursor: pointer; } .cmd button:hover { background: rgba(255,255,255,.09); }
 
 /* ---- waterfall (the receive audio) ---- */
+#rxlisten { cursor: pointer; }
+#rxlisten.on { color: #cfe3ff; border-color: var(--blue); background: rgba(90,150,255,.14); }
 .wfwrap { position: relative; margin-top: 10px; border: 1px solid var(--card-edge); border-radius: 10px; overflow: hidden; background: #05080c; }
 #wfc { display: block; width: 100%; height: 180px; cursor: crosshair; }
 #wfs { display: block; width: 100%; height: 20px; background: rgba(0,0,0,.45); }
@@ -519,6 +521,7 @@ body:not(.crypto) .crypto-only { display: none !important; }
         <label>Span <select id="wf_rng"><option value="0,4000">0–4000 Hz</option><option value="300,2700" selected>300–2700 Hz</option><option value="1000,2000">1000–2000 Hz</option></select></label>
         <label>Range <input type="range" id="wf_dr" min="20" max="90" value="45"> <span id="wf_drv">45 dB</span></label>
         <label>Speed <select id="wf_rate"><option value="5">slow</option><option value="10" selected>normal</option><option value="20">fast</option></select></label>
+        <button id="rxlisten" class="btn" type="button" title="Listen to the received audio in this browser (Opus). The radio's audio, streamed from Signum — works from anywhere the GUI does.">🔊 Listen</button>
         <span id="wf_info">—</span>
       </div>
     </details>
@@ -770,6 +773,7 @@ body:not(.crypto) .crypto-only { display: none !important; }
   <button class="btn primary" id="lgo">Log in</button>
 </div></div>
 
+<script src="opus-decoder.min.js"></script>
 <script>
 "use strict";
 // ---------------------------------------------------------------- 5x7 font
@@ -1214,15 +1218,17 @@ const quiet = o => { paramReqs.set(nextId, "_quiet"); send(o); };   // a request
 function connect() {
   const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/" + location.search;
   ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
   ws.onopen = () => { online = true; backoff = 500; $("#conn").textContent = "connected"; $("#conn").className = "pill ok"; if (last) render(last); if (crBuilt) crCard(); };
   ws.onclose = () => {
-    online = false; $("#conn").textContent = "disconnected · retrying"; $("#conn").className = "pill bad";
+    online = false; $("#conn").textContent = "disconnected · retrying"; $("#conn").className = "pill bad"; rxAudio.stopped();
     if (last) render(last); else drawDots([], false);
     if (crBuilt) crCard();
     wfSent = null;
     setTimeout(connect, backoff); backoff = Math.min(8000, backoff * 2);
   };
   ws.onmessage = ev => {
+    if (ev.data instanceof ArrayBuffer) { rxAudio.packet(ev.data); return; }   // an Opus RX-audio packet
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.type === "panel" && m.panel) render(m.panel);
     else if (m.type === "rx") addText("", m.text);
@@ -1256,6 +1262,7 @@ function connect() {
     else if (m.type === "term") termOut(m.data);
     else if (m.type === "waterfall") wfRow(m);
     else if (m.type === "waterfall_info") wfInfo = m;
+    else if (m.type === "rxaudio_info") rxAudio.onInfo(m);
   };
 }
 function submit() {
@@ -2080,6 +2087,48 @@ document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () =>
 $("#wf_rate").onchange = () => { wfSent = null; wfSync(); try { localStorage.setItem("wf_rate", $("#wf_rate").value); } catch (e) {} };
 $("#wf_rng").onchange = () => { wfx.fillStyle = "#05080c"; wfx.fillRect(0, 0, wfc.width, wfc.height); wfScale(wfLast); try { localStorage.setItem("wf_rng", $("#wf_rng").value); } catch (e) {} };
 $("#wf_dr").oninput = () => { $("#wf_drv").textContent = $("#wf_dr").value + " dB"; try { localStorage.setItem("wf_dr", $("#wf_dr").value); } catch (e) {} };
+
+// ---- RX-audio monitor: listen to the received audio in the browser (Opus over binary WS frames) ----
+const rxAudio = (() => {
+  let dec = null, ctx = null, playhead = 0, want = false, ready = false;
+  const JITTER = 0.25;                              // playout buffer (s): absorbs network jitter, HF monitoring tolerates it
+  async function ensure() {
+    if (!dec) {
+      const M = window["opus-decoder"];
+      if (!M || !M.OpusDecoder) throw new Error("decoder not loaded");
+      dec = new M.OpusDecoder();
+      await dec.ready;
+    }
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") await ctx.resume();   // from the click, satisfies the autoplay policy
+    ready = true;
+  }
+  async function packet(ab) {
+    if (!want || !ready || !dec || !ctx) return;
+    let r;
+    try { r = dec.decodeFrame(new Uint8Array(ab)); if (r && typeof r.then === "function") r = await r; } catch (e) { return; }
+    if (!r || !r.samplesDecoded) return;
+    const buf = ctx.createBuffer(r.channelData.length, r.samplesDecoded, r.sampleRate);
+    for (let ch = 0; ch < r.channelData.length; ch++) buf.copyToChannel(r.channelData[ch].subarray(0, r.samplesDecoded), ch);
+    const now = ctx.currentTime;
+    if (playhead < now + 0.02) playhead = now + JITTER;        // (re)prime on start or after an underrun
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.connect(ctx.destination); src.start(playhead);
+    playhead += buf.duration;                                  // schedule the next chunk right after this one
+  }
+  async function toggle() {
+    if (want) { want = false; if (ws && ws.readyState === 1) send({type: "rxaudio", on: false}); setBtn(); return; }
+    try { await ensure(); } catch (e) { addText("ev", `[rx audio: ${e.message}]\n`); return; }
+    want = true; playhead = 0;
+    if (ws && ws.readyState === 1) send({type: "rxaudio", on: true});
+    setBtn();
+  }
+  function setBtn() { const b = $("#rxlisten"); if (!b) return; b.classList.toggle("on", want); b.textContent = want ? "🔊 Listening" : "🔊 Listen"; }
+  function stopped() { if (want) { want = false; setBtn(); } }   // the socket dropped; the user re-clicks to resume
+  function onInfo() {}                                            // the hello (codec/rate/frame); packets are self-describing
+  return { packet, toggle, stopped, onInfo };
+})();
+if ($("#rxlisten")) $("#rxlisten").onclick = () => rxAudio.toggle();
 window.addEventListener("resize", () => wfScale(wfLast));
 window.addEventListener("resize", () => { dmScale = dmSize(); if (last) render(last); });
 drawDots([], false);

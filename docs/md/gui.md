@@ -247,6 +247,11 @@ It also stops a call in progress. With no link and no call it does nothing.
   300-2700 or 1000-2000 Hz), **Range** (20-90 dB of contrast), **Speed**
   (slow, normal, fast). The station's two FSK tones are marked; a red mark
   at the left edge shows rows heard while we were transmitting.
+  **Listen** streams the received audio to this browser (Opus) so you can
+  hear the band from anywhere the GUI reaches — press it once to start, again
+  to stop. Nothing is sent until you do, and the decoder is built into the
+  page, so it works offline. Latency is a fraction of a second (a small jitter
+  buffer); it is for monitoring, not for a second decoder.
 - **Links · this run:** each link since Signum started, newest first: when,
   station, role (caller or callee), mode, best and last level, duration,
   characters in and out. This list is this run only, but every link is also

@@ -35,6 +35,22 @@ OPTIONS
             The front panel's radio frequency from Hamlib's rigctld there, for a
             radio keyed some other way (RTS); read in standby only, never set.
 
+     --gps [HOST:PORT]
+            A   GPS   status  lamp  on  the  front  panel,  from  gpsd  (default
+            127.0.0.1:2947; "off" to disable): red no GPS, yellow a receiver but
+            no lock, green locked.
+
+     --station-log [PATH]
+            A persistent log book: one JSON line per link appended to PATH  (de‐
+            fault  ~/.local/state/signum/stationlog.jsonl). On by default; "off"
+            turns it off.
+
+     --on-event CMD
+            Run CMD on a link event, as CMD  <event>  [args]:  connected  <call>
+            <plevel>,   disconnected   <call>,   incoming   <call>,   stuck-key,
+            cpu-starved. Non-blocking, off the audio loop; drives  any  notifier
+            (webhook, Signal, MQTT, a lamp).
+
      --radio auto|ic7300|ft891|none
             Whose  own  options to use: those in radio-NAME.conf beside the set‐
             tings file; auto: the radio plugged in, told by its USB serial chip.

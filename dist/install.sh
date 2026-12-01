@@ -4,7 +4,7 @@
 # install.sh: install Signum from this release tarball (for a distribution without the .deb).
 #   sudo ./install.sh [PREFIX]        install under PREFIX (default /usr/local)
 #   sudo ./install.sh --uninstall [PREFIX]
-# Needs ALSA's library (alsa-lib / libasound2), and setcap (libcap) for real-time priority.
+# Needs ALSA's library (alsa-lib / libasound2), Opus (libopus0 / opus) for RX-audio monitoring, and setcap (libcap) for real-time priority.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 un=no

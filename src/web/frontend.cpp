@@ -35,6 +35,7 @@
 #include "ws_server.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
+#include "../util/opus_tap.hpp"
 #include "../radio/ic7300.hpp"
 #include "../radio/ic7300_power.hpp"
 #include "../radio/ptt.hpp"
@@ -130,6 +131,7 @@ struct Client {
 	bool shell = false;     // a /shell client: raw bytes, attached at once
 	int core_id = 0;        // the core's stream client (shell, or the web terminal after term_open)
 	bool wf = false;        // asked for the waterfall
+	bool rxaudio = false;   // asked for the RX-audio Opus stream
 };
 
 struct LinkRec {          // this run's links (the GUI's link list; not kept across runs)
@@ -162,6 +164,8 @@ public:
 	double settings_t = 0;
 	wfall::Waterfall wf{10};
 	int wf_n = 0;
+	signum::OpusTap opus;
+	int rxaudio_n = 0;
 	double tone_lo = 1400, tone_hi = 1600, afc = 0;
 	bool ptt = false;
 	std::string gui_dir;
@@ -382,7 +386,13 @@ private:
 	}
 	void audio(const int16_t *rxs, size_t n)
 	{
-		if (wf_n <= 0 || !rxs) return;
+		if ((wf_n <= 0 && rxaudio_n <= 0) || !rxs) return;
+		if (rxaudio_n > 0 && opus.ok())
+			opus.feed(rxs, n, [this](const unsigned char *pkt, size_t len) {
+				const std::string bytes(reinterpret_cast<const char *>(pkt), len);
+				for (auto &kv : cl) if (kv.second.rxaudio) ws.post_bytes(kv.first, bytes);
+			});
+		if (wf_n <= 0) return;
 		for (size_t i = 0; i < n; i++) {
 			if (!wf.put(rxs[i])) continue;
 			char hd[200];
@@ -586,7 +596,7 @@ private:
 		send("{\"type\":\"hello\",\"proto\":1,\"server\":" + jsonm::quote(core->version()) + ",\"mycall\":" + jsonm::quote(core->mycall()) +
 		     ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
 		     "\"requests\":[\"command\",\"connect\",\"disconnect\",\"abort\",\"send\",\"changeover\",\"link_status\",\"subscribe\",\"get\",\"ping\",\"auth\",\"config_get\",\"config_set\","
-		     "\"startup_get\",\"startup_set\",\"term_open\",\"term\",\"term_close\",\"waterfall\",\"links\",\"log_get\",\"about\",\"ic7300_detect\",\"ic7300_backup\",\"ic7300_setup\",\"ic7300_restore\",\"ic7300_backups\",\"ic7300_power\"" + (cr ? ",\"crypto\"" : "") + "],\"shell\":\"/shell\",\"power\":false,\"crypto\":" + (cr ? "true" : "false") + "}");
+		     "\"startup_get\",\"startup_set\",\"term_open\",\"term\",\"term_close\",\"waterfall\",\"rxaudio\",\"links\",\"log_get\",\"about\",\"ic7300_detect\",\"ic7300_backup\",\"ic7300_setup\",\"ic7300_restore\",\"ic7300_backups\",\"ic7300_power\"" + (cr ? ",\"crypto\"" : "") + "],\"shell\":\"/shell\",\"power\":false,\"crypto\":" + (cr ? "true" : "false") + "}");
 		if (!panel_last.empty() || !core->panel_json().empty())
 			send("{\"type\":\"panel\",\"panel\":" + with_temp(panel_last.empty() ? core->panel_json() : panel_last) + "}");
 		if (!rx_hist.empty()) send("{\"type\":\"rx\",\"backlog\":true,\"text\":" + jsonm::quote(rx_hist) + "}");
@@ -603,6 +613,7 @@ private:
 			auto it = cl.find(m.client);
 			if (it != cl.end()) {
 				if (it->second.wf) wf_n--;
+				if (it->second.rxaudio) rxaudio_n--;
 				detach_core(it->second);
 				cl.erase(it);
 			}
@@ -790,6 +801,16 @@ private:
 			std::snprintf(hb, sizeof hb, ",\"on\":%s,\"rate\":%d,\"bin_hz\":%.3f,\"bins\":%d,\"db0\":-127.5,\"db_step\":0.5}",
 			              c.wf ? "true" : "false", wf.rate(), wfall::Waterfall::kBinHz, wfall::Waterfall::kBins);
 			send("{\"type\":\"waterfall_info\",\"id\":" + id + hb);
+			return;
+		}
+		if (type == "rxaudio") {                        // listen to the received audio (Opus over binary WS frames)
+			const jsonm::Value *on = v.get("on");
+			const bool want = !(on && on->kind == jsonm::Value::BOOL && !on->b);
+			if (want && !opus.ok()) opus.init();
+			if (want != c.rxaudio && opus.ok()) { c.rxaudio = want; rxaudio_n += want ? 1 : -1; }
+			if (c.rxaudio) send(signum::OpusTap::hello_json());
+			send(std::string("{\"type\":\"rxaudio_info\",\"id\":") + id + ",\"on\":" + (c.rxaudio ? "true" : "false") +
+			     (opus.ok() ? "" : ",\"error\":\"opus encoder unavailable\"") + "}");
 			return;
 		}
 		if (type == "links") {

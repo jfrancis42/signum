@@ -58,6 +58,10 @@ from the docs:
   ([Yaesu FT-891](docs/md/radio-ft891.md)). P3 Winlink links with a
   gateway work; the whole audio path is slower than the IC-7300's (about
   59 ms round trip against 20), which Signum calibrates for.
+- a **Yaesu FT-817/817ND/818 with a Digirig** on its rear ACC jack, keyed by
+  the Digirig's RTS line, in DIG mode ([Yaesu FT-817](docs/md/radio-ft817.md)).
+  Its old 5-byte CAT reaches only the frequency and mode, so the set-up is
+  narrower than the FT-891's and a few menu items are set by hand.
 
 Other radios are untested. An earlier attempt with a KX2 could not
 switch TX/RX within the tolerances required, and an earlier FT-891
@@ -128,8 +132,12 @@ needs its keying on a hardware line (RTS or DTR), not VOX.
   (plain USB, rear DATA jack in, filters, DSP off; each setting read back;
   never the frequency or memories), and fills in the sound card, its mixer
   and PTT. A restore puts the radio back. Command line.
+- **Yaesu FT-817/818 set-up** (with a Digirig on the ACC jack): Signum reads
+  the frequency and mode over the radio's old 5-byte CAT and sets the operating
+  mode to DIG; the menu items it cannot reach over CAT are a short set-by-hand
+  list. A backup and restore cover the frequency and mode. Command line.
 - **More than one radio:** `radio = auto` uses the settings of the radio
-  plugged in (each radio's own file), so swapping an IC-7300 for an FT-891
+  plugged in (each radio's own file), so swapping an IC-7300, FT-891 or FT-817
   needs only a restart.
 - **Self-calibration** of the audio path's timing and the sound card's clock
   error from normal links.

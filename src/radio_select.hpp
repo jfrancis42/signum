@@ -6,6 +6,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "radio/ft817.hpp"
 #include "radio/ft891.hpp"
 #include "radio/ic7300.hpp"
 
@@ -14,14 +15,19 @@
 namespace signum {
 
 // radio = auto: the radio plugged in, told by its USB serial chip alone (nothing is sent to it): an IC-7300's
-// CP210x names the radio; an FT-891 has a CP2105 (other radios with a CP2105 look the same: name it then).
+// CP210x names the radio; an FT-891 has a CP2105. An FT-817/818 has no USB of its own -- it is reached through a
+// Digirig -- so a Digirig with NO FT-891 CP2105 is taken to be an FT-817 (its radio-ft817.conf is just the
+// Digirig's own audio + RTS keying, which is right for any Digirig-on-a-radio; an FT-891's Digirig is the
+// FT-891's, not a second radio).
 inline std::string detect_radio(std::string &why, const std::string &root = "")
 {
 	const bool ic = !radio::ic7300::find(root).empty(), ft = !radio::ft891::find(root).empty();
-	if (ic && ft) { why = "both an IC-7300 and an FT-891 (a CP2105 USB serial chip) are plugged in: name one, radio = ic7300 or radio = ft891"; return "none"; }
+	const bool ft817 = !ft && !radio::ft817::find_digirigs(root).empty();
+	if (ic && (ft || ft817)) { why = "an IC-7300 and another radio are plugged in: name one, radio = ic7300, ft891 or ft817"; return "none"; }
 	if (ic) { why = "an IC-7300 is plugged in"; return "ic7300"; }
 	if (ft) { why = "an FT-891 (a CP2105 USB serial chip) is plugged in"; return "ft891"; }
-	why = "neither an IC-7300 nor an FT-891 is plugged in";
+	if (ft817) { why = "a Digirig is plugged in with no FT-891 or IC-7300: an FT-817/818 on the ACC jack"; return "ft817"; }
+	why = "no IC-7300, FT-891 or Digirig (FT-817) is plugged in";
 	return "none";
 }
 

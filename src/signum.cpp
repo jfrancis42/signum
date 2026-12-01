@@ -44,6 +44,7 @@
 #include "start_config.hpp"
 #include "ic7300_cli.hpp"
 #include "ft891_cli.hpp"
+#include "ft817_cli.hpp"
 #include "radio_select.hpp"
 #include "alsa_mixer.hpp"
 #include "radio/rig_freq.hpp"
@@ -475,7 +476,17 @@ static void usage(FILE *f)
 	    "  --restore-ft891-settings FILE   write such a backup back (every menu item and operating setting that differs)\n"
 	    "  --ft891-serial N       which radio (the CP2105's USB serial number), when there is more than one\n"
 	    "  --i-understand-this-overwrites-my-ft891-settings   (scripts) confirm without typing YES\n"
-	    "  --radio auto|ic7300|ft891|none   whose own settings (sound card, PTT, TX gain, ...) to use: radio-NAME.conf\n"
+	    "\nYaesu FT-817/817ND/818 with a Digirig on the ACC jack (docs/md/radio-ft817.md; one action, then Signum exits):\n"
+	    "  --detect-ft817         find the Digirig/FT-817, read its frequency and mode over CAT; changes nothing\n"
+	    "  --backup-ft817-settings   save the CAT-readable state (frequency and mode) to\n"
+	    "                         ~/.config/signum/ft817-backup-SERIAL-TIME.conf; changes nothing\n"
+	    "  --configure-my-ft817-and-overwrite-its-settings\n"
+	    "                         back it up, set the operating mode to DIG (data on the ACC jack), and write the\n"
+	    "                         radio's own Signum settings to radio-ft817.conf and radio = auto to the settings file\n"
+	    "  --restore-ft817-settings FILE   set the operating mode in such a backup back on the radio\n"
+	    "  --ft817-serial N       which Digirig (its USB serial number), when there is more than one\n"
+	    "  --i-understand-this-overwrites-my-ft817-settings   (scripts) confirm without typing YES\n"
+	    "  --radio auto|ic7300|ft891|ft817|none   whose own settings (sound card, PTT, TX gain, ...) to use: radio-NAME.conf\n"
 	    "                         beside the settings file; auto: the radio plugged in (also radio = ... in the file)\n"
 	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort, signum::kVaraDefaultPort, signum::kArdopDefaultPort);
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
@@ -497,6 +508,9 @@ int main(int argc, char **argv)
 			signum::Ft891Args fa;                      // the FT-891 set-up (src/ft891_cli.hpp)
 			if (!signum::ft891_args(argc, argv, fa, e)) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
 			if (fa.any()) return signum::ft891_main(fa);
+			signum::Ft817Args ga;                      // the FT-817 set-up (src/ft817_cli.hpp)
+			if (!signum::ft817_args(argc, argv, ga, e)) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
+			if (ga.any()) return signum::ft817_main(ga);
 		}
 	}
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
@@ -580,7 +594,7 @@ int main(int argc, char **argv)
 		auto val = [&]() -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "%s needs a value\n", a.c_str()); std::exit(2); } return argv[++i]; };
 		if (a == "--no-config") continue;
 		if (a == "--config") { val(); continue; }
-		if (a == "--radio") { const std::string r = val(); if (r != "auto" && r != "ic7300" && r != "ft891" && r != "none") { std::fprintf(stderr, "--radio: auto, ic7300, ft891 or none\n"); return 2; } continue; }
+		if (a == "--radio") { const std::string r = val(); if (r != "auto" && r != "ic7300" && r != "ft891" && r != "ft817" && r != "none") { std::fprintf(stderr, "--radio: auto, ic7300, ft891, ft817 or none\n"); return 2; } continue; }
 		if (a == "--call") cfg.mycall = val();
 		else if (a == "--pty") pty_path = val();
 		else if (a == "--alsa") alsa = val();

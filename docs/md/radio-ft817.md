@@ -1,0 +1,108 @@
+# Yaesu FT-817
+
+Signum sets up a Yaesu **FT-817**, **FT-817ND** or **FT-818** the way it does
+an [IC-7300](radio-ic7300.md) or an [FT-891](radio-ft891.md), with its audio
+and keying through a [Digirig](https://digirig.net/) on the radio's rear
+**ACC** jack. One difference matters and shapes everything below:
+
+> **The FT-817 does not expose its menu over CAT.** Unlike the FT-891 — whose
+> every menu item can be read and written over its modern text CAT — the
+> FT-817 speaks the old 5-byte CAT protocol, which can only read and set the
+> frequency, mode, PTT and a few status bytes. There is **no documented CAT
+> command to read or write the FT-817's menu**. So Signum does the part it can
+> do safely over CAT (reads the frequency and mode, sets the operating mode to
+> **DIG**), and the handful of **menu items you set by hand once** are listed
+> below. Nothing undocumented (no EEPROM poking) is ever sent to the radio.
+
+## What is connected
+
+The FT-817 has no USB of its own. Everything reaches it through the Digirig:
+
+| On the Digirig | To the FT-817 | Carries |
+|---|---|---|
+| its serial port (TXD/RXD) | the ACC jack's CAT pins | **CAT** (5-byte, 8N2) |
+| that same serial port's **RTS** | the ACC jack's PTT pin | **keying** |
+| its C-Media sound card | the ACC jack's data-audio pins | **transmit and receive audio** |
+
+So the Digirig *is* the radio interface here — CAT, keying and audio on one
+cable to the ACC jack. The radio's **CAT RATE** (menu #14) must match; Signum
+finds it for you (it tries the port's current rate first, then each rate).
+
+Keying is the Digirig's **RTS**, not CAT. During set-up Signum holds RTS low,
+so reading the radio never keys it; while it briefly raises RTS to change the
+serial rate, that is an unmodulated SSB carrier at essentially zero output.
+
+## Set it up
+
+```
+signum --detect-ft817
+```
+
+finds the Digirig/FT-817, reads the frequency and mode, and shows what the
+set-up would do — **changing nothing**. Then:
+
+```
+signum --configure-my-ft817-and-overwrite-its-settings
+```
+
+saves the radio's current mode to a backup, sets the operating mode to **DIG**
+(so the audio is on the ACC jack where the Digirig is), verifies it, and
+writes Signum's own settings for this radio (`radio-ft817.conf`: the Digirig's
+sound card and RTS keying) and `radio = auto` to the settings file. It does
+**not** change the frequency and does **not** transmit.
+
+`signum --backup-ft817-settings` saves just the CAT-readable state (frequency
+and mode) to `~/.config/signum/ft817-backup-SERIAL-TIME.conf`; it is **not** a
+full-menu backup, because the radio will not give the menu over CAT.
+`signum --restore-ft817-settings FILE` sets the mode in such a backup back.
+`--ft817-serial N` picks one Digirig when there is more than one.
+
+## The menu items to set by hand (once)
+
+These are the settings Signum cannot reach over CAT. Set them on the radio
+once (**[A/B/C]** then **[F]**/**[SELECT]** to the menu — see your manual):
+
+- **DIG MODE (menu #26) = `USER-U`.** This makes the radio's **DIG** mode behave
+  like upper-sideband data with the ACC-jack audio — what Signum's P1/P2/P3
+  modes need. (`USER-L` would be lower sideband.)
+- **Transmit audio level.** On the FT-817 the DIG/data drive is set mostly by
+  the audio you send it, not a radio menu — so you set it with the Digirig's
+  output level (the Linux mixer) and Signum's transmit level, below. Keep it
+  low enough that the **ALC** barely moves.
+- Optional: turn **AM/FM mic gain**, **DSP/NB** and the like to taste; they do
+  not affect data on the ACC jack.
+
+## Signum's settings
+
+The set-up writes `radio-ft817.conf` beside the settings file:
+
+```
+alsa = plughw:CARD=Device
+ptt  = rts:/dev/serial/by-id/usb-Silicon_Labs_CP2102N_..._...-if00-port0
+```
+
+`alsa` is the Digirig's sound card; `ptt` keys the ACC-jack PTT by raising the
+Digirig serial port's RTS. There is **no rigctld and no live CAT** during
+operation — you asked for RTS keying, and the one serial port is used for
+keying, so the radio's frequency is set on its own dial. (If you later want
+frequency readout in the GUI, that would need CAT on a second interface.)
+
+With `radio = auto`, Signum uses these whenever the Digirig is the only radio
+plugged in; with an IC-7300 or FT-891 also present, name the radio
+(`radio = ft817`).
+
+## Transmit level
+
+Start Signum, send a tuning carrier or let it key on a link, and raise the
+transmit audio (the Linux mixer's playback level for `plughw:CARD=Device`, or
+Signum's `tx-gain`) until the radio's **ALC** meter just begins to move, then
+back off slightly. The FT-817 is a 5 W QRP radio; overdriving it splatters and
+distorts the data. See also [Radio set-up](radio-setup.md#audio-levels).
+
+## Switching between radios
+
+`radio = auto` picks the radio by its USB: an IC-7300 or FT-891 by its own
+serial chip, and a lone Digirig (no FT-891, no IC-7300) as the FT-817. Plug in
+one radio at a time and Signum follows it; plug in two and name one with
+`radio = ft817` (or `ic7300`, `ft891`) in the settings file. Each radio keeps
+its own `radio-NAME.conf`.

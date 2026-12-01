@@ -71,6 +71,7 @@ public:
 	SafePort(const SafePort &) = delete;
 	SafePort &operator=(const SafePort &) = delete;
 	void use(SerialSys *s) { sys_ = s ? s : &SerialSys::os(); }
+	int stop_bits = 1;        // 2 for 8N2 (the Yaesu FT-817's CAT); set before open(). Default 8N1.
 
 	// Raw, non-blocking. baud 0: only the lines are used (keying by RTS/DTR): no rate is set. False when
 	// the port cannot be opened or is not a terminal. note() says what this open did to the lines.
@@ -89,6 +90,7 @@ public:
 		usb_ = sys_->usb(path);
 		::cfmakeraw(&t);
 		t.c_cflag &= ~CRTSCTS;
+		if (stop_bits == 2) t.c_cflag |= CSTOPB; else t.c_cflag &= ~CSTOPB;   // 8N2 for the FT-817
 		t.c_cflag |= CLOCAL | CREAD | HUPCL;
 		t.c_cc[VMIN] = 0; t.c_cc[VTIME] = 0;
 		rate_ = baud > 0 ? serial_speed(baud) : ::cfgetospeed(&t);

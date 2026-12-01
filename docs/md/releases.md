@@ -3,6 +3,22 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.8.0 (2026-12-01)
+
+**New: Yaesu FT-817 / FT-817ND / FT-818 support.** Signum now sets up an FT-817-family radio through a
+[Digirig](https://digirig.net/) on the radio's rear **ACC** jack, the same way it handles the IC-7300 and
+FT-891. `--detect-ft817` finds the Digirig/FT-817 and reads its frequency and mode over CAT, changing
+nothing; `--configure-my-ft817-and-overwrite-its-settings` sets the operating mode to **DIG**, writes
+`radio-ft817.conf` (the Digirig's sound card and **RTS keying** on the ACC jack's PTT pin), and sets
+`radio = auto`. `--backup-ft817-settings` and `--restore-ft817-settings FILE` save and restore the
+CAT-readable state. `radio = auto` now also recognises a lone Digirig (no FT-891, no IC-7300) as the FT-817.
+
+The FT-817 speaks only the old **5-byte CAT protocol** (8N2), which can read/set frequency, mode and PTT
+but has **no command to read or write the radio's menu** — unlike the FT-891's text CAT. So Signum does what
+it safely can over CAT and lists the few menu items you set by hand once (chiefly **DIG MODE = `USER-U`**,
+menu #26). Keying is the Digirig's **RTS** line, held low during set-up so reading never keys the radio.
+Nothing undocumented is ever sent. New chapter: [Yaesu FT-817](radio-ft817.md).
+
 ## 1.7.1 (2026-12-01)
 
 **New: a Prometheus `/metrics` endpoint.** `--metrics [ADDR:]PORT` turns on a small **read-only** HTTP

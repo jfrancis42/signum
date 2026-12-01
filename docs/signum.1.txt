@@ -51,7 +51,7 @@ OPTIONS
             cpu-starved.  Non-blocking,  off the audio loop; drives any notifier
             (webhook, Signal, MQTT, a lamp).
 
-     --radio auto|ic7300|ft891|none
+     --radio auto|ic7300|ft891|ft817|none
             Whose own options to use: those in radio-NAME.conf beside  the  set‐
             tings file; auto: the radio plugged in, told by its USB serial chip.
 
@@ -382,6 +382,38 @@ OPTIONS
             plugged in.
 
      --i-understand-this-overwrites-my-ft891-settings
+            For scripts: confirm the set-up or restore without typing YES.
+
+   Yaesu FT-817/817ND/818 set-up (with a Digirig on the ACC jack)
+     The  FT-817 is reached entirely through a Digirig on its rear ACC jack: CAT
+     and RTS keying on the Digirig's serial port, audio on its sound  card.  Its
+     old  5-byte  CAT exposes only the frequency and mode (not the menu), so the
+     set-up reads those and sets the operating mode to DIG; the menu  items  are
+     set  by hand (DIG MODE = USER-U; see docs/md/radio-ft817.md). RTS stays low
+     while reading.
+
+     --detect-ft817
+            Find the Digirig/FT-817, read its frequency and mode. Changes  noth‐
+            ing.
+
+     --backup-ft817-settings
+            Save   the  CAT-readable  state  (frequency  and  mode)  to  ~/.con‐
+            fig/signum/ft817-backup-SERIAL-TIME.conf. Changes nothing.
+
+     --configure-my-ft817-and-overwrite-its-settings
+            After a backup and your typed YES, set the operating mode to DIG and
+            write the radio's own options (alsa, ptt)  to  radio-ft817.conf  and
+            radio = auto to the settings file. Does not change the frequency and
+            does not transmit.
+
+     --restore-ft817-settings FILE
+            Set the operating mode in such a backup back on the radio.
+
+     --ft817-serial N
+            Which Digirig (its USB serial number), when more than one is plugged
+            in.
+
+     --i-understand-this-overwrites-my-ft817-settings
             For scripts: confirm the set-up or restore without typing YES.
 
 FILES

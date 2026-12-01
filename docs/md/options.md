@@ -33,7 +33,7 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | `--alsa-mixer "NAME=VALUE;..."` | | sound-card mixer controls set at every start, before the audio is opened: `on`/`off` for a switch, a whole number (the control's own steps) or `max` for a volume, names as `amixer` shows them. For an interface whose card loses its settings when unplugged, such as a Digirig (`Auto Gain Control=off;Mic Capture Volume=0;Speaker Playback Volume=87`; [FT-891](radio-ft891.md#the-digirig)) |
 | `--rig-freq HOST:PORT` | | the front panel's radio kHz from Hamlib's rigctld there, for a radio keyed some other way (RTS through an interface: the [FT-891](radio-ft891.md#pat-and-rigctld) writes `127.0.0.1:4532`). Read every 2 s in standby only, never set; with `--ptt rig:` not needed (its connection reads it) |
 | `--gps [HOST:PORT]` | off | a GPS status lamp on the front panel (LCD and web GUI), from gpsd (default `127.0.0.1:2947`; `off` to turn it off): **red** no GPS (gpsd unreachable or no receiver), **yellow** a receiver but no lock, **green** locked. Pairs with [`signum-gps-time-setup`](running.md#the-clock-network-first-gps-when-there-is-none), which sets gpsd up |
-| `--radio auto\|ic7300\|ft891\|none` | none | whose own settings to use: the radio's options come from `radio-NAME.conf` beside the settings file; `auto`: the radio plugged in ([More than one radio](#more-than-one-radio)) |
+| `--radio auto\|ic7300\|ft891\|ft817\|none` | none | whose own settings to use: the radio's options come from `radio-NAME.conf` beside the settings file; `auto`: the radio plugged in ([More than one radio](#more-than-one-radio)) |
 | `--ptt SPEC` | `none` | `rts:TTY`, `dtr:TTY`, `civ:TTY:ADDR[:BAUD]`, `rig[:HOST[:PORT]]`, `vox` (do not use), `none` ([PTT](radio-setup.md#ptt)) |
 | `--rts TTY` | | the same as `--ptt rts:TTY` |
 | `--max-key S` | 90 | key-down watchdog: the key is dropped after S seconds of continuous transmitting (the GUI takes 1-600 and changes it while running) |
@@ -79,6 +79,22 @@ memory channels, and none transmits.
 | `--restore-ft891-settings FILE` | write a backup back to its radio, after your typed `YES`: every menu item and operating setting that differs (not the frequency, the memory channels or the CAT rate) |
 | `--ft891-serial N` | which radio (its CP2105's USB serial number), when more than one is plugged in |
 | `--i-understand-this-overwrites-my-ft891-settings` | for scripts: confirm without typing `YES` |
+
+## Yaesu FT-817 set-up
+
+One action each; Signum does it and exits ([Yaesu FT-817](radio-ft817.md)). The FT-817/817ND/818 is reached through a
+Digirig on its rear ACC jack (CAT and RTS keying on the Digirig's serial port, audio on its sound card). Its old
+5-byte CAT exposes only the frequency and mode, not the menu, so the backup and set-up are narrower than the FT-891's.
+None of these changes the frequency, and none transmits.
+
+| Option | Effect |
+|---|---|
+| `--detect-ft817` | find the Digirig/FT-817, read its frequency and mode; print what the set-up would change. Reads only |
+| `--backup-ft817-settings` | save the CAT-readable state (the frequency and mode) to `~/.config/signum/ft817-backup-SERIAL-TIME.conf`. Not a full-menu backup (the menu is not reachable over CAT). Changes nothing |
+| `--configure-my-ft817-and-overwrite-its-settings` | after a backup and your typed `YES`, set the operating mode to DIG (data on the ACC jack), read it back, then write the radio's own options (`alsa`, `ptt`) to `radio-ft817.conf` and `radio = auto` to the settings file. Set the [menu items](radio-ft817.md#the-menu-items-to-set-by-hand-once) (`DIG MODE = USER-U`, levels) by hand |
+| `--restore-ft817-settings FILE` | set the operating mode in such a backup back on the radio |
+| `--ft817-serial N` | which Digirig (its USB serial number), when more than one is plugged in |
+| `--i-understand-this-overwrites-my-ft817-settings` | for scripts: confirm without typing `YES` |
 
 ## Timing calibration
 

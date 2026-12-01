@@ -88,7 +88,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"ws-auth", StartOpt::CRED, 0, 0, nullptr},
 	    {"gui", StartOpt::PATH, 0, 0, nullptr},
 	    {"quiet", StartOpt::FLAG, 0, 0, nullptr},
-	    {"radio", StartOpt::CHOICE, 0, 0, "auto|ic7300|ft891|none"},
+	    {"radio", StartOpt::CHOICE, 0, 0, "auto|ic7300|ft891|ft817|none"},
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	    // encryption (docs/md/encryption.md); none of these exist in a build without encryption (the default)
 	    {"encryption", StartOpt::CHOICE, 0, 0, "on|verify|off|otp"},

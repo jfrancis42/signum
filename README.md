@@ -69,7 +69,11 @@ attempt failed too before the set-up above. I'd be surprised if
 the modem didn't work with other Icom models with a USB sound card, such
 as the IC-705, IC-7200 and IC-7610, as they share similar TX/RX
 characteristics. A radio with a separate interface (Digirig, SignaLink)
-needs its keying on a hardware line (RTS or DTR), not VOX.
+needs its keying on a hardware line (RTS or DTR), not VOX. Setting up a
+radio Signum has no guided set-up for, by hand — the sound card, the data
+mode, keying (why VOX and CAT/CI-V TX keying are unlikely to work), the
+transmit level, and letting Signum run its own `rigctld` for the frequency:
+[Any other radio](docs/md/radio-other.md).
 
 ## Features
 

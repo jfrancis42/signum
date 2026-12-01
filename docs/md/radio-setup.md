@@ -5,7 +5,7 @@ radio's audio, a way to key the transmitter (PTT), and correct audio levels.
 It does not tune the radio or change its mode; set the frequency on the radio
 or with your own rig-control program.
 
-Two radios are tested on the air and have a page of their own with every
+Three radios are tested on the air and have a page of their own with every
 setting on the radio, in Linux and in Signum, both by hand and done for you:
 
 - the **Icom IC-7300** (built-in USB sound card and USB keying):
@@ -15,10 +15,15 @@ setting on the radio, in Linux and in Signum, both by hand and done for you:
 - the **Yaesu FT-891 with a Digirig** on its rear DATA jack:
   [Yaesu FT-891](radio-ft891.md). Signum sets it up over CAT, after a
   backup of every setting it has: `signum --configure-my-ft891-and-overwrite-its-settings`
-  ([Zero-effort set-up](radio-ft891.md#zero-effort-set-up)).
+  ([Zero-effort set-up](radio-ft891.md#zero-effort-set-up));
+- the **Yaesu FT-817/817ND/818 with a Digirig** on its ACC jack:
+  [Yaesu FT-817](radio-ft817.md). Signum sets the mode over its old 5-byte CAT,
+  after a backup: `signum --configure-my-ft817-and-overwrite-its-settings`.
 
-They are the only radios Signum changes; for any other radio the settings
-below are yours to make.
+They are the only radios Signum changes. **For any other radio, see
+[Any other radio](radio-other.md)** — a by-hand walk-through of the decisions
+below (and a warning about keying that is easy to get wrong); the settings on
+this page are yours to make.
 
 ## The radio
 

@@ -121,7 +121,7 @@ with `./configure --enable-encryption` (not the default). See [Encryption](encry
 
 | Option | Default | What it does |
 |---|---|---|
-| `--encryption off\|verify\|on` | off | verify: check the other Signum's identity at link start (the same keys and handshake as encryption), then send the data in clear; no acknowledgement; a link where the check cannot be made is ended ([Verify](encryption.md#verify-identity-check-without-encryption)). on: encrypt every link; a link that cannot be encrypted is ended, never sent in clear. Needs `--encryption-ack` the first time (it is then stored) |
+| `--encryption off\|verify\|on\|otp` | off | verify: check the other Signum's identity at link start (the same keys and handshake as encryption), then send the data in clear; no acknowledgement; a link where the check cannot be made is ended ([Verify](encryption.md#verify-identity-check-without-encryption)). on: encrypt every link (AES over Noise); a link that cannot be encrypted is ended, never sent in clear. otp: one-time-pad encryption — a pad is agreed per link from `--pad-dir` and marked used; the link ends when the pad runs out, never clear text ([OTP](otp.md)). on and otp need `--encryption-ack` the first time (it is then stored) |
 | `--encryption-ack NOT-AMATEUR` | | the acknowledgement that this station is not on the amateur bands; without it `--encryption on` refuses to start. Given once, it is stored in the settings file (`encryption-ack`) and not needed again; `none` withdraws it, removes `encryption` too and starts with encryption off (nothing is stored with `--no-config`) |
 | `--encryption-trust stored\|tofu\|verified` | tofu | encryption's first-contact policy: tofu: a new station's key is stored unverified at first contact; stored: only a key already stored here; verified: only keys you verified |
 | `--verify-trust stored\|tofu\|verified` | stored | the same for verify |
@@ -129,6 +129,8 @@ with `./configure --enable-encryption` (not the default). See [Encryption](encry
 | `--encryption-wait S` | 60 | the capability record and the handshake, each at most S s (10-600) |
 | `--encryption-compression on\|off` | on | compress before encrypting (zstd with a dictionary), used when both Signums have it on |
 | `--key-dir DIR` | `~/.config/signum/keys` | the keys (environment `SIGNUM_KEY_DIR` instead of the default: the tests use it so that they never touch yours). One Signum per directory: a second one on the same directory refuses to start with `--encryption on` or `verify`, and otherwise runs with encryption unavailable ([Encryption](encryption.md#files)) |
+| `--pad-dir DIR` | `~/.config/signum/pads` | the one-time pads root for `--encryption otp` (environment `SIGNUM_PAD_DIR` instead of the default); pads for a station live in `DIR/<their callsign>/` (base callsign, no SSID) ([OTP](otp.md)) |
+| `--make-pad PEER` | | make a one-time pad for PEER from the system CSPRNG, print its id, and exit; with `--pad-size BYTES` (k/m/g suffix; default 1 MiB) and `--pad-id NAME` (default the next number). Copy the exact file to PEER out of band — never over the radio; single-use |
 | `--keygen` | | make this station's key pair (if none), print the public key, exit |
 | `--show-key` | | print the public key and its fingerprint, exit |
 

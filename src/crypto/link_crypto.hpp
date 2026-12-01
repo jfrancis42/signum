@@ -61,6 +61,8 @@
 #include "keys.hpp"
 #include "legal.hpp"
 #include "noise.hpp"
+#include "otp_pad.hpp"
+#include "otp_session.hpp"
 #include "json_mini.hpp"
 
 namespace signum::crypto {
@@ -155,16 +157,19 @@ inline bool parse_trust(std::string v, Trust &t)
 }
 
 struct CryptoConfig {
-	bool on = false;                     // encryption specified (the acknowledgement given)
+	bool on = false;                     // AES encryption specified (the acknowledgement given)
 	bool verify = false;                 // identity verification without encryption (never with on)
+	bool otp = false;                    // one-time-pad encryption (the acknowledgement given; never with on/verify)
 	bool sign = false;                   // verify: ask for a tag on every record (default off)
 	double wait_s = 60;                  // the capability record and the handshake, each at most this long
 	Trust trust = Trust::TOFU;           // encryption's first-contact policy (--encryption-trust; default tofu, as before)
 	Trust vtrust = Trust::STORED;        // verify's (--verify-trust; default stored)
 	bool compress = true;                // offer zstd+en1 in the capability record (both must offer it; else records go raw)
-	bool active() const { return on || verify; }
+	std::string pad_dir;                 // OTP: the pads root (--pad-dir; default ~/.config/signum/pads), per-peer subdir
+	bool active() const { return on || verify || otp; }
+	bool encrypting() const { return on || otp; }   // data hidden (AES or OTP): the "never clear text" rule applies
 	Trust policy() const { return on ? trust : vtrust; }
-	const char *mode_name() const { return on ? "on" : verify ? "verify" : "off"; }
+	const char *mode_name() const { return on ? "on" : otp ? "otp" : verify ? "verify" : "off"; }
 };
 
 // base64 of exactly 16 bytes (a tag; false otherwise)
@@ -192,6 +197,7 @@ public:
 	std::function<bool()> modem_sending, modem_break_in, modem_changeover;
 	std::function<void(const std::string &)> log;          // one line, without "[crypto] " and newline
 	std::function<void()> changed;                         // the status changed
+	std::function<std::string()> mycall;                   // this station's callsign (OTP: the pad direction split)
 	std::function<void(const std::string &call, const Key32 &pub)> key_received;   // a public key block arrived
 	std::string version = "0";
 
@@ -285,6 +291,20 @@ private:
 	bool trust(const Key32 &rs);
 	void secure();
 	void record_data(const Bytes &body, std::string &out);
+
+	// ---- OTP (one-time pad): the pad-ID handshake and the record path (otp_session.hpp, otp_pad.hpp) ----
+	// The handshake replaces Noise: pad possession is the authentication. The caller proposes its lowest unused
+	// pad for this peer; the callee accepts one it also holds unused (marking it used, commit-ahead, before any
+	// payload) or refuses it, and the caller walks to its next unused pad. Frames: 'P' propose + id, 'A' accept
+	// + id, 'R' refuse + id. On agreement both open an OtpSession and go SECURE; records are 'D' frames.
+	std::unique_ptr<otp::PadStore> otp_store();          // the store for this link's peer (base callsign)
+	void otp_start(double t);                            // the caller proposes its first pad (sets the handshake clock)
+	void otp_propose_next();                             // the caller: propose the next unused pad, or fail
+	void otp_frame_in(uint8_t type, const Bytes &body);  // 'P' propose / 'A' accept / 'R' refuse (within wait_s, per tick)
+	bool otp_open(const std::string &pad_id);            // mark used (commit-ahead) + open the session; false = could not
+	void otp_secure();
+	void record_data_otp(const Bytes &body, std::string &out);
+	otp::OtpSession::Codec otp_codec();                  // zstd via zs_, with the shrink check, mirroring the AES path
 	bool rekey_point(CipherState &c, uint64_t &n)
 	{
 		if (++n % rekey_every_) return true;
@@ -310,7 +330,7 @@ private:
 	// order, and the main thread hands finished frames to the modem. The worker alone uses the send
 	// cipher and the compressor while a session runs; the main thread waits for it before any reset.
 	struct Job { std::string plain; };
-	struct Done { std::string chars, err; size_t plain = 0, comp = 0; };
+	struct Done { std::string chars, err; size_t plain = 0, comp = 0; bool exhausted = false; };
 	bool worker_busy()
 	{
 		std::lock_guard<std::mutex> l(wm_);
@@ -378,6 +398,11 @@ private:
 	std::unique_ptr<Handshake> hs_;
 	std::unique_ptr<Zstd> zs_;
 	std::unique_ptr<FrameReader> reader_;
+	std::unique_ptr<otp::OtpSession> otp_;               // OTP: the record engine for this link (tx worker, rx main thread)
+	std::string otp_pad_id_;                             // OTP: the agreed pad's id (travels in the clear; just a name)
+	std::vector<std::string> otp_unused_;                // OTP caller: our unused pads, walked in order while proposing
+	size_t otp_try_ = 0;                                 // OTP caller: the next index into otp_unused_ to propose
+	bool otp_i_am_lower_ = false;                        // OTP: our callsign sorts below the peer's (we take the first pad half)
 	std::thread worker_;
 	std::mutex wm_;
 	std::condition_variable wcv_;

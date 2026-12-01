@@ -4,19 +4,28 @@
 // The functions of crypto_cli.hpp (out of the header, so that they build in parallel).
 #include "crypto_cli.hpp"
 
+#include "otp_pad.hpp"
+
 namespace signum::crypto {
 
 void crypto_usage(FILE *f)
 {
 	std::fprintf(f,
-	    "  --encryption off|verify|on  off (default, as the reference unit); verify: check the other Signum's\n"
+	    "  --encryption off|verify|on|otp  off (default, as the reference unit); verify: check the other Signum's\n"
 	    "                         key at link start (the same handshake and keys as encryption), then send the\n"
 	    "                         data IN CLEAR; no acknowledgement needed; a link where the check cannot be made\n"
 	    "                         (the reference unit, an older Signum, an untrusted key) is ended, never\n"
-	    "                         continued unverified. on: encrypt links to other Signums. ILLEGAL ON THE AMATEUR BANDS\n"
-	    "                         (USA: 47 CFR 97.113(a)(4)); NOT compatible with SCS modems' AES;\n"
-	    "                         never falls back to clear text (docs/md/encryption.md). Needs --encryption-ack\n"
-	    "                         the first time; the acknowledgement is then stored in the settings file\n"
+	    "                         continued unverified. on: encrypt links to other Signums (AES-256-GCM over Noise).\n"
+	    "                         otp: one-time-pad encryption (information-theoretic; a pad is agreed per link from\n"
+	    "                         --pad-dir and marked used; the link ends when the pad runs out). on and otp are\n"
+	    "                         ILLEGAL ON THE AMATEUR BANDS (USA: 47 CFR 97.113(a)(4)); NOT compatible with SCS\n"
+	    "                         modems' AES; never fall back to clear text (docs/md/encryption.md, docs/md/otp.md).\n"
+	    "                         Need --encryption-ack the first time; the acknowledgement is then stored\n"
+	    "  --pad-dir DIR          the one-time pads root for --encryption otp (default ~/.config/signum/pads); pads\n"
+	    "                         for a station live in DIR/<THEIRCALL>/ (base callsign, no SSID)\n"
+	    "  --make-pad PEER        make a one-time pad for PEER from the system CSPRNG, print its id, and exit; with\n"
+	    "                         --pad-size BYTES (k/m/g suffix; default 1 MiB) and --pad-id NAME (default the next\n"
+	    "                         number). Copy the exact file to PEER out of band (NEVER over the radio); single-use\n"
 	    "  --encryption-ack %s   the acknowledgement that this station is not on the amateur bands; stored in the\n"
 	    "                         settings file once given (then --encryption on needs no more); --encryption-ack\n"
 	    "                         none withdraws it and turns encryption off in the file\n"
@@ -38,7 +47,11 @@ void crypto_usage(FILE *f)
 bool crypto_arg(const std::string &a, const std::function<const char *()> &val, CryptoOptions &o)
 {
 	auto bad = [&](const char *why) { std::fprintf(stderr, "bad %s (%s)\n", a.c_str(), why); std::exit(2); };
-	if (a == "--encryption") { o.encryption = val(); if (o.encryption != "on" && o.encryption != "off" && o.encryption != "verify") bad("off, verify or on"); return true; }
+	if (a == "--encryption") { o.encryption = val(); if (o.encryption != "on" && o.encryption != "off" && o.encryption != "verify" && o.encryption != "otp") bad("off, verify, on or otp"); return true; }
+	if (a == "--pad-dir") { o.pad_dir = val(); return true; }
+	if (a == "--make-pad") { o.make_pad = upper(val()); return true; }
+	if (a == "--pad-id") { o.pad_id = val(); return true; }
+	if (a == "--pad-size") { const char *v = val(); char *e = nullptr; double n = std::strtod(v, &e); if (e == v) bad("a byte count (k/m/g suffix allowed)"); if (e && (*e == 'k' || *e == 'K')) n *= 1024; else if (e && (*e == 'm' || *e == 'M')) n *= 1024.0 * 1024; else if (e && (*e == 'g' || *e == 'G')) n *= 1024.0 * 1024 * 1024; if (n < 66 || n > 4.0 * 1024 * 1024 * 1024) bad("66 bytes to 4 GiB"); o.pad_size = long(n); return true; }
 	if (a == "--verify-trust") { o.vtrust = val(); Trust t; if (!parse_trust(o.vtrust, t)) bad("stored, tofu or verified"); return true; }
 	if (a == "--sign") { o.sign = val(); if (o.sign != "on" && o.sign != "off") bad("on or off"); return true; }
 	if (a == "--encryption-ack") { o.ack = val(); o.ack_none = upper(o.ack) == "NONE"; if (o.ack_none) o.ack.clear(); return true; }
@@ -53,13 +66,24 @@ bool crypto_arg(const std::string &a, const std::function<const char *()> &val, 
 
 int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &mycall)
 {
+	// --make-pad PEER: a one-shot, independent of the key store — fill a pad from the system CSPRNG and exit.
+	if (!o.make_pad.empty()) {
+		otp::PadStore ps(otp::pads_root(o.pad_dir), o.make_pad);
+		const std::string id = o.pad_id.empty() ? ps.next_numeric_id() : o.pad_id;
+		std::string err;
+		const std::string path = ps.make(id, size_t(o.pad_size), err);
+		if (path.empty()) { std::fprintf(stderr, "--make-pad %s: %s\n", o.make_pad.c_str(), err.c_str()); return 1; }
+		std::printf("made one-time pad %s (%ld bytes) in %s\n", id.c_str(), o.pad_size, ps.dir().c_str());
+		std::printf("%s\n", "IMPORTANT: copy this exact file to the other station's pads/<YOURCALL>/ directory by a secure out-of-band channel (NEVER over the radio). Each pad is single-use. Never generate a pad from a password or PRNG.");
+		return 0;
+	}
 	c.keys.set_dir(o.key_dir);
 	const std::string le = c.keys.load();
 	if (!le.empty()) std::fprintf(stderr, "[crypto] %s\n", le.c_str());
 	// One Signum per key directory (docs/md/encryption.md "Files"): the lock is taken here for the whole run
 	// (an existing directory, or a new one when encryption is on; --keygen takes it when it writes).
 	if (!o.keygen && !o.show_key) {
-		const bool want = o.encryption == "on" || o.encryption == "verify";
+		const bool want = o.encryption == "on" || o.encryption == "verify" || o.encryption == "otp";
 		const std::string lk = c.keys.lock(want);
 		if (!lk.empty() && want) {
 			std::fprintf(stderr, "Refusing to start: --encryption %s, but %s.\n", o.encryption.c_str(), lk.c_str());
@@ -92,6 +116,16 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 		std::printf("[crypto] ENCRYPTION ON. %s\n[crypto] %s\n[crypto] %s\n", kLegalWarning, kNotCompatible, kNoPlainFallback);
 		if (!c.keys.has_key() && c.keys.psks().empty())
 			std::printf("[crypto] note: no key pair and no pre-shared key yet: every link will be refused until you make one (CRYPTO KEYGEN or CRYPTO PSK GEN)\n");
+	} else if (o.encryption == "otp") {
+		if (upper(o.ack) != kAck) {
+			std::fprintf(stderr, "%s\n%s\nRefusing to start: --encryption otp needs --encryption-ack %s the first time (it is then stored as encryption-ack = %s in the settings file).\n",
+			             kLegalWarning, kNotCompatible, kAck, kAck);
+			return 2;
+		}
+		c.cfg.otp = true;
+		c.cfg.pad_dir = o.pad_dir;
+		std::printf("[crypto] OTP ENCRYPTION ON (one-time pad). %s\n[crypto] %s\n[crypto] %s\n", kLegalWarning, kNotCompatible, kNoPlainFallback);
+		std::printf("[crypto] pads in %s/<PEERCALL>/ ; each link agrees an unused pad and marks it used before any data. Make one with: signum --make-pad <peer>\n", otp::pads_root(o.pad_dir).c_str());
 	} else if (o.encryption == "verify") {
 		c.cfg.verify = true;
 		std::printf("[crypto] IDENTITY CHECK ON (verify): the other Signum's key is checked at link start (trust %s), then the data goes IN CLEAR%s; a link where the check cannot be made is ended\n",

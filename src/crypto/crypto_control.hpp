@@ -37,6 +37,8 @@ public:
 	std::string enable(bool on, const std::string &ack);
 	// Identity verification without encryption (verify): no acknowledgement (nothing is hidden). "" or why not.
 	std::string enable_verify();
+	// One-time-pad encryption (otp): needs the NOT-AMATEUR acknowledgement, like encryption on. "" or why not.
+	std::string enable_otp(const std::string &ack);
 	std::string verify_text() const;
 	static std::string sign_text(bool on);
 	// Withdraw the stored acknowledgement: encryption off now (refused while a link is up) and no longer

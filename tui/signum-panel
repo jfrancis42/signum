@@ -606,21 +606,31 @@ def crypto_view(c):
     lk = c.get("link") or {}
     state = lk.get("state") or "idle"
     verify = c.get("protection") == "verify"
+    otp = c.get("protection") == "otp"
+    on_label = "OTP" if otp else "VERIFY" if verify else "ON"
     call = lk.get("call") or ""
-    if not c.get("on") and not verify and state in ("idle", "plain"):
+    if not c.get("on") and not verify and not otp and state in ("idle", "plain"):
         return [("OFF", "dim", True)]
     if state == "idle" and lk.get("last_failed"):
         lf = lk["last_failed"]
-        return [("VERIFY" if verify else "ON", "green", True), (f"  last link {lf.get('call', '')} FAILED", "red", False)]
+        return [(on_label, "green", True), (f"  last link {lf.get('call', '')} FAILED", "red", False)]
     if state == "idle":
-        if not c.get("have_key") and not c.get("psks"):
+        if not otp and not c.get("have_key") and not c.get("psks"):
             return [("NO KEY", "red", True), ("  links refused", "red", False)]
-        return [("VERIFY" if verify else "ON", "green", True), ("  no link", "dim", False)]
+        return [(on_label, "green", True), ("  no link", "dim", False)]
     if state in ("waiting", "handshake"):
-        return [("SETTING UP", "yellow", True), (f"  {call}", "dim", False)]
+        return [("SETTING UP", "yellow", True), (f"  {call}" + ("  pad?" if otp else ""), "dim", False)]
     if state == "plain":
         return [("NOT ENCRYPTED", "dim", True), (f"  {call}", "dim", False)]
     if state in ("secure", "verified"):
+        if state == "secure" and otp:
+            ot = lk.get("otp") or {}
+            pad, rem, tot = ot.get("pad", ""), ot.get("tx_remaining", 0), ot.get("pad_bytes", 0)
+            pct = int(rem * 200 / tot) if tot else 0            # tx_remaining is this station's half (~ half the pad)
+            low = pct <= 10
+            tail = [(f"  {call}", "dim", False), (f"  pad {pad}", "dim", False),
+                    (f"  {pct}% left", "red" if low else "dim", False)]
+            return [("OTP", "green", True)] + tail
         head = ("ENCRYPTED", "green", True) if state == "secure" else ("VERIFIED", "green", True)
         tail = [(f"  {call}", "dim", False)]
         if state == "verified":
@@ -629,7 +639,8 @@ def crypto_view(c):
             tail.append((f"  SAS {lk['sas']}", "dim", False))
         return [head] + tail
     if state == "failed":
-        return [("FAILED", "red", True), ("  link ended", "red", False)]
+        tail = "  pad out" if otp else "  link ended"
+        return [("FAILED", "red", True), (tail, "red", False)]
     return [(state.upper(), "dim", True)]
 
 

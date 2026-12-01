@@ -318,11 +318,13 @@ void CoreImpl::crypto_init(const std::string &version)
 	crypto_.link.log = [this](const std::string &l) { log_line("[crypto] " + l + "\n", last_t_); };
 	crypto_.link.changed = [this]() { crypto_dirty_ = true; };
 	crypto_.mycall = [this]() { return st().mycall(); };
+	crypto_.link.mycall = [this]() { return st().mycall(); };
 	crypto_.link_is_up = [this]() { return st().link_up(); };
 	sh_.take_qrt = [this]() { return crypto_.link.take_qrt(); };
 	sh_.held = [this]() { return crypto_.link.held(); };
 	sh_.unproto_refused = [this]() {
 		return crypto_.cfg.on ? std::string("*** ERROR: UNPROTO REFUSED: ENCRYPTION IS ON (a broadcast cannot be encrypted; CRYPTO OFF first)\r\n")
+		     : crypto_.cfg.otp ? std::string("*** ERROR: UNPROTO REFUSED: OTP ENCRYPTION IS ON (a broadcast cannot be encrypted; CRYPTO OFF first)\r\n")
 		     : crypto_.cfg.verify ? std::string("*** ERROR: UNPROTO REFUSED: THE IDENTITY CHECK IS ON (a broadcast cannot be verified; CRYPTO OFF first)\r\n") : std::string();
 	};
 	sh_.crypto_cmd = [this](const std::string &a) { const std::string r = crypto_.command(a); crypto_dirty_ = true; return r; };

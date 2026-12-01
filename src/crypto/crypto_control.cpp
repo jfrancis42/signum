@@ -45,6 +45,22 @@ std::string CryptoControl::enable_verify()
 	return "";
 }
 
+std::string CryptoControl::enable_otp(const std::string &ack)
+{
+	if (cfg.otp) return "";
+	const bool given = upper(ack) == kAck;
+	if (!given && !acked()) return std::string("refused: turning OTP encryption on needs the acknowledgement ") + kAck + ". " + kLegalWarning;
+	{ const std::string le = keys.ensure_lock(); if (!le.empty()) return "refused: " + le; }
+	const std::string e = link.set_mode("otp");
+	if (!e.empty()) return e;
+	if (given && store_ack && !acked()) {
+		const std::string se = store_ack(true);
+		if (!se.empty() && link.log) link.log("the acknowledgement was not stored (" + se + "): it will be asked again next time");
+	}
+	if (link.log) link.log(std::string("OTP ENCRYPTION ON (one-time pad). ") + kLegalWarning + " " + kNotCompatible + " " + kNoPlainFallback);
+	return "";
+}
+
 std::string CryptoControl::verify_text() const
 {
 	return std::string("identity check (verify) ON: every P2/P3 link checks the other Signum's key at link start (trust ") + trust_name(cfg.vtrust) + "), then the data goes in clear" +
@@ -60,7 +76,7 @@ std::string CryptoControl::sign_text(bool on)
 
 std::string CryptoControl::withdraw()
 {
-	if (cfg.on) { const std::string e = enable(false, ""); if (!e.empty()) return e; }
+	if (cfg.on || cfg.otp) { const std::string e = enable(false, ""); if (!e.empty()) return e; }
 	if (!acked()) return "";
 	if (!store_ack) return "";
 	const std::string e = store_ack(false);
@@ -118,7 +134,7 @@ std::string CryptoControl::command_(const std::string &arg_in)
 	auto res = [&](const std::string &e, const std::string &good) { return e.empty() ? ok(good) : err(e); };
 	auto crlf = [](std::string t) { std::string o; for (char c : t) { if (c == '\n') o += "\r\n"; else o += c; } return o; };
 	if (s0 == "STATUS") {
-		std::string t = ok(std::string("encryption ") + (cfg.on ? "ON" : cfg.verify ? "off, identity check (verify) ON" : "off") + ", sign " + (cfg.sign ? "on" : "off") + ", trust " + trust_name(cfg.trust) + " (encryption) / " + trust_name(cfg.vtrust) + " (verify), wait " + std::to_string(int(cfg.wait_s)) + " s, compression " + (cfg.compress ? "on" : "off") + ", keys in " + keys.dir());
+		std::string t = ok(std::string("encryption ") + (cfg.on ? "ON" : cfg.otp ? "off, OTP (one-time pad) ON" : cfg.verify ? "off, identity check (verify) ON" : "off") + ", sign " + (cfg.sign ? "on" : "off") + ", trust " + trust_name(cfg.trust) + " (encryption) / " + trust_name(cfg.vtrust) + " (verify), wait " + std::to_string(int(cfg.wait_s)) + " s, compression " + (cfg.compress ? "on" : "off") + ", keys in " + keys.dir() + (cfg.otp ? ", pads in " + otp::pads_root(cfg.pad_dir) : ""));
 		t += ok("link: " + link.status_line());
 		t += ok(keys.has_key() ? "this station's key: " + fingerprint(keys.me().pub) : std::string("this station has no key pair (CRYPTO KEYGEN)"));
 		t += ok(std::to_string(keys.peers().size()) + " known stations, " + std::to_string(keys.received().size()) + " keys received over the air waiting, " + std::to_string(keys.psks().size()) + " pre-shared keys");
@@ -131,7 +147,12 @@ std::string CryptoControl::command_(const std::string &arg_in)
 		const std::string e = enable(true, s1);
 		return e.empty() ? ok(std::string("encryption ON. ") + kLegalWarning) + ok(kNotCompatible) : err(e);
 	}
-	if (s0 == "OFF") { const bool v = cfg.verify; return res(enable(false, ""), v ? "identity check (verify) off" : "encryption off"); }
+	if (s0 == "OFF") { const char *what = cfg.verify ? "identity check (verify) off" : cfg.otp ? "OTP encryption off" : "encryption off"; return res(enable(false, ""), what); }
+	if (s0 == "OTP") {
+		if (s1 != kAck && !acked()) return ok(std::string(kLegalWarning)) + ok(kNotCompatible) + ok(kNoPlainFallback) + ok(std::string("to turn OTP encryption on, type: CRYPTO OTP ") + kAck);
+		const std::string e = enable_otp(s1);
+		return e.empty() ? ok(std::string("OTP ENCRYPTION ON (one-time pad). ") + kLegalWarning) + ok(kNotCompatible) + ok("make and exchange pads: signum --make-pad <peer>") : err(e);
+	}
 	if (s0 == "VERIFY") {
 		if (!s1.empty()) return err("VERIFY (no argument; the trust policy: TRUST VERIFY STORED|TOFU|VERIFIED)");
 		return res(enable_verify(), verify_text());
@@ -332,8 +353,9 @@ std::string CryptoControl::request_(const jsonm::Value &v)
 			const std::string m = v.str("protection");
 			if (m == "on") { if (!cfg.on) e = enable(true, v.str("ack")); }
 			else if (m == "verify") e = enable_verify();
+			else if (m == "otp") { if (!cfg.otp) e = enable_otp(v.str("ack")); }
 			else if (m == "off") { if (cfg.active()) e = enable(false, ""); }
-			else e = "protection: off, verify or on";
+			else e = "protection: off, verify, on or otp";
 		}
 		if (e.empty() && v.has("sign")) { const jsonm::Value *x = v.get("sign"); if (x && x->kind == jsonm::Value::BOOL) cfg.sign = x->b; else e = "sign: true or false"; }
 		if (e.empty() && v.has("trust")) { Trust t; if (parse_trust(v.str("trust"), t)) cfg.trust = t; else e = "trust: stored, tofu or verified"; }

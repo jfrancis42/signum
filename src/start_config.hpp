@@ -87,7 +87,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"radio", StartOpt::CHOICE, 0, 0, "auto|ic7300|ft891|none"},
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	    // encryption (docs/md/encryption.md); none of these exist in a build without encryption (the default)
-	    {"encryption", StartOpt::CHOICE, 0, 0, "on|verify|off"},
+	    {"encryption", StartOpt::CHOICE, 0, 0, "on|verify|off|otp"},
 	    {"encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR"},
 	    {"encryption-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
 	    {"verify-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
@@ -95,6 +95,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"encryption-wait", StartOpt::NUM, 10, 600, nullptr},
 	    {"encryption-compression", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
+	    {"pad-dir", StartOpt::PATH, 0, 0, nullptr},
 #endif
 	};
 	return t;

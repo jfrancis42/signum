@@ -23,6 +23,7 @@ installing it to working stations and finding faults.
 | [Command-line options](options.md) | every option of `signum`, `signum-start` and `signum-loopback` |
 | [Encryption](encryption.md) | encryption between two Signums (off by default, illegal on the amateur bands): keys, pre-shared keys, fingerprints, what you see when it cannot be used |
 | [Encryption keys](encryption-keys.md) | handling the keys: making, backing up, exchanging and verifying them (fingerprint and SAS), trust settings, a changed key, pre-shared keys and rotation, a compromised key, what is and is not protected; a quick recipe and a maximum-assurance recipe |
+| [One-time-pad encryption](otp.md) | OTP: information-theoretic encryption from a shared pad of random bytes (off by default, illegal on the amateur bands): making and exchanging pads, the per-link pad agreement, single-use enforcement, pad exhaustion, and the warnings that make or break it |
 | [Troubleshooting and FAQ](troubleshooting.md) | common problems and what to do |
 
 For developers: the WebSocket protocol in

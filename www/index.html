@@ -633,9 +633,9 @@ body:not(.crypto) .crypto-only { display: none !important; }
         <div class="crwarn amber"><b>NOT compatible with SCS.</b> <span id="cr_notcomp"></span></div>
         <div class="crnote" id="cr_noplain"></div>
         <div class="form">
-          <div class="k">Protection (now)</div><div class="seg" id="cr_on" data-opt="--encryption --encryption-ack"><button data-v="0">Off</button><button data-v="v">Verify</button><button data-v="1">On…</button></div>
+          <div class="k">Protection (now)</div><div class="seg" id="cr_on" data-opt="--encryption --encryption-ack"><button data-v="0">Off</button><button data-v="v">Verify</button><button data-v="1">On…</button><button data-v="otp" title="one-time-pad encryption: each link agrees an unused pad (from --pad-dir) and is encrypted with it, or ended; never clear text. Make and exchange pads out of band (signum --make-pad). Needs the NOT-AMATEUR acknowledgement">OTP…</button></div>
           <div class="hint">verify: every P2/P3 link to another Signum checks the other station's key at link start (the same keys and handshake as encryption), then the data goes in clear; no acknowledgement; a link where the check cannot be made (the reference unit, an older Signum, an untrusted key) is ended. On: every link is encrypted, or ended with the reason, never sent in clear; the first On asks for the acknowledgement NOT-AMATEUR; once given it is stored in the settings file and On (and Off) act at once. Not while a link is up; this run</div>
-          <div class="k">Protection at next start</div><div class="seg" id="s_encryption" data-opt="--encryption --encryption-ack"><button data-v="">Off</button><button data-v="verify">Verify</button><button data-v="on">On…</button></div>
+          <div class="k">Protection at next start</div><div class="seg" id="s_encryption" data-opt="--encryption --encryption-ack"><button data-v="">Off</button><button data-v="verify">Verify</button><button data-v="on">On…</button><button data-v="otp" title="one-time-pad encryption at next start (writes encryption = otp); pads in --pad-dir (default ~/.config/signum/pads), made and exchanged out of band">OTP…</button></div>
           <div class="hint">writes encryption = verify or encryption = on to the settings file (On: and encryption-ack = NOT-AMATEUR, after the acknowledgement, when it is not stored yet); Off removes the line; default off · <span class="now" id="n_s_encryption"></span></div>
           <div class="k">Sign every record</div><div class="seg" id="cr_sign" data-opt="--sign"><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">verify only: on adds a 16-byte authentication tag to every record (the data still in clear; a bad tag ends the link; used when either Signum asks for it); off (default): the identity is checked at link start only, and a station taking the link over after the check is NOT detected. No extra effect with encryption on (every record is authenticated anyway); from the next link</div>
@@ -1687,6 +1687,14 @@ D("crack_go").onclick = () => {
   if (!crAckOk()) return;
   const ack = (cr && cr.ack) || "NOT-AMATEUR";
   if (crackMode === "start") { startSet({"encryption": "on", "encryption-ack": ack}); D("crack").classList.remove("on"); return; }
+  if (crackMode === "otp-start") { startSet({"encryption": "otp", "encryption-ack": ack}); D("crack").classList.remove("on"); return; }
+  if (crackMode === "otp-now") {
+    crReq("set", {protection: "otp", ack}, r => {
+      if (r.ok) { D("crack").classList.remove("on"); crSay("cr_msg", r, "OTP encryption ON: each link agrees a one-time pad or is ended, never in clear"); }
+      else D("crack_err").textContent = "refused: " + r.text;
+    });
+    return;
+  }
   crReq("set", {on: true, ack}, r => {
     if (r.ok) { D("crack").classList.remove("on"); crSay("cr_msg", r, "encryption ON: links to other Signums are encrypted or ended, never in clear"); }
     else D("crack_err").textContent = "refused: " + r.text;
@@ -1694,11 +1702,14 @@ D("crack_go").onclick = () => {
 };
 document.querySelectorAll("#cr_on button").forEach(b => b.onclick = () => {
   if (b.dataset.v === "1") { if (!cr || !cr.on) { if (crAcked()) crReq("set", {on: true}, crAct("cr_msg", "encryption ON: links to other Signums are encrypted or ended, never in clear")); else crAsk("now"); } }
+  else if (b.dataset.v === "otp") { if (!cr || cr.protection !== "otp") { if (crAcked()) crReq("set", {protection: "otp"}, crAct("cr_msg", "OTP encryption ON: each link agrees a one-time pad or is ended, never in clear")); else crAsk("otp-now"); } }
   else if (b.dataset.v === "v") { if (!cr || cr.protection !== "verify") crReq("set", {protection: "verify"}, crAct("cr_msg", "identity check ON (verify): the other Signum's key is checked at link start, then the data goes in clear; a link where the check cannot be made is ended")); }
-  else if (cr && (cr.on || cr.protection === "verify")) crReq("set", {protection: "off"}, crAct("cr_msg", cr.on ? "encryption off: the next links are not encrypted" : "identity check off: the next links are not checked"));
+  else if (cr && (cr.on || cr.protection === "verify" || cr.protection === "otp")) crReq("set", {protection: "off"}, crAct("cr_msg", cr.on ? "encryption off: the next links are not encrypted" : cr.protection === "otp" ? "OTP off: the next links are not encrypted" : "identity check off: the next links are not checked"));
 });
 document.querySelectorAll("#s_encryption button").forEach(b => b.onclick = () => {
-  if (b.dataset.v === "on") { if (crAcked()) startSet({"encryption": "on"}); else crAsk("start"); } else startSet({"encryption": b.dataset.v || null});
+  if (b.dataset.v === "on") { if (crAcked()) startSet({"encryption": "on"}); else crAsk("start"); }
+  else if (b.dataset.v === "otp") { if (crAcked()) startSet({"encryption": "otp"}); else crAsk("otp-start"); }
+  else startSet({"encryption": b.dataset.v || null});
 });
 document.querySelectorAll("#cr_sign button").forEach(b => b.onclick = () => crReq("set", {sign: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "sign on: in verify mode every record carries a tag (from the next link)" : "sign off: the identity is checked at link start only (from the next link)")));
 document.querySelectorAll("#cr_vtrust button").forEach(b => b.onclick = () => crReq("set", {verify_trust: b.dataset.v}, crAct("cr_msg", "trust (verify): " + {stored: "only stored keys", tofu: "first contact allowed", verified: "only verified keys"}[b.dataset.v])));
@@ -1811,18 +1822,25 @@ function crSet(id, html, title) { const e = D(id); if (e.innerHTML !== html) e.i
 function crCard() {
   const c = online ? cr : null, l = c ? c.link || {} : {}, dash = '<span class="muted">—</span>';
   const ver = c && c.protection === "verify";
-  const st = !c ? null : ver && (l.state === "idle" || !l.state) ? ["verify (identity check): no link", "ok-t"] : !c.on && (l.state === "idle" || !l.state) ? ["off", "muted"]
-    : l.state === "failed" && l.protection === "verify" ? ["FAILED: the link was ended; nothing unverified was sent or passed on", "bad-t"] : CRSTATE[l.state] || [l.state, ""];
-  crSet("crs_state", st ? `<span class="${st[1]}">${esc(st[0] + (l.state === "handshake" && l.pattern ? " (" + l.pattern + ")" : ""))}</span>` : '<span class="muted">not known</span>', st ? st[0] : "");
+  const otp = c && c.protection === "otp";
+  const o = l.otp || {};
+  const otpPct = otp && o.pad_bytes ? Math.round((o.tx_remaining || 0) * 200 / o.pad_bytes) : 0;   // tx_remaining ≈ half the pad
+  const st = !c ? null : ver && (l.state === "idle" || !l.state) ? ["verify (identity check): no link", "ok-t"] : otp && (l.state === "idle" || !l.state) ? ["OTP (one-time pad): no link", "ok-t"] : !c.on && !otp && (l.state === "idle" || !l.state) ? ["off", "muted"]
+    : l.state === "failed" && l.protection === "verify" ? ["FAILED: the link was ended; nothing unverified was sent or passed on", "bad-t"]
+    : l.state === "secure" && otp ? ["OTP ENCRYPTED", "ok-t"] : l.state === "handshake" && otp ? ["setting up: agreeing a one-time pad", "warn-t"] : CRSTATE[l.state] || [l.state, ""];
+  crSet("crs_state", st ? `<span class="${st[1]}">${esc(st[0] + (l.state === "handshake" && !otp && l.pattern ? " (" + l.pattern + ")" : ""))}</span>` : '<span class="muted">not known</span>', st ? st[0] : "");
   const live = l.state && l.state !== "idle";
   crSet("crs_call", live && l.call ? esc(l.call) + ` <span class="muted">(${l.role === "caller" ? "we called" : "they called"})</span>` : dash);
   const comp = (l.features || []).find(f => f.name === "compression");
   const vlink = l.protection === "verify";
-  crSet("crs_method", l.pattern ? esc(`Noise ${l.pattern} · ${l.mode || ""}`) + (vlink ? esc(l.signed ? " · every record signed" : " · checked at link start only") : comp && comp.agreed ? esc(" · compression " + comp.agreed) : "") : dash,
+  if (otp && l.state === "secure")
+    crSet("crs_method", esc(`one-time pad ${o.pad || ""}`) + ` · <span class="${otpPct <= 10 ? "warn-t" : ""}">${otpPct}% pad left</span>` + (comp && comp.agreed ? esc(" · compression " + comp.agreed) : ""),
+      "one-time-pad encryption (information-theoretically secure); the link ends when the pad runs out, never clear text");
+  else crSet("crs_method", l.pattern ? esc(`Noise ${l.pattern} · ${l.mode || ""}`) + (vlink ? esc(l.signed ? " · every record signed" : " · checked at link start only") : comp && comp.agreed ? esc(" · compression " + comp.agreed) : "") : dash,
     vlink ? (l.signed ? "identity check, data in clear; every record carries an authentication tag (a bad tag ends the link)" : "identity check, data in clear; checked at link start only: a station taking the link over after the check is NOT detected") : comp && comp.why ? "compression: " + comp.why : "");
-  crSet("crs_sas", l.sas ? `<span class="fp">${esc(l.sas)}</span>` : dash, l.sas ? "compare these digits with the other operator by voice on another channel: equal at both ends only if no one sat in the middle" : "");
+  crSet("crs_sas", l.sas ? `<span class="fp">${esc(l.sas)}</span>` : otp && l.state === "secure" ? '<span class="muted">pad possession is the authentication (no SAS)</span>' : dash, l.sas ? "compare these digits with the other operator by voice on another channel: equal at both ends only if no one sat in the middle" : "");
   crSet("crs_key", l.peer_fingerprint ? `<span class="fp" style="font-size:12px">${esc(l.peer_fingerprint)}</span> ` + (l.peer_verified ? '<span class="ok-t">verified</span>' : '<span class="warn-t">NOT verified</span>') : dash, l.peer_key || "");
-  const nokeys = c && c.on && (!l.state || l.state === "idle") && !c.have_key && !(c.psks || []).length;
+  const nokeys = c && c.on && !otp && (!l.state || l.state === "idle") && !c.have_key && !(c.psks || []).length;
   const lf = l.state === "idle" && l.last_failed ? l.last_failed : null;
   crSet("crs_note", c && c.key_dir_error ? `<span class="bad-t">${esc(c.key_dir_error)}</span>` : l.state === "failed" ? `<span class="bad-t">${esc(l.reason)}</span>` : lf ? `<span class="bad-t">the last link (${esc(lf.call)}) FAILED: ${esc(lf.reason)}; nothing was sent in clear</span>` : l.held ? `<span class="warn-t">${l.held} bytes held until the session is up (discarded if it never is)</span>` :
     nokeys ? '<span class="bad-t">no key pair and no pre-shared key: every link will be refused (Configure tab)</span>' : comp && comp.why ? esc(comp.why) : dash,
@@ -1845,11 +1863,14 @@ const CRLEGEND = {
 function crLampStates(c) {                        // {arm, key, sec, ver}: [colour, blink, text]; the TUI does the same (tui/signum-tui crypto_lamps)
   if (!c) return {arm: ["off", false, "not connected"], key: ["off", false, "not connected"], sec: ["off", false, "not connected"], ver: ["off", false, "not connected"]};
   const l = c.link || {}, st = l.state || "idle", call = l.call || "the other station", rc = c.received || [], nr = rc.length;
-  const how = l.pattern ? ` (Noise ${l.pattern}${l.mode ? ", " + l.mode : ""})` : "";
+  const otp = c.protection === "otp", o = l.otp || {};
+  const otpPct = otp && o.pad_bytes ? Math.round((o.tx_remaining || 0) * 200 / o.pad_bytes) : 0;
+  const how = otp ? "" : l.pattern ? ` (Noise ${l.pattern}${l.mode ? ", " + l.mode : ""})` : "";
   const waiting = nr ? `${nr} public key${nr > 1 ? "s" : ""} received over the air ${nr > 1 ? "wait" : "waits"} for review on the Configure tab (${rc.map(r => r.call).join(", ")}): not trusted until accepted.` : "";
   const nokeys = !c.have_key && !(c.psks || []).length;
   const tn = t => ({stored: "stored keys only", tofu: "first contact allowed", verified: "verified keys only"}[t] || t);
-  const arm = c.on ? ["green", false, "Encryption is ON for this run: a link that cannot be encrypted is ended, never continued in clear. Trust: " + tn(c.trust) +
+  const arm = c.protection === "otp" ? ["green", false, "One-time-pad encryption is ON for this run: each link agrees an unused pad (marked used before any data) and is encrypted with it, or ended — never clear text. When the pad runs out the link ends."]
+    : c.on ? ["green", false, "Encryption is ON for this run: a link that cannot be encrypted is ended, never continued in clear. Trust: " + tn(c.trust) +
                       `; set-up timeout ${c.wait_s} s.` + (nokeys ? " No key pair and no pre-shared key: every link will be refused (Configure tab)." : "")]
     : c.protection === "verify" ? ["green", false, "The identity check (verify) is ON for this run: each link's other station must prove its key at link start, or the link is ended; the data then goes IN CLEAR (not encrypted), " +
                       (c.sign ? "every record with an authentication tag." : "checked at link start only (a takeover after the check is not detected).") + ` Trust: ${tn(c.verify_trust)}; set-up timeout ${c.wait_s} s.` +
@@ -1861,16 +1882,19 @@ function crLampStates(c) {                        // {arm, key, sec, ver}: [colo
     : lf ? ["red", false, `The last link (${lf.call}) FAILED: ${lf.reason}. Nothing was sent in clear. Dark again at the next link.`]
     : st === "waiting" ? ["yellow", true, `Setting up with ${call}: waiting for its capability record (at most ${c.wait_s} s).`]
     : st === "handshake" ? ["yellow", true, `Setting up with ${call}: handshake running${how}.`]
+    : st === "secure" && otp ? ["green", false, `One-time pad ${o.pad || ""} agreed with ${call} and marked used; ${otpPct}% of this station's pad left.` + (waiting ? " " + waiting : "")]
     : st === "secure" ? ["green", false, `Session keys agreed with ${call}${how}; new ones for every link.` + (waiting ? " " + waiting : "")]
     : st === "verified" ? ["green", false, `${call}'s identity checked${how}; the data goes in clear, ` + (l.signed ? "every record with an authentication tag." : "checked at link start only.") + (waiting ? " " + waiting : "")]
     : nr ? ["yellow", false, waiting]
     : ["off", false, "No key negotiation."];
   const comp = (l.features || []).find(f => f.name === "compression");
-  const sec = st === "secure" ? ["green", false, `This link's traffic with ${call} is encrypted${how}` + (comp && comp.agreed ? `, compression ${comp.agreed}` : "") +
+  const sec = st === "secure" && otp ? ["green", false, `This link's traffic with ${call} is encrypted with one-time pad ${o.pad || ""}` + (comp && comp.agreed ? `, compression ${comp.agreed}` : "") +
+                                 `. ${otpPct}% of this station's pad is left; the link ends (never clear text) when it runs out. ${l.tx_records || 0} records out, ${l.rx_records || 0} in.`]
+    : st === "secure" ? ["green", false, `This link's traffic with ${call} is encrypted${how}` + (comp && comp.agreed ? `, compression ${comp.agreed}` : "") +
                                  `. SAS ${l.sas || "?"}. ${l.tx_records || 0} records out, ${l.rx_records || 0} in.`]
     : ["off", false, st === "plain" ? "This link is not encrypted (encryption is off)." : st === "verified" ? `This link is NOT encrypted: identity check only (verify), the data in clear${l.signed ? ", every record signed" : ""}.` : "No encrypted session."];
-  let ver = ["off", false, "No encrypted session."];
-  if (st === "secure" || st === "verified") {
+  let ver = otp ? ["off", false, "One-time pad: pad possession is the authentication; there is no key to verify."] : ["off", false, "No encrypted session."];
+  if (!otp && (st === "secure" || st === "verified")) {
     if (l.peer_fingerprint) ver = l.peer_verified ? ["green", false, `${call}'s key ${l.peer_fingerprint} is verified.`]
       : ["yellow", false, `${call}'s key ${l.peer_fingerprint} is NOT verified (${l.peer_key || "not verified"}). Compare the SAS ${l.sas || ""} with the other operator by voice on another channel, then "Their key: mark verified" on the Status tab.`];
     else if (l.psk && l.psk !== "*") ver = ["green", false, `${call} proved it holds the pre-shared key set for it here (no station keys on this link).`];
@@ -1892,7 +1916,7 @@ D("crs_replace").onclick = crReplaceDlg;
 function showCrypto(c) {
   cr = c; if (!c) return;
   D("cr_warning").textContent = c.warning || ""; D("cr_notcomp").textContent = c.not_compatible || ""; D("cr_noplain").textContent = c.no_plain || "";
-  segSet("cr_on", c.on ? 1 : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_trust", c.trust);
+  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_trust", c.trust);
   segSet("cr_sign", c.sign ? 1 : 0); segSet("cr_vtrust", c.verify_trust || "stored");
   if (document.activeElement !== D("cr_wait")) D("cr_wait").value = c.wait_s;
   D("cr_fp").textContent = c.have_key ? c.fingerprint : "no key pair";
@@ -1907,10 +1931,10 @@ function showCrypto(c) {
 function crSendKey() { const d = (last && last.detail) || {}; D("cr_sendkey").disabled = !(online && cr && cr.have_key && d.state === "connected"); }
 function crStartup() {                             // the next-start fields: from the settings file
   const v = startup.values || {}, run = startup.running || {}, none = !startup.file;
-  segSet("s_encryption", /^on$/i.test(v.encryption || "") && v["encryption-ack"] ? "on" : /^verify$/i.test(v.encryption || "") ? "verify" : "");
+  segSet("s_encryption", /^on$/i.test(v.encryption || "") && v["encryption-ack"] ? "on" : /^otp$/i.test(v.encryption || "") && v["encryption-ack"] ? "otp" : /^verify$/i.test(v.encryption || "") ? "verify" : "");
   D("cr_ackoff").disabled = none || !crAcked();
   D("n_cr_ack").textContent = none ? "no settings file this run" : crAcked() ? "stored" : "not given yet";
-  D("n_s_encryption").textContent = "now: " + (cr && cr.on ? "on" : cr && cr.protection === "verify" ? "verify" : "off") + (none ? " (no settings file this run)" : "");
+  D("n_s_encryption").textContent = "now: " + (cr && cr.on ? "on" : cr && cr.protection === "otp" ? "otp" : cr && cr.protection === "verify" ? "verify" : "off") + (none ? " (no settings file this run)" : "");
   document.querySelectorAll("#s_encryption button").forEach(b => b.disabled = none);
   const kd = D("s_key_dir");
   if (document.activeElement !== kd) { kd.value = v["key-dir"] || ""; kd.placeholder = "~/.config/signum/keys"; }

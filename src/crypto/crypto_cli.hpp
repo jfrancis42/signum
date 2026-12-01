@@ -15,6 +15,9 @@ namespace signum::crypto {
 
 struct CryptoOptions {
 	std::string encryption = "off", ack, key_dir, trust = "tofu", vtrust = "stored", sign = "off", compression = "on";
+	std::string pad_dir;                              // --pad-dir: the OTP pads root (default ~/.config/signum/pads)
+	std::string make_pad, pad_id;                     // --make-pad PEER [--pad-id NAME]: the one-shot pad generator
+	long pad_size = 1u << 20;                         // --pad-size BYTES (default 1 MiB)
 	double wait_s = 60;
 	bool keygen = false, show_key = false;
 	bool ack_none = false;       // --encryption-ack none: withdraw the stored acknowledgement

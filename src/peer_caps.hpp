@@ -18,6 +18,8 @@
 //      while encryption is on
 //   a  identity verification without encryption ("verify"): the protocol versions this station will
 //      run ("1"); present only while verify is on (0.5.2 and later; older Signums skip it)
+//   o  one-time-pad encryption ("otp"): the protocol versions this station will run ("1"); present only
+//      while OTP is on (1.6.0 and later). The pad itself is agreed in the handshake, not advertised here
 //   s  "1": this station asks for an authentication tag on every record (verify mode only)
 //   k  "s" when this station has a static key pair (for IK / XX)
 //   q  the id of the pre-shared key it would use for this peer, when it has one
@@ -40,6 +42,7 @@ struct Caps {
 	std::string product, version;
 	std::vector<int> enc;                 // e
 	std::vector<int> ver;                 // a
+	std::vector<int> otp;                 // o
 	bool sign = false;                    // s
 	bool has_static = false;              // k contains 's'
 	std::string psk_id;                   // q

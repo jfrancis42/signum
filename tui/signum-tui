@@ -505,7 +505,8 @@ def crypto_lamps(c):
         return [("off", False)] * 4
     lk = c.get("link") or {}
     state = lk.get("state") or "idle"
-    arm = ("green" if c.get("on") or c.get("protection") == "verify" else "off", False)   # verify: armed too (identity check)
+    otp = c.get("protection") == "otp"
+    arm = ("green" if c.get("on") or c.get("protection") in ("verify", "otp") else "off", False)   # verify/otp: armed too
     if state == "failed" or (state == "idle" and lk.get("last_failed")):
         key = ("red", False)
     elif state in ("waiting", "handshake"):
@@ -516,8 +517,8 @@ def crypto_lamps(c):
         key = ("yellow", False)
     else:
         key = ("off", False)
-    sec = ("green" if state == "secure" else "off", False)
-    if state not in ("secure", "verified"):                  # verified: the identity check, data in clear (Secure dark)
+    sec = ("green" if state == "secure" else "off", False)   # OTP secure counts as encrypted
+    if state not in ("secure", "verified") or otp:           # verified: key check (not applicable to OTP: pad is the auth)
         ver = ("off", False)
     elif lk.get("peer_fingerprint"):
         ver = ("green" if lk.get("peer_verified") else "yellow", False)
@@ -535,18 +536,26 @@ def crypto_line(c):
         return [head, ("--", "dim")]
     lk = c.get("link") or {}
     state = lk.get("state") or "idle"
-    on = ("VERIFY", "green") if c.get("protection") == "verify" else ("ON", "green")
-    if not c.get("on") and c.get("protection") != "verify" and state in ("idle", "plain"):
+    otp = c.get("protection") == "otp"
+    on = ("OTP", "green") if otp else ("VERIFY", "green") if c.get("protection") == "verify" else ("ON", "green")
+    if not c.get("on") and c.get("protection") not in ("verify", "otp") and state in ("idle", "plain"):
         seg = [("OFF", "dim")]
     elif state == "idle" and lk.get("last_failed"):
         lf = lk["last_failed"]
         seg = [on, (f" last link ({lf.get('call', '')}) FAILED: " + (lf.get("reason") or "") + " (nothing sent in clear or unverified)", "red")]
     elif state == "idle":
-        seg = [on, (" no link" + (" (identity check, data in clear)" if on[0] == "VERIFY" else ""), None)]
-        if not c.get("have_key") and not c.get("psks"):
+        seg = [on, (" no link" + (" (identity check, data in clear)" if on[0] == "VERIFY" else " (one-time pad per link)" if otp else ""), None)]
+        if not otp and not c.get("have_key") and not c.get("psks"):
             seg = [on, (" no key pair, no pre-shared key: links refused", "red")]
     elif state in ("waiting", "handshake"):
-        seg = [("SETTING UP", "yellow"), (f" {lk.get('call', '')}: " + ("waiting for its capability record" if state == "waiting" else f"handshake {lk.get('pattern', '')}"), None)]
+        what = "agreeing a one-time pad" if otp and state == "handshake" else "waiting for its capability record" if state == "waiting" else f"handshake {lk.get('pattern', '')}"
+        seg = [("SETTING UP", "yellow"), (f" {lk.get('call', '')}: " + what, None)]
+    elif state == "secure" and otp:
+        o = lk.get("otp") or {}
+        tot, rem = o.get("pad_bytes", 0), o.get("tx_remaining", 0)
+        pct = int(rem * 200 / tot) if tot else 0             # tx_remaining is this station's half (~ half the pad)
+        seg = [("OTP ENCRYPTED", "green"), (f" {lk.get('call', '')}  pad {o.get('pad', '')}  ", None),
+               (f"{pct}% pad left", "red" if pct <= 10 else None)]
     elif state == "secure":
         seg = [("ENCRYPTED", "green"), (f" {lk.get('call', '')} {lk.get('pattern', '')}  SAS {lk.get('sas', '')}  key ", None),
                ("verified" if lk.get("peer_verified") else "NOT verified", "green" if lk.get("peer_verified") else "yellow")]

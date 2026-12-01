@@ -30,6 +30,11 @@ Encryption card.
 How to handle the keys (making, backing up, exchanging, verifying, replacing, rotating), with a
 quick recipe and a maximum-assurance recipe: [Encryption keys](encryption-keys.md).
 
+Signum also offers **one-time-pad encryption (OTP)** — information-theoretic security from a shared
+file of random bytes instead of the AES/key-exchange scheme described here. It has the same
+`NOT-AMATEUR` acknowledgement and the same never-clear-text rule, but a different setup (you exchange
+pads out of band instead of keys). It is a separate chapter: [One-time-pad encryption](otp.md).
+
 ## Verify: identity check without encryption
 
 `--encryption verify` (console `CRYPTO VERIFY`, the GUI's **Protection: Verify**) runs the same

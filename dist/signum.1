@@ -226,14 +226,16 @@ The GUI's Configure tab writes it.
 .B \-\-no\-config
 No settings file (SIGNUM_CONFIG=none does the same).
 .TP
-.BI \-\-encryption " off|verify|on"
+.BI \-\-encryption " off|verify|on|otp"
 off (default). \fBverify\fR: check the other Signum's identity at link start (the same keys
 and handshake as encryption), then send the data in clear; no acknowledgement; a link where the
 check cannot be made (the reference unit, an older Signum, an untrusted key) is ended, never
-continued unverified. \fBon\fR: encrypt links to other Signums. \fBIllegal on the amateur
+continued unverified. \fBon\fR: encrypt links to other Signums (AES over Noise). \fBotp\fR:
+one-time-pad encryption (information-theoretic) \(em a pad is agreed per link from \fB\-\-pad\-dir\fR
+and marked used before any data; the link ends when the pad runs out. \fBIllegal on the amateur
 radio bands\fR (USA: 47 CFR 97.113(a)(4)); NOT compatible with the AES of SCS
-modems (the PTC series) or any other modem's; never falls back to clear text: a link that
-cannot be encrypted is ended. Needs \-\-encryption\-ack the first time. Only in a build made
+modems (the PTC series) or any other modem's; on and otp never fall back to clear text: a link that
+cannot be encrypted is ended. on and otp need \-\-encryption\-ack the first time. Only in a build made
 with \fB./configure \-\-enable\-encryption\fR (not the default).
 .TP
 .B \-\-encryption\-ack NOT-AMATEUR|none
@@ -264,6 +266,16 @@ when both Signums have it on; otherwise the records go uncompressed.
 .TP
 .BI \-\-key\-dir " DIR"
 The encryption keys (default ~/.config/signum/keys; the environment variable SIGNUM_KEY_DIR replaces the default).
+.TP
+.BI \-\-pad\-dir " DIR"
+The one-time pads root for \fB\-\-encryption otp\fR (default ~/.config/signum/pads; the environment
+variable SIGNUM_PAD_DIR replaces the default). Pads for a station live in DIR/<their callsign>/ (base
+callsign, no SSID).
+.TP
+.BI \-\-make\-pad " PEER"
+Make a one-time pad for PEER from the system CSPRNG, print its id, and exit. With \fB\-\-pad\-size\fR
+BYTES (k/m/g suffix; default 1 MiB) and \fB\-\-pad\-id\fR NAME (default the next number). Copy the
+exact file to PEER out of band \(em never over the radio; each pad is single-use.
 .TP
 .B \-\-keygen, \-\-show\-key
 Make this station's key pair if it has none, or show it; print the public

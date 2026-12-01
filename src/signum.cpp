@@ -646,8 +646,9 @@ int main(int argc, char **argv)
 		std::printf("[config] settings file %s%s:%s\n", scfg.path.c_str(), rcfg.read ? (" and " + rcfg.path).c_str() : "", shown.empty() ? " (no options)" : shown.c_str());
 	}
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
-	if (crypto_opt.ack_none && crypto_opt.encryption == "on") crypto_opt.encryption = "off";      // --encryption-ack none wins over encryption = on from the file (verify needs none)
-	if (crypto_opt.keygen || crypto_opt.show_key || (crypto_opt.encryption == "on" && signum::crypto::upper(crypto_opt.ack) != signum::crypto::kAck)) {
+	if (crypto_opt.ack_none && (crypto_opt.encryption == "on" || crypto_opt.encryption == "otp")) crypto_opt.encryption = "off";   // --encryption-ack none wins over encryption on/otp from the file (verify needs none)
+	if (crypto_opt.keygen || crypto_opt.show_key || !crypto_opt.make_pad.empty() ||
+	    ((crypto_opt.encryption == "on" || crypto_opt.encryption == "otp") && signum::crypto::upper(crypto_opt.ack) != signum::crypto::kAck)) {
 		signum::crypto::CryptoControl once;            // the one-shot key commands, or the refusal, before any audio
 		std::string call = cfg.mycall;
 		for (auto &c : call) c = char(std::toupper(uint8_t(c)));

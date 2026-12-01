@@ -12,6 +12,7 @@ std::string caps_body(const Caps &c)
 	b += ";p" + c.product + ";v" + c.version;
 	if (!c.enc.empty()) b += ";e" + caps_list(c.enc);
 	if (!c.ver.empty()) b += ";a" + caps_list(c.ver);
+	if (!c.otp.empty()) b += ";o" + caps_list(c.otp);
 	if (c.sign) b += ";s1";
 	if (c.has_static) b += ";ks";
 	if (!c.psk_id.empty()) b += ";q" + c.psk_id;
@@ -51,6 +52,7 @@ Caps parse_caps(const std::string &b)
 		else if (t == 'v') c.version = v;
 		else if (t == 'e') { if (!nums(v, c.enc)) return c; }
 		else if (t == 'a') { if (!nums(v, c.ver)) return c; }
+		else if (t == 'o') { if (!nums(v, c.otp)) return c; }
 		else if (t == 's') c.sign = v == "1";
 		else if (t == 'k') c.has_static = v.find('s') != std::string::npos;
 		else if (t == 'q') c.psk_id = v;

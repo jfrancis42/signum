@@ -3,6 +3,22 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.6.0 (2026-11-30)
+
+**New: one-time-pad encryption (OTP).** A second encryption mode, `--encryption otp`, that protects a link with
+a shared file of truly random bytes instead of AES and a key exchange. Used correctly it is
+**information-theoretically secure** — no amount of computing power recovers the message. Each pad is split so the
+two directions use disjoint halves (never a "two-time pad"), a pad is agreed per link and **marked used on disk
+before any data is sent** (so a crash can only waste a pad, never reuse one), a used pad is always refused, and
+every record carries a one-time (Wegman-Carter) authentication tag. When the pad runs out the link ends — and,
+exactly like the AES mode, **it never falls back to clear text**. Make and exchange pads with
+`signum --make-pad <peer>` (system CSPRNG, or bring your own from a hardware source), kept per peer in
+`--pad-dir` (default `~/.config/signum/pads`). All three front ends — GUI, TUI and LCD — show the OTP state, the
+agreed pad and how much is left. Like AES, OTP is **illegal on the amateur bands**, needs the `NOT-AMATEUR`
+acknowledgement, is Signum-to-Signum only, and is built only with `./configure --enable-encryption`. New chapter:
+[One-time-pad encryption](otp.md); options `--encryption otp`, `--pad-dir`, `--make-pad`
+([options](options.md#encryption)).
+
 ## 1.5.0 (2026-11-30)
 
 **New: listen to the radio from the web GUI.** A **Listen** button on the waterfall card streams the modem's

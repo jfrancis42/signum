@@ -13,8 +13,9 @@ void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, doubl
 		last_fail_call_.clear(); last_fail_reason_.clear();   // a new link: the last one's failure is no longer shown
 		call_ = call; caller_ = caller; t0_ = t;
 		if (!cfg_.active()) { st_ = PLAIN; notify(); return; }
-		prot_ = cfg_.on ? Agreement::ENCRYPT : Agreement::VERIFY;
-		if (plevel < 2) { fail(std::string(cfg_.on ? "encryption" : "the modem-layer identity check") + " needs a P2 or P3 link (this link is P1, which cannot carry the capability record)", false); return; }
+		prot_ = cfg_.on ? Agreement::ENCRYPT : cfg_.otp ? Agreement::OTP : Agreement::VERIFY;
+		if (cfg_.otp) otp_i_am_lower_ = otp::PadStore::i_am_lower(mycall ? mycall() : "", call_);
+		if (plevel < 2) { fail(std::string(cfg_.encrypting() ? "encryption" : "the modem-layer identity check") + " needs a P2 or P3 link (this link is P1, which cannot carry the capability record)", false); return; }
 		my_caps_ = make_caps();
 		my_body_ = caps_body(my_caps_);
 		st_ = WAIT_CAPS;
@@ -94,11 +95,11 @@ void LinkCrypto::tick(double t)
 
 std::string LinkCrypto::set_mode(const std::string &mode)
 {
-	const bool on = mode == "on", ver = mode == "verify";
-	if (on == cfg_.on && ver == cfg_.verify) return "";
+	const bool on = mode == "on", ver = mode == "verify", ot = mode == "otp";
+	if (on == cfg_.on && ver == cfg_.verify && ot == cfg_.otp) return "";
 	if (st_ != IDLE) return "not while a link is up or being set up: end the link first";
-	if ((on || ver) && modem_unsent && modem_unsent() > 0) return "the modem still holds data queued in clear for the next link: send it or restart first";
-	cfg_.on = on; cfg_.verify = ver;
+	if ((on || ver || ot) && modem_unsent && modem_unsent() > 0) return "the modem still holds data queued in clear for the next link: send it or restart first";
+	cfg_.on = on; cfg_.verify = ver; cfg_.otp = ot;
 	last_fail_call_.clear(); last_fail_reason_.clear();
 	notify();
 	return "";
@@ -127,7 +128,7 @@ std::string LinkCrypto::status_json() const
 	const std::string sn = st_ == SECURE && prot_ == Agreement::VERIFY ? "verified" : names[st_];
 	std::string j = "{\"state\":" + q(sn) + ",\"reason\":" + q(reason_) + ",\"call\":" + q(call_) +
 	                ",\"role\":" + q(st_ == IDLE ? "" : caller_ ? "caller" : "callee") + ",\"held\":" + std::to_string(pend_.size());
-	j += ",\"protection\":" + q(st_ == IDLE || st_ == PLAIN ? "" : prot_ == Agreement::VERIFY ? "verify" : "encrypt") + ",\"signed\":" + std::string(st_ == SECURE && prot_ == Agreement::VERIFY && agreement_.sign ? "true" : "false") +
+	j += ",\"protection\":" + q(st_ == IDLE || st_ == PLAIN ? "" : prot_ == Agreement::VERIFY ? "verify" : prot_ == Agreement::OTP ? "otp" : "encrypt") + ",\"signed\":" + std::string(st_ == SECURE && prot_ == Agreement::VERIFY && agreement_.sign ? "true" : "false") +
 	     ",\"trust_level\":" + q(st_ == SECURE ? peer_trust_ : "") + ",\"peer_kind\":" + q(peer_kind_text());
 	j += ",\"record_ours\":" + q(my_body_) + ",\"record_peer\":" + q(peer_body_);
 	if (peer_caps_.valid) j += ",\"peer\":{\"product\":" + q(peer_caps_.product) + ",\"version\":" + q(peer_caps_.version) + "}";
@@ -140,18 +141,27 @@ std::string LinkCrypto::status_json() const
 	if (changed_.set) j += ",\"changed_key\":{\"call\":" + q(changed_.stored_as) + ",\"old\":" + q(fingerprint(changed_.old_pub)) + ",\"new\":" + q(fingerprint(changed_.new_pub)) + "}";
 	else j += ",\"changed_key\":null";
 	j += ",\"tx_records\":" + std::to_string(tx_rec_) + ",\"rx_records\":" + std::to_string(rx_rec_) + ",\"tx_bytes\":" + std::to_string(tx_plain_) +
-	     ",\"tx_compressed\":" + std::to_string(tx_comp_) + ",\"tx_chars\":" + std::to_string(tx_chars_) + ",\"rx_bytes\":" + std::to_string(rx_plain_) + "}";
+	     ",\"tx_compressed\":" + std::to_string(tx_comp_) + ",\"tx_chars\":" + std::to_string(tx_chars_) + ",\"rx_bytes\":" + std::to_string(rx_plain_);
+	// OTP: the agreed pad and how much is left (the UIs show a remaining gauge; null when this is not an OTP link)
+	if (prot_ == Agreement::OTP && st_ != IDLE && st_ != PLAIN) {
+		j += ",\"otp\":{\"pad\":" + q(otp_pad_id_) + ",\"tx_remaining\":" + std::to_string(otp_ ? otp_->tx_remaining() : 0) +
+		     ",\"rx_remaining\":" + std::to_string(otp_ ? otp_->rx_remaining() : 0) + ",\"pad_bytes\":" + std::to_string(otp_ ? otp_->pad_total() : 0) + "}";
+	} else j += ",\"otp\":null";
+	j += "}";
 	return j;
 }
 
 std::string LinkCrypto::status_line() const
 {
 	switch (st_) {
-	case IDLE: return cfg_.on ? "on, no link" : cfg_.verify ? std::string("verify (identity check, data in clear") + (cfg_.sign ? ", every record signed" : "") + "), no link" : "off";
+	case IDLE: return cfg_.on ? "on, no link" : cfg_.otp ? "otp (one-time pad), no link" : cfg_.verify ? std::string("verify (identity check, data in clear") + (cfg_.sign ? ", every record signed" : "") + "), no link" : "off";
 	case PLAIN: return "off: this link is not encrypted";
 	case WAIT_CAPS: return "link with " + call_ + ": waiting for its capability record";
-	case HANDSHAKE: return "link with " + call_ + ": handshake (" + pattern_ + ")";
+	case HANDSHAKE: return "link with " + call_ + (prot_ == Agreement::OTP ? ": agreeing a one-time pad" : ": handshake (" + pattern_ + ")");
 	case SECURE:
+		if (prot_ == Agreement::OTP)
+			return "link with " + call_ + ": OTP ENCRYPTED (one-time pad " + otp_pad_id_ + ", compression " + agreement_.comp + "), " +
+			       (otp_ ? std::to_string(otp_->tx_remaining()) + " pad bytes left to send, " + std::to_string(otp_->rx_remaining()) + " to receive" : "pad closed");
 		if (prot_ == Agreement::VERIFY)
 			return "link with " + call_ + ": IDENTITY VERIFIED, DATA IN CLEAR (" + mode_text_ + ", " + pattern_ + (agreement_.sign ? ", every record signed" : ", checked at link start only") + "), SAS " + sas_ + ", peer key " + (peer_fp_.empty() ? "-" : peer_fp_) +
 			       (peer_fp_.empty() ? " (" + peer_trust_ + ")" : peer_verified_ ? " (verified)" : " (NOT VERIFIED)");
@@ -169,7 +179,8 @@ std::string LinkCrypto::own_key_text() const
 void LinkCrypto::reset_session()
 {
 	worker_stop();
-	hs_.reset(); zs_.reset(); reader_.reset();
+	hs_.reset(); zs_.reset(); reader_.reset(); otp_.reset();
+	otp_pad_id_.clear(); otp_unused_.clear(); otp_try_ = 0; otp_i_am_lower_ = false;
 	peer_caps_ = Caps(); my_caps_ = Caps(); my_body_.clear(); peer_body_.clear(); agreement_ = Agreement();
 	pattern_.clear(); mode_text_.clear(); sas_.clear(); peer_fp_.clear(); peer_key_note_.clear(); psk_name_.clear(); peer_verified_ = false; reason_.clear(); have_peer_pub_ = false; peer_pub_ = Key32{};
 	tx_rec_ = rx_rec_ = tx_plain_ = tx_comp_ = tx_chars_ = rx_plain_ = 0; tx_n_ = rx_n_ = 0;
@@ -182,9 +193,10 @@ Caps LinkCrypto::make_caps() const
 	Caps c;
 	c.product = "Signum"; c.version = version; c.has_static = ks_.has_key();
 	if (cfg_.on) c.enc = {1};
+	else if (cfg_.otp) c.otp = {1};
 	else { c.ver = {1}; c.sign = cfg_.sign; }
-	if (const Key32 *p = ks_.psk(call_)) c.psk_id = psk_id(*p);
-	if (cfg_.on && cfg_.compress && !std::getenv("SIGNUM_CRYPTO_NO_COMPRESS")) c.comp = {"zen1"};   // tests: the records uncompressed (the measurement without it)
+	if (!cfg_.otp) if (const Key32 *p = ks_.psk(call_)) c.psk_id = psk_id(*p);   // OTP does not use Noise keys/PSK
+	if (cfg_.encrypting() && cfg_.compress && !std::getenv("SIGNUM_CRYPTO_NO_COMPRESS")) c.comp = {"zen1"};   // tests: the records uncompressed (the measurement without it)
 	c.valid = true;
 	return c;
 }
@@ -201,6 +213,14 @@ std::string LinkCrypto::features_json() const
 		       ",\"theirs\":" + jsonm::quote(peer_caps_.valid ? (peer_caps_.sign ? "1" : "0") : "?") + ",\"agreed\":" + jsonm::quote(peer_caps_.valid && agreement_.reason.empty() ? (agreement_.sign ? "1" : "0") : "") +
 		       ",\"ok\":" + (peer_caps_.valid && agreement_.sign ? "true" : "false") + ",\"why\":" +
 		       jsonm::quote(!peer_caps_.valid || agreement_.sign ? "" : "neither station asks for it: the identity is checked at link start only (a takeover after the check is not detected)") + "}";
+	if (prot_ == Agreement::OTP) {
+		std::string o = "{\"name\":\"otp\",\"ours\":" + jsonm::quote(list(my_caps_.otp)) + ",\"theirs\":" + jsonm::quote(peer_caps_.valid ? list(peer_caps_.otp) : "?") +
+		                ",\"agreed\":" + jsonm::quote(agreement_.enc ? std::to_string(agreement_.enc) : "") + ",\"ok\":" + (agreement_.enc && agreement_.reason.empty() ? "true" : "false") +
+		                ",\"why\":" + jsonm::quote(peer_caps_.valid ? agreement_.reason : "") + "}";
+		o += ",{\"name\":\"compression\",\"ours\":" + jsonm::quote(slist(my_caps_.comp)) + ",\"theirs\":" + jsonm::quote(peer_caps_.valid ? slist(peer_caps_.comp) : "?") +
+		     ",\"agreed\":" + jsonm::quote(peer_caps_.valid ? agreement_.comp : "") + ",\"ok\":" + (peer_caps_.valid && agreement_.comp != "none" ? "true" : "false") + ",\"why\":\"\"}";
+		return o;
+	}
 	std::string j = "{\"name\":\"encryption\",\"ours\":" + jsonm::quote(list(my_caps_.enc)) + ",\"theirs\":" + jsonm::quote(peer_caps_.valid ? list(peer_caps_.enc) : "?") +
 	                ",\"agreed\":" + jsonm::quote(agreement_.enc ? std::to_string(agreement_.enc) : "") + ",\"ok\":" + (agreement_.enc && agreement_.reason.empty() ? "true" : "false") +
 	                ",\"why\":" + jsonm::quote(peer_caps_.valid ? agreement_.reason : "") + "}";
@@ -267,10 +287,11 @@ void LinkCrypto::record_in(const std::string &body, double t)
 	say("peer: " + peer_caps_.product + " " + peer_caps_.version + " (record " + body + "): " + feature_line());
 	if (!agreement_.reason.empty()) { fail(agreement_.reason, false); return; }
 	reader_.reset(new FrameReader(code_));
-	if (agreement_.prot == Agreement::ENCRYPT) {
+	if (agreement_.prot == Agreement::ENCRYPT || agreement_.prot == Agreement::OTP) {
 		zs_.reset(new Zstd());
 		if (!zs_->ok()) { fail("the compressor could not start (out of memory?)", true); return; }
 	}
+	if (agreement_.prot == Agreement::OTP) { otp_start(t); return; }
 	start_handshake(t);
 }
 
@@ -282,7 +303,7 @@ std::string LinkCrypto::feature_line() const
 		else s += "NO (" + agreement_.reason + ")";
 		return s;
 	}
-	std::string s = "encryption ";
+	std::string s = prot_ == Agreement::OTP ? "one-time-pad encryption " : "encryption ";
 	if (agreement_.enc && agreement_.reason.empty()) s += "v" + std::to_string(agreement_.enc) + " OK";
 	else s += "NO (" + agreement_.reason + ")";
 	s += ", compression " + agreement_.comp;
@@ -346,6 +367,8 @@ void LinkCrypto::frame_in(uint8_t type, const Bytes &body, std::string &out)
 	if (type == 'H') { handshake_in(body); return; }
 	if (type == 'C' && prot_ == Agreement::VERIFY) { clear_frame_in(body); return; }
 	if (type == 'D' && prot_ == Agreement::ENCRYPT) { record_data(body, out); return; }
+	if (prot_ == Agreement::OTP && (type == 'P' || type == 'A' || type == 'R')) { otp_frame_in(type, body); return; }
+	if (type == 'D' && prot_ == Agreement::OTP) { record_data_otp(body, out); return; }
 	fail("an unknown frame type from the other station", true);
 }
 
@@ -465,6 +488,129 @@ void LinkCrypto::record_data(const Bytes &body, std::string &out)
 	out += d;
 }
 
+// ---- OTP (one-time pad) ----
+
+std::unique_ptr<otp::PadStore> LinkCrypto::otp_store()
+{
+	return std::unique_ptr<otp::PadStore>(new otp::PadStore(otp::pads_root(cfg_.pad_dir), KeyStore::base_call(call_)));
+}
+
+otp::OtpSession::Codec LinkCrypto::otp_codec()
+{
+	otp::OtpSession::Codec c;
+	if (agreement_.comp == "zen1") {
+		Zstd *z = zs_.get();
+		c.comp = [z](const std::string &in, otp::Bytes &out) { return z->comp(in, out); };
+		c.decomp = [z](const uint8_t *p, size_t n, std::string &out, size_t max) { return z->decomp(p, n, out, max); };
+		c.reset_c = [z] { z->reset_c(); };
+		c.reset_d = [z] { z->reset_d(); };
+	}
+	return c;
+}
+
+void LinkCrypto::otp_start(double t)
+{
+	st_ = HANDSHAKE; t0_ = t;
+	mode_text_ = "one-time pad";
+	pattern_ = "OTP";
+	const std::string peer = KeyStore::base_call(call_);
+	auto ps = otp_store();
+	if (!caller_) { say("OTP: waiting for " + call_ + " to propose a pad (pads in " + ps->dir() + ")"); notify(); return; }
+	otp_unused_ = ps->unused();
+	otp_try_ = 0;
+	if (otp_unused_.empty()) { fail("no unused one-time pad for " + peer + " in " + ps->dir() + " (make and exchange one: signum --make-pad " + peer + ")", true); return; }
+	otp_propose_next();
+}
+
+void LinkCrypto::otp_propose_next()
+{
+	auto ps = otp_store();
+	while (otp_try_ < otp_unused_.size()) {
+		const std::string id = otp_unused_[otp_try_++];
+		if (!ps->exists(id) || ps->is_used(id)) continue;      // gone or used since we listed
+		otp_pad_id_ = id;
+		send_frame('P', Bytes(id.begin(), id.end()));
+		say("OTP: proposing pad " + id + " to " + call_);
+		notify();
+		return;
+	}
+	fail("no pad for " + KeyStore::base_call(call_) + " that " + call_ + " also holds unused: the link is ended (exchange a fresh pad)", true);
+}
+
+bool LinkCrypto::otp_open(const std::string &pad_id)
+{
+	auto ps = otp_store();
+	const std::string path = ps->dir() + "/" + pad_id;         // the path BEFORE marking used (rename moves it to used/)
+	otp_.reset(new otp::OtpSession());
+	std::string err;
+	if (!otp_->begin(path, otp_i_am_lower_, err)) { say("OTP: cannot open pad " + pad_id + ": " + err); otp_.reset(); return false; }
+	otp_->set_codec(otp_codec());
+	// Commit-ahead (invariant 1): mark the pad used, durably, BEFORE any of its bytes are transmitted. The open fd
+	// above survives the rename into used/, so reads keep working; a crash now can only waste this pad, never reuse it.
+	if (!ps->mark_used(pad_id)) { say("OTP: cannot mark pad " + pad_id + " used (commit-ahead); refusing to proceed"); otp_.reset(); return false; }
+	return true;
+}
+
+void LinkCrypto::otp_frame_in(uint8_t type, const Bytes &body)
+{
+	if (st_ != HANDSHAKE) { fail("an OTP handshake frame after the pad was agreed", true); return; }
+	const std::string id(body.begin(), body.end());
+	if (id.empty() || id.size() > 64) { fail("a bad pad id from the other station", true); return; }
+	for (char c : id) if (uint8_t(c) < 0x21 || uint8_t(c) > 0x7E || c == '/') { fail("a bad pad id from the other station", true); return; }
+
+	if (type == 'P') {                                         // the callee: a proposal from the caller
+		if (caller_) { fail("the other station proposed a pad, but this station is the caller", true); return; }
+		auto ps = otp_store();
+		if (ps->exists(id) && !ps->is_used(id)) {
+			if (!otp_open(id)) { fail("could not open the proposed pad " + id, true); return; }   // marks it used first
+			otp_pad_id_ = id;
+			send_frame('A', Bytes(id.begin(), id.end()));
+			say("OTP: accepted pad " + id + " from " + call_);
+			otp_secure();
+		} else {
+			send_frame('R', Bytes(id.begin(), id.end()));
+			say("OTP: pad " + id + " is not held unused here; refused, waiting for another proposal");
+			notify();
+		}
+		return;
+	}
+	if (type == 'A') {                                         // the caller: the proposal was accepted
+		if (!caller_) { fail("the other station accepted a pad, but this station is the callee", true); return; }
+		if (id != otp_pad_id_) { fail("the other station accepted a pad other than the one proposed", true); return; }
+		if (!otp_open(id)) { fail("could not open the agreed pad " + id, true); return; }
+		say("OTP: pad " + id + " agreed with " + call_);
+		otp_secure();
+		return;
+	}
+	// type == 'R': the caller's proposal was refused; walk to the next unused pad
+	if (!caller_) { fail("the other station refused a pad, but this station is the callee", true); return; }
+	if (id != otp_pad_id_) return;                             // a stale refusal, ignored
+	say("OTP: " + call_ + " does not hold pad " + id + " unused; trying the next");
+	otp_propose_next();
+}
+
+void LinkCrypto::otp_secure()
+{
+	st_ = SECURE;
+	hand_back_ = !caller_;
+	say("OTP ENCRYPTED: " + call_ + ", pad " + otp_pad_id_ + ", compression " + agreement_.comp +
+	    ". One-time-pad encryption (information-theoretically secure). " + std::to_string(otp_->tx_remaining()) + " pad bytes to send, " +
+	    std::to_string(otp_->rx_remaining()) + " to receive. When the pad runs out the link ends (never clear text).");
+	notify();
+	if (!pend_.empty()) pump();
+}
+
+void LinkCrypto::record_data_otp(const Bytes &body, std::string &out)
+{
+	if (st_ != SECURE || !otp_) { fail("an OTP record before the pad was agreed", true); return; }
+	const auto r = otp_->decrypt(body);
+	if (r.exhausted) { fail("the one-time pad for " + call_ + " is exhausted (receive); the link is ending, nothing passed on in clear", true); return; }
+	if (r.auth_fail) { fail("an OTP record failed authentication (altered, replayed, reordered, or the wrong pad): the link is ended; the record was not passed on", true); return; }
+	if (!r.ok) { fail("an OTP record could not be decompressed", true); return; }
+	rx_rec_++; rx_plain_ += r.plain.size();
+	out += r.plain;
+}
+
 void LinkCrypto::turns(double t)
 {
 	if (!modem_sending || !modem_break_in || !modem_changeover || t - turn_t_ < 1.0) return;
@@ -488,6 +634,7 @@ void LinkCrypto::pump()
 		std::deque<Done> d;
 		{ std::lock_guard<std::mutex> l(wm_); d.swap(done_); }
 		for (auto &x : d) {
+			if (x.exhausted) { fail("the one-time pad for " + call_ + " is fully used; the link is ending (no data goes out in clear)", true); return; }
 			if (!x.err.empty()) { fail(x.err, true); return; }
 			tx_rec_++; tx_plain_ += x.plain; tx_comp_ += x.comp; tx_chars_ += x.chars.size();
 			modem_send(x.chars);
@@ -532,6 +679,14 @@ auto LinkCrypto::make_record(const std::string &in) -> Done
 {
 	Done d;
 	try {
+		if (prot_ == Agreement::OTP) {
+			const auto e = otp_->encrypt(in);              // the worker alone touches otp_'s tx cursor and the compressor
+			if (e.exhausted) { d.exhausted = true; return d; }
+			if (!e.ok) { d.err = "the OTP record could not be made (the compressor or a pad read failed)"; return d; }
+			d.plain = in.size(); d.comp = e.body.size();
+			d.chars = frame_chars(code_, 'D', e.body);
+			return d;
+		}
 		Bytes pt(1, 0), c;
 		if (agreement_.comp == "zen1") {
 			if (!zs_->comp(in, c)) { d.err = "the compressor failed"; return d; }

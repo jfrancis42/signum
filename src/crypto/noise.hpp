@@ -16,7 +16,6 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -250,11 +249,6 @@ public:
 	}
 	// A fixed ephemeral key (the test vectors only).
 	void set_ephemeral(const Key32 &priv) { keypair_from_private(priv, e_); fixed_e_ = true; }
-	// Route the STATIC-key DH (ES/SE/SS) through an external provider instead of s_.priv — used when the static
-	// key lives in a hardware token (crypto/token.hpp): the private scalar never enters this process, only the DH
-	// result. Unset (the default) keeps the in-process x25519(s_.priv, ...). Set it before init(); in token mode
-	// pass a KeyPair with the public key and set=true but no private (it is used only to send 'S').
-	void set_static_dh(std::function<bool(const Key32 &pub, Key32 &out)> f) { static_dh_ = std::move(f); }
 	bool my_turn() const { return !done_ && (msg_ % 2 == 0) == init_; }
 	bool done() const { return done_; }
 	int message_index() const { return msg_; }
@@ -336,18 +330,15 @@ private:
 		bool ok = false;
 		switch (t) {
 		case EE: ok = x25519(e_.priv, re_, o); break;
-		case ES: ok = init_ ? (has_rs_ && x25519(e_.priv, rs_, o)) : static_dh(re_, o); break;
-		case SE: ok = init_ ? static_dh(re_, o) : (has_rs_ && x25519(e_.priv, rs_, o)); break;
-		case SS: ok = has_rs_ && static_dh(rs_, o); break;
+		case ES: ok = init_ ? (has_rs_ && x25519(e_.priv, rs_, o)) : (s_.set && x25519(s_.priv, re_, o)); break;
+		case SE: ok = init_ ? (s_.set && x25519(s_.priv, re_, o)) : (has_rs_ && x25519(e_.priv, rs_, o)); break;
+		case SS: ok = s_.set && has_rs_ && x25519(s_.priv, rs_, o); break;
 		default: break;
 		}
 		if (ok) ss_.mix_key(o.data(), 32);
 		wipe(o.data(), 32);
 		return ok;
 	}
-	// DH(static_private, pub): the token when set (the private is in hardware), else the in-process static key.
-	bool static_dh(const Key32 &pub, Key32 &out) { return static_dh_ ? static_dh_(pub, out) : (s_.set && x25519(s_.priv, pub, out)); }
-	std::function<bool(const Key32 &, Key32 &)> static_dh_;
 	Pattern pat_ = Pattern::NN;
 	bool init_ = false, done_ = false, psk_mode_ = false, fixed_e_ = false, has_rs_ = false, has_psk_ = false;
 	int msg_ = 0;

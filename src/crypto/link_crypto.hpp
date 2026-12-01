@@ -166,13 +166,6 @@ struct CryptoConfig {
 	Trust vtrust = Trust::STORED;        // verify's (--verify-trust; default stored)
 	bool compress = true;                // offer zstd+en1 in the capability record (both must offer it; else records go raw)
 	std::string pad_dir;                 // OTP: the pads root (--pad-dir; default ~/.config/signum/pads), per-peer subdir
-	// Hardware token for the static key (crypto/token.hpp): "" = software key; "pkcs11:<module>[?...]" a device;
-	// "mock" a software test double (uses station.key, honours token_pin/duress_phrase — for trying the UX).
-	std::string key_token;
-	std::string token_pin;               // the device PIN, to unlock at start (unattended) and for the duress substitution
-	std::string duress_phrase;           // entering this instead of the PIN brings the link up but covertly flags the peer
-	std::string token_fallback = "none"; // on token open failure: "none" (links fail until present) or "soft" (software key)
-	bool duress_session = false;         // runtime: this session was armed under duress (covert distress to the peer)
 	bool active() const { return on || verify || otp; }
 	bool encrypting() const { return on || otp; }   // data hidden (AES or OTP): the "never clear text" rule applies
 	Trust policy() const { return on ? trust : vtrust; }
@@ -298,12 +291,6 @@ private:
 	bool trust(const Key32 &rs);
 	void secure();
 	void record_data(const Bytes &body, std::string &out);
-	// Covert duress (crypto/token.hpp): when this station unlocked its token with the DURESS secret, it sends one
-	// encrypted 'U' marker right after the handshake (like the verify 'C' frame) — invisible on the air and
-	// authenticated. The far end sets peer_duress_ and raises the alarm; the local end stays silent so a coercer
-	// watching the screen sees a normal encrypted link.
-	void send_duress();
-	void duress_in(const Bytes &body);
 
 	// ---- OTP (one-time pad): the pad-ID handshake and the record path (otp_session.hpp, otp_pad.hpp) ----
 	// The handshake replaces Noise: pad possession is the authentication. The caller proposes its lowest unused
@@ -400,7 +387,6 @@ private:
 	std::string psk_name_;                               // the pre-shared key used: a call's own, or "*"
 	std::string last_fail_call_, last_fail_reason_;      // the last link's failure, kept until the next link
 	bool caller_ = false, peer_verified_ = false, discard_noted_ = false, have_peer_pub_ = false;
-	bool peer_duress_ = false;                            // the other station signalled it is under duress (covert)
 	Key32 peer_pub_{}, ik_pub_{};
 	ChangedKey changed_;
 	std::set<std::string> xx_next_;                      // stations whose last IK handshake they refused: XX next time

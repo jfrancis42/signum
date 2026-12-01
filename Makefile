@@ -9,7 +9,7 @@ CRYPTO   ?= no
 # Encryption (docs/md/encryption.md), opt-in: ./configure --enable-encryption (CRYPTO = yes) needs OpenSSL's
 # libcrypto and zstd; the default (CRYPTO = no) builds with no encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled
 # in with SIGNUM_CRYPTO (in DEFS).
-CRYPTO_LIBS ?= -lcrypto -lzstd -ldl
+CRYPTO_LIBS ?= -lcrypto -lzstd
 LIBS     ?= -lasound -lopus $(if $(filter yes,$(CRYPTO)),$(CRYPTO_LIBS))
 prefix     ?= /usr/local
 bindir     ?= $(prefix)/bin

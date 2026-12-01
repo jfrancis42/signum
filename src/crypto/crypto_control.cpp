@@ -61,25 +61,6 @@ std::string CryptoControl::enable_otp(const std::string &ack)
 	return "";
 }
 
-std::string CryptoControl::unlock(const std::string &secret)
-{
-	Token *t = keys.token();
-	if (!t) return "no hardware token is configured for the static key (it is in software; nothing to unlock)";
-	if (!t->present()) return "the token is not present: plug it in";
-	if (!cfg.duress_phrase.empty() && secret == cfg.duress_phrase) {   // covert duress: unlock with the real PIN, flag the peer
-		const auto u = cfg.token_pin.empty() ? t->unlock(secret) : t->unlock(cfg.token_pin);
-		if (!u.ok) return u.why.empty() ? "unlock failed" : u.why;
-		cfg.duress_session = true;                                     // do NOT reveal in the reply
-		if (link.changed) link.changed();
-		return "";
-	}
-	const auto u = t->unlock(secret);
-	if (!u.ok) return u.why.empty() ? "unlock failed" : u.why;
-	cfg.duress_session = u.is_duress;                                 // a normal unlock clears any prior duress state
-	if (link.changed) link.changed();
-	return "";
-}
-
 std::string CryptoControl::verify_text() const
 {
 	return std::string("identity check (verify) ON: every P2/P3 link checks the other Signum's key at link start (trust ") + trust_name(cfg.vtrust) + "), then the data goes in clear" +
@@ -175,17 +156,6 @@ std::string CryptoControl::command_(const std::string &arg_in)
 	if (s0 == "VERIFY") {
 		if (!s1.empty()) return err("VERIFY (no argument; the trust policy: TRUST VERIFY STORED|TOFU|VERIFIED)");
 		return res(enable_verify(), verify_text());
-	}
-	if (s0 == "UNLOCK") {
-		// Everything after "UNLOCK " is the secret (a PIN or a pass-phrase; it may contain spaces).
-		std::string sec;
-		size_t p = arg_in.find_first_not_of(" \t");
-		p = (p == std::string::npos) ? std::string::npos : arg_in.find_first_of(" \t", p);
-		if (p != std::string::npos) p = arg_in.find_first_not_of(" \t", p);
-		if (p != std::string::npos) sec = arg_in.substr(p);
-		if (sec.empty()) return err("UNLOCK <pin or pass-phrase>");
-		const std::string e = unlock(sec);
-		return e.empty() ? ok("token unlocked") : err(e);   // generic on success: a duress unlock looks identical
 	}
 	if (s0 == "SIGN") {
 		if (s1 != "ON" && s1 != "OFF") return err("SIGN ON or SIGN OFF");
@@ -362,16 +332,7 @@ std::string CryptoControl::status_json() const
 	j += "],\"psks\":[";
 	first = true;
 	for (auto &p : keys.psks()) { j += (first ? "" : ",") + std::string("{\"name\":") + q(p.first) + ",\"id\":" + q(psk_id(p.second)) + "}"; first = false; }
-	j += "]";                                        // close the psks array
-	// The hardware token holding the static key (null when the key is in software). Deliberately NO local duress
-	// flag here: a station under duress must look normal on its own screen; only the PEER's status shows it.
-	if (keys.token()) {
-		const Token *t = keys.token();
-		j += ",\"token\":{\"kind\":" + q(t->kind()) + ",\"present\":" + (t->present() ? "true" : "false") +
-		     ",\"needs_unlock\":" + (t->needs_unlock() ? "true" : "false") + ",\"ready\":" + (t->ready() ? "true" : "false") +
-		     ",\"needs_touch\":" + (t->needs_touch() ? "true" : "false") + "}";
-	} else j += ",\"token\":null";
-	j += ",\"link\":" + link.status_json() + "}";
+	j += "],\"link\":" + link.status_json() + "}";
 	return j;
 }
 

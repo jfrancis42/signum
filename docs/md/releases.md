@@ -3,32 +3,6 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## 1.7.0 (2026-12-01)
-
-**New: hold the station key in a hardware token (YubiKey / PKCS#11).** `--key-token
-pkcs11:/usr/lib/opensc-pkcs11.so` keeps this station's long-term X25519 static key in a device: the
-Noise handshake asks the token to do the three key operations that use the static key, so the **private
-key never enters Signum** and cannot be copied from a disk image or a backup. Optional PIN and
-touch-to-handshake. The module is loaded at run time (no new build dependency; a token station needs the
-`opensc` package). Works with encryption and the identity check (verify), not OTP. `--key-token mock` is
-a software test double for trying the workflow without a device.
-
-**New: a key-loss fallback, your choice per station.** Because the private key cannot be extracted, a
-lost token must never mean silence. Keep OTP pads or a pre-shared key with your contacts (neither uses
-the station key), or set `--key-token-fallback soft` to fall back to a software key for an unattended or
-gateway box; the default `none` keeps the key token-only and fails links until the token is back. The
-docs put this front and centre.
-
-**New: a covert duress signal.** `--duress-phrase` (or `CRYPTO UNLOCK <phrase>`): unlocking a link with
-the duress phrase brings it up looking completely normal on your own screen and on the air, but silently
-raises a **PEER UNDER DURESS** alarm on the *other* station's GUI, TUI and LCD. The marker rides inside
-the encrypted channel (invisible to an eavesdropper); your data stays genuine.
-
-All three front ends show "key in token" and the peer-duress alarm. Like the rest of the encryption
-feature it is build-time opt-in (`./configure --enable-encryption`), illegal on the amateur bands, and
-Signum-to-Signum only. New chapter: [Hardware tokens](token.md); options `--key-token`, `--token-pin`,
-`--duress-phrase`, `--key-token-fallback`.
-
 ## 1.6.0 (2026-11-30)
 
 **New: one-time-pad encryption (OTP).** A second encryption mode, `--encryption otp`, that protects a link with

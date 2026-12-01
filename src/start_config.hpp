@@ -96,10 +96,6 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"encryption-compression", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"pad-dir", StartOpt::PATH, 0, 0, nullptr},
-	    {"key-token", StartOpt::TEXT, 0, 0, nullptr},
-	    {"token-pin", StartOpt::SECRET, 0, 0, nullptr},
-	    {"duress-phrase", StartOpt::SECRET, 0, 0, nullptr},
-	    {"key-token-fallback", StartOpt::CHOICE, 0, 0, "none|soft"},
 #endif
 	};
 	return t;

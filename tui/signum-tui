@@ -557,7 +557,7 @@ def crypto_line(c):
         seg = [("OTP ENCRYPTED", "green"), (f" {lk.get('call', '')}  pad {o.get('pad', '')}  ", None),
                (f"{pct}% pad left", "red" if pct <= 10 else None)]
     elif state == "secure":
-        seg = [("ENCRYPTED", "green"), (f" {lk.get('call', '')} {lk.get('pattern', '')}" + ("  key in token" if lk.get("token") else "") + f"  SAS {lk.get('sas', '')}  key ", None),
+        seg = [("ENCRYPTED", "green"), (f" {lk.get('call', '')} {lk.get('pattern', '')}  SAS {lk.get('sas', '')}  key ", None),
                ("verified" if lk.get("peer_verified") else "NOT verified", "green" if lk.get("peer_verified") else "yellow")]
     elif state == "verified":
         seg = [("VERIFIED, IN CLEAR", "green"), (f" {lk.get('call', '')} {lk.get('pattern', '')}" + (" signed" if lk.get("signed") else "") + f"  SAS {lk.get('sas', '')}  key ", None),
@@ -566,8 +566,6 @@ def crypto_line(c):
         seg = [("FAILED", "red"), (": " + (lk.get("reason") or "") + " (link ended, nothing sent in clear)", "red")]
     else:
         seg = [(state.upper(), None)]
-    if lk.get("peer_duress"):            # the other station signalled coercion (covert): a loud, unmissable alarm
-        seg = [("*** PEER UNDER DURESS *** ", "red")] + seg
     n = len(c.get("received") or [])
     if n:
         seg.append((f"  {n} key{'s' if n > 1 else ''} received: CRYPTO RECEIVED", "yellow"))

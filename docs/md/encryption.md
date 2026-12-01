@@ -35,10 +35,6 @@ file of random bytes instead of the AES/key-exchange scheme described here. It h
 `NOT-AMATEUR` acknowledgement and the same never-clear-text rule, but a different setup (you exchange
 pads out of band instead of keys). It is a separate chapter: [One-time-pad encryption](otp.md).
 
-The station key described here (and the verify key) can also live in a **hardware token** (a YubiKey or
-any PKCS#11 device) so the private key never leaves the device, with an optional **covert duress
-signal** — see [Hardware tokens](token.md). Set up a key-loss fallback first (that chapter explains).
-
 ## Verify: identity check without encryption
 
 `--encryption verify` (console `CRYPTO VERIFY`, the GUI's **Protection: Verify**) runs the same

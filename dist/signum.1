@@ -277,24 +277,6 @@ Make a one-time pad for PEER from the system CSPRNG, print its id, and exit. Wit
 BYTES (k/m/g suffix; default 1 MiB) and \fB\-\-pad\-id\fR NAME (default the next number). Copy the
 exact file to PEER out of band \(em never over the radio; each pad is single-use.
 .TP
-.BI \-\-key\-token " SPEC"
-Hold this station's static key in a hardware token (encryption/verify only; the private key never
-enters this process). SPEC: \fBpkcs11:/path/to/module.so\fR[?serial=&id=&label=] (needs the opensc
-package at run time), \fBmock\fR (a software test double), or \fBsoft\fR/unset (the software key).
-See docs/md/token.md, which also explains the key-loss fallback \(em set one up first.
-.TP
-.BI \-\-token\-pin " PIN"
-Unlock the token at start (unattended); also the PIN for the duress substitution. Live unlock instead:
-\fBCRYPTO UNLOCK\fR <pin> at the console or GUI.
-.TP
-.BI \-\-duress\-phrase " PHRASE"
-Unlocking with this instead of the PIN brings the link up normally but COVERTLY flags the peer as
-under duress (invisible on the air and on your own screen).
-.TP
-.BI \-\-key\-token\-fallback " none|soft"
-On a token that will not open: none (default; links needing the static key fail until it is present \(em
-switch to OTP or a pre-shared key) or soft (fall back to the software key, if any).
-.TP
 .B \-\-keygen, \-\-show\-key
 Make this station's key pair if it has none, or show it; print the public
 key and its fingerprint, and exit.

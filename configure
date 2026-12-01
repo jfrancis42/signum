@@ -124,7 +124,7 @@ C
 	if [ -n "$PKG" ] && $PKG --exists 'libzstd >= 1.4.0' 2>/dev/null; then zcf=$($PKG --cflags libzstd); zlibs=$($PKG --libs libzstd); fi
 	if $CXX $CXXFLAGS $zcf $LDFLAGS "$t/z.cpp" -o "$t/z" $zlibs >/dev/null 2>&1; then echo yes
 	else echo no; fail "zstd (1.4 or later) not found, needed for encryption. Install libzstd-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), libzstd-devel (Fedora) or zstd (Arch), or build without encryption: ./configure without --enable-encryption"; fi
-	ccf="$ocf $zcf" clibs="$olibs $zlibs -ldl"      # -ldl: the PKCS#11 token backend dlopen's its module (a no-op on glibc >= 2.34)
+	ccf="$ocf $zcf" clibs="$olibs $zlibs"
 else
 	echo "encryption: not built (./configure --enable-encryption to build it)"
 fi

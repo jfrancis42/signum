@@ -34,12 +34,10 @@
 #include <cstring>
 #include <ctime>
 #include <map>
-#include <memory>
 #include <string>
 #include <vector>
 
 #include "noise.hpp"
-#include "token.hpp"
 
 namespace signum::crypto {
 
@@ -145,23 +143,11 @@ public:
 
 	bool has_key() const { return me_.set; }
 	const KeyPair &me() const { return me_; }
-	// A hardware token (crypto/token.hpp) that holds this station's static private key: the private scalar
-	// stays in the device and only its public key (cached in me_) and the DH result (via token()->ecdh) cross
-	// the boundary. Unset: the key is the software one in station.key (SoftToken behaviour). token_backed():
-	// a token is configured. The handshake routes its static-key DH through token() (link_crypto).
-	void set_token(std::unique_ptr<Token> t)
-	{
-		token_ = std::move(t);
-		if (token_ && token_->has_pub()) { me_.pub = token_->static_pub(); me_.priv = Key32{}; me_.set = true; }
-	}
-	Token *token() const { return token_.get(); }
-	bool token_backed() const { return token_ != nullptr; }
 	// A new key pair (replacing the old only with force); "" or why not.
 	std::string generate(bool force);
 	std::string set_private(const Key32 &priv);
 	std::string public_block(const std::string &call, const char *eol = "\n") const { return me_.set ? make_block({"PUBLIC KEY", call, me_.pub}, eol) : std::string(); }
-	// No private block for a token-backed key: the private scalar is in the device, not here.
-	std::string private_block() const { return (me_.set && !token_backed()) ? make_block({"PRIVATE KEY", "", me_.priv}) : std::string(); }
+	std::string private_block() const { return me_.set ? make_block({"PRIVATE KEY", "", me_.priv}) : std::string(); }
 
 	// Peers. The lookup takes the call as the link names it, then without an SSID.
 	const Peer *peer(const std::string &call) const
@@ -303,7 +289,6 @@ private:
 	std::string dir_, lock_err_;
 	int lock_fd_ = -1;
 	KeyPair me_;
-	std::unique_ptr<Token> token_;        // set: the static key is held in a hardware token (the private never enters this process)
 	std::map<std::string, Peer> peers_, received_;
 	std::map<std::string, Key32> psks_;
 };

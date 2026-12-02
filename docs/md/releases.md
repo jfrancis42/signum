@@ -3,6 +3,22 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.10.0 (2026-12-01)
+
+**New: built-in keyboard-to-keyboard chat (the Chat tab).** Short text messages between two stations over the
+link, the way phone texts work — one-to-one, named by call sign, kept per station and reloaded. A message
+typed while no link is up waits queued and goes at the next connect; each shows what became of it (**queued →
+sent → delivered**, or **failed** after several links with no acknowledgement), and incoming messages appear
+as they arrive. **Call** a station or turn on **Listen for calls**; **Hang up** ends it gracefully. While a
+chat is up Signum turns on automatic changeover so the link turns around for the other side's messages and
+acknowledgements. Histories live under `$XDG_STATE_HOME/signum/chat` (one `chat.jsonl` per peer).
+
+It is **wire-compatible with [`hf-chat`](https://github.com/jfrancis42/hf-tools)**: a Signum chat user and an
+`hf-chat` user can talk to each other on the air (verified frame-exact and in a live session against the real
+`hf-chat`). Options: `--chat-dir DIR`, `--chat-listen [on|off]`. New chapter: [Chat](chat.md). (Build note:
+Signum now also needs **zlib** — `zlib1g-dev` on Debian/Ubuntu/Raspberry Pi OS, `zlib` on Arch — for the
+chat framing.)
+
 ## 1.9.0 (2026-12-01)
 
 **New: Signum runs its own `rigctld`, for any radio — no separate rigctld service to install.**

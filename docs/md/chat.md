@@ -1,0 +1,68 @@
+# Chat
+
+Signum has a built-in **keyboard-to-keyboard chat** — short text messages between two stations over an HF
+link, the way phone texts work, with the radio as the only path. It is the **Chat** tab in the web GUI, and
+it is **wire-compatible with [`hf-chat`](https://github.com/jfrancis42/hf-tools)**: a Signum chat user and an
+`hf-chat` user can talk to each other on the air.
+
+It is one-to-one: a conversation is with one other station, named by its call sign, kept on disk per station
+and reloaded — stop, come back next week, read and continue it. A message you type while no link is up waits
+in the queue and goes at the next connect; you never have to be linked to write.
+
+## The Chat tab
+
+- **Conversations** are listed on the left, newest first, with the last message and an unread count. Click one
+  to read it.
+- **Call a station:** type its call sign and press **Call**. Signum places the call and, once the link is up,
+  the two stations exchange whatever each has queued.
+- **Listen for calls:** tick **Listen for calls** and Signum answers an incoming chat call and chats with it.
+- **Type a message** in the box and press **Enter** (or **Send**). It is stored at once and sent on the link;
+  if no link is up it waits in the queue.
+- **Hang up** ends the chat gracefully (the acknowledgements are awaited, then the link is dropped).
+
+Each message of yours shows what became of it:
+
+| Status | Meaning |
+|---|---|
+| **queued** | written, waiting for a link |
+| **sent** | handed to the modem on a link |
+| **delivered** | the other station stored it and acknowledged it |
+| **failed** | it went out on several links and was never acknowledged |
+
+A message from the other station is shown as it arrives.
+
+## How it works
+
+Chat rides the station's ordinary P1/P2/P3 ARQ link. Each message is framed with its own id, numbered, and
+**acknowledged** — "delivered" means the other program stored it and said so, not merely that the modem
+carried the bytes. A message lost when a link drops stays queued and goes again at the next link; after a few
+tries without an acknowledgement it is marked failed. While a chat is up Signum turns on **automatic
+changeover** (as the VARA and ARDOP host interfaces do) so the link turns around for the other side's messages
+and acknowledgements, and puts the setting back when the chat ends.
+
+Histories are kept per call sign under `$XDG_STATE_HOME/signum/chat` (else `~/.local/state/signum/chat`), one
+`chat.jsonl` per peer — the **same format `hf-chat` uses**, so the two programs can share a history directory.
+
+**Chat owns the link while a conversation is up.** Do not run it at the same time as Pat (or another host
+program) driving the same link: use the station for chat, or for Pat, not both at once. Chat stays out of the
+way until you call someone or turn on Listen, so a Pat session or a manual terminal QSO is untouched by it.
+
+**No protection.** Messages go over the air as the modem carries them: not encrypted and not authenticated
+beyond the call sign.
+
+## Interop with hf-chat
+
+The on-air protocol is `hf-chat`'s, so either program can call or answer the other. On the `hf-chat` side,
+point it at Signum as its modem — for example an ARDOP link, `hf-chat --modem 'ardop://127.0.0.1:8515?call=N0AAA' N0GQ`
+(Signum's [ARDOP host interface](connections.md)) — and chat with a Signum station running the Chat tab, or the
+reverse. Both sides see the same queued / sent / delivered / received and the same histories.
+
+## Options
+
+| Option | Effect |
+|---|---|
+| `--chat-dir DIR` | where the per-call-sign histories live (default `$XDG_STATE_HOME/signum/chat`, else `~/.local/state/signum/chat`) |
+| `--chat-listen [on\|off]` | accept incoming chat calls from the start (the Chat tab toggles it too) |
+
+Chat is part of the web GUI, so it needs the WebSocket front end (it is on by default; `--no-ws` turns the
+whole front end, chat included, off).

@@ -46,6 +46,8 @@ What Signum needs, for building it on any distribution.
 | GNU make | building | `make` | `make` | `make` | `make` |
 | pkg-config | building (optional: `configure` finds the libraries without it too) | `pkg-config` | `pkg-config` | `pkgconf-pkg-config` | `pkgconf` |
 | ALSA headers and library | building and running (sound) | `libasound2-dev` | `libasound2-dev` | `alsa-lib-devel` | `alsa-lib` |
+| Opus (libopus) | building and running (RX-audio monitoring) | `libopus-dev` | `libopus-dev` | `opus-devel` | `opus` |
+| zlib | building and running (the chat framing) | `zlib1g-dev` | `zlib1g-dev` | `zlib-devel` | `zlib` |
 | OpenSSL 3 (libcrypto) | encryption: building and running (only with `--enable-encryption`) | `libssl-dev` | `libssl-dev` | `openssl-devel` | `openssl` |
 | zstd | encryption: building and running (only with `--enable-encryption`) | `libzstd-dev` | `libzstd-dev` | `libzstd-devel` | `zstd` |
 | `setcap`, `getcap` | real-time priority (recommended) | `libcap2-bin` | `libcap2-bin` | `libcap` | `libcap` |
@@ -57,7 +59,7 @@ What Signum needs, for building it on any distribution.
 On Arch the headers come with the libraries; elsewhere the `-dev` / `-devel`
 package pulls in the library itself. On a computer that only **runs** a
 Signum built elsewhere, the libraries are enough (Debian 13:
-`libasound2t64`; Debian 12 and Ubuntu 22.04: `libasound2`; for an
+`libasound2t64 libopus0 zlib1g`; Debian 12 and Ubuntu 22.04: `libasound2 libopus0 zlib1g`; for an
 encryption build also `libssl3t64 libzstd1` / `libssl3 libzstd1`), plus `libcap2-bin` and `alsa-utils`.
 
 ### One command per distribution
@@ -66,21 +68,21 @@ encryption build also `libssl3t64 libzstd1` / `libssl3 libzstd1`), plus `libcap2
 later, Linux Mint 21 or later (and LMDE 6):**
 
 ```
-sudo apt install g++ make pkg-config libasound2-dev libcap2-bin alsa-utils python3
+sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev libcap2-bin alsa-utils python3
 sudo apt install libhamlib-utils python3-websocket          # optional
 ```
 
 **Fedora:**
 
 ```
-sudo dnf install gcc-c++ make pkgconf-pkg-config alsa-lib-devel libcap alsa-utils python3
+sudo dnf install gcc-c++ make pkgconf-pkg-config alsa-lib-devel opus-devel zlib-devel libcap alsa-utils python3
 sudo dnf install hamlib python3-websocket-client             # optional
 ```
 
 **Arch Linux** (and derivatives such as Omarchy, Manjaro, EndeavourOS):
 
 ```
-sudo pacman -S --needed gcc make pkgconf alsa-lib libcap alsa-utils python
+sudo pacman -S --needed gcc make pkgconf alsa-lib opus zlib libcap alsa-utils python
 sudo pacman -S --needed hamlib python-websocket-client       # optional
 ```
 

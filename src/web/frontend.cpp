@@ -33,6 +33,7 @@
 
 #include "../tnc_core.hpp"
 #include "ws_server.hpp"
+#include "../chat/chat_iface.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #include "../util/opus_tap.hpp"
@@ -52,6 +53,8 @@ struct Options {
 	int port = 8770;
 	std::string web_auth, ws_auth;     // "user:pass", "" = open
 	std::string gui;                   // directory served over HTTP ("" = found at start)
+	std::string chat_dir;              // --chat-dir: where chat histories live ("" = default state dir)
+	bool chat_listen = false;          // --chat-listen: accept incoming chat calls at start
 } opt;
 
 bool read_cred_file(const std::string &path, std::string &out, std::string &err)
@@ -183,6 +186,7 @@ public:
 	double rig_gain = 0;                      // and the TX gain it chose (rig_gain_set: to apply)
 	bool rig_gain_set = false;
 	radio::ic7300::power::Drive rig_drive;    // and the live drive (TX gain, PSKAmpl)
+	signum::ChatIface chat_;                  // native keyboard-to-keyboard chat (the Chat tab), over the link
 
 	bool start(Core &c, std::string &err)
 	{
@@ -208,6 +212,17 @@ public:
 			ws.post("monitor", "{\"type\":\"monitor\",\"t\":" + num(now_s()) + ",\"who\":" + jsonm::quote(who) + ",\"text\":" + jsonm::quote(text) + "}");
 		});
 		c.on_audio([this](const int16_t *rxs, const int16_t *, size_t n) { audio(rxs, n); });
+		// native chat (the Chat tab): histories under $XDG_STATE_HOME/signum/chat (or ~/.local/state/...).
+		{
+			const char *xs = std::getenv("XDG_STATE_HOME"), *h = std::getenv("HOME");
+			chat_.root = opt.chat_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/chat" : h ? std::string(h) + "/.local/state/signum/chat" : "chat") : opt.chat_dir;
+			chat_.on_event = [this](const std::string &kind, const std::string &json) {
+				ws.post("chat", "{\"type\":\"chat\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
+			};
+			std::string cerr;
+			chat_.start(c, cerr);
+			if (opt.chat_listen) chat_.set_listen(true);
+		}
 		return true;
 	}
 
@@ -227,6 +242,7 @@ public:
 		std::vector<wss::Inbound> in;
 		ws.take(in);
 		for (auto &m : in) handle(m);
+		chat_.pump();                              // native chat: feed/tick the session, drive calls/listen
 		// the stream clients' output: raw (shell) or as term messages (the web terminal)
 		for (auto &kv : cl) {
 			Client &c = kv.second;
@@ -694,6 +710,26 @@ private:
 			result("calling " + call);
 			return;
 		}
+		// ---- native chat (the Chat tab) ----
+		if (type == "chat_state") {
+			send("{\"type\":\"chat\",\"event\":\"state\",\"data\":" + chat_.state_json() + "}");
+			send("{\"type\":\"chat\",\"event\":\"conversations\",\"data\":" + chat_.conversations_json() + "}");
+			return;
+		}
+		if (type == "chat_list") { send("{\"type\":\"chat\",\"event\":\"conversations\",\"data\":" + chat_.conversations_json() + "}"); return; }
+		if (type == "chat_history") {
+			const std::string peer = v.str("peer");
+			send("{\"type\":\"chat\",\"event\":\"history\",\"peer\":" + jsonm::quote(peer) + ",\"data\":" + chat_.history_json(peer, int(v.num("limit", 500))) + "}");
+			return;
+		}
+		if (type == "chat_send") {
+			const std::string why = chat_.type(v.str("peer"), v.str("text"));   // UTF-8 end to end
+			result(why.empty() ? "" : why, why.empty());
+			return;
+		}
+		if (type == "chat_call") { const std::string why = chat_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
+		if (type == "chat_listen") { chat_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
+		if (type == "chat_hangup") { chat_.hangup(); result("ending the chat"); return; }
 		if (type == "disconnect") { core->disconnect(); result("disconnecting"); return; }
 		if (type == "abort") { core->abort(); result("aborted"); return; }
 		if (type == "send") { core->send(utf8_to_latin1(v.str("text"))); result(""); return; }
@@ -890,6 +926,12 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--gui") { arg_value(i, argc, argv, opt.gui); return true; }
+	if (a == "--chat-dir") { arg_value(i, argc, argv, opt.chat_dir); return true; }
+	if (a == "--chat-listen") {
+		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.chat_listen = !std::strcmp(argv[++i], "on");
+		else opt.chat_listen = true;
+		return true;
+	}
 	return false;
 }
 
@@ -902,7 +944,10 @@ void frontend_usage(FILE *f)
 	             "  --web-auth USER:PASS    a login for the GUI pages (HTTP Basic); default open\n"
 	             "  --ws-auth USER:PASS     a login for the WebSocket API and /shell; default open\n"
 	             "  --web-auth-file F, --ws-auth-file F   the same, from the first non-# line of a file\n"
-	             "  --gui DIR               the directory served over HTTP (default: www/ beside the binary)\n");
+	             "  --gui DIR               the directory served over HTTP (default: www/ beside the binary)\n"
+	             "  --chat-dir DIR          where native chat keeps its per-callsign histories (default:\n"
+	             "                          $XDG_STATE_HOME/signum/chat, else ~/.local/state/signum/chat)\n"
+	             "  --chat-listen [on|off]  accept incoming chat calls at start (the GUI's Chat tab toggles it)\n");
 }
 
 bool frontend_start(Core &core, std::string &err)

@@ -99,6 +99,16 @@ if [ -n "$PKG" ] && $PKG --exists opus 2>/dev/null; then pcf=$($PKG --cflags opu
 if $CXX $CXXFLAGS $pcf $LDFLAGS "$t/o.cpp" -o "$t/o" $plibs >/dev/null 2>&1; then echo yes
 else echo no; fail "Opus headers or library not found (needed for RX-audio monitoring). Install libopus-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), opus-devel (Fedora) or opus (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
 
+printf 'checking for zlib (zlib.h, -lz)... '
+cat > "$t/zl.cpp" <<'C'
+#include <zlib.h>
+int main() { unsigned char b[4] = {1, 2, 3, 4}; uLongf n = 16; unsigned char o[16]; return (compress2(o, &n, b, 4, 9) == Z_OK && crc32(0L, b, 4)) ? 0 : 1; }
+C
+zlcf= zllibs=-lz
+if [ -n "$PKG" ] && $PKG --exists zlib 2>/dev/null; then zlcf=$($PKG --cflags zlib); zllibs=$($PKG --libs zlib); fi
+if $CXX $CXXFLAGS $zlcf $LDFLAGS "$t/zl.cpp" -o "$t/zl" $zllibs >/dev/null 2>&1; then echo yes
+else echo no; fail "zlib not found (needed for native chat's framing). Install zlib1g-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), zlib-devel (Fedora) or zlib (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
+
 ccf= clibs=
 if [ "$crypto" = yes ]; then
 	printf 'checking for OpenSSL 3 libcrypto (X25519, AES-256-GCM)... '
@@ -132,9 +142,9 @@ fi
 cat > config.mk <<M
 # written by ./configure; delete it to go back to the Makefile's defaults
 CXX      = $CXX
-CXXFLAGS = $CXXFLAGS $acf $pcf $ccf
+CXXFLAGS = $CXXFLAGS $acf $pcf $zlcf $ccf
 LDFLAGS  = $LDFLAGS
-LIBS     = $alibs $plibs $clibs
+LIBS     = $alibs $plibs $zllibs $clibs
 CRYPTO   = $crypto
 CRYPTO_LIBS = $clibs
 prefix     = $prefix

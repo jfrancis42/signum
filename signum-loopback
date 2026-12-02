@@ -101,15 +101,16 @@ start() {
 		[ -z "$busy" ] || { echo "signum-loopback: port $port is in use"; exit 1; }
 	done
 	# --key-dir exists only in a build with encryption (./configure --enable-encryption)
-	local keys=()
+	local keys=() chat=()
 	for s in A B; do
-		keys=()
+		keys=() chat=()
 		"$bin" --help 2>&1 | grep -q -- '--key-dir' && keys=(--key-dir "$statedir/$s/keys")
+		"$bin" --help 2>&1 | grep -q -- '--chat-dir' && chat=(--chat-dir "$statedir/$s/chat")
 		if [ $s = A ]; then call=$callA dev=0 ws=8771 tn=3001 vp=8300; else call=$callB dev=1 ws=8772 tn=3002 vp=8302; fi
 		pty=/tmp/ttysignum$s
 		sd=$statedir/$s
 		mkdir -p "$sd/keys" && chmod 700 "$sd" "$sd/keys"
-		nohup setsid "$bin" --config "$sd/signum.conf" "${keys[@]}" \
+		nohup setsid "$bin" --config "$sd/signum.conf" "${keys[@]}" "${chat[@]}" \
 			--call "$call" --alsa "plughw:CARD=Loopback,DEV=$dev,SUBDEV=0" --ptt none --no-autocal \
 			--ws "127.0.0.1:$ws" --telnet "$tn" --vara "$vp" --pty "$pty" "${extra[@]}" \
 			> "$logdir/loopback-$s.log" 2>&1 < /dev/null &

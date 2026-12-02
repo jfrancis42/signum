@@ -1,0 +1,70 @@
+# File sync
+
+Signum has a built-in **file sync** — a folder kept identical at two stations over the radio link, the way a
+cloud folder stays the same on two computers, with the HF link as the only path. It is the **Sync** tab in the
+web GUI, and it is **wire-compatible with [`hf-sync`](https://github.com/jfrancis42/hf-tools)**: a Signum
+station and an `hf-sync` station can keep a folder in step with each other on the air.
+
+It is **per-peer**: one folder per station you sync with, named by that station's call sign:
+
+```
+~/.local/state/signum/sync/N0BBB/     at N0GQ: the files shared with N0BBB
+~/.local/state/signum/sync/N0AAA/     at N0BBB: the same files, shared with N0AAA
+```
+
+Either side may add, change or delete files at any time. A sync calls the other station (or waits for its
+call), compares the two folders, moves only what changed — in both directions — and ends.
+
+## The Sync tab
+
+- The **folders** you sync with are listed on the left (one per peer), with their file count and size.
+- **Call & sync:** type a call sign and press **Call & sync**. If no link is up, Signum connects on the
+  **radio's current frequency** (a `C <callsign>`, exactly like the Chat tab) and syncs. (Calling on a
+  frequency designated per station, and a time-of-day schedule the two radios step through together, are
+  planned.)
+- **Listen for sync calls:** tick it and Signum answers an incoming sync call.
+- **Stop** ends the current sync (a dropped sync is safe: no file is half-written).
+- While a sync runs, a **progress bar**, the **bytes moved and the rate**, an **ETA**, and the counts of files
+  sent / received / found locally are shown live.
+
+## How it works, and what it is built for
+
+- **Three-way compare.** Against the last agreed state, edits, new files and deletions go over; a file changed
+  at **both** stations since the last sync is never lost — both versions are kept (`name (conflicted copy from
+  CALL date).ext`); an edit beats a deletion.
+- **Do not send what the other side already has.** The stations first exchange a short list of what changed.
+  A file whose content the other station already holds — moved, renamed, reverted, restored — is taken from
+  its folder or its **sync cache** by hash, with **no transfer**. An edited file goes as the **difference**
+  from the version the other side has. The rest is **compressed** (zlib or LZMA, whichever is smaller) when
+  that helps.
+- **Content, not timestamps.** A file counts as changed only when its content changed; touching a file sends
+  nothing. Sub-folders at any depth, empty ones included.
+- **Exact files.** Every file is checked end to end by its SHA-256 hash before it replaces anything, and
+  written atomically (the reader sees the old file or the new one, never half of it).
+- **Links that drop.** A file is either untouched or completely replaced. (Resuming a half-finished transfer
+  across a dropped link is a planned refinement; today a drop restarts that one file next run.)
+
+The sync cache lives beside the folder (`~/.local/state/signum/sync/.hf-sync/<PEER>/`) and holds content by
+hash, so a move, rename, revert or restore never crosses the link again.
+
+**Sync owns the link while it runs.** Do not run it at the same time as Pat (or the Chat tab) on the same
+link. It sets automatic changeover (PDuplex 1) while it runs and puts the setting back after. **No
+protection:** files and names go over the air as the modem carries them, not encrypted, authenticated only by
+the call sign.
+
+## Interop with hf-sync
+
+The on-air protocol is `hf-sync`'s (same framing, three-way merge, delta, compression and session), verified
+against the real program: a Signum station and an `hf-sync` station sync a folder either way, and the two keep
+the **same per-peer layout** (so a Signum `~/.local/state/signum/sync` and an `hf-sync` `~/hf-sync` tree can
+even be the same directory).
+
+## Options
+
+| Option | Effect |
+|---|---|
+| `--sync-dir DIR` | where the per-peer folders live (default `$XDG_STATE_HOME/signum/sync`, else `~/.local/state/signum/sync`) |
+| `--sync-listen [on\|off]` | accept incoming sync calls from the start (the Sync tab toggles it too) |
+
+Sync is part of the web GUI, so it needs the WebSocket front end (on by default; `--no-ws` turns it, and the
+whole front end, off).

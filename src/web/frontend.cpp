@@ -34,6 +34,7 @@
 #include "../tnc_core.hpp"
 #include "ws_server.hpp"
 #include "../chat/chat_iface.hpp"
+#include "../sync/sync_iface.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #include "../util/opus_tap.hpp"
@@ -55,6 +56,8 @@ struct Options {
 	std::string gui;                   // directory served over HTTP ("" = found at start)
 	std::string chat_dir;              // --chat-dir: where chat histories live ("" = default state dir)
 	bool chat_listen = false;          // --chat-listen: accept incoming chat calls at start
+	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = default state dir)
+	bool sync_listen = false;          // --sync-listen: accept incoming sync calls at start
 } opt;
 
 bool read_cred_file(const std::string &path, std::string &out, std::string &err)
@@ -187,6 +190,7 @@ public:
 	bool rig_gain_set = false;
 	radio::ic7300::power::Drive rig_drive;    // and the live drive (TX gain, PSKAmpl)
 	signum::ChatIface chat_;                  // native keyboard-to-keyboard chat (the Chat tab), over the link
+	signum::SyncIface sync_;                  // Dropbox-like file sync (the Sync tab), over the link
 
 	bool start(Core &c, std::string &err)
 	{
@@ -223,6 +227,17 @@ public:
 			chat_.start(c, cerr);
 			if (opt.chat_listen) chat_.set_listen(true);
 		}
+		// file sync (the Sync tab): folders under $XDG_STATE_HOME/signum/sync (or ~/.local/state/...).
+		{
+			const char *xs = std::getenv("XDG_STATE_HOME"), *h = std::getenv("HOME");
+			sync_.root = opt.sync_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/sync" : h ? std::string(h) + "/.local/state/signum/sync" : "sync") : opt.sync_dir;
+			sync_.on_event = [this](const std::string &kind, const std::string &json) {
+				ws.post("sync", "{\"type\":\"sync\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
+			};
+			std::string serr;
+			sync_.start(c, serr);
+			if (opt.sync_listen) sync_.set_listen(true);
+		}
 		return true;
 	}
 
@@ -243,6 +258,7 @@ public:
 		ws.take(in);
 		for (auto &m : in) handle(m);
 		chat_.pump();                              // native chat: feed/tick the session, drive calls/listen
+		sync_.pump();                              // file sync: feed/tick the session, drive calls/listen
 		// the stream clients' output: raw (shell) or as term messages (the web terminal)
 		for (auto &kv : cl) {
 			Client &c = kv.second;
@@ -730,6 +746,16 @@ private:
 		if (type == "chat_call") { const std::string why = chat_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		if (type == "chat_listen") { chat_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
 		if (type == "chat_hangup") { chat_.hangup(); result("ending the chat"); return; }
+		// ---- file sync (the Sync tab) ----
+		if (type == "sync_state") {
+			send("{\"type\":\"sync\",\"event\":\"state\",\"data\":" + sync_.state_json() + "}");
+			send("{\"type\":\"sync\",\"event\":\"folders\",\"data\":" + sync_.folders_json() + "}");
+			return;
+		}
+		if (type == "sync_list") { send("{\"type\":\"sync\",\"event\":\"folders\",\"data\":" + sync_.folders_json() + "}"); return; }
+		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
+		if (type == "sync_listen") { sync_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
+		if (type == "sync_stop") { sync_.stop_sync(); result("stopping the sync"); return; }
 		if (type == "disconnect") { core->disconnect(); result("disconnecting"); return; }
 		if (type == "abort") { core->abort(); result("aborted"); return; }
 		if (type == "send") { core->send(utf8_to_latin1(v.str("text"))); result(""); return; }
@@ -932,6 +958,12 @@ bool frontend_arg(int &i, int argc, char **argv)
 		else opt.chat_listen = true;
 		return true;
 	}
+	if (a == "--sync-dir") { arg_value(i, argc, argv, opt.sync_dir); return true; }
+	if (a == "--sync-listen") {
+		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.sync_listen = !std::strcmp(argv[++i], "on");
+		else opt.sync_listen = true;
+		return true;
+	}
 	return false;
 }
 
@@ -947,7 +979,10 @@ void frontend_usage(FILE *f)
 	             "  --gui DIR               the directory served over HTTP (default: www/ beside the binary)\n"
 	             "  --chat-dir DIR          where native chat keeps its per-callsign histories (default:\n"
 	             "                          $XDG_STATE_HOME/signum/chat, else ~/.local/state/signum/chat)\n"
-	             "  --chat-listen [on|off]  accept incoming chat calls at start (the GUI's Chat tab toggles it)\n");
+	             "  --chat-listen [on|off]  accept incoming chat calls at start (the GUI's Chat tab toggles it)\n"
+	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default:\n"
+	             "                          $XDG_STATE_HOME/signum/sync, else ~/.local/state/signum/sync)\n"
+	             "  --sync-listen [on|off]  accept incoming sync calls at start (the GUI's Sync tab toggles it)\n");
 }
 
 bool frontend_start(Core &core, std::string &err)

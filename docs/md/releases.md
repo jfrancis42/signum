@@ -3,6 +3,25 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.12.0 (2026-12-01)
+
+**New: built-in file sync (the Sync tab).** A per-peer folder kept identical at two stations over the radio
+link, like a cloud folder — `~/.local/state/signum/sync/<PEER>/`. Either side adds, changes or deletes files;
+a sync calls the other station (or waits for its call), compares both folders against the last agreed state,
+and moves **only what changed, both ways**: a three-way merge (a file changed at both sides is kept twice as a
+conflicted copy; an edit beats a deletion), content the other side already has taken from a **content cache**
+by hash with no transfer, edits sent as **deltas**, the rest **compressed** (zlib or LZMA), every file
+verified by its SHA-256 and written atomically. The **Sync tab** has a folder list, **Call & sync** (connects
+on the radio's current frequency, like Chat's Call — a future version will use a per-station or time-of-day
+frequency), **Listen for sync calls**, **Stop**, and a live **progress bar with bytes/rate/ETA** and the
+sent/received/local counts.
+
+It is **wire-compatible with [`hf-sync`](https://github.com/jfrancis42/hf-tools)** — verified end to end
+against the real program (initial and incremental syncs leaving the two folders byte-identical) and over the
+air between two Signums. Options: `--sync-dir DIR`, `--sync-listen [on|off]`. New chapter:
+[File sync](sync.md). (Build note: the sync compression needs **liblzma** — `liblzma-dev` on Debian/Ubuntu/
+Raspberry Pi OS, `xz` on Arch — in addition to zlib.)
+
 ## 1.11.1 (2026-12-01)
 
 **Chat: the Call button connects from a typed or a selected call sign.** Pressing **Call** now places the

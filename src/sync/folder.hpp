@@ -1,0 +1,279 @@
+// folder.hpp: the local side — scanning a station's folder (files + directories, hashed), safe paths, atomic
+// writes, and the stored per-peer "last synced" state (hf_sync/folder.py). Per-peer: ROOT/<PEER>/ is the
+// folder, ROOT/.hf-sync/<PEER>/ its state and cache.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+#pragma once
+
+#include "merge.hpp"                     // FileInfo, DIR_HASH, json_float
+#include "sha256.hpp"
+#include "../util/json_mini.hpp"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace hfsync {
+
+inline const char *STATE_DIR = ".hf-sync";
+inline const char *TMP_PREFIX = ".~hf-sync-";
+
+inline double now_s()
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return double(ts.tv_sec) + double(ts.tv_nsec) / 1e9;
+}
+
+bool ignored(const std::string &p, const std::vector<std::string> &patterns);   // folder.cpp
+
+// SHA-256 of a file's contents, first 128 bits (32 hex). "" on error.
+inline std::string file_hash(const std::string &path)
+{
+	FILE *f = std::fopen(path.c_str(), "rb");
+	if (!f) return "";
+	Sha256 s;
+	char b[1 << 20];
+	size_t n;
+	while ((n = std::fread(b, 1, sizeof b, f)) > 0) s.update(b, n);
+	std::fclose(f);
+	return s.hex().substr(0, 32);
+}
+
+// A relative path the other side may name: relative, '/'-separated, no '.'/'..'/empty parts, no NUL or '\',
+// not inside the state dir or a temporary name.
+inline bool safe_relpath(const std::string &p)
+{
+	if (p.empty() || p.size() > 1024 || p[0] == '/' || p.find('\0') != std::string::npos || p.find('\\') != std::string::npos) return false;
+	size_t s = 0;
+	bool first = true;
+	for (size_t i = 0; i <= p.size(); i++) {
+		if (i == p.size() || p[i] == '/') {
+			const std::string part = p.substr(s, i - s);
+			if (part.empty() || part == "." || part == "..") return false;
+			if (first && part == STATE_DIR) return false;
+			if (part.compare(0, std::string(TMP_PREFIX).size(), TMP_PREFIX) == 0) return false;
+			s = i + 1;
+			first = false;
+		}
+	}
+	return true;
+}
+
+class Folder {
+public:
+	std::string path;
+	std::vector<std::string> ignore;
+
+	Folder(std::string p, std::vector<std::string> ig = {}) : path(std::move(p))
+	{
+		ignore.push_back(std::string(TMP_PREFIX) + "*");
+		for (auto &x : ig) ignore.push_back(x);
+	}
+
+	std::string full(const std::string &rel) const { return path + "/" + rel; }
+
+	// Every regular file and directory, any depth (symlinks/special left out). cache: rel -> [size, mtime_ns,
+	// hash] to skip rehashing unchanged files (updated in place).
+	std::map<std::string, FileInfo> scan(std::map<std::string, std::array<std::string, 3>> *cache = nullptr)
+	{
+		std::map<std::string, FileInfo> out;
+		std::map<std::string, std::array<std::string, 3>> nc;
+		walk("", out, cache, nc);
+		if (cache) *cache = nc;
+		return out;
+	}
+
+	// The file's hash on disk now; "" = no such file; "dir" = a directory.
+	std::string current_hash(const std::string &rel) const
+	{
+		struct stat st;
+		if (::lstat(full(rel).c_str(), &st) != 0) return "";
+		if (S_ISDIR(st.st_mode)) return DIR_HASH;
+		if (!S_ISREG(st.st_mode)) return "not-a-file";
+		return file_hash(full(rel));
+	}
+
+	void mkdir_rel(const std::string &rel) const { mkpath(full(rel)); }
+	bool rmdir_rel(const std::string &rel) const { return ::rmdir(full(rel).c_str()) == 0; }
+
+	// Write through a temp file in the same directory, fsync, rename over the old one (atomic).
+	bool write_atomic(const std::string &rel, const std::string &data, std::optional<double> mtime) const
+	{
+		const std::string f = full(rel);
+		const std::string d = f.substr(0, f.rfind('/'));
+		mkpath(d);
+		const std::string tmp = d + "/" + TMP_PREFIX + std::to_string(::getpid()) + "-" + std::to_string(::time(nullptr));
+		FILE *fp = std::fopen(tmp.c_str(), "wb");
+		if (!fp) return false;
+		std::fwrite(data.data(), 1, data.size(), fp);
+		std::fflush(fp);
+		::fsync(::fileno(fp));
+		std::fclose(fp);
+		if (mtime) {
+			struct timespec ts[2];
+			ts[0].tv_sec = ::time(nullptr); ts[0].tv_nsec = 0;
+			ts[1].tv_sec = time_t(*mtime); ts[1].tv_nsec = long((*mtime - double(time_t(*mtime))) * 1e9);
+			::utimensat(AT_FDCWD, tmp.c_str(), ts, 0);
+		}
+		if (std::rename(tmp.c_str(), f.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
+		return true;
+	}
+
+	bool rename_rel(const std::string &rel, const std::string &new_rel) const
+	{
+		const std::string dst = full(new_rel);
+		mkpath(dst.substr(0, dst.rfind('/')));
+		if (::access(dst.c_str(), F_OK) == 0) return false;
+		return std::rename(full(rel).c_str(), dst.c_str()) == 0;
+	}
+
+	bool read_rel(const std::string &rel, std::string &out) const
+	{
+		FILE *f = std::fopen(full(rel).c_str(), "rb");
+		if (!f) return false;
+		out.clear();
+		char b[1 << 16];
+		size_t n;
+		while ((n = std::fread(b, 1, sizeof b, f)) > 0) out.append(b, n);
+		std::fclose(f);
+		return true;
+	}
+
+	static void mkpath(const std::string &p)
+	{
+		std::string cur;
+		for (size_t i = 0; i <= p.size(); i++) {
+			if (i == p.size() || p[i] == '/') { if (!cur.empty() && cur != ".") ::mkdir(cur.c_str(), 0755); if (i < p.size()) cur.push_back('/'); }
+			else cur.push_back(p[i]);
+		}
+	}
+
+private:
+	void walk(const std::string &reldir, std::map<std::string, FileInfo> &out,
+	          std::map<std::string, std::array<std::string, 3>> *cache, std::map<std::string, std::array<std::string, 3>> &nc)
+	{
+		const std::string dirpath = reldir.empty() ? path : path + "/" + reldir;
+		DIR *d = ::opendir(dirpath.c_str());
+		if (!d) return;
+		std::vector<std::string> names;
+		for (dirent *e; (e = ::readdir(d));) { if (std::string(e->d_name) != "." && std::string(e->d_name) != "..") names.push_back(e->d_name); }
+		::closedir(d);
+		std::sort(names.begin(), names.end());
+		for (const std::string &nm : names) {
+			const std::string rel = reldir.empty() ? nm : reldir + "/" + nm;
+			const std::string f = dirpath + "/" + nm;
+			struct stat st;
+			if (::lstat(f.c_str(), &st) != 0) continue;
+			if (S_ISLNK(st.st_mode)) continue;
+			if (S_ISDIR(st.st_mode)) {
+				if (ignored(rel, ignore) || !safe_relpath(rel)) continue;
+				out[rel] = FileInfo{DIR_HASH, 0, 0.0};
+				walk(rel, out, cache, nc);
+			} else if (S_ISREG(st.st_mode)) {
+				if (ignored(rel, ignore) || !safe_relpath(rel)) continue;
+				const int64_t size = st.st_size;
+				const long long mtns = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+				std::string h;
+				if (cache) { auto it = cache->find(rel); if (it != cache->end() && it->second[0] == std::to_string(size) && it->second[1] == std::to_string(mtns)) h = it->second[2]; }
+				if (h.empty()) { h = file_hash(f); if (h.empty()) continue; }
+				nc[rel] = {std::to_string(size), std::to_string(mtns), h};
+				double mt = double(st.st_mtim.tv_sec) + double(st.st_mtim.tv_nsec) / 1e9;
+				mt = std::round(mt * 1000.0) / 1000.0;      // round to 3 decimals (as the manifest carries it)
+				out[rel] = FileInfo{h, size, mt};
+			}
+		}
+	}
+};
+
+// Per-peer stored state: session number and base (path -> (hash|none, session)).
+class State {
+public:
+	std::string dir, peer;
+	int session = 0;
+	std::map<std::string, std::pair<std::optional<std::string>, int>> base;
+	std::map<std::string, std::array<std::string, 3>> scan_cache;   // path -> [size, mtime_ns, hash]
+
+	State(std::string d, std::string p) : dir(std::move(d)), peer(std::move(p)) { load(); }
+
+	std::string file() const { return dir + "/state.json"; }
+
+	void load()
+	{
+		FILE *f = std::fopen(file().c_str(), "r");
+		if (!f) return;
+		std::string s;
+		char b[1 << 16];
+		size_t n;
+		while ((n = std::fread(b, 1, sizeof b, f)) > 0) s.append(b, n);
+		std::fclose(f);
+		jsonm::Value v;
+		if (!jsonm::parse(s, v) || v.kind != jsonm::Value::OBJ) return;
+		session = int(v.num("session", 0));
+		if (const jsonm::Value *bs = v.get("base"))
+			for (auto &kv : bs->o) {
+				std::optional<std::string> h;
+				if (kv.second.a.size() >= 1 && kv.second.a[0].kind == jsonm::Value::STR) h = kv.second.a[0].s;
+				const int sess = kv.second.a.size() >= 2 ? int(kv.second.a[1].n) : 0;
+				base[kv.first] = {h, sess};
+			}
+		if (const jsonm::Value *c = v.get("cache"))
+			for (auto &kv : c->o)
+				if (kv.second.a.size() >= 3)
+					scan_cache[kv.first] = {num_or_str(kv.second.a[0]), num_or_str(kv.second.a[1]), kv.second.a[2].s};
+	}
+
+	void save()
+	{
+		Folder::mkpath(dir);
+		std::string j = "{\"format\":1,\"peer\":" + jsonm::quote(peer) + ",\"session\":" + std::to_string(session) + ",\"base\":{";
+		bool first = true;
+		for (auto &kv : base) {
+			j += (first ? "" : ",") + jsonm::quote(kv.first) + ":[" + (kv.second.first ? jsonm::quote(*kv.second.first) : "null") + "," + std::to_string(kv.second.second) + "]";
+			first = false;
+		}
+		j += "},\"cache\":{";
+		first = true;
+		for (auto &kv : scan_cache) { j += (first ? "" : ",") + jsonm::quote(kv.first) + ":[" + kv.second[0] + "," + kv.second[1] + "," + jsonm::quote(kv.second[2]) + "]"; first = false; }
+		j += "}}";
+		const std::string tmp = file() + ".tmp";
+		FILE *f = std::fopen(tmp.c_str(), "w");
+		if (!f) return;
+		std::fwrite(j.data(), 1, j.size(), f);
+		std::fflush(f);
+		::fsync(::fileno(f));
+		std::fclose(f);
+		std::rename(tmp.c_str(), file().c_str());
+	}
+
+	std::optional<std::string> base_hash(const std::string &p) const
+	{
+		auto it = base.find(p);
+		return it == base.end() ? std::nullopt : it->second.first;
+	}
+	void set_base(const std::string &p, const std::optional<std::string> &h, int sess) { base[p] = {h, sess}; }
+
+	std::map<std::string, std::string> live_base() const
+	{
+		std::map<std::string, std::string> out;
+		for (auto &kv : base) if (kv.second.first) out[kv.first] = *kv.second.first;
+		return out;
+	}
+	std::string digest() const { return base_digest(live_base()); }
+
+private:
+	static std::string num_or_str(const jsonm::Value &v) { if (v.kind == jsonm::Value::STR) return v.s; char b[32]; std::snprintf(b, sizeof b, "%.0f", v.n); return b; }
+};
+
+}  // namespace hfsync

@@ -109,6 +109,16 @@ if [ -n "$PKG" ] && $PKG --exists zlib 2>/dev/null; then zlcf=$($PKG --cflags zl
 if $CXX $CXXFLAGS $zlcf $LDFLAGS "$t/zl.cpp" -o "$t/zl" $zllibs >/dev/null 2>&1; then echo yes
 else echo no; fail "zlib not found (needed for native chat's framing). Install zlib1g-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), zlib-devel (Fedora) or zlib (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
 
+printf 'checking for liblzma (lzma.h, -llzma)... '
+cat > "$t/xz.cpp" <<'C'
+#include <lzma.h>
+int main() { lzma_options_lzma o; return lzma_lzma_preset(&o, 6) ? 1 : 0; }
+C
+xzcf= xzlibs=-llzma
+if [ -n "$PKG" ] && $PKG --exists liblzma 2>/dev/null; then xzcf=$($PKG --cflags liblzma); xzlibs=$($PKG --libs liblzma); fi
+if $CXX $CXXFLAGS $xzcf $LDFLAGS "$t/xz.cpp" -o "$t/xz" $xzlibs >/dev/null 2>&1; then echo yes
+else echo no; fail "liblzma not found (needed for file sync's compression). Install liblzma-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), xz-devel (Fedora) or xz (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
+
 ccf= clibs=
 if [ "$crypto" = yes ]; then
 	printf 'checking for OpenSSL 3 libcrypto (X25519, AES-256-GCM)... '
@@ -142,9 +152,9 @@ fi
 cat > config.mk <<M
 # written by ./configure; delete it to go back to the Makefile's defaults
 CXX      = $CXX
-CXXFLAGS = $CXXFLAGS $acf $pcf $zlcf $ccf
+CXXFLAGS = $CXXFLAGS $acf $pcf $zlcf $xzcf $ccf
 LDFLAGS  = $LDFLAGS
-LIBS     = $alibs $plibs $zllibs $clibs
+LIBS     = $alibs $plibs $zllibs $xzlibs $clibs
 CRYPTO   = $crypto
 CRYPTO_LIBS = $clibs
 prefix     = $prefix

@@ -10,7 +10,7 @@ CRYPTO   ?= no
 # libcrypto and zstd; the default (CRYPTO = no) builds with no encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled
 # in with SIGNUM_CRYPTO (in DEFS).
 CRYPTO_LIBS ?= -lcrypto -lzstd
-LIBS     ?= -lasound -lopus -lz $(if $(filter yes,$(CRYPTO)),$(CRYPTO_LIBS))
+LIBS     ?= -lasound -lopus -lz -llzma $(if $(filter yes,$(CRYPTO)),$(CRYPTO_LIBS))
 prefix     ?= /usr/local
 bindir     ?= $(prefix)/bin
 datadir    ?= $(prefix)/share
@@ -28,7 +28,7 @@ FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)
 DEP       = -MMD -MP
 MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(wildcard src/modem/signum/*.cpp src/radio/*.cpp))
 CRYPTO_OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/crypto/*.cpp))
-APP_OBJ    := $(patsubst src/%.cpp,build/obj/%.o,$(filter-out src/frontend_none.cpp,$(wildcard src/*.cpp src/chat/*.cpp)) $(FRONT)) \
+APP_OBJ    := $(patsubst src/%.cpp,build/obj/%.o,$(filter-out src/frontend_none.cpp,$(wildcard src/*.cpp src/chat/*.cpp src/sync/*.cpp)) $(FRONT)) \
               $(if $(filter yes,$(CRYPTO)),$(CRYPTO_OBJ))
 # Real-time priority for whoever runs the binary: the file capabilities CAP_SYS_NICE (SCHED_FIFO for the
 # audio loop and decoders) and CAP_IPC_LOCK (mlockall). Set as root, else through sudo when it needs no

@@ -1,0 +1,567 @@
+// session.hpp: one sync session over one link — the protocol engine (hf_sync/session.py), ported to Signum's
+// single-thread feed/tick pump model. Wire-interoperable with hf-sync (all frame/merge/delta/compression
+// formats verified against the Python). Spec: research/sync-interop.md.
+//
+// Both sides: PAD + HELLO + MANIFEST; from the peer's HELLO+MANIFEST compute the same plan (checked by
+// PLANCHK), do the local steps, exchange the files the plan gives (found locally by hash where possible,
+// else FILE/DATA/FEND, verified by hash and written atomically), then the callee BYEs and the caller ends.
+//
+// v1 keeps received files in memory and does not resume a dropped transfer (it advertises no partials, so a
+// drop restarts the file next run — correct, just less efficient); delta and the local-by-hash shortcut are
+// in. Heavy file work runs in tick(): for a radio this is off the critical path, but very large files can
+// briefly stall the audio loop — a worker thread is the later refinement.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+#pragma once
+
+#include "cache.hpp"
+#include "delta.hpp"
+#include "folder.hpp"
+#include "frame.hpp"
+#include "merge.hpp"
+#include "transfer.hpp"
+#include "../util/json_mini.hpp"
+
+#include <deque>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace hfsync {
+
+struct SyncOptions {
+	std::vector<std::string> ignore;
+	int64_t max_size = 0;
+	bool delta = true;
+	std::vector<std::string> methods = {"none", "zlib", "lzma"};
+	int frame_bytes = 1024;
+	bool dry_run = false;
+	std::string date;                    // "" = today (UTC)
+	double answer_timeout = 90, idle = 600;
+	int answer_tries = 3;
+};
+
+using SyncSend = std::function<void(const std::string &)>;
+using SyncEvent = std::function<void(const std::string &kind, const std::string &json)>;   // "progress","info","ended"
+
+class SyncSession {
+public:
+	SyncSession(std::string role, std::string mycall, std::string peer, Folder &folder, State &state, Cache &cache,
+	            SyncOptions o, SyncSend send, SyncEvent emit)
+	    : role_(std::move(role)), mycall_(up(mycall)), peer_(up(peer)), folder_(folder), state_(state), cache_(cache),
+	      o_(std::move(o)), send_(std::move(send)), emit_(std::move(emit)), me_(role_ == "caller" ? "A" : "B") {}
+
+	void link_up(double now)
+	{
+		now_ = now;
+		local_ = folder_.scan(&state_.scan_cache);
+		const std::string date = o_.date.empty() ? today() : o_.date;
+		std::string live_count = std::to_string(local_.size());
+		std::string hello = "{\"proto\":1,\"app\":\"hf-sync\",\"call\":" + jsonm::quote(mycall_) + ",\"peer\":" + jsonm::quote(peer_) +
+		                    ",\"role\":" + jsonm::quote(role_) + ",\"session\":" + std::to_string(state_.session) +
+		                    ",\"fresh\":" + (state_.session == 0 && state_.base.empty() ? "true" : "false") +
+		                    ",\"date\":" + jsonm::quote(date) + ",\"ignore\":" + strarr(o_.ignore) + ",\"max_size\":" + std::to_string(o_.max_size) +
+		                    ",\"methods\":" + strarr(o_.methods) + ",\"partials\":[],\"dry_run\":" + (o_.dry_run ? "true" : "false") +
+		                    ",\"delta\":" + (o_.delta ? "true" : "false") + "}";
+		send_(pad());
+		queue(HELLO, hello);
+		queue(MANIFEST, manifest(false));
+		last_rx_ = now;
+	}
+
+	void feed(const std::string &bytes, double now)
+	{
+		now_ = now;
+		if (!bytes.empty()) last_rx_ = now;
+		for (const Frame &f : scanner_.feed(bytes)) on_frame(f);
+	}
+
+	void tick(double now)
+	{
+		now_ = now;
+		if (state_done_) { flush(); return; }
+		if (!planned_ && peer_hello_ok_ && manifest_usable_) make_plan_and_start();
+		if (planned_) {
+			run_sender();
+			check_complete();
+		}
+		flush();
+	}
+
+	void link_down(double now)
+	{
+		now_ = now;
+		if (!state_done_) finish("link", "the link ended");
+	}
+
+	bool done() const { return state_done_; }
+	const std::string &ended_by() const { return ended_by_; }
+	const std::string &error() const { return error_; }
+
+private:
+	// ---------- members ----------
+	std::string role_, mycall_, peer_;
+	Folder &folder_;
+	State &state_;
+	Cache &cache_;
+	SyncOptions o_;
+	SyncSend send_;
+	SyncEvent emit_;
+	std::string me_;
+
+	Scanner scanner_;
+	uint16_t tx_seq_ = 0, rx_expect_ = 0;
+	std::deque<std::pair<uint8_t, std::string>> ctrl_, data_;
+	std::deque<std::string> resend_;
+	std::unordered_map<uint16_t, std::string> sent_;
+	std::deque<uint16_t> order_;
+	std::map<uint16_t, Frame> ahead_;
+
+	std::map<std::string, FileInfo> local_;
+	std::optional<jsonm::Value> peer_hello_, peer_manifest_;
+	bool peer_hello_ok_ = false, manifest_usable_ = false, needfull_sent_ = false, full_sent_ = false;
+	bool planned_ = false, state_done_ = false, peer_bye_ = false;
+	std::string peer_planchk_, ended_by_, error_;
+	int session_ = 0;
+	Plan plan_;
+
+	std::set<int> waiting_, final_ok_;               // op indices waited for / settled
+	std::map<int, std::string> final_;               // index -> ok/failed/skipped
+	std::set<int> peer_need_;
+	bool have_need_ = false;
+	std::vector<Op> send_ops_;                       // my put ops to send (sorted), consumed by run_sender
+	size_t send_i_ = 0;
+	std::map<std::string, int> dup_first_;           // hash -> first recv op index (same content under many names)
+	std::map<int, std::vector<Op>> dups_;
+
+	// current receive transfer
+	bool rx_active_ = false;
+	Op rx_op_;
+	std::string rx_buf_, rx_payload_hash_, rx_method_;
+	std::optional<std::string> rx_base_;
+	int64_t rx_payload_len_ = 0;
+
+	double now_ = 0, last_rx_ = 0;
+	long sent_ct_ = 0, recv_ct_ = 0, local_ct_ = 0, failed_ct_ = 0;
+	int64_t bytes_sent_ = 0, bytes_recv_ = 0, bytes_total_ = 0;
+	std::map<std::string, std::string> installed_;
+
+	// ---------- helpers ----------
+	static std::string up(const std::string &s) { std::string r = s; for (char &c : r) c = char(std::toupper((unsigned char)c)); return r; }
+	static std::string base_call(const std::string &c) { return c.substr(0, c.find('-')); }
+	static std::string strarr(const std::vector<std::string> &v) { std::string j = "["; for (size_t i = 0; i < v.size(); i++) j += (i ? "," : "") + jsonm::quote(v[i]); return j + "]"; }
+	std::string today() const { time_t t = ::time(nullptr); struct tm g; gmtime_r(&t, &g); char b[16]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday); return b; }
+
+	void queue(uint8_t type, const std::string &json) { ctrl_.push_back({type, pack_json(json)}); }
+	void queue_raw(uint8_t type, const std::string &payload) { data_.push_back({type, payload}); }
+
+	std::string manifest(bool full)
+	{
+		auto live = state_.live_base();
+		std::string files = "[", base = "[", gone = "[";
+		bool f1 = true;
+		for (auto &kv : local_) {
+			if (!full) { auto it = live.find(kv.first); if (it != live.end() && it->second == kv.second.hash) continue; }
+			char mb[64]; std::snprintf(mb, sizeof mb, "%s", json_float(kv.second.mtime).c_str());
+			files += (f1 ? "" : ",") + std::string("[") + jsonm::quote(kv.first) + "," + jsonm::quote(kv.second.hash) + "," + std::to_string(kv.second.size) + "," + mb + "]";
+			f1 = false;
+		}
+		files += "]";
+		if (full) {
+			bool b1 = true;
+			for (auto &kv : state_.base) { base += (b1 ? "" : ",") + std::string("[") + jsonm::quote(kv.first) + "," + (kv.second.first ? jsonm::quote(*kv.second.first) : "null") + "," + std::to_string(kv.second.second) + "]"; b1 = false; }
+			base += "]";
+			return "{\"full\":true,\"digest\":" + jsonm::quote(state_.digest()) + ",\"files\":" + files + ",\"base\":" + base + "}";
+		}
+		bool g1 = true;
+		for (auto &kv : live) if (!local_.count(kv.first)) { gone += (g1 ? "" : ",") + jsonm::quote(kv.first); g1 = false; }
+		gone += "]";
+		return "{\"full\":false,\"digest\":" + jsonm::quote(state_.digest()) + ",\"files\":" + files + ",\"gone\":" + gone + "}";
+	}
+
+	bool parse(const Frame &f, jsonm::Value &v) { std::string j; return unpack_json(f.payload, j) && jsonm::parse(j, v) && v.kind == jsonm::Value::OBJ; }
+
+	// ---------- frame dispatch ----------
+	void on_frame(const Frame &f)
+	{
+		if (f.type == RESEND) { on_resend(f); return; }
+		if (f.type == ERROR) { jsonm::Value v; error_ = "the other side stopped" + std::string(parse(f, v) ? ": " + v.str("why") : ""); finish("link", error_); return; }
+		const uint16_t d = uint16_t(f.seq - rx_expect_);
+		if (d >= 0x8000) return;
+		if (d > 0) { if (d < 512 && ahead_.size() < 512) ahead_[f.seq] = f; ask_gap(); return; }
+		deliver(f);
+		while (ahead_.count(rx_expect_)) { Frame nf = ahead_[rx_expect_]; ahead_.erase(rx_expect_); deliver(nf); }
+		if (!ahead_.empty()) ask_gap();
+	}
+
+	void deliver(const Frame &f)
+	{
+		rx_expect_ = uint16_t(rx_expect_ + 1);
+		if (f.type == DATA) { uint32_t op, off; std::string dat; if (unpack_data(f.payload, op, off, dat)) on_data(int(op), off, dat); return; }
+		jsonm::Value v;
+		if (!parse(f, v)) return;
+		switch (f.type) {
+		case HELLO: peer_hello_ = v; check_hello(); break;
+		case MANIFEST: peer_manifest_ = v; check_manifest(); break;
+		case NEEDFULL: if (!full_sent_) { full_sent_ = true; queue(MANIFEST, manifest(true)); } break;
+		case PLANCHK: {
+			peer_planchk_ = v.str("digest");
+			if (planned_ && peer_planchk_ != plan_.digest()) { error_ = "the two sides computed different plans"; queue(ERROR, "{\"why\":" + jsonm::quote(error_) + "}"); finish("link", error_); }
+			break;
+		}
+		case HAVE: { peer_need_.clear(); if (const jsonm::Value *nd = v.get("need")) for (auto &e : nd->a) peer_need_.insert(int(e.n)); have_need_ = true; break; }
+		case BYE: peer_bye_ = true; break;
+		case FILE: on_file(v); break;
+		case FEND: on_fend(int(v.num("op"))); break;
+		case ACK: on_answer(ACK, v); break;
+		case NAK: on_answer(NAK, v); break;
+		case SKIP: on_answer(SKIP, v); break;
+		default: break;
+		}
+	}
+
+	void check_hello()
+	{
+		const jsonm::Value &v = *peer_hello_;
+		if (int(v.num("proto", -1)) != 1) { error_ = "protocol mismatch"; finish("link", error_); return; }
+		const std::string their = up(v.str("call"));
+		if (!their.empty() && base_call(their) != base_call(peer_)) { error_ = "the other side is " + their + ", not " + peer_; finish("link", error_); return; }
+		peer_hello_ok_ = true;
+	}
+
+	void check_manifest()
+	{
+		const jsonm::Value &m = *peer_manifest_;
+		const bool full = m.get("full") && m.get("full")->b;
+		if (full || m.str("digest") == state_.digest()) { manifest_usable_ = true; return; }
+		if (!needfull_sent_) { needfull_sent_ = true; queue(NEEDFULL, "{\"digest\":" + jsonm::quote(state_.digest()) + "}"); }
+		peer_manifest_.reset();        // wait for the full manifest
+	}
+
+	// ---------- plan + local steps ----------
+	Side my_side()
+	{
+		Side s;
+		s.call = mycall_;
+		s.cur = local_;
+		for (auto &kv : state_.base) s.base[kv.first] = {kv.second.first, kv.second.second};
+		s.ignore = o_.ignore;
+		s.max_size = o_.max_size;
+		s.fresh = state_.session == 0 && state_.base.empty();
+		return s;
+	}
+	Side peer_side()
+	{
+		Side s;
+		s.call = peer_;
+		const jsonm::Value &ph = *peer_hello_, &m = *peer_manifest_;
+		if (const jsonm::Value *ig = ph.get("ignore")) for (auto &e : ig->a) s.ignore.push_back(e.s);
+		s.max_size = int64_t(ph.num("max_size"));
+		s.fresh = ph.get("fresh") && ph.get("fresh")->b;
+		const bool full = m.get("full") && m.get("full")->b;
+		build_peer_base_cur(ph, m, full, s);
+		return s;
+	}
+	void build_peer_base_cur(const jsonm::Value &ph, const jsonm::Value &m, bool full, Side &s)
+	{
+		(void)ph;
+		s.base.clear();
+		s.cur.clear();
+		if (full) {
+			if (const jsonm::Value *b = m.get("base"))
+				for (auto &r : b->a) { if (r.a.size() < 3) continue; const std::string p = r.a[0].s; std::optional<std::string> h; if (r.a[1].kind == jsonm::Value::STR) h = r.a[1].s; s.base[p] = {h, int(r.a[2].n)}; }
+		} else {
+			for (auto &kv : state_.base) s.base[kv.first] = {kv.second.first, kv.second.second};
+			for (auto &kv : state_.live_base()) s.cur[kv.first] = FileInfo{kv.second, -1, 0.0};
+			if (const jsonm::Value *g = m.get("gone")) for (auto &e : g->a) s.cur.erase(e.s);
+		}
+		if (const jsonm::Value *fs = m.get("files"))
+			for (auto &r : fs->a) { if (r.a.size() < 4) continue; s.cur[r.a[0].s] = FileInfo{r.a[1].s, int64_t(r.a[2].n), r.a[3].n}; }
+	}
+
+	void make_plan_and_start()
+	{
+		const jsonm::Value &ph = *peer_hello_;
+		session_ = std::max(state_.session, int(ph.num("session", 0))) + 1;
+		const std::string date = role_ == "caller" ? (o_.date.empty() ? today() : o_.date) : (ph.get("date") ? ph.str("date") : today());
+		Side mine = my_side(), theirs = peer_side();
+		Side &a = (me_ == "A") ? mine : theirs;
+		Side &b = (me_ == "A") ? theirs : mine;
+		plan_ = plan(a, b, session_, date);
+		queue(PLANCHK, "{\"digest\":" + jsonm::quote(plan_.digest()) + ",\"ops\":" + std::to_string(plan_.ops.size()) + "}");
+		auto side = plan_.ops;   // iterate
+		state_.session = session_;
+
+		// local steps + the "need" list
+		std::vector<int> need;
+		std::vector<Op> recv_ops, renames, mkdirs, dels;
+		for (const Op &op : plan_.ops) {
+			if (op.kind == "put" && op.src == me_) { if (op.src == me_) send_ops_.push_back(op); waiting_.insert(op.index); }
+			else if (op.kind == "put" && op.dst == me_) { recv_ops.push_back(op); waiting_.insert(op.index); }
+			else if ((op.kind == "del" || op.kind == "mkdir")) { if (op.dst == me_) (op.kind == "del" ? dels : mkdirs).push_back(op); else if (op.src == me_) waiting_.insert(op.index); }
+			else if (op.kind == "rename" && op.dst == me_) renames.push_back(op);
+			else if (op.kind == "same") state_.set_base(op.path, op.hash, session_);
+			else if (op.kind == "gone") state_.set_base(op.path, std::nullopt, session_);
+		}
+		std::sort(send_ops_.begin(), send_ops_.end(), [](const Op &x, const Op &y) { return x.size != y.size ? x.size < y.size : x.path < y.path; });
+		for (const Op &op : renames) do_rename(op);
+		std::sort(mkdirs.begin(), mkdirs.end(), [](const Op &x, const Op &y) { return std::count(x.path.begin(), x.path.end(), '/') < std::count(y.path.begin(), y.path.end(), '/'); });
+		for (const Op &op : mkdirs) do_mkdir(op);
+		// receives: find locally by hash first
+		std::sort(recv_ops.begin(), recv_ops.end(), [](const Op &x, const Op &y) { return x.index < y.index; });
+		for (const Op &op : recv_ops) {
+			std::string data;
+			if (op.hash && find_local(*op.hash, data) && install(op, data, true)) continue;
+			if (final_.count(op.index)) continue;
+			if (op.hash && dup_first_.count(*op.hash)) dups_[dup_first_[*op.hash]].push_back(op);
+			else { if (op.hash) dup_first_[*op.hash] = op.index; need.push_back(op.index); }
+		}
+		std::string nj = "[";
+		for (size_t i = 0; i < need.size(); i++) nj += (i ? "," : "") + std::to_string(need[i]);
+		nj += "]";
+		queue(HAVE, "{\"need\":" + nj + "}");
+		// deletes: files first (into the cache), then directories deepest-first
+		std::sort(dels.begin(), dels.end(), [](const Op &x, const Op &y) { const bool xd = x.expect && *x.expect == DIR_HASH, yd = y.expect && *y.expect == DIR_HASH; if (xd != yd) return !xd; return std::count(x.path.begin(), x.path.end(), '/') > std::count(y.path.begin(), y.path.end(), '/'); });
+		for (const Op &op : dels) do_delete(op);
+		state_.save();
+		bytes_total_ = 0;
+		for (const Op &op : send_ops_) if (peer_need_.count(op.index) || !have_need_) bytes_total_ += op.size;
+		planned_ = true;
+		progress();
+	}
+
+	// ---------- the sender ----------
+	void run_sender()
+	{
+		if (!have_need_ || data_.size() >= 8) return;
+		while (send_i_ < send_ops_.size() && data_.size() < 8) {
+			const Op op = send_ops_[send_i_++];
+			if (!peer_need_.count(op.index)) { /* peer found it locally */ continue; }
+			send_file(op);
+		}
+	}
+
+	void send_file(const Op &op)
+	{
+		std::string data;
+		if (!folder_.read_rel(op.path, data)) { skip(op, "cannot read it"); return; }
+		if (!op.hash || data_hash(data) != *op.hash) { skip(op, "changed here since the sync started"); return; }
+		Outgoing out = Outgoing::make(op.index, op.path, data, op.mtime, o_.methods);
+		std::optional<std::string> base;
+		if (o_.delta && peer_hello_ && peer_hello_->get("delta") && peer_hello_->get("delta")->b && op.expect && *op.expect != DIR_HASH) {
+			std::string old;
+			if (find_local(*op.expect, old)) {
+				std::string dm, dp;
+				compress(delta::make(old, data), o_.methods, dm, dp);
+				if (dp.size() < out.payload.size()) { out.method = dm; out.payload = dp; out.payload_hash = data_hash(dp); base = op.expect; }
+			}
+		}
+		char mb[64]; std::snprintf(mb, sizeof mb, "%s", json_float(op.mtime).c_str());
+		std::string fj = "{\"op\":" + std::to_string(op.index) + ",\"path\":" + jsonm::quote(op.path) + ",\"hash\":" + jsonm::quote(out.hash) +
+		                 ",\"size\":" + std::to_string(out.size) + ",\"mtime\":" + mb + ",\"method\":" + jsonm::quote(out.method) +
+		                 ",\"payload\":" + std::to_string(out.payload.size()) + ",\"payload_hash\":" + jsonm::quote(out.payload_hash) +
+		                 ",\"start\":0,\"base\":" + (base ? jsonm::quote(*base) : "null") + "}";
+		queue_raw_json(FILE, fj);
+		for (size_t off = 0; off < out.payload.size(); off += size_t(o_.frame_bytes))
+			queue_raw(DATA, pack_data(uint32_t(op.index), uint32_t(off), out.payload.substr(off, size_t(o_.frame_bytes))));
+		queue_raw_json(FEND, "{\"op\":" + std::to_string(op.index) + "}");
+		bytes_sent_ += out.size;
+	}
+	void queue_raw_json(uint8_t type, const std::string &json) { data_.push_back({type, pack_json(json)}); }
+
+	void skip(const Op &op, const std::string &why)
+	{
+		queue(SKIP, "{\"op\":" + std::to_string(op.index) + ",\"why\":" + jsonm::quote(why) + "}");
+		final_[op.index] = "skipped";
+	}
+
+	// ---------- the receiver ----------
+	void on_file(const jsonm::Value &m)
+	{
+		const int i = int(m.num("op"));
+		if (i < 0 || i >= int(plan_.ops.size())) return;
+		const Op &op = plan_.ops[i];
+		if (op.kind != "put" || op.dst != me_) return;
+		rx_active_ = true;
+		rx_op_ = op;
+		rx_buf_.clear();
+		rx_method_ = m.str("method");
+		rx_payload_hash_ = m.str("payload_hash");
+		rx_payload_len_ = int64_t(m.num("payload"));
+		rx_base_.reset();
+		if (m.get("base") && m.get("base")->kind == jsonm::Value::STR) rx_base_ = m.str("base");
+	}
+	void on_data(int i, uint32_t off, const std::string &dat)
+	{
+		if (!rx_active_ || rx_op_.index != i) return;
+		if (off != rx_buf_.size()) { rx_active_ = false; nak(rx_op_, true, "bytes out of order"); return; }
+		rx_buf_ += dat;
+		bytes_recv_ += dat.size();
+	}
+	void on_fend(int i)
+	{
+		if (!rx_active_ || rx_op_.index != i) return;
+		Op op = rx_op_;
+		rx_active_ = false;
+		if (int64_t(rx_buf_.size()) != rx_payload_len_ || data_hash(rx_buf_) != rx_payload_hash_) { nak(op, true, "bytes do not match their hash"); return; }
+		std::string data;
+		if (rx_base_) {
+			std::string old;
+			if (!folder_.read_rel(op.path, old) || data_hash(old) != *rx_base_) { nak(op, true, "the version here is not the delta's base"); return; }
+			std::string raw;
+			if (!decompress(rx_method_, rx_buf_, 1u << 31, raw) || !delta::apply(old, raw, data)) { nak(op, true, "delta apply failed"); return; }
+		} else if (!decompress(rx_method_, rx_buf_, size_t(op.size), data)) { nak(op, true, "decompress failed"); return; }
+		if (int64_t(data.size()) != op.size || !op.hash || data_hash(data) != *op.hash) { nak(op, true, "file does not match its hash"); return; }
+		if (install(op, data, false))
+			for (const Op &dup : dups_[op.index]) install(dup, data, true);
+		dups_.erase(op.index);
+		progress();
+	}
+
+	bool install(const Op &op, const std::string &data, bool local)
+	{
+		const std::string now = folder_.current_hash(op.path);
+		const std::string exp = op.expect ? *op.expect : "";
+		if (now != exp) { failed_ct_++; nak(op, false, "changed here during the sync"); final_[op.index] = "failed"; return false; }
+		if (!now.empty() && now != DIR_HASH) cache_.add_file(folder_.full(op.path), now);
+		if (!folder_.write_atomic(op.path, data, op.mtime)) { failed_ct_++; nak(op, false, "cannot write it"); final_[op.index] = "failed"; return false; }
+		state_.set_base(op.path, op.hash, session_);
+		installed_[op.path] = op.hash ? *op.hash : "";
+		final_[op.index] = "ok";
+		if (local) local_ct_++; else recv_ct_++;
+		queue(ACK, "{\"op\":" + std::to_string(op.index) + "}");
+		state_.save();
+		return true;
+	}
+
+	void nak(const Op &op, bool retry, const std::string &why) { queue(NAK, "{\"op\":" + std::to_string(op.index) + ",\"retry\":" + (retry ? "true" : "false") + ",\"why\":" + jsonm::quote(why) + "}"); if (!retry) final_[op.index] = "failed"; }
+
+	void do_rename(const Op &op) { folder_.rename_rel(op.path, op.new_); }
+	void do_mkdir(const Op &op)
+	{
+		const std::string cur = folder_.current_hash(op.path);
+		if (!cur.empty() && cur != DIR_HASH) { nak(op, false, "a file is in the way"); return; }
+		folder_.mkdir_rel(op.path);
+		state_.set_base(op.path, std::string(DIR_HASH), session_);
+		queue(ACK, "{\"op\":" + std::to_string(op.index) + "}");
+	}
+	void do_delete(const Op &op)
+	{
+		const std::string cur = folder_.current_hash(op.path);
+		const std::string exp = op.expect ? *op.expect : "";
+		bool ok = false;
+		if (cur.empty()) ok = true;
+		else if (cur != exp) { nak(op, false, "changed here during the sync"); return; }
+		else if (cur == DIR_HASH) ok = folder_.rmdir_rel(op.path);
+		else { cache_.add_file(folder_.full(op.path), cur); ::unlink(folder_.full(op.path).c_str()); state_.scan_cache.erase(op.path); ok = true; }
+		if (ok) { state_.set_base(op.path, std::nullopt, session_); queue(ACK, "{\"op\":" + std::to_string(op.index) + "}"); }
+		else nak(op, false, "cannot delete");
+	}
+
+	// peer's ACK/NAK/SKIP for ops I own (sends, await_local)
+	void on_answer(uint8_t t, const jsonm::Value &m)
+	{
+		const int i = int(m.num("op"));
+		if (i < 0 || i >= int(plan_.ops.size())) return;
+		const Op &op = plan_.ops[i];
+		if (t == SKIP) { if (op.kind == "put" && op.dst == me_) { final_[op.index] = "skipped"; if (rx_active_ && rx_op_.index == op.index) rx_active_ = false; } return; }
+		if (op.src != me_ || final_.count(op.index)) return;
+		if (t == ACK) {
+			if (op.kind == "put") { state_.set_base(op.path, op.hash, session_); sent_ct_++; }
+			else if (op.kind == "del") state_.set_base(op.path, std::nullopt, session_);
+			else if (op.kind == "mkdir") state_.set_base(op.path, std::string(DIR_HASH), session_);
+			final_[op.index] = "ok";
+			state_.save();
+		} else {   // NAK of my send: resend from start
+			if (op.kind == "put" && m.get("retry") && m.get("retry")->b) { send_ops_.push_back(op); return; }   // re-queue
+			final_[op.index] = "failed";
+		}
+	}
+
+	bool find_local(const std::string &h, std::string &out)
+	{
+		if (h.empty() || h == DIR_HASH) return false;
+		for (auto &kv : local_) if (kv.second.hash == h) { if (folder_.read_rel(kv.first, out) && data_hash(out) == h) return true; }
+		auto c = cache_.get(h);
+		if (c) { out = *c; return true; }
+		return false;
+	}
+
+	// ---------- completion ----------
+	void check_complete()
+	{
+		for (int i : waiting_) if (!final_.count(i)) return;
+		if (state_done_) return;
+		// everything we wait for is settled
+		if (role_ == "callee") { queue(BYE, "{\"sent\":" + std::to_string(sent_ct_) + ",\"received\":" + std::to_string(recv_ct_) + "}"); if (ctrl_.empty() && data_.empty() && resend_.empty()) finish("us", ""); else ended_by_ = "us"; }
+		else { if (peer_bye_) finish("peer", ""); }
+	}
+
+	// ---------- gap recovery ----------
+	long gap_seq_ = -1;
+	double gap_at_ = -1e9;
+	void ask_gap()
+	{
+		if (ahead_.empty()) return;
+		if (gap_seq_ == long(rx_expect_) && now_ - gap_at_ <= 60) return;
+		uint16_t first = 0, best = 0xFFFF;
+		for (auto &kv : ahead_) { uint16_t dd = uint16_t(kv.first - rx_expect_); if (dd < best) { best = dd; first = kv.first; } }
+		gap_seq_ = long(rx_expect_);
+		gap_at_ = now_;
+		queue(RESEND, "{\"from\":" + std::to_string(rx_expect_) + ",\"to\":" + std::to_string(first) + "}");
+	}
+	void on_resend(const Frame &f)
+	{
+		jsonm::Value v;
+		if (!parse(f, v)) return;
+		const long lo = long(v.num("from", -1));
+		const bool has_to = v.get("to") != nullptr;
+		const long hi = has_to ? long(v.num("to")) : -1;
+		if (lo < 0 || !sent_.count(uint16_t(lo))) return;
+		bool on = false;
+		for (uint16_t s : order_) { if (s == uint16_t(lo)) on = true; if (!on) continue; if (has_to && s == uint16_t(hi)) break; resend_.push_back(sent_[s]); }
+	}
+
+	void remember(uint16_t seq, const std::string &raw) { sent_[seq] = raw; order_.push_back(seq); while (order_.size() > 4096) { sent_.erase(order_.front()); order_.pop_front(); } }
+
+	void flush()
+	{
+		while (!resend_.empty()) { send_(resend_.front()); resend_.pop_front(); }
+		auto emit_frame = [&](uint8_t type, const std::string &pay) {
+			std::string raw;
+			if (out_of_band(type)) raw = encode(type, 0, pay);
+			else { const uint16_t seq = tx_seq_; tx_seq_ = uint16_t(tx_seq_ + 1); raw = encode(type, seq, pay); remember(seq, raw); }
+			send_(raw);
+		};
+		while (!ctrl_.empty()) { emit_frame(ctrl_.front().first, ctrl_.front().second); ctrl_.pop_front(); }     // control goes ahead of data
+		size_t budget = 64;
+		while (!data_.empty() && budget--) { emit_frame(data_.front().first, data_.front().second); data_.pop_front(); }
+		// after sending, if the callee has queued BYE and everything is out, we are done
+		if (ended_by_ == "us" && role_ == "callee" && ctrl_.empty() && data_.empty() && resend_.empty() && !state_done_) finish("us", "");
+	}
+
+	void progress()
+	{
+		emit_("progress", "{\"files_done\":" + std::to_string(recv_ct_ + sent_ct_ + local_ct_) + ",\"sent\":" + std::to_string(sent_ct_) +
+		                      ",\"received\":" + std::to_string(recv_ct_) + ",\"local\":" + std::to_string(local_ct_) +
+		                      ",\"bytes_sent\":" + std::to_string(bytes_sent_) + ",\"bytes_recv\":" + std::to_string(bytes_recv_) +
+		                      ",\"bytes_total\":" + std::to_string(bytes_total_) + "}");
+	}
+
+	void finish(const std::string &by, const std::string &err)
+	{
+		if (state_done_) return;
+		if (ended_by_.empty()) ended_by_ = by;
+		if (!err.empty() && error_.empty()) error_ = err;
+		state_done_ = true;
+		state_.save();
+		emit_("ended", "{\"by\":" + jsonm::quote(ended_by_) + ",\"error\":" + jsonm::quote(error_) + ",\"sent\":" + std::to_string(sent_ct_) +
+		                   ",\"received\":" + std::to_string(recv_ct_) + ",\"local\":" + std::to_string(local_ct_) + ",\"failed\":" + std::to_string(failed_ct_) + "}");
+	}
+};
+
+}  // namespace hfsync

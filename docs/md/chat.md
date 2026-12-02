@@ -13,8 +13,10 @@ in the queue and goes at the next connect; you never have to be linked to write.
 
 - **Conversations** are listed on the left, newest first, with the last message and an unread count. Click one
   to read it.
-- **Call a station:** type its call sign and press **Call**. Signum places the call and, once the link is up,
-  the two stations exchange whatever each has queued.
+- **Call a station:** type its call sign — **or click a conversation in the list** — and press **Call**. If no
+  link is up, Signum connects on the **radio's current frequency** (a `C <callsign>`); once the link is up, the
+  two stations exchange whatever each has queued. (Calling on a frequency designated per station, and a
+  time-of-day schedule the two radios step through together, are planned.)
 - **Listen for calls:** tick **Listen for calls** and Signum answers an incoming chat call and chats with it.
 - **Type a message** in the box and press **Enter** (or **Send**). It is stored at once and sent on the link;
   if no link is up it waits in the queue.

@@ -3,6 +3,14 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.11.1 (2026-12-01)
+
+**Chat: the Call button connects from a typed or a selected call sign.** Pressing **Call** now places the
+call on the **radio's current frequency** (a `C <callsign>`) when no link is up, using the call sign you typed
+*or*, if the box is empty, the conversation you have selected in the list — so you can call a station straight
+from its history. (Calling on a frequency designated per station, and a time-of-day schedule the two radios
+step through together, are planned.)
+
 ## 1.11.0 (2026-12-01)
 
 **New: a self-healing watchdog.** When Signum runs as a `Type=notify` systemd service with `WatchdogSec=`,

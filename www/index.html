@@ -1391,7 +1391,13 @@ function chatDoSend() {
 }
 $("#chatsend").onclick = chatDoSend;
 $("#chatinput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); chatDoSend(); } });
-$("#chatcallbtn").onclick = () => { const p = $("#chatcall").value.trim().toUpperCase(); if (p) { send({type: "chat_call", peer: p}); chatSel = p; } };
+$("#chatcallbtn").onclick = () => {   // call the typed call sign, else the selected conversation's; connect on the current frequency if no link is up
+  const p = ($("#chatcall").value.trim() || chatSel || "").toUpperCase();
+  if (!p) return;
+  send({type: "chat_call", peer: p});
+  chatOpen(p);
+  $("#chatcall").value = "";
+};
 $("#chatlisten").onchange = () => send({type: "chat_listen", on: $("#chatlisten").checked});
 $("#chathangup").onclick = () => send({type: "chat_hangup"});
 

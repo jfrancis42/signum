@@ -26,6 +26,11 @@ call), compares the two folders, moves only what changed — in both directions 
 - **Stop** ends the current sync (a dropped sync is safe: no file is half-written).
 - While a sync runs, a **progress bar**, the **bytes moved and the rate**, an **ETA**, and the counts of files
   sent / received / found locally are shown live.
+- Below that is a **live list of every file** in the sync, one row each: a direction arrow (↑ send, ↓ receive;
+  also delete, new folder, rename), the file name, its size, a **status** (queued → transferring → done, or
+  *local* when a copy was already here, *skipped*, *failed*), and a per-file **ETA** projected from the current
+  rate. The file being moved is highlighted, so you can watch the sync progress file by file rather than only
+  reading a summary at the end.
 
 ## How it works, and what it is built for
 

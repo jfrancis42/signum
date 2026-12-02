@@ -296,6 +296,27 @@ private:
 		auto side = plan_.ops;   // iterate
 		state_.session = session_;
 
+		// tell the GUI the whole plan up front (one row per file it will act on), all "queued"
+		{
+			std::string pj = "[";
+			bool pf = true;
+			for (const Op &op : plan_.ops) {
+				const char *act = nullptr;
+				if (op.kind == "put" && op.src == me_) act = "send";
+				else if (op.kind == "put" && op.dst == me_) act = "receive";
+				else if (op.kind == "del" && op.dst == me_) act = "delete";
+				else if (op.kind == "mkdir" && op.dst == me_) act = "mkdir";
+				else if (op.kind == "rename" && op.dst == me_) act = "rename";
+				else continue;   // same/gone, or purely the peer's action: nothing for this station to show
+				pj += (pf ? "" : ",") + std::string("{\"op\":") + std::to_string(op.index) +
+				      ",\"path\":" + jsonm::quote(op.kind == "rename" ? (op.path + " \xe2\x86\x92 " + op.new_) : op.path) +
+				      ",\"act\":\"" + act + "\",\"size\":" + std::to_string(op.size) +
+				      ",\"why\":" + jsonm::quote(op.why) + ",\"conflict\":" + (op.conflict ? "true" : "false") + "}";
+				pf = false;
+			}
+			emit_("plan", "{\"files\":" + pj + "]}");
+		}
+
 		// local steps + the "need" list
 		std::vector<int> need;
 		std::vector<Op> recv_ops, renames, mkdirs, dels;
@@ -347,6 +368,7 @@ private:
 
 	void send_file(const Op &op)
 	{
+		emit_file(op.index, "active");
 		std::string data;
 		if (!folder_.read_rel(op.path, data)) { skip(op, "cannot read it"); return; }
 		if (!op.hash || data_hash(data) != *op.hash) { skip(op, "changed here since the sync started"); return; }
@@ -377,6 +399,7 @@ private:
 	{
 		queue(SKIP, "{\"op\":" + std::to_string(op.index) + ",\"why\":" + jsonm::quote(why) + "}");
 		final_[op.index] = "skipped";
+		emit_file(op.index, "skipped");
 	}
 
 	// ---------- the receiver ----------
@@ -386,6 +409,7 @@ private:
 		if (i < 0 || i >= int(plan_.ops.size())) return;
 		const Op &op = plan_.ops[i];
 		if (op.kind != "put" || op.dst != me_) return;
+		emit_file(op.index, "active");
 		rx_active_ = true;
 		rx_op_ = op;
 		rx_buf_.clear();
@@ -432,15 +456,16 @@ private:
 		state_.set_base(op.path, op.hash, session_);
 		installed_[op.path] = op.hash ? *op.hash : "";
 		final_[op.index] = "ok";
+		emit_file(op.index, local ? "local" : "ok");
 		if (local) local_ct_++; else recv_ct_++;
 		queue(ACK, "{\"op\":" + std::to_string(op.index) + "}");
 		state_.save();
 		return true;
 	}
 
-	void nak(const Op &op, bool retry, const std::string &why) { queue(NAK, "{\"op\":" + std::to_string(op.index) + ",\"retry\":" + (retry ? "true" : "false") + ",\"why\":" + jsonm::quote(why) + "}"); if (!retry) final_[op.index] = "failed"; }
+	void nak(const Op &op, bool retry, const std::string &why) { queue(NAK, "{\"op\":" + std::to_string(op.index) + ",\"retry\":" + (retry ? "true" : "false") + ",\"why\":" + jsonm::quote(why) + "}"); if (!retry) { final_[op.index] = "failed"; emit_file(op.index, "failed"); } }
 
-	void do_rename(const Op &op) { folder_.rename_rel(op.path, op.new_); }
+	void do_rename(const Op &op) { folder_.rename_rel(op.path, op.new_); emit_file(op.index, "ok"); }
 	void do_mkdir(const Op &op)
 	{
 		const std::string cur = folder_.current_hash(op.path);
@@ -448,6 +473,7 @@ private:
 		folder_.mkdir_rel(op.path);
 		state_.set_base(op.path, std::string(DIR_HASH), session_);
 		queue(ACK, "{\"op\":" + std::to_string(op.index) + "}");
+		emit_file(op.index, "ok");
 	}
 	void do_delete(const Op &op)
 	{
@@ -458,7 +484,7 @@ private:
 		else if (cur != exp) { nak(op, false, "changed here during the sync"); return; }
 		else if (cur == DIR_HASH) ok = folder_.rmdir_rel(op.path);
 		else { cache_.add_file(folder_.full(op.path), cur); ::unlink(folder_.full(op.path).c_str()); state_.scan_cache.erase(op.path); ok = true; }
-		if (ok) { state_.set_base(op.path, std::nullopt, session_); queue(ACK, "{\"op\":" + std::to_string(op.index) + "}"); }
+		if (ok) { state_.set_base(op.path, std::nullopt, session_); queue(ACK, "{\"op\":" + std::to_string(op.index) + "}"); emit_file(op.index, "ok"); }
 		else nak(op, false, "cannot delete");
 	}
 
@@ -468,17 +494,19 @@ private:
 		const int i = int(m.num("op"));
 		if (i < 0 || i >= int(plan_.ops.size())) return;
 		const Op &op = plan_.ops[i];
-		if (t == SKIP) { if (op.kind == "put" && op.dst == me_) { final_[op.index] = "skipped"; if (rx_active_ && rx_op_.index == op.index) rx_active_ = false; } return; }
+		if (t == SKIP) { if (op.kind == "put" && op.dst == me_) { final_[op.index] = "skipped"; emit_file(op.index, "skipped"); if (rx_active_ && rx_op_.index == op.index) rx_active_ = false; } return; }
 		if (op.src != me_ || final_.count(op.index)) return;
 		if (t == ACK) {
 			if (op.kind == "put") { state_.set_base(op.path, op.hash, session_); sent_ct_++; }
 			else if (op.kind == "del") state_.set_base(op.path, std::nullopt, session_);
 			else if (op.kind == "mkdir") state_.set_base(op.path, std::string(DIR_HASH), session_);
 			final_[op.index] = "ok";
+			emit_file(op.index, "ok");
 			state_.save();
 		} else {   // NAK of my send: resend from start
 			if (op.kind == "put" && m.get("retry") && m.get("retry")->b) { send_ops_.push_back(op); return; }   // re-queue
 			final_[op.index] = "failed";
+			emit_file(op.index, "failed");
 		}
 	}
 
@@ -551,6 +579,8 @@ private:
 		                      ",\"bytes_sent\":" + std::to_string(bytes_sent_) + ",\"bytes_recv\":" + std::to_string(bytes_recv_) +
 		                      ",\"bytes_total\":" + std::to_string(bytes_total_) + "}");
 	}
+	// one file's status changed (the GUI's per-file list): queued (in "plan") -> active -> ok/local/skipped/failed.
+	void emit_file(int idx, const char *status) { emit_("file", std::string("{\"op\":") + std::to_string(idx) + ",\"status\":\"" + status + "\"}"); }
 
 	void finish(const std::string &by, const std::string &err)
 	{

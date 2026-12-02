@@ -3,6 +3,15 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.14.0 (2026-12-01)
+
+**New: the Sync tab shows a live, per-file list instead of only an after-the-fact summary.** When a sync
+starts, Signum lists every file it will move — one row each with a direction arrow (send / receive / delete /
+new folder / rename), the name, the size, a **status** that advances queued → transferring → done (or *local* /
+*skipped* / *failed*), and a per-file **ETA** projected from the current transfer rate. The file in flight is
+highlighted, so you can watch a sync progress file by file. The overall bar, rate and ETA stay above it. The
+session now emits a `plan` event (the file list) and `file` events (per-file status) over the WebSocket API.
+
 ## 1.13.4 (2026-12-01)
 
 **Fix: the Sync tab's folder path now shows on page load, not only after clicking the tab.** 1.13.3 made the

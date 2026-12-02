@@ -346,6 +346,27 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 .syncbar { height: 10px; background: rgba(255,255,255,.07); border-radius: 6px; overflow: hidden; }
 #syncbarfill { height: 100%; width: 0%; background: var(--blue); transition: width .3s linear; }
 .syncinfo { font: 12px var(--mono); color: var(--dim); margin-top: 6px; }
+#syncfiles { margin-top: 12px; display: flex; flex-direction: column; gap: 2px; max-height: 44vh; overflow-y: auto; }
+.sfhdr { font: 12px var(--mono); color: var(--faint); padding: 2px 8px; }
+.sfrow { display: grid; grid-template-columns: 18px 1fr auto auto 68px; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 7px; font: 12px var(--mono); border: 1px solid transparent; }
+.sfrow:hover { background: rgba(255,255,255,.03); }
+.sfrow.on { background: rgba(255,190,46,.08); border-color: rgba(255,190,46,.25); }
+.sf-act { text-align: center; color: var(--dim); }
+.sf-path { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-path .sf-why { color: var(--faint); }
+.sf-size { color: var(--dim); font-variant-numeric: tabular-nums; }
+.sf-eta { color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; }
+.sf-stat { font-variant-numeric: tabular-nums; }
+.sf-queued .sf-stat { color: var(--faint); }
+.sf-active { background: rgba(255,190,46,.08); border-color: rgba(255,190,46,.25); }
+.sf-active .sf-stat { color: var(--amber); }
+.sf-active .sf-act { color: var(--amber); animation: sfpulse 1s ease-in-out infinite; }
+.sf-ok .sf-stat, .sf-local .sf-stat { color: var(--green); }
+.sf-skipped .sf-stat { color: var(--amber); }
+.sf-failed .sf-stat { color: var(--red); }
+.sf-failed .sf-path { color: var(--red); }
+.sfrow.conflict .sf-path::after { content: " ⚠"; color: var(--amber); }
+@keyframes sfpulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 #synclog { margin-top: 14px; }
 #syncroot { font: 12px var(--mono); color: #cfe3ff; }
 /* ---- configuration ---- */
@@ -796,6 +817,7 @@ body:not(.crypto) .crypto-only { display: none !important; }
             <div class="syncbar"><div id="syncbarfill"></div></div>
             <div class="syncinfo" id="syncinfo"></div>
           </div>
+          <div id="syncfiles"></div>
           <div id="synclog"></div>
         </div>
       </div>
@@ -1439,6 +1461,9 @@ $("#chathangup").onclick = () => send({type: "chat_hangup"});
 
 // ---------------------------------------------------------------- Sync (Dropbox-like file sync)
 let syncSt = {}, syncStart = 0;
+let syncFilesList = [], syncRate = 0;   // the live per-file plan and the current overall byte rate (for ETAs)
+const SYNC_ACT = {receive: ["↓", "download"], send: ["↑", "upload"], "delete": ["✕", "delete"], mkdir: ["▸", "new folder"], rename: ["⇄", "rename"]};
+const SYNC_STAT = {queued: "queued", active: "…", ok: "✓ done", local: "✓ local", skipped: "skipped", failed: "failed"};
 const syncReq = () => send({type: "sync_state"});
 const syncFmtB = b => b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
 const syncFmtT = s => (s < 0 || !isFinite(s)) ? "—" : s < 60 ? Math.round(s) + "s" : Math.floor(s / 60) + "m " + Math.round(s % 60) + "s";
@@ -1448,6 +1473,29 @@ function syncRenderPeers(list) {
   $("#syncpeers").querySelectorAll(".cpeer").forEach(e => e.onclick = () => { $("#synccall").value = e.dataset.peer; });
 }
 function syncLog(text) { const l = $("#synclog"); l.insertAdjacentHTML("beforeend", `<div class="csys">${esc(text)}</div>`); l.scrollTop = l.scrollHeight; }
+function syncRenderFiles() {
+  const box = $("#syncfiles");
+  if (!syncFilesList.length) { box.innerHTML = ""; return; }
+  // projected ETA: files still to move, in list order, cumulative bytes / current rate
+  let cum = 0;
+  const done = f => f.status === "ok" || f.status === "local" || f.status === "skipped" || f.status === "failed";
+  const rows = syncFilesList.map(f => {
+    const [icon, word] = SYNC_ACT[f.act] || ["•", f.act];
+    const xfer = f.act === "receive" || f.act === "send";
+    let eta = "";
+    if (!done(f) && xfer) { cum += (f.size || 0); eta = syncRate > 0 ? syncFmtT(cum / syncRate) : "…"; }
+    const size = xfer ? syncFmtB(f.size || 0) : "";
+    const stat = SYNC_STAT[f.status] || f.status || "queued";
+    return `<div class="sfrow sf-${f.status || "queued"}${f.conflict ? " conflict" : ""}" title="${esc(word)}: ${esc(f.path)}${f.why ? " (" + esc(f.why) + ")" : ""}">`
+      + `<span class="sf-act">${icon}</span>`
+      + `<span class="sf-path">${esc(f.path)}${f.why ? ` <span class="sf-why">${esc(f.why)}</span>` : ""}</span>`
+      + `<span class="sf-size">${size}</span>`
+      + `<span class="sf-stat">${stat}</span>`
+      + `<span class="sf-eta">${eta}</span></div>`;
+  });
+  const nd = syncFilesList.filter(done).length;
+  box.innerHTML = `<div class="sfhdr">${nd}/${syncFilesList.length} done</div>` + rows.join("");
+}
 function syncMsg(m) {
   const d = m.data || {};
   if (m.event === "state") {
@@ -1457,21 +1505,28 @@ function syncMsg(m) {
     $("#syncstate").textContent = d.syncing ? ("syncing with " + d.peer) : d.calling ? ("calling " + d.calling + "…") : d.listening ? "listening for sync calls" : "not syncing";
     $("#syncbarwrap").style.display = d.syncing ? "block" : "none";
     if (d.syncing && !syncStart) syncStart = Date.now();
-    if (!d.syncing) syncStart = 0;
+    if (!d.syncing) { syncStart = 0; if (!syncFilesList.length) $("#syncfiles").innerHTML = ""; }
   } else if (m.event === "folders") syncRenderPeers(d);
-  else if (m.event === "progress") {
+  else if (m.event === "plan") {
+    syncFilesList = (d.files || []).map(f => ({...f, status: "queued"}));
+    syncRate = 0; syncRenderFiles();
+  } else if (m.event === "file") {
+    const f = syncFilesList.find(x => x.op === d.op);
+    if (f) { f.status = d.status; syncRenderFiles(); }
+  } else if (m.event === "progress") {
     const done = (d.bytes_sent || 0) + (d.bytes_recv || 0), total = d.bytes_total || 0;
     const pct = total ? Math.min(100, done * 100 / total) : 0;
     $("#syncbarwrap").style.display = "block";
     $("#syncbarfill").style.width = pct.toFixed(1) + "%";
     const el = (Date.now() - (syncStart || Date.now())) / 1000;
-    const rate = el > 0.5 ? done / el : 0;
-    const eta = rate > 0 ? (total - done) / rate : -1;
-    $("#syncinfo").textContent = `${d.files_done || 0} files · ${syncFmtB(done)}${total ? " / " + syncFmtB(total) : ""} · ${rate ? syncFmtB(rate) + "/s" : "—"} · ETA ${syncFmtT(eta)}  (sent ${d.sent || 0}, received ${d.received || 0}, local ${d.local || 0})`;
+    syncRate = el > 0.5 ? done / el : 0;
+    const eta = syncRate > 0 ? (total - done) / syncRate : -1;
+    $("#syncinfo").textContent = `${d.files_done || 0} files · ${syncFmtB(done)}${total ? " / " + syncFmtB(total) : ""} · ${syncRate ? syncFmtB(syncRate) + "/s" : "—"} · ETA ${syncFmtT(eta)}  (sent ${d.sent || 0}, received ${d.received || 0}, local ${d.local || 0})`;
+    syncRenderFiles();
   } else if (m.event === "info") syncLog(d.text || "");
   else if (m.event === "ended") {
     syncLog("sync ended" + (d.by ? " (" + d.by + ")" : "") + (d.error ? ": " + d.error : "") + ` — sent ${d.sent || 0}, received ${d.received || 0}, local ${d.local || 0}${d.failed ? ", failed " + d.failed : ""}`);
-    $("#syncbarwrap").style.display = "none"; syncStart = 0; send({type: "sync_list"});
+    $("#syncbarwrap").style.display = "none"; syncStart = 0; syncRenderFiles(); send({type: "sync_list"});
   }
 }
 $("#synccallbtn").onclick = () => { const p = $("#synccall").value.trim().toUpperCase(); if (p) send({type: "sync_call", peer: p}); };   // connect on the current frequency when no link is up, like chat

@@ -3,6 +3,15 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.13.3 (2026-12-01)
+
+**Fix: the Sync tab showed the wrong folder and the folder did not exist yet.** The page hard-coded the sync
+location as `~/.local/state/signum/sync/<CALL>/` for every station, ignoring `--sync-dir` — so two stations
+(e.g. under `signum-loopback`) looked like they shared one directory. The sync state now reports the station's
+real root and the GUI shows it, so each station shows its own folder. The sync root is also created at start
+(and each peer's folder when you call or answer), so it exists and you can drop files in before the first
+sync — previously nothing created it. The per-peer layout is unchanged: `<root>/<PEER>/` is the shared folder.
+
 ## 1.13.2 (2026-12-01)
 
 **Fix: the web GUI would not connect and the front panel rendered wrong** (LEDs and the dot-matrix far too

@@ -1452,6 +1452,7 @@ function syncMsg(m) {
   if (m.event === "state") {
     syncSt = d;
     $("#synclisten").checked = !!d.listening;
+    if (d.root) $("#syncroot").textContent = d.root.replace(/\/+$/, "") + "/" + (d.peer || d.calling || "<CALL>") + "/";
     $("#syncstate").textContent = d.syncing ? ("syncing with " + d.peer) : d.calling ? ("calling " + d.calling + "…") : d.listening ? "listening for sync calls" : "not syncing";
     $("#syncbarwrap").style.display = d.syncing ? "block" : "none";
     if (d.syncing && !syncStart) syncStart = Date.now();

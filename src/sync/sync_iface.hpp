@@ -32,6 +32,7 @@ public:
 	{
 		core_ = &core;
 		(void)err;
+		if (!root.empty()) hfsync::Folder::mkpath(root);   // create the sync root so it exists and the user can find it
 		core.on_rx([this](const std::string &t) { if (!t.empty()) { std::lock_guard<std::mutex> g(m_); rxbuf_ += t; } });
 		return true;
 	}
@@ -77,6 +78,7 @@ public:
 		const std::string p = up(peer);
 		if (p.empty()) return "no call sign";
 		want_call_ = p;
+		hfsync::Folder::mkpath(root + "/" + p);   // the folder we keep in sync with p — ready for files now
 		core_->connect(p);
 		emit("info", "{\"text\":\"calling " + p + " to sync\"}");
 		return "";
@@ -123,7 +125,8 @@ public:
 	{
 		const Core::LinkState L = core_ ? core_->link_state() : Core::LinkState{};
 		return "{\"syncing\":" + std::string(sess_ ? "true" : "false") + ",\"peer\":" + jsonm::quote(sess_ ? sess_peer_ : std::string()) +
-		       ",\"listening\":" + (listen_ ? "true" : "false") + ",\"calling\":" + jsonm::quote(want_call_) + ",\"link\":" + std::to_string(int(L.state)) + "}";
+		       ",\"listening\":" + (listen_ ? "true" : "false") + ",\"calling\":" + jsonm::quote(want_call_) + ",\"link\":" + std::to_string(int(L.state)) +
+		       ",\"root\":" + jsonm::quote(root) + "}";
 	}
 
 private:
@@ -150,6 +153,7 @@ private:
 		saved_pduplex_ = 0;
 		{ jsonm::Value v; if (jsonm::parse(core_->settings_json(), v)) saved_pduplex_ = int(v.num("pduplex", 0)); }
 		if (saved_pduplex_ != 1) core_->set("pduplex", "1");
+		hfsync::Folder::mkpath(root + "/" + p);   // make sure this peer's folder exists (callee side, too)
 		folder_.reset(new hfsync::Folder(root + "/" + p, opts.ignore));
 		fstate_.reset(new hfsync::State(root + "/.hf-sync/" + p, p));
 		cache_.reset(new hfsync::Cache(root + "/.hf-sync/" + p + "/cache"));

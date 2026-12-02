@@ -3,6 +3,17 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.11.0 (2026-12-01)
+
+**New: a self-healing watchdog.** When Signum runs as a `Type=notify` systemd service with `WatchdogSec=`,
+it sends a heartbeat from its **audio loop**; if that loop stalls — the process is alive but no longer
+processing audio, as a **wedged sound card** can leave it — the heartbeats stop and systemd restarts the
+service. This closes the one failure the existing self-healing did not cover (a lost sound card already makes
+Signum exit, and it restarts its own `rigctld`). The heartbeat (`sd_notify`, no `libsystemd` dependency) is a
+no-op when Signum is not run under such a service, so running it by hand is unchanged. The example
+`signum.service` now sets `Type=notify` and `WatchdogSec=15`; see [Running — the self-healing
+watchdog](running.md#the-self-healing-watchdog).
+
 ## 1.10.0 (2026-12-01)
 
 **New: built-in keyboard-to-keyboard chat (the Chat tab).** Short text messages between two stations over the

@@ -13,6 +13,12 @@ User=signum
 SupplementaryGroups=audio dialout
 ExecStart=/usr/local/bin/signum --call N0CALL --alsa plughw:CARD=CODEC --ptt none --ws 127.0.0.1:8770 --quiet
 Restart=on-failure
+RestartSec=2
+# Self-healing watchdog: Signum heartbeats from its audio loop (sd_notify WATCHDOG=1). If the loop stalls —
+# a wedged sound card, where the process lives but no longer processes — the heartbeats stop and systemd
+# restarts it. (A lost sound card already exits, and Signum restarts its own rigctld.) docs/md/running.md.
+Type=notify
+WatchdogSec=15
 
 [Install]
 WantedBy=multi-user.target

@@ -52,6 +52,7 @@
 #include "radio/gps.hpp"
 #include "event_notify.hpp"
 #include "util/station_log.hpp"
+#include "util/sd_notify.hpp"
 #include "json_mini.hpp"
 #include "telnet.hpp"
 #include "vara.hpp"
@@ -958,6 +959,10 @@ int main(int argc, char **argv)
 		vara.pump();
 		ardop.pump();
 		metrics.pump();
+		// self-healing watchdog: a heartbeat to systemd from the audio loop (so a wedged sound card, which
+		// stalls this loop, stops the heartbeat and `Type=notify` + `WatchdogSec=` restarts us). ~1 s; no-op
+		// off systemd (dist/signum.service, docs/md/running.md).
+		{ static double wd = 0; const double tw = mono_s(); if (tw - wd > 1.0) { wd = tw; signum::sd_notify("WATCHDOG=1"); } }
 	};
 
 	// ================= the FIFO link (lockstep) =================
@@ -1178,6 +1183,7 @@ int main(int argc, char **argv)
 	long test_stall_ms = 0; uint64_t test_stall_n = 0;   // SIGNUM_TEST_STALL=S:MS: the loop sleeps MS ms once, at S s of audio
 	if (const char *e = std::getenv("SIGNUM_TEST_STALL")) { double a = 0, b = 0; if (std::sscanf(e, "%lf:%lf", &a, &b) == 2) { test_stall_n = uint64_t(a * 9600); test_stall_ms = long(b); } }
 	resync("start");
+	signum::sd_notify("READY=1");                      // set up and about to run: the service is up (Type=notify)
 	while (!g_stop) {
 		const snd_pcm_sframes_t got = snd_pcm_readi(cap, hw_in, kPeriod * 5);
 		if (got != snd_pcm_sframes_t(kPeriod * 5)) {

@@ -83,6 +83,19 @@ from elsewhere), the pty at `/tmp/ttysignum0`. Note that systemd may give
 the service a private `/tmp` if you add `PrivateTmp=yes`; then use
 `--pty` with a path other programs can reach.
 
+### The self-healing watchdog
+
+The example unit has `Type=notify` and `WatchdogSec=15`, so Signum **heals a
+wedged sound card**. Signum sends systemd a heartbeat from its audio loop; if
+that loop stalls — the process is still alive but no longer processing audio, as
+a wedged USB sound card can leave it — the heartbeats stop and systemd restarts
+the service. (A sound card that *disappears* already makes Signum exit, which
+systemd also restarts, and Signum restarts [its own
+`rigctld`](connections.md#pat-changing-the-frequency-qsy) by itself.) The
+heartbeat is a no-op when Signum is not run under a `Type=notify` service, so it
+changes nothing when you run it by hand. Remove the two lines (or set
+`Type=simple`) to turn the watchdog off.
+
 ## Signum, rigctld and Pat as services
 
 A station where Pat changes the radio's frequency runs three services, in

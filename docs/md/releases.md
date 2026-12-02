@@ -3,6 +3,14 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.13.1 (2026-12-01)
+
+**New helper: `signum-pad-watch`** (installed beside `signum`) — reports how much unused one-time pad is left
+for each OTP peer and warns when one is low, so you make and swap fresh pads before a link fails for want of
+pad. It only reads the pad directory (never transmits, never touches a pad). `--low 1M` flags and exits
+non-zero for any peer under the threshold; `--run CMD` runs your own notifier (Signal, e-mail, MQTT) once per
+low peer; `--quiet` suits a cron job or timer. See [One-time pad](otp.md#watching-the-pad-signum-pad-watch).
+
 ## 1.13.0 (2026-12-01)
 
 **New: a call-sign allow list for incoming calls.** `--allow-calls LIST` (a comma-separated list of call

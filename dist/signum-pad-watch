@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+#
+# signum-pad-watch: a helper for Signum's one-time-pad (OTP) encryption. It reports how much unused pad is left
+# for each station you exchange pads with, and warns (or runs a command) when a station is running low — so you
+# make and swap fresh pads before a link fails for want of pad. It only reads the pad directory; it never
+# transmits and never touches the pads.
+#
+# Pads live in <pad-dir>/<PEER>/ (the pad id is the file name); a pad already spent is moved to
+# <pad-dir>/<PEER>/used/. So "remaining" is the total size of the unused pad files for a peer. A pad is split in
+# half (one half per direction), so a peer's *transmit* capacity is about half the remaining bytes.
+#
+# Usage:
+#   signum-pad-watch                          # a table of every peer's remaining / used pad
+#   signum-pad-watch --low 1M                 # exit non-zero and list the peers under 1 MiB of pad
+#   signum-pad-watch --low 1M --run CMD       # for each low peer, run: CMD <PEER> <bytes> <human>
+#   signum-pad-watch --low 1M --quiet         # print nothing unless a peer is low (for cron/timers)
+#   signum-pad-watch --pad-dir /mnt/pads      # a pads root other than the default
+#
+# The pads root is --pad-dir, else $SIGNUM_PAD_DIR, else $XDG_CONFIG_HOME/signum/pads, else ~/.config/signum/pads
+# (the same order Signum uses). Wire --run to your own notifier (Signal, e-mail, MQTT) and run it from a timer.
+
+import argparse
+import os
+import subprocess
+import sys
+
+
+def pads_root(override):
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    env = os.environ.get("SIGNUM_PAD_DIR")
+    if env:
+        return os.path.abspath(os.path.expanduser(env))
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = xdg if xdg else os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "signum", "pads")
+
+
+def human(n):
+    for unit, step in (("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)):
+        if n >= step:
+            return f"{n / step:.1f} {unit}"
+    return f"{n} B"
+
+
+def parse_size(s):
+    s = s.strip()
+    mult = 1
+    if s and s[-1] in "kKmMgG":
+        mult = {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[s[-1].lower()]
+        s = s[:-1]
+    return int(float(s) * mult)
+
+
+def scan_peer(peer_dir):
+    """(unused_count, unused_bytes, used_count, next_id) for one peer directory."""
+    unused_n = unused_b = used_n = 0
+    ids = []
+    try:
+        for name in os.listdir(peer_dir):
+            if name.startswith(".") or name == "used":
+                continue
+            p = os.path.join(peer_dir, name)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            if not os.path.isfile(p) or st.st_size < 2:
+                continue
+            unused_n += 1
+            unused_b += st.st_size
+            ids.append(name)
+    except OSError:
+        pass
+    used_dir = os.path.join(peer_dir, "used")
+    try:
+        used_n = sum(1 for n in os.listdir(used_dir) if not n.startswith(".") and os.path.isfile(os.path.join(used_dir, n)))
+    except OSError:
+        used_n = 0
+    return unused_n, unused_b, used_n, (min(ids) if ids else "")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Report Signum OTP pad remaining per peer, and warn when low.")
+    ap.add_argument("--pad-dir", help="the pads root (default: $SIGNUM_PAD_DIR, else ~/.config/signum/pads)")
+    ap.add_argument("--low", help="warn about peers with less than this much unused pad (e.g. 1M, 500k)")
+    ap.add_argument("--run", help="for each low peer run: RUN <PEER> <bytes> <human>")
+    ap.add_argument("--quiet", action="store_true", help="print nothing unless a peer is low")
+    args = ap.parse_args()
+
+    root = pads_root(args.pad_dir)
+    low = parse_size(args.low) if args.low else None
+    if not os.path.isdir(root):
+        if not args.quiet:
+            print(f"no pads directory at {root} (OTP not set up here, or a different --pad-dir)", file=sys.stderr)
+        return 0
+
+    peers = sorted(n for n in os.listdir(root) if not n.startswith(".") and os.path.isdir(os.path.join(root, n)))
+    rows = [(p, *scan_peer(os.path.join(root, p))) for p in peers]
+    low_peers = [(p, ub) for p, un, ub, usd, nid in rows if low is not None and ub < low]
+
+    if not args.quiet:
+        if not rows:
+            print(f"no peers with pads in {root}")
+        else:
+            print(f"OTP pads in {root}:")
+            print(f"  {'peer':<12} {'remaining':>12} {'~tx':>10} {'pads':>5} {'used':>5}  {'next id':<12}")
+            for p, un, ub, usd, nid in rows:
+                flag = "  LOW" if low is not None and ub < low else ""
+                print(f"  {p:<12} {human(ub):>12} {human(ub // 2):>10} {un:>5} {usd:>5}  {nid:<12}{flag}")
+
+    if low is not None:
+        for p, ub in low_peers:
+            msg = f"{p}: only {human(ub)} of pad left — make and swap a fresh pad (signum --make-pad {p})"
+            if not args.quiet or True:
+                print("LOW PAD: " + msg, file=sys.stderr)
+            if args.run:
+                try:
+                    subprocess.run([args.run, p, str(ub), human(ub)], check=False)
+                except OSError as e:
+                    print(f"--run failed for {p}: {e}", file=sys.stderr)
+        return 1 if low_peers else 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

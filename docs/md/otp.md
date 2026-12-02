@@ -102,6 +102,24 @@ The acknowledgement is stored in the settings file after the first time, exactly
 encryption, so later starts need only `--encryption otp`. At the console: `CRYPTO OTP NOT-AMATEUR`
 (then `CRYPTO OFF`); in the GUI: the **OTP…** button on the Encryption card.
 
+## Watching the pad: `signum-pad-watch`
+
+A link fails the moment a pad runs out, so you want to make and swap fresh pads **before** that happens.
+`signum-pad-watch` (installed beside `signum`) reports how much unused pad is left for each station, and warns
+when one is low. It only reads the pad directory — it never transmits and never touches a pad.
+
+```
+signum-pad-watch                      # a table: remaining, ~tx (one direction), unused pads, used, next id
+signum-pad-watch --low 1M             # exit non-zero and flag every peer under 1 MiB of pad
+signum-pad-watch --low 1M --quiet     # print nothing unless a peer is low — for a cron job or systemd timer
+signum-pad-watch --low 1M --run NOTIFY  # for each low peer run: NOTIFY <PEER> <bytes> <human>
+```
+
+`--run` is how you wire a low-pad warning to your own notifier (Signal, e-mail, MQTT, …): the command is run
+once per low peer with the call sign and the bytes remaining as arguments. Point it at the same pads root
+Signum uses — the default is taken, or pass `--pad-dir` / set `$SIGNUM_PAD_DIR`. Remember a pad is split in
+two, so the **~tx** column (half the remaining) is what you can still send in one direction.
+
 ## What you see
 
 All three front ends show the OTP state next to the usual encryption display:

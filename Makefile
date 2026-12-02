@@ -104,6 +104,7 @@ install: build/signum
 	for s in signum-start signum-loopback signum-gps-time-setup; do \
 	  sed 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $$s > $(DESTDIR)$(bindir)/$$s && chmod 755 $(DESTDIR)$(bindir)/$$s; done
 	install -m 755 dist/signum-snmp-extend $(DESTDIR)$(bindir)/signum-snmp-extend
+	install -m 755 dist/signum-pad-watch $(DESTDIR)$(bindir)/signum-pad-watch
 	cp -R www/. $(DESTDIR)$(datadir)/signum/www/
 	install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
 	install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf

@@ -3,6 +3,14 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.13.4 (2026-12-01)
+
+**Fix: the Sync tab's folder path now shows on page load, not only after clicking the tab.** 1.13.3 made the
+page show each station's real sync folder, but it only updated when the Sync tab was opened — so a page that
+loaded straight onto Sync (or an older cached page) kept showing the generic default. The GUI now asks for the
+sync (and chat) state as soon as it connects. If you still see the old `~/.local/state/signum/sync/<CALL>/`
+after updating, reload the page — a browser tab opened before 1.13.3 keeps running its old script.
+
 ## 1.13.3 (2026-12-01)
 
 **Fix: the Sync tab showed the wrong folder and the folder did not exist yet.** The page hard-coded the sync

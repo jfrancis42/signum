@@ -1333,6 +1333,7 @@ function connect() {
       wfSent = null; wfSync();
       if ($("#linksbox").open) send({type: "links", limit: 100});
       paramsQuery();
+      syncReq(); chatReq();                         // learn the sync root / chat state now, not only on tab click
     }
     else if (m.type === "config") showConfig(m);
     else if (m.type === "crypto") { if (crBuilt) showCrypto(m.crypto); }

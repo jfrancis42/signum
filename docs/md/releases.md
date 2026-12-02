@@ -3,6 +3,14 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.13.2 (2026-12-01)
+
+**Fix: the web GUI would not connect and the front panel rendered wrong** (LEDs and the dot-matrix far too
+small). A duplicate `const` declaration in the page script — introduced with the Sync tab in 1.12.0 — was a
+parse error that stopped the whole page script before it ran, so neither the WebSocket connection nor the
+JavaScript that sizes the panel ever started. Affected 1.12.0 through 1.13.1. The Sync tab's byte/time
+formatters are renamed so they no longer collide with the existing ones.
+
 ## 1.13.1 (2026-12-01)
 
 **New helper: `signum-pad-watch`** (installed beside `signum`) — reports how much unused one-time pad is left

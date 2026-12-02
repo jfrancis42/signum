@@ -1439,10 +1439,10 @@ $("#chathangup").onclick = () => send({type: "chat_hangup"});
 // ---------------------------------------------------------------- Sync (Dropbox-like file sync)
 let syncSt = {}, syncStart = 0;
 const syncReq = () => send({type: "sync_state"});
-const fmtB = b => b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
-const fmtT = s => (s < 0 || !isFinite(s)) ? "—" : s < 60 ? Math.round(s) + "s" : Math.floor(s / 60) + "m " + Math.round(s % 60) + "s";
+const syncFmtB = b => b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
+const syncFmtT = s => (s < 0 || !isFinite(s)) ? "—" : s < 60 ? Math.round(s) + "s" : Math.floor(s / 60) + "m " + Math.round(s % 60) + "s";
 function syncRenderPeers(list) {
-  $("#syncpeers").innerHTML = list.map(c => `<div class="cpeer" data-peer="${esc(c.peer)}"><div class="cp-call">${esc(c.peer)}</div><div class="cp-last">${c.files} file${c.files !== 1 ? "s" : ""}, ${fmtB(c.bytes)}</div></div>`).join("")
+  $("#syncpeers").innerHTML = list.map(c => `<div class="cpeer" data-peer="${esc(c.peer)}"><div class="cp-call">${esc(c.peer)}</div><div class="cp-last">${c.files} file${c.files !== 1 ? "s" : ""}, ${syncFmtB(c.bytes)}</div></div>`).join("")
     || `<div class="saved" style="padding:8px">No synced folders yet. Enter a call sign and press Call &amp; sync.</div>`;
   $("#syncpeers").querySelectorAll(".cpeer").forEach(e => e.onclick = () => { $("#synccall").value = e.dataset.peer; });
 }
@@ -1465,7 +1465,7 @@ function syncMsg(m) {
     const el = (Date.now() - (syncStart || Date.now())) / 1000;
     const rate = el > 0.5 ? done / el : 0;
     const eta = rate > 0 ? (total - done) / rate : -1;
-    $("#syncinfo").textContent = `${d.files_done || 0} files · ${fmtB(done)}${total ? " / " + fmtB(total) : ""} · ${rate ? fmtB(rate) + "/s" : "—"} · ETA ${fmtT(eta)}  (sent ${d.sent || 0}, received ${d.received || 0}, local ${d.local || 0})`;
+    $("#syncinfo").textContent = `${d.files_done || 0} files · ${syncFmtB(done)}${total ? " / " + syncFmtB(total) : ""} · ${rate ? syncFmtB(rate) + "/s" : "—"} · ETA ${syncFmtT(eta)}  (sent ${d.sent || 0}, received ${d.received || 0}, local ${d.local || 0})`;
   } else if (m.event === "info") syncLog(d.text || "");
   else if (m.event === "ended") {
     syncLog("sync ended" + (d.by ? " (" + d.by + ")" : "") + (d.error ? ": " + d.error : "") + ` — sent ${d.sent || 0}, received ${d.received || 0}, local ${d.local || 0}${d.failed ? ", failed " + d.failed : ""}`);

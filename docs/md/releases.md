@@ -3,6 +3,14 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.13.0 (2026-12-01)
+
+**New: a call-sign allow list for incoming calls.** `--allow-calls LIST` (a comma-separated list of call
+signs; the SSID is ignored) makes Signum answer **incoming** calls only from those stations — a call from any
+other is answered and then dropped at once (logged `[allow] incoming call from X refused`). Empty (the
+default) answers any caller, and your own outgoing calls are never affected. A simple gate for an unattended,
+internet-reachable station. Also in the settings file (`allow-calls = ...`).
+
 ## 1.12.0 (2026-12-01)
 
 **New: built-in file sync (the Sync tab).** A per-peer folder kept identical at two stations over the radio

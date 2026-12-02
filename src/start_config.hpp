@@ -44,6 +44,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"mylevel", StartOpt::INT, 1, 3, nullptr},
 	    {"tones", StartOpt::TONES, 300, 3000, nullptr},
 	    {"listen", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"allow-calls", StartOpt::TEXT, 0, 0, nullptr},
 	    {"p3-unproto-rx", StartOpt::FLAG, 0, 0, nullptr},
 	    {"peer-marker", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"alc-warn", StartOpt::CHOICE, 0, 0, "on|off"},

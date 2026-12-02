@@ -100,12 +100,21 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 	// that link: e.g. the caller's first text in its set-up packet, taken at link set-up), then a link
 	// ending. Text before the link-up event was dropped by host programs as received with no link.
 	auto link_event = [&](const fmodem::P2Station::LinkEvent &e) {
-		if (e.up) last_reason_.clear();
-		else {                                      // why it ended (the modem's note, without its brackets)
+		if (e.up) {
+			last_reason_.clear();
+			// callsign allow list (--allow-calls): an incoming call (we did not place it) from a station not on
+			// the list is dropped at once. By here the modem has answered; we end it and do not announce it.
+			if (!we_placed_ && !allow_calls_.empty() && !call_allowed(e.call)) {
+				log_line("[allow] incoming call from " + std::string(e.call.empty() ? "?" : e.call) + " refused (not in --allow-calls)\n", t);
+				st().abort_link();
+				return;
+			}
+		} else {                                    // why it ended (the modem's note, without its brackets)
 			std::string w = st().link_note();
 			while (!w.empty() && (w[0] == ' ' || w[0] == '(')) w.erase(0, 1);
 			while (!w.empty() && w.back() == ')') w.pop_back();
 			last_reason_ = w.empty() ? "ended" : w;
+			we_placed_ = false;                     // the link ended: the next call is incoming unless we place one
 		}
 		last_call_ = e.call;
 		if (on_link_) on_link_(e.up, e.call);

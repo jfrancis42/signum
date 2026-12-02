@@ -82,6 +82,8 @@ public:
 	virtual LinkState link_state() const { return LinkState(); }
 	// Answer incoming calls (the default) or not (VARA's LISTEN OFF); kept across station rebuilds.
 	virtual void set_answer_calls(bool) {}
+	// Only answer incoming calls from these stations (base call sign; empty = any). --allow-calls.
+	virtual void set_allow_calls(const std::vector<std::string> &) {}
 	// A line for the modem's log (written off the loop's thread, as the modem's own lines).
 	virtual void log(const std::string &) {}
 

@@ -397,6 +397,8 @@ static void usage(FILE *f)
 	    "  --pdtimer S            PDTimer, 2-30 s (default 12)\n"
 	    "  --listen [on|off]      listen mode at start (Listen): on (default, as the reference unit) decodes and\n"
 	    "                         shows other stations' links while idle; a bare --listen is on\n"
+	    "  --allow-calls LIST     answer incoming calls only from these stations (comma-separated call signs, SSID\n"
+	    "                         ignored); others are answered then dropped at once. Empty (default): answer any\n"
 	    "  --p3-unproto-rx        Listen mode also prints P3 unproto (U 30-41; the reference unit cannot)\n"
 	    "  --peer-marker on|off   the Signum peer marker (PEERmark): on (default; owner's choice, the reference unit\n"
 	    "                         has none) sends a short system sequence on each P2/P3 link that the reference unit\n"
@@ -529,6 +531,7 @@ int main(int argc, char **argv)
 	cfg.p3_greeting = "\rSignum: P1/P2/P3 station\r";   // the callee's connect text (CMsg 0: none)
 	signum::HostParams par;
 	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, own_rigctld_spec, gps_spec, on_event_cmd, station_log_spec = "on", ain, aout, cal_path = default_cal_path();
+	std::vector<std::string> allow_calls;      // --allow-calls: answer incoming calls only from these stations
 	radio::PttSpec ptt_spec; bool ptt_given = false;
 	double max_key_s = 90, duration = -1, prime_ms = -1, rx_noise = 0, audio_ppm_cli = 0;
 	bool pace = false, rtl_given = false, quiet = false, ppm_given = false, no_autocal = false;
@@ -607,6 +610,7 @@ int main(int argc, char **argv)
 		else if (a == "--alsa-mixer") alsa_mixer = val();
 		else if (a == "--rig-freq") rig_freq_spec = val();
 		else if (a == "--own-rigctld") own_rigctld_spec = val();
+		else if (a == "--allow-calls") { const std::string v = val(); allow_calls.clear(); for (size_t p = 0; p < v.size();) { size_t c = v.find(',', p); std::string one = v.substr(p, c == std::string::npos ? std::string::npos : c - p); while (!one.empty() && (one.front() == ' ')) one.erase(0, 1); while (!one.empty() && one.back() == ' ') one.pop_back(); if (!one.empty()) allow_calls.push_back(one); if (c == std::string::npos) break; p = c + 1; } }
 		else if (a == "--gps") gps_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
 		else if (a == "--on-event") on_event_cmd = val();
 		else if (a == "--station-log") station_log_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
@@ -763,6 +767,12 @@ int main(int argc, char **argv)
 	if (const int rc = signum::crypto::crypto_setup(crypto_opt, core.crypto(), cfg.mycall); rc >= 0) return rc;
 #endif
 	core.tune().secs = tune_s; core.tune().hz = tune_hz; core.tune().db = tune_db; core.tune().method = tune_method; core.tune().radio = rig_tune.get();
+	if (!allow_calls.empty()) {
+		core.set_allow_calls(allow_calls);
+		std::string list;
+		for (size_t i = 0; i < allow_calls.size(); i++) list += (i ? ", " : "") + allow_calls[i];
+		std::printf("[allow] answering incoming calls only from: %s (others are refused)\n", list.c_str());
+	}
 	core.peer().marker = peer_marker;
 	// The ALC warning (--alc-warn): reads the radio's ALC meter through the PTT's rigctld while we send P2/P3 (src/radio/rig_alc.hpp)
 	std::unique_ptr<radio::RigAlc> rig_alc;

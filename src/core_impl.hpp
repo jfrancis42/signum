@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -115,6 +116,7 @@ public:
 		for (auto &x : c) x = char(std::toupper(uint8_t(x)));
 		sh_.last_call = c; sh_.calling = (c.size() > 1 && (c[0] == '!' || c[0] == ';')) ? c.substr(1) : c;
 		if (sh_.tune.active() || st().link_up() || st().setting_up()) return;
+		we_placed_ = true;                             // the next link is ours (not gated by --allow-calls)
 		sh_.place_call(c);
 	}
 	// (held encrypted data goes first.) No link: nothing, as the console's D (before, the request stayed pending
@@ -136,6 +138,19 @@ public:
 	void on_rx(std::function<void(const std::string &)> f) override { on_rx_.push_back(std::move(f)); }
 	LinkState link_state() const override;
 	void set_answer_calls(bool on) override { answer_calls_ = on; st().set_answer(on); }
+	// --allow-calls: only answer incoming calls from these stations (base call sign, SSID ignored). Empty = all.
+	void set_allow_calls(const std::vector<std::string> &calls) override
+	{
+		allow_calls_.clear();
+		for (std::string c : calls) { for (auto &ch : c) ch = char(std::toupper((unsigned char)ch)); std::string b = c.substr(0, c.find('-')); if (!b.empty()) allow_calls_.insert(b); }
+	}
+	bool call_allowed(const std::string &call) const
+	{
+		if (allow_calls_.empty()) return true;
+		std::string b = call.substr(0, call.find('-'));
+		for (auto &ch : b) ch = char(std::toupper((unsigned char)ch));
+		return !b.empty() && allow_calls_.count(b) != 0;
+	}
 	void log(const std::string &line) override { log_line(line, last_t_); }
 	void on_link(std::function<void(bool, const std::string &)> f) override { on_link_ = std::move(f); }
 	void on_log(std::function<void(const std::string &)> f) override { on_log_ = std::move(f); }
@@ -243,6 +258,8 @@ private:
 	std::function<void(const std::string &)> on_panel_, on_log_;
 	std::vector<std::function<void(const std::string &)>> on_rx_;
 	bool answer_calls_ = true;                      // set_answer_calls (applied again after a station rebuild)
+	std::set<std::string> allow_calls_;             // --allow-calls: base call signs we answer (empty = all)
+	bool we_placed_ = false;                        // we placed the current/last call (not an incoming one)
 	std::function<void(bool, const std::string &)> on_link_;
 	std::string last_reason_, last_call_;           // the last link's end and call (link_json)
 	std::function<void(const std::string &, const std::string &)> on_monitor_;

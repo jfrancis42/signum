@@ -178,6 +178,15 @@ body { min-height: 100vh; padding: 18px 20px 28px; }
 .mcol .lt { font-size: 10px; letter-spacing: .02em; }
 .mcol.mode .lt { font-weight: 700; color: #8fe9a8; }
 .msep { width: 1px; align-self: stretch; background: rgba(0,0,0,.45); box-shadow: 1px 0 0 rgba(255,255,255,.05); margin: 0 2px; }
+/* GQTor SLn ladder: two always-present lamp lines (TX, RX) + a shared number line, below the P1/P2/P3 lamps.
+   Each is a full-width flex row (flex-basis 100% forces its own line in the wrapping #mlamps box); the SL lamps
+   stay fixed in number (the whole registry), like P3's levels, so nothing swaps in or out (physical panel). */
+.slrow { flex-basis: 100%; display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+.slrow:first-of-type { margin-top: 5px; }
+.slrow .sllead { width: 26px; flex: none; text-align: right; font-size: 9px; letter-spacing: .1em; color: rgba(220,228,236,.55); text-transform: uppercase; }
+.slrow .slcell { width: 15px; flex: none; display: flex; justify-content: center; }
+.slrow.sllab .slcell { font-size: 9px; color: rgba(220,228,236,.5); }
+.slrow.sllab .sllead { color: rgba(143,233,168,.75); font-weight: 700; }
 /* tuning row */
 .tuning { display: flex; gap: 4px; align-items: center; height: 17px; }
 .tuning .seg { width: 15px; height: 9px; border-radius: 2px; background: #2a1312;
@@ -963,9 +972,26 @@ D("mlamps").innerHTML = `<div class="mline">` + MLAB("mlab") +
   lv.map((n, k) => `<div class="mcol"><div class="mstk">` + DIRS.map(([d, t]) =>
     `<i class="led sm" id="M${d}${p}_${k + 1}" title="${t} P${p} ${p === 1 ? n + " Bd" : "speed level " + n}"></i>`).join("") +
     `</div><span class="lt">${n}</span></div>`).join("") + `</div>`).join("") +
+  // GQTor mode lamp (a 4th mode light beside P1/P2/P3); lit when a Signum-to-Signum link has upgraded to the
+  // GQTor waveform. Its rung is shown on the two SL lines below (not stacked columns here), physical-panel style.
+  `<span class="msep"></span><div class="mgrp"><div class="mcol mode"><div class="mstk"><i class="led" id="MG" title="GQTor: this link has upgraded to the GQTor waveform (the SL lines below show the rung)"></i></div><span class="lt">GQTor</span></div></div>` +
   `<span class="msep"></span><div class="mgrp"><div class="mcol ls"><div class="mstk">` + DIRS.map(([d, t]) =>
     `<i class="led sm" id="M${d}_ls" title="${t}: long packets (green) or short packets (red)"></i>`).join("") +
-  `</div><span class="lt"><span class="g">L</span>/<span class="r">S</span></span></div></div></div>`;
+  `</div><span class="lt"><span class="g">L</span>/<span class="r">S</span></span></div></div></div>` +
+  // SLn ladder: always-present TX and RX lamp lines + a shared number line (filled by buildSL once gq_n is known)
+  `<div class="slrow" id="slTx"></div><div class="slrow" id="slRx"></div><div class="slrow sllab" id="slLab"></div>`;
+// Build the SLn lamp lines for an n-rung ladder (n = the whole GQTor registry this build knows, so the lamps are
+// fixed and nothing swaps). Called when gq_n first arrives or changes. TX line over RX line, numbers beneath.
+let slN = 0;
+function buildSL(n) {
+  const cell = (inner) => `<div class="slcell">${inner}</div>`;
+  const lamps = (d) => Array.from({length: n}, (_, i) =>
+    cell(`<i class="led sm" id="SL${d}_${i + 1}" title="${d === "T" ? "TX" : "RX"}: GQTor rung SL${i + 1}"></i>`)).join("");
+  D("slTx").innerHTML = `<span class="sllead">TX</span>` + lamps("T");
+  D("slRx").innerHTML = `<span class="sllead">RX</span>` + lamps("R");
+  D("slLab").innerHTML = `<span class="sllead">SL</span>` + Array.from({length: n}, (_, i) => `<div class="slcell">${i + 1}</div>`).join("");
+  slN = n;
+}
 // Tooltips on a tap: a lamp with data-tip shows its title in a box under it on a tap (phones have no hover),
 // a click or Enter/Space; a second tap, a tap elsewhere, Escape or scrolling hides it. The box is fixed over
 // the page, so nothing on the panel moves; its text follows the lamp while it is open (tipRefresh).
@@ -1276,6 +1302,14 @@ function render(st) {
   // long or short packets each way: P2 and P3 links only (P1 and set-up: dark)
   const ls = (lng) => linked && (m.plevel === 2 || m.plevel === 3) && "tx_long" in m ? (lng ? "green" : "red") : "off";
   setLed(D("MT_ls"), on(ls(m.tx_long))); setLed(D("MR_ls"), on(ls(m.rx_long)));
+  // GQTor: the 4th mode lamp and the SLn ladder (two lamp lines). gq_n is fixed per build (the whole registry),
+  // so the lamps are built once and never swap; gq_tx/gq_rx light the active rung per direction (0 = none).
+  setLed(D("MG"), on(m.gqtor ? "green" : "off"));
+  if (m.gq_n && m.gq_n !== slN) buildSL(m.gq_n);
+  for (let i = 1; i <= slN; i++) {
+    setLed(D(`SLT_${i}`), on(m.gqtor && m.gq_tx === i ? "yellow" : "off"));
+    setLed(D(`SLR_${i}`), on(m.gqtor && m.gq_rx === i ? "yellow" : "off"));
+  }
   peerPanel(online ? st.peer : null);
   tuningRow(st, d);
   readouts(d, online && linked);

@@ -419,6 +419,7 @@ public:
 	const std::vector<int> &gqtor_agreed() const { return gqtor_agreed_; }
 	bool gqtor_active() const { return gqtor_active_; }
 	void set_gqtor_active(bool on) { gqtor_active_ = on; }
+	int gqtor_mode() const { return gqtor_mode_; }   // active mode-id (0 = none); the GUI maps it to an SL lamp
 	std::vector<int> gqtor_agreed_;
 	bool gqtor_active_ = false;
 	// GQTor waveform state (used only when gqtor_active_; implemented in p2_station_gqtor.cpp)

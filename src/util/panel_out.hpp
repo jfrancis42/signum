@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include "gqtor_modes.hpp"   // signum::gqtor::registry() — the SLn ladder size for the panel's GQTor lamps
 
 struct PanelOut {
 	FILE *f = nullptr;
@@ -79,9 +80,19 @@ struct PanelOut {
 		int mtx = mlv, mrx = mlv;
 		if (st.link_up() && plv != 1) mrx = st.rx_speed_level();
 		const bool ltx = st.link_up() && st.tx_long_packets(), lrx = st.link_up() && st.rx_long_packets();
+		// GQTor: a 4th mode lamp (gqtor) and the SLn ladder shown as two lamp lines below P1/P2/P3. gq_n is the
+		// WHOLE registry (a fixed lamp count, always drawn, like P3's six levels — physical panel, nothing swaps);
+		// gq_tx/gq_rx are the active rung's SL index (1-based, throughput order), 0 when idle. Per-direction rung
+		// switching isn't wired yet (one mode-id in use), so both carry the same index for now.
+		const auto &gqreg = signum::gqtor::registry();
+		int gq_sl = 0;
+		if (st.gqtor_active() && st.gqtor_mode())
+			for (size_t gi = 0; gi < gqreg.size(); gi++) if (gqreg[gi].id == st.gqtor_mode()) { gq_sl = int(gi) + 1; break; }
 		j += ",\"mode\":{\"plevel\":" + std::to_string(mode) + ",\"level\":" + std::to_string(mlv) + ",\"levels\":" + std::to_string(mmax) +
 		     ",\"tx\":" + std::to_string(mtx) + ",\"rx\":" + std::to_string(mrx) + ",\"tx_long\":" + (ltx ? "true" : "false") +
-		     ",\"rx_long\":" + (lrx ? "true" : "false") + "}";
+		     ",\"rx_long\":" + (lrx ? "true" : "false") +
+		     ",\"gqtor\":" + std::to_string(st.gqtor_active() ? 1 : 0) + ",\"gq_n\":" + std::to_string(gqreg.size()) +
+		     ",\"gq_tx\":" + std::to_string(gq_sl) + ",\"gq_rx\":" + std::to_string(gq_sl) + "}";
 		// What the receiver hears (owner, 2026-11-22; rx_meter.hpp), standby too: the receive audio level, and the
 		// radio's frequency (rig control): null when there is none or it is not known
 		{

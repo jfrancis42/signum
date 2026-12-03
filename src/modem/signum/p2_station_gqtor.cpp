@@ -257,7 +257,7 @@ void P2Station::gqtor_rx_poll()
 			}
 		}
 	}
-	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);
+	if (gqtor_active_ || gqtor_switching_) schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);   // poll only while engaged or mid-switch — never passively decode P3 audio as GQTor
 }
 
 void P2Station::gqtor_start()
@@ -294,7 +294,11 @@ void P2Station::gqtor_switch_received()
 {
 	if (gqtor_active_) return;
 	if (!gqtor_detect_ && !gqtor_agreed_.empty()) gqtor_link_ready();
-	if (!gqtor_switching_) log("[gqtor] peer is switching to GQTor; holding P3 output until it engages");
+	if (!gqtor_switching_) {
+		log("[gqtor] peer is switching to GQTor; holding P3 output and listening for GQTor");
+		gqtor_rx_fed_ = n_;                                        // decode only audio from here on (the peer's GQTor, not earlier P3)
+		schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);            // start the GQTor receiver now that GQTor is expected
+	}
 	gqtor_switching_ = true;
 	gqtor_switch_at_ = n_;
 }
@@ -310,8 +314,10 @@ void P2Station::gqtor_link_ready()
 	gqtor_detect_ = true;
 	gqtor_conn_ = true;
 	if (gqtor_tx_pending_.empty()) if (const char *s = std::getenv("GQTOR_SEND")) gqtor_tx_pending_ = s;   // test data to carry
-	log(std::string("[gqtor] link is GQTor-capable (mode-id ") + std::to_string(m) + "); detection on" + (master_ ? ", master will upgrade" : ""));
-	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);                    // both watch for the upgrade frame
+	log(std::string("[gqtor] link is GQTor-capable (mode-id ") + std::to_string(m) + "); armed" + (master_ ? ", master will upgrade" : ""));
+	// Do NOT start the GQTor receiver here. Passively decoding the peer's P3 audio as GQTor produces CRC
+	// false-positives (garbage into rx_, and a false "engage"). The receiver starts only when GQTor is actually
+	// expected: the slave on the GQGO switch SI (gqtor_switch_received), the master when it flips (below).
 	if (master_) schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0);      // master opens GQTor after 1 s (ref -1 = initiate)
 }
 

@@ -322,7 +322,9 @@ void P2Station::handle(const Event &e)
 				// decoding our upcoming GQTor audio as P3) do we flip and start transmitting GQTor. This closes
 				// the window where one end is GQTor and the other still P3 (the garbage + false-QRT cause).
 				if (!gqtor_switch_sent_) { send_si("GQGO"); gqtor_switch_sent_ = true; schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }
-				gqtor_arq_tx(n_ + samples(0.05));   // GQGO delivered + acked (txq_ drained): safe to go GQTor
+				gqtor_rx_fed_ = n_;                            // decode only from here on (our own flip point)
+				gqtor_arq_tx(n_ + samples(0.05));              // GQGO delivered + acked (txq_ drained): safe to go GQTor
+				schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0); // start our GQTor receiver for the slave's replies
 			}
 			break;
 		}
@@ -339,7 +341,7 @@ void P2Station::handle(const Event &e)
 			}
 		} else { queue_gqtor(n_ + samples(0.05)); schedule(n_ + samples(2.0), EV_GQTOR_TX, 0, 0); }              // beacon
 		break;
-	case EV_GQTOR_RX: if (gqtor_active_ || gqtor_detect_) gqtor_rx_poll(); break;   // detection + ARQ RX; reschedules itself
+	case EV_GQTOR_RX: if (gqtor_active_ || gqtor_switching_) gqtor_rx_poll(); break;   // RX only once engaged (master) or a switch is in progress (slave) — never passive detection
 	}
 }
 

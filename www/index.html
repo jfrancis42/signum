@@ -647,6 +647,8 @@ body:not(.crypto) .crypto-only { display: none !important; }
           <div class="hint">on (default; the reference unit has no such marker): two Signums recognise each other on P2/P3 links, shown by the front panel's Peer lamps (Signum / Other); off: nothing extra is sent. Never sent on P1</div>
           <div class="k">GQTor mode (GQTor) — alpha</div><div class="seg" id="c_gqtor" data-opt="GQTor" title="GQTor is a Signum-to-Signum-only high-performance mode (ALPHA). On: when both stations are Signum and have it enabled, a P2/P3 link automatically upgrades to the faster GQTor waveform. Off (default): never. It falls back to P1/P2/P3 with hardware modems, so it never breaks compatibility."><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">off by default (ALPHA): two GQTor-enabled Signums upgrade a P2/P3 link to the faster GQTor waveform; off: standard P1/P2/P3 only. Never affects non-Signum peers</div>
+          <div class="k">GQTor chat mode (GQChat)</div><div class="seg" id="c_gqchat" data-opt="GQChat" title="Low-latency chat profile for GQTor. On: when a link upgrades to GQTor it is held at a robust rung (good sensitivity, lower latency) instead of the fastest — best for interactive keyboard-to-keyboard chat, where responsiveness matters more than raw speed. Off (default): bulk/throughput — the link climbs to the fastest rung the channel allows."><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint">off by default (bulk/throughput: climb to the fastest rung). On: hold the GQTor link at a robust rung for low latency + good SNR — for interactive chat. Only affects GQTor links</div>
         </div>
       </div>
       <div class="card"><h2>ALC warning <span>at once; warns only</span></h2>
@@ -1863,6 +1865,7 @@ function showConfig(m) {
   segSet("c_cpuad", st.cpu_adaptive);
   if ("peer_marker" in st) segSet("c_peer", st.peer_marker);
   if ("gqtor" in st) segSet("c_gqtor", st.gqtor);
+  if ("gqchat" in st) segSet("c_gqchat", st.gqchat);
   if ("alc_warn" in st) segSet("c_alc", st.alc_warn);
   segSet("c_pdx", st.pduplex);
   if ("tune_method" in st) segSet("c_tunem", st.tune_method);
@@ -1883,6 +1886,7 @@ document.querySelectorAll("#c_listen button").forEach(b => b.onclick = () => set
 document.querySelectorAll("#c_cpuad button").forEach(b => b.onclick = () => setStation({cpu_adaptive: +b.dataset.v}));
 document.querySelectorAll("#c_peer button").forEach(b => b.onclick = () => setStation({peer_marker: +b.dataset.v}));
 document.querySelectorAll("#c_gqtor button").forEach(b => b.onclick = () => setStation({gqtor: +b.dataset.v}));
+document.querySelectorAll("#c_gqchat button").forEach(b => b.onclick = () => setStation({gqchat: +b.dataset.v}));
 document.querySelectorAll("#c_alc button").forEach(b => b.onclick = () => setStation({alc_warn: +b.dataset.v}));
 document.querySelectorAll("#c_pdx button").forEach(b => b.onclick = () => setStation({pduplex: +b.dataset.v}));
 document.querySelectorAll("#c_tunem button").forEach(b => b.onclick = () => setStation({tune_method: b.dataset.v}));

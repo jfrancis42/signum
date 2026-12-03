@@ -155,6 +155,12 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		if (!arg.empty()) st().set_allow_gqtor(v == 1);
 		return std::string("*** GQTOR (Signum-to-Signum, ALPHA): ") + (st().allow_gqtor() ? "ENABLED" : "DISABLED (default)") + "\r\n";
 	}
+	if (abbrev(verb, "GQCHAT", 3)) {
+		int v = st().gqtor_chat() ? 1 : 0;
+		if (!num(arg, 0, 1, v)) return bad();
+		if (!arg.empty()) st().set_gqtor_chat(v == 1);
+		return std::string("*** GQCHAT (GQTor low-latency chat profile): ") + (st().gqtor_chat() ? "ON (robust rung, low latency)" : "OFF (bulk/throughput, default)") + "\r\n";
+	}
 	if (abbrev(verb, "TONES", 2)) {
 		int t = sh_.tones;
 		if (!num(arg, 0, 4, t) || t == 3) return bad();   // 0 low, 1 high, 2 MARk/SPAce, 4 1400/1600 (the firmware takes 4)
@@ -341,7 +347,8 @@ std::string HostIface::help()
 	return "Command key words:\r\n==================\r\n"
 	       "ALCwarn   BKchr     CHOBell   CHOchr    CMsg      Connect   CONType   CPUadapt\r\n"
 	       "CPULoad   CSDelay   CWid      CYcle     DAte      DD        Discon    ESCchr\r\n"
-	       "FSKAmpl   GQTor     Help      ICPower   Listen    MARk      MAXDown   MAXError  MAXSum\r\n"
+	       "FSKAmpl   GQTor     GQChat    Help      ICPower   Listen    MARk      MAXDown   MAXError\r\n"
+	       "MAXSum    "
 	       "MAXTry    MAXUp     MOde      MYcall    MYLevel   PDTimer   PDuplex   PEERmark\r\n"
 	       "PSKAmpl   PTChn     Qrt       QRTChr    REMote    RESTart   SPAce     STatus\r\n"
 	       "TIme      TOnes     TUnetone  TXDelay   Unproto   Version   JHOST1    JHOST4\r\n"

@@ -216,6 +216,7 @@ struct P2Config {
 	// the P1 set-up; the callee sends p3_greeting in its first P3 packet.
 	bool allow_p3 = false;
 	bool allow_gqtor = false;                     // GQTor 1: allow in-link upgrade to the GQTor mode (Signum↔Signum, ALPHA, off by default)
+	bool gqtor_chat = false;                      // GQChat 1: low-latency chat profile — cap the upgrade at a robust (weak/general) rung for latency+SNR over raw speed; off = bulk/throughput (default)
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
 	bool callee_cs4 = true;                       // fix 180: answer a call whose 200 Bd part we cannot read with CS4 (env P2_CALLEE_CS4)
 	// Our audio round trip (what we hear is late by the RX latency, what we
@@ -408,6 +409,8 @@ public:
 	bool compress() const { return cfg_.compress; }
 	void set_allow_p3(bool on) { cfg_.allow_p3 = on; }
 	void set_allow_gqtor(bool on) { cfg_.allow_gqtor = on; }   // GQTor 1 (ALPHA; off by default)
+	void set_gqtor_chat(bool on) { cfg_.gqtor_chat = on; }     // GQChat 1: low-latency chat profile (off = bulk/throughput)
+	bool gqtor_chat() const { return cfg_.gqtor_chat; }
 	void set_p1_only(bool on) { cfg_.p1_only = on; }   // MYLevel 1
 	bool p1_only() const { return cfg_.p1_only; }
 	bool allow_p3() const { return cfg_.allow_p3; }

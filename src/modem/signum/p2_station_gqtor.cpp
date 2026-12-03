@@ -168,7 +168,7 @@ void P2Station::gqtor_start()
 	if (gqtor_started_) return;
 	int m = 6;
 	if (const char *e = std::getenv("GQTOR_MODE")) m = std::atoi(e);
-	else if (!gqtor_agreed_.empty()) m = signum::gqtor::fastest(gqtor_agreed_);
+	else if (!gqtor_agreed_.empty()) m = cfg_.gqtor_chat ? signum::gqtor::fastest_robust(gqtor_agreed_) : signum::gqtor::fastest(gqtor_agreed_);
 	gqtor_mode_ = m;
 	gqtor_rx_fed_ = n_;
 	gqtor_started_ = true;
@@ -193,7 +193,8 @@ void P2Station::gqtor_start()
 void P2Station::gqtor_link_ready()
 {
 	if (gqtor_started_ || gqtor_detect_ || gqtor_agreed_.empty()) return;
-	int m = signum::gqtor::fastest(gqtor_agreed_); // top (fastest) shared rung — by throughput, not id
+	// chat profile caps at the fastest ROBUST rung (low latency + good SNR); bulk uses the outright fastest
+	int m = cfg_.gqtor_chat ? signum::gqtor::fastest_robust(gqtor_agreed_) : signum::gqtor::fastest(gqtor_agreed_);
 	if (const char *e = std::getenv("GQTOR_MODE")) m = std::atoi(e);
 	gqtor_mode_ = m;
 	gqtor_rx_fed_ = n_;

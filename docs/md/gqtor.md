@@ -43,6 +43,12 @@ GQTor is **off by default**. Turn it on only when you want to test it.
 - **Web GUI:** a **GQTor** toggle on the Configure tab (also **off by default**).
 - **`mylevel`** caps the GQTor speed level exactly as it does for PACTOR — set it
   to hold the link at or below a chosen level.
+- **Chat mode** (`GQChat 1`, or the **GQChat** toggle on the Configure tab; off by
+  default): a low-latency profile for interactive keyboard-to-keyboard work. When on,
+  an upgraded link is held at a **robust** rung (good sensitivity, lower latency)
+  instead of climbing to the fastest — responsiveness and SNR over raw speed, which is
+  what chat wants. Off (the default) is the bulk/throughput profile: the link climbs to
+  the fastest rung the channel allows.
 
 ## Speed levels
 

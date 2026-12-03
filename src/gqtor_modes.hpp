@@ -12,6 +12,7 @@
 // PHY, when it is wired); negotiation itself uses only the id list. No OS calls (runs on a small controller).
 #pragma once
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 namespace signum::gqtor {
@@ -88,6 +89,22 @@ inline int fastest(const std::vector<int> &ids)
 		for (size_t i = 0; i < r.size(); i++)
 			if (r[i].id == id) { if (best == 0 || i > bi) { best = id; bi = i; } break; }
 	return best;
+}
+
+// The fastest ROBUST rung in `ids` — the highest-throughput rung whose profile is not "fast" (i.e. a
+// "weak"/"general" rung, better sensitivity, lower-order constellation). For the low-latency chat profile,
+// which wants good SNR over raw speed. Falls back to the overall fastest if the agreed set is all "fast".
+inline int fastest_robust(const std::vector<int> &ids)
+{
+	const auto &r = registry();
+	int best = 0; size_t bi = 0;
+	for (int id : ids)
+		for (size_t i = 0; i < r.size(); i++)
+			if (r[i].id == id) {
+				if (std::strcmp(r[i].profile, "fast") != 0 && (best == 0 || i > bi)) { best = id; bi = i; }
+				break;
+			}
+	return best ? best : fastest(ids);
 }
 
 }  // namespace signum::gqtor

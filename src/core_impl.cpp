@@ -191,12 +191,12 @@ std::string CoreImpl::settings_json() const
 	              "{\"mycall\":\"%s\",\"mylevel\":%d,\"tone_lo\":%.0f,\"tone_hi\":%.0f,\"mode\":%d,\"listen\":%d,\"maxerr\":%d,\"txdelay\":%d,"
 	              "\"pska\":%d,\"fska\":%d,\"maxup\":%d,\"maxdown\":%d,\"maxtry\":%d,\"maxsum\":%d,\"hostch\":%d,\"cpu_adaptive\":%d,\"p3_long_ceiling\":%d,"
 	              "\"tune_s\":%d,\"tune_hz\":%d,\"tune_db\":%d,\"tune_method\":\"%s\",\"tx_gain\":%.1f,\"max_key\":%.0f,\"pduplex\":%d,\"pdtimer\":%d,"
-	              "\"alc_warn\":%d,\"peer_marker\":%d,\"gqtor\":%d,\"cmsg\":%d,\"status\":%d,\"escchr\":%d,\"qrtchr\":%d,\"bkchr\":%d,\"chochr\":%d,\"urep\":%d,"
+	              "\"alc_warn\":%d,\"peer_marker\":%d,\"gqtor\":%d,\"gqchat\":%d,\"cmsg\":%d,\"status\":%d,\"escchr\":%d,\"qrtchr\":%d,\"bkchr\":%d,\"chochr\":%d,\"urep\":%d,"
 	              "\"alsa\":\"%s\",\"ptt\":\"%s\",\"pty\":\"%s\"}",
 	              s.mycall().c_str(), s.p1_only() ? 1 : s.allow_p3() ? 3 : 2, double(s.tone_lo()), double(s.tone_hi()), s.tx_mode(), p.listen,
 	              p.maxerr, p.txdelay, p.pska, p.fska, p.maxup, p.maxdown, p.maxtry, p.maxsum, p.hostch, s.p3_long() ? 1 : 0, s.p3_long_ceiling(),
 	              sh_.tune.secs, sh_.tune.hz, sh_.tune.db, TuneTone::method_name(sh_.tune.method), double(p.tx_gain_db), max_key_s, s.pduplex() ? 1 : 0, s.pdtimer(),
-	              sh_.alc.enabled ? 1 : 0, sh_.peer.marker ? 1 : 0, s.allow_gqtor() ? 1 : 0, hosts_.at(0)->cmsg(), p.status, p.escchr, p.qrtchr, p.bkchr, p.chochr, sh_.up_reps,
+	              sh_.alc.enabled ? 1 : 0, sh_.peer.marker ? 1 : 0, s.allow_gqtor() ? 1 : 0, s.gqtor_chat() ? 1 : 0, hosts_.at(0)->cmsg(), p.status, p.escchr, p.qrtchr, p.bkchr, p.chochr, sh_.up_reps,
 	              alsa.c_str(), ptt.c_str(), pty.c_str());
 	return b;
 }
@@ -207,7 +207,7 @@ std::string CoreImpl::set(const std::string &key, const std::string &v)
 	    {"mycall", "MYcall"}, {"mylevel", "MYLevel"}, {"mode", "MOde"}, {"listen", "Listen"}, {"maxerr", "MAXErr"}, {"txdelay", "TXDelay"},
 	    {"pska", "PSKAmpl"}, {"fska", "FSKAmpl"}, {"maxup", "MAXUp"}, {"maxdown", "MAXDown"}, {"maxtry", "MAXTry"}, {"maxsum", "MAXSum"},
 	    {"hostch", "PTChn"}, {"tone_lo", "SPAce"}, {"tone_hi", "MARk"}, {"cpu_adaptive", "CPUadapt"}, {"pduplex", "PDuplex"}, {"pdtimer", "PDTimer"},
-	    {"cmsg", "CMsg"}, {"peer_marker", "PEERmark"}, {"gqtor", "GQTor"}, {"alc_warn", "ALCwarn"}, {"status", "STatus"}, {"escchr", "ESCchr"}, {"qrtchr", "QRTChr"}, {"bkchr", "BKchr"}, {"chochr", "CHOchr"}};
+	    {"cmsg", "CMsg"}, {"peer_marker", "PEERmark"}, {"gqtor", "GQTor"}, {"gqchat", "GQChat"}, {"alc_warn", "ALCwarn"}, {"status", "STatus"}, {"escchr", "ESCchr"}, {"qrtchr", "QRTChr"}, {"bkchr", "BKchr"}, {"chochr", "CHOchr"}};
 	if (key == "tx_gain" || key == "max_key" || key == "urep") {   // no terminal command of their own (urep: U *n, which is silent during a link)
 		char *e = nullptr;
 		const double d = std::strtod(v.c_str(), &e);

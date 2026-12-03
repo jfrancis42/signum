@@ -457,6 +457,7 @@ public:
 	void queue_gqtor(int64_t at);            // build + tx_push one GQTor data frame (beacon)
 	void gqtor_rx_poll();                    // async-decode new raw_; deliver / drive the ARQ
 	void gqtor_arq_tx(int64_t at);           // send one ARQ burst: chirp + up to W window frames (seq + ack + data)
+	void gqtor_begin_tx(int64_t at);         // P3 top + peer's S (CS_S upgrade): engage GQTor as the transmitter
 	bool gqtor_arq_rx_frame(const std::vector<uint8_t> &by);   // process one decoded peer frame (ack slide + in-order deliver)
 	int gqtor_eff_window() const;            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
 	void gqtor_qrt();                        // QRT on a GQTor link: tell the peer to disconnect, then tear down

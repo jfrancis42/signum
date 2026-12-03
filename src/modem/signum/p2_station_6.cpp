@@ -393,6 +393,20 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			schedule_p3_rx(next, true);
 			return;
 		}
+		// GQTor-as-SL7: at the P3 top level, escalate to GQTor instead of capping. Gated on the agreed ladder
+		// (the peer's `g` marker) so it is never confused with an SCS peer's P4 escalation. Arm our GQTor
+		// receiver and send S; the sender honours S-at-top by switching its transmitter to GQTor. rx_good_
+		// accumulates at the top (the speed-up block above increments it but does not fire there).
+		// (no s_quality gate: having CLIMBED to the P3 top is itself the proof the channel is clean enough)
+		if (p3_ && !gqtor_agreed_.empty() && !gqtor_active_ && !gqtor_switching_ && cfg_.request_speedup &&
+		    new_info && !rx_t_state_ && !r_just && prev_full && !rx_up_pending_ && !p3_r_pending_ &&
+		    p3_rx_level_ >= std::min(6, p3_cap_) && rx_good_ >= kP3SpeedUp * p3_backoff_) {
+			log("[gqtor] P3 at SL" + std::to_string(p3_rx_level_) + " (top): requesting upgrade to GQTor (S)");
+			rx_good_ = 0;
+			gqtor_switch_received();          // arm our GQTor receiver for the sender's imminent GQTor burst
+			send_cs(p2arq::CS_S, at);
+			return;
+		}
 		// Fix 219: a packet above the level our T asked for: the sender never read the T (it steps
 		// down on the first T it reads, fix 17), so the last letter it read is our last
 		// plain acknowledgement, and the firmware's sender takes only a letter other than that one

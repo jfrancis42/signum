@@ -726,6 +726,12 @@ void P2Station::on_reply(int64_t ref, int arg)
 		tf_ups_++; tf_idx_ = 0;
 		log(std::string(p3_ ? "P3: " : "") + "speed up to level " + std::to_string(lv) + (p3_ && p3_long_ ? " (long)" : ""));
 	}
+	// GQTor-as-SL7: at the P3 top, the peer's "faster" (S) escalates to GQTor instead of capping — ONLY when a
+	// GQTor ladder was agreed (the peer's `g` marker), so an SCS peer's P4 escalation can never trigger it.
+	else if (cs == p2arq::CS_S && lv >= top && p3_ && !gqtor_agreed_.empty() && !gqtor_active_) {
+		gqtor_begin_tx(next_start_);
+		return;
+	}
 	r_pending_ = cs == p2arq::CS_R; r_run_ = 0;     // a switch of packet length is pending until a plain ack
 	if (cs == p2arq::CS_R && !p3_) { long_ = !long_ && long_ok(level_); log(long_ ? "long packets" : "short packets"); }
 	if (cs == p2arq::CS_R && p3_ && !std::getenv("P3_NO_LONG")) {   // P3: R = toggle long-cycle packets (the protocol description 4.1)

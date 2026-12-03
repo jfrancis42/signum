@@ -264,6 +264,22 @@ void P2Station::gqtor_rx_poll()
 	if (gqtor_active_ || gqtor_switching_) schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);   // poll only while engaged or mid-switch — never passively decode P3 audio as GQTor
 }
 
+// The P3 link is at its top speed level and the peer just asked to go faster (CS_S). With a shared GQTor
+// ladder agreed (the peer's `g` marker — never an SCS peer, so this can never collide with a P4 escalation),
+// "one level above SL6" IS GQTor: engage GQTor as the transmitter. The peer, which sent that S, has armed its
+// GQTor receiver (gqtor_switch_received) and is listening for our first GQTor burst. This reuses the modem's
+// own receiver-driven speed-up signalling instead of a separate GQGO handshake, so it needs no changeover.
+void P2Station::gqtor_begin_tx(int64_t at)
+{
+	if (gqtor_active_ || gqtor_agreed_.empty()) return;
+	if (!gqtor_detect_) gqtor_link_ready();                 // sets gqtor_mode_ from the agreed ladder, arms
+	gqtor_rx_fed_ = n_;
+	gqtor_conn_ = true;
+	log("[gqtor] P3 top + peer S: upgrading to GQTor as transmitter (mode-id " + std::to_string(gqtor_mode_) + ")");
+	gqtor_arq_tx(at > n_ + samples(0.02) ? at : n_ + samples(0.05));   // first GQTor burst (sets gqtor_active_)
+	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);                    // start our GQTor receiver for the peer's replies (arq_tx does NOT do this)
+}
+
 void P2Station::gqtor_start()
 {
 	if (gqtor_started_) return;
@@ -323,7 +339,10 @@ void P2Station::gqtor_link_ready()
 	// Do NOT start the GQTor receiver here. Passively decoding the peer's P3 audio as GQTor produces CRC
 	// false-positives (garbage into rx_, and a false "engage"). The receiver starts only when GQTor is actually
 	// expected: the slave on the GQGO switch SI (gqtor_switch_received), the master when it flips (below).
-	if (master_) schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0);      // master opens GQTor after 1 s (ref -1 = initiate)
+	// The switch is no longer initiated here by a separate GQGO handshake. GQTor is "the speed level above
+	// P3 SL6": the receiver asks for it with the modem's own per-cycle S signal (CS_S at the top), and the
+	// sender engages GQTor on receiving that S (gqtor_begin_tx). That reuses the proven, turn-independent
+	// speed-up mechanism, so no master-driven GQGO/changeover is needed. This call only arms (sets the mode).
 }
 
 }  // namespace fmodem

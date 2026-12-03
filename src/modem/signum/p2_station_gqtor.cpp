@@ -184,6 +184,10 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 		gqtor_rx_next_++;
 		delivered = true;
 	}
+	// front panel Traffic/Error: a decoded GQTor frame is a good check, so show green while data arrives and
+	// neutral on an ack-only/keepalive — never leave the stale P3 red (2) that the switch froze on the slave.
+	led_te_ = (len > 0 && delivered) ? 1 : 0;
+	led_ir_ = 0;
 	return delivered;
 }
 
@@ -301,6 +305,7 @@ void P2Station::gqtor_switch_received()
 	}
 	gqtor_switching_ = true;
 	gqtor_switch_at_ = n_;
+	led_te_ = 0; led_ir_ = 0;                                          // clear the stale P3 Traffic/Error red the moment we start switching
 }
 
 void P2Station::gqtor_link_ready()

@@ -50,6 +50,14 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   what chat wants. Off (the default) is the bulk/throughput profile: the link climbs to
   the fastest rung the channel allows.
 
+  > **Set chat mode before the link upgrades to GQTor.** The rung is chosen once, when
+  > the link upgrades, from each station's chat setting at that moment, and **both
+  > stations should have the same setting**. Toggling GQChat *after* a link has already
+  > upgraded does **not** change that link's rung (and a mismatch between the two ends
+  > is not yet reconciled). Set it the way you want before connecting (or before the
+  > upgrade), or drop and remake the link to change it. Coordinated and mid-link rung
+  > changes are planned.
+
 ## Speed levels
 
 Like PACTOR, GQTor presents a set of speed levels **SL1 … SL _N_** in the console,

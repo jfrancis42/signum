@@ -312,9 +312,12 @@ void P2Station::handle(const Event &e)
 	case EV_P3L_PRE: if (p3_) advance_p3_long(e.ref); break;
 	case EV_P2L_PRE: if (!p3_) advance_p2_long(e.ref); break;
 	case EV_GQTOR_TX:
-		if (e.ref == -1) {   // master's upgrade initiate — but finish any pending P3 data first (don't lose it at the switch)
+		if (e.ref == -1) {   // master's upgrade initiate — switch only from a drained, idle turn so NO P3 data is lost
 			if (!gqtor_active_) {
-				if (!txq_.empty()) { schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }   // P3 still has data to send: defer the switch
+				// Flip only when WE hold the sending turn (ST_ISS) with an empty queue: that means the peer has
+				// handed the turn back (it finished sending), so there is no in-flight P3 data in EITHER
+				// direction. If we are still receiving (ST_IRS) or have data queued, wait and re-check.
+				if (!(state_ == ST_ISS && txq_.empty())) { schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }
 				gqtor_arq_tx(n_ + samples(0.05));
 			}
 			break;

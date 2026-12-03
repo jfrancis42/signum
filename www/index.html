@@ -2325,10 +2325,14 @@ $("#linksbox").addEventListener("toggle", () => { if ($("#linksbox").open) send(
 // ---------------------------------------------------------------- text pane
 const rxEl = $("#rx");
 function addText(cls, text) {
+  // the receive pane is a text view: show only printable ASCII + newline (the modem's text is 7-bit). Drop
+  // control/8-bit bytes so protocol framing or a stray decode never renders as binary garbage (as termOut does).
+  text = text.replace(/\r\n?/g, "\n").replace(/[^\n\x20-\x7e]/g, "");
+  if (!text) return;
   const atEnd = rxEl.scrollTop + rxEl.clientHeight >= rxEl.scrollHeight - 4;
   const span = document.createElement("span");
   if (cls) span.className = cls;
-  span.textContent = text.replace(/\r\n?/g, "\n");
+  span.textContent = text;
   rxEl.appendChild(span);
   while (rxEl.childNodes.length > 2000) rxEl.removeChild(rxEl.firstChild);
   if (atEnd) rxEl.scrollTop = rxEl.scrollHeight;

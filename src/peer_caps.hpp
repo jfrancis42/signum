@@ -25,7 +25,13 @@
 //   q  the id of the pre-shared key it would use for this peer, when it has one
 //   c  compression for the encryption layer's records, in this station's order of preference,
 //      comma-separated: "zen1" = zstd with the dictionary en1; "none" is always possible
-// The meaning of e/a/s/k/q/c and the agreement on them: crypto/caps.hpp.
+//   g  GQTor: the GQTor mode-IDs this station supports, comma-separated (Signum-to-Signum only; present
+//      only while GQTor is enabled). Absent/empty = no GQTor; the agreed mode set is the intersection.
+//      (2.0.0 and later; older Signums skip it.)
+//   t  timing class: "r" = relaxed turnaround (VOX-tolerant), "t" (or absent) = tight (hardware/CAT
+//      keying). The link uses the looser of the two ends. (2.0.0 and later; older Signums skip it.)
+// The meaning of e/a/s/k/q/c and the agreement on them: crypto/caps.hpp. GQTor (g/t) agreement is done
+// where the mode is negotiated at link setup, not here.
 // No OS calls (the core may run on a small controller).
 #pragma once
 #include <cctype>
@@ -47,6 +53,8 @@ struct Caps {
 	bool has_static = false;              // k contains 's'
 	std::string psk_id;                   // q
 	std::vector<std::string> comp;        // c
+	std::vector<int> gqtor;               // g: supported GQTor mode-IDs (Signum↔Signum only)
+	std::string timing;                   // t: "r" relaxed (VOX) / "t" or empty = tight
 	bool valid = false;
 };
 

@@ -232,9 +232,11 @@ private:
 	{
 		peer_begin();
 		if (!sh_.peer.due() || !st().link_up() || !(host_text || st().sending())) return;
-		st().send_si(PeerId::marker_body(version_));
+		const std::string mb = PeerId::marker_body(version_,
+		    st().allow_gqtor() ? signum::gqtor::supported_ids() : std::vector<int>{});
+		st().send_si(mb);
 		sh_.peer.sent();
-		log_line("[peer] marker sent (" + PeerId::marker_body(version_) + ")\n", last_t_);
+		log_line("[peer] marker sent (" + mb + ")\n", last_t_);
 	}
 
 	// The tuning tone (src/tune_tone.hpp): its log lines, the panel when it keys or unkeys, and the

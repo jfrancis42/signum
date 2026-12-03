@@ -30,8 +30,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "peer_caps.hpp"
+#include "gqtor_modes.hpp"
 
 namespace signum {
 
@@ -42,12 +44,16 @@ public:
 
 	bool marker = true;                           // the switch (PEERmark, --peer-marker); read at each link's start
 
-	// The marker's body: the capability record with the product and the version only.
-	static std::string marker_body(const std::string &version)
+	// The marker's body: the capability record with the product and version; plus the GQTor capability
+	// (supported mode-ids `g` and timing class `t`) when GQTor is enabled, so GQTor is negotiated in
+	// plaintext (empty gqtor => the tags are omitted and the marker is exactly as before).
+	static std::string marker_body(const std::string &version, const std::vector<int> &gqtor = {}, const std::string &timing = "")
 	{
 		Caps c;
 		c.product = "Signum";
 		c.version = version;
+		c.gqtor = gqtor;
+		c.timing = timing;
 		return caps_body(c);
 	}
 
@@ -83,11 +89,17 @@ public:
 		if (!c.valid || c.product != "Signum") return false;
 		kind_ = SIGNUM;
 		version_ = c.version;
+		peer_gqtor_ = c.gqtor;
+		peer_timing_ = c.timing;
 		return true;
 	}
 
 	Kind kind() const { return kind_; }
 	const std::string &version() const { return version_; }   // the other Signum's version, from its record
+	const std::vector<int> &peer_gqtor() const { return peer_gqtor_; }   // GQTor mode-ids the peer advertised
+	const std::string &peer_timing() const { return peer_timing_; }      // peer timing class ("r"/"t"/"")
+	// The agreed GQTor ladder on this link: intersection of our supported ids and the peer's (empty => none).
+	std::vector<int> agreed_gqtor(const std::vector<int> &mine) const { return gqtor::agree(mine, peer_gqtor_); }
 	bool marker_link() const { return marker_link_; }         // the marker switch was on at this link's start (P2/P3)
 	int plevel() const { return plevel_; }
 	size_t chars() const { return chars_; }
@@ -119,6 +131,8 @@ private:
 	size_t chars_ = 0;
 	Kind kind_ = NONE;
 	std::string version_;
+	std::vector<int> peer_gqtor_;
+	std::string peer_timing_;
 };
 
 }  // namespace signum

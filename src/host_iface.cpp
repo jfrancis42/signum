@@ -149,6 +149,12 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		return "*** HIGHEST POSSIBLE PACTOR LINK LEVEL: " + std::to_string(l) + "\r\n*** LINK LEVEL OF ACTUAL/LAST LINK: " +
 		       std::to_string(sh_.last_level) + "\r\n";
 	}
+	if (abbrev(verb, "GQTOR", 2)) {
+		int v = st().allow_gqtor() ? 1 : 0;
+		if (!num(arg, 0, 1, v)) return bad();
+		if (!arg.empty()) st().set_allow_gqtor(v == 1);
+		return std::string("*** GQTOR (Signum-to-Signum, ALPHA): ") + (st().allow_gqtor() ? "ENABLED" : "DISABLED (default)") + "\r\n";
+	}
 	if (abbrev(verb, "TONES", 2)) {
 		int t = sh_.tones;
 		if (!num(arg, 0, 4, t) || t == 3) return bad();   // 0 low, 1 high, 2 MARk/SPAce, 4 1400/1600 (the firmware takes 4)
@@ -335,7 +341,7 @@ std::string HostIface::help()
 	return "Command key words:\r\n==================\r\n"
 	       "ALCwarn   BKchr     CHOBell   CHOchr    CMsg      Connect   CONType   CPUadapt\r\n"
 	       "CPULoad   CSDelay   CWid      CYcle     DAte      DD        Discon    ESCchr\r\n"
-	       "FSKAmpl   Help      ICPower   Listen    MARk      MAXDown   MAXError  MAXSum\r\n"
+	       "FSKAmpl   GQTor     Help      ICPower   Listen    MARk      MAXDown   MAXError  MAXSum\r\n"
 	       "MAXTry    MAXUp     MOde      MYcall    MYLevel   PDTimer   PDuplex   PEERmark\r\n"
 	       "PSKAmpl   PTChn     Qrt       QRTChr    REMote    RESTart   SPAce     STatus\r\n"
 	       "TIme      TOnes     TUnetone  TXDelay   Unproto   Version   JHOST1    JHOST4\r\n"

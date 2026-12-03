@@ -22,6 +22,7 @@ installing it to working stations and finding faults.
 | [Yaesu FT-817](radio-ft817.md) | the FT-817/817ND/818 with a Digirig on the ACC jack: why only the frequency and mode are reachable over its old 5-byte CAT, the set-up (sets the DIG mode), the menu items to set by hand, RTS keying, switching between radios |
 | [Any other radio](radio-other.md) | setting up a radio Signum has no guided set-up for, by hand: the sound-card interface, the data mode, keying (why VOX and CAT/CI-V TX keying are unlikely to work — use an RTS/DTR line), the transmit level, and letting Signum run its own rigctld for the frequency |
 | [Modes and speed levels](modes.md) | P1, P2 and P3 in plain terms, ARQ links, speed levels, Listen mode, unproto |
+| [GQTor (alpha)](gqtor.md) | the new Signum-to-Signum high-performance mode (**ALPHA, off by default**): what it is, enabling it (`GQTor 1` or the GUI toggle), the adaptive speed ladder, projected performance, how it falls back to P1/P2/P3 with hardware modems, and the HF channel simulator used to develop it |
 | [Console commands and host mode](commands.md) | every command Signum understands, converse-mode keys, host mode, differences from the reference firmware |
 | [Hardware and performance](performance.md) | minimum hardware (measured), real-time priority, the CPU clock unit, the CPU health lamp, adaptive CPU features |
 | [Running Signum](running.md) | foreground and background, the systemd service, stopping, exit status, files |

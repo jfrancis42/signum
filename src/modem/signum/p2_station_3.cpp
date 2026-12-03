@@ -3,6 +3,8 @@
 //
 // P2Station member functions, part 3 of 8 (split out of p2_station.hpp so they build in parallel).
 #include "p2_station.hpp"
+#include "impulse_blank.hpp"
+#include "cw_notch.hpp"
 
 namespace fmodem {
 
@@ -729,7 +731,17 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 {
 	p3_df_seed();
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Sync);
-	const auto x = std::make_shared<const std::vector<float>>(p3_window(a, b));
+	auto p3win = p3_window(a, b);
+	// R6: conservative impulse blanking for QRN, off by default (owner enables with P3_BLANK). Done once
+	// here so the sync, every level decode, the SL1 try and the memory-ARQ copies see the same window.
+	static const bool p3_blank = std::getenv("P3_BLANK") != nullptr;
+	if (p3_blank) signum::blank_impulses(p3win.data(), long(p3win.size()), 6.0);
+	// R7: steady narrowband-QRM (CW/birdie) canceller, off by default (owner enables with P3_NOTCH). After
+	// impulse blanking so a static crash does not smear the spectrum; only sharp isolated tones are notched,
+	// so the modem's own spread carriers are untouched (cw_notch_test: 0 bins on a clean multicarrier signal).
+	static const bool p3_notch = std::getenv("P3_NOTCH") != nullptr;
+	if (p3_notch) signum::blank_cw(p3win.data(), long(p3win.size()), cfg_.fs);
+	const auto x = std::make_shared<const std::vector<float>>(std::move(p3win));
 	const double base = double(slot) + 0.8 * T_ - double(a);
 	const auto lvs = p3_levels_now(slot);
 	const double fs = cfg_.fs;
@@ -810,7 +822,17 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 		else stale_futs_.push_back(std::move(p3_fut_));
 	}
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Launch);
-	const auto x = std::make_shared<const std::vector<float>>(p3_window(a, b));
+	auto p3win = p3_window(a, b);
+	// R6: conservative impulse blanking for QRN, off by default (owner enables with P3_BLANK). Done once
+	// here so the sync, every level decode, the SL1 try and the memory-ARQ copies see the same window.
+	static const bool p3_blank = std::getenv("P3_BLANK") != nullptr;
+	if (p3_blank) signum::blank_impulses(p3win.data(), long(p3win.size()), 6.0);
+	// R7: steady narrowband-QRM (CW/birdie) canceller, off by default (owner enables with P3_NOTCH). After
+	// impulse blanking so a static crash does not smear the spectrum; only sharp isolated tones are notched,
+	// so the modem's own spread carriers are untouched (cw_notch_test: 0 bins on a clean multicarrier signal).
+	static const bool p3_notch = std::getenv("P3_NOTCH") != nullptr;
+	if (p3_notch) signum::blank_cw(p3win.data(), long(p3win.size()), cfg_.fs);
+	const auto x = std::make_shared<const std::vector<float>>(std::move(p3win));
 	const double fs = cfg_.fs, base = double(slot) + 0.8 * T_ - double(a);   // word-0 centre in x
 	bool trimmed = false;
 	const auto lvs = p3_levels_now(slot, &trimmed);

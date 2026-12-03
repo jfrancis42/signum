@@ -61,6 +61,7 @@
 #include "p3_unproto_rx.hpp"
 #include "p3_papr.hpp"
 #include "p1_station.hpp"
+#include "gqtor_link.hpp"   // GQTor waveform mode (framing + stream sync on top of the rung-aware codec)
 #include "features.hpp"
 #include "busy_detector.hpp"
 #include "rx_meter.hpp"
@@ -214,6 +215,7 @@ struct P2Config {
 	// P3 (2400 Bd level only, no speed changes yet): offer/accept it in
 	// the P1 set-up; the callee sends p3_greeting in its first P3 packet.
 	bool allow_p3 = false;
+	bool allow_gqtor = false;                     // GQTor 1: allow in-link upgrade to the GQTor mode (Signum↔Signum, ALPHA, off by default)
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
 	bool callee_cs4 = true;                       // fix 180: answer a call whose 200 Bd part we cannot read with CS4 (env P2_CALLEE_CS4)
 	// Our audio round trip (what we hear is late by the RX latency, what we
@@ -405,9 +407,42 @@ public:
 	float tone_hi() const { return cfg_.tone_hi; }
 	bool compress() const { return cfg_.compress; }
 	void set_allow_p3(bool on) { cfg_.allow_p3 = on; }
+	void set_allow_gqtor(bool on) { cfg_.allow_gqtor = on; }   // GQTor 1 (ALPHA; off by default)
 	void set_p1_only(bool on) { cfg_.p1_only = on; }   // MYLevel 1
 	bool p1_only() const { return cfg_.p1_only; }
 	bool allow_p3() const { return cfg_.allow_p3; }
+	bool allow_gqtor() const { return cfg_.allow_gqtor; }
+	// GQTor runtime negotiation/transition state (not config): the agreed mode-id ladder from the peer
+	// capability exchange, and whether the GQTor mode is currently engaged on this link. The in-link
+	// upgrade (the remaining waveform work) reads these. Reset at each link start.
+	void set_gqtor_agreed(const std::vector<int> &ids) { gqtor_agreed_ = ids; }
+	const std::vector<int> &gqtor_agreed() const { return gqtor_agreed_; }
+	bool gqtor_active() const { return gqtor_active_; }
+	void set_gqtor_active(bool on) { gqtor_active_ = on; }
+	std::vector<int> gqtor_agreed_;
+	bool gqtor_active_ = false;
+	// GQTor waveform state (used only when gqtor_active_; implemented in p2_station_gqtor.cpp)
+	signum::gqtor::Framer gqtor_fr_;        // TX framing (main thread)
+	signum::gqtor::Framer gqtor_rx_fr_;     // RX decode (worker thread only — no sharing with gqtor_fr_)
+	int gqtor_mode_ = 0;                     // agreed top mode-id in use (0 = none)
+	int64_t gqtor_rx_fed_ = 0;               // raw_ index fed to the GQTor receiver so far
+	bool gqtor_started_ = false;             // the GQTor cadence has begun on this link
+	std::shared_future<signum::gqtor::Decoded> gqtor_dec_;   // async decode in flight (off the audio thread)
+	int64_t gqtor_snap_base_ = 0;            // raw_ index the in-flight snapshot started at
+	// ARQ state (connected mode): piggybacked seq/ack stop-and-wait
+	uint8_t gqtor_tx_seq_ = 0;               // seq of the frame we are sending
+	uint8_t gqtor_rx_seq_ = 255;             // last data seq accepted from the peer
+	std::string gqtor_tx_pending_;           // bytes queued to go out over GQTor
+	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
+	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
+	bool gqtor_waiting_ = false;             // sent a frame, waiting for the peer's reply (drives retransmit)
+	bool gqtor_detect_ = false;              // listening for a GQTor upgrade frame on a GQTor-capable P3 link
+	void gqtor_start();                      // begin the GQTor cadence on this link (env bring-up modes)
+	void gqtor_link_ready();                 // a GQTor-capable P3 link is up: arm detection, master upgrades
+	void queue_gqtor(int64_t at);            // build + tx_push one GQTor data frame (beacon)
+	void gqtor_rx_poll();                    // async-decode new raw_; deliver / drive the ARQ
+	void gqtor_arq_tx(int64_t at);           // send one ARQ data frame (seq + ack + data)
+	void gqtor_arq_on_decode(const signum::gqtor::Decoded &d);   // handle a decoded peer frame
 	bool caller() const { return master_; }         // we called (valid while/after a link)
 	// Answer incoming calls (default) or not: with OFDM answering only, or while
 	// the OFDM modem has the link (a multi-modem station).
@@ -587,7 +622,7 @@ public:
 
 private:
 	enum State { ST_IDLE, ST_LISTEN, ST_CALLING, ST_SETUP_M, ST_SETUP_S, ST_P3SETUP, ST_UNPROTO, ST_ISS, ST_IRS, ST_BK_SENT, ST_P1 };
-	enum EvType { EV_P1_CS, EV_P1_PKT, EV_P1_AGAIN, EV_REPLY, EV_BK_DONE, EV_PACKET, EV_P3, EV_P3_LAUNCH, EV_BK_DATA, EV_P3_SYNC, EV_P2_SYNC, EV_P3_SL1, EV_P2_LAUNCH, EV_BK_AGAIN, EV_P3L_LAUNCH, EV_UNPROTO, EV_P3L_SYNC, EV_P3L_PRE, EV_P2L_PRE };
+	enum EvType { EV_P1_CS, EV_P1_PKT, EV_P1_AGAIN, EV_REPLY, EV_BK_DONE, EV_PACKET, EV_P3, EV_P3_LAUNCH, EV_BK_DATA, EV_P3_SYNC, EV_P2_SYNC, EV_P3_SL1, EV_P2_LAUNCH, EV_BK_AGAIN, EV_P3L_LAUNCH, EV_UNPROTO, EV_P3L_SYNC, EV_P3L_PRE, EV_P2L_PRE, EV_GQTOR_TX, EV_GQTOR_RX };
 	struct Event { int64_t at; EvType type; int64_t ref; int arg; };
 	// fut: audio still being made on a worker (play() takes it at `start`)
 	// P2_TX_PROF=1 (test): when a burst made on a worker was submitted, began and ended (steady clock, ms),

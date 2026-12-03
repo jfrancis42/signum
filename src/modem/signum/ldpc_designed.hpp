@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+//
+// GQTor DESIGNED LDPC construction (sibling to ldpc.hpp). Replaces the random regular-Gallager
+// construction with Progressive Edge Growth (PEG), which greedily maximizes the local girth of the
+// Tanner graph as each edge is placed (Hu, Eleftheriou & Arnold, "Regular and Irregular Progressive
+// Edge-Growth Tanner Graphs", IEEE Trans. IT 2005). PEG gives girth > 4 by construction here and a
+// measurably steeper waterfall than the socket-permutation random code, and it lets us use an irregular
+// variable-degree distribution for extra coding gain.
+//
+// This header ONLY adds a construction path. It fills the SAME Ldpc structures as construct_regular
+// (`chk`, then build_vedge() + build_encoder()), so the existing systematic encoder and normalized
+// min-sum decode() in ldpc.hpp work unchanged. ldpc.hpp itself is not modified.
+//
+// Self-contained C++17, no external deps. Git-excluded /wip/ tree.
+#pragma once
+#include <cstdint>
+#include <vector>
+#include <random>
+#include <algorithm>
+#include <numeric>
+#include "ldpc.hpp"
+
+namespace gqtor {
+
+// A variable-node degree specification: pairs of (degree, count-of-variable-nodes-with-that-degree).
+// The counts must sum to n. Example rate-1/2 irregular spec at n=1008 lives in build_peg_* below.
+using DegSpec = std::vector<std::pair<int,int>>;
+
+// Expand a DegSpec (degree, count) into a per-variable-node target-degree vector of length n.
+inline std::vector<int> expand_degspec(const DegSpec &spec, int n)
+{
+	std::vector<int> vardeg;
+	vardeg.reserve(n);
+	for (auto &pc : spec) for (int i = 0; i < pc.second; i++) vardeg.push_back(pc.first);
+	// pad/truncate defensively to exactly n (callers should already sum to n)
+	while (int(vardeg.size()) < n) vardeg.push_back(spec.empty() ? 3 : spec.back().first);
+	vardeg.resize(n);
+	return vardeg;
+}
+
+// Core PEG: build an m x n parity-check matrix with the given per-variable target degrees.
+// Variable nodes are processed in ascending target-degree order (standard PEG heuristic: place the
+// hard-to-route low-degree nodes first). For each new edge of a variable node we BFS the current graph
+// from that node and connect to the lowest-degree check that is either unreachable (no cycle at all) or,
+// if the graph is already connected, at the greatest depth (largest possible girth). The first edge of a
+// node goes to the globally lowest-degree check. Ties are broken at random with the supplied seed.
+inline void construct_peg(Ldpc &code, int n, int m, const std::vector<int> &vardeg, uint64_t seed = 1)
+{
+	code.n = n;
+	code.m = m;
+	code.chk.assign(m, {});
+	std::vector<int> chkdeg(m, 0);              // current degree of each check
+	std::vector<std::vector<int>> var_checks(n); // checks adjacent to each variable (built incrementally)
+
+	std::mt19937_64 rng(seed);
+
+	// Process variable nodes in ascending target degree.
+	std::vector<int> order(n);
+	std::iota(order.begin(), order.end(), 0);
+	std::stable_sort(order.begin(), order.end(),
+	                 [&](int a, int b) { return vardeg[a] < vardeg[b]; });
+
+	// Scratch buffers reused across BFS calls (reset per edge).
+	std::vector<char> chk_reached(m, 0);
+	std::vector<char> var_reached(n, 0);
+	std::vector<int> touched_chk, touched_var;  // for cheap reset
+
+	auto pick_min_degree = [&](const std::vector<int> &cands) -> int {
+		int best = -1, bestdeg = 0;
+		for (int c : cands) {
+			if (best < 0 || chkdeg[c] < bestdeg) { best = c; bestdeg = chkdeg[c]; }
+		}
+		if (best < 0) return -1;
+		// collect all checks at the min degree, pick one at random
+		std::vector<int> tie;
+		for (int c : cands) if (chkdeg[c] == bestdeg) tie.push_back(c);
+		return tie[rng() % tie.size()];
+	};
+
+	for (int oi = 0; oi < n; oi++) {
+		int v = order[oi];
+		int target = vardeg[v];
+		for (int e = 0; e < target; e++) {
+			int chosen = -1;
+			if (e == 0) {
+				// first edge: globally lowest-degree check
+				std::vector<int> all(m);
+				std::iota(all.begin(), all.end(), 0);
+				chosen = pick_min_degree(all);
+			} else {
+				// BFS from v across the current graph, alternating var->check->var levels.
+				for (int c : touched_chk) chk_reached[c] = 0;
+				for (int u : touched_var) var_reached[u] = 0;
+				touched_chk.clear();
+				touched_var.clear();
+
+				var_reached[v] = 1; touched_var.push_back(v);
+				std::vector<int> cur;             // checks reached at the current level
+				for (int c : var_checks[v]) if (!chk_reached[c]) {
+					chk_reached[c] = 1; touched_chk.push_back(c); cur.push_back(c);
+				}
+				int reached = int(cur.size());
+				std::vector<int> last_level = cur;
+				while (!cur.empty() && reached < m) {
+					std::vector<int> next;
+					for (int c : cur)
+						for (int u : code.chk[c]) if (!var_reached[u]) {
+							var_reached[u] = 1; touched_var.push_back(u);
+							for (int cc : var_checks[u]) if (!chk_reached[cc]) {
+								chk_reached[cc] = 1; touched_chk.push_back(cc); next.push_back(cc);
+							}
+						}
+					if (next.empty()) break;      // graph stopped growing
+					last_level = next;
+					reached += int(next.size());
+					cur.swap(next);
+				}
+
+				std::vector<int> cands;
+				if (reached < m) {
+					// some checks unreachable from v: connecting there creates NO cycle. Prefer them.
+					for (int c = 0; c < m; c++) if (!chk_reached[c]) cands.push_back(c);
+				} else {
+					// all checks reachable: connect at the greatest depth -> largest achievable girth.
+					for (int c : last_level) cands.push_back(c);
+				}
+				// never a check already adjacent to v (would be a multi-edge)
+				cands.erase(std::remove_if(cands.begin(), cands.end(), [&](int c) {
+					for (int x : var_checks[v]) if (x == c) return true;
+					return false;
+				}), cands.end());
+				if (cands.empty()) {
+					// pathological fallback: any non-adjacent check, lowest degree
+					for (int c = 0; c < m; c++) {
+						bool adj = false; for (int x : var_checks[v]) if (x == c) { adj = true; break; }
+						if (!adj) cands.push_back(c);
+					}
+				}
+				chosen = pick_min_degree(cands);
+			}
+			if (chosen < 0) continue;             // no room (should not happen with sane params)
+			code.chk[chosen].push_back(v);
+			var_checks[v].push_back(chosen);
+			chkdeg[chosen]++;
+		}
+	}
+
+	code.build_vedge();
+	code.build_encoder();
+}
+
+// Convenience overload taking a DegSpec (degree, count) distribution.
+inline void construct_peg(Ldpc &code, int n, int m, const DegSpec &spec, uint64_t seed = 1)
+{
+	construct_peg(code, n, m, expand_degspec(spec, n), seed);
+}
+
+// Girth helper: returns true iff the Tanner graph has NO 4-cycle (girth > 4). A 4-cycle exists iff two
+// distinct checks share two or more common variable neighbours. O(sum over checks of deg^2) worst case.
+inline bool has_no_4cycle(const Ldpc &code)
+{
+	// For each variable, for each unordered pair of its checks, that pair shares this variable. If any
+	// pair shares two variables, there is a 4-cycle. Count shared variables per check-pair via a map.
+	// Cheaper per-check approach: for each check, mark its vars; for every other check compare — too slow.
+	// Use: for each variable v with checks {c_i}, record pairs; a repeated pair => 4-cycle.
+	std::vector<std::pair<long,int>> pairs; // (encoded check-pair key, dummy)
+	pairs.reserve(1 << 16);
+	for (int v = 0; v < code.n; v++) {
+		std::vector<int> cs;
+		for (auto &e : code.vedge[v]) cs.push_back(e.first);
+		std::sort(cs.begin(), cs.end());
+		for (size_t i = 0; i < cs.size(); i++)
+			for (size_t j = i + 1; j < cs.size(); j++)
+				pairs.push_back({ long(cs[i]) * long(code.m) + cs[j], v });
+	}
+	std::sort(pairs.begin(), pairs.end());
+	for (size_t i = 1; i < pairs.size(); i++)
+		if (pairs[i].first == pairs[i - 1].first) return false; // same check-pair shared by 2 vars
+	return true;
+}
+
+} // namespace gqtor

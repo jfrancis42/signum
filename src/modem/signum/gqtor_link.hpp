@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+//
+// gqtor_link.hpp: the GQTor on-air framing + stream sync layer that sits between the rung-aware codec
+// (gqtor_codec.hpp, aligned-window encode/decode) and the station's audio stream. The codec has no sync of
+// its own, so this adds:
+//   * a linear-chirp PREAMBLE in front of each frame (robustly detectable, gives sample timing), and
+//   * a streaming receiver that correlates the incoming audio for the preamble, then decodes the frame that
+//     follows it with the codec.
+// Frames are a FIXED size per mode-id (the full info-bit capacity of that rung's code), so the receiver knows
+// the frame length once the mode is negotiated. Self-contained and standalone-testable; the station wiring
+// (tx_push on TX, feeding the raw_ ring on RX) is thin on top of this. No OS calls.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include "gqtor_codec.hpp"
+
+namespace signum::gqtor {
+
+class Framer {
+public:
+	double fs = 9600.0;
+	int pre_n = 960;              // 100 ms preamble
+	double f0 = 500.0, f1 = 2500.0;
+	Codec codec;
+
+	// the linear-chirp preamble (unit amplitude)
+	std::vector<float> chirp() const
+	{
+		std::vector<float> c(size_t(pre_n), 0.0f);
+		const double T = double(pre_n) / fs, k = (f1 - f0) / T;
+		for (int i = 0; i < pre_n; i++) { const double t = double(i) / fs; c[size_t(i)] = float(std::cos(2 * M_PI * (f0 * t + 0.5 * k * t * t))); }
+		return c;
+	}
+
+	// a transmit waveform: [chirp (scaled to the frame's RMS)] + [codec frame]
+	std::vector<float> make_tx(int id, const std::vector<uint8_t> &info)
+	{
+		std::vector<float> frame = codec.encode(id, info);
+		if (frame.empty()) return {};
+		double p = 0; for (float v : frame) p += double(v) * v;
+		const double frms = std::sqrt(p / double(frame.size()));
+		std::vector<float> c = chirp();
+		const float a = float(frms * std::sqrt(2.0));            // chirp RMS == frame RMS
+		for (float &v : c) v *= a;
+		std::vector<float> out;
+		out.reserve(c.size() + frame.size());
+		out.insert(out.end(), c.begin(), c.end());
+		out.insert(out.end(), frame.begin(), frame.end());
+		return out;
+	}
+
+	// number of samples in a frame (chirp + codec body) for a mode-id
+	int frame_body(int id) { std::vector<uint8_t> d(size_t(std::max(0, codec.info_bits(id))), 0); return int(codec.encode(id, d).size()); }
+	int info_bits(int id) { return codec.info_bits(id); }
+};
+
+// Streaming receiver: feed it audio; it finds the chirp by normalized correlation and decodes the frame after.
+class StreamRx {
+public:
+	explicit StreamRx(int mode_id) : id_(mode_id) {}
+
+	void set_mode(int id) { id_ = id; body_ = fr_.frame_body(id); }
+	int mode() const { return id_; }
+
+	struct Got { bool ok = false; std::vector<uint8_t> info; long at = 0; };
+
+	// append samples; return the next decoded frame if one completes (call repeatedly to drain).
+	Got feed(const float *x, long n)
+	{
+		buf_.insert(buf_.end(), x, x + n);
+		return poll();
+	}
+	Got poll()
+	{
+		if (body_ == 0) body_ = fr_.frame_body(id_);
+		const long pre = fr_.pre_n, need = pre + body_;
+		if (long(buf_.size()) < need) return {};
+		// search the chirp start over the region where a full frame still fits
+		if (tmpl_.empty()) tmpl_ = fr_.chirp();
+		const std::vector<float> &tmpl = tmpl_;
+		double te = 0; for (float v : tmpl) te += double(v) * v;
+		const long last = long(buf_.size()) - need;
+		double best = 0; long bestoff = -1;
+		for (long off = 0; off <= last; off++) {
+			double dot = 0, be = 0;
+			for (long i = 0; i < pre; i++) { const double b = double(buf_[size_t(off + i)]); dot += b * double(tmpl[size_t(i)]); be += b * b; }
+			const double nc = (be > 0) ? std::fabs(dot) / std::sqrt(be * te) : 0.0;
+			if (nc > best) { best = nc; bestoff = off; }
+		}
+		if (best < kThresh || bestoff < 0) {
+			// no preamble yet; keep a trailing window (a frame might still be arriving), drop the rest
+			if (long(buf_.size()) > need + pre) buf_.erase(buf_.begin(), buf_.end() - (need + pre));
+			return {};
+		}
+		const long fstart = bestoff + pre;
+		std::vector<float> win(buf_.begin() + fstart, buf_.begin() + fstart + body_);
+		auto o = fr_.codec.decode(id_, std::move(win));
+		Got g; g.ok = o.ok; g.info = o.info; g.at = bestoff;
+		buf_.erase(buf_.begin(), buf_.begin() + (fstart + body_));   // consume through this frame
+		return g;
+	}
+
+	void reset() { buf_.clear(); }
+
+private:
+	static constexpr double kThresh = 0.35;      // normalized-correlation detection threshold
+	Framer fr_;
+	int id_ = 1, body_ = 0;
+	std::vector<float> buf_, tmpl_;
+};
+
+// Stateless decode of a buffer: find the chirp by normalized correlation and decode the frame after it.
+// Returned `consumed` is how many leading samples the caller may drop (through the frame on success, or
+// enough to keep only a frame-sized tail on failure). Safe to run on a worker thread with its OWN Framer.
+struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; double corr = 0; };
+inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf)
+{
+	const long pre = fr.pre_n, body = fr.frame_body(id), need = pre + body;
+	Decoded r;
+	if (long(buf.size()) < need) return r;
+	std::vector<float> tmpl = fr.chirp();
+	double te = 0; for (float v : tmpl) te += double(v) * v;
+	const long last = long(buf.size()) - need;
+	double best = 0; long bestoff = -1;
+	for (long off = 0; off <= last; off++) {
+		double dot = 0, be = 0;
+		for (long i = 0; i < pre; i++) { const double b = double(buf[size_t(off + i)]); dot += b * double(tmpl[size_t(i)]); be += b * b; }
+		const double nc = (be > 0) ? std::fabs(dot) / std::sqrt(be * te) : 0.0;
+		if (nc > best) { best = nc; bestoff = off; }
+	}
+	r.corr = best;
+	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
+	const long fstart = bestoff + pre;
+	std::vector<float> win(buf.begin() + fstart, buf.begin() + fstart + body);
+	auto o = fr.codec.decode(id, std::move(win));
+	r.ok = o.ok; r.info = o.info; r.consumed = fstart + body;
+	return r;
+}
+
+}  // namespace signum::gqtor

@@ -16,6 +16,14 @@ fan on a Pi 4 - without it, the code will start shedding functionality
 as the CPU starts to overheat until it finally just stops responding
 to incoming transmissions until the CPU cools again).
 
+This release (**2.0.0**) also introduces **GQTor**, an experimental,
+Signum-to-Signum-only high-performance mode that goes beyond the
+P1/P2/P3 hardware-compatibility envelope. GQTor is **alpha quality and
+is disabled by default** in this release (enable it with `GQTor 1` in
+the console or the web GUI toggle); it falls back to P1/P2/P3
+automatically with any non-Signum station, so nothing it does breaks
+compatibility. See the **Features** list and [GQTor](docs/md/gqtor.md).
+
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
 On a Raspberry Pi, a cut-down copy of the same panel can run on a
@@ -80,6 +88,11 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
 - **P1, P2 and P3 ARQ links**, every speed level, short and long packets,
   Huffman and PMC compression, memory ARQ; automatic speed changes,
   break-in and changeover. Defaults match the reference hardware's.
+  Throughput matches the reference class: roughly **tens of bps on P1**,
+  **up to ~800 bps on P2**, and **up to ~3.6 kbps gross on P3** (Signum
+  measures ~3.1 kbps on a clean P3 link), the modem stepping its speed up
+  and down with conditions. Net throughput on compressible traffic is higher
+  with compression.
 - **Changeover as on the reference unit:** in a keyboard QSO each side
   hands over with **Ctrl-Y** (host mode `%O`/`%I`); text typed while
   receiving waits for it.
@@ -90,6 +103,13 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   unit: [gateways and listeners](docs/md/connections.md#running-a-gateway-or-peer-to-peer-listener-set-pduplex-1)).
 - **Unproto** (broadcast) in every mode, including P3; **Listen mode** to
   follow other stations' QSOs.
+- **File sync between two Signums** — a built-in folder-synchronisation
+  application (a store-and-forward, Dropbox-style sync) that mirrors files
+  across the HF link, resuming where it left off and using Signum's
+  compression so only what changed goes over the air
+  ([file sync](docs/md/sync.md)).
+- **Chat** — a built-in keyboard-chat application for live Signum-to-Signum
+  conversations over the link ([chat](docs/md/chat.md)).
 - **Host-mode serial port** (a pty) for Pat and other host programs:
   terminal mode with the classic command set, WA8DED host mode with and
   without CRC.
@@ -157,8 +177,11 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   forward secrecy), checked by fingerprint or by an 8-digit SAS
   compared by voice; zstd compression with an English dictionary
   before encryption; never a fallback to clear text; a **Verify** mode
-  proves the other station's key without encrypting. Not compatible
-  with any other modem's AES ([Encryption](docs/md/encryption.md)).
+  proves the other station's key without encrypting. Also an optional
+  **one-time-pad (OTP)** mode: a pre-exchanged pad gives
+  information-theoretic confidentiality, with the pad consumed as the
+  link runs. Not compatible with any other modem's AES
+  ([Encryption](docs/md/encryption.md)).
 - **The clock from GPS in the field:** `signum-gps-time-setup` (opt-in)
   sets chrony and gpsd up so the clock comes from the network when there
   is one and from a USB GPS when there is not
@@ -173,6 +196,27 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
 - **Improved Performance** All Signum features match hardware
   specifications at a minimum, but many features (sensitivity, etc)
   exceed the original hardware while remaining 100% compatible.
+- **GQTor — a new high-performance mode, Signum-to-Signum only (ALPHA).**
+  When both ends are Signum, the stations can negotiate up to **GQTor**, a
+  fourth mode that drops the hardware-compatibility constraint to go faster
+  and dig deeper: modern **LDPC** coding, higher-order modulation
+  (up to 64-QAM), per-carrier bit-loading, incremental-redundancy ARQ,
+  built-in interference mitigation (impulse blanking and per-carrier
+  carrier cancellation), and a wide adaptive speed ladder. It falls back to
+  P1/P2/P3 automatically with hardware modems, so it never breaks
+  compatibility. `mylevel` caps the GQTor speed level exactly as it does for
+  PACTOR. **GQTor is ALPHA in this release and is DISABLED by default** —
+  enable it with **`GQTor 1`** in the console (`GQTor 0` turns it back off)
+  or the GQTor toggle in the web GUI (also off by default). See
+  [GQTor](docs/md/gqtor.md). *Projected* performance (design targets, not yet
+  on-air-verified): roughly **2× PACTOR-4** — gross ~10–12 kbps and, with
+  built-in compression, ~19–20 kbps effective on compressible traffic — down
+  to a "get-through" floor near JS8Call sensitivity. GQTor was developed and
+  stress-tested against a purpose-built **realistic HF channel simulator**
+  ([hf-channel-sim](https://github.com/jfrancis42/hf-channel-sim)) that models
+  the impairments (impulsive/atmospheric noise, interference, multipath,
+  fading, front-end effects) real HF throws at a modem — the tool that
+  surfaced several of GQTor's robustness features.
 
 ## Requirements
 
@@ -407,6 +451,31 @@ clear I'm going to attempt it at this time. P3 is fast enough, and I'd
 like to move on to other projects. I've seen nothing that indicates P4
 is not possible, I'm simply losing motivation to spend another six
 months on this project at this time.
+
+Rather than chase P4 compatibility, Signum 2.0.0 heads in a different
+direction: **GQTor**, a new Signum-to-Signum-only mode that drops the
+hardware-compatibility constraint to go faster and reach deeper into the
+noise than the PACTOR family can (see [GQTor](docs/md/gqtor.md)). It is
+**alpha and off by default** in this release.
+
+Where the hardware **emulator** was the key tool for getting P1/P2/P3
+exactly right, a different tool proved essential for GQTor: a **realistic
+HF channel simulator**
+([hf-channel-sim](https://github.com/jfrancis42/hf-channel-sim)). Real HF
+conditions are, without exception, worse than any Gaussian or textbook
+channel model, and a modem tuned only against clean channels falls apart on
+the air. So I built a standalone simulator that models the impairments real
+HF actually throws at a modem — impulsive/atmospheric (lightning) noise,
+man-made interference and carriers, multipath, fading and Doppler, and
+receiver front-end effects — and developed GQTor against it. It earned its
+keep immediately: testing GQTor's receiver against realistic lightning noise
+showed that modern soft-decision (LDPC) decoding **collapses** under
+impulsive noise unless the receiver blanks the impulses first, and that a
+single strong interfering carrier can kill a link unless the receiver cancels
+it per carrier. Both became core parts of GQTor — design changes that
+clean-channel testing would never have surfaced, exactly as the emulator
+surfaced the protocol's unforgiving timing for P1/P2/P3. The simulator is its
+own open-source project, usable by any HF-DSP work.
 
 ## Licence
 

@@ -52,6 +52,7 @@ void P2Station::connect(const std::string &call)
 void P2Station::send_text(const std::string &t)
 {
 	pstats_.tx_text += t.size();
+	if (gqtor_active_) { gqtor_tx_pending_ += t; return; }   // GQTor carries the host text when engaged
 	if (state_ == ST_P1) { p1_->send_text(t); return; }
 	// Fix 207: our MYLevel 1 call not yet handed over: the P1 station gets this queue as it is
 	// (adopt_master), so it is kept in its form (P1 transparency), not P2's.
@@ -138,6 +139,9 @@ int16_t P2Station::tick(int16_t rx_sample)
 	meter_.tick(float(rx_sample), muted);
 	if (premod_stale_) { premod_stale_ = false; if (state_ == ST_ISS && !premod_.empty()) premod_next(false); }
 	else if (chg_redo_ && n_ - chg_at_ >= samples(kChgRedoS)) { chg_redo_ = false; if (state_ == ST_ISS && !premod_.empty()) premod_next(false); }
+	// GQTor bring-up (milestone 1): a link-less beacon/listen mode, env-gated so normal operation is untouched.
+	static const bool gqtor_test = std::getenv("GQTOR_BEACON") != nullptr || std::getenv("GQTOR_LISTEN") != nullptr || std::getenv("GQTOR_CHAT") != nullptr;
+	if (gqtor_test && !gqtor_started_) gqtor_start();
 	while (!events_.empty() && events_.front().at <= n_) {
 		const Event e = events_.front();
 		events_.pop_front();

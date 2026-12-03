@@ -281,6 +281,9 @@ void P2Station::on_bk_done(int64_t start, int arg)
 
 void P2Station::handle(const Event &e)
 {
+	// Once GQTor is engaged on the link it takes over: the P1/P2/P3 state machine is suspended (its events
+	// are dropped) so it neither transmits nor times the link out while the GQTor cadence runs.
+	if (gqtor_active_ && e.type != EV_GQTOR_TX && e.type != EV_GQTOR_RX) return;
 	switch (e.type) {
 	case EV_UNPROTO: on_unproto(e.ref); break;
 	case EV_P1_CS: on_p1_cs(e.ref, e.arg); break;
@@ -308,6 +311,13 @@ void P2Station::handle(const Event &e)
 	case EV_P3L_SYNC: if (p3_) launch_p3_long_sync(e.ref); break;
 	case EV_P3L_PRE: if (p3_) advance_p3_long(e.ref); break;
 	case EV_P2L_PRE: if (!p3_) advance_p2_long(e.ref); break;
+	case EV_GQTOR_TX:
+		if (e.ref == -1) { if (!gqtor_active_) gqtor_arq_tx(n_ + samples(0.05)); break; }   // master's upgrade initiate
+		if (!gqtor_active_) break;
+		if (gqtor_conn_) { if (gqtor_waiting_ && e.ref == gqtor_tx_at_) gqtor_arq_tx(n_ + samples(0.05)); }   // retransmit timeout
+		else { queue_gqtor(n_ + samples(0.05)); schedule(n_ + samples(2.0), EV_GQTOR_TX, 0, 0); }              // beacon
+		break;
+	case EV_GQTOR_RX: if (gqtor_active_ || gqtor_detect_) gqtor_rx_poll(); break;   // detection + ARQ RX; reschedules itself
 	}
 }
 

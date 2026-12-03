@@ -636,6 +636,8 @@ body:not(.crypto) .crypto-only { display: none !important; }
         <div class="form">
           <div class="k">Signum peer marker (PEERmark)</div><div class="seg" id="c_peer" data-opt="--peer-marker PEERmark" title="On: Signum sends a short system sequence on each P2/P3 link (never on P1). The reference unit skips it silently: it shows nothing and changes nothing. Another Signum reads it, so both front panels light Signum. Off: nothing extra is sent; the Other lamp stays dark, and a Signum shows only on encrypted links or by its own marker."><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">on (default; the reference unit has no such marker): two Signums recognise each other on P2/P3 links, shown by the front panel's Peer lamps (Signum / Other); off: nothing extra is sent. Never sent on P1</div>
+          <div class="k">GQTor mode (GQTor) — alpha</div><div class="seg" id="c_gqtor" data-opt="GQTor" title="GQTor is a Signum-to-Signum-only high-performance mode (ALPHA). On: when both stations are Signum and have it enabled, a P2/P3 link automatically upgrades to the faster GQTor waveform. Off (default): never. It falls back to P1/P2/P3 with hardware modems, so it never breaks compatibility."><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint">off by default (ALPHA): two GQTor-enabled Signums upgrade a P2/P3 link to the faster GQTor waveform; off: standard P1/P2/P3 only. Never affects non-Signum peers</div>
         </div>
       </div>
       <div class="card"><h2>ALC warning <span>at once; warns only</span></h2>
@@ -1826,6 +1828,7 @@ function showConfig(m) {
   if (document.activeElement !== $("#c_call")) $("#c_call").value = st.mycall || "";
   segSet("c_cpuad", st.cpu_adaptive);
   if ("peer_marker" in st) segSet("c_peer", st.peer_marker);
+  if ("gqtor" in st) segSet("c_gqtor", st.gqtor);
   if ("alc_warn" in st) segSet("c_alc", st.alc_warn);
   segSet("c_pdx", st.pduplex);
   if ("tune_method" in st) segSet("c_tunem", st.tune_method);
@@ -1845,6 +1848,7 @@ document.querySelectorAll("#c_mode button").forEach(b => b.onclick = () => setSt
 document.querySelectorAll("#c_listen button").forEach(b => b.onclick = () => setStation({listen: +b.dataset.v}));
 document.querySelectorAll("#c_cpuad button").forEach(b => b.onclick = () => setStation({cpu_adaptive: +b.dataset.v}));
 document.querySelectorAll("#c_peer button").forEach(b => b.onclick = () => setStation({peer_marker: +b.dataset.v}));
+document.querySelectorAll("#c_gqtor button").forEach(b => b.onclick = () => setStation({gqtor: +b.dataset.v}));
 document.querySelectorAll("#c_alc button").forEach(b => b.onclick = () => setStation({alc_warn: +b.dataset.v}));
 document.querySelectorAll("#c_pdx button").forEach(b => b.onclick = () => setStation({pduplex: +b.dataset.v}));
 document.querySelectorAll("#c_tunem button").forEach(b => b.onclick = () => setStation({tune_method: b.dataset.v}));

@@ -134,16 +134,19 @@ struct Phy {
 				for (int p = 0; p < np; p++) if (!isp[size_t(p)]) z[size_t(p)][size_t(k)] -= bias[size_t(k)];
 		}
 		// per-carrier channel estimate from pilots (linear interp)
-		std::vector<std::vector<cd>> hest(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
-		for (int k = 0; k < nc; k++) for (int pp = 0; pp < np; pp++) {
-			int lo = ppos.front(), hi = ppos.back(); for (int qd : ppos) { if (qd <= pp) lo = qd; if (qd >= pp) { hi = qd; break; } }
-			cd hl = z[size_t(lo)][size_t(k)], hh = z[size_t(hi)][size_t(k)]; double a = (hi == lo) ? 0.0 : double(pp - lo) / double(hi - lo);
-			hest[size_t(pp)][size_t(k)] = hl * (1 - a) + hh * a; }
-		double npow = 0; int n2 = 0; for (int pp : ppos) for (int k = 0; k < nc; k++) { cd e = z[size_t(pp)][size_t(k)] - hest[size_t(pp)][size_t(k)]; npow += std::norm(e); n2++; }
-		double sigma2 = (n2 ? npow / n2 : 1e-3) + 1e-9;
+		// Per-carrier channel estimate. Single-pilot interpolation is noise-dominated at the floor's very low
+		// SNR (it cost ~6 dB). The GQTor frame is short relative to the channel, so AVERAGE all pilots per
+		// carrier — the h-noise drops by sqrt(#pilots). sigma2 from the pilot residuals around that average is
+		// then a real noise estimate. (Fast-fading refinement: a windowed estimate — TODO; floor modes are slow.)
+		std::vector<cd> havg(size_t(nc), cd(0, 0)); std::vector<int> hcnt(size_t(nc), 0);
+		for (int pp : ppos) for (int k = 0; k < nc; k++) { havg[size_t(k)] += z[size_t(pp)][size_t(k)]; hcnt[size_t(k)]++; }
+		for (int k = 0; k < nc; k++) if (hcnt[size_t(k)]) havg[size_t(k)] /= double(hcnt[size_t(k)]);
+		double npow = 0; int n2 = 0;
+		for (int pp : ppos) for (int k = 0; k < nc; k++) { cd e = z[size_t(pp)][size_t(k)] - havg[size_t(k)]; npow += std::norm(e); n2++; }
+		double sigma2 = (n2 ? npow / double(n2) : 1e-3) + 1e-9;
 		std::vector<double> llr(size_t(ncoded), 0.0), ill(size_t(q.hi ? q.hi : 1)), qll(size_t(q.hq ? q.hq : 1));
 		for (int s = 0; s < nsym; s++) {
-			int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second; cd h = hest[size_t(p)][size_t(k)];
+			int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second; cd h = havg[size_t(k)];
 			cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / sigma2;
 			Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
 			Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);

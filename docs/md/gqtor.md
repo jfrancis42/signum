@@ -33,6 +33,18 @@ What it adds over P3:
 - A **wide adaptive speed ladder** that the link climbs and descends with
   conditions, from a "get-through-no-matter-what" floor to a high-speed ceiling.
 
+## No changeover on a GQTor link
+
+Unlike P1/P2/P3 — where one station sends at a time and you press **Ctrl-Y**
+(changeover) to take your turn — **GQTor is a connected two-way data link: both
+stations can send at any time** and the link interleaves the traffic for you. So
+on a GQTor link you simply type; there is **no changeover, and Ctrl-Y is not
+needed**. A changeover or break-in key sent while GQTor is engaged (Ctrl-Y, the
+host `%O`/`%I`) is accepted and harmlessly ignored, so host software that expects
+an SCS PACTOR modem keeps working. When the link is on P1/P2/P3 (before any
+upgrade, or with a non-Signum station) the normal Ctrl-Y turn-taking applies as
+always.
+
 ## Enabling it
 
 GQTor is **off by default**. Turn it on only when you want to test it.

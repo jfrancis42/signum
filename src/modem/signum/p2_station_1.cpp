@@ -74,6 +74,7 @@ void P2Station::send_text(const std::string &t)
 bool P2Station::changeover_key(int keys)
 {
 	if (state_ == ST_P1) return p1_->changeover_key(keys);
+	if (gqtor_active_) return true;   // GQTor is a bidirectional ARQ link (no turn-taking): accept ^Y/break-in and do nothing, so SCS/VARA/ARDOP host software is not disturbed
 	if (state_ == ST_UNPROTO || !link_up_ || !(connected() || state_ == ST_P3SETUP)) return false;   // P3SETUP: our break-in under way
 	if ((keys & P1Station::KEY_BK) && state_ == ST_IRS) { bk_req_ = true; log("break-in requested"); return true; }
 	if ((keys & P1Station::KEY_CHO) && state_ != ST_IRS) { cho_req_ = true; log("changeover requested"); return true; }

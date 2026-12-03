@@ -78,7 +78,7 @@ struct HostShared {
 	std::string version_text;           // Version's answer (the program fills it)
 	std::string last_call, calling;     // the last call placed (C without a call), the call being placed
 	int up_mode = 1, up_reps = 2;       // Unproto: the firmware's default 1*2
-	std::string ctext = "\rSignum: P1/P2/P3 station\r";   // the connect text (host mode U; the reference unit's own default is its own greeting)
+	std::string ctext = "\rSignum: P1/P2/P3/GQTor station\r";   // the connect text (host mode U; the reference unit's own default is its own greeting)
 	bool had_link = false;
 	int last_level = 0;                 // the level of the current/last link (MYLevel)
 	int cycle = 2;                      // CYcle (kept)

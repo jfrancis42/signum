@@ -65,6 +65,7 @@ public:
 		begun_ = true;
 		plevel_ = plevel;
 		marker_link_ = marker && plevel >= 2;
+		record_ = record;
 		due_ = marker_link_ && !record;
 	}
 	void end() { *this = PeerId(marker); }
@@ -72,6 +73,9 @@ public:
 	// The marker is still to be sent on this link.
 	bool due() const { return due_; }
 	void sent() { due_ = false; }
+	// Re-arm the marker so it is sent again on this (already-up) link — e.g. GQTor was toggled on mid-link,
+	// so the capability record must go out again now carrying the `g` tag. No-op if the marker does not apply.
+	void rearm() { if (begun_ && marker_link_ && !record_) due_ = true; }
 
 	// From the other station, in the order received: n characters of text, an 'X' SI's body.
 	// true: the lamp changed.
@@ -126,7 +130,7 @@ public:
 	explicit PeerId(bool m) : marker(m) {}
 
 private:
-	bool begun_ = false, marker_link_ = false, due_ = false;
+	bool begun_ = false, marker_link_ = false, due_ = false, record_ = false;
 	int plevel_ = 0;
 	size_t chars_ = 0;
 	Kind kind_ = NONE;

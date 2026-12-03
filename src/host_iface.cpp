@@ -315,7 +315,7 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 	if (abbrev(verb, "CMSG", 2)) {                   // the connect text on/off (LinBPQ: CMSG 0); the modem sends it as P3 callee
 		int v = cmsg_;
 		if (!num(arg, 0, 2, v)) return bad();
-		if (!arg.empty()) { cmsg_ = v; stn().set_greeting(v ? std::string("\rSignum: P1/P2/P3 station\r") : std::string()); }
+		if (!arg.empty()) { cmsg_ = v; stn().set_greeting(v ? std::string("\rSignum: P1/P2/P3/GQTor station\r") : std::string()); }
 		return "*** CONNECT-MSG: " + std::to_string(cmsg_) + "\r\n";
 	}
 	if (verb == "U" || abbrev(verb, "UNPROTO", 1)) {   // U [mode | *repetitions] (manual 6.102; the reference firmware's own text)

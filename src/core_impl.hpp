@@ -257,6 +257,7 @@ private:
 	std::string panel_json_;
 	MonitorThread mon_;
 	bool listen_was_ = false;
+	bool gqtor_was_on_ = false;                     // edge-detect GQTor being toggled on mid-link (re-send the marker)
 	std::function<void(const std::string &)> on_panel_, on_log_;
 	std::vector<std::function<void(const std::string &)>> on_rx_;
 	bool answer_calls_ = true;                      // set_answer_calls (applied again after a station rebuild)

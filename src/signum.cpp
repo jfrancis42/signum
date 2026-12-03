@@ -528,7 +528,7 @@ int main(int argc, char **argv)
 	cfg.amplitude = 4400.0f;                       // the reference firmware's PSK peak level (PSKAmpl 140)
 	cfg.allow_p3 = true;
 	cfg.inline_status = false;                     // link texts come from the host interface
-	cfg.p3_greeting = "\rSignum: P1/P2/P3 station\r";   // the callee's connect text (CMsg 0: none)
+	cfg.p3_greeting = "\rSignum: P1/P2/P3/GQTor station\r";   // the callee's connect text (CMsg 0: none)
 	signum::HostParams par;
 	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, own_rigctld_spec, gps_spec, on_event_cmd, station_log_spec = "on", ain, aout, cal_path = default_cal_path();
 	std::vector<std::string> allow_calls;      // --allow-calls: answer incoming calls only from these stations

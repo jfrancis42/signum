@@ -92,6 +92,18 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		if (ch) panel_.last.clear();                 // the lamps: the panel goes out again
 		st().set_peer_signum(sh_.peer.begun() && sh_.peer.kind() == PeerId::SIGNUM);   // fix 269
 	}
+	// GQTor toggled ON during a live link (e.g. the GUI switch, after connecting): the capability marker has
+	// already gone out WITHOUT the `g` tag, so re-send it now carrying g, and — if the peer already advertised
+	// GQTor in an earlier marker — arm the upgrade immediately from what we already have.
+	if (st().allow_gqtor() && !gqtor_was_on_ && st().link_up()) {
+		log_line("[gqtor] enabled mid-link; re-sending the capability marker so the link can upgrade\n", t);
+		sh_.peer.rearm();
+		if (!sh_.peer.peer_gqtor().empty()) {
+			const auto ag = sh_.peer.agreed_gqtor(signum::gqtor::supported_ids());
+			if (!ag.empty()) { st().set_gqtor_agreed(ag); st().gqtor_link_ready(); }
+		}
+	}
+	gqtor_was_on_ = st().allow_gqtor();
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	// The encryption layer: a new link first, then the received text (decrypted, or held back), then an end.
 	for (const auto &e : ev) if (e.up) crypto_.link.link_up(e.call, st().master(), st().link_plevel(), t);

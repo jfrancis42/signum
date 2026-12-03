@@ -53,85 +53,104 @@ void P2Station::queue_gqtor(int64_t at)
 	log("[gqtor] TX frame (" + std::to_string(nbytes) + " bytes, " + std::to_string(ns) + " samples)");
 }
 
-// connected ARQ: send one frame = [seq][ack][data...], from the front of gqtor_tx_pending_
+// the effective ARQ window (blocks per chirp): chat mode forces 1; env GQTOR_WINDOW overrides for testing.
+int P2Station::gqtor_eff_window() const
+{
+	int w = cfg_.gqtor_chat ? 1 : cfg_.gqtor_window;
+	if (const char *e = std::getenv("GQTOR_WINDOW")) { int v = std::atoi(e); if (v >= 1) w = v; }
+	return w < 1 ? 1 : (w > 32 ? 32 : w);
+}
+
+// connected ARQ, go-back-N: one transmission = ONE chirp + up to W frames (the send window) back-to-back.
+// Each frame = [seq][ack][len][data...pad...][crc16]. seq numbers DATA chunks of gqtor_tx_pending_ from the
+// window base; ack = our next-expected seq (cumulative). W>1 amortises the chirp and carries W chunks per
+// ack-round; W=1 is plain stop-and-wait.
 void P2Station::gqtor_arq_tx(int64_t at)
 {
 	const int k = gqtor_fr_.info_bits(gqtor_mode_);
 	if (k <= 0) return;
 	gqtor_active_ = true;                          // sending a GQTor frame engages GQTor (master-side upgrade)
-	// frame = [seq][ack][len][data...pad...][crc16 over all preceding]
 	const int nbytes = k / 8, cap = nbytes - 5;
-	std::vector<uint8_t> payload(size_t(nbytes), 0x20);
-	payload[0] = gqtor_tx_seq_;
-	payload[1] = gqtor_rx_seq_;
-	const int nd = std::max(0, std::min(cap, int(gqtor_tx_pending_.size())));
-	payload[2] = uint8_t(nd);
-	for (int i = 0; i < nd; i++) payload[size_t(3 + i)] = uint8_t(gqtor_tx_pending_[size_t(i)]);
-	const uint16_t crc = crc16_ccitt_reflected(payload.data(), size_t(nbytes - 2));
-	payload[size_t(nbytes - 2)] = uint8_t(crc >> 8);
-	payload[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
-	std::vector<float> wav = gqtor_fr_.make_tx(gqtor_mode_, gq_bytes_to_bits(payload, k));
+	if (cap <= 0) return;
+	const int W = gqtor_eff_window();
+	const int chunks = (int(gqtor_tx_pending_.size()) + cap - 1) / cap;   // data chunks waiting
+	const int nf = std::max(1, std::min(W, chunks));                      // >=1 so an idle burst still carries the ack
+	std::vector<std::vector<uint8_t>> infos;
+	infos.reserve(size_t(nf));
+	for (int j = 0; j < nf; j++) {
+		std::vector<uint8_t> payload(size_t(nbytes), 0x20);
+		payload[0] = uint8_t(gqtor_tx_base_ + j);        // seq of this data chunk (window base + j)
+		payload[1] = uint8_t(gqtor_rx_next_);            // cumulative ack: the next seq we expect
+		const int off = j * cap;
+		const int nd = std::max(0, std::min(cap, int(gqtor_tx_pending_.size()) - off));
+		payload[2] = uint8_t(nd);
+		for (int i = 0; i < nd; i++) payload[size_t(3 + i)] = uint8_t(gqtor_tx_pending_[size_t(off + i)]);
+		const uint16_t crc = crc16_ccitt_reflected(payload.data(), size_t(nbytes - 2));
+		payload[size_t(nbytes - 2)] = uint8_t(crc >> 8);
+		payload[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
+		infos.push_back(gq_bytes_to_bits(payload, k));
+	}
+	std::vector<float> wav = gqtor_fr_.make_tx_multi(gqtor_mode_, infos);
 	if (wav.empty()) return;
 	float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
 	const float g = 7000.0f / pk;
 	for (float &v : wav) v *= g;
 	TxBurst tb; tb.start = at; tb.audio = std::move(wav);
+	const int64_t frame = int64_t(tb.audio.size());
 	tx_push(std::move(tb));
 	gqtor_tx_at_ = at;
-	gqtor_waiting_ = true;
-	// retransmit timeout: if no valid reply advances us, EV_GQTOR_TX fires and resends (RTT is ~1.5-2 s)
-	const int64_t frame = int64_t(tb.audio.size());
-	schedule(at + frame + samples(2.5), EV_GQTOR_TX, at, 0);   // ref = this frame's send time (stale timeouts ignored)
-	log("[gqtor] ARQ TX seq " + std::to_string(gqtor_tx_seq_) + " ack " + std::to_string(gqtor_rx_seq_) + " (" + std::to_string(nd) + " data bytes)");
+	gqtor_waiting_ = (chunks > 0);                 // waiting for an ack only if we actually sent data
+	// retransmit timeout: if no valid reply advances the window, EV_GQTOR_TX fires and resends from base
+	schedule(at + frame + samples(2.5), EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
+	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " ack " + std::to_string(gqtor_rx_next_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
 }
 
-void P2Station::gqtor_arq_on_decode(const signum::gqtor::Decoded &d)
+// Process ONE CRC-checked ARQ frame: slide our send window by the peer's cumulative ack, and deliver the
+// peer's in-order data. No reply here — gqtor_rx_poll sends one reply burst after the whole received burst.
+// Returns true if in-order data was delivered to the host.
+bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 {
-	if (!d.ok || d.info.empty()) return;
-	const std::vector<uint8_t> by = gq_bits_to_bytes(d.info);
 	const int nbytes = gqtor_fr_.info_bits(gqtor_mode_) / 8;
-	if (int(by.size()) < nbytes || nbytes < 5) return;
+	if (int(by.size()) < nbytes || nbytes < 5) return false;
 	const uint16_t got = uint16_t((uint16_t(by[size_t(nbytes - 2)]) << 8) | by[size_t(nbytes - 1)]);
 	const uint16_t want = crc16_ccitt_reflected(by.data(), size_t(nbytes - 2));
-	if (got != want) return;                      // decode failed (bit errors): ignore; the sender will retransmit
-	gqtor_active_ = true;                          // a valid GQTor frame engages GQTor (slave-side upgrade)
+	if (got != want) return false;                 // bit errors: ignore; go-back-N resends
+	gqtor_active_ = true;                           // a valid GQTor frame engages GQTor (slave-side upgrade)
 	gqtor_conn_ = true;
+	const int cap = nbytes - 5;
 	const uint8_t pseq = by[0], pack = by[1];
-	const int len = std::min(nbytes - 5, int(by[2]));
-	const uint8_t old_rx = gqtor_rx_seq_;
-	// our last frame acked? drop the data we had sent and advance our seq
-	if (gqtor_waiting_ && pack == gqtor_tx_seq_) {
-		const int cap = nbytes - 5;
-		const int sent = std::min(cap, int(gqtor_tx_pending_.size()));
-		gqtor_tx_pending_.erase(0, size_t(sent));
-		gqtor_tx_seq_++;
-		gqtor_waiting_ = false;
+	const int len = std::min(cap, int(by[2]));
+	// slide our send window: pack = the next seq the peer expects, so every seq before it is acked. Drop one
+	// data chunk per acked seq (bounded, mod-256 compare for the small window).
+	for (int guard = 0; uint8_t(gqtor_tx_base_) != pack && guard < 64; guard++) {
+		gqtor_tx_pending_.erase(0, size_t(std::min(cap, int(gqtor_tx_pending_.size()))));
+		gqtor_tx_base_++;
 	}
-	// new data from the peer? deliver it once
-	if (pseq != gqtor_rx_seq_) {
-		gqtor_rx_seq_ = pseq;
-		std::string t;
-		for (int i = 0; i < len; i++) t += char(by[size_t(3 + i)]);
-		if (!t.empty()) {
-			rx_ += t;                                  // deliver to the host (pty/telnet/GUI read rx_)
-			std::string show; for (char c : t) show += (uint8_t(c) >= 32 && uint8_t(c) < 127) ? c : '?';
-			log("[gqtor] RX text (seq " + std::to_string(pseq) + "): \"" + show + "\"");
-		}
+	if (uint8_t(gqtor_tx_base_) == pack) gqtor_waiting_ = !gqtor_tx_pending_.empty();
+	// deliver the peer's data only in order (go-back-N); len==0 is an ack-only / keepalive frame
+	bool delivered = false;
+	if (len > 0 && pseq == uint8_t(gqtor_rx_next_)) {
+		std::string t; for (int i = 0; i < len; i++) t += char(by[size_t(3 + i)]);
+		rx_ += t;                                   // deliver to the host (pty/telnet/GUI read rx_)
+		std::string show; for (char c : t) show += (uint8_t(c) >= 32 && uint8_t(c) < 127) ? c : '?';
+		log("[gqtor] RX text (seq " + std::to_string(pseq) + "): \"" + show + "\"");
+		gqtor_rx_next_++;
+		delivered = true;
 	}
-	// reply: fast while data is moving (either direction), a slow keepalive when the link is idle
-	const bool active = !gqtor_tx_pending_.empty() || (pseq != old_rx && len > 0);
-	gqtor_arq_tx(n_ + samples(active ? 0.15 : 1.0));
+	return delivered;
 }
 
 void P2Station::gqtor_rx_poll()
 {
-	// 1) collect a finished async decode
+	// 1) collect a finished async burst decode, process every block, then reply ONCE
 	if (gqtor_dec_.valid() && gqtor_dec_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-		const signum::gqtor::Decoded d = gqtor_dec_.get();
+		const signum::gqtor::DecodedBurst br = gqtor_dec_.get();
 		gqtor_dec_ = {};
-		gqtor_rx_fed_ = gqtor_snap_base_ + d.consumed;
-		if (d.ok) {
-			if (gqtor_conn_) gqtor_arq_on_decode(d);
+		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
+		bool any = false, delivered = false;
+		for (const auto &d : br.blocks) {
+			if (!d.ok) continue;
+			if (gqtor_conn_) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info)) || delivered; any = true; }
 			else {
 				const std::vector<uint8_t> by = gq_bits_to_bytes(d.info);
 				std::string t; for (uint8_t c : by) if (c >= 32 && c < 127) t += char(c);
@@ -139,24 +158,50 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
+		if (gqtor_conn_ && any) {
+			const bool active = !gqtor_tx_pending_.empty() || delivered;
+			gqtor_arq_tx(n_ + samples(active ? 0.15 : 1.0));   // one reply burst (carries our ack + any data)
+		}
 	}
-	// 2) launch a new decode if none in flight and enough new audio is buffered
+	// 2) launch a new burst decode if none in flight and a COMPLETE burst is buffered. A transmission is one
+	// chirp + up to W blocks back-to-back, then the sender goes quiet (half-duplex). We must not decode after
+	// only the first block has arrived — that would consume the chirp and strand blocks 2..W (they carry no
+	// chirp of their own). So wait until the burst has finished arriving: the most recent block-time of audio
+	// has gone quiet relative to the burst (its end), or a safety cap is hit. Then one find_decode_burst grabs
+	// every block in the burst.
 	if (!gqtor_dec_.valid()) {
 		const int body = gqtor_fr_.frame_body(gqtor_mode_);
 		const int64_t need = gqtor_fr_.pre_n + body;
 		if (gqtor_rx_fed_ > n_) gqtor_rx_fed_ = n_;
-		if (n_ - gqtor_rx_fed_ >= need) {
+		const int64_t avail = n_ - gqtor_rx_fed_;
+		bool burst_done = false;
+		if (avail >= need) {
+			double eall = 0, etail = 0;
+			const int64_t tail0 = std::max(gqtor_rx_fed_, n_ - body);
+			for (int64_t i = gqtor_rx_fed_; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; eall += v * v; }
+			for (int64_t i = tail0; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; etail += v * v; }
+			const double rall = std::sqrt(eall / double(std::max<int64_t>(1, avail)));
+			const double rtail = std::sqrt(etail / double(std::max<int64_t>(1, n_ - tail0)));
+			burst_done = (rall > 1e-6) && (rtail < 0.3 * rall);      // tail quiet => the sender's burst ended
+		}
+		const bool cap = avail >= need + int64_t(40) * body;        // safety: never wait forever for quiet
+		if (avail >= need && (burst_done || cap)) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			std::vector<float> snap(size_t(cnt), 0.0f);
 			for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[(from + i) & (kRing - 1)];
 			gqtor_snap_base_ = from;
 			const int mode = gqtor_mode_;
+			const int maxb = 32;   // decode as many blocks as the burst holds (receiver need not know W)
 			if (pool_.size() > 0) {
-				gqtor_dec_ = pool_.submit([this, snap = std::move(snap), mode]() { return signum::gqtor::find_decode(gqtor_rx_fr_, mode, snap); }).share();
+				gqtor_dec_ = pool_.submit([this, snap = std::move(snap), mode, maxb]() { return signum::gqtor::find_decode_burst(gqtor_rx_fr_, mode, snap, maxb); }).share();
 			} else {
-				const auto d = signum::gqtor::find_decode(gqtor_rx_fr_, mode, snap);   // no workers: inline (small targets)
-				gqtor_rx_fed_ = gqtor_snap_base_ + d.consumed;
-				if (d.ok) { if (gqtor_conn_) gqtor_arq_on_decode(d); }
+				const auto br = signum::gqtor::find_decode_burst(gqtor_rx_fr_, mode, snap, maxb);   // no workers: inline
+				gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
+				if (gqtor_conn_) {
+					bool any = false, delivered = false;
+					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info)) || delivered; any = true; }
+					if (any) { const bool active = !gqtor_tx_pending_.empty() || delivered; gqtor_arq_tx(n_ + samples(active ? 0.15 : 1.0)); }
+				}
 			}
 		}
 	}

@@ -578,7 +578,7 @@ void P2Station::disconnect_quiet()
 	// field to its construct-time value; config (allow_gqtor) is untouched.
 	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = false;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear();
-	gqtor_mode_ = 0; gqtor_tx_seq_ = 0; gqtor_rx_seq_ = 255;
+	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
 	gqtor_dec_ = {};   // drop any in-flight async decode (its result is discarded)
 }

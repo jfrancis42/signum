@@ -161,6 +161,12 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		if (!arg.empty()) st().set_gqtor_chat(v == 1);
 		return std::string("*** GQCHAT (GQTor low-latency chat profile): ") + (st().gqtor_chat() ? "ON (robust rung, low latency)" : "OFF (bulk/throughput, default)") + "\r\n";
 	}
+	if (abbrev(verb, "GQWINDOW", 3)) {
+		int v = st().gqtor_window();
+		if (!num(arg, 1, 32, v)) return bad();
+		if (!arg.empty()) st().set_gqtor_window(v);
+		return std::string("*** GQWINDOW (GQTor ARQ window / blocks per chirp, go-back-N): ") + std::to_string(st().gqtor_window()) + (st().gqtor_window() == 1 ? " (stop-and-wait)" : " (bulk burst)") + "\r\n";
+	}
 	if (abbrev(verb, "TONES", 2)) {
 		int t = sh_.tones;
 		if (!num(arg, 0, 4, t) || t == 3) return bad();   // 0 low, 1 high, 2 MARk/SPAce, 4 1400/1600 (the firmware takes 4)

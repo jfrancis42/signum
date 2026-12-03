@@ -182,6 +182,16 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   information-theoretic confidentiality, with the pad consumed as the
   link runs. Not compatible with any other modem's AES
   ([Encryption](docs/md/encryption.md)).
+- **Post-quantum encryption (PQC) — planned, not yet in the program.** On the
+  roadmap (high priority, after 2.0.0): an optional, off-by-default,
+  build-time mode that adds quantum-resistant key exchange (**ML-KEM**, the
+  NIST standard) alongside today's, so traffic recorded now stays private even
+  against a future quantum computer ("harvest now, decrypt later"). Like AES it
+  is **not built by default**, and if PQC is selected the link is **PQC or it
+  fails — never a fallback** to non-PQC. Because post-quantum keys are much
+  larger, **setting up a PQC link takes noticeably longer** (seconds more on a
+  good channel, more on a poor one); data then runs at normal speed
+  ([Encryption](docs/md/encryption.md#post-quantum-encryption-pqc--planned)).
 - **The clock from GPS in the field:** `signum-gps-time-setup` (opt-in)
   sets chrony and gpsd up so the clock comes from the network when there
   is one and from a USB GPS when there is not

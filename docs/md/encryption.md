@@ -35,6 +35,40 @@ file of random bytes instead of the AES/key-exchange scheme described here. It h
 `NOT-AMATEUR` acknowledgement and the same never-clear-text rule, but a different setup (you exchange
 pads out of band instead of keys). It is a separate chapter: [One-time-pad encryption](otp.md).
 
+## Post-quantum encryption (PQC) — planned
+
+> **Planned, not yet available.** This describes a feature on the roadmap (high priority, after the
+> 2.0.0 release). It is written here so you know what is coming; it is **not** in the program today.
+
+**What it is, in plain terms.** Today's encryption keeps your traffic private because the math behind
+it is far too hard for any ordinary computer to undo. A large **quantum computer**, if one is ever
+built, could undo some of that math. The practical worry is **"harvest now, decrypt later"**: someone
+records your encrypted traffic today and simply keeps it, then reads it years from now once such a
+machine exists. **Post-quantum cryptography (PQC)** uses newer math that is believed to resist a
+quantum computer, so a recording made today stays private in the future.
+
+Signum's PQC option will use a **hybrid** of today's key exchange and a post-quantum one
+(**ML-KEM**, the US government / NIST standard, also called Kyber). "Hybrid" means your link is
+protected as long as **either** part holds — you lose nothing by adding the quantum-resistant part.
+Only the key setup changes; the data is still protected with AES-256 as it is now.
+
+**It will work like the existing encryption:**
+
+- **Optional and off by default**, and present only in a build made with it (a `./configure` flag,
+  exactly like today's `--enable-encryption`). A normal build will not contain it.
+- **PQC or nothing — no fallback.** If you select PQC and the other station cannot do PQC, the link
+  **fails**. Signum will **not** quietly drop back to ordinary (non-PQC) encryption, just as it never
+  drops back to clear text. If the link comes up, it is PQC; if it is not PQC, there is no link.
+- Same `NOT-AMATEUR` acknowledgement and the same **illegal on the amateur bands** warning as all of
+  Signum's encryption.
+
+**Expect a longer connect.** A post-quantum key is much larger than today's — roughly **a kilobyte or
+more** to exchange, versus about 32 bytes now. Over a slow HF channel that takes real time, so
+**setting up a PQC link takes noticeably longer**: a few extra seconds on a good channel, and
+substantially longer on a poor or slow one. This is a one-time cost at the **start** of the link —
+once it is up, your data moves at the normal speed for the conditions. Signum will wait longer for a
+PQC handshake before giving up (the existing handshake time limit applies).
+
 ## Verify: identity check without encryption
 
 `--encryption verify` (console `CRYPTO VERIFY`, the GUI's **Protection: Verify**) runs the same

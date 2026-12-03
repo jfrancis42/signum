@@ -217,6 +217,7 @@ struct P2Config {
 	bool allow_p3 = false;
 	bool allow_gqtor = false;                     // GQTor 1: allow in-link upgrade to the GQTor mode (Signum↔Signum, ALPHA, off by default)
 	bool gqtor_chat = false;                      // GQChat 1: low-latency chat profile — cap the upgrade at a robust (weak/general) rung for latency+SNR over raw speed; off = bulk/throughput (default)
+	int gqtor_window = 1;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 1 = stop-and-wait (default, safe); >1 amortises the chirp + hides turnaround (bulk throughput). Chat mode forces 1.
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
 	bool callee_cs4 = true;                       // fix 180: answer a call whose 200 Bd part we cannot read with CS4 (env P2_CALLEE_CS4)
 	// Our audio round trip (what we hear is late by the RX latency, what we
@@ -411,6 +412,8 @@ public:
 	void set_allow_gqtor(bool on) { cfg_.allow_gqtor = on; }   // GQTor 1 (ALPHA; off by default)
 	void set_gqtor_chat(bool on) { cfg_.gqtor_chat = on; }     // GQChat 1: low-latency chat profile (off = bulk/throughput)
 	bool gqtor_chat() const { return cfg_.gqtor_chat; }
+	void set_gqtor_window(int n) { cfg_.gqtor_window = n < 1 ? 1 : (n > 32 ? 32 : n); }   // GQWindow N: ARQ window / blocks per chirp (1..32)
+	int gqtor_window() const { return cfg_.gqtor_window; }
 	void set_p1_only(bool on) { cfg_.p1_only = on; }   // MYLevel 1
 	bool p1_only() const { return cfg_.p1_only; }
 	bool allow_p3() const { return cfg_.allow_p3; }
@@ -431,12 +434,12 @@ public:
 	int gqtor_mode_ = 0;                     // agreed top mode-id in use (0 = none)
 	int64_t gqtor_rx_fed_ = 0;               // raw_ index fed to the GQTor receiver so far
 	bool gqtor_started_ = false;             // the GQTor cadence has begun on this link
-	std::shared_future<signum::gqtor::Decoded> gqtor_dec_;   // async decode in flight (off the audio thread)
+	std::shared_future<signum::gqtor::DecodedBurst> gqtor_dec_;   // async burst decode in flight (off the audio thread)
 	int64_t gqtor_snap_base_ = 0;            // raw_ index the in-flight snapshot started at
-	// ARQ state (connected mode): piggybacked seq/ack stop-and-wait
-	uint8_t gqtor_tx_seq_ = 0;               // seq of the frame we are sending
-	uint8_t gqtor_rx_seq_ = 255;             // last data seq accepted from the peer
-	std::string gqtor_tx_pending_;           // bytes queued to go out over GQTor
+	// ARQ state (connected mode): piggybacked seq/ack, go-back-N sliding window (window 1 = stop-and-wait)
+	int gqtor_tx_base_ = 0;                  // seq of the oldest unacked frame (window base); chunk 0 of gqtor_tx_pending_
+	int gqtor_rx_next_ = 0;                  // next in-order seq we expect from the peer (cumulative ack we send)
+	std::string gqtor_tx_pending_;           // bytes queued to go out over GQTor (window base = chunk 0)
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
 	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
 	bool gqtor_waiting_ = false;             // sent a frame, waiting for the peer's reply (drives retransmit)
@@ -445,8 +448,9 @@ public:
 	void gqtor_link_ready();                 // a GQTor-capable P3 link is up: arm detection, master upgrades
 	void queue_gqtor(int64_t at);            // build + tx_push one GQTor data frame (beacon)
 	void gqtor_rx_poll();                    // async-decode new raw_; deliver / drive the ARQ
-	void gqtor_arq_tx(int64_t at);           // send one ARQ data frame (seq + ack + data)
-	void gqtor_arq_on_decode(const signum::gqtor::Decoded &d);   // handle a decoded peer frame
+	void gqtor_arq_tx(int64_t at);           // send one ARQ burst: chirp + up to W window frames (seq + ack + data)
+	bool gqtor_arq_rx_frame(const std::vector<uint8_t> &by);   // process one decoded peer frame (ack slide + in-order deliver)
+	int gqtor_eff_window() const;            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
 	bool caller() const { return master_; }         // we called (valid while/after a link)
 	// Answer incoming calls (default) or not: with OFDM answering only, or while
 	// the OFDM modem has the link (a multi-modem station).

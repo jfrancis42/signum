@@ -53,6 +53,29 @@ public:
 		return out;
 	}
 
+	// a transmit waveform carrying MANY blocks behind ONE chirp: [chirp] + [block0][block1]... Amortises the
+	// 100 ms preamble across the burst (the high-rung throughput win). One info vector per block.
+	std::vector<float> make_tx_multi(int id, const std::vector<std::vector<uint8_t>> &infos)
+	{
+		if (infos.empty()) return {};
+		std::vector<float> body;
+		for (const auto &info : infos) {
+			std::vector<float> f = codec.encode(id, info);
+			if (f.empty()) return {};
+			body.insert(body.end(), f.begin(), f.end());
+		}
+		double p = 0; for (float v : body) p += double(v) * v;
+		const double frms = std::sqrt(p / double(body.size()));
+		std::vector<float> c = chirp();
+		const float a = float(frms * std::sqrt(2.0));
+		for (float &v : c) v *= a;
+		std::vector<float> out;
+		out.reserve(c.size() + body.size());
+		out.insert(out.end(), c.begin(), c.end());
+		out.insert(out.end(), body.begin(), body.end());
+		return out;
+	}
+
 	// number of samples in a frame (chirp + codec body) for a mode-id
 	int frame_body(int id) { std::vector<uint8_t> d(size_t(std::max(0, codec.info_bits(id))), 0); return int(codec.encode(id, d).size()); }
 	int info_bits(int id) { return codec.info_bits(id); }
@@ -138,6 +161,41 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf)
 	std::vector<float> win(buf.begin() + fstart, buf.begin() + fstart + body);
 	auto o = fr.codec.decode(id, std::move(win));
 	r.ok = o.ok; r.info = o.info; r.consumed = fstart + body;
+	return r;
+}
+
+// Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
+// `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
+// resent behind a fresh chirp). Safe on a worker thread with its own Framer.
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; };
+inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf, int maxblocks)
+{
+	const long pre = fr.pre_n, body = fr.frame_body(id), need = pre + body;
+	DecodedBurst r;
+	if (body <= 0 || long(buf.size()) < need) return r;
+	std::vector<float> tmpl = fr.chirp();
+	double te = 0; for (float v : tmpl) te += double(v) * v;
+	const long last = long(buf.size()) - need;
+	double best = 0; long bestoff = -1;
+	for (long off = 0; off <= last; off++) {
+		double dot = 0, be = 0;
+		for (long i = 0; i < pre; i++) { const double b = double(buf[size_t(off + i)]); dot += b * double(tmpl[size_t(i)]); be += b * b; }
+		const double nc = (be > 0) ? std::fabs(dot) / std::sqrt(be * te) : 0.0;
+		if (nc > best) { best = nc; bestoff = off; }
+	}
+	r.corr = best;
+	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
+	long pos = bestoff + pre;
+	for (int b = 0; b < maxblocks; b++) {
+		if (pos + body > long(buf.size())) break;
+		std::vector<float> win(buf.begin() + pos, buf.begin() + pos + body);
+		auto o = fr.codec.decode(id, std::move(win));
+		Decoded d; d.ok = o.ok; d.info = o.info; d.consumed = pos + body; d.corr = best;
+		r.blocks.push_back(std::move(d));
+		pos += body;
+		if (!o.ok) break;   // a bad block ends the burst (go-back-N)
+	}
+	r.consumed = pos;
 	return r;
 }
 

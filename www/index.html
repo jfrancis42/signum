@@ -2263,11 +2263,23 @@ function ttyRender() {
   const c = document.createElement("span"); c.className = "cur"; c.textContent = " "; tty.appendChild(c);
   tty.scrollTop = tty.scrollHeight;
 }
+// host-mode control framing must be INTERPRETED, not shown: 0x1C starts a system sequence (e.g. the peer
+// capability marker / GQTor signals) that runs to the next space; 0x1E is a status report (0x1E + one byte).
+// Displaying them raw shows as binary garbage. Strip them (and any other non-printable control) here; the
+// state survives across WebSocket chunks since a sequence can span messages.
+let termSkip = 0;   // 0 normal, 1 = inside a 0x1C sequence (skip to the space), 2 = skip one byte (0x1E status)
 function termOut(d) {
   if (echoNl) { clearTimeout(echoNl); echoNl = null; if (!/^\r?\n|^\r/.test(d)) ttyText += "\n"; }
   for (const ch of d.replace(/\r\n/g, "\n").replace(/\r/g, "\n")) {
-    if (ch === "\b") ttyText = ttyText.slice(0, -1);
-    else if (ch !== "\u0007") ttyText += ch;
+    const c = ch.charCodeAt(0);
+    if (termSkip === 2) { termSkip = 0; continue; }                 // the status byte after 0x1E
+    if (termSkip === 1) { if (c === 0x20) termSkip = 0; continue; } // skip the whole 0x1C sequence incl its 'X'/body, through the terminating space
+    if (c === 0x1c) { termSkip = 1; continue; }
+    if (c === 0x1e) { termSkip = 2; continue; }
+    if (ch === "\b") { ttyText = ttyText.slice(0, -1); continue; }
+    if (c === 0x0a || c === 0x09) { ttyText += ch; continue; }      // newline, tab
+    if (c >= 0x20 && c <= 0x7e) { ttyText += ch; continue; }        // printable ASCII (the modem's text is 7-bit)
+    // anything else (bell, other control, 0x7f+) is not displayable modem text — drop it
   }
   if (ttyText.length > 60000) ttyText = ttyText.slice(-50000);
   ttyRender();

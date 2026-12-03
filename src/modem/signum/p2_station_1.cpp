@@ -52,7 +52,11 @@ void P2Station::connect(const std::string &call)
 void P2Station::send_text(const std::string &t)
 {
 	pstats_.tx_text += t.size();
-	if (gqtor_active_) { gqtor_tx_pending_ += t; return; }   // GQTor carries the host text when engaged
+	if (gqtor_active_) {   // GQTor carries the host text when engaged
+		gqtor_tx_pending_ += t;
+		if (gqtor_conn_ && !gqtor_waiting_) schedule(n_ + samples(0.05), EV_GQTOR_TX, -2, 0);   // idle/quiesced link: kick a send of the newly queued text
+		return;
+	}
 	if (state_ == ST_P1) { p1_->send_text(t); return; }
 	// Fix 207: our MYLevel 1 call not yet handed over: the P1 station gets this queue as it is
 	// (adopt_master), so it is kept in its form (P1 transparency), not P2's.

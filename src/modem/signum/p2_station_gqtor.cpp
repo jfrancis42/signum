@@ -83,7 +83,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		payload[1] = uint8_t(gqtor_rx_next_);            // cumulative ack: the next seq we expect
 		const int off = j * cap;
 		const int nd = std::max(0, std::min(cap, int(gqtor_tx_pending_.size()) - off));
-		payload[2] = uint8_t(nd);
+		payload[2] = uint8_t(nd | (gqtor_estab_ ? 0x80 : 0));   // bit7 = "I have heard you" (established); nd <= cap < 128
 		for (int i = 0; i < nd; i++) payload[size_t(3 + i)] = uint8_t(gqtor_tx_pending_[size_t(off + i)]);
 		const uint16_t crc = crc16_ccitt_reflected(payload.data(), size_t(nbytes - 2));
 		payload[size_t(nbytes - 2)] = uint8_t(crc >> 8);
@@ -117,9 +117,11 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 	if (got != want) return false;                 // bit errors: ignore; go-back-N resends
 	gqtor_active_ = true;                           // a valid GQTor frame engages GQTor (slave-side upgrade)
 	gqtor_conn_ = true;
+	gqtor_estab_ = true; gqtor_ka_ = 0;             // the GQTor link is confirmed up (peer frame decoded) — stop the upgrade failsafe
 	const int cap = nbytes - 5;
 	const uint8_t pseq = by[0], pack = by[1];
-	const int len = std::min(cap, int(by[2]));
+	gqtor_peer_estab_ = (by[2] & 0x80) != 0;        // the peer has heard us: we can stop re-acking
+	const int len = std::min(cap, int(by[2] & 0x7f));
 	// slide our send window: pack = the next seq the peer expects, so every seq before it is acked. Drop one
 	// data chunk per acked seq (bounded, mod-256 compare for the small window).
 	for (int guard = 0; uint8_t(gqtor_tx_base_) != pack && guard < 64; guard++) {
@@ -158,10 +160,10 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
-		if (gqtor_conn_ && any) {
-			const bool active = !gqtor_tx_pending_.empty() || delivered;
-			gqtor_arq_tx(n_ + samples(active ? 0.15 : 1.0));   // one reply burst (carries our ack + any data)
-		}
+		// Reply ONLY when there is a reason: data to send, new data to ack, or the peer has not yet confirmed
+		// it heard us (finish the handshake). Otherwise stay quiet — an idle established link must not ping-pong.
+		if (gqtor_conn_ && any && (delivered || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_))
+			gqtor_arq_tx(n_ + samples(0.15));
 	}
 	// 2) launch a new burst decode if none in flight and a COMPLETE burst is buffered. A transmission is one
 	// chirp + up to W blocks back-to-back, then the sender goes quiet (half-duplex). We must not decode after
@@ -200,7 +202,7 @@ void P2Station::gqtor_rx_poll()
 				if (gqtor_conn_) {
 					bool any = false, delivered = false;
 					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info)) || delivered; any = true; }
-					if (any) { const bool active = !gqtor_tx_pending_.empty() || delivered; gqtor_arq_tx(n_ + samples(active ? 0.15 : 1.0)); }
+					if (any && (delivered || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_)) gqtor_arq_tx(n_ + samples(0.15));
 				}
 			}
 		}

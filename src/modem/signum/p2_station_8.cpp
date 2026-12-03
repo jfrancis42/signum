@@ -313,9 +313,17 @@ void P2Station::handle(const Event &e)
 	case EV_P2L_PRE: if (!p3_) advance_p2_long(e.ref); break;
 	case EV_GQTOR_TX:
 		if (e.ref == -1) { if (!gqtor_active_) gqtor_arq_tx(n_ + samples(0.05)); break; }   // master's upgrade initiate
+		if (e.ref == -2) { if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && !gqtor_tx_pending_.empty()) gqtor_arq_tx(n_ + samples(0.05)); break; }   // idle link: send newly typed text
 		if (!gqtor_active_) break;
-		if (gqtor_conn_) { if (gqtor_waiting_ && e.ref == gqtor_tx_at_) gqtor_arq_tx(n_ + samples(0.05)); }   // retransmit timeout
-		else { queue_gqtor(n_ + samples(0.05)); schedule(n_ + samples(2.0), EV_GQTOR_TX, 0, 0); }              // beacon
+		if (gqtor_conn_) {
+			if (e.ref == gqtor_tx_at_) {                 // our latest burst's timer (stale timers ignored)
+				// Until the GQTor link is confirmed (a frame received back), keepalive the handshake so the
+				// link cannot go silent — the upgrade suspends P1/P2/P3, so a silent GQTor side is a dead link.
+				// Failsafe: if the peer never answers, disconnect cleanly rather than hang forever.
+				if (!gqtor_estab_ && ++gqtor_ka_ > 8) { disconnect("GQTor upgrade: peer never answered"); break; }
+				if (gqtor_waiting_ || !gqtor_estab_) gqtor_arq_tx(n_ + samples(0.05));   // retransmit data, or keepalive the upgrade
+			}
+		} else { queue_gqtor(n_ + samples(0.05)); schedule(n_ + samples(2.0), EV_GQTOR_TX, 0, 0); }              // beacon
 		break;
 	case EV_GQTOR_RX: if (gqtor_active_ || gqtor_detect_) gqtor_rx_poll(); break;   // detection + ARQ RX; reschedules itself
 	}
@@ -576,7 +584,8 @@ void P2Station::disconnect_quiet()
 	// garbage into rx_ and burning CPU) and a stale gqtor_active_ suspends P1/P2/P3 on the NEXT link (its
 	// events are dropped in handle()), so a later plain P3 connect misbehaves or drops. Reset every runtime
 	// field to its construct-time value; config (allow_gqtor) is untouched.
-	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = false;
+	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = false;
+	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear();
 	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;

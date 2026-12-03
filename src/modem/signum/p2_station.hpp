@@ -443,6 +443,9 @@ public:
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
 	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
 	bool gqtor_waiting_ = false;             // sent a frame, waiting for the peer's reply (drives retransmit)
+	bool gqtor_estab_ = false;               // a valid GQTor frame has arrived from the peer: the GQTor link is confirmed up
+	bool gqtor_peer_estab_ = false;          // the peer's frame says IT has heard US (its "established" flag): stop re-acking
+	int gqtor_ka_ = 0;                        // consecutive upgrade keepalives with no peer reply (failsafe disconnect)
 	bool gqtor_detect_ = false;              // listening for a GQTor upgrade frame on a GQTor-capable P3 link
 	void gqtor_start();                      // begin the GQTor cadence on this link (env bring-up modes)
 	void gqtor_link_ready();                 // a GQTor-capable P3 link is up: arm detection, master upgrades

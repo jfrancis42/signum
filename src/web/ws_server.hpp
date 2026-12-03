@@ -292,7 +292,7 @@ private:
 	void http_reply(Client &c, const char *status, const std::string &type, const std::string &body)
 	{
 		c.out += std::string("HTTP/1.1 ") + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
-		         "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" + body;
+		         "\r\nCache-Control: no-store, no-cache, must-revalidate\r\nConnection: close\r\n\r\n" + body;
 		c.closing = true;
 	}
 	void handle(Client &c)

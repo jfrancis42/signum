@@ -439,7 +439,8 @@ public:
 	// ARQ state (connected mode): piggybacked seq/ack, go-back-N sliding window (window 1 = stop-and-wait)
 	int gqtor_tx_base_ = 0;                  // seq of the oldest unacked frame (window base); chunk 0 of gqtor_tx_pending_
 	int gqtor_rx_next_ = 0;                  // next in-order seq we expect from the peer (cumulative ack we send)
-	std::string gqtor_tx_pending_;           // bytes queued to go out over GQTor (window base = chunk 0)
+	std::string gqtor_tx_pending_;           // bytes queued to go out over GQTor (window base = byte 0)
+	std::deque<int> gqtor_sent_len_;         // byte length of each in-flight data frame, front = window base (so an ack erases exactly what that seq carried, not a fixed chunk)
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
 	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
 	bool gqtor_waiting_ = false;             // sent a frame, waiting for the peer's reply (drives retransmit)

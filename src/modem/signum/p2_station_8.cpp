@@ -312,7 +312,13 @@ void P2Station::handle(const Event &e)
 	case EV_P3L_PRE: if (p3_) advance_p3_long(e.ref); break;
 	case EV_P2L_PRE: if (!p3_) advance_p2_long(e.ref); break;
 	case EV_GQTOR_TX:
-		if (e.ref == -1) { if (!gqtor_active_) gqtor_arq_tx(n_ + samples(0.05)); break; }   // master's upgrade initiate
+		if (e.ref == -1) {   // master's upgrade initiate — but finish any pending P3 data first (don't lose it at the switch)
+			if (!gqtor_active_) {
+				if (!txq_.empty()) { schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }   // P3 still has data to send: defer the switch
+				gqtor_arq_tx(n_ + samples(0.05));
+			}
+			break;
+		}
 		if (e.ref == -2) { if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && !gqtor_tx_pending_.empty()) gqtor_arq_tx(n_ + samples(0.05)); break; }   // idle link: send newly typed text
 		if (!gqtor_active_) break;
 		if (gqtor_conn_) {
@@ -586,7 +592,7 @@ void P2Station::disconnect_quiet()
 	// field to its construct-time value; config (allow_gqtor) is untouched.
 	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = false;
 	gqtor_ka_ = 0;
-	gqtor_agreed_.clear(); gqtor_tx_pending_.clear();
+	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
 	gqtor_dec_ = {};   // drop any in-flight async decode (its result is discarded)

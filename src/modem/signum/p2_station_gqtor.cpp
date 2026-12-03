@@ -73,18 +73,28 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	const int nbytes = k / 8, cap = nbytes - 5;
 	if (cap <= 0) return;
 	const int W = gqtor_eff_window();
-	const int chunks = (int(gqtor_tx_pending_.size()) + cap - 1) / cap;   // data chunks waiting
-	const int nf = std::max(1, std::min(W, chunks));                      // >=1 so an idle burst still carries the ack
+	// Bite off NEW fixed chunks from the unframed tail of the pending buffer, up to W outstanding. Once a seq's
+	// chunk length is recorded it NEVER changes, even as the user types more — so a resend carries the same
+	// bytes and an ack erases exactly what that seq carried (the old fixed-cap erase lost freshly-typed bytes).
+	if (cap > 0) {
+		int framed = 0; for (int n : gqtor_sent_len_) framed += n;
+		while (int(gqtor_sent_len_.size()) < W && framed < int(gqtor_tx_pending_.size())) {
+			const int take = std::min(cap, int(gqtor_tx_pending_.size()) - framed);
+			gqtor_sent_len_.push_back(take); framed += take;
+		}
+	}
+	const int nf = std::max(1, int(gqtor_sent_len_.size()));   // >=1 so an idle burst still carries the ack
 	std::vector<std::vector<uint8_t>> infos;
 	infos.reserve(size_t(nf));
+	int off = 0;
 	for (int j = 0; j < nf; j++) {
 		std::vector<uint8_t> payload(size_t(nbytes), 0x20);
 		payload[0] = uint8_t(gqtor_tx_base_ + j);        // seq of this data chunk (window base + j)
 		payload[1] = uint8_t(gqtor_rx_next_);            // cumulative ack: the next seq we expect
-		const int off = j * cap;
-		const int nd = std::max(0, std::min(cap, int(gqtor_tx_pending_.size()) - off));
+		const int nd = (j < int(gqtor_sent_len_.size())) ? gqtor_sent_len_[size_t(j)] : 0;
 		payload[2] = uint8_t(nd | (gqtor_estab_ ? 0x80 : 0));   // bit7 = "I have heard you" (established); nd <= cap < 128
 		for (int i = 0; i < nd; i++) payload[size_t(3 + i)] = uint8_t(gqtor_tx_pending_[size_t(off + i)]);
+		off += nd;
 		const uint16_t crc = crc16_ccitt_reflected(payload.data(), size_t(nbytes - 2));
 		payload[size_t(nbytes - 2)] = uint8_t(crc >> 8);
 		payload[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
@@ -99,7 +109,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	const int64_t frame = int64_t(tb.audio.size());
 	tx_push(std::move(tb));
 	gqtor_tx_at_ = at;
-	gqtor_waiting_ = (chunks > 0);                 // waiting for an ack only if we actually sent data
+	gqtor_waiting_ = !gqtor_sent_len_.empty();     // waiting for an ack only if we actually have data frames out
 	// retransmit timeout: if no valid reply advances the window, EV_GQTOR_TX fires and resends from base
 	schedule(at + frame + samples(2.5), EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " ack " + std::to_string(gqtor_rx_next_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
@@ -122,13 +132,15 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 	const uint8_t pseq = by[0], pack = by[1];
 	gqtor_peer_estab_ = (by[2] & 0x80) != 0;        // the peer has heard us: we can stop re-acking
 	const int len = std::min(cap, int(by[2] & 0x7f));
-	// slide our send window: pack = the next seq the peer expects, so every seq before it is acked. Drop one
-	// data chunk per acked seq (bounded, mod-256 compare for the small window).
-	for (int guard = 0; uint8_t(gqtor_tx_base_) != pack && guard < 64; guard++) {
-		gqtor_tx_pending_.erase(0, size_t(std::min(cap, int(gqtor_tx_pending_.size()))));
+	// slide our send window: pack = the next seq the peer expects, so every seq before it is acked. Erase
+	// EXACTLY the bytes that acked seq carried (from gqtor_sent_len_), not a fixed chunk — otherwise freshly
+	// typed bytes appended after the frame was built get discarded unsent.
+	for (int guard = 0; uint8_t(gqtor_tx_base_) != pack && !gqtor_sent_len_.empty() && guard < 64; guard++) {
+		const int n = gqtor_sent_len_.front(); gqtor_sent_len_.pop_front();
+		gqtor_tx_pending_.erase(0, size_t(std::min(n, int(gqtor_tx_pending_.size()))));
 		gqtor_tx_base_++;
 	}
-	if (uint8_t(gqtor_tx_base_) == pack) gqtor_waiting_ = !gqtor_tx_pending_.empty();
+	gqtor_waiting_ = !gqtor_sent_len_.empty();
 	// deliver the peer's data only in order (go-back-N); len==0 is an ack-only / keepalive frame
 	bool delivered = false;
 	if (len > 0 && pseq == uint8_t(gqtor_rx_next_)) {

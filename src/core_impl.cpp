@@ -73,7 +73,8 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		for (const auto &e : ev) if (!e.up && sh_.peer.begun()) { sh_.peer.end(); ch = true; }
 		if (!sh_.peer.begun() && st().link_up()) { peer_begin(); ch = true; }
 		ch = sh_.peer.text(r.size()) || ch;
-		for (const auto &x : si)
+		for (const auto &x : si) {
+			if (x.body == "GQGO") { st().gqtor_switch_received(); continue; }   // peer is switching to GQTor now (coordinated over P3)
 			if (sh_.peer.si(x.body)) {
 				ch = true;
 				log_line("[peer] the other station is a Signum" + (sh_.peer.version().empty() ? std::string() : " " + sh_.peer.version()) + "\n", t);
@@ -86,6 +87,7 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 						log_line("[gqtor] enabled both ends; agreed mode-id ladder: " + ids + " — in-link upgrade pending (alpha)\n", t);
 					}
 				}
+			}
 			}
 		if (ch && sh_.peer.kind() == PeerId::OTHER)
 			log_line("[peer] no marker in the other station's first " + std::to_string(PeerId::kOtherAfter) + " characters: not a Signum with its marker on\n", t);

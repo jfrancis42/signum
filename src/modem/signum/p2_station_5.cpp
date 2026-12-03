@@ -42,6 +42,7 @@ void P2Station::repack_seen(const uint8_t *info, int nbytes, int status, int lvk
 
 void P2Station::deliver(const uint8_t *info, int nbytes, int status)
 {
+	if (gqtor_switching_) return;   // mid-switch to GQTor: a "P3 packet" now is really misdecoded GQTor audio — do not emit it as text
 	const int type = status < 0 ? 0 : (status >> 2) & 7;
 	if (status >= 0 && nbytes > 0) last_rx_type_ = type;
 	if (debug_ || (type >= 3 && !text::kPmcHave[(type >> 1) & 1])) {
@@ -723,7 +724,7 @@ void P2Station::on_p3_long(int64_t exp)
 	const int cnt = status & 3;
 	const bool fresh = p3_fresh(cnt, 10 + r.level, r.data.data(), int(r.data.size()));
 	rx_more_ = p3_rx_lots(status, r.level, true);
-	if (status & 0x80) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
+	if ((status & 0x80) && !gqtor_switching_) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
 	if (fresh) {
 		repack_cand_ = cnt == last_rx_counter_; last_rx_counter_ = cnt; p3_note_rx(10 + r.level, r.data.data(), int(r.data.size()));
 		if ((status & 0x40) && !(status & 0x80)) must_break_in_ = true;   // fix 50

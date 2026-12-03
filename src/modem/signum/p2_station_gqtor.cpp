@@ -158,6 +158,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 	if (got != want) return false;                 // bit errors: ignore; go-back-N resends
 	gqtor_active_ = true;                           // a valid GQTor frame engages GQTor (slave-side upgrade)
 	gqtor_conn_ = true;
+	gqtor_switching_ = false;                        // GQTor is now engaged: leave the "switching" suppression
 	gqtor_estab_ = true; gqtor_ka_ = 0;             // the GQTor link is confirmed up (peer frame decoded) — stop the upgrade failsafe
 	if ((by[2] & 0x7f) == 0x7f) { log("[gqtor] peer sent QRT; disconnecting"); disconnect("GQTor QRT from peer"); return true; }   // 0x7f sentinel (real len <= cap < 127)
 	const int cap = nbytes - 5;
@@ -188,6 +189,11 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 
 void P2Station::gqtor_rx_poll()
 {
+	// switching mode failsafe: if GQTor never engages, revert to P3 rather than stay mute forever
+	if (gqtor_switching_ && !gqtor_active_ && n_ - gqtor_switch_at_ > samples(25.0)) {
+		gqtor_switching_ = false;
+		log("[gqtor] switch did not engage in time; reverting to P3");
+	}
 	// 1) collect a finished async burst decode, process every block, then reply ONCE
 	if (gqtor_dec_.valid() && gqtor_dec_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 		const signum::gqtor::DecodedBurst br = gqtor_dec_.get();
@@ -281,6 +287,18 @@ void P2Station::gqtor_start()
 // already a normal P3 connect (SCS handshake byte-unchanged). Both ends arm GQTor detection; the master then
 // sends the first GQTor frame, which upgrades the link — the slave recognises that frame and follows. GQTor is
 // disabled by default, so this only fires when both operators enabled it (allow_gqtor gates the marker).
+// The peer announced over reliable P3 (the GQGO SI) that it is switching to GQTor now. Arm detection if
+// needed and enter "switching" mode: suppress P3 text/QRT so the peer's imminent GQTor audio is not
+// misdecoded as P3 garbage or a false QRT. Cleared when GQTor engages (above) or reverted after a timeout.
+void P2Station::gqtor_switch_received()
+{
+	if (gqtor_active_) return;
+	if (!gqtor_detect_ && !gqtor_agreed_.empty()) gqtor_link_ready();
+	if (!gqtor_switching_) log("[gqtor] peer is switching to GQTor; holding P3 output until it engages");
+	gqtor_switching_ = true;
+	gqtor_switch_at_ = n_;
+}
+
 void P2Station::gqtor_link_ready()
 {
 	if (gqtor_started_ || gqtor_detect_ || gqtor_agreed_.empty()) return;

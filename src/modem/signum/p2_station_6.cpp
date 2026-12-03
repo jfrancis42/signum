@@ -1013,7 +1013,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 			const int pn = r.lvdata.empty() ? p3::level_data_bytes(int(r.hscore)) : int(r.lvdata.size());
 			const bool fresh = p3_fresh(cnt, int(r.hscore), pd, pn);
 			rx_more_ = p3_rx_lots(status, int(r.hscore), false);
-			if (status & 0x80) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
+			if ((status & 0x80) && !gqtor_switching_) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
 			if (fresh) {
 				repack_cand_ = cnt == last_rx_counter_; last_rx_counter_ = cnt; p3_note_rx(int(r.hscore), pd, pn);
 				if ((status & 0x40) && !(status & 0x80)) must_break_in_ = true;   // fix 50
@@ -1167,7 +1167,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 		const bool fresh = p3_fresh(cnt, p.level + (p.lng ? 10 : 0), p.info.data(), n);   // fix 84, also in P2 (122 copies of one new L1 packet answered T)
 		rx_more_ = (status & 0x20) != 0;
 		rx_long_ = p.lng;
-		if (status & 0x80) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
+		if ((status & 0x80) && !gqtor_switching_) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
 		if (fresh) {
 			repack_cand_ = cnt == last_rx_counter_; last_rx_counter_ = cnt; p3_note_rx(p.level + (p.lng ? 10 : 0), p.info.data(), n);
 			if (!(status & 0x80)) deliver(p.info, n, status);

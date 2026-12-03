@@ -448,6 +448,10 @@ public:
 	bool gqtor_peer_estab_ = false;          // the peer's frame says IT has heard US (its "established" flag): stop re-acking
 	int gqtor_ka_ = 0;                        // consecutive upgrade keepalives with no peer reply (failsafe disconnect)
 	bool gqtor_detect_ = false;              // listening for a GQTor upgrade frame on a GQTor-capable P3 link
+	bool gqtor_switch_sent_ = false;         // master: sent the "GQGO" switch SI over P3, waiting for it to be delivered+acked before flipping
+	bool gqtor_switching_ = false;           // slave: got "GQGO" — suppress P3 text/QRT (misdecoded GQTor audio) until GQTor engages or times out
+	int64_t gqtor_switch_at_ = 0;            // when gqtor_switching_ began (revert to P3 if GQTor never engages)
+	void gqtor_switch_received();            // peer announced (over reliable P3) that it is switching to GQTor now
 	void gqtor_start();                      // begin the GQTor cadence on this link (env bring-up modes)
 	void gqtor_link_ready();                 // a GQTor-capable P3 link is up: arm detection, master upgrades
 	void queue_gqtor(int64_t at);            // build + tx_push one GQTor data frame (beacon)

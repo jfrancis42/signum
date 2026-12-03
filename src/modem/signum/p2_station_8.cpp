@@ -312,13 +312,17 @@ void P2Station::handle(const Event &e)
 	case EV_P3L_PRE: if (p3_) advance_p3_long(e.ref); break;
 	case EV_P2L_PRE: if (!p3_) advance_p2_long(e.ref); break;
 	case EV_GQTOR_TX:
-		if (e.ref == -1) {   // master's upgrade initiate — switch only from a drained, idle turn so NO P3 data is lost
+		if (e.ref == -1) {   // master's upgrade initiate — COORDINATED switch so neither end misdecodes the other
 			if (!gqtor_active_) {
-				// Flip only when WE hold the sending turn (ST_ISS) with an empty queue: that means the peer has
-				// handed the turn back (it finished sending), so there is no in-flight P3 data in EITHER
-				// direction. If we are still receiving (ST_IRS) or have data queued, wait and re-check.
+				// Flip only when WE hold the sending turn (ST_ISS) with an empty queue: the peer has handed the
+				// turn back (finished sending), so no in-flight P3 data in either direction.
 				if (!(state_ == ST_ISS && txq_.empty())) { schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }
-				gqtor_arq_tx(n_ + samples(0.05));
+				// Announce the switch over the RELIABLE P3 channel first (an SI, delivered by P3's ARQ). Only
+				// after it drains (= the peer acked it, so the peer is now in "switching" mode and will stop
+				// decoding our upcoming GQTor audio as P3) do we flip and start transmitting GQTor. This closes
+				// the window where one end is GQTor and the other still P3 (the garbage + false-QRT cause).
+				if (!gqtor_switch_sent_) { send_si("GQGO"); gqtor_switch_sent_ = true; schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }
+				gqtor_arq_tx(n_ + samples(0.05));   // GQGO delivered + acked (txq_ drained): safe to go GQTor
 			}
 			break;
 		}
@@ -595,6 +599,7 @@ void P2Station::disconnect_quiet()
 	// events are dropped in handle()), so a later plain P3 connect misbehaves or drops. Reset every runtime
 	// field to its construct-time value; config (allow_gqtor) is untouched.
 	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = false;
+	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0;

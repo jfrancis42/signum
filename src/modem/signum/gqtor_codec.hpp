@@ -34,6 +34,11 @@ inline bool designed_spec_for(double rate, DesignedCode &out)
 	struct E { double r; int n, m; ::gqtor::DegSpec spec; };
 	static const std::vector<E> tbl = {
 		{1.0 / 6, 1080, 900, {{2, 650}, {3, 380}, {6, 50}}},   // floor, measured +3 dB vs regular
+		// deep-weak rungs (2026-12-03 floor sweep, distId=1 degree dist {L2 .70, L3 .18, L6 .09, L20 .03}
+		// scaled to n=1080). The sweep measured ~-19 dB (1/12) and ~-20 dB (1/24) at n=6144; at the real-time
+		// n=1080 the frame matches the 1/6 floor rung's length and the floors are a touch shallower.
+		{1.0 / 12, 1080, 990, {{2, 756}, {3, 194}, {6, 97}, {20, 33}}},  // deep-weak
+		{1.0 / 24, 1080, 1035, {{2, 756}, {3, 194}, {6, 97}, {20, 33}}}, // floor
 		{1.0 / 2, 1008, 504, {{2, 252}, {3, 630}, {9, 126}}},  // ~1.90 dB
 		{2.0 / 3, 1008, 336, {{2, 168}, {3, 672}, {10, 168}}}, // ~2.54 dB
 		{3.0 / 4, 1008, 252, {{3, 840}, {10, 168}}},           // ~3.02 dB

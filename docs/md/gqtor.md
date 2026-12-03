@@ -52,6 +52,53 @@ support, so an older and a newer Signum interoperate on the levels they share.
 The link adapts automatically (fastest level the channel will carry; backs off on
 failures), or you can cap it with `mylevel`.
 
+### The speed-level ladder
+
+Every GQTor waveform uses carriers spaced **100 Hz** apart, a pilot symbol every
+**6** data symbols for channel tracking, and a **9600 Hz** sample rate. The OFDM
+symbol is a fixed **12.5 ms** (120 samples, including a 20 % cyclic-prefix guard
+against multipath) → **80 symbols/s per carrier**, the same for every rung; the rungs
+differ by carrier count, constellation and code rate, not by symbol rate. Each frame
+on the air is a **100 ms chirp preamble** (for detection and sample timing) followed
+by one LDPC code block. The ladder runs from a deep, slow, highly-coded BPSK floor
+(SL1) to a wide, lightly-coded 64-QAM ceiling (SL12):
+
+| SL | Modulation | Carriers | Code rate | Payload/frame | Cycle (on-air) | Sustained net | Compressed English | Target sensitivity (2500 Hz) |
+|----|-----------|---------:|----------:|--------------:|---------------:|--------------:|-------------------:|:----------------------------:|
+| SL1  | BPSK   |  2 | 1/24 |  45 bits | 8.00 s | 5.6 bps   |   1.4 char/s | ~ −20 dB \* |
+| SL2  | BPSK   |  2 | 1/12 |  90 bits | 8.00 s | 11 bps    |   2.8 char/s | ~ −19 dB \* |
+| SL3  | BPSK   |  2 | 1/6  | 180 bits | 8.00 s | 23 bps    |   5.6 char/s | ~ −16 dB \* |
+| SL4  | BPSK   |  4 | 1/4  | 270 bits | 4.06 s | 67 bps    |    17 char/s | robust |
+| SL5  | BPSK   |  8 | 1/2  | 504 bits | 1.96 s | 257 bps   |    64 char/s | general |
+| SL6  | QPSK   | 12 | 1/2  | 504 bits | 0.74 s | 683 bps   |   171 char/s | general |
+| SL7  | QPSK   | 16 | 3/4  | 756 bits | 0.59 s | 1.29 kbps |   322 char/s | general |
+| SL8  | 16-QAM | 18 | 1/2  | 504 bits | 0.33 s | 1.55 kbps |   388 char/s | ~ P3-class |
+| SL9  | 16-QAM | 18 | 3/4  | 756 bits | 0.33 s | 2.33 kbps |   582 char/s | ~ P4-class |
+| SL10 | 64-QAM | 18 | 2/3  | 672 bits | 0.26 s | 2.56 kbps |   640 char/s | fast |
+| SL11 | 64-QAM | 20 | 5/6  | 840 bits | 0.25 s | 3.36 kbps |   840 char/s | fast |
+| SL12 | 64-QAM | 22 | 5/6  | 918 bits | 0.25 s | 3.67 kbps |   918 char/s | ceiling |
+
+- **Cycle (on-air)** is the real airtime of one frame: the 100 ms chirp preamble plus
+  pilots plus the data block. **Sustained net** is the steady-state payload rate when
+  frames are sent back-to-back — one chirp per frame — so it is the realistic
+  throughput of a continuous transfer in one direction. The chirp is a fixed 100 ms,
+  so it costs almost nothing at the slow rungs but a large fraction of each short
+  frame at the fast rungs (which is why SL12's sustained rate is well under its raw
+  64-QAM channel rate). This figure does **not** subtract the stop-and-wait ARQ ack
+  turnaround, so a real connected link runs somewhat below it.
+- **Compressed English** is the plaintext delivery rate with Signum's text
+  compression on, using the **measured PMC ≈ 2×** ratio on English (shared with the
+  P2/P3 modes) over 8-bit characters. A planned **session-streaming** compressor
+  (≈ 7–9× on running text, not yet shipped) would raise this several-fold — that is
+  the lever behind the "effective ~19–20 kbps" ceiling figure below.
+- **\*** The SL1–SL3 sensitivities are measured in simulation (AWGN, 2500 Hz
+  reference) at a longer n = 6144 code block; the shipped rungs use n = 1080 for a
+  shorter cycle, so the on-air floor will be a little shallower. Every other figure is
+  a projected design target. Code rate is the dominant floor lever (each halving buys
+  ≈ 3 dB), but the return saturates near −20 dB, so an even deeper rung toward
+  JS8Call-class (≈ −24 dB) needs pilot-overhead and block-length tuning that is
+  **in development** (not shipped).
+
 ## Performance (projected — design targets, not yet on-air-verified)
 
 | | throughput |

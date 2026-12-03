@@ -572,6 +572,15 @@ void P2Station::disconnect_quiet()
 	bk_tx_.clear(); p3_greet_off_ = 0; greet_long_ = false; rle_ = text::RleExpander(); si_rx_.clear(); rle_tx_ = text::RleCompressor(); hdr_flip_ = 0; acc_first_ = -1; p1_slow_ = false; p1_hdr_ = 0xAA; p1_sd_ = false; p3_rx_long_ = false; p3_r_pending_ = false; p3_long_good_ = 0; p3l_slot_ = -1; p3_last_lv_ = -1; p3_last_data_.clear(); mq3_.clear(); mql_.clear();
 	new_send_turn(); bk_ans_at_ = -1; a2_ans_at_ = -1; p3_rx_df_ = 0; p3_df_set_ = false; fs_prev_ = {}; fs_prev2_ = {}; fs_reseeds_ = 0; fs_anchor_ok_ = false; fs_fails_ = 0; fs_wait_ = kFsMinFails; fs_trial_ = false; led_ir_ = led_te_ = led_tx_type_ = 0; led_good_role_ = -1; led_trk_n_ = -1; led_rx_data_ = led_rx_idle_ = false;
 	link_up_ = false; watch_since_ = -1; watch_p3_next_ = -1;
+	// GQTor: tear the waveform mode down WITH the link. Without this the receiver keeps polling (injecting
+	// garbage into rx_ and burning CPU) and a stale gqtor_active_ suspends P1/P2/P3 on the NEXT link (its
+	// events are dropped in handle()), so a later plain P3 connect misbehaves or drops. Reset every runtime
+	// field to its construct-time value; config (allow_gqtor) is untouched.
+	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = false;
+	gqtor_agreed_.clear(); gqtor_tx_pending_.clear();
+	gqtor_mode_ = 0; gqtor_tx_seq_ = 0; gqtor_rx_seq_ = 255;
+	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
+	gqtor_dec_ = {};   // drop any in-flight async decode (its result is discarded)
 }
 
 float P2Station::prog_sample(TxBurst &b, size_t i)

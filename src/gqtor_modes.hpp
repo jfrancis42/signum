@@ -31,17 +31,22 @@ struct ModeDef {
 // The registry (append-only). Matches the ladder in wip docs' gqtor-phy-design §2.
 inline const std::vector<ModeDef> &registry()
 {
+	// Vector order IS the SL ordering (SL1 = slowest/deepest = index 0), so throughput-ascending. ids are the
+	// stable append-only keys and need not be in order: ids 11/12 are the newest rungs but, being the deepest,
+	// sit at the front. Floors from the 2026-12-03 BPSK/2-carrier/50-baud sweep; rate alone saturates ~-20 dB.
 	static const std::vector<ModeDef> r = {
-		{1, 2, 50, 1, 1.0 / 6, "weak", "floor/get-through"},
-		{2, 4, 100, 1, 1.0 / 4, "weak", "robust"},
-		{3, 8, 100, 1, 1.0 / 2, "general", "SL3"},
-		{4, 12, 100, 2, 1.0 / 2, "general", "SL4"},
-		{5, 16, 100, 2, 3.0 / 4, "general", "SL5"},
-		{6, 18, 100, 4, 1.0 / 2, "general", "SL6 ~P3"},
-		{7, 18, 100, 4, 3.0 / 4, "fast", "SL7 ~P4"},
-		{8, 18, 100, 6, 2.0 / 3, "fast", "SL8"},
-		{9, 20, 100, 6, 0.83, "fast", "SL9 ceiling"},
-		{10, 22, 100, 6, 0.85, "fast", "SL10 ceiling+"},
+		{12, 2, 50, 1, 1.0 / 24, "weak", "SL1 floor ~-20dB"},
+		{11, 2, 50, 1, 1.0 / 12, "weak", "SL2 deep ~-19dB"},
+		{1, 2, 50, 1, 1.0 / 6, "weak", "SL3 robust ~-16dB"},
+		{2, 4, 100, 1, 1.0 / 4, "weak", "SL4 robust"},
+		{3, 8, 100, 1, 1.0 / 2, "general", "SL5"},
+		{4, 12, 100, 2, 1.0 / 2, "general", "SL6"},
+		{5, 16, 100, 2, 3.0 / 4, "general", "SL7"},
+		{6, 18, 100, 4, 1.0 / 2, "general", "SL8 ~P3"},
+		{7, 18, 100, 4, 3.0 / 4, "fast", "SL9 ~P4"},
+		{8, 18, 100, 6, 2.0 / 3, "fast", "SL10"},
+		{9, 20, 100, 6, 0.83, "fast", "SL11 ceiling"},
+		{10, 22, 100, 6, 0.85, "fast", "SL12 ceiling+"},
 	};
 	return r;
 }
@@ -70,6 +75,19 @@ inline const ModeDef *mode(int id)
 {
 	for (const auto &m : registry()) if (m.id == id) return &m;
 	return nullptr;
+}
+
+// The fastest (highest-throughput) id in `ids`, or 0 if none is known. Throughput order IS registry order
+// (index 0 = slowest), so the fastest rung is the one at the GREATEST registry index — NOT the greatest id:
+// the deep floor rungs were appended with high ids but sit at the slow (front) end, so `ids.back()` is wrong.
+inline int fastest(const std::vector<int> &ids)
+{
+	const auto &r = registry();
+	int best = 0; size_t bi = 0;
+	for (int id : ids)
+		for (size_t i = 0; i < r.size(); i++)
+			if (r[i].id == id) { if (best == 0 || i > bi) { best = id; bi = i; } break; }
+	return best;
 }
 
 }  // namespace signum::gqtor

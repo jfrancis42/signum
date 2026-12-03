@@ -314,14 +314,22 @@ void P2Station::handle(const Event &e)
 	case EV_GQTOR_TX:
 		if (e.ref == -1) {   // master's upgrade initiate — COORDINATED switch so neither end misdecodes the other
 			if (!gqtor_active_) {
-				// Flip only when WE hold the sending turn (ST_ISS) with an empty queue: the peer has handed the
-				// turn back (finished sending), so no in-flight P3 data in either direction.
-				if (!(state_ == ST_ISS && txq_.empty())) { schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }
 				// Announce the switch over the RELIABLE P3 channel first (an SI, delivered by P3's ARQ). Only
 				// after it drains (= the peer acked it, so the peer is now in "switching" mode and will stop
 				// decoding our upcoming GQTor audio as P3) do we flip and start transmitting GQTor. This closes
 				// the window where one end is GQTor and the other still P3 (the garbage + false-QRT cause).
-				if (!gqtor_switch_sent_) { send_si("GQGO"); gqtor_switch_sent_ = true; schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }
+				//
+				// Do NOT wait to be the sending station (ST_ISS): on a busy link the turn can bounce for the
+				// whole QSO, which left the upgrade stuck "armed" but never initiated. Instead, only wait for
+				// OUR OWN P3 queue to drain (so no outbound P3 text is lost), then queue GQGO — it rides our
+				// next transmission and P3's ARQ carries it reliably whether we are ISS or IRS right now.
+				if (!gqtor_switch_sent_) {
+					if (!txq_.empty()) { schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }
+					send_si("GQGO"); gqtor_switch_sent_ = true;
+					schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break;
+				}
+				// GQGO queued: wait until it has actually gone out and been acked (txq_ empty again) before flipping.
+				if (!txq_.empty()) { schedule(n_ + samples(1.0), EV_GQTOR_TX, -1, 0); break; }
 				gqtor_rx_fed_ = n_;                            // decode only from here on (our own flip point)
 				gqtor_arq_tx(n_ + samples(0.05));              // GQGO delivered + acked (txq_ drained): safe to go GQTor
 				schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0); // start our GQTor receiver for the slave's replies

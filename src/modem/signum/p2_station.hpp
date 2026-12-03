@@ -299,7 +299,7 @@ public:
 	void connect(const std::string &call);
 	static bool p1_own_call() { static const bool o = std::getenv("P1_OWN_CALL") != nullptr; return o; }
 	void send_text(const std::string &t);
-	void qrt() { if (state_ == ST_P1) p1_->qrt(); else want_qrt_ = true; }
+	void qrt() { if (state_ == ST_P1) p1_->qrt(); else if (gqtor_active_) gqtor_qrt(); else want_qrt_ = true; }
 	// The break-in / changeover key and host %O / %I (P1Station::changeover_key, the same keys in every
 	// mode). P2/P3 as the reference unit (owner decision a): KEY_BK as receiver breaks in at the next good
 	// packet, with or without text waiting (the reference unit's over flag); KEY_CHO as sender sets "over" on
@@ -455,6 +455,7 @@ public:
 	void gqtor_arq_tx(int64_t at);           // send one ARQ burst: chirp + up to W window frames (seq + ack + data)
 	bool gqtor_arq_rx_frame(const std::vector<uint8_t> &by);   // process one decoded peer frame (ack slide + in-order deliver)
 	int gqtor_eff_window() const;            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
+	void gqtor_qrt();                        // QRT on a GQTor link: tell the peer to disconnect, then tear down
 	bool caller() const { return master_; }         // we called (valid while/after a link)
 	// Answer incoming calls (default) or not: with OFDM answering only, or while
 	// the OFDM modem has the link (a multi-modem station).

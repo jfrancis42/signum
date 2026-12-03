@@ -320,6 +320,7 @@ void P2Station::handle(const Event &e)
 			break;
 		}
 		if (e.ref == -2) { if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && !gqtor_tx_pending_.empty()) gqtor_arq_tx(n_ + samples(0.05)); break; }   // idle link: send newly typed text
+		if (e.ref == -3) { disconnect("QRT"); break; }                                 // local teardown after the GQTor QRT burst went out
 		if (!gqtor_active_) break;
 		if (gqtor_conn_) {
 			if (e.ref == gqtor_tx_at_) {                 // our latest burst's timer (stale timers ignored)

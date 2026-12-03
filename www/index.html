@@ -1294,17 +1294,18 @@ function render(st) {
   setLed(D("L_tx"), on(ptt ? "red" : "off"));
   setLed(D("L_qrt"), on(d.qrt ? "yellow" : "off"));
   const m = st.mode || {};
+  const gq = !!m.gqtor;   // GQTor has taken over the link: the P1/P2/P3 lamps go dark (the GQTor lamp + SL lines show the state)
   for (const [p, lv] of MODES) {
-    setLed(D("M" + p), on(m.plevel === p ? "green" : "off"));
+    setLed(D("M" + p), on(!gq && m.plevel === p ? "green" : "off"));
     // older Signums send `level` only: the same level on both rows
     const tx = "tx" in m ? m.tx : m.level, rx = "rx" in m ? m.rx : m.level;
     lv.forEach((_, k) => {
-      setLed(D(`MT${p}_${k + 1}`), on(m.plevel === p && tx === k + 1 ? "yellow" : "off"));
-      setLed(D(`MR${p}_${k + 1}`), on(m.plevel === p && rx === k + 1 ? "yellow" : "off"));
+      setLed(D(`MT${p}_${k + 1}`), on(!gq && m.plevel === p && tx === k + 1 ? "yellow" : "off"));
+      setLed(D(`MR${p}_${k + 1}`), on(!gq && m.plevel === p && rx === k + 1 ? "yellow" : "off"));
     });
   }
-  // long or short packets each way: P2 and P3 links only (P1 and set-up: dark)
-  const ls = (lng) => linked && (m.plevel === 2 || m.plevel === 3) && "tx_long" in m ? (lng ? "green" : "red") : "off";
+  // long or short packets each way: P2 and P3 links only (P1 and set-up: dark; and not while GQTor runs)
+  const ls = (lng) => !gq && linked && (m.plevel === 2 || m.plevel === 3) && "tx_long" in m ? (lng ? "green" : "red") : "off";
   setLed(D("MT_ls"), on(ls(m.tx_long))); setLed(D("MR_ls"), on(ls(m.rx_long)));
   // GQTor: the 4th mode lamp and the SLn ladder (two lamp lines). gq_n is fixed per build (the whole registry),
   // so the lamps are built once and never swap; gq_tx/gq_rx light the active rung per direction (0 = none).

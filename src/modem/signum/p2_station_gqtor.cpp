@@ -115,6 +115,37 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " ack " + std::to_string(gqtor_rx_next_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
 }
 
+// QRT on an engaged GQTor link: send a disconnect frame to the peer (3 copies behind one chirp, since there
+// is no ACK), then tear down locally once the burst has gone out. The peer sees the 0x7f sentinel and drops.
+void P2Station::gqtor_qrt()
+{
+	const int k = gqtor_fr_.info_bits(gqtor_mode_);
+	int64_t dur = int64_t(samples(0.3));
+	if (k > 0) {
+		const int nbytes = k / 8;
+		std::vector<std::vector<uint8_t>> infos;
+		for (int r = 0; r < 3; r++) {
+			std::vector<uint8_t> p(size_t(nbytes), 0x20);
+			p[0] = uint8_t(gqtor_tx_base_);
+			p[1] = uint8_t(gqtor_rx_next_);
+			p[2] = uint8_t(0x7f | (gqtor_estab_ ? 0x80 : 0));   // 0x7f (low 7) = QRT sentinel
+			const uint16_t crc = crc16_ccitt_reflected(p.data(), size_t(nbytes - 2));
+			p[size_t(nbytes - 2)] = uint8_t(crc >> 8);
+			p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
+			infos.push_back(gq_bytes_to_bits(p, k));
+		}
+		std::vector<float> wav = gqtor_fr_.make_tx_multi(gqtor_mode_, infos);
+		if (!wav.empty()) {
+			float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
+			const float g = 7000.0f / pk; for (float &v : wav) v *= g;
+			dur = int64_t(wav.size());
+			TxBurst tb; tb.start = n_ + samples(0.05); tb.audio = std::move(wav); tx_push(std::move(tb));
+		}
+	}
+	log("[gqtor] QRT: sent disconnect to peer; tearing down after the burst");
+	schedule(n_ + dur + samples(0.6), EV_GQTOR_TX, -3, 0);   // local teardown once the QRT burst has gone out
+}
+
 // Process ONE CRC-checked ARQ frame: slide our send window by the peer's cumulative ack, and deliver the
 // peer's in-order data. No reply here — gqtor_rx_poll sends one reply burst after the whole received burst.
 // Returns true if in-order data was delivered to the host.
@@ -128,6 +159,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 	gqtor_active_ = true;                           // a valid GQTor frame engages GQTor (slave-side upgrade)
 	gqtor_conn_ = true;
 	gqtor_estab_ = true; gqtor_ka_ = 0;             // the GQTor link is confirmed up (peer frame decoded) — stop the upgrade failsafe
+	if ((by[2] & 0x7f) == 0x7f) { log("[gqtor] peer sent QRT; disconnecting"); disconnect("GQTor QRT from peer"); return true; }   // 0x7f sentinel (real len <= cap < 127)
 	const int cap = nbytes - 5;
 	const uint8_t pseq = by[0], pack = by[1];
 	gqtor_peer_estab_ = (by[2] & 0x80) != 0;        // the peer has heard us: we can stop re-acking

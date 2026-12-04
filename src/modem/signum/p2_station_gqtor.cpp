@@ -111,7 +111,10 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	gqtor_tx_at_ = at;
 	gqtor_waiting_ = !gqtor_sent_len_.empty();     // waiting for an ack only if we actually have data frames out
 	// retransmit timeout: if no valid reply advances the window, EV_GQTOR_TX fires and resends from base
-	schedule(at + frame + samples(2.5), EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
+	// Retransmit timeout. The lead (the station that engaged GQTor as transmitter) and the follower use
+	// DIFFERENT intervals, so if their burst cadences ever align (both transmitting at once, neither hearing
+	// the other — a lockstep deadlock) they drift apart within a cycle and one lands in the other's listen gap.
+	schedule(at + frame + samples(gqtor_tx_lead_ ? 2.5 : 3.3), EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " ack " + std::to_string(gqtor_rx_next_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
 }
 
@@ -275,6 +278,7 @@ void P2Station::gqtor_begin_tx(int64_t at)
 	if (!gqtor_detect_) gqtor_link_ready();                 // sets gqtor_mode_ from the agreed ladder, arms
 	gqtor_rx_fed_ = n_;
 	gqtor_conn_ = true;
+	gqtor_tx_lead_ = true;                                  // we drive the forward cadence (shorter retransmit interval)
 	log("[gqtor] P3 top + peer S: upgrading to GQTor as transmitter (mode-id " + std::to_string(gqtor_mode_) + ")");
 	gqtor_arq_tx(at > n_ + samples(0.02) ? at : n_ + samples(0.05));   // first GQTor burst (sets gqtor_active_)
 	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);                    // start our GQTor receiver for the peer's replies (arq_tx does NOT do this)

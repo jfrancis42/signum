@@ -69,9 +69,10 @@ void P2Station::gqtor_arq_tx(int64_t at)
 {
 	const int k = gqtor_fr_.info_bits(gqtor_mode_);
 	if (k <= 0) return;
-	gqtor_active_ = true;                          // sending a GQTor frame engages GQTor (master-side upgrade)
 	const int nbytes = k / 8, cap = nbytes - 5;
-	if (cap <= 0) return;
+	if (cap <= 0) return;                          // too-deep rung: no room for data after seq/ack/crc — do NOT go
+	                                               // active (it would never transmit a burst -> keepalive failsafe disconnect)
+	gqtor_active_ = true;                          // sending a GQTor frame engages GQTor (master-side upgrade)
 	const int W = gqtor_eff_window();
 	// Bite off NEW fixed chunks from the unframed tail of the pending buffer, up to W outstanding. Once a seq's
 	// chunk length is recorded it NEVER changes, even as the user types more — so a resend carries the same
@@ -171,11 +172,15 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 	// slide our send window: pack = the next seq the peer expects, so every seq before it is acked. Erase
 	// EXACTLY the bytes that acked seq carried (from gqtor_sent_len_), not a fixed chunk — otherwise freshly
 	// typed bytes appended after the frame was built get discarded unsent.
-	for (int guard = 0; uint8_t(gqtor_tx_base_) != pack && !gqtor_sent_len_.empty() && guard < 64; guard++) {
-		const int n = gqtor_sent_len_.front(); gqtor_sent_len_.pop_front();
-		gqtor_tx_pending_.erase(0, size_t(std::min(n, int(gqtor_tx_pending_.size()))));
-		gqtor_tx_base_++;
-	}
+	// Only honour an ack that is within what we actually have outstanding: a cumulative ack more than
+	// `sent_len_` seqs ahead of base cannot be real (CRC-passing but corrupt `pack`), and sliding on it would
+	// erase un-acked / freshly-typed pending bytes. Ignore such a frame's ack rather than lose data.
+	if (uint8_t(pack - uint8_t(gqtor_tx_base_)) <= gqtor_sent_len_.size())
+		for (int guard = 0; uint8_t(gqtor_tx_base_) != pack && !gqtor_sent_len_.empty() && guard < 64; guard++) {
+			const int n = gqtor_sent_len_.front(); gqtor_sent_len_.pop_front();
+			gqtor_tx_pending_.erase(0, size_t(std::min(n, int(gqtor_tx_pending_.size()))));
+			gqtor_tx_base_++;
+		}
 	gqtor_waiting_ = !gqtor_sent_len_.empty();
 	// deliver the peer's data only in order (go-back-N); len==0 is an ack-only / keepalive frame
 	bool delivered = false;
@@ -197,9 +202,9 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 void P2Station::gqtor_rx_poll()
 {
 	// switching mode failsafe: if GQTor never engages, revert to P3 rather than stay mute forever
-	if (gqtor_switching_ && !gqtor_active_ && n_ - gqtor_switch_at_ > samples(25.0)) {
+	if (gqtor_switching_ && !gqtor_active_ && n_ - gqtor_switch_at_ > samples(15.0)) {
 		gqtor_switching_ = false;
-		log("[gqtor] switch did not engage in time; reverting to P3");
+		log("[gqtor] switch did not engage in time; reverting to P3");   // bounds P3 discarded on a lost escalation-S; still > the slowest robust-rung engage
 	}
 	// 1) collect a finished async burst decode, process every block, then reply ONCE
 	if (gqtor_dec_.valid() && gqtor_dec_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -232,6 +237,10 @@ void P2Station::gqtor_rx_poll()
 		const int body = gqtor_fr_.frame_body(gqtor_mode_);
 		const int64_t need = gqtor_fr_.pre_n + body;
 		if (gqtor_rx_fed_ > n_) gqtor_rx_fed_ = n_;
+		// Never read older than the ring holds: if the receiver stalled and fell far behind, drop the oldest
+		// audio rather than index raw_[] past the live window (which would decode wrapped/overwritten samples —
+		// garbage, possibly a false-CRC frame). A burst older than the ring is gone; go-back-N resends it.
+		if (n_ - gqtor_rx_fed_ > int64_t(kRing) - gqtor_fr_.pre_n) gqtor_rx_fed_ = n_ - (int64_t(kRing) - gqtor_fr_.pre_n);
 		const int64_t avail = n_ - gqtor_rx_fed_;
 		bool burst_done = false;
 		if (avail >= need) {
@@ -332,7 +341,10 @@ void P2Station::gqtor_link_ready()
 {
 	if (gqtor_started_ || gqtor_detect_ || gqtor_agreed_.empty()) return;
 	// chat profile caps at the fastest ROBUST rung (low latency + good SNR); bulk uses the outright fastest
-	int m = cfg_.gqtor_chat ? signum::gqtor::fastest_robust(gqtor_agreed_) : signum::gqtor::fastest(gqtor_agreed_);
+	// Reliability over speed (owner, alpha): engage at a robust rung, never the fragile fastest rung (it fails
+	// on real fading channels). entry_rung is DETERMINISTIC from the negotiated ladder, so both ends pick the
+	// SAME rung with no per-station config to mismatch. Chat keeps its own robust pick; GQTOR_MODE overrides.
+	int m = cfg_.gqtor_chat ? signum::gqtor::fastest_robust(gqtor_agreed_) : signum::gqtor::entry_rung(gqtor_agreed_);
 	if (const char *e = std::getenv("GQTOR_MODE")) m = std::atoi(e);
 	gqtor_mode_ = m;
 	gqtor_rx_fed_ = n_;

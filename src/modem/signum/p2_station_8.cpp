@@ -614,6 +614,7 @@ void P2Station::disconnect_quiet()
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
+	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)
 	gqtor_dec_ = {};   // drop any in-flight async decode (its result is discarded)
 }
 

@@ -107,4 +107,25 @@ inline int fastest_robust(const std::vector<int> &ids)
 	return best ? best : fastest(ids);
 }
 
+// The rung GQTor ENGAGES at when the upgrade fires. Reliability over speed (owner, alpha phase): pick only
+// from the agreed WEAK/GENERAL rungs — never a "fast" (>=P4) rung by default, because the robustness sweep
+// showed the fast rungs fail on real fading channels even WITH fade tracking. Cap at SL5 (registry index 4),
+// a rung proven robust under fading. DETERMINISTIC: a pure function of the NEGOTIATED ladder — NOT of any
+// per-station setting — so both ends independently pick the SAME rung with no config to mismatch (a silent
+// mode mismatch would be a total failure). The faster rungs are reached later via in-link rung ADAPTATION,
+// once a channel proves it can hold them. Falls back to fastest_robust / fastest.
+inline int entry_rung(const std::vector<int> &ids)
+{
+	const auto &r = registry();
+	const int cap = 4;                                  // SL5 (index 4): robust entry; adaptation climbs from here
+	int best = 0, bi = -1;
+	for (int id : ids)
+		for (size_t i = 0; i < r.size(); i++)
+			if (r[i].id == id) {
+				if (std::strcmp(r[i].profile, "fast") != 0 && int(i) <= cap && int(i) > bi) { best = id; bi = int(i); }
+				break;
+			}
+	return best ? best : fastest_robust(ids);
+}
+
 }  // namespace signum::gqtor

@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+//
+// simplex-sim: a proper SIMPLEX (half-duplex) audio channel between two Signum FIFO-link instances, for
+// testing on one computer without radios. It stands in for a pair of radios on ONE frequency, and models
+// the three things a single-frequency link does that a cross-wired full-duplex loopback (snd-aloop, or the
+// older tools/hfsim-bridge) does NOT:
+//
+//   1. KEYING. A station is "on the air" only while its transmit audio is non-silent (VOX, with a short
+//      hang). In FIFO/lockstep mode Signum writes silence between overs, so the modem's own PTT gating
+//      defines who is keyed — we just read it off the TX stream.
+//   2. RX MUTE WHILE KEYED. A real transceiver cannot hear the band while it is transmitting on the same
+//      frequency, so a keyed station's receiver gets silence. You cannot talk and listen at once.
+//   3. COLLISIONS. If both ends key at the same time, each is muted and neither decodes — the real failure
+//      mode that a full-duplex bridge hides, and the one that stresses an ARQ layer's turn-taking.
+//
+// This is the tool to use instead of radios for anything that depends on turn-taking: ARQ cadence, the
+// GQTor connect-time upgrade, break-in, busy detection. For a clean cross-connect with no keying model,
+// signum-loopback (snd-aloop) is simpler; for the old always-on two-channel full-duplex path, hfsim-bridge.
+//
+// ATMOSPHERE (optional). Built plain, the channel is clean apart from an optional white-noise floor set by
+// --snr (S/N in a 3 kHz band, decode_equiv convention). Built with -DSIGNUM_HFSIM against atmos
+// (./configure --enable-hfsim), --preset adds realistic fading, Doppler, QRM and QRN; the forward and
+// return paths get INDEPENDENT channel instances, because a real ionospheric path is not reciprocal.
+//
+// Wiring (FIFO lockstep, exactly as tools/hfsim-bridge and signum's --audio-in/--audio-out): each station,
+// every sample, ticks, writes one TX sample, then blocking-reads one RX sample. This process sits in the
+// middle of both stations at once (a single loop, so the coupled keyed/muted/collision decision is made
+// per block for both ends together) and PRE-FILLS each RX FIFO with `latency` silence so neither station
+// blocks on its first read (the lockstep deadlock break).
+//
+// Build (plain):  g++ -std=c++17 -O2 tools/simplex-sim.cpp -o simplex-sim -pthread
+// Build (atmos):  g++ -std=c++17 -O2 -DSIGNUM_HFSIM -I ~/Dropbox/build/atmos/include
+//                     tools/simplex-sim.cpp -o simplex-sim -pthread  (./configure --enable-hfsim)
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <random>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#ifdef SIGNUM_HFSIM
+#include "hfsim/hfchan.hpp"
+#include "hfsim/hfstream.hpp"
+#endif
+
+static std::atomic<bool> g_stop{false};
+
+// Read exactly n*2 bytes (n int16 samples) from a FIFO; false on EOF/peer-gone.
+static bool read_block(int fd, int16_t *buf, int n, const char *tag)
+{
+	size_t need = size_t(n) * 2, got = 0;
+	while (got < need) {
+		ssize_t r = ::read(fd, reinterpret_cast<char *>(buf) + got, need - got);
+		if (r <= 0) { std::fprintf(stderr, "[simplex-sim] %s: peer gone\n", tag); return false; }
+		got += size_t(r);
+	}
+	return true;
+}
+static bool write_block(int fd, const int16_t *buf, int n, const char *tag)
+{
+	size_t need = size_t(n) * 2, put = 0;
+	while (put < need) {
+		ssize_t w = ::write(fd, reinterpret_cast<const char *>(buf) + put, need - put);
+		if (w <= 0) { std::fprintf(stderr, "[simplex-sim] %s: write gone\n", tag); return false; }
+		put += size_t(w);
+	}
+	return true;
+}
+
+// peak |sample| of an int16 block, for VOX keying
+static int block_peak(const int16_t *b, int n)
+{
+	int p = 0;
+	for (int i = 0; i < n; i++) { int a = b[i] < 0 ? -b[i] : b[i]; if (a > p) p = a; }
+	return p;
+}
+
+// --- one propagation direction: clean (+ optional built-in AWGN) or, with -DSIGNUM_HFSIM, a full channel.
+// process() always runs (even when the carried signal is silence) so the fading clock advances in real
+// time regardless of who is keyed. Output is float at the same `scale` the caller uses for int16<->float.
+struct Direction {
+	double fs, scale, snr;
+	std::mt19937_64 rng;
+	double last_sigma = 0;   // reuse the last active-signal noise sigma through silent blocks (constant floor)
+#ifdef SIGNUM_HFSIM
+	bool use_chan = false;
+	hfsim::Stream stream;
+	Direction(double fs_, double scale_, double snr_, uint64_t seed, const hfsim::Channel &ch, bool chan)
+	    : fs(fs_), scale(scale_), snr(snr_), rng(seed), use_chan(chan), stream(ch, seed) {}
+#else
+	Direction(double fs_, double scale_, double snr_, uint64_t seed)
+	    : fs(fs_), scale(scale_), snr(snr_), rng(seed) {}
+#endif
+	// in/out float buffers of length n; `in` is what left the transmitter (or silence), `out` what arrives.
+	void process(float *buf, int n)
+	{
+#ifdef SIGNUM_HFSIM
+		if (use_chan) { stream.process(buf, buf, size_t(n)); return; }
+#endif
+		if (snr >= 90) return;   // clean
+		// decode_equiv/channel.hpp AWGN convention: sigma^2 = Ps*(fs/2)/3000*10^(-snr/10), Ps over nonzero
+		double ps = 0; long m = 0;
+		for (int i = 0; i < n; i++) if (buf[i] != 0.f) { ps += double(buf[i]) * buf[i]; m++; }
+		double sigma;
+		if (m) { sigma = std::sqrt(ps / m * (fs / 2) / 3000.0 * std::pow(10.0, -snr / 10.0)); last_sigma = sigma; }
+		else sigma = last_sigma;   // silent block: keep the floor the last signal set
+		if (sigma <= 0) return;
+		std::normal_distribution<double> g(0.0, sigma);
+		for (int i = 0; i < n; i++) buf[i] += float(g(rng));
+	}
+};
+
+int main(int argc, char **argv)
+{
+	std::string aout, ain, bout, bin, pname = "clean";
+	double snr = 99, scale = 8000.0, fs = 9600, hang_s = 0.02;
+	int blk = 64, latency = -1, keythresh = 500;
+	uint64_t seed = 0xC0FFEE;
+	auto need = [&](int &i) -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "missing value after %s\n", argv[i]); std::exit(2); } return argv[++i]; };
+	for (int i = 1; i < argc; i++) {
+		std::string a = argv[i];
+		if (a == "--a-out") aout = need(i);
+		else if (a == "--a-in") ain = need(i);
+		else if (a == "--b-out") bout = need(i);
+		else if (a == "--b-in") bin = need(i);
+		else if (a == "--preset") pname = need(i);
+		else if (a == "--snr") snr = std::atof(need(i));
+		else if (a == "--scale") scale = std::atof(need(i));
+		else if (a == "--block") blk = std::atoi(need(i));
+		else if (a == "--latency") latency = std::atoi(need(i));
+		else if (a == "--hang") hang_s = std::atof(need(i));
+		else if (a == "--key-threshold") keythresh = std::atoi(need(i));
+		else if (a == "--seed") seed = std::strtoull(need(i), nullptr, 0);
+		else if (a == "-h" || a == "--help") {
+			std::printf(
+			    "usage: simplex-sim --a-out F --a-in F --b-out F --b-in F [options]\n"
+			    "  one simplex (half-duplex) channel joining two signum FIFO-link stations.\n"
+			    "  --a-out/--b-out  the station's TX FIFO (we read it)\n"
+			    "  --a-in/--b-in    the station's RX FIFO (we write it)\n"
+			    "  --preset P       clean (default) or, with the atmosphere built in,\n"
+			    "                   quiet_rural|residential|noisy_urban|polar_flutter|nvis\n"
+			    "  --snr dB         white-noise floor, S/N in 3 kHz (default none); a preset sets its own\n"
+			    "  --hang S         VOX hang after TX goes silent (default 0.02 s)\n"
+			    "  --key-threshold N   TX |sample| above which a station counts as keyed (default 500)\n"
+			    "  --block N        samples per step (default 64)   --latency N  pre-fill silence (default 2*block)\n"
+			    "  --scale S        int16<->float divisor (default 8000)   --seed H  RNG seed\n");
+			return 0;
+		} else { std::fprintf(stderr, "simplex-sim: unknown arg %s\n", a.c_str()); return 2; }
+	}
+	if (aout.empty() || ain.empty() || bout.empty() || bin.empty()) {
+		std::fprintf(stderr, "usage: simplex-sim --a-out F --a-in F --b-out F --b-in F [options]  (--help)\n");
+		return 2;
+	}
+	if (latency < 0) latency = 2 * blk;
+
+	bool atmos = (pname != "clean");
+#ifndef SIGNUM_HFSIM
+	if (atmos) {
+		std::fprintf(stderr, "simplex-sim: preset '%s' needs the atmosphere, which this build does not have.\n"
+		                     "  Rebuild with the atmos: ./configure --enable-hfsim (or -DSIGNUM_HFSIM).\n"
+		                     "  Plain builds model a clean simplex channel; add a noise floor with --snr.\n", pname.c_str());
+		return 2;
+	}
+#endif
+
+#ifdef SIGNUM_HFSIM
+	auto mkchan = [&](const std::string &name) -> hfsim::Channel {
+		if (name == "clean") { hfsim::Channel c; c.fs = fs; c.prop.fs = fs; c.snr_db = snr; return c; }
+		hfsim::Channel c;
+		if (name == "quiet_rural") c = hfsim::Channel::quiet_rural(fs);
+		else if (name == "residential") c = hfsim::Channel::residential(fs);
+		else if (name == "noisy_urban") c = hfsim::Channel::noisy_urban(fs);
+		else if (name == "polar_flutter") c = hfsim::Channel::polar_flutter(fs);
+		else if (name == "nvis") c = hfsim::Channel::nvis_nearby_storm(fs);
+		else { std::fprintf(stderr, "simplex-sim: unknown preset '%s'\n", name.c_str()); std::exit(2); }
+		if (snr < 90) c.snr_db = snr;   // explicit --snr overrides the preset's S/N
+		return c;
+	};
+	hfsim::Channel chAB = mkchan(pname), chBA = mkchan(pname);
+	Direction dirAB(fs, scale, snr, seed, chAB, atmos);                                   // A -> B
+	Direction dirBA(fs, scale, snr, seed ^ 0x9E3779B97F4A7C15ull, chBA, atmos);           // B -> A
+#else
+	Direction dirAB(fs, scale, snr, seed);                                                // A -> B
+	Direction dirBA(fs, scale, snr, seed ^ 0x9E3779B97F4A7C15ull);                        // B -> A
+#endif
+
+	// Open order mirrors signum and hfsim-bridge: read each station's TX (O_RDONLY) first — this unblocks
+	// the station's blocking open of its --audio-out — then open each station's RX for writing.
+	const int aout_fd = ::open(aout.c_str(), O_RDONLY);
+	const int bout_fd = ::open(bout.c_str(), O_RDONLY);
+	const int ain_fd = ::open(ain.c_str(), O_WRONLY);
+	const int bin_fd = ::open(bin.c_str(), O_WRONLY);
+	if (aout_fd < 0 || bout_fd < 0 || ain_fd < 0 || bin_fd < 0) { std::perror("simplex-sim open"); return 1; }
+
+	std::vector<int16_t> zero(size_t(latency), 0);
+	(void)!::write(ain_fd, zero.data(), zero.size() * 2);
+	(void)!::write(bin_fd, zero.data(), zero.size() * 2);
+
+	std::fprintf(stderr, "[simplex-sim] SIMPLEX preset=%s snr=%s block=%d latency=%d hang=%.0fms — one half-duplex channel\n",
+	             pname.c_str(), snr < 90 ? std::to_string(snr).c_str() : "none", blk, latency, hang_s * 1000);
+
+	const bool fulldup = std::getenv("SIMPLEX_FULLDUPLEX") != nullptr;   // debug: bypass keying/mute
+	std::vector<int16_t> atx(blk), btx(blk), arx(blk), brx(blk);
+	std::vector<float> af(blk), bf(blk);
+	const int hang_blocks = std::max(1, int(std::lround(hang_s * fs / blk)));
+	int a_hang = 0, b_hang = 0;
+	long collisions = 0, step = 0;
+	long arx_nz = 0, brx_nz = 0; int arx_pk = 0, brx_pk = 0;   // RX energy delivered each way
+	// compact keying timeline on stderr: '.' idle, 'A'/'B' one keyed, 'X' collision (both keyed)
+	const long report_every = std::lround(fs / blk);   // ~1 s
+	char last_state = 0;
+
+	while (!g_stop.load()) {
+		if (!read_block(aout_fd, atx.data(), blk, "A-TX")) break;
+		if (!read_block(bout_fd, btx.data(), blk, "B-TX")) break;
+
+		// keying with hang: keyed now if TX is loud, or within the hang tail of the last loud block
+		const bool a_loud = block_peak(atx.data(), blk) > keythresh;
+		const bool b_loud = block_peak(btx.data(), blk) > keythresh;
+		if (a_loud) a_hang = hang_blocks; else if (a_hang > 0) a_hang--;
+		if (b_loud) b_hang = hang_blocks; else if (b_hang > 0) b_hang--;
+		const bool a_keyed = a_loud || a_hang > 0;
+		const bool b_keyed = b_loud || b_hang > 0;
+		if (a_keyed && b_keyed) collisions++;
+		// "on air" = this station's TX reaches the channel; "muted" = its RX is deaf while it transmits.
+		// Simplex ties them together (keyed => on air AND muted). The fulldup debug path decouples them:
+		// everyone is on air and nobody is muted, i.e. the old always-on full-duplex cross-connect.
+		const bool a_onair = fulldup || a_keyed, b_onair = fulldup || b_keyed;
+		const bool a_muted = !fulldup && a_keyed, b_muted = !fulldup && b_keyed;
+
+		for (int i = 0; i < blk; i++) {   // what each transmitter puts on the air this block (silence if not keyed)
+			af[i] = a_onair ? float(atx[i]) / float(scale) : 0.f;
+			bf[i] = b_onair ? float(btx[i]) / float(scale) : 0.f;
+		}
+		dirAB.process(af.data(), blk);   // A's signal propagates toward B (always, to advance the fade clock)
+		dirBA.process(bf.data(), blk);   // B's signal propagates toward A
+
+		// receiver mute: a keyed station hears nothing of the band; otherwise it hears the arriving signal
+		for (int i = 0; i < blk; i++) {
+			double vb = b_muted ? 0.0 : double(af[i]) * scale;   // B's RX = A's signal via the A->B channel
+			double va = a_muted ? 0.0 : double(bf[i]) * scale;   // A's RX = B's signal via the B->A channel
+			brx[i] = int16_t(std::max(-32767.0, std::min(32767.0, vb)));
+			arx[i] = int16_t(std::max(-32767.0, std::min(32767.0, va)));
+			if (brx[i]) { brx_nz++; int p = brx[i] < 0 ? -brx[i] : brx[i]; if (p > brx_pk) brx_pk = p; }
+			if (arx[i]) { arx_nz++; int p = arx[i] < 0 ? -arx[i] : arx[i]; if (p > arx_pk) arx_pk = p; }
+		}
+		if (!write_block(ain_fd, arx.data(), blk, "A-RX")) break;
+		if (!write_block(bin_fd, brx.data(), blk, "B-RX")) break;
+
+		char st = (a_keyed && b_keyed) ? 'X' : a_keyed ? 'A' : b_keyed ? 'B' : '.';
+		if (st != last_state) {
+			static const bool keylog = std::getenv("SIMPLEX_KEYLOG") != nullptr;
+			static long last_change = 0;
+			if (keylog) std::fprintf(stderr, "\n[key t=%.3f] %c->%c (prev %.3fs)", double(step) * blk / fs, last_state ? last_state : '.', st, double(step - last_change) * blk / fs);
+			last_change = step;
+			std::fputc(st, stderr); std::fflush(stderr); last_state = st;
+		}
+		if (++step % report_every == 0) { std::fputc('|', stderr); std::fflush(stderr); }
+		if (step % (report_every * 5) == 0)   // every ~5 s: cumulative RX energy delivered each way
+			std::fprintf(stderr, "[t=%lds RXdelivered A:nz=%ld pk=%d B:nz=%ld pk=%d coll=%ld]",
+			             step / report_every, arx_nz, arx_pk, brx_nz, brx_pk, collisions);
+	}
+	std::fprintf(stderr, "\n[simplex-sim] done (%ld collision-blocks over %ld); RX delivered: A nz=%ld pk=%d  B nz=%ld pk=%d\n",
+	             collisions, step, arx_nz, arx_pk, brx_nz, brx_pk);
+	return 0;
+}

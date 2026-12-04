@@ -336,11 +336,18 @@ void P2Station::handle(const Event &e)
 			}
 			break;
 		}
-		if (e.ref == -2) { if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && !gqtor_tx_pending_.empty()) gqtor_arq_tx(n_ + samples(0.05)); break; }   // idle link: send newly typed text
+		if (e.ref == -2) { gqtor_kick_pending_ = false; if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && !gqtor_tx_pending_.empty()) gqtor_arq_tx(n_ + samples(0.05)); break; }   // idle link: send newly typed text
 		if (e.ref == -3) { disconnect("QRT"); break; }                                 // local teardown after the GQTor QRT burst went out
+		if (e.ref == -4) { if (gqtor_active_ && gqtor_conn_) gqtor_reply_or_defer(); break; }   // deferred ARQ reply: re-check listen-before-talk, then ack
 		if (!gqtor_active_) break;
 		if (gqtor_conn_) {
 			if (e.ref == gqtor_tx_at_) {                 // our latest burst's timer (stale timers ignored)
+				// Listen-before-talk: if the peer is transmitting right now (its reply/ack is arriving), DON'T key
+				// over it — that collision corrupts the peer's burst AND ours, which at W>1 truncates the tail of a
+				// multi-block burst and stalls the window. Defer the retransmit a little and re-check. Bounded, so a
+				// wedged carrier sense can never block us forever (then we transmit regardless).
+				if (gqtor_channel_busy() && gqtor_cs_defer_ < 6) { gqtor_cs_defer_++; schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; }
+				gqtor_cs_defer_ = 0;
 				// Until the GQTor link is confirmed (a frame received back), keepalive the handshake so the
 				// link cannot go silent — the upgrade suspends P1/P2/P3, so a silent GQTor side is a dead link.
 				// Failsafe: if the peer never answers, disconnect cleanly rather than hang forever.
@@ -610,6 +617,8 @@ void P2Station::disconnect_quiet()
 	// field to its construct-time value; config (allow_gqtor) is untouched.
 	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = false;
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
+	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false;
+	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0;

@@ -14,7 +14,7 @@
 // then runs one thread per direction, reading a block of TX and writing the degraded block to the peer's
 // RX. Standing latency ~= `latency` samples each way.
 //
-// Build: g++ -std=c++17 -O2 -I ~/Dropbox/build/hf-channel-sim/include tools/hfsim-bridge.cpp -o hfsim-bridge -pthread
+// Build: g++ -std=c++17 -O2 -I ~/Dropbox/build/atmos/include tools/hfsim-bridge.cpp -o hfsim-bridge -pthread
 #include <atomic>
 #include <cmath>
 #include <cstdint>

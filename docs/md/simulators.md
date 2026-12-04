@@ -1,0 +1,97 @@
+# Testing without radios: the audio-channel simulators
+
+You cannot test everything on the air, and you will not always have a radio
+(or a second one) to hand. Signum ships three ways to join two stations on a
+bench so that what one transmits, the other hears — each a closer model of a
+real contact than the last. They are development and evaluation tools; none of
+them touches a radio.
+
+| Tool | Channel | Keying | Atmosphere |
+|---|---|---|---|
+| `signum-loopback` | clean, **full-duplex** (ALSA `snd-aloop`) | none — both stations hear each other at all times | no |
+| `signum-hfsim-loopback` | **full-duplex**, two independent channels (`tools/hfsim-bridge`) | none | yes (always; needs atmos) |
+| `signum-simplex` | **simplex** (half-duplex), one shared channel (`tools/simplex-sim`) | yes — a keyed station is deaf, two keyed at once collide | optional |
+
+## Which one to use
+
+- **Just trying Signum, the GUI, a host program:** `signum-loopback`. It is the
+  simplest — a clean, always-on cross-wire through the kernel's loopback sound
+  card — and needs nothing beyond `snd-aloop`. See
+  [Getting started](getting-started.md).
+- **Anything that turns on taking turns** — ARQ cadence, the GQTor connect-time
+  upgrade, break-in, busy detection: `signum-simplex`. A real single-frequency
+  link is half-duplex, and the full-duplex tools hide the three things that
+  actually break turn-taking:
+  1. **keying** — a station is on the air only while it is transmitting;
+  2. **receive mute** — a transceiver cannot hear the band while it transmits on
+     the same frequency, so a keyed station's receiver goes silent;
+  3. **collisions** — if both ends key at once, each is deaf and neither decodes.
+  `signum-simplex` models all three, so a protocol that only *looks* right on a
+  cross-wire shows its real behaviour here.
+- **The old always-on atmosphere path:** `signum-hfsim-loopback` is kept because
+  the robustness benches use `hfsim-bridge`'s two-channel full-duplex model; for
+  new work prefer `signum-simplex`.
+
+## signum-simplex
+
+```
+signum-simplex [start] [--preset P] [--snr dB] [--bin PATH] [--calls A B] [-- signum opts...]
+signum-simplex stop
+signum-simplex status
+```
+
+Starts two stations (TESTA, TESTB) joined by one simplex channel:
+
+- Station A: telnet `127.0.0.1:3321`, pty `/tmp/ttysimplexA`, GUI
+  `http://127.0.0.1:8791/`
+- Station B: telnet `127.0.0.1:3322`, pty `/tmp/ttysimplexB`, GUI
+  `http://127.0.0.1:8792/`
+
+Open A's GUI (or `telnet 127.0.0.1 3321`), `C TESTB`, and type. For GQTor,
+enable it on **both** ends (`GQTor 1`) before you call.
+
+The channel is **clean by default**. Add a white-noise floor with `--snr dB`
+(S/N in a 3 kHz band). The realistic atmosphere — fading, Doppler, QRM, QRN — is
+an **optional feature** (see below); once it is built in, `--preset` picks a
+condition:
+
+```
+signum-simplex start --preset polar_flutter        # fast auroral flutter
+signum-simplex start --preset quiet_rural --snr 6   # mild path, forced 6 dB S/N
+```
+
+Presets: `clean` (default), `quiet_rural`, `residential`, `noisy_urban`,
+`polar_flutter`, `nvis`. A plain build accepts only `clean` + `--snr` and says
+so if you ask for a preset.
+
+### Keying timeline
+
+`signum-simplex` leaves `simplex-sim`'s log in its run directory
+(`$XDG_RUNTIME_DIR/signum-simplex-<uid>/sim.log`). It prints a compact timeline
+— `.` idle, `A`/`B` one station keyed, `X` a collision — plus, every few seconds,
+the receive energy delivered each way and a running collision count. A healthy
+clean-channel contact alternates `A`/`B` with `coll=0`; collisions or a stuck
+`A`/`B` point straight at a turn-taking fault.
+
+## The optional atmosphere
+
+The simulators build **clean with no external dependency** out of the box; a
+clean simplex channel plus `--snr` white noise covers a great deal. The
+realistic HF atmosphere comes from
+[atmos](https://github.com/jfrancis42/atmos) (impulsive and
+atmospheric noise, QRM, multipath, fading, front-end effects — the same engine
+GQTor was developed against), and is turned on at build time:
+
+```
+./configure --enable-hfsim                 # headers at ~/Dropbox/build/atmos/include
+./configure --hfsim-include=/path/to/atmos/include
+make tools                                 # builds build/simplex-sim (+ build/hfsim-bridge)
+```
+
+`make tools` is separate from `make` — the simulators are never required to
+build or run Signum itself. Without `--enable-hfsim` the tools still build and
+run; they just offer the clean channel and `--snr` only.
+
+`simplex-sim` can also be used directly (any two programs that speak Signum's
+lockstep FIFO link — `--audio-in`/`--audio-out`); `simplex-sim --help` lists its
+options (block size, latency, VOX hang and threshold, scale, seed).

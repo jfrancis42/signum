@@ -158,6 +158,28 @@ These are modelling/simulation targets. Real HF is always worse than simulation;
 on-air figures will be published once measured. (For context, Signum's P3 measures
 about 3.1 kbps on a clean link.)
 
+### Measured over the simplex (half-duplex) simulator — alpha
+
+Early end-to-end numbers between two real stations over a clean half-duplex
+channel (payload is carried **uncompressed**, so these are true channel rates):
+
+| rung / window | delivered |
+|---|---|
+| SL5 (the robust entry rung), stop-and-wait | ~10 B/s (~80 bit/s) |
+| SL12 (fastest rung), stop-and-wait (`GQWindow 1`) | ~46 B/s (~370 bit/s) |
+| SL12, 8-block window (`GQWindow 8`) | ~308 B/s (~2.5 kbit/s) |
+
+The **multi-block window** (`GQWindow N`) is what makes a fast rung worthwhile:
+each over carries one chirp plus up to *N* coded blocks, so the 100 ms chirp and
+the half-duplex turnaround are amortised over *N* blocks instead of one. A window
+above 1 is used only on the fast rungs (on a slow rung a multi-block burst would
+be a single multi-second transmission that monopolises the half-duplex channel).
+A link still **enters** at the robust rung; climbing to the faster rungs when the
+channel supports them (automatic rung/window adaptation for best net throughput)
+is the next step and is not yet in place — today the rung and window are selected
+manually. Reaching the ladder's gross ceiling needs that adaptation plus an even
+wider top rung (more carriers, higher-order QAM, lighter pilots on clean paths).
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,
@@ -165,7 +187,7 @@ multipath, fading, receiver front-end effects — are, without exception, worse
 than any Gaussian or textbook channel model. To design GQTor against realistic
 conditions, Signum's author built a dedicated **realistic HF channel simulator**:
 
-> **hf-channel-sim** — <https://github.com/jfrancis42/hf-channel-sim>
+> **atmos** — <https://github.com/jfrancis42/atmos>
 
 Testing GQTor's receiver against it surfaced design changes that clean-channel
 testing never would — most notably that soft-decision decoding collapses under

@@ -73,7 +73,9 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		for (const auto &e : ev) if (!e.up && sh_.peer.begun()) { sh_.peer.end(); ch = true; }
 		if (!sh_.peer.begun() && st().link_up()) { peer_begin(); ch = true; }
 		ch = sh_.peer.text(r.size()) || ch;
+		if (std::getenv("SIGNUM_PEERDBG") && !r.empty()) log_line("[peerdbg] rx text +" + std::to_string(r.size()) + " chars (total " + std::to_string(sh_.peer.chars()) + ")\n", t);
 		for (const auto &x : si) {
+			if (std::getenv("SIGNUM_PEERDBG")) log_line("[peerdbg] rx SI len=" + std::to_string(x.body.size()) + " body='" + x.body + "'\n", t);
 			if (x.body == "GQGO") { st().gqtor_switch_received(); continue; }   // peer is switching to GQTor now (coordinated over P3)
 			if (sh_.peer.si(x.body)) {
 				ch = true;
@@ -120,7 +122,36 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 #else
 	(void)si;
 #endif
+	// Robust capability-marker exchange over half-duplex (see peer_id.hpp). The marker is a single SI; on a
+	// half-duplex link our first one is usually emitted while the peer is still synchronising and decodes
+	// nothing yet, and — being sent once — it was then lost for good, so the peer never learned we are a
+	// Signum and no GQTor upgrade could happen (the full-duplex loopback decodes from t=0 and never hit
+	// this). Re-arm it, bounded, until we have identified the peer or the upgrade engages, so a first marker
+	// lost to the link's stabilisation gap is retried on a later over.
+	if (st().link_up() && sh_.peer.marker_link() && !sh_.peer.due()
+	    && marker_tries_ < kMarkerMaxTries && last_t_ - last_marker_send_t_ > kMarkerRetryS
+	    && !st().gqtor_active()
+	    && !(sh_.peer.kind() == PeerId::SIGNUM && sh_.peer.peer_gqtor().empty()))
+		sh_.peer.rearm();
 	peer_marker(false);                          // the marker, once we hold the sending direction
+	// Fix #2 (proactive marker exchange for quiet links). On a one-way bulk transfer the slave (IRS) never gets
+	// a sending turn, so its capability marker never reaches the master; the master never learns the peer is a
+	// GQTor-capable Signum, gqtor_agreed_ stays empty, and the P3-top CS_S never engages GQTor (p2_station_7,
+	// gqtor_begin_tx). When GQTor is enabled, we have already heard the peer's `g` marker (so we know it IS a
+	// GQTor Signum and our own detection is armed), and our own marker is still due but unsent because we are
+	// only receiving, break in briefly to send it. This reuses the proven break-in path (as the crypto
+	// handshake does in LinkCrypto::turns); it is bounded and throttled, so a quiet link is nudged only a few
+	// times and never once GQTor is active or the marker has gone out.
+	if (st().link_up() && st().allow_gqtor() && !st().sending() && !st().gqtor_active()
+	    && sh_.peer.marker_link() && sh_.peer.due()
+	    && sh_.peer.kind() == PeerId::SIGNUM && !sh_.peer.peer_gqtor().empty()
+	    && bk_marker_tries_ < kBkMarkerMaxTries && last_t_ - last_bk_req_t_ > kBkMarkerRetryS) {
+		if (st().changeover_key(fmodem::P1Station::KEY_BK)) {
+			last_bk_req_t_ = last_t_;
+			bk_marker_tries_++;
+			log_line("[gqtor] breaking in to send our capability marker so the master can upgrade [try " + std::to_string(bk_marker_tries_) + "]\n", last_t_);
+		}
+	}
 	for (auto &h : hosts_) h.second->deliver(r, ev);
 	// The order every client sees: a link coming up, then the text received in this pass (it belongs to
 	// that link: e.g. the caller's first text in its set-up packet, taken at link set-up), then a link

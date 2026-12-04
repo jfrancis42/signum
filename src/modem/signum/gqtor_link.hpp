@@ -145,11 +145,11 @@ struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; 
 // Front-end mitigation before GQTor demod: blank impulsive QRN (time domain) and notch steady narrowband
 // QRM / PLC combs (frequency domain). Both conservative and in-place on a COPY (the caller's buffer is const).
 // Realistic HF is non-Gaussian — impulses and carriers wreck the LDPC's Gaussian-LLR assumption — so without
-// this a rung that decodes to -6 dB in AWGN fails at +26 dB under a powerline comb (hf-channel-sim finding,
+// this a rung that decodes to -6 dB in AWGN fails at +26 dB under a powerline comb (atmos finding,
 // 2026-12-03). GQTOR_NO_MITIGATE disables it for A/B comparison. Fading needs channel estimation, not this.
 inline std::vector<float> rx_mitigate(const std::vector<float> &in)
 {
-	// Opt-in (GQTOR_MITIGATE): a single-burst sweep through hf-channel-sim showed only noise-level benefit on
+	// Opt-in (GQTOR_MITIGATE): a single-burst sweep through atmos showed only noise-level benefit on
 	// the interference presets and the notch costs an FFT per decode (matters on the Pi), so it is OFF by
 	// default pending whole-burst / on-air A/B. The dominant realistic killer is fading, not QRM, and that
 	// needs channel estimation (denser pilots), not this.
@@ -213,10 +213,14 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 		if (pos + body > long(buf.size())) break;
 		std::vector<float> win(buf.begin() + pos, buf.begin() + pos + body);
 		auto o = fr.codec.decode(id, std::move(win));
-		Decoded d; d.ok = o.ok; d.info = o.info; d.consumed = pos + body; d.corr = best;
+		if (!o.ok) break;   // a bad / non-converged block ends the burst (go-back-N). Do NOT advance `pos` past
+		                    // it: that window is noise past the burst, or the NEXT transmission's chirp, which
+		                    // must survive for the next decode. Consuming it here stranded the following burst
+		                    // (its blocks carry no chirp of their own), which — with every block wrongly reported
+		                    // ok — made the receiver eat whole bursts and the ARQ window barely advance.
+		Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best;
 		r.blocks.push_back(std::move(d));
 		pos += body;
-		if (!o.ok) break;   // a bad block ends the burst (go-back-N)
 	}
 	r.consumed = pos;
 	return r;

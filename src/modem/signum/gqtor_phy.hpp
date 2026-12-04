@@ -182,7 +182,12 @@ struct Phy {
 		};
 		auto r = run(hinterp);                                   // interp if enabled (fading + clean)
 		if (hinterp && !r.ok) { auto r2 = run(false); if (r2.ok) r = r2; }   // interp's LDPC did not converge: fall back to the floor-robust average
-		RxOut o; o.ok = true; o.iters = r.iters; o.info = code.extract_info(r.hard); return o;
+		// Report the REAL LDPC convergence (syndrome satisfied), not an unconditional success. find_decode_burst
+		// relies on this to stop a multi-block burst at its true end (a non-converged block is noise past the
+		// burst, or the next transmission's chirp); forcing ok=true made it grind every block to garbage and
+		// leaned entirely on the outer CRC. A satisfied syndrome is a reliable positive; the CRC still guards
+		// delivery. extract_info is still returned for the CRC/ARQ layer to judge on its own.
+		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = code.extract_info(r.hard); return o;
 	}
 };
 

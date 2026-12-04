@@ -1,0 +1,104 @@
+#!/bin/bash
+# signum-simplex: two Signum stations on one computer joined by a proper SIMPLEX (half-duplex) channel --
+# one frequency, whoever keys up is heard by the other while its OWN receiver is muted, and if both key at
+# once they collide and neither decodes. This is the radios-replacement for anything that turns on
+# turn-taking: ARQ cadence, the GQTor connect-time upgrade, break-in, busy detection. It stands in for a
+# pair of radios even once the bench is back, because not everything can be tested on the air.
+#
+#   signum-simplex [start] [--preset P] [--snr dB] [--bin PATH] [--calls A B] [-- signum opts...]
+#   signum-simplex stop
+#   signum-simplex status
+#
+# Channel: clean by default (add a white-noise floor with --snr, S/N in 3 kHz). The realistic atmosphere
+# (fading, Doppler, QRM, QRN) is an OPTIONAL feature: build Signum with ./configure --enable-hfsim and then
+#   --preset quiet_rural | residential | noisy_urban | polar_flutter | nvis
+# gives those conditions. A plain build has only clean + --snr (and says so if you ask for a preset).
+#
+# Station A: telnet 127.0.0.1:3321, pty /tmp/ttysimplexA, GUI http://127.0.0.1:8791/
+# Station B: telnet 127.0.0.1:3322, pty /tmp/ttysimplexB, GUI http://127.0.0.1:8792/
+# In A's terminal (telnet/pty): C TESTB, then type. For GQTor, enable it on BOTH (GQTor 1) before you call.
+#
+# Contrast: signum-loopback (snd-aloop) is a CLEAN FULL-DUPLEX cross-connect with no keying model;
+# tools/hfsim-bridge is the older always-on two-channel full-duplex path. Only this one is simplex.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+set -u
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+bin="$here/build/signum"; [ -x "$bin" ] || bin="$here/signum"; [ -x "$bin" ] || bin=$(command -v signum || echo "$here/build/signum")
+sim="$here/build/simplex-sim"; [ -x "$sim" ] || sim="$here/simplex-sim"
+hfsim_inc=${HFSIM_INC:-$HOME/Dropbox/build/atmos/include}
+run=${XDG_RUNTIME_DIR:-/tmp}/signum-simplex-$(id -u)
+preset=clean snr="" callA=TESTA callB=TESTB extra=() cmd=start
+case ${1:-} in start|stop|status) cmd=$1; shift ;; esac
+while [ $# -gt 0 ]; do
+	case $1 in
+		--preset) preset=$2; shift ;;
+		--snr) snr=$2; shift ;;
+		--bin) bin=$2; shift ;;
+		--calls) callA=$2; callB=$3; shift 2 ;;
+		--) shift; extra=("$@"); break ;;
+		-h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+		*) echo "signum-simplex: unknown option $1 (--help)"; exit 2 ;;
+	esac
+	shift
+done
+
+stop() {
+	for p in "$run"/*.pid; do [ -f "$p" ] && kill "$(cat "$p")" 2>/dev/null; done
+	# Backstop: a station blocked in a FIFO read can outlive SIGTERM, and once the pid files are gone it is an
+	# untracked orphan that corrupts the NEXT run (a driver connecting to a stale station). SIGKILL anything still
+	# bound to THIS run's FIFOs. The pattern has the uid-stamped run dir, so it matches only our stations/sim —
+	# never this script ("…/signum-simplex stop") nor an unrelated signum (e.g. the snd-aloop loopback).
+	sleep 0.5
+	pkill -KILL -f "signum-simplex-$(id -u)/" 2>/dev/null
+	sleep 0.3; rm -rf "$run"; echo "stopped"
+}
+status() {
+	local any=0 s
+	for s in A B sim; do
+		if [ -f "$run/$s.pid" ] && kill -0 "$(cat "$run/$s.pid")" 2>/dev/null; then any=1; echo "$s: running (pid $(cat "$run/$s.pid"))"; fi
+	done
+	if [ $any = 1 ]; then
+		echo "A: telnet 127.0.0.1:3321  pty /tmp/ttysimplexA  GUI http://127.0.0.1:8791/"
+		echo "B: telnet 127.0.0.1:3322  pty /tmp/ttysimplexB  GUI http://127.0.0.1:8792/"
+	else echo "not running"; fi
+}
+case $cmd in stop) stop; exit 0 ;; status) status; exit 0 ;; esac
+
+[ -x "$bin" ] || { echo "no signum binary at $bin (build it, or --bin PATH)"; exit 1; }
+
+# Build simplex-sim on demand if it is not already built. A preset needs the atmosphere (-DSIGNUM_HFSIM);
+# a clean/--snr run does not. Prefer the Makefile's build if present.
+want_atmos=0; [ "$preset" != clean ] && want_atmos=1
+if [ ! -x "$sim" ]; then
+	echo "building simplex-sim..."
+	if [ "$want_atmos" = 1 ]; then
+		[ -f "$hfsim_inc/hfsim/hfchan.hpp" ] || { echo "preset '$preset' needs atmos headers at $hfsim_inc (set HFSIM_INC), or use --preset clean"; exit 1; }
+		g++ -std=c++17 -O2 -DSIGNUM_HFSIM -I "$hfsim_inc" "$here/tools/simplex-sim.cpp" -o "$here/build/simplex-sim" -pthread || { echo "simplex-sim build failed"; exit 1; }
+	else
+		g++ -std=c++17 -O2 "$here/tools/simplex-sim.cpp" -o "$here/build/simplex-sim" -pthread || { echo "simplex-sim build failed"; exit 1; }
+	fi
+	sim="$here/build/simplex-sim"
+fi
+
+mkdir -p "$run"
+aTX="$run/a_tx" aRX="$run/a_rx" bTX="$run/b_tx" bRX="$run/b_rx"
+for f in "$aTX" "$aRX" "$bTX" "$bRX"; do [ -p "$f" ] || mkfifo "$f"; done
+export SIGNUM_CONFIG=${SIGNUM_CONFIG:-none}
+KA="$run/keysA"; KB="$run/keysB"
+
+# stations first (they open --audio-in non-blocking, then block opening --audio-out until the sim reads)
+SIGNUM_KEY_DIR="$KA/keys" "$bin" --call "$callA" --audio-in "$aRX" --audio-out "$aTX" --pace \
+	--pty /tmp/ttysimplexA --telnet 3321 --ws 127.0.0.1:8791 "${extra[@]}" > "$run/A.log" 2>&1 &
+echo $! > "$run/A.pid"
+SIGNUM_KEY_DIR="$KB/keys" "$bin" --call "$callB" --audio-in "$bRX" --audio-out "$bTX" --pace \
+	--pty /tmp/ttysimplexB --telnet 3322 --ws 127.0.0.1:8792 "${extra[@]}" > "$run/B.log" 2>&1 &
+echo $! > "$run/B.pid"
+sleep 0.5
+snrarg=(); [ -n "$snr" ] && snrarg=(--snr "$snr")
+"$sim" --a-out "$aTX" --a-in "$aRX" --b-out "$bTX" --b-in "$bRX" --preset "$preset" "${snrarg[@]}" > "$run/sim.log" 2>&1 &
+echo $! > "$run/sim.pid"
+sleep 0.5
+echo "signum-simplex up: preset=$preset ${snr:+snr=$snr}"
+status

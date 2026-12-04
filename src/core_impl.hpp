@@ -227,6 +227,10 @@ private:
 		record = crypto_.cfg.active();
 #endif
 		sh_.peer.begin(st().link_plevel(), record);
+		last_marker_send_t_ = -100;                  // fresh link: let the marker (re)send logic run from scratch
+		marker_tries_ = 0;
+		last_bk_req_t_ = -100;                       // fresh link: the slave's break-in-to-send-marker logic too
+		bk_marker_tries_ = 0;
 	}
 	void peer_marker(bool host_text)
 	{
@@ -234,9 +238,11 @@ private:
 		if (!sh_.peer.due() || !st().link_up() || !(host_text || st().sending())) return;
 		const std::string mb = PeerId::marker_body(version_,
 		    st().allow_gqtor() ? signum::gqtor::supported_ids() : std::vector<int>{});
-		st().send_si(mb);
+		st().send_si(mb, /*priority=*/true);           // jump the marker ahead of any queued bulk host text
 		sh_.peer.sent();
-		log_line("[peer] marker sent (" + mb + ")\n", last_t_);
+		last_marker_send_t_ = last_t_;
+		marker_tries_++;
+		log_line("[peer] marker sent (" + mb + ")" + (marker_tries_ > 1 ? " [retry " + std::to_string(marker_tries_ - 1) + "]" : "") + "\n", last_t_);
 	}
 
 	// The tuning tone (src/tune_tone.hpp): its log lines, the panel when it keys or unkeys, and the
@@ -244,6 +250,18 @@ private:
 	void tune_service(double t);
 
 	static constexpr double kTxLateMs = 15.0;
+	// Robust capability-marker exchange over half-duplex: re-send the marker at most this often, up to this
+	// many times, until the peer is identified (see service() and peer_id.hpp).
+	static constexpr double kMarkerRetryS = 3.0;
+	static constexpr int kMarkerMaxTries = 10;
+	double last_marker_send_t_ = -100;
+	int marker_tries_ = 0;
+	// Slave break-in to send our own capability marker on a one-way link (fix #2, see service()): bounded and
+	// throttled, so a quiet link is nudged only a few times and the P3 cadence is barely disturbed.
+	static constexpr double kBkMarkerRetryS = 4.0;
+	static constexpr int kBkMarkerMaxTries = 4;
+	double last_bk_req_t_ = -100;
+	int bk_marker_tries_ = 0;
 	bool tune_keyed_ = false;
 	Station stn_;
 	CpuHealth health_;

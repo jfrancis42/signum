@@ -63,6 +63,7 @@ void P2Station::deliver(const uint8_t *info, int nbytes, int status)
 	{
 		const size_t base = rx_.size();
 		rx_ += rle_.feed(dec);
+		if (std::getenv("SIGNUM_SIDBG") && !dec.empty()) { bool h = false; for (char c : dec) if ((unsigned char)c == 0x1c) { h = true; break; } log("[sidbg] p3rx dec=" + std::to_string(dec.size()) + " has1c=" + (h ? "1" : "0") + " ext=" + std::to_string(rle_.si.ext_done.size())); }
 		for (auto &e : rle_.si.ext_done) if (si_rx_.size() < 16) si_rx_.push_back({base + e.pos, std::move(e.body)});   // our 'X' SIs (host layer)
 		rle_.si.ext_done.clear();
 	}

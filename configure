@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Jeff Francis, N0GQ
 # configure: hand-written (not autotools) for Signum. Checks the C++17
 # compiler and ALSA, writes config.mk, which the Makefile includes.
-prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no
+prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no hfsim=no hfsim_inc=
 for a in "$@"; do
 	case $a in
 		--prefix=*) prefix=${a#*=} ;;
@@ -14,6 +14,9 @@ for a in "$@"; do
 		--host=*) host=${a#*=} ;;
 		--enable-encryption) crypto=yes ;;
 		--no-encryption|--disable-encryption) crypto=no ;;
+		--enable-hfsim) hfsim=yes ;;
+		--disable-hfsim) hfsim=no ;;
+		--hfsim-include=*) hfsim_inc=${a#*=}; hfsim=yes ;;
 		CXX=*) CXX=${a#*=} ;;
 		CXXFLAGS=*) CXXFLAGS=${a#*=} ;;
 		LDFLAGS=*) LDFLAGS=${a#*=} ;;
@@ -31,6 +34,13 @@ Usage: ./configure [options] [VAR=value ...]
                      it (the default, or --no-encryption) no OpenSSL or zstd is
                      needed, and the program, its options, commands, settings and
                      the GUI have no encryption features at all (docs/md/encryption.md)
+  --enable-hfsim     build the audio-channel simulators (make tools: simplex-sim,
+                     hfsim-bridge) with the realistic atmosphere. Needs the
+                     atmos headers; give their path with
+                     --hfsim-include=DIR (default ~/Dropbox/build/atmos/include).
+                     Without it the simulators still build CLEAN (+ --snr white
+                     noise) and need nothing extra; this only adds the --preset
+                     fading/QRM/QRN conditions (docs/md/simulators.md)
   CXX, CXXFLAGS, LDFLAGS       compiler and flags (environment or VAR=value)
 
 Needs a C++17 compiler and the ALSA and Opus headers and libraries (Debian libasound2-dev
@@ -149,6 +159,20 @@ else
 	echo "encryption: not built (./configure --enable-encryption to build it)"
 fi
 
+if [ "$hfsim" = yes ]; then
+	[ -n "$hfsim_inc" ] || hfsim_inc=$HOME/Dropbox/build/atmos/include
+	printf 'checking for atmos headers (%s)... ' "$hfsim_inc"
+	cat > "$t/hf.cpp" <<'C'
+#include "hfsim/hfchan.hpp"
+#include "hfsim/hfstream.hpp"
+int main() { hfsim::Channel c = hfsim::Channel::polar_flutter(9600); hfsim::Stream s(c, 1); float x = 0; s.process(&x, &x, 1); return 0; }
+C
+	if $CXX $CXXFLAGS -I "$hfsim_inc" "$t/hf.cpp" -o "$t/hf" >/dev/null 2>&1; then echo yes
+	else echo no; fail "atmos headers not found or not usable at $hfsim_inc. Give --hfsim-include=DIR, or build the simulators clean: ./configure without --enable-hfsim"; fi
+else
+	echo "atmosphere simulator: not built (./configure --enable-hfsim for the --preset conditions; simulators still build clean)"
+fi
+
 cat > config.mk <<M
 # written by ./configure; delete it to go back to the Makefile's defaults
 CXX      = $CXX
@@ -157,10 +181,12 @@ LDFLAGS  = $LDFLAGS
 LIBS     = $alibs $plibs $zllibs $xzlibs $clibs
 CRYPTO   = $crypto
 CRYPTO_LIBS = $clibs
+HFSIM    = $hfsim
+${hfsim_inc:+HFSIM_INC = $hfsim_inc}
 prefix     = $prefix
 bindir     = $bindir
 datadir    = $datadir
 sysconfdir = $sysconfdir
 mandir     = $mandir
 M
-echo "configure: wrote config.mk (prefix $prefix, encryption $crypto); now: make && make install"
+echo "configure: wrote config.mk (prefix $prefix, encryption $crypto, atmosphere $hfsim); now: make && make install"

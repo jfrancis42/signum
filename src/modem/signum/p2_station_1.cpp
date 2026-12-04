@@ -54,7 +54,12 @@ void P2Station::send_text(const std::string &t)
 	pstats_.tx_text += t.size();
 	if (gqtor_active_) {   // GQTor carries the host text when engaged
 		gqtor_tx_pending_ += t;
-		if (gqtor_conn_ && !gqtor_waiting_) schedule(n_ + samples(0.05), EV_GQTOR_TX, -2, 0);   // idle/quiesced link: kick a send of the newly queued text
+		// Kick a send of the newly queued text, but only if one is not already pending: a saturating host feed
+		// calls this per chunk, and an un-deduped kick piled thousands of identical EV_GQTOR_TX(-2) events into
+		// events_, making schedule()'s O(N) ordered insert O(N^2) and freezing the audio loop. One pending kick
+		// flushes the whole gqtor_tx_pending_ buffer, so further text just appends and rides that kick (or the
+		// ARQ cadence). Cleared when the kick is handled (p2_station_8) or the burst goes out.
+		if (gqtor_conn_ && !gqtor_waiting_ && !gqtor_kick_pending_) { gqtor_kick_pending_ = true; schedule(n_ + samples(0.05), EV_GQTOR_TX, -2, 0); }
 		return;
 	}
 	if (state_ == ST_P1) { p1_->send_text(t); return; }

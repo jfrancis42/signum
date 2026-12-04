@@ -58,7 +58,13 @@ int P2Station::gqtor_eff_window() const
 {
 	int w = cfg_.gqtor_chat ? 1 : cfg_.gqtor_window;
 	if (const char *e = std::getenv("GQTOR_WINDOW")) { int v = std::atoi(e); if (v >= 1) w = v; }
-	return w < 1 ? 1 : (w > 32 ? 32 : w);
+	w = w < 1 ? 1 : (w > 32 ? 32 : w);
+	// A window > 1 only pays off on the FAST rungs, whose frames are short (~150-225 ms) so several fit in one
+	// over and amortise the chirp. On a slow/robust rung (frame ~2 s) a multi-block burst becomes a 10-17 s
+	// transmission that monopolises the half-duplex channel (no ack can get back) and can outlast the peer's
+	// engage failsafe — the pathology the FORCE_GQ bench exposed. So clamp to stop-and-wait on non-fast rungs.
+	if (w > 1) { const auto *m = signum::gqtor::mode(gqtor_mode_); if (!m || std::strcmp(m->profile, "fast") != 0) w = 1; }
+	return w;
 }
 
 // connected ARQ, go-back-N: one transmission = ONE chirp + up to W frames (the send window) back-to-back.
@@ -111,11 +117,16 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	tx_push(std::move(tb));
 	gqtor_tx_at_ = at;
 	gqtor_waiting_ = !gqtor_sent_len_.empty();     // waiting for an ack only if we actually have data frames out
-	// retransmit timeout: if no valid reply advances the window, EV_GQTOR_TX fires and resends from base
-	// Retransmit timeout. The lead (the station that engaged GQTor as transmitter) and the follower use
-	// DIFFERENT intervals, so if their burst cadences ever align (both transmitting at once, neither hearing
-	// the other — a lockstep deadlock) they drift apart within a cycle and one lands in the other's listen gap.
-	schedule(at + frame + samples(gqtor_tx_lead_ ? 2.5 : 3.3), EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
+	// Retransmit timeout: if no valid reply advances the window, EV_GQTOR_TX fires and resends from base.
+	// The listen gap after our burst must fit the PEER'S REPLY — one reply burst plus the time it needs to
+	// detect our burst ended, decode, and key up — or we retransmit ON TOP of its ack and never hear it (the
+	// half-duplex collision that stalled slow rungs: a ~2 s frame with a fixed 2.5 s gap keyed up ~0.2 s into
+	// the follower's reply, so the window never advanced). So SCALE the gap with the actual burst length:
+	// reply ≈ one frame (pre + body), plus a fixed detect/decode/turnaround margin. The lead waits the
+	// minimum; the follower waits ~1 s longer so the two cadences cannot resonate (both keying at once).
+	const int64_t reply_burst = int64_t(gqtor_fr_.pre_n) + gqtor_fr_.frame_body(gqtor_mode_);   // the peer's ack burst
+	const int64_t listen = reply_burst + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
+	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " ack " + std::to_string(gqtor_rx_next_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
 }
 
@@ -169,6 +180,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 	const uint8_t pseq = by[0], pack = by[1];
 	gqtor_peer_estab_ = (by[2] & 0x80) != 0;        // the peer has heard us: we can stop re-acking
 	const int len = std::min(cap, int(by[2] & 0x7f));
+	if (len > 0) gqtor_rx_data_seen_ = true;        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals
 	// slide our send window: pack = the next seq the peer expects, so every seq before it is acked. Erase
 	// EXACTLY the bytes that acked seq carried (from gqtor_sent_len_), not a fixed chunk — otherwise freshly
 	// typed bytes appended after the frame was built get discarded unsent.
@@ -212,6 +224,7 @@ void P2Station::gqtor_rx_poll()
 		gqtor_dec_ = {};
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
 		bool any = false, delivered = false;
+		gqtor_rx_data_seen_ = false;
 		for (const auto &d : br.blocks) {
 			if (!d.ok) continue;
 			if (gqtor_conn_) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info)) || delivered; any = true; }
@@ -222,10 +235,12 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
-		// Reply ONLY when there is a reason: data to send, new data to ack, or the peer has not yet confirmed
-		// it heard us (finish the handshake). Otherwise stay quiet — an idle established link must not ping-pong.
-		if (gqtor_conn_ && any && (delivered || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_))
-			gqtor_arq_tx(n_ + samples(0.15));
+		// Reply when there is a reason: the burst CARRIED DATA (new or duplicate — a cumulative re-ack is cheap
+		// and idempotent, and without it a single lost ack deadlocks go-back-N forever), we have data to send,
+		// or the peer has not yet confirmed it heard us. Stay quiet only on a pure ack-only/keepalive burst on an
+		// established link, so an idle link does not ping-pong.
+		if (gqtor_conn_ && any && (delivered || gqtor_rx_data_seen_ || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_))
+			gqtor_reply_or_defer();
 	}
 	// 2) launch a new burst decode if none in flight and a COMPLETE burst is buffered. A transmission is one
 	// chirp + up to W blocks back-to-back, then the sender goes quiet (half-duplex). We must not decode after
@@ -241,6 +256,29 @@ void P2Station::gqtor_rx_poll()
 		// audio rather than index raw_[] past the live window (which would decode wrapped/overwritten samples —
 		// garbage, possibly a false-CRC frame). A burst older than the ring is gone; go-back-N resends it.
 		if (n_ - gqtor_rx_fed_ > int64_t(kRing) - gqtor_fr_.pre_n) gqtor_rx_fed_ = n_ - (int64_t(kRing) - gqtor_fr_.pre_n);
+		// Trim leading SILENCE/gap so the snapshot starts AT the burst (its chirp), not behind it. A half-duplex
+		// sender leaves a quiet gap between bursts; that gap sat in front of rx_fed_ and pushed the chirp deep
+		// into the fixed-size snapshot, so a multi-block burst's tail blocks fell outside the window and never
+		// decoded (the W>1 "only ~5 of 8 blocks" bug, reproducible even with zero collisions). Advance rx_fed_
+		// past any run of clearly-quiet leading chunks (energy << the window peak), stopping at the first loud
+		// chunk (the burst) and never within `need` of now, so cap/tail-quiet then size the window from the burst.
+		if (n_ - gqtor_rx_fed_ > need) {
+			const int64_t chunk = std::max<int64_t>(240, int64_t(body) / 4);
+			double peak = 0;
+			for (int64_t c = gqtor_rx_fed_; c + chunk <= n_; c += chunk) {
+				double e = 0; for (int64_t i = c; i < c + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+				if (e > peak) peak = e;
+			}
+			if (peak > 0) {
+				int64_t f = gqtor_rx_fed_;
+				while (f + chunk <= n_ - need) {
+					double e = 0; for (int64_t i = f; i < f + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+					if (e > peak / 16.0) break;          // loud chunk: the burst starts here
+					f += chunk;
+				}
+				gqtor_rx_fed_ = f;
+			}
+		}
 		const int64_t avail = n_ - gqtor_rx_fed_;
 		bool burst_done = false;
 		if (avail >= need) {
@@ -252,7 +290,13 @@ void P2Station::gqtor_rx_poll()
 			const double rtail = std::sqrt(etail / double(std::max<int64_t>(1, n_ - tail0)));
 			burst_done = (rall > 1e-6) && (rtail < 0.3 * rall);      // tail quiet => the sender's burst ended
 		}
-		const bool cap = avail >= need + int64_t(40) * body;        // safety: never wait forever for quiet
+		// A transmission is one chirp + at most W blocks (the ARQ send window), then the sender stops to listen
+		// (half-duplex). The burst is therefore certainly complete once chirp + W blocks are buffered, so decode
+		// then even when "tail quiet" is fooled by an abutting retransmit. The old fixed 40-block cap made the
+		// receiver wait ~33 s per decode whenever tail-quiet failed, so cumulative acks crawled back and the send
+		// window barely advanced (~once/33 s); sizing the cap to the real max burst makes it decode once per burst.
+		const int win = gqtor_eff_window();
+		const bool cap = avail >= need + int64_t(std::max(0, win - 1)) * body + body / 4;
 		if (avail >= need && (burst_done || cap)) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			std::vector<float> snap(size_t(cnt), 0.0f);
@@ -267,8 +311,9 @@ void P2Station::gqtor_rx_poll()
 				gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
 				if (gqtor_conn_) {
 					bool any = false, delivered = false;
+					gqtor_rx_data_seen_ = false;
 					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info)) || delivered; any = true; }
-					if (any && (delivered || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_)) gqtor_arq_tx(n_ + samples(0.15));
+					if (any && (delivered || gqtor_rx_data_seen_ || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_)) gqtor_reply_or_defer();
 				}
 			}
 		}

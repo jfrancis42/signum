@@ -30,6 +30,7 @@ installing it to working stations and finding faults.
 | [Encryption](encryption.md) | encryption between two Signums (off by default, illegal on the amateur bands): keys, pre-shared keys, fingerprints, what you see when it cannot be used |
 | [Encryption keys](encryption-keys.md) | handling the keys: making, backing up, exchanging and verifying them (fingerprint and SAS), trust settings, a changed key, pre-shared keys and rotation, a compromised key, what is and is not protected; a quick recipe and a maximum-assurance recipe |
 | [One-time-pad encryption](otp.md) | OTP: information-theoretic encryption from a shared pad of random bytes (off by default, illegal on the amateur bands): making and exchanging pads, the per-link pad agreement, single-use enforcement, pad exhaustion, and the warnings that make or break it |
+| [Testing without radios](simulators.md) | the bench simulators that join two stations with no radio: `signum-loopback` (clean), `signum-simplex` (a proper simplex/half-duplex channel for turn-taking work — ARQ, the GQTor upgrade, break-in), and the optional realistic atmosphere (fading, QRM, QRN) behind them |
 | [Troubleshooting and FAQ](troubleshooting.md) | common problems and what to do |
 
 For developers: the WebSocket protocol in

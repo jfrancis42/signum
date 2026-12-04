@@ -92,6 +92,24 @@ docs/signum.1.txt: dist/signum.1
 	@mkdir -p $(@D)
 	groff -man -Tutf8 -P-cbou $< > $@.tmp && mv $@.tmp $@
 
+# Developer tools (not built by `all`, not needed to run signum): the audio-channel simulators that join
+# two signum FIFO-link instances without radios. simplex-sim is the SIMPLEX (half-duplex) channel behind
+# signum-simplex -- one frequency, keyed stations muted, collisions -- the radios-replacement for anything
+# that turns on turn-taking (ARQ, the GQTor upgrade, break-in). hfsim-bridge is the older full-duplex
+# two-channel path behind signum-hfsim-loopback. The realistic atmosphere (fading, Doppler, QRM, QRN) is an
+# OPTIONAL feature: ./configure --enable-hfsim (HFSIM=yes) builds them against atmos (HFSIM_INC) so
+# the --preset conditions work; otherwise simplex-sim builds clean (+ --snr white noise) with no extra dep.
+HFSIM     ?= no
+HFSIM_INC ?= $(HOME)/Dropbox/build/atmos/include
+HFSIM_DEFS := $(if $(filter yes,$(HFSIM)),-DSIGNUM_HFSIM -I$(HFSIM_INC))
+tools: build/simplex-sim $(if $(filter yes,$(HFSIM)),build/hfsim-bridge)
+build/simplex-sim: tools/simplex-sim.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(HFSIM_DEFS) $< -o $@
+build/hfsim-bridge: tools/hfsim-bridge.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -DSIGNUM_HFSIM -I$(HFSIM_INC) $< -o $@
+
 clean:
 	rm -rf build
 
@@ -127,5 +145,5 @@ uninstall:
 distclean: clean
 	rm -f config.mk
 
-.PHONY: all caps setcap-build rt docs clean install uninstall distclean FORCE
+.PHONY: all caps setcap-build rt docs tools clean install uninstall distclean FORCE
 FORCE:

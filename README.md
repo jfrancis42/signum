@@ -203,7 +203,12 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   is one and from a USB GPS when there is not
   ([details](docs/md/running.md#the-clock-network-first-gps-when-there-is-none)).
 - **Try it without a radio:** `signum-loopback` runs two stations joined by
-  the ALSA loopback driver for testing, evaluation, and development (or just playing around).
+  the ALSA loopback driver for testing, evaluation, and development (or just
+  playing around). For work that depends on taking turns (ARQ, the GQTor
+  upgrade, break-in), `signum-simplex` joins two stations through a proper
+  **simplex (half-duplex)** channel — one frequency, a keyed station deaf,
+  collisions if both key at once — with an optional realistic HF atmosphere.
+  See [Testing without radios](docs/md/simulators.md).
 - **Automatic Detection of a Signum Peer** Signum can detect when the
   modem on the other end is another instance of Signum and switch off
   bug emulation and use more modern compression or other features not
@@ -229,7 +234,7 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   built-in compression, ~19–20 kbps effective on compressible traffic — down
   to a "get-through" floor near JS8Call sensitivity. GQTor was developed and
   stress-tested against a purpose-built **realistic HF channel simulator**
-  ([hf-channel-sim](https://github.com/jfrancis42/hf-channel-sim)) that models
+  ([atmos](https://github.com/jfrancis42/atmos)) that models
   the impairments (impulsive/atmospheric noise, interference, multipath,
   fading, front-end effects) real HF throws at a modem — the tool that
   surfaced several of GQTor's robustness features.
@@ -477,7 +482,7 @@ noise than the PACTOR family can (see [GQTor](docs/md/gqtor.md)). It is
 Where the hardware **emulator** was the key tool for getting P1/P2/P3
 exactly right, a different tool proved essential for GQTor: a **realistic
 HF channel simulator**
-([hf-channel-sim](https://github.com/jfrancis42/hf-channel-sim)). Real HF
+([atmos](https://github.com/jfrancis42/atmos)). Real HF
 conditions are, without exception, worse than any Gaussian or textbook
 channel model, and a modem tuned only against clean channels falls apart on
 the air. So I built a standalone simulator that models the impairments real

@@ -434,6 +434,11 @@ public:
 	bool gqtor_active() const { return gqtor_active_; }
 	void set_gqtor_active(bool on) { gqtor_active_ = on; }
 	int gqtor_mode() const { return gqtor_mode_; }   // active mode-id (0 = none); the GUI maps it to an SL lamp
+	// TEST ONLY (gqtor_upgrade_test FORCE_GQ): force-engage GQTor without the P3 upgrade dance, so the forward
+	// ARQ can be measured in isolation (the in-process harness cannot reliably drive the real CS_S upgrade of
+	// BOTH ends — the slave often never flips, stranding the link). Not a production path.
+	void gqtor_test_begin_tx(int64_t at) { gqtor_begin_tx(at); }
+	void gqtor_test_arm_rx() { gqtor_switch_received(); }
 	std::vector<int> gqtor_agreed_;
 	bool gqtor_active_ = false;
 	// GQTor waveform state (used only when gqtor_active_; implemented in p2_station_gqtor.cpp)
@@ -452,6 +457,34 @@ public:
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
 	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
 	bool gqtor_waiting_ = false;             // sent a frame, waiting for the peer's reply (drives retransmit)
+	bool gqtor_kick_pending_ = false;        // an EV_GQTOR_TX ref=-2 "send newly typed text" kick is already queued (dedup: a flood of host text must not pile up thousands of identical kicks, which turned schedule()'s O(N) insert into O(N^2) and froze the audio loop)
+	bool gqtor_rx_data_seen_ = false;        // this burst carried ≥1 data frame (len>0), even if a duplicate we already have: the receiver MUST re-ack every data-bearing burst or a single lost ack deadlocks go-back-N (reset per burst in gqtor_rx_poll, set in gqtor_arq_rx_frame)
+	double gqtor_cs_floor_ = 0;              // carrier-sense noise-floor estimate (RMS): tracks down fast, decays up slowly
+	int gqtor_cs_defer_ = 0;                 // consecutive retransmits deferred because the channel was busy (bounded)
+	// Listen-before-talk: is the peer transmitting RIGHT NOW? A short-window RMS of what we just heard, judged
+	// against a self-calibrating noise floor. Used to defer a retransmit so we never key over the peer's reply
+	// (the half-duplex collision that corrupts the tail of a multi-block burst and stalls the window at W>1).
+	bool gqtor_channel_busy()
+	{
+		const int64_t w = gqtor_fr_.pre_n;              // ~0.1 s window
+		if (n_ < w) return false;
+		double e = 0; for (int64_t i = n_ - w; i < n_; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+		const double rms = std::sqrt(e / double(w));
+		// floor: drop to a new quiet level at once, rise toward a louder level only slowly (so a burst does not
+		// inflate the floor and blind us). Seed on the first call.
+		gqtor_cs_floor_ = gqtor_cs_floor_ <= 0 ? rms : (rms < gqtor_cs_floor_ ? rms : gqtor_cs_floor_ * 0.999 + rms * 0.001);
+		return rms > std::max(gqtor_cs_floor_ * 3.0, 150.0);   // 3x the floor (and a small absolute gate for a dead-quiet channel)
+	}
+	// Send our ARQ reply, but LISTEN-BEFORE-TALK: if the peer is still transmitting (we are hearing the tail of
+	// its burst), DO NOT key our ack over it — that mutes our own receiver for the rest of the peer's burst
+	// (losing its later blocks) and collides so the peer never hears our ack. Defer and re-check (EV_GQTOR_TX
+	// ref=-4). Bounded, so a wedged carrier sense cannot silence us forever.
+	void gqtor_reply_or_defer()
+	{
+		if (gqtor_channel_busy() && gqtor_cs_defer_ < 6) { gqtor_cs_defer_++; schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
+		gqtor_cs_defer_ = 0;
+		gqtor_arq_tx(n_ + samples(0.15));
+	}
 	bool gqtor_estab_ = false;               // a valid GQTor frame has arrived from the peer: the GQTor link is confirmed up
 	bool gqtor_peer_estab_ = false;          // the peer's frame says IT has heard US (its "established" flag): stop re-acking
 	int gqtor_ka_ = 0;                        // consecutive upgrade keepalives with no peer reply (failsafe disconnect)
@@ -636,12 +669,26 @@ public:
 	// Sends one of our SIs (0x1C, 'X', body, space) at this point of the text stream, unescaped, so that the far end's
 	// SI layer reads it (a reference unit skips it). The body: 0x21-0x7E only, never 0x1C-0x1E or a
 	// space (the caller's rule). P2/P3 links only (never P1: other P1 equipment may print it).
-	void send_si(const std::string &body)
+	// priority: jump this SI ahead of any already-queued host text, instead of appending after it. The
+	// capability marker uses this: a bulk send (a long paste — exactly the GQTor use case) would otherwise
+	// bury the marker behind hundreds of KB that drain at the link rate, so it never transmits and the peer
+	// never learns we are GQTor-capable (no upgrade). We insert at the front of the UNSENT portion — after
+	// the in-flight packet's bytes [0, pending_used_), which stay put so the ARQ position tracking and any
+	// retransmit are unaffected — so the marker rides the very next packet regardless of the backlog.
+	void send_si(const std::string &body, bool priority = false)
 	{
 		if (state_ == ST_P1) return;
-		txq_ += rle_tx_.flush();                       // a held run first, so the SI follows it in the stream
-		txq_ += '\x1c'; txq_ += 'X'; txq_ += body; txq_ += ' ';
+		std::string si;
+		si += '\x1c'; si += 'X'; si += body; si += ' ';
+		if (priority) {
+			const size_t front = std::min(txq_.size(), size_t(std::max(0, pending_used_)));
+			txq_.insert(front, si);
+		} else {
+			txq_ += rle_tx_.flush();                   // a held run first, so the SI follows it in the stream
+			txq_ += si;
+		}
 		if (state_ == ST_ISS && !premod_.empty()) premod_stale_ = true;
+		if (std::getenv("SIGNUM_SIDBG")) log("[sidbg] send_si pri=" + std::to_string(int(priority)) + " state=" + std::to_string(int(state_)) + " txq=" + std::to_string(txq_.size()) + " premod=" + std::to_string(premod_.size()) + " bodylen=" + std::to_string(body.size()));
 	}
 	std::string take_log() { std::string s; s.swap(log_); return s; }
 

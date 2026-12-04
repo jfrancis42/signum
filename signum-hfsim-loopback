@@ -1,5 +1,5 @@
 #!/bin/bash
-# signum-hfsim-loopback: two Signum stations joined through a SIMULATED HF CHANNEL (hf-channel-sim),
+# signum-hfsim-loopback: two Signum stations joined through a SIMULATED HF CHANNEL (atmos),
 # instead of the clean snd-aloop verbatim path of signum-loopback. For simulated on-air testing without a
 # radio (fading, noise, QRM); the real radio replaces the simulator tomorrow. Audio runs over the FIFO
 # lockstep link and passes through tools/hfsim-bridge (two non-reciprocal channel instances).
@@ -19,7 +19,7 @@ set -u
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 bin="$here/build/signum"; [ -x "$bin" ] || bin="$here/signum"
 bridge="$here/build/hfsim-bridge"; [ -x "$bridge" ] || bridge="$here/hfsim-bridge"
-hfsim_inc=${HFSIM_INC:-$HOME/Dropbox/build/hf-channel-sim/include}
+hfsim_inc=${HFSIM_INC:-$HOME/Dropbox/build/atmos/include}
 run=${XDG_RUNTIME_DIR:-/tmp}/signum-hfsim-$(id -u)
 preset=quiet_rural snr="" callA=TESTA callB=TESTB extra=() cmd=start
 case ${1:-} in start|stop|status) cmd=$1; shift ;; esac

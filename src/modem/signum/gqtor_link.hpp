@@ -17,6 +17,8 @@
 #include <vector>
 
 #include "gqtor_codec.hpp"
+#include "impulse_blank.hpp"
+#include "cw_notch.hpp"
 
 namespace signum::gqtor {
 
@@ -140,8 +142,28 @@ private:
 // Returned `consumed` is how many leading samples the caller may drop (through the frame on success, or
 // enough to keep only a frame-sized tail on failure). Safe to run on a worker thread with its OWN Framer.
 struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; double corr = 0; };
-inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf)
+// Front-end mitigation before GQTor demod: blank impulsive QRN (time domain) and notch steady narrowband
+// QRM / PLC combs (frequency domain). Both conservative and in-place on a COPY (the caller's buffer is const).
+// Realistic HF is non-Gaussian — impulses and carriers wreck the LDPC's Gaussian-LLR assumption — so without
+// this a rung that decodes to -6 dB in AWGN fails at +26 dB under a powerline comb (hf-channel-sim finding,
+// 2026-12-03). GQTOR_NO_MITIGATE disables it for A/B comparison. Fading needs channel estimation, not this.
+inline std::vector<float> rx_mitigate(const std::vector<float> &in)
 {
+	// Opt-in (GQTOR_MITIGATE): a single-burst sweep through hf-channel-sim showed only noise-level benefit on
+	// the interference presets and the notch costs an FFT per decode (matters on the Pi), so it is OFF by
+	// default pending whole-burst / on-air A/B. The dominant realistic killer is fading, not QRM, and that
+	// needs channel estimation (denser pilots), not this.
+	static const bool on = std::getenv("GQTOR_MITIGATE") != nullptr;
+	if (!on || in.empty()) return in;
+	std::vector<float> x = in;
+	blank_impulses(x.data(), long(x.size()));
+	blank_cw(x.data(), long(x.size()));
+	return x;
+}
+
+inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
+{
+	const std::vector<float> buf = rx_mitigate(buf_in);
 	const long pre = fr.pre_n, body = fr.frame_body(id), need = pre + body;
 	Decoded r;
 	if (long(buf.size()) < need) return r;
@@ -168,8 +190,9 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf)
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
 struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; };
-inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf, int maxblocks)
+inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf_in, int maxblocks)
 {
+	const std::vector<float> buf = rx_mitigate(buf_in);
 	const long pre = fr.pre_n, body = fr.frame_body(id), need = pre + body;
 	DecodedBurst r;
 	if (body <= 0 || long(buf.size()) < need) return r;

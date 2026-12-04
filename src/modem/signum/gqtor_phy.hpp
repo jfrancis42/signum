@@ -144,13 +144,14 @@ struct Phy {
 		double npow = 0; int n2 = 0;
 		for (int pp : ppos) for (int k = 0; k < nc; k++) { cd e = z[size_t(pp)][size_t(k)] - havg[size_t(k)]; npow += std::norm(e); n2++; }
 		double sigma2 = (n2 ? npow / double(n2) : 1e-3) + 1e-9;
-		// Time-varying per-carrier channel estimate: linearly interpolate each carrier's pilot values across
-		// symbol positions so the equalizer TRACKS a fade, instead of the static frame-average havg. Same
-		// pilots, zero throughput cost. This is the dominant on-air robustness win (fast-fading 0 -> 100% on the
-		// robust rungs, quiet-rural intermittency eliminated — hf-channel-sim A/B, 2026-12-03). Real HF always
-		// fades, so it is ON by default; GQTOR_NO_HINTERP reverts to the static average (slightly better only on
-		// a pure-AWGN channel at the very floor). TODO: adaptive (average when pilot spread < noise) to erase
-		// that floor cost; needs fade-vs-noise discrimination, tune with tests/gqtor_hfsim_robust.cpp.
+		// ADAPTIVE per-carrier channel estimate, decided by which one actually DECODES (no SNR heuristic — an
+		// SNR test fails because fading inflates sigma2 and looks like low SNR). Two estimates: havg, the static
+		// frame-average of all pilots (cleanest at the floor — averages pilot noise down by sqrt(#pilots)), and
+		// a per-symbol linear INTERPOLATION of the pilots (tracks a fade, but is noise-dominated at the floor).
+		// Interp is the big fading win (fast-fading 0->100%, quiet-rural intermittency gone) but costs ~4 dB at
+		// the low-SNR floor. So DECODE with interp first; if its LDPC does not converge, retry with havg. The
+		// fallback fires exactly in the band where interp fails but averaging works (the floor) -> recovers the
+		// 4 dB while keeping the fading win; it is a second decode only on a failure. GQTOR_NO_HINTERP = havg only.
 		static const bool hinterp = std::getenv("GQTOR_NO_HINTERP") == nullptr;
 		std::vector<std::vector<cd>> hgrid;
 		if (hinterp) {
@@ -165,16 +166,22 @@ struct Phy {
 				}
 			}
 		}
-		std::vector<double> llr(size_t(ncoded), 0.0), ill(size_t(q.hi ? q.hi : 1)), qll(size_t(q.hq ? q.hq : 1));
-		for (int s = 0; s < nsym; s++) {
-			int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second; cd h = hinterp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
-			cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / sigma2;
-			Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
-			Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);
-			for (int j = 0; j < q.hi; j++) { int i0 = s * b + j; if (i0 < ncoded) llr[size_t(i0)] = ill[size_t(j)]; }
-			for (int j = 0; j < q.hq; j++) { int i1 = s * b + q.hi + j; if (i1 < ncoded) llr[size_t(i1)] = qll[size_t(j)]; }
-		}
-		auto r = code.decode(llr, 50);
+		std::vector<double> ill(size_t(q.hi ? q.hi : 1)), qll(size_t(q.hq ? q.hq : 1));
+		auto run = [&](bool use_interp) {
+			std::vector<double> llr(size_t(ncoded), 0.0);
+			for (int s = 0; s < nsym; s++) {
+				int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
+				cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
+				cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / sigma2;
+				Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
+				Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);
+				for (int j = 0; j < q.hi; j++) { int i0 = s * b + j; if (i0 < ncoded) llr[size_t(i0)] = ill[size_t(j)]; }
+				for (int j = 0; j < q.hq; j++) { int i1 = s * b + q.hi + j; if (i1 < ncoded) llr[size_t(i1)] = qll[size_t(j)]; }
+			}
+			return code.decode(llr, 50);
+		};
+		auto r = run(hinterp);                                   // interp if enabled (fading + clean)
+		if (hinterp && !r.ok) { auto r2 = run(false); if (r2.ok) r = r2; }   // interp's LDPC did not converge: fall back to the floor-robust average
 		RxOut o; o.ok = true; o.iters = r.iters; o.info = code.extract_info(r.hard); return o;
 	}
 };

@@ -56,8 +56,16 @@ void P2Station::queue_gqtor(int64_t at)
 // the effective ARQ window (blocks per chirp): chat mode forces 1; env GQTOR_WINDOW overrides for testing.
 int P2Station::gqtor_eff_window() const
 {
-	int w = cfg_.gqtor_chat ? 1 : cfg_.gqtor_window;
+	int w = cfg_.gqtor_chat ? 1 : cfg_.gqtor_window;    // chat is always stop-and-wait
+	// Auto (GQWindow 0, the default): derive the window from the CURRENT rung. Both ends run this on the same
+	// agreed rung, so they pick the same window with no signalling (the receiver sizes its burst wait to match).
+	// Only the "fast" rungs get a window > 1 — their frames are short enough that several fit in one over and
+	// amortise the chirp + turnaround; the robust/general rungs (where the default link enters) stay at 1, so
+	// default behaviour is unchanged. A faster rung is only ever used on a channel clean enough to carry it,
+	// which is exactly where a big burst is safe (verified ~6.7x of stop-and-wait at SL12 on a clean link).
+	if (w == 0) { const auto *m = signum::gqtor::mode(gqtor_mode_); w = (m && std::strcmp(m->profile, "fast") == 0) ? 8 : 1; }
 	if (const char *e = std::getenv("GQTOR_WINDOW")) { int v = std::atoi(e); if (v >= 1) w = v; }
+	if (gqtor_w_cap_ > 0 && w > gqtor_w_cap_) w = gqtor_w_cap_;   // self-adjusting back-off: the policy shrank the window for reliability
 	w = w < 1 ? 1 : (w > 32 ? 32 : w);
 	// A window > 1 only pays off on the FAST rungs, whose frames are short (~150-225 ms) so several fit in one
 	// over and amortise the chirp. On a slow/robust rung (frame ~2 s) a multi-block burst becomes a 10-17 s
@@ -65,6 +73,131 @@ int P2Station::gqtor_eff_window() const
 	// engage failsafe — the pathology the FORCE_GQ bench exposed. So clamp to stop-and-wait on non-fast rungs.
 	if (w > 1) { const auto *m = signum::gqtor::mode(gqtor_mode_); if (!m || std::strcmp(m->profile, "fast") != 0) w = 1; }
 	return w;
+}
+
+// Guaranteed-escape watchdog (owner's idea, 2026-12-04). If the link makes NO PROGRESS (window base / receive
+// sequence not advancing) for kWatchdogS despite being engaged, it is stuck on a rung the channel cannot carry
+// (and a coordinated rung-drop SWITCH can't get through a dead rung). Reset to the DETERMINISTIC robust entry
+// rung — both ends run this independently and both compute the same entry rung, so they re-converge there with
+// NO coordination over the dead channel. Learn a ceiling (the stuck rung) so the re-climb settles just below it
+// instead of re-overshooting. "Progress" (not "decode") is the trigger: a marginal rung decodes sporadically but
+// makes no progress, so time-since-decode would never fire.
+void P2Station::gqtor_watchdog()
+{
+	if (!gqtor_active_ || !gqtor_conn_ || !gqtor_estab_ || gqtor_agreed_.empty()) return;
+	if (gqtor_switch_to_ != 0) return;                         // a coordinated switch is in flight; let it run/abort
+	if (gqtor_last_progress_ == 0 || n_ - gqtor_last_progress_ <= samples(kWatchdogS)) return;
+	const int entry = signum::gqtor::entry_rung(gqtor_agreed_);
+	if (entry == 0) return;
+	if (gqtor_mode_ != entry) gqtor_rung_ceiling_ = gqtor_mode_;   // the rung we stuck on is too fast for these conditions
+	log("[gqtor] watchdog: no progress for " + std::to_string(int(kWatchdogS)) + "s at rung " + std::to_string(gqtor_mode_) + " -> reset to robust rung " + std::to_string(entry) + (gqtor_rung_ceiling_ ? " (ceiling " + std::to_string(gqtor_rung_ceiling_) + ")" : ""));
+	gqtor_mode_ = entry;
+	gqtor_rung_alt_ = 0; gqtor_rung_trial_until_ = 0; gqtor_switch_to_ = 0; gqtor_switch_tries_ = 0;
+	gqtor_w_cap_ = 0; gqtor_climb_backoff_ = 1;
+	gqtor_retx_run_ = 0; gqtor_clean_run_ = 0; gqtor_decode_fail_ = 0;
+	gqtor_sent_len_.clear();                                   // re-chunk at the entry rung from the window base
+	gqtor_last_progress_ = n_; gqtor_last_decode_ = n_;
+	gqtor_adapt_hold_ = n_ + samples(8.0);
+}
+
+// In-link rung adaptation (Stage 3 policy). Climb one rung after a sustained clean run at the current rung; the
+// drop side lives in the retransmit path (p2_station_8). Both call gqtor_request_rung(), so the confirmed switch
+// does the actual coordination. Env-gated (GQTOR_ADAPT) during alpha; becomes default-on once validated on air.
+void P2Station::gqtor_adapt()
+{
+	static const bool on = std::getenv("GQTOR_ADAPT") != nullptr;
+	if (!on || !gqtor_active_ || !gqtor_conn_ || gqtor_agreed_.empty()) return;
+	if (gqtor_switch_to_ != 0 || gqtor_rung_trial_until_ > n_) return;      // never adapt mid-switch
+	if (n_ < gqtor_adapt_hold_) return;                                     // let a freshly-changed rung settle first
+	if (gqtor_clean_run_ >= kGqClimb * gqtor_climb_backoff_) {
+		// Self-adjusting window: if we had shrunk it for reliability, restore it (one step) on a clean run BEFORE
+		// trying a faster rung — more window at the current rung is cheaper and safer than a rung change.
+		if (gqtor_w_cap_ > 0) {
+			gqtor_w_cap_ *= 2;
+			if (gqtor_w_cap_ >= 8) gqtor_w_cap_ = 0;   // reached full auto
+			log("[gqtor] adapt: clean -> grow window" + (gqtor_w_cap_ ? " to " + std::to_string(gqtor_w_cap_) : " to full") + " at rung " + std::to_string(gqtor_mode_));
+			gqtor_clean_run_ = 0;
+			return;
+		}
+		const int nxt = signum::gqtor::next_rung(gqtor_agreed_, gqtor_mode_, +1);
+		// Respect the learned ceiling: never climb back to (or above) a rung the watchdog found unsustainable.
+		if (gqtor_rung_ceiling_ != 0 && nxt != gqtor_mode_ && signum::gqtor::rung_index(nxt) >= signum::gqtor::rung_index(gqtor_rung_ceiling_)) return;
+		if (nxt != gqtor_mode_) {
+			log("[gqtor] adapt: " + std::to_string(gqtor_clean_run_) + " clean -> climb rung " + std::to_string(gqtor_mode_) + " -> " + std::to_string(nxt));
+			gqtor_request_rung(nxt);
+			gqtor_clean_run_ = 0;
+		} else if (gqtor_climb_backoff_ > 1 && gqtor_clean_run_ >= 4 * kGqClimb) {
+			gqtor_climb_backoff_ = std::max(1, gqtor_climb_backoff_ / 2);   // long clean run at the ceiling: relax the hysteresis
+			gqtor_clean_run_ = 0;
+		}
+	}
+}
+
+// Begin a confirmed rung change to `id` (approach A). The policy — or a test trigger — calls this. We keep
+// sending data at the current rung, drain the window, then send SWITCH(id) frames (gqtor_arq_tx handles the
+// sequencing) until we hear the peer transmit at `id`, at which point gqtor_arq_rx_frame commits us to it.
+void P2Station::gqtor_request_rung(int id)
+{
+	if (!gqtor_active_ || !gqtor_conn_ || id == gqtor_mode_ || gqtor_switch_to_ != 0) return;
+	if (!signum::gqtor::mode(id)) return;
+	gqtor_switch_to_ = id;
+	gqtor_switch_tries_ = 0;
+	gqtor_rung_alt_ = id;                           // trial {current, target} so we hear the peer's reply at either rung
+	gqtor_rung_trial_until_ = n_ + samples(kRungTrialS);
+	log("[gqtor] requesting rung change " + std::to_string(gqtor_mode_) + " -> " + std::to_string(id));
+}
+
+// Send ONE SWITCH(gqtor_switch_to_) control frame at the CURRENT rung. len-field 0x7e marks it; the target rung
+// rides in byte 3. Retransmitted on the EV_GQTOR_TX timer until the peer is heard at the target rung.
+void P2Station::gqtor_send_switch(int64_t at)
+{
+	// Send the SWITCH at the MORE ROBUST of {current, target}: for a climb the current rung carries fine, but for
+	// a BACK-OFF the current rung is failing (that's why we're leaving it), so sending at the failing rung would
+	// never reach the peer — send at the target (robust) rung instead, which a decode-starved receiver widens its
+	// trial to catch (gqtor_rx_poll). The target rung still rides in byte 3 either way.
+	const int ci = signum::gqtor::rung_index(gqtor_mode_), ti = signum::gqtor::rung_index(gqtor_switch_to_);
+	// A climb carries the SWITCH fine on the current rung. A BACK-OFF goes to the ADJACENT lower rung (the target),
+	// which the climb just passed through so it is known-good AND close in burst size to the current rung — so the
+	// receiver (sized for the current rung) can still capture it, and its decode-failure widen trials exactly it.
+	// (Carrying the back-off SWITCH on the far-slower entry rung failed: its huge burst didn't fit the receiver's
+	// current-rung-sized capture window.) The target rung rides in byte 3 either way.
+	const int srung = (ti >= 0 && ti < ci) ? gqtor_switch_to_ : gqtor_mode_;
+	const int k = gqtor_fr_.info_bits(srung);
+	const int nbytes = k / 8;
+	if (nbytes < 6) { gqtor_switch_to_ = 0; return; }   // no room for seq/ack/flags/target + crc: abandon the switch
+	if (++gqtor_switch_tries_ > 12) {                   // the peer never followed within the retry budget
+		const bool backoff = (ti >= 0 && ti < ci);      // target more robust than current = a back-off (escaping a failing rung)
+		log("[gqtor] SWITCH to rung " + std::to_string(gqtor_switch_to_) + " not followed after " + std::to_string(gqtor_switch_tries_) + " tries");
+		gqtor_switch_to_ = 0; gqtor_switch_tries_ = 0;
+		// A failed CLIMB is harmless — stay on the current (working) rung. A failed BACK-OFF means the current rung
+		// cannot even carry a SWITCH to the peer, so the link is effectively dead at this rung: disconnect cleanly
+		// (a loggable, bounded outcome) rather than stall forever delivering nothing.
+		if (backoff) { disconnect("GQTor: could not back off a failing rung (peer unreachable at rung " + std::to_string(gqtor_mode_) + ")"); return; }
+		gqtor_adapt_hold_ = n_ + samples(8.0);
+		return;
+	}
+	std::vector<uint8_t> payload(size_t(nbytes), 0x20);
+	payload[0] = uint8_t(gqtor_tx_base_);
+	payload[1] = uint8_t(gqtor_rx_next_);
+	payload[2] = uint8_t(0x7e | (gqtor_estab_ ? 0x80 : 0));   // SWITCH sentinel (data len is always < 0x7e; 0x7f is QRT)
+	payload[3] = uint8_t(gqtor_switch_to_);
+	const uint16_t crc = crc16_ccitt_reflected(payload.data(), size_t(nbytes - 2));
+	payload[size_t(nbytes - 2)] = uint8_t(crc >> 8);
+	payload[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
+	std::vector<std::vector<uint8_t>> infos{ gq_bytes_to_bits(payload, k) };
+	std::vector<float> wav = gqtor_fr_.make_tx_multi(srung, infos);
+	if (wav.empty()) return;
+	float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
+	for (float &v : wav) v *= 7000.0f / pk;
+	TxBurst tb; tb.start = at; tb.audio = std::move(wav);
+	const int64_t frame = int64_t(tb.audio.size());
+	tx_push(std::move(tb));
+	gqtor_tx_at_ = at;
+	gqtor_waiting_ = true;                          // keep the retransmit timer alive until the peer follows
+	gqtor_rung_trial_until_ = std::max(gqtor_rung_trial_until_, n_ + samples(kRungTrialS));
+	const int64_t reply = int64_t(gqtor_fr_.pre_n) + gqtor_fr_.frame_body(srung);
+	schedule(at + frame + reply + samples(gqtor_tx_lead_ ? 1.2 : 2.2), EV_GQTOR_TX, at, 0);
+	log("[gqtor] SWITCH -> rung " + std::to_string(gqtor_switch_to_) + " sent (at rung " + std::to_string(srung) + ")");
 }
 
 // connected ARQ, go-back-N: one transmission = ONE chirp + up to W frames (the send window) back-to-back.
@@ -79,11 +212,21 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	if (cap <= 0) return;                          // too-deep rung: no room for data after seq/ack/crc — do NOT go
 	                                               // active (it would never transmit a burst -> keepalive failsafe disconnect)
 	gqtor_active_ = true;                          // sending a GQTor frame engages GQTor (master-side upgrade)
+	// Test one-shot (GQTOR_SWITCH_TEST=<rung>): after the link is cleanly carrying, trigger a single rung change
+	// so the confirmed-switch mechanism can be exercised in isolation on the sim.
+	if (const char *e = std::getenv("GQTOR_SWITCH_TEST"))
+		if (!gqtor_switch_tested_ && gqtor_switch_to_ == 0 && gqtor_estab_ && gqtor_clean_run_ >= 12) { gqtor_switch_tested_ = true; gqtor_request_rung(std::atoi(e)); }
+	gqtor_adapt();                                 // in-link rung adaptation (climb); may set gqtor_switch_to_
+	// A rung change is pending: send SWITCH frames at the current rung (not data) until the peer follows. Do NOT
+	// wait for the window to drain first — a back-off happens precisely because the current rung is failing and
+	// may never drain. The unacked tail stays in gqtor_tx_pending_ and is re-chunked at the new rung after the
+	// commit (which clears gqtor_sent_len_), re-sent from the window base; the peer discards any duplicates.
+	if (gqtor_switch_to_ != 0) { gqtor_send_switch(at); return; }
 	const int W = gqtor_eff_window();
 	// Bite off NEW fixed chunks from the unframed tail of the pending buffer, up to W outstanding. Once a seq's
 	// chunk length is recorded it NEVER changes, even as the user types more — so a resend carries the same
 	// bytes and an ack erases exactly what that seq carried (the old fixed-cap erase lost freshly-typed bytes).
-	if (cap > 0) {
+	if (cap > 0 && gqtor_switch_to_ == 0) {
 		int framed = 0; for (int n : gqtor_sent_len_) framed += n;
 		while (int(gqtor_sent_len_.size()) < W && framed < int(gqtor_tx_pending_.size())) {
 			const int take = std::min(cap, int(gqtor_tx_pending_.size()) - framed);
@@ -164,9 +307,9 @@ void P2Station::gqtor_qrt()
 // Process ONE CRC-checked ARQ frame: slide our send window by the peer's cumulative ack, and deliver the
 // peer's in-order data. No reply here — gqtor_rx_poll sends one reply burst after the whole received burst.
 // Returns true if in-order data was delivered to the host.
-bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
+bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 {
-	const int nbytes = gqtor_fr_.info_bits(gqtor_mode_) / 8;
+	const int nbytes = gqtor_fr_.info_bits(id) / 8;   // parse at the rung this frame DECODED at (may differ from gqtor_mode_ mid-switch)
 	if (int(by.size()) < nbytes || nbytes < 5) return false;
 	const uint16_t got = uint16_t((uint16_t(by[size_t(nbytes - 2)]) << 8) | by[size_t(nbytes - 1)]);
 	const uint16_t want = crc16_ccitt_reflected(by.data(), size_t(nbytes - 2));
@@ -175,15 +318,14 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 	gqtor_conn_ = true;
 	gqtor_switching_ = false;                        // GQTor is now engaged: leave the "switching" suppression
 	gqtor_estab_ = true; gqtor_ka_ = 0;             // the GQTor link is confirmed up (peer frame decoded) — stop the upgrade failsafe
-	if ((by[2] & 0x7f) == 0x7f) { log("[gqtor] peer sent QRT; disconnecting"); disconnect("GQTor QRT from peer"); return true; }   // 0x7f sentinel (real len <= cap < 127)
+	if (gqtor_last_progress_ == 0) gqtor_last_progress_ = n_;   // arm the watchdog from first contact (so a link stuck from the start still resets)
 	const int cap = nbytes - 5;
 	const uint8_t pseq = by[0], pack = by[1];
+	const int lenfield = int(by[2] & 0x7f);
 	gqtor_peer_estab_ = (by[2] & 0x80) != 0;        // the peer has heard us: we can stop re-acking
-	const int len = std::min(cap, int(by[2] & 0x7f));
-	if (len > 0) gqtor_rx_data_seen_ = true;        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals
 	// slide our send window: pack = the next seq the peer expects, so every seq before it is acked. Erase
 	// EXACTLY the bytes that acked seq carried (from gqtor_sent_len_), not a fixed chunk — otherwise freshly
-	// typed bytes appended after the frame was built get discarded unsent.
+	// typed bytes appended after the frame was built get discarded unsent. (Runs for data, SWITCH and QRT alike.)
 	// Only honour an ack that is within what we actually have outstanding: a cumulative ack more than
 	// `sent_len_` seqs ahead of base cannot be real (CRC-passing but corrupt `pack`), and sliding on it would
 	// erase un-acked / freshly-typed pending bytes. Ignore such a frame's ack rather than lose data.
@@ -192,8 +334,39 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 			const int n = gqtor_sent_len_.front(); gqtor_sent_len_.pop_front();
 			gqtor_tx_pending_.erase(0, size_t(std::min(n, int(gqtor_tx_pending_.size()))));
 			gqtor_tx_base_++;
+			gqtor_clean_run_++; gqtor_acked_bytes_ += n;   // rung-adaptation signal: a frame acked cleanly
+			gqtor_retx_run_ = 0;                           // window progress: clear the no-progress retransmit run
+			gqtor_last_progress_ = n_;                     // watchdog: the send window advanced
 		}
 	gqtor_waiting_ = !gqtor_sent_len_.empty();
+	// Rung change (initiator): we hear the peer at the TARGET rung => it has switched => commit to it.
+	if (gqtor_switch_to_ != 0 && id == gqtor_switch_to_) {
+		log("[gqtor] peer now at rung " + std::to_string(id) + "; committing rung change");
+		gqtor_rung_alt_ = gqtor_mode_;                 // keep the old rung as the trial-other for a short grace
+		gqtor_mode_ = gqtor_switch_to_;
+		gqtor_switch_to_ = 0;
+		gqtor_rung_trial_until_ = n_ + samples(kRungTrialS);
+		gqtor_adapt_hold_ = n_ + samples(8.0); gqtor_w_cap_ = 0;   // grace + full window on the fresh rung
+		gqtor_retx_run_ = 0; gqtor_clean_run_ = 0;     // judge the new rung on its own fresh evidence
+		gqtor_switch_tries_ = 0;
+		gqtor_sent_len_.clear();                       // re-chunk the unacked tail (gqtor_tx_pending_ from base) at the NEW rung's cap
+	}
+	if (lenfield == 0x7f) { log("[gqtor] peer sent QRT; disconnecting"); disconnect("GQTor QRT from peer"); return true; }   // 0x7f sentinel (real len <= cap < 0x7e)
+	if (lenfield == 0x7e) {                          // SWITCH to rung by[3] (receiver follows)
+		const int target = (nbytes > 3) ? int(by[3]) : 0;
+		if (target != 0 && target != gqtor_mode_ && signum::gqtor::mode(target)) {
+			log("[gqtor] peer SWITCH -> rung " + std::to_string(target) + "; following");
+			gqtor_rung_alt_ = gqtor_mode_;             // still trial the old rung: SWITCH retransmits arrive on it
+			gqtor_mode_ = target;
+			gqtor_rung_trial_until_ = n_ + samples(kRungTrialS);
+			gqtor_adapt_hold_ = n_ + samples(8.0);     // grace after following a switch (if WE also run the policy)
+			gqtor_retx_run_ = 0; gqtor_clean_run_ = 0;
+		}
+		gqtor_force_reply_ = true;                     // reply at the (new) rung so the initiator hears us there and commits
+		return false;
+	}
+	const int len = std::min(cap, lenfield);
+	if (len > 0) gqtor_rx_data_seen_ = true;        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals
 	// deliver the peer's data only in order (go-back-N); len==0 is an ack-only / keepalive frame
 	bool delivered = false;
 	if (len > 0 && pseq == uint8_t(gqtor_rx_next_)) {
@@ -203,6 +376,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by)
 		log("[gqtor] RX text (seq " + std::to_string(pseq) + "): \"" + show + "\"");
 		gqtor_rx_next_++;
 		delivered = true;
+		gqtor_last_progress_ = n_;                      // watchdog: new in-order data delivered
 	}
 	// front panel Traffic/Error: a decoded GQTor frame is a good check, so show green while data arrives and
 	// neutral on an ack-only/keepalive — never leave the stale P3 red (2) that the switch froze on the slave.
@@ -218,6 +392,13 @@ void P2Station::gqtor_rx_poll()
 		gqtor_switching_ = false;
 		log("[gqtor] switch did not engage in time; reverting to P3");   // bounds P3 discarded on a lost escalation-S; still > the slowest robust-rung engage
 	}
+	gqtor_watchdog();   // guaranteed escape: reset a stuck link to the robust entry rung (coordination-free)
+	// Rung-change transition over: stop trial-decoding the old rung. If we initiated a switch that the peer never
+	// followed within the window, abandon it and go back to single-rung on the rung we are still committed to.
+	if (gqtor_rung_trial_until_ != 0 && n_ >= gqtor_rung_trial_until_) {
+		if (gqtor_switch_to_ != 0) { log("[gqtor] rung change to " + std::to_string(gqtor_switch_to_) + " not followed; abandoning"); gqtor_switch_to_ = 0; }
+		gqtor_rung_trial_until_ = 0; gqtor_rung_alt_ = 0;
+	}
 	// 1) collect a finished async burst decode, process every block, then reply ONCE
 	if (gqtor_dec_.valid() && gqtor_dec_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 		const signum::gqtor::DecodedBurst br = gqtor_dec_.get();
@@ -227,7 +408,7 @@ void P2Station::gqtor_rx_poll()
 		gqtor_rx_data_seen_ = false;
 		for (const auto &d : br.blocks) {
 			if (!d.ok) continue;
-			if (gqtor_conn_) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info)) || delivered; any = true; }
+			if (gqtor_conn_) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info), br.id) || delivered; any = true; }
 			else {
 				const std::vector<uint8_t> by = gq_bits_to_bytes(d.info);
 				std::string t; for (uint8_t c : by) if (c >= 32 && c < 127) t += char(c);
@@ -235,12 +416,15 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
+		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; }   // decoded something: not starved, not failing
+		else gqtor_decode_fail_++;                      // a burst produced no valid frame: cue to widen (marginal rung)
 		// Reply when there is a reason: the burst CARRIED DATA (new or duplicate — a cumulative re-ack is cheap
 		// and idempotent, and without it a single lost ack deadlocks go-back-N forever), we have data to send,
-		// or the peer has not yet confirmed it heard us. Stay quiet only on a pure ack-only/keepalive burst on an
-		// established link, so an idle link does not ping-pong.
-		if (gqtor_conn_ && any && (delivered || gqtor_rx_data_seen_ || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_))
+		// the peer has not yet confirmed it heard us, OR a SWITCH just arrived (reply at the new rung so the
+		// initiator hears us there and commits). Stay quiet only on a pure ack-only/keepalive burst, so idle.
+		if (gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_)) || gqtor_force_reply_))
 			gqtor_reply_or_defer();
+		gqtor_force_reply_ = false;
 	}
 	// 2) launch a new burst decode if none in flight and a COMPLETE burst is buffered. A transmission is one
 	// chirp + up to W blocks back-to-back, then the sender goes quiet (half-duplex). We must not decode after
@@ -302,18 +486,38 @@ void P2Station::gqtor_rx_poll()
 			std::vector<float> snap(size_t(cnt), 0.0f);
 			for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[(from + i) & (kRing - 1)];
 			gqtor_snap_base_ = from;
-			const int mode = gqtor_mode_;
 			const int maxb = 32;   // decode as many blocks as the burst holds (receiver need not know W)
+			// Candidate rung(s): just the committed rung in steady state; during a rung-change transition also the
+			// "other" rung, so we decode the peer whichever side of the switch it is on (bounded to 2, brief).
+			std::vector<int> cands{gqtor_mode_};
+			if (gqtor_rung_trial_until_ > n_ && gqtor_rung_alt_ != 0 && gqtor_rung_alt_ != gqtor_mode_) cands.push_back(gqtor_rung_alt_);
+			// Decode-starved (nothing valid for a while): widen to the ADJACENT LOWER rungs so we can catch a
+			// back-off SWITCH. The peer backs off ONE step at a time to the last-known-good rung and sends the
+			// SWITCH there, so the catch rung is current-1 / current-2 (NOT the robust floor). Only when starved,
+			// bounded to 4 candidates total, so steady-state decoding stays single-rung (no false-CRC exposure).
+			// Decode-starved OR failing on the current rung: the peer is backing off to the ADJACENT lower rung
+			// and sending the SWITCH there, so trial the next one or two rungs down to catch it (size-matched to
+			// the current rung, so the capture window still fits). Only when struggling; bounded to 4 candidates.
+			if (gqtor_estab_ && !gqtor_agreed_.empty() && (gqtor_decode_fail_ >= 2 || (gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ > samples(3.0)))) {
+				int d = gqtor_mode_;
+				for (int k = 0; k < 2; k++) {
+					const int nd = signum::gqtor::next_rung(gqtor_agreed_, d, -1);
+					if (nd == d) break;
+					d = nd;
+					if (cands.size() < 4 && std::find(cands.begin(), cands.end(), d) == cands.end()) cands.push_back(d);
+				}
+			}
 			if (pool_.size() > 0) {
-				gqtor_dec_ = pool_.submit([this, snap = std::move(snap), mode, maxb]() { return signum::gqtor::find_decode_burst(gqtor_rx_fr_, mode, snap, maxb); }).share();
+				gqtor_dec_ = pool_.submit([this, snap = std::move(snap), cands, maxb]() { return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cands, snap, maxb); }).share();
 			} else {
-				const auto br = signum::gqtor::find_decode_burst(gqtor_rx_fr_, mode, snap, maxb);   // no workers: inline
+				const auto br = signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cands, snap, maxb);   // no workers: inline
 				gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
 				if (gqtor_conn_) {
 					bool any = false, delivered = false;
 					gqtor_rx_data_seen_ = false;
-					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info)) || delivered; any = true; }
-					if (any && (delivered || gqtor_rx_data_seen_ || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_)) gqtor_reply_or_defer();
+					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info), br.id) || delivered; any = true; }
+					if (((any && (delivered || gqtor_rx_data_seen_ || !gqtor_tx_pending_.empty() || !gqtor_peer_estab_)) || gqtor_force_reply_)) gqtor_reply_or_defer();
+					gqtor_force_reply_ = false;
 				}
 			}
 		}

@@ -189,7 +189,7 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
-struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; };
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; };   // id = the rung the burst decoded at (for rung-change trial-decode)
 inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf_in, int maxblocks)
 {
 	const std::vector<float> buf = rx_mitigate(buf_in);
@@ -223,7 +223,24 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 		pos += body;
 	}
 	r.consumed = pos;
+	r.id = id;
 	return r;
+}
+
+// Rung-change transition only: try each candidate rung and return the burst that decoded the most blocks (the
+// rung the peer is actually transmitting at). Steady state passes a single id, so this is a plain decode then.
+// Bounded (2 candidates during a brief transition), so the CRC-16 false-positive exposure is negligible.
+inline DecodedBurst find_decode_burst_multi(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks)
+{
+	DecodedBurst best;
+	int bestok = -1;
+	for (int id : ids) {
+		DecodedBurst r = find_decode_burst(fr, id, buf_in, maxblocks);
+		int ok = 0; for (const auto &b : r.blocks) if (b.ok) ok++;
+		if (ok > bestok) { bestok = ok; best = std::move(r); }
+	}
+	if (best.id == 0 && !ids.empty()) best.id = ids.front();
+	return best;
 }
 
 }  // namespace signum::gqtor

@@ -78,6 +78,45 @@ inline const ModeDef *mode(int id)
 	return nullptr;
 }
 
+// Registry index of a rung id (throughput rank, 0 = slowest/most robust), or -1 if unknown.
+inline int rung_index(int id)
+{
+	const auto &r = registry();
+	for (size_t i = 0; i < r.size(); i++) if (r[i].id == id) return int(i);
+	return -1;
+}
+
+// The N most robust (lowest-index) rungs in `ids`, ascending by throughput — used by a decode-starved receiver
+// to widen its trial toward the robust end so it can catch a back-off SWITCH sent at a robust rung.
+inline std::vector<int> robust_rungs(const std::vector<int> &ids, int n)
+{
+	std::vector<std::pair<int,int>> v;                 // (index, id)
+	for (int id : ids) { const int i = rung_index(id); if (i >= 0) v.push_back({i, id}); }
+	std::sort(v.begin(), v.end());
+	std::vector<int> out;
+	for (int i = 0; i < int(v.size()) && i < n; i++) out.push_back(v[size_t(i)].second);
+	return out;
+}
+
+// The rung ADJACENT to `cur` in the agreed set `ids`, by throughput: dir=+1 the next faster, dir=-1 the next
+// slower. Returns `cur` if there is none (already at an end, or cur/ids unknown). Throughput order = registry
+// index. Used by the in-link adaptation to climb/back off one step at a time.
+inline int next_rung(const std::vector<int> &ids, int cur, int dir)
+{
+	const auto &r = registry();
+	auto idx = [&](int id) -> int { for (size_t i = 0; i < r.size(); i++) if (r[i].id == id) return int(i); return -1; };
+	const int ci = idx(cur);
+	if (ci < 0) return cur;
+	int best = cur, bi = dir > 0 ? int(r.size()) : -1;
+	for (int id : ids) {
+		const int i = idx(id);
+		if (i < 0) continue;
+		if (dir > 0 && i > ci && i < bi) { bi = i; best = id; }     // smallest index still above cur
+		else if (dir < 0 && i < ci && i > bi) { bi = i; best = id; } // largest index still below cur
+	}
+	return best;
+}
+
 // The fastest (highest-throughput) id in `ids`, or 0 if none is known. Throughput order IS registry order
 // (index 0 = slowest), so the fastest rung is the one at the GREATEST registry index — NOT the greatest id:
 // the deep floor rungs were appended with high ids but sit at the slow (front) end, so `ids.back()` is wrong.

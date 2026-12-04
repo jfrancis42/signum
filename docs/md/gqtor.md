@@ -169,16 +169,22 @@ channel (payload is carried **uncompressed**, so these are true channel rates):
 | SL12 (fastest rung), stop-and-wait (`GQWindow 1`) | ~46 B/s (~370 bit/s) |
 | SL12, 8-block window (`GQWindow 8`) | ~308 B/s (~2.5 kbit/s) |
 
-The **multi-block window** (`GQWindow N`) is what makes a fast rung worthwhile:
-each over carries one chirp plus up to *N* coded blocks, so the 100 ms chirp and
-the half-duplex turnaround are amortised over *N* blocks instead of one. A window
-above 1 is used only on the fast rungs (on a slow rung a multi-block burst would
-be a single multi-second transmission that monopolises the half-duplex channel).
-A link still **enters** at the robust rung; climbing to the faster rungs when the
-channel supports them (automatic rung/window adaptation for best net throughput)
-is the next step and is not yet in place — today the rung and window are selected
-manually. Reaching the ladder's gross ceiling needs that adaptation plus an even
-wider top rung (more carriers, higher-order QAM, lighter pilots on clean paths).
+The **multi-block window** is what makes a fast rung worthwhile: each over carries
+one chirp plus up to *N* coded blocks, so the 100 ms chirp and the half-duplex
+turnaround are amortised over *N* blocks instead of one. The window is **automatic
+by default** (`GQWindow 0`): it is derived from the rung — the fast rungs get a
+bulk window, the robust/general rungs stay stop-and-wait — and both ends compute
+the same value from the agreed rung, so no extra signalling is needed. `GQWindow N`
+forces a fixed window for testing. (A window above 1 is only ever used on the fast
+rungs; on a slow rung a multi-block burst would be a single multi-second
+transmission that monopolises the half-duplex channel.)
+
+A link still **enters** at the robust rung and does not yet climb: automatic
+**rung** selection — and making the window *self-adjusting* to live conditions
+rather than a fixed per-rung value, both driven to maximise net throughput — is
+the next step and is not yet in place. Reaching the ladder's gross ceiling also
+needs an even wider top rung (more carriers, higher-order QAM, lighter pilots on
+clean paths).
 
 ## How it was developed — the HF channel simulator
 

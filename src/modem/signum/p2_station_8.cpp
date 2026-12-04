@@ -352,6 +352,28 @@ void P2Station::handle(const Event &e)
 				// link cannot go silent — the upgrade suspends P1/P2/P3, so a silent GQTor side is a dead link.
 				// Failsafe: if the peer never answers, disconnect cleanly rather than hang forever.
 				if (!gqtor_estab_ && ++gqtor_ka_ > 8) { disconnect("GQTor upgrade: peer never answered"); break; }
+				if (gqtor_waiting_ && gqtor_estab_ && gqtor_switch_to_ == 0) {   // a DATA retransmit (not a SWITCH retransmit) = the rung may be losing
+					gqtor_clean_run_ = 0; gqtor_retx_++; gqtor_retx_run_++;
+					// Back off after a run of retransmits with NO window progress (not a one-off collision). FIRST LINE:
+					// shrink the window — sender-side only, instant, no handshake; shorter bursts cut half-duplex
+					// collisions and lose less per failure. Only when the window is already 1 and it is STILL failing
+					// is the rung itself too fast: then drop a rung (the hard, coordinated path). Never mid-switch.
+					if (std::getenv("GQTOR_ADAPT") && gqtor_retx_run_ >= kGqDrop && gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && n_ >= gqtor_adapt_hold_) {
+						// Two-step, fast: FIRST trouble at a windowed rung -> collapse straight to stop-and-wait (W=1).
+						// Cheap, no handshake; if the trouble was half-duplex collisions, W=1 clears it and the window
+						// grows back on clean. If it is STILL failing at W=1, the rung itself is too fast -> drop a rung.
+						if (gqtor_w_cap_ == 0 && gqtor_eff_window() > 1) {
+							// First response: collapse to stop-and-wait (cheap, no handshake). Clears collision-limited
+							// trouble; the window grows back on clean. If it is the RUNG that is too fast, W=1 won't
+							// help and the window-progress WATCHDOG (gqtor_watchdog) resets both ends to the robust
+							// entry rung + learns a ceiling — the coordination-free escape that a rung-drop SWITCH
+							// over a dead rung cannot achieve.
+							gqtor_w_cap_ = 1;
+							log("[gqtor] adapt: " + std::to_string(gqtor_retx_run_) + " retransmits -> window to 1 at rung " + std::to_string(gqtor_mode_));
+							gqtor_retx_run_ = 0; gqtor_clean_run_ = 0; gqtor_adapt_hold_ = n_ + samples(3.0);
+						}
+					}
+				}
 				if (gqtor_waiting_ || !gqtor_estab_) gqtor_arq_tx(n_ + samples(0.05));   // retransmit data, or keepalive the upgrade
 			}
 		} else { queue_gqtor(n_ + samples(0.05)); schedule(n_ + samples(2.0), EV_GQTOR_TX, 0, 0); }              // beacon
@@ -619,6 +641,9 @@ void P2Station::disconnect_quiet()
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
 	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false;
 	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
+	gqtor_clean_run_ = 0; gqtor_retx_ = 0; gqtor_acked_bytes_ = 0;
+	gqtor_switch_to_ = 0; gqtor_rung_alt_ = 0; gqtor_rung_trial_until_ = 0; gqtor_force_reply_ = false; gqtor_switch_tested_ = false; gqtor_last_progress_ = 0; gqtor_rung_ceiling_ = 0;
+	gqtor_climb_backoff_ = 1; gqtor_retx_run_ = 0; gqtor_adapt_hold_ = 0; gqtor_switch_tries_ = 0; gqtor_last_decode_ = 0; gqtor_decode_fail_ = 0; gqtor_w_cap_ = 0;
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0;

@@ -217,7 +217,7 @@ struct P2Config {
 	bool allow_p3 = false;
 	bool allow_gqtor = false;                     // GQTor 1: allow in-link upgrade to the GQTor mode (Signum↔Signum, ALPHA, off by default)
 	bool gqtor_chat = false;                      // GQChat 1: low-latency chat profile — cap the upgrade at a robust (weak/general) rung for latency+SNR over raw speed; off = bulk/throughput (default)
-	int gqtor_window = 1;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 1 = stop-and-wait (default, safe); >1 amortises the chirp + hides turnaround (bulk throughput). Chat mode forces 1.
+	int gqtor_window = 0;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 0 = AUTO (default: derived from the rung — fast rungs get a bulk window, robust rungs stop-and-wait); 1 = forced stop-and-wait; >1 forces that window. Chat mode forces 1.
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
 	bool callee_cs4 = true;                       // fix 180: answer a call whose 200 Bd part we cannot read with CS4 (env P2_CALLEE_CS4)
 	// Our audio round trip (what we hear is late by the RX latency, what we
@@ -412,7 +412,7 @@ public:
 	void set_allow_gqtor(bool on) { cfg_.allow_gqtor = on; }   // GQTor 1 (ALPHA; off by default)
 	void set_gqtor_chat(bool on) { cfg_.gqtor_chat = on; }     // GQChat 1: low-latency chat profile (off = bulk/throughput)
 	bool gqtor_chat() const { return cfg_.gqtor_chat; }
-	void set_gqtor_window(int n) { cfg_.gqtor_window = n < 1 ? 1 : (n > 32 ? 32 : n); }   // GQWindow N: ARQ window / blocks per chirp (1..32)
+	void set_gqtor_window(int n) { cfg_.gqtor_window = n < 0 ? 0 : (n > 32 ? 32 : n); }   // GQWindow N: ARQ window / blocks per chirp (0 = auto, 1..32 forced)
 	int gqtor_window() const { return cfg_.gqtor_window; }
 	void set_p1_only(bool on) { cfg_.p1_only = on; }   // MYLevel 1
 	bool p1_only() const { return cfg_.p1_only; }
@@ -461,6 +461,41 @@ public:
 	bool gqtor_rx_data_seen_ = false;        // this burst carried ≥1 data frame (len>0), even if a duplicate we already have: the receiver MUST re-ack every data-bearing burst or a single lost ack deadlocks go-back-N (reset per burst in gqtor_rx_poll, set in gqtor_arq_rx_frame)
 	double gqtor_cs_floor_ = 0;              // carrier-sense noise-floor estimate (RMS): tracks down fast, decays up slowly
 	int gqtor_cs_defer_ = 0;                 // consecutive retransmits deferred because the channel was busy (bounded)
+	// Rung-adaptation measurement (sender side): the climb/back-off signal. gqtor_clean_run_ counts frames the
+	// peer has acked since the last data retransmit (a clean run = the current rung is carrying cleanly); a data
+	// retransmit resets it and bumps gqtor_retx_. gqtor_acked_bytes_ is the goodput numerator (payload delivered).
+	int gqtor_clean_run_ = 0;
+	int gqtor_retx_ = 0;
+	int64_t gqtor_acked_bytes_ = 0;
+	// Rung change (approach A, confirmed switch). ALL inert unless a switch is pending/active, so the steady-state
+	// single-rung path is untouched. gqtor_switch_to_ != 0: a switch WE initiated is in flight — we drain the
+	// window, then send SWITCH(target) frames (len-field 0x7e) at the CURRENT rung until we hear the peer at the
+	// target rung, then commit. gqtor_rung_alt_ + gqtor_rung_trial_until_: during the transition we decode incoming
+	// at BOTH {gqtor_mode_, gqtor_rung_alt_} so a lost SWITCH or a lost reply cannot desync us. See
+	// wip/gqtor-rung-adaptation.md.
+	int gqtor_switch_to_ = 0;                // target rung id of a switch we initiated (0 = none in flight)
+	int gqtor_rung_alt_ = 0;                 // the OTHER rung to also trial-decode during a transition (0 = none)
+	int gqtor_switch_tries_ = 0;             // SWITCH frames sent for the current pending change (bounded; abandon if the peer never follows)
+	int64_t gqtor_rung_trial_until_ = 0;     // while > n_: trial-decode {gqtor_mode_, gqtor_rung_alt_}
+	bool gqtor_force_reply_ = false;         // a SWITCH arrived: reply (ack) at the new rung so the initiator hears us there
+	bool gqtor_switch_tested_ = false;       // GQTOR_SWITCH_TEST has fired its one-shot switch
+	static constexpr double kRungTrialS = 6.0;   // how long to keep the 2-rung transition trial after a switch step
+	// In-link rung adaptation (Stage 3 policy): climb a rung after a sustained clean run, back off after a run of
+	// retransmits with no progress (the rung is too fast for conditions). gqtor_climb_backoff_ is hysteresis so
+	// the link settles instead of oscillating at a boundary. Drives gqtor_request_rung(). Env-gated for now.
+	int gqtor_climb_backoff_ = 1;
+	int gqtor_retx_run_ = 0;                 // consecutive data retransmits with NO window progress (reset when base advances)
+	int64_t gqtor_last_progress_ = 0;        // n_ when the send window (base) or the receive sequence last ADVANCED — the watchdog's "stuck" signal (a marginal rung decodes frames sporadically but makes no progress, so time-since-decode is the wrong signal; time-since-progress is right)
+	int gqtor_rung_ceiling_ = 0;             // learned ceiling: the rung the watchdog found unsustainable; the climb must stay strictly BELOW it so re-climb settles at the best sustainable rung instead of re-overshooting (0 = none)
+	int gqtor_w_cap_ = 0;                    // self-adjusting window cap (0 = no cap = full auto). The FIRST-LINE back-off: on retransmits, shrink the window (sender-side only, NO handshake/bootstrapping — the receiver just decodes fewer blocks), which shortens bursts and cuts half-duplex collisions. Only when W is already 1 and still failing is the (hard, coordinated) rung drop used. Grows back on a sustained clean run. Reset to full on a rung change.
+	int64_t gqtor_last_decode_ = 0;          // n_ of the last successful block decode; when stale (decode-starved) the receiver widens its trial toward robust rungs to catch a back-off SWITCH sent there
+	int gqtor_decode_fail_ = 0;              // consecutive burst decodes that produced NO valid frame (reset on any success): a MARGINAL rung decodes sporadically so it is not "starved", but these failures are the cue to widen the trial and catch the peer's back-off SWITCH
+	int64_t gqtor_adapt_hold_ = 0;           // after ANY rung change, suppress climb AND back-off until n_ passes this: the new rung needs a grace period to show its true behaviour (a freshly-switched rung has a transition transient, and a half-duplex collision right after a climb must not be misread as "too fast"), and it stops the link oscillating at a rung boundary
+	void gqtor_adapt();                      // climb decision, called each burst
+	void gqtor_watchdog();                   // guaranteed escape: if the link is STUCK (no valid frame either way for kWatchdogS), reset to the deterministic robust entry rung. Both ends run it independently and converge there with NO coordination over the dead channel — the clean fix to the back-off-over-a-failing-rung bootstrapping trap.
+	static constexpr double kWatchdogS = 45.0;
+	static constexpr int kGqClimb = 4;       // clean acked frames (× backoff) before climbing one rung — low so the link probes UP quickly out of the slow stop-and-wait rungs (the back-off hysteresis prevents overshoot; at a fast W>1 rung a single round acks W frames so it converges fast from there)
+	static constexpr int kGqDrop = 6;       // consecutive DATA retransmits with no progress before backing off a rung — high enough that occasional half-duplex collisions on a good channel do not trigger a spurious down-switch, low enough that genuine rung-too-fast failure backs off promptly
 	// Listen-before-talk: is the peer transmitting RIGHT NOW? A short-window RMS of what we just heard, judged
 	// against a self-calibrating noise floor. Used to defer a retransmit so we never key over the peer's reply
 	// (the half-duplex collision that corrupts the tail of a multi-block burst and stalls the window at W>1).
@@ -500,7 +535,9 @@ public:
 	void gqtor_rx_poll();                    // async-decode new raw_; deliver / drive the ARQ
 	void gqtor_arq_tx(int64_t at);           // send one ARQ burst: chirp + up to W window frames (seq + ack + data)
 	void gqtor_begin_tx(int64_t at);         // P3 top + peer's S (CS_S upgrade): engage GQTor as the transmitter
-	bool gqtor_arq_rx_frame(const std::vector<uint8_t> &by);   // process one decoded peer frame (ack slide + in-order deliver)
+	bool gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id);   // process one decoded peer frame (ack slide + in-order deliver); id = the rung it decoded at
+	void gqtor_send_switch(int64_t at);      // send one SWITCH(gqtor_switch_to_) control frame at the current rung
+	void gqtor_request_rung(int id);         // begin a confirmed switch to rung `id` (the policy / a test trigger calls this)
 	int gqtor_eff_window() const;            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
 	void gqtor_qrt();                        // QRT on a GQTor link: tell the peer to disconnect, then tear down
 	bool caller() const { return master_; }         // we called (valid while/after a link)

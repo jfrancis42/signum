@@ -163,9 +163,10 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 	}
 	if (abbrev(verb, "GQWINDOW", 3)) {
 		int v = st().gqtor_window();
-		if (!num(arg, 1, 32, v)) return bad();
+		if (!num(arg, 0, 32, v)) return bad();
 		if (!arg.empty()) st().set_gqtor_window(v);
-		return std::string("*** GQWINDOW (GQTor ARQ window / blocks per chirp, go-back-N): ") + std::to_string(st().gqtor_window()) + (st().gqtor_window() == 1 ? " (stop-and-wait)" : " (bulk burst)") + "\r\n";
+		const int w = st().gqtor_window();
+		return std::string("*** GQWINDOW (GQTor ARQ window / blocks per chirp, go-back-N): ") + std::to_string(w) + (w == 0 ? " (auto: by rung)" : w == 1 ? " (stop-and-wait)" : " (bulk burst)") + "\r\n";
 	}
 	if (abbrev(verb, "TONES", 2)) {
 		int t = sh_.tones;

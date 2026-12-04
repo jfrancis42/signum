@@ -382,7 +382,8 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// (fix 217: S no longer waits for the sender's "much to send" flag; it was read inverted,
 		// so S came only while the sender had little queued, e.g. on idle packets)
 		static const bool s_more = std::getenv("P3_S_NEEDS_MORE") != nullptr;
-		if (new_info && !rx_t_state_ && !climb_short && (s_order_off || s_rule_old ? ++rx_good_ >= kP3SpeedUp * p3_backoff_ : (++rx_good_, s_due)) && (rx_more_ || !s_more) && p3_rx_level_ < std::min(6, p3_cap_) && cfg_.request_speedup &&
+		const int p3top = gqtor_agreed_.empty() ? 6 : gqtor_entry_level();   // with a ladder agreed, cap the P3 climb at the GQTor entry level, then step to GQTor
+		if (new_info && !rx_t_state_ && !climb_short && (s_order_off || s_rule_old ? ++rx_good_ >= kP3SpeedUp * p3_backoff_ : (++rx_good_, s_due)) && (rx_more_ || !s_more) && p3_rx_level_ < std::min(p3top, p3_cap_) && cfg_.request_speedup &&
 		    (s_order_off || (prev_full && !r_just && s_quality))) {
 			rx_pre_s_ = last_ack_cs_; rx_up_pending_ = true; rx_up_fails_ = 0; rx_good_ = 0; rx_up_cs_ = p2arq::CS_S;
 			rx_up_from_ = p3_rx_level_;
@@ -400,8 +401,8 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// (no s_quality gate: having CLIMBED to the P3 top is itself the proof the channel is clean enough)
 		if (p3_ && !gqtor_agreed_.empty() && !gqtor_active_ && !gqtor_switching_ && cfg_.request_speedup &&
 		    new_info && !rx_t_state_ && !r_just && prev_full && !rx_up_pending_ && !p3_r_pending_ &&
-		    p3_rx_level_ >= std::min(6, p3_cap_) && rx_good_ >= kP3SpeedUp * p3_backoff_) {
-			log("[gqtor] P3 at SL" + std::to_string(p3_rx_level_) + " (top): requesting upgrade to GQTor (S)");
+		    p3_rx_level_ >= std::min(p3top, p3_cap_) && rx_good_ >= kP3SpeedUp * p3_backoff_) {
+			log("[gqtor] P3 at SL" + std::to_string(p3_rx_level_) + " (GQTor entry level): requesting upgrade to GQTor (S)");
 			rx_good_ = 0;
 			gqtor_switch_received();          // arm our GQTor receiver for the sender's imminent GQTor burst
 			send_cs(p2arq::CS_S, at);

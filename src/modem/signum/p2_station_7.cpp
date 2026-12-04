@@ -575,6 +575,10 @@ void P2Station::on_reply(int64_t ref, int arg)
 	// acknowledgements in P2 and P3; so do these.
 	int &lv = p3_ ? p3_level_ : level_;
 	const int top = p3_ ? 6 : 4;
+	// With a GQTor ladder agreed, cap the P3 climb at the GQTor entry level: a CS_S there means "step up to
+	// GQTor", not "climb further in P3". Without a ladder (plain P3 / an SCS peer) climb_top == top, so P3
+	// behaves exactly as before and the GQTor branch below never fires.
+	const int climb_top = (p3_ && !gqtor_agreed_.empty()) ? std::min(top, gqtor_entry_level()) : top;
 	auto level_changed = [&]() { if (!p3_ && long_ && !long_ok(level_)) long_ = false; };
 	// After our break-in was answered with T or S (fix 48): the receiver
 	// answers our first good packet with Q; the same letter again
@@ -720,15 +724,16 @@ void P2Station::on_reply(int64_t ref, int arg)
 	// S = acknowledge + up one level. The receiver raises its own level as it
 	// sends S, so we follow it even above our max_level (that only limits
 	// what we ask for as receiver); not following lost data.
-	if (cs == p2arq::CS_S && lv < top) {
+	if (cs == p2arq::CS_S && lv < climb_top) {
 		lv++; level_changed();
 		p3_up_fails_ = 0;
 		tf_ups_++; tf_idx_ = 0;
 		log(std::string(p3_ ? "P3: " : "") + "speed up to level " + std::to_string(lv) + (p3_ && p3_long_ ? " (long)" : ""));
 	}
-	// GQTor-as-SL7: at the P3 top, the peer's "faster" (S) escalates to GQTor instead of capping — ONLY when a
-	// GQTor ladder was agreed (the peer's `g` marker), so an SCS peer's P4 escalation can never trigger it.
-	else if (cs == p2arq::CS_S && lv >= top && p3_ && !gqtor_agreed_.empty() && !gqtor_active_) {
+	// At the GQTor entry level (climb_top), the peer's "faster" (S) escalates to GQTor instead of capping —
+	// ONLY when a GQTor ladder was agreed (the peer's `g` marker), so an SCS peer's P4 escalation can never
+	// trigger it, and a future real P4 in Signum stays orthogonal.
+	else if (cs == p2arq::CS_S && lv >= climb_top && p3_ && !gqtor_agreed_.empty() && !gqtor_active_) {
 		gqtor_begin_tx(next_start_);
 		return;
 	}

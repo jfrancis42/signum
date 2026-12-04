@@ -423,6 +423,14 @@ public:
 	// upgrade (the remaining waveform work) reads these. Reset at each link start.
 	void set_gqtor_agreed(const std::vector<int> &ids) { gqtor_agreed_ = ids; }
 	const std::vector<int> &gqtor_agreed() const { return gqtor_agreed_; }
+	// The P3 speed level at which, with a GQTor ladder agreed, the link steps up to GQTor instead of climbing
+	// further in P3. Default 5 (not 6): real audio paths often top out at SL5, and requiring SL6 meant GQTor
+	// never triggered on a real loopback/radio. GQTOR_ENTRY_LEVEL overrides (2..6). Both ends must match.
+	int gqtor_entry_level() const
+	{
+		static const int e = [] { const char *s = std::getenv("GQTOR_ENTRY_LEVEL"); int v = s && *s ? std::atoi(s) : 5; return v < 2 ? 2 : v > 6 ? 6 : v; }();
+		return e;
+	}
 	bool gqtor_active() const { return gqtor_active_; }
 	void set_gqtor_active(bool on) { gqtor_active_ = on; }
 	int gqtor_mode() const { return gqtor_mode_; }   // active mode-id (0 = none); the GUI maps it to an SL lamp

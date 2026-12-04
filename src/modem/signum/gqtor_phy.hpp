@@ -144,9 +144,30 @@ struct Phy {
 		double npow = 0; int n2 = 0;
 		for (int pp : ppos) for (int k = 0; k < nc; k++) { cd e = z[size_t(pp)][size_t(k)] - havg[size_t(k)]; npow += std::norm(e); n2++; }
 		double sigma2 = (n2 ? npow / double(n2) : 1e-3) + 1e-9;
+		// Time-varying per-carrier channel estimate: linearly interpolate each carrier's pilot values across
+		// symbol positions so the equalizer TRACKS a fade, instead of the static frame-average havg. Same
+		// pilots, zero throughput cost. This is the dominant on-air robustness win (fast-fading 0 -> 100% on the
+		// robust rungs, quiet-rural intermittency eliminated — hf-channel-sim A/B, 2026-12-03). Real HF always
+		// fades, so it is ON by default; GQTOR_NO_HINTERP reverts to the static average (slightly better only on
+		// a pure-AWGN channel at the very floor). TODO: adaptive (average when pilot spread < noise) to erase
+		// that floor cost; needs fade-vs-noise discrimination, tune with tests/gqtor_hfsim_robust.cpp.
+		static const bool hinterp = std::getenv("GQTOR_NO_HINTERP") == nullptr;
+		std::vector<std::vector<cd>> hgrid;
+		if (hinterp) {
+			hgrid.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
+			for (int p = 0; p < np; p++) {
+				int lo = -1, hi = -1;
+				for (int pp : ppos) { if (pp <= p) lo = pp; if (pp >= p && hi < 0) hi = pp; }
+				for (int k = 0; k < nc; k++) {
+					if (lo < 0) hgrid[size_t(p)][size_t(k)] = z[size_t(hi)][size_t(k)];
+					else if (hi < 0 || hi == lo) hgrid[size_t(p)][size_t(k)] = z[size_t(lo)][size_t(k)];
+					else { double f = double(p - lo) / double(hi - lo); hgrid[size_t(p)][size_t(k)] = z[size_t(lo)][size_t(k)] * (1.0 - f) + z[size_t(hi)][size_t(k)] * f; }
+				}
+			}
+		}
 		std::vector<double> llr(size_t(ncoded), 0.0), ill(size_t(q.hi ? q.hi : 1)), qll(size_t(q.hq ? q.hq : 1));
 		for (int s = 0; s < nsym; s++) {
-			int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second; cd h = havg[size_t(k)];
+			int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second; cd h = hinterp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
 			cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / sigma2;
 			Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
 			Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);

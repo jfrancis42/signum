@@ -6,6 +6,22 @@
 > not measured on-air results. Enable it only for testing, and expect it to
 > change. It is **Signum-to-Signum only** and always falls back to P1/P2/P3
 > with any other station, so turning it on cannot break compatibility.
+>
+> **No cross-version compatibility during alpha.** While GQTor is in alpha its
+> on-air waveform **may change between Signum versions without notice** — two
+> stations running **different versions are not guaranteed to interoperate on
+> GQTor**, and a GQTor link may simply fail to form or fall back to P3 if the
+> versions differ. (P1/P2/P3 are unaffected — they stay bit-compatible across
+> versions and with the reference hardware, always.) Do not rely on GQTor
+> interop across versions until it leaves alpha. **Once GQTor is declared
+> stable, the waveform freezes** and will change only rarely and **compatibly**.
+> This churn is a key reason GQTor is **off by default**: an operator turning it
+> on is opting into a moving target, not a frozen standard.
+>
+> **Design priority: reliability first, speed second.** The goal is a rock-solid
+> all-around mode; raw speed is improved over time. GQTor therefore engages at a
+> **robust rung** matched to the channel (never its fastest rung by default), and
+> its receiver tracks fading. The fastest rungs are earned as adaptation matures.
 
 ## What GQTor is
 
@@ -25,10 +41,15 @@ What it adds over P3:
   and a very robust low end for when they don't.
 - **Per-carrier adaptive bit-loading** — more bits on strong carriers, fewer or
   none on faded ones.
-- **Built-in interference mitigation**: time-domain **impulse blanking** for
-  lightning/atmospheric (QRN) and man-made impulse noise, and per-carrier
-  **carrier cancellation** (an automatic notch) for steady carriers and QRM.
-  These are the single biggest real-world robustness wins.
+- **Fade tracking** — the receiver interpolates each carrier's channel estimate
+  across the frame's pilots, so the equalizer follows a fading channel instead
+  of assuming it stands still. This is the single biggest real-world robustness
+  win (on by default; `GQTOR_NO_HINTERP` reverts to a static estimate).
+- **Per-carrier carrier cancellation** — an automatic notch for a steady QRM
+  carrier that would otherwise dominate a tone (on by default). Additional
+  time-domain **impulse blanking** (QRN) and frequency-domain notching are
+  available opt-in (`GQTOR_MITIGATE`); they showed only marginal benefit in
+  simulation and are off by default pending on-air measurement.
 - **Modern compression** of the payload (shared with Signum's other modes).
 - A **wide adaptive speed ladder** that the link climbs and descends with
   conditions, from a "get-through-no-matter-what" floor to a high-speed ceiling.

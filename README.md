@@ -22,7 +22,13 @@ P1/P2/P3 hardware-compatibility envelope. GQTor is **alpha quality and
 is disabled by default** in this release (enable it with `GQTor 1` in
 the console or the web GUI toggle); it falls back to P1/P2/P3
 automatically with any non-Signum station, so nothing it does breaks
-compatibility. See the **Features** list and [GQTor](docs/md/gqtor.md).
+compatibility. **During alpha its on-air waveform may change between
+Signum versions without notice — two different versions are not
+guaranteed to interoperate on GQTor** (they fall back to P1/P2/P3, which
+stay compatible across versions and with the reference hardware). It
+stabilizes and freezes compatibly when it leaves alpha; that churn is a
+key reason it is off by default. The design priority is **reliability
+first, speed second**. See the **Features** list and [GQTor](docs/md/gqtor.md).
 
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 

@@ -274,6 +274,11 @@ void P2Station::link_watch()
 {
 	static const bool off = std::getenv("P2_WATCHDOG_OFF") != nullptr;
 	if (off) return;
+	// GQTor suspends P1/P2/P3 and runs its own cadence + keepalive/failsafe, so there are no P3 looks to schedule.
+	// The P3 stall watchdog must NOT run here or it reads "no P3 look scheduled" as a dead link and disconnects —
+	// which tore down a struggling GQTor link mid-adaptation (and made every rung back-off look "not followed"
+	// because the peer had already hung up). GQTor has its own guards (keepalive, engage failsafe, watchdog).
+	if (gqtor_active_ || gqtor_switching_) { watch_since_ = -1; return; }
 	bool live = ptt_ || !tx_.empty();
 	for (const Event &e : events_) {
 		if (live) break;

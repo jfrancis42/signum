@@ -493,7 +493,7 @@ public:
 	int64_t gqtor_adapt_hold_ = 0;           // after ANY rung change, suppress climb AND back-off until n_ passes this: the new rung needs a grace period to show its true behaviour (a freshly-switched rung has a transition transient, and a half-duplex collision right after a climb must not be misread as "too fast"), and it stops the link oscillating at a rung boundary
 	void gqtor_adapt();                      // climb decision, called each burst
 	void gqtor_watchdog();                   // guaranteed escape: if the link is STUCK (no valid frame either way for kWatchdogS), reset to the deterministic robust entry rung. Both ends run it independently and converge there with NO coordination over the dead channel — the clean fix to the back-off-over-a-failing-rung bootstrapping trap.
-	static constexpr double kWatchdogS = 45.0;
+	static constexpr double kWatchdogS = 25.0;
 	static constexpr int kGqClimb = 4;       // clean acked frames (× backoff) before climbing one rung — low so the link probes UP quickly out of the slow stop-and-wait rungs (the back-off hysteresis prevents overshoot; at a fast W>1 rung a single round acks W frames so it converges fast from there)
 	static constexpr int kGqDrop = 6;       // consecutive DATA retransmits with no progress before backing off a rung — high enough that occasional half-duplex collisions on a good channel do not trigger a spurious down-switch, low enough that genuine rung-too-fast failure backs off promptly
 	// Listen-before-talk: is the peer transmitting RIGHT NOW? A short-window RMS of what we just heard, judged

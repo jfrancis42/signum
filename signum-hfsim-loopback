@@ -1,0 +1,77 @@
+#!/bin/bash
+# signum-hfsim-loopback: two Signum stations joined through a SIMULATED HF CHANNEL (hf-channel-sim),
+# instead of the clean snd-aloop verbatim path of signum-loopback. For simulated on-air testing without a
+# radio (fading, noise, QRM); the real radio replaces the simulator tomorrow. Audio runs over the FIFO
+# lockstep link and passes through tools/hfsim-bridge (two non-reciprocal channel instances).
+#
+#   signum-hfsim-loopback [start] [--preset P] [--snr dB] [--bin PATH] [--calls A B] [-- signum opts...]
+#   signum-hfsim-loopback stop
+#   signum-hfsim-loopback status
+#
+# Presets: quiet_rural (default) | residential | noisy_urban | polar_flutter | nvis | clean
+# Station A: telnet 127.0.0.1:3311, pty /tmp/ttyhfsimA, GUI http://127.0.0.1:8781/
+# Station B: telnet 127.0.0.1:3312, pty /tmp/ttyhfsimB, GUI http://127.0.0.1:8782/
+# In A's terminal (telnet/pty): GQTor 1 then C TESTB, then type. (Enable GQTor on both to test the upgrade.)
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+set -u
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+bin="$here/build/signum"; [ -x "$bin" ] || bin="$here/signum"
+bridge="$here/build/hfsim-bridge"; [ -x "$bridge" ] || bridge="$here/hfsim-bridge"
+hfsim_inc=${HFSIM_INC:-$HOME/Dropbox/build/hf-channel-sim/include}
+run=${XDG_RUNTIME_DIR:-/tmp}/signum-hfsim-$(id -u)
+preset=quiet_rural snr="" callA=TESTA callB=TESTB extra=() cmd=start
+case ${1:-} in start|stop|status) cmd=$1; shift ;; esac
+while [ $# -gt 0 ]; do
+	case $1 in
+		--preset) preset=$2; shift ;;
+		--snr) snr=$2; shift ;;
+		--bin) bin=$2; shift ;;
+		--calls) callA=$2; callB=$3; shift 2 ;;
+		--) shift; extra=("$@"); break ;;
+		*) echo "unknown option $1"; exit 2 ;;
+	esac
+	shift
+done
+
+stop() {
+	for p in "$run"/*.pid; do [ -f "$p" ] && kill "$(cat "$p")" 2>/dev/null; done
+	sleep 0.3; rm -rf "$run"; echo "stopped"
+}
+status() {
+	local any=0
+	for s in A B bridge; do
+		if [ -f "$run/$s.pid" ] && kill -0 "$(cat "$run/$s.pid")" 2>/dev/null; then any=1; echo "$s: running (pid $(cat "$run/$s.pid"))"; fi
+	done
+	[ $any = 1 ] && { echo "A: telnet 127.0.0.1:3311  pty /tmp/ttyhfsimA  GUI http://127.0.0.1:8781/"; echo "B: telnet 127.0.0.1:3312  pty /tmp/ttyhfsimB  GUI http://127.0.0.1:8782/"; } || echo "not running"
+}
+case $cmd in stop) stop; exit 0 ;; status) status; exit 0 ;; esac
+
+[ -x "$bin" ] || { echo "no signum binary at $bin (build it, or --bin PATH)"; exit 1; }
+if [ ! -x "$bridge" ]; then
+	echo "building hfsim-bridge..."
+	g++ -std=c++17 -O2 -I "$hfsim_inc" "$here/tools/hfsim-bridge.cpp" -o "$here/build/hfsim-bridge" -pthread || { echo "bridge build failed"; exit 1; }
+	bridge="$here/build/hfsim-bridge"
+fi
+
+mkdir -p "$run"
+aTX="$run/a_tx" aRX="$run/a_rx" bTX="$run/b_tx" bRX="$run/b_rx"
+for f in "$aTX" "$aRX" "$bTX" "$bRX"; do [ -p "$f" ] || mkfifo "$f"; done
+export SIGNUM_CONFIG=${SIGNUM_CONFIG:-none}
+KA="$run/keysA"; KB="$run/keysB"
+
+# stations first (they open --audio-in non-blocking, then block opening --audio-out until the bridge reads)
+SIGNUM_KEY_DIR="$KA/keys" "$bin" --call "$callA" --audio-in "$aRX" --audio-out "$aTX" --pace \
+	--pty /tmp/ttyhfsimA --telnet 3311 --ws 127.0.0.1:8781 "${extra[@]}" > "$run/A.log" 2>&1 &
+echo $! > "$run/A.pid"
+SIGNUM_KEY_DIR="$KB/keys" "$bin" --call "$callB" --audio-in "$bRX" --audio-out "$bTX" --pace \
+	--pty /tmp/ttyhfsimB --telnet 3312 --ws 127.0.0.1:8782 "${extra[@]}" > "$run/B.log" 2>&1 &
+echo $! > "$run/B.pid"
+sleep 0.5
+snrarg=(); [ -n "$snr" ] && snrarg=(--snr "$snr")
+"$bridge" --a-out "$aTX" --a-in "$aRX" --b-out "$bTX" --b-in "$bRX" --preset "$preset" "${snrarg[@]}" > "$run/bridge.log" 2>&1 &
+echo $! > "$run/bridge.pid"
+sleep 0.5
+echo "signum-hfsim-loopback up: preset=$preset ${snr:+snr=$snr}"
+status

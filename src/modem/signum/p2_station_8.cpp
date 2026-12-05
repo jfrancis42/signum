@@ -371,6 +371,12 @@ void P2Station::handle(const Event &e)
 							gqtor_w_cap_ = 1;
 							log("[gqtor] adapt: " + std::to_string(gqtor_retx_run_) + " retransmits -> window to 1 at rung " + std::to_string(gqtor_mode_));
 							gqtor_retx_run_ = 0; gqtor_clean_run_ = 0; gqtor_adapt_hold_ = n_ + samples(3.0);
+						} else if (!gqtor_agreed_.empty() && gqtor_switch_to_ == 0) {
+							// Already at window 1 and still failing: the RUNG is too fast. Step DOWN immediately (raw,
+							// not a SWITCH — a failing rung may be too dead to carry one, and both ends run the same
+							// step and converge). This reacts far faster than the 25 s watchdog, which stays the backstop.
+							gqtor_climb_backoff_ = std::min(gqtor_climb_backoff_ * 2, 16);
+							gqtor_step_down("adapt: retransmits at window 1");
 						}
 					}
 				}

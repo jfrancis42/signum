@@ -84,26 +84,38 @@ int P2Station::gqtor_eff_window() const
 // next-lower rung, so they converge there with NO SWITCH over the dead channel (deeper = more robust = decodes
 // more easily anyway). Learn a ceiling (the rung we left) so the climb will not bounce straight back up to it.
 // "Progress" (not "decode") is the trigger: a marginal rung decodes sporadically but makes no progress.
-void P2Station::gqtor_watchdog()
+// RAW step DOWN one rung (NOT a SWITCH). A downshift is always a raw step, never a coordinated SWITCH, for two
+// reasons: (1) a stuck/overshot rung may be too dead to carry a SWITCH frame at all, and (2) when the climb that
+// overshot is ABANDONED, the initiator never left the old rung (it only commits on hearing the peer), so the only
+// end stranded high is the follower — which this raw step walks back down to meet it. From a committed overshoot
+// BOTH ends run this independently and converge at the deeper rung; the down-adopt (gqtor_arq_rx_frame) bridges any
+// skew. Returns true if it stepped. The caller supplies the trigger string for the log.
+bool P2Station::gqtor_step_down(const std::string &why)
 {
-	if (!gqtor_active_ || !gqtor_conn_ || !gqtor_estab_ || gqtor_agreed_.empty()) return;
-	if (gqtor_switch_to_ != 0) return;                         // a coordinated switch is in flight; let it run/abort
-	if (gqtor_last_progress_ == 0 || n_ - gqtor_last_progress_ <= samples(kWatchdogS)) return;
 	const int down = signum::gqtor::next_rung(gqtor_agreed_, gqtor_mode_, -1);
 	if (down == gqtor_mode_) {                                 // already at the deepest agreed rung and STILL stuck
-		log("[gqtor] watchdog: no progress at the deepest rung " + std::to_string(gqtor_mode_) + " — channel below the GQTor floor; holding");
+		log("[gqtor] " + why + ": no progress at the deepest rung " + std::to_string(gqtor_mode_) + " — channel below the GQTor floor; holding");
 		gqtor_last_progress_ = n_;                             // rearm so we keep trying this rung rather than spin
-		return;
+		return false;
 	}
 	gqtor_rung_ceiling_ = gqtor_mode_;                         // the rung we are leaving is too fast; don't climb back to it
-	log("[gqtor] watchdog: no progress for " + std::to_string(int(kWatchdogS)) + "s -> step DOWN rung " + std::to_string(gqtor_mode_) + " -> " + std::to_string(down) + " (ceiling " + std::to_string(gqtor_rung_ceiling_) + ")");
+	log("[gqtor] " + why + " -> step DOWN rung " + std::to_string(gqtor_mode_) + " -> " + std::to_string(down) + " (ceiling " + std::to_string(gqtor_rung_ceiling_) + ")");
 	gqtor_mode_ = down;
 	gqtor_rung_alt_ = 0; gqtor_rung_trial_until_ = 0; gqtor_switch_to_ = 0; gqtor_switch_tries_ = 0;
 	gqtor_w_cap_ = 0; gqtor_climb_backoff_ = 1;
 	gqtor_retx_run_ = 0; gqtor_clean_run_ = 0; gqtor_decode_fail_ = 0;
-	gqtor_sent_len_.clear();                                   // re-chunk at the new (deeper) rung from the window base
+	gqtor_sent_len_.clear();
 	gqtor_last_progress_ = n_; gqtor_last_decode_ = n_;
 	gqtor_adapt_hold_ = n_ + samples(8.0);
+	return true;
+}
+
+void P2Station::gqtor_watchdog()
+{
+	if (!gqtor_active_ || !gqtor_conn_ || !gqtor_estab_ || gqtor_agreed_.empty()) return;
+	if (gqtor_switch_to_ != 0) return;                         // a coordinated (up) switch is in flight; let it run/abort
+	if (gqtor_last_progress_ == 0 || n_ - gqtor_last_progress_ <= samples(kWatchdogS)) return;
+	gqtor_step_down("watchdog: no progress for " + std::to_string(int(kWatchdogS)) + "s");
 }
 
 // In-link rung adaptation (Stage 3 policy). Climb one rung after a sustained clean run at the current rung; the
@@ -157,28 +169,20 @@ void P2Station::gqtor_request_rung(int id)
 // rides in byte 3. Retransmitted on the EV_GQTOR_TX timer until the peer is heard at the target rung.
 void P2Station::gqtor_send_switch(int64_t at)
 {
-	// Send the SWITCH at the MORE ROBUST of {current, target}: for a climb the current rung carries fine, but for
-	// a BACK-OFF the current rung is failing (that's why we're leaving it), so sending at the failing rung would
-	// never reach the peer — send at the target (robust) rung instead, which a decode-starved receiver widens its
-	// trial to catch (gqtor_rx_poll). The target rung still rides in byte 3 either way.
-	const int ci = signum::gqtor::rung_index(gqtor_mode_), ti = signum::gqtor::rung_index(gqtor_switch_to_);
-	// A climb carries the SWITCH fine on the current rung. A BACK-OFF goes to the ADJACENT lower rung (the target),
-	// which the climb just passed through so it is known-good AND close in burst size to the current rung — so the
-	// receiver (sized for the current rung) can still capture it, and its decode-failure widen trials exactly it.
-	// (Carrying the back-off SWITCH on the far-slower entry rung failed: its huge burst didn't fit the receiver's
-	// current-rung-sized capture window.) The target rung rides in byte 3 either way.
-	const int srung = (ti >= 0 && ti < ci) ? gqtor_switch_to_ : gqtor_mode_;
+	// A SWITCH is only ever a CLIMB (downshifts are raw steps, not SWITCHes). Send it at the CURRENT rung: the
+	// receiver is sized for it and decodes the small SWITCH frame there, then follows to the (faster) target and
+	// both move together, the target data correctly sized at both ends. The target rung rides in byte 3.
+	const int srung = gqtor_mode_;
 	const int k = gqtor_fr_.info_bits(srung);
 	const int nbytes = k / 8;
 	if (nbytes < 6) { gqtor_switch_to_ = 0; return; }   // no room for seq/ack/flags/target + crc: abandon the switch
-	if (++gqtor_switch_tries_ > 12) {                   // the peer never followed within the retry budget
-		const bool backoff = (ti >= 0 && ti < ci);      // target more robust than current = a back-off (escaping a failing rung)
-		log("[gqtor] SWITCH to rung " + std::to_string(gqtor_switch_to_) + " not followed after " + std::to_string(gqtor_switch_tries_) + " tries");
+	if (++gqtor_switch_tries_ > 12) {                   // the peer never followed the climb within the retry budget
+		// The target rung could not be confirmed (peer unreachable there). Set it as the ceiling so we don't keep
+		// re-attempting the same unsustainable climb, and stay put. The initiator never left the current rung, so
+		// there is nothing to unwind here; a follower stranded at the target walks itself back down via its watchdog.
+		log("[gqtor] SWITCH (climb) to rung " + std::to_string(gqtor_switch_to_) + " not followed after " + std::to_string(gqtor_switch_tries_) + " tries; abandoning, ceiling " + std::to_string(gqtor_switch_to_));
+		gqtor_rung_ceiling_ = gqtor_switch_to_;
 		gqtor_switch_to_ = 0; gqtor_switch_tries_ = 0;
-		// A failed CLIMB is harmless — stay on the current (working) rung. A failed BACK-OFF means the current rung
-		// cannot even carry a SWITCH to the peer, so the link is effectively dead at this rung: disconnect cleanly
-		// (a loggable, bounded outcome) rather than stall forever delivering nothing.
-		if (backoff) { disconnect("GQTor: could not back off a failing rung (peer unreachable at rung " + std::to_string(gqtor_mode_) + ")"); return; }
 		gqtor_adapt_hold_ = n_ + samples(8.0);
 		return;
 	}
@@ -371,20 +375,19 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		gqtor_force_reply_ = true;                     // reply at the (new) rung so the initiator hears us there and commits
 		return false;
 	}
-	// Follow the peer DOWN: if (outside a coordinated SWITCH) we just decoded its frame at a MORE ROBUST rung than
-	// ours, it has stepped down (watchdog) and we heard it via the fail-widen — adopt that rung so both committed
-	// rungs re-converge (otherwise our own TX/acks stay on the old rung and the link diverges). Down only; a climb
-	// up is always driven by the explicit SWITCH, never a stray decode.
-	if (gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && id != gqtor_mode_) {
-		const int ii = signum::gqtor::rung_index(id), ci2 = signum::gqtor::rung_index(gqtor_mode_);
-		if (ii >= 0 && ci2 >= 0 && ii < ci2) {
-			log("[gqtor] following peer down to rung " + std::to_string(id));
-			gqtor_rung_ceiling_ = gqtor_mode_;         // the rung we are leaving is too fast; match the peer's ceiling
-			gqtor_mode_ = id;
-			gqtor_sent_len_.clear(); gqtor_w_cap_ = 0; gqtor_climb_backoff_ = 1;
-			gqtor_retx_run_ = 0; gqtor_clean_run_ = 0; gqtor_decode_fail_ = 0;
-			gqtor_adapt_hold_ = n_ + samples(8.0); gqtor_last_progress_ = n_;
-		}
+	// Follow the peer DOWN (fast path for convergence): outside any coordinated climb/trial, if we just decoded a
+	// peer DATA frame at a MORE ROBUST rung than ours, the peer has raw-stepped down (watchdog or W=1 back-off) and
+	// we are stranded above it — join it at once instead of waiting out our own 25 s watchdog. Down only; a climb is
+	// always driven by the explicit SWITCH above, never a stray decode.
+	if (gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && id != gqtor_mode_
+	    && signum::gqtor::rung_index(id) >= 0 && signum::gqtor::rung_index(id) < signum::gqtor::rung_index(gqtor_mode_)) {
+		log("[gqtor] following peer down to rung " + std::to_string(id));
+		gqtor_rung_ceiling_ = gqtor_mode_;             // the rung we are leaving is too fast; match the peer's ceiling
+		gqtor_mode_ = id;
+		gqtor_rung_alt_ = 0; gqtor_w_cap_ = 0; gqtor_climb_backoff_ = 1;
+		gqtor_retx_run_ = 0; gqtor_clean_run_ = 0; gqtor_decode_fail_ = 0;
+		gqtor_sent_len_.clear();
+		gqtor_adapt_hold_ = n_ + samples(8.0); gqtor_last_progress_ = n_; gqtor_last_decode_ = n_;
 	}
 	const int len = std::min(cap, lenfield);
 	if (len > 0) gqtor_rx_data_seen_ = true;        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals

@@ -484,6 +484,8 @@ public:
 	static constexpr double kFollowRevertS = 12.0; // a follower that followed a climb UP but got no progress reverts to the old rung after this long — BEFORE either 25 s watchdog fires, so the two ends can never march down in lockstep one rung apart
 	int gqtor_follow_revert_rung_ = 0;           // the rung to revert to if an upward climb-follow is never confirmed (0 = not following up); the initiator never left this rung, so reverting reconverges the link
 	int64_t gqtor_follow_at_ = 0;                // when we followed the climb UP (progress after this clears the revert)
+	int gqtor_stall_resets_ = 0;                 // consecutive recovery resets/holds with NO genuine progress between them; genuine delivery/ack clears it, kDeadResets of them = an unrecoverable link -> clean disconnect (never a silent wedge)
+	static constexpr int kDeadResets = 6;        // ~150 s of no progress through repeated recovery: the channel is below GQTor's usable range for sustained ARQ; disconnect honestly
 	// In-link rung adaptation (Stage 3 policy): climb a rung after a sustained clean run, back off after a run of
 	// retransmits with no progress (the rung is too fast for conditions). gqtor_climb_backoff_ is hysteresis so
 	// the link settles instead of oscillating at a boundary. Drives gqtor_request_rung(). Env-gated for now.

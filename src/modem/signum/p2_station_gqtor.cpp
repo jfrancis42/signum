@@ -86,6 +86,15 @@ int P2Station::gqtor_eff_window()
 // decodes sporadically but makes no window progress. Returns true if it moved.
 bool P2Station::gqtor_step_down(const std::string &why)
 {
+	// Dead-link safety net: every reset/hold here with NO genuine progress since the last one bumps this counter
+	// (real delivery/ack clears it, at the ack/rx-advance points). If recovery keeps firing without the link ever
+	// moving a byte, the channel is below GQTor's usable range for sustained ARQ — disconnect CLEANLY rather than
+	// wedge silently forever. The operator / P3 layer can then retry. At clean/15/20 dB recovery delivers between
+	// resets so this never trips; it catches the very-marginal case (~10 dB) where the two ends cannot hold a rung.
+	if (++gqtor_stall_resets_ >= kDeadResets) {
+		disconnect("GQTor: no progress through repeated recovery — channel below usable range; disconnecting");
+		return false;
+	}
 	// Ratchet the ceiling down to (at most) the rung we got stuck on: it is too fast for the channel right now.
 	if (gqtor_rung_ceiling_ == 0 || signum::gqtor::rung_index(gqtor_mode_) <= signum::gqtor::rung_index(gqtor_rung_ceiling_))
 		gqtor_rung_ceiling_ = gqtor_mode_;
@@ -389,7 +398,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			gqtor_tx_base_++;
 			gqtor_clean_run_++; gqtor_acked_bytes_ += n;   // rung-adaptation signal: a frame acked cleanly
 			gqtor_retx_run_ = 0;                           // window progress: clear the no-progress retransmit run
-			gqtor_last_progress_ = n_;                     // watchdog: the send window advanced
+			gqtor_last_progress_ = n_; gqtor_stall_resets_ = 0;   // watchdog: the send window advanced (genuine progress clears the dead-link counter)
 		}
 	gqtor_waiting_ = !gqtor_sent_len_.empty();
 	// Rung change (initiator): we hear the peer at the TARGET rung => it has switched => commit to it.
@@ -449,7 +458,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		log("[gqtor] RX text (seq " + std::to_string(pseq) + "): \"" + show + "\"");
 		gqtor_rx_next_++;
 		delivered = true;
-		gqtor_last_progress_ = n_;                      // watchdog: new in-order data delivered
+		gqtor_last_progress_ = n_; gqtor_stall_resets_ = 0;   // watchdog: new in-order data delivered (genuine progress clears the dead-link counter)
 	}
 	// front panel Traffic/Error: a decoded GQTor frame is a good check, so show green while data arrives and
 	// neutral on an ack-only/keepalive — never leave the stale P3 red (2) that the switch froze on the slave.

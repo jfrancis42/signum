@@ -20,9 +20,10 @@ std::string caps_body(const Caps &c)
 		b += ";c";
 		for (size_t i = 0; i < c.comp.size(); i++) b += (i ? "," : "") + c.comp[i];
 	}
-	// G, not g: the GQTor frame header changed (2026-12-05, 13-bit length). An older alpha build reads only
-	// `g`, skips `G` as an unknown tag, and so never agrees on GQTor with this one.
-	if (!c.gqtor.empty()) b += ";G" + caps_list(c.gqtor);
+	// The GQTor tag changes letter whenever the waveform or frame format does, so two alpha builds that cannot
+	// decode each other never agree on GQTor: g (original), G (2026-12-05, 13-bit length + offset ARQ),
+	// N (2026-12-05, Newman-phase pilots). An older build skips the unknown tag.
+	if (!c.gqtor.empty()) b += ";N" + caps_list(c.gqtor);
 	if (!c.timing.empty()) b += ";t" + c.timing;
 	if (c.heard) b += ";h1";
 	return b.substr(0, kCapsMaxBody);
@@ -62,7 +63,7 @@ Caps parse_caps(const std::string &b)
 		else if (t == 'k') c.has_static = v.find('s') != std::string::npos;
 		else if (t == 'q') c.psk_id = v;
 		else if (t == 'c') c.comp = split_list(v);
-		else if (t == 'G') { if (!nums(v, c.gqtor)) return c; }   // `g` (the old frame format) is skipped
+		else if (t == 'N') { if (!nums(v, c.gqtor)) return c; }   // `g` / `G` (older GQTor waveforms) are skipped
 		else if (t == 't') c.timing = v;
 		else if (t == 'h') c.heard = v == "1";
 		// other tags: a newer station's; skipped

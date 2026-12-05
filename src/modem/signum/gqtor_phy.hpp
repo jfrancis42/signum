@@ -11,6 +11,7 @@
 #include <complex>
 #include <vector>
 #include <cmath>
+#include <cstdlib>
 #include "ldpc.hpp"
 
 namespace gqtor {
@@ -63,6 +64,16 @@ struct Phy {
 		for (int k = 0; k < nc; k++) { double f = kF0 + 100.0 * k; for (int i = 0; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * f * i / kFs); }
 		return w;
 	}
+	// The known symbol carrier k sends in a pilot pulse. With 8+ carriers: Newman phases (pi k^2 / nc), so the
+	// carriers do not all peak together. All-ones pilots summed every carrier in phase: the pulse was a spike,
+	// peak-to-average 15-16.5 dB on the fast rungs against ~11 dB for the data, and a transmitter limited by its
+	// peak power then ran ~5 dB below the average power it could have sent (measured 2026-12-05). The weak
+	// rungs (fewer carriers) keep all-ones pilots.
+	cd pilot(int k) const
+	{
+		static const bool ones = std::getenv("GQTOR_ONES_PILOT") != nullptr;   // A/B: the old all-ones pilots
+		return (nc >= 8 && !ones) ? std::polar(1.0, M_PI * double(k) * double(k) / double(nc)) : cd(1, 0);
+	}
 	// deterministic grid layout: pilot pulse, then data pulses (nc syms) with a pilot every P, trailing pilot
 	void layout(int nsym, int &np, std::vector<int> &ppos, std::vector<std::pair<int,int>> &dmap) const {
 		ppos.clear(); dmap.clear(); int p = 0, di = 0;
@@ -101,7 +112,7 @@ struct Phy {
 		const int nsym = (ncoded + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
 		std::vector<std::vector<cd>> grid(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
-		for (int pp : ppos) for (int k = 0; k < nc; k++) grid[size_t(pp)][size_t(k)] = cd(1, 0);
+		for (int pp : ppos) for (int k = 0; k < nc; k++) grid[size_t(pp)][size_t(k)] = pilot(k);
 		std::vector<uint8_t> grp(size_t(b), 0);
 		for (int s = 0; s < nsym; s++) {
 			for (int i = 0; i < b; i++) { int idx = s * b + i; grp[size_t(i)] = (idx < ncoded) ? cw[size_t(idx)] : 0; }
@@ -141,6 +152,8 @@ struct Phy {
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
 			for (int i = 0; i < kBody; i++) { int idx = p * kStride + kCP + i; acc += double(y[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 			z[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
+		// pilot pulses: remove the pilot's own phase, so z there is the channel itself (as with all-ones pilots)
+		for (int pp : ppos) for (int k = 0; k < nc; k++) z[size_t(pp)][size_t(k)] *= std::conj(pilot(k));
 		// per-carrier CW cancellation: a real CW makes a tone's mean (over DATA pulses) an OUTLIER vs the
 		// others (random data+noise averages small). Only cancel outlier tones — unconditional subtraction
 		// would remove signal from clean tones (the small-sample mean isn't 0), hurting the no-CW case,
@@ -167,6 +180,26 @@ struct Phy {
 		double npow = 0; int n2 = 0;
 		for (int pp : ppos) for (int k = 0; k < nc; k++) { cd e = z[size_t(pp)][size_t(k)] - havg[size_t(k)]; npow += std::norm(e); n2++; }
 		double sigma2 = (n2 ? npow / double(n2) : 1e-3) + 1e-9;
+		// Per-carrier noise: a carrier under a narrowband interferer (a power-line comb line, a carrier) must hand
+		// the decoder WEAK soft bits, not confident wrong ones. Each carrier's pilot residual, shrunk toward the
+		// MEDIAN carrier (a block has few pilots per carrier; the median is not inflated by the jammed ones) with
+		// kShrink pseudo-observations. Never below the median: a lucky-quiet carrier must not be over-trusted.
+		// On the residential comb the fast rungs went from ~0% to see below. GQTOR_GLOBAL_SIGMA=1: one sigma.
+		static const bool global_sigma = std::getenv("GQTOR_GLOBAL_SIGMA") != nullptr;
+		std::vector<double> sig2k(size_t(nc), sigma2);
+		if (!global_sigma && nc > 2) {
+			std::vector<double> nk(size_t(nc), 0.0); std::vector<int> ck(size_t(nc), 0);
+			for (int pp : ppos) for (int k = 0; k < nc; k++) { nk[size_t(k)] += std::norm(z[size_t(pp)][size_t(k)] - havg[size_t(k)]); ck[size_t(k)]++; }
+			std::vector<double> raw(size_t(nc), 0.0);
+			for (int k = 0; k < nc; k++) raw[size_t(k)] = ck[size_t(k)] > 1 ? nk[size_t(k)] / double(ck[size_t(k)] - 1) : sigma2;
+			std::vector<double> srt = raw; std::nth_element(srt.begin(), srt.begin() + nc / 2, srt.end());
+			const double med = srt[size_t(nc / 2)] + 1e-9;
+			constexpr double kShrink = 3.0;
+			for (int k = 0; k < nc; k++) {
+				const double n = std::max(0, ck[size_t(k)] - 1);
+				sig2k[size_t(k)] = std::max(med, (n * raw[size_t(k)] + kShrink * med) / (n + kShrink));
+			}
+		}
 		// ADAPTIVE per-carrier channel estimate, decided by which one actually DECODES (no SNR heuristic — an
 		// SNR test fails because fading inflates sigma2 and looks like low SNR). Two estimates: havg, the static
 		// frame-average of all pilots (cleanest at the floor — averages pilot noise down by sqrt(#pilots)), and
@@ -195,7 +228,7 @@ struct Phy {
 			for (int s = 0; s < nsym; s++) {
 				int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
-				cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / sigma2;
+				cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / sig2k[size_t(k)];
 				Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
 				Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);
 				for (int j = 0; j < q.hi; j++) { int i0 = s * b + j; if (i0 < ncoded) llr[size_t(i0)] = ill[size_t(j)]; }

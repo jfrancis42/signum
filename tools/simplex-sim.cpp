@@ -125,7 +125,7 @@ int main(int argc, char **argv)
 	int blk = 64, latency = -1, keythresh = 500;
 	uint64_t seed = 0xC0FFEE;
 	// Channel overrides on top of a preset (the atmosphere only): isolate one impairment at a time.
-	bool no_multipath = false, no_qrn = false, no_cw = false;
+	bool no_multipath = false, no_qrn = false, no_cw = false, no_comb = false;
 	double doppler = -1, qrn_eps = -1, qrn_gamma = 0;
 	std::vector<std::pair<double, double>> cws;   // extra in-band carriers: (Hz, amplitude x signal RMS)
 	int lookahead = 128;                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
@@ -147,6 +147,7 @@ int main(int argc, char **argv)
 		else if (a == "--no-multipath") no_multipath = true;
 		else if (a == "--no-qrn") no_qrn = true;
 		else if (a == "--no-cw") no_cw = true;
+		else if (a == "--no-comb") no_comb = true;
 		else if (a == "--doppler") doppler = std::atof(need(i));
 		else if (a == "--qrn") { const char *v = need(i); if (std::sscanf(v, "%lf,%lf", &qrn_eps, &qrn_gamma) != 2) { std::fprintf(stderr, "--qrn EPS,GAMMA\n"); return 2; } }
 		else if (a == "--cw") { const char *v = need(i); double hz, amp; if (std::sscanf(v, "%lf,%lf", &hz, &amp) != 2) { std::fprintf(stderr, "--cw HZ,AMP\n"); return 2; } cws.push_back({hz, amp}); }
@@ -168,6 +169,8 @@ int main(int argc, char **argv)
 			    "  --no-multipath   no fading paths   --doppler HZ  every path's Doppler spread\n"
 			    "  --qrn EPS,GAMMA  impulsive noise (Class-A: fraction EPS of samples GAMMA x the floor power)   --no-qrn\n"
 			    "  --cw HZ,AMP      add a steady carrier (AMP x the signal RMS; repeatable)   --no-cw  drop the preset's\n"
+			    "  --no-comb        drop the preset's power-line comb (it is anchored to the SIGNAL RMS, so it stays\n"
+			    "                   ~11 dB below the signal whatever the SNR)\n"
 			    "  --lookahead N    the channel's Hilbert lookahead, samples of added delay (default 128; 0 = the old\n"
 			    "                   zero-delay transform, which distorts ~27 dB below the signal whenever it fades)\n");
 			return 0;
@@ -181,7 +184,7 @@ int main(int argc, char **argv)
 
 	bool atmos = (pname != "clean");
 #ifndef SIGNUM_HFSIM
-	if (no_multipath || no_qrn || no_cw || doppler >= 0 || qrn_eps >= 0 || !cws.empty() || lookahead != 128) atmos = true;   // overrides need the channel too
+	if (no_multipath || no_qrn || no_cw || no_comb || doppler >= 0 || qrn_eps >= 0 || !cws.empty() || lookahead != 128) atmos = true;   // overrides need the channel too
 	if (atmos) {
 		std::fprintf(stderr, "simplex-sim: preset '%s' needs the atmosphere, which this build does not have.\n"
 		                     "  Rebuild with the atmos: ./configure --enable-hfsim (or -DSIGNUM_HFSIM).\n"
@@ -210,10 +213,11 @@ int main(int argc, char **argv)
 		if (no_qrn) c.impulse = hfsim::ImpulsiveNoise(0.0, 0.0);
 		if (qrn_eps >= 0) c.impulse = hfsim::ImpulsiveNoise(qrn_eps, qrn_gamma);
 		if (no_cw) c.cw.clear();
+		if (no_comb) c.comb.clear();
 		for (auto &w : cws) c.cw.push_back(hfsim::CwCarrier{w.first, w.second});
 		return c;
 	};
-	const bool ovr = no_multipath || no_qrn || no_cw || doppler >= 0 || qrn_eps >= 0 || !cws.empty();
+	const bool ovr = no_multipath || no_qrn || no_cw || no_comb || doppler >= 0 || qrn_eps >= 0 || !cws.empty();
 	if (ovr) atmos = true;                       // an override on the clean preset still needs the channel
 	hfsim::Channel chAB = mkchan_ovr(pname), chBA = mkchan_ovr(pname);
 	Direction dirAB(fs, scale, snr, seed, chAB, atmos, size_t(std::max(0, lookahead)));                                   // A -> B

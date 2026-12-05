@@ -187,6 +187,9 @@ void P2Station::gqtor_adapt()
 		const auto in = [&](int id) { return id != 0 && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), id) != gqtor_agreed_.end(); };
 		int to = in(gqtor_peer_advice_) ? gqtor_peer_advice_ : gqtor_mode_;
 		if (in(gqtor_loss_cap_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_loss_cap_)) to = gqtor_loss_cap_;
+		// Nothing of our own to send: we never miss an ack, so the loss cap never acts on us. Ack no faster than
+		// the rung the peer is sending at (the path is shared): when it has had to step down, our acks follow.
+		if (!gqtor_have_tx() && in(gqtor_peer_rung_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_peer_rung_)) to = gqtor_peer_rung_;
 		if (to != gqtor_mode_) {
 			log("[gqtor] adapt: rung " + std::to_string(gqtor_mode_) + " -> " + std::to_string(to) + " (advice " + std::to_string(gqtor_peer_advice_) + (gqtor_loss_cap_ ? ", loss cap " + std::to_string(gqtor_loss_cap_) : std::string()) + ")");
 			gqtor_mode_ = to;
@@ -636,6 +639,18 @@ void P2Station::gqtor_rx_poll()
 			}
 		}
 		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_peer_rung_ = br.id; }   // decoded something: not starved, not failing
+		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()) {
+			// A clear chirp but no rung decoded its first block: the peer's burst was too fast for the channel.
+			// Advise one rung below what it last used (or below our standing advice, if lower). Without this the
+			// advice stood at its last good value while the peer's bursts failed, and a peer with nothing but acks
+			// to send (so it never misses an ack itself) kept acking at a rung we could not hear (2026-12-05).
+			const int from = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_agreed_.front();
+			int adv = signum::gqtor::next_rung(gqtor_agreed_, from, -1);
+			if (gqtor_rx_advice_ != 0 && signum::gqtor::rung_index(gqtor_rx_advice_) < signum::gqtor::rung_index(adv)) adv = gqtor_rx_advice_;
+			if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst heard (chirp " + std::to_string(br.corr).substr(0, 4) + ") but not decoded at any rung -> advise rung " + std::to_string(adv));
+			gqtor_rx_advice_ = adv;
+			gqtor_peer_rung_ = adv;                         // and try that rung first next time
+		}
 		else gqtor_decode_fail_++;                      // a burst produced no valid frame: cue to widen (marginal rung)
 		gqtor_note_rx_snr(br);
 		// Reply when there is a reason: the burst CARRIED DATA (new or duplicate — a cumulative re-ack is cheap

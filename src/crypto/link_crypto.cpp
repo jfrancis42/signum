@@ -97,10 +97,8 @@ void LinkCrypto::tick(double t)
 		// COMPRESS is optional: a peer that never sends caps (a reference modem, a Signum with compression off, or
 		// a lost record) is not a failure — fall back to a plain, byte-compatible passthrough and flush what's held.
 		if (st_ == WAIT_CAPS && prot_ == Agreement::COMPRESS && t - t0_ > cfg_.wait_s) {
-			say("no capability record within " + std::to_string(int(cfg_.wait_s)) + " s: the other station does not do plaintext compression; continuing uncompressed");
-			agreement_ = Agreement(); prot_ = Agreement::NONE; st_ = PLAIN;
-			if (!pend_.empty()) { tx_plain_ += pend_.size(); tx_chars_ += pend_.size(); modem_send(pend_); pend_.clear(); }
-			notify(); return;
+			compress_fallback("no capability record within " + std::to_string(int(cfg_.wait_s)) + " s");
+			return;
 		}
 		if ((st_ == WAIT_CAPS || st_ == HANDSHAKE) && t - t0_ > cfg_.wait_s)
 			fail(st_ == WAIT_CAPS ? "no capability record from the other station within " + std::to_string(int(cfg_.wait_s)) +
@@ -254,11 +252,39 @@ std::string LinkCrypto::features_json() const
 	return j;
 }
 
+// Plaintext compression (COMPRESS) found the other station does not do it: go on as a plain, byte-compatible link
+// and send what was held for the agreement.
+void LinkCrypto::compress_fallback(const std::string &why)
+{
+	say(why + ": the other station does not do plaintext compression; continuing uncompressed");
+	agreement_ = Agreement(); prot_ = Agreement::NONE; st_ = PLAIN;
+	if (!pend_.empty()) {
+		tx_plain_ += pend_.size(); tx_chars_ += pend_.size(); modem_send(pend_); pend_.clear();
+		// The operator typed this while we held it; on a plain link it would already have been queued when
+		// they broke in, and that break-in went by with nothing to send. Ask for the turn now so it goes.
+		if (modem_sending && modem_break_in && !modem_sending()) modem_break_in();
+	}
+	notify();
+}
+
 void LinkCrypto::segment(const std::string &s, std::string &out)
 {
 	switch (st_) {
 	case PLAIN: case IDLE: out += s; break;      // encryption off: as received
-	case WAIT_CAPS:                                // before the peer's record: never passed on (the host must not start in clear)
+	case WAIT_CAPS:
+		if (prot_ == Agreement::COMPRESS) {
+			// Compression only: what arrives before the record is plain text either way (a compressing Signum
+			// holds its own text for the agreement; only its P3 connect text may come first), so it goes to the
+			// host as received — never dropped, as it must be with encryption. A station that has sent this much
+			// text and no record is another modem (a reference unit, an older Signum): fall back at once rather
+			// than holding our own text for the whole wait.
+			out += s;
+			pre_chars_ += s.size();
+			if (pre_chars_ >= kNoRecordAfter && !peer_caps_.valid)
+				compress_fallback("the other station sent " + std::to_string(pre_chars_) + " characters and no capability record");
+			break;
+		}
+		// before the peer's record: never passed on (the host must not start in clear)
 		pre_chars_ += s.size();
 		if (pre_chars_ >= kNoRecordAfter && !peer_caps_.valid) {
 			// A Signum with a protection on sends its record before any text of its own (only its short P3

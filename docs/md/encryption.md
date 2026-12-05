@@ -235,6 +235,24 @@ any program's data; and the capability record and handshake, which hold no user 
    GUI's **Compression** switch, `CRYPTO COMPRESS OFF`) sends the records uncompressed, which
    cost 30-43% of the throughput on English text in the measurements.
 
+**Plaintext compression (ALPHA, off by default).** The same compression can run on a plain,
+unencrypted link between two Signums: `--plaintext-compression on` (console
+`CRYPTO PLAINCOMPRESS ON`). At link-up each end sends its
+capability record and holds your text until the other's arrives (P2/P3 links only; a P1 link
+stays uncompressed). With any other station it falls back to an ordinary plain link and nothing
+is lost:
+
+- text the other station sends before it has sent a record is passed to you as received (a
+  compressing Signum holds its own text, so anything that arrives early is plain);
+- once the other station has sent 64 characters and no record, Signum falls back at once;
+  otherwise it falls back when the wait (`--encryption-wait`, default 60 s) runs out;
+- the text you typed while it waited goes out uncompressed at the fallback, and if you had
+  broken in (Ctrl-Y) meanwhile, Signum asks for the turn again so it is sent.
+
+A quiet reference unit (one that sends nothing) still costs your first text the whole wait,
+which is why it stays off by default. Releases are built without encryption, so this option
+is only in a build made with `./configure --enable-encryption`.
+
 While it sets the session up, Signum changes the link's direction by itself so that the
 records and handshake messages can cross (as if the operator pressed Ctrl-Y), and once the
 session is up the callee gives the turn back to the caller. After that the direction changes

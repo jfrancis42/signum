@@ -274,6 +274,7 @@ private:
 
 	// ---- receive ----
 	void segment(const std::string &s, std::string &out);
+	void compress_fallback(const std::string &why);   // COMPRESS: the peer does not do it; plain from here, held text sent
 	void record_in(const std::string &body, double t);
 	std::string feature_line() const;
 	Bytes prologue() const

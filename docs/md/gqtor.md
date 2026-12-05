@@ -73,9 +73,18 @@ GQTor is **off by default**. Turn it on only when you want to test it.
 - **Console / terminal:** `GQTor 1` enables it, `GQTor 0` disables it (the
   default). When enabled, a Signum-to-Signum link may step up to GQTor; with any
   other station the link stays P1/P2/P3.
-- **Web GUI:** a **GQTor** toggle on the Configure tab (also **off by default**).
-- **`mylevel`** caps the GQTor speed level exactly as it does for PACTOR — set it
-  to hold the link at or below a chosen level.
+- **`MYLevel 4`** is the same switch: GQTor is the level above P3, so
+  `MYLevel 4` (or `--mylevel 4`, or `mylevel 4` in the settings file) allows P3
+  *and* GQTor, and `MYLevel 3` or lower turns GQTor off — as on a reference modem,
+  `MYLevel` is the highest level the station will run. `MYLevel` reads back 4
+  while GQTor is on.
+- **Web GUI:** a **GQTor** toggle on the Configure tab (also **off by default**),
+  and a **GQTor** button on the Highest level (MYLevel) row; they are the same setting.
+- **`GQMax N`** caps the GQTor speed level at **SL N** (`GQMax 0`, the default,
+  is no cap; the slowest usable cap is SL5). It limits the ladder this station
+  offers, so both ends stay at or below it — the lower of the two stations' caps
+  wins. It takes effect from the **next** link (the ladder is agreed once per
+  link). Also a **GQMax** field on the Configure tab and the `gqmax` settings key.
 - **Chat mode** (`GQChat 1`, or the **GQChat** toggle on the Configure tab; off by
   default): a low-latency profile for interactive keyboard-to-keyboard work. When on,
   an upgraded link is held at a **robust** rung (good sensitivity, lower latency)

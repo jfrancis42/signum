@@ -624,7 +624,7 @@ body:not(.crypto) .crypto-only { display: none !important; }
         <div class="form">
           <div class="k">Callsign (MYcall)</div><div><input class="in" id="c_call" data-opt="--call MYcall" style="width:160px;text-transform:uppercase" spellcheck="false"></div>
           <div class="hint">your call sign; default N0CALL</div>
-          <div class="k">Highest level (MYLevel)</div><div class="seg" id="c_myl" data-opt="--mylevel MYLevel"><button data-v="1">P1</button><button data-v="2">P2</button><button data-v="3">P3</button></div>
+          <div class="k">Highest level (MYLevel)</div><div class="seg" id="c_myl" data-opt="--mylevel MYLevel"><button data-v="1">P1</button><button data-v="2">P2</button><button data-v="3">P3</button><button data-v="4" title="P3 and GQTor (Signum-to-Signum, ALPHA): the same switch as GQTor On">GQTor</button></div>
           <div class="hint">the highest mode offered or accepted; default P3</div>
           <div class="k">Compression (MOde)</div><div class="seg" id="c_mode" data-opt="MOde"><button data-v="0">ASCII</button><button data-v="1">Huffman</button><button data-v="2">PMC</button></div>
           <div class="hint">default PMC (Huffman or PMC, whichever is shorter)</div>
@@ -649,6 +649,8 @@ body:not(.crypto) .crypto-only { display: none !important; }
           <div class="hint">off by default (ALPHA): two GQTor-enabled Signums upgrade a P2/P3 link to the faster GQTor waveform; off: standard P1/P2/P3 only. Never affects non-Signum peers</div>
           <div class="k">GQTor chat mode (GQChat)</div><div class="seg" id="c_gqchat" data-opt="GQChat" title="Low-latency chat profile for GQTor. On: when a link upgrades to GQTor it is held at a robust rung (good sensitivity, lower latency) instead of the fastest — best for interactive keyboard-to-keyboard chat, where responsiveness matters more than raw speed. Off (default): bulk/throughput — the link climbs to the fastest rung the channel allows."><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">off by default (bulk/throughput: climb to the fastest rung). On: hold the GQTor link at a robust rung for low latency + good SNR — for interactive chat. Only affects GQTor links</div>
+          <div class="k">GQTor fastest rung (GQMax)</div><div><input class="in" id="c_gqmax" type="number" min="0" max="12" style="width:70px" data-opt="GQMax" title="The fastest GQTor rung (SL number) this station will run; 0 = no cap. It caps the ladder this station offers, so both ends stay at or below it. Takes effect from the next link."></div>
+          <div class="hint">0 (default) = no cap. SL5 is the slowest usable rung; a lower number than the peer's wins</div>
           <div class="k">GQTor ARQ window (GQWindow) — debug knob</div><div><input class="in" id="c_gqwin" type="number" min="1" max="32" style="width:70px" data-opt="GQWindow" title="TEMPORARY testing knob (automatic in 2.0.0). GQTor ARQ window = LDPC blocks sent behind one chirp per transmission (go-back-N). 1 = stop-and-wait (one block/chirp). Higher = amortise the chirp + carry more per ack-round = more throughput at higher latency. Chat mode forces 1."></div>
           <div class="hint">temporary knob (removed for 2.0.0, where it is automatic): 1 = stop-and-wait; higher packs more blocks per chirp (throughput ↑, latency ↑). Chat mode forces 1</div>
         </div>
@@ -1869,6 +1871,7 @@ function showConfig(m) {
   if ("peer_marker" in st) segSet("c_peer", st.peer_marker);
   if ("gqtor" in st) segSet("c_gqtor", st.gqtor);
   if ("gqchat" in st) segSet("c_gqchat", st.gqchat);
+  if ("gqmax" in st && document.activeElement !== $("#c_gqmax")) $("#c_gqmax").value = st.gqmax || 0;
   if ("gqwindow" in st && document.activeElement !== $("#c_gqwin")) $("#c_gqwin").value = st.gqwindow || 1;
   if ("alc_warn" in st) segSet("c_alc", st.alc_warn);
   segSet("c_pdx", st.pduplex);
@@ -1891,6 +1894,7 @@ document.querySelectorAll("#c_cpuad button").forEach(b => b.onclick = () => setS
 document.querySelectorAll("#c_peer button").forEach(b => b.onclick = () => setStation({peer_marker: +b.dataset.v}));
 document.querySelectorAll("#c_gqtor button").forEach(b => b.onclick = () => setStation({gqtor: +b.dataset.v}));
 document.querySelectorAll("#c_gqchat button").forEach(b => b.onclick = () => setStation({gqchat: +b.dataset.v}));
+$("#c_gqmax").addEventListener("change", () => { const v = +$("#c_gqmax").value; if (v === 0 || v >= 5) setStation({gqmax: v}); });
 $("#c_gqwin").addEventListener("change", () => { const w = +$("#c_gqwin").value; if (w >= 1) setStation({gqwindow: w}); });
 document.querySelectorAll("#c_alc button").forEach(b => b.onclick = () => setStation({alc_warn: +b.dataset.v}));
 document.querySelectorAll("#c_pdx button").forEach(b => b.onclick = () => setStation({pduplex: +b.dataset.v}));

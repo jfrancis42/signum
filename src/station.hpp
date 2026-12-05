@@ -65,6 +65,8 @@ public:
 		pending_.mycall = st_->mycall();
 		pending_.tone_lo = st_->tone_lo(); pending_.tone_hi = st_->tone_hi();
 		pending_.allow_p3 = st_->allow_p3(); pending_.p1_only = st_->p1_only();
+		pending_.allow_gqtor = st_->allow_gqtor(); pending_.gqtor_chat = st_->gqtor_chat();   // a rebuild (MAXErr, ...) must
+		pending_.gqtor_window = st_->gqtor_window(); pending_.gqtor_max = st_->gqtor_max();   // not drop the GQTor settings
 		pending_.compress = st_->compress();
 		pending_.allow_pmc = st_->tx_mode() >= 2;
 		pending_.rt_latency_s = st_->rt_latency(); pending_.reply_adjust_s = st_->reply_adjust();

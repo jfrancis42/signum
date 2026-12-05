@@ -97,7 +97,7 @@ public:
 	virtual void on_audio(std::function<void(const int16_t *rx, const int16_t *tx, size_t n)> f) = 0;
 
 	// ---- settings (the GUI's Configure tab) -------------------------------------------
-	// {"mycall":..,"mylevel":1-3,"tone_lo":..,"tone_hi":..,"mode":0-2,"listen":0/1,
+	// {"mycall":..,"mylevel":1-4 (4 = GQTor on),"tone_lo":..,"tone_hi":..,"mode":0-2,"listen":0/1,
 	//  "maxerr":..,"txdelay":..,"pska":..,"fska":..,"cpu_adaptive":0/1,"p3_long_ceiling":0-6 (read only),
 	//  "tune_s","tune_hz","tune_db","tx_gain","max_key","pduplex":0/1,"pdtimer":2-30,"cmsg","status","escchr","qrtchr","bkchr","chochr","urep",
 	//  "alsa":..,"ptt":..,"pty":..}

@@ -62,6 +62,8 @@ matters: see [Radio set-up](radio-setup.md#ptt) and
 200 baud. If both stations allow P2 or P3 (`MYLevel`), they switch to the
 highest mode both have during set-up. `MYLevel 1` keeps a link in P1,
 `MYLevel 2` allows up to P2, `MYLevel 3` (the default) up to P3.
+`MYLevel 4` allows P3 and, with another Signum, [GQTor](gqtor.md) (ALPHA; the
+same switch as `GQTor 1`).
 
 **Speed levels:** within a mode the link moves between speed levels by
 itself: up after a run of good packets, down after bad ones, as the

@@ -217,6 +217,7 @@ struct P2Config {
 	bool allow_p3 = false;
 	bool allow_gqtor = false;                     // GQTor 1: allow in-link upgrade to the GQTor mode (Signum↔Signum, ALPHA, off by default)
 	bool gqtor_chat = false;                      // GQChat 1: low-latency chat profile — cap the upgrade at a robust (weak/general) rung for latency+SNR over raw speed; off = bulk/throughput (default)
+	int gqtor_max = 0;                            // GQMax N: the fastest GQTor rung (SL number) this station advertises, so the agreed ladder never goes above it; 0 = no cap (default). From the next link.
 	int gqtor_window = 0;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 0 = AUTO (default: derived from the rung — fast rungs get a bulk window, robust rungs stop-and-wait); 1 = forced stop-and-wait; >1 forces that window. Chat mode forces 1.
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
 	bool callee_cs4 = true;                       // fix 180: answer a call whose 200 Bd part we cannot read with CS4 (env P2_CALLEE_CS4)
@@ -414,6 +415,8 @@ public:
 	bool gqtor_chat() const { return cfg_.gqtor_chat; }
 	void set_gqtor_window(int n) { cfg_.gqtor_window = n < 0 ? 0 : (n > 32 ? 32 : n); }   // GQWindow N: ARQ window / blocks per chirp (0 = auto, 1..32 forced)
 	int gqtor_window() const { return cfg_.gqtor_window; }
+	void set_gqtor_max(int sl) { cfg_.gqtor_max = sl < 0 ? 0 : sl; }   // GQMax N: highest SL advertised (0 = no cap)
+	int gqtor_max() const { return cfg_.gqtor_max; }
 	void set_p1_only(bool on) { cfg_.p1_only = on; }   // MYLevel 1
 	bool p1_only() const { return cfg_.p1_only; }
 	bool allow_p3() const { return cfg_.allow_p3; }

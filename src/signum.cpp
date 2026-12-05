@@ -376,7 +376,7 @@ static void usage(FILE *f)
 	    "  --max-key S            key-down watchdog (default 90 s)\n"
 	    "  --tx-gain DB           output level on top of PSKAmpl (default 0)\n"
 	    "  --tones LO,HI          tone pair (default 1400,1600: TONES 4)\n"
-	    "  --mylevel 1|2|3        highest level (default 3)\n"
+	    "  --mylevel 1|2|3|4      highest level (default 3; 4 = P3 + GQTor, Signum-to-Signum, ALPHA)\n"
 	    "  --alc-warn on|off      warn when the radio's ALC acts while we send P2/P3 (ALCwarn): on (default) reads the\n"
 	    "                         ALC meter through rigctld (--ptt rig:, `l ALC`) while keyed on a P2/P3 link and\n"
 	    "                         logs [alc] once per link when the drive is squashing the PSK peaks, with a summary at\n"
@@ -623,7 +623,7 @@ int main(int argc, char **argv)
 		else if (a == "--max-key") max_key_s = std::atof(val());
 		else if (a == "--tx-gain") par.tx_gain_db = float(std::atof(val()));
 		else if (a == "--tones") { if (std::sscanf(val(), "%f,%f", &cfg.tone_lo, &cfg.tone_hi) != 2) { std::fprintf(stderr, "bad --tones\n"); return 2; } }
-		else if (a == "--mylevel") mylevel = std::max(1, std::min(3, std::atoi(val())));
+		else if (a == "--mylevel") mylevel = std::max(1, std::min(4, std::atoi(val())));
 		else if (a == "--listen") { if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) par.listen = !std::strcmp(argv[++i], "on"); else par.listen = 1; }
 		else if (a == "--peer-marker") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --peer-marker %s (on or off)\n", v.c_str()); return 2; } peer_marker = v == "on"; }
 		else if (a == "--alc-warn") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --alc-warn %s (on or off)\n", v.c_str()); return 2; } alc_warn = v == "on"; }
@@ -698,6 +698,7 @@ int main(int argc, char **argv)
 	for (auto &c : cfg.mycall) c = char(std::toupper(uint8_t(c)));
 	cfg.allow_p3 = mylevel >= 3;
 	cfg.p1_only = mylevel == 1;
+	cfg.allow_gqtor = mylevel == 4;
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
 	std::printf("signum %s: %s, %s\n", SIGNUM_VERSION, cfg.mycall.c_str(), fifo ? "FIFO link" : alsa.c_str());
 

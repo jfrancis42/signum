@@ -11,7 +11,7 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | Option | Default | What it does |
 |---|---|---|
 | `--call CALL` | `N0CALL` | your call sign (MYcall) |
-| `--mylevel 1\|2\|3` | 3 | the highest mode: P1, P2 or P3 (MYLevel) |
+| `--mylevel 1\|2\|3\|4` | 3 | the highest mode: P1, P2, P3, or 4 = P3 + GQTor (Signum-to-Signum, ALPHA) (MYLevel) |
 | `--tones LO,HI` | `1400,1600` | the FSK tone pair (TONES 4) |
 | `--listen [on\|off]` | on | Listen mode at start (Listen): other stations' links decoded and shown while idle, as on the reference unit; `off` saves CPU ([Modes](modes.md#listen-mode-monitoring)); a bare `--listen` is `on` |
 | `--allow-calls LIST` | (any) | answer **incoming** calls only from these stations: a comma-separated list of call signs (the SSID is ignored, so `N0ABC` matches `N0ABC-7`). A call from any other station is answered (the modem has by then) and the link is dropped at once, logged `[allow] ... refused`. Empty (the default) answers any caller. Your own outgoing calls are never affected. A simple gate for an unattended, internet-reachable station |

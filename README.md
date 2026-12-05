@@ -225,9 +225,10 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   built-in interference mitigation (impulse blanking and per-carrier
   carrier cancellation), and a wide adaptive speed ladder. It falls back to
   P1/P2/P3 automatically with hardware modems, so it never breaks
-  compatibility. `mylevel` caps the GQTor speed level exactly as it does for
-  PACTOR. **GQTor is ALPHA in this release and is DISABLED by default** —
-  enable it with **`GQTor 1`** in the console (`GQTor 0` turns it back off)
+  compatibility. `MYLevel 4` is the level that allows GQTor (`MYLevel 3`
+  and below keep a link PACTOR-only, as on a reference modem), and `GQMax N`
+  caps the GQTor speed level. **GQTor is ALPHA in this release and is DISABLED by default** —
+  enable it with **`GQTor 1`** (or `MYLevel 4`) in the console (`GQTor 0` turns it back off)
   or the GQTor toggle in the web GUI (also off by default). See
   [GQTor](docs/md/gqtor.md). *Projected* performance (design targets, not yet
   on-air-verified): roughly **2× PACTOR-4** — gross ~10–12 kbps and, with

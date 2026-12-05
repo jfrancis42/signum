@@ -61,13 +61,29 @@ inline const std::vector<ModeDef> &registry()
 // to decode in real time (a known Pi 4 concern). They stay in the registry for the roadmap deep-floor work but
 // are left out of the advertised ladder so they are never selected and then fail. Set GQTOR_WEAK_RUNGS=1 to
 // advertise them anyway (development/testing only). The usable ladder is thus SL5..SL12.
-inline std::vector<int> supported_ids()
+//
+// max_sl (GQMax): the fastest SL this station will run, 0 = no cap. Applied HERE, to what we advertise, so
+// the negotiated intersection (agree) holds it at BOTH ends with no new on-air signalling: the peer never
+// sees, and so never climbs to, a rung above our cap.
+inline std::vector<int> supported_ids(int max_sl = 0)
 {
 	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
+	const auto &r = registry();
 	std::vector<int> v;
-	for (const auto &m : registry())
-		if (weak || std::strcmp(m.profile, "weak") != 0) v.push_back(m.id);
+	for (size_t i = 0; i < r.size(); i++)
+		if ((weak || std::strcmp(r[i].profile, "weak") != 0) && (max_sl <= 0 || int(i) < max_sl)) v.push_back(r[i].id);
 	return v;
+}
+
+// The slowest SL number the advertised ladder can be capped at and still hold a rung (GQMax's lower bound):
+// SL5 normally (SL1-SL4 are not advertised), SL1 with GQTOR_WEAK_RUNGS.
+inline int min_max_sl()
+{
+	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
+	const auto &r = registry();
+	for (size_t i = 0; i < r.size(); i++)
+		if (weak || std::strcmp(r[i].profile, "weak") != 0) return int(i) + 1;
+	return int(r.size());
 }
 
 // Highest-common-denominator: the intersection of two advertised id sets, ascending. Empty => no shared

@@ -143,16 +143,18 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		return "Mycall: >" + st().mycall() + "<\r\n";
 	}
 	if (abbrev(verb, "MYLEVEL", 3)) {
-		int l = st().p1_only() ? 1 : st().allow_p3() ? 3 : 2;
-		if (!num(arg, 1, 3, l)) return bad();
-		if (!arg.empty()) { st().set_allow_p3(l >= 3); st().set_p1_only(l == 1); }
+		// 1..3: the highest PACTOR level (as on the reference modem). 4: P3 AND GQTor (the Signum-only level above
+		// P3, ALPHA) — MYLevel 4 and GQTor 1 are the same switch, so MYLevel 3 (or lower) also turns GQTor off.
+		int l = st().p1_only() ? 1 : !st().allow_p3() ? 2 : st().allow_gqtor() ? 4 : 3;
+		if (!num(arg, 1, 4, l)) return bad();
+		if (!arg.empty()) { st().set_allow_p3(l >= 3); st().set_p1_only(l == 1); st().set_allow_gqtor(l == 4); }
 		return "*** HIGHEST POSSIBLE PACTOR LINK LEVEL: " + std::to_string(l) + "\r\n*** LINK LEVEL OF ACTUAL/LAST LINK: " +
 		       std::to_string(sh_.last_level) + "\r\n";
 	}
 	if (abbrev(verb, "GQTOR", 2)) {
 		int v = st().allow_gqtor() ? 1 : 0;
 		if (!num(arg, 0, 1, v)) return bad();
-		if (!arg.empty()) st().set_allow_gqtor(v == 1);
+		if (!arg.empty()) { st().set_allow_gqtor(v == 1); if (v == 1) { st().set_allow_p3(true); st().set_p1_only(false); } }   // = MYLevel 4 (GQTor rides on P3)
 		return std::string("*** GQTOR (Signum-to-Signum, ALPHA): ") + (st().allow_gqtor() ? "ENABLED" : "DISABLED (default)") + "\r\n";
 	}
 	if (abbrev(verb, "GQCHAT", 3)) {
@@ -160,6 +162,16 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		if (!num(arg, 0, 1, v)) return bad();
 		if (!arg.empty()) st().set_gqtor_chat(v == 1);
 		return std::string("*** GQCHAT (GQTor low-latency chat profile): ") + (st().gqtor_chat() ? "ON (robust rung, low latency)" : "OFF (bulk/throughput, default)") + "\r\n";
+	}
+	if (abbrev(verb, "GQMAX", 3)) {
+		// The fastest GQTor rung (SL number) this station will run; 0 = no cap. It caps the ladder we advertise,
+		// so it takes effect from the next link (the agreed ladder is fixed per link).
+		const int lo = signum::gqtor::min_max_sl(), hi = int(signum::gqtor::registry().size());
+		int v = st().gqtor_max();
+		if (!num(arg, 0, hi, v) || (v != 0 && v < lo)) return bad();
+		if (!arg.empty()) st().set_gqtor_max(v);
+		const int m = st().gqtor_max();
+		return std::string("*** GQMAX (fastest GQTor rung, from the next link): ") + (m == 0 ? "no cap (SL" + std::to_string(hi) + ", default)" : "SL" + std::to_string(m)) + "\r\n";
 	}
 	if (abbrev(verb, "GQWINDOW", 3)) {
 		int v = st().gqtor_window();
@@ -354,7 +366,7 @@ std::string HostIface::help()
 	return "Command key words:\r\n==================\r\n"
 	       "ALCwarn   BKchr     CHOBell   CHOchr    CMsg      Connect   CONType   CPUadapt\r\n"
 	       "CPULoad   CSDelay   CWid      CYcle     DAte      DD        Discon    ESCchr\r\n"
-	       "FSKAmpl   GQTor     GQChat    Help      ICPower   Listen    MARk      MAXDown   MAXError\r\n"
+	       "FSKAmpl   GQTor     GQChat    GQMax     Help      ICPower   Listen    MARk      MAXDown   MAXError\r\n"
 	       "MAXSum    "
 	       "MAXTry    MAXUp     MOde      MYcall    MYLevel   PDTimer   PDuplex   PEERmark\r\n"
 	       "PSKAmpl   PTChn     Qrt       QRTChr    REMote    RESTart   SPAce     STatus\r\n"

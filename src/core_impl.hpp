@@ -237,7 +237,7 @@ private:
 		peer_begin();
 		if (!sh_.peer.due() || !st().link_up() || !(host_text || st().sending())) return;
 		const std::string mb = PeerId::marker_body(version_,
-		    st().allow_gqtor() ? signum::gqtor::supported_ids() : std::vector<int>{});
+		    st().allow_gqtor() ? signum::gqtor::supported_ids(st().gqtor_max()) : std::vector<int>{});
 		st().send_si(mb, /*priority=*/true);           // jump the marker ahead of any queued bulk host text
 		sh_.peer.sent();
 		last_marker_send_t_ = last_t_;

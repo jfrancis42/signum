@@ -38,6 +38,7 @@ void crypto_usage(FILE *f)
 	    "                         takeover after the check is NOT detected. No extra effect with encryption on\n"
 	    "  --encryption-wait S    the capability record and the handshake, each at most S s (10-600, default 60)\n"
 	    "  --encryption-compression on|off  compress before encrypting (zstd, Signum to Signum only; default on)\n"
+	    "  --plaintext-compression on|off  compress a plain (unencrypted) Signum-to-Signum link too (ALPHA; default off)\n"
 	    "  --key-dir DIR          the encryption keys (default ~/.config/signum/keys); one Signum per\n"
 	    "                         directory (it is locked while Signum runs)\n"
 	    "  --keygen               make this station's key pair (if it has none), print the public key, exit\n"
@@ -58,6 +59,7 @@ bool crypto_arg(const std::string &a, const std::function<const char *()> &val, 
 	if (a == "--encryption-trust") { o.trust = val(); Trust t; if (!parse_trust(o.trust, t)) bad("stored, tofu or verified"); return true; }
 	if (a == "--encryption-wait") { const char *v = val(); char *e = nullptr; o.wait_s = std::strtod(v, &e); if (e == v || *e || o.wait_s < 10 || o.wait_s > 600) bad("10-600 s"); return true; }
 	if (a == "--encryption-compression") { o.compression = val(); if (o.compression != "on" && o.compression != "off") bad("on or off"); return true; }
+	if (a == "--plaintext-compression") { o.compression_plain = val(); if (o.compression_plain != "on" && o.compression_plain != "off") bad("on or off"); return true; }
 	if (a == "--key-dir") { o.key_dir = val(); return true; }
 	if (a == "--keygen") { o.keygen = true; return true; }
 	if (a == "--show-key") { o.show_key = true; return true; }
@@ -106,6 +108,7 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 	c.cfg.sign = o.sign == "on";
 	c.cfg.wait_s = o.wait_s;
 	c.cfg.compress = o.compression == "on";
+	c.cfg.compress_plain = o.compression_plain == "on";
 	if (o.encryption == "on") {
 		if (upper(o.ack) != kAck) {
 			std::fprintf(stderr, "%s\n%s\nRefusing to start: --encryption on needs --encryption-ack %s the first time (it is then stored as encryption-ack = %s in the settings file).\n",

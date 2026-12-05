@@ -134,7 +134,7 @@ std::string CryptoControl::command_(const std::string &arg_in)
 	auto res = [&](const std::string &e, const std::string &good) { return e.empty() ? ok(good) : err(e); };
 	auto crlf = [](std::string t) { std::string o; for (char c : t) { if (c == '\n') o += "\r\n"; else o += c; } return o; };
 	if (s0 == "STATUS") {
-		std::string t = ok(std::string("encryption ") + (cfg.on ? "ON" : cfg.otp ? "off, OTP (one-time pad) ON" : cfg.verify ? "off, identity check (verify) ON" : "off") + ", sign " + (cfg.sign ? "on" : "off") + ", trust " + trust_name(cfg.trust) + " (encryption) / " + trust_name(cfg.vtrust) + " (verify), wait " + std::to_string(int(cfg.wait_s)) + " s, compression " + (cfg.compress ? "on" : "off") + ", keys in " + keys.dir() + (cfg.otp ? ", pads in " + otp::pads_root(cfg.pad_dir) : ""));
+		std::string t = ok(std::string("encryption ") + (cfg.on ? "ON" : cfg.otp ? "off, OTP (one-time pad) ON" : cfg.verify ? "off, identity check (verify) ON" : "off") + ", sign " + (cfg.sign ? "on" : "off") + ", trust " + trust_name(cfg.trust) + " (encryption) / " + trust_name(cfg.vtrust) + " (verify), wait " + std::to_string(int(cfg.wait_s)) + " s, compression " + (cfg.compress ? "on" : "off") + ", plaintext-compression " + (cfg.compress_plain ? "on" : "off") + ", keys in " + keys.dir() + (cfg.otp ? ", pads in " + otp::pads_root(cfg.pad_dir) : ""));
 		t += ok("link: " + link.status_line());
 		t += ok(keys.has_key() ? "this station's key: " + fingerprint(keys.me().pub) : std::string("this station has no key pair (CRYPTO KEYGEN)"));
 		t += ok(std::to_string(keys.peers().size()) + " known stations, " + std::to_string(keys.received().size()) + " keys received over the air waiting, " + std::to_string(keys.psks().size()) + " pre-shared keys");
@@ -184,6 +184,12 @@ std::string CryptoControl::command_(const std::string &arg_in)
 		cfg.compress = s1 == "ON";
 		if (link.changed) link.changed();
 		return ok(std::string("compression ") + (cfg.compress ? "on: records are compressed (zstd) when the other Signum offers it too" : "off: records go uncompressed") + " (from the next link)");
+	}
+	if (s0 == "PLAINCOMPRESS") {
+		if (s1 != "ON" && s1 != "OFF") return err("PLAINCOMPRESS ON or PLAINCOMPRESS OFF");
+		cfg.compress_plain = s1 == "ON";
+		if (link.changed) link.changed();
+		return ok(std::string("plaintext compression ") + (cfg.compress_plain ? "ON (ALPHA): a plain Signum-to-Signum link compresses (zstd+dict) with no encryption; a non-Signum peer falls back to uncompressed" : "off (default): plain links are uncompressed") + " (from the next link)");
 	}
 	if (s0 == "WAIT") {
 		const int v = std::atoi(s1.c_str());
@@ -320,7 +326,7 @@ std::string CryptoControl::status_json() const
 	std::string j = "{\"available\":true,\"on\":" + std::string(cfg.on ? "true" : "false") + ",\"protection\":" + q(cfg.mode_name()) + ",\"sign\":" + (cfg.sign ? "true" : "false") +
 	                ",\"verify_trust\":" + q(trust_name(cfg.vtrust)) + ",\"ack\":" + q(kAck) + ",\"ack_stored\":" + (acked() ? "true" : "false") + ",\"warning\":" + q(kLegalWarning) +
 	                ",\"not_compatible\":" + q(kNotCompatible) + ",\"no_plain\":" + q(kNoPlainFallback) +
-	                ",\"trust\":" + q(trust_name(cfg.trust)) + ",\"compress\":" + (cfg.compress ? "true" : "false") + ",\"wait_s\":" + std::to_string(int(cfg.wait_s)) + ",\"key_dir\":" + q(keys.dir()) + ",\"key_dir_locked\":" + (keys.locked() ? "true" : "false") + ",\"key_dir_error\":" + q(keys.locked() ? "" : keys.lock_error()) +
+	                ",\"trust\":" + q(trust_name(cfg.trust)) + ",\"compress\":" + (cfg.compress ? "true" : "false") + ",\"compress_plain\":" + (cfg.compress_plain ? "true" : "false") + ",\"wait_s\":" + std::to_string(int(cfg.wait_s)) + ",\"key_dir\":" + q(keys.dir()) + ",\"key_dir_locked\":" + (keys.locked() ? "true" : "false") + ",\"key_dir_error\":" + q(keys.locked() ? "" : keys.lock_error()) +
 	                ",\"have_key\":" + (keys.has_key() ? "true" : "false") + ",\"fingerprint\":" + q(keys.has_key() ? fingerprint(keys.me().pub) : "") +
 	                ",\"public_block\":" + q(keys.has_key() ? keys.public_block(mycall ? mycall() : "") : "");
 	j += ",\"peers\":[";
@@ -361,6 +367,7 @@ std::string CryptoControl::request_(const jsonm::Value &v)
 		if (e.empty() && v.has("trust")) { Trust t; if (parse_trust(v.str("trust"), t)) cfg.trust = t; else e = "trust: stored, tofu or verified"; }
 		if (e.empty() && v.has("verify_trust")) { Trust t; if (parse_trust(v.str("verify_trust"), t)) cfg.vtrust = t; else e = "verify_trust: stored, tofu or verified"; }
 		if (e.empty() && v.has("compress")) { const jsonm::Value *x = v.get("compress"); if (x && x->kind == jsonm::Value::BOOL) cfg.compress = x->b; else e = "compress: true or false"; }
+		if (e.empty() && v.has("compress_plain")) { const jsonm::Value *x = v.get("compress_plain"); if (x && x->kind == jsonm::Value::BOOL) cfg.compress_plain = x->b; else e = "compress_plain: true or false"; }
 		if (e.empty() && v.has("wait_s")) { const double s = v.num("wait_s"); if (s >= 10 && s <= 600) cfg.wait_s = s; else e = "wait_s: 10-600"; }
 		if (link.changed) link.changed();
 		return done(e, "ok");

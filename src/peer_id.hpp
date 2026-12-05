@@ -47,9 +47,10 @@ public:
 	// The marker's body: the capability record with the product and version; plus the GQTor capability
 	// (supported mode-ids `g` and timing class `t`) when GQTor is enabled, so GQTor is negotiated in
 	// plaintext (empty gqtor => the tags are omitted and the marker is exactly as before).
-	static std::string marker_body(const std::string &version, const std::vector<int> &gqtor = {}, const std::string &timing = "")
+	static std::string marker_body(const std::string &version, const std::vector<int> &gqtor = {}, const std::string &timing = "", bool heard = false)
 	{
 		Caps c;
+		c.heard = heard;
 		c.product = "Signum";
 		c.version = version;
 		c.gqtor = gqtor;
@@ -88,9 +89,11 @@ public:
 	}
 	bool si(const std::string &body)
 	{
-		if (!begun_ || plevel_ < 2 || kind_ == SIGNUM) return false;
+		if (!begun_ || plevel_ < 2) return false;
 		const Caps c = parse_caps(body);
 		if (!c.valid || c.product != "Signum") return false;
+		if (c.heard) peer_heard_us_ = true;
+		if (kind_ == SIGNUM) return false;           // a repeat: only its "heard you" counts
 		kind_ = SIGNUM;
 		version_ = c.version;
 		peer_gqtor_ = c.gqtor;
@@ -99,6 +102,8 @@ public:
 	}
 
 	Kind kind() const { return kind_; }
+	// The other station's record said it has received ours (h1): ours need not be sent again on this link.
+	bool peer_heard_us() const { return peer_heard_us_; }
 	const std::string &version() const { return version_; }   // the other Signum's version, from its record
 	const std::vector<int> &peer_gqtor() const { return peer_gqtor_; }   // GQTor mode-ids the peer advertised
 	const std::string &peer_timing() const { return peer_timing_; }      // peer timing class ("r"/"t"/"")
@@ -130,7 +135,7 @@ public:
 	explicit PeerId(bool m) : marker(m) {}
 
 private:
-	bool begun_ = false, marker_link_ = false, due_ = false, record_ = false;
+	bool begun_ = false, marker_link_ = false, due_ = false, record_ = false, peer_heard_us_ = false;
 	int plevel_ = 0;
 	size_t chars_ = 0;
 	Kind kind_ = NONE;

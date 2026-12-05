@@ -20,8 +20,11 @@ std::string caps_body(const Caps &c)
 		b += ";c";
 		for (size_t i = 0; i < c.comp.size(); i++) b += (i ? "," : "") + c.comp[i];
 	}
-	if (!c.gqtor.empty()) b += ";g" + caps_list(c.gqtor);
+	// G, not g: the GQTor frame header changed (2026-12-05, 13-bit length). An older alpha build reads only
+	// `g`, skips `G` as an unknown tag, and so never agrees on GQTor with this one.
+	if (!c.gqtor.empty()) b += ";G" + caps_list(c.gqtor);
 	if (!c.timing.empty()) b += ";t" + c.timing;
+	if (c.heard) b += ";h1";
 	return b.substr(0, kCapsMaxBody);
 }
 
@@ -59,8 +62,9 @@ Caps parse_caps(const std::string &b)
 		else if (t == 'k') c.has_static = v.find('s') != std::string::npos;
 		else if (t == 'q') c.psk_id = v;
 		else if (t == 'c') c.comp = split_list(v);
-		else if (t == 'g') { if (!nums(v, c.gqtor)) return c; }
+		else if (t == 'G') { if (!nums(v, c.gqtor)) return c; }   // `g` (the old frame format) is skipped
 		else if (t == 't') c.timing = v;
+		else if (t == 'h') c.heard = v == "1";
 		// other tags: a newer station's; skipped
 	}
 	c.valid = !c.product.empty();

@@ -138,10 +138,37 @@ private:
 	std::vector<float> buf_, tmpl_;
 };
 
+// Find the chirp: the offset in [0, last] of the best normalized correlation with `tmpl` (pre samples, energy
+// te). Two shortcuts keep this from correlating at every sample of a multi-second snapshot (it cost 330-480 ms
+// per burst on the link, 2026-12-05, most of the turnaround): offsets whose window is near-silent are skipped
+// (window energy from a prefix sum, no dot product), and the search stops one chirp-length past the first peak
+// over the detection threshold — a burst's chirp is at its front, and noise alone scores ~0.03, so the first
+// peak over 0.35 is the chirp; its best alignment lies within the next chirp-length.
+inline void chirp_search(const std::vector<float> &buf, const std::vector<float> &tmpl, double te, long pre, long last,
+                         double &best, long &bestoff, double thresh = 0.35)
+{
+	best = 0; bestoff = -1;
+	if (last < 0) return;
+	std::vector<double> cum(buf.size() + 1, 0.0);
+	for (size_t i = 0; i < buf.size(); i++) cum[i + 1] = cum[i] + double(buf[i]) * double(buf[i]);
+	double emax = 0;
+	for (long off = 0; off <= last; off += pre / 4 > 0 ? pre / 4 : 1) emax = std::max(emax, cum[size_t(off + pre)] - cum[size_t(off)]);
+	const double efloor = emax * 1e-4;              // 40 dB below the loudest window: silence or the far noise floor
+	for (long off = 0; off <= last; off++) {
+		const double be = cum[size_t(off + pre)] - cum[size_t(off)];
+		if (be <= efloor) continue;
+		double dot = 0;
+		for (long i = 0; i < pre; i++) dot += double(buf[size_t(off + i)]) * double(tmpl[size_t(i)]);
+		const double nc = std::fabs(dot) / std::sqrt(be * te);
+		if (nc > best) { best = nc; bestoff = off; }
+		if (best >= thresh && off > bestoff + pre) break;
+	}
+}
+
 // Stateless decode of a buffer: find the chirp by normalized correlation and decode the frame after it.
 // Returned `consumed` is how many leading samples the caller may drop (through the frame on success, or
 // enough to keep only a frame-sized tail on failure). Safe to run on a worker thread with its OWN Framer.
-struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; double corr = 0; };
+struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; double corr = 0; double snr_db = -99; };
 // Front-end mitigation before GQTor demod: blank impulsive QRN (time domain) and notch steady narrowband
 // QRM / PLC combs (frequency domain). Both conservative and in-place on a COPY (the caller's buffer is const).
 // Realistic HF is non-Gaussian — impulses and carriers wreck the LDPC's Gaussian-LLR assumption — so without
@@ -171,12 +198,7 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 	double te = 0; for (float v : tmpl) te += double(v) * v;
 	const long last = long(buf.size()) - need;
 	double best = 0; long bestoff = -1;
-	for (long off = 0; off <= last; off++) {
-		double dot = 0, be = 0;
-		for (long i = 0; i < pre; i++) { const double b = double(buf[size_t(off + i)]); dot += b * double(tmpl[size_t(i)]); be += b * b; }
-		const double nc = (be > 0) ? std::fabs(dot) / std::sqrt(be * te) : 0.0;
-		if (nc > best) { best = nc; bestoff = off; }
-	}
+	chirp_search(buf, tmpl, te, pre, last, best, bestoff);
 	r.corr = best;
 	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
 	const long fstart = bestoff + pre;
@@ -200,25 +222,28 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 	double te = 0; for (float v : tmpl) te += double(v) * v;
 	const long last = long(buf.size()) - need;
 	double best = 0; long bestoff = -1;
-	for (long off = 0; off <= last; off++) {
-		double dot = 0, be = 0;
-		for (long i = 0; i < pre; i++) { const double b = double(buf[size_t(off + i)]); dot += b * double(tmpl[size_t(i)]); be += b * b; }
-		const double nc = (be > 0) ? std::fabs(dot) / std::sqrt(be * te) : 0.0;
-		if (nc > best) { best = nc; bestoff = off; }
-	}
+	chirp_search(buf, tmpl, te, pre, last, best, bestoff);
 	r.corr = best;
 	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
 	long pos = bestoff + pre;
+	// Timing advance: demodulate each symbol a little EARLY inside its cyclic prefix. With multipath the chirp
+	// can lock onto a later path; the earlier path then reaches into the next symbol and the inter-symbol
+	// interference is an error floor that no SNR removes (64-QAM worst). Starting adv samples early keeps every
+	// path inside the prefix; the constant phase turn it causes per carrier is taken out by the pilots.
+	// Measured 2026-12-05 (atmos residential: 2 paths 1 ms apart, 0.5 Hz): at 22-30 dB SL9 73-77% -> 100% and
+	// SL10 50-60% -> 97-100% of blocks; no change on AWGN. Half the prefix: GQTOR_TADV=N overrides (samples).
+	static const long adv = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
 	for (int b = 0; b < maxblocks; b++) {
 		if (pos + body > long(buf.size())) break;
-		std::vector<float> win(buf.begin() + pos, buf.begin() + pos + body);
+		const long w0 = std::max(0L, pos - adv);
+		std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
 		auto o = fr.codec.decode(id, std::move(win));
 		if (!o.ok) break;   // a bad / non-converged block ends the burst (go-back-N). Do NOT advance `pos` past
 		                    // it: that window is noise past the burst, or the NEXT transmission's chirp, which
 		                    // must survive for the next decode. Consuming it here stranded the following burst
 		                    // (its blocks carry no chirp of their own), which — with every block wrongly reported
 		                    // ok — made the receiver eat whole bursts and the ARQ window barely advance.
-		Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best;
+		Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db;
 		r.blocks.push_back(std::move(d));
 		pos += body;
 	}

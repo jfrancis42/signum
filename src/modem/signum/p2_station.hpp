@@ -53,6 +53,7 @@
 #include "crc16.hpp"
 #include "fsk_discriminator.hpp"
 #include "compress.hpp"
+#include "gqtor_stream.hpp"
 #include "p2_codec.hpp"
 #include "p3_modem.hpp"
 #include "p3_rx.hpp"
@@ -454,7 +455,17 @@ public:
 	int64_t gqtor_snap_base_ = 0;            // raw_ index the in-flight snapshot started at
 	// ARQ state (connected mode): piggybacked seq/ack, go-back-N sliding window (window 1 = stop-and-wait)
 	int gqtor_tx_base_ = 0;                  // seq of the oldest unacked frame (window base); chunk 0 of gqtor_tx_pending_
-	int gqtor_rx_next_ = 0;                  // next in-order seq we expect from the peer (cumulative ack we send)
+	int gqtor_rx_next_ = 0;                  // frames delivered (for the log only: delivery is by stream offset)
+	// Stream offsets: delivery and acks go by BYTE position in the link's stream, not by frame count, so a frame
+	// re-cut at a new rung can never be taken for an old one (that corrupted text under flutter, 2026-12-05).
+	uint32_t gqtor_tx_off_ = 0;              // stream offset of gqtor_tx_pending_[0] (the oldest unacked byte)
+	uint32_t gqtor_tx_hi_ = 0;               // highest stream offset we have ever put in a frame (bounds a valid ack)
+	uint32_t gqtor_rx_off_ = 0;              // stream bytes delivered from the peer (the ack we send)
+	std::string gqtor_plain_;                // host text not yet packed into gqtor_tx_pending_'s records (gqtor_stream.hpp)
+	signum::gqtor::TextTx gqtor_stx_;      // the link's deflate stream, send side
+	signum::gqtor::TextRx gqtor_srx_;      // ...and receive side
+	bool gqtor_have_tx() const { return !gqtor_tx_pending_.empty() || !gqtor_plain_.empty(); }
+	void gqtor_pack() { if (!gqtor_plain_.empty()) { gqtor_stx_.pack(gqtor_plain_, gqtor_tx_pending_); gqtor_plain_.clear(); } }
 	std::string gqtor_tx_pending_;           // bytes queued to go out over GQTor (window base = byte 0)
 	std::deque<int> gqtor_sent_len_;         // byte length of each in-flight data frame, front = window base (so an ack erases exactly what that seq carried, not a fixed chunk)
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
@@ -468,11 +479,15 @@ public:
 	// peer has acked since the last data retransmit (a clean run = the current rung is carrying cleanly); a data
 	// retransmit resets it and bumps gqtor_retx_. gqtor_acked_bytes_ is the goodput numerator (payload delivered).
 	int gqtor_clean_run_ = 0;
+	int gqtor_rx_advice_ = 0;                 // the rung we advise the peer to send at (from the SNR of its last burst); rides in every frame
+	int gqtor_peer_advice_ = 0;               // the peer's advice for OUR sending rung (from its last frame)
+	int gqtor_peer_advice_run_ = 0;           // consecutive bursts carrying that same advice (a climb waits for 2)
+	double gqtor_rx_snr_db_ = -99;            // the lowest per-block SNR in the peer's last burst (status/log)
 	int gqtor_retx_ = 0;
 	int64_t gqtor_acked_bytes_ = 0;
 	// Rung change (approach A, confirmed switch). ALL inert unless a switch is pending/active, so the steady-state
 	// single-rung path is untouched. gqtor_switch_to_ != 0: a switch WE initiated is in flight — we drain the
-	// window, then send SWITCH(target) frames (len-field 0x7e) at the CURRENT rung until we hear the peer at the
+	// window, then send SWITCH(target) frames (kind kGqSwitch) at the CURRENT rung until we hear the peer at the
 	// target rung, then commit. gqtor_rung_alt_ + gqtor_rung_trial_until_: during the transition we decode incoming
 	// at BOTH {gqtor_mode_, gqtor_rung_alt_} so a lost SWITCH or a lost reply cannot desync us. See
 	// wip/gqtor-rung-adaptation.md.
@@ -482,8 +497,20 @@ public:
 	int64_t gqtor_rung_trial_until_ = 0;     // while > n_: trial-decode {gqtor_mode_, gqtor_rung_alt_}
 	bool gqtor_force_reply_ = false;         // a SWITCH arrived: reply (ack) at the new rung so the initiator hears us there
 	bool gqtor_switch_tested_ = false;       // GQTOR_SWITCH_TEST has fired its one-shot switch
-	static constexpr double kRungTrialS = 6.0;   // how long to keep the 2-rung transition trial after a switch step
-	static constexpr double kWindowBurstS = 3.0; // auto-window target: data seconds per over (amortises turnaround on every rung; short enough to never hog the half-duplex channel)
+	// A GQTor frame: [0] seq (log only), [1-2] stream offset of its data (low 16 bits), [3-4] ack: stream bytes
+	// delivered (low 16 bits), [5] bit 7 estab | bits 6-5 kind | bits 4-0 length high, [6] rung advice (a SWITCH's
+	// target), [7] length low, data, crc16. 13-bit length: a frame may hold several LDPC codewords.
+	static constexpr int kGqHdr = 10;            // bytes per GQTor frame outside the data
+	enum : int { kGqData = 0, kGqSwitch = 1, kGqQrt = 2 };
+	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
+	void gq_head(std::vector<uint8_t> &p, uint32_t off) const { p[1] = uint8_t(off >> 8); p[2] = uint8_t(off); p[3] = uint8_t(gqtor_rx_off_ >> 8); p[4] = uint8_t(gqtor_rx_off_); }
+	static uint8_t gq_flags(bool estab, int kind, int len) { return uint8_t((estab ? 0x80 : 0) | ((kind & 3) << 5) | ((len >> 8) & 0x1f)); }
+	static constexpr int kWindowMax = 40;
+	static constexpr int kCsDefers = 20;
+	static constexpr double kCeilingS = 60.0;   // a learned rung ceiling expires after this
+	static constexpr int kSwitchTries = 4;       // SWITCH frames before a rung change is abandoned (was 12: ~65 s lost per failed climb at a ~5 s over)         // carrier-sense deferrals (0.25-0.3 s each) before keying anyway: must cover a peer's full ~4 s over        // blocks per over at most (go-back-N: well inside the 8-bit sequence space)
+	static constexpr double kWindowBurstS = 4.0; // auto-window target: data seconds per over (amortises turnaround on every rung; short enough to never hog the half-duplex channel)
+	static constexpr double kRungTrialS = 7.0 + kWindowBurstS;   // must outlast the follower's reply, which can be a full ~kWindowBurstS over at the new rung (a fixed 6 s gave up just before a 4 s reply ended)   // how long to keep the 2-rung transition trial after a switch step
 	static constexpr double kFollowRevertS = 12.0; // a follower that followed a climb UP but got no progress reverts to the old rung after this long — BEFORE either 25 s watchdog fires, so the two ends can never march down in lockstep one rung apart
 	int gqtor_follow_revert_rung_ = 0;           // the rung to revert to if an upward climb-follow is never confirmed (0 = not following up); the initiator never left this rung, so reverting reconverges the link
 	int64_t gqtor_follow_at_ = 0;                // when we followed the climb UP (progress after this clears the revert)
@@ -496,6 +523,8 @@ public:
 	int gqtor_retx_run_ = 0;                 // consecutive data retransmits with NO window progress (reset when base advances)
 	int64_t gqtor_last_progress_ = 0;        // n_ when the send window (base) or the receive sequence last ADVANCED — the watchdog's "stuck" signal (a marginal rung decodes frames sporadically but makes no progress, so time-since-decode is the wrong signal; time-since-progress is right)
 	int gqtor_rung_ceiling_ = 0;             // learned ceiling: the rung the watchdog found unsustainable; the climb must stay strictly BELOW it so re-climb settles at the best sustainable rung instead of re-overshooting (0 = none)
+	int gqtor_ceiling_seen_ = 0;             // the ceiling value last seen by the adapt policy, and when it was set (for kCeilingS)
+	int64_t gqtor_ceiling_at_ = 0;
 	int gqtor_w_cap_ = 0;                    // self-adjusting window cap (0 = no cap = full auto). The FIRST-LINE back-off: on retransmits, shrink the window (sender-side only, NO handshake/bootstrapping — the receiver just decodes fewer blocks), which shortens bursts and cuts half-duplex collisions. Only when W is already 1 and still failing is the (hard, coordinated) rung drop used. Grows back on a sustained clean run. Reset to full on a rung change.
 	int64_t gqtor_last_decode_ = 0;          // n_ of the last successful block decode; when stale (decode-starved) the receiver widens its trial toward robust rungs to catch a back-off SWITCH sent there
 	int gqtor_decode_fail_ = 0;              // consecutive burst decodes that produced NO valid frame (reset on any success): a MARGINAL rung decodes sporadically so it is not "starved", but these failures are the cue to widen the trial and catch the peer's back-off SWITCH
@@ -526,9 +555,9 @@ public:
 	// ref=-4). Bounded, so a wedged carrier sense cannot silence us forever.
 	void gqtor_reply_or_defer()
 	{
-		if (gqtor_channel_busy() && gqtor_cs_defer_ < 6) { gqtor_cs_defer_++; schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
+		if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
 		gqtor_cs_defer_ = 0;
-		gqtor_arq_tx(n_ + samples(0.15));
+		gqtor_arq_tx(n_ + samples(0.08));
 	}
 	bool gqtor_estab_ = false;               // a valid GQTor frame has arrived from the peer: the GQTor link is confirmed up
 	bool gqtor_peer_estab_ = false;          // the peer's frame says IT has heard US (its "established" flag): stop re-acking
@@ -548,6 +577,7 @@ public:
 	bool gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id);   // process one decoded peer frame (ack slide + in-order deliver); id = the rung it decoded at
 	void gqtor_send_switch(int64_t at);      // send one SWITCH(gqtor_switch_to_) control frame at the current rung
 	void gqtor_request_rung(int id);         // begin a confirmed switch to rung `id` (the policy / a test trigger calls this)
+	void gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br);   // the peer burst's SNR -> our rung advice
 	int gqtor_eff_window();            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
 	void gqtor_qrt();                        // QRT on a GQTor link: tell the peer to disconnect, then tear down
 	bool caller() const { return master_; }         // we called (valid while/after a link)

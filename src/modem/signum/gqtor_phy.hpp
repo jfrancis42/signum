@@ -77,9 +77,27 @@ struct Phy {
 		np = p;
 	}
 
-	// encode one LDPC codeword of `code` as M-QAM onto the grid -> real waveform
-	std::vector<float> encode(const Ldpc &code, const Qam &q, const std::vector<uint8_t> &info) const {
-		auto cw = code.encode(info); const int ncoded = code.n, b = q.b;
+	// Where coded bit i of codeword m sits in the K-codeword stream. Rotated by i: a plain i*K + m puts every
+	// codeword on the SAME bit positions of the QAM symbol, and at 256-QAM codeword 0 then got the two MSBs and
+	// codeword 3 the two LSBs (measured 2026-12-05: codeword 0 decoded 6 dB below codeword 3, so the block, which
+	// needs all four, lost ~4 dB to K = 1). Rotating gives every codeword every bit position equally.
+	static size_t slot(int i, int m, int K) { return size_t(i) * size_t(K) + size_t((m + i) % K); }
+
+	// encode K LDPC codewords of `code` (info = K x code.k bits, in codeword order) as M-QAM onto ONE grid ->
+	// real waveform. The K codewords share the grid's pilots and are bit-interleaved (coded bit i of codeword m
+	// at slot(i, m, K)), so every codeword is spread over the whole grid: less pilot and padding overhead per
+	// codeword than K separate grids, and more time/frequency diversity against a fade. K = 1 is the old layout.
+	std::vector<float> encode(const Ldpc &code, const Qam &q, const std::vector<uint8_t> &info, int K = 1) const {
+		if (K < 1) K = 1;
+		std::vector<uint8_t> cw(size_t(code.n) * size_t(K));
+		for (int m = 0; m < K; m++) {
+			std::vector<uint8_t> part(info.begin() + std::min(info.size(), size_t(m) * size_t(code.k)),
+			                          info.begin() + std::min(info.size(), size_t(m + 1) * size_t(code.k)));
+			part.resize(size_t(code.k), 0);
+			const auto c1 = code.encode(part);
+			for (int i = 0; i < code.n; i++) cw[slot(i, m, K)] = c1[size_t(i)];
+		}
+		const int ncoded = code.n * K, b = q.b;
 		const int nsym = (ncoded + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
 		std::vector<std::vector<cd>> grid(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
@@ -96,14 +114,19 @@ struct Phy {
 		return y;
 	}
 
-	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; };
+	// snr_db: on a decoded block (ok), the measured SNR of its data symbols — decision-directed from the
+	// codeword itself (the decoded bits re-mapped to the symbols that were sent), so it is exact, not a guess
+	// from the pilots, and it includes everything that hurts the decode (noise, fading the estimate missed,
+	// distortion). The rung adaptation uses it to pick the rung the channel can hold. -99 when not decoded.
+	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; };
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
 	//   blank_sigma = impulse blanking (time-domain) for QRN: >0 zeroes samples whose |y| exceeds
 	//                 blank_sigma x the robust (MAD) noise estimate; 0 = off. Production gates this on
 	//                 detected impulse activity (blanking clean high-PAPR peaks hurts a little).
-	RxOut decode(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel = true, double blank_sigma = 0) const {
-		const int ncoded = code.n, b = q.b; const int nsym = (ncoded + b - 1) / b;
+	RxOut decode(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel = true, double blank_sigma = 0, int K = 1) const {
+		if (K < 1) K = 1;
+		const int ncoded = code.n * K, b = q.b; const int nsym = (ncoded + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
 		// time-domain impulse blanking (before demod, where impulses are localized)
 		if (blank_sigma > 0 && !y.empty()) {
@@ -178,16 +201,46 @@ struct Phy {
 				for (int j = 0; j < q.hi; j++) { int i0 = s * b + j; if (i0 < ncoded) llr[size_t(i0)] = ill[size_t(j)]; }
 				for (int j = 0; j < q.hq; j++) { int i1 = s * b + q.hi + j; if (i1 < ncoded) llr[size_t(i1)] = qll[size_t(j)]; }
 			}
-			return code.decode(llr, 50);
+			return llr;
 		};
-		auto r = run(hinterp);                                   // interp if enabled (fading + clean)
-		if (hinterp && !r.ok) { auto r2 = run(false); if (r2.ok) r = r2; }   // interp's LDPC did not converge: fall back to the floor-robust average
+		// De-interleave and decode each of the K codewords; the block is ok only if all K converge. hard is
+		// re-interleaved (grid order) for the SNR measurement below; info is the K codewords' info in order.
+		struct Multi { bool ok = true; int iters = 0; std::vector<uint8_t> hard, info; };
+		auto decode_all = [&](const std::vector<double> &llr) {
+			Multi M; M.hard.assign(size_t(ncoded), 0);
+			for (int m = 0; m < K; m++) {
+				std::vector<double> l1(size_t(code.n));
+				for (int i = 0; i < code.n; i++) l1[size_t(i)] = llr[slot(i, m, K)];
+				const auto r1 = code.decode(l1, 50);
+				M.ok = M.ok && r1.ok; M.iters = std::max(M.iters, r1.iters);
+				for (int i = 0; i < code.n && i < int(r1.hard.size()); i++) M.hard[slot(i, m, K)] = r1.hard[size_t(i)];
+				const auto inf = code.extract_info(r1.hard);
+				M.info.insert(M.info.end(), inf.begin(), inf.end());
+			}
+			return M;
+		};
+		bool used_interp = hinterp;
+		auto r = decode_all(run(hinterp));                       // interp if enabled (fading + clean)
+		if (hinterp && !r.ok) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
 		// Report the REAL LDPC convergence (syndrome satisfied), not an unconditional success. find_decode_burst
 		// relies on this to stop a multi-block burst at its true end (a non-converged block is noise past the
 		// burst, or the next transmission's chirp); forcing ok=true made it grind every block to garbage and
 		// leaned entirely on the outer CRC. A satisfied syndrome is a reliable positive; the CRC still guards
 		// delivery. extract_info is still returned for the CRC/ARQ layer to judge on its own.
-		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = code.extract_info(r.hard); return o;
+		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = r.info;
+		if (r.ok && int(r.hard.size()) >= ncoded) {
+			double ps = 0, pe = 0;
+			std::vector<uint8_t> grp(size_t(b), 0);
+			for (int s = 0; s < nsym; s++) {
+				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = idx < ncoded ? r.hard[size_t(idx)] : 0; }
+				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
+				const cd h = used_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
+				const cd x = h * q.map(grp.data());
+				ps += std::norm(x); pe += std::norm(z[size_t(p)][size_t(k)] - x);
+			}
+			o.snr_db = 10.0 * std::log10((ps + 1e-30) / (pe + 1e-30));
+		}
+		return o;
 	}
 };
 

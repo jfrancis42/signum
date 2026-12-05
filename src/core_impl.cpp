@@ -128,9 +128,14 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 	// Signum and no GQTor upgrade could happen (the full-duplex loopback decodes from t=0 and never hit
 	// this). Re-arm it, bounded, until we have identified the peer or the upgrade engages, so a first marker
 	// lost to the link's stabilisation gap is retried on a later over.
-	if (st().link_up() && sh_.peer.marker_link() && !sh_.peer.due()
+	// An h1 marker of ours that the peer has ACKNOWLEDGED (everything we sent is acked) needs no answer to
+	// count as delivered: re-sending it kept the slave holding the turn ~4 s on every link (2026-12-05).
+	if (sent_heard_ && !heard_acked_ && st().link_up() && st().sending() && !sh_.peer.due()
+	    && st().tx_unsent() == 0 && st().tx_unacked() == 0)
+		heard_acked_ = true;
+	if (st().link_up() && sh_.peer.marker_link() && !sh_.peer.due() && !heard_acked_
 	    && marker_tries_ < kMarkerMaxTries && last_t_ - last_marker_send_t_ > kMarkerRetryS
-	    && !st().gqtor_active()
+	    && !st().gqtor_active() && !(sh_.peer.peer_heard_us() && sent_heard_)   // until both know: they have ours, and ours told them we have theirs
 	    && !(sh_.peer.kind() == PeerId::SIGNUM && sh_.peer.peer_gqtor().empty()))
 		sh_.peer.rearm();
 	peer_marker(false);                          // the marker, once we hold the sending direction
@@ -144,14 +149,26 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 	// times and never once GQTor is active or the marker has gone out.
 	if (st().link_up() && st().allow_gqtor() && !st().sending() && !st().gqtor_active()
 	    && sh_.peer.marker_link() && sh_.peer.due()
-	    && sh_.peer.kind() == PeerId::SIGNUM && !sh_.peer.peer_gqtor().empty()
-	    && bk_marker_tries_ < kBkMarkerMaxTries && last_t_ - last_bk_req_t_ > kBkMarkerRetryS) {
+	    && sh_.peer.kind() == PeerId::SIGNUM && !sh_.peer.peer_gqtor().empty() && !sh_.peer.peer_heard_us()
+	    && bk_marker_tries_ < kBkMarkerMaxTries && last_t_ - last_bk_req_t_ > (sent_heard_ ? 15.0 : kBkMarkerRetryS)) {   // our h1 marker already out: its answer is probably on the way, so wait longer before turning the link round again
 		if (st().changeover_key(fmodem::P1Station::KEY_BK)) {
 			last_bk_req_t_ = last_t_;
 			bk_marker_tries_++;
 			log_line("[gqtor] breaking in to send our capability marker so the master can upgrade [try " + std::to_string(bk_marker_tries_) + "]\n", last_t_);
+			bk_marker_turn_ = true;
 		}
 	}
+	// ...and hand the turn straight back once the marker is out and acknowledged and we have nothing else to
+	// say. Without this the station that broke in only for its marker held the sending direction with idle
+	// packets while the other station's text waited (300 s in the simulator); the master's own marker break-in
+	// used to give it back by accident, at the cost of a break-in ping-pong of ~20 s on every link.
+	if (bk_marker_turn_ && st().link_up() && st().sending() && !sh_.peer.due()
+	    && st().tx_unsent() == 0 && st().tx_unacked() == 0) {
+		bk_marker_turn_ = false;
+		if (st().changeover_key(fmodem::P1Station::KEY_CHO))
+			log_line("[gqtor] capability marker delivered; handing the turn back\n", last_t_);
+	}
+	if (!st().link_up()) bk_marker_turn_ = false;
 	for (auto &h : hosts_) h.second->deliver(r, ev);
 	// The order every client sees: a link coming up, then the text received in this pass (it belongs to
 	// that link: e.g. the caller's first text in its set-up packet, taken at link set-up), then a link

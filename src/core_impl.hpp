@@ -231,14 +231,18 @@ private:
 		marker_tries_ = 0;
 		last_bk_req_t_ = -100;                       // fresh link: the slave's break-in-to-send-marker logic too
 		bk_marker_tries_ = 0;
+		sent_heard_ = false;
+		heard_acked_ = false;
 	}
 	void peer_marker(bool host_text)
 	{
 		peer_begin();
 		if (!sh_.peer.due() || !st().link_up() || !(host_text || st().sending())) return;
 		const std::string mb = PeerId::marker_body(version_,
-		    st().allow_gqtor() ? signum::gqtor::supported_ids(st().gqtor_max()) : std::vector<int>{});
+		    st().allow_gqtor() ? signum::gqtor::supported_ids(st().gqtor_max()) : std::vector<int>{}, "",
+		    sh_.peer.kind() == PeerId::SIGNUM);   // h1: we already have theirs, so they can stop re-sending
 		st().send_si(mb, /*priority=*/true);           // jump the marker ahead of any queued bulk host text
+		if (sh_.peer.kind() == PeerId::SIGNUM) sent_heard_ = true;
 		sh_.peer.sent();
 		last_marker_send_t_ = last_t_;
 		marker_tries_++;
@@ -262,6 +266,9 @@ private:
 	static constexpr int kBkMarkerMaxTries = 4;
 	double last_bk_req_t_ = -100;
 	int bk_marker_tries_ = 0;
+	bool bk_marker_turn_ = false;
+	bool sent_heard_ = false;                    // a marker of ours carrying h1 has gone out on this link
+	bool heard_acked_ = false;                   // ...and the peer acknowledged it: it has ours AND knows we have theirs
 	bool tune_keyed_ = false;
 	Station stn_;
 	CpuHealth health_;

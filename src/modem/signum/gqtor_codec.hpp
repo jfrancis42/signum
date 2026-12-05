@@ -66,7 +66,7 @@ inline void pick_dvdc(double rate, int &dv, int &dc)
 class Codec {
 public:
 	// info-bit capacity (k) of a mode-id's frame, 0 if unknown.
-	int info_bits(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).k : 0; }
+	int info_bits(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).k * m->cws : 0; }
 
 	// one frame of k info bits (each 0/1 in a byte) -> transmit waveform; empty if id unknown.
 	std::vector<float> encode(int id, const std::vector<uint8_t> &info)
@@ -74,11 +74,11 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
-		phy_.nc = m->carriers;
-		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info);
+		phy_.nc = m->carriers; phy_.pilotP = m->pilot;
+		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, m->cws);
 	}
 
-	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; };
+	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; };   // snr_db: see Phy::RxOut
 
 	// received waveform -> frame at the given rung.
 	Rx decode(int id, std::vector<float> y)
@@ -86,9 +86,9 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
-		phy_.nc = m->carriers;
-		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y));
-		return {o.ok, o.iters, o.info};
+		phy_.nc = m->carriers; phy_.pilotP = m->pilot;
+		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws);
+		return {o.ok, o.iters, o.info, o.snr_db};
 	}
 
 	const ModeDef *mode_of(int id) const { return mode(id); }

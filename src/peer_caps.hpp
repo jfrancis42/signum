@@ -55,6 +55,7 @@ struct Caps {
 	std::vector<std::string> comp;        // c
 	std::vector<int> gqtor;               // g: supported GQTor mode-IDs (Signum↔Signum only)
 	std::string timing;                   // t: "r" relaxed (VOX) / "t" or empty = tight
+	bool heard = false;                   // h1: the sender has already received OUR record on this link (stop re-sending ours)
 	bool valid = false;
 };
 

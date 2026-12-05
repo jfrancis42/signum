@@ -53,7 +53,7 @@ void P2Station::send_text(const std::string &t)
 {
 	pstats_.tx_text += t.size();
 	if (gqtor_active_) {   // GQTor carries the host text when engaged
-		gqtor_tx_pending_ += t;
+		gqtor_plain_ += t;
 		// Kick a send of the newly queued text, but only if one is not already pending: a saturating host feed
 		// calls this per chunk, and an un-deduped kick piled thousands of identical EV_GQTOR_TX(-2) events into
 		// events_, making schedule()'s O(N) ordered insert O(N^2) and freezing the audio loop. One pending kick

@@ -28,6 +28,8 @@ struct ModeDef {
 	double rate;       // LDPC code rate
 	const char *profile;   // "weak" / "general" / "fast"
 	const char *name;      // human label
+	int cws = 1;           // LDPC codewords per block, sharing one pilot grid (Phy::encode's K)
+	int pilot = 6;         // a pilot symbol after every `pilot` data symbols (fewer = tracks faster fading)
 };
 
 // The registry (append-only). Matches the ladder in wip docs' gqtor-phy-design §2.
@@ -44,11 +46,18 @@ inline const std::vector<ModeDef> &registry()
 		{3, 8, 100, 1, 1.0 / 2, "general", "SL5"},
 		{4, 12, 100, 2, 1.0 / 2, "general", "SL6"},
 		{5, 16, 100, 2, 3.0 / 4, "general", "SL7"},
-		{6, 18, 100, 4, 1.0 / 2, "general", "SL8 ~P3"},
-		{7, 18, 100, 4, 3.0 / 4, "fast", "SL9 ~P4"},
-		{8, 18, 100, 6, 2.0 / 3, "fast", "SL10"},
-		{9, 20, 100, 6, 0.83, "fast", "SL11 ceiling"},
-		{10, 22, 100, 6, 0.85, "fast", "SL12 ceiling+"},
+		{6, 18, 100, 4, 1.0 / 2, "general", "SL8 ~P3", 2},
+		{7, 18, 100, 4, 3.0 / 4, "fast", "SL9 ~P4", 2},
+		{8, 18, 100, 6, 2.0 / 3, "fast", "SL10", 3},
+		{9, 20, 100, 6, 0.83, "fast", "SL11", 3},
+		{10, 22, 100, 6, 0.85, "fast", "SL12", 4},
+		// The last field: LDPC codewords per block, sharing one pilot grid (Phy::slot interleaves them). Shared
+		// pilots and less padding: SL10 +15%, SL12 +20%, SL13/SL14 +29% airtime efficiency, same threshold
+		// (2026-12-05); the slow rungs gain under 5% and keep one codeword (shorter blocks).
+		// 256-QAM on top (2026-12-05). Through atmos residential fading (2 paths 1 ms, 0.5 Hz) with the
+		// half-prefix timing advance: SL13 97% of blocks at 18 dB, SL14 90% at 22 dB, both ~100% above.
+		{13, 22, 100, 8, 3.0 / 4, "fast", "SL13 256-QAM", 4},
+		{14, 22, 100, 8, 0.85, "fast", "SL14 256-QAM top", 4},
 	};
 	return r;
 }
@@ -110,6 +119,47 @@ inline int rung_index(int id)
 	const auto &r = registry();
 	for (size_t i = 0; i < r.size(); i++) if (r[i].id == id) return int(i);
 	return -1;
+}
+
+// Rung advice (receiver -> sender). Measured 2026-12-05 (SL8+ re-measured with K codewords) by an AWGN sweep of the station's own transmit (peak
+// normalised to 7000) through the full burst decoder, 30 blocks per point. need_db: the channel noise, in dB
+// below the transmit peak, at which the rung decodes every block. offset_db: that noise level minus the SNR
+// the decoder measures on the rung's own data symbols (Phy::RxOut::snr_db), near its operating point. So a
+// block received at rung A with measured SNR s says the channel is at s + offset(A), and rung B will hold if
+// that is at least need(B) + a margin. Index = SL - 1; the weak rungs (SL1-4) are never advised.
+struct RungSnr { double need_db, offset_db; };
+inline const RungSnr *rung_snr(int id)
+{
+	static const RungSnr t[] = {
+		{99, 0}, {99, 0}, {99, 0}, {99, 0},            // SL1-4: not in the data ladder
+		{9.0, 6.0},                                     // SL5
+		{12.0, 9.8},                                    // SL6
+		{16.0, 12.1},                                   // SL7
+		{20.0, 12.4},                                   // SL8  (K = 2)
+		{24.0, 13.2},                                   // SL9  (K = 2)
+		{28.0, 13.2},                                   // SL10 (K = 3)
+		{32.0, 14.1},                                   // SL11 (K = 3)
+		{32.0, 13.7},                                   // SL12 (K = 4: holds 2 dB lower than K = 1)
+		{36.0, 14.3},                                   // SL13 (256-QAM r 3/4, K = 4)
+		{38.0, 14.0},                                   // SL14 (256-QAM r 0.85, K = 4)
+	};
+	const int i = rung_index(id);
+	return (i >= 0 && i < int(sizeof t / sizeof t[0])) ? &t[i] : nullptr;
+}
+// The fastest rung in `ids` that a block measured at `snr_db` on rung `at` says the channel will hold, with
+// `margin_db` to spare. 0 if the measurement says nothing (unknown rung).
+inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, double margin_db = 2.0)
+{
+	const RungSnr *a = rung_snr(at);
+	if (!a || a->need_db > 90) return 0;
+	const double chan = snr_db + a->offset_db;
+	int best = 0;
+	for (int id : ids) {
+		const RungSnr *b = rung_snr(id);
+		if (!b || b->need_db > 90 || chan < b->need_db + margin_db) continue;
+		if (best == 0 || rung_index(id) > rung_index(best)) best = id;
+	}
+	return best;
 }
 
 // The N most robust (lowest-index) rungs in `ids`, ascending by throughput — used by a decode-starved receiver

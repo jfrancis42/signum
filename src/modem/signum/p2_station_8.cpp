@@ -230,7 +230,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 	const bool again = b.again;
 	if (debug_) log("P2 bk decode " + std::string(retry ? "repeat" : "first") + ": ok " + std::to_string(int(p.ok)) + " again " + std::to_string(int(again)) + " level " + std::to_string(p.level) + " path " + std::to_string(p.path) + " hdr_rms " + std::to_string(p.hdr_rms) + " llr_rms " + std::to_string(p.llr_rms) + " llr_level " + std::to_string(p.llr_level) + " start " + std::to_string((p.start - double(start)) / cfg_.fs * 1000.0) + " ms");
 	if (p.ok) {
-		txq_.erase(0, size_t(pending_used_)); pending_used_ = 0;
+		txq_consume(size_t(pending_used_)); pending_used_ = 0;
 		const int n = again ? p2::data_bytes(p.level, 9) : p2::data_bytes(p.level, 7);
 		deliver(p.info, n, p.info[size_t(n)]);
 		if ((p.info[size_t(n)] & 0x80) && !std::getenv("P2_BK_NO_BK")) qrt_rx_ = true;   // fix 90: a break-in that asks QRT: its end packet follows
@@ -512,7 +512,7 @@ void P2Station::on_unproto(int64_t ref)
 			// p2-fec3-we-send 90 characters against the reference unit pair's 128.
 			const int type = cfg_.compress ? text::choose(txq_, int(nd), cfg_.allow_pmc, true, true) : 0;
 			const int used = text::encode(type, txq_, data.data(), int(nd), true);
-			txq_.erase(0, size_t(used));
+			txq_consume(size_t(used));
 			if (txq_.empty()) txq_ += rle_tx_.flush();     // a held run closed once the queue drains (as fill_pending)
 			status |= uint8_t(0x20 | type << 2);
 			up_idle_since_ = n_;
@@ -527,10 +527,10 @@ void P2Station::on_unproto(int64_t ref)
 			const int used_h = cfg_.compress && hz ? text::encode(1, txq_.substr(0, hz), hd.data(), int(nd), false) : 0;
 			const size_t k = std::min(nd, txq_.size());
 			if (size_t(used_h) > k) {
-				data = hd; txq_.erase(0, size_t(used_h)); status |= 1 << 2;
+				data = hd; txq_consume(size_t(used_h)); status |= 1 << 2;
 			} else {
 				for (size_t i = 0; i < k; i++) data[i] = uint8_t(txq_[i]);
-				txq_.erase(0, k);
+				txq_consume(k);
 			}
 			if (txq_.empty()) txq_ += rle_tx_.flush();
 			status |= 0x20;
@@ -591,7 +591,7 @@ void P2Station::on_unproto_p3(int64_t ref)
 		if (!up_first_ && !txq_.empty()) {
 			const int type = cfg_.compress ? text::choose(txq_, cap, cfg_.allow_pmc, false) : 0;
 			const int used = text::encode(type, txq_, data.data(), cap, false);
-			txq_.erase(0, size_t(used));
+			txq_consume(size_t(used));
 			if (txq_.empty()) txq_ += rle_tx_.flush();
 			status |= uint8_t(type << 2 | (txq_.empty() ? 0 : 0x20));
 			up_idle_since_ = n_;
@@ -646,7 +646,7 @@ void P2Station::disconnect_quiet()
 	state_ = answer_ ? ST_LISTEN : ST_IDLE;
 	events_.clear();
 	tx_df_ = 0; tx_est_ = 0; tx_est_n_ = 0; tx_est_out_ = 0; tx_step_at_ = -(int64_t(1) << 40);   // the next link (or unproto) measures afresh
-	txq_.clear(); want_qrt_ = false; pending_qrt_ = false; pending_used_ = 0; qrt_hold_ = 0; qrt_takes_ = 0; qrt_tx_since_take_ = false;
+	txq_reset(); want_qrt_ = false; pending_qrt_ = false; pending_used_ = 0; qrt_hold_ = 0; qrt_takes_ = 0; qrt_tx_since_take_ = false;
 	bk_rep_watch_ = false; bk_rep_dedup_ = false; bk_last_info_.clear();   // fix 270
 	last_rx_counter_ = -1; sent_text_ = false; must_break_in_ = false; bk_req_ = cho_req_ = false; bk_hold_until_ = 0; p3_long_ = false; rx_long_ = false; p2_quick_s_ = false; rx_last_fail_ = -(int64_t(1) << 40); rx_full_ = false; p3_last_full_ = false; p3_full_ok_ = true; last_pkt_full_ = false; p3_clean_run_ = 0; marq_clear(); led_marq_ = 0; p2_late_ = {}; late_slot_ = -1; p2_decided_ = -1; bk_late_ = {}; trk_clear(); cst_clear(); p3_backoff_ = 1;
 	last_rx_cs_ = -1; last_tx_cs_ = -1; p3_a2_rx_t_ = false;
@@ -671,7 +671,7 @@ void P2Station::disconnect_quiet()
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
-	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = 0;
+	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
 	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)
 	gqtor_dec_ = {};   // drop any in-flight async decode (its result is discarded)

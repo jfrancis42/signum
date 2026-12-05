@@ -156,7 +156,7 @@ uint8_t P2Station::more_bit(bool more, size_t queued, int cap) const
 void P2Station::build_packet(bool new_info)
 {
 	if (new_info) {
-		txq_.erase(0, size_t(pending_used_));
+		txq_consume(size_t(pending_used_));
 		counter_ = (counter_ + 1) & 3;
 		const int cap = capacity();
 		const int type = fill_pending(cap);

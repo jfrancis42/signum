@@ -463,6 +463,14 @@ public:
 	uint32_t gqtor_rx_off_ = 0;              // stream bytes delivered from the peer (the ack we send)
 	// Per-burst rung detection (gqtor_auto(), default on; GQTOR_NO_AUTODETECT=1 restores the SWITCH handshake):
 	int gqtor_peer_rung_ = 0;                // the rung the peer's last decoded burst used (first candidate next time)
+	// An idle link: an engaged GQTor link exchanged NOTHING while neither side had text, so the 25 s watchdog took
+	// the pause for a stall, reset to the floor rung and disconnected after ~150 s (2026-12-05). Now the watchdog
+	// counts only while we have data outstanding; the lead sends a kGqPing every kIdleKeepS while idle, which the
+	// peer answers; and a link on which nothing has been heard for kIdleDeadS is dead, so it disconnects.
+	static constexpr double kIdleKeepS = 15.0, kIdleDeadS = 90.0;
+	int64_t gqtor_last_heard_ = 0;           // the last valid frame from the peer
+	int64_t gqtor_last_sent_ = 0;            // the start of our last burst
+	bool gqtor_ping_ = false;                // the burst being built is a keepalive (frame kind kGqPing)
 	int gqtor_loss_cap_ = 0;                 // after a burst drew no ack: the highest rung we send at (0 = none)
 	static bool gqtor_auto() { static const bool on = std::getenv("GQTOR_NO_AUTODETECT") == nullptr; return on; }
 	std::string gqtor_plain_;                // host text not yet packed into gqtor_tx_pending_'s records (gqtor_stream.hpp)
@@ -505,7 +513,7 @@ public:
 	// delivered (low 16 bits), [5] bit 7 estab | bits 6-5 kind | bits 4-0 length high, [6] rung advice (a SWITCH's
 	// target), [7] length low, data, crc16. 13-bit length: a frame may hold several LDPC codewords.
 	static constexpr int kGqHdr = 10;            // bytes per GQTor frame outside the data
-	enum : int { kGqData = 0, kGqSwitch = 1, kGqQrt = 2 };
+	enum : int { kGqData = 0, kGqSwitch = 1, kGqQrt = 2, kGqPing = 3 };   // kGqPing: an idle keepalive the peer must answer
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
 	void gq_head(std::vector<uint8_t> &p, uint32_t off) const { p[1] = uint8_t(off >> 8); p[2] = uint8_t(off); p[3] = uint8_t(gqtor_rx_off_ >> 8); p[4] = uint8_t(gqtor_rx_off_); }
 	static uint8_t gq_flags(bool estab, int kind, int len) { return uint8_t((estab ? 0x80 : 0) | ((kind & 3) << 5) | ((len >> 8) & 0x1f)); }
@@ -756,13 +764,15 @@ public:
 	// never learns we are GQTor-capable (no upgrade). We insert at the front of the UNSENT portion — after
 	// the in-flight packet's bytes [0, pending_used_), which stay put so the ARQ position tracking and any
 	// retransmit are unaffected — so the marker rides the very next packet regardless of the backlog.
+	static std::string dbg_esc(const std::string &s) { std::string o; for (unsigned char c : s) { if (c >= 32 && c < 127) o += char(c); else { char b[8]; std::snprintf(b, sizeof b, "\\x%02x", c); o += b; } } return o; }
 	void send_si(const std::string &body, bool priority = false)
 	{
 		if (state_ == ST_P1) return;
 		std::string si;
 		si += '\x1c'; si += 'X'; si += body; si += ' ';
 		if (priority) {
-			const size_t front = std::min(txq_.size(), size_t(std::max(0, pending_used_)));
+			const size_t front = txq_boundary(std::min(txq_.size(), size_t(std::max(0, pending_used_))));
+			if (std::getenv("SIGNUM_TXQDBG")) log("[txqdbg] priority SI at " + std::to_string(front) + " of " + std::to_string(txq_.size()) + " (pending_used " + std::to_string(pending_used_) + "), before: '" + dbg_esc(txq_.substr(front > 24 ? front - 24 : 0, front > 24 ? 24 : front)) + "' after: '" + dbg_esc(txq_.substr(front, 24)) + "'");
 			txq_.insert(front, si);
 		} else {
 			txq_ += rle_tx_.flush();                   // a held run first, so the SI follows it in the stream
@@ -3170,7 +3180,7 @@ private:
 	void unproto_end(const std::string &why)
 	{
 		log("unproto: " + why);
-		want_qrt_ = false; txq_.clear();
+		want_qrt_ = false; txq_reset();
 		for (auto it = events_.begin(); it != events_.end();) it = it->type == EV_UNPROTO ? events_.erase(it) : it + 1;   // a new session starts its own chain
 		state_ = answer_ ? ST_LISTEN : ST_IDLE;
 	}
@@ -3208,6 +3218,30 @@ private:
 	State state_ = ST_LISTEN;
 	bool master_ = false, ptt_ = false, fsk_inv_ = false, debug_ = false, psk_swap_ = false;
 	std::string remote_, txq_, rx_, log_;
+	// Where token boundaries are in txq_. txq_ holds the run-length coded stream (RleCompressor) with our SIs in it,
+	// and the far end reads it through the run-length expander (0x1D ch n) and then the SI layer (0x1C escapes,
+	// 0x1C X body ' ' SIs, other 0x1C sequences to a space). P3 cuts packets, and erases acknowledged bytes, at any
+	// byte, so txq_ may begin inside a token; txq_tok_ is the reader's state at txq_[0], advanced over every byte
+	// erased from the front (txq_consume). A priority SI must go in at a boundary: put inside a triplet or an
+	// escape, the far end's expander swallowed the SI's 0x1C and printed the capability marker as text
+	// ("GNU GENERAL PUBLv1.14.0;N3,4,...,14 IC LICENSE", 2026-12-05).
+	text::TxTokenizer txq_tok_;
+	void txq_consume(size_t n)
+	{
+		n = std::min(n, txq_.size());
+		for (size_t i = 0; i < n; i++) txq_tok_.feed(uint8_t(txq_[i]));
+		txq_.erase(0, n);
+	}
+	void txq_reset() { txq_.clear(); txq_tok_ = text::TxTokenizer{}; }
+	// The first token boundary at or after `from`.
+	size_t txq_boundary(size_t from) const
+	{
+		text::TxTokenizer t = txq_tok_;
+		size_t i = 0;
+		for (; i < from && i < txq_.size(); i++) t.feed(uint8_t(txq_[i]));
+		for (; i < txq_.size() && !t.boundary(); i++) t.feed(uint8_t(txq_[i]));
+		return i;
+	}
 	std::deque<LinkEvent> link_events_;
 	bool link_up_ = false, answer_ = true;
 	int64_t last_call_dump_ = 0;                    // (test: P1_CALL_DUMP)
@@ -3235,7 +3269,7 @@ private:
 	{
 		const size_t gl = cfg_.p3_greeting.size(), done = p3_greet_off_ + greet_used_;
 		const size_t n = std::min(greet_q_, done > gl ? done - gl : 0);
-		if (n > 0) { txq_.erase(0, std::min(n, txq_.size())); sent_text_ = true; }
+		if (n > 0) { txq_consume(n); sent_text_ = true; }
 		greet_q_ = 0; greet_used_ = 0;
 	}
 	std::deque<Event> events_;

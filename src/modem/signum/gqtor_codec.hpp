@@ -12,6 +12,7 @@
 // ldpc_designed.hpp are swapped in per rung as they are finalized). Codes are built once and cached by id.
 // No OS calls (the core may run on a small controller).
 #pragma once
+#include <cstdlib>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -63,6 +64,9 @@ inline void pick_dvdc(double rate, int &dv, int &dc)
 		}
 }
 
+// Test only: GQTOR_PILOT=n forces a pilot every n data pulses on every rung.
+inline int pilot_override(int p) { static const int o = [] { const char *e = std::getenv("GQTOR_PILOT"); return e ? std::atoi(e) : 0; }(); return o > 0 ? o : p; }
+
 class Codec {
 public:
 	// info-bit capacity (k) of a mode-id's frame, 0 if unknown.
@@ -74,7 +78,7 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
-		phy_.nc = m->carriers; phy_.pilotP = m->pilot;
+		phy_.nc = m->carriers; phy_.pilotP = pilot_override(m->pilot);
 		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, m->cws);
 	}
 
@@ -86,7 +90,7 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
-		phy_.nc = m->carriers; phy_.pilotP = m->pilot;
+		phy_.nc = m->carriers; phy_.pilotP = pilot_override(m->pilot);
 		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws);
 		return {o.ok, o.iters, o.info, o.snr_db};
 	}

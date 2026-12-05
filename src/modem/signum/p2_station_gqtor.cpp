@@ -168,6 +168,21 @@ void P2Station::gqtor_watchdog()
 			return;
 		}
 	}
+	// Idle: nothing of ours outstanding, so a quiet link is not a stalled one. Keep it alive and detect a dead one.
+	if (!gqtor_waiting_ && !gqtor_have_tx() && gqtor_switch_to_ == 0) {
+		if (gqtor_last_progress_ != 0) gqtor_last_progress_ = n_;
+		if (gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(kIdleDeadS)) {
+			disconnect("GQTor: nothing heard from the peer for " + std::to_string(int(kIdleDeadS)) + " s on an idle link; disconnecting");
+			return;
+		}
+		if (gqtor_tx_lead_ && !gqtor_kick_pending_ && n_ - std::max(gqtor_last_sent_, gqtor_last_heard_) > samples(kIdleKeepS)
+		    && !gqtor_channel_busy() && !gqtor_dec_.valid()) {
+			gqtor_ping_ = true;
+			gqtor_arq_tx(n_ + samples(0.05));
+			gqtor_ping_ = false;
+		}
+		return;
+	}
 	if (gqtor_last_progress_ == 0 || n_ - gqtor_last_progress_ <= samples(kWatchdogS)) return;
 	gqtor_step_down("watchdog: no progress for " + std::to_string(int(kWatchdogS)) + "s");
 }
@@ -190,6 +205,8 @@ void P2Station::gqtor_adapt()
 		// Nothing of our own to send: we never miss an ack, so the loss cap never acts on us. Ack no faster than
 		// the rung the peer is sending at (the path is shared): when it has had to step down, our acks follow.
 		if (!gqtor_have_tx() && in(gqtor_peer_rung_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_peer_rung_)) to = gqtor_peer_rung_;
+		// Chat mode holds the link at a robust rung (GQChat): advice may move it down, never above that.
+		if (cfg_.gqtor_chat) { const int cap = signum::gqtor::fastest_robust(gqtor_agreed_); if (in(cap) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(cap)) to = cap; }
 		if (to != gqtor_mode_) {
 			log("[gqtor] adapt: rung " + std::to_string(gqtor_mode_) + " -> " + std::to_string(to) + " (advice " + std::to_string(gqtor_peer_advice_) + (gqtor_loss_cap_ ? ", loss cap " + std::to_string(gqtor_loss_cap_) : std::string()) + ")");
 			gqtor_mode_ = to;
@@ -402,7 +419,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		const int nd = (j < int(gqtor_sent_len_.size())) ? gqtor_sent_len_[size_t(j)] : 0;
 		gq_head(payload, gqtor_tx_off_ + uint32_t(off));  // this chunk's stream offset + our ack
 		gqtor_tx_hi_ = std::max(gqtor_tx_hi_, gqtor_tx_off_ + uint32_t(off + nd));
-		payload[5] = gq_flags(gqtor_estab_, kGqData, nd);   // bit7 = "I have heard you" (established)
+		payload[5] = gq_flags(gqtor_estab_, (gqtor_ping_ && nd == 0) ? kGqPing : kGqData, nd);   // bit7 = "I have heard you" (established)
 		payload[6] = uint8_t(gqtor_rx_advice_);          // the rung we advise the peer to send at (0 = no advice)
 		payload[7] = uint8_t(nd & 0xff);
 		for (int i = 0; i < nd; i++) payload[size_t(kGqHdr - 2 + i)] = uint8_t(gqtor_tx_pending_[size_t(off + i)]);
@@ -417,6 +434,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
 	const float g = 7000.0f / pk;
 	for (float &v : wav) v *= g;
+	gqtor_last_sent_ = at;
 	TxBurst tb; tb.start = at; tb.audio = std::move(wav);
 	const int64_t frame = int64_t(tb.audio.size());
 	tx_push(std::move(tb));
@@ -481,6 +499,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	const uint16_t got = uint16_t((uint16_t(by[size_t(nbytes - 2)]) << 8) | by[size_t(nbytes - 1)]);
 	const uint16_t want = crc16_ccitt_reflected(by.data(), size_t(nbytes - 2));
 	if (got != want) return false;                 // bit errors: ignore; go-back-N resends
+	gqtor_last_heard_ = n_;
 	gqtor_active_ = true;                           // a valid GQTor frame engages GQTor (slave-side upgrade)
 	gqtor_conn_ = true;
 	gqtor_switching_ = false;                        // GQTor is now engaged: leave the "switching" suppression
@@ -530,7 +549,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		gqtor_sent_len_.clear();                       // re-chunk the unacked tail (gqtor_tx_pending_ from base) at the NEW rung's cap
 	}
 	if (kind == kGqQrt) { log("[gqtor] peer sent QRT; disconnecting"); disconnect("GQTor QRT from peer"); return true; }
-	if (kind == 3) return false;                     // reserved
+	if (kind == kGqPing) { gqtor_force_reply_ = true; return false; }   // idle keepalive: answer it (the reply carries our ack)
 	if (kind == kGqSwitch) {                         // SWITCH to rung by[6] (receiver follows)
 		const int target = int(by[6]);
 		if (!gqtor_auto() && target != 0 && target != gqtor_mode_ && signum::gqtor::mode(target)) {
@@ -826,7 +845,8 @@ void P2Station::gqtor_begin_tx(int64_t at)
 		rest += rle_tx_.flush();
 		text::RleExpander ex;
 		const std::string carried = ex.feed(rest);
-		txq_.clear(); pending_used_ = 0;
+		if (std::getenv("SIGNUM_TXQDBG")) log("[txqdbg] carry-over: txq " + std::to_string(txq_.size()) + " pending_used " + std::to_string(pending_used_) + " rest " + std::to_string(rest.size()) + " carried " + std::to_string(carried.size()) + " head '" + dbg_esc(carried.substr(0, 40)) + "' tail '" + dbg_esc(carried.size() > 40 ? carried.substr(carried.size() - 40) : carried) + "'; plain " + std::to_string(gqtor_plain_.size()) + " head '" + dbg_esc(gqtor_plain_.substr(0, 40)) + "'");
+		txq_reset(); pending_used_ = 0;
 		if (!carried.empty()) {
 			gqtor_plain_ = carried + gqtor_plain_;
 			log("[gqtor] " + std::to_string(carried.size()) + " characters still queued for P3 carried over to GQTor");

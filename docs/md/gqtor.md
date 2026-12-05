@@ -85,12 +85,21 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   offers, so both ends stay at or below it — the lower of the two stations' caps
   wins. It takes effect from the **next** link (the ladder is agreed once per
   link). Also a **GQMax** field on the Configure tab and the `gqmax` settings key.
+- **Speed adaptation (alpha: needs `GQTOR_ADAPT=1` in the environment).** Without
+  it a GQTor link stays on its entry level (SL5, about 1.5 kbit/s) for the whole
+  link; with it the sender picks a level for every burst from what the receiver
+  measures (see [The link layer](#the-link-layer)). Every figure under
+  [Performance](#performance--measured-in-the-simulator-not-yet-on-air) was
+  measured with it set. It becomes the default once it has been tested on air.
+- **`GQWindow N`** fixes the number of blocks per burst (testing); `GQWindow 0`, the
+  default, sizes each burst to about 4 s of blocks at its level (up to 40).
 - **Chat mode** (`GQChat 1`, or the **GQChat** toggle on the Configure tab; off by
   default): a low-latency profile for interactive keyboard-to-keyboard work. When on,
   an upgraded link is held at a **robust** rung (good sensitivity, lower latency)
   instead of climbing to the fastest — responsiveness and SNR over raw speed, which is
-  what chat wants. Off (the default) is the bulk/throughput profile: the link climbs to
-  the fastest rung the channel allows.
+  what chat wants; with adaptation on it may step down from there in a fade, never
+  above it. Off (the default) is the bulk/throughput profile: with adaptation on, the
+  link climbs to the fastest rung the channel allows.
 
   > **Set chat mode before the link upgrades to GQTor.** The rung is chosen once, when
   > the link upgrades, from each station's chat setting at that moment, and **both
@@ -184,58 +193,60 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   "holds at" column, with 2 dB to spare). The sender jumps straight there instead of
   climbing one rung at a time. It steps down only when advice and losses agree, since
   fading makes the measurement read low.
+- **Per-burst speed level.** The receiver does not need to be told the sender's
+  level: it finds the burst's chirp, then tries the agreed levels on the first block
+  (the sender's last level first) and takes the first whose block passes both the
+  LDPC check and the frame CRC. So the sender picks a level for **every burst** from
+  the receiver's advice, with no handshake to lose. A burst that draws no ack sends
+  the next one a level lower (the cap lifts one level per acknowledged burst). A
+  receiver that hears a chirp but decodes no level advises one level lower, and a
+  station with nothing to send acks no faster than the level the other is sending
+  at. (`GQTOR_NO_AUTODETECT=1` restores the older SWITCH handshake.)
+- **Idle links stay up.** While neither side has text, the station that upgraded
+  the link sends a short keepalive every 15 s, which the other answers. Nothing heard
+  for 90 s on an idle link is a dead link, and it disconnects. The no-progress
+  watchdog runs only while there is data outstanding.
+- **Low-crest pilots.** Pilot symbols use Newman phases (π·k²/N) on levels with 8 or
+  more carriers, so the carriers do not all peak together. The fast levels run at
+  11–12 dB peak-to-average instead of 15–16.5 dB, which is 4–5 dB more average power
+  from a transmitter limited by its peak.
+- **Per-carrier noise.** Each carrier's soft bits are weighted by that carrier's own
+  measured noise (from the pilots, pulled toward the median carrier), so a carrier
+  under an interferer is trusted less.
 - **Timing advance.** Each symbol is demodulated half its guard interval (1.25 ms)
   early. With multipath the chirp can lock onto a later path; starting early keeps
   every path inside the guard (64-QAM under 2-path fading went from 50 % to ~100 %
   of blocks).
 
-## Performance (projected — design targets, not yet on-air-verified)
+## Performance — measured in the simulator, not yet on air
 
-| | throughput |
-|---|---|
-| **Floor** ("get through") | very slow, but reaches toward **JS8Call-class** sensitivity |
-| **Typical** | adapts with conditions; targets **~2× PACTOR-4** on good paths |
-| **Ceiling** | gross **~10–12 kbps** (excellent conditions); **~19–20 kbps** effective on compressible traffic with compression |
+Two real stations over the simplex (half-duplex) simulator, sending the first
+40,000 characters of the GPL-3 text, with the link starting on P3 and upgrading to
+GQTor. Characters per minute over the whole transfer, start-up included; P3 is the
+same text on the same channel with GQTor off. Measured 2026-12-05.
 
-These are modelling/simulation targets. Real HF is always worse than simulation;
-on-air figures will be published once measured. (For context, Signum's P3 measures
-about 3.1 kbps on a clean link.)
+| channel | GQTor | P3 |
+|---|---|---|
+| clean | **~63,000** | ~32,000 |
+| quiet rural, 15 dB | **~27,000** | ~22,000 |
+| residential, 20 dB, power-line comb removed | **24,000–27,000** | 22,000–22,500 |
+| residential, 25 dB, comb removed | 19,000–24,000 | 20,000–21,000 |
+| residential, 15 dB, comb removed | **17,000–18,000** | ~15,500 |
+| residential, 20 dB (with the comb) | 9,000–10,000 | ~13,000 |
+| polar flutter, 25 dB | 5,000, or fails | ~14,000 |
+| polar flutter, 20 dB, pilot every 2 symbols (test setting) | **~26,000** | ~9,300 |
 
-### Measured over the simplex (half-duplex) simulator — alpha
+On a clean channel the top level (SL14, 256-QAM rate 0.85, four LDPC codewords
+per block) delivers about 6.4 kbit/s after ARQ, and compression turns that into
+the text rate above. Where GQTor is behind:
 
-Early end-to-end numbers between two real stations over a clean half-duplex
-channel (payload is carried **uncompressed**, so these are true channel rates):
-
-| rung / window | delivered |
-|---|---|
-| SL5 (the robust entry rung), stop-and-wait | ~10 B/s (~80 bit/s) |
-| SL12 (fastest rung), stop-and-wait (`GQWindow 1`) | ~46 B/s (~370 bit/s) |
-| SL12, 8-block window (`GQWindow 8`) | ~308 B/s (~2.5 kbit/s) |
-
-The **multi-block window** is what makes a fast rung worthwhile: each over carries
-one chirp plus up to *N* coded blocks, so the 100 ms chirp and the half-duplex
-turnaround are amortised over *N* blocks instead of one. The window is **automatic
-and self-setting by default** (`GQWindow 0`): it is sized by **burst duration** —
-enough blocks to pack ~3 s of data into each over — so a fast rung (frame ~0.2 s)
-gets the full 8-block window, a mid rung (frame ~1 s) gets 2–3, and a slow rung
-(frame ~2 s) stays stop-and-wait. The cap keeps every burst ~3 s, short enough that
-it never monopolises the half-duplex channel the way a 10–17 s multi-block over on
-a slow rung once did. Both ends compute the same value from the agreed rung, so no
-extra signalling is needed; the policy also shrinks the window under a run of
-retransmits and grows it back on clean goodput. `GQWindow N` forces a fixed window
-for testing. This lifts the mid rungs well above stop-and-wait (≈50–66 B/s at
-SL6–SL8 in the simulator at a mid-SNR channel, versus ~4–10 B/s stop-and-wait).
-
-A link **enters** at the robust rung and then **climbs** automatically
-(`GQTOR_ADAPT`, alpha, off by default): it steps up one rung on sustained goodput
-(tolerant of the odd lost frame, so a real HF rung that drops a frame now and then
-still climbs instead of staying stuck at the entry rung), and steps **down** — a
-raw step both ends converge on, learning a ceiling so it will not re-attempt an
-unsustainable rung — on a no-progress watchdog or a run of retransmits. In the
-simulator the link reaches the best rung the channel carries (SL5→SL11 on a clean
-path, SL5→SL8 at a mid-SNR path) and windows it. Reaching the ladder's gross
-ceiling also needs an even wider top rung (more carriers, higher-order QAM, lighter
-pilots on clean paths).
+- **The residential preset's power-line comb.** atmos scales the comb to the
+  signal, so it sits about 11 dB below the signal at any SNR, and the 64/256-QAM
+  levels cannot use the lower half of the band under it. Whether real power-line
+  noise behaves like that is an open question for the model.
+- **Fast fading (flutter).** The fast levels place a pilot every 6 symbols, too few
+  to follow 5 Hz fading. A pilot every 2 symbols fixes it and costs about 10 % on a
+  clean channel; choosing the pilot spacing per burst is the next step.
 
 > **Reachability note:** GQTor is entered by upgrading an established P3 link, so on
 > a channel too poor for P3 to negotiate the upgrade the link stays on P3 and never

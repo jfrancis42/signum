@@ -430,7 +430,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 			if (!reply_rx(exp, ref, arg, want_bk, ref + samples(cyc_s()) - samples(0.003), rr)) return;
 			if (rr.bk) {
 				log("our break-in answered by a break-in");
-				txq_.erase(0, size_t(pending_used_)); pending_used_ = 0;   // the firmware printed our break-in's characters
+				txq_consume(size_t(pending_used_)); pending_used_ = 0;   // the firmware printed our break-in's characters
 				state_ = ST_ISS;                    // on_bk_done takes a break-in from here (to ST_IRS)
 				misses_ = 0;
 				grid_ = ref;                        // it answers on our break-in's lattice: our replies follow it
@@ -447,7 +447,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		// the front panel's far-end lamps (measurement only): P takes the break-in, Q / T ask again, T lower
 		far_set(cs == p2arq::CS_P ? FAR_OK : cs == p2arq::CS_T ? FAR_REPEAT | (level_ > 1 ? FAR_SLOWER : 0) : cs == p2arq::CS_NONE ? 0 : FAR_REPEAT);
 		if (cs == p2arq::CS_P) {                    // only P acknowledges a break-in (Q = send it again)
-			txq_.erase(0, size_t(pending_used_)); pending_used_ = 0;
+			txq_consume(size_t(pending_used_)); pending_used_ = 0;
 			state_ = ST_ISS; new_send_turn(); misses_ = 0;
 			last_rx_cs_ = cs;
 			expect_ack_ = 1;                        // P acknowledged the break-in; Q is next

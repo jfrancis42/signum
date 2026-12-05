@@ -621,7 +621,7 @@ void P2Station::take_p3_bk(double start, int64_t at_override, bool repeat)
 	else { send_cs(letter, at); bk_ans_at_ = -1; }
 	p3_bk_rx(bk, "break-in");
 	p3_run_ = 1; p3_q_ = -1;                        // fix 229: as after A2
-	txq_.erase(0, size_t(pending_used_)); pending_used_ = 0;   // the break-in acknowledges our last packet
+	txq_consume(size_t(pending_used_)); pending_used_ = 0;   // the break-in acknowledges our last packet
 	state_ = ST_IRS; misses_ = 0;
 	ack_phase_ = 0; last_ack_cs_ = p2arq::CS_T; last_rx_counter_ = -1; rx_fails_ = 0; good_run_ = 0;
 	rx_t_state_ = false; p3_a2_rx_t_ = false;

@@ -219,26 +219,25 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   exceed the original hardware while remaining 100% compatible.
 - **GQTor — a new high-performance mode, Signum-to-Signum only (ALPHA).**
   When both ends are Signum, the stations can negotiate up to **GQTor**, a
-  fourth mode that drops the hardware-compatibility constraint to go faster
-  and dig deeper: modern **LDPC** coding, higher-order modulation
-  (up to 64-QAM), per-carrier bit-loading, incremental-redundancy ARQ,
-  built-in interference mitigation (impulse blanking and per-carrier
-  carrier cancellation), and a wide adaptive speed ladder. It falls back to
-  P1/P2/P3 automatically with hardware modems, so it never breaks
-  compatibility. `MYLevel 4` is the level that allows GQTor (`MYLevel 3`
-  and below keep a link PACTOR-only, as on a reference modem), and `GQMax N`
-  caps the GQTor speed level. **GQTor is ALPHA in this release and is DISABLED by default** —
-  enable it with **`GQTor 1`** (or `MYLevel 4`) in the console (`GQTor 0` turns it back off)
+  fourth mode that drops the hardware-compatibility constraint to go faster:
+  OFDM with **LDPC** coding from BPSK up to **256-QAM**, a receiver that
+  detects each burst's speed level by itself (so the sender changes level
+  every burst with no handshake, from the SNR the receiver reports back),
+  zlib compression of the whole link's text, and cancellation of steady
+  carriers in the passband. It falls back to P1/P2/P3 automatically with
+  hardware modems, so it never breaks compatibility. `MYLevel 4` is the
+  level that allows GQTor (`MYLevel 3` and below keep a link PACTOR-only, as
+  on a reference modem), and `GQMax N` caps the GQTor speed level. **GQTor is
+  ALPHA in this release and is DISABLED by default** — enable it with
+  **`GQTor 1`** (or `MYLevel 4`) in the console (`GQTor 0` turns it back off)
   or the GQTor toggle in the web GUI (also off by default). See
-  [GQTor](docs/md/gqtor.md). *Projected* performance (design targets, not yet
-  on-air-verified): roughly **2× PACTOR-4** — gross ~10–12 kbps and, with
-  built-in compression, ~19–20 kbps effective on compressible traffic — down
-  to a "get-through" floor near JS8Call sensitivity. GQTor was developed and
-  stress-tested against a purpose-built **realistic HF channel simulator**
-  ([atmos](https://github.com/jfrancis42/atmos)) that models
-  the impairments (impulsive/atmospheric noise, interference, multipath,
-  fading, front-end effects) real HF throws at a modem — the tool that
-  surfaced several of GQTor's robustness features.
+  [GQTor](docs/md/gqtor.md). **Measured in the simulator only, not yet on
+  air:** a 40,000-character text over a clean channel runs at ~63,000
+  characters per minute against P3's ~32,000, and it is faster than P3 on
+  most simulated fading channels too (see the doc for the table, and for
+  where it is not). GQTor was developed against a purpose-built HF channel
+  simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
+  impulsive noise, interference, multipath, fading and front-end effects.
 
 ## Requirements
 

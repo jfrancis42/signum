@@ -171,6 +171,34 @@ inline std::string rle_escape(const std::string &q)
 // when the send queue runs dry and, like the reference unit, sends runs of fewer
 // than 4 repeats as 1D ch n and longer ones literally.
 // Output bytes outside a 1D triplet still get the 0x1C escapes.
+// The far end's reading of a run-length coded stream with SIs in it: the run-length expander (0x1D ch n) and then
+// the SI layer (0x1C + 0x61..: an escaped byte; 0x1C + anything else: a sequence to the next space, our 0x1C X body
+// ' ' SIs among them). boundary(): the bytes fed so far end on a token boundary, where an SI may be inserted.
+// P2Station tracks it at the front of its send queue (P3 cuts packets and erases acknowledged bytes at any byte).
+struct TxTokenizer {
+	int rle = 0, si = 0;
+	uint8_t ch = 0;
+	void si_step(uint8_t c)                        // SiFilter's states, folded: 0 plain, 1 after 0x1C, 2 to a space
+	{
+		if (si == 0) { if (c == 0x1C) si = 1; }
+		else if (si == 1) si = c >= 0x61 ? 0 : 2;
+		else if (c == 0x20) si = 0;
+	}
+	void feed(uint8_t c)
+	{
+		if (rle == 2) { ch = c; rle = 1; return; }
+		if (rle == 1) {                                // the count: the expander feeds n copies of ch to the SI layer
+			rle = 0;
+			const int n = c >= 0x61 ? c - 0x60 : c;
+			for (int k = 0; k < n && k < 3; k++) si_step(ch);   // three steps reach a fixed point
+			return;
+		}
+		if (c == 0x1D) { rle = 2; return; }
+		si_step(c);
+	}
+	bool boundary() const { return rle == 0 && si == 0; }
+};
+
 struct RleCompressor {
 	int last = -1, count = 0;
 	bool in_run = false;

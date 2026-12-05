@@ -52,7 +52,10 @@ void P2Station::connect(const std::string &call)
 void P2Station::send_text(const std::string &t)
 {
 	pstats_.tx_text += t.size();
+	if (std::getenv("SIGNUM_TXQDBG") && (pstats_.tx_text / 5000 != (pstats_.tx_text - t.size()) / 5000 || pstats_.tx_text <= t.size()))
+		log("[txqdbg] host text total " + std::to_string(pstats_.tx_text) + " (+" + std::to_string(t.size()) + ", state " + std::to_string(int(state_)) + ", txq " + std::to_string(txq_.size()) + "): '" + dbg_esc(t.substr(0, 30)) + "'");
 	if (gqtor_active_) {   // GQTor carries the host text when engaged
+		if (std::getenv("SIGNUM_TXQDBG")) { static size_t dn = 0; if (dn < 3 || (pstats_.tx_text / 1000) != ((pstats_.tx_text - t.size()) / 1000)) { dn++; log("[txqdbg] host text to GQTor: +" + std::to_string(t.size()) + " (total host " + std::to_string(pstats_.tx_text) + ") '" + dbg_esc(t.substr(0, 30)) + "'"); } }
 		gqtor_plain_ += t;
 		// Kick a send of the newly queued text, but only if one is not already pending: a saturating host feed
 		// calls this per chunk, and an un-deduped kick piled thousands of identical EV_GQTOR_TX(-2) events into
@@ -98,7 +101,7 @@ bool P2Station::start_unproto(int mode, int reps)
 	up_p1_ = mode <= 2; up_baud_ = mode == 1 ? 100 : 200;
 	up_inv_ = true; up_hdr_ = 0x55; up_phase_ = 0;     // the first copy inverted, AA first (toggled before use), as the reference unit sends them
 	up_level_ = p3 ? (mode - 30) % 6 + 1 : mode >= 7 ? mode - 6 : std::max(1, mode - 2); up_reps_ = std::max(1, std::min(5, reps)); up_counter_ = p3 ? 3 : 1; up_rep_ = 0; up_slot_ = 0; up_qrt_sent_ = false;
-	up_first_ = true; up_idle_since_ = n_; want_qrt_ = false; txq_.clear();
+	up_first_ = true; up_idle_since_ = n_; want_qrt_ = false; txq_reset();
 	state_ = ST_UNPROTO;
 	schedule(n_ + samples(0.1), EV_UNPROTO, n_ + samples(0.1));
 	log("unproto mode " + std::to_string(mode) + (up_p1_ ? " (P1 FSK " + std::to_string(up_baud_) + " Bd)" : up_p3_ ? " (P3 SL" + std::to_string(up_level_) + (up_long_ ? " long)" : " short)") : " (P2 level " + std::to_string(up_level_) + (up_long_ ? ", long cycle)" : ")")) + ", " + std::to_string(up_reps_) + " repetitions");
@@ -925,7 +928,7 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 		// 17 ms early) to our first P1 packet in noise was taken as a speed-down; the link then
 		// never read the reference unit's break-in (0 of 600 characters). P1_NO_TRACK_SEED=1: off.
 		if (p1_trk_n_ >= 2 && p1_trk_hi_ - p1_trk_lo_ <= double(samples(0.006))) p1_->seed_reply_track(p1_trk_sum_ / p1_trk_n_, ref);
-		txq_.clear(); pending_used_ = 0;
+		txq_reset(); pending_used_ = 0;
 		p1_take_over();
 	} else if (++misses_ > cfg_.timeout_cycles) {
 		disconnect("no answer to set-up");

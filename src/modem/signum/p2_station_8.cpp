@@ -346,7 +346,10 @@ void P2Station::handle(const Event &e)
 				// over it — that collision corrupts the peer's burst AND ours, which at W>1 truncates the tail of a
 				// multi-block burst and stalls the window. Defer the retransmit a little and re-check. Bounded, so a
 				// wedged carrier sense can never block us forever (then we transmit regardless).
-				if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; }
+				{ const bool busy = gqtor_channel_busy();
+				  static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
+				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " floor " + std::to_string(gqtor_cs_floor_) + " defers " + std::to_string(gqtor_cs_defer_));
+				  if (busy && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; } }
 				gqtor_cs_defer_ = 0;
 				// Until the GQTor link is confirmed (a frame received back), keepalive the handshake so the
 				// link cannot go silent — the upgrade suspends P1/P2/P3, so a silent GQTor side is a dead link.
@@ -363,6 +366,15 @@ void P2Station::handle(const Event &e)
 					// shrink the window — sender-side only, instant, no handshake; shorter bursts cut half-duplex
 					// collisions and lose less per failure. Only when the window is already 1 and it is STILL failing
 					// is the rung itself too fast: then drop a rung (the hard, coordinated path). Never mid-switch.
+					// Per-burst detection: no ack for this burst -> the next one goes one rung lower (cap lifts again
+					// one rung per acknowledged burst). Immediate, no handshake; the watchdog stays the backstop.
+					if (std::getenv("GQTOR_ADAPT") && gqtor_auto() && !gqtor_agreed_.empty()) {
+						const int lo = signum::gqtor::next_rung(gqtor_agreed_, gqtor_mode_, -1);
+						if (lo != gqtor_mode_) {
+							gqtor_loss_cap_ = lo;
+							log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> next burst at rung " + std::to_string(lo) + " or below");
+						}
+					} else
 					if (std::getenv("GQTOR_ADAPT") && gqtor_retx_run_ >= kGqDrop && gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && n_ >= gqtor_adapt_hold_) {
 						// Two-step, fast: FIRST trouble at a windowed rung -> collapse straight to stop-and-wait (W=1).
 						// Cheap, no handshake; if the trouble was half-duplex collisions, W=1 clears it and the window
@@ -659,7 +671,7 @@ void P2Station::disconnect_quiet()
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
-	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0;
+	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = 0;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
 	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)
 	gqtor_dec_ = {};   // drop any in-flight async decode (its result is discarded)

@@ -11,6 +11,10 @@
 // the frame length once the mode is negotiated. Self-contained and standalone-testable; the station wiring
 // (tx_push on TX, feeding the raw_ ring on RX) is thin on top of this. No OS calls.
 #pragma once
+#include <array>
+#include <cstdio>
+#include <chrono>
+#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -79,7 +83,17 @@ public:
 	}
 
 	// number of samples in a frame (chirp + codec body) for a mode-id
-	int frame_body(int id) { std::vector<uint8_t> d(size_t(std::max(0, codec.info_bits(id))), 0); return int(codec.encode(id, d).size()); }
+	// A block's length in samples. Memoised: computing it modulates a whole dummy block, and the receiver asks
+	// for every agreed rung on every poll (per-burst detection) — uncached that took a full core, 2026-12-05.
+	int frame_body(int id)
+	{
+		if (id >= 0 && id < int(body_cache_.size()) && body_cache_[size_t(id)] >= 0) return body_cache_[size_t(id)];
+		std::vector<uint8_t> d(size_t(std::max(0, codec.info_bits(id))), 0);
+		const int n = int(codec.encode(id, d).size());
+		if (id >= 0 && id < int(body_cache_.size())) body_cache_[size_t(id)] = n;
+		return n;
+	}
+	std::array<int, 64> body_cache_ = [] { std::array<int, 64> a{}; a.fill(-1); return a; }();
 	int info_bits(int id) { return codec.info_bits(id); }
 };
 
@@ -249,6 +263,57 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 	}
 	r.consumed = pos;
 	r.id = id;
+	return r;
+}
+
+// Per-burst rung detection: find the chirp ONCE, then try each candidate rung (in the order given: most likely
+// first) on the first block; the first that decodes (LDPC syndrome + the frame CRC upstream) is the rung the
+// sender chose, and the rest of the burst is decoded at it. The sender may then pick any agreed rung for any
+// burst with no handshake (a SWITCH handshake lost to a fade left the two ends on different rungs, 2026-12-05).
+// `valid(info, id)`: the frame check (CRC) a block must also pass for its rung to be accepted — LDPC convergence
+// alone let a wrong rung "decode" a block (the codes of neighbouring rungs share structure), 2026-12-05.
+inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,
+                                           const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {})
+{
+	DecodedBurst r;
+	if (ids.empty()) return r;
+	static const bool prof = std::getenv("GQTOR_PROF") != nullptr;
+	const auto t0 = std::chrono::steady_clock::now();
+	int tries = 0;
+	struct Rep { const bool &on; const std::chrono::steady_clock::time_point &t; int &n; size_t len; DecodedBurst &r;
+		~Rep() { if (on) std::fprintf(stderr, "[gqprof] auto %zu samp, %d decodes, %d blocks, id %d, %.1f ms\n", len, n, int(r.blocks.size()), r.id,
+		                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()); } } rep{prof, t0, tries, buf_in.size(), r};
+	const std::vector<float> buf = rx_mitigate(buf_in);
+	const long pre = fr.pre_n;
+	long minbody = 0;
+	for (int id : ids) { const long b = fr.frame_body(id); if (b > 0 && (minbody == 0 || b < minbody)) minbody = b; }
+	if (minbody <= 0 || long(buf.size()) < pre + minbody) { r.id = ids.front(); return r; }
+	std::vector<float> tmpl = fr.chirp();
+	double te = 0; for (float v : tmpl) te += double(v) * v;
+	double best = 0; long bestoff = -1;
+	chirp_search(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff);
+	r.corr = best; r.id = ids.front();
+	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); return r; }
+	static const long adv = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
+	const long start = bestoff + pre;
+	for (int id : ids) {
+		const long body = fr.frame_body(id);
+		if (body <= 0 || start + body > long(buf.size())) continue;
+		long pos = start;
+		for (int b = 0; b < maxblocks; b++) {
+			if (pos + body > long(buf.size())) break;
+			const long w0 = std::max(0L, pos - adv);
+			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
+			auto o = fr.codec.decode(id, std::move(win)); tries++;
+			if (!o.ok) break;
+			if (b == 0 && valid && !valid(o.info, id)) break;   // the first block decides the rung: it must pass the frame check
+			Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db;
+			r.blocks.push_back(std::move(d));
+			pos += body;
+		}
+		if (!r.blocks.empty()) { r.id = id; r.consumed = pos; return r; }
+	}
+	r.consumed = start;                                  // the chirp, but no rung decoded its first block: skip past the chirp
 	return r;
 }
 

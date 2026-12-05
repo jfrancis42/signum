@@ -179,6 +179,22 @@ void P2Station::gqtor_adapt()
 {
 	static const bool on = std::getenv("GQTOR_ADAPT") != nullptr;
 	if (!on || !gqtor_active_ || !gqtor_conn_ || gqtor_agreed_.empty()) return;
+	// Per-burst rung choice (the receiver detects the rung of every burst, so there is nothing to negotiate):
+	// the rung the peer advises from its measured SNR of our bursts, never above gqtor_loss_cap_ (one rung
+	// below a burst that drew no ack; it lifts one rung per acknowledged burst). The burst's frames are re-cut
+	// at the new rung's size, which the stream offsets make safe.
+	if (gqtor_auto()) {
+		const auto in = [&](int id) { return id != 0 && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), id) != gqtor_agreed_.end(); };
+		int to = in(gqtor_peer_advice_) ? gqtor_peer_advice_ : gqtor_mode_;
+		if (in(gqtor_loss_cap_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_loss_cap_)) to = gqtor_loss_cap_;
+		if (to != gqtor_mode_) {
+			log("[gqtor] adapt: rung " + std::to_string(gqtor_mode_) + " -> " + std::to_string(to) + " (advice " + std::to_string(gqtor_peer_advice_) + (gqtor_loss_cap_ ? ", loss cap " + std::to_string(gqtor_loss_cap_) : std::string()) + ")");
+			gqtor_mode_ = to;
+			gqtor_sent_len_.clear();
+			gqtor_w_cap_ = 0;
+		}
+		return;
+	}
 	if (gqtor_switch_to_ != 0 || gqtor_rung_trial_until_ > n_) return;      // never adapt mid-switch
 	// A learned ceiling lasts kCeilingS: HF changes, and one probe that met a fade must not cap the link for good.
 	if (gqtor_rung_ceiling_ != gqtor_ceiling_seen_) { gqtor_ceiling_seen_ = gqtor_rung_ceiling_; gqtor_ceiling_at_ = n_; }
@@ -253,15 +269,17 @@ void P2Station::gqtor_adapt()
 // advice two rungs low under 0.5 Hz fading (2026-12-05); losses, not the advice alone, bring a rung down.
 void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 {
-	if (br.id != gqtor_mode_) return;
+	if (!gqtor_auto() && br.id != gqtor_mode_) return;   // per-burst detection: br.id is the rung the peer chose
 	std::vector<double> v;
 	for (const auto &d : br.blocks) if (d.ok) v.push_back(d.snr_db);
 	if (v.empty()) return;
 	std::sort(v.begin(), v.end());
 	const double lo = v[(v.size() - 1) / 2];          // the median block (the lowest read a fade's worst moment as the channel)
 	gqtor_rx_snr_db_ = lo;
-	const int adv = signum::gqtor::advise_rung(gqtor_agreed_, gqtor_mode_, lo);
-	if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst at rung " + std::to_string(gqtor_mode_) + ": median block SNR " + std::to_string(int(std::lround(lo))) + " dB -> advise rung " + std::to_string(adv));
+	int adv = signum::gqtor::advise_rung(gqtor_agreed_, br.id, lo);
+	if (adv == 0 && gqtor_auto() && signum::gqtor::rung_snr(br.id) && signum::gqtor::rung_snr(br.id)->need_db < 90 && !gqtor_agreed_.empty())
+		adv = gqtor_agreed_.front();                     // measured, and too weak for any rung: advise the floor (0 would mean "no advice")
+	if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst at rung " + std::to_string(br.id) + ": median block SNR " + std::to_string(int(std::lround(lo))) + " dB -> advise rung " + std::to_string(adv));
 	gqtor_rx_advice_ = adv;
 }
 
@@ -340,6 +358,9 @@ void P2Station::gqtor_send_switch(int64_t at)
 // ack-round; W=1 is plain stop-and-wait.
 void P2Station::gqtor_arq_tx(int64_t at)
 {
+	// Per-burst rung choice first: the frame size below must be the rung this burst goes out at (sizing
+	// before the choice cut the first burst after every change at the old rung's size; all its CRCs failed).
+	if (gqtor_auto() && gqtor_estab_) gqtor_adapt();
 	const int k = gqtor_fr_.info_bits(gqtor_mode_);
 	if (k <= 0) return;
 	const int nbytes = k / 8, cap = nbytes - kGqHdr;
@@ -350,7 +371,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// so the confirmed-switch mechanism can be exercised in isolation on the sim.
 	if (const char *e = std::getenv("GQTOR_SWITCH_TEST"))
 		if (!gqtor_switch_tested_ && gqtor_switch_to_ == 0 && gqtor_estab_ && gqtor_clean_run_ >= 12) { gqtor_switch_tested_ = true; gqtor_request_rung(std::atoi(e)); }
-	gqtor_adapt();                                 // in-link rung adaptation (climb); may set gqtor_switch_to_
+	if (!gqtor_auto()) gqtor_adapt();              // in-link rung adaptation (climb); may set gqtor_switch_to_
 	// A rung change is pending: send SWITCH frames at the current rung (not data) until the peer follows. Do NOT
 	// wait for the window to drain first — a back-off happens precisely because the current rung is failing and
 	// may never drain. The unacked tail stays in gqtor_tx_pending_ and is re-chunked at the new rung after the
@@ -405,7 +426,11 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// the follower's reply, so the window never advanced). So SCALE the gap with the actual burst length:
 	// reply ≈ one frame (pre + body), plus a fixed detect/decode/turnaround margin. The lead waits the
 	// minimum; the follower waits ~1 s longer so the two cadences cannot resonate (both keying at once).
-	const int64_t reply_burst = int64_t(gqtor_fr_.pre_n) + gqtor_fr_.frame_body(gqtor_mode_);   // the peer's ack burst
+	// Per-burst detection: the peer replies at ITS rung, not ours (after our climb its ack may still be a slow
+	// block several times longer than ours): fit the longer of the two, so we never key over the ack.
+	int rb = gqtor_fr_.frame_body(gqtor_mode_);
+	if (gqtor_auto()) rb = std::max(rb, gqtor_fr_.frame_body(gqtor_peer_rung_ ? gqtor_peer_rung_ : (gqtor_agreed_.empty() ? gqtor_mode_ : gqtor_agreed_.front())));
+	const int64_t reply_burst = int64_t(gqtor_fr_.pre_n) + rb;   // the peer's ack burst
 	const int64_t listen = reply_burst + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " off " + std::to_string(gqtor_tx_off_) + " ack " + std::to_string(gqtor_rx_off_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
@@ -481,12 +506,16 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 				else { gqtor_sent_len_.front() = int(n - left); left = 0; }
 			}
 			gqtor_retx_run_ = 0;                           // window progress: clear the no-progress retransmit run
+			if (gqtor_loss_cap_ != 0) {                    // an acknowledged burst: lift the loss cap one rung
+				const int up = signum::gqtor::next_rung(gqtor_agreed_, gqtor_loss_cap_, +1);
+				gqtor_loss_cap_ = (up == gqtor_loss_cap_) ? 0 : up;
+			}
 			gqtor_last_progress_ = n_; gqtor_stall_resets_ = 0;   // watchdog: the send window advanced (genuine progress clears the dead-link counter)
 		}
 	}
 	gqtor_waiting_ = !gqtor_sent_len_.empty();
 	// Rung change (initiator): we hear the peer at the TARGET rung => it has switched => commit to it.
-	if (gqtor_switch_to_ != 0 && id == gqtor_switch_to_) {
+	if (!gqtor_auto() && gqtor_switch_to_ != 0 && id == gqtor_switch_to_) {
 		log("[gqtor] peer now at rung " + std::to_string(id) + "; committing rung change");
 		gqtor_rung_alt_ = gqtor_mode_;                 // keep the old rung as the trial-other for a short grace
 		gqtor_mode_ = gqtor_switch_to_;
@@ -501,7 +530,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	if (kind == 3) return false;                     // reserved
 	if (kind == kGqSwitch) {                         // SWITCH to rung by[6] (receiver follows)
 		const int target = int(by[6]);
-		if (target != 0 && target != gqtor_mode_ && signum::gqtor::mode(target)) {
+		if (!gqtor_auto() && target != 0 && target != gqtor_mode_ && signum::gqtor::mode(target)) {
 			log("[gqtor] peer SWITCH -> rung " + std::to_string(target) + "; following");
 			// If this is a climb UP, arm the fast revert: if the initiator cannot confirm us at the target (the
 			// rung is too fast) it abandons and stays put, which would strand us one rung high and march both ends
@@ -522,7 +551,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	// peer DATA frame at a MORE ROBUST rung than ours, the peer has raw-stepped down (watchdog or W=1 back-off) and
 	// we are stranded above it — join it at once instead of waiting out our own 25 s watchdog. Down only; a climb is
 	// always driven by the explicit SWITCH above, never a stray decode.
-	if (gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && id != gqtor_mode_
+	if (!gqtor_auto() && gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && id != gqtor_mode_
 	    && signum::gqtor::rung_index(id) >= 0 && signum::gqtor::rung_index(id) < signum::gqtor::rung_index(gqtor_mode_)) {
 		log("[gqtor] following peer down to rung " + std::to_string(id));
 		gqtor_rung_ceiling_ = gqtor_mode_;             // the rung we are leaving is too fast; match the peer's ceiling
@@ -606,7 +635,7 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
-		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; }   // decoded something: not starved, not failing
+		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_peer_rung_ = br.id; }   // decoded something: not starved, not failing
 		else gqtor_decode_fail_++;                      // a burst produced no valid frame: cue to widen (marginal rung)
 		gqtor_note_rx_snr(br);
 		// Reply when there is a reason: the burst CARRIED DATA (new or duplicate — a cumulative re-ack is cheap
@@ -632,6 +661,14 @@ void P2Station::gqtor_rx_poll()
 		int body = gqtor_fr_.frame_body(gqtor_mode_);
 		if (gqtor_rung_trial_until_ > n_ && gqtor_rung_alt_ != 0 && gqtor_rung_alt_ != gqtor_mode_)
 			body = std::max(body, gqtor_fr_.frame_body(gqtor_rung_alt_));
+		// Per-burst rung detection: the peer may send any agreed rung, so size by the SHORTEST block (a burst can
+		// be that short) and cap by the longest burst any rung can make (kWindowBurstS, or one slow block).
+		int maxbody = body;
+		if (gqtor_auto() && !gqtor_agreed_.empty()) {
+			body = 0;
+			for (int id : gqtor_agreed_) { const int b = gqtor_fr_.frame_body(id); if (b > 0 && (body == 0 || b < body)) body = b; maxbody = std::max(maxbody, b); }
+			if (body <= 0) body = gqtor_fr_.frame_body(gqtor_mode_);
+		}
 		const int64_t need = gqtor_fr_.pre_n + body;
 		if (gqtor_rx_fed_ > n_) gqtor_rx_fed_ = n_;
 		// Never read older than the ring holds: if the receiver stalled and fell far behind, drop the oldest
@@ -683,7 +720,8 @@ void P2Station::gqtor_rx_poll()
 		// receiver wait ~33 s per decode whenever tail-quiet failed, so cumulative acks crawled back and the send
 		// window barely advanced (~once/33 s); sizing the cap to the real max burst makes it decode once per burst.
 		const int win = gqtor_eff_window();
-		const bool cap = avail >= need + int64_t(std::max(0, win - 1)) * body + body / 4;
+		const bool cap = gqtor_auto() ? avail >= int64_t(gqtor_fr_.pre_n) + std::max<int64_t>(samples(kWindowBurstS), maxbody) + maxbody
+		                              : avail >= need + int64_t(std::max(0, win - 1)) * body + body / 4;
 		if (avail >= need && (burst_done || cap)) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			static const bool rxdbg2 = std::getenv("GQTOR_RXDBG") != nullptr;
@@ -712,15 +750,35 @@ void P2Station::gqtor_rx_poll()
 					if (cands.size() < 4 && std::find(cands.begin(), cands.end(), d) == cands.end()) cands.push_back(d);
 				}
 			}
+			// Per-burst rung detection: every agreed rung is a candidate, most likely first (the peer's last rung,
+			// then the one we advised it, then the rest fastest first).
+			const bool autod = gqtor_auto() && gqtor_estab_ && !gqtor_agreed_.empty();
+			if (autod) {
+				cands.clear();
+				auto add = [&](int id) { if (id != 0 && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), id) != gqtor_agreed_.end() && std::find(cands.begin(), cands.end(), id) == cands.end()) cands.push_back(id); };
+				add(gqtor_peer_rung_); add(gqtor_rx_advice_); add(gqtor_mode_);
+				for (auto it = gqtor_agreed_.rbegin(); it != gqtor_agreed_.rend(); ++it) add(*it);
+			}
+			auto dec = [this, autod](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
+				auto valid = [this](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
+					const std::vector<uint8_t> by = gq_bits_to_bytes(info);
+					const int nb = gqtor_rx_fr_.info_bits(id) / 8;
+					if (nb < kGqHdr || int(by.size()) < nb) return false;
+					return uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)]) == crc16_ccitt_reflected(by.data(), size_t(nb - 2));
+				};
+				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid);
+			};
 			if (pool_.size() > 0) {
-				gqtor_dec_ = pool_.submit([this, snap = std::move(snap), cands, maxb]() { return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cands, snap, maxb); }).share();
+				gqtor_dec_ = pool_.submit([dec, snap = std::move(snap), cands, maxb]() { return dec(cands, snap, maxb); }).share();
 			} else {
-				const auto br = signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cands, snap, maxb);   // no workers: inline
+				const auto br = dec(cands, snap, maxb);   // no workers: inline
 				gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
 				if (gqtor_conn_) {
 					bool any = false, delivered = false;
 					gqtor_rx_data_seen_ = false;
 					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info), br.id) || delivered; any = true; }
+					if (any) gqtor_peer_rung_ = br.id;
 					gqtor_note_rx_snr(br);
 					if (((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_)) gqtor_reply_or_defer();
 					gqtor_force_reply_ = false;

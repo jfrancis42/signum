@@ -461,6 +461,10 @@ public:
 	uint32_t gqtor_tx_off_ = 0;              // stream offset of gqtor_tx_pending_[0] (the oldest unacked byte)
 	uint32_t gqtor_tx_hi_ = 0;               // highest stream offset we have ever put in a frame (bounds a valid ack)
 	uint32_t gqtor_rx_off_ = 0;              // stream bytes delivered from the peer (the ack we send)
+	// Per-burst rung detection (gqtor_auto(), default on; GQTOR_NO_AUTODETECT=1 restores the SWITCH handshake):
+	int gqtor_peer_rung_ = 0;                // the rung the peer's last decoded burst used (first candidate next time)
+	int gqtor_loss_cap_ = 0;                 // after a burst drew no ack: the highest rung we send at (0 = none)
+	static bool gqtor_auto() { static const bool on = std::getenv("GQTOR_NO_AUTODETECT") == nullptr; return on; }
 	std::string gqtor_plain_;                // host text not yet packed into gqtor_tx_pending_'s records (gqtor_stream.hpp)
 	signum::gqtor::TextTx gqtor_stx_;      // the link's deflate stream, send side
 	signum::gqtor::TextRx gqtor_srx_;      // ...and receive side

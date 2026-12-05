@@ -641,6 +641,22 @@ void P2Station::gqtor_begin_tx(int64_t at)
 	gqtor_rx_fed_ = n_;
 	gqtor_conn_ = true;
 	gqtor_tx_lead_ = true;                                  // we drive the forward cadence (shorter retransmit interval)
+	// Carry the P3 send queue over. The host's text goes into txq_ (run-length coded) the moment it is typed, and
+	// once GQTor engages P3 is suspended: whatever was still queued there would never go out (a long message typed
+	// before the upgrade stopped dead at the flip). The S that brought us here acknowledged the packet in flight,
+	// so its pending_used_ bytes are delivered; the rest is decoded back to text (system sequences dropped: they
+	// were P3 control) and goes first in GQTor's queue, ahead of anything typed since.
+	{
+		std::string rest = pending_used_ > 0 && size_t(pending_used_) <= txq_.size() ? txq_.substr(size_t(pending_used_)) : txq_;
+		rest += rle_tx_.flush();
+		text::RleExpander ex;
+		const std::string carried = ex.feed(rest);
+		txq_.clear(); pending_used_ = 0;
+		if (!carried.empty()) {
+			gqtor_tx_pending_ = carried + gqtor_tx_pending_;
+			log("[gqtor] " + std::to_string(carried.size()) + " characters still queued for P3 carried over to GQTor");
+		}
+	}
 	log("[gqtor] P3 top + peer S: upgrading to GQTor as transmitter (mode-id " + std::to_string(gqtor_mode_) + ")");
 	gqtor_arq_tx(at > n_ + samples(0.02) ? at : n_ + samples(0.05));   // first GQTor burst (sets gqtor_active_)
 	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);                    // start our GQTor receiver for the peer's replies (arq_tx does NOT do this)

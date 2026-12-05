@@ -37,7 +37,7 @@ constexpr size_t kMaxBody = kCapsMaxBody;
 
 // What two records agree on. reason: why the protection cannot run (empty when it can).
 struct Agreement {
-	enum Prot { NONE, ENCRYPT, VERIFY, OTP } prot = NONE;
+	enum Prot { NONE, ENCRYPT, VERIFY, OTP, COMPRESS } prot = NONE;   // COMPRESS: no encryption/auth, just Signum<->Signum plaintext compression (zstd+dict)
 	int enc = 0;                          // the agreed protocol version (of e, a or o); 0: none
 	bool sign = false;                    // verify: a tag on every record
 	std::string comp = "none";

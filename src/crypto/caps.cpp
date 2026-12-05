@@ -41,8 +41,20 @@ Agreement agree(const Caps &caller, const Caps &callee, bool we_call)
 		a.reason = "encryption is off at the other station";
 	else if (me_v)
 		a.reason = "the other station is a Signum without the modem-layer identity check on (verify off there, or a version before 0.5.2): modem-layer identity check unavailable; link ended";
-	else
+	else {
+		// Neither station wants encryption, verify or OTP. If BOTH are Signum and share a compression method,
+		// run plaintext COMPRESSION (no auth, no encryption) — the js8/zstd+dict stack, Signum<->Signum only. A
+		// non-Signum / no-common-method peer stays byte-compatible (no protection). Both ends reach this branch
+		// symmetrically (neither has a crypto intent), so they agree on COMPRESS or on nothing identically.
+		std::string cm;
+		for (const auto &m : caller.comp) if (std::find(callee.comp.begin(), callee.comp.end(), m) != callee.comp.end()) { cm = m; break; }
+		if (!cm.empty() && !p_e && !p_v && !p_o && caller.product == "Signum" && callee.product == "Signum") {
+			a.prot = Agreement::COMPRESS; a.comp = cm;
+			a.summary = "plaintext compression " + a.comp + " (no encryption)";
+			return a;   // compression-only: no key material or handshake to agree
+		}
 		a.reason = "this station asks for no protection";
+	}
 	if (a.prot == Agreement::OTP) {
 		if (a.reason.empty()) a.summary = "one-time-pad encryption v" + std::to_string(a.enc) + ", compression " + a.comp + ", pad agreed per link";
 		return a;

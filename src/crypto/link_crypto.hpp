@@ -165,6 +165,7 @@ struct CryptoConfig {
 	Trust trust = Trust::TOFU;           // encryption's first-contact policy (--encryption-trust; default tofu, as before)
 	Trust vtrust = Trust::STORED;        // verify's (--verify-trust; default stored)
 	bool compress = true;                // offer zstd+en1 in the capability record (both must offer it; else records go raw)
+	bool compress_plain = false;         // ALSO compress WITHOUT encryption (Signum<->Signum plaintext). OFF by default: it makes every plain link exchange a cap record and briefly hold data for the handshake, and a non-Signum peer must time out to plain — so it is opt-in until that interop (esp. vs a reference modem) is validated and the wait shortened. When on, the js8/zstd+dict stack replaces native SCS on a plain Signum<->Signum link.
 	std::string pad_dir;                 // OTP: the pads root (--pad-dir; default ~/.config/signum/pads), per-peer subdir
 	bool active() const { return on || verify || otp; }
 	bool encrypting() const { return on || otp; }   // data hidden (AES or OTP): the "never clear text" rule applies
@@ -291,6 +292,7 @@ private:
 	bool trust(const Key32 &rs);
 	void secure();
 	void record_data(const Bytes &body, std::string &out);
+	void record_data_plain(const Bytes &body, std::string &out);   // COMPRESS: [flag][data], no decryption
 
 	// ---- OTP (one-time pad): the pad-ID handshake and the record path (otp_session.hpp, otp_pad.hpp) ----
 	// The handshake replaces Noise: pad possession is the authentication. The caller proposes its lowest unused

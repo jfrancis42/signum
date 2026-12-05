@@ -12,7 +12,21 @@ void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, doubl
 		reset_session();
 		last_fail_call_.clear(); last_fail_reason_.clear();   // a new link: the last one's failure is no longer shown
 		call_ = call; caller_ = caller; t0_ = t;
-		if (!cfg_.active()) { st_ = PLAIN; notify(); return; }
+		if (!cfg_.active()) {
+			// No encryption/verify/OTP. If compression is on and this is a P2/P3 link (needed to carry the cap
+			// record), set up plaintext COMPRESSION: send our caps and wait for the peer's, exactly like the
+			// crypto handshake but with no keys. On a P1 link, with compression off, or a non-Signum/no-zen1 peer
+			// (resolved on the peer's caps), it falls back to a plain passthrough — byte-compatible, nothing lost.
+			if (cfg_.compress && cfg_.compress_plain && !std::getenv("SIGNUM_CRYPTO_NO_COMPRESS") && plevel >= 2) {
+				prot_ = Agreement::COMPRESS;
+				my_caps_ = make_caps(); my_body_ = caps_body(my_caps_);
+				st_ = WAIT_CAPS; t0_ = t;
+				modem_si(my_body_);
+				say("link up with " + call + ": compression capability sent (" + my_body_ + "); waiting for the other station's");
+				notify(); return;
+			}
+			st_ = PLAIN; notify(); return;
+		}
 		prot_ = cfg_.on ? Agreement::ENCRYPT : cfg_.otp ? Agreement::OTP : Agreement::VERIFY;
 		if (cfg_.otp) otp_i_am_lower_ = otp::PadStore::i_am_lower(mycall ? mycall() : "", call_);
 		if (plevel < 2) { fail(std::string(cfg_.encrypting() ? "encryption" : "the modem-layer identity check") + " needs a P2 or P3 link (this link is P1, which cannot carry the capability record)", false); return; }
@@ -80,6 +94,14 @@ bool LinkCrypto::take_qrt()
 void LinkCrypto::tick(double t)
 {
 	guard([&] {
+		// COMPRESS is optional: a peer that never sends caps (a reference modem, a Signum with compression off, or
+		// a lost record) is not a failure — fall back to a plain, byte-compatible passthrough and flush what's held.
+		if (st_ == WAIT_CAPS && prot_ == Agreement::COMPRESS && t - t0_ > cfg_.wait_s) {
+			say("no capability record within " + std::to_string(int(cfg_.wait_s)) + " s: the other station does not do plaintext compression; continuing uncompressed");
+			agreement_ = Agreement(); prot_ = Agreement::NONE; st_ = PLAIN;
+			if (!pend_.empty()) { tx_plain_ += pend_.size(); tx_chars_ += pend_.size(); modem_send(pend_); pend_.clear(); }
+			notify(); return;
+		}
 		if ((st_ == WAIT_CAPS || st_ == HANDSHAKE) && t - t0_ > cfg_.wait_s)
 			fail(st_ == WAIT_CAPS ? "no capability record from the other station within " + std::to_string(int(cfg_.wait_s)) +
 			                            (prot_ == Agreement::VERIFY ? " s: it is not a Signum with the identity check on (a reference unit, another modem, or the record was lost): modem-layer identity check unavailable"
@@ -128,7 +150,7 @@ std::string LinkCrypto::status_json() const
 	const std::string sn = st_ == SECURE && prot_ == Agreement::VERIFY ? "verified" : names[st_];
 	std::string j = "{\"state\":" + q(sn) + ",\"reason\":" + q(reason_) + ",\"call\":" + q(call_) +
 	                ",\"role\":" + q(st_ == IDLE ? "" : caller_ ? "caller" : "callee") + ",\"held\":" + std::to_string(pend_.size());
-	j += ",\"protection\":" + q(st_ == IDLE || st_ == PLAIN ? "" : prot_ == Agreement::VERIFY ? "verify" : prot_ == Agreement::OTP ? "otp" : "encrypt") + ",\"signed\":" + std::string(st_ == SECURE && prot_ == Agreement::VERIFY && agreement_.sign ? "true" : "false") +
+	j += ",\"protection\":" + q(st_ == IDLE || st_ == PLAIN ? "" : prot_ == Agreement::VERIFY ? "verify" : prot_ == Agreement::OTP ? "otp" : prot_ == Agreement::COMPRESS ? "compress" : "encrypt") + ",\"signed\":" + std::string(st_ == SECURE && prot_ == Agreement::VERIFY && agreement_.sign ? "true" : "false") +
 	     ",\"trust_level\":" + q(st_ == SECURE ? peer_trust_ : "") + ",\"peer_kind\":" + q(peer_kind_text());
 	j += ",\"record_ours\":" + q(my_body_) + ",\"record_peer\":" + q(peer_body_);
 	if (peer_caps_.valid) j += ",\"peer\":{\"product\":" + q(peer_caps_.product) + ",\"version\":" + q(peer_caps_.version) + "}";
@@ -194,9 +216,10 @@ Caps LinkCrypto::make_caps() const
 	c.product = "Signum"; c.version = version; c.has_static = ks_.has_key();
 	if (cfg_.on) c.enc = {1};
 	else if (cfg_.otp) c.otp = {1};
-	else { c.ver = {1}; c.sign = cfg_.sign; }
+	else if (cfg_.verify) { c.ver = {1}; c.sign = cfg_.sign; }
+	// else: no crypto intent (COMPRESS-only) — advertise just the product and the compression method below
 	if (!cfg_.otp) if (const Key32 *p = ks_.psk(call_)) c.psk_id = psk_id(*p);   // OTP does not use Noise keys/PSK
-	if (cfg_.encrypting() && cfg_.compress && !std::getenv("SIGNUM_CRYPTO_NO_COMPRESS")) c.comp = {"zen1"};   // tests: the records uncompressed (the measurement without it)
+	if ((cfg_.encrypting() || prot_ == Agreement::COMPRESS) && cfg_.compress && !std::getenv("SIGNUM_CRYPTO_NO_COMPRESS")) c.comp = {"zen1"};   // tests: the records uncompressed (the measurement without it)
 	c.valid = true;
 	return c;
 }
@@ -285,11 +308,24 @@ void LinkCrypto::record_in(const std::string &body, double t)
 	peer_body_ = body;
 	agreement_ = caller_ ? agree(my_caps_, peer_caps_, true) : agree(peer_caps_, my_caps_, false);
 	say("peer: " + peer_caps_.product + " " + peer_caps_.version + " (record " + body + "): " + feature_line());
+	// COMPRESS intent: compression is optional, so a peer that cannot do it (not a Signum, no common method) is
+	// NOT a link failure — fall back to a plain, byte-compatible passthrough and flush anything held.
+	if (prot_ == Agreement::COMPRESS && agreement_.prot != Agreement::COMPRESS) {
+		say("plaintext compression unavailable with this peer (" + (agreement_.reason.empty() ? "no common method" : agreement_.reason) + "); continuing uncompressed");
+		agreement_ = Agreement(); prot_ = Agreement::NONE; st_ = PLAIN;
+		if (!pend_.empty()) { tx_plain_ += pend_.size(); tx_chars_ += pend_.size(); modem_send(pend_); pend_.clear(); }
+		notify(); return;
+	}
 	if (!agreement_.reason.empty()) { fail(agreement_.reason, false); return; }
 	reader_.reset(new FrameReader(code_));
-	if (agreement_.prot == Agreement::ENCRYPT || agreement_.prot == Agreement::OTP) {
+	if (agreement_.prot == Agreement::ENCRYPT || agreement_.prot == Agreement::OTP || agreement_.prot == Agreement::COMPRESS) {
 		zs_.reset(new Zstd());
 		if (!zs_->ok()) { fail("the compressor could not start (out of memory?)", true); return; }
+	}
+	if (agreement_.prot == Agreement::COMPRESS) {   // plaintext compression: no Noise handshake, no keys — records start now
+		st_ = SECURE;
+		say("compression up with " + call_ + ": " + agreement_.summary);
+		notify(); pump(); return;
 	}
 	if (agreement_.prot == Agreement::OTP) { otp_start(t); return; }
 	start_handshake(t);
@@ -367,6 +403,7 @@ void LinkCrypto::frame_in(uint8_t type, const Bytes &body, std::string &out)
 	if (type == 'H') { handshake_in(body); return; }
 	if (type == 'C' && prot_ == Agreement::VERIFY) { clear_frame_in(body); return; }
 	if (type == 'D' && prot_ == Agreement::ENCRYPT) { record_data(body, out); return; }
+	if (type == 'D' && prot_ == Agreement::COMPRESS) { record_data_plain(body, out); return; }
 	if (prot_ == Agreement::OTP && (type == 'P' || type == 'A' || type == 'R')) { otp_frame_in(type, body); return; }
 	if (type == 'D' && prot_ == Agreement::OTP) { record_data_otp(body, out); return; }
 	fail("an unknown frame type from the other station", true);
@@ -484,6 +521,19 @@ void LinkCrypto::record_data(const Bytes &body, std::string &out)
 	if (pt[0] == 0) { d.assign(pt.begin() + 1, pt.end()); if (agreement_.comp == "zen1") zs_->reset_d(); }
 	else if (agreement_.comp != "zen1" || !zs_->decomp(pt.data() + 1, pt.size() - 1, d, kBatch * 4)) { fail("a record could not be decompressed", true); return; }
 	wipe(pt.data(), pt.size());
+	rx_rec_++; rx_plain_ += d.size();
+	out += d;
+}
+
+// Plaintext COMPRESS record: the 'D' frame body IS [flag][data] — no decryption. Mirrors record_data's
+// flag/decompress/reset_d handling so the zstd stream stays in sync with the sender's make_record.
+void LinkCrypto::record_data_plain(const Bytes &body, std::string &out)
+{
+	if (st_ != SECURE) { fail("a compressed record before the link was ready", true); return; }
+	if (body.empty() || body[0] > 1) { fail("a record with an unknown flag", true); return; }
+	std::string d;
+	if (body[0] == 0) { d.assign(body.begin() + 1, body.end()); zs_->reset_d(); }
+	else if (!zs_->decomp(body.data() + 1, body.size() - 1, d, kBatch * 4)) { fail("a record could not be decompressed", true); return; }
 	rx_rec_++; rx_plain_ += d.size();
 	out += d;
 }
@@ -685,6 +735,16 @@ auto LinkCrypto::make_record(const std::string &in) -> Done
 			if (!e.ok) { d.err = "the OTP record could not be made (the compressor or a pad read failed)"; return d; }
 			d.plain = in.size(); d.comp = e.body.size();
 			d.chars = frame_chars(code_, 'D', e.body);
+			return d;
+		}
+		if (prot_ == Agreement::COMPRESS) {                // plaintext compression: compress + flag, NO encryption
+			Bytes p(1, 0), cc;
+			if (!zs_->comp(in, cc)) { d.err = "the compressor failed"; return d; }
+			if (cc.size() < in.size()) { p[0] = 1; p.insert(p.end(), cc.begin(), cc.end()); }
+			else zs_->reset_c();                           // did not shrink: raw, and both ends start a new context (mirror of the encrypted path)
+			if (p[0] == 0) p.insert(p.end(), in.begin(), in.end());
+			d.comp = p.size() - 1; d.plain = in.size();
+			d.chars = frame_chars(code_, 'D', p);          // the 'D' frame body IS [flag][data] — no cipher
 			return d;
 		}
 		Bytes pt(1, 0), c;

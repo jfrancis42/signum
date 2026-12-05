@@ -101,6 +101,22 @@ failures), or you can cap it with `mylevel`.
 
 ### The speed-level ladder
 
+> **SL1–SL4 are work in progress and disabled in this release.** The deep, slow,
+> highly-coded "weak" rungs are not usable by the connected ARQ yet (SL1 leaves no
+> room for a data frame after the header; SL2–SL4 are slow enough that one
+> frame-plus-ack round-trip can outlast the link's no-progress watchdog) and they
+> are the most demanding to decode in real time. They remain in the table below for
+> reference and for the roadmap deep-floor work, but the **advertised, usable ladder
+> is SL5–SL12**. (Developers can re-enable them with `GQTOR_WEAK_RUNGS=1`.) A
+> dedicated −24 dB deep-floor waveform is the roadmap item that will make the deep
+> end real.
+>
+> **Pi 4 (and similar) real-time note.** The slower rungs' continuous correlator and
+> end-of-frame LDPC can outrun a Raspberry Pi 4's CPU budget, so GQTor's low end may
+> not keep up in real time on such hardware. Decode-path optimisation and automatic
+> per-rung capability-gating (drop any rung this machine can't run) are planned for a
+> later release; until then, run GQTor's faster rungs on constrained hardware.
+
 Every GQTor waveform uses carriers spaced **100 Hz** apart, a pilot symbol every
 **6** data symbols for channel tracking, and a **9600 Hz** sample rate. The OFDM
 symbol is a fixed **12.5 ms** (120 samples, including a 20 % cyclic-prefix guard

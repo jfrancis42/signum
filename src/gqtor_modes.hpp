@@ -12,6 +12,7 @@
 // PHY, when it is wired); negotiation itself uses only the id list. No OS calls (runs on a small controller).
 #pragma once
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -52,11 +53,20 @@ inline const std::vector<ModeDef> &registry()
 	return r;
 }
 
-// The mode-ids this build supports (the whole registry, for now), ascending.
+// The mode-ids this build advertises/negotiates, ascending.
+//
+// The slow, sensitive "weak"-profile rungs (SL1-SL4) are WORK IN PROGRESS and DISABLED by default: they are
+// not usable for the connected ARQ yet — SL1 has no room for a data frame after the 5-byte header, and SL2-SL4
+// are so slow that a single frame+ack round-trip outlasts the no-progress watchdog — and they are the deepest
+// to decode in real time (a known Pi 4 concern). They stay in the registry for the roadmap deep-floor work but
+// are left out of the advertised ladder so they are never selected and then fail. Set GQTOR_WEAK_RUNGS=1 to
+// advertise them anyway (development/testing only). The usable ladder is thus SL5..SL12.
 inline std::vector<int> supported_ids()
 {
+	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
 	std::vector<int> v;
-	for (const auto &m : registry()) v.push_back(m.id);
+	for (const auto &m : registry())
+		if (weak || std::strcmp(m.profile, "weak") != 0) v.push_back(m.id);
 	return v;
 }
 

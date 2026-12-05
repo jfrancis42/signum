@@ -35,7 +35,7 @@ them touches a radio.
 ## signum-simplex
 
 ```
-signum-simplex [start] [--preset P] [--snr dB] [--bin PATH] [--calls A B] [-- signum opts...]
+signum-simplex [start] [--preset P] [--snr dB] [--sim-args "..."] [--bin PATH] [--calls A B] [-- signum opts...]
 signum-simplex stop
 signum-simplex status
 ```
@@ -63,6 +63,29 @@ signum-simplex start --preset quiet_rural --snr 6   # mild path, forced 6 dB S/N
 Presets: `clean` (default), `quiet_rural`, `residential`, `noisy_urban`,
 `polar_flutter`, `nvis`. A plain build accepts only `clean` + `--snr` and says
 so if you ask for a preset.
+
+`--sim-args "..."` passes more options to `simplex-sim`, to isolate one
+impairment at a time on top of a preset (`clean` included):
+
+```
+signum-simplex start --snr 15 --sim-args "--qrn 0.02,300"      # impulsive QRN only
+signum-simplex start --snr 15 --sim-args "--cw 1500,1.0"       # a steady carrier at 1500 Hz
+signum-simplex start --preset residential --sim-args "--no-multipath"   # its noise, no fading
+```
+
+| Option | What |
+|---|---|
+| `--no-multipath` | no fading paths |
+| `--doppler HZ` | every path's Doppler spread |
+| `--qrn EPS,GAMMA` / `--no-qrn` | impulsive noise: a fraction EPS of samples at GAMMA times the floor power / none |
+| `--cw HZ,AMP` / `--no-cw` | add a steady carrier, AMP times the signal RMS (repeatable) / drop the preset's |
+| `--lookahead N` | the channel's Hilbert-transform lookahead in samples (default 128, 13 ms of delay) |
+
+The lookahead matters whenever the channel fades: the fading needs the
+signal's quadrature part, which needs a few milliseconds of signal *after*
+each sample. Without it (`--lookahead 0`, the behaviour before 2026-12-05)
+the channel itself adds distortion about 27 dB below the signal on every
+fading preset, whatever `--snr` says; with 128 samples it is about 58 dB down.
 
 ### Keying timeline
 

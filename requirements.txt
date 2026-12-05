@@ -1,3 +1,4 @@
 websocket-client
 cryptography  # the SDK's key pair and app-layer protection (optional for the SDK itself; its tests use it)
 Pillow  # the LCD front panel (tui/signum-panel)
+playwright  # tests only: the GUI tests in tests/web_test.py (also: python3 -m playwright install chromium)

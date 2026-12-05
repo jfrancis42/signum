@@ -93,6 +93,8 @@ struct Direction {
 	hfsim::Stream stream;
 	Direction(double fs_, double scale_, double snr_, uint64_t seed, const hfsim::Channel &ch, bool chan)
 	    : fs(fs_), scale(scale_), snr(snr_), rng(seed), use_chan(chan), stream(ch, seed) {}
+	Direction(double fs_, double scale_, double snr_, uint64_t seed, const hfsim::Channel &ch, bool chan, size_t lookahead)
+	    : Direction(fs_, scale_, snr_, seed, ch, chan) { stream.lookahead = lookahead; }
 #else
 	Direction(double fs_, double scale_, double snr_, uint64_t seed)
 	    : fs(fs_), scale(scale_), snr(snr_), rng(seed) {}
@@ -122,6 +124,11 @@ int main(int argc, char **argv)
 	double snr = 99, scale = 8000.0, fs = 9600, hang_s = 0.02;
 	int blk = 64, latency = -1, keythresh = 500;
 	uint64_t seed = 0xC0FFEE;
+	// Channel overrides on top of a preset (the atmosphere only): isolate one impairment at a time.
+	bool no_multipath = false, no_qrn = false, no_cw = false;
+	double doppler = -1, qrn_eps = -1, qrn_gamma = 0;
+	std::vector<std::pair<double, double>> cws;   // extra in-band carriers: (Hz, amplitude x signal RMS)
+	int lookahead = 128;                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
 	auto need = [&](int &i) -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "missing value after %s\n", argv[i]); std::exit(2); } return argv[++i]; };
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -137,6 +144,13 @@ int main(int argc, char **argv)
 		else if (a == "--hang") hang_s = std::atof(need(i));
 		else if (a == "--key-threshold") keythresh = std::atoi(need(i));
 		else if (a == "--seed") seed = std::strtoull(need(i), nullptr, 0);
+		else if (a == "--no-multipath") no_multipath = true;
+		else if (a == "--no-qrn") no_qrn = true;
+		else if (a == "--no-cw") no_cw = true;
+		else if (a == "--doppler") doppler = std::atof(need(i));
+		else if (a == "--qrn") { const char *v = need(i); if (std::sscanf(v, "%lf,%lf", &qrn_eps, &qrn_gamma) != 2) { std::fprintf(stderr, "--qrn EPS,GAMMA\n"); return 2; } }
+		else if (a == "--cw") { const char *v = need(i); double hz, amp; if (std::sscanf(v, "%lf,%lf", &hz, &amp) != 2) { std::fprintf(stderr, "--cw HZ,AMP\n"); return 2; } cws.push_back({hz, amp}); }
+		else if (a == "--lookahead") lookahead = std::atoi(need(i));
 		else if (a == "-h" || a == "--help") {
 			std::printf(
 			    "usage: simplex-sim --a-out F --a-in F --b-out F --b-in F [options]\n"
@@ -149,7 +163,13 @@ int main(int argc, char **argv)
 			    "  --hang S         VOX hang after TX goes silent (default 0.02 s)\n"
 			    "  --key-threshold N   TX |sample| above which a station counts as keyed (default 500)\n"
 			    "  --block N        samples per step (default 64)   --latency N  pre-fill silence (default 2*block)\n"
-			    "  --scale S        int16<->float divisor (default 8000)   --seed H  RNG seed\n");
+			    "  --scale S        int16<->float divisor (default 8000)   --seed H  RNG seed\n"
+			    "  atmosphere overrides (on top of --preset, which may be clean):\n"
+			    "  --no-multipath   no fading paths   --doppler HZ  every path's Doppler spread\n"
+			    "  --qrn EPS,GAMMA  impulsive noise (Class-A: fraction EPS of samples GAMMA x the floor power)   --no-qrn\n"
+			    "  --cw HZ,AMP      add a steady carrier (AMP x the signal RMS; repeatable)   --no-cw  drop the preset's\n"
+			    "  --lookahead N    the channel's Hilbert lookahead, samples of added delay (default 128; 0 = the old\n"
+			    "                   zero-delay transform, which distorts ~27 dB below the signal whenever it fades)\n");
 			return 0;
 		} else { std::fprintf(stderr, "simplex-sim: unknown arg %s\n", a.c_str()); return 2; }
 	}
@@ -161,6 +181,7 @@ int main(int argc, char **argv)
 
 	bool atmos = (pname != "clean");
 #ifndef SIGNUM_HFSIM
+	if (no_multipath || no_qrn || no_cw || doppler >= 0 || qrn_eps >= 0 || !cws.empty() || lookahead != 128) atmos = true;   // overrides need the channel too
 	if (atmos) {
 		std::fprintf(stderr, "simplex-sim: preset '%s' needs the atmosphere, which this build does not have.\n"
 		                     "  Rebuild with the atmos: ./configure --enable-hfsim (or -DSIGNUM_HFSIM).\n"
@@ -182,9 +203,21 @@ int main(int argc, char **argv)
 		if (snr < 90) c.snr_db = snr;   // explicit --snr overrides the preset's S/N
 		return c;
 	};
-	hfsim::Channel chAB = mkchan(pname), chBA = mkchan(pname);
-	Direction dirAB(fs, scale, snr, seed, chAB, atmos);                                   // A -> B
-	Direction dirBA(fs, scale, snr, seed ^ 0x9E3779B97F4A7C15ull, chBA, atmos);           // B -> A
+	auto mkchan_ovr = [&](const std::string &name) -> hfsim::Channel {
+		hfsim::Channel c = mkchan(name);
+		if (no_multipath) c.prop.paths.clear();
+		if (doppler >= 0) for (auto &p : c.prop.paths) p.doppler_hz = doppler;
+		if (no_qrn) c.impulse = hfsim::ImpulsiveNoise(0.0, 0.0);
+		if (qrn_eps >= 0) c.impulse = hfsim::ImpulsiveNoise(qrn_eps, qrn_gamma);
+		if (no_cw) c.cw.clear();
+		for (auto &w : cws) c.cw.push_back(hfsim::CwCarrier{w.first, w.second});
+		return c;
+	};
+	const bool ovr = no_multipath || no_qrn || no_cw || doppler >= 0 || qrn_eps >= 0 || !cws.empty();
+	if (ovr) atmos = true;                       // an override on the clean preset still needs the channel
+	hfsim::Channel chAB = mkchan_ovr(pname), chBA = mkchan_ovr(pname);
+	Direction dirAB(fs, scale, snr, seed, chAB, atmos, size_t(std::max(0, lookahead)));                                   // A -> B
+	Direction dirBA(fs, scale, snr, seed ^ 0x9E3779B97F4A7C15ull, chBA, atmos, size_t(std::max(0, lookahead)));           // B -> A
 #else
 	Direction dirAB(fs, scale, snr, seed);                                                // A -> B
 	Direction dirBA(fs, scale, snr, seed ^ 0x9E3779B97F4A7C15ull);                        // B -> A

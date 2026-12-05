@@ -112,6 +112,7 @@ int main(int argc, char **argv) {
 	             pname.c_str(), snr >= 0 ? std::to_string(snr).c_str() : "preset", blk, latency, scale);
 
 	hfsim::Stream sAB(chAB, seed), sBA(chBA, seed ^ 0x9E3779B97F4A7C15ull);
+	sAB.lookahead = sBA.lookahead = 128;   // the fading needs the quadrature part, which needs signal after each sample (simulators.md)
 	std::thread tAB(pump, a_out_fd, b_in_fd, std::move(sAB), blk, scale, "A->B");
 	std::thread tBA(pump, b_out_fd, a_in_fd, std::move(sBA), blk, scale, "B->A");
 	tAB.join();

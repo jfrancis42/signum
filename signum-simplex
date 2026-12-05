@@ -5,7 +5,7 @@
 # turn-taking: ARQ cadence, the GQTor connect-time upgrade, break-in, busy detection. It stands in for a
 # pair of radios even once the bench is back, because not everything can be tested on the air.
 #
-#   signum-simplex [start] [--preset P] [--snr dB] [--bin PATH] [--calls A B] [-- signum opts...]
+#   signum-simplex [start] [--preset P] [--snr dB] [--sim-args "..."] [--bin PATH] [--calls A B] [-- signum opts...]
 #   signum-simplex stop
 #   signum-simplex status
 #
@@ -13,6 +13,8 @@
 # (fading, Doppler, QRM, QRN) is an OPTIONAL feature: build Signum with ./configure --enable-hfsim and then
 #   --preset quiet_rural | residential | noisy_urban | polar_flutter | nvis
 # gives those conditions. A plain build has only clean + --snr (and says so if you ask for a preset).
+# --sim-args passes more options to simplex-sim, e.g. "--no-multipath --qrn 0.05,300" or "--cw 1500,0.3"
+# (simplex-sim --help lists them).
 #
 # Station A: telnet 127.0.0.1:3321, pty /tmp/ttysimplexA, GUI http://127.0.0.1:8791/
 # Station B: telnet 127.0.0.1:3322, pty /tmp/ttysimplexB, GUI http://127.0.0.1:8792/
@@ -29,16 +31,17 @@ bin="$here/build/signum"; [ -x "$bin" ] || bin="$here/signum"; [ -x "$bin" ] || 
 sim="$here/build/simplex-sim"; [ -x "$sim" ] || sim="$here/simplex-sim"
 hfsim_inc=${HFSIM_INC:-$HOME/Dropbox/build/atmos/include}
 run=${XDG_RUNTIME_DIR:-/tmp}/signum-simplex-$(id -u)
-preset=clean snr="" callA=TESTA callB=TESTB extra=() cmd=start
+preset=clean snr="" simargs="" callA=TESTA callB=TESTB extra=() cmd=start
 case ${1:-} in start|stop|status) cmd=$1; shift ;; esac
 while [ $# -gt 0 ]; do
 	case $1 in
 		--preset) preset=$2; shift ;;
 		--snr) snr=$2; shift ;;
+		--sim-args) simargs=$2; shift ;;
 		--bin) bin=$2; shift ;;
 		--calls) callA=$2; callB=$3; shift 2 ;;
 		--) shift; extra=("$@"); break ;;
-		-h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+		-h|--help) sed -n '2,31p' "$0"; exit 0 ;;
 		*) echo "signum-simplex: unknown option $1 (--help)"; exit 2 ;;
 	esac
 	shift
@@ -70,7 +73,7 @@ case $cmd in stop) stop; exit 0 ;; status) status; exit 0 ;; esac
 
 # Build simplex-sim on demand if it is not already built. A preset needs the atmosphere (-DSIGNUM_HFSIM);
 # a clean/--snr run does not. Prefer the Makefile's build if present.
-want_atmos=0; [ "$preset" != clean ] && want_atmos=1
+want_atmos=0; { [ "$preset" != clean ] || [ -n "$simargs" ]; } && want_atmos=1
 if [ ! -x "$sim" ]; then
 	echo "building simplex-sim..."
 	if [ "$want_atmos" = 1 ]; then
@@ -97,7 +100,8 @@ SIGNUM_KEY_DIR="$KB/keys" "$bin" --call "$callB" --audio-in "$bRX" --audio-out "
 echo $! > "$run/B.pid"
 sleep 0.5
 snrarg=(); [ -n "$snr" ] && snrarg=(--snr "$snr")
-"$sim" --a-out "$aTX" --a-in "$aRX" --b-out "$bTX" --b-in "$bRX" --preset "$preset" "${snrarg[@]}" > "$run/sim.log" 2>&1 &
+# shellcheck disable=SC2086  # simargs is a word list on purpose
+"$sim" --a-out "$aTX" --a-in "$aRX" --b-out "$bTX" --b-in "$bRX" --preset "$preset" "${snrarg[@]}" $simargs > "$run/sim.log" 2>&1 &
 echo $! > "$run/sim.pid"
 sleep 0.5
 echo "signum-simplex up: preset=$preset ${snr:+snr=$snr}"

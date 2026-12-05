@@ -172,19 +172,33 @@ channel (payload is carried **uncompressed**, so these are true channel rates):
 The **multi-block window** is what makes a fast rung worthwhile: each over carries
 one chirp plus up to *N* coded blocks, so the 100 ms chirp and the half-duplex
 turnaround are amortised over *N* blocks instead of one. The window is **automatic
-by default** (`GQWindow 0`): it is derived from the rung — the fast rungs get a
-bulk window, the robust/general rungs stay stop-and-wait — and both ends compute
-the same value from the agreed rung, so no extra signalling is needed. `GQWindow N`
-forces a fixed window for testing. (A window above 1 is only ever used on the fast
-rungs; on a slow rung a multi-block burst would be a single multi-second
-transmission that monopolises the half-duplex channel.)
+and self-setting by default** (`GQWindow 0`): it is sized by **burst duration** —
+enough blocks to pack ~3 s of data into each over — so a fast rung (frame ~0.2 s)
+gets the full 8-block window, a mid rung (frame ~1 s) gets 2–3, and a slow rung
+(frame ~2 s) stays stop-and-wait. The cap keeps every burst ~3 s, short enough that
+it never monopolises the half-duplex channel the way a 10–17 s multi-block over on
+a slow rung once did. Both ends compute the same value from the agreed rung, so no
+extra signalling is needed; the policy also shrinks the window under a run of
+retransmits and grows it back on clean goodput. `GQWindow N` forces a fixed window
+for testing. This lifts the mid rungs well above stop-and-wait (≈50–66 B/s at
+SL6–SL8 in the simulator at a mid-SNR channel, versus ~4–10 B/s stop-and-wait).
 
-A link still **enters** at the robust rung and does not yet climb: automatic
-**rung** selection — and making the window *self-adjusting* to live conditions
-rather than a fixed per-rung value, both driven to maximise net throughput — is
-the next step and is not yet in place. Reaching the ladder's gross ceiling also
-needs an even wider top rung (more carriers, higher-order QAM, lighter pilots on
-clean paths).
+A link **enters** at the robust rung and then **climbs** automatically
+(`GQTOR_ADAPT`, alpha, off by default): it steps up one rung on sustained goodput
+(tolerant of the odd lost frame, so a real HF rung that drops a frame now and then
+still climbs instead of staying stuck at the entry rung), and steps **down** — a
+raw step both ends converge on, learning a ceiling so it will not re-attempt an
+unsustainable rung — on a no-progress watchdog or a run of retransmits. In the
+simulator the link reaches the best rung the channel carries (SL5→SL11 on a clean
+path, SL5→SL8 at a mid-SNR path) and windows it. Reaching the ladder's gross
+ceiling also needs an even wider top rung (more carriers, higher-order QAM, lighter
+pilots on clean paths).
+
+> **Reachability note:** GQTor is entered by upgrading an established P3 link, so on
+> a channel too poor for P3 to negotiate the upgrade the link stays on P3 and never
+> reaches GQTor — even where GQTor's own robust rungs could carry data. GQTor's
+> low-SNR reach is therefore gated by the P3 upgrade handshake, not by its own rung
+> floor.
 
 ## How it was developed — the HF channel simulator
 

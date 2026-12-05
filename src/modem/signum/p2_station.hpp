@@ -481,6 +481,9 @@ public:
 	bool gqtor_switch_tested_ = false;       // GQTOR_SWITCH_TEST has fired its one-shot switch
 	static constexpr double kRungTrialS = 6.0;   // how long to keep the 2-rung transition trial after a switch step
 	static constexpr double kWindowBurstS = 3.0; // auto-window target: data seconds per over (amortises turnaround on every rung; short enough to never hog the half-duplex channel)
+	static constexpr double kFollowRevertS = 12.0; // a follower that followed a climb UP but got no progress reverts to the old rung after this long — BEFORE either 25 s watchdog fires, so the two ends can never march down in lockstep one rung apart
+	int gqtor_follow_revert_rung_ = 0;           // the rung to revert to if an upward climb-follow is never confirmed (0 = not following up); the initiator never left this rung, so reverting reconverges the link
+	int64_t gqtor_follow_at_ = 0;                // when we followed the climb UP (progress after this clears the revert)
 	// In-link rung adaptation (Stage 3 policy): climb a rung after a sustained clean run, back off after a run of
 	// retransmits with no progress (the rung is too fast for conditions). gqtor_climb_backoff_ is hysteresis so
 	// the link settles instead of oscillating at a boundary. Drives gqtor_request_rung(). Env-gated for now.

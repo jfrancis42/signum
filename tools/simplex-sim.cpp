@@ -238,8 +238,10 @@ int main(int argc, char **argv)
 			af[i] = a_onair ? float(atx[i]) / float(scale) : 0.f;
 			bf[i] = b_onair ? float(btx[i]) / float(scale) : 0.f;
 		}
+		double _apre = 0, _atxpk = 0; { static const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr; if (ldbg && a_onair) { for (int i = 0; i < blk; i++) { double a = std::fabs((double)af[i]); if (a > _apre) _apre = a; double t = std::fabs((double)atx[i]); if (t > _atxpk) _atxpk = t; } } }
 		dirAB.process(af.data(), blk);   // A's signal propagates toward B (always, to advance the fade clock)
 		dirBA.process(bf.data(), blk);   // B's signal propagates toward A
+		{ static const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr; static int _dn = 0; if (ldbg && a_onair && _dn < 30) { double post = 0; for (int i = 0; i < blk; i++) { double a = std::fabs((double)af[i]); if (a > post) post = a; } std::fprintf(stderr, "[lvl atxpk=%.0f af_pre=%.3f af_post=%.3f ->int16=%.0f]\n", _atxpk, _apre, post, post * scale); _dn++; } }
 
 		// receiver mute: a keyed station hears nothing of the band; otherwise it hears the arriving signal
 		for (int i = 0; i < blk; i++) {

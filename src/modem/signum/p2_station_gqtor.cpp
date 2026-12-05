@@ -69,6 +69,11 @@ int P2Station::gqtor_eff_window()
 	}
 	if (const char *e = std::getenv("GQTOR_WINDOW")) { int v = std::atoi(e); if (v >= 1) w = v; }
 	if (gqtor_w_cap_ > 0 && w > gqtor_w_cap_) w = gqtor_w_cap_;   // self-adjusting back-off: the policy shrank the window for reliability
+	// Cap at 8 blocks/over. Measured on a clean link at SL12: throughput is FLAT (~210 B/s) across window 8..24 —
+	// the high-end bottleneck is the half-duplex ARQ cadence (one cumulative ack per over advances ~8 blocks
+	// regardless of how many are sent), not the chirp, so a bigger window only lengthens the burst for no gain
+	// (and a GQWindow override above this is pointless until that is addressed). Keep 8: amortises the chirp,
+	// shortest safe burst. Lifting the high end needs streaming/piggyback ACK or fixing big-N multi-block decode.
 	w = w < 1 ? 1 : (w > 8 ? 8 : w);
 	return w;
 }

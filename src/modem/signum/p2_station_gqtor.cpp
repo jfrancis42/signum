@@ -54,24 +54,22 @@ void P2Station::queue_gqtor(int64_t at)
 }
 
 // the effective ARQ window (blocks per chirp): chat mode forces 1; env GQTOR_WINDOW overrides for testing.
-int P2Station::gqtor_eff_window() const
+int P2Station::gqtor_eff_window()
 {
 	int w = cfg_.gqtor_chat ? 1 : cfg_.gqtor_window;    // chat is always stop-and-wait
-	// Auto (GQWindow 0, the default): derive the window from the CURRENT rung. Both ends run this on the same
-	// agreed rung, so they pick the same window with no signalling (the receiver sizes its burst wait to match).
-	// Only the "fast" rungs get a window > 1 — their frames are short enough that several fit in one over and
-	// amortise the chirp + turnaround; the robust/general rungs (where the default link enters) stay at 1, so
-	// default behaviour is unchanged. A faster rung is only ever used on a channel clean enough to carry it,
-	// which is exactly where a big burst is safe (verified ~6.7x of stop-and-wait at SL12 on a clean link).
-	if (w == 0) { const auto *m = signum::gqtor::mode(gqtor_mode_); w = (m && std::strcmp(m->profile, "fast") == 0) ? 8 : 1; }
+	// Auto (GQWindow 0, the default), SELF-SETTING by burst DURATION: pack ~kWindowBurstS of data into each over so
+	// the turnaround (chirp + listen gap) is amortised on EVERY rung, not only the "fast" ones — a mid rung (frame
+	// ~1 s) gets 2-3 blocks, a fast rung (frame ~0.2 s) gets the full 8, a slow rung (frame ~2 s) stays at 1. The
+	// cap keeps the data burst ~kWindowBurstS, well short of the 10-17 s multi-block transmission that once
+	// monopolised the half-duplex channel and outlasted the engage failsafe (the FORCE_GQ pathology). Both ends
+	// compute this from the same agreed rung with no signalling; the receiver sizes its burst wait to match.
+	if (w == 0) {
+		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_);
+		w = (body > 0) ? int(samples(kWindowBurstS) / body) : 1;
+	}
 	if (const char *e = std::getenv("GQTOR_WINDOW")) { int v = std::atoi(e); if (v >= 1) w = v; }
 	if (gqtor_w_cap_ > 0 && w > gqtor_w_cap_) w = gqtor_w_cap_;   // self-adjusting back-off: the policy shrank the window for reliability
-	w = w < 1 ? 1 : (w > 32 ? 32 : w);
-	// A window > 1 only pays off on the FAST rungs, whose frames are short (~150-225 ms) so several fit in one
-	// over and amortise the chirp. On a slow/robust rung (frame ~2 s) a multi-block burst becomes a 10-17 s
-	// transmission that monopolises the half-duplex channel (no ack can get back) and can outlast the peer's
-	// engage failsafe — the pathology the FORCE_GQ bench exposed. So clamp to stop-and-wait on non-fast rungs.
-	if (w > 1) { const auto *m = signum::gqtor::mode(gqtor_mode_); if (!m || std::strcmp(m->profile, "fast") != 0) w = 1; }
+	w = w < 1 ? 1 : (w > 8 ? 8 : w);
 	return w;
 }
 

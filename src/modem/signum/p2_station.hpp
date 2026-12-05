@@ -480,6 +480,7 @@ public:
 	bool gqtor_force_reply_ = false;         // a SWITCH arrived: reply (ack) at the new rung so the initiator hears us there
 	bool gqtor_switch_tested_ = false;       // GQTOR_SWITCH_TEST has fired its one-shot switch
 	static constexpr double kRungTrialS = 6.0;   // how long to keep the 2-rung transition trial after a switch step
+	static constexpr double kWindowBurstS = 3.0; // auto-window target: data seconds per over (amortises turnaround on every rung; short enough to never hog the half-duplex channel)
 	// In-link rung adaptation (Stage 3 policy): climb a rung after a sustained clean run, back off after a run of
 	// retransmits with no progress (the rung is too fast for conditions). gqtor_climb_backoff_ is hysteresis so
 	// the link settles instead of oscillating at a boundary. Drives gqtor_request_rung(). Env-gated for now.
@@ -539,7 +540,7 @@ public:
 	bool gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id);   // process one decoded peer frame (ack slide + in-order deliver); id = the rung it decoded at
 	void gqtor_send_switch(int64_t at);      // send one SWITCH(gqtor_switch_to_) control frame at the current rung
 	void gqtor_request_rung(int id);         // begin a confirmed switch to rung `id` (the policy / a test trigger calls this)
-	int gqtor_eff_window() const;            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
+	int gqtor_eff_window();            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
 	void gqtor_qrt();                        // QRT on a GQTor link: tell the peer to disconnect, then tear down
 	bool caller() const { return master_; }         // we called (valid while/after a link)
 	// Answer incoming calls (default) or not: with OFDM answering only, or while

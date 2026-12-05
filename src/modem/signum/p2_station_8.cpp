@@ -353,7 +353,12 @@ void P2Station::handle(const Event &e)
 				// Failsafe: if the peer never answers, disconnect cleanly rather than hang forever.
 				if (!gqtor_estab_ && ++gqtor_ka_ > 8) { disconnect("GQTor upgrade: peer never answered"); break; }
 				if (gqtor_waiting_ && gqtor_estab_ && gqtor_switch_to_ == 0) {   // a DATA retransmit (not a SWITCH retransmit) = the rung may be losing
-					gqtor_clean_run_ = 0; gqtor_retx_++; gqtor_retx_run_++;
+					// DECAY the clean-run (don't zero it): a real HF rung loses the odd frame, and zeroing here trapped
+					// the link at the entry rung forever (4 consecutive clean frames never happen at ~15 dB). Charging
+					// a loss 2 clean-credits makes the climb fire on sustained GOODPUT (>~2/3 frame success) instead of
+					// a perfect streak, so it reaches the best rung the channel can carry; the retransmit-run back-off
+					// (below) still catches a rung that is genuinely too fast.
+					gqtor_clean_run_ = std::max(0, gqtor_clean_run_ - 2); gqtor_retx_++; gqtor_retx_run_++;
 					// Back off after a run of retransmits with NO window progress (not a one-off collision). FIRST LINE:
 					// shrink the window — sender-side only, instant, no handshake; shorter bursts cut half-duplex
 					// collisions and lose less per failure. Only when the window is already 1 and it is STILL failing

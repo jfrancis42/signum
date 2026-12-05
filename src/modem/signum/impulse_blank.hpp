@@ -34,4 +34,42 @@ inline long blank_impulses(float *x, long n, double k = 6.0)
 	return blanked;
 }
 
+// The automatic form: the robust sigma is taken LOCALLY (the median |x| of the ~block-sample block, and of its
+// neighbours: the middle of the three), so a fade that brings the signal up out of a quiet stretch is never
+// mistaken for an impulse (the whole-window median of a fading signal is low and its strong part would be
+// blanked). Blanks only short runs (at most max_run samples over the threshold: a static crash, not a
+// signal peak). Returns the number of samples blanked; 0 = the window was left untouched.
+inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 192, long max_run = 24)
+{
+	if (n < 4 * block || k <= 0) return 0;
+	const long nb = n / block;
+	std::vector<double> med(static_cast<size_t>(nb));
+	std::vector<float> a(static_cast<size_t>(block));
+	for (long b = 0; b < nb; b++) {
+		for (long i = 0; i < block; i++) a[size_t(i)] = std::fabs(x[b * block + i]);
+		std::nth_element(a.begin(), a.begin() + block / 2, a.end());
+		med[size_t(b)] = double(a[size_t(block / 2)]);
+	}
+	auto thr_at = [&](long i) {
+		const long b = std::min(nb - 1, i / block);
+		double m3[3] = {med[size_t(std::max(0L, b - 1))], med[size_t(b)], med[size_t(std::min(nb - 1, b + 1))]};
+		std::sort(m3, m3 + 3);
+		return k * 1.4826 * m3[1];
+	};
+	long blanked = 0;
+	for (long i = 0; i < n;) {
+		const double t = thr_at(i);
+		if (t <= 0 || double(std::fabs(x[i])) <= t) { i++; continue; }
+		long j = i;
+		while (j < n && double(std::fabs(x[j])) > thr_at(j)) j++;
+		if (j - i <= max_run) {                           // short: an impulse (and a little either side)
+			const long lo = std::max(0L, i - 2), hi = std::min(n, j + 2);
+			for (long q = lo; q < hi; q++) x[q] = 0.0f;
+			blanked += hi - lo;
+		}
+		i = j;
+	}
+	return blanked;
+}
+
 }  // namespace signum

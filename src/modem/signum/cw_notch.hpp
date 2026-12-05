@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <functional>
 #include <vector>
 
 namespace signum {
@@ -55,8 +56,11 @@ inline void fft(std::complex<double> *a, int n, int sign)
 // (median of a nearby band, offset from the bin so a broad carrier lump does not raise its own local floor).
 // Both deliberately high so only an unmistakable birdie is removed. half_band is the local-median half-width
 // in bins; guard bins immediately around the candidate are skipped so a 1-2 bin spike does not measure itself.
-inline long blank_cw(float *x, long n, double /*fs*/ = 0.0, double k_global = 12.0, double k_local = 6.0,
-                     int half_band = 64, int guard = 3)
+// keep_bin (optional): called with each candidate's frequency in Hz (needs fs > 0); a bin is notched only
+// when it returns true. The station's automatic mode uses it to require that the tone was also there while
+// the other station was silent (see cw_present_in).
+inline long blank_cw(float *x, long n, double fs = 0.0, double k_global = 12.0, double k_local = 6.0,
+                     int half_band = 64, int guard = 3, const std::function<bool(double)> &keep_bin = nullptr)
 {
 	if (n < 256 || k_global <= 0 || k_local <= 0) return 0;
 	int nf = 1;
@@ -89,7 +93,8 @@ inline long blank_cw(float *x, long n, double /*fs*/ = 0.0, double k_global = 12
 		if (band.empty()) continue;
 		std::nth_element(band.begin(), band.begin() + band.size() / 2, band.end());
 		const double lmed = band[band.size() / 2];
-		if (mag[size_t(i)] > k_local * lmed) notch[size_t(i)] = 1;   // sharp local outlier -> a real CW
+		if (mag[size_t(i)] > k_local * lmed && (!keep_bin || (fs > 0 && keep_bin(double(i) * fs / double(nf)))))
+			notch[size_t(i)] = 1;                             // sharp local outlier -> a real CW
 	}
 
 	long bins = 0;
@@ -105,6 +110,28 @@ inline long blank_cw(float *x, long n, double /*fs*/ = 0.0, double k_global = 12
 	const double inv = 1.0 / double(nf);
 	for (long i = 0; i < n; i++) x[i] = float(A[size_t(i)].real() * inv);
 	return bins;
+}
+
+// Is a steady tone at hz present in x[0..n) (a stretch where the other station is silent)? Goertzel power at
+// hz against the median of the same measurement at offsets 40..200 Hz either side. A data carrier whose
+// phase happened to stay still for one window looks exactly like a CW inside that window (and the notch
+// would remove the whole carrier); only a real interferer is also there in the gap before the packet.
+inline bool cw_present_in(const float *x, long n, double fs, double hz, double ratio = 10.0)
+{
+	if (n < 64 || fs <= 0) return false;
+	auto pw = [&](double f) {
+		const double w = 2.0 * M_PI * f / fs, c = 2.0 * std::cos(w);
+		double s1 = 0, s2 = 0;
+		for (long i = 0; i < n; i++) { const double s0 = double(x[i]) + c * s1 - s2; s2 = s1; s1 = s0; }
+		return s1 * s1 + s2 * s2 - c * s1 * s2;
+	};
+	const double p = pw(hz);
+	std::vector<double> ref;
+	for (double d = 40; d <= 200; d += 40) { if (hz - d > 50) ref.push_back(pw(hz - d)); if (hz + d < fs / 2 - 50) ref.push_back(pw(hz + d)); }
+	if (ref.empty()) return false;
+	std::nth_element(ref.begin(), ref.begin() + ref.size() / 2, ref.end());
+	const double r = ref[ref.size() / 2];
+	return p > ratio * std::max(r, 1e-20);
 }
 
 }  // namespace signum

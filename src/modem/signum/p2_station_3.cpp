@@ -10,12 +10,13 @@
 #include <cstring>
 
 namespace {
-// The P3 receive mitigations (R6 impulse blanking, R7 CW notch) are on unless their variable is set to "0"
-// (the old opt-in spelling, set to anything else, still means on).
-bool env_default_on(const char *name)
+// R6/R7 mode from the environment: 0 off (the default), 1 always, 2 automatic (only when the window shows
+// the interference: see P2Station::p3_rx_clean).
+int rx_filter_mode(const char *name)
 {
 	const char *e = std::getenv(name);
-	return !(e && std::strcmp(e, "0") == 0);
+	if (!e || !*e || std::strcmp(e, "0") == 0 || std::strcmp(e, "off") == 0) return 0;
+	return std::strcmp(e, "auto") == 0 || std::strcmp(e, "2") == 0 ? 2 : 1;
 }
 }  // namespace
 
@@ -745,15 +746,7 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 	p3_df_seed();
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Sync);
 	auto p3win = p3_window(a, b);
-	// R6: conservative impulse blanking for QRN, ON by default (P3_BLANK=0 turns it off). Done once
-	// here so the sync, every level decode, the SL1 try and the memory-ARQ copies see the same window.
-	static const bool p3_blank = env_default_on("P3_BLANK");
-	if (p3_blank) signum::blank_impulses(p3win.data(), long(p3win.size()), 6.0);
-	// R7: steady narrowband-QRM (CW/birdie) canceller, ON by default (P3_NOTCH=0 turns it off). After
-	// impulse blanking so a static crash does not smear the spectrum; only sharp isolated tones are notched,
-	// so the modem's own spread carriers are untouched (cw_notch_test: 0 bins on a clean multicarrier signal).
-	static const bool p3_notch = env_default_on("P3_NOTCH");
-	if (p3_notch) signum::blank_cw(p3win.data(), long(p3win.size()), cfg_.fs);
+	p3_rx_clean(p3win);   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
 	const auto x = std::make_shared<const std::vector<float>>(std::move(p3win));
 	const double base = double(slot) + 0.8 * T_ - double(a);
 	const auto lvs = p3_levels_now(slot);
@@ -836,15 +829,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 	}
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Launch);
 	auto p3win = p3_window(a, b);
-	// R6: conservative impulse blanking for QRN, ON by default (P3_BLANK=0 turns it off). Done once
-	// here so the sync, every level decode, the SL1 try and the memory-ARQ copies see the same window.
-	static const bool p3_blank = env_default_on("P3_BLANK");
-	if (p3_blank) signum::blank_impulses(p3win.data(), long(p3win.size()), 6.0);
-	// R7: steady narrowband-QRM (CW/birdie) canceller, ON by default (P3_NOTCH=0 turns it off). After
-	// impulse blanking so a static crash does not smear the spectrum; only sharp isolated tones are notched,
-	// so the modem's own spread carriers are untouched (cw_notch_test: 0 bins on a clean multicarrier signal).
-	static const bool p3_notch = env_default_on("P3_NOTCH");
-	if (p3_notch) signum::blank_cw(p3win.data(), long(p3win.size()), cfg_.fs);
+	p3_rx_clean(p3win);   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
 	const auto x = std::make_shared<const std::vector<float>>(std::move(p3win));
 	const double fs = cfg_.fs, base = double(slot) + 0.8 * T_ - double(a);   // word-0 centre in x
 	bool trimmed = false;
@@ -1113,6 +1098,29 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	// the peer's set-up words seed the offset everything after uses
 	if (std::fabs(best_bias - afc_) > 2.0) afc_ = best_bias; else afc_update(best_bias, 16.0);
 	return true;
+}
+
+// R6 impulse blanking / R7 CW notch on a P3 receive window. OFF by default: on a clean loopback the notch,
+// always on, removed P3 carriers whose data held their phase for a window (a pure tone within it, which the
+// spectral test cannot tell from a CW) and cost the link its top level. P3_BLANK / P3_NOTCH = 1 always,
+// = auto only when the window shows the interference:
+//   blank: impulses are measured against the LOCAL level (20 ms blocks), so a fade is never taken for
+//          an impulse, and only runs up to 12 ms are blanked (a crash, not a signal peak);
+//   notch: a candidate tone is notched only if it is ALSO there in the first 50 ms of the window, the gap
+//          before the other station's packet, where the modem's own carriers are silent.
+void P2Station::p3_rx_clean(std::vector<float> &w)
+{
+	static const int blank = rx_filter_mode("P3_BLANK"), notch = rx_filter_mode("P3_NOTCH");
+	if (blank == 1) signum::blank_impulses(w.data(), long(w.size()), 6.0);
+	else if (blank == 2) signum::blank_impulses_auto(w.data(), long(w.size()), 6.0, long(samples(0.02)), long(samples(0.012)));
+	if (notch == 1) signum::blank_cw(w.data(), long(w.size()), cfg_.fs);
+	else if (notch == 2) {
+		const long gap = std::min<long>(long(w.size()), long(samples(0.05)));
+		const std::vector<float> g(w.begin(), w.begin() + gap);
+		const double fs = cfg_.fs;
+		signum::blank_cw(w.data(), long(w.size()), fs, 12.0, 6.0, 64, 3,
+		                 [&](double hz) { return signum::cw_present_in(g.data(), long(g.size()), fs, hz); });
+	}
 }
 
 }  // namespace fmodem

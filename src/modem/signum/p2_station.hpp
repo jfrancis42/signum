@@ -1986,6 +1986,7 @@ private:
 		return std::max(1, std::min(g, int(nlv)));
 	}
 	void launch_p3_sync(int64_t slot, double search_ms);
+	void p3_rx_clean(std::vector<float> &w);          // R6/R7 on a P3 receive window (off / always / auto)
 	// The SL1 try, once an SL1 packet is fully in (slot + 0.83 s; EV_P3_SL1 at
 	// 0.835 s, ~17 ms before the level decodes launch): on the RF bench's 4
 	// cores, started with them it was still "not ready" when collected ~28 ms

@@ -245,6 +245,27 @@ The test suite never reads it, and `signum-loopback` gives each of its stations 
 | `--duration S` | FIFO link: stop after S seconds of audio |
 | `--rx-noise RMS` | FIFO link: noise added to what we hear |
 
+### P3 receive filters (environment, experimental)
+
+Two filters can clean a P3 receive window before it is decoded. Both are **off by default**.
+
+| Variable | Values | What it does |
+|---|---|---|
+| `P3_NOTCH` | `0` (default), `1`, `auto` | removes a steady carrier (a CW signal, a birdie) from the window. `auto` removes a tone only if it is also there in the 50 ms before the other station's packet, where the modem's own carriers are silent; `1` removes any sharp tone, which can also remove a P3 carrier whose data held its phase for a window. |
+| `P3_BLANK` | `0` (default), `1`, `auto` | zeroes impulses (static crashes). `auto` measures them against the local level in 20 ms blocks, so a fade is never taken for a crash. |
+
+Measured on real links through `signum-simplex` (4000 characters, 15 dB unless noted):
+
+| Channel | off | `1` | `auto` |
+|---|---|---|---|
+| a steady carrier | 63 s | 54 s | 43 s (notch) |
+| heavy impulsive noise | 120 s | 88 s | 100 s (blank) |
+| plain noise | 24.2 s | 24.2 s | 24.2 s |
+| the residential preset, 20 dB | 24.2 s | 30.5 s | 30.5 s (blank) |
+| ALSA loopback, top level reached | yes | no (notch) | yes |
+
+The notch in `auto` is worth turning on where a carrier is a problem. Blanking helps under heavy impulsive noise and costs time on the residential channel, so leave it off unless the noise is mostly static crashes.
+
 ## `signum-start`
 
 ```

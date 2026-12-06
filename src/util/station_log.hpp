@@ -13,11 +13,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace signum {
 
@@ -35,6 +39,15 @@ public:
 	};
 
 	explicit StationLog(std::string path) : path_(std::move(path)) {}
+	// Every record queued is on disk when this returns (the writer thread drains its queue, then ends).
+	~StationLog()
+	{
+		{ std::lock_guard<std::mutex> g(mu_); stop_ = true; }
+		cv_.notify_one();
+		if (wr_.joinable()) wr_.join();
+	}
+	StationLog(const StationLog &) = delete;
+	StationLog &operator=(const StationLog &) = delete;
 
 	// now_unix: seconds since the epoch (UTC). freq_khz: 0 if unknown.
 	void on_state(const Snap &s, double now_unix, double freq_khz)
@@ -128,9 +141,41 @@ private:
 		j += "}";
 		return j;
 	}
-	void append(const std::string &line) const
+	// The file is written (and fsync'd) by a thread of its own, in order. on_state() runs in the audio loop, and an
+	// fsync there took 48-382 ms on the build machine (2026-12-06; far longer on an SD card): the playback queue
+	// (~40 ms) ran dry at the end of every link and the restart played a few ms of stale audio (suite 1m).
+	std::mutex mu_;
+	std::condition_variable cv_;
+	std::deque<std::string> q_;
+	bool stop_ = false;
+	std::thread wr_;
+	void append(const std::string &line)
 	{
 		if (path_.empty()) return;
+		{
+			std::lock_guard<std::mutex> g(mu_);
+			q_.push_back(line);
+			if (!wr_.joinable()) wr_ = std::thread([this] { writer(); });
+		}
+		cv_.notify_one();
+	}
+	void writer()
+	{
+		std::unique_lock<std::mutex> lk(mu_);
+		for (;;) {
+			cv_.wait(lk, [this] { return stop_ || !q_.empty(); });
+			while (!q_.empty()) {
+				const std::string l = std::move(q_.front());
+				q_.pop_front();
+				lk.unlock();
+				write_line(l);
+				lk.lock();
+			}
+			if (stop_) return;
+		}
+	}
+	void write_line(const std::string &line) const
+	{
 		for (size_t k = 1; (k = path_.find('/', k)) != std::string::npos; k++) ::mkdir(path_.substr(0, k).c_str(), 0755);
 		const int fd = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
 		if (fd < 0) return;

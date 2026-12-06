@@ -493,6 +493,7 @@ public:
 	int gqtor_dense_votes_ = 0;
 	bool gqtor_blanking_ = false;            // the last burst with a chirp had static crashes blanked (log on change)              // receiver: consecutive bursts arguing for the other spacing (hysteresis)
 	void gqtor_note_rho(const signum::gqtor::DecodedBurst &br, bool decoded);
+	int gqtor_loss_at_ = 0;                  // the rung whose burst drew no ack (the cap lifts back to it, then clears)
 	int gqtor_loss_cap_ = 0;                 // after a burst drew no ack: the highest rung we send at (0 = none)
 	// Probing above the advice (2026-12-05): the advice comes from the decoded SNR, which under impulsive static
 	// reads far below what the code actually carries (NVIS: SNR ~1 dB advises SL5 while SL6/SL7 decode every
@@ -559,6 +560,9 @@ public:
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
 	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
 	bool gqtor_waiting_ = false;             // sent a frame, waiting for the peer's reply (drives retransmit)
+	int64_t gqtor_busy_until_ = 0;
+	int64_t gqtor_tx_end_ = 0;               // where our last GQTor (or call/answer) burst ends: the floor is read just after it
+	int64_t gqtor_floor_turn_ = -1;          // the gqtor_tx_end_ the floor was last read after (once per turn)           // our last data burst's end + the time the peer's reply may take (gqtor_arq_tx)
 	bool gqtor_kick_pending_ = false;        // an EV_GQTOR_TX ref=-2 "send newly typed text" kick is already queued (dedup: a flood of host text must not pile up thousands of identical kicks, which turned schedule()'s O(N) insert into O(N^2) and froze the audio loop)
 	bool gqtor_rx_data_seen_ = false;        // this burst carried ≥1 data frame (len>0), even if a duplicate we already have: the receiver MUST re-ack every data-bearing burst or a single lost ack deadlocks go-back-N (reset per burst in gqtor_rx_poll, set in gqtor_arq_rx_frame)
 	double gqtor_cs_floor_ = 0;              // carrier-sense noise-floor estimate (RMS): tracks down fast, decays up slowly
@@ -914,6 +918,7 @@ private:
 	static bool tx_pieces_on() { static const bool old = std::getenv("P2_TX_PIECES_OLD") != nullptr || std::getenv("TX_TEST_STEP") != nullptr; return !old; }
 	struct TxBurst {
 		int64_t start; std::vector<float> audio; std::shared_future<std::vector<float>> fut; bool shifted = false; std::shared_ptr<TxTrace> tr;
+		bool gq = false;                                // a GQTor link burst (gqtor_tx_push)
 		std::shared_ptr<TxProg> prog;                   // made in pieces (audio unused)
 		double df = 0;                                  // prog: its shift (chosen at its start)
 		std::vector<float> sy; long sdone = 0;          // prog with a shift: the shifted samples, made up to sdone
@@ -930,6 +935,27 @@ private:
 			if (debug_ || cfg_.realtime) { char b[96]; std::snprintf(b, sizeof b, "TX burst queued %.1f ms after its start: its first part not sent", 1e3 * double(n_ - tb.start) / cfg_.fs); log(b); }
 		}
 		tx_.push_back(std::move(tb));
+	}
+	// A GQTor link burst. Only one may be on the air or waiting: two send paths can fire within milliseconds (a
+	// reply timeout just before the late-decoded reply it was waiting for; the idle-text kick just after the
+	// direct call's opening burst was scheduled), and the two bursts then overlapped on the air and neither
+	// decoded. A newer burst REPLACES one of ours not yet started (it was built from older state), and waits for
+	// one already on the air (+50 ms). Returns the start it was given.
+	int64_t gqtor_tx_push(TxBurst &&tb)
+	{
+		tb.gq = true;
+		for (size_t i = 0; i < tx_.size();) {
+			const TxBurst &o = tx_[i];
+			if (!o.gq) { i++; continue; }
+			if (o.start > n_) { tx_.erase(tx_.begin() + long(i)); log("[gqtor] a newer burst replaces one not yet sent"); continue; }
+			const int64_t end = o.start + int64_t(o.len());
+			if (end > n_ && tb.start < end + samples(0.05)) tb.start = end + samples(0.05);
+			i++;
+		}
+		const int64_t s = tb.start;
+		gqtor_tx_end_ = tb.start + int64_t(tb.len());
+		tx_push(std::move(tb));
+		return s;
 	}
 	// ~13.6 s at 9600 Hz. A memory-starved build (esp32/, no PSRAM) may set
 	// SIGNUM_P2_RING_LOG2 lower; history older than the ring is then unavailable.

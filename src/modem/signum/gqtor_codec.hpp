@@ -13,6 +13,8 @@
 // No OS calls (the core may run on a small controller).
 #pragma once
 #include <cstdlib>
+#include <algorithm>
+#include <mutex>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -83,7 +85,19 @@ public:
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
+		phy_.clip_db = clip_db(*m);
 		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, m->cws);
+	}
+
+	// Crest-factor reduction per rung (Phy::clip_rows), measured 2026-12-05 as the noise a 90 % decode tolerates
+	// below the burst's PEAK (20 trials, 1 dB steps): BPSK/QPSK clipped 3.5 dB over the RMS gain 4-5 dB (SL5
+	// 7 -> 2, SL7 12 -> 6 dB below peak), 16-QAM at 6 dB 3 dB (SL9 20 -> 17); 64-QAM (8 dB: 1-2 dB in single
+	// bursts, nothing end to end) and 256-QAM are not clipped (clip_top_bits). The receiver decodes as ever;
+	// its SNR measurement rebuilds the clipped block (Phy::decode). GQTOR_CLIP=<dB> sets every rung (both ends).
+	static double clip_db(const ModeDef &m)
+	{
+		if (m.carriers < 8 || m.bits > clip_top_bits()) return 0.0;
+		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? 6.0 : 8.0;
 	}
 
 	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; };   // snr_db, rho, gap: see Phy::RxOut
@@ -95,6 +109,7 @@ public:
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
+		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws);
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap};
 	}

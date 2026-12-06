@@ -236,13 +236,14 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   **`GQTor 1`** (or `MYLevel 4`) in the console (`GQTor 0` turns it back off)
   or the GQTor toggle in the web GUI (also off by default). See
   [GQTor](docs/md/gqtor.md). **Measured in the simulator only, not yet on
-  air:** a 40,000-character text over a clean channel runs at ~119,000
-  characters per minute with a direct GQTor call (~65,000 when the link starts
-  on P1/P3 and upgrades) against P3's ~32,000; quiet rural 15 dB ~40,000
-  against ~22,000, polar flutter 25 dB ~37,000 against ~14,000, and the same
+  air:** a 60,000-character text over a clean channel runs at ~143,000
+  characters per minute with a direct GQTor call against P3's ~34,000; clean
+  12 dB ~51,000 against ~24,000, quiet rural 15 dB ~31,000 against ~20,000,
+  polar flutter 25 dB ~26,000 where P3 moves 63 % of the text, and the same
   with the two radios up to 100 Hz apart (the receiver measures and removes the
-  offset, to ±150 Hz). Under heavy
-  static it is still behind P3 (see the doc for the table). GQTor was
+  offset, to ±150 Hz). At the same peak power GQTor's robust rungs are clipped
+  to lower their peaks, so the comparison holds there too. Below ~8 dB S/N
+  it is still behind P3 (see the doc for the table). GQTor was
   developed against a purpose-built HF channel
   simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
   impulsive noise, interference, multipath, fading and front-end effects.

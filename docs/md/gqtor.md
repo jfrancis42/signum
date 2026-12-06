@@ -314,6 +314,24 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   text, and 10 Hz or more broke the link (simulator, `--freq-offset`). `GQTOR_CFO=0`
   and `GQTOR_CPE=0` turn the two parts off. A difference of up to 100 ppm between
   the two sound cards' clocks did no harm.
+- **Lower peaks on the robust rungs (crest-factor reduction).** A rig is limited by
+  its peak power, and an OFDM block of 22 carriers peaks 11-14 dB over its average
+  where P3 peaks 9-10 dB, so at the same PEP GQTor sent ~5 dB less average power.
+  The data rows of the BPSK, QPSK and 16-QAM rungs are now clipped and filtered back
+  into the band (up to ten passes, stopping once the peaks stay down): peaks 99.9 %
+  of the time 5-7 dB over the average, and 4-5 dB (BPSK/QPSK) or 3 dB (16-QAM) more
+  noise tolerated at the same PEP. 64- and 256-QAM are not clipped: no level that
+  leaves them clean gained anything end to end. The receiver decodes as before; to
+  measure the channel's SNR it rebuilds the clipped block from the decoded bits, so
+  the transmitter's own clipping noise is not counted as channel noise, and the
+  rung-advice table has its own entries for the clipped rungs (they read their SNR
+  nearer the peak). Each burst is scaled to the same peak, so lower peaks are more
+  average power on the air. At the same peak power, quiet rural 20 dB:
+  ~19,000 -> ~32,000 characters a minute (P3 ~19,000); 15 dB: from a third of the
+  text delivered to all of it. At the same AVERAGE power the clipping noise costs
+  (rural 15 dB ~30 % slower), which matters only to a rig limited by its average
+  power. `GQTOR_CLIP=0` turns it off and `GQTOR_CLIP_BITS=n` clips rungs up to n
+  bits a symbol (both ends must agree: the advice table follows it).
 - **A receiver's AGC followed.** An AGC scales the whole passband at once and moves
   with the signal's peaks and with static; a few percent of amplitude error breaks
   256-QAM. With the simulator's slow AGC on a 30 dB channel GQTor fell from ~135,000
@@ -339,6 +357,43 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   of blocks).
 
 ## Performance — measured in the simulator, not yet on air
+
+**2026-12-06, on the fixed noise floor** (see [simulators](simulators.md#the-noise-floor-is-fixed):
+the noise no longer follows a fade, which makes every fading channel harder than in
+the older table below, for P3 as much as GQTor). Two real stations over the simplex
+simulator, the first 60,000 characters of the GPL-3 text, a direct GQTor call
+(`--gqtor-call always`) against the same text over P3, 200 s at most. Characters
+per minute over the whole transfer, start-up included; a percentage is the share of
+the text delivered in the 200 s.
+
+| channel | GQTor | P3 |
+|---|---|---|
+| clean, no noise | **~143,000** | ~34,000 |
+| clean, 20 dB | **~85,000** | ~34,000 |
+| clean, 12 dB | **~51,000** | ~24,000 |
+| clean, 8 dB | ~19,500 | ~24,000 |
+| clean, 4 dB | 8 % | 59 % |
+| quiet rural, 25 dB | **~37,000** | ~32,000 |
+| quiet rural, 15 dB | **~31,000** | ~20,000 |
+| quiet rural, 10 dB | 65 % | 96 % |
+| polar flutter, 25 dB | **~26,000** | 63 % |
+| residential, 20 dB | **73 %** | 0 % |
+| NVIS, 20 dB (heavy static) | 14 % | 1 % |
+
+At the same **peak** power (`--pep-snr`, how a transmitter is limited; GQTor's
+robust rungs are clipped to lower their peaks, see the crest-factor note above):
+
+| channel, S/N against the peak | GQTor | P3 |
+|---|---|---|
+| clean, 30 dB | **~100,000** | ~34,000 |
+| clean, 20 dB | **~60,000** | ~34,000 |
+| quiet rural, 20 dB | **~32,000** | ~19,000 |
+| quiet rural, 15 dB | **~18,000** | 70 % |
+| polar flutter, 25 dB | **~19,000** | 52 % |
+
+Below ~8 dB average S/N GQTor is still behind P3 (being worked on).
+
+**Older table (2026-12-05, on the old noise floor, link starting on P3):**
 
 Two real stations over the simplex (half-duplex) simulator, sending the first
 40,000 characters of the GPL-3 text, with the link starting on P3 and upgrading to

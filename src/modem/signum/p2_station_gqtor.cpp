@@ -434,7 +434,7 @@ void P2Station::gqtor_send_switch(int64_t at)
 	for (float &v : wav) v *= 7000.0f / pk;
 	TxBurst tb; tb.start = at; tb.audio = std::move(wav);
 	const int64_t frame = int64_t(tb.audio.size());
-	tx_push(std::move(tb));
+	at = gqtor_tx_push(std::move(tb));
 	gqtor_tx_at_ = at;
 	gqtor_waiting_ = true;                          // keep the retransmit timer alive until the peer follows
 	gqtor_rung_trial_until_ = std::max(gqtor_rung_trial_until_, n_ + samples(kRungTrialS));
@@ -508,10 +508,10 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
 	const float g = 7000.0f / pk;
 	for (float &v : wav) v *= g;
-	gqtor_last_sent_ = at;
 	TxBurst tb; tb.start = at; tb.audio = std::move(wav);
 	const int64_t frame = int64_t(tb.audio.size());
-	tx_push(std::move(tb));
+	at = gqtor_tx_push(std::move(tb));
+	gqtor_last_sent_ = at;
 	gqtor_tx_at_ = at;
 	gqtor_waiting_ = !gqtor_sent_len_.empty();     // waiting for an ack only if we actually have data frames out
 	// Retransmit timeout: if no valid reply advances the window, EV_GQTOR_TX fires and resends from base.
@@ -528,6 +528,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	const int64_t reply_burst = int64_t(gqtor_fr_.pre_n) + rb;   // the peer's ack burst
 	const int64_t listen = reply_burst + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
+	gqtor_busy_until_ = at + frame + listen;
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " off " + std::to_string(gqtor_tx_off_) + " ack " + std::to_string(gqtor_rx_off_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
 }
 
@@ -556,7 +557,7 @@ void P2Station::gqtor_qrt()
 			float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
 			const float g = 7000.0f / pk; for (float &v : wav) v *= g;
 			dur = int64_t(wav.size());
-			TxBurst tb; tb.start = n_ + samples(0.05); tb.audio = std::move(wav); tx_push(std::move(tb));
+			TxBurst tb; tb.start = n_ + samples(0.05); tb.audio = std::move(wav); gqtor_tx_push(std::move(tb));
 		}
 	}
 	log("[gqtor] QRT: sent disconnect to peer; tearing down after the burst");
@@ -622,9 +623,15 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 					log("[gqtor] adapt: 3 clean bursts -> bursts of " + std::to_string(int(gqtor_burst_s_)) + " s");
 				}
 			} else gqtor_burst_lost();
-			if (gqtor_loss_cap_ != 0) {                    // an acknowledged burst: lift the loss cap one rung
+			// An acknowledged burst lifts the loss cap: back to the rung that failed, and on the next one away
+			// altogether (the advice then governs). It used to rise one rung per burst, so a single loss low on the
+			// ladder (a collision at the start, or the clipped rungs at the bottom) took ~8 bursts to climb out of
+			// while the peer advised the top rung: clean 40 dB at equal PEP, ~84k instead of ~135k cpm.
+			if (gqtor_loss_cap_ != 0) {
 				const int up = signum::gqtor::next_rung(gqtor_agreed_, gqtor_loss_cap_, +1);
-				gqtor_loss_cap_ = (up == gqtor_loss_cap_) ? 0 : up;
+				if (gqtor_loss_at_ != 0 && signum::gqtor::rung_index(gqtor_loss_cap_) < signum::gqtor::rung_index(gqtor_loss_at_)) gqtor_loss_cap_ = gqtor_loss_at_;
+				else gqtor_loss_cap_ = (up == gqtor_loss_cap_ || gqtor_loss_at_ != 0) ? 0 : up;
+				if (gqtor_loss_cap_ == 0) gqtor_loss_at_ = 0;
 			}
 			gqtor_last_progress_ = n_; gqtor_stall_resets_ = 0;   // watchdog: the send window advanced (genuine progress clears the dead-link counter)
 		}
@@ -822,18 +829,28 @@ void P2Station::gqtor_rx_poll()
 		// decoded (the W>1 "only ~5 of 8 blocks" bug, reproducible even with zero collisions). Advance rx_fed_
 		// past any run of clearly-quiet leading chunks (energy << the window peak), stopping at the first loud
 		// chunk (the burst) and never within `need` of now, so cap/tail-quiet then size the window from the burst.
-		{   // noise floor from the audio since our own transmission (25 ms chunks), skipping its first 50 ms (a
-			// receiver recovering from our transmit). Falls at once to a quieter window; rises toward a louder one 5 %
-			// per poll, so one silent chunk cannot pin it at zero for good.
-			double wmin = -1;
-			for (int64_t c = gqtor_rx_fed_ + 480; c + 240 <= n_; c += 240) {
-				double e = 0; for (int64_t i = c; i < c + 240; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
-				e /= 240.0;
-				if (wmin < 0 || e < wmin) wmin = e;
-			}
-			if (wmin >= 0) {
-				const double t = wmin * 1.1;
-				gqtor_floor_ = (gqtor_floor_ <= 0 || t < gqtor_floor_) ? t : gqtor_floor_ + 0.05 * (t - gqtor_floor_);
+		{   // Noise floor (2026-12-06), once per turn, from the 150 ms that start 50 ms after our own transmission ends:
+			// the peer cannot have begun its reply by then (it must first see our burst end and decode it), so that
+			// stretch is the band's noise alone. The median of its 25 ms chunks; chunks of a muted receiver (exact
+			// zeros: our own transmit or its hang) left out — none left (a noiseless channel) and the floor stands.
+			// The old floor was the minimum over the whole wait, which took the muted chunks, read 0, subtracted
+			// nothing, and below ~13 dB S/N the noise alone kept "tail quiet" from firing: every burst waited for the
+			// 10 s cap, the sender's reply timer ran out first and it retransmitted over the reply (clean 12 dB ~7 %
+			// delivered). Minimum or median over the wait without the muted chunks instead let the burst's own quiet
+			// stretches (a fade, or a noiseless channel's gaps) set it, and bursts were declared over in the middle.
+			const int64_t q0 = gqtor_tx_end_ + 480, q1 = q0 + 1440;
+			if (gqtor_tx_end_ > 0 && gqtor_floor_turn_ != gqtor_tx_end_ && n_ >= q1 && n_ - q0 < int64_t(kRing) / 2) {
+				gqtor_floor_turn_ = gqtor_tx_end_;
+				std::vector<double> ce;
+				for (int64_t c = q0; c + 240 <= q1; c += 240) {
+					double e = 0; int zeros = 0;
+					for (int64_t i = c; i < c + 240; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
+					if (zeros < 24) ce.push_back(e / 240.0);
+				}
+				if (ce.size() >= 3) {
+					std::nth_element(ce.begin(), ce.begin() + long(ce.size() / 2), ce.end());
+					gqtor_floor_ = ce[ce.size() / 2];
+				}
 			}
 		}
 		const double floor_p = gqtor_floor_;

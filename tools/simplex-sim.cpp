@@ -99,6 +99,20 @@ struct Direction {
 	Direction(double fs_, double scale_, double snr_, uint64_t seed)
 	    : fs(fs_), scale(scale_), snr(snr_), rng(seed) {}
 #endif
+	void set_snr(double s_) {
+		snr = s_;
+#ifdef SIGNUM_HFSIM
+		stream.ch.snr_db = s_;
+#endif
+	}
+	// the floor's reference signal power (float units, at the channel's input): >0 = a fixed floor
+	double ref_power = 0;
+	void set_ref(double p) {
+		ref_power = p;
+#ifdef SIGNUM_HFSIM
+		stream.ch.noise_ref_power = p;
+#endif
+	}
 	// in/out float buffers of length n; `in` is what left the transmitter (or silence), `out` what arrives.
 	void process(float *buf, int n)
 	{
@@ -110,7 +124,8 @@ struct Direction {
 		double ps = 0; long m = 0;
 		for (int i = 0; i < n; i++) if (buf[i] != 0.f) { ps += double(buf[i]) * buf[i]; m++; }
 		double sigma;
-		if (m) { sigma = std::sqrt(ps / m * (fs / 2) / 3000.0 * std::pow(10.0, -snr / 10.0)); last_sigma = sigma; }
+		if (ref_power > 0) sigma = std::sqrt(ref_power * (fs / 2) / 3000.0 * std::pow(10.0, -snr / 10.0));   // fixed floor
+		else if (m) { sigma = std::sqrt(ps / m * (fs / 2) / 3000.0 * std::pow(10.0, -snr / 10.0)); last_sigma = sigma; }
 		else sigma = last_sigma;   // silent block: keep the floor the last signal set
 		if (sigma <= 0) return;
 		std::normal_distribution<double> g(0.0, sigma);
@@ -232,6 +247,8 @@ int main(int argc, char **argv)
 	std::vector<std::pair<double, double>> cws;   // extra in-band carriers: (Hz, amplitude x signal RMS)
 	int lookahead = 128;
 	double f_off = 0, ppm = 0;
+	double pep_snr = -999;
+	bool rel_noise = false;                       // --rel-noise: the old noise floor, set against each block's own power                        // --pep-snr: noise against each transmitter's PEAK (a PEP-limited rig)
 	double ssb_lo = 0, ssb_hi = 0, noise_snr = 99; int agc_mode = 0; std::string noise_file;   // the receiving rig                    // radio frequency offset (Hz) and clock difference (ppm), A->B; B->A gets the opposite                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
 	auto need = [&](int &i) -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "missing value after %s\n", argv[i]); std::exit(2); } return argv[++i]; };
 	for (int i = 1; i < argc; i++) {
@@ -255,6 +272,8 @@ int main(int argc, char **argv)
 		else if (a == "--doppler") doppler = std::atof(need(i));
 		else if (a == "--freq-offset") f_off = std::atof(need(i));
 		else if (a == "--ppm") ppm = std::atof(need(i));
+		else if (a == "--pep-snr") pep_snr = std::atof(need(i));
+		else if (a == "--rel-noise") rel_noise = true;
 		else if (a == "--ssb") { const char *v = need(i); if (std::sscanf(v, "%lf,%lf", &ssb_lo, &ssb_hi) != 2) { std::fprintf(stderr, "--ssb LO,HI (Hz)\n"); return 2; } }
 		else if (a == "--agc") { const std::string v = need(i); agc_mode = v == "fast" ? 1 : v == "slow" ? 2 : 0; if (!agc_mode) { std::fprintf(stderr, "--agc fast|slow\n"); return 2; } }
 		else if (a == "--noise-file") noise_file = need(i);
@@ -279,6 +298,10 @@ int main(int argc, char **argv)
 			    "  --no-multipath   no fading paths   --doppler HZ  every path's Doppler spread\n"
 			    "  --freq-offset HZ the two radios differ by HZ (A->B +HZ, B->A -HZ); any build\n"
 			    "  --ppm N          the two sound-card clocks differ by N ppm (A->B +N, B->A -N); any build\n"
+			    "  --pep-snr dB     S/N in 3 kHz against each transmitter's PEAK, as a rig limited to its PEP sees it\n"
+			    "                   (overrides --snr: a mode with a higher peak-to-average gets less average power)\n"
+			    "  --rel-noise      the old noise floor: set against each block's own received power (it follows\n"
+			    "                   a fade and vanishes between transmissions); default: a fixed floor\n"
 			    "  --ssb LO,HI      each receiver's SSB filter (4th order, e.g. 300,2700); any build\n"
 			    "  --agc fast|slow  each receiver's AGC (decay 100 ms / 500 ms); any build\n"
 			    "  --noise-file F   add real recorded band noise (raw s16le mono at the sim rate, looped)\n"
@@ -389,6 +412,8 @@ int main(int argc, char **argv)
 	const int hang_blocks = std::max(1, int(std::lround(hang_s * fs / blk)));
 	int a_hang = 0, b_hang = 0;
 	long collisions = 0, step = 0;
+	double a_pw = 0, b_pw = 0; long a_n = 0, b_n = 0; int a_tpk = 0, b_tpk = 0;
+	double a_ema = 0, b_ema = 0;   // --pep-snr: each transmitter's recent keyed power   // each transmitter's keyed power and peak
 	long arx_nz = 0, brx_nz = 0; int arx_pk = 0, brx_pk = 0;   // RX energy delivered each way
 	// compact keying timeline on stderr: '.' idle, 'A'/'B' one keyed, 'X' collision (both keyed)
 	const long report_every = std::lround(fs / blk);   // ~1 s
@@ -406,6 +431,31 @@ int main(int argc, char **argv)
 		const bool a_keyed = a_loud || a_hang > 0;
 		const bool b_keyed = b_loud || b_hang > 0;
 		if (a_keyed && b_keyed) collisions++;
+		if (a_loud) for (int i = 0; i < blk; i++) { a_pw += double(atx[i]) * atx[i]; a_n++; const int v = atx[i] < 0 ? -atx[i] : atx[i]; if (v > a_tpk) a_tpk = v; }
+		if (b_loud) for (int i = 0; i < blk; i++) { b_pw += double(btx[i]) * btx[i]; b_n++; const int v = btx[i] < 0 ? -btx[i] : btx[i]; if (v > b_tpk) b_tpk = v; }
+		// The noise floor is FIXED (2026-12-06): set against a reference power, not each block's own received
+		// power, which made the noise follow a fade (a flat fade never lowered the S/N) and vanish between
+		// transmissions (a receiver tracking its noise floor saw digital silence). --snr: the reference is the far
+		// transmitter's long-run keyed power (EMA, ~2 s), so the AVERAGE S/N is as asked. --pep-snr: a tone at the
+		// transmitter's peak, so a burst with lower peaks (more average power at the same peak) gets the same
+		// noise. --rel-noise: the old per-block reference.
+		if (!rel_noise) {
+			const double a_e = 1.0 - std::exp(-double(blk) / (2.0 * fs));
+			auto upd = [&](bool loud, const int16_t *tx, double &ema) {
+				if (!loud) return;
+				double p = 0; for (int i = 0; i < blk; i++) p += double(tx[i]) * tx[i];
+				p /= blk; ema = ema > 0 ? ema + a_e * (p - ema) : p;
+			};
+			upd(a_loud, atx.data(), a_ema); upd(b_loud, btx.data(), b_ema);
+			const double s2 = 1.0 / (double(scale) * double(scale));
+			if (pep_snr > -900) {
+				if (a_tpk > 0) { dirAB.set_snr(pep_snr); dirAB.set_ref(0.5 * double(a_tpk) * a_tpk * s2); }
+				if (b_tpk > 0) { dirBA.set_snr(pep_snr); dirBA.set_ref(0.5 * double(b_tpk) * b_tpk * s2); }
+			} else {
+				if (a_ema > 0) dirAB.set_ref(a_ema * s2);
+				if (b_ema > 0) dirBA.set_ref(b_ema * s2);
+			}
+		}
 		// "on air" = this station's TX reaches the channel; "muted" = its RX is deaf while it transmits.
 		// Simplex ties them together (keyed => on air AND muted). The fulldup debug path decouples them:
 		// everyone is on air and nobody is muted, i.e. the old always-on full-duplex cross-connect.
@@ -453,10 +503,15 @@ int main(int argc, char **argv)
 			std::fputc(st, stderr); std::fflush(stderr); last_state = st;
 		}
 		if (++step % report_every == 0) { std::fputc('|', stderr); std::fflush(stderr); }
+		if (step % (report_every * 5) == 0 && a_n && b_n)   // each transmitter's peak-to-average so far
+			std::fprintf(stderr, "[TX peak/avg A %.1f dB B %.1f dB]", 10 * std::log10(double(a_tpk) * a_tpk / (a_pw / a_n)), 10 * std::log10(double(b_tpk) * b_tpk / (b_pw / b_n)));
 		if (step % (report_every * 5) == 0)   // every ~5 s: cumulative RX energy delivered each way
 			std::fprintf(stderr, "[t=%lds RXdelivered A:nz=%ld pk=%d B:nz=%ld pk=%d coll=%ld]",
 			             step / report_every, arx_nz, arx_pk, brx_nz, brx_pk, collisions);
 	}
+	if (a_n && b_n) std::fprintf(stderr, "\n[simplex-sim] transmitters (keyed): A rms %.0f peak %d (peak/avg %.1f dB), B rms %.0f peak %d (peak/avg %.1f dB)",
+	                             std::sqrt(a_pw / a_n), a_tpk, 10 * std::log10(double(a_tpk) * a_tpk / (a_pw / a_n)),
+	                             std::sqrt(b_pw / b_n), b_tpk, 10 * std::log10(double(b_tpk) * b_tpk / (b_pw / b_n)));
 	std::fprintf(stderr, "\n[simplex-sim] done (%ld collision-blocks over %ld); RX delivered: A nz=%ld pk=%d  B nz=%ld pk=%d\n",
 	             collisions, step, arx_nz, arx_pk, brx_nz, brx_pk);
 	return 0;

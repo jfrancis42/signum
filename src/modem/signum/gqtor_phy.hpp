@@ -22,6 +22,7 @@ struct Phy {
 	static constexpr int kBody = 96, kCP = 24, kStride = kCP + kBody;
 	static constexpr double kF0 = 500.0;
 	int nc = 16, pilotP = 6;
+	double clip_db = 0;   // crest-factor reduction of the data rows: clip level above their RMS, dB (0 = off); see clip_rows
 
 	// --- square M-QAM (M=4/16/64), Gray per-axis ---
 	// Rectangular QAM with an asymmetric bit split: hi bits on the I (real) axis, hq on Q (imag). For even b
@@ -135,11 +136,75 @@ struct Phy {
 			for (int i = 0; i < b; i++) { int idx = s * b + i; grp[size_t(i)] = uint8_t(((idx < ncoded) ? cw[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 			grid[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
 		}
+		return synth(grid, np, ppos);
+	}
+
+	// grid -> waveform, with the data rows' crest-factor reduction (deterministic: the receiver repeats it to
+	// know exactly what was sent, see decode's SNR)
+	std::vector<float> synth(const std::vector<std::vector<cd>> &grid, int np, const std::vector<int> &ppos) const
+	{
 		auto w = table(np * kStride);
 		std::vector<float> y(size_t(np * kStride), 0.f);
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { cd s = grid[size_t(p)][size_t(k)]; const auto &wk = w[size_t(k)];
 			for (int i = 0; i < kStride; i++) { int idx = p * kStride + i; y[size_t(idx)] += float((s * wk[size_t(idx)]).real()); } }
+		clip_rows(y, np, ppos);
 		return y;
+	}
+	double clip_level() const
+	{
+		static const double env = [] { const char *e = std::getenv("GQTOR_CLIP"); return e ? std::atof(e) : -1.0; }();
+		return nc < 8 ? 0.0 : env >= 0 ? env : clip_db;
+	}
+
+	// Crest-factor reduction (2026-12-05). A rig is limited by its PEAK power, and an OFDM row of 22 carriers
+	// peaks 11-14 dB over its average where P3 peaks ~9-10 dB: at equal PEP GQTor sent ~5 dB less average power
+	// than the simulator assumed. Each data row is clipped to clip_db over the data rows' RMS and filtered back
+	// into the carriers' band, 3 times (clip-and-filter): the peaks come down, the distortion stays in band as a
+	// little noise on each carrier, nothing spreads outside the band. A row's 96-sample body is exactly one cycle
+	// of every carrier (multiples of 100 Hz at 9600 Hz) and its 24-sample prefix is a copy of the body's end, so
+	// the filter is a 96-point DFT of the body with the out-of-band bins zeroed, and the prefix is re-copied.
+	// The in-band gain the clip takes off (Bussgang) is put back, so data rows stay at the pilots' scale. Pilot
+	// rows are left exact (the channel estimate is made from them; Newman phases already keep them low).
+	void clip_rows(std::vector<float> &y, int np, const std::vector<int> &ppos) const
+	{
+		const double cdb = clip_level();
+		if (cdb <= 0) return;
+		std::vector<char> isp(size_t(np), 0); for (int pp : ppos) if (pp >= 0 && pp < np) isp[size_t(pp)] = 1;
+		double pw = 0; long cnt = 0;
+		for (int p = 0; p < np; p++) if (!isp[size_t(p)]) for (int i = kCP; i < kStride; i++) { const double v = y[size_t(p * kStride + i)]; pw += v * v; cnt++; }
+		if (!cnt || pw <= 0) return;
+		const double A = std::sqrt(pw / double(cnt)) * std::pow(10.0, cdb / 20.0);
+		static const std::vector<cd> tw = [] { std::vector<cd> t(kBody); for (int n = 0; n < kBody; n++) t[size_t(n)] = std::polar(1.0, -2 * M_PI * n / kBody); return t; }();
+		const int b0 = int(kF0 / 100.0), b1 = b0 + nc - 1;   // in-band DFT bins
+		std::vector<double> x(kBody);
+		std::vector<cd> X0(static_cast<size_t>(nc)), X(static_cast<size_t>(nc));
+		for (int p = 0; p < np; p++) {
+			if (isp[size_t(p)]) continue;
+			float *row = &y[size_t(p * kStride)];
+			for (int j = 0; j < kBody; j++) x[size_t(j)] = row[kCP + j];
+			auto dft = [&](std::vector<cd> &out) {   // in-band bins only
+				for (int b = b0; b <= b1; b++) { cd acc = 0; for (int j = 0; j < kBody; j++) acc += x[size_t(j)] * tw[size_t((b * j) % kBody)]; out[size_t(b - b0)] = acc; }
+			};
+			dft(X0);
+			// 3 passes, more (up to 10) while the filtered row still peaks 2 dB over the clip level: with 3 a rare
+			// row regrew to 12 dB over the RMS (SL5, 1 row in ~1000) and set the PEAK of a whole session
+			for (int it = 0; it < 10; it++) {
+				if (it >= 3) { double mx = 0; for (double v : x) mx = std::max(mx, std::fabs(v)); if (mx <= 1.26 * A) break; }
+				for (auto &v : x) v = std::max(-A, std::min(A, v));
+				dft(X);
+				cd num = 0; double den = 0;
+				for (int b = 0; b < nc; b++) { num += X[size_t(b)] * std::conj(X0[size_t(b)]); den += std::norm(X0[size_t(b)]); }
+				const double g = den > 0 ? num.real() / den : 1.0;     // Bussgang gain of this pass
+				const double ig = g > 0.2 ? 1.0 / g : 1.0;
+				for (int j = 0; j < kBody; j++) {                      // inverse DFT of the in-band bins (real signal)
+					double acc = 0;
+					for (int b = b0; b <= b1; b++) acc += (X[size_t(b - b0)] * std::conj(tw[size_t((b * j) % kBody)])).real();
+					x[size_t(j)] = ig * 2.0 * acc / kBody;
+				}
+			}
+			for (int j = 0; j < kBody; j++) row[kCP + j] = float(x[size_t(j)]);
+			for (int i = 0; i < kCP; i++) row[i] = row[kBody + i];       // prefix = copy of the body's end
+		}
 	}
 
 	// snr_db: on a decoded block (ok), the measured SNR of its data symbols — decision-directed from the
@@ -412,12 +477,31 @@ struct Phy {
 		if (r.ok && int(r.hard.size()) >= ncoded) {
 			double ps = 0, pe = 0;
 			std::vector<uint8_t> grp(size_t(b), 0);
+			// What was SENT on each data symbol. Unclipped: the constellation point. Clipped (clip_rows): the point
+			// plus that row's clipping noise, which the decoded bits determine exactly — so the block is rebuilt
+			// and clipped as the transmitter did and demodulated noiselessly. Measuring against the bare points
+			// counted the transmitter's own clipping as channel noise (a clipped rung read 9-15 dB on a 40 dB
+			// channel and the link climbed one rung per burst); a fixed allowance for it read fading as clipping.
+			std::vector<std::vector<cd>> zref;
+			if (clip_level() > 0) {
+				std::vector<std::vector<cd>> g(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
+				for (int pp : ppos) for (int k = 0; k < nc; k++) g[size_t(pp)][size_t(k)] = pilot(k);
+				for (int s = 0; s < nsym; s++) {
+					for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
+					g[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
+				}
+				const std::vector<float> yt = synth(g, np, ppos);
+				zref.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
+				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
+					for (int i = 0; i < kBody; i++) { int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
+					zref[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
+			}
 			std::vector<double> es; es.reserve(size_t(nsym));
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				const cd h = used_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
-				const cd x = h * q.map(grp.data());
+				const cd x = h * (zref.empty() ? q.map(grp.data()) : zref[size_t(p)][size_t(k)]);
 				ps += std::norm(x); pe += std::norm(z[size_t(p)][size_t(k)] - x);
 				es.push_back(std::norm(z[size_t(p)][size_t(k)] - x));
 			}

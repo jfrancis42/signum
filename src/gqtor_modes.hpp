@@ -136,6 +136,19 @@ inline int rung_index(int id)
 // block received at rung A with measured SNR s says the channel is at s + offset(A), and rung B will hold if
 // that is at least need(B) + a margin. Index = SL - 1; the weak rungs (SL1-4) are never advised.
 struct RungSnr { double need_db, offset_db; };
+// The rungs whose data rows are clipped (Codec::clip_db): every whole-band rung of at most this many bits per
+// symbol. 4 = BPSK, QPSK and 16-QAM (2026-12-05: 64-QAM gained nothing at equal PEP). GQTOR_CLIP=0 -> none
+// (A/B), GQTOR_CLIP_BITS=n for others. Both ends must agree: the advice table below depends on it.
+inline int clip_top_bits()
+{
+	static const int t = [] {
+		const char *c = std::getenv("GQTOR_CLIP");
+		if (c && std::atof(c) <= 0) return 0;
+		const char *e = std::getenv("GQTOR_CLIP_BITS");
+		return e ? std::atoi(e) : 4;
+	}();
+	return t;
+}
 inline const RungSnr *rung_snr(int id)
 {
 	static const RungSnr t[] = {
@@ -154,8 +167,21 @@ inline const RungSnr *rung_snr(int id)
 		{32.0, 9.6},                                    // SL13 (256-QAM r 3/4, K = 4)
 		{34.0, 9.6},                                    // SL14 (256-QAM r 0.85, K = 4)
 	};
+	// The same, measured with the data rows clipped (rungsweep, 30 blocks a point, 2026-12-05): the lower peaks
+	// put the data 3-4 dB nearer the peak, so a clipped rung both needs less and reads its SNR nearer the peak.
+	// With the unclipped offsets the advice read a clipped rung's channel 4-6 dB too good and over-advised.
+	static const RungSnr tc[] = {
+		{99, 0}, {99, 0}, {99, 0}, {99, 0},
+		{4.0, 3.1},                                     // SL5  (clipped 3.5 dB)
+		{6.0, 3.8},                                     // SL6
+		{6.0, 2.3},                                     // SL7
+		{14.0, 5.8},                                    // SL8  (clipped 6 dB)
+		{18.0, 6.0},                                    // SL9
+	};
 	const int i = rung_index(id);
-	return (i >= 0 && i < int(sizeof t / sizeof t[0])) ? &t[i] : nullptr;
+	if (i < 0 || i >= int(sizeof t / sizeof t[0])) return nullptr;
+	if (i < int(sizeof tc / sizeof tc[0]) && registry()[size_t(i)].carriers >= 8 && registry()[size_t(i)].bits <= clip_top_bits()) return &tc[i];
+	return &t[i];
 }
 // The fastest rung in `ids` that a block measured at `snr_db` on rung `at` says the channel will hold, with
 // `margin_db` to spare. 0 if the measurement says nothing (unknown rung).

@@ -83,10 +83,25 @@ signum-simplex start --preset residential --sim-args "--no-multipath"   # its no
 | `--no-comb` | drop the preset's power-line comb |
 | `--freq-offset HZ` | the two radios differ by HZ: A's signal reaches B HZ high, B's reaches A HZ low (any build, `clean` included) |
 | `--ppm N` | the two sound-card clocks differ by N ppm, the same way round (any build) |
+| `--pep-snr dB` | the noise level as S/N in 3 kHz against each transmitter's PEAK, as a rig limited to its PEP sees it: a mode with a higher peak-to-average ratio gets that much less average power. Overrides `--snr`. The simulator's periodic report shows each side's peak-to-average |
+| `--rel-noise` | the old noise floor, set against each block's own received power: it follows a fade (a flat fade never lowers the S/N) and drops away between transmissions. The default since 2026-12-06 is a fixed floor (see below) |
 | `--ssb LO,HI` | each receiver's SSB filter, 4th order (e.g. `300,2700`) (any build) |
 | `--agc fast\|slow` | each receiver's AGC: ~1.5 ms attack, 100 ms or 500 ms decay (any build) |
 | `--noise-file F` | add real recorded band noise to each receiver: raw 16-bit little-endian mono at the simulator's rate (9600 Hz), looped; the two receivers start at different points |
 | `--noise-snr dB` | the recording's level, as S/N in 3 kHz against the measured signal (default 15) |
+
+### The noise floor is fixed
+
+Since 2026-12-06 the simulator's noise is a constant floor, as on a real band: with
+`--snr` it is set against the far transmitter's long-run keyed power (so the
+average S/N is the one asked for), with `--pep-snr` against a tone at its peak.
+Before, the channel set the floor against each 6.7 ms block of the signal as
+received, so the noise followed a fade down and back up (flat fading never lowered
+the S/N, which flattered every fading preset), and between transmissions it
+vanished, which hid a real receiver bug (a noise-floor tracker that read digital
+silence). Results from before that date are on the old floor; `--rel-noise`
+reproduces it. It needs atmos with `Channel::noise_ref_power` (its local commit
+4ac92af) for the fading presets.
 
 ### Recording real band noise for `--noise-file`
 

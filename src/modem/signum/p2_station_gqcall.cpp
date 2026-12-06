@@ -102,7 +102,9 @@ void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int adv
 	float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
 	const float g = 7000.0f / pk; for (float &v : wav) v *= g;
 	const int64_t start = n_ + samples(0.05), len = int64_t(wav.size());
-	TxBurst tb; tb.start = start; tb.audio = std::move(wav); tx_push(std::move(tb));
+	TxBurst tb; tb.start = start; tb.audio = std::move(wav);
+	gqtor_tx_end_ = start + int64_t(tb.audio.size());   // the receiver reads its noise floor just after this
+	tx_push(std::move(tb));
 	gqtor_scan_fed_ = std::max(gqtor_scan_fed_, start + len);   // never scan our own burst
 	log(std::string("[gqtor] TX ") + (answer ? "ANSWER" : "CALL") + " " + cfg_.mycall + " -> " + to + (answer ? " (advise rung " + std::to_string(advice) + ")" : ""));
 }

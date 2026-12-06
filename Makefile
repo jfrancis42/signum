@@ -103,10 +103,13 @@ HFSIM     ?= no
 HFSIM_INC ?= $(HOME)/Dropbox/build/atmos/include
 HFSIM_DEFS := $(if $(filter yes,$(HFSIM)),-DSIGNUM_HFSIM -I$(HFSIM_INC))
 tools: build/simplex-sim $(if $(filter yes,$(HFSIM)),build/hfsim-bridge)
-build/simplex-sim: tools/simplex-sim.cpp
+# the atmosphere's headers are prerequisites too: a change there must rebuild the simulators (2026-12-06: it did
+# not, and runs went on with a binary built against the old channel)
+HFSIM_HDRS = $(if $(filter yes,$(HFSIM)),$(wildcard $(HFSIM_INC)/hfsim/*.hpp))
+build/simplex-sim: tools/simplex-sim.cpp $(HFSIM_HDRS)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(HFSIM_DEFS) $< -o $@
-build/hfsim-bridge: tools/hfsim-bridge.cpp
+build/hfsim-bridge: tools/hfsim-bridge.cpp $(HFSIM_HDRS)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -DSIGNUM_HFSIM -I$(HFSIM_INC) $< -o $@
 

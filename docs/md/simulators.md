@@ -100,8 +100,22 @@ received, so the noise followed a fade down and back up (flat fading never lower
 the S/N, which flattered every fading preset), and between transmissions it
 vanished, which hid a real receiver bug (a noise-floor tracker that read digital
 silence). Results from before that date are on the old floor; `--rel-noise`
-reproduces it. It needs atmos with `Channel::noise_ref_power` (its local commit
-4ac92af) for the fading presets.
+reproduces it. It needs atmos with `Channel::noise_ref_power` (commit 4ac92af) for
+the fading presets.
+
+**The band is there between transmissions, and carriers and combs are steady**
+(2026-12-06, atmos 38b469a). The fixed floor above did not actually reach the
+receivers between bursts: atmos clipped at 8 times "the signal RMS", taken from each
+64-sample block, and in the first silent block after a transmission that came from
+the filters' residue, so the clip collapsed and pinned the noise floor, the comb and
+the carriers to almost nothing until the next transmission. Carriers and combs
+(`--cw`, the presets' combs) also rose and fell with every fade and symbol, which no
+real interference does. simplex-sim now gives atmos a fixed reference for them, the
+far transmitter's mean keyed RMS over the run, so "AMP times the signal RMS" is a
+steady tone; atmos's own block-anchored mode now falls at most ~3 dB per second.
+Every measurement before this, P3's included, was on the old channel; under static
+and interference they moved the most. The Makefile now rebuilds the simulators when
+atmos's headers change (it did not, and runs went on with a stale binary).
 
 **Prefer `--pep-snr` for comparisons between modes or ladders.** With `--snr` the
 reference is the transmitter's average power over the run, and that depends on

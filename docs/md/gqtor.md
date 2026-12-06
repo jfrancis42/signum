@@ -363,10 +363,16 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   runs (`GQTOR_CGT=0` turns it off). Still well short of no AGC, so **run the rig's
   AGC off or fast for GQTor** where it allows it.
 - **Steady lines removed (simulator only so far).** A power-line comb or an idle
-  carrier is found in the silence before the other station's chirp, fitted over
-  the whole burst and subtracted. On single bursts under the simulator's urban comb
-  this took SL9 and SL10 from no blocks to all of them; over whole links it has not
-  shown a gain yet (`GQTOR_LINES=0` turns it off).
+  carrier is learned from the band's quiet audio — the 0.1 s or more of it after
+  each of the other station's bursts, which the receiver waits through to see the
+  burst end, and the silence before a chirp when there is any — averaged over the
+  link (powerline lines are steady for minutes), then fitted over each whole burst
+  and subtracted. The silence before the chirp alone did not work on a live link:
+  our receiver is muted while our own PTT is held and the reply comes right after,
+  so that stretch is digital zero. Muted samples are left out of the fit. On single
+  bursts under the simulator's urban comb with its static, SL7 and SL8 went from
+  66 % and 0 % of blocks to 100 %; it also removes a false 1–2 Hz frequency offset
+  the comb put into the offset estimate (`GQTOR_LINES=0` turns it off).
 - **End of the other station's burst judged above the noise floor.** The receiver
   decides a burst has ended when its last 0.1 s falls back to the quietest level
   heard since its own transmission, not to silence: a loud comb or a low SNR made
@@ -386,34 +392,34 @@ the simplex simulator on its fixed noise floor ([simulators](simulators.md#the-n
 the first 60,000 characters of the GPL-3 text, a direct GQTor call
 (`--gqtor-call always`) against the same text over P3, 200 s at most. Characters per
 minute over the whole transfer, start-up included; a percentage is the share of the
-text delivered in the 200 s. GQTor: two runs (two noise seeds).
+text delivered in the 200 s. Two runs each (two noise seeds).
+
+**Measured after the simulator fix of 2026-12-06** (atmos 38b469a): until then the
+simulated band went almost silent between transmissions — no noise, comb or carrier
+— and carriers and combs rose and fell with the signal. Every earlier figure, P3's
+too, was measured on that channel; the static and interference rows moved most.
 
 | channel, S/N against the peak | GQTor | P3 |
 |---|---|---|
-| clean, 32 dB | **~121,000** | ~34,000 |
-| clean, 26 dB | **~83,500** | ~34,000 |
-| clean, 22 dB | **~60,000** | ~34,000 |
-| clean, 18 dB | **~50,000** | ~24,000 |
-| clean, 14 dB | **~31,000** | ~22,600 |
-| clean, 10 dB | **~21,800** | 79 % |
-| quiet rural, 25 dB | **35,000–49,000** | ~25,900 |
-| quiet rural, 20 dB | **25,000–37,000** | ~20,800 |
-| quiet rural, 15 dB | 70–94 % | 67 % |
-| polar flutter, 30 dB | **23,000–31,000** | 49 % |
-| polar flutter, 25 dB | **~20,500**, 90 % | 46 % |
-| residential, 25 dB (power-line comb) | 68–77 % | 67 % |
-| NVIS, 30 dB (heavy static) | 19–25 % | 22 % |
-| NVIS, 25 dB | 14–18 % | 22 % |
-| noisy urban, 25 dB (static, a carrier, a comb) | 8–11 % | 29 % |
+| clean, 40 dB | **~148,000** | ~34,000 |
+| clean, 26 dB | **75,000–84,000** | ~34,000 |
+| clean, 14 dB | **~34,000** | 21,600–23,700 |
+| quiet rural, 25 dB | **37,000–39,000** | 21,900–26,600 |
+| quiet rural, 20 dB | **27,600–28,300** | 19,800–21,600 |
+| residential, 25 dB (power-line comb) | **78–87 %** | 67–70 % |
+| polar flutter, 25 dB | **~21,800**, 91 % | 47–61 % |
+| NVIS, 25 dB (heavy static) | 5–8 % | 9–14 % |
+| noisy urban, 25 dB (static, a carrier, a comb) | 12–13 % | 19–22 % |
 
 GQTor is behind P3 under heavy static (NVIS, noisy urban): there it runs on its
-robust rungs, where each cycle spends about half its time on the ack and the
-turnaround, and P3's memory ARQ (combining repeats) is the better tool. **Why not average S/N:** with
+robust rungs with mostly one-block bursts, where each cycle spends about half its
+time on the ack and the turnaround, and P3's memory ARQ (combining repeats) is the
+better tool. **Why not average S/N:** with
 `--snr` the simulator sets the noise against each transmitter's average power over
 the run, and that average depends on which rungs it happened to send (the clipped
 robust rungs carry ~4 dB more average power at the same peak than 64/256-QAM), so a
 change to the ladder moved every rung's noise by 1–2 dB and confounded A/B
-comparisons. The earlier tables below are on `--snr`.
+comparisons. The earlier tables below are on `--snr`, and on the old channel.
 
 Fixed in the receiver on 2026-12-06 (in these numbers):
 

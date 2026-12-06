@@ -135,48 +135,95 @@ inline bool cw_present_in(const float *x, long n, double fs, double hz, double r
 }
 
 // Steady-line canceller (2026-12-05): subtracts powerline-comb lines, birdies and idle carriers from a whole
-// receive buffer, by least squares, before anything else looks at it. x[0..gap_n) must hold no wanted signal
-// (the other station's turnaround before its chirp): lines are FOUND there, so the modem's own pilots — which
-// make spectral lines of their own inside a burst — are never taken for interference, and a clean channel costs
-// one short FFT. Each line found is then pinned over the WHOLE buffer (a steady tone keeps its phase; the data
-// averages out: over 4 s its projection is ~45 dB below a line of the carrier's own strength) by phase
-// differences of adjacent segments, coarse to fine (0.5 s, 2 s, then halves: a few mHz), fitted (amplitude and
-// phase) and subtracted. Under the simulator's urban comb (lines every 120 Hz, the strongest as strong as a
-// GQTor carrier) the comb summed to a spike every 8.3 ms that the impulse blanker then mistook for static.
-// Returns the number of lines removed. k: a line must stand k times (power) above the gap's median bin.
-inline int cancel_lines(float *x, long n, long gap_n, double fs, double k = 10.0, int maxlines = 24,
-                        double f_lo = 300.0, double f_hi = 2900.0)
+// receive buffer, by least squares, before anything else looks at it. Lines are FOUND in audio that holds no
+// wanted signal, so the modem's own pilots — which make spectral lines of their own inside a burst — are never
+// taken for interference. Each line found is then pinned over the WHOLE buffer (a steady tone keeps its phase;
+// the data averages out: over 4 s its projection is ~45 dB below a line of the carrier's own strength) by phase
+// differences of adjacent segments, coarse to fine, fitted (amplitude and phase) and subtracted. Under the
+// simulator's urban comb (lines every 120 Hz, the strongest as strong as a GQTor carrier) the comb summed to a
+// spike every 8.3 ms that the impulse blanker then mistook for static.
+//
+// WHERE the lines are found (2026-12-06): first in the silence just before the peer's chirp. On a live link that
+// silence does not exist — our receiver is muted while our own PTT is held, and the peer's reply arrives right
+// after — so the buffer there is digital zero and the canceller found nothing on any burst. LineMemory instead
+// learns from every stretch of quiet band audio it is given (the receiver waits through >= 0.1 s of it after each
+// of the peer's bursts to see the burst end) and averages them: powerline lines are steady for minutes.
+
+namespace linedetail {
+// Hann-windowed power spectrum of x[0..len) (len <= nf, zero-padded), log power per bin (nf/2 bins). Samples over
+// 8x the median magnitude are zeroed first: static in a quiet stretch otherwise raises every bin and buries lines.
+inline std::vector<double> log_psd(const float *x, long len, int nf)
 {
-	if (gap_n < 1024 || n < 4 * gap_n || fs <= 0) return 0;
-	int nf = 1024;
-	while (nf * 2 <= gap_n && nf < 4096) nf <<= 1;
-	std::vector<std::complex<double>> A(static_cast<size_t>(nf));
-	const long g0 = gap_n - nf;                               // the end of the gap, next to the burst
-	for (int i = 0; i < nf; i++) {
-		const double w = 0.5 - 0.5 * std::cos(2.0 * M_PI * double(i) / double(nf));   // Hann: detection only
-		A[size_t(i)] = std::complex<double>(double(x[g0 + i]) * w, 0.0);
+	std::vector<double> mag(static_cast<size_t>(len));
+	for (long i = 0; i < len; i++) mag[size_t(i)] = std::fabs(double(x[i]));
+	std::vector<double> srt = mag;
+	std::nth_element(srt.begin(), srt.begin() + long(srt.size() / 2), srt.end());
+	const double lim = 8.0 * std::max(srt[srt.size() / 2], 1e-9);
+	std::vector<std::complex<double>> A(static_cast<size_t>(nf), std::complex<double>(0.0, 0.0));
+	for (long i = 0; i < len; i++) {
+		const double w = 0.5 - 0.5 * std::cos(2.0 * M_PI * double(i) / double(len));
+		A[size_t(i)] = std::complex<double>(mag[size_t(i)] > lim ? 0.0 : double(x[i]) * w, 0.0);
 	}
 	cwdetail::fft(A.data(), nf, -1);
-	const double bin = fs / double(nf);
-	const int b_lo = std::max(2, int(f_lo / bin)), b_hi = std::min(nf / 2 - 2, int(f_hi / bin));
-	if (b_hi <= b_lo + 8) return 0;
-	std::vector<double> P(size_t(nf / 2), 0.0);
-	for (int i = 0; i < nf / 2; i++) P[size_t(i)] = std::norm(A[size_t(i)]);
-	std::vector<double> srt(P.begin() + b_lo, P.begin() + b_hi);
+	std::vector<double> L(size_t(nf / 2));
+	for (int i = 0; i < nf / 2; i++) L[size_t(i)] = std::log(std::norm(A[size_t(i)]) + 1e-30);
+	return L;
+}
+}  // namespace linedetail
+
+// Lines in a log power spectrum: local maxima standing k_ln (natural log of a power ratio) above the median bin
+// between f_lo and f_hi, strongest first, at most maxlines; frequencies by a parabola on the log spectrum.
+inline std::vector<double> lines_in_psd(const std::vector<double> &L, double bin, double k_ln = 2.303, int maxlines = 32,
+                                        double f_lo = 300.0, double f_hi = 2900.0)
+{
+	const int nb = int(L.size());
+	const int b_lo = std::max(2, int(f_lo / bin)), b_hi = std::min(nb - 2, int(f_hi / bin));
+	if (b_hi <= b_lo + 8) return {};
+	std::vector<double> srt(L.begin() + b_lo, L.begin() + b_hi);
 	std::nth_element(srt.begin(), srt.begin() + long(srt.size() / 2), srt.end());
-	const double thr = k * std::max(srt[srt.size() / 2], 1e-30);
-	std::vector<std::pair<double, double>> pk;                // (power, frequency)
+	const double thr = srt[srt.size() / 2] + k_ln;
+	std::vector<std::pair<double, double>> pk;
 	for (int i = b_lo; i < b_hi; i++) {
-		const double p0 = P[size_t(i)];
-		if (p0 < thr || p0 < P[size_t(i - 1)] || p0 < P[size_t(i + 1)]) continue;
-		const double a = std::log(P[size_t(i - 1)] + 1e-30), b = std::log(p0 + 1e-30), c = std::log(P[size_t(i + 1)] + 1e-30);
-		const double den = a - 2.0 * b + c;
-		const double d = den != 0.0 ? 0.5 * (a - c) / den : 0.0;     // parabolic peak on the log spectrum
-		pk.push_back({p0, (double(i) + std::max(-0.5, std::min(0.5, d))) * bin});
+		const double b = L[size_t(i)];
+		if (b < thr || b < L[size_t(i - 1)] || b < L[size_t(i + 1)]) continue;
+		const double a = L[size_t(i - 1)], c = L[size_t(i + 1)], den = a - 2.0 * b + c;
+		const double d = den != 0.0 ? 0.5 * (a - c) / den : 0.0;
+		pk.push_back({b, (double(i) + std::max(-0.5, std::min(0.5, d))) * bin});
 	}
-	if (pk.empty()) return 0;
 	std::sort(pk.begin(), pk.end(), [](const auto &u, const auto &v) { return u.first > v.first; });
 	if (int(pk.size()) > maxlines) pk.resize(size_t(maxlines));
+	std::vector<double> f; for (const auto &p : pk) f.push_back(p.second);
+	return f;
+}
+
+// Learns steady lines from quiet band audio: the average (in log power, so one burst of static cannot swamp it)
+// of the spectra of every quiet stretch added. Not thread-safe; one decode at a time uses it.
+struct LineMemory {
+	static constexpr int kNf = 1024;
+	std::vector<double> lpsd;
+	int segs = 0;
+	void add(const float *x, long len)
+	{
+		if (len < 480) return;
+		if (len > kNf) { x += len - kNf; len = kNf; }
+		long zeros = 0; for (long i = 0; i < len; i++) zeros += x[i] == 0.0f;
+		if (zeros * 20 > len) return;                         // muted (our own transmission), not the band
+		const std::vector<double> L = linedetail::log_psd(x, len, kNf);
+		if (segs == 0) lpsd = L;
+		else for (size_t i = 0; i < lpsd.size(); i++) lpsd[i] = 0.75 * lpsd[i] + 0.25 * L[i];
+		segs++;
+	}
+	std::vector<double> lines(double fs, int maxlines = 32) const
+	{
+		if (segs == 0) return {};
+		return lines_in_psd(lpsd, fs / double(kNf), 2.303, maxlines);
+	}
+};
+
+// Pins each line near the given frequencies over x[0..n) and subtracts it. Returns the number removed.
+inline int cancel_known_lines(float *x, long n, const std::vector<double> &freqs, double fs, double f_lo = 300.0, double f_hi = 2900.0)
+{
+	if (n < 4096 || freqs.empty()) return 0;
 	// Sum of x[i] e^{-j 2 pi f i / fs} over [s, s+len), phase referenced to i = 0.
 	auto proj = [&](long s, long len, double f) {
 		const double w = -2.0 * M_PI * f / fs;
@@ -187,28 +234,44 @@ inline int cancel_lines(float *x, long n, long gap_n, double fs, double k = 10.0
 		}
 		return acc;
 	};
+	const double bin = fs / 1024.0;
+	// Samples that are exactly zero are our receiver muted while we transmitted (the band is never digital
+	// silence): they are left out of the fit and left zero. Fitting over them diluted every line by the muted
+	// share of the buffer — a third muted left each line only ~9 dB down (2026-12-06).
+	long live = 0; for (long i = 0; i < n; i++) live += x[i] != 0.0f;
+	if (live < 4096) return 0;
 	int removed = 0;
-	for (const auto &l : pk) {
-		double f = l.second;
-		for (double secs : {0.5, 2.0, 1e9}) {                // coarse to fine: unambiguous to fs / (2 L)
+	for (double f : freqs) {
+		for (double secs : {0.2, 0.5, 2.0, 1e9}) {         // coarse to fine: unambiguous to fs / (2 L)
 			const long L = std::min(long(secs * fs), n / 2), m = n / 2;
 			if (L < 256) break;
 			const auto z1 = proj(m - L, L, f), z2 = proj(m, L, f);
-			const double dphi = std::arg(z2 * std::conj(z1));
-			f += dphi * fs / (2.0 * M_PI * double(L));
+			f += std::arg(z2 * std::conj(z1)) * fs / (2.0 * M_PI * double(L));
 			if (L == n / 2) break;
 		}
 		if (f < f_lo - bin || f > f_hi + bin) continue;
-		const std::complex<double> z = proj(0, n, f) * (2.0 / double(n));   // x ~ Re(z e^{j w i}) for the line
+		const std::complex<double> z = proj(0, n, f) * (2.0 / double(live));   // x ~ Re(z e^{j w i}) for the line
 		const double w = 2.0 * M_PI * f / fs;
 		std::complex<double> ph = 1.0, rot = std::polar(1.0, w);
 		for (long i = 0; i < n; i++) {
-			x[i] -= float((z * ph).real()); ph *= rot;
+			if (x[i] != 0.0f) x[i] -= float((z * ph).real());
+			ph *= rot;
 			if ((i & 4095) == 4095) ph /= std::abs(ph);
 		}
 		removed++;
 	}
 	return removed;
+}
+
+// The gap form: lines found in x[0..gap_n), which must hold no wanted signal, then cancelled over x[0..n).
+inline int cancel_lines(float *x, long n, long gap_n, double fs, double k = 10.0, int maxlines = 24,
+                        double f_lo = 300.0, double f_hi = 2900.0)
+{
+	if (gap_n < 1024 || n < 4 * gap_n || fs <= 0) return 0;
+	int nf = 1024;
+	while (nf * 2 <= gap_n && nf < 4096) nf <<= 1;
+	const std::vector<double> L = linedetail::log_psd(x + gap_n - nf, nf, nf);
+	return cancel_known_lines(x, n, lines_in_psd(L, fs / double(nf), std::log(k), maxlines, f_lo, f_hi), fs, f_lo, f_hi);
 }
 
 }  // namespace signum

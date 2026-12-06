@@ -23,6 +23,7 @@
 #include "gqtor_codec.hpp"
 #include "impulse_blank.hpp"
 #include "cw_notch.hpp"
+#include <atomic>
 
 namespace signum::gqtor {
 
@@ -391,7 +392,8 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 // dense_first: try the dense pilot spacing first (the receiver asked for it); the other spacing is tried too, but
 // only on the first candidate rung (the peer's last), so a burst that decodes nowhere costs one extra decode.
 inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,
-                                           const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {}, bool dense_first = false)
+                                           const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {}, bool dense_first = false,
+                                           LineMemory *lm = nullptr)
 {
 	DecodedBurst r;
 	if (ids.empty()) return r;
@@ -401,26 +403,48 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	struct Rep { const bool &on; const std::chrono::steady_clock::time_point &t; int &n; size_t len; DecodedBurst &r;
 		~Rep() { if (on) std::fprintf(stderr, "[gqprof] auto %zu samp, %d decodes, %d blocks, id %d, %.1f ms\n", len, n, int(r.blocks.size()), r.id,
 		                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()); } } rep{prof, t0, tries, buf_in.size(), r};
+	if (const char *dd = std::getenv("GQTOR_DUMPDIR")) {    // testing: every buffer the decoder sees, for offline replay
+		static std::atomic<int> dn{0};
+		char fn[256]; std::snprintf(fn, sizeof fn, "%s/buf%03d.f32", dd, dn++);
+		if (FILE *f = std::fopen(fn, "wb")) { std::fwrite(buf_in.data(), 4, buf_in.size(), f); std::fclose(f); }
+	}
 	std::vector<float> raw0 = rx_mitigate(buf_in);
-	r.cfo = cfo_fix(fr, raw0);
-	// Steady lines (a powerline comb, a carrier) out first, found in the silence before the chirp: the comb
-	// otherwise sums to spikes the blanker takes for static. GQTOR_LINES=0 turns it off.
-	std::vector<float> lc;
+	// Steady lines (a powerline comb, a carrier) out first: the comb otherwise sums to spikes the blanker takes for
+	// static, and it biases the offset estimate. They are learned from quiet band audio (LineMemory: the silence
+	// before the chirp when there is any, and the >= 0.1 s of quiet after the burst that told the receiver it had
+	// ended), and cancelled over the whole buffer before the offset is corrected, which would move them.
+	// GQTOR_LINES=0 turns it off.
 	{
 		static const bool on = [] { const char *e = std::getenv("GQTOR_LINES"); return !e || std::atoi(e) != 0; }();
-		if (on && long(raw0.size()) > 4 * 1024 + long(fr.pre_n)) {
+		const long n0 = long(raw0.size());
+		if (on && n0 > 4 * 1024 + long(fr.pre_n)) {
+			LineMemory local;
+			LineMemory &M = lm ? *lm : local;
 			std::vector<float> tmpl0 = fr.chirp();
 			double te0 = 0; for (float v : tmpl0) te0 += double(v) * v;
 			double b0 = 0; long o0 = -1;
-			chirp_search(raw0, tmpl0, te0, fr.pre_n, long(raw0.size()) - fr.pre_n, b0, o0);
-			if (b0 >= 0.35 && o0 >= 1024) {
-				lc = raw0;
-				r.lines = cancel_lines(lc.data(), long(lc.size()), o0, 9600.0);
-				if (r.lines == 0) lc.clear();
+			chirp_search(raw0, tmpl0, te0, fr.pre_n, n0 - fr.pre_n, b0, o0);
+			if (b0 >= 0.35 && o0 >= 0) {
+				const long s0 = o0 + fr.pre_n, s1 = std::min(n0, s0 + 9600);
+				double sp = 0; for (long i = s0; i < s1; i++) sp += double(raw0[size_t(i)]) * raw0[size_t(i)];
+				sp /= double(std::max(1L, s1 - s0));
+				auto quiet = [&](long a, long b) {           // band audio, not the burst and not our muted receiver
+					if (b - a < 480) return false;
+					double p = 0; for (long i = a; i < b; i++) p += double(raw0[size_t(i)]) * raw0[size_t(i)];
+					p /= double(b - a);
+					return p < 0.4 * sp && p > 1e-5 * sp;
+				};
+				if (quiet(std::max(0L, o0 - 1024), o0)) M.add(raw0.data() + std::max(0L, o0 - 1024), std::min(1024L, o0));
+				const long t0 = std::max(s1, n0 - 1024);
+				if (t0 > s0 + 2 * fr.pre_n && quiet(t0, n0)) M.add(raw0.data() + t0, n0 - t0);
+				if (std::getenv("GQTOR_LCDBG")) std::fprintf(stderr, "[lcdbg] n %ld chirp %.2f at %ld, memory %d segs, %zu lines\n", n0, b0, o0, M.segs, M.lines(9600.0).size());
 			}
+			const std::vector<double> fl = M.lines(9600.0);
+			if (!fl.empty()) r.lines = cancel_known_lines(raw0.data(), n0, fl, 9600.0);
 		}
 	}
-	const std::vector<float> &raw = lc.empty() ? raw0 : lc;
+	r.cfo = cfo_fix(fr, raw0);
+	const std::vector<float> &raw = raw0;
 	std::vector<float> blanked;
 	const long nblank = rx_blank_auto(raw, blanked);
 	const std::vector<float> &buf = nblank > 0 ? blanked : raw;
@@ -465,6 +489,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			const long w0 = std::max(0L, pos - adv);
 			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
 			auto o = fr.codec.decode(id, std::move(win), P); tries++;
+			{ static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho); }
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
 			const bool good = o.ok && (!(r.blocks.empty() || missed) || !valid || valid(o.info, id));

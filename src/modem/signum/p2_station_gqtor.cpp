@@ -773,7 +773,7 @@ void P2Station::gqtor_rx_poll()
 		const signum::gqtor::DecodedBurst br = gqtor_dec_.get();
 		gqtor_dec_ = {};
 		static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
-		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id)); }
+		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id) + " lines " + std::to_string(br.lines)); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
 		if (br.corr >= 0.4 && br.id != kGqCallRung) gqtor_caller_heard_ = true;   // see gqtor_answered_at_
 		bool any = false, delivered = false;
@@ -980,7 +980,7 @@ void P2Station::gqtor_rx_poll()
 				add(gqtor_peer_rung_); add(gqtor_rx_advice_); add(gqtor_mode_);
 				for (auto it = gqtor_agreed_.rbegin(); it != gqtor_agreed_.rend(); ++it) add(*it);
 			}
-			auto dec = [this, autod, wd = gqtor_want_dense_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+			auto dec = [this, autod, wd = gqtor_want_dense_, lm = gqtor_linemem_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
 				auto valid = [this](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
 					const std::vector<uint8_t> by = gq_bits_to_bytes(info);
@@ -990,7 +990,7 @@ void P2Station::gqtor_rx_poll()
 					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too
 					return got == want || (gqtor_direct_ && id == kGqCallRung && got == uint16_t(want ^ kGqCallCrcXor));
 				};
-				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd);
+				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd, lm.get());
 			};
 			if (pool_.size() > 0) {
 				gqtor_dec_ = pool_.submit([dec, snap = std::move(snap), cands, maxb]() { return dec(cands, snap, maxb); }).share();

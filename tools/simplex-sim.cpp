@@ -113,6 +113,14 @@ struct Direction {
 		stream.ch.noise_ref_power = p;
 #endif
 	}
+	// the RMS that structured interference (carriers, combs) and the front end's clip are set against: >0 = fixed
+	void set_interf(double rms) {
+#ifdef SIGNUM_HFSIM
+		stream.ch.interf_ref_rms = rms;
+#else
+		(void)rms;
+#endif
+	}
 	// in/out float buffers of length n; `in` is what left the transmitter (or silence), `out` what arrives.
 	void process(float *buf, int n)
 	{
@@ -449,6 +457,11 @@ int main(int argc, char **argv)
 			};
 			upd(a_loud, atx.data(), a_ema, a_psum, a_pcnt); upd(b_loud, btx.data(), b_ema, b_psum, b_pcnt);
 			const double s2 = 1.0 / (double(scale) * double(scale));
+			// Carriers and comb lines are "AMP x the signal RMS": the far transmitter's mean keyed RMS over the run,
+			// not each block's (2026-12-06: per block, a "steady" line rose and fell with every fade and symbol, so a
+			// receiver's line canceller, which works on real steady lines, found nothing it could fit).
+			if (a_ema > 0) dirAB.set_interf(std::sqrt(a_ema * s2));
+			if (b_ema > 0) dirBA.set_interf(std::sqrt(b_ema * s2));
 			if (pep_snr > -900) {
 				if (a_tpk > 0) { dirAB.set_snr(pep_snr); dirAB.set_ref(0.5 * double(a_tpk) * a_tpk * s2); }
 				if (b_tpk > 0) { dirBA.set_snr(pep_snr); dirBA.set_ref(0.5 * double(b_tpk) * b_tpk * s2); }

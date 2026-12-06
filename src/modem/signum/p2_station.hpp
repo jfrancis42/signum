@@ -537,6 +537,9 @@ public:
 	std::deque<double> gqtor_qchunks_;        // energies of the last ~6 s of 100 ms receive chunks (muted ones left out)
 	int64_t gqtor_qchunk_at_ = 0;            // where the next 100 ms chunk starts
 	bool gqtor_lines_ = false;
+	// Steady lines learned from the band's quiet audio over the link (cw_notch.hpp LineMemory); a fresh one per link.
+	// Shared: the decode thread holds its own reference, so a link reset never frees it under a running decode.
+	std::shared_ptr<signum::LineMemory> gqtor_linemem_ = std::make_shared<signum::LineMemory>();
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
 	int gqtor_burst_ok_ = 0;
 	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 10.0 ? 10.0 : v); }(); return m; }

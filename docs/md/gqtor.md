@@ -306,13 +306,24 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   repeat its first 24), and an offset turns the signal by a fixed angle between the
   two copies. The receiver reads that angle from every symbol of the burst, which
   gives the offset modulo 100 Hz to a few hundredths of a hertz. It then finds the
-  whole number of 100 Hz steps from where the band's edges are, and turns the burst
+  whole number of 100 Hz steps from where the band's edges are (median power each
+  side of each edge, so a comb line near an edge cannot pull it), and turns the burst
   back before decoding. Inside each block, the phase drift shared by all carriers
   (what is left of the offset, or a steady Doppler shift) is measured from the pilots
   and taken out too. Without this, 2 Hz cost a third of the speed, 5 Hz 40 % of the
   text, and 10 Hz or more broke the link (simulator, `--freq-offset`). `GQTOR_CFO=0`
   and `GQTOR_CPE=0` turn the two parts off. A difference of up to 100 ppm between
   the two sound cards' clocks did no harm.
+- **A receiver's AGC followed.** An AGC scales the whole passband at once and moves
+  with the signal's peaks and with static; a few percent of amplitude error breaks
+  256-QAM. With the simulator's slow AGC on a 30 dB channel GQTor fell from ~135,000
+  to ~39,000 characters a minute (P3 was unaffected). Each block now measures, from
+  its pilots, a gain shared by all carriers and divides it out, but only when one
+  gain explains at least three quarters of how the pilots move and the pilots are
+  coherent, which is true of an AGC and not of fading: slow AGC at 30 dB +60 %,
+  rural 15 dB with the rig filter and AGC +20 %, polar flutter unchanged over six
+  runs (`GQTOR_CGT=0` turns it off). Still well short of no AGC, so **run the rig's
+  AGC off or fast for GQTor** where it allows it.
 - **Steady lines removed (simulator only so far).** A power-line comb or an idle
   carrier is found in the silence before the other station's chirp, fitted over
   the whole burst and subtracted. On single bursts under the simulator's urban comb

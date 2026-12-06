@@ -179,6 +179,47 @@ struct Radio {
 	}
 };
 
+// --- the RECEIVING rig (2026-12-05): its SSB filter, its AGC, and real recorded band noise. atmos's own SsbFilter
+// and Agc reset their state on every call (batch use) and its streaming path applies neither, so these keep state
+// across blocks. The filter is 4th order (two high-pass and two low-pass biquads, Q 0.8, as atmos's). The AGC
+// follows the envelope (attack ~1.5 ms, decay 100 ms "fast" or 500 ms "slow") toward a fixed level, so it pumps on
+// static crashes and recovers after the station's own transmission (a muted receiver), as a rig's does. The
+// recorded noise (raw s16le mono at the simulator's rate, looped) is scaled against the measured signal power by
+// the same S/N-in-3-kHz convention as --snr.
+struct Rig {
+	struct Bq { double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+		double step(double x) { const double y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; } };
+	static Bq biquad(double f, double fs, double Q, bool low) {
+		const double w = 2 * M_PI * f / fs, c = std::cos(w), al = std::sin(w) / (2 * Q), a0 = 1 + al; Bq q;
+		if (low) { q.b0 = (1 - c) / 2 / a0; q.b1 = (1 - c) / a0; q.b2 = q.b0; }
+		else     { q.b0 = (1 + c) / 2 / a0; q.b1 = -(1 + c) / a0; q.b2 = q.b0; }
+		q.a1 = -2 * c / a0; q.a2 = (1 - al) / a0; return q;
+	}
+	bool ssb = false; Bq hp1, hp2, lp1, lp2;
+	int agc = 0; double env = 0, att = 0, dec = 0, target = 0.25;
+	const std::vector<int16_t> *noise = nullptr; size_t npos = 0; double nsnr = 99, nrms = 1, sig_p = 0; double fs = 9600;
+	void set_ssb(double lo, double hi, double fs_) { fs = fs_; ssb = true; hp1 = hp2 = biquad(lo, fs, 0.8, false); lp1 = lp2 = biquad(hi, fs, 0.8, true); }
+	void set_agc(int mode, double fs_) { fs = fs_; agc = mode; att = 1.0 - std::exp(-1.0 / (0.0015 * fs)); dec = 1.0 - std::exp(-1.0 / ((mode == 1 ? 0.1 : 0.5) * fs)); }
+	bool active() const { return ssb || agc || noise; }
+	// tx: what the far transmitter put on the air this block (to measure the signal power); y: what arrives
+	void process(const float *tx, float *y, int n, bool far_keyed)
+	{
+		if (noise && !noise->empty()) {
+			if (far_keyed) { double p = 0; for (int i = 0; i < n; i++) p += double(tx[i]) * tx[i]; p /= n; sig_p = sig_p > 0 ? 0.995 * sig_p + 0.005 * p : p; }
+			if (sig_p > 0) {
+				const double g = std::sqrt(sig_p * (fs / 2) / 3000.0 * std::pow(10.0, -nsnr / 10.0)) / nrms;
+				for (int i = 0; i < n; i++) { y[i] += float(g * (*noise)[npos]); if (++npos >= noise->size()) npos = 0; }
+			}
+		}
+		for (int i = 0; i < n; i++) {
+			double v = y[i];
+			if (ssb) v = lp2.step(lp1.step(hp2.step(hp1.step(v))));
+			if (agc) { const double a = std::fabs(v); env += (a > env ? att : dec) * (a - env); v *= target / (env + 1e-4); }
+			y[i] = float(v);
+		}
+	}
+};
+
 int main(int argc, char **argv)
 {
 	std::string aout, ain, bout, bin, pname = "clean";
@@ -190,7 +231,8 @@ int main(int argc, char **argv)
 	double doppler = -1, qrn_eps = -1, qrn_gamma = 0;
 	std::vector<std::pair<double, double>> cws;   // extra in-band carriers: (Hz, amplitude x signal RMS)
 	int lookahead = 128;
-	double f_off = 0, ppm = 0;                    // radio frequency offset (Hz) and clock difference (ppm), A->B; B->A gets the opposite                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
+	double f_off = 0, ppm = 0;
+	double ssb_lo = 0, ssb_hi = 0, noise_snr = 99; int agc_mode = 0; std::string noise_file;   // the receiving rig                    // radio frequency offset (Hz) and clock difference (ppm), A->B; B->A gets the opposite                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
 	auto need = [&](int &i) -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "missing value after %s\n", argv[i]); std::exit(2); } return argv[++i]; };
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -213,6 +255,10 @@ int main(int argc, char **argv)
 		else if (a == "--doppler") doppler = std::atof(need(i));
 		else if (a == "--freq-offset") f_off = std::atof(need(i));
 		else if (a == "--ppm") ppm = std::atof(need(i));
+		else if (a == "--ssb") { const char *v = need(i); if (std::sscanf(v, "%lf,%lf", &ssb_lo, &ssb_hi) != 2) { std::fprintf(stderr, "--ssb LO,HI (Hz)\n"); return 2; } }
+		else if (a == "--agc") { const std::string v = need(i); agc_mode = v == "fast" ? 1 : v == "slow" ? 2 : 0; if (!agc_mode) { std::fprintf(stderr, "--agc fast|slow\n"); return 2; } }
+		else if (a == "--noise-file") noise_file = need(i);
+		else if (a == "--noise-snr") noise_snr = std::atof(need(i));
 		else if (a == "--qrn") { const char *v = need(i); if (std::sscanf(v, "%lf,%lf", &qrn_eps, &qrn_gamma) != 2) { std::fprintf(stderr, "--qrn EPS,GAMMA\n"); return 2; } }
 		else if (a == "--cw") { const char *v = need(i); double hz, amp; if (std::sscanf(v, "%lf,%lf", &hz, &amp) != 2) { std::fprintf(stderr, "--cw HZ,AMP\n"); return 2; } cws.push_back({hz, amp}); }
 		else if (a == "--lookahead") lookahead = std::atoi(need(i));
@@ -233,6 +279,10 @@ int main(int argc, char **argv)
 			    "  --no-multipath   no fading paths   --doppler HZ  every path's Doppler spread\n"
 			    "  --freq-offset HZ the two radios differ by HZ (A->B +HZ, B->A -HZ); any build\n"
 			    "  --ppm N          the two sound-card clocks differ by N ppm (A->B +N, B->A -N); any build\n"
+			    "  --ssb LO,HI      each receiver's SSB filter (4th order, e.g. 300,2700); any build\n"
+			    "  --agc fast|slow  each receiver's AGC (decay 100 ms / 500 ms); any build\n"
+			    "  --noise-file F   add real recorded band noise (raw s16le mono at the sim rate, looped)\n"
+			    "  --noise-snr dB   its level: S/N in 3 kHz against the signal (default 15)\n"
 			    "  --qrn EPS,GAMMA  impulsive noise (Class-A: fraction EPS of samples GAMMA x the floor power)   --no-qrn\n"
 			    "  --cw HZ,AMP      add a steady carrier (AMP x the signal RMS; repeatable)   --no-cw  drop the preset's\n"
 			    "  --no-comb        drop the preset's power-line comb (it is anchored to the SIGNAL RMS, so it stays\n"
@@ -294,6 +344,28 @@ int main(int argc, char **argv)
 #endif
 
 	Radio radAB(fs, f_off, ppm), radBA(fs, -f_off, -ppm);
+	std::vector<int16_t> noise_pcm;
+	if (!noise_file.empty()) {
+		FILE *nf = std::fopen(noise_file.c_str(), "rb");
+		if (!nf) { std::perror(noise_file.c_str()); return 1; }
+		int16_t b2[4096]; size_t got;
+		while ((got = std::fread(b2, 2, 4096, nf)) > 0) noise_pcm.insert(noise_pcm.end(), b2, b2 + got);
+		std::fclose(nf);
+		if (noise_pcm.size() < size_t(fs)) { std::fprintf(stderr, "%s: under a second of audio\n", noise_file.c_str()); return 1; }
+		if (noise_snr >= 90) noise_snr = 15;
+	}
+	Rig rigA, rigB;                                // A's receiver and B's
+	for (Rig *r : {&rigA, &rigB}) {
+		r->fs = fs;
+		if (ssb_hi > ssb_lo && ssb_lo > 0) r->set_ssb(ssb_lo, ssb_hi, fs);
+		if (agc_mode) r->set_agc(agc_mode, fs);
+		if (!noise_pcm.empty()) {
+			r->noise = &noise_pcm; r->nsnr = noise_snr;
+			double p = 0; for (int16_t v : noise_pcm) p += double(v) * v; r->nrms = std::sqrt(p / double(noise_pcm.size())) + 1e-9;
+		}
+	}
+	rigB.npos = noise_pcm.size() / 2;              // the two receivers hear different stretches of the recording
+	if (rigA.active()) std::fprintf(stderr, "[simplex-sim] receivers: ssb %s, agc %s, recorded noise %s\n", ssb_hi > 0 ? "on" : "off", agc_mode == 1 ? "fast" : agc_mode == 2 ? "slow" : "off", noise_pcm.empty() ? "none" : noise_file.c_str());
 	if (radAB.active()) std::fprintf(stderr, "[simplex-sim] radios: frequency offset %.1f Hz, clock difference %.1f ppm\n", f_off, ppm);
 
 	// Open order mirrors signum and hfsim-bridge: read each station's TX (O_RDONLY) first — this unblocks
@@ -313,7 +385,7 @@ int main(int argc, char **argv)
 
 	const bool fulldup = std::getenv("SIMPLEX_FULLDUPLEX") != nullptr;   // debug: bypass keying/mute
 	std::vector<int16_t> atx(blk), btx(blk), arx(blk), brx(blk);
-	std::vector<float> af(blk), bf(blk);
+	std::vector<float> af(blk), bf(blk), af_tx(blk), bf_tx(blk);
 	const int hang_blocks = std::max(1, int(std::lround(hang_s * fs / blk)));
 	int a_hang = 0, b_hang = 0;
 	long collisions = 0, step = 0;
@@ -345,12 +417,21 @@ int main(int argc, char **argv)
 			bf[i] = b_onair ? float(btx[i]) / float(scale) : 0.f;
 		}
 		double _apre = 0, _atxpk = 0; { static const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr; if (ldbg && a_onair) { for (int i = 0; i < blk; i++) { double a = std::fabs((double)af[i]); if (a > _apre) _apre = a; double t = std::fabs((double)atx[i]); if (t > _atxpk) _atxpk = t; } } }
+		std::copy(af.begin(), af.end(), af_tx.begin()); std::copy(bf.begin(), bf.end(), bf_tx.begin());   // what went on the air
 		radAB.process(af.data(), blk, a_onair);   // the radios' offset / clock difference, before the band
 		radBA.process(bf.data(), blk, b_onair);
 		dirAB.process(af.data(), blk);   // A's signal propagates toward B (always, to advance the fade clock)
 		dirBA.process(bf.data(), blk);   // B's signal propagates toward A
 		{ static const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr; static int _dn = 0; if (ldbg && a_onair && _dn < 30) { double post = 0; for (int i = 0; i < blk; i++) { double a = std::fabs((double)af[i]); if (a > post) post = a; } std::fprintf(stderr, "[lvl atxpk=%.0f af_pre=%.3f af_post=%.3f ->int16=%.0f]\n", _atxpk, _apre, post, post * scale); _dn++; } }
 
+		// the receiving rigs: recorded noise, SSB filter, AGC (run every block, so their state follows real time)
+		if (rigA.active()) {
+			std::vector<float> ain_f(bf.begin(), bf.end()), bin_f(af.begin(), af.end());
+			rigB.process(af_tx.data(), bin_f.data(), blk, a_onair);
+			rigA.process(bf_tx.data(), ain_f.data(), blk, b_onair);
+			std::copy(bin_f.begin(), bin_f.end(), af.begin());
+			std::copy(ain_f.begin(), ain_f.end(), bf.begin());
+		}
 		// receiver mute: a keyed station hears nothing of the band; otherwise it hears the arriving signal
 		for (int i = 0; i < blk; i++) {
 			double vb = b_muted ? 0.0 : double(af[i]) * scale;   // B's RX = A's signal via the A->B channel

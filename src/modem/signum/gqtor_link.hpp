@@ -259,18 +259,24 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 	// Each edge is scored by the power just inside it over the power just outside, in dB; the best of the three wins.
 	{
 		const double bin = fr.fs / double(nf);
+		// MEDIAN power in the window: a power-line comb line or a carrier near an edge is a few bins, and a mean
+		// let one pull the whole-carrier step 100 Hz wrong (the residential preset's direct calls then took 20-110 s)
 		auto band = [&](double lo, double hi) {
 			const int a = std::max(1, int(lo / bin)), b = std::min(nf / 2 - 1, int(hi / bin));
-			double e = 0; int c = 0; for (int i = a; i <= b; i++) { e += psd[size_t(i)]; c++; }
-			return c ? e / c + 1e-30 : 1e-30;
+			if (b < a) return 1e-30;
+			std::vector<double> v(psd.begin() + a, psd.begin() + b + 1);
+			std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
+			return v[v.size() / 2] + 1e-30;
 		};
 		const double lo0 = ::gqtor::Phy::kF0 - 50.0, hi0 = ::gqtor::Phy::kF0 + 21 * 100.0 + 50.0;   // 450..2650 Hz
-		int best_m = 0; double best_sc = -1e30;
+		int best_m = 0; double best_sc = -1e30, sc0 = 0;
 		for (int m = -1; m <= 1; m++) {
 			const double sh = f + 100.0 * m, lo = lo0 + sh, hi = hi0 + sh;
 			const double sc = 10 * std::log10(band(lo + 10, lo + 90) / band(lo - 90, lo - 10)) + 10 * std::log10(band(hi - 90, hi - 10) / band(hi + 10, hi + 90));
+			if (m == 0) sc0 = sc;
 			if (sc > best_sc) { best_sc = sc; best_m = m; }
 		}
+		if (best_m != 0 && best_sc - sc0 < 1.5) best_m = 0;   // no clear winner: no whole-carrier step (the usual case)
 		f += 100.0 * best_m;
 	}
 	if (std::fabs(f) < 0.5) return 0;

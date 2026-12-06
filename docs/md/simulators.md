@@ -83,6 +83,27 @@ signum-simplex start --preset residential --sim-args "--no-multipath"   # its no
 | `--no-comb` | drop the preset's power-line comb |
 | `--freq-offset HZ` | the two radios differ by HZ: A's signal reaches B HZ high, B's reaches A HZ low (any build, `clean` included) |
 | `--ppm N` | the two sound-card clocks differ by N ppm, the same way round (any build) |
+| `--ssb LO,HI` | each receiver's SSB filter, 4th order (e.g. `300,2700`) (any build) |
+| `--agc fast\|slow` | each receiver's AGC: ~1.5 ms attack, 100 ms or 500 ms decay (any build) |
+| `--noise-file F` | add real recorded band noise to each receiver: raw 16-bit little-endian mono at the simulator's rate (9600 Hz), looped; the two receivers start at different points |
+| `--noise-snr dB` | the recording's level, as S/N in 3 kHz against the measured signal (default 15) |
+
+### Recording real band noise for `--noise-file`
+
+Receive only; nothing is transmitted. Tune the rig to a quiet spot on a band you
+use (no signal in the passband), USB, the usual data filter (2.4–3 kHz) and AGC
+as you would run it, and record what the sound card hears for a few minutes,
+straight in the simulator's format:
+
+```
+arecord -D plughw:CARD=<card>,DEV=0 -t raw -f S16_LE -c 1 -r 9600 -d 300 band-noise.s16
+signum-simplex start --sim-args "--noise-file band-noise.s16 --noise-snr 10"
+```
+
+(`arecord -l` lists the cards; `plughw` resamples to 9600 Hz if the card cannot.)
+A noisy time of day (local power-line noise, static from distant storms) is the
+useful case. Several recordings from different bands and times are better than
+one long one.
 
 `--freq-offset` and `--ppm` model the two radios, not the band, so they work
 in a plain build too. Real rigs differ by a few Hz (with TCXOs) to 50 Hz or

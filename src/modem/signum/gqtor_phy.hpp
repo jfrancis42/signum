@@ -224,6 +224,61 @@ struct Phy {
 				}
 			}
 		}
+		// Common gain (2026-12-05): a receiver's AGC scales the whole passband at once, and moves with the signal's
+		// peaks and with static. In the simulator a slow AGC cut GQTor on a 30 dB channel from ~135k to ~32k
+		// characters a minute (P3 untouched): a few % of amplitude error is enough to break 256-QAM. Each pilot row
+		// gives one complex gain shared by all carriers (its projection on the block's per-carrier average);
+		// smoothed over neighbouring pilot rows, interpolated row by row and divided out — but only when the gains
+		// vary more than the pilots' own noise would make them (3x its variance), so a steady block, and the
+		// low-SNR floor where that estimate is noisy, are left alone. GQTOR_CGT=0 turns it off.
+		{
+			static const bool cgt = [] { const char *e = std::getenv("GQTOR_CGT"); return !e || std::atoi(e) != 0; }();
+			const size_t npl = ppos.size();
+			// fast fading (pilot coherence under 0.8: flutter reads 0.06-0.4) is the per-carrier interpolation's job;
+			// a smoothed common gain there blurred what it should follow (polar flutter 34k -> 5k)
+			if (cgt && npl >= 3 && rho >= 0.8) {
+				std::vector<cd> href(size_t(nc), cd(0, 0));
+				for (int pp : ppos) for (int k = 0; k < nc; k++) href[size_t(k)] += z[size_t(pp)][size_t(k)];
+				double hp = 0;
+				for (int k = 0; k < nc; k++) { href[size_t(k)] /= double(npl); hp += std::norm(href[size_t(k)]); }
+				if (hp > 0) {
+					std::vector<cd> g(npl);
+					double res = 0;
+					for (size_t i = 0; i < npl; i++) {
+						cd acc = 0;
+						for (int k = 0; k < nc; k++) acc += z[size_t(ppos[i])][size_t(k)] * std::conj(href[size_t(k)]);
+						g[i] = acc / hp;
+					}
+					for (size_t i = 0; i < npl; i++) for (int k = 0; k < nc; k++) res += std::norm(z[size_t(ppos[i])][size_t(k)] - g[i] * href[size_t(k)]);
+					const double s2 = res / double(npl * size_t(nc) > 1 ? npl * size_t(nc) - 1 : 1);   // per-pilot noise
+					const double vnoise = s2 / hp;                                                        // variance of one g
+					cd gm = 0; for (const cd &v : g) gm += v; gm /= double(npl);
+					double vobs = 0; for (const cd &v : g) vobs += std::norm(v - gm); vobs /= double(npl - 1);
+					// ...and only when ONE gain explains most of how the pilots move: true of an AGC (all carriers
+					// together), false under frequency-selective fading, where dividing by a "common" gain wrecked
+					// polar flutter (30k -> 4 % of the text). tot: the pilots' spread around their average.
+					double tot = 0;
+					for (size_t i = 0; i < npl; i++) for (int k = 0; k < nc; k++) tot += std::norm(z[size_t(ppos[i])][size_t(k)] - href[size_t(k)]);
+					if (vobs > 3.0 * vnoise && tot > 0 && res < 0.25 * tot) {
+						std::vector<cd> gs(npl);
+						for (size_t i = 0; i < npl; i++) {
+							const cd a = g[i > 0 ? i - 1 : i], c = g[i + 1 < npl ? i + 1 : i];
+							gs[i] = (a + 2.0 * g[i] + c) / 4.0;
+						}
+						for (int p = 0; p < np; p++) {
+							size_t lo = 0; while (lo + 1 < npl && ppos[lo + 1] <= p) lo++;
+							cd gp;
+							if (p <= ppos[0]) gp = gs[0];
+							else if (lo + 1 >= npl) gp = gs[npl - 1];
+							else { const double f = double(p - ppos[lo]) / double(ppos[lo + 1] - ppos[lo]); gp = gs[lo] * (1.0 - f) + gs[lo + 1] * f; }
+							if (std::abs(gp) < 1e-6) continue;
+							const cd inv = 1.0 / gp;
+							for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= inv;
+						}
+					}
+				}
+			}
+		}
 		// per-carrier channel estimate from pilots (linear interp)
 		// Per-carrier channel estimate. Single-pilot interpolation is noise-dominated at the floor's very low
 		// SNR (it cost ~6 dB). The GQTor frame is short relative to the channel, so AVERAGE all pilots per

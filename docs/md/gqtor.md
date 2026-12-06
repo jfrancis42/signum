@@ -530,6 +530,12 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
 - `GQTOR_SHORTACK_ALL=1` (the 0.41 s ACK frame on every rung, not only the robust
   ones): within the run-to-run spread on every channel (clean 14 dB +6 %, quiet
   rural 25 dB -9 %).
+- **SL9b, 16-QAM rate 0.85** (between SL9 and SL10, 6 dB apart; it decodes at 20.5 dB
+  below the peak, half-way): +1.6 % on clean 23 dB, -3 % on clean 20 dB, +2-3 % on quiet
+  rural as a steady-channel-only rung, -10 to -25 % on rural and flutter when allowed
+  everywhere. The sender already probes one rung above the advice after 3 clean bursts
+  (clean 23 dB: SL9 -> SL10, which held), so the gap costs less than the table suggests.
+  Removed.
 - `GQTOR_ADVTAIL=1` (advise the rung from the last 3 decoded blocks of a burst, not
   its median, for slow fades): no better anywhere (quiet rural 20 dB -7 %, 25 dB
   +2 %, residential -12 %, flutter -5 %, clean 14 dB -6 %): one burst's tail is a

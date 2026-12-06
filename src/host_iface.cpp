@@ -163,6 +163,20 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		if (!arg.empty()) st().set_gqtor_chat(v == 1);
 		return std::string("*** GQCHAT (GQTor low-latency chat profile): ") + (st().gqtor_chat() ? "ON (robust rung, low latency)" : "OFF (bulk/throughput, default)") + "\r\n";
 	}
+	if (abbrev(verb, "GQCALL", 3)) {
+		// How a call is placed with GQTor on: a direct GQTor call (no P1/P3 phase) to known GQTor Signums, to
+		// everyone, or only that (never P1: for a station that scans frequencies). p2_station_gqcall.cpp.
+		static const char *names[] = {"OFF", "KNOWN", "ALWAYS", "ONLY"};
+		if (!arg.empty()) {
+			std::string a = arg; for (auto &c : a) c = char(std::toupper(uint8_t(c)));
+			int m = -1; for (int k = 0; k < 4; k++) if (a == names[k] || (a.size() == 1 && a[0] == char('0' + k))) m = k;
+			if (m < 0) return bad();
+			st().set_gqtor_call(m);
+		}
+		const int m = st().gqtor_call();
+		static const char *what[] = {"P1 call only", "direct GQTor call to known GQTor Signums, then P1 (default)", "direct GQTor call first for every call, then P1", "GQTor calls only, never P1"};
+		return std::string("*** GQCALL: ") + names[m] + " (" + what[m] + ")" + (st().allow_gqtor() ? "" : "; GQTor is off (GQTor 1 / MYLevel 4)") + "\r\n";
+	}
 	if (abbrev(verb, "GQMAX", 3)) {
 		// The fastest GQTor rung (SL number) this station will run; 0 = no cap. It caps the ladder we advertise,
 		// so it takes effect from the next link (the agreed ladder is fixed per link).
@@ -366,7 +380,7 @@ std::string HostIface::help()
 	return "Command key words:\r\n==================\r\n"
 	       "ALCwarn   BKchr     CHOBell   CHOchr    CMsg      Connect   CONType   CPUadapt\r\n"
 	       "CPULoad   CSDelay   CWid      CYcle     DAte      DD        Discon    ESCchr\r\n"
-	       "FSKAmpl   GQTor     GQChat    GQMax     Help      ICPower   Listen    MARk      MAXDown   MAXError\r\n"
+	       "FSKAmpl   GQTor     GQCall    GQChat    GQMax     Help      ICPower   Listen    MARk      MAXDown   MAXError\r\n"
 	       "MAXSum    "
 	       "MAXTry    MAXUp     MOde      MYcall    MYLevel   PDTimer   PDuplex   PEERmark\r\n"
 	       "PSKAmpl   PTChn     Qrt       QRTChr    REMote    RESTart   SPAce     STatus\r\n"

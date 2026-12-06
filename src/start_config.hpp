@@ -42,6 +42,8 @@ inline const std::vector<StartOpt> &start_opts()
 	static const std::vector<StartOpt> t = {
 	    {"call", StartOpt::CALL, 0, 0, nullptr},
 	    {"mylevel", StartOpt::INT, 1, 4, nullptr},
+	    {"gqtor-call", StartOpt::CHOICE, 0, 0, "off|known|always|only"},
+	    {"gqtor-only", StartOpt::FLAG, 0, 0, nullptr},
 	    {"tones", StartOpt::TONES, 300, 3000, nullptr},
 	    {"listen", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"allow-calls", StartOpt::TEXT, 0, 0, nullptr},

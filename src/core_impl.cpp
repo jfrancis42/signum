@@ -31,11 +31,53 @@ CoreImpl::CoreImpl(const fmodem::P2Config &cfg, const HostParams &par, const std
 		st().send_text(x);
 #endif
 	};
+	gq_known_load();
 	if (const char *f = std::getenv("SIGNUM_RX_TRACE")) rx_trace_ = std::fopen(f, "ab");   // tests: the link text as received, before any decryption
 	if (const char *f = std::getenv("SIGNUM_RX_AUDIO")) rx_audio_ = std::fopen(f, "wb");   // diagnostics: the received audio (s16le, 9600 Hz)
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	crypto_init(version);
 #endif
+}
+
+void CoreImpl::gq_known_load()
+{
+	std::string dir;
+	if (const char *e = std::getenv("SIGNUM_KEY_DIR")) if (*e) dir = e;
+	if (dir.empty()) {
+		if (const char *x = std::getenv("XDG_CONFIG_HOME")) if (*x) dir = std::string(x) + "/signum";
+		if (dir.empty()) if (const char *h = std::getenv("HOME")) if (*h) dir = std::string(h) + "/.config/signum";
+	}
+	if (dir.empty()) return;
+	gq_known_path_ = dir + "/gqtor-peers";
+	if (FILE *f = std::fopen(gq_known_path_.c_str(), "r")) {
+		char b[64];
+		while (std::fgets(b, sizeof b, f)) {
+			std::string c(b);
+			while (!c.empty() && (c.back() == '\n' || c.back() == '\r' || c.back() == ' ')) c.pop_back();
+			if (!c.empty() && c[0] != '#') gq_known_.insert(c);
+		}
+		std::fclose(f);
+	}
+	for (const auto &c : gq_known_) st().gqtor_known_add(c);
+	st().gqtor_known_take_dirty();
+}
+
+// Keep the station's list and the file in step: the station may be rebuilt (RESTart) with an empty list, and it
+// adds a callsign when a link shows the other end is a GQTor Signum.
+void CoreImpl::gq_known_sync()
+{
+	if (st().gqtor_known().size() < gq_known_.size()) { for (const auto &c : gq_known_) st().gqtor_known_add(c); st().gqtor_known_take_dirty(); }
+	if (!st().gqtor_known_take_dirty()) return;
+	size_t before = gq_known_.size();
+	for (const auto &c : st().gqtor_known()) gq_known_.insert(c);
+	if (gq_known_.size() == before || gq_known_path_.empty()) return;
+	const std::string tmp = gq_known_path_ + ".tmp";
+	if (FILE *f = std::fopen(tmp.c_str(), "w")) {
+		std::fprintf(f, "# Signum: stations known to run GQTor (GQCall KNOWN calls them with a direct GQTor call)\n");
+		for (const auto &c : gq_known_) std::fprintf(f, "%s\n", c.c_str());
+		std::fclose(f);
+		std::rename(tmp.c_str(), gq_known_path_.c_str());
+	}
 }
 
 void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t len)
@@ -48,6 +90,7 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 	// listen mode: the monitor hears what we hear while idle
 	tune_service(t);
 	icpower_service();
+	if (n % 960 < len) gq_known_sync();
 	const bool listen_now = stn_.params().listen != 0 && stn_.quiet() && !sh_.tune.active();
 	if (listen_now && !mon_.running()) mon_.start(stn_.config());
 	if (!listen_now && listen_was_) mon_.reset();
@@ -80,6 +123,7 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 			if (sh_.peer.si(x.body)) {
 				ch = true;
 				log_line("[peer] the other station is a Signum" + (sh_.peer.version().empty() ? std::string() : " " + sh_.peer.version()) + "\n", t);
+				if (!sh_.peer.peer_gqtor().empty() && !st().remote().empty()) st().gqtor_known_add(st().remote());   // GQCall KNOWN
 				if (st().allow_gqtor() && !sh_.peer.peer_gqtor().empty()) {
 					const auto ag = sh_.peer.agreed_gqtor(signum::gqtor::supported_ids(st().gqtor_max()));
 					st().set_gqtor_agreed(ag);        // the in-link upgrade reads this
@@ -253,12 +297,12 @@ std::string CoreImpl::settings_json() const
 	              "{\"mycall\":\"%s\",\"mylevel\":%d,\"tone_lo\":%.0f,\"tone_hi\":%.0f,\"mode\":%d,\"listen\":%d,\"maxerr\":%d,\"txdelay\":%d,"
 	              "\"pska\":%d,\"fska\":%d,\"maxup\":%d,\"maxdown\":%d,\"maxtry\":%d,\"maxsum\":%d,\"hostch\":%d,\"cpu_adaptive\":%d,\"p3_long_ceiling\":%d,"
 	              "\"tune_s\":%d,\"tune_hz\":%d,\"tune_db\":%d,\"tune_method\":\"%s\",\"tx_gain\":%.1f,\"max_key\":%.0f,\"pduplex\":%d,\"pdtimer\":%d,"
-	              "\"alc_warn\":%d,\"peer_marker\":%d,\"gqtor\":%d,\"gqchat\":%d,\"gqwindow\":%d,\"gqmax\":%d,\"cmsg\":%d,\"status\":%d,\"escchr\":%d,\"qrtchr\":%d,\"bkchr\":%d,\"chochr\":%d,\"urep\":%d,"
+	              "\"alc_warn\":%d,\"peer_marker\":%d,\"gqtor\":%d,\"gqchat\":%d,\"gqwindow\":%d,\"gqmax\":%d,\"gqcall\":%d,\"cmsg\":%d,\"status\":%d,\"escchr\":%d,\"qrtchr\":%d,\"bkchr\":%d,\"chochr\":%d,\"urep\":%d,"
 	              "\"alsa\":\"%s\",\"ptt\":\"%s\",\"pty\":\"%s\"}",
 	              s.mycall().c_str(), s.p1_only() ? 1 : !s.allow_p3() ? 2 : s.allow_gqtor() ? 4 : 3, double(s.tone_lo()), double(s.tone_hi()), s.tx_mode(), p.listen,
 	              p.maxerr, p.txdelay, p.pska, p.fska, p.maxup, p.maxdown, p.maxtry, p.maxsum, p.hostch, s.p3_long() ? 1 : 0, s.p3_long_ceiling(),
 	              sh_.tune.secs, sh_.tune.hz, sh_.tune.db, TuneTone::method_name(sh_.tune.method), double(p.tx_gain_db), max_key_s, s.pduplex() ? 1 : 0, s.pdtimer(),
-	              sh_.alc.enabled ? 1 : 0, sh_.peer.marker ? 1 : 0, s.allow_gqtor() ? 1 : 0, s.gqtor_chat() ? 1 : 0, s.gqtor_window(), s.gqtor_max(), hosts_.at(0)->cmsg(), p.status, p.escchr, p.qrtchr, p.bkchr, p.chochr, sh_.up_reps,
+	              sh_.alc.enabled ? 1 : 0, sh_.peer.marker ? 1 : 0, s.allow_gqtor() ? 1 : 0, s.gqtor_chat() ? 1 : 0, s.gqtor_window(), s.gqtor_max(), s.gqtor_call(), hosts_.at(0)->cmsg(), p.status, p.escchr, p.qrtchr, p.bkchr, p.chochr, sh_.up_reps,
 	              alsa.c_str(), ptt.c_str(), pty.c_str());
 	return b;
 }
@@ -269,7 +313,7 @@ std::string CoreImpl::set(const std::string &key, const std::string &v)
 	    {"mycall", "MYcall"}, {"mylevel", "MYLevel"}, {"mode", "MOde"}, {"listen", "Listen"}, {"maxerr", "MAXErr"}, {"txdelay", "TXDelay"},
 	    {"pska", "PSKAmpl"}, {"fska", "FSKAmpl"}, {"maxup", "MAXUp"}, {"maxdown", "MAXDown"}, {"maxtry", "MAXTry"}, {"maxsum", "MAXSum"},
 	    {"hostch", "PTChn"}, {"tone_lo", "SPAce"}, {"tone_hi", "MARk"}, {"cpu_adaptive", "CPUadapt"}, {"pduplex", "PDuplex"}, {"pdtimer", "PDTimer"},
-	    {"cmsg", "CMsg"}, {"peer_marker", "PEERmark"}, {"gqtor", "GQTor"}, {"gqchat", "GQChat"}, {"gqwindow", "GQWindow"}, {"gqmax", "GQMax"}, {"alc_warn", "ALCwarn"}, {"status", "STatus"}, {"escchr", "ESCchr"}, {"qrtchr", "QRTChr"}, {"bkchr", "BKchr"}, {"chochr", "CHOchr"}};
+	    {"cmsg", "CMsg"}, {"peer_marker", "PEERmark"}, {"gqtor", "GQTor"}, {"gqchat", "GQChat"}, {"gqwindow", "GQWindow"}, {"gqmax", "GQMax"}, {"gqcall", "GQCall"}, {"alc_warn", "ALCwarn"}, {"status", "STatus"}, {"escchr", "ESCchr"}, {"qrtchr", "QRTChr"}, {"bkchr", "BKchr"}, {"chochr", "CHOchr"}};
 	if (key == "tx_gain" || key == "max_key" || key == "urep") {   // no terminal command of their own (urep: U *n, which is silent during a link)
 		char *e = nullptr;
 		const double d = std::strtod(v.c_str(), &e);

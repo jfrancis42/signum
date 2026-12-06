@@ -201,6 +201,8 @@ void P2Station::gqtor_adapt()
 	if (gqtor_auto()) {
 		const auto in = [&](int id) { return id != 0 && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), id) != gqtor_agreed_.end(); };
 		int to = in(gqtor_peer_advice_) ? gqtor_peer_advice_ : gqtor_mode_;
+		if (gqtor_probe_rung_ != 0 && in(gqtor_peer_advice_) && signum::gqtor::rung_index(gqtor_peer_advice_) >= signum::gqtor::rung_index(gqtor_probe_rung_)) gqtor_probe_rung_ = 0;   // the advice has caught up
+		if (in(gqtor_probe_rung_) && signum::gqtor::rung_index(gqtor_probe_rung_) > signum::gqtor::rung_index(to)) to = gqtor_probe_rung_;
 		if (in(gqtor_loss_cap_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_loss_cap_)) to = gqtor_loss_cap_;
 		// Nothing of our own to send: we never miss an ack, so the loss cap never acts on us. Ack no faster than
 		// the rung the peer is sending at (the path is shared): when it has had to step down, our acks follow.
@@ -589,6 +591,19 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 				else { gqtor_sent_len_.front() = int(n - left); left = 0; }
 			}
 			gqtor_retx_run_ = 0;                           // window progress: clear the no-progress retransmit run
+			// Probe above the advice after a run of fully-acknowledged bursts (see gqtor_probe_rung_).
+			if (gqtor_sent_len_.empty() && gqtor_auto() && gqtor_probe_on() && gqtor_have_tx() && !cfg_.gqtor_chat) {
+				if (gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_ && gqtor_ok_run_ == 0) gqtor_probe_backoff_ = std::max(1, gqtor_probe_backoff_ / 2);
+				if (++gqtor_ok_run_ >= 3 * gqtor_probe_backoff_) {
+					const int up = signum::gqtor::next_rung(gqtor_agreed_, gqtor_mode_, +1);
+					if (up != gqtor_mode_ && (gqtor_peer_advice_ == 0 || signum::gqtor::rung_index(up) > signum::gqtor::rung_index(gqtor_peer_advice_))
+					    && (gqtor_loss_cap_ == 0 || signum::gqtor::rung_index(up) <= signum::gqtor::rung_index(gqtor_loss_cap_))) {
+						gqtor_probe_rung_ = up;
+						log("[gqtor] adapt: " + std::to_string(gqtor_ok_run_) + " clean bursts at rung " + std::to_string(gqtor_mode_) + " -> probing rung " + std::to_string(up) + " (advice " + std::to_string(gqtor_peer_advice_) + ")");
+					}
+					gqtor_ok_run_ = 0;
+				}
+			} else if (!gqtor_sent_len_.empty()) gqtor_ok_run_ = 0;   // part of the burst lost: not a clean burst
 			if (gqtor_loss_cap_ != 0) {                    // an acknowledged burst: lift the loss cap one rung
 				const int up = signum::gqtor::next_rung(gqtor_agreed_, gqtor_loss_cap_, +1);
 				gqtor_loss_cap_ = (up == gqtor_loss_cap_) ? 0 : up;
@@ -720,7 +735,10 @@ void P2Station::gqtor_rx_poll()
 		gqtor_rx_data_seen_ = false;
 		for (const auto &d : br.blocks) {
 			if (!d.ok) continue;
-			if (gqtor_conn_) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info), br.id) || delivered; any = true; }
+			if (gqtor_conn_) {
+				if (gqtor_direct_ && br.id == kGqCallRung && gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db)) continue;   // a repeated CALL: re-answered
+				delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info), br.id) || delivered; any = true;
+			}
 			else {
 				const std::vector<uint8_t> by = gq_bits_to_bytes(d.info);
 				std::string t; for (uint8_t c : by) if (c >= 32 && c < 127) t += char(c);
@@ -870,7 +888,9 @@ void P2Station::gqtor_rx_poll()
 					const std::vector<uint8_t> by = gq_bits_to_bytes(info);
 					const int nb = gqtor_rx_fr_.info_bits(id) / 8;
 					if (nb < kGqHdr || int(by.size()) < nb) return false;
-					return uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)]) == crc16_ccitt_reflected(by.data(), size_t(nb - 2));
+					const uint16_t got = uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)]), want = crc16_ccitt_reflected(by.data(), size_t(nb - 2));
+					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too
+					return got == want || (gqtor_direct_ && id == kGqCallRung && got == uint16_t(want ^ kGqCallCrcXor));
 				};
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd);
 			};

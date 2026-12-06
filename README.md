@@ -227,17 +227,21 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   carriers in the passband. It falls back to P1/P2/P3 automatically with
   hardware modems, so it never breaks compatibility. `MYLevel 4` is the
   level that allows GQTor (`MYLevel 3` and below keep a link PACTOR-only, as
-  on a reference modem), and `GQMax N` caps the GQTor speed level. **GQTor is
+  on a reference modem), and `GQMax N` caps the GQTor speed level. Two
+  Signum stations can also **call each other directly in GQTor**, with no
+  P1/P3 phase (`GQCall`, `--gqtor-only` for a station that scans
+  frequencies); a call nobody answers that way becomes the ordinary P1 call.
+  **GQTor is
   ALPHA in this release and is DISABLED by default** — enable it with
   **`GQTor 1`** (or `MYLevel 4`) in the console (`GQTor 0` turns it back off)
   or the GQTor toggle in the web GUI (also off by default). See
   [GQTor](docs/md/gqtor.md). **Measured in the simulator only, not yet on
-  air:** a 40,000-character text over a clean channel runs at ~65,000
-  characters per minute against P3's ~32,000, and it is faster than P3 on
-  simulated fading channels too (polar flutter ~22,000 against ~9,300 when the
-  link upgrades early, `GQTOR_ENTRY_LEVEL=2`); under heavy static it is
-  still behind (see the doc for the table). GQTor was developed against a
-  purpose-built HF channel
+  air:** a 40,000-character text over a clean channel runs at ~119,000
+  characters per minute with a direct GQTor call (~65,000 when the link starts
+  on P1/P3 and upgrades) against P3's ~32,000; quiet rural 15 dB ~40,000
+  against ~22,000, polar flutter 25 dB ~37,000 against ~14,000. Under heavy
+  static it is still behind P3 (see the doc for the table). GQTor was
+  developed against a purpose-built HF channel
   simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
   impulsive noise, interference, multipath, fading and front-end effects.
 

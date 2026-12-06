@@ -377,6 +377,11 @@ static void usage(FILE *f)
 	    "  --tx-gain DB           output level on top of PSKAmpl (default 0)\n"
 	    "  --tones LO,HI          tone pair (default 1400,1600: TONES 4)\n"
 	    "  --mylevel 1|2|3|4      highest level (default 3; 4 = P3 + GQTor, Signum-to-Signum, ALPHA)\n"
+	    "  --gqtor-call off|known|always|only  with GQTor on (MYLevel 4), how a call is placed (GQCall): known\n"
+	    "                         (default) calls a station remembered as a GQTor Signum with a direct GQTor call,\n"
+	    "                         then P1; always does so for every call; only sends GQTor calls for 90 s and never\n"
+	    "                         P1 (for a station that scans frequencies); off always calls with P1\n"
+	    "  --gqtor-only           = --mylevel 4 --gqtor-call only\n"
 	    "  --alc-warn on|off      warn when the radio's ALC acts while we send P2/P3 (ALCwarn): on (default) reads the\n"
 	    "                         ALC meter through rigctld (--ptt rig:, `l ALC`) while keyed on a P2/P3 link and\n"
 	    "                         logs [alc] once per link when the drive is squashing the PSK peaks, with a summary at\n"
@@ -624,6 +629,14 @@ int main(int argc, char **argv)
 		else if (a == "--tx-gain") par.tx_gain_db = float(std::atof(val()));
 		else if (a == "--tones") { if (std::sscanf(val(), "%f,%f", &cfg.tone_lo, &cfg.tone_hi) != 2) { std::fprintf(stderr, "bad --tones\n"); return 2; } }
 		else if (a == "--mylevel") mylevel = std::max(1, std::min(4, std::atoi(val())));
+		else if (a == "--gqtor-call") {
+			const std::string v = val();
+			static const char *names[] = {"off", "known", "always", "only"};
+			int m = -1; for (int k = 0; k < 4; k++) if (v == names[k]) m = k;
+			if (m < 0) { std::fprintf(stderr, "bad --gqtor-call %s (off, known, always or only)\n", v.c_str()); return 2; }
+			cfg.gqtor_call = m;
+		}
+		else if (a == "--gqtor-only") { mylevel = 4; cfg.gqtor_call = 3; }
 		else if (a == "--listen") { if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) par.listen = !std::strcmp(argv[++i], "on"); else par.listen = 1; }
 		else if (a == "--peer-marker") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --peer-marker %s (on or off)\n", v.c_str()); return 2; } peer_marker = v == "on"; }
 		else if (a == "--alc-warn") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --alc-warn %s (on or off)\n", v.c_str()); return 2; } alc_warn = v == "on"; }

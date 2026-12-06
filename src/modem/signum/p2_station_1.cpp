@@ -23,6 +23,22 @@ P2Station::P2Station(const P2Config &c)
 void P2Station::connect(const std::string &call)
 {
 	if (state_ != ST_IDLE && state_ != ST_LISTEN) return;
+	// A direct GQTor call first (GQCall, p2_station_gqcall.cpp): to a station remembered as a GQTor-capable
+	// Signum (KNOWN), to anyone (ALWAYS), or only that (ONLY). Not for a long-path call or at MYLevel 1-3.
+	std::string c = call;
+	for (auto &ch : c) ch = char(std::toupper(ch));
+	if (cfg_.allow_gqtor && !cfg_.p1_only && cfg_.gqtor_call > 0 && !c.empty() && c[0] != '!' && c[0] != ';'
+	    && (cfg_.gqtor_call >= 2 || gqtor_known_.count(c))) {
+		remote_ = c; long_path_ = false;
+		gqtor_call_start();
+		return;
+	}
+	connect_p1(call);
+}
+
+void P2Station::connect_p1(const std::string &call)
+{
+	if (state_ != ST_IDLE && state_ != ST_LISTEN) return;
 	remote_ = call;
 	for (auto &ch : remote_) ch = char(std::toupper(ch));
 	long_path_ = !remote_.empty() && (remote_[0] == '!' || remote_[0] == ';');   // long path
@@ -128,7 +144,7 @@ void P2Station::host_status(uint8_t out[4]) const
 		out[1] = 0; out[2] = 1; out[3] = 128;
 		return;
 	}
-	const bool sending = state_ == ST_P1 ? p1_->sending() || p1_->calling() : state_ == ST_ISS || state_ == ST_BK_SENT || state_ == ST_CALLING;
+	const bool sending = state_ == ST_P1 ? p1_->sending() || p1_->calling() : state_ == ST_ISS || state_ == ST_BK_SENT || state_ == ST_CALLING || state_ == ST_GQCALL;
 	out[0] = uint8_t((linked || calling ? 2 : 0) << 4 | (sending ? 8 : 0) | (calling ? 1 : linked ? 2 : 0));
 	out[1] = uint8_t(linked ? link_plevel() : 0);
 	out[2] = uint8_t(std::max(1, speed_level()));
@@ -153,6 +169,8 @@ int16_t P2Station::tick(int16_t rx_sample)
 	// GQTor bring-up (milestone 1): a link-less beacon/listen mode, env-gated so normal operation is untouched.
 	static const bool gqtor_test = std::getenv("GQTOR_BEACON") != nullptr || std::getenv("GQTOR_LISTEN") != nullptr || std::getenv("GQTOR_CHAT") != nullptr;
 	if (gqtor_test && !gqtor_started_) gqtor_start();
+	// In Listen with GQTor allowed: scan for direct GQTor calls (p2_station_gqcall.cpp).
+	if (!gqtor_scan_ && cfg_.allow_gqtor && state_ == ST_LISTEN && (n_ & 1023) == 0) gqtor_scan_start();
 	while (!events_.empty() && events_.front().at <= n_) {
 		const Event e = events_.front();
 		events_.pop_front();

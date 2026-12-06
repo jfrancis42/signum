@@ -336,6 +336,7 @@ void P2Station::handle(const Event &e)
 			}
 			break;
 		}
+		if (e.ref == -10) { gqtor_call_tick(); break; }                               // the direct GQTor call's next CALL
 		if (e.ref == -2) { gqtor_kick_pending_ = false; if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && gqtor_have_tx()) gqtor_arq_tx(n_ + samples(0.05)); break; }   // idle link: send newly typed text
 		if (e.ref == -3) { disconnect("QRT"); break; }                                 // local teardown after the GQTor QRT burst went out
 		if (e.ref == -4) { if (gqtor_active_ && gqtor_conn_) gqtor_reply_or_defer(); break; }   // deferred ARQ reply: re-check listen-before-talk, then ack
@@ -374,6 +375,13 @@ void P2Station::handle(const Event &e)
 							gqtor_loss_cap_ = lo;
 							log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> next burst at rung " + std::to_string(lo) + " or below");
 						}
+						gqtor_ok_run_ = 0;
+						if (gqtor_probe_rung_ != 0 && signum::gqtor::rung_index(gqtor_mode_) >= signum::gqtor::rung_index(gqtor_probe_rung_)) {
+							const bool above = gqtor_peer_advice_ == 0 || signum::gqtor::rung_index(lo) > signum::gqtor::rung_index(gqtor_peer_advice_);
+							gqtor_probe_rung_ = (lo != gqtor_mode_ && above) ? lo : 0;
+							gqtor_probe_backoff_ = std::min(16, gqtor_probe_backoff_ * 2);
+							log("[gqtor] adapt: probe at rung " + std::to_string(gqtor_mode_) + " failed -> probe rung " + std::to_string(gqtor_probe_rung_) + ", next probe after " + std::to_string(3 * gqtor_probe_backoff_) + " clean bursts");
+						}
 					} else
 					if (std::getenv("GQTOR_ADAPT") && gqtor_retx_run_ >= kGqDrop && gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && n_ >= gqtor_adapt_hold_) {
 						// Two-step, fast: FIRST trouble at a windowed rung -> collapse straight to stop-and-wait (W=1).
@@ -401,7 +409,10 @@ void P2Station::handle(const Event &e)
 			}
 		} else { queue_gqtor(n_ + samples(0.05)); schedule(n_ + samples(2.0), EV_GQTOR_TX, 0, 0); }              // beacon
 		break;
-	case EV_GQTOR_RX: if (gqtor_active_ || gqtor_switching_) gqtor_rx_poll(); break;   // RX only once engaged (master) or a switch is in progress (slave) — never passive detection
+	case EV_GQTOR_RX:
+		if (e.ref == -20) { gqtor_scan_poll(); break; }                               // the direct-call scanner
+		if (gqtor_active_ || gqtor_switching_) gqtor_rx_poll();
+		break;   // RX only once engaged (master) or a switch is in progress (slave) — never passive detection
 	}
 }
 
@@ -671,8 +682,9 @@ void P2Station::disconnect_quiet()
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
-	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false;
+	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = 0; gqtor_probe_backoff_ = 1;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
+	gqtor_calling_ = false; gqtor_direct_ = false; gqtor_scan_stop();   // the scanner restarts by itself in Listen
 	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)
 	gqtor_dec_ = {};   // drop any in-flight async decode (its result is discarded)
 }

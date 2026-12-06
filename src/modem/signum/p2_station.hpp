@@ -47,6 +47,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -218,6 +219,10 @@ struct P2Config {
 	bool allow_p3 = false;
 	bool allow_gqtor = false;                     // GQTor 1: allow in-link upgrade to the GQTor mode (Signum↔Signum, ALPHA, off by default)
 	bool gqtor_chat = false;                      // GQChat 1: low-latency chat profile — cap the upgrade at a robust (weak/general) rung for latency+SNR over raw speed; off = bulk/throughput (default)
+	int gqtor_call = 1;                           // GQCall: how a call is placed with GQTor allowed — 0 OFF (P1 call only), 1 KNOWN (a
+	                                              // direct GQTor call first to stations remembered as GQTor-capable Signums, then P1),
+	                                              // 2 ALWAYS (direct GQTor call first to anyone, then P1), 3 ONLY (GQTor calls for the
+	                                              // whole call time, never P1: for a station scanning several frequencies)
 	int gqtor_max = 0;                            // GQMax N: the fastest GQTor rung (SL number) this station advertises, so the agreed ladder never goes above it; 0 = no cap (default). From the next link.
 	int gqtor_window = 0;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 0 = AUTO (default: derived from the rung — fast rungs get a bulk window, robust rungs stop-and-wait); 1 = forced stop-and-wait; >1 forces that window. Chat mode forces 1.
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
@@ -334,7 +339,7 @@ public:
 	size_t tx_unsent() const { return state_ == ST_P1 ? p1_->tx_unsent() : gqtor_active_ ? gqtor_plain_.size() + (gqtor_tx_pending_.size() - std::min(gqtor_tx_pending_.size(), gqtor_framed())) : txq_.size() - size_t(std::max(0, pending_used_)); }
 	size_t tx_unacked() const { return state_ == ST_P1 ? p1_->tx_unacked() : gqtor_active_ ? gqtor_framed() : size_t(std::max(0, pending_used_)); }
 	size_t tx_backlog() const { return tx_unsent(); }   // host status L "not transmitted" (another modem)
-	bool setting_up() const { return state_ == ST_CALLING || state_ == ST_SETUP_M || state_ == ST_SETUP_S || state_ == ST_P3SETUP || (state_ == ST_P1 && p1_->calling()); }
+	bool setting_up() const { return state_ == ST_CALLING || state_ == ST_GQCALL || state_ == ST_SETUP_M || state_ == ST_SETUP_S || state_ == ST_P3SETUP || (state_ == ST_P1 && p1_->calling()); }
 	bool qrt_pending() const { return state_ == ST_P1 && p1_ ? p1_->qrt_pending() : want_qrt_; }   // a D (orderly disconnect) in progress
 	bool link_up() const { return link_up_; }       // from "connected" to "disconnected", changeovers included
 	int watch_fires() const { return watch_fires_; }   // times the link watchdog found the link stalled (link_watch)
@@ -417,6 +422,14 @@ public:
 	void set_gqtor_window(int n) { cfg_.gqtor_window = n < 0 ? 0 : (n > 32 ? 32 : n); }   // GQWindow N: ARQ window / blocks per chirp (0 = auto, 1..32 forced)
 	int gqtor_window() const { return cfg_.gqtor_window; }
 	void set_gqtor_max(int sl) { cfg_.gqtor_max = sl < 0 ? 0 : sl; }   // GQMax N: highest SL advertised (0 = no cap)
+	void set_gqtor_call(int m) { cfg_.gqtor_call = m < 0 ? 0 : (m > 3 ? 3 : m); }   // GQCall OFF|KNOWN|ALWAYS|ONLY
+	int gqtor_call() const { return cfg_.gqtor_call; }
+	// Callsigns known to be GQTor-capable Signums (the core keeps them in a file): GQCall KNOWN calls them direct.
+	void gqtor_known_add(const std::string &call) { if (!call.empty() && gqtor_known_.insert(call).second) gqtor_known_dirty_ = true; }
+	const std::set<std::string> &gqtor_known() const { return gqtor_known_; }
+	bool gqtor_known_take_dirty() { const bool d = gqtor_known_dirty_; gqtor_known_dirty_ = false; return d; }
+	bool gqtor_direct() const { return gqtor_direct_; }                 // the current link was set up by a direct GQTor call
+	bool gqtor_calling() const { return gqtor_calling_; }
 	int gqtor_max() const { return cfg_.gqtor_max; }
 	void set_p1_only(bool on) { cfg_.p1_only = on; }   // MYLevel 1
 	bool p1_only() const { return cfg_.p1_only; }
@@ -481,6 +494,38 @@ public:
 	bool gqtor_blanking_ = false;            // the last burst with a chirp had static crashes blanked (log on change)              // receiver: consecutive bursts arguing for the other spacing (hysteresis)
 	void gqtor_note_rho(const signum::gqtor::DecodedBurst &br, bool decoded);
 	int gqtor_loss_cap_ = 0;                 // after a burst drew no ack: the highest rung we send at (0 = none)
+	// Probing above the advice (2026-12-05): the advice comes from the decoded SNR, which under impulsive static
+	// reads far below what the code actually carries (NVIS: SNR ~1 dB advises SL5 while SL6/SL7 decode every
+	// block). After gqtor_ok_run_ fully-acked bursts (3 x gqtor_probe_backoff_) the sender tries one rung higher;
+	// a burst at or above the probe rung that draws no ack settles the probe one rung below it and doubles the
+	// back-off. OPT-IN (GQTOR_PROBE=1): in simulation it gained nothing on NVIS/noisy urban and wrecked the
+	// residential and NVIS links (0 % and 4 % delivered) — to be understood before it is used.
+	int gqtor_probe_rung_ = 0, gqtor_ok_run_ = 0, gqtor_probe_backoff_ = 1;
+	// Direct GQTor call (2026-12-05; see p2_station_gqcall.cpp). The caller sends CALL bursts (SL5, one block)
+	// and listens between them; a station in Listen with GQTor allowed scans for them and answers with ANSWER;
+	// both then start the GQTor link with no P1/P3 phase. The frames carry a CRC distinct from data frames.
+	std::set<std::string> gqtor_known_;
+	bool gqtor_known_dirty_ = false;
+	bool gqtor_calling_ = false;             // placing a direct GQTor call
+	bool gqtor_scan_ = false;                // the call/answer scanner is running (calling, or in Listen)
+	bool gqtor_direct_ = false;              // this link was set up by a direct GQTor call
+	int64_t gqtor_call_until_ = 0;           // the direct call gives up (falls back to P1, or ends for ONLY) here
+	int64_t gqtor_scan_fed_ = 0;             // the scanner has looked at audio up to here
+	int64_t gqtor_scan_base_ = 0;            // where the scanner's decode in flight starts
+	int gqtor_call_sent_ = 0;                // CALL bursts sent on this call
+	int gqtor_ans_advice_ = 0;               // the rung the answering station advised from our CALL burst
+	std::shared_future<signum::gqtor::DecodedBurst> gqtor_scan_dec_;
+	void gqtor_call_start();                 // place a direct GQTor call to remote_
+	void gqtor_call_tick();                  // EV_GQTOR_TX ref -10: the next CALL burst, or give up
+	void gqtor_call_fallback(const std::string &why);
+	void gqtor_scan_start();
+	void gqtor_scan_stop();
+	void gqtor_scan_poll();                  // EV_GQTOR_RX while scanning
+	void gqtor_send_callframe(bool answer, const std::string &to, int advice);
+	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db);
+	void gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, int start_rung);
+	void connect_p1(const std::string &call);   // the P1 call (connect() without the GQTor decision)
+	static bool gqtor_probe_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_PROBE"); return e && std::atoi(e) != 0; }(); return on; }
 	static bool gqtor_auto() { static const bool on = std::getenv("GQTOR_NO_AUTODETECT") == nullptr; return on; }
 	std::string gqtor_plain_;                // host text not yet packed into gqtor_tx_pending_'s records (gqtor_stream.hpp)
 	signum::gqtor::TextTx gqtor_stx_;      // the link's deflate stream, send side
@@ -525,6 +570,8 @@ public:
 	// delivered (low 16 bits), [5] bit 7 estab | bits 6-5 kind | bits 4-0 length high, [6] rung advice (a SWITCH's
 	// target), [7] length low, data, crc16. 13-bit length: a frame may hold several LDPC codewords.
 	static constexpr int kGqHdr = 10;            // bytes per GQTor frame outside the data
+	static constexpr int kGqCallRung = 3;        // the direct GQTor call's CALL/ANSWER frames: SL5, one block
+	static constexpr uint16_t kGqCallCrcXor = 0x5A5A;   // ...with their CRC XORed by this, so never taken for data
 	enum : int { kGqData = 0, kGqSwitch = 1, kGqQrt = 2, kGqPing = 3 };   // kGqPing: an idle keepalive the peer must answer
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
 	void gq_head(std::vector<uint8_t> &p, uint32_t off) const { p[1] = uint8_t(off >> 8); p[2] = uint8_t(off); p[3] = uint8_t(gqtor_rx_off_ >> 8); p[4] = uint8_t(gqtor_rx_off_); }
@@ -731,7 +778,7 @@ public:
 	// Send green: we are the sender (the whole time, not only while keyed;
 	// also while calling). CHO red: from a change of direction until the
 	// first good packet or acknowledgement in the new direction.
-	bool led_send() const { return state_ == ST_ISS || state_ == ST_CALLING; }
+	bool led_send() const { return state_ == ST_ISS || state_ == ST_CALLING || state_ == ST_GQCALL; }
 	bool p1_sending() const { return state_ == ST_P1 && p1_ && p1_->sending(); }   // the panel's Send lamp on a P1 link
 	bool led_cho() const { return link_up_ && led_good_role_ >= 0 && led_good_role_ != (state_ == ST_ISS ? 1 : 0); }
 	// Tracking green: a frequency correction was applied this cycle.
@@ -806,7 +853,7 @@ public:
 	int16_t tick(int16_t rx_sample);
 
 private:
-	enum State { ST_IDLE, ST_LISTEN, ST_CALLING, ST_SETUP_M, ST_SETUP_S, ST_P3SETUP, ST_UNPROTO, ST_ISS, ST_IRS, ST_BK_SENT, ST_P1 };
+	enum State { ST_IDLE, ST_LISTEN, ST_CALLING, ST_SETUP_M, ST_SETUP_S, ST_P3SETUP, ST_UNPROTO, ST_ISS, ST_IRS, ST_BK_SENT, ST_P1, ST_GQCALL };   // ST_GQCALL: placing a direct GQTor call
 	enum EvType { EV_P1_CS, EV_P1_PKT, EV_P1_AGAIN, EV_REPLY, EV_BK_DONE, EV_PACKET, EV_P3, EV_P3_LAUNCH, EV_BK_DATA, EV_P3_SYNC, EV_P2_SYNC, EV_P3_SL1, EV_P2_LAUNCH, EV_BK_AGAIN, EV_P3L_LAUNCH, EV_UNPROTO, EV_P3L_SYNC, EV_P3L_PRE, EV_P2L_PRE, EV_GQTOR_TX, EV_GQTOR_RX };
 	struct Event { int64_t at; EvType type; int64_t ref; int arg; };
 	// fut: audio still being made on a worker (play() takes it at `start`)

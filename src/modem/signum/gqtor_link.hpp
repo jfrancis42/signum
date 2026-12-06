@@ -206,20 +206,20 @@ inline std::vector<float> rx_mitigate(const std::vector<float> &in)
 	return x;
 }
 
-// Automatic impulse blanking (2026-12-05): the local-threshold blanker (impulse_blank.hpp) on every burst. It acts
-// only on short runs over 8x the local robust level, which a GQTor signal (peak ~4x RMS, fading or not) never
-// reaches, so on a channel without static it changes nothing; with static crashes it zeroes them before the FFT,
-// where one crash would otherwise smear across every carrier of its symbol. Receiver only: nothing is signalled.
-// Returns the number of samples blanked (0: `out` is not touched). OFF by default (GQTOR_BLANK=1 turns it on):
-// through the simulator (2026-12-05) it never helped GQTor — residential 20 dB went 12.9k -> 8.3k cpm with it, and
-// NVIS / noisy urban were no better — so it stays an experiment until a detector earns it.
 inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out)
 {
-	static const bool off = std::getenv("GQTOR_BLANK") == nullptr;
-	if (off || in.empty()) return 0;
+	// Impulse blanking, DETECTED per burst (2026-12-05). Samples above 4x the local level (median-based, so the
+	// impulses themselves do not raise it; the largest of three neighbouring 20 ms blocks, so the edge of a burst
+	// against silence is not taken for an impulse) are zeroed — but only when the burst IS impulsive: on Gaussian
+	// noise or an OFDM signal about 0.03 % of samples trip 4x, so blanking is kept only when it removes more than
+	// 0.5 % of them. Under the simulator's close-lightning static (8 % of samples, ~3x the signal) the old 8x
+	// threshold barely fired; 4x took SL4 under fading static from 76 % to 100 % of blocks and SL6 from 13 % to
+	// 30 %, and changed nothing on clean blocks. GQTOR_BLANK=0 never, =1 always, unset = detected.
+	static const int mode = [] { const char *e = std::getenv("GQTOR_BLANK"); return e ? std::atoi(e) : 2; }();
+	if (mode == 0 || in.empty()) return 0;
 	out = in;
-	const long n = blank_impulses_auto(out.data(), long(out.size()), 8.0, 192, 24, true);
-	if (n == 0) out.clear();
+	const long n = blank_impulses_auto(out.data(), long(out.size()), 4.0, 192, 24, true);
+	if (n == 0 || (mode == 2 && double(n) < 0.005 * double(in.size()))) { out.clear(); return 0; }
 	return n;
 }
 
@@ -325,7 +325,12 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	const long start = bestoff + pre;
 	std::vector<std::pair<int, int>> cand;                 // (rung, pilot spacing)
 	const int first = dense_first ? Codec::kDenseP : 0, other = dense_first ? 0 : Codec::kDenseP;
+	// The most likely rung at both spacings, then every other rung at the asked-for spacing, then at the other.
+	// Every rung needs both: a receiver that asked for dense pilots in an ack the sender never heard was left
+	// decoding only its first candidate at normal spacing, and so only that rung (a direct-call link stuck at
+	// SL5 for 80 s on a clean channel, 2026-12-05).
 	for (size_t i = 0; i < ids.size(); i++) { cand.push_back({ids[i], first}); if (i == 0) cand.push_back({ids[i], other}); }
+	for (size_t i = 1; i < ids.size(); i++) cand.push_back({ids[i], other});
 	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++)
 	for (const auto &c : cand) {
 		const std::vector<float> &buf = pass == 0 && nblank > 0 ? blanked : raw;   // pass 1: the blanker changed something and nothing decoded: try the raw audio

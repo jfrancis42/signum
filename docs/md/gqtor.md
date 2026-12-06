@@ -35,24 +35,24 @@ modem (or an older Signum without GQTor) they simply use P1/P2/P3 as before.
 What it adds over P3:
 
 - **Modern LDPC error-correction coding** (stronger than the classic
-  convolutional code), with **incremental-redundancy ARQ** (a retransmission
-  sends fresh parity rather than a plain repeat).
-- **Higher-order modulation** (up to 64-QAM) for speed when conditions allow,
-  and a very robust low end for when they don't.
-- **Per-carrier adaptive bit-loading** — more bits on strong carriers, fewer or
-  none on faded ones.
+  convolutional code), with up to four codewords sharing one block.
+- **Higher-order modulation** (up to 256-QAM) for speed when conditions allow,
+  and BPSK rate 1/4 across the whole band for when they don't.
 - **Fade tracking** — the receiver interpolates each carrier's channel estimate
   across the frame's pilots, so the equalizer follows a fading channel instead
-  of assuming it stands still. This is the single biggest real-world robustness
-  win (on by default; `GQTOR_NO_HINTERP` reverts to a static estimate).
-- **Per-carrier carrier cancellation** — an automatic notch for a steady QRM
-  carrier that would otherwise dominate a tone (on by default). Additional
-  time-domain **impulse blanking** (QRN) and frequency-domain notching are
-  available opt-in (`GQTOR_MITIGATE`); they showed only marginal benefit in
-  simulation and are off by default pending on-air measurement.
-- **Modern compression** of the payload (shared with Signum's other modes).
-- A **wide adaptive speed ladder** that the link climbs and descends with
-  conditions, from a "get-through-no-matter-what" floor to a high-speed ceiling.
+  of assuming it stands still, and under fast fading it asks the sender for
+  pilots three times as often (see [The link layer](#the-link-layer)).
+- **Per-carrier noise weighting** — a carrier under an interferer is trusted
+  less — and an automatic notch for a steady carrier that would otherwise
+  dominate a tone.
+- **Impulse blanking when the burst is impulsive** (static crashes), detected per
+  burst and otherwise left off.
+- **Compression**: one deflate stream per link, so later text is compressed
+  against earlier text.
+- **A direct call between Signum stations** — no P1/P3 phase at all (see
+  [Calling with GQTor](#calling-with-gqtor)).
+- **A speed ladder** that the link moves along burst by burst, from BPSK rate 1/4
+  to 256-QAM rate 0.85.
 
 ## No changeover on a GQTor link
 
@@ -80,6 +80,9 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   while GQTor is on.
 - **Web GUI:** a **GQTor** toggle on the Configure tab (also **off by default**),
   and a **GQTor** button on the Highest level (MYLevel) row; they are the same setting.
+- **`GQCall OFF|KNOWN|ALWAYS|ONLY`** chooses how a call is placed (below; default
+  `KNOWN`). Also `--gqtor-call` and `--gqtor-only` on the command line and
+  `gqtor-call` / `gqtor-only` in the settings file.
 - **`GQMax N`** caps the GQTor speed level at **SL N** (`GQMax 0`, the default,
   is no cap; the slowest usable cap is SL5). It limits the ladder this station
   offers, so both ends stay at or below it — the lower of the two stations' caps
@@ -108,6 +111,47 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   > is not yet reconciled). Set it the way you want before connecting (or before the
   > upgrade), or drop and remake the link to change it. Coordinated and mid-link rung
   > changes are planned.
+
+## Calling with GQTor
+
+With GQTor on, a call can skip P1 and P3 altogether. The calling station sends
+**CALL** bursts at SL5 (BPSK rate 1/4 across the band, one block behind the chirp,
+about 1.6 s) every 5 s. A station in Listen with GQTor on scans for them; when one
+is for its callsign it answers with an **ANSWER** burst and the link is up as a
+GQTor link — about 4.5 s after the first CALL in the simulator. Both frames carry
+the two callsigns and the sender's speed ladder, and the ANSWER carries the level
+the answering station measured the CALL good for, so the first data burst goes
+out at that level instead of climbing from the bottom. Encryption, signing and
+the capability marker work exactly as on any other link.
+
+`GQCall` chooses when a call is made this way:
+
+| `GQCall` | What a `C CALL` does |
+|---|---|
+| `OFF` | always the P1 call (the link may still upgrade from P3 to GQTor) |
+| `KNOWN` (default) | a direct GQTor call to a station this one has had a GQTor-capable link with before; otherwise the P1 call |
+| `ALWAYS` | a direct GQTor call to every station first |
+| `ONLY` | direct GQTor calls only, for 90 s, never P1 (`--gqtor-only`) |
+
+With `KNOWN` and `ALWAYS`, a call nobody answers within 20 s (four CALLs) becomes
+the ordinary P1 call, so a station without GQTor is still reached. `ONLY` is for
+calling a station that scans several frequencies: its scanner may need a while to
+reach ours, and a P1 call would never be heard by a scan that only stops for
+GQTor. The P3-to-GQTor upgrade remains for every link that starts with a P1 call.
+
+The stations remembered for `KNOWN` are kept one per line in `gqtor-peers` in the
+configuration directory (`~/.config/signum/`); a callsign is added the first time
+a link shows that the other station is a Signum with GQTor on.
+
+Measured in the simulator (40,000 characters of GPL-3, characters per minute over
+the whole transfer, connect included):
+
+| channel | direct GQTor call | P1 call, P3, upgrade | P3 |
+|---|---|---|---|
+| clean | **~119,000** | ~65,000 | ~32,000 |
+| quiet rural, 15 dB | **~40,000** | 28,000–34,000 | ~22,000 |
+| polar flutter, 25 dB | **~37,000** | 20,000–25,000 | ~14,000 |
+| residential, 20 dB | ~16,000 | ~16,000 | ~13,000 |
 
 ## Speed levels
 
@@ -277,14 +321,14 @@ turnaround and the ack. Where GQTor is behind:
 
 - **Heavy static (NVIS, noisy urban).** GQTor falls to SL5 and moves less text than
   P3. Being worked on; until then the default keeps such links on P3.
-- **Start-up.** By default a link reaches GQTor only through P3, so the first 20 s
-  of a clean link are P3. A direct GQTor call between Signum stations is next.
+- **Start-up through P3.** A link that starts with a P1 call reaches GQTor only
+  through P3, so the first 20 s of a clean link are P3. A direct GQTor call
+  ([Calling with GQTor](#calling-with-gqtor)) avoids that.
 
-> **Reachability note:** GQTor is entered by upgrading an established P3 link, so on
-> a channel too poor for P3 to negotiate the upgrade the link stays on P3 and never
-> reaches GQTor — even where GQTor's own robust rungs could carry data. GQTor's
-> low-SNR reach is therefore gated by the P3 upgrade handshake, not by its own rung
-> floor.
+> **Reachability note:** a link that starts with a P1 call is upgraded from an
+> established P3 link, so on a channel too poor for P3 to negotiate the upgrade it
+> stays on P3. A direct GQTor call does not depend on P3: its CALL and ANSWER are
+> sent at SL5, which holds at about 8 dB below the transmit peak on white noise.
 
 ## How it was developed — the HF channel simulator
 

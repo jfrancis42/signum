@@ -530,6 +530,11 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
 - `GQTOR_SHORTACK_ALL=1` (the 0.41 s ACK frame on every rung, not only the robust
   ones): within the run-to-run spread on every channel (clean 14 dB +6 %, quiet
   rural 25 dB -9 %).
+- **A smaller advice margin** (2 dB over a rung's need, the default): 1 dB or 0.5 dB
+  everywhere lost 7-40 % on quiet rural and flutter; 1 dB only while the channel reads
+  steady lost 8-27 % on quiet rural, because the steadiness test (pilot coherence, a
+  flat band) also passes on a slowly fading channel; clean channels gained 0-2 %. Left at
+  2 dB.
 - **SL9b, 16-QAM rate 0.85** (between SL9 and SL10, 6 dB apart; it decodes at 20.5 dB
   below the peak, half-way): +1.6 % on clean 23 dB, -3 % on clean 20 dB, +2-3 % on quiet
   rural as a steady-channel-only rung, -10 to -25 % on rural and flutter when allowed

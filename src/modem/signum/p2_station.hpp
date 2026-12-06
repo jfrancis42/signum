@@ -480,7 +480,7 @@ public:
 	// the pause for a stall, reset to the floor rung and disconnected after ~150 s (2026-12-05). Now the watchdog
 	// counts only while we have data outstanding; the lead sends a kGqPing every kIdleKeepS while idle, which the
 	// peer answers; and a link on which nothing has been heard for kIdleDeadS is dead, so it disconnects.
-	static constexpr double kIdleKeepS = 15.0, kIdleDeadS = 90.0;
+	static constexpr double kIdleKeepS = 15.0, kIdleDeadS = 90.0, kAnsweredDeadS = 22.0;
 	int64_t gqtor_last_heard_ = 0;           // the last valid frame from the peer
 	int64_t gqtor_last_sent_ = 0;            // the start of our last burst
 	bool gqtor_ping_ = false;                // the burst being built is a keepalive (frame kind kGqPing)
@@ -495,6 +495,13 @@ public:
 	void gqtor_note_rho(const signum::gqtor::DecodedBurst &br, bool decoded);
 	int gqtor_loss_at_ = 0;                  // the rung whose burst drew no ack (the cap lifts back to it, then clears)
 	int gqtor_loss_cap_ = 0;                 // after a burst drew no ack: the highest rung we send at (0 = none)
+	// A direct-call link we ANSWERED: when it came up, and whether a burst from the caller has been heard since
+	// (a clear chirp that is not another CALL: a burst too fast for the channel still proves it heard us).
+	// The caller sends its first burst 0.3 s after it hears our answer; one that never heard it keeps calling, then
+	// falls back to a P1 call after 20 s. Without a deadline we sat in a half-open GQTor link until the 90 s idle
+	// timeout and could not hear that P1 call (NVIS static, 2026-12-06: the link never came up).
+	int64_t gqtor_answered_at_ = 0;
+	bool gqtor_caller_heard_ = false;
 	// Probing above the advice (2026-12-05): the advice comes from the decoded SNR, which under impulsive static
 	// reads far below what the code actually carries (NVIS: SNR ~1 dB advises SL5 while SL6/SL7 decode every
 	// block). After gqtor_ok_run_ fully-acked bursts (3 x gqtor_probe_backoff_) the sender tries one rung higher;
@@ -506,8 +513,8 @@ public:
 	int gqtor_probe_rung_ = 0, gqtor_ok_run_ = 0, gqtor_probe_backoff_ = 1;
 	int gqtor_probe_good_ = 0;               // clean bursts at the probe rung since its last loss: 2+ and a loss keeps it
 	// Burst length follows the channel (2026-12-05): each burst carries gqtor_burst_s_ of data. It starts at
-	// kWindowBurstS; after 3 fully-acknowledged bursts in a row it grows by 2 s, up to kBurstMaxS; any burst
-	// that loses a block brings it straight back. A steady channel then spends ~90 % of its airtime on data
+	// kWindowBurstS; after 3 fully-acknowledged bursts in a row it grows by 2 s, up to kBurstMaxS; a burst
+	// that loses a block takes it down 2 s (gqtor_burst_lost). A steady channel then spends ~90 % of its airtime on data
 	// instead of ~82 % (the turnaround and ack are fixed per burst); a fading one keeps short bursts that lose
 	// little. GQTOR_BURST_MAX=4 turns it off.
 	double gqtor_burst_s_ = 4.0;
@@ -533,7 +540,17 @@ public:
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
 	int gqtor_burst_ok_ = 0;
 	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 10.0 ? 10.0 : v); }(); return m; }
-	void gqtor_burst_lost() { if (gqtor_burst_s_ > kWindowBurstS) log("[gqtor] adapt: a burst lost data -> bursts back to " + std::to_string(int(kWindowBurstS)) + " s"); gqtor_burst_s_ = kWindowBurstS; gqtor_burst_ok_ = 0; }
+	// A burst that lost data steps the length down 2 s (it went straight back to kWindowBurstS until 2026-12-06:
+	// with selective repeat, and the receiver decoding on past a lost block, a longer burst loses no more per
+	// block; it pays the fixed ack and turnaround less often, which on the robust rungs is half of each cycle).
+	// GQTOR_BURST_RESET=1: the old reset.
+	void gqtor_burst_lost()
+	{
+		static const bool reset = std::getenv("GQTOR_BURST_RESET") != nullptr;
+		const double to = reset ? kWindowBurstS : std::max(kWindowBurstS, gqtor_burst_s_ - 2.0);
+		if (to < gqtor_burst_s_) log("[gqtor] adapt: a burst lost data -> bursts of " + std::to_string(int(to)) + " s");
+		gqtor_burst_s_ = to; gqtor_burst_ok_ = 0;
+	}
 	// Direct GQTor call (2026-12-05; see p2_station_gqcall.cpp). The caller sends CALL bursts (SL5, one block)
 	// and listens between them; a station in Listen with GQTor allowed scans for them and answers with ANSWER;
 	// both then start the GQTor link with no P1/P3 phase. The frames carry a CRC distinct from data frames.

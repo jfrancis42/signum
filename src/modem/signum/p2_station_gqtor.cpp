@@ -168,6 +168,13 @@ void P2Station::gqtor_watchdog()
 			return;
 		}
 	}
+	// A direct call we answered whose caller has sent nothing since: it never heard our answer. Back to listening
+	// (where its P1 call, 20 s after its first GQTor call, can be heard) rather than waiting out the idle timeout.
+	if (gqtor_direct_ && !master_ && gqtor_answered_at_ != 0 && !gqtor_caller_heard_ && n_ - gqtor_answered_at_ > samples(kAnsweredDeadS)) {
+		gqtor_answered_at_ = 0;
+		disconnect("GQTor: the caller sent nothing after our answer (it did not hear it); back to listening");
+		return;
+	}
 	// Idle: nothing of ours outstanding, so a quiet link is not a stalled one. Keep it alive and detect a dead one.
 	if (!gqtor_waiting_ && !gqtor_have_tx() && gqtor_switch_to_ == 0) {
 		if (gqtor_last_progress_ != 0) gqtor_last_progress_ = n_;
@@ -585,6 +592,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	const uint16_t got = uint16_t((uint16_t(by[size_t(nbytes - 2)]) << 8) | by[size_t(nbytes - 1)]);
 	const uint16_t want = crc16_ccitt_reflected(by.data(), size_t(nbytes - 2));
 	if (got != want) return false;                 // bit errors: ignore; go-back-N resends
+	gqtor_caller_heard_ = true;                     // a data frame (CALLs go to gqtor_callframe_rx, not here)
 	gqtor_last_heard_ = n_;
 	if (!gqtor_active_) gqtor_carry_txq();          // the slave's own P3 queue (a marker, a crypto record) follows it onto GQTor
 	gqtor_active_ = true;                           // a valid GQTor frame engages GQTor (slave-side upgrade)
@@ -767,6 +775,7 @@ void P2Station::gqtor_rx_poll()
 		static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id)); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
+		if (br.corr >= 0.4 && br.id != kGqCallRung) gqtor_caller_heard_ = true;   // see gqtor_answered_at_
 		bool any = false, delivered = false;
 		gqtor_rx_data_seen_ = false;
 		for (const auto &d : br.blocks) {

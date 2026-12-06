@@ -146,6 +146,7 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		if (fresh) { remote_ = from; master_ = false; }
 		gqtor_send_callframe(true, from, adv);
 		if (fresh) gqtor_direct_up(peer, false, adv);
+		else gqtor_answered_at_ = n_;                    // it is still calling: its 20 s before P1 runs from here
 		return true;
 	}
 	// An ANSWER to our call.
@@ -173,6 +174,9 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 	link_status(true, " (GQTor)");
 	gqtor_link_ready();                                      // gqtor_mode_ = the entry rung; arms the receiver
 	const auto in = [&](int id) { return std::find(agreed.begin(), agreed.end(), id) != agreed.end(); };
+	// The advice comes from one CALL burst: never a steady-only rung (SL7b), which needs the steady-channel test
+	// over two bursts first (a residential link started on it and decoded nothing, 2026-12-06).
+	if (signum::gqtor::steady_only(start_rung)) start_rung = signum::gqtor::next_rung(agreed, start_rung, -1);
 	if (in(start_rung)) { gqtor_mode_ = start_rung; gqtor_peer_advice_ = start_rung; }
 	gqtor_rx_fed_ = std::max(n_, gqtor_scan_fed_);           // after our own ANSWER burst (send_callframe moved scan_fed past it):
 	                                                         // a window that held it locked onto our own chirp
@@ -186,7 +190,10 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 		gqtor_tx_lead_ = true;
 		log("[gqtor] direct GQTor link to " + remote_ + " up; sending first at rung " + std::to_string(gqtor_mode_));
 		gqtor_arq_tx(n_ + samples(0.3));
-	} else log("[gqtor] direct GQTor link from " + remote_ + " up; listening at rung " + std::to_string(gqtor_mode_));
+	} else {
+		gqtor_answered_at_ = n_; gqtor_caller_heard_ = false;
+		log("[gqtor] direct GQTor link from " + remote_ + " up; listening at rung " + std::to_string(gqtor_mode_));
+	}
 	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);
 }
 

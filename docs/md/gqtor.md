@@ -96,8 +96,10 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   measured with it set. It becomes the default once it has been tested on air.
 - **`GQWindow N`** fixes the number of blocks per burst (testing); `GQWindow 0`, the
   default, sizes each burst from the channel: about 4 s of blocks at its level, growing
-  by 2 s after every 3 bursts acknowledged in full, up to 8 s, and back to 4 s as soon
-  as a burst loses a block (up to 40 blocks either way).
+  by 2 s after every 3 bursts acknowledged in full, up to 8 s, and 2 s shorter after a
+  burst that loses a block, down to 4 s (up to 40 blocks either way). Until
+  2026-12-06 a lossy burst went straight back to 4 s; stepping down measured +10 % on
+  clean 14 dB and the same elsewhere (`GQTOR_BURST_RESET=1`: the old reset).
 - **Chat mode** (`GQChat 1`, or the **GQChat** toggle on the Configure tab; off by
   default): a low-latency profile for interactive keyboard-to-keyboard work. When on,
   an upgraded link is held at a **robust** rung (good sensitivity, lower latency)
@@ -123,7 +125,11 @@ is for its callsign it answers with an **ANSWER** burst and the link is up as a
 GQTor link — about 4.5 s after the first CALL in the simulator. Both frames carry
 the two callsigns and the sender's speed ladder, and the ANSWER carries the level
 the answering station measured the CALL good for, so the first data burst goes
-out at that level instead of climbing from the bottom. Encryption, signing and
+out at that level instead of climbing from the bottom (never SL7b, which needs two
+bursts of a steady channel first). If the caller does not hear the ANSWER it
+keeps calling and then falls back to P1; the answering station drops back to
+listening when it has heard nothing from the caller for 22 s after its last
+ANSWER, so it is listening again when that P1 call comes. Encryption, signing and
 the capability marker work exactly as on any other link.
 
 `GQCall` chooses when a call is made this way:

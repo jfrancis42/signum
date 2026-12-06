@@ -33,7 +33,10 @@
 // Build (atmos):  g++ -std=c++17 -O2 -DSIGNUM_HFSIM -I ~/Dropbox/build/atmos/include
 //                     tools/simplex-sim.cpp -o simplex-sim -pthread  (./configure --enable-hfsim)
 #include <atomic>
+#include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -221,6 +224,7 @@ struct Rig {
 	bool ssb = false; Bq hp1, hp2, lp1, lp2;
 	int agc = 0; double env = 0, att = 0, dec = 0, target = 0.25;
 	const std::vector<int16_t> *noise = nullptr; size_t npos = 0; double nsnr = 99, nrms = 1, sig_p = 0; double fs = 9600;
+	double ref_p = 0;   // >0: the recording's level is set against this fixed power (the --pep-snr / --snr reference)
 	void set_ssb(double lo, double hi, double fs_) { fs = fs_; ssb = true; hp1 = hp2 = biquad(lo, fs, 0.8, false); lp1 = lp2 = biquad(hi, fs, 0.8, true); }
 	void set_agc(int mode, double fs_) { fs = fs_; agc = mode; att = 1.0 - std::exp(-1.0 / (0.0015 * fs)); dec = 1.0 - std::exp(-1.0 / ((mode == 1 ? 0.1 : 0.5) * fs)); }
 	bool active() const { return ssb || agc || noise; }
@@ -228,9 +232,10 @@ struct Rig {
 	void process(const float *tx, float *y, int n, bool far_keyed)
 	{
 		if (noise && !noise->empty()) {
-			if (far_keyed) { double p = 0; for (int i = 0; i < n; i++) p += double(tx[i]) * tx[i]; p /= n; sig_p = sig_p > 0 ? 0.995 * sig_p + 0.005 * p : p; }
-			if (sig_p > 0) {
-				const double g = std::sqrt(sig_p * (fs / 2) / 3000.0 * std::pow(10.0, -nsnr / 10.0)) / nrms;
+			if (far_keyed && ref_p <= 0) { double p = 0; for (int i = 0; i < n; i++) p += double(tx[i]) * tx[i]; p /= n; sig_p = sig_p > 0 ? 0.995 * sig_p + 0.005 * p : p; }
+			const double rp = ref_p > 0 ? ref_p : sig_p;
+			if (rp > 0) {
+				const double g = std::sqrt(rp * std::pow(10.0, -nsnr / 10.0)) / nrms;   // nrms: its RMS in 300-3300 Hz
 				for (int i = 0; i < n; i++) { y[i] += float(g * (*noise)[npos]); if (++npos >= noise->size()) npos = 0; }
 			}
 		}
@@ -242,6 +247,70 @@ struct Rig {
 		}
 	}
 };
+
+// A noise recording: a WAV (PCM 16/24/32-bit or IEEE float, any rate; the first channel) resampled to fs with a
+// windowed-sinc low-pass at 0.45 fs, or raw s16le mono already at fs. Returned as int16 at full scale.
+static std::vector<int16_t> load_noise(const std::string &path, double fs, std::string &err)
+{
+	std::vector<int16_t> out;
+	FILE *f = std::fopen(path.c_str(), "rb");
+	if (!f) { err = std::strerror(errno); return out; }
+	std::vector<uint8_t> d; { uint8_t b[65536]; size_t g; while ((g = std::fread(b, 1, sizeof b, f)) > 0) d.insert(d.end(), b, b + g); }
+	std::fclose(f);
+	auto u16 = [&](size_t o) { return uint32_t(d[o]) | uint32_t(d[o + 1]) << 8; };
+	auto u32 = [&](size_t o) { return u16(o) | u16(o + 2) << 16; };
+	if (d.size() < 12 || std::memcmp(d.data(), "RIFF", 4) != 0 || std::memcmp(d.data() + 8, "WAVE", 4) != 0) {
+		out.resize(d.size() / 2);
+		for (size_t i = 0; i < out.size(); i++) out[i] = int16_t(u16(2 * i));
+		return out;
+	}
+	int fmt = 0, ch = 0, bits = 0; double rate = 0; size_t data = 0, dlen = 0;
+	for (size_t o = 12; o + 8 <= d.size();) {
+		const size_t len = u32(o + 4);
+		if (!std::memcmp(d.data() + o, "fmt ", 4) && len >= 16) {
+			fmt = int(u16(o + 8)); ch = int(u16(o + 10)); rate = u32(o + 12); bits = int(u16(o + 22));
+			if (fmt == 0xFFFE && len >= 26) fmt = int(u16(o + 32));   // WAVE_FORMAT_EXTENSIBLE: the sub-format
+		} else if (!std::memcmp(d.data() + o, "data", 4)) { data = o + 8; dlen = std::min(len, d.size() - data); break; }
+		o += 8 + len + (len & 1);
+	}
+	if (!data || ch < 1 || rate <= 0) { err = "not a WAV file I can read (no fmt/data chunk)"; return out; }
+	if (!((fmt == 1 && (bits == 16 || bits == 24 || bits == 32)) || (fmt == 3 && bits == 32))) { err = "WAV format " + std::to_string(fmt) + "/" + std::to_string(bits) + " bits not supported"; return out; }
+	const size_t bps = size_t(bits / 8), n = dlen / (bps * size_t(ch));
+	std::vector<double> x(n);
+	for (size_t i = 0; i < n; i++) {
+		const size_t o = data + i * bps * size_t(ch);
+		if (fmt == 3) { float v; std::memcpy(&v, d.data() + o, 4); x[i] = v; }
+		else if (bits == 16) x[i] = int16_t(u16(o)) / 32768.0;
+		else if (bits == 24) x[i] = double(int32_t((uint32_t(d[o]) << 8) | (uint32_t(d[o + 1]) << 16) | (uint32_t(d[o + 2]) << 24)) / 256) / 8388608.0;
+		else x[i] = double(int32_t(u32(o))) / 2147483648.0;
+	}
+	std::vector<double> y;
+	if (std::fabs(rate - fs) < 0.5) y = x;
+	else {
+		const double ratio = rate / fs, fc = 0.45 * std::min(1.0, fs / rate) * 2;   // cutoff, in cycles per input sample x2
+		const int L = int(std::ceil(16.0 / fc));
+		const size_t m = size_t(double(n) / ratio);
+		y.resize(m);
+		for (size_t j = 0; j < m; j++) {
+			const double t = double(j) * ratio; const long c = long(t);
+			double acc = 0;
+			for (long k = c - L + 1; k <= c + L; k++) {
+				if (k < 0 || k >= long(n)) continue;
+				const double u = t - double(k), a = M_PI * fc * u;
+				const double sinc = std::fabs(u) < 1e-9 ? 1.0 : std::sin(a) / a;
+				const double w = 0.5 + 0.5 * std::cos(M_PI * u / L);   // Hann over +-L
+				acc += x[size_t(k)] * fc * sinc * w;
+			}
+			y[j] = acc;
+		}
+	}
+	double pk = 0; for (double v : y) pk = std::max(pk, std::fabs(v));
+	const double g = pk > 0 ? 30000.0 / pk : 1.0;   // its level is set later against the signal: use the int16 range
+	out.resize(y.size());
+	for (size_t i = 0; i < y.size(); i++) out[i] = int16_t(std::lrint(y[i] * g));
+	std::fprintf(stderr, "[simplex-sim] noise file: %s, %.0f Hz, %d ch, %zu s -> %zu samples at %.0f Hz\n", path.c_str(), rate, ch, size_t(double(n) / rate), out.size(), fs);
+	return out;
+}
 
 int main(int argc, char **argv)
 {
@@ -312,8 +381,10 @@ int main(int argc, char **argv)
 			    "                   a fade and vanishes between transmissions); default: a fixed floor\n"
 			    "  --ssb LO,HI      each receiver's SSB filter (4th order, e.g. 300,2700); any build\n"
 			    "  --agc fast|slow  each receiver's AGC (decay 100 ms / 500 ms); any build\n"
-			    "  --noise-file F   add real recorded band noise (raw s16le mono at the sim rate, looped)\n"
-			    "  --noise-snr dB   its level: S/N in 3 kHz against the signal (default 15)\n"
+			    "  --noise-file F   real recorded band noise, looped: a WAV (16/24/32-bit PCM or float, any rate,\n"
+			    "                   first channel, resampled) or raw s16le mono at the sim rate. Alone it REPLACES\n"
+			    "                   the synthetic noise floor, at the --pep-snr / --snr level\n"
+			    "  --noise-snr dB   keep the synthetic floor and add the recording on top at this S/N (3 kHz)\n"
 			    "  --qrn EPS,GAMMA  impulsive noise (Class-A: fraction EPS of samples GAMMA x the floor power)   --no-qrn\n"
 			    "  --cw HZ,AMP      add a steady carrier (AMP x the signal RMS; repeatable)   --no-cw  drop the preset's\n"
 			    "  --no-comb        drop the preset's power-line comb (it is anchored to the SIGNAL RMS, so it stays\n"
@@ -376,14 +447,15 @@ int main(int argc, char **argv)
 
 	Radio radAB(fs, f_off, ppm), radBA(fs, -f_off, -ppm);
 	std::vector<int16_t> noise_pcm;
+	// --noise-file alone: the recording IS the band's noise (the synthetic floor is off) at the --pep-snr / --snr
+	// level. With --noise-snr it is added on top of the synthetic floor at its own level.
+	const bool rec_only = !noise_file.empty() && noise_snr >= 90;
 	if (!noise_file.empty()) {
-		FILE *nf = std::fopen(noise_file.c_str(), "rb");
-		if (!nf) { std::perror(noise_file.c_str()); return 1; }
-		int16_t b2[4096]; size_t got;
-		while ((got = std::fread(b2, 2, 4096, nf)) > 0) noise_pcm.insert(noise_pcm.end(), b2, b2 + got);
-		std::fclose(nf);
+		std::string err;
+		noise_pcm = load_noise(noise_file, fs, err);
+		if (!err.empty()) { std::fprintf(stderr, "%s: %s\n", noise_file.c_str(), err.c_str()); return 1; }
 		if (noise_pcm.size() < size_t(fs)) { std::fprintf(stderr, "%s: under a second of audio\n", noise_file.c_str()); return 1; }
-		if (noise_snr >= 90) noise_snr = 15;
+		if (rec_only) noise_snr = pep_snr > -900 ? pep_snr : snr < 90 ? snr : 15;
 	}
 	Rig rigA, rigB;                                // A's receiver and B's
 	for (Rig *r : {&rigA, &rigB}) {
@@ -392,7 +464,28 @@ int main(int argc, char **argv)
 		if (agc_mode) r->set_agc(agc_mode, fs);
 		if (!noise_pcm.empty()) {
 			r->noise = &noise_pcm; r->nsnr = noise_snr;
-			double p = 0; for (int16_t v : noise_pcm) p += double(v) * v; r->nrms = std::sqrt(p / double(noise_pcm.size())) + 1e-9;
+			// S/N "in 3 kHz": the recording's power in a 3 kHz band (300-3300 Hz, 4th order each side), not its
+			// total, which a rig's SSB filter squeezes into ~2.4 kHz (scaling by the total would leave it ~3 dB
+			// louder in-band than asked). For white noise this equals the synthetic floor's (fs/2)/3000 rule.
+			static double band_rms = -1;
+			if (band_rms < 0) {
+				Rig::Bq h1 = Rig::biquad(300, fs, 0.707, false), h2 = h1, l1 = Rig::biquad(3300, fs, 0.707, true), l2 = l1;
+				double p = 0;
+				for (int16_t v : noise_pcm) { const double y = l2.step(l1.step(h2.step(h1.step(v)))); p += y * y; }
+				// the filter's noise bandwidth is not exactly 3000 Hz: correct by it (exact for white noise)
+				double enbw = 0;
+				for (int k = 1; k < 4800; k++) {
+					const double f = (fs / 2) * k / 4800.0, w = 2 * M_PI * f / fs;
+					auto mag2 = [&](const Rig::Bq &q) {
+						const std::complex<double> z1 = std::polar(1.0, -w), z2 = z1 * z1;
+						return std::norm((q.b0 + q.b1 * z1 + q.b2 * z2) / (1.0 + q.a1 * z1 + q.a2 * z2));
+					};
+					enbw += mag2(h1) * mag2(h1) * mag2(l1) * mag2(l1) * (fs / 2) / 4800.0;
+				}
+				band_rms = std::sqrt(p / double(noise_pcm.size()) * 3000.0 / enbw) + 1e-9;
+				std::fprintf(stderr, "[simplex-sim] noise file: 300-3300 Hz measuring filter, noise bandwidth %.0f Hz\n", enbw);
+			}
+			r->nrms = band_rms;
 		}
 	}
 	rigB.npos = noise_pcm.size() / 2;              // the two receivers hear different stretches of the recording
@@ -463,11 +556,11 @@ int main(int argc, char **argv)
 			if (a_ema > 0) dirAB.set_interf(std::sqrt(a_ema * s2));
 			if (b_ema > 0) dirBA.set_interf(std::sqrt(b_ema * s2));
 			if (pep_snr > -900) {
-				if (a_tpk > 0) { dirAB.set_snr(pep_snr); dirAB.set_ref(0.5 * double(a_tpk) * a_tpk * s2); }
-				if (b_tpk > 0) { dirBA.set_snr(pep_snr); dirBA.set_ref(0.5 * double(b_tpk) * b_tpk * s2); }
+				if (a_tpk > 0) { dirAB.set_snr(rec_only ? 99 : pep_snr); dirAB.set_ref(0.5 * double(a_tpk) * a_tpk * s2); rigB.ref_p = 0.5 * double(a_tpk) * a_tpk * s2; }
+				if (b_tpk > 0) { dirBA.set_snr(rec_only ? 99 : pep_snr); dirBA.set_ref(0.5 * double(b_tpk) * b_tpk * s2); rigA.ref_p = 0.5 * double(b_tpk) * b_tpk * s2; }
 			} else {
-				if (a_ema > 0) dirAB.set_ref(a_ema * s2);
-				if (b_ema > 0) dirBA.set_ref(b_ema * s2);
+				if (a_ema > 0) { dirAB.set_ref(a_ema * s2); rigB.ref_p = a_ema * s2; }
+				if (b_ema > 0) { dirBA.set_ref(b_ema * s2); rigA.ref_p = b_ema * s2; }
 			}
 		}
 		// "on air" = this station's TX reaches the channel; "muted" = its RX is deaf while it transmits.

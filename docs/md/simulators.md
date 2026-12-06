@@ -87,8 +87,8 @@ signum-simplex start --preset residential --sim-args "--no-multipath"   # its no
 | `--rel-noise` | the old noise floor, set against each block's own received power: it follows a fade (a flat fade never lowers the S/N) and drops away between transmissions. The default since 2026-12-06 is a fixed floor (see below) |
 | `--ssb LO,HI` | each receiver's SSB filter, 4th order (e.g. `300,2700`) (any build) |
 | `--agc fast\|slow` | each receiver's AGC: ~1.5 ms attack, 100 ms or 500 ms decay (any build) |
-| `--noise-file F` | add real recorded band noise to each receiver: raw 16-bit little-endian mono at the simulator's rate (9600 Hz), looped; the two receivers start at different points |
-| `--noise-snr dB` | the recording's level, as S/N in 3 kHz against the measured signal (default 15) |
+| `--noise-file F` | real recorded band noise at each receiver, looped (the two receivers start at different points): a WAV (16/24/32-bit PCM or float, any sample rate, the first channel; resampled) or raw 16-bit little-endian mono at the simulator's rate (9600 Hz). **Alone, it replaces the synthetic noise floor** and is set to the `--pep-snr` (or `--snr`) level, on the same fixed reference |
+| `--noise-snr dB` | keep the synthetic floor and add the recording on top, at this S/N in 3 kHz |
 
 ### The noise floor is fixed
 
@@ -129,15 +129,26 @@ same for every burst, and it is what a rig is limited by.
 
 Receive only; nothing is transmitted. Tune the rig to a quiet spot on a band you
 use (no signal in the passband), USB, the usual data filter (2.4–3 kHz) and AGC
-as you would run it, and record what the sound card hears for a few minutes,
-straight in the simulator's format:
+as you would run it, and record what the sound card hears for a few minutes.
+Any WAV will do (a recording program's default, 44.1 or 48 kHz, mono or stereo):
 
 ```
-arecord -D plughw:CARD=<card>,DEV=0 -t raw -f S16_LE -c 1 -r 9600 -d 300 band-noise.s16
-signum-simplex start --sim-args "--noise-file band-noise.s16 --noise-snr 10"
+arecord -D plughw:CARD=<card>,DEV=0 -f S16_LE -c 1 -r 48000 -d 300 band-noise.wav
+signum-simplex start --sim-args "--noise-file band-noise.wav --pep-snr 15"
 ```
 
-(`arecord -l` lists the cards; `plughw` resamples to 9600 Hz if the card cannot.)
+(`arecord -l` lists the cards.) Do not normalise or filter the file: its level
+does not matter (the simulator sets it), but its spectrum and its impulses are
+the point.
+
+**How its level is set.** "S/N in 3 kHz" for a recording means its power in
+300–3300 Hz, measured through a filter whose noise bandwidth (2522 Hz) is
+corrected for, so a recording of white noise gives the same result as the
+synthetic floor (checked 2026-12-06: GQTor 37,700 against 38,400 characters per
+minute, P3 21,100 against ~22,000, clean 14 dB, 3 runs). A recording that came
+through a rig's 2.4 kHz filter has all its power inside that band, so at the same
+setting it is about 1 dB denser where the signal is than white noise; that is how
+the receiver hears it on the air.
 A noisy time of day (local power-line noise, static from distant storms) is the
 useful case. Several recordings from different bands and times are better than
 one long one.

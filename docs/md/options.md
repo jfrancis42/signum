@@ -212,8 +212,9 @@ lines in the settings file itself are not used (the start log
 lists them); everything else (call sign, connections, ...) stays in the settings file and is shared.
 
 `radio = auto` picks the radio plugged in, by its USB serial chip alone (nothing is sent to it): an IC-7300's
-names the radio, an FT-891 has a CP2105. Both plugged in, or neither: no radio's file is used and the start log
-says why. Swap the cables and restart Signum to change radios.
+names the radio, an FT-891 has a CP2105, and a Digirig with no FT-891 is taken to be an FT-817/818's. An IC-7300 and
+another radio plugged in: the IC-7300 (the start log says so; name the other with `radio = ft891` or `ft817`).
+Neither: no radio's file is used and the start log says why. Swap the cables and restart Signum to change radios.
 
 ```
 # ~/.config/signum/signum.conf            # ~/.config/signum/radio-ft891.conf

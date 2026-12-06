@@ -77,4 +77,67 @@ inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 1
 	return blanked;
 }
 
+// Soft impulse suppression (2026-12-06, experimental). Within each stretch of `seg` samples, the samples are
+// modelled as a mixture of two zero-mean Gaussians: the signal plus the background (variance v0) and, with
+// probability q, an impulse on top (variance v1 >> v0), fitted by EM; each sample is replaced by its expected
+// clean value, x * ((1 - r) + r * v0 / v1), r = the posterior that it carries an impulse. Per stretch, because a
+// window holds quiet noise before and after the burst, and a fit over the whole of it took the burst itself
+// for the impulses. No threshold: it reaches impulses only a few times the signal, which a threshold cannot
+// touch, and a stretch with no second component is left alone. Returns the number of stretches it changed.
+inline long soften_impulses(float *x, long n, long seg = 2048, int iters = 12)
+{
+	long changed = 0;
+	std::vector<double> r(static_cast<size_t>(seg));
+	for (long s0 = 0; s0 + seg / 2 <= n; s0 += seg) {
+		const long len = std::min(seg, n - s0);
+		float *y = x + s0;
+		{   // A stretch across the edge of a burst (the quiet before it, the chirp, the end) is a step in power, which
+			// the fit takes for two components: leave it. 256-sample blocks more than 4x apart in power = a step
+			// (under the simulator's heaviest static a block's power varies ~25 %). Changing the chirp's stretch cost
+			// ~6 % on a clean link though nothing there was static.
+			double bmin = 1e300, bmax = 0;
+			for (long b0 = 0; b0 + 256 <= len; b0 += 256) {
+				double e = 0; for (long i = b0; i < b0 + 256; i++) e += double(y[i]) * y[i];
+				bmin = std::min(bmin, e); bmax = std::max(bmax, e);
+			}
+			if (bmax > 4.0 * bmin) continue;
+		}
+		std::vector<float> t(static_cast<size_t>(len));
+		for (long i = 0; i < len; i++) t[size_t(i)] = y[i] * y[i];
+		std::nth_element(t.begin(), t.begin() + len / 2, t.end());
+		double v0 = double(t[size_t(len / 2)]) / 0.4549 + 1e-12;   // median of a chi-square(1) is 0.4549
+		double v1 = 30.0 * v0, q = 0.05;
+		bool imp = true;
+		for (int it = 0; it < iters; it++) {
+			double s0e = 0, s1e = 0, w1 = 0;
+			const double c0 = 1.0 / std::sqrt(v0), c1 = 1.0 / std::sqrt(v1);
+			for (long i = 0; i < len; i++) {
+				const double e = double(y[i]) * y[i];
+				const double p1 = q * c1 * std::exp(-0.5 * e / v1), p0 = (1.0 - q) * c0 * std::exp(-0.5 * e / v0);
+				const double ri = p1 / (p0 + p1 + 1e-300);
+				r[size_t(i)] = ri; w1 += ri; s1e += ri * e; s0e += (1.0 - ri) * e;
+			}
+			q = std::min(0.3, std::max(1e-5, w1 / double(len)));
+			v1 = std::max(s1e / std::max(w1, 1e-9), 1.0001 * v0);
+			v0 = std::max(s0e / std::max(double(len) - w1, 1e-9), 1e-12);
+			if (v1 < 4.0 * v0) { imp = false; break; }       // no second component worth the name
+		}
+		if (!imp || q < 2e-3 || q * v1 / v0 < 0.05) continue;
+		// Impulses are sparse: a 64-sample window that is mostly "impulse" is a step in power (the edge of a burst
+		// against the quiet before it), which the fit also takes for two components. Leave such a stretch alone.
+		// (Density, not a run: the burst's own samples near zero read as "quiet" and break any run.)
+		long cnt = 0, maxcnt = 0;
+		for (long i = 0; i < len; i++) {
+			cnt += r[size_t(i)] > 0.5;
+			if (i >= 64) cnt -= r[size_t(i - 64)] > 0.5;
+			maxcnt = std::max(maxcnt, cnt);
+		}
+		if (maxcnt > 32) continue;
+		const double g1 = v0 / v1;
+		for (long i = 0; i < len; i++) y[i] = float(double(y[i]) * ((1.0 - r[size_t(i)]) + r[size_t(i)] * g1));
+		changed++;
+	}
+	return changed;
+}
+
 }  // namespace signum

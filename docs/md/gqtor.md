@@ -396,9 +396,13 @@ text delivered in the 200 s. GQTor: two runs (two noise seeds).
 | polar flutter, 30 dB | **23,000–31,000** | 49 % |
 | polar flutter, 25 dB | **~20,500**, 90 % | 46 % |
 | residential, 25 dB (power-line comb) | 68–77 % | 67 % |
-| NVIS, 25 dB (heavy static) | 9–14 % | 22 % |
+| NVIS, 30 dB (heavy static) | 19–25 % | 22 % |
+| NVIS, 25 dB | 14–18 % | 22 % |
+| noisy urban, 25 dB (static, a carrier, a comb) | 8–11 % | 29 % |
 
-GQTor is behind P3 only under heavy static (NVIS). **Why not average S/N:** with
+GQTor is behind P3 under heavy static (NVIS, noisy urban): there it runs on its
+robust rungs, where each cycle spends about half its time on the ack and the
+turnaround, and P3's memory ARQ (combining repeats) is the better tool. **Why not average S/N:** with
 `--snr` the simulator sets the noise against each transmitter's average power over
 the run, and that average depends on which rungs it happened to send (the clipped
 robust rungs carry ~4 dB more average power at the same peak than 64/256-QAM), so a
@@ -424,6 +428,19 @@ Fixed in the receiver on 2026-12-06 (in these numbers):
   passed the burst-end test every few tens of ms, each a wasted decode. A chunk now
   has to clear the floor by more than a noise chunk varies, and a "burst" has to be
   above the floor by more than the window's noise varies.
+- **Static is suppressed softly.** The receiver used to zero samples over 4x the
+  local level; under heavy static most impulses sit inside the signal's own
+  amplitude range, where no threshold can reach them. It now fits each 2048-sample
+  stretch as a mixture of two Gaussians (signal plus background, and impulses on
+  top), and replaces each sample by its expected clean value: nothing to tune, and
+  a stretch with no impulses, or one across a burst's edge, is left alone. Through
+  the burst decoder under the simulator's close-lightning static (8 % of samples at
+  800x the background), at the same transmit peak: SL5 82 % -> 100 % of blocks at
+  5 dB below the peak, SL7 40 % -> 100 % at 14 dB, SL8 0 % -> 97 % at 24 dB; no
+  change on plain noise. On whole links the gain is smaller (NVIS 20 dB 4 % -> 9 %
+  of the text, 30 dB 15 % -> 19-25 %): the link then runs on the robust rungs, where
+  the ack and the turnaround take half of each cycle. `GQTOR_BLANK=3` is the old
+  blanker, `=0` none.
 - **The agreed ladder is in speed order** (it was sorted by mode id, which put the
   new SL7b, id 15, last: the receiver's "fastest first" trial order was wrong).
 

@@ -297,12 +297,23 @@ inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out)
 	// noise or an OFDM signal about 0.03 % of samples trip 4x, so blanking is kept only when it removes more than
 	// 0.5 % of them. Under the simulator's close-lightning static (8 % of samples, ~3x the signal) the old 8x
 	// threshold barely fired; 4x took SL4 under fading static from 76 % to 100 % of blocks and SL6 from 13 % to
-	// 30 %, and changed nothing on clean blocks. GQTOR_BLANK=0 never, =1 always, unset = detected.
+	// 30 %, and changed nothing on clean blocks. GQTOR_BLANK=0 never, =1 hard always, =3 hard detected.
+	//
+	// Since 2026-12-06 the default is the SOFT suppressor (soften_impulses: a two-Gaussian fit per 2048-sample
+	// stretch, each sample replaced by its expected clean value). Measured through the burst decoder under the
+	// simulator's close-lightning static (8 % of samples, 800x the background), at the same transmit peak: SL5
+	// 82 % -> 100 % of blocks at 5 dB below the peak, SL7 40 % -> 100 % at 14 dB, SL8 0 % -> 97 % at 24 dB; and no
+	// change on plain noise or light static at any rung. GQTOR_BLANK=3: the old detected hard blanker above.
 	static const int mode = [] { const char *e = std::getenv("GQTOR_BLANK"); return e ? std::atoi(e) : 2; }();
 	if (mode == 0 || in.empty()) return 0;
 	out = in;
+	if (mode == 2) {
+		const long st = soften_impulses(out.data(), long(out.size()));
+		if (st == 0) { out.clear(); return 0; }
+		return st * 2048;                                  // samples in the stretches it changed
+	}
 	const long n = blank_impulses_auto(out.data(), long(out.size()), 4.0, 192, 24, true);
-	if (n == 0 || (mode == 2 && double(n) < 0.005 * double(in.size()))) { out.clear(); return 0; }
+	if (n == 0 || (mode == 3 && double(n) < 0.005 * double(in.size()))) { out.clear(); return 0; }
 	return n;
 }
 

@@ -134,4 +134,81 @@ inline bool cw_present_in(const float *x, long n, double fs, double hz, double r
 	return p > ratio * std::max(r, 1e-20);
 }
 
+// Steady-line canceller (2026-12-05): subtracts powerline-comb lines, birdies and idle carriers from a whole
+// receive buffer, by least squares, before anything else looks at it. x[0..gap_n) must hold no wanted signal
+// (the other station's turnaround before its chirp): lines are FOUND there, so the modem's own pilots — which
+// make spectral lines of their own inside a burst — are never taken for interference, and a clean channel costs
+// one short FFT. Each line found is then pinned over the WHOLE buffer (a steady tone keeps its phase; the data
+// averages out: over 4 s its projection is ~45 dB below a line of the carrier's own strength) by phase
+// differences of adjacent segments, coarse to fine (0.5 s, 2 s, then halves: a few mHz), fitted (amplitude and
+// phase) and subtracted. Under the simulator's urban comb (lines every 120 Hz, the strongest as strong as a
+// GQTor carrier) the comb summed to a spike every 8.3 ms that the impulse blanker then mistook for static.
+// Returns the number of lines removed. k: a line must stand k times (power) above the gap's median bin.
+inline int cancel_lines(float *x, long n, long gap_n, double fs, double k = 10.0, int maxlines = 24,
+                        double f_lo = 300.0, double f_hi = 2900.0)
+{
+	if (gap_n < 1024 || n < 4 * gap_n || fs <= 0) return 0;
+	int nf = 1024;
+	while (nf * 2 <= gap_n && nf < 4096) nf <<= 1;
+	std::vector<std::complex<double>> A(static_cast<size_t>(nf));
+	const long g0 = gap_n - nf;                               // the end of the gap, next to the burst
+	for (int i = 0; i < nf; i++) {
+		const double w = 0.5 - 0.5 * std::cos(2.0 * M_PI * double(i) / double(nf));   // Hann: detection only
+		A[size_t(i)] = std::complex<double>(double(x[g0 + i]) * w, 0.0);
+	}
+	cwdetail::fft(A.data(), nf, -1);
+	const double bin = fs / double(nf);
+	const int b_lo = std::max(2, int(f_lo / bin)), b_hi = std::min(nf / 2 - 2, int(f_hi / bin));
+	if (b_hi <= b_lo + 8) return 0;
+	std::vector<double> P(size_t(nf / 2), 0.0);
+	for (int i = 0; i < nf / 2; i++) P[size_t(i)] = std::norm(A[size_t(i)]);
+	std::vector<double> srt(P.begin() + b_lo, P.begin() + b_hi);
+	std::nth_element(srt.begin(), srt.begin() + long(srt.size() / 2), srt.end());
+	const double thr = k * std::max(srt[srt.size() / 2], 1e-30);
+	std::vector<std::pair<double, double>> pk;                // (power, frequency)
+	for (int i = b_lo; i < b_hi; i++) {
+		const double p0 = P[size_t(i)];
+		if (p0 < thr || p0 < P[size_t(i - 1)] || p0 < P[size_t(i + 1)]) continue;
+		const double a = std::log(P[size_t(i - 1)] + 1e-30), b = std::log(p0 + 1e-30), c = std::log(P[size_t(i + 1)] + 1e-30);
+		const double den = a - 2.0 * b + c;
+		const double d = den != 0.0 ? 0.5 * (a - c) / den : 0.0;     // parabolic peak on the log spectrum
+		pk.push_back({p0, (double(i) + std::max(-0.5, std::min(0.5, d))) * bin});
+	}
+	if (pk.empty()) return 0;
+	std::sort(pk.begin(), pk.end(), [](const auto &u, const auto &v) { return u.first > v.first; });
+	if (int(pk.size()) > maxlines) pk.resize(size_t(maxlines));
+	// Sum of x[i] e^{-j 2 pi f i / fs} over [s, s+len), phase referenced to i = 0.
+	auto proj = [&](long s, long len, double f) {
+		const double w = -2.0 * M_PI * f / fs;
+		std::complex<double> ph = std::polar(1.0, w * double(s)), rot = std::polar(1.0, w), acc = 0.0;
+		for (long i = 0; i < len; i++) {
+			acc += double(x[s + i]) * ph; ph *= rot;
+			if ((i & 4095) == 4095) ph /= std::abs(ph);
+		}
+		return acc;
+	};
+	int removed = 0;
+	for (const auto &l : pk) {
+		double f = l.second;
+		for (double secs : {0.5, 2.0, 1e9}) {                // coarse to fine: unambiguous to fs / (2 L)
+			const long L = std::min(long(secs * fs), n / 2), m = n / 2;
+			if (L < 256) break;
+			const auto z1 = proj(m - L, L, f), z2 = proj(m, L, f);
+			const double dphi = std::arg(z2 * std::conj(z1));
+			f += dphi * fs / (2.0 * M_PI * double(L));
+			if (L == n / 2) break;
+		}
+		if (f < f_lo - bin || f > f_hi + bin) continue;
+		const std::complex<double> z = proj(0, n, f) * (2.0 / double(n));   // x ~ Re(z e^{j w i}) for the line
+		const double w = 2.0 * M_PI * f / fs;
+		std::complex<double> ph = 1.0, rot = std::polar(1.0, w);
+		for (long i = 0; i < n; i++) {
+			x[i] -= float((z * ph).real()); ph *= rot;
+			if ((i & 4095) == 4095) ph /= std::abs(ph);
+		}
+		removed++;
+	}
+	return removed;
+}
+
 }  // namespace signum

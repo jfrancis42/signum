@@ -498,9 +498,28 @@ public:
 	// reads far below what the code actually carries (NVIS: SNR ~1 dB advises SL5 while SL6/SL7 decode every
 	// block). After gqtor_ok_run_ fully-acked bursts (3 x gqtor_probe_backoff_) the sender tries one rung higher;
 	// a burst at or above the probe rung that draws no ack settles the probe one rung below it and doubles the
-	// back-off. OPT-IN (GQTOR_PROBE=1): in simulation it gained nothing on NVIS/noisy urban and wrecked the
-	// residential and NVIS links (0 % and 4 % delivered) — to be understood before it is used.
+	// back-off — unless the probe rung had carried 2+ clean bursts since its last loss: under static, losses come
+	// at random and the next rung (~2x the rate) still wins with a fair share of them, so one loss then only costs
+	// the loss cap's one burst a rung lower. Measured over direct calls: NVIS +11 %, residential ~+13 %, noisy
+	// urban -4 % (2 runs each). GQTOR_PROBE=0 turns it off.
 	int gqtor_probe_rung_ = 0, gqtor_ok_run_ = 0, gqtor_probe_backoff_ = 1;
+	int gqtor_probe_good_ = 0;               // clean bursts at the probe rung since its last loss: 2+ and a loss keeps it
+	// Burst length follows the channel (2026-12-05): each burst carries gqtor_burst_s_ of data. It starts at
+	// kWindowBurstS; after 3 fully-acknowledged bursts in a row it grows by 2 s, up to kBurstMaxS; any burst
+	// that loses a block brings it straight back. A steady channel then spends ~90 % of its airtime on data
+	// instead of ~82 % (the turnaround and ack are fixed per burst); a fading one keeps short bursts that lose
+	// little. GQTOR_BURST_MAX=4 turns it off.
+	double gqtor_burst_s_ = 4.0;
+	// Receive noise floor (power per sample): the quietest 25 ms heard since our own transmission, allowed to rise
+	// ~1 % per poll so it follows a rising floor. The end of the peer's burst and the silence in front of it are
+	// judged ABOVE this floor, not against the burst: a powerline comb or noise at low SNR is never "quiet"
+	// against the burst, and burst-end detection then fell back to a cap of 8+ s per turn (2026-12-05).
+	double gqtor_floor_ = 0;
+	bool gqtor_lines_ = false;
+	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
+	int gqtor_burst_ok_ = 0;
+	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 10.0 ? 10.0 : v); }(); return m; }
+	void gqtor_burst_lost() { if (gqtor_burst_s_ > kWindowBurstS) log("[gqtor] adapt: a burst lost data -> bursts back to " + std::to_string(int(kWindowBurstS)) + " s"); gqtor_burst_s_ = kWindowBurstS; gqtor_burst_ok_ = 0; }
 	// Direct GQTor call (2026-12-05; see p2_station_gqcall.cpp). The caller sends CALL bursts (SL5, one block)
 	// and listens between them; a station in Listen with GQTor allowed scans for them and answers with ANSWER;
 	// both then start the GQTor link with no P1/P3 phase. The frames carry a CRC distinct from data frames.
@@ -525,7 +544,7 @@ public:
 	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db);
 	void gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, int start_rung);
 	void connect_p1(const std::string &call);   // the P1 call (connect() without the GQTor decision)
-	static bool gqtor_probe_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_PROBE"); return e && std::atoi(e) != 0; }(); return on; }
+	static bool gqtor_probe_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_PROBE"); return !e || std::atoi(e) != 0; }(); return on; }
 	static bool gqtor_auto() { static const bool on = std::getenv("GQTOR_NO_AUTODETECT") == nullptr; return on; }
 	std::string gqtor_plain_;                // host text not yet packed into gqtor_tx_pending_'s records (gqtor_stream.hpp)
 	signum::gqtor::TextTx gqtor_stx_;      // the link's deflate stream, send side

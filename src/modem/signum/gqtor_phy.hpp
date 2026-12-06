@@ -150,7 +150,7 @@ struct Phy {
 	// 1 on a steady channel; noise lowers it to about snr/(1+snr), and fading faster than the pilot spacing lowers it
 	// toward 0. A common frequency offset rotates every pair alike and does not lower it. Measured from the pilots
 	// alone, so it is there on a block that did not decode too (the case it matters most). gap: rows between pilots.
-	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double rho = -1; int gap = 0; };
+	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; };
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
 	//   blank_sigma = impulse blanking (time-domain) for QRN: >0 zeroes samples whose |y| exceeds
@@ -203,6 +203,26 @@ struct Phy {
 			double gate = 8.0 * ms[nc / 2] + 1e-9;   // conservative: only a strong OUTLIER tone (real CW); under fading, faded-strong tones must not trip it
 			for (int k = 0; k < nc; k++) if (mag[size_t(k)] > gate)
 				for (int p = 0; p < np; p++) if (!isp[size_t(p)]) z[size_t(p)][size_t(k)] -= bias[size_t(k)];
+		}
+		// Common phase drift (2026-12-05): what is left of the radios' frequency offset after the burst-level
+		// correction (cfo_fix, ~0.1 Hz at the floor), or a steady Doppler shift, turns every carrier alike, row by
+		// row: 0.1 Hz is ~1 rad over an SL5 block, and the static per-carrier average below (the floor's estimate)
+		// then smeared. One slope from the pilots — the mean phase step between full-spaced pilot rows, summed over
+		// every carrier — is taken out of every row. A straight line cannot follow a fade, so fading is untouched.
+		// GQTOR_CPE=0 turns it off.
+		{
+			static const bool cpe = [] { const char *e = std::getenv("GQTOR_CPE"); return !e || std::atoi(e) != 0; }();
+			if (cpe && ppos.size() >= 2) {
+				cd acc = 0;
+				for (size_t i = 0; i + 1 < ppos.size(); i++) {
+					if (ppos[i + 1] - ppos[i] != pilotP + 1) continue;
+					for (int k = 0; k < nc; k++) acc += z[size_t(ppos[i + 1])][size_t(k)] * std::conj(z[size_t(ppos[i])][size_t(k)]);
+				}
+				if (std::abs(acc) > 0) {
+					const double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
+					for (int p = 0; p < np; p++) { const cd r = std::polar(1.0, -slope * double(p)); for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= r; }
+				}
+			}
 		}
 		// per-carrier channel estimate from pilots (linear interp)
 		// Per-carrier channel estimate. Single-pilot interpolation is noise-dominated at the floor's very low
@@ -337,14 +357,31 @@ struct Phy {
 		if (r.ok && int(r.hard.size()) >= ncoded) {
 			double ps = 0, pe = 0;
 			std::vector<uint8_t> grp(size_t(b), 0);
+			std::vector<double> es; es.reserve(size_t(nsym));
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				const cd h = used_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
 				const cd x = h * q.map(grp.data());
 				ps += std::norm(x); pe += std::norm(z[size_t(p)][size_t(k)] - x);
+				es.push_back(std::norm(z[size_t(p)][size_t(k)] - x));
 			}
 			o.snr_db = 10.0 * std::log10((ps + 1e-30) / (pe + 1e-30));
+			// Robust noise (2026-12-05): the MEAN error above is dominated by a few symbols — a static crash the
+			// blanker zeroed, a carrier the notch took out, a powerline comb line — which the decoder hardly
+			// notices (blanked symbols reach it as near-zero LLRs, in effect erasures). Under heavy static that
+			// mean read ~1 dB on a 20 dB channel and pinned the link at SL5. For Gaussian noise the error power
+			// per symbol is exponential, so median/ln2 is the mean: on white noise this reads the same (the
+			// advice table stays calibrated) while outliers no longer drag it down. On a FADING channel the big
+			// errors are deep fades, which do cost decodes (the median there read rural 15 dB too high: -9 %), so
+			// the station uses this only on a burst the blanker found static crashes in. snr_rob = snr_db otherwise.
+			o.snr_rob = o.snr_db;
+			if (es.size() >= 16) {
+				std::nth_element(es.begin(), es.begin() + long(es.size() / 2), es.end());
+				const double nmed = es[es.size() / 2] / 0.6931471805599453;
+				const double rob = 10.0 * std::log10((ps / double(es.size()) + 1e-30) / (nmed + 1e-30));
+				if (rob > o.snr_rob) o.snr_rob = rob;
+			}
 		}
 		return o;
 	}

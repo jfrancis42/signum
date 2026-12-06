@@ -186,7 +186,7 @@ inline void chirp_search(const std::vector<float> &buf, const std::vector<float>
 // Stateless decode of a buffer: find the chirp by normalized correlation and decode the frame after it.
 // Returned `consumed` is how many leading samples the caller may drop (through the frame on success, or
 // enough to keep only a frame-sized tail on failure). Safe to run on a worker thread with its OWN Framer.
-struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; double corr = 0; double snr_db = -99; };
+struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; double corr = 0; double snr_db = -99; double snr_rob = -99; };
 // Front-end mitigation before GQTor demod: blank impulsive QRN (time domain) and notch steady narrowband
 // QRM / PLC combs (frequency domain). Both conservative and in-place on a COPY (the caller's buffer is const).
 // Realistic HF is non-Gaussian — impulses and carriers wreck the LDPC's Gaussian-LLR assumption — so without
@@ -204,6 +204,83 @@ inline std::vector<float> rx_mitigate(const std::vector<float> &in)
 	blank_impulses(x.data(), long(x.size()));
 	blank_cw(x.data(), long(x.size()));
 	return x;
+}
+
+// Frequency offset between the two radios (2026-12-05). Every GQTor row is cyclic — each carrier sits on a
+// multiple of 100 Hz and runs on, so a row's last 96 samples repeat its first 24 (the prefix) — and an offset of
+// f Hz turns the analytic signal by 2 pi f 96/fs between the two copies. So the correlation of each prefix with its
+// copy, summed over every row of the burst, reads f unambiguously within +-50 Hz (half the carrier spacing); it is
+// searched over +-40 samples of timing, since under an offset the chirp locks early or late (0.05 ms per Hz). The
+// burst is then turned back on the analytic signal. Without this GQTor lost a third of its speed at 2 Hz and
+// nearly everything from 5 Hz (the simulator, --freq-offset); two real rigs commonly differ by 5-50 Hz.
+// Returns the offset removed (0: none found, or under 0.5 Hz, and buf is untouched). GQTOR_CFO=0 turns it off.
+inline double cfo_fix(Framer &fr, std::vector<float> &buf)
+{
+	static const bool on = [] { const char *e = std::getenv("GQTOR_CFO"); return !e || std::atoi(e) != 0; }();
+	const long n = long(buf.size());
+	if (!on || n < fr.pre_n + 4 * ::gqtor::Phy::kStride) return 0;
+	std::vector<float> tmpl = fr.chirp();
+	double te = 0; for (float v : tmpl) te += double(v) * v;
+	double best = 0; long off = -1;
+	// a lower bar than the decoder's 0.35: under an offset the chirp correlates more weakly, and a false find
+	// costs nothing (the prefixes then do not correlate, below)
+	chirp_search(buf, tmpl, te, fr.pre_n, n - fr.pre_n - 4 * ::gqtor::Phy::kStride, best, off, 0.25);
+	if (best < 0.25 || off < 0) return 0;
+	int nf = 1; while (nf < n) nf <<= 1;
+	std::vector<std::complex<double>> Z(static_cast<size_t>(nf), std::complex<double>(0.0, 0.0));
+	for (long i = 0; i < n; i++) Z[size_t(i)] = std::complex<double>(double(buf[size_t(i)]), 0.0);
+	cwdetail::fft(Z.data(), nf, -1);
+	std::vector<double> psd(static_cast<size_t>(nf / 2), 0.0);   // the buffer's spectrum, for the whole-carrier step below
+	for (int i = 0; i < nf / 2; i++) psd[size_t(i)] = std::norm(Z[size_t(i)]);
+	for (int i = 1; i < nf / 2; i++) Z[size_t(i)] *= 2.0;
+	for (int i = nf / 2 + 1; i < nf; i++) Z[size_t(i)] = 0.0;
+	cwdetail::fft(Z.data(), nf, +1);
+	for (auto &v : Z) v /= double(nf);                       // Z[0..n): the analytic signal
+	const int S = ::gqtor::Phy::kStride, B = ::gqtor::Phy::kBody, C = ::gqtor::Phy::kCP;
+	const long start = off + fr.pre_n;
+	const long rows = std::min<long>((n - start - 48 - S) / S, long(4.0 * fr.fs / S));   // up to 4 s of rows
+	if (rows < 4) return 0;
+	std::complex<double> g_best = 0.0; double m_best = -1, a_best = 1;
+	for (int d = -80; d <= 80; d++) {          // the chirp locks 0.48 samples late or early per Hz: +-80 covers +-160 Hz
+		std::complex<double> g = 0.0; double a = 0;
+		for (long r = 0; r < rows; r++) {
+			const long st = start + r * S + d;
+			if (st < 0 || st + B + C > n) continue;
+			for (int i = 0; i < C; i++) { g += Z[size_t(st + i + B)] * std::conj(Z[size_t(st + i)]); a += std::abs(Z[size_t(st + i + B)]) * std::abs(Z[size_t(st + i)]); }
+		}
+		if (std::abs(g) > m_best) { m_best = std::abs(g); g_best = g; a_best = a; }
+	}
+	// coherence of the prefixes with their copies: about snr/(1+snr) for a burst, ~1/sqrt(products) for noise
+	if (a_best <= 0 || m_best / a_best < 0.05) return 0;
+	double f = std::arg(g_best) * fr.fs / (2.0 * M_PI * double(B));
+	// The prefixes read the offset only modulo the carrier spacing (100 Hz): 100 Hz looks like 0 with every carrier
+	// one slot up. Which whole number of slots (-1, 0, +1: up to +-150 Hz in all) is found from where the band's
+	// edges are: the occupied carriers (500-2600 Hz, moved by the offset) stand above the noise next to them.
+	// Each edge is scored by the power just inside it over the power just outside, in dB; the best of the three wins.
+	{
+		const double bin = fr.fs / double(nf);
+		auto band = [&](double lo, double hi) {
+			const int a = std::max(1, int(lo / bin)), b = std::min(nf / 2 - 1, int(hi / bin));
+			double e = 0; int c = 0; for (int i = a; i <= b; i++) { e += psd[size_t(i)]; c++; }
+			return c ? e / c + 1e-30 : 1e-30;
+		};
+		const double lo0 = ::gqtor::Phy::kF0 - 50.0, hi0 = ::gqtor::Phy::kF0 + 21 * 100.0 + 50.0;   // 450..2650 Hz
+		int best_m = 0; double best_sc = -1e30;
+		for (int m = -1; m <= 1; m++) {
+			const double sh = f + 100.0 * m, lo = lo0 + sh, hi = hi0 + sh;
+			const double sc = 10 * std::log10(band(lo + 10, lo + 90) / band(lo - 90, lo - 10)) + 10 * std::log10(band(hi - 90, hi - 10) / band(hi + 10, hi + 90));
+			if (sc > best_sc) { best_sc = sc; best_m = m; }
+		}
+		f += 100.0 * best_m;
+	}
+	if (std::fabs(f) < 0.5) return 0;
+	const double w = -2.0 * M_PI * f / fr.fs;
+	std::complex<double> ph = 1.0, rot = std::polar(1.0, w);
+	for (long i = 0; i < n; i++) {
+		buf[size_t(i)] = float((Z[size_t(i)] * ph).real()); ph *= rot;
+		if ((i & 4095) == 4095) ph /= std::abs(ph);
+	}
+	return f;
 }
 
 inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out)
@@ -246,12 +323,13 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
-struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; long blanked = 0; };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; long blanked = 0; int lines = 0; double cfo = 0; };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
 inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf_in, int maxblocks)
 {
-	const std::vector<float> buf = rx_mitigate(buf_in);
+	std::vector<float> buf = rx_mitigate(buf_in);
 	const long pre = fr.pre_n, body = fr.frame_body(id), need = pre + body;
 	DecodedBurst r;
+	r.cfo = cfo_fix(fr, buf);
 	if (body <= 0 || long(buf.size()) < need) return r;
 	std::vector<float> tmpl = fr.chirp();
 	double te = 0; for (float v : tmpl) te += double(v) * v;
@@ -278,7 +356,7 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 		                    // must survive for the next decode. Consuming it here stranded the following burst
 		                    // (its blocks carry no chirp of their own), which — with every block wrongly reported
 		                    // ok — made the receiver eat whole bursts and the ARQ window barely advance.
-		Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db;
+		Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob;
 		r.blocks.push_back(std::move(d));
 		pos += body;
 	}
@@ -306,7 +384,26 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	struct Rep { const bool &on; const std::chrono::steady_clock::time_point &t; int &n; size_t len; DecodedBurst &r;
 		~Rep() { if (on) std::fprintf(stderr, "[gqprof] auto %zu samp, %d decodes, %d blocks, id %d, %.1f ms\n", len, n, int(r.blocks.size()), r.id,
 		                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()); } } rep{prof, t0, tries, buf_in.size(), r};
-	const std::vector<float> raw = rx_mitigate(buf_in);
+	std::vector<float> raw0 = rx_mitigate(buf_in);
+	r.cfo = cfo_fix(fr, raw0);
+	// Steady lines (a powerline comb, a carrier) out first, found in the silence before the chirp: the comb
+	// otherwise sums to spikes the blanker takes for static. GQTOR_LINES=0 turns it off.
+	std::vector<float> lc;
+	{
+		static const bool on = [] { const char *e = std::getenv("GQTOR_LINES"); return !e || std::atoi(e) != 0; }();
+		if (on && long(raw0.size()) > 4 * 1024 + long(fr.pre_n)) {
+			std::vector<float> tmpl0 = fr.chirp();
+			double te0 = 0; for (float v : tmpl0) te0 += double(v) * v;
+			double b0 = 0; long o0 = -1;
+			chirp_search(raw0, tmpl0, te0, fr.pre_n, long(raw0.size()) - fr.pre_n, b0, o0);
+			if (b0 >= 0.35 && o0 >= 1024) {
+				lc = raw0;
+				r.lines = cancel_lines(lc.data(), long(lc.size()), o0, 9600.0);
+				if (r.lines == 0) lc.clear();
+			}
+		}
+	}
+	const std::vector<float> &raw = lc.empty() ? raw0 : lc;
 	std::vector<float> blanked;
 	const long nblank = rx_blank_auto(raw, blanked);
 	const std::vector<float> &buf = nblank > 0 ? blanked : raw;
@@ -347,7 +444,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			if (!o.ok) break;
 			if (b == 0 && valid && !valid(o.info, id)) break;   // the first block decides the rung: it must pass the frame check
 			if (b == 0) { r.rho = o.rho; r.gap = o.gap; }
-			Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db;
+			Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob;
 			r.blocks.push_back(std::move(d));
 			pos += body;
 		}

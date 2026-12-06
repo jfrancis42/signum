@@ -65,7 +65,7 @@ int P2Station::gqtor_eff_window()
 	// compute this from the same agreed rung with no signalling; the receiver sizes its burst wait to match.
 	if (w == 0) {
 		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);   // the spacing we send
-		w = (body > 0) ? int(samples(kWindowBurstS) / body) : 1;
+		w = (body > 0) ? int(samples(gqtor_burst_s_) / body) : 1;
 	}
 	if (const char *e = std::getenv("GQTOR_WINDOW")) { int v = std::atoi(e); if (v >= 1) w = v; }
 	if (gqtor_w_cap_ > 0 && w > gqtor_w_cap_) w = gqtor_w_cap_;   // self-adjusting back-off: the policy shrank the window for reliability
@@ -347,13 +347,25 @@ void P2Station::gqtor_note_rho(const signum::gqtor::DecodedBurst &br, bool decod
 void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 {
 	{ bool any = false; for (const auto &d : br.blocks) if (d.ok) any = true; gqtor_note_rho(br, any); }
+	if (br.corr >= 0.6 && std::fabs(br.cfo - gqtor_cfo_) > 2.0) {   // the radios' frequency offset, logged when it moves
+		gqtor_cfo_ = br.cfo;
+		char b[120]; std::snprintf(b, sizeof b, "[gqtor] the peer's signal is %+.1f Hz off ours: correcting it", br.cfo); log(b);
+	}
+	if (br.corr >= 0.6 && (br.lines > 0) != gqtor_lines_) {
+		gqtor_lines_ = br.lines > 0;
+		log(gqtor_lines_ ? "[gqtor] steady lines (a comb or carriers) under the peer's bursts: cancelling " + std::to_string(br.lines) : std::string("[gqtor] no steady lines: line canceller idle"));
+	}
 	if (br.corr >= 0.6 && (br.blanked > 0) != gqtor_blanking_) {
 		gqtor_blanking_ = br.blanked > 0;
 		log(gqtor_blanking_ ? "[gqtor] static crashes in the peer's bursts: blanking them (" + std::to_string(br.blanked) + " samples)" : std::string("[gqtor] no static crashes: blanking idle"));
 	}
 	if (!gqtor_auto() && br.id != gqtor_mode_) return;   // per-burst detection: br.id is the rung the peer chose
+	// On a burst with static crashes blanked, the robust (median) noise: a few crash-hit symbols the decoder
+	// treats as erasures must not set the level (residential +43 %). GQTOR_SNR_MEDIAN=0: always the mean.
+	static const bool med = [] { const char *e = std::getenv("GQTOR_SNR_MEDIAN"); return !e || std::atoi(e) != 0; }();
+	const bool rob = med && br.blanked > 0;
 	std::vector<double> v;
-	for (const auto &d : br.blocks) if (d.ok) v.push_back(d.snr_db);
+	for (const auto &d : br.blocks) if (d.ok) v.push_back(rob ? d.snr_rob : d.snr_db);
 	if (v.empty()) return;
 	std::sort(v.begin(), v.end());
 	const double lo = v[(v.size() - 1) / 2];          // the median block (the lowest read a fade's worst moment as the channel)
@@ -593,17 +605,23 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			gqtor_retx_run_ = 0;                           // window progress: clear the no-progress retransmit run
 			// Probe above the advice after a run of fully-acknowledged bursts (see gqtor_probe_rung_).
 			if (gqtor_sent_len_.empty() && gqtor_auto() && gqtor_probe_on() && gqtor_have_tx() && !cfg_.gqtor_chat) {
-				if (gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_ && gqtor_ok_run_ == 0) gqtor_probe_backoff_ = std::max(1, gqtor_probe_backoff_ / 2);
+				if (gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_) { gqtor_probe_good_++; if (gqtor_ok_run_ == 0) gqtor_probe_backoff_ = std::max(1, gqtor_probe_backoff_ / 2); }
 				if (++gqtor_ok_run_ >= 3 * gqtor_probe_backoff_) {
 					const int up = signum::gqtor::next_rung(gqtor_agreed_, gqtor_mode_, +1);
 					if (up != gqtor_mode_ && (gqtor_peer_advice_ == 0 || signum::gqtor::rung_index(up) > signum::gqtor::rung_index(gqtor_peer_advice_))
 					    && (gqtor_loss_cap_ == 0 || signum::gqtor::rung_index(up) <= signum::gqtor::rung_index(gqtor_loss_cap_))) {
-						gqtor_probe_rung_ = up;
+						gqtor_probe_rung_ = up; gqtor_probe_good_ = 0;
 						log("[gqtor] adapt: " + std::to_string(gqtor_ok_run_) + " clean bursts at rung " + std::to_string(gqtor_mode_) + " -> probing rung " + std::to_string(up) + " (advice " + std::to_string(gqtor_peer_advice_) + ")");
 					}
 					gqtor_ok_run_ = 0;
 				}
 			} else if (!gqtor_sent_len_.empty()) gqtor_ok_run_ = 0;   // part of the burst lost: not a clean burst
+			if (gqtor_sent_len_.empty()) {                   // the whole burst acknowledged: maybe longer bursts
+				if (++gqtor_burst_ok_ >= 3 && gqtor_burst_s_ < gqtor_burst_max()) {
+					gqtor_burst_s_ = std::min(gqtor_burst_max(), gqtor_burst_s_ + 2.0); gqtor_burst_ok_ = 0;
+					log("[gqtor] adapt: 3 clean bursts -> bursts of " + std::to_string(int(gqtor_burst_s_)) + " s");
+				}
+			} else gqtor_burst_lost();
 			if (gqtor_loss_cap_ != 0) {                    // an acknowledged burst: lift the loss cap one rung
 				const int up = signum::gqtor::next_rung(gqtor_agreed_, gqtor_loss_cap_, +1);
 				gqtor_loss_cap_ = (up == gqtor_loss_cap_) ? 0 : up;
@@ -804,6 +822,21 @@ void P2Station::gqtor_rx_poll()
 		// decoded (the W>1 "only ~5 of 8 blocks" bug, reproducible even with zero collisions). Advance rx_fed_
 		// past any run of clearly-quiet leading chunks (energy << the window peak), stopping at the first loud
 		// chunk (the burst) and never within `need` of now, so cap/tail-quiet then size the window from the burst.
+		{   // noise floor from the audio since our own transmission (25 ms chunks), skipping its first 50 ms (a
+			// receiver recovering from our transmit). Falls at once to a quieter window; rises toward a louder one 5 %
+			// per poll, so one silent chunk cannot pin it at zero for good.
+			double wmin = -1;
+			for (int64_t c = gqtor_rx_fed_ + 480; c + 240 <= n_; c += 240) {
+				double e = 0; for (int64_t i = c; i < c + 240; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+				e /= 240.0;
+				if (wmin < 0 || e < wmin) wmin = e;
+			}
+			if (wmin >= 0) {
+				const double t = wmin * 1.1;
+				gqtor_floor_ = (gqtor_floor_ <= 0 || t < gqtor_floor_) ? t : gqtor_floor_ + 0.05 * (t - gqtor_floor_);
+			}
+		}
+		const double floor_p = gqtor_floor_;
 		if (n_ - gqtor_rx_fed_ > need) {
 			const int64_t chunk = std::max<int64_t>(240, int64_t(body) / 4);
 			double peak = 0;
@@ -815,13 +848,14 @@ void P2Station::gqtor_rx_poll()
 				int64_t f = gqtor_rx_fed_;
 				while (f + chunk <= n_ - need) {
 					double e = 0; for (int64_t i = f; i < f + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
-					if (e > peak / 16.0) break;          // loud chunk: the burst starts here
+					if (e - floor_p * double(chunk) > (peak - floor_p * double(chunk)) / 16.0) break;   // loud above the floor: the burst starts here
 					f += chunk;
 				}
 				// keep one chunk in front of the first loud one: the chirp can begin late in a chunk that is not yet
 				// loud enough to count, and skipping it started the window inside the chirp, which the correlator
 				// (it needs the whole chirp) then missed: ~1 burst or ack in 4 lost on a clean channel at SL12
-				gqtor_rx_fed_ = std::max(gqtor_rx_fed_, f - chunk);
+				// and at least 0.15 s: the steady-line canceller finds its lines in this silence before the chirp
+				gqtor_rx_fed_ = std::max(gqtor_rx_fed_, f - std::max<int64_t>(chunk, samples(0.15)));
 			}
 		}
 		const int64_t avail = n_ - gqtor_rx_fed_;
@@ -833,9 +867,9 @@ void P2Station::gqtor_rx_poll()
 			const int64_t tail0 = std::max(gqtor_rx_fed_, n_ - std::min<int64_t>(body, samples(0.1)));
 			for (int64_t i = gqtor_rx_fed_; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; eall += v * v; }
 			for (int64_t i = tail0; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; etail += v * v; }
-			const double rall = std::sqrt(eall / double(std::max<int64_t>(1, avail)));
-			const double rtail = std::sqrt(etail / double(std::max<int64_t>(1, n_ - tail0)));
-			burst_done = (rall > 1e-6) && (rtail < 0.3 * rall);      // tail quiet => the sender's burst ended
+			const double pall = eall / double(std::max<int64_t>(1, avail)) - floor_p;
+			const double ptail = etail / double(std::max<int64_t>(1, n_ - tail0)) - floor_p;
+			burst_done = (pall > 1e-9) && (ptail < 0.09 * pall);      // tail back at the floor => the sender's burst ended
 		}
 		// A transmission is one chirp + at most W blocks (the ARQ send window), then the sender stops to listen
 		// (half-duplex). The burst is therefore certainly complete once chirp + W blocks are buffered, so decode
@@ -843,7 +877,7 @@ void P2Station::gqtor_rx_poll()
 		// receiver wait ~33 s per decode whenever tail-quiet failed, so cumulative acks crawled back and the send
 		// window barely advanced (~once/33 s); sizing the cap to the real max burst makes it decode once per burst.
 		const int win = gqtor_eff_window();
-		const bool cap = gqtor_auto() ? avail >= int64_t(gqtor_fr_.pre_n) + std::max<int64_t>(samples(kWindowBurstS), maxbody) + maxbody
+		const bool cap = gqtor_auto() ? avail >= int64_t(gqtor_fr_.pre_n) + std::max<int64_t>(samples(std::max(kWindowBurstS, gqtor_burst_max())), maxbody) + maxbody
 		                              : avail >= need + int64_t(std::max(0, win - 1)) * body + body / 4;
 		if (avail >= need && (burst_done || cap)) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;

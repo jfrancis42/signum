@@ -376,7 +376,12 @@ void P2Station::handle(const Event &e)
 							log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> next burst at rung " + std::to_string(lo) + " or below");
 						}
 						gqtor_ok_run_ = 0;
-						if (gqtor_probe_rung_ != 0 && signum::gqtor::rung_index(gqtor_mode_) >= signum::gqtor::rung_index(gqtor_probe_rung_)) {
+						gqtor_burst_lost();
+						if (gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_ && gqtor_probe_good_ >= 2) {
+							log("[gqtor] adapt: a loss at probe rung " + std::to_string(gqtor_mode_) + " after " + std::to_string(gqtor_probe_good_) + " clean bursts: keeping it");
+							gqtor_probe_good_ = 0;
+						} else if (gqtor_probe_rung_ != 0 && signum::gqtor::rung_index(gqtor_mode_) >= signum::gqtor::rung_index(gqtor_probe_rung_)) {
+							gqtor_probe_good_ = 0;
 							const bool above = gqtor_peer_advice_ == 0 || signum::gqtor::rung_index(lo) > signum::gqtor::rung_index(gqtor_peer_advice_);
 							gqtor_probe_rung_ = (lo != gqtor_mode_ && above) ? lo : 0;
 							gqtor_probe_backoff_ = std::min(16, gqtor_probe_backoff_ * 2);
@@ -682,7 +687,7 @@ void P2Station::disconnect_quiet()
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
-	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = 0; gqtor_probe_backoff_ = 1;
+	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_burst_s_ = kWindowBurstS; gqtor_burst_ok_ = 0; gqtor_floor_ = 0; gqtor_lines_ = false; gqtor_cfo_ = 0;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
 	gqtor_calling_ = false; gqtor_direct_ = false; gqtor_scan_stop();   // the scanner restarts by itself in Listen
 	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)

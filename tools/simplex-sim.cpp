@@ -118,6 +118,67 @@ struct Direction {
 	}
 };
 
+// --- what the two RADIOS do to a transmission, before the band (2026-12-05): a frequency offset between them
+// (each rig's dial and reference differ: a few Hz with TCXOs, 50+ Hz without), and a difference between the two
+// sound-card clocks (tens of ppm). The offset shifts the analytic signal (a 127-tap Hilbert FIR, the real part
+// delayed to match) by f Hz. The clock difference is a fractional delay that grows by ppm*1e-6 samples per sample
+// while the station is keyed and restarts at key-up: inside a burst the receiver sees the content stretched or
+// squeezed, which is what a clock error does; between bursts the receiver re-syncs on the next chirp anyway.
+struct Radio {
+	double fs, f_off, ppm;
+	static constexpr int kTaps = 127, kMid = kTaps / 2;
+	std::vector<double> hil, hist;                 // Hilbert taps, input history
+	int hpos = 0;
+	double ph = 0;
+	std::vector<double> dl; long dw = 0;           // delay line (clock difference)
+	double delay = 0;
+	bool was_keyed = false;
+	Radio(double fs_, double f_, double ppm_) : fs(fs_), f_off(f_), ppm(ppm_), hil(kTaps, 0.0), hist(kTaps, 0.0), dl(4096, 0.0)
+	{
+		for (int k = 0; k < kTaps; k++) {
+			const int m = k - kMid;
+			if (m % 2 == 0) continue;
+			const double w = 0.54 - 0.46 * std::cos(2 * M_PI * k / (kTaps - 1));   // Hamming
+			hil[size_t(k)] = 2.0 / (M_PI * m) * w;
+		}
+	}
+	bool active() const { return f_off != 0 || ppm != 0; }
+	void process(float *buf, int n, bool keyed)
+	{
+		if (!active()) return;
+		if (keyed && !was_keyed) delay = 0;
+		was_keyed = keyed;
+		const double base = 8.0;                   // so the delay can move either way
+		for (int i = 0; i < n; i++) {
+			double x = buf[i];
+			if (ppm != 0) {                        // fractional delay, cubic (Catmull-Rom)
+				dl[size_t(dw & 4095)] = x;
+				const double d = base + delay;
+				const double pos = double(dw) - d;
+				const long i0 = long(std::floor(pos));
+				const double t = pos - double(i0);
+				auto at = [&](long j) { return dl[size_t(j & 4095)]; };
+				const double p0 = at(i0 - 1), p1 = at(i0), p2 = at(i0 + 1), p3 = at(i0 + 2);
+				x = p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+				dw++;
+				if (keyed) delay += ppm * 1e-6;
+				if (delay > 6.0) delay = 6.0; else if (delay < -6.0) delay = -6.0;
+			}
+			if (f_off != 0) {                      // single-sideband shift of the analytic signal
+				hist[size_t(hpos)] = x;
+				double q = 0;
+				for (int k = 0; k < kTaps; k++) q += hil[size_t(k)] * hist[size_t((hpos - k + kTaps) % kTaps)];
+				const double re = hist[size_t((hpos - kMid + kTaps) % kTaps)];
+				hpos = (hpos + 1) % kTaps;
+				x = re * std::cos(ph) - q * std::sin(ph);
+				ph += 2 * M_PI * f_off / fs;
+				if (ph > M_PI) ph -= 2 * M_PI;
+			}
+			buf[i] = float(x);
+		}
+	}
+};
+
 int main(int argc, char **argv)
 {
 	std::string aout, ain, bout, bin, pname = "clean";
@@ -128,7 +189,8 @@ int main(int argc, char **argv)
 	bool no_multipath = false, no_qrn = false, no_cw = false, no_comb = false;
 	double doppler = -1, qrn_eps = -1, qrn_gamma = 0;
 	std::vector<std::pair<double, double>> cws;   // extra in-band carriers: (Hz, amplitude x signal RMS)
-	int lookahead = 128;                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
+	int lookahead = 128;
+	double f_off = 0, ppm = 0;                    // radio frequency offset (Hz) and clock difference (ppm), A->B; B->A gets the opposite                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
 	auto need = [&](int &i) -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "missing value after %s\n", argv[i]); std::exit(2); } return argv[++i]; };
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -149,6 +211,8 @@ int main(int argc, char **argv)
 		else if (a == "--no-cw") no_cw = true;
 		else if (a == "--no-comb") no_comb = true;
 		else if (a == "--doppler") doppler = std::atof(need(i));
+		else if (a == "--freq-offset") f_off = std::atof(need(i));
+		else if (a == "--ppm") ppm = std::atof(need(i));
 		else if (a == "--qrn") { const char *v = need(i); if (std::sscanf(v, "%lf,%lf", &qrn_eps, &qrn_gamma) != 2) { std::fprintf(stderr, "--qrn EPS,GAMMA\n"); return 2; } }
 		else if (a == "--cw") { const char *v = need(i); double hz, amp; if (std::sscanf(v, "%lf,%lf", &hz, &amp) != 2) { std::fprintf(stderr, "--cw HZ,AMP\n"); return 2; } cws.push_back({hz, amp}); }
 		else if (a == "--lookahead") lookahead = std::atoi(need(i));
@@ -167,6 +231,8 @@ int main(int argc, char **argv)
 			    "  --scale S        int16<->float divisor (default 8000)   --seed H  RNG seed\n"
 			    "  atmosphere overrides (on top of --preset, which may be clean):\n"
 			    "  --no-multipath   no fading paths   --doppler HZ  every path's Doppler spread\n"
+			    "  --freq-offset HZ the two radios differ by HZ (A->B +HZ, B->A -HZ); any build\n"
+			    "  --ppm N          the two sound-card clocks differ by N ppm (A->B +N, B->A -N); any build\n"
 			    "  --qrn EPS,GAMMA  impulsive noise (Class-A: fraction EPS of samples GAMMA x the floor power)   --no-qrn\n"
 			    "  --cw HZ,AMP      add a steady carrier (AMP x the signal RMS; repeatable)   --no-cw  drop the preset's\n"
 			    "  --no-comb        drop the preset's power-line comb (it is anchored to the SIGNAL RMS, so it stays\n"
@@ -227,6 +293,9 @@ int main(int argc, char **argv)
 	Direction dirBA(fs, scale, snr, seed ^ 0x9E3779B97F4A7C15ull);                        // B -> A
 #endif
 
+	Radio radAB(fs, f_off, ppm), radBA(fs, -f_off, -ppm);
+	if (radAB.active()) std::fprintf(stderr, "[simplex-sim] radios: frequency offset %.1f Hz, clock difference %.1f ppm\n", f_off, ppm);
+
 	// Open order mirrors signum and hfsim-bridge: read each station's TX (O_RDONLY) first — this unblocks
 	// the station's blocking open of its --audio-out — then open each station's RX for writing.
 	const int aout_fd = ::open(aout.c_str(), O_RDONLY);
@@ -276,6 +345,8 @@ int main(int argc, char **argv)
 			bf[i] = b_onair ? float(btx[i]) / float(scale) : 0.f;
 		}
 		double _apre = 0, _atxpk = 0; { static const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr; if (ldbg && a_onair) { for (int i = 0; i < blk; i++) { double a = std::fabs((double)af[i]); if (a > _apre) _apre = a; double t = std::fabs((double)atx[i]); if (t > _atxpk) _atxpk = t; } } }
+		radAB.process(af.data(), blk, a_onair);   // the radios' offset / clock difference, before the band
+		radBA.process(bf.data(), blk, b_onair);
 		dirAB.process(af.data(), blk);   // A's signal propagates toward B (always, to advance the fade clock)
 		dirBA.process(bf.data(), blk);   // B's signal propagates toward A
 		{ static const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr; static int _dn = 0; if (ldbg && a_onair && _dn < 30) { double post = 0; for (int i = 0; i < blk; i++) { double a = std::fabs((double)af[i]); if (a > post) post = a; } std::fprintf(stderr, "[lvl atxpk=%.0f af_pre=%.3f af_post=%.3f ->int16=%.0f]\n", _atxpk, _apre, post, post * scale); _dn++; } }

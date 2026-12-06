@@ -95,7 +95,9 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   [Performance](#performance--measured-in-the-simulator-not-yet-on-air) was
   measured with it set. It becomes the default once it has been tested on air.
 - **`GQWindow N`** fixes the number of blocks per burst (testing); `GQWindow 0`, the
-  default, sizes each burst to about 4 s of blocks at its level (up to 40).
+  default, sizes each burst from the channel: about 4 s of blocks at its level, growing
+  by 2 s after every 3 bursts acknowledged in full, up to 8 s, and back to 4 s as soon
+  as a burst loses a block (up to 40 blocks either way).
 - **Chat mode** (`GQChat 1`, or the **GQChat** toggle on the Configure tab; off by
   default): a low-latency profile for interactive keyboard-to-keyboard work. When on,
   an upgraded link is held at a **robust** rung (good sensitivity, lower latency)
@@ -282,10 +284,44 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   byte stream as P3, system sequences included, so an encrypted or signed link stays
   encrypted across the upgrade (and a handshake that started on P3 can finish on
   GQTor). Text queued but not yet sent on P3 moves to GQTor at the upgrade.
-- **Impulse blanking and per-symbol noise weighting are opt-in** (`GQTOR_BLANK=1`,
-  `GQTOR_ROWNOISE=1`). Both were measured on the simulator's static-noise presets
-  and neither gained throughput; the blanker cost the clean channel a third until
-  it was made safe at burst edges.
+- **Impulse blanking when a burst is impulsive.** The receiver zeroes static
+  crashes at 4× the local level, but only in a burst where more than 0.5 % of the
+  samples are crashes; otherwise it leaves the burst alone, so a clean channel never
+  pays for it (`GQTOR_BLANK=0|1` forces it off or on). Per-symbol noise weighting
+  stays opt-in (`GQTOR_ROWNOISE=1`): it gained nothing in simulation.
+- **Burst length from the channel.** Every burst has a fixed cost (the chirp, the
+  turnaround, the ack), so on a steady channel longer bursts are faster, and on a
+  fading one shorter bursts lose less. Bursts start at about 4 s of data, grow by
+  2 s after every 3 fully acknowledged bursts up to 8 s, and drop back to 4 s at the
+  first lost block (`GQTOR_BURST_MAX=4` holds them at 4 s). Clean channel +5–6 %,
+  the fading channels unchanged.
+- **Probing above the advice.** The level the receiver advises carries a margin of
+  about 9 dB. After 3 clean bursts the sender tries the next level up; a probe that
+  fails is abandoned, and the next probe waits twice as long. A probe level that has
+  carried 2 clean bursts survives one loss, since under static the losses come at
+  random and the faster level still wins (`GQTOR_PROBE=0` turns probing off).
+  Over 3 runs each: residential +16 %, noisy urban +23 %, NVIS +9 %, others unchanged.
+- **Frequency offset between the radios, up to ±150 Hz.** Every GQTor symbol is
+  cyclic (each carrier sits on a multiple of 100 Hz, so a symbol's last 96 samples
+  repeat its first 24), and an offset turns the signal by a fixed angle between the
+  two copies. The receiver reads that angle from every symbol of the burst, which
+  gives the offset modulo 100 Hz to a few hundredths of a hertz. It then finds the
+  whole number of 100 Hz steps from where the band's edges are, and turns the burst
+  back before decoding. Inside each block, the phase drift shared by all carriers
+  (what is left of the offset, or a steady Doppler shift) is measured from the pilots
+  and taken out too. Without this, 2 Hz cost a third of the speed, 5 Hz 40 % of the
+  text, and 10 Hz or more broke the link (simulator, `--freq-offset`). `GQTOR_CFO=0`
+  and `GQTOR_CPE=0` turn the two parts off. A difference of up to 100 ppm between
+  the two sound cards' clocks did no harm.
+- **Steady lines removed (simulator only so far).** A power-line comb or an idle
+  carrier is found in the silence before the other station's chirp, fitted over
+  the whole burst and subtracted. On single bursts under the simulator's urban comb
+  this took SL9 and SL10 from no blocks to all of them; over whole links it has not
+  shown a gain yet (`GQTOR_LINES=0` turns it off).
+- **End of the other station's burst judged above the noise floor.** The receiver
+  decides a burst has ended when its last 0.1 s falls back to the quietest level
+  heard since its own transmission, not to silence: a loud comb or a low SNR made
+  the old test wait for a safety cap of 8 s or more per turn.
 - **Timing advance.** Each symbol is demodulated half its guard interval (1.25 ms)
   early. With multipath the chirp can lock onto a later path; starting early keeps
   every path inside the guard (64-QAM under 2-path fading went from 50 % to ~100 %

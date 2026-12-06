@@ -80,6 +80,16 @@ signum-simplex start --preset residential --sim-args "--no-multipath"   # its no
 | `--qrn EPS,GAMMA` / `--no-qrn` | impulsive noise: a fraction EPS of samples at GAMMA times the floor power / none |
 | `--cw HZ,AMP` / `--no-cw` | add a steady carrier, AMP times the signal RMS (repeatable) / drop the preset's |
 | `--lookahead N` | the channel's Hilbert-transform lookahead in samples (default 128, 13 ms of delay) |
+| `--no-comb` | drop the preset's power-line comb |
+| `--freq-offset HZ` | the two radios differ by HZ: A's signal reaches B HZ high, B's reaches A HZ low (any build, `clean` included) |
+| `--ppm N` | the two sound-card clocks differ by N ppm, the same way round (any build) |
+
+`--freq-offset` and `--ppm` model the two radios, not the band, so they work
+in a plain build too. Real rigs differ by a few Hz (with TCXOs) to 50 Hz or
+more; sound cards by tens of ppm. Before 2026-12-05 every simulated link had
+both radios on exactly the same frequency, and GQTor turned out to have no
+frequency-offset correction at all: 5 Hz cost it 40 % of the text and 10 Hz
+broke it.
 
 The lookahead matters whenever the channel fades: the fading needs the
 signal's quadrature part, which needs a few milliseconds of signal *after*

@@ -56,13 +56,11 @@ void P2Station::send_text(const std::string &t)
 		log("[txqdbg] host text total " + std::to_string(pstats_.tx_text) + " (+" + std::to_string(t.size()) + ", state " + std::to_string(int(state_)) + ", txq " + std::to_string(txq_.size()) + "): '" + dbg_esc(t.substr(0, 30)) + "'");
 	if (gqtor_active_) {   // GQTor carries the host text when engaged
 		if (std::getenv("SIGNUM_TXQDBG")) { static size_t dn = 0; if (dn < 3 || (pstats_.tx_text / 1000) != ((pstats_.tx_text - t.size()) / 1000)) { dn++; log("[txqdbg] host text to GQTor: +" + std::to_string(t.size()) + " (total host " + std::to_string(pstats_.tx_text) + ") '" + dbg_esc(t.substr(0, 30)) + "'"); } }
-		gqtor_plain_ += t;
-		// Kick a send of the newly queued text, but only if one is not already pending: a saturating host feed
-		// calls this per chunk, and an un-deduped kick piled thousands of identical EV_GQTOR_TX(-2) events into
-		// events_, making schedule()'s O(N) ordered insert O(N^2) and freezing the audio loop. One pending kick
-		// flushes the whole gqtor_tx_pending_ buffer, so further text just appends and rides that kick (or the
-		// ARQ cadence). Cleared when the kick is handled (p2_station_8) or the burst goes out.
-		if (gqtor_conn_ && !gqtor_waiting_ && !gqtor_kick_pending_) { gqtor_kick_pending_ = true; schedule(n_ + samples(0.05), EV_GQTOR_TX, -2, 0); }
+		// The same run-length-coded stream as P3 (rle_tx_), flushed at once: an idle GQTor link would otherwise
+		// hold the last run forever, and its deflate layer compresses runs anyway.
+		gqtor_plain_ += rle_tx_.feed(t);
+		gqtor_plain_ += rle_tx_.flush();
+		gqtor_kick();
 		return;
 	}
 	if (state_ == ST_P1) { p1_->send_text(t); return; }

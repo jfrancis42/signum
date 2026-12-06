@@ -61,12 +61,12 @@ public:
 
 	// a transmit waveform carrying MANY blocks behind ONE chirp: [chirp] + [block0][block1]... Amortises the
 	// 100 ms preamble across the burst (the high-rung throughput win). One info vector per block.
-	std::vector<float> make_tx_multi(int id, const std::vector<std::vector<uint8_t>> &infos)
+	std::vector<float> make_tx_multi(int id, const std::vector<std::vector<uint8_t>> &infos, int pilotP = 0)
 	{
 		if (infos.empty()) return {};
 		std::vector<float> body;
 		for (const auto &info : infos) {
-			std::vector<float> f = codec.encode(id, info);
+			std::vector<float> f = codec.encode(id, info, pilotP);
 			if (f.empty()) return {};
 			body.insert(body.end(), f.begin(), f.end());
 		}
@@ -85,15 +85,19 @@ public:
 	// number of samples in a frame (chirp + codec body) for a mode-id
 	// A block's length in samples. Memoised: computing it modulates a whole dummy block, and the receiver asks
 	// for every agreed rung on every poll (per-burst detection) — uncached that took a full core, 2026-12-05.
-	int frame_body(int id)
+	// pilotP: 0 = the rung's own pilot spacing, Codec::kDenseP = the dense one (a longer block).
+	int frame_body(int id, int pilotP = 0)
 	{
-		if (id >= 0 && id < int(body_cache_.size()) && body_cache_[size_t(id)] >= 0) return body_cache_[size_t(id)];
+		const int slot = id * 2 + (pilotP > 0 ? 1 : 0);
+		if (id >= 0 && slot < int(body_cache_.size()) && body_cache_[size_t(slot)] >= 0) return body_cache_[size_t(slot)];
 		std::vector<uint8_t> d(size_t(std::max(0, codec.info_bits(id))), 0);
-		const int n = int(codec.encode(id, d).size());
-		if (id >= 0 && id < int(body_cache_.size())) body_cache_[size_t(id)] = n;
+		const int n = int(codec.encode(id, d, pilotP).size());
+		if (id >= 0 && slot < int(body_cache_.size())) body_cache_[size_t(slot)] = n;
 		return n;
 	}
-	std::array<int, 64> body_cache_ = [] { std::array<int, 64> a{}; a.fill(-1); return a; }();
+	// the longest a block of this rung can be (dense pilots): for sizing receive windows
+	int frame_body_max(int id) { return std::max(frame_body(id), frame_body(id, Codec::kDenseP)); }
+	std::array<int, 128> body_cache_ = [] { std::array<int, 128> a{}; a.fill(-1); return a; }();
 	int info_bits(int id) { return codec.info_bits(id); }
 };
 
@@ -202,6 +206,23 @@ inline std::vector<float> rx_mitigate(const std::vector<float> &in)
 	return x;
 }
 
+// Automatic impulse blanking (2026-12-05): the local-threshold blanker (impulse_blank.hpp) on every burst. It acts
+// only on short runs over 8x the local robust level, which a GQTor signal (peak ~4x RMS, fading or not) never
+// reaches, so on a channel without static it changes nothing; with static crashes it zeroes them before the FFT,
+// where one crash would otherwise smear across every carrier of its symbol. Receiver only: nothing is signalled.
+// Returns the number of samples blanked (0: `out` is not touched). OFF by default (GQTOR_BLANK=1 turns it on):
+// through the simulator (2026-12-05) it never helped GQTor — residential 20 dB went 12.9k -> 8.3k cpm with it, and
+// NVIS / noisy urban were no better — so it stays an experiment until a detector earns it.
+inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out)
+{
+	static const bool off = std::getenv("GQTOR_BLANK") == nullptr;
+	if (off || in.empty()) return 0;
+	out = in;
+	const long n = blank_impulses_auto(out.data(), long(out.size()), 8.0, 192, 24, true);
+	if (n == 0) out.clear();
+	return n;
+}
+
 inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 {
 	const std::vector<float> buf = rx_mitigate(buf_in);
@@ -225,7 +246,7 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
-struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; };   // id = the rung the burst decoded at (for rung-change trial-decode)
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; long blanked = 0; };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
 inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf_in, int maxblocks)
 {
 	const std::vector<float> buf = rx_mitigate(buf_in);
@@ -272,8 +293,10 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 // burst with no handshake (a SWITCH handshake lost to a fade left the two ends on different rungs, 2026-12-05).
 // `valid(info, id)`: the frame check (CRC) a block must also pass for its rung to be accepted — LDPC convergence
 // alone let a wrong rung "decode" a block (the codes of neighbouring rungs share structure), 2026-12-05.
+// dense_first: try the dense pilot spacing first (the receiver asked for it); the other spacing is tried too, but
+// only on the first candidate rung (the peer's last), so a burst that decodes nowhere costs one extra decode.
 inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,
-                                           const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {})
+                                           const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {}, bool dense_first = false)
 {
 	DecodedBurst r;
 	if (ids.empty()) return r;
@@ -283,10 +306,14 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	struct Rep { const bool &on; const std::chrono::steady_clock::time_point &t; int &n; size_t len; DecodedBurst &r;
 		~Rep() { if (on) std::fprintf(stderr, "[gqprof] auto %zu samp, %d decodes, %d blocks, id %d, %.1f ms\n", len, n, int(r.blocks.size()), r.id,
 		                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()); } } rep{prof, t0, tries, buf_in.size(), r};
-	const std::vector<float> buf = rx_mitigate(buf_in);
+	const std::vector<float> raw = rx_mitigate(buf_in);
+	std::vector<float> blanked;
+	const long nblank = rx_blank_auto(raw, blanked);
+	const std::vector<float> &buf = nblank > 0 ? blanked : raw;
+	r.blanked = nblank;
 	const long pre = fr.pre_n;
 	long minbody = 0;
-	for (int id : ids) { const long b = fr.frame_body(id); if (b > 0 && (minbody == 0 || b < minbody)) minbody = b; }
+	for (int id : ids) { const long b = std::min(fr.frame_body(id), fr.frame_body(id, Codec::kDenseP)); if (b > 0 && (minbody == 0 || b < minbody)) minbody = b; }
 	if (minbody <= 0 || long(buf.size()) < pre + minbody) { r.id = ids.front(); return r; }
 	std::vector<float> tmpl = fr.chirp();
 	double te = 0; for (float v : tmpl) te += double(v) * v;
@@ -296,22 +323,30 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); return r; }
 	static const long adv = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
 	const long start = bestoff + pre;
-	for (int id : ids) {
-		const long body = fr.frame_body(id);
+	std::vector<std::pair<int, int>> cand;                 // (rung, pilot spacing)
+	const int first = dense_first ? Codec::kDenseP : 0, other = dense_first ? 0 : Codec::kDenseP;
+	for (size_t i = 0; i < ids.size(); i++) { cand.push_back({ids[i], first}); if (i == 0) cand.push_back({ids[i], other}); }
+	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++)
+	for (const auto &c : cand) {
+		const std::vector<float> &buf = pass == 0 && nblank > 0 ? blanked : raw;   // pass 1: the blanker changed something and nothing decoded: try the raw audio
+		const int id = c.first, P = c.second;
+		const long body = fr.frame_body(id, P);
 		if (body <= 0 || start + body > long(buf.size())) continue;
 		long pos = start;
 		for (int b = 0; b < maxblocks; b++) {
 			if (pos + body > long(buf.size())) break;
 			const long w0 = std::max(0L, pos - adv);
 			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
-			auto o = fr.codec.decode(id, std::move(win)); tries++;
+			auto o = fr.codec.decode(id, std::move(win), P); tries++;
+			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			if (!o.ok) break;
 			if (b == 0 && valid && !valid(o.info, id)) break;   // the first block decides the rung: it must pass the frame check
+			if (b == 0) { r.rho = o.rho; r.gap = o.gap; }
 			Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db;
 			r.blocks.push_back(std::move(d));
 			pos += body;
 		}
-		if (!r.blocks.empty()) { r.id = id; r.consumed = pos; return r; }
+		if (!r.blocks.empty()) { r.id = id; r.pilotP = P; r.consumed = pos; if (pass == 1) r.blanked = 0; return r; }
 	}
 	r.consumed = start;                                  // the chirp, but no rung decoded its first block: skip past the chirp
 	return r;

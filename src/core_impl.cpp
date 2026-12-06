@@ -396,6 +396,7 @@ void CoreImpl::crypto_init(const std::string &version)
 	crypto_.link.modem_abort = [this]() { st().abort_link(); };
 	crypto_.link.modem_unsent = [this]() { return st().tx_unsent(); };
 	crypto_.link.modem_sending = [this]() { return st().sending(); };
+	crypto_.link.gqtor_ids = [this]() { return st().allow_gqtor() ? signum::gqtor::supported_ids(st().gqtor_max()) : std::vector<int>{}; };
 	crypto_.link.modem_break_in = [this]() { return st().changeover_key(fmodem::P1Station::KEY_BK); };
 	crypto_.link.modem_changeover = [this]() { return st().changeover_key(fmodem::P1Station::KEY_CHO); };
 	crypto_.link.log = [this](const std::string &l) { log_line("[crypto] " + l + "\n", last_t_); };

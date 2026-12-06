@@ -43,12 +43,20 @@ inline const std::vector<ModeDef> &registry()
 		{11, 2, 50, 1, 1.0 / 12, "weak", "SL2 deep ~-19dB"},
 		{1, 2, 50, 1, 1.0 / 6, "weak", "SL3 robust ~-16dB"},
 		{2, 4, 100, 1, 1.0 / 4, "weak", "SL4 robust"},
-		{3, 8, 100, 1, 1.0 / 2, "general", "SL5"},
-		{4, 12, 100, 2, 1.0 / 2, "general", "SL6"},
-		{5, 16, 100, 2, 3.0 / 4, "general", "SL7"},
-		{6, 18, 100, 4, 1.0 / 2, "general", "SL8 ~P3", 2},
-		{7, 18, 100, 4, 3.0 / 4, "fast", "SL9 ~P4", 2},
-		{8, 18, 100, 6, 2.0 / 3, "fast", "SL10", 3},
+		// SL5-SL10 use the whole band (22 carriers) since 2026-12-05. Measured through the burst decoder (30 blocks
+		// a point, white noise and residential fading): with only 8-18 carriers a fade took out much of a block —
+		// the old 8-carrier SL5 was LESS reliable under fading than the faster SL6 — and the narrow rungs left band
+		// unused. 22-carrier BPSK 1/4 holds where the old SL5 did in noise (-6 dB) and 2 dB lower under fading,
+		// a third faster; QPSK 1/2 is 2-4 dB more robust than the old SL7 at its speed; 16-QAM 1/2 is 21% faster
+		// than the old SL8 at the same threshold. (QPSK 2/3 lost to 16-QAM 1/2 under fading and was left out.)
+		// SL5/SL6 carry two codewords a block: one 1080-bit codeword at rate 1/4 left 270 bits, of which the 80-bit
+		// frame header and CRC took 30%.
+		{3, 22, 100, 1, 1.0 / 4, "general", "SL5", 2},
+		{4, 22, 100, 1, 1.0 / 2, "general", "SL6", 2},
+		{5, 22, 100, 2, 1.0 / 2, "general", "SL7", 2},
+		{6, 22, 100, 4, 1.0 / 2, "general", "SL8 ~P3", 2},
+		{7, 22, 100, 4, 3.0 / 4, "fast", "SL9 ~P4", 2},
+		{8, 22, 100, 6, 2.0 / 3, "fast", "SL10", 3},
 		{9, 20, 100, 6, 0.83, "fast", "SL11", 3},
 		{10, 22, 100, 6, 0.85, "fast", "SL12", 4},
 		// The last field: LDPC codewords per block, sharing one pilot grid (Phy::slot interleaves them). Shared
@@ -132,16 +140,19 @@ inline const RungSnr *rung_snr(int id)
 {
 	static const RungSnr t[] = {
 		{99, 0}, {99, 0}, {99, 0}, {99, 0},            // SL1-4: not in the data ladder
-		{9.0, 6.0},                                     // SL5
-		{12.0, 9.8},                                    // SL6
-		{16.0, 12.1},                                   // SL7
-		{20.0, 12.4},                                   // SL8  (K = 2)
-		{24.0, 13.2},                                   // SL9  (K = 2)
-		{28.0, 13.2},                                   // SL10 (K = 3)
-		{32.0, 14.1},                                   // SL11 (K = 3)
-		{32.0, 13.7},                                   // SL12 (K = 4: holds 2 dB lower than K = 1)
-		{36.0, 14.3},                                   // SL13 (256-QAM r 3/4, K = 4)
-		{38.0, 14.0},                                   // SL14 (256-QAM r 0.85, K = 4)
+		// Re-measured 2026-12-05 (30 blocks a point, rungsweep) after the 22-carrier SL5-SL10 and the Newman
+		// pilots: the lower peak-to-average put the data ~4-5 dB closer to the peak, so the old offsets (13-14 dB
+		// on the fast rungs) had the advice ~4 dB too cautious.
+		{8.0, 8.2},                                     // SL5  (22 carriers, BPSK 1/4)
+		{10.0, 9.0},                                    // SL6  (BPSK 1/2)
+		{12.0, 9.0},                                    // SL7  (QPSK 1/2, K = 2)
+		{18.0, 9.6},                                    // SL8  (16-QAM 1/2, K = 2)
+		{22.0, 9.8},                                    // SL9  (16-QAM 3/4, K = 2)
+		{24.0, 9.1},                                    // SL10 (64-QAM 2/3, K = 3)
+		{28.0, 9.3},                                    // SL11 (K = 3)
+		{28.0, 9.5},                                    // SL12 (K = 4)
+		{32.0, 9.6},                                    // SL13 (256-QAM r 3/4, K = 4)
+		{34.0, 9.6},                                    // SL14 (256-QAM r 0.85, K = 4)
 	};
 	const int i = rung_index(id);
 	return (i >= 0 && i < int(sizeof t / sizeof t[0])) ? &t[i] : nullptr;

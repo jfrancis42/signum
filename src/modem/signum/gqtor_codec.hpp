@@ -73,26 +73,30 @@ public:
 	int info_bits(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).k * m->cws : 0; }
 
 	// one frame of k info bits (each 0/1 in a byte) -> transmit waveform; empty if id unknown.
-	std::vector<float> encode(int id, const std::vector<uint8_t> &info)
+	// pilotP: data rows between pilot rows; 0 = the rung's own spacing (ModeDef.pilot). A burst may use a denser
+	// spacing on a fast-fading channel (kDenseP); both ends must decode with the spacing it was sent with.
+	static constexpr int kDenseP = 2;
+	int spacing(int id, int pilotP) const { const ModeDef *m = mode(id); return pilotP > 0 ? pilotP : (m ? pilot_override(m->pilot) : 6); }
+	std::vector<float> encode(int id, const std::vector<uint8_t> &info, int pilotP = 0)
 	{
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
-		phy_.nc = m->carriers; phy_.pilotP = pilot_override(m->pilot);
+		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, m->cws);
 	}
 
-	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; };   // snr_db: see Phy::RxOut
+	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double rho = -1; int gap = 0; };   // snr_db, rho, gap: see Phy::RxOut
 
 	// received waveform -> frame at the given rung.
-	Rx decode(int id, std::vector<float> y)
+	Rx decode(int id, std::vector<float> y, int pilotP = 0)
 	{
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
-		phy_.nc = m->carriers; phy_.pilotP = pilot_override(m->pilot);
+		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws);
-		return {o.ok, o.iters, o.info, o.snr_db};
+		return {o.ok, o.iters, o.info, o.snr_db, o.rho, o.gap};
 	}
 
 	const ModeDef *mode_of(int id) const { return mode(id); }

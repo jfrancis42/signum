@@ -218,6 +218,7 @@ Caps LinkCrypto::make_caps() const
 	// else: no crypto intent (COMPRESS-only) — advertise just the product and the compression method below
 	if (!cfg_.otp) if (const Key32 *p = ks_.psk(call_)) c.psk_id = psk_id(*p);   // OTP does not use Noise keys/PSK
 	if ((cfg_.encrypting() || prot_ == Agreement::COMPRESS) && cfg_.compress && !std::getenv("SIGNUM_CRYPTO_NO_COMPRESS")) c.comp = {"zen1"};   // tests: the records uncompressed (the measurement without it)
+	if (gqtor_ids) c.gqtor = gqtor_ids();   // GQTor now carries the system sequences these records ride on (2026-12-05)
 	c.valid = true;
 	return c;
 }

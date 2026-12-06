@@ -331,8 +331,8 @@ public:
 	// yet sent, bytes in the packet awaiting acknowledgement, set-up in progress.
 	struct LinkEvent { bool up; std::string call; };
 	std::deque<LinkEvent> take_link_events() { std::deque<LinkEvent> e; e.swap(link_events_); return e; }
-	size_t tx_unsent() const { return state_ == ST_P1 ? p1_->tx_unsent() : txq_.size() - size_t(std::max(0, pending_used_)); }
-	size_t tx_unacked() const { return state_ == ST_P1 ? p1_->tx_unacked() : size_t(std::max(0, pending_used_)); }
+	size_t tx_unsent() const { return state_ == ST_P1 ? p1_->tx_unsent() : gqtor_active_ ? gqtor_plain_.size() + (gqtor_tx_pending_.size() - std::min(gqtor_tx_pending_.size(), gqtor_framed())) : txq_.size() - size_t(std::max(0, pending_used_)); }
+	size_t tx_unacked() const { return state_ == ST_P1 ? p1_->tx_unacked() : gqtor_active_ ? gqtor_framed() : size_t(std::max(0, pending_used_)); }
 	size_t tx_backlog() const { return tx_unsent(); }   // host status L "not transmitted" (another modem)
 	bool setting_up() const { return state_ == ST_CALLING || state_ == ST_SETUP_M || state_ == ST_SETUP_S || state_ == ST_P3SETUP || (state_ == ST_P1 && p1_->calling()); }
 	bool qrt_pending() const { return state_ == ST_P1 && p1_ ? p1_->qrt_pending() : want_qrt_; }   // a D (orderly disconnect) in progress
@@ -471,12 +471,24 @@ public:
 	int64_t gqtor_last_heard_ = 0;           // the last valid frame from the peer
 	int64_t gqtor_last_sent_ = 0;            // the start of our last burst
 	bool gqtor_ping_ = false;                // the burst being built is a keepalive (frame kind kGqPing)
+	// Pilot density follows the channel (2026-12-05). The receiver measures how well consecutive pilot rows agree
+	// (rho, Phy::RxOut); fading faster than the pilot spacing lowers it. It asks for dense pilots (bit 7 of the
+	// advice byte) while the channel needs them and for the rung's own spacing once it settles; the sender's data
+	// bursts follow. GQTOR_DENSE=0/1 forces the request (calibration).
+	bool gqtor_want_dense_ = false;          // receiver: we ask the peer for dense pilots
+	bool gqtor_peer_dense_ = false;          // sender: the peer asked us for dense pilots
+	int gqtor_dense_votes_ = 0;
+	bool gqtor_blanking_ = false;            // the last burst with a chirp had static crashes blanked (log on change)              // receiver: consecutive bursts arguing for the other spacing (hysteresis)
+	void gqtor_note_rho(const signum::gqtor::DecodedBurst &br, bool decoded);
 	int gqtor_loss_cap_ = 0;                 // after a burst drew no ack: the highest rung we send at (0 = none)
 	static bool gqtor_auto() { static const bool on = std::getenv("GQTOR_NO_AUTODETECT") == nullptr; return on; }
 	std::string gqtor_plain_;                // host text not yet packed into gqtor_tx_pending_'s records (gqtor_stream.hpp)
 	signum::gqtor::TextTx gqtor_stx_;      // the link's deflate stream, send side
 	signum::gqtor::TextRx gqtor_srx_;      // ...and receive side
 	bool gqtor_have_tx() const { return !gqtor_tx_pending_.empty() || !gqtor_plain_.empty(); }
+	size_t gqtor_framed() const { size_t f = 0; for (int x : gqtor_sent_len_) f += size_t(std::max(0, x)); return f; }
+	void gqtor_kick();                       // newly queued text or SI: one pending send kick (see send_text)
+	void gqtor_carry_txq();                  // at the switch: P3's unsent stream goes first in GQTor's queue, unchanged
 	void gqtor_pack() { if (!gqtor_plain_.empty()) { gqtor_stx_.pack(gqtor_plain_, gqtor_tx_pending_); gqtor_plain_.clear(); } }
 	std::string gqtor_tx_pending_;           // bytes queued to go out over GQTor (window base = byte 0)
 	std::deque<int> gqtor_sent_len_;         // byte length of each in-flight data frame, front = window base (so an ack erases exactly what that seq carried, not a fixed chunk)
@@ -770,6 +782,14 @@ public:
 		if (state_ == ST_P1) return;
 		std::string si;
 		si += '\x1c'; si += 'X'; si += body; si += ' ';
+		// GQTor carries the same run-length-coded stream as P3 (gqtor_plain_ holds whole tokens only), so the
+		// system sequences that encryption, signing and the capability marker ride on cross a GQTor link too.
+		if (gqtor_active_) {
+			if (priority) gqtor_plain_.insert(0, si);
+			else { gqtor_plain_ += rle_tx_.flush(); gqtor_plain_ += si; }
+			gqtor_kick();
+			return;
+		}
 		if (priority) {
 			const size_t front = txq_boundary(std::min(txq_.size(), size_t(std::max(0, pending_used_))));
 			if (std::getenv("SIGNUM_TXQDBG")) log("[txqdbg] priority SI at " + std::to_string(front) + " of " + std::to_string(txq_.size()) + " (pending_used " + std::to_string(pending_used_) + "), before: '" + dbg_esc(txq_.substr(front > 24 ? front - 24 : 0, front > 24 ? 24 : front)) + "' after: '" + dbg_esc(txq_.substr(front, 24)) + "'");

@@ -64,7 +64,7 @@ int P2Station::gqtor_eff_window()
 	// monopolised the half-duplex channel and outlasted the engage failsafe (the FORCE_GQ pathology). Both ends
 	// compute this from the same agreed rung with no signalling; the receiver sizes its burst wait to match.
 	if (w == 0) {
-		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_);
+		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);   // the spacing we send
 		w = (body > 0) ? int(samples(kWindowBurstS) / body) : 1;
 	}
 	if (const char *e = std::getenv("GQTOR_WINDOW")) { int v = std::atoi(e); if (v >= 1) w = v; }
@@ -287,8 +287,68 @@ void P2Station::gqtor_adapt()
 // Only a burst decoded at our committed rung counts (a trial decode at another rung is not our operating
 // point). The MEDIAN ok block decides: the lowest read one fade's worst moment as the whole channel and held the
 // advice two rungs low under 0.5 Hz fading (2026-12-05); losses, not the advice alone, bring a rung down.
+// Pilot density from the channel. rho (Phy::RxOut) is measured at the burst's own pilot gap; it is brought to the
+// rung's normal gap Gs to ask "would normal spacing hold here?". Noise lowers rho by snr/(1+snr) whatever the gap,
+// so on a decoded block it is taken out first using the block's measured SNR; then a dense-gap Gd reading becomes
+// rho^((Gs/Gd)^2) at the normal gap (a Gaussian Doppler spectrum: correlation falls as exp(-c*lag^2)). Dense below
+// kOn, normal above kOff, each after two bursts agree (one odd burst does not flip it).
+// Kick a send of newly queued text, but only if one is not already pending: a saturating host feed calls this per
+// chunk, and an un-deduped kick piled thousands of identical EV_GQTOR_TX(-2) events into events_, making
+// schedule()'s O(N) ordered insert O(N^2) and freezing the audio loop. One pending kick flushes the whole queue,
+// so further text just appends and rides that kick (or the ARQ cadence). Cleared when handled (p2_station_8).
+void P2Station::gqtor_kick()
+{
+	if (gqtor_conn_ && !gqtor_waiting_ && !gqtor_kick_pending_) { gqtor_kick_pending_ = true; schedule(n_ + samples(0.05), EV_GQTOR_TX, -2, 0); }
+}
+
+// P3 -> GQTor at the switch: P3's unsent bytes (txq_ past the acknowledged packet) go first in GQTor's queue AS
+// THEY ARE — the same run-length-coded stream, system sequences included — so the far end's expander (rle_, shared
+// by both modes) just carries on. A held run comes after them.
+void P2Station::gqtor_carry_txq()
+{
+	std::string rest = pending_used_ > 0 && size_t(pending_used_) <= txq_.size() ? txq_.substr(size_t(pending_used_)) : (pending_used_ > 0 ? std::string() : txq_);
+	rest += rle_tx_.flush();
+	if (std::getenv("SIGNUM_TXQDBG")) log("[txqdbg] carry-over: txq " + std::to_string(txq_.size()) + " pending_used " + std::to_string(pending_used_) + " rest " + std::to_string(rest.size()) + " head '" + dbg_esc(rest.substr(0, 40)) + "'");
+	txq_reset(); pending_used_ = 0;
+	if (!rest.empty()) {
+		gqtor_plain_ = rest + gqtor_plain_;
+		log("[gqtor] " + std::to_string(rest.size()) + " bytes still queued for P3 carried over to GQTor");
+	}
+}
+
+void P2Station::gqtor_note_rho(const signum::gqtor::DecodedBurst &br, bool decoded)
+{
+	if (!gqtor_auto() || !gqtor_estab_ || br.rho < 0 || br.gap <= 0) return;
+	if (!decoded && br.corr < 0.6) return;            // no clear chirp: nothing measured
+	static const int force = [] { const char *e = std::getenv("GQTOR_DENSE"); return e ? std::atoi(e) : -1; }();
+	static const double kOn = [] { const char *e = std::getenv("GQTOR_RHO_ON"); return e ? std::atof(e) : 0.90; }();
+	static const double kOff = [] { const char *e = std::getenv("GQTOR_RHO_OFF"); return e ? std::atof(e) : 0.95; }();
+	double rho = br.rho;
+	double snr = -99;
+	if (decoded) { std::vector<double> v; for (const auto &d : br.blocks) if (d.ok) v.push_back(d.snr_db); if (!v.empty()) { std::sort(v.begin(), v.end()); snr = v[(v.size() - 1) / 2]; } }
+	if (snr > -50) { const double s = std::pow(10.0, snr / 10.0); rho = std::min(1.0, rho * (1.0 + 1.0 / std::max(s, 1e-3))); }
+	const int gs = gqtor_rx_fr_.codec.spacing(br.id ? br.id : gqtor_mode_, 0) + 1;
+	const double rs = br.gap == gs ? rho : std::pow(std::max(rho, 1e-6), double(gs * gs) / double(br.gap * br.gap));
+	bool want = gqtor_want_dense_;
+	if (force >= 0) want = force != 0;
+	else {
+		const bool other = gqtor_want_dense_ ? rs > kOff : rs < kOn;
+		gqtor_dense_votes_ = other ? gqtor_dense_votes_ + 1 : 0;
+		if (gqtor_dense_votes_ >= 2) { want = !gqtor_want_dense_; gqtor_dense_votes_ = 0; }
+	}
+	static const bool dbg = std::getenv("GQTOR_RXDBG") != nullptr;
+	if (dbg) { char b[200]; std::snprintf(b, sizeof b, "[gqtor] rho %.3f gap %d P%d %s snr %.1f -> %.3f at gap %d%s", br.rho, br.gap, br.pilotP, decoded ? "ok" : "undecoded", snr, rs, gs, want != gqtor_want_dense_ ? " (flip)" : ""); log(b); }
+	if (want != gqtor_want_dense_) log(std::string("[gqtor] pilot coherence ") + std::to_string(rs).substr(0, 5) + (want ? ": asking the peer for dense pilots" : ": asking the peer for normal pilot spacing"));
+	gqtor_want_dense_ = want;
+}
+
 void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 {
+	{ bool any = false; for (const auto &d : br.blocks) if (d.ok) any = true; gqtor_note_rho(br, any); }
+	if (br.corr >= 0.6 && (br.blanked > 0) != gqtor_blanking_) {
+		gqtor_blanking_ = br.blanked > 0;
+		log(gqtor_blanking_ ? "[gqtor] static crashes in the peer's bursts: blanking them (" + std::to_string(br.blanked) + " samples)" : std::string("[gqtor] no static crashes: blanking idle"));
+	}
 	if (!gqtor_auto() && br.id != gqtor_mode_) return;   // per-burst detection: br.id is the rung the peer chose
 	std::vector<double> v;
 	for (const auto &d : br.blocks) if (d.ok) v.push_back(d.snr_db);
@@ -420,7 +480,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		gq_head(payload, gqtor_tx_off_ + uint32_t(off));  // this chunk's stream offset + our ack
 		gqtor_tx_hi_ = std::max(gqtor_tx_hi_, gqtor_tx_off_ + uint32_t(off + nd));
 		payload[5] = gq_flags(gqtor_estab_, (gqtor_ping_ && nd == 0) ? kGqPing : kGqData, nd);   // bit7 = "I have heard you" (established)
-		payload[6] = uint8_t(gqtor_rx_advice_);          // the rung we advise the peer to send at (0 = no advice)
+		payload[6] = uint8_t(gqtor_rx_advice_ | (gqtor_want_dense_ ? 0x80 : 0));   // the rung we advise the peer to send at (0 = no advice); bit 7: send dense pilots
 		payload[7] = uint8_t(nd & 0xff);
 		for (int i = 0; i < nd; i++) payload[size_t(kGqHdr - 2 + i)] = uint8_t(gqtor_tx_pending_[size_t(off + i)]);
 		off += nd;
@@ -429,7 +489,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		payload[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
 		infos.push_back(gq_bytes_to_bits(payload, k));
 	}
-	std::vector<float> wav = gqtor_fr_.make_tx_multi(gqtor_mode_, infos);
+	std::vector<float> wav = gqtor_fr_.make_tx_multi(gqtor_mode_, infos, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
 	if (wav.empty()) return;
 	float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
 	const float g = 7000.0f / pk;
@@ -449,8 +509,8 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// minimum; the follower waits ~1 s longer so the two cadences cannot resonate (both keying at once).
 	// Per-burst detection: the peer replies at ITS rung, not ours (after our climb its ack may still be a slow
 	// block several times longer than ours): fit the longer of the two, so we never key over the ack.
-	int rb = gqtor_fr_.frame_body(gqtor_mode_);
-	if (gqtor_auto()) rb = std::max(rb, gqtor_fr_.frame_body(gqtor_peer_rung_ ? gqtor_peer_rung_ : (gqtor_agreed_.empty() ? gqtor_mode_ : gqtor_agreed_.front())));
+	int rb = gqtor_fr_.frame_body_max(gqtor_mode_);
+	if (gqtor_auto()) rb = std::max(rb, gqtor_fr_.frame_body_max(gqtor_peer_rung_ ? gqtor_peer_rung_ : (gqtor_agreed_.empty() ? gqtor_mode_ : gqtor_agreed_.front())));
 	const int64_t reply_burst = int64_t(gqtor_fr_.pre_n) + rb;   // the peer's ack burst
 	const int64_t listen = reply_burst + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
@@ -477,7 +537,7 @@ void P2Station::gqtor_qrt()
 			p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
 			infos.push_back(gq_bytes_to_bits(p, k));
 		}
-		std::vector<float> wav = gqtor_fr_.make_tx_multi(gqtor_mode_, infos);
+		std::vector<float> wav = gqtor_fr_.make_tx_multi(gqtor_mode_, infos, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
 		if (!wav.empty()) {
 			float pk = 1e-6f; for (float v : wav) pk = std::max(pk, std::fabs(v));
 			const float g = 7000.0f / pk; for (float &v : wav) v *= g;
@@ -500,6 +560,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	const uint16_t want = crc16_ccitt_reflected(by.data(), size_t(nbytes - 2));
 	if (got != want) return false;                 // bit errors: ignore; go-back-N resends
 	gqtor_last_heard_ = n_;
+	if (!gqtor_active_) gqtor_carry_txq();          // the slave's own P3 queue (a marker, a crypto record) follows it onto GQTor
 	gqtor_active_ = true;                           // a valid GQTor frame engages GQTor (slave-side upgrade)
 	gqtor_conn_ = true;
 	gqtor_switching_ = false;                        // GQTor is now engaged: leave the "switching" suppression
@@ -584,9 +645,15 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		gqtor_adapt_hold_ = n_ + samples(8.0); gqtor_last_progress_ = n_; gqtor_last_decode_ = n_;
 	}
 	// the peer's advice for our sending rung (data/ack frames only; SWITCH uses byte 3 for its target)
-	if (by[6] != 0 && signum::gqtor::mode(by[6])) {
-		gqtor_peer_advice_run_ = int(by[6]) == gqtor_peer_advice_ ? gqtor_peer_advice_run_ + 1 : 1;
-		gqtor_peer_advice_ = by[6];
+	const int advb = int(by[6] & 0x7f);
+	if (gqtor_auto()) {
+		const bool d = (by[6] & 0x80) != 0;
+		if (d != gqtor_peer_dense_) log(std::string("[gqtor] peer asks for ") + (d ? "dense pilots (fast fading)" : "normal pilot spacing"));
+		gqtor_peer_dense_ = d;
+	}
+	if (advb != 0 && signum::gqtor::mode(advb)) {
+		gqtor_peer_advice_run_ = advb == gqtor_peer_advice_ ? gqtor_peer_advice_run_ + 1 : 1;
+		gqtor_peer_advice_ = advb;
 	}
 	const int len = std::min(cap, lenfield);
 	if (len > 0) gqtor_rx_data_seen_ = true;        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals
@@ -599,8 +666,12 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	if (len > 0 && ahead <= 0 && -ahead < len) {
 		std::string w; for (int i = -ahead; i < len; i++) w += char(by[size_t(kGqHdr - 2 + i)]);
 		gqtor_rx_off_ += uint32_t(w.size());
-		const std::string t = gqtor_srx_.feed(w);   // the stream's records -> text (inflated as it arrives)
+		const std::string raw = gqtor_srx_.feed(w); // the stream's records -> the run-length-coded stream (inflated as it arrives)
+		const size_t base = rx_.size();
+		const std::string t = rle_.feed(raw);       // the same expander as P3: runs, escapes, and system sequences out
 		rx_ += t;                                   // deliver to the host (pty/telnet/GUI read rx_)
+		for (auto &e : rle_.si.ext_done) if (si_rx_.size() < 16) si_rx_.push_back({base + e.pos, std::move(e.body)});   // our 'X' SIs: encryption, signing, the marker (host layer)
+		rle_.si.ext_done.clear();
 		std::string show; for (char c : t) show += (uint8_t(c) >= 32 && uint8_t(c) < 127) ? c : '?';
 		log("[gqtor] RX text (seq " + std::to_string(pseq) + "): \"" + show + "\"");
 		gqtor_rx_next_++;
@@ -700,7 +771,7 @@ void P2Station::gqtor_rx_poll()
 		int maxbody = body;
 		if (gqtor_auto() && !gqtor_agreed_.empty()) {
 			body = 0;
-			for (int id : gqtor_agreed_) { const int b = gqtor_fr_.frame_body(id); if (b > 0 && (body == 0 || b < body)) body = b; maxbody = std::max(maxbody, b); }
+			for (int id : gqtor_agreed_) { const int b = gqtor_fr_.frame_body(id); if (b > 0 && (body == 0 || b < body)) body = b; maxbody = std::max(maxbody, gqtor_fr_.frame_body_max(id)); }
 			if (body <= 0) body = gqtor_fr_.frame_body(gqtor_mode_);
 		}
 		const int64_t need = gqtor_fr_.pre_n + body;
@@ -793,7 +864,7 @@ void P2Station::gqtor_rx_poll()
 				add(gqtor_peer_rung_); add(gqtor_rx_advice_); add(gqtor_mode_);
 				for (auto it = gqtor_agreed_.rbegin(); it != gqtor_agreed_.rend(); ++it) add(*it);
 			}
-			auto dec = [this, autod](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+			auto dec = [this, autod, wd = gqtor_want_dense_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
 				auto valid = [this](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
 					const std::vector<uint8_t> by = gq_bits_to_bytes(info);
@@ -801,7 +872,7 @@ void P2Station::gqtor_rx_poll()
 					if (nb < kGqHdr || int(by.size()) < nb) return false;
 					return uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)]) == crc16_ccitt_reflected(by.data(), size_t(nb - 2));
 				};
-				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid);
+				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd);
 			};
 			if (pool_.size() > 0) {
 				gqtor_dec_ = pool_.submit([dec, snap = std::move(snap), cands, maxb]() { return dec(cands, snap, maxb); }).share();
@@ -840,18 +911,7 @@ void P2Station::gqtor_begin_tx(int64_t at)
 	// before the upgrade stopped dead at the flip). The S that brought us here acknowledged the packet in flight,
 	// so its pending_used_ bytes are delivered; the rest is decoded back to text (system sequences dropped: they
 	// were P3 control) and goes first in GQTor's queue, ahead of anything typed since.
-	{
-		std::string rest = pending_used_ > 0 && size_t(pending_used_) <= txq_.size() ? txq_.substr(size_t(pending_used_)) : txq_;
-		rest += rle_tx_.flush();
-		text::RleExpander ex;
-		const std::string carried = ex.feed(rest);
-		if (std::getenv("SIGNUM_TXQDBG")) log("[txqdbg] carry-over: txq " + std::to_string(txq_.size()) + " pending_used " + std::to_string(pending_used_) + " rest " + std::to_string(rest.size()) + " carried " + std::to_string(carried.size()) + " head '" + dbg_esc(carried.substr(0, 40)) + "' tail '" + dbg_esc(carried.size() > 40 ? carried.substr(carried.size() - 40) : carried) + "'; plain " + std::to_string(gqtor_plain_.size()) + " head '" + dbg_esc(gqtor_plain_.substr(0, 40)) + "'");
-		txq_reset(); pending_used_ = 0;
-		if (!carried.empty()) {
-			gqtor_plain_ = carried + gqtor_plain_;
-			log("[gqtor] " + std::to_string(carried.size()) + " characters still queued for P3 carried over to GQTor");
-		}
-	}
+	gqtor_carry_txq();
 	log("[gqtor] P3 top + peer S: upgrading to GQTor as transmitter (mode-id " + std::to_string(gqtor_mode_) + ")");
 	gqtor_arq_tx(at > n_ + samples(0.02) ? at : n_ + samples(0.05));   // first GQTor burst (sets gqtor_active_)
 	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);                    // start our GQTor receiver for the peer's replies (arq_tx does NOT do this)

@@ -94,6 +94,22 @@ struct Phy {
 	// needs all four, lost ~4 dB to K = 1). Rotating gives every codeword every bit position equally.
 	static size_t slot(int i, int m, int K) { return size_t(i) * size_t(K) + size_t((m + i) % K); }
 
+	// Whitening (2026-12-05): coded bit at grid position idx is XORed with a fixed PN bit before mapping. Without
+	// it a zero-padded block (every short burst, every ack) put the same point on every carrier, the OFDM symbol
+	// summed in phase into a spike, and a transmitter limited by its peak sent the block ~half as loud: SL14 with a
+	// mostly-zero payload decoded 5/10 at 40 dB where random data decodes at 34. Not for the weak rungs (fewer
+	// than 8 carriers), which keep their on-air format. GQTOR_NO_WHITEN=1 (both ends!) turns it off.
+	bool whiten() const { static const bool off = std::getenv("GQTOR_NO_WHITEN") != nullptr; return nc >= 8 && !off; }
+	static uint8_t pn(int idx)
+	{
+		static const std::vector<uint8_t> t = [] {
+			std::vector<uint8_t> v(size_t(1) << 15); uint32_t r = 0x4A5Bu;   // x^15 + x^14 + 1
+			for (auto &b : v) { const uint32_t bit = ((r >> 14) ^ (r >> 13)) & 1u; r = ((r << 1) | bit) & 0x7FFFu; b = uint8_t(bit); }
+			return v;
+		}();
+		return t[size_t(idx) & (t.size() - 1)];
+	}
+
 	// encode K LDPC codewords of `code` (info = K x code.k bits, in codeword order) as M-QAM onto ONE grid ->
 	// real waveform. The K codewords share the grid's pilots and are bit-interleaved (coded bit i of codeword m
 	// at slot(i, m, K)), so every codeword is spread over the whole grid: less pilot and padding overhead per
@@ -111,11 +127,12 @@ struct Phy {
 		const int ncoded = code.n * K, b = q.b;
 		const int nsym = (ncoded + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
+		const bool wh = whiten();
 		std::vector<std::vector<cd>> grid(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 		for (int pp : ppos) for (int k = 0; k < nc; k++) grid[size_t(pp)][size_t(k)] = pilot(k);
 		std::vector<uint8_t> grp(size_t(b), 0);
 		for (int s = 0; s < nsym; s++) {
-			for (int i = 0; i < b; i++) { int idx = s * b + i; grp[size_t(i)] = (idx < ncoded) ? cw[size_t(idx)] : 0; }
+			for (int i = 0; i < b; i++) { int idx = s * b + i; grp[size_t(i)] = uint8_t(((idx < ncoded) ? cw[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 			grid[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
 		}
 		auto w = table(np * kStride);
@@ -129,7 +146,11 @@ struct Phy {
 	// codeword itself (the decoded bits re-mapped to the symbols that were sent), so it is exact, not a guess
 	// from the pilots, and it includes everything that hurts the decode (noise, fading the estimate missed,
 	// distortion). The rung adaptation uses it to pick the rung the channel can hold. -99 when not decoded.
-	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; };
+	// rho: how well consecutive pilot rows agree, per carrier, pooled — |sum z_a conj(z_b)| over (|z_a|^2+|z_b|^2)/2.
+	// 1 on a steady channel; noise lowers it to about snr/(1+snr), and fading faster than the pilot spacing lowers it
+	// toward 0. A common frequency offset rotates every pair alike and does not lower it. Measured from the pilots
+	// alone, so it is there on a block that did not decode too (the case it matters most). gap: rows between pilots.
+	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double rho = -1; int gap = 0; };
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
 	//   blank_sigma = impulse blanking (time-domain) for QRN: >0 zeroes samples whose |y| exceeds
@@ -154,6 +175,20 @@ struct Phy {
 			z[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 		// pilot pulses: remove the pilot's own phase, so z there is the channel itself (as with all-ones pilots)
 		for (int pp : ppos) for (int k = 0; k < nc; k++) z[size_t(pp)][size_t(k)] *= std::conj(pilot(k));
+		double rho = -1;
+		{
+			double num = 0, den = 0;
+			for (int k = 0; k < nc; k++) {
+				cd acc = 0; double e = 0;
+				for (size_t i = 0; i + 1 < ppos.size(); i++) {
+					if (ppos[i + 1] - ppos[i] != pilotP + 1) continue;          // full spacing only (the trailing pilot may be closer)
+					const cd za = z[size_t(ppos[i])][size_t(k)], zb = z[size_t(ppos[i + 1])][size_t(k)];
+					acc += za * std::conj(zb); e += 0.5 * (std::norm(za) + std::norm(zb));
+				}
+				num += std::abs(acc); den += e;
+			}
+			if (den > 0) rho = num / den;
+		}
 		// per-carrier CW cancellation: a real CW makes a tone's mean (over DATA pulses) an OUTLIER vs the
 		// others (random data+noise averages small). Only cancel outlier tones — unconditional subtraction
 		// would remove signal from clean tones (the small-sample mean isn't 0), hurting the no-CW case,
@@ -222,17 +257,55 @@ struct Phy {
 				}
 			}
 		}
+		// Per-ROW noise (2026-12-05): a static crash lands in one or two OFDM symbols and spreads over every carrier
+		// of them; the decoder trusted those symbols like any other and read confident wrong bits. Each data row's
+		// RESIDUAL — the equalised symbol's distance to the nearest constellation point, per carrier in units of
+		// that carrier's noise — is compared with the median row; a row well above it has its noise scaled up by
+		// the ratio, so its bits come out weak instead of wrong. The residual, not the row's energy: a padded
+		// block's rows all carry the same (low-energy) point, and an energy test took every real data row for a
+		// crash, the LLRs collapsed and LDPC "converged" on the all-zero codeword (measured: clean link 64k ->
+		// 17k cpm). The returned factor multiplies the noise (1 = unchanged). OPT-IN (GQTOR_ROWNOISE=1): measured
+		// neutral on clean, rural, residential, nvis, noisy-urban and flutter links (within run-to-run spread).
+		static const bool rownoise = std::getenv("GQTOR_ROWNOISE") != nullptr;
+		auto slice = [](double r, const std::vector<double> &amp) {
+			double best = amp.empty() ? 0.0 : amp[0];
+			for (double a : amp) if (std::fabs(r - a) < std::fabs(r - best)) best = a;
+			return best;
+		};
+		auto row_factor = [&](bool use_interp) {
+			std::vector<double> f(size_t(np), 1.0);
+			if (!rownoise) return f;
+			std::vector<double> res(size_t(np), 0.0); std::vector<int> cnt(size_t(np), 0);
+			for (int s = 0; s < nsym; s++) {
+				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
+				const cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
+				const double hn = std::norm(h); if (hn < 1e-12) continue;
+				const cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / hn;
+				const cd d(yk.real() - slice(yk.real(), q.ampI), q.hq ? yk.imag() - slice(yk.imag(), q.ampQ) : yk.imag());
+				res[size_t(p)] += std::norm(d) * hn / sig2k[size_t(k)]; cnt[size_t(p)]++;
+			}
+			std::vector<double> v;
+			for (int p = 0; p < np; p++) if (cnt[size_t(p)] >= 4) { res[size_t(p)] /= cnt[size_t(p)]; v.push_back(res[size_t(p)]); }
+			if (v.size() < 4) return f;
+			std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
+			const double med = std::max(v[v.size() / 2], 1e-9);
+			for (int p = 0; p < np; p++) if (cnt[size_t(p)] >= 4 && res[size_t(p)] > 3.0 * med) f[size_t(p)] = res[size_t(p)] / med;
+			return f;
+		};
+		const bool wh = whiten();
 		std::vector<double> ill(size_t(q.hi ? q.hi : 1)), qll(size_t(q.hq ? q.hq : 1));
 		auto run = [&](bool use_interp) {
 			std::vector<double> llr(size_t(ncoded), 0.0);
+			const std::vector<double> rf = row_factor(use_interp);
 			for (int s = 0; s < nsym; s++) {
 				int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
-				cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / sig2k[size_t(k)];
+				const double nk = sig2k[size_t(k)] * rf[size_t(p)];
+				cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / nk;
 				Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
 				Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);
-				for (int j = 0; j < q.hi; j++) { int i0 = s * b + j; if (i0 < ncoded) llr[size_t(i0)] = ill[size_t(j)]; }
-				for (int j = 0; j < q.hq; j++) { int i1 = s * b + q.hi + j; if (i1 < ncoded) llr[size_t(i1)] = qll[size_t(j)]; }
+				for (int j = 0; j < q.hi; j++) { int i0 = s * b + j; if (i0 < ncoded) llr[size_t(i0)] = (wh && pn(i0)) ? -ill[size_t(j)] : ill[size_t(j)]; }
+				for (int j = 0; j < q.hq; j++) { int i1 = s * b + q.hi + j; if (i1 < ncoded) llr[size_t(i1)] = (wh && pn(i1)) ? -qll[size_t(j)] : qll[size_t(j)]; }
 			}
 			return llr;
 		};
@@ -260,12 +333,12 @@ struct Phy {
 		// burst, or the next transmission's chirp); forcing ok=true made it grind every block to garbage and
 		// leaned entirely on the outer CRC. A satisfied syndrome is a reliable positive; the CRC still guards
 		// delivery. extract_info is still returned for the CRC/ARQ layer to judge on its own.
-		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = r.info;
+		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = r.info; o.rho = rho; o.gap = pilotP + 1;
 		if (r.ok && int(r.hard.size()) >= ncoded) {
 			double ps = 0, pe = 0;
 			std::vector<uint8_t> grp(size_t(b), 0);
 			for (int s = 0; s < nsym; s++) {
-				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = idx < ncoded ? r.hard[size_t(idx)] : 0; }
+				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				const cd h = used_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
 				const cd x = h * q.map(grp.data());

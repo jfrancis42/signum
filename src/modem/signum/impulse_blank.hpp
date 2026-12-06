@@ -39,7 +39,12 @@ inline long blank_impulses(float *x, long n, double k = 6.0)
 // mistaken for an impulse (the whole-window median of a fading signal is low and its strong part would be
 // blanked). Blanks only short runs (at most max_run samples over the threshold: a static crash, not a
 // signal peak). Returns the number of samples blanked; 0 = the window was left untouched.
-inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 192, long max_run = 24)
+// edge_safe: the reference is the LARGEST of the three block levels, not the middle one. At the edge of a burst
+// (silence, then signal) two of the three blocks are mostly silence, the middle level falls to almost nothing, and
+// the first samples of real signal pass for a crash: on a clean GQTor link it blanked ~100 samples of every burst
+// and broke the short acks (2026-12-05). Against a crash inside a steady signal the largest and the middle level
+// are alike. P3's automatic mode keeps the middle (its tested behaviour).
+inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 192, long max_run = 24, bool edge_safe = false)
 {
 	if (n < 4 * block || k <= 0) return 0;
 	const long nb = n / block;
@@ -54,7 +59,7 @@ inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 1
 		const long b = std::min(nb - 1, i / block);
 		double m3[3] = {med[size_t(std::max(0L, b - 1))], med[size_t(b)], med[size_t(std::min(nb - 1, b + 1))]};
 		std::sort(m3, m3 + 3);
-		return k * 1.4826 * m3[1];
+		return k * 1.4826 * m3[edge_safe ? 2 : 1];
 	};
 	long blanked = 0;
 	for (long i = 0; i < n;) {

@@ -232,10 +232,12 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   **`GQTor 1`** (or `MYLevel 4`) in the console (`GQTor 0` turns it back off)
   or the GQTor toggle in the web GUI (also off by default). See
   [GQTor](docs/md/gqtor.md). **Measured in the simulator only, not yet on
-  air:** a 40,000-character text over a clean channel runs at ~63,000
+  air:** a 40,000-character text over a clean channel runs at ~65,000
   characters per minute against P3's ~32,000, and it is faster than P3 on
-  most simulated fading channels too (see the doc for the table, and for
-  where it is not). GQTor was developed against a purpose-built HF channel
+  simulated fading channels too (polar flutter ~22,000 against ~9,300 when the
+  link upgrades early, `GQTOR_ENTRY_LEVEL=2`); under heavy static it is
+  still behind (see the doc for the table). GQTor was developed against a
+  purpose-built HF channel
   simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
   impulsive noise, interference, multipath, fading and front-end effects.
 

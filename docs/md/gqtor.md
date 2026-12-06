@@ -150,29 +150,36 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
 | SL2  | BPSK    |  2 | 1/12 | 1 |   90 bits | 7.90 s |  11 bps | ~ −19 dB SNR \* |
 | SL3  | BPSK    |  2 | 1/6  | 1 |  180 bits | 7.90 s |  23 bps | ~ −16 dB SNR \* |
 | SL4  | BPSK    |  4 | 1/4  | 1 |  270 bits | 3.96 s |  68 bps | robust |
-| SL5  | BPSK    |  8 | 1/2  | 1 |  504 bits | 1.86 s | 271 bps | 9 dB |
-| SL6  | QPSK    | 12 | 1/2  | 1 |  504 bits | 0.64 s | 791 bps | 12 dB |
-| SL7  | QPSK    | 16 | 3/4  | 1 |  756 bits | 0.49 s | 1.55 kbps | 16 dB |
-| SL8  | 16-QAM  | 18 | 1/2  | 2 | 1008 bits | 0.43 s | 2.37 kbps | 20 dB |
-| SL9  | 16-QAM  | 18 | 3/4  | 2 | 1512 bits | 0.43 s | 3.56 kbps | 24 dB |
-| SL10 | 64-QAM  | 18 | 2/3  | 3 | 2016 bits | 0.43 s | 4.74 kbps | 28 dB |
-| SL11 | 64-QAM  | 20 | 5/6  | 3 | 2520 bits | 0.40 s | 6.30 kbps | 32 dB |
-| SL12 | 64-QAM  | 22 | 0.85 | 4 | 3672 bits | 0.50 s | 7.34 kbps | 32 dB |
-| SL13 | 256-QAM | 22 | 3/4  | 4 | 3024 bits | 0.35 s | 8.64 kbps | 36 dB |
-| SL14 | 256-QAM | 22 | 0.85 | 4 | 3672 bits | 0.39 s | 9.48 kbps | 38 dB |
+| SL5  | BPSK    | 22 | 1/4  | 2 |  540 bits | 1.46 s | 315 bps | 8 dB |
+| SL6  | BPSK    | 22 | 1/2  | 2 | 1008 bits | 1.36 s | 681 bps | 10 dB |
+| SL7  | QPSK    | 22 | 1/2  | 2 | 1008 bits | 0.69 s | 1.35 kbps | 12 dB |
+| SL8  | 16-QAM  | 22 | 1/2  | 2 | 1008 bits | 0.35 s | 2.65 kbps | 18 dB |
+| SL9  | 16-QAM  | 22 | 3/4  | 2 | 1512 bits | 0.35 s | 4.09 kbps | 22 dB |
+| SL10 | 64-QAM  | 22 | 2/3  | 3 | 2016 bits | 0.35 s | 5.53 kbps | 24 dB |
+| SL11 | 64-QAM  | 20 | 5/6  | 3 | 2520 bits | 0.40 s | 6.10 kbps | 28 dB |
+| SL12 | 64-QAM  | 22 | 0.85 | 4 | 3672 bits | 0.50 s | 7.18 kbps | 28 dB |
+| SL13 | 256-QAM | 22 | 3/4  | 4 | 3024 bits | 0.35 s | 8.41 kbps | 32 dB |
+| SL14 | 256-QAM | 22 | 0.85 | 4 | 3672 bits | 0.39 s | 9.27 kbps | 34 dB |
 
 - **Rate inside a burst** is the payload rate while a multi-block burst is on the air
-  (one 7-byte frame header and CRC per block come out of it). The link's real rate
+  (one 10-byte frame header and CRC per block come out of it). With dense pilots
+  (below) each block is about 22 % longer.
+- **SL5–SL10 use the whole band** (22 carriers) since 2026-12-05; they used 8–18. A
+  fade took out much of a narrow block (the old 8-carrier SL5 was *less* reliable
+  under fading than SL6), and the narrow levels left band unused. Measured through
+  the burst receiver: the new SL5 holds where the old one did on white noise and
+  2 dB lower under fading, a sixth faster; QPSK 1/2 is 2–4 dB more robust than the
+  old SL7; 16-QAM 1/2 is 12 % faster than the old SL8 at a 2 dB lower threshold. The link's real rate
   is lower by the chirp, the reply turnaround and the ack: see the measurements below.
-- **Codewords/block.** From SL8 up, two to four 1008/1080-bit LDPC codewords share one
+- **Codewords/block.** On every level from SL5 up, two to four 1008/1080-bit LDPC codewords share one
   block's pilot grid, bit-interleaved so that each codeword is spread over the whole
   block (and, rotated, over every bit position of the QAM symbol). Sharing the
   pilots and the padding makes the top rungs 15–29 % faster than one codeword per
   block at the same SNR, and spreads each codeword over more of a fade.
 - **Holds at** is the noise level, in dB below the transmit peak, at which the rung
-  decodes every block on white noise, measured through the whole burst receiver. The
-  receiver uses this table for its **rung advice** (below). SL11 holds no lower than
-  SL12 and carries less, so the advice skips it; it is due to be retuned.
+  decodes every block on white noise, measured through the whole burst receiver
+  (re-measured 2026-12-05). The receiver uses this table for its **rung advice**
+  (below). SL11 holds no lower than SL12 and carries less, so the advice skips it.
 - **\*** The SL1–SL3 sensitivities are measured in simulation (AWGN, 2500 Hz
   reference) at a longer n = 6144 code block; the shipped rungs use n = 1080, so the
   on-air floor will be a little shallower. A deeper rung toward JS8Call-class
@@ -213,6 +220,28 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
 - **Per-carrier noise.** Each carrier's soft bits are weighted by that carrier's own
   measured noise (from the pilots, pulled toward the median carrier), so a carrier
   under an interferer is trusted less.
+- **Whitening.** On levels with 8 or more carriers every coded bit is XORed with a
+  fixed pseudo-random sequence before it is mapped. Without it a zero-padded block
+  (every short burst and every ack) put the same point on every carrier, the symbol
+  summed into a spike, and a transmitter limited by its peak sent it about half as
+  loud: SL14 decoded half its padded blocks at 40 dB, against all of them at 34 dB
+  for random data. With whitening, all of them.
+- **Pilot spacing chosen from the channel.** The receiver measures how well
+  consecutive pilot symbols agree (their coherence). On a steady channel it is
+  1.00; under 5 Hz flutter it falls to 0.06–0.40. Below 0.90 on two bursts in a row
+  the receiver asks the sender for **dense pilots** (one every 2 symbols instead of
+  every 6, about 22 % more airtime per block); above 0.95 on two bursts it asks for
+  normal pilots again. The request is one bit in the ack, and the receiver tries
+  the requested spacing first. (`GQTOR_DENSE=0|1` forces it.) Every 3 symbols was
+  tried and does not follow 5 Hz flutter.
+- **Encryption and system sequences carry over.** A GQTor link carries the same
+  byte stream as P3, system sequences included, so an encrypted or signed link stays
+  encrypted across the upgrade (and a handshake that started on P3 can finish on
+  GQTor). Text queued but not yet sent on P3 moves to GQTor at the upgrade.
+- **Impulse blanking and per-symbol noise weighting are opt-in** (`GQTOR_BLANK=1`,
+  `GQTOR_ROWNOISE=1`). Both were measured on the simulator's static-noise presets
+  and neither gained throughput; the blanker cost the clean channel a third until
+  it was made safe at burst edges.
 - **Timing advance.** Each symbol is demodulated half its guard interval (1.25 ms)
   early. With multipath the chirp can lock onto a later path; starting early keeps
   every path inside the guard (64-QAM under 2-path fading went from 50 % to ~100 %
@@ -227,26 +256,29 @@ same text on the same channel with GQTor off. Measured 2026-12-05.
 
 | channel | GQTor | P3 |
 |---|---|---|
-| clean | **~63,000** | ~32,000 |
-| quiet rural, 15 dB | **~27,000** | ~22,000 |
-| residential, 20 dB, power-line comb removed | **24,000–27,000** | 22,000–22,500 |
-| residential, 25 dB, comb removed | 19,000–24,000 | 20,000–21,000 |
-| residential, 15 dB, comb removed | **17,000–18,000** | ~15,500 |
-| residential, 20 dB (with the comb) | 9,000–10,000 | ~13,000 |
-| polar flutter, 25 dB | 5,000, or fails | ~14,000 |
-| polar flutter, 20 dB, pilot every 2 symbols (test setting) | **~26,000** | ~9,300 |
+| clean | **~65,000** | ~32,000 |
+| quiet rural, 15 dB | **28,000–34,000** | ~22,000 |
+| residential, 20 dB (with the power-line comb) | **~16,000** | ~13,000 |
+| polar flutter, 25 dB | **20,000–25,000** | ~14,000 |
+| polar flutter, 20 dB | **~22,000** | ~9,300 |
+| NVIS, 20 dB (heavy static) | 50 % of the text in 400 s | 57 % |
+| noisy urban, 20 dB | 40 % of the text in 400 s | 81 % |
+
+GQTor rows: upgrading as soon as both ends are known Signum
+(`GQTOR_ENTRY_LEVEL=2`) and adaptive pilots. With the default (upgrade only once P3
+reaches its top level) a fading link spends 40–140 s on P3 first: polar flutter
+20 dB then runs at ~12,000 and quiet rural at ~28,000, and the two static channels
+stay on P3 (80 % of the text).
 
 On a clean channel the top level (SL14, 256-QAM rate 0.85, four LDPC codewords
 per block) delivers about 6.4 kbit/s after ARQ, and compression turns that into
-the text rate above. Where GQTor is behind:
+the text rate above. In steady state 82 % of the airtime is data; the rest is the
+turnaround and the ack. Where GQTor is behind:
 
-- **The residential preset's power-line comb.** atmos scales the comb to the
-  signal, so it sits about 11 dB below the signal at any SNR, and the 64/256-QAM
-  levels cannot use the lower half of the band under it. Whether real power-line
-  noise behaves like that is an open question for the model.
-- **Fast fading (flutter).** The fast levels place a pilot every 6 symbols, too few
-  to follow 5 Hz fading. A pilot every 2 symbols fixes it and costs about 10 % on a
-  clean channel; choosing the pilot spacing per burst is the next step.
+- **Heavy static (NVIS, noisy urban).** GQTor falls to SL5 and moves less text than
+  P3. Being worked on; until then the default keeps such links on P3.
+- **Start-up.** By default a link reaches GQTor only through P3, so the first 20 s
+  of a clean link are P3. A direct GQTor call between Signum stations is next.
 
 > **Reachability note:** GQTor is entered by upgrading an established P3 link, so on
 > a channel too poor for P3 to negotiate the upgrade the link stays on P3 and never

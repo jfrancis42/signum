@@ -76,6 +76,14 @@ struct Phy {
 		return (nc >= 8 && !ones) ? std::polar(1.0, M_PI * double(k) * double(k) / double(nc)) : cd(1, 0);
 	}
 	// deterministic grid layout: pilot pulse, then data pulses (nc syms) with a pilot every P, trailing pilot
+	// The length in samples of a block of K codewords of n coded bits at b bits a symbol: encode's output size,
+	// from the layout alone (no encoding). Framer::frame_body used to encode a dummy block to learn it, which on
+	// the audio thread cost ~300 ms the first time a receiver ran for every agreed rung (2026-12-06).
+	int block_len(int n, int b, int K = 1) const {
+		const int nsym = (n * (K < 1 ? 1 : K) + b - 1) / b;
+		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
+		return np * kStride;
+	}
 	void layout(int nsym, int &np, std::vector<int> &ppos, std::vector<std::pair<int,int>> &dmap) const {
 		ppos.clear(); dmap.clear(); int p = 0, di = 0;
 		ppos.push_back(p++);                                   // lead pilot

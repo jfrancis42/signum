@@ -230,6 +230,10 @@ inline const RungSnr *rung_snr(int id)
 // another rung needs. Two rungs' readings of one channel can differ by ~2 dB (a clipped rung and an unclipped
 // one: SL9 read clean 26 dB as 27, SL10 as 25), and without it the advice swapped them on every burst.
 inline double advise_hyst() { static const double h = [] { const char *e = std::getenv("GQTOR_HYST"); return e ? std::atof(e) : 1.5; }(); return h; }
+// Speed adaptation (a level chosen for every burst from what the receiver measures): on whenever GQTor is
+// (owner, 2026-12-06). GQTOR_ADAPT=0 turns it off: the link then stays on its entry level, for testing.
+inline bool adapt_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_ADAPT"); return !e || std::atoi(e) != 0; }(); return on; }
+
 inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, double margin_db = 2.0)
 {
 	const RungSnr *a = rung_snr(at);

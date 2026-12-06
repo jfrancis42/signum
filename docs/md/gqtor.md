@@ -88,12 +88,12 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   offers, so both ends stay at or below it — the lower of the two stations' caps
   wins. It takes effect from the **next** link (the ladder is agreed once per
   link). Also a **GQMax** field on the Configure tab and the `gqmax` settings key.
-- **Speed adaptation (alpha: needs `GQTOR_ADAPT=1` in the environment).** Without
-  it a GQTor link stays on its entry level (SL5, about 1.5 kbit/s) for the whole
-  link; with it the sender picks a level for every burst from what the receiver
-  measures (see [The link layer](#the-link-layer)). Every figure under
-  [Performance](#performance--measured-in-the-simulator-not-yet-on-air) was
-  measured with it set. It becomes the default once it has been tested on air.
+- **Speed adaptation (on whenever GQTor is, since 2026-12-06).** The sender picks a
+  level for every burst from what the receiver measures (see
+  [The link layer](#the-link-layer)); every figure under
+  [Performance](#performance--measured-in-the-simulator-not-yet-on-air) was measured
+  with it. `GQTOR_ADAPT=0` in the environment turns it off (testing): the link then
+  stays on its entry level (SL5, about 1.5 kbit/s) for the whole link.
 - **`GQWindow N`** fixes the number of blocks per burst (testing); `GQWindow 0`, the
   default, sizes each burst from the channel: about 4 s of blocks at its level, growing
   by 2 s after every 3 bursts acknowledged in full, up to 8 s, and 2 s shorter after a

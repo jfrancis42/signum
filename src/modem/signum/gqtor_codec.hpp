@@ -121,6 +121,15 @@ public:
 		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? 6.0 : 8.0;
 	}
 
+	// A rung's block length in samples, without encoding one (Phy::block_len). Same value as encode(...).size().
+	int block_len(int id, int pilotP = 0)
+	{
+		const ModeDef *m = mode(id);
+		if (!m) return 0;
+		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP);
+		return p.block_len(code_for(*m).n, m->bits, m->cws);
+	}
+
 	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1;
 	            std::vector<double> llr; int chase = -1; };   // snr_db, rho, gap: see Phy::RxOut. llr/chase: memory ARQ (Phy::decode)
 

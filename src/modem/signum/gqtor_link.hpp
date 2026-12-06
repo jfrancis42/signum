@@ -93,8 +93,7 @@ public:
 	{
 		const int slot = id * 2 + (pilotP > 0 ? 1 : 0);
 		if (id >= 0 && slot < int(body_cache_.size()) && body_cache_[size_t(slot)] >= 0) return body_cache_[size_t(slot)];
-		std::vector<uint8_t> d(size_t(std::max(0, codec.info_bits(id))), 0);
-		const int n = int(codec.encode(id, d, pilotP).size());
+		const int n = codec.block_len(id, pilotP);
 		if (id >= 0 && slot < int(body_cache_.size())) body_cache_[size_t(slot)] = n;
 		return n;
 	}

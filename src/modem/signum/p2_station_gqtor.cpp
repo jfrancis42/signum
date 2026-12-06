@@ -194,10 +194,10 @@ void P2Station::gqtor_watchdog()
 
 // In-link rung adaptation (Stage 3 policy). Climb one rung after a sustained clean run at the current rung; the
 // drop side lives in the retransmit path (p2_station_8). Both call gqtor_request_rung(), so the confirmed switch
-// does the actual coordination. Env-gated (GQTOR_ADAPT) during alpha; becomes default-on once validated on air.
+// does the actual coordination. On by default since 2026-12-06 (signum::gqtor::adapt_on; GQTOR_ADAPT=0: off).
 void P2Station::gqtor_adapt()
 {
-	static const bool on = std::getenv("GQTOR_ADAPT") != nullptr;
+	static const bool on = signum::gqtor::adapt_on();
 	if (!on || !gqtor_active_ || !gqtor_conn_ || gqtor_agreed_.empty()) return;
 	// Per-burst rung choice (the receiver detects the rung of every burst, so there is nothing to negotiate):
 	// the rung the peer advises from its measured SNR of our bursts, never above gqtor_loss_cap_ (one rung

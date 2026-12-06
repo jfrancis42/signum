@@ -401,11 +401,11 @@ void P2Station::handle(const Event &e)
 					// receiver's memory ARQ can combine it with the failed copy it kept (~3 dB) instead of the copy
 					// going to waste at a lower rung; a second loss in a row steps down as usual.
 					static const bool noack_same = std::getenv("GQTOR_NOACK_SAME") != nullptr;
-					if (noack_same && signum::gqtor::ChaseMemory::on() && gqtor_noack_run_++ == 0 && std::getenv("GQTOR_ADAPT") && gqtor_auto()) {
+					if (noack_same && signum::gqtor::ChaseMemory::on() && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
 						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> resending once at the same rung (memory ARQ)");
 						gqtor_ok_run_ = 0;
 					} else
-					if (std::getenv("GQTOR_ADAPT") && gqtor_auto() && !gqtor_agreed_.empty()) {
+					if (signum::gqtor::adapt_on() && gqtor_auto() && !gqtor_agreed_.empty()) {
 						const int lo = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
 						if (lo != gqtor_mode_) {
 							gqtor_loss_cap_ = lo; gqtor_loss_at_ = gqtor_mode_;
@@ -424,7 +424,7 @@ void P2Station::handle(const Event &e)
 							log("[gqtor] adapt: probe at rung " + std::to_string(gqtor_mode_) + " failed -> probe rung " + std::to_string(gqtor_probe_rung_) + ", next probe after " + std::to_string(3 * gqtor_probe_backoff_) + " clean bursts");
 						}
 					} else
-					if (std::getenv("GQTOR_ADAPT") && gqtor_retx_run_ >= kGqDrop && gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && n_ >= gqtor_adapt_hold_) {
+					if (signum::gqtor::adapt_on() && gqtor_retx_run_ >= kGqDrop && gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && n_ >= gqtor_adapt_hold_) {
 						// Two-step, fast: FIRST trouble at a windowed rung -> collapse straight to stop-and-wait (W=1).
 						// Cheap, no handshake; if the trouble was half-duplex collisions, W=1 clears it and the window
 						// grows back on clean. If it is STILL failing at W=1, the rung itself is too fast -> drop a rung.

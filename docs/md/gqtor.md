@@ -535,6 +535,10 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
   steady lost 8-27 % on quiet rural, because the steadiness test (pilot coherence, a
   flat band) also passes on a slowly fading channel; clean channels gained 0-2 %. Left at
   2 dB.
+- **The burst length cap** (`GQTOR_BURST_MAX`, 8 s): 4, 6 and 10 s were all within the
+  run-to-run spread (clean 40 dB: 4 s -4 %, 6 s +2 %; quiet rural 20 dB: 4 s +5 %, 10 s
+  +11 %; residential 10 s +17 %, with seeds differing by up to 2x). Left at 8 s. On the
+  fading channels three runs are too few to see a 10 % effect.
 - **SL9b, 16-QAM rate 0.85** (between SL9 and SL10, 6 dB apart; it decodes at 20.5 dB
   below the peak, half-way): +1.6 % on clean 23 dB, -3 % on clean 20 dB, +2-3 % on quiet
   rural as a steady-channel-only rung, -10 to -25 % on rural and flutter when allowed

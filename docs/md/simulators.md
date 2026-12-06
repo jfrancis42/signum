@@ -149,6 +149,17 @@ minute, P3 21,100 against ~22,000, clean 14 dB, 3 runs). A recording that came
 through a rig's 2.4 kHz filter has all its power inside that band, so at the same
 setting it is about 1 dB denser where the signal is than white noise; that is how
 the receiver hears it on the air.
+
+**First recordings (2026-12-06, 21:16-21:35 UTC, an IC-7300 on 80, 40, 30, 20, 17 and
+15 m, 3 kHz filter, receive only).** All six are close to white Gaussian noise: kurtosis
+3.0-3.2 (Gaussian is 3.0; 80 m 3.7, slightly impulsive), passband ripple 1-2 dB, and
+0.4-0.5 dB denser in GQTor's 500-2700 Hz than the 3 kHz rule assumes. On a clean
+channel 20 dB below the peak (3 runs each), GQTor ran at 54,200-56,700 characters per
+minute on the 80, 40 and 20 m recordings against 60,300 on the synthetic floor, the
+link sitting at a rung boundary where half a dB moves it; P3, at its top level there,
+was unchanged (34,100). No mitigation switched itself on (no lines found, no static
+blanked). An afternoon band with no storms and no power-line noise: recordings with
+static crashes or a comb are still needed to check those features against real noise.
 A noisy time of day (local power-line noise, static from distant storms) is the
 useful case. Several recordings from different bands and times are better than
 one long one.

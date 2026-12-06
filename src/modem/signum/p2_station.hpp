@@ -921,6 +921,14 @@ public:
 		if (state_ == ST_ISS && !premod_.empty()) premod_stale_ = true;
 		if (std::getenv("SIGNUM_SIDBG")) log("[sidbg] send_si pri=" + std::to_string(int(priority)) + " state=" + std::to_string(int(state_)) + " txq=" + std::to_string(txq_.size()) + " premod=" + std::to_string(premod_.size()) + " bodylen=" + std::to_string(body.size()));
 	}
+	// Is a system sequence whose body starts with `prefix` still waiting to be sent (queued, not yet in a packet)?
+	bool si_unsent(const std::string &prefix) const
+	{
+		const std::string key = std::string("\x1cX") + prefix;
+		if (gqtor_active_) return gqtor_plain_.find(key) != std::string::npos;
+		const size_t from = std::min(txq_.size(), size_t(std::max(0, pending_used_)));
+		return txq_.find(key, from) != std::string::npos;
+	}
 	std::string take_log() { std::string s; s.swap(log_); return s; }
 
 	int16_t tick(int16_t rx_sample);

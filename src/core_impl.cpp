@@ -179,6 +179,10 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		heard_acked_ = true;
 	if (st().link_up() && sh_.peer.marker_link() && !sh_.peer.due() && !heard_acked_
 	    && marker_tries_ < kMarkerMaxTries && last_t_ - last_marker_send_t_ > kMarkerRetryS
+	    // The re-sends exist to agree a GQTor upgrade: without GQTor here one marker does (as before 2026-12-04).
+	    // Never another copy while one is still queued: each goes in at the front, and on a slow link (SL1, a
+	    // marker takes seconds) a copy every 3 s kept the host's text from ever being sent (suite 1j: 0 texts).
+	    && st().allow_gqtor() && !st().si_unsent(PeerId::marker_body(version_).substr(0, 3))
 	    && !st().gqtor_active() && !(sh_.peer.peer_heard_us() && sent_heard_)   // until both know: they have ours, and ours told them we have theirs
 	    && !(sh_.peer.kind() == PeerId::SIGNUM && sh_.peer.peer_gqtor().empty()))
 		sh_.peer.rearm();

@@ -389,7 +389,22 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 	for (const auto &d : br.blocks) if (d.ok) v.push_back(rob ? d.snr_rob : d.snr_db);
 	if (v.empty()) return;
 	std::sort(v.begin(), v.end());
-	const double lo = v[(v.size() - 1) / 2];          // the median block (the lowest read a fade's worst moment as the channel)
+	double lo = v[(v.size() - 1) / 2];                // the median block (the lowest read a fade's worst moment as the channel)
+	// GQTOR_ADVTAIL=1 (A/B): the median of the last 3 decoded blocks instead. On a slowly fading channel (seconds)
+	// the next burst starts where this one ended, not at its middle.
+	{
+		static const bool tail = [] { const char *e = std::getenv("GQTOR_ADVTAIL"); return e && std::atoi(e) != 0; }();
+		if (tail) {
+			std::vector<std::pair<int, double>> t;
+			for (const auto &d : br.blocks) if (d.ok && d.idx >= 0) t.push_back({d.idx, rob ? d.snr_rob : d.snr_db});
+			if (t.size() >= 4) {
+				std::sort(t.begin(), t.end());
+				std::vector<double> w = {t[t.size() - 1].second, t[t.size() - 2].second, t[t.size() - 3].second};
+				std::sort(w.begin(), w.end());
+				lo = w[1];
+			}
+		}
+	}
 	gqtor_rx_snr_db_ = lo;
 	int adv = signum::gqtor::advise_rung(gqtor_ladder(), br.id, lo);
 	// Blocks lost inside the burst: the SNR above is read from the blocks that DECODED, so on a fading channel that

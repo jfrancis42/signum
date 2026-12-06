@@ -530,6 +530,10 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
 - `GQTOR_SHORTACK_ALL=1` (the 0.41 s ACK frame on every rung, not only the robust
   ones): within the run-to-run spread on every channel (clean 14 dB +6 %, quiet
   rural 25 dB -9 %).
+- `GQTOR_ADVTAIL=1` (advise the rung from the last 3 decoded blocks of a burst, not
+  its median, for slow fades): no better anywhere (quiet rural 20 dB -7 %, 25 dB
+  +2 %, residential -12 %, flutter -5 %, clean 14 dB -6 %): one burst's tail is a
+  noisier guess than its median.
 
 Fixed in the receiver on 2026-12-06 (in these numbers):
 

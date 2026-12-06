@@ -84,7 +84,10 @@ inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 1
 // window holds quiet noise before and after the burst, and a fit over the whole of it took the burst itself
 // for the impulses. No threshold: it reaches impulses only a few times the signal, which a threshold cannot
 // touch, and a stretch with no second component is left alone. Returns the number of stretches it changed.
-inline long soften_impulses(float *x, long n, long seg = 2048, int iters = 12)
+// gout (optional, n entries, filled with 1 by the caller): each sample's probability of being free of static (1 - its
+// impulse responsibility), for a receiver that demodulates the ORIGINAL samples by weighted least squares
+// (cfo_fix weights its prefix products with it). Not the gain: that is scaled to the signal-plus-noise variance.
+inline long soften_impulses(float *x, long n, long seg = 2048, int iters = 12, float *gout = nullptr)
 {
 	long changed = 0;
 	std::vector<double> r(static_cast<size_t>(seg));
@@ -134,7 +137,11 @@ inline long soften_impulses(float *x, long n, long seg = 2048, int iters = 12)
 		}
 		if (maxcnt > 32) continue;
 		const double g1 = v0 / v1;
-		for (long i = 0; i < len; i++) y[i] = float(double(y[i]) * ((1.0 - r[size_t(i)]) + r[size_t(i)] * g1));
+		for (long i = 0; i < len; i++) {
+			const double gi = (1.0 - r[size_t(i)]) + r[size_t(i)] * g1;
+			y[i] = float(double(y[i]) * gi);
+			if (gout) gout[s0 + i] = float(std::max(1e-3, 1.0 - r[size_t(i)]));
+		}
 		changed++;
 	}
 	return changed;

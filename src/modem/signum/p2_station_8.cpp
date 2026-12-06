@@ -345,6 +345,22 @@ void P2Station::handle(const Event &e)
 			// on the air and neither decoded (every direct call; only a strong signal hid it — clean 12 dB lost
 			// the link, 14 dB did not). Retried when that time is up, unless the peer has been heard since.
 			if (n_ < gqtor_busy_until_ && gqtor_last_heard_ < gqtor_tx_at_) {
+				// After an EMPTY burst of ours (no data out: nothing for the peer to ack), the peer replies only if
+				// it has data of its own, and it would be keying up within ~0.8 s of our burst's end on a PC (detect the end
+				// ~0.1 s, decode, key; 1.2 s allowed for a slower CPU). So text that arrived meanwhile goes once that is past and the channel is
+				// quiet, not when the full reply timer runs out: a direct call's first data went 3-4 s late, the
+				// caller's opening burst being empty because the host had not sent its text yet (the simulator,
+				// clean 40 dB, 2026-12-06). Re-checked every 0.3 s while the peer is on the air.
+				// GQTOR_EARLY=0: wait out the timer, as before.
+				static const bool early_on = [] { const char *v = std::getenv("GQTOR_EARLY"); return !v || std::atoi(v) != 0; }();
+				const int64_t react = gqtor_tx_end_ + samples(1.2);
+				if (early_on && !gqtor_waiting_ && gqtor_tx_end_ > 0 && react < gqtor_busy_until_) {
+					if (n_ >= react && !gqtor_channel_busy()) {
+						if (gqtor_active_ && gqtor_conn_ && gqtor_have_tx()) gqtor_arq_tx(n_ + samples(0.05));
+						break;
+					}
+					gqtor_kick_pending_ = true; schedule(std::min(gqtor_busy_until_, std::max(react, n_ + samples(0.3))), EV_GQTOR_TX, -2, 0); break;
+				}
 				gqtor_kick_pending_ = true; schedule(gqtor_busy_until_, EV_GQTOR_TX, -2, 0); break;
 			}
 			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && gqtor_have_tx()) gqtor_arq_tx(n_ + samples(0.05));
@@ -381,6 +397,14 @@ void P2Station::handle(const Event &e)
 					// is the rung itself too fast: then drop a rung (the hard, coordinated path). Never mid-switch.
 					// Per-burst detection: no ack for this burst -> the next one goes one rung lower (cap lifts again
 					// one rung per acknowledged burst). Immediate, no handshake; the watchdog stays the backstop.
+					// GQTOR_NOACK_SAME (A/B, off): the first unacknowledged burst is resent at the SAME rung, so the
+					// receiver's memory ARQ can combine it with the failed copy it kept (~3 dB) instead of the copy
+					// going to waste at a lower rung; a second loss in a row steps down as usual.
+					static const bool noack_same = std::getenv("GQTOR_NOACK_SAME") != nullptr;
+					if (noack_same && signum::gqtor::ChaseMemory::on() && gqtor_noack_run_++ == 0 && std::getenv("GQTOR_ADAPT") && gqtor_auto()) {
+						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> resending once at the same rung (memory ARQ)");
+						gqtor_ok_run_ = 0;
+					} else
 					if (std::getenv("GQTOR_ADAPT") && gqtor_auto() && !gqtor_agreed_.empty()) {
 						const int lo = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
 						if (lo != gqtor_mode_) {
@@ -690,16 +714,16 @@ void P2Station::disconnect_quiet()
 	// field to its construct-time value; config (allow_gqtor) is untouched.
 	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = false;
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
-	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_floor_turn_ = -1;
+	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;
 	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
 	gqtor_clean_run_ = 0; gqtor_retx_ = 0; gqtor_acked_bytes_ = 0;
 	gqtor_rx_advice_ = 0; gqtor_peer_advice_ = 0; gqtor_peer_advice_run_ = 0; gqtor_rx_snr_db_ = -99;
 	gqtor_switch_to_ = 0; gqtor_rung_alt_ = 0; gqtor_rung_trial_until_ = 0; gqtor_force_reply_ = false; gqtor_switch_tested_ = false; gqtor_last_progress_ = 0; gqtor_rung_ceiling_ = 0; gqtor_ceiling_seen_ = 0; gqtor_ceiling_at_ = 0; gqtor_follow_revert_rung_ = 0; gqtor_follow_at_ = 0; gqtor_stall_resets_ = 0;
 	gqtor_climb_backoff_ = 1; gqtor_retx_run_ = 0; gqtor_adapt_hold_ = 0; gqtor_switch_tries_ = 0; gqtor_last_decode_ = 0; gqtor_decode_fail_ = 0; gqtor_w_cap_ = 0;
 	gqtor_ka_ = 0;
-	gqtor_agreed_.clear(); gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
+	gqtor_agreed_.clear(); gqtor_short_ack_ = false; gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
-	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_burst_s_ = kWindowBurstS; gqtor_burst_ok_ = 0; gqtor_floor_ = 0; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_cfo_ = 0;
+	gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_burst_s_ = kWindowBurstS; gqtor_burst_ok_ = 0; gqtor_noack_run_ = 0; gqtor_floor_ = 0; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>(); gqtor_chased_ = 0; gqtor_starve_dense_ = false; gqtor_cfo_ = 0;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0;
 	gqtor_calling_ = false; gqtor_direct_ = false; gqtor_scan_stop();   // the scanner restarts by itself in Listen
 	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)

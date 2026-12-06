@@ -438,14 +438,23 @@ public:
 	// GQTor runtime negotiation/transition state (not config): the agreed mode-id ladder from the peer
 	// capability exchange, and whether the GQTor mode is currently engaged on this link. The in-link
 	// upgrade (the remaining waveform work) reads these. Reset at each link start.
-	void set_gqtor_agreed(const std::vector<int> &ids) { gqtor_agreed_ = ids; }
+	void set_gqtor_agreed(const std::vector<int> &ids) { gqtor_take_agreed(ids); }
+	// The agreed ids minus the short ACK frame (not a speed level), which sets gqtor_short_ack_ instead.
+	void gqtor_take_agreed(const std::vector<int> &ids)
+	{
+		gqtor_agreed_.clear(); gqtor_short_ack_ = false;
+		for (int id : ids) { if (id == signum::gqtor::kAckId) gqtor_short_ack_ = true; else gqtor_agreed_.push_back(id); }
+	}
 	const std::vector<int> &gqtor_agreed() const { return gqtor_agreed_; }
 	// The P3 speed level at which, with a GQTor ladder agreed, the link steps up to GQTor instead of climbing
-	// further in P3. Default 5 (not 6): real audio paths often top out at SL5, and requiring SL6 meant GQTor
-	// never triggered on a real loopback/radio. GQTOR_ENTRY_LEVEL overrides (2..6). Both ends must match.
+	// further in P3. Default 2 since 2026-12-06 (it was 5): GQTor's own ladder starts below P3's middle levels and
+	// adapts per burst, so climbing P3 first only delayed it. Over 3 runs per channel (60,000 characters, 200 s):
+	// quiet rural 20 dB +25 %, 25 dB +12 %, polar flutter +26 %, residential +15 %, clean 14 dB +5 %, clean 26 dB
+	// unchanged; NVIS and noisy urban too poor on both to compare (0-18 % of the text, one run each never connected).
+	// GQTOR_ENTRY_LEVEL overrides (2..6). Both ends must match: the receiver's S at this level means "go to GQTor".
 	int gqtor_entry_level() const
 	{
-		static const int e = [] { const char *s = std::getenv("GQTOR_ENTRY_LEVEL"); int v = s && *s ? std::atoi(s) : 5; return v < 2 ? 2 : v > 6 ? 6 : v; }();
+		static const int e = [] { const char *s = std::getenv("GQTOR_ENTRY_LEVEL"); int v = s && *s ? std::atoi(s) : 2; return v < 2 ? 2 : v > 6 ? 6 : v; }();
 		return e;
 	}
 	bool gqtor_active() const { return gqtor_active_; }
@@ -457,6 +466,7 @@ public:
 	void gqtor_test_begin_tx(int64_t at) { gqtor_begin_tx(at); }
 	void gqtor_test_arm_rx() { gqtor_switch_received(); }
 	std::vector<int> gqtor_agreed_;
+	bool gqtor_short_ack_ = false;            // both ends decode the short ACK frame (gqtor_modes.hpp kAckId)
 	bool gqtor_active_ = false;
 	// GQTor waveform state (used only when gqtor_active_; implemented in p2_station_gqtor.cpp)
 	signum::gqtor::Framer gqtor_fr_;        // TX framing (main thread)
@@ -540,8 +550,14 @@ public:
 	// Steady lines learned from the band's quiet audio over the link (cw_notch.hpp LineMemory); a fresh one per link.
 	// Shared: the decode thread holds its own reference, so a link reset never frees it under a running decode.
 	std::shared_ptr<signum::LineMemory> gqtor_linemem_ = std::make_shared<signum::LineMemory>();
+	// The link's frequency offset, from the bursts that decoded (gqtor_link.hpp OffsetMemory); a fresh one per link.
+	std::shared_ptr<signum::gqtor::OffsetMemory> gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>();
+	std::shared_ptr<signum::gqtor::ChaseMemory> gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>();   // memory ARQ, per link
+	int gqtor_chased_ = 0;
+	bool gqtor_starve_dense_ = false;         // sending dense pilots because nothing from the peer has decoded lately (logged once)                   // blocks decoded only with an earlier copy, this link
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
 	int gqtor_burst_ok_ = 0;
+	int gqtor_noack_run_ = 0;                // unacknowledged bursts in a row (GQTOR_NOACK_SAME: the first is resent at the same rung)
 	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 10.0 ? 10.0 : v); }(); return m; }
 	// A burst that lost data steps the length down 2 s (it went straight back to kWindowBurstS until 2026-12-06:
 	// with selective repeat, and the receiver decoding on past a lost block, a longer burst loses no more per
@@ -574,8 +590,9 @@ public:
 	void gqtor_scan_start();
 	void gqtor_scan_stop();
 	void gqtor_scan_poll();                  // EV_GQTOR_RX while scanning
-	void gqtor_send_callframe(bool answer, const std::string &to, int advice);
-	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db);
+	void gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung = kGqCallRung);
+	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung = kGqCallRung);
+	int64_t gqtor_scan_look_ = 0;            // the caller's last look for an ANSWER (it looks every 0.3 s)
 	void gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, int start_rung);
 	void connect_p1(const std::string &call);   // the P1 call (connect() without the GQTor decision)
 	static bool gqtor_probe_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_PROBE"); return !e || std::atoi(e) != 0; }(); return on; }

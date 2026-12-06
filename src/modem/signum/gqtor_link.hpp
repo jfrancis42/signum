@@ -12,6 +12,8 @@
 // (tx_push on TX, feeding the raw_ ring on RX) is thin on top of this. No OS calls.
 #pragma once
 #include <array>
+#include <deque>
+#include <unistd.h>
 #include <cstdio>
 #include <chrono>
 #include <functional>
@@ -163,10 +165,16 @@ private:
 // (window energy from a prefix sum, no dot product), and the search stops one chirp-length past the first peak
 // over the detection threshold — a burst's chirp is at its front, and noise alone scores ~0.03, so the first
 // peak over 0.35 is the chirp; its best alignment lies within the next chirp-length.
+// The chirp detection bar (normalized correlation). Noise alone peaks near 0.15 over a burst's worth of offsets
+// (1/sqrt(960) per offset, ~4.5 sigma at the maximum); the chirp itself reads ~sqrt(S/(S+N)) in the buffer's band,
+// 0.31 at -7 dB S/N in 3 kHz. GQTOR_CHIRP_MIN overrides (2026-12-06: being measured).
+inline double chirp_min() { static const double v = [] { const char *e = std::getenv("GQTOR_CHIRP_MIN"); return e ? std::atof(e) : 0.35; }(); return v; }
+
 inline void chirp_search(const std::vector<float> &buf, const std::vector<float> &tmpl, double te, long pre, long last,
-                         double &best, long &bestoff, double thresh = 0.35)
+                         double &best, long &bestoff, double thresh = -1)
 {
 	best = 0; bestoff = -1;
+	if (thresh < 0) thresh = chirp_min();
 	if (last < 0) return;
 	std::vector<double> cum(buf.size() + 1, 0.0);
 	for (size_t i = 0; i < buf.size(); i++) cum[i + 1] = cum[i] + double(buf[i]) * double(buf[i]);
@@ -187,7 +195,7 @@ inline void chirp_search(const std::vector<float> &buf, const std::vector<float>
 // Stateless decode of a buffer: find the chirp by normalized correlation and decode the frame after it.
 // Returned `consumed` is how many leading samples the caller may drop (through the frame on success, or
 // enough to keep only a frame-sized tail on failure). Safe to run on a worker thread with its OWN Framer.
-struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; double corr = 0; double snr_db = -99; double snr_rob = -99; };
+struct Decoded { bool ok = false; std::vector<uint8_t> info; long consumed = 0; double corr = 0; double snr_db = -99; double snr_rob = -99;  int idx = -1; };   // idx: the block's place in its burst (0 = first after the chirp)
 // Front-end mitigation before GQTor demod: blank impulsive QRN (time domain) and notch steady narrowband
 // QRM / PLC combs (frequency domain). Both conservative and in-place on a COPY (the caller's buffer is const).
 // Realistic HF is non-Gaussian — impulses and carriers wreck the LDPC's Gaussian-LLR assumption — so without
@@ -239,6 +247,19 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 	for (auto &v : Z) v /= double(nf);                       // Z[0..n): the analytic signal
 	const int S = ::gqtor::Phy::kStride, B = ::gqtor::Phy::kBody, C = ::gqtor::Phy::kCP;
 	const long start = off + fr.pre_n;
+	// Static (2026-12-06): crash samples dominate the prefix products and the phase read was then nearly random
+	// (0 Hz read as -0.6 to -3.4 Hz under the simulator's close-lightning static, and every SL8 block of those bursts
+	// failed; with the estimate off they all decoded). Each product is weighted by both samples' chance of being
+	// free of static, from the same two-Gaussian fit the decoder's suppressor uses. GQTOR_CFO_W=0: unweighted.
+	std::vector<float> cw;
+	{
+		static const bool wt = [] { const char *e = std::getenv("GQTOR_CFO_W"); return !e || std::atoi(e) != 0; }();
+		if (wt) {
+			std::vector<float> tmp = buf;
+			cw.assign(size_t(n), 1.0f);
+			if (soften_impulses(tmp.data(), n, 2048, 12, cw.data()) == 0) cw.clear();
+		}
+	}
 	const long rows = std::min<long>((n - start - 48 - S) / S, long(4.0 * fr.fs / S));   // up to 4 s of rows
 	if (rows < 4) return 0;
 	std::complex<double> g_best = 0.0; double m_best = -1, a_best = 1;
@@ -247,7 +268,10 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 		for (long r = 0; r < rows; r++) {
 			const long st = start + r * S + d;
 			if (st < 0 || st + B + C > n) continue;
-			for (int i = 0; i < C; i++) { g += Z[size_t(st + i + B)] * std::conj(Z[size_t(st + i)]); a += std::abs(Z[size_t(st + i + B)]) * std::abs(Z[size_t(st + i)]); }
+			for (int i = 0; i < C; i++) {
+				const double wi = cw.empty() ? 1.0 : double(cw[size_t(st + i + B)]) * double(cw[size_t(st + i)]);
+				g += wi * Z[size_t(st + i + B)] * std::conj(Z[size_t(st + i)]); a += wi * std::abs(Z[size_t(st + i + B)]) * std::abs(Z[size_t(st + i)]);
+			}
 		}
 		if (std::abs(g) > m_best) { m_best = std::abs(g); g_best = g; a_best = a; }
 	}
@@ -290,6 +314,63 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 	return f;
 }
 
+// Move a real buffer down by f Hz (the shift cfo_fix applies once it has an estimate).
+inline void shift_freq(std::vector<float> &buf, double f, double fs)
+{
+	const long n = long(buf.size());
+	if (n < 2 || std::fabs(f) < 0.05) return;
+	int nf = 1; while (nf < n) nf <<= 1;
+	std::vector<std::complex<double>> Z(static_cast<size_t>(nf), std::complex<double>(0.0, 0.0));
+	for (long i = 0; i < n; i++) Z[size_t(i)] = std::complex<double>(double(buf[size_t(i)]), 0.0);
+	cwdetail::fft(Z.data(), nf, -1);
+	for (int i = 1; i < nf / 2; i++) Z[size_t(i)] *= 2.0;
+	for (int i = nf / 2 + 1; i < nf; i++) Z[size_t(i)] = 0.0;
+	cwdetail::fft(Z.data(), nf, +1);
+	const double w = -2.0 * M_PI * f / fs;
+	std::complex<double> ph = 1.0, rot = std::polar(1.0, w);
+	for (long i = 0; i < n; i++) {
+		buf[size_t(i)] = float((Z[size_t(i)] / double(nf) * ph).real()); ph *= rot;
+		if ((i & 4095) == 4095) ph /= std::abs(ph);
+	}
+}
+
+// The link's frequency offset (2026-12-06). Two radios' offset is the same burst after burst (it moves by a
+// fraction of a Hz as they warm up), but each burst's own estimate is read from that burst alone, and near the
+// floor it is off by several Hz (BPSK 1/12 at -7 dB: estimates of -12 to +5 Hz around a true 0; 40 % of blocks
+// decoded with them, 85 % with the true offset). The offsets of the last bursts that DECODED are kept; a burst
+// that decodes nowhere with its own estimate is tried once more at their median, so the cost is one more decode
+// and only on a failure. GQTOR_OFFMEM=0 turns it off.
+struct OffsetMemory {
+	std::deque<double> f;
+	static constexpr size_t kMax = 6;
+	void add(double v) { f.push_back(v); while (f.size() > kMax) f.pop_front(); }
+	bool known() const { return f.size() >= 2; }
+	double value() const { std::vector<double> v(f.begin(), f.end()); std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end()); return v[v.size() / 2]; }
+	static bool on() { static const bool o = [] { const char *e = std::getenv("GQTOR_OFFMEM"); return !e || std::atoi(e) != 0; }(); return o; }
+};
+
+// Transmit level (2026-12-06). Every burst used to be scaled so that its single highest sample hit the peak level,
+// so a burst's average power depended on the luck of its data: about +-1.5 dB from burst to burst on the 64- and
+// 256-QAM rungs (the simulator, clean 26 dB: an SL11 probe arrived 1.8 dB weaker in one run than in another and lost
+// every block; the call's payload changing by one id moved its power enough to start every link a level lower).
+// Now the 99.9th percentile of |sample| goes to 90 % of the peak and the few samples above the peak are limited to it,
+// as a rig's ALC would: at most 0.1 % of samples, by at most ~1.6 dB, which is below -45 dB of distortion even for
+// 256-QAM; the average power is steady and ~1.5 dB higher at the same peak. GQTOR_PEAKQ=0: the old scaling.
+inline void scale_to_peak(std::vector<float> &w, float peak = 7000.0f)
+{
+	if (w.empty()) return;
+	static const bool q = [] { const char *e = std::getenv("GQTOR_PEAKQ"); return !e || std::atoi(e) != 0; }();
+	float pk = 1e-6f; for (float v : w) pk = std::max(pk, std::fabs(v));
+	float g = peak / pk;
+	if (q && w.size() >= 1000) {   // never less than the old scaling: the crest-reduced rungs' peaks are already flat
+		std::vector<float> a(w.size()); for (size_t i = 0; i < w.size(); i++) a[i] = std::fabs(w[i]);
+		const size_t k = size_t(0.999 * double(a.size()));
+		std::nth_element(a.begin(), a.begin() + long(k), a.end());
+		if (a[k] > 1e-6f) g = std::max(g, 0.9f * peak / a[k]);
+	}
+	for (float &v : w) { v *= g; if (v > peak) v = peak; else if (v < -peak) v = -peak; }
+}
+
 inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out)
 {
 	// Impulse blanking, DETECTED per burst (2026-12-05). Samples above 4x the local level (median-based, so the
@@ -330,7 +411,7 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 	double best = 0; long bestoff = -1;
 	chirp_search(buf, tmpl, te, pre, last, best, bestoff);
 	r.corr = best;
-	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
+	if (best < chirp_min() || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
 	const long fstart = bestoff + pre;
 	std::vector<float> win(buf.begin() + fstart, buf.begin() + fstart + body);
 	auto o = fr.codec.decode(id, std::move(win));
@@ -341,7 +422,18 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
-struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; int chased = 0; };
+
+// Memory ARQ (2026-12-06): the soft bits of blocks that failed, by rung, so a resend that fails alone can be
+// decoded summed with an earlier copy (P3's memory ARQ, the reason it held up under heavy static). One per link;
+// only the decode thread touches it (one decode in flight at a time). GQTOR_CHASE=0 turns it off.
+struct ChaseMemory {
+	struct E { int id; std::vector<double> llr; };
+	std::deque<E> e;
+	static constexpr size_t kMax = 8;
+	void add(int id, std::vector<double> llr) { e.push_back({id, std::move(llr)}); while (e.size() > kMax) e.pop_front(); }
+	static bool on() { static const bool o = [] { const char *v = std::getenv("GQTOR_CHASE"); return !v || std::atoi(v) != 0; }(); return o; }
+};   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
 inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf_in, int maxblocks)
 {
 	std::vector<float> buf = rx_mitigate(buf_in);
@@ -355,7 +447,7 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 	double best = 0; long bestoff = -1;
 	chirp_search(buf, tmpl, te, pre, last, best, bestoff);
 	r.corr = best;
-	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
+	if (best < chirp_min() || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
 	long pos = bestoff + pre;
 	// Timing advance: demodulate each symbol a little EARLY inside its cyclic prefix. With multipath the chirp
 	// can lock onto a later path; the earlier path then reaches into the next symbol and the inter-symbol
@@ -393,8 +485,10 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 // only on the first candidate rung (the peer's last), so a burst that decodes nowhere costs one extra decode.
 inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,
                                            const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {}, bool dense_first = false,
-                                           LineMemory *lm = nullptr)
+                                           LineMemory *lm = nullptr, ChaseMemory *cm = nullptr, OffsetMemory *om = nullptr)
 {
+	if (!ChaseMemory::on()) cm = nullptr;
+	if (!OffsetMemory::on()) om = nullptr;
 	DecodedBurst r;
 	if (ids.empty()) return r;
 	static const bool prof = std::getenv("GQTOR_PROF") != nullptr;
@@ -405,7 +499,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()); } } rep{prof, t0, tries, buf_in.size(), r};
 	if (const char *dd = std::getenv("GQTOR_DUMPDIR")) {    // testing: every buffer the decoder sees, for offline replay
 		static std::atomic<int> dn{0};
-		char fn[256]; std::snprintf(fn, sizeof fn, "%s/buf%03d.f32", dd, dn++);
+		char fn[256]; std::snprintf(fn, sizeof fn, "%s/buf%d-%03d.f32", dd, int(getpid()), dn++);
 		if (FILE *f = std::fopen(fn, "wb")) { std::fwrite(buf_in.data(), 4, buf_in.size(), f); std::fclose(f); }
 	}
 	std::vector<float> raw0 = rx_mitigate(buf_in);
@@ -443,7 +537,13 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			if (!fl.empty()) r.lines = cancel_known_lines(raw0.data(), n0, fl, 9600.0);
 		}
 	}
+	const std::vector<float> pre_cfo = om && om->known() ? raw0 : std::vector<float>();
 	r.cfo = cfo_fix(fr, raw0);
+	// Round 1 only when round 0 decoded nothing and the link's offset differs from this burst's estimate
+	const int rounds = !pre_cfo.empty() && std::fabs(om->value() - r.cfo) > 1.0 ? 2 : 1;
+	std::vector<std::pair<int, std::vector<double>>> fails0;
+	for (int round = 0; round < rounds; round++) {
+	if (round == 1) { raw0 = pre_cfo; shift_freq(raw0, om->value(), fr.fs); r.cfo = om->value(); r.blocks.clear(); }
 	const std::vector<float> &raw = raw0;
 	std::vector<float> blanked;
 	const long nblank = rx_blank_auto(raw, blanked);
@@ -458,7 +558,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	double best = 0; long bestoff = -1;
 	chirp_search(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff);
 	r.corr = best; r.id = ids.front();
-	if (best < 0.35 || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); return r; }
+	if (best < chirp_min() || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); if (round + 1 < rounds) continue; return r; }
 	static const long adv = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
 	const long start = bestoff + pre;
 	std::vector<std::pair<int, int>> cand;                 // (rung, pilot spacing)
@@ -474,6 +574,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// would have decoded (SL10 at clean 20 dB, 2026-12-06). It stops after two failed blocks in a row, and every
 	// block after a failure must pass the frame check itself. Other candidates stop at their first failure, which
 	// keeps the false-CRC exposure and the decode time of a rung search as before.
+	// Memory ARQ: only the most likely rung (its two spacings) keeps and uses earlier copies. A failure is kept once
+	// the burst is settled: the failures on the candidate that decoded it, or, when none did, the first candidate's.
 	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++)
 	for (size_t ci = 0; ci < cand.size(); ci++) {
 		const auto &c = cand[ci];
@@ -484,30 +586,51 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		const bool lenient = ci < 2 && c.first == cand[0].first;
 		long pos = start, end = start;
 		int miss = 0; bool missed = false;
+		const bool chase = cm && lenient && pass == 0;
+		std::vector<std::pair<int, std::vector<double>>> fails;
 		for (int b = 0; b < maxblocks; b++, pos += body) {
 			if (pos + body > long(buf.size())) break;
 			const long w0 = std::max(0L, pos - adv);
 			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
-			auto o = fr.codec.decode(id, std::move(win), P); tries++;
+			std::vector<const std::vector<double> *> prior;
+			if (chase) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
+			auto o = fr.codec.decode(id, std::move(win), P, chase ? &prior : nullptr, chase); tries++;
 			{ static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho); }
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
-			const bool good = o.ok && (!(r.blocks.empty() || missed) || !valid || valid(o.info, id));
+			// (and so must a block decoded only with an earlier copy: that copy may have been another frame)
+			const bool good = o.ok && ((o.chase < 0 && !(r.blocks.empty() || missed)) || !valid || valid(o.info, id));
+			if (good && o.chase >= 0) {             // decoded with an earlier copy: that copy is used up
+				const std::vector<double> *used = prior[size_t(o.chase)];
+				for (auto it = cm->e.begin(); it != cm->e.end(); ++it) if (&it->llr == used) { cm->e.erase(it); break; }
+				r.chased++;
+			}
+			if (!good && chase && !o.llr.empty()) fails.push_back({id, std::move(o.llr)});
 			if (!good) {
-				if (!lenient || ++miss >= 2) break;
+				// GQTOR_MISS: failed blocks in a row the most likely rung decodes past (default 2). A fade over the
+				// start of a burst (two SL8 blocks are 0.7 s) otherwise threw the whole burst away.
+				static const int kMiss = [] { const char *e = std::getenv("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
+				if (!lenient || ++miss >= kMiss) break;
 				missed = true;
 				continue;
 			}
 			miss = 0;
 			if (r.blocks.empty()) { r.rho = o.rho; r.gap = o.gap; r.sel = o.sel_db; }
-			Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob;
+			Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob; d.idx = b;
 			r.blocks.push_back(std::move(d));
 			end = pos + body;
 		}
-		if (!r.blocks.empty()) { r.id = id; r.pilotP = P; r.consumed = end; if (pass == 1) r.blanked = 0; return r; }
+		if (!r.blocks.empty()) {
+			if (cm) for (auto &f : fails) cm->add(f.first, std::move(f.second));
+			if (om) om->add(r.cfo);
+			r.id = id; r.pilotP = P; r.consumed = end; if (pass == 1) r.blanked = 0; return r;
+		}
+		if (ci == 0 && pass == 0 && round == 0) fails0 = std::move(fails);
 	}
-	r.consumed = start;                                  // the chirp, but no rung decoded its first block: skip past the chirp
-	return r;
+	r.consumed = start;
+	}   // rounds
+	if (cm) for (auto &f : fails0) cm->add(f.first, std::move(f.second));   // a chirp was found to get here (fails0 is empty otherwise)
+	return r;                                            // the chirp, but no rung decoded its first block: skip past the chirp
 }
 
 // Rung-change transition only: try each candidate rung and return the burst that decoded the most blocks (the

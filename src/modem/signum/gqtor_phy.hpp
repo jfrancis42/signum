@@ -221,7 +221,11 @@ struct Phy {
 	//   blank_sigma = impulse blanking (time-domain) for QRN: >0 zeroes samples whose |y| exceeds
 	//                 blank_sigma x the robust (MAD) noise estimate; 0 = off. Production gates this on
 	//                 detected impulse activity (blanking clean high-PAPR peaks hurts a little).
-	RxOut decode(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel = true, double blank_sigma = 0, int K = 1) const {
+	// chase: soft bits kept from earlier failed copies of (perhaps) this block; tried one at a time, added to this
+	// copy's, only when this copy fails alone. llr_out: this copy's own soft bits. chase_used: which one decoded.
+	RxOut decode(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel = true, double blank_sigma = 0, int K = 1,
+	             const std::vector<const std::vector<double> *> *chase = nullptr, std::vector<double> *llr_out = nullptr,
+	             int *chase_used = nullptr) const {
 		if (K < 1) K = 1;
 		const int ncoded = code.n * K, b = q.b; const int nsym = (ncoded + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
@@ -278,12 +282,18 @@ struct Phy {
 		{
 			static const bool cpe = [] { const char *e = std::getenv("GQTOR_CPE"); return !e || std::atoi(e) != 0; }();
 			if (cpe && ppos.size() >= 2) {
-				cd acc = 0;
+				cd acc = 0; double e2 = 0;
 				for (size_t i = 0; i + 1 < ppos.size(); i++) {
 					if (ppos[i + 1] - ppos[i] != pilotP + 1) continue;
-					for (int k = 0; k < nc; k++) acc += z[size_t(ppos[i + 1])][size_t(k)] * std::conj(z[size_t(ppos[i])][size_t(k)]);
+					for (int k = 0; k < nc; k++) { const cd t = z[size_t(ppos[i + 1])][size_t(k)] * std::conj(z[size_t(ppos[i])][size_t(k)]); acc += t; e2 += std::norm(t); }
 				}
-				if (std::abs(acc) > 0) {
+				// Only a slope the pilots actually show (2026-12-06): at the floor the sum is mostly noise, and a noisy
+				// slope applied row by row turned a 300-row block by radians at its end (BPSK 1/12 at -7 dB: 40 % of
+				// blocks with it, 85 % without). Pure noise sums like a random walk, |acc| ~ sqrt(e2); a real drift
+				// sums coherently, ~30x that on a clean fast rung. GQTOR_CPE_SIG=x: applied only above x times the random walk
+				// (default 0 = always, as before: a 3x gate did not help, the burst offset estimate is the bigger error).
+				static const double sig = [] { const char *e = std::getenv("GQTOR_CPE_SIG"); return e ? std::atof(e) : 0.0; }();   // 0 = off: under study
+				if (std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2)) {
 					const double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
 					for (int p = 0; p < np; p++) { const cd r = std::polar(1.0, -slope * double(p)); for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= r; }
 				}
@@ -466,8 +476,21 @@ struct Phy {
 			return M;
 		};
 		bool used_interp = hinterp;
-		auto r = decode_all(run(hinterp));                       // interp if enabled (fading + clean)
+		std::vector<double> l0 = run(hinterp);
+		auto r = decode_all(l0);                                 // interp if enabled (fading + clean)
 		if (hinterp && !r.ok) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
+		// Memory ARQ: summed with an earlier failed copy of the same frame (a go-back-N resend is the same bits),
+		// two copies that each fail can decode together — about 3 dB, and a static crash rarely hits both.
+		if (!r.ok && chase)
+			for (size_t ci = 0; ci < chase->size(); ci++) {
+				const std::vector<double> *pr = (*chase)[ci];
+				if (!pr || pr->size() != l0.size()) continue;
+				std::vector<double> lc(l0);
+				for (size_t i = 0; i < lc.size(); i++) lc[i] += (*pr)[i];
+				auto rc = decode_all(lc);
+				if (rc.ok) { r = rc; used_interp = hinterp; if (chase_used) *chase_used = int(ci); break; }
+			}
+		if (llr_out) *llr_out = std::move(l0);
 		// Report the REAL LDPC convergence (syndrome satisfied), not an unconditional success. find_decode_burst
 		// relies on this to stop a multi-block burst at its true end (a non-converged block is noise past the
 		// burst, or the next transmission's chirp); forcing ok=true made it grind every block to garbage and

@@ -89,6 +89,16 @@ inline const std::vector<ModeDef> &registry()
 // residential and flutter fading when it was always on (2026-12-06).
 inline bool steady_only(int id) { return id == 15; }
 
+// The short ACK frame (2026-12-06): not a speed level. A burst that carries no data (an ack, a keepalive) went
+// out as a full data frame at the sender's rung — at SL5 1.46 s plus the chirp for a 10-byte header, a quarter
+// of every cycle on the robust rungs. This is BPSK on all 22 carriers, rate 1/6, one 576-bit codeword (96 info
+// bits: the header plus 2 spare bytes), ~0.4 s plus the chirp, and a little more robust than SL5. Advertised
+// in the supported-id list so both ends know the other decodes it; set_agreed() takes it back out of the ladder.
+// GQTOR_NO_SHORTACK=1: not advertised (full-frame acks, as before).
+constexpr int kAckId = 16;
+inline const ModeDef &ack_mode() { static const ModeDef a{kAckId, 22, 100, 1, 1.0 / 6, "general", "ACK", 1}; return a; }
+inline bool short_ack_on() { static const bool on = std::getenv("GQTOR_NO_SHORTACK") == nullptr; return on; }
+
 // The SL number of registry entry i: its place in the ladder, where a steady_only rung shares the number of
 // the rung below it (SL7b is SL7 for GQMax), so adding one did not renumber the rungs above it.
 inline int sl_number(size_t i)
@@ -107,6 +117,7 @@ inline std::vector<int> supported_ids(int max_sl = 0)
 	for (size_t i = 0; i < r.size(); i++)
 		if ((weak || std::strcmp(r[i].profile, "weak") != 0) && (max_sl <= 0 || sl_number(i) <= max_sl)
 		    && !(no7b && steady_only(r[i].id))) v.push_back(r[i].id);
+	if (short_ack_on()) v.push_back(kAckId);
 	return v;
 }
 
@@ -142,6 +153,7 @@ inline std::vector<int> agree(const std::vector<int> &a, const std::vector<int> 
 inline const ModeDef *mode(int id)
 {
 	for (const auto &m : registry()) if (m.id == id) return &m;
+	if (id == kAckId) return &ack_mode();
 	return nullptr;
 }
 
@@ -186,23 +198,26 @@ inline const RungSnr *rung_snr(int id)
 		{15.0, 9.0},                                    // SL7b (estimate: only used with clipping off)
 		{18.0, 9.6},                                    // SL8  (16-QAM 1/2, K = 2)
 		{22.0, 9.8},                                    // SL9  (16-QAM 3/4, K = 2)
-		{24.0, 9.1},                                    // SL10 (64-QAM 2/3, K = 3)
-		{28.0, 9.3},                                    // SL11 (K = 3)
-		{28.0, 9.5},                                    // SL12 (K = 4)
-		{32.0, 9.6},                                    // SL13 (256-QAM r 3/4, K = 4)
-		{34.0, 9.6},                                    // SL14 (256-QAM r 0.85, K = 4)
+		// SL10-SL14 re-measured 2026-12-06 (rungcal, 30 blocks a point) with the steady transmit level
+		// (scale_to_peak): ~1 dB more average power at the same peak, so each needs 0.5-1.5 dB less.
+		{23.5, 8.8},                                    // SL10 (64-QAM 2/3, K = 3)
+		{26.5, 8.5},                                    // SL11 (K = 3)
+		{26.5, 8.2},                                    // SL12 (K = 4)
+		{30.5, 9.1},                                    // SL13 (256-QAM r 3/4, K = 4)
+		{32.5, 8.5},                                    // SL14 (256-QAM r 0.85, K = 4)
 	};
 	// The same, measured with the data rows clipped (rungsweep, 30 blocks a point, 2026-12-05): the lower peaks
 	// put the data 3-4 dB nearer the peak, so a clipped rung both needs less and reads its SNR nearer the peak.
 	// With the unclipped offsets the advice read a clipped rung's channel 4-6 dB too good and over-advised.
 	static const RungSnr tc[] = {
 		{99, 0}, {99, 0}, {99, 0}, {99, 0},
-		{4.0, 3.1},                                     // SL5  (clipped 3.5 dB)
-		{6.0, 3.8},                                     // SL6
-		{6.0, 2.3},                                     // SL7
-		{9.5, 2.7},                                     // SL7b (QPSK 3/4, rungcal 2026-12-06)
-		{14.0, 5.8},                                    // SL8  (clipped 6 dB)
-		{18.0, 6.0},                                    // SL9
+		// Re-measured 2026-12-06 with the steady transmit level and SL5's designed rate-1/4 code (2 dB better there).
+		{2.0, 2.6},                                     // SL5  (clipped 3.5 dB)
+		{4.5, 3.2},                                     // SL6
+		{6.0, 2.4},                                     // SL7
+		{9.5, 2.7},                                     // SL7b (QPSK 3/4)
+		{13.0, 5.2},                                    // SL8  (clipped 6 dB)
+		{17.5, 5.9},                                    // SL9
 	};
 	const int i = rung_index(id);
 	if (i < 0 || i >= int(sizeof t / sizeof t[0])) return nullptr;
@@ -211,6 +226,10 @@ inline const RungSnr *rung_snr(int id)
 }
 // The fastest rung in `ids` that a block measured at `snr_db` on rung `at` says the channel will hold, with
 // `margin_db` to spare. 0 if the measurement says nothing (unknown rung).
+// Hysteresis (2026-12-06): the rung measured on keeps itself with GQTOR_HYST (1.5 dB) less margin than a move to
+// another rung needs. Two rungs' readings of one channel can differ by ~2 dB (a clipped rung and an unclipped
+// one: SL9 read clean 26 dB as 27, SL10 as 25), and without it the advice swapped them on every burst.
+inline double advise_hyst() { static const double h = [] { const char *e = std::getenv("GQTOR_HYST"); return e ? std::atof(e) : 1.5; }(); return h; }
 inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, double margin_db = 2.0)
 {
 	const RungSnr *a = rung_snr(at);
@@ -219,7 +238,7 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 	int best = 0;
 	for (int id : ids) {
 		const RungSnr *b = rung_snr(id);
-		if (!b || b->need_db > 90 || chan < b->need_db + margin_db) continue;
+		if (!b || b->need_db > 90 || chan < b->need_db + (id == at ? margin_db - advise_hyst() : margin_db)) continue;
 		if (best == 0 || rung_index(id) > rung_index(best)) best = id;
 	}
 	return best;

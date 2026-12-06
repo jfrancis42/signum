@@ -24,6 +24,8 @@
 #include "ldpc.hpp"
 #include "ldpc_designed.hpp"    // ::gqtor::construct_peg, ::gqtor::DegSpec
 #include "gqtor_modes.hpp"      // signum::gqtor::ModeDef, mode()
+#include <mutex>
+#include <thread>
 
 namespace signum::gqtor {
 
@@ -42,6 +44,11 @@ inline bool designed_spec_for(double rate, DesignedCode &out)
 		// n=1080 the frame matches the 1/6 floor rung's length and the floors are a touch shallower.
 		{1.0 / 12, 1080, 990, {{2, 756}, {3, 194}, {6, 97}, {20, 33}}},  // deep-weak
 		{1.0 / 24, 1080, 1035, {{2, 756}, {3, 194}, {6, 97}, {20, 33}}}, // floor
+		// rate 1/4 (SL5: the floor of the data ladder, and every CALL and ANSWER), 2026-12-06. Until then a
+		// regular (3,4) code. BPSK on white noise, n = 1080, min-sum 50 iterations: 10 % block errors at
+		// -1.75 dB Es/N0 against -1.3 dB, 1 % at -1.4 against -0.85 (about 0.5 dB); no errors in 3000 blocks
+		// from -1.0 dB up. Chosen over three other mixes ({2,3,8}, {2,3,10}, {2,3,8,24}) measured the same way.
+		{1.0 / 4, 1080, 810, {{2, 540}, {3, 430}, {6, 60}, {20, 50}}},
 		{1.0 / 2, 1008, 504, {{2, 252}, {3, 630}, {9, 126}}},  // ~1.90 dB
 		{2.0 / 3, 1008, 336, {{2, 168}, {3, 672}, {10, 168}}}, // ~2.54 dB
 		{3.0 / 4, 1008, 252, {{3, 840}, {10, 168}}},           // ~3.02 dB
@@ -71,6 +78,20 @@ inline int pilot_override(int p) { static const int o = [] { const char *e = std
 
 class Codec {
 public:
+	// Building a rung's code (a PEG construction) takes ~0.1-0.2 s, and every Codec built its own on first use:
+	// a link's first burst was searched over every agreed rung, and its decode took 1.5-1.9 s instead of
+	// ~0.05 (the simulator, clean 40 dB, 2026-12-06; the peer's reply timer ran out meanwhile). The codes are
+	// deterministic and decode/encode are const, so one process-wide set is shared, and the first Codec starts a
+	// background thread that builds them all: SL5 (every CALL and ANSWER) and the short ACK first, then the data
+	// ladder, the unused weak rungs last. No lock is held while a code is built (below), so the audio thread never
+	// waits on this one: holding it stalled the audio loop 268 ms while a weak rung's code was built (suite 1c).
+	Codec() { static std::once_flag f; std::call_once(f, [] { std::thread([] {
+		const auto &r = registry();
+		for (const auto &m : r) if (m.id == 3) shared_code(m);
+		shared_code(ack_mode());
+		for (const auto &m : r) if (std::strcmp(m.profile, "weak") != 0) shared_code(m);
+		for (const auto &m : r) shared_code(m);
+	}).detach(); }); }
 	// info-bit capacity (k) of a mode-id's frame, 0 if unknown.
 	int info_bits(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).k * m->cws : 0; }
 
@@ -100,33 +121,46 @@ public:
 		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? 6.0 : 8.0;
 	}
 
-	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; };   // snr_db, rho, gap: see Phy::RxOut
+	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1;
+	            std::vector<double> llr; int chase = -1; };   // snr_db, rho, gap: see Phy::RxOut. llr/chase: memory ARQ (Phy::decode)
 
 	// received waveform -> frame at the given rung.
-	Rx decode(int id, std::vector<float> y, int pilotP = 0)
+	Rx decode(int id, std::vector<float> y, int pilotP = 0, const std::vector<const std::vector<double> *> *chase = nullptr, bool want_llr = false)
 	{
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
-		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws);
-		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db};
+		std::vector<double> llr; int used = -1;
+		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws, chase, want_llr ? &llr : nullptr, &used);
+		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used};
 	}
 
 	const ModeDef *mode_of(int id) const { return mode(id); }
 
 private:
 	::gqtor::Phy phy_;
-	std::map<int, ::gqtor::Ldpc> code_;        // per-id LDPC (depends on the rung's rate)
+	const ::gqtor::Ldpc &code_for(const ModeDef &m) { return shared_code(m); }
 
-	const ::gqtor::Ldpc &code_for(const ModeDef &m, int nblock = 1080)
+	// The process-wide code for a rung (by id: its rate decides the code). std::map never moves a node, so a
+	// reference handed out stays valid while others are added. The lock covers only lookup and insertion: a code
+	// is built unlocked, and if two threads build the same one the first to insert wins (the codes are identical).
+	static const ::gqtor::Ldpc &shared_code(const ModeDef &m, int nblock = 1080)
 	{
-		auto it = code_.find(m.id);
-		if (it != code_.end()) return it->second;
+		// Never destroyed: the builder thread may still be running when a short program exits
+		static std::mutex *mu = new std::mutex;
+		static std::map<int, ::gqtor::Ldpc> *codes = new std::map<int, ::gqtor::Ldpc>;
+		{
+			std::lock_guard<std::mutex> lk(*mu);
+			auto it = codes->find(m.id);
+			if (it != codes->end()) return it->second;
+		}
 		::gqtor::Ldpc c;
 		DesignedCode dz;
-		if (designed_spec_for(m.rate, dz)) {    // use the validated designed code for this rate
+		if (m.id == kAckId) {                   // the short ACK frame: the rate-1/6 design scaled to n = 576 (k = 96)
+			::gqtor::construct_peg(c, 576, 480, ::gqtor::DegSpec{{2, 347}, {3, 203}, {6, 26}}, 7);
+		} else if (designed_spec_for(m.rate, dz)) {    // use the validated designed code for this rate
 			::gqtor::construct_peg(c, dz.n, dz.m, dz.spec, 7);
 		} else {                                // fall back to a regular code (rates with no designed spec yet)
 			int dv, dc;
@@ -135,7 +169,8 @@ private:
 			if (n < dc * 8) n = dc * 8;
 			c.construct_regular(n, dv, dc, 1);
 		}
-		return code_.emplace(m.id, std::move(c)).first->second;
+		std::lock_guard<std::mutex> lk(*mu);
+		return codes->emplace(m.id, std::move(c)).first->second;   // already there: the other thread's copy
 	}
 };
 

@@ -54,6 +54,7 @@ inline const std::vector<ModeDef> &registry()
 		{3, 22, 100, 1, 1.0 / 4, "general", "SL5", 2},
 		{4, 22, 100, 1, 1.0 / 2, "general", "SL6", 2},
 		{5, 22, 100, 2, 1.0 / 2, "general", "SL7", 2},
+		{15, 22, 100, 2, 3.0 / 4, "general", "SL7b QPSK 3/4", 2},
 		{6, 22, 100, 4, 1.0 / 2, "general", "SL8 ~P3", 2},
 		{7, 22, 100, 4, 3.0 / 4, "fast", "SL9 ~P4", 2},
 		{8, 22, 100, 6, 2.0 / 3, "fast", "SL10", 3},
@@ -82,13 +83,30 @@ inline const std::vector<ModeDef> &registry()
 // max_sl (GQMax): the fastest SL this station will run, 0 = no cap. Applied HERE, to what we advertise, so
 // the negotiated intersection (agree) holds it at BOTH ends with no new on-air signalling: the peer never
 // sees, and so never climbs to, a rung above our cap.
+// Rungs used only while the channel is steady (no fast fading, no multipath notches in the band): SL7b, QPSK
+// 3/4, holds ~1.5 dB below 16-QAM 1/2 on a steady channel but has too little redundancy to ride over faded
+// carriers: through the simulator it gained ~10 % on clean 10-14 dB (PEP) and lost 5-20 % under rural,
+// residential and flutter fading when it was always on (2026-12-06).
+inline bool steady_only(int id) { return id == 15; }
+
+// The SL number of registry entry i: its place in the ladder, where a steady_only rung shares the number of
+// the rung below it (SL7b is SL7 for GQMax), so adding one did not renumber the rungs above it.
+inline int sl_number(size_t i)
+{
+	const auto &r = registry();
+	int sl = 0;
+	for (size_t j = 0; j <= i && j < r.size(); j++) if (j == 0 || !steady_only(r[j].id)) sl++;
+	return sl;
+}
 inline std::vector<int> supported_ids(int max_sl = 0)
 {
 	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
+	const bool no7b = std::getenv("GQTOR_NO_7B") != nullptr;   // A/B: leave the steady-only rungs out
 	const auto &r = registry();
 	std::vector<int> v;
 	for (size_t i = 0; i < r.size(); i++)
-		if ((weak || std::strcmp(r[i].profile, "weak") != 0) && (max_sl <= 0 || int(i) < max_sl)) v.push_back(r[i].id);
+		if ((weak || std::strcmp(r[i].profile, "weak") != 0) && (max_sl <= 0 || sl_number(i) <= max_sl)
+		    && !(no7b && steady_only(r[i].id))) v.push_back(r[i].id);
 	return v;
 }
 
@@ -99,20 +117,26 @@ inline int min_max_sl()
 	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
 	const auto &r = registry();
 	for (size_t i = 0; i < r.size(); i++)
-		if (weak || std::strcmp(r[i].profile, "weak") != 0) return int(i) + 1;
-	return int(r.size());
+		if (weak || std::strcmp(r[i].profile, "weak") != 0) return sl_number(i);
+	return sl_number(r.size() - 1);
 }
 
-// Highest-common-denominator: the intersection of two advertised id sets, ascending. Empty => no shared
-// GQTor mode => stay on P1/P2/P3.
+// Highest-common-denominator: the intersection of two advertised id sets, in THROUGHPUT order (registry order,
+// slowest first), not id order: ids are append-only, so a rung added later between two others has a high id
+// (SL7b, id 15), and code that walks the ladder as slowest-to-fastest (the receiver's "fastest first" trial
+// order, front() as the floor) went wrong in id order. Empty => no shared GQTor mode => stay on P1/P2/P3.
 inline std::vector<int> agree(const std::vector<int> &a, const std::vector<int> &b)
 {
 	std::vector<int> x = a, y = b, out;
 	std::sort(x.begin(), x.end());
 	std::sort(y.begin(), y.end());
 	std::set_intersection(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(out));
+	const auto &r = registry();
+	auto rank = [&r](int id) { for (size_t i = 0; i < r.size(); i++) if (r[i].id == id) return int(i); return 1 << 20; };
+	std::stable_sort(out.begin(), out.end(), [&rank](int p, int q) { return rank(p) < rank(q); });
 	return out;
 }
+
 
 // Look up a mode by id (nullptr if unknown — e.g. a newer peer advertised an id we don't have).
 inline const ModeDef *mode(int id)
@@ -159,6 +183,7 @@ inline const RungSnr *rung_snr(int id)
 		{8.0, 8.2},                                     // SL5  (22 carriers, BPSK 1/4)
 		{10.0, 9.0},                                    // SL6  (BPSK 1/2)
 		{12.0, 9.0},                                    // SL7  (QPSK 1/2, K = 2)
+		{15.0, 9.0},                                    // SL7b (estimate: only used with clipping off)
 		{18.0, 9.6},                                    // SL8  (16-QAM 1/2, K = 2)
 		{22.0, 9.8},                                    // SL9  (16-QAM 3/4, K = 2)
 		{24.0, 9.1},                                    // SL10 (64-QAM 2/3, K = 3)
@@ -175,6 +200,7 @@ inline const RungSnr *rung_snr(int id)
 		{4.0, 3.1},                                     // SL5  (clipped 3.5 dB)
 		{6.0, 3.8},                                     // SL6
 		{6.0, 2.3},                                     // SL7
+		{9.5, 2.7},                                     // SL7b (QPSK 3/4, rungcal 2026-12-06)
 		{14.0, 5.8},                                    // SL8  (clipped 6 dB)
 		{18.0, 6.0},                                    // SL9
 	};

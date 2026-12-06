@@ -93,7 +93,7 @@ signum-simplex start --preset residential --sim-args "--no-multipath"   # its no
 ### The noise floor is fixed
 
 Since 2026-12-06 the simulator's noise is a constant floor, as on a real band: with
-`--snr` it is set against the far transmitter's long-run keyed power (so the
+`--snr` it is set against the far transmitter's mean keyed power over the run (so the
 average S/N is the one asked for), with `--pep-snr` against a tone at its peak.
 Before, the channel set the floor against each 6.7 ms block of the signal as
 received, so the noise followed a fade down and back up (flat fading never lowered
@@ -102,6 +102,14 @@ vanished, which hid a real receiver bug (a noise-floor tracker that read digital
 silence). Results from before that date are on the old floor; `--rel-noise`
 reproduces it. It needs atmos with `Channel::noise_ref_power` (its local commit
 4ac92af) for the fading presets.
+
+**Prefer `--pep-snr` for comparisons between modes or ladders.** With `--snr` the
+reference is the transmitter's average power over the run, and that depends on
+which modes it happened to send: a GQTor link that spends more time on its clipped
+robust rungs (more average power at the same peak) gets more noise on every rung.
+A change to the ladder then moved every rung's noise by 1–2 dB, and an A/B
+comparison measured that instead of the change (found 2026-12-06). The peak is the
+same for every burst, and it is what a rig is limited by.
 
 ### Recording real band noise for `--noise-file`
 

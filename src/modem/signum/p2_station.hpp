@@ -516,6 +516,19 @@ public:
 	// judged ABOVE this floor, not against the burst: a powerline comb or noise at low SNR is never "quiet"
 	// against the burst, and burst-end detection then fell back to a cap of 8+ s per turn (2026-12-05).
 	double gqtor_floor_ = 0;
+	bool gqtor_steady_ = false;               // the peer's bursts show a steady channel (pilot coherence high, no notches): steady_only rungs allowed
+	int gqtor_steady_votes_ = 0;
+	// The agreed ladder as the rung choice may use it now: the steady_only rungs only while the channel is steady
+	// (and the current rung always, so a step from it is defined).
+	std::vector<int> gqtor_ladder() const
+	{
+		if (gqtor_steady_) return gqtor_agreed_;
+		std::vector<int> v;
+		for (int id : gqtor_agreed_) if (!signum::gqtor::steady_only(id) || id == gqtor_mode_) v.push_back(id);
+		return v;
+	}
+	std::deque<double> gqtor_qchunks_;        // energies of the last ~6 s of 100 ms receive chunks (muted ones left out)
+	int64_t gqtor_qchunk_at_ = 0;            // where the next 100 ms chunk starts
 	bool gqtor_lines_ = false;
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
 	int gqtor_burst_ok_ = 0;

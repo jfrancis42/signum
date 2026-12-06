@@ -329,7 +329,7 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
-struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; long blanked = 0; int lines = 0; double cfo = 0; };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
 inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf_in, int maxblocks)
 {
 	std::vector<float> buf = rx_mitigate(buf_in);
@@ -434,27 +434,41 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// SL5 for 80 s on a clean channel, 2026-12-05).
 	for (size_t i = 0; i < ids.size(); i++) { cand.push_back({ids[i], first}); if (i == 0) cand.push_back({ids[i], other}); }
 	for (size_t i = 1; i < ids.size(); i++) cand.push_back({ids[i], other});
+	// The most likely rung (the first two candidates: its two pilot spacings) may lose a block and go on: a burst
+	// near a rung's threshold whose FIRST block failed was lost whole, 17 frames of it, though most of the rest
+	// would have decoded (SL10 at clean 20 dB, 2026-12-06). It stops after two failed blocks in a row, and every
+	// block after a failure must pass the frame check itself. Other candidates stop at their first failure, which
+	// keeps the false-CRC exposure and the decode time of a rung search as before.
 	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++)
-	for (const auto &c : cand) {
+	for (size_t ci = 0; ci < cand.size(); ci++) {
+		const auto &c = cand[ci];
 		const std::vector<float> &buf = pass == 0 && nblank > 0 ? blanked : raw;   // pass 1: the blanker changed something and nothing decoded: try the raw audio
 		const int id = c.first, P = c.second;
 		const long body = fr.frame_body(id, P);
 		if (body <= 0 || start + body > long(buf.size())) continue;
-		long pos = start;
-		for (int b = 0; b < maxblocks; b++) {
+		const bool lenient = ci < 2 && c.first == cand[0].first;
+		long pos = start, end = start;
+		int miss = 0; bool missed = false;
+		for (int b = 0; b < maxblocks; b++, pos += body) {
 			if (pos + body > long(buf.size())) break;
 			const long w0 = std::max(0L, pos - adv);
 			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
 			auto o = fr.codec.decode(id, std::move(win), P); tries++;
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
-			if (!o.ok) break;
-			if (b == 0 && valid && !valid(o.info, id)) break;   // the first block decides the rung: it must pass the frame check
-			if (b == 0) { r.rho = o.rho; r.gap = o.gap; }
+			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
+			const bool good = o.ok && (!(r.blocks.empty() || missed) || !valid || valid(o.info, id));
+			if (!good) {
+				if (!lenient || ++miss >= 2) break;
+				missed = true;
+				continue;
+			}
+			miss = 0;
+			if (r.blocks.empty()) { r.rho = o.rho; r.gap = o.gap; r.sel = o.sel_db; }
 			Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob;
 			r.blocks.push_back(std::move(d));
-			pos += body;
+			end = pos + body;
 		}
-		if (!r.blocks.empty()) { r.id = id; r.pilotP = P; r.consumed = pos; if (pass == 1) r.blanked = 0; return r; }
+		if (!r.blocks.empty()) { r.id = id; r.pilotP = P; r.consumed = end; if (pass == 1) r.blanked = 0; return r; }
 	}
 	r.consumed = start;                                  // the chirp, but no rung decoded its first block: skip past the chirp
 	return r;

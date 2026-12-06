@@ -180,7 +180,7 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 	if (abbrev(verb, "GQMAX", 3)) {
 		// The fastest GQTor rung (SL number) this station will run; 0 = no cap. It caps the ladder we advertise,
 		// so it takes effect from the next link (the agreed ladder is fixed per link).
-		const int lo = signum::gqtor::min_max_sl(), hi = int(signum::gqtor::registry().size());
+		const int lo = signum::gqtor::min_max_sl(), hi = signum::gqtor::sl_number(signum::gqtor::registry().size() - 1);
 		int v = st().gqtor_max();
 		if (!num(arg, 0, hi, v) || (v != 0 && v < lo)) return bad();
 		if (!arg.empty()) st().set_gqtor_max(v);

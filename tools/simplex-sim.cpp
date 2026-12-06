@@ -413,7 +413,7 @@ int main(int argc, char **argv)
 	int a_hang = 0, b_hang = 0;
 	long collisions = 0, step = 0;
 	double a_pw = 0, b_pw = 0; long a_n = 0, b_n = 0; int a_tpk = 0, b_tpk = 0;
-	double a_ema = 0, b_ema = 0;   // --pep-snr: each transmitter's recent keyed power   // each transmitter's keyed power and peak
+	double a_ema = 0, b_ema = 0, a_psum = 0, a_pcnt = 0, b_psum = 0, b_pcnt = 0;   // --pep-snr: each transmitter's recent keyed power   // each transmitter's keyed power and peak
 	long arx_nz = 0, brx_nz = 0; int arx_pk = 0, brx_pk = 0;   // RX energy delivered each way
 	// compact keying timeline on stderr: '.' idle, 'A'/'B' one keyed, 'X' collision (both keyed)
 	const long report_every = std::lround(fs / blk);   // ~1 s
@@ -436,17 +436,18 @@ int main(int argc, char **argv)
 		// The noise floor is FIXED (2026-12-06): set against a reference power, not each block's own received
 		// power, which made the noise follow a fade (a flat fade never lowered the S/N) and vanish between
 		// transmissions (a receiver tracking its noise floor saw digital silence). --snr: the reference is the far
-		// transmitter's long-run keyed power (EMA, ~2 s), so the AVERAGE S/N is as asked. --pep-snr: a tone at the
+		// transmitter's mean keyed power over the run so far, so the AVERAGE S/N is as asked and the floor settles
+		// within the first bursts (a 2 s EMA moved the floor by up to 4 dB between bursts of different rungs, which
+		// no band does and which a receiver's floor tracker rightly found confusing). --pep-snr: a tone at the
 		// transmitter's peak, so a burst with lower peaks (more average power at the same peak) gets the same
 		// noise. --rel-noise: the old per-block reference.
 		if (!rel_noise) {
-			const double a_e = 1.0 - std::exp(-double(blk) / (2.0 * fs));
-			auto upd = [&](bool loud, const int16_t *tx, double &ema) {
+			auto upd = [&](bool loud, const int16_t *tx, double &mean, double &sum, double &cnt) {
 				if (!loud) return;
 				double p = 0; for (int i = 0; i < blk; i++) p += double(tx[i]) * tx[i];
-				p /= blk; ema = ema > 0 ? ema + a_e * (p - ema) : p;
+				sum += p; cnt += blk; mean = sum / cnt;
 			};
-			upd(a_loud, atx.data(), a_ema); upd(b_loud, btx.data(), b_ema);
+			upd(a_loud, atx.data(), a_ema, a_psum, a_pcnt); upd(b_loud, btx.data(), b_ema, b_psum, b_pcnt);
 			const double s2 = 1.0 / (double(scale) * double(scale));
 			if (pep_snr > -900) {
 				if (a_tpk > 0) { dirAB.set_snr(pep_snr); dirAB.set_ref(0.5 * double(a_tpk) * a_tpk * s2); }

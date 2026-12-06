@@ -215,7 +215,7 @@ struct Phy {
 	// 1 on a steady channel; noise lowers it to about snr/(1+snr), and fading faster than the pilot spacing lowers it
 	// toward 0. A common frequency offset rotates every pair alike and does not lower it. Measured from the pilots
 	// alone, so it is there on a block that did not decode too (the case it matters most). gap: rows between pilots.
-	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; };
+	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; };   // sel_db: frequency selectivity (see below)
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
 	//   blank_sigma = impulse blanking (time-domain) for QRN: >0 zeroes samples whose |y| exceeds
@@ -474,6 +474,19 @@ struct Phy {
 		// leaned entirely on the outer CRC. A satisfied syndrome is a reliable positive; the CRC still guards
 		// delivery. extract_info is still returned for the CRC/ARQ layer to judge on its own.
 		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = r.info; o.rho = rho; o.gap = pilotP + 1;
+		{   // Frequency selectivity: how far the carriers' channel gains spread (multipath notches), as the spectral
+			// flatness of |h|^2 from the pilot average, noise bias taken off: 10 log10(arithmetic / geometric mean).
+			// 0 dB = flat; a two-path channel with a notch in the band reads several dB. A fast, high-rate rung
+			// (SL7b, QPSK 3/4) has too little redundancy to ride over faded carriers, so it is offered only while
+			// this is small (P2Station::gqtor_steady_).
+			double am = 0, lg = 0; int nk = 0;
+			for (int k = 0; k < nc; k++) {
+				if (!hcnt[size_t(k)]) continue;
+				const double p = std::max(std::norm(havg[size_t(k)]) - sigma2 / double(hcnt[size_t(k)]), 1e-12);
+				am += p; lg += std::log(p); nk++;
+			}
+			if (nk > 1 && am > 0) o.sel_db = 10.0 * std::log10((am / nk) / std::exp(lg / nk));
+		}
 		if (r.ok && int(r.hard.size()) >= ncoded) {
 			double ps = 0, pe = 0;
 			std::vector<uint8_t> grp(size_t(b), 0);

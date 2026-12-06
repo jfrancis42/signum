@@ -190,23 +190,37 @@ share one block. A burst on the air is a **100 ms chirp preamble** (detection an
 sample timing) followed by up to a window's worth of blocks. The ladder runs from a
 deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
 
-| SL | Modulation | Carriers | Code rate | Codewords/block | Payload/block | Block airtime | Rate inside a burst | Holds at (noise below peak) |
-|----|-----------|---------:|----------:|---:|--------------:|-------:|----------:|:---:|
-| SL1  | BPSK    |  2 | 1/24 | 1 |   45 bits | 7.90 s |   6 bps | ~ −20 dB SNR \* |
-| SL2  | BPSK    |  2 | 1/12 | 1 |   90 bits | 7.90 s |  11 bps | ~ −19 dB SNR \* |
-| SL3  | BPSK    |  2 | 1/6  | 1 |  180 bits | 7.90 s |  23 bps | ~ −16 dB SNR \* |
-| SL4  | BPSK    |  4 | 1/4  | 1 |  270 bits | 3.96 s |  68 bps | robust |
-| SL5  | BPSK    | 22 | 1/4  | 2 |  540 bits | 1.46 s | 315 bps | 8 dB |
-| SL6  | BPSK    | 22 | 1/2  | 2 | 1008 bits | 1.36 s | 681 bps | 10 dB |
-| SL7  | QPSK    | 22 | 1/2  | 2 | 1008 bits | 0.69 s | 1.35 kbps | 12 dB |
-| SL8  | 16-QAM  | 22 | 1/2  | 2 | 1008 bits | 0.35 s | 2.65 kbps | 18 dB |
-| SL9  | 16-QAM  | 22 | 3/4  | 2 | 1512 bits | 0.35 s | 4.09 kbps | 22 dB |
-| SL10 | 64-QAM  | 22 | 2/3  | 3 | 2016 bits | 0.35 s | 5.53 kbps | 24 dB |
-| SL11 | 64-QAM  | 20 | 5/6  | 3 | 2520 bits | 0.40 s | 6.10 kbps | 28 dB |
-| SL12 | 64-QAM  | 22 | 0.85 | 4 | 3672 bits | 0.50 s | 7.18 kbps | 28 dB |
-| SL13 | 256-QAM | 22 | 3/4  | 4 | 3024 bits | 0.35 s | 8.41 kbps | 32 dB |
-| SL14 | 256-QAM | 22 | 0.85 | 4 | 3672 bits | 0.39 s | 9.27 kbps | 34 dB |
+| SL | Modulation | Carriers | Code rate | Codewords/block | Payload/block | Block airtime | Rate inside a burst | Holds at (noise below peak) | White noise, average S/N (90 % of blocks) |
+|----|-----------|---------:|----------:|---:|--------------:|-------:|----------:|:---:|:---:|
+| SL1  | BPSK    |  2 | 1/24 | 1 |   45 bits | 7.90 s |   6 bps | ~ −20 dB SNR \* | — |
+| SL2  | BPSK    |  2 | 1/12 | 1 |   90 bits | 7.90 s |  11 bps | ~ −19 dB SNR \* | — |
+| SL3  | BPSK    |  2 | 1/6  | 1 |  180 bits | 7.90 s |  23 bps | ~ −16 dB SNR \* | — |
+| SL4  | BPSK    |  4 | 1/4  | 1 |  270 bits | 3.96 s |  68 bps | robust | — |
+| SL5  | BPSK    | 22 | 1/4  | 2 |  540 bits | 1.46 s | 315 bps | 4 dB | −3 dB |
+| SL6  | BPSK    | 22 | 1/2  | 2 | 1008 bits | 1.36 s | 681 bps | 6 dB | −0.5 dB |
+| SL7  | QPSK    | 22 | 1/2  | 2 | 1008 bits | 0.69 s | 1.35 kbps | 6 dB | 2.5 dB |
+| SL7b | QPSK    | 22 | 3/4  | 2 | 1512 bits | 0.69 s | 2.07 kbps | 9.5 dB | 6 dB |
+| SL8  | 16-QAM  | 22 | 1/2  | 2 | 1008 bits | 0.35 s | 2.65 kbps | 14 dB | 7.5 dB |
+| SL9  | 16-QAM  | 22 | 3/4  | 2 | 1512 bits | 0.35 s | 4.09 kbps | 18 dB | 11.5 dB |
+| SL10 | 64-QAM  | 22 | 2/3  | 3 | 2016 bits | 0.35 s | 5.53 kbps | 24 dB | 14.5 dB |
+| SL11 | 64-QAM  | 20 | 5/6  | 3 | 2520 bits | 0.40 s | 6.10 kbps | 28 dB | 17 dB |
+| SL12 | 64-QAM  | 22 | 0.85 | 4 | 3672 bits | 0.50 s | 7.18 kbps | 28 dB | 17.5 dB |
+| SL13 | 256-QAM | 22 | 3/4  | 4 | 3024 bits | 0.35 s | 8.41 kbps | 32 dB | 21 dB |
+| SL14 | 256-QAM | 22 | 0.85 | 4 | 3672 bits | 0.39 s | 9.27 kbps | 34 dB | 23 dB |
 
+- **SL7b (QPSK 3/4, 2026-12-06)** fills the 5 dB gap between SL7 and SL8 and is
+  used **only while the channel is steady**: the receiver allows it after two decoded
+  bursts in a row with coherent pilots (no fast fading) and a flat band (the
+  carriers' gains spread less than 0.5 dB: no multipath notch), and drops it at the
+  first burst that is not. A high-rate code has too little redundancy to ride over
+  faded carriers: always on, it lost 5–20 % under rural, residential and flutter
+  fading, while on a steady channel it gains ~10 % (clean 10–14 dB at the same peak
+  power). It counts as SL7 for `GQMax`. `GQTOR_NO_7B=1` leaves it out (A/B).
+- **Holds at** (noise below the transmit peak) for SL5–SL9 is with their lower peaks
+  (crest-factor reduction, below); **white noise, average S/N** is measured through
+  the burst receiver, one block a burst, with the noise in 3 kHz against the burst's
+  average power: it is within ~1 dB of what the modulation and code rate allow, so
+  the ladder, not the modem, decides how fast a link runs at a given S/N.
 - **Rate inside a burst** is the payload rate while a multi-block burst is on the air
   (one 10-byte frame header and CRC per block come out of it). With dense pilots
   (below) each block is about 22 % longer.
@@ -358,40 +372,60 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
 
 ## Performance — measured in the simulator, not yet on air
 
-**2026-12-06, on the fixed noise floor** (see [simulators](simulators.md#the-noise-floor-is-fixed):
-the noise no longer follows a fade, which makes every fading channel harder than in
-the older table below, for P3 as much as GQTor). Two real stations over the simplex
-simulator, the first 60,000 characters of the GPL-3 text, a direct GQTor call
-(`--gqtor-call always`) against the same text over P3, 200 s at most. Characters
-per minute over the whole transfer, start-up included; a percentage is the share of
-the text delivered in the 200 s.
-
-| channel | GQTor | P3 |
-|---|---|---|
-| clean, no noise | **~143,000** | ~34,000 |
-| clean, 20 dB | **~85,000** | ~34,000 |
-| clean, 12 dB | **~51,000** | ~24,000 |
-| clean, 8 dB | ~19,500 | ~24,000 |
-| clean, 4 dB | 8 % | 59 % |
-| quiet rural, 25 dB | **~37,000** | ~32,000 |
-| quiet rural, 15 dB | **~31,000** | ~20,000 |
-| quiet rural, 10 dB | 65 % | 96 % |
-| polar flutter, 25 dB | **~26,000** | 63 % |
-| residential, 20 dB | **73 %** | 0 % |
-| NVIS, 20 dB (heavy static) | 14 % | 1 % |
-
-At the same **peak** power (`--pep-snr`, how a transmitter is limited; GQTor's
-robust rungs are clipped to lower their peaks, see the crest-factor note above):
+**2026-12-06, at the same transmit PEAK power** (`--pep-snr`: the noise is fixed
+against a tone at the transmitter's peak, which is how a rig is limited and the one
+reference that does not move with the rung: every burst is sent at the same peak, so
+a rung with lower peaks puts more average power on the air). Two real stations over
+the simplex simulator on its fixed noise floor ([simulators](simulators.md#the-noise-floor-is-fixed)),
+the first 60,000 characters of the GPL-3 text, a direct GQTor call
+(`--gqtor-call always`) against the same text over P3, 200 s at most. Characters per
+minute over the whole transfer, start-up included; a percentage is the share of the
+text delivered in the 200 s. GQTor: two runs (two noise seeds).
 
 | channel, S/N against the peak | GQTor | P3 |
 |---|---|---|
-| clean, 30 dB | **~100,000** | ~34,000 |
-| clean, 20 dB | **~60,000** | ~34,000 |
-| quiet rural, 20 dB | **~32,000** | ~19,000 |
-| quiet rural, 15 dB | **~18,000** | 70 % |
-| polar flutter, 25 dB | **~19,000** | 52 % |
+| clean, 32 dB | **~121,000** | ~34,000 |
+| clean, 26 dB | **~83,500** | ~34,000 |
+| clean, 22 dB | **~60,000** | ~34,000 |
+| clean, 18 dB | **~50,000** | ~24,000 |
+| clean, 14 dB | **~31,000** | ~22,600 |
+| clean, 10 dB | **~21,800** | 79 % |
+| quiet rural, 25 dB | **35,000–49,000** | ~25,900 |
+| quiet rural, 20 dB | **25,000–37,000** | ~20,800 |
+| quiet rural, 15 dB | 70–94 % | 67 % |
+| polar flutter, 30 dB | **23,000–31,000** | 49 % |
+| polar flutter, 25 dB | **~20,500**, 90 % | 46 % |
+| residential, 25 dB (power-line comb) | 68–77 % | 67 % |
+| NVIS, 25 dB (heavy static) | 9–14 % | 22 % |
 
-Below ~8 dB average S/N GQTor is still behind P3 (being worked on).
+GQTor is behind P3 only under heavy static (NVIS). **Why not average S/N:** with
+`--snr` the simulator sets the noise against each transmitter's average power over
+the run, and that average depends on which rungs it happened to send (the clipped
+robust rungs carry ~4 dB more average power at the same peak than 64/256-QAM), so a
+change to the ladder moved every rung's noise by 1–2 dB and confounded A/B
+comparisons. The earlier tables below are on `--snr`.
+
+Fixed in the receiver on 2026-12-06 (in these numbers):
+
+- **Deaf after a collision.** The noise floor is read once per turn, just after our
+  own burst ends, when the peer cannot have begun its reply. If our burst overlapped
+  the peer's, that read took signal + noise, no chunk then looked loud enough to
+  start a burst, and the receiver heard nothing more until the link timed out (it
+  re-reads only after its own next transmission). The floor is now also held at or
+  below the 20th percentile of the last ~6 s of 100 ms chunks: the noise between
+  bursts. Clean 4 dB average S/N went from 2–40 % of the text to 30–39 %.
+- **A lost first block lost the burst.** The first block decides the rung, so a
+  burst near its rung's threshold whose first block failed was thrown away whole
+  (17 frames at SL10). The most likely rung now decodes on past a failed block
+  (stopping after two in a row; each block after a failure must pass the frame
+  check itself).
+- **Noise alone started bursts.** In noise, every 25 ms chunk counted as "loud"
+  against 1/16 of the loudest, so the receive window never advanced and noise alone
+  passed the burst-end test every few tens of ms, each a wasted decode. A chunk now
+  has to clear the floor by more than a noise chunk varies, and a "burst" has to be
+  above the floor by more than the window's noise varies.
+- **The agreed ladder is in speed order** (it was sorted by mode id, which put the
+  new SL7b, id 15, last: the receiver's "fastest first" trial order was wrong).
 
 **Older table (2026-12-05, on the old noise floor, link starting on P3):**
 

@@ -100,7 +100,7 @@ public:
 		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? 6.0 : 8.0;
 	}
 
-	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; };   // snr_db, rho, gap: see Phy::RxOut
+	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; };   // snr_db, rho, gap: see Phy::RxOut
 
 	// received waveform -> frame at the given rung.
 	Rx decode(int id, std::vector<float> y, int pilotP = 0)
@@ -111,7 +111,7 @@ public:
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws);
-		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap};
+		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db};
 	}
 
 	const ModeDef *mode_of(int id) const { return mode(id); }

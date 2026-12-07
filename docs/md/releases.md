@@ -3,6 +3,20 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.14.1 (2026-12-06)
+
+**Fix: a short audio stall at the end of every link.** The station log (`--station-log`, on by default) wrote
+its record for the link, and waited for it to reach the disk (`fsync`), in the audio loop. That wait took 50 to
+380 ms on a fast machine and can take longer on an SD card. The sound card's playback queue (about 40 ms) ran
+dry, and the restart could send a few milliseconds of stale audio just after the link ended (heard as a click
+after an aborted tuning tone). The log is now written by a thread of its own, in the same order, and still
+reaches the disk before Signum exits.
+
+**Fix: Signum did not start with an IC-7300 and a second radio plugged in.** With `radio = auto` (the
+default) and an IC-7300 plugged in next to an FT-891 or an FT-817's Digirig, Signum refused to choose and
+exited; run as a service, it restarted every few seconds with no web page to say why. It now uses the
+IC-7300 and the start log says so; `radio = ft891` or `radio = ft817` selects the other radio.
+
 ## 1.14.0 (2026-12-01)
 
 **New: the Sync tab shows a live, per-file list instead of only an after-the-fact summary.** When a sync

@@ -441,7 +441,9 @@ inline void scale_to_peak(std::vector<float> &w, float peak = 7000.0f)
 	for (float &v : w) { v *= g; if (v > peak) v = peak; else if (v < -peak) v = -peak; }
 }
 
-inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out)
+// gout (optional): with the soft suppressor, each sample's probability of being free of static (soften_impulses),
+// for the decoder's reconstruction demod (GQTOR_LSQ); left empty otherwise.
+inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out, std::vector<float> *gout = nullptr)
 {
 	// Impulse blanking, DETECTED per burst (2026-12-05). Samples above 4x the local level (median-based, so the
 	// impulses themselves do not raise it; the largest of three neighbouring 20 ms blocks, so the edge of a burst
@@ -460,8 +462,9 @@ inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out)
 	if (mode == 0 || in.empty()) return 0;
 	out = in;
 	if (mode == 2) {
-		const long st = soften_impulses(out.data(), long(out.size()));
-		if (st == 0) { out.clear(); return 0; }
+		if (gout) gout->assign(out.size(), 1.0f);
+		const long st = soften_impulses(out.data(), long(out.size()), 2048, 12, gout ? gout->data() : nullptr);
+		if (st == 0) { out.clear(); if (gout) gout->clear(); return 0; }
 		return st * 2048;                                  // samples in the stretches it changed
 	}
 	const long n = blank_impulses_auto(out.data(), long(out.size()), 4.0, 192, 24, true);
@@ -617,8 +620,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	for (int round = 0; round < rounds; round++) {
 	if (round == 1) { raw0 = pre_cfo; shift_freq(raw0, om->value(), fr.fs); r.cfo = om->value(); r.blocks.clear(); }
 	const std::vector<float> &raw = raw0;
-	std::vector<float> blanked;
-	const long nblank = rx_blank_auto(raw, blanked);
+	std::vector<float> blanked, gbuf;
+	const long nblank = rx_blank_auto(raw, blanked, &gbuf);
 	const std::vector<float> &buf = nblank > 0 ? blanked : raw;
 	r.blanked = nblank;
 	const long pre = fr.pre_n;
@@ -679,7 +682,9 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
 			std::vector<const std::vector<double> *> prior;
 			if (chase) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
-			auto o = fr.codec.decode(id, std::move(win), P, chase ? &prior : nullptr, chase); tries++;
+			const float *gw = pass == 0 && nblank > 0 && gbuf.size() >= size_t(w0 + body) ? gbuf.data() + w0 : nullptr;
+			const float *xr = pass == 0 ? raw.data() + w0 : nullptr;   // the window before the suppressor (GQTOR_LSQ=3)
+			auto o = fr.codec.decode(id, std::move(win), P, chase ? &prior : nullptr, chase, gw, xr); tries++;
 			{ static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho); }
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)

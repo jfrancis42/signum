@@ -90,7 +90,7 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   link). Also a **GQMax** field on the Configure tab and the `gqmax` settings key.
 - **`GQMIn N`** (developers, with `GQTOR_MFSK=1`) sets the **slowest** level: the
   M-FSK floor rung **MF N** (1-5; `GQMIn 6` leaves the M-FSK rungs out, so the ladder
-  starts at SL5). The default is **MF3** (about 54 bit/s): a station that carries mail
+  starts at SL5). The default is **MF3** (about 56 bit/s): a station that carries mail
   should not drop to a level where one message takes half an hour. Set `GQMIn 1` or
   `GQMIn 2` for emergency traffic on a very weak path. Like `GQMax` it limits the ladder
   this station offers, so the agreed ladder is the overlap of the two stations' ranges

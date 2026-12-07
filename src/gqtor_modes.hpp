@@ -48,14 +48,15 @@ inline bool mfsk_on() { static const bool v = [] { const char *e = std::getenv("
 constexpr int kMfRungs = 5, kMfFirstId = 17;
 inline std::vector<ModeDef> mfsk_rungs()
 {
-	// MF1 the deepest (JS8-Normal depth, 2026-12-07 owner decision), MF2 17 bit/s -14.6 dB (rate 1/3 n540),
-	// MF3 54 bit/s -10.7, MF4 104 bit/s -7.6 (rate 1/2 n1008), MF5 191 bit/s -3.3 (rate 1/2 n1008); OFDM SL5
-	// (315 bit/s) needs about +1 dB on the same scale, so MF5 sits half way between MF4 and SL5.
-	ModeDef z{17, 1, 7, 4, 1.0 / 4, "floor", "MF1 M-FSK 7 bit/s"};    // -18.4 dB (rate 1/4 n720, N1024: 9.4 Hz tones)    z.fsk_n = 1024; z.fsk_g = 256; z.fsk_m = 16; z.code = 'f';
-	ModeDef a{18, 1, 15, 4, 1.0 / 3, "floor", "MF2 M-FSK 17 bit/s"};  a.fsk_n = 512; a.fsk_g = 128; a.fsk_m = 16; a.code = 't';
-	ModeDef b{19, 1, 30, 4, 1.0 / 2, "floor", "MF3 M-FSK 54 bit/s"};  b.fsk_n = 256; b.fsk_g = 64;  b.fsk_m = 16; b.code = 'h';
-	ModeDef c{20, 1, 60, 4, 1.0 / 2, "floor", "MF4 M-FSK 104 bit/s"}; c.fsk_n = 128; c.fsk_g = 32;  c.fsk_m = 16; c.code = 'h';
-	ModeDef d{21, 1, 120, 4, 1.0 / 2, "floor", "MF5 M-FSK 191 bit/s"}; d.fsk_n = 64; d.fsk_g = 16;  d.fsk_m = 16; d.code = 'h';
+	// Block info rates (info bits / block time): MF1 7 bit/s -18.4 dB (rate 1/4 n720, N1024: 9.4 Hz tones, the
+	// deepest: JS8-Normal depth, 2026-12-07 owner decision), MF2 18 bit/s -14.6 (rate 1/3 n540), MF3 56 bit/s
+	// -10.7, MF4 113 bit/s -7.6, MF5 226 bit/s -3.3 (rate 1/2 n1008). OFDM SL5 (315 bit/s) decodes 90 % at about
+	// +1 dB on the same scale through the receiver (-1.9 at perfect timing with its peaks clipped 3.5 dB).
+	ModeDef z{17, 1, 7, 4, 1.0 / 4, "floor", "MF1 M-FSK 7 bit/s"};    z.fsk_n = 1024; z.fsk_g = 256; z.fsk_m = 16; z.code = 'f';
+	ModeDef a{18, 1, 15, 4, 1.0 / 3, "floor", "MF2 M-FSK 18 bit/s"};  a.fsk_n = 512; a.fsk_g = 128; a.fsk_m = 16; a.code = 't';
+	ModeDef b{19, 1, 30, 4, 1.0 / 2, "floor", "MF3 M-FSK 56 bit/s"};  b.fsk_n = 256; b.fsk_g = 64;  b.fsk_m = 16; b.code = 'h';
+	ModeDef c{20, 1, 60, 4, 1.0 / 2, "floor", "MF4 M-FSK 113 bit/s"}; c.fsk_n = 128; c.fsk_g = 32;  c.fsk_m = 16; c.code = 'h';
+	ModeDef d{21, 1, 120, 4, 1.0 / 2, "floor", "MF5 M-FSK 226 bit/s"}; d.fsk_n = 64; d.fsk_g = 16;  d.fsk_m = 16; d.code = 'h';
 	return {z, a, b, c, d};
 }
 // MF number (1-5) of a floor rung id, 0 for anything else
@@ -85,7 +86,7 @@ inline const ModeDef *fsk_short_mode(int id)
 }
 
 // GQMin N (2026-12-07 owner decision): the slowest M-FSK rung this station advertises, MF N (1-5; 6 = none, the
-// ladder starts at SL5). Default MF3 (54 bit/s): an NMS-style station should not sit on a level that takes half an
+// ladder starts at SL5). Default MF3 (56 bit/s): an NMS-style station should not sit on a level that takes half an
 // hour for an email; MF1/MF2 are enabled by hand for emergency traffic. Both ends' ranges intersect (agree).
 constexpr int kGqMinDefault = 3, kGqMinNone = 6;
 

@@ -134,7 +134,8 @@ public:
 	            std::vector<double> llr; int chase = -1; };   // snr_db, rho, gap: see Phy::RxOut. llr/chase: memory ARQ (Phy::decode)
 
 	// received waveform -> frame at the given rung.
-	Rx decode(int id, std::vector<float> y, int pilotP = 0, const std::vector<const std::vector<double> *> *chase = nullptr, bool want_llr = false)
+	Rx decode(int id, std::vector<float> y, int pilotP = 0, const std::vector<const std::vector<double> *> *chase = nullptr, bool want_llr = false,
+	          const float *gw = nullptr, const float *xr = nullptr)   // gw, xr: static weights and the unsuppressed samples (Phy::decode)
 	{
 		const ModeDef *m = mode(id);
 		if (!m) return {};
@@ -142,7 +143,7 @@ public:
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		std::vector<double> llr; int used = -1;
-		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws, chase, want_llr ? &llr : nullptr, &used);
+		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws, chase, want_llr ? &llr : nullptr, &used, gw, xr);
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used};
 	}
 

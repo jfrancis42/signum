@@ -12,6 +12,7 @@
 #include <vector>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include "ldpc.hpp"
 
 namespace gqtor {
@@ -223,7 +224,7 @@ struct Phy {
 	// 1 on a steady channel; noise lowers it to about snr/(1+snr), and fading faster than the pilot spacing lowers it
 	// toward 0. A common frequency offset rotates every pair alike and does not lower it. Measured from the pilots
 	// alone, so it is there on a block that did not decode too (the case it matters most). gap: rows between pilots.
-	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; };   // sel_db: frequency selectivity (see below)
+	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; int lsq_rows = 0; };   // sel_db: frequency selectivity (see below); lsq_rows: rows rebuilt (GQTOR_LSQ)
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
 	//   blank_sigma = impulse blanking (time-domain) for QRN: >0 zeroes samples whose |y| exceeds
@@ -231,9 +232,230 @@ struct Phy {
 	//                 detected impulse activity (blanking clean high-PAPR peaks hurts a little).
 	// chase: soft bits kept from earlier failed copies of (perhaps) this block; tried one at a time, added to this
 	// copy's, only when this copy fails alone. llr_out: this copy's own soft bits. chase_used: which one decoded.
-	RxOut decode(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel = true, double blank_sigma = 0, int K = 1,
+	// One row's weighted least squares: (B'GB) theta = rhs, with B'GB = 48 I - sum_j rr_j b_j b_j' (R = 1 - G sparse:
+	// the samples idxs with weight 1 - rr), b = the carriers' columns at a sample (cos for Re z_k, -sin for Im z_k).
+	// rhs = B'Gx (2 nc entries, Re parts then Im parts). zp (out): the carriers; f (out): each carrier's noise factor,
+	// diag((B'GB)^-1) x 48 averaged over its two parts (1 = an untouched row). false: singular (left unchanged).
+	bool wls_row(const std::vector<std::vector<cd>> &w, const std::vector<int> &idxs, const std::vector<double> &rr,
+	             std::vector<double> &rhs, std::vector<cd> &zp, std::vector<double> &f, bool want_f = true) const
+	{
+		const int n2 = 2 * nc;
+		std::vector<double> M(size_t(n2) * size_t(n2), 0.0), col(static_cast<size_t>(n2));
+		for (int a = 0; a < n2; a++) M[size_t(a) * size_t(n2) + size_t(a)] = 0.5 * kBody;
+		for (size_t j = 0; j < idxs.size(); j++) {
+			const int idx = idxs[j];
+			for (int k = 0; k < nc; k++) { const cd e = w[size_t(k)][size_t(idx)]; col[size_t(k)] = e.real(); col[size_t(nc + k)] = -e.imag(); }
+			for (int a = 0; a < n2; a++) { const double ca = rr[j] * col[size_t(a)]; double *row = &M[size_t(a) * size_t(n2)];
+				for (int b2 = 0; b2 <= a; b2++) row[b2] -= ca * col[size_t(b2)]; }
+		}
+		for (int a = 0; a < n2; a++) {                                  // Cholesky (lower), in place
+			for (int b2 = 0; b2 <= a; b2++) {
+				double s = M[size_t(a) * size_t(n2) + size_t(b2)];
+				for (int c = 0; c < b2; c++) s -= M[size_t(a) * size_t(n2) + size_t(c)] * M[size_t(b2) * size_t(n2) + size_t(c)];
+				if (a == b2) { if (s <= 1e-6) return false; M[size_t(a) * size_t(n2) + size_t(a)] = std::sqrt(s); }
+				else M[size_t(a) * size_t(n2) + size_t(b2)] = s / M[size_t(b2) * size_t(n2) + size_t(b2)];
+			}
+		}
+		for (int a = 0; a < n2; a++) { double s = rhs[size_t(a)]; for (int c = 0; c < a; c++) s -= M[size_t(a) * size_t(n2) + size_t(c)] * rhs[size_t(c)]; rhs[size_t(a)] = s / M[size_t(a) * size_t(n2) + size_t(a)]; }
+		for (int a = n2 - 1; a >= 0; a--) { double s = rhs[size_t(a)]; for (int c = a + 1; c < n2; c++) s -= M[size_t(c) * size_t(n2) + size_t(a)] * rhs[size_t(c)]; rhs[size_t(a)] = s / M[size_t(a) * size_t(n2) + size_t(a)]; }
+		for (int k = 0; k < nc; k++) zp[size_t(k)] = cd(rhs[size_t(k)], rhs[size_t(nc + k)]);
+		if (!want_f) return true;
+		// diag(M^-1)_a = sum_r (L^-1)_{r a}^2; column a of L^-1 by a forward solve L v = e_a
+		std::vector<double> dg(static_cast<size_t>(n2), 0.0), v(static_cast<size_t>(n2));
+		for (int a = 0; a < n2; a++) {
+			std::fill(v.begin(), v.end(), 0.0); v[size_t(a)] = 1.0;
+			double s2 = 0;
+			for (int r2 = a; r2 < n2; r2++) { double s = v[size_t(r2)]; for (int c = a; c < r2; c++) s -= M[size_t(r2) * size_t(n2) + size_t(c)] * v[size_t(c)]; v[size_t(r2)] = s / M[size_t(r2) * size_t(n2) + size_t(r2)]; s2 += v[size_t(r2)] * v[size_t(r2)]; }
+			dg[size_t(a)] = s2;
+		}
+		for (int k = 0; k < nc; k++) f[size_t(k)] = std::max(1.0, 0.25 * kBody * (dg[size_t(k)] + dg[size_t(nc + k)]));
+		return true;
+	}
+
+	// Reconstruction demod of the rows the soft impulse suppressor touched (idea 1 of wip/snr-plan, 2026-12-07).
+	// soften_impulses scales a sample it thinks carries a crash toward zero. Inside one 96-sample body that is a
+	// window on the row, and a window spreads each carrier into the others: with p of the samples taken out every
+	// carrier keeps (1-p) of itself and gets ~p of the rest as interference, SIR ~ (1-p)/p, ~10.6 dB at the
+	// simulator's NVIS static (8 % of samples) whatever the background. The carriers are the only thing in the band,
+	// so the row is over-determined (2 nc real unknowns, 96 samples) and the missing samples can be filled in from
+	// the trusted ones:
+	//   mode 1 (iterative, Papoulis-Gerchberg): synthesise the row from the carrier estimates, put the synthesis
+	//     into each sample in proportion to its static probability (y + (1-g) s), demodulate again; GQTOR_LSQ_IT passes;
+	//   mode 2 (direct): the weighted least-squares solution, (B'GB) theta = B'y with G = diag(g), B the carriers'
+	//     cos/sin columns over the body. Mode 1 converges to the same point (B'B = 48 I over a body, so the fixed point
+	//     of mode 1 is exactly this system); mode 2 also gives each carrier's noise from diag((B'GB)^-1).
+	// lsqf[p][k] (out): the factor the row's noise rose by for carrier k (1 = row untouched), for the soft bits.
+	// Only rows where the suppressor took out at least half a sample's worth are touched: a clean block is unchanged.
+	// Returns the number of rows changed.
+	int reconstruct_rows(const std::vector<float> &y, const float *gw, int np, const std::vector<std::vector<cd>> &w,
+	                     std::vector<std::vector<cd>> &z, std::vector<std::vector<double>> &lsqf, int mode) const
+	{
+		static const int iters = [] { const char *e = std::getenv("GQTOR_LSQ_IT"); return e ? std::max(1, std::atoi(e)) : 3; }();
+		int changed = 0;
+		std::vector<int> idxs; std::vector<double> rr;
+		for (int p = 0; p < np; p++) {
+			idxs.clear(); rr.clear(); double rsum = 0;
+			for (int i = 0; i < kBody; i++) {
+				const int idx = p * kStride + kCP + i;
+				if (size_t(idx) >= y.size()) break;
+				const double r = 1.0 - double(gw[idx]);
+				if (r > 1e-4) { idxs.push_back(idx); rr.push_back(r); rsum += r; }
+			}
+			if (rsum < 0.5) continue;
+			changed++;
+			std::vector<cd> &zp = z[size_t(p)];
+			if (mode == 1) {
+				const std::vector<cd> zy = zp;                          // the demod of the suppressed samples
+				for (int it = 0; it < iters; it++) {
+					std::vector<cd> add(size_t(nc), cd(0, 0));
+					for (size_t j = 0; j < idxs.size(); j++) {
+						const int idx = idxs[j];
+						double s = 0;
+						for (int k = 0; k < nc; k++) s += (zp[size_t(k)] * w[size_t(k)][size_t(idx)]).real();
+						const double v = rr[j] * s;
+						for (int k = 0; k < nc; k++) add[size_t(k)] += v * std::conj(w[size_t(k)][size_t(idx)]);
+					}
+					for (int k = 0; k < nc; k++) zp[size_t(k)] = zy[size_t(k)] + add[size_t(k)] * (2.0 / kBody);
+				}
+				const double f = double(kBody) / std::max(1.0, double(kBody) - rsum);
+				for (int k = 0; k < nc; k++) lsqf[size_t(p)][size_t(k)] = f;
+			} else {
+				std::vector<double> rhs(static_cast<size_t>(2 * nc));             // B'y = 48 z (the plain demod of y)
+				for (int k = 0; k < nc; k++) { rhs[size_t(k)] = 0.5 * kBody * zp[size_t(k)].real(); rhs[size_t(nc + k)] = 0.5 * kBody * zp[size_t(k)].imag(); }
+				if (!wls_row(w, idxs, rr, rhs, zp, lsqf[size_t(p)])) { changed--; continue; }
+			}
+		}
+		return changed;
+	}
+
+	// Mode 3 (2026-12-07): find the static from the RESIDUAL, then solve. Modes 1/2 take the suppressor's weights as
+	// given, and measured through atmos (wip/snr-results/idea-1.md) that is the weak part: the two-Gaussian fit on the
+	// raw samples sees the impulses against signal-plus-noise, missed ~a third of them under NVIS static at 25 dB PEP
+	// (post-suppression SINR 9.5 dB, where the same rows with every impulse known and filled in read 21 dB) and found
+	// nothing at 35 dB, where the impulses are about as strong as the signal. Take the signal out first and the
+	// impulses stand ~30 dB over what is left (the background). So, per block, on the ORIGINAL samples x:
+	//   solve every row by weighted least squares (weights: the suppressor's, or 1) -> synthesise the rows -> the
+	//   residual x - s holds the background and the static only -> a two-Gaussian fit over the block's residuals
+	//   gives each sample's static probability r -> solve again with weights 1 - r; GQTOR_LSQ_IT rounds.
+	// No second component in the residual (a clean or fading block): nothing is changed and 0 is returned.
+	// lsqf as in reconstruct_rows. Returns the number of rows changed.
+	int reconstruct_iter(const float *x, size_t n, const float *gw, int np, const std::vector<std::vector<cd>> &w,
+	                     std::vector<std::vector<cd>> &z, std::vector<std::vector<double>> &lsqf) const
+	{
+		static const int iters = [] { const char *e = std::getenv("GQTOR_LSQ_IT"); return e ? std::max(1, std::atoi(e)) : 3; }();
+		if (n < size_t(np) * size_t(kStride)) return 0;
+		std::vector<std::vector<cd>> zx(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));   // plain demod of x
+		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
+			for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(x[idx]) * std::conj(wk[size_t(idx)]); }
+			zx[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
+		const size_t nb = size_t(np) * size_t(kBody);
+		std::vector<double> r(nb, 0.0), e(nb, 0.0);                  // per body sample (row p, i): p * kBody + i
+		if (gw) for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) r[size_t(p) * kBody + size_t(i)] = 1.0 - double(gw[p * kStride + kCP + i]);
+		std::vector<std::vector<cd>> zs = zx;
+		// First flag, hard, the samples whose plain-demod residual (the out-of-band part of the row: background and static
+		// only) is over 8 robust sigmas (GQTOR_LSQ_INIT=k; 0 = off). Without it the first fit, on residuals where every
+		// crash still leaks into its neighbours, settled on a worse point: NVIS static at 35 dB PEP, 20.6 dB SINR -> 25.5 dB.
+		{
+			static const double kinit = [] { const char *e2 = std::getenv("GQTOR_LSQ_INIT"); return e2 ? std::atof(e2) : 8.0; }();
+			if (kinit > 0) {
+				for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
+					const int idx = p * kStride + kCP + i; double s = 0;
+					for (int k = 0; k < nc; k++) s += (zx[size_t(p)][size_t(k)] * w[size_t(k)][size_t(idx)]).real();
+					e[size_t(p) * kBody + size_t(i)] = std::fabs(double(x[idx]) - s);
+				}
+				std::vector<double> t = e;
+				std::nth_element(t.begin(), t.begin() + long(nb / 2), t.end());
+				const double thr = kinit * 1.4826 * t[nb / 2];
+				for (size_t i = 0; i < nb; i++) if (e[i] > thr) r[i] = 1.0;
+			}
+		}
+		std::vector<std::vector<double>> f(size_t(np), std::vector<double>(size_t(nc), 1.0));
+		std::vector<int> idxs; std::vector<double> rr; std::vector<double> rhs(static_cast<size_t>(2 * nc));
+		bool found = false;
+		for (int it = 0; it <= iters; it++) {
+			for (int p = 0; p < np; p++) {
+				idxs.clear(); rr.clear();
+				for (int i = 0; i < kBody; i++) { const double ri = r[size_t(p) * kBody + size_t(i)]; if (ri > 1e-3) { idxs.push_back(p * kStride + kCP + i); rr.push_back(ri); } }
+				zs[size_t(p)] = zx[size_t(p)];
+				std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0);
+				if (idxs.empty()) continue;
+				// B'Gx = B'x - sum_j rr_j x_j b_j = 48 zx - ...
+				for (int k = 0; k < nc; k++) { rhs[size_t(k)] = 0.5 * kBody * zx[size_t(p)][size_t(k)].real(); rhs[size_t(nc + k)] = 0.5 * kBody * zx[size_t(p)][size_t(k)].imag(); }
+				for (size_t j = 0; j < idxs.size(); j++) {
+					const double v = rr[j] * double(x[idxs[j]]);
+					for (int k = 0; k < nc; k++) { const cd ew = w[size_t(k)][size_t(idxs[j])]; rhs[size_t(k)] -= v * ew.real(); rhs[size_t(nc + k)] += v * ew.imag(); }
+				}
+				if (!wls_row(w, idxs, rr, rhs, zs[size_t(p)], f[size_t(p)], it == iters)) { zs[size_t(p)] = zx[size_t(p)]; std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0); }
+			}
+			if (it == iters) break;
+			for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
+				const int idx = p * kStride + kCP + i; double s = 0;
+				for (int k = 0; k < nc; k++) s += (zs[size_t(p)][size_t(k)] * w[size_t(k)][size_t(idx)]).real();
+				e[size_t(p) * kBody + size_t(i)] = double(x[idx]) - s;
+			}
+			// two-Gaussian fit of the residuals (as soften_impulses, on the residual instead of the samples)
+			std::vector<double> t(nb); for (size_t i = 0; i < nb; i++) t[i] = e[i] * e[i];
+			std::nth_element(t.begin(), t.begin() + long(nb / 2), t.end());
+			double v0 = t[nb / 2] / 0.4549 + 1e-12, v1 = 30.0 * v0, q = 0.05;
+			bool imp = true;
+			std::vector<double> rp(nb, 0.0);
+			for (int em = 0; em < 12; em++) {
+				double s0e = 0, s1e = 0, w1 = 0;
+				const double c0 = 1.0 / std::sqrt(v0), c1 = 1.0 / std::sqrt(v1);
+				for (size_t i = 0; i < nb; i++) {
+					const double ee = e[i] * e[i];
+					const double p1 = q * c1 * std::exp(-0.5 * ee / v1), p0 = (1.0 - q) * c0 * std::exp(-0.5 * ee / v0);
+					const double ri = p1 / (p0 + p1 + 1e-300);
+					rp[i] = ri; w1 += ri; s1e += ri * ee; s0e += (1.0 - ri) * ee;
+				}
+				q = std::min(0.3, std::max(1e-5, w1 / double(nb)));
+				v1 = std::max(s1e / std::max(w1, 1e-9), 1.0001 * v0);
+				v0 = std::max(s0e / std::max(double(nb) - w1, 1e-9), 1e-12);
+				if (v1 < 4.0 * v0) { imp = false; break; }
+			}
+			{ static const bool dbg = std::getenv("GQTOR_LSQ_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[lsq3] it %d imp %d q %.4f v1/v0 %.1f v0 %.4g\n", it, int(imp), q, v1 / v0, v0); }
+			static const double kq = [] { const char *e2 = std::getenv("GQTOR_LSQ_Q"); return e2 ? std::atof(e2) : 0.05; }();
+			if (!imp || q < 2e-3 || q * v1 / v0 < kq) {
+				if (it == 0 && !gw) return 0;                         // no static in this block
+				std::fill(r.begin(), r.end(), 0.0);                   // the suppressor's find was not static: plain demod
+				continue;
+			}
+			found = true;
+			r = rp;
+			{ static const double hard = [] { const char *e2 = std::getenv("GQTOR_LSQ_HARD"); return e2 ? std::atof(e2) : 0.0; }();
+			  if (hard > 0) for (double &v : r) v = v > hard ? 1.0 : 0.0; }
+		}
+		if (!found && !gw) return 0;
+		int changed = 0;
+		for (int p = 0; p < np; p++) {
+			bool ch = false; for (int k = 0; k < nc; k++) if (zs[size_t(p)][size_t(k)] != z[size_t(p)][size_t(k)]) ch = true;
+			changed += ch;
+		}
+		z = zs; lsqf = f;
+		return changed;
+	}
+
+	// gw (optional, y.size() entries): each sample's probability of being free of static, from the soft impulse
+	// suppressor that already scaled y (soften_impulses' gout). With GQTOR_LSQ=1|2 the rows it touched are
+	// demodulated again from the samples it trusts (reconstruct_rows), and their noise is raised in the soft bits.
+	// xr (optional, y.size() entries): the same window before the suppressor, for GQTOR_LSQ=3 (reconstruct_iter).
+	// A block whose rebuilt rows did not decode is decoded again as it was (GQTOR_LSQ_FALLBACK=0: not): at a low S/N
+	// the residual fit can take signal for static (SL5 under NVIS static at 15 dB PEP: 92 % of blocks -> 72 % without it).
+	RxOut decode(const Ldpc &code, const Qam &q, const std::vector<float> &y, bool cw_cancel = true, double blank_sigma = 0, int K = 1,
 	             const std::vector<const std::vector<double> *> *chase = nullptr, std::vector<double> *llr_out = nullptr,
-	             int *chase_used = nullptr) const {
+	             int *chase_used = nullptr, const float *gw = nullptr, const float *xr = nullptr) const {
+		static const bool fb = [] { const char *e = std::getenv("GQTOR_LSQ_FALLBACK"); return !e || std::atoi(e) != 0; }();
+		RxOut o = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out, chase_used, gw, xr);
+		if (!o.ok && o.lsq_rows > 0 && fb) {
+			std::vector<double> l2; int cu = -1;
+			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, nullptr, nullptr);
+			if (o2.ok) { if (llr_out) *llr_out = std::move(l2); if (chase_used) *chase_used = cu; return o2; }
+		}
+		return o;
+	}
+	RxOut decode1(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel, double blank_sigma, int K,
+	              const std::vector<const std::vector<double> *> *chase, std::vector<double> *llr_out,
+	              int *chase_used, const float *gw, const float *xr) const {
 		if (K < 1) K = 1;
 		const int ncoded = code.n * K, b = q.b; const int nsym = (ncoded + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
@@ -250,6 +472,30 @@ struct Phy {
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
 			for (int i = 0; i < kBody; i++) { int idx = p * kStride + kCP + i; acc += double(y[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 			z[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
+		// GQTOR_LSQ=1|2: rebuild the rows the static suppressor touched (reconstruct_rows); 3: find the static from the
+		// residual and solve (reconstruct_iter, needs xr: the samples before the suppressor); 0 (default) = off.
+		// GQTOR_LSQ_VAR=0: rebuild, but leave the soft bits' noise as it was.
+		std::vector<std::vector<double>> lsqf;
+		int lsq_rows = 0;
+		{
+			static const int lsq = [] { const char *e = std::getenv("GQTOR_LSQ"); return e ? std::atoi(e) : 0; }();
+			static const bool lsq_var = [] { const char *e = std::getenv("GQTOR_LSQ_VAR"); return !e || std::atoi(e) != 0; }();
+			if ((lsq == 1 || lsq == 2) ? gw != nullptr : (lsq == 3 && xr != nullptr)) {
+				std::vector<std::vector<double>> f(size_t(np), std::vector<double>(size_t(nc), 1.0));
+				const int ch = lsq == 3 ? reconstruct_iter(xr, y.size(), gw, np, w, z, f) : reconstruct_rows(y, gw, np, w, z, f, lsq);
+				lsq_rows = ch;
+				if (ch > 0 && lsq_var) {
+					// sig2k comes from the pilot rows' residuals, which already carry those rows' factors: make the
+					// factors relative to the pilot rows' mean per carrier, so the average noise level is unchanged
+					for (int k = 0; k < nc; k++) {
+						double m = 0; for (int pp : ppos) m += f[size_t(pp)][size_t(k)];
+						m = ppos.empty() ? 1.0 : m / double(ppos.size());
+						if (m > 0) for (int p = 0; p < np; p++) f[size_t(p)][size_t(k)] /= m;
+					}
+					lsqf = std::move(f);
+				}
+			}
+		}
 		// pilot pulses: remove the pilot's own phase, so z there is the channel itself (as with all-ones pilots)
 		for (int pp : ppos) for (int k = 0; k < nc; k++) z[size_t(pp)][size_t(k)] *= std::conj(pilot(k));
 		double rho = -1;
@@ -458,7 +704,7 @@ struct Phy {
 			for (int s = 0; s < nsym; s++) {
 				int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
-				const double nk = sig2k[size_t(k)] * rf[size_t(p)];
+				const double nk = sig2k[size_t(k)] * rf[size_t(p)] * (lsqf.empty() ? 1.0 : lsqf[size_t(p)][size_t(k)]);
 				cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / nk;
 				Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
 				Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);
@@ -504,7 +750,7 @@ struct Phy {
 		// burst, or the next transmission's chirp); forcing ok=true made it grind every block to garbage and
 		// leaned entirely on the outer CRC. A satisfied syndrome is a reliable positive; the CRC still guards
 		// delivery. extract_info is still returned for the CRC/ARQ layer to judge on its own.
-		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = r.info; o.rho = rho; o.gap = pilotP + 1;
+		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = r.info; o.rho = rho; o.gap = pilotP + 1; o.lsq_rows = lsq_rows;
 		{   // Frequency selectivity: how far the carriers' channel gains spread (multipath notches), as the spectral
 			// flatness of |h|^2 from the pilot average, noise bias taken off: 10 log10(arithmetic / geometric mean).
 			// 0 dB = flat; a two-path channel with a notch in the band reads several dB. A fast, high-rate rung

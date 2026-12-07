@@ -329,6 +329,23 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   byte stream as P3, system sequences included, so an encrypted or signed link stays
   encrypted across the upgrade (and a handshake that started on P3 can finish on
   GQTor). Text queued but not yet sent on P3 moves to GQTor at the upgrade.
+- **An upgrade that does not engage falls back to P3.** The receiver asks for the
+  upgrade with S at the P3 entry level and then listens for GQTor. If the sender never
+  takes that S, the receiver goes back to P3 after 15 s, the link carries on in P3,
+  and it asks again once it has enough good packets. Two bugs made that fallback a
+  dead link until 2026-12-06 (a soak run sat 570 s delivering nothing):
+  - the S was not counted as the acknowledgement of the packet it answered, so the
+    sender's repeat of that packet drew the previous packet's letter, which the
+    sender reads as a repeat request; the pair repeated one packet for good with
+    every decode clean, so no timeout came;
+  - after the 15 s without looks, the receiver's looks restarted on the short-packet
+    cycle while the sender was on long packets, and never lined up again.
+
+  On a GQTor link, a P3 receiver with text waiting also takes the link if the
+  peer's last 8 packets carried no text (the "over" it waits for may have been lost
+  in a failed switch), and right away after a failed switch. With an SCS peer
+  nothing changes: no ladder is agreed with one. `GQTOR_TEST_DROP_S=n` drops the
+  first n upgrade requests (test hook).
 - **Impulse blanking when a burst is impulsive.** The receiver zeroes static
   crashes at 4× the local level, but only in a burst where more than 0.5 % of the
   samples are crashes; otherwise it leaves the burst alone, so a clean channel never
@@ -549,6 +566,9 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
   steady lost 8-27 % on quiet rural, because the steadiness test (pilot coherence, a
   flat band) also passes on a slowly fading channel; clean channels gained 0-2 %. Left at
   2 dB.
+- **A longer first burst** (`GQTOR_BURST_START`, 4 s default; it then grows to the
+  8 s cap): starting at 6 or 8 s moved throughput between -9 and +12 % with no pattern
+  across channels (6 runs each, 60,000 and 6,000 characters). Left at 4 s.
 - `GQTOR_MISS=99` (the expected level decodes past any number of failed blocks
   instead of stopping after 2): halves the bursts that deliver nothing on quiet
   rural, but with or without selective repeat throughput moved -11 to +12 % with no

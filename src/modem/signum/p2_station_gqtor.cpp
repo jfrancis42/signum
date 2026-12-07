@@ -852,7 +852,9 @@ void P2Station::gqtor_rx_poll()
 	// switching mode failsafe: if GQTor never engages, revert to P3 rather than stay mute forever
 	if (gqtor_switching_ && !gqtor_active_ && n_ - gqtor_switch_at_ > samples(15.0)) {
 		gqtor_switching_ = false;
-		log("[gqtor] switch did not engage in time; reverting to P3");   // bounds P3 discarded on a lost escalation-S; still > the slowest robust-rung engage
+		log("[gqtor] switch did not engage in time; reverting to P3");
+		// The peer's "over" may have come while we listened for GQTor: with text waiting, take the link at its next packet
+		if (!txq_.empty() && state_ == ST_IRS) { bk_req_ = true; log("[gqtor] our text waits: breaking in at the peer's next packet"); }   // bounds P3 discarded on a lost escalation-S; still > the slowest robust-rung engage
 	}
 	gqtor_watchdog();   // guaranteed escape: reset a stuck link to the robust entry rung (coordination-free)
 	// Rung-change transition over: stop trial-decoding the old rung. If we initiated a switch that the peer never

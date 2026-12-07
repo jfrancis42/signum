@@ -294,9 +294,15 @@ void P2Station::link_watch()
 	if (n_ - watch_since_ < samples((p3_rx_long_ || p3_r_pending_ ? lcyc_s() : cyc_s()) + 0.5)) return;
 	watch_fires_++;
 	if (p3_ && state_ == ST_IRS && watch_p3_next_ >= 0) {
-		int64_t next = watch_p3_next_ + cyc;
+		// The next slot on the sender's own lattice: its long cycle in long mode. Stepping by the short cycle
+		// landed between long packets two times in three, and every later look kept that phase (a GQTor switch
+		// that did not engage, 15 s without looks, right after our R: the link stepped down to SL1 and never
+		// decoded again, aloop 2026-12-06). P3_WATCH_SHORT_OLD=1: the short cycle always.
+		static const bool short_old = std::getenv("P3_WATCH_SHORT_OLD") != nullptr;
+		const int64_t step = (p3_rx_long_ && !p3_r_pending_ && !short_old) ? samples(lcyc_s()) : cyc;
+		int64_t next = watch_p3_next_ + step;
 		int lost = 1;
-		while (next < n_) { next += cyc; lost++; }
+		while (next < n_) { next += step; lost++; }
 		log("link stalled: no look scheduled for " + std::to_string(double(n_ - watch_since_) / cfg_.fs) + " s as P3 receiver: looks made again at the next slot (" +
 		    std::to_string(lost) + " cycle(s) counted failed)");
 		misses_ += lost;

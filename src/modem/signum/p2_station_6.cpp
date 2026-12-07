@@ -170,6 +170,15 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 	else if (!new_info) { led_ir_ = 2; led_te_ = 0; pk_count(2); }
 	else { led_ir_ = led_rx_idle_ || !led_rx_data_ ? 1 : 0; led_te_ = led_rx_data_ ? 1 : 0; pk_count(0); }
 	if (ok) led_good_role_ = 0;
+	// A GQTor link's P3 phase (both ends agreed a ladder): the receiver breaks in on the sender's "over" only, as
+	// the reference unit does. An upgrade attempt that does not engage can lose that "over" (our P3 receiver is
+	// paused while we listen for GQTor), and the link then idled for good with our text queued (soak 2026-12-06,
+	// polar flutter: 570 s, nothing delivered). Here, with text waiting, 8 new packets in a row from the peer that
+	// carry no text take the link. Never with an SCS peer: no ladder is agreed with one.
+	if (p3_ && ok && new_info && !gqtor_agreed_.empty() && !gqtor_active_ && !txq_.empty() && !bk_req_ && !must_break_in_) {
+		if (led_rx_data_) gqtor_p3_idle_run_ = 0;
+		else if (++gqtor_p3_idle_run_ >= 8) { gqtor_p3_idle_run_ = 0; bk_req_ = true; log("[gqtor] our text waits and the peer's last 8 packets carried none: breaking in"); }
+	} else if (ok && new_info && led_rx_data_) gqtor_p3_idle_run_ = 0;
 	led_rx_data_ = led_rx_idle_ = false;
 	if (!p3_) p2_hunt_update(ok, new_info);
 	const int64_t at = reply_at(start, was_long) + (p3_ ? 0 : samples(hunt_s_) + test_cs_shift());
@@ -404,7 +413,15 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		    p3_rx_level_ >= std::min(p3top, p3_cap_) && rx_good_ >= kP3SpeedUp * p3_backoff_) {
 			log("[gqtor] P3 at SL" + std::to_string(p3_rx_level_) + " (GQTor entry level): requesting upgrade to GQTor (S)");
 			rx_good_ = 0;
+			// The S acknowledges this new packet: take the alternation step a plain ack would, so a repeat of it
+			// (our S lost, the switch reverted) is answered with that ack. Without it the repeat drew the previous
+			// packet's letter, a repeat request to the sender, and the pair repeated one packet for good with every
+			// decode clean, so no timeout ever came (soak 2026-12-06, polar flutter: 570 s, nothing delivered).
+			if (rx_t_state_) { ack_phase_ = 0; rx_t_state_ = false; } else ack_phase_ ^= 1;
+			last_ack_cs_ = ack_phase_ ? p2arq::CS_Q : p2arq::CS_P; rx_fails_ = 0;
 			gqtor_switch_received();          // arm our GQTor receiver for the sender's imminent GQTor burst
+			static int drop_s = std::getenv("GQTOR_TEST_DROP_S") ? std::atoi(std::getenv("GQTOR_TEST_DROP_S")) : 0;   // test: the first n requests lost
+			if (drop_s > 0) { drop_s--; log("test: upgrade request (S) not sent"); return; }
 			send_cs(p2arq::CS_S, at);
 			return;
 		}

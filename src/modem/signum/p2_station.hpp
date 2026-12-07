@@ -559,6 +559,8 @@ public:
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
 	int gqtor_burst_ok_ = 0;
 	int gqtor_noack_run_ = 0;                // unacknowledged bursts in a row (GQTOR_NOACK_SAME: the first is resent at the same rung)
+	// The first burst's data seconds (A/B: GQTOR_BURST_START; default kWindowBurstS), within 1 s .. gqtor_burst_max().
+	static double gqtor_burst_start() { static const double v = [] { const char *e = std::getenv("GQTOR_BURST_START"); const double x = e ? std::atof(e) : kWindowBurstS; return std::max(1.0, std::min(x, gqtor_burst_max())); }(); return v; }
 	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 10.0 ? 10.0 : v); }(); return m; }
 	// A burst that lost data steps the length down 2 s (it went straight back to kWindowBurstS until 2026-12-06:
 	// with selective repeat, and the receiver decoding on past a lost block, a longer burst loses no more per
@@ -3485,6 +3487,7 @@ private:
 	int level_ = 2, rx_level_ = 2, counter_ = 0, last_rx_counter_ = -1, misses_ = 0, pending_used_ = 0;
 	int64_t p1_late_ref_ = -1, p1_late_dec_ = -1, p3_b1_prev_ = -1; int p1_late_which_ = -1;   // fix 243: our last P1 packet whose answer we decided on
 	int fsk_late_logs_ = 0;                                                    // fix 243: "our answer went out late" lines this link
+	int gqtor_p3_idle_run_ = 0;                                                // GQTor link, P3 phase: the peer's text-less packets in a row while our text waits
 	bool peer_signum_ = false;                                                // fix 269: late short bursts whole only to a Signum
 	int psk_late_logs_ = 0;                                                    // fix 257: the same for short PSK bursts
 	int late_cs_logs_ = 0;                                                     // fix 257: control signals read from their first steps

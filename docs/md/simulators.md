@@ -35,12 +35,13 @@ them touches a radio.
 ## signum-simplex
 
 ```
-signum-simplex [start] [--preset P] [--snr dB] [--sim-args "..."] [--bin PATH] [--calls A B] [-- signum opts...]
+signum-simplex [start] [--preset P] [--snr dB] [--sim-args "..."] [--bin PATH] [--bin-b PATH] [--calls A B] [-- signum opts...]
 signum-simplex stop
 signum-simplex status
 ```
 
-Starts two stations (TESTA, TESTB) joined by one simplex channel:
+Starts two stations (TESTA, TESTB) joined by one simplex channel. `--bin-b PATH` runs station B on another
+binary, for testing one release against another (for example 2.0.0 calling 1.14.x):
 
 - Station A: telnet `127.0.0.1:3321`, pty `/tmp/ttysimplexA`, GUI
   `http://127.0.0.1:8791/`

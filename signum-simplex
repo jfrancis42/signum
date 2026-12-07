@@ -5,7 +5,7 @@
 # turn-taking: ARQ cadence, the GQTor connect-time upgrade, break-in, busy detection. It stands in for a
 # pair of radios even once the bench is back, because not everything can be tested on the air.
 #
-#   signum-simplex [start] [--preset P] [--snr dB] [--sim-args "..."] [--bin PATH] [--calls A B] [-- signum opts...]
+#   signum-simplex [start] [--preset P] [--snr dB] [--sim-args "..."] [--bin PATH] [--bin-b PATH] [--calls A B] [-- signum opts...]
 #   signum-simplex stop
 #   signum-simplex status
 #
@@ -39,6 +39,7 @@ while [ $# -gt 0 ]; do
 		--snr) snr=$2; shift ;;
 		--sim-args) simargs=$2; shift ;;
 		--bin) bin=$2; shift ;;
+		--bin-b) binb=$2; shift ;;   # station B runs this binary instead (an old release against a new one)
 		--calls) callA=$2; callB=$3; shift 2 ;;
 		--) shift; extra=("$@"); break ;;
 		-h|--help) sed -n '2,31p' "$0"; exit 0 ;;
@@ -95,7 +96,7 @@ KA="$run/keysA"; KB="$run/keysB"
 SIGNUM_KEY_DIR="$KA/keys" "$bin" --call "$callA" --audio-in "$aRX" --audio-out "$aTX" --pace \
 	--pty /tmp/ttysimplexA --telnet 3321 --ws 127.0.0.1:8791 "${extra[@]}" > "$run/A.log" 2>&1 &
 echo $! > "$run/A.pid"
-SIGNUM_KEY_DIR="$KB/keys" "$bin" --call "$callB" --audio-in "$bRX" --audio-out "$bTX" --pace \
+SIGNUM_KEY_DIR="$KB/keys" "${binb:-$bin}" --call "$callB" --audio-in "$bRX" --audio-out "$bTX" --pace \
 	--pty /tmp/ttysimplexB --telnet 3322 --ws 127.0.0.1:8792 "${extra[@]}" > "$run/B.log" 2>&1 &
 echo $! > "$run/B.pid"
 sleep 0.5

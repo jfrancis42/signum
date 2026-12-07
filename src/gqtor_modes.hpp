@@ -76,7 +76,7 @@ inline const ModeDef *fsk_short_mode(int id)
 	static const std::vector<ModeDef> v = [] {
 		std::vector<ModeDef> o;
 		// MF1's ack is rate 1/7 (n448): rate 1/5 left it 0.1 dB short of MF1's data (-18.3 against -18.4)
-		for (ModeDef m : mfsk_rungs()) { m.code = m.id == kMfFirstId ? 'C' : 'B'; m.id += kFskAckOff; m.fsk_sync = 8; m.name = "MF ack"; m.profile = "general"; o.push_back(m); }
+		for (ModeDef m : mfsk_rungs()) { m.code = std::getenv("GQTOR_MFSK_ACK_OLD") ? 'S' : m.id == kMfFirstId ? 'C' : 'B';   /* A/B: the old 128-bit short frame */ m.id += kFskAckOff; m.fsk_sync = 8; m.name = "MF ack"; m.profile = "general"; o.push_back(m); }
 		for (ModeDef m : mfsk_rungs()) { m.id += kFskCallOff; m.code = 'S'; m.fsk_sync = 8; m.name = "MF call"; m.profile = "general"; o.push_back(m); }
 		return o;
 	}();

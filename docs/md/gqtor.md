@@ -329,6 +329,18 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   byte stream as P3, system sequences included, so an encrypted or signed link stays
   encrypted across the upgrade (and a handshake that started on P3 can finish on
   GQTor). Text queued but not yet sent on P3 moves to GQTor at the upgrade.
+- **Listen before talk.** A station does not key up while the peer is on the air:
+  its retransmit timer, its reply and newly typed text all wait (up to about 10 s)
+  while the median 12 ms chunk of the last 0.1 s is above 1.5× the receiver's own
+  noise floor (the median, so static crashes alone do not count as the peer). Until
+  2026-12-06 the test used a floor of its own, seeded at its first use, which could
+  fall inside the peer's burst; the peer's 8 s data burst then read as quiet, and
+  with text going both ways each side's retransmit keyed over the other's burst.
+  Measured with 20,000 characters each way (both directions counted, 3 runs each,
+  simulator): clean 26 dB 26,600 → 158,900 characters a minute, quiet rural 25 dB
+  20,000 → 66,200, polar flutter 25 dB 3,900 → 23,800 (and every run now
+  completes, against 12 of 18). One-way traffic is unchanged within the spread.
+  `GQTOR_CS_OLD=1` restores the old test.
 - **An upgrade that does not engage falls back to P3.** The receiver asks for the
   upgrade with S at the P3 entry level and then listens for GQTor. If the sender never
   takes that S, the receiver goes back to P3 after 15 s, the link carries on in P3,

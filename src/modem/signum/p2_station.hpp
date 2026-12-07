@@ -689,7 +689,7 @@ public:
 	}
 	static uint8_t gq_flags(bool estab, int kind, int len) { return uint8_t((estab ? 0x80 : 0) | ((kind & 3) << 5) | ((len >> 8) & 0x1f)); }
 	static constexpr int kWindowMax = 40;
-	static constexpr int kCsDefers = 20;
+	static constexpr int kCsDefers = 40;   // x 0.25-0.3 s: outlasts the longest data burst (8 s) and its turnaround
 	static constexpr double kCeilingS = 60.0;   // a learned rung ceiling expires after this
 	static constexpr int kSwitchTries = 4;       // SWITCH frames before a rung change is abandoned (was 12: ~65 s lost per failed climb at a ~5 s over)         // carrier-sense deferrals (0.25-0.3 s each) before keying anyway: must cover a peer's full ~4 s over        // blocks per over at most (go-back-N: well inside the 8-bit sequence space)
 	static constexpr double kWindowBurstS = 4.0; // auto-window target: data seconds per over (amortises turnaround on every rung; short enough to never hog the half-duplex channel)
@@ -725,6 +725,24 @@ public:
 	{
 		const int64_t w = gqtor_fr_.pre_n;              // ~0.1 s window
 		if (n_ < w) return false;
+		// Against the receiver's own noise floor (2026-12-06): the median of the last 0.1 s in 12 ms chunks above
+		// 1.5x it (a signal ~3 dB below the noise, about 8 dB PEP S/N, still counts; a static crash fills a chunk
+		// or two and the median ignores it). The old floor below was seeded at the first call, which could fall
+		// inside the peer's burst: it then sat at the peer's level and the peer's 8 s data burst read "quiet", so
+		// with text both ways each side's retransmit keyed over the other's burst for good (clean 26 dB: 13,000
+		// characters a minute instead of ~100,000). GQTOR_CS_OLD=1: the old test.
+		static const bool cs_old = std::getenv("GQTOR_CS_OLD") != nullptr;
+		if (!cs_old && gqtor_floor_ > 0) {
+			const int64_t ck = 120;
+			std::vector<double> pc;
+			for (int64_t c = n_ - w; c + ck <= n_; c += ck) {
+				double e = 0; for (int64_t i = c; i < c + ck; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+				pc.push_back(e / double(ck));
+			}
+			if (pc.empty()) return false;
+			std::nth_element(pc.begin(), pc.begin() + long(pc.size() / 2), pc.end());
+			return pc[pc.size() / 2] > 1.5 * gqtor_floor_;
+		}
 		double e = 0; for (int64_t i = n_ - w; i < n_; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
 		const double rms = std::sqrt(e / double(w));
 		// floor: drop to a new quiet level at once, rise toward a louder level only slowly (so a burst does not

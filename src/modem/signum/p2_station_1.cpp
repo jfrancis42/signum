@@ -217,7 +217,14 @@ void P2Station::schedule(int64_t at, EvType t, int64_t ref, int arg)
 	// that look on the air ("send CS P at -15 ms from now" in every cycle,
 	// KC0TPS / N5TW / KB0TNG 2026-10-17: the control signal's start cut off).
 	// The QRT end-packet test needs the whole packet: it keeps 0.88 s.
-	if (t == EV_PACKET && arg == 0 && p3_ && cfg_.realtime && !qrt_rx_ && !std::getenv("P3_LATE_LOOK"))
+	// 2026-12-07: the simulator (not real time: the decode takes no simulated time) looks
+	// at the same moment, where the real-time station's decode is ready. It looked at the
+	// fixed 0.92 s instead, so whenever our answer fell due before that (a caller with a
+	// radio offset under flutter: every answer 22 ms late and clipped, P3 set-up failed
+	// in 3 of 4 runs at 50 Hz) the simulator failed links the station on air would not.
+	// P3_SIM_LATE_LOOK=1: the simulator as before.
+	static const bool sim_late = std::getenv("P3_SIM_LATE_LOOK") != nullptr;
+	if (t == EV_PACKET && arg == 0 && p3_ && (cfg_.realtime || !sim_late) && !qrt_rx_ && !std::getenv("P3_LATE_LOOK"))
 		at = std::min(at, ref + samples(kP3Launch + 0.004));
 	Event e{at, t, ref, arg};
 	auto it = events_.begin();

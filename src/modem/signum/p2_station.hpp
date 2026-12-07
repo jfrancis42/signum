@@ -2541,7 +2541,13 @@ private:
 	// due, 11 = after B1 (expect CS T), 12 = after our P3 packet (expect A2).
 	// Set-up step 1's first look (fix 79): just after the decode's launch in
 	// real time, 0.92 s otherwise.
-	double p3_su_look() const { return cfg_.realtime && !std::getenv("P3_LATE_LOOK") ? kP3Launch + 0.004 : 0.92; }
+	// 2026-12-07: the simulator (not real time) looks where the real-time decode is ready too,
+	// as on_packet's first look (p2_station_1.cpp). P3_SIM_LATE_LOOK=1: 0.92 s as before.
+	double p3_su_look() const
+	{
+		static const bool sim_late = std::getenv("P3_SIM_LATE_LOOK") != nullptr;
+		return (cfg_.realtime || !sim_late) && !std::getenv("P3_LATE_LOOK") ? kP3Launch + 0.004 : 0.92;
+	}
 	void on_p3(int64_t ref, int step);
 
 	// ---- receiving ---------------------------------------------------------

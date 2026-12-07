@@ -171,6 +171,19 @@ both radios on exactly the same frequency, and GQTor turned out to have no
 frequency-offset correction at all: 5 Hz cost it 40 % of the text and 10 Hz
 broke it.
 
+**The simulated station is not real time, and P3 must not notice (fixed 2026-12-07).**
+Over the simulator's FIFO link a station decodes in no simulated time, so code that in
+real time polls for a decode to finish instead looked at a fixed moment. P3's caller
+looked at each packet at 0.92 s, where the real-time station acts at ~0.86 s, as soon
+as the decode is ready. Whenever its answer fell due before 0.92 s (a caller with a
+radio offset, under flutter) every answer went out 22 ms late with its start cut off,
+and P3 set-up failed links the station on air would not. Polar flutter 25 dB, P3 only,
+4 seeds: at +50 Hz 1 of 4 runs delivered before, 4 of 4 after; at ±25/−50 Hz 3 of 4 →
+4 of 4; the P3-to-GQTor upgrade path under flutter with ±50/100 Hz offsets 3 of 12 → 12
+of 12. Results with P3 under flutter and an offset from before this date understate P3.
+`P3_SIM_LATE_LOOK=1` restores the old simulator behaviour. Still failing: polar flutter
+at +100 Hz, P1 call set-up (2 of 4 runs never got past it).
+
 The lookahead matters whenever the channel fades: the fading needs the
 signal's quadrature part, which needs a few milliseconds of signal *after*
 each sample. Without it (`--lookahead 0`, the behaviour before 2026-12-05)

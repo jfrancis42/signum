@@ -189,7 +189,7 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 	peer_marker(false);                          // the marker, once we hold the sending direction
 	// Fix #2 (proactive marker exchange for quiet links). On a one-way bulk transfer the slave (IRS) never gets
 	// a sending turn, so its capability marker never reaches the master; the master never learns the peer is a
-	// GQTor-capable Signum, gqtor_agreed_ stays empty, and the P3-top CS_S never engages GQTor (p2_station_7,
+	// GQTor-capable Signum, gqtor_agreed_ stays empty, and the P3-top CS_S never engages GQTor (p2_station_cs_rx,
 	// gqtor_begin_tx). When GQTor is enabled, we have already heard the peer's `g` marker (so we know it IS a
 	// GQTor Signum and our own detection is armed), and our own marker is still due but unsent because we are
 	// only receiving, break in briefly to send it. This reuses the proven break-in path (as the crypto

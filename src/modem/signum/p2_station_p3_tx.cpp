@@ -569,6 +569,10 @@ void P2Station::late_watch_poll()
 std::vector<int> P2Station::p3_levels_now(int64_t slot, bool *trimmed) const
 {
 	auto v = p3_try_levels(p3_rx_level_, rx_t_state_);
+	// Fix 280 (2026-12-07): in P3 set-up at SL1, SL2 is tried too (decoded alongside, so no extra wait at the answer).
+	// Our receiver steps down to SL1 every 5 failures after its T, while a sender following the reference unit
+	// stops at SL2 (fix 210's notes): the two never met again (simulator, polar flutter 25 dB, set-up timeout).
+	if (p3_su_neighbour() && state_ == ST_P3SETUP && p3_rx_level_ == 1 && std::find(v.begin(), v.end(), 2) == v.end()) v.push_back(2);
 	static const bool lastlv_off = std::getenv("P3_LASTLV_OFF") != nullptr;   // test: off
 	if (!p3_drift_off() && !lastlv_off && misses_ >= 2 && p3_last_ok_level_ >= 2 && p3_last_ok_level_ <= 6 && std::find(v.begin(), v.end(), p3_last_ok_level_) == v.end())
 		v.push_back(p3_last_ok_level_);

@@ -736,6 +736,30 @@ void P2Station::on_p3(int64_t ref, int step)
 				r.t0 = q.start + 0.8 * T_ + kP3Off * cfg_.fs;
 			}
 		} else r = find_p3(ref, 2.0);
+		// Fix 280 (2026-12-07): the neighbouring level, set-up only. At SL1 the SL2 decode ran alongside
+		// (p3_levels_now) and is collected here; at SL2 the two-carrier SL1 receiver is tried on the same window.
+		// Both ends step down unheard during set-up, by different rules, and could settle one level apart for good
+		// (simulator, polar flutter 25 dB: A at SL1 and B at SL2, or A at SL2 and B at SL1 after B took A's
+		// fall-back P as its B1 answer). Receive-only: what we send is unchanged. P3_SU_NEIGHBOUR=0: off.
+		if (!r.ok && p3_su_neighbour()) {
+			if (p3_rx_level_ == 1) {
+				const p3::RxPacket r2 = find_p3(ref, 2.0);
+				if (r2.ok) {   // hscore carries the level it decoded at (SL5 was tried too, as before)
+					r = r2; p3_rx_level_ = (r2.hscore >= 2 && r2.hscore <= 6) ? int(r2.hscore) : 2;
+					log("P3: set-up: the packet came at SL" + std::to_string(p3_rx_level_) + ", not SL1: now expecting it (fix 280)");
+				}
+			} else if (p3_rx_level_ == 2) {
+				const RxPacket q = find_packet(ref, false, false);
+				if (q.ok && q.level == 1) {
+					r.ok = true; std::memset(r.r.info, 0x1e, sizeof r.r.info);
+					for (int i = 0; i < p3::kSl1Data; i++) r.r.info[i] = q.info[size_t(i)];
+					r.r.info[p3::kDataBytes] = q.info[size_t(p3::kSl1Data)];
+					r.t0 = q.start + 0.8 * T_ + kP3Off * cfg_.fs;
+					p3_rx_level_ = 1;
+					log("P3: set-up: the packet came at SL1, not SL2: now expecting SL1 (fix 280)");
+				}
+			}
+		}
 		if (r.ok) {
 			misses_ = 0;
 			deliver(r.r.info, p3::level_data_bytes(p3_rx_level_), r.r.info[p3::kDataBytes]);

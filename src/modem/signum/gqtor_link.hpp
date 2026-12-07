@@ -558,7 +558,8 @@ struct ChaseMemory {
 // +-40 samples (clock drift) around the first one's frequency. The strongest failed candidate's soft bits go to
 // the chase memory, and a later copy is tried with each.
 inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float> &fb, int maxblocks,
-                                     const std::function<bool(const std::vector<uint8_t> &, int)> &valid, ChaseMemory *cm)
+                                     const std::function<bool(const std::vector<uint8_t> &, int)> &valid, ChaseMemory *cm,
+                                     std::vector<::gqtor::Mfsk::AcqGrid> *grids = nullptr)
 {
 	DecodedBurst r; r.id = id;
 	const ModeDef *m = mode(id);
@@ -569,7 +570,13 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	if (fbody <= 0 || ncoded <= 0 || long(fb.size()) < fbody) return r;
 	static const int K = [] { const char *e = std::getenv("GQTOR_MFSK_TOPK"); return e ? std::max(1, std::atoi(e)) : 3; }();
 	static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr;
-	const auto cs = phy.acquire(ncoded, fb.data(), long(fb.size()), 0, long(fb.size()), phy.fmax, K);
+	// the spectrogram is shared by every candidate with the same window length (a rung and its short frame)
+	const ::gqtor::Mfsk::AcqGrid *gp = nullptr;
+	if (grids) {
+		for (const auto &g : *grids) if (g.N == phy.N && g.ny == long(fb.size())) gp = &g;
+		if (!gp) { grids->push_back(phy.grid(fb.data(), long(fb.size()), 0, phy.fmax)); gp = &grids->back(); }
+	}
+	const auto cs = gp ? phy.acquire(ncoded, *gp, K) : phy.acquire(ncoded, fb.data(), long(fb.size()), 0, long(fb.size()), phy.fmax, K);
 	if (bd) std::fprintf(stderr, "[blk] fsk id %d: buffer %zu, block %ld, %zu candidates\n", id, fb.size(), fbody, cs.size());
 	std::vector<const std::vector<double> *> prior;
 	if (cm) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
@@ -731,17 +738,30 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// whole-carrier step could add 100 Hz to a real offset): they search timing and frequency themselves.
 	bool any_fsk = false; for (int id : ids) { const ModeDef *m = mode(id); if (m && is_fsk(*m)) any_fsk = true; }
 	if (any_fsk) {
+		// Each M-FSK candidate costs an acquisition over the whole buffer: at most GQTOR_MFSK_MAXIDS (default 6) of
+		// them, in the caller's order (most likely first).
+		static const int maxids = [] { const char *e = std::getenv("GQTOR_MFSK_MAXIDS"); return e ? std::max(1, std::atoi(e)) : 6; }();
+		std::vector<int> fids, rest;
+		for (int id : ids) { const ModeDef *m = mode(id); if (m && is_fsk(*m)) { if (int(fids.size()) < maxids) fids.push_back(id); } else rest.push_back(id); }
 		std::vector<float> fsk_raw = raw0, fsk_bl;
 		const bool bl = rx_blank_auto(fsk_raw, fsk_bl) > 0;
-		for (int pass = 0; pass < (bl ? 2 : 1); pass++)
-			for (int id : ids) {
-				const ModeDef *m = mode(id);
-				if (!m || !is_fsk(*m)) continue;
-				DecodedBurst f2 = fsk_decode_burst(fr, id, pass == 0 && bl ? fsk_bl : fsk_raw, maxblocks, valid, pass == 0 ? cm : nullptr);
+		for (int pass = 0; pass < (bl ? 2 : 1); pass++) {
+			std::vector<::gqtor::Mfsk::AcqGrid> grids;
+			grids.reserve(fids.size());                  // fsk_decode_burst keeps pointers into it
+			for (int id : fids) {
+				DecodedBurst f2 = fsk_decode_burst(fr, id, pass == 0 && bl ? fsk_bl : fsk_raw, maxblocks, valid, pass == 0 ? cm : nullptr, &grids);
 				if (!f2.blocks.empty()) { f2.lines = r.lines; f2.blanked = bl && pass == 0; return f2; }
 			}
-		bool all_fsk = true; for (int id : ids) { const ModeDef *m = mode(id); if (!m || !is_fsk(*m)) all_fsk = false; }
-		if (all_fsk) { long mb = 0; for (int id : ids) mb = std::max(mb, long(fr.frame_body(id))); r.id = ids.front(); r.consumed = std::max(0L, long(raw0.size()) - mb); return r; }
+		}
+		// Nothing at an M-FSK rung: keep the last (longest) M-FSK block's worth of audio for the next look whatever
+		// the OFDM candidates consume (their "no chirp" path consumes all but the shortest OFDM block, which threw
+		// away a floor ack that had only begun: 2026-12-07 link tests).
+		long keep = 0; for (int id : fids) keep = std::max(keep, long(fr.frame_body(id)));
+		const long maxc = std::max(0L, long(raw0.size()) - keep);
+		if (rest.empty()) { r.id = ids.front(); r.consumed = maxc; return r; }
+		DecodedBurst o = find_decode_burst_auto(fr, rest, buf_in, maxblocks, valid, dense_first, nullptr, cm, om);
+		if (o.blocks.empty()) o.consumed = std::min(o.consumed, maxc);
+		return o;
 	}
 	r.cfo = cfo_fix(fr, raw0);
 	// Round 1 only when round 0 decoded nothing and the link's offset differs from this burst's estimate

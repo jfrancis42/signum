@@ -183,43 +183,61 @@ struct Mfsk {
 	// family's (Joe Taylor K1JT, WSJT-X: Costas arrays inside the transmission); the implementation is our own.
 	struct Cand { long start = -1; double foff = 0; double score = 0; };
 	long acq_step() const { return std::max(1, S() / 16); }
-	std::vector<Cand> acquire(int ncoded, const float *y, long ny, long from, long to, double fsrch, int K) const
+	// The spectrogram acquire() scores (one per window length N: a rung and its short frame share it, so a receiver
+	// trying both computes it once): row r = the N-sample window at from + r g + w0(), quarter-tone bins, each row
+	// divided by its median slot energy and clipped.
+	struct AcqGrid { long from = 0, ny = 0, R = 0; int N = 0, nb = 0, klo = 0, J = 0; std::vector<float> S2; };
+	AcqGrid grid(const float *y, long ny, long from, double fsrch) const
 	{
-		std::vector<Cand> out;
-		const int Qa = 4, nf = N * Qa, Sl = S(), W0 = w0();
+		AcqGrid gr;
+		const int Qa = 4, nf = N * Qa, W0 = w0(), L = slots();
 		const long g = acq_step();
-		if (Sl % 16 != 0) return out;
+		gr.from = from; gr.ny = ny; gr.N = N;
+		if (S() % 16 != 0) return gr;
 		const double df = spacing() / Qa;
-		const int nd = nsym_data(ncoded), total = nd + nsync, L = slots();
-		const std::vector<char> sm = sync_map(total);
-		std::vector<int> spos; for (int s = 0; s < total; s++) if (sm[size_t(s)]) spos.push_back(s);
-		const long blen = long(total) * Sl;
-		to = std::min(to, ny - blen);
-		if (to < from) return out;
-		const long P = (to - from) / g + 1;                    // candidate start rows
-		const long R = P + 16L * (total - 1);                   // spectrogram rows
-		const int J = int(std::ceil(fsrch / df));
-		const int klo = Qa * b0() - J - 1, khi = Qa * (b0() + L) + J + 1, nb = khi - klo;
+		gr.J = int(std::ceil(fsrch / df));
+		gr.klo = Qa * b0() - gr.J - 1; const int khi = Qa * (b0() + L) + gr.J + 1; gr.nb = khi - gr.klo;
+		gr.R = std::max(0L, (ny - from - W0 - N) / g + 1);
 		static const double clipv = [] { const char *e = std::getenv("GQTOR_MFSK_CLIP"); return e ? std::atof(e) : 20.0; }();
-		std::vector<float> S2(size_t(R) * size_t(nb));
+		gr.S2.assign(size_t(gr.R) * size_t(gr.nb), 0.0f);
 		std::vector<cd> fb(static_cast<size_t>(nf)); std::vector<double> tmp(static_cast<size_t>(L));
-		for (long r = 0; r < R; r++) {
+		for (long r = 0; r < gr.R; r++) {
 			const long w = from + r * g + W0;
 			for (int n = 0; n < nf; n++) { const long i = w + n; fb[size_t(n)] = (n < N && i >= 0 && i < ny) ? cd(double(y[i]), 0) : cd(0, 0); }
 			signum::cwdetail::fft(fb.data(), nf, -1);
 			for (int l = 0; l < L; l++) { const int k = Qa * (b0() + l); tmp[size_t(l)] = std::norm(fb[size_t(k)]); }
 			const double n0 = median(tmp) / std::log(2.0) + 1e-30;
-			float *row = &S2[size_t(r) * size_t(nb)];
-			for (int k = klo; k < khi; k++) row[k - klo] = float(std::min((k >= 0 && k < nf / 2 ? std::norm(fb[size_t(k)]) : 0.0) / n0, clipv));
+			float *row = &gr.S2[size_t(r) * size_t(gr.nb)];
+			for (int k = gr.klo; k < khi; k++) row[k - gr.klo] = float(std::min((k >= 0 && k < nf / 2 ? std::norm(fb[size_t(k)]) : 0.0) / n0, clipv));
 		}
+		return gr;
+	}
+	std::vector<Cand> acquire(int ncoded, const float *y, long ny, long from, long to, double fsrch, int K) const
+	{
+		(void)to;
+		return acquire(ncoded, grid(y, ny, from, fsrch), K);
+	}
+	std::vector<Cand> acquire(int ncoded, const AcqGrid &gr, int K) const
+	{
+		std::vector<Cand> out;
+		if (gr.N != N || gr.R <= 0) return out;
+		const int Qa = 4, Sl = S();
+		const long g = acq_step();
+		const double df = spacing() / Qa;
+		const int nd = nsym_data(ncoded), total = nd + nsync, J = gr.J, nb = gr.nb;
+		const std::vector<char> sm = sync_map(total);
+		std::vector<int> spos; for (int s = 0; s < total; s++) if (sm[size_t(s)]) spos.push_back(s);
+		const long blen = long(total) * Sl;
+		const long P = std::min(gr.R - 16L * spos.back(), (gr.ny - blen - gr.from) / g + 1);   // candidate start rows
+		if (P <= 0) return out;
 		std::vector<int> kt(spos.size());
-		for (size_t i = 0; i < spos.size(); i++) kt[i] = Qa * (b0() + hop(spos[i]) + sync_tone(int(i))) - klo;
+		for (size_t i = 0; i < spos.size(); i++) kt[i] = Qa * (b0() + hop(spos[i]) + sync_tone(int(i))) - gr.klo;
 		std::vector<double> best(size_t(P), 0.0); std::vector<int> bj(size_t(P), 0);
 		std::vector<double> sc(size_t(2 * J + 1));
 		for (long p = 0; p < P; p++) {
 			std::fill(sc.begin(), sc.end(), 0.0);
 			for (size_t i = 0; i < spos.size(); i++) {
-				const float *row = &S2[size_t(p + 16L * spos[i]) * size_t(nb)];
+				const float *row = &gr.S2[size_t(p + 16L * spos[i]) * size_t(nb)];
 				for (int j = -J; j <= J; j++) sc[size_t(j + J)] += row[kt[i] + j];
 			}
 			for (int j = -J; j <= J; j++) if (sc[size_t(j + J)] > best[size_t(p)]) { best[size_t(p)] = sc[size_t(j + J)]; bj[size_t(p)] = j; }
@@ -228,9 +246,9 @@ struct Mfsk {
 		std::sort(order.begin(), order.end(), [&](long a, long b) { return best[size_t(a)] > best[size_t(b)]; });
 		for (long p : order) {
 			if (int(out.size()) >= K) break;
-			bool near = false; for (const auto &c : out) if (std::labs(c.start - (from + p * g)) < Sl / 2) near = true;
+			bool near = false; for (const auto &c : out) if (std::labs(c.start - (gr.from + p * g)) < Sl / 2) near = true;
 			if (near) continue;
-			Cand c; c.start = from + p * g; c.foff = bj[size_t(p)] * df; c.score = best[size_t(p)] / double(spos.size());
+			Cand c; c.start = gr.from + p * g; c.foff = bj[size_t(p)] * df; c.score = best[size_t(p)] / double(spos.size());
 			out.push_back(c);
 		}
 		return out;

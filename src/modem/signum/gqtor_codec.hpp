@@ -59,6 +59,18 @@ inline bool designed_spec_for(double rate, DesignedCode &out)
 	return false;
 }
 
+// 2026-12-07 (S/N idea 6): the slow rates as a short PEG code whose coded bits are sent `rep` times (the
+// same n = 1080). Measured on BPSK/AWGN against the designed codes above: 1/6 +0.8 dB, 1/12 +1.7, 1/24 +3.2
+// (4000 blocks, 10 % block errors). GQTOR_LOWREP=1 (both ends) until measured in the burst receiver.
+inline bool lowrep_on() { static const bool v = std::getenv("GQTOR_LOWREP") != nullptr; return v; }
+inline bool lowrep_for(double rate, ::gqtor::Ldpc &c)
+{
+	if (std::fabs(rate - 1.0 / 6) < 0.005) { ::gqtor::construct_peg_rep(c, 540, 360, ::gqtor::DegSpec{{2, 270}, {3, 216}, {6, 27}, {20, 27}}, 2, 7); return true; }
+	if (std::fabs(rate - 1.0 / 12) < 0.005) { ::gqtor::construct_peg_rep(c, 360, 270, ::gqtor::DegSpec{{2, 180}, {3, 143}, {6, 20}, {20, 17}}, 3, 7); return true; }
+	if (std::fabs(rate - 1.0 / 24) < 0.005) { ::gqtor::construct_peg_rep(c, 180, 135, ::gqtor::DegSpec{{2, 100}, {3, 60}, {5, 10}, {12, 10}}, 6, 7); return true; }
+	return false;
+}
+
 // the regular (dv,dc) whose rate (= 1 - dv/dc) is CLOSEST to the target, searching the usable range. This
 // hits the registry rates exactly where a regular code can (1/6=5/6, 1/4=3/4, 1/2=3/6, 2/3=2/6, 3/4=3/12,
 // 5/6=2/12) and nearest otherwise. (The designed PEG codes in ldpc_designed.hpp are swapped in per rung as
@@ -172,6 +184,7 @@ private:
 			::gqtor::construct_peg_rep(c, 288, 192, ::gqtor::DegSpec{{2, 140}, {3, 120}, {6, 14}, {20, 14}}, 2, 7);
 		} else if (m.id == kAckId) {            // the old short ACK: the rate-1/6 design scaled to n = 576 (k = 96)
 			::gqtor::construct_peg(c, 576, 480, ::gqtor::DegSpec{{2, 347}, {3, 203}, {6, 26}}, 7);
+		} else if (lowrep_on() && lowrep_for(m.rate, c)) {   // GQTOR_LOWREP=1: a short code repeated (S/N idea 6)
 		} else if (designed_spec_for(m.rate, dz)) {    // use the validated designed code for this rate
 			::gqtor::construct_peg(c, dz.n, dz.m, dz.spec, 7);
 		} else {                                // fall back to a regular code (rates with no designed spec yet)

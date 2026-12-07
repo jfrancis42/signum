@@ -244,7 +244,14 @@ The OFDM symbol is a fixed **12.5 ms** (120 samples, including a 20 % cyclic-pre
 guard against multipath) → **80 symbols/s per carrier**, the same for every rung; the
 rungs differ by carrier count, constellation, code rate and how many LDPC codewords
 share one block. A burst on the air is a **100 ms chirp preamble** (detection and
-sample timing) followed by up to a window's worth of blocks. The ladder runs from a
+sample timing) followed by up to a window's worth of blocks. Since 2026-12-07 the
+chirp goes out at the burst's peak level rather than at its average power (a chirp
+has an almost constant envelope, so the average left several dB of the
+transmitter unused): SL3's bursts are found about 3 dB deeper and SL5's chirp no
+longer limits it (`GQTOR_CHIRP_PEAK=0`: the old level). On the slow rungs the
+chirp is still what sets the floor: SL1–SL3 decode every block with perfect timing
+at 8 dB of noise above the peak, but their bursts are found only to about 5 dB
+above it (see the S/N work in `wip/snr-plan.md`). The ladder runs from a
 deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
 
 | SL | Modulation | Carriers | Code rate | Codewords/block | Payload/block | Block airtime | Rate inside a burst | Holds at (noise below peak) | White noise, average S/N (90 % of blocks) |
@@ -434,6 +441,14 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   suppressor uses). Single bursts under close-lightning static (8 % of samples,
   800× the background): SL5 at 5 dB 70 % → 87 % of blocks, SL7 at 10 dB
   0 % → 66 %, SL8 at 22 dB 50 % → 75 % (`GQTOR_CFO_W=0`: unweighted).
+  **At low S/N** (2026-12-07) the estimate is itself noise: on SL3 (2 carriers) at
+  4 dB of noise above the peak, with no real offset, it read anywhere from −4.6 to
+  +2.5 Hz, and applying it lost 7 of 30 blocks that decode uncorrected. The
+  receiver now works out the estimate's own spread from how well the prefixes
+  match (about 2 Hz there) and shrinks the correction toward zero by it: a small,
+  uncertain one is dropped, a large, confident one applies in full. SL3 at 4 dB
+  over the peak 23 → 29 of 30 blocks; links at ±100 Hz and 50 ppm unchanged (60
+  runs, all delivered). `GQTOR_CFO_SHRINK=0` turns it off.
 - **A steady transmit level.** Every burst used to be scaled so that its single
   highest sample reached the peak level, so on the 64- and 256-QAM rungs a burst's
   average power depended on its data: ±0.5 dB typical, 1.8 dB between two copies of

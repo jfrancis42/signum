@@ -36,6 +36,20 @@ public:
 	double f0 = 500.0, f1 = 2500.0;
 	Codec codec;
 
+	// The chirp's amplitude. It was the frame's RMS (x sqrt 2): a constant-envelope chirp at the RMS of a frame
+	// whose peak is several dB higher wastes that headroom, and the chirp is what finds a burst. Since 2026-12-07
+	// (S/N) the chirp goes at the frame's peak: SL3's bursts are found ~3 dB deeper (50 % at 5.5 dB of noise over
+	// the peak, was 2.5), SL5's chirp is no longer its limit (found 30/30 at 4 dB over, was 1/30), and links at
+	// +-100 Hz / 50 ppm are unchanged. Transmit side only: the receiver's correlation is normalised, so it reads
+	// either. GQTOR_CHIRP_PEAK=0: the old amplitude.
+	static float chirp_amp(const std::vector<float> &frame, double frms)
+	{
+		static const bool peak = [] { const char *e = std::getenv("GQTOR_CHIRP_PEAK"); return !e || std::atoi(e) != 0; }();
+		if (!peak) return float(frms * std::sqrt(2.0));
+		float m = 0; for (float v : frame) m = std::max(m, std::fabs(v));
+		return m;
+	}
+
 	// the linear-chirp preamble (unit amplitude)
 	std::vector<float> chirp() const
 	{
@@ -53,7 +67,7 @@ public:
 		double p = 0; for (float v : frame) p += double(v) * v;
 		const double frms = std::sqrt(p / double(frame.size()));
 		std::vector<float> c = chirp();
-		const float a = float(frms * std::sqrt(2.0));            // chirp RMS == frame RMS
+		const float a = chirp_amp(frame, frms);                  // chirp RMS == frame RMS (GQTOR_CHIRP_PEAK: its peak)
 		for (float &v : c) v *= a;
 		std::vector<float> out;
 		out.reserve(c.size() + frame.size());
@@ -76,7 +90,7 @@ public:
 		double p = 0; for (float v : body) p += double(v) * v;
 		const double frms = std::sqrt(p / double(body.size()));
 		std::vector<float> c = chirp();
-		const float a = float(frms * std::sqrt(2.0));
+		const float a = chirp_amp(body, frms);
 		for (float &v : c) v *= a;
 		std::vector<float> out;
 		out.reserve(c.size() + body.size());
@@ -262,22 +276,37 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 	}
 	const long rows = std::min<long>((n - start - 48 - S) / S, long(4.0 * fr.fs / S));   // up to 4 s of rows
 	if (rows < 4) return 0;
-	std::complex<double> g_best = 0.0; double m_best = -1, a_best = 1;
+	std::complex<double> g_best = 0.0; double m_best = -1, a_best = 1; long n_best = 0;
 	for (int d = -80; d <= 80; d++) {          // the chirp locks 0.48 samples late or early per Hz: +-80 covers +-160 Hz
-		std::complex<double> g = 0.0; double a = 0;
+		std::complex<double> g = 0.0; double a = 0; long np = 0;
 		for (long r = 0; r < rows; r++) {
 			const long st = start + r * S + d;
 			if (st < 0 || st + B + C > n) continue;
 			for (int i = 0; i < C; i++) {
 				const double wi = cw.empty() ? 1.0 : double(cw[size_t(st + i + B)]) * double(cw[size_t(st + i)]);
 				g += wi * Z[size_t(st + i + B)] * std::conj(Z[size_t(st + i)]); a += wi * std::abs(Z[size_t(st + i + B)]) * std::abs(Z[size_t(st + i)]);
+				np++;
 			}
 		}
-		if (std::abs(g) > m_best) { m_best = std::abs(g); g_best = g; a_best = a; }
+		if (std::abs(g) > m_best) { m_best = std::abs(g); g_best = g; a_best = a; n_best = np; }
 	}
 	// coherence of the prefixes with their copies: about snr/(1+snr) for a burst, ~1/sqrt(products) for noise
 	if (a_best <= 0 || m_best / a_best < 0.05) return 0;
 	double f = std::arg(g_best) * fr.fs / (2.0 * M_PI * double(B));
+	// 2026-12-07 (S/N): the estimate's own spread, from its coherence rho over N products (about a third of them
+	// independent: neighbouring samples of a band-limited signal): sigma_f ~ fs/(2 pi B) / (rho sqrt(2N/3)).
+	// Measured on SL3 (2 carriers) at 4 dB of noise above the peak, no real offset: the estimate read -4.6 to
+	// +2.5 Hz (rho ~0.11), and applying it lost 7 of 30 blocks that decode uncorrected. The correction is shrunk
+	// toward zero by its uncertainty, f (1 - sigma^2/f^2) and 0 under sigma: a confident one applies in full.
+	// SL3 at 4 dB over the peak 23 -> 29 of 30 blocks, at 6 dB 4 -> 8; links at +-100 Hz / 50 ppm unchanged (60
+	// runs, every one delivered). GQTOR_CFO_SHRINK=0 turns this off; GQTOR_CFO_DBG=1 prints each estimate.
+	{
+		static const bool shrink = [] { const char *e = std::getenv("GQTOR_CFO_SHRINK"); return !e || std::atoi(e) != 0; }();
+		const double rho = m_best / a_best;
+		const double sig = fr.fs / (2.0 * M_PI * double(B)) / (rho * std::sqrt(2.0 * std::max<long>(n_best, 1) / 3.0));
+		if (shrink) f = std::fabs(f) <= sig ? 0.0 : f * (1.0 - sig * sig / (f * f));
+		if (std::getenv("GQTOR_CFO_DBG")) std::fprintf(stderr, "cfo: sigma %.2f Hz -> fine %.2f\n", sig, f);
+	}
 	// The prefixes read the offset only modulo the carrier spacing (100 Hz): 100 Hz looks like 0 with every carrier
 	// one slot up. Which whole number of slots (-1, 0, +1: up to +-150 Hz in all) is found from where the band's
 	// edges are: the occupied carriers (500-2600 Hz, moved by the offset) stand above the noise next to them.
@@ -302,6 +331,7 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 			if (sc > best_sc) { best_sc = sc; best_m = m; }
 		}
 		if (best_m != 0 && best_sc - sc0 < 1.5) best_m = 0;   // no clear winner: no whole-carrier step (the usual case)
+		if (std::getenv("GQTOR_CFO_DBG")) std::fprintf(stderr, "cfo: fine %.2f Hz coh %.3f step %d (sc %.1f vs %.1f)\n", f, m_best / a_best, best_m, best_sc, sc0);
 		f += 100.0 * best_m;
 	}
 	if (std::fabs(f) < 0.5) return 0;

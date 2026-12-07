@@ -970,7 +970,8 @@ void P2Station::gqtor_rx_poll()
 			// 10 s cap, the sender's reply timer ran out first and it retransmitted over the reply (clean 12 dB ~7 %
 			// delivered). Minimum or median over the wait without the muted chunks instead let the burst's own quiet
 			// stretches (a fade, or a noiseless channel's gaps) set it, and bursts were declared over in the middle.
-			const int64_t q0 = gqtor_tx_end_, q1 = q0 + 960;
+			const int64_t q0 = gqtor_tx_end_;
+			const int64_t q1 = q0 + 960;
 			if (gqtor_tx_end_ > 0 && gqtor_floor_turn_ != gqtor_tx_end_ && n_ >= q1 && n_ - q0 < int64_t(kRing) / 2) {
 				gqtor_floor_turn_ = gqtor_tx_end_;
 				std::vector<double> ce;
@@ -1004,6 +1005,33 @@ void P2Station::gqtor_rx_poll()
 				const size_t k = v.size() / 5;
 				std::nth_element(v.begin(), v.begin() + long(k), v.end());
 				if (gqtor_floor_ > 0 && v[k] < gqtor_floor_) gqtor_floor_ = v[k];   // a floor of 0 (no noise: a noiseless channel) cannot deafen
+			}
+		}
+		// No floor yet (2026-12-07): the receiver of a P3 upgrade has sent no GQTor burst, so the per-turn read above
+		// never ran, and with a floor of 0 the burst-end test cannot fire below ~20 dB: the first GQTor bursts were
+		// each decoded only at the 10 s capture cap (clean 14 dB: 10 s lost at every upgrade, the upgrade path slower
+		// than staying on P3). The gap after our S does not help: the peer's burst begins as our receiver unmutes.
+		// The P3 phase just before has short quiet gaps between the peer's packets and our control signals: over
+		// the last 4 s, 12.5 ms chunks with no muted (exact-zero) sample; the 10th percentile is the band in those
+		// gaps, if it sits well below the median (the packets). Otherwise no seed, as before.
+		{
+			static const bool seed_old = std::getenv("GQTOR_SEED_OLD") != nullptr;   // test: off
+			static const bool rxdbg3 = std::getenv("GQTOR_RXDBG") != nullptr;
+			if (!seed_old && gqtor_floor_ <= 0 && gqtor_switching_ && !gqtor_floor_seeded_) {
+				gqtor_floor_seeded_ = true;
+				const int64_t b0 = std::max<int64_t>(0, std::max(gqtor_switch_at_ - samples(4.0), n_ - int64_t(kRing) / 2));
+				std::vector<double> ce;
+				for (int64_t c = b0; c + 120 <= gqtor_switch_at_; c += 120) {
+					double e = 0; bool z = false;
+					for (int64_t k2 = c; k2 < c + 120; k2++) { const double v = raw_[size_t(k2 & (kRing - 1))]; e += v * v; if (v == 0.0f) z = true; }
+					if (!z) ce.push_back(e / 120.0);
+				}
+				if (ce.size() >= 40) {
+					std::sort(ce.begin(), ce.end());
+					const double p2 = ce[ce.size() / 50], p10 = ce[ce.size() / 10], p50 = ce[ce.size() / 2];
+					if (p10 > 0 && p10 < 0.3 * p50) gqtor_floor_ = p10;
+					if (rxdbg3) log("[gqtor] rxdbg: floor seed from P3 gaps: p2 " + std::to_string(p2) + " p10 " + std::to_string(p10) + " p50 " + std::to_string(p50) + " -> floor " + std::to_string(gqtor_floor_));
+				}
 			}
 		}
 		const double floor_p = gqtor_floor_;

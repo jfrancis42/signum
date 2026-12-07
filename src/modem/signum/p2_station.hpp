@@ -534,6 +534,7 @@ public:
 	// judged ABOVE this floor, not against the burst: a powerline comb or noise at low SNR is never "quiet"
 	// against the burst, and burst-end detection then fell back to a cap of 8+ s per turn (2026-12-05).
 	double gqtor_floor_ = 0;
+	bool gqtor_floor_seeded_ = false;      // the floor was seeded from the gap after our upgrade request (once per link)
 	bool gqtor_steady_ = false;               // the peer's bursts show a steady channel (pilot coherence high, no notches): steady_only rungs allowed
 	int gqtor_steady_votes_ = 0;
 	// The agreed ladder as the rung choice may use it now: the steady_only rungs only while the channel is steady

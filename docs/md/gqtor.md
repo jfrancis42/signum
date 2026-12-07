@@ -191,6 +191,27 @@ runs complete in both directions; characters per minute in one direction:
 clean 14 dB 15,200, clean 26 dB 79,400, quiet rural 20 dB 22,800, 25 dB 36,600,
 residential 25 dB 13,900, polar flutter 25 dB 9,700.
 
+### The first bursts after an upgrade (2026-12-07)
+
+The station that asked for the upgrade had sent no GQTor burst yet, so it had no
+reading of the band's noise floor, and below about 20 dB S/N it could not tell where
+the peer's first bursts ended: it decoded each only at the 10 s capture limit. At
+clean 14 dB that made the upgrade path slower than staying on P3. It now seeds the
+floor from the short quiet gaps between packets in the last 4 s of P3 (the 10th
+percentile of 12.5 ms chunks, used only if it sits well below the median).
+Simulator, P1 call then upgrade, 40,000 characters: clean 14 dB +14.5% (12 runs
+each), clean 20 dB −3.4% (12 runs, within the run-to-run spread), quiet rural
+20 dB +6%, residential 25 dB +10%, polar flutter 25 dB +8%, clean 26 and 40 dB
+unchanged (6 runs each). `GQTOR_SEED_OLD=1` turns it off.
+
+Tried and not adopted:
+- **Asking for GQTor when the peer hands over the turn**, instead of breaking in to
+  P3 and climbing again (the upgrade starts ~5 s sooner at 40 dB). It cost 12–13% at
+  clean 26 and 40 dB, with some runs badly slow: the station with nothing to send
+  became the GQTor lead.
+- **Reading the per-turn floor from the first unmuted sample** after our own burst.
+  It sometimes waited long enough to read the peer's reply as noise.
+
 ## Speed levels
 
 Like PACTOR, GQTor presents a set of speed levels **SL1 … SL _N_** in the console,

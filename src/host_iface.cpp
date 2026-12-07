@@ -187,6 +187,15 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		const int m = st().gqtor_max();
 		return std::string("*** GQMAX (fastest GQTor rung, from the next link): ") + (m == 0 ? "no cap (SL" + std::to_string(hi) + ", default)" : "SL" + std::to_string(m)) + "\r\n";
 	}
+	if (abbrev(verb, "GQMIN", 4)) {
+		// The slowest M-FSK floor rung this station will run and call at (GQTOR_MFSK=1): MF N, 1-5; 6 = none (the ladder
+		// starts at SL5). Like GQMax it limits the ladder we advertise, so it takes effect from the next link.
+		int v = st().gqtor_min();
+		if (!num(arg, 1, signum::gqtor::kGqMinNone, v)) return bad();
+		if (!arg.empty()) st().set_gqtor_min(v);
+		const int m = st().gqtor_min();
+		return std::string("*** GQMIN (slowest GQTor rung, from the next link): ") + (m >= signum::gqtor::kGqMinNone ? std::string("SL5 (no M-FSK floor rungs)") : "MF" + std::to_string(m)) + (m == signum::gqtor::kGqMinDefault ? " (default)" : "") + (signum::gqtor::mfsk_on() ? "" : "; the M-FSK rungs are off in this build (GQTOR_MFSK=1)") + "\r\n";
+	}
 	if (abbrev(verb, "GQWINDOW", 3)) {
 		int v = st().gqtor_window();
 		if (!num(arg, 0, 32, v)) return bad();
@@ -380,7 +389,7 @@ std::string HostIface::help()
 	return "Command key words:\r\n==================\r\n"
 	       "ALCwarn   BKchr     CHOBell   CHOchr    CMsg      Connect   CONType   CPUadapt\r\n"
 	       "CPULoad   CSDelay   CWid      CYcle     DAte      DD        Discon    ESCchr\r\n"
-	       "FSKAmpl   GQTor     GQCall    GQChat    GQMax     Help      ICPower   Listen    MARk      MAXDown   MAXError\r\n"
+	       "FSKAmpl   GQTor     GQCall    GQChat    GQMax     GQMIn     Help      ICPower   Listen    MARk      MAXDown   MAXError\r\n"
 	       "MAXSum    "
 	       "MAXTry    MAXUp     MOde      MYcall    MYLevel   PDTimer   PDuplex   PEERmark\r\n"
 	       "PSKAmpl   PTChn     Qrt       QRTChr    REMote    RESTart   SPAce     STatus\r\n"

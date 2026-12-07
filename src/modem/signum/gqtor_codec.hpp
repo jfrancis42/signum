@@ -211,6 +211,12 @@ private:
 			::gqtor::construct_peg(c, 540, 360, ::gqtor::DegSpec{{2, 270}, {3, 216}, {6, 27}, {20, 27}}, 7);
 		} else if (m.code == 'h') {             // M-FSK MF2-MF4: rate 1/2, n = 1008 (the code the single-block sweep measured)
 			::gqtor::construct_peg(c, 1008, 504, ::gqtor::DegSpec{{2, 252}, {3, 630}, {9, 126}}, 7);
+		} else if (m.code == 'f') {             // M-FSK MF1: rate 1/4, n = 720, k = 180 (the deepest rung's sweep, idea-5.md)
+			::gqtor::construct_peg(c, 720, 540, ::gqtor::DegSpec{{2, 360}, {3, 287}, {6, 39}, {20, 34}}, 7);
+		} else if (m.code == 'B') {             // M-FSK ack frame: rate 1/5, n = 320, k = 64 (the compact header + CRC)
+			::gqtor::construct_peg(c, 320, 256, ::gqtor::DegSpec{{2, 160}, {3, 128}, {6, 16}, {20, 16}}, 7);
+		} else if (m.code == 'C') {             // M-FSK MF1's ack frame: rate 1/7, n = 448, k = 64
+			::gqtor::construct_peg(c, 448, 384, ::gqtor::DegSpec{{2, 224}, {3, 180}, {6, 22}, {20, 22}}, 7);
 		} else if (m.code == 'S') {             // M-FSK short frame: rate 1/4, n = 512, k = 128 (SL5's degree mix)
 			::gqtor::construct_peg(c, 512, 384, ::gqtor::DegSpec{{2, 256}, {3, 204}, {6, 28}, {20, 24}}, 7);
 		} else if (m.id == kAckId && !ack_old) {       // the short ACK frame (2026-12-07): a rate-1/3 n = 288 code sent twice (k = 96, n = 576), 0.8 dB better

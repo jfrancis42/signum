@@ -239,7 +239,7 @@ private:
 		peer_begin();
 		if (!sh_.peer.due() || !st().link_up() || !(host_text || st().sending())) return;
 		const std::string mb = PeerId::marker_body(version_,
-		    st().allow_gqtor() ? signum::gqtor::supported_ids(st().gqtor_max()) : std::vector<int>{}, "",
+		    st().allow_gqtor() ? signum::gqtor::supported_ids(st().gqtor_max(), st().gqtor_min()) : std::vector<int>{}, "",
 		    sh_.peer.kind() == PeerId::SIGNUM);   // h1: we already have theirs, so they can stop re-sending
 		st().send_si(mb, /*priority=*/true);           // jump the marker ahead of any queued bulk host text
 		if (sh_.peer.kind() == PeerId::SIGNUM) sent_heard_ = true;

@@ -224,6 +224,7 @@ struct P2Config {
 	                                              // direct GQTor call first to stations remembered as GQTor-capable Signums, then P1),
 	                                              // 2 ALWAYS (direct GQTor call first to anyone, then P1), 3 ONLY (GQTor calls for the
 	                                              // whole call time, never P1: for a station scanning several frequencies)
+	int gqtor_min = signum::gqtor::kGqMinDefault;  // GQMin N: the slowest M-FSK rung (MF N, 1-5; 6 = none) this station advertises and calls at
 	int gqtor_max = 0;                            // GQMax N: the fastest GQTor rung (SL number) this station advertises, so the agreed ladder never goes above it; 0 = no cap (default). From the next link.
 	int gqtor_window = 0;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 0 = AUTO (default: derived from the rung — fast rungs get a bulk window, robust rungs stop-and-wait); 1 = forced stop-and-wait; >1 forces that window. Chat mode forces 1.
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
@@ -440,7 +441,8 @@ public:
 	bool gqtor_chat() const { return cfg_.gqtor_chat; }
 	void set_gqtor_window(int n) { cfg_.gqtor_window = n < 0 ? 0 : (n > 32 ? 32 : n); }   // GQWindow N: ARQ window / blocks per chirp (0 = auto, 1..32 forced)
 	int gqtor_window() const { return cfg_.gqtor_window; }
-	void set_gqtor_max(int sl) { cfg_.gqtor_max = sl < 0 ? 0 : sl; }   // GQMax N: highest SL advertised (0 = no cap)
+	void set_gqtor_max(int sl) { cfg_.gqtor_max = sl < 0 ? 0 : sl; }
+	void set_gqtor_min(int mf) { cfg_.gqtor_min = std::max(1, std::min(signum::gqtor::kGqMinNone, mf)); }   // GQMin N: slowest MF rung advertised   // GQMax N: highest SL advertised (0 = no cap)
 	void set_gqtor_call(int m) { cfg_.gqtor_call = m < 0 ? 0 : (m > 3 ? 3 : m); }   // GQCall OFF|KNOWN|ALWAYS|ONLY
 	int gqtor_call() const { return cfg_.gqtor_call; }
 	// Callsigns known to be GQTor-capable Signums (the core keeps them in a file): GQCall KNOWN calls them direct.
@@ -450,6 +452,7 @@ public:
 	bool gqtor_direct() const { return gqtor_direct_; }                 // the current link was set up by a direct GQTor call
 	bool gqtor_calling() const { return gqtor_calling_; }
 	int gqtor_max() const { return cfg_.gqtor_max; }
+	int gqtor_min() const { return cfg_.gqtor_min; }
 	void set_p1_only(bool on) { cfg_.p1_only = on; }   // MYLevel 1
 	bool p1_only() const { return cfg_.p1_only; }
 	bool allow_p3() const { return cfg_.allow_p3; }
@@ -615,8 +618,8 @@ public:
 	void gqtor_scan_start();
 	void gqtor_scan_stop();
 	void gqtor_scan_poll();                  // EV_GQTOR_RX while scanning
-	void gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung = gq_call_rung());
-	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung = gq_call_rung());
+	void gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung = 0);   // 0: gq_call_rung()
+	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung = 0);   // 0: gq_call_rung()
 	int64_t gqtor_scan_look_ = 0;            // the caller's last look for an ANSWER (it looks every 0.3 s)
 	void gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, int start_rung);
 	void connect_p1(const std::string &call);   // the P1 call (connect() without the GQTor decision)
@@ -700,7 +703,27 @@ public:
 	// 2026-12-07, S/N): another rung, e.g. 2 (SL4, about 4 dB deeper, with a chirp train under GQTOR_TRAIN).
 	// The frame must hold 24 bytes, so SL1-SL3 cannot carry it.
 	// With GQTOR_MFSK=1 the default is MF1's short frame (id 21: compact CALL/ANSWER, the deepest frame there is).
-	static int gq_call_rung() { static const int v = [] { const char *e = std::getenv("GQTOR_CALL_RUNG"); return e ? std::atoi(e) : signum::gqtor::mfsk_on() ? 17 + signum::gqtor::kFskShortOff : 3; }(); return v; }
+	// With GQTOR_MFSK=1: the CALL frame of the slowest M-FSK rung this station accepts (GQMin; MF3's by default), so a
+	// call never goes slower than the caller allows; GQMin 6 (no M-FSK rungs): SL5, as without GQTOR_MFSK.
+	int gq_call_rung() const
+	{
+		static const int env = [] { const char *e = std::getenv("GQTOR_CALL_RUNG"); return e ? std::atoi(e) : 0; }();
+		if (env) return env;
+		if (!signum::gqtor::mfsk_on() || cfg_.gqtor_min >= signum::gqtor::kGqMinNone) return 3;
+		return signum::gqtor::kMfFirstId + std::max(1, cfg_.gqtor_min) - 1 + signum::gqtor::kFskCallOff;
+	}
+	// the frames a listening station scans for a direct CALL: the CALL frame of every M-FSK rung it accepts (a caller
+	// calls at its own GQMin rung), and SL5 (a caller without M-FSK rungs)
+	std::vector<int> gq_scan_ids() const
+	{
+		std::vector<int> v;
+		if (signum::gqtor::mfsk_on() && !std::getenv("GQTOR_CALL_RUNG"))
+			for (int m = std::max(1, cfg_.gqtor_min); m <= signum::gqtor::kMfRungs; m++) v.push_back(signum::gqtor::kMfFirstId + m - 1 + signum::gqtor::kFskCallOff);
+		if (std::find(v.begin(), v.end(), gq_call_rung()) == v.end()) v.push_back(gq_call_rung());
+		if (std::find(v.begin(), v.end(), 3) == v.end()) v.push_back(3);
+		return v;
+	}
+	int gqtor_call_heard_id_ = 0;                  // the frame id the peer's direct CALL came at (we answer at it)
 	static constexpr uint16_t kGqCallCrcXor = 0x5A5A;   // ...with their CRC XORed by this, so never taken for data
 	enum : int { kGqData = 0, kGqSwitch = 1, kGqQrt = 2, kGqPing = 3 };   // kGqPing: an idle keepalive the peer must answer
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
@@ -1102,7 +1125,7 @@ private:
 	// ~13.6 s at 9600 Hz. A memory-starved build (esp32/, no PSRAM) may set
 	// SIGNUM_P2_RING_LOG2 lower; history older than the ring is then unavailable.
 #ifndef SIGNUM_P2_RING_LOG2
-#define SIGNUM_P2_RING_LOG2 18   // 27 s: an M-FSK floor burst (train + one ~10 s block) plus the overlap a scan keeps
+#define SIGNUM_P2_RING_LOG2 19   // 55 s: an M-FSK floor burst (MF1: one 26 s block) plus the window the floor receiver keeps
 #endif
 	static constexpr int64_t kRing = int64_t(1) << SIGNUM_P2_RING_LOG2;
 

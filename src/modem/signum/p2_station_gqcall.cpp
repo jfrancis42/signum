@@ -61,6 +61,10 @@ bool gq_cc_enc(const std::string &call, uint64_t &v)
 	}
 	return true;
 }
+// the compact CALL's 20-bit ladder mask: bit j for mode id j + 1 up to 15, j + 2 above (id 16, the OFDM short ACK,
+// is always advertised and has no bit), so ids 1-21 fit (MF1-MF5 are 17-21)
+int gq_cc_bit(int id) { return id >= 1 && id <= 15 ? id - 1 : id >= 17 && id <= 21 ? id - 2 : -1; }
+
 std::string gq_cc_dec(uint64_t v)
 {
 	std::string s;
@@ -126,13 +130,14 @@ void P2Station::gqtor_call_fallback(const std::string &why)
 //   [5] n ids, then the ids   then "FROM\0TO\0"   zero padding   [last 2] crc16 ^ kGqCallCrcXor
 void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung)
 {
+	if (rung == 0) rung = gq_call_rung();
 	const int k = gqtor_fr_.info_bits(rung), nbytes = k / 8;
 	std::vector<std::vector<uint8_t>> infos;
 	if (gq_compact(rung)) {                                  // the compact CALL/ANSWER (an M-FSK short frame)
 		uint64_t f = 0, t = 0;
 		if (k < 128 || !gq_cc_enc(cfg_.mycall, f) || !gq_cc_enc(to, t)) { log("[gqtor] a callsign does not fit the compact call (A-Z, 0-9, up to 8): no direct call"); return; }
 		uint32_t mask = 0;
-		for (int id : signum::gqtor::supported_ids(cfg_.gqtor_max)) if (id >= 1 && id <= 20) mask |= 1u << (id - 1);
+		for (int id : signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min)) if (gq_cc_bit(id) >= 0) mask |= 1u << gq_cc_bit(id);
 		BitW w;
 		w.put(answer ? 1 : 0, 1); w.put(kGqCcVer, 2); w.put(uint64_t(advice & 31), 5); w.put(f, 42); w.put(t, 42); w.put(mask, 20);
 		std::vector<uint8_t> by = gq_to_bytes(w.b);         // 14 bytes
@@ -144,7 +149,7 @@ void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int adv
 	if (infos.empty() && nbytes < 24) return;
 	std::vector<uint8_t> p(size_t(nbytes), 0);
 	p[0] = 'G'; p[1] = 'Q'; p[2] = answer ? 'A' : 'C'; p[3] = kGqCallVer; p[4] = uint8_t(advice);
-	const std::vector<int> ids = signum::gqtor::supported_ids(cfg_.gqtor_max);
+	const std::vector<int> ids = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
 	size_t i = 5;
 	const size_t nid = std::min(ids.size(), size_t(16));
 	p[i++] = uint8_t(nid);
@@ -168,6 +173,7 @@ void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int adv
 // A CRC-checked CALL/ANSWER frame (by = the decoded block's bytes; snr_db its measured SNR). True if it was one.
 bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung)
 {
+	if (rung == 0) rung = gq_call_rung();
 	const int nbytes = gqtor_rx_fr_.info_bits(rung) / 8;
 	if (int(by.size()) < nbytes) return false;
 	const bool compact = gq_compact(rung);
@@ -187,7 +193,8 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		advice = int(bits_get(b, at, 5));
 		from = gq_cc_dec(bits_get(b, at, 42)); to = gq_cc_dec(bits_get(b, at, 42));
 		const uint32_t mask = uint32_t(bits_get(b, at, 20));
-		for (int id = 1; id <= 20; id++) if (mask & (1u << (id - 1))) peer.push_back(id);
+		for (int id = 1; id <= 21; id++) if (gq_cc_bit(id) >= 0 && (mask & (1u << gq_cc_bit(id)))) peer.push_back(id);
+		if (signum::gqtor::short_ack_on()) peer.push_back(signum::gqtor::kAckId);   // not in the mask: always advertised
 	} else {
 		if (by[0] != 'G' || by[1] != 'Q' || (by[2] != 'C' && by[2] != 'A') || by[3] < 1 || by[3] > kGqCallVer) return false;
 		ver = by[3];
@@ -205,7 +212,7 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		log("[gqtor] heard a direct GQTor " + std::string(answer ? "ANSWER" : "CALL") + " " + from + " -> " + to + " (not for us)");
 		return true;
 	}
-	const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max);
+	const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
 	std::vector<int> agreed;
 	for (int id : mine) if (std::find(peer.begin(), peer.end(), id) != peer.end()) agreed.push_back(id);
 	if (agreed.empty()) { log("[gqtor] direct GQTor call from " + from + ": no shared GQTor ladder; ignored"); return true; }
@@ -216,14 +223,15 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		const bool fresh = state_ == ST_LISTEN && gqtor_scan_ && !gqtor_calling_;
 		const bool again = gqtor_direct_ && gqtor_active_ && !master_ && remote_ == from && gqtor_rx_off_ == 0;
 		if (!fresh && !again) { log("[gqtor] direct GQTor call from " + from + " while busy; ignored"); return true; }
-		const int adv = signum::gqtor::advise_rung(agreed, gq_call_rung(), snr_db);
+		const int adv = signum::gqtor::advise_rung(agreed, rung, snr_db);
+		gqtor_call_heard_id_ = rung;                    // answer at the rung the CALL came at (the caller's GQMin)
 		log("[gqtor] direct GQTor call from " + from + " (SNR " + std::to_string(int(std::lround(snr_db))) + " dB); answering");
 		if (fresh) { remote_ = from; master_ = false; }
 		// A strong CALL from a version-2 caller is answered faster: SL8 when the call says SL10 or better holds,
 		// SL7 when SL8 does (both several dB inside what the call measured). A repeated CALL means our last
 		// ANSWER was missed, so that one goes at SL5. GQTOR_FAST_ANSWER=0: always SL5.
 		static const bool fast_on = [] { const char *e = std::getenv("GQTOR_FAST_ANSWER"); return !e || std::atoi(e) != 0; }();
-		int arung = gq_call_rung();
+		int arung = rung;
 		if (fast_on && ver >= 2 && fresh && adv != 0) {
 			const auto has = [&](int id) { return std::find(agreed.begin(), agreed.end(), id) != agreed.end(); };
 			const int ai = signum::gqtor::rung_index(adv);
@@ -248,7 +256,7 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 {
 	gqtor_calling_ = false;
 	gqtor_scan_stop();
-	const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max);
+	const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
 	std::vector<int> agreed;
 	for (int id : mine) if (std::find(peer_ids.begin(), peer_ids.end(), id) != peer_ids.end()) agreed.push_back(id);
 	gqtor_take_agreed(agreed);
@@ -328,7 +336,7 @@ void P2Station::gqtor_scan_poll()
 			if (cnt > need5 + samples(0.5)) gqtor_scan_fed_ = n_ - need5;   // keep a whole SL5 frame of overlap
 			gqtor_scan_base_ = from;
 			std::vector<int> ids{gq_call_rung()};
-			const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max);
+			const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
 			for (int id : kGqAnsFast) if (std::find(mine.begin(), mine.end(), id) != mine.end()) ids.push_back(id);
 			auto job = [this, ids, snap = std::move(snap)]() {
 				signum::gqtor::DecodedBurst r;
@@ -351,25 +359,28 @@ void P2Station::gqtor_scan_poll()
 		schedule(n_ + samples(0.1), EV_GQTOR_RX, -20, 0);
 		return;
 	}
-	const int64_t body = gqtor_rx_fr_.frame_body(gq_call_rung()), need = gqtor_rx_fr_.pre_len(gq_call_rung()) + body;
+	const std::vector<int> sids = gq_scan_ids();
+	int64_t need = 0; bool compact = false;
+	for (int id : sids) { need = std::max<int64_t>(need, gqtor_rx_fr_.pre_len(id) + gqtor_rx_fr_.frame_body(id)); compact = compact || gq_compact(id); }
 	if (n_ - gqtor_scan_fed_ > int64_t(kRing) - need) gqtor_scan_fed_ = n_ - (int64_t(kRing) - need);
 	if (gqtor_scan_fed_ > n_) gqtor_scan_fed_ = n_;
 	// Look once a burst plus half a second has come in; keep one burst-length of overlap so a burst that
 	// straddles two looks is caught by the second.
 	// An M-FSK call rung (~9 s a frame) is looked for every quarter frame, not every 0.5 s: each look searches the
 	// whole snapshot for the frame's sync (Mfsk::acquire), and the overlap of one frame still catches every frame.
-	const int64_t step = gq_compact(gq_call_rung()) ? std::max<int64_t>(samples(0.5), need / 4) : samples(0.5);
+	const int64_t step = compact ? std::max<int64_t>(samples(0.5), need / 4) : samples(0.5);
 	if (n_ - gqtor_scan_fed_ >= need + step) {
 		const int64_t from = gqtor_scan_fed_, cnt = n_ - from;
 		std::vector<float> snap(static_cast<size_t>(cnt));
 		for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
 		gqtor_scan_fed_ = n_ - need;
 		gqtor_scan_base_ = from;
-		auto job = [this, snap = std::move(snap)]() { return signum::gqtor::find_decode_burst(gqtor_rx_fr_, gq_call_rung(), snap, 1); };
+		// every CALL frame we accept (signum::gqtor::find_decode_burst_auto tries M-FSK frames from their own sync)
+		auto job = [this, sids, snap = std::move(snap)]() { return sids.size() == 1 ? signum::gqtor::find_decode_burst(gqtor_rx_fr_, sids[0], snap, 1) : signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, sids, snap, 1); };
 		if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
 		else {
 			const auto br = job();
-			for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, from + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db)) break; }
+			for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, from + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id ? br.id : gq_call_rung())) break; }
 			if (!gqtor_scan_) return;
 		}
 	}

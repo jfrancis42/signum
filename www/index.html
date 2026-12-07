@@ -653,6 +653,7 @@ body:not(.crypto) .crypto-only { display: none !important; }
           <div class="hint">Known (default): call a station already known to run GQTor directly in GQTor; Only: never P1 (a scanning station). Needs GQTor on</div>
           <div class="k">GQTor fastest rung (GQMax)</div><div><input class="in" id="c_gqmax" type="number" min="0" max="14" style="width:70px" data-opt="GQMax" title="The fastest GQTor rung (SL number) this station will run; 0 = no cap. It caps the ladder this station offers, so both ends stay at or below it. Takes effect from the next link."></div>
           <div class="hint">0 (default) = no cap. SL5 is the slowest usable rung; a lower number than the peer's wins</div>
+          <div class="k">GQTor slowest rung (GQMin)</div><div><input class="in" id="c_gqmin" type="number" min="1" max="6" style="width:70px" data-opt="GQMIn" title="The slowest GQTor M-FSK floor rung this station offers and calls at: MF1 (about 7 bit/s, deepest) to MF5; 6 = none (the ladder starts at SL5). Default 3 (MF3, 54 bit/s). Lower it for emergency traffic. Takes effect from the next link."></div>
           <div class="k">GQTor ARQ window (GQWindow) — debug knob</div><div><input class="in" id="c_gqwin" type="number" min="1" max="32" style="width:70px" data-opt="GQWindow" title="TEMPORARY testing knob (automatic in 2.0.0). GQTor ARQ window = LDPC blocks sent behind one chirp per transmission (go-back-N). 1 = stop-and-wait (one block/chirp). Higher = amortise the chirp + carry more per ack-round = more throughput at higher latency. Chat mode forces 1."></div>
           <div class="hint">temporary knob (removed for 2.0.0, where it is automatic): 1 = stop-and-wait; higher packs more blocks per chirp (throughput ↑, latency ↑). Chat mode forces 1</div>
         </div>
@@ -1876,6 +1877,7 @@ function showConfig(m) {
   if ("gqchat" in st) segSet("c_gqchat", st.gqchat);
   if ("gqmax" in st && document.activeElement !== $("#c_gqmax")) $("#c_gqmax").value = st.gqmax || 0;
   if ("gqcall" in st) segSet("c_gqcall", st.gqcall);
+  if ("gqmin" in st && document.activeElement !== $("#c_gqmin")) $("#c_gqmin").value = st.gqmin || 3;
   if ("gqwindow" in st && document.activeElement !== $("#c_gqwin")) $("#c_gqwin").value = st.gqwindow || 1;
   if ("alc_warn" in st) segSet("c_alc", st.alc_warn);
   segSet("c_pdx", st.pduplex);
@@ -1900,6 +1902,7 @@ document.querySelectorAll("#c_gqtor button").forEach(b => b.onclick = () => setS
 document.querySelectorAll("#c_gqchat button").forEach(b => b.onclick = () => setStation({gqchat: +b.dataset.v}));
 document.querySelectorAll("#c_gqcall button").forEach(b => b.onclick = () => setStation({gqcall: +b.dataset.v}));
 $("#c_gqmax").addEventListener("change", () => { const v = +$("#c_gqmax").value; if (v === 0 || v >= 5) setStation({gqmax: v}); });
+$("#c_gqmin").addEventListener("change", () => { const v = +$("#c_gqmin").value; if (v >= 1 && v <= 6) setStation({gqmin: v}); });
 $("#c_gqwin").addEventListener("change", () => { const w = +$("#c_gqwin").value; if (w >= 1) setStation({gqwindow: w}); });
 document.querySelectorAll("#c_alc button").forEach(b => b.onclick = () => setStation({alc_warn: +b.dataset.v}));
 document.querySelectorAll("#c_pdx button").forEach(b => b.onclick = () => setStation({pduplex: +b.dataset.v}));

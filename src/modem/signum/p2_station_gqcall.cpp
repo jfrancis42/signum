@@ -272,6 +272,9 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 	// over two bursts first (a residential link started on it and decoded nothing, 2026-12-06).
 	if (signum::gqtor::steady_only(start_rung)) start_rung = signum::gqtor::next_rung(agreed, start_rung, -1);
 	if (in(start_rung)) { gqtor_mode_ = start_rung; gqtor_peer_advice_ = start_rung; }
+	// No advice (the CALL was heard too weakly for any rung's margin): with M-FSK floor rungs start at the floor, not
+	// at the entry rung (MF5 at -9 dB sent nothing the peer could decode, and the climb down took a minute)
+	else if (!agreed.empty() && signum::gqtor::mf_number(agreed.front())) gqtor_mode_ = agreed.front();
 	gqtor_rx_fed_ = std::max(n_, gqtor_scan_fed_);           // after our own ANSWER burst (send_callframe moved scan_fed past it):
 	                                                         // a window that held it locked onto our own chirp
 	gqtor_conn_ = true;

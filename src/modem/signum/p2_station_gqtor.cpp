@@ -1042,6 +1042,8 @@ void P2Station::gqtor_rx_poll()
 			auto fsk = [&](int id) { const auto *m = signum::gqtor::mode(id); return id > 0 && m && signum::gqtor::is_fsk(*m); };
 			if (fsk(gqtor_mode_) || fsk(gqtor_peer_rung_)) {
 				std::vector<int> ids{gqtor_mode_, gqtor_peer_rung_, gqtor_rx_advice_};
+				// nothing heard from the peer yet, or for a while: it may be at the agreed floor (where its watchdog sends it)
+				if (!gqtor_agreed_.empty() && (gqtor_peer_rung_ == 0 || n_ - gqtor_last_decode_ > samples(20.0))) ids.push_back(gqtor_agreed_.front());
 				if (!gqtor_agreed_.empty()) ids.push_back(signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1));
 				for (int id : ids) {
 					if (fsk(id)) fsk_len = std::max<int64_t>(fsk_len, gqtor_fr_.frame_body(id));
@@ -1239,6 +1241,7 @@ void P2Station::gqtor_rx_poll()
 				cands.clear();
 				auto add = [&](int id) { if (id != 0 && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), id) != gqtor_agreed_.end() && std::find(cands.begin(), cands.end(), id) == cands.end()) cands.push_back(id); };
 				add(gqtor_peer_rung_); add(gqtor_rx_advice_); add(gqtor_mode_);
+				if (gqtor_peer_rung_ == 0 || n_ - gqtor_last_decode_ > samples(20.0)) add(gqtor_agreed_.front());   // see fsk_len above
 				if (gqtor_short_ack_) cands.push_back(signum::gqtor::kAckId);   // the peer's ack, when it had no data
 				// the answerer of a direct call, until the caller's first data: a repeated CALL means it missed our
 				// ANSWER, and must be heard to be re-answered (an M-FSK call rung is a short frame, not in the ladder)

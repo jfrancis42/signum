@@ -1111,6 +1111,12 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 void P2Station::p3_rx_clean(std::vector<float> &w)
 {
 	static const int blank = rx_filter_mode("P3_BLANK"), notch = rx_filter_mode("P3_NOTCH");
+	// P3_SOFT=1 (S/N idea 15, 2026-12-07, test only, OFF): GQTor's soft impulse suppressor (impulse_blank.hpp
+	// soften_impulses) on the window. Receive-only. Measured on P3 links (simulator, 12 seeds x NVIS/urban crash
+	// static 15/25 dB): 23 of 48 paired wins, median change 0 %, same 5 failed runs each arm; clean/rural -2..+4 %.
+	// No gain: P3's per-word weights already discount a hit word. Not adopted.
+	static const bool soft = [] { const char *e = std::getenv("P3_SOFT"); return e && std::atoi(e) != 0; }();
+	if (soft) signum::soften_impulses(w.data(), long(w.size()));
 	if (blank == 1) signum::blank_impulses(w.data(), long(w.size()), 6.0);
 	else if (blank == 2) signum::blank_impulses_auto(w.data(), long(w.size()), 6.0, long(samples(0.02)), long(samples(0.012)));
 	if (notch == 1) signum::blank_cw(w.data(), long(w.size()), cfg_.fs);

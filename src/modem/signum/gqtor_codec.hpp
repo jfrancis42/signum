@@ -167,7 +167,10 @@ private:
 		}
 		::gqtor::Ldpc c;
 		DesignedCode dz;
-		if (m.id == kAckId) {                   // the short ACK frame: the rate-1/6 design scaled to n = 576 (k = 96)
+		static const bool ack_old = std::getenv("GQTOR_ACK_OLD") != nullptr;   // A/B (both ends): the old ACK code
+		if (m.id == kAckId && !ack_old) {       // the short ACK frame (2026-12-07): a rate-1/3 n = 288 code sent twice (k = 96, n = 576), 0.8 dB better
+			::gqtor::construct_peg_rep(c, 288, 192, ::gqtor::DegSpec{{2, 140}, {3, 120}, {6, 14}, {20, 14}}, 2, 7);
+		} else if (m.id == kAckId) {            // the old short ACK: the rate-1/6 design scaled to n = 576 (k = 96)
 			::gqtor::construct_peg(c, 576, 480, ::gqtor::DegSpec{{2, 347}, {3, 203}, {6, 26}}, 7);
 		} else if (designed_spec_for(m.rate, dz)) {    // use the validated designed code for this rate
 			::gqtor::construct_peg(c, dz.n, dz.m, dz.spec, 7);

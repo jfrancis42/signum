@@ -156,6 +156,26 @@ inline void construct_peg(Ldpc &code, int n, int m, const DegSpec &spec, uint64_
 	construct_peg(code, n, m, expand_degspec(spec, n), seed);
 }
 
+// A short PEG code (nb bits, mb checks, degree spec) with every coded bit sent `rep` times, as one longer
+// code: n = nb*rep, and each repeat is tied to its original by a 2-variable "equal" check. The generic
+// encoder then emits the repeats, and the decoder adds their evidence exactly (a degree-2 check passes its
+// other input through; Ldpc::decode does not scale those). Measured on BPSK/AWGN (S/N idea 6, 2026-12-07,
+// 4000 blocks): a rate-1/3 n=288 code sent twice beats the PEG n=576 rate-1/6 design by 0.8 dB at 10 %
+// block errors (1.0 dB at 1 %); short rate-1/4..1/3 codes repeated 3x / 6x beat the 1/12 and 1/24 designs
+// by 1.7 and 3.2 dB.
+inline void construct_peg_rep(Ldpc &code, int nb, int mb, const DegSpec &spec, int rep, uint64_t seed = 1)
+{
+	Ldpc base;
+	construct_peg(base, nb, mb, spec, seed);
+	code.n = nb * rep;
+	code.chk = base.chk;
+	for (int r = 1; r < rep; r++)
+		for (int i = 0; i < nb; i++) code.chk.push_back({i, r * nb + i});
+	code.m = int(code.chk.size());
+	code.build_vedge();
+	code.build_encoder();
+}
+
 // Girth helper: returns true iff the Tanner graph has NO 4-cycle (girth > 4). A 4-cycle exists iff two
 // distinct checks share two or more common variable neighbours. O(sum over checks of deg^2) worst case.
 inline bool has_no_4cycle(const Ldpc &code)

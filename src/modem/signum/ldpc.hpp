@@ -15,6 +15,8 @@
 #include <cmath>
 #include <random>
 #include <vector>
+#include <string>
+#include <cstdlib>
 #include <algorithm>
 
 namespace gqtor {
@@ -132,13 +134,45 @@ struct Ldpc {
 	// ---- normalized min-sum BP decode. llr[v] = channel LLR (positive => bit 0). Returns hard bits. ----
 	// result.ok = all checks satisfied; result.iters = iterations used.
 	struct DecRes { std::vector<uint8_t> hard; bool ok; int iters; };
+	// 2026-12-07 (S/N idea 6): GQTOR_LDPC=spa decodes with sum-product (tanh rule) instead of normalised
+	// min-sum (off by default), GQTOR_LDPC_IT=N iterations (default 50). Measured on BPSK/AWGN, 3000 blocks:
+	// SL5's rate-1/4 code 0.22 dB better at 50 iterations, 0.4 dB at 200; ~0.4-0.5 dB on the 1/12 and 1/24
+	// codes. Through the whole burst receiver (300 blocks per point, SL5-SL14) only ~0.1 dB, at 1.5-2.6x the
+	// decoder CPU: not adopted on the current ladder; to be re-measured on the floor rungs. The decoder stops as soon as every check holds, so the extra iterations cost
+	// CPU only on blocks that are struggling. Needs true LLRs (Phy's are: 4 a y |h|^2 / sigma^2).
+	static int ldpc_mode() { static const int m = [] { const char *e = std::getenv("GQTOR_LDPC"); return e && std::string(e) == "spa" ? 1 : 0; }(); return m; }
+	// GQTOR_LDPC_GIVEUP=1 (off by default): from iteration 12 on, a decode whose count of failed checks has not
+	// fallen below its best of 6 iterations earlier and is still over a fifth of the checks stops. Measured
+	// 2026-12-07 (300 blocks per point): it saved only ~10 % of the burst decoder's CPU and lost blocks that
+	// converge late (SL10 at 22 dB below peak 101 -> 84 of 300, SL7 at 5 dB 200 -> 185). Not adopted.
+	static bool ldpc_giveup() { static const bool g = [] { const char *e = std::getenv("GQTOR_LDPC_GIVEUP"); return e && *e == '1'; }(); return g; }
+	int failed_checks(const std::vector<uint8_t> &hard) const
+	{
+		int f = 0;
+		for (int c = 0; c < m; c++) { int x = 0; for (int v : chk[c]) x ^= hard[size_t(v)]; f += x; }
+		return f;
+	}
+	bool hopeless(std::vector<int> &hist, const std::vector<uint8_t> &hard) const
+	{
+		if (!ldpc_giveup()) return false;
+		hist.push_back(failed_checks(hard));
+		const size_t it = hist.size();
+		if (it < 12) return false;
+		const int now = hist.back();
+		int best_before = 1 << 30; for (size_t i = 0; i + 6 < it; i++) best_before = std::min(best_before, hist[i]);
+		return now >= best_before && now * 5 > m;
+	}
+	static int ldpc_iters(int dflt) { static const int it = [] { const char *e = std::getenv("GQTOR_LDPC_IT"); return e ? std::atoi(e) : 0; }(); return it > 0 ? it : dflt; }
 	DecRes decode(const std::vector<double> &llr, int max_iter = 50, double alpha = 0.75) const
 	{
+		if (ldpc_mode() == 1) return decode_spa(llr, ldpc_iters(max_iter));
+		max_iter = ldpc_iters(max_iter);
 		std::vector<std::vector<double>> Mvc(m), Mcv(m);
 		for (int c = 0; c < m; c++) { Mvc[c].assign(chk[c].size(), 0); Mcv[c].assign(chk[c].size(), 0); }
 		for (int c = 0; c < m; c++) for (int j = 0; j < int(chk[c].size()); j++) Mvc[c][j] = llr[chk[c][j]];
 		std::vector<uint8_t> hard(n, 0);
 		DecRes res; res.ok = false; res.iters = 0;
+		std::vector<int> hist;
 		for (int it = 0; it < max_iter; it++) {
 			res.iters = it + 1;
 			// check update: normalized min-sum (sign product x min-magnitude, excluding self)
@@ -154,7 +188,7 @@ struct Ldpc {
 				for (int j = 0; j < deg; j++) {
 					int s = (Mvc[c][j] < 0) ? -sgn : sgn;   // overall sign excluding j
 					double mag = (j == argmin) ? min2 : min1;
-					Mcv[c][j] = alpha * double(s) * mag;
+					Mcv[c][j] = (deg == 2 ? 1.0 : alpha) * double(s) * mag;   // a 2-variable check is exact unscaled
 				}
 			}
 			// var update + totals + hard decision
@@ -165,6 +199,42 @@ struct Ldpc {
 				for (auto &e : vedge[v]) Mvc[e.first][e.second] = tot - Mcv[e.first][e.second];
 			}
 			if (syndrome_ok(hard)) { res.ok = true; break; }
+			if (hopeless(hist, hard)) break;
+		}
+		res.hard = std::move(hard);
+		return res;
+	}
+	// Sum-product with the phi(x) = -ln tanh(x/2) form (self-inverse), messages clamped for stability.
+	static double spa_phi(double x) { x = std::min(std::max(x, 1e-9), 40.0); return -std::log(std::tanh(0.5 * x)); }
+	DecRes decode_spa(const std::vector<double> &llr, int max_iter) const
+	{
+		std::vector<std::vector<double>> Mvc(m), Mcv(m);
+		for (int c = 0; c < m; c++) { Mvc[c].assign(chk[c].size(), 0); Mcv[c].assign(chk[c].size(), 0); }
+		for (int c = 0; c < m; c++) for (int j = 0; j < int(chk[c].size()); j++) Mvc[c][j] = llr[chk[c][j]];
+		std::vector<uint8_t> hard(n, 0);
+		std::vector<double> ph;
+		DecRes res; res.ok = false; res.iters = 0;
+		std::vector<int> hist;
+		for (int it = 0; it < max_iter; it++) {
+			res.iters = it + 1;
+			for (int c = 0; c < m; c++) {
+				const int deg = int(chk[c].size());
+				ph.resize(size_t(deg));
+				double S = 0; int sgn = 1;
+				for (int j = 0; j < deg; j++) { const double v = Mvc[c][j]; if (v < 0) sgn = -sgn; ph[size_t(j)] = spa_phi(std::fabs(v)); S += ph[size_t(j)]; }
+				for (int j = 0; j < deg; j++) {
+					const int s = (Mvc[c][j] < 0) ? -sgn : sgn;
+					Mcv[c][j] = double(s) * std::min(spa_phi(std::max(S - ph[size_t(j)], 1e-12)), 40.0);
+				}
+			}
+			for (int v = 0; v < n; v++) {
+				double tot = llr[v];
+				for (auto &e : vedge[v]) tot += Mcv[e.first][e.second];
+				hard[v] = (tot < 0) ? 1 : 0;
+				for (auto &e : vedge[v]) Mvc[e.first][e.second] = tot - Mcv[e.first][e.second];
+			}
+			if (syndrome_ok(hard)) { res.ok = true; break; }
+			if (hopeless(hist, hard)) break;
 		}
 		res.hard = std::move(hard);
 		return res;

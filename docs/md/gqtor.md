@@ -538,6 +538,14 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   a level but is never on the ladder, and it is used only once the link has decoded
   the other station, and only when it is shorter than the current level's block.
   (`GQTOR_NO_SHORTACK=1` turns it off; it must be off at both ends to stop it.)
+  Its code changed on 2026-12-07 (capability tag `S`): a short rate-1/3 code
+  (288 bits) sent twice, in place of a rate-1/6 code of the full 576 bits. On
+  BPSK in plain noise the repeated short code is 0.8 dB better (S/N idea 6); in
+  the burst receiver it decodes more often near its threshold (e.g. 54 against 26
+  of 300 at 2 dB above it) and the same higher up. Whole links at 2-10 dB moved
+  between −2 % and +15 %, within run-to-run spread except quiet rural 10 dB
+  (+15 %), where acks are lost in fades. `GQTOR_ACK_OLD=1` (both ends) restores
+  the old code.
 - **Memory ARQ (soft combining).** When a block fails, the receiver keeps its soft
   bits (the last 8 failed blocks). When the same block is sent again it is decoded
   on its own first, then, if that fails, together with each stored copy at the same

@@ -162,15 +162,34 @@ The stations remembered for `KNOWN` are kept one per line in `gqtor-peers` in th
 configuration directory (`~/.config/signum/`); a callsign is added the first time
 a link shows that the other station is a Signum with GQTor on.
 
-Measured in the simulator (40,000 characters of GPL-3, characters per minute over
-the whole transfer, connect included):
+Measured in the simulator on build 2b698e1 (2026-12-07): 40,000 characters of
+GPL-3, characters per minute over the whole transfer, connect included, mean of 6
+runs (P3: 3 runs). S/N is the simulator's PEP S/N in 2500 Hz. These are
+**simulator figures only**; nothing here has been measured on air yet.
 
 | channel | direct GQTor call | P1 call, P3, upgrade | P3 |
 |---|---|---|---|
-| clean | **~119,000** | ~65,000 | ~32,000 |
-| quiet rural, 15 dB | **~40,000** | 28,000–34,000 | ~22,000 |
-| polar flutter, 25 dB | **~37,000** | 20,000–25,000 | ~14,000 |
-| residential, 20 dB | ~16,000 | ~16,000 | ~13,000 |
+| clean, 14 dB | **33,700** | 16,800 | 21,400 |
+| clean, 20 dB | **52,800** | 36,800 | 31,800 |
+| clean, 26 dB | **90,200** | 53,100 | 31,800 |
+| clean, 40 dB | **139,300** | 67,000 | 31,800 |
+| quiet rural, 15 dB | **17,600** | 15,400 | 11,700 |
+| quiet rural, 20 dB | **30,000** | 20,400 | 18,500 |
+| quiet rural, 25 dB | **37,600** | 25,900 | 25,200 |
+| residential, 25 dB | **17,100** | 15,400 | 11,300 |
+| polar flutter, 25 dB | **19,000** | 15,000 | 10,000 |
+| NVIS (heavy static), 25 dB | 2,700, 56% delivered | 1,900, 39% | 750, 16% |
+| noisy urban (heavy static), 25 dB | 4,200, 86% delivered | 2,900, 54% | 2,600, 54% |
+
+Every run on the first nine channels delivered the whole text. On the two heavy-
+static channels no mode finishes in the 500 s allowed; that is the S/N work, not a
+speed problem. The upgrade path is slower than a direct call because the link spends
+its first 20–40 s on P1 and P3; at clean 14 dB it is slower than staying on P3.
+
+Two-way (each side sends 20,000 characters at once, listen-before-talk on), all 18
+runs complete in both directions; characters per minute in one direction:
+clean 14 dB 15,200, clean 26 dB 79,400, quiet rural 20 dB 22,800, 25 dB 36,600,
+residential 25 dB 13,900, polar flutter 25 dB 9,700.
 
 ## Speed levels
 

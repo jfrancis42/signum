@@ -164,7 +164,7 @@ a link shows that the other station is a Signum with GQTor on.
 
 Measured in the simulator on build 2b698e1 (2026-12-07): 40,000 characters of
 GPL-3, characters per minute over the whole transfer, connect included, mean of 6
-runs (P3: 3 runs). S/N is the simulator's PEP S/N in 2500 Hz. These are
+runs (P3: 3 runs). S/N is the simulator's PEP S/N in 3 kHz (`--pep-snr`; add 0.8 dB for 2500 Hz). These are
 **simulator figures only**; nothing here has been measured on air yet.
 
 | channel | direct GQTor call | P1 call, P3, upgrade | P3 |
@@ -408,8 +408,17 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
 - **Impulse blanking when a burst is impulsive.** The receiver zeroes static
   crashes at 4× the local level, but only in a burst where more than 0.5 % of the
   samples are crashes; otherwise it leaves the burst alone, so a clean channel never
-  pays for it (`GQTOR_BLANK=0|1` forces it off or on). Per-symbol noise weighting
-  stays opt-in (`GQTOR_ROWNOISE=1`): it gained nothing in simulation.
+  pays for it (`GQTOR_BLANK=0|1` forces it off or on).
+- **Rebuilding the static-hit samples, and per-symbol noise weighting (on by default
+  since 2026-12-07).** Where the suppressor has cut static, the receiver finds the hit
+  samples from what doesn't fit the expected signal and solves for the signal under
+  them, instead of trusting zeroed samples (`GQTOR_LSQ=3`, 16-QAM rungs and up). Each
+  OFDM symbol that still fits badly has its noise raised, so its bits come out weak
+  rather than confidently wrong (`GQTOR_ROWNOISE`). Together, over 6 seeds on quiet
+  rural 20 dB, NVIS and urban crash static at 15 and 25 dB, and polar flutter 25 dB,
+  they won 23 of 30 paired runs, +8.7 % on average (largest: urban crashes 15 dB
+  +20 %, NVIS crashes 15 dB +14 %); clean was unchanged. Either one alone was not a
+  significant gain. Simulator only. `GQTOR_LSQ=0` and `GQTOR_ROWNOISE=0` turn them off.
 - **Burst length from the channel.** Every burst has a fixed cost (the chirp, the
   turnaround, the ack), so on a steady channel longer bursts are faster, and on a
   fading one shorter bursts lose less. Bursts start at about 4 s of data, grow by

@@ -473,12 +473,15 @@ struct Phy {
 			for (int i = 0; i < kBody; i++) { int idx = p * kStride + kCP + i; acc += double(y[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 			z[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 		// GQTOR_LSQ=1|2: rebuild the rows the static suppressor touched (reconstruct_rows); 3: find the static from the
-		// residual and solve (reconstruct_iter, needs xr: the samples before the suppressor); 0 (default) = off.
+		// residual and solve (reconstruct_iter, needs xr: the samples before the suppressor); 0 = off. Default 3
+		// (2026-12-07), together with the per-row noise below: 6 seeds x 5 impaired channels (quiet rural 20, NVIS and
+		// urban crash static 15/25, polar flutter 25), the pair won 23 of 30 paired runs, +8.7 % (t 2.8); clean
+		// unchanged. Neither alone was significant (LSQ 3 alone +0.1 %, per-row noise alone +3.4 %). Simulator only.
 		// GQTOR_LSQ_VAR=0: rebuild, but leave the soft bits' noise as it was.
 		std::vector<std::vector<double>> lsqf;
 		int lsq_rows = 0;
 		{
-			static const int lsq = [] { const char *e = std::getenv("GQTOR_LSQ"); return e ? std::atoi(e) : 0; }();
+			static const int lsq = [] { const char *e = std::getenv("GQTOR_LSQ"); return e ? std::atoi(e) : 3; }();
 			static const bool lsq_var = [] { const char *e = std::getenv("GQTOR_LSQ_VAR"); return !e || std::atoi(e) != 0; }();
 			// GQTOR_LSQ_MINBITS (default 2): only rungs of at least that many bits a symbol. On the BPSK rungs (SL5, SL6)
 			// it gained nothing in single bursts under static and cost ~2.5x the decode time (the link lives there).
@@ -671,9 +674,10 @@ struct Phy {
 		// the ratio, so its bits come out weak instead of wrong. The residual, not the row's energy: a padded
 		// block's rows all carry the same (low-energy) point, and an energy test took every real data row for a
 		// crash, the LLRs collapsed and LDPC "converged" on the all-zero codeword (measured: clean link 64k ->
-		// 17k cpm). The returned factor multiplies the noise (1 = unchanged). OPT-IN (GQTOR_ROWNOISE=1): measured
-		// neutral on clean, rural, residential, nvis, noisy-urban and flutter links (within run-to-run spread).
-		static const bool rownoise = std::getenv("GQTOR_ROWNOISE") != nullptr;
+		// 17k cpm). The returned factor multiplies the noise (1 = unchanged). ON by default since 2026-12-07 with
+		// GQTOR_LSQ=3 (see there: the pair +8.7 % over 30 paired impaired runs; alone it was +3.4 %, not significant).
+		// GQTOR_ROWNOISE=0 turns it off.
+		static const bool rownoise = [] { const char *e = std::getenv("GQTOR_ROWNOISE"); return !e || std::atoi(e) != 0; }();
 		auto slice = [](double r, const std::vector<double> &amp) {
 			double best = amp.empty() ? 0.0 : amp[0];
 			for (double a : amp) if (std::fabs(r - a) < std::fabs(r - best)) best = a;

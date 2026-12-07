@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "signum/p2_station.hpp"
+#include "gqtor_compact.hpp"
 
 namespace fmodem {
 
@@ -110,7 +111,7 @@ bool P2Station::gqtor_step_down(const std::string &why)
 	for (int id : gqtor_agreed_) {
 		const auto *m = signum::gqtor::mode(id);
 		if (!m || std::strcmp(m->profile, "weak") == 0) continue;   // skip the deep weak rungs (not ARQ-usable yet)
-		if (gqtor_fr_.info_bits(id) / 8 - kGqHdr <= 0) continue;     // and anything with no data room after the header
+		if (gq_frame_bytes(id, gqtor_fr_.info_bits(id)) - kGqHdr <= 0) continue;     // and anything with no data room after the header
 		if (signum::gqtor::rung_index(id) < 0) continue;
 		if (floor == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(floor)) floor = id;
 	}
@@ -168,7 +169,12 @@ void P2Station::gqtor_watchdog()
 	}
 	// A direct call we answered whose caller has sent nothing since: it never heard our answer. Back to listening
 	// (where its P1 call, 20 s after its first GQTor call, can be heard) rather than waiting out the idle timeout.
-	if (gqtor_direct_ && !master_ && gqtor_answered_at_ != 0 && !gqtor_caller_heard_ && n_ - gqtor_answered_at_ > samples(kAnsweredDeadS)) {
+	// At the M-FSK floor the caller's first burst only starts after our ~9 s ANSWER and its decode, and lasts up to
+	// ~10 s itself: the wait is a call cycle plus a floor frame (kAnsweredDeadS = 22 s gave up after 22 s, 2026-12-07).
+	const double answered_dead = gq_compact(gq_call_rung())
+		? std::max(kAnsweredDeadS, gq_call_cycle(gqtor_rx_fr_, gq_call_rung(), cfg_.fs) + double(gqtor_rx_fr_.pre_max() + gqtor_rx_fr_.frame_body_max(signum::gqtor::registry().front().id)) / cfg_.fs + 4.0)
+		: kAnsweredDeadS;
+	if (gqtor_direct_ && !master_ && gqtor_answered_at_ != 0 && !gqtor_caller_heard_ && n_ - gqtor_answered_at_ > samples(answered_dead)) {
 		gqtor_answered_at_ = 0;
 		disconnect("GQTor: the caller sent nothing after our answer (it did not hear it); back to listening");
 		return;
@@ -380,7 +386,7 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 		log(gqtor_blanking_ ? "[gqtor] static crashes in the peer's bursts: blanking them (" + std::to_string(br.blanked) + " samples)" : std::string("[gqtor] no static crashes: blanking idle"));
 	}
 	if (!gqtor_auto() && br.id != gqtor_mode_) return;   // per-burst detection: br.id is the rung the peer chose
-	if (br.id == signum::gqtor::kAckId) return;           // the short ACK frame is not a rung: no advice from it
+	if (br.id == signum::gqtor::kAckId || signum::gqtor::is_fsk_short(br.id)) return;   // a short ACK frame is not a rung: no advice from it
 	// On a burst with static crashes blanked, the robust (median) noise: a few crash-hit symbols the decoder
 	// treats as erasures must not set the level (residential +43 %). GQTOR_SNR_MEDIAN=0: always the mean.
 	static const bool med = [] { const char *e = std::getenv("GQTOR_SNR_MEDIAN"); return !e || std::atoi(e) != 0; }();
@@ -453,7 +459,7 @@ void P2Station::gqtor_send_switch(int64_t at)
 	// both move together, the target data correctly sized at both ends. The target rung rides in byte 3.
 	const int srung = gqtor_mode_;
 	const int k = gqtor_fr_.info_bits(srung);
-	const int nbytes = k / 8;
+	const int nbytes = gq_frame_bytes(srung, k);
 	if (nbytes < kGqHdr) { gqtor_switch_to_ = 0; return; }   // no room for the header + crc: abandon the switch
 	if (++gqtor_switch_tries_ > kSwitchTries) {          // the peer never followed within the retry budget
 		// The target rung could not be confirmed (peer unreachable there). Set it as the ceiling so we don't keep
@@ -480,7 +486,7 @@ void P2Station::gqtor_send_switch(int64_t at)
 	const uint16_t crc = crc16_ccitt_reflected(payload.data(), size_t(nbytes - 2));
 	payload[size_t(nbytes - 2)] = uint8_t(crc >> 8);
 	payload[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
-	std::vector<std::vector<uint8_t>> infos{ gq_bytes_to_bits(payload, k) };
+	std::vector<std::vector<uint8_t>> infos{ gq_pack(srung, payload, k) };
 	std::vector<float> wav = gqtor_fr_.make_tx_multi(srung, infos);
 	if (wav.empty()) return;
 	signum::gqtor::scale_to_peak(wav);
@@ -509,7 +515,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	if (gqtor_auto() && gqtor_estab_) gqtor_adapt();
 	const int k = gqtor_fr_.info_bits(gqtor_mode_);
 	if (k <= 0) return;
-	const int nbytes = k / 8, cap = nbytes - kGqHdr;
+	const int nbytes = gq_frame_bytes(gqtor_mode_, k), cap = nbytes - kGqHdr;
 	if (cap <= 0) return;                          // too-deep rung: no room for data after seq/ack/crc — do NOT go
 	                                               // active (it would never transmit a burst -> keepalive failsafe disconnect)
 	gqtor_active_ = true;                          // sending a GQTor frame engages GQTor (master-side upgrade)
@@ -558,7 +564,17 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// GQTOR_SHORTACK_ALL (A/B, off): the short ACK on every rung. From SL8 up a data block is shorter (0.35 s
 	// against 0.41 s), but the short ACK holds ~10 dB lower, and a lost ack costs the peer a whole cycle.
 	static const bool sa_all = std::getenv("GQTOR_SHORTACK_ALL") != nullptr;
-	if (gqtor_sent_len_.empty() && gqtor_short_ack_ && gqtor_auto() && gqtor_peer_estab_
+	const auto *mdef = signum::gqtor::mode(gqtor_mode_);
+	const bool floor_rung = mdef && signum::gqtor::is_fsk(*mdef);
+	if (floor_rung) {
+		// an M-FSK floor rung: an ack-only burst goes as the rung's own short frame (the same tones, 128 info bits),
+		// never as the OFDM short ACK, which holds only where SL5 does (an ack less robust than the data it
+		// acknowledges would cap the link at the ack's floor)
+		if (gqtor_sent_len_.empty() && gqtor_auto() && gqtor_peer_estab_) {
+			const int sid = gqtor_mode_ + signum::gqtor::kFskShortOff;
+			if (signum::gqtor::mode(sid) && gqtor_fr_.frame_body(sid) < gqtor_fr_.frame_body(gqtor_mode_)) { txid = sid; tk = gqtor_fr_.info_bits(txid); tnb = gq_frame_bytes(txid, tk); }
+		}
+	} else if (gqtor_sent_len_.empty() && gqtor_short_ack_ && gqtor_auto() && gqtor_peer_estab_
 	    && (sa_all || gqtor_fr_.frame_body(signum::gqtor::kAckId) < gqtor_fr_.frame_body(gqtor_mode_))) {
 		txid = signum::gqtor::kAckId; tk = gqtor_fr_.info_bits(txid); tnb = tk / 8;
 	}
@@ -580,7 +596,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		const uint16_t crc = crc16_ccitt_reflected(payload.data(), size_t(tnb - 2));
 		payload[size_t(tnb - 2)] = uint8_t(crc >> 8);
 		payload[size_t(tnb - 1)] = uint8_t(crc & 0xff);
-		infos.push_back(gq_bytes_to_bits(payload, tk));
+		infos.push_back(gq_pack(txid, payload, tk));
 	}
 	// Dense pilots when the peer asked, or when nothing from it has decoded for 8 s. The peer asks only in a reply,
 	// and it replies only once it decodes something: under fast fading at normal spacing it decodes nothing, so
@@ -624,7 +640,7 @@ void P2Station::gqtor_qrt()
 	const int k = gqtor_fr_.info_bits(gqtor_mode_);
 	int64_t dur = int64_t(samples(0.3));
 	if (k > 0) {
-		const int nbytes = k / 8;
+		const int nbytes = gq_frame_bytes(gqtor_mode_, k);
 		std::vector<std::vector<uint8_t>> infos;
 		for (int r = 0; r < 3; r++) {
 			std::vector<uint8_t> p(size_t(nbytes), 0x20);
@@ -635,7 +651,7 @@ void P2Station::gqtor_qrt()
 			const uint16_t crc = crc16_ccitt_reflected(p.data(), size_t(nbytes - 2));
 			p[size_t(nbytes - 2)] = uint8_t(crc >> 8);
 			p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
-			infos.push_back(gq_bytes_to_bits(p, k));
+			infos.push_back(gq_pack(gqtor_mode_, p, k));
 		}
 		std::vector<float> wav = gqtor_fr_.make_tx_multi(gqtor_mode_, infos, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
 		if (!wav.empty()) {
@@ -653,7 +669,7 @@ void P2Station::gqtor_qrt()
 // Returns true if in-order data was delivered to the host.
 bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 {
-	const int nbytes = gqtor_fr_.info_bits(id) / 8;   // parse at the rung this frame DECODED at (may differ from gqtor_mode_ mid-switch)
+	const int nbytes = gq_frame_bytes(id, gqtor_fr_.info_bits(id));   // parse at the rung this frame DECODED at (may differ from gqtor_mode_ mid-switch)
 	if (int(by.size()) < nbytes || nbytes < kGqHdr) return false;
 	const uint16_t got = uint16_t((uint16_t(by[size_t(nbytes - 2)]) << 8) | by[size_t(nbytes - 1)]);
 	const uint16_t want = crc16_ccitt_reflected(by.data(), size_t(nbytes - 2));
@@ -917,7 +933,7 @@ void P2Station::gqtor_rx_poll()
 			if (!d.ok) continue;
 			if (gqtor_conn_) {
 				if (gqtor_direct_ && br.id == gq_call_rung() && gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db)) continue;   // a repeated CALL: re-answered
-				delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info), br.id) || delivered; any = true;
+				delivered = gqtor_arq_rx_frame(gq_unpack(br.id, d.info), br.id) || delivered; any = true;
 			}
 			else {
 				const std::vector<uint8_t> by = gq_bits_to_bytes(d.info);
@@ -926,7 +942,7 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
-		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = br.id; }   // decoded something: not starved, not failing
+		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; if (br.id != signum::gqtor::kAckId && !signum::gqtor::is_fsk_short(br.id)) gqtor_peer_rung_ = br.id; }   // decoded something: not starved, not failing
 		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()) {
 			// A clear chirp but no rung decoded its first block: the peer's burst was too fast for the channel.
 			// Advise one rung below what it last used (or below our standing advice, if lower). Without this the
@@ -976,6 +992,7 @@ void P2Station::gqtor_rx_poll()
 			body = 0;
 			for (int id : gqtor_agreed_) { const int b = gqtor_fr_.frame_body(id); if (b > 0 && (body == 0 || b < body)) body = b; maxbody = std::max(maxbody, gqtor_fr_.frame_body_max(id)); }
 			if (gqtor_short_ack_) { const int b = gqtor_fr_.frame_body(signum::gqtor::kAckId); if (b > 0 && b < body) body = b; }
+			for (int id : gqtor_agreed_) { const int sid = id + signum::gqtor::kFskShortOff; if (signum::gqtor::is_fsk_short(sid)) { const int b = gqtor_fr_.frame_body(sid); if (b > 0 && b < body) body = b; } }
 			if (body <= 0) body = gqtor_fr_.frame_body(gqtor_mode_);
 		}
 		const int64_t need = gqtor_fr_.pre_max() + body;
@@ -1164,13 +1181,14 @@ void P2Station::gqtor_rx_poll()
 				auto add = [&](int id) { if (id != 0 && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), id) != gqtor_agreed_.end() && std::find(cands.begin(), cands.end(), id) == cands.end()) cands.push_back(id); };
 				add(gqtor_peer_rung_); add(gqtor_rx_advice_); add(gqtor_mode_);
 				if (gqtor_short_ack_) cands.push_back(signum::gqtor::kAckId);   // the peer's ack, when it had no data
+				for (int id : gqtor_agreed_) if (signum::gqtor::mode(id + signum::gqtor::kFskShortOff) && signum::gqtor::is_fsk_short(id + signum::gqtor::kFskShortOff)) cands.push_back(id + signum::gqtor::kFskShortOff);   // an M-FSK rung's short frame (ack)
 				for (auto it = gqtor_agreed_.rbegin(); it != gqtor_agreed_.rend(); ++it) add(*it);
 			}
 			auto dec = [this, autod, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
 				auto valid = [this](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
-					const std::vector<uint8_t> by = gq_bits_to_bytes(info);
-					const int nb = gqtor_rx_fr_.info_bits(id) / 8;
+					const std::vector<uint8_t> by = gq_unpack(id, info);
+					const int nb = gq_frame_bytes(id, gqtor_rx_fr_.info_bits(id));
 					if (nb < kGqHdr || int(by.size()) < nb) return false;
 					const uint16_t got = uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)]), want = crc16_ccitt_reflected(by.data(), size_t(nb - 2));
 					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too
@@ -1186,8 +1204,8 @@ void P2Station::gqtor_rx_poll()
 				if (gqtor_conn_) {
 					bool any = false, delivered = false;
 					gqtor_rx_data_seen_ = false;
-					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info), br.id) || delivered; any = true; }
-					if (any && br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = br.id;
+					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_unpack(br.id, d.info), br.id) || delivered; any = true; }
+					if (any && br.id != signum::gqtor::kAckId && !signum::gqtor::is_fsk_short(br.id)) gqtor_peer_rung_ = br.id;
 					gqtor_note_rx_snr(br);
 					if (((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_)) gqtor_reply_or_defer();
 					gqtor_force_reply_ = false;

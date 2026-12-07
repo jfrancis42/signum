@@ -608,6 +608,7 @@ public:
 	std::shared_future<signum::gqtor::DecodedBurst> gqtor_scan_dec_;
 	void gqtor_call_start();                 // place a direct GQTor call to remote_
 	void gqtor_call_tick();                  // EV_GQTOR_TX ref -10: the next CALL burst, or give up
+	static double gq_call_cycle(signum::gqtor::Framer &fr, int rung, double fs);   // one CALL + ANSWER exchange, seconds
 	void gqtor_call_fallback(const std::string &why);
 	void gqtor_scan_start();
 	void gqtor_scan_stop();
@@ -696,7 +697,8 @@ public:
 	// The direct GQTor call's CALL/ANSWER frames: SL5 (id 3), one block. GQTOR_CALL_RUNG=<id> (both ends;
 	// 2026-12-07, S/N): another rung, e.g. 2 (SL4, about 4 dB deeper, with a chirp train under GQTOR_TRAIN).
 	// The frame must hold 24 bytes, so SL1-SL3 cannot carry it.
-	static int gq_call_rung() { static const int v = [] { const char *e = std::getenv("GQTOR_CALL_RUNG"); return e ? std::atoi(e) : 3; }(); return v; }
+	// With GQTOR_MFSK=1 the default is MF1's short frame (id 21: compact CALL/ANSWER, the deepest frame there is).
+	static int gq_call_rung() { static const int v = [] { const char *e = std::getenv("GQTOR_CALL_RUNG"); return e ? std::atoi(e) : signum::gqtor::mfsk_on() ? 17 + signum::gqtor::kFskShortOff : 3; }(); return v; }
 	static constexpr uint16_t kGqCallCrcXor = 0x5A5A;   // ...with their CRC XORed by this, so never taken for data
 	enum : int { kGqData = 0, kGqSwitch = 1, kGqQrt = 2, kGqPing = 3 };   // kGqPing: an idle keepalive the peer must answer
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
@@ -1098,7 +1100,7 @@ private:
 	// ~13.6 s at 9600 Hz. A memory-starved build (esp32/, no PSRAM) may set
 	// SIGNUM_P2_RING_LOG2 lower; history older than the ring is then unavailable.
 #ifndef SIGNUM_P2_RING_LOG2
-#define SIGNUM_P2_RING_LOG2 17
+#define SIGNUM_P2_RING_LOG2 18   // 27 s: an M-FSK floor burst (train + one ~10 s block) plus the overlap a scan keeps
 #endif
 	static constexpr int64_t kRing = int64_t(1) << SIGNUM_P2_RING_LOG2;
 

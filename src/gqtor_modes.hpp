@@ -30,7 +30,46 @@ struct ModeDef {
 	const char *name;      // human label
 	int cws = 1;           // LDPC codewords per block, sharing one pilot grid (Phy::encode's K)
 	int pilot = 6;         // a pilot symbol after every `pilot` data symbols (fewer = tracks faster fading)
+	// M-FSK floor rungs (gqtor_mfsk.hpp, S/N idea 5, 2026-12-07): fsk_n > 0 = one tone at a time, detection window
+	// fsk_n samples (tone spacing 9600 / fsk_n Hz), guard fsk_g, fsk_m tones; `code` picks the LDPC (Codec). OFDM: 0.
+	int fsk_n = 0, fsk_g = 0, fsk_m = 0, fsk_sync = 16;
+	char code = 0;
 };
+inline bool is_fsk(const ModeDef &m) { return m.fsk_n > 0; }
+
+// GQTOR_MFSK=1 (both ends; off by default until measured): the M-FSK floor rungs MF1-MF4 take the place of the
+// OFDM SL1-SL4 at the bottom of the ladder, are advertised and usable by the ARQ, and the direct call
+// goes at the floor (compact CALL/ANSWER). Without it every rung, frame and call is as before.
+inline bool mfsk_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK"); return e && std::atoi(e) != 0; }(); return v; }
+
+// The M-FSK floor rungs (GQTOR_MFSK=1), slowest first; profile "floor". Chosen by the single-block sweep of
+// 2026-12-07 (wip/snr-results/idea-5.md); the 90 % points are noise in dB against the transmit peak, white noise.
+inline std::vector<ModeDef> mfsk_rungs()
+{
+	// 16 tones a symbol, guard = window / 4, rate 1/2 (n 1008) except MF1 (rate 1/3, n 540). White noise, 100 blocks a
+	// point, 90 % of blocks found by Mfsk::acquire (no preamble): MF1 17 bit/s at -14.6 dB, MF2 54 bit/s -10.7, MF3
+	// 104 bit/s -7.6, MF4 191 bit/s -3.3 (perfect timing within 0.2 dB). Old SL1 6 bit/s at -13, SL3 23 bit/s at -9.
+	ModeDef a{17, 1, 15, 4, 1.0 / 3, "floor", "MF1 M-FSK 17 bit/s"};  a.fsk_n = 512; a.fsk_g = 128; a.fsk_m = 16; a.code = 't';
+	ModeDef b{18, 1, 30, 4, 1.0 / 2, "floor", "MF2 M-FSK 54 bit/s"};  b.fsk_n = 256; b.fsk_g = 64;  b.fsk_m = 16; b.code = 'h';
+	ModeDef c{19, 1, 60, 4, 1.0 / 2, "floor", "MF3 M-FSK 104 bit/s"}; c.fsk_n = 128; c.fsk_g = 32;  c.fsk_m = 16; c.code = 'h';
+	ModeDef d{20, 1, 120, 4, 1.0 / 2, "floor", "MF4 M-FSK 191 bit/s"}; d.fsk_n = 64; d.fsk_g = 16;  d.fsk_m = 16; d.code = 'h';
+	return {a, b, c, d};
+}
+// The short frame of an M-FSK rung (an ack, a keepalive, a CALL/ANSWER at the floor): the rung's own tones with a
+// short code (128 info bits) and 8 sync symbols. Never on the ladder; implied by its rung. id = rung id + 4.
+constexpr int kFskShortOff = 4;
+inline bool is_fsk_short(int id) { return mfsk_on() && id >= 17 + kFskShortOff && id <= 20 + kFskShortOff; }
+inline const ModeDef *fsk_short_mode(int id)
+{
+	if (!mfsk_on()) return nullptr;
+	static const std::vector<ModeDef> v = [] {
+		std::vector<ModeDef> o;
+		for (ModeDef m : mfsk_rungs()) { m.id += kFskShortOff; m.code = 'S'; m.fsk_sync = 8; m.name = "MF short"; m.profile = "general"; o.push_back(m); }
+		return o;
+	}();
+	for (const auto &m : v) if (m.id == id) return &m;
+	return nullptr;
+}
 
 // The registry (append-only). Matches the ladder in wip docs' gqtor-phy-design §2.
 inline const std::vector<ModeDef> &registry()
@@ -38,11 +77,12 @@ inline const std::vector<ModeDef> &registry()
 	// Vector order IS the SL ordering (SL1 = slowest/deepest = index 0), so throughput-ascending. ids are the
 	// stable append-only keys and need not be in order: ids 11/12 are the newest rungs but, being the deepest,
 	// sit at the front. Floors from the 2026-12-03 BPSK/2-carrier/50-baud sweep; rate alone saturates ~-20 dB.
+	static const std::vector<ModeDef> mf = mfsk_rungs();
 	static const std::vector<ModeDef> r = {
-		{12, 2, 50, 1, 1.0 / 24, "weak", "SL1 floor ~-20dB"},
-		{11, 2, 50, 1, 1.0 / 12, "weak", "SL2 deep ~-19dB"},
-		{1, 2, 50, 1, 1.0 / 6, "weak", "SL3 robust ~-16dB"},
-		{2, 4, 100, 1, 1.0 / 4, "weak", "SL4 robust"},
+		mfsk_on() ? mf[0] : ModeDef{12, 2, 50, 1, 1.0 / 24, "weak", "SL1 floor ~-20dB"},
+		mfsk_on() ? mf[1] : ModeDef{11, 2, 50, 1, 1.0 / 12, "weak", "SL2 deep ~-19dB"},
+		mfsk_on() ? mf[2] : ModeDef{1, 2, 50, 1, 1.0 / 6, "weak", "SL3 robust ~-16dB"},
+		mfsk_on() ? mf[3] : ModeDef{2, 4, 100, 1, 1.0 / 4, "weak", "SL4 robust"},
 		// SL5-SL10 use the whole band (22 carriers) since 2026-12-05. Measured through the burst decoder (30 blocks
 		// a point, white noise and residential fading): with only 8-18 carriers a fade took out much of a block —
 		// the old 8-carrier SL5 was LESS reliable under fading than the faster SL6 — and the narrow rungs left band
@@ -154,6 +194,7 @@ inline const ModeDef *mode(int id)
 {
 	for (const auto &m : registry()) if (m.id == id) return &m;
 	if (id == kAckId) return &ack_mode();
+	if (const ModeDef *f = fsk_short_mode(id)) return f;
 	return nullptr;
 }
 
@@ -219,7 +260,13 @@ inline const RungSnr *rung_snr(int id)
 		{13.0, 5.2},                                    // SL8  (clipped 6 dB)
 		{17.5, 5.9},                                    // SL9
 	};
+	// The M-FSK floor rungs (GQTOR_MFSK): need = about the 90-99 % point of the single-block sweep (noise against the
+	// peak); offset = -10 log10(N / 4): the decoder reports the per-symbol Es/N0 of the decoded tones,
+	// which is the noise-to-peak ratio plus 10 log10(N / 4) on white noise (measured within 0.2 dB).
+	static const RungSnr tf[] = { {-13.5, -21.1}, {-10.0, -18.1}, {-7.0, -15.1}, {-3.0, -12.0} };
+	if (is_fsk_short(id)) id -= kFskShortOff;           // a rung's short frame reads its channel like the rung (same tones)
 	const int i = rung_index(id);
+	if (i >= 0 && i < 4 && is_fsk(registry()[size_t(i)])) return &tf[i];
 	if (i < 0 || i >= int(sizeof t / sizeof t[0])) return nullptr;
 	if (i < int(sizeof tc / sizeof tc[0]) && registry()[size_t(i)].carriers >= 8 && registry()[size_t(i)].bits <= clip_top_bits()) return &tc[i];
 	return &t[i];

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "gqtor_phy.hpp"        // ::gqtor::Phy, ::gqtor::Ldpc
+#include "gqtor_mfsk.hpp"       // ::gqtor::Mfsk (the M-FSK floor rungs)
 #include "ldpc.hpp"
 #include "ldpc_designed.hpp"    // ::gqtor::construct_peg, ::gqtor::DegSpec
 #include "gqtor_modes.hpp"      // signum::gqtor::ModeDef, mode()
@@ -106,6 +107,7 @@ public:
 	}).detach(); }); }
 	// info-bit capacity (k) of a mode-id's frame, 0 if unknown.
 	int info_bits(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).k * m->cws : 0; }
+	int code_n(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).n : 0; }   // coded bits of one codeword
 
 	// one frame of k info bits (each 0/1 in a byte) -> transmit waveform; empty if id unknown.
 	// pilotP: data rows between pilot rows; 0 = the rung's own spacing (ModeDef.pilot). A burst may use a denser
@@ -117,6 +119,7 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
+		if (is_fsk(*m)) return fsk_phy(*m).encode(c, info);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		phy_.clip_db = clip_db(*m);
 		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, m->cws);
@@ -138,19 +141,42 @@ public:
 	{
 		const ModeDef *m = mode(id);
 		if (!m) return 0;
+		if (is_fsk(*m)) return fsk_phy(*m).block_len(code_for(*m).n);
 		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP);
 		return p.block_len(code_for(*m).n, m->bits, m->cws);
 	}
+	// The M-FSK PHY of a floor rung (gqtor_mfsk.hpp).
+	static ::gqtor::Mfsk fsk_phy(const ModeDef &m)
+	{
+		::gqtor::Mfsk f; f.N = m.fsk_n; f.G = m.fsk_g; f.M = m.fsk_m; f.nsync = m.fsk_sync;
+		static const double fmax = [] { const char *e = std::getenv("GQTOR_MFSK_FMAX"); return e ? std::atof(e) : 160.0; }();
+		f.fmax = fmax;
+		return f;
+	}
+
 
 	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1;
 	            std::vector<double> llr; int chase = -1; };   // snr_db, rho, gap: see Phy::RxOut. llr/chase: memory ARQ (Phy::decode)
+
+	// Decode an M-FSK block whose nominal start is `start` in y[0..ny): timing searched +-tsearch samples, frequency
+	// +-fsrch Hz around fc (Mfsk::decode). foff/start (out): what was found.
+	Rx decode_fsk(int id, const float *y, long ny, long start, long tsearch, double fc, double fsrch, double &foff, long &found,
+	              const std::vector<const std::vector<double> *> *chase = nullptr, bool want_llr = false, double *sync = nullptr)
+	{
+		const ModeDef *m = mode(id);
+		if (!m || !is_fsk(*m)) return {};
+		const auto o = fsk_phy(*m).decode(code_for(*m), y, ny, start, tsearch, fc, fsrch, chase, want_llr);
+		foff = o.foff; found = o.start; if (sync) *sync = o.sync;
+		Rx r; r.ok = o.ok; r.iters = o.iters; r.info = o.info; r.snr_db = o.esn0_db; r.snr_rob = o.esn0_db; r.llr = o.llr; r.chase = o.chase;
+		return r;
+	}
 
 	// received waveform -> frame at the given rung.
 	Rx decode(int id, std::vector<float> y, int pilotP = 0, const std::vector<const std::vector<double> *> *chase = nullptr, bool want_llr = false,
 	          const float *gw = nullptr, const float *xr = nullptr)   // gw, xr: static weights and the unsuppressed samples (Phy::decode)
 	{
 		const ModeDef *m = mode(id);
-		if (!m) return {};
+		if (!m || is_fsk(*m)) return {};   // an M-FSK rung decodes with decode_fsk (it searches timing and frequency)
 		const ::gqtor::Ldpc &c = code_for(*m);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
@@ -181,7 +207,13 @@ private:
 		::gqtor::Ldpc c;
 		DesignedCode dz;
 		static const bool ack_old = std::getenv("GQTOR_ACK_OLD") != nullptr;   // A/B (both ends): the old ACK code
-		if (m.id == kAckId && !ack_old) {       // the short ACK frame (2026-12-07): a rate-1/3 n = 288 code sent twice (k = 96, n = 576), 0.8 dB better
+		if (m.code == 't') {                    // M-FSK: rate 1/3, n = 540 (S/N idea 6's short code, unrepeated)
+			::gqtor::construct_peg(c, 540, 360, ::gqtor::DegSpec{{2, 270}, {3, 216}, {6, 27}, {20, 27}}, 7);
+		} else if (m.code == 'h') {             // M-FSK MF2-MF4: rate 1/2, n = 1008 (the code the single-block sweep measured)
+			::gqtor::construct_peg(c, 1008, 504, ::gqtor::DegSpec{{2, 252}, {3, 630}, {9, 126}}, 7);
+		} else if (m.code == 'S') {             // M-FSK short frame: rate 1/4, n = 512, k = 128 (SL5's degree mix)
+			::gqtor::construct_peg(c, 512, 384, ::gqtor::DegSpec{{2, 256}, {3, 204}, {6, 28}, {20, 24}}, 7);
+		} else if (m.id == kAckId && !ack_old) {       // the short ACK frame (2026-12-07): a rate-1/3 n = 288 code sent twice (k = 96, n = 576), 0.8 dB better
 			::gqtor::construct_peg_rep(c, 288, 192, ::gqtor::DegSpec{{2, 140}, {3, 120}, {6, 14}, {20, 14}}, 2, 7);
 		} else if (m.id == kAckId) {            // the old short ACK: the rate-1/6 design scaled to n = 576 (k = 96)
 			::gqtor::construct_peg(c, 576, 480, ::gqtor::DegSpec{{2, 347}, {3, 203}, {6, 26}}, 7);

@@ -847,6 +847,36 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	return delivered;
 }
 
+// Robust power of ring[a..b) (2026-12-07, GQTOR_ROBUST_CAP=1): the median of 12.5 ms sub-chunk energies instead of
+// their mean, so a few crashes of static inside a window no longer read as signal (burst-end test never firing,
+// capture waiting for the cap) or as noise (floor inflated). Gaussian noise: median/mean of a 120-sample chi^2 ~0.994.
+// Off (default): the plain mean, as before.
+static bool gq_robust_cap()
+{
+	static const bool on = [] { const char *e = std::getenv("GQTOR_ROBUST_CAP"); return e && std::atoi(e) != 0; }();
+	return on;
+}
+static double gq_pow(const std::vector<float> &ring, int64_t mask, int64_t a, int64_t b)
+{
+	const int64_t n = b - a;
+	if (n <= 0) return 0;
+	if (!gq_robust_cap() || n < 240) {
+		double e = 0;
+		for (int64_t i = a; i < b; i++) { const double v = ring[size_t(i & mask)]; e += v * v; }
+		return e / double(n);
+	}
+	constexpr int64_t S = 120;
+	static thread_local std::vector<double> sub;
+	sub.clear();
+	for (int64_t c = a; c + S <= b; c += S) {
+		double e = 0;
+		for (int64_t i = c; i < c + S; i++) { const double v = ring[size_t(i & mask)]; e += v * v; }
+		sub.push_back(e / double(S));
+	}
+	std::nth_element(sub.begin(), sub.begin() + long(sub.size() / 2), sub.end());
+	return sub[sub.size() / 2];
+}
+
 void P2Station::gqtor_rx_poll()
 {
 	// switching mode failsafe: if GQTor never engages, revert to P3 rather than stay mute forever
@@ -980,6 +1010,14 @@ void P2Station::gqtor_rx_poll()
 					for (int64_t i = c; i < c + 240; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
 					if (zeros < 24) ce.push_back(e / 240.0);
 				}
+				if (gq_robust_cap() && ce.size() >= 2) {   // the median of the 12.5 ms sub-chunks of the unmuted stretch
+					ce.clear();
+					for (int64_t c = q0; c + 120 <= q1; c += 120) {
+						double e = 0; int zeros = 0;
+						for (int64_t i = c; i < c + 120; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
+						if (zeros < 12) ce.push_back(e / 120.0);
+					}
+				}
 				if (ce.size() >= 2) {
 					std::nth_element(ce.begin(), ce.begin() + long(ce.size() / 2), ce.end());
 					gqtor_floor_ = ce[ce.size() / 2];
@@ -997,6 +1035,7 @@ void P2Station::gqtor_rx_poll()
 			while (gqtor_qchunk_at_ + qc <= n_) {
 				double e = 0; int zeros = 0;
 				for (int64_t i = gqtor_qchunk_at_; i < gqtor_qchunk_at_ + qc; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
+				if (gq_robust_cap() && zeros < int(qc / 10)) e = gq_pow(raw_, kRing - 1, gqtor_qchunk_at_, gqtor_qchunk_at_ + qc) * double(qc);
 				if (zeros < int(qc / 10)) { gqtor_qchunks_.push_back(e / double(qc)); if (gqtor_qchunks_.size() > 60) gqtor_qchunks_.pop_front(); }
 				gqtor_qchunk_at_ += qc;
 			}
@@ -1039,13 +1078,17 @@ void P2Station::gqtor_rx_poll()
 			const int64_t chunk = std::max<int64_t>(240, int64_t(body) / 4);
 			double peak = 0;
 			for (int64_t c = gqtor_rx_fed_; c + chunk <= n_; c += chunk) {
-				double e = 0; for (int64_t i = c; i < c + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+				double e = 0;
+				if (gq_robust_cap()) e = gq_pow(raw_, kRing - 1, c, c + chunk) * double(chunk);
+				else for (int64_t i = c; i < c + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
 				if (e > peak) peak = e;
 			}
 			if (peak > 0) {
 				int64_t f = gqtor_rx_fed_;
 				while (f + chunk <= n_ - need) {
-					double e = 0; for (int64_t i = f; i < f + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+					double e = 0;
+					if (gq_robust_cap()) e = gq_pow(raw_, kRing - 1, f, f + chunk) * double(chunk);
+					else for (int64_t i = f; i < f + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
 					// loud above the floor: the burst starts here. Over the floor by 1/16 of the loudest chunk, and by
 					// more than a noise chunk varies (0.35 of the floor: a 240-sample chunk varies ~9 %), or in noise
 					// alone every chunk "started" the burst and the window never moved on
@@ -1068,8 +1111,11 @@ void P2Station::gqtor_rx_poll()
 			const int64_t tail0 = std::max(gqtor_rx_fed_, n_ - std::min<int64_t>(body, samples(0.1)));
 			for (int64_t i = gqtor_rx_fed_; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; eall += v * v; }
 			for (int64_t i = tail0; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; etail += v * v; }
-			const double pall = eall / double(std::max<int64_t>(1, avail)) - floor_p;
-			const double ptail = etail / double(std::max<int64_t>(1, n_ - tail0)) - floor_p;
+			double pall = eall / double(std::max<int64_t>(1, avail)) - floor_p;
+			double ptail = etail / double(std::max<int64_t>(1, n_ - tail0)) - floor_p;
+			if (gq_robust_cap()) { pall = gq_pow(raw_, kRing - 1, gqtor_rx_fed_, n_) - floor_p; ptail = gq_pow(raw_, kRing - 1, tail0, n_) - floor_p; }
+			static const bool rxdbg4 = std::getenv("GQTOR_RXDBG") != nullptr;
+			if (rxdbg4) { gqtor_dbg_floor_ = floor_p; gqtor_dbg_pall_ = pall; gqtor_dbg_ptail_ = ptail; }
 			// tail back at the floor => the sender's burst ended. And there was a burst: above the floor by more than
 			// the window's noise varies (in noise alone the test fired every few tens of ms, each a wasted decode)
 			burst_done = (pall > std::max(1e-9, 0.15 * floor_p)) && (ptail < 0.09 * pall);
@@ -1085,7 +1131,7 @@ void P2Station::gqtor_rx_poll()
 		if (avail >= need && (burst_done || cap)) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			static const bool rxdbg2 = std::getenv("GQTOR_RXDBG") != nullptr;
-			if (rxdbg2) log("[gqtor] rxdbg: launch from " + std::to_string(double(from) / cfg_.fs) + " s, " + std::to_string(double(cnt) / cfg_.fs) + " s of audio, " + (burst_done ? "tail quiet" : "cap") + ", window " + std::to_string(win));
+			if (rxdbg2) log("[gqtor] rxdbg: launch from " + std::to_string(double(from) / cfg_.fs) + " s, " + std::to_string(double(cnt) / cfg_.fs) + " s of audio, " + (burst_done ? "tail quiet" : "cap") + ", window " + std::to_string(win) + ", floor " + std::to_string(gqtor_dbg_floor_) + " pall " + std::to_string(gqtor_dbg_pall_) + " ptail " + std::to_string(gqtor_dbg_ptail_));
 			std::vector<float> snap(size_t(cnt), 0.0f);
 			for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[(from + i) & (kRing - 1)];
 			gqtor_snap_base_ = from;

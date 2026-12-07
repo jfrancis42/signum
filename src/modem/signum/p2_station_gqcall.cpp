@@ -266,7 +266,7 @@ void P2Station::gqtor_scan_poll()
 				const long need_min = gqtor_rx_fr_.pre_n + gqtor_rx_fr_.frame_body(6);
 				if (long(snap.size()) < need_min) return r;
 				signum::gqtor::chirp_search(snap, tmpl, te, gqtor_rx_fr_.pre_n, long(snap.size()) - need_min, best, off);
-				if ((best < signum::gqtor::chirp_min() || off < 0) && gqtor_rx_fr_.pre_reps(gq_call_rung()) <= 1) return r;   // a train: the full search below
+				if ((best < signum::gqtor::chirp_gate() || off < 0) && gqtor_rx_fr_.pre_reps(gq_call_rung()) <= 1) return r;   // a train: the full search below
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, ids, snap, 1);
 			};
 			if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();

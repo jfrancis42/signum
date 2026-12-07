@@ -246,6 +246,46 @@ inline void chirp_search_train(const std::vector<float> &buf, const std::vector<
 	}
 }
 
+// Top-K chirp candidates (2026-12-07, GQTOR_TOPK=K, default 0 = off; Mercury's "a false sync is survivable":
+// a CRC failure releases the anchor and the search resumes). A burst whose best chirp correlation is under
+// chirp_min() is not thrown away: the K best correlation peaks at least a half chirp apart (all >= GQTOR_TOPK_MIN,
+// default 0.15) are each tried as the burst start, the decoder's own checks (LDPC syndrome + the frame CRC the
+// station passes as `valid`) being the judge. The cost is up to K extra decodes per sub-threshold burst.
+inline int chirp_topk_n() { static const int v = [] { const char *e = std::getenv("GQTOR_TOPK"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
+inline double chirp_topk_min() { static const double v = [] { const char *e = std::getenv("GQTOR_TOPK_MIN"); return e ? std::atof(e) : 0.15; }(); return v; }
+// the lowest correlation the chirp search may report a find at: chirp_min() normally, the top-K floor with top-K on
+inline double chirp_gate() { return chirp_topk_n() > 0 ? std::min(chirp_min(), chirp_topk_min()) : chirp_min(); }
+inline long &chirp_forced_off() { static thread_local long v = -1; return v; }   // top-K retry in progress: the offset to take as the chirp
+inline std::vector<long> chirp_topk(const std::vector<float> &buf, const std::vector<float> &tmpl, double te, long pre, long last, int K, double minc)
+{
+	std::vector<long> out;
+	if (last < 0 || K <= 0) return out;
+	std::vector<double> cum(buf.size() + 1, 0.0), nc(size_t(last + 1), 0.0);
+	for (size_t i = 0; i < buf.size(); i++) cum[i + 1] = cum[i] + double(buf[i]) * double(buf[i]);
+	double emax = 0;
+	for (long off = 0; off <= last; off += pre / 4 > 0 ? pre / 4 : 1) emax = std::max(emax, cum[size_t(off + pre)] - cum[size_t(off)]);
+	const double efloor = emax * 1e-4;
+	for (long off = 0; off <= last; off++) {
+		const double be = cum[size_t(off + pre)] - cum[size_t(off)];
+		if (be <= efloor) continue;
+		double dot = 0;
+		for (long i = 0; i < pre; i++) dot += double(buf[size_t(off + i)]) * double(tmpl[size_t(i)]);
+		nc[size_t(off)] = std::fabs(dot) / std::sqrt(be * te);
+	}
+	const long sep = pre / 2;
+	for (int k = 0; k < K; k++) {
+		long bo = -1; double bv = minc;
+		for (long off = 0; off <= last; off++) {
+			if (nc[size_t(off)] <= bv) continue;
+			bool ok = true; for (long o : out) if (std::labs(o - off) < sep) { ok = false; break; }
+			if (ok) { bv = nc[size_t(off)]; bo = off; }
+		}
+		if (bo < 0) break;
+		out.push_back(bo);
+	}
+	return out;
+}
+
 // Stateless decode of a buffer: find the chirp by normalized correlation and decode the frame after it.
 // Returned `consumed` is how many leading samples the caller may drop (through the frame on success, or
 // enough to keep only a frame-sized tail on failure). Safe to run on a worker thread with its OWN Framer.
@@ -495,7 +535,7 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
-struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; int chased = 0; };
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; int chased = 0; bool topk = false; };
 
 // Memory ARQ (2026-12-06): the soft bits of blocks that failed, by rung, so a resend that fails alone can be
 // decoded summed with an earlier copy (P3's memory ARQ, the reason it held up under heavy static). One per link;
@@ -632,6 +672,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	double te = 0; for (float v : tmpl) te += double(v) * v;
 	double best = 0; long bestoff = -1;
 	chirp_search(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff);
+	if (chirp_forced_off() >= 0) { best = std::max(best, chirp_min()); bestoff = chirp_forced_off(); }   // a top-K retry
 	r.corr = best; r.id = ids.front();
 	// A slow rung's burst starts with a chirp TRAIN (Framer::pre_reps): searched as one when such a rung is a
 	// candidate, and its blocks start after the whole train. A single chirp found inside a train is one of R.
@@ -640,6 +681,15 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	if (trainR > 1 && long(buf.size()) >= trainR * pre + minbody)
 		chirp_search_train(buf, tmpl, te, pre, trainR, long(buf.size()) - (trainR * pre + minbody), tbest, toff);
 	const bool tfound = trainR > 1 && toff >= 0 && tbest >= train_min();
+	if ((best < chirp_min() || bestoff < 0) && !tfound && chirp_topk_n() > 0 && chirp_forced_off() < 0) {
+		const std::vector<long> offs = chirp_topk(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), chirp_topk_n(), chirp_topk_min());
+		for (long o : offs) {
+			chirp_forced_off() = o;
+			DecodedBurst rr = find_decode_burst_auto(fr, ids, buf_in, maxblocks, valid, dense_first, lm, cm, om);
+			chirp_forced_off() = -1;
+			if (!rr.blocks.empty()) { rr.corr = best; rr.topk = true; return rr; }
+		}
+	}
 	if ((best < chirp_min() || bestoff < 0) && !tfound) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); if (round + 1 < rounds) continue; return r; }
 	if (tfound && (best < chirp_min() || bestoff < 0)) { best = tbest; r.corr = tbest; }
 	static const long adv = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();

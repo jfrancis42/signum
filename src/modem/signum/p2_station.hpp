@@ -794,6 +794,7 @@ public:
 	void gqtor_start();                      // begin the GQTor cadence on this link (env bring-up modes)
 	void gqtor_link_ready();                 // a GQTor-capable P3 link is up: arm detection, master upgrades
 	void queue_gqtor(int64_t at);            // build + tx_push one GQTor data frame (beacon)
+	double gqtor_dbg_floor_ = 0, gqtor_dbg_pall_ = 0, gqtor_dbg_ptail_ = 0;   // GQTOR_RXDBG only
 	void gqtor_rx_poll();                    // async-decode new raw_; deliver / drive the ARQ
 	void gqtor_arq_tx(int64_t at);           // send one ARQ burst: chirp + up to W window frames (seq + ack + data)
 	void gqtor_begin_tx(int64_t at);         // P3 top + peer's S (CS_S upgrade): engage GQTor as the transmitter

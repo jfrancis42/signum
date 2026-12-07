@@ -186,8 +186,14 @@ void P2Station::gqtor_watchdog()
 	// Idle: nothing of ours outstanding, so a quiet link is not a stalled one. Keep it alive and detect a dead one.
 	if (!gqtor_waiting_ && !gqtor_have_tx() && gqtor_switch_to_ == 0) {
 		if (gqtor_last_progress_ != 0) gqtor_last_progress_ = n_;
-		if (gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(kIdleDeadS)) {
-			disconnect("GQTor: nothing heard from the peer for " + std::to_string(int(kIdleDeadS)) + " s on an idle link; disconnecting");
+		// At an M-FSK floor rung one exchange (a ~26 s MF1 block, its ack, a failed probe and the retry) outlasts
+		// 90 s, so an idle end gave up on a live MF1 link (2026-12-07, clean -17 dB). Allow four of the slowest
+		// agreed rung's frames as well.
+		double idle_dead = kIdleDeadS;
+		if (!gqtor_agreed_.empty() && signum::gqtor::mf_number(gqtor_agreed_.front()) > 0)
+			idle_dead = std::max(idle_dead, 4.0 * double(gqtor_rx_fr_.pre_max() + gqtor_rx_fr_.frame_body_max(gqtor_agreed_.front())) / cfg_.fs);
+		if (gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(idle_dead)) {
+			disconnect("GQTor: nothing heard from the peer for " + std::to_string(int(idle_dead)) + " s on an idle link; disconnecting");
 			return;
 		}
 		if (gqtor_tx_lead_ && !gqtor_kick_pending_ && n_ - std::max(gqtor_last_sent_, gqtor_last_heard_) > samples(kIdleKeepS)

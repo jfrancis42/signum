@@ -12,11 +12,32 @@
 // downstream by trying both bit polarities, so this stage needs no AFC sign.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cmath>
 #include <cstddef>
 
 namespace fmodem {
+
+// 2026-12-07 (S/N idea 16): an impulse limiter for the FSK receivers. FSK has a constant envelope, so a
+// sample far above the running level is noise (a static crash) and is clipped to k x that level before the
+// tones are measured. The level is a slow mean of |x| that ignores what it clips, so a crash cannot pull
+// it up. Receive-only (nothing on the air changes). P1_CLIP=k turns it on (k ~ 2.5-4; off by default).
+struct ImpulseLimiter {
+	double lvl = 1000.0;                            // running mean |x| (int16 scale)
+	static double k() { static const double v = [] { const char *e = std::getenv("P1_CLIP"); return e ? std::atof(e) : 0.0; }(); return v; }
+	float operator()(float x)
+	{
+		const double kk = k();
+		if (kk <= 0) return x;
+		const double c = kk * 1.25 * lvl;           // 1.25 mean|x| ~ the RMS of noise
+		const double a = std::fabs(double(x));
+		lvl += 0.0005 * (std::min(a, c) - lvl);
+		if (lvl < 1.0) lvl = 1.0;
+		return a > c ? float(x > 0 ? c : -c) : x;
+	}
+};
 
 template <int MaxTaps = 129>
 class FskDiscriminator {

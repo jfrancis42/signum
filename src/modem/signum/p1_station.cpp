@@ -59,7 +59,7 @@ int16_t P1Station::tick(int16_t rx_sample)
 	// Receive path (half duplex: deaf while transmitting).
 	const int64_t i = n_ % kRing;
 	const bool muted = cfg_.rx_mute_delay > 0 ? (n_ > cfg_.rx_mute_delay && ptt_hist_[size_t((n_ - 1 - cfg_.rx_mute_delay) % kRing)]) : ptt_;
-	const float x = muted ? 0.0f : float(rx_sample);
+	const float x = muted ? 0.0f : limiter_(float(rx_sample));   // P1_CLIP (S/N idea 16; off by default)
 	const float d = disc_.process(x);
 	soft_[i] = d;
 	raw_[i] = x;

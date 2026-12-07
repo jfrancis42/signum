@@ -484,10 +484,10 @@ auto P2Station::decode_p3_long_lv(int64_t slot, const std::vector<float> &x, int
 		// both combinations side by side (as the maps above), taken in order
 		p3::LongRx mr[2];
 		auto combo = [&](int m0) {
-			auto sum = m0 ? out.d1 : out.d0;
+			auto sum = p3_mq_capped(m0 ? out.d1 : out.d0);
 			for (size_t c = 0; c < stc.size(); c++) {
 				const bool odd = ((stc.size() - c) & 1) ? !m0 : m0;   // one map flip per transmission back
-				const auto &d = odd ? stc[c]->d1 : stc[c]->d0;
+				const auto d = p3_mq_capped(odd ? stc[c]->d1 : stc[c]->d0);
 				for (size_t w = 0; w < sum.size() && w < d.size(); w++) sum[w] += d[w];
 			}
 			mr[m0] = long_decode_d(lv, sum);

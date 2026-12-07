@@ -249,6 +249,24 @@ struct P2Config {
 	int pdtimer_s = 12;
 };
 
+// 2026-12-07 (S/N idea 14): P3_MQ_CAP=C caps each copy's differential products at C x that copy's median
+// magnitude before memory ARQ adds the copies, so a copy hit by a static crash (whose products the crash
+// inflates) cannot outweigh the clean ones; copies keep their relative strength. Receive-only; off by default.
+inline double p3_mq_cap() { static const double v = [] { const char *e = std::getenv("P3_MQ_CAP"); return e ? std::atof(e) : 0.0; }(); return v; }
+inline std::vector<std::complex<double>> p3_mq_capped(const std::vector<std::complex<double>> &d)
+{
+	const double C = p3_mq_cap();
+	if (C <= 0 || d.empty()) return d;
+	std::vector<double> m; m.reserve(d.size());
+	for (const auto &z : d) if (std::abs(z) > 0) m.push_back(std::abs(z));
+	if (m.empty()) return d;
+	std::nth_element(m.begin(), m.begin() + long(m.size() / 2), m.end());
+	const double lim = C * m[m.size() / 2];
+	std::vector<std::complex<double>> o(d);
+	for (auto &z : o) { const double a = std::abs(z); if (a > lim) z *= lim / a; }
+	return o;
+}
+
 namespace p2arq {
 // P1 FSK control signals (12 bits, LSB first) and the P2 acceptance code.
 constexpr uint16_t kP1Cs1 = 0x4D5, kP1Cs2 = 0xAB2, kP2Accept = 0x6A9;
@@ -3447,6 +3465,8 @@ private:
 	std::vector<double> pre_;
 	std::vector<uint8_t> ptt_hist_;                 // fix 243: our keying, per sample (only with rx_mute_delay)
 	double gd_ = 0, T_ = 96;
+	fmodem::ImpulseLimiter limiter_;               // P1_CLIP (fsk_discriminator.hpp): P1 call answers' tones
+	std::vector<float> p1raw_;                     // the clipped copy of raw_ (only with P1_CLIP)
 	int nw_ = 154;
 	int64_t n_ = 0;
 	State state_ = ST_LISTEN;

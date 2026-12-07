@@ -366,6 +366,7 @@ int main(int argc, char **argv)
 			    "  --a-in/--b-in    the station's RX FIFO (we write it)\n"
 			    "  --preset P       clean (default) or, with the atmosphere built in,\n"
 			    "                   quiet_rural|residential|noisy_urban|polar_flutter|nvis\n"
+			    "                   (newer atmos: also nvis_crashes|urban_crashes)\n"
 			    "  --snr dB         white-noise floor, S/N in 3 kHz (default none); a preset sets its own\n"
 			    "  --hang S         VOX hang after TX goes silent (default 0.02 s)\n"
 			    "  --key-threshold N   TX |sample| above which a station counts as keyed (default 500)\n"
@@ -420,6 +421,9 @@ int main(int argc, char **argv)
 		else if (name == "noisy_urban") c = hfsim::Channel::noisy_urban(fs);
 		else if (name == "polar_flutter") c = hfsim::Channel::polar_flutter(fs);
 		else if (name == "nvis") c = hfsim::Channel::nvis_nearby_storm(fs);
+#ifdef HFSIM_HAS_PRESET_BY_NAME
+		else if (hfsim::Channel::by_name(name, fs, c)) {}   // atmos presets added since (nvis_crashes, urban_crashes, ...)
+#endif
 		else { std::fprintf(stderr, "simplex-sim: unknown preset '%s'\n", name.c_str()); std::exit(2); }
 		if (snr < 90) c.snr_db = snr;   // explicit --snr overrides the preset's S/N
 		return c;

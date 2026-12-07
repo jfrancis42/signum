@@ -612,8 +612,8 @@ public:
 	void gqtor_scan_start();
 	void gqtor_scan_stop();
 	void gqtor_scan_poll();                  // EV_GQTOR_RX while scanning
-	void gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung = kGqCallRung);
-	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung = kGqCallRung);
+	void gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung = gq_call_rung());
+	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung = gq_call_rung());
 	int64_t gqtor_scan_look_ = 0;            // the caller's last look for an ANSWER (it looks every 0.3 s)
 	void gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, int start_rung);
 	void connect_p1(const std::string &call);   // the P1 call (connect() without the GQTor decision)
@@ -693,7 +693,10 @@ public:
 	// may hold several LDPC codewords.
 	static constexpr int kGqHdr = 10;            // bytes per GQTor frame outside the data
 	static constexpr int kGqSackMin = 14;        // an ack-only frame carries the held-range report if it has this many bytes
-	static constexpr int kGqCallRung = 3;        // the direct GQTor call's CALL/ANSWER frames: SL5, one block
+	// The direct GQTor call's CALL/ANSWER frames: SL5 (id 3), one block. GQTOR_CALL_RUNG=<id> (both ends;
+	// 2026-12-07, S/N): another rung, e.g. 2 (SL4, about 4 dB deeper, with a chirp train under GQTOR_TRAIN).
+	// The frame must hold 24 bytes, so SL1-SL3 cannot carry it.
+	static int gq_call_rung() { static const int v = [] { const char *e = std::getenv("GQTOR_CALL_RUNG"); return e ? std::atoi(e) : 3; }(); return v; }
 	static constexpr uint16_t kGqCallCrcXor = 0x5A5A;   // ...with their CRC XORed by this, so never taken for data
 	enum : int { kGqData = 0, kGqSwitch = 1, kGqQrt = 2, kGqPing = 3 };   // kGqPing: an idle keepalive the peer must answer
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
@@ -2560,7 +2563,7 @@ private:
 	// Set-up step 1's first look (fix 79): just after the decode's launch in
 	// real time, 0.92 s otherwise.
 	// 2026-12-07: the simulator (not real time) looks where the real-time decode is ready too,
-	// as on_packet's first look (p2_station_1.cpp). P3_SIM_LATE_LOOK=1: 0.92 s as before.
+	// as on_packet's first look (p2_station_call.cpp). P3_SIM_LATE_LOOK=1: 0.92 s as before.
 	double p3_su_look() const
 	{
 		static const bool sim_late = std::getenv("P3_SIM_LATE_LOOK") != nullptr;

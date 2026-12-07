@@ -15,6 +15,7 @@
 #include <deque>
 #include <unistd.h>
 #include <cstdio>
+#include <cstring>
 #include <chrono>
 #include <functional>
 #include <algorithm>
@@ -49,6 +50,15 @@ public:
 		float m = 0; for (float v : frame) m = std::max(m, std::fabs(v));
 		return m;
 	}
+
+	// 2026-12-07 (S/N): a TRAIN of R chirps in front of a slow rung's burst (SL1-SL4: few carriers, long blocks),
+	// found by summing the R correlations (noncoherently: no phase kept across chirps, so an offset or fading costs
+	// nothing). With perfect timing those rungs decode at 8 dB of noise over the peak while their single chirp was
+	// found only to ~5 dB over it. GQTOR_TRAIN=R (both ends; 1 = off, the default) until measured.
+	static int train_reps() { static const int v = [] { const char *e = std::getenv("GQTOR_TRAIN"); return e ? std::max(1, std::atoi(e)) : 1; }(); return v; }
+	int pre_reps(int id) const { const ModeDef *m = mode(id); return m && std::strcmp(m->profile, "weak") == 0 ? train_reps() : 1; }   // SL1-SL4
+	long pre_len(int id) const { return long(pre_n) * pre_reps(id); }
+	long pre_max() const { return long(pre_n) * train_reps(); }   // the longest preamble any rung may have (link timers)
 
 	// the linear-chirp preamble (unit amplitude)
 	std::vector<float> chirp() const
@@ -93,8 +103,9 @@ public:
 		const float a = chirp_amp(body, frms);
 		for (float &v : c) v *= a;
 		std::vector<float> out;
-		out.reserve(c.size() + body.size());
-		out.insert(out.end(), c.begin(), c.end());
+		const int R = pre_reps(id);
+		out.reserve(c.size() * size_t(R) + body.size());
+		for (int r = 0; r < R; r++) out.insert(out.end(), c.begin(), c.end());
 		out.insert(out.end(), body.begin(), body.end());
 		return out;
 	}
@@ -203,6 +214,35 @@ inline void chirp_search(const std::vector<float> &buf, const std::vector<float>
 		const double nc = std::fabs(dot) / std::sqrt(be * te);
 		if (nc > best) { best = nc; bestoff = off; }
 		if (best >= thresh && off > bestoff + pre) break;
+	}
+}
+
+// The train search (Framer::pre_reps > 1): the sum of R chirps' |correlation|, normalised so a clean train reads 1.
+// Noise alone reads ~0.03 with a spread that shrinks as 1/sqrt(R), so the bar is lower than one chirp's.
+inline double train_min() { static const double v = [] { const char *e = std::getenv("GQTOR_TRAIN_MIN"); return e ? std::atof(e) : 0.12; }(); return v; }
+inline void chirp_search_train(const std::vector<float> &buf, const std::vector<float> &tmpl, double te, long pre, int R, long last,
+                               double &best, long &bestoff)
+{
+	best = 0; bestoff = -1;
+	if (last < 0) return;
+	std::vector<double> cum(buf.size() + 1, 0.0);
+	for (size_t i = 0; i < buf.size(); i++) cum[i + 1] = cum[i] + double(buf[i]) * double(buf[i]);
+	// each chirp-length window's correlation once, then the train sums R of them pre apart
+	const long nwin = last + long(R) * pre - pre + 1;
+	if (nwin <= 0 || nwin + pre > long(buf.size()) + 1) return;
+	std::vector<double> d(size_t(nwin), 0.0);
+	for (long off = 0; off < nwin; off++) {
+		double dot = 0;
+		for (long i = 0; i < pre; i++) dot += double(buf[size_t(off + i)]) * double(tmpl[size_t(i)]);
+		d[size_t(off)] = std::fabs(dot);
+	}
+	for (long off = 0; off <= last; off++) {
+		double sd = 0;
+		for (int r = 0; r < R; r++) sd += d[size_t(off + long(r) * pre)];
+		const double be = cum[size_t(off + long(R) * pre)] - cum[size_t(off)];
+		if (be <= 0) continue;
+		const double nc = sd / std::sqrt(be * te * double(R));
+		if (nc > best) { best = nc; bestoff = off; }
 	}
 }
 
@@ -467,17 +507,19 @@ struct ChaseMemory {
 inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf_in, int maxblocks)
 {
 	std::vector<float> buf = rx_mitigate(buf_in);
-	const long pre = fr.pre_n, body = fr.frame_body(id), need = pre + body;
+	const int R = fr.pre_reps(id);
+	const long pre = fr.pre_len(id), body = fr.frame_body(id), need = pre + body;
 	DecodedBurst r;
-	r.cfo = cfo_fix(fr, buf);
+	r.cfo = R > 1 ? 0.0 : cfo_fix(fr, buf);   // a train: no offset fix yet (it reads one chirp's prefixes)
 	if (body <= 0 || long(buf.size()) < need) return r;
 	std::vector<float> tmpl = fr.chirp();
 	double te = 0; for (float v : tmpl) te += double(v) * v;
 	const long last = long(buf.size()) - need;
 	double best = 0; long bestoff = -1;
-	chirp_search(buf, tmpl, te, pre, last, best, bestoff);
+	if (R > 1) chirp_search_train(buf, tmpl, te, fr.pre_n, R, last, best, bestoff);
+	else chirp_search(buf, tmpl, te, pre, last, best, bestoff);
 	r.corr = best;
-	if (best < chirp_min() || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
+	if (best < (R > 1 ? train_min() : chirp_min()) || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - need); return r; }
 	long pos = bestoff + pre;
 	// Timing advance: demodulate each symbol a little EARLY inside its cyclic prefix. With multipath the chirp
 	// can lock onto a later path; the earlier path then reaches into the next symbol and the inter-symbol
@@ -588,9 +630,18 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	double best = 0; long bestoff = -1;
 	chirp_search(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff);
 	r.corr = best; r.id = ids.front();
-	if (best < chirp_min() || bestoff < 0) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); if (round + 1 < rounds) continue; return r; }
+	// A slow rung's burst starts with a chirp TRAIN (Framer::pre_reps): searched as one when such a rung is a
+	// candidate, and its blocks start after the whole train. A single chirp found inside a train is one of R.
+	int trainR = 1; for (int id : ids) trainR = std::max(trainR, fr.pre_reps(id));
+	double tbest = 0; long toff = -1;
+	if (trainR > 1 && long(buf.size()) >= trainR * pre + minbody)
+		chirp_search_train(buf, tmpl, te, pre, trainR, long(buf.size()) - (trainR * pre + minbody), tbest, toff);
+	const bool tfound = trainR > 1 && toff >= 0 && tbest >= train_min();
+	if ((best < chirp_min() || bestoff < 0) && !tfound) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); if (round + 1 < rounds) continue; return r; }
+	if (tfound && (best < chirp_min() || bestoff < 0)) { best = tbest; r.corr = tbest; }
 	static const long adv = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
-	const long start = bestoff + pre;
+	const long start1 = bestoff >= 0 && best >= chirp_min() ? bestoff + pre : -1;
+	const long startT = tfound ? toff + long(trainR) * pre : -1;
 	std::vector<std::pair<int, int>> cand;                 // (rung, pilot spacing)
 	const int first = dense_first ? Codec::kDenseP : 0, other = dense_first ? 0 : Codec::kDenseP;
 	// The most likely rung at both spacings, then every other rung at the asked-for spacing, then at the other.
@@ -612,7 +663,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		const std::vector<float> &buf = pass == 0 && nblank > 0 ? blanked : raw;   // pass 1: the blanker changed something and nothing decoded: try the raw audio
 		const int id = c.first, P = c.second;
 		const long body = fr.frame_body(id, P);
-		if (body <= 0 || start + body > long(buf.size())) continue;
+		const long start = fr.pre_reps(id) > 1 ? startT : start1;   // a train rung's blocks follow the whole train
+		if (start < 0 || body <= 0 || start + body > long(buf.size())) continue;
 		// GQTOR_LENIENT2=1 (A/B): the second most likely rung (the one this receiver advised: where a sender that
 		// steps up goes) decodes past failed blocks too.
 		static const bool lenient2 = std::getenv("GQTOR_LENIENT2") != nullptr;
@@ -660,7 +712,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		}
 		if (ci == 0 && pass == 0 && round == 0) fails0 = std::move(fails);
 	}
-	r.consumed = start;
+	r.consumed = start1 >= 0 ? start1 : startT;   // past the chirp (the first of a train when only the train was found)
 	}   // rounds
 	if (cm) for (auto &f : fails0) cm->add(f.first, std::move(f.second));   // a chirp was found to get here (fails0 is empty otherwise)
 	return r;                                            // the chirp, but no rung decoded its first block: skip past the chirp

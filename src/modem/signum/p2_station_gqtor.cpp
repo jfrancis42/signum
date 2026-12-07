@@ -193,7 +193,7 @@ void P2Station::gqtor_watchdog()
 }
 
 // In-link rung adaptation (Stage 3 policy). Climb one rung after a sustained clean run at the current rung; the
-// drop side lives in the retransmit path (p2_station_8). Both call gqtor_request_rung(), so the confirmed switch
+// drop side lives in the retransmit path (p2_station_link). Both call gqtor_request_rung(), so the confirmed switch
 // does the actual coordination. On by default since 2026-12-06 (signum::gqtor::adapt_on; GQTOR_ADAPT=0: off).
 void P2Station::gqtor_adapt()
 {
@@ -302,7 +302,7 @@ void P2Station::gqtor_adapt()
 // Kick a send of newly queued text, but only if one is not already pending: a saturating host feed calls this per
 // chunk, and an un-deduped kick piled thousands of identical EV_GQTOR_TX(-2) events into events_, making
 // schedule()'s O(N) ordered insert O(N^2) and freezing the audio loop. One pending kick flushes the whole queue,
-// so further text just appends and rides that kick (or the ARQ cadence). Cleared when handled (p2_station_8).
+// so further text just appends and rides that kick (or the ARQ cadence). Cleared when handled (p2_station_link).
 void P2Station::gqtor_kick()
 {
 	if (gqtor_conn_ && !gqtor_waiting_ && !gqtor_kick_pending_) { gqtor_kick_pending_ = true; schedule(n_ + samples(0.05), EV_GQTOR_TX, -2, 0); }
@@ -492,7 +492,7 @@ void P2Station::gqtor_send_switch(int64_t at)
 	gqtor_rung_trial_until_ = std::max(gqtor_rung_trial_until_, n_ + samples(kRungTrialS));
 	// the follower answers at the TARGET rung, and if it has data that answer is a full over: wait it out, or
 	// the retransmit keys over the very reply that would confirm the switch
-	const int64_t reply = int64_t(gqtor_fr_.pre_n) + std::max<int64_t>(gqtor_fr_.frame_body(srung),
+	const int64_t reply = int64_t(gqtor_fr_.pre_max()) + std::max<int64_t>(gqtor_fr_.frame_body(srung),
 	                      std::max<int64_t>(gqtor_fr_.frame_body(gqtor_switch_to_), samples(kWindowBurstS)));
 	schedule(at + frame + reply + samples(gqtor_tx_lead_ ? 1.2 : 2.2), EV_GQTOR_TX, at, 0);
 	log("[gqtor] SWITCH -> rung " + std::to_string(gqtor_switch_to_) + " sent (at rung " + std::to_string(srung) + ")");
@@ -610,7 +610,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// block several times longer than ours): fit the longer of the two, so we never key over the ack.
 	int rb = gqtor_fr_.frame_body_max(gqtor_mode_);
 	if (gqtor_auto()) rb = std::max(rb, gqtor_fr_.frame_body_max(gqtor_peer_rung_ ? gqtor_peer_rung_ : (gqtor_agreed_.empty() ? gqtor_mode_ : gqtor_agreed_.front())));
-	const int64_t reply_burst = int64_t(gqtor_fr_.pre_n) + rb;   // the peer's ack burst
+	const int64_t reply_burst = int64_t(gqtor_fr_.pre_max()) + rb;   // the peer's ack burst
 	const int64_t listen = reply_burst + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	gqtor_busy_until_ = at + frame + listen;
@@ -880,13 +880,13 @@ void P2Station::gqtor_rx_poll()
 		static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id) + " lines " + std::to_string(br.lines) + " pattern " + [&br] { std::string p; for (const auto &d : br.blocks) { if (d.idx < 0) continue; while (int(p.size()) < d.idx) p += '0'; p += '1'; } return p; }()); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
-		if (br.corr >= 0.4 && br.id != kGqCallRung) gqtor_caller_heard_ = true;   // see gqtor_answered_at_
+		if (br.corr >= 0.4 && br.id != gq_call_rung()) gqtor_caller_heard_ = true;   // see gqtor_answered_at_
 		bool any = false, delivered = false, heard_failed = false;
 		gqtor_rx_data_seen_ = false;
 		for (const auto &d : br.blocks) {
 			if (!d.ok) continue;
 			if (gqtor_conn_) {
-				if (gqtor_direct_ && br.id == kGqCallRung && gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db)) continue;   // a repeated CALL: re-answered
+				if (gqtor_direct_ && br.id == gq_call_rung() && gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db)) continue;   // a repeated CALL: re-answered
 				delivered = gqtor_arq_rx_frame(gq_bits_to_bytes(d.info), br.id) || delivered; any = true;
 			}
 			else {
@@ -948,7 +948,7 @@ void P2Station::gqtor_rx_poll()
 			if (gqtor_short_ack_) { const int b = gqtor_fr_.frame_body(signum::gqtor::kAckId); if (b > 0 && b < body) body = b; }
 			if (body <= 0) body = gqtor_fr_.frame_body(gqtor_mode_);
 		}
-		const int64_t need = gqtor_fr_.pre_n + body;
+		const int64_t need = gqtor_fr_.pre_max() + body;
 		if (gqtor_rx_fed_ > n_) gqtor_rx_fed_ = n_;
 		// Never read older than the ring holds: if the receiver stalled and fell far behind, drop the oldest
 		// audio rather than index raw_[] past the live window (which would decode wrapped/overwritten samples —
@@ -1080,7 +1080,7 @@ void P2Station::gqtor_rx_poll()
 		// receiver wait ~33 s per decode whenever tail-quiet failed, so cumulative acks crawled back and the send
 		// window barely advanced (~once/33 s); sizing the cap to the real max burst makes it decode once per burst.
 		const int win = gqtor_eff_window();
-		const bool cap = gqtor_auto() ? avail >= int64_t(gqtor_fr_.pre_n) + std::max<int64_t>(samples(std::max(kWindowBurstS, gqtor_burst_max())), maxbody) + maxbody
+		const bool cap = gqtor_auto() ? avail >= int64_t(gqtor_fr_.pre_max()) + std::max<int64_t>(samples(std::max(kWindowBurstS, gqtor_burst_max())), maxbody) + maxbody
 		                              : avail >= need + int64_t(std::max(0, win - 1)) * body + body / 4;
 		if (avail >= need && (burst_done || cap)) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
@@ -1128,7 +1128,7 @@ void P2Station::gqtor_rx_poll()
 					if (nb < kGqHdr || int(by.size()) < nb) return false;
 					const uint16_t got = uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)]), want = crc16_ccitt_reflected(by.data(), size_t(nb - 2));
 					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too
-					return got == want || (gqtor_direct_ && id == kGqCallRung && got == uint16_t(want ^ kGqCallCrcXor));
+					return got == want || (gqtor_direct_ && id == gq_call_rung() && got == uint16_t(want ^ kGqCallCrcXor));
 				};
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd, lm.get(), cm.get(), om.get());
 			};

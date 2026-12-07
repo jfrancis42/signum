@@ -82,7 +82,7 @@ void P2Station::gqtor_call_fallback(const std::string &why)
 	connect_p1(remote_);
 }
 
-// One CALL or ANSWER frame at `rung` (kGqCallRung, or a fast ANSWER rung) behind a chirp; the frame fills the block.
+// One CALL or ANSWER frame at `rung` (gq_call_rung(), or a fast ANSWER rung) behind a chirp; the frame fills the block.
 //   [0..2] "GQC" / "GQA"   [3] version   [4] advice (ANSWER: the rung our CALL measured good for; CALL: 0)
 //   [5] n ids, then the ids   then "FROM\0TO\0"   zero padding   [last 2] crc16 ^ kGqCallCrcXor
 void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung)
@@ -108,7 +108,7 @@ void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int adv
 	gqtor_tx_end_ = start + int64_t(tb.audio.size());   // the receiver reads its noise floor just after this
 	tx_push(std::move(tb));
 	gqtor_scan_fed_ = std::max(gqtor_scan_fed_, start + len);   // never scan our own burst
-	log(std::string("[gqtor] TX ") + (answer ? "ANSWER" : "CALL") + " " + cfg_.mycall + " -> " + to + (answer ? " (advise rung " + std::to_string(advice) + ")" : "") + (rung != kGqCallRung ? " at rung " + std::to_string(rung) : ""));
+	log(std::string("[gqtor] TX ") + (answer ? "ANSWER" : "CALL") + " " + cfg_.mycall + " -> " + to + (answer ? " (advise rung " + std::to_string(advice) + ")" : "") + (rung != gq_call_rung() ? " at rung " + std::to_string(rung) : ""));
 }
 
 // A CRC-checked CALL/ANSWER frame (by = the decoded block's bytes; snr_db its measured SNR). True if it was one.
@@ -144,14 +144,14 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		const bool fresh = state_ == ST_LISTEN && gqtor_scan_ && !gqtor_calling_;
 		const bool again = gqtor_direct_ && gqtor_active_ && !master_ && remote_ == from && gqtor_rx_off_ == 0;
 		if (!fresh && !again) { log("[gqtor] direct GQTor call from " + from + " while busy; ignored"); return true; }
-		const int adv = signum::gqtor::advise_rung(agreed, kGqCallRung, snr_db);
+		const int adv = signum::gqtor::advise_rung(agreed, gq_call_rung(), snr_db);
 		log("[gqtor] direct GQTor call from " + from + " (SNR " + std::to_string(int(std::lround(snr_db))) + " dB); answering");
 		if (fresh) { remote_ = from; master_ = false; }
 		// A strong CALL from a version-2 caller is answered faster: SL8 when the call says SL10 or better holds,
 		// SL7 when SL8 does (both several dB inside what the call measured). A repeated CALL means our last
 		// ANSWER was missed, so that one goes at SL5. GQTOR_FAST_ANSWER=0: always SL5.
 		static const bool fast_on = [] { const char *e = std::getenv("GQTOR_FAST_ANSWER"); return !e || std::atoi(e) != 0; }();
-		int arung = kGqCallRung;
+		int arung = gq_call_rung();
 		if (fast_on && ver >= 2 && fresh && adv != 0) {
 			const auto has = [&](int id) { return std::find(agreed.begin(), agreed.end(), id) != agreed.end(); };
 			const int ai = signum::gqtor::rung_index(adv);
@@ -238,14 +238,14 @@ void P2Station::gqtor_scan_poll()
 		if (gqtor_scan_dec_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { schedule(n_ + samples(0.05), EV_GQTOR_RX, -20, 0); return; }
 		const signum::gqtor::DecodedBurst br = gqtor_scan_dec_.get();
 		gqtor_scan_dec_ = {};
-		for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, gqtor_scan_base_ + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id ? br.id : kGqCallRung)) break; }
+		for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, gqtor_scan_base_ + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id ? br.id : gq_call_rung())) break; }
 		if (!gqtor_scan_) return;                            // a link came up
 	}
 	// The caller waiting for an ANSWER, which may come at SL7 or SL8 (well under SL5's 1.5 s): look every 0.3 s
 	// over the audio since our CALL (at least a whole SL5 frame of it, so an SL5 ANSWER is never cut), first for
 	// a chirp alone (cheap), then decoding at the three ANSWER rungs.
 	if (gqtor_calling_) {
-		const int64_t need5 = gqtor_rx_fr_.pre_n + gqtor_rx_fr_.frame_body(kGqCallRung);
+		const int64_t need5 = gqtor_rx_fr_.pre_len(gq_call_rung()) + gqtor_rx_fr_.frame_body(gq_call_rung());
 		const int64_t minfast = gqtor_rx_fr_.pre_n + gqtor_rx_fr_.frame_body(6) + samples(0.2);
 		if (n_ - gqtor_scan_fed_ > int64_t(kRing) - need5) gqtor_scan_fed_ = n_ - (int64_t(kRing) - need5);
 		if (n_ - gqtor_scan_fed_ >= minfast && n_ - gqtor_scan_look_ >= samples(0.3)) {
@@ -255,7 +255,7 @@ void P2Station::gqtor_scan_poll()
 			for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
 			if (cnt > need5 + samples(0.5)) gqtor_scan_fed_ = n_ - need5;   // keep a whole SL5 frame of overlap
 			gqtor_scan_base_ = from;
-			std::vector<int> ids{kGqCallRung};
+			std::vector<int> ids{gq_call_rung()};
 			const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max);
 			for (int id : kGqAnsFast) if (std::find(mine.begin(), mine.end(), id) != mine.end()) ids.push_back(id);
 			auto job = [this, ids, snap = std::move(snap)]() {
@@ -266,20 +266,20 @@ void P2Station::gqtor_scan_poll()
 				const long need_min = gqtor_rx_fr_.pre_n + gqtor_rx_fr_.frame_body(6);
 				if (long(snap.size()) < need_min) return r;
 				signum::gqtor::chirp_search(snap, tmpl, te, gqtor_rx_fr_.pre_n, long(snap.size()) - need_min, best, off);
-				if (best < signum::gqtor::chirp_min() || off < 0) return r;
+				if ((best < signum::gqtor::chirp_min() || off < 0) && gqtor_rx_fr_.pre_reps(gq_call_rung()) <= 1) return r;   // a train: the full search below
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, ids, snap, 1);
 			};
 			if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
 			else {
 				const auto br = job();
-				for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, from + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id ? br.id : kGqCallRung)) break; }
+				for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, from + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id ? br.id : gq_call_rung())) break; }
 				if (!gqtor_scan_) return;
 			}
 		}
 		schedule(n_ + samples(0.1), EV_GQTOR_RX, -20, 0);
 		return;
 	}
-	const int64_t body = gqtor_rx_fr_.frame_body(kGqCallRung), need = gqtor_rx_fr_.pre_n + body;
+	const int64_t body = gqtor_rx_fr_.frame_body(gq_call_rung()), need = gqtor_rx_fr_.pre_len(gq_call_rung()) + body;
 	if (n_ - gqtor_scan_fed_ > int64_t(kRing) - need) gqtor_scan_fed_ = n_ - (int64_t(kRing) - need);
 	if (gqtor_scan_fed_ > n_) gqtor_scan_fed_ = n_;
 	// Look once a burst plus half a second has come in; keep one burst-length of overlap so a burst that
@@ -290,7 +290,7 @@ void P2Station::gqtor_scan_poll()
 		for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
 		gqtor_scan_fed_ = n_ - need;
 		gqtor_scan_base_ = from;
-		auto job = [this, snap = std::move(snap)]() { return signum::gqtor::find_decode_burst(gqtor_rx_fr_, kGqCallRung, snap, 1); };
+		auto job = [this, snap = std::move(snap)]() { return signum::gqtor::find_decode_burst(gqtor_rx_fr_, gq_call_rung(), snap, 1); };
 		if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
 		else {
 			const auto br = job();

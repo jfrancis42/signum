@@ -40,6 +40,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -601,12 +602,37 @@ public:
 	signum::gqtor::TextTx gqtor_stx_;      // the link's deflate stream, send side
 	signum::gqtor::TextRx gqtor_srx_;      // ...and receive side
 	bool gqtor_have_tx() const { return !gqtor_tx_pending_.empty() || !gqtor_plain_.empty(); }
-	size_t gqtor_framed() const { size_t f = 0; for (int x : gqtor_sent_len_) f += size_t(std::max(0, x)); return f; }
+	size_t gqtor_framed() const { size_t f = 0; for (int x : gqtor_sent_len_) f += size_t(std::max(0, gq_len(x))); return f; }
 	void gqtor_kick();                       // newly queued text or SI: one pending send kick (see send_text)
 	void gqtor_carry_txq();                  // at the switch: P3's unsent stream goes first in GQTor's queue, unchanged
 	void gqtor_pack() { if (!gqtor_plain_.empty()) { gqtor_stx_.pack(gqtor_plain_, gqtor_tx_pending_); gqtor_plain_.clear(); } }
 	std::string gqtor_tx_pending_;           // bytes queued to go out over GQTor (window base = byte 0)
-	std::deque<int> gqtor_sent_len_;         // byte length of each in-flight data frame, front = window base (so an ack erases exactly what that seq carried, not a fixed chunk)
+	std::deque<int> gqtor_sent_len_;         // byte length of each in-flight data frame, front = window base (so an ack erases exactly what that seq carried, not a fixed chunk); kGqSacked set: the peer holds it (selective repeat), not resent
+	// Selective repeat (2026-12-06). With go-back-N a block lost early in an 8 s burst threw away every block after
+	// it, decoded or not, and the sender resent them all: on slowly fading channels most lost bursts were a fade
+	// over a block or two. The receiver now keeps frames beyond a gap (gqtor_ooo_, by stream offset), delivers them
+	// when the gap fills, and reports the first range it holds past its ack (frame bytes 8-11); the sender marks the
+	// frames inside it and sends only the rest. The report rides only in an ack-only frame of full size (byte 0 bit
+	// 7 set, bytes 8-11), so a data frame keeps the 10-byte header: a 14-byte header on every frame cost 5-8 % on
+	// every channel, clean ones included (2026-12-06). No report in the short ACK (SL5-SL7b, few blocks a burst) or
+	// in a reply that carries data. GQTOR_NO_SR=1 (both ends): go-back-N, as before.
+	static constexpr int kGqSacked = 1 << 30;
+	static int gq_len(int x) { return x & ~kGqSacked; }
+	static bool gq_sr_on() { static const bool on = std::getenv("GQTOR_NO_SR") == nullptr; return on; }
+	std::map<uint32_t, std::string> gqtor_ooo_;   // the peer's frames received beyond a gap: absolute stream offset -> bytes
+	size_t gqtor_ooo_bytes_ = 0;
+	void gq_sack(uint32_t &s, uint32_t &e) const     // the first range held past our ack, [s, e); s == e: none
+	{
+		s = e = gqtor_rx_off_;
+		if (!gq_sr_on()) return;
+		for (const auto &kv : gqtor_ooo_) {
+			const uint32_t a = kv.first, b = kv.first + uint32_t(kv.second.size());
+			if (b <= gqtor_rx_off_) continue;
+			if (s == e) { s = std::max(a, gqtor_rx_off_ + 1); e = b; continue; }
+			if (a > e) break;
+			e = std::max(e, b);
+		}
+	}
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
 	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
 	bool gqtor_waiting_ = false;             // sent a frame, waiting for the peer's reply (drives retransmit)
@@ -639,15 +665,26 @@ public:
 	int64_t gqtor_rung_trial_until_ = 0;     // while > n_: trial-decode {gqtor_mode_, gqtor_rung_alt_}
 	bool gqtor_force_reply_ = false;         // a SWITCH arrived: reply (ack) at the new rung so the initiator hears us there
 	bool gqtor_switch_tested_ = false;       // GQTOR_SWITCH_TEST has fired its one-shot switch
-	// A GQTor frame: [0] seq (log only), [1-2] stream offset of its data (low 16 bits), [3-4] ack: stream bytes
-	// delivered (low 16 bits), [5] bit 7 estab | bits 6-5 kind | bits 4-0 length high, [6] rung advice (a SWITCH's
-	// target), [7] length low, data, crc16. 13-bit length: a frame may hold several LDPC codewords.
+	// A GQTor frame: [0] bit 7: a held-range report follows (ack-only frames), bits 6-0 seq (log only), [1-2] stream
+	// offset of its data (low 16 bits), [3-4] ack: stream bytes delivered (low 16 bits), [5] bit 7 estab | bits 6-5
+	// kind | bits 4-0 length high, [6] rung advice (a SWITCH's target), [7] length low, data, crc16. With the report:
+	// [8-9] [10-11] the first range of the peer's stream held past the ack, in place of data. 13-bit length: a frame
+	// may hold several LDPC codewords.
 	static constexpr int kGqHdr = 10;            // bytes per GQTor frame outside the data
+	static constexpr int kGqSackMin = 14;        // an ack-only frame carries the held-range report if it has this many bytes
 	static constexpr int kGqCallRung = 3;        // the direct GQTor call's CALL/ANSWER frames: SL5, one block
 	static constexpr uint16_t kGqCallCrcXor = 0x5A5A;   // ...with their CRC XORed by this, so never taken for data
 	enum : int { kGqData = 0, kGqSwitch = 1, kGqQrt = 2, kGqPing = 3 };   // kGqPing: an idle keepalive the peer must answer
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
 	void gq_head(std::vector<uint8_t> &p, uint32_t off) const { p[1] = uint8_t(off >> 8); p[2] = uint8_t(off); p[3] = uint8_t(gqtor_rx_off_ >> 8); p[4] = uint8_t(gqtor_rx_off_); }
+	// an ack-only frame of at least kGqSackMin bytes: add the held-range report when there is one
+	void gq_sack_put(std::vector<uint8_t> &p) const
+	{
+		if (int(p.size()) < kGqSackMin + 0) return;
+		uint32_t s, e; gq_sack(s, e);
+		if (s == e) return;
+		p[0] |= 0x80; p[8] = uint8_t(s >> 8); p[9] = uint8_t(s); p[10] = uint8_t(e >> 8); p[11] = uint8_t(e);
+	}
 	static uint8_t gq_flags(bool estab, int kind, int len) { return uint8_t((estab ? 0x80 : 0) | ((kind & 3) << 5) | ((len >> 8) & 0x1f)); }
 	static constexpr int kWindowMax = 40;
 	static constexpr int kCsDefers = 20;

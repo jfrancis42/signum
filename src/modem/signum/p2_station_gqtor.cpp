@@ -472,7 +472,7 @@ void P2Station::gqtor_send_switch(int64_t at)
 		return;
 	}
 	std::vector<uint8_t> payload(size_t(nbytes), 0x20);
-	payload[0] = uint8_t(gqtor_tx_base_);
+	payload[0] = uint8_t(gqtor_tx_base_ & 0x7f);
 	gq_head(payload, gqtor_tx_off_);
 	payload[5] = gq_flags(gqtor_estab_, kGqSwitch, 0);
 	payload[6] = uint8_t(gqtor_switch_to_);
@@ -529,13 +529,28 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// bytes and an ack erases exactly what that seq carried (the old fixed-cap erase lost freshly-typed bytes).
 	if (cap > 0 && gqtor_switch_to_ == 0) {
 		gqtor_pack();                              // newly typed text -> the stream's records (compressed when it pays)
-		int framed = 0; for (int n : gqtor_sent_len_) framed += n;
-		while (int(gqtor_sent_len_.size()) < W && framed < int(gqtor_tx_pending_.size())) {
+		int framed = 0, unsent = 0;                // unsent: frames the peer does not hold (selective repeat)
+		for (int n : gqtor_sent_len_) { framed += gq_len(n); if (!(n & kGqSacked)) unsent++; }
+		// Every frame marked held but the window not acknowledged: the report cannot be right (the gap's own
+		// frame is never held). Send them all again rather than nothing.
+		if (unsent == 0 && !gqtor_sent_len_.empty()) { for (int &n : gqtor_sent_len_) n = gq_len(n); unsent = int(gqtor_sent_len_.size()); }
+		while (unsent < W && framed < int(gqtor_tx_pending_.size())) {
 			const int take = std::min(cap, int(gqtor_tx_pending_.size()) - framed);
-			gqtor_sent_len_.push_back(take); framed += take;
+			gqtor_sent_len_.push_back(take); framed += take; unsent++;
 		}
 	}
-	const int nf = std::max(1, int(gqtor_sent_len_.size()));   // >=1 so an idle burst still carries the ack
+	// The frames this burst carries: (index from the window base, byte offset from it), skipping those the peer
+	// holds.
+	std::vector<std::pair<int, int>> sendf;
+	{
+		int o = 0;
+		for (size_t c = 0; c < gqtor_sent_len_.size(); c++) {
+			const int x = gqtor_sent_len_[c];
+			if (!(x & kGqSacked) && int(sendf.size()) < W) sendf.push_back({int(c), o});
+			o += gq_len(x);
+		}
+	}
+	const int nf = std::max(1, int(sendf.size()));   // >=1 so an idle burst still carries the ack
 	// Nothing to send but the ack: the short ACK frame, when the peer decodes it (it advertised it and has
 	// heard us, so it is detecting per burst) and it is shorter than a frame at this rung (SL5-SL7b; from SL8 up
 	// a data block is already shorter).
@@ -549,18 +564,19 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	}
 	std::vector<std::vector<uint8_t>> infos;
 	infos.reserve(size_t(nf));
-	int off = 0;
 	for (int j = 0; j < nf; j++) {
 		std::vector<uint8_t> payload(size_t(tnb), 0x20);
-		payload[0] = uint8_t(gqtor_tx_base_ + j);        // seq of this data chunk (window base + j; log only)
-		const int nd = (j < int(gqtor_sent_len_.size())) ? gqtor_sent_len_[size_t(j)] : 0;
+		const int ci = j < int(sendf.size()) ? sendf[size_t(j)].first : int(gqtor_sent_len_.size());
+		const int off = j < int(sendf.size()) ? sendf[size_t(j)].second : int(gqtor_framed());
+		payload[0] = uint8_t((gqtor_tx_base_ + ci) & 0x7f);   // seq of this data chunk (window base + its index; log only)
+		const int nd = j < int(sendf.size()) ? gq_len(gqtor_sent_len_[size_t(ci)]) : 0;
 		gq_head(payload, gqtor_tx_off_ + uint32_t(off));  // this chunk's stream offset + our ack
 		gqtor_tx_hi_ = std::max(gqtor_tx_hi_, gqtor_tx_off_ + uint32_t(off + nd));
 		payload[5] = gq_flags(gqtor_estab_, (gqtor_ping_ && nd == 0) ? kGqPing : kGqData, nd);   // bit7 = "I have heard you" (established)
 		payload[6] = uint8_t(gqtor_rx_advice_ | (gqtor_want_dense_ ? 0x80 : 0));   // the rung we advise the peer to send at (0 = no advice); bit 7: send dense pilots
 		payload[7] = uint8_t(nd & 0xff);
 		for (int i = 0; i < nd; i++) payload[size_t(kGqHdr - 2 + i)] = uint8_t(gqtor_tx_pending_[size_t(off + i)]);
-		off += nd;
+		if (nd == 0 && txid != signum::gqtor::kAckId && gq_sr_on()) gq_sack_put(payload);   // ack-only: what we hold past the gap
 		const uint16_t crc = crc16_ccitt_reflected(payload.data(), size_t(tnb - 2));
 		payload[size_t(tnb - 2)] = uint8_t(crc >> 8);
 		payload[size_t(tnb - 1)] = uint8_t(crc & 0xff);
@@ -612,7 +628,7 @@ void P2Station::gqtor_qrt()
 		std::vector<std::vector<uint8_t>> infos;
 		for (int r = 0; r < 3; r++) {
 			std::vector<uint8_t> p(size_t(nbytes), 0x20);
-			p[0] = uint8_t(gqtor_tx_base_);
+			p[0] = uint8_t(gqtor_tx_base_ & 0x7f);
 			gq_head(p, gqtor_tx_off_);
 			p[5] = gq_flags(gqtor_estab_, kGqQrt, 0);
 			p[6] = 0; p[7] = 0;
@@ -668,9 +684,9 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			gqtor_acked_bytes_ += a;
 			uint32_t left = a;
 			while (left > 0 && !gqtor_sent_len_.empty()) {
-				const uint32_t n = uint32_t(gqtor_sent_len_.front());
+				const uint32_t n = uint32_t(gq_len(gqtor_sent_len_.front()));
 				if (n <= left) { left -= n; gqtor_sent_len_.pop_front(); gqtor_tx_base_++; gqtor_clean_run_++; }   // rung-adaptation signal: a frame acked cleanly
-				else { gqtor_sent_len_.front() = int(n - left); left = 0; }
+				else { gqtor_sent_len_.front() = int(n - left); left = 0; }   // its unacked tail: not known to be held
 			}
 			gqtor_retx_run_ = 0;                           // window progress: clear the no-progress retransmit run
 			gqtor_noack_run_ = 0;
@@ -706,6 +722,21 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 				if (gqtor_loss_cap_ == 0) gqtor_loss_at_ = 0;
 			}
 			gqtor_last_progress_ = n_; gqtor_stall_resets_ = 0;   // watchdog: the send window advanced (genuine progress clears the dead-link counter)
+		}
+	}
+	// Selective repeat: the range the peer holds past its ack. The frames wholly inside it are not sent again.
+	if (gq_sr_on() && kind == kGqData && lenfield == 0 && (pseq & 0x80) && nbytes >= kGqSackMin) {
+		const uint32_t base = gqtor_tx_off_, held = gqtor_tx_hi_ - gqtor_tx_off_;
+		const uint32_t rs = uint16_t(uint16_t((by[8] << 8) | by[9]) - uint16_t(base));
+		const uint32_t re = uint16_t(uint16_t((by[10] << 8) | by[11]) - uint16_t(base));
+		if (rs > 0 && rs < re && re <= held) {
+			uint32_t o = 0; int marked = 0;
+			for (int &x : gqtor_sent_len_) {
+				const uint32_t L = uint32_t(gq_len(x));
+				if (!(x & kGqSacked) && L > 0 && o >= rs && o + L <= re) { x |= kGqSacked; marked++; }
+				o += L;
+			}
+			if (marked) log("[gqtor] peer holds " + std::to_string(re - rs) + " bytes past its ack: " + std::to_string(marked) + " frame(s) not resent");
 		}
 	}
 	gqtor_waiting_ = !gqtor_sent_len_.empty();
@@ -769,14 +800,12 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	}
 	const int len = std::min(cap, lenfield);
 	if (len > 0) gqtor_rx_data_seen_ = true;        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals
-	// deliver the peer's data only in order (go-back-N); len==0 is an ack-only / keepalive frame
+	// Deliver the peer's data in stream order. A frame starting at or before what we have delivered and reaching
+	// past it gives its new part; one wholly delivered is a duplicate. One starting beyond it (a gap: an earlier
+	// frame was lost) is kept (selective repeat) and delivered when the gap fills; with GQTOR_NO_SR it is dropped
+	// and go-back-N resends it. len==0 is an ack-only / keepalive frame.
 	bool delivered = false;
-	// Deliver by stream offset: a frame starting at or before what we have delivered and reaching past it gives
-	// its new part; one wholly delivered is a duplicate; one starting beyond it (a gap: an earlier frame was
-	// lost) is dropped, and go-back-N resends from our ack.
-	const int ahead = int(int16_t(uint16_t(poff - uint16_t(gqtor_rx_off_))));   // >0: a gap; <=0: -ahead bytes already held
-	if (len > 0 && ahead <= 0 && -ahead < len) {
-		std::string w; for (int i = -ahead; i < len; i++) w += char(by[size_t(kGqHdr - 2 + i)]);
+	auto deliver = [&](const std::string &w) {
 		gqtor_rx_off_ += uint32_t(w.size());
 		const std::string raw = gqtor_srx_.feed(w); // the stream's records -> the run-length-coded stream (inflated as it arrives)
 		const size_t base = rx_.size();
@@ -785,10 +814,31 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		for (auto &e : rle_.si.ext_done) if (si_rx_.size() < 16) si_rx_.push_back({base + e.pos, std::move(e.body)});   // our 'X' SIs: encryption, signing, the marker (host layer)
 		rle_.si.ext_done.clear();
 		std::string show; for (char c : t) show += (uint8_t(c) >= 32 && uint8_t(c) < 127) ? c : '?';
-		log("[gqtor] RX text (seq " + std::to_string(pseq) + "): \"" + show + "\"");
+		log("[gqtor] RX text (seq " + std::to_string(pseq & 0x7f) + "): \"" + show + "\"");
 		gqtor_rx_next_++;
 		delivered = true;
 		gqtor_last_progress_ = n_; gqtor_stall_resets_ = 0;   // watchdog: new in-order data delivered (genuine progress clears the dead-link counter)
+	};
+	const int ahead = int(int16_t(uint16_t(poff - uint16_t(gqtor_rx_off_))));   // >0: a gap; <=0: -ahead bytes already held
+	if (len > 0 && ahead <= 0 && -ahead < len) {
+		std::string w; for (int i = -ahead; i < len; i++) w += char(by[size_t(kGqHdr - 2 + i)]);
+		deliver(w);
+		// the gap may be filled now: deliver what was kept beyond it, in order
+		while (!gqtor_ooo_.empty()) {
+			auto it = gqtor_ooo_.begin();
+			const uint32_t a = it->first, b = a + uint32_t(it->second.size());
+			if (a > gqtor_rx_off_) break;
+			std::string rest = b > gqtor_rx_off_ ? it->second.substr(size_t(gqtor_rx_off_ - a)) : std::string();
+			gqtor_ooo_bytes_ -= it->second.size();
+			gqtor_ooo_.erase(it);
+			if (!rest.empty()) deliver(rest);
+		}
+	} else if (len > 0 && ahead > 0 && gq_sr_on() && ahead < 30000) {
+		const uint32_t a = gqtor_rx_off_ + uint32_t(ahead);
+		std::string w; for (int i = 0; i < len; i++) w += char(by[size_t(kGqHdr - 2 + i)]);
+		auto it = gqtor_ooo_.find(a);
+		if (it == gqtor_ooo_.end() && gqtor_ooo_bytes_ + w.size() <= 65536) { gqtor_ooo_bytes_ += w.size(); gqtor_ooo_.emplace(a, std::move(w)); }
+		else if (it != gqtor_ooo_.end() && it->second.size() < w.size() && gqtor_ooo_bytes_ - it->second.size() + w.size() <= 65536) { gqtor_ooo_bytes_ += w.size() - it->second.size(); it->second = std::move(w); }
 	}
 	// front panel Traffic/Error: a decoded GQTor frame is a good check, so show green while data arrives and
 	// neutral on an ack-only/keepalive — never leave the stale P3 red (2) that the switch froze on the slave.

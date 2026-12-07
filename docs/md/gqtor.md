@@ -269,6 +269,20 @@ deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
   frame re-cut for a new rung can never be mistaken for an old one, and an overlap
   delivers only the new part. (Counting frames instead corrupted text when acks were
   lost to fading.)
+- **Selective repeat** (2026-12-06). A frame that arrives past a lost one is kept,
+  and delivered once the gap is filled. In its ack the receiver reports the first
+  range it holds past the gap, and the sender sends only the frames outside it. Until
+  then the ARQ was go-back-N: a block lost early in an 8 s burst threw away every
+  block after it, decoded or not, and the sender sent them all again. The report rides
+  only in an ack that carries no data and is a full frame at its level (from SL8 up;
+  the short ACK below SL8 has no room for it), flagged by the top bit of the frame's
+  first byte, so data frames keep their 10-byte header. `GQTOR_NO_SR=1` on both ends
+  restores go-back-N. Measured against go-back-N (6 runs each, simulator, PEP S/N):
+  quiet rural 15/20/25 dB +4/+18/+1 %, residential 25 dB +15 % (3 of 6 runs
+  delivered all the text, against 1), polar flutter 25 dB +7 %, clean unchanged. With
+  6 runs, differences under about 10 % on the fading channels are within the spread.
+  A first version put the report in every frame's header (14 bytes): that cost 5-8 %
+  on every channel, clean ones included.
 - **Compression.** Text is sent as one zlib deflate stream for the whole link, so
   later text is compressed against earlier text. English shrinks to about a third
   (GPL-3: 0.34). Short typed lines go uncompressed, since a flush costs about 5 bytes.
@@ -535,6 +549,11 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
   steady lost 8-27 % on quiet rural, because the steadiness test (pilot coherence, a
   flat band) also passes on a slowly fading channel; clean channels gained 0-2 %. Left at
   2 dB.
+- `GQTOR_MISS=99` (the expected level decodes past any number of failed blocks
+  instead of stopping after 2): halves the bursts that deliver nothing on quiet
+  rural, but with or without selective repeat throughput moved -11 to +12 % with no
+  pattern (6 runs each). Left at 2. `GQTOR_LENIENT2=1` (the advised level as lenient
+  as the expected one) likewise showed nothing outside the spread.
 - **SL7b re-checked** (6 runs each, 2026-12-06 afternoon): with it against without,
   clean 10 dB +19 %, clean 14 dB +2.5 %, quiet rural 15 dB -2 % (within the spread),
   quiet rural 20 dB +19 %. It stays.

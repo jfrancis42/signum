@@ -86,8 +86,9 @@ public:
 	}
 
 	// number of samples in a frame (chirp + codec body) for a mode-id
-	// A block's length in samples. Memoised: computing it modulates a whole dummy block, and the receiver asks
-	// for every agreed rung on every poll (per-burst detection) — uncached that took a full core, 2026-12-05.
+	// A block's length in samples (Codec::block_len: from the layout, no encoding). Memoised: the receiver asks
+	// for every agreed rung on every poll (per-burst detection). It used to modulate a whole dummy block, which
+	// uncached took a full core (2026-12-05) and, the first time, stalled the audio thread 300 ms (2026-12-06).
 	// pilotP: 0 = the rung's own pilot spacing, Codec::kDenseP = the dense one (a longer block).
 	int frame_body(int id, int pilotP = 0)
 	{
@@ -582,7 +583,10 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		const int id = c.first, P = c.second;
 		const long body = fr.frame_body(id, P);
 		if (body <= 0 || start + body > long(buf.size())) continue;
-		const bool lenient = ci < 2 && c.first == cand[0].first;
+		// GQTOR_LENIENT2=1 (A/B): the second most likely rung (the one this receiver advised: where a sender that
+		// steps up goes) decodes past failed blocks too.
+		static const bool lenient2 = std::getenv("GQTOR_LENIENT2") != nullptr;
+		const bool lenient = (ci < 2 && c.first == cand[0].first) || (lenient2 && ids.size() > 1 && c.first == ids[1]);
 		long pos = start, end = start;
 		int miss = 0; bool missed = false;
 		const bool chase = cm && lenient && pass == 0;

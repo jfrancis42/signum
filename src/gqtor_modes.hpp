@@ -30,7 +30,65 @@ struct ModeDef {
 	const char *name;      // human label
 	int cws = 1;           // LDPC codewords per block, sharing one pilot grid (Phy::encode's K)
 	int pilot = 6;         // a pilot symbol after every `pilot` data symbols (fewer = tracks faster fading)
+	// M-FSK floor rungs (gqtor_mfsk.hpp, S/N idea 5, 2026-12-07): fsk_n > 0 = one tone at a time, detection window
+	// fsk_n samples (tone spacing 9600 / fsk_n Hz), guard fsk_g, fsk_m tones; `code` picks the LDPC (Codec). OFDM: 0.
+	int fsk_n = 0, fsk_g = 0, fsk_m = 0, fsk_sync = 16;
+	char code = 0;
 };
+inline bool is_fsk(const ModeDef &m) { return m.fsk_n > 0; }
+
+// GQTOR_MFSK=1 (both ends; off by default until measured): the M-FSK floor rungs MF1-MF5 take the place of the
+// OFDM SL1-SL4 at the bottom of the ladder, are advertised and usable by the ARQ, and the direct call
+// goes at the floor (compact CALL/ANSWER). Without it every rung, frame and call is as before.
+inline bool mfsk_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK"); return e && std::atoi(e) != 0; }(); return v; }
+
+// The M-FSK floor rungs (GQTOR_MFSK=1), slowest first; profile "floor". Chosen by the single-block sweeps of
+// 2026-12-07 (wip/snr-results/idea-5.md); the 90 % points are noise in dB against the transmit peak, white noise,
+// 100 blocks a point, each block found by Mfsk::acquire (no preamble). 16 tones a symbol, guard = window / 4.
+constexpr int kMfRungs = 5, kMfFirstId = 17;
+inline std::vector<ModeDef> mfsk_rungs()
+{
+	// Block info rates (info bits / block time): MF1 7 bit/s -18.4 dB (rate 1/4 n720, N1024: 9.4 Hz tones, the
+	// deepest: JS8-Normal depth, 2026-12-07 owner decision), MF2 18 bit/s -14.6 (rate 1/3 n540), MF3 56 bit/s
+	// -10.7, MF4 113 bit/s -7.6, MF5 226 bit/s -3.3 (rate 1/2 n1008). OFDM SL5 (315 bit/s) decodes 90 % at about
+	// +1 dB on the same scale through the receiver (-1.9 at perfect timing with its peaks clipped 3.5 dB).
+	ModeDef z{17, 1, 7, 4, 1.0 / 4, "floor", "MF1 M-FSK 7 bit/s"};    z.fsk_n = 1024; z.fsk_g = 256; z.fsk_m = 16; z.code = 'f';
+	ModeDef a{18, 1, 15, 4, 1.0 / 3, "floor", "MF2 M-FSK 18 bit/s"};  a.fsk_n = 512; a.fsk_g = 128; a.fsk_m = 16; a.code = 't';
+	ModeDef b{19, 1, 30, 4, 1.0 / 2, "floor", "MF3 M-FSK 56 bit/s"};  b.fsk_n = 256; b.fsk_g = 64;  b.fsk_m = 16; b.code = 'h';
+	ModeDef c{20, 1, 60, 4, 1.0 / 2, "floor", "MF4 M-FSK 113 bit/s"}; c.fsk_n = 128; c.fsk_g = 32;  c.fsk_m = 16; c.code = 'h';
+	ModeDef d{21, 1, 120, 4, 1.0 / 2, "floor", "MF5 M-FSK 226 bit/s"}; d.fsk_n = 64; d.fsk_g = 16;  d.fsk_m = 16; d.code = 'h';
+	return {z, a, b, c, d};
+}
+// MF number (1-5) of a floor rung id, 0 for anything else
+inline int mf_number(int id) { return mfsk_on() && id >= kMfFirstId && id < kMfFirstId + kMfRungs ? id - kMfFirstId + 1 : 0; }
+// Two more frames per M-FSK rung, on the rung's own tones, never on the ladder (implied by their rung):
+//  - its ACK (id = rung + 5): 64 info bits (the compact header and CRC, no data), rate 1/5 n320 (MF1: 1/7 n448),
+//    8 sync symbols; about 60 % of the old 128-bit short frame's time and as deep (idea-5.md, "the ack frame")
+//  - its CALL frame (id = rung + 10): 128 info bits, rate 1/4 n512, 8 sync: the compact CALL/ANSWER
+constexpr int kFskAckOff = 5, kFskCallOff = 10;
+inline bool is_fsk_ack(int id) { return mfsk_on() && id >= kMfFirstId + kFskAckOff && id < kMfFirstId + kFskAckOff + kMfRungs; }
+inline bool is_fsk_call(int id) { return mfsk_on() && id >= kMfFirstId + kFskCallOff && id < kMfFirstId + kFskCallOff + kMfRungs; }
+inline bool is_fsk_short(int id) { return is_fsk_ack(id) || is_fsk_call(id); }   // either: not a rung
+// the rung an M-FSK ack or call frame belongs to (the id itself for anything else)
+inline int fsk_rung_of(int id) { return is_fsk_ack(id) ? id - kFskAckOff : is_fsk_call(id) ? id - kFskCallOff : id; }
+inline const ModeDef *fsk_short_mode(int id)
+{
+	if (!mfsk_on()) return nullptr;
+	static const std::vector<ModeDef> v = [] {
+		std::vector<ModeDef> o;
+		// MF1's ack is rate 1/7 (n448): rate 1/5 left it 0.1 dB short of MF1's data (-18.3 against -18.4)
+		for (ModeDef m : mfsk_rungs()) { m.code = std::getenv("GQTOR_MFSK_ACK_OLD") ? 'S' : m.id == kMfFirstId ? 'C' : 'B';   /* A/B: the old 128-bit short frame */ m.id += kFskAckOff; m.fsk_sync = 8; m.name = "MF ack"; m.profile = "general"; o.push_back(m); }
+		for (ModeDef m : mfsk_rungs()) { m.id += kFskCallOff; m.code = 'S'; m.fsk_sync = 8; m.name = "MF call"; m.profile = "general"; o.push_back(m); }
+		return o;
+	}();
+	for (const auto &m : v) if (m.id == id) return &m;
+	return nullptr;
+}
+
+// GQMin N (2026-12-07 owner decision): the slowest M-FSK rung this station advertises, MF N (1-5; 6 = none, the
+// ladder starts at SL5). Default MF3 (56 bit/s): an NMS-style station should not sit on a level that takes half an
+// hour for an email; MF1/MF2 are enabled by hand for emergency traffic. Both ends' ranges intersect (agree).
+constexpr int kGqMinDefault = 3, kGqMinNone = 6;
 
 // The registry (append-only). Matches the ladder in wip docs' gqtor-phy-design §2.
 inline const std::vector<ModeDef> &registry()
@@ -38,11 +96,12 @@ inline const std::vector<ModeDef> &registry()
 	// Vector order IS the SL ordering (SL1 = slowest/deepest = index 0), so throughput-ascending. ids are the
 	// stable append-only keys and need not be in order: ids 11/12 are the newest rungs but, being the deepest,
 	// sit at the front. Floors from the 2026-12-03 BPSK/2-carrier/50-baud sweep; rate alone saturates ~-20 dB.
-	static const std::vector<ModeDef> r = {
-		{12, 2, 50, 1, 1.0 / 24, "weak", "SL1 floor ~-20dB"},
-		{11, 2, 50, 1, 1.0 / 12, "weak", "SL2 deep ~-19dB"},
-		{1, 2, 50, 1, 1.0 / 6, "weak", "SL3 robust ~-16dB"},
-		{2, 4, 100, 1, 1.0 / 4, "weak", "SL4 robust"},
+	static const std::vector<ModeDef> r = [] {
+	std::vector<ModeDef> v;
+	if (mfsk_on()) v = mfsk_rungs();
+	else v = {ModeDef{12, 2, 50, 1, 1.0 / 24, "weak", "SL1 floor ~-20dB"}, ModeDef{11, 2, 50, 1, 1.0 / 12, "weak", "SL2 deep ~-19dB"},
+	          ModeDef{1, 2, 50, 1, 1.0 / 6, "weak", "SL3 robust ~-16dB"}, ModeDef{2, 4, 100, 1, 1.0 / 4, "weak", "SL4 robust"}};
+	const std::vector<ModeDef> ofdm = {
 		// SL5-SL10 use the whole band (22 carriers) since 2026-12-05. Measured through the burst decoder (30 blocks
 		// a point, white noise and residential fading): with only 8-18 carriers a fade took out much of a block —
 		// the old 8-carrier SL5 was LESS reliable under fading than the faster SL6 — and the narrow rungs left band
@@ -68,6 +127,9 @@ inline const std::vector<ModeDef> &registry()
 		{13, 22, 100, 8, 3.0 / 4, "fast", "SL13 256-QAM", 4},
 		{14, 22, 100, 8, 0.85, "fast", "SL14 256-QAM top", 4},
 	};
+	v.insert(v.end(), ofdm.begin(), ofdm.end());
+	return v;
+	}();
 	return r;
 }
 
@@ -104,11 +166,13 @@ inline bool short_ack_on() { static const bool on = std::getenv("GQTOR_NO_SHORTA
 inline int sl_number(size_t i)
 {
 	const auto &r = registry();
+	if (i < r.size() && mf_number(r[i].id)) return mf_number(r[i].id);   // a floor rung: its MF number
 	int sl = 0;
 	for (size_t j = 0; j <= i && j < r.size(); j++) if (j == 0 || !steady_only(r[j].id)) sl++;
-	return sl;
+	return mfsk_on() ? sl - (kMfRungs - 4) : sl;   // the OFDM rungs keep their SL numbers (SL5 is SL5 above MF1-MF5)
 }
-inline std::vector<int> supported_ids(int max_sl = 0)
+// min_mf (GQMin): the slowest M-FSK rung advertised (MF min_mf; 6 = none). Like max_sl, applied to what we advertise.
+inline std::vector<int> supported_ids(int max_sl = 0, int min_mf = kGqMinDefault)
 {
 	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
 	const bool no7b = std::getenv("GQTOR_NO_7B") != nullptr;   // A/B: leave the steady-only rungs out
@@ -116,7 +180,7 @@ inline std::vector<int> supported_ids(int max_sl = 0)
 	std::vector<int> v;
 	for (size_t i = 0; i < r.size(); i++)
 		if ((weak || std::strcmp(r[i].profile, "weak") != 0) && (max_sl <= 0 || sl_number(i) <= max_sl)
-		    && !(no7b && steady_only(r[i].id))) v.push_back(r[i].id);
+		    && !(no7b && steady_only(r[i].id)) && !(mf_number(r[i].id) && mf_number(r[i].id) < min_mf)) v.push_back(r[i].id);
 	if (short_ack_on()) v.push_back(kAckId);
 	return v;
 }
@@ -128,7 +192,7 @@ inline int min_max_sl()
 	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
 	const auto &r = registry();
 	for (size_t i = 0; i < r.size(); i++)
-		if (weak || std::strcmp(r[i].profile, "weak") != 0) return sl_number(i);
+		if ((weak || std::strcmp(r[i].profile, "weak") != 0) && !mf_number(r[i].id)) return sl_number(i);   // GQMax caps the OFDM rungs
 	return sl_number(r.size() - 1);
 }
 
@@ -154,6 +218,7 @@ inline const ModeDef *mode(int id)
 {
 	for (const auto &m : registry()) if (m.id == id) return &m;
 	if (id == kAckId) return &ack_mode();
+	if (const ModeDef *f = fsk_short_mode(id)) return f;
 	return nullptr;
 }
 
@@ -219,9 +284,17 @@ inline const RungSnr *rung_snr(int id)
 		{13.0, 5.2},                                    // SL8  (clipped 6 dB)
 		{17.5, 5.9},                                    // SL9
 	};
-	const int i = rung_index(id);
+	// The M-FSK floor rungs (GQTOR_MFSK): need = about the 90-99 % point of the single-block sweep (noise against the
+	// peak); offset = -10 log10(N / 4): the decoder reports the per-symbol Es/N0 of the decoded tones,
+	// which is the noise-to-peak ratio plus 10 log10(N / 4) on white noise (measured within 0.2 dB).
+	static const RungSnr tf[] = { {-17.5, -24.1}, {-13.5, -21.1}, {-10.0, -18.1}, {-7.0, -15.1}, {-3.0, -12.0} };
+	id = fsk_rung_of(id);                               // a rung's ack/call frame reads its channel like the rung (same tones)
+	if (mf_number(id)) return &tf[mf_number(id) - 1];
+	const int ri = rung_index(id);
+	int i = ri;
+	if (mfsk_on() && i >= kMfRungs) i -= kMfRungs - 4;  // the tables below keep the four slots of SL1-SL4
 	if (i < 0 || i >= int(sizeof t / sizeof t[0])) return nullptr;
-	if (i < int(sizeof tc / sizeof tc[0]) && registry()[size_t(i)].carriers >= 8 && registry()[size_t(i)].bits <= clip_top_bits()) return &tc[i];
+	if (i < int(sizeof tc / sizeof tc[0]) && registry()[size_t(ri)].carriers >= 8 && registry()[size_t(ri)].bits <= clip_top_bits()) return &tc[i];
 	return &t[i];
 }
 // The fastest rung in `ids` that a block measured at `snr_db` on rung `at` says the channel will hold, with

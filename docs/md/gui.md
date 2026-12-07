@@ -292,6 +292,7 @@ Each card says when its settings apply:
 | Callsign | `MYcall`, `--call` | a call sign | N0CALL |
 | Highest level | `MYLevel`, `--mylevel` | P1, P2, P3, GQTor (4): the highest mode offered or accepted | P3 |
 | GQTor fastest rung | `GQMax` | 0 (no cap) or SL5-SL14: the fastest GQTor rung offered, from the next link | 0 |
+| GQTor slowest rung | `GQMIn`, `--gqtor-min` | MF1-MF5, or 6 = none (the ladder starts at SL5): the slowest GQTor rung offered and called at, from the next link (with `GQTOR_MFSK=1`) | 3 (MF3) |
 | Compression | `MOde` | ASCII, Huffman, PMC | PMC |
 | Tones (Hz) | `TOnes`, `MARk`, `SPAce`, `--tones` | 300-3000; **TONES 4** = 1400 / 1600 Hz, the standard | 1400 / 1600 |
 | Connect text | `CMsg` | 0-2: the text sent when we are called and the link is P3; 0 = none | 1 |

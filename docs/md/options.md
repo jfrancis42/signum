@@ -12,6 +12,7 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 |---|---|---|
 | `--call CALL` | `N0CALL` | your call sign (MYcall) |
 | `--mylevel 1\|2\|3\|4` | 3 | the highest mode: P1, P2, P3, or 4 = P3 + GQTor (Signum-to-Signum, ALPHA) (MYLevel) |
+| `--gqtor-min N` | 3 | the slowest GQTor rung offered and called at (GQMIn): the M-FSK floor rung MF N, 1-5 (MF1 about 7 bit/s, the deepest); 6 = none, the ladder starts at SL5. Only with the developer switch `GQTOR_MFSK=1` ([GQTor](gqtor.md#enabling-it)) |
 | `--tones LO,HI` | `1400,1600` | the FSK tone pair (TONES 4) |
 | `--listen [on\|off]` | on | Listen mode at start (Listen): other stations' links decoded and shown while idle, as on the reference unit; `off` saves CPU ([Modes](modes.md#listen-mode-monitoring)); a bare `--listen` is `on` |
 | `--allow-calls LIST` | (any) | answer **incoming** calls only from these stations: a comma-separated list of call signs (the SSID is ignored, so `N0ABC` matches `N0ABC-7`). A call from any other station is answered (the modem has by then) and the link is dropped at once, logged `[allow] ... refused`. Empty (the default) answers any caller. Your own outgoing calls are never affected. A simple gate for an unattended, internet-reachable station |

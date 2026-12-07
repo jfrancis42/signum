@@ -56,9 +56,14 @@ public:
 	// nothing). With perfect timing those rungs decode at 8 dB of noise over the peak while their single chirp was
 	// found only to ~5 dB over it. GQTOR_TRAIN=R (both ends; 1 = off, the default) until measured.
 	static int train_reps() { static const int v = [] { const char *e = std::getenv("GQTOR_TRAIN"); return e ? std::max(1, std::atoi(e)) : 1; }(); return v; }
-	int pre_reps(int id) const { const ModeDef *m = mode(id); return m && std::strcmp(m->profile, "weak") == 0 ? train_reps() : 1; }   // SL1-SL4
+	// The M-FSK floor rungs do not need the chirp: the receiver finds a block from its own sync symbols
+	// (fsk_decode_burst), which beat a 4-chirp train by ~1 dB at the slowest rung and do not lose it to a 100 Hz
+	// offset (idea-5 results). One chirp stays in front (the receiver's burst capture and line memory use it);
+	// GQTOR_FLOOR_TRAIN=R sends a train of R for comparison.
+	static int floor_train() { static const int v = [] { const char *e = std::getenv("GQTOR_FLOOR_TRAIN"); return e ? std::max(1, std::atoi(e)) : 1; }(); return v; }
+	int pre_reps(int id) const { const ModeDef *m = mode(id); return !m ? 1 : is_fsk(*m) ? floor_train() : std::strcmp(m->profile, "weak") == 0 ? train_reps() : 1; }   // SL1-SL4, MF rungs
 	long pre_len(int id) const { return long(pre_n) * pre_reps(id); }
-	long pre_max() const { return long(pre_n) * train_reps(); }   // the longest preamble any rung may have (link timers)
+	long pre_max() const { return long(pre_n) * std::max(train_reps(), mfsk_on() ? floor_train() : 1); }   // the longest preamble any rung may have (link timers)
 
 	// the linear-chirp preamble (unit amplitude)
 	std::vector<float> chirp() const
@@ -547,8 +552,84 @@ struct ChaseMemory {
 	void add(int id, std::vector<double> llr) { e.push_back({id, std::move(llr)}); while (e.size() > kMax) e.pop_front(); }
 	static bool on() { static const bool o = [] { const char *v = std::getenv("GQTOR_CHASE"); return !v || std::atoi(v) != 0; }(); return o; }
 };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
+// One burst at an M-FSK floor rung (2026-12-07, S/N floor redesign): no chirp needed. The first block is found from
+// its own sync symbols anywhere in the buffer (Mfsk::acquire: the K best starts, GQTOR_MFSK_TOPK, default 3, each
+// judged by the LDPC and `valid`, the frame CRC); the blocks after it follow at a block length, each searched
+// +-40 samples (clock drift) around the first one's frequency. The strongest failed candidate's soft bits go to
+// the chase memory, and a later copy is tried with each.
+inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float> &fb, int maxblocks,
+                                     const std::function<bool(const std::vector<uint8_t> &, int)> &valid, ChaseMemory *cm,
+                                     std::vector<::gqtor::Mfsk::AcqGrid> *grids = nullptr)
+{
+	DecodedBurst r; r.id = id;
+	const ModeDef *m = mode(id);
+	if (!m || !is_fsk(*m)) return r;
+	const ::gqtor::Mfsk phy = Codec::fsk_phy(*m);
+	const int ncoded = fr.codec.code_n(id);
+	const long fbody = fr.frame_body(id);
+	if (fbody <= 0 || ncoded <= 0 || long(fb.size()) < fbody) return r;
+	static const int K = [] { const char *e = std::getenv("GQTOR_MFSK_TOPK"); return e ? std::max(1, std::atoi(e)) : 3; }();
+	static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr;
+	// the spectrogram is shared by every candidate with the same window length (a rung and its short frame)
+	const ::gqtor::Mfsk::AcqGrid *gp = nullptr;
+	if (grids) {
+		for (const auto &g : *grids) if (g.N == phy.N && g.ny == long(fb.size())) gp = &g;
+		if (!gp) { grids->push_back(phy.grid(fb.data(), long(fb.size()), 0, phy.fmax)); gp = &grids->back(); }
+	}
+	const auto cs = gp ? phy.acquire(ncoded, *gp, K) : phy.acquire(ncoded, fb.data(), long(fb.size()), 0, long(fb.size()), phy.fmax, K);
+	if (bd) { double e = 0; for (float v : fb) e += double(v) * v; std::fprintf(stderr, "[blk] fsk id %d: buffer %zu, block %ld, %zu candidates, best score %.2f, rms %.1f\n", id, fb.size(), fbody, cs.size(), cs.empty() ? 0.0 : cs[0].score, std::sqrt(e / double(std::max<size_t>(1, fb.size())))); }
+	std::vector<const std::vector<double> *> prior;
+	if (cm) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
+	double fc = 0; long pos = -1;
+	std::vector<double> fail_llr;
+	for (size_t ci = 0; ci < cs.size(); ci++) {
+		if (cs[ci].score < 1.0) break;                     // silence (our own muted receiver): nothing to decode
+		double foff = 0, sy = 0; long found = cs[ci].start;
+		auto o = fr.codec.decode_fsk(id, fb.data(), long(fb.size()), cs[ci].start, phy.acq_step() + 2, cs[ci].foff, phy.spacing() / 4 * 1.5, foff, found,
+		                             cm && !prior.empty() ? &prior : nullptr, cm != nullptr, &sy);
+		const bool good = o.ok && (!valid || valid(o.info, id));
+		if (bd) std::fprintf(stderr, "[blk] fsk id %d cand %zu score %.2f ok %d good %d esn0 %.1f foff %.1f at %ld\n", id, ci, cs[ci].score, int(o.ok), int(good), o.snr_db, foff, found);
+		if (good) {
+			if (o.chase >= 0) {
+				const std::vector<double> *used = prior[size_t(o.chase)];
+				for (auto it = cm->e.begin(); it != cm->e.end(); ++it) if (&it->llr == used) { cm->e.erase(it); break; }
+				r.chased++;
+			}
+			Decoded d; d.ok = true; d.info = o.info; d.consumed = found + fbody; d.corr = cs[ci].score; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob; d.idx = 0;
+			r.blocks.push_back(std::move(d)); r.corr = cs[ci].score;
+			fc = foff; pos = found + fbody; r.cfo = foff;
+			break;
+		}
+		if (ci == 0 && cm && !o.llr.empty()) fail_llr = std::move(o.llr);
+	}
+	if (r.blocks.empty()) {
+		if (cm && !fail_llr.empty()) cm->add(id, std::move(fail_llr));
+		r.consumed = std::max(0L, long(fb.size()) - fbody);
+		return r;
+	}
+	long end = pos; int miss = 0;
+	static const int kMiss = [] { const char *e = std::getenv("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
+	for (int b = 1; b < maxblocks; b++) {
+		if (pos + fbody > long(fb.size()) + 64) break;
+		double foff = 0, sy = 0; long found = pos;
+		auto o = fr.codec.decode_fsk(id, fb.data(), long(fb.size()), pos, 40, fc, 4.0, foff, found, nullptr, false, &sy);
+		if (bd) std::fprintf(stderr, "[blk] fsk id %d b %d ok %d esn0 %.1f foff %.1f at %ld (%+ld)\n", id, b, int(o.ok), o.snr_db, foff, found, found - pos);
+		if (!(o.ok && (!valid || valid(o.info, id)))) { if (++miss >= kMiss) break; pos += fbody; continue; }
+		miss = 0;
+		Decoded d; d.ok = true; d.info = o.info; d.consumed = found + fbody; d.corr = r.corr; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob; d.idx = b;
+		r.blocks.push_back(std::move(d));
+		pos = found + fbody; end = pos;
+	}
+	r.pilotP = 0; r.consumed = std::min(end, long(fb.size())); r.rho = 1.0; r.gap = 0;
+	return r;
+}
+
+inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,
+                                           const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {}, bool dense_first = false,
+                                           LineMemory *lm = nullptr, ChaseMemory *cm = nullptr, OffsetMemory *om = nullptr);
 inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<float> &buf_in, int maxblocks)
 {
+	{ const ModeDef *m = mode(id); if (m && is_fsk(*m)) return find_decode_burst_auto(fr, std::vector<int>{id}, buf_in, maxblocks); }
 	std::vector<float> buf = rx_mitigate(buf_in);
 	const int R = fr.pre_reps(id);
 	const long pre = fr.pre_len(id), body = fr.frame_body(id), need = pre + body;
@@ -599,8 +680,8 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 // dense_first: try the dense pilot spacing first (the receiver asked for it); the other spacing is tried too, but
 // only on the first candidate rung (the peer's last), so a burst that decodes nowhere costs one extra decode.
 inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,
-                                           const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {}, bool dense_first = false,
-                                           LineMemory *lm = nullptr, ChaseMemory *cm = nullptr, OffsetMemory *om = nullptr)
+                                           const std::function<bool(const std::vector<uint8_t> &, int)> &valid, bool dense_first,
+                                           LineMemory *lm, ChaseMemory *cm, OffsetMemory *om)
 {
 	if (!ChaseMemory::on()) cm = nullptr;
 	if (!OffsetMemory::on()) om = nullptr;
@@ -653,6 +734,35 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		}
 	}
 	const std::vector<float> pre_cfo = om && om->known() ? raw0 : std::vector<float>();
+	// M-FSK candidates decode the audio before the OFDM offset fix (that fix reads OFDM cyclic prefixes, and its
+	// whole-carrier step could add 100 Hz to a real offset): they search timing and frequency themselves.
+	bool any_fsk = false; for (int id : ids) { const ModeDef *m = mode(id); if (m && is_fsk(*m)) any_fsk = true; }
+	if (any_fsk) {
+		// Each M-FSK candidate costs an acquisition over the whole buffer: at most GQTOR_MFSK_MAXIDS (default 6) of
+		// them, in the caller's order (most likely first).
+		static const int maxids = [] { const char *e = std::getenv("GQTOR_MFSK_MAXIDS"); return e ? std::max(1, std::atoi(e)) : 6; }();
+		std::vector<int> fids, rest;
+		for (int id : ids) { const ModeDef *m = mode(id); if (m && is_fsk(*m)) { if (int(fids.size()) < maxids) fids.push_back(id); } else rest.push_back(id); }
+		std::vector<float> fsk_raw = raw0, fsk_bl;
+		const bool bl = rx_blank_auto(fsk_raw, fsk_bl) > 0;
+		for (int pass = 0; pass < (bl ? 2 : 1); pass++) {
+			std::vector<::gqtor::Mfsk::AcqGrid> grids;
+			grids.reserve(fids.size());                  // fsk_decode_burst keeps pointers into it
+			for (int id : fids) {
+				DecodedBurst f2 = fsk_decode_burst(fr, id, pass == 0 && bl ? fsk_bl : fsk_raw, maxblocks, valid, pass == 0 ? cm : nullptr, &grids);
+				if (!f2.blocks.empty()) { f2.lines = r.lines; f2.blanked = bl && pass == 0; return f2; }
+			}
+		}
+		// Nothing at an M-FSK rung: keep the last (longest) M-FSK block's worth of audio for the next look whatever
+		// the OFDM candidates consume (their "no chirp" path consumes all but the shortest OFDM block, which threw
+		// away a floor ack that had only begun: 2026-12-07 link tests).
+		long keep = 0; for (int id : fids) keep = std::max(keep, long(fr.frame_body(id)));
+		const long maxc = std::max(0L, long(raw0.size()) - keep);
+		if (rest.empty()) { r.id = ids.front(); r.consumed = maxc; return r; }
+		DecodedBurst o = find_decode_burst_auto(fr, rest, buf_in, maxblocks, valid, dense_first, nullptr, cm, om);
+		if (o.blocks.empty()) o.consumed = std::min(o.consumed, maxc);
+		return o;
+	}
 	r.cfo = cfo_fix(fr, raw0);
 	// Round 1 only when round 0 decoded nothing and the link's offset differs from this burst's estimate
 	const int rounds = !pre_cfo.empty() && std::fabs(om->value() - r.cfo) > 1.0 ? 2 : 1;
@@ -713,8 +823,9 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++)
 	for (size_t ci = 0; ci < cand.size(); ci++) {
 		const auto &c = cand[ci];
-		const std::vector<float> &buf = pass == 0 && nblank > 0 ? blanked : raw;   // pass 1: the blanker changed something and nothing decoded: try the raw audio
 		const int id = c.first, P = c.second;
+		{ const ModeDef *md = mode(id); if (md && is_fsk(*md)) continue; }   // an M-FSK rung: decoded above (fsk_decode_burst)
+		const std::vector<float> &buf = pass == 0 && nblank > 0 ? blanked : raw;   // pass 1: the blanker changed something and nothing decoded: try the raw audio
 		const long body = fr.frame_body(id, P);
 		const long start = fr.pre_reps(id) > 1 ? startT : start1;   // a train rung's blocks follow the whole train
 		if (start < 0 || body <= 0 || start + body > long(buf.size())) continue;

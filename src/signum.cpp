@@ -382,6 +382,7 @@ static void usage(FILE *f)
 	    "                         then P1; always does so for every call; only sends GQTor calls for 90 s and never\n"
 	    "                         P1 (for a station that scans frequencies); off always calls with P1\n"
 	    "  --gqtor-only           = --mylevel 4 --gqtor-call only\n"
+	    "  --gqtor-min N          slowest GQTor M-FSK floor rung offered and called at: MF N, 1-5 (default 3); 6 = none (GQMin)\n"
 	    "  --alc-warn on|off      warn when the radio's ALC acts while we send P2/P3 (ALCwarn): on (default) reads the\n"
 	    "                         ALC meter through rigctld (--ptt rig:, `l ALC`) while keyed on a P2/P3 link and\n"
 	    "                         logs [alc] once per link when the drive is squashing the PSK peaks, with a summary at\n"
@@ -637,6 +638,7 @@ int main(int argc, char **argv)
 			cfg.gqtor_call = m;
 		}
 		else if (a == "--gqtor-only") { mylevel = 4; cfg.gqtor_call = 3; }
+		else if (a == "--gqtor-min") cfg.gqtor_min = std::max(1, std::min(6, std::atoi(val())));
 		else if (a == "--listen") { if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) par.listen = !std::strcmp(argv[++i], "on"); else par.listen = 1; }
 		else if (a == "--peer-marker") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --peer-marker %s (on or off)\n", v.c_str()); return 2; } peer_marker = v == "on"; }
 		else if (a == "--alc-warn") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --alc-warn %s (on or off)\n", v.c_str()); return 2; } alc_warn = v == "on"; }

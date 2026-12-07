@@ -88,6 +88,17 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   offers, so both ends stay at or below it — the lower of the two stations' caps
   wins. It takes effect from the **next** link (the ladder is agreed once per
   link). Also a **GQMax** field on the Configure tab and the `gqmax` settings key.
+- **`GQMIn N`** (developers, with `GQTOR_MFSK=1`) sets the **slowest** level: the
+  M-FSK floor rung **MF N** (1-5; `GQMIn 6` leaves the M-FSK rungs out, so the ladder
+  starts at SL5). The default is **MF3** (about 56 bit/s): a station that carries mail
+  should not drop to a level where one message takes half an hour. Set `GQMIn 1` or
+  `GQMIn 2` for emergency traffic on a very weak path. Like `GQMax` it limits the ladder
+  this station offers, so the agreed ladder is the overlap of the two stations' ranges
+  (if they do not overlap, the link stays on P3), and it takes effect from the next
+  link. A direct call goes out at the CALL frame of this station's own slowest rung, so a
+  call is never slower than the caller allows; a listening station decodes the CALL frames
+  of every rung it accepts. Also `--gqtor-min N` on the command line, `gqtor-min` in the
+  settings file, a **GQMin** field on the Configure tab and the `gqmin` settings key.
 - **Speed adaptation (on whenever GQTor is, since 2026-12-06).** The sender picks a
   level for every burst from what the receiver measures (see
   [The link layer](#the-link-layer)); every figure under

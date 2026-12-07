@@ -381,7 +381,7 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 		gqtor_chased_ += br.chased;
 		log("[gqtor] memory ARQ: " + std::to_string(br.chased) + " block(s) decoded with an earlier copy (" + std::to_string(gqtor_chased_) + " this link)");
 	}
-	if (br.corr >= 0.6 && std::fabs(br.cfo - gqtor_cfo_) > 2.0) {   // the radios' frequency offset, logged when it moves
+	if (br.corr >= 0.6 && std::fabs(br.cfo - gqtor_cfo_) > 2.0 && std::any_of(br.blocks.begin(), br.blocks.end(), [](const auto &d) { return d.ok; })) {   // the radios' frequency offset, logged when it moves
 		gqtor_cfo_ = br.cfo;
 		char b[120]; std::snprintf(b, sizeof b, "[gqtor] the peer's signal is %+.1f Hz off ours: correcting it", br.cfo); log(b);
 	}
@@ -638,8 +638,15 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	int64_t listen = reply_burst + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
 	// An M-FSK floor receiver cannot hear a burst end below 0 dB: it looks every quarter block and acquires the block
 	// from its sync (gqtor_rx_poll), so its reply starts up to a quarter block plus a decode (1-2 s on a loaded CPU) late.
-	{ const auto *m = signum::gqtor::mode(gqtor_mode_);
-	  if (m && signum::gqtor::is_fsk(*m)) listen += int64_t(rb) / 4 + samples(3.0); }
+	// That holds whenever either end is at a floor rung (the peer's look interval is a quarter of the longest floor
+	// block it may expect: its rung, ours, the next one down), also after we climbed to an OFDM rung above it.
+	{ auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	  if (fsk(gqtor_mode_) || fsk(gqtor_peer_rung_)) {
+		int fl = 0;
+		for (int id : {gqtor_mode_, gqtor_peer_rung_, gqtor_agreed_.empty() ? 0 : signum::gqtor::next_rung(gqtor_ladder(), gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_, -1)})
+			if (fsk(id)) fl = std::max(fl, gqtor_fr_.frame_body_max(id));
+		listen += int64_t(fl) / 4 + samples(3.0);
+	  } }
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	gqtor_busy_until_ = at + frame + listen;
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " off " + std::to_string(gqtor_tx_off_) + " ack " + std::to_string(gqtor_rx_off_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
@@ -935,6 +942,20 @@ void P2Station::gqtor_rx_poll()
 	if (gqtor_dec_.valid() && gqtor_dec_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 		const signum::gqtor::DecodedBurst br = gqtor_dec_.get();
 		gqtor_dec_ = {};
+		// A timed look (floor rung, ours or the peer's) that decoded an OFDM burst whose last block ends at the end
+		// of the audio: more blocks may still be arriving, and they carry no chirp of their own. Drop the result and
+		// look again a block later (the audio is kept), at most ~16 times; above 0 dB the burst end is heard anyway.
+		if (gqtor_poll_launch_ && br.id > 0 && br.id != signum::gqtor::kAckId && !br.blocks.empty() && gqtor_poll_defers_ < 16) {
+			const auto *m = signum::gqtor::mode(br.id);
+			const int64_t bb = gqtor_fr_.frame_body(br.id);
+			if (m && !signum::gqtor::is_fsk(*m) && gqtor_snap_len_ - int64_t(br.consumed) < bb + samples(0.3)) {
+				gqtor_poll_defers_++;
+				gqtor_poll_hold_ = n_ + std::max<int64_t>(samples(0.5), bb);
+				if (gqtor_active_ || gqtor_switching_) schedule(n_ + samples(0.03), EV_GQTOR_RX, 0, 0);
+				return;
+			}
+		}
+		gqtor_poll_defers_ = 0;
 		static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id) + " lines " + std::to_string(br.lines) + " pattern " + [&br] { std::string p; for (const auto &d : br.blocks) { if (d.idx < 0) continue; while (int(p.size()) < d.idx) p += '0'; p += '1'; } return p; }()); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
@@ -955,7 +976,12 @@ void P2Station::gqtor_rx_poll()
 			}
 		}
 		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::is_fsk_short(br.id) ? br.id - signum::gqtor::kFskShortOff : br.id; }   // decoded something: not starved, not failing
-		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()) {
+		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()
+		         && ![this] { auto fsk = [](int id) { const auto *m = id ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+		                      return fsk(gqtor_mode_) || fsk(gqtor_peer_rung_) || fsk(gqtor_rx_advice_); }()) {
+			// (Not at an M-FSK floor rung: there the receiver looks every quarter block, most looks fail by design, and
+			// the OFDM chirp detector reads ~0.6 on M-FSK audio; this branch then advised a rung down and replied on
+			// every look, colliding with the peer's burst. Floor rungs carry no chirp to judge by.)
 			// A clear chirp but no rung decoded its first block: the peer's burst was too fast for the channel.
 			// Advise one rung below what it last used (or below our standing advice, if lower). Without this the
 			// advice stood at its last good value while the peer's bursts failed, and a peer with nothing but acks
@@ -1176,8 +1202,9 @@ void P2Station::gqtor_rx_poll()
 		                              : avail >= need + int64_t(std::max(0, win - 1)) * body + body / 4;
 		{ static const bool rxd = std::getenv("GQTOR_RXDBG") != nullptr; static int64_t last = 0;
 		  if (rxd && fsk_len > 0 && n_ - last > samples(1.0)) { last = n_; log("[gqtor] rxdbg: floor wait: avail " + std::to_string(double(avail) / cfg_.fs) + " need " + std::to_string(double(need) / cfg_.fs) + " cap " + std::to_string(int(cap)) + " done " + std::to_string(int(burst_done)) + " fed " + std::to_string(double(gqtor_rx_fed_) / cfg_.fs)); } }
-		if (avail >= need && (burst_done || cap)) {
+		if (avail >= need && (burst_done || (cap && n_ >= gqtor_poll_hold_))) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
+			gqtor_poll_launch_ = !burst_done && fsk_len > 0; gqtor_snap_len_ = cnt;
 			static const bool rxdbg2 = std::getenv("GQTOR_RXDBG") != nullptr;
 			if (rxdbg2) log("[gqtor] rxdbg: launch from " + std::to_string(double(from) / cfg_.fs) + " s, " + std::to_string(double(cnt) / cfg_.fs) + " s of audio, " + (burst_done ? "tail quiet" : "cap") + ", window " + std::to_string(win) + ", floor " + std::to_string(gqtor_dbg_floor_) + " pall " + std::to_string(gqtor_dbg_pall_) + " ptail " + std::to_string(gqtor_dbg_ptail_));
 			std::vector<float> snap(size_t(cnt), 0.0f);
@@ -1212,6 +1239,10 @@ void P2Station::gqtor_rx_poll()
 				auto add = [&](int id) { if (id != 0 && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), id) != gqtor_agreed_.end() && std::find(cands.begin(), cands.end(), id) == cands.end()) cands.push_back(id); };
 				add(gqtor_peer_rung_); add(gqtor_rx_advice_); add(gqtor_mode_);
 				if (gqtor_short_ack_) cands.push_back(signum::gqtor::kAckId);   // the peer's ack, when it had no data
+				// the answerer of a direct call, until the caller's first data: a repeated CALL means it missed our
+				// ANSWER, and must be heard to be re-answered (an M-FSK call rung is a short frame, not in the ladder)
+				if (gqtor_direct_ && !master_ && gqtor_rx_off_ == 0 && signum::gqtor::is_fsk_short(gq_call_rung())
+				    && std::find(cands.begin(), cands.end(), gq_call_rung()) == cands.end()) cands.push_back(gq_call_rung());
 				// an M-FSK rung's short frame (the peer's ack): of the rungs it is likely on (each costs an acquisition)
 				{ std::vector<int> base(cands);
 				  for (int d : {-1, +1}) base.push_back(signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, d));   // the peer may still be one rung away

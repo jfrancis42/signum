@@ -577,7 +577,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		if (!gp) { grids->push_back(phy.grid(fb.data(), long(fb.size()), 0, phy.fmax)); gp = &grids->back(); }
 	}
 	const auto cs = gp ? phy.acquire(ncoded, *gp, K) : phy.acquire(ncoded, fb.data(), long(fb.size()), 0, long(fb.size()), phy.fmax, K);
-	if (bd) std::fprintf(stderr, "[blk] fsk id %d: buffer %zu, block %ld, %zu candidates\n", id, fb.size(), fbody, cs.size());
+	if (bd) { double e = 0; for (float v : fb) e += double(v) * v; std::fprintf(stderr, "[blk] fsk id %d: buffer %zu, block %ld, %zu candidates, best score %.2f, rms %.1f\n", id, fb.size(), fbody, cs.size(), cs.empty() ? 0.0 : cs[0].score, std::sqrt(e / double(std::max<size_t>(1, fb.size())))); }
 	std::vector<const std::vector<double> *> prior;
 	if (cm) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
 	double fc = 0; long pos = -1;

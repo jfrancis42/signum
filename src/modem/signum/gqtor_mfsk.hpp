@@ -208,7 +208,10 @@ struct Mfsk {
 			for (int l = 0; l < L; l++) { const int k = Qa * (b0() + l); tmp[size_t(l)] = std::norm(fb[size_t(k)]); }
 			const double n0 = median(tmp) / std::log(2.0) + 1e-30;
 			float *row = &gr.S2[size_t(r) * size_t(gr.nb)];
-			for (int k = gr.klo; k < khi; k++) row[k - gr.klo] = float(std::min((k >= 0 && k < nf / 2 ? std::norm(fb[size_t(k)]) : 0.0) / n0, clipv));
+			// soft-limited, not clipped: x / (1 + x/clip) caps a crash's cells near `clip` like a hard clip, but stays
+			// rising, so a strong block's timing peak is not a plateau (a hard clip made every start within a symbol
+			// of a +2 dB block score the same, and the top-K picked starts hundreds of samples off: no decode)
+			for (int k = gr.klo; k < khi; k++) { const double x = (k >= 0 && k < nf / 2 ? std::norm(fb[size_t(k)]) : 0.0) / n0; row[k - gr.klo] = float(x / (1.0 + x / clipv)); }
 		}
 		return gr;
 	}
@@ -288,7 +291,7 @@ struct Mfsk {
 				for (int j = -J; j <= J; j++) {
 					const int k = kt + j;
 					const double r = (k >= 0 && k < int(P.size())) ? P[size_t(k)] / n0 : 0.0;
-					sc[size_t(j + J)] += std::min(r, clipv);
+					sc[size_t(j + J)] += r / (1.0 + r / clipv);   // soft limit (see grid()): a hard clip made the search a plateau on a strong block
 				}
 			}
 		};
@@ -388,7 +391,9 @@ struct Mfsk {
 		}
 		const std::vector<int> pm = perm(ncoded);
 		std::vector<double> llr(static_cast<size_t>(ncoded));
-		for (int i = 0; i < ncoded; i++) llr[size_t(i)] = lpos[size_t(pm[size_t(i)])];
+		// limited to +-25: on a strong clean block the median slot energy (the noise estimate) is only leakage, the
+		// soft bits run to 1e5 and the min-sum decoder failed every block above ~+5 dB (measured: 0/50 at +10 and +20)
+		for (int i = 0; i < ncoded; i++) llr[size_t(i)] = std::max(-25.0, std::min(25.0, lpos[size_t(pm[size_t(i)])]));
 		auto r = code.decode(llr, 50);
 		if (!r.ok && chase)
 			for (size_t ci = 0; ci < chase->size(); ci++) {

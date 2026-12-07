@@ -129,6 +129,7 @@ int16_t P2Station::tick(int16_t rx_sample)
 	const bool muted = cfg_.rx_mute_delay > 0 ? (n_ > cfg_.rx_mute_delay && ptt_hist_[size_t((n_ - 1 - cfg_.rx_mute_delay) % kRing)]) : ptt_;
 	const float x = muted ? 0.0f : float(rx_sample);
 	raw_[size_t(i)] = x;
+	if (ImpulseLimiter::k() > 0) { if (p1raw_.empty()) p1raw_.assign(kRing, 0.0f); p1raw_[size_t(i)] = limiter_(x); }   // P1_CLIP: the P1 tones' copy
 	const float d = disc_.process(x);
 	pre_[size_t(i)] = (n_ ? pre_[size_t((n_ - 1) % kRing)] : 0.0) + d;
 	busy_tick(x);
@@ -212,7 +213,7 @@ double P2Station::bit_soft(double a, int baud) const
 		const std::complex<double> rh = std::polar(1.0, wh), rl = std::polar(1.0, wl);
 		std::complex<double> ph = std::polar(1.0, wh * double(lo % 96000)), pl = std::polar(1.0, wl * double(lo % 96000));
 		for (int64_t t = lo; t <= hi; t++) {
-			const double x = raw_[size_t(t % kRing)];
+			const double x = p1raw_.empty() ? raw_[size_t(t % kRing)] : p1raw_[size_t(t % kRing)];
 			ch += x * ph; cl += x * pl; ph *= rh; pl *= rl;
 		}
 		return tone == 2 ? (std::abs(ch) - std::abs(cl)) / w : (std::norm(ch) - std::norm(cl)) / (w * w * 1e3);

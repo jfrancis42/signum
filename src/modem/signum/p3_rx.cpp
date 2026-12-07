@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 //
 // The functions of p3_rx.hpp (out of the header, so that they build in parallel).
+#include <algorithm>
 #include "p3_rx.hpp"
 
 namespace fmodem::p3 {
@@ -63,7 +64,23 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 	// soft bits weighted by each word's |differential product| (normalised;
 	// 2026-10-18: SL3 at noise 2800 4 -> 21 of 60 single copies). P3_NO_WT=1: off.
 	static const bool use_wt = std::getenv("P3_NO_WT") == nullptr;
-	auto norm_wt = [&]() { double m = 0; int c = 0; for (double v : wt) if (v > 0) { m += v; c++; } if (c) for (double &v : wt) v /= (m / c); };
+	// 2026-12-07 (S/N idea 13): P3_WT_CAP=C normalises the weights to their MEDIAN and caps each at C times it.
+	// The weight is |z_p| |z_p-1|, so a static crash, which inflates |z|, gave the most corrupted words the
+	// MOST weight (and pulled the mean up, shrinking every clean word's). Receive-only: nothing on the air
+	// changes. Off by default until measured.
+	static const double wt_cap = [] { const char *e = std::getenv("P3_WT_CAP"); return e ? std::atof(e) : 0.0; }();
+	auto norm_wt = [&]() {
+		if (wt_cap > 0) {
+			std::vector<double> v; for (double x : wt) if (x > 0) v.push_back(x);
+			if (v.empty()) return;
+			std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
+			const double med = v[v.size() / 2];
+			if (med <= 0) return;
+			for (double &x : wt) x = std::min(x / med, wt_cap);
+			return;
+		}
+		double m = 0; int c = 0; for (double v : wt) if (v > 0) { m += v; c++; } if (c) for (double &v : wt) v /= (m / c);
+	};
 	std::vector<std::array<std::complex<double>, 18>> zf;
 	// a plan made while the packet arrived (fix 152), if it is for this level, timing and offset
 	const bool planned = plan && plan->ok && plan->level == level && plan->t0 == best_t && plan->df == df && plan->fs == fs && plan->p1 < 0 && !plan->lng;

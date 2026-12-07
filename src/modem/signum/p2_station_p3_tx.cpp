@@ -876,8 +876,8 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 				if (!r.ok && want) {
 					r.mq_level = 5; r.mq_d0 = std::move(dd);
 					if (!st.empty()) {
-						auto sum = r.mq_d0;
-						for (const auto *c : st) for (size_t w = 0; w < sum.size() && w < c->d0.size(); w++) sum[w] += c->d0[w];
+						auto sum = p3_mq_capped(r.mq_d0);
+						for (const auto *c : st) { const auto cd = p3_mq_capped(c->d0); for (size_t w = 0; w < sum.size() && w < cd.size(); w++) sum[w] += cd[w]; }
 						const p3::RxResult rr = p3::sl5_decode_diffs(sum);
 						if (rr.ok && (rr.info[p3::kDataBytes] & 3) == mq_cnt) { r.r = rr; r.ok = true; r.marq = int(st.size()) + 1; }
 					}
@@ -891,10 +891,10 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 				// the carrier map alternates with every transmission: two
 				// combinations (which map the newest copy has)
 				for (int m0 = 0; m0 < 2 && !st.empty() && !q.ok; m0++) {
-					auto sum = m0 ? r.mq_d1 : r.mq_d0;
+					auto sum = p3_mq_capped(m0 ? r.mq_d1 : r.mq_d0);
 					for (size_t c = 0; c < st.size(); c++) {
 						const bool odd = ((st.size() - c) & 1) ? !m0 : m0;   // one map flip per transmission back
-						const auto &d = odd ? st[c]->d1 : st[c]->d0;
+						const auto d = p3_mq_capped(odd ? st[c]->d1 : st[c]->d0);
 						for (size_t w = 0; w < sum.size() && w < d.size(); w++) sum[w] += d[w];
 					}
 					const p3::Lv23Rx rr = p3::decode_level_diffs(l, sum);

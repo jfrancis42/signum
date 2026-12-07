@@ -462,6 +462,7 @@ private:
 	void far_set(int f) { far_ = f; far_n_ = n_; }
 	std::vector<uint8_t> ptt_hist_;                // fix 243: our keying, per sample (only with rx_mute_delay)
 	double gd_ = 0;
+	ImpulseLimiter limiter_;                       // P1_CLIP (fsk_discriminator.hpp)
 	int64_t grid0_ = 0;
 	State state_ = ST_LISTEN;
 	bool master_ = false, fast_ = true, ptt_ = false, tx_inv_ = false;

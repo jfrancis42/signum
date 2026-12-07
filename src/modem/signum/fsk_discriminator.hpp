@@ -23,10 +23,14 @@ namespace fmodem {
 // 2026-12-07 (S/N idea 16): an impulse limiter for the FSK receivers. FSK has a constant envelope, so a
 // sample far above the running level is noise (a static crash) and is clipped to k x that level before the
 // tones are measured. The level is a slow mean of |x| that ignores what it clips, so a crash cannot pull
-// it up. Receive-only (nothing on the air changes). P1_CLIP=k turns it on (k ~ 2.5-4; off by default).
+// it up. Receive-only (nothing on the air changes). On by default at k = 3; P1_CLIP=k sets k, P1_CLIP=0 turns
+// it off. Measured on P1 links in the simulator (4 seeds a channel): NVIS static at 15 dB, links made 1 -> 4
+// of 4 and ~0 -> 70 % of the text delivered; noisy urban 15 dB 58 -> 320 characters a minute; residential
+// 10 dB 783 -> 1062; clean 6 dB unchanged (1565 / 1568). On atmos 0.2.0's crash-shaped static (4 seeds):
+// nvis_crashes 15 dB +40 %, urban_crashes 15 dB +87 %, both at 25 dB unchanged (+1 / +2 %).
 struct ImpulseLimiter {
 	double lvl = 1000.0;                            // running mean |x| (int16 scale)
-	static double k() { static const double v = [] { const char *e = std::getenv("P1_CLIP"); return e ? std::atof(e) : 0.0; }(); return v; }
+	static double k() { static const double v = [] { const char *e = std::getenv("P1_CLIP"); return e ? std::atof(e) : 3.0; }(); return v; }
 	float operator()(float x)
 	{
 		const double kk = k();

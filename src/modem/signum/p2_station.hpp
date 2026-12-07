@@ -3660,7 +3660,6 @@ private:
 	int64_t a2_ans_at_ = -1; int a2_ans_cap_ = 0;   // fix 229: our A2 answer, chosen when its data has decoded
 	mutable double bk_bias_ = 0;                     // the last matched break-in's offset (steps, absolute)   // our answer to a break-in, chosen after its decode (fix 42)
 	bool p1_slow_ = false;                          // P1 link at 100 Bd (call answered with CS4)
-	int p1_only_seen_ = 0;                          // fix 281: "P1 only" answers to our set-up packet in a row
 	uint8_t p1_hdr_ = 0xAA;                         // our set-up packet's header
 	bool p1_sd_ = false;                            // our set-up packet was sped down by CS4 (fix 82)
 	int hdr_counter() const { return counter_ ^ hdr_flip_; }

@@ -882,7 +882,6 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 			state_ = ST_SETUP_M;
 			misses_ = 0;
 			p1_slow_ = code == p2arq::kP1Cs4;
-			p1_only_seen_ = 0;
 			if (debug_ || p1_slow_) log(std::string("call answered with ") + (p1_slow_ ? "CS4: link at 100 Bd" : "CS1: link at 200 Bd"));
 			send_p1_setup(next);
 		} else if (++misses_ > cfg_.timeout_cycles) disconnect("no answer");
@@ -898,8 +897,6 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 		static int n = 0;
 		if (e && n++ < std::atoi(e)) { log("test: accept ignored"); code = 0; }
 	}
-	// Fix 281: a "P1 only" answer is confirmed only by the next answer; anything else in between clears it.
-	if (!(code == p2arq::kP1Cs2 || (code == p2arq::kP1Cs1 && p1_slow_ && !std::getenv("P1_OLD_SLOW_ACK")))) p1_only_seen_ = 0;
 	if (code == p3::kP3Accept && cfg_.allow_p3) { start_p3_master(ref); return; }
 	if (code == p2arq::kP2Accept) {
 		// P2 starts at level 2, or at level 1 after a 100 Bd (CS4) link: the
@@ -946,17 +943,6 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 		// A P2/P3 callee answers with its accept code instead.
 		// P1_ONLY_DROP: the old disconnect (test). P1_OLD_SLOW_ACK: CS1 = again.
 		if (!kP1Link || std::getenv("P1_ONLY_DROP")) { disconnect("remote is P1 only"); return; }
-		// Fix 281 (2026-12-07): the verdict needs the same answer twice in a row. One misread reply committed us:
-		// under polar flutter (simulator, 25 dB) the callee's P3-accept was read once as CS1 at 100 Bd, we set up a
-		// P1 link while the callee had set up P3, and nothing was delivered (3 of ~130 flutter links). Our set-up
-		// packet goes again: a P1-only callee acknowledges the repeat the same way (one cycle later), a P2/P3
-		// callee repeats its accept. Receive side only; the packet we repeat is unchanged. P1_ONLY_ONCE=1: off.
-		static const bool once = std::getenv("P1_ONLY_ONCE") != nullptr;
-		if (!once && ++p1_only_seen_ < 2) {
-			log(std::string("set-up packet answered as by a P1-only station (") + (code == p2arq::kP1Cs1 ? "CS1" : "CS2") + "): sending it again to confirm (fix 281)");
-			send_p1_setup(next);
-			return;
-		}
 		log("callee is P1 only: P1 link");
 		p1_new(p1_replay_from(n_));                    // (it reads only what comes from here: the answers to its next packet)
 		p1_->set_long_path(long_path_);

@@ -3,6 +3,20 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.14.2 (2026-12-07)
+
+**Better P1 reception in static.** The P1 receiver (calls, P1 links, and the call part of every P2/P3 link)
+now clips static crashes before it measures its tones. P1's FSK signal has a constant level, so a sample far
+above the running level is noise; it is cut to three times that level. Nothing on the air changes, so links
+with SCS modems are unaffected. In the simulator: P1 links under heavy static at 15 dB went from 1 to 4 of 4
+connecting, and from about 760 to 1060 characters a minute under crash-shaped static; clean channels are
+unchanged. `P1_CLIP=0` in the environment turns it off, `P1_CLIP=k` sets the factor.
+
+Also in this release, off by default and for testing only: two P3 receive options for static,
+`P3_WT_CAP` (limit how much one hit word can weigh) and `P3_MQ_CAP` (limit one copy's weight in memory ARQ).
+
+The P2 station's source files were renamed after what each holds (no code change).
+
 ## 1.14.1 (2026-12-06)
 
 **Fix: a short audio stall at the end of every link.** The station log (`--station-log`, on by default) wrote

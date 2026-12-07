@@ -480,7 +480,10 @@ struct Phy {
 		{
 			static const int lsq = [] { const char *e = std::getenv("GQTOR_LSQ"); return e ? std::atoi(e) : 0; }();
 			static const bool lsq_var = [] { const char *e = std::getenv("GQTOR_LSQ_VAR"); return !e || std::atoi(e) != 0; }();
-			if ((lsq == 1 || lsq == 2) ? gw != nullptr : (lsq == 3 && xr != nullptr)) {
+			// GQTOR_LSQ_MINBITS (default 2): only rungs of at least that many bits a symbol. On the BPSK rungs (SL5, SL6)
+			// it gained nothing in single bursts under static and cost ~2.5x the decode time (the link lives there).
+			static const int minbits = [] { const char *e = std::getenv("GQTOR_LSQ_MINBITS"); return e ? std::atoi(e) : 2; }();
+			if (q.b >= minbits && ((lsq == 1 || lsq == 2) ? gw != nullptr : (lsq == 3 && xr != nullptr))) {
 				std::vector<std::vector<double>> f(size_t(np), std::vector<double>(size_t(nc), 1.0));
 				const int ch = lsq == 3 ? reconstruct_iter(xr, y.size(), gw, np, w, z, f) : reconstruct_rows(y, gw, np, w, z, f, lsq);
 				lsq_rows = ch;

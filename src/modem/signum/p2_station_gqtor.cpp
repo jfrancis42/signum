@@ -650,7 +650,15 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// Per-burst detection: the peer replies at ITS rung, not ours (after our climb its ack may still be a slow
 	// block several times longer than ours): fit the longer of the two, so we never key over the ack.
 	int rb = gqtor_fr_.frame_body_max(gqtor_mode_);
-	if (gqtor_auto()) rb = std::max(rb, gqtor_fr_.frame_body_max(gqtor_peer_rung_ ? gqtor_peer_rung_ : (gqtor_agreed_.empty() ? gqtor_mode_ : gqtor_agreed_.front())));
+	// The peer's rung is learned only from its DATA bursts (gqtor_rx_poll). A peer that has only acknowledged so far
+	// replies with the short ACK frame, so size for that once it has been heard; sizing for the slowest ladder rung
+	// added a whole floor block (~9 s with the M-FSK floor on) to every listen, and a failed probe then cost 18 s
+	// instead of 11 (simulator, clean 6 dB, 2026-12-08). GQTOR_ACKLISTEN (A/B).
+	static const bool ack_listen = std::getenv("GQTOR_ACKLISTEN") != nullptr;
+	const int peer_guess = gqtor_peer_rung_ ? gqtor_peer_rung_
+	                     : (ack_listen && gqtor_last_decode_ != 0) ? signum::gqtor::kAckId
+	                     : (gqtor_agreed_.empty() ? gqtor_mode_ : gqtor_agreed_.front());
+	if (gqtor_auto()) rb = std::max(rb, gqtor_fr_.frame_body_max(peer_guess));
 	int64_t reply_burst = int64_t(gqtor_fr_.pre_max()) + rb;   // the peer's ack burst
 	const int wmf = gq_mf_window();
 	{ auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
@@ -673,6 +681,8 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		// burst ended), so its reply comes up to a block later
 		if (wmf > 1 && fsk(gqtor_mode_) && !gqtor_sent_len_.empty()) listen += int64_t(fl);   // (only after our own floor data)
 	  } }
+	{ static const bool ldbg = std::getenv("GQTOR_LISTENDBG") != nullptr;
+	  if (ldbg) log("[gqtor] listendbg: mode " + std::to_string(gqtor_mode_) + " peer_rung " + std::to_string(gqtor_peer_rung_) + " frame " + std::to_string(double(frame) / cfg_.fs) + " s, reply_burst " + std::to_string(double(reply_burst) / cfg_.fs) + " s, listen " + std::to_string(double(listen) / cfg_.fs) + " s"); }
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	gqtor_busy_until_ = at + frame + listen;
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " off " + std::to_string(gqtor_tx_off_) + " ack " + std::to_string(gqtor_rx_off_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
@@ -753,12 +763,17 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			gqtor_noack_run_ = 0;
 			// Probe above the advice after a run of fully-acknowledged bursts (see gqtor_probe_rung_).
 			if (gqtor_sent_len_.empty() && gqtor_auto() && gqtor_probe_on() && gqtor_have_tx() && !cfg_.gqtor_chat) {
-				if (gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_) { gqtor_probe_good_++; if (gqtor_ok_run_ == 0) gqtor_probe_backoff_ = std::max(1, gqtor_probe_backoff_ / 2); }
+				// A clean burst at the rung we probed UP to halves the back-off. Not at the fall-back rung a failed probe
+				// leaves in gqtor_probe_rung_: that undid the doubling at once, so a rung that always fails was probed
+				// again every 3 bursts, ~11-18 s lost each time (simulator, clean 6 dB, 2026-12-08; OFDM ladder, 4 seeds: +6 dB 13.2k ->
+				// 16.2k cpm, +2 dB 3.9k -> 4.4k). GQTOR_PROBE_FIX=0: the old behaviour.
+				static const bool probe_fix = [] { const char *e = std::getenv("GQTOR_PROBE_FIX"); return !e || std::atoi(e) != 0; }();
+				if (gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_) { gqtor_probe_good_++; if (gqtor_ok_run_ == 0 && (!probe_fix || gqtor_probe_up_)) gqtor_probe_backoff_ = std::max(1, gqtor_probe_backoff_ / 2); }
 				if (++gqtor_ok_run_ >= 3 * gqtor_probe_backoff_) {
 					const int up = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, +1);
 					if (up != gqtor_mode_ && (gqtor_peer_advice_ == 0 || signum::gqtor::rung_index(up) > signum::gqtor::rung_index(gqtor_peer_advice_))
 					    && (gqtor_loss_cap_ == 0 || signum::gqtor::rung_index(up) <= signum::gqtor::rung_index(gqtor_loss_cap_))) {
-						gqtor_probe_rung_ = up; gqtor_probe_good_ = 0;
+						gqtor_probe_rung_ = up; gqtor_probe_good_ = 0; gqtor_probe_up_ = true;
 						log("[gqtor] adapt: " + std::to_string(gqtor_ok_run_) + " clean bursts at rung " + std::to_string(gqtor_mode_) + " -> probing rung " + std::to_string(up) + " (advice " + std::to_string(gqtor_peer_advice_) + ")");
 					}
 					gqtor_ok_run_ = 0;

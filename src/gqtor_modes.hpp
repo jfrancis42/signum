@@ -312,10 +312,16 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 	const RungSnr *a = rung_snr(at);
 	if (!a || a->need_db > 90) return 0;
 	const double chan = snr_db + a->offset_db;
+	// GQTOR_UPX_MARGIN (A/B, 2026-12-08): the margin for advising an OFDM rung from a burst at an M-FSK floor rung.
+	// With the full 2 dB, clean +2 dB read ~3 dB on MF5 and never got SL5 (needs 2), though SL5 carries that
+	// channel at twice MF5's rate; without the floor the link simply stayed on SL5 (simulator: 2.3k vs 4.4k cpm).
+	static const double upx = [] { const char *e = std::getenv("GQTOR_UPX_MARGIN"); return e ? std::atof(e) : -1.0; }();
+	const bool from_floor = mf_number(fsk_rung_of(at)) != 0;
 	int best = 0;
 	for (int id : ids) {
 		const RungSnr *b = rung_snr(id);
-		if (!b || b->need_db > 90 || chan < b->need_db + (id == at ? margin_db - advise_hyst() : margin_db)) continue;
+		const double m = (upx >= 0 && from_floor && !mf_number(fsk_rung_of(id))) ? upx : margin_db;
+		if (!b || b->need_db > 90 || chan < b->need_db + (id == at ? m - advise_hyst() : m)) continue;
 		if (best == 0 || rung_index(id) > rung_index(best)) best = id;
 	}
 	return best;

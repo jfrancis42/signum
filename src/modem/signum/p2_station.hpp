@@ -509,6 +509,7 @@ public:
 	int64_t gqtor_snap_len_ = 0, gqtor_poll_hold_ = 0; int gqtor_poll_defers_ = 0;
 	uint32_t gqtor_rx_off_ = 0;              // stream bytes delivered from the peer (the ack we send)
 	// Per-burst rung detection (gqtor_auto(), default on; GQTOR_NO_AUTODETECT=1 restores the SWITCH handshake):
+	bool gqtor_probe_up_ = false;            // gqtor_probe_rung_ is a rung we probed UP to (not a failed probe's fall-back)
 	int gqtor_peer_rung_ = 0;                // the rung the peer's last decoded burst used (first candidate next time)
 	// An idle link: an engaged GQTor link exchanged NOTHING while neither side had text, so the 25 s watchdog took
 	// the pause for a stall, reset to the floor rung and disconnected after ~150 s (2026-12-05). Now the watchdog

@@ -13,6 +13,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 version=$(cat VERSION)
+# a pre-release (2.0.0-pre1: git tags cannot hold "~") is 2.0.0~pre1 to Debian, so it sorts before 2.0.0
+debversion=$(printf '%s' "$version" | sed 's/-/~/')
 arch=$(dpkg --print-architecture)
 objcopy=objcopy
 for a in "$@"; do
@@ -50,7 +52,7 @@ rm -rf "$t"
 size=$(du -sk "$deb" --exclude=DEBIAN | cut -f1)
 cat > "$deb/DEBIAN/control" <<EOF
 Package: signum
-Version: $version
+Version: $debversion
 Architecture: $arch
 Maintainer: Jeff Francis, N0GQ <https://github.com/jfrancis42/signum>
 Installed-Size: $size

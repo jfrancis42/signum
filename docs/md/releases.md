@@ -3,6 +3,41 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 2.0.0-pre1 (pre-release, 2026-12-08)
+
+**A pre-release, for testing.** It contains everything in 1.14.2 plus GQTor. P1, P2 and P3 behave as in 1.14.2
+and stay compatible with SCS modems. Install it only if you want to try GQTor; stay on 1.14.x otherwise.
+
+**New: GQTor, a fourth mode, Signum-to-Signum only (ALPHA, off by default).** When both stations run Signum
+with GQTor turned on (`GQTor 1` or `MYLevel 4` in the console, or the GQTor toggle in the web GUI), a P3 link
+upgrades itself to GQTor, or the two stations call each other in GQTor directly (`GQCall`). With any other
+station, or with GQTor off at either end, the link stays P1/P2/P3 exactly as before. GQTor has:
+
+- OFDM speed levels SL5 to SL14 (BPSK rate 1/4 up to 256-QAM) with LDPC coding, and below them a weak-signal
+  M-FSK floor, MF1 to MF5 (7 to 226 bit/s, constant envelope), all with full ARQ. `GQMin` and `GQMax` set the
+  slowest and fastest level a station will use; the default slowest is MF3, so MF1 and MF2 (minutes per
+  message) are an explicit choice for emergency traffic.
+- A receiver that tells the sender how good the channel is after every burst, so the speed follows the band
+  burst by burst; frequency offsets up to about ±150 Hz between the two radios are measured and removed.
+- Compression of the whole link's text, and the same encryption and signing as P3 links.
+- In the simulator only (not yet on the air): about 4.7 times P3's speed on a clean, strong channel, nearly twice
+  P3 on quiet rural and polar-flutter channels (1.7 to 1.9 times), and still moving text at −10 dB on the M-FSK floor, where P3
+  cannot connect. See [GQTor](gqtor.md) for the tables.
+
+**GQTor is alpha.** Its on-air waveform may change in any later version, and two stations on different
+versions may not form a GQTor link (they then stay on P3). It has not yet been tested on the air or on a real
+radio, and its CPU load on a Raspberry Pi 4 in a real link is not yet measured.
+
+**Front panels show GQTor:** the web GUI (a GQTor lamp and the level each way, `P1/P2/P3/GQTor` in the title
+row), the terminal panel (a GQTOR readout) and the LCD panel (a GQ lamp; the TX/RX windows show F1–F5 for the
+M-FSK floor and 5–14 for SL5–SL14).
+
+**Packaging:** `dist/package.sh --host=aarch64-linux-gnu` builds a Raspberry Pi package on a PC. Pre-release
+versions are tagged `vX.Y.Z-preN` and packaged as `X.Y.Z~preN`, so the final release installs over them.
+
+**Known issue (all P3 links, also in 1.14.x):** under fast flutter, about 3 to 5 in 100 simulated P3 links
+connect and then deliver nothing; to be fixed in a later release.
+
 ## 1.14.2 (2026-12-07)
 
 **Better P1 reception in static.** The P1 receiver (calls, P1 links, and the call part of every P2/P3 link)

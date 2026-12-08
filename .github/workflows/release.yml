@@ -96,5 +96,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --title "Signum ${GITHUB_REF_NAME#v}" --notes "Signum ${GITHUB_REF_NAME#v}"
+            gh release create "$GITHUB_REF_NAME" --title "Signum ${GITHUB_REF_NAME#v}" --notes "Signum ${GITHUB_REF_NAME#v}" \
+              $(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
           gh release upload "$GITHUB_REF_NAME" files/* --clobber

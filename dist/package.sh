@@ -7,11 +7,20 @@
 #   signum-VERSION-linux-ARCH.tar.gz   any other distribution: unpack, sudo ./install.sh
 #   signum-VERSION-linux-ARCH.debug    the program's debug symbols (gdb, crash reports)
 # Run from the source tree: dist/package.sh [CXX=g++-12]. Needs dpkg-dev (dpkg-deb, dpkg-shlibdeps) and binutils.
+# Cross build: dist/package.sh --host=aarch64-linux-gnu (a Raspberry Pi package from a PC; needs the
+# cross compiler and binutils and the :arm64 -dev packages of ALSA, Opus, zlib and liblzma).
 # The binary finds its GUI next to itself (<bin>/../share/signum/www), so one build serves both.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(cat VERSION)
 arch=$(dpkg --print-architecture)
+objcopy=objcopy
+for a in "$@"; do
+	case $a in
+		--host=*) host=${a#*=}; objcopy=$host-objcopy
+			case $host in aarch64-*) arch=arm64 ;; arm-*-gnueabihf) arch=armhf ;; x86_64-*) arch=amd64 ;; *) echo "package.sh: no Debian architecture known for $host" >&2; exit 1 ;; esac ;;
+	esac
+done
 out=$PWD/out
 stage=$PWD/out/stage
 rm -rf "$out" && mkdir -p "$stage"
@@ -20,8 +29,8 @@ rm -rf "$out" && mkdir -p "$stage"
 make -j"$(nproc)"
 make install DESTDIR="$stage" prefix=/usr bindir=/usr/bin datadir=/usr/share sysconfdir=/etc mandir=/usr/share/man
 # debug symbols in their own file (for crash reports), a stripped program in the packages
-objcopy --only-keep-debug --compress-debug-sections=zlib "$stage/usr/bin/signum" "$out/signum-$version-linux-$arch.debug"
-objcopy --strip-debug --add-gnu-debuglink="$out/signum-$version-linux-$arch.debug" "$stage/usr/bin/signum"
+"$objcopy" --only-keep-debug --compress-debug-sections=zlib "$stage/usr/bin/signum" "$out/signum-$version-linux-$arch.debug"
+"$objcopy" --strip-debug --add-gnu-debuglink="$out/signum-$version-linux-$arch.debug" "$stage/usr/bin/signum"
 # the example units start the installed program
 sed -i 's|/usr/local/bin/signum|/usr/bin/signum|; s|/usr/local/share/signum|/usr/share/signum|' "$stage"/usr/share/signum/examples/*.service
 gzip -9n "$stage"/usr/share/man/man1/signum.1
@@ -36,7 +45,7 @@ printf 'Signum, a P1/P2/P3 HF data modem in software.\nCopyright (C) 2026 Jeff F
 t=$(mktemp -d)
 mkdir -p "$t/debian"
 printf 'Source: signum\n\nPackage: signum\nArchitecture: any\n' > "$t/debian/control"
-shlibs=$(cd "$t" && dpkg-shlibdeps -O "$deb/usr/bin/signum" | sed -n 's/^shlibs:Depends=//p')
+shlibs=$(cd "$t" && DEB_HOST_ARCH=$arch dpkg-shlibdeps -O "$deb/usr/bin/signum" | sed -n 's/^shlibs:Depends=//p')
 rm -rf "$t"
 size=$(du -sk "$deb" --exclude=DEBIAN | cut -f1)
 cat > "$deb/DEBIAN/control" <<EOF

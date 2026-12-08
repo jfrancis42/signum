@@ -23,7 +23,7 @@ The panel needs the WebSocket on (`--ws`, the default `127.0.0.1:8770`).
 | display | the GUI's two-line display: the link state (`---STBY---`, `CALL N0BBB`, `P3 N0BBB`) and `OUTGOING` / `INCOMING` during a call or link, your call in standby; `NO CONNECTION TO THE TNC` while Signum cannot be reached |
 | Channel, Link | Free/Busy, Connect/Call, Send/Chg-over, Traffic/Error, TX: the GUI's lamps, lit by the same rules ([The front panel](gui.md#the-front-panel)) |
 | RX audio | Low, OK, High/Clip ([Receive audio level](gui.md#receive-audio-level)) |
-| Mode, level | the P1, P2 and P3 lamps and the speed level each way: TX (what this station sends at) and RX (what the other station sends at); P1 shows 100 or 200 |
+| Mode, level | the P1, P2, P3 and GQ lamps and the speed level each way: TX (what this station sends at) and RX (what the other station sends at); P1 shows 100 or 200. GQ lights while GQTor carries the link (P1-P3 go dark then), and TX/RX show the GQTor level: F1-F5 for the M-FSK floor (MF1-MF5), 5-14 for SL5-SL14 |
 | Encryption | a build with encryption only: OFF, ON (no link), VERIFY, NO KEY (links refused), SETTING UP, NOT ENCRYPTED, ENCRYPTED with the SAS, VERIFIED (identity checked, data in clear), FAILED ([Encryption](encryption.md)) |
 | readouts | link quality (%) and the frequency offset (Hz) during a link, and the CPU temperature (°C) with its lamp: amber from 70 °C, red from 80 °C (`--.-`: the computer has no sensor) |
 

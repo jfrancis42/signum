@@ -14,7 +14,7 @@ WebSocket, or in a browser page that simulates the LCD pixel for pixel.
 The panel is the GUI's front panel cut down for a 3.5" screen (docs/md/gui.md "The front panel"):
 the two-line dot-matrix display (the GUI's own 5x7 font and geometry), the lamps Free/Busy,
 Connect/Call, Send/Chg-over, Traffic/Error, TX, the RX audio lamps (Low, OK, High/Clip), the mode lamps
-P1 P2 P3 with the speed level each way (TX, RX), the encryption state (a build with encryption only),
+P1 P2 P3 GQ (GQTor) with the speed level each way (TX, RX), the encryption state (a build with encryption only),
 and three readouts: link quality, frequency offset, CPU temperature (with its lamp: amber from 70 C,
 red from 80 C). The top bar: our call, the UTC and local clocks (VFD blue), the CPU lamp (green OK, amber busy, red starved,
 blinking) and the TNC lamp (green: connected to the TNC's WebSocket).
@@ -120,7 +120,7 @@ ROW1_KEYS = [["Free/Busy"], ["Connect/Call", "Send/Chg-over", "Traffic/Error", "
 ROW1_CAPS = ["CHANNEL", "LINK"]
 AUDIO = [(("Low", "y"),), (("OK", "g"),), (("High", "y"), ("Clip", "r"))]
 AUDIO_KEYS = ["A.low", "A.ok", "A.high"]
-MODE_LAMPS = [(("P1", "g"),), (("P2", "g"),), (("P3", "g"),)]
+MODE_LAMPS = [(("P1", "g"),), (("P2", "g"),), (("P3", "g"),), (("GQ", "g"),)]   # GQ: GQTor carries the link
 
 
 class Layout:
@@ -561,7 +561,7 @@ def background(lay):
             seg_draw(d, (wx + 3) * S, (wy0 + 2.5) * S, c3, k2 * S, SEG_OFF, SEG_OFF, False)
             lay.segs[key] = (wx + 3, wy0 + 2.5, 3, 15, "888")
 
-    lamp_row(big, lay, lay.row2, [AUDIO, MODE_LAMPS], [AUDIO_KEYS, ["P1", "P2", "P3"]], ["RX AUDIO", "MODE  ·  LEVEL TX / RX"],
+    lamp_row(big, lay, lay.row2, [AUDIO, MODE_LAMPS], [AUDIO_KEYS, ["P1", "P2", "P3", "GQ"]], ["RX AUDIO", "MODE  ·  LEVEL TX / RX"],
              extra=[None, (mode_extra_w, mode_windows)])
     # the encryption window
     if lay.cr_win:
@@ -663,6 +663,11 @@ def view(st, now):
         v["dm"] = ["NO CONNECTION", "TO THE TNC" if not st.connected else ""]
     for k in ROW1_KEYS[0] + ROW1_KEYS[1] + AUDIO_KEYS + ["P1", "P2", "P3"]:
         v[k] = lam.get(k, "off")
+    # GQTor: its own lamp; P1-P3 go dark while it carries the link (as the web GUI)
+    gq_on = bool(live and p and isinstance(p.get("mode"), dict) and p["mode"].get("gqtor"))
+    v["GQ"] = "green" if gq_on else "off"
+    if gq_on:
+        v["P1"] = v["P2"] = v["P3"] = "off"
     cpu = p.get("cpu") if isinstance(p.get("cpu"), dict) else {}
     cs = cpu.get("state") if live else None
     v["CPU"] = {"ok": "green", "busy": "yellow", "starved": "red"}.get(cs, "off")

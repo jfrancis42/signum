@@ -223,7 +223,7 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		const bool fresh = state_ == ST_LISTEN && gqtor_scan_ && !gqtor_calling_;
 		const bool again = gqtor_direct_ && gqtor_active_ && !master_ && remote_ == from && gqtor_rx_off_ == 0;
 		if (!fresh && !again) { log("[gqtor] direct GQTor call from " + from + " while busy; ignored"); return true; }
-		const int adv = signum::gqtor::advise_rung(agreed, rung, snr_db);
+		const int adv = signum::gqtor::advise_rung(agreed, rung, snr_db, 2.0, false);
 		gqtor_call_heard_id_ = rung;                    // answer at the rung the CALL came at (the caller's GQMin)
 		log("[gqtor] direct GQTor call from " + from + " (SNR " + std::to_string(int(std::lround(snr_db))) + " dB); answering");
 		if (fresh) { remote_ = from; master_ = false; }

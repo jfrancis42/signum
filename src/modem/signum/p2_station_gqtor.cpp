@@ -434,7 +434,7 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 		}
 	}
 	gqtor_rx_snr_db_ = lo;
-	int adv = signum::gqtor::advise_rung(gqtor_ladder(), br.id, lo);
+	int adv = signum::gqtor::advise_rung(gqtor_ladder(), br.id, lo, 2.0, gqtor_steady_);
 	// Blocks lost inside the burst: the SNR above is read from the blocks that DECODED, so on a fading channel that
 	// lost half of them it still advised the fast rung it was failing on (flutter 25 dB: SL8/SL9, 52 % of blocks
 	// lost). A quarter or more of the blocks before the last good one missing: advise at most one rung below the

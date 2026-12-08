@@ -309,7 +309,7 @@ inline double advise_hyst() { static const double h = [] { const char *e = std::
 // (owner, 2026-12-06). GQTOR_ADAPT=0 turns it off: the link then stays on its entry level, for testing.
 inline bool adapt_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_ADAPT"); return !e || std::atoi(e) != 0; }(); return on; }
 
-inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, double margin_db = 2.0)
+inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, double margin_db = 2.0, bool steady = true)
 {
 	const RungSnr *a = rung_snr(at);
 	if (!a || a->need_db > 90) return 0;
@@ -317,7 +317,9 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 	// GQTOR_UPX_MARGIN (A/B, 2026-12-08): the margin for advising an OFDM rung from a burst at an M-FSK floor rung.
 	// With the full 2 dB, clean +2 dB read ~3 dB on MF5 and never got SL5 (needs 2), though SL5 carries that
 	// channel at twice MF5's rate; without the floor the link simply stayed on SL5 (simulator: 2.3k vs 4.4k cpm).
-	static const double upx = [] { const char *e = std::getenv("GQTOR_UPX_MARGIN"); return e ? std::atof(e) : -1.0; }();
+	// Default 0.5 dB on a steady channel (2026-12-08, 6 seeds x 7 channels: +6..+11% on 6 of 7, clean +4 dB -6%
+	// within the spread). GQTOR_UPX_MARGIN=-1 turns it off (full margin everywhere); any other value replaces 0.5.
+	static const double upx = [] { const char *e = std::getenv("GQTOR_UPX_MARGIN"); return e ? std::atof(e) : 0.5; }();
 	// The same margin both ways for the lowest OFDM rung (the one the floor competes with): with the small margin only
 	// for the step up, a link at clean +2 dB went MF5 -> SL5 -> MF5 every burst or two.
 	int low_ofdm = 0;
@@ -326,7 +328,9 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 	int best = 0;
 	for (int id : ids) {
 		const RungSnr *b = rung_snr(id);
-		const double m = (upx >= 0 && floor_on && id == low_ofdm) ? upx : margin_db;
+		// only on a steady channel: under polar flutter the small margin put the link on SL5 bursts it then lost
+		// (4 seeds, flutter +4 dB: 1454 -> 989 cpm), so a fading channel keeps the full margin
+		const double m = (upx >= 0 && steady && floor_on && id == low_ofdm) ? upx : margin_db;
 		if (!b || b->need_db > 90 || chan < b->need_db + (id == at ? m - advise_hyst() : m)) continue;
 		if (best == 0 || rung_index(id) > rung_index(best)) best = id;
 	}

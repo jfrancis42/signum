@@ -680,6 +680,12 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
   steady lost 8-27 % on quiet rural, because the steadiness test (pilot coherence, a
   flat band) also passes on a slowly fading channel; clean channels gained 0-2 %. Left at
   2 dB.
+  **One exception, adopted 2026-12-08:** between the top M-FSK level (MF5) and the lowest
+  OFDM level (SL5), and only while the channel reads steady, the margin is 0.5 dB, the same
+  in both directions. With the full 2 dB, a clean +2 dB link sat on MF5 at about half
+  SL5's rate. Measured (6 seeds per channel): +6 to +11 % on clean +6/+2/0/-2 dB, quiet
+  rural +4 dB and polar flutter +4 dB, -6 % on clean +4 dB (within the spread).
+  `GQTOR_UPX_MARGIN=-1` restores the full margin; another value replaces 0.5.
 - **A longer first burst** (`GQTOR_BURST_START`, 4 s default; it then grows to the
   8 s cap): starting at 6 or 8 s moved throughput between -9 and +12 % with no pattern
   across channels (6 runs each, 60,000 and 6,000 characters). Left at 4 s.

@@ -698,7 +698,8 @@ public:
 	int64_t gqtor_mf_hold_until_ = 0;        // the hold's safety deadline (absolute sample)
 	int64_t gqtor_mf_slot_end_ = 0;          // the end of the next block slot: the hold ends once a finished look covered it
 	int64_t gqtor_mf_hold_cap_ = 0;          // no burst outlasts W_mf blocks from its first decoded one
-	bool gqtor_rx_last_full_ = false;        // the last frame processed was a data frame carrying the rung's full payload
+	int64_t gqtor_peer_data_at_ = 0;         // when the peer's last data-bearing frame arrived
+	bool gqtor_rx_last_full_ = false;       // the last frame processed was a data frame carrying the rung's full payload
 	bool gqtor_force_reply_ = false;         // a SWITCH arrived: reply (ack) at the new rung so the initiator hears us there
 	bool gqtor_switch_tested_ = false;       // GQTOR_SWITCH_TEST has fired its one-shot switch
 	// A GQTor frame: [0] bit 7: a held-range report follows (ack-only frames), bits 6-0 seq (log only), [1-2] stream

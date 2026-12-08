@@ -136,6 +136,10 @@ bool P2Station::gqtor_step_down(const std::string &why)
 	gqtor_follow_revert_rung_ = 0; gqtor_follow_at_ = 0;
 	gqtor_w_cap_ = 0; gqtor_climb_backoff_ = 1;
 	gqtor_retx_run_ = 0; gqtor_clean_run_ = 0; gqtor_decode_fail_ = 0;
+	// and drop a pending probe: gqtor_adapt sends at the probe rung while it is set, so a reset that left it went
+	// straight back to the rung it had just given up on, until the link disconnected (an SL5 probe whose reply timer
+	// outlasted the watchdog, clean -2 dB, 2026-12-07)
+	gqtor_probe_rung_ = 0;
 	gqtor_sent_len_.clear();
 	gqtor_last_progress_ = n_; gqtor_last_decode_ = n_;
 	gqtor_adapt_hold_ = n_ + samples(8.0);
@@ -650,7 +654,10 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	int64_t reply_burst = int64_t(gqtor_fr_.pre_max()) + rb;   // the peer's ack burst
 	const int wmf = gq_mf_window();
 	{ auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
-	  if (wmf > 1 && (fsk(gqtor_mode_) || fsk(gqtor_peer_rung_))) reply_burst = int64_t(gqtor_fr_.pre_max()) + int64_t(rb) * wmf; }   // its reply may carry W_mf data blocks
+	  // its reply may carry W_mf data blocks, if it is at a floor rung and has been sending data (an ack-only peer
+	  // replies with one short frame: sizing every listen for W_mf blocks outlasted the watchdog after an SL5 probe)
+	  if (wmf > 1 && fsk(gqtor_peer_rung_) && gqtor_peer_data_at_ != 0 && n_ - gqtor_peer_data_at_ < samples(60.0))
+		reply_burst = int64_t(gqtor_fr_.pre_max()) + int64_t(gqtor_fr_.frame_body_max(gqtor_peer_rung_)) * wmf + std::max(0, rb - gqtor_fr_.frame_body_max(gqtor_peer_rung_)); }
 	int64_t listen = reply_burst + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
 	// An M-FSK floor receiver cannot hear a burst end below 0 dB: it looks every quarter block and acquires the block
 	// from its sync (gqtor_rx_poll), so its reply starts up to a quarter block plus a decode (1-2 s on a loaded CPU) late.
@@ -664,7 +671,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		listen += int64_t(fl) / 4 + samples(3.0);
 		// W_mf > 1: after our last full block the peer holds its reply for one more block slot (it cannot tell our
 		// burst ended), so its reply comes up to a block later
-		if (wmf > 1) listen += int64_t(fl);
+		if (wmf > 1 && fsk(gqtor_mode_) && !gqtor_sent_len_.empty()) listen += int64_t(fl);   // (only after our own floor data)
 	  } }
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	gqtor_busy_until_ = at + frame + listen;
@@ -854,7 +861,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	}
 	const int len = std::min(cap, lenfield);
 	gqtor_rx_last_full_ = kind == kGqData && cap > 0 && len == cap;   // more blocks may follow it in the burst (W_mf)
-	if (len > 0) gqtor_rx_data_seen_ = true;        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals
+	if (len > 0) { gqtor_rx_data_seen_ = true; gqtor_peer_data_at_ = n_; }        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals
 	// Deliver the peer's data in stream order. A frame starting at or before what we have delivered and reaching
 	// past it gives its new part; one wholly delivered is a duplicate. One starting beyond it (a gap: an earlier
 	// frame was lost) is kept (selective repeat) and delivered when the gap fills; with GQTOR_NO_SR it is dropped

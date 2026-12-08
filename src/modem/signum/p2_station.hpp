@@ -692,7 +692,7 @@ public:
 	int64_t gqtor_rung_trial_until_ = 0;     // while > n_: trial-decode {gqtor_mode_, gqtor_rung_alt_}
 	// Multi-block bursts at the M-FSK floor (GQTOR_MF_WINDOW, 2026-12-07). The receiver cannot hear a burst end there,
 	// so after a FULL data block it holds its reply until the next block slot has passed (or W_mf blocks came).
-	static int gq_mf_window() { static const int w = [] { const char *e = std::getenv("GQTOR_MF_WINDOW"); const int v = e ? std::atoi(e) : 1; return v < 1 ? 1 : v > 8 ? 8 : v; }(); return w; }
+	static int gq_mf_window() { static const int w = [] { const char *e = std::getenv("GQTOR_MF_WINDOW"); const int v = e ? std::atoi(e) : 3; return v < 1 ? 1 : v > 8 ? 8 : v; }(); return w; }
 	bool gqtor_mf_owe_ = false;              // a reply is owed, held for more blocks of the peer's burst
 	int gqtor_mf_held_ = 0;                  // blocks of the peer's burst decoded since the hold began
 	int64_t gqtor_mf_hold_until_ = 0;        // the hold's safety deadline (absolute sample)

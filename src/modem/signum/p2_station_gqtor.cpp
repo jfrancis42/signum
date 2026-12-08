@@ -66,7 +66,7 @@ int P2Station::gqtor_eff_window()
 		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);   // the spacing we send
 		w = (body > 0) ? int(samples(gqtor_burst_s_) / body) : 1;
 	}
-	// An M-FSK floor rung: W_mf blocks a burst (GQTOR_MF_WINDOW, default 1). The receiver decodes every quarter block
+	// An M-FSK floor rung: W_mf blocks a burst (GQTOR_MF_WINDOW, default 3). The receiver decodes every quarter block
 	// (it cannot hear the burst end in the noise); after a full data block it holds its reply for the next block slot
 	// (gqtor_rx_poll), so both ends must use the same W_mf. Not shrunk by the back-off cap: the receiver would then
 	// hold a slot for a block that never comes.

@@ -8,7 +8,8 @@
 #   signum-VERSION-linux-ARCH.debug    the program's debug symbols (gdb, crash reports)
 # Run from the source tree: dist/package.sh [CXX=g++-12]. Needs dpkg-dev (dpkg-deb, dpkg-shlibdeps) and binutils.
 # Cross build: dist/package.sh --host=aarch64-linux-gnu (a Raspberry Pi package from a PC; needs the
-# cross compiler and binutils and the :arm64 -dev packages of ALSA, Opus, zlib and liblzma).
+# cross compiler and binutils and the :arm64 -dev packages of ALSA, Opus, zlib and liblzma; with
+# --enable-encryption also OpenSSL and zstd).
 # The binary finds its GUI next to itself (<bin>/../share/signum/www), so one build serves both.
 set -eu
 cd "$(dirname "$0")/.."
@@ -27,6 +28,9 @@ out=$PWD/out
 stage=$PWD/out/stage
 rm -rf "$out" && mkdir -p "$stage"
 
+# --enable-encryption builds the encryption in (a private build: the release packages are built without)
+crypto_note=" Built without encryption."
+case " $* " in *" --enable-encryption "*) crypto_note=" Built with encryption." ;; esac
 ./configure --prefix=/usr "$@"
 make -j"$(nproc)"
 make install DESTDIR="$stage" prefix=/usr bindir=/usr/bin datadir=/usr/share sysconfdir=/etc mandir=/usr/share/man
@@ -66,7 +70,7 @@ Description: P1/P2/P3 HF data modem in software
  Signum turns a Linux computer with a sound card into an HF data modem for
  P1, P2 and P3 links. Host programs such as Pat (Winlink) use it through a
  virtual serial port as they would a hardware modem. Browser GUI, terminal
- front panel, a front panel for a 480x320 SPI LCD, telnet and a WebSocket API. Built without encryption.
+ front panel, a front panel for a 480x320 SPI LCD, telnet and a WebSocket API.$crypto_note
 EOF
 # the LCD front panel's service: installed and enabled, idle until /etc/default/signum-panel says where to draw
 mkdir -p "$deb/usr/lib/systemd/system" "$deb/etc/default"

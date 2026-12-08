@@ -690,6 +690,15 @@ public:
 	int gqtor_rung_alt_ = 0;                 // the OTHER rung to also trial-decode during a transition (0 = none)
 	int gqtor_switch_tries_ = 0;             // SWITCH frames sent for the current pending change (bounded; abandon if the peer never follows)
 	int64_t gqtor_rung_trial_until_ = 0;     // while > n_: trial-decode {gqtor_mode_, gqtor_rung_alt_}
+	// Multi-block bursts at the M-FSK floor (GQTOR_MF_WINDOW, 2026-12-07). The receiver cannot hear a burst end there,
+	// so after a FULL data block it holds its reply until the next block slot has passed (or W_mf blocks came).
+	static int gq_mf_window() { static const int w = [] { const char *e = std::getenv("GQTOR_MF_WINDOW"); const int v = e ? std::atoi(e) : 1; return v < 1 ? 1 : v > 8 ? 8 : v; }(); return w; }
+	bool gqtor_mf_owe_ = false;              // a reply is owed, held for more blocks of the peer's burst
+	int gqtor_mf_held_ = 0;                  // blocks of the peer's burst decoded since the hold began
+	int64_t gqtor_mf_hold_until_ = 0;        // the hold's safety deadline (absolute sample)
+	int64_t gqtor_mf_slot_end_ = 0;          // the end of the next block slot: the hold ends once a finished look covered it
+	int64_t gqtor_mf_hold_cap_ = 0;          // no burst outlasts W_mf blocks from its first decoded one
+	bool gqtor_rx_last_full_ = false;        // the last frame processed was a data frame carrying the rung's full payload
 	bool gqtor_force_reply_ = false;         // a SWITCH arrived: reply (ack) at the new rung so the initiator hears us there
 	bool gqtor_switch_tested_ = false;       // GQTOR_SWITCH_TEST has fired its one-shot switch
 	// A GQTor frame: [0] bit 7: a held-range report follows (ack-only frames), bits 6-0 seq (log only), [1-2] stream

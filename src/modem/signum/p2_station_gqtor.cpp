@@ -66,9 +66,11 @@ int P2Station::gqtor_eff_window()
 		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);   // the spacing we send
 		w = (body > 0) ? int(samples(gqtor_burst_s_) / body) : 1;
 	}
-	// An M-FSK floor rung: one block a burst. The receiver decodes every quarter block (it cannot hear the burst
-	// end in the noise), so a burst of several blocks would be answered after its first.
-	{ const auto *m = signum::gqtor::mode(gqtor_mode_); if (m && signum::gqtor::is_fsk(*m)) return 1; }
+	// An M-FSK floor rung: W_mf blocks a burst (GQTOR_MF_WINDOW, default 1). The receiver decodes every quarter block
+	// (it cannot hear the burst end in the noise); after a full data block it holds its reply for the next block slot
+	// (gqtor_rx_poll), so both ends must use the same W_mf. Not shrunk by the back-off cap: the receiver would then
+	// hold a slot for a block that never comes.
+	{ const auto *m = signum::gqtor::mode(gqtor_mode_); if (m && signum::gqtor::is_fsk(*m)) return cfg_.gqtor_chat ? 1 : gq_mf_window(); }
 	if (const char *e = std::getenv("GQTOR_WINDOW")) { int v = std::atoi(e); if (v >= 1) w = v; }
 	if (gqtor_w_cap_ > 0 && w > gqtor_w_cap_) w = gqtor_w_cap_;   // self-adjusting back-off: the policy shrank the window for reliability
 	// Cap at kWindowMax blocks/over (~4.8 s at SL12). The old cap of 8 was set when a measured plateau (8..24
@@ -192,7 +194,7 @@ void P2Station::gqtor_watchdog()
 		// is a full frame on top: 105 s ended a live link, 2026-12-07).
 		double idle_dead = kIdleDeadS;
 		if (!gqtor_agreed_.empty() && signum::gqtor::mf_number(gqtor_agreed_.front()) > 0)
-			idle_dead = std::max(idle_dead, 6.0 * double(gqtor_rx_fr_.pre_max() + gqtor_rx_fr_.frame_body_max(gqtor_agreed_.front())) / cfg_.fs);
+			idle_dead = std::max(idle_dead, double(5 + gq_mf_window()) * double(gqtor_rx_fr_.pre_max() + gqtor_rx_fr_.frame_body_max(gqtor_agreed_.front())) / cfg_.fs);
 		if (gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(idle_dead)) {
 			disconnect("GQTor: nothing heard from the peer for " + std::to_string(int(idle_dead)) + " s on an idle link; disconnecting");
 			return;
@@ -209,7 +211,7 @@ void P2Station::gqtor_watchdog()
 	// progress is one lost ack, not a stuck rung. There the watchdog waits three exchanges.
 	double wd = kWatchdogS;
 	{ const auto *m = signum::gqtor::mode(gqtor_mode_);
-	  if (m && signum::gqtor::is_fsk(*m)) wd = std::max(wd, 3.0 * (2.0 * double(gqtor_fr_.pre_max() + gqtor_fr_.frame_body(gqtor_mode_)) / cfg_.fs + 3.0)); }
+	  if (m && signum::gqtor::is_fsk(*m)) wd = std::max(wd, 3.0 * (double(1 + gq_mf_window()) * double(gqtor_fr_.pre_max() + gqtor_fr_.frame_body(gqtor_mode_)) / cfg_.fs + 3.0)); }
 	if (gqtor_last_progress_ == 0 || n_ - gqtor_last_progress_ <= samples(wd)) return;
 	gqtor_step_down("watchdog: no progress for " + std::to_string(int(wd)) + "s");
 }
@@ -544,6 +546,9 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// wait for the window to drain first — a back-off happens precisely because the current rung is failing and
 	// may never drain. The unacked tail stays in gqtor_tx_pending_ and is re-chunked at the new rung after the
 	// commit (which clears gqtor_sent_len_), re-sent from the window base; the peer discards any duplicates.
+	// The peer's multi-block burst is still arriving (we hold our reply for its next block): do not key over it.
+	// The held reply (gqtor_rx_poll) sends this burst when the hold ends.
+	if (gqtor_mf_owe_ && n_ < gqtor_mf_hold_until_) return;
 	if (gqtor_switch_to_ != 0) { gqtor_send_switch(at); return; }
 	const int W = gqtor_eff_window();
 	// Bite off NEW fixed chunks from the unframed tail of the pending buffer, up to W outstanding. Once a seq's
@@ -642,7 +647,10 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// block several times longer than ours): fit the longer of the two, so we never key over the ack.
 	int rb = gqtor_fr_.frame_body_max(gqtor_mode_);
 	if (gqtor_auto()) rb = std::max(rb, gqtor_fr_.frame_body_max(gqtor_peer_rung_ ? gqtor_peer_rung_ : (gqtor_agreed_.empty() ? gqtor_mode_ : gqtor_agreed_.front())));
-	const int64_t reply_burst = int64_t(gqtor_fr_.pre_max()) + rb;   // the peer's ack burst
+	int64_t reply_burst = int64_t(gqtor_fr_.pre_max()) + rb;   // the peer's ack burst
+	const int wmf = gq_mf_window();
+	{ auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	  if (wmf > 1 && (fsk(gqtor_mode_) || fsk(gqtor_peer_rung_))) reply_burst = int64_t(gqtor_fr_.pre_max()) + int64_t(rb) * wmf; }   // its reply may carry W_mf data blocks
 	int64_t listen = reply_burst + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
 	// An M-FSK floor receiver cannot hear a burst end below 0 dB: it looks every quarter block and acquires the block
 	// from its sync (gqtor_rx_poll), so its reply starts up to a quarter block plus a decode (1-2 s on a loaded CPU) late.
@@ -654,6 +662,9 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		for (int id : {gqtor_mode_, gqtor_peer_rung_, gqtor_agreed_.empty() ? 0 : signum::gqtor::next_rung(gqtor_ladder(), gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_, -1)})
 			if (fsk(id)) fl = std::max(fl, gqtor_fr_.frame_body_max(id));
 		listen += int64_t(fl) / 4 + samples(3.0);
+		// W_mf > 1: after our last full block the peer holds its reply for one more block slot (it cannot tell our
+		// burst ended), so its reply comes up to a block later
+		if (wmf > 1) listen += int64_t(fl);
 	  } }
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	gqtor_busy_until_ = at + frame + listen;
@@ -842,6 +853,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		gqtor_peer_advice_ = advb;
 	}
 	const int len = std::min(cap, lenfield);
+	gqtor_rx_last_full_ = kind == kGqData && cap > 0 && len == cap;   // more blocks may follow it in the burst (W_mf)
 	if (len > 0) gqtor_rx_data_seen_ = true;        // a data-bearing frame (new OR duplicate): we owe the sender an ack so a lost ack self-heals
 	// Deliver the peer's data in stream order. A frame starting at or before what we have delivered and reaching
 	// past it gives its new part; one wholly delivered is a duplicate. One starting beyond it (a gap: an earlier
@@ -1012,9 +1024,44 @@ void P2Station::gqtor_rx_poll()
 		// and the lower advice, so the peer resends ~1 s sooner and at the rung we can hear, instead of waiting out
 		// its reply timer and then guessing one rung down.
 		static const bool nak = std::getenv("GQTOR_NAK") != nullptr;
-		if (gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_ || (nak && heard_failed)))
-			gqtor_reply_or_defer();
+		bool reply = gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_ || (nak && heard_failed));
+		// Multi-block bursts at the M-FSK floor (GQTOR_MF_WINDOW = W_mf > 1): the peer may send up to W_mf blocks back
+		// to back, and below 0 dB we cannot hear its burst end. After a data block carrying the rung's FULL payload more
+		// may follow, so hold the reply until the next block slot has passed (the block's end + one block + a look and
+		// a decode), at most W_mf blocks from the first. A short frame, an ack, a SWITCH/ping, or the W_mf-th block ends
+		// the hold at once; a failed look inside it does not (the deadline does).
+		if (gq_mf_window() > 1 && gqtor_conn_) {
+			// The hold ends when a FINISHED look has covered the next block slot (its audio reached the slot's end) and
+			// found no new block there: a fixed deadline raced the look (the look window is sized for the longest
+			// candidate block, the next rung down's, so it came after a deadline of one block: the reply keyed over
+			// blocks 2-3, 2026-12-07). gqtor_mf_hold_until_ is only a safety net.
+			int nblk = 0; int64_t last_end = 0, first_start = 0;
+			const int64_t fb = br.id > 0 ? int64_t(gqtor_rx_fr_.frame_body(br.id)) : 0;
+			const int64_t snap_end = gqtor_snap_base_ + gqtor_snap_len_;
+			for (const auto &d : br.blocks) if (d.ok) { if (nblk == 0) first_start = gqtor_snap_base_ + int64_t(d.consumed) - fb; nblk++; last_end = gqtor_snap_base_ + int64_t(d.consumed); }
+			const bool mfdata = any && signum::gqtor::mf_number(br.id) > 0 && gqtor_rx_last_full_ && !gqtor_force_reply_;
+			if (mfdata) {
+				if (!gqtor_mf_owe_) { gqtor_mf_held_ = 0; gqtor_mf_hold_cap_ = first_start + fb * gq_mf_window(); }
+				gqtor_mf_held_ += nblk;
+				gqtor_mf_slot_end_ = std::min(last_end + fb, gqtor_mf_hold_cap_);
+				// more may follow: hold, unless W_mf blocks came or this look already held the next slot (nothing there)
+				if (reply && gqtor_mf_held_ < gq_mf_window() && snap_end < gqtor_mf_slot_end_ + samples(0.2)) {
+					gqtor_mf_owe_ = true;
+					gqtor_mf_hold_until_ = gqtor_mf_slot_end_ + 2 * fb + samples(6.0);
+					reply = false;
+				}
+			} else if (gqtor_mf_owe_ && any) reply = true;   // an ack / short frame / other rung after held blocks: reply now
+			else if (gqtor_mf_owe_ && !any && snap_end >= gqtor_mf_slot_end_ + samples(0.2)) reply = true;   // the slot was looked at: empty
+			else if (gqtor_mf_owe_) reply = false;           // a look that ended before the slot did: keep holding
+			if (reply) gqtor_mf_owe_ = false;
+		}
+		if (reply) gqtor_reply_or_defer();
 		gqtor_force_reply_ = false;
+	}
+	// the held reply's safety deadline (no decode in flight: a look that may still hold a block is waited for)
+	if (gqtor_mf_owe_ && n_ >= gqtor_mf_hold_until_ && !gqtor_dec_.valid()) {
+		gqtor_mf_owe_ = false;
+		if (gqtor_conn_) gqtor_reply_or_defer();
 	}
 	// 2) launch a new burst decode if none in flight and a COMPLETE burst is buffered. A transmission is one
 	// chirp + up to W blocks back-to-back, then the sender goes quiet (half-duplex). We must not decode after

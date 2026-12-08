@@ -607,6 +607,24 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		r.consumed = std::max(0L, long(fb.size()) - fbody);
 		return r;
 	}
+	// Blocks BEFORE the one acquired (multi-block bursts, GQTOR_MF_WINDOW): when a look comes late the buffer holds
+	// several blocks and the acquisition may lock onto a later one; walk back a block at a time so the earlier ones
+	// are not skipped (they would be resent). Stops at the buffer start or after kMiss failures.
+	{
+		static const bool back_on = [] { const char *e = std::getenv("GQTOR_MF_BACK"); return !e || std::atoi(e) != 0; }();
+		long bpos = pos - 2 * fbody; int bmiss = 0, nb = 0;
+		std::vector<Decoded> before;
+		while (back_on && bpos >= -40 && int(r.blocks.size() + before.size()) < maxblocks) {
+			double foff = 0, sy = 0; long found = std::max(0L, bpos);
+			auto o = fr.codec.decode_fsk(id, fb.data(), long(fb.size()), std::max(0L, bpos), 40, fc, 4.0, foff, found, nullptr, false, &sy);
+			if (bd) std::fprintf(stderr, "[blk] fsk id %d back %d ok %d esn0 %.1f at %ld\n", id, ++nb, int(o.ok), o.snr_db, found);
+			if (o.ok && (!valid || valid(o.info, id))) {
+				Decoded d; d.ok = true; d.info = o.info; d.consumed = found + fbody; d.corr = r.corr; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob; d.idx = -1;
+				before.push_back(std::move(d)); bmiss = 0; bpos = found - fbody;
+			} else { if (++bmiss >= 2) break; bpos -= fbody; }
+		}
+		if (!before.empty()) r.blocks.insert(r.blocks.begin(), std::make_move_iterator(before.rbegin()), std::make_move_iterator(before.rend()));
+	}
 	long end = pos; int miss = 0;
 	static const int kMiss = [] { const char *e = std::getenv("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
 	for (int b = 1; b < maxblocks; b++) {

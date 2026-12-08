@@ -99,6 +99,17 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   call is never slower than the caller allows; a listening station decodes the CALL frames
   of every rung it accepts. Also `--gqtor-min N` on the command line, `gqtor-min` in the
   settings file, a **GQMin** field on the Configure tab and the `gqmin` settings key.
+- **Several blocks per turn at the M-FSK floor** (developers, `GQTOR_MF_WINDOW=N`, both
+  ends the same; default 1). At an MF rung the sender puts up to N blocks back to back in
+  one transmission. The receiver cannot hear where a transmission ends below 0 dB, so
+  after a block that is full of data it waits for the next block's slot before it
+  answers (it answers at once after a part-full block, an ack, or the N-th block), and
+  acknowledges everything that arrived, gaps included, in one reply. Measured in the
+  simulator (4 seeds, 400 s, 2026-12-07), clean channel, characters a minute with
+  N = 1 / 3: +2 dB 954 / 1631, 0 dB 840 / 1620, -2 dB 577 / 1249, -6 dB 474 / 802,
+  -10 dB 344 / 453; fading channels at +4 dB unchanged within the seed spread (they
+  spend most of the time on OFDM levels). The cost: a transmission that ends with a
+  full block keeps the receiver waiting one block slot before it answers.
 - **Speed adaptation (on whenever GQTor is, since 2026-12-06).** The sender picks a
   level for every burst from what the receiver measures (see
   [The link layer](#the-link-layer)); every figure under

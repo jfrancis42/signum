@@ -224,7 +224,11 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   detects each burst's speed level by itself (so the sender changes level
   every burst with no handshake, from the SNR the receiver reports back),
   zlib compression of the whole link's text, and cancellation of steady
-  carriers in the passband. It falls back to P1/P2/P3 automatically with
+  carriers in the passband. Below the OFDM levels the ladder continues into a
+  **weak-signal M-FSK floor** (MF1–MF5, 7 to 226 bit/s per block, constant
+  envelope, full ARQ), so a GQTor link keeps going when the band fades far below
+  where P3 stops; `GQMIn N` sets the slowest level a station will use (MF3 by
+  default). It falls back to P1/P2/P3 automatically with
   hardware modems, so it never breaks compatibility. `MYLevel 4` is the
   level that allows GQTor (`MYLevel 3` and below keep a link PACTOR-only, as
   on a reference modem), and `GQMax N` caps the GQTor speed level. Two
@@ -243,7 +247,9 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   ~20,200 against ~10,400; and the same with the two radios up to 100 Hz apart
   (the receiver measures and removes the offset, to ±150 Hz). Under heavy static
   (NVIS, noisy urban) both modes move only part of the text in 200 s, GQTor at
-  least as much as P3 (see the doc for the table). GQTor was
+  least as much as P3 (see the doc for the table). At the weak end, on the same
+  scale: ~2,400 characters per minute at a clean 0 dB, ~1,300 at −2 dB, ~800 at
+  −6 dB and ~450 at −10 dB, all on the M-FSK floor (simulator). GQTor was
   developed against a purpose-built HF channel
   simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
   impulsive noise, interference, multipath, fading and front-end effects.

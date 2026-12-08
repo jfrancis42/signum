@@ -344,7 +344,7 @@ def dot_glyph_sprite(ch):
 
 # the seven-segment geometry (www/index.html SEG_GEOM): a 12 x 22 cell, skewed 7 degrees
 SEGS = {"0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg", "5": "acdfg", "6": "acdefg", "7": "abc",
-        "8": "abcdefg", "9": "abcdfg", "-": "g", " ": ""}
+        "8": "abcdefg", "9": "abcdfg", "-": "g", " ": "", "F": "aefg"}
 
 
 def _seg_polys():
@@ -681,6 +681,11 @@ def view(st, now):
             return ""
         return ("100", "200")[x - 1] if pl == 1 and x <= 2 else str(x)
     v["tx"], v["rx"] = lvl(tx), lvl(rx)
+    # On GQTor the TX/RX level readouts show the GQTor level instead, in what seven segments can draw: F1-F5 = the
+    # M-FSK floor MF1-MF5, 5-14 = SL5-SL14 (SL7b shows as 7)
+    if live and m.get("gqtor") and (m.get("gq_tx") or 0) > 0:
+        n = tui.gq_level(m)
+        v["tx"] = v["rx"] = ("F" + n[2:]) if n.startswith("MF") else "".join(ch for ch in n[2:] if ch.isdigit()) if n.startswith("SL") else "---"
     q = d.get("quality")
     v["q"] = (str(q) if isinstance(q, int) and q >= 0 else "---") if live and linked else ""
     if live and linked:
@@ -1054,6 +1059,11 @@ def demo_states():
                                                                   "afc_hz": 1.2, "ptt": True},
            leds={"Send/CHO": "green", "Traffic/Error": "green"}, mode={"plevel": 3, "tx": 5, "rx": 4}),
          {"on": True, "have_key": True, "link": {"state": "secure", "call": "N0BBB", "pattern": "IK", "sas": "4821 7730", "peer_verified": True}}),
+        (P(text="GQ N0BBB", busy="busy", detail={"mycall": "N0GQ", "state": "connected", "role": "caller", "quality": 88, "afc_hz": 0.4},
+           leds={"Send/CHO": "green", "Traffic/Error": "green"},
+           mode={"plevel": 3, "tx": 6, "rx": 6, "gqtor": 1, "gq_n": 16, "gq_tx": 3, "gq_rx": 3,
+                 "gq_names": ["MF1", "MF2", "MF3", "MF4", "MF5", "SL5", "SL6", "SL7", "SL7b", "SL8", "SL9", "SL10", "SL11", "SL12", "SL13", "SL14"]}),
+         {"on": True, "have_key": True, "link": {"state": "secure", "call": "N0BBB", "pattern": "IK", "sas": "4821 7730", "peer_verified": True}}),
         (P(text="P1 W1AW", busy="busy", cpu={"state": "starved"}, cpu_temp_c=83.0, audio={"state": "clip"},
            detail={"mycall": "N0GQ", "state": "connected", "role": "callee", "quality": 38, "afc_hz": -14.2},
            gps="red", leds={"Send/CHO": "red", "Traffic/Error": "red"}, mode={"plevel": 1, "tx": 1, "rx": 2}),
@@ -1092,7 +1102,7 @@ def main():
     ap.add_argument("--invert", action="store_true", help="colour inversion on (some modules need it)")
     ap.add_argument("--fps", type=float, default=10.0, help="at most this many frames a second (default 10)")
     ap.add_argument("--demo", action="store_true", help="made-up panel states, one every 4 s; no TNC")
-    ap.add_argument("--step", type=int, help="with --demo: show only this state (0-5)")
+    ap.add_argument("--step", type=int, help="with --demo: show only this state (0-6)")
     ap.add_argument("--bench", type=int, metavar="N", help="render N frames and print the time each took, then exit")
     a = ap.parse_args()
     if not (a.sim or a.png or a.spi or a.bench):

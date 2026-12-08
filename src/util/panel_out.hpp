@@ -24,6 +24,22 @@
 #include "gqtor_modes.hpp"   // signum::gqtor::registry() — the SLn ladder size for the panel's GQTor lamps
 
 struct PanelOut {
+	// The GQTor rung names in ladder order, for the front ends' lamp labels (gq_tx/gq_rx index into it, 1-based):
+	// "MF1".."MF5" (the M-FSK floor) then "SL5".."SL14". Built once: the registry is fixed per process.
+	static const std::string &gq_names_json()
+	{
+		static const std::string s = [] {
+			std::string o = ",\"gq_names\":[";
+			const auto &reg = signum::gqtor::registry();
+			for (size_t i = 0; i < reg.size(); i++) {
+				std::string nm = reg[i].name ? reg[i].name : "";
+				nm = nm.substr(0, nm.find(' '));
+				o += (i ? ",\"" : "\"") + nm + "\"";
+			}
+			return o + "]";
+		}();
+		return s;
+	}
 	FILE *f = nullptr;
 	std::string last, last_line;                     // last: the state compared; last_line: as sent (with "t")
 	std::function<void(const std::string &)> sink;   // set: lines go there (a background writer) instead of f
@@ -92,7 +108,7 @@ struct PanelOut {
 		     ",\"tx\":" + std::to_string(mtx) + ",\"rx\":" + std::to_string(mrx) + ",\"tx_long\":" + (ltx ? "true" : "false") +
 		     ",\"rx_long\":" + (lrx ? "true" : "false") +
 		     ",\"gqtor\":" + std::to_string(st.gqtor_active() ? 1 : 0) + ",\"gq_n\":" + std::to_string(gqreg.size()) +
-		     ",\"gq_tx\":" + std::to_string(gq_sl) + ",\"gq_rx\":" + std::to_string(gq_sl) + "}";
+		     ",\"gq_tx\":" + std::to_string(gq_sl) + ",\"gq_rx\":" + std::to_string(gq_sl) + gq_names_json() + "}";
 		// What the receiver hears (owner, 2026-11-22; rx_meter.hpp), standby too: the receive audio level, and the
 		// radio's frequency (rig control): null when there is none or it is not known
 		{

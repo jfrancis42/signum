@@ -316,8 +316,18 @@ def lamps(st, d, live):
     return {k: (v if live and v in ("green", "red", "yellow") else "off") for k, v in o.items()}
 
 
-def readouts(d):
-    """The seven-segment readouts: (caption, width, value or None)."""
+def gq_level(m):
+    """The GQTor level in use (gq_tx into gq_names): MF1-MF5 (the M-FSK floor) or SL5-SL14; "---" when the link is
+    not on GQTor. An older TNC without gq_names: SL<index>."""
+    i = m.get("gq_tx") or 0
+    if not m.get("gqtor") or i <= 0:
+        return "---"
+    names = m.get("gq_names") or []
+    return names[i - 1] if i <= len(names) else f"SL{i}"
+
+
+def readouts(d, m=None):
+    """The seven-segment readouts: (caption, width, value or None). m: the panel's mode object (GQTor level)."""
     out = max(0, (d.get("tx_text") or 0) - (d.get("unsent") or 0) - (d.get("unacked") or 0))
     s = round(d.get("link_s") or 0)
     q = d.get("quality")
@@ -329,7 +339,8 @@ def readouts(d):
             ("OUT/MIN", 7, str(d.get("tx_cpm") or 0)),
             ("TO SEND", 9, str((d.get("unsent") or 0) + (d.get("unacked") or 0))),
             ("QUALITY %", 9, str(q) if isinstance(q, int) and q >= 0 else "---"),
-            ("OFFSET HZ", 9, f"{d.get('afc_hz') or 0:.1f}")]
+            ("OFFSET HZ", 9, f"{d.get('afc_hz') or 0:.1f}"),
+            ("GQTOR", 5, gq_level(m or {}))]
 
 
 def frame(s, plain=False, scroll=0, rows=None):
@@ -382,7 +393,7 @@ def frame(s, plain=False, scroll=0, rows=None):
     l1 = (st.get("text", "") if live else "").ljust(16)[:16]
     l2 = (role if live else "").ljust(16)[:16]
     tl, tr, bl, br, h, v = ("+", "+", "+", "+", "-", "|") if plain else ("┌", "┐", "└", "┘", "─", "│")
-    ro = readouts(d)
+    ro = readouts(d, st.get("mode") or {})
     ro_live = live and state == "connected"
 
     def ro_caps(items):

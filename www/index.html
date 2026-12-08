@@ -991,15 +991,19 @@ D("mlamps").innerHTML = `<div class="mline">` + MLAB("mlab") +
   `<div class="slrow" id="slTx"></div><div class="slrow" id="slRx"></div><div class="slrow sllab" id="slLab"></div>`;
 // Build the SLn lamp lines for an n-rung ladder (n = the whole GQTor registry this build knows, so the lamps are
 // fixed and nothing swaps). Called when gq_n first arrives or changes. TX line over RX line, numbers beneath.
-let slN = 0;
-function buildSL(n) {
+let slN = 0, slNames = "";
+// names: the rung names from the TNC (gq_names: "MF1".."MF5", "SL5".."SL14"); an older TNC sends none: SL1..SLn.
+// The label line shows them short (F1..F5 for the M-FSK floor MF1..MF5, 5..14 for SL5..SL14); the tooltips in full.
+function buildSL(n, names) {
+  const nm = (i) => (names && names[i]) || `SL${i + 1}`;
+  const short = (s) => s.startsWith("MF") ? "F" + s.slice(2) : s.startsWith("SL") ? s.slice(2) : s;
   const cell = (inner) => `<div class="slcell">${inner}</div>`;
   const lamps = (d) => Array.from({length: n}, (_, i) =>
-    cell(`<i class="led sm" id="SL${d}_${i + 1}" title="${d === "T" ? "TX" : "RX"}: GQTor rung SL${i + 1}"></i>`)).join("");
+    cell(`<i class="led sm" id="SL${d}_${i + 1}" title="${d === "T" ? "TX" : "RX"}: GQTor level ${nm(i)}"></i>`)).join("");
   D("slTx").innerHTML = `<span class="sllead">TX</span>` + lamps("T");
   D("slRx").innerHTML = `<span class="sllead">RX</span>` + lamps("R");
-  D("slLab").innerHTML = `<span class="sllead">SL</span>` + Array.from({length: n}, (_, i) => `<div class="slcell">${i + 1}</div>`).join("");
-  slN = n;
+  D("slLab").innerHTML = `<span class="sllead">GQ</span>` + Array.from({length: n}, (_, i) => `<div class="slcell" title="${nm(i)}">${short(nm(i))}</div>`).join("");
+  slN = n; slNames = JSON.stringify(names || []);
 }
 // Tooltips on a tap: a lamp with data-tip shows its title in a box under it on a tap (phones have no hover),
 // a click or Enter/Space; a second tap, a tap elsewhere, Escape or scrolling hides it. The box is fixed over
@@ -1315,7 +1319,7 @@ function render(st) {
   // GQTor: the 4th mode lamp and the SLn ladder (two lamp lines). gq_n is fixed per build (the whole registry),
   // so the lamps are built once and never swap; gq_tx/gq_rx light the active rung per direction (0 = none).
   setLed(D("MG"), on(m.gqtor ? "green" : "off"));
-  if (m.gq_n && m.gq_n !== slN) buildSL(m.gq_n);
+  if (m.gq_n && (m.gq_n !== slN || JSON.stringify(m.gq_names || []) !== slNames)) buildSL(m.gq_n, m.gq_names);
   for (let i = 1; i <= slN; i++) {
     setLed(D(`SLT_${i}`), on(m.gqtor && m.gq_tx === i ? "yellow" : "off"));
     setLed(D(`SLR_${i}`), on(m.gqtor && m.gq_rx === i ? "yellow" : "off"));

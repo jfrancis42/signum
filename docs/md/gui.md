@@ -68,6 +68,7 @@ in standby.
 | Peer | **Signum** | green: the other station is a Signum: it sent Signum's peer marker or its encryption record on this link (the tooltip names its version). Lit with the marker on or off here |
 | Peer | **Other** | amber: the peer marker is on here and the other station has sent 64 characters with no marker: **not a Signum with its marker on**, most likely the reference unit or another P1/P2/P3 modem. Inferred, not proven: an older Signum or one with its marker off looks the same. Turns to Signum if a marker comes later |
 | Mode · speed level | **P1** `100 200`, **P2** `1 2 3 4`, **P3** `1 2 3 4 5 6` | the mode in use lights green, its speed level amber ([Modes and speed levels](modes.md)). Two rows of speed lamps: **TX** on top, the level this station sends at; **RX** below, the level the other station sends at. In P3 each direction picks its own level from how well the far end hears it, so the rows often differ. P2 keeps one level: its TX row shows the level last sent at, or now expected. The mode lamp sits once, between the rows |
+| Mode · speed level | **GQTor** and its level lines | the GQTor lamp lights green when the link has upgraded to GQTor; below the P1/P2/P3 lamps, a TX and an RX line of lamps, one per GQTor level, labelled **F1-F5** (the M-FSK floor MF1-MF5) and **5-14** (SL5-SL14), light the level in use amber (hover or tap a lamp for its full name). On the 3.5" LCD panel the TX/RX level readouts show the GQTor level instead (`F3`, `14`); `signum-tui` has a **GQTor** readout with the full name (`MF3`, `SL8`, `---` off GQTor) |
 | Mode · speed level | **L/S** | one per row, after the P3 lamps: green, long packets that way; red, short packets; dark in standby, during the P1 phase and on a P1 link |
 | RX audio | **Low** | amber: the receive audio is too quiet (RMS under -60 dBFS): turn the radio's audio output or the sound card's capture level up |
 | RX audio | **OK** | green: the receive audio level is fine |
@@ -292,7 +293,7 @@ Each card says when its settings apply:
 | Callsign | `MYcall`, `--call` | a call sign | N0CALL |
 | Highest level | `MYLevel`, `--mylevel` | P1, P2, P3, GQTor (4): the highest mode offered or accepted | P3 |
 | GQTor fastest rung | `GQMax` | 0 (no cap) or SL5-SL14: the fastest GQTor rung offered, from the next link | 0 |
-| GQTor slowest rung | `GQMIn`, `--gqtor-min` | MF1-MF5, or 6 = none (the ladder starts at SL5): the slowest GQTor rung offered and called at, from the next link (with `GQTOR_MFSK=1`) | 3 (MF3) |
+| GQTor slowest rung | `GQMIn`, `--gqtor-min` | MF1-MF5, or 6 = none (the ladder starts at SL5): the slowest GQTor rung offered and called at, from the next link | 3 (MF3) |
 | Compression | `MOde` | ASCII, Huffman, PMC | PMC |
 | Tones (Hz) | `TOnes`, `MARk`, `SPAce`, `--tones` | 300-3000; **TONES 4** = 1400 / 1600 Hz, the standard | 1400 / 1600 |
 | Connect text | `CMsg` | 0-2: the text sent when we are called and the link is P3; 0 = none | 1 |

@@ -1943,7 +1943,7 @@ private:
 			restore();
 		}
 		if (lv0 > 1) {                                  // T, P, a failed speed-up, R repeated: down one level, the same information
-			p3_level_ = lv0 - 1; p3_clean_run_ = 0; hdr_flip_ = counter_ & 1;
+			p3_level_ = lv0 - 1; p3_clean_run_ = 0; hdr_restart();
 			if (predict_same(d, st)) {
 				const TxWords t = tx_words(d, st, counter_, false);
 				add(t, "level down");
@@ -3674,6 +3674,17 @@ private:
 	uint8_t p1_hdr_ = 0xAA;                         // our set-up packet's header
 	bool p1_sd_ = false;                            // our set-up packet was sped down by CS4 (fix 82)
 	int hdr_counter() const { return counter_ ^ hdr_flip_; }
+	// A speed-down restarts the sender's header toggle. Fix 282 (2026-12-08): landing on SL1 LONG packets it
+	// restarts the other way. Those packets carry the toggle in the status-parity template, and the reference
+	// firmware answered our restarted SL1 long packet with a repeat request for ever (on air N5TW 2026-12-08
+	// after a refused speed-up to SL2, Q 30 times, link lost; in the emulator R for ever after a drop to SL1).
+	// Inverted, the emulated unit took it at once. P3_SL1L_HDR_OLD=1: the old restart.
+	void hdr_restart()
+	{
+		static const bool old = std::getenv("P3_SL1L_HDR_OLD") != nullptr;
+		hdr_flip_ = counter_ & 1;
+		if (p3_ && p3_long_ && p3_level_ == 1 && !old) hdr_flip_ ^= 1;
+	}
 	// header words per header pulse, P3 levels (tx_words: the header toggle)
 	static constexpr int kHdrWords[7] = {0, 0, 6, 14, 16, 18, 18};
 	int p3_t_run_ = 0;                                // T's since our last speed-down (0: no T episode)

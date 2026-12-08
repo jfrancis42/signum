@@ -35,6 +35,8 @@ M-FSK floor and 5–14 for SL5–SL14).
 **Packaging:** `dist/package.sh --host=aarch64-linux-gnu` builds a Raspberry Pi package on a PC. Pre-release
 versions are tagged `vX.Y.Z-preN` and packaged as `X.Y.Z~preN`, so the final release installs over them.
 
+**Fix (also in 1.14.3): a P3 link to an SCS station could stall at level 1.** See 1.14.3.
+
 **Known issue (all P3 links, also in 1.14.x):** under fast flutter, about 3 to 5 in 100 simulated P3 links
 connect and then deliver nothing; to be fixed in a later release.
 

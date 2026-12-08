@@ -394,6 +394,17 @@ counterpart in Signum and are refused. Set-up and the full command list:
 VARA is the work of José Alberto Nieto Ros, EA5HVK. Signum is not
 affiliated with or supported by him.
 
+### Known issues
+
+- **P3 link set-up under fast fading.** In the simulator, about 3–5 % of P3 links on
+  a polar-flutter channel (25 dB) connect but never finish setting up, and deliver
+  nothing until they time out (~2 minutes). Most of these stall at the hand-over from
+  P1 to P3: the caller reads the called station's P3 accept as "P1 only", or the two
+  repeat the set-up without meeting. It affects every P3 link, Signum to Signum and
+  Signum to reference units alike, and is not yet seen on the air. A fix needs
+  checking against the reference unit's behaviour first; it is planned for a
+  follow-up release.
+
 ## The Name
 
 Signum (Latin noun, neuter) has the formal English meaning:

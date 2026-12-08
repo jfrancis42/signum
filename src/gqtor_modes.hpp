@@ -40,9 +40,11 @@ inline bool is_fsk(const ModeDef &m) { return m.fsk_n > 0; }
 // GQTOR_MFSK=1 (both ends; off by default until measured): the M-FSK floor rungs MF1-MF5 take the place of the
 // OFDM SL1-SL4 at the bottom of the ladder, are advertised and usable by the ARQ, and the direct call
 // goes at the floor (compact CALL/ANSWER). Without it every rung, frame and call is as before.
-inline bool mfsk_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK"); return e && std::atoi(e) != 0; }(); return v; }
+// The M-FSK floor is part of GQTor: on whenever GQTor is (owner, 2026-12-08). GQTOR_MFSK=0: off, a test hook only
+// (both ends must agree: the rung ids and the advice tables depend on it).
+inline bool mfsk_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK"); return !e || std::atoi(e) != 0; }(); return v; }
 
-// The M-FSK floor rungs (GQTOR_MFSK=1), slowest first; profile "floor". Chosen by the single-block sweeps of
+// The M-FSK floor rungs, slowest first; profile "floor". Chosen by the single-block sweeps of
 // 2026-12-07 (wip/snr-results/idea-5.md); the 90 % points are noise in dB against the transmit peak, white noise,
 // 100 blocks a point, each block found by Mfsk::acquire (no preamble). 16 tones a symbol, guard = window / 4.
 constexpr int kMfRungs = 5, kMfFirstId = 17;
@@ -316,11 +318,15 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 	// With the full 2 dB, clean +2 dB read ~3 dB on MF5 and never got SL5 (needs 2), though SL5 carries that
 	// channel at twice MF5's rate; without the floor the link simply stayed on SL5 (simulator: 2.3k vs 4.4k cpm).
 	static const double upx = [] { const char *e = std::getenv("GQTOR_UPX_MARGIN"); return e ? std::atof(e) : -1.0; }();
-	const bool from_floor = mf_number(fsk_rung_of(at)) != 0;
+	// The same margin both ways for the lowest OFDM rung (the one the floor competes with): with the small margin only
+	// for the step up, a link at clean +2 dB went MF5 -> SL5 -> MF5 every burst or two.
+	int low_ofdm = 0;
+	for (int id : ids) if (!mf_number(fsk_rung_of(id)) && rung_snr(id) && rung_snr(id)->need_db < 90 && (low_ofdm == 0 || rung_index(id) < rung_index(low_ofdm))) low_ofdm = id;
+	const bool floor_on = std::any_of(ids.begin(), ids.end(), [](int id) { return mf_number(fsk_rung_of(id)) != 0; });
 	int best = 0;
 	for (int id : ids) {
 		const RungSnr *b = rung_snr(id);
-		const double m = (upx >= 0 && from_floor && !mf_number(fsk_rung_of(id))) ? upx : margin_db;
+		const double m = (upx >= 0 && floor_on && id == low_ofdm) ? upx : margin_db;
 		if (!b || b->need_db > 90 || chan < b->need_db + (id == at ? m - advise_hyst() : m)) continue;
 		if (best == 0 || rung_index(id) > rung_index(best)) best = id;
 	}

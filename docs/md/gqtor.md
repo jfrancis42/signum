@@ -88,7 +88,7 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   offers, so both ends stay at or below it — the lower of the two stations' caps
   wins. It takes effect from the **next** link (the ladder is agreed once per
   link). Also a **GQMax** field on the Configure tab and the `gqmax` settings key.
-- **`GQMIn N`** (developers, with `GQTOR_MFSK=1`) sets the **slowest** level: the
+- **`GQMIn N`** sets the **slowest** level: the
   M-FSK floor rung **MF N** (1-5; `GQMIn 6` leaves the M-FSK rungs out, so the ladder
   starts at SL5). The default is **MF3** (about 56 bit/s): a station that carries mail
   should not drop to a level where one message takes half an hour. Set `GQMIn 1` or
@@ -244,21 +244,29 @@ failures), or you can cap it with `mylevel`.
 
 ### The speed-level ladder
 
-> **SL1–SL4 are work in progress and disabled in this release.** The deep, slow,
-> highly-coded "weak" rungs are not usable by the connected ARQ yet (SL1 leaves no
-> room for a data frame after the header; SL2–SL4 are slow enough that one
-> frame-plus-ack round-trip can outlast the link's no-progress watchdog) and they
-> are the most demanding to decode in real time. They remain in the table below for
-> reference and for the roadmap deep-floor work, but the **advertised, usable ladder
-> is SL5–SL14**. (Developers can re-enable them with `GQTOR_WEAK_RUNGS=1`.) A
-> dedicated −24 dB deep-floor waveform is the roadmap item that will make the deep
-> end real.
+> **The weak end is the M-FSK floor, MF1–MF5** (on whenever GQTor is on, since
+> 2026-12-08). Below SL5 the ladder continues with five constant-envelope 16-tone
+> M-FSK levels, slowest first, each decoded without a preamble from its own sync
+> tones, with full ARQ like every other level:
 >
-> **Pi 4 (and similar) real-time note.** The slower rungs' continuous correlator and
-> end-of-frame LDPC can outrun a Raspberry Pi 4's CPU budget, so GQTor's low end may
-> not keep up in real time on such hardware. Decode-path optimisation and automatic
-> per-rung capability-gating (drop any rung this machine can't run) are planned for a
-> later release; until then, run GQTor's faster rungs on constrained hardware.
+> | level | data rate per block | 90 % of single blocks decode at |
+> |---|---|---|
+> | MF1 | 7 bit/s | −18.4 dB |
+> | MF2 | 18 bit/s | −14.6 dB |
+> | MF3 | 56 bit/s | −10.8 dB |
+> | MF4 | 113 bit/s | −7.6 dB |
+> | MF5 | 226 bit/s | −3.3 dB |
+>
+> dB here are white noise against the transmit peak in the simulator's 4.8 kHz
+> (simulator only, not yet on the air), the same scale the SL rows' "need" uses; SL5
+> sits near +1 dB on it. **`GQMIn`** sets the slowest level a station offers and calls
+> at: MF3 by default, so a mail gateway never drops to a level where a message takes
+> half an hour; MF1 and MF2 are for stations that want the reach (`GQMIn 1`).
+> The OFDM SL1–SL4 rungs are retired from the ladder (developers: `GQTOR_WEAK_RUNGS=1`).
+>
+> **Pi 4.** Measured CPU per block on a Pi 4 (harness, not a live link): MF1 1.9–3.2 s,
+> MF2 0.6–1.0 s, MF3 0.4 s, MF5 0.2 s. MF1 looks every ~6.5 s, so about a third to a
+> half of one core; the other levels are light. Not yet confirmed in a real-time link.
 
 Every GQTor waveform uses carriers spaced **100 Hz** apart from 500 Hz, a pilot
 symbol every **6** data symbols for channel tracking, and a **9600 Hz** sample rate.

@@ -713,9 +713,9 @@ public:
 	// The direct GQTor call's CALL/ANSWER frames: SL5 (id 3), one block. GQTOR_CALL_RUNG=<id> (both ends;
 	// 2026-12-07, S/N): another rung, e.g. 2 (SL4, about 4 dB deeper, with a chirp train under GQTOR_TRAIN).
 	// The frame must hold 24 bytes, so SL1-SL3 cannot carry it.
-	// With GQTOR_MFSK=1 the default is MF1's short frame (id 21: compact CALL/ANSWER, the deepest frame there is).
-	// With GQTOR_MFSK=1: the CALL frame of the slowest M-FSK rung this station accepts (GQMin; MF3's by default), so a
-	// call never goes slower than the caller allows; GQMin 6 (no M-FSK rungs): SL5, as without GQTOR_MFSK.
+	// By default is MF1's short frame (id 21: compact CALL/ANSWER, the deepest frame there is).
+	// The CALL frame of the slowest M-FSK rung this station accepts (GQMin; MF3's by default), so a
+	// call never goes slower than the caller allows; GQMin 6 (no M-FSK rungs): SL5, as with GQTOR_MFSK=0.
 	int gq_call_rung() const
 	{
 		static const int env = [] { const char *e = std::getenv("GQTOR_CALL_RUNG"); return e ? std::atoi(e) : 0; }();

@@ -188,7 +188,7 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		return std::string("*** GQMAX (fastest GQTor rung, from the next link): ") + (m == 0 ? "no cap (SL" + std::to_string(hi) + ", default)" : "SL" + std::to_string(m)) + "\r\n";
 	}
 	if (abbrev(verb, "GQMIN", 4)) {
-		// The slowest M-FSK floor rung this station will run and call at (GQTOR_MFSK=1): MF N, 1-5; 6 = none (the ladder
+		// The slowest M-FSK floor rung this station will run and call at : MF N, 1-5; 6 = none (the ladder
 		// starts at SL5). Like GQMax it limits the ladder we advertise, so it takes effect from the next link.
 		int v = st().gqtor_min();
 		if (!num(arg, 1, signum::gqtor::kGqMinNone, v)) return bad();

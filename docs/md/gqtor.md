@@ -236,8 +236,8 @@ Tried and not adopted:
 
 ## Speed levels
 
-Like PACTOR, GQTor presents a set of speed levels **SL1 … SL _N_** in the console,
-GUI and LCD. The levels are negotiated: two Signums agree on the set they both
+Like PACTOR, GQTor presents a set of speed levels in the console, GUI and LCD:
+the M-FSK floor **MF1–MF5**, then the OFDM levels **SL5–SL14**. The levels are negotiated: two Signums agree on the set they both
 support, so an older and a newer Signum interoperate on the levels they share.
 The link adapts automatically (fastest level the channel will carry; backs off on
 failures), or you can cap it with `mylevel`.
@@ -281,15 +281,16 @@ transmitter unused): SL3's bursts are found about 3 dB deeper and SL5's chirp no
 longer limits it (`GQTOR_CHIRP_PEAK=0`: the old level). On the slow rungs the
 chirp is still what sets the floor: SL1–SL3 decode every block with perfect timing
 at 8 dB of noise above the peak, but their bursts are found only to about 5 dB
-above it (see the S/N work in `wip/snr-plan.md`). The ladder runs from a
-deep, slow, highly-coded BPSK floor (SL1) to 256-QAM at the top (SL14):
+above it (see the S/N work in `wip/snr-plan.md`). The OFDM ladder runs from
+BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference only
+(retired, not offered on a link):
 
 | SL | Modulation | Carriers | Code rate | Codewords/block | Payload/block | Block airtime | Rate inside a burst | Holds at (noise below peak) | White noise, average S/N (90 % of blocks) |
 |----|-----------|---------:|----------:|---:|--------------:|-------:|----------:|:---:|:---:|
-| SL1  | BPSK    |  2 | 1/24 | 1 |   45 bits | 7.90 s |   6 bps | ~ −20 dB SNR \* | — |
-| SL2  | BPSK    |  2 | 1/12 | 1 |   90 bits | 7.90 s |  11 bps | ~ −19 dB SNR \* | — |
-| SL3  | BPSK    |  2 | 1/6  | 1 |  180 bits | 7.90 s |  23 bps | ~ −16 dB SNR \* | — |
-| SL4  | BPSK    |  4 | 1/4  | 1 |  270 bits | 3.96 s |  68 bps | robust | — |
+| SL1 (retired) | BPSK    |  2 | 1/24 | 1 |   45 bits | 7.90 s |   6 bps | ~ −20 dB SNR \* | — |
+| SL2 (retired) | BPSK    |  2 | 1/12 | 1 |   90 bits | 7.90 s |  11 bps | ~ −19 dB SNR \* | — |
+| SL3 (retired) | BPSK    |  2 | 1/6  | 1 |  180 bits | 7.90 s |  23 bps | ~ −16 dB SNR \* | — |
+| SL4 (retired) | BPSK    |  4 | 1/4  | 1 |  270 bits | 3.96 s |  68 bps | robust | — |
 | SL5  | BPSK    | 22 | 1/4  | 2 |  540 bits | 1.46 s | 315 bps | 4 dB | −3 dB |
 | SL6  | BPSK    | 22 | 1/2  | 2 | 1008 bits | 1.36 s | 681 bps | 6 dB | −0.5 dB |
 | SL7  | QPSK    | 22 | 1/2  | 2 | 1008 bits | 0.69 s | 1.35 kbps | 6 dB | 2.5 dB |

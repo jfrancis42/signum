@@ -504,7 +504,23 @@ const std::vector<uint8_t> & P2Station::p3_test_skew(const std::vector<uint8_t> 
 
 void P2Station::queue_lv(int64_t slot, int level, const std::vector<uint8_t> &words_in, bool lng)
 {
-	const std::vector<uint8_t> &words = p3_test_skew(words_in);   // test hook (fix 263)
+	const std::vector<uint8_t> &words0 = p3_test_skew(words_in);   // test hook (fix 263)
+	// Test hook (2026-12-08, on-air N5TW: our speed-up refused): P3_TEST_TX_FAIL="LEVEL:COUNT" garbles our first
+	// COUNT data packets at LEVEL, so the receiver fails them and refuses our speed-up as on the air.
+	// "LEVEL+:COUNT": every level from LEVEL up (drives the link down to LEVEL-1 first, as a weak path does).
+	static int fail_lv = 0, fail_n = 0; static bool fail_up = false;
+	static const bool fail_on = [] { const char *e = std::getenv("P3_TEST_TX_FAIL"); if (!e) return false;
+		fail_up = std::strchr(e, '+') != nullptr; char c; return std::sscanf(e, "%d%c", &fail_lv, &c) >= 1 &&
+		std::sscanf(std::strchr(e, ':') ? std::strchr(e, ':') + 1 : "", "%d", &fail_n) == 1; }();
+	std::vector<uint8_t> garbled;
+	if (fail_on && (fail_up ? level >= fail_lv : level == fail_lv) && fail_n > 0) {
+		fail_n--;
+		garbled = words0;
+		uint32_t z = 0x9E3779B9u ^ uint32_t(fail_n);
+		for (auto &v : garbled) { z ^= z << 13; z ^= z >> 17; z ^= z << 5; v = uint8_t((v & 0xF0) | (z & 15)); }
+		log("test: P3_TEST_TX_FAIL: data packet at level " + std::to_string(level) + " garbled (" + std::to_string(fail_n) + " more)");
+	}
+	const std::vector<uint8_t> &words = garbled.empty() ? words0 : garbled;
 	int64_t start; double lead;
 	p3_place(p3_pulse0(slot, level, lng), 0.03, start, lead);
 	TxBurst tb;

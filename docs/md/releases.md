@@ -3,6 +3,17 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 1.14.3 (2026-12-08)
+
+**Fix: a P3 link to an SCS station could stall for good at speed level 1.** When the receiving station
+refused our speed-up from level 1 with long packets (or the link fell back to level 1 long for any reason),
+Signum resent the packet with its header toggle restarted the same way as at every other level. Level-1 long
+packets carry that toggle differently, so the SCS station asked for the same packet again on every cycle
+until the link timed out (seen on the air with a Winlink RMS: about 30 repeats over two minutes, then the
+link was lost). The toggle now restarts the other way there. Checked against the SCS firmware in the emulator:
+the packet is taken at once and the link speeds up again. `P3_SL1L_HDR_OLD=1` in the environment restores the
+old behaviour.
+
 ## 1.14.2 (2026-12-07)
 
 **Better P1 reception in static.** The P1 receiver (calls, P1 links, and the call part of every P2/P3 link)

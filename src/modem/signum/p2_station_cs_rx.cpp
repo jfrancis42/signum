@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 //
 // P2Station member functions, part 7 of 8 (split out of p2_station.hpp so they build in parallel).
+#include <cstring>
 #include "p2_station.hpp"
 
 namespace fmodem {
@@ -598,7 +599,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 				p3_up_fails_ = -1; p3_clean_run_ = 0;
 				expect_ack_ = 0; last_rx_cs_ = p2arq::CS_T;
 				lv--; level_changed();
-				hdr_flip_ = counter_ & 1;
+				hdr_restart();
 				p3_t_run_ = 1;
 				far_set(FAR_REPEAT | FAR_SLOWER);
 				log("P3: T " + std::to_string(kP3TDown) + " times after the break-in's T answer: speed down to level " + std::to_string(lv) + " (fix 265)");
@@ -611,7 +612,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		p3_ans_cs_ = -1; p3_ans_rep_ = 0;
 		if (cs == p2arq::CS_P && lv > 1) {
 			lv--; level_changed();
-			hdr_flip_ = counter_ & 1;               // a speed-down: the header toggle restarts
+			hdr_restart();               // a speed-down: the header toggle restarts
 			expect_ack_ = 1; last_rx_cs_ = p2arq::CS_P;   // after P the next acknowledgement is Q
 			far_set(FAR_REPEAT | FAR_SLOWER);
 			log("P3: P after the break-in answer, down to level " + std::to_string(lv));
@@ -630,7 +631,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		expect_ack_ = 0; last_rx_cs_ = p2arq::CS_T;  // the next acknowledgement is P
 		if (lv > 1 && (p3_t_run_ == 0 || p3_t_run_ >= kP3TDown) && !(p3_ && p3_test_skew_step())) {
 			lv--; level_changed();
-			hdr_flip_ = counter_ & 1;               // the sender's header toggle restarts (0xAA state)
+			hdr_restart();               // the sender's header toggle restarts (0xAA state)
 			log(std::string(p3_ ? "P3: " : "") + "speed down to level " + std::to_string(lv));
 			p3_t_run_ = 1;
 			far_set(FAR_REPEAT | FAR_SLOWER);
@@ -687,7 +688,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		// once the R has repeated for more than 4 cycles.
 		if (cs == p2arq::CS_R && r_pending_ && ++r_run_ > 4 && lv > 1) {
 			lv--; level_changed(); r_run_ = 0;
-			hdr_flip_ = counter_ & 1;
+			hdr_restart();
 			far_set(FAR_REPEAT | FAR_SLOWER);
 			log(std::string(p3_ ? "P3: " : "") + "R repeated, speed down to level " + std::to_string(lv));
 			rebuild_same();
@@ -695,7 +696,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		}
 		if (after_s && cs == (p3_pre_s_ == p2arq::CS_P ? p2arq::CS_Q : p2arq::CS_P) && lv > 1) {
 			lv--; level_changed(); p3_up_fails_ = -1;
-			hdr_flip_ = counter_ & 1;               // a speed-down: the header toggle restarts (fix 11; missing here, on air 2026-10-15 the RMS then sent T for 10 cycles)
+			hdr_restart();                          // a speed-down: the header toggle restarts (fix 11; missing here, on air 2026-10-15 the RMS then sent T for 10 cycles)
 			far_set(FAR_REPEAT | FAR_SLOWER);
 			log(std::string(p3_ ? "P3: " : "") + "speed-up not taken, back to level " + std::to_string(lv));
 			rebuild_same();

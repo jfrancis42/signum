@@ -1281,7 +1281,12 @@ void P2Station::gqtor_rx_poll()
 		int maxbody = body;
 		if (gqtor_auto() && !gqtor_agreed_.empty()) {
 			body = 0;
-			for (int id : gqtor_agreed_) { const int b = gqtor_fr_.frame_body(id); if (b > 0 && (body == 0 || b < body)) body = b; maxbody = std::max(maxbody, gqtor_fr_.frame_body_max(id)); }
+			// (maxbody: OFDM rungs only. An M-FSK floor block (~9 s at MF3) made the cap below ~26 s, longer than the
+			// 15 s a P3 upgrade's receiver waits for the first GQTor burst: at 10 dB, with no floor seed, the first SL5
+			// burst was never decoded and the upgrade fell back to P3 every time (tests/gqtor_upgrade_test SNR=10,
+			// 2026-12-10). A burst at a floor rung is looked for in the fsk_len path below, and a floor block a look
+			// cuts short is kept for the next look (find_decode_burst_auto).)
+			for (int id : gqtor_agreed_) { const int b = gqtor_fr_.frame_body(id); if (b > 0 && (body == 0 || b < body)) body = b; if (!signum::gqtor::mf_number(id)) maxbody = std::max(maxbody, gqtor_fr_.frame_body_max(id)); }
 			if (gqtor_short_ack_) { const int b = gqtor_fr_.frame_body(signum::gqtor::kAckId); if (b > 0 && b < body) body = b; }
 			for (int id : gqtor_agreed_) { const int sid = id + signum::gqtor::kFskAckOff; if (signum::gqtor::is_fsk_ack(sid)) { const int b = gqtor_fr_.frame_body(sid); if (b > 0 && b < body) body = b; } }
 			if (body <= 0) body = gqtor_fr_.frame_body(gqtor_mode_);

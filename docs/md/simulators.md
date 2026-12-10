@@ -52,7 +52,12 @@ Open A's GUI (or `telnet 127.0.0.1 3321`), `C TESTB`, and type. For GQTor,
 enable it on **both** ends (`GQTor 1`) before you call.
 
 The channel is **clean by default**. Add a white-noise floor with `--snr dB`
-(S/N in a 3 kHz band). The realistic atmosphere — fading, Doppler, QRM, QRN — is
+(S/N in a 3 kHz band). A clean channel is digital silence between bursts and no
+noise under them, which no radio produces; until 2026-12-10 it made the GQTor M-FSK
+floor frames (MF3 data, the direct CALL at the default `GQMIn`) undecodable, so a
+direct call on a clean channel was missed while the same call at `--snr -3` was
+heard. The receiver now copes (see [GQTor](gqtor.md#calling-with-gqtor)), so a clean
+run is valid again for M-FSK, but `--snr` is still the closer model of a radio. The realistic atmosphere — fading, Doppler, QRM, QRN — is
 an **optional feature** (see below); once it is built in, `--preset` picks a
 condition:
 

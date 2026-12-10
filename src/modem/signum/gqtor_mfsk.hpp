@@ -172,6 +172,23 @@ struct Mfsk {
 		return v[v.size() / 2];
 	}
 
+	// The noise reference the sync search divides a window's cells by: the median slot energy (most slots hold only
+	// noise), but never below 70 dB under the window's strongest slot. Without that floor a NOISELESS channel
+	// (digital silence: snd-aloop, signum-netloop, a simulator run without --snr) left only the tone's own leakage
+	// in the median, every cell near the tone in time and frequency then sat at the soft limit, the search was a
+	// plateau and the acquisition picked starts and offsets that do not decode: an MF3 block or CALL frame decoded
+	// 0 of 15 times with no noise, or with noise 90 dB under the transmit peak (under 1 LSB: rounds to silence), and
+	// 15 of 15 from 70 dB under it; with the floor at 40, 60, 70 or 80 dB every case decodes (2026-12-10,
+	// tests/gqtor_mfsk_silence_test). It only acts where the median slot is over 70 dB under the strongest: even a
+	// full-scale carrier over a radio's ~60 LSB rms noise is ~60 dB over it in a slot, so on the air it changes
+	// nothing. GQTOR_MFSK_SYNCDR=<dB> sets it, 0: no floor (as before).
+	static double sync_n0(const std::vector<double> &slots_e)
+	{
+		static const double fl = [] { const char *e = std::getenv("GQTOR_MFSK_SYNCDR"); const double d = e ? std::atof(e) : 70.0; return d > 0 ? std::pow(10.0, -d / 10.0) : 0.0; }();
+		double pk = 0; for (double v : slots_e) pk = std::max(pk, v);
+		return std::max(median(slots_e) / std::log(2.0), pk * fl) + 1e-30;
+	}
+
 	// Acquisition without a preamble (2026-12-07): find where a block starts in y[from..to) from its own sync symbols.
 	// A spectrogram of the whole span is computed once, one N-sample window every g = S/16 samples (S is a multiple
 	// of 16 on every rung, so symbol s of a block starting at row p is row p + 16 s), at a quarter-tone frequency
@@ -206,7 +223,7 @@ struct Mfsk {
 			for (int n = 0; n < nf; n++) { const long i = w + n; fb[size_t(n)] = (n < N && i >= 0 && i < ny) ? cd(double(y[i]), 0) : cd(0, 0); }
 			signum::cwdetail::fft(fb.data(), nf, -1);
 			for (int l = 0; l < L; l++) { const int k = Qa * (b0() + l); tmp[size_t(l)] = std::norm(fb[size_t(k)]); }
-			const double n0 = median(tmp) / std::log(2.0) + 1e-30;
+			const double n0 = sync_n0(tmp);
 			float *row = &gr.S2[size_t(r) * size_t(gr.nb)];
 			// soft-limited, not clipped: x / (1 + x/clip) caps a crash's cells near `clip` like a hard clip, but stays
 			// rising, so a strong block's timing peak is not a plateau (a hard clip made every start within a symbol
@@ -286,7 +303,7 @@ struct Mfsk {
 				spectrum(y, ny, start + t + at(s) + W0, klo, khi, P, fb);
 				tmp.clear();
 				for (int l = 0; l < slots(); l++) { const int k = Q * (b0() + l) + jc - klo; if (k >= 0 && k < int(P.size())) tmp.push_back(P[size_t(k)]); }
-				const double n0 = median(tmp) / std::log(2.0) + 1e-30;
+				const double n0 = sync_n0(tmp);
 				const int kt = Q * (b0() + hop(s) + sync_tone(int(i))) + jc - klo;
 				for (int j = -J; j <= J; j++) {
 					const int k = kt + j;

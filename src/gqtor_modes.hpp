@@ -399,7 +399,7 @@ inline int fastest_robust(const std::vector<int> &ids)
 
 // The rung GQTor ENGAGES at when the upgrade fires. Reliability over speed (owner, alpha phase): pick only
 // from the agreed WEAK/GENERAL rungs — never a "fast" (>=P4) rung by default, because the robustness sweep
-// showed the fast rungs fail on real fading channels even WITH fade tracking. Cap at SL5 (registry index 4),
+// showed the fast rungs fail on real fading channels even WITH fade tracking. Cap at SL5 (registry index 4, or kMfRungs with the M-FSK floor),
 // a rung proven robust under fading. DETERMINISTIC: a pure function of the NEGOTIATED ladder — NOT of any
 // per-station setting — so both ends independently pick the SAME rung with no config to mismatch (a silent
 // mode mismatch would be a total failure). The faster rungs are reached later via in-link rung ADAPTATION,
@@ -407,7 +407,11 @@ inline int fastest_robust(const std::vector<int> &ids)
 inline int entry_rung(const std::vector<int> &ids)
 {
 	const auto &r = registry();
-	const int cap = 4;                                  // SL5 (index 4): robust entry; adaptation climbs from here
+	// SL5: robust entry; adaptation climbs from here. Its index is 4 behind SL1-SL4, kMfRungs behind the M-FSK floor
+	// rungs: the fixed 4 (from when MF1-MF4 replaced SL1-SL4) became MF5 once MF5 was added (6a424e0, 2026-12-07), and
+	// every P3 -> GQTor upgrade then started at MF5 (226 bit/s, ~9 s a burst, below the P3 SL5 it came from); in the
+	// in-process test the peer's 15 s switch timeout ran out before it decoded that first burst (2026-12-10).
+	const int cap = mfsk_on() ? kMfRungs : 4;
 	int best = 0, bi = -1;
 	for (int id : ids)
 		for (size_t i = 0; i < r.size(); i++)

@@ -172,6 +172,18 @@ before, such a call sent nothing and waited about a minute before its P1 call). 
 pair of callsigns that does not fit (longer than 8, or with a `/`) is called with
 P1 straight away.
 
+On a **noiseless** channel (digital silence: snd-aloop, `signum-netloop`, a simulator
+run without `--snr`) the M-FSK frames did not decode until 2026-12-10: the receiver
+finds an M-FSK block from its sync tones against the median slot energy, and with no
+noise that median was only the tone's own leakage, so every cell near the tone read
+as strong and the search found starts and offsets that do not decode. An MF3 block
+or CALL frame decoded 0 of 15 times with no noise (or noise 90 dB under the transmit
+peak, below one PCM step), 15 of 15 with noise 70 dB under it. The sync search now
+never takes the noise as more than 70 dB under the strongest slot, and every case
+decodes. Any radio's own noise is far above that, so nothing changes on the air (the
+direct calls on the 2026-12-10 bench connected every time). `GQTOR_MFSK_SYNCDR=<dB>`
+sets the floor, `0` turns it off.
+
 `GQCall` chooses when a call is made this way:
 
 | `GQCall` | What a `C CALL` does |
@@ -232,6 +244,20 @@ Simulator, P1 call then upgrade, 40,000 characters: clean 14 dB +14.5% (12 runs
 each), clean 20 dB −3.4% (12 runs, within the run-to-run spread), quiet rural
 20 dB +6%, residential 25 dB +10%, polar flutter 25 dB +8%, clean 26 and 40 dB
 unchanged (6 runs each). `GQTOR_SEED_OLD=1` turns it off.
+
+Two regressions in the upgrade, fixed 2026-12-10 (in-process two-station test, P1
+call, P3 at SL5, upgrade):
+- **The upgrade started at MF5, not SL5.** The entry rung is chosen by its place in
+  the ladder, and adding MF5 below SL5 (2026-12-07) moved that place onto MF5: every
+  upgrade began at 226 bit/s with ~9 s bursts, slower than the P3 it came from, and
+  on a clean channel the peer's 15 s wait for the first GQTor burst ran out (it never
+  engaged; the link stayed on P3). It starts at SL5 again.
+- **The first burst at about 10 dB never decoded.** When the floor seed fails (no
+  quiet P3 gaps), the receiver decodes the first burst only at its capture limit,
+  which was sized for the longest block of any agreed rung; an M-FSK floor block made
+  it ~26 s, past the same 15 s wait, so at 10 dB the upgrade fell back to P3 every
+  time. The limit now counts only the OFDM rungs (a floor-rung burst has its own look
+  timing), and the first burst decodes ~10 s after the upgrade, as before the floor.
 
 Tried and not adopted:
 - **Asking for GQTor when the peer hands over the turn**, instead of breaking in to

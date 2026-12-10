@@ -165,6 +165,13 @@ listening when it has heard nothing from the caller for 22 s after its last
 ANSWER, so it is listening again when that P1 call comes. Encryption, signing and
 the capability marker work exactly as on any other link.
 
+With the M-FSK floor on, the CALL and ANSWER go at the floor in a compact form
+that packs each callsign into 42 bits: up to 8 characters of A–Z, 0–9 and `-`, so
+a callsign with an SSID (`N0GQ-1`) can be called directly (since 2026-12-10;
+before, such a call sent nothing and waited about a minute before its P1 call). A
+pair of callsigns that does not fit (longer than 8, or with a `/`) is called with
+P1 straight away.
+
 `GQCall` chooses when a call is made this way:
 
 | `GQCall` | What a `C CALL` does |

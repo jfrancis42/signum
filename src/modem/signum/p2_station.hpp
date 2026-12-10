@@ -301,6 +301,8 @@ inline constexpr uint8_t kLongTail[5] = {0, 0xa2, 0x6e, 0x64, 0x10};   // level 
 inline constexpr uint8_t kBkTail[5] = {0xaa, 0xaa, 0xaa, 0xea, 0x1b};
 }  // namespace p2arq
 
+bool gq_cc_version_ok(const std::string &a, const std::string &b);   // p2_station_gqcall.cpp: the compact CALL fits
+
 class P2Station {
 	friend class P2Monitor;                           // monitor mode (monitor.hpp): a passive receiver
 public:

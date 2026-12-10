@@ -46,29 +46,42 @@ constexpr int kGqAnsFast[] = {5, 6};       // SL7 (0.69 s) and SL8 (0.35 s) agai
 //   type (1: 0 CALL, 1 ANSWER) | version (2) | advice (5: a rung id) | from (42) | to (42) | ladder (20: bit j-1 = id j
 //   advertised) | crc16 ^ kGqCallCrcXor
 // Callsigns base 37 (0 = end, 1-10 digits, 11-36 letters), up to 8 characters, least significant character first.
+// Version 2 (2026-12-10): base 38, the same plus 37 = '-', so a call with an SSID (N0GQ-1) fits: 38^8 < 2^42. Used only
+// when a callsign needs it, so a call between plain callsigns stays version 1 for the pre-release builds; '/' does
+// not fit (39^8 > 2^42). Before, a station called with an SSID sent no direct call at all and waited out the four
+// call cycles (~60 s) before its P1 call (bench, N0GQ-1 / N0GQ-2).
 // The idea of packing two callsigns base-37 into a short robust call frame is from the S/N plan (WSJT-style
 // packing); the ladder as a bitmask of the ids, not a list, keeps it to 20 bits.
-constexpr int kGqCcVer = 1;
-bool gq_cc_enc(const std::string &call, uint64_t &v)
+constexpr int kGqCcVer = 1, kGqCcVerSsid = 2;
+bool gq_cc_enc(const std::string &call, uint64_t &v, int base = 37)
 {
 	if (call.size() > 8) return false;
 	v = 0; uint64_t mul = 1;
 	for (char ch : call) {
 		const char c = char(std::toupper(static_cast<unsigned char>(ch)));
 		int d;
-		if (c >= '0' && c <= '9') d = 1 + (c - '0'); else if (c >= 'A' && c <= 'Z') d = 11 + (c - 'A'); else return false;
-		v += uint64_t(d) * mul; mul *= 37;
+		if (c >= '0' && c <= '9') d = 1 + (c - '0'); else if (c >= 'A' && c <= 'Z') d = 11 + (c - 'A');
+		else if (c == '-' && base >= 38) d = 37; else return false;
+		v += uint64_t(d) * mul; mul *= uint64_t(base);
 	}
 	return true;
+}
+// the compact call's version for these two callsigns: 1 (base 37) when both fit, 2 (base 38) for an SSID, 0: none fits
+int gq_cc_version(const std::string &a, const std::string &b)
+{
+	uint64_t x = 0;
+	if (gq_cc_enc(a, x, 37) && gq_cc_enc(b, x, 37)) return kGqCcVer;
+	if (gq_cc_enc(a, x, 38) && gq_cc_enc(b, x, 38)) return kGqCcVerSsid;
+	return 0;
 }
 // the compact CALL's 20-bit ladder mask: bit j for mode id j + 1 up to 15, j + 2 above (id 16, the OFDM short ACK,
 // is always advertised and has no bit), so ids 1-21 fit (MF1-MF5 are 17-21)
 int gq_cc_bit(int id) { return id >= 1 && id <= 15 ? id - 1 : id >= 17 && id <= 21 ? id - 2 : -1; }
 
-std::string gq_cc_dec(uint64_t v)
+std::string gq_cc_dec(uint64_t v, int base = 37)
 {
 	std::string s;
-	for (int i = 0; i < 8 && v; i++) { const int d = int(v % 37); v /= 37; if (d == 0) break; s += d <= 10 ? char('0' + d - 1) : char('A' + d - 11); }
+	for (int i = 0; i < 8 && v; i++) { const int d = int(v % uint64_t(base)); v /= uint64_t(base); if (d == 0) break; s += d <= 10 ? char('0' + d - 1) : d <= 36 ? char('A' + d - 11) : '-'; }
 	return s;
 }
 struct BitW { std::vector<uint8_t> b; void put(uint64_t v, int n) { for (int i = n - 1; i >= 0; i--) b.push_back(uint8_t((v >> i) & 1)); } };
@@ -135,11 +148,12 @@ void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int adv
 	std::vector<std::vector<uint8_t>> infos;
 	if (gq_compact(rung)) {                                  // the compact CALL/ANSWER (an M-FSK short frame)
 		uint64_t f = 0, t = 0;
-		if (k < 128 || !gq_cc_enc(cfg_.mycall, f) || !gq_cc_enc(to, t)) { log("[gqtor] a callsign does not fit the compact call (A-Z, 0-9, up to 8): no direct call"); return; }
+		const int ccv = gq_cc_version(cfg_.mycall, to), base = ccv == kGqCcVerSsid ? 38 : 37;
+		if (k < 128 || ccv == 0 || !gq_cc_enc(cfg_.mycall, f, base) || !gq_cc_enc(to, t, base)) { log("[gqtor] a callsign does not fit the compact call (A-Z, 0-9, '-', up to 8): no direct call"); return; }
 		uint32_t mask = 0;
 		for (int id : signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min)) if (gq_cc_bit(id) >= 0) mask |= 1u << gq_cc_bit(id);
 		BitW w;
-		w.put(answer ? 1 : 0, 1); w.put(kGqCcVer, 2); w.put(uint64_t(advice & 31), 5); w.put(f, 42); w.put(t, 42); w.put(mask, 20);
+		w.put(answer ? 1 : 0, 1); w.put(uint64_t(ccv), 2); w.put(uint64_t(advice & 31), 5); w.put(f, 42); w.put(t, 42); w.put(mask, 20);
 		std::vector<uint8_t> by = gq_to_bytes(w.b);         // 14 bytes
 		by.resize(size_t(nbytes), 0);
 		const uint16_t crc = uint16_t(crc16_ccitt_reflected(by.data(), size_t(nbytes - 2)) ^ kGqCallCrcXor);
@@ -176,6 +190,9 @@ void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int adv
 // answerer sent its ANSWER at SL7 ("fast answer"), and neither decoded: links lost 25-40 s stepping down, or never
 // came up. The first OFDM burst's own block SNR advises the climb instead (one burst later on a good channel).
 // GQTOR_FSKADV_CAP=0: off.
+// (p2_station.hpp) whether the compact direct CALL can carry these two callsigns
+bool gq_cc_version_ok(const std::string &a, const std::string &b) { return gq_cc_version(a, b) != 0; }
+
 static int gq_fsk_advice_cap(const std::vector<int> &agreed, int adv)
 {
 	static const bool on = [] { const char *e = std::getenv("GQTOR_FSKADV_CAP"); return !e || std::atoi(e) != 0; }();
@@ -202,10 +219,12 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		const std::vector<uint8_t> b = gq_to_bits(by, 112);
 		size_t at = 0;
 		answer = bits_get(b, at, 1) != 0;
-		if (int(bits_get(b, at, 2)) != kGqCcVer) return false;
+		const int ccv = int(bits_get(b, at, 2));
+		if (ccv != kGqCcVer && ccv != kGqCcVerSsid) return false;
+		const int base = ccv == kGqCcVerSsid ? 38 : 37;
 		ver = 2;                                             // answers like a version-2 call (fast ANSWER rungs allowed)
 		advice = int(bits_get(b, at, 5));
-		from = gq_cc_dec(bits_get(b, at, 42)); to = gq_cc_dec(bits_get(b, at, 42));
+		from = gq_cc_dec(bits_get(b, at, 42), base); to = gq_cc_dec(bits_get(b, at, 42), base);
 		const uint32_t mask = uint32_t(bits_get(b, at, 20));
 		for (int id = 1; id <= 21; id++) if (gq_cc_bit(id) >= 0 && (mask & (1u << gq_cc_bit(id)))) peer.push_back(id);
 		if (signum::gqtor::short_ack_on()) peer.push_back(signum::gqtor::kAckId);   // not in the mask: always advertised

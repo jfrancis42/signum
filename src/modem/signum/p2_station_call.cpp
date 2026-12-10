@@ -29,6 +29,12 @@ void P2Station::connect(const std::string &call)
 	for (auto &ch : c) ch = char(std::toupper(ch));
 	if (cfg_.allow_gqtor && !cfg_.p1_only && cfg_.gqtor_call > 0 && !c.empty() && c[0] != '!' && c[0] != ';'
 	    && (cfg_.gqtor_call >= 2 || gqtor_known_.count(c))) {
+		// a pair of callsigns the compact CALL cannot carry (an M-FSK call rung) sends no direct call: P1 at once,
+		// not after ~60 s of call cycles with nothing sent
+		if (signum::gqtor::mf_number(gq_call_rung()) > 0 && !gq_cc_version_ok(cfg_.mycall, c)) {
+			log("[gqtor] " + cfg_.mycall + " / " + c + " do not fit the compact direct call (A-Z, 0-9, '-', up to 8 characters): calling with P1");
+			if (cfg_.gqtor_call != 3) { connect_p1(call); return; }
+		}
 		remote_ = c; long_path_ = false;
 		gqtor_call_start();
 		return;

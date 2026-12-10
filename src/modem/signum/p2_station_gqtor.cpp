@@ -1177,7 +1177,13 @@ void P2Station::gqtor_rx_poll()
 			// 10 s cap, the sender's reply timer ran out first and it retransmitted over the reply (clean 12 dB ~7 %
 			// delivered). Minimum or median over the wait without the muted chunks instead let the burst's own quiet
 			// stretches (a fade, or a noiseless channel's gaps) set it, and bursts were declared over in the middle.
-			const int64_t q0 = gqtor_tx_end_;
+			// Read from 120 ms after our burst, not at once (2026-12-10): a real radio is still coming back from transmit.
+			// The FT-817's receiver gave ~59 rms in the first 100 ms against ~110 settled (5 dB low), the IC-7300 a
+			// third muted samples and a ramp; the floor came out low, the noise then read "busy", and an ack waited out
+			// all 40 carrier-sense defers (10 s) and collided with the sender's retransmit (bench, N0GQ-1 / N0GQ-2).
+			// The earliest reply measured on the bench began after 300 ms. GQTOR_FLOOR_SKIP_MS=0: at once, as before.
+			static const int64_t skip = [this] { const char *e = std::getenv("GQTOR_FLOOR_SKIP_MS"); return samples((e ? std::atof(e) : 120.0) / 1000.0); }();
+			const int64_t q0 = gqtor_tx_end_ + skip;
 			const int64_t q1 = q0 + 960;
 			if (gqtor_tx_end_ > 0 && gqtor_floor_turn_ != gqtor_tx_end_ && n_ >= q1 && n_ - q0 < int64_t(kRing) / 2) {
 				gqtor_floor_turn_ = gqtor_tx_end_;
@@ -1213,7 +1219,9 @@ void P2Station::gqtor_rx_poll()
 				double e = 0; int zeros = 0;
 				for (int64_t i = gqtor_qchunk_at_; i < gqtor_qchunk_at_ + qc; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
 				if (gq_robust_cap() && zeros < int(qc / 10)) e = gq_pow(raw_, kRing - 1, gqtor_qchunk_at_, gqtor_qchunk_at_ + qc) * double(qc);
-				if (zeros < int(qc / 10)) { gqtor_qchunks_.push_back(e / double(qc)); if (gqtor_qchunks_.size() > 60) gqtor_qchunks_.pop_front(); }
+				// (not a chunk within 300 ms after our burst: the receiver is still coming back from transmit, see above)
+				const bool recovering = gqtor_tx_end_ > 0 && gqtor_qchunk_at_ + qc > gqtor_tx_end_ && gqtor_qchunk_at_ < gqtor_tx_end_ + samples(0.3);
+				if (zeros < int(qc / 10) && !recovering) { gqtor_qchunks_.push_back(e / double(qc)); if (gqtor_qchunks_.size() > 60) gqtor_qchunks_.pop_front(); }
 				gqtor_qchunk_at_ += qc;
 			}
 			if (gqtor_qchunks_.size() >= 10) {

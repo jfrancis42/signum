@@ -218,6 +218,27 @@ void P2Station::gqtor_watchdog()
 	// Idle: nothing of ours outstanding, so a quiet link is not a stalled one. Keep it alive and detect a dead one.
 	if (!gqtor_waiting_ && !gqtor_have_tx() && gqtor_switch_to_ == 0) {
 		if (gqtor_last_progress_ != 0) gqtor_last_progress_ = n_;
+		// A receiver with nothing of its own outstanding never runs the watchdog, but the peer's does: after 25 s
+		// without our acks it resets to the floor rung on its own. Nothing decoded for that long from a peer that
+		// was sending us data: listen at the floor too (2026-12-10: the sender went to MF3, the receiver kept
+		// expecting OFDM, ran no M-FSK looks, and dropped the live link 90 s later). GQTOR_RX_FOLLOW=0: off.
+		{ static const bool follow = [] { const char *e = std::getenv("GQTOR_RX_FOLLOW"); return !e || std::atoi(e) != 0; }();
+		  auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+		  if (follow && gqtor_estab_ && gqtor_peer_data_at_ != 0 && n_ - gqtor_peer_data_at_ > samples(25.0)
+		      && n_ - std::max(gqtor_last_decode_, gqtor_peer_data_at_) > samples(25.0) && !fsk(gqtor_peer_rung_) && !gqtor_agreed_.empty()) {
+			  int floor = 0;   // the watchdog's robust floor: the most robust non-"weak" agreed rung with room for data
+			  for (int id : gqtor_agreed_) {
+				  const auto *m = signum::gqtor::mode(id);
+				  if (!m || std::strcmp(m->profile, "weak") == 0) continue;
+				  if (gq_frame_bytes(id, gqtor_fr_.info_bits(id)) - kGqHdr <= 0) continue;
+				  if (signum::gqtor::rung_index(id) < 0) continue;
+				  if (floor == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(floor)) floor = id;
+			  }
+			  if (floor != 0 && fsk(floor)) {
+				  log("[gqtor] nothing decoded from the sending peer for 25 s: it will have reset to the floor; listening at rung " + std::to_string(floor));
+				  gqtor_peer_rung_ = floor; gqtor_rx_advice_ = floor;
+			  }
+		  } }
 		if (gqtor_tx_lead_ && !gqtor_kick_pending_ && n_ - std::max(gqtor_last_sent_, gqtor_last_heard_) > samples(kIdleKeepS)
 		    && !gqtor_channel_busy() && (!gqtor_dec_.valid() || gqtor_poll_launch_)) {
 			// (A floor-rung timed look in flight does not hold the keepalive back: with the peer at an M-FSK rung the

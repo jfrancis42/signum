@@ -747,6 +747,12 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   (`GQTOR_LATE_NAK=0`: off). With data outstanding, the dead-peer limit is
   twice the idle one (180 s or more), so a link recovering at the floor is not
   cut off.
+- **The receiver follows the sender to the floor.** A sender's watchdog resets it
+  to the floor level on its own after 25 s without acknowledgements, but a
+  receiver with nothing of its own outstanding runs no watchdog. One that has
+  decoded nothing for 25 s from a peer that was sending it data now listens at
+  the floor too; before, it kept expecting OFDM, ran no M-FSK looks, and dropped
+  the live link (`GQTOR_RX_FOLLOW=0`: off).
 - **A level that keeps failing waits longer.** After a lost burst the next goes
   one level lower and one acknowledged burst lifts that cap, but each level keeps
   its own count: every loss there doubles the clean bursts needed below it before

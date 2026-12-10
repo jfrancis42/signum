@@ -61,6 +61,29 @@ give me a few more weeks before you judge the new mode. It works, but
 it has issues. They'll get fixed. I'm not claiming GQTor is
 production-ready or production-quality yet. But it will be.
 
+**First over-the-air bench results (2026-12-10).** These are bench
+tests, not a real path: two radios a few feet apart on 6 m (50,640
+kHz), each on a short wire antenna, an IC-7300 at minimum power and
+an FT-817 at its lowest setting. But they are genuinely over the air:
+real transmitters, real receivers, real AGC, no cables or attenuators
+between the stations. One direction was strong and the other weak (the
+FT-817's signal reached the IC-7300 only about 6 dB above the noise).
+Each test sent 200 lines of text over a GQTor link set up by a direct
+call:
+
+| Text | Direction | Characters | Time | Rate | Highest level |
+|---|---|---|---|---|---|
+| Random characters | IC-7300 → FT-817 (strong) | 18,301 | 60 s | ≈18,300 characters/min | SL10 |
+| English (the GPL-3 text) | IC-7300 → FT-817 (strong) | 17,677 | 23 s | ≈46,000 characters/min | SL10 |
+
+Every line arrived intact. English moves about 2.5 times faster than
+random text because GQTor compresses it. The rates run from the first
+line sent to the last line received, to the nearest second. Shorter
+runs of 20 lines (about 1,800 characters) did about 9,000 characters a
+minute one way on the strong path (SL9) and 2,500–6,000 on the weak
+path (SL7). HF, with fading, noise and a real distance between the
+stations, will be slower; those tests come next.
+
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
 On a Raspberry Pi, a cut-down copy of the same panel can run on a 3.5"

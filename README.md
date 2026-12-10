@@ -8,13 +8,13 @@ over HF radio. Host programs such as Pat (Winlink) use it through a
 virtual serial port exactly as they would a hardware modem of the
 classic class (terminal commands and WA8DED/CRC host mode), and
 programs written for the VARA HF modem use it through a VARA-style TCP
-interface. You watch
-and drive it from a browser GUI modelled on a hardware front panel, a
-terminal front panel, telnet or a WebSocket. It runs on anything from
-a Raspberry Pi 4 up (though note that you WILL need a heat sink and a
-fan on a Pi 4 - without it, the code will start shedding functionality
-as the CPU starts to overheat until it finally just stops responding
-to incoming transmissions until the CPU cools again).
+interface. You watch and drive it from a browser GUI modelled on a
+hardware front panel, a terminal front panel, telnet or a
+WebSocket. It runs on anything from a Raspberry Pi 4 up (though note
+that you WILL need a heat sink and a fan on a Pi 4 - without it, the
+code will start shedding functionality as the CPU starts to overheat
+until it finally just stops responding to incoming transmissions until
+the CPU cools again).
 
 This release (**2.0.0**) also introduces **GQTor**, an experimental,
 Signum-to-Signum-only high-performance mode that goes beyond the
@@ -24,17 +24,49 @@ the console or the web GUI toggle); it falls back to P1/P2/P3
 automatically with any non-Signum station, so nothing it does breaks
 compatibility. **During alpha its on-air waveform may change between
 Signum versions without notice — two different versions are not
-guaranteed to interoperate on GQTor** (they fall back to P1/P2/P3, which
-stay compatible across versions and with the reference hardware). It
-stabilizes and freezes compatibly when it leaves alpha; that churn is a
-key reason it is off by default. The design priority is **reliability
-first, speed second**. See the **Features** list and [GQTor](docs/md/gqtor.md).
+guaranteed to interoperate on GQTor** (they fall back to P1/P2/P3,
+which stay compatible across versions and with the reference
+hardware). It stabilizes and freezes compatibly when it leaves alpha;
+that churn is a key reason it is off by default. The design priority
+is **reliability first, speed second**. See the **Features** list and
+[GQTor](docs/md/gqtor.md).
+
+This is REALLY REALLY important. While GQTor is crazy fast, it's also
+crazy new. So far, it's only been tested with an audio loopback and
+between two radios with a big attenuator between them. So you're
+asking yourself, "Then why the hell would Jeff release this when it's
+untested on the air and doesn't quite even work right?". That's a
+really good question. Two reasons: 1. FCC Part 97 says a modulation
+has to be publicly available before you can use it on the air. I've
+had my ham license since 1979, and I like it and want to keep
+it. 2. So other people can get a look at the code and give feedback,
+offer PRs, and play with it themselves. 3. There is no reason
+three.
+
+GQTor is turned off on purpose (you can turn it on yourself in the GUI
+if you want to try it). Feel free to do so. It does work. Mostly. Kind
+of. Most of the time, except when it doesn't. The
+modulation/demodulation actually works quite well. The problem I'm
+fighting right now is random stalls (pauses) in traffic for no obvious
+reason. I'm working on that. But I need on-air testing to do it. Which
+means I legally have to publish the code before I can test it. So
+don't judge. Yes, in testing, it's as fast (or faster) than VARA or
+Pactor 4. But that's lab testing, not on-the-air testing. Building
+Atmos (see my other github repos) helped find and squash a bunch of
+potentially serious bugs before going on the air, but nothing beats
+real airtime in real world conditions. The good news is that all of
+this testing also helped me make some improvements in the P1/P2/P3
+decoding, making them that much better than the real hardware. Just
+give me a few more weeks before you judge the new mode. It works, but
+it has issues. They'll get fixed. I'm not claiming GQTor is
+production-ready or production-quality yet. But it will be.
 
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
-On a Raspberry Pi, a cut-down copy of the same panel can run on a
-3.5" 480x320 SPI LCD beside the radio, with no browser needed. Here it is during a P3 link
-to a Winlink gateway ([The LCD front panel](docs/md/lcd.md)):
+On a Raspberry Pi, a cut-down copy of the same panel can run on a 3.5"
+480x320 SPI LCD beside the radio, with no browser needed. Here it is
+during a P3 link to a Winlink gateway ([The LCD front
+panel](docs/md/lcd.md)):
 
 ![The LCD front panel on a 3.5" ILI9488 screen during a P3 link](docs/images/lcd.jpg)
 
@@ -79,102 +111,114 @@ from the docs:
 
 Other radios are untested. An earlier attempt with a KX2 could not
 switch TX/RX within the tolerances required, and an earlier FT-891
-attempt failed too before the set-up above. I'd be surprised if
-the modem didn't work with other Icom models with a USB sound card, such
+attempt failed too before the set-up above. I'd be surprised if the
+modem didn't work with other Icom models with a USB sound card, such
 as the IC-705, IC-7200 and IC-7610, as they share similar TX/RX
-characteristics. A radio with a separate interface (Digirig, SignaLink)
-needs its keying on a hardware line (RTS or DTR), not VOX. Setting up a
-radio Signum has no guided set-up for, by hand — the sound card, the data
-mode, keying (why VOX and CAT/CI-V TX keying are unlikely to work), the
-transmit level, and letting Signum run its own `rigctld` for the frequency:
-[Any other radio](docs/md/radio-other.md).
+characteristics. A radio with a separate interface (Digirig,
+SignaLink) needs its keying on a hardware line (RTS or DTR), not
+VOX. Setting up a radio Signum has no guided set-up for, by hand — the
+sound card, the data mode, keying (why VOX and CAT/CI-V TX keying are
+unlikely to work), the transmit level, and letting Signum run its own
+`rigctld` for the frequency: [Any other
+radio](docs/md/radio-other.md).
 
 ## Features
 
-- **P1, P2 and P3 ARQ links**, every speed level, short and long packets,
-  Huffman and PMC compression, memory ARQ; automatic speed changes,
-  break-in and changeover. Defaults match the reference hardware's.
-  Throughput matches the reference class: roughly **tens of bps on P1**,
-  **up to ~800 bps on P2**, and **up to ~3.6 kbps gross on P3** (Signum
-  measures ~3.1 kbps on a clean P3 link), the modem stepping its speed up
-  and down with conditions. Net throughput on compressible traffic is higher
-  with compression.
+- **P1, P2 and P3 ARQ links**, every speed level, short and long
+  packets, Huffman and PMC compression, memory ARQ; automatic speed
+  changes, break-in and changeover. Defaults match the reference
+  hardware's.  Throughput matches the reference class: roughly **tens
+  of bps on P1**, **up to ~800 bps on P2**, and **up to ~3.6 kbps
+  gross on P3** (Signum measures ~3.1 kbps on a clean P3 link), the
+  modem stepping its speed up and down with conditions. Net throughput
+  on compressible traffic is higher with compression.
 - **Changeover as on the reference unit:** in a keyboard QSO each side
   hands over with **Ctrl-Y** (host mode `%O`/`%I`); text typed while
   receiving waits for it.
-- **Automatic changeover** (`PDuplex 1`, GUI "Auto
-  break-in") breaks in whenever text is waiting and hands over whenever the
-  text has run out, in every mode: what a gateway or peer-to-peer host
-  program that answers calls needs (off by default, as on the reference
-  unit: [gateways and listeners](docs/md/connections.md#running-a-gateway-or-peer-to-peer-listener-set-pduplex-1)).
-- **Unproto** (broadcast) in every mode, including P3; **Listen mode** to
-  follow other stations' QSOs.
-- **File sync between two Signums** — a built-in folder-synchronisation
-  application (a store-and-forward, Dropbox-style sync) that mirrors files
-  across the HF link, resuming where it left off and using Signum's
-  compression so only what changed goes over the air
-  ([file sync](docs/md/sync.md)).
-- **Chat** — a built-in keyboard-chat application for live Signum-to-Signum
-  conversations over the link ([chat](docs/md/chat.md)).
+- **Automatic changeover** (`PDuplex 1`, GUI "Auto break-in") breaks
+  in whenever text is waiting and hands over whenever the text has run
+  out, in every mode: what a gateway or peer-to-peer host program that
+  answers calls needs (off by default, as on the reference unit:
+  [gateways and
+  listeners](docs/md/connections.md#running-a-gateway-or-peer-to-peer-listener-set-pduplex-1)).
+- **Unproto** (broadcast) in every mode, including P3; **Listen mode**
+  to follow other stations' QSOs.
+- **File sync between two Signums** — a built-in
+  folder-synchronisation application (a store-and-forward,
+  Dropbox-style sync) that mirrors files across the HF link, resuming
+  where it left off and using Signum's compression so only what
+  changed goes over the air ([file sync](docs/md/sync.md)).
+- **Chat** — a built-in keyboard-chat application for live
+  Signum-to-Signum conversations over the link
+  ([chat](docs/md/chat.md)).
 - **Host-mode serial port** (a pty) for Pat and other host programs:
-  terminal mode with the classic command set, WA8DED host mode with and
-  without CRC.
+  terminal mode with the classic command set, WA8DED host mode with
+  and without CRC.
 - **VARA-style host interface** (TCP ports 8300 and 8301) for programs
-  written for VARA HF: Pat's `varahf` driver, Winlink Express and others.
-  Over the air the links are still P1/P2/P3, so the other station is a
-  P1/P2/P3 station, not a VARA one. It also lets Pat **answer calls** in
-  these modes, which its `pactor` driver cannot: a peer-to-peer Winlink
-  listener. Tested with Pat on both ends ([details](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301)).
-- **ARDOP host interface** (TCP ports 8515 and 8516) for programs written
-  for an ARDOP TNC: Pat's `ardop` transport and others. ARDOP is the *open*
-  connected-mode ARQ host protocol, so this is the open counterpart of the
-  VARA-style interface. Over the air the links are still P1/P2/P3, and it too
-  lets Pat answer calls ([details](docs/md/connections.md#the-ardop-interface-ports-8515-and-8516)).
-- **Prometheus metrics** (`--metrics [ADDR:]PORT`): a read-only `/metrics`
-  endpoint — link state, throughput, CPU health and the "xruns", stuck-key
-  count, SNR — for LibreNMS, Prometheus or a plain scrape. Off by default; safe
-  to bind to the LAN ([monitoring](docs/md/monitoring.md)).
+  written for VARA HF: Pat's `varahf` driver, Winlink Express and
+  others.  Over the air the links are still P1/P2/P3, so the other
+  station is a P1/P2/P3 station, not a VARA one. It also lets Pat
+  **answer calls** in these modes, which its `pactor` driver cannot: a
+  peer-to-peer Winlink listener. Tested with Pat on both ends
+  ([details](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301)).
+- **ARDOP host interface** (TCP ports 8515 and 8516) for programs
+  written for an ARDOP TNC: Pat's `ardop` transport and others. ARDOP
+  is the *open* connected-mode ARQ host protocol, so this is the open
+  counterpart of the VARA-style interface. Over the air the links are
+  still P1/P2/P3, and it too lets Pat answer calls
+  ([details](docs/md/connections.md#the-ardop-interface-ports-8515-and-8516)).
+- **Prometheus metrics** (`--metrics [ADDR:]PORT`): a read-only
+  `/metrics` endpoint — link state, throughput, CPU health and the
+  "xruns", stuck-key count, SNR — for LibreNMS, Prometheus or a plain
+  scrape. Off by default; safe to bind to the LAN
+  ([monitoring](docs/md/monitoring.md)).
 - **Browser GUI**: a hardware-style front panel (lamps, seven-segment
-  readouts, tuning row, UTC and local clocks), receive waterfall, every
-  setting on one Configure tab (live, or kept in a settings file for the next
-  start), a terminal, the log. Self-contained, works offline.
-- **Terminal front panel (TUI)** for SSH sessions, a **telnet** command
-  interpreter (port 3000), a **WebSocket command shell** and a **JSON
-  WebSocket API** (port 8770) for your own programs.
-- **LCD front panel** (`signum-panel`) for a 3.5" 480x320 ILI9488 SPI screen
-  on a Raspberry Pi: the GUI's panel cut down, with the same look, the CPU
-  temperature and, in an encryption build, the encryption state. The `.deb`
-  installs it as a systemd service, which starts once its options are set. A browser
-  simulator of the screen lets you try it without one
-  ([LCD front panel](docs/md/lcd.md), [wiring](docs/md/display.md)).
-- **PTT** by RTS or DTR, Icom CI-V, or Hamlib's rigctld; a key-down watchdog
-  that is always on, and a check that unkeys a radio held keyed by a second
-  keying path. Optional **tuning** before each new call for an
-  automatic antenna tuner (off by default): the radio's own tune cycle through
-  rigctld when the rig supports it, else a steady tone.
-- **Icom IC-7300 set-up in one step:** Signum finds the radio on USB, backs
-  up its settings, sets its menus for Signum over CI-V (each setting read
-  back; never its power or frequency) and fills in the sound card and PTT;
-  a restore puts the radio back. Command line or GUI.
-- **Yaesu FT-891 set-up in one step** (with a Digirig): Signum finds the
-  radio and the Digirig, saves **every** setting the radio has (all menu
-  items, VFOs, memory channels) to a file, sets it up for Signum over CAT
-  (plain USB, rear DATA jack in, filters, DSP off; each setting read back;
-  never the frequency or memories), and fills in the sound card, its mixer
-  and PTT. A restore puts the radio back. Command line.
-- **Yaesu FT-817/818 set-up** (with a Digirig on the ACC jack): Signum reads
-  the frequency and mode over the radio's old 5-byte CAT and sets the operating
-  mode to DIG; the menu items it cannot reach over CAT are a short set-by-hand
-  list. A backup and restore cover the frequency and mode. Command line.
-- **More than one radio:** `radio = auto` uses the settings of the radio
-  plugged in (each radio's own file), so swapping an IC-7300, FT-891 or FT-817
-  needs only a restart.
-- **Self-calibration** of the audio path's timing and the sound card's clock
-  error from normal links.
-- **Made for small computers:** real-time priority, the CPU clock held up
-  during links, a **CPU health** lamp (OK / BUSY / STARVED) that says what is
-  late and what to do, and adaptive CPU features that drop expensive options
-  level by level on a slow computer.
+  readouts, tuning row, UTC and local clocks), receive waterfall,
+  every setting on one Configure tab (live, or kept in a settings file
+  for the next start), a terminal, the log. Self-contained, works
+  offline.
+- **Terminal front panel (TUI)** for SSH sessions, a **telnet**
+  command interpreter (port 3000), a **WebSocket command shell** and a
+  **JSON WebSocket API** (port 8770) for your own programs.
+- **LCD front panel** (`signum-panel`) for a 3.5" 480x320 ILI9488 SPI
+  screen on a Raspberry Pi: the GUI's panel cut down, with the same
+  look, the CPU temperature and, in an encryption build, the
+  encryption state. The `.deb` installs it as a systemd service, which
+  starts once its options are set. A browser simulator of the screen
+  lets you try it without one ([LCD front panel](docs/md/lcd.md),
+  [wiring](docs/md/display.md)).
+- **PTT** by RTS or DTR, Icom CI-V, or Hamlib's rigctld; a key-down
+  watchdog that is always on, and a check that unkeys a radio held
+  keyed by a second keying path. Optional **tuning** before each new
+  call for an automatic antenna tuner (off by default): the radio's
+  own tune cycle through rigctld when the rig supports it, else a
+  steady tone.
+- **Icom IC-7300 set-up in one step:** Signum finds the radio on USB,
+  backs up its settings, sets its menus for Signum over CI-V (each
+  setting read back; never its power or frequency) and fills in the
+  sound card and PTT; a restore puts the radio back. Command line or
+  GUI.
+- **Yaesu FT-891 set-up in one step** (with a Digirig): Signum finds
+  the radio and the Digirig, saves **every** setting the radio has
+  (all menu items, VFOs, memory channels) to a file, sets it up for
+  Signum over CAT (plain USB, rear DATA jack in, filters, DSP off;
+  each setting read back; never the frequency or memories), and fills
+  in the sound card, its mixer and PTT. A restore puts the radio
+  back. Command line.
+- **Yaesu FT-817/818 set-up** (with a Digirig on the ACC jack): Signum
+  reads the frequency and mode over the radio's old 5-byte CAT and
+  sets the operating mode to DIG; the menu items it cannot reach over
+  CAT are a short set-by-hand list. A backup and restore cover the
+  frequency and mode. Command line.
+- **More than one radio:** `radio = auto` uses the settings of the
+  radio plugged in (each radio's own file), so swapping an IC-7300,
+  FT-891 or FT-817 needs only a restart.
+- **Self-calibration** of the audio path's timing and the sound card's
+  clock error from normal links.
+- **Made for small computers:** real-time priority, the CPU clock held
+  up during links, a **CPU health** lamp (OK / BUSY / STARVED) that
+  says what is late and what to do, and adaptive CPU features that
+  drop expensive options level by level on a slow computer.
 - **Optional encryption between two Signums, for non-amateur use
   only** (**illegal on the amateur bands**); built in only with
   `./configure --enable-encryption`, off until turned on, first use
@@ -188,27 +232,30 @@ transmit level, and letting Signum run its own `rigctld` for the frequency:
   information-theoretic confidentiality, with the pad consumed as the
   link runs. Not compatible with any other modem's AES
   ([Encryption](docs/md/encryption.md)).
-- **Post-quantum encryption (PQC) — planned, not yet in the program.** On the
-  roadmap (high priority, after 2.0.0): an optional, off-by-default,
-  build-time mode that adds quantum-resistant key exchange (**ML-KEM**, the
-  NIST standard) alongside today's, so traffic recorded now stays private even
-  against a future quantum computer ("harvest now, decrypt later"). Like AES it
-  is **not built by default**, and if PQC is selected the link is **PQC or it
-  fails — never a fallback** to non-PQC. Because post-quantum keys are much
-  larger, **setting up a PQC link takes noticeably longer** (seconds more on a
-  good channel, more on a poor one); data then runs at normal speed
+- **Post-quantum encryption (PQC) — planned, not yet in the program.**
+  On the roadmap (high priority, after 2.0.0): an optional,
+  off-by-default, build-time mode that adds quantum-resistant key
+  exchange (**ML-KEM**, the NIST standard) alongside today's, so
+  traffic recorded now stays private even against a future quantum
+  computer ("harvest now, decrypt later"). Like AES it is **not built
+  by default**, and if PQC is selected the link is **PQC or it fails —
+  never a fallback** to non-PQC. Because post-quantum keys are much
+  larger, **setting up a PQC link takes noticeably longer** (seconds
+  more on a good channel, more on a poor one); data then runs at
+  normal speed
   ([Encryption](docs/md/encryption.md#post-quantum-encryption-pqc--planned)).
-- **The clock from GPS in the field:** `signum-gps-time-setup` (opt-in)
-  sets chrony and gpsd up so the clock comes from the network when there
-  is one and from a USB GPS when there is not
+- **The clock from GPS in the field:** `signum-gps-time-setup`
+  (opt-in) sets chrony and gpsd up so the clock comes from the network
+  when there is one and from a USB GPS when there is not
   ([details](docs/md/running.md#the-clock-network-first-gps-when-there-is-none)).
-- **Try it without a radio:** `signum-loopback` runs two stations joined by
-  the ALSA loopback driver for testing, evaluation, and development (or just
-  playing around). For work that depends on taking turns (ARQ, the GQTor
-  upgrade, break-in), `signum-simplex` joins two stations through a proper
-  **simplex (half-duplex)** channel — one frequency, a keyed station deaf,
-  collisions if both key at once — with an optional realistic HF atmosphere.
-  See [Testing without radios](docs/md/simulators.md).
+- **Try it without a radio:** `signum-loopback` runs two stations
+  joined by the ALSA loopback driver for testing, evaluation, and
+  development (or just playing around). For work that depends on
+  taking turns (ARQ, the GQTor upgrade, break-in), `signum-simplex`
+  joins two stations through a proper **simplex (half-duplex)**
+  channel — one frequency, a keyed station deaf, collisions if both
+  key at once — with an optional realistic HF atmosphere.  See
+  [Testing without radios](docs/md/simulators.md).
 - **Automatic Detection of a Signum Peer** Signum can detect when the
   modem on the other end is another instance of Signum and switch off
   bug emulation and use more modern compression or other features not
@@ -381,10 +428,11 @@ modes P1, P2 and P3 in order to avoid infringing on Trademarks.
 
 ### VARA
 
-Signum also offers VARA HF's host interface (TCP ports 8300 and 8301), so
-programs written for VARA HF can drive it. This is compatibility with
-VARA's *programs*, not with its radio protocol. Over the air the links are
-still P1/P2/P3, so the station at the other end must be a P1/P2/P3 station.
+Signum also offers VARA HF's host interface (TCP ports 8300 and 8301),
+so programs written for VARA HF can drive it. This is compatibility
+with VARA's *programs*, not with its radio protocol. Over the air the
+links are still P1/P2/P3, so the station at the other end must be a
+P1/P2/P3 station.
 
 | At your end, or at the other end | Works with Signum |
 |---|---|
@@ -395,21 +443,23 @@ still P1/P2/P3, so the station at the other end must be a P1/P2/P3 station.
 | a VARA HF or VARA FM gateway, VarAC, any station running VARA | **no**: Signum does not speak VARA on the air, so neither side hears the other |
 
 VARA-only extras (VarAC's CQ frames, VARA's own encryption) have no
-counterpart in Signum and are refused. Set-up and the full command list:
-[the VARA-style interface](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301).
+counterpart in Signum and are refused. Set-up and the full command
+list: [the VARA-style
+interface](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301).
 VARA is the work of José Alberto Nieto Ros, EA5HVK. Signum is not
 affiliated with or supported by him.
 
 ### Known issues
 
-- **P3 link set-up under fast fading.** In the simulator, about 3–5 % of P3 links on
-  a polar-flutter channel (25 dB) connect but never finish setting up, and deliver
-  nothing until they time out (~2 minutes). Most of these stall at the hand-over from
-  P1 to P3: the caller reads the called station's P3 accept as "P1 only", or the two
-  repeat the set-up without meeting. It affects every P3 link, Signum to Signum and
-  Signum to reference units alike, and is not yet seen on the air. A fix needs
-  checking against the reference unit's behaviour first; it is planned for a
-  follow-up release.
+- **P3 link set-up under fast fading.** In the simulator, about 3–5 %
+  of P3 links on a polar-flutter channel (25 dB) connect but never
+  finish setting up, and deliver nothing until they time out (~2
+  minutes). Most of these stall at the hand-over from P1 to P3: the
+  caller reads the called station's P3 accept as "P1 only", or the two
+  repeat the set-up without meeting. It affects every P3 link, Signum
+  to Signum and Signum to reference units alike, and is not yet seen
+  on the air. A fix needs checking against the reference unit's
+  behaviour first; it is planned for a follow-up release.
 
 ## The Name
 
@@ -506,35 +556,59 @@ noise than the PACTOR family can (see [GQTor](docs/md/gqtor.md)). It is
 **alpha and off by default** in this release.
 
 Where the hardware **emulator** was the key tool for getting P1/P2/P3
-exactly right, a different tool proved essential for GQTor: a **realistic
-HF channel simulator**
-([atmos](https://github.com/jfrancis42/atmos)). Real HF
-conditions are, without exception, worse than any Gaussian or textbook
-channel model, and a modem tuned only against clean channels falls apart on
-the air. So I built a standalone simulator that models the impairments real
-HF actually throws at a modem — impulsive/atmospheric (lightning) noise,
-man-made interference and carriers, multipath, fading and Doppler, and
-receiver front-end effects — and developed GQTor against it. It earned its
-keep immediately: testing GQTor's receiver against realistic lightning noise
-showed that modern soft-decision (LDPC) decoding **collapses** under
-impulsive noise unless the receiver blanks the impulses first, and that a
-single strong interfering carrier can kill a link unless the receiver cancels
-it per carrier. Both became core parts of GQTor — design changes that
-clean-channel testing would never have surfaced, exactly as the emulator
-surfaced the protocol's unforgiving timing for P1/P2/P3. The simulator is its
-own open-source project, usable by any HF-DSP work.
+exactly right, a different tool proved essential for GQTor: a
+**realistic HF channel simulator**
+([atmos](https://github.com/jfrancis42/atmos)). Real HF conditions
+are, without exception, worse than any Gaussian or textbook channel
+model, and a modem tuned only against clean channels falls apart on
+the air. So I built a standalone simulator that models the impairments
+real HF actually throws at a modem — impulsive/atmospheric (lightning)
+noise, man-made interference and carriers, multipath, fading and
+Doppler, and receiver front-end effects — and developed GQTor against
+it. It earned its keep immediately: testing GQTor's receiver against
+realistic lightning noise showed that modern soft-decision (LDPC)
+decoding **collapses** under impulsive noise unless the receiver
+blanks the impulses first, and that a single strong interfering
+carrier can kill a link unless the receiver cancels it per
+carrier. Both became core parts of GQTor — design changes that
+clean-channel testing would never have surfaced, exactly as the
+emulator surfaced the protocol's unforgiving timing for P1/P2/P3. The
+simulator is its own open-source project, usable by any HF-DSP work.
+
+## Other Operating Systems
+
+I've been asked multiple times when this will be available for
+Windows. That's a fair question, and one I don't have an answer
+for. I'm a Linux guy, not a Windows guy. To the point I've never
+actually even used a Windows 11 machine (I've seen them in Costco when
+I walk through the computer section, and my only question is, "Will it
+run Linux?") So there's two parts to the answer: 1. From what I've
+read on the INTARWEBZ, Windows cannot meet the timing requirements for
+the audio. That's what other people have told me. Don't hold me to
+that, I have zero first-hand knowledge. I'd be very happy for you to
+prove me wrong. 2. When a Windows Person ports it and figures out the
+timing problems (if any). I'll happily accept PRs. Or just go fork it
+and do it yourself. I'm open.
+
+I do have a Mac, so I'll almost certainly at least try to get this
+running on OSX at some point. No promises. But it seems at least
+plausible that should work with too much fiddly stuff to deal
+with. There is a question on real-time-ability and a second question
+on how different OSX audio is from Linux audio. But it seems
+reasonable to think both of those questions could be answered in an
+afternoon. Once I have an afternoon to spare on non-core work.
 
 ## Licence
 
 Copyright (C) 2026 Jeff Francis, N0GQ.
 
-Signum is free software: you can redistribute it and/or modify it under the
-terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version (`GPL-3.0-or-later`). It is distributed in the hope that it will be
-useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [COPYING](COPYING)
-for the full text.
+Signum is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your
+option) any later version (`GPL-3.0-or-later`). It is distributed in
+the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 
 ## Third-party software
 
@@ -551,6 +625,7 @@ for the full text.
 | OpenSSL libcrypto 3 (for encryption) | Apache-2.0 | X25519, AES-256-GCM, SHA-256, HMAC, PBKDF2, random numbers; dynamically linked; only with `--enable-encryption` |
 | zstd (libzstd, for encryption) | BSD-3-Clause (or GPL-2.0) | compression before encryption; dynamically linked; only with `--enable-encryption` |
 
-The GUI loads nothing from elsewhere: no web fonts, no JavaScript libraries.
-Signum's own code (the WebSocket server, SHA-1 and base64 for its handshake,
-the JSON reader, the TUI's WebSocket client) is written for Signum.
+The GUI loads nothing from elsewhere: no web fonts, no JavaScript
+libraries.  Signum's own code (the WebSocket server, SHA-1 and base64
+for its handshake, the JSON reader, the TUI's WebSocket client) is
+written for Signum.

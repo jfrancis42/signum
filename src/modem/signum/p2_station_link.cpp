@@ -4,6 +4,8 @@
 // P2Station member functions, part 8 of 8 (split out of p2_station.hpp so they build in parallel).
 #include "p2_station.hpp"
 
+#include <random>
+
 namespace fmodem {
 
 bool P2Station::cs_onset(double coarse, double &onset)
@@ -391,6 +393,20 @@ void P2Station::handle(const Event &e)
 				  static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " floor " + std::to_string(gqtor_cs_floor_) + " defers " + std::to_string(gqtor_cs_defer_));
 				  if (busy && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; } }
+				// A random back-off before a DATA retransmit (2026-12-10). With data both ways, two stations that missed
+				// each other's bursts ran out their reply timers 0.16 s apart, both found the channel quiet and keyed
+				// together: a 26.8 s MF3 burst each, twice, 115 s apart (bench, IC-7300 + FT-817). Listen-before-talk
+				// cannot part two stations that start within its 0.1 s window; a random 0-1.5 s (0-4 s at an M-FSK
+				// rung) lets the later one hear the earlier and defer. GQTOR_RETX_JITTER=0: off.
+				{ static const bool jit_on = [] { const char *v = std::getenv("GQTOR_RETX_JITTER"); return !v || std::atoi(v) != 0; }();
+				  if (jit_on && gqtor_waiting_ && gqtor_estab_ && !gqtor_retx_jittered_) {
+					  gqtor_retx_jittered_ = true;
+					  static std::mt19937 rng{std::random_device{}()};
+					  const double span = signum::gqtor::mf_number(gqtor_mode_) > 0 ? 4.0 : 1.5;
+					  const double d = std::uniform_real_distribution<double>(0.0, span)(rng);
+					  schedule(n_ + samples(d), EV_GQTOR_TX, e.ref, 0); break;
+				  }
+				  gqtor_retx_jittered_ = false; }
 				gqtor_cs_defer_ = 0;
 				// Until the GQTor link is confirmed (a frame received back), keepalive the handshake so the
 				// link cannot go silent — the upgrade suspends P1/P2/P3, so a silent GQTor side is a dead link.

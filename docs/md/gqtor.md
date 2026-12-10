@@ -696,6 +696,22 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   the idle keepalive never went (bench, 2026-12-10: both ends silent until the idle
   timeout). Busy for longer than any burst the peer can send now re-reads the floor
   from the current level. (`GQTOR_CS_STALE=0` turns it off.)
+- **Random back-off before a retransmit.** A retransmit waits a random 0–1.5 s
+  (0–4 s at an M-FSK level) before its listen-before-talk check. With data both
+  ways, two stations whose reply timers ran out 0.16 s apart both found the channel
+  quiet and keyed together for a whole 26.8 s MF3 burst, twice (bench, 2026-12-10).
+  (`GQTOR_RETX_JITTER=0` turns it off.)
+- **The answerer waits for the caller's first burst.** On a direct call the
+  answering station sends nothing, even text typed as the link came up, until it
+  has heard the caller's first data burst; that text then goes with its reply.
+  Before, both sent at once at link-up and neither decoded the other.
+- **No OFDM advice from an M-FSK burst.** Like the call's, the advice from a burst
+  received at an M-FSK level is at most the lowest OFDM level: an MF3 burst read
+  54 dB and advised SL13, where nothing decoded.
+- **A dead peer ends the link with data outstanding too.** Nothing heard from the
+  other station for the idle limit (90 s, longer with the M-FSK floor) ends the
+  link whether or not data is waiting; a sender used to keep resending at the floor
+  for about 12 minutes to a station that had already gone.
 - **The front panel on a GQTor link.** Characters received, packet checks
   (good / error / repeat) and Quality count GQTor frames as they count P3 packets;
   before, a receiving station's counters stayed at 0 (P1 links' characters received

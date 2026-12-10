@@ -979,6 +979,7 @@ void P2Station::gqtor_rx_poll()
 		if (!txq_.empty() && state_ == ST_IRS) { bk_req_ = true; log("[gqtor] our text waits: breaking in at the peer's next packet"); }   // bounds P3 discarded on a lost escalation-S; still > the slowest robust-rung engage
 	}
 	gqtor_watchdog();   // guaranteed escape: reset a stuck link to the robust entry rung (coordination-free)
+	if (!gqtor_active_ && !gqtor_switching_) return;   // the watchdog dropped the link: launch nothing (see below)
 	// Rung-change transition over: stop trial-decoding the old rung. If we initiated a switch that the peer never
 	// followed within the window, abandon it and go back to single-rung on the rung we are still committed to.
 	if (gqtor_rung_trial_until_ != 0 && n_ >= gqtor_rung_trial_until_) {
@@ -1101,6 +1102,17 @@ void P2Station::gqtor_rx_poll()
 		gqtor_mf_owe_ = false;
 		if (gqtor_conn_) gqtor_reply_or_defer();
 	}
+	// The link went down above (the peer's QRT, a dead-link disconnect): stop here. disconnect_quiet() had already
+	// waited for and dropped gqtor_dec_ and zeroed gqtor_rx_fed_, so step 2 below went on to launch a NEW decode
+	// over the whole ring (gqtor_rx_fed_ 0 is clamped to the oldest audio) with nothing to collect it: polling
+	// stops with the link. It ran on gqtor_rx_fr_ beside the call scanner's decodes (the overlap disconnect_quiet()
+	// waits to avoid), then sat in gqtor_dec_ until the NEXT GQTor link's first poll (a direct call's or a P3
+	// upgrade's) collected it and set gqtor_rx_fed_ back to that old snapshot, up to 55 s before the link: the
+	// next looks decoded the previous link's audio again. On the air (bench, 2026-12-10) that audio held the
+	// QRT: the answerer of a direct call 28 s after a P3->GQTor link ended by a QRT dropped the new link 0.9 s
+	// after answering it, on "peer sent QRT". (Simulator: the orphan launch after every GQTor disconnect, QRT or
+	// watchdog, and the next link's receiver chewing through 50 s of old audio for 26 s.)
+	if (!gqtor_active_ && !gqtor_switching_) return;
 	// 2) launch a new burst decode if none in flight and a COMPLETE burst is buffered. A transmission is one
 	// chirp + up to W blocks back-to-back, then the sender goes quiet (half-duplex). We must not decode after
 	// only the first block has arrived — that would consume the chirp and strand blocks 2..W (they carry no

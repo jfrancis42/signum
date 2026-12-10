@@ -608,7 +608,8 @@ public:
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
 	int gqtor_burst_ok_ = 0;
 	int gqtor_fail_rung_ = 0, gqtor_fail_need_ = 1, gqtor_fail_ok_ = 0;   // the rung-failure back-off (p2_station_gqtor.cpp)
-	int gqtor_noack_run_ = 0;                // unacknowledged bursts in a row (GQTOR_NOACK_SAME: the first is resent at the same rung)
+	int gqtor_noack_run_ = 0;
+	int gqtor_heard_failed_run_ = 0;          // peer bursts heard (chirp) but not decoded, in a row (the late NAK)                // unacknowledged bursts in a row (GQTOR_NOACK_SAME: the first is resent at the same rung)
 	// The first burst's data seconds (A/B: GQTOR_BURST_START; default kWindowBurstS), within 1 s .. gqtor_burst_max().
 	static double gqtor_burst_start() { static const double v = [] { const char *e = std::getenv("GQTOR_BURST_START"); const double x = e ? std::atof(e) : kWindowBurstS; return std::max(1.0, std::min(x, gqtor_burst_max())); }(); return v; }
 	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 10.0 ? 10.0 : v); }(); return m; }

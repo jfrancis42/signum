@@ -206,8 +206,12 @@ void P2Station::gqtor_watchdog()
 	// Nothing heard from the peer for that long ends the link with data outstanding too (2026-12-10): a sender whose
 	// peer had already given up kept resending at the floor, "keeping the sender alive", for ~12 minutes (six
 	// 117 s watchdog rounds at MF3) to nobody (bench, a both-ways run lost to synchronised retransmits).
-	if (gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(idle_dead)) {
-		const bool idle = !gqtor_waiting_ && !gqtor_have_tx() && gqtor_switch_to_ == 0;
+	// (twice the limit with data outstanding: a live peer that cannot decode us is silent too, and the link can still
+	// recover at the floor; 90 s dropped one that decoded the floor burst 0.4 s later, bench 2026-12-10)
+	const bool idle_now = !gqtor_waiting_ && !gqtor_have_tx() && gqtor_switch_to_ == 0;
+	if (gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(idle_now ? idle_dead : 2.0 * idle_dead)) {
+		const bool idle = idle_now;
+		if (!idle) idle_dead *= 2.0;
 		disconnect("GQTor: nothing heard from the peer for " + std::to_string(int(idle_dead)) + " s" + (idle ? " on an idle link" : " with data unacknowledged") + "; disconnecting");
 		return;
 	}
@@ -1222,7 +1226,15 @@ void P2Station::gqtor_rx_poll()
 		// and the lower advice, so the peer resends ~1 s sooner and at the rung we can hear, instead of waiting out
 		// its reply timer and then guessing one rung down.
 		static const bool nak = std::getenv("GQTOR_NAK") != nullptr;
-		bool reply = gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_ || (nak && heard_failed));
+		// A late NAK (2026-12-10): two undecodable bursts in a row and nothing sent by us for 10 s. A receiver with only
+		// acks to send stays silent while it cannot decode, so its advice to go lower never left it, and the sender
+		// took the silence for a dead peer (bench, weak path: 50 s silent, link dropped). Never on a working link,
+		// unlike GQTOR_NAK, which answered every failed burst and lost to false NAKs. GQTOR_LATE_NAK=0: off.
+		static const bool late_nak_on = [] { const char *e = std::getenv("GQTOR_LATE_NAK"); return !e || std::atoi(e) != 0; }();
+		if (any) gqtor_heard_failed_run_ = 0; else if (heard_failed) gqtor_heard_failed_run_++;
+		const bool late_nak = late_nak_on && heard_failed && gqtor_heard_failed_run_ >= 2 && n_ - gqtor_last_sent_ > samples(10.0);
+		if (late_nak) log("[gqtor] " + std::to_string(gqtor_heard_failed_run_) + " bursts heard but not decoded, nothing sent for 10 s: answering with our ack and advice (rung " + std::to_string(gqtor_rx_advice_) + ")");
+		bool reply = gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_ || (nak && heard_failed) || late_nak);
 		// Multi-block bursts at the M-FSK floor (GQTOR_MF_WINDOW = W_mf > 1): the peer may send up to W_mf blocks back
 		// to back, and below 0 dB we cannot hear its burst end. After a data block carrying the rung's FULL payload more
 		// may follow, so hold the reply until the next block slot has passed (the block's end + one block + a look and

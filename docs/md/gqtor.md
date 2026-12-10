@@ -739,6 +739,14 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   The floor itself follows the quiet noise (the 20th percentile of the last 6 s)
   down, and up by at most 3× (`GQTOR_FLOOR_RISE=0`: down only): the FT-817's noise
   stepped up about 3× for tens of seconds at a time.
+- **A late NAK.** A station that has heard two of the peer's bursts in a row
+  without decoding either, and has sent nothing for 10 s, answers with its
+  acknowledgement and its advice to go lower. A receiver with only
+  acknowledgements to send used to stay silent while it could not decode, so
+  its advice never left it and the sender took the silence for a dead peer
+  (`GQTOR_LATE_NAK=0`: off). With data outstanding, the dead-peer limit is
+  twice the idle one (180 s or more), so a link recovering at the floor is not
+  cut off.
 - **A level that keeps failing waits longer.** After a lost burst the next goes
   one level lower and one acknowledged burst lifts that cap, but a level that
   fails again soon after needs twice as many clean bursts below it each time (1,
@@ -765,8 +773,8 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   received at an M-FSK level is at most the lowest OFDM level: an MF3 burst read
   54 dB and advised SL13, where nothing decoded.
 - **A dead peer ends the link with data outstanding too.** Nothing heard from the
-  other station for the idle limit (90 s, longer with the M-FSK floor) ends the
-  link whether or not data is waiting; a sender used to keep resending at the floor
+  other station for the idle limit (90 s, longer with the M-FSK floor; twice that
+  with data outstanding) ends the link whether or not data is waiting; a sender used to keep resending at the floor
   for about 12 minutes to a station that had already gone.
 - **The front panel on a GQTor link.** Characters received, packet checks
   (good / error / repeat) and Quality count GQTor frames as they count P3 packets;

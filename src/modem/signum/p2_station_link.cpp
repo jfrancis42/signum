@@ -368,12 +368,16 @@ void P2Station::handle(const Event &e)
 				}
 				gqtor_kick_pending_ = true; schedule(gqtor_busy_until_, EV_GQTOR_TX, -2, 0); break;
 			}
-			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));   // (a D on an idle link: the QRT goes now, not with the next keepalive)
+			// listen before talk here too (new text sent with no check keyed over the peer's burst: simplex-sim, 2026-12-10)
+			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_) && gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) {
+				gqtor_cs_defer_++; gqtor_cs_note(); gqtor_kick_pending_ = true; schedule(n_ + samples(0.3), EV_GQTOR_TX, -2, 0); break;
+			}
+			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_)) { gqtor_cs_defer_ = 0; gqtor_arq_tx(n_ + samples(0.05)); }   // (a D on an idle link: the QRT goes now, not with the next keepalive)
 			break;
 		}
 		if (e.ref == -3) {   // our GQTor QRT went unacknowledged for its wait: try again, or after the last try tear down anyway
 			if (!gqtor_active_ || gqtor_qrt_acking_ || gqtor_qrt_confirmed_ || gqtor_qrt_tries_ == 0) break;   // the teardown is already on its way
-			if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.3), EV_GQTOR_TX, -3, 0); break; }   // its ack is arriving late
+			if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.3), EV_GQTOR_TX, -3, 0); break; }   // its ack is arriving late
 			if (gqtor_qrt_tries_ >= gqtor_qrt_max_tries()) {
 				log("[gqtor] QRT: no acknowledgement from the peer after " + std::to_string(gqtor_qrt_tries_) + " tries; disconnecting anyway");
 				disconnect("QRT, not confirmed by the peer");
@@ -392,10 +396,14 @@ void P2Station::handle(const Event &e)
 				// over it — that collision corrupts the peer's burst AND ours, which at W>1 truncates the tail of a
 				// multi-block burst and stalls the window. Defer the retransmit a little and re-check. Bounded, so a
 				// wedged carrier sense can never block us forever (then we transmit regardless).
-				{ const bool busy = gqtor_channel_busy();
+				// (A decode of the peer's burst still running counts as busy too: the timer fired 0.4 s after the peer's
+				// burst ended, the retransmit went, and the decode then queued a second burst right behind it; the
+				// peer answered the first and collided with the second. simplex-sim bench profile, 2026-12-10.)
+				{ const bool decoding = gqtor_dec_.valid() && !gqtor_poll_launch_ && gqtor_dec_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+				  const bool busy = gqtor_channel_busy() || decoding;
 				  static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " floor " + std::to_string(gqtor_cs_floor_) + " defers " + std::to_string(gqtor_cs_defer_));
-				  if (busy && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; } }
+				  if (busy && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; } }
 				// A random back-off before a DATA retransmit (2026-12-10). With data both ways, two stations that missed
 				// each other's bursts ran out their reply timers 0.16 s apart, both found the channel quiet and keyed
 				// together: a 26.8 s MF3 burst each, twice, 115 s apart (bench, IC-7300 + FT-817). Listen-before-talk

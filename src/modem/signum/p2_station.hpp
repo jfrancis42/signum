@@ -572,7 +572,16 @@ public:
 	// against the burst, and burst-end detection then fell back to a cap of 8+ s per turn (2026-12-05).
 	double gqtor_floor_ = 0;
 	int64_t gqtor_busy_since_ = 0;   // carrier sense: busy without a break since (0: not busy); see gqtor_channel_busy
-	bool gqtor_retx_jittered_ = false;   // this retransmit timer has had its random back-off (p2_station_link.cpp)
+	bool gqtor_retx_jittered_ = false;
+	double gqtor_cs_med_ = 0;
+	double gqtor_cs_thr_ = 1.5;          // carrier sense: the busy threshold it used last (x the floor)            // carrier sense: the last median chunk power it read (for gqtor_cs_note)
+	// A burst held by carrier sense for ~2 s, and again at the cap, is logged with what it read: silences on the air
+	// with no log line on either station could not be explained (bench 2026-12-10).
+	void gqtor_cs_note()
+	{
+		if (gqtor_cs_defer_ == 8 || gqtor_cs_defer_ == kCsDefers)
+			log("[gqtor] carrier sense: our burst held " + std::to_string(gqtor_cs_defer_ == 8 ? 2 : 10) + " s by a busy channel (level " + std::to_string(int(gqtor_cs_med_)) + ", floor " + std::to_string(int(gqtor_floor_)) + ", threshold x" + std::to_string(gqtor_cs_thr_).substr(0, 4) + ")");
+	}   // this retransmit timer has had its random back-off (p2_station_link.cpp)
 	bool gqtor_floor_seeded_ = false;      // the floor was seeded from the gap after our upgrade request (once per link)
 	bool gqtor_steady_ = false;               // the peer's bursts show a steady channel (pilot coherence high, no notches): steady_only rungs allowed
 	int gqtor_steady_votes_ = 0;
@@ -817,7 +826,23 @@ public:
 			if (pc.empty()) return false;
 			std::nth_element(pc.begin(), pc.begin() + long(pc.size() / 2), pc.end());
 			const double med = pc[pc.size() / 2];
-			const bool busy = med > 1.5 * gqtor_floor_;
+			// The threshold follows how much the quiet noise itself moves (2026-12-10): a receiver's AGC moved the noise
+			// between bursts ~2.5x on the bench (FT-817), so the fixed 1.5x read "busy" on an empty channel and replies
+			// were held up to 10 s while neither radio keyed. 1.25 x the spread of the last ~6 s of 100 ms chunks (40th
+			// over 10th percentile), between 1.5x (a steady noise floor, as before) and 3x (an OFDM burst 6 dB over
+			// the noise still reads busy). GQTOR_CS_RATIO=<x>: a fixed ratio.
+			double thr = 1.5;
+			{ static const double fixed = [] { const char *e = std::getenv("GQTOR_CS_RATIO"); return e ? std::atof(e) : 0.0; }();
+			  if (fixed > 0) thr = fixed;
+			  else if (gqtor_qchunks_.size() >= 20) {
+				  std::vector<double> v(gqtor_qchunks_.begin(), gqtor_qchunks_.end());
+				  std::sort(v.begin(), v.end());
+				  const double p10 = v[v.size() / 10], p40 = v[v.size() * 4 / 10];
+				  if (p10 > 0) thr = std::min(3.0, std::max(1.5, 1.25 * p40 / p10));
+			  } }
+			gqtor_cs_thr_ = thr;
+			const bool busy = med > thr * gqtor_floor_;
+			gqtor_cs_med_ = med;
 			// A floor read while the receiver's AGC was pulled down (just after a strong burst) is too low once the
 			// AGC recovers: the noise then reads "busy" for good, every reply waits out its defers and the idle
 			// keepalive never goes (bench, FT-817 after a nearby IC-7300's bursts: the noise between bursts moved
@@ -857,7 +882,7 @@ public:
 	// ref=-4). Bounded, so a wedged carrier sense cannot silence us forever.
 	void gqtor_reply_or_defer()
 	{
-		if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
+		if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
 		gqtor_cs_defer_ = 0;
 		gqtor_arq_tx(n_ + samples(0.08));
 	}
@@ -1199,6 +1224,11 @@ private:
 			return y;
 		}, true).share();
 		return len;
+	}
+	bool gqtor_on_air() const   // a GQTor burst of ours has started and not ended
+	{
+		for (const TxBurst &o : tx_) if (o.gq && o.start <= n_ && o.start + int64_t(o.len()) > n_) return true;
+		return false;
 	}
 	int64_t gqtor_tx_push(TxBurst &&tb)
 	{

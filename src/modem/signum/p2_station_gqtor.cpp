@@ -562,6 +562,11 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// A QRT of ours is under way (its retries run from EV_GQTOR_TX ref -3), or we are acknowledging the peer's: no
 	// data, ack, keepalive or SWITCH burst may go out over it.
 	if (gqtor_qrt_tries_ > 0 || gqtor_qrt_acking_) return;
+	// A burst of ours on the air now: no second burst behind it. The peer replies to the one on the air, and a burst
+	// stacked 50 ms after it keyed over that reply (simplex-sim bench profile: 7-12 a run on weak paths). The on-air
+	// burst's reply timer still runs, and the next burst carries what this one would have. GQTOR_STACK=1: the old way.
+	{ static const bool stack = std::getenv("GQTOR_STACK") != nullptr;
+	  if (!stack && gqtor_on_air()) { if (std::getenv("GQTOR_RXDBG")) log("[gqtor] rxdbg: arq_tx: a burst of ours is on the air; not stacking another"); return; } }
 	// The answerer of a direct call speaks only once it has heard the caller's first burst: text typed at the
 	// answerer as the link came up went out at once, on top of the caller's first data burst, and neither decoded
 	// the other (bench 2026-12-10, both-ways run 603). The caller's burst, once decoded, drives our reply, which
@@ -693,9 +698,14 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// added a whole floor block (~9 s with the M-FSK floor on) to every listen, and a failed probe then cost 18 s
 	// instead of 11 (simulator, clean 6 dB, 2026-12-08). GQTOR_ACKLISTEN (A/B).
 	static const bool ack_listen = std::getenv("GQTOR_ACKLISTEN") != nullptr;
+	// Not heard yet (a new link): it replies at the rung the link started at, ours. Sizing for the slowest agreed
+	// rung (an MF3 block, ~9 s) made every unanswered burst at link-up cost ~10 s of silence on both radios (bench
+	// 2026-12-10); a peer that really is at a floor rung is on the air then, and carrier sense holds our
+	// retransmit until its burst ends. GQTOR_LISTEN_SLOW=1: the old guess.
+	static const bool listen_slow = std::getenv("GQTOR_LISTEN_SLOW") != nullptr;
 	const int peer_guess = gqtor_peer_rung_ ? gqtor_peer_rung_
 	                     : (ack_listen && gqtor_last_decode_ != 0) ? signum::gqtor::kAckId
-	                     : (gqtor_agreed_.empty() ? gqtor_mode_ : gqtor_agreed_.front());
+	                     : (listen_slow && !gqtor_agreed_.empty()) ? gqtor_agreed_.front() : gqtor_mode_;
 	if (gqtor_auto()) rb = std::max(rb, gqtor_fr_.frame_body_max(peer_guess));
 	int64_t reply_burst = int64_t(gqtor_fr_.pre_max()) + rb;   // the peer's ack burst
 	const int wmf = gq_mf_window();
@@ -800,7 +810,9 @@ int64_t P2Station::gqtor_qrt_burst(bool ack)
 int64_t P2Station::gqtor_qrt_listen()
 {
 	int64_t rb = 0;
-	for (int r : {gqtor_mode_, gqtor_peer_rung_}) {
+	// (gqtor_rx_advice_ too: the peer sends at the rung we advised it, and a peer that has only acknowledged leaves
+	// gqtor_peer_rung_ unset or stale: a 2.65 s wait for a 4.5 s SL5 acknowledgement keyed try 2 over it.)
+	for (int r : {gqtor_mode_, gqtor_peer_rung_, gqtor_rx_advice_}) {
 		if (r <= 0) continue;
 		int id = 0, copies = 0;
 		gqtor_qrt_shape(r, id, copies);
@@ -830,7 +842,7 @@ void P2Station::gqtor_qrt()
 // talk first, as for an ack: the rest of the peer's burst may still be on the air (EV_GQTOR_TX ref -6 re-checks).
 void P2Station::gqtor_qrt_ack()
 {
-	if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.25), EV_GQTOR_TX, -6, 0); return; }
+	if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.25), EV_GQTOR_TX, -6, 0); return; }
 	gqtor_cs_defer_ = 0;
 	const int64_t end = gqtor_qrt_burst(true);
 	gqtor_busy_until_ = end;
@@ -1365,6 +1377,12 @@ void P2Station::gqtor_rx_poll()
 				const size_t k = v.size() / 5;
 				std::nth_element(v.begin(), v.begin() + long(k), v.end());
 				if (gqtor_floor_ > 0 && v[k] < gqtor_floor_) gqtor_floor_ = v[k];   // a floor of 0 (no noise: a noiseless channel) cannot deafen
+				// ... and up to it, by at most 3x (2026-12-10): the FT-817's noise stepped up ~2.5-3x for tens of seconds
+				// (its AGC), the floor only came down, and carrier sense held our replies 10 s at a time with neither
+				// radio keyed. The 20th percentile of 6 s is the noise unless the peer was on the air 80 % of it; the 3x
+				// bound keeps even then a burst 6 dB over the noise from becoming the floor. GQTOR_FLOOR_RISE=0: off.
+				static const bool rise = [] { const char *e = std::getenv("GQTOR_FLOOR_RISE"); return !e || std::atoi(e) != 0; }();
+				if (rise && gqtor_floor_ > 0 && v[k] > gqtor_floor_ && v[k] < 3.0 * gqtor_floor_) gqtor_floor_ = v[k];
 			}
 		}
 		// No floor yet (2026-12-07): the receiver of a P3 upgrade has sent no GQTor burst, so the per-turn read above

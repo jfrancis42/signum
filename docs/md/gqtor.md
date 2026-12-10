@@ -701,6 +701,25 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   ways, two stations whose reply timers ran out 0.16 s apart both found the channel
   quiet and keyed together for a whole 26.8 s MF3 burst, twice (bench, 2026-12-10).
   (`GQTOR_RETX_JITTER=0` turns it off.)
+- **Carrier sense follows the noise.** A burst is held while the channel is busy:
+  the level over the last 0.1 s above a threshold times the noise floor. The
+  threshold is 1.25 times how much the quiet noise has moved over the last ~6 s
+  (40th over 10th percentile of 100 ms chunks), between 1.5× (a steady floor) and
+  3× (an OFDM burst 6 dB over the noise still counts). A receiver's AGC moved the
+  noise between bursts about 2.5× on the bench (FT-817), and the old fixed 1.5×
+  held replies for up to 10 s with neither radio keyed. A hold of 2 s, and one at
+  the 10 s cap, is logged with the level, floor and threshold.
+  (`GQTOR_CS_RATIO=<x>`: a fixed threshold.)
+  The floor itself follows the quiet noise (the 20th percentile of the last 6 s)
+  down, and up by at most 3× (`GQTOR_FLOOR_RISE=0`: down only): the FT-817's noise
+  stepped up about 3× for tens of seconds at a time.
+- **No burst stacked behind one on the air.** While a burst of ours is on the
+  air, no second one is queued behind it (the peer answers the first, and the
+  second keyed over that answer); a retransmit also waits while a decode of the
+  peer's burst is still running. The wait for a reply on a new link is sized for
+  a reply at the level the link started at, not the slowest agreed level (an MF3
+  block made every missed reply cost ~10 s). The QRT acknowledgement wait allows
+  for the level we advised the peer.
 - **The answerer waits for the caller's first burst.** On a direct call the
   answering station sends nothing, even text typed as the link came up, until it
   has heard the caller's first data burst; that text then goes with its reply.

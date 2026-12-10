@@ -490,7 +490,8 @@ public:
 	std::vector<int> gqtor_agreed_;
 	bool gqtor_short_ack_ = false;            // both ends decode the short ACK frame (gqtor_modes.hpp kAckId)
 	bool gqtor_active_ = false;
-	bool gqtor_want_qrt_ = false;            // an orderly disconnect (D) on a GQTor link: QRT once all we queued is acknowledged
+	bool gqtor_want_qrt_ = false;
+	bool gqtor_qrt_sent_ = false;  // our QRT burst is queued: send nothing more on this link (a later burst replaced it, bench 12-10)            // an orderly disconnect (D) on a GQTor link: QRT once all we queued is acknowledged
 	// GQTor waveform state (used only when gqtor_active_; implemented in p2_station_gqtor.cpp)
 	signum::gqtor::Framer gqtor_fr_;        // TX framing (main thread)
 	signum::gqtor::Framer gqtor_rx_fr_;     // RX decode (worker thread only — no sharing with gqtor_fr_)
@@ -1099,7 +1100,8 @@ private:
 		std::shared_ptr<TxProg> prog;                   // made in pieces (audio unused)
 		double df = 0;                                  // prog: its shift (chosen at its start)
 		std::vector<float> sy; long sdone = 0;          // prog with a shift: the shifted samples, made up to sdone
-		size_t len() const { return prog ? prog->y.size() : audio.size(); }
+		int64_t n_hint = 0;                             // fut: its length, known before it is made (gqtor_make_burst)
+		size_t len() const { return prog ? prog->y.size() : (audio.empty() && fut.valid()) ? size_t(n_hint) : audio.size(); }
 	};
 	// Fix 253: a burst queued after its start never sends its first part (play() is at n_): counted
 	// and logged (in real time always, as a late TX audio; lockstep with --debug), so a look that
@@ -1118,6 +1120,42 @@ private:
 	// direct call's opening burst was scheduled), and the two bursts then overlapped on the air and neither
 	// decoded. A newer burst REPLACES one of ours not yet started (it was built from older state), and waits for
 	// one already on the air (+50 ms). Returns the start it was given.
+	// GQTor burst synthesis (2026-12-10). Made on the audio thread it stalled a Pi 4 for ~100 ms a burst (and up to
+	// 785 ms at a call): 23 of its 33 real-time underruns on the bench fell on a burst being made. Now made on a
+	// worker with its own Framer (in gqtor_txw_, shared with the job so a late job never outlives it). The length
+	// comes from the layout first (pre_len + blocks x frame_body, the same as the made burst: checked for every rung,
+	// both pilot spacings), so the link timers need not wait for it. The start moves later by that rung's recent make
+	// time (x1.5 + 20 ms; 150 ms until measured) so play() finds it ready. Outside real time (the simulator's
+	// lockstep) it is made in place. GQTOR_TX_ASYNC=0: in place always. Returns the length (0: nothing to send).
+	struct GqTxWork { signum::gqtor::Framer fr; std::mutex mu; std::array<std::atomic<float>, 128> ms; GqTxWork() { for (auto &m : ms) m.store(-1.0f); } };
+	std::shared_ptr<GqTxWork> gqtor_txw_ = std::make_shared<GqTxWork>();
+	int64_t gqtor_make_burst(TxBurst &tb, int id, std::vector<std::vector<uint8_t>> infos, int pilotP = 0)
+	{
+		if (infos.empty() || id <= 0 || id >= 128) return 0;
+		const int64_t len = int64_t(gqtor_fr_.pre_len(id)) + int64_t(infos.size()) * int64_t(gqtor_fr_.frame_body(id, pilotP));
+		static const bool async_on = [] { const char *e = std::getenv("GQTOR_TX_ASYNC"); return !e || std::atoi(e) != 0; }();
+		if (!cfg_.realtime || !async_on || len <= 0 || pool_.size() == 0) {
+			tb.audio = gqtor_fr_.make_tx_multi(id, infos, pilotP);
+			signum::gqtor::scale_to_peak(tb.audio);
+			return int64_t(tb.audio.size());
+		}
+		const float known = gqtor_txw_->ms[size_t(id)].load();
+		const double lead_ms = 1.5 * (known >= 0 ? double(known) : 150.0) + 20.0;
+		tb.start = std::max(tb.start, n_ + int64_t(lead_ms * 1e-3 * cfg_.fs));
+		tb.n_hint = len;
+		tb.fut = pool_.submit([w = gqtor_txw_, id, infos = std::move(infos), pilotP, len]() {
+			const auto t0 = std::chrono::steady_clock::now();
+			std::vector<float> y;
+			{ std::lock_guard<std::mutex> lk(w->mu); y = w->fr.make_tx_multi(id, infos, pilotP); }
+			signum::gqtor::scale_to_peak(y);
+			y.resize(size_t(len), 0.0f);                // exactly the length the timers were given
+			const float ms = float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+			const float old = w->ms[size_t(id)].load();
+			w->ms[size_t(id)].store(old < 0 ? ms : 0.7f * old + 0.3f * ms);
+			return y;
+		}, true).share();
+		return len;
+	}
 	int64_t gqtor_tx_push(TxBurst &&tb)
 	{
 		tb.gq = true;

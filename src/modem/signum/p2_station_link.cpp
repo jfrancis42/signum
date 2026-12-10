@@ -356,14 +356,16 @@ void P2Station::handle(const Event &e)
 				const int64_t react = gqtor_tx_end_ + samples(1.2);
 				if (early_on && !gqtor_waiting_ && gqtor_tx_end_ > 0 && react < gqtor_busy_until_) {
 					if (n_ >= react && !gqtor_channel_busy()) {
-						if (gqtor_active_ && gqtor_conn_ && gqtor_have_tx()) gqtor_arq_tx(n_ + samples(0.05));
+						if (gqtor_active_ && gqtor_conn_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));
 						break;
 					}
 					gqtor_kick_pending_ = true; schedule(std::min(gqtor_busy_until_, std::max(react, n_ + samples(0.3))), EV_GQTOR_TX, -2, 0); break;
 				}
 				gqtor_kick_pending_ = true; schedule(gqtor_busy_until_, EV_GQTOR_TX, -2, 0); break;
 			}
-			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && gqtor_have_tx()) gqtor_arq_tx(n_ + samples(0.05));
+			// (a D on an idle link: nothing to send but the QRT. Waiting for text, it waited for the lead's next keepalive,
+			// and an idle answerer, which sends none, never sent it: bench 2026-12-10.)
+			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));
 			break;
 		}
 		if (e.ref == -3) { disconnect("QRT"); break; }                                 // local teardown after the GQTor QRT burst went out
@@ -507,6 +509,7 @@ int16_t P2Station::p1_tick(int16_t rx)
 	const int16_t y = p1_->tick(rx);
 	ptt_ = p1_->ptt();
 	rx_ += p1_->take_rx();
+	pstats_.rx_bytes += p1_->take_rx_data();   // a P1 link's chars in (never counted: the panel sat at 0, bench 2026-12-10)
 	if (debug_) log_ += p1_->take_log(); else p1_->take_log();
 	if (!p1_up_seen_ && p1_->connected()) {        // our MYLevel 1 call was answered
 		p1_up_seen_ = true; p1_link_ = true;
@@ -716,7 +719,7 @@ void P2Station::disconnect_quiet()
 	// garbage into rx_ and burning CPU) and a stale gqtor_active_ suspends P1/P2/P3 on the NEXT link (its
 	// events are dropped in handle()), so a later plain P3 connect misbehaves or drops. Reset every runtime
 	// field to its construct-time value; config (allow_gqtor) is untouched.
-	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = gqtor_want_qrt_ = false;
+	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = gqtor_want_qrt_ = gqtor_qrt_sent_ = false;
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
 	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;
 	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;

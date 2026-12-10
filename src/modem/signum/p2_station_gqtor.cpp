@@ -140,6 +140,12 @@ bool P2Station::gqtor_step_down(const std::string &why)
 	// straight back to the rung it had just given up on, until the link disconnected (an SL5 probe whose reply timer
 	// outlasted the watchdog, clean -2 dB, 2026-12-07)
 	gqtor_probe_rung_ = 0;
+	// ...and drop the peer's advice: it was measured on bursts the peer is evidently no longer decoding (or that
+	// we no longer hear it answer), and in auto mode gqtor_adapt sends at the advice, so the next burst went
+	// straight back up and the reset never reached the floor ("reset to robust floor rung 5 -> 19", then "adapt:
+	// rung 19 -> 5 (advice 7)" one burst later, every time; bench, IC-7300 + FT-817 on 6 m, 2026-12-10). Fresh
+	// advice comes with the peer's next decoded frame.
+	gqtor_peer_advice_ = 0; gqtor_peer_advice_run_ = 0;
 	gqtor_sent_len_.clear();
 	gqtor_last_progress_ = n_; gqtor_last_decode_ = n_;
 	gqtor_adapt_hold_ = n_ + samples(8.0);
@@ -515,11 +521,9 @@ void P2Station::gqtor_send_switch(int64_t at)
 	payload[size_t(nbytes - 2)] = uint8_t(crc >> 8);
 	payload[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
 	std::vector<std::vector<uint8_t>> infos{ gq_pack(srung, payload, k) };
-	std::vector<float> wav = gqtor_fr_.make_tx_multi(srung, infos);
-	if (wav.empty()) return;
-	signum::gqtor::scale_to_peak(wav);
-	TxBurst tb; tb.start = at; tb.audio = std::move(wav);
-	const int64_t frame = int64_t(tb.audio.size());
+	TxBurst tb; tb.start = at;
+	const int64_t frame = gqtor_make_burst(tb, srung, std::move(infos));
+	if (frame <= 0) return;
 	at = gqtor_tx_push(std::move(tb));
 	gqtor_tx_at_ = at;
 	gqtor_waiting_ = true;                          // keep the retransmit timer alive until the peer follows
@@ -538,6 +542,7 @@ void P2Station::gqtor_send_switch(int64_t at)
 // ack-round; W=1 is plain stop-and-wait.
 void P2Station::gqtor_arq_tx(int64_t at)
 {
+	if (gqtor_qrt_sent_) return;   // the QRT is out or queued: a keepalive or retransmit now would replace it (bench 2026-12-10)
 	// Per-burst rung choice first: the frame size below must be the rung this burst goes out at (sizing
 	// before the choice cut the first burst after every change at the old rung's size; all its CRCs failed).
 	if (gqtor_auto() && gqtor_estab_) gqtor_adapt();
@@ -639,11 +644,9 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	const bool starved = starve_on && gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(8.0);
 	if (starved && !gqtor_peer_dense_ && !gqtor_starve_dense_) log("[gqtor] nothing from the peer decoded for 8 s: sending with dense pilots until it is heard");
 	gqtor_starve_dense_ = starved && !gqtor_peer_dense_;
-	std::vector<float> wav = gqtor_fr_.make_tx_multi(txid, infos, (gqtor_peer_dense_ || starved) ? signum::gqtor::Codec::kDenseP : 0);
-	if (wav.empty()) return;
-	signum::gqtor::scale_to_peak(wav);
-	TxBurst tb; tb.start = at; tb.audio = std::move(wav);
-	const int64_t frame = int64_t(tb.audio.size());
+	TxBurst tb; tb.start = at;
+	const int64_t frame = gqtor_make_burst(tb, txid, std::move(infos), (gqtor_peer_dense_ || starved) ? signum::gqtor::Codec::kDenseP : 0);
+	if (frame <= 0) return;
 	at = gqtor_tx_push(std::move(tb));
 	gqtor_last_sent_ = at;
 	gqtor_tx_at_ = at;
@@ -700,6 +703,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 // is no ACK), then tear down locally once the burst has gone out. The peer sees a kGqQrt frame and drops.
 void P2Station::gqtor_qrt()
 {
+	gqtor_qrt_sent_ = true;
 	const int k = gqtor_fr_.info_bits(gqtor_mode_);
 	int64_t dur = int64_t(samples(0.3));
 	if (k > 0) {
@@ -716,12 +720,9 @@ void P2Station::gqtor_qrt()
 			p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
 			infos.push_back(gq_pack(gqtor_mode_, p, k));
 		}
-		std::vector<float> wav = gqtor_fr_.make_tx_multi(gqtor_mode_, infos, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
-		if (!wav.empty()) {
-			signum::gqtor::scale_to_peak(wav);
-			dur = int64_t(wav.size());
-			TxBurst tb; tb.start = n_ + samples(0.05); tb.audio = std::move(wav); gqtor_tx_push(std::move(tb));
-		}
+		TxBurst tb; tb.start = n_ + samples(0.05);
+		const int64_t len = gqtor_make_burst(tb, gqtor_mode_, std::move(infos), gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
+		if (len > 0) { dur = (tb.start - n_) + len; gqtor_tx_push(std::move(tb)); }   // (the start may have moved for the make)
 	}
 	log("[gqtor] QRT: sent disconnect to peer; tearing down after the burst");
 	schedule(n_ + dur + samples(0.6), EV_GQTOR_TX, -3, 0);   // local teardown once the QRT burst has gone out
@@ -896,6 +897,8 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		const size_t base = rx_.size();
 		const std::string t = rle_.feed(raw);       // the same expander as P3: runs, escapes, and system sequences out
 		rx_ += t;                                   // deliver to the host (pty/telnet/GUI read rx_)
+		pstats_.rx_bytes += raw.size();             // the panel's chars in / per minute, counted as P3 counts (its decoded bytes):
+		                                            // never counted on GQTor, so a receiving station's counters sat at 0 (bench 2026-12-10)
 		for (auto &e : rle_.si.ext_done) if (si_rx_.size() < 16) si_rx_.push_back({base + e.pos, std::move(e.body)});   // our 'X' SIs: encryption, signing, the marker (host layer)
 		rle_.si.ext_done.clear();
 		std::string show; for (char c : t) show += (uint8_t(c) >= 32 && uint8_t(c) < 127) ? c : '?';
@@ -929,6 +932,10 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	// neutral on an ack-only/keepalive — never leave the stale P3 red (2) that the switch froze on the slave.
 	led_te_ = (len > 0 && delivered) ? 1 : 0;
 	led_ir_ = 0;
+	// The panel's packet checks and Quality: a frame with new data or an ack is good, data held already a repeat
+	// (a burst heard but not decoded is the error: gqtor_rx_poll). GQTor counted none, so Quality read "none" on
+	// every GQTor link (bench 2026-12-10).
+	pk_count(len > 0 && !delivered && ahead <= 0 ? 2 : 0);
 	return delivered;
 }
 
@@ -1043,6 +1050,7 @@ void P2Station::gqtor_rx_poll()
 			gqtor_rx_advice_ = adv;
 			gqtor_peer_rung_ = adv;                         // and try that rung first next time
 			heard_failed = true;
+			led_te_ = 2; pk_count(1);                       // front panel: a burst heard, nothing decoded (Traffic/Error red)
 		}
 		else gqtor_decode_fail_++;                      // a burst produced no valid frame: cue to widen (marginal rung)
 		gqtor_note_rx_snr(br);

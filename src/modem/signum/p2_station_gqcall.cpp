@@ -159,18 +159,32 @@ void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int adv
 	const uint16_t crc = uint16_t(crc16_ccitt_reflected(p.data(), size_t(nbytes - 2)) ^ kGqCallCrcXor);
 	p[size_t(nbytes - 2)] = uint8_t(crc >> 8); p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
 	if (infos.empty()) infos.push_back(gq_bytes_to_bits(p, k));
-	std::vector<float> wav = gqtor_fr_.make_tx_multi(rung, infos);
-	if (wav.empty()) return;
-	signum::gqtor::scale_to_peak(wav);
-	const int64_t start = n_ + samples(0.05), len = int64_t(wav.size());
-	TxBurst tb; tb.start = start; tb.audio = std::move(wav);
-	gqtor_tx_end_ = start + int64_t(tb.audio.size());   // the receiver reads its noise floor just after this
+	TxBurst tb; tb.start = n_ + samples(0.05);
+	const int64_t len = gqtor_make_burst(tb, rung, std::move(infos));
+	if (len <= 0) return;
+	const int64_t start = tb.start;                     // (moved later if made on a worker)
+	gqtor_tx_end_ = start + len;                        // the receiver reads its noise floor just after this
 	tx_push(std::move(tb));
 	gqtor_scan_fed_ = std::max(gqtor_scan_fed_, start + len);   // never scan our own burst
 	log(std::string("[gqtor] TX ") + (answer ? "ANSWER" : "CALL") + " " + cfg_.mycall + " -> " + to + (answer ? " (advise rung " + std::to_string(advice) + ")" : "") + (rung != gq_call_rung() ? " at rung " + std::to_string(rung) : ""));
 }
 
 // A CRC-checked CALL/ANSWER frame (by = the decoded block's bytes; snr_db its measured SNR). True if it was one.
+// Advice measured on an M-FSK CALL, capped at the lowest OFDM rung. Constant-envelope FSK goes through a transmitter
+// or receiver that squashes OFDM peaks or adds phase noise unharmed: on the bench (IC-7300 + FT-817, 6 m, 2026-12-10)
+// the CALL read 42-48 dB while OFDM blocks read ~10 dB; the caller started its data at the advised SL7-SL10 and the
+// answerer sent its ANSWER at SL7 ("fast answer"), and neither decoded: links lost 25-40 s stepping down, or never
+// came up. The first OFDM burst's own block SNR advises the climb instead (one burst later on a good channel).
+// GQTOR_FSKADV_CAP=0: off.
+static int gq_fsk_advice_cap(const std::vector<int> &agreed, int adv)
+{
+	static const bool on = [] { const char *e = std::getenv("GQTOR_FSKADV_CAP"); return !e || std::atoi(e) != 0; }();
+	if (!on || adv == 0) return adv;
+	int low = 0;
+	for (int id : agreed) { const auto *b = signum::gqtor::rung_snr(id); if (!signum::gqtor::mf_number(signum::gqtor::fsk_rung_of(id)) && b && b->need_db < 90 && (low == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(low))) low = id; }
+	return low != 0 && signum::gqtor::rung_index(adv) > signum::gqtor::rung_index(low) ? low : adv;
+}
+
 bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung)
 {
 	if (rung == 0) rung = gq_call_rung();
@@ -223,7 +237,12 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		const bool fresh = state_ == ST_LISTEN && gqtor_scan_ && !gqtor_calling_;
 		const bool again = gqtor_direct_ && gqtor_active_ && !master_ && remote_ == from && gqtor_rx_off_ == 0;
 		if (!fresh && !again) { log("[gqtor] direct GQTor call from " + from + " while busy; ignored"); return true; }
-		const int adv = signum::gqtor::advise_rung(agreed, rung, snr_db, 2.0, false);
+		int adv = signum::gqtor::advise_rung(agreed, rung, snr_db, 2.0, false);
+		if (signum::gqtor::is_fsk_call(rung)) {   // measured on an M-FSK CALL: no OFDM advice, and no fast OFDM ANSWER, from it
+			const int c = gq_fsk_advice_cap(agreed, adv);
+			if (c != adv) log("[gqtor] the CALL came at an M-FSK rung: advising rung " + std::to_string(c) + ", not " + std::to_string(adv) + ", and answering at the CALL's rung");
+			adv = c;
+		}
 		gqtor_call_heard_id_ = rung;                    // answer at the rung the CALL came at (the caller's GQMin)
 		log("[gqtor] direct GQTor call from " + from + " (SNR " + std::to_string(int(std::lround(snr_db))) + " dB); answering");
 		if (fresh) { remote_ = from; master_ = false; }
@@ -245,8 +264,14 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 	}
 	// An ANSWER to our call.
 	if (!gqtor_calling_ || state_ != ST_GQCALL || from != remote_) { log("[gqtor] direct GQTor ANSWER from " + from + " that we did not wait for; ignored"); return true; }
-	gqtor_ans_advice_ = advice;
 	log("[gqtor] " + from + " answered the direct GQTor call (advises rung " + std::to_string(advice) + ")");
+	// Advice measured on our M-FSK CALL (an older answerer may not have capped it): see gq_fsk_advice_cap.
+	if (signum::gqtor::is_fsk_call(gq_call_rung())) {   // (the CALL we sent; the ANSWER itself may come at SL5)
+		const int c = gq_fsk_advice_cap(agreed, advice);
+		if (c != advice) log("[gqtor] the advice was measured on the M-FSK CALL: starting at rung " + std::to_string(c) + ", not " + std::to_string(advice));
+		advice = c;
+	}
+	gqtor_ans_advice_ = advice;
 	gqtor_direct_up(peer, true, advice);
 	return true;
 }

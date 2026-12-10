@@ -1093,6 +1093,7 @@ void P1Station::deliver(const RxPacket &p)
 		out.swap(o);
 	}
 	last_rx_text_ = !out.empty();
+	rx_data_ += out.size();
 	rx_ += out;
 }
 

@@ -160,6 +160,7 @@ public:
 	bool tx_pending() const { for (const auto &b : bursts_) if (b.end + 2 >= n_) return true; return false; }   // a burst queued or on the air (the last CS after a QRT)
 	bool ptt() const { return ptt_; }
 	std::string take_rx() { std::string s; s.swap(rx_); return s; }
+	size_t take_rx_data() { const size_t n = rx_data_; rx_data_ = 0; return n; }   // received text bytes since the last call (status lines not counted)
 	std::string take_log() { std::string s; s.swap(log_); return s; }
 
 	// ---- one audio sample in, one out ----------------------------------
@@ -467,6 +468,7 @@ private:
 	State state_ = ST_LISTEN;
 	bool master_ = false, fast_ = true, ptt_ = false, tx_inv_ = false;
 	std::string remote_, txq_, rx_, log_, why_, ident_buf_;
+	size_t rx_data_ = 0;   // received text, for the panel's chars in (take_rx_data)
 	bool ident_pending_ = false;                   // callee: the caller's "<level><call>\r" not yet read
 	bool esc_pending_ = false;                     // received an FS: the next byte says what it stands for (P1_OLD_ESCAPE)
 	text::SiFilter si_;                            // the SI layer: escapes, position reports, unknown SIs swallowed

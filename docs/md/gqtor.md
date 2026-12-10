@@ -625,6 +625,29 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
 - **How long the receiver keeps trying a level inside a burst.** After two failed
   blocks in a row on the level a burst is most likely at, the receiver stops
   decoding that burst (`GQTOR_MISS=n`; 6 measured no better).
+- **The first level after an M-FSK call (bench, 2026-12-10).** A call sent at an
+  M-FSK level measures the SNR of a constant-envelope signal. A real transmitter or
+  receiver passes that undistorted but can spoil OFDM. On the first on-air bench
+  (IC-7300 and FT-817 on 6 m) the call read 42–48 dB while OFDM blocks read about
+  10 dB, and the link started its data at SL7–SL10, decoded nothing, and lost
+  25–40 s stepping down (or never came up). Advice measured on an M-FSK call is now
+  capped at the lowest OFDM level, on both ends; the first OFDM burst's own block SNR
+  advises the climb. (`GQTOR_FSKADV_CAP=0` turns it off.)
+- **Bursts are made off the audio thread.** A burst is made on a worker thread. Its
+  length comes from the level's layout first, so the link's timers do not wait for
+  it; the burst starts that level's recent make time later (150 ms before the first
+  one is measured). Made on the audio thread it stalled a Raspberry Pi 4 for about
+  100 ms a burst: 23 of 33 real-time underruns on the bench. (`GQTOR_TX_ASYNC=0`
+  makes them in place.)
+- **Disconnecting (bench, 2026-12-10).** `D` sends the QRT once everything queued
+  has been acknowledged, also when it was typed while the link was still on P3, and
+  at once on an idle link. Once the QRT is queued nothing more is sent on the link,
+  so a keepalive cannot replace it. The QRT is not acknowledged yet: a station that
+  misses it ends the link on its idle timeout.
+- **The front panel on a GQTor link.** Characters received, packet checks
+  (good / error / repeat) and Quality count GQTor frames as they count P3 packets;
+  before, a receiving station's counters stayed at 0 (P1 links' characters received
+  too).
 
 ## Performance — measured in the simulator, not yet on air
 

@@ -204,7 +204,10 @@ void P2Station::gqtor_watchdog()
 			return;
 		}
 		if (gqtor_tx_lead_ && !gqtor_kick_pending_ && n_ - std::max(gqtor_last_sent_, gqtor_last_heard_) > samples(kIdleKeepS)
-		    && !gqtor_channel_busy() && !gqtor_dec_.valid()) {
+		    && !gqtor_channel_busy() && (!gqtor_dec_.valid() || gqtor_poll_launch_)) {
+			// (A floor-rung timed look in flight does not hold the keepalive back: with the peer at an M-FSK rung the
+			// looks run back to back, so a decode was ALWAYS in flight here and the lead never pinged; the idle link
+			// died after 90 s with both ends alive. Bench, IC-7300 + FT-817 on 6 m, 2026-12-10.)
 			gqtor_ping_ = true;
 			gqtor_arq_tx(n_ + samples(0.05));
 			gqtor_ping_ = false;
@@ -345,6 +348,9 @@ void P2Station::gqtor_carry_txq()
 	rest += rle_tx_.flush();
 	if (std::getenv("SIGNUM_TXQDBG")) log("[txqdbg] carry-over: txq " + std::to_string(txq_.size()) + " pending_used " + std::to_string(pending_used_) + " rest " + std::to_string(rest.size()) + " head '" + dbg_esc(rest.substr(0, 40)) + "'");
 	txq_reset(); pending_used_ = 0;
+	// A D typed while the link was still P3 (want_qrt_) must follow the queue onto GQTor: P3 is suspended from here,
+	// so left in want_qrt_ it was never acted on and both ends kept the link up for ever (bench, 2026-12-10).
+	if (want_qrt_) { want_qrt_ = false; gqtor_want_qrt_ = true; log("[gqtor] disconnect pending from P3 carried over to GQTor"); }
 	if (!rest.empty()) {
 		gqtor_plain_ = rest + gqtor_plain_;
 		log("[gqtor] " + std::to_string(rest.size()) + " bytes still queued for P3 carried over to GQTor");
@@ -554,6 +560,8 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// The held reply (gqtor_rx_poll) sends this burst when the hold ends.
 	if (gqtor_mf_owe_ && n_ < gqtor_mf_hold_until_) return;
 	if (gqtor_switch_to_ != 0) { gqtor_send_switch(at); return; }
+	// Orderly disconnect: what was queued is sent first (Ctrl-D, D), then the QRT once the peer holds all of it.
+	if (gqtor_want_qrt_) { gqtor_pack(); if (gqtor_tx_pending_.empty() && gqtor_sent_len_.empty()) { gqtor_want_qrt_ = false; gqtor_qrt(); return; } }
 	const int W = gqtor_eff_window();
 	// Bite off NEW fixed chunks from the unframed tail of the pending buffer, up to W outstanding. Once a seq's
 	// chunk length is recorded it NEVER changes, even as the user types more — so a resend carries the same

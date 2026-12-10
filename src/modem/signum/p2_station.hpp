@@ -326,7 +326,7 @@ public:
 	void connect(const std::string &call);
 	static bool p1_own_call() { static const bool o = std::getenv("P1_OWN_CALL") != nullptr; return o; }
 	void send_text(const std::string &t);
-	void qrt() { if (state_ == ST_P1) p1_->qrt(); else if (gqtor_active_) gqtor_qrt(); else want_qrt_ = true; }
+	void qrt() { if (state_ == ST_P1) p1_->qrt(); else if (gqtor_active_) { gqtor_want_qrt_ = true; gqtor_kick(); } else want_qrt_ = true; }
 	// The break-in / changeover key and host %O / %I (P1Station::changeover_key, the same keys in every
 	// mode). P2/P3 as the reference unit (owner decision a): KEY_BK as receiver breaks in at the next good
 	// packet, with or without text waiting (the reference unit's over flag); KEY_CHO as sender sets "over" on
@@ -360,7 +360,7 @@ public:
 	size_t tx_unacked() const { return state_ == ST_P1 ? p1_->tx_unacked() : gqtor_active_ ? gqtor_framed() : size_t(std::max(0, pending_used_)); }
 	size_t tx_backlog() const { return tx_unsent(); }   // host status L "not transmitted" (another modem)
 	bool setting_up() const { return state_ == ST_CALLING || state_ == ST_GQCALL || state_ == ST_SETUP_M || state_ == ST_SETUP_S || state_ == ST_P3SETUP || (state_ == ST_P1 && p1_->calling()); }
-	bool qrt_pending() const { return state_ == ST_P1 && p1_ ? p1_->qrt_pending() : want_qrt_; }   // a D (orderly disconnect) in progress
+	bool qrt_pending() const { return state_ == ST_P1 && p1_ ? p1_->qrt_pending() : (want_qrt_ || gqtor_want_qrt_); }   // a D (orderly disconnect) in progress
 	bool link_up() const { return link_up_; }       // from "connected" to "disconnected", changeovers included
 	int watch_fires() const { return watch_fires_; }   // times the link watchdog found the link stalled (link_watch)
 	// Self-timing (the real-time audio loop): the callee reply instants from the measured
@@ -490,6 +490,7 @@ public:
 	std::vector<int> gqtor_agreed_;
 	bool gqtor_short_ack_ = false;            // both ends decode the short ACK frame (gqtor_modes.hpp kAckId)
 	bool gqtor_active_ = false;
+	bool gqtor_want_qrt_ = false;            // an orderly disconnect (D) on a GQTor link: QRT once all we queued is acknowledged
 	// GQTor waveform state (used only when gqtor_active_; implemented in p2_station_gqtor.cpp)
 	signum::gqtor::Framer gqtor_fr_;        // TX framing (main thread)
 	signum::gqtor::Framer gqtor_rx_fr_;     // RX decode (worker thread only — no sharing with gqtor_fr_)

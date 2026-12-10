@@ -922,7 +922,18 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			// altogether (the advice then governs). It used to rise one rung per burst, so a single loss low on the
 			// ladder (a collision at the start, or the clipped rungs at the bottom) took ~8 bursts to climb out of
 			// while the peer advised the top rung: clean 40 dB at equal PEP, ~84k instead of ~135k cpm.
-			if (gqtor_loss_cap_ != 0) {
+			// A rung that keeps failing is tried again only after gqtor_fail_need_ clean bursts below it (1, 2, 4, up to
+			// 8: doubled at each new loss there, halved by each clean burst at it). The weak bench path ping-ponged
+			// SL7 -> SL6 -> SL7 on nearly every burst, a lost SL7 burst and a reply timer each time (2026-12-10).
+			// GQTOR_FAIL_BACKOFF=0: lift after one burst, as before.
+			static const bool fail_bo = [] { const char *e = std::getenv("GQTOR_FAIL_BACKOFF"); return !e || std::atoi(e) != 0; }();
+			if (gqtor_fail_rung_ != 0 && gqtor_mode_ == gqtor_fail_rung_) {
+				gqtor_fail_need_ = std::max(1, gqtor_fail_need_ / 2);
+				if (gqtor_fail_need_ == 1) gqtor_fail_rung_ = 0;
+			}
+			const bool hold_cap = fail_bo && gqtor_loss_cap_ != 0 && gqtor_loss_at_ != 0 && gqtor_loss_at_ == gqtor_fail_rung_ && ++gqtor_fail_ok_ < gqtor_fail_need_;
+			if (gqtor_loss_cap_ != 0 && !hold_cap) {
+				gqtor_fail_ok_ = 0;
 				const int up = signum::gqtor::next_rung(gqtor_ladder(), gqtor_loss_cap_, +1);
 				if (gqtor_loss_at_ != 0 && signum::gqtor::rung_index(gqtor_loss_cap_) < signum::gqtor::rung_index(gqtor_loss_at_)) gqtor_loss_cap_ = gqtor_loss_at_;
 				else gqtor_loss_cap_ = (up == gqtor_loss_cap_ || gqtor_loss_at_ != 0) ? 0 : up;

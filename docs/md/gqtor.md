@@ -739,6 +739,17 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   The floor itself follows the quiet noise (the 20th percentile of the last 6 s)
   down, and up by at most 3× (`GQTOR_FLOOR_RISE=0`: down only): the FT-817's noise
   stepped up about 3× for tens of seconds at a time.
+- **A level that keeps failing waits longer.** After a lost burst the next goes
+  one level lower and one acknowledged burst lifts that cap, but a level that
+  fails again soon after needs twice as many clean bursts below it each time (1,
+  2, 4, up to 8) before it is tried again; each clean burst at it halves the
+  count. The weak bench path ping-ponged SL7 → SL6 → SL7 on nearly every burst
+  (`GQTOR_FAIL_BACKOFF=0`: lift after one burst).
+- **Into the M-FSK floor on a second loss.** A burst at the lowest OFDM level
+  that gets no reply is sent once more there before the next burst drops to an
+  M-FSK level, unless the peer is advising an M-FSK level itself. One missed
+  reply at link-up had put the sender on MF5 for ~15 s (`GQTOR_MFCROSS_NOW=1`:
+  drop on the first loss).
 - **No burst stacked behind one on the air.** While a burst of ours is on the
   air, no second one is queued behind it (the peer answers the first, and the
   second keyed over that answer); a retransmit also waits while a decode of the

@@ -440,6 +440,18 @@ void P2Station::handle(const Event &e)
 					// receiver's memory ARQ can combine it with the failed copy it kept (~3 dB) instead of the copy
 					// going to waste at a lower rung; a second loss in a row steps down as usual.
 					static const bool noack_same = std::getenv("GQTOR_NOACK_SAME") != nullptr;
+					// Into the M-FSK floor only on a second loss in a row (2026-12-10): one missed reply at SL5, most
+					// often a collision at link-up, put the sender on MF5 (~10 s bursts) for ~15 s and cost a 200-line
+					// run a quarter of its time (bench, strong path at 17 dB). Not when the peer itself advises an
+					// M-FSK rung: then the channel really is that weak. GQTOR_MFCROSS_NOW=1: drop on the first loss.
+					static const bool mfcross_now = std::getenv("GQTOR_MFCROSS_NOW") != nullptr;
+					const int lo1 = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
+					const bool crossing = !gqtor_agreed_.empty() && lo1 != gqtor_mode_ && signum::gqtor::mf_number(lo1) > 0 && signum::gqtor::mf_number(gqtor_mode_) == 0
+					                      && !(gqtor_peer_advice_ != 0 && signum::gqtor::mf_number(gqtor_peer_advice_) > 0);
+					if (!mfcross_now && crossing && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
+						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> once more at this rung before the M-FSK floor");
+						gqtor_ok_run_ = 0;
+					} else
 					if (noack_same && signum::gqtor::ChaseMemory::on() && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
 						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> resending once at the same rung (memory ARQ)");
 						gqtor_ok_run_ = 0;
@@ -448,6 +460,10 @@ void P2Station::handle(const Event &e)
 						const int lo = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
 						if (lo != gqtor_mode_) {
 							gqtor_loss_cap_ = lo; gqtor_loss_at_ = gqtor_mode_;
+							// the same rung failing again: twice the clean bursts below it before trying it again
+							if (gqtor_fail_rung_ == gqtor_mode_) gqtor_fail_need_ = std::min(8, gqtor_fail_need_ * 2);
+							else { gqtor_fail_rung_ = gqtor_mode_; gqtor_fail_need_ = 1; }
+							gqtor_fail_ok_ = 0;
 							log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> next burst at rung " + std::to_string(lo) + " or below");
 						}
 						gqtor_ok_run_ = 0;
@@ -768,7 +784,7 @@ void P2Station::disconnect_quiet()
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_short_ack_ = false; gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
-	gqtor_ooo_.clear(); gqtor_ooo_bytes_ = 0; gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_probe_up_ = false; gqtor_burst_s_ = gqtor_burst_start(); gqtor_burst_ok_ = 0; gqtor_noack_run_ = 0; gqtor_floor_ = 0; gqtor_floor_seeded_ = false; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>(); gqtor_chased_ = 0; gqtor_starve_dense_ = false; gqtor_cfo_ = 0; gqtor_call_heard_id_ = 0; gqtor_mf_owe_ = false; gqtor_mf_held_ = 0; gqtor_rx_last_full_ = false; gqtor_peer_data_at_ = 0;
+	gqtor_ooo_.clear(); gqtor_ooo_bytes_ = 0; gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_probe_up_ = false; gqtor_burst_s_ = gqtor_burst_start(); gqtor_burst_ok_ = 0; gqtor_noack_run_ = 0; gqtor_fail_rung_ = 0; gqtor_fail_need_ = 1; gqtor_fail_ok_ = 0; gqtor_floor_ = 0; gqtor_floor_seeded_ = false; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>(); gqtor_chased_ = 0; gqtor_starve_dense_ = false; gqtor_cfo_ = 0; gqtor_call_heard_id_ = 0; gqtor_mf_owe_ = false; gqtor_mf_held_ = 0; gqtor_rx_last_full_ = false; gqtor_peer_data_at_ = 0;
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0; gqtor_snap_len_ = 0; gqtor_poll_hold_ = 0; gqtor_poll_defers_ = 0; gqtor_poll_launch_ = false;
 	gqtor_calling_ = false; gqtor_direct_ = false; gqtor_scan_stop();   // the scanner restarts by itself in Listen
 	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)

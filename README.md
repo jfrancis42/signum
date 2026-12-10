@@ -75,8 +75,10 @@ call:
 |---|---|---|---|---|---|
 | Random characters | IC-7300 → FT-817 (strong) | 18,301 | 60 s | ≈18,300 characters/min | SL10 |
 | English (the GPL-3 text) | IC-7300 → FT-817 (strong) | 17,677 | 23 s | ≈46,000 characters/min | SL10 |
+| Random characters | FT-817 → IC-7300 (weak) | 18,301 | 327 s | ≈3,400 characters/min | SL8 |
+| English (the GPL-3 text) | FT-817 → IC-7300 (weak) | 17,677 | 196 s | ≈5,400 characters/min | SL8 |
 
-Every line arrived intact. English moves about 2.5 times faster than
+Every line arrived intact, in both directions. On the strong path English moves about 2.5 times faster than
 random text because GQTor compresses it. The rates run from the first
 line sent to the last line received, to the nearest second. Shorter
 runs of 20 lines (about 1,800 characters) did about 9,000 characters a

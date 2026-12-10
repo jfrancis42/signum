@@ -758,7 +758,9 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   its own count: every loss there doubles the clean bursts needed below it before
   it is tried again (1, 2, 4, up to 8), and every clean burst at it takes off only
   half a burst, so a level that fails half the time is tried ever less often and
-  one that fails one burst in ten comes back to normal. The weak bench path ping-ponged SL7 → SL6 → SL7 on nearly every burst
+  one that fails one burst in ten comes back to normal. The count holds however the level
+  is reached: after the receiver's advice too, a level is used only once it has
+  had its count of clean bursts since the sender's last loss. The weak bench path ping-ponged SL7 → SL6 → SL7 on nearly every burst
   (`GQTOR_FAIL_BACKOFF=0`: lift after one burst).
 - **Into the M-FSK floor on a second loss.** A burst at the lowest OFDM level
   that gets no reply is sent once more there before the next burst drops to an

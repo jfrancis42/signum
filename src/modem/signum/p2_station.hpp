@@ -609,6 +609,7 @@ public:
 	int gqtor_burst_ok_ = 0;
 	std::array<int, 64> gqtor_fail_need_{};   // the rung-failure back-off per rung id, in HALF bursts: 2 x the clean bursts below it before it is tried again
 	int gqtor_fail_ok_ = 0;                   // clean bursts under the current loss cap
+	int gqtor_clean_since_loss_ = 0;          // acknowledged bursts since our last unacknowledged one
 	int gqtor_noack_run_ = 0;
 	int gqtor_heard_failed_run_ = 0;          // peer bursts heard (chirp) but not decoded, in a row (the late NAK)                // unacknowledged bursts in a row (GQTOR_NOACK_SAME: the first is resent at the same rung)
 	// The first burst's data seconds (A/B: GQTOR_BURST_START; default kWindowBurstS), within 1 s .. gqtor_burst_max().

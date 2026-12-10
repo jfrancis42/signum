@@ -276,6 +276,16 @@ void P2Station::gqtor_adapt()
 		if (gqtor_probe_rung_ != 0 && in(gqtor_peer_advice_) && signum::gqtor::rung_index(gqtor_peer_advice_) >= signum::gqtor::rung_index(gqtor_probe_rung_)) gqtor_probe_rung_ = 0;   // the advice has caught up
 		if (in(gqtor_probe_rung_) && signum::gqtor::rung_index(gqtor_probe_rung_) > signum::gqtor::rung_index(to)) to = gqtor_probe_rung_;
 		if (in(gqtor_loss_cap_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_loss_cap_)) to = gqtor_loss_cap_;
+		// Each rung's failure count holds too, not only through the loss cap: a loss at a LOWER rung replaced the cap,
+		// and when that lifted the advice put us straight back on the rung that had failed three times (2026-12-10).
+		// A rung above ours is used only after its count of clean bursts since our last loss.
+		{ static const bool fail_bo = [] { const char *e = std::getenv("GQTOR_FAIL_BACKOFF"); return !e || std::atoi(e) != 0; }();
+		  while (fail_bo && to > 0 && to < 64 && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_mode_)
+		         && (gqtor_fail_need_[size_t(to)] + 1) / 2 > gqtor_clean_since_loss_) {
+			  const int lo = signum::gqtor::next_rung(gqtor_ladder(), to, -1);
+			  if (lo == to || !in(lo)) break;
+			  to = lo;
+		  } }
 		// Nothing of our own to send: we never miss an ack, so the loss cap never acts on us. Ack no faster than
 		// the rung the peer is sending at (the path is shared): when it has had to step down, our acks follow.
 		if (!gqtor_have_tx() && in(gqtor_peer_rung_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_peer_rung_)) to = gqtor_peer_rung_;
@@ -954,6 +964,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			static const bool fail_bo = [] { const char *e = std::getenv("GQTOR_FAIL_BACKOFF"); return !e || std::atoi(e) != 0; }();
 			// (per rung: one memory shared by all rungs reset SL7's count whenever SL6 lost a burst, 2026-12-10)
 			if (gqtor_mode_ > 0 && gqtor_mode_ < 64) { int &nd = gqtor_fail_need_[size_t(gqtor_mode_)]; if (nd > 0) nd--; }   // a clean burst at a rung takes half a burst off
+			gqtor_clean_since_loss_++;
 			// (a loss doubles, a success takes off half: a rung that fails half the time is tried ever less often, one
 			// that fails one burst in ten comes back to normal)
 			const int need = gqtor_loss_at_ > 0 && gqtor_loss_at_ < 64 ? (gqtor_fail_need_[size_t(gqtor_loss_at_)] + 1) / 2 : 0;

@@ -748,10 +748,11 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   twice the idle one (180 s or more), so a link recovering at the floor is not
   cut off.
 - **A level that keeps failing waits longer.** After a lost burst the next goes
-  one level lower and one acknowledged burst lifts that cap, but a level that
-  fails again soon after needs twice as many clean bursts below it each time (1,
-  2, 4, up to 8) before it is tried again; each clean burst at it halves the
-  count. The weak bench path ping-ponged SL7 → SL6 → SL7 on nearly every burst
+  one level lower and one acknowledged burst lifts that cap, but each level keeps
+  its own count: every loss there doubles the clean bursts needed below it before
+  it is tried again (1, 2, 4, up to 8), and every clean burst at it takes off only
+  half a burst, so a level that fails half the time is tried ever less often and
+  one that fails one burst in ten comes back to normal. The weak bench path ping-ponged SL7 → SL6 → SL7 on nearly every burst
   (`GQTOR_FAIL_BACKOFF=0`: lift after one burst).
 - **Into the M-FSK floor on a second loss.** A burst at the lowest OFDM level
   that gets no reply is sent once more there before the next burst drops to an

@@ -931,11 +931,12 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			// SL7 -> SL6 -> SL7 on nearly every burst, a lost SL7 burst and a reply timer each time (2026-12-10).
 			// GQTOR_FAIL_BACKOFF=0: lift after one burst, as before.
 			static const bool fail_bo = [] { const char *e = std::getenv("GQTOR_FAIL_BACKOFF"); return !e || std::atoi(e) != 0; }();
-			if (gqtor_fail_rung_ != 0 && gqtor_mode_ == gqtor_fail_rung_) {
-				gqtor_fail_need_ = std::max(1, gqtor_fail_need_ / 2);
-				if (gqtor_fail_need_ == 1) gqtor_fail_rung_ = 0;
-			}
-			const bool hold_cap = fail_bo && gqtor_loss_cap_ != 0 && gqtor_loss_at_ != 0 && gqtor_loss_at_ == gqtor_fail_rung_ && ++gqtor_fail_ok_ < gqtor_fail_need_;
+			// (per rung: one memory shared by all rungs reset SL7's count whenever SL6 lost a burst, 2026-12-10)
+			if (gqtor_mode_ > 0 && gqtor_mode_ < 64) { int &nd = gqtor_fail_need_[size_t(gqtor_mode_)]; if (nd > 0) nd--; }   // a clean burst at a rung takes half a burst off
+			// (a loss doubles, a success takes off half: a rung that fails half the time is tried ever less often, one
+			// that fails one burst in ten comes back to normal)
+			const int need = gqtor_loss_at_ > 0 && gqtor_loss_at_ < 64 ? (gqtor_fail_need_[size_t(gqtor_loss_at_)] + 1) / 2 : 0;
+			const bool hold_cap = fail_bo && gqtor_loss_cap_ != 0 && gqtor_loss_at_ != 0 && ++gqtor_fail_ok_ < need;
 			if (gqtor_loss_cap_ != 0 && !hold_cap) {
 				gqtor_fail_ok_ = 0;
 				const int up = signum::gqtor::next_rung(gqtor_ladder(), gqtor_loss_cap_, +1);

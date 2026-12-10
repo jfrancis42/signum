@@ -607,7 +607,8 @@ public:
 	bool gqtor_starve_dense_ = false;         // sending dense pilots because nothing from the peer has decoded lately (logged once)                   // blocks decoded only with an earlier copy, this link
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
 	int gqtor_burst_ok_ = 0;
-	int gqtor_fail_rung_ = 0, gqtor_fail_need_ = 1, gqtor_fail_ok_ = 0;   // the rung-failure back-off (p2_station_gqtor.cpp)
+	std::array<int, 64> gqtor_fail_need_{};   // the rung-failure back-off per rung id, in HALF bursts: 2 x the clean bursts below it before it is tried again
+	int gqtor_fail_ok_ = 0;                   // clean bursts under the current loss cap
 	int gqtor_noack_run_ = 0;
 	int gqtor_heard_failed_run_ = 0;          // peer bursts heard (chirp) but not decoded, in a row (the late NAK)                // unacknowledged bursts in a row (GQTOR_NOACK_SAME: the first is resent at the same rung)
 	// The first burst's data seconds (A/B: GQTOR_BURST_START; default kWindowBurstS), within 1 s .. gqtor_burst_max().

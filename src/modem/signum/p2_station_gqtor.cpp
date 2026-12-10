@@ -563,7 +563,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// commit (which clears gqtor_sent_len_), re-sent from the window base; the peer discards any duplicates.
 	// The peer's multi-block burst is still arriving (we hold our reply for its next block): do not key over it.
 	// The held reply (gqtor_rx_poll) sends this burst when the hold ends.
-	if (gqtor_mf_owe_ && n_ < gqtor_mf_hold_until_) return;
+	if (gqtor_mf_owe_ && n_ < gqtor_mf_hold_until_) { if (std::getenv("GQTOR_RXDBG")) log("[gqtor] rxdbg: arq_tx held: the peer's M-FSK burst may continue"); return; }
 	if (gqtor_switch_to_ != 0) { gqtor_send_switch(at); return; }
 	// Orderly disconnect: what was queued is sent first (Ctrl-D, D), then the QRT once the peer holds all of it.
 	if (gqtor_want_qrt_) { gqtor_pack(); if (gqtor_tx_pending_.empty() && gqtor_sent_len_.empty()) { gqtor_want_qrt_ = false; gqtor_qrt(); return; } }

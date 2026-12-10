@@ -305,7 +305,15 @@ Result restore(util::SafePort &p, Plan &plan, const Backup &b, const Say &say)
 std::vector<std::pair<std::string, std::string>> signum_settings(const Digirig &d, int cat_baud, bool cat)
 {
 	std::vector<std::pair<std::string, std::string>> v;
-	if (!d.alsa.empty()) v.emplace_back("alsa", d.alsa);
+	if (!d.alsa.empty()) {
+		v.emplace_back("alsa", d.alsa);
+		// The Digirig's C-Media chip, set at every start (it forgets when unplugged): its automatic gain control off and
+		// the capture gain at 0. With the AGC on (the chip's default) it raised the gain on the noise between bursts, so
+		// each burst arrived clipped: 39 % of a nearby IC-7300's OFDM samples at full scale, the blocks at ~10 dB
+		// against 42 dB for the M-FSK call, and a noise floor pumping 25 dB (bench, 2026-12-10). The playback level is
+		// left alone: it goes with tx-gain and the radio's ALC (radio-ft817.md).
+		v.emplace_back("alsa-mixer", "Auto Gain Control=off;Mic Capture Volume=0");
+	}
 	if (!d.port.empty()) v.emplace_back("ptt", "rts:" + d.port);   // RTS on the Digirig's port keys the ACC-jack PTT
 	// Pat's QSY and the panel frequency: Signum runs its own rigctld (model 1020, the FT-817) for CAT on the same
 	// Digirig port the keying uses -- the keying open sits at B0 where the chip keeps rigctld's rate. CAT only (no

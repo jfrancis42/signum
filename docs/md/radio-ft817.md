@@ -74,6 +74,15 @@ once (**[A/B/C]** then **[F]**/**[SELECT]** to the menu — see your manual):
   the audio you send it, not a radio menu — so you set it with the Digirig's
   output level (the Linux mixer) and Signum's transmit level, below. Keep it
   low enough that the **ALC** barely moves.
+- **The Digirig's own automatic gain control must be off.** Its sound chip has
+  one, on by default and back on whenever the Digirig is unplugged. On the bench
+  (2026-12-10) it turned the gain up on the noise between bursts, so a nearby
+  station's bursts arrived clipped (39 % of the samples at full scale) and OFDM
+  decoded at ~10 dB while the M-FSK call read 42 dB. The set-up writes
+  `alsa-mixer = Auto Gain Control=off;Mic Capture Volume=0`, applied at every
+  start; by hand: `amixer -c Device cset name='Auto Gain Control' off`. On that
+  bench a playback level of −21 dB (`Speaker Playback Volume=39`) with
+  `tx-gain -7` kept the ALC at zero on the lowest power setting.
 - Optional: turn **AM/FM mic gain**, **DSP/NB** and the like to taste; they do
   not affect data on the ACC jack.
 

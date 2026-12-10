@@ -560,6 +560,7 @@ public:
 	// judged ABOVE this floor, not against the burst: a powerline comb or noise at low SNR is never "quiet"
 	// against the burst, and burst-end detection then fell back to a cap of 8+ s per turn (2026-12-05).
 	double gqtor_floor_ = 0;
+	int64_t gqtor_busy_since_ = 0;   // carrier sense: busy without a break since (0: not busy); see gqtor_channel_busy
 	bool gqtor_floor_seeded_ = false;      // the floor was seeded from the gap after our upgrade request (once per link)
 	bool gqtor_steady_ = false;               // the peer's bursts show a steady channel (pilot coherence high, no notches): steady_only rungs allowed
 	int gqtor_steady_votes_ = 0;
@@ -803,7 +804,29 @@ public:
 			}
 			if (pc.empty()) return false;
 			std::nth_element(pc.begin(), pc.begin() + long(pc.size() / 2), pc.end());
-			return pc[pc.size() / 2] > 1.5 * gqtor_floor_;
+			const double med = pc[pc.size() / 2];
+			const bool busy = med > 1.5 * gqtor_floor_;
+			// A floor read while the receiver's AGC was pulled down (just after a strong burst) is too low once the
+			// AGC recovers: the noise then reads "busy" for good, every reply waits out its defers and the idle
+			// keepalive never goes (bench, FT-817 after a nearby IC-7300's bursts: the noise between bursts moved
+			// 5x, the floor sat 3 dB under it, both ends silent until the idle timeout). Busy for longer than any
+			// burst the peer can send is not the peer: re-read the floor from now. GQTOR_CS_STALE=0: off.
+			static const bool stale_on = [] { const char *e = std::getenv("GQTOR_CS_STALE"); return !e || std::atoi(e) != 0; }();
+			if (!busy) gqtor_busy_since_ = 0;
+			else if (stale_on) {
+				if (gqtor_busy_since_ == 0) gqtor_busy_since_ = n_;
+				// the slowest rung the peer may be sending at: ours, the one we expect from it, the one we advised
+				int slow = 0;
+				for (int id : {gqtor_mode_, gqtor_peer_rung_, gqtor_rx_advice_}) if (id > 0 && (slow == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(slow))) slow = id;
+				const int nb = slow > 0 && signum::gqtor::mf_number(slow) > 0 ? gq_mf_window() : 1;   // (gqtor_fr_: main thread only)
+				const double longest = slow > 0 ? double(gqtor_fr_.pre_max() + int64_t(nb) * gqtor_fr_.frame_body_max(slow)) / cfg_.fs : 10.0;
+				if (n_ - gqtor_busy_since_ > samples(std::max(12.0, longest + 3.0))) {
+					log("[gqtor] carrier sense: busy " + std::to_string(int(double(n_ - gqtor_busy_since_) / cfg_.fs)) + " s, longer than any burst of the peer: the noise rose (receiver AGC?), floor " + std::to_string(int(gqtor_floor_)) + " -> " + std::to_string(int(med)));
+					gqtor_floor_ = med; gqtor_busy_since_ = 0;
+					return false;
+				}
+			}
+			return busy;
 		}
 		double e = 0; for (int64_t i = n_ - w; i < n_; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
 		const double rms = std::sqrt(e / double(w));

@@ -644,6 +644,13 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   at once on an idle link. Once the QRT is queued nothing more is sent on the link,
   so a keepalive cannot replace it. The QRT is not acknowledged yet: a station that
   misses it ends the link on its idle timeout.
+- **Carrier sense re-reads a stale floor.** The noise floor is read just after our
+  own burst and otherwise only moves down. A floor read while the receiver's gain
+  was pulled down (an AGC after a strong burst) sat under the noise once the gain
+  recovered: the channel read busy for good, replies waited out every deferral and
+  the idle keepalive never went (bench, 2026-12-10: both ends silent until the idle
+  timeout). Busy for longer than any burst the peer can send now re-reads the floor
+  from the current level. (`GQTOR_CS_STALE=0` turns it off.)
 - **The front panel on a GQTor link.** Characters received, packet checks
   (good / error / repeat) and Quality count GQTor frames as they count P3 packets;
   before, a receiving station's counters stayed at 0 (P1 links' characters received

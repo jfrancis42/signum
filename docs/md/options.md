@@ -94,7 +94,7 @@ None of these changes the frequency, and none transmits.
 |---|---|
 | `--detect-ft817` | find the Digirig/FT-817, read its frequency and mode; print what the set-up would change. Reads only |
 | `--backup-ft817-settings` | save the CAT-readable state (the frequency and mode) to `~/.config/signum/ft817-backup-SERIAL-TIME.conf`. Not a full-menu backup (the menu is not reachable over CAT). Changes nothing |
-| `--configure-my-ft817-and-overwrite-its-settings` | after a backup and your typed `YES`, set the operating mode to DIG (data on the ACC jack), read it back, then write the radio's own options (`alsa`, `ptt`, and `own-rigctld`+`rig-freq` so Signum runs rigctld for Pat's QSY) to `radio-ft817.conf` and `radio = auto` to the settings file. Set the [menu items](radio-ft817.md#the-menu-items-to-set-by-hand-once) (`DIG MODE = USER-U`, levels) by hand |
+| `--configure-my-ft817-and-overwrite-its-settings` | after a backup and your typed `YES`, set the operating mode to DIG (data on the ACC jack), read it back, then write the radio's own options (`alsa`, `alsa-mixer` (the Digirig's AGC off, capture gain 0), `ptt`, and `own-rigctld`+`rig-freq` so Signum runs rigctld for Pat's QSY) to `radio-ft817.conf` and `radio = auto` to the settings file. Set the [menu items](radio-ft817.md#the-menu-items-to-set-by-hand-once) (`DIG MODE = USER-U`, levels) by hand |
 | `--restore-ft817-settings FILE` | set the operating mode in such a backup back on the radio |
 | `--ft817-serial N` | which Digirig (its USB serial number), when more than one is plugged in |
 | `--ft817-no-cat` | with the set-up: RTS keying only — write just `alsa` and `ptt`, no rigctld, so the frequency is set on the radio's dial and Pat cannot QSY |

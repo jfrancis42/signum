@@ -363,12 +363,22 @@ void P2Station::handle(const Event &e)
 				}
 				gqtor_kick_pending_ = true; schedule(gqtor_busy_until_, EV_GQTOR_TX, -2, 0); break;
 			}
-			// (a D on an idle link: nothing to send but the QRT. Waiting for text, it waited for the lead's next keepalive,
-			// and an idle answerer, which sends none, never sent it: bench 2026-12-10.)
-			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));
+			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));   // (a D on an idle link: the QRT goes now, not with the next keepalive)
 			break;
 		}
-		if (e.ref == -3) { disconnect("QRT"); break; }                                 // local teardown after the GQTor QRT burst went out
+		if (e.ref == -3) {   // our GQTor QRT went unacknowledged for its wait: try again, or after the last try tear down anyway
+			if (!gqtor_active_ || gqtor_qrt_acking_ || gqtor_qrt_confirmed_ || gqtor_qrt_tries_ == 0) break;   // the teardown is already on its way
+			if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.3), EV_GQTOR_TX, -3, 0); break; }   // its ack is arriving late
+			if (gqtor_qrt_tries_ >= gqtor_qrt_max_tries()) {
+				log("[gqtor] QRT: no acknowledgement from the peer after " + std::to_string(gqtor_qrt_tries_) + " tries; disconnecting anyway");
+				disconnect("QRT, not confirmed by the peer");
+				break;
+			}
+			gqtor_qrt();
+			break;
+		}
+		if (e.ref == -5) { disconnect(e.arg == 1 ? "GQTor QRT from peer" : e.arg == 2 ? "GQTor: the peer ended the link" : "QRT acknowledged"); break; }   // GQTor QRT done (see gqtor_qrt / gqtor_qrt_ack)
+		if (e.ref == -6) { if (gqtor_active_ && gqtor_qrt_acking_) gqtor_qrt_ack(); break; }   // acknowledge the peer's GQTor QRT (listen before talk)
 		if (e.ref == -4) { if (gqtor_active_ && gqtor_conn_) gqtor_reply_or_defer(); break; }   // deferred ARQ reply: re-check listen-before-talk, then ack
 		if (!gqtor_active_) break;
 		if (gqtor_conn_) {
@@ -719,8 +729,9 @@ void P2Station::disconnect_quiet()
 	// garbage into rx_ and burning CPU) and a stale gqtor_active_ suspends P1/P2/P3 on the NEXT link (its
 	// events are dropped in handle()), so a later plain P3 connect misbehaves or drops. Reset every runtime
 	// field to its construct-time value; config (allow_gqtor) is untouched.
-	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = gqtor_want_qrt_ = gqtor_qrt_sent_ = false;
+	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = gqtor_want_qrt_ = false;
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
+	gqtor_qrt_tries_ = 0; gqtor_qrt_acking_ = gqtor_qrt_confirmed_ = false;   // the acknowledged QRT
 	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;
 	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
 	gqtor_clean_run_ = 0; gqtor_retx_ = 0; gqtor_acked_bytes_ = 0;

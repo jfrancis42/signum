@@ -389,6 +389,44 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   the link sends a short keepalive every 15 s, which the other answers. Nothing heard
   for 90 s on an idle link is a dead link, and it disconnects. The no-progress
   watchdog runs only while there is data outstanding.
+- **How a link ends: an acknowledged QRT** (2026-12-10). `D` (or Ctrl-D) first
+  waits until everything queued has been acknowledged, then that end sends a QRT
+  burst at once (not with the next keepalive) and waits for the other end's QRT
+  acknowledgement, sending the QRT again if none comes, up to 4 tries in all
+  (`GQTOR_QRT_TRIES`). It disconnects as soon as the acknowledgement arrives (log:
+  `disconnected: QRT acknowledged`), or after the last try anyway (`disconnected:
+  QRT, not confirmed by the peer`). The other end answers the QRT with one
+  acknowledgement burst and disconnects once that has gone out (`disconnected: GQTor
+  QRT from peer`). Either end may send the QRT, and both print the usual
+  `*** DISCONNECTED` lines. If both send one at once, the first QRT that gets through
+  is acknowledged; the other end may then use all its tries.
+  - A QRT burst at an OFDM level is three QRT frames behind one chirp. At an M-FSK
+    level it is one of the level's short ack frames, which take less time than a
+    data block and hold as deep. The acknowledgement is the same burst with the top
+    bit of the frame's first byte set. The wait between tries is sized for the
+    other end's acknowledgement at its level, plus a quarter block when an M-FSK
+    level is in use (2.8-3.8 s at SL14, 8 s at MF4).
+  - If the acknowledgement is lost, the station that acknowledged has already
+    gone, so the QRT sender uses all its tries and then disconnects. A station that
+    has disconnected never answers a QRT: GQTor frames carry no callsign, so a QRT
+    heard in standby could be for anyone.
+  - An older alpha Signum drops on any QRT frame, the acknowledgement included,
+    and never acknowledges. Against one, the new end uses all its tries before it
+    disconnects.
+  - Measured in the simulator (`signum-simplex`, and the private in-process test):
+    clean, both ends down 3-3.4 s after the `D`; the first QRT lost, 7.1-7.6 s; the
+    acknowledgement lost, the acknowledging end 3.4 s and the QRT sender 16-20 s
+    (4 tries). At -3 dB on MF4 (`signum-simplex --snr -3`, one run each): the first
+    QRT lost to the noise and the second acknowledged, both down 13-13.5 s after the
+    `D`; the acknowledgement withheld, the acknowledging end 12.3 s and the QRT sender
+    39.8 s (4 tries, 9.6 s apart); the first QRT withheld and the second's
+    acknowledgement lost to the noise, 17.4 s and 25.4 s. Test hooks: `GQTOR_QRT_DROP=n`
+    withholds a station's first n QRT bursts, `GQTOR_QRTACK_DROP=1` its
+    acknowledgement.
+  - Before this the QRT was sent once and not acknowledged. When the other end
+    missed it (on the air, 6 m, at an M-FSK level on a weak return path,
+    2026-12-10), that end stayed in the link sending acks until its idle timeout,
+    90 s or more.
 - **Low-crest pilots.** Pilot symbols use Newman phases (π·k²/N) on levels with 8 or
   more carriers, so the carriers do not all peak together. The fast levels run at
   11–12 dB peak-to-average instead of 15–16.5 dB, which is 4–5 dB more average power
@@ -649,8 +687,8 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
 - **Disconnecting (bench, 2026-12-10).** `D` sends the QRT once everything queued
   has been acknowledged, also when it was typed while the link was still on P3, and
   at once on an idle link. Once the QRT is queued nothing more is sent on the link,
-  so a keepalive cannot replace it. The QRT is not acknowledged yet: a station that
-  misses it ends the link on its idle timeout.
+  so a keepalive cannot replace it. The QRT is acknowledged and repeated until it
+  is (see "How a link ends" above).
 - **Carrier sense re-reads a stale floor.** The noise floor is read just after our
   own burst and otherwise only moves down. A floor read while the receiver's gain
   was pulled down (an AGC after a strong burst) sat under the noise once the gain

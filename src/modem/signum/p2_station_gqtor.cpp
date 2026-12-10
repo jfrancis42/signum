@@ -542,7 +542,9 @@ void P2Station::gqtor_send_switch(int64_t at)
 // ack-round; W=1 is plain stop-and-wait.
 void P2Station::gqtor_arq_tx(int64_t at)
 {
-	if (gqtor_qrt_sent_) return;   // the QRT is out or queued: a keepalive or retransmit now would replace it (bench 2026-12-10)
+	// A QRT of ours is under way (its retries run from EV_GQTOR_TX ref -3), or we are acknowledging the peer's: no
+	// data, ack, keepalive or SWITCH burst may go out over it.
+	if (gqtor_qrt_tries_ > 0 || gqtor_qrt_acking_) return;
 	// Per-burst rung choice first: the frame size below must be the rung this burst goes out at (sizing
 	// before the choice cut the first burst after every change at the old rung's size; all its CRCs failed).
 	if (gqtor_auto() && gqtor_estab_) gqtor_adapt();
@@ -683,14 +685,11 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// That holds whenever either end is at a floor rung (the peer's look interval is a quarter of the longest floor
 	// block it may expect: its rung, ours, the next one down), also after we climbed to an OFDM rung above it.
 	{ auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
-	  if (fsk(gqtor_mode_) || fsk(gqtor_peer_rung_)) {
-		int fl = 0;
-		for (int id : {gqtor_mode_, gqtor_peer_rung_, gqtor_agreed_.empty() ? 0 : signum::gqtor::next_rung(gqtor_ladder(), gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_, -1)})
-			if (fsk(id)) fl = std::max(fl, gqtor_fr_.frame_body_max(id));
-		listen += int64_t(fl) / 4 + samples(3.0);
+	  if (const int64_t fl = gqtor_floor_block()) {
+		listen += fl / 4 + samples(3.0);
 		// W_mf > 1: after our last full block the peer holds its reply for one more block slot (it cannot tell our
 		// burst ended), so its reply comes up to a block later
-		if (wmf > 1 && fsk(gqtor_mode_) && !gqtor_sent_len_.empty()) listen += int64_t(fl);   // (only after our own floor data)
+		if (wmf > 1 && fsk(gqtor_mode_) && !gqtor_sent_len_.empty()) listen += fl;   // (only after our own floor data)
 	  } }
 	{ static const bool ldbg = std::getenv("GQTOR_LISTENDBG") != nullptr;
 	  if (ldbg) log("[gqtor] listendbg: mode " + std::to_string(gqtor_mode_) + " peer_rung " + std::to_string(gqtor_peer_rung_) + " frame " + std::to_string(double(frame) / cfg_.fs) + " s, reply_burst " + std::to_string(double(reply_burst) / cfg_.fs) + " s, listen " + std::to_string(double(listen) / cfg_.fs) + " s"); }
@@ -699,33 +698,119 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " off " + std::to_string(gqtor_tx_off_) + " ack " + std::to_string(gqtor_rx_off_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
 }
 
-// QRT on an engaged GQTor link: send a disconnect frame to the peer (3 copies behind one chirp, since there
-// is no ACK), then tear down locally once the burst has gone out. The peer sees a kGqQrt frame and drops.
+// The longest M-FSK floor block either end may be using: ours, the peer's last, and the next one down. An M-FSK floor
+// receiver cannot hear a burst end below 0 dB: it looks every quarter block and acquires the block from its sync
+// (gqtor_rx_poll), so its reply starts up to a quarter block plus a decode late. 0: no floor rung involved.
+int64_t P2Station::gqtor_floor_block()
+{
+	auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	if (!fsk(gqtor_mode_) && !fsk(gqtor_peer_rung_)) return 0;
+	int fl = 0;
+	for (int id : {gqtor_mode_, gqtor_peer_rung_, gqtor_agreed_.empty() ? 0 : signum::gqtor::next_rung(gqtor_ladder(), gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_, -1)})
+		if (fsk(id)) fl = std::max(fl, gqtor_fr_.frame_body_max(id));
+	return int64_t(fl);
+}
+
+// The shape of a QRT (or QRT acknowledgement) burst sent at `rung`: at an OFDM rung kGqQrtCopies frames of the rung
+// behind one chirp (as the unacknowledged QRT always was); at an M-FSK floor rung ONE of the rung's short ack frames
+// (the same tones, as deep as its data, a fraction of the time: three MF data blocks made a very long burst). Both
+// ends compute the same shape, so the sender can size its wait for the acknowledgement.
+void P2Station::gqtor_qrt_shape(int rung, int &id, int &copies)
+{
+	id = rung; copies = kGqQrtCopies;
+	const auto *m = rung > 0 ? signum::gqtor::mode(rung) : nullptr;
+	if (m && signum::gqtor::is_fsk(*m)) {
+		copies = 1;
+		const int sid = rung + signum::gqtor::kFskAckOff;
+		if (gqtor_auto() && signum::gqtor::mode(sid) && gqtor_fr_.frame_body(sid) < gqtor_fr_.frame_body(rung)) id = sid;
+	}
+}
+
+// Put one QRT burst (ack: the QRT acknowledgement) on the air at our current rung. Returns the sample its audio ends
+// at (when a test hook withholds it, when it would have ended: the timing is kept, only the audio is not sent).
+//   GQTOR_QRT_DROP=n     test: the QRT sender withholds its first n QRT bursts (a QRT lost on the way)
+//   GQTOR_QRTACK_DROP=1  test: the QRT receiver withholds its acknowledgement (an ack lost on the way)
+int64_t P2Station::gqtor_qrt_burst(bool ack)
+{
+	int id = 0, copies = 0;
+	gqtor_qrt_shape(gqtor_mode_, id, copies);
+	const int k = gqtor_fr_.info_bits(id);
+	int64_t start = n_ + samples(0.05), end = start + samples(0.3);
+	if (k <= 0) return end;
+	const int nbytes = gq_frame_bytes(id, k);
+	if (nbytes < kGqHdr) return end;
+	std::vector<std::vector<uint8_t>> infos;
+	for (int r = 0; r < copies; r++) {
+		std::vector<uint8_t> p(size_t(nbytes), 0x20);
+		p[0] = uint8_t((gqtor_tx_base_ & 0x7f) | (ack ? kGqQrtAckFlag : 0));
+		gq_head(p, gqtor_tx_off_);
+		p[5] = gq_flags(gqtor_estab_, kGqQrt, 0);
+		p[6] = 0; p[7] = 0;
+		const uint16_t crc = crc16_ccitt_reflected(p.data(), size_t(nbytes - 2));
+		p[size_t(nbytes - 2)] = uint8_t(crc >> 8);
+		p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
+		infos.push_back(gq_pack(id, p, k));
+	}
+	// made on the worker like every GQTor burst (gqtor_make_burst): its start may move later, so the end is taken
+	// from the start it was given
+	TxBurst tb; tb.start = start;
+	const int64_t len = gqtor_make_burst(tb, id, std::move(infos), gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
+	if (len <= 0) return end;
+	const char *drop_e = std::getenv(ack ? "GQTOR_QRTACK_DROP" : "GQTOR_QRT_DROP");
+	const int drop = drop_e ? std::atoi(drop_e) : 0;
+	if (ack ? drop > 0 : gqtor_qrt_tries_ <= drop) {
+		log(std::string("[gqtor] test: ") + (ack ? "QRT acknowledgement" : "QRT burst") + " withheld (" + (ack ? "GQTOR_QRTACK_DROP" : "GQTOR_QRT_DROP") + ")");
+		start = tb.start; end = start + len;
+	} else {
+		start = gqtor_tx_push(std::move(tb));
+		end = start + len;
+	}
+	gqtor_tx_at_ = start; gqtor_last_sent_ = start;
+	return end;
+}
+
+// The wait after our QRT burst for the peer's acknowledgement: its burst (the QRT shape at its rung, and at ours, the
+// longer) plus the turnaround, plus a quarter floor block and a decode when a floor rung is involved (the margins
+// gqtor_arq_tx allows for an ack).
+int64_t P2Station::gqtor_qrt_listen()
+{
+	int64_t rb = 0;
+	for (int r : {gqtor_mode_, gqtor_peer_rung_}) {
+		if (r <= 0) continue;
+		int id = 0, copies = 0;
+		gqtor_qrt_shape(r, id, copies);
+		rb = std::max(rb, int64_t(gqtor_fr_.frame_body_max(id)) * copies);
+	}
+	int64_t listen = int64_t(gqtor_fr_.pre_max()) + rb + samples(gqtor_tx_lead_ ? 1.2 : 2.2);
+	if (const int64_t fl = gqtor_floor_block()) listen += fl / 4 + samples(3.0);
+	return listen;
+}
+
+// QRT on an engaged GQTor link (one try): send the QRT burst, then wait for the peer's acknowledgement. EV_GQTOR_TX
+// ref -3 fires when the wait is over without one: the next try, or after gqtor_qrt_max_tries() the teardown anyway
+// (the peer may have gone, or be an older Signum that drops on the QRT without acknowledging it). The
+// acknowledgement (gqtor_arq_rx_frame) schedules the teardown at once (ref -5).
 void P2Station::gqtor_qrt()
 {
-	gqtor_qrt_sent_ = true;
-	const int k = gqtor_fr_.info_bits(gqtor_mode_);
-	int64_t dur = int64_t(samples(0.3));
-	if (k > 0) {
-		const int nbytes = gq_frame_bytes(gqtor_mode_, k);
-		std::vector<std::vector<uint8_t>> infos;
-		for (int r = 0; r < 3; r++) {
-			std::vector<uint8_t> p(size_t(nbytes), 0x20);
-			p[0] = uint8_t(gqtor_tx_base_ & 0x7f);
-			gq_head(p, gqtor_tx_off_);
-			p[5] = gq_flags(gqtor_estab_, kGqQrt, 0);
-			p[6] = 0; p[7] = 0;
-			const uint16_t crc = crc16_ccitt_reflected(p.data(), size_t(nbytes - 2));
-			p[size_t(nbytes - 2)] = uint8_t(crc >> 8);
-			p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
-			infos.push_back(gq_pack(gqtor_mode_, p, k));
-		}
-		TxBurst tb; tb.start = n_ + samples(0.05);
-		const int64_t len = gqtor_make_burst(tb, gqtor_mode_, std::move(infos), gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
-		if (len > 0) { dur = (tb.start - n_) + len; gqtor_tx_push(std::move(tb)); }   // (the start may have moved for the make)
-	}
-	log("[gqtor] QRT: sent disconnect to peer; tearing down after the burst");
-	schedule(n_ + dur + samples(0.6), EV_GQTOR_TX, -3, 0);   // local teardown once the QRT burst has gone out
+	gqtor_qrt_tries_++;
+	const int64_t end = gqtor_qrt_burst(false);
+	const int64_t listen = gqtor_qrt_listen();
+	gqtor_busy_until_ = end + listen;
+	gqtor_cs_defer_ = 0;
+	log("[gqtor] QRT: sent disconnect to peer (try " + std::to_string(gqtor_qrt_tries_) + " of " + std::to_string(gqtor_qrt_max_tries()) + "); waiting " + std::to_string(double(listen) / cfg_.fs).substr(0, 4) + " s for its acknowledgement");
+	schedule(end + listen, EV_GQTOR_TX, -3, 0);
+}
+
+// The peer's QRT heard: acknowledge it (one burst at our rung), then tear down once it has gone out. Listen before
+// talk first, as for an ack: the rest of the peer's burst may still be on the air (EV_GQTOR_TX ref -6 re-checks).
+void P2Station::gqtor_qrt_ack()
+{
+	if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; schedule(n_ + samples(0.25), EV_GQTOR_TX, -6, 0); return; }
+	gqtor_cs_defer_ = 0;
+	const int64_t end = gqtor_qrt_burst(true);
+	gqtor_busy_until_ = end;
+	log("[gqtor] QRT: acknowledged the peer's disconnect; tearing down after the burst");
+	schedule(end + samples(0.6), EV_GQTOR_TX, -5, 1);
 }
 
 // Process ONE CRC-checked ARQ frame: slide our send window by the peer's cumulative ack, and deliver the
@@ -825,6 +910,9 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		}
 	}
 	gqtor_waiting_ = !gqtor_sent_len_.empty();
+	// A D waiting for this ack (gqtor_want_qrt_): everything is acknowledged now, so the QRT goes at once rather than
+	// with the next keepalive (an ack-only burst draws no reply of ours)
+	if (gqtor_want_qrt_ && !gqtor_waiting_ && gqtor_tx_pending_.empty() && gqtor_plain_.empty() && gqtor_qrt_tries_ == 0) gqtor_kick();
 	// Rung change (initiator): we hear the peer at the TARGET rung => it has switched => commit to it.
 	if (!gqtor_auto() && gqtor_switch_to_ != 0 && id == gqtor_switch_to_) {
 		log("[gqtor] peer now at rung " + std::to_string(id) + "; committing rung change");
@@ -837,7 +925,30 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		gqtor_switch_tries_ = 0;
 		gqtor_sent_len_.clear();                       // re-chunk the unacked tail (gqtor_tx_pending_ from base) at the NEW rung's cap
 	}
-	if (kind == kGqQrt) { log("[gqtor] peer sent QRT; disconnecting"); disconnect("GQTor QRT from peer"); return true; }
+	if (kind == kGqQrt) {
+		// The teardown is scheduled, not done here: the copies after this one in the same burst are still to be
+		// processed, and they must find the link as it was.
+		if (pseq & kGqQrtAckFlag) {                  // the QRT acknowledgement
+			if (gqtor_qrt_tries_ > 0 && !gqtor_qrt_confirmed_ && !gqtor_qrt_acking_) {
+				gqtor_qrt_confirmed_ = true;
+				log("[gqtor] peer acknowledged our QRT (try " + std::to_string(gqtor_qrt_tries_) + "); disconnecting");
+				schedule(n_, EV_GQTOR_TX, -5, 0);
+			} else if (gqtor_qrt_tries_ == 0 && !gqtor_qrt_acking_) {
+				// an acknowledgement of a QRT we never sent: the peer holds the link to be over, so do we (no burst of
+				// ours: there is nothing to acknowledge)
+				gqtor_qrt_acking_ = true;
+				log("[gqtor] peer acknowledged a QRT we did not send: it has ended the link; disconnecting");
+				schedule(n_, EV_GQTOR_TX, -5, 2);
+			}
+			return true;
+		}
+		if (!gqtor_qrt_acking_ && !gqtor_qrt_confirmed_) {   // the QRT (ours may have crossed it: acknowledge it all the same)
+			gqtor_qrt_acking_ = true; gqtor_cs_defer_ = 0;
+			log(std::string("[gqtor] peer sent QRT") + (gqtor_qrt_tries_ > 0 ? " (crossing ours)" : "") + "; acknowledging, then disconnecting");
+			schedule(n_ + samples(0.02), EV_GQTOR_TX, -6, 0);
+		}
+		return true;
+	}
 	if (kind == kGqPing) { gqtor_force_reply_ = true; return false; }   // idle keepalive: answer it (the reply carries our ack)
 	if (kind == kGqSwitch) {                         // SWITCH to rung by[6] (receiver follows)
 		const int target = int(by[6]);

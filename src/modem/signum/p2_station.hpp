@@ -492,8 +492,17 @@ public:
 	std::vector<int> gqtor_agreed_;
 	bool gqtor_short_ack_ = false;            // both ends decode the short ACK frame (gqtor_modes.hpp kAckId)
 	bool gqtor_active_ = false;
-	bool gqtor_want_qrt_ = false;
-	bool gqtor_qrt_sent_ = false;  // our QRT burst is queued: send nothing more on this link (a later burst replaced it, bench 12-10)            // an orderly disconnect (D) on a GQTor link: QRT once all we queued is acknowledged
+	bool gqtor_want_qrt_ = false;            // an orderly disconnect (D) on a GQTor link: QRT once all we queued is acknowledged
+	// The acknowledged GQTor QRT (2026-12-10). The QRT sender repeats its QRT burst (gqtor_qrt) until it hears the
+	// peer's QRT acknowledgement (a kGqQrt frame with kGqQrtAckFlag in byte 0), at most gqtor_qrt_max_tries(); the
+	// receiver answers a QRT with one acknowledgement burst and tears down once it has gone out. No closing state: a
+	// station back in standby never answers a stray QRT (GQTor frames carry no address).
+	int gqtor_qrt_tries_ = 0;                // QRT bursts of ours sent on this link (0: no QRT of ours under way)
+	bool gqtor_qrt_acking_ = false;          // the peer's QRT heard: our acknowledgement goes out, then we tear down
+	bool gqtor_qrt_confirmed_ = false;       // the peer acknowledged our QRT (teardown scheduled)
+	static constexpr uint8_t kGqQrtAckFlag = 0x80;   // byte 0 bit 7 of a kGqQrt frame: the QRT acknowledgement (survives the compact header as its "held range" bit)
+	static constexpr int kGqQrtCopies = 3;   // QRT / acknowledgement frames a burst at an OFDM rung (one short frame at an M-FSK floor rung)
+	static int gqtor_qrt_max_tries() { const char *e = std::getenv("GQTOR_QRT_TRIES"); const int v = e ? std::atoi(e) : 4; return v < 1 ? 1 : v > 10 ? 10 : v; }
 	// GQTor waveform state (used only when gqtor_active_; implemented in p2_station_gqtor.cpp)
 	signum::gqtor::Framer gqtor_fr_;        // TX framing (main thread)
 	signum::gqtor::Framer gqtor_rx_fr_;     // RX decode (worker thread only — no sharing with gqtor_fr_)
@@ -868,7 +877,12 @@ public:
 	void gqtor_request_rung(int id);         // begin a confirmed switch to rung `id` (the policy / a test trigger calls this)
 	void gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br);   // the peer burst's SNR -> our rung advice
 	int gqtor_eff_window();            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
-	void gqtor_qrt();                        // QRT on a GQTor link: tell the peer to disconnect, then tear down
+	void gqtor_qrt();                        // QRT on a GQTor link, one try: the QRT burst, then wait for the peer's acknowledgement (EV_GQTOR_TX -3)
+	void gqtor_qrt_ack();                    // the peer's QRT heard: send our acknowledgement burst, then tear down
+	int64_t gqtor_qrt_burst(bool ack);       // put one QRT (or acknowledgement) burst on the air; returns its end
+	void gqtor_qrt_shape(int rung, int &id, int &copies);   // the frame id and copies a QRT burst at `rung` uses
+	int64_t gqtor_qrt_listen();              // the wait after our QRT for the peer's acknowledgement burst
+	int64_t gqtor_floor_block();             // the longest M-FSK floor block either end may be using (0: no floor rung involved)
 	bool caller() const { return master_; }         // we called (valid while/after a link)
 	// Answer incoming calls (default) or not: with OFDM answering only, or while
 	// the OFDM modem has the link (a multi-modem station).

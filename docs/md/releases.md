@@ -3,6 +3,53 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## 2.0.0 (2026-12-10)
+
+**GQTor, a fourth mode for Signum-to-Signum links (ALPHA, off by default).** Everything in 2.0.0-pre1 below,
+plus the first round of fixes from on-air testing. P1, P2 and P3 behave as in 1.14.3 and stay compatible with
+SCS modems. GQTor is still alpha: its waveform may change in a later version, and two different versions may
+not form a GQTor link (they then stay on P1/P2/P3).
+
+**First on-air tests (bench, 2026-12-10).** Two radios a few feet apart on 6 m (50,640 kHz), an IC-7300 at
+minimum power and an FT-817 at its lowest, each on a short wire: real transmitters, receivers and AGC, no cables
+or attenuators. 200 lines of text each way, every line intact:
+
+| Text | Direction | Time | Rate | Highest level |
+|---|---|---|---|---|
+| Random | IC-7300 → FT-817 (strong) | 33 s | ≈33,300 characters/min | SL10 |
+| English | IC-7300 → FT-817 (strong) | 23 s | ≈46,100 characters/min | SL10 |
+| Random | FT-817 → IC-7300 (weak, ~9 dB) | 375 s | ≈2,900 characters/min | SL8 |
+| English | FT-817 → IC-7300 (weak) | 230 s | ≈4,600 characters/min | SL8 |
+
+Not yet tested on HF over a real distance.
+
+**Fixed, from the on-air tests** (each is described in [GQTor](gqtor.md)):
+- Both radios keying at once: the answerer of a direct call waits for the caller's first burst; a random
+  back-off before a retransmit; no burst stacked behind one already on the air; a retransmit waits for a decode
+  in flight; text typed on an idle link is sent only on a quiet channel.
+- Long silences with neither radio keyed: carrier sense now follows the receiver's noise (an adaptive busy
+  threshold, and a noise floor that follows the quiet noise up as well as down, read after the radio's
+  transmit-to-receive recovery); the reply wait on a new link is sized for the level the link started at.
+- Links dropped while both ends were alive: a receiver that cannot decode answers with a late NAK; a receiver
+  follows a silent sender down to the M-FSK floor; a dead peer ends a link with data outstanding only after
+  twice the idle limit.
+- Disconnecting: `D` on an idle link sends the QRT at once; the QRT is acknowledged and repeated until it is;
+  a QRT is never replaced by a later burst; a new link no longer re-reads the old one's QRT.
+- Level choice: the advice from an M-FSK burst or call is capped at the lowest OFDM level; the sender drops into
+  the M-FSK floor only on a second missed reply; a level that keeps failing waits longer before it is tried again.
+- Direct calls work with SSID callsigns (`N0GQ-1`); a callsign pair that cannot be called directly goes to P1 at once.
+- GQTor bursts are built on a worker thread, not the audio thread (a Raspberry Pi starved its audio loop).
+- The P3 → GQTor upgrade starts at SL5 again (it had started at MF5 since 2026-12-07), and engages at 10 dB.
+- M-FSK frames decode on a noiseless channel (Signum's own loopback paths).
+- Front panel counters (characters in and out, per minute) count GQTor traffic.
+
+**Radios:** the FT-817 set-up turns the Digirig's automatic gain control off and sets its capture volume
+(it clipped received OFDM); leave the FT-817's own AGC on AUTO, not FAST (FAST cost ~5 dB on OFDM).
+
+**Simulator:** `signum-simplex` models real radios: separate SNR each way, transmitter compression and phase
+noise, transmit-to-receive recovery, receiver AGC, per-station frequency offset, key-up delay
+([simulators](simulators.md)).
+
 ## 2.0.0-pre1 (pre-release, 2026-12-08)
 
 **A pre-release, for testing.** It contains everything in 1.14.2 plus GQTor. P1, P2 and P3 behave as in 1.14.2

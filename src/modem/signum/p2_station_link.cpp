@@ -355,7 +355,10 @@ void P2Station::handle(const Event &e)
 				// clean 40 dB, 2026-12-06). Re-checked every 0.3 s while the peer is on the air.
 				// GQTOR_EARLY=0: wait out the timer, as before.
 				static const bool early_on = [] { const char *v = std::getenv("GQTOR_EARLY"); return !v || std::atoi(v) != 0; }();
-				const int64_t react = gqtor_tx_end_ + samples(1.2);
+				// (2.5 s: on the bench the answerer keyed 1.1-1.3 s after our burst ended, with its burst made on the
+				// worker and the radio's key-up, so 1.2 s sent our text on top of its reply: 2026-12-10.)
+				static const double react_s = [] { const char *v = std::getenv("GQTOR_EARLY_S"); return v ? std::atof(v) : 2.5; }();
+				const int64_t react = gqtor_tx_end_ + samples(react_s);
 				if (early_on && !gqtor_waiting_ && gqtor_tx_end_ > 0 && react < gqtor_busy_until_) {
 					if (n_ >= react && !gqtor_channel_busy()) {
 						if (gqtor_active_ && gqtor_conn_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));

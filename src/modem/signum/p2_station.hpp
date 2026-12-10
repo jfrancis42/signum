@@ -827,9 +827,13 @@ public:
 			if (!busy) gqtor_busy_since_ = 0;
 			else if (stale_on) {
 				if (gqtor_busy_since_ == 0) gqtor_busy_since_ = n_;
-				// the slowest rung the peer may be sending at: ours, the one we expect from it, the one we advised
+				// the slowest rung the peer may be sending at: ours, the one we expect from it, the one we advised, and
+				// the slowest agreed rung, since a peer missing our acks drops to the M-FSK floor without telling us (a
+				// 10 s MF5 burst was taken for a noise rise, the floor set to its level and our burst sent over it:
+				// bench 2026-12-10)
 				int slow = 0;
-				for (int id : {gqtor_mode_, gqtor_peer_rung_, gqtor_rx_advice_}) if (id > 0 && (slow == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(slow))) slow = id;
+				const int floor_id = gqtor_agreed_.empty() ? 0 : gqtor_agreed_.front();
+				for (int id : {gqtor_mode_, gqtor_peer_rung_, gqtor_rx_advice_, floor_id}) if (id > 0 && (slow == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(slow))) slow = id;
 				const int nb = slow > 0 && signum::gqtor::mf_number(slow) > 0 ? gq_mf_window() : 1;   // (gqtor_fr_: main thread only)
 				const double longest = slow > 0 ? double(gqtor_fr_.pre_max() + int64_t(nb) * gqtor_fr_.frame_body_max(slow)) / cfg_.fs : 10.0;
 				if (n_ - gqtor_busy_since_ > samples(std::max(12.0, longest + 3.0))) {

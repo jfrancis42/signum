@@ -83,6 +83,13 @@ once (**[A/B/C]** then **[F]**/**[SELECT]** to the menu — see your manual):
   start; by hand: `amixer -c Device cset name='Auto Gain Control' off`. On that
   bench a playback level of −21 dB (`Speaker Playback Volume=39`) with
   `tx-gain -7` kept the ALC at zero on the lowest power setting.
+- **The radio's AGC: AUTO (or SLOW), not FAST.** On the bench (2026-12-10, a
+  strong signal from a nearby IC-7300) FAST cost about 5 dB on OFDM: the median
+  block SNR fell from 17 dB on AUTO to 12 dB, and the link ran two levels lower.
+  A fast AGC rides the OFDM signal's peaks within a burst. A slow one holds its
+  gain through the burst; its slow recovery afterwards (the noise took ~10 s to
+  come back) is handled by GQTor's floor tracking. OFF would let a strong
+  signal clip the audio.
 - Optional: turn **AM/FM mic gain**, **DSP/NB** and the like to taste; they do
   not affect data on the ACC jack.
 

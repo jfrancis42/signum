@@ -51,6 +51,9 @@
 #include "hfsim/hfchan.hpp"
 #include "hfsim/hfstream.hpp"
 #endif
+#include "radio_model.hpp"
+#include <csignal>
+#include <ctime>
 
 static std::atomic<bool> g_stop{false};
 
@@ -144,109 +147,11 @@ struct Direction {
 	}
 };
 
-// --- what the two RADIOS do to a transmission, before the band (2026-12-05): a frequency offset between them
-// (each rig's dial and reference differ: a few Hz with TCXOs, 50+ Hz without), and a difference between the two
-// sound-card clocks (tens of ppm). The offset shifts the analytic signal (a 127-tap Hilbert FIR, the real part
-// delayed to match) by f Hz. The clock difference is a fractional delay that grows by ppm*1e-6 samples per sample
-// while the station is keyed and restarts at key-up: inside a burst the receiver sees the content stretched or
-// squeezed, which is what a clock error does; between bursts the receiver re-syncs on the next chirp anyway.
-struct Radio {
-	double fs, f_off, ppm;
-	static constexpr int kTaps = 127, kMid = kTaps / 2;
-	std::vector<double> hil, hist;                 // Hilbert taps, input history
-	int hpos = 0;
-	double ph = 0;
-	std::vector<double> dl; long dw = 0;           // delay line (clock difference)
-	double delay = 0;
-	bool was_keyed = false;
-	Radio(double fs_, double f_, double ppm_) : fs(fs_), f_off(f_), ppm(ppm_), hil(kTaps, 0.0), hist(kTaps, 0.0), dl(4096, 0.0)
-	{
-		for (int k = 0; k < kTaps; k++) {
-			const int m = k - kMid;
-			if (m % 2 == 0) continue;
-			const double w = 0.54 - 0.46 * std::cos(2 * M_PI * k / (kTaps - 1));   // Hamming
-			hil[size_t(k)] = 2.0 / (M_PI * m) * w;
-		}
-	}
-	bool active() const { return f_off != 0 || ppm != 0; }
-	void process(float *buf, int n, bool keyed)
-	{
-		if (!active()) return;
-		if (keyed && !was_keyed) delay = 0;
-		was_keyed = keyed;
-		const double base = 8.0;                   // so the delay can move either way
-		for (int i = 0; i < n; i++) {
-			double x = buf[i];
-			if (ppm != 0) {                        // fractional delay, cubic (Catmull-Rom)
-				dl[size_t(dw & 4095)] = x;
-				const double d = base + delay;
-				const double pos = double(dw) - d;
-				const long i0 = long(std::floor(pos));
-				const double t = pos - double(i0);
-				auto at = [&](long j) { return dl[size_t(j & 4095)]; };
-				const double p0 = at(i0 - 1), p1 = at(i0), p2 = at(i0 + 1), p3 = at(i0 + 2);
-				x = p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
-				dw++;
-				if (keyed) delay += ppm * 1e-6;
-				if (delay > 6.0) delay = 6.0; else if (delay < -6.0) delay = -6.0;
-			}
-			if (f_off != 0) {                      // single-sideband shift of the analytic signal
-				hist[size_t(hpos)] = x;
-				double q = 0;
-				for (int k = 0; k < kTaps; k++) q += hil[size_t(k)] * hist[size_t((hpos - k + kTaps) % kTaps)];
-				const double re = hist[size_t((hpos - kMid + kTaps) % kTaps)];
-				hpos = (hpos + 1) % kTaps;
-				x = re * std::cos(ph) - q * std::sin(ph);
-				ph += 2 * M_PI * f_off / fs;
-				if (ph > M_PI) ph -= 2 * M_PI;
-			}
-			buf[i] = float(x);
-		}
-	}
-};
-
-// --- the RECEIVING rig (2026-12-05): its SSB filter, its AGC, and real recorded band noise. atmos's own SsbFilter
-// and Agc reset their state on every call (batch use) and its streaming path applies neither, so these keep state
-// across blocks. The filter is 4th order (two high-pass and two low-pass biquads, Q 0.8, as atmos's). The AGC
-// follows the envelope (attack ~1.5 ms, decay 100 ms "fast" or 500 ms "slow") toward a fixed level, so it pumps on
-// static crashes and recovers after the station's own transmission (a muted receiver), as a rig's does. The
-// recorded noise (raw s16le mono at the simulator's rate, looped) is scaled against the measured signal power by
-// the same S/N-in-3-kHz convention as --snr.
-struct Rig {
-	struct Bq { double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
-		double step(double x) { const double y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; } };
-	static Bq biquad(double f, double fs, double Q, bool low) {
-		const double w = 2 * M_PI * f / fs, c = std::cos(w), al = std::sin(w) / (2 * Q), a0 = 1 + al; Bq q;
-		if (low) { q.b0 = (1 - c) / 2 / a0; q.b1 = (1 - c) / a0; q.b2 = q.b0; }
-		else     { q.b0 = (1 + c) / 2 / a0; q.b1 = -(1 + c) / a0; q.b2 = q.b0; }
-		q.a1 = -2 * c / a0; q.a2 = (1 - al) / a0; return q;
-	}
-	bool ssb = false; Bq hp1, hp2, lp1, lp2;
-	int agc = 0; double env = 0, att = 0, dec = 0, target = 0.25;
-	const std::vector<int16_t> *noise = nullptr; size_t npos = 0; double nsnr = 99, nrms = 1, sig_p = 0; double fs = 9600;
-	double ref_p = 0;   // >0: the recording's level is set against this fixed power (the --pep-snr / --snr reference)
-	void set_ssb(double lo, double hi, double fs_) { fs = fs_; ssb = true; hp1 = hp2 = biquad(lo, fs, 0.8, false); lp1 = lp2 = biquad(hi, fs, 0.8, true); }
-	void set_agc(int mode, double fs_) { fs = fs_; agc = mode; att = 1.0 - std::exp(-1.0 / (0.0015 * fs)); dec = 1.0 - std::exp(-1.0 / ((mode == 1 ? 0.1 : 0.5) * fs)); }
-	bool active() const { return ssb || agc || noise; }
-	// tx: what the far transmitter put on the air this block (to measure the signal power); y: what arrives
-	void process(const float *tx, float *y, int n, bool far_keyed)
-	{
-		if (noise && !noise->empty()) {
-			if (far_keyed && ref_p <= 0) { double p = 0; for (int i = 0; i < n; i++) p += double(tx[i]) * tx[i]; p /= n; sig_p = sig_p > 0 ? 0.995 * sig_p + 0.005 * p : p; }
-			const double rp = ref_p > 0 ? ref_p : sig_p;
-			if (rp > 0) {
-				const double g = std::sqrt(rp * std::pow(10.0, -nsnr / 10.0)) / nrms;   // nrms: its RMS in 300-3300 Hz
-				for (int i = 0; i < n; i++) { y[i] += float(g * (*noise)[npos]); if (++npos >= noise->size()) npos = 0; }
-			}
-		}
-		for (int i = 0; i < n; i++) {
-			double v = y[i];
-			if (ssb) v = lp2.step(lp1.step(hp2.step(hp1.step(v))));
-			if (agc) { const double a = std::fabs(v); env += (a > env ? att : dec) * (a - env); v *= target / (env + 1e-4); }
-			y[i] = float(v);
-		}
-	}
-};
+// The radios (frequency offset, clock difference, phase noise), the transmitter's compression, the receiving rig
+// (SSB filter, AGC, recorded noise), T/R recovery, key-up delay and late bursts: tools/radio_model.hpp, shared with
+// in-process tests.
+using simrig::Radio;
+using simrig::Rig;
 
 // A noise recording: a WAV (PCM 16/24/32-bit or IEEE float, any rate; the first channel) resampled to fs with a
 // windowed-sinc low-pass at 0.45 fs, or raw s16le mono already at fs. Returned as int16 at full scale.
@@ -327,6 +232,14 @@ int main(int argc, char **argv)
 	double pep_snr = -999;
 	bool rel_noise = false;                       // --rel-noise: the old noise floor, set against each block's own power                        // --pep-snr: noise against each transmitter's PEAK (a PEP-limited rig)
 	double ssb_lo = 0, ssb_hi = 0, noise_snr = 99; int agc_mode = 0; std::string noise_file;   // the receiving rig                    // radio frequency offset (Hz) and clock difference (ppm), A->B; B->A gets the opposite                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
+	// 2026-12-10, from the first on-air bench: per-direction S/N, per-station radio errors, the transmitter's
+	// compression, the receiver's T/R recovery and AGC knee, key-up delay, late bursts (tools/radio_model.hpp)
+	double snr_ab = -999, snr_ba = -999, pep_ab = -999, pep_ba = -999;
+	double freq_a = 0, freq_b = 0, pn_dir = 0, pn_a = 0, pn_b = 0;
+	double drive[2] = {-999, -999}, rapp[2] = {2, 2}, ampm = 0;
+	double tr_ms[2] = {0, 0}, tr_db[2] = {0, 0}, tr_frac[2] = {0, 0};
+	double keyup_ms[2] = {0, 0}, late_ms[2] = {0, 0}; bool late_jit[2] = {false, false};
+	double agc_decay = 0, agc_knee = 0;
 	auto need = [&](int &i) -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "missing value after %s\n", argv[i]); std::exit(2); } return argv[++i]; };
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -358,6 +271,32 @@ int main(int argc, char **argv)
 		else if (a == "--qrn") { const char *v = need(i); if (std::sscanf(v, "%lf,%lf", &qrn_eps, &qrn_gamma) != 2) { std::fprintf(stderr, "--qrn EPS,GAMMA\n"); return 2; } }
 		else if (a == "--cw") { const char *v = need(i); double hz, amp; if (std::sscanf(v, "%lf,%lf", &hz, &amp) != 2) { std::fprintf(stderr, "--cw HZ,AMP\n"); return 2; } cws.push_back({hz, amp}); }
 		else if (a == "--lookahead") lookahead = std::atoi(need(i));
+		else if (a == "--snr-ab") snr_ab = std::atof(need(i));
+		else if (a == "--snr-ba") snr_ba = std::atof(need(i));
+		else if (a == "--pep-snr-ab") pep_ab = std::atof(need(i));
+		else if (a == "--pep-snr-ba") pep_ba = std::atof(need(i));
+		else if (a == "--freq-a") freq_a = std::atof(need(i));
+		else if (a == "--freq-b") freq_b = std::atof(need(i));
+		else if (a == "--phase-noise") pn_dir = std::atof(need(i));
+		else if (a == "--phase-noise-a") pn_a = std::atof(need(i));
+		else if (a == "--phase-noise-b") pn_b = std::atof(need(i));
+		else if (a == "--tx-ampm") ampm = std::atof(need(i));
+		else if (a == "--agc-decay") agc_decay = std::atof(need(i));
+		else if (a == "--agc-knee") agc_knee = std::atof(need(i));
+		else if (a.rfind("--tx-drive", 0) == 0 || a.rfind("--tr-recovery", 0) == 0 || a.rfind("--keyup", 0) == 0 || a.rfind("--tx-late", 0) == 0) {
+			// per station: --X (both), --X-a, --X-b
+			std::string base = a; int lo = 0, hi = 1;
+			if (base.size() > 2 && base.compare(base.size() - 2, 2, "-a") == 0) { base.resize(base.size() - 2); hi = 0; }
+			else if (base.size() > 2 && base.compare(base.size() - 2, 2, "-b") == 0) { base.resize(base.size() - 2); lo = 1; }
+			const char *v = need(i);
+			for (int k = lo; k <= hi; k++) {
+				if (base == "--tx-drive") { double d, p = 2; if (std::sscanf(v, "%lf,%lf", &d, &p) < 1) { std::fprintf(stderr, "%s DB[,P]\n", a.c_str()); return 2; } drive[k] = d; rapp[k] = p; }
+				else if (base == "--tr-recovery") { double m = 0, d = 0, f = 0; if (std::sscanf(v, "%lf,%lf,%lf", &m, &d, &f) < 2) { std::fprintf(stderr, "%s MS,DB[,FRAC]\n", a.c_str()); return 2; } tr_ms[k] = m; tr_db[k] = d; tr_frac[k] = f; }
+				else if (base == "--keyup") keyup_ms[k] = std::atof(v);
+				else if (base == "--tx-late") { const std::string sv = v; late_ms[k] = std::atof(v); late_jit[k] = sv.find(",j") != std::string::npos; }
+				else { std::fprintf(stderr, "simplex-sim: unknown arg %s\n", a.c_str()); return 2; }
+			}
+		}
 		else if (a == "-h" || a == "--help") {
 			std::printf(
 			    "usage: simplex-sim --a-out F --a-in F --b-out F --b-in F [options]\n"
@@ -391,7 +330,24 @@ int main(int argc, char **argv)
 			    "  --no-comb        drop the preset's power-line comb (it is anchored to the SIGNAL RMS, so it stays\n"
 			    "                   ~11 dB below the signal whatever the SNR)\n"
 			    "  --lookahead N    the channel's Hilbert lookahead, samples of added delay (default 128; 0 = the old\n"
-			    "                   zero-delay transform, which distorts ~27 dB below the signal whenever it fades)\n");
+			    "                   zero-delay transform, which distorts ~27 dB below the signal whenever it fades)\n"
+			    "  real-radio behaviour (any build; off by default; X-a / X-b = station A / B only, X = both):\n"
+			    "  --snr-ab dB / --snr-ba dB          S/N of the A->B / B->A direction (default --snr)\n"
+			    "  --pep-snr-ab dB / --pep-snr-ba dB  the same against the transmitter's peak (default --pep-snr)\n"
+			    "  --freq-a HZ / --freq-b HZ  each radio's frequency error; adds (A - B) to --freq-offset\n"
+			    "  --phase-noise HZ   oscillator phase noise on each direction (Wiener, Lorentzian linewidth HZ)\n"
+			    "  --phase-noise-a/-b HZ  one station's oscillator: added to both directions (its TX and its RX)\n"
+			    "  --tx-drive[-a|-b] DB[,P]  the transmitter's ALC/PA compresses the envelope (Rapp, smoothness P,\n"
+			    "                   default 2), saturating DB below the loudest envelope it has sent: OFDM peaks\n"
+			    "                   distort, a constant-envelope M-FSK burst does not\n"
+			    "  --tx-ampm DEG    the compression's AM/PM: phase shift at saturation (with --tx-drive)\n"
+			    "  --tr-recovery[-a|-b] MS,DB[,FRAC]  after its own transmission the receiver is muted for FRAC of\n"
+			    "                   MS ms, then DB dB low for the rest (FT-817 ~100,5; IC-7300 ~100,0,0.33)\n"
+			    "  --agc-decay S    each receiver's AGC with this decay (implies --agc)\n"
+			    "  --agc-knee DB    the AGC ignores anything DB below the far transmitter's level, so its gain\n"
+			    "                   rises by at most DB between bursts (default: no knee, unlimited)\n"
+			    "  --keyup[-a|-b] MS  the radio radiates MS ms after it is keyed: the start of each burst is cut\n"
+			    "  --tx-late[-a|-b] MS[,j]  each burst goes on the air MS ms late (,j: a random 0..MS)\n");
 			return 0;
 		} else { std::fprintf(stderr, "simplex-sim: unknown arg %s\n", a.c_str()); return 2; }
 	}
@@ -400,6 +356,12 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	if (latency < 0) latency = 2 * blk;
+	if (snr_ab < -900) snr_ab = snr;
+	if (snr_ba < -900) snr_ba = snr;
+	if (pep_ab < -900) pep_ab = pep_snr;
+	if (pep_ba < -900) pep_ba = pep_snr;
+	if (agc_decay > 0 && !agc_mode) agc_mode = 3;
+	f_off += freq_a - freq_b;
 
 	bool atmos = (pname != "clean");
 #ifndef SIGNUM_HFSIM
@@ -413,7 +375,7 @@ int main(int argc, char **argv)
 #endif
 
 #ifdef SIGNUM_HFSIM
-	auto mkchan = [&](const std::string &name) -> hfsim::Channel {
+	auto mkchan = [&](const std::string &name, double snr) -> hfsim::Channel {
 		if (name == "clean") { hfsim::Channel c; c.fs = fs; c.prop.fs = fs; c.snr_db = snr; return c; }
 		hfsim::Channel c;
 		if (name == "quiet_rural") c = hfsim::Channel::quiet_rural(fs);
@@ -428,8 +390,8 @@ int main(int argc, char **argv)
 		if (snr < 90) c.snr_db = snr;   // explicit --snr overrides the preset's S/N
 		return c;
 	};
-	auto mkchan_ovr = [&](const std::string &name) -> hfsim::Channel {
-		hfsim::Channel c = mkchan(name);
+	auto mkchan_ovr = [&](const std::string &name, double snr) -> hfsim::Channel {
+		hfsim::Channel c = mkchan(name, snr);
 		if (no_multipath) c.prop.paths.clear();
 		if (doppler >= 0) for (auto &p : c.prop.paths) p.doppler_hz = doppler;
 		if (no_qrn) c.impulse = hfsim::ImpulsiveNoise(0.0, 0.0);
@@ -441,15 +403,36 @@ int main(int argc, char **argv)
 	};
 	const bool ovr = no_multipath || no_qrn || no_cw || no_comb || doppler >= 0 || qrn_eps >= 0 || !cws.empty();
 	if (ovr) atmos = true;                       // an override on the clean preset still needs the channel
-	hfsim::Channel chAB = mkchan_ovr(pname), chBA = mkchan_ovr(pname);
-	Direction dirAB(fs, scale, snr, seed, chAB, atmos, size_t(std::max(0, lookahead)));                                   // A -> B
-	Direction dirBA(fs, scale, snr, seed ^ 0x9E3779B97F4A7C15ull, chBA, atmos, size_t(std::max(0, lookahead)));           // B -> A
+	hfsim::Channel chAB = mkchan_ovr(pname, snr_ab), chBA = mkchan_ovr(pname, snr_ba);
+	Direction dirAB(fs, scale, snr_ab, seed, chAB, atmos, size_t(std::max(0, lookahead)));                                   // A -> B
+	Direction dirBA(fs, scale, snr_ba, seed ^ 0x9E3779B97F4A7C15ull, chBA, atmos, size_t(std::max(0, lookahead)));           // B -> A
 #else
-	Direction dirAB(fs, scale, snr, seed);                                                // A -> B
-	Direction dirBA(fs, scale, snr, seed ^ 0x9E3779B97F4A7C15ull);                        // B -> A
+	Direction dirAB(fs, scale, snr_ab, seed);                                             // A -> B
+	Direction dirBA(fs, scale, snr_ba, seed ^ 0x9E3779B97F4A7C15ull);                     // B -> A
 #endif
 
-	Radio radAB(fs, f_off, ppm), radBA(fs, -f_off, -ppm);
+	const double pn = pn_dir + pn_a + pn_b;          // both oscillators of a path add their linewidths
+	Radio radAB(fs, f_off, ppm, pn, seed ^ 0xA5A5), radBA(fs, -f_off, -ppm, pn, seed ^ 0x5A5A);
+	simrig::TxChain txA, txB;                      // A's transmitter, B's
+	simrig::TrRecovery trA, trB;                   // A's receiver after A's own transmission, B's
+	simrig::KeyUp kuA, kuB;
+	simrig::BurstDelay lateA, lateB;
+	{
+		simrig::TxChain *tx[2] = {&txA, &txB}; simrig::TrRecovery *tr[2] = {&trA, &trB};
+		simrig::KeyUp *ku[2] = {&kuA, &kuB}; simrig::BurstDelay *lt[2] = {&lateA, &lateB};
+		for (int k = 0; k < 2; k++) {
+			tx[k]->drive_db = drive[k]; tx[k]->rapp_p = rapp[k]; tx[k]->ampm_deg = ampm;
+			tr[k]->fs = fs; tr[k]->ms = tr_ms[k]; tr[k]->atten_db = tr_db[k]; tr[k]->mute_frac = tr_frac[k];
+			ku[k]->fs = fs; ku[k]->ms = keyup_ms[k];
+			lt[k]->fs = fs; lt[k]->max_ms = late_ms[k]; lt[k]->jitter = late_jit[k]; lt[k]->rng.seed(seed ^ (0x1111ull * (k + 1)));
+			const char st = char('A' + k);
+			if (tx[k]->active()) std::fprintf(stderr, "[simplex-sim] %c transmitter: compression, saturates %.1f dB below its loudest envelope (Rapp p %.1f, AM/PM %.0f deg)\n", st, drive[k], rapp[k], ampm);
+			if (tr[k]->active()) std::fprintf(stderr, "[simplex-sim] %c receiver: T/R recovery %.0f ms (first %.0f%% muted, then %.1f dB down)\n", st, tr_ms[k], tr_frac[k] * 100, tr_db[k]);
+			if (ku[k]->active()) std::fprintf(stderr, "[simplex-sim] %c radio: radiates %.0f ms after key-up\n", st, keyup_ms[k]);
+			if (lt[k]->active()) std::fprintf(stderr, "[simplex-sim] %c bursts: %s%.0f ms late\n", st, late_jit[k] ? "up to " : "", late_ms[k]);
+		}
+	}
+	if (snr_ab != snr_ba || pep_ab != pep_ba) std::fprintf(stderr, "[simplex-sim] asymmetric: A->B %s %.1f dB, B->A %s %.1f dB\n", pep_ab > -900 ? "pep-snr" : "snr", pep_ab > -900 ? pep_ab : snr_ab, pep_ba > -900 ? "pep-snr" : "snr", pep_ba > -900 ? pep_ba : snr_ba);
 	std::vector<int16_t> noise_pcm;
 	// --noise-file alone: the recording IS the band's noise (the synthetic floor is off) at the --pep-snr / --snr
 	// level. With --noise-snr it is added on top of the synthetic floor at its own level.
@@ -465,7 +448,7 @@ int main(int argc, char **argv)
 	for (Rig *r : {&rigA, &rigB}) {
 		r->fs = fs;
 		if (ssb_hi > ssb_lo && ssb_lo > 0) r->set_ssb(ssb_lo, ssb_hi, fs);
-		if (agc_mode) r->set_agc(agc_mode, fs);
+		if (agc_mode) { r->set_agc(agc_mode, fs, agc_decay); r->agc_knee_db = agc_knee; }
 		if (!noise_pcm.empty()) {
 			r->noise = &noise_pcm; r->nsnr = noise_snr;
 			// S/N "in 3 kHz": the recording's power in a 3 kHz band (300-3300 Hz, 4th order each side), not its
@@ -492,8 +475,12 @@ int main(int argc, char **argv)
 			r->nrms = band_rms;
 		}
 	}
+	if (rec_only) {                                // the recording alone: each receiver at its own direction's level
+		rigB.nsnr = pep_ab > -900 ? pep_ab : snr_ab < 90 ? snr_ab : 15;
+		rigA.nsnr = pep_ba > -900 ? pep_ba : snr_ba < 90 ? snr_ba : 15;
+	}
 	rigB.npos = noise_pcm.size() / 2;              // the two receivers hear different stretches of the recording
-	if (rigA.active()) std::fprintf(stderr, "[simplex-sim] receivers: ssb %s, agc %s, recorded noise %s\n", ssb_hi > 0 ? "on" : "off", agc_mode == 1 ? "fast" : agc_mode == 2 ? "slow" : "off", noise_pcm.empty() ? "none" : noise_file.c_str());
+	if (rigA.active()) std::fprintf(stderr, "[simplex-sim] receivers: ssb %s, agc %s, recorded noise %s\n", ssb_hi > 0 ? "on" : "off", agc_mode == 1 ? "fast" : agc_mode == 2 ? "slow" : agc_mode == 3 ? "custom" : "off", noise_pcm.empty() ? "none" : noise_file.c_str());
 	if (radAB.active()) std::fprintf(stderr, "[simplex-sim] radios: frequency offset %.1f Hz, clock difference %.1f ppm\n", f_off, ppm);
 
 	// Open order mirrors signum and hfsim-bridge: read each station's TX (O_RDONLY) first — this unblocks
@@ -512,21 +499,32 @@ int main(int argc, char **argv)
 	             pname.c_str(), snr < 90 ? std::to_string(snr).c_str() : "none", blk, latency, hang_s * 1000);
 
 	const bool fulldup = std::getenv("SIMPLEX_FULLDUPLEX") != nullptr;   // debug: bypass keying/mute
+	{   // SIGTERM/SIGINT end the loop (the blocked FIFO read returns EINTR) so the summary below is printed
+		struct sigaction sa; std::memset(&sa, 0, sizeof sa);
+		sa.sa_handler = [](int) { g_stop.store(true); };
+		sigaction(SIGTERM, &sa, nullptr); sigaction(SIGINT, &sa, nullptr);
+	}
 	std::vector<int16_t> atx(blk), btx(blk), arx(blk), brx(blk);
-	std::vector<float> af(blk), bf(blk), af_tx(blk), bf_tx(blk);
+	std::vector<float> af(blk), bf(blk), af_tx(blk), bf_tx(blk), ain_f(blk), bin_f(blk);
 	const int hang_blocks = std::max(1, int(std::lround(hang_s * fs / blk)));
 	int a_hang = 0, b_hang = 0;
-	long collisions = 0, step = 0;
-	double a_pw = 0, b_pw = 0; long a_n = 0, b_n = 0; int a_tpk = 0, b_tpk = 0;
-	double a_ema = 0, b_ema = 0, a_psum = 0, a_pcnt = 0, b_psum = 0, b_pcnt = 0;   // --pep-snr: each transmitter's recent keyed power   // each transmitter's keyed power and peak
+	long collisions = 0, coll_episodes = 0, step = 0;
+	// each transmitter's keyed power and peak AS RADIATED (after its compression and key-up cut), int16 units
+	double a_pw = 0, b_pw = 0; long a_n = 0, b_n = 0; double a_tpk = 0, b_tpk = 0;
+	double a_ema = 0, b_ema = 0, a_psum = 0, a_pcnt = 0, b_psum = 0, b_pcnt = 0;   // mean keyed power over the run
 	long arx_nz = 0, brx_nz = 0; int arx_pk = 0, brx_pk = 0;   // RX energy delivered each way
 	// compact keying timeline on stderr: '.' idle, 'A'/'B' one keyed, 'X' collision (both keyed)
 	const long report_every = std::lround(fs / blk);   // ~1 s
 	char last_state = 0;
+	const double s2 = 1.0 / (double(scale) * double(scale));
+	const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr;
+	int ldbg_n = 0;
 
 	while (!g_stop.load()) {
 		if (!read_block(aout_fd, atx.data(), blk, "A-TX")) break;
 		if (!read_block(bout_fd, btx.data(), blk, "B-TX")) break;
+		lateA.process(atx.data(), blk);   // a late burst (--tx-late): before anything sees it
+		lateB.process(btx.data(), blk);
 
 		// keying with hang: keyed now if TX is loud, or within the hang tail of the last loud block
 		const bool a_loud = block_peak(atx.data(), blk) > keythresh;
@@ -536,8 +534,22 @@ int main(int argc, char **argv)
 		const bool a_keyed = a_loud || a_hang > 0;
 		const bool b_keyed = b_loud || b_hang > 0;
 		if (a_keyed && b_keyed) collisions++;
-		if (a_loud) for (int i = 0; i < blk; i++) { a_pw += double(atx[i]) * atx[i]; a_n++; const int v = atx[i] < 0 ? -atx[i] : atx[i]; if (v > a_tpk) a_tpk = v; }
-		if (b_loud) for (int i = 0; i < blk; i++) { b_pw += double(btx[i]) * btx[i]; b_n++; const int v = btx[i] < 0 ? -btx[i] : btx[i]; if (v > b_tpk) b_tpk = v; }
+		// "on air" = this station's TX reaches the channel; "muted" = its RX is deaf while it transmits.
+		// Simplex ties them together (keyed => on air AND muted). The fulldup debug path decouples them:
+		// everyone is on air and nobody is muted, i.e. the old always-on full-duplex cross-connect.
+		const bool a_onair = fulldup || a_keyed, b_onair = fulldup || b_keyed;
+		const bool a_muted = !fulldup && a_keyed, b_muted = !fulldup && b_keyed;
+
+		for (int i = 0; i < blk; i++) {   // what each transmitter is given this block (silence if not keyed)
+			af[i] = a_onair ? float(atx[i]) / float(scale) : 0.f;
+			bf[i] = b_onair ? float(btx[i]) / float(scale) : 0.f;
+		}
+		txA.process(af.data(), blk, a_onair);   // the power stage's compression (--tx-drive), always run (fixed delay)
+		txB.process(bf.data(), blk, b_onair);
+		kuA.process(af.data(), blk, a_onair);   // the radio not radiating yet after key-up (--keyup)
+		kuB.process(bf.data(), blk, b_onair);
+		if (a_loud) for (int i = 0; i < blk; i++) { const double v = double(af[i]) * scale; a_pw += v * v; a_n++; if (std::fabs(v) > a_tpk) a_tpk = std::fabs(v); }
+		if (b_loud) for (int i = 0; i < blk; i++) { const double v = double(bf[i]) * scale; b_pw += v * v; b_n++; if (std::fabs(v) > b_tpk) b_tpk = std::fabs(v); }
 		// The noise floor is FIXED (2026-12-06): set against a reference power, not each block's own received
 		// power, which made the noise follow a fade (a flat fade never lowered the S/N) and vanish between
 		// transmissions (a receiver tracking its noise floor saw digital silence). --snr: the reference is the far
@@ -545,54 +557,51 @@ int main(int argc, char **argv)
 		// within the first bursts (a 2 s EMA moved the floor by up to 4 dB between bursts of different rungs, which
 		// no band does and which a receiver's floor tracker rightly found confusing). --pep-snr: a tone at the
 		// transmitter's peak, so a burst with lower peaks (more average power at the same peak) gets the same
-		// noise. --rel-noise: the old per-block reference.
+		// noise. --rel-noise: the old per-block reference. Both are measured on what is RADIATED (after --tx-drive).
+		// Each direction has its own S/N (--snr-ab / --snr-ba, --pep-snr-ab / --pep-snr-ba).
 		if (!rel_noise) {
-			auto upd = [&](bool loud, const int16_t *tx, double &mean, double &sum, double &cnt) {
+			auto upd = [&](bool loud, const float *tx, double &mean, double &sum, double &cnt) {
 				if (!loud) return;
-				double p = 0; for (int i = 0; i < blk; i++) p += double(tx[i]) * tx[i];
+				double p = 0; for (int i = 0; i < blk; i++) { const double v = double(tx[i]) * scale; p += v * v; }
 				sum += p; cnt += blk; mean = sum / cnt;
 			};
-			upd(a_loud, atx.data(), a_ema, a_psum, a_pcnt); upd(b_loud, btx.data(), b_ema, b_psum, b_pcnt);
-			const double s2 = 1.0 / (double(scale) * double(scale));
+			upd(a_loud, af.data(), a_ema, a_psum, a_pcnt); upd(b_loud, bf.data(), b_ema, b_psum, b_pcnt);
 			// Carriers and comb lines are "AMP x the signal RMS": the far transmitter's mean keyed RMS over the run,
 			// not each block's (2026-12-06: per block, a "steady" line rose and fell with every fade and symbol, so a
 			// receiver's line canceller, which works on real steady lines, found nothing it could fit).
 			if (a_ema > 0) dirAB.set_interf(std::sqrt(a_ema * s2));
 			if (b_ema > 0) dirBA.set_interf(std::sqrt(b_ema * s2));
-			if (pep_snr > -900) {
-				if (a_tpk > 0) { dirAB.set_snr(rec_only ? 99 : pep_snr); dirAB.set_ref(0.5 * double(a_tpk) * a_tpk * s2); rigB.ref_p = 0.5 * double(a_tpk) * a_tpk * s2; }
-				if (b_tpk > 0) { dirBA.set_snr(rec_only ? 99 : pep_snr); dirBA.set_ref(0.5 * double(b_tpk) * b_tpk * s2); rigA.ref_p = 0.5 * double(b_tpk) * b_tpk * s2; }
-			} else {
-				if (a_ema > 0) { dirAB.set_ref(a_ema * s2); rigB.ref_p = a_ema * s2; }
-				if (b_ema > 0) { dirBA.set_ref(b_ema * s2); rigA.ref_p = b_ema * s2; }
-			}
+			auto setdir = [&](Direction &d, Rig &r, double pep, double mean, double tpk) {
+				if (pep > -900) { if (tpk > 0) { d.set_snr(rec_only ? 99 : pep); d.set_ref(0.5 * tpk * tpk * s2); r.ref_p = 0.5 * tpk * tpk * s2; } }
+				else if (mean > 0) { d.set_ref(mean * s2); r.ref_p = mean * s2; }
+			};
+			setdir(dirAB, rigB, pep_ab, a_ema, a_tpk);
+			setdir(dirBA, rigA, pep_ba, b_ema, b_tpk);
 		}
-		// "on air" = this station's TX reaches the channel; "muted" = its RX is deaf while it transmits.
-		// Simplex ties them together (keyed => on air AND muted). The fulldup debug path decouples them:
-		// everyone is on air and nobody is muted, i.e. the old always-on full-duplex cross-connect.
-		const bool a_onair = fulldup || a_keyed, b_onair = fulldup || b_keyed;
-		const bool a_muted = !fulldup && a_keyed, b_muted = !fulldup && b_keyed;
-
-		for (int i = 0; i < blk; i++) {   // what each transmitter puts on the air this block (silence if not keyed)
-			af[i] = a_onair ? float(atx[i]) / float(scale) : 0.f;
-			bf[i] = b_onair ? float(btx[i]) / float(scale) : 0.f;
-		}
-		double _apre = 0, _atxpk = 0; { static const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr; if (ldbg && a_onair) { for (int i = 0; i < blk; i++) { double a = std::fabs((double)af[i]); if (a > _apre) _apre = a; double t = std::fabs((double)atx[i]); if (t > _atxpk) _atxpk = t; } } }
+		if (a_ema > 0) rigB.agc_ref = std::sqrt(a_ema * s2);   // the AGC knee's reference (--agc-knee)
+		if (b_ema > 0) rigA.agc_ref = std::sqrt(b_ema * s2);
+		double l_pre = 0;
+		if (ldbg && a_onair) for (int i = 0; i < blk; i++) l_pre = std::max(l_pre, std::fabs(double(af[i])));
 		std::copy(af.begin(), af.end(), af_tx.begin()); std::copy(bf.begin(), bf.end(), bf_tx.begin());   // what went on the air
-		radAB.process(af.data(), blk, a_onair);   // the radios' offset / clock difference, before the band
+		radAB.process(af.data(), blk, a_onair);   // the radios' offset / clock difference / phase noise, before the band
 		radBA.process(bf.data(), blk, b_onair);
 		dirAB.process(af.data(), blk);   // A's signal propagates toward B (always, to advance the fade clock)
 		dirBA.process(bf.data(), blk);   // B's signal propagates toward A
-		{ static const bool ldbg = std::getenv("SIMPLEX_LEVELDBG") != nullptr; static int _dn = 0; if (ldbg && a_onair && _dn < 30) { double post = 0; for (int i = 0; i < blk; i++) { double a = std::fabs((double)af[i]); if (a > post) post = a; } std::fprintf(stderr, "[lvl atxpk=%.0f af_pre=%.3f af_post=%.3f ->int16=%.0f]\n", _atxpk, _apre, post, post * scale); _dn++; } }
+		if (ldbg && a_onair && ldbg_n < 30) {
+			double post = 0; for (int i = 0; i < blk; i++) post = std::max(post, std::fabs(double(af[i])));
+			std::fprintf(stderr, "[lvl af_pre=%.3f af_post=%.3f ->int16=%.0f]\n", l_pre, post, post * scale); ldbg_n++;
+		}
 
 		// the receiving rigs: recorded noise, SSB filter, AGC (run every block, so their state follows real time)
 		if (rigA.active()) {
-			std::vector<float> ain_f(bf.begin(), bf.end()), bin_f(af.begin(), af.end());
+			std::copy(bf.begin(), bf.end(), ain_f.begin()); std::copy(af.begin(), af.end(), bin_f.begin());
 			rigB.process(af_tx.data(), bin_f.data(), blk, a_onair);
 			rigA.process(bf_tx.data(), ain_f.data(), blk, b_onair);
 			std::copy(bin_f.begin(), bin_f.end(), af.begin());
 			std::copy(ain_f.begin(), ain_f.end(), bf.begin());
 		}
+		trA.process(bf.data(), blk, a_keyed);   // A's receiver recovering from A's own transmission (--tr-recovery)
+		trB.process(af.data(), blk, b_keyed);
 		// receiver mute: a keyed station hears nothing of the band; otherwise it hears the arriving signal
 		for (int i = 0; i < blk; i++) {
 			double vb = b_muted ? 0.0 : double(af[i]) * scale;   // B's RX = A's signal via the A->B channel
@@ -609,21 +618,26 @@ int main(int argc, char **argv)
 		if (st != last_state) {
 			static const bool keylog = std::getenv("SIMPLEX_KEYLOG") != nullptr;
 			static long last_change = 0;
-			if (keylog) std::fprintf(stderr, "\n[key t=%.3f] %c->%c (prev %.3fs)", double(step) * blk / fs, last_state ? last_state : '.', st, double(step - last_change) * blk / fs);
+			if (keylog) {   // t: channel time; w: wall clock (Unix seconds), to line the timeline up with a test's own clock
+				struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+				std::fprintf(stderr, "\n[key t=%.3f w=%.3f] %c->%c (prev %.3fs)", double(step) * blk / fs, double(ts.tv_sec) + ts.tv_nsec * 1e-9, last_state ? last_state : '.', st, double(step - last_change) * blk / fs);
+			}
 			last_change = step;
+			if (st == 'X') coll_episodes++;
 			std::fputc(st, stderr); std::fflush(stderr); last_state = st;
 		}
 		if (++step % report_every == 0) { std::fputc('|', stderr); std::fflush(stderr); }
 		if (step % (report_every * 5) == 0 && a_n && b_n)   // each transmitter's peak-to-average so far
-			std::fprintf(stderr, "[TX peak/avg A %.1f dB B %.1f dB]", 10 * std::log10(double(a_tpk) * a_tpk / (a_pw / a_n)), 10 * std::log10(double(b_tpk) * b_tpk / (b_pw / b_n)));
+			std::fprintf(stderr, "[TX peak/avg A %.1f dB B %.1f dB]", 10 * std::log10(a_tpk * a_tpk / (a_pw / a_n)), 10 * std::log10(b_tpk * b_tpk / (b_pw / b_n)));
 		if (step % (report_every * 5) == 0)   // every ~5 s: cumulative RX energy delivered each way
-			std::fprintf(stderr, "[t=%lds RXdelivered A:nz=%ld pk=%d B:nz=%ld pk=%d coll=%ld]",
-			             step / report_every, arx_nz, arx_pk, brx_nz, brx_pk, collisions);
+			std::fprintf(stderr, "[t=%lds RXdelivered A:nz=%ld pk=%d B:nz=%ld pk=%d coll=%ld (%ld times, %.1f s)]",
+			             step / report_every, arx_nz, arx_pk, brx_nz, brx_pk, collisions, coll_episodes, double(collisions) * blk / fs);
 	}
-	if (a_n && b_n) std::fprintf(stderr, "\n[simplex-sim] transmitters (keyed): A rms %.0f peak %d (peak/avg %.1f dB), B rms %.0f peak %d (peak/avg %.1f dB)",
-	                             std::sqrt(a_pw / a_n), a_tpk, 10 * std::log10(double(a_tpk) * a_tpk / (a_pw / a_n)),
-	                             std::sqrt(b_pw / b_n), b_tpk, 10 * std::log10(double(b_tpk) * b_tpk / (b_pw / b_n)));
+	if (a_n && b_n) std::fprintf(stderr, "\n[simplex-sim] transmitters (keyed, as radiated): A rms %.0f peak %.0f (peak/avg %.1f dB), B rms %.0f peak %.0f (peak/avg %.1f dB)",
+	                             std::sqrt(a_pw / a_n), a_tpk, 10 * std::log10(a_tpk * a_tpk / (a_pw / a_n)),
+	                             std::sqrt(b_pw / b_n), b_tpk, 10 * std::log10(b_tpk * b_tpk / (b_pw / b_n)));
 	std::fprintf(stderr, "\n[simplex-sim] done (%ld collision-blocks over %ld); RX delivered: A nz=%ld pk=%d  B nz=%ld pk=%d\n",
 	             collisions, step, arx_nz, arx_pk, brx_nz, brx_pk);
+	std::fprintf(stderr, "[simplex-sim] both keyed at once: %ld times, %.2f s in all\n", coll_episodes, double(collisions) * blk / fs);
 	return 0;
 }

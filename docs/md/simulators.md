@@ -91,6 +91,64 @@ signum-simplex start --preset residential --sim-args "--no-multipath"   # its no
 | `--noise-file F` | real recorded band noise at each receiver, looped (the two receivers start at different points): a WAV (16/24/32-bit PCM or float, any sample rate, the first channel; resampled) or raw 16-bit little-endian mono at the simulator's rate (9600 Hz). **Alone, it replaces the synthetic noise floor** and is set to the `--pep-snr` (or `--snr`) level, on the same fixed reference |
 | `--noise-snr dB` | keep the synthetic floor and add the recording on top, at this S/N in 3 kHz |
 
+### Real-radio behaviour (2026-12-10)
+
+The first on-air bench (an IC-7300 and an FT-817 on 6 m, a few feet apart) showed
+things no simulated link had: an M-FSK call read 42–54 dB while OFDM blocks on the
+same path decoded at about 10–16 dB; the return path was much weaker than the
+forward one; each receiver was deaf or low for a moment after its own transmission;
+and the AGC moved the noise floor between bursts. These options model them. All are
+off by default, work in any build (`clean` included), and live in
+`tools/radio_model.hpp`, a header with no Signum or atmos dependency, so an
+in-process lockstep test can use the same models (`#include "../tools/radio_model.hpp"`,
+namespace `simrig`). Options ending in `-a` / `-b` apply to one station only; without
+the suffix, to both.
+
+| Option | What |
+|---|---|
+| `--snr-ab dB` / `--snr-ba dB` | the S/N of each direction separately (A→B, B→A); default `--snr` |
+| `--pep-snr-ab dB` / `--pep-snr-ba dB` | the same against the transmitter's peak; default `--pep-snr` |
+| `--freq-a HZ` / `--freq-b HZ` | each radio's own frequency error: A→B is shifted by A − B, B→A by B − A (adds to `--freq-offset`) |
+| `--phase-noise HZ` | oscillator phase noise on both directions: a random-walk phase whose line is HZ wide (Lorentzian) |
+| `--phase-noise-a HZ` / `-b` | one station's oscillator; it is in both directions (it sets what that station sends and what it hears), so its width is added to both |
+| `--tx-drive[-a\|-b] DB[,P]` | the transmitter's ALC / power stage compresses the signal's **envelope** (Rapp model, smoothness P, default 2), saturating DB below the loudest envelope that transmitter has sent. A constant-envelope burst (M-FSK, the chirp) passes undistorted; an OFDM burst's peaks become in-band distortion that no S/N removes. On a 40-tone test signal (10.5 dB peak-to-average) the distortion is 27 dB down at 0 dB, 15 dB at 6 dB, 11 dB at 10 dB; on a tone, 73 dB or better |
+| `--tx-ampm DEG` | with `--tx-drive`: the power stage's phase shift at saturation (AM/PM) |
+| `--tr-recovery[-a\|-b] MS,DB[,FRAC]` | after the station's own transmission its receiver is muted for the first FRAC of MS ms, then DB dB low for the rest (bench: FT-817 about `100,5`, IC-7300 about `100,0,0.33`). The exact shape on the radios is not known; this is the simplest reading of what was measured |
+| `--agc-decay S` | each receiver's AGC with this decay time constant (turns `--agc` on): the gain comes back up 8.7 dB per S seconds, so with a 20 dB knee 0.45 s is back in about 1 s |
+| `--agc-knee DB` | the AGC ignores anything more than DB below the far transmitter's level, so after a strong burst the gain recovers by at most DB over the decay time, and the noise floor between bursts moves by that much. Without it the AGC raises the gain without limit between bursts |
+| `--keyup[-a\|-b] MS` | the radio radiates MS ms after it is keyed: that much of the start of every burst is lost, while the station's receiver is already muted |
+| `--tx-late[-a\|-b] MS[,j]` | every burst goes on the air MS ms late (`,j`: a random 0–MS each burst); the silence after it is shortened to catch up. The station does not know (its timers run as if it had sent on time). Signum's own burst build already starts bursts its make time late in real time; this adds more, as a slower computer would |
+
+A link like the bench's (A the IC-7300, B the FT-817):
+
+```
+signum-simplex start --sim-args "--snr-ab 40 --snr-ba 8 --tx-drive 8 --phase-noise-b 0.3 \
+    --agc-decay 0.45 --agc-knee 20 --tr-recovery-a 100,0,0.33 --tr-recovery-b 100,5 --freq-a 40"
+```
+
+The simulator's log says which of these are on. It now also counts how often both
+stations were keyed at once and for how long (`coll=N (n times, s s)` in the periodic
+report, and a `both keyed at once` line when it stops; SIGTERM now ends it cleanly
+so that line is written). With `SIMPLEX_KEYLOG=1` every change of keying is logged
+with its channel time and the wall clock (`w=`, Unix seconds). The noise floor
+(`--snr`, `--pep-snr`) is set against what each transmitter **radiates**, after its
+compression and key-up cut.
+
+**What the bench-like link above showed (build e6163cc, 2026-12-10).** The
+discrepancy from the bench is reproduced: the M-FSK call read 46–48 dB at B, while
+B's OFDM blocks on the same 40 dB path read 13 dB, and the link topped out at SL7–SL8
+where a plain 40 dB channel reaches SL14. Every line got through (a direct call, 20
+lines one way, 20 each way at once, 120 s idle, 20 each way, D, a call again 20 s
+later), but with the stations keyed over each other 5–8 times a run (7–14 s in all)
+against once (0.9 s) on a plain 40 dB channel, the QRT taking 8–46 s against 5 s,
+and the weak direction's two-way throughput down to 1,300–4,700 characters per minute.
+Taking the AGC out removed nearly all of it (one overlap, 0.8 s; QRT 6 s); taking the
+T/R recovery out changed little. With the AGC acting on the band noise, energy-based
+carrier sense misreads both ways: the strong-path receiver reads its own AGC
+recovering as a signal and defers its reply up to its 40-defer limit, and the
+weak-path receiver cannot see an 8 dB burst once the AGC has levelled noise and
+signal. `tests/bench_profile_test.py` (private) runs this.
+
 ### The noise floor is fixed
 
 Since 2026-12-06 the simulator's noise is a constant floor, as on a real band: with

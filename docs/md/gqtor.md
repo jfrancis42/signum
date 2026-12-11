@@ -902,6 +902,19 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
   the air, on the weak bench path, alternating runs of 60 lines, off ~5,200
   characters/min, on ~1,200 (2026-12-10). The lower levels lost bursts too, so
   holding the sender there only cost speed.
+- **Heavy static (2026-12-11, simulator, six seeds each).** On `nvis` and
+  `noisy_urban` GQTor delivers about 10 % and 7 % of the text in 200 s, and only
+  28 % and 12 % even at 35 dB, so the limit is timing, not S/N: the decoder is
+  busy about 80 % of the time (most of it trying every M-FSK level on every
+  look), so acks are decoded late; a third of the data bursts the far end decoded
+  did not advance the sender; and the watchdog's drops to the M-FSK floor
+  delivered nothing. Carrier sense and the burst end by band contrast read "can't
+  tell" on the simulator's white static and fall back to power, which is
+  harmless. Three changes were measured and not built in: trying only nearby
+  M-FSK levels (`noisy_urban` +65 %, `nvis` −8 %, flutter −10 %), sizing the
+  reply wait from the peer's actual replies (worse everywhere), and a longer
+  watchdog after long bursts (12 seeds: `nvis` −3 %, `noisy_urban` −16 %). The
+  next candidate is a cap on the decoder's work per look (untested).
 - **A short probe burst** (a faster level tried with a 2 s burst instead of the
   normal length): on the air, weak bench path, five alternating pairs of 60
   lines, normal length 10,700 characters/min, short 9,000 (2026-12-10). With so

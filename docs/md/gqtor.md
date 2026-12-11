@@ -759,6 +759,20 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   on the bench (2026-12-10), and the sender then spent 13 s at MF5 on a channel
   that carried SL7. A further step now waits until we have sent a burst since
   the last one. (`GQTOR_FAIL_STEP_ONCE=0`: a step at every failed look.)
+- **A burst heard but not decoded on two looks is passed over.** A look that
+  decodes nothing keeps its audio for a look at another level, so after a failed
+  probe the receiver re-read the dead burst at every capture cap, about 1.5 s a
+  look, fell about 10 s behind the air, and the cap then cut the sender's next
+  burst after its first few blocks (the rest carry no chirp and were lost). Now,
+  after a second look at the same audio decodes nothing, the next look starts at
+  that window's end. Simulator, 2026-12-11, paired seeds, 60,000 characters in
+  200 s: clean 14 dB 30,500 -> 36,800 (6 of 6), quiet rural 20 dB 18,100 ->
+  24,300 (5 of 6), quiet rural 25 dB 22,600 -> 32,600 (5 of 6), polar flutter
+  25 dB 11,100 -> 14,300 (48 pairs, 33 won), residential 25 dB 5,600 -> 5,900
+  (36 pairs, within the spread). About one skip in six passed over audio that a
+  later look would have decoded; the net is still a gain. Starting the next look
+  just past the dead burst's chirp instead lost the whole clean 14 dB gain.
+  (`GQTOR_SKIP_DEAD=0` turns it off.)
 - **The peer's level is known from link-up.** Both ends start at the level the
   call advised. When it was unknown (a peer that had only sent short ACKs), a
   burst heard but not decoded advised the peer the ladder's floor, MF3, instead
@@ -905,7 +919,7 @@ so a failed probe cost 18 s instead of 11 and the watchdog fired; the same commi
 before it, b38f282, gives ~38,300), ~23,000 with the shorter reply wait of 4ad29be,
 and ~15,000 from the failed-probe bug fixed the same day. With that fix it is
 ~31,000. Most of the rest is a receiver that falls behind after a failed probe
-(`GQTOR_SKIP_DEAD` below: ~36,800, not adopted); the link also starts one level
+(fixed the same day: ~36,800, see the link layer above); the link also starts one level
 lower after an M-FSK call (~2 s). The other rows have not been re-measured. GQTor is now at or ahead of P3 on every channel, the two heavy-static
 ones included, where it was behind in the morning's table; there both move only a
 fraction of the text, and the runs vary more than the difference. **Why not average
@@ -935,18 +949,10 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
   reply wait from the peer's actual replies (worse everywhere), and a longer
   watchdog after long bursts (12 seeds: `nvis` −3 %, `noisy_urban` −16 %). The
   next candidate is a cap on the decoder's work per look (untested).
-- `GQTOR_SKIP_DEAD=1` (2026-12-11, simulator, six paired seeds each; off for now).
-  A look that decodes nothing keeps its audio for a look at another level, so
-  after a failed probe the receiver re-read the dead burst at every capture cap,
-  ~1.5 s a look, fell ~10 s behind the air, and the cap then cut the sender's
-  next burst after its first few blocks (the rest were lost; the sender shrank
-  its bursts). With the switch, after a second look at the same audio decodes
-  nothing, the next look starts past it. Clean 14 dB 30,500 -> 36,800 (6 of 6),
-  quiet rural 20 dB 18,100 -> 24,300 (5 of 6), but polar flutter 25 dB 9,800 ->
-  9,100 over 12 seeds (5 of 12), within that channel's spread but not shown not
-  to lose. `GQTOR_CAP_SPLIT=1` treats the symptom instead (a capped look that cut
-  a burst looks again from its chirp): clean 14 dB ~36,800 too; a first version,
-  which dropped the cut look's blocks, lost on quiet rural and flutter.
+- `GQTOR_CAP_SPLIT=1` (2026-12-11, simulator): a capped look that cut a burst
+  looks again from its chirp. Clean 14 dB ~36,800, the same as passing over a dead burst
+  (above, which keeps the cut from happening); a first version, which dropped the
+  cut look's blocks, lost on quiet rural and flutter.
 - **A short probe burst** (a faster level tried with a 2 s burst instead of the
   normal length): on the air, weak bench path, five alternating pairs of 60
   lines, normal length 10,700 characters/min, short 9,000 (2026-12-10). With so

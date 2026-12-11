@@ -102,7 +102,6 @@ public:
 		const auto &r = registry();
 		for (const auto &m : r) if (m.id == 3) shared_code(m);
 		shared_code(ack_mode());
-		for (const auto &m : r) if (std::strcmp(m.profile, "weak") != 0) shared_code(m);
 		for (const auto &m : r) shared_code(m);
 	}).detach(); }); }
 	// info-bit capacity (k) of a mode-id's frame, 0 if unknown.

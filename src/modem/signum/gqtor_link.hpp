@@ -51,19 +51,17 @@ public:
 		return m;
 	}
 
-	// 2026-12-07 (S/N): a TRAIN of R chirps in front of a slow rung's burst (SL1-SL4: few carriers, long blocks),
-	// found by summing the R correlations (noncoherently: no phase kept across chirps, so an offset or fading costs
-	// nothing). With perfect timing those rungs decode at 8 dB of noise over the peak while their single chirp was
-	// found only to ~5 dB over it. GQTOR_TRAIN=R (both ends; 1 = off, the default) until measured.
-	static int train_reps() { static const int v = [] { const char *e = std::getenv("GQTOR_TRAIN"); return e ? std::max(1, std::atoi(e)) : 1; }(); return v; }
+	// A TRAIN of R chirps in front of a burst is found by summing the R correlations (noncoherently: no phase kept
+	// across chirps, so an offset or fading costs nothing). It was made for the old OFDM SL1-SL4 floor (retired
+	// 2026-12-10); only the M-FSK comparison below still uses it.
 	// The M-FSK floor rungs do not need the chirp: the receiver finds a block from its own sync symbols
 	// (fsk_decode_burst), which beat a 4-chirp train by ~1 dB at the slowest rung and do not lose it to a 100 Hz
 	// offset (idea-5 results). One chirp stays in front (the receiver's burst capture and line memory use it);
 	// GQTOR_FLOOR_TRAIN=R sends a train of R for comparison.
 	static int floor_train() { static const int v = [] { const char *e = std::getenv("GQTOR_FLOOR_TRAIN"); return e ? std::max(1, std::atoi(e)) : 1; }(); return v; }
-	int pre_reps(int id) const { const ModeDef *m = mode(id); return !m ? 1 : is_fsk(*m) ? floor_train() : std::strcmp(m->profile, "weak") == 0 ? train_reps() : 1; }   // SL1-SL4, MF rungs
+	int pre_reps(int id) const { const ModeDef *m = mode(id); return !m ? 1 : is_fsk(*m) ? floor_train() : 1; }   // the MF rungs (GQTOR_FLOOR_TRAIN)
 	long pre_len(int id) const { return long(pre_n) * pre_reps(id); }
-	long pre_max() const { return long(pre_n) * std::max(train_reps(), mfsk_on() ? floor_train() : 1); }   // the longest preamble any rung may have (link timers)
+	long pre_max() const { return long(pre_n) * (mfsk_on() ? floor_train() : 1); }   // the longest preamble any rung may have (link timers)
 
 	// the linear-chirp preamble (unit amplitude)
 	std::vector<float> chirp() const

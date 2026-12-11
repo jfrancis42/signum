@@ -26,7 +26,7 @@ struct ModeDef {
 	int baud;          // symbol rate per carrier
 	int bits;          // bits/symbol (constellation order: 1 BPSK, 2 QPSK, 4 16-QAM, 6 64-QAM)
 	double rate;       // LDPC code rate
-	const char *profile;   // "weak" / "general" / "fast"
+	const char *profile;   // "general" / "fast" (an M-FSK floor rung: its own profile)
 	const char *name;      // human label
 	int cws = 1;           // LDPC codewords per block, sharing one pilot grid (Phy::encode's K)
 	int pilot = 6;         // a pilot symbol after every `pilot` data symbols (fewer = tracks faster fading)
@@ -100,9 +100,9 @@ inline const std::vector<ModeDef> &registry()
 	// sit at the front. Floors from the 2026-12-03 BPSK/2-carrier/50-baud sweep; rate alone saturates ~-20 dB.
 	static const std::vector<ModeDef> r = [] {
 	std::vector<ModeDef> v;
+	// ids 1, 2, 11 and 12 were the OFDM SL1-SL4 floor rungs (BPSK, 2-4 carriers), never advertised by default and
+	// retired 2026-12-10 now that the M-FSK rungs MF1-MF5 are the floor: those ids must never be reused.
 	if (mfsk_on()) v = mfsk_rungs();
-	else v = {ModeDef{12, 2, 50, 1, 1.0 / 24, "weak", "SL1 floor ~-20dB"}, ModeDef{11, 2, 50, 1, 1.0 / 12, "weak", "SL2 deep ~-19dB"},
-	          ModeDef{1, 2, 50, 1, 1.0 / 6, "weak", "SL3 robust ~-16dB"}, ModeDef{2, 4, 100, 1, 1.0 / 4, "weak", "SL4 robust"}};
 	const std::vector<ModeDef> ofdm = {
 		// SL5-SL10 use the whole band (22 carriers) since 2026-12-05. Measured through the burst decoder (30 blocks
 		// a point, white noise and residential fading): with only 8-18 carriers a fade took out much of a block —
@@ -137,12 +137,7 @@ inline const std::vector<ModeDef> &registry()
 
 // The mode-ids this build advertises/negotiates, ascending.
 //
-// The slow, sensitive "weak"-profile rungs (SL1-SL4) are WORK IN PROGRESS and DISABLED by default: they are
-// not usable for the connected ARQ yet — SL1 has no room for a data frame after the 5-byte header, and SL2-SL4
-// are so slow that a single frame+ack round-trip outlasts the no-progress watchdog — and they are the deepest
-// to decode in real time (a known Pi 4 concern). They stay in the registry for the roadmap deep-floor work but
-// are left out of the advertised ladder so they are never selected and then fail. Set GQTOR_WEAK_RUNGS=1 to
-// advertise them anyway (development/testing only). The usable ladder is thus SL5..SL12.
+// The ladder: MF1-MF5 (the M-FSK floor, from GQMin up) then SL5-SL14 (GQTOR_MFSK=0, a test hook: SL5-SL14 only).
 //
 // max_sl (GQMax): the fastest SL this station will run, 0 = no cap. Applied HERE, to what we advertise, so
 // the negotiated intersection (agree) holds it at BOTH ends with no new on-air signalling: the peer never
@@ -171,30 +166,28 @@ inline int sl_number(size_t i)
 	if (i < r.size() && mf_number(r[i].id)) return mf_number(r[i].id);   // a floor rung: its MF number
 	int sl = 0;
 	for (size_t j = 0; j <= i && j < r.size(); j++) if (j == 0 || !steady_only(r[j].id)) sl++;
-	return mfsk_on() ? sl - (kMfRungs - 4) : sl;   // the OFDM rungs keep their SL numbers (SL5 is SL5 above MF1-MF5)
+	return mfsk_on() ? sl - (kMfRungs - 4) : sl + 4;   // the OFDM rungs keep their SL numbers (SL5 is SL5 above MF1-MF5)
 }
 // min_mf (GQMin): the slowest M-FSK rung advertised (MF min_mf; 6 = none). Like max_sl, applied to what we advertise.
 inline std::vector<int> supported_ids(int max_sl = 0, int min_mf = kGqMinDefault)
 {
-	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
 	const bool no7b = std::getenv("GQTOR_NO_7B") != nullptr;   // A/B: leave the steady-only rungs out
 	const auto &r = registry();
 	std::vector<int> v;
 	for (size_t i = 0; i < r.size(); i++)
-		if ((weak || std::strcmp(r[i].profile, "weak") != 0) && (max_sl <= 0 || sl_number(i) <= max_sl)
+		if ((max_sl <= 0 || sl_number(i) <= max_sl)
 		    && !(no7b && steady_only(r[i].id)) && !(mf_number(r[i].id) && mf_number(r[i].id) < min_mf)) v.push_back(r[i].id);
 	if (short_ack_on()) v.push_back(kAckId);
 	return v;
 }
 
 // The slowest SL number the advertised ladder can be capped at and still hold a rung (GQMax's lower bound):
-// SL5 normally (SL1-SL4 are not advertised), SL1 with GQTOR_WEAK_RUNGS.
+// SL5, the slowest OFDM rung.
 inline int min_max_sl()
 {
-	const bool weak = std::getenv("GQTOR_WEAK_RUNGS") != nullptr;
 	const auto &r = registry();
 	for (size_t i = 0; i < r.size(); i++)
-		if ((weak || std::strcmp(r[i].profile, "weak") != 0) && !mf_number(r[i].id)) return sl_number(i);   // GQMax caps the OFDM rungs
+		if (!mf_number(r[i].id)) return sl_number(i);   // GQMax caps the OFDM rungs
 	return sl_number(r.size() - 1);
 }
 

@@ -105,17 +105,12 @@ bool P2Station::gqtor_step_down(const std::string &why)
 	// Ratchet the ceiling down to (at most) the rung we got stuck on: it is too fast for the channel right now.
 	if (gqtor_rung_ceiling_ == 0 || signum::gqtor::rung_index(gqtor_mode_) <= signum::gqtor::rung_index(gqtor_rung_ceiling_))
 		gqtor_rung_ceiling_ = gqtor_mode_;
-	// The deterministic floor = the most robust agreed rung in the ROBUST-DATA range, i.e. the most-robust rung
-	// whose profile is not "weak". The deep "weak" rungs (SL1-SL4) are not ARQ-usable yet: SL1 has no room for a
-	// data frame after the 5-byte header at all, and SL2-SL4 are so slow that a single frame+ack round-trip can
-	// outlast the no-progress watchdog, so a reset there trips the watchdog again at once ("no progress at the
-	// floor"). They await the deep-floor DSP work (roadmap). The practical data floor is the most-robust "general"
-	// rung (SL5). Both ends compute the same one from the shared agreed set, so offset ends converge on a rung that
-	// actually moves bytes and that the watchdog can time.
+	// The deterministic floor = the most robust agreed rung with room for data after the header. Both ends compute
+	// the same one from the shared agreed set, so offset ends converge on a rung that actually moves bytes.
 	int floor = 0;
 	for (int id : gqtor_agreed_) {
 		const auto *m = signum::gqtor::mode(id);
-		if (!m || std::strcmp(m->profile, "weak") == 0) continue;   // skip the deep weak rungs (not ARQ-usable yet)
+		if (!m) continue;
 		if (gq_frame_bytes(id, gqtor_fr_.info_bits(id)) - kGqHdr <= 0) continue;     // and anything with no data room after the header
 		if (signum::gqtor::rung_index(id) < 0) continue;
 		if (floor == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(floor)) floor = id;
@@ -226,10 +221,10 @@ void P2Station::gqtor_watchdog()
 		  auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
 		  if (follow && gqtor_estab_ && gqtor_peer_data_at_ != 0 && n_ - gqtor_peer_data_at_ > samples(25.0)
 		      && n_ - std::max(gqtor_last_decode_, gqtor_peer_data_at_) > samples(25.0) && !fsk(gqtor_peer_rung_) && !gqtor_agreed_.empty()) {
-			  int floor = 0;   // the watchdog's robust floor: the most robust non-"weak" agreed rung with room for data
+			  int floor = 0;   // the watchdog's robust floor: the most robust agreed rung with room for data
 			  for (int id : gqtor_agreed_) {
 				  const auto *m = signum::gqtor::mode(id);
-				  if (!m || std::strcmp(m->profile, "weak") == 0) continue;
+				  if (!m) continue;
 				  if (gq_frame_bytes(id, gqtor_fr_.info_bits(id)) - kGqHdr <= 0) continue;
 				  if (signum::gqtor::rung_index(id) < 0) continue;
 				  if (floor == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(floor)) floor = id;

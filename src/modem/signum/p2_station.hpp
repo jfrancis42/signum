@@ -766,9 +766,8 @@ public:
 	// may hold several LDPC codewords.
 	static constexpr int kGqHdr = 10;            // bytes per GQTor frame outside the data
 	static constexpr int kGqSackMin = 14;        // an ack-only frame carries the held-range report if it has this many bytes
-	// The direct GQTor call's CALL/ANSWER frames: SL5 (id 3), one block. GQTOR_CALL_RUNG=<id> (both ends;
-	// 2026-12-07, S/N): another rung, e.g. 2 (SL4, about 4 dB deeper, with a chirp train under GQTOR_TRAIN).
-	// The frame must hold 24 bytes, so SL1-SL3 cannot carry it.
+	// The direct GQTor call's CALL/ANSWER frames. GQTOR_CALL_RUNG=<id> (both ends): another frame (it must hold
+	// 24 bytes).
 	// By default is MF1's short frame (id 21: compact CALL/ANSWER, the deepest frame there is).
 	// The CALL frame of the slowest M-FSK rung this station accepts (GQMin; MF3's by default), so a
 	// call never goes slower than the caller allows; GQMin 6 (no M-FSK rungs): SL5, as with GQTOR_MFSK=0.

@@ -295,7 +295,7 @@ failures), or you can cap it with `mylevel`.
 > sits near +1 dB on it. **`GQMIn`** sets the slowest level a station offers and calls
 > at: MF3 by default, so a mail gateway never drops to a level where a message takes
 > half an hour; MF1 and MF2 are for stations that want the reach (`GQMIn 1`).
-> The OFDM SL1–SL4 rungs are retired from the ladder (developers: `GQTOR_WEAK_RUNGS=1`).
+> The OFDM SL1–SL4 rungs were retired on 2026-12-10, now that MF1–MF5 are the floor (their ids 1, 2, 11 and 12 are never reused).
 >
 > **Pi 4.** Measured CPU per block on a Pi 4 (harness, not a live link): MF1 1.9–3.2 s,
 > MF2 0.6–1.0 s, MF3 0.4 s, MF5 0.2 s. MF1 looks every ~6.5 s, so about a third to a

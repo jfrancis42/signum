@@ -283,7 +283,12 @@ void P2Station::gqtor_adapt()
 		  } }
 		// Nothing of our own to send: we never miss an ack, so the loss cap never acts on us. Ack no faster than
 		// the rung the peer is sending at (the path is shared): when it has had to step down, our acks follow.
-		if (!gqtor_have_tx() && in(gqtor_peer_rung_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_peer_rung_)) to = gqtor_peer_rung_;
+		// Only while the peer is sending us data: its rung is otherwise the one its ANSWER came at (an M-FSK call
+		// frame) — a peer that sends nothing but short acks never updates it — and a data sender whose queue had just
+		// emptied dropped to MF3 for its QRT and keepalives on an SL10 link (bench, 2026-12-10). GQTOR_ACK_FOLLOW_ANY=1: as before.
+		static const bool follow_any = std::getenv("GQTOR_ACK_FOLLOW_ANY") != nullptr;
+		const bool peer_sending = follow_any || (gqtor_peer_data_at_ != 0 && n_ - gqtor_peer_data_at_ < samples(60.0));
+		if (!gqtor_have_tx() && peer_sending && in(gqtor_peer_rung_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_peer_rung_)) to = gqtor_peer_rung_;
 		// Chat mode holds the link at a robust rung (GQChat): advice may move it down, never above that.
 		if (cfg_.gqtor_chat) { const int cap = signum::gqtor::fastest_robust(gqtor_agreed_); if (in(cap) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(cap)) to = cap; }
 		if (to != gqtor_mode_) {

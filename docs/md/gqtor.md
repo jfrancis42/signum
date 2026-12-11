@@ -739,6 +739,14 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   The floor itself follows the quiet noise (the 20th percentile of the last 6 s)
   down, and up by at most 3× (`GQTOR_FLOOR_RISE=0`: down only): the FT-817's noise
   stepped up about 3× for tens of seconds at a time.
+- **Acks follow the peer's level only while it sends data.** A station with
+  nothing of its own to send acks no faster than the level the peer sends at.
+  That level was also taken from the peer's ANSWER (an M-FSK call frame), and a
+  peer that sends only short acks never changes it: a data sender whose queue had
+  just emptied dropped from SL10 to MF3 for its QRT and keepalives (bench,
+  2026-12-10: 8 s more at every link's end, and in a keyboard QSO every pause).
+  The rule now applies only within 60 s of the peer's last data.
+  (`GQTOR_ACK_FOLLOW_ANY=1`: as before.)
 - **Carrier sense by band contrast.** Once the receiver has heard both bursts and
   quiet (at least 20 of the last 100 chunks, 8 dB between their 10th and 90th
   percentile band contrast), carrier sense uses the burst band's contrast instead

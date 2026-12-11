@@ -899,10 +899,14 @@ share of the text delivered in the 200 s, worst and best run.
 the 200 s.) **Re-measured 2026-12-11 (clean 14 dB):** the table was
 measured at commit 0b53ee3 with `GQTOR_ADAPT=1` (speed adaptation was still opt-in
 then). The same commit still gives ~38,500 today on the same simulator, so the
-simulator has not changed. Later code fell to ~15,000 in three steps: ~33,000 by
-12-08 (not traced), ~23,000 with the shorter reply wait of 4ad29be, and ~15,000
-from the failed-probe bug fixed the same day. With that fix it is ~31,300; the
-rest of the gap is still open. The other rows have not been re-measured. GQTor is now at or ahead of P3 on every channel, the two heavy-static
+simulator has not changed. Later code fell to ~15,000 in three steps: ~33,000 with
+the M-FSK floor on by default (c29b0bf: the reply wait was sized for an MF block,
+so a failed probe cost 18 s instead of 11 and the watchdog fired; the same commit
+before it, b38f282, gives ~38,300), ~23,000 with the shorter reply wait of 4ad29be,
+and ~15,000 from the failed-probe bug fixed the same day. With that fix it is
+~31,000. Most of the rest is a receiver that falls behind after a failed probe
+(`GQTOR_SKIP_DEAD` below: ~36,800, not adopted); the link also starts one level
+lower after an M-FSK call (~2 s). The other rows have not been re-measured. GQTor is now at or ahead of P3 on every channel, the two heavy-static
 ones included, where it was behind in the morning's table; there both move only a
 fraction of the text, and the runs vary more than the difference. **Why not average
 S/N:** with
@@ -931,6 +935,18 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
   reply wait from the peer's actual replies (worse everywhere), and a longer
   watchdog after long bursts (12 seeds: `nvis` −3 %, `noisy_urban` −16 %). The
   next candidate is a cap on the decoder's work per look (untested).
+- `GQTOR_SKIP_DEAD=1` (2026-12-11, simulator, six paired seeds each; off for now).
+  A look that decodes nothing keeps its audio for a look at another level, so
+  after a failed probe the receiver re-read the dead burst at every capture cap,
+  ~1.5 s a look, fell ~10 s behind the air, and the cap then cut the sender's
+  next burst after its first few blocks (the rest were lost; the sender shrank
+  its bursts). With the switch, after a second look at the same audio decodes
+  nothing, the next look starts past it. Clean 14 dB 30,500 -> 36,800 (6 of 6),
+  quiet rural 20 dB 18,100 -> 24,300 (5 of 6), but polar flutter 25 dB 9,800 ->
+  9,100 over 12 seeds (5 of 12), within that channel's spread but not shown not
+  to lose. `GQTOR_CAP_SPLIT=1` treats the symptom instead (a capped look that cut
+  a burst looks again from its chirp): clean 14 dB ~36,800 too; a first version,
+  which dropped the cut look's blocks, lost on quiet rural and flutter.
 - **A short probe burst** (a faster level tried with a 2 s burst instead of the
   normal length): on the air, weak bench path, five alternating pairs of 60
   lines, normal length 10,700 characters/min, short 9,000 (2026-12-10). With so

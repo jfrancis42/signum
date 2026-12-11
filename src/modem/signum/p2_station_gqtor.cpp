@@ -1349,10 +1349,10 @@ void P2Station::gqtor_rx_poll()
 		// every seed, quiet rural often; 2026-12-11). The second look's window ends after the burst (its tail was
 		// quiet), so the next one starts there. GQTOR_SKIP_DEAD (A/B).
 		{
-			static const int skip_dead = [] { const char *e = std::getenv("GQTOR_SKIP_DEAD"); return e ? std::atoi(e) : 0; }();
+			static const bool skip_dead = [] { const char *e = std::getenv("GQTOR_SKIP_DEAD"); return e && std::atoi(e) != 0; }();
 			// GQTOR_SKIPDBG (measurement only, with the skip off): log where the skip would have gone, and any later
 			// look that decoded blocks from a chirp before that point (audio the skip would have thrown away)
-			static const int skipdbg = [] { const char *e = std::getenv("GQTOR_SKIPDBG"); return e ? std::max(1, std::atoi(e)) : 0; }();
+			static const bool skipdbg = std::getenv("GQTOR_SKIPDBG") != nullptr;
 			const auto *m = br.id > 0 ? signum::gqtor::mode(br.id) : nullptr;
 			auto t = [this](int64_t x) { return std::to_string(double(x) / cfg_.fs).substr(0, 7); };
 			if (skipdbg && !skip_dead && any && gqtor_skipdbg_mark_ > 0) {
@@ -1365,16 +1365,11 @@ void P2Station::gqtor_rx_poll()
 			}
 			if ((skip_dead || skipdbg) && !any && br.corr >= 0.6 && !gqtor_look_capped_ && !gqtor_poll_launch_ && m && !signum::gqtor::is_fsk(*m)) {
 				if (gqtor_dead_base_ == gqtor_snap_base_) {
-					// 1: to the window's end; 2: just past the dead burst's chirp (a window can hold the start of the
-					// next burst, and the chirp search then picked the dead one)
-					const int mode = skip_dead ? skip_dead : skipdbg;
-					const int64_t to = mode == 2 && br.chirp_at >= 0 ? gqtor_snap_base_ + int64_t(br.chirp_at) + int64_t(gqtor_fr_.pre_n)
-					                                                 : gqtor_snap_base_ + gqtor_snap_len_ - samples(0.15);
 					if (skip_dead) {
-						gqtor_rx_fed_ = std::max(gqtor_rx_fed_, to);
+						gqtor_rx_fed_ = std::max(gqtor_rx_fed_, gqtor_snap_base_ + gqtor_snap_len_ - samples(0.15));
 						log("[gqtor] a burst heard but not decoded on two looks: going past it");
 					} else {
-						gqtor_skipdbg_mark_ = to;
+						gqtor_skipdbg_mark_ = gqtor_snap_base_ + gqtor_snap_len_ - samples(0.15);
 						gqtor_skipdbg_chirp_ = br.chirp_at >= 0 ? gqtor_snap_base_ + int64_t(br.chirp_at) : -1;
 						log("[gqtor] skipdbg: would skip from " + t(gqtor_snap_base_) + " to " + t(gqtor_skipdbg_mark_) + " (chirp at " + t(gqtor_skipdbg_chirp_) + ", corr " + std::to_string(br.corr).substr(0, 4) + ")");
 					}

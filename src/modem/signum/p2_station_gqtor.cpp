@@ -1249,6 +1249,8 @@ void P2Station::gqtor_rx_poll()
 		if (br.corr >= 0.4 && br.id != gq_call_rung() && !signum::gqtor::is_fsk_call(br.id)) gqtor_caller_heard_ = true;   // see gqtor_answered_at_
 		bool any = false, delivered = false, heard_failed = false;
 		gqtor_rx_data_seen_ = false;
+		const int64_t acked_before = gqtor_acked_bytes_;
+		const bool waiting_before = gqtor_waiting_;
 		for (const auto &d : br.blocks) {
 			if (!d.ok) continue;
 			if (gqtor_conn_) {
@@ -1262,6 +1264,22 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
+		// A failed probe answered by the peer (2026-12-11, GQTOR_PROBE_NOPROG=1; off by default until measured): the
+		// peer's reply to our burst at the probe rung acknowledged nothing new. It is a late NAK (the peer heard a
+		// burst it could not decode) with lower advice. The reply drives our next burst at once (gqtor_reply_or_defer
+		// below), so the reply timer, where a lost burst is charged, never fires, and the probe rung outranks the
+		// lower advice in gqtor_adapt: the sender resent the whole window at the failed rung until the 25 s
+		// watchdog dropped the link to the floor (simulator, clean 14 dB: 25-75 s lost per run). Charge the loss
+		// here, as the reply timer would have. Only a reply that ended after our burst did: one already on the air
+		// when we keyed says nothing about our burst.
+		{ static const bool noprog = [] { const char *e = std::getenv("GQTOR_PROBE_NOPROG"); return e && std::atoi(e) != 0; }();
+		  if (noprog && any && gqtor_conn_ && waiting_before && gqtor_acked_bytes_ == acked_before && gqtor_estab_
+		      && gqtor_auto() && signum::gqtor::adapt_on() && !gqtor_agreed_.empty()
+		      && gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_
+		      && gqtor_tx_end_ > 0 && gqtor_snap_base_ + int64_t(br.consumed) > gqtor_tx_end_ + samples(1.0)) {
+			  log("[gqtor] adapt: the peer's reply acknowledged nothing of our burst at probe rung " + std::to_string(gqtor_mode_) + ": a lost burst");
+			  gqtor_noack_loss();
+		  } }
 		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); }   // decoded something: not starved, not failing
 		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()
 		         && ![this] { auto fsk = [](int id) { const auto *m = id ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };

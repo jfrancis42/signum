@@ -647,6 +647,7 @@ public:
 	// A burst that lost data steps the length down 2 s (it went straight back to kWindowBurstS until 2026-12-06:
 	// with selective repeat, and the receiver decoding on past a lost block, a longer burst loses no more per
 	// block; it pays the fixed ack and turnaround less often, which on the robust rungs is half of each cycle).
+	void gqtor_noack_loss();                 // a burst of ours drew no ack: loss cap, failure count, probe given up (p2_station_link.cpp)
 	// GQTOR_BURST_RESET=1: the old reset.
 	void gqtor_burst_lost()
 	{

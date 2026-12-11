@@ -457,30 +457,7 @@ void P2Station::handle(const Event &e)
 						gqtor_ok_run_ = 0;
 					} else
 					if (signum::gqtor::adapt_on() && gqtor_auto() && !gqtor_agreed_.empty()) {
-						const int lo = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
-						if (lo != gqtor_mode_) {
-							gqtor_loss_cap_ = lo; gqtor_loss_at_ = gqtor_mode_;
-							// the same rung failing again: twice the clean bursts below it before trying it again
-							if (gqtor_mode_ > 0 && gqtor_mode_ < 64) { int &nd = gqtor_fail_need_[size_t(gqtor_mode_)]; nd = nd < 2 ? 2 : std::min(16, nd * 2); }   // (half bursts: 1, 2, 4, 8 clean bursts)
-							gqtor_fail_ok_ = 0; gqtor_clean_since_loss_ = 0;
-							log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> next burst at rung " + std::to_string(lo) + " or below");
-						}
-						gqtor_ok_run_ = 0;
-						gqtor_burst_lost();
-						if (gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_ && gqtor_probe_good_ >= 2) {
-							log("[gqtor] adapt: a loss at probe rung " + std::to_string(gqtor_mode_) + " after " + std::to_string(gqtor_probe_good_) + " clean bursts: keeping it");
-							gqtor_probe_good_ = 0;
-						} else if (gqtor_probe_rung_ != 0 && signum::gqtor::rung_index(gqtor_mode_) >= signum::gqtor::rung_index(gqtor_probe_rung_)) {
-							gqtor_probe_good_ = 0;
-							const bool above = gqtor_peer_advice_ == 0 || signum::gqtor::rung_index(lo) > signum::gqtor::rung_index(gqtor_peer_advice_);
-							gqtor_probe_rung_ = (lo != gqtor_mode_ && above) ? lo : 0;
-							gqtor_probe_backoff_ = std::min(16, gqtor_probe_backoff_ * 2); gqtor_probe_up_ = false;
-							// GQTOR_PROBE_WD (test, 2026-12-08): a failed probe is an answered question, not a stuck link. Rearm the
-							// watchdog so the fall-back burst gets its full window; otherwise the watchdog fired ~7 s into the
-							// fall-back burst at clean +6 dB and reset the link to the M-FSK floor, then ~100 s to re-climb.
-							if (std::getenv("GQTOR_PROBE_WD") && gqtor_last_progress_ != 0) gqtor_last_progress_ = n_;
-							log("[gqtor] adapt: probe at rung " + std::to_string(gqtor_mode_) + " failed -> probe rung " + std::to_string(gqtor_probe_rung_) + ", next probe after " + std::to_string(3 * gqtor_probe_backoff_) + " clean bursts");
-						}
+						gqtor_noack_loss();
 					} else
 					if (signum::gqtor::adapt_on() && gqtor_retx_run_ >= kGqDrop && gqtor_switch_to_ == 0 && gqtor_rung_trial_until_ <= n_ && n_ >= gqtor_adapt_hold_) {
 						// Two-step, fast: FIRST trouble at a windowed rung -> collapse straight to stop-and-wait (W=1).
@@ -512,6 +489,37 @@ void P2Station::handle(const Event &e)
 		if (e.ref == -20) { gqtor_scan_poll(); break; }                               // the direct-call scanner
 		if (gqtor_active_ || gqtor_switching_) gqtor_rx_poll();
 		break;   // RX only once engaged (master) or a switch is in progress (slave) — never passive detection
+	}
+}
+
+// A burst of ours that drew no acknowledgement: the next burst goes one rung lower (the loss cap), the rung's
+// failure count doubles, bursts shrink, and a probe rung that failed is given up. Called by the reply timer above
+// and, with GQTOR_PROBE_NOPROG, by a peer reply that acknowledged nothing new at the probe rung (gqtor_rx_poll).
+void P2Station::gqtor_noack_loss()
+{
+	const int lo = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
+	if (lo != gqtor_mode_) {
+		gqtor_loss_cap_ = lo; gqtor_loss_at_ = gqtor_mode_;
+		// the same rung failing again: twice the clean bursts below it before trying it again
+		if (gqtor_mode_ > 0 && gqtor_mode_ < 64) { int &nd = gqtor_fail_need_[size_t(gqtor_mode_)]; nd = nd < 2 ? 2 : std::min(16, nd * 2); }   // (half bursts: 1, 2, 4, 8 clean bursts)
+		gqtor_fail_ok_ = 0; gqtor_clean_since_loss_ = 0;
+		log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> next burst at rung " + std::to_string(lo) + " or below");
+	}
+	gqtor_ok_run_ = 0;
+	gqtor_burst_lost();
+	if (gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_ && gqtor_probe_good_ >= 2) {
+		log("[gqtor] adapt: a loss at probe rung " + std::to_string(gqtor_mode_) + " after " + std::to_string(gqtor_probe_good_) + " clean bursts: keeping it");
+		gqtor_probe_good_ = 0;
+	} else if (gqtor_probe_rung_ != 0 && signum::gqtor::rung_index(gqtor_mode_) >= signum::gqtor::rung_index(gqtor_probe_rung_)) {
+		gqtor_probe_good_ = 0;
+		const bool above = gqtor_peer_advice_ == 0 || signum::gqtor::rung_index(lo) > signum::gqtor::rung_index(gqtor_peer_advice_);
+		gqtor_probe_rung_ = (lo != gqtor_mode_ && above) ? lo : 0;
+		gqtor_probe_backoff_ = std::min(16, gqtor_probe_backoff_ * 2); gqtor_probe_up_ = false;
+		// GQTOR_PROBE_WD (test, 2026-12-08): a failed probe is an answered question, not a stuck link. Rearm the
+		// watchdog so the fall-back burst gets its full window; otherwise the watchdog fired ~7 s into the
+		// fall-back burst at clean +6 dB and reset the link to the M-FSK floor, then ~100 s to re-climb.
+		if (std::getenv("GQTOR_PROBE_WD") && gqtor_last_progress_ != 0) gqtor_last_progress_ = n_;
+		log("[gqtor] adapt: probe at rung " + std::to_string(gqtor_mode_) + " failed -> probe rung " + std::to_string(gqtor_probe_rung_) + ", next probe after " + std::to_string(3 * gqtor_probe_backoff_) + " clean bursts");
 	}
 }
 

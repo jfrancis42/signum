@@ -15,7 +15,12 @@ default.
   on the console, or the Post-quantum switch in the GUI's encryption settings. No fallback: if either station
   requires it, both must, or the link ends before any data is sent. Like the existing encryption it is only in
   a build made with `./configure --enable-pqc` (OpenSSL 3.5 or later); the release packages are built without
-  encryption.
+  encryption. Distributions with OpenSSL 3.0 (Ubuntu 24.04, Debian 12) need OpenSSL 3.5 built beside it
+  ([Encryption](encryption.md#post-quantum-encryption-pqc)). Tested on the air bench (2026-12-11, IC-7300 and
+  FT-817 a few feet apart): a first link (hybrid XX) and later links (hybrid IK) over
+  GQTor and over P3, in both directions, 20 lines each, all delivered; the frames on the air carry no plaintext;
+  a station requiring post-quantum against one that does not, either way round, ends the link with nothing sent in
+  clear. The handshake adds about 10-35 s to a link on the bench.
 - **Every encryption setting on every surface.** Plaintext compression is now in the GUI and the settings file;
   `CRYPTO STATUS` and the GUI show whether a link is post-quantum.
 
@@ -27,6 +32,12 @@ default.
 - A failed probe of a faster level answered by the peer's late NAK kept the sender resending at the failed level
   until the 25 s watchdog dropped the link to the floor. It now counts as a lost burst (simulator, clean 14 dB:
   ~15,000 to ~31,000 characters a minute, every run complete). `GQTOR_PROBE_NOPROG=0`: off.
+- After a failed probe the receiver fell ~10 s behind, re-reading the dead burst at every capture cap, and the
+  cap then cut the sender's next burst. A burst heard but not decoded on two looks is now passed over.
+  Simulator, paired seeds: clean 14 dB +20 % (6/6), quiet rural 20 dB +34 %, quiet rural 25 dB +44 %, polar
+  flutter 25 dB +28 % (48 pairs), residential 25 dB unchanged within its spread (36 pairs); no change on the air
+  bench. About 1 skip in 7 passes over audio a later look could have decoded; the net is positive on every
+  channel. `GQTOR_SKIP_DEAD=0`: off.
 - An undecoded burst steps the advice down only once per advice sent (three looks at one burst could drop the
   peer from SL7 to MF5 in 5 s).
 - Carrier sense and the end of a burst are judged by the band's contrast, not only the audio's power (fewer
@@ -46,16 +57,12 @@ minute (SL9), weak path ~7,000 (SL8), both ways at once ~11,000 combined.
   with the same build, settings and frequency offset (~36 Hz). The only change between was a CAT frequency write
   to the FT-817. The cause is not known; it may be in the radio, not in Signum. Calls the other way worked
   throughout, and GQTor on the same path delivered every line in every run.
-- **GQTor, after a failed probe the receiver can fall behind.** A look that decodes nothing keeps its audio for
-  another try, so a dead probe burst is re-read at each capture cap and the receiver ends up ~10 s behind; the
-  cap then cuts the sender's next burst. A fix (`GQTOR_SKIP_DEAD=1`) recovers clean 14 dB in the simulator
-  (~31,000 to ~37,000 characters a minute) but is off until it is shown not to cost on fast-fading channels.
 - **GQTor, two timing races.** A late NAK decided just before the peer's next burst can go out after it with the
   old acknowledgement, and the sender resends its window. A reply dropped because our own burst is on the air is
   not sent again after it.
 - **GQTor under heavy static** (NVIS, noisy urban in the simulator) moves only a fraction of the text: limited by
   decoder time and acknowledgement timing, not the signal. Not yet improved.
-- **The simulator's clean 14 dB figure** is ~31,000 characters a minute, below the ~38,500 measured on 12-06
+- **The simulator's clean 14 dB figure** is ~36,800 characters a minute, below the ~38,500 measured on 12-06
   (traced: see [GQTor](gqtor.md)).
 
 **P3, fixed**

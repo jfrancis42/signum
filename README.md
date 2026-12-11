@@ -39,13 +39,12 @@ two radios with a big attenuator between them, and on the air between
 two radios a few feet apart on a bench (results below), but not yet
 over a real HF path. So you're asking yourself, "Then why the hell
 would Jeff release this when it's barely tested on the air and doesn't
-quite even work right?". That's a
-really good question. Two reasons: 1. FCC Part 97 says a modulation
-has to be publicly available before you can use it on the air. I've
-had my ham license since 1979, and I like it and want to keep
-it. 2. So other people can get a look at the code and give feedback,
-offer PRs, and play with it themselves. 3. There is no reason
-three.
+quite even work right?". That's a really good question. Two reasons:
+1. FCC Part 97.113(a)(4) says a modulation has to be publicly
+available before you can use it on the air. I've had my ham license
+since 1979, and I like it and want to keep it. 2. So other people can
+get a look at the code and give feedback, offer PRs, and play with it
+themselves. 3. There is no reason three.
 
 GQTor is turned off on purpose (you can turn it on yourself in the GUI
 if you want to try it). Feel free to do so. It does work. Mostly. Kind
@@ -322,7 +321,7 @@ radio](docs/md/radio-other.md).
   the on-air bench results see the top of this page): at the same transmit peak power, a 60,000-character text runs at
   ~161,000 characters per minute with a direct GQTor call against P3's ~34,000
   on a clean channel 40 dB below the peak; ~101,000 at 26 dB; ~38,500 against
-  ~21,800 at 14 dB (~31,000 in 2.1.0: see Known issues); quiet rural 20 dB ~31,500 against ~18,400; polar flutter 25 dB
+  ~21,800 at 14 dB (~36,800 in 2.1.0); quiet rural 20 dB ~31,500 against ~18,400; polar flutter 25 dB
   ~20,200 against ~10,400; and the same with the two radios up to 100 Hz apart
   (the receiver measures and removes the offset, to ±150 Hz). Under heavy static
   (NVIS, noisy urban) both modes move only part of the text in 200 s, GQTor at
@@ -505,10 +504,6 @@ affiliated with or supported by him.
   changed but a CAT frequency write to the FT-817. The cause is not
   known and may be in the radio. GQTor on the same path delivered
   every line in every run.
-- **GQTor after a failed probe.** When a try at a faster level fails,
-  the receiver can fall ~10 s behind re-reading the dead burst, and
-  the next burst is cut short. A fix exists (`GQTOR_SKIP_DEAD=1`) but
-  is off until it is shown not to cost on fast-fading channels.
 - **GQTor timing races.** A late NAK can go out just after the peer's
   next burst with an old acknowledgement (the sender then resends), and
   a reply dropped while our own burst is on the air is not sent again.

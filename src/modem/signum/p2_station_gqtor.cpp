@@ -1264,15 +1264,17 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
-		// A failed probe answered by the peer (2026-12-11, GQTOR_PROBE_NOPROG=1; off by default until measured): the
+		// A failed probe answered by the peer (2026-12-11; GQTOR_PROBE_NOPROG=0: off): the
 		// peer's reply to our burst at the probe rung acknowledged nothing new. It is a late NAK (the peer heard a
 		// burst it could not decode) with lower advice. The reply drives our next burst at once (gqtor_reply_or_defer
 		// below), so the reply timer, where a lost burst is charged, never fires, and the probe rung outranks the
 		// lower advice in gqtor_adapt: the sender resent the whole window at the failed rung until the 25 s
 		// watchdog dropped the link to the floor (simulator, clean 14 dB: 25-75 s lost per run). Charge the loss
 		// here, as the reply timer would have. Only a reply that ended after our burst did: one already on the air
-		// when we keyed says nothing about our burst.
-		{ static const bool noprog = [] { const char *e = std::getenv("GQTOR_PROBE_NOPROG"); return e && std::atoi(e) != 0; }();
+		// when we keyed says nothing about our burst. Measured (6 paired seeds, 60,000 chars in 200 s): clean 14 dB
+		// 17,900 -> 31,300 cpm, every run complete; quiet rural 20 dB, in the 3 of 12 runs where it acted: +164 %,
+		// 0, +16 %; never acted on polar flutter 25 dB.
+		{ static const bool noprog = [] { const char *e = std::getenv("GQTOR_PROBE_NOPROG"); return !e || std::atoi(e) != 0; }();
 		  if (noprog && any && gqtor_conn_ && waiting_before && gqtor_acked_bytes_ == acked_before && gqtor_estab_
 		      && gqtor_auto() && signum::gqtor::adapt_on() && !gqtor_agreed_.empty()
 		      && gqtor_probe_rung_ != 0 && gqtor_mode_ == gqtor_probe_rung_

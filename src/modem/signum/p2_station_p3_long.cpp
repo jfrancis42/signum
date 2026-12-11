@@ -182,6 +182,20 @@ void P2Station::fsk_afc_add(int64_t a, int64_t b, const char *what)
 		log("fsk afc " + std::to_string(hz) + " Hz (" + what + "): read at " + std::to_string(p1_df_) + " Hz, " + (fsk_afc_n_ ? std::to_string(fsk_afc_sum_ / fsk_afc_w_) + " Hz so far" : std::string("none so far")) + ": not taken");
 		return;
 	}
+	// Fix 285: as callee, a set-up packet more than 8 Hz from the call's reading means the caller moved its transmit
+	// to us between the two (fix 223: a Signum caller below fix 145's 40 Hz shifts at once on our reply). Averaged,
+	// the two put our receive halfway: on the bench (radios ~36 Hz apart) every P3 link the callee had heard below
+	// 40 Hz started 17-19 Hz off, and P3 then crawled (200 s for 30 lines) or never decoded (set-up timeout,
+	// 2026-12-10). The newer reading is the caller's transmit as it now is: start the average from it. A reference
+	// caller moves its transmit a little each cycle, so its readings agree and nothing changes.
+	// P1_AFC_SETUP_RESTART=0: averaged, as before.
+	{
+		static const bool on = [] { const char *e = std::getenv("P1_AFC_SETUP_RESTART"); return !e || std::atoi(e) != 0; }();
+		if (on && !master_ && std::strcmp(what, "set-up packet") == 0 && fsk_afc_n_ >= 1 && fsk_afc_w_ > 0 && std::fabs(hz - fsk_afc_sum_ / fsk_afc_w_) > 8.0) {
+			log("fsk afc " + std::to_string(hz) + " Hz (set-up packet), " + std::to_string(fsk_afc_sum_ / fsk_afc_w_) + " Hz on the call: the caller moved its transmit; measuring afresh (fix 285)");
+			fsk_afc_n_ = 0; fsk_afc_sum_ = 0; fsk_afc_w_ = 0;
+		}
+	}
 	fsk_afc_n_++;
 	const double w = double(b - a) / cfg_.fs;
 	fsk_afc_sum_ += w * hz; fsk_afc_w_ += w;

@@ -5,6 +5,21 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- **P3 callee's frequency correction (fix 285).** With the radios 33–40 Hz apart, a
+  callee that heard the call below fix 145's 40 Hz did not shift its own transmit,
+  while a Signum caller shifted its own by the full offset at once (fix 223). The
+  callee averaged its call reading (before the caller's shift) with the set-up
+  packet's (after it) and began every P3 link 17–19 Hz off. A set-up packet more than
+  8 Hz from the call's reading now restarts the measurement. A reference caller moves
+  its transmit gradually, so nothing changes against one. Verified on the air bench
+  (the callee now starts at −0.75 Hz instead of +18). `P1_AFC_SETUP_RESTART=0`: the
+  old averaging.
+- **Known: P3 on a weak return path.** On the air bench, P3 calls from the IC-7300
+  to the FT-817 (the FT-817's control signals reach the IC-7300 about 6 dB over the
+  noise) delivered every line in 2 of 5 runs; the others connected and stalled. The
+  same with fixes 283/284 switched off. GQTor on the same path delivered every line
+  in every run.
+
 **P3 link set-up under fast fading** (receive side only: what Signum transmits, and when, is unchanged; P1, P2
 and P3 stay compatible with SCS modems).
 - **The called station's P3 accept read as "P1 only" (fix 283).** Read three bits early, the 12-bit P3 accept

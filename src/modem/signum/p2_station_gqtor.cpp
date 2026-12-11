@@ -1224,6 +1224,26 @@ void P2Station::gqtor_rx_poll()
 			}
 		}
 		gqtor_poll_defers_ = 0;
+		// A look the capture cap launched (no burst end heard for ~10 s) that decoded the first blocks of a burst whose
+		// last decoded block ends at the end of its audio: the burst goes on past the cap, and its later blocks carry
+		// no chirp, so the look after this one found nothing and they were lost. Seen after a failed probe (2026-12-11,
+		// simulator, clean 14 dB, every seed): the receiver re-read the undecodable probe burst look after look, each
+		// moving on ~1.5 s, so its window lagged; the cap then cut the sender's fall-back burst after 3-4 of its 17
+		// blocks, the sender shrank its bursts, and the link spent ~30 s at short bursts. Drop the result and look
+		// again from just before this burst's chirp; the burst end is then heard as usual. A chirp at least 0.3 s in,
+		// so the window always moves on. GQTOR_CAP_SPLIT (A/B).
+		{
+			static const bool on = [] { const char *e = std::getenv("GQTOR_CAP_SPLIT"); return e && std::atoi(e) != 0; }();
+			const auto *m = br.id > 0 ? signum::gqtor::mode(br.id) : nullptr;
+			if (on && gqtor_look_capped_ && m && !signum::gqtor::is_fsk(*m) && br.id != signum::gqtor::kAckId && br.chirp_at > long(samples(0.3))
+			    && std::any_of(br.blocks.begin(), br.blocks.end(), [](const auto &d) { return d.ok; })
+			    && gqtor_snap_len_ - int64_t(br.consumed) < int64_t(gqtor_fr_.frame_body(br.id)) + samples(0.3)) {
+				gqtor_rx_fed_ = gqtor_snap_base_ + int64_t(br.chirp_at) - samples(0.15);
+				log("[gqtor] a capped look cut a burst (chirp at " + std::to_string(double(gqtor_snap_base_ + br.chirp_at) / cfg_.fs) + " s): looking again from its chirp");
+				if (gqtor_active_ || gqtor_switching_) schedule(n_ + samples(0.03), EV_GQTOR_RX, 0, 0);
+				return;
+			}
+		}
 		// A look the capture cap launched (no burst end heard for ~10 s) that found a chirp too late in its audio for
 		// the slowest rung's first block: that burst had only begun. Keep it, from just before its chirp, for the look
 		// at its end, instead of logging it as heard but not decoded (advising a rung down, the panel's error) and

@@ -477,15 +477,17 @@ affiliated with or supported by him.
 
 ### Known issues
 
-- **P3 link set-up under fast fading.** In the simulator, about 3–5 %
-  of P3 links on a polar-flutter channel (25 dB) connect but never
-  finish setting up, and deliver nothing until they time out (~2
-  minutes). Most of these stall at the hand-over from P1 to P3: the
-  caller reads the called station's P3 accept as "P1 only", or the two
-  repeat the set-up without meeting. It affects every P3 link, Signum
+- **P3 link set-up under fast fading.** In the simulator, a few percent
+  of P3 links on a polar-flutter channel (25 dB) used to connect but
+  never finish setting up, delivering nothing until they timed out
+  (~2 minutes). The most common cause, the caller reading the called
+  station's P3 accept as "P1 only", is fixed (receive side only; see
+  the [release history](docs/md/releases.md)). About 1 link in 100
+  still stalls in the same set-up: the caller decodes nothing from the
+  called station's first P3 packets and steps its receive level down
+  while the called station stays put. It affects every P3 link, Signum
   to Signum and Signum to reference units alike, and is not yet seen
-  on the air. A fix needs checking against the reference unit's
-  behaviour first; it is planned for a follow-up release.
+  on the air.
 
 ## The Name
 

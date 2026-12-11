@@ -3,6 +3,30 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+**P3 link set-up under fast fading** (receive side only: what Signum transmits, and when, is unchanged; P1, P2
+and P3 stay compatible with SCS modems).
+- **The called station's P3 accept read as "P1 only" (fix 283).** Read three bits early, the 12-bit P3 accept
+  matches the P1-only answer on 8 of its 9 bits. Under flutter the caller took that misreading (score 0.76–0.79,
+  22–39 ms ahead of where this callee's clear answers had landed) and set up P1 while the called station set up
+  P3: connected, nothing delivered, a timeout after ~2 minutes. A weak answer (score under 0.95) more than 12 ms
+  off this callee's clear answers is now not taken; the call goes on and the next answer is read. Real answers
+  land within 6 ms. Simulator, polar flutter 25 dB, offsets 0/±100 Hz: the mismatch in 9 of 192 links before,
+  0 of 192 after. A P1-only callee is still recognised (its answers are clear ones). `P1_TRACK_GATE=0`: as before.
+- **Our request for long packets lost (fix 284).** When the sender misses our R and repeats the packet, the
+  repeat is answered R again, and that R turns the sender to long packets. Signum had taken the repeat as "R not
+  taken" and went on expecting short packets: the two ends then disagreed for the rest of the link (the receiver
+  stepping its level down, the sender sending long packets nobody read). The switch now stays pending, both packet
+  lengths are looked for. Checked against the reference unit's firmware on the emulator with the first R
+  suppressed (`P3_TEST_R_MUTE=1`): the unit repeats, takes the second R and goes to long packets; with fix 284
+  Signum follows, without it Signum asks for SL5, SL4, SL3 while the unit sends long packets. `P3_R_REPEAT_KEEP=0`:
+  as before.
+- Together, simulator, polar flutter 25 dB, 0/±100 Hz, 192 links per arm: links that connected and delivered
+  nothing 12 before, 2 after. Calls to a P1-only station (24 links per arm) unchanged.
+- Still open: about 1 P3 link in 100 under polar flutter 25 dB stalls with the caller decoding none of the
+  called station's first P3 packets ([known issues](../../README.md#known-issues)).
+
 ## 2.0.0 (2026-12-10)
 
 **GQTor, a fourth mode for Signum-to-Signum links (ALPHA, off by default).** Everything in 2.0.0-pre1 below,

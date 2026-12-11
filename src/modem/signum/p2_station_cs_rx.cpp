@@ -520,6 +520,10 @@ void P2Station::on_reply(int64_t ref, int arg)
 	else if (p3_) cs = find_psk_cs(exp, start, kind == 1 ? 2 : 1);
 	else { cs = reply_cs(rr); start = rr.start; }
 	cs = test_csfault(cs);
+	// Test hook (fix 284): P3_TEST_R_DEAF=N, our P3 sender takes the first N R's it reads as nothing heard (the
+	// receiver's R lost: we repeat the packet), to see what the receiver answers next.
+	static int r_deaf = std::getenv("P3_TEST_R_DEAF") ? std::atoi(std::getenv("P3_TEST_R_DEAF")) : 0;
+	if (r_deaf > 0 && p3_ && cs == p2arq::CS_R) { r_deaf--; log("test: R read as nothing heard"); cs = p2arq::CS_NONE; }
 	next_start_ = ref + samples(kind == 1 ? lcyc_s() : cyc_s());
 	// Long cycle: the receiver keeps its own 3.75 s grid (slightly fast
 	// against ours, ~2 samples per cycle) and does not follow us; the

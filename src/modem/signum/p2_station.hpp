@@ -2259,6 +2259,7 @@ private:
 	// may not have read them (a slip test channel, 36/30/10 ms: it stayed at SL6 while we looked at 4/3).
 	int p3_last_ok_level_ = 0;
 	bool p3_t_untaken_ = false;
+	static bool p3_diag() { static const bool v = std::getenv("P3_SU_DIAG") != nullptr; return v; }   // dev: each P3 level decode's sync timing and score (stderr)
 	static bool p3_su_neighbour() { static const bool v = [] { const char *e = std::getenv("P3_SU_NEIGHBOUR"); return !e || std::atoi(e) != 0; }(); return v; }                      // fix 219: this decode came above the level our T asked for
 	// slot: the packet's (the CPU fallback is decided once per packet); trimmed: set when it left levels out.
 	std::vector<int> p3_levels_now(int64_t slot, bool *trimmed = nullptr) const;

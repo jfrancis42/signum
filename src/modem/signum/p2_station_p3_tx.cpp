@@ -922,6 +922,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 						if (rr.ok && (rr.info[p3::kDataBytes] & 3) == mq_cnt) { r.r = rr; r.ok = true; r.marq = int(st.size()) + 1; }
 					}
 				}
+				if (p3_diag()) std::fprintf(stderr, "P3 diag: SL5 %s, sync %.2f ms from the slot, header %.3f\n", r.ok ? "ok" : "failed", (sy.s5.tb - base) / fs * 1000.0, sy.s5.hb.score);
 				return r;
 			}
 			const bool want = l == mq_lv && !std::getenv("P3_NO_MARQ");
@@ -944,6 +945,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 					}
 				}
 			}
+			if (p3_diag()) std::fprintf(stderr, "P3 diag: SL%d %s, sync %.2f ms from the slot, fit %.3f\n", l, q.ok ? "ok" : "failed", (sy.s.t - base) / fs * 1000.0, sy.s.r);
 			if (!q.ok) return r;
 			r.ok = true;
 			r.agree = q.agree;

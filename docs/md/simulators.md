@@ -248,6 +248,16 @@ of 12. Results with P3 under flutter and an offset from before this date underst
 `P3_SIM_LATE_LOOK=1` restores the old simulator behaviour. Still failing: polar flutter
 at +100 Hz, P1 call set-up (2 of 4 runs never got past it).
 
+The P1 caller's early read of an answer (fix 78) runs in real time only, so over the FIFO link
+the misreading it guards against (the called station's P3 accept read three bits early, as
+"P1 only") reached the caller in the simulator; fix 283 (2026-12-10) guards both paths.
+
+**A seed does not make a run repeatable.** `--seed` fixes the channel, but the two stations
+start at slightly different moments against it, so the same seed and offset can connect at
+4 s in one run and fail at 120 s in the next (polar flutter 25 dB: one build, the same 96
+seed/offset pairs twice, 3 and 9 links that connected and delivered nothing). Compare arms by counts over
+many links run the same way, never seed by seed.
+
 The lookahead matters whenever the channel fades: the fading needs the
 signal's quadrature part, which needs a few milliseconds of signal *after*
 each sample. Without it (`--lookahead 0`, the behaviour before 2026-12-05)

@@ -860,6 +860,25 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 		log("p1 reply " + std::to_string(code) + " at +" + std::to_string(double(at - ref) / cfg_.fs) + " s after our first bit");
 	const int64_t next = ref + samples(cyc_s());
 	if (sc < 0.75) code = 0;
+	// Fix 283: a weak answer (< 0.95) away from where this callee's clear answers came is not taken.
+	// The callee answers at a fixed time after our first bit; its clear answers (fix 207's track, all
+	// 1.00 in the simulator) lie within ~5 ms of each other. A P3-accept read about three bits early
+	// matches CS1 on 8 of 9 bits (and the P2-accept nearly as well): simulator, polar flutter 25 dB,
+	// 96 links: every weak CS1 / P2-accept read 22-39 ms before the track at 0.76-0.79, every real
+	// answer within 6 ms of it. At 100 Bd that CS1 is "P1 only": the caller set up a P1 link while
+	// the callee had set up P3, and neither ever read the other again (connected, nothing delivered).
+	// Fix 78's early rule catches such a read in real time only (not on a FIFO link) and only when
+	// early. Receive-only; a real answer off the track is taken at the callee's next answer.
+	// P1_TRACK_GATE=0: off.
+	static const bool trk_gate = !(std::getenv("P1_TRACK_GATE") && std::atoi(std::getenv("P1_TRACK_GATE")) == 0);
+	if (trk_gate && code && sc < 0.95 && !late_hit && p1_trk_n_ >= 1) {
+		const double dms = 1000.0 * (double(at - ref) - p1_trk_sum_ / p1_trk_n_) / cfg_.fs;
+		if (std::fabs(dms) > 12.0) {
+			log("p1 reply " + std::to_string(code) + " score " + std::to_string(sc) + " " + std::to_string(int(std::lround(dms))) +
+			    " ms from this callee's clear answers: not taken (fix 283)");
+			code = 0;
+		}
+	}
 	if (code) fsk_afc_add(at + samples(0.005), at + 12 * 96 - samples(0.005), "P1 reply");
 	if (code && sc >= 0.95 && !late_hit) { const double d = double(at - ref); p1_trk_n_++; p1_trk_sum_ += d; p1_trk_lo_ = std::min(p1_trk_lo_, d); p1_trk_hi_ = std::max(p1_trk_hi_, d); }   // fix 207
 	// Fix 78: a weak reply (< 0.95) earlier than any callee can answer is

@@ -384,7 +384,12 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			p3_rx_long_ = !p3_rx_long_; p3_r_pending_ = true; p3_long_good_ = 0;
 			ack_phase_ = 1; last_ack_cs_ = p2arq::CS_R; rx_fails_ = 0; rx_good_ = 0;
 			log(std::string("P3: asking for ") + (p3_rx_long_ ? "long" : "short") + " packets (R) at level " + std::to_string(p3_rx_level_));
-			send_cs(p2arq::CS_R, at);
+			// Test hook (fix 284): P3_TEST_R_MUTE=N, our first N R requests to long packets not sent (as if the
+			// sender had not read them: it repeats the packet).
+			static int r_mute = std::getenv("P3_TEST_R_MUTE") ? std::atoi(std::getenv("P3_TEST_R_MUTE")) : 0;
+			// (the control-signal phase alternation still steps, as for a signal lost on the air)
+			if (r_mute > 0 && p3_rx_long_) { r_mute--; psk_swap_ = !psk_swap_; last_tx_cs_ = p2arq::CS_R; log("test: our R not sent"); }
+			else send_cs(p2arq::CS_R, at);
 			schedule_p3_rx(next, true);
 			return;
 		}
@@ -1024,7 +1029,23 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 				r.hscore = 1;
 			}
 		}
-		if (p3_rx_long_) {
+		// Fix 284: our R (to long packets) not read: the sender repeats the short packet we answered with R. That
+		// repeat is answered R again (the acknowledgement it missed), so the switch is still pending: both looks
+		// stay. Taken for "R not taken", we went on expecting short packets while the R we sent again turned the
+		// sender to long ones: simulator, polar flutter 25 dB (connected, 5 % delivered, T and R for 150 s, the
+		// sender long, we short). A new short packet is still "R not taken" (the sender read our R as an
+		// acknowledgement). What we send is unchanged. P3_R_REPEAT_KEEP=0: as before.
+		static const bool r_rep_keep = !(std::getenv("P3_R_REPEAT_KEEP") && std::atoi(std::getenv("P3_R_REPEAT_KEEP")) == 0);
+		bool r_repeat = false;
+		if (p3_rx_long_ && p3_r_pending_ && r.ok && r_rep_keep) {
+			const uint8_t *pd0 = r.lvdata.empty() ? r.r.info : r.lvdata.data();
+			const int pn0 = r.lvdata.empty() ? p3::level_data_bytes(int(r.hscore)) : int(r.lvdata.size());
+			r_repeat = !p3_fresh(r.r.info[p3::kDataBytes] & 3, int(r.hscore), pd0, pn0);
+		}
+		if (r_repeat) {
+			log("P3: our R not read: the sender repeated the packet; R again, the switch to long packets still pending (fix 284)");
+			drop_long_looks(exp);                      // (this slot held a short packet; the next slot gets both looks)
+		} else if (p3_rx_long_) {
 			if (!r.ok) return;                         // a long packet is still on the air: its own look answers
 			log(p3_r_pending_ ? "P3: R not taken, the sender stayed on short packets" : "P3: the sender went back to short packets");
 			p3_rx_long_ = false; p3_r_pending_ = false;

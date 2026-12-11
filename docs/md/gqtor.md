@@ -753,15 +753,6 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   decoded nothing for 25 s from a peer that was sending it data now listens at
   the floor too; before, it kept expecting OFDM, ran no M-FSK looks, and dropped
   the live link (`GQTOR_RX_FOLLOW=0`: off).
-- **A level that keeps failing waits longer.** After a lost burst the next goes
-  one level lower and one acknowledged burst lifts that cap, but each level keeps
-  its own count: every loss there doubles the clean bursts needed below it before
-  it is tried again (1, 2, 4, up to 8), and every clean burst at it takes off only
-  half a burst, so a level that fails half the time is tried ever less often and
-  one that fails one burst in ten comes back to normal. The count holds however the level
-  is reached: after the receiver's advice too, a level is used only once it has
-  had its count of clean bursts since the sender's last loss. The weak bench path ping-ponged SL7 → SL6 → SL7 on nearly every burst
-  (`GQTOR_FAIL_BACKOFF=0`: lift after one burst).
 - **Into the M-FSK floor on a second loss.** A burst at the lowest OFDM level
   that gets no reply is sent once more there before the next burst drops to an
   M-FSK level, unless the peer is advising an M-FSK level itself. One missed
@@ -833,6 +824,11 @@ change to the ladder moved every rung's noise by 1–2 dB and confounded A/B
 comparisons. The earlier tables below are on `--snr`, and on the old channel.
 
 **Measured and not adopted** (all switchable, all off; three seeds each, 2026-12-06):
+- `GQTOR_FAIL_BACKOFF=1` (a level that keeps failing waits longer: each loss
+  doubles the clean bursts needed below it before it is tried again, 1 to 8): on
+  the air, on the weak bench path, alternating runs of 60 lines, off ~5,200
+  characters/min, on ~1,200 (2026-12-10). The lower levels lost bursts too, so
+  holding the sender there only cost speed.
 - `GQTOR_NAK=1` (answer at once when a burst's preamble is heard but nothing
   decodes): clean 14 dB 35,600 -> 9,100 characters/min; a false NAK costs a cycle.
 - `GQTOR_NOACK_SAME=1` (resend the first unacknowledged burst at the same rung):

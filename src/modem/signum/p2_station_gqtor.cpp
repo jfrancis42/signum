@@ -279,7 +279,7 @@ void P2Station::gqtor_adapt()
 		// Each rung's failure count holds too, not only through the loss cap: a loss at a LOWER rung replaced the cap,
 		// and when that lifted the advice put us straight back on the rung that had failed three times (2026-12-10).
 		// A rung above ours is used only after its count of clean bursts since our last loss.
-		{ static const bool fail_bo = [] { const char *e = std::getenv("GQTOR_FAIL_BACKOFF"); return !e || std::atoi(e) != 0; }();
+		{ static const bool fail_bo = [] { const char *e = std::getenv("GQTOR_FAIL_BACKOFF"); return e && std::atoi(e) != 0; }();   // OFF by default: A/B 2026-12-10 on the weak bench path, 60 lines x 3 pairs: off ~5,200 cpm, on ~1,200
 		  while (fail_bo && to > 0 && to < 64 && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_mode_)
 		         && (gqtor_fail_need_[size_t(to)] + 1) / 2 > gqtor_clean_since_loss_) {
 			  const int lo = signum::gqtor::next_rung(gqtor_ladder(), to, -1);
@@ -961,7 +961,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			// 8: doubled at each new loss there, halved by each clean burst at it). The weak bench path ping-ponged
 			// SL7 -> SL6 -> SL7 on nearly every burst, a lost SL7 burst and a reply timer each time (2026-12-10).
 			// GQTOR_FAIL_BACKOFF=0: lift after one burst, as before.
-			static const bool fail_bo = [] { const char *e = std::getenv("GQTOR_FAIL_BACKOFF"); return !e || std::atoi(e) != 0; }();
+			static const bool fail_bo = [] { const char *e = std::getenv("GQTOR_FAIL_BACKOFF"); return e && std::atoi(e) != 0; }();   // OFF by default: A/B 2026-12-10 on the weak bench path, 60 lines x 3 pairs: off ~5,200 cpm, on ~1,200
 			// (per rung: one memory shared by all rungs reset SL7's count whenever SL6 lost a burst, 2026-12-10)
 			if (gqtor_mode_ > 0 && gqtor_mode_ < 64) { int &nd = gqtor_fail_need_[size_t(gqtor_mode_)]; if (nd > 0) nd--; }   // a clean burst at a rung takes half a burst off
 			gqtor_clean_since_loss_++;

@@ -1210,6 +1210,25 @@ void P2Station::gqtor_rx_poll()
 			}
 		}
 		gqtor_poll_defers_ = 0;
+		// A look the capture cap launched (no burst end heard for ~10 s) that found a chirp too late in its audio for
+		// the slowest rung's first block: that burst had only begun. Keep it, from just before its chirp, for the look
+		// at its end, instead of logging it as heard but not decoded (advising a rung down, the panel's error) and
+		// consuming the chirp, which lost the burst unless an M-FSK candidate's keep happened to hold it (bench
+		// 2026-12-10, N0GQ-1, replayed with tools/gqtor-replay). GQTOR_CAP_INCOMPLETE=0: off.
+		{
+			static const bool on = [] { const char *e = std::getenv("GQTOR_CAP_INCOMPLETE"); return !e || std::atoi(e) != 0; }();
+			const bool none = std::none_of(br.blocks.begin(), br.blocks.end(), [](const auto &d) { return d.ok; });
+			if (on && gqtor_look_capped_ && none && br.chirp_at >= 0 && gqtor_auto() && !gqtor_agreed_.empty()) {
+				int64_t maxb = 0;
+				for (int id : gqtor_agreed_) if (!signum::gqtor::mf_number(id)) maxb = std::max<int64_t>(maxb, gqtor_fr_.frame_body_max(id));
+				if (gqtor_snap_len_ - (int64_t(br.chirp_at) + gqtor_fr_.pre_n) < maxb) {
+					gqtor_rx_fed_ = gqtor_snap_base_ + std::max<int64_t>(0, int64_t(br.chirp_at) - samples(0.15));
+					if (std::getenv("GQTOR_RXDBG")) log("[gqtor] rxdbg: capped look ends inside a burst (chirp at " + std::to_string(double(gqtor_snap_base_ + br.chirp_at) / cfg_.fs) + " s): kept for the next look");
+					if (gqtor_active_ || gqtor_switching_) schedule(n_ + samples(0.03), EV_GQTOR_RX, 0, 0);
+					return;
+				}
+			}
+		}
 		static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id) + " lines " + std::to_string(br.lines) + " pattern " + [&br] { std::string p; for (const auto &d : br.blocks) { if (d.idx < 0) continue; while (int(p.size()) < d.idx) p += '0'; p += '1'; } return p; }()); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
@@ -1520,6 +1539,16 @@ void P2Station::gqtor_rx_poll()
 			// tail back at the floor => the sender's burst ended. And there was a burst: above the floor by more than
 			// the window's noise varies (in noise alone the test fired every few tens of ms, each a wasted decode)
 			burst_done = (pall > std::max(1e-9, 0.15 * floor_p)) && (ptail < 0.09 * pall);
+			// ... judged also by the burst's band against the band outside it (BurstContrast: a radio's AGC holds the
+			// audio's power, and the test above fired inside bursts, one block before their end, or never after a long
+			// one; bench 2026-12-10, N0GQ-1): still on, the burst is not over; back at the noise with the tail quiet,
+			// it is, however little the window's mean stands over the floor. Can't tell: the test above alone. Not at
+			// an M-FSK floor rung (its looks are timed). GQTOR_BURST_CONTRAST=0: off.
+			if (fsk_len == 0 && signum::gqtor::burst_contrast_on()) {
+				const int st = gqtor_contrast_.state([this](int64_t i) { return raw_[size_t(i & (kRing - 1))]; }, gqtor_rx_fed_, tail0, n_, gqtor_snap_base_ + gqtor_snap_len_);
+				if (st > 0) burst_done = false;
+				else if (st < 0 && ptail < 0.09 * std::max(pall, 0.0)) burst_done = true;
+			}
 		}
 		// A transmission is one chirp + at most W blocks (the ARQ send window), then the sender stops to listen
 		// (half-duplex). The burst is therefore certainly complete once chirp + W blocks are buffered, so decode
@@ -1535,6 +1564,7 @@ void P2Station::gqtor_rx_poll()
 		if (avail >= need && (burst_done || (cap && n_ >= gqtor_poll_hold_))) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			gqtor_poll_launch_ = !burst_done && fsk_len > 0; gqtor_snap_len_ = cnt;
+			gqtor_look_capped_ = !burst_done && fsk_len == 0;
 			static const bool rxdbg2 = std::getenv("GQTOR_RXDBG") != nullptr;
 			if (rxdbg2) log("[gqtor] rxdbg: launch from " + std::to_string(double(from) / cfg_.fs) + " s, " + std::to_string(double(cnt) / cfg_.fs) + " s of audio, " + (burst_done ? "tail quiet" : "cap") + ", window " + std::to_string(win) + ", floor " + std::to_string(gqtor_dbg_floor_) + " pall " + std::to_string(gqtor_dbg_pall_) + " ptail " + std::to_string(gqtor_dbg_ptail_));
 			std::vector<float> snap(size_t(cnt), 0.0f);

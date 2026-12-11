@@ -104,6 +104,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"encryption-wait", StartOpt::NUM, 10, 600, nullptr},
 	    {"encryption-compression", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"encryption-pq", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"plaintext-compression", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"pad-dir", StartOpt::PATH, 0, 0, nullptr},
 #endif

@@ -154,7 +154,7 @@ std::string LinkCrypto::status_json() const
 	if (peer_caps_.valid) j += ",\"peer\":{\"product\":" + q(peer_caps_.product) + ",\"version\":" + q(peer_caps_.version) + "}";
 	else j += ",\"peer\":null";
 	j += ",\"features\":[" + features_json() + "]";
-	j += ",\"pattern\":" + q(pattern_) + ",\"mode\":" + q(mode_text_) + ",\"sas\":" + q(sas_) + ",\"peer_fingerprint\":" + q(peer_fp_) +
+	j += ",\"pattern\":" + q(pattern_) + ",\"pq\":" + std::string(agreement_.pq ? "true" : "false") + ",\"mode\":" + q(mode_text_) + ",\"sas\":" + q(sas_) + ",\"peer_fingerprint\":" + q(peer_fp_) +
 	     ",\"peer_verified\":" + std::string(peer_verified_ ? "true" : "false") + ",\"peer_key\":" + q(peer_key_note_) + ",\"psk\":" + q(psk_name_);
 	if (!last_fail_reason_.empty()) j += ",\"last_failed\":{\"call\":" + q(last_fail_call_) + ",\"reason\":" + q(last_fail_reason_) + "}";
 	else j += ",\"last_failed\":null";

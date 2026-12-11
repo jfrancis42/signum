@@ -472,6 +472,7 @@ encryption on a station whose key matters.
 | `CRYPTO TRUST [ENCRYPT] STORED\|TOFU\|VERIFIED` | encryption's first-contact policy: tofu (default) / stored keys only / verified keys only |
 | `CRYPTO TRUST VERIFY STORED\|TOFU\|VERIFIED` | verify's: stored (default) / tofu / verified |
 | `CRYPTO COMPRESS ON\|OFF` | compress the records before encrypting (default on; from the next link) |
+| `CRYPTO PLAINCOMPRESS ON\|OFF` | compress a plain (unencrypted) Signum-to-Signum link too (ALPHA; default off; from the next link) |
 | `CRYPTO PQ ON\|OFF` | require post-quantum (hybrid ML-KEM-768) encryption (a `--enable-pqc` build; default off; from the next link) |
 | `CRYPTO WAIT S` | the capability record and the handshake each at most S s (10-600) |
 | `CRYPTO KEYGEN [FORCE]` | make the key pair (FORCE replaces it) |
@@ -517,6 +518,9 @@ falls back to clear text. The controls:
   encryption off (verify stays as it is); enabled only while one is stored ("stored" / "not given yet" beside it). The
   next On asks for the phrase again.
 - **Compression: On / Off** (`--encryption-compression`), from the next link. Default on.
+- **Plaintext compression: On / Off** (`--plaintext-compression`, ALPHA), from the next link. Default off.
+- **Post-quantum: Required / Off** (`--encryption-pq`), from the next link. Default off. Shown only in a build
+  made with `./configure --enable-pqc`; the link status then reads `Noise IK + ML-KEM-768 (post-quantum)`.
 - **Trust (encryption): Stored only / First contact / Verified only** (`--encryption-trust stored|tofu|verified`, default first contact).
 - **Trust (verify): Stored only / First contact / Verified only** (`--verify-trust`, default stored only).
 - **Set-up timeout (s)** (`--encryption-wait`, 10-600, default 60).

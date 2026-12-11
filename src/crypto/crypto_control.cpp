@@ -134,7 +134,11 @@ std::string CryptoControl::command_(const std::string &arg_in)
 	auto res = [&](const std::string &e, const std::string &good) { return e.empty() ? ok(good) : err(e); };
 	auto crlf = [](std::string t) { std::string o; for (char c : t) { if (c == '\n') o += "\r\n"; else o += c; } return o; };
 	if (s0 == "STATUS") {
-		std::string t = ok(std::string("encryption ") + (cfg.on ? "ON" : cfg.otp ? "off, OTP (one-time pad) ON" : cfg.verify ? "off, identity check (verify) ON" : "off") + ", sign " + (cfg.sign ? "on" : "off") + ", trust " + trust_name(cfg.trust) + " (encryption) / " + trust_name(cfg.vtrust) + " (verify), wait " + std::to_string(int(cfg.wait_s)) + " s, compression " + (cfg.compress ? "on" : "off") + ", plaintext-compression " + (cfg.compress_plain ? "on" : "off") + ", keys in " + keys.dir() + (cfg.otp ? ", pads in " + otp::pads_root(cfg.pad_dir) : ""));
+		std::string t = ok(std::string("encryption ") + (cfg.on ? "ON" : cfg.otp ? "off, OTP (one-time pad) ON" : cfg.verify ? "off, identity check (verify) ON" : "off") + ", sign " + (cfg.sign ? "on" : "off") + ", trust " + trust_name(cfg.trust) + " (encryption) / " + trust_name(cfg.vtrust) + " (verify), wait " + std::to_string(int(cfg.wait_s)) + " s, compression " + (cfg.compress ? "on" : "off") + ", plaintext-compression " + (cfg.compress_plain ? "on" : "off") +
+#ifdef SIGNUM_PQC
+		                             ", post-quantum " + (cfg.pq ? "REQUIRED" : "off") +
+#endif
+		                             ", keys in " + keys.dir() + (cfg.otp ? ", pads in " + otp::pads_root(cfg.pad_dir) : ""));
 		t += ok("link: " + link.status_line());
 		t += ok(keys.has_key() ? "this station's key: " + fingerprint(keys.me().pub) : std::string("this station has no key pair (CRYPTO KEYGEN)"));
 		t += ok(std::to_string(keys.peers().size()) + " known stations, " + std::to_string(keys.received().size()) + " keys received over the air waiting, " + std::to_string(keys.psks().size()) + " pre-shared keys");

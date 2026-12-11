@@ -719,6 +719,8 @@ body:not(.crypto) .crypto-only { display: none !important; }
           <div class="hint">NOT-AMATEUR, given once, is kept in the settings file so that encryption and its options can be turned on and off without typing it again; withdrawing it also turns encryption off · <span class="now" id="n_cr_ack"></span></div>
           <div class="k">Compression</div><div class="seg" id="cr_comp" data-opt="--encryption-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">compress before encrypting (zstd with an English dictionary), used when both Signums have it on; default on; from the next link</div>
+          <div class="k">Plaintext compression</div><div class="seg" id="cr_pcomp" data-opt="--plaintext-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint">ALPHA: compress a plain (unencrypted) Signum-to-Signum link too (zstd with the English dictionary); a station that is not a Signum gets plain text after a short wait; default off; from the next link</div>
           <div class="k" id="cr_pq_k">Post-quantum</div><div class="seg" id="cr_pq" data-opt="--encryption-pq"><button data-v="1">Required</button><button data-v="0">Off</button></div>
           <div class="hint" id="cr_pq_h">require the hybrid post-quantum key exchange (X25519 + ML-KEM-768): both stations must, or the link ends, never a fallback; a longer connect; default off; from the next link. Only in a build made with ./configure --enable-pqc</div>
           <div class="k">Trust (encryption)</div><div class="seg" id="cr_trust" data-opt="--encryption-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
@@ -1852,7 +1854,7 @@ $("#c_keep").onclick = () => {                    // the live settings that have
     "tx-gain": d(+st.tx_gain, 0), "max-key": d(st.max_key, 90), "pduplex": st.pduplex ? "on" : null, "pdtimer": d(st.pdtimer, 12),
     "gqtor-call": st.gqcall === undefined ? null : d(["off", "known", "always", "only"][st.gqcall], "known")};
   if (crBuilt && cr) Object.assign(o, {"encryption-trust": d(cr.trust, "tofu"), "encryption-wait": d(cr.wait_s, 60),
-    "encryption-compression": cr.compress === false ? "off" : null, "encryption-pq": cr.pq ? "on" : null, "verify-trust": d(cr.verify_trust || "stored", "stored"), "sign": cr.sign ? "on" : null});
+    "encryption-compression": cr.compress === false ? "off" : null, "encryption-pq": cr.pq ? "on" : null, "plaintext-compression": cr.compress_plain ? "on" : null, "verify-trust": d(cr.verify_trust || "stored", "stored"), "sign": cr.sign ? "on" : null});
   startSet(o); $("#c_keepmsg").textContent = "kept: the next start begins with these";
   setTimeout(() => $("#c_keepmsg").textContent = "", 4000);
 };
@@ -2027,6 +2029,7 @@ document.querySelectorAll("#s_encryption button").forEach(b => b.onclick = () =>
 document.querySelectorAll("#cr_sign button").forEach(b => b.onclick = () => crReq("set", {sign: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "sign on: in verify mode every record carries a tag (from the next link)" : "sign off: the identity is checked at link start only (from the next link)")));
 document.querySelectorAll("#cr_vtrust button").forEach(b => b.onclick = () => crReq("set", {verify_trust: b.dataset.v}, crAct("cr_msg", "trust (verify): " + {stored: "only stored keys", tofu: "first contact allowed", verified: "only verified keys"}[b.dataset.v])));
 D("cr_ackoff").onclick = () => crReq("ack_withdraw", {}, crAct("cr_msg", "acknowledgement withdrawn, encryption off: turning it on asks for NOT-AMATEUR again"));
+document.querySelectorAll("#cr_pcomp button").forEach(b => b.onclick = () => crReq("set", {compress_plain: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "plaintext compression on (ALPHA; from the next link)" : "plaintext compression off (from the next link)")));
 document.querySelectorAll("#cr_pq button").forEach(b => b.onclick = () => crReq("set", {pq: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "post-quantum required (from the next link)" : "post-quantum off (from the next link)")));
 document.querySelectorAll("#cr_comp button").forEach(b => b.onclick = () => crReq("set", {compress: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "compression on (from the next link)" : "compression off (from the next link)")));
 document.querySelectorAll("#cr_trust button").forEach(b => b.onclick = () => crReq("set", {trust: b.dataset.v}, crAct("cr_msg", "trust (encryption): " + {stored: "only stored keys", tofu: "first contact allowed", verified: "only verified keys"}[b.dataset.v])));
@@ -2150,7 +2153,7 @@ function crCard() {
   if (otp && l.state === "secure")
     crSet("crs_method", esc(`one-time pad ${o.pad || ""}`) + ` · <span class="${otpPct <= 10 ? "warn-t" : ""}">${otpPct}% pad left</span>` + (comp && comp.agreed ? esc(" · compression " + comp.agreed) : ""),
       "one-time-pad encryption (information-theoretically secure); the link ends when the pad runs out, never clear text");
-  else crSet("crs_method", l.pattern ? esc(`Noise ${l.pattern} · ${l.mode || ""}`) + (vlink ? esc(l.signed ? " · every record signed" : " · checked at link start only") : comp && comp.agreed ? esc(" · compression " + comp.agreed) : "") : dash,
+  else crSet("crs_method", l.pattern ? esc(`Noise ${l.pattern}${l.pq ? " + ML-KEM-768 (post-quantum)" : ""} · ${l.mode || ""}`) + (vlink ? esc(l.signed ? " · every record signed" : " · checked at link start only") : comp && comp.agreed ? esc(" · compression " + comp.agreed) : "") : dash,
     vlink ? (l.signed ? "identity check, data in clear; every record carries an authentication tag (a bad tag ends the link)" : "identity check, data in clear; checked at link start only: a station taking the link over after the check is NOT detected") : comp && comp.why ? "compression: " + comp.why : "");
   crSet("crs_sas", l.sas ? `<span class="fp">${esc(l.sas)}</span>` : otp && l.state === "secure" ? '<span class="muted">pad possession is the authentication (no SAS)</span>' : dash, l.sas ? "compare these digits with the other operator by voice on another channel: equal at both ends only if no one sat in the middle" : "");
   crSet("crs_key", l.peer_fingerprint ? `<span class="fp" style="font-size:12px">${esc(l.peer_fingerprint)}</span> ` + (l.peer_verified ? '<span class="ok-t">verified</span>' : '<span class="warn-t">NOT verified</span>') : dash, l.peer_key || "");
@@ -2179,7 +2182,7 @@ function crLampStates(c) {                        // {arm, key, sec, ver}: [colo
   const l = c.link || {}, st = l.state || "idle", call = l.call || "the other station", rc = c.received || [], nr = rc.length;
   const otp = c.protection === "otp", o = l.otp || {};
   const otpPct = otp && o.pad_bytes ? Math.round((o.tx_remaining || 0) * 200 / o.pad_bytes) : 0;
-  const how = otp ? "" : l.pattern ? ` (Noise ${l.pattern}${l.mode ? ", " + l.mode : ""})` : "";
+  const how = otp ? "" : l.pattern ? ` (Noise ${l.pattern}${l.pq ? " + ML-KEM-768, post-quantum" : ""}${l.mode ? ", " + l.mode : ""})` : "";
   const waiting = nr ? `${nr} public key${nr > 1 ? "s" : ""} received over the air ${nr > 1 ? "wait" : "waits"} for review on the Configure tab (${rc.map(r => r.call).join(", ")}): not trusted until accepted.` : "";
   const nokeys = !c.have_key && !(c.psks || []).length;
   const tn = t => ({stored: "stored keys only", tofu: "first contact allowed", verified: "verified keys only"}[t] || t);
@@ -2230,7 +2233,7 @@ D("crs_replace").onclick = crReplaceDlg;
 function showCrypto(c) {
   cr = c; if (!c) return;
   D("cr_warning").textContent = c.warning || ""; D("cr_notcomp").textContent = c.not_compatible || ""; D("cr_noplain").textContent = c.no_plain || "";
-  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0);
+  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0); segSet("cr_pcomp", c.compress_plain ? 1 : 0);
   for (const id of ["cr_pq_k", "cr_pq", "cr_pq_h"]) { const e = D(id); if (e) e.style.display = c.pq_available ? "" : "none"; } segSet("cr_trust", c.trust);
   segSet("cr_sign", c.sign ? 1 : 0); segSet("cr_vtrust", c.verify_trust || "stored");
   if (document.activeElement !== D("cr_wait")) D("cr_wait").value = c.wait_s;

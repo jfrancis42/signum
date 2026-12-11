@@ -440,7 +440,7 @@ reference firmware's own speed rules, and the FSK level follows the PSK level.
 describes every control): the legal warning and the statement that it is not compatible with SCS
 modems; encryption now and at next start (the first time each asks for the acknowledgement `NOT-AMATEUR`, which is then stored; Withdraw acknowledgement takes it back),
 the identity check without encryption (Protection Verify, `--encryption verify`), sign every record (`--sign`, default off),
-compression (`--encryption-compression`, default on), trust (`--encryption-trust`, and `--verify-trust` for verify), set-up timeout
+compression (`--encryption-compression`, default on), plaintext compression (`--plaintext-compression`, ALPHA, default off), post-quantum (`--encryption-pq`, shown only in a `--enable-pqc` build, default off), trust (`--encryption-trust`, and `--verify-trust` for verify), set-up timeout
 (`--encryption-wait`), key directory (`--key-dir`, next start); this station's key pair (generate,
 copy, save, send over the air, export the private key); import of key blocks; known stations
 (verify by fingerprint, replace a changed key, export, delete, add) and keys received over the air (review, accept,

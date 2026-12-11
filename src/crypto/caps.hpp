@@ -40,6 +40,7 @@ struct Agreement {
 	enum Prot { NONE, ENCRYPT, VERIFY, OTP, COMPRESS } prot = NONE;   // COMPRESS: no encryption/auth, just Signum<->Signum plaintext compression (zstd+dict)
 	int enc = 0;                          // the agreed protocol version (of e, a or o); 0: none
 	bool sign = false;                    // verify: a tag on every record
+	bool pq = false;                      // encryption: the hybrid post-quantum (ML-KEM) secret is mixed in
 	std::string comp = "none";
 	enum Mode { KNONE, PSK_ONLY, STATIC, STATIC_PSK } mode = KNONE;
 	std::string reason;

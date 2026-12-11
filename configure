@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Jeff Francis, N0GQ
 # configure: hand-written (not autotools) for Signum. Checks the C++17
 # compiler and ALSA, writes config.mk, which the Makefile includes.
-prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no hfsim=no hfsim_inc=
+prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no hfsim=no hfsim_inc= pqc=no
 for a in "$@"; do
 	case $a in
 		--prefix=*) prefix=${a#*=} ;;
@@ -17,6 +17,8 @@ for a in "$@"; do
 		--enable-hfsim) hfsim=yes ;;
 		--disable-hfsim) hfsim=no ;;
 		--hfsim-include=*) hfsim_inc=${a#*=}; hfsim=yes ;;
+		--enable-pqc) crypto=yes; pqc=yes ;;
+		--no-pqc|--disable-pqc) pqc=no ;;
 		CXX=*) CXX=${a#*=} ;;
 		CXXFLAGS=*) CXXFLAGS=${a#*=} ;;
 		LDFLAGS=*) LDFLAGS=${a#*=} ;;
@@ -41,6 +43,9 @@ Usage: ./configure [options] [VAR=value ...]
                      Without it the simulators still build CLEAN (+ --snr white
                      noise) and need nothing extra; this only adds the --preset
                      fading/QRM/QRN conditions (docs/md/simulators.md)
+  --enable-pqc       build with post-quantum (hybrid ML-KEM-768) encryption; implies
+                     --enable-encryption and needs OpenSSL 3.5 or later. The default
+                     (or --no-pqc) builds none of it (wip/pqc-roadmap.md)
   CXX, CXXFLAGS, LDFLAGS       compiler and flags (environment or VAR=value)
 
 Needs a C++17 compiler and the ALSA and Opus headers and libraries (Debian libasound2-dev
@@ -154,6 +159,19 @@ C
 	if [ -n "$PKG" ] && $PKG --exists 'libzstd >= 1.4.0' 2>/dev/null; then zcf=$($PKG --cflags libzstd); zlibs=$($PKG --libs libzstd); fi
 	if $CXX $CXXFLAGS $zcf $LDFLAGS "$t/z.cpp" -o "$t/z" $zlibs >/dev/null 2>&1; then echo yes
 	else echo no; fail "zstd (1.4 or later) not found, needed for encryption. Install libzstd-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), libzstd-devel (Fedora) or zstd (Arch), or build without encryption: ./configure without --enable-encryption"; fi
+	if [ "$pqc" = yes ]; then
+		printf 'checking for OpenSSL ML-KEM-768 (post-quantum, needs OpenSSL 3.5+)... '
+		cat > "$t/q.cpp" <<'C'
+#include <openssl/evp.h>
+#include <openssl/opensslv.h>
+#if OPENSSL_VERSION_NUMBER < 0x30500000L
+#error OpenSSL 3.5 or later is needed for ML-KEM (post-quantum)
+#endif
+int main() { EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(0, "ML-KEM-768", 0); int ok = c && EVP_PKEY_keygen_init(c) == 1; EVP_PKEY_CTX_free(c); return ok ? 0 : 1; }
+C
+		if $CXX $CXXFLAGS $ocf $LDFLAGS "$t/q.cpp" -o "$t/q" $olibs >/dev/null 2>&1 && "$t/q" >/dev/null 2>&1; then echo yes
+		else echo no; fail "OpenSSL ML-KEM-768 not available (needs OpenSSL 3.5 or later with the default provider), needed for --enable-pqc. Use a newer OpenSSL, or build without --enable-pqc"; fi
+	fi
 	ccf="$ocf $zcf" clibs="$olibs $zlibs"
 else
 	echo "encryption: not built (./configure --enable-encryption to build it)"
@@ -180,6 +198,7 @@ CXXFLAGS = $CXXFLAGS $acf $pcf $zlcf $xzcf $ccf
 LDFLAGS  = $LDFLAGS
 LIBS     = $alibs $plibs $zllibs $xzlibs $clibs
 CRYPTO   = $crypto
+PQC      = $pqc
 CRYPTO_LIBS = $clibs
 HFSIM    = $hfsim
 ${hfsim_inc:+HFSIM_INC = $hfsim_inc}
@@ -189,4 +208,4 @@ datadir    = $datadir
 sysconfdir = $sysconfdir
 mandir     = $mandir
 M
-echo "configure: wrote config.mk (prefix $prefix, encryption $crypto, atmosphere $hfsim); now: make && make install"
+echo "configure: wrote config.mk (prefix $prefix, encryption $crypto, post-quantum $pqc, atmosphere $hfsim); now: make && make install"

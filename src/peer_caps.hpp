@@ -21,6 +21,10 @@
 //   o  one-time-pad encryption ("otp"): the protocol versions this station will run ("1"); present only
 //      while OTP is on (1.6.0 and later). The pad itself is agreed in the handshake, not advertised here
 //   s  "1": this station asks for an authentication tag on every record (verify mode only)
+//   Q  "1": this station REQUIRES post-quantum encryption (hybrid ML-KEM-768 mixed with X25519,
+//      confidentiality only). The link ENDS unless the peer also sends Q and both run encryption; it is
+//      never weakened to non-PQC (1.8.0 and later; older Signums skip the tag, so a PQC-required station
+//      ends the link with them)
 //   k  "s" when this station has a static key pair (for IK / XX)
 //   q  the id of the pre-shared key it would use for this peer, when it has one
 //   c  compression for the encryption layer's records, in this station's order of preference,
@@ -50,6 +54,7 @@ struct Caps {
 	std::vector<int> ver;                 // a
 	std::vector<int> otp;                 // o
 	bool sign = false;                    // s
+	bool pq = false;                      // Q: requires post-quantum (hybrid ML-KEM) — never weakened
 	bool has_static = false;              // k contains 's'
 	std::string psk_id;                   // q
 	std::vector<std::string> comp;        // c

@@ -12,6 +12,22 @@ Agreement agree(const Caps &caller, const Caps &callee, bool we_call)
 	const Caps &me = we_call ? caller : callee, &peer = we_call ? callee : caller;
 	const bool me_e = !me.enc.empty(), me_v = !me.ver.empty(), me_o = !me.otp.empty();
 	const bool p_e = !peer.enc.empty(), p_v = !peer.ver.empty(), p_o = !peer.otp.empty();
+	// Post-quantum (hybrid ML-KEM) is confidentiality ADDED to encryption, and like encryption it is never
+	// weakened: if either station requires it, BOTH must require it and both must be encrypting, or the link
+	// ends. No fallback to non-PQC (the same philosophy as "encryption never drops to clear").
+	if (me.pq || peer.pq) {
+		if (!(me.pq && peer.pq)) {
+			a.reason = me.pq
+			    ? "this station requires post-quantum (hybrid ML-KEM) encryption; the other station does not offer it: link ended"
+			    : "the other station requires post-quantum (hybrid ML-KEM) encryption; this station does not offer it: link ended";
+			return a;
+		}
+		if (!(me_e && p_e)) {
+			a.reason = "post-quantum encryption requires encryption on both stations (it is confidentiality added to encryption): link ended";
+			return a;
+		}
+		a.pq = true;
+	}
 	if (me_e && p_e) {
 		a.prot = Agreement::ENCRYPT;
 		for (int v : caller.enc) if (std::find(callee.enc.begin(), callee.enc.end(), v) != callee.enc.end()) a.enc = std::max(a.enc, v);
@@ -71,7 +87,7 @@ Agreement agree(const Caps &caller, const Caps &callee, bool we_call)
 	}
 	if (a.reason.empty()) {
 		const std::string keys = a.mode == Agreement::PSK_ONLY ? "pre-shared key" : a.mode == Agreement::STATIC ? "station keys" : "station keys + pre-shared key";
-		a.summary = a.prot == Agreement::ENCRYPT ? "encryption v" + std::to_string(a.enc) + ", compression " + a.comp + ", " + keys
+		a.summary = a.prot == Agreement::ENCRYPT ? "encryption v" + std::to_string(a.enc) + (a.pq ? ", post-quantum (ML-KEM-768 hybrid)" : "") + ", compression " + a.comp + ", " + keys
 		                                         : "identity check v" + std::to_string(a.enc) + (a.sign ? ", every record signed" : ", at link start only") + ", " + keys;
 	}
 	return a;

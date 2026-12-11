@@ -6,9 +6,12 @@
 CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -g -Wall -Wextra -pthread
 CRYPTO   ?= no
+PQC      ?= no
 # Encryption (docs/md/encryption.md), opt-in: ./configure --enable-encryption (CRYPTO = yes) needs OpenSSL's
 # libcrypto and zstd; the default (CRYPTO = no) builds with no encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled
 # in with SIGNUM_CRYPTO (in DEFS).
+# Post-quantum (hybrid ML-KEM, wip/pqc-roadmap.md), opt-in: ./configure --enable-pqc (PQC = yes, which forces
+# CRYPTO = yes) needs OpenSSL 3.5+; the code is compiled in with SIGNUM_PQC (in DEFS) on top of SIGNUM_CRYPTO.
 CRYPTO_LIBS ?= -lcrypto -lzstd
 LIBS     ?= -lasound -lopus -lz -llzma $(if $(filter yes,$(CRYPTO)),$(CRYPTO_LIBS))
 prefix     ?= /usr/local
@@ -18,7 +21,7 @@ sysconfdir ?= $(prefix)/etc
 mandir     ?= $(datadir)/man
 VERSION  := $(shell cat VERSION 2>/dev/null || echo dev)
 INC      := -Isrc -Isrc/modem -Isrc/radio -Isrc/util
-DEFS     := -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO)
+DEFS     := -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO) $(if $(filter yes,$(PQC)),-DSIGNUM_PQC)
 # The front ends (src/web/, the front-end side's): every .cpp there, else the stub.
 WEB      := $(wildcard src/web/*.cpp)
 FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)

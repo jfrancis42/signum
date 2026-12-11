@@ -96,15 +96,15 @@ void LinkCrypto::tick(double t)
 	guard([&] {
 		// COMPRESS is optional: a peer that never sends caps (a reference modem, a Signum with compression off, or
 		// a lost record) is not a failure — fall back to a plain, byte-compatible passthrough and flush what's held.
-		if (st_ == WAIT_CAPS && prot_ == Agreement::COMPRESS && t - t0_ > cfg_.wait_s) {
-			compress_fallback("no capability record within " + std::to_string(int(cfg_.wait_s)) + " s");
+		if (st_ == WAIT_CAPS && prot_ == Agreement::COMPRESS && t - t0_ > cfg_.wait()) {
+			compress_fallback("no capability record within " + std::to_string(int(cfg_.wait())) + " s");
 			return;
 		}
-		if ((st_ == WAIT_CAPS || st_ == HANDSHAKE) && t - t0_ > cfg_.wait_s)
-			fail(st_ == WAIT_CAPS ? "no capability record from the other station within " + std::to_string(int(cfg_.wait_s)) +
+		if ((st_ == WAIT_CAPS || st_ == HANDSHAKE) && t - t0_ > cfg_.wait())
+			fail(st_ == WAIT_CAPS ? "no capability record from the other station within " + std::to_string(int(cfg_.wait())) +
 			                            (prot_ == Agreement::VERIFY ? " s: it is not a Signum with the identity check on (a reference unit, another modem, or the record was lost): modem-layer identity check unavailable"
 			                                                        : " s: it is not a Signum with encryption on (or the record was lost)")
-			                      : "the handshake did not complete within " + std::to_string(int(cfg_.wait_s)) + " s", st_ == HANDSHAKE);
+			                      : "the handshake did not complete within " + std::to_string(int(cfg_.wait())) + " s", st_ == HANDSHAKE);
 		turns(t);
 		if (st_ == SECURE) pump();
 		if (st_ == SECURE && qrt_wanted_ && pend_.empty() && !worker_busy()) { qrt_wanted_ = false; say(prot_ == Agreement::VERIFY ? "everything held has gone out (signed): QRT" : "everything held has gone out encrypted: QRT"); if (modem_qrt) modem_qrt(); }
@@ -212,7 +212,7 @@ Caps LinkCrypto::make_caps() const
 {
 	Caps c;
 	c.product = "Signum"; c.version = version; c.has_static = ks_.has_key();
-	if (cfg_.on) c.enc = {1};
+	if (cfg_.on) { c.enc = {1}; c.pq = cfg_.pq; }
 	else if (cfg_.otp) c.otp = {1};
 	else if (cfg_.verify) { c.ver = {1}; c.sign = cfg_.sign; }
 	// else: no crypto intent (COMPRESS-only) — advertise just the product and the compression method below
@@ -367,7 +367,7 @@ std::string LinkCrypto::feature_line() const
 		return s;
 	}
 	std::string s = prot_ == Agreement::OTP ? "one-time-pad encryption " : "encryption ";
-	if (agreement_.enc && agreement_.reason.empty()) s += "v" + std::to_string(agreement_.enc) + " OK";
+	if (agreement_.enc && agreement_.reason.empty()) s += "v" + std::to_string(agreement_.enc) + (agreement_.pq ? " post-quantum (hybrid ML-KEM-768)" : "") + " OK";
 	else s += "NO (" + agreement_.reason + ")";
 	s += ", compression " + agreement_.comp;
 	return s;
@@ -402,7 +402,8 @@ void LinkCrypto::start_handshake(double t)
 	}
 	hs_.reset(new Handshake());
 	const bool ik = p == Pattern::IK || p == Pattern::IKpsk2;
-	hs_->init(p, true, prologue(), agreement_.mode == Agreement::PSK_ONLY ? nullptr : &ks_.me(), known && ik ? &known->pub : nullptr, use_psk ? psk : nullptr);
+	hs_->init(p, true, prologue(), agreement_.mode == Agreement::PSK_ONLY ? nullptr : &ks_.me(), known && ik ? &known->pub : nullptr, use_psk ? psk : nullptr, agreement_.pq);
+	if (!hs_->ok()) { fail("post-quantum encryption was agreed, but this Signum was built without it (./configure --enable-pqc)", true); return; }
 	if (known && ik) { ik_pub_ = known->pub; }
 	pattern_ = pattern_name(p); pat_ = p;
 	Bytes m;
@@ -410,7 +411,7 @@ void LinkCrypto::start_handshake(double t)
 	Bytes f(1, uint8_t(pattern_letter(p)));
 	f.insert(f.end(), m.begin(), m.end());
 	send_frame('H', f);
-	say("handshake " + protocol_name(p) + ": message 1 sent" + (known ? " (the callee's key is known: " + std::string(known->verified ? "verified" : "unverified") + ")" : " (first contact: keys exchanged in the handshake)"));
+	say("handshake " + protocol_name(p, agreement_.pq) + ": message 1 sent" + (known ? " (the callee's key is known: " + std::string(known->verified ? "verified" : "unverified") + ")" : " (first contact: keys exchanged in the handshake)"));
 	notify();
 }
 
@@ -448,7 +449,8 @@ void LinkCrypto::handshake_in(const Bytes &body)
 		const bool psk_p = p == Pattern::NNpsk0 || p == Pattern::IKpsk2 || p == Pattern::XXpsk3;
 		if (psk_p != want_psk || (agreement_.mode == Agreement::PSK_ONLY) != (p == Pattern::NNpsk0)) { fail(std::string("the caller chose a pattern (") + pattern_name(p) + ") the records do not agree on", true); return; }
 		hs_.reset(new Handshake());
-		hs_->init(p, false, prologue(), p == Pattern::NNpsk0 ? nullptr : &ks_.me(), nullptr, want_psk ? ks_.psk(call_) : nullptr);
+		hs_->init(p, false, prologue(), p == Pattern::NNpsk0 ? nullptr : &ks_.me(), nullptr, want_psk ? ks_.psk(call_) : nullptr, agreement_.pq);
+		if (!hs_->ok()) { fail("post-quantum encryption was agreed, but this Signum was built without it (./configure --enable-pqc)", true); return; }
 		pattern_ = pattern_name(p); pat_ = p;
 		if (!hs_->read(Bytes(body.begin() + 1, body.end()), payload)) {
 			fail(p == Pattern::NNpsk0 ? "the handshake failed: the pre-shared keys differ"
@@ -522,7 +524,7 @@ void LinkCrypto::secure()
 		if (!hs_->tx().encrypt(ad.data(), ad.size(), nullptr, 0, tag)) { fail("the identity check could not finish (the cipher failed)", true); return; }
 		send_frame('C', tag);
 		tx_clear_ = true;
-		say("IDENTITY VERIFIED: " + call_ + ", " + protocol_name(pat_) + ", " + mode_text_ + ". DATA IN CLEAR (not encrypted), " +
+		say("IDENTITY VERIFIED: " + call_ + ", " + protocol_name(pat_, agreement_.pq) + ", " + mode_text_ + ". DATA IN CLEAR (not encrypted), " +
 		    (agreement_.sign ? "every record carries an authentication tag (a bad or missing tag ends the link)" : "checked at link start only: a station taking the link over after the check would NOT be detected") +
 		    ". SAS " + sas_ + (peer_fp_.empty() ? ", " + std::string(peer_trust_ == "psk" ? "it holds the pre-shared key set for it here" : "pre-shared key \"*\" (shared by every station holding it)") : ", peer key " + peer_fp_ + " (" + peer_key_note_ + ")") + ".");
 		if (!pend_.empty()) {
@@ -532,7 +534,7 @@ void LinkCrypto::secure()
 		notify();
 		return;
 	}
-	say("ENCRYPTED: " + call_ + ", " + protocol_name(pat_) + ", " + mode_text_ + ", compression " + agreement_.comp + ". SAS " + sas_ +
+	say("ENCRYPTED: " + call_ + ", " + protocol_name(pat_, agreement_.pq) + (agreement_.pq ? " (post-quantum hybrid)" : "") + ", " + mode_text_ + ", compression " + agreement_.comp + ". SAS " + sas_ +
 	    (peer_fp_.empty() ? std::string() : ", peer key " + peer_fp_ + " (" + peer_key_note_ + ")") + ". Compare the SAS with the other operator to rule out a station in the middle.");
 	if (!pend_.empty()) pump();
 }

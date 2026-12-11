@@ -14,9 +14,15 @@
 // Host layer only (allocates, and uses the OpenSSL provider): never in src/modem.
 #pragma once
 #ifdef SIGNUM_PQC
-#include "noise.hpp"   // Bytes, Key32, wipe()
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
 namespace signum::crypto {
+
+using Bytes = std::vector<uint8_t>;   // as in noise.hpp (which includes this file: no include back)
+using Key32 = std::array<uint8_t, 32>;
 
 // Fixed by the ML-KEM-768 parameter set (FIPS 203). The private key is the EXPANDED form OpenSSL
 // serialises by default (not the 64-byte seed); decaps re-imports exactly these bytes.

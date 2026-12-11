@@ -161,11 +161,13 @@ struct CryptoConfig {
 	bool verify = false;                 // identity verification without encryption (never with on)
 	bool otp = false;                    // one-time-pad encryption (the acknowledgement given; never with on/verify)
 	bool sign = false;                   // verify: ask for a tag on every record (default off)
-	double wait_s = 60;                  // the capability record and the handshake, each at most this long
+	double wait_s = 60;                  // the capability record and the handshake, each at most this long (PQC: at least 180 s, wait())
+	double wait() const { return on && pq ? std::max(wait_s, 180.0) : wait_s; }   // the hybrid handshake carries ~2.3 KB more each way
 	Trust trust = Trust::TOFU;           // encryption's first-contact policy (--encryption-trust; default tofu, as before)
 	Trust vtrust = Trust::STORED;        // verify's (--verify-trust; default stored)
 	bool compress = true;                // offer zstd+en1 in the capability record (both must offer it; else records go raw)
 	bool compress_plain = false;         // ALSO compress WITHOUT encryption (Signum<->Signum plaintext). OFF by default: it makes every plain link exchange a cap record and briefly hold data for the handshake, and a non-Signum peer must time out to plain — so it is opt-in until that interop (esp. vs a reference modem) is validated and the wait shortened. When on, the js8/zstd+dict stack replaces native SCS on a plain Signum<->Signum link.
+	bool pq = false;                     // encryption on: REQUIRE the hybrid post-quantum handshake (ML-KEM-768; --enable-pqc builds only). Both stations must, or the link ends (never a fallback to non-PQC)
 	std::string pad_dir;                 // OTP: the pads root (--pad-dir; default ~/.config/signum/pads), per-peer subdir
 	bool active() const { return on || verify || otp; }
 	bool encrypting() const { return on || otp; }   // data hidden (AES or OTP): the "never clear text" rule applies

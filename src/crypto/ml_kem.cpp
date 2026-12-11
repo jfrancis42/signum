@@ -4,7 +4,7 @@
 // The functions of ml_kem.hpp (out of the header, so that they build in parallel), on OpenSSL's
 // EVP_PKEY ML-KEM-768 provider. Compiles to nothing unless SIGNUM_PQC is defined.
 #ifdef SIGNUM_PQC
-#include "ml_kem.hpp"
+#include "noise.hpp"   // wipe(); includes ml_kem.hpp
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>

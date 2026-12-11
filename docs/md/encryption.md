@@ -35,10 +35,7 @@ file of random bytes instead of the AES/key-exchange scheme described here. It h
 `NOT-AMATEUR` acknowledgement and the same never-clear-text rule, but a different setup (you exchange
 pads out of band instead of keys). It is a separate chapter: [One-time-pad encryption](otp.md).
 
-## Post-quantum encryption (PQC) — planned
-
-> **Planned, not yet available.** This describes a feature on the roadmap (high priority, after the
-> 2.0.0 release). It is written here so you know what is coming; it is **not** in the program today.
+## Post-quantum encryption (PQC)
 
 **What it is, in plain terms.** Today's encryption keeps your traffic private because the math behind
 it is far too hard for any ordinary computer to undo. A large **quantum computer**, if one is ever
@@ -47,27 +44,43 @@ records your encrypted traffic today and simply keeps it, then reads it years fr
 machine exists. **Post-quantum cryptography (PQC)** uses newer math that is believed to resist a
 quantum computer, so a recording made today stays private in the future.
 
-Signum's PQC option will use a **hybrid** of today's key exchange and a post-quantum one
-(**ML-KEM**, the US government / NIST standard, also called Kyber). "Hybrid" means your link is
-protected as long as **either** part holds — you lose nothing by adding the quantum-resistant part.
-Only the key setup changes; the data is still protected with AES-256 as it is now.
+Signum's PQC option is a **hybrid** of today's key exchange (X25519) and a post-quantum one
+(**ML-KEM-768**, the NIST standard FIPS 203, also called Kyber). "Hybrid" means your link is protected
+as long as **either** part holds, so you lose nothing by adding the quantum-resistant part. Only the
+key setup changes; the data is still protected with AES-256 as before, and the identity check (station
+keys, pre-shared keys, trust, SAS) is unchanged.
 
-**It will work like the existing encryption:**
+**Turning it on.**
 
-- **Optional and off by default**, and present only in a build made with it (a `./configure` flag,
-  exactly like today's `--enable-encryption`). A normal build will not contain it.
-- **PQC or nothing — no fallback.** If you select PQC and the other station cannot do PQC, the link
-  **fails**. Signum will **not** quietly drop back to ordinary (non-PQC) encryption, just as it never
-  drops back to clear text. If the link comes up, it is PQC; if it is not PQC, there is no link.
-- Same `NOT-AMATEUR` acknowledgement and the same **illegal on the amateur bands** warning as all of
-  Signum's encryption.
+- **Build it in:** `./configure --enable-pqc` (implies `--enable-encryption`; needs OpenSSL 3.5 or
+  later, which configure checks). A normal build, and a plain `--enable-encryption` build, contain none
+  of it, and their `--encryption-pq on` is refused.
+- **Require it:** `--encryption-pq on` with `--encryption on` (settings file `encryption-pq = on`,
+  console `CRYPTO PQ ON`). Off by default.
+- **PQC or nothing, no fallback.** When either station requires PQC, both must, or the link ends
+  before any data is sent ("the other station does not require post-quantum encryption"). Signum never
+  drops back to ordinary encryption, just as it never drops back to clear text. If the link comes up
+  encrypted with PQC required, it is PQC: the log says
+  `ENCRYPTED: <call>, Noise_IKhfs_25519+MLKEM768_AESGCM_SHA256 (post-quantum hybrid), ...`.
+- The same `NOT-AMATEUR` acknowledgement and the same **illegal on the amateur bands** warning as all
+  of Signum's encryption.
 
-**Expect a longer connect.** A post-quantum key is much larger than today's — roughly **a kilobyte or
-more** to exchange, versus about 32 bytes now. Over a slow HF channel that takes real time, so
-**setting up a PQC link takes noticeably longer**: a few extra seconds on a good channel, and
-substantially longer on a poor or slow one. This is a one-time cost at the **start** of the link —
-once it is up, your data moves at the normal speed for the conditions. Signum will wait longer for a
-PQC handshake before giving up (the existing handshake time limit applies).
+**A longer connect.** A post-quantum key is much larger than today's: the hybrid handshake carries an
+ML-KEM public key (1,184 bytes) one way and a ciphertext (1,088 bytes) the other, against 32 bytes for
+X25519. That takes airtime at the **start** of the link; once it is up, data moves at the normal speed
+for the conditions. On a good channel it adds a few seconds (two Signums on a clean audio link reached
+ENCRYPTED in 6 to 17 s); on a slow or poor channel it can add minutes. With PQC required, Signum waits
+at least 180 s for the capability record and the handshake (`--encryption-wait` raises it, up to 600 s).
+
+**How it works** (for the technically minded). The Noise handshake gets the "hfs" modifier (hybrid
+forward secrecy): the caller's first message carries a fresh ML-KEM-768 public key beside its X25519
+ephemeral key (`e1`), and the answer carries the encapsulation to it after the X25519 `ee` exchange
+(`ekem1`); the ML-KEM shared secret is mixed into the chaining key beside the X25519 one, so the
+session keys depend on both. The protocol name, `Noise_<pattern>hfs_25519+MLKEM768_AESGCM_SHA256`, and
+the capability records (with their `Q1` tag) go into the handshake hash, so a station in the middle
+that strips the requirement makes the handshake fail. No post-quantum signatures: authentication stays
+X25519 (or the pre-shared key), because a forged identity cannot be recorded now and used later, and
+post-quantum signatures are several kilobytes each over HF.
 
 ## Verify: identity check without encryption
 
@@ -459,6 +472,7 @@ encryption on a station whose key matters.
 | `CRYPTO TRUST [ENCRYPT] STORED\|TOFU\|VERIFIED` | encryption's first-contact policy: tofu (default) / stored keys only / verified keys only |
 | `CRYPTO TRUST VERIFY STORED\|TOFU\|VERIFIED` | verify's: stored (default) / tofu / verified |
 | `CRYPTO COMPRESS ON\|OFF` | compress the records before encrypting (default on; from the next link) |
+| `CRYPTO PQ ON\|OFF` | require post-quantum (hybrid ML-KEM-768) encryption (a `--enable-pqc` build; default off; from the next link) |
 | `CRYPTO WAIT S` | the capability record and the handshake each at most S s (10-600) |
 | `CRYPTO KEYGEN [FORCE]` | make the key pair (FORCE replaces it) |
 | `CRYPTO MYKEY [PRIVATE]` | the public key block (the private one with PRIVATE) |
@@ -472,7 +486,7 @@ encryption on a station whose key matters.
 
 Command-line options (also settings-file keys without the `--`; [Options](options.md#encryption)):
 `--encryption off|verify|on`, `--encryption-ack NOT-AMATEUR|none`, `--encryption-trust stored|tofu|verified`,
-`--verify-trust stored|tofu|verified`, `--sign on|off`, `--encryption-wait S`, `--encryption-compression on|off`, `--key-dir DIR`, and the one-shot
+`--verify-trust stored|tofu|verified`, `--sign on|off`, `--encryption-wait S`, `--encryption-compression on|off`, `--encryption-pq on|off` (a `--enable-pqc` build), `--key-dir DIR`, and the one-shot
 `--keygen`, `--show-key`.
 
 ## In the GUI

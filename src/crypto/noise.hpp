@@ -13,6 +13,7 @@
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -26,6 +27,11 @@ using Key32 = std::array<uint8_t, 32>;
 
 inline void wipe(void *p, size_t n) { OPENSSL_cleanse(p, n); }
 inline Bytes to_bytes(const std::string &s) { return Bytes(s.begin(), s.end()); }
+}  // namespace signum::crypto
+#ifdef SIGNUM_PQC
+#include "ml_kem.hpp"
+#endif
+namespace signum::crypto {
 
 // ---- primitives --------------------------------------------------------------------------------
 inline bool random_bytes(uint8_t *p, size_t n) { return RAND_bytes(p, int(n)) == 1; }
@@ -218,20 +224,30 @@ inline bool pattern_from_name(const std::string &s, Pattern &p)
 		if (s == pattern_name(q)) { p = q; return true; }
 	return false;
 }
-inline std::string protocol_name(Pattern p) { return std::string("Noise_") + pattern_name(p) + "_25519_AESGCM_SHA256"; }
+// hfs: the hybrid post-quantum handshake (Noise's "hfs" pattern modifier, hybrid forward secrecy, with ML-KEM-768 as
+// the KEM): the pattern's name gets "hfs" and the DH name "+MLKEM768", so the name itself binds the KEM (a station that
+// did not agree on it computes a different handshake hash and the handshake fails).
+inline std::string protocol_name(Pattern p, bool hfs = false)
+{
+	return std::string("Noise_") + pattern_name(p) + (hfs ? "hfs_25519+MLKEM768" : "_25519") + "_AESGCM_SHA256";
+}
 
 class Handshake {
 public:
-	enum Tok { E, S, EE, ES, SE, SS, PSK };
+	enum Tok { E, S, EE, ES, SE, SS, PSK, E1, EKEM1 };
 	// s: our static key pair (IK, XX); rs: the responder's static public key, known to an IK initiator;
 	// psk: 32 bytes for the psk patterns.
-	void init(Pattern p, bool initiator, const Bytes &prologue, const KeyPair *s, const Key32 *rs, const Key32 *psk)
+	// hfs: the hybrid post-quantum handshake (only in a --enable-pqc build; false from init otherwise, see ok()).
+	void init(Pattern p, bool initiator, const Bytes &prologue, const KeyPair *s, const Key32 *rs, const Key32 *psk, bool hfs = false)
 	{
-		pat_ = p; init_ = initiator; msg_ = 0; done_ = false;
+		pat_ = p; init_ = initiator; msg_ = 0; done_ = false; hfs_ = hfs;
+#ifndef SIGNUM_PQC
+		if (hfs) { bad_ = true; return; }
+#endif
 		if (s) { s_.priv = s->priv; s_.pub = s->pub; s_.set = s->set; }
 		if (rs) { rs_ = *rs; has_rs_ = true; }
 		if (psk) { psk_ = *psk; has_psk_ = true; }
-		ss_.init(protocol_name(p));
+		ss_.init(protocol_name(p, hfs));
 		ss_.mix_hash(prologue.data(), prologue.size());
 		if (p == Pattern::IK || p == Pattern::IKpsk2) {     // pre-message <- s
 			if (init_) ss_.mix_hash(rs_.data(), 32);
@@ -245,6 +261,13 @@ public:
 		case Pattern::XX: msgs_ = {{E}, {E, EE, S, ES}, {S, SE}}; break;
 		case Pattern::XXpsk3: msgs_ = {{E}, {E, EE, S, ES}, {S, SE, PSK}}; break;
 		}
+		// hfs (Noise HFS): e1 rides with the initiator's e (a fresh ML-KEM-768 public key, 1184 bytes), ekem1 follows the
+		// responder's ee (the encapsulation to it, 1088 bytes; its shared secret is mixed into the chaining key beside
+		// the X25519 one, so the session keys need BOTH broken). Authentication (s, es, se, ss, psk) is unchanged.
+		if (hfs_) {
+			auto &m0 = msgs_[0]; m0.insert(std::find(m0.begin(), m0.end(), E) + 1, E1);
+			auto &m1 = msgs_[1]; m1.insert(std::find(m1.begin(), m1.end(), EE) + 1, EKEM1);
+		}
 		psk_mode_ = p == Pattern::NNpsk0 || p == Pattern::IKpsk2 || p == Pattern::XXpsk3;
 	}
 	// A fixed ephemeral key (the test vectors only).
@@ -253,9 +276,11 @@ public:
 	bool done() const { return done_; }
 	int message_index() const { return msg_; }
 	int message_count() const { return int(msgs_.size()); }
+	bool ok() const { return !bad_; }                       // false: init asked for something this build lacks (hfs without PQC)
+	bool hfs() const { return hfs_; }
 	bool write(const Bytes &payload, Bytes &out)
 	{
-		if (!my_turn()) return false;
+		if (bad_ || !my_turn()) return false;
 		out.clear();
 		for (Tok t : msgs_[size_t(msg_)]) {
 			switch (t) {
@@ -273,6 +298,25 @@ public:
 				break;
 			}
 			case PSK: if (!has_psk_) return false; ss_.mix_key_and_hash(psk_.data(), 32); break;
+#ifdef SIGNUM_PQC
+			case E1: {
+				Bytes c;
+				if (!ml_kem_keygen(e1_pub_, e1_priv_) || !ss_.encrypt_and_hash(e1_pub_.data(), e1_pub_.size(), c)) return false;
+				out.insert(out.end(), c.begin(), c.end());
+				break;
+			}
+			case EKEM1: {
+				Bytes ct, c;
+				Key32 k{};
+				if (!ml_kem_encaps(re1_, ct, k)) return false;
+				const bool ok = ss_.encrypt_and_hash(ct.data(), ct.size(), c);
+				if (ok) ss_.mix_key(k.data(), 32);
+				wipe(k.data(), 32);
+				if (!ok) return false;
+				out.insert(out.end(), c.begin(), c.end());
+				break;
+			}
+#endif
 			default: if (!dh(t)) return false; break;
 			}
 		}
@@ -284,7 +328,7 @@ public:
 	}
 	bool read(const Bytes &in, Bytes &payload)
 	{
-		if (done_ || my_turn()) return false;
+		if (bad_ || done_ || my_turn()) return false;
 		size_t i = 0;
 		for (Tok t : msgs_[size_t(msg_)]) {
 			switch (t) {
@@ -303,6 +347,29 @@ public:
 				break;
 			}
 			case PSK: if (!has_psk_) return false; ss_.mix_key_and_hash(psk_.data(), 32); break;
+#ifdef SIGNUM_PQC
+			case E1: {
+				const size_t n = kMlKemPubLen + (ss_.has_key() ? 16 : 0);
+				if (in.size() < i + n) return false;
+				if (!ss_.decrypt_and_hash(in.data() + i, n, re1_) || re1_.size() != kMlKemPubLen) return false;
+				i += n;
+				break;
+			}
+			case EKEM1: {
+				const size_t n = kMlKemCtLen + (ss_.has_key() ? 16 : 0);
+				if (in.size() < i + n) return false;
+				Bytes ct;
+				if (!ss_.decrypt_and_hash(in.data() + i, n, ct) || ct.size() != kMlKemCtLen) return false;
+				i += n;
+				Key32 k{};
+				const bool ok = ml_kem_decaps(e1_priv_, ct, k);
+				wipe(e1_priv_.data(), e1_priv_.size()); e1_priv_.clear();
+				if (ok) ss_.mix_key(k.data(), 32);
+				wipe(k.data(), 32);
+				if (!ok) return false;
+				break;
+			}
+#endif
 			default: if (!dh(t)) return false; break;
 			}
 		}
@@ -316,7 +383,7 @@ public:
 	const Key32 &hash() const { return h_; }
 	const Key32 &remote_static() const { return rs_; }
 	bool has_remote_static() const { return has_rs_; }
-	~Handshake() { wipe(psk_.data(), 32); }
+	~Handshake() { wipe(psk_.data(), 32); if (!e1_priv_.empty()) wipe(e1_priv_.data(), e1_priv_.size()); }
 
 private:
 	void advance()
@@ -340,7 +407,8 @@ private:
 		return ok;
 	}
 	Pattern pat_ = Pattern::NN;
-	bool init_ = false, done_ = false, psk_mode_ = false, fixed_e_ = false, has_rs_ = false, has_psk_ = false;
+	bool init_ = false, done_ = false, psk_mode_ = false, fixed_e_ = false, has_rs_ = false, has_psk_ = false, hfs_ = false, bad_ = false;
+	Bytes e1_pub_, e1_priv_, re1_;                           // hfs: our ephemeral ML-KEM key pair, the peer's public key
 	int msg_ = 0;
 	std::vector<std::vector<Tok>> msgs_;
 	SymmetricState ss_;

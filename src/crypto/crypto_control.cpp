@@ -191,6 +191,15 @@ std::string CryptoControl::command_(const std::string &arg_in)
 		if (link.changed) link.changed();
 		return ok(std::string("plaintext compression ") + (cfg.compress_plain ? "ON (ALPHA): a plain Signum-to-Signum link compresses (zstd+dict) with no encryption; a non-Signum peer falls back to uncompressed" : "off (default): plain links are uncompressed") + " (from the next link)");
 	}
+	if (s0 == "PQ") {
+		if (s1 != "ON" && s1 != "OFF") return err("PQ ON or PQ OFF");
+#ifndef SIGNUM_PQC
+		if (s1 == "ON") return err("this Signum was built without post-quantum encryption (./configure --enable-pqc)");
+#endif
+		cfg.pq = s1 == "ON";
+		if (link.changed) link.changed();
+		return ok(std::string("post-quantum ") + (cfg.pq ? "ON: encrypted links use the hybrid X25519 + ML-KEM-768 handshake, and a station without it cannot connect encrypted (never a fallback)" : "off: ordinary X25519 key exchange") + " (from the next link)");
+	}
 	if (s0 == "WAIT") {
 		const int v = std::atoi(s1.c_str());
 		if (v < 10 || v > 600) return err("WAIT 10-600 (seconds)");
@@ -293,7 +302,7 @@ std::string CryptoControl::command_(const std::string &arg_in)
 		}
 		return err("PSK [LIST] | GEN NAME | SET NAME KEY | PHRASE NAME words... | SHOW NAME | DELETE NAME (NAME: a call sign, or * for every station)");
 	}
-	return err("STATUS | ON " + std::string(kAck) + " | VERIFY | OFF | SIGN ON|OFF | ACK OFF | TRUST [ENCRYPT|VERIFY] STORED|TOFU|VERIFIED | COMPRESS ON|OFF | WAIT S | KEYGEN [FORCE] | MYKEY [PRIVATE] | SENDKEY | PEERS | PEER ... (ADD, VERIFY, UNVERIFY, DELETE, SHOW, REPLACE) | RECEIVED | ACCEPT CALL [VERIFIED] | REJECT CALL | IMPORT FILE PATH | PSK ...");
+	return err("STATUS | ON " + std::string(kAck) + " | VERIFY | OFF | SIGN ON|OFF | ACK OFF | TRUST [ENCRYPT|VERIFY] STORED|TOFU|VERIFIED | COMPRESS ON|OFF | PQ ON|OFF | WAIT S | KEYGEN [FORCE] | MYKEY [PRIVATE] | SENDKEY | PEERS | PEER ... (ADD, VERIFY, UNVERIFY, DELETE, SHOW, REPLACE) | RECEIVED | ACCEPT CALL [VERIFIED] | REJECT CALL | IMPORT FILE PATH | PSK ...");
 }
 
 std::string CryptoControl::import_text(const std::string &text, const std::string &call, bool force)
@@ -326,7 +335,13 @@ std::string CryptoControl::status_json() const
 	std::string j = "{\"available\":true,\"on\":" + std::string(cfg.on ? "true" : "false") + ",\"protection\":" + q(cfg.mode_name()) + ",\"sign\":" + (cfg.sign ? "true" : "false") +
 	                ",\"verify_trust\":" + q(trust_name(cfg.vtrust)) + ",\"ack\":" + q(kAck) + ",\"ack_stored\":" + (acked() ? "true" : "false") + ",\"warning\":" + q(kLegalWarning) +
 	                ",\"not_compatible\":" + q(kNotCompatible) + ",\"no_plain\":" + q(kNoPlainFallback) +
-	                ",\"trust\":" + q(trust_name(cfg.trust)) + ",\"compress\":" + (cfg.compress ? "true" : "false") + ",\"compress_plain\":" + (cfg.compress_plain ? "true" : "false") + ",\"wait_s\":" + std::to_string(int(cfg.wait_s)) + ",\"key_dir\":" + q(keys.dir()) + ",\"key_dir_locked\":" + (keys.locked() ? "true" : "false") + ",\"key_dir_error\":" + q(keys.locked() ? "" : keys.lock_error()) +
+	                ",\"trust\":" + q(trust_name(cfg.trust)) + ",\"compress\":" + (cfg.compress ? "true" : "false") + ",\"compress_plain\":" + (cfg.compress_plain ? "true" : "false") +
+#ifdef SIGNUM_PQC
+	                ",\"pq_available\":true,\"pq\":" + (cfg.pq ? "true" : "false") +
+#else
+	                ",\"pq_available\":false,\"pq\":false" +
+#endif
+	                ",\"wait_s\":" + std::to_string(int(cfg.wait_s)) + ",\"key_dir\":" + q(keys.dir()) + ",\"key_dir_locked\":" + (keys.locked() ? "true" : "false") + ",\"key_dir_error\":" + q(keys.locked() ? "" : keys.lock_error()) +
 	                ",\"have_key\":" + (keys.has_key() ? "true" : "false") + ",\"fingerprint\":" + q(keys.has_key() ? fingerprint(keys.me().pub) : "") +
 	                ",\"public_block\":" + q(keys.has_key() ? keys.public_block(mycall ? mycall() : "") : "");
 	j += ",\"peers\":[";
@@ -368,6 +383,14 @@ std::string CryptoControl::request_(const jsonm::Value &v)
 		if (e.empty() && v.has("verify_trust")) { Trust t; if (parse_trust(v.str("verify_trust"), t)) cfg.vtrust = t; else e = "verify_trust: stored, tofu or verified"; }
 		if (e.empty() && v.has("compress")) { const jsonm::Value *x = v.get("compress"); if (x && x->kind == jsonm::Value::BOOL) cfg.compress = x->b; else e = "compress: true or false"; }
 		if (e.empty() && v.has("compress_plain")) { const jsonm::Value *x = v.get("compress_plain"); if (x && x->kind == jsonm::Value::BOOL) cfg.compress_plain = x->b; else e = "compress_plain: true or false"; }
+		if (e.empty() && v.has("pq")) {
+			const jsonm::Value *x = v.get("pq");
+			if (!x || x->kind != jsonm::Value::BOOL) e = "pq: true or false";
+#ifndef SIGNUM_PQC
+			else if (x->b) e = "this Signum was built without post-quantum encryption (./configure --enable-pqc)";
+#endif
+			else cfg.pq = x->b;
+		}
 		if (e.empty() && v.has("wait_s")) { const double s = v.num("wait_s"); if (s >= 10 && s <= 600) cfg.wait_s = s; else e = "wait_s: 10-600"; }
 		if (link.changed) link.changed();
 		return done(e, "ok");

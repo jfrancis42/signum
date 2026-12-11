@@ -260,18 +260,16 @@ radio](docs/md/radio-other.md).
   information-theoretic confidentiality, with the pad consumed as the
   link runs. Not compatible with any other modem's AES
   ([Encryption](docs/md/encryption.md)).
-- **Post-quantum encryption (PQC) — planned, not yet in the program.**
-  On the roadmap (high priority, after 2.0.0): an optional,
-  off-by-default, build-time mode that adds quantum-resistant key
-  exchange (**ML-KEM**, the NIST standard) alongside today's, so
-  traffic recorded now stays private even against a future quantum
-  computer ("harvest now, decrypt later"). Like AES it is **not built
-  by default**, and if PQC is selected the link is **PQC or it fails —
-  never a fallback** to non-PQC. Because post-quantum keys are much
-  larger, **setting up a PQC link takes noticeably longer** (seconds
-  more on a good channel, more on a poor one); data then runs at
-  normal speed
-  ([Encryption](docs/md/encryption.md#post-quantum-encryption-pqc--planned)).
+- **Post-quantum encryption (PQC):** an optional, off-by-default,
+  build-time mode (`./configure --enable-pqc`, OpenSSL 3.5 or later)
+  that adds quantum-resistant key exchange (**ML-KEM-768**, the NIST
+  standard) alongside today's X25519, so traffic recorded now stays
+  private even against a future quantum computer ("harvest now,
+  decrypt later"). `--encryption-pq on` requires it: the link is **PQC
+  or it fails, never a fallback** to non-PQC. The larger keys make the
+  connect longer (seconds on a good channel, more on a poor one); data
+  then runs at normal speed
+  ([Encryption](docs/md/encryption.md#post-quantum-encryption-pqc)).
 - **The clock from GPS in the field:** `signum-gps-time-setup`
   (opt-in) sets chrony and gpsd up so the clock comes from the network
   when there is one and from a USB GPS when there is not

@@ -902,6 +902,11 @@ comparisons. The earlier tables below are on `--snr`, and on the old channel.
   the air, on the weak bench path, alternating runs of 60 lines, off ~5,200
   characters/min, on ~1,200 (2026-12-10). The lower levels lost bursts too, so
   holding the sender there only cost speed.
+- **A short probe burst** (a faster level tried with a 2 s burst instead of the
+  normal length): on the air, weak bench path, five alternating pairs of 60
+  lines, normal length 10,700 characters/min, short 9,000 (2026-12-10). With so
+  little text queued the bursts were short anyway; the runs differ by whether
+  one SL8 probe fails, not by its length. Not built in.
 - `GQTOR_NAK=1` (answer at once when a burst's preamble is heard but nothing
   decodes): clean 14 dB 35,600 -> 9,100 characters/min; a false NAK costs a cycle.
 - `GQTOR_NOACK_SAME=1` (resend the first unacknowledged burst at the same rung):

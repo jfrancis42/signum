@@ -3,8 +3,62 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased
+## 2.1.0 (2026-12-11)
 
+**Post-quantum encryption, and a second round of GQTor fixes from on-air testing.** P1, P2 and P3 stay
+compatible with SCS modems (the P3 changes below are receive side only). GQTor is still alpha and off by
+default.
+
+**New**
+- **Post-quantum encryption (PQC).** A hybrid Noise handshake, X25519 + ML-KEM-768, so a link stays private
+  even against a future quantum computer, as long as either half holds. `--encryption-pq on`, `CRYPTO PQ ON`
+  on the console, or the Post-quantum switch in the GUI's encryption settings. No fallback: if either station
+  requires it, both must, or the link ends before any data is sent. Like the existing encryption it is only in
+  a build made with `./configure --enable-pqc` (OpenSSL 3.5 or later); the release packages are built without
+  encryption.
+- **Every encryption setting on every surface.** Plaintext compression is now in the GUI and the settings file;
+  `CRYPTO STATUS` and the GUI show whether a link is post-quantum.
+
+**GQTor, fixed** (each is described in [GQTor](gqtor.md)):
+- Faster on good paths: the first burst of a link is answered at once; the QRT goes as short frames (a link
+  ends in 3.7 s instead of 7.2 s); the peer's level is known from link-up; a sender whose queue empties no
+  longer drops to the call's level. On the air bench the strong path's median went from ~17,600 to ~35,000
+  characters a minute.
+- A failed probe of a faster level answered by the peer's late NAK kept the sender resending at the failed level
+  until the 25 s watchdog dropped the link to the floor. It now counts as a lost burst (simulator, clean 14 dB:
+  ~15,000 to ~31,000 characters a minute, every run complete). `GQTOR_PROBE_NOPROG=0`: off.
+- An undecoded burst steps the advice down only once per advice sent (three looks at one burst could drop the
+  peer from SL7 to MF5 in 5 s).
+- Carrier sense and the end of a burst are judged by the band's contrast, not only the audio's power (fewer
+  bursts sent over the peer's, fewer silences with neither radio keyed).
+- A rung's failure count also holds against the peer's advice; the rung-failure back-off is off by default
+  (on-air A/B, weak path: ~4,100 against ~1,200 characters a minute).
+- The old OFDM SL1-SL4 floor rungs are retired; the M-FSK floor (MF1-MF5) replaces them.
+- GUI: the speed-level lamp rows fit a 375 px screen; the GQMin field answers to `--gqtor-min`.
+
+**On-air soaks of this version** (IC-7300 and FT-817 on 6 m, a few feet apart, 60 lines each): 18 of 18 runs
+delivered every line, with no corrupted line and an orderly disconnect. Strong path 13,000-27,000 characters a
+minute (SL9), weak path ~7,000 (SL8), both ways at once ~11,000 combined.
+
+**Known issues in 2.1.0**
+- **P3 calls on one bench pair stalled for an hour, then didn't.** P3 calls from the IC-7300 to the FT-817
+  connected and delivered nothing in 13 of 13 runs one morning, then delivered every line in 10 of the next 11,
+  with the same build, settings and frequency offset (~36 Hz). The only change between was a CAT frequency write
+  to the FT-817. The cause is not known; it may be in the radio, not in Signum. Calls the other way worked
+  throughout, and GQTor on the same path delivered every line in every run.
+- **GQTor, after a failed probe the receiver can fall behind.** A look that decodes nothing keeps its audio for
+  another try, so a dead probe burst is re-read at each capture cap and the receiver ends up ~10 s behind; the
+  cap then cuts the sender's next burst. A fix (`GQTOR_SKIP_DEAD=1`) recovers clean 14 dB in the simulator
+  (~31,000 to ~37,000 characters a minute) but is off until it is shown not to cost on fast-fading channels.
+- **GQTor, two timing races.** A late NAK decided just before the peer's next burst can go out after it with the
+  old acknowledgement, and the sender resends its window. A reply dropped because our own burst is on the air is
+  not sent again after it.
+- **GQTor under heavy static** (NVIS, noisy urban in the simulator) moves only a fraction of the text: limited by
+  decoder time and acknowledgement timing, not the signal. Not yet improved.
+- **The simulator's clean 14 dB figure** is ~31,000 characters a minute, below the ~38,500 measured on 12-06
+  (traced: see [GQTor](gqtor.md)).
+
+**P3, fixed**
 - **P3 callee's frequency correction (fix 285).** With the radios 33–40 Hz apart, a
   callee that heard the call below fix 145's 40 Hz did not shift its own transmit,
   while a Signum caller shifted its own by the full offset at once (fix 223). The
@@ -14,11 +68,6 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   its transmit gradually, so nothing changes against one. Verified on the air bench
   (the callee now starts at −0.75 Hz instead of +18). `P1_AFC_SETUP_RESTART=0`: the
   old averaging.
-- **Known: P3 on a weak return path.** On the air bench, P3 calls from the IC-7300
-  to the FT-817 (the FT-817's control signals reach the IC-7300 about 6 dB over the
-  noise) delivered every line in 2 of 5 runs; the others connected and stalled. The
-  same with fixes 283/284 switched off. GQTor on the same path delivered every line
-  in every run.
 
 **P3 link set-up under fast fading** (receive side only: what Signum transmits, and when, is unchanged; P1, P2
 and P3 stay compatible with SCS modems).

@@ -16,9 +16,11 @@ code will start shedding functionality as the CPU starts to overheat
 until it finally just stops responding to incoming transmissions until
 the CPU cools again).
 
-This release (**2.0.0**) also introduces **GQTor**, an experimental,
+Since **2.0.0** Signum also has **GQTor**, an experimental,
 Signum-to-Signum-only high-performance mode that goes beyond the
-P1/P2/P3 hardware-compatibility envelope. GQTor is **alpha quality and
+P1/P2/P3 hardware-compatibility envelope. This release (**2.1.0**)
+adds optional post-quantum encryption and a second round of GQTor
+fixes from on-air testing. GQTor is **alpha quality and
 is disabled by default** in this release (enable it with `GQTor 1` in
 the console or the web GUI toggle); it falls back to P1/P2/P3
 automatically with any non-Signum station, so nothing it does breaks
@@ -32,10 +34,12 @@ is **reliability first, speed second**. See the **Features** list and
 [GQTor](docs/md/gqtor.md).
 
 This is REALLY REALLY important. While GQTor is crazy fast, it's also
-crazy new. So far, it's only been tested with an audio loopback and
-between two radios with a big attenuator between them. So you're
-asking yourself, "Then why the hell would Jeff release this when it's
-untested on the air and doesn't quite even work right?". That's a
+crazy new. So far, it's been tested with an audio loopback, between
+two radios with a big attenuator between them, and on the air between
+two radios a few feet apart on a bench (results below), but not yet
+over a real HF path. So you're asking yourself, "Then why the hell
+would Jeff release this when it's barely tested on the air and doesn't
+quite even work right?". That's a
 really good question. Two reasons: 1. FCC Part 97 says a modulation
 has to be publicly available before you can use it on the air. I've
 had my ham license since 1979, and I like it and want to keep
@@ -51,7 +55,7 @@ fighting right now is random stalls (pauses) in traffic for no obvious
 reason. I'm working on that. But I need on-air testing to do it. Which
 means I legally have to publish the code before I can test it. So
 don't judge. Yes, in testing, it's as fast (or faster) than VARA or
-Pactor 4. But that's lab testing, not on-the-air testing. Building
+P4. But that's lab testing, not on-the-air testing. Building
 Atmos (see my other github repos) helped find and squash a bunch of
 potentially serious bugs before going on the air, but nothing beats
 real airtime in real world conditions. The good news is that all of
@@ -83,11 +87,13 @@ varies a lot from run to run (2,900 to 3,400 characters a minute for
 the same random text). On the strong path English moves about 1.4
 times faster than random text because GQTor compresses it (on the weak
 path, about 1.6 times). The rates run from the first line sent to the
-last line received, to the nearest second. Shorter runs of 20 lines
-(about 1,800 characters) did about 9,000 characters a minute one way
-on the strong path (SL9) and 2,500–6,000 on the weak path (SL7). HF,
-with fading, noise and a real distance between the stations, will be
-slower; those tests come next.
+last line received, to the nearest second. With 2.1.0 the same bench
+ran 18 soak runs of 60 lines (about 5,400 characters) each: every line
+arrived in every run, at 13,000–27,000 characters a minute (most above 21,000) on the
+strong path (SL9), about 7,000 on the weak path (SL8) and about 11,000
+combined with text going both ways at once. HF, with fading, noise and
+a real distance between the stations, will be slower; those tests
+come next.
 
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
@@ -120,7 +126,7 @@ Note that timing is incredibly critical with this modem (it's the
 protocol itself, not the implementation). Shifting a reply by plus or
 minus two milliseconds can be the difference between success and
 failure, and the radio has to switch between transmit and receive
-quickly and consistently. Two set-ups are tested and work on the air,
+quickly and consistently. Three set-ups are tested and work on the air,
 and Signum can configure either radio for you in one step (after
 saving all of its settings to a file), or you can set it up by hand
 from the docs:
@@ -303,7 +309,7 @@ radio](docs/md/radio-other.md).
   where P3 stops; `GQMIn N` sets the slowest level a station will use (MF3 by
   default). It falls back to P1/P2/P3 automatically with
   hardware modems, so it never breaks compatibility. `MYLevel 4` is the
-  level that allows GQTor (`MYLevel 3` and below keep a link PACTOR-only, as
+  level that allows GQTor (`MYLevel 3` and below keep a link P1/P2/P3-only, as
   on a reference modem), and `GQMax N` caps the GQTor speed level. Two
   Signum stations can also **call each other directly in GQTor**, with no
   P1/P3 phase (`GQCall`, `--gqtor-only` for a station that scans
@@ -312,11 +318,11 @@ radio](docs/md/radio-other.md).
   ALPHA in this release and is DISABLED by default** — enable it with
   **`GQTor 1`** (or `MYLevel 4`) in the console (`GQTor 0` turns it back off)
   or the GQTor toggle in the web GUI (also off by default). See
-  [GQTor](docs/md/gqtor.md). **Measured in the simulator only, not yet on
-  air:** at the same transmit peak power, a 60,000-character text runs at
+  [GQTor](docs/md/gqtor.md). **Measured in the simulator** (2026-12-06; for
+  the on-air bench results see the top of this page): at the same transmit peak power, a 60,000-character text runs at
   ~161,000 characters per minute with a direct GQTor call against P3's ~34,000
   on a clean channel 40 dB below the peak; ~101,000 at 26 dB; ~38,500 against
-  ~21,800 at 14 dB; quiet rural 20 dB ~31,500 against ~18,400; polar flutter 25 dB
+  ~21,800 at 14 dB (~31,000 in 2.1.0: see Known issues); quiet rural 20 dB ~31,500 against ~18,400; polar flutter 25 dB
   ~20,200 against ~10,400; and the same with the two radios up to 100 Hz apart
   (the receiver measures and removes the offset, to ±150 Hz). Under heavy static
   (NVIS, noisy urban) both modes move only part of the text in 200 s, GQTor at
@@ -332,10 +338,13 @@ radio](docs/md/radio-other.md).
 - Linux with ALSA. A Raspberry Pi 4 (64-bit OS) is the slowest supported
   computer; any current x86-64 machine works
   ([measured details](docs/md/performance.md#minimum-hardware)).
-- To build: a C++17 compiler (g++ 12 or later), GNU make, the ALSA
-  development files (`libasound2-dev` / `alsa-lib-devel`), and, only for an encryption build
+- To build: a C++17 compiler (g++ 12 or later), GNU make, the ALSA,
+  Opus, zlib and liblzma development files (`libasound2-dev libopus-dev
+  zlib1g-dev liblzma-dev` / `alsa-lib-devel opus-devel zlib-devel
+  xz-devel`), and, only for an encryption build
   (`./configure --enable-encryption`), OpenSSL 3 and zstd
-  (`libssl-dev libzstd-dev` / `openssl-devel libzstd-devel`), and `setcap`
+  (`libssl-dev libzstd-dev` / `openssl-devel libzstd-devel`; post-quantum
+  encryption, `--enable-pqc`, needs OpenSSL 3.5 or later), and `setcap`
   (`libcap2-bin`) for real-time priority. About 2 GB of memory for the
   compiler.
 - Python 3 for the terminal front panel (standard library only).
@@ -354,7 +363,7 @@ Ubuntu, Mint: a `.deb`; anything else: a tarball) are on the
 on Debian, Ubuntu, Linux Mint or Raspberry Pi OS ([other distributions](docs/md/install.md#packages-by-distribution)):
 
 ```
-sudo apt install g++ make pkg-config libasound2-dev libcap2-bin alsa-utils python3   # Debian, Ubuntu, Mint, Raspberry Pi OS
+sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libcap2-bin alsa-utils python3   # Debian, Ubuntu, Mint, Raspberry Pi OS
 ./configure && make                  # encryption is opt-in: libssl-dev libzstd-dev, then ./configure --enable-encryption
 sudo make install                                                 # optional: runs from the source tree too
 ```
@@ -425,8 +434,11 @@ The [user guide](docs/md/README.md):
 - [The GUI and the TUI](docs/md/gui.md), [the LCD front panel](docs/md/lcd.md) and [its wiring](docs/md/display.md)
 - [Connecting programs](docs/md/connections.md): Pat, gateways and listeners (`PDuplex 1`), telnet, the VARA-style interface, WebSocket, logins
 - [Radio set-up](docs/md/radio-setup.md): sound card, PTT, levels, calibration;
-  the [Icom IC-7300](docs/md/radio-ic7300.md) and the [Yaesu FT-891 with a Digirig](docs/md/radio-ft891.md) step by step
-- [Modes and speed levels](docs/md/modes.md), [Console commands and host mode](docs/md/commands.md)
+  the [Icom IC-7300](docs/md/radio-ic7300.md), the [Yaesu FT-891 with a Digirig](docs/md/radio-ft891.md),
+  the [Yaesu FT-817 with a Digirig](docs/md/radio-ft817.md) step by step, and [any other radio](docs/md/radio-other.md)
+- [Modes and speed levels](docs/md/modes.md), [GQTor](docs/md/gqtor.md), [Console commands and host mode](docs/md/commands.md)
+- [Encryption](docs/md/encryption.md) (non-amateur use only), [chat](docs/md/chat.md), [file sync](docs/md/sync.md),
+  [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
 - [Hardware and performance](docs/md/performance.md): real-time priority, CPU clock, CPU health
 - [Running Signum](docs/md/running.md) (systemd service), [Command-line options and the settings file](docs/md/options.md)
 - [Troubleshooting and FAQ](docs/md/troubleshooting.md)
@@ -447,8 +459,7 @@ which the PTC-II skips silently), and its console answers were checked
 byte for byte against recordings of the PTC-II's firmware.  PACTOR,
 SCS and PTC-II are trademarks of their respective owners (SCS GmbH &
 Co. KG). Signum is not affiliated with, endorsed by or supported by
-them; do not ask them for help with it. Apart from this section and
-the paragraph on the Python SDK, this project calls that hardware "the
+them; do not ask them for help with it. Apart from this section, this project calls that hardware "the
 reference unit" and its firmware "the reference firmware", and the
 modes P1, P2 and P3 in order to avoid infringing on Trademarks.
 
@@ -488,16 +499,32 @@ affiliated with or supported by him.
   while the called station stays put. It affects every P3 link, Signum
   to Signum and Signum to reference units alike, and is not yet seen
   on the air.
+- **P3 calls on one bench radio pair.** On the air bench, P3 calls from
+  an IC-7300 to an FT-817 connected and delivered nothing in 13 of 13
+  runs one morning, then every line in 10 of the next 11, with nothing
+  changed but a CAT frequency write to the FT-817. The cause is not
+  known and may be in the radio. GQTor on the same path delivered
+  every line in every run.
+- **GQTor after a failed probe.** When a try at a faster level fails,
+  the receiver can fall ~10 s behind re-reading the dead burst, and
+  the next burst is cut short. A fix exists (`GQTOR_SKIP_DEAD=1`) but
+  is off until it is shown not to cost on fast-fading channels.
+- **GQTor timing races.** A late NAK can go out just after the peer's
+  next burst with an old acknowledgement (the sender then resends), and
+  a reply dropped while our own burst is on the air is not sent again.
+- **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
+  moves only a fraction of the text. The limit is decoder time and
+  acknowledgement timing, not the signal.
 
 ## The Name
 
 Signum (Latin noun, neuter) has the formal English meaning:
 
-A sign, mark, signal, token, or indication.In classical Latin it
+A sign, mark, signal, token, or indication. In classical Latin it
 refers to anything that conveys meaning or serves as a signal — a
 visual mark, a standard or banner, a military signal, a token, or an
 omen. The English words “sign,” “signal,” and “signature” are all
-derived from it.In a technical or communications context, the most
+derived from it. In a technical or communications context, the most
 natural English rendering is simply “signal.”
 
 ## Development
@@ -580,7 +607,7 @@ months on this project at this time.
 Rather than chase P4 compatibility, Signum 2.0.0 heads in a different
 direction: **GQTor**, a new Signum-to-Signum-only mode that drops the
 hardware-compatibility constraint to go faster and reach deeper into the
-noise than the PACTOR family can (see [GQTor](docs/md/gqtor.md)). It is
+noise than P1/P2/P3 can (see [GQTor](docs/md/gqtor.md)). It is
 **alpha and off by default** in this release.
 
 Where the hardware **emulator** was the key tool for getting P1/P2/P3
@@ -620,7 +647,7 @@ and do it yourself. I'm open.
 
 I do have a Mac, so I'll almost certainly at least try to get this
 running on OSX at some point. No promises. But it seems at least
-plausible that should work with too much fiddly stuff to deal
+plausible that should work without too much fiddly stuff to deal
 with. There is a question on real-time-ability and a second question
 on how different OSX audio is from Linux audio. But it seems
 reasonable to think both of those questions could be answered in an
@@ -650,7 +677,10 @@ PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 | Pat (optional) | MIT | a separate program; the tests run it if installed |
 | Pillow (Python, optional) | MIT-CMU (HPND) | drawing the LCD front panel (`signum-panel`) only |
 | DejaVu fonts (optional) | Bitstream Vera licence / public domain | the LCD front panel's lettering; read from the system, not shipped |
-| OpenSSL libcrypto 3 (for encryption) | Apache-2.0 | X25519, AES-256-GCM, SHA-256, HMAC, PBKDF2, random numbers; dynamically linked; only with `--enable-encryption` |
+| Opus (libopus) | BSD-3-Clause | the receive-audio stream to the GUI; dynamically linked |
+| zlib | Zlib | GQTor and chat compression; dynamically linked |
+| liblzma (xz) | 0BSD / public domain | file sync compression; dynamically linked |
+| OpenSSL libcrypto 3 (for encryption) | Apache-2.0 | X25519, AES-256-GCM, SHA-256, HMAC, PBKDF2, random numbers, and ML-KEM-768 (OpenSSL 3.5+, only with `--enable-pqc`); dynamically linked; only with `--enable-encryption` or `--enable-pqc` |
 | zstd (libzstd, for encryption) | BSD-3-Clause (or GPL-2.0) | compression before encryption; dynamically linked; only with `--enable-encryption` |
 
 The GUI loads nothing from elsewhere: no web fonts, no JavaScript

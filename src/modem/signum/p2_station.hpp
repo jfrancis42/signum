@@ -532,6 +532,7 @@ public:
 	static constexpr double kIdleKeepS = 15.0, kIdleDeadS = 90.0, kAnsweredDeadS = 22.0;
 	int64_t gqtor_last_heard_ = 0;           // the last valid frame from the peer
 	int64_t gqtor_last_sent_ = 0;            // the start of our last burst
+	int64_t gqtor_fail_step_at_ = 0;         // when an undecoded burst last stepped our advice down (0: none since a decode)
 	bool gqtor_ping_ = false;                // the burst being built is a keepalive (frame kind kGqPing)
 	// Pilot density follows the channel (2026-12-05). The receiver measures how well consecutive pilot rows agree
 	// (rho, Phy::RxOut); fading faster than the pilot spacing lowers it. It asks for dense pilots (bit 7 of the

@@ -752,6 +752,13 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   three copies of the short ACK frame (about 1.6 s with the chirp, a little more
   robust than SL5) at any OFDM level: a link's end went from 7.2 s (or a second
   try) to 3.7 s on loopback. (`GQTOR_QRT_SHORT=0`: at the level, as before.)
+- **One step down per advice the peer could have heard.** A burst heard but not
+  decoded advises the peer one level lower. Several looks at one burst (the
+  capture cap, then the burst's end) and the peer's next burst, sent before it
+  could have heard us, each stepped the advice down again: SL6, SL5, MF5 in 5 s
+  on the bench (2026-12-10), and the sender then spent 13 s at MF5 on a channel
+  that carried SL7. A further step now waits until we have sent a burst since
+  the last one. (`GQTOR_FAIL_STEP_ONCE=0`: a step at every failed look.)
 - **The peer's level is known from link-up.** Both ends start at the level the
   call advised. When it was unknown (a peer that had only sent short ACKs), a
   burst heard but not decoded advised the peer the ladder's floor, MF3, instead

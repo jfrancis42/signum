@@ -1262,7 +1262,7 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
-		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); }   // decoded something: not starved, not failing
+		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); }   // decoded something: not starved, not failing
 		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()
 		         && ![this] { auto fsk = [](int id) { const auto *m = id ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
 		                      return fsk(gqtor_mode_) || fsk(gqtor_peer_rung_) || fsk(gqtor_rx_advice_); }()) {
@@ -1278,6 +1278,13 @@ void P2Station::gqtor_rx_poll()
 			const int from = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_rx_advice_ ? gqtor_rx_advice_ : gqtor_agreed_.front();
 			int adv = signum::gqtor::next_rung(gqtor_ladder(), from, -1);
 			if (gqtor_rx_advice_ != 0 && signum::gqtor::rung_index(gqtor_rx_advice_) < signum::gqtor::rung_index(adv)) adv = gqtor_rx_advice_;
+			// One step per advice the peer could have heard: a further step only once we have sent a burst since the
+			// last one. Several looks at one burst (the capture cap, the burst's end) and the peer's next burst, sent
+			// before it heard us, each stepped down: SL6, SL5, MF5 in 5 s on the bench (2026-12-10), the peer then
+			// spent 13 s at MF5 on a channel that carried SL7. GQTOR_FAIL_STEP_ONCE=0: a step at every failed look.
+			static const bool once = [] { const char *e = std::getenv("GQTOR_FAIL_STEP_ONCE"); return !e || std::atoi(e) != 0; }();
+			if (once && gqtor_fail_step_at_ != 0 && gqtor_last_sent_ <= gqtor_fail_step_at_ && gqtor_rx_advice_ != 0) adv = gqtor_rx_advice_;
+			else if (adv != gqtor_rx_advice_) gqtor_fail_step_at_ = n_;
 			if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst heard (chirp " + std::to_string(br.corr).substr(0, 4) + ") but not decoded at any rung -> advise rung " + std::to_string(adv));
 			gqtor_rx_advice_ = adv;
 			gqtor_peer_rung_ = adv;                         // and try that rung first next time

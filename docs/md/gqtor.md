@@ -798,6 +798,13 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   being logged as a failure (`GQTOR_CAP_INCOMPLETE=0`: off). `tools/gqtor-replay`
   replays a recording (`SIGNUM_REC_AUDIO`) through the receiver: every burst with
   a full window, one window, or the live capture's looks (`--live`).
+  It also ended the SL7/SL6 ping-pong on the weak bench path (FT-817 at lowest
+  power into the IC-7300): the receiver's ack keyed about 0.9 s before the
+  sender's burst had ended (a power-based end at 563.6 s, the true end at
+  564.8 s), the collision lost the ack, and the sender took the missing ack as a
+  failed level and stepped down, then back up. Since the band test: 9 missed
+  acks in 103 bursts, 7 of them in runs with it turned off, the other 2 failed
+  probes of a faster level.
 - **A late NAK.** A station that has heard two of the peer's bursts in a row
   without decoding either, and has sent nothing for 10 s, answers with its
   acknowledgement and its advice to go lower. A receiver with only

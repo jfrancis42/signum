@@ -520,6 +520,7 @@ public:
 	uint32_t gqtor_tx_hi_ = 0;               // highest stream offset we have ever put in a frame (bounds a valid ack)
 	bool gqtor_poll_launch_ = false;          // the burst decode in flight was a floor-rung timed look, not a burst end
 	int64_t gqtor_dead_base_ = -1;            // GQTOR_SKIP_DEAD: the window start of the last look that heard a burst and decoded nothing
+	int64_t gqtor_skipdbg_mark_ = 0, gqtor_skipdbg_chirp_ = 0;   // GQTOR_SKIPDBG: where the skip would have gone, and the dead burst's chirp
 	int64_t gqtor_relook_until_ = 0;          // GQTOR_CAP_SPLIT: a capped look that cut a burst is being redone; replies wait until then
 	bool gqtor_look_capped_ = false;         // ... launched by the capture cap at an OFDM rung (no burst end heard): its last burst may have only begun
 	int64_t gqtor_snap_len_ = 0, gqtor_poll_hold_ = 0; int gqtor_poll_defers_ = 0;

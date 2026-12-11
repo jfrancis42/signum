@@ -739,6 +739,30 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   The floor itself follows the quiet noise (the 20th percentile of the last 6 s)
   down, and up by at most 3× (`GQTOR_FLOOR_RISE=0`: down only): the FT-817's noise
   stepped up about 3× for tens of seconds at a time.
+- **A burst's end is checked against its band.** The receiver decides a burst is
+  over when the last 0.1 s of audio falls back to the noise floor. A radio's AGC
+  holds the audio's power nearly constant: an IC-7300 hearing a weak FT-817
+  turned its gain down while the burst was on, the noise outside the burst's band
+  fell 6–13 dB, and the whole audio rose only ~1 dB though the burst decoded at
+  9 dB per carrier. The test then fired inside bursts (the chirp found, its first
+  block not yet in: "heard but not decoded at any rung", advice one level down;
+  or some blocks in: the rest stranded, and our reply keyed over them), one block
+  before a burst's end (the AGC's undershoot after it), or after a long burst not
+  at all until the ~10 s cap. A burst's band (600–2500 Hz) against the bands just
+  outside it does not move with the AGC (~6 dB in noise, ~19 dB with the burst
+  on). Each 0.1 s of the capture window is scored by it: while the last 0.1 s
+  still stands well over the window's noise, the burst is not over; once it is
+  back at the noise (and quiet), it is, however little the burst raised the
+  power. With no noise in the window to compare, a weak burst, nothing outside
+  the band, or our muted receiver in the last 0.1 s, the power test decides
+  alone, as before (`GQTOR_BURST_CONTRAST=0`: off). Replayed on the bench
+  recording: blocks decoded 394 → 475, looks inside a burst 119 → 9, looks at the
+  cap 157 → 94. A look
+  launched by the ~10 s capture cap whose chirp came too late in it for the
+  slowest level's first block is kept for the look at that burst's end instead of
+  being logged as a failure (`GQTOR_CAP_INCOMPLETE=0`: off). `tools/gqtor-replay`
+  replays a recording (`SIGNUM_REC_AUDIO`) through the receiver: every burst with
+  a full window, one window, or the live capture's looks (`--live`).
 - **A late NAK.** A station that has heard two of the peer's bursts in a row
   without decoding either, and has sent nothing for 10 s, answers with its
   acknowledgement and its advice to go lower. A receiver with only

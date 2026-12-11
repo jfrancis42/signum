@@ -519,6 +519,7 @@ public:
 	uint32_t gqtor_tx_off_ = 0;              // stream offset of gqtor_tx_pending_[0] (the oldest unacked byte)
 	uint32_t gqtor_tx_hi_ = 0;               // highest stream offset we have ever put in a frame (bounds a valid ack)
 	bool gqtor_poll_launch_ = false;          // the burst decode in flight was a floor-rung timed look, not a burst end
+	bool gqtor_look_capped_ = false;         // ... launched by the capture cap at an OFDM rung (no burst end heard): its last burst may have only begun
 	int64_t gqtor_snap_len_ = 0, gqtor_poll_hold_ = 0; int gqtor_poll_defers_ = 0;
 	uint32_t gqtor_rx_off_ = 0;              // stream bytes delivered from the peer (the ack we send)
 	// Per-burst rung detection (gqtor_auto(), default on; GQTOR_NO_AUTODETECT=1 restores the SWITCH handshake):
@@ -602,6 +603,7 @@ public:
 	std::shared_ptr<signum::LineMemory> gqtor_linemem_ = std::make_shared<signum::LineMemory>();
 	// The link's frequency offset, from the bursts that decoded (gqtor_link.hpp OffsetMemory); a fresh one per link.
 	std::shared_ptr<signum::gqtor::OffsetMemory> gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>();
+	signum::gqtor::BurstContrast gqtor_contrast_;   // the burst-end test's band contrast per 0.1 s chunk (gqtor_rx_poll)
 	std::shared_ptr<signum::gqtor::ChaseMemory> gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>();   // memory ARQ, per link
 	int gqtor_chased_ = 0;
 	bool gqtor_starve_dense_ = false;         // sending dense pilots because nothing from the peer has decoded lately (logged once)                   // blocks decoded only with an earlier copy, this link

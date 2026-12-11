@@ -429,6 +429,80 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 	return f;
 }
 
+// Burst presence from the burst's band against the band just outside it (2026-12-10, bench: an IC-7300 hearing an
+// FT-817 at very low power, replayed with tools/gqtor-replay). The receiver's burst-end test is on the audio's power,
+// and a radio's AGC holds that power nearly constant: with the burst on, the IC-7300 turned its gain down and the noise
+// outside the burst's band fell 6-13 dB, so the whole audio rose only ~1 dB over the noise (a burst decoding at 9 dB per
+// carrier). The power test then fired inside bursts (a look with the chirp found and its first block not yet in: "heard
+// but not decoded at any rung"; or one with some blocks in: the rest of the burst stranded behind it, and our reply keyed
+// over it), one block early at a burst's end (the AGC's undershoot after the burst, ~20 ms after it: the last block's
+// final samples still to come), or not at all after a long burst (the window's mean too little over the floor). The
+// contrast does not move with the AGC: ~6 dB in noise, ~19 dB with the burst on, steady through the burst.
+// band_contrast_db: power 600-2500 Hz over 150-350 + 2800-3200 Hz (the OFDM band 500-2600 Hz +-100 Hz of offset
+// inside the first, outside the second), in dB; nothing outside the band reads +60 dB.
+inline double band_contrast_db(const float *x, long n)
+{
+	constexpr int nf = 1024;
+	std::vector<std::complex<double>> Z(size_t(nf), std::complex<double>(0.0, 0.0));
+	const long m = std::min<long>(n, nf);
+	for (long i = 0; i < m; i++) Z[size_t(i)] = std::complex<double>(double(x[i]) * (0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(m))), 0.0);
+	cwdetail::fft(Z.data(), nf, -1);
+	const double bin = 9600.0 / nf;
+	double in = 0, out = 0;
+	for (int k = 1; k < nf / 2; k++) {
+		const double f = k * bin, p = std::norm(Z[size_t(k)]);
+		if (f >= 600 && f < 2500) in += p;
+		else if ((f >= 150 && f < 350) || (f >= 2800 && f < 3200)) out += p;
+	}
+	return 10.0 * std::log10((in + 1e-30) / (out + 1e-6 * in + 1e-30));
+}
+// Polled by the receiver every 0.03 s over its capture window [fed, n), whose last stretch [tail0, n) the power test
+// judges: the contrast of each 0.1 s chunk on a fixed grid of the stream is computed once and kept (a poll costs one
+// transform, the tail's). get(i): the sample at stream index i. Of the window's chunks before the tail (our muted
+// receiver's left out) the lowest is the noise, the second highest the burst (not the chirp alone; the median was the
+// noise when the window held more of the quiet before the chirp than of the burst). state(): +1 the burst is still on
+// (the tail >= 6 dB, and >= 40 % of the way, from the noise to the burst); -1 a burst stands in the window and the tail
+// is back at the noise (within max(3 dB, 20 %) of the way); 0 cannot tell: fewer than 3 chunks, the burst < 6 dB over
+// the noise (a weak burst; no noise chunk; nothing outside the band, as a simulator's band-limited noise: every chunk
+// then reads alike), or in between. 0 leaves the power test alone, as before.
+struct BurstContrast {
+	static constexpr int64_t C = 960;
+	std::deque<std::pair<int64_t, double>> c;   // chunk start, contrast (NaN: our muted receiver)
+	void clear() { c.clear(); }
+	// since: where the last look's audio ended. "Over" (-1) needs burst audio after it: a look that found no chirp
+	// (stranded blocks, a collision's remains) leaves the window where it was, and every poll after it then read the
+	// same burst "over" again and launched another look (replay: ~25 empty looks after one such stretch).
+	template <class Get> int state(Get get, int64_t fed, int64_t tail0, int64_t n, int64_t since = 0, double *dbg = nullptr)
+	{
+		std::vector<float> w(static_cast<size_t>(C));
+		while (!c.empty() && c.front().first < fed - 128 * C) c.pop_front();
+		int64_t k = c.empty() ? (fed + C - 1) / C * C : c.back().first + C;
+		if (k < fed) k = (fed + C - 1) / C * C;
+		for (; k + C <= tail0; k += C) {
+			long z = 0;
+			for (int64_t i = 0; i < C; i++) { w[size_t(i)] = get(k + i); if (w[size_t(i)] == 0.0f) z++; }
+			c.push_back({k, z < C / 10 ? band_contrast_db(w.data(), long(C)) : std::nan("")});
+		}
+		std::vector<double> v;
+		double fresh = -1e9;                          // the most burst-like chunk after `since`
+		for (const auto &e : c) if (e.first >= fed && e.first + C <= tail0 && !std::isnan(e.second)) { v.push_back(e.second); if (e.first >= since) fresh = std::max(fresh, e.second); }
+		if (v.size() < 3 || n - tail0 < 240) return 0;
+		std::sort(v.begin(), v.end());
+		const double lo = v.front(), hi = v[v.size() - 2], on = lo + std::max(6.0, 0.4 * (hi - lo));
+		w.resize(size_t(n - tail0));
+		long zt = 0;
+		for (int64_t i = tail0; i < n; i++) { w[size_t(i - tail0)] = get(i); if (w[size_t(i - tail0)] == 0.0f) zt++; }
+		if (zt >= long(w.size()) / 10) return 0;      // our muted receiver: the tail says nothing (the power test reads it as quiet, as before)
+		const double t = band_contrast_db(w.data(), long(w.size()));
+		if (dbg) { dbg[0] = lo; dbg[1] = hi; dbg[2] = t; }
+		if (hi - lo < 6.0) return 0;
+		if (t >= on) return 1;
+		if (t <= lo + std::max(3.0, 0.2 * (hi - lo)) && fresh >= on) return -1;
+		return 0;
+	}
+};
+inline bool burst_contrast_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_BURST_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
+
 // Move a real buffer down by f Hz (the shift cfo_fix applies once it has an estimate).
 inline void shift_freq(std::vector<float> &buf, double f, double fs)
 {
@@ -540,7 +614,8 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
-struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; int chased = 0; bool topk = false; };
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; int chased = 0; bool topk = false;
+                     long chirp_at = -1; };   // chirp_at: where the chirp (a single one, over the bar) begins in the buffer, -1 if none
 
 // Memory ARQ (2026-12-06): the soft bits of blocks that failed, by rung, so a resend that fails alone can be
 // decoded summed with an earlier copy (P3's memory ARQ, the reason it held up under heavy static). One per link;
@@ -802,6 +877,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	chirp_search(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff);
 	if (chirp_forced_off() >= 0) { best = std::max(best, chirp_min()); bestoff = chirp_forced_off(); }   // a top-K retry
 	r.corr = best; r.id = ids.front();
+	r.chirp_at = best >= chirp_min() ? bestoff : -1;
 	// A slow rung's burst starts with a chirp TRAIN (Framer::pre_reps): searched as one when such a rung is a
 	// candidate, and its blocks start after the whole train. A single chirp found inside a train is one of R.
 	int trainR = 1; for (int id : ids) trainR = std::max(trainR, fr.pre_reps(id));

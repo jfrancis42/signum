@@ -55,6 +55,12 @@ keys, pre-shared keys, trust, SAS) is unchanged.
 - **Build it in:** `./configure --enable-pqc` (implies `--enable-encryption`; needs OpenSSL 3.5 or
   later, which configure checks). A normal build, and a plain `--enable-encryption` build, contain none
   of it, and their `--encryption-pq on` is refused.
+  OpenSSL 3.5 ships with Debian 13 and Fedora 42 and later; Ubuntu 24.04, Debian 12 and Raspberry Pi
+  OS bookworm have OpenSSL 3.0 and cannot build it with their own OpenSSL. There, build OpenSSL 3.5
+  into a prefix of its own and point configure at it, for example
+  `./Configure --prefix=$HOME/.local/openssl-3.5 --libdir=lib no-docs shared && make && make install_sw`
+  in the OpenSSL source, then
+  `CXXFLAGS="-std=c++17 -O2 -g -Wall -Wextra -pthread -I$HOME/.local/openssl-3.5/include" LDFLAGS="-L$HOME/.local/openssl-3.5/lib -Wl,-rpath,$HOME/.local/openssl-3.5/lib" ./configure --enable-pqc`.
 - **Require it:** `--encryption-pq on` with `--encryption on` (settings file `encryption-pq = on`,
   console `CRYPTO PQ ON`). Off by default.
 - **PQC or nothing, no fallback.** When either station requires PQC, both must, or the link ends

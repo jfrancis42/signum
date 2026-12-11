@@ -923,6 +923,7 @@ public:
 	int gqtor_ka_ = 0;                        // consecutive upgrade keepalives with no peer reply (failsafe disconnect)
 	bool gqtor_detect_ = false;              // listening for a GQTor upgrade frame on a GQTor-capable P3 link
 	bool gqtor_switch_sent_ = false;         // master: sent the "GQGO" switch SI over P3, waiting for it to be delivered+acked before flipping
+	bool gqtor_rx_first_done_ = false;       // a burst of this link decoded already (the first one is always answered)
 	bool gqtor_tx_lead_ = false;             // engaged GQTor as the TRANSMITTER (the P3 sender at the switch): uses the shorter retransmit cadence so a synced pair desyncs and cannot deadlock (both keyed, neither hearing)
 	bool gqtor_switching_ = false;           // slave: got "GQGO" — suppress P3 text/QRT (misdecoded GQTor audio) until GQTor engages or times out
 	int64_t gqtor_switch_at_ = 0;            // when gqtor_switching_ began (revert to P3 if GQTor never engages)

@@ -785,6 +785,8 @@ int64_t P2Station::gqtor_floor_block()
 // behind one chirp (as the unacknowledged QRT always was); at an M-FSK floor rung ONE of the rung's short ack frames
 // (the same tones, as deep as its data, a fraction of the time: three MF data blocks made a very long burst). Both
 // ends compute the same shape, so the sender can size its wait for the acknowledgement.
+static bool gq_qrt_short_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_QRT_SHORT"); return !e || std::atoi(e) != 0; }(); return v; }
+
 void P2Station::gqtor_qrt_shape(int rung, int &id, int &copies)
 {
 	id = rung; copies = kGqQrtCopies;
@@ -793,6 +795,12 @@ void P2Station::gqtor_qrt_shape(int rung, int &id, int &copies)
 		copies = 1;
 		const int sid = rung + signum::gqtor::kFskAckOff;
 		if (gqtor_auto() && signum::gqtor::mode(sid) && gqtor_fr_.frame_body(sid) < gqtor_fr_.frame_body(rung)) id = sid;
+	} else if (m && gqtor_auto() && gqtor_short_ack_ && gq_qrt_short_on()) {
+		// At an OFDM rung: three copies of the short ACK frame (BPSK 1/6 on all 22 carriers, ~0.4 s, a little more
+		// robust than SL5; the 10-byte QRT header fits). Three frames at the rung itself made a 4.4 s burst at SL5 —
+		// and a peer with only acks to send stays at SL5 — while a fast rung's QRT was the link's least robust
+		// burst (2026-12-10). GQTOR_QRT_SHORT=0: at the rung, as before.
+		id = signum::gqtor::kAckId;
 	}
 }
 
@@ -847,7 +855,12 @@ int64_t P2Station::gqtor_qrt_listen()
 	int64_t rb = 0;
 	// (gqtor_rx_advice_ too: the peer sends at the rung we advised it, and a peer that has only acknowledged leaves
 	// gqtor_peer_rung_ unset or stale: a 2.65 s wait for a 4.5 s SL5 acknowledgement keyed try 2 over it.)
-	for (int r : {gqtor_mode_, gqtor_peer_rung_, gqtor_rx_advice_}) {
+	// (and the link's first OFDM rung while we have heard no data from the peer: a peer that has only acknowledged
+	// sends at the rung it started at, SL5, unless we advised it otherwise: its 4.4 s acknowledgement (three SL5
+	// copies) came after our 2.76 s wait for an SL14 one, and our try 2 keyed over it — every link's end on the
+	// bench and on loopback, 2026-12-10)
+	const int start_rung = (gqtor_peer_data_at_ == 0 && !gqtor_agreed_.empty()) ? [&] { for (int id : gqtor_ladder()) { const auto *m = signum::gqtor::mode(id); if (m && !signum::gqtor::is_fsk(*m)) return id; } return 0; }() : 0;
+	for (int r : {gqtor_mode_, gqtor_peer_rung_, gqtor_rx_advice_, start_rung}) {
 		if (r <= 0) continue;
 		int id = 0, copies = 0;
 		gqtor_qrt_shape(r, id, copies);
@@ -894,7 +907,8 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	if (int(by.size()) < nbytes || nbytes < kGqHdr) return false;
 	const uint16_t got = uint16_t((uint16_t(by[size_t(nbytes - 2)]) << 8) | by[size_t(nbytes - 1)]);
 	const uint16_t want = crc16_ccitt_reflected(by.data(), size_t(nbytes - 2));
-	if (got != want) return false;                 // bit errors: ignore; go-back-N resends
+	if (got != want) { if (std::getenv("GQTOR_FRDBG")) log("[gqtor] frdbg: CRC mismatch id " + std::to_string(id) + " nbytes " + std::to_string(nbytes) + " size " + std::to_string(by.size()) + " b0 " + std::to_string(by[0]) + " b5 " + std::to_string(by[5])); return false; }                 // bit errors: ignore; go-back-N resends
+	if (std::getenv("GQTOR_FRDBG")) log("[gqtor] frdbg: frame id " + std::to_string(id) + " nbytes " + std::to_string(nbytes) + " b0 " + std::to_string(by[0]) + " b5 " + std::to_string(by[5]) + " b6 " + std::to_string(by[6]));
 	gqtor_caller_heard_ = true;                     // a data frame (CALLs go to gqtor_callframe_rx, not here)
 	gqtor_last_heard_ = n_;
 	if (!gqtor_active_) gqtor_carry_txq();          // the slave's own P3 queue (a marker, a crypto record) follows it onto GQTor
@@ -1259,7 +1273,9 @@ void P2Station::gqtor_rx_poll()
 			// Advise one rung below what it last used (or below our standing advice, if lower). Without this the
 			// advice stood at its last good value while the peer's bursts failed, and a peer with nothing but acks
 			// to send (so it never misses an ack itself) kept acking at a rung we could not hear (2026-12-05).
-			const int from = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_agreed_.front();
+			// (the peer's rung unknown: the rung we advised it, before the ladder's floor — a peer that only ever sent
+			// short ACKs left it unknown, and one ack lost under our own burst advised it MF3, bench 2026-12-10)
+			const int from = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_rx_advice_ ? gqtor_rx_advice_ : gqtor_agreed_.front();
 			int adv = signum::gqtor::next_rung(gqtor_ladder(), from, -1);
 			if (gqtor_rx_advice_ != 0 && signum::gqtor::rung_index(gqtor_rx_advice_) < signum::gqtor::rung_index(adv)) adv = gqtor_rx_advice_;
 			if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst heard (chirp " + std::to_string(br.corr).substr(0, 4) + ") but not decoded at any rung -> advise rung " + std::to_string(adv));
@@ -1286,7 +1302,15 @@ void P2Station::gqtor_rx_poll()
 		if (any) gqtor_heard_failed_run_ = 0; else if (heard_failed) gqtor_heard_failed_run_++;
 		const bool late_nak = late_nak_on && heard_failed && gqtor_heard_failed_run_ >= 2 && n_ - gqtor_last_sent_ > samples(10.0);
 		if (late_nak) log("[gqtor] " + std::to_string(gqtor_heard_failed_run_) + " bursts heard but not decoded, nothing sent for 10 s: answering with our ack and advice (rung " + std::to_string(gqtor_rx_advice_) + ")");
-		bool reply = gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_ || (nak && heard_failed) || late_nak);
+		// The first burst of a link the peer leads is answered even when it carries no data: a caller sends one at
+		// once (its ack, "I heard your ANSWER", nothing queued yet) and holds its next burst for our reply, which an
+		// empty frame from a peer that has heard us never drew: ~4.4 s lost at every link-up, the text typed meanwhile
+		// waiting (bench and loopback, 2026-12-10). Our reply also carries the advice, so the caller climbs at once.
+		// GQTOR_FIRST_REPLY=0: off.
+		static const bool first_reply_on = [] { const char *e = std::getenv("GQTOR_FIRST_REPLY"); return !e || std::atoi(e) != 0; }();
+		const bool first_reply = first_reply_on && any && !gqtor_tx_lead_ && !gqtor_rx_first_done_;
+		if (any) gqtor_rx_first_done_ = true;
+		bool reply = gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || first_reply || gqtor_force_reply_ || (nak && heard_failed) || late_nak);
 		// Multi-block bursts at the M-FSK floor (GQTOR_MF_WINDOW = W_mf > 1): the peer may send up to W_mf blocks back
 		// to back, and below 0 dB we cannot hear its burst end. After a data block carrying the rung's FULL payload more
 		// may follow, so hold the reply until the next block slot has passed (the block's end + one block + a look and

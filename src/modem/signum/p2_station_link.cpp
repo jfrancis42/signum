@@ -771,7 +771,7 @@ void P2Station::disconnect_quiet()
 	// garbage into rx_ and burning CPU) and a stale gqtor_active_ suspends P1/P2/P3 on the NEXT link (its
 	// events are dropped in handle()), so a later plain P3 connect misbehaves or drops. Reset every runtime
 	// field to its construct-time value; config (allow_gqtor) is untouched.
-	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = gqtor_want_qrt_ = false;
+	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = gqtor_want_qrt_ = gqtor_rx_first_done_ = false;
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
 	gqtor_qrt_tries_ = 0; gqtor_qrt_acking_ = gqtor_qrt_confirmed_ = false;   // the acknowledged QRT
 	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;

@@ -739,6 +739,23 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   The floor itself follows the quiet noise (the 20th percentile of the last 6 s)
   down, and up by at most 3× (`GQTOR_FLOOR_RISE=0`: down only): the FT-817's noise
   stepped up about 3× for tens of seconds at a time.
+- **The first burst of a link is always answered.** A caller sends its first
+  burst at once (its ack and "I heard your ANSWER", nothing typed yet) and holds
+  its next one for a reply, which an empty frame never drew: about 4.4 s lost at
+  every link-up, with the text typed meanwhile waiting. The answer also carries
+  the advice, so the caller climbs at once (loopback: SL14 three seconds after
+  link-up instead of eight). (`GQTOR_FIRST_REPLY=0` turns it off.)
+- **QRT bursts are short ACK frames at the OFDM levels.** A QRT and its
+  acknowledgement went as three frames at the sender's level: three SL5 frames
+  (4.4 s) from a station with only acks to send, which never leaves SL5, while
+  the caller waited 2.8 s for an SL14 one and keyed its second try over it. Now
+  three copies of the short ACK frame (about 1.6 s with the chirp, a little more
+  robust than SL5) at any OFDM level: a link's end went from 7.2 s (or a second
+  try) to 3.7 s on loopback. (`GQTOR_QRT_SHORT=0`: at the level, as before.)
+- **The peer's level is known from link-up.** Both ends start at the level the
+  call advised. Unrecorded, a burst heard but not decoded advised the peer one
+  level below the ladder's floor's fallback, MF3, when the peer had only sent
+  short ACKs (bench, 2026-12-10).
 - **Acks follow the peer's level only while it sends data.** A station with
   nothing of its own to send acks no faster than the level the peer sends at.
   That level was also taken from the peer's ANSWER (an M-FSK call frame), and a

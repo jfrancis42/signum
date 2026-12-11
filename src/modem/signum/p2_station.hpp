@@ -596,6 +596,32 @@ public:
 		return v;
 	}
 	std::deque<double> gqtor_qchunks_;        // energies of the last ~6 s of 100 ms receive chunks (muted ones left out)
+	std::deque<double> gqtor_qcon_;           // the same chunks' in-band contrast (dB), the last ~10 s (gqtor_cs_contrast)
+	// Carrier sense by in-band contrast (2026-12-10): a receiver's AGC hides a burst from the power test (the IC-7300
+	// on the bench: the noise outside the burst's band fell 6-13 dB while it was on, the total rose ~1 dB) and moves the
+	// noise between bursts as if a burst were on. The power in the burst's band against the bands beside it does not
+	// move with the AGC. +1: a signal in the band (the last 0.1 s >= 6 dB over the quiet contrast); -1: noise only
+	// (within 2 dB of it); 0: cannot tell (fewer than 20 chunks, bursts in the history not >= 8 dB over the quiet,
+	// e.g. band-limited noise with nothing outside the band, or our muted receiver): the power test decides.
+	// GQTOR_CS_CONTRAST=0: off.
+	int gqtor_cs_contrast()
+	{
+		if (!signum::gqtor::cs_contrast_on() || gqtor_qcon_.size() < 20) return 0;
+		const int64_t w = 960;
+		if (n_ < w) return 0;
+		std::vector<float> x(static_cast<size_t>(w));
+		long z = 0;
+		for (int64_t i = 0; i < w; i++) { x[size_t(i)] = raw_[size_t((n_ - w + i) & (kRing - 1))]; if (x[size_t(i)] == 0.0f) z++; }
+		if (z >= w / 10) return 0;
+		std::vector<double> v(gqtor_qcon_.begin(), gqtor_qcon_.end());
+		std::sort(v.begin(), v.end());
+		const double lo = v[v.size() / 10], hi = v[v.size() * 9 / 10];
+		if (hi - lo < 8.0) return 0;
+		const double t = signum::gqtor::band_contrast_db(x.data(), long(w));
+		if (t >= lo + 6.0) return 1;
+		if (t <= lo + 2.0) return -1;
+		return 0;
+	}
 	int64_t gqtor_qchunk_at_ = 0;            // where the next 100 ms chunk starts
 	bool gqtor_lines_ = false;
 	// Steady lines learned from the band's quiet audio over the link (cw_notch.hpp LineMemory); a fresh one per link.
@@ -616,7 +642,7 @@ public:
 	int gqtor_heard_failed_run_ = 0;          // peer bursts heard (chirp) but not decoded, in a row (the late NAK)                // unacknowledged bursts in a row (GQTOR_NOACK_SAME: the first is resent at the same rung)
 	// The first burst's data seconds (A/B: GQTOR_BURST_START; default kWindowBurstS), within 1 s .. gqtor_burst_max().
 	static double gqtor_burst_start() { static const double v = [] { const char *e = std::getenv("GQTOR_BURST_START"); const double x = e ? std::atof(e) : kWindowBurstS; return std::max(1.0, std::min(x, gqtor_burst_max())); }(); return v; }
-	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 10.0 ? 10.0 : v); }(); return m; }
+	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 20.0 ? 20.0 : v); }(); return m; }
 	// A burst that lost data steps the length down 2 s (it went straight back to kWindowBurstS until 2026-12-06:
 	// with selective repeat, and the receiver decoding on past a lost block, a longer burst loses no more per
 	// block; it pays the fixed ack and turnaround less often, which on the robust rungs is half of each cycle).
@@ -847,7 +873,8 @@ public:
 				  if (p10 > 0) thr = std::min(3.0, std::max(1.5, 1.25 * p40 / p10));
 			  } }
 			gqtor_cs_thr_ = thr;
-			const bool busy = med > thr * gqtor_floor_;
+			const int cv = gqtor_cs_contrast();
+			const bool busy = cv != 0 ? cv > 0 : med > thr * gqtor_floor_;
 			gqtor_cs_med_ = med;
 			// A floor read while the receiver's AGC was pulled down (just after a strong burst) is too low once the
 			// AGC recovers: the noise then reads "busy" for good, every reply waits out its defers and the idle

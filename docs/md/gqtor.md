@@ -739,6 +739,16 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   The floor itself follows the quiet noise (the 20th percentile of the last 6 s)
   down, and up by at most 3× (`GQTOR_FLOOR_RISE=0`: down only): the FT-817's noise
   stepped up about 3× for tens of seconds at a time.
+- **Carrier sense by band contrast.** Once the receiver has heard both bursts and
+  quiet (at least 20 of the last 100 chunks, 8 dB between their 10th and 90th
+  percentile band contrast), carrier sense uses the burst band's contrast instead
+  of the audio level: busy at 6 dB over the quiet contrast, free at 2 dB, with the
+  level test between those and before enough has been heard. The contrast does
+  not move with the receiver's AGC. Bench, 2026-12-10, text both ways at once, 60
+  lines each way, three pairs: 8,400–14,400 cpm with it, 2,300–4,200 without it
+  (every line delivered in all six runs). On the one-way weak path it changed
+  nothing (overlaps there were already about zero). (`GQTOR_CS_CONTRAST=0` turns
+  it off.)
 - **A burst's end is checked against its band.** The receiver decides a burst is
   over when the last 0.1 s of audio falls back to the noise floor. A radio's AGC
   holds the audio's power nearly constant: an IC-7300 hearing a weak FT-817

@@ -501,6 +501,7 @@ struct BurstContrast {
 		return 0;
 	}
 };
+inline bool cs_contrast_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_CS_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
 inline bool burst_contrast_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_BURST_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
 
 // Move a real buffer down by f Hz (the shift cfo_fix applies once it has an estimate).

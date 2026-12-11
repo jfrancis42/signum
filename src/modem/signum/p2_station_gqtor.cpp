@@ -1450,6 +1450,13 @@ void P2Station::gqtor_rx_poll()
 				// (not a chunk within 300 ms after our burst: the receiver is still coming back from transmit, see above)
 				const bool recovering = gqtor_tx_end_ > 0 && gqtor_qchunk_at_ + qc > gqtor_tx_end_ && gqtor_qchunk_at_ < gqtor_tx_end_ + samples(0.3);
 				if (zeros < int(qc / 10) && !recovering) { gqtor_qchunks_.push_back(e / double(qc)); if (gqtor_qchunks_.size() > 60) gqtor_qchunks_.pop_front(); }
+				// the same chunk's in-band contrast, for carrier sense (gqtor_cs_contrast): ~10 s of them
+				if (zeros < int(qc / 10) && !recovering && signum::gqtor::cs_contrast_on()) {
+					std::vector<float> w(static_cast<size_t>(qc));
+					for (int64_t i = 0; i < qc; i++) w[size_t(i)] = raw_[size_t((gqtor_qchunk_at_ + i) & (kRing - 1))];
+					gqtor_qcon_.push_back(signum::gqtor::band_contrast_db(w.data(), long(qc)));
+					if (gqtor_qcon_.size() > 100) gqtor_qcon_.pop_front();
+				}
 				gqtor_qchunk_at_ += qc;
 			}
 			if (gqtor_qchunks_.size() >= 10) {

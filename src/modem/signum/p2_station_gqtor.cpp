@@ -1229,20 +1229,21 @@ void P2Station::gqtor_rx_poll()
 		// no chirp, so the look after this one found nothing and they were lost. Seen after a failed probe (2026-12-11,
 		// simulator, clean 14 dB, every seed): the receiver re-read the undecodable probe burst look after look, each
 		// moving on ~1.5 s, so its window lagged; the cap then cut the sender's fall-back burst after 3-4 of its 17
-		// blocks, the sender shrank its bursts, and the link spent ~30 s at short bursts. Drop the result and look
-		// again from just before this burst's chirp; the burst end is then heard as usual. A chirp at least 0.3 s in,
-		// so the window always moves on. GQTOR_CAP_SPLIT (A/B).
+		// blocks, the sender shrank its bursts, and the link spent ~30 s at short bursts. The blocks decoded are kept,
+		// no reply goes yet, and the next look starts again just before this burst's chirp, so it covers the whole
+		// burst once its end is heard. That look is the one replied to; if it decodes nothing (under fading the same
+		// burst in a longer window can fail) it counts as no news, not as a failed burst. A chirp at least 0.3 s in, so
+		// the window always moves on. GQTOR_CAP_SPLIT (A/B).
+		const bool relook_result = gqtor_relook_until_ != 0;
+		gqtor_relook_until_ = 0;
+		bool cut_burst = false;
 		{
 			static const bool on = [] { const char *e = std::getenv("GQTOR_CAP_SPLIT"); return e && std::atoi(e) != 0; }();
 			const auto *m = br.id > 0 ? signum::gqtor::mode(br.id) : nullptr;
-			if (on && gqtor_look_capped_ && m && !signum::gqtor::is_fsk(*m) && br.id != signum::gqtor::kAckId && br.chirp_at > long(samples(0.3))
-			    && std::any_of(br.blocks.begin(), br.blocks.end(), [](const auto &d) { return d.ok; })
-			    && gqtor_snap_len_ - int64_t(br.consumed) < int64_t(gqtor_fr_.frame_body(br.id)) + samples(0.3)) {
-				gqtor_rx_fed_ = gqtor_snap_base_ + int64_t(br.chirp_at) - samples(0.15);
-				log("[gqtor] a capped look cut a burst (chirp at " + std::to_string(double(gqtor_snap_base_ + br.chirp_at) / cfg_.fs) + " s): looking again from its chirp");
-				if (gqtor_active_ || gqtor_switching_) schedule(n_ + samples(0.03), EV_GQTOR_RX, 0, 0);
-				return;
-			}
+			cut_burst = on && gqtor_look_capped_ && m && !signum::gqtor::is_fsk(*m) && br.id != signum::gqtor::kAckId && br.chirp_at > long(samples(0.3))
+			            && std::any_of(br.blocks.begin(), br.blocks.end(), [](const auto &d) { return d.ok; })
+			            && gqtor_snap_len_ - int64_t(br.consumed) < int64_t(gqtor_fr_.frame_body(br.id)) + samples(0.3);
+			if (cut_burst) log("[gqtor] a capped look cut a burst (chirp at " + std::to_string(double(gqtor_snap_base_ + br.chirp_at) / cfg_.fs) + " s): looking again from its chirp");
 		}
 		// A look the capture cap launched (no burst end heard for ~10 s) that found a chirp too late in its audio for
 		// the slowest rung's first block: that burst had only begun. Keep it, from just before its chirp, for the look
@@ -1266,6 +1267,13 @@ void P2Station::gqtor_rx_poll()
 		static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id) + " lines " + std::to_string(br.lines) + " pattern " + [&br] { std::string p; for (const auto &d : br.blocks) { if (d.idx < 0) continue; while (int(p.size()) < d.idx) p += '0'; p += '1'; } return p; }()); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
+		if (cut_burst) {
+			gqtor_rx_fed_ = gqtor_snap_base_ + int64_t(br.chirp_at) - samples(0.15);
+			// a reply already waiting (a late NAK held by carrier sense while the burst was on the air) waits for that
+			// look too: sent first, it carried the old ack, and the reply to the whole burst was then dropped behind it
+			// (our burst on the air), so the sender resent it all (quiet rural 20 dB, 2026-12-11)
+			gqtor_relook_until_ = n_ + samples(std::max(kWindowBurstS, gqtor_burst_max()) + 3.0);
+		}
 		if (br.corr >= 0.4 && br.id != gq_call_rung() && !signum::gqtor::is_fsk_call(br.id)) gqtor_caller_heard_ = true;   // see gqtor_answered_at_
 		bool any = false, delivered = false, heard_failed = false;
 		gqtor_rx_data_seen_ = false;
@@ -1303,6 +1311,7 @@ void P2Station::gqtor_rx_poll()
 			  gqtor_noack_loss();
 		  } }
 		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); }   // decoded something: not starved, not failing
+		else if (relook_result) {}                     // the look again at a cut burst decoded nothing: no news (see cut_burst)
 		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()
 		         && ![this] { auto fsk = [](int id) { const auto *m = id ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
 		                      return fsk(gqtor_mode_) || fsk(gqtor_peer_rung_) || fsk(gqtor_rx_advice_); }()) {
@@ -1332,7 +1341,25 @@ void P2Station::gqtor_rx_poll()
 			led_te_ = 2; pk_count(1);                       // front panel: a burst heard, nothing decoded (Traffic/Error red)
 		}
 		else gqtor_decode_fail_++;                      // a burst produced no valid frame: cue to widen (marginal rung)
-		gqtor_note_rx_snr(br);
+		// A burst heard (a clear chirp, its end heard) that decoded at no rung on two looks at the same audio: go past it.
+		// A look that decodes nothing consumes nothing (the audio is kept for a look at another rung), so the receiver
+		// then re-read that burst at each capture cap, moving on ~1.5 s a look, and fell ~10 s behind the air; the cap
+		// then cut the sender's next burst after its first few blocks (the rest carry no chirp: lost), and a late NAK
+		// went out while that burst was still waiting to be looked at (simulator, after a failed probe, clean 14 dB
+		// every seed, quiet rural often; 2026-12-11). The second look's window ends after the burst (its tail was
+		// quiet), so the next one starts there. GQTOR_SKIP_DEAD (A/B).
+		{
+			static const bool skip_dead = [] { const char *e = std::getenv("GQTOR_SKIP_DEAD"); return e && std::atoi(e) != 0; }();
+			const auto *m = br.id > 0 ? signum::gqtor::mode(br.id) : nullptr;
+			if (skip_dead && !any && br.corr >= 0.6 && !gqtor_look_capped_ && !gqtor_poll_launch_ && m && !signum::gqtor::is_fsk(*m)) {
+				if (gqtor_dead_base_ == gqtor_snap_base_) {
+					gqtor_rx_fed_ = std::max(gqtor_rx_fed_, gqtor_snap_base_ + gqtor_snap_len_ - samples(0.15));
+					log("[gqtor] a burst heard but not decoded on two looks: going past it");
+					gqtor_dead_base_ = -1;
+				} else gqtor_dead_base_ = gqtor_snap_base_;
+			} else if (any) gqtor_dead_base_ = -1;
+		}
+		if (!(relook_result && !any)) gqtor_note_rx_snr(br);   // (a failed look again at a cut burst: no news)
 		// Reply when there is a reason: the burst CARRIED DATA (new or duplicate — a cumulative re-ack is cheap
 		// and idempotent, and without it a single lost ack deadlocks go-back-N forever), we have data to send,
 		// the peer has not yet confirmed it heard us, OR a SWITCH just arrived (reply at the new rung so the
@@ -1358,6 +1385,8 @@ void P2Station::gqtor_rx_poll()
 		const bool first_reply = first_reply_on && any && !gqtor_tx_lead_ && !gqtor_rx_first_done_;
 		if (any) gqtor_rx_first_done_ = true;
 		bool reply = gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || first_reply || gqtor_force_reply_ || (nak && heard_failed) || late_nak);
+		if (cut_burst) reply = false;                  // the look again at the whole burst replies
+		else if (relook_result && gqtor_conn_) reply = true;
 		// Multi-block bursts at the M-FSK floor (GQTOR_MF_WINDOW = W_mf > 1): the peer may send up to W_mf blocks back
 		// to back, and below 0 dB we cannot hear its burst end. After a data block carrying the rung's FULL payload more
 		// may follow, so hold the reply until the next block slot has passed (the block's end + one block + a look and

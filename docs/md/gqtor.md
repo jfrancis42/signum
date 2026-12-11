@@ -820,6 +820,16 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   (`GQTOR_LATE_NAK=0`: off). With data outstanding, the dead-peer limit is
   twice the idle one (180 s or more), so a link recovering at the floor is not
   cut off.
+- **A failed probe answered by the peer** (`GQTOR_PROBE_NOPROG=0`: off). When
+  a probe of a faster level fails, the receiver's late NAK (an acknowledgement
+  with nothing new and lower advice) used to drive the sender's next burst at
+  once, at the failed level. The reply timer, where a lost burst is counted,
+  never fired, so the sender resent at the probe level until the 25 s watchdog
+  dropped the link to the floor. Such a reply now counts as a lost burst.
+  Simulator, clean 14 dB, 60,000 characters in 200 s, 6 paired seeds: 17,900 to
+  31,300 characters a minute, every run complete (before: 5 of 6 stopped at
+  83 %). On quiet rural 20 dB it acted in 3 of 12 runs (+164 %, 0, +16 %); on
+  polar flutter 25 dB it never acted.
 - **The receiver follows the sender to the floor.** A sender's watchdog resets it
   to the floor level on its own after 25 s without acknowledgements, but a
   receiver with nothing of its own outstanding runs no watchdog. One that has
@@ -877,7 +887,7 @@ share of the text delivered in the 200 s, worst and best run.
 |---|---|---|
 | clean, 40 dB | **~161,000** | ~34,000 |
 | clean, 26 dB | **~101,000** | ~34,000 |
-| clean, 14 dB | **~38,500** | ~21,800 |
+| clean, 14 dB | **~38,500** (12-11: ~31,300, see below) | ~21,800 |
 | quiet rural, 25 dB | **~48,000** | ~26,800 |
 | quiet rural, 20 dB | **~31,500** | ~18,400, 90-100 % |
 | residential, 25 dB (power-line comb) | **~16,900**, 78-100 % | ~11,800, 59-70 % |
@@ -886,7 +896,13 @@ share of the text delivered in the 200 s, worst and best run.
 | noisy urban, 25 dB (static, a carrier, a comb) | 15-28 % | 0-24 % |
 
 (Where the text did not all arrive, the characters per minute are what arrived over
-the 200 s.) GQTor is now at or ahead of P3 on every channel, the two heavy-static
+the 200 s.) **Re-measured 2026-12-11 (clean 14 dB):** the table was
+measured at commit 0b53ee3 with `GQTOR_ADAPT=1` (speed adaptation was still opt-in
+then). The same commit still gives ~38,500 today on the same simulator, so the
+simulator has not changed. Later code fell to ~15,000 in three steps: ~33,000 by
+12-08 (not traced), ~23,000 with the shorter reply wait of 4ad29be, and ~15,000
+from the failed-probe bug fixed the same day. With that fix it is ~31,300; the
+rest of the gap is still open. The other rows have not been re-measured. GQTor is now at or ahead of P3 on every channel, the two heavy-static
 ones included, where it was behind in the morning's table; there both move only a
 fraction of the text, and the runs vary more than the difference. **Why not average
 S/N:** with

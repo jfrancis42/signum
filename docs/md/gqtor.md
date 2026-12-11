@@ -753,9 +753,9 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   robust than SL5) at any OFDM level: a link's end went from 7.2 s (or a second
   try) to 3.7 s on loopback. (`GQTOR_QRT_SHORT=0`: at the level, as before.)
 - **The peer's level is known from link-up.** Both ends start at the level the
-  call advised. Unrecorded, a burst heard but not decoded advised the peer one
-  level below the ladder's floor's fallback, MF3, when the peer had only sent
-  short ACKs (bench, 2026-12-10).
+  call advised. When it was unknown (a peer that had only sent short ACKs), a
+  burst heard but not decoded advised the peer the ladder's floor, MF3, instead
+  of one level down (bench, 2026-12-10).
 - **Acks follow the peer's level only while it sends data.** A station with
   nothing of its own to send acks no faster than the level the peer sends at.
   That level was also taken from the peer's ANSWER (an M-FSK call frame), and a

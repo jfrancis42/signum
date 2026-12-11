@@ -64,32 +64,47 @@ give me a few more weeks before you judge the new mode. It works, but
 it has issues. They'll get fixed. I'm not claiming GQTor is
 production-ready or production-quality yet. But it will be.
 
-**First over-the-air bench results (2026-12-10).** These are bench
+Last, but not least, there has been zero code optimization for GQTor
+to run on a pi4. I suspect it runs fine on a pi5 (I'm not willing to
+pay over $300 for one, so I haven't tried it). I suspect I can
+optimize the code to run on a pi4, but I have to get closer to a final
+state before I start optimizing (as Donald Knuth famously said,
+"Premature optimization is the root of all evil."). Some GQTor levels
+probably work fine. The slow ones almost certainly don't. Yet. We'll
+see.
+
+**Over-the-air bench results (2.1.0, 2026-12-11).** These are bench
 tests, not a real path: two radios a few feet apart on 6 m (50,640
 kHz), each on a short wire antenna, an IC-7300 at minimum power and
 an FT-817 at its lowest setting. But they are genuinely over the air:
 real transmitters, real receivers, real AGC, no cables or attenuators
-between the stations. One direction was strong and the other weak (the
-FT-817's signal reached the IC-7300 only about 6–10 dB above the noise).
+between the stations. One direction is strong and the other weak (the
+FT-817's signal reaches the IC-7300 only about 6–10 dB above the noise).
 Each test sent 200 lines of text over a GQTor link set up by a direct
 call:
 
 | Text | Direction | Characters | Time | Rate | Highest level |
 |---|---|---|---|---|---|
-| Random characters | IC-7300 → FT-817 (strong) | 18,301 | 33 s | ≈33,300 characters/min | SL10 |
-| English (the GPL-3 text) | IC-7300 → FT-817 (strong) | 17,677 | 23 s | ≈46,000 characters/min | SL10 |
-| Random characters | FT-817 → IC-7300 (weak) | 18,301 | 375 s | ≈2,900 characters/min | SL8 |
-| English (the GPL-3 text) | FT-817 → IC-7300 (weak) | 17,677 | 230 s | ≈4,600 characters/min | SL8 |
+| Random characters | IC-7300 → FT-817 (strong) | 18,301 | 47–52 s | ≈21,000–23,400 characters/min | SL10 |
+| English (the GPL-3 text) | IC-7300 → FT-817 (strong) | 17,677 | 24 s | ≈44,200 characters/min | SL10 |
+| Random characters | FT-817 → IC-7300 (weak) | 18,301 | 72 s | ≈15,300 characters/min | SL9 |
+| English (the GPL-3 text) | FT-817 → IC-7300 (weak) | 17,677 | 34 s | ≈31,200 characters/min | SL8 |
 
-Every line arrived intact, in both directions. The weak direction
-varies a lot from run to run (2,900 to 3,400 characters a minute for
-the same random text). On the strong path English moves about 1.4
-times faster than random text because GQTor compresses it (on the weak
-path, about 1.6 times). The rates run from the first line sent to the
-last line received, to the nearest second. With 2.1.0 the same bench
-ran 18 soak runs of 60 lines (about 5,400 characters) each: every line
-arrived in every run, at 13,000–27,000 characters a minute (most above 21,000) on the
-strong path (SL9), about 7,000 on the weak path (SL8) and about 11,000
+Every line arrived intact, in both directions. English moves about two
+times faster than random text because GQTor compresses it. The rates
+run from the first line sent to the last line received, to the nearest
+second, so the short English runs are only good to about ±5 %. The
+random strong-path figure is three runs; the others are one run each.
+The weak direction is the one 2.1.0 improved most: on the 12-10
+development build (just after 2.0.0) the same tests took 375 s (random, ≈2,900 characters a minute) and 230 s
+(English, ≈4,600). One run on that build reached ≈33,300 on the
+strong path with random text, which 2.1.0 has not matched; treat run-to-run
+spread on this bench as about ±20 %.
+
+The same bench also ran 26 soak runs of 60 lines (about 5,400
+characters) each on 2.1.0: every line arrived in every run, at
+13,000–27,000 characters a minute (most above 21,000) on the strong
+path (SL9), 7,000–13,500 on the weak path (SL8), and 11,000–19,600
 combined with text going both ways at once. HF, with fading, noise and
 a real distance between the stations, will be slower; those tests
 come next.

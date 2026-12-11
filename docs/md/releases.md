@@ -47,9 +47,11 @@ default.
 - The old OFDM SL1-SL4 floor rungs are retired; the M-FSK floor (MF1-MF5) replaces them.
 - GUI: the speed-level lamp rows fit a 375 px screen; the GQMin field answers to `--gqtor-min`.
 
-**On-air soaks of this version** (IC-7300 and FT-817 on 6 m, a few feet apart, 60 lines each): 18 of 18 runs
+**On-air soaks of this version** (IC-7300 and FT-817 on 6 m, a few feet apart, 60 lines each): 26 of 26 runs
 delivered every line, with no corrupted line and an orderly disconnect. Strong path 13,000-27,000 characters a
-minute (SL9), weak path ~7,000 (SL8), both ways at once ~11,000 combined.
+minute (SL9), weak path 7,000-13,500 (SL8), both ways at once 11,000-19,600 combined. 200 lines (~18,000
+characters) on the final code: random text ~21,000-23,400 a minute strong, ~15,300 weak (was ~2,900 on the
+12-10 build); English ~44,200 strong, ~31,200 weak (was ~4,600).
 
 **Known issues in 2.1.0**
 - **P3 calls on one bench pair stalled for an hour, then didn't.** P3 calls from the IC-7300 to the FT-817

@@ -1347,9 +1347,12 @@ void P2Station::gqtor_rx_poll()
 		// then cut the sender's next burst after its first few blocks (the rest carry no chirp: lost), and a late NAK
 		// went out while that burst was still waiting to be looked at (simulator, after a failed probe, clean 14 dB
 		// every seed, quiet rural often; 2026-12-11). The second look's window ends after the burst (its tail was
-		// quiet), so the next one starts there. GQTOR_SKIP_DEAD (A/B).
+		// quiet), so the next one starts there. Measured (simulator, paired seeds, 60,000 chars in 200 s): clean 14 dB
+		// +20 %, quiet rural 20 dB +34 %, quiet rural 25 dB +44 %, polar flutter 25 dB +28 % (48 pairs), residential
+		// 25 dB +6 % (36 pairs, within the spread). Going only past the dead chirp instead lost the clean 14 dB gain.
+		// GQTOR_SKIP_DEAD=0: off.
 		{
-			static const bool skip_dead = [] { const char *e = std::getenv("GQTOR_SKIP_DEAD"); return e && std::atoi(e) != 0; }();
+			static const bool skip_dead = [] { const char *e = std::getenv("GQTOR_SKIP_DEAD"); return !e || std::atoi(e) != 0; }();
 			// GQTOR_SKIPDBG (measurement only, with the skip off): log where the skip would have gone, and any later
 			// look that decoded blocks from a chirp before that point (audio the skip would have thrown away)
 			static const bool skipdbg = std::getenv("GQTOR_SKIPDBG") != nullptr;

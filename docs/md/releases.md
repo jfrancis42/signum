@@ -17,7 +17,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   time instead of a dot product at every offset (22 % of the CPU → 4 %), and the M-FSK acquisition spectrogram
   transforms two real rows per complex FFT with a cached twiddle table. The decode time per look fell from 411 to
   ~160 ms on noisy urban 25 dB. Results are unchanged to rounding (a new test compares old and new on 19,008
-  values). `GQTOR_FASTDSP=0`: the old code. This matters most on a Raspberry Pi.
+  values). The LDPC decoder runs on a flattened copy of the code's graph (identical results). `GQTOR_FASTDSP=0`:
+  the old code. This matters most on a Raspberry Pi.
 
 ## 2.1.0 (2026-12-11)
 

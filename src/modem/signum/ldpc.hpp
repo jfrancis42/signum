@@ -25,6 +25,9 @@ struct Ldpc {
 	int n = 0, m = 0, k = 0;                    // codeword / parity / info bits (k = n - rank(H))
 	std::vector<std::vector<int>> chk;          // chk[c] = var indices in check c (row of H)
 	std::vector<std::vector<std::pair<int,int>>> vedge;  // vedge[v] = (check c, index j within chk[c])
+	// the same graph flattened (build_vedge): check c's edges are [cofs[c], cofs[c+1]) with variables cvar[],
+	// variable v's edges vflat[vofs[v] .. vofs[v+1]) index those edges in vedge's order (decode's fast path)
+	std::vector<int> cofs, cvar, vofs, vflat;
 	// systematic encoder (filled by build_encoder): pivot (parity) columns + reduced rows
 	std::vector<int> pivot_col;                 // size = rank; parity bit position for each reduced row
 	std::vector<int> info_pos;                  // size k; codeword columns carrying info bits
@@ -72,6 +75,10 @@ struct Ldpc {
 		for (int c = 0; c < m; c++)
 			for (int j = 0; j < int(chk[c].size()); j++)
 				vedge[chk[c][j]].push_back({c, j});
+		cofs.assign(size_t(m) + 1, 0); cvar.clear();
+		for (int c = 0; c < m; c++) { cofs[size_t(c) + 1] = cofs[size_t(c)] + int(chk[c].size()); for (int v : chk[c]) cvar.push_back(v); }
+		vofs.assign(size_t(n) + 1, 0); vflat.clear();
+		for (int v = 0; v < n; v++) { vofs[size_t(v) + 1] = vofs[size_t(v)] + int(vedge[v].size()); for (auto &e : vedge[v]) vflat.push_back(cofs[size_t(e.first)] + e.second); }
 	}
 
 	// ---- systematic encoder via GF(2) Gauss-Jordan; handles rank deficiency (k = n - rank) ----
@@ -127,6 +134,10 @@ struct Ldpc {
 
 	bool syndrome_ok(const std::vector<uint8_t> &cw) const
 	{
+		if (int(cofs.size()) == m + 1) {
+			for (int c = 0; c < m; c++) { uint8_t s = 0; for (int i = cofs[size_t(c)]; i < cofs[size_t(c) + 1]; i++) s ^= cw[size_t(cvar[size_t(i)])]; if (s) return false; }
+			return true;
+		}
 		for (int c = 0; c < m; c++) { uint8_t s = 0; for (int v : chk[c]) s ^= cw[v]; if (s) return false; }
 		return true;
 	}
@@ -167,6 +178,8 @@ struct Ldpc {
 	{
 		if (ldpc_mode() == 1) return decode_spa(llr, ldpc_iters(max_iter));
 		max_iter = ldpc_iters(max_iter);
+		static const bool flat = [] { const char *e = std::getenv("GQTOR_FASTDSP"); return !e || std::atoi(e) != 0; }();
+		if (flat && int(cofs.size()) == m + 1 && int(vofs.size()) == n + 1) return decode_flat(llr, max_iter, alpha);
 		std::vector<std::vector<double>> Mvc(m), Mcv(m);
 		for (int c = 0; c < m; c++) { Mvc[c].assign(chk[c].size(), 0); Mcv[c].assign(chk[c].size(), 0); }
 		for (int c = 0; c < m; c++) for (int j = 0; j < int(chk[c].size()); j++) Mvc[c][j] = llr[chk[c][j]];
@@ -197,6 +210,49 @@ struct Ldpc {
 				for (auto &e : vedge[v]) tot += Mcv[e.first][e.second];
 				hard[v] = (tot < 0) ? 1 : 0;
 				for (auto &e : vedge[v]) Mvc[e.first][e.second] = tot - Mcv[e.first][e.second];
+			}
+			if (syndrome_ok(hard)) { res.ok = true; break; }
+			if (hopeless(hist, hard)) break;
+		}
+		res.hard = std::move(hard);
+		return res;
+	}
+	// decode() on the flattened graph (2026-12-12): the same arithmetic in the same order, contiguous arrays and no
+	// per-check allocations (the LDPC was ~20 % of the GQTor receiver's CPU). GQTOR_FASTDSP=0: the nested version.
+	DecRes decode_flat(const std::vector<double> &llr, int max_iter, double alpha) const
+	{
+		const size_t E = cvar.size();
+		thread_local std::vector<double> Mvc, Mcv;
+		Mvc.resize(E); Mcv.resize(E);
+		for (size_t e = 0; e < E; e++) Mvc[e] = llr[size_t(cvar[e])];
+		std::vector<uint8_t> hard(n, 0);
+		DecRes res; res.ok = false; res.iters = 0;
+		std::vector<int> hist;
+		for (int it = 0; it < max_iter; it++) {
+			res.iters = it + 1;
+			for (int c = 0; c < m; c++) {
+				const int b = cofs[size_t(c)], deg = cofs[size_t(c) + 1] - b;
+				const double *mv = &Mvc[size_t(b)]; double *mc = &Mcv[size_t(b)];
+				double min1 = 1e18, min2 = 1e18; int argmin = -1; int sgn = 1;
+				for (int j = 0; j < deg; j++) {
+					double a = std::fabs(mv[j]);
+					if (mv[j] < 0) sgn = -sgn;
+					if (a < min1) { min2 = min1; min1 = a; argmin = j; }
+					else if (a < min2) min2 = a;
+				}
+				const double sc = deg == 2 ? 1.0 : alpha;
+				for (int j = 0; j < deg; j++) {
+					int s = (mv[j] < 0) ? -sgn : sgn;
+					double mag = (j == argmin) ? min2 : min1;
+					mc[j] = sc * double(s) * mag;
+				}
+			}
+			for (int v = 0; v < n; v++) {
+				double tot = llr[size_t(v)];
+				const int a = vofs[size_t(v)], z = vofs[size_t(v) + 1];
+				for (int i = a; i < z; i++) tot += Mcv[size_t(vflat[size_t(i)])];
+				hard[size_t(v)] = (tot < 0) ? 1 : 0;
+				for (int i = a; i < z; i++) Mvc[size_t(vflat[size_t(i)])] = tot - Mcv[size_t(vflat[size_t(i)])];
 			}
 			if (syndrome_ok(hard)) { res.ok = true; break; }
 			if (hopeless(hist, hard)) break;

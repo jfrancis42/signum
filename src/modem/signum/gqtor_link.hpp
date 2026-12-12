@@ -312,6 +312,23 @@ inline std::vector<float> rx_mitigate(const std::vector<float> &in)
 	return x;
 }
 
+// The soft suppressor's grid phase for this decode (2026-12-11, GQTOR_BLANK_ROTATE; set per decode by the station, on
+// the decoding thread). soften_impulses fits each 2048-sample stretch on its own and leaves alone a stretch holding a
+// step in power (the quiet before a burst, then the chirp; the chirp, louder than the OFDM after it, is a step too),
+// so where its grid, counted from the start of the look's window, fell on a burst decided whether the chirp and the
+// first block were cleaned at all, and the offset estimate's static weights (cfo_fix) moved with it. Under heavy
+// static that alone decided whether a burst decoded: one burst of the simulator's nvis 25 dB (seed 101) decoded from
+// 93 of 135 window starts 10 ms apart, not from the other 42. The live receiver looks again at a burst it has not
+// decoded from the same window start, so the grid fell the same way at every look and the burst was lost; a look
+// again now moves the grid (the station picks the phase), so it does not repeat the same failure. 0: the plain grid.
+inline long &blank_phase() { static thread_local long v = 0; return v; }
+inline long soften_phased(float *x, long n, long seg = 2048, int iters = 12, float *gout = nullptr)
+{
+	const long ph = seg > 0 ? blank_phase() % seg : 0;
+	if (ph <= 0 || ph >= n) return soften_impulses(x, n, seg, iters, gout);
+	return soften_impulses(x, ph, seg, iters, gout) + soften_impulses(x + ph, n - ph, seg, iters, gout ? gout + ph : nullptr);
+}
+
 // Frequency offset between the two radios (2026-12-05). Every GQTor row is cyclic — each carrier sits on a
 // multiple of 100 Hz and runs on, so a row's last 96 samples repeat its first 24 (the prefix) — and an offset of
 // f Hz turns the analytic signal by 2 pi f 96/fs between the two copies. So the correlation of each prefix with its
@@ -354,7 +371,7 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 		if (wt) {
 			std::vector<float> tmp = buf;
 			cw.assign(size_t(n), 1.0f);
-			if (soften_impulses(tmp.data(), n, 2048, 12, cw.data()) == 0) cw.clear();
+			if (soften_phased(tmp.data(), n, 2048, 12, cw.data()) == 0) cw.clear();
 		}
 	}
 	const long rows = std::min<long>((n - start - 48 - S) / S, long(4.0 * fr.fs / S));   // up to 4 s of rows
@@ -581,7 +598,7 @@ inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out,
 	out = in;
 	if (mode == 2) {
 		if (gout) gout->assign(out.size(), 1.0f);
-		const long st = soften_impulses(out.data(), long(out.size()), 2048, 12, gout ? gout->data() : nullptr);
+		const long st = soften_phased(out.data(), long(out.size()), 2048, 12, gout ? gout->data() : nullptr);
 		if (st == 0) { out.clear(); if (gout) gout->clear(); return 0; }
 		return st * 2048;                                  // samples in the stretches it changed
 	}

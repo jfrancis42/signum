@@ -1738,7 +1738,17 @@ void P2Station::gqtor_rx_poll()
 				  for (int id : base) { const int sid = id + signum::gqtor::kFskAckOff; if (signum::gqtor::is_fsk_ack(sid) && signum::gqtor::mode(sid) && std::find(cands.begin(), cands.end(), sid) == cands.end()) cands.push_back(sid); } }
 				for (auto it = gqtor_agreed_.rbegin(); it != gqtor_agreed_.rend(); ++it) add(*it);
 			}
-			auto dec = [this, autod, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+			// GQTOR_BLANK_ROTATE=1 (2026-12-11): a look that starts where the last one did (that one decoded nothing and kept
+			// the audio) moves the soft suppressor's grid by a quarter stretch or more, so it does not repeat the same
+			// failure (signum::gqtor::blank_phase). The first look at a window start keeps the plain grid.
+			long bph = 0;
+			{ static const bool rot = [] { const char *e = std::getenv("GQTOR_BLANK_ROTATE"); return e && std::atoi(e) != 0; }();
+			  if (from == gqtor_blank_base_) gqtor_blank_looks_++; else { gqtor_blank_base_ = from; gqtor_blank_looks_ = 0; }
+			  static const long kPh[8] = {0, 1024, 512, 1536, 256, 1280, 768, 1792};
+			  if (rot) bph = kPh[gqtor_blank_looks_ % 8];
+			  if (rot && rxdbg2 && bph) log("[gqtor] rxdbg: look " + std::to_string(gqtor_blank_looks_ + 1) + " from this window start: suppressor grid moved " + std::to_string(bph) + " samples"); }
+			auto dec = [this, autod, bph, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+				struct Ph { explicit Ph(long v) { signum::gqtor::blank_phase() = v; } ~Ph() { signum::gqtor::blank_phase() = 0; } } ph(bph);
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
 				auto valid = [this](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
 					const std::vector<uint8_t> by = gq_unpack(id, info);

@@ -20,6 +20,7 @@
 //       --capinc            with --live: a capped look whose chirp came too late is kept (GQTOR_CAP_INCOMPLETE)
 //       --hold S            with --live: the burst-end test must hold S seconds before a look (an alternative tried)
 //     --mem                 keep the line and offset memories across bursts, as the station does
+//     --phase N             the soft suppressor's grid moved N samples (blank_phase, as GQTOR_BLANK_ROTATE's looks again)
 //
 // One line per burst or look: time, chirp correlation, the rung that decoded (or none), blocks decoded, median SNR,
 // the offset the decoder corrected. GQTOR_BLKDBG=1 prints every block try (the decoder's own debug line);
@@ -71,6 +72,7 @@ struct Opts {
 	std::vector<int> ids;
 	bool live = false, mem = false, contrast = false, capinc = false;
 	double hold = 0;   // --hold S: the burst-end test must hold this long before a look
+	long phase = 0;    // --phase N
 };
 
 static std::string describe(const DecodedBurst &br)
@@ -87,6 +89,7 @@ static std::string describe(const DecodedBurst &br)
 static DecodedBurst decode(Framer &fr, const Opts &o, const std::vector<float> &w, LineMemory *lm, OffsetMemory *om)
 {
 	auto valid = [&fr](const std::vector<uint8_t> &info, int id) { return valid_frame(info, id, fr); };
+	blank_phase() = o.phase;
 	return find_decode_burst_auto(fr, o.ids, w, 12, valid, false, lm, nullptr, om);
 }
 
@@ -219,6 +222,7 @@ int main(int argc, char **argv)
 		else if (a == "--live") o.live = true;
 		else if (a == "--mem") o.mem = true;
 		else if (a == "--hold") o.hold = num();
+		else if (a == "--phase") o.phase = long(num());
 		else if (a == "--contrast") o.contrast = true;
 		else if (a == "--capinc") o.capinc = true;
 		else if (a == "--ids" && i + 1 < argc) { o.ids.clear(); for (char *p = std::strtok(argv[++i], ","); p; p = std::strtok(nullptr, ",")) o.ids.push_back(std::atoi(p)); }

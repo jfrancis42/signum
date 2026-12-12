@@ -1136,6 +1136,12 @@ turnaround and the ack. Where GQTor is behind:
 
 All of these are switches, off by default; the measurements are in `wip/` (not published).
 
+- **Measured, not adopted: hold the retransmit only for the decode already running
+  (`GQTOR_HOLD_ONE=1`, 2026-12-12).** Under heavy static the reply timer is held while
+  the receiver keeps launching longer looks of the same audio, up to the 10 s cap; debug
+  logs put about 28 % of the long silent gaps there. Holding only for the first decode
+  cut noisy urban 25 dB throughput 26 % (12 paired seeds, 3 better; −677 ± 384 cpm) and
+  NVIS 25 dB 10 % (within the spread): the longer looks often decode the peer's reply.
 - **Where the time goes under heavy static.** On one recorded NVIS 25 dB link the receiver decoded live 30 of
   the 31 bursts its decoder can read offline, and the sender 26 of 26 acknowledgements. The time went to silence:
   nothing was on the air for 145 s of about 270 s, mostly in gaps of over 3 s while each station waited for the

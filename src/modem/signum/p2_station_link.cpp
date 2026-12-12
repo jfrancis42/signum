@@ -426,6 +426,9 @@ void P2Station::handle(const Event &e)
 				  // every look launched after it. Under heavy static the receiver kept launching 10 s capped looks of old
 				  // audio one after another, and each held the retransmit again: 3.5 s of silence after one timer
 				  // (simulator nvis 25 dB, 76.3 -> 79.8 s; wip/static-evidence/A.log).
+				  // Measured, NOT adopted (2026-12-12, 12 paired seeds each): noisy urban 25 dB -26 % (-677 +/- 384 cpm,
+				  // 3 of 12 better), NVIS 25 dB -10 % (within the spread). The later, longer looks often do decode the
+				  // peer's reply; retransmitting before they finish throws that away.
 				  static const bool hold_one = [] { const char *v = std::getenv("GQTOR_HOLD_ONE"); return v && std::atoi(v) != 0; }();
 				  if (hold_one && decoding) {
 					  if (gqtor_hold_base_ < 0) gqtor_hold_base_ = gqtor_snap_base_;

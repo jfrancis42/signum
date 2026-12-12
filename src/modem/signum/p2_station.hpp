@@ -985,6 +985,8 @@ public:
 			  if (gqtor_tx_ack_ == gqtor_rx_off_ && gqtor_tx_adv_ == gqtor_rx_advice_ && !gqtor_force_reply_) { log("[gqtor] owed: our burst already carried this ack; not sent"); return; }
 			  log("[gqtor] owed: our burst ended; sending the reply");
 		  } }
+		static const bool rdbg = std::getenv("GQTOR_RXDBG") != nullptr;
+		if (rdbg) log("[gqtor] rxdbg: reply_or_defer" + std::string(chirp_recheck ? " (chirp recheck)" : "") + " relook " + std::to_string(n_ < gqtor_relook_until_) + " rem " + std::to_string(gqtor_peer_burst_end_ != 0 && n_ < gqtor_peer_burst_end_ + samples(0.05)) + " hold " + std::to_string(gqtor_chirp_hold_at_ >= 0) + " defers " + std::to_string(gqtor_cs_defer_));
 		if (n_ < gqtor_relook_until_) { schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }   // a capped look's burst is decoded again first (GQTOR_CAP_SPLIT)
 		// the peer's burst still has blocks to come (kBurstRemCap): its end was heard early (a fade, a static crash).
 		// Reply when it ends, not into it.

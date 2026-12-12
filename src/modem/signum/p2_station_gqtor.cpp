@@ -1709,9 +1709,15 @@ void P2Station::gqtor_rx_poll()
 			// the burst has ended once its last ~0.1 s is quiet: OFDM has no gaps inside a burst, so this holds at
 			// every rung (a whole block-time of quiet cost up to 1.9 s per turn at the slow rungs)
 			const int64_t tail0 = std::max(gqtor_rx_fed_, n_ - std::min<int64_t>(body, samples(0.1)));
-			for (int64_t i = gqtor_rx_fed_; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; eall += v * v; }
+			int64_t nall = 0;
+			for (int64_t i = gqtor_rx_fed_; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; eall += v * v; if (v != 0.0f) nall++; }
 			for (int64_t i = tail0; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; etail += v * v; }
-			double pall = eall / double(std::max<int64_t>(1, avail)) - floor_p;
+			// GQTOR_PALL_UNMUTED=1 (2026-12-11): the window's mean over the samples actually heard. A window that spans our
+			// own transmission holds its muted stretch as exact zeros, which pulled the mean below the floor (pall < 0):
+			// the burst-end test could then never fire, and the station re-decoded the same window every ~0.2 s until
+			// the 10 s cap (simulator noisy urban 25 dB: 30 looks from one start; wip/static-evidence).
+			static const bool unmuted = [] { const char *e = std::getenv("GQTOR_PALL_UNMUTED"); return e && std::atoi(e) != 0; }();
+			double pall = eall / double(std::max<int64_t>(1, unmuted ? nall : avail)) - floor_p;
 			double ptail = etail / double(std::max<int64_t>(1, n_ - tail0)) - floor_p;
 			if (gq_robust_cap()) { pall = gq_pow(raw_, kRing - 1, gqtor_rx_fed_, n_) - floor_p; ptail = gq_pow(raw_, kRing - 1, tail0, n_) - floor_p; }
 			static const bool rxdbg4 = std::getenv("GQTOR_RXDBG") != nullptr;

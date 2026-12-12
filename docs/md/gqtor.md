@@ -1110,6 +1110,13 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
 - **No floor rise (`GQTOR_FLOOR_RISE=0`).** The carrier-sense floor's rise, added for a radio's AGC on the bench,
   also follows heavy static up. Off, NVIS 25 dB gained on 12 seeds (4,630 against 3,170 cpm), but noisy urban was
   split and polar flutter 25 dB lost about 10 %, so it stays on.
+- **Burst end over the heard samples only (`GQTOR_PALL_UNMUTED=1`).** The burst-end test averages the look's window,
+  and a window that spans our own transmission holds that stretch as muted zeros, which pulled the average below
+  the floor: the test could not fire, and the station re-decoded the same window until the 10 s cap (30 looks
+  from one start, noisy urban 25 dB). Counting only the heard samples fixes that, but 72 links (12 seeds each of
+  NVIS and noisy urban, 6 each of clean 14 dB and polar flutter) showed no gain beyond the spread: clean 0 %,
+  noisy urban −3 %, NVIS +8 %. Off by default. Also tried: not repeating a failed look until more heard audio
+  arrives. It halved the decode attempts but lost throughput (NVIS 5 of 6 seeds), so it was removed.
 
 ## How it was developed — the HF channel simulator
 

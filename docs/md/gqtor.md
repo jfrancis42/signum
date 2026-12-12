@@ -1125,7 +1125,12 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   4 dB. Noisy urban 25 dB +19 % (12 seeds, 9 wins; floor advice 16 → 4, watchdog resets 17 → 6), NVIS −3 % and
   clean 14 dB ±0 (within the spread), polar flutter −1 % over 21 seeds. (The simulator's paired runs diverge within
   the first seconds, so a pair is not a control: compare arms over many seeds.) `GQTOR_STATIC_HOLD=off`: the old
-  behaviour.
+  behaviour. **Caveat (2026-12-12):** the throughput gains above did not survive a larger test. The night's code
+  (this hold plus the faster receive path below) against the previous night's, 24 seeds per channel: noisy urban
+  2,592 → 2,461 cpm (difference −131, standard error 423), NVIS 3,623 → 3,428 (−195, se 358), neither
+  distinguishable from zero. The run-to-run spread on these channels (sd ~1,000–1,500 cpm) hides changes under
+  about 20 % at 12 seeds. What is measured with confidence is the mechanism (fewer floor drops and watchdog
+  resets), not a throughput gain.
 - **Adopted: a faster receive path (`gqtor_fastdsp.hpp`, `GQTOR_FASTDSP=0` for the old code).** perf on two simulated
   stations under noisy urban 25 dB: the M-FSK acquisition spectrogram (`Mfsk::grid`) took 40 % of the CPU and the
   chirp search 22 %, and the decoder ran more seconds than the link lasted (202 s in 150 s), which delayed every
@@ -1136,7 +1141,15 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   (tests/gqtor_fastdsp_test, 19,008 values). Throughput, new against old on the same build (simulator, 25 dB): NVIS +56 % (6 seeds,
   5 wins), noisy urban −10 % on the mean with the same median (3 wins of 6), clean 14 dB unchanged. The LDPC
   decoder (then ~20 % of the CPU) runs on a flattened copy of the code's graph: the same arithmetic in the same
-  order, contiguous arrays, no allocation per check (identical hard decisions in the test).
+  order, contiguous arrays, no allocation per check (identical hard decisions in the test). On the Raspberry Pi 4
+  the same decode workload (the test's chirp searches, spectrograms and LDPC decodes) takes 1.80 s against 4.28 s
+  (2.4×). The throughput figures above are within the spread (see the caveat under the static hold); the CPU
+  saving is the measured result.
+- **Extra advice margin while static crashes are being blanked (`GQTOR_STATIC_MARGIN=3`).** The idea: a crash
+  wipes a block at a fast level that a slower level's code would survive, so advise a level 3 dB more
+  conservatively while the blanker is active. NVIS 25 dB lost 1,664 cpm (3,604 → 1,940, se 441, 2 wins of 12),
+  noisy urban −397 (se 440), residential +2,041 (se 2,086, 6 seeds). The blanker is active on NVIS most of the
+  time, so the margin there simply ran every burst a level too low. The code was removed.
 - **Every candidate level decoding past a lost first block** (the most likely level already does). Under heavy
   static a sender that lost its ack steps a level down, and a crash on that burst's first block lost it whole. On
   noisy urban 25 dB (12 seeds) it cut throughput by 60 % and clean 14 dB by 12 %: each burst's level search tried

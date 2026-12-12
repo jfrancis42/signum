@@ -9,16 +9,16 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **GQTor under heavy static: no drop to the M-FSK floor after a burst lost to a static crash.** One lost burst at
   SL5 made the receiver advise an M-FSK level, where every reply wait grows from ~3 s to ~24 s, although its recent
   decodes measured 6–10 dB. Now neither end goes to the floor while the peer's last decoded burst (within 30 s)
-  measured 4 dB or better (`GQTOR_STATIC_HOLD=<dB>`, `off` for the old behaviour). Simulator: noisy urban 25 dB
-  +19 % (12 seeds, 9 wins; floor advice and watchdog resets cut about 3×), NVIS and clean 14 dB unchanged, polar
-  flutter −1 % over 21 seeds (within the spread).
+  measured 4 dB or better (`GQTOR_STATIC_HOLD=<dB>`, `off` for the old behaviour). Simulator: floor advice and
+  watchdog resets cut about 3×. Throughput is unchanged within the spread (24 seeds each of noisy urban and NVIS
+  25 dB).
 - **GQTor's receiver uses far less CPU.** Under heavy static the two simulated stations spent more CPU decoding than
   the link lasted (202 s of decoding in 150 s). Two exact speedups: the chirp search correlates by FFT a block at a
   time instead of a dot product at every offset (22 % of the CPU → 4 %), and the M-FSK acquisition spectrogram
   transforms two real rows per complex FFT with a cached twiddle table. The decode time per look fell from 411 to
   ~160 ms on noisy urban 25 dB. Results are unchanged to rounding (a new test compares old and new on 19,008
   values). The LDPC decoder runs on a flattened copy of the code's graph (identical results). `GQTOR_FASTDSP=0`:
-  the old code. This matters most on a Raspberry Pi.
+  the old code. On a Raspberry Pi 4 the same decode workload runs 2.4× faster (4.28 → 1.80 s).
 
 ## 2.1.0 (2026-12-11)
 

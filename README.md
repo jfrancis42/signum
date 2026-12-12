@@ -531,8 +531,9 @@ affiliated with or supported by him.
   burst it can read; the time is lost to silence while each station
   waits for the other (over half of one recorded link). Since 2.1.0 a
   burst lost to a static crash no longer sends both ends down to the slow
-  M-FSK floor while recent bursts measured good S/N, worth about +19 % on
-  noisy urban in the simulator. Work continues.
+  M-FSK floor while recent bursts measured good S/N. That cuts the floor
+  drops and watchdog resets about 3×, but a 24-seed simulator test shows
+  no throughput change beyond the run-to-run spread. Work continues.
 
 ## The Name
 

@@ -785,7 +785,10 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   (36 pairs, within the spread). About one skip in six passed over audio that a
   later look would have decoded; the net is still a gain. Starting the next look
   just past the dead burst's chirp instead lost the whole clean 14 dB gain.
-  (`GQTOR_SKIP_DEAD=0` turns it off.)
+  (`GQTOR_SKIP_DEAD=0` turns it off.) Since 2026-12-12 a skip stops short of a
+  second chirp found inside the skipped window (`GQTOR_SKIP_SECOND=0`: off). It
+  never fired in 175 skips across residential, polar flutter and clean channels, so
+  it has no measured effect.
 - **The peer's level is known from link-up.** Both ends start at the level the
   call advised. When it was unknown (a peer that had only sent short ACKs), a
   burst heard but not decoded advised the peer the ladder's floor, MF3, instead
@@ -829,6 +832,20 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   | Polar flutter 25 dB | −842 ± 1,171 (within the spread) | 0.1 → 0.1 |
 
   (`GQTOR_BURST_REM=0` leaves the capability out.)
+  The first version took a block's length from the normal pilot spacing, but under
+  fading bursts use dense pilots (blocks about 30 % longer), so most of the replies
+  that still hit the peer's burst keyed 0.4–0.85 s early. Fixed the same day:
+  NVIS 25 dB +20 % (17 pairs, 11 better; within about 1.5 standard errors), collisions
+  per link 2.8 → 2.3.
+- **No reply into a burst the peer has already begun (2026-12-12).** A late NAK, or
+  a reply delayed by carrier sense, could key after the peer had started its next
+  burst. Before keying, the receiver now looks for a chirp in audio it has not yet
+  decoded; if there is one, it holds the reply until it has looked at that burst
+  (at most one burst length plus 1 s), and drops the reply if the new burst made
+  it stale. Simulator, 96 links: collisions per link noisy urban 25 dB 1.8 → 1.2
+  and NVIS 25 dB 1.8 → 1.3; throughput unchanged within the spread on every
+  channel (NVIS −263 ± 327, noisy urban +71 ± 584 cpm). It fired 49 times in 48
+  links. Kept on for the airtime it no longer wastes (`GQTOR_CHIRP_HOLD=0` turns it off).
 - **A burst's end is checked against its band.** The receiver decides a burst is
   over when the last 0.1 s of audio falls back to the noise floor. A radio's AGC
   holds the audio's power nearly constant: an IC-7300 hearing a weak FT-817

@@ -903,8 +903,28 @@ void P2Station::gqtor_qrt_ack()
 	schedule(end + samples(0.6), EV_GQTOR_TX, -5, 1);
 }
 
-// a decoded OFDM data/ping frame of the peer's: note where its burst ends (block_end: the block's last sample)
-void P2Station::gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int64_t block_end)
+// The peer's chirp in the audio no look has read yet (after the last finished look's window, and after the audio
+// consumed), as a raw_ index; -1 if none. Not from gqtor_rx_fed_ alone: a look that decoded nothing consumes nothing,
+// and its burst's chirp would hold the late NAK about that very burst. Our own bursts are muted zeros; the search
+// skips silence.
+int64_t P2Station::gqtor_unread_chirp()
+{
+	const long pre = gqtor_rx_fr_.pre_n;
+	const int64_t from = std::max({gqtor_rx_fed_, gqtor_looked_to_, n_ - samples(30.0)}), len = n_ - from;
+	if (len < 2 * pre) return -1;
+	std::vector<float> b(static_cast<size_t>(len));
+	for (int64_t i = 0; i < len; i++) b[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
+	static thread_local std::vector<float> tmpl; static thread_local double te = 0;
+	if (tmpl.empty()) { tmpl = gqtor_rx_fr_.chirp(); for (float v : tmpl) te += double(v) * v; }
+	double best = 0; long off = -1;
+	signum::gqtor::chirp_search(b, tmpl, te, pre, long(len) - pre - 1, best, off);
+	return off >= 0 && best >= signum::gqtor::chirp_min() ? from + int64_t(off) : -1;
+}
+
+// a decoded OFDM data/ping frame of the peer's: note where its burst ends (block_end: the block's last sample).
+// Called after gqtor_arq_rx_frame, so a capability agreed by this very frame counts for its burst (bench sim: the
+// first data burst of a link was otherwise never held).
+void P2Station::gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int pilotP, int64_t block_end)
 {
 	if (!gqtor_burst_rem_ || f.size() < 8 || gq_compact(id) || id == signum::gqtor::kAckId) return;
 	const int kind = (f[5] >> 5) & 3;
@@ -912,7 +932,9 @@ void P2Station::gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int6
 	const uint16_t crc = crc16_ccitt_reflected(f.data(), f.size() - 2);
 	if (f[f.size() - 2] != uint8_t(crc >> 8) || f[f.size() - 1] != uint8_t(crc & 0xff)) return;
 	const int rem = (f[0] >> 4) & 7;
-	const int64_t fb = int64_t(gqtor_rx_fr_.frame_body(id));
+	// The burst's own pilot spacing: a dense block is ~30 % longer. The first version used the normal length, so under
+	// fading most remaining collisions keyed 0.4-0.85 s early (simulator NVIS 25 dB, 17 pairs: +20 %, collisions 2.8 -> 2.3/link).
+	const int64_t fb = int64_t(gqtor_rx_fr_.frame_body(id, pilotP));
 	if (rem == 0 || fb <= 0) return;
 	const int64_t end = std::min(block_end + int64_t(rem) * fb, n_ + samples(gqtor_burst_max() + 1.0));
 	if (end > gqtor_peer_burst_end_) gqtor_peer_burst_end_ = end;
@@ -1244,6 +1266,7 @@ void P2Station::gqtor_rx_poll()
 	if (gqtor_dec_.valid() && gqtor_dec_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 		const signum::gqtor::DecodedBurst br = gqtor_dec_.get();
 		gqtor_dec_ = {};
+		gqtor_looked_to_ = gqtor_snap_base_ + gqtor_snap_len_;
 		// A timed look (floor rung, ours or the peer's) that decoded an OFDM burst whose last block ends at the end
 		// of the audio: more blocks may still be arriving, and they carry no chirp of their own. Drop the result and
 		// look again a block later (the audio is kept), at most ~16 times; above 0 dB the burst end is heard anyway.
@@ -1317,7 +1340,7 @@ void P2Station::gqtor_rx_poll()
 			if (!d.ok) continue;
 			if (gqtor_conn_) {
 				if (gqtor_direct_ && (br.id == gq_call_rung() || signum::gqtor::is_fsk_call(br.id)) && gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id)) continue;   // a repeated CALL: re-answered
-				{ const auto fr = gq_unpack(br.id, d.info); gqtor_note_burst_rem(fr, br.id, gqtor_snap_base_ + int64_t(d.consumed)); delivered = gqtor_arq_rx_frame(fr, br.id) || delivered; any = true; }
+				{ const auto fr = gq_unpack(br.id, d.info); delivered = gqtor_arq_rx_frame(fr, br.id) || delivered; gqtor_note_burst_rem(fr, br.id, br.pilotP, gqtor_snap_base_ + int64_t(d.consumed)); any = true; }
 			}
 			else {
 				const std::vector<uint8_t> by = gq_bits_to_bytes(d.info);
@@ -1412,7 +1435,30 @@ void P2Station::gqtor_rx_poll()
 			if ((skip_dead || skipdbg) && !any && br.corr >= 0.6 && !gqtor_look_capped_ && !gqtor_poll_launch_ && m && !signum::gqtor::is_fsk(*m)) {
 				if (gqtor_dead_base_ == gqtor_snap_base_) {
 					if (skip_dead) {
-						gqtor_rx_fed_ = std::max(gqtor_rx_fed_, gqtor_snap_base_ + gqtor_snap_len_ - samples(0.15));
+						// The chirp search stops at the first chirp over the bar, so a second burst whose chirp lies inside
+						// the dead look's window was thrown away with it (7 of 87 would-skips, simulator 2026-12-11; 11 blocks
+						// decoded later in one). Search the audio after the dead burst's first block for another chirp, and
+						// go only as far as just before it. GQTOR_SKIP_SECOND=0: off (to the window's end, as before).
+						static const bool second = [] { const char *e = std::getenv("GQTOR_SKIP_SECOND"); return !e || std::atoi(e) != 0; }();
+						int64_t to = gqtor_snap_base_ + gqtor_snap_len_ - samples(0.15);
+						if (second && br.chirp_at >= 0) {
+							const long pre = gqtor_rx_fr_.pre_n;
+							const int64_t s0 = gqtor_snap_base_ + int64_t(br.chirp_at) + pre + int64_t(std::max(1, gqtor_rx_fr_.frame_body(br.id)));
+							const int64_t e = gqtor_snap_base_ + gqtor_snap_len_;
+							if (e - s0 > 2 * pre && e - s0 < samples(60.0)) {
+								std::vector<float> b(size_t(e - s0));
+								for (int64_t i = 0; i < e - s0; i++) b[size_t(i)] = raw_[size_t((s0 + i) & (kRing - 1))];
+								const std::vector<float> tmpl = gqtor_rx_fr_.chirp();
+								double te = 0; for (float v : tmpl) te += double(v) * v;
+								double best = 0; long off = -1;
+								signum::gqtor::chirp_search(b, tmpl, te, pre, long(b.size()) - pre - 1, best, off);
+								if (off >= 0 && best >= signum::gqtor::chirp_min()) {
+									to = std::min(to, s0 + int64_t(off) - samples(0.05));
+									log("[gqtor] a later chirp inside the dead burst's window (at " + std::to_string(double(s0 + off) / cfg_.fs).substr(0, 7) + " s, corr " + std::to_string(best).substr(0, 4) + "): going only that far");
+								}
+							}
+						}
+						gqtor_rx_fed_ = std::max(gqtor_rx_fed_, to);
 						log("[gqtor] a burst heard but not decoded on two looks: going past it");
 					} else {
 						gqtor_skipdbg_mark_ = gqtor_snap_base_ + gqtor_snap_len_ - samples(0.15);
@@ -1851,11 +1897,12 @@ void P2Station::gqtor_rx_poll()
 				gqtor_dec_ = pool_.submit([dec, snap = std::move(snap), cands, maxb]() { return dec(cands, snap, maxb); }).share();
 			} else {
 				const auto br = dec(cands, snap, maxb);   // no workers: inline
+				gqtor_looked_to_ = gqtor_snap_base_ + gqtor_snap_len_;
 				gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
 				if (gqtor_conn_) {
 					bool any = false, delivered = false;
 					gqtor_rx_data_seen_ = false;
-					for (const auto &d : br.blocks) if (d.ok) { const auto fr = gq_unpack(br.id, d.info); gqtor_note_burst_rem(fr, br.id, gqtor_snap_base_ + int64_t(d.consumed)); delivered = gqtor_arq_rx_frame(fr, br.id) || delivered; any = true; }
+					for (const auto &d : br.blocks) if (d.ok) { const auto fr = gq_unpack(br.id, d.info); delivered = gqtor_arq_rx_frame(fr, br.id) || delivered; gqtor_note_burst_rem(fr, br.id, br.pilotP, gqtor_snap_base_ + int64_t(d.consumed)); any = true; }
 					if (any && br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id);   // an M-FSK short frame tells the peer's rung
 					gqtor_note_rx_snr(br);
 					if (((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_)) gqtor_reply_or_defer();

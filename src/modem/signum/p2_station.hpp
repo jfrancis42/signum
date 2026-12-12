@@ -498,8 +498,12 @@ public:
 	bool gqtor_burst_rem_ = false;            // both ends send/read the blocks-to-follow count (gqtor_modes.hpp kBurstRemCap)
 	int64_t gqtor_peer_burst_end_ = 0;        // the peer's burst ends here, from that count in a block we decoded (0: unknown)
 	bool gqtor_rem_hold_logged_ = false;
+	int64_t gqtor_chirp_hold_at_ = -1;         // GQTOR_CHIRP_HOLD: a reply held for a chirp in audio not yet looked at (that chirp)
+	int64_t gqtor_chirp_hold_since_ = 0;       // when that hold began
+	int64_t gqtor_looked_to_ = 0;              // the end of the last finished look's window (raw_ index)
+	int64_t gqtor_unread_chirp();              // the peer's chirp in the audio not yet looked at (raw_ index), -1 if none
 	// A decoded OFDM data/ping frame of the peer's: note where its burst ends (block_end: the block's last sample)
-	void gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int64_t block_end);
+	void gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int pilotP, int64_t block_end);
 	bool gqtor_active_ = false;
 	bool gqtor_want_qrt_ = false;            // an orderly disconnect (D) on a GQTor link: QRT once all we queued is acknowledged
 	// The acknowledged GQTor QRT (2026-12-10). The QRT sender repeats its QRT burst (gqtor_qrt) until it hears the
@@ -955,7 +959,7 @@ public:
 	// its burst), DO NOT key our ack over it — that mutes our own receiver for the rest of the peer's burst
 	// (losing its later blocks) and collides so the peer never hears our ack. Defer and re-check (EV_GQTOR_TX
 	// ref=-4). Bounded, so a wedged carrier sense cannot silence us forever.
-	void gqtor_reply_or_defer()
+	void gqtor_reply_or_defer(bool chirp_recheck = false)
 	{
 		// A reply decided while a burst of ours is on the air (the decode of the peer's burst finished after we keyed):
 		// gqtor_arq_tx will not stack a burst behind it, and the reply was dropped; only our burst's reply timer then
@@ -989,6 +993,32 @@ public:
 			schedule(gqtor_peer_burst_end_ + samples(0.08), EV_GQTOR_TX, -4, 0); return;
 		}
 		gqtor_peer_burst_end_ = 0;
+		// The peer has begun a burst we have not looked at yet (its chirp is in the audio after our last look): this
+		// reply was decided on older audio, and keyed now it lands in that burst (simulator, NVIS: late NAKs and acks
+		// keyed into the peer's next burst, after its reply timer ran out). Hold until a look has read past the chirp:
+		// the reply decided there replaces this one. At most the longest burst + 1 s (a false chirp).
+		// GQTOR_CHIRP_HOLD=0: off.
+		{ static const bool on = [] { const char *e = std::getenv("GQTOR_CHIRP_HOLD"); return !e || std::atoi(e) != 0; }();
+		  // The hold re-checks on its own event (-8): a reply from the look that read the chirp is sent; the held one,
+		  // re-checked after that look, is dropped.
+		  if (on && gqtor_estab_) {
+			  if (gqtor_chirp_hold_at_ >= 0) {
+				  if (gqtor_looked_to_ > gqtor_chirp_hold_at_ + gqtor_rx_fr_.pre_n) {
+					  gqtor_chirp_hold_at_ = -1;
+					  if (chirp_recheck) { log("[gqtor] the held reply is superseded by the look at the peer's new burst"); return; }
+				  } else if (n_ - gqtor_chirp_hold_since_ < samples(gqtor_burst_max() + 1.0)) {
+					  if (chirp_recheck) schedule(n_ + samples(0.25), EV_GQTOR_TX, -8, 0);
+					  return;
+				  } else gqtor_chirp_hold_at_ = -1;   // held as long as a burst can last: send it
+			  } else if (!chirp_recheck) {
+				  const int64_t c = gqtor_unread_chirp();
+				  if (c >= 0) {
+					  gqtor_chirp_hold_at_ = c; gqtor_chirp_hold_since_ = n_;
+					  log("[gqtor] the peer began a burst we have not looked at yet (chirp at " + std::to_string(double(c) / cfg_.fs).substr(0, 7) + " s): holding our reply");
+					  schedule(n_ + samples(0.25), EV_GQTOR_TX, -8, 0); return;
+				  }
+			  } else return;   // a re-check with no hold (cleared by a fresh reply): nothing to send
+		  } }
 		if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
 		gqtor_cs_defer_ = 0;
 		gqtor_arq_tx(n_ + samples(0.08));

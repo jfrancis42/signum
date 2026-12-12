@@ -12,6 +12,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   measured 4 dB or better (`GQTOR_STATIC_HOLD=<dB>`, `off` for the old behaviour). Simulator: noisy urban 25 dB
   +19 % (12 seeds, 9 wins; floor advice and watchdog resets cut about 3×), NVIS and clean 14 dB unchanged, polar
   flutter −1 % over 21 seeds (within the spread).
+- **GQTor's receiver uses far less CPU.** Under heavy static the two simulated stations spent more CPU decoding than
+  the link lasted (202 s of decoding in 150 s). Two exact speedups: the chirp search correlates by FFT a block at a
+  time instead of a dot product at every offset (22 % of the CPU → 4 %), and the M-FSK acquisition spectrogram
+  transforms two real rows per complex FFT with a cached twiddle table. The decode time per look fell from 411 to
+  ~160 ms on noisy urban 25 dB. Results are unchanged to rounding (a new test compares old and new on 19,008
+  values). `GQTOR_FASTDSP=0`: the old code. This matters most on a Raspberry Pi.
 
 ## 2.1.0 (2026-12-11)
 

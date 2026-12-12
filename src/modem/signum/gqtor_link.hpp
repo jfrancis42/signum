@@ -26,6 +26,7 @@
 #include "gqtor_codec.hpp"
 #include "impulse_blank.hpp"
 #include "cw_notch.hpp"
+#include "gqtor_fastdsp.hpp"
 #include <atomic>
 
 namespace signum::gqtor {
@@ -209,6 +210,23 @@ inline void chirp_search(const std::vector<float> &buf, const std::vector<float>
 	double emax = 0;
 	for (long off = 0; off <= last; off += pre / 4 > 0 ? pre / 4 : 1) emax = std::max(emax, cum[size_t(off + pre)] - cum[size_t(off)]);
 	const double efloor = emax * 1e-4;              // 40 dB below the loudest window: silence or the far noise floor
+	if (fastdsp_on() && last + 1 >= 2 * pre) {      // the same scan, with each block's dot products by FFT (gqtor_fastdsp.hpp)
+		thread_local std::unique_ptr<XcorrPlan> plan; thread_local std::vector<float> plan_t; thread_local long plan_pre = 0;
+		if (!plan || plan_pre != pre || plan_t != tmpl) { plan = std::make_unique<XcorrPlan>(tmpl, pre); plan_t = tmpl; plan_pre = pre; }
+		thread_local std::vector<cdd> work; thread_local std::vector<double> dots;
+		for (long o0 = 0; o0 <= last; o0 += plan->step()) {
+			const long cnt = std::min(plan->block(buf, o0, work, dots), last - o0 + 1);
+			for (long j = 0; j < cnt; j++) {
+				const long off = o0 + j;
+				const double be = cum[size_t(off + pre)] - cum[size_t(off)];
+				if (be <= efloor) continue;
+				const double nc = std::fabs(dots[size_t(j)]) / std::sqrt(be * te);
+				if (nc > best) { best = nc; bestoff = off; }
+				if (best >= thresh && off > bestoff + pre) return;
+			}
+		}
+		return;
+	}
 	for (long off = 0; off <= last; off++) {
 		const double be = cum[size_t(off + pre)] - cum[size_t(off)];
 		if (be <= efloor) continue;

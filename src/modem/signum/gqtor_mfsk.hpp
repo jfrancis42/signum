@@ -34,12 +34,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <numeric>
 #include <random>
 #include <vector>
 
 #include "cw_notch.hpp"   // signum::cwdetail::fft
+#include "gqtor_fastdsp.hpp"
 #include "ldpc.hpp"
 
 namespace gqtor {
@@ -218,6 +220,48 @@ struct Mfsk {
 		static const double clipv = [] { const char *e = std::getenv("GQTOR_MFSK_CLIP"); return e ? std::atof(e) : 20.0; }();
 		gr.S2.assign(size_t(gr.R) * size_t(gr.nb), 0.0f);
 		std::vector<cd> fb(static_cast<size_t>(nf)); std::vector<double> tmp(static_cast<size_t>(L));
+		if (signum::gqtor::fastdsp_on()) {               // two rows per complex FFT (gqtor_fastdsp.hpp): same cells
+			std::vector<double> pa, pb;
+			const int lo = std::min(gr.klo, Qa * b0()), hi = std::max(khi, Qa * (b0() + L - 1) + 1);
+			pa.assign(size_t(hi - lo), 0.0); pb.assign(size_t(hi - lo), 0.0);
+			// Repeat looks from the same start re-read the same audio: a row whose N input samples are bit-identical to
+			// the last grid's (same N, start, search range and bins) is copied, not recomputed (exact: same arithmetic).
+			struct Prev { int N = 0, nb = 0, klo = 0; long from = 0, ny = 0; double fsrch = 0; std::vector<float> y; std::vector<float> S2; };
+			thread_local std::vector<Prev> prevs;
+			Prev *pv = nullptr;
+			for (auto &p : prevs) if (p.N == N && p.from == from && p.fsrch == fsrch && p.nb == gr.nb && p.klo == gr.klo) pv = &p;
+			std::vector<long> todo; todo.reserve(size_t(gr.R));
+			for (long r = 0; r < gr.R; r++) {
+				const long w = from + r * g + W0;
+				if (pv && w >= 0 && w + N <= std::min(ny, pv->ny) && r < long(pv->S2.size()) / gr.nb
+				    && std::memcmp(y + w, pv->y.data() + w, size_t(N) * sizeof(float)) == 0)
+					std::memcpy(&gr.S2[size_t(r) * size_t(gr.nb)], &pv->S2[size_t(r) * size_t(gr.nb)], size_t(gr.nb) * sizeof(float));
+				else todo.push_back(r);
+			}
+			for (size_t t = 0; t < todo.size(); t += 2) {
+				const long r = todo[t], r2 = t + 1 < todo.size() ? todo[t + 1] : -1;
+				const long wa = from + r * g + W0, wb = from + r2 * g + W0;
+				const bool two = r2 >= 0;
+				for (int n = 0; n < nf; n++) {
+					const long ia = wa + n, ib = wb + n;
+					const double xa = (n < N && ia >= 0 && ia < ny) ? double(y[ia]) : 0.0;
+					const double xb = (two && n < N && ib >= 0 && ib < ny) ? double(y[ib]) : 0.0;
+					fb[size_t(n)] = cd(xa, xb);
+				}
+				signum::gqtor::fft_two_real_pow(fb, nf, lo, hi, pa.data(), pb.data());
+				for (int q = 0; q < (two ? 2 : 1); q++) {
+					const double *pw = q == 0 ? pa.data() : pb.data();
+					for (int l = 0; l < L; l++) tmp[size_t(l)] = pw[Qa * (b0() + l) - lo];
+					const double n0 = sync_n0(tmp);
+					float *row = &gr.S2[size_t(q == 0 ? r : r2) * size_t(gr.nb)];
+					for (int k = gr.klo; k < khi; k++) { const double x = pw[k - lo] / n0; row[k - gr.klo] = float(x / (1.0 + x / clipv)); }
+				}
+			}
+			if (!pv) { if (prevs.size() >= 8) prevs.erase(prevs.begin()); prevs.emplace_back(); pv = &prevs.back(); }
+			pv->N = N; pv->nb = gr.nb; pv->klo = gr.klo; pv->from = from; pv->ny = ny; pv->fsrch = fsrch;
+			pv->y.assign(y, y + ny); pv->S2 = gr.S2;
+			return gr;
+		}
 		for (long r = 0; r < gr.R; r++) {
 			const long w = from + r * g + W0;
 			for (int n = 0; n < nf; n++) { const long i = w + n; fb[size_t(n)] = (n < N && i >= 0 && i < ny) ? cd(double(y[i]), 0) : cd(0, 0); }

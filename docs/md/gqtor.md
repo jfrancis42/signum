@@ -1126,6 +1126,14 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   clean 14 dB ±0 (within the spread), polar flutter −1 % over 21 seeds. (The simulator's paired runs diverge within
   the first seconds, so a pair is not a control: compare arms over many seeds.) `GQTOR_STATIC_HOLD=off`: the old
   behaviour.
+- **Adopted: a faster receive path (`gqtor_fastdsp.hpp`, `GQTOR_FASTDSP=0` for the old code).** perf on two simulated
+  stations under noisy urban 25 dB: the M-FSK acquisition spectrogram (`Mfsk::grid`) took 40 % of the CPU and the
+  chirp search 22 %, and the decoder ran more seconds than the link lasted (202 s in 150 s), which delayed every
+  reply (median 0.7–1.3 s from burst end to decode, 90th percentile 2–3.5 s). The chirp search now correlates by
+  overlap-save FFT, a block of offsets at a time, keeping the same skip and early stop; the spectrogram puts two
+  real rows through one complex FFT with a cached twiddle table, and reuses a row whose input samples are
+  identical to the previous look's. Decode time per look: 411 → ~160 ms. The results match the old code to 1e-6
+  (tests/gqtor_fastdsp_test, 19,008 values).
 - **Every candidate level decoding past a lost first block** (the most likely level already does). Under heavy
   static a sender that lost its ack steps a level down, and a crash on that burst's first block lost it whole. On
   noisy urban 25 dB (12 seeds) it cut throughput by 60 % and clean 14 dB by 12 %: each burst's level search tried

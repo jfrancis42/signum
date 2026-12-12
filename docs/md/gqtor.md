@@ -303,6 +303,17 @@ failures), or you can cap it with `mylevel`.
 > copies of an MF1 block at −23 dB decoded 27 of 30 times, against 0 today. It stays off until a
 > simulated-link soak. Below about −23 dB the limit becomes finding each copy, not decoding it.
 >
+> **Offset-anchored floor acquisition (developers, `GQTOR_MFSK_ANCHOR=1`, off by default).**
+> Once a link has decoded anything, it knows the peer's frequency offset. The M-FSK search then
+> also looks within ±`GQTOR_ANCHOR_FW` Hz (default 2.4, a quarter tone at MF1) of that offset
+> and decodes those candidates first. The full ±150 Hz search still runs, so nothing that decodes
+> without the anchor stops decoding. It is receiver only. With the tone-level memory on, 8
+> copies of an MF1 block at −24 dB were found and decoded 54 times in 120 (three seed sets, one
+> with the anchor 1.5 Hz off), against 8 in 120 without it. At −23 dB it was 80 of 80 against 70
+> of 80, and at −25 dB 0 either way. Single blocks are unchanged (−18.5 to −20 dB, 400 blocks).
+> Also knowing the start to ±0.3 s added nothing measurable (24 against 23 of 40), so the
+> receiver does not try to predict when the burst is due.
+>
 > dB here are white noise against the transmit peak in the simulator's 4.8 kHz
 > (simulator only, not yet on the air), the same scale the SL rows' "need" uses; SL5
 > sits near +1 dB on it. **`GQMIn`** sets the slowest level a station offers and calls

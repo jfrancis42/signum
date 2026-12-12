@@ -284,7 +284,11 @@ struct Mfsk {
 		(void)to;
 		return acquire(ncoded, grid(y, ny, from, fsrch), K);
 	}
-	std::vector<Cand> acquire(int ncoded, const AcqGrid &gr, int K) const
+	// A narrowed search (2026-12-12, GQTOR_MFSK_ANCHOR): offsets within [f_lo, f_hi] Hz and starts within [t_lo, t_hi]
+	// (sample index into the buffer) only, for a receiver that already knows the link's offset (and roughly when the
+	// peer's burst is due). Fewer hypotheses, fewer noise peaks to beat: the true start ranks higher.
+	struct Win { double f_lo = -1e30, f_hi = 1e30; long t_lo = std::numeric_limits<long>::min(), t_hi = std::numeric_limits<long>::max(); };
+	std::vector<Cand> acquire(int ncoded, const AcqGrid &gr, int K, const Win *win = nullptr) const
 	{
 		std::vector<Cand> out;
 		if (gr.N != N || gr.R <= 0) return out;
@@ -299,27 +303,35 @@ struct Mfsk {
 		if (P <= 0) return out;
 		std::vector<int> kt(spos.size());
 		for (size_t i = 0; i < spos.size(); i++) kt[i] = Qa * (b0() + hop(spos[i]) + sync_tone(int(i))) - gr.klo;
+		int jlo = -J, jhi = J; long plo = 0, phi = P - 1;
+		if (win) {
+			jlo = std::max(-J, int(std::ceil(win->f_lo / df - 1e-9))); jhi = std::min(J, int(std::floor(win->f_hi / df + 1e-9)));
+			if (win->t_lo > gr.from) plo = std::max(0L, (win->t_lo - gr.from + g - 1) / g);
+			if (win->t_hi < gr.from + (P - 1) * g) phi = std::min(P - 1, (win->t_hi - gr.from) / g);
+			if (jlo > jhi || plo > phi) return out;
+		}
 		std::vector<double> best(size_t(P), 0.0); std::vector<int> bj(size_t(P), 0);
 		std::vector<double> sc(size_t(2 * J + 1));
-		for (long p = 0; p < P; p++) {
+		for (long p = plo; p <= phi; p++) {
 			std::fill(sc.begin(), sc.end(), 0.0);
 			for (size_t i = 0; i < spos.size(); i++) {
 				const float *row = &gr.S2[size_t(p + 16L * spos[i]) * size_t(nb)];
-				for (int j = -J; j <= J; j++) sc[size_t(j + J)] += row[kt[i] + j];
+				for (int j = jlo; j <= jhi; j++) sc[size_t(j + J)] += row[kt[i] + j];
 			}
-			for (int j = -J; j <= J; j++) if (sc[size_t(j + J)] > best[size_t(p)]) { best[size_t(p)] = sc[size_t(j + J)]; bj[size_t(p)] = j; }
+			for (int j = jlo; j <= jhi; j++) if (sc[size_t(j + J)] > best[size_t(p)]) { best[size_t(p)] = sc[size_t(j + J)]; bj[size_t(p)] = j; }
 		}
 		std::vector<long> order(static_cast<size_t>(P)); for (long p = 0; p < P; p++) order[size_t(p)] = p;
 		std::sort(order.begin(), order.end(), [&](long a, long b) { return best[size_t(a)] > best[size_t(b)]; });
 		const int nseed = std::max(K, da_seeds());
 		for (long p : order) {
 			if (int(out.size()) >= nseed) break;
+			if (p < plo || p > phi) continue;
 			bool near = false; for (const auto &c : out) if (std::labs(c.start - (gr.from + p * g)) < Sl / 2) near = true;
 			if (near) continue;
 			Cand c; c.start = gr.from + p * g; c.foff = bj[size_t(p)] * df; c.score = best[size_t(p)] / double(spos.size());
 			out.push_back(c);
 		}
-		if (da_seeds() > 0) rerank_da(ncoded, gr, out, K);
+		if (da_seeds() > 0 && !win) rerank_da(ncoded, gr, out, K);
 		return out;
 	}
 

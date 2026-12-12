@@ -628,7 +628,28 @@ struct OffsetMemory {
 	bool known() const { return f.size() >= 2; }
 	double value() const { std::vector<double> v(f.begin(), f.end()); std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end()); return v[v.size() / 2]; }
 	static bool on() { static const bool o = [] { const char *e = std::getenv("GQTOR_OFFMEM"); return !e || std::atoi(e) != 0; }(); return o; }
+	// The offsets the M-FSK rungs decoded at (2026-12-12): their own search, finer than the OFDM estimate and from the
+	// rungs the floor acquisition serves (fsk_decode_burst's anchor, GQTOR_MFSK_ANCHOR). One is enough to anchor on:
+	// a wrong anchor costs only the narrowed search, the full search runs as well.
+	std::deque<double> ff;
+	void add_fsk(double v) { ff.push_back(v); while (ff.size() > kMax) ff.pop_front(); }
+	bool fsk_known() const { return !ff.empty(); }
+	double fsk_value() const { std::vector<double> v(ff.begin(), ff.end()); std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end()); return v[v.size() / 2]; }
+	// when the peer's next burst is due (absolute receive-stream indices; lo > hi: unknown) and where the buffer being
+	// decoded starts in the stream: set by the station before each look (gqtor_rx_poll)
+	long due_lo = 1, due_hi = 0, base = 0;
 };
+
+// The M-FSK floor acquisition's prior (2026-12-12, GQTOR_MFSK_ANCHOR=1; off by default, receiver only). At the floor
+// one block's 16 sync symbols must stand out of every start and every offset in a ~35 s buffer searched +-150 Hz;
+// below ~-22 dB the true start is often not among a look's best few, so the copies memory ARQ would combine
+// (ChaseMemory) are never found. The link already knows the peer's offset (OffsetMemory: the last decodes) and may
+// know roughly when its burst is due: the acquisition then also searches only there (offset +-GQTOR_ANCHOR_FW Hz,
+// default 2.4, a quarter tone at MF1) and those candidates are decoded FIRST, before the full search's (which still
+// runs, so nothing that decodes without the anchor stops decoding). Measured: wip/snr-results/lowsnr-acq-2026-12-12.md.
+struct FskAnchor { bool f_ok = false; double f = 0; bool t_ok = false; long t_lo = 0, t_hi = 0; };   // t: buffer sample index
+inline bool fsk_anchor_on() { static const bool o = [] { const char *e = std::getenv("GQTOR_MFSK_ANCHOR"); return e && std::atoi(e) != 0; }(); return o; }
+inline double fsk_anchor_fw() { static const double v = [] { const char *e = std::getenv("GQTOR_ANCHOR_FW"); return e ? std::max(0.0, std::atof(e)) : 2.4; }(); return v; }
 
 // Transmit level (2026-12-06). Every burst used to be scaled so that its single highest sample hit the peak level,
 // so a burst's average power depended on the luck of its data: about +-1.5 dB from burst to burst on the 64- and
@@ -785,7 +806,7 @@ struct ChaseMemory {
 // the chase memory, and a later copy is tried with each.
 inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float> &fb, int maxblocks,
                                      const std::function<bool(const std::vector<uint8_t> &, int)> &valid, ChaseMemory *cm,
-                                     std::vector<::gqtor::Mfsk::AcqGrid> *grids = nullptr)
+                                     std::vector<::gqtor::Mfsk::AcqGrid> *grids = nullptr, const FskAnchor *an = nullptr)
 {
 	DecodedBurst r; r.id = id;
 	const ModeDef *m = mode(id);
@@ -807,9 +828,29 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	// the depths where copies are combined the true start is often not among a look's best three.
 	static const int KX = [] { const char *e = std::getenv("GQTOR_CHASE_CANDS"); return e ? std::max(0, std::atoi(e)) : 0; }();
 	const int Kacq = cm && ChaseMemory::tones_on() ? std::max(K, KX) : K;
-	auto cs = gp ? phy.acquire(ncoded, *gp, Kacq) : phy.acquire(ncoded, fb.data(), long(fb.size()), 0, long(fb.size()), phy.fmax, Kacq);
+	::gqtor::Mfsk::AcqGrid lg;
+	if (!gp) { lg = phy.grid(fb.data(), long(fb.size()), 0, phy.fmax); gp = &lg; }
+	auto cs = phy.acquire(ncoded, *gp, Kacq);
 	std::vector<::gqtor::Mfsk::Cand> cs_extra;
 	if (int(cs.size()) > K) { cs_extra.assign(cs.begin() + K, cs.end()); cs.resize(size_t(K)); }
+	// the anchored search's candidates first (FskAnchor), then the full search's that are not the same hypothesis
+	if (an && (an->f_ok || an->t_ok)) {
+		::gqtor::Mfsk::Win w;
+		if (an->f_ok) { w.f_lo = an->f - fsk_anchor_fw(); w.f_hi = an->f + fsk_anchor_fw(); }
+		if (an->t_ok) { w.t_lo = an->t_lo; w.t_hi = an->t_hi; }
+		auto ca = phy.acquire(ncoded, *gp, Kacq, &w);
+		auto same = [&](const ::gqtor::Mfsk::Cand &a, const ::gqtor::Mfsk::Cand &b) { return std::labs(a.start - b.start) < phy.S() / 2 && std::fabs(a.foff - b.foff) < phy.spacing() / 2; };
+		std::vector<::gqtor::Mfsk::Cand> head, extra;
+		for (size_t i = 0; i < ca.size(); i++) (int(i) < K ? head : extra).push_back(ca[i]);
+		auto add = [&](std::vector<::gqtor::Mfsk::Cand> &to, const ::gqtor::Mfsk::Cand &c) {
+			for (const auto &x : head) if (same(x, c)) return;
+			for (const auto &x : extra) if (same(x, c)) return;
+			to.push_back(c);
+		};
+		for (const auto &c : cs) add(head, c);
+		for (const auto &c : cs_extra) add(extra, c);
+		cs = std::move(head); cs_extra = std::move(extra);
+	}
 	if (bd) { double e = 0; for (float v : fb) e += double(v) * v; std::fprintf(stderr, "[blk] fsk id %d: buffer %zu, block %ld, %zu candidates, best score %.2f, rms %.1f\n", id, fb.size(), fbody, cs.size(), cs.empty() ? 0.0 : cs[0].score, std::sqrt(e / double(std::max<size_t>(1, fb.size())))); }
 	const bool tc = cm && ChaseMemory::tones_on();     // memory ARQ at the tone level (ChaseMemory::T) instead of bit LLR pairs
 	std::vector<const std::vector<double> *> prior;
@@ -824,7 +865,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		return d;
 	};
 	for (size_t ci = 0; ci < cs.size(); ci++) {
-		if (cs[ci].score < 1.0) break;                     // silence (our own muted receiver): nothing to decode
+		if (cs[ci].score < 1.0) continue;                  // silence (our own muted receiver): nothing to decode
 		double foff = 0, sy = 0; long found = cs[ci].start;
 		auto o = fr.codec.decode_fsk(id, fb.data(), long(fb.size()), cs[ci].start, phy.acq_step() + 2, cs[ci].foff, phy.spacing() / 4 * 1.5, foff, found,
 		                             cm && !tc && !prior.empty() ? &prior : nullptr, cm != nullptr, &sy);
@@ -863,7 +904,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		if (cm && !fail_llr.empty()) cm->add(id, std::move(fail_llr));
 		if (tc) {
 			for (const auto &c : cs_extra) {
-				if (c.score < 1.0) break;
+				if (c.score < 1.0) continue;
 				double esn = 0; std::vector<float> X = phy.tones_at(ncoded, fb.data(), long(fb.size()), c.start, c.foff, esn);
 				fails.push_back({id, cm->base + c.start, fbody, long(phy.S()), std::move(X), esn, c.score});
 			}
@@ -1028,12 +1069,24 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		for (int id : ids) { const ModeDef *m = mode(id); if (m && is_fsk(*m)) { if (int(fids.size()) < maxids) fids.push_back(id); } else rest.push_back(id); }
 		std::vector<float> fsk_raw = raw0, fsk_bl;
 		const bool bl = rx_blank_auto(fsk_raw, fsk_bl) > 0;
+		// the acquisition's prior (GQTOR_MFSK_ANCHOR): the offset the floor rungs last decoded at (else the OFDM rungs'),
+		// and when the peer's burst is due, if the station knows
+		FskAnchor an; const FskAnchor *anp = nullptr;
+		if (om && fsk_anchor_on()) {
+			if (om->fsk_known()) { an.f_ok = true; an.f = om->fsk_value(); }
+			else if (om->known()) { an.f_ok = true; an.f = om->value(); }
+			if (om->due_lo <= om->due_hi) {
+				an.t_lo = std::max(0L, om->due_lo - om->base); an.t_hi = om->due_hi - om->base;
+				an.t_ok = an.t_hi >= 0 && an.t_lo < long(raw0.size());
+			}
+			if (an.f_ok || an.t_ok) anp = &an;
+		}
 		for (int pass = 0; pass < (bl ? 2 : 1); pass++) {
 			std::vector<::gqtor::Mfsk::AcqGrid> grids;
 			grids.reserve(fids.size());                  // fsk_decode_burst keeps pointers into it
 			for (int id : fids) {
-				DecodedBurst f2 = fsk_decode_burst(fr, id, pass == 0 && bl ? fsk_bl : fsk_raw, maxblocks, valid, pass == 0 ? cm : nullptr, &grids);
-				if (!f2.blocks.empty()) { f2.lines = r.lines; f2.blanked = bl && pass == 0; return f2; }
+				DecodedBurst f2 = fsk_decode_burst(fr, id, pass == 0 && bl ? fsk_bl : fsk_raw, maxblocks, valid, pass == 0 ? cm : nullptr, &grids, anp);
+				if (!f2.blocks.empty()) { f2.lines = r.lines; f2.blanked = bl && pass == 0; if (om) om->add_fsk(f2.cfo); return f2; }
 			}
 		}
 		// Nothing at an M-FSK rung: keep the last (longest) M-FSK block's worth of audio for the next look whatever

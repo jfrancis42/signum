@@ -1890,6 +1890,7 @@ void P2Station::gqtor_rx_poll()
 					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too
 					return got == want || (gqtor_direct_ && (id == gq_call_rung() || signum::gqtor::is_fsk_call(id)) && got == uint16_t(want ^ kGqCallCrcXor));
 				};
+				if (om) om->base = long(base);   // (the floor acquisition's due window, FskAnchor, is in stream indices too)
 				if (cm) cm->base = long(base);   // where this buffer lies in the receive stream (tone-level memory ARQ: overlapping looks are one copy)
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd, lm.get(), cm.get(), om.get());
 			};

@@ -718,6 +718,8 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	at = gqtor_tx_push(std::move(tb));
 	gqtor_last_sent_ = at;
 	gqtor_tx_at_ = at;
+	gqtor_tx_ack_ = gqtor_rx_off_; gqtor_tx_adv_ = gqtor_rx_advice_; gqtor_tx_data_ = !sendf.empty();
+	gqtor_lnak_until_ = 0;                         // a held late NAK: this burst says it
 	gqtor_waiting_ = !gqtor_sent_len_.empty();     // waiting for an ack only if we actually have data frames out
 	// Retransmit timeout: if no valid reply advances the window, EV_GQTOR_TX fires and resends from base.
 	// The listen gap after our burst must fit the PEER'S REPLY — one reply burst plus the time it needs to
@@ -1453,6 +1455,34 @@ void P2Station::gqtor_rx_poll()
 			else if (gqtor_mf_owe_) reply = false;           // a look that ended before the slot did: keep holding
 			if (reply) gqtor_mf_owe_ = false;
 		}
+		// The late NAK yields to the peer (GQTOR_LATE_NAK_YIELD=<s>; measured, NOT adopted, off by default). The late NAK
+		// is decided at the end of the second failed look at a burst, ~1.5 s after it ended on clean 14 dB (after a failed
+		// probe, every run) and ~4 s on residential 25 dB (the receiver behind the air); the sender's reply timer fires
+		// 1-3 s after its burst ended (listen + a 0-1.5 s random back-off). So the two often key close together, and
+		// within ~0.15 s neither carrier sense sees the other: the peer's retransmit and our NAK collided (26 ms apart,
+		// clean 14 dB; 37 ms, polar flutter 25 dB) and nothing decoded until the 25 s watchdog. With the switch, a NAK on
+		// audio older than GQTOR_LATE_NAK_FRESH (0.6 s) and at most GQTOR_LATE_NAK_STALE_MAX old is held <s> seconds
+		// while we listen, and dropped if the peer keys (its burst follows a lost reply, so it is already lower).
+		// Not when the channel is busy at the decision (the peer mid-burst: the usual path answers when it ends;
+		// GQTOR_LATE_NAK_YIELD_BUSY=1 holds then too). A NAK held already keeps its deadline.
+		// Measured (simulator, 2 s hold, 150 runs against paired seeds without, 2026-12-11): it removed the collision (clean 14 dB: 0 of 36
+		// runs hit it, against 3 of 36 without, each costing ~half the run), but cost ~3 % on every clean 14 dB run,
+		// where the timely NAK gets the peer down ~1 s sooner: a wash (24 pairs +3.6 %, the next 12 pairs -3.2 %).
+		// Held on residential 25 dB, complete deliveries fell (23 of 36 against 34 of 36); elsewhere within the spread.
+		{ static const double lny = [] { const char *e = std::getenv("GQTOR_LATE_NAK_YIELD"); return e ? std::atof(e) : 0.0; }();
+		  static const double fresh = [] { const char *e = std::getenv("GQTOR_LATE_NAK_FRESH"); return e ? std::atof(e) : 0.6; }();
+		  static const double stale_max = [] { const char *e = std::getenv("GQTOR_LATE_NAK_STALE_MAX"); return e ? std::atof(e) : 1e9; }();
+		  static const bool hold_busy = std::getenv("GQTOR_LATE_NAK_YIELD_BUSY") != nullptr;
+		  if (lny > 0 && reply && late_nak && !any && !gqtor_force_reply_ && !relook_result) {
+			  const int64_t stale = n_ - (gqtor_snap_base_ + gqtor_snap_len_);
+			  if (gqtor_lnak_until_ != 0) reply = false;
+			  else if (stale > samples(fresh) && stale <= samples(stale_max) && (hold_busy || !gqtor_channel_busy())) {
+				  reply = false;
+				  gqtor_lnak_until_ = n_ + samples(lny); gqtor_lnak_sent_ = gqtor_last_sent_; gqtor_lnak_dec_ = gqtor_last_decode_;
+				  log("[gqtor] late NAK on audio " + std::to_string(double(stale) / cfg_.fs).substr(0, 4) + " s old: held " + std::to_string(lny).substr(0, 4) + " s, yields if the peer keys");
+				  schedule(n_ + samples(0.1), EV_GQTOR_TX, -7, 0);
+			  }
+		  } }
 		if (reply) gqtor_reply_or_defer();
 		gqtor_force_reply_ = false;
 	}

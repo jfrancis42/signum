@@ -922,6 +922,30 @@ public:
 	// ref=-4). Bounded, so a wedged carrier sense cannot silence us forever.
 	void gqtor_reply_or_defer()
 	{
+		// A reply decided while a burst of ours is on the air (the decode of the peer's burst finished after we keyed):
+		// gqtor_arq_tx will not stack a burst behind it, and the reply was dropped; only our burst's reply timer then
+		// recovered. GQTOR_OWED (measured, NOT adopted, off by default): remember the reply and send it when our burst
+		// ends. =1: always; =2: only after an ack-only burst of ours (a data burst draws the peer's reply, and ours would
+		// key over it). Not sent when our burst already carried this ack and advice. Measured (simulator, 24 paired runs
+		// an arm, 2026-12-11): it happens ~1 a run on weak channels, ~0 on clean 14 dB, and in nearly every case our
+		// burst on the air already carried the same ack (=1 sent 4 of 25 owed replies): no gain to measure.
+		// GQTOR_RXDBG logs every case.
+		{ static const int owed_mode = [] { const char *e = std::getenv("GQTOR_OWED"); return e ? std::atoi(e) : 0; }();
+		  static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
+		  if (gqtor_on_air() && !std::getenv("GQTOR_STACK")) {
+			  if (rxdbg || owed_mode) log("[gqtor] owed: a reply decided while our burst is on the air (ack " + std::to_string(gqtor_rx_off_) + ", our burst carried " + std::to_string(gqtor_tx_ack_) + (gqtor_tx_data_ ? ", data" : ", ack only") + ")");
+			  if (owed_mode && !gqtor_owed_) {
+				  if (owed_mode == 2 && gqtor_tx_data_) { log("[gqtor] owed: not kept (our burst carries data; the peer answers it)"); return; }
+				  gqtor_owed_ = true;
+				  schedule(gqtor_on_air_end() + samples(0.02), EV_GQTOR_TX, -4, 0);
+			  }
+			  if (owed_mode) return;
+		  }
+		  if (gqtor_owed_) {
+			  gqtor_owed_ = false;
+			  if (gqtor_tx_ack_ == gqtor_rx_off_ && gqtor_tx_adv_ == gqtor_rx_advice_ && !gqtor_force_reply_) { log("[gqtor] owed: our burst already carried this ack; not sent"); return; }
+			  log("[gqtor] owed: our burst ended; sending the reply");
+		  } }
 		if (n_ < gqtor_relook_until_) { schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }   // a capped look's burst is decoded again first (GQTOR_CAP_SPLIT)
 		if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
 		gqtor_cs_defer_ = 0;
@@ -1272,6 +1296,18 @@ private:
 		for (const TxBurst &o : tx_) if (o.gq && o.start <= n_ && o.start + int64_t(o.len()) > n_) return true;
 		return false;
 	}
+	int64_t gqtor_on_air_end() const   // the end of our GQTor bursts on the air or queued behind them (n_: none)
+	{
+		int64_t e = n_;
+		for (const TxBurst &o : tx_) if (o.gq && o.start + int64_t(o.len()) > e) e = o.start + int64_t(o.len());
+		return e;
+	}
+	bool gqtor_owed_ = false;                // GQTOR_OWED: a reply decided while our burst was on the air, sent when it ends
+	uint32_t gqtor_tx_ack_ = 0;              // the ack our last ARQ burst carried
+	int gqtor_tx_adv_ = 0;                   // the advice our last ARQ burst carried
+	bool gqtor_tx_data_ = false;             // our last ARQ burst carried data frames
+	int64_t gqtor_lnak_until_ = 0;           // GQTOR_LATE_NAK_YIELD: a held late NAK goes at this time (0: none held)
+	int64_t gqtor_lnak_sent_ = 0, gqtor_lnak_dec_ = 0;   // gqtor_last_sent_ / gqtor_last_decode_ when it was held
 	int64_t gqtor_tx_push(TxBurst &&tb)
 	{
 		tb.gq = true;

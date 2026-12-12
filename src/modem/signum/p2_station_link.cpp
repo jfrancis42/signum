@@ -389,6 +389,13 @@ void P2Station::handle(const Event &e)
 		if (e.ref == -5) { disconnect(e.arg == 1 ? "GQTor QRT from peer" : e.arg == 2 ? "GQTor: the peer ended the link" : "QRT acknowledged"); break; }   // GQTor QRT done (see gqtor_qrt / gqtor_qrt_ack)
 		if (e.ref == -6) { if (gqtor_active_ && gqtor_qrt_acking_) gqtor_qrt_ack(); break; }   // acknowledge the peer's GQTor QRT (listen before talk)
 		if (e.ref == -4) { if (gqtor_active_ && gqtor_conn_) gqtor_reply_or_defer(); break; }   // deferred ARQ reply: re-check listen-before-talk, then ack
+		if (e.ref == -7) {                              // a held late NAK (GQTOR_LATE_NAK_YIELD): listen, then send or yield
+			if (!gqtor_active_ || !gqtor_conn_ || gqtor_lnak_until_ == 0) break;
+			if (gqtor_last_sent_ != gqtor_lnak_sent_ || gqtor_last_decode_ != gqtor_lnak_dec_) { gqtor_lnak_until_ = 0; log("[gqtor] held late NAK dropped: a burst sent or decoded since"); break; }
+			if (gqtor_channel_busy()) { gqtor_lnak_until_ = 0; log("[gqtor] held late NAK yields: the peer is keying"); break; }
+			if (n_ >= gqtor_lnak_until_) { gqtor_lnak_until_ = 0; log("[gqtor] held late NAK: the channel stayed quiet, sending it"); gqtor_reply_or_defer(); break; }
+			schedule(n_ + samples(0.1), EV_GQTOR_TX, -7, 0); break;
+		}
 		if (!gqtor_active_) break;
 		if (gqtor_conn_) {
 			if (e.ref == gqtor_tx_at_) {                 // our latest burst's timer (stale timers ignored)
@@ -805,6 +812,7 @@ void P2Station::disconnect_quiet()
 	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = gqtor_want_qrt_ = gqtor_rx_first_done_ = false;
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
 	gqtor_qrt_tries_ = 0; gqtor_qrt_acking_ = gqtor_qrt_confirmed_ = false;   // the acknowledged QRT
+	gqtor_owed_ = false; gqtor_lnak_until_ = 0; gqtor_tx_ack_ = 0; gqtor_tx_adv_ = 0; gqtor_tx_data_ = false;
 	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;
 	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
 	gqtor_clean_run_ = 0; gqtor_retx_ = 0; gqtor_acked_bytes_ = 0;

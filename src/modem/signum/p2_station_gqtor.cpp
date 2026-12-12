@@ -691,6 +691,8 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		const int ci = j < int(sendf.size()) ? sendf[size_t(j)].first : int(gqtor_sent_len_.size());
 		const int off = j < int(sendf.size()) ? sendf[size_t(j)].second : int(gqtor_framed());
 		payload[0] = uint8_t((gqtor_tx_base_ + ci) & 0x7f);   // seq of this data chunk (window base + its index; log only)
+		if (gqtor_burst_rem_ && !floor_rung && txid != signum::gqtor::kAckId)   // kBurstRemCap: bits 6-4 = blocks of this burst after this one
+			payload[0] = uint8_t(((gqtor_tx_base_ + ci) & 0x0f) | (std::min(7, nf - 1 - j) << 4));
 		const int nd = j < int(sendf.size()) ? gq_len(gqtor_sent_len_[size_t(ci)]) : 0;
 		gq_head(payload, gqtor_tx_off_ + uint32_t(off));  // this chunk's stream offset + our ack
 		gqtor_tx_hi_ = std::max(gqtor_tx_hi_, gqtor_tx_off_ + uint32_t(off + nd));
@@ -899,6 +901,21 @@ void P2Station::gqtor_qrt_ack()
 	gqtor_busy_until_ = end;
 	log("[gqtor] QRT: acknowledged the peer's disconnect; tearing down after the burst");
 	schedule(end + samples(0.6), EV_GQTOR_TX, -5, 1);
+}
+
+// a decoded OFDM data/ping frame of the peer's: note where its burst ends (block_end: the block's last sample)
+void P2Station::gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int64_t block_end)
+{
+	if (!gqtor_burst_rem_ || f.size() < 8 || gq_compact(id) || id == signum::gqtor::kAckId) return;
+	const int kind = (f[5] >> 5) & 3;
+	if (kind != kGqData && kind != kGqPing) return;
+	const uint16_t crc = crc16_ccitt_reflected(f.data(), f.size() - 2);
+	if (f[f.size() - 2] != uint8_t(crc >> 8) || f[f.size() - 1] != uint8_t(crc & 0xff)) return;
+	const int rem = (f[0] >> 4) & 7;
+	const int64_t fb = int64_t(gqtor_rx_fr_.frame_body(id));
+	if (rem == 0 || fb <= 0) return;
+	const int64_t end = std::min(block_end + int64_t(rem) * fb, n_ + samples(gqtor_burst_max() + 1.0));
+	if (end > gqtor_peer_burst_end_) gqtor_peer_burst_end_ = end;
 }
 
 // Process ONE CRC-checked ARQ frame: slide our send window by the peer's cumulative ack, and deliver the
@@ -1115,7 +1132,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		for (auto &e : rle_.si.ext_done) if (si_rx_.size() < 16) si_rx_.push_back({base + e.pos, std::move(e.body)});   // our 'X' SIs: encryption, signing, the marker (host layer)
 		rle_.si.ext_done.clear();
 		std::string show; for (char c : t) show += (uint8_t(c) >= 32 && uint8_t(c) < 127) ? c : '?';
-		log("[gqtor] RX text (seq " + std::to_string(pseq & 0x7f) + "): \"" + show + "\"");
+		log("[gqtor] RX text (seq " + std::to_string(pseq & (gqtor_burst_rem_ ? 0x0f : 0x7f)) + "): \"" + show + "\"");
 		gqtor_rx_next_++;
 		delivered = true;
 		gqtor_last_progress_ = n_; gqtor_stall_resets_ = 0;   // watchdog: new in-order data delivered (genuine progress clears the dead-link counter)
@@ -1300,7 +1317,7 @@ void P2Station::gqtor_rx_poll()
 			if (!d.ok) continue;
 			if (gqtor_conn_) {
 				if (gqtor_direct_ && (br.id == gq_call_rung() || signum::gqtor::is_fsk_call(br.id)) && gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id)) continue;   // a repeated CALL: re-answered
-				delivered = gqtor_arq_rx_frame(gq_unpack(br.id, d.info), br.id) || delivered; any = true;
+				{ const auto fr = gq_unpack(br.id, d.info); gqtor_note_burst_rem(fr, br.id, gqtor_snap_base_ + int64_t(d.consumed)); delivered = gqtor_arq_rx_frame(fr, br.id) || delivered; any = true; }
 			}
 			else {
 				const std::vector<uint8_t> by = gq_bits_to_bytes(d.info);
@@ -1837,7 +1854,7 @@ void P2Station::gqtor_rx_poll()
 				if (gqtor_conn_) {
 					bool any = false, delivered = false;
 					gqtor_rx_data_seen_ = false;
-					for (const auto &d : br.blocks) if (d.ok) { delivered = gqtor_arq_rx_frame(gq_unpack(br.id, d.info), br.id) || delivered; any = true; }
+					for (const auto &d : br.blocks) if (d.ok) { const auto fr = gq_unpack(br.id, d.info); gqtor_note_burst_rem(fr, br.id, gqtor_snap_base_ + int64_t(d.consumed)); delivered = gqtor_arq_rx_frame(fr, br.id) || delivered; any = true; }
 					if (any && br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id);   // an M-FSK short frame tells the peer's rung
 					gqtor_note_rx_snr(br);
 					if (((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_)) gqtor_reply_or_defer();

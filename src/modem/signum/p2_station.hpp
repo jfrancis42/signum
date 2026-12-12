@@ -466,8 +466,12 @@ public:
 	// The agreed ids minus the short ACK frame (not a speed level), which sets gqtor_short_ack_ instead.
 	void gqtor_take_agreed(const std::vector<int> &ids)
 	{
-		gqtor_agreed_.clear(); gqtor_short_ack_ = false;
-		for (int id : ids) { if (id == signum::gqtor::kAckId) gqtor_short_ack_ = true; else gqtor_agreed_.push_back(id); }
+		gqtor_agreed_.clear(); gqtor_short_ack_ = false; gqtor_burst_rem_ = false;
+		for (int id : ids) {
+			if (id == signum::gqtor::kAckId) gqtor_short_ack_ = true;
+			else if (id == signum::gqtor::kBurstRemCap) gqtor_burst_rem_ = signum::gqtor::burst_rem_on();
+			else gqtor_agreed_.push_back(id);
+		}
 	}
 	const std::vector<int> &gqtor_agreed() const { return gqtor_agreed_; }
 	// The P3 speed level at which, with a GQTor ladder agreed, the link steps up to GQTor instead of climbing
@@ -491,6 +495,11 @@ public:
 	void gqtor_test_arm_rx() { gqtor_switch_received(); }
 	std::vector<int> gqtor_agreed_;
 	bool gqtor_short_ack_ = false;            // both ends decode the short ACK frame (gqtor_modes.hpp kAckId)
+	bool gqtor_burst_rem_ = false;            // both ends send/read the blocks-to-follow count (gqtor_modes.hpp kBurstRemCap)
+	int64_t gqtor_peer_burst_end_ = 0;        // the peer's burst ends here, from that count in a block we decoded (0: unknown)
+	bool gqtor_rem_hold_logged_ = false;
+	// A decoded OFDM data/ping frame of the peer's: note where its burst ends (block_end: the block's last sample)
+	void gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int64_t block_end);
 	bool gqtor_active_ = false;
 	bool gqtor_want_qrt_ = false;            // an orderly disconnect (D) on a GQTor link: QRT once all we queued is acknowledged
 	// The acknowledged GQTor QRT (2026-12-10). The QRT sender repeats its QRT burst (gqtor_qrt) until it hears the
@@ -612,6 +621,24 @@ public:
 	// (within 2 dB of it); 0: cannot tell (fewer than 20 chunks, bursts in the history not >= 8 dB over the quiet,
 	// e.g. band-limited noise with nothing outside the band, or our muted receiver): the power test decides.
 	// GQTOR_CS_CONTRAST=0: off.
+	// cp_presence over the last 0.5 s (gqtor_link.hpp), at most once per 0.1 s; 0 with our own muted audio in it
+	double gqtor_cp_level()
+	{
+		if (gqtor_cp_at_ != 0 && n_ - gqtor_cp_at_ < samples(0.1)) return gqtor_cp_val_;
+		gqtor_cp_at_ = n_;
+		const int64_t w = samples(0.5);
+		gqtor_cp_val_ = 0.0;
+		if (n_ < w) return 0.0;
+		std::vector<float> x(static_cast<size_t>(w));
+		long z = 0;
+		for (int64_t i = 0; i < w; i++) { x[size_t(i)] = raw_[size_t((n_ - w + i) & (kRing - 1))]; if (x[size_t(i)] == 0.0f) z++; }
+		if (z >= w / 10) return 0.0;
+		gqtor_cp_val_ = signum::gqtor::cp_presence(x.data(), long(w));
+		return gqtor_cp_val_;
+	}
+	int64_t gqtor_cp_at_ = 0;
+	double gqtor_cp_val_ = 0.0;
+	bool gqtor_cp_busy_logged_ = false;
 	int gqtor_cs_contrast()
 	{
 		if (!signum::gqtor::cs_contrast_on() || gqtor_qcon_.size() < 20) return 0;
@@ -882,7 +909,14 @@ public:
 			  } }
 			gqtor_cs_thr_ = thr;
 			const int cv = gqtor_cs_contrast();
-			const bool busy = cv != 0 ? cv > 0 : med > thr * gqtor_floor_;
+			bool busy = cv != 0 ? cv > 0 : med > thr * gqtor_floor_;
+			// Only while static is being blanked: there the power test reads the peer's burst as quiet (heavy static,
+			// 2026-12-12 A/B: noisy collisions 6.1 -> 2.0 a link). On a clean channel the power test is right and the
+			// 0.5 s window only delays each reply (clean 14 dB: -4.5 %, 12/12 seeds worse), so it stays out of the way.
+			if (!busy && signum::gqtor::cp_cs_on() && gqtor_blanking_ && gqtor_cp_level() >= 0.35) {
+				if (!gqtor_cp_busy_logged_) { gqtor_cp_busy_logged_ = true; log("[gqtor] carrier sense: the peer's OFDM is on the air (cyclic prefix " + std::to_string(gqtor_cp_val_).substr(0, 4) + ") although its power reads quiet"); }
+				busy = true;
+			}
 			gqtor_cs_med_ = med;
 			// A floor read while the receiver's AGC was pulled down (just after a strong burst) is too low once the
 			// AGC recovers: the noise then reads "busy" for good, every reply waits out its defers and the idle
@@ -948,6 +982,13 @@ public:
 			  log("[gqtor] owed: our burst ended; sending the reply");
 		  } }
 		if (n_ < gqtor_relook_until_) { schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }   // a capped look's burst is decoded again first (GQTOR_CAP_SPLIT)
+		// the peer's burst still has blocks to come (kBurstRemCap): its end was heard early (a fade, a static crash).
+		// Reply when it ends, not into it.
+		if (gqtor_peer_burst_end_ != 0 && n_ < gqtor_peer_burst_end_ + samples(0.05)) {
+			if (!gqtor_rem_hold_logged_) { gqtor_rem_hold_logged_ = true; log("[gqtor] the peer's burst has blocks to come (" + std::to_string(double(gqtor_peer_burst_end_ - n_) / cfg_.fs).substr(0, 4) + " s): replying when it ends"); }
+			schedule(gqtor_peer_burst_end_ + samples(0.08), EV_GQTOR_TX, -4, 0); return;
+		}
+		gqtor_peer_burst_end_ = 0;
 		if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
 		gqtor_cs_defer_ = 0;
 		gqtor_arq_tx(n_ + samples(0.08));

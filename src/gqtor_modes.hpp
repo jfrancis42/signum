@@ -165,6 +165,16 @@ inline bool steady_only(int id) { return id == 15; }
 // in the supported-id list so both ends know the other decodes it; set_agreed() takes it back out of the ladder.
 // GQTOR_NO_SHORTACK=1: not advertised (full-frame acks, as before).
 constexpr int kAckId = 16;
+// kBurstRemCap (2026-12-12): not a rung but a capability, advertised in the ladder like the short ACK. Id 12 is the
+// retired SL1 rung's, which no default build ever advertised, so its bit in the compact CALL's ladder mask is free.
+// Both ends having it: an OFDM data frame's byte 0 carries, in bits 6-4, how many blocks of the burst follow it
+// (bits 3-0: the sequence number, only logged), and a receiver that decoded a block holds its reply until the
+// burst's end. Under fading and static the burst-end test fired inside the peer's burst (a fade or a crash left its
+// last 0.1 s quiet): the reply keyed into the rest of the burst, the peer never heard it and waited out its reply
+// timer (simulator, 48 links NVIS + noisy urban: 233 of 312 collisions came right after the replier had decoded
+// blocks of that burst). GQTOR_BURST_REM=0: neither advertised nor used.
+constexpr int kBurstRemCap = 12;
+inline bool burst_rem_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_BURST_REM"); return !e || std::atoi(e) != 0; }(); return on; }
 inline const ModeDef &ack_mode() { static const ModeDef a{kAckId, 22, 100, 1, 1.0 / 6, "general", "ACK", 1}; return a; }
 inline bool short_ack_on() { static const bool on = std::getenv("GQTOR_NO_SHORTACK") == nullptr; return on; }
 
@@ -188,6 +198,7 @@ inline std::vector<int> supported_ids(int max_sl = 0, int min_mf = kGqMinDefault
 		if ((max_sl <= 0 || sl_number(i) <= max_sl)
 		    && !(no7b && steady_only(r[i].id)) && !(mf_number(r[i].id) && mf_number(r[i].id) < min_mf)) v.push_back(r[i].id);
 	if (short_ack_on()) v.push_back(kAckId);
+	if (burst_rem_on()) v.push_back(kBurstRemCap);
 	return v;
 }
 

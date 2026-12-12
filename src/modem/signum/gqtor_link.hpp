@@ -489,6 +489,61 @@ inline double band_contrast_db(const float *x, long n)
 	}
 	return 10.0 * std::log10((in + 1e-30) / (out + 1e-6 * in + 1e-30));
 }
+// cp_presence (2026-12-12): is a GQTor OFDM burst on the air in x[0, n)? Not by its power (under heavy static the
+// noise floor rides up to the burst's level and both the burst-end test and carrier sense read a burst "over" while
+// the peer still keys: 338 of 341 simplex-simulator collisions on NVIS/noisy urban 25 dB were a reply keyed into the
+// peer's burst) but by its structure: every OFDM symbol is 120 samples, a 24-sample cyclic prefix copying the last 24
+// of its 96-sample body. The analytic signal (450-2750 Hz, so a frequency offset only turns the correlation's phase)
+// correlated with itself 96 samples later, folded on the 120-sample period: OFDM puts the correlation in 24 adjacent
+// offsets (the prefix), noise nowhere, a steady line equally in all 120 (subtracted). Samples > 4x the median
+// magnitude (static crashes) are left out. Returns the best 24-offset window's |correlation| over its energy:
+// ~S/(1+S) for an in-band S/N S, ~0.05-0.15 for noise alone over 0.25-0.5 s. Fewer than 4 symbols: 0.
+inline double cp_presence(const float *x, long n)
+{
+	constexpr int kB = 96, kC = 24, kS = kB + kC;
+	if (n < 4 * kS + kB) return 0.0;
+	int nf = 1; while (nf < n) nf <<= 1;
+	std::vector<std::complex<double>> Z(size_t(nf), std::complex<double>(0.0, 0.0));
+	for (long i = 0; i < n; i++) Z[size_t(i)] = std::complex<double>(double(x[i]), 0.0);
+	cwdetail::fft(Z.data(), nf, -1);
+	const double bin = 9600.0 / nf;
+	const int k0b = int(std::ceil(450.0 / bin)), k1b = int(std::floor(2750.0 / bin));
+	for (int k = 0; k < nf; k++) if (k < k0b || k > k1b) Z[size_t(k)] = 0.0; else Z[size_t(k)] *= 2.0 / double(nf);
+	{	// steady lines: a bin far above the band's median is a carrier, not OFDM (its power swamps the correlation's
+		// energy term): zero it and its neighbours
+		std::vector<double> m;
+		for (int k = k0b; k <= k1b; k++) m.push_back(std::abs(Z[size_t(k)]));
+		if (!m.empty()) {
+			std::vector<double> t(m);
+			std::nth_element(t.begin(), t.begin() + long(t.size() / 2), t.end());
+			const double lim = 8.0 * t[t.size() / 2];
+			for (int k = k0b; k <= k1b; k++) if (m[size_t(k - k0b)] > lim) for (int j = std::max(k0b, k - 2); j <= std::min(k1b, k + 2); j++) Z[size_t(j)] = 0.0;
+		}
+	}
+	cwdetail::fft(Z.data(), nf, +1);
+	std::vector<double> mag(static_cast<size_t>(n));
+	for (long i = 0; i < n; i++) mag[size_t(i)] = std::abs(Z[size_t(i)]);
+	std::vector<double> sm(mag);
+	std::nth_element(sm.begin(), sm.begin() + long(n / 2), sm.end());
+	const double clip = 4.0 * sm[size_t(n / 2)];
+	std::vector<std::complex<double>> R(size_t(kS), std::complex<double>(0.0, 0.0));
+	std::vector<double> E(size_t(kS), 0.0);
+	for (long i = 0; i + kB < n; i++) {
+		if (mag[size_t(i)] > clip || mag[size_t(i + kB)] > clip) continue;
+		const size_t k = size_t(i % kS);
+		R[k] += Z[size_t(i)] * std::conj(Z[size_t(i + kB)]);
+		E[k] += 0.5 * (std::norm(Z[size_t(i)]) + std::norm(Z[size_t(i + kB)]));
+	}
+	std::complex<double> rall(0.0, 0.0); for (const auto &r : R) rall += r;
+	double best = 0.0;
+	for (int k0 = 0; k0 < kS; k0++) {
+		std::complex<double> rw(0.0, 0.0); double ew = 0.0;
+		for (int j = 0; j < kC; j++) { const size_t k = size_t((k0 + j) % kS); rw += R[k]; ew += E[k]; }
+		const std::complex<double> line = (rall - rw) * (double(kC) / double(kS - kC));   // the offset-independent part
+		if (ew > 0) best = std::max(best, std::abs(rw - line) / ew);
+	}
+	return best;
+}
 // Polled by the receiver every 0.03 s over its capture window [fed, n), whose last stretch [tail0, n) the power test
 // judges: the contrast of each 0.1 s chunk on a fixed grid of the stream is computed once and kept (a poll costs one
 // transform, the tail's). get(i): the sample at stream index i. Of the window's chunks before the tail (our muted
@@ -534,6 +589,9 @@ struct BurstContrast {
 		return 0;
 	}
 };
+// GQTOR_CP_CS=1 (A/B 2026-12-12, off by default): carrier sense also reads "busy" when the last 0.5 s holds an OFDM
+// burst's cyclic prefix (cp_presence >= 0.35), whatever its power says.
+inline bool cp_cs_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_CP_CS"); return e && std::atoi(e) != 0; }(); return on; }
 inline bool cs_contrast_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_CS_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
 inline bool burst_contrast_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_BURST_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
 

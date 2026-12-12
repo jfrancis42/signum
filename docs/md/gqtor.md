@@ -795,6 +795,27 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   (every line delivered in all six runs). On the one-way weak path it changed
   nothing (overlaps there were already about zero). (`GQTOR_CS_CONTRAST=0` turns
   it off.)
+- **Each block says how many follow it (2026-12-12).** A fade or a static crash
+  near the end of a burst could make the receiver decide the burst was over and
+  key its reply into the rest of it: the reply was lost, and the sender waited out
+  its reply timer. In the simulator, 233 of 312 such collisions (NVIS and noisy
+  urban) came right after the replying station had decoded blocks of the very burst
+  it keyed into. Now the first byte of every OFDM data and ping frame carries, in
+  its top three bits, how many more blocks of the same burst follow (up to 7), and
+  the sequence count in its low four bits. A receiver that decoded any block holds
+  its reply until the last announced block has ended (log: "the peer's burst has
+  blocks to come"). Both ends must advertise it (capability id 12, the retired SL1
+  rung's, which no earlier build advertised by default), so a link with an older
+  build is unchanged. Simulator, 144 links in pairs, 12–24 seeds a channel:
+
+  | Channel | Throughput | Collisions per link |
+  |---|---|---|
+  | NVIS 25 dB | +921 cpm (+29 %, 16 of 24 seeds better) | 5.8 → 2.7 |
+  | Noisy urban 25 dB | +812 cpm (+32 %, 16 of 24) | 4.3 → 2.6 |
+  | Clean 14 dB | +90 (no change) | 0 → 0 |
+  | Polar flutter 25 dB | −842 ± 1,171 (within the spread) | 0.1 → 0.1 |
+
+  (`GQTOR_BURST_REM=0` leaves the capability out.)
 - **A burst's end is checked against its band.** The receiver decides a burst is
   over when the last 0.1 s of audio falls back to the noise floor. A radio's AGC
   holds the audio's power nearly constant: an IC-7300 hearing a weak FT-817
@@ -1102,6 +1123,13 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   until the 25 s watchdog. Holding a late NAK on old audio for 2 s, dropped if the peer keys, removed that race
   (0 of 36 clean 14 dB runs against 3 of 36) but cost about 3 % on every other run, and on residential 25 dB
   complete deliveries fell (23 of 36 against 34 of 36). 366 runs.
+- **Carrier sense by cyclic prefix, under static (`GQTOR_CP_CS=1`).** Every OFDM symbol repeats its tail as a
+  prefix, so the correlation of the audio with itself 96 samples later (folded on the 120-sample symbol) shows a
+  burst under noise and static that a power test misses. Used as an extra "busy" test while static is being
+  blanked: noisy urban 25 dB collisions per link 6.1 → 1.6 and no change on clean 14 dB, but the throughput gain
+  was within the spread (60 links). Used ungated it cost 4.5 % on clean 14 dB (all 12 seeds), because its 0.5 s
+  window delays every reply. Over the 0.1–0.2 s a burst-end veto would need, noise reads up to 0.50 and real
+  bursts at 0 dB as low as 0.17, so it cannot veto a false burst end.
 - **Owed reply (`GQTOR_OWED=1|2`).** A reply decided while a burst of ours is on the air is dropped (no burst is
   stacked behind ours). About once a run on weak channels; in 19 of 25 cases the burst on the air already carried
   the same acknowledgement. Sending it when our burst ends changed nothing measurable.

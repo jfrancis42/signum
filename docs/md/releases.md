@@ -6,6 +6,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased
 
 **Fixed**
+- **GQTor: no reply keyed into the rest of the peer's burst.** A fade or a static crash near a burst's end could
+  make the receiver reply while blocks were still coming; the reply was lost and the sender waited out its timer.
+  Each OFDM block now says how many blocks of the burst follow it, and a receiver that decoded any of them waits
+  for the last. Both ends must have it (a link with 2.1.0 is unchanged). Simulator, 144 links: NVIS 25 dB +29 %
+  and noisy urban 25 dB +32 %, collisions per link halved; clean and polar flutter unchanged.
 - **GQTor under heavy static: no drop to the M-FSK floor after a burst lost to a static crash.** One lost burst at
   SL5 made the receiver advise an M-FSK level, where every reply wait grows from ~3 s to ~24 s, although its recent
   decodes measured 6–10 dB. Now neither end goes to the floor while the peer's last decoded burst (within 30 s)

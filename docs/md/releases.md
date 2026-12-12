@@ -5,6 +5,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+**Improved**
+- **GQTor M-FSK floor about 0.5 dB deeper (iterative demapping).** A failed M-FSK block is decoded again with the
+  code's view of each symbol fed back to the tone demapper (BICM-ID). MF1 at −19 dB: 34 → 56 of 60 blocks; other
+  M-FSK levels +0.2 to +0.6 dB. Receiver only, works with any peer. `GQTOR_MFSK_ID=0` turns it off.
+
 **Fixed**
 - **GQTor: no reply keyed into the rest of the peer's burst.** A fade or a static crash near a burst's end could
   make the receiver reply while blocks were still coming; the reply was lost and the sender waited out its timer.

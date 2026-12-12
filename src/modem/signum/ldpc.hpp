@@ -174,16 +174,19 @@ struct Ldpc {
 		return now >= best_before && now * 5 > m;
 	}
 	static int ldpc_iters(int dflt) { static const int it = [] { const char *e = std::getenv("GQTOR_LDPC_IT"); return e ? std::atoi(e) : 0; }(); return it > 0 ? it : dflt; }
-	DecRes decode(const std::vector<double> &llr, int max_iter = 50, double alpha = 0.75) const
+	// post (optional): the a-posteriori totals of the last iteration (channel + every check), for iterative
+	// demapping (BICM-ID, gqtor_mfsk.hpp); nothing else changes when it is given.
+	DecRes decode(const std::vector<double> &llr, int max_iter = 50, double alpha = 0.75, std::vector<double> *post = nullptr) const
 	{
-		if (ldpc_mode() == 1) return decode_spa(llr, ldpc_iters(max_iter));
+		if (ldpc_mode() == 1) return decode_spa(llr, ldpc_iters(max_iter), post);
 		max_iter = ldpc_iters(max_iter);
 		static const bool flat = [] { const char *e = std::getenv("GQTOR_FASTDSP"); return !e || std::atoi(e) != 0; }();
-		if (flat && int(cofs.size()) == m + 1 && int(vofs.size()) == n + 1) return decode_flat(llr, max_iter, alpha);
+		if (flat && int(cofs.size()) == m + 1 && int(vofs.size()) == n + 1) return decode_flat(llr, max_iter, alpha, post);
 		std::vector<std::vector<double>> Mvc(m), Mcv(m);
 		for (int c = 0; c < m; c++) { Mvc[c].assign(chk[c].size(), 0); Mcv[c].assign(chk[c].size(), 0); }
 		for (int c = 0; c < m; c++) for (int j = 0; j < int(chk[c].size()); j++) Mvc[c][j] = llr[chk[c][j]];
 		std::vector<uint8_t> hard(n, 0);
+		if (post) post->assign(size_t(n), 0.0);
 		DecRes res; res.ok = false; res.iters = 0;
 		std::vector<int> hist;
 		for (int it = 0; it < max_iter; it++) {
@@ -209,6 +212,7 @@ struct Ldpc {
 				double tot = llr[v];
 				for (auto &e : vedge[v]) tot += Mcv[e.first][e.second];
 				hard[v] = (tot < 0) ? 1 : 0;
+				if (post) (*post)[size_t(v)] = tot;
 				for (auto &e : vedge[v]) Mvc[e.first][e.second] = tot - Mcv[e.first][e.second];
 			}
 			if (syndrome_ok(hard)) { res.ok = true; break; }
@@ -219,13 +223,14 @@ struct Ldpc {
 	}
 	// decode() on the flattened graph (2026-12-12): the same arithmetic in the same order, contiguous arrays and no
 	// per-check allocations (the LDPC was ~20 % of the GQTor receiver's CPU). GQTOR_FASTDSP=0: the nested version.
-	DecRes decode_flat(const std::vector<double> &llr, int max_iter, double alpha) const
+	DecRes decode_flat(const std::vector<double> &llr, int max_iter, double alpha, std::vector<double> *post = nullptr) const
 	{
 		const size_t E = cvar.size();
 		thread_local std::vector<double> Mvc, Mcv;
 		Mvc.resize(E); Mcv.resize(E);
 		for (size_t e = 0; e < E; e++) Mvc[e] = llr[size_t(cvar[e])];
 		std::vector<uint8_t> hard(n, 0);
+		if (post) post->assign(size_t(n), 0.0);
 		DecRes res; res.ok = false; res.iters = 0;
 		std::vector<int> hist;
 		for (int it = 0; it < max_iter; it++) {
@@ -252,6 +257,7 @@ struct Ldpc {
 				const int a = vofs[size_t(v)], z = vofs[size_t(v) + 1];
 				for (int i = a; i < z; i++) tot += Mcv[size_t(vflat[size_t(i)])];
 				hard[size_t(v)] = (tot < 0) ? 1 : 0;
+				if (post) (*post)[size_t(v)] = tot;
 				for (int i = a; i < z; i++) Mvc[size_t(vflat[size_t(i)])] = tot - Mcv[size_t(vflat[size_t(i)])];
 			}
 			if (syndrome_ok(hard)) { res.ok = true; break; }
@@ -262,8 +268,9 @@ struct Ldpc {
 	}
 	// Sum-product with the phi(x) = -ln tanh(x/2) form (self-inverse), messages clamped for stability.
 	static double spa_phi(double x) { x = std::min(std::max(x, 1e-9), 40.0); return -std::log(std::tanh(0.5 * x)); }
-	DecRes decode_spa(const std::vector<double> &llr, int max_iter) const
+	DecRes decode_spa(const std::vector<double> &llr, int max_iter, std::vector<double> *post = nullptr) const
 	{
+		if (post) post->assign(size_t(n), 0.0);
 		std::vector<std::vector<double>> Mvc(m), Mcv(m);
 		for (int c = 0; c < m; c++) { Mvc[c].assign(chk[c].size(), 0); Mcv[c].assign(chk[c].size(), 0); }
 		for (int c = 0; c < m; c++) for (int j = 0; j < int(chk[c].size()); j++) Mvc[c][j] = llr[chk[c][j]];
@@ -287,6 +294,7 @@ struct Ldpc {
 				double tot = llr[v];
 				for (auto &e : vedge[v]) tot += Mcv[e.first][e.second];
 				hard[v] = (tot < 0) ? 1 : 0;
+				if (post) (*post)[size_t(v)] = tot;
 				for (auto &e : vedge[v]) Mvc[e.first][e.second] = tot - Mcv[e.first][e.second];
 			}
 			if (syndrome_ok(hard)) { res.ok = true; break; }

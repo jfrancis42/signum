@@ -284,11 +284,24 @@ failures), or you can cap it with `mylevel`.
 >
 > | level | data rate per block | 90 % of single blocks decode at |
 > |---|---|---|
-> | MF1 | 7 bit/s | −18.4 dB |
-> | MF2 | 18 bit/s | −14.6 dB |
-> | MF3 | 56 bit/s | −10.8 dB |
-> | MF4 | 113 bit/s | −7.6 dB |
-> | MF5 | 226 bit/s | −3.3 dB |
+> | MF1 | 7 bit/s | −19.1 dB (−18.4 before BICM-ID) |
+> | MF2 | 18 bit/s | about −15.0 dB (−14.6) |
+> | MF3 | 56 bit/s | about −11.4 dB (−10.8) |
+> | MF4 | 113 bit/s | −7.6 dB (not re-measured) |
+> | MF5 | 226 bit/s | about −3.5 dB (−3.3) |
+>
+> **Iterative demapping (BICM-ID, on by default since 2026-12-12; `GQTOR_MFSK_ID=0` turns it
+> off).** After an M-FSK block fails, the decoder's view of each symbol's other bits is fed back
+> to the tone demapper and the block is decoded again, 6 rounds. On the whole receiver
+> (acquisition included) MF1 at −19 dB went from 34 to 56 of 60 blocks, about +0.5 dB; the
+> other rungs gained 0.2–0.6 dB and none got worse. It is receiver only, so it works with any
+> peer, and it costs CPU only on blocks that failed (about 6 ms per failed MF1 block on a PC; not
+> measured on a Pi).
+>
+> **Tone-level memory ARQ (developers, `GQTOR_CHASE_TONES=1`, off by default).** Every stored
+> copy of a failed M-FSK block is summed at the tone level, not as bit LLRs. In the harness, 8
+> copies of an MF1 block at −23 dB decoded 27 of 30 times, against 0 today. It stays off until a
+> simulated-link soak. Below about −23 dB the limit becomes finding each copy, not decoding it.
 >
 > dB here are white noise against the transmit peak in the simulator's 4.8 kHz
 > (simulator only, not yet on the air), the same scale the SL rows' "need" uses; SL5
@@ -1127,7 +1140,9 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   prefix, so the correlation of the audio with itself 96 samples later (folded on the 120-sample symbol) shows a
   burst under noise and static that a power test misses. Used as an extra "busy" test while static is being
   blanked: noisy urban 25 dB collisions per link 6.1 → 1.6 and no change on clean 14 dB, but the throughput gain
-  was within the spread (60 links). Used ungated it cost 4.5 % on clean 14 dB (all 12 seeds), because its 0.5 s
+  was within the spread (60 links). With "each block says how many follow it" (link layer) also on, it cut collisions further (noisy
+  urban 2.6 → 1.0 per link, NVIS 2.7 → 1.9) and throughput again did not move (+51 ± 439 and +198 ± 458 cpm, 24 seeds
+  each). Used ungated it cost 4.5 % on clean 14 dB (all 12 seeds), because its 0.5 s
   window delays every reply. Over the 0.1–0.2 s a burst-end veto would need, noise reads up to 0.50 and real
   bursts at 0 dB as low as 0.17, so it cannot veto a false burst end.
 - **Owed reply (`GQTOR_OWED=1|2`).** A reply decided while a burst of ours is on the air is dropped (no burst is

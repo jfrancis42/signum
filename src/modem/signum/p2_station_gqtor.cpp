@@ -1833,7 +1833,7 @@ void P2Station::gqtor_rx_poll()
 			  static const long kPh[8] = {0, 1024, 512, 1536, 256, 1280, 768, 1792};
 			  if (rot) bph = kPh[gqtor_blank_looks_ % 8];
 			  if (rot && rxdbg2 && bph) log("[gqtor] rxdbg: look " + std::to_string(gqtor_blank_looks_ + 1) + " from this window start: suppressor grid moved " + std::to_string(bph) + " samples"); }
-			auto dec = [this, autod, bph, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+			auto dec = [this, autod, bph, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
 				struct Ph { explicit Ph(long v) { signum::gqtor::blank_phase() = v; } ~Ph() { signum::gqtor::blank_phase() = 0; } } ph(bph);
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
 				auto valid = [this](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
@@ -1844,6 +1844,7 @@ void P2Station::gqtor_rx_poll()
 					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too
 					return got == want || (gqtor_direct_ && (id == gq_call_rung() || signum::gqtor::is_fsk_call(id)) && got == uint16_t(want ^ kGqCallCrcXor));
 				};
+				if (cm) cm->base = long(base);   // where this buffer lies in the receive stream (tone-level memory ARQ: overlapping looks are one copy)
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd, lm.get(), cm.get(), om.get());
 			};
 			if (pool_.size() > 0) {

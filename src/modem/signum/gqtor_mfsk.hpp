@@ -154,6 +154,9 @@ struct Mfsk {
 		double sync = 0;         // the sync score (mean clipped cell ratio over the sync symbols; ~1 for noise)
 		std::vector<double> llr; // this copy's channel LLRs (memory ARQ)
 		int chase = -1;          // which earlier copy decoded it with this one (-1: none / alone)
+		std::vector<float> tx;   // with the LLRs: the data symbols' tone energies, nd x M, in units of N0 (memory ARQ at the
+		double esn = 0;          // tone level, ChaseMemory) and the Es/N0 the metric used (linear, floored at 0.5)
+		std::vector<uint8_t> cw; // with the LLRs, when decoded: the codeword (to clear the memory of this block's copies)
 	};
 
 	// Power spectrum (|X|^2) of the N-sample window at y[w..w+N), zero-padded to N*Q, fine bins [klo, khi).
@@ -308,14 +311,201 @@ struct Mfsk {
 		}
 		std::vector<long> order(static_cast<size_t>(P)); for (long p = 0; p < P; p++) order[size_t(p)] = p;
 		std::sort(order.begin(), order.end(), [&](long a, long b) { return best[size_t(a)] > best[size_t(b)]; });
+		const int nseed = std::max(K, da_seeds());
 		for (long p : order) {
-			if (int(out.size()) >= K) break;
+			if (int(out.size()) >= nseed) break;
 			bool near = false; for (const auto &c : out) if (std::labs(c.start - (gr.from + p * g)) < Sl / 2) near = true;
 			if (near) continue;
 			Cand c; c.start = gr.from + p * g; c.foff = bj[size_t(p)] * df; c.score = best[size_t(p)] / double(spos.size());
 			out.push_back(c);
 		}
+		if (da_seeds() > 0) rerank_da(ncoded, gr, out, K);
 		return out;
+	}
+
+	// Data-aided re-ranking of the acquisition (2026-12-12, GQTOR_MFSK_DA=<seeds>, 0 = off). The sync symbols are 16
+	// of a block's symbols (MF1: 16 of 196); at the floor their score alone puts the true start first only about half
+	// the time. The data symbols' tones are unknown, but the hop pattern is known, so every symbol can vote: the
+	// sync search's best `seeds` starts (each +-1 row, +-2 quarter-tones) are scored by
+	//   sum over sync symbols of phi(cell at the known tone) + sum over data symbols of log(mean over the M tones
+	//   of exp(phi(cell))),  phi(x) = log I0(2 sqrt(a x)) - a, a = 1 (0 dB per symbol, the floor's operating point),
+	// the noncoherent likelihood ratio of "a block starts here" against noise, and the K best are returned in that
+	// order (their sync score is kept in Cand::score). Measured on MF1: wip/snr-results/lowsnr-2026-12-12.md.
+	// The use of data symbols for timing (non-data-aided / "blind" ML timing of M-FSK) is textbook; this is our own.
+	static int da_seeds() { static const int n = [] { const char *e = std::getenv("GQTOR_MFSK_DA"); return e ? std::max(0, std::atoi(e)) : 0; }(); return n; }
+	void rerank_da(int ncoded, const AcqGrid &gr, std::vector<Cand> &cs, int K) const
+	{
+		const int Qa = 4, nd = nsym_data(ncoded), total = nd + nsync, J = gr.J, nb = gr.nb;
+		const long g = acq_step(); const double df = spacing() / Qa, a = 1.0;
+		const long blen = long(total) * S();
+		const long P = std::min(gr.R - 16L * (total - 1), (gr.ny - blen - gr.from) / g + 1);
+		if (P <= 0 || cs.empty()) { if (int(cs.size()) > K) cs.resize(size_t(K)); return; }
+		const std::vector<char> sm = sync_map(total);
+		std::vector<int> base(static_cast<size_t>(total)), syt(static_cast<size_t>(total), -1);
+		{ int si = 0; for (int s = 0; s < total; s++) { base[size_t(s)] = Qa * (b0() + hop(s)) - gr.klo; if (sm[size_t(s)]) syt[size_t(s)] = sync_tone(si++); } }
+		auto phi = [&](float x) { return log_i0(2.0 * std::sqrt(a * std::max(0.0f, x))) - a; };
+		auto da = [&](long p, int j) {
+			double tot = 0;
+			for (int s = 0; s < total; s++) {
+				const float *row = &gr.S2[size_t(p + 16L * s) * size_t(nb)];
+				const int k0 = base[size_t(s)] + j;
+				if (syt[size_t(s)] >= 0) { tot += phi(row[k0 + Qa * syt[size_t(s)]]); continue; }
+				double e = 0; for (int m = 0; m < M; m++) e += std::exp(std::min(60.0, phi(row[k0 + Qa * m])));
+				tot += std::log(e / M + 1e-300);
+			}
+			return tot;
+		};
+		std::vector<std::pair<double, Cand>> r;
+		for (const Cand &c : cs) {
+			const long pc = (c.start - gr.from) / g; const int jc = int(std::lround(c.foff / df));
+			double bv = -1e300; long bp = pc; int bjj = jc;
+			for (long p = std::max(0L, pc - 1); p <= std::min(P - 1, pc + 1); p++)
+				for (int j = std::max(-J, jc - 2); j <= std::min(J, jc + 2); j++) { const double v = da(p, j); if (v > bv) { bv = v; bp = p; bjj = j; } }
+			Cand n = c; n.start = gr.from + bp * g; n.foff = bjj * df;
+			r.push_back({bv, n});
+		}
+		std::stable_sort(r.begin(), r.end(), [](const auto &x, const auto &y) { return x.first > y.first; });
+		cs.clear();
+		for (const auto &x : r) {
+			if (int(cs.size()) >= K) break;
+			bool near = false; for (const auto &c : cs) if (std::labs(c.start - x.second.start) < S() / 2) near = true;
+			if (!near) cs.push_back(x.second);
+		}
+	}
+
+	// ---- soft decisions (2026-12-12: split out of decode() for memory ARQ at the tone level and BICM-ID) ----
+	// Tone metrics: the noncoherent log-likelihood of each tone of each data symbol, from its energy in units of N0
+	// (log-I0; GQTOR_MFSK_METRIC=1: square-law).
+	static std::vector<double> tone_metrics(const std::vector<float> &X, double esn)
+	{
+		static const int metric = [] { const char *e = std::getenv("GQTOR_MFSK_METRIC"); return e ? std::atoi(e) : 0; }();   // 0 log-I0, 1 square-law (Rayleigh)
+		std::vector<double> tm(X.size());
+		for (size_t i = 0; i < X.size(); i++) { const double e = X[i]; tm[i] = metric == 1 ? e * esn / (esn + 1.0) : log_i0(2.0 * std::sqrt(esn * e)); }
+		return tm;
+	}
+	// Tone metrics -> exact log-sum-exp bit LLRs, de-interleaved to codeword order and limited to +-25 (on a strong clean
+	// block the median slot energy, the noise estimate, is only leakage: the soft bits ran to 1e5 and the min-sum
+	// decoder failed every block above ~+5 dB, measured 0/50 at +10 and +20). apri (BICM-ID): prior LLRs of each
+	// symbol's bits (symbol-position order); a bit's LLR then uses the priors of the symbol's OTHER bits only.
+	std::vector<double> bit_llrs(const std::vector<double> &tm, int ncoded, const std::vector<double> *apri = nullptr) const
+	{
+		const int b = bps(), nd = nsym_data(ncoded);
+		std::vector<double> lpos(size_t(nd) * size_t(b), 0.0), ll(static_cast<size_t>(M));
+		for (int d = 0; d < nd; d++) {
+			for (int j = 0; j < b; j++) {
+				const int bit = b - 1 - j;                 // MSB first
+				for (int m = 0; m < M; m++) {
+					double v = tm[size_t(d) * size_t(M) + size_t(m)];
+					if (apri) for (int jj = 0; jj < b; jj++) if (jj != j) { const double La = (*apri)[size_t(d) * size_t(b) + size_t(jj)]; v += ((m >> (b - 1 - jj)) & 1) ? -0.5 * La : 0.5 * La; }
+					ll[size_t(m)] = v;
+				}
+				double m0 = -1e300, m1 = -1e300;
+				for (int m = 0; m < M; m++) { double &t = ((m >> bit) & 1) ? m1 : m0; t = std::max(t, ll[size_t(m)]); }
+				double s0 = 0, s1 = 0;
+				for (int m = 0; m < M; m++) { if ((m >> bit) & 1) s1 += std::exp(ll[size_t(m)] - m1); else s0 += std::exp(ll[size_t(m)] - m0); }
+				lpos[size_t(d * b + j)] = (m0 + std::log(s0)) - (m1 + std::log(s1));
+			}
+		}
+		const std::vector<int> pm = perm(ncoded);
+		std::vector<double> llr(static_cast<size_t>(ncoded));
+		for (int i = 0; i < ncoded; i++) llr[size_t(i)] = std::max(-25.0, std::min(25.0, lpos[size_t(pm[size_t(i)])]));
+		return llr;
+	}
+	// BICM-ID (iterative demapping, 2026-12-12): after a failed decode the decoder's extrinsic bit LLRs (posterior minus
+	// channel) go back to the demapper as priors on the other bits of each 16-ary symbol, and the code is decoded again;
+	// GQTOR_MFSK_ID=<rounds> rounds of 25 iterations (default 6, 0: off). The bit metric of one-of-M FSK under BICM throws away the
+	// symbol's joint structure; feeding the code's view of the other bits back recovers part of it. Measured on MF1
+	// (wip/snr-results/lowsnr-2026-12-12.md): -19 dB 60 -> 95 of 100 blocks at the true start, ~0.7 dB.
+	// On the whole receiver (acquisition + decode) -19 dB went 34 -> 56 of 60 blocks, about +0.5 dB; +0.2..0.6 dB on
+	// MF2/MF3/MF5 and the MF1 ack, never worse. Receiver only (any peer); the CPU is spent only on blocks that failed.
+	// The idea is the textbook BICM-ID (Li and Ritcey 1997, ten Brink 1998); this implementation is our own.
+	static int id_rounds() { static const int r = [] { const char *e = std::getenv("GQTOR_MFSK_ID"); return e ? std::max(0, std::atoi(e)) : 6; }(); return r; }
+	// post: the a-posteriori totals of the decode of llr that already failed (Ldpc::decode's post).
+	Ldpc::DecRes decode_id(const Ldpc &code, const std::vector<double> &tm, const std::vector<double> &llr0, std::vector<double> post) const
+	{
+		const int n = code.n, b = bps();
+		const std::vector<int> pm = perm(n);
+		std::vector<double> llr(llr0);
+		Ldpc::DecRes r; r.ok = false; r.iters = 0;
+		for (int round = 0; round < id_rounds() && post.size() == size_t(n); round++) {
+			std::vector<double> apri(size_t(nsym_data(n)) * size_t(b), 0.0);
+			for (int i = 0; i < n; i++) apri[size_t(pm[size_t(i)])] = std::max(-20.0, std::min(20.0, post[size_t(i)] - llr[size_t(i)]));
+			llr = bit_llrs(tm, n, &apri);
+			r = code.decode(llr, 25, 0.75, &post);
+			if (r.ok) return r;
+		}
+		return r;
+	}
+	// The data symbols' tone energies (units of N0, the same values as decode()'s Out::tx) of a block assumed to start at
+	// `start` with offset `foff`, without decoding it: for the memory ARQ's extra candidates (ChaseMemory, GQTOR_CHASE_CANDS).
+	// Each symbol's slots come from one N-point FFT of the window mixed down by foff (the direct DFT's values, cheaper).
+	std::vector<float> tones_at(int ncoded, const float *y, long ny, long start, double foff, double &esn) const
+	{
+		const int nd = nsym_data(ncoded), total = nd + nsync, Sl = S(), W0 = w0(), L = slots();
+		const std::vector<char> sm = sync_map(total);
+		std::vector<cd> mx(static_cast<size_t>(N)), fb(static_cast<size_t>(N));
+		{ const cd st = std::polar(1.0, -2.0 * M_PI * foff / kFs); cd w(1, 0); for (int n = 0; n < N; n++) { mx[size_t(n)] = w; w *= st; if ((n & 63) == 63) w /= std::abs(w); } }
+		std::vector<std::vector<double>> E(size_t(total), std::vector<double>(size_t(L), 0.0));
+		std::vector<double> n0s(size_t(total), 1e-30);
+		for (int s = 0; s < total; s++) {
+			const long w = start + long(s) * Sl + W0;
+			for (int n = 0; n < N; n++) { const long i = w + n; fb[size_t(n)] = (i >= 0 && i < ny) ? double(y[i]) * mx[size_t(n)] : cd(0, 0); }
+			signum::cwdetail::fft(fb.data(), N, -1);
+			for (int l = 0; l < L; l++) E[size_t(s)][size_t(l)] = std::norm(fb[size_t(b0() + l)]);
+			n0s[size_t(s)] = median(E[size_t(s)]) / std::log(2.0) + 1e-30;
+		}
+		static const bool slotn = [] { const char *e = std::getenv("GQTOR_MFSK_SLOTN"); return !e || std::atoi(e) != 0; }();
+		std::vector<double> sf(size_t(L), 1.0);
+		if (slotn && total >= 16) {
+			std::vector<double> med(static_cast<size_t>(L));
+			for (int l = 0; l < L; l++) { std::vector<double> v(static_cast<size_t>(total)); for (int s = 0; s < total; s++) v[size_t(s)] = E[size_t(s)][size_t(l)] / n0s[size_t(s)]; med[size_t(l)] = median(v); }
+			const double mm = median(med) + 1e-30;
+			for (int l = 0; l < L; l++) sf[size_t(l)] = std::max(1.0, med[size_t(l)] / mm / 1.5);
+		}
+		double acc = 0; int c = 0, si = 0;
+		std::vector<float> X(size_t(nd) * size_t(M), 0.0f);
+		int d = 0;
+		for (int s = 0; s < total; s++) {
+			if (sm[size_t(s)]) { const int l = hop(s) + sync_tone(si++); if (l < L) { acc += E[size_t(s)][size_t(l)] / n0s[size_t(s)] - 1.0; c++; } continue; }
+			const int h = hop(s);
+			for (int m = 0; m < M; m++) { const int l = h + m; X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / (n0s[size_t(s)] * sf[size_t(l)]) : 0.0); }
+			d++;
+		}
+		esn = std::max(c ? acc / c : 0.0, 0.5);
+		return X;
+	}
+
+	// Memory ARQ at the tone level (2026-12-12): several received copies of one block, each its tone energies and the
+	// Es/N0 its metric used (Out::tx / Out::esn), decoded as one: the copies' tone metrics are summed before the bit
+	// LLRs are formed (summing the bit LLRs of each copy, the older memory ARQ, loses most of the gain: MF1 two copies
+	// at -21 dB decode 25 of 50 summed as tones, 5 of 50 summed as bits; wip/snr-results/lowsnr-2026-12-12.md).
+	Out decode_tones(const Ldpc &code, const std::vector<std::pair<const std::vector<float> *, double>> &copies) const
+	{
+		Out o;
+		std::vector<double> tm;
+		for (const auto &c : copies) {
+			if (!c.first || c.first->size() != size_t(nsym_data(code.n)) * size_t(M)) return o;
+			const std::vector<double> t = tone_metrics(*c.first, c.second);
+			if (tm.empty()) tm = t; else for (size_t i = 0; i < tm.size(); i++) tm[i] += t[i];
+		}
+		if (tm.empty()) return o;
+		const std::vector<double> llr = bit_llrs(tm, code.n);
+		std::vector<double> post;
+		auto r = code.decode(llr, 50, 0.75, id_rounds() > 0 ? &post : nullptr);
+		if (!r.ok && id_rounds() > 0) { auto ri = decode_id(code, tm, llr, post); if (ri.ok) r = ri; }
+		o.ok = r.ok; o.iters = r.iters; o.info = code.extract_info(r.hard);
+		if (r.ok) o.cw = r.hard;
+		return o;
+	}
+	// How strongly two copies' tone energies agree beyond chance: z = rho sqrt(len) of the centred (e - 1) energies,
+	// ~N(0, 1) for copies of different blocks or noise, ~rho_s sqrt(len) for two copies of one block (rho_s =
+	// a^2 / (M + 2a + a^2) at a per-symbol Es/N0 of a: about 3.9 for MF1 at -23 dB). `a` may be a running sum.
+	static double tone_z(const std::vector<double> &a, const std::vector<float> &b)
+	{
+		if (a.size() != b.size() || a.empty()) return 0;
+		double ab = 0, aa = 0, bb = 0;
+		for (size_t i = 0; i < a.size(); i++) { const double y = double(b[i]) - 1.0; ab += a[i] * y; aa += a[i] * a[i]; bb += y * y; }
+		return ab / std::sqrt(aa * bb + 1e-300) * std::sqrt(double(a.size()));
 	}
 
 	// Decode one block whose nominal start is `start` in y[0..ny), searching +-tsearch samples and +-fsrch Hz around
@@ -326,7 +516,7 @@ struct Mfsk {
 	{
 		Out o;
 		if (fsrch < 0) fsrch = fmax;
-		const int ncoded = code.n, b = bps(), nd = nsym_data(ncoded), total = nd + nsync, Sl = S(), W0 = w0();
+		const int ncoded = code.n, nd = nsym_data(ncoded), total = nd + nsync, Sl = S(), W0 = w0();
 		const double df = spacing() / double(Q);
 		const std::vector<char> sm = sync_map(total);
 		std::vector<int> spos;                                  // sync symbol indices
@@ -423,11 +613,10 @@ struct Mfsk {
 			}
 			es = c ? acc / c : 0;                               // Es/N0, linear, per symbol
 		}
-		static const int metric = [] { const char *e = std::getenv("GQTOR_MFSK_METRIC"); return e ? std::atoi(e) : 0; }();   // 0 log-I0, 1 square-law (Rayleigh)
 		const double esn = std::max(es, 0.5);
 		o.esn0_db = 10.0 * std::log10(std::max(es, 1e-3));
-		// ---- soft bits ----
-		std::vector<double> lpos(size_t(nd * b), 0.0), ll(static_cast<size_t>(M));
+		// ---- tone energies of the data symbols (e / N0 at each symbol's hop group) -> tone metrics -> soft bits ----
+		std::vector<float> X(size_t(nd) * size_t(M), 0.0f);
 		{
 			int d = 0;
 			for (int s = 0; s < total; s++) {
@@ -436,26 +625,16 @@ struct Mfsk {
 				for (int m = 0; m < M; m++) {
 					const int l = h + m;
 					const double nn = n0s[size_t(s)] * (l < L ? sf[size_t(l)] : 1.0);
-					const double e = l < L ? E[size_t(s)][size_t(l)] / nn : 0.0;   // in units of N0
-					ll[size_t(m)] = metric == 1 ? e * esn / (esn + 1.0) : log_i0(2.0 * std::sqrt(esn * e));
-				}
-				for (int j = 0; j < b; j++) {
-					const int bit = b - 1 - j;                 // MSB first
-					double m0 = -1e300, m1 = -1e300;
-					for (int m = 0; m < M; m++) { double &t = ((m >> bit) & 1) ? m1 : m0; t = std::max(t, ll[size_t(m)]); }
-					double s0 = 0, s1 = 0;
-					for (int m = 0; m < M; m++) { if ((m >> bit) & 1) s1 += std::exp(ll[size_t(m)] - m1); else s0 += std::exp(ll[size_t(m)] - m0); }
-					lpos[size_t(d * b + j)] = (m0 + std::log(s0)) - (m1 + std::log(s1));
+					X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / nn : 0.0);   // in units of N0
 				}
 				d++;
 			}
 		}
-		const std::vector<int> pm = perm(ncoded);
-		std::vector<double> llr(static_cast<size_t>(ncoded));
-		// limited to +-25: on a strong clean block the median slot energy (the noise estimate) is only leakage, the
-		// soft bits run to 1e5 and the min-sum decoder failed every block above ~+5 dB (measured: 0/50 at +10 and +20)
-		for (int i = 0; i < ncoded; i++) llr[size_t(i)] = std::max(-25.0, std::min(25.0, lpos[size_t(pm[size_t(i)])]));
-		auto r = code.decode(llr, 50);
+		const std::vector<double> tm = tone_metrics(X, esn);
+		std::vector<double> llr = bit_llrs(tm, ncoded);
+		std::vector<double> post;
+		auto r = code.decode(llr, 50, 0.75, id_rounds() > 0 ? &post : nullptr);
+		const std::vector<double> post0 = post;
 		if (!r.ok && chase)
 			for (size_t ci = 0; ci < chase->size(); ci++) {
 				const std::vector<double> *pr = (*chase)[ci];
@@ -465,15 +644,17 @@ struct Mfsk {
 				auto rc = code.decode(lc, 50);
 				if (rc.ok) { r = rc; o.chase = int(ci); break; }
 			}
+		if (!r.ok && id_rounds() > 0) { auto ri = decode_id(code, tm, llr, post0); if (ri.ok) r = ri; }   // BICM-ID (GQTOR_MFSK_ID)
 		o.ok = r.ok; o.iters = r.iters;
 		o.info = code.extract_info(r.hard);
-		if (want_llr) o.llr = std::move(llr);
+		if (want_llr) { o.llr = std::move(llr); o.tx = std::move(X); o.esn = esn; }
 		if (r.ok) {                                             // decision-directed Es/N0 from the decoded tones
 			const std::vector<int> t = tones(r.hard);
 			double acc = 0; int c = 0;
 			for (int s = 0; s < total; s++) { const int l = hop(s) + t[size_t(s)]; if (l < L) { acc += E[size_t(s)][size_t(l)] / n0s[size_t(s)] - 1.0; c++; } }
 			const double v = c ? acc / c : 0;
 			o.esn0_db = 10.0 * std::log10(std::max(v, 1e-3));
+			if (want_llr) o.cw = r.hard;
 		}
 		o.snr2500_db = o.esn0_db - 10.0 * std::log10(2500.0 * double(N) / kFs);
 		return o;

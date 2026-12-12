@@ -155,7 +155,8 @@ public:
 
 
 	struct Rx { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1;
-	            std::vector<double> llr; int chase = -1; };   // snr_db, rho, gap: see Phy::RxOut. llr/chase: memory ARQ (Phy::decode)
+	            std::vector<double> llr; int chase = -1;   // snr_db, rho, gap: see Phy::RxOut. llr/chase: memory ARQ (Phy::decode)
+	            std::vector<float> tx; double esn = 0; std::vector<uint8_t> cw; };   // M-FSK, with the LLRs: tone energies, Es/N0, codeword (Mfsk::Out)
 
 	// Decode an M-FSK block whose nominal start is `start` in y[0..ny): timing searched +-tsearch samples, frequency
 	// +-fsrch Hz around fc (Mfsk::decode). foff/start (out): what was found.
@@ -166,7 +167,17 @@ public:
 		if (!m || !is_fsk(*m)) return {};
 		const auto o = fsk_phy(*m).decode(code_for(*m), y, ny, start, tsearch, fc, fsrch, chase, want_llr);
 		foff = o.foff; found = o.start; if (sync) *sync = o.sync;
-		Rx r; r.ok = o.ok; r.iters = o.iters; r.info = o.info; r.snr_db = o.esn0_db; r.snr_rob = o.esn0_db; r.llr = o.llr; r.chase = o.chase;
+		Rx r; r.ok = o.ok; r.iters = o.iters; r.info = o.info; r.snr_db = o.esn0_db; r.snr_rob = o.esn0_db; r.llr = o.llr; r.chase = o.chase; r.tx = o.tx; r.esn = o.esn; r.cw = o.cw;
+		return r;
+	}
+	// Several copies of one M-FSK block decoded as one, from their tone energies (memory ARQ at the tone level,
+	// ChaseMemory; Mfsk::decode_tones).
+	Rx decode_fsk_tones(int id, const std::vector<std::pair<const std::vector<float> *, double>> &copies)
+	{
+		const ModeDef *m = mode(id);
+		if (!m || !is_fsk(*m)) return {};
+		const auto o = fsk_phy(*m).decode_tones(code_for(*m), copies);
+		Rx r; r.ok = o.ok; r.iters = o.iters; r.info = o.info; r.cw = o.cw;
 		return r;
 	}
 
@@ -181,7 +192,7 @@ public:
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		std::vector<double> llr; int used = -1;
 		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws, chase, want_llr ? &llr : nullptr, &used, gw, xr);
-		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used};
+		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used, {}, 0.0, {}};
 	}
 
 	const ModeDef *mode_of(int id) const { return mode(id); }

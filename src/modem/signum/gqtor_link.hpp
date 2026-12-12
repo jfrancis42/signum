@@ -718,6 +718,65 @@ struct ChaseMemory {
 	static constexpr size_t kMax = 8;
 	void add(int id, std::vector<double> llr) { e.push_back({id, std::move(llr)}); while (e.size() > kMax) e.pop_front(); }
 	static bool on() { static const bool o = [] { const char *v = std::getenv("GQTOR_CHASE"); return !v || std::atoi(v) != 0; }(); return o; }
+
+	// Memory ARQ at the TONE level for the M-FSK rungs (2026-12-12, GQTOR_CHASE_TONES=1; off by default, receiver
+	// only). Each failed look's candidates keep their tone energies (Mfsk::Out::tx) and where they lie in the receive
+	// stream; a block that fails alone is decoded with ALL the stored copies that are copies of it, their tone metrics
+	// summed (not one earlier copy, and not bit LLRs: MF1 at -21 dB, two copies, 25 of 50 decoded summed as tones
+	// against 5 of 50 as bits; four copies at -22, 50 against 26; wip/snr-results/lowsnr-2026-12-12.md). Which stored
+	// copies belong to the block is told by the data itself: the same codeword puts energy in the same tone of every
+	// symbol, so a true copy's energies correlate with the block's (z = rho sqrt(len), Mfsk::tone_z) and another
+	// block's or noise do not (z ~ N(0,1)); copies are added greedily against the running sum while z >= GQTOR_CHASE_Z
+	// (default 3). Two candidates whose audio overlaps (the same block seen by successive looks, which come every
+	// quarter block while it sits in the buffer) are never combined: that would count one noise twice.
+	struct T { int id; long abs, len, sym; std::vector<float> X; double esn, score; };   // sym: one symbol, samples
+	std::deque<T> t;
+	long base = 0;                                    // absolute stream index of the buffer being decoded (the station sets it)
+	static constexpr size_t kMaxT = 256;              // ~8 copies x 2 looks x 16 candidates (MF1: 11 kB each)
+	static bool tones_on() { static const bool o = [] { const char *v = std::getenv("GQTOR_CHASE_TONES"); return v && std::atoi(v) != 0; }(); return o; }
+	static double z_min() { static const double z = [] { const char *v = std::getenv("GQTOR_CHASE_Z"); return v ? std::atof(v) : 3.0; }(); return z; }
+	// a failed candidate; the same hypothesis already stored (an earlier look at the same audio finds the same start to
+	// within a symbol) keeps the better score. Different starts stay apart: the group never combines overlapping ones.
+	void add_t(T x)
+	{
+		for (auto it = t.begin(); it != t.end(); ++it)
+			if (it->id == x.id && std::labs(it->abs - x.abs) < x.sym) { if (it->score >= x.score) return; t.erase(it); break; }
+		t.push_back(std::move(x));
+		while (t.size() > kMaxT) t.pop_front();
+	}
+	// the stored copies to combine with a candidate at stream position abs (indices into t, in the order chosen)
+	std::vector<size_t> group(int id, long abs, long len, const std::vector<float> &X) const
+	{
+		std::vector<size_t> sel;
+		std::vector<long> at{abs};
+		std::vector<double> S(X.size());
+		for (size_t i = 0; i < X.size(); i++) S[i] = double(X[i]) - 1.0;
+		for (;;) {
+			double bz = -1e300; size_t bi = t.size();
+			for (size_t i = 0; i < t.size(); i++) {
+				if (t[i].id != id || t[i].X.size() != X.size()) continue;
+				bool clash = false; for (long a : at) if (std::labs(t[i].abs - a) < len) { clash = true; break; }
+				if (clash) continue;
+				const double z = ::gqtor::Mfsk::tone_z(S, t[i].X);
+				if (z > bz) { bz = z; bi = i; }
+			}
+			if (bi >= t.size() || bz < z_min()) break;
+			sel.push_back(bi); at.push_back(t[bi].abs);
+			for (size_t i = 0; i < S.size(); i++) S[i] += double(t[bi].X[i]) - 1.0;
+		}
+		return sel;
+	}
+	// a block was decoded: drop every stored copy of it (energy in its tones: z > 5; noise or another block ~N(0,1))
+	void forget(int id, const std::vector<int> &data_tones, int M)
+	{
+		for (auto it = t.begin(); it != t.end();) {
+			if (it->id == id && it->X.size() == data_tones.size() * size_t(M)) {
+				double acc = 0; for (size_t d = 0; d < data_tones.size(); d++) acc += double(it->X[d * size_t(M) + size_t(data_tones[d])]) - 1.0;
+				if (acc / std::sqrt(double(data_tones.size())) > 5.0) { it = t.erase(it); continue; }
+			}
+			++it;
+		}
+	}
 };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
 // One burst at an M-FSK floor rung (2026-12-07, S/N floor redesign): no chirp needed. The first block is found from
 // its own sync symbols anywhere in the buffer (Mfsk::acquire: the K best starts, GQTOR_MFSK_TOPK, default 3, each
@@ -743,18 +802,49 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		for (const auto &g : *grids) if (g.N == phy.N && g.ny == long(fb.size())) gp = &g;
 		if (!gp) { grids->push_back(phy.grid(fb.data(), long(fb.size()), 0, phy.fmax)); gp = &grids->back(); }
 	}
-	const auto cs = gp ? phy.acquire(ncoded, *gp, K) : phy.acquire(ncoded, fb.data(), long(fb.size()), 0, long(fb.size()), phy.fmax, K);
+	// GQTOR_CHASE_CANDS=<n> (tone-level memory only, default = the decoded top K): a failed look also keeps the tone
+	// energies of its next best acquisition candidates, undecoded (Mfsk::tones_at), for the memory to choose from: at
+	// the depths where copies are combined the true start is often not among a look's best three.
+	static const int KX = [] { const char *e = std::getenv("GQTOR_CHASE_CANDS"); return e ? std::max(0, std::atoi(e)) : 0; }();
+	const int Kacq = cm && ChaseMemory::tones_on() ? std::max(K, KX) : K;
+	auto cs = gp ? phy.acquire(ncoded, *gp, Kacq) : phy.acquire(ncoded, fb.data(), long(fb.size()), 0, long(fb.size()), phy.fmax, Kacq);
+	std::vector<::gqtor::Mfsk::Cand> cs_extra;
+	if (int(cs.size()) > K) { cs_extra.assign(cs.begin() + K, cs.end()); cs.resize(size_t(K)); }
 	if (bd) { double e = 0; for (float v : fb) e += double(v) * v; std::fprintf(stderr, "[blk] fsk id %d: buffer %zu, block %ld, %zu candidates, best score %.2f, rms %.1f\n", id, fb.size(), fbody, cs.size(), cs.empty() ? 0.0 : cs[0].score, std::sqrt(e / double(std::max<size_t>(1, fb.size())))); }
+	const bool tc = cm && ChaseMemory::tones_on();     // memory ARQ at the tone level (ChaseMemory::T) instead of bit LLR pairs
 	std::vector<const std::vector<double> *> prior;
-	if (cm) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
+	if (cm && !tc) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
 	double fc = 0; long pos = -1;
 	std::vector<double> fail_llr;
+	std::vector<ChaseMemory::T> fails;
+	// the data symbols' tones of a decoded codeword (ChaseMemory::forget)
+	auto data_tones = [&](const std::vector<uint8_t> &cw) {
+		std::vector<int> d; const std::vector<int> all = phy.tones(cw); const std::vector<char> sm = phy.sync_map(int(all.size()));
+		for (size_t s = 0; s < all.size(); s++) if (!sm[s]) d.push_back(all[s]);
+		return d;
+	};
 	for (size_t ci = 0; ci < cs.size(); ci++) {
 		if (cs[ci].score < 1.0) break;                     // silence (our own muted receiver): nothing to decode
 		double foff = 0, sy = 0; long found = cs[ci].start;
 		auto o = fr.codec.decode_fsk(id, fb.data(), long(fb.size()), cs[ci].start, phy.acq_step() + 2, cs[ci].foff, phy.spacing() / 4 * 1.5, foff, found,
-		                             cm && !prior.empty() ? &prior : nullptr, cm != nullptr, &sy);
-		const bool good = o.ok && (!valid || valid(o.info, id));
+		                             cm && !tc && !prior.empty() ? &prior : nullptr, cm != nullptr, &sy);
+		bool good = o.ok && (!valid || valid(o.info, id));
+		if (!good && tc && !o.tx.empty()) {
+			const std::vector<size_t> g = cm->group(id, cm->base + found, fbody, o.tx);
+			if (!g.empty()) {
+				std::vector<std::pair<const std::vector<float> *, double>> copies{{&o.tx, o.esn}};
+				for (size_t i : g) copies.push_back({&cm->t[i].X, cm->t[i].esn});
+				const auto o2 = fr.codec.decode_fsk_tones(id, copies);
+				if (bd) std::fprintf(stderr, "[blk] fsk id %d cand %zu tone chase over %zu copies: ok %d\n", id, ci, copies.size(), int(o2.ok));
+				if (o2.ok && (!valid || valid(o2.info, id))) {
+					o.ok = true; o.info = o2.info; o.cw = o2.cw; good = true; r.chased += int(g.size());
+					std::vector<size_t> gs(g); std::sort(gs.rbegin(), gs.rend());
+					for (size_t i : gs) cm->t.erase(cm->t.begin() + long(i));
+				}
+			}
+		}
+		if (good && tc && !o.cw.empty()) cm->forget(id, data_tones(o.cw), phy.M);
+		if (!good && tc && !o.tx.empty()) fails.push_back({id, cm->base + found, fbody, long(phy.S()), std::move(o.tx), o.esn, cs[ci].score});
 		if (bd) std::fprintf(stderr, "[blk] fsk id %d cand %zu score %.2f ok %d good %d esn0 %.1f foff %.1f at %ld\n", id, ci, cs[ci].score, int(o.ok), int(good), o.snr_db, foff, found);
 		if (good) {
 			if (o.chase >= 0) {
@@ -767,10 +857,18 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 			fc = foff; pos = found + fbody; r.cfo = foff;
 			break;
 		}
-		if (ci == 0 && cm && !o.llr.empty()) fail_llr = std::move(o.llr);
+		if (ci == 0 && cm && !tc && !o.llr.empty()) fail_llr = std::move(o.llr);
 	}
 	if (r.blocks.empty()) {
 		if (cm && !fail_llr.empty()) cm->add(id, std::move(fail_llr));
+		if (tc) {
+			for (const auto &c : cs_extra) {
+				if (c.score < 1.0) break;
+				double esn = 0; std::vector<float> X = phy.tones_at(ncoded, fb.data(), long(fb.size()), c.start, c.foff, esn);
+				fails.push_back({id, cm->base + c.start, fbody, long(phy.S()), std::move(X), esn, c.score});
+			}
+			for (auto &f : fails) cm->add_t(std::move(f));
+		}
 		r.consumed = std::max(0L, long(fb.size()) - fbody);
 		return r;
 	}

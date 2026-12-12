@@ -478,12 +478,20 @@ void P2Station::handle(const Event &e)
 					const int lo1 = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
 					const bool crossing = !gqtor_agreed_.empty() && lo1 != gqtor_mode_ && signum::gqtor::mf_number(lo1) > 0 && signum::gqtor::mf_number(gqtor_mode_) == 0
 					                      && !(gqtor_peer_advice_ != 0 && signum::gqtor::mf_number(gqtor_peer_advice_) > 0);
+					static const double shold = signum::gqtor::static_hold_db();
 					if (!mfcross_now && crossing && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
 						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> once more at this rung before the M-FSK floor");
 						gqtor_ok_run_ = 0;
 					} else
 					if (noack_same && signum::gqtor::ChaseMemory::on() && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
 						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> resending once at the same rung (memory ARQ)");
+						gqtor_ok_run_ = 0;
+					} else
+					// GQTOR_STATIC_HOLD=<dB> (see gqtor_rx_poll): nor does the sender cross into the floor while the peer's
+					// last burst decoded here within 30 s at that SNR or better (its advice is not itself M-FSK: above)
+					if (shold > -1e8 && crossing && gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ < samples(30.0) && gqtor_rx_snr_db_ >= shold
+					    && signum::gqtor::adapt_on() && gqtor_auto()) {
+						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> held above the M-FSK floor (peer last heard at " + std::to_string(int(gqtor_rx_snr_db_)) + " dB)");
 						gqtor_ok_run_ = 0;
 					} else
 					if (signum::gqtor::adapt_on() && gqtor_auto() && !gqtor_agreed_.empty()) {

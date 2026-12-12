@@ -1344,6 +1344,15 @@ void P2Station::gqtor_rx_poll()
 			const int from = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_rx_advice_ ? gqtor_rx_advice_ : gqtor_agreed_.front();
 			int adv = signum::gqtor::next_rung(gqtor_ladder(), from, -1);
 			if (gqtor_rx_advice_ != 0 && signum::gqtor::rung_index(gqtor_rx_advice_) < signum::gqtor::rung_index(adv)) adv = gqtor_rx_advice_;
+			// GQTOR_STATIC_HOLD (signum::gqtor::static_hold_db, default 4 dB, 2026-12-12): not into the M-FSK floor on a lost burst while the peer's last
+			// decoded burst (within 30 s) measured at least this SNR: the loss was a static crash or a collision, not a
+			// weak channel. At the floor every reply wait grows to ~24 s (noisy urban 25 dB: 6-10 dB block SNR, yet
+			// the link spent long stretches at MF after single lost bursts).
+			{ static const double hold = signum::gqtor::static_hold_db();
+			  if (hold > -1e8 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0
+			      && gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ < samples(30.0) && gqtor_rx_snr_db_ >= hold) {
+				  if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst lost, but its last decoded at " + std::to_string(int(gqtor_rx_snr_db_)) + " dB: advice held above the M-FSK floor");
+				  adv = from; } }
 			// One step per advice the peer could have heard: a further step only once we have sent a burst since the
 			// last one. Several looks at one burst (the capture cap, the burst's end) and the peer's next burst, sent
 			// before it heard us, each stepped down: SL6, SL5, MF5 in 5 s on the bench (2026-12-10), the peer then

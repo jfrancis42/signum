@@ -1117,6 +1117,20 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   NVIS and noisy urban, 6 each of clean 14 dB and polar flutter) showed no gain beyond the spread: clean 0 %,
   noisy urban −3 %, NVIS +8 %. Off by default. Also tried: not repeating a failed look until more heard audio
   arrives. It halved the decode attempts but lost throughput (NVIS 5 of 6 seeds), so it was removed.
+- **Adopted: no drop to the M-FSK floor after a static crash (`GQTOR_STATIC_HOLD`, default 4 dB).** On OFDM the
+  sender waits ~3 s for a reply; with either end at an M-FSK level that wait is ~24 s (a floor block plus a quarter
+  block and a decode). Under heavy static one burst lost to a crash at SL5 made the receiver advise an M-FSK level,
+  although its recent decodes measured 6–10 dB, and the link then spent long stretches at the floor. Neither end now
+  crosses into the floor on a lost burst while the peer's last decoded burst (within 30 s) measured at least
+  4 dB. Noisy urban 25 dB +19 % (12 seeds, 9 wins; floor advice 16 → 4, watchdog resets 17 → 6), NVIS −3 % and
+  clean 14 dB ±0 (within the spread), polar flutter −1 % over 21 seeds. (The simulator's paired runs diverge within
+  the first seconds, so a pair is not a control: compare arms over many seeds.) `GQTOR_STATIC_HOLD=off`: the old
+  behaviour.
+- **Every candidate level decoding past a lost first block** (the most likely level already does). Under heavy
+  static a sender that lost its ack steps a level down, and a crash on that burst's first block lost it whole. On
+  noisy urban 25 dB (12 seeds) it cut throughput by 60 % and clean 14 dB by 12 %: each burst's level search tried
+  two blocks at every wrong level, and the decode time cost more than it saved. The existing
+  `GQTOR_LENIENT2=1` (only the advised level as well) was −19 % on noisy urban, ±0 on clean. The code was removed.
 
 ## How it was developed — the HF channel simulator
 

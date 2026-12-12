@@ -62,6 +62,16 @@ inline std::vector<ModeDef> mfsk_rungs()
 	return {z, a, b, c, d};
 }
 // MF number (1-5) of a floor rung id, 0 for anything else
+// GQTOR_STATIC_HOLD=<dB> (default 4, 2026-12-12): neither end goes into the M-FSK floor on a lost burst while the
+// peer's last decoded burst (within 30 s) measured at least this SNR: the loss was a static crash or a collision,
+// not a weak channel, and at the floor every reply wait grows to ~24 s. GQTOR_STATIC_HOLD=off: the old behaviour.
+inline double static_hold_db()
+{
+	const char *e = std::getenv("GQTOR_STATIC_HOLD");
+	if (!e) return 4.0;
+	if (std::strcmp(e, "off") == 0) return -1e9;
+	return std::atof(e);
+}
 inline int mf_number(int id) { return mfsk_on() && id >= kMfFirstId && id < kMfFirstId + kMfRungs ? id - kMfFirstId + 1 : 0; }
 // Two more frames per M-FSK rung, on the rung's own tones, never on the ladder (implied by their rung):
 //  - its ACK (id = rung + 5): 64 info bits (the compact header and CRC, no data), rate 1/5 n320 (MF1: 1/7 n448),

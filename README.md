@@ -529,7 +529,10 @@ affiliated with or supported by him.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
   moves only a fraction of the text. The receiver decodes almost every
   burst it can read; the time is lost to silence while each station
-  waits for the other (over half of one recorded link). Work continues.
+  waits for the other (over half of one recorded link). Since 2.1.0 a
+  burst lost to a static crash no longer sends both ends down to the slow
+  M-FSK floor while recent bursts measured good S/N, worth about +19 % on
+  noisy urban in the simulator. Work continues.
 
 ## The Name
 

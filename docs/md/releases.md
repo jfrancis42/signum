@@ -3,6 +3,16 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+**Fixed**
+- **GQTor under heavy static: no drop to the M-FSK floor after a burst lost to a static crash.** One lost burst at
+  SL5 made the receiver advise an M-FSK level, where every reply wait grows from ~3 s to ~24 s, although its recent
+  decodes measured 6–10 dB. Now neither end goes to the floor while the peer's last decoded burst (within 30 s)
+  measured 4 dB or better (`GQTOR_STATIC_HOLD=<dB>`, `off` for the old behaviour). Simulator: noisy urban 25 dB
+  +19 % (12 seeds, 9 wins; floor advice and watchdog resets cut about 3×), NVIS and clean 14 dB unchanged, polar
+  flutter −1 % over 21 seeds (within the spread).
+
 ## 2.1.0 (2026-12-11)
 
 **Post-quantum encryption, and a second round of GQTor fixes from on-air testing.** P1, P2 and P3 stay

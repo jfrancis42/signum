@@ -519,12 +519,17 @@ affiliated with or supported by him.
   changed but a CAT frequency write to the FT-817. The cause is not
   known and may be in the radio. GQTor on the same path delivered
   every line in every run.
-- **GQTor timing races.** A late NAK can go out just after the peer's
-  next burst with an old acknowledgement (the sender then resends), and
-  a reply dropped while our own burst is on the air is not sent again.
+- **GQTor: a late NAK can collide with the sender's retransmit.** A
+  receiver that could not decode two bursts answers with a "late NAK",
+  and it decides to at about the moment the sender's reply timer fires.
+  Now and then the two key within about 0.15 s of each other, too close
+  for listen-before-talk, and the link waits for its 25 s watchdog
+  (about 1 run in 12 on a clean simulated channel). A fix that holds
+  the late NAK removes it but costs as much as it saves, so it is off.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
-  moves only a fraction of the text. The limit is decoder time and
-  acknowledgement timing, not the signal.
+  moves only a fraction of the text. The receiver decodes almost every
+  burst it can read; the time is lost to silence while each station
+  waits for the other (over half of one recorded link). Work continues.
 
 ## The Name
 

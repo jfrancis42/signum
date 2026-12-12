@@ -59,11 +59,15 @@ characters) on the final code: random text ~21,000-23,400 a minute strong, ~15,3
   with the same build, settings and frequency offset (~36 Hz). The only change between was a CAT frequency write
   to the FT-817. The cause is not known; it may be in the radio, not in Signum. Calls the other way worked
   throughout, and GQTor on the same path delivered every line in every run.
-- **GQTor, two timing races.** A late NAK decided just before the peer's next burst can go out after it with the
-  old acknowledgement, and the sender resends its window. A reply dropped because our own burst is on the air is
-  not sent again after it.
-- **GQTor under heavy static** (NVIS, noisy urban in the simulator) moves only a fraction of the text: limited by
-  decoder time and acknowledgement timing, not the signal. Not yet improved.
+- **GQTor: a late NAK can collide with the sender's retransmit.** The receiver decides its late NAK at about the
+  moment the sender's reply timer fires; now and then both key within ~0.15 s, too close for listen-before-talk,
+  and the link waits for the 25 s watchdog (about 1 run in 12 on a clean 14 dB simulated channel). Holding the
+  late NAK removes it but costs as much as it saves (`GQTOR_LATE_NAK_YIELD`, off). (A reply decided while our own
+  burst is on the air is still dropped, but measured: it almost always carried nothing the burst on the air did
+  not; `GQTOR_OWED`, off.)
+- **GQTor under heavy static** (NVIS, noisy urban in the simulator) moves only a fraction of the text. The
+  receiver decodes almost every burst it can read (30 of 31 in one recorded link); the time goes to silence while
+  each station waits for the other (145 s of ~270 s). Work continues.
 - **The simulator's clean 14 dB figure** is ~36,800 characters a minute, below the ~38,500 measured on 12-06
   (traced: see [GQTor](gqtor.md)).
 

@@ -594,6 +594,7 @@ void P2Station::gqtor_send_switch(int64_t at)
 // ack-round; W=1 is plain stop-and-wait.
 void P2Station::gqtor_arq_tx(int64_t at)
 {
+	gqtor_hold_base_ = -1;   // (GQTOR_HOLD_ONE: a new burst's timer holds afresh)
 	// A QRT of ours is under way (its retries run from EV_GQTOR_TX ref -3), or we are acknowledging the peer's: no
 	// data, ack, keepalive or SWITCH burst may go out over it.
 	if (gqtor_qrt_tries_ > 0 || gqtor_qrt_acking_) return;
@@ -1158,6 +1159,20 @@ static bool gq_robust_cap()
 	static const bool on = [] { const char *e = std::getenv("GQTOR_ROBUST_CAP"); return e && std::atoi(e) != 0; }();
 	return on;
 }
+// The median of ring[a..b)'s 12.5 ms sub-chunk powers, whatever GQTOR_ROBUST_CAP says (GQTOR_QCHUNK_MEDIAN).
+static double gq_qpow_median(const std::vector<float> &ring, int64_t mask, int64_t a, int64_t b)
+{
+	constexpr int64_t S = 120;
+	std::vector<double> sub;
+	for (int64_t c = a; c + S <= b; c += S) {
+		double e = 0;
+		for (int64_t i = c; i < c + S; i++) { const double v = ring[size_t(i & mask)]; e += v * v; }
+		sub.push_back(e / double(S));
+	}
+	if (sub.empty()) return 0;
+	std::nth_element(sub.begin(), sub.begin() + long(sub.size() / 2), sub.end());
+	return sub[sub.size() / 2];
+}
 static double gq_pow(const std::vector<float> &ring, int64_t mask, int64_t a, int64_t b)
 {
 	const int64_t n = b - a;
@@ -1567,7 +1582,14 @@ void P2Station::gqtor_rx_poll()
 			while (gqtor_qchunk_at_ + qc <= n_) {
 				double e = 0; int zeros = 0;
 				for (int64_t i = gqtor_qchunk_at_; i < gqtor_qchunk_at_ + qc; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
-				if (gq_robust_cap() && zeros < int(qc / 10)) e = gq_pow(raw_, kRing - 1, gqtor_qchunk_at_, gqtor_qchunk_at_ + qc) * double(qc);
+				// GQTOR_QCHUNK_MEDIAN=1 (2026-12-11): these floor chunks by their median 12.5 ms power, whatever
+				// GQTOR_ROBUST_CAP says. A crash of static inside a 100 ms chunk dominates its mean; under heavy static
+				// every chunk held some, so their 20th percentile read well over the band's noise, the floor rise
+				// below (GQTOR_FLOOR_RISE, for a radio's AGC) followed it up, and the window's power then read BELOW
+				// the floor (pall < 0): the burst-end test never fired and the sender's looks for the ack waited for
+				// the 10 s cap (simulator nvis 25 dB, 2026-12-11: floor ~7e6, pall -1.5e6..-4e6).
+				static const bool qmed = [] { const char *v = std::getenv("GQTOR_QCHUNK_MEDIAN"); return v && std::atoi(v) != 0; }();
+				if ((gq_robust_cap() || qmed) && zeros < int(qc / 10)) e = gq_qpow_median(raw_, kRing - 1, gqtor_qchunk_at_, gqtor_qchunk_at_ + qc) * double(qc);
 				// (not a chunk within 300 ms after our burst: the receiver is still coming back from transmit, see above)
 				const bool recovering = gqtor_tx_end_ > 0 && gqtor_qchunk_at_ + qc > gqtor_tx_end_ && gqtor_qchunk_at_ < gqtor_tx_end_ + samples(0.3);
 				if (zeros < int(qc / 10) && !recovering) { gqtor_qchunks_.push_back(e / double(qc)); if (gqtor_qchunks_.size() > 60) gqtor_qchunks_.pop_front(); }
@@ -1689,12 +1711,14 @@ void P2Station::gqtor_rx_poll()
 		                              : avail >= need + int64_t(std::max(0, win - 1)) * body + body / 4;
 		{ static const bool rxd = std::getenv("GQTOR_RXDBG") != nullptr; static int64_t last = 0;
 		  if (rxd && fsk_len > 0 && n_ - last > samples(1.0)) { last = n_; log("[gqtor] rxdbg: floor wait: avail " + std::to_string(double(avail) / cfg_.fs) + " need " + std::to_string(double(need) / cfg_.fs) + " cap " + std::to_string(int(cap)) + " done " + std::to_string(int(burst_done)) + " fed " + std::to_string(double(gqtor_rx_fed_) / cfg_.fs)); } }
-		if (avail >= need && (burst_done || (cap && n_ >= gqtor_poll_hold_))) {
+		const bool forced = gqtor_force_look_ && fsk_len == 0;
+		gqtor_force_look_ = false;
+		if (avail >= need && (burst_done || forced || (cap && n_ >= gqtor_poll_hold_))) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			gqtor_poll_launch_ = !burst_done && fsk_len > 0; gqtor_snap_len_ = cnt;
 			gqtor_look_capped_ = !burst_done && fsk_len == 0;
 			static const bool rxdbg2 = std::getenv("GQTOR_RXDBG") != nullptr;
-			if (rxdbg2) log("[gqtor] rxdbg: launch from " + std::to_string(double(from) / cfg_.fs) + " s, " + std::to_string(double(cnt) / cfg_.fs) + " s of audio, " + (burst_done ? "tail quiet" : "cap") + ", window " + std::to_string(win) + ", floor " + std::to_string(gqtor_dbg_floor_) + " pall " + std::to_string(gqtor_dbg_pall_) + " ptail " + std::to_string(gqtor_dbg_ptail_));
+			if (rxdbg2) log("[gqtor] rxdbg: launch from " + std::to_string(double(from) / cfg_.fs) + " s, " + std::to_string(double(cnt) / cfg_.fs) + " s of audio, " + (burst_done ? "tail quiet" : forced ? "deadline" : "cap") + ", window " + std::to_string(win) + ", floor " + std::to_string(gqtor_dbg_floor_) + " pall " + std::to_string(gqtor_dbg_pall_) + " ptail " + std::to_string(gqtor_dbg_ptail_));
 			std::vector<float> snap(size_t(cnt), 0.0f);
 			for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[(from + i) & (kRing - 1)];
 			gqtor_snap_base_ = from;

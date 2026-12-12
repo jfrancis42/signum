@@ -399,7 +399,30 @@ void P2Station::handle(const Event &e)
 				// (A decode of the peer's burst still running counts as busy too: the timer fired 0.4 s after the peer's
 				// burst ended, the retransmit went, and the decode then queued a second burst right behind it; the
 				// peer answered the first and collided with the second. simplex-sim bench profile, 2026-12-10.)
-				{ const bool decoding = gqtor_dec_.valid() && !gqtor_poll_launch_ && gqtor_dec_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+				// The deadline look (2026-12-11, GQTOR_DEADLINE_LOOK=1): the reply is due by now, but under heavy static the
+				// burst-end test (power back at the floor) rarely fires, so no look of the peer's reply had been launched:
+				// the timer retransmitted with the reply sitting undecoded in the buffer, and the 10 s capture cap decoded
+				// it only after the retransmit (simulator nvis 25 dB: 25 of the 45 data bursts the peer decoded without
+				// the sender advancing; wip/snr-results/item7-static.md). So look at what has been heard since our burst
+				// first, once per burst; the decode in flight then holds the retransmit (below) until it is read.
+				{ static const bool dl_on = [] { const char *v = std::getenv("GQTOR_DEADLINE_LOOK"); return v && std::atoi(v) != 0; }();
+				  if (dl_on && gqtor_waiting_ && gqtor_estab_ && gqtor_deadline_ref_ != e.ref && !gqtor_dec_.valid() && gqtor_rx_fed_ < n_ - samples(0.5)) {
+					  gqtor_deadline_ref_ = e.ref;
+					  gqtor_force_look_ = true;
+					  gqtor_rx_poll();
+					  gqtor_force_look_ = false;
+					  if (gqtor_dec_.valid()) { schedule(n_ + samples(0.1), EV_GQTOR_TX, e.ref, 0); break; }
+				  } }
+				{ bool decoding = gqtor_dec_.valid() && !gqtor_poll_launch_ && gqtor_dec_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+				  // GQTOR_HOLD_ONE=1 (2026-12-11): hold for the decode that was running when the timer first fired, not for
+				  // every look launched after it. Under heavy static the receiver kept launching 10 s capped looks of old
+				  // audio one after another, and each held the retransmit again: 3.5 s of silence after one timer
+				  // (simulator nvis 25 dB, 76.3 -> 79.8 s; wip/static-evidence/A.log).
+				  static const bool hold_one = [] { const char *v = std::getenv("GQTOR_HOLD_ONE"); return v && std::atoi(v) != 0; }();
+				  if (hold_one && decoding) {
+					  if (gqtor_hold_base_ < 0) gqtor_hold_base_ = gqtor_snap_base_;
+					  else if (gqtor_snap_base_ != gqtor_hold_base_) decoding = false;
+				  }
 				  const bool busy = gqtor_channel_busy() || decoding;
 				  static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " floor " + std::to_string(gqtor_cs_floor_) + " defers " + std::to_string(gqtor_cs_defer_));
@@ -418,7 +441,7 @@ void P2Station::handle(const Event &e)
 					  schedule(n_ + samples(d), EV_GQTOR_TX, e.ref, 0); break;
 				  }
 				  gqtor_retx_jittered_ = false; }
-				gqtor_cs_defer_ = 0;
+				gqtor_cs_defer_ = 0; gqtor_hold_base_ = -1;
 				// Until the GQTor link is confirmed (a frame received back), keepalive the handshake so the
 				// link cannot go silent — the upgrade suspends P1/P2/P3, so a silent GQTor side is a dead link.
 				// Failsafe: if the peer never answers, disconnect cleanly rather than hang forever.

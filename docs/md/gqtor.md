@@ -1133,7 +1133,8 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   overlap-save FFT, a block of offsets at a time, keeping the same skip and early stop; the spectrogram puts two
   real rows through one complex FFT with a cached twiddle table, and reuses a row whose input samples are
   identical to the previous look's. Decode time per look: 411 → ~160 ms. The results match the old code to 1e-6
-  (tests/gqtor_fastdsp_test, 19,008 values).
+  (tests/gqtor_fastdsp_test, 19,008 values). Throughput, new against old on the same build (simulator, 25 dB): NVIS +56 % (6 seeds,
+  5 wins), noisy urban −10 % on the mean with the same median (3 wins of 6), clean 14 dB unchanged.
 - **Every candidate level decoding past a lost first block** (the most likely level already does). Under heavy
   static a sender that lost its ack steps a level down, and a crash on that burst's first block lost it whole. On
   noisy urban 25 dB (12 seeds) it cut throughput by 60 % and clean 14 dB by 12 %: each burst's level search tried

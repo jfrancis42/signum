@@ -1081,6 +1081,36 @@ turnaround and the ack. Where GQTor is behind:
 > sent at SL5, which holds (29 of 30 blocks) with white noise only 2 dB below the
 > transmit peak, measured over the simulator's whole 4.8 kHz band (2026-12-06).
 
+### Heavy static and timing races (2026-12-11, simulator; measured, not adopted)
+
+All of these are switches, off by default; the measurements are in `wip/` (not published).
+
+- **Where the time goes under heavy static.** On one recorded NVIS 25 dB link the receiver decoded live 30 of
+  the 31 bursts its decoder can read offline, and the sender 26 of 26 acknowledgements. The time went to silence:
+  nothing was on the air for 145 s of about 270 s, mostly in gaps of over 3 s while each station waited for the
+  other after a lost burst.
+- **Moving the static suppressor's grid on a repeat look (`GQTOR_BLANK_ROTATE`).** The soft impulse suppressor
+  works on 2048-sample stretches counted from the start of a look's window and leaves a stretch with a step in
+  power alone, so under heavy static whether a burst decoded could depend on where the window started (one burst
+  decoded from 93 of 135 starts 10 ms apart), and repeat looks from the same start all failed alike. Moving the
+  grid on each repeat look rescues that burst, but it is rare (about 1.5 % of the decodable bursts) and whole links
+  showed no difference beyond the run-to-run spread. Anchoring the grid at the chirp (248 against 253 burst decodes
+  over 8 window starts) and a median-based step test (251) were worse.
+- **Late NAK yield (`GQTOR_LATE_NAK_YIELD=<s>`).** The late NAK is decided when the second failed look at a burst
+  ends, about 1.5 s after the burst on a clean channel; the sender's reply timer fires 1–3 s after its burst. So
+  the two can key within carrier sense's ~0.15 s blind spot (26 ms apart on clean 14 dB), and nothing decodes
+  until the 25 s watchdog. Holding a late NAK on old audio for 2 s, dropped if the peer keys, removed that race
+  (0 of 36 clean 14 dB runs against 3 of 36) but cost about 3 % on every other run, and on residential 25 dB
+  complete deliveries fell (23 of 36 against 34 of 36). 366 runs.
+- **Owed reply (`GQTOR_OWED=1|2`).** A reply decided while a burst of ours is on the air is dropped (no burst is
+  stacked behind ours). About once a run on weak channels; in 19 of 25 cases the burst on the air already carried
+  the same acknowledgement. Sending it when our burst ends changed nothing measurable.
+- **Decoding when the reply timer runs out (`GQTOR_DEADLINE_LOOK`)**, and **floor chunks by median power
+  (`GQTOR_QCHUNK_MEDIAN`)**: no gain beyond the spread (6–12 seeds on NVIS and noisy urban 25 dB).
+- **No floor rise (`GQTOR_FLOOR_RISE=0`).** The carrier-sense floor's rise, added for a radio's AGC on the bench,
+  also follows heavy static up. Off, NVIS 25 dB gained on 12 seeds (4,630 against 3,170 cpm), but noisy urban was
+  split and polar flutter 25 dB lost about 10 %, so it stays on.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

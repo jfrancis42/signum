@@ -684,6 +684,17 @@ terminal programs and most rig-control programs open it that way. Signum
 does not ([PTT](radio-setup.md#ptt)); with `civ:` keying and USB SEND = OFF
 no open can key the radio at all.
 
+**The radio can key itself at plug-in.** Its USB serial chip can come up with RTS
+raised when the USB cable is plugged in, the radio is switched on, or the computer's USB hub
+drops out and comes back. With USB SEND = RTS the radio then transmits, and stays in
+transmit until a program opens the port and lowers RTS (Signum does when it starts; closing
+the port afterwards leaves RTS low). Seen 2026-12-13 on a laptop whose USB hub dropped out
+from RF pickup: a solid carrier at every plug-in, with no program touching the port, until
+RTS was lowered by hand. A one-off fix, from a shell:
+`python3 -c 'import serial,glob; s=serial.Serial(); s.port=glob.glob("/dev/serial/by-id/*IC-7300*")[0]; s.rts=s.dtr=False; s.open(); s.close()'`.
+The lasting fix is **USB SEND = OFF** with `civ:` keying (below): then no state of the
+port can key the radio.
+
 **gpsd opens it by itself.** gpsd's udev rules hand every CP2102 to gpsd as a
 possible GPS (`25-gpsd-usb.rules`, with hotplug or `USBAUTO="true"`), and gpsd
 opens the port, keying the radio, and can hold it open (a solid carrier).

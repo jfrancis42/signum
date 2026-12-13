@@ -524,6 +524,8 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 		// sat idle after every burst (simulator 2026-12-13, 25 dB: the receiving end at the floor 100-180 s of 200 in
 		// most noisy urban links; wip/snr-results/missed-bursts-2026-12-13.md). Only up, only from the floor, at most
 		// to the lowest OFDM rung (an M-FSK frame's SNR does not say what OFDM will do, as GQTOR_FSKADV_CAP below).
+		// A/B (6 seeds per channel): it fired in 2 of 12 links and both did worse; noisy urban -835 +/- 772 cpm, NVIS
+		// -714 +/- 652. Off.
 		static const bool ack_adv = [] { const char *e = std::getenv("GQTOR_ACK_ADV"); return e && std::atoi(e) != 0; }();
 		if (ack_adv && signum::gqtor::is_fsk_ack(br.id) && signum::gqtor::mf_number(gqtor_rx_advice_) > 0 && !gqtor_agreed_.empty()) {
 			std::vector<double> v;
@@ -858,10 +860,32 @@ void P2Station::gqtor_arq_tx(int64_t at)
 // The longest M-FSK floor block either end may be using: ours, the peer's last, and the next one down. An M-FSK floor
 // receiver cannot hear a burst end below 0 dB: it looks every quarter block and acquires the block from its sync
 // (gqtor_rx_poll), so its reply starts up to a quarter block plus a decode late. 0: no floor rung involved.
+// GQTOR_ACKMF_FAST (2026-12-13, A/B): no floor timing when the only M-FSK rung on the link is an acknowledging end's.
+// The data goes at an OFDM rung (ours, or the peer's last data burst within 30 s) and the end that only acknowledges
+// does so with M-FSK short frames: then the receiver of the data needs no timed looks over a whole floor block (its
+// OFDM data has a burst end), and the data sender needs no extra quarter block + 3 s in its listen. Only while the
+// peer was last heard at the static hold's S/N or better (4 dB, within 30 s), where an M-FSK ack's chirp and its end
+// are heard like any burst. Under heavy static the acknowledging end sat at the floor 100-190 s of 200 in most noisy
+// urban links, and throughput fell with that time (per link, correlation -0.57; simulator 2026-12-13,
+// wip/snr-results/missed-bursts-2026-12-13.md). A/B (8 seeds per channel, 25 dB): noisy urban -640 +/- 478 cpm,
+// NVIS +933 +/- 633, clean 14 dB -53 +/- 134 -- opposite signs, neither significant. Off.
+bool P2Station::gqtor_ackmf_fast()
+{
+	static const bool on = [] { const char *e = std::getenv("GQTOR_ACKMF_FAST"); return e && std::atoi(e) != 0; }();
+	if (!on || !gqtor_auto() || gqtor_agreed_.empty()) return false;
+	auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	if (gqtor_rx_snr_at_ == 0 || n_ - gqtor_rx_snr_at_ > samples(30.0) || gqtor_rx_snr_db_ < std::max(0.0, signum::gqtor::static_hold_db())) return false;
+	const bool peer_data_ofdm = gqtor_peer_data_at_ != 0 && n_ - gqtor_peer_data_at_ < samples(30.0) && gqtor_peer_rung_ != 0 && !fsk(gqtor_peer_rung_);
+	if (fsk(gqtor_mode_) && !gqtor_have_tx() && peer_data_ofdm) return true;     // we only acknowledge, at M-FSK; the peer's data is OFDM
+	if (!fsk(gqtor_mode_) && gqtor_have_tx() && (gqtor_peer_data_at_ == 0 || n_ - gqtor_peer_data_at_ > samples(30.0))) return true;   // we send OFDM data; the peer only acknowledges
+	return false;
+}
+
 int64_t P2Station::gqtor_floor_block()
 {
 	auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
 	if (!fsk(gqtor_mode_) && !fsk(gqtor_peer_rung_)) return 0;
+	if (gqtor_ackmf_fast()) return 0;
 	int fl = 0;
 	for (int id : {gqtor_mode_, gqtor_peer_rung_, gqtor_agreed_.empty() ? 0 : signum::gqtor::next_rung(gqtor_ladder(), gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_, -1)})
 		if (fsk(id)) fl = std::max(fl, gqtor_fr_.frame_body_max(id));
@@ -1694,7 +1718,7 @@ void P2Station::gqtor_rx_poll()
 		int64_t fsk_len = 0;
 		{
 			auto fsk = [&](int id) { const auto *m = signum::gqtor::mode(id); return id > 0 && m && signum::gqtor::is_fsk(*m); };
-			if (fsk(gqtor_mode_) || fsk(gqtor_peer_rung_)) {
+			if ((fsk(gqtor_mode_) || fsk(gqtor_peer_rung_)) && !gqtor_ackmf_fast()) {
 				std::vector<int> ids{gqtor_mode_, gqtor_peer_rung_, gqtor_rx_advice_};
 				// nothing heard from the peer yet, or for a while: it may be at the agreed floor (where its watchdog sends it)
 				if (!gqtor_agreed_.empty() && (gqtor_peer_rung_ == 0 || n_ - gqtor_last_decode_ > samples(20.0))) ids.push_back(gqtor_agreed_.front());
@@ -1922,6 +1946,8 @@ void P2Station::gqtor_rx_poll()
 			// time was most of the receiver's latency and so of the idle air. When a chirp is found in the raw audio and
 			// both ends are on OFDM rungs, the look starts 0.3 s before it (the line memory's quiet and the suppressor's
 			// context); the audio in front, where no chirp was found, is not decoded again.
+			// A/B (8 seeds per channel, 25 dB): windows and latency fell (median data-burst latency 1.1-1.3 s -> 0.4 s) but
+			// throughput did not: noisy urban +78 +/- 331 cpm, NVIS -588 +/- 517 (-17 %), clean 14 dB -305 +/- 196. Off.
 			{ static const bool trim_on = [] { const char *e = std::getenv("GQTOR_TRIM"); return e && std::atoi(e) != 0; }();
 			  const long pre = gqtor_rx_fr_.pre_n;
 			  if (trim_on && fsk_len == 0 && cnt > samples(1.5) + pre) {

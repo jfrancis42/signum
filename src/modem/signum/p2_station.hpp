@@ -1049,7 +1049,8 @@ public:
 	bool gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id);   // process one decoded peer frame (ack slide + in-order deliver); id = the rung it decoded at
 	void gqtor_send_switch(int64_t at);      // send one SWITCH(gqtor_switch_to_) control frame at the current rung
 	void gqtor_request_rung(int id);         // begin a confirmed switch to rung `id` (the policy / a test trigger calls this)
-	void gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br);   // the peer burst's SNR -> our rung advice
+	void gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br);
+	bool gqtor_ackmf_fast();                                    // GQTOR_ACKMF_FAST: an acknowledging end at M-FSK imposes no floor timing   // the peer burst's SNR -> our rung advice
 	int gqtor_eff_window();            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
 	void gqtor_qrt();                        // QRT on a GQTor link, one try: the QRT burst, then wait for the peer's acknowledgement (EV_GQTOR_TX -3)
 	void gqtor_qrt_ack();                    // the peer's QRT heard: send our acknowledgement burst, then tear down

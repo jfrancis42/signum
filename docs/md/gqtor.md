@@ -1169,6 +1169,40 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   being decoded, or its own burst ended under 2 s ago. 72 paired links at 25 dB: noisy
   urban +293 ± 282 cpm (22 of 36 better), NVIS +98 ± 305, residential +102 ± 1419; 14
   resets avoided. On by default (`GQTOR_WD_WAIT=0`: off).
+- **Where the idle air goes under heavy static (2026-12-13).** Every burst of 16 links (8 each
+  of noisy urban and NVIS at 25 dB) was matched to the far end's looks. Bursts the receiver did
+  not detect at all were rare: 2 of about 390 on noisy urban and none on NVIS, outside
+  collisions. About two-thirds of the idle air came after bursts that were decoded, but late.
+  Most of the rest came after bursts whose chirp was found but that no level decoded. The
+  latency was the decode itself: a look's decode time grows by about 0.2 s per second of
+  audio in its window, and the window held seconds of audio in front of the burst (median
+  window 7–8 s for 3–4 s bursts; median 1.6–1.8 s from a data burst's end to its decode, on a
+  loaded build VM).
+- **Measured, not adopted: an M-FSK ack heard well advises its sender out of the floor
+  (`GQTOR_ACK_ADV=1`, 2026-12-13).** A station that only acknowledges sends no data bursts,
+  and only data bursts set the advice its peer gives it. So one of its short acks that the
+  peer could not decode advised it into the M-FSK floor, and it stayed there: both ends then
+  run floor timing. This happened in 5 of 8 noisy urban and 2 of 8 NVIS links. In those links
+  the acknowledging end spent 100–190 s of 200 at the floor. With the switch on, the advice
+  goes back to the lowest OFDM level, and the station did return within 7–25 s. But in this
+  test the case came up in only 2 of 12 links, and both of those links delivered less than
+  their pairs. Overall: noisy urban −835 ± 772 cpm, NVIS −714 ± 652 (6 seeds each). Off.
+- **Measured, not adopted: a look's decode starts at its chirp (`GQTOR_TRIM=1`, 2026-12-13).** A long look holds seconds of audio in front of the burst, and the decode pays for every one of them. With the
+  switch on, a look longer than 1.5 s first searches its window for a chirp and drops the audio more than 0.3 s
+  ahead of it. It did what it was meant to do. On 5 seeds the median window went from 5.6–6.5 s to 1.0–3.2 s, and
+  the median time from a data burst's end to its decode went from 1.1–1.3 s to 0.4 s. But throughput did not follow:
+  noisy urban +78 ± 331 cpm (3 of 8 better), NVIS −588 ± 517 (−17 %, 3 of 8 better), clean 14 dB −305 ± 196 (−1 %).
+  Under NVIS, the acknowledging end spent more time at the M-FSK floor with it on (57 s against 1 s, per link). The
+  likely cause, not measured: a cut at the first chirp loses any burst ahead of it whose chirp correlated weakly. Off.
+- **Measured, not adopted: no M-FSK floor timing for an end that only acknowledges (`GQTOR_ACKMF_FAST=1`,
+  2026-12-13).** In 61 heavy-static links, throughput fell with the time the acknowledging end spent at an M-FSK
+  rung: per-link correlation −0.57 on noisy urban, −0.2 on NVIS. Noisy urban averaged 3690 cpm with under 30 s
+  there and 1654 with more. That end's M-FSK acks put both ends in floor timing: the data sender's listen grows by
+  a quarter floor block plus 3 s, and the data receiver runs timed looks over at least a floor block. The switch
+  drops floor timing when the only M-FSK rung on the link belongs to the end that acknowledges. Two conditions:
+  the data goes at OFDM, and the peer was heard within 30 s at 4 dB or better. Results on 8 seeds: noisy urban
+  −640 ± 478 cpm (−32 %, 3 of 8 better), NVIS +933 ± 633 (+29 %, 5 of 8 better), clean 14 dB −53 ± 134. The two
+  channels pull opposite ways, each by less than 1.5 standard errors. Off.
 - **Measured, not adopted: a watchdog reset goes to the lowest OFDM level first, not the
   M-FSK floor (`GQTOR_WD_OFDM=1`, 2026-12-12).** In noisy urban 25 dB the sender spends
   about 27 % of a link at M-FSK levels after ~2.75 watchdog resets. With the peer last heard

@@ -45,8 +45,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   the links run so far, so its effect is not yet measured); (b) each failed look for the first packet widens the next look's timing search by
   5 ms, up to ±30 ms (fix 219's search), so any misplaced start is found again (`P3_SU_WIDEN=0`: off). What
   Signum transmits, and when, is unchanged; P1, P2 and P3 stay compatible with SCS modems. Measured: with the B1 start
-  forced 15 ms early (test hook `P3_TEST_B1_SHIFT_MS=-15`, polar flutter 25 dB, −100 Hz), every link of the
-  old code stalled and every link with the fix delivered; against the SCS emulator, a B1 taken 14 ms early
+  forced 15 ms early (test hook `P3_TEST_B1_SHIFT_MS=-15`, polar flutter 25 dB, −100 Hz), 12 of 12 links of the
+  old code stalled and 11 of 12 with the fix delivered (the twelfth had its B1 already read 15 ms early
+  before the hook's 15 ms, about 30 ms in all, at the edge of the widest search); against the SCS emulator, a B1 taken 14 ms early
   set up in 8 s with the fix and only at level 1, 24 s later, without it; unshifted and 12 ms late links
   unchanged. The natural stall rate (about 1 in 100) needs more links than were run to show the difference;
   one stall with (b) alone was seen in 20 links, of another kind (B1 timing right, SL5 header 0.95 but not

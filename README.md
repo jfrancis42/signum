@@ -339,15 +339,17 @@ radio](docs/md/radio-other.md).
   ~21,800 at 14 dB (~36,800 in 2.1.0); quiet rural 20 dB ~31,500 against ~18,400; polar flutter 25 dB
   ~20,200 against ~10,400; and the same with the two radios up to 100 Hz apart
   (the receiver measures and removes the offset, to ±150 Hz). Under heavy static
-  (25 dB, 2026-12-12) GQTor moves ~10,300 characters per minute on residential,
-  ~4,300 on NVIS and ~2,000 on noisy urban, about 30 % more on NVIS and noisy urban
-  than 2.1.0 (each block now tells the receiver how much of the burst is still to
-  come, so it no longer replies into the rest of it); in 200 s that is still only
-  part of the text. At the weak end, on the same
+  (25 dB, 2026-12-13, 16 paired seeds) GQTor 2.3.0 moves ~4,500 characters per
+  minute on NVIS and ~3,100 on noisy urban, a little over twice what 2.2.0 moved on
+  the same seeds (~2,100 and ~1,400), and ~38,700 on a clean 14 dB channel (+14 %):
+  the receiver decodes an OFDM burst before searching for M-FSK floor frames, tries
+  the fallback rungs in parallel, and the ends no longer stay in floor timing after
+  one lost acknowledgement. In 200 s that is still only part of the text. At the weak end, on the same
   scale: ~2,400 characters per minute at a clean 0 dB, ~1,300 at −2 dB, ~800 at
   −6 dB and ~450 at −10 dB, all on the M-FSK floor (simulator). The slowest
-  level, MF1, decodes 90 % of single blocks at about −19 dB (iterative demapping,
-  new in 2.2.0; −18.4 dB before). GQTor was
+  level, MF1, decodes half of single blocks at about −21.3 dB and 90 % at about
+  −20.6 dB (a code over GF(16) and a longer listening window, new in 2.3.0; −19.4
+  and about −19.0 dB in 2.2.0). GQTor was
   developed against a purpose-built HF channel
   simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
   impulsive noise, interference, multipath, fading and front-end effects.
@@ -535,10 +537,13 @@ affiliated with or supported by him.
   NAK for 2 s or 0.5 s cost about 3 % on every clean run, more than it
   saves, so neither is on.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
-  moves only a fraction of the text, although 2.2.0 moves about 30 %
-  more than 2.1.0. The air is still idle 36–46 % of the time (15 % on a
-  clean channel), mostly while the sender waits for a reply to a burst
-  the receiver did not recognise. Work continues.
+  still moves only part of a 60,000-character text in 200 s, although
+  2.3.0 moves about twice what 2.2.0 did. What is left is mostly decode
+  time on looks that find nothing, and failed OFDM rung searches.
+  Work continues.
+- **The M-FSK floor changed in 2.3.0.** A 2.2.0 station cannot decode a
+  2.3.0 station's MF1–MF5 blocks, and the other way round: both ends need
+  2.3.0, or `GQTOR_MFSK_NB=0` on the newer end.
 
 ## The Name
 

@@ -3,7 +3,16 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased
+## 2.3.0 (2026-12-13)
+
+GQTor under heavy static, about twice as fast, and a deeper M-FSK floor. All
+together, in the simulator at 25 dB (16 paired seeds each, characters per minute,
+against 2.2.0's code on the same seeds): noisy urban 1,415 → 3,081 (+118 %, faster
+on 14 of 16 seeds), NVIS 2,097 → 4,472 (+113 %, 15 of 16); clean 14 dB 33,918 →
+38,679 (+14 %, 8 of 8). **The M-FSK floor's waveform changed: a 2.2.0 station
+cannot decode 2.3.0's floor blocks** (see below).
+
+**Improved**
 
 - **GQTor: faster replies under static.** The receiver now decodes an OFDM burst
   before searching the same audio for the slow M-FSK floor frames (that search was
@@ -26,7 +35,6 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   cannot decode the new floor, so both ends need this version** (`GQTOR_MFSK_NB=0`
   on both ends brings back the 2.2.0 floor; `GQTOR_MFSK_WX=0` turns off the longer
   listening window, which works with any peer).
-
 - **GQTor: the watchdog waits for a reply that may be on its way.** When a link
   makes no progress for the watchdog's limit, the sender used to step down at
   once, even with the peer's reply already on the air; it then keyed over that
@@ -40,7 +48,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   about half a second sooner. In the simulator under heavy static: noisy urban +18 %,
   NVIS +19 %, residential +43 % (wide spread); clean channels unchanged.
   `GQTOR_PAR=1` turns it off.
+
 **Fixed**
+
 - **P3 set-up under fast fading: the caller never decoding the called station's first packets (fix 286).**
   About 1 P3 link in 100 on a polar-flutter channel connected and then delivered nothing until the 2-minute
   set-up timeout. The caller places its looks for the called station's first P3 packet from where the called
@@ -62,7 +72,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   look wide and 2 of 12 with every other look wide; against the SCS emulator a B1 taken 14 ms early set up in
   8 s with the fix and only at level 1, 24 s later, without it, unshifted and 12 ms late links unchanged.
   Natural links, no forced offset (±100 Hz and 0 Hz): old code 4 stalls in 263, every look wide 5 in 263,
-  every other look wide 0 in the first 100. The natural rate is too low to show a difference yet. The stalls
+  every other look wide 3 in 600 (1 on the same 269 seeds). The natural rate is too low to show a difference. The stalls
   left are of other kinds: the callee's B1 data not decoded and the link falling to long level-1 packets that
   the callee then does not read, the callee answering the caller's next A1 (fix 271) and the caller then not
   decoding packets whose header it sees (header score 0.95–0.98), and the callee taking the caller's answer as

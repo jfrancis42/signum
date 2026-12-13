@@ -1455,7 +1455,7 @@ private:
 	double p1_bit_fast(double a) const;
 	mutable std::vector<std::complex<double>> ps_hi_, ps_lo_;
 	mutable int64_t ps_t0_ = 0, ps_t1_ = -1;
-	double find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t> &codes, uint16_t &code, int64_t &at) const;
+	double find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t> &codes, uint16_t &code, int64_t &at, int max_weak = 1) const;
 	static std::vector<uint8_t> call200(const std::string &call);
 	// An FSK burst: `segs` of (baud, bits); first bit at `first`.
 	void queue_fsk(int64_t first, const std::vector<std::pair<int, std::vector<uint8_t>>> &segs);

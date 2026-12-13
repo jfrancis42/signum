@@ -7,6 +7,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **P3 connections under fast fading set up much faster.** While setting up a P3 link, the caller threw away
+  the callee's answer whenever more than one of its 12 bits had faded, so under flutter it missed answer after
+  answer (20 in a row, 26 s, in one run). In the set-up phase, where the callee has already answered and its
+  timing is known, an answer with up to 3 faded bits now counts; it must still read cleanly and pass the tone
+  signal-to-noise check. Simulator, mean connect time: polar flutter 33 to 22 s (48 links), NVIS 18 to 6 s,
+  noisy urban 32 to 21 s, clean unchanged. `P1_SU_WEAK=1` restores the old rule.
 - **The IC-7300 set-up gave Signum's rigctld the wrong CI-V rate.** It always wrote 115200, not the rate the
   radio answered at. On a radio set to 9600 the rigctld got no answer, reopened the port on every retry, and
   each open raised RTS, which keys the radio: the transmitter pulsed every 2 s. The set-up now writes the

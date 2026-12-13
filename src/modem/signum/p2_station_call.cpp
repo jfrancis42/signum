@@ -323,7 +323,7 @@ double P2Station::p1_bit_fast(double a) const
 	return v;
 }
 
-double P2Station::find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t> &codes, uint16_t &code, int64_t &at) const
+double P2Station::find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t> &codes, uint16_t &code, int64_t &at, int max_weak) const
 {
 	double best = 0;
 	code = 0;
@@ -355,7 +355,9 @@ double P2Station::find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t>
 		// recording with no answer; two weak bits gave false ones).
 		int weak = 0;
 		for (int k = 0; k < m; k++) weak += std::fabs(s[k]) < 0.35 * mx;
-		if (norm <= 0 || weak > 1) continue;
+		// Fix 287: max_weak > 1 (the set-up phase, P1_SU_WEAK): more faded bits allowed, on a whole reply
+		// read >= 0.95 only; the tone-SNR rule below still applies.
+		if (norm <= 0 || weak > std::max(1, max_weak) || (weak > 1 && m < 12)) continue;
 		for (uint16_t c : codes) {
 			double corr = 0;
 			for (int k = 0; k < m; k++) corr += ((c >> k) & 1 ? s[k] : -s[k]);
@@ -364,6 +366,7 @@ double P2Station::find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t>
 			// (KC0TPS 2026-10-18 00:41: a CS1 at 0.87 on 11 bits, nothing with the
 			// 12th; we took it and the link set-up timed out)
 			if (m < 12 && sc < 0.95 && !partial_weak) sc = std::min(sc, 0.74);
+			if (weak > 1 && sc < 0.95) continue;
 			if (sc > best) { best = sc; code = c; at = t; }
 		}
 	}
@@ -820,7 +823,13 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 			}
 		}
 	}
-	double sc = late_hit ? 1.0 : find_p1_code(ref + samples(0.90), ref + samples(1.35), want, code, at);
+	// Fix 287: in the set-up phase (which 1: the callee has answered our call, so it is there and its answer's
+	// time is known) a reply with up to P1_SU_WEAK faded bits counts (default 3; 1 = the old rule). Polar flutter
+	// fades 2+ of the 12 bits of nearly every answer: 20 set-up packets in a row read score 0, 26 s lost.
+	// A/B (16 seeds x -100/0/+100 Hz, polar flutter 25 dB): mean connect 33.2 -> 21.8 s, faster on 34/48;
+	// NVIS 25 17.5 -> 6.3 s, noisy urban 25 32.1 -> 21.2 s; clean 14 unchanged (8 seeds each).
+	static const int su_weak = std::getenv("P1_SU_WEAK") ? std::max(1, std::atoi(std::getenv("P1_SU_WEAK"))) : 3;
+	double sc = late_hit ? 1.0 : find_p1_code(ref + samples(0.90), ref + samples(1.35), want, code, at, which == 1 ? su_weak : 1);
 	// Fix 185: no answer read on the nominal tones while calling: the offset grid (as acquire_call).
 	if (!late_hit && which == 0 && sc < 0.95 && fsk_afc_w_ == 0 && p1_df_ == 0) {
 		const double mx = p1_acq_max_hz();

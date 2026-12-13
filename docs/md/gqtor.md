@@ -1147,6 +1147,19 @@ turnaround and the ack. Where GQTor is behind:
 
 All of these are switches, off by default; the measurements are in `wip/` (not published).
 
+- **Adopted: the sender measures the peer's S/N from its acknowledgements (2026-12-12).**
+  Short ACK frames returned before their S/N was recorded, so on a one-way transfer the
+  sending end never knew how well it heard the peer, and the static hold above never
+  applied there (0 of 33 cases in the simulator). Throughput measured neutral (noisy urban
+  +90 ± 332, NVIS +339 ± 445 cpm, 12 paired seeds); kept for correctness
+  (`GQTOR_ACK_SNR=0`: off).
+- **Measured, not adopted: a watchdog reset goes to the lowest OFDM level first, not the
+  M-FSK floor (`GQTOR_WD_OFDM=1`, 2026-12-12).** In noisy urban 25 dB the sender spends
+  about 27 % of a link at M-FSK levels after ~2.75 watchdog resets. With the peer last heard
+  at 4 dB or better, the first reset went to SL5 instead. Noisy urban: +371 ± 218 cpm on 12
+  seeds, then +22 ± 250 on 24 new seeds; NVIS and residential within the spread.
+- **Measured, not adopted: a 0.5 s late-NAK hold (2026-12-12).** Clean 14 dB −3 % (5 of 24
+  seeds better), and the collision it targets still happened.
 - **Measured, not adopted: hold the retransmit only for the decode already running
   (`GQTOR_HOLD_ONE=1`, 2026-12-12).** Under heavy static the reply timer is held while
   the receiver keeps launching longer looks of the same audio, up to the 10 s cap; debug

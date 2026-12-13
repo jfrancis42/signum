@@ -116,11 +116,13 @@ bool P2Station::gqtor_step_down(const std::string &why)
 		if (floor == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(floor)) floor = id;
 	}
 	if (floor == 0) floor = gqtor_mode_;                      // no robust data rung agreed (shouldn't happen): hold where we are
-	// GQTOR_WD_OFDM=1 (2026-12-12, A/B, off by default): under heavy static a watchdog reset is usually static crashes,
+	// GQTOR_WD_OFDM=1 (2026-12-12; measured, NOT adopted, off by default): under heavy static a watchdog reset is usually static crashes,
 	// not a weak channel, and the M-FSK floor makes every turn ~4x longer (simulator noisy urban 25 dB: the sender spent
 	// 27 % of the link at M-FSK rungs after 2.75 watchdog resets a link). When the peer's last burst decoded here within
 	// 60 s measured at least GQTOR_STATIC_HOLD dB, the first reset goes to the lowest OFDM rung; a second one within
 	// 60 s goes to the floor. The receiver decodes every agreed rung (auto mode), so the peer needs nothing new.
+	// Measured with GQTOR_ACK_SNR on (simulator, paired seeds): noisy urban 25 dB +371 +/- 218 cpm on 12 seeds, then
+	// +22 +/- 250 on 24 new ones; NVIS and residential 25 dB within the spread. No gain that holds up.
 	{ static const bool wd_ofdm = [] { const char *e = std::getenv("GQTOR_WD_OFDM"); return e && std::atoi(e) != 0; }();
 	  static const double shold = signum::gqtor::static_hold_db();
 	  const auto *fm = signum::gqtor::mode(floor);
@@ -488,8 +490,9 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 		// ...but its SNR is how well we hear the peer. A sender whose peer only acknowledges never measured it, so
 		// the static hold (GQTOR_STATIC_HOLD: no drop to the M-FSK floor on a lost burst while the peer was last
 		// heard well) never applied on the sending end of a one-way transfer (simulator, 2026-12-12: 0 of 33 cases).
-		// GQTOR_ACK_SNR=1 (A/B, off by default): record it from the ack too.
-		static const bool ack_snr = [] { const char *e = std::getenv("GQTOR_ACK_SNR"); return e && std::atoi(e) != 0; }();
+		// Recorded from the ack too (GQTOR_ACK_SNR=0: off). Throughput measured neutral (simulator, 12 paired seeds: noisy
+		// urban +90 +/- 332, NVIS +339 +/- 445 cpm); kept because the hold now does on both ends what it says.
+		static const bool ack_snr = [] { const char *e = std::getenv("GQTOR_ACK_SNR"); return !e || std::atoi(e) != 0; }();
 		if (ack_snr) {
 			std::vector<double> v;
 			for (const auto &d : br.blocks) if (d.ok) v.push_back(d.snr_db);

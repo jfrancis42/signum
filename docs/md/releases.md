@@ -25,7 +25,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   decodes measured 6–10 dB. Now neither end goes to the floor while the peer's last decoded burst (within 30 s)
   measured 4 dB or better (`GQTOR_STATIC_HOLD=<dB>`, `off` for the old behaviour). Simulator: floor advice and
   watchdog resets cut about 3×. Throughput is unchanged within the spread (24 seeds each of noisy urban and NVIS
-  25 dB).
+  25 dB). The sending end of a one-way transfer now measures the peer's S/N from its acknowledgements too; without
+  that, the hold never applied on the sender (`GQTOR_ACK_SNR=0`: off).
 - **GQTor's receiver uses far less CPU.** Under heavy static the two simulated stations spent more CPU decoding than
   the link lasted (202 s of decoding in 150 s). Two exact speedups: the chirp search correlates by FFT a block at a
   time instead of a dot product at every offset (22 % of the CPU → 4 %), and the M-FSK acquisition spectrogram

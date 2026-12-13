@@ -339,10 +339,15 @@ radio](docs/md/radio-other.md).
   ~21,800 at 14 dB (~36,800 in 2.1.0); quiet rural 20 dB ~31,500 against ~18,400; polar flutter 25 dB
   ~20,200 against ~10,400; and the same with the two radios up to 100 Hz apart
   (the receiver measures and removes the offset, to ±150 Hz). Under heavy static
-  (NVIS, noisy urban) both modes move only part of the text in 200 s, GQTor at
-  least as much as P3 (see the doc for the table). At the weak end, on the same
+  (25 dB, 2026-12-12) GQTor moves ~10,300 characters per minute on residential,
+  ~4,300 on NVIS and ~2,000 on noisy urban, about 30 % more on NVIS and noisy urban
+  than 2.1.0 (each block now tells the receiver how much of the burst is still to
+  come, so it no longer replies into the rest of it); in 200 s that is still only
+  part of the text. At the weak end, on the same
   scale: ~2,400 characters per minute at a clean 0 dB, ~1,300 at −2 dB, ~800 at
-  −6 dB and ~450 at −10 dB, all on the M-FSK floor (simulator). GQTor was
+  −6 dB and ~450 at −10 dB, all on the M-FSK floor (simulator). The slowest
+  level, MF1, decodes 90 % of single blocks at about −19 dB (iterative demapping,
+  new in 2.2.0; −18.4 dB before). GQTor was
   developed against a purpose-built HF channel
   simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
   impulsive noise, interference, multipath, fading and front-end effects.
@@ -524,16 +529,14 @@ affiliated with or supported by him.
   and it decides to at about the moment the sender's reply timer fires.
   Now and then the two key within about 0.15 s of each other, too close
   for listen-before-talk, and the link waits for its 25 s watchdog
-  (about 1 run in 12 on a clean simulated channel). A fix that holds
-  the late NAK removes it but costs as much as it saves, so it is off.
+  (about 1 run in 24 on a clean simulated channel). Holding the late
+  NAK for 2 s or 0.5 s cost about 3 % on every clean run, more than it
+  saves, so neither is on.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
-  moves only a fraction of the text. The receiver decodes almost every
-  burst it can read; the time is lost to silence while each station
-  waits for the other (over half of one recorded link). Since 2.1.0 a
-  burst lost to a static crash no longer sends both ends down to the slow
-  M-FSK floor while recent bursts measured good S/N. That cuts the floor
-  drops and watchdog resets about 3×, but a 24-seed simulator test shows
-  no throughput change beyond the run-to-run spread. Work continues.
+  moves only a fraction of the text, although 2.2.0 moves about 30 %
+  more than 2.1.0. The air is still idle 36–46 % of the time (15 % on a
+  clean channel), mostly while the sender waits for a reply to a burst
+  the receiver did not recognise. Work continues.
 
 ## The Name
 

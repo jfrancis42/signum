@@ -488,7 +488,7 @@ private:
 		for (size_t k = 0; k < users.size(); k++) j += (k ? "," : "") + jsonm::quote(users[k]);
 		j += "],\"warning\":" + jsonm::quote(p.radio.serial.empty() ? "" : ic::warning_text(p, ic::config_dir())) + ",\"settings\":[";
 		bool first = true;
-		if (p.profile == ic::Profile::SIGNUM) for (const auto &kv : ic::signum_settings(p.radio)) { j += std::string(first ? "" : ",") + "[" + jsonm::quote(kv.first) + "," + jsonm::quote(kv.second) + "]"; first = false; }
+		if (p.profile == ic::Profile::SIGNUM) for (const auto &kv : ic::signum_settings(p.radio, p.probe.baud)) { j += std::string(first ? "" : ",") + "[" + jsonm::quote(kv.first) + "," + jsonm::quote(kv.second) + "]"; first = false; }
 		j += "],\"rows\":[";
 		for (size_t k = 0; k < p.rows.size(); k++) {
 			const auto &r = p.rows[k];
@@ -559,7 +559,7 @@ private:
 				return done(why.empty(), ",\"backup\":" + jsonm::quote(path) + ",\"error\":" + jsonm::quote(why));
 			}
 			const ic::Result res = op == "setup" ? ic::setup(port, plan, say) : ic::restore(port, plan, bk, say);
-			if (op == "setup" && res.ok && !external) rig_settings = ic::signum_settings(*r);
+			if (op == "setup" && res.ok && !external) rig_settings = ic::signum_settings(*r, plan.probe.baud);
 			done(res.ok, ",\"written\":" + std::to_string(res.written) + ",\"verified\":" + std::to_string(res.verified) + ",\"failed\":" + std::to_string(res.failed) +
 			             ",\"backup\":" + jsonm::quote(res.backup) + ",\"error\":" + jsonm::quote(res.error));
 		});

@@ -3,6 +3,16 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Fixed
+
+- **The IC-7300 set-up gave Signum's rigctld the wrong CI-V rate.** It always wrote 115200, not the rate the
+  radio answered at. On a radio set to 9600 the rigctld got no answer, reopened the port on every retry, and
+  each open raised RTS, which keys the radio: the transmitter pulsed every 2 s. The set-up now writes the
+  measured rate. If you ran the set-up on a radio whose CI-V USB Baud Rate is not Auto or 115200, check the
+  `own-rigctld` line in your settings file.
+
 ## 2.3.0 (2026-12-13)
 
 GQTor under heavy static, about twice as fast, and a deeper M-FSK floor. All

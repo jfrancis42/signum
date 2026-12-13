@@ -684,6 +684,21 @@ terminal programs and most rig-control programs open it that way. Signum
 does not ([PTT](radio-setup.md#ptt)); with `civ:` keying and USB SEND = OFF
 no open can key the radio at all.
 
+**gpsd opens it by itself.** gpsd's udev rules hand every CP2102 to gpsd as a
+possible GPS (`25-gpsd-usb.rules`, with hotplug or `USBAUTO="true"`), and gpsd
+opens the port, keying the radio, and can hold it open (a solid carrier).
+Keep gpsd off the radio with a local rule, `/etc/udev/rules.d/26-no-gpsd-ic7300.rules`:
+
+```
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="IC-7300*", ENV{SYSTEMD_WANTS}=""
+```
+
+then `sudo udevadm control --reload` and restart gpsd. A GPS on another chip
+is not affected. **A rigctld at the wrong CI-V rate does it too:** it gets no
+answer and reopens the port on every retry, so the radio transmits every time
+something asks for the frequency. The set-up writes the rate the radio
+answered at (2.3.0 and earlier wrote 115200 whatever the radio's setting).
+
 ## Signum
 
 ### Keying: `rts:` or `civ:`

@@ -372,7 +372,7 @@ Result restore(util::SafePort &p, Plan &plan, const Backup &b, const Say &say)
 	return res;
 }
 
-std::vector<std::pair<std::string, std::string>> signum_settings(const Radio &r)
+std::vector<std::pair<std::string, std::string>> signum_settings(const Radio &r, int baud)
 {
 	std::vector<std::pair<std::string, std::string>> v;
 	if (!r.alsa.empty()) v.emplace_back("alsa", r.alsa);
@@ -389,7 +389,7 @@ std::vector<std::pair<std::string, std::string>> signum_settings(const Radio &r)
 	// CI-V address 0x94) on 127.0.0.1:4532, so no rigctld service is needed. CAT only: Signum keys by RTS, and the
 	// radio keys on RTS (USB SEND = RTS), so rts_state/dtr_state=OFF stop rigctld's open from keying it.
 	if (!r.port.empty()) {
-		v.emplace_back("own-rigctld", "3073:" + r.port + ":115200:civaddr=0x94,rts_state=OFF,dtr_state=OFF");
+		v.emplace_back("own-rigctld", "3073:" + r.port + ":" + std::to_string(baud > 0 ? baud : 115200) + ":civaddr=0x94,rts_state=OFF,dtr_state=OFF");
 		v.emplace_back("rig-freq", "127.0.0.1:4532");
 	}
 	return v;

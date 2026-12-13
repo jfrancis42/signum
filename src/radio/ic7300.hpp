@@ -490,7 +490,10 @@ Result setup(util::SafePort &p, Plan &plan, const Say &say);
 Result restore(util::SafePort &p, Plan &plan, const Backup &b, const Say &say);
 
 // What Signum's settings file gets for this radio (bench-measured values; docs/md/radio-ic7300.md).
-std::vector<std::pair<std::string, std::string>> signum_settings(const Radio &r);
+// baud: the CI-V rate the radio answered at (Probe::baud); 0 = not measured, 115200 assumed (the factory "Auto"
+// follows the port). It must be the radio's rate: a rigctld that gets no answer reopens the port on every retry,
+// and each open raises RTS, which keys the radio (USB SEND = RTS): it pulsed the transmitter every 2 s, 2026-12-13.
+std::vector<std::pair<std::string, std::string>> signum_settings(const Radio &r, int baud = 0);
 
 // ---- the warning -----------------------------------------------------------------------------------
 std::string warning_text(const Plan &p, const std::string &backup_dir);

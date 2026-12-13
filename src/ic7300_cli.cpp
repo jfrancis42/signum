@@ -271,7 +271,7 @@ int ic7300_main(const Ic7300Args &a)
 		}
 		if (sc.path.empty()) { std::printf("  No settings file (--no-config): start Signum with these options yourself:\n"); }
 		else std::printf("  Signum's settings file %s now has:\n", sc.path.c_str());
-		for (const auto &kv : ic::signum_settings(r)) {
+		for (const auto &kv : ic::signum_settings(r, plan.probe.baud)) {
 			const std::string why = sc.path.empty() ? "" : sc.set(kv.first, kv.second, [](const std::string &x) { radio::PttSpec p; return p.parse(x); });
 			std::printf("    %s = %s%s\n", kv.first.c_str(), kv.second.c_str(), why.empty() ? "" : ("   (NOT written: " + why + ")").c_str());
 			if (!why.empty()) rc = 1;

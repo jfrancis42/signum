@@ -3,7 +3,12 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased
+## 2.2.0 (2026-12-12)
+
+**GQTor under heavy static, and a deeper M-FSK floor.** In the simulator GQTor moves about 30 % more text on NVIS
+and noisy urban channels than 2.1.0, and its slowest level, MF1, decodes about 0.5 dB deeper. P1, P2 and P3 are
+unchanged. GQTor is still alpha and off by default. The new burst-length signal is negotiated: against 2.1.0 a
+link behaves as before.
 
 **Improved**
 - **GQTor M-FSK floor about 0.5 dB deeper (iterative demapping).** A failed M-FSK block is decoded again with the

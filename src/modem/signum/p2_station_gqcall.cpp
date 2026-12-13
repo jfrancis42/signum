@@ -103,7 +103,9 @@ void P2Station::gqtor_call_start()
 	state_ = ST_GQCALL;
 	gqtor_calling_ = true; gqtor_direct_ = false;
 	gqtor_call_sent_ = 0; gqtor_ans_advice_ = 0;
-	gqtor_call_until_ = n_ + samples(std::max(cfg_.gqtor_call == 3 ? kGqCallOnlyS : kGqCallS, 4.0 * gq_call_cycle(gqtor_fr_, gq_call_rung(), cfg_.fs)));
+	// GQTOR_CALL_TRIES=<n> (default 4): CALLs at an M-FSK call rung (the floor), where one CALL is often not enough.
+	const double tries = gq_compact(gq_call_rung()) ? double(gq_call_tries()) : 4.0;
+	gqtor_call_until_ = n_ + samples(std::max(cfg_.gqtor_call == 3 ? kGqCallOnlyS : kGqCallS, tries * gq_call_cycle(gqtor_fr_, gq_call_rung(), cfg_.fs)));
 	gqtor_scan_start();
 	log("calling " + remote_ + " (direct GQTor call" + std::string(cfg_.gqtor_call == 3 ? ", GQTor only" : "") + ")");
 	gqtor_call_tick();
@@ -127,6 +129,21 @@ void P2Station::gqtor_call_tick()
 	gqtor_send_callframe(false, remote_, 0);
 	gqtor_call_sent_++;
 	schedule(n_ + samples(gq_call_cycle(gqtor_fr_, gq_call_rung(), cfg_.fs)), EV_GQTOR_TX, -10, 0);
+}
+
+// GQTOR_ANS_REPEAT: our next ANSWER in the caller's next CALL slot (see gqtor_callframe_rx)
+void P2Station::gqtor_ans_repeat_tick(int gen)
+{
+	if (gen != gqtor_ans_gen_ || gqtor_ans_left_ <= 0) return;
+	if (!gqtor_direct_ || master_ || !gqtor_conn_ || gqtor_answered_at_ == 0 || gqtor_caller_heard_ || gqtor_rx_off_ != 0) return;
+	if (gqtor_on_air()) { schedule(n_ + samples(0.2), EV_GQTOR_TX, -11, gen); return; }
+	const int rung = gqtor_call_heard_id_ ? gqtor_call_heard_id_ : gq_call_rung();
+	gqtor_ans_left_--;
+	log("[gqtor] nothing from " + remote_ + " since our ANSWER: answering again in its next CALL's slot (" + std::to_string(gqtor_ans_left_) + " more)");
+	gqtor_send_callframe(true, remote_, std::max(0, gqtor_ans_adv_), rung);
+	gqtor_answered_at_ = n_;
+	const int g = ++gqtor_ans_gen_;
+	if (gqtor_ans_left_ > 0) schedule(n_ + samples(gq_call_cycle(gqtor_fr_, rung, cfg_.fs)), EV_GQTOR_TX, -11, g);
 }
 
 void P2Station::gqtor_call_fallback(const std::string &why)
@@ -276,9 +293,22 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 			if (has(6) && ai >= signum::gqtor::rung_index(8)) arung = 6;
 			else if (has(5) && ai >= signum::gqtor::rung_index(6)) arung = 5;
 		}
+		// GQTOR_CALL_MEM / GQTOR_ANS_REPEAT: every ANSWER on this call carries the advice of the first, so the caller
+		// can combine their copies (the advice of each CALL's own SNR differs from copy to copy near the floor)
+		if (!fresh && gqtor_ans_adv_ >= 0 && (gq_call_mem() || gq_ans_repeat())) adv = gqtor_ans_adv_;
 		gqtor_send_callframe(true, from, adv, arung);
-		if (fresh) gqtor_direct_up(peer, false, adv);
+		if (fresh) { gqtor_direct_up(peer, false, adv); gqtor_ans_adv_ = adv; }
 		else gqtor_answered_at_ = n_;                    // it is still calling: its 20 s before P1 runs from here
+		// GQTOR_ANS_REPEAT=1 (2026-12-13): at an M-FSK call rung the caller's next CALL comes one call cycle after this
+		// one, and if it missed our ANSWER, we may miss that CALL too. Answer again in its slot, one cycle after this
+		// ANSWER, until the caller's first burst is heard: at most as many times as it calls (we cannot tell which
+		// CALL we heard; the copies are the same frame, so the caller combines them). A CALL decoded meanwhile is
+		// answered at once and the repeats realign to it. =<n>: at most n repeats.
+		if (gq_ans_repeat() && gq_compact(rung) && arung == rung) {
+			if (fresh) gqtor_ans_left_ = gq_ans_repeat() > 1 ? gq_ans_repeat() : gq_call_tries() - 1;
+			const int g = ++gqtor_ans_gen_;
+			if (gqtor_ans_left_ > 0) schedule(n_ + samples(gq_call_cycle(gqtor_fr_, rung, cfg_.fs)), EV_GQTOR_TX, -11, g);
+		}
 		return true;
 	}
 	// An ANSWER to our call.
@@ -338,6 +368,20 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);
 }
 
+// A decoded block is a CALL/ANSWER frame by its CRC (XORed with kGqCallCrcXor): the scanner's memory ARQ accepts a
+// combined decode only then (GQTOR_CALL_MEM). Runs on the decode worker (gqtor_rx_fr_).
+std::function<bool(const std::vector<uint8_t> &, int)> P2Station::gq_callframe_valid()
+{
+	return [this](const std::vector<uint8_t> &info, int id) {
+		const int nbytes = gqtor_rx_fr_.info_bits(id) / 8;
+		if (nbytes < 16) return false;
+		const std::vector<uint8_t> by = gq_bits_to_bytes(info);
+		if (int(by.size()) < nbytes) return false;
+		const uint16_t got = uint16_t((uint16_t(by[size_t(nbytes - 2)]) << 8) | by[size_t(nbytes - 1)]);
+		return got == uint16_t(crc16_ccitt_reflected(by.data(), size_t(nbytes - 2)) ^ kGqCallCrcXor);
+	};
+}
+
 void P2Station::gqtor_scan_start()
 {
 	if (gqtor_scan_ || !cfg_.allow_gqtor) return;
@@ -345,6 +389,11 @@ void P2Station::gqtor_scan_start()
 	gqtor_scan_dec_ = {};
 	gqtor_scan_ = true;
 	gqtor_scan_fed_ = n_;
+	// GQTOR_CALL_MEM=1 (2026-12-13): the scanner's own tone-level memory ARQ, so a CALL (callee) or an ANSWER (caller)
+	// that fails alone is decoded with the stored copies of it (they are the same frame: a CALL never changes, and
+	// every ANSWER on a call carries the first one's advice). Fresh for each call or Listen.
+	gqtor_scan_cm_.reset();
+	if (gq_call_mem()) { gqtor_scan_cm_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_scan_cm_->tones = true; gqtor_scan_cm_->cap = 1024; }
 	schedule(n_ + samples(0.25), EV_GQTOR_RX, -20, 0);
 }
 
@@ -385,7 +434,7 @@ void P2Station::gqtor_scan_poll()
 			std::vector<int> ids{gq_call_rung()};
 			const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
 			for (int id : kGqAnsFast) if (std::find(mine.begin(), mine.end(), id) != mine.end()) ids.push_back(id);
-			auto job = [this, ids, snap = std::move(snap)]() {
+			auto job = [this, ids, cm = gqtor_scan_cm_, from, snap = std::move(snap)]() {
 				signum::gqtor::DecodedBurst r;
 				std::vector<float> tmpl = gqtor_rx_fr_.chirp();
 				double te = 0; for (float v : tmpl) te += double(v) * v;
@@ -394,7 +443,9 @@ void P2Station::gqtor_scan_poll()
 				if (long(snap.size()) < need_min) return r;
 				signum::gqtor::chirp_search(snap, tmpl, te, gqtor_rx_fr_.pre_n, long(snap.size()) - need_min, best, off);
 				if ((best < signum::gqtor::chirp_gate() || off < 0) && gqtor_rx_fr_.pre_reps(gq_call_rung()) <= 1 && !gq_compact(gq_call_rung())) return r;   // a train, or an M-FSK call rung (found from its own sync): the full search below
-				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, ids, snap, 1);
+				if (cm) cm->base = long(from);
+				return cm ? signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, ids, snap, 1, gq_callframe_valid(), false, nullptr, cm.get())
+				          : signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, ids, snap, 1);
 			};
 			if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
 			else {
@@ -423,7 +474,9 @@ void P2Station::gqtor_scan_poll()
 		gqtor_scan_fed_ = n_ - need;
 		gqtor_scan_base_ = from;
 		// every CALL frame we accept (signum::gqtor::find_decode_burst_auto tries M-FSK frames from their own sync)
-		auto job = [this, sids, snap = std::move(snap)]() { return sids.size() == 1 ? signum::gqtor::find_decode_burst(gqtor_rx_fr_, sids[0], snap, 1) : signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, sids, snap, 1); };
+		auto job = [this, sids, cm = gqtor_scan_cm_, from, snap = std::move(snap)]() {
+			if (cm) { cm->base = long(from); return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, sids, snap, 1, gq_callframe_valid(), false, nullptr, cm.get()); }
+			return sids.size() == 1 ? signum::gqtor::find_decode_burst(gqtor_rx_fr_, sids[0], snap, 1) : signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, sids, snap, 1); };
 		if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
 		else {
 			const auto br = job();

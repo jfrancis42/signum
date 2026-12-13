@@ -716,6 +716,17 @@ public:
 	int gqtor_call_sent_ = 0;                // CALL bursts sent on this call
 	int gqtor_ans_advice_ = 0;               // the rung the answering station advised from our CALL burst
 	std::shared_future<signum::gqtor::DecodedBurst> gqtor_scan_dec_;
+	// Call set-up at the M-FSK floor (2026-12-13, wip floorlink): the scanner's own tone-level memory, so the copies
+	// of a CALL (or of an ANSWER) that failed alone are decoded together (GQTOR_CALL_MEM); the answering end's
+	// advice, kept so every ANSWER it sends on this call is the same frame (copies combine); its repeated ANSWERs
+	// (GQTOR_ANS_REPEAT): how many are left, and a generation so a stale repeat timer does nothing.
+	std::shared_ptr<signum::gqtor::ChaseMemory> gqtor_scan_cm_;
+	int gqtor_ans_adv_ = -1, gqtor_ans_left_ = 0, gqtor_ans_gen_ = 0;
+	static int gq_call_mem() { static const int v = [] { const char *e = std::getenv("GQTOR_CALL_MEM"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int gq_ans_repeat() { static const int v = [] { const char *e = std::getenv("GQTOR_ANS_REPEAT"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int gq_call_tries() { static const int v = [] { const char *e = std::getenv("GQTOR_CALL_TRIES"); return e ? std::max(1, std::atoi(e)) : 4; }(); return v; }
+	void gqtor_ans_repeat_tick(int gen);
+	std::function<bool(const std::vector<uint8_t> &, int)> gq_callframe_valid();   // a CALL/ANSWER frame's CRC     // EV_GQTOR_TX ref -11: the answering end's next repeated ANSWER
 	void gqtor_call_start();                 // place a direct GQTor call to remote_
 	void gqtor_call_tick();                  // EV_GQTOR_TX ref -10: the next CALL burst, or give up
 	static double gq_call_cycle(signum::gqtor::Framer &fr, int rung, double fs);   // one CALL + ANSWER exchange, seconds

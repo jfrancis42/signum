@@ -472,8 +472,16 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   (below). SL11 holds no lower than SL12 and carries less, so the advice skips it.
 - **\*** The SL1–SL3 sensitivities are measured in simulation (AWGN, 2500 Hz
   reference) at a longer n = 6144 code block; the shipped rungs use n = 1080, so the
-  on-air floor will be a little shallower. A deeper rung toward JS8Call-class
-  (≈ −24 dB) is **in development** (not shipped).
+  on-air floor will be a little shallower.
+- **The floor's limit (decided 2026-12-13).** −24 dB is **not reachable** on this
+  waveform within the floor's link timers. MF1 (noncoherent continuous-phase M-FSK,
+  GF(16) LDPC, k = 180, fixed burst length) decodes half its single blocks at about
+  −21.4 dB; the theoretical bound for this waveform and block is about −22.3 dB, and
+  the ~0.9 dB between them is mostly finite-length code loss. Going deeper would need
+  combining retries over many minutes (memory ARQ, which the timers cut short), a
+  much longer block, or a different waveform (e.g. coherent detection, or a
+  JS8/FT8-style slotted mode). None is planned; the floor work stops here unless a
+  new waveform is chosen. Details: the S/N write-ups of 2026-12-12 and 2026-12-13.
 
 ### The link layer
 

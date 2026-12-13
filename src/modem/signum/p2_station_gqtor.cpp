@@ -542,6 +542,7 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 				}
 			}
 		}
+		gqtor_ack_up(br);
 		return;
 	}
 	// On a burst with static crashes blanked, the robust (median) noise: a few crash-hit symbols the decoder
@@ -604,6 +605,90 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 	}
 	if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst at rung " + std::to_string(br.id) + ": median block SNR " + std::to_string(int(std::lround(lo))) + " dB -> advise rung " + std::to_string(adv));
 	gqtor_rx_advice_ = adv;
+}
+
+// GQTOR_ACK_RUNG (2026-12-13): an OFDM short ack from a peer we last knew at an M-FSK rung moves gqtor_peer_rung_ off
+// the floor. A short ACK frame is not a rung, so it never set gqtor_peer_rung_ (the data rung to try first), and after
+// a peer that only acknowledges came back from the floor (its acks at MF, then OFDM short ACKs again) the rung stayed
+// at MF for the rest of the link: our looks kept a floor block's window, our listen a quarter floor block + 3 s
+// more, and a lost OFDM ack was never seen as one (the step-down branch skips a peer at the floor). Measured in the
+// 2026-12-13 baseline and GQTOR_ACK_ADV logs (simulator, 25 dB): 452 looks sized for the floor on the data sender
+// while both ends' rungs were OFDM, against 1,084 with an end really at the floor. Its new rung: our advice, if
+// that is an OFDM rung, else the lowest OFDM rung.
+void P2Station::gqtor_ack_rung_fix()
+{
+	static const bool on = [] { const char *e = std::getenv("GQTOR_ACK_RUNG"); return e && std::atoi(e) != 0; }();
+	if (!on || !gqtor_auto() || signum::gqtor::mf_number(gqtor_peer_rung_) == 0) return;
+	const bool adv_ok = gqtor_rx_advice_ > 0 && !signum::gqtor::mf_number(gqtor_rx_advice_)
+	                    && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), gqtor_rx_advice_) != gqtor_agreed_.end();
+	const int to = adv_ok ? gqtor_rx_advice_ : gqtor_low_ofdm();
+	if (to == 0) return;
+	log("[gqtor] an OFDM ack from the peer: its rung " + std::to_string(gqtor_peer_rung_) + " -> " + std::to_string(to) + " (off the floor, ACK_RUNG)");
+	gqtor_peer_rung_ = to;
+}
+
+int P2Station::gqtor_low_ofdm()
+{
+	int low = 0;
+	for (int id : gqtor_ladder())
+		if (!signum::gqtor::mf_number(id) && signum::gqtor::rung_snr(id) && signum::gqtor::rung_snr(id)->need_db < 90
+		    && (low == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(low))) low = id;
+	return low;
+}
+
+// GQTOR_ACK_UP=<n> (2026-12-13): the way back up for a peer that only acknowledges. Our advice sets the rung of its
+// acks (gqtor_adapt sends at the advice), and only its data bursts used to raise that advice (gqtor_note_rx_snr: "a
+// short ACK frame is not a rung"). So one of its short OFDM acks lost to a static crash, or its first ack lost at
+// link-up before we had measured it at all, advised it into the M-FSK floor for the rest of the link: in 14 of 50
+// heavy-static links (simulator, 25 dB) it acked at MF5 for ~185 s of 200 while the data ran at SL5-SL8, and every
+// exchange then paid floor timing (wip/snr-results/missed-bursts-2026-12-13.md; this helper's results file).
+// The loop now runs both ways, with hysteresis: after <n> of its M-FSK acks in a row decoded (and reading at least
+// what the lowest OFDM rung needs), we advise that rung again: a probe. Three of its OFDM short acks decoded confirm
+// the probe; its first OFDM ack heard and lost ends it (the advice drops back, gqtor_ack_up_lost) and doubles <n>
+// for the next probe (up to 16), so a path that really needs the floor for acks costs one lost ack per 16 M-FSK
+// acks at most. Only while the peer has sent no data for 30 s and our own data goes at an OFDM rung (at the floor
+// the peer's acks follow our rung anyway). Unlike GQTOR_ACK_ADV (one ack, no hysteresis), the probe also points
+// gqtor_peer_rung_ at the OFDM rung, so floor timing ends on our side at once and a lost OFDM ack is seen as one.
+void P2Station::gqtor_ack_up(const signum::gqtor::DecodedBurst &br)
+{
+	static const int n0 = [] { const char *e = std::getenv("GQTOR_ACK_UP"); return e ? std::max(0, std::atoi(e)) : 0; }();
+	if (n0 <= 0 || !gqtor_auto() || gqtor_agreed_.empty()) return;
+	std::vector<double> v;
+	for (const auto &d : br.blocks) if (d.ok) v.push_back(d.snr_db);
+	if (v.empty()) return;
+	if (br.id == signum::gqtor::kAckId) {                 // an OFDM short ack: the peer acks above the floor
+		if (gqtor_ackup_probe_ && ++gqtor_ackup_ok_ >= 3) {
+			gqtor_ackup_probe_ = false; gqtor_ackup_need_ = 0;
+			log("[gqtor] ack-only peer: 3 OFDM acks heard since the probe: out of the floor (ACK_UP)");
+		}
+		return;
+	}
+	if (!signum::gqtor::is_fsk_ack(br.id)) return;
+	auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	const bool acks_only = gqtor_peer_data_at_ == 0 || n_ - gqtor_peer_data_at_ > samples(30.0);
+	if (!acks_only || signum::gqtor::mf_number(gqtor_rx_advice_) == 0 || fsk(gqtor_mode_)) { gqtor_ackup_run_ = 0; return; }
+	const int low = gqtor_low_ofdm();
+	if (low == 0) return;
+	std::sort(v.begin(), v.end());
+	const double s = v[(v.size() - 1) / 2];
+	const int adv = signum::gqtor::advise_rung(gqtor_ladder(), signum::gqtor::fsk_rung_of(br.id), s, 0.0, gqtor_steady_);
+	if (adv == 0 || signum::gqtor::rung_index(adv) < signum::gqtor::rung_index(low)) { gqtor_ackup_run_ = 0; return; }   // weak: the floor is right
+	const int need = gqtor_ackup_need_ ? gqtor_ackup_need_ : n0;
+	gqtor_ackup_need_ = need;
+	if (++gqtor_ackup_run_ < need) return;
+	log("[gqtor] ack-only peer: " + std::to_string(gqtor_ackup_run_) + " M-FSK acks heard (last " + std::to_string(int(std::lround(s))) + " dB) -> advise rung " + std::to_string(low) + " (probe out of the floor, ACK_UP)");
+	gqtor_rx_advice_ = low;
+	gqtor_peer_rung_ = low;                               // its next reply is an OFDM ack: listen for that, not the floor
+	gqtor_ackup_run_ = 0; gqtor_ackup_ok_ = 0; gqtor_ackup_probe_ = true;
+	gqtor_fail_step_at_ = 0;                              // a lost OFDM ack may step the advice down again at once
+}
+
+void P2Station::gqtor_ack_up_lost()
+{
+	if (!gqtor_ackup_probe_) return;
+	gqtor_ackup_probe_ = false;
+	gqtor_ackup_need_ = std::min(16, std::max(1, gqtor_ackup_need_) * 2);
+	log("[gqtor] ack-only peer: an OFDM ack lost after the probe -> back to the floor; next probe after " + std::to_string(gqtor_ackup_need_) + " M-FSK acks (ACK_UP)");
 }
 
 // Begin a confirmed rung change to `id` (approach A). The policy — or a test trigger — calls this. We keep
@@ -1473,7 +1558,7 @@ void P2Station::gqtor_rx_poll()
 			  log("[gqtor] adapt: the peer's reply acknowledged nothing of our burst at probe rung " + std::to_string(gqtor_mode_) + ": a lost burst");
 			  gqtor_noack_loss();
 		  } }
-		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; gqtor_floor_fails_ = 0; gqtor_floor_fail_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); }   // decoded something: not starved, not failing
+		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; gqtor_floor_fails_ = 0; gqtor_floor_fail_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); else gqtor_ack_rung_fix(); }   // decoded something: not starved, not failing
 		else if (relook_result) {}                     // the look again at a cut burst decoded nothing: no news (see cut_burst)
 		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()
 		         && ![this] { auto fsk = [](int id) { const auto *m = id ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
@@ -1494,8 +1579,12 @@ void P2Station::gqtor_rx_poll()
 			// decoded burst (within 30 s) measured at least this SNR: the loss was a static crash or a collision, not a
 			// weak channel. At the floor every reply wait grows to ~24 s (noisy urban 25 dB: 6-10 dB block SNR, yet
 			// the link spent long stretches at MF after single lost bursts).
+			// (GQTOR_ACK_UP: a probe out of the floor whose OFDM ack is lost goes straight back, hold or not: the S/N on
+			// record is the M-FSK acks', which read far above what OFDM gets)
+			const bool probe_fail = gqtor_ackup_probe_ && signum::gqtor::mf_number(adv) > 0;
+			if (probe_fail) gqtor_ack_up_lost();
 			{ static const double hold = signum::gqtor::static_hold_db();
-			  if (hold > -1e8 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0
+			  if (!probe_fail && hold > -1e8 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0
 			      && gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ < samples(30.0) && gqtor_rx_snr_db_ >= hold) {
 				  if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst lost, but its last decoded at " + std::to_string(int(gqtor_rx_snr_db_)) + " dB: advice held above the M-FSK floor");
 				  adv = from; } }
@@ -1510,7 +1599,7 @@ void P2Station::gqtor_rx_poll()
 			// floor, and nothing raises it again. Not adopted (off by default).
 			{ static const bool floor2 = [] { const char *e = std::getenv("GQTOR_FLOOR2"); return e && std::atoi(e) != 0; }();
 			  if (gqtor_floor_fail_at_ == 0 || gqtor_last_sent_ > gqtor_floor_fail_at_) { gqtor_floor_fails_++; gqtor_floor_fail_at_ = n_; }
-			  if (floor2 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0 && gqtor_floor_fails_ < 2) {
+			  if (!probe_fail && floor2 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0 && gqtor_floor_fails_ < 2) {
 				  if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst lost, the first in a row: advice held above the M-FSK floor (GQTOR_FLOOR2)");
 				  adv = from; } }
 			// One step per advice the peer could have heard: a further step only once we have sent a burst since the
@@ -2054,6 +2143,7 @@ void P2Station::gqtor_rx_poll()
 					gqtor_rx_data_seen_ = false;
 					for (const auto &d : br.blocks) if (d.ok) { const auto fr = gq_unpack(br.id, d.info); delivered = gqtor_arq_rx_frame(fr, br.id) || delivered; gqtor_note_burst_rem(fr, br.id, br.pilotP, gqtor_snap_base_ + int64_t(d.consumed)); any = true; }
 					if (any && br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id);   // an M-FSK short frame tells the peer's rung
+					else if (any) gqtor_ack_rung_fix();
 					gqtor_note_rx_snr(br);
 					if (((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || gqtor_force_reply_)) gqtor_reply_or_defer();
 					gqtor_force_reply_ = false;

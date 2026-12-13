@@ -533,6 +533,10 @@ public:
 	uint32_t gqtor_tx_hi_ = 0;               // highest stream offset we have ever put in a frame (bounds a valid ack)
 	int gqtor_floor_fails_ = 0;              // GQTOR_FLOOR2: peer bursts heard, not decoded, since the last decode (one per burst we sent between)
 	int64_t gqtor_floor_fail_at_ = 0;        // GQTOR_FLOOR2: when the last one was counted
+	int gqtor_ackup_run_ = 0;                // GQTOR_ACK_UP: M-FSK acks decoded in a row from an ack-only peer we advised into the floor
+	int gqtor_ackup_need_ = 0;               // GQTOR_ACK_UP: how many of them earn a probe back up (doubles per failed probe; 0 = initial)
+	int gqtor_ackup_ok_ = 0;                 // GQTOR_ACK_UP: OFDM short acks decoded since the probe (confirmed at 3)
+	bool gqtor_ackup_probe_ = false;         // GQTOR_ACK_UP: a probe up from the floor is unconfirmed
 	bool gqtor_wd_waited_ = false;           // GQTOR_WD_WAIT: the watchdog is due and waiting for a reply that may be on its way
 	bool gqtor_poll_launch_ = false;          // the burst decode in flight was a floor-rung timed look, not a burst end
 	int64_t gqtor_blank_base_ = -1; int gqtor_blank_looks_ = 0;   // GQTOR_BLANK_ROTATE: the window start of the last look, and how many looks began there
@@ -1052,6 +1056,10 @@ public:
 	void gqtor_send_switch(int64_t at);      // send one SWITCH(gqtor_switch_to_) control frame at the current rung
 	void gqtor_request_rung(int id);         // begin a confirmed switch to rung `id` (the policy / a test trigger calls this)
 	void gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br);
+	void gqtor_ack_up(const signum::gqtor::DecodedBurst &br);  // GQTOR_ACK_UP: an ack-only peer in the M-FSK floor probes back up
+	void gqtor_ack_up_lost();                                   // ... its probe's first OFDM ack lost: back down, longer wait
+	void gqtor_ack_rung_fix();                                  // GQTOR_ACK_RUNG: an OFDM short ack moves gqtor_peer_rung_ off the floor
+	int gqtor_low_ofdm();                                       // the lowest agreed OFDM rung (0: none)
 	bool gqtor_ackmf_fast();                                    // GQTOR_ACKMF_FAST: an acknowledging end at M-FSK imposes no floor timing   // the peer burst's SNR -> our rung advice
 	int gqtor_eff_window();            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
 	void gqtor_qrt();                        // QRT on a GQTor link, one try: the QRT burst, then wait for the peer's acknowledgement (EV_GQTOR_TX -3)

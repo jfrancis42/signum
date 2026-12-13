@@ -1505,6 +1505,9 @@ void P2Station::gqtor_rx_poll()
 			// crash, and since acks carry no advice back up it acked at M-FSK, with floor timing on both ends, for the
 			// rest of the link (simulator, noisy urban 25 dB: 5 of 8 links, 100-190 s of 200 at the floor). The
 			// sender's own drop to the floor already waits for a second missed reply.
+			// A/B 2026-12-13, 25 dB, 16 paired seeds: noisy urban +271 +/- 516 cpm, NVIS -502 +/- 410, clean 14 dB +132
+			// +/- 186 (n 4). It holds the first loss (22 times in 32 links) but the second still sends that end to the
+			// floor, and nothing raises it again. Not adopted (off by default).
 			{ static const bool floor2 = [] { const char *e = std::getenv("GQTOR_FLOOR2"); return e && std::atoi(e) != 0; }();
 			  if (gqtor_floor_fail_at_ == 0 || gqtor_last_sent_ > gqtor_floor_fail_at_) { gqtor_floor_fails_++; gqtor_floor_fail_at_ = n_; }
 			  if (floor2 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0 && gqtor_floor_fails_ < 2) {

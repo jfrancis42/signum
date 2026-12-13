@@ -1251,6 +1251,12 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   the data goes at OFDM, and the peer was heard within 30 s at 4 dB or better. Results on 8 seeds: noisy urban
   −640 ± 478 cpm (−32 %, 3 of 8 better), NVIS +933 ± 633 (+29 %, 5 of 8 better), clean 14 dB −53 ± 134. The two
   channels pull opposite ways, each by less than 1.5 standard errors. Off.
+- **Measured, not adopted: into the M-FSK floor only on the second lost peer burst in a row
+  (`GQTOR_FLOOR2=1`, 2026-12-13).** One short ack lost to a static crash advised the acknowledging end from
+  the lowest OFDM level into the floor. With the switch the first loss is held (it fired 22 times in 32 links),
+  but the second loss still sends that end to the floor (noisy urban 4 of 16 links against 5 of 16) and
+  nothing raises it again. Noisy urban +271 ± 516 cpm (9 of 16 better), NVIS −502 ± 410 (5 of 16), clean
+  14 dB +132 ± 186. Off. What remains to fix is the way back up, not the first step down.
 - **Measured, not adopted: a watchdog reset goes to the lowest OFDM level first, not the
   M-FSK floor (`GQTOR_WD_OFDM=1`, 2026-12-12).** In noisy urban 25 dB the sender spends
   about 27 % of a link at M-FSK levels after ~2.75 watchdog resets. With the peer last heard

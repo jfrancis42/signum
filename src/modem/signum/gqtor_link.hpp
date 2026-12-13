@@ -729,7 +729,7 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
 struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; int chased = 0; bool topk = false;
-                     long chirp_at = -1; };   // chirp_at: where the chirp (a single one, over the bar) begins in the buffer, -1 if none
+                     long chirp_at = -1; long corr_at = -1; };   // corr_at: where the best correlation (over the bar or not) lies   // chirp_at: where the chirp (a single one, over the bar) begins in the buffer, -1 if none
 
 // Memory ARQ (2026-12-06): the soft bits of blocks that failed, by rung, so a resend that fails alone can be
 // decoded summed with an earlier copy (P3's memory ARQ, the reason it held up under heavy static). One per link;
@@ -1122,6 +1122,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	if (chirp_forced_off() >= 0) { best = std::max(best, chirp_min()); bestoff = chirp_forced_off(); }   // a top-K retry
 	r.corr = best; r.id = ids.front();
 	r.chirp_at = best >= chirp_min() ? bestoff : -1;
+	r.corr_at = bestoff;
 	// A slow rung's burst starts with a chirp TRAIN (Framer::pre_reps): searched as one when such a rung is a
 	// candidate, and its blocks start after the whole train. A single chirp found inside a train is one of R.
 	int trainR = 1; for (int id : ids) trainR = std::max(trainR, fr.pre_reps(id));

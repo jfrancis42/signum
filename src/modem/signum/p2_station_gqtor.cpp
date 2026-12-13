@@ -1473,7 +1473,7 @@ void P2Station::gqtor_rx_poll()
 			  log("[gqtor] adapt: the peer's reply acknowledged nothing of our burst at probe rung " + std::to_string(gqtor_mode_) + ": a lost burst");
 			  gqtor_noack_loss();
 		  } }
-		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); }   // decoded something: not starved, not failing
+		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; gqtor_floor_fails_ = 0; gqtor_floor_fail_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); }   // decoded something: not starved, not failing
 		else if (relook_result) {}                     // the look again at a cut burst decoded nothing: no news (see cut_burst)
 		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()
 		         && ![this] { auto fsk = [](int id) { const auto *m = id ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
@@ -1498,6 +1498,17 @@ void P2Station::gqtor_rx_poll()
 			  if (hold > -1e8 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0
 			      && gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ < samples(30.0) && gqtor_rx_snr_db_ >= hold) {
 				  if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst lost, but its last decoded at " + std::to_string(int(gqtor_rx_snr_db_)) + " dB: advice held above the M-FSK floor");
+				  adv = from; } }
+			// GQTOR_FLOOR2 (2026-12-13): into the M-FSK floor only on the second peer burst in a row that we heard and
+			// could not decode (one counted per burst we sent between, as for the step below). A peer that only acks
+			// (the receiving end of a transfer) was advised from SL5 into the floor by ONE short ack lost to a static
+			// crash, and since acks carry no advice back up it acked at M-FSK, with floor timing on both ends, for the
+			// rest of the link (simulator, noisy urban 25 dB: 5 of 8 links, 100-190 s of 200 at the floor). The
+			// sender's own drop to the floor already waits for a second missed reply.
+			{ static const bool floor2 = [] { const char *e = std::getenv("GQTOR_FLOOR2"); return e && std::atoi(e) != 0; }();
+			  if (gqtor_floor_fail_at_ == 0 || gqtor_last_sent_ > gqtor_floor_fail_at_) { gqtor_floor_fails_++; gqtor_floor_fail_at_ = n_; }
+			  if (floor2 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0 && gqtor_floor_fails_ < 2) {
+				  if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst lost, the first in a row: advice held above the M-FSK floor (GQTOR_FLOOR2)");
 				  adv = from; } }
 			// One step per advice the peer could have heard: a further step only once we have sent a burst since the
 			// last one. Several looks at one burst (the capture cap, the burst's end) and the peer's next burst, sent

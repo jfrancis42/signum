@@ -531,6 +531,8 @@ public:
 	// re-cut at a new rung can never be taken for an old one (that corrupted text under flutter, 2026-12-05).
 	uint32_t gqtor_tx_off_ = 0;              // stream offset of gqtor_tx_pending_[0] (the oldest unacked byte)
 	uint32_t gqtor_tx_hi_ = 0;               // highest stream offset we have ever put in a frame (bounds a valid ack)
+	int gqtor_floor_fails_ = 0;              // GQTOR_FLOOR2: peer bursts heard, not decoded, since the last decode (one per burst we sent between)
+	int64_t gqtor_floor_fail_at_ = 0;        // GQTOR_FLOOR2: when the last one was counted
 	bool gqtor_wd_waited_ = false;           // GQTOR_WD_WAIT: the watchdog is due and waiting for a reply that may be on its way
 	bool gqtor_poll_launch_ = false;          // the burst decode in flight was a floor-rung timed look, not a burst end
 	int64_t gqtor_blank_base_ = -1; int gqtor_blank_looks_ = 0;   // GQTOR_BLANK_ROTATE: the window start of the last look, and how many looks began there

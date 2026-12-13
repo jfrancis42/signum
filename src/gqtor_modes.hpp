@@ -266,6 +266,37 @@ inline int clip_top_bits()
 	}();
 	return t;
 }
+// GQTOR_CLIPHI=<dB> (hiphy, 2026-12-13; 0 = off): clip the 64- and 256-QAM rungs too, at this many dB over the
+// RMS. Alone it gained little (2026-12-05); with the receiver cancelling the clipping noise (GQTOR_CNC) the peaks
+// come down without the distortion costing the decode. Both ends must agree (the advice below depends on it).
+inline double cliphi_db() { static const double v = [] { const char *e = std::getenv("GQTOR_CLIPHI"); return e ? std::atof(e) : 0.0; }(); return v; }
+// GQTOR_HPNEED=1 (hiphy, 2026-12-13): the OFDM rungs' "need" lowered by what the hiphy receiver gained at the 90 %
+// point on white noise (single blocks, noise against the peak; wip/snr-results/hiphy-2026-12-13.md): the LMMSE
+// channel estimate (GQTOR_CE), clipping-noise cancellation on the clipped rungs (GQTOR_CNC) and one long codeword
+// a block (GQTOR_LONGCW). Without it the advice would keep the link on the rung below a channel the faster one now
+// holds. Index as the tables below (SL1-SL4 slots, then SL5, SL6, SL7, SL7b, SL8 ... SL14). Both ends' advice uses
+// its own table, so a mixed pair only advises differently, it does not break.
+inline bool hpneed_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_HPNEED"); return e && std::atoi(e) != 0; }(); return v; }
+inline double hp_need_delta(int i)
+{
+	// measured gain at the 90 % point less ~0.2 dB (SL6, SL7b: not measured, set below their neighbours)
+	static const double d[] = {0, 0, 0, 0, /*SL5*/ 0.6, /*SL6*/ 0.4, /*SL7*/ 0.7, /*SL7b*/ 0.5, /*SL8*/ 0.6, /*SL9*/ 1.2,
+	                           /*SL10*/ 0.8, /*SL11*/ 0.2, /*SL12*/ 0.8, /*SL13*/ 0.7, /*SL14*/ 0.5};
+	return i >= 0 && i < int(sizeof d / sizeof d[0]) ? d[i] : 0.0;
+}
+inline double hp_hi_delta(int i)   // GQTOR_CLIPHI's further gain on SL10..SL14 (on top of hp_need_delta)
+{
+	// 64-QAM clipped at GQTOR_CLIPHI (7 dB) + CNC: SL10 / SL12 90 % points 3.0 dB lower; 256-QAM at CLIPHI + 1: SL14
+	// ~1.7 dB. SL11 and SL13 not measured: set below their neighbours.
+	static const double d[] = {/*SL10*/ 2.0, /*SL11*/ 1.5, /*SL12*/ 2.0, /*SL13*/ 1.0, /*SL14*/ 1.0};
+	return i >= 10 && i < 15 ? d[i - 10] : 0.0;
+}
+inline double hp_hi_off(int i)     // and how much nearer the peak it reads its SNR
+{
+	// peak-to-average fell 2.7 dB (64-QAM at 7 dB) and 2.1 dB (256-QAM at 8 dB): white-noise sweeps, PEP - avg at 90 %
+	static const double d[] = {/*SL10*/ 2.7, /*SL11*/ 2.7, /*SL12*/ 2.7, /*SL13*/ 2.1, /*SL14*/ 2.1};
+	return i >= 10 && i < 15 ? d[i - 10] : 0.0;
+}
 inline const RungSnr *rung_snr(int id)
 {
 	static const RungSnr t[] = {
@@ -310,7 +341,16 @@ inline const RungSnr *rung_snr(int id)
 	int i = ri;
 	if (mfsk_on() && i >= kMfRungs) i -= kMfRungs - 4;  // the tables below keep the four slots of SL1-SL4
 	if (i < 0 || i >= int(sizeof t / sizeof t[0])) return nullptr;
-	if (i < int(sizeof tc / sizeof tc[0]) && registry()[size_t(ri)].carriers >= 8 && registry()[size_t(ri)].bits <= clip_top_bits()) return &tc[i];
+	const bool clipped = i < int(sizeof tc / sizeof tc[0]) && registry()[size_t(ri)].carriers >= 8 && registry()[size_t(ri)].bits <= clip_top_bits();
+	if (hpneed_on()) {   // GQTOR_HPNEED: the same tables, each need lowered by hp_need_delta
+		static const std::vector<RungSnr> th = [] { std::vector<RungSnr> v(std::begin(t), std::end(t)); for (size_t j = 0; j < v.size(); j++) if (v[j].need_db < 90) v[j].need_db -= hp_need_delta(int(j)); return v; }();
+		static const std::vector<RungSnr> tch = [] { std::vector<RungSnr> v(std::begin(tc), std::end(tc)); for (size_t j = 0; j < v.size(); j++) if (v[j].need_db < 90) v[j].need_db -= hp_need_delta(int(j)); return v; }();
+		// the 64/256-QAM rungs clipped by GQTOR_CLIPHI: more average power at the same peak, so they read their SNR
+		// nearer the peak (offset) and need less again (hp_hi_delta)
+		static const std::vector<RungSnr> thc = [] { std::vector<RungSnr> v = th; if (cliphi_db() > 0) for (size_t j = 10; j < v.size(); j++) { v[j].need_db -= hp_hi_delta(int(j)); v[j].offset_db -= hp_hi_off(int(j)); } return v; }();
+		return clipped ? &tch[size_t(i)] : &thc[size_t(i)];
+	}
+	if (clipped) return &tc[i];
 	return &t[i];
 }
 // The fastest rung in `ids` that a block measured at `snr_db` on rung `at` says the channel will hold, with

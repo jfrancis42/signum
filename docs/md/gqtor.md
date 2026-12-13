@@ -1287,6 +1287,37 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   the data goes at OFDM, and the peer was heard within 30 s at 4 dB or better. Results on 8 seeds: noisy urban
   −640 ± 478 cpm (−32 %, 3 of 8 better), NVIS +933 ± 633 (+29 %, 5 of 8 better), clean 14 dB −53 ± 134. The two
   channels pull opposite ways, each by less than 1.5 standard errors. Off.
+- **Adopted: an acknowledgement at an OFDM level takes the peer's level off the floor (`GQTOR_ACK_RUNG`,
+  2026-12-13).** A station keeps the level its peer last sent at, to try first and to time its listening. A short
+  acknowledgement is not a level, so it never changed that record. When the acknowledging end came back from the
+  M-FSK floor and acked with short OFDM frames again, the data sender still had it on record at the floor for the
+  rest of the link. It kept floor timing: looks over a whole floor block, a quarter block plus 3 s more in every
+  listen. And it never saw a lost OFDM ack as lost. In the earlier heavy-static logs the data sender ran 452 looks
+  sized for the floor while both ends were at OFDM levels. Now a decoded short OFDM ack moves the record to the level
+  we advise (or the lowest OFDM level). Simulator, 25 dB, 32 paired seeds per channel: noisy urban +206 ± 310 cpm
+  (+11 %, 17 of 32 better), NVIS +376 ± 269 (+16 %, 22 of 32), clean 14 dB +33 ± 85 (12 seeds). Positive on both
+  channels, but neither result is outside the spread. It is on for correctness: the level on record is now the
+  peer's real one. `GQTOR_ACK_RUNG=0`: off.
+- **Why the acknowledging end could not leave the floor (2026-12-13, simulator logs).** In 50 heavy-static links the
+  acknowledging end was advised into the floor 14 times, and then acked at MF5 for about 185 s of 200. The data sender
+  set that advice on one lost short ack. Each case came right after a short ack that measured 0 to 3.7 dB, or at
+  link-up before any measurement. The static hold (4 dB) did not apply: a short ACK frame measures lower than data
+  bursts (median 2.2 dB on noisy urban and 4.4 dB on NVIS, against 6.0 and 5.3 dB for data on the same links), and
+  about one short ack in 20 is heard but lost. `GQTOR_ACK_ADV` did bring the end back in every link where it acted,
+  but the data sender kept floor timing (see `GQTOR_ACK_RUNG` above). And with 6 seeds, of which it acted in 2, the
+  measured loss was the spread between seeds.
+- **Measured, not adopted: the acknowledging end probes its way back up from the floor (`GQTOR_ACK_UP=<n>`,
+  2026-12-13).** After *n* M-FSK acks in a row (2 at first), the data sender advises the lowest OFDM level again. Three
+  OFDM acks confirm the move. A lost one sends the end back and doubles *n*, up to 16. With `GQTOR_ACK_RUNG` on, on 16
+  seeds: noisy urban −135 ± 471 cpm, NVIS +280 ± 369, clean 14 dB +2,708 ± 1,983 (6 seeds). It probed only 6 times in
+  31 links, and 2 of 5 probes on noisy urban lost an OFDM ack within 30 s. Off.
+- **Measured, not adopted: an acknowledging end is not advised into the floor while its short acks get through
+  (`GQTOR_ACK_HOLD=1`, 2026-12-13).** It holds a lost short ack when one was decoded within 30 s, or at link-up. It
+  held 4 losses in 2 noisy urban links, and its arm had no drop into the floor mid-link (5 in the two other arms). The
+  link-up case did not act in the test: a condition required a decode the ANSWER does not record. That was fixed
+  afterwards and has not been re-measured. It acted too rarely to measure throughput: noisy urban −107 ± 531 cpm. On
+  NVIS and clean 14 dB it never acted, so its +1,055 ± 384 and −969 ± 677 there are only the spread between two arms
+  running the same code. Off; worth re-testing with the link-up fix.
 - **Measured, not adopted: into the M-FSK floor only on the second lost peer burst in a row
   (`GQTOR_FLOOR2=1`, 2026-12-13).** One short ack lost to a static crash advised the acknowledging end from
   the lowest OFDM level into the floor. With the switch the first loss is held (it fired 22 times in 32 links),

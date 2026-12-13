@@ -11,7 +11,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   to its decode fell from about 1.4 s to 0.2–0.4 s (median), and throughput rose
   28 % on noisy urban and 51 % on NVIS at 25 dB and 10 % on a clean 14 dB channel.
   `GQTOR_OFDM_FIRST=0` restores the old order.
-
+- **GQTor under heavy static: the data sender no longer keeps M-FSK floor timing after
+  the acknowledging end has come back to OFDM acknowledgements.** A short acknowledgement
+  now updates the level the sender has on record for its peer. In the simulator, at 25 dB,
+  on 32 seeds per channel: noisy urban +11 %, NVIS +16 %. Neither gain is outside the
+  run-to-run spread. Clean channels unchanged. `GQTOR_ACK_RUNG=0` turns it off.
 - **GQTor: a deeper M-FSK floor (about 2 dB at MF1), and a new floor waveform.**
   The M-FSK levels now use an error-correcting code whose symbols are the tones
   themselves (a code over GF(16)) instead of a binary code, and the receiver now

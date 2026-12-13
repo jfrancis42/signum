@@ -616,9 +616,13 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 // 2026-12-13 baseline and GQTOR_ACK_ADV logs (simulator, 25 dB): 452 looks sized for the floor on the data sender
 // while both ends' rungs were OFDM, against 1,084 with an end really at the floor. Its new rung: our advice, if
 // that is an OFDM rung, else the lowest OFDM rung.
+// A/B (simulator, 25 dB, 32 paired seeds per channel, 2 batches; clean 14 dB 18): noisy urban +206 +/- 310 cpm (+11 %,
+// 17 of 32 better), NVIS +376 +/- 269 (+16 %, 22 of 32), clean 14 dB +33 +/- 85 on 12 seeds (-843 +/- 1380 on 18 with
+// one run that lost its link before the switch acted). Positive on both static channels, neither beyond the spread;
+// on by default as a correctness fix (the rung on record is the peer's real one). GQTOR_ACK_RUNG=0: off.
 void P2Station::gqtor_ack_rung_fix()
 {
-	static const bool on = [] { const char *e = std::getenv("GQTOR_ACK_RUNG"); return e && std::atoi(e) != 0; }();
+	static const bool on = [] { const char *e = std::getenv("GQTOR_ACK_RUNG"); return !e || std::atoi(e) != 0; }();
 	if (!on || !gqtor_auto() || signum::gqtor::mf_number(gqtor_peer_rung_) == 0) return;
 	const bool adv_ok = gqtor_rx_advice_ > 0 && !signum::gqtor::mf_number(gqtor_rx_advice_)
 	                    && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), gqtor_rx_advice_) != gqtor_agreed_.end();
@@ -650,6 +654,10 @@ int P2Station::gqtor_low_ofdm()
 // acks at most. Only while the peer has sent no data for 30 s and our own data goes at an OFDM rung (at the floor
 // the peer's acks follow our rung anyway). Unlike GQTOR_ACK_ADV (one ack, no hysteresis), the probe also points
 // gqtor_peer_rung_ at the OFDM rung, so floor timing ends on our side at once and a lost OFDM ack is seen as one.
+// A/B (with GQTOR_ACK_RUNG, 16 paired seeds, 25 dB): noisy urban -135 +/- 471 cpm (8 of 15 better), NVIS +280 +/- 369,
+// clean 14 dB +2,708 +/- 1,983 (6 seeds). It probed 6 times in 31 links; 2 of the 5 noisy urban probes lost an OFDM ack
+// within 30 s and went back. Not adopted (off): too rare to measure, and under heavy static the short OFDM ack is lost
+// often enough that a probe pays for itself only sometimes.
 void P2Station::gqtor_ack_up(const signum::gqtor::DecodedBurst &br)
 {
 	static const int n0 = [] { const char *e = std::getenv("GQTOR_ACK_UP"); return e ? std::max(0, std::atoi(e)) : 0; }();
@@ -1596,10 +1604,15 @@ void P2Station::gqtor_rx_poll()
 			// NVIS against 6.0 and 5.3 for the data bursts of the same links), so it let one lost ack in ~20 (7 heard and
 			// lost against 153 decoded, noisy urban) advise the peer to ack at MF5. Every such case in 48 links came
 			// right after a short ack read 0-3.7 dB, or before any measurement (the link's first ack).
+			// A/B (with GQTOR_ACK_RUNG, 16 paired seeds, 25 dB): it held 4 mid-link losses in 2 noisy urban links and the
+			// hold arm had no mid-link drop into the floor (off/ACK_RUNG arms: 5), but the link-up case never held (it then
+			// also required gqtor_last_decode_, which the ANSWER does not set: fixed after the test, not re-measured).
+			// Throughput unmeasurable at that rate (noisy urban -107 +/- 531; NVIS and clean, where it never acted, +1,055
+			// +/- 384 and -969 +/- 677: the spread between two arms running the same code). Off.
 			{ static const bool ack_hold = [] { const char *e = std::getenv("GQTOR_ACK_HOLD"); return e && std::atoi(e) != 0; }();
 			  const bool acks_only = gqtor_peer_data_at_ == 0 || n_ - gqtor_peer_data_at_ > samples(30.0);
 			  const bool acks_get_through = gqtor_short_ack_at_ != 0 && n_ - gqtor_short_ack_at_ < samples(30.0);
-			  const bool unmeasured = gqtor_rx_snr_at_ == 0 && gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ < samples(30.0);
+			  const bool unmeasured = gqtor_rx_snr_at_ == 0;   // (the ANSWER does not set gqtor_last_decode_: requiring it missed every link-up case)
 			  if (ack_hold && !probe_fail && acks_only && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0
 			      && (acks_get_through || unmeasured)) {
 				  if (adv != gqtor_rx_advice_) log(std::string("[gqtor] peer's ack lost, but ") + (acks_get_through ? "its OFDM acks are getting through" : "not yet measured") + ": advice held above the M-FSK floor (ACK_HOLD)");

@@ -1294,6 +1294,13 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
 
   The throughput gain is inside the spread; the change is kept because it reaches the same
   decisions with less work, which matters most on a slow machine such as a Raspberry Pi.
+- **Measured, not adopted: no second pass over the raw audio (`GQTOR_RAW_PASS=0`, 2026-12-13).**
+  When nothing decodes on the static-suppressed audio, every level is tried again on the audio
+  as it was. In the replay that pass decoded no block in about 2,000 tries (~40 % of the OFDM
+  decodes left after the gate above), and skipping it changed no decision on 228 windows; on
+  live links it still mattered: NVIS 25 dB 4,511 → 3,251 cpm (−1,260 ± 498, better on 4 of
+  16 seeds), noisy urban +335 ± 522 (9 of 16). Off: a replay of a few stations is not enough to
+  call a decode path dead.
 - **Adopted: the sender measures the peer's S/N from its acknowledgements (2026-12-12).**
   Short ACK frames returned before their S/N was recorded, so on a one-way transfer the
   sending end never knew how well it heard the peer, and the static hold above never

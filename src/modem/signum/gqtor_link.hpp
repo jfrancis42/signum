@@ -1271,7 +1271,9 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		return rho_gate > 0 && pr >= 0 && pr < rho_gate;
 	};
 	// GQTOR_RAW_PASS=0 (2026-12-13, A/B; default 1 = as before): no second pass over the audio as it was before the static
-	// suppressor. In 4 heavy-static links replayed it decoded no block in ~2,000 tries, ~40 % of the OFDM tries left.
+	// suppressor. In 4 heavy-static stations replayed it decoded no block in ~2,000 tries, ~40 % of the OFDM tries left,
+	// but on live links it is needed: A/B (16 paired seeds, 25 dB) noisy urban +335 +/- 522 cpm, NVIS -1,260 +/- 498
+	// (-28 %, 4 of 16 better). Not adopted.
 	static const bool raw_pass = [] { const char *e = std::getenv("GQTOR_RAW_PASS"); return !e || std::atoi(e) != 0; }();
 	ProfStage pdec(5);
 	for (int pass = 0; pass < (nblank > 0 && raw_pass ? 2 : 1); pass++) {

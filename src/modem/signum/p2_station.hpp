@@ -2884,6 +2884,23 @@ private:
 		return (cfg_.realtime || !sim_late) && !std::getenv("P3_LATE_LOOK") ? kP3Launch + 0.004 : 0.92;
 	}
 	void on_p3(int64_t ref, int step);
+	// Fix 286: the caller's look for the callee's first P3 packet after `fails` failed looks: the timing
+	// search's half-width in us (EV_P3_LAUNCH's arg). The looks sit on the lattice of the callee's B1 as
+	// we matched it, and searched +-2 ms: a B1 whose start was misread was never re-acquired. Simulator,
+	// polar flutter 25 dB (about 1 link in 100): the B1 start came out 14-20 ms early (measured against the
+	// recordings: 14.4, 15.6, 19.8 ms in three stalled links, healthy links within +-0.5 ms; the cause,
+	// one carrier's first pulses in a fade, is fix 286b in match_words); every packet the callee sent after
+	// that, at every level, missed the search window (SL4 sync pinned at the window's edge, SL5 header
+	// 0.1-0.2, while the same packets decode offline at the right slot) until the set-up timeout,
+	// "connected, nothing delivered". Now each failed look widens the next one by 5 ms up to +-30 ms
+	// (fix 219's coarse-then-fine search, the bench's largest slips), and a packet decoded there sets the
+	// lattice (p3_slot). Receive-only: what we send and when is unchanged. P3_SU_WIDEN=0: off (+-2 ms).
+	int p3_su_search_us(int fails) const
+	{
+		static const bool off = std::getenv("P3_SU_WIDEN") && std::atoi(std::getenv("P3_SU_WIDEN")) == 0;
+		if (off || fails < 1) return 2000;
+		return std::min(kP3SearchMaxUs, 2000 + 5000 * fails);
+	}
 
 	// ---- receiving ---------------------------------------------------------
 	// Received data field -> text. `status` = the packet's plain status byte

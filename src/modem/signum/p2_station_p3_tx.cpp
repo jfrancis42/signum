@@ -922,7 +922,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 						if (rr.ok && (rr.info[p3::kDataBytes] & 3) == mq_cnt) { r.r = rr; r.ok = true; r.marq = int(st.size()) + 1; }
 					}
 				}
-				if (p3_diag()) std::fprintf(stderr, "P3 diag: SL5 %s, sync %.2f ms from the slot, header %.3f\n", r.ok ? "ok" : "failed", (sy.s5.tb - base) / fs * 1000.0, sy.s5.hb.score);
+				if (p3_diag()) std::fprintf(stderr, "P3 diag: SL5 %s, sync %.2f ms from the slot, header %.3f (slot %.4f s)\n", r.ok ? "ok" : "failed", (sy.s5.tb - base) / fs * 1000.0, sy.s5.hb.score, (double(a) + base) / fs - 0.8 * p3::kT);
 				return r;
 			}
 			const bool want = l == mq_lv && !std::getenv("P3_NO_MARQ");
@@ -945,7 +945,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 					}
 				}
 			}
-			if (p3_diag()) std::fprintf(stderr, "P3 diag: SL%d %s, sync %.2f ms from the slot, fit %.3f\n", l, q.ok ? "ok" : "failed", (sy.s.t - base) / fs * 1000.0, sy.s.r);
+			if (p3_diag()) std::fprintf(stderr, "P3 diag: SL%d %s, sync %.2f ms from the slot, fit %.3f (slot %.4f s)\n", l, q.ok ? "ok" : "failed", (sy.s.t - base) / fs * 1000.0, sy.s.r, (double(a) + base) / fs - 0.8 * p3::kT);
 			if (!q.ok) return r;
 			r.ok = true;
 			r.agree = q.agree;
@@ -1076,6 +1076,7 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 					}
 				}
 				if (seen > 0 && double(good) / seen > diag_frac) { diag_frac = double(good) / seen; diag_raw = raw; diag_o = o; diag_swap = swap; diag_seen = seen; }
+				if (p3_diag() && seen >= int(1.3 * n) && good >= int(0.85 * seen)) std::fprintf(stderr, "P3 diag: words pass: o %d swap %d frac %.3f start %.4f (c %.4f %.4f) exp %.4f\n", o, swap, double(good) / seen, (d.start + o * T_) / cfg_.fs, d.c[0] / cfg_.fs, d.c[1] / cfg_.fs, double(exp) / cfg_.fs);
 				if (seen >= int(1.3 * n) && good >= int(0.85 * seen) && double(good) / seen > best_frac) {
 					best_frac = double(good) / seen; best_start = d.start + o * T_; best_bias = bias;
 				}
@@ -1092,17 +1093,31 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	// timing is tried taken from the other's, half a pulse later or earlier.
 	// P3_SETUP_NO_REALIGN=1: off.
 	const double stag = d0.c[1] - d0.c[0];
-	if (best_frac <= 0 && std::fabs(stag) > 1.25 * T_ && !std::getenv("P3_SETUP_NO_REALIGN")) {
-		for (int k = 0; k < 4 && best_frac <= 0; k++) {
+	// Fix 286b: also when the words already matched with the carriers that far apart. One carrier pulses off
+	// lets about 85 % of the nibbles fit (the other carrier's all, the B1 pattern's own shifted ones), just over
+	// the bar, and the start then comes from the wrong carrier: simulator, polar flutter 25 dB, the stalled
+	// links' B1 taken 14-20 ms early (the low carrier's first two pulses in a fade: first centres 1.5 pulses
+	// apart: INFERRED from a Python copy of the timing code run on the recording, not seen in this code's log;
+	// it never fired in the 2026-12-13 A/B, so its effect is unmeasured). The realigned timings are scored too
+	// and the best fit wins.
+	// P3_SU_REALIGN=0: only when nothing matched (as before).
+	static const bool realign_all = !(std::getenv("P3_SU_REALIGN") && std::atoi(std::getenv("P3_SU_REALIGN")) == 0);
+	const double direct_frac = best_frac, direct_start = best_start;
+	if ((best_frac <= 0 || realign_all) && std::fabs(stag) > 1.25 * T_ && !std::getenv("P3_SETUP_NO_REALIGN")) {
+		for (int k = 0; k < 4 && (best_frac <= 0 || realign_all); k++) {
 			const double h = (k & 1 ? -0.5 : 0.5) * T_;
 			double cc[2] = {d0.c[0], d0.c[1]};
 			if (k < 2) cc[1] = d0.c[0] + h; else cc[0] = d0.c[1] - h;
 			const Demod d2 = demod_cs(exp - samples(0.04), to_x, n + 2, nullptr, cc, afc_);
 			if (!d2.ok) continue;
+			const double before = best_frac;
 			score(d2);
-			if (best_frac > 0) log("P3: set-up words matched with the " + std::string(k < 2 ? "high" : "low") + " carrier's timing taken from the other's (" +
-			                       std::to_string(stag) + " samples apart; fix 235)");
+			if (best_frac > before && direct_frac <= 0) log("P3: set-up words matched with the " + std::string(k < 2 ? "high" : "low") + " carrier's timing taken from the other's (" +
+			                                                std::to_string(stag) + " samples apart; fix 235)");
 		}
+		if (direct_frac > 0 && best_start != direct_start)
+			log("P3: set-up words fit better with one carrier's timing taken from the other's (" + std::to_string(stag) + " samples apart): start moved " +
+			    std::to_string(1000.0 * (best_start - direct_start) / cfg_.fs) + " ms (fix 286b)");
 	}
 	if (best_frac <= 0) {
 		// Fix 257: a burst whose words heard so far all fit, too few of them heard yet (it began late:

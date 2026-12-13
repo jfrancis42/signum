@@ -678,6 +678,10 @@ void P2Station::on_p3(int64_t ref, int step)
 		}
 		if (late_b1 || match_words(ref + samples(kP3CalleeReply), p3::kSetupB1, 24, st)) {
 			misses_ = 0; p3_b1_prev_ = -1;
+			// Test hook (fix 286): P3_TEST_B1_SHIFT_MS=x, the callee's B1 taken x ms from where it matched (the
+			// flutter stalls: B1 read 14-20 ms early), so the looks for its first packet sit off its lattice.
+			if (const char *e = std::getenv("P3_TEST_B1_SHIFT_MS")) { st += std::atof(e) * cfg_.fs / 1000.0; log("test: B1 taken " + std::string(e) + " ms from where it matched"); }
+			if (p3_diag()) std::fprintf(stderr, "P3 diag: B1 at %.4f s, %.2f ms from where expected (A1 %.4f s)\n", st / cfg_.fs, (st - double(ref + samples(kP3CalleeReply))) / cfg_.fs * 1000.0, double(ref) / cfg_.fs);
 			p3_bk_rx(int64_t(st), "B1");
 			p3_rx_level_ = letter_level(level_letter(cfg_.p3_level));
 			send_cs(level_letter(cfg_.p3_level), reply_at(int64_t(st), false));
@@ -801,7 +805,7 @@ void P2Station::on_p3(int64_t ref, int step)
 				log("P3: set-up: still no packet, T, now expecting level " + std::to_string(p3_rx_level_));
 			}
 			send_cs(su_letter_, reply_at(ref, false));          // the same CS = send it again
-			schedule(ref + cyc + samples(kP3Launch), EV_P3_LAUNCH, ref + cyc, 2000);
+			schedule(ref + cyc + samples(kP3Launch), EV_P3_LAUNCH, ref + cyc, p3_su_search_us(su_fail_));   // fix 286
 			schedule(ref + cyc + samples(p3_su_look()), EV_P3, ref + cyc, 1);
 		}
 		return;

@@ -29,6 +29,28 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   about half a second sooner. In the simulator under heavy static: noisy urban +18 %,
   NVIS +19 %, residential +43 % (wide spread); clean channels unchanged.
   `GQTOR_PAR=1` turns it off.
+**Fixed**
+- **P3 set-up under fast fading: the caller never decoding the called station's first packets (fix 286).**
+  About 1 P3 link in 100 on a polar-flutter channel connected and then delivered nothing until the 2-minute
+  set-up timeout. The caller places its looks for the called station's first P3 packet from where the called
+  station's B1 burst began, and searched only ±2 ms around that. When the low carrier's first pulses of the B1
+  were in a fade, the caller found that carrier's first pulse two pulses late; the B1 words still matched
+  (about 85 % of them fit, just over the bar) and the burst's start was taken 14–20 ms early (measured from the
+  recordings: three stalled links, 14.4, 15.6 and 19.8 ms; healthy links within ±0.5 ms). Every packet the
+  called station sent after that, at every speed level, lay outside the search, and both ends stepped down to
+  level 1 for nothing. Two receive-side changes: (a) when the two carriers' first pulses are found more than
+  1.25 pulses apart, the B1 words are also scored with each carrier's timing taken from the other's (fix 235's
+  realignment, until now tried only when nothing matched) and the best fit sets the start
+  (`P3_SU_REALIGN=0`: off; the cause is reconstructed from the recordings, and this change did not fire in
+  the links run so far, so its effect is not yet measured); (b) each failed look for the first packet widens the next look's timing search by
+  5 ms, up to ±30 ms (fix 219's search), so any misplaced start is found again (`P3_SU_WIDEN=0`: off). What
+  Signum transmits, and when, is unchanged; P1, P2 and P3 stay compatible with SCS modems. Measured: with the B1 start
+  forced 15 ms early (test hook `P3_TEST_B1_SHIFT_MS=-15`, polar flutter 25 dB, −100 Hz), every link of the
+  old code stalled and every link with the fix delivered; against the SCS emulator, a B1 taken 14 ms early
+  set up in 8 s with the fix and only at level 1, 24 s later, without it; unshifted and 12 ms late links
+  unchanged. The natural stall rate (about 1 in 100) needs more links than were run to show the difference;
+  one stall with (b) alone was seen in 20 links, of another kind (B1 timing right, SL5 header 0.95 but not
+  decoded), and is still open.
 
 ## 2.2.0 (2026-12-12)
 

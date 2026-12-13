@@ -512,12 +512,14 @@ affiliated with or supported by him.
   never finish setting up, delivering nothing until they timed out
   (~2 minutes). The most common cause, the caller reading the called
   station's P3 accept as "P1 only", is fixed (receive side only; see
-  the [release history](docs/md/releases.md)). About 1 link in 100
-  still stalls in the same set-up: the caller decodes nothing from the
-  called station's first P3 packets and steps its receive level down
-  while the called station stays put. It affects every P3 link, Signum
-  to Signum and Signum to reference units alike, and is not yet seen
-  on the air.
+  the [release history](docs/md/releases.md)). The commonest remaining
+  stall, the caller taking the start of the called station's first
+  reply 14–20 ms early when one tone is fading and then never finding
+  its P3 packets, is fixed too (fix 286, receive side). A rarer stall,
+  where the caller times the reply correctly but still decodes none of
+  the called station's first P3 packets, remains under investigation.
+  It affects every P3 link, Signum to Signum and Signum to reference
+  units alike, and is not yet seen on the air.
 - **P3 calls on one bench radio pair.** On the air bench, P3 calls from
   an IC-7300 to an FT-817 connected and delivered nothing in 13 of 13
   runs one morning, then every line in 10 of the next 11, with nothing

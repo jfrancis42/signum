@@ -325,6 +325,7 @@ void P2Station::gqtor_adapt()
 			  if (lo == to || !in(lo)) break;
 			  to = lo;
 		  } }
+		to = gqtor_gp_pick(to);                          // GQTOR_GOODPUT: the rung below while it carries more
 		// Nothing of our own to send: we never miss an ack, so the loss cap never acts on us. Ack no faster than
 		// the rung the peer is sending at (the path is shared): when it has had to step down, our acks follow.
 		// Only while the peer is sending us data: its rung is otherwise the one its ANSWER came at (an M-FSK call
@@ -605,6 +606,16 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 		}
 	}
 	if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst at rung " + std::to_string(br.id) + ": median block SNR " + std::to_string(int(std::lround(lo))) + " dB -> advise rung " + std::to_string(adv));
+	// GQTOR_ADLOG=1 (link-adaptation study, 2026-12-13): one line per decoded data burst, for offline rung-occupancy and
+	// oracle analysis (wip/snr-results/adapt-2026-12-13.md). Log only.
+	{ static const bool adlog = std::getenv("GQTOR_ADLOG") != nullptr;
+	  if (adlog) {
+		  int last = -1, got = 0;
+		  for (const auto &d : br.blocks) if (d.ok && d.idx >= 0) { last = std::max(last, d.idx); got++; }
+		  const auto *rs = signum::gqtor::rung_snr(br.id);
+		  char b[256]; std::snprintf(b, sizeof b, "[adlog] rx id %d ok %d last %d snr %.2f min %.2f chan %.2f adv %d steady %d blank %d", br.id, got, last, lo, v.front(), rs ? lo + rs->offset_db : -99.0, adv, int(gqtor_steady_), br.blanked > 0 ? 1 : 0);
+		  log(b);
+	  } }
 	gqtor_rx_advice_ = adv;
 }
 
@@ -630,6 +641,82 @@ void P2Station::gqtor_ack_rung_fix()
 	if (to == 0) return;
 	log("[gqtor] an OFDM ack from the peer: its rung " + std::to_string(gqtor_peer_rung_) + " -> " + std::to_string(to) + " (off the floor, ACK_RUNG)");
 	gqtor_peer_rung_ = to;
+}
+
+// GQTOR_GOODPUT=1 (2026-12-13, link adaptation; A/B in wip/snr-results/adapt-2026-12-13.md). The advice is read from
+// the S/N of the blocks that DECODED, so under static crashes or fast fading it names a rung on which most frames are
+// lost: in the baseline links (simulator, 25 dB) the sender's frames got through at SL7 23 % against SL6 80 % on noisy
+// urban, at SL9 18 % against SL8 52 % on residential, at SL9 49 % against SL8 100 % on polar flutter, so the rung below
+// the advice would have carried more. The sender now counts, per OFDM rung, how many of the data frames it sent were
+// acknowledged (or held by the peer, selective repeat), with the counts halving every GQTOR_GP_HL seconds (default 30),
+// and sends one rung lower (repeatedly) while that rung's rate times its frame success beats the chosen rung's by 10 %.
+// A rung below with too few frames on record is assumed to get half of the chosen rung's losses through. Sender only,
+// nothing on the air changes; it never moves into the M-FSK floor (that stays with the advice and the watchdog).
+static bool gp_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_GOODPUT"); return e && std::atoi(e) != 0; }(); return on; }
+static double gp_hl() { static const double h = [] { const char *e = std::getenv("GQTOR_GP_HL"); return e ? std::max(1.0, std::atof(e)) : 30.0; }(); return h; }
+static double gp_min() { static const double m = [] { const char *e = std::getenv("GQTOR_GP_MIN"); return e ? std::max(1.0, std::atof(e)) : 4.0; }(); return m; }
+
+double P2Station::gqtor_gp_rate(int id)
+{
+	const int k = gqtor_fr_.info_bits(id), body = gqtor_fr_.frame_body(id);
+	if (k <= 0 || body <= 0) return 0;
+	return double(gq_frame_bytes(id, k) - kGqHdr) / double(body);
+}
+
+double P2Station::gqtor_gp_est(int id, double &n)
+{
+	n = 0;
+	if (id <= 0 || id >= 64) return 1.0;
+	GqGp &g = gqtor_gp_[size_t(id)];
+	if (g.at != 0) { const double f = std::exp2(-double(n_ - g.at) / double(samples(gp_hl()))); g.n *= f; g.ok *= f; g.at = n_; }
+	n = g.n;
+	return (g.ok + 0.5) / (g.n + 1.0);
+}
+
+void P2Station::gqtor_gp_eval(bool reply)
+{
+	if (!gqtor_gp_open_) return;
+	gqtor_gp_open_ = false;
+	const int id = gqtor_gp_rung_;
+	if (id <= 0 || id >= 64 || gqtor_gp_frames_.empty()) return;
+	std::vector<std::pair<uint32_t, uint32_t>> sk;            // the frames the peer holds past its ack
+	{ uint32_t o = gqtor_tx_off_; for (int x : gqtor_sent_len_) { const uint32_t L = uint32_t(gq_len(x)); if (x & kGqSacked) sk.push_back({o, o + L}); o += L; } }
+	int held = 0;
+	for (const auto &f : gqtor_gp_frames_) {
+		if (int32_t(f.second - gqtor_tx_off_) <= 0) { held++; continue; }
+		for (const auto &s : sk) if (int32_t(f.first - s.first) >= 0 && int32_t(s.second - f.second) >= 0) { held++; break; }
+	}
+	double n; gqtor_gp_est(id, n);                              // decays the record to now
+	GqGp &g = gqtor_gp_[size_t(id)];
+	g.n += double(gqtor_gp_frames_.size()); g.ok += held; g.at = n_;
+	static const bool adlog = std::getenv("GQTOR_ADLOG") != nullptr;
+	if (adlog) { char b[160]; std::snprintf(b, sizeof b, "[adlog] gp rung %d sent %d held %d (%s) record %.1f/%.1f", id, int(gqtor_gp_frames_.size()), held, reply ? "reply" : "timer", g.ok, g.n); log(b); }
+}
+
+int P2Station::gqtor_gp_pick(int to)
+{
+	if (!gp_on() || !gqtor_have_tx()) return to;
+	const auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	const int from = to;
+	for (int guard = 0; guard < 6; guard++) {
+		const int lo = signum::gqtor::next_rung(gqtor_ladder(), to, -1);
+		if (lo == to || fsk(lo) || fsk(to)) break;
+		double nt, nl;
+		const double st = gqtor_gp_est(to, nt);
+		if (nt < gp_min()) break;
+		double sl = gqtor_gp_est(lo, nl);
+		if (nl < gp_min()) sl = st + 0.5 * (1.0 - st);
+		sl = std::max(sl, st);
+		const double rt = gqtor_gp_rate(to), rl = gqtor_gp_rate(lo);
+		if (!(rl * sl > 1.1 * rt * st)) break;
+		to = lo;
+	}
+	if (to != from) {
+		double n; const double s = gqtor_gp_est(from, n);
+		char b[160]; std::snprintf(b, sizeof b, "[gqtor] adapt: rung %d gets %.0f %% of its frames through (%.0f on record): rung %d carries more (GOODPUT)", from, 100.0 * s, n, to);
+		log(b);
+	}
+	return to;
 }
 
 int P2Station::gqtor_low_ofdm()
@@ -898,6 +985,15 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	at = gqtor_tx_push(std::move(tb));
 	gqtor_last_sent_ = at;
 	gqtor_tx_at_ = at;
+	if (gp_on() && !sendf.empty() && txid == gqtor_mode_) {   // GQTOR_GOODPUT: this data burst's frames, counted at its reply
+		gqtor_gp_eval(true);                                     // (an earlier burst not yet counted: what is acked by now)
+		gqtor_gp_frames_.clear();
+		for (const auto &f : sendf) {
+			const uint32_t s0 = gqtor_tx_off_ + uint32_t(f.second);
+			gqtor_gp_frames_.push_back({s0, s0 + uint32_t(gq_len(gqtor_sent_len_[size_t(f.first)]))});
+		}
+		gqtor_gp_rung_ = txid; gqtor_gp_end_ = at + frame; gqtor_gp_open_ = true;
+	}
 	gqtor_tx_ack_ = gqtor_rx_off_; gqtor_tx_adv_ = gqtor_rx_advice_; gqtor_tx_data_ = !sendf.empty();
 	gqtor_lnak_until_ = 0;                         // a held late NAK: this burst says it
 	gqtor_waiting_ = !gqtor_sent_len_.empty();     // waiting for an ack only if we actually have data frames out
@@ -948,7 +1044,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	  if (ldbg) log("[gqtor] listendbg: mode " + std::to_string(gqtor_mode_) + " peer_rung " + std::to_string(gqtor_peer_rung_) + " frame " + std::to_string(double(frame) / cfg_.fs) + " s, reply_burst " + std::to_string(double(reply_burst) / cfg_.fs) + " s, listen " + std::to_string(double(listen) / cfg_.fs) + " s"); }
 	schedule(at + frame + listen, EV_GQTOR_TX, at, 0);   // ref = this burst's send time (stale timeouts ignored)
 	gqtor_busy_until_ = at + frame + listen;
-	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " off " + std::to_string(gqtor_tx_off_) + " ack " + std::to_string(gqtor_rx_off_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ")");
+	log("[gqtor] ARQ TX base " + std::to_string(gqtor_tx_base_) + " off " + std::to_string(gqtor_tx_off_) + " ack " + std::to_string(gqtor_rx_off_) + " (" + std::to_string(nf) + " frame(s), window " + std::to_string(W) + ") rung " + std::to_string(txid) + " data " + std::to_string(int(sendf.size())) + " dur " + std::to_string(double(frame) / cfg_.fs).substr(0, 5));
 }
 
 // The longest M-FSK floor block either end may be using: ours, the peer's last, and the next one down. An M-FSK floor
@@ -1549,6 +1645,8 @@ void P2Station::gqtor_rx_poll()
 				log("[gqtor] RX decoded: \"" + t + "\"");
 			}
 		}
+		// GQTOR_GOODPUT: the peer's reply to our last data burst says which of its frames got through
+		if (any && gqtor_conn_ && gqtor_gp_open_ && gqtor_snap_base_ + int64_t(br.consumed) > gqtor_gp_end_ + samples(0.3)) gqtor_gp_eval(true);
 		// A failed probe answered by the peer (2026-12-11; GQTOR_PROBE_NOPROG=0: off): the
 		// peer's reply to our burst at the probe rung acknowledged nothing new. It is a late NAK (the peer heard a
 		// burst it could not decode) with lower advice. The reply drives our next burst at once (gqtor_reply_or_defer

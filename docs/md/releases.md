@@ -3,6 +3,17 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+- **GQTor: the watchdog waits for a reply that may be on its way.** When a link
+  makes no progress for the watchdog's limit, the sender used to step down at
+  once, even with the peer's reply already on the air; it then keyed over that
+  reply and spent about 40 s on one exchange at the M-FSK floor. It now waits,
+  up to 10 s more, while the channel is busy, a heard burst is being decoded, or
+  its own burst ended under 2 s ago. In the simulator under heavy static
+  (25 dB) this gave noisy urban +15 % and NVIS and residential +2–3 %; small,
+  but in the same direction on every channel. `GQTOR_WD_WAIT=0` turns it off.
+
 ## 2.2.0 (2026-12-12)
 
 **GQTor under heavy static, and a deeper M-FSK floor.** In the simulator GQTor moves about 30 % more text on NVIS

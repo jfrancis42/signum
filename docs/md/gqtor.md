@@ -1153,6 +1153,13 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   applied there (0 of 33 cases in the simulator). Throughput measured neutral (noisy urban
   +90 ± 332, NVIS +339 ± 445 cpm, 12 paired seeds); kept for correctness
   (`GQTOR_ACK_SNR=0`: off).
+- **Adopted: the watchdog waits for a reply that may be on its way (`GQTOR_WD_WAIT`,
+  2026-12-12).** A quarter of the watchdog resets under heavy static fired with the peer's
+  reply in the air or starting within 1 s; the sender dropped to the M-FSK floor and keyed
+  over the reply. It now waits up to 10 s more while the channel is busy, a heard burst is
+  being decoded, or its own burst ended under 2 s ago. 72 paired links at 25 dB: noisy
+  urban +293 ± 282 cpm (22 of 36 better), NVIS +98 ± 305, residential +102 ± 1419; 14
+  resets avoided. On by default (`GQTOR_WD_WAIT=0`: off).
 - **Measured, not adopted: a watchdog reset goes to the lowest OFDM level first, not the
   M-FSK floor (`GQTOR_WD_OFDM=1`, 2026-12-12).** In noisy urban 25 dB the sender spends
   about 27 % of a link at M-FSK levels after ~2.75 watchdog resets. With the peer last heard

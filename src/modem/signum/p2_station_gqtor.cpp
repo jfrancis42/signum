@@ -276,7 +276,25 @@ void P2Station::gqtor_watchdog()
 	double wd = kWatchdogS;
 	{ const auto *m = signum::gqtor::mode(gqtor_mode_);
 	  if (m && signum::gqtor::is_fsk(*m)) wd = std::max(wd, 3.0 * (double(1 + gq_mf_window()) * double(gqtor_fr_.pre_max() + gqtor_fr_.frame_body(gqtor_mode_)) / cfg_.fs + 3.0)); }
-	if (gqtor_last_progress_ == 0 || n_ - gqtor_last_progress_ <= samples(wd)) return;
+	if (gqtor_last_progress_ == 0 || n_ - gqtor_last_progress_ <= samples(wd)) {
+		if (gqtor_wd_waited_) { gqtor_wd_waited_ = false; log("[gqtor] watchdog: the reply it waited for made progress; no reset"); }
+		return;
+	}
+	// GQTOR_WD_WAIT (2026-12-12, A/B): not while the peer's reply may be on its way. A quarter of the resets fired
+	// with the peer's reply in the air or starting within 1 s (simulator, noisy urban / NVIS / residential 25 dB:
+	// 20 of 85); the sender dropped to the M-FSK floor, keyed over the reply that would have acked its burst and
+	// spent ~40 s on one floor exchange. Wait while the channel is busy, a heard burst is being decoded, or our own
+	// burst ended under 2 s ago (the peer's turnaround), for at most 10 s past the limit.
+	// A/B on 72 paired links: noisy urban +293 ± 282 cpm (22 of 36 better), NVIS +98 ± 305, residential +102;
+	// 14 resets avoided by a reply that arrived. Modest but the same direction on every channel: ON by default,
+	// GQTOR_WD_WAIT=0 turns it off.
+	{ static const bool wd_wait = [] { const char *e = std::getenv("GQTOR_WD_WAIT"); return !e || std::atoi(e) != 0; }();
+	  if (wd_wait && n_ - gqtor_last_progress_ <= samples(wd + 10.0)
+	      && (gqtor_channel_busy() || (gqtor_dec_.valid() && !gqtor_poll_launch_) || (gqtor_tx_end_ != 0 && n_ - gqtor_tx_end_ < samples(2.0)))) {
+		  if (!gqtor_wd_waited_) { gqtor_wd_waited_ = true; log("[gqtor] watchdog due: waiting, the peer's reply may be on its way"); }
+		  return;
+	  } }
+	if (gqtor_wd_waited_) { gqtor_wd_waited_ = false; char b[120]; std::snprintf(b, sizeof b, "[gqtor] watchdog: waited %.1f s for a reply, none made progress", double(n_ - gqtor_last_progress_) / cfg_.fs - wd); log(b); }
 	gqtor_step_down("watchdog: no progress for " + std::to_string(int(wd)) + "s");
 }
 

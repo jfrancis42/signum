@@ -13,6 +13,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   its own burst ended under 2 s ago. In the simulator under heavy static
   (25 dB) this gave noisy urban +15 % and NVIS and residential +2–3 %; small,
   but in the same direction on every channel. `GQTOR_WD_WAIT=0` turns it off.
+- **GQTor: faster decoding of bursts the likely rung misses.** The other rungs are
+  now tried on 3 threads at once instead of one after another, so the reply goes out
+  about half a second sooner. In the simulator under heavy static: noisy urban +18 %,
+  NVIS +19 %, residential +43 % (wide spread); clean channels unchanged.
+  `GQTOR_PAR=1` turns it off.
 
 ## 2.2.0 (2026-12-12)
 

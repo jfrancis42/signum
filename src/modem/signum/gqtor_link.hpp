@@ -28,6 +28,7 @@
 #include "cw_notch.hpp"
 #include "gqtor_fastdsp.hpp"
 #include <atomic>
+#include <thread>
 
 namespace signum::gqtor {
 
@@ -1157,7 +1158,20 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// keeps the false-CRC exposure and the decode time of a rung search as before.
 	// Memory ARQ: only the most likely rung (its two spacings) keeps and uses earlier copies. A failure is kept once
 	// the burst is settled: the failures on the candidate that decoded it, or, when none did, the first candidate's.
-	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++)
+	static const bool lenient2 = std::getenv("GQTOR_LENIENT2") != nullptr;
+	// GQTOR_PAR (2026-12-12): when the most likely rung (the first two candidates) did not decode the first block,
+	// the other candidates' first blocks are decoded at once on a few threads, each with its own Codec (Codec::decode
+	// changes its Phy's settings; the codes are shared and const). The same decisions, in the same order, sooner: a
+	// burst that decodes nowhere tried ~30 rung/spacing/pass combinations one after another, ~1 s on the build VM,
+	// and the reply waited for it. GQTOR_PAR=N: N threads (default 3; 0 or 1 = off, as before).
+	// A/B on 66 paired links, 25 dB heavy static (cpm, par 3 minus off): noisy urban +347 ± 337, NVIS +642 ± 430,
+	// residential +3290 ± 1674; clean 14 dB -492 ± 426 (no clear change). Failed-look decode 2.1 -> 1.5 s median
+	// on noisy urban (build VM). Watch the Pi: GQTOR_PAR=1 if it reports CPU BUSY.
+	static const int par_n = [] { const char *e = std::getenv("GQTOR_PAR"); int n = e ? std::atoi(e) : 3;
+		const int hw = int(std::thread::hardware_concurrency()); if (hw > 0) n = std::min(n, hw); return std::max(1, n); }();
+	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++) {
+	std::vector<Codec::Rx> pre1(cand.size());   // pre-decoded first blocks (GQTOR_PAR)
+	std::vector<char> have1(cand.size(), 0);
 	for (size_t ci = 0; ci < cand.size(); ci++) {
 		const auto &c = cand[ci];
 		const int id = c.first, P = c.second;
@@ -1168,11 +1182,45 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		if (start < 0 || body <= 0 || start + body > long(buf.size())) continue;
 		// GQTOR_LENIENT2=1 (A/B): the second most likely rung (the one this receiver advised: where a sender that
 		// steps up goes) decodes past failed blocks too.
-		static const bool lenient2 = std::getenv("GQTOR_LENIENT2") != nullptr;
 		const bool lenient = (ci < 2 && c.first == cand[0].first) || (lenient2 && ids.size() > 1 && c.first == ids[1]);
 		long pos = start, end = start;
 		int miss = 0; bool missed = false;
 		const bool chase = cm && lenient && pass == 0;
+		if (par_n > 1 && ci >= 2 && !have1[ci] && !chase) {
+			// the first candidate past the most likely rung: decode every remaining candidate's first block now
+			std::vector<size_t> todo;
+			for (size_t cj = ci; cj < cand.size(); cj++) {
+				const int idj = cand[cj].first, Pj = cand[cj].second;
+				{ const ModeDef *md = mode(idj); if (md && is_fsk(*md)) continue; }
+				const long bj = fr.frame_body(idj, Pj), sj = fr.pre_reps(idj) > 1 ? startT : start1;
+				if (sj < 0 || bj <= 0 || sj + bj > long(buf.size())) continue;
+				const bool lj = lenient2 && ids.size() > 1 && idj == ids[1];
+				if (cm && lj && pass == 0) continue;   // a candidate with memory ARQ decodes in line, as before
+				todo.push_back(cj);
+			}
+			if (todo.size() >= 2) {
+				std::atomic<size_t> next{0};
+				auto work = [&] {
+					Codec cx;
+					for (size_t k; (k = next.fetch_add(1)) < todo.size(); ) {
+						const size_t cj = todo[k];
+						const int idj = cand[cj].first, Pj = cand[cj].second;
+						const long bj = fr.frame_body(idj, Pj), sj = fr.pre_reps(idj) > 1 ? startT : start1;
+						const long w0 = std::max(0L, sj - adv);
+						std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + bj);
+						const float *gw = pass == 0 && nblank > 0 && gbuf.size() >= size_t(w0 + bj) ? gbuf.data() + w0 : nullptr;
+						const float *xr = pass == 0 ? raw.data() + w0 : nullptr;
+						pre1[cj] = cx.decode(idj, std::move(win), Pj, nullptr, false, gw, xr);
+						have1[cj] = 1;
+					}
+				};
+				const int nt = std::min(par_n, int(todo.size()));
+				std::vector<std::thread> th;
+				for (int t = 1; t < nt; t++) th.emplace_back(work);
+				work();
+				for (auto &t : th) t.join();
+			}
+		}
 		std::vector<std::pair<int, std::vector<double>>> fails;
 		for (int b = 0; b < maxblocks; b++, pos += body) {
 			if (pos + body > long(buf.size())) break;
@@ -1182,7 +1230,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			if (chase) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
 			const float *gw = pass == 0 && nblank > 0 && gbuf.size() >= size_t(w0 + body) ? gbuf.data() + w0 : nullptr;
 			const float *xr = pass == 0 ? raw.data() + w0 : nullptr;   // the window before the suppressor (GQTOR_LSQ=3)
-			auto o = fr.codec.decode(id, std::move(win), P, chase ? &prior : nullptr, chase, gw, xr); tries++;
+			auto o = (b == 0 && have1[ci]) ? std::move(pre1[ci]) : fr.codec.decode(id, std::move(win), P, chase ? &prior : nullptr, chase, gw, xr); tries++;
 			{ static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho); }
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
@@ -1215,6 +1263,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		}
 		if (ci == 0 && pass == 0 && round == 0) fails0 = std::move(fails);
 	}
+	}   // pass
 	r.consumed = start1 >= 0 ? start1 : startT;   // past the chirp (the first of a train when only the train was found)
 	}   // rounds
 	if (cm) for (auto &f : fails0) cm->add(f.first, std::move(f.second));   // a chirp was found to get here (fails0 is empty otherwise)

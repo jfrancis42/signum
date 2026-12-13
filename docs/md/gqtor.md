@@ -1153,6 +1153,15 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   applied there (0 of 33 cases in the simulator). Throughput measured neutral (noisy urban
   +90 ± 332, NVIS +339 ± 445 cpm, 12 paired seeds); kept for correctness
   (`GQTOR_ACK_SNR=0`: off).
+- **Adopted: the fallback rungs decode in parallel (`GQTOR_PAR`, 2026-12-12).** A burst that
+  decodes on no rung was tried on about 30 rung, pilot-spacing and pass combinations one after
+  another, about 1–2 s on the build VM, and the reply waited for it. When the two most likely
+  candidates fail the first block, the others now decode it at once on 3 threads, each with its
+  own codec; the decisions and their order are unchanged (checked on a recording). A/B on 66
+  paired links under 25 dB static: noisy urban +347 ± 337 cpm, NVIS +642 ± 430, residential
+  +3,290 ± 1,674; clean 14 dB −492 ± 426 (no clear change). The median failed-look decode on
+  noisy urban fell from 2.1 to 1.5 s. It costs CPU only on bursts the likely rung could not
+  decode. `GQTOR_PAR=1` turns it off (for example on a Pi that reports CPU BUSY).
 - **Adopted: the watchdog waits for a reply that may be on its way (`GQTOR_WD_WAIT`,
   2026-12-12).** A quarter of the watchdog resets under heavy static fired with the peer's
   reply in the air or starting within 1 s; the sender dropped to the M-FSK floor and keyed

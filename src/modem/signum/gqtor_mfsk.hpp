@@ -43,6 +43,9 @@
 #include "cw_notch.hpp"   // signum::cwdetail::fft
 #include "gqtor_fastdsp.hpp"
 #include "ldpc.hpp"
+#include "gqtor_nb16.hpp"
+#include <map>
+#include <mutex>
 
 namespace gqtor {
 
@@ -107,12 +110,95 @@ struct Mfsk {
 		return t;
 	}
 
+	// ---- the nonbinary code (2026-12-13, GQTOR_MFSK_NB, both ends) ----
+	// The binary LDPC under BICM throws away the joint structure of a 16-ary symbol (BICM capacity of noncoherent
+	// 16-FSK at 1 bit/symbol needs Es/N0 4.2 dB, the symbol-level (CM) capacity 2.6: 1.6 dB; BICM-ID recovers part).
+	// A code over GF(16) whose symbols ARE the tones decodes from the tone likelihoods directly (gqtor_nb16.hpp). The
+	// frame keeps the binary code's geometry (code.n / 4 data symbols, code.k info bits = k / 4 GF(16) symbols), so
+	// the block length, the sync and every link timer are unchanged; only the mapping of info to tones differs.
+	// It replaces the binary code on every M-FSK frame (data, ack, call) and makes BICM-ID unnecessary. AN ON-AIR CHANGE:
+	// both ends must agree (a 2.2.0 peer cannot decode it). Measured on MF1 (floor-2026-12-13.md), true start, 200 blocks:
+	// -20 / -20.5 / -21 dB 38 / 8 / 0 -> 199 / 160 / 79 (the binary code with BICM-ID against this); the whole receiver,
+	// 100 blocks: -20 / -20.5 / -21 10 / 0 / 0 -> 91 / 65 / 21, and with the long window (wx_frac) 98 / 94 / 72.
+	// On by default; GQTOR_MFSK_NB=0 (both ends): the binary code (2.2.0's waveform).
+	static bool nb_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK_NB"); return !e || std::atoi(e) != 0; }(); return v; }
+	bool nb_ok(const Ldpc &code) const { return M == 16 && code.n % 4 == 0 && code.k % 4 == 0 && code.k > 0; }
+	// the GF(16) code for a frame of nbits coded / kbits info bits: PEG graph, fixed coefficients, built once, shared.
+	// Variables of degree 2 except one in 6 of degree 4 (GQTOR_MFSK_NBHI = that degree, GQTOR_MFSK_NBFR = their
+	// per-mille: test hooks, both ends). MF1 at the true start, 200 blocks a point (floor-2026-12-13.md): all degree 2
+	// decoded 87 of 200 at -20.5 with 6 undetected wrong codewords in 1000 blocks; one in 6 of degree 4 160 of 200 and
+	// none wrong; all degree 3 only 17 of 200 (the binary code: 8 of 200).
+	static const nb::Code &nb_code(int nbits, int kbits)
+	{
+		static std::mutex mu; static std::map<std::pair<int, int>, nb::Code> cache;
+		std::lock_guard<std::mutex> lk(mu);
+		auto it = cache.find({nbits, kbits});
+		if (it != cache.end()) return it->second;
+		static const int dh = [] { const char *e = std::getenv("GQTOR_MFSK_NBHI"); return e ? std::max(3, std::atoi(e)) : 4; }();
+		static const int fr = [] { const char *e = std::getenv("GQTOR_MFSK_NBFR"); return e ? std::max(0, std::min(1000, std::atoi(e))) : 167; }();
+		const int ns = nbits / 4, nh = (ns * fr + 500) / 1000;
+		DegSpec sp; if (ns - nh > 0) sp.push_back({2, ns - nh}); if (nh > 0) sp.push_back({dh, nh});
+		nb::Code c; c.build(ns, ns - kbits / 4, sp, 7);
+		return cache.emplace(std::make_pair(nbits, kbits), std::move(c)).first->second;
+	}
+	// code symbol of each data symbol: a fixed shuffle (the graph's neighbours spread through the block in time)
+	static const std::vector<int> &nb_perm(int ns)
+	{
+		static std::mutex mu; static std::map<int, std::vector<int>> cache;
+		std::lock_guard<std::mutex> lk(mu);
+		auto it = cache.find(ns);
+		if (it != cache.end()) return it->second;
+		std::vector<int> p(static_cast<size_t>(ns)); std::iota(p.begin(), p.end(), 0);
+		std::mt19937 r(0x5ea2u); for (int i = ns - 1; i > 0; i--) std::swap(p[size_t(i)], p[size_t(r() % uint32_t(i + 1))]);
+		return cache.emplace(ns, std::move(p)).first->second;
+	}
+	// info bits (code.k) -> the binary "codeword" whose tones() are the GF(16) codeword's tones (so every user of
+	// tones(cw), the decision-directed S/N and the memory's forget, works unchanged)
+	std::vector<uint8_t> nb_encode_bits(const Ldpc &code, const std::vector<uint8_t> &info) const
+	{
+		const nb::Code &c = nb_code(code.n, code.k);
+		std::vector<int> sy(size_t(c.k), 0);
+		for (int i = 0; i < c.k; i++) for (int j = 0; j < 4; j++) if (size_t(4 * i + j) < info.size() && (info[size_t(4 * i + j)] & 1)) sy[size_t(i)] |= 1 << j;
+		return nb_bits_of(code.n, c.encode(sy));
+	}
+	std::vector<uint8_t> nb_bits_of(int nbits, const std::vector<int> &x) const
+	{
+		const int ns = nbits / 4; const std::vector<int> &pi = nb_perm(ns); const std::vector<int> pm = perm(nbits);
+		std::vector<uint8_t> pos(static_cast<size_t>(nbits), 0), cw(static_cast<size_t>(nbits), 0);
+		for (int d = 0; d < ns; d++) { const int v = x[size_t(pi[size_t(d)])]; for (int j = 0; j < 4; j++) pos[size_t(d * 4 + j)] = uint8_t((v >> (3 - j)) & 1); }
+		for (int i = 0; i < nbits; i++) cw[size_t(i)] = pos[size_t(pm[size_t(i)])];
+		return cw;
+	}
+	// tone metrics (nd x 16) -> GF(16) BP; on success the binary-form codeword and the info bits
+	static int nb_iters() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_NBIT"); return e ? std::max(1, std::atoi(e)) : 100; }(); return v; }
+	bool nb_decode(const Ldpc &code, const std::vector<double> &tm, std::vector<uint8_t> &cwb, std::vector<uint8_t> &info, int &iters) const
+	{
+		const nb::Code &c = nb_code(code.n, code.k);
+		const int ns = code.n / 4; const std::vector<int> &pi = nb_perm(ns);
+		if (tm.size() < size_t(ns) * 16) return false;
+		std::vector<double> lp(size_t(ns) * 16);
+		// each symbol's log-likelihoods relative to its best tone, limited to -25 (as the binary path limits its LLRs to
+		// +-25): on a noiseless channel the noise estimate is leakage and the spread ran to 1e5 nats; with no limit MF5
+		// and the MF5 call failed 1 block in 15 at digital silence (tests/gqtor_mfsk_silence_test). Near the floor the
+		// spread is a few nats, so the limit changes nothing there.
+		for (int d = 0; d < ns; d++) {
+			double mx = -1e300; for (int a = 0; a < 16; a++) mx = std::max(mx, tm[size_t(d) * 16 + size_t(a)]);
+			for (int a = 0; a < 16; a++) lp[size_t(pi[size_t(d)]) * 16 + size_t(a)] = std::max(-25.0, tm[size_t(d) * 16 + size_t(a)] - mx);
+		}
+		std::vector<int> x; iters = 0;
+		if (!c.decode(lp, x, nb_iters(), &iters)) { iters = nb_iters(); return false; }
+		info.assign(size_t(code.k), 0);
+		for (size_t f = 0; f < c.info_pos.size() && int(f) < c.k; f++) for (int j = 0; j < 4; j++) info[f * 4 + size_t(j)] = uint8_t((x[size_t(c.info_pos[f])] >> j) & 1);
+		cwb = nb_bits_of(code.n, x);
+		return true;
+	}
+
 	// encode one codeword (info: code.k bits) -> the block's waveform, unit amplitude, continuous phase. phase0:
 	// the starting phase (radians) so consecutive blocks join without a step; updated to the end phase.
 	std::vector<float> encode(const Ldpc &code, const std::vector<uint8_t> &info, double *phase0 = nullptr, double *fprev = nullptr) const
 	{
 		std::vector<uint8_t> in(info); in.resize(size_t(code.k), 0);
-		const std::vector<uint8_t> cw = code.encode(in);
+		const std::vector<uint8_t> cw = nb_on() && nb_ok(code) ? nb_encode_bits(code, in) : code.encode(in);
 		const std::vector<int> t = tones(cw);
 		const int total = int(t.size()), Sl = S(), gl = glide();
 		std::vector<float> y(size_t(total) * size_t(Sl));
@@ -388,11 +474,20 @@ struct Mfsk {
 	// ---- soft decisions (2026-12-12: split out of decode() for memory ARQ at the tone level and BICM-ID) ----
 	// Tone metrics: the noncoherent log-likelihood of each tone of each data symbol, from its energy in units of N0
 	// (log-I0; GQTOR_MFSK_METRIC=1: square-law).
+	// A tone outside the band's slots (X < 0: MF5's 16 tones need more than its 14 slots) was not observed: its metric is
+	// the neutral value, the one a tone gets whose likelihood ratio against noise is 1 (log-I0: Es/N0, since the metric
+	// drops the common -Es/N0; square-law: log(1 + Es/N0)). Scoring it 0 made the GF(16) decoder prefer a noise slot
+	// over an unobserved tone the more the stronger the signal: MF5 decoded 0 of 15 blocks from -30 dB noise to
+	// digital silence (tests/gqtor_mfsk_silence_test, 2026-12-13). The binary path keeps X = 0 there (as before).
 	static std::vector<double> tone_metrics(const std::vector<float> &X, double esn)
 	{
 		static const int metric = [] { const char *e = std::getenv("GQTOR_MFSK_METRIC"); return e ? std::atoi(e) : 0; }();   // 0 log-I0, 1 square-law (Rayleigh)
 		std::vector<double> tm(X.size());
-		for (size_t i = 0; i < X.size(); i++) { const double e = X[i]; tm[i] = metric == 1 ? e * esn / (esn + 1.0) : log_i0(2.0 * std::sqrt(esn * e)); }
+		for (size_t i = 0; i < X.size(); i++) {
+			const double e = X[i];
+			if (e < 0) { tm[i] = metric == 1 ? std::log1p(esn) : esn; continue; }
+			tm[i] = metric == 1 ? e * esn / (esn + 1.0) : log_i0(2.0 * std::sqrt(esn * e));
+		}
 		return tm;
 	}
 	// Tone metrics -> exact log-sum-exp bit LLRs, de-interleaved to codeword order and limited to +-25 (on a strong clean
@@ -480,7 +575,7 @@ struct Mfsk {
 		for (int s = 0; s < total; s++) {
 			if (sm[size_t(s)]) { const int l = hop(s) + sync_tone(si++); if (l < L) { acc += E[size_t(s)][size_t(l)] / n0s[size_t(s)] - 1.0; c++; } continue; }
 			const int h = hop(s);
-			for (int m = 0; m < M; m++) { const int l = h + m; X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / (n0s[size_t(s)] * sf[size_t(l)]) : 0.0); }
+			for (int m = 0; m < M; m++) { const int l = h + m; X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / (n0s[size_t(s)] * sf[size_t(l)]) : (nb_on() ? -1.0 : 0.0)); }
 			d++;
 		}
 		esn = std::max(c ? acc / c : 0.0, 0.5);
@@ -501,6 +596,13 @@ struct Mfsk {
 			if (tm.empty()) tm = t; else for (size_t i = 0; i < tm.size(); i++) tm[i] += t[i];
 		}
 		if (tm.empty()) return o;
+		if (nb_on() && nb_ok(code)) {
+			std::vector<uint8_t> cwb, inf;
+			o.ok = nb_decode(code, tm, cwb, inf, o.iters);
+			o.info = o.ok ? inf : std::vector<uint8_t>(size_t(code.k), 0);
+			if (o.ok) o.cw = cwb;
+			return o;
+		}
 		const std::vector<double> llr = bit_llrs(tm, code.n);
 		std::vector<double> post;
 		auto r = code.decode(llr, 50, 0.75, id_rounds() > 0 ? &post : nullptr);
@@ -508,6 +610,69 @@ struct Mfsk {
 		o.ok = r.ok; o.iters = r.iters; o.info = code.extract_info(r.hard);
 		if (r.ok) o.cw = r.hard;
 		return o;
+	}
+	// ---- the long window (2026-12-13, GQTOR_MFSK_WX) ----
+	// A symbol is N + G samples and its tone is steady for all but the glide (G/4) at its start, but the detector
+	// integrated only N of them: the other 3G/4 (MF1: 192 of 1280 samples, 15 %) were thrown away. Integrating
+	// Nw = N + f (G - glide) samples keeps more of the symbol's energy (f = 1: +0.75 dB of Es) at the price of a
+	// little leakage between tones (the spacing stays fs/N, no longer orthogonal over Nw: -16.5 dB into the next tone
+	// at f = 1) and of timing: the N-sample window's sync score is flat over +-(G - glide)/2 (its window fits anywhere
+	// in the steady part), so the start is re-found with the long window itself (long_timing). Delay spread up to a
+	// few ms (tens of samples) only adds the previous symbol's echo to the window's first samples (2 ms at MF1: 1.6 %).
+	// Receiver only (any peer). Measured on MF1, the whole receiver, 100 blocks a point, paired seeds
+	// (wip/snr-results/floor-2026-12-13.md): white noise -19.5 / -20 / -20.5 dB 42 / 10 / 0 -> 93 / 55 / 20 of 100
+	// (50 % point -19.4 -> -20.1, +0.65 dB); Watterson moderate -18 dB 62 -> 84, nvis -18 65 -> 86, poor -17 93 -> 99;
+	// f = 0.5 gave less (78 / 40 / 6: its own timing plateau). On by default (f = 1); GQTOR_MFSK_WX=0: off.
+	static double wx_frac() { static const double f = [] { const char *e = std::getenv("GQTOR_MFSK_WX"); return e ? std::max(0.0, std::min(1.0, std::atof(e))) : 1.0; }(); return f; }
+	static int wf_steps() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_WF"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
+	static bool wt_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK_WT"); return !e || std::atoi(e) != 0; }(); return v; }
+	// Fine timing for the long window: the start (relative to `start`) in [-D, D] that maximises the noncoherent
+	// likelihood of the whole block, sum over symbols of log mean_m exp(phi(e_m)) (data: unknown tone of the hop
+	// group; sync: the known tone), phi(e) = log I0(2 sqrt(a e)), a = 2 (about the floor's operating point), e in
+	// units of the symbol's noise (median slot / ln 2, from the hop group's 16 slots and the neighbours). Each tone's
+	// sum over a sliding window is a difference of prefix sums of y[i] exp(-j w i), so every shift costs one subtract.
+	// Dmax >= 0: search only +-Dmax (0: score the given start alone); best (if given): the best shift's score.
+	long long_timing(const float *y, long ny, long start, double foff, int Nw, long Wst, int ncoded, long Dmax = -1, double *best = nullptr) const
+	{
+		const int Sl = S(), gl = glide(), nd = nsym_data(ncoded), total = nd + nsync, L = slots();
+		const long step = std::max(1, Sl / 160), D = Dmax >= 0 ? Dmax / step * step : (G - gl) / 2 + std::max(2, Sl / 160);
+		const int nh = int(2 * D / step) + 1;
+		const std::vector<char> sm = sync_map(total);
+		const double a = 2.0;
+		std::vector<double> score(size_t(nh), 0.0);
+		std::vector<cd> P(size_t(Nw + 2 * D + 1));
+		int si = 0;
+		for (int s = 0; s < total; s++) {
+			const bool sy = sm[size_t(s)] != 0;
+			const int h = hop(s), ts = sy ? sync_tone(si++) : -1;
+			const long w0l = start + long(s) * Sl + Wst - D;   // the earliest window's first sample
+			// tones of the hop group plus 8 slots either side (noise reference: median over these 32)
+			const int lo = std::max(0, h - 8), hi = std::min(L, h + M + 8);
+			std::vector<std::vector<double>> eh(size_t(nh), std::vector<double>(size_t(hi - lo), 0.0));
+			for (int l = lo; l < hi; l++) {
+				const double f = double(b0() + l) * spacing() + foff;
+				const cd st = std::polar(1.0, -2.0 * M_PI * f / kFs);
+				cd w(1, 0), acc(0, 0);
+				P[0] = 0;
+				for (long n = 0; n < long(P.size()) - 1; n++) {
+					const long i = w0l + n;
+					if (i >= 0 && i < ny) acc += double(y[i]) * w;
+					P[size_t(n + 1)] = acc; w *= st; if ((n & 63) == 63) w /= std::abs(w);
+				}
+				for (int k = 0; k < nh; k++) { const long o0 = long(k) * step; eh[size_t(k)][size_t(l - lo)] = std::norm(P[size_t(o0 + Nw)] - P[size_t(o0)]); }
+			}
+			for (int k = 0; k < nh; k++) {
+				const double n0 = median(eh[size_t(k)]) / std::log(2.0) + 1e-30;
+				if (sy) { const int l = h + ts; if (l >= lo && l < hi) score[size_t(k)] += log_i0(2.0 * std::sqrt(a * eh[size_t(k)][size_t(l - lo)] / n0)); continue; }
+				double mx = -1e300; std::vector<double> v(static_cast<size_t>(M));
+				for (int m = 0; m < M; m++) { const int l = h + m; v[size_t(m)] = (l < hi) ? log_i0(2.0 * std::sqrt(a * eh[size_t(k)][size_t(l - lo)] / n0)) : a; mx = std::max(mx, v[size_t(m)]); }
+				double sum = 0; for (int m = 0; m < M; m++) sum += std::exp(v[size_t(m)] - mx);
+				score[size_t(k)] += mx + std::log(sum);
+			}
+		}
+		int bk = nh / 2; for (int k = 0; k < nh; k++) if (score[size_t(k)] > score[size_t(bk)]) bk = k;
+		if (best) *best = score[size_t(bk)];
+		return long(bk) * step - D;
 	}
 	// How strongly two copies' tone energies agree beyond chance: z = rho sqrt(len) of the centred (e - 1) energies,
 	// ~N(0, 1) for copies of different blocks or noise, ~rho_s sqrt(len) for two copies of one block (rho_s =
@@ -587,20 +752,40 @@ struct Mfsk {
 		o.sync = best / double(std::max<size_t>(1, spos.size()));
 		// ---- every symbol's energy at all band slots, at the found offset (direct DFT) ----
 		const int L = slots();
-		std::vector<std::vector<cd>> tw(size_t(L), std::vector<cd>(static_cast<size_t>(N)));
+		// The long window (GQTOR_MFSK_WX, wx_frac()): integrate each tone over Nw = N + wx_frac() (G - glide) samples,
+		// most of the steady tone the guard carries, not N (fine timing first: long_timing()).
+		int Nw = N; long Wst = W0;
+		if (wx_frac() > 0) {
+			const int gl = glide();
+			Nw = N + int(std::lround(wx_frac() * double(G - gl)));
+			Wst = gl + (Sl - gl - Nw) / 2;
+			if (wt_on()) o.start += long_timing(y, ny, o.start, o.foff, Nw, Wst, ncoded);
+			// GQTOR_MFSK_WF=<n> (off by default): refine the offset with the same whole-block likelihood at +-n steps of
+			// spacing/32 (the sync-only parabola above sees 16 symbols; this sees all of them), parabola through the best.
+			if (wf_steps() > 0) {
+				const int nf = wf_steps(); const double fs32 = spacing() / 32.0;
+				std::vector<double> v(size_t(2 * nf + 1));
+				for (int i = -nf; i <= nf; i++) long_timing(y, ny, o.start, o.foff + i * fs32, Nw, Wst, ncoded, 0, &v[size_t(i + nf)]);
+				int bi = nf; for (int i = 0; i <= 2 * nf; i++) if (v[size_t(i)] > v[size_t(bi)]) bi = i;
+				double fr = 0;
+				if (bi > 0 && bi < 2 * nf) { const double a = v[size_t(bi - 1)], c0 = v[size_t(bi)], d = v[size_t(bi + 1)], den = a - 2 * c0 + d; if (den < 0) fr = std::max(-0.5, std::min(0.5, 0.5 * (a - d) / den)); }
+				o.foff += (double(bi - nf) + fr) * fs32;
+			}
+		}
+		std::vector<std::vector<cd>> tw(size_t(L), std::vector<cd>(static_cast<size_t>(Nw)));
 		for (int l = 0; l < L; l++) {
 			const double f = double(b0() + l) * spacing() + o.foff;
 			const cd st = std::polar(1.0, -2.0 * M_PI * f / kFs);
 			cd w(1, 0);
-			for (int n = 0; n < N; n++) { tw[size_t(l)][size_t(n)] = w; w *= st; if ((n & 63) == 63) w /= std::abs(w); }
+			for (int n = 0; n < Nw; n++) { tw[size_t(l)][size_t(n)] = w; w *= st; if ((n & 63) == 63) w /= std::abs(w); }
 		}
 		std::vector<std::vector<double>> E(size_t(total), std::vector<double>(size_t(L), 0.0));
 		std::vector<double> n0s(size_t(total), 1e-30);
 		for (int s = 0; s < total; s++) {
-			const long w = o.start + at(s) + W0;
+			const long w = o.start + at(s) + Wst;
 			for (int l = 0; l < L; l++) {
 				cd acc(0, 0); const cd *t = tw[size_t(l)].data();
-				for (int n = 0; n < N; n++) { const long i = w + n; if (i >= 0 && i < ny) acc += double(y[i]) * t[n]; }
+				for (int n = 0; n < Nw; n++) { const long i = w + n; if (i >= 0 && i < ny) acc += double(y[i]) * t[n]; }
 				E[size_t(s)][size_t(l)] = std::norm(acc);
 			}
 			n0s[size_t(s)] = median(E[size_t(s)]) / std::log(2.0) + 1e-30;
@@ -637,17 +822,21 @@ struct Mfsk {
 				for (int m = 0; m < M; m++) {
 					const int l = h + m;
 					const double nn = n0s[size_t(s)] * (l < L ? sf[size_t(l)] : 1.0);
-					X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / nn : 0.0);   // in units of N0
+					X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / nn : (nb_on() ? -1.0 : 0.0));   // in units of N0; -1: not observed (see tone_metrics)
 				}
 				d++;
 			}
 		}
 		const std::vector<double> tm = tone_metrics(X, esn);
 		std::vector<double> llr = bit_llrs(tm, ncoded);
+		const bool nbp = nb_on() && nb_ok(code);
+		std::vector<uint8_t> nbinfo;
 		std::vector<double> post;
-		auto r = code.decode(llr, 50, 0.75, id_rounds() > 0 ? &post : nullptr);
+		Ldpc::DecRes r; r.ok = false; r.iters = 0;
+		if (nbp) r.ok = nb_decode(code, tm, r.hard, nbinfo, r.iters);
+		else r = code.decode(llr, 50, 0.75, id_rounds() > 0 ? &post : nullptr);
 		const std::vector<double> post0 = post;
-		if (!r.ok && chase)
+		if (!r.ok && chase && !nbp)
 			for (size_t ci = 0; ci < chase->size(); ci++) {
 				const std::vector<double> *pr = (*chase)[ci];
 				if (!pr || pr->size() != llr.size()) continue;
@@ -656,9 +845,9 @@ struct Mfsk {
 				auto rc = code.decode(lc, 50);
 				if (rc.ok) { r = rc; o.chase = int(ci); break; }
 			}
-		if (!r.ok && id_rounds() > 0) { auto ri = decode_id(code, tm, llr, post0); if (ri.ok) r = ri; }   // BICM-ID (GQTOR_MFSK_ID)
+		if (!r.ok && !nbp && id_rounds() > 0) { auto ri = decode_id(code, tm, llr, post0); if (ri.ok) r = ri; }   // BICM-ID (GQTOR_MFSK_ID)
 		o.ok = r.ok; o.iters = r.iters;
-		o.info = code.extract_info(r.hard);
+		o.info = nbp ? (r.ok ? nbinfo : std::vector<uint8_t>(size_t(code.k), 0)) : code.extract_info(r.hard);
 		if (want_llr) { o.llr = std::move(llr); o.tx = std::move(X); o.esn = esn; }
 		if (r.ok) {                                             // decision-directed Es/N0 from the decoded tones
 			const std::vector<int> t = tones(r.hard);

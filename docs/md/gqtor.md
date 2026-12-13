@@ -284,11 +284,15 @@ failures), or you can cap it with `mylevel`.
 >
 > | level | data rate per block | 90 % of single blocks decode at |
 > |---|---|---|
-> | MF1 | 7 bit/s | −19.1 dB (−18.4 before BICM-ID) |
+> | MF1 | 7 bit/s | about −20.6 dB (−19.1 with the binary code and BICM-ID, −18.4 before it) |
 > | MF2 | 18 bit/s | about −15.0 dB (−14.6) |
 > | MF3 | 56 bit/s | about −11.4 dB (−10.8) |
 > | MF4 | 113 bit/s | −7.6 dB (not re-measured) |
 > | MF5 | 226 bit/s | about −3.5 dB (−3.3) |
+>
+> (MF2–MF5: measured before the GF(16) code and the long window of 2026-12-13, not yet re-measured
+> through the whole receiver; at the true start the code alone looks worth about 1 dB on each,
+> estimated from single points, see below.)
 >
 > **Iterative demapping (BICM-ID, on by default since 2026-12-12; `GQTOR_MFSK_ID=0` turns it
 > off).** After an M-FSK block fails, the decoder's view of each symbol's other bits is fed back
@@ -296,7 +300,51 @@ failures), or you can cap it with `mylevel`.
 > (acquisition included) MF1 at −19 dB went from 34 to 56 of 60 blocks, about +0.5 dB; the
 > other rungs gained 0.2–0.6 dB and none got worse. It is receiver only, so it works with any
 > peer, and it costs CPU only on blocks that failed (about 6 ms per failed MF1 block on a PC; not
-> measured on a Pi).
+> measured on a Pi). Since 2026-12-13 it applies only with the binary code (`GQTOR_MFSK_NB=0`):
+> the GF(16) code below decodes from the tone likelihoods and needs no demapper.
+>
+> **A code over GF(16): one code symbol per tone (on by default since 2026-12-13; `GQTOR_MFSK_NB=0`
+> on both ends brings back the binary code).** A binary code under the 16-tone mapping throws
+> away how a symbol's four bits belong together: for noncoherent 16-FSK at 1 bit per symbol the
+> bit-wise (BICM) capacity needs Es/N0 4.2 dB, the symbol-wise capacity 2.6 dB, and the receiver
+> sat at 5.0 dB (BICM-ID had won back about 0.7). Every M-FSK frame (data, ack, call) now
+> carries a nonbinary LDPC code over GF(16) whose symbols are the tones, decoded by belief
+> propagation on the tone likelihoods directly (degree-2 variables with one in six of degree 4,
+> PEG graph). Same block length, same sync, same info bits, so no link timer changes, but **it is
+> an on-air change: both ends need it**. MF1 at the true start, 200 blocks a point: −20, −20.5
+> and −21 dB decoded 199, 160 and 79 times against 38, 8 and 0 with the binary code and BICM-ID;
+> through the whole receiver (100 blocks) 91, 65 and 21 against 10, 0 and 0. All-degree-2 codes
+> were weaker and let 6 wrong codewords in 1000 blocks through; this mix let one through in
+> about 3500 (at MF2, 2 dB under its old floor; the frame CRC is there for those). The idea is the nonbinary LDPC of Davey and MacKay (1998) with FFT-based belief
+> propagation (Barnault and Declercq 2003); the implementation is our own.
+>
+> **The long window (on by default since 2026-12-13; `GQTOR_MFSK_WX=0` turns it off).** Each
+> M-FSK symbol is the window plus a guard of a quarter of it, and only the guard's first quarter
+> is the glide between tones; the rest is the same steady tone, which the detector never used (at
+> MF1 192 of 1280 samples, 0.75 dB). The receiver now integrates every tone over the whole
+> steady part and re-finds the start with that longer window (its sync score has no flat top).
+> Receiver only, any peer. MF1, whole receiver, 100 blocks a point on the same blocks: −19.5,
+> −20 and −20.5 dB decoded 93, 55 and 20 times against 42, 10 and 0 (about +0.65 dB); on
+> Watterson fading it gained too (moderate −18 dB 84 against 62, NVIS −18 dB 86 against 65, poor
+> −17 dB 99 against 93). With the GF(16) code: 98, 94, 72 and 34 at −20, −20.5, −21 and −21.5 dB,
+> **half of the MF1 blocks decode at about −21.3 dB, against −19.4 before (+1.9 dB)**. The code
+> gains on every rung (true start, long window on in both arms, 100 blocks): MF2 at −17 dB 92
+> against 31, MF3 at −12.5 dB 98 against 39, MF5 at −5 dB 100 against 29, the MF1 ack at −21 dB
+> 99 against 53. In simulated links (`simlink.py`, both ends the same build) at −19.5 dB PEP on a
+> clean channel with `GQMIn 1`, 100 characters: the new floor delivered them in 697 and 602 s,
+> the old one 2 % in 1500 s (two seeds each); on quiet rural at −17 dB the old floor failed to
+> connect once and delivered 47 % in 1500 s the other time, the new one delivered in 770 and 670 s. Clean 14 dB links (OFDM, 13
+> paired seeds, 20000 characters): every run delivered; −1.9 % characters per minute, ±1.3 %
+> (not significant). CPU: the long window adds about 12 % (MF1) to 20 % (MF3) to an M-FSK look
+> on a PC; the GF(16) decoder costs the same as the binary decoder with BICM-ID.
+>
+> Measured and not adopted (2026-12-13): half the guard in the window (`GQTOR_MFSK_WX=0.5`: 78,
+> 40, 6 against the full guard's 93, 55, 20; its own timing plateau) and 0.85 of it (242 against
+> 263 of 300 at −21 dB); re-finding the offset with the whole-block likelihood
+> (`GQTOR_MFSK_WF=2`: 75 against 72 of 100 at −21 dB, within noise, more CPU); GF(16) codes with
+> every variable of degree 2 (weaker, and wrong codewords got through) or 3 (much weaker); more
+> tones per symbol (32 or 64: in theory worse with a binary code and only 0.2–0.4 dB better with
+> a symbol-level one, not built).
 >
 > **Tone-level memory ARQ (developers, `GQTOR_CHASE_TONES=1`, off by default).** Every stored
 > copy of a failed M-FSK block is summed at the tone level, not as bit LLRs. In the harness, 8

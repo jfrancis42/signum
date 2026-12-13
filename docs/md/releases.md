@@ -5,6 +5,17 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- **GQTor: a deeper M-FSK floor (about 2 dB at MF1), and a new floor waveform.**
+  The M-FSK levels now use an error-correcting code whose symbols are the tones
+  themselves (a code over GF(16)) instead of a binary code, and the receiver now
+  listens to the whole steady part of each tone, guard included. In the simulator a
+  single MF1 block now decodes half the time at about −21.3 dB (was −19.4) and on
+  Watterson fading it gained as well. Block lengths and every link timer are
+  unchanged. **This changes what goes over the air at the floor: a 2.2.0 station
+  cannot decode the new floor, so both ends need this version** (`GQTOR_MFSK_NB=0`
+  on both ends brings back the 2.2.0 floor; `GQTOR_MFSK_WX=0` turns off the longer
+  listening window, which works with any peer).
+
 - **GQTor: the watchdog waits for a reply that may be on its way.** When a link
   makes no progress for the watchdog's limit, the sender used to step down at
   once, even with the peer's reply already on the air; it then keyed over that

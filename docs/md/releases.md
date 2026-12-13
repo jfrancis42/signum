@@ -5,6 +5,16 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+### Improved
+
+- GQTor M-FSK floor: the receiver re-measures each block's frequency offset from the
+  whole block (every symbol, not only the 16 sync symbols) and then re-finds its start
+  there. Receiver only, works with any 2.3.0 peer. MF1 single blocks: half decode at
+  about −21.4 dB and 90 % at about −20.7 dB (−21.26 and −20.56 before, +0.15 dB);
+  Watterson moderate and NVIS at −19.5 dB 79 of 100 against 73, poor and polar flutter
+  unchanged (simulator). About +31 % CPU for an M-FSK look on a PC.
+  `GQTOR_MFSK_WF=0` turns it off.
+
 ### Fixed
 
 - **P3 connections under fast fading set up much faster.** While setting up a P3 link, the caller threw away

@@ -338,10 +338,34 @@ failures), or you can cap it with `mylevel`.
 > (not significant). CPU: the long window adds about 12 % (MF1) to 20 % (MF3) to an M-FSK look
 > on a PC; the GF(16) decoder costs the same as the binary decoder with BICM-ID.
 >
+> **The offset from the whole block (on by default since 2026-12-13, after 2.3.0;
+> `GQTOR_MFSK_WF=0` turns it off).** Where an MF1 block failed although the same block decoded
+> at its true start and offset, and acquisition had put the true start among its three
+> candidates, the cause was the fine sync: the offset is measured on the 16 sync symbols only and
+> was often 1–2 Hz off, which costs a 127 ms window energy and pulls the window's timing search
+> off the start (−21 dB, 175 such blocks: 146 decoded as found, 159 with the true offset given).
+> The receiver now re-measures the offset with the likelihood of the whole block (every symbol
+> votes, not 16) at ±2 steps of a sixteenth of the tone spacing (MF1: ±1.2 Hz, 0.59 Hz steps,
+> a parabola through the best) and then re-finds the start at that offset. Receiver only, any
+> peer. MF1, whole receiver, the same blocks in both arms, 150 blocks a point: −20.5 dB 147
+> against 139, −21 dB 124 and 113 against 106 and 105 (two seed sets), −21.25 dB 89 against 72,
+> −21.5 dB 62 against 53: **half of the MF1 blocks decode at about −21.4 dB (−21.26 before) and
+> 90 % at about −20.7 (−20.56), +0.15 dB each, ±0.07**. Watterson fading, 100 blocks:
+> moderate −19.5 dB 79 against 73, NVIS −19.5 dB 79 against 73, poor −18.5 dB 97 against 96,
+> polar flutter (5 Hz) −15 dB 192 against 192 of 200 and −16 dB 81 against 79. A wider search
+> (±2.3 Hz) gained a little more on white noise but lost on flutter (−15 dB 180 against 192
+> of 200, −16 dB 73 against 79), so the search stays at ±1.2 Hz. CPU: +31 % on an MF1 look
+> that decodes nothing (PC; six looks of three candidates, 20.7 against 15.8 s), not measured
+> on a Pi. Measured and not adopted with it: a joint timing × offset grid (worse: 117 and 55
+> against 124–126 and 64), the wider search tried again only after a failed decode
+> (`GQTOR_MFSK_WFU=1`: the best, 130 of 150 at −21 dB and no loss on flutter, but +130 % CPU),
+> the metric's Es/N0 from every symbol instead of the sync symbols (the true value would gain
+> 0.03 dB), and a code over GF(256) on pairs of tones (`GQTOR_MFSK_Q=256`, both ends: about
+> +0.1 dB with 2 wrong codewords in 600 blocks; off).
+>
 > Measured and not adopted (2026-12-13): half the guard in the window (`GQTOR_MFSK_WX=0.5`: 78,
 > 40, 6 against the full guard's 93, 55, 20; its own timing plateau) and 0.85 of it (242 against
-> 263 of 300 at −21 dB); re-finding the offset with the whole-block likelihood
-> (`GQTOR_MFSK_WF=2`: 75 against 72 of 100 at −21 dB, within noise, more CPU); GF(16) codes with
+> 263 of 300 at −21 dB); GF(16) codes with
 > every variable of degree 2 (weaker, and wrong codewords got through) or 3 (much weaker); more
 > tones per symbol (32 or 64: in theory worse with a binary code and only 0.2–0.4 dB better with
 > a symbol-level one, not built).
@@ -350,6 +374,12 @@ failures), or you can cap it with `mylevel`.
 > copy of a failed M-FSK block is summed at the tone level, not as bit LLRs. In the harness, 8
 > copies of an MF1 block at −23 dB decoded 27 of 30 times, against 0 today. It stays off until a
 > simulated-link soak. Below about −23 dB the limit becomes finding each copy, not decoding it.
+> Note (2026-12-13): with the GF(16) code on (2.3.0's default) the older bit-level memory does
+> nothing on the M-FSK rungs (`Mfsk::decode` skips it for the nonbinary code), so until this
+> switch is on, every retry at the floor is decoded alone. Two simulated floor links at −21.5 dB
+> PEP (with and without it) never connected in 900 s: the caller sends four CALLs, the callee
+> decoded the fourth and answered once, and the caller did not decode that one ANSWER. At the
+> floor the call set-up, not the data, is what stops a link first.
 >
 > **Offset-anchored floor acquisition (developers, `GQTOR_MFSK_ANCHOR=1`, off by default).**
 > Once a link has decoded anything, it knows the peer's frequency offset. The M-FSK search then

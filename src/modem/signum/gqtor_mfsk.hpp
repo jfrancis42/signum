@@ -152,20 +152,58 @@ struct Mfsk {
 		std::mt19937 r(0x5ea2u); for (int i = ns - 1; i > 0; i--) std::swap(p[size_t(i)], p[size_t(r() % uint32_t(i + 1))]);
 		return cache.emplace(ns, std::move(p)).first->second;
 	}
+	// ---- GF(256) over tone pairs (2026-12-13, GQTOR_MFSK_Q=256, both ends; default 16) ----
+	// One code symbol = TWO 16-FSK tones (its high and low nibble, sent on two data symbols the fixed shuffle nb_perm
+	// spreads through the block). The waveform, sync, acquisition and block length are unchanged: only the code
+	// differs. The likelihood of a GF(256) symbol is the sum of its two tones' metrics (independent tones: exact), so
+	// nothing is lost to the pairing, and a code over a larger field is a better SHORT code. Info bits that do not fill
+	// the last info symbol (MF1: 180 = 22.5 bytes) are sent as 0 and the decoder knows it. Frames with an odd number
+	// of data tones (MF2's 135) keep GF(16). Variable degrees: GQTOR_MFSK_Q8HI / GQTOR_MFSK_Q8FR (test hooks as
+	// NBHI / NBFR; default all degree 2, the best measured). Ideas: nonbinary LDPC over large fields at short lengths
+	// (Davey and MacKay 1998; Poulliat, Fossorier and Declercq 2008); implementation our own.
+	// Measured (MF1 at the true start, 200 blocks a point, seed 21; floor3-2026-12-13.md): -21 / -21.5 / -22 dB
+	// GF(16) 178 / 103 / 28, GF(256) all degree 2 188 / 126 / 33 with 2 undetected wrong codewords in 600 (GF(16): 0);
+	// with 1 in 6 variables of degree 4 170 / 77 / 13, 1 in 10 of degree 3 178 / 109 / 29. About +0.1 dB for an on-air
+	// change, a dearer check node and a weaker distance: NOT adopted, off (test hook; coefficient optimisation of the
+	// degree-2 graph, untried, is what could make it worth it).
+	static int nb_q() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_Q"); return e && std::atoi(e) == 256 ? 256 : 16; }(); return v; }
+	bool nb8_ok(const Ldpc &code) const { return nb_ok(code) && (code.n / 4) % 2 == 0; }
+	bool use256(const Ldpc &code) const { return nb_q() == 256 && nb8_ok(code); }
+	static const nb::Code256 &nb_code8(int nbits, int kbits)
+	{
+		static std::mutex mu; static std::map<std::pair<int, int>, nb::Code256> cache;
+		std::lock_guard<std::mutex> lk(mu);
+		auto it = cache.find({nbits, kbits});
+		if (it != cache.end()) return it->second;
+		static const int dh = [] { const char *e = std::getenv("GQTOR_MFSK_Q8HI"); return e ? std::max(3, std::atoi(e)) : 4; }();
+		static const int fr = [] { const char *e = std::getenv("GQTOR_MFSK_Q8FR"); return e ? std::max(0, std::min(1000, std::atoi(e))) : 0; }();
+		const int ns = nbits / 8, ks = (kbits + 7) / 8, nh = (ns * fr + 500) / 1000;
+		DegSpec sp; if (ns - nh > 0) sp.push_back({2, ns - nh}); if (nh > 0) sp.push_back({dh, nh});
+		nb::Code256 c; c.build(ns, ns - ks, sp, 7);
+		return cache.emplace(std::make_pair(nbits, kbits), std::move(c)).first->second;
+	}
 	// info bits (code.k) -> the binary "codeword" whose tones() are the GF(16) codeword's tones (so every user of
 	// tones(cw), the decision-directed S/N and the memory's forget, works unchanged)
 	std::vector<uint8_t> nb_encode_bits(const Ldpc &code, const std::vector<uint8_t> &info) const
 	{
+		if (use256(code)) {
+			const nb::Code256 &c = nb_code8(code.n, code.k);
+			std::vector<int> sy(size_t(c.k), 0);
+			for (int i = 0; i < c.k; i++) for (int j = 0; j < 8; j++) if (8 * i + j < code.k && size_t(8 * i + j) < info.size() && (info[size_t(8 * i + j)] & 1)) sy[size_t(i)] |= 1 << j;
+			return nb_bits_of(code.n, c.encode(sy), 8);
+		}
 		const nb::Code &c = nb_code(code.n, code.k);
 		std::vector<int> sy(size_t(c.k), 0);
 		for (int i = 0; i < c.k; i++) for (int j = 0; j < 4; j++) if (size_t(4 * i + j) < info.size() && (info[size_t(4 * i + j)] & 1)) sy[size_t(i)] |= 1 << j;
 		return nb_bits_of(code.n, c.encode(sy));
 	}
-	std::vector<uint8_t> nb_bits_of(int nbits, const std::vector<int> &x) const
+	// tone of data symbol d: GF(16) code symbol pi[d]; GF(256) (qb = 8): nibble pi[d] of the code symbols (high first)
+	static int nb_tone(const std::vector<int> &x, int j, int qb) { if (qb == 4) return x[size_t(j)]; const int v = x[size_t(j >> 1)]; return (j & 1) ? (v & 15) : (v >> 4); }
+	std::vector<uint8_t> nb_bits_of(int nbits, const std::vector<int> &x, int qb = 4) const
 	{
 		const int ns = nbits / 4; const std::vector<int> &pi = nb_perm(ns); const std::vector<int> pm = perm(nbits);
 		std::vector<uint8_t> pos(static_cast<size_t>(nbits), 0), cw(static_cast<size_t>(nbits), 0);
-		for (int d = 0; d < ns; d++) { const int v = x[size_t(pi[size_t(d)])]; for (int j = 0; j < 4; j++) pos[size_t(d * 4 + j)] = uint8_t((v >> (3 - j)) & 1); }
+		for (int d = 0; d < ns; d++) { const int v = nb_tone(x, pi[size_t(d)], qb); for (int j = 0; j < 4; j++) pos[size_t(d * 4 + j)] = uint8_t((v >> (3 - j)) & 1); }
 		for (int i = 0; i < nbits; i++) cw[size_t(i)] = pos[size_t(pm[size_t(i)])];
 		return cw;
 	}
@@ -173,6 +211,7 @@ struct Mfsk {
 	static int nb_iters() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_NBIT"); return e ? std::max(1, std::atoi(e)) : 100; }(); return v; }
 	bool nb_decode(const Ldpc &code, const std::vector<double> &tm, std::vector<uint8_t> &cwb, std::vector<uint8_t> &info, int &iters) const
 	{
+		if (use256(code)) return nb_decode8(code, tm, cwb, info, iters);
 		const nb::Code &c = nb_code(code.n, code.k);
 		const int ns = code.n / 4; const std::vector<int> &pi = nb_perm(ns);
 		if (tm.size() < size_t(ns) * 16) return false;
@@ -190,6 +229,34 @@ struct Mfsk {
 		info.assign(size_t(code.k), 0);
 		for (size_t f = 0; f < c.info_pos.size() && int(f) < c.k; f++) for (int j = 0; j < 4; j++) info[f * 4 + size_t(j)] = uint8_t((x[size_t(c.info_pos[f])] >> j) & 1);
 		cwb = nb_bits_of(code.n, x);
+		return true;
+	}
+
+	bool nb_decode8(const Ldpc &code, const std::vector<double> &tm, std::vector<uint8_t> &cwb, std::vector<uint8_t> &info, int &iters) const
+	{
+		const nb::Code256 &c = nb_code8(code.n, code.k);
+		const int ns = code.n / 4; const std::vector<int> &pi = nb_perm(ns);
+		if (tm.size() < size_t(ns) * 16) return false;
+		std::vector<double> lp(size_t(c.n) * 256, 0.0);
+		double rel[16];
+		for (int d = 0; d < ns; d++) {
+			double mx = -1e300; for (int a = 0; a < 16; a++) mx = std::max(mx, tm[size_t(d) * 16 + size_t(a)]);
+			for (int a = 0; a < 16; a++) rel[a] = std::max(-25.0, tm[size_t(d) * 16 + size_t(a)] - mx);   // as nb_decode
+			const int j = pi[size_t(d)]; double *o = &lp[size_t(j >> 1) * 256];
+			if (j & 1) for (int a = 0; a < 256; a++) o[a] += rel[a & 15];
+			else for (int a = 0; a < 256; a++) o[a] += rel[a >> 4];
+		}
+		// info bits past code.k are 0: a partly filled last info symbol takes only the values with them clear
+		for (int f = 0; f < c.k && f < int(c.info_pos.size()); f++) {
+			const int nv = std::max(0, std::min(8, code.k - 8 * f));
+			if (nv >= 8) continue;
+			for (int a = 0; a < 256; a++) if (a >> nv) lp[size_t(c.info_pos[size_t(f)]) * 256 + size_t(a)] = -200.0;
+		}
+		std::vector<int> x; iters = 0;
+		if (!c.decode(lp, x, nb_iters(), &iters)) { iters = nb_iters(); return false; }
+		info.assign(size_t(code.k), 0);
+		for (size_t f = 0; f < c.info_pos.size() && int(f) < c.k; f++) for (int j = 0; j < 8; j++) if (int(f) * 8 + j < code.k) info[f * 8 + size_t(j)] = uint8_t((x[size_t(c.info_pos[f])] >> j) & 1);
+		cwb = nb_bits_of(code.n, x, 8);
 		return true;
 	}
 
@@ -661,7 +728,7 @@ struct Mfsk {
 	// (50 % point -19.4 -> -20.1, +0.65 dB); Watterson moderate -18 dB 62 -> 84, nvis -18 65 -> 86, poor -17 93 -> 99;
 	// f = 0.5 gave less (78 / 40 / 6: its own timing plateau). On by default (f = 1); GQTOR_MFSK_WX=0: off.
 	static double wx_frac() { static const double f = [] { const char *e = std::getenv("GQTOR_MFSK_WX"); return e ? std::max(0.0, std::min(1.0, std::atof(e))) : 1.0; }(); return f; }
-	static int wf_steps() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_WF"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
+	static int wf_steps() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_WF"); return e ? std::max(0, std::atoi(e)) : 2; }(); return v; }
 	static bool wt_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK_WT"); return !e || std::atoi(e) != 0; }(); return v; }
 	// Fine timing for the long window: the start (relative to `start`) in [-D, D] that maximises the noncoherent
 	// likelihood of the whole block, sum over symbols of log mean_m exp(phi(e_m)) (data: unknown tone of the hop
@@ -797,16 +864,32 @@ struct Mfsk {
 			Nw = N + int(std::lround(wx_frac() * double(G - gl)));
 			Wst = gl + (Sl - gl - Nw) / 2;
 			if (wt_on()) o.start += long_timing(y, ny, o.start, o.foff, Nw, Wst, ncoded);
-			// GQTOR_MFSK_WF=<n> (off by default): refine the offset with the same whole-block likelihood at +-n steps of
-			// spacing/32 (the sync-only parabola above sees 16 symbols; this sees all of them), parabola through the best.
-			if (wf_steps() > 0) {
-				const int nf = wf_steps(); const double fs32 = spacing() / 32.0;
+			// The offset from the whole block (GQTOR_MFSK_WF=<n>, 2026-12-13). The offset above comes from the 16 sync
+			// symbols alone, and at the floor it is often 1-2 Hz off at MF1: a 127 ms window loses 0.3-1 dB of the tone to
+			// that, and long_timing, run at the wrong offset, drifts off the start too. In the floor harness (MF1, -21 dB,
+			// 175 blocks whose true start and offset decoded and whose true start acquisition ranked in its top 3) 146
+			// decoded as found, 159 with the true offset given, 153 with the true start given (floor3-2026-12-13.md).
+			// So the offset is re-found with the whole-block likelihood (long_timing's score at the found start, every
+			// symbol voting, not 16) at +-n steps of spacing / GQTOR_MFSK_WFS (default 16: MF1 0.59 Hz), a parabola through
+			// the best, and the start is then re-found at that offset (GQTOR_MFSK_WFT, default 1; 0: not re-found).
+			// Default n = 2 (MF1 +-1.2 Hz). MF1, whole receiver, 150 blocks a point, the same blocks in both arms: -21 dB
+			// 106 -> 124 and 105 -> 113, -21.5 dB 53 -> 62; Watterson moderate / NVIS -19.5 dB 73 -> 79 / 73 -> 79,
+			// poor -18.5 96 -> 97, polar flutter (5 Hz) -15 and -16 dB 271 -> 273 of 300. n = 4 (+-2.3 Hz) gained a
+			// little more on white noise but lost on flutter (271 -> 253); without the re-timing about half the gain.
+			// CPU: +31 % on an MF1 look that decodes nothing (n = 4: +62 %). GQTOR_MFSK_WF=0: off (the sync offset, as
+			// before). GQTOR_MFSK_WFU=1 (test hook): only as a second try of a block that failed at the sync offset
+			// (with n = 4: 130 of 150 at -21 dB, no loss on flutter, but +130 % CPU on failing looks).
+			if (wf_steps() > 0 && (!wf_union() || wf_force())) {
+				static const double wfs = [] { const char *e = std::getenv("GQTOR_MFSK_WFS"); return e ? std::max(1.0, std::atof(e)) : 16.0; }();
+				const int nf = wf_steps(); const double fs32 = spacing() / wfs;
 				std::vector<double> v(size_t(2 * nf + 1));
 				for (int i = -nf; i <= nf; i++) long_timing(y, ny, o.start, o.foff + i * fs32, Nw, Wst, ncoded, 0, &v[size_t(i + nf)]);
 				int bi = nf; for (int i = 0; i <= 2 * nf; i++) if (v[size_t(i)] > v[size_t(bi)]) bi = i;
 				double fr = 0;
 				if (bi > 0 && bi < 2 * nf) { const double a = v[size_t(bi - 1)], c0 = v[size_t(bi)], d = v[size_t(bi + 1)], den = a - 2 * c0 + d; if (den < 0) fr = std::max(-0.5, std::min(0.5, 0.5 * (a - d) / den)); }
 				o.foff += (double(bi - nf) + fr) * fs32;
+				static const int wft = [] { const char *e = std::getenv("GQTOR_MFSK_WFT"); return e ? std::atoi(e) : 1; }();
+				if (wft && wt_on()) o.start += long_timing(y, ny, o.start, o.foff, Nw, Wst, ncoded);
 			}
 		}
 		std::vector<std::vector<cd>> tw(size_t(L), std::vector<cd>(static_cast<size_t>(Nw)));
@@ -895,8 +978,17 @@ struct Mfsk {
 			if (want_llr) o.cw = r.hard;
 		}
 		o.snr2500_db = o.esn0_db - 10.0 * std::log10(2500.0 * double(N) / kFs);
+		// GQTOR_MFSK_WFU=1: the whole-block offset only as a second try of a block that failed at the sync offset
+		if (!o.ok && wf_steps() > 0 && wf_union() && !wf_force() && wx_frac() > 0) {
+			wf_force() = true;
+			Out o2 = decode(code, y, ny, start, tsearch, f_center, fsrch, chase, want_llr);
+			wf_force() = false;
+			if (o2.ok) return o2;
+		}
 		return o;
 	}
+	static bool wf_union() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK_WFU"); return e && std::atoi(e) != 0; }(); return v; }
+	static bool &wf_force() { static thread_local bool v = false; return v; }
 };
 
 }  // namespace gqtor

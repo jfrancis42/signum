@@ -347,9 +347,9 @@ radio](docs/md/radio-other.md).
   one lost acknowledgement. In 200 s that is still only part of the text. At the weak end, on the same
   scale: ~2,400 characters per minute at a clean 0 dB, ~1,300 at −2 dB, ~800 at
   −6 dB and ~450 at −10 dB, all on the M-FSK floor (simulator). The slowest
-  level, MF1, decodes half of single blocks at about −21.3 dB and 90 % at about
-  −20.6 dB (a code over GF(16) and a longer listening window, new in 2.3.0; −19.4
-  and about −19.0 dB in 2.2.0). GQTor was
+  level, MF1, decodes half of single blocks at about −21.4 dB and 90 % at about
+  −20.7 dB (a code over GF(16) and a longer listening window, new in 2.3.0, and the
+  offset measured on the whole block, since; −19.4 and about −19.0 dB in 2.2.0). GQTor was
   developed against a purpose-built HF channel
   simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
   impulsive noise, interference, multipath, fading and front-end effects.

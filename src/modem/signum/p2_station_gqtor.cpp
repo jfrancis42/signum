@@ -652,7 +652,8 @@ void P2Station::gqtor_ack_rung_fix()
 // and sends one rung lower (repeatedly) while that rung's rate times its frame success beats the chosen rung's by 10 %.
 // A rung below with too few frames on record is assumed to get half of the chosen rung's losses through. Sender only,
 // nothing on the air changes; it never moves into the M-FSK floor (that stays with the advice and the watchdog).
-static bool gp_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_GOODPUT"); return e && std::atoi(e) != 0; }(); return on; }
+static int gp_mode() { static const int m = [] { const char *e = std::getenv("GQTOR_GOODPUT"); return e ? std::atoi(e) : 0; }(); return m; }
+static bool gp_on() { return gp_mode() != 0; }
 static double gp_hl() { static const double h = [] { const char *e = std::getenv("GQTOR_GP_HL"); return e ? std::max(1.0, std::atof(e)) : 30.0; }(); return h; }
 static double gp_min() { static const double m = [] { const char *e = std::getenv("GQTOR_GP_MIN"); return e ? std::max(1.0, std::atof(e)) : 4.0; }(); return m; }
 
@@ -705,7 +706,14 @@ int P2Station::gqtor_gp_pick(int to)
 		const double st = gqtor_gp_est(to, nt);
 		if (nt < gp_min()) break;
 		double sl = gqtor_gp_est(lo, nl);
-		if (nl < gp_min()) sl = st + 0.5 * (1.0 - st);
+		if (nl < gp_min()) {
+			// GQTOR_GOODPUT=1: a rung below with too few frames on record is assumed to get half of the losses through.
+			// =2: it must have a record of its own (no guess). Under heavy static the losses (and the lost acks, which
+			// count against the rung too) hardly depend on the rung, so the guess stepped SL7 down to SL6 where SL7
+			// carried more (NVIS 25 dB, 7 seeds: -20 %).
+			if (gp_mode() >= 2) break;
+			sl = st + 0.5 * (1.0 - st);
+		}
 		sl = std::max(sl, st);
 		const double rt = gqtor_gp_rate(to), rl = gqtor_gp_rate(lo);
 		if (!(rl * sl > 1.1 * rt * st)) break;

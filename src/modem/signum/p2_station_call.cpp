@@ -914,7 +914,7 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 		// from our recording) and we went on calling for 90 s.
 		if (code == p2arq::kP1Cs1 || code == p2arq::kP1Cs4) {
 			state_ = ST_SETUP_M;
-			misses_ = 0;
+			misses_ = 0; su_silent_ = 0;
 			p1_slow_ = code == p2arq::kP1Cs4;
 			if (debug_ || p1_slow_) log(std::string("call answered with ") + (p1_slow_ ? "CS4: link at 100 Bd" : "CS1: link at 200 Bd"));
 			send_p1_setup(next);
@@ -991,6 +991,21 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 	} else if (++misses_ > cfg_.timeout_cycles) {
 		disconnect("no answer to set-up");
 	} else {
+		// Fix 288: a callee that reads none of our set-up packets gives up after 4 (5 s: "no set-up packet")
+		// and listens for calls again, while we sent set-up packets until our timeout (polar flutter, -100 Hz:
+		// the callee's answer heard once, a second before it gave up, then 88 s of set-up packets nobody read).
+		// After P1_SU_RECALL set-up packets in a row with no answer at all (default 0: off), we call again.
+		// Measured, NOT adopted: P1_SU_RECALL=6, polar flutter 25 dB, -100/+100 Hz, 16 seeds each: undelivered 1 -> 6,
+		// mean connect 23.7 -> 36.2 s and 15.4 -> 26.9 s. Mostly the callee had NOT given up (we just did not hear
+		// it), and calling again broke a live set-up. The deadlock it targets is rarer than the harm.
+		static const int recall = std::getenv("P1_SU_RECALL") ? std::atoi(std::getenv("P1_SU_RECALL")) : 0;
+		su_silent_ = code == 0 ? su_silent_ + 1 : 0;
+		if (recall > 0 && su_silent_ >= recall) {
+			log("set-up: " + std::to_string(su_silent_) + " set-up packets unanswered: the callee has given up, calling again (fix 288)");
+			state_ = ST_CALLING; su_silent_ = 0; p1_slow_ = false; p1_hdr_ = 0xAA; p1_sd_ = false; hdr_flip_ = 0;   // as at a new call (p2_station_link.cpp reset)
+			send_call(next);
+			return;
+		}
 		send_p1_setup(next);                           // CS1 again / nothing: repeat
 	}
 }

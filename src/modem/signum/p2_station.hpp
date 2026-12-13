@@ -3882,6 +3882,7 @@ private:
 	std::vector<TxBurst> tx_;
 	int64_t my_first_ = 0, my_start_ = 0, next_start_ = 0, grid_ = 0;
 	int level_ = 2, rx_level_ = 2, counter_ = 0, last_rx_counter_ = -1, misses_ = 0, pending_used_ = 0;
+	int su_silent_ = 0;   // fix 288: our set-up packets in a row that drew no answer at all
 	int64_t p1_late_ref_ = -1, p1_late_dec_ = -1, p3_b1_prev_ = -1; int p1_late_which_ = -1;   // fix 243: our last P1 packet whose answer we decided on
 	int fsk_late_logs_ = 0;                                                    // fix 243: "our answer went out late" lines this link
 	int gqtor_p3_idle_run_ = 0;                                                // GQTor link, P3 phase: the peer's text-less packets in a row while our text waits

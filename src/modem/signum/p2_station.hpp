@@ -2899,6 +2899,15 @@ private:
 	{
 		static const bool off = std::getenv("P3_SU_WIDEN") && std::atoi(std::getenv("P3_SU_WIDEN")) == 0;
 		if (off || fails < 1) return 2000;
+		// Fix 286c: only every other look is wide; the rest stay +-2 ms on the matched lattice, where a
+		// B1 timed right puts the packet. With every look wide (fix 286 as first merged) the sync of a faded
+		// packet could be taken whole symbols off (SL2-SL5 sync wandering +-10..30 ms in two stalled links,
+		// inferred, not proven, to have cost them). Simulator, polar flutter 25 dB, 2026-12-13, natural
+		// links: old code 4 stalls in 263, every look wide 5 in 263, every other look 0 in 100 (no
+		// significant difference yet); B1 forced 15 ms early: 12/12, 1/12, 2/12 stalled.
+		// P3_SU_WIDE_ALL=1: every look wide (as first merged).
+		static const bool all = std::getenv("P3_SU_WIDE_ALL") && std::atoi(std::getenv("P3_SU_WIDE_ALL")) != 0;
+		if (!all && !(fails & 1)) return 2000;
 		return std::min(kP3SearchMaxUs, 2000 + 5000 * fails);
 	}
 

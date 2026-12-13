@@ -1101,7 +1101,10 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	// it never fired in the 2026-12-13 A/B, so its effect is unmeasured). The realigned timings are scored too
 	// and the best fit wins.
 	// P3_SU_REALIGN=0: only when nothing matched (as before).
-	static const bool realign_all = !(std::getenv("P3_SU_REALIGN") && std::atoi(std::getenv("P3_SU_REALIGN")) == 0);
+	// Only for the callee's B1 (the caller's match, where the stall was): the callee's matches of A1/A2
+	// and their AFC seed (best_bias below) stay as they were.
+	static const bool realign_env = !(std::getenv("P3_SU_REALIGN") && std::atoi(std::getenv("P3_SU_REALIGN")) == 0);
+	const bool realign_all = realign_env && w == p3::kSetupB1;
 	const double direct_frac = best_frac, direct_start = best_start;
 	if ((best_frac <= 0 || realign_all) && std::fabs(stag) > 1.25 * T_ && !std::getenv("P3_SETUP_NO_REALIGN")) {
 		for (int k = 0; k < 4 && (best_frac <= 0 || realign_all); k++) {
@@ -1115,7 +1118,7 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 			if (best_frac > before && direct_frac <= 0) log("P3: set-up words matched with the " + std::string(k < 2 ? "high" : "low") + " carrier's timing taken from the other's (" +
 			                                                std::to_string(stag) + " samples apart; fix 235)");
 		}
-		if (direct_frac > 0 && best_start != direct_start)
+		if (direct_frac > 0 && best_frac > direct_frac)
 			log("P3: set-up words fit better with one carrier's timing taken from the other's (" + std::to_string(stag) + " samples apart): start moved " +
 			    std::to_string(1000.0 * (best_start - direct_start) / cfg_.fs) + " ms (fix 286b)");
 	}

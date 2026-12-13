@@ -49,16 +49,20 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   1.25 pulses apart, the B1 words are also scored with each carrier's timing taken from the other's (fix 235's
   realignment, until now tried only when nothing matched) and the best fit sets the start
   (`P3_SU_REALIGN=0`: off; the cause is reconstructed from the recordings, and this change did not fire in
-  the links run so far, so its effect is not yet measured); (b) each failed look for the first packet widens the next look's timing search by
-  5 ms, up to ±30 ms (fix 219's search), so any misplaced start is found again (`P3_SU_WIDEN=0`: off). What
-  Signum transmits, and when, is unchanged; P1, P2 and P3 stay compatible with SCS modems. Measured: with the B1 start
-  forced 15 ms early (test hook `P3_TEST_B1_SHIFT_MS=-15`, polar flutter 25 dB, −100 Hz), 12 of 12 links of the
-  old code stalled and 11 of 12 with the fix delivered (the twelfth had its B1 already read 15 ms early
-  before the hook's 15 ms, about 30 ms in all, at the edge of the widest search); against the SCS emulator, a B1 taken 14 ms early
-  set up in 8 s with the fix and only at level 1, 24 s later, without it; unshifted and 12 ms late links
-  unchanged. The natural stall rate (about 1 in 100) needs more links than were run to show the difference;
-  one stall with (b) alone was seen in 20 links, of another kind (B1 timing right, SL5 header 0.95 but not
-  decoded), and is still open.
+  the links run so far, so its effect is not yet measured); (b) failed looks for the first packet
+  widen the timing search, every other look (the others stay ±2 ms on the matched lattice), by 5 ms per failed
+  look up to ±30 ms (fix 219's search), so a misplaced start is found again (`P3_SU_WIDEN=0`: off;
+  `P3_SU_WIDE_ALL=1`: every look wide, as first merged). What Signum transmits, and when, is unchanged; P1, P2
+  and P3 stay compatible with SCS modems. Measured, polar flutter 25 dB: with the B1 start forced 15 ms early
+  (test hook `P3_TEST_B1_SHIFT_MS=-15`, −100 Hz), 12 of 12 links stalled with the old code, 1 of 12 with every
+  look wide and 2 of 12 with every other look wide; against the SCS emulator a B1 taken 14 ms early set up in
+  8 s with the fix and only at level 1, 24 s later, without it, unshifted and 12 ms late links unchanged.
+  Natural links, no forced offset (±100 Hz and 0 Hz): old code 4 stalls in 263, every look wide 5 in 263,
+  every other look wide 0 in the first 100. The natural rate is too low to show a difference yet. The stalls
+  left are of other kinds: the callee's B1 data not decoded and the link falling to long level-1 packets that
+  the callee then does not read, the callee answering the caller's next A1 (fix 271) and the caller then not
+  decoding packets whose header it sees (header score 0.95–0.98), and the callee taking the caller's answer as
+  R (fix 210). Each was seen with the old code too, and each is still open.
 
 ## 2.2.0 (2026-12-12)
 

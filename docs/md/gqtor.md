@@ -1195,6 +1195,42 @@ turnaround and the ack. Where GQTor is behind:
 
 All of these are switches, off by default; the measurements are in `wip/` (not published).
 
+- **Adopted: an OFDM burst is decoded before the M-FSK search (`GQTOR_OFDM_FIRST`, 2026-12-13).**
+  Most of the idle air under heavy static followed bursts that were decoded, but late, and
+  the decode time grew with the look's window. Timing each stage of the decoder
+  (`GQTOR_PROF=1`, 4 links of noisy urban and NVIS at 25 dB) showed where it went: the M-FSK
+  acquisitions took 75 % of all decode time (149 of 192 s at the data sender, 221 of 308 s at
+  the receiver), and they ran first, on nearly every look, because the short acks of the floor
+  level next to the lowest OFDM level are always candidates. A look holding an OFDM burst that
+  would decode paid for a search of its whole window for M-FSK frames before the OFDM decode
+  began. Now, when the peer's last burst was at an OFDM level, the OFDM levels are tried first
+  and the M-FSK search runs only if they decode nothing; with the peer at an M-FSK level the
+  order is unchanged. One thing is given up: an M-FSK frame ahead of a decoded OFDM burst in the
+  same window is not looked for (the peer keys once per turn, so that frame was already a missed
+  turn). A/B on paired seeds (60,000 characters in 200 s, on a build VM at load 70–90):
+
+  | channel | n | cpm off | cpm on | difference | on better |
+  |---|---|---|---|---|---|
+  | noisy urban, 25 dB | 16 | 1,542 | 1,969 | +426 ± 335 (+28 %) | 11 of 16 |
+  | NVIS, 25 dB | 16 | 1,755 | 2,651 | +896 ± 330 (+51 %) | 11 of 16 |
+  | clean, 14 dB | 8 | 34,879 | 38,293 | +3,414 ± 923 (+10 %) | 8 of 8 |
+
+  From a data burst's end to its decode (median / 90th percentile): noisy urban 1.37 / 6.40 s →
+  0.35 / 2.70 s, NVIS 1.38 / 5.44 s → 0.20 / 1.72 s, clean 14 dB 0.98 / 1.69 s → 0.40 / 0.81 s.
+  The VM was heavily loaded, which stretches every decode; on a quiet machine the absolute times
+  are shorter and the gain probably smaller (not measured). It saves CPU rather than spending
+  it, which matters on a Raspberry Pi. `GQTOR_OFDM_FIRST=0`: the old order. Replayed offline on
+  308 windows the live receiver saw (one noisy urban and one NVIS link), both orders reached the
+  same decision on every one.
+- **Measured, not adopted: the M-FSK spectrogram's rows kept by stream position
+  (`GQTOR_GRID_ABS=1`, 2026-12-13).** Successive looks transform the same audio again, because
+  the window start moves and the exact-match row reuse needs the same start. With the switch
+  the rows (and the static suppressor's stretches) sit on the receive stream's own grid and a
+  row whose audio matches an earlier look's within −30 dB is reused. Replayed on 176 windows of a
+  noisy urban link (with `GQTOR_OFDM_FIRST` on): the same decision on every window, 61 % of rows
+  reused, but total decode time fell only about 5 % (130 → 123 s); after the change above, the
+  spectrogram is no longer where the time goes (failed OFDM decodes and M-FSK candidate decodes
+  are). Not run as a link A/B. Off.
 - **Adopted: the sender measures the peer's S/N from its acknowledgements (2026-12-12).**
   Short ACK frames returned before their S/N was recorded, so on a one-way transfer the
   sending end never knew how well it heard the peer, and the static hold above never

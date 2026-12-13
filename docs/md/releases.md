@@ -5,6 +5,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- **GQTor: faster replies under static.** The receiver now decodes an OFDM burst
+  before searching the same audio for the slow M-FSK floor frames (that search was
+  three-quarters of its decode time). In the simulator the time from the peer's burst
+  to its decode fell from about 1.4 s to 0.2–0.4 s (median), and throughput rose
+  28 % on noisy urban and 51 % on NVIS at 25 dB and 10 % on a clean 14 dB channel.
+  `GQTOR_OFDM_FIRST=0` restores the old order.
+
 - **GQTor: a deeper M-FSK floor (about 2 dB at MF1), and a new floor waveform.**
   The M-FSK levels now use an error-correcting code whose symbols are the tones
   themselves (a code over GF(16)) instead of a binary code, and the receiver now

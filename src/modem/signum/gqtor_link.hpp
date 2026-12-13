@@ -800,6 +800,18 @@ struct ChaseMemory {
 		}
 	}
 };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
+// GQTOR_OFDM_FIRST (see find_decode_burst_auto): the station's hint for this decode (thread-local, set on the decoding
+// thread like blank_phase): the peer's last burst was at an OFDM rung.
+inline bool &ofdm_first_hint() { static thread_local bool v = false; return v; }
+inline bool ofdm_first_on() { static const bool o = [] { const char *e = std::getenv("GQTOR_OFDM_FIRST"); return !e || std::atoi(e) != 0; }(); return o; }
+// GQTOR_PROF stage timers (thread-local: each decode thread its own)
+inline int &prof_depth() { static thread_local int d = 0; return d; }
+inline std::array<double, 9> &prof_acc() { static thread_local std::array<double, 9> a{}; return a; }
+struct ProfStage {
+	int k; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+	explicit ProfStage(int kk) : k(kk) {}
+	~ProfStage() { prof_acc()[size_t(k)] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+};
 // One burst at an M-FSK floor rung (2026-12-07, S/N floor redesign): no chirp needed. The first block is found from
 // its own sync symbols anywhere in the buffer (Mfsk::acquire: the K best starts, GQTOR_MFSK_TOPK, default 3, each
 // judged by the LDPC and `valid`, the frame CRC); the blocks after it follow at a block length, each searched
@@ -818,11 +830,14 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	if (fbody <= 0 || ncoded <= 0 || long(fb.size()) < fbody) return r;
 	static const int K = [] { const char *e = std::getenv("GQTOR_MFSK_TOPK"); return e ? std::max(1, std::atoi(e)) : 3; }();
 	static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr;
+	// the first row on the receive stream's row grid when the rows are kept by stream position (GQTOR_GRID_ABS)
+	const long gab = ::gqtor::Mfsk::abs_base(), gstep = phy.acq_step();
+	const long gfrom = gab == ::gqtor::Mfsk::kNoAbs ? 0 : ((-gab) % gstep + gstep) % gstep;
 	// the spectrogram is shared by every candidate with the same window length (a rung and its short frame)
 	const ::gqtor::Mfsk::AcqGrid *gp = nullptr;
 	if (grids) {
-		for (const auto &g : *grids) if (g.N == phy.N && g.ny == long(fb.size())) gp = &g;
-		if (!gp) { grids->push_back(phy.grid(fb.data(), long(fb.size()), 0, phy.fmax)); gp = &grids->back(); }
+		for (const auto &g : *grids) if (g.N == phy.N && g.ny == long(fb.size()) && g.from == gfrom) gp = &g;
+		if (!gp) { ProfStage pg(6); grids->push_back(phy.grid(fb.data(), long(fb.size()), gfrom, phy.fmax)); gp = &grids->back(); }
 	}
 	// GQTOR_CHASE_CANDS=<n> (tone-level memory only, default = the decoded top K): a failed look also keeps the tone
 	// energies of its next best acquisition candidates, undecoded (Mfsk::tones_at), for the memory to choose from: at
@@ -830,8 +845,8 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	static const int KX = [] { const char *e = std::getenv("GQTOR_CHASE_CANDS"); return e ? std::max(0, std::atoi(e)) : 0; }();
 	const int Kacq = cm && ChaseMemory::tones_on() ? std::max(K, KX) : K;
 	::gqtor::Mfsk::AcqGrid lg;
-	if (!gp) { lg = phy.grid(fb.data(), long(fb.size()), 0, phy.fmax); gp = &lg; }
-	auto cs = phy.acquire(ncoded, *gp, Kacq);
+	if (!gp) { ProfStage pg(6); lg = phy.grid(fb.data(), long(fb.size()), gfrom, phy.fmax); gp = &lg; }
+	auto cs = [&] { ProfStage pa(7); return phy.acquire(ncoded, *gp, Kacq); }();
 	std::vector<::gqtor::Mfsk::Cand> cs_extra;
 	if (int(cs.size()) > K) { cs_extra.assign(cs.begin() + K, cs.end()); cs.resize(size_t(K)); }
 	// the anchored search's candidates first (FskAnchor), then the full search's that are not the same hypothesis
@@ -868,6 +883,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	for (size_t ci = 0; ci < cs.size(); ci++) {
 		if (cs[ci].score < 1.0) continue;                  // silence (our own muted receiver): nothing to decode
 		double foff = 0, sy = 0; long found = cs[ci].start;
+		ProfStage pd(8);
 		auto o = fr.codec.decode_fsk(id, fb.data(), long(fb.size()), cs[ci].start, phy.acq_step() + 2, cs[ci].foff, phy.spacing() / 4 * 1.5, foff, found,
 		                             cm && !tc && !prior.empty() ? &prior : nullptr, cm != nullptr, &sy);
 		bool good = o.ok && (!valid || valid(o.info, id));
@@ -1015,13 +1031,21 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	static const bool prof = std::getenv("GQTOR_PROF") != nullptr;
 	const auto t0 = std::chrono::steady_clock::now();
 	int tries = 0;
+	// GQTOR_PROF: the look's time by stage (printed by the top-level call; nested calls add to it): lines (chirp
+	// pre-search + line canceller), fsk (M-FSK acquisitions and decodes), cfo (offset fix incl. its suppressor fit),
+	// blank (the soft suppressor), chirp (search, train, top-K), dec (OFDM block decodes)
 	struct Rep { const bool &on; const std::chrono::steady_clock::time_point &t; int &n; size_t len; DecodedBurst &r;
-		~Rep() { if (on) std::fprintf(stderr, "[gqprof] auto %zu samp, %d decodes, %d blocks, id %d, %.1f ms\n", len, n, int(r.blocks.size()), r.id,
-		                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()); } } rep{prof, t0, tries, buf_in.size(), r};
-	if (const char *dd = std::getenv("GQTOR_DUMPDIR")) {    // testing: every buffer the decoder sees, for offline replay
+		Rep(const bool &o, const std::chrono::steady_clock::time_point &tt, int &nn, size_t l, DecodedBurst &rr) : on(o), t(tt), n(nn), len(l), r(rr) { prof_depth()++; }
+		~Rep() { if (--prof_depth() == 0 && on) { auto &a = prof_acc();
+			std::fprintf(stderr, "[gqprof] auto %zu samp, %d decodes, %d blocks, id %d, %.1f ms; lines %.0f fsk %.0f cfo %.0f blank %.0f chirp %.0f dec %.0f; fsk grid %.0f acq %.0f dec %.0f; of %d reuse %.2f\n", len, n, int(r.blocks.size()), r.id,
+			             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(), a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], int(ofdm_first_hint()), ::gqtor::Mfsk::grid_reuse_stat());
+			a.fill(0.0); } } } rep{prof, t0, tries, buf_in.size(), r};
+	if (const char *dd = prof_depth() == 1 ? std::getenv("GQTOR_DUMPDIR") : nullptr) {    // testing: every buffer the decoder sees (not the nested calls'), for offline replay
 		static std::atomic<int> dn{0};
 		char fn[256]; std::snprintf(fn, sizeof fn, "%s/buf%d-%03d.f32", dd, int(getpid()), dn++);
 		if (FILE *f = std::fopen(fn, "wb")) { std::fwrite(buf_in.data(), 4, buf_in.size(), f); std::fclose(f); }
+		std::strcat(fn, ".ids");                          // the candidates and the OFDM-first hint, for an offline replay
+		if (FILE *f = std::fopen(fn, "w")) { std::fprintf(f, "%d %ld", int(ofdm_first_hint()), om ? om->base : -1L); for (int id : ids) std::fprintf(f, " %d", id); std::fprintf(f, "\n"); std::fclose(f); }
 	}
 	std::vector<float> raw0 = rx_mitigate(buf_in);
 	// Steady lines (a powerline comb, a carrier) out first: the comb otherwise sums to spikes the blanker takes for
@@ -1032,6 +1056,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	{
 		static const bool on = [] { const char *e = std::getenv("GQTOR_LINES"); return !e || std::atoi(e) != 0; }();
 		const long n0 = long(raw0.size());
+		ProfStage ps(0);
 		if (on && n0 > 4 * 1024 + long(fr.pre_n)) {
 			LineMemory local;
 			LineMemory &M = lm ? *lm : local;
@@ -1068,8 +1093,38 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		static const int maxids = [] { const char *e = std::getenv("GQTOR_MFSK_MAXIDS"); return e ? std::max(1, std::atoi(e)) : 6; }();
 		std::vector<int> fids, rest;
 		for (int id : ids) { const ModeDef *m = mode(id); if (m && is_fsk(*m)) { if (int(fids.size()) < maxids) fids.push_back(id); } else rest.push_back(id); }
+		// GQTOR_OFDM_FIRST (2026-12-13): the OFDM candidates first when the peer's last burst was OFDM (the station sets
+		// ofdm_first_hint()), the M-FSK acquisitions only when they decode nothing. Measured (GQTOR_PROF, simulator,
+		// noisy urban / NVIS 25 dB, 4 links): the M-FSK acquisitions were 75 % of all decode time (149 of 192 s at the
+		// data sender, 221 of 308 s at the receiver), ~0.2 s per second of window, and ran on 2/3 to all looks (the short
+		// acks of the floor rung next to the lowest OFDM rung are always candidates), so a look holding an OFDM burst
+		// that decodes paid for them before its OFDM decode even began. Run first, a decoded OFDM burst returns without
+		// them; one that does not decode costs the OFDM path (a few % of the look) before the acquisitions, as before.
+		// Not when the peer is at an M-FSK rung (its frames have no chirp, and the OFDM chirp search reads ~0.6 on them).
+		// A/B (simulator, 2026-12-13, paired seeds, 60,000 chars in 200 s, a build VM at load 70-90): noisy urban 25 dB
+		// 1,542 -> 1,969 cpm (+426 +/- 335, 11 of 16 better), NVIS 25 dB 1,755 -> 2,651 (+896 +/- 330, 11 of 16), clean
+		// 14 dB 34,879 -> 38,293 (+3,414 +/- 923, 8 of 8). The data burst's end to its decode, median / p90: noisy urban
+		// 1.37 / 6.40 s -> 0.35 / 2.70 s, NVIS 1.38 / 5.44 -> 0.20 / 1.72, clean 14 dB 0.98 / 1.69 -> 0.40 / 0.81.
+		// The cost: an M-FSK frame ahead of a decoded OFDM burst in the same window is not looked for (the peer keys
+		// once per turn, so two of its transmissions in one window means one was already missed). GQTOR_OFDM_FIRST=0: off.
+		DecodedBurst o1; bool have_o1 = false;
+		if (ofdm_first_on() && ofdm_first_hint() && !rest.empty()) {
+			o1 = find_decode_burst_auto(fr, rest, buf_in, maxblocks, valid, dense_first, nullptr, cm, om);
+			if (!o1.blocks.empty()) return o1;
+			have_o1 = true;
+		}
 		std::vector<float> fsk_raw = raw0, fsk_bl;
-		const bool bl = rx_blank_auto(fsk_raw, fsk_bl) > 0;
+		// GQTOR_GRID_ABS (Mfsk::GridPrev): the acquisition's rows, and the suppressor's stretches, on the receive stream's
+		// own grid, so the rows of audio an earlier look already transformed are reused
+		static const bool gabs = [] { const char *e = std::getenv("GQTOR_GRID_ABS"); return e && std::atoi(e) != 0; }();
+		const long sbase = om ? om->base : cm ? cm->base : ::gqtor::Mfsk::kNoAbs;
+		struct AbsSet { long old; explicit AbsSet(long v) : old(::gqtor::Mfsk::abs_base()) { ::gqtor::Mfsk::abs_base() = v; } ~AbsSet() { ::gqtor::Mfsk::abs_base() = old; } }
+			absset(gabs ? sbase : ::gqtor::Mfsk::kNoAbs);
+		const bool bl = [&] { ProfStage pb(3);
+			const long ph0 = blank_phase();
+			if (gabs && sbase != ::gqtor::Mfsk::kNoAbs) blank_phase() = ((-sbase) % 2048 + 2048) % 2048;
+			const bool b = rx_blank_auto(fsk_raw, fsk_bl) > 0;
+			blank_phase() = ph0; return b; }();
 		// the acquisition's prior (GQTOR_MFSK_ANCHOR): the offset the floor rungs last decoded at (else the OFDM rungs'),
 		// and when the peer's burst is due, if the station knows
 		FskAnchor an; const FskAnchor *anp = nullptr;
@@ -1082,6 +1137,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			}
 			if (an.f_ok || an.t_ok) anp = &an;
 		}
+		{ ProfStage psf(1);
 		for (int pass = 0; pass < (bl ? 2 : 1); pass++) {
 			std::vector<::gqtor::Mfsk::AcqGrid> grids;
 			grids.reserve(fids.size());                  // fsk_decode_burst keeps pointers into it
@@ -1089,18 +1145,18 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				DecodedBurst f2 = fsk_decode_burst(fr, id, pass == 0 && bl ? fsk_bl : fsk_raw, maxblocks, valid, pass == 0 ? cm : nullptr, &grids, anp);
 				if (!f2.blocks.empty()) { f2.lines = r.lines; f2.blanked = bl && pass == 0; if (om) om->add_fsk(f2.cfo); return f2; }
 			}
-		}
+		} }
 		// Nothing at an M-FSK rung: keep the last (longest) M-FSK block's worth of audio for the next look whatever
 		// the OFDM candidates consume (their "no chirp" path consumes all but the shortest OFDM block, which threw
 		// away a floor ack that had only begun: 2026-12-07 link tests).
 		long keep = 0; for (int id : fids) keep = std::max(keep, long(fr.frame_body(id)));
 		const long maxc = std::max(0L, long(raw0.size()) - keep);
 		if (rest.empty()) { r.id = ids.front(); r.consumed = maxc; return r; }
-		DecodedBurst o = find_decode_burst_auto(fr, rest, buf_in, maxblocks, valid, dense_first, nullptr, cm, om);
+		DecodedBurst o = have_o1 ? std::move(o1) : find_decode_burst_auto(fr, rest, buf_in, maxblocks, valid, dense_first, nullptr, cm, om);
 		if (o.blocks.empty()) o.consumed = std::min(o.consumed, maxc);
 		return o;
 	}
-	r.cfo = cfo_fix(fr, raw0);
+	{ ProfStage pc(2); r.cfo = cfo_fix(fr, raw0); }
 	// Round 1 only when round 0 decoded nothing and the link's offset differs from this burst's estimate
 	const int rounds = !pre_cfo.empty() && std::fabs(om->value() - r.cfo) > 1.0 ? 2 : 1;
 	std::vector<std::pair<int, std::vector<double>>> fails0;
@@ -1108,7 +1164,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	if (round == 1) { raw0 = pre_cfo; shift_freq(raw0, om->value(), fr.fs); r.cfo = om->value(); r.blocks.clear(); }
 	const std::vector<float> &raw = raw0;
 	std::vector<float> blanked, gbuf;
-	const long nblank = rx_blank_auto(raw, blanked, &gbuf);
+	const long nblank = [&] { ProfStage pb(3); return rx_blank_auto(raw, blanked, &gbuf); }();
 	const std::vector<float> &buf = nblank > 0 ? blanked : raw;
 	r.blanked = nblank;
 	const long pre = fr.pre_n;
@@ -1118,7 +1174,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	std::vector<float> tmpl = fr.chirp();
 	double te = 0; for (float v : tmpl) te += double(v) * v;
 	double best = 0; long bestoff = -1;
-	chirp_search(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff);
+	{ ProfStage pch(4); chirp_search(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff); }
 	if (chirp_forced_off() >= 0) { best = std::max(best, chirp_min()); bestoff = chirp_forced_off(); }   // a top-K retry
 	r.corr = best; r.id = ids.front();
 	r.chirp_at = best >= chirp_min() ? bestoff : -1;
@@ -1128,7 +1184,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	int trainR = 1; for (int id : ids) trainR = std::max(trainR, fr.pre_reps(id));
 	double tbest = 0; long toff = -1;
 	if (trainR > 1 && long(buf.size()) >= trainR * pre + minbody)
-		chirp_search_train(buf, tmpl, te, pre, trainR, long(buf.size()) - (trainR * pre + minbody), tbest, toff);
+		ProfStage(4), chirp_search_train(buf, tmpl, te, pre, trainR, long(buf.size()) - (trainR * pre + minbody), tbest, toff);
 	const bool tfound = trainR > 1 && toff >= 0 && tbest >= train_min();
 	if ((best < chirp_min() || bestoff < 0) && !tfound && chirp_topk_n() > 0 && chirp_forced_off() < 0) {
 		const std::vector<long> offs = chirp_topk(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), chirp_topk_n(), chirp_topk_min());
@@ -1170,6 +1226,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// on noisy urban (build VM). Watch the Pi: GQTOR_PAR=1 if it reports CPU BUSY.
 	static const int par_n = [] { const char *e = std::getenv("GQTOR_PAR"); int n = e ? std::atoi(e) : 3;
 		const int hw = int(std::thread::hardware_concurrency()); if (hw > 0) n = std::min(n, hw); return std::max(1, n); }();
+	ProfStage pdec(5);
 	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++) {
 	std::vector<Codec::Rx> pre1(cand.size());   // pre-decoded first blocks (GQTOR_PAR)
 	std::vector<char> have1(cand.size(), 0);

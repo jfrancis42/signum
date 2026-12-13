@@ -2025,8 +2025,11 @@ void P2Station::gqtor_rx_poll()
 			  static const long kPh[8] = {0, 1024, 512, 1536, 256, 1280, 768, 1792};
 			  if (rot) bph = kPh[gqtor_blank_looks_ % 8];
 			  if (rot && rxdbg2 && bph) log("[gqtor] rxdbg: look " + std::to_string(gqtor_blank_looks_ + 1) + " from this window start: suppressor grid moved " + std::to_string(bph) + " samples"); }
-			auto dec = [this, autod, bph, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
-				struct Ph { explicit Ph(long v) { signum::gqtor::blank_phase() = v; } ~Ph() { signum::gqtor::blank_phase() = 0; } } ph(bph);
+			// GQTOR_OFDM_FIRST: the peer's last burst was at an OFDM rung (known, not an M-FSK one): its next is decoded at
+			// the OFDM candidates before any M-FSK acquisition (find_decode_burst_auto)
+			const bool ofirst = [this] { const auto *m = gqtor_peer_rung_ > 0 ? signum::gqtor::mode(gqtor_peer_rung_) : nullptr; return m && !signum::gqtor::is_fsk(*m); }();
+			auto dec = [this, autod, bph, ofirst, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+				struct Ph { explicit Ph(long v, bool of) { signum::gqtor::blank_phase() = v; signum::gqtor::ofdm_first_hint() = of; } ~Ph() { signum::gqtor::blank_phase() = 0; signum::gqtor::ofdm_first_hint() = false; } } ph(bph, ofirst);
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
 				auto valid = [this](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
 					const std::vector<uint8_t> by = gq_unpack(id, info);

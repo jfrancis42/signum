@@ -295,6 +295,40 @@ struct Mfsk {
 	// trying both computes it once): row r = the N-sample window at from + r g + w0(), quarter-tone bins, each row
 	// divided by its median slot energy and clipped.
 	struct AcqGrid { long from = 0, ny = 0, R = 0; int N = 0, nb = 0, klo = 0, J = 0; std::vector<float> S2; };
+	// Rows kept across looks by where they lie in the receive STREAM (2026-12-13, GQTOR_GRID_ABS; the caller sets
+	// abs_base(), the stream index of y[0], for the grid it asks for, and aligns `from` to the stream's row grid).
+	// At the M-FSK floor a look comes every quarter block and its window holds the whole block before it, and a look
+	// at the OFDM rungs keeps a floor ack's worth of audio for the next (find_decode_burst_auto): the same audio's rows
+	// were computed look after look, the exact-match reuse above never hit because the window start moved, and the
+	// spectrogram was most of the decode time (GQTOR_PROF, simulator, heavy static 25 dB). The audio a row reads is
+	// not bit-identical across looks (the line canceller fits each window as a whole), so a row is reused when its N
+	// input samples match the earlier look's within GQTOR_GRID_TOL (relative energy of the difference, default 1e-3,
+	// -30 dB): the row is then the spectrogram of practically the same audio.
+	// Measured (2026-12-13, 176 windows of a noisy urban 25 dB link replayed, GQTOR_OFDM_FIRST on): the same decision on
+	// every window, 61 % of rows reused, decode time -5 % only (the spectrogram is no longer the main cost). Off.
+	static constexpr long kNoAbs = std::numeric_limits<long>::min();
+	static long &abs_base() { static thread_local long v = kNoAbs; return v; }
+	static double &grid_reuse_stat() { static thread_local double v = 0; return v; }
+	struct GridPrev { int N = 0, nb = 0, klo = 0; long from = 0, ny = 0; double fsrch = 0; std::vector<float> y; std::vector<float> S2; long ab = kNoAbs; };
+	bool reuse_row(const std::vector<GridPrev> &prevs, long ab, long w, const float *y, const AcqGrid &gr, double fsrch, long g, int W0, float *out) const
+	{
+		static const double tol = [] { const char *e = std::getenv("GQTOR_GRID_TOL"); return e ? std::atof(e) : 1e-3; }();
+		const long wa = ab + w;                                    // the row's window in the stream
+		for (auto it = prevs.rbegin(); it != prevs.rend(); ++it) {
+			const GridPrev &p = *it;
+			if (p.ab == kNoAbs || p.N != N || p.nb != gr.nb || p.klo != gr.klo || p.fsrch != fsrch) continue;
+			const long d = wa - (p.ab + p.from + W0);              // row offset in p's grid
+			if (d < 0 || d % g != 0) continue;
+			const long rp = d / g, pw = wa - p.ab;
+			if (rp >= long(p.S2.size()) / p.nb || pw < 0 || pw + N > p.ny) continue;
+			double e = 0, de = 0;
+			for (int n = 0; n < N; n++) { const double a = y[w + n], b = p.y[size_t(pw + n)]; e += a * a; de += (a - b) * (a - b); }
+			if (de > tol * e) continue;
+			std::memcpy(out, &p.S2[size_t(rp) * size_t(p.nb)], size_t(p.nb) * sizeof(float));
+			return true;
+		}
+		return false;
+	}
 	AcqGrid grid(const float *y, long ny, long from, double fsrch) const
 	{
 		AcqGrid gr;
@@ -315,18 +349,21 @@ struct Mfsk {
 			pa.assign(size_t(hi - lo), 0.0); pb.assign(size_t(hi - lo), 0.0);
 			// Repeat looks from the same start re-read the same audio: a row whose N input samples are bit-identical to
 			// the last grid's (same N, start, search range and bins) is copied, not recomputed (exact: same arithmetic).
-			struct Prev { int N = 0, nb = 0, klo = 0; long from = 0, ny = 0; double fsrch = 0; std::vector<float> y; std::vector<float> S2; };
+			using Prev = GridPrev;
 			thread_local std::vector<Prev> prevs;
 			Prev *pv = nullptr;
-			for (auto &p : prevs) if (p.N == N && p.from == from && p.fsrch == fsrch && p.nb == gr.nb && p.klo == gr.klo) pv = &p;
+			const long ab = abs_base();
+			if (ab == kNoAbs) for (auto &p : prevs) if (p.ab == kNoAbs && p.N == N && p.from == from && p.fsrch == fsrch && p.nb == gr.nb && p.klo == gr.klo) pv = &p;
 			std::vector<long> todo; todo.reserve(size_t(gr.R));
 			for (long r = 0; r < gr.R; r++) {
 				const long w = from + r * g + W0;
 				if (pv && w >= 0 && w + N <= std::min(ny, pv->ny) && r < long(pv->S2.size()) / gr.nb
 				    && std::memcmp(y + w, pv->y.data() + w, size_t(N) * sizeof(float)) == 0)
 					std::memcpy(&gr.S2[size_t(r) * size_t(gr.nb)], &pv->S2[size_t(r) * size_t(gr.nb)], size_t(gr.nb) * sizeof(float));
+				else if (ab != kNoAbs && w >= 0 && w + N <= ny && reuse_row(prevs, ab, w, y, gr, fsrch, g, W0, &gr.S2[size_t(r) * size_t(gr.nb)])) {}
 				else todo.push_back(r);
 			}
+			if (ab != kNoAbs) { static thread_local long hit = 0, all = 0; hit += gr.R - long(todo.size()); all += gr.R; grid_reuse_stat() = all ? double(hit) / double(all) : 0.0; }
 			for (size_t t = 0; t < todo.size(); t += 2) {
 				const long r = todo[t], r2 = t + 1 < todo.size() ? todo[t + 1] : -1;
 				const long wa = from + r * g + W0, wb = from + r2 * g + W0;
@@ -347,7 +384,7 @@ struct Mfsk {
 				}
 			}
 			if (!pv) { if (prevs.size() >= 8) prevs.erase(prevs.begin()); prevs.emplace_back(); pv = &prevs.back(); }
-			pv->N = N; pv->nb = gr.nb; pv->klo = gr.klo; pv->from = from; pv->ny = ny; pv->fsrch = fsrch;
+			pv->N = N; pv->nb = gr.nb; pv->klo = gr.klo; pv->from = from; pv->ny = ny; pv->fsrch = fsrch; pv->ab = ab;
 			pv->y.assign(y, y + ny); pv->S2 = gr.S2;
 			return gr;
 		}

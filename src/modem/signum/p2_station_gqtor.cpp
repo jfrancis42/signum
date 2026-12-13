@@ -542,6 +542,7 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 				}
 			}
 		}
+		if (br.id == signum::gqtor::kAckId && std::any_of(br.blocks.begin(), br.blocks.end(), [](const auto &d) { return d.ok; })) gqtor_short_ack_at_ = n_;
 		gqtor_ack_up(br);
 		return;
 	}
@@ -1587,6 +1588,21 @@ void P2Station::gqtor_rx_poll()
 			  if (!probe_fail && hold > -1e8 && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0
 			      && gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ < samples(30.0) && gqtor_rx_snr_db_ >= hold) {
 				  if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst lost, but its last decoded at " + std::to_string(int(gqtor_rx_snr_db_)) + " dB: advice held above the M-FSK floor");
+				  adv = from; } }
+			// GQTOR_ACK_HOLD (2026-12-13): a peer that only acknowledges is not advised into the M-FSK floor on a lost
+			// short ack while its OFDM short acks are getting through (one decoded within 30 s), nor at link-up before we
+			// have measured it at all. The static hold above compares the S/N on record with 4 dB, a figure set for data
+			// bursts; a short ACK frame reads lower (simulator 2026-12-13, 25 dB, median 2.2 dB on noisy urban and 4.4 on
+			// NVIS against 6.0 and 5.3 for the data bursts of the same links), so it let one lost ack in ~20 (7 heard and
+			// lost against 153 decoded, noisy urban) advise the peer to ack at MF5. Every such case in 48 links came
+			// right after a short ack read 0-3.7 dB, or before any measurement (the link's first ack).
+			{ static const bool ack_hold = [] { const char *e = std::getenv("GQTOR_ACK_HOLD"); return e && std::atoi(e) != 0; }();
+			  const bool acks_only = gqtor_peer_data_at_ == 0 || n_ - gqtor_peer_data_at_ > samples(30.0);
+			  const bool acks_get_through = gqtor_short_ack_at_ != 0 && n_ - gqtor_short_ack_at_ < samples(30.0);
+			  const bool unmeasured = gqtor_rx_snr_at_ == 0 && gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ < samples(30.0);
+			  if (ack_hold && !probe_fail && acks_only && signum::gqtor::mf_number(adv) > 0 && signum::gqtor::mf_number(from) == 0
+			      && (acks_get_through || unmeasured)) {
+				  if (adv != gqtor_rx_advice_) log(std::string("[gqtor] peer's ack lost, but ") + (acks_get_through ? "its OFDM acks are getting through" : "not yet measured") + ": advice held above the M-FSK floor (ACK_HOLD)");
 				  adv = from; } }
 			// GQTOR_FLOOR2 (2026-12-13): into the M-FSK floor only on the second peer burst in a row that we heard and
 			// could not decode (one counted per burst we sent between, as for the step below). A peer that only acks

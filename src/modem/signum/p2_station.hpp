@@ -536,7 +536,8 @@ public:
 	int gqtor_ackup_run_ = 0;                // GQTOR_ACK_UP: M-FSK acks decoded in a row from an ack-only peer we advised into the floor
 	int gqtor_ackup_need_ = 0;               // GQTOR_ACK_UP: how many of them earn a probe back up (doubles per failed probe; 0 = initial)
 	int gqtor_ackup_ok_ = 0;                 // GQTOR_ACK_UP: OFDM short acks decoded since the probe (confirmed at 3)
-	bool gqtor_ackup_probe_ = false;         // GQTOR_ACK_UP: a probe up from the floor is unconfirmed
+	bool gqtor_ackup_probe_ = false;
+	int64_t gqtor_short_ack_at_ = 0;          // when the peer's last OFDM short ack decoded (GQTOR_ACK_HOLD)         // GQTOR_ACK_UP: a probe up from the floor is unconfirmed
 	bool gqtor_wd_waited_ = false;           // GQTOR_WD_WAIT: the watchdog is due and waiting for a reply that may be on its way
 	bool gqtor_poll_launch_ = false;          // the burst decode in flight was a floor-rung timed look, not a burst end
 	int64_t gqtor_blank_base_ = -1; int gqtor_blank_looks_ = 0;   // GQTOR_BLANK_ROTATE: the window start of the last look, and how many looks began there

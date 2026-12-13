@@ -775,6 +775,8 @@ public:
 	int gqtor_peer_advice_ = 0;               // the peer's advice for OUR sending rung (from its last frame)
 	int gqtor_peer_advice_run_ = 0;           // consecutive bursts carrying that same advice (a climb waits for 2)
 	double gqtor_rx_snr_db_ = -99;            // the lowest per-block SNR in the peer's last burst (status/log)
+	int64_t gqtor_rx_snr_at_ = 0;             // when gqtor_rx_snr_db_ was measured (a real decode; step_down does not touch it)
+	int64_t gqtor_wd_ofdm_at_ = 0;            // a watchdog reset went to the lowest OFDM rung, not the M-FSK floor (GQTOR_WD_OFDM)
 	int gqtor_retx_ = 0;
 	int64_t gqtor_acked_bytes_ = 0;
 	// Rung change (approach A, confirmed switch). ALL inert unless a switch is pending/active, so the steady-state

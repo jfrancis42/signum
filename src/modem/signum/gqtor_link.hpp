@@ -639,6 +639,24 @@ struct OffsetMemory {
 	// when the peer's next burst is due (absolute receive-stream indices; lo > hi: unknown) and where the buffer being
 	// decoded starts in the stream: set by the station before each look (gqtor_rx_poll)
 	long due_lo = 1, due_hi = 0, base = 0;
+	// GQTOR_FSK_NOREDO (2026-12-13): the M-FSK candidates that failed, by where they lie in the receive stream, so a
+	// later look over the same audio (a look that decoded nothing keeps its audio for the next) does not decode them
+	// again (fsk_decode_burst). Only candidates whose whole block was in the buffer; raw and suppressed audio apart.
+	// Measured (simulator, 694 windows of noisy urban / NVIS 25 dB replayed, =2): 2,436 of 7,212 candidate decodes were
+	// such repeats and none of them decoded. On by default; GQTOR_FSK_NOREDO=0: off (=2: decode anyway and log).
+	struct FskFail { int id; long abs; double foff; bool bl; };
+	std::deque<FskFail> fsk_fail;
+	static int noredo() { static const int v = [] { const char *e = std::getenv("GQTOR_FSK_NOREDO"); return e ? std::atoi(e) : 1; }(); return v; }
+	bool fsk_failed(int id, long abs, double foff, bool bl, long sym, double sp) const
+	{
+		for (const auto &x : fsk_fail) if (x.id == id && x.bl == bl && std::labs(x.abs - abs) < sym / 2 && std::fabs(x.foff - foff) < sp / 2) return true;
+		return false;
+	}
+	void add_fsk_fail(int id, long abs, double foff, bool bl)
+	{
+		fsk_fail.push_back({id, abs, foff, bl});
+		while (fsk_fail.size() > 256) fsk_fail.pop_front();
+	}
 };
 
 // The M-FSK floor acquisition's prior (2026-12-12, GQTOR_MFSK_ANCHOR=1; off by default, receiver only). At the floor
@@ -819,7 +837,8 @@ struct ProfStage {
 // the chase memory, and a later copy is tried with each.
 inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float> &fb, int maxblocks,
                                      const std::function<bool(const std::vector<uint8_t> &, int)> &valid, ChaseMemory *cm,
-                                     std::vector<::gqtor::Mfsk::AcqGrid> *grids = nullptr, const FskAnchor *an = nullptr)
+                                     std::vector<::gqtor::Mfsk::AcqGrid> *grids = nullptr, const FskAnchor *an = nullptr,
+                                     OffsetMemory *fm = nullptr, bool fbl = false)
 {
 	DecodedBurst r; r.id = id;
 	const ModeDef *m = mode(id);
@@ -882,6 +901,12 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	};
 	for (size_t ci = 0; ci < cs.size(); ci++) {
 		if (cs[ci].score < 1.0) continue;                  // silence (our own muted receiver): nothing to decode
+		// GQTOR_FSK_NOREDO=1: a candidate an earlier look decoded on the same audio and failed is not decoded again
+		// (=2: decoded anyway, and the outcome logged, to measure what skipping would lose). OffsetMemory::fsk_fail.
+		const int nr = fm ? OffsetMemory::noredo() : 0;
+		const long cabs = fm ? fm->base + cs[ci].start : 0;
+		const bool seen = nr > 0 && fm->fsk_failed(id, cabs, cs[ci].foff, fbl, phy.S(), phy.spacing());
+		if (seen && nr == 1) continue;
 		double foff = 0, sy = 0; long found = cs[ci].start;
 		ProfStage pd(8);
 		auto o = fr.codec.decode_fsk(id, fb.data(), long(fb.size()), cs[ci].start, phy.acq_step() + 2, cs[ci].foff, phy.spacing() / 4 * 1.5, foff, found,
@@ -904,6 +929,8 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		if (good && tc && !o.cw.empty()) cm->forget(id, data_tones(o.cw), phy.M);
 		if (!good && tc && !o.tx.empty()) fails.push_back({id, cm->base + found, fbody, long(phy.S()), std::move(o.tx), o.esn, cs[ci].score});
 		if (bd) std::fprintf(stderr, "[blk] fsk id %d cand %zu score %.2f ok %d good %d esn0 %.1f foff %.1f at %ld\n", id, ci, cs[ci].score, int(o.ok), int(good), o.snr_db, foff, found);
+		if (nr == 2 && seen) std::fprintf(stderr, "[redo] fsk id %d abs %ld bl %d good %d\n", id, cabs, int(fbl), int(good));
+		if (nr > 0 && !good && !seen && cs[ci].start + fbody <= long(fb.size())) fm->add_fsk_fail(id, cabs, cs[ci].foff, fbl);
 		if (good) {
 			if (o.chase >= 0) {
 				const std::vector<double> *used = prior[size_t(o.chase)];
@@ -1142,7 +1169,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			std::vector<::gqtor::Mfsk::AcqGrid> grids;
 			grids.reserve(fids.size());                  // fsk_decode_burst keeps pointers into it
 			for (int id : fids) {
-				DecodedBurst f2 = fsk_decode_burst(fr, id, pass == 0 && bl ? fsk_bl : fsk_raw, maxblocks, valid, pass == 0 ? cm : nullptr, &grids, anp);
+				DecodedBurst f2 = fsk_decode_burst(fr, id, pass == 0 && bl ? fsk_bl : fsk_raw, maxblocks, valid, pass == 0 ? cm : nullptr, &grids, anp, om, pass == 0 && bl);
 				if (!f2.blocks.empty()) { f2.lines = r.lines; f2.blanked = bl && pass == 0; if (om) om->add_fsk(f2.cfo); return f2; }
 			}
 		} }
@@ -1226,10 +1253,30 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// on noisy urban (build VM). Watch the Pi: GQTOR_PAR=1 if it reports CPU BUSY.
 	static const int par_n = [] { const char *e = std::getenv("GQTOR_PAR"); int n = e ? std::atoi(e) : 3;
 		const int hw = int(std::thread::hardware_concurrency()); if (hw > 0) n = std::min(n, hw); return std::max(1, n); }();
+	// GQTOR_RHO_GATE=<rho> (2026-12-13, default 0.45, 0 = off): under static (the suppressor changed something), a candidate whose first
+	// block's pilot coherence (Phy::pilot_rho: the pilot rows only, plain demodulation, ~1 % of a decode) is under <rho>
+	// is not decoded: no block decoded below ~0.6 in 2 heavy-static links replayed (wip/snr-results/static3-2026-12-13.md),
+	// while most of the tries of a look that decodes nothing read 0.1-0.5. Not without static: fast flutter decodes at
+	// 0.06-0.4 (GQTOR_CGT above). The most likely rung (the first two candidates) on the suppressed audio is always decoded,
+	// and so is every BPSK rung: SL5 decodes at an Es/N0 near -5 dB, where the pilots' coherence is only ~0.2.
+	static const double rho_gate = [] { const char *e = std::getenv("GQTOR_RHO_GATE"); return e ? std::atof(e) : 0.45; }();
+	static const bool rho_log = std::getenv("GQTOR_RHO_LOG") != nullptr;
+	auto gated = [&](size_t ci, int pass, int id, int P, const std::vector<float> &bf, long st, long bd) {
+		if (!(rho_gate > 0 || rho_log) || nblank <= 0 || (pass == 0 && ci < 2)) return false;
+		{ const ModeDef *md = mode(id); if (!md || md->bits < 2) return false; }   // BPSK (SL5, SL6): decodes near rho 0.2
+		const long w0 = std::max(0L, st - adv);
+		if (w0 + bd > long(bf.size())) return false;
+		const double pr = fr.codec.pilot_rho(id, P, bf.data() + w0, size_t(bd));
+		if (rho_log) std::fprintf(stderr, "[rhog] id %d P %d pass %d prho %.2f\n", id, P, pass, pr);
+		return rho_gate > 0 && pr >= 0 && pr < rho_gate;
+	};
+	// GQTOR_RAW_PASS=0 (2026-12-13, A/B; default 1 = as before): no second pass over the audio as it was before the static
+	// suppressor. In 4 heavy-static links replayed it decoded no block in ~2,000 tries, ~40 % of the OFDM tries left.
+	static const bool raw_pass = [] { const char *e = std::getenv("GQTOR_RAW_PASS"); return !e || std::atoi(e) != 0; }();
 	ProfStage pdec(5);
-	for (int pass = 0; pass < (nblank > 0 ? 2 : 1); pass++) {
+	for (int pass = 0; pass < (nblank > 0 && raw_pass ? 2 : 1); pass++) {
 	std::vector<Codec::Rx> pre1(cand.size());   // pre-decoded first blocks (GQTOR_PAR)
-	std::vector<char> have1(cand.size(), 0);
+	std::vector<char> have1(cand.size(), 0), gate1(cand.size(), 0);   // gate1: GQTOR_RHO_GATE judged it absent
 	for (size_t ci = 0; ci < cand.size(); ci++) {
 		const auto &c = cand[ci];
 		const int id = c.first, P = c.second;
@@ -1254,6 +1301,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				if (sj < 0 || bj <= 0 || sj + bj > long(buf.size())) continue;
 				const bool lj = lenient2 && ids.size() > 1 && idj == ids[1];
 				if (cm && lj && pass == 0) continue;   // a candidate with memory ARQ decodes in line, as before
+				if (gated(cj, pass, idj, Pj, buf, sj, bj)) { gate1[cj] = 1; continue; }
 				todo.push_back(cj);
 			}
 			if (todo.size() >= 2) {
@@ -1279,6 +1327,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				for (auto &t : th) t.join();
 			}
 		}
+		if (gate1[ci] || (!have1[ci] && gated(ci, pass, id, P, buf, start, body))) continue;
 		std::vector<std::pair<int, std::vector<double>>> fails;
 		for (int b = 0; b < maxblocks; b++, pos += body) {
 			if (pos + body > long(buf.size())) break;
@@ -1289,7 +1338,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			const float *gw = pass == 0 && nblank > 0 && gbuf.size() >= size_t(w0 + body) ? gbuf.data() + w0 : nullptr;
 			const float *xr = pass == 0 ? raw.data() + w0 : nullptr;   // the window before the suppressor (GQTOR_LSQ=3)
 			auto o = (b == 0 && have1[ci]) ? std::move(pre1[ci]) : fr.codec.decode(id, std::move(win), P, chase ? &prior : nullptr, chase, gw, xr); tries++;
-			{ static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho); }
+			{ static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f pass %d\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho, pass); }
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
 			// (and so must a block decoded only with an earlier copy: that copy may have been another frame)

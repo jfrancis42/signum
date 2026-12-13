@@ -195,6 +195,15 @@ public:
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used, {}, 0.0, {}};
 	}
 
+	// The block's pilot coherence without decoding it (Phy::pilot_rho; GQTOR_RHO_GATE). -1: an M-FSK rung or too short.
+	double pilot_rho(int id, int pilotP, const float *y, size_t ny) const
+	{
+		const ModeDef *m = mode(id);
+		if (!m || is_fsk(*m)) return -1;
+		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP);
+		return p.pilot_rho(shared_code(*m).n, m->bits, m->cws, y, ny);
+	}
+
 	const ModeDef *mode_of(int id) const { return mode(id); }
 
 private:

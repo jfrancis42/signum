@@ -1261,6 +1261,39 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   reused, but total decode time fell only about 5 % (130 → 123 s); after the change above, the
   spectrogram is no longer where the time goes (failed OFDM decodes and M-FSK candidate decodes
   are). Not run as a link A/B. Off.
+- **Adopted: less decoding of what cannot decode (`GQTOR_RHO_GATE`, `GQTOR_FSK_NOREDO`,
+  2026-12-13).** Replaying 694 windows that the stations of a noisy urban link and an NVIS
+  link (25 dB) received showed where the decode work went after the change above: M-FSK
+  candidate decodes, failed OFDM decodes and the M-FSK spectrogram. Two kinds of decode could
+  never succeed:
+  - *Fallback levels whose pilots are not there.* A look whose chirp is found but whose most
+    likely level fails tries every other level at both pilot spacings, on the suppressed
+    audio and then on the raw audio, ~30 decodes. Before each of those, the pilot coherence
+    of its first block is now measured from the pilot rows alone (about 1 % of a decode). In
+    the replay every block that decoded read at least 0.62, while about half of the failed
+    tries read under 0.45 (a level of the wrong block length or pilot spacing reads its pilots
+    partly off the burst). Under static, a fallback level reading under 0.45 is not decoded.
+    Not without static (fast flutter decodes at 0.06–0.4), and never the most likely level
+    or a BPSK level (SL5 decodes where the coherence is only ~0.2). `GQTOR_RHO_GATE=0`: off.
+  - *An M-FSK candidate already decoded on the same audio.* A look that decodes nothing keeps
+    its audio, so the next one searches it again and finds the same candidates: 2,436 of
+    7,212 candidate decodes (34 %) were such repeats, and none of them decoded. A candidate
+    whose whole block was in an earlier look and failed there is not decoded again.
+    `GQTOR_FSK_NOREDO=0`: off.
+
+  Replayed with both on, 228 windows reached the same decision as without them, with 25–61 %
+  fewer OFDM decodes and 8–16 % fewer M-FSK candidate decodes. A/B on paired seeds (60,000
+  characters in 200 s, on a build VM at load 20–55, which roughly halves the heavy-static
+  figures against a quiet machine):
+
+  | channel | n | cpm off | cpm on | difference | on better |
+  |---|---|---|---|---|---|
+  | noisy urban, 25 dB | 16 | 2,027 | 2,142 | +115 ± 484 (+6 %) | 10 of 16 |
+  | NVIS, 25 dB | 16 | 4,082 | 4,305 | +223 ± 443 (+5 %) | 8 of 16 |
+  | clean, 14 dB | 8 | 38,198 | 38,420 | +222 ± 250 | 5 of 8 |
+
+  The throughput gain is inside the spread; the change is kept because it reaches the same
+  decisions with less work, which matters most on a slow machine such as a Raspberry Pi.
 - **Adopted: the sender measures the peer's S/N from its acknowledgements (2026-12-12).**
   Short ACK frames returned before their S/N was recorded, so on a one-way transfer the
   sending end never knew how well it heard the peer, and the static hold above never

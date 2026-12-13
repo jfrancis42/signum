@@ -14,6 +14,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   Watterson moderate and NVIS at −19.5 dB 79 of 100 against 73, poor and polar flutter
   unchanged (simulator). About +31 % CPU for an M-FSK look on a PC.
   `GQTOR_MFSK_WF=0` turns it off.
+- GQTor decodes less of what cannot decode under heavy static (simulator only): a fallback
+  level whose first block's pilots are not there is skipped (`GQTOR_RHO_GATE`, under static
+  only), and an M-FSK candidate that failed on the same audio in an earlier look is not
+  decoded again (`GQTOR_FSK_NOREDO`). On 228 replayed windows the same decisions with 25-61 %
+  fewer OFDM decodes; throughput at 25 dB noisy urban +6 %, NVIS +5 %, clean 14 dB unchanged
+  (16/16/8 paired seeds, inside the spread). See [GQTor](gqtor.md).
 
 ### Fixed
 

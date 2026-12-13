@@ -85,6 +85,36 @@ struct Phy {
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
 		return np * kStride;
 	}
+	// The pilot coherence (RxOut::rho) of a block of K codewords of n coded bits at b bits a symbol, from the pilot rows
+	// alone and the plain demodulation (no static reconstruction, no decode): a cheap look at whether a block at this
+	// rung and spacing is there at all (GQTOR_RHO_GATE). -1 when the window is too short or there are no full pairs.
+	double pilot_rho(int n, int b, int K, const float *y, size_t ny) const {
+		const int nsym = (n * (K < 1 ? 1 : K) + b - 1) / b;
+		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
+		if (ny < size_t(np) * size_t(kStride)) return -1;
+		std::vector<std::vector<cd>> zp(ppos.size(), std::vector<cd>(size_t(nc)));
+		for (size_t j = 0; j < ppos.size(); j++) {
+			const int i0 = ppos[j] * kStride + kCP;
+			for (int k = 0; k < nc; k++) {
+				const double f = kF0 + 100.0 * k;
+				const cd step = std::polar(1.0, -2 * M_PI * f / kFs);
+				cd ph = std::polar(1.0, -2 * M_PI * f * i0 / kFs), acc = 0;
+				for (int i = 0; i < kBody; i++) { acc += double(y[size_t(i0 + i)]) * ph; ph *= step; }
+				zp[j][size_t(k)] = acc;
+			}
+		}
+		double num = 0, den = 0;
+		for (int k = 0; k < nc; k++) {
+			cd acc = 0; double e = 0;
+			for (size_t i = 0; i + 1 < ppos.size(); i++) {
+				if (ppos[i + 1] - ppos[i] != pilotP + 1) continue;
+				const cd za = zp[i][size_t(k)], zb = zp[i + 1][size_t(k)];   // the pilot's own phase is the same at both: it cancels
+				acc += za * std::conj(zb); e += 0.5 * (std::norm(za) + std::norm(zb));
+			}
+			num += std::abs(acc); den += e;
+		}
+		return den > 0 ? num / den : -1;
+	}
 	void layout(int nsym, int &np, std::vector<int> &ppos, std::vector<std::pair<int,int>> &dmap) const {
 		ppos.clear(); dmap.clear(); int p = 0, di = 0;
 		ppos.push_back(p++);                                   // lead pilot

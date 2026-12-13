@@ -929,9 +929,11 @@ struct Phy {
 			std::swap(hgrid, hce);
 			l0 = run(true); r = decode_all(l0);
 			if (!r.ok) { std::swap(hgrid, hce); use_ce = false; }
-			// then the interpolation: always with GQTOR_CE=2, and with 1 on a fading block (coherence under GQTOR_CE_IR,
-			// default 0.95), where the Gaussian time model can miss a fast fade the two-pilot line still follows
-			static const double ce_ir = [] { const char *e = std::getenv("GQTOR_CE_IR"); return e ? std::atof(e) : 0.95; }();
+			// then the interpolation, as before CE, whenever the CE block failed: impulsive static with a comb (noisy
+			// urban) takes the LMMSE off the channel, and SL5 bursts there decoded 20 % of blocks without this step
+			// against 100 % with it (and without CE). GQTOR_CE_IR=<r> keeps the old CE=1 behaviour (the interpolation
+			// only when the pilot coherence is under r), for A/B.
+			static const double ce_ir = [] { const char *e = std::getenv("GQTOR_CE_IR"); return e ? std::atof(e) : 2.0; }();
 			if (!r.ok && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
 		} else { l0 = run(hinterp); r = decode_all(l0); }       // interp if enabled (fading + clean)
 		if (hinterp && !r.ok && !(G && G->h)) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average

@@ -89,6 +89,13 @@ inline void pick_dvdc(double rate, int &dv, int &dc)
 // Test only: GQTOR_PILOT=n forces a pilot every n data pulses on every rung.
 inline int pilot_override(int p) { static const int o = [] { const char *e = std::getenv("GQTOR_PILOT"); return e ? std::atoi(e) : 0; }(); return o > 0 ? o : p; }
 
+// GQTOR_LONGCW=1 (hiphy, 2026-12-13; both ends; off by default until measured): a rung that carried K LDPC codewords
+// of ~1000 bits a block carries ONE codeword K times as long instead (same info bits, same block, same airtime). The
+// block needed every one of its K codewords, and a longer code's waterfall is steeper: measured on BPSK/AWGN at 10 %
+// errors (wip/snr-results/hiphy-2026-12-13.md). The degree mix is the short code's, scaled by K.
+inline bool longcw_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_LONGCW"); return e && std::atoi(e) != 0; }(); return v; }
+inline int kcw(const ModeDef &m) { return (longcw_on() && m.cws > 1 && !is_fsk(m)) ? 1 : m.cws; }
+
 class Codec {
 public:
 	// Building a rung's code (a PEG construction) takes ~0.1-0.2 s, and every Codec built its own on first use:
@@ -105,7 +112,8 @@ public:
 		for (const auto &m : r) shared_code(m);
 	}).detach(); }); }
 	// info-bit capacity (k) of a mode-id's frame, 0 if unknown.
-	int info_bits(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).k * m->cws : 0; }
+	int info_bits(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).k * kcw(*m) : 0; }
+	int cws_of(int id) { const ModeDef *m = mode(id); return m ? kcw(*m) : 1; }   // codewords a block really carries (GQTOR_LONGCW)
 	int code_n(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).n : 0; }   // coded bits of one codeword
 
 	// one frame of k info bits (each 0/1 in a byte) -> transmit waveform; empty if id unknown.
@@ -121,7 +129,7 @@ public:
 		if (is_fsk(*m)) return fsk_phy(*m).encode(c, info);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		phy_.clip_db = clip_db(*m);
-		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, m->cws);
+		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, kcw(*m));
 	}
 
 	// Crest-factor reduction per rung (Phy::clip_rows), measured 2026-12-05 as the noise a 90 % decode tolerates
@@ -131,6 +139,7 @@ public:
 	// its SNR measurement rebuilds the clipped block (Phy::decode). GQTOR_CLIP=<dB> sets every rung (both ends).
 	static double clip_db(const ModeDef &m)
 	{
+		if (m.carriers >= 8 && m.bits >= 6 && cliphi_db() > 0 && clip_top_bits() > 0) return m.bits >= 8 ? cliphi_db() + 1.0 : cliphi_db();   // GQTOR_CLIPHI (256-QAM 1 dB higher)
 		if (m.carriers < 8 || m.bits > clip_top_bits()) return 0.0;
 		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? 6.0 : 8.0;
 	}
@@ -142,7 +151,7 @@ public:
 		if (!m) return 0;
 		if (is_fsk(*m)) return fsk_phy(*m).block_len(code_for(*m).n);
 		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP);
-		return p.block_len(code_for(*m).n, m->bits, m->cws);
+		return p.block_len(code_for(*m).n, m->bits, kcw(*m));
 	}
 	// The M-FSK PHY of a floor rung (gqtor_mfsk.hpp).
 	static ::gqtor::Mfsk fsk_phy(const ModeDef &m)
@@ -191,7 +200,7 @@ public:
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		std::vector<double> llr; int used = -1;
-		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, m->cws, chase, want_llr ? &llr : nullptr, &used, gw, xr);
+		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, kcw(*m), chase, want_llr ? &llr : nullptr, &used, gw, xr);
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used, {}, 0.0, {}};
 	}
 
@@ -205,6 +214,7 @@ public:
 	}
 
 	const ModeDef *mode_of(int id) const { return mode(id); }
+	const ::gqtor::Ldpc &code_of(int id) { const ModeDef *m = mode(id); return code_for(*m); }   // (test harnesses)
 
 private:
 	::gqtor::Phy phy_;
@@ -242,6 +252,16 @@ private:
 			::gqtor::construct_peg_rep(c, 288, 192, ::gqtor::DegSpec{{2, 140}, {3, 120}, {6, 14}, {20, 14}}, 2, 7);
 		} else if (m.id == kAckId) {            // the old short ACK: the rate-1/6 design scaled to n = 576 (k = 96)
 			::gqtor::construct_peg(c, 576, 480, ::gqtor::DegSpec{{2, 347}, {3, 203}, {6, 26}}, 7);
+		} else if (kcw(m) != m.cws && m.cws > 1) {   // GQTOR_LONGCW: one codeword K times the short one
+			const int K = m.cws;
+			if (designed_spec_for(m.rate, dz)) {
+				::gqtor::DegSpec sp; for (auto &e : dz.spec) sp.push_back({e.first, e.second * K});
+				::gqtor::construct_peg(c, dz.n * K, dz.m * K, sp, 7);
+			} else {                                // rate 0.85 (no designed spec): n = 1080 K, the {2,3,6} mix
+				const int n = 1080 * K, mm = int(std::lround(n * (1.0 - m.rate)));
+				const int d2 = mm - 1, d6 = n / 16, d3 = n - d2 - d6;
+				::gqtor::construct_peg(c, n, mm, ::gqtor::DegSpec{{2, d2}, {3, d3}, {6, d6}}, 7);
+			}
 		} else if (lowrep_on() && lowrep_for(m.rate, c)) {   // GQTOR_LOWREP=1: a short code repeated (S/N idea 6)
 		} else if (designed_spec_for(m.rate, dz)) {    // use the validated designed code for this rate
 			::gqtor::construct_peg(c, dz.n, dz.m, dz.spec, 7);

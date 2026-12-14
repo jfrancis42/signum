@@ -51,9 +51,20 @@ struct Phy {
 			const int L = 1 << nbits; for (int n = 0; n < L; n++) if ((n ^ (n >> 1)) == gv) return amp[size_t(n)]; return 0.0;
 		}
 		cd map(const uint8_t *bits) const { return cd(demap_axis(bits, hi, ampI), demap_axis(bits + hi, hq, ampQ)); }
+		// GQTOR_LOGMAP=1: the exact per-axis bit LLR (log-sum-exp over the axis' levels) instead of max-log
+		static int &logmap_ref() { static int v = [] { const char *e = std::getenv("GQTOR_LOGMAP"); return e ? std::atoi(e) : 0; }(); return v; }
+		static bool logmap() { return logmap_ref() != 0; }
 		static void axis_llr(double r, double rel, double *out, int nbits, const std::vector<double> &amp,
 		                     const std::vector<std::vector<uint8_t>> &gb) {
 			const int L = 1 << nbits;
+			if (logmap() && L > 2) {
+				double d2[16]; double dmin = 1e300;
+				for (int n = 0; n < L; n++) { const double d = r - amp[size_t(n)]; d2[n] = d * d; dmin = std::min(dmin, d2[n]); }
+				for (int j = 0; j < nbits; j++) { double s1 = 0, s0 = 0;
+					for (int n = 0; n < L; n++) { const double e = std::exp(-rel * (d2[n] - dmin)); if (gb[size_t(n)][size_t(j)]) s1 += e; else s0 += e; }
+					out[j] = std::log(std::max(s0, 1e-300)) - std::log(std::max(s1, 1e-300)); }
+				return;
+			}
 			for (int j = 0; j < nbits; j++) { double m1 = 1e18, m0 = 1e18;
 				for (int n = 0; n < L; n++) { double d = r - amp[size_t(n)]; d *= d;
 					if (gb[size_t(n)][size_t(j)]) { if (d < m1) m1 = d; } else { if (d < m0) m0 = d; } }
@@ -254,6 +265,11 @@ struct Phy {
 	// 1 on a steady channel; noise lowers it to about snr/(1+snr), and fading faster than the pilot spacing lowers it
 	// toward 0. A common frequency offset rotates every pair alike and does not lower it. Measured from the pilots
 	// alone, so it is there on a block that did not decode too (the case it matters most). gap: rows between pilots.
+	// Test hook (harnesses only; nullptr in the modem): a genie receiver. h: the true channel per row and carrier
+	// (in z's units after the pilot's own phase is taken off), used instead of the pilot estimate; sigma2 > 0: the
+	// true noise per cell instead of the pilot residual. Either set skips the CW cancel, CPE and common gain.
+	struct Genie { const std::vector<std::vector<cd>> *h = nullptr; double sigma2 = 0; };
+	static const Genie *&genie() { static thread_local const Genie *g = nullptr; return g; }
 	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; int lsq_rows = 0; };   // sel_db: frequency selectivity (see below); lsq_rows: rows rebuilt (GQTOR_LSQ)
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
@@ -465,6 +481,147 @@ struct Phy {
 		return changed;
 	}
 
+	// The channel's delay window from pilot rows zp (each nc carriers, the pilot's phase taken off): the delay power
+	// profile over one period (10 ms at 100 Hz spacing, 0.25 ms grid), and the smallest circular arc that holds every
+	// point over dfac x the profile's floor (its 20th percentile), widened by tmarg ms each side, at least tmin ms.
+	// tc: the arc's centre, T: its length, both ms; tc is where a path sits in the DFT window, 0..2.5 ms is inside the
+	// prefix. Returns the peak over the floor (how clearly there is a channel at all).
+	static double delay_arc(const std::vector<std::vector<cd>> &zp, double &tc, double &T, double dfac = 6.0, double tmin = 1.0, double tmarg = 0.5)
+	{
+		constexpr int NG = 40; const double dtau = 10.0 / NG;   // ms
+		std::vector<double> E(NG, 0.0);
+		for (int g = 0; g < NG; g++) {
+			const double tau = g * dtau * 1e-3;
+			for (const auto &row : zp) { cd a = 0; for (size_t k = 0; k < row.size(); k++) a += row[k] * std::polar(1.0, 2 * M_PI * 100.0 * double(k) * tau); E[size_t(g)] += std::norm(a); }
+		}
+		std::vector<double> srt = E; std::sort(srt.begin(), srt.end());
+		const double fl = std::max(srt[NG / 5], 1e-30);
+		std::vector<int> mk; for (int g = 0; g < NG; g++) if (E[size_t(g)] > dfac * fl) mk.push_back(g);
+		if (mk.empty()) { int gm = int(std::max_element(E.begin(), E.end()) - E.begin()); tc = gm * dtau; T = tmin; }
+		else {
+			int best_gap = -1, best_i = 0; const int nm = int(mk.size());
+			for (int i = 0; i < nm; i++) { const int a = mk[size_t(i)], b2 = mk[size_t((i + 1) % nm)]; const int gap = nm == 1 ? NG : (b2 - a + NG) % NG; if (gap > best_gap) { best_gap = gap; best_i = i; } }
+			const int start = mk[size_t((best_i + 1) % nm)], end = mk[size_t(best_i)];
+			const double len = nm == 1 ? 0.0 : double((end - start + NG) % NG) * dtau;
+			T = std::max(tmin, len + 2 * tmarg); tc = std::fmod(start * dtau + len / 2, 10.0);
+		}
+		if (T > 9.0) T = 9.0;
+		return srt[NG - 1] / fl;
+	}
+
+	// GQTOR_CE=1 (hiphy, 2026-12-13): a two-dimensional LMMSE channel estimate from the pilot rows, in place of the
+	// two-pilot linear interpolation. Frequency: each pilot row is smoothed across the carriers with the correlation of
+	// a uniform delay profile over the window that holds the channel's energy (found from the block's pilots: a
+	// single path is a short window and averages ~all carriers, a 3 ms NVIS spread a long one). Time: every pilot row
+	// of the block is weighted by a Gaussian time correlation whose width comes from how well consecutive pilot rows
+	// agree (a steady channel averages them all, like havg; a fast fade interpolates). Each cell gets the estimate's
+	// own error variance too (mse, per row), which the soft bits add to the noise. Returns false (and leaves h
+	// alone) when there is too little to work with. z: pilot rows already de-rotated; sig2n (out): the noise per cell
+	// measured outside the delay window (not inflated by the fade, as the pilot residual around havg is).
+	bool ce_lmmse(const std::vector<std::vector<cd>> &z, int np, const std::vector<int> &ppos,
+	              std::vector<std::vector<cd>> &h, std::vector<double> &mse, double &sig2n, std::vector<double> *nkv = nullptr, double *r1out = nullptr) const
+	{
+		const int npl = int(ppos.size());
+		if (npl < 2 || nc < 8) return false;
+		static const double dfac = [] { const char *e = std::getenv("GQTOR_CE_DT"); return e ? std::atof(e) : 6.0; }();   // delay-window threshold over the floor
+		static const double tmin = [] { const char *e = std::getenv("GQTOR_CE_TMIN"); return e ? std::atof(e) : 1.0; }();  // ms
+		static const double tmarg = [] { const char *e = std::getenv("GQTOR_CE_TMARG"); return e ? std::atof(e) : 0.5; }(); // ms each side
+		double tc, T;
+		{ std::vector<std::vector<cd>> zp; for (int pp : ppos) zp.push_back(z[size_t(pp)]); delay_arc(zp, tc, T, dfac, tmin, tmarg); }
+		tc *= 1e-3; const double Ts = T * 1e-3;
+		// frequency correlation r(dk) = exp(-j 2 pi dk df tc) sinc(dk df T)
+		auto rf = [&](int dk) { const double x = 100.0 * dk * Ts; const double sn = std::fabs(x) < 1e-9 ? 1.0 : std::sin(M_PI * x) / (M_PI * x); return std::polar(sn, -2 * M_PI * 100.0 * dk * tc); };
+		// pilot power, initial noise: the pilots' residual around their block average (an upper bound under fading)
+		double pz = 0; for (int pp : ppos) for (int k = 0; k < nc; k++) pz += std::norm(z[size_t(pp)][size_t(k)]);
+		pz /= double(npl * nc);
+		std::vector<cd> hm(size_t(nc), cd(0, 0)); for (int pp : ppos) for (int k = 0; k < nc; k++) hm[size_t(k)] += z[size_t(pp)][size_t(k)] / double(npl);
+		double s2 = 0; for (int pp : ppos) for (int k = 0; k < nc; k++) s2 += std::norm(z[size_t(pp)][size_t(k)] - hm[size_t(k)]);
+		s2 = npl > 1 ? s2 / double((npl - 1) * nc) : 0.1 * pz; s2 = std::max(s2, 1e-6 * pz);
+		// W = R (R + s2/P I)^-1, solved by complex Gaussian elimination; two passes re-estimating s2 from the residual
+		const int n = nc;
+		std::vector<cd> W(size_t(n) * size_t(n));
+		std::vector<std::vector<cd>> zs(static_cast<size_t>(npl), std::vector<cd>(static_cast<size_t>(nc)));
+		double trw = 0, trr = 0;
+		for (int pass = 0; pass < 2; pass++) {
+			const double P = std::max(pz - s2, 1e-3 * pz);
+			std::vector<cd> A(size_t(n) * size_t(n)), B(size_t(n) * size_t(n));
+			for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { const cd r = rf(i - j); A[size_t(i * n + j)] = r + (i == j ? cd(s2 / P, 0) : cd(0, 0)); B[size_t(i * n + j)] = r; }
+			// solve A X = B for X; then W = X^T... W = R A^-1; R and A Hermitian -> W = (A^-1 R)^H = X^H
+			for (int c = 0; c < n; c++) {
+				int pv = c; for (int r2 = c + 1; r2 < n; r2++) if (std::abs(A[size_t(r2 * n + c)]) > std::abs(A[size_t(pv * n + c)])) pv = r2;
+				if (pv != c) for (int j = 0; j < n; j++) { std::swap(A[size_t(c * n + j)], A[size_t(pv * n + j)]); std::swap(B[size_t(c * n + j)], B[size_t(pv * n + j)]); }
+				const cd d = A[size_t(c * n + c)]; if (std::abs(d) < 1e-12) return false;
+				for (int r2 = 0; r2 < n; r2++) { if (r2 == c) continue; const cd f = A[size_t(r2 * n + c)] / d; if (f == cd(0, 0)) continue;
+					for (int j = 0; j < n; j++) { A[size_t(r2 * n + j)] -= f * A[size_t(c * n + j)]; B[size_t(r2 * n + j)] -= f * B[size_t(c * n + j)]; } }
+			}
+			for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) W[size_t(i * n + j)] = std::conj(B[size_t(j * n + i)] / A[size_t(j * n + j)]);
+			trw = 0; trr = 0;
+			for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { const cd wij = W[size_t(i * n + j)]; trw += std::norm(wij); trr += std::norm((i == j ? cd(1, 0) : cd(0, 0)) - wij); }
+			for (int i = 0; i < npl; i++) for (int k = 0; k < nc; k++) { cd a = 0; for (int j = 0; j < nc; j++) a += W[size_t(k * n + j)] * z[size_t(ppos[size_t(i)])][size_t(j)]; zs[size_t(i)][size_t(k)] = a; }
+			if (pass == 0) {
+				double res = 0; for (int i = 0; i < npl; i++) for (int k = 0; k < nc; k++) res += std::norm(z[size_t(ppos[size_t(i)])][size_t(k)] - zs[size_t(i)][size_t(k)]);
+				const double s2r = res / double(npl) / std::max(trr, 0.5);   // E|z - Wz|^2 = s2 tr((I-W)(I-W)^H) when the channel is in the window
+				s2 = std::max(std::min(s2, s2r), 1e-6 * pz);
+			}
+		}
+		sig2n = s2;
+		// Per-carrier noise from the same frequency residual (nkv): z - Wz on carrier k is noise times row k of I - W, so
+		// its power over c_k = sum_j |I - W|_kj^2 is that carrier's noise, whatever the fade does over the block. The
+		// pilot residual around the block average (sig2k) counts a carrier's own fading as noise, and so on a fast fade
+		// the STRONG carriers read noisiest and the decoder discounted exactly the carriers it should trust (polar
+		// flutter, SL7: 13 of 60 blocks at 12 dB PEP against 39 with the true noise). Shrunk toward the median and never
+		// under it, as sig2k is (a carrier under a comb line still reads high and hands the decoder weak bits).
+		if (nkv) {
+			nkv->assign(size_t(nc), s2);
+			std::vector<double> raw(static_cast<size_t>(nc), 0.0);
+			for (int k = 0; k < nc; k++) {
+				double ck = 0; for (int j = 0; j < nc; j++) ck += std::norm((k == j ? cd(1, 0) : cd(0, 0)) - W[size_t(k * n + j)]);
+				double rr = 0; for (int i = 0; i < npl; i++) rr += std::norm(z[size_t(ppos[size_t(i)])][size_t(k)] - zs[size_t(i)][size_t(k)]);
+				raw[size_t(k)] = rr / double(npl) / std::max(ck, 0.05);
+			}
+			std::vector<double> srt2 = raw; std::nth_element(srt2.begin(), srt2.begin() + nc / 2, srt2.end());
+			const double med = srt2[size_t(nc / 2)] + 1e-30;
+			for (int k = 0; k < nc; k++) (*nkv)[size_t(k)] = std::max(med, (npl * raw[size_t(k)] + 3.0 * med) / (npl + 3.0));
+		}
+		const double s2s = s2 * trw / double(n);                       // noise left on a smoothed pilot cell
+		// time: how well consecutive smoothed pilot rows agree
+		double num = 0, den = 0; const int D = pilotP + 1;
+		for (int i = 0; i + 1 < npl; i++) { if (ppos[size_t(i + 1)] - ppos[size_t(i)] != D) continue; cd a = 0; double e = 0;
+			for (int k = 0; k < nc; k++) { a += zs[size_t(i)][size_t(k)] * std::conj(zs[size_t(i + 1)][size_t(k)]); e += 0.5 * (std::norm(zs[size_t(i)][size_t(k)]) + std::norm(zs[size_t(i + 1)][size_t(k)])); }
+			num += std::abs(a); den += e; }
+		double ps = 0; for (int i = 0; i < npl; i++) for (int k = 0; k < nc; k++) ps += std::norm(zs[size_t(i)][size_t(k)]);
+		ps /= double(npl * nc);
+		const double Ph = std::max(ps - s2s, 1e-3 * ps);
+		double r1 = den > 0 ? num / den * ps / Ph : 0.999;
+		r1 = std::min(0.99999, std::max(0.02, r1));
+		if (r1out) *r1out = r1;
+		// a fast fade (pilot rows a pilot spacing apart agree less than GQTOR_CE_RMIN): the two-pilot interpolation
+		// does better than the Gaussian time model there (polar flutter, normal pilot spacing), so leave it to that
+		static const double rmin = [] { const char *e = std::getenv("GQTOR_CE_RMIN"); return e ? std::atof(e) : 0.6; }();
+		if (r1 < rmin) return false;
+		const double lr1 = std::log(r1);
+		auto rt = [&](double drow) { const double x = drow / D; return std::exp(lr1 * x * x); };
+		// one weight vector per row (the same for every carrier)
+		std::vector<double> Rt(size_t(npl) * size_t(npl));
+		h.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0))); mse.assign(size_t(np), 0.0);
+		std::vector<double> A2(size_t(npl) * size_t(npl)), w(static_cast<size_t>(npl));
+		for (int p = 0; p < np; p++) {
+			for (int i = 0; i < npl; i++) for (int j = 0; j < npl; j++) A2[size_t(i * npl + j)] = rt(double(ppos[size_t(i)] - ppos[size_t(j)])) + (i == j ? s2s / Ph : 0.0);
+			for (int i = 0; i < npl; i++) w[size_t(i)] = rt(double(p - ppos[size_t(i)]));
+			const std::vector<double> rv = w;
+			// solve A2 w = rv (symmetric positive definite: Gaussian elimination without pivoting)
+			for (int c = 0; c < npl; c++) { const double d = A2[size_t(c * npl + c)]; if (d <= 1e-12) return false;
+				for (int r2 = c + 1; r2 < npl; r2++) { const double f = A2[size_t(r2 * npl + c)] / d; if (f == 0) continue;
+					for (int j = c; j < npl; j++) A2[size_t(r2 * npl + j)] -= f * A2[size_t(c * npl + j)]; w[size_t(r2)] -= f * w[size_t(c)]; } }
+			for (int c = npl - 1; c >= 0; c--) { double sacc = w[size_t(c)]; for (int j = c + 1; j < npl; j++) sacc -= A2[size_t(c * npl + j)] * w[size_t(j)]; w[size_t(c)] = sacc / A2[size_t(c * npl + c)]; }
+			double rw = 0; for (int i = 0; i < npl; i++) rw += rv[size_t(i)] * w[size_t(i)];
+			mse[size_t(p)] = std::max(0.0, Ph * (1.0 - rw));
+			for (int k = 0; k < nc; k++) { cd a = 0; for (int i = 0; i < npl; i++) a += w[size_t(i)] * zs[size_t(i)][size_t(k)]; h[size_t(p)][size_t(k)] = a; }
+		}
+		{ static const bool dbg = std::getenv("GQTOR_CE_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[ce] T %.2f ms tc %.2f ms s2 %.4g s2s %.4g Ph %.4g r1 %.4f mse_mid %.4g\n", T, tc * 1e3, s2, s2s, Ph, r1, mse[size_t(np / 2)]); }
+		return true;
+	}
+
 	// gw (optional, y.size() entries): each sample's probability of being free of static, from the soft impulse
 	// suppressor that already scaled y (soften_impulses' gout). With GQTOR_LSQ=1|2 the rows it touched are
 	// demodulated again from the samples it trusts (reconstruct_rows), and their noise is raised in the soft bits.
@@ -534,6 +691,7 @@ struct Phy {
 		}
 		// pilot pulses: remove the pilot's own phase, so z there is the channel itself (as with all-ones pilots)
 		for (int pp : ppos) for (int k = 0; k < nc; k++) z[size_t(pp)][size_t(k)] *= std::conj(pilot(k));
+		const Genie *G = genie();
 		double rho = -1;
 		{
 			double num = 0, den = 0;
@@ -552,7 +710,7 @@ struct Phy {
 		// others (random data+noise averages small). Only cancel outlier tones — unconditional subtraction
 		// would remove signal from clean tones (the small-sample mean isn't 0), hurting the no-CW case,
 		// worst at high-order QAM with few data pulses. Gate at 4x the median |bias| across tones.
-		if (cw_cancel) {
+		if (cw_cancel && !G) {
 			std::vector<cd> bias(size_t(nc), cd(0, 0)); std::vector<int> cnt(size_t(nc), 0);
 			std::vector<char> isp(size_t(np), 0); for (int pp : ppos) isp[size_t(pp)] = 1;
 			for (int p = 0; p < np; p++) if (!isp[size_t(p)]) for (int k = 0; k < nc; k++) { bias[size_t(k)] += z[size_t(p)][size_t(k)]; cnt[size_t(k)]++; }
@@ -571,7 +729,7 @@ struct Phy {
 		// GQTOR_CPE=0 turns it off.
 		{
 			static const bool cpe = [] { const char *e = std::getenv("GQTOR_CPE"); return !e || std::atoi(e) != 0; }();
-			if (cpe && ppos.size() >= 2) {
+			if (cpe && !G && ppos.size() >= 2) {
 				cd acc = 0; double e2 = 0;
 				for (size_t i = 0; i + 1 < ppos.size(); i++) {
 					if (ppos[i + 1] - ppos[i] != pilotP + 1) continue;
@@ -583,7 +741,13 @@ struct Phy {
 				// sums coherently, ~30x that on a clean fast rung. GQTOR_CPE_SIG=x: applied only above x times the random walk
 				// (default 0 = always, as before: a 3x gate did not help, the burst offset estimate is the bigger error).
 				static const double sig = [] { const char *e = std::getenv("GQTOR_CPE_SIG"); return e ? std::atof(e) : 0.0; }();   // 0 = off: under study
-				if (std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2)) {
+				// GQTOR_CPE_MAX=r (hiphy 2026-12-13; 0 = off, as before): only a slope of at most r radians per pilot gap.
+				// What is left of the radios' offset after cfo_fix is ~0.1 Hz, 0.05 rad a gap; a fast fade (polar flutter,
+				// 5 Hz) makes the pilot products point anywhere, and the "slope" then turned rows by up to pi a gap, which
+				// the two-pilot interpolation cannot follow: SL7 on flutter at 12 dB PEP decoded 4 of 30 blocks, 22 without
+				// the turn (the same as with the true noise).
+				static const double cmax = [] { const char *e = std::getenv("GQTOR_CPE_MAX"); return e ? std::atof(e) : 0.0; }();
+				if (std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
 					const double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
 					for (int p = 0; p < np; p++) { const cd r = std::polar(1.0, -slope * double(p)); for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= r; }
 				}
@@ -601,7 +765,7 @@ struct Phy {
 			const size_t npl = ppos.size();
 			// fast fading (pilot coherence under 0.8: flutter reads 0.06-0.4) is the per-carrier interpolation's job;
 			// a smoothed common gain there blurred what it should follow (polar flutter 34k -> 5k)
-			if (cgt && npl >= 3 && rho >= 0.8) {
+			if (cgt && !G && npl >= 3 && rho >= 0.8) {
 				std::vector<cd> href(size_t(nc), cd(0, 0));
 				for (int pp : ppos) for (int k = 0; k < nc; k++) href[size_t(k)] += z[size_t(pp)][size_t(k)];
 				double hp = 0;
@@ -683,9 +847,12 @@ struct Phy {
 		// the low-SNR floor. So DECODE with interp first; if its LDPC does not converge, retry with havg. The
 		// fallback fires exactly in the band where interp fails but averaging works (the floor) -> recovers the
 		// 4 dB while keeping the fading win; it is a second decode only on a failure. GQTOR_NO_HINTERP = havg only.
-		static const bool hinterp = std::getenv("GQTOR_NO_HINTERP") == nullptr;
+		static const bool hinterp0 = std::getenv("GQTOR_NO_HINTERP") == nullptr;
+		const bool hinterp = hinterp0 || (G && G->h);
 		std::vector<std::vector<cd>> hgrid;
-		if (hinterp) {
+		if (G && G->sigma2 > 0) { sigma2 = G->sigma2; std::fill(sig2k.begin(), sig2k.end(), G->sigma2); }
+		if (G && G->h) hgrid = *G->h;
+		else if (hinterp) {
 			hgrid.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 			for (int p = 0; p < np; p++) {
 				int lo = -1, hi = -1;
@@ -708,6 +875,23 @@ struct Phy {
 		// GQTOR_LSQ=3 (see there: the pair +8.7 % over 30 paired impaired runs; alone it was +3.4 %, not significant).
 		// GQTOR_ROWNOISE=0 turns it off.
 		static const bool rownoise = [] { const char *e = std::getenv("GQTOR_ROWNOISE"); return !e || std::atoi(e) != 0; }();
+		// GQTOR_CE (hiphy 2026-12-13): 1 = decode first with the LMMSE estimate (ce_lmmse), then the block average;
+		// 2 = LMMSE, then the interpolation, then the average; 0 = interpolation, then the average (as before).
+		static const int ce_mode = [] { const char *e = std::getenv("GQTOR_CE"); return e ? std::atoi(e) : 0; }();
+		bool use_ce = false; std::vector<double> hmse, sig2k_ce;
+		std::vector<std::vector<cd>> hce;
+		double ce_r1 = 1.0;      // the CE's time coherence (a pilot spacing apart)
+		bool ce_noise = false;   // sig2k_ce holds the frequency-residual noise (GQTOR_CE_NOISE, default on with CE)
+		if (ce_mode && !G && hinterp) {
+			static const bool cen = [] { const char *e = std::getenv("GQTOR_CE_NOISE"); return !e || std::atoi(e) != 0; }();
+			double s2n = 0; std::vector<double> nkv;
+			const bool ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
+			if (cen && nkv.size() == size_t(nc)) { sig2k_ce = nkv; ce_noise = true; }   // also for the interpolation (fast fades)
+			if (ok) {
+				use_ce = true;
+				if (!ce_noise) { const double f = std::min(1.0, s2n / std::max(sigma2, 1e-30)); sig2k_ce = sig2k; for (double &v : sig2k_ce) v *= f; }
+			} else hce.clear();
+		}
 		auto slice = [](double r, const std::vector<double> &amp) {
 			double best = amp.empty() ? 0.0 : amp[0];
 			for (double a : amp) if (std::fabs(r - a) < std::fabs(r - best)) best = a;
@@ -715,15 +899,16 @@ struct Phy {
 		};
 		auto row_factor = [&](bool use_interp) {
 			std::vector<double> f(size_t(np), 1.0);
-			if (!rownoise) return f;
+			if (!rownoise || (G && G->sigma2 > 0)) return f;
 			std::vector<double> res(size_t(np), 0.0); std::vector<int> cnt(size_t(np), 0);
 			for (int s = 0; s < nsym; s++) {
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				const cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
 				const double hn = std::norm(h); if (hn < 1e-12) continue;
 				const cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / hn;
+				const double sk = use_interp && (use_ce || ce_noise) ? sig2k_ce[size_t(k)] + (use_ce ? hmse[size_t(p)] : 0.0) : sig2k[size_t(k)];
 				const cd d(yk.real() - slice(yk.real(), q.ampI), q.hq ? yk.imag() - slice(yk.imag(), q.ampQ) : yk.imag());
-				res[size_t(p)] += std::norm(d) * hn / sig2k[size_t(k)]; cnt[size_t(p)]++;
+				res[size_t(p)] += std::norm(d) * hn / sk; cnt[size_t(p)]++;
 			}
 			std::vector<double> v;
 			for (int p = 0; p < np; p++) if (cnt[size_t(p)] >= 4) { res[size_t(p)] /= cnt[size_t(p)]; v.push_back(res[size_t(p)]); }
@@ -741,7 +926,8 @@ struct Phy {
 			for (int s = 0; s < nsym; s++) {
 				int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
-				const double nk = sig2k[size_t(k)] * rf[size_t(p)] * (lsqf.empty() ? 1.0 : lsqf[size_t(p)][size_t(k)]);
+				const double nk = (use_interp && (use_ce || ce_noise) ? sig2k_ce[size_t(k)] : sig2k[size_t(k)]) * rf[size_t(p)] * (lsqf.empty() ? 1.0 : lsqf[size_t(p)][size_t(k)])
+				                  + (use_ce && use_interp ? hmse[size_t(p)] : 0.0);
 				cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / nk;
 				Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
 				Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);
@@ -767,9 +953,72 @@ struct Phy {
 			return M;
 		};
 		bool used_interp = hinterp;
-		std::vector<double> l0 = run(hinterp);
-		auto r = decode_all(l0);                                 // interp if enabled (fading + clean)
-		if (hinterp && !r.ok) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
+		std::vector<double> l0;
+		Multi r;
+		if (use_ce) {                                            // GQTOR_CE: the LMMSE estimate first
+			std::swap(hgrid, hce);
+			l0 = run(true); r = decode_all(l0);
+			if (!r.ok) { std::swap(hgrid, hce); use_ce = false; }
+			// then the interpolation, as before CE, whenever the CE block failed: impulsive static with a comb (noisy
+			// urban) takes the LMMSE off the channel, and SL5 bursts there decoded 20 % of blocks without this step
+			// against 100 % with it (and without CE). GQTOR_CE_IR=<r> keeps the old CE=1 behaviour (the interpolation
+			// only when the pilot coherence is under r), for A/B.
+			static const double ce_ir = [] { const char *e = std::getenv("GQTOR_CE_IR"); return e ? std::atof(e) : 2.0; }();
+			if (!r.ok && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
+		} else { l0 = run(hinterp); r = decode_all(l0); }       // interp if enabled (fading + clean)
+		if (hinterp && !r.ok && !(G && G->h)) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
+		// GQTOR_CNC=N (hiphy, 2026-12-13; 0 = off): clipping-noise cancellation on a clipped rung (SL5-SL9). The
+		// transmitter's crest-factor reduction (clip_rows) leaves in-band distortion on every data cell, about 1 dB of
+		// Es/N0 at SL7, which the receiver can rebuild exactly from the bits. After every estimate has failed, the
+		// first attempt's hard decisions are re-modulated and clipped as the transmitter did, the distortion each cell
+		// got (clipped minus ideal point) is taken off the received cell through the channel estimate, and the block is
+		// decoded again; N rounds, each from the newest decisions. Decision-aided clipping-noise cancellation is an old
+		// idea (Tellado's book; Chen and Haimovich, 2003); the implementation is our own. Receiver only.
+		static const int cnc = [] { const char *e = std::getenv("GQTOR_CNC"); return e ? std::atoi(e) : 0; }();
+		// Only for a block that came near (GQTOR_CNC_GATE: every codeword's share of failed checks under 0.35; noise, a
+		// window past a burst's end or the wrong rung leaves about half): the extra decodes cost CPU only where they can win.
+		static const double cnc_gate = [] { const char *e = std::getenv("GQTOR_CNC_GATE"); return e ? std::atof(e) : 0.35; }();
+		auto near = [&](const Multi &mm) {
+			if (int(mm.hard.size()) < ncoded) return false;
+			std::vector<uint8_t> cwb(size_t(code.n));
+			for (int m = 0; m < K; m++) {
+				for (int i = 0; i < code.n; i++) cwb[size_t(i)] = mm.hard[slot(i, m, K)];
+				if (code.failed_checks(cwb) > cnc_gate * code.m) return false;
+			}
+			return true;
+		};
+		if (!r.ok && cnc > 0 && clip_level() > 0 && !G && near(r)) {
+			const bool ce_avail = !hce.empty();
+			if (ce_avail) { std::swap(hgrid, hce); use_ce = true; }   // the CE estimate when there is one, else the interpolation
+			const auto z0 = z;
+			Multi rc = r;
+			std::vector<uint8_t> grp(size_t(b), 0);
+			bool won = false;
+			for (int it = 0; it < cnc && !won; it++) {
+				std::vector<std::vector<cd>> g(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0))), xi = g;
+				for (int pp : ppos) for (int k = 0; k < nc; k++) g[size_t(pp)][size_t(k)] = pilot(k);
+				for (int s2 = 0; s2 < nsym; s2++) {
+					for (int i = 0; i < b; i++) { const int idx = s2 * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? rc.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
+					const cd x = q.map(grp.data());
+					g[size_t(dmap[size_t(s2)].first)][size_t(dmap[size_t(s2)].second)] = x;
+					xi[size_t(dmap[size_t(s2)].first)][size_t(dmap[size_t(s2)].second)] = x;
+				}
+				const std::vector<float> yt = synth(g, np, ppos);
+				for (int s2 = 0; s2 < nsym; s2++) {
+					const int p = dmap[size_t(s2)].first, k = dmap[size_t(s2)].second;
+					const auto &wk = w[size_t(k)]; cd acc = 0;
+					for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
+					const cd d = acc * (2.0 / kBody) - xi[size_t(p)][size_t(k)];
+					const cd h = hinterp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
+					z[size_t(p)][size_t(k)] = z0[size_t(p)][size_t(k)] - h * d;
+				}
+				rc = decode_all(run(hinterp));
+				if (rc.ok) won = true;
+			}
+			z = z0;
+			if (won) { r = rc; used_interp = hinterp; }
+			else if (ce_avail) { std::swap(hgrid, hce); use_ce = false; }
+		}
 		// Memory ARQ: summed with an earlier failed copy of the same frame (a go-back-N resend is the same bits),
 		// two copies that each fail can decode together — about 3 dB, and a static crash rarely hits both.
 		if (!r.ok && chase)

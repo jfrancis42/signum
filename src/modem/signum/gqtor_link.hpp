@@ -1028,6 +1028,41 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	return r;
 }
 
+// GQTOR_TCENTER=1 (hiphy, 2026-12-13; off by default until measured): the DFT window is placed on the channel's
+// delay spread, not on the path the chirp found. The window starts kCP/2 early (the timing advance), so any path
+// within +-1.25 ms of the found one is inside the prefix; a longer spread (the simulator's noisy urban: 2 ms, NVIS:
+// 3 ms, real NVIS often 1-3 ms) put the other path partly in the neighbouring symbol, an interference floor no S/N
+// removes (NVIS: about 8 dB SINR at any S/N, so nothing above SL8 decoded). The pilot rows of the burst's first block
+// give the delay profile (Phy::delay_arc); the window moves by the distance from the profile's centre to the middle of
+// the prefix (at most a prefix, and only when the profile stands well clear of the noise). Receiver only.
+inline bool tcenter_on() { static const bool o = [] { const char *e = std::getenv("GQTOR_TCENTER"); return e && std::atoi(e) != 0; }(); return o; }
+inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &buf, long w0)
+{
+	const ModeDef *m = mode(id);
+	if (!tcenter_on() || !m || is_fsk(*m) || m->carriers < 8 || w0 < 0) return 0;
+	::gqtor::Phy ph; ph.nc = m->carriers; ph.pilotP = fr.codec.spacing(id, P);
+	const int nsym = (fr.codec.code_n(id) * std::max(1, fr.codec.cws_of(id)) + m->bits - 1) / m->bits;
+	int np; std::vector<int> ppos; std::vector<std::pair<int, int>> dmap; ph.layout(nsym, np, ppos, dmap);
+	if (w0 + long(np) * ::gqtor::Phy::kStride > long(buf.size())) return 0;
+	const auto tab = ph.table(np * ::gqtor::Phy::kStride);
+	std::vector<std::vector<std::complex<double>>> zp;
+	for (int pp : ppos) {
+		std::vector<std::complex<double>> row(static_cast<size_t>(ph.nc));
+		for (int k = 0; k < ph.nc; k++) { std::complex<double> a = 0;
+			for (int i = 0; i < ::gqtor::Phy::kBody; i++) { const int idx = pp * ::gqtor::Phy::kStride + ::gqtor::Phy::kCP + i; a += double(buf[size_t(w0 + idx)]) * std::conj(tab[size_t(k)][size_t(idx)]); }
+			row[size_t(k)] = a * std::conj(ph.pilot(k)); }
+		zp.push_back(std::move(row));
+	}
+	double tc = 0, T = 0;
+	static const double kmin = [] { const char *e = std::getenv("GQTOR_TCENTER_MIN"); return e ? std::atof(e) : 20.0; }();
+	if (::gqtor::Phy::delay_arc(zp, tc, T) < kmin) return 0;
+	double d = tc - 1000.0 * (::gqtor::Phy::kCP / 2) / ::gqtor::Phy::kFs;   // ms from the prefix's middle
+	if (d > 5.0) d -= 10.0;
+	const long sh = std::lround(d * ::gqtor::Phy::kFs / 1000.0);
+	{ static const bool dbg = std::getenv("GQTOR_TCENTER_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[tc] tc %.2f T %.2f shift %ld\n", tc, T, sh); }
+	return std::max(-long(::gqtor::Phy::kCP), std::min(long(::gqtor::Phy::kCP), sh));
+}
+
 inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,
                                            const std::function<bool(const std::vector<uint8_t> &, int)> &valid = {}, bool dense_first = false,
                                            LineMemory *lm = nullptr, ChaseMemory *cm = nullptr, OffsetMemory *om = nullptr);
@@ -1260,7 +1295,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	}
 	if ((best < chirp_min() || bestoff < 0) && !tfound) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); if (round + 1 < rounds) continue; return r; }
 	if (tfound && (best < chirp_min() || bestoff < 0)) { best = tbest; r.corr = tbest; }
-	static const long adv = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
+	static const long adv0 = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
+	long adv = adv0;
 	const long start1 = bestoff >= 0 && best >= chirp_min() ? bestoff + pre : -1;
 	const long startT = tfound ? toff + long(trainR) * pre : -1;
 	std::vector<std::pair<int, int>> cand;                 // (rung, pilot spacing)
@@ -1271,6 +1307,10 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// SL5 for 80 s on a clean channel, 2026-12-05).
 	for (size_t i = 0; i < ids.size(); i++) { cand.push_back({ids[i], first}); if (i == 0) cand.push_back({ids[i], other}); }
 	for (size_t i = 1; i < ids.size(); i++) cand.push_back({ids[i], other});
+	if (tcenter_on())   // GQTOR_TCENTER: the window on the channel's delay spread, from the first OFDM candidate's pilots
+		for (const auto &c : cand) { const ModeDef *md = mode(c.first); if (!md || is_fsk(*md)) continue;
+			const long st = fr.pre_reps(c.first) > 1 ? startT : start1; if (st < 0) break;
+			adv = adv0 - tcenter_shift(fr, c.first, c.second, nblank > 0 ? blanked : raw, st - adv0); break; }
 	// The most likely rung (the first two candidates: its two pilot spacings) may lose a block and go on: a burst
 	// near a rung's threshold whose FIRST block failed was lost whole, 17 frames of it, though most of the rest
 	// would have decoded (SL10 at clean 20 dB, 2026-12-06). It stops after two failed blocks in a row, and every

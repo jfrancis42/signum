@@ -1879,6 +1879,7 @@ void P2Station::gqtor_rx_poll()
 		const signum::gqtor::DecodedBurst br = gqtor_dec_.get();
 		gqtor_dec_ = {};
 		gqtor_looked_to_ = gqtor_snap_base_ + gqtor_snap_len_;
+		gqtor_look_empty_ = std::none_of(br.blocks.begin(), br.blocks.end(), [](const auto &d) { return d.ok; });
 		// A timed look (floor rung, ours or the peer's) that decoded an OFDM burst whose last block ends at the end
 		// of the audio: more blocks may still be arriving, and they carry no chirp of their own. Drop the result and
 		// look again a block later (the audio is kept), at most ~16 times; above 0 dB the burst end is heard anyway.
@@ -2502,7 +2503,15 @@ void P2Station::gqtor_rx_poll()
 		  if (rxd && fsk_len > 0 && n_ - last > samples(1.0)) { last = n_; log("[gqtor] rxdbg: floor wait: avail " + std::to_string(double(avail) / cfg_.fs) + " need " + std::to_string(double(need) / cfg_.fs) + " cap " + std::to_string(int(cap)) + " done " + std::to_string(int(burst_done)) + " fed " + std::to_string(double(gqtor_rx_fed_) / cfg_.fs)); } }
 		const bool forced = gqtor_force_look_ && fsk_len == 0;
 		gqtor_force_look_ = false;
-		if (avail >= need && (burst_done || forced || (cap && n_ >= gqtor_poll_hold_))) {
+		// GQTOR_LOOK_STEP=<s> (2026-12-14, A/B; off by default): a look launched by the cap or the M-FSK timing (not by a
+		// burst's end) after a look that decoded nothing waits for this much new audio past that look's window. Each such
+		// look decodes the whole window again, and the next one launched as soon as the last finished, with only the audio
+		// that came meanwhile (30 ms at the poll rate, or the decode's own time): the receiver decoded the same seconds of
+		// audio ~24 times over (simulator, noisy urban 25 dB, one core a link). Measured with GQTOR_DEAD_MEM and
+		// GQTOR_FSK_INCR on (which make such a look cheap): =0.25 cost NVIS throughput on a Raspberry Pi; left off.
+		static const int64_t look_step = [this] { const char *e = std::getenv("GQTOR_LOOK_STEP"); return e ? samples(std::max(0.0, std::atof(e))) : int64_t(0); }();
+		const bool step_hold = look_step > 0 && gqtor_look_empty_ && gqtor_looked_to_ > 0 && n_ - gqtor_looked_to_ < look_step;
+		if (avail >= need && (burst_done || forced || (cap && n_ >= gqtor_poll_hold_ && !step_hold))) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			gqtor_poll_launch_ = !burst_done && fsk_len > 0; gqtor_snap_len_ = cnt;
 			gqtor_look_capped_ = !burst_done && fsk_len == 0;

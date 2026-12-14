@@ -13,6 +13,7 @@
 #pragma once
 #include <array>
 #include <deque>
+#include <map>
 #include <unistd.h>
 #include <cstdio>
 #include <cstring>
@@ -657,6 +658,42 @@ struct OffsetMemory {
 		fsk_fail.push_back({id, abs, foff, bl});
 		while (fsk_fail.size() > 256) fsk_fail.pop_front();
 	}
+	// GQTOR_DEAD_MEM (2026-12-14): the OFDM rung tries a look made on a chirp that decoded at no rung, by where the chirp
+	// lies in the receive stream, so a later look over the same chirp (the M-FSK keep, the capture cap and a look that
+	// decodes nothing all keep the audio) does not decode them again (find_decode_burst_auto). A try counts only when
+	// it ended on failed blocks (not at the buffer's end: more audio could still decode it) or the pilot gate refused it.
+	// =1 (the default since 2026-12-14): only the fallback rungs' tries are skipped, the most likely rung's two are always
+	// made again (a new offset estimate decoded one of them in a replay); =2: none skipped, a repeat that decodes logged;
+	// =3: every try; =0: off. With GQTOR_FSK_INCR=3: docs/md/gqtor.md "Decoding less under heavy static".
+	struct DeadTry { int id, P, pass, round; };
+	struct Dead { long abs = 0; int lines = 0; double cfo = 0; bool bl = false; std::vector<DeadTry> tries; double rho = -1; int gap = 0, pilotP = 0; };
+	std::deque<Dead> dead;
+	static int dead_mem() { static const int v = [] { const char *e = std::getenv("GQTOR_DEAD_MEM"); return e ? std::atoi(e) : 1; }(); return v; }
+	// (GQTOR_DEAD_CFO=<Hz>: only when the look's offset estimate is within that of the earlier one's; GQTOR_DEAD_LINES=1:
+	// only with as many steady lines cancelled. Neither by default: under heavy static both vary from look to look.)
+	static double dead_cfo_tol() { static const double v = [] { const char *e = std::getenv("GQTOR_DEAD_CFO"); return e ? std::atof(e) : 1e9; }(); return v; }
+	static bool dead_lines() { static const bool v = [] { const char *e = std::getenv("GQTOR_DEAD_LINES"); return e && std::atoi(e) != 0; }(); return v; }
+	const Dead *dead_find(long abs, int lines, double cfo, bool bl) const
+	{
+		for (const auto &d : dead) if (std::labs(d.abs - abs) <= 24 && (!dead_lines() || d.lines == lines) && d.bl == bl && std::fabs(d.cfo - cfo) <= dead_cfo_tol()) return &d;
+		return nullptr;
+	}
+	// GQTOR_FSK_INCR (2026-12-14): per M-FSK candidate (id, suppressed or raw audio), the stretch of the receive stream
+	// its last acquisition that decoded nothing covered. Bit 1: a later look over the same audio acquires only the
+	// starts whose block was not yet whole then (the earlier ones were scored then, and failed); bit 2: the candidate is
+	// not acquired again until GQTOR_FSK_STEP (default 1/4) of its block of new audio has come. fsk_decode_burst.
+	// 3 (both) by default since 2026-12-14; GQTOR_FSK_INCR=0: off.
+	struct FskSeen { long base = 0, end = 0; };
+	std::map<std::pair<int, bool>, FskSeen> fsk_seen;
+	static int fsk_incr() { static const int v = [] { const char *e = std::getenv("GQTOR_FSK_INCR"); return e ? std::atoi(e) : 3; }(); return v; }
+	static double fsk_step() { static const double v = [] { const char *e = std::getenv("GQTOR_FSK_STEP"); return e ? std::max(0.0, std::atof(e)) : 0.25; }(); return v; }
+	void dead_erase(long abs) { for (auto it = dead.begin(); it != dead.end(); ++it) if (std::labs(it->abs - abs) <= 24) { dead.erase(it); return; } }
+	void dead_put(Dead d)
+	{
+		for (auto it = dead.begin(); it != dead.end(); ++it) if (std::labs(it->abs - d.abs) <= 24) { dead.erase(it); break; }
+		dead.push_back(std::move(d));
+		while (dead.size() > 4) dead.pop_front();
+	}
 };
 
 // The M-FSK floor acquisition's prior (2026-12-12, GQTOR_MFSK_ANCHOR=1; off by default, receiver only). At the floor
@@ -854,7 +891,22 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr;
 	// the first row on the receive stream's row grid when the rows are kept by stream position (GQTOR_GRID_ABS)
 	const long gab = ::gqtor::Mfsk::abs_base(), gstep = phy.acq_step();
-	const long gfrom = gab == ::gqtor::Mfsk::kNoAbs ? 0 : ((-gab) % gstep + gstep) % gstep;
+	long gfrom = gab == ::gqtor::Mfsk::kNoAbs ? 0 : ((-gab) % gstep + gstep) % gstep;
+	// GQTOR_FSK_INCR (OffsetMemory::FskSeen): only the starts an earlier look could not yet score, and not before a step
+	// of new audio has come
+	const int incr = fm ? OffsetMemory::fsk_incr() : 0;
+	const std::pair<int, bool> skey{id, fbl};
+	if (incr) {
+		const auto it = fm->fsk_seen.find(skey);
+		if (it != fm->fsk_seen.end() && it->second.base <= fm->base && it->second.end > fm->base) {
+			const long done_to = std::min(long(fb.size()), it->second.end - fm->base);   // the buffer up to here was acquired before
+			if ((incr & 2) && long(fb.size()) - done_to < long(OffsetMemory::fsk_step() * double(fbody))) { r.consumed = std::max(0L, long(fb.size()) - fbody); return r; }
+			if (incr & 1) {
+				const long m0 = done_to - fbody - 2 * gstep;
+				if (m0 > gfrom) gfrom += (m0 - gfrom) / gstep * gstep;   // on the same row grid
+			}
+		}
+	}
 	// the spectrogram is shared by every candidate with the same window length (a rung and its short frame)
 	const ::gqtor::Mfsk::AcqGrid *gp = nullptr;
 	if (grids) {
@@ -974,6 +1026,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		}
 		if (ci == 0 && cm && !tc && !o.llr.empty()) fail_llr = std::move(o.llr);
 	}
+	if (incr) { if (r.blocks.empty()) fm->fsk_seen[skey] = {fm->base, fm->base + long(fb.size())}; else fm->fsk_seen.erase(skey); }
 	if (r.blocks.empty()) {
 		if (cm && !fail_llr.empty()) cm->add(id, std::move(fail_llr));
 		if (tc) {
@@ -1258,6 +1311,10 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// Round 1 only when round 0 decoded nothing and the link's offset differs from this burst's estimate
 	const int rounds = !pre_cfo.empty() && std::fabs(om->value() - r.cfo) > 1.0 ? 2 : 1;
 	std::vector<std::pair<int, std::vector<double>>> fails0;
+	// GQTOR_DEAD_MEM (OffsetMemory::Dead): the tries an earlier look already made, and failed, on this same chirp
+	const int dmem = om && chirp_forced_off() < 0 ? OffsetMemory::dead_mem() : 0;
+	static const bool ddbg = std::getenv("GQTOR_DEADDBG") != nullptr;
+	OffsetMemory::Dead dprev, dnow; bool have_dprev = false, dkeyed = false;
 	for (int round = 0; round < rounds; round++) {
 	if (round == 1) { raw0 = pre_cfo; shift_freq(raw0, om->value(), fr.fs); r.cfo = om->value(); r.blocks.clear(); }
 	const std::vector<float> &raw = raw0;
@@ -1299,6 +1356,19 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	long adv = adv0;
 	const long start1 = bestoff >= 0 && best >= chirp_min() ? bestoff + pre : -1;
 	const long startT = tfound ? toff + long(trainR) * pre : -1;
+	if (dmem && round == 0) {
+		const long dpos = start1 >= 0 ? start1 : startT;
+		if (dpos >= 0) {
+			dkeyed = true; dnow.abs = om->base + dpos; dnow.lines = r.lines; dnow.cfo = r.cfo; dnow.bl = nblank > 0;
+			if (const OffsetMemory::Dead *d = om->dead_find(dnow.abs, dnow.lines, dnow.cfo, dnow.bl)) { dprev = *d; have_dprev = true; }
+			if (ddbg) std::fprintf(stderr, "[dead] chirp at %ld lines %d cfo %.2f bl %d: %s\n", dnow.abs, dnow.lines, dnow.cfo, int(dnow.bl), have_dprev ? "seen" : "new");
+		}
+	}
+	auto dseen = [&](int id, int P, int pass) { if (!have_dprev) return false; for (const auto &t : dprev.tries) if (t.id == id && t.P == P && t.pass == pass && t.round == round) return true; return false; };
+	// (=1: the fallback candidates only; the most likely rung's two tries are made again, as a look's new offset estimate
+	// can decode them: of 56 chirps looked at again in 4 replayed stations, one did, at that rung. =3: every try. =2: none,
+	// and a repeat that decodes is logged.)
+	auto dskip = [&](size_t ci, int id, int P, int pass) { return (dmem == 3 || (dmem == 1 && ci >= 2)) && dseen(id, P, pass); };
 	std::vector<std::pair<int, int>> cand;                 // (rung, pilot spacing)
 	const int first = dense_first ? Codec::kDenseP : 0, other = dense_first ? 0 : Codec::kDenseP;
 	// The most likely rung at both spacings, then every other rung at the asked-for spacing, then at the other.
@@ -1363,6 +1433,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		const long body = fr.frame_body(id, P);
 		const long start = fr.pre_reps(id) > 1 ? startT : start1;   // a train rung's blocks follow the whole train
 		if (start < 0 || body <= 0 || start + body > long(buf.size())) continue;
+		if (dskip(ci, id, P, pass)) { dnow.tries.push_back({id, P, pass, round}); continue; }   // GQTOR_DEAD_MEM: failed on this chirp before
 		// GQTOR_LENIENT2=1 (A/B): the second most likely rung (the one this receiver advised: where a sender that
 		// steps up goes) decodes past failed blocks too.
 		const bool lenient = (ci < 2 && c.first == cand[0].first) || (lenient2 && ids.size() > 1 && c.first == ids[1]);
@@ -1379,6 +1450,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				if (sj < 0 || bj <= 0 || sj + bj > long(buf.size())) continue;
 				const bool lj = lenient2 && ids.size() > 1 && idj == ids[1];
 				if (cm && lj && pass == 0) continue;   // a candidate with memory ARQ decodes in line, as before
+				if (dskip(cj, idj, Pj, pass)) continue;   // (recorded in the main loop below)
 				if (gated(cj, pass, idj, Pj, buf, sj, bj)) { gate1[cj] = 1; continue; }
 				todo.push_back(cj);
 			}
@@ -1405,7 +1477,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				for (auto &t : th) t.join();
 			}
 		}
-		if (gate1[ci] || (!have1[ci] && gated(ci, pass, id, P, buf, start, body))) continue;
+		if (gate1[ci] || (!have1[ci] && gated(ci, pass, id, P, buf, start, body))) { if (dkeyed) dnow.tries.push_back({id, P, pass, round}); continue; }
+		bool failed_out = false;
 		std::vector<std::pair<int, std::vector<double>>> fails;
 		for (int b = 0; b < maxblocks; b++, pos += body) {
 			if (pos + body > long(buf.size())) break;
@@ -1421,6 +1494,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
 			// (and so must a block decoded only with an earlier copy: that copy may have been another frame)
 			const bool good = o.ok && ((o.chase < 0 && !(r.blocks.empty() || missed)) || !valid || valid(o.info, id));
+			if (dmem == 2 && good && dseen(id, P, pass)) std::fprintf(stderr, "[dead] a try made before on this chirp decoded: id %d P %d pass %d round %d block %d\n", id, P, pass, round, b);
 			if (good && o.chase >= 0) {             // decoded with an earlier copy: that copy is used up
 				const std::vector<double> *used = prior[size_t(o.chase)];
 				for (auto it = cm->e.begin(); it != cm->e.end(); ++it) if (&it->llr == used) { cm->e.erase(it); break; }
@@ -1431,7 +1505,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				// GQTOR_MISS: failed blocks in a row the most likely rung decodes past (default 2). A fade over the
 				// start of a burst (two SL8 blocks are 0.7 s) otherwise threw the whole burst away.
 				static const int kMiss = [] { const char *e = std::getenv("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
-				if (!lenient || ++miss >= kMiss) break;
+				if (!lenient || ++miss >= kMiss) { failed_out = true; break; }
 				missed = true;
 				continue;
 			}
@@ -1444,14 +1518,21 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		if (!r.blocks.empty()) {
 			if (cm) for (auto &f : fails) cm->add(f.first, std::move(f.second));
 			if (om) om->add(r.cfo);
+			if (dkeyed) om->dead_erase(dnow.abs);
 			r.id = id; r.pilotP = P; r.consumed = end; if (pass == 1) r.blanked = 0; return r;
 		}
+		if (dkeyed && failed_out) dnow.tries.push_back({id, P, pass, round});
 		if (ci == 0 && pass == 0 && round == 0) fails0 = std::move(fails);
 	}
 	}   // pass
 	r.consumed = start1 >= 0 ? start1 : startT;   // past the chirp (the first of a train when only the train was found)
 	}   // rounds
 	if (cm) for (auto &f : fails0) cm->add(f.first, std::move(f.second));   // a chirp was found to get here (fails0 is empty otherwise)
+	if (dkeyed) {
+		if (r.rho < 0 && have_dprev) { r.rho = dprev.rho; r.gap = dprev.gap; r.pilotP = dprev.pilotP; }   // the first try was skipped: its reading
+		dnow.rho = r.rho; dnow.gap = r.gap; dnow.pilotP = r.pilotP;
+		om->dead_put(std::move(dnow));
+	}
 	return r;                                            // the chirp, but no rung decoded its first block: skip past the chirp
 }
 

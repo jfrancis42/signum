@@ -1679,6 +1679,85 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   two blocks at every wrong level, and the decode time cost more than it saved. The existing
   `GQTOR_LENIENT2=1` (only the advised level as well) was −19 % on noisy urban, ±0 on clean. The code was removed.
 
+### Decoding less under heavy static (2026-12-14, simulator; two switches on by default)
+
+Under heavy static a GQTor receiver could not keep up with the air. Replaying the receive windows of
+two 1-core links (noisy urban and NVIS, 25 dB, `GQTOR_DUMPDIR` + `GQTOR_PROF`) one at a time on one core
+showed where the time went. A Raspberry Pi 4 core took 1.22–1.46 times as long as a build-VM core.
+
+| station (87 s / 246 s of air) | looks | decode CPU, Pi 4 core | of which M-FSK | OFDM decode | CPU / air time |
+|---|---|---|---|---|---|
+| noisy urban, waiting for acks (peer at the floor) | 506 | 174 s | 126 s | 21 s | 2.00 |
+| noisy urban, receiving data | 49 | 153 s | 42 s | 99 s | 1.79 |
+| NVIS, station 1 | 164 | 82 s | 23 s | 49 s | 0.33 |
+| NVIS, station 2 | 752 | 204 s | 107 s | 60 s | 0.83 |
+
+Above 1.0 the receiver falls behind the air. Most of that time went to audio that had already failed
+to decode. A look that decodes nothing keeps its audio: the M-FSK keep holds the longest candidate's
+block (8.9 s for MF3), and the capture cap holds the rest. The next look then decoded the same audio
+again. The first station above decoded 24 times as much audio as there was air. Two kinds of work
+were repeated:
+
+- **`GQTOR_DEAD_MEM=1`: a fallback level that failed on a chirp is not tried on that chirp again.**
+  The link remembers, for the last four chirps that decoded at no level, which (level, pilot
+  spacing, suppressed or raw audio) tries ended on failed blocks or were refused by the pilot gate.
+  A later look over the same chirp skips those tries at the fallback levels. The two tries at the
+  most likely level are always made again: in a replay, a new offset estimate once decoded one of
+  them. A try that ran out of audio is not remembered, because more audio could still decode it.
+  `=0` turns it off, `=2` makes every try and logs any repeat that decodes, `=3` skips the most
+  likely level's tries too.
+- **`GQTOR_FSK_INCR=3`: each M-FSK acquisition covers only new audio.** For each M-FSK candidate
+  frame (suppressed and raw audio apart), the link remembers the stretch of the stream its last
+  failed acquisition covered. Bit 1: the next look computes the spectrogram and scores starts only
+  from where the earlier one could not yet see a whole block. Bit 2: the candidate is not acquired
+  again until a quarter of its block of new audio has come (`GQTOR_FSK_STEP`). `=0` turns it off.
+
+Replayed on the Pi (same windows, one core), the two together made the same decision on every look
+except 4 of 506 at the first station. In those 4, the peer's ack decoded at a later look, 0.2 s of
+stream later at most (inferred from the windows; a replay cannot move its windows the way a live
+station does). Decode CPU: noisy urban −46 % and −42 % (CPU / air time 2.00 → 1.07 and 1.79 → 1.04),
+NVIS −3 % and −17 % (0.83 → 0.69).
+
+Live A/B, paired seeds, 60,000 characters in 200 s, 25 dB static and clean 14 dB. On the build VM
+each link had one core (both arms on sibling cores, swapped each seed). On the Pi each link had two
+of its four cores:
+
+| channel | machine | n | cpm off | cpm on | difference (± s.e.) | on better |
+|---|---|---|---|---|---|---|
+| noisy urban, 25 dB | VM, 1 core a link | 6 | 2,347 | 3,602 | +1,254 ± 934 (+53 %) | 5 of 6 |
+| NVIS, 25 dB | VM, 1 core a link | 6 | 3,761 | 5,258 | +1,497 ± 648 (+40 %) | 5 of 6 |
+| clean, 14 dB | VM, 1 core a link | 8 | 44,199 | 44,308 | +0.2 % | 4 of 8 |
+| noisy urban, 25 dB | Pi 4, 2 cores a link | 8 | 1,944 | 3,409 | +75 % | 7 of 8 |
+| NVIS, 25 dB | Pi 4, 2 cores a link | 8 | 5,364 | 5,273 | −2 % | 4 of 8 |
+
+The simulator runs in lockstep, so a station that falls behind slows the simulated clock. On the VM
+the clock reached 61 % → 77 % of real time on noisy urban and 75 % → 95 % on NVIS. On the Pi, NVIS
+throughput was unchanged, but decode time per link fell 317 → 208 s in the second batch. Neither
+switch touches an idle station's call listener, which has no link memory. Idle CPU on the Pi was
+unchanged (two idle stations, noisy urban: 189 % → 190 % of two cores). The Pi throttled for
+temperature during some runs (`vcgencmd get_throttled` 0xe0000), which adds noise to its numbers.
+
+Measured, not adopted:
+
+- **`GQTOR_LOOK_STEP=0.25`**: after a look that decoded nothing, a look not launched by a burst's
+  end waits for 0.25 s of new audio. With the two switches above, on the VM: noisy urban +81 %
+  (10 of 12), NVIS +13 % (7 of 12), clean +1 % (5 of 6). On the Pi: noisy urban +44 % (2 of 3),
+  NVIS −14 % (1 of 3). Its gain on the VM was no larger than the two switches' alone, and it cost
+  NVIS on the Pi. It stays as a switch, off.
+- **The idle call listener under static.** It is the largest idle cost found. On a Pi 4, two idle
+  stations listening for GQTor calls on noisy-urban static used 260 % of a core with four cores
+  free (clean: 53 %). Each listener look took 1.4–1.6 s for about 1 s of new audio, and each decodes
+  the acquisition's best three candidates at every M-FSK call level. Three fixes were tried and
+  their code removed:
+  - Giving the listener the link's failed-candidate memory (`GQTOR_FSK_NOREDO` and the
+    incremental acquisition): no change. Each look's best candidates are at new starts.
+  - A look every whole call frame instead of every quarter (`GQTOR_SCAN_STEP=1`): 260 % → 142 %,
+    but 7 of 12 test calls connected 100 s late or never (one-frame steps miss the caller's
+    repeats), and the rest about 3 s later.
+  - A cheaper gate first: a candidate's sync score does not separate real frames from static. Real
+    MF5 acks decoded at scores of 3.5–16, while failed ones had a median of 4.3 and reached 11.
+  Open: a noise-normalised detector ahead of the candidate decodes.
+
 ### The rung controller (on by default since 2026-12-14; `GQTOR_CTRL=0` restores the old rules)
 
 The level choice above grew rule by rule: follow the receiver's advice, probe one level up after three clean

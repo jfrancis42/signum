@@ -549,9 +549,16 @@ affiliated with or supported by him.
   so neither is on.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
   still moves only part of a 60,000-character text in 200 s, although
-  2.3.0 moves about twice what 2.2.0 did. What is left is mostly decode
-  time on looks that find nothing, and failed OFDM rung searches.
-  Work continues.
+  2.3.0 moves about twice what 2.2.0 did. 2.5.0's receiver no
+  longer decodes the same failed audio twice, which helps noisy urban
+  most (+53 % to +75 %). What is left is mostly decode time on looks
+  that find nothing. Work continues.
+- **An idle GQTor station on a noisy band is CPU-hungry.** In the
+  simulator, two stations listening for GQTor calls on noisy-urban static
+  used 2.6 cores of a Raspberry Pi 4, against about half a core on a clean
+  channel. The call listener decodes its best candidates on every look, and
+  under static every look finds candidates. A cheaper way to tell a call
+  from static is being looked for.
 - **The GQTor rung controller (default since 2.4.0) is untested on
   the air.** It was chosen on simulator results only. If a link picks
   levels badly, `GQTOR_CTRL=0` brings back the earlier rules; please

@@ -7,6 +7,14 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Improved
 
+- **GQTor keeps up better under heavy static.** A look that decodes nothing keeps its audio, and the next look
+  decoded all of it again. Now a fallback level that failed on a burst's chirp is not tried on that chirp again
+  (`GQTOR_DEAD_MEM`), and each M-FSK search covers only audio it has not searched before (`GQTOR_FSK_INCR`).
+  Replayed on a Raspberry Pi 4, the same decisions took 42-46 % less decode CPU on noisy urban and 3-17 % less on
+  NVIS. Simulator, 60,000 characters in 200 s: noisy urban 25 dB +53 % (5 of 6, build VM, one core a link) and
+  +75 % (7 of 8, Pi); NVIS 25 dB +40 % (5 of 6, VM) and unchanged on the Pi (4 of 8), where it spent a third
+  less decode time; clean 14 dB unchanged. Receive side only. `GQTOR_DEAD_MEM=0` and `GQTOR_FSK_INCR=0` turn
+  them off. See [GQTor](gqtor.md), "Decoding less under heavy static".
 - **The waterfall shows your own transmission** while you are keyed (the audio Signum sends, scaled to its own peak) instead of a black band where the radio mutes its receiver.
 - **The CPU temperature lamp is always lit:** green under 70 °C, amber from 70, red from 80 (it was dark below 70 °C, so it looked broken).
 - **A shorter front panel.** The GQTor level lamps are columns in the same row as P1/P2/P3 (TX over RX), not three lines under them; the mode row has a line of its own across the panel, and on a screen 1640 px or wider the panel is wider and everything sits beside the display: 620 → 457 px tall at 1920 px, 620 → 518 px at 1366 px, 787 → 706 px at 1000 px.

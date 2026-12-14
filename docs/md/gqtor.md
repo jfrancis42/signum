@@ -1386,6 +1386,14 @@ turnaround and the ack. Where GQTor is behind:
 
 All of these are switches, off by default; the measurements are in `wip/` (not published).
 
+- **The sender waits for the peer's late NAK (`GQTOR_LNAK_GUARD=<s>`, off).** In 2.4.0 a clean channel no longer
+  produces late NAKs at all (43 simulated links at 14 dB), so the collision with the sender's retransmit seen in 2.3.0
+  is gone there. Under heavy static about 1 late NAK in 14 still collides; it costs that exchange, not a watchdog.
+  Adding 1.5 s to the sender's retransmit back-off while the peer has been silent 9.5 s did not reduce those
+  collisions (6 of 47 against 4 of 39): they come from a receiver seconds behind the air or from the end of a
+  carrier-sense defer, not from the timer. cpm within the spread on noisy urban, NVIS and residential 25 dB (12 paired
+  seeds each). Not adopted.
+
 - **Adopted: an OFDM burst is decoded before the M-FSK search (`GQTOR_OFDM_FIRST`, 2026-12-13).**
   Most of the idle air under heavy static followed bursts that were decoded, but late, and
   the decode time grew with the look's window. Timing each stage of the decoder

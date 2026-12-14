@@ -1125,6 +1125,8 @@ public:
 	void gqtor_qrt_shape(int rung, int &id, int &copies);   // the frame id and copies a QRT burst at `rung` uses
 	int64_t gqtor_qrt_listen();              // the wait after our QRT for the peer's acknowledgement burst
 	int64_t gqtor_floor_block();             // the longest M-FSK floor block either end may be using (0: no floor rung involved)
+	int gqtor_mfack_on();                    // GQTOR_MFACK (A/B): 0 off, 1 looks sized for an ack-only M-FSK peer's ack frame, 2 also the reply timer
+	bool gqtor_mfack_peer();                 // GQTOR_MFACK on and the only M-FSK rung is an ack-only peer's (we send at OFDM)
 	bool caller() const { return master_; }         // we called (valid while/after a link)
 	// Answer incoming calls (default) or not: with OFDM answering only, or while
 	// the OFDM modem has the link (a multi-modem station).

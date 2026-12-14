@@ -1279,6 +1279,14 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// That holds whenever either end is at a floor rung (the peer's look interval is a quarter of the longest floor
 	// block it may expect: its rung, ours, the next one down), also after we climbed to an OFDM rung above it.
 	{ auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	  // GQTOR_MFACK=2: an ack-only peer at an M-FSK rung sends one short ack frame. Its replies came a median 0.2 s
+	  // after our burst ended (90th percentile 2.1 s, longest 5.5 s, 132 acks), while the wait for one allowed 7.65 s, so
+	  // each of our bursts the peer did not decode (15 %) cost ~8.8 s of silence instead of ~4 s (simulator, noisy
+	  // urban / NVIS 25 dB). Allow a quarter of its ack frame plus 1.5 s.
+	  if (gqtor_mfack_on() >= 2 && gqtor_mfack_peer()) {
+		const int64_t fa = gqtor_fr_.frame_body_max(gqtor_peer_rung_ + signum::gqtor::kFskAckOff);
+		listen += fa / 4 + samples(1.5);
+	  } else
 	  if (const int64_t fl = gqtor_floor_block()) {
 		listen += fl / 4 + samples(3.0);
 		// W_mf > 1: after our last full block the peer holds its reply for one more block slot (it cannot tell our
@@ -1314,6 +1322,24 @@ bool P2Station::gqtor_ackmf_fast()
 	if (fsk(gqtor_mode_) && !gqtor_have_tx() && peer_data_ofdm) return true;     // we only acknowledge, at M-FSK; the peer's data is OFDM
 	if (!fsk(gqtor_mode_) && gqtor_have_tx() && (gqtor_peer_data_at_ == 0 || n_ - gqtor_peer_data_at_ > samples(30.0))) return true;   // we send OFDM data; the peer only acknowledges
 	return false;
+}
+
+// GQTOR_MFACK=1|2 (A/B, 2026-12-14): the only M-FSK rung on the link is the acknowledging peer's. We are at an OFDM
+// rung, the peer's last burst was at an M-FSK rung (decoded within 20 s), and it has sent no data for 30 s: all it
+// sends is its rung's short ack frame. =1: our timed looks are sized for that frame (gqtor_rx_poll); =2: also our
+// reply timer allows a quarter of that frame plus 1.5 s for the floor receiver's lag, not a quarter data block + 3 s.
+int P2Station::gqtor_mfack_on()
+{
+	static const int v = [] { const char *e = std::getenv("GQTOR_MFACK"); return e ? std::atoi(e) : 0; }();
+	return v;
+}
+
+bool P2Station::gqtor_mfack_peer()
+{
+	if (!gqtor_mfack_on() || !gqtor_auto() || gqtor_agreed_.empty() || !gqtor_estab_) return false;
+	auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	return !fsk(gqtor_mode_) && fsk(gqtor_peer_rung_) && gqtor_last_decode_ != 0 && n_ - gqtor_last_decode_ <= samples(20.0)
+	       && (gqtor_peer_data_at_ == 0 || n_ - gqtor_peer_data_at_ > samples(30.0));
 }
 
 int64_t P2Station::gqtor_floor_block()
@@ -2247,10 +2273,24 @@ void P2Station::gqtor_rx_poll()
 				// nothing heard from the peer yet, or for a while: it may be at the agreed floor (where its watchdog sends it)
 				if (!gqtor_agreed_.empty() && (gqtor_peer_rung_ == 0 || n_ - gqtor_last_decode_ > samples(20.0))) ids.push_back(gqtor_agreed_.front());
 				if (!gqtor_agreed_.empty()) ids.push_back(signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1));
+				// GQTOR_MFACK (A/B, 2026-12-14): the M-FSK rung is only the acknowledging peer's (we are at an OFDM rung and
+				// it has sent no data for 30 s, and it was heard within 20 s): all it can send is its short ack frame
+				// (0.83 s at MF5), so the timed looks are sized and spaced for that frame, not for a data block (4.5 s at
+				// MF5). Sized for the block, the first look after our burst came only once a block and a quarter of audio
+				// had gathered from the start of our own (muted) burst: the data sender decoded the peer's MF5 ack a median
+				// 2.85 s after it ended, an OFDM ack 0.23 s (simulator, noisy urban 25 dB, 114 and 96 acks; 2.8 s of
+				// idle air on every floor ack, about 15 % of the link).
+				const bool mfack = gqtor_mfack_peer();
 				for (int id : ids) {
-					if (fsk(id)) fsk_len = std::max<int64_t>(fsk_len, gqtor_fr_.frame_body(id));
+					if (fsk(id) && !mfack) fsk_len = std::max<int64_t>(fsk_len, gqtor_fr_.frame_body(id));
 					if (fsk(id) && signum::gqtor::mode(id + signum::gqtor::kFskAckOff)) fsk_len = std::max<int64_t>(fsk_len, gqtor_fr_.frame_body(id + signum::gqtor::kFskAckOff));
 				}
+				// ... and the window starts where our own latest burst ended. Before it lie our burst's muted samples and the
+				// turnaround in front of it, which the look that decoded the peer's last ack had already read; a reply the
+				// peer sent to an earlier burst of ours is superseded by its reply to this one (its acks are cumulative).
+				// The window then held 7-10 s (median) for a 0.83 s frame, and every second of it costs decode time.
+				if (mfack && fsk_len > 0 && gqtor_tx_end_ > 0 && n_ >= gqtor_tx_end_ && gqtor_rx_fed_ < gqtor_tx_end_ - samples(0.05))
+					gqtor_rx_fed_ = gqtor_tx_end_ - samples(0.05);
 			}
 		}
 		const int64_t need = gqtor_fr_.pre_max() + std::max<int64_t>(body, fsk_len);

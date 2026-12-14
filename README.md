@@ -535,12 +535,14 @@ affiliated with or supported by him.
   every line in every run.
 - **GQTor: a late NAK can collide with the sender's retransmit.** A
   receiver that could not decode two bursts answers with a "late NAK",
-  and it decides to at about the moment the sender's reply timer fires.
-  Now and then the two key within about 0.15 s of each other, too close
-  for listen-before-talk, and the link waits for its 25 s watchdog
-  (about 1 run in 24 on a clean simulated channel). Holding the late
-  NAK for 2 s or 0.5 s cost about 3 % on every clean run, more than it
-  saves, so neither is on.
+  and now and then it keys within about 0.15 s of the sender's
+  retransmit, too close for listen-before-talk; that exchange is lost.
+  Since 2.4.0 this no longer happens on a clean channel (no late NAK at
+  all in 43 simulated links at 14 dB). Under heavy static about 1 late
+  NAK in 14 still collides (about 1 link in 10); it costs a few
+  seconds, not the 25 s watchdog. Neither holding the NAK nor
+  making the sender wait for it (`GQTOR_LNAK_GUARD`) measurably helps,
+  so neither is on.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
   still moves only part of a 60,000-character text in 200 s, although
   2.3.0 moves about twice what 2.2.0 did. What is left is mostly decode

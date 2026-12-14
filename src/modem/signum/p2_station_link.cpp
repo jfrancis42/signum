@@ -449,7 +449,24 @@ void P2Station::handle(const Event &e)
 					  gqtor_retx_jittered_ = true;
 					  static std::mt19937 rng{std::random_device{}()};
 					  const double span = signum::gqtor::mf_number(gqtor_mode_) > 0 ? 4.0 : 1.5;
-					  const double d = std::uniform_real_distribution<double>(0.0, span)(rng);
+					  double d = std::uniform_real_distribution<double>(0.0, span)(rng);
+					  // The sender steps aside for the peer's late NAK (GQTOR_LNAK_GUARD=<s>, 2026-12-14). A peer that has sent
+					  // nothing for 10 s answers a burst it heard but could not decode with a late NAK, decided at the end of its
+					  // second look at it, ~1.5 s after the burst on a clean channel: inside this timer's window, so the two keyed
+					  // within carrier sense's ~0.15 s blind spot now and then, neither heard the other, and the link waited for its
+					  // watchdog (simulator, clean 14 dB; wip/snr-results/races-2026-12-11.md). Holding the NAK at the receiver
+					  // removed that but cost ~3 % on every clean run (the timely NAK gets us down sooner). Here the sender waits
+					  // <s> longer instead, and only when nothing from the peer has decoded for 9.5 s, i.e. only when a late NAK
+					  // can come at all: the NAK then keys first and carrier sense (or its decode) holds this retransmit.
+					  // Measured, NOT adopted (2026-12-14, simulator, 1.5 s, paired seeds; wip/snr-results/lnak-2026-12-14.md): in 2.4.0
+					  // the clean-channel race is gone (no late NAK at all in 43 links at 14 dB; with GQTOR_CTRL=0 one a link, answered
+					  // ~0.9 s later, 0 collisions in 24). Under heavy static the colliding NAKs come from a receiver seconds behind the
+					  // air or out of a carrier-sense defer, not at a time this guard can predict: collisions 6 of 47 late NAKs with it,
+					  // 4 of 39 without; cpm noisy urban -4 %, NVIS -2 %, residential +4 % (12 seeds each, all inside the spread).
+					  if (gqtor_lnak_guard_s() > 0 && gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(9.5)) {
+					  	d += gqtor_lnak_guard_s();
+					  	log("[gqtor] reply timer: nothing from the peer for " + std::to_string(double(n_ - gqtor_last_heard_) / cfg_.fs).substr(0, 4) + " s, its late NAK may be due: retransmit in " + std::to_string(d).substr(0, 4) + " s");
+					  }
 					  schedule(n_ + samples(d), EV_GQTOR_TX, e.ref, 0); break;
 				  }
 				  gqtor_retx_jittered_ = false; }

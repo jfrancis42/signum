@@ -662,11 +662,13 @@ struct OffsetMemory {
 	// lies in the receive stream, so a later look over the same chirp (the M-FSK keep, the capture cap and a look that
 	// decodes nothing all keep the audio) does not decode them again (find_decode_burst_auto). A try counts only when
 	// it ended on failed blocks (not at the buffer's end: more audio could still decode it) or the pilot gate refused it.
-	// Measured: wip/snr-results/decode-less-2026-12-14.md.
+	// =1 (the default since 2026-12-14): only the fallback rungs' tries are skipped, the most likely rung's two are always
+	// made again (a new offset estimate decoded one of them in a replay); =2: none skipped, a repeat that decodes logged;
+	// =3: every try; =0: off. With GQTOR_FSK_INCR=3: docs/md/gqtor.md "Decoding less under heavy static".
 	struct DeadTry { int id, P, pass, round; };
 	struct Dead { long abs = 0; int lines = 0; double cfo = 0; bool bl = false; std::vector<DeadTry> tries; double rho = -1; int gap = 0, pilotP = 0; };
 	std::deque<Dead> dead;
-	static int dead_mem() { static const int v = [] { const char *e = std::getenv("GQTOR_DEAD_MEM"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int dead_mem() { static const int v = [] { const char *e = std::getenv("GQTOR_DEAD_MEM"); return e ? std::atoi(e) : 1; }(); return v; }
 	// (GQTOR_DEAD_CFO=<Hz>: only when the look's offset estimate is within that of the earlier one's; GQTOR_DEAD_LINES=1:
 	// only with as many steady lines cancelled. Neither by default: under heavy static both vary from look to look.)
 	static double dead_cfo_tol() { static const double v = [] { const char *e = std::getenv("GQTOR_DEAD_CFO"); return e ? std::atof(e) : 1e9; }(); return v; }
@@ -680,9 +682,10 @@ struct OffsetMemory {
 	// its last acquisition that decoded nothing covered. Bit 1: a later look over the same audio acquires only the
 	// starts whose block was not yet whole then (the earlier ones were scored then, and failed); bit 2: the candidate is
 	// not acquired again until GQTOR_FSK_STEP (default 1/4) of its block of new audio has come. fsk_decode_burst.
+	// 3 (both) by default since 2026-12-14; GQTOR_FSK_INCR=0: off.
 	struct FskSeen { long base = 0, end = 0; };
 	std::map<std::pair<int, bool>, FskSeen> fsk_seen;
-	static int fsk_incr() { static const int v = [] { const char *e = std::getenv("GQTOR_FSK_INCR"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int fsk_incr() { static const int v = [] { const char *e = std::getenv("GQTOR_FSK_INCR"); return e ? std::atoi(e) : 3; }(); return v; }
 	static double fsk_step() { static const double v = [] { const char *e = std::getenv("GQTOR_FSK_STEP"); return e ? std::max(0.0, std::atof(e)) : 0.25; }(); return v; }
 	void dead_erase(long abs) { for (auto it = dead.begin(); it != dead.end(); ++it) if (std::labs(it->abs - abs) <= 24) { dead.erase(it); return; } }
 	void dead_put(Dead d)

@@ -543,9 +543,16 @@ affiliated with or supported by him.
   saves, so neither is on.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
   still moves only part of a 60,000-character text in 200 s, although
-  2.3.0 moves about twice what 2.2.0 did. What is left is mostly decode
-  time on looks that find nothing, and failed OFDM rung searches.
-  Work continues.
+  2.3.0 moves about twice what 2.2.0 did. The next release's receiver no
+  longer decodes the same failed audio twice, which helps noisy urban
+  most (+53 % to +75 %). What is left is mostly decode time on looks
+  that find nothing. Work continues.
+- **An idle GQTor station on a noisy band is CPU-hungry.** In the
+  simulator, two stations listening for GQTor calls on noisy-urban static
+  used 2.6 cores of a Raspberry Pi 4, against about half a core on a clean
+  channel. The call listener decodes its best candidates on every look, and
+  under static every look finds candidates. A cheaper way to tell a call
+  from static is being looked for.
 - **The M-FSK floor changed in 2.3.0.** A 2.2.0 station cannot decode a
   2.3.0 station's MF1–MF5 blocks, and the other way round: both ends need
   2.3.0, or `GQTOR_MFSK_NB=0` on the newer end.

@@ -2414,7 +2414,8 @@ void P2Station::gqtor_rx_poll()
 		// burst's end) after a look that decoded nothing waits for this much new audio past that look's window. Each such
 		// look decodes the whole window again, and the next one launched as soon as the last finished, with only the audio
 		// that came meanwhile (30 ms at the poll rate, or the decode's own time): the receiver decoded the same seconds of
-		// audio ~24 times over (simulator, noisy urban 25 dB, one core a link; wip/snr-results/decode-less-2026-12-14.md).
+		// audio ~24 times over (simulator, noisy urban 25 dB, one core a link). Measured with GQTOR_DEAD_MEM and
+		// GQTOR_FSK_INCR on (which make such a look cheap): =0.25 cost NVIS throughput on a Raspberry Pi; left off.
 		static const int64_t look_step = [this] { const char *e = std::getenv("GQTOR_LOOK_STEP"); return e ? samples(std::max(0.0, std::atof(e))) : int64_t(0); }();
 		const bool step_hold = look_step > 0 && gqtor_look_empty_ && gqtor_looked_to_ > 0 && n_ - gqtor_looked_to_ < look_step;
 		if (avail >= need && (burst_done || forced || (cap && n_ >= gqtor_poll_hold_ && !step_hold))) {

@@ -279,7 +279,6 @@ void P2Station::gqtor_watchdog()
 	  if (m && signum::gqtor::is_fsk(*m)) wd = std::max(wd, 3.0 * (double(1 + gq_mf_window()) * double(gqtor_fr_.pre_max() + gqtor_fr_.frame_body(gqtor_mode_)) / cfg_.fs + 3.0)); }
 	// GQTOR_CTRL: the controller goes to the floor when its model says the floor carries more (gqtor_ctrl_pick); the
 	// reset here is only the backstop that guarantees both ends meet at the floor, at three times the limit.
-	if (gqtor_ctrl_on() && gqtor_auto()) wd *= 3.0;
 	if (gqtor_last_progress_ == 0 || n_ - gqtor_last_progress_ <= samples(wd)) {
 		if (gqtor_wd_waited_) { gqtor_wd_waited_ = false; log("[gqtor] watchdog: the reply it waited for made progress; no reset"); }
 		return;
@@ -299,6 +298,21 @@ void P2Station::gqtor_watchdog()
 		  return;
 	  } }
 	if (gqtor_wd_waited_) { gqtor_wd_waited_ = false; char b[120]; std::snprintf(b, sizeof b, "[gqtor] watchdog: waited %.1f s for a reply, none made progress", double(n_ - gqtor_last_progress_) / cfg_.fs - wd); log(b); }
+	// GQTOR_CTRL: the first two expiries only resend (the model picks the rung; the silence is counted like any
+	// other); the third in a row (75 s) is the reset to the floor. The resend is needed, not only the reset: under
+	// static the sender is at times left waiting with no reply timer running, and in the old logic it is this
+	// watchdog that restarts it (simulator, noisy urban and NVIS 25 dB: 12-19 s gaps between 3 s bursts, legacy;
+	// 75 s with the watchdog at 3x, CTRL).
+	if (gqtor_ctrl_on() && gqtor_auto() && gqtor_ctrl_wd_ < 2) {
+		gqtor_ctrl_wd_++;
+		log("[gqtor] ctrl: watchdog: no progress for " + std::to_string(int(wd)) + " s: resending (" + std::to_string(gqtor_ctrl_wd_) + " of 2 before the reset to the floor)");
+		gqtor_gp_eval(false);
+		gqtor_sent_len_.clear();
+		gqtor_last_progress_ = n_;
+		if (gqtor_conn_ && !gqtor_kick_pending_ && gqtor_have_tx()) { gqtor_kick_pending_ = true; schedule(n_ + samples(0.3), EV_GQTOR_TX, -2, 0); }
+		return;
+	}
+	gqtor_ctrl_wd_ = 0;
 	gqtor_step_down("watchdog: no progress for " + std::to_string(int(wd)) + "s");
 }
 
@@ -767,7 +781,7 @@ void P2Station::gqtor_ctrl_reset()
 {
 	gqtor_ctrl_.fill(GqCtrl{});
 	for (int c = 0; c < 2; c++) { gqtor_ctrl_en_[c] = gqtor_ctrl_ef_[c] = 0; gqtor_ctrl_eat_[c] = 0; }
-	gqtor_ctrl_down_ = kCtrlHazard; gqtor_ctrl_failrun_ = 0; gqtor_ctrl_was_probe_ = false; gqtor_ctrl_probe_ = 0; gqtor_ctrl_again_ = 0; gqtor_ctrl_wcap_ = 0;
+	gqtor_ctrl_down_ = kCtrlHazard; gqtor_ctrl_failrun_ = 0; gqtor_ctrl_was_probe_ = false; gqtor_ctrl_probe_ = 0; gqtor_ctrl_again_ = 0; gqtor_ctrl_wcap_ = 0; gqtor_ctrl_wd_ = 0;
 }
 
 double P2Station::gqtor_ctrl_eloss(int c)
@@ -872,6 +886,11 @@ int P2Station::gqtor_ctrl_pick()
 			return u;
 		}
 	}
+	// The first burst at a faster rung with no record of its own is a short one (it is an exploration like a probe).
+	if (cur < ids.size() && best > cur && !ctrl_fsk(ids[best]) && gqtor_ctrl_[size_t(ids[best])].n < 0.5) {
+		gqtor_ctrl_probe_ = ids[best];
+		gqtor_ctrl_wcap_ = std::max(1, int(samples(2.0) / std::max(1, gqtor_fr_.frame_body(ids[best], gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0))));
+	}
 	if (ids[best] != gqtor_mode_) {
 		char b[240]; std::snprintf(b, sizeof b, "[gqtor] ctrl: rung %d (p %.2f, %.0f bit/s) -> rung %d (p %.2f, %.0f bit/s); reply loss %.2f, OFDM down %.2f, advice %d",
 		                           gqtor_mode_, cur < ids.size() ? p[cur] : -1.0, cur < ids.size() ? score[cur] * 8.0 * cfg_.fs : -1.0, ids[best], p[best], score[best] * 8.0 * cfg_.fs,
@@ -915,6 +934,7 @@ void P2Station::gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool 
 	} else gqtor_ctrl_failrun_ = 0;
 	g.n += w;
 	if (!fail) g.ok += double(held) / double(sent);
+	if (reply && held > 0) gqtor_ctrl_wd_ = 0;
 	const bool probe = gqtor_ctrl_was_probe_;
 	gqtor_ctrl_was_probe_ = false; gqtor_ctrl_last_probe_ = probe;
 	if (probe) {                                                // the probe's answer

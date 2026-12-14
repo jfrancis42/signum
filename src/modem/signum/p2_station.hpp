@@ -716,6 +716,7 @@ public:
 	double gqtor_ctrl_en_[2] = {0, 0}, gqtor_ctrl_ef_[2] = {0, 0};   // data bursts and those that drew no reply, per class (0 OFDM, 1 M-FSK), decayed
 	int64_t gqtor_ctrl_eat_[2] = {0, 0};
 	double gqtor_ctrl_down_ = 0.02;          // P(the OFDM path is down now)
+	int gqtor_ctrl_wd_ = 0;                  // watchdog expiries in a row answered by a resend
 	int gqtor_ctrl_failrun_ = 0;             // failed data bursts in a row (no reply, or a reply holding none of it)
 	int gqtor_ctrl_probe_ = 0;               // the rung the burst being sent probes (0: not a probe)
 	bool gqtor_ctrl_was_probe_ = false;      // the data burst whose outcome is open was a probe

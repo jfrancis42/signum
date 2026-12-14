@@ -728,7 +728,7 @@ struct Mfsk {
 	// (50 % point -19.4 -> -20.1, +0.65 dB); Watterson moderate -18 dB 62 -> 84, nvis -18 65 -> 86, poor -17 93 -> 99;
 	// f = 0.5 gave less (78 / 40 / 6: its own timing plateau). On by default (f = 1); GQTOR_MFSK_WX=0: off.
 	static double wx_frac() { static const double f = [] { const char *e = std::getenv("GQTOR_MFSK_WX"); return e ? std::max(0.0, std::min(1.0, std::atof(e))) : 1.0; }(); return f; }
-	static int wf_steps() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_WF"); return e ? std::max(0, std::atoi(e)) : 2; }(); return v; }
+	static int wf_steps() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_WF"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
 	static bool wt_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK_WT"); return !e || std::atoi(e) != 0; }(); return v; }
 	// Fine timing for the long window: the start (relative to `start`) in [-D, D] that maximises the noncoherent
 	// likelihood of the whole block, sum over symbols of log mean_m exp(phi(e_m)) (data: unknown tone of the hop

@@ -14,13 +14,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   batches: faster on every channel tested, for example noisy urban +149 %, residential +37 to +97 %, NVIS +18 to
   +80 %, polar flutter +38 %, clean 14 dB +15 %. Nothing changes on the air, so it works with any 2.3.0 station.
   `GQTOR_CTRL=0` restores the old rules. See [GQTor](gqtor.md), "The rung controller".
-- GQTor M-FSK floor: the receiver re-measures each block's frequency offset from the
-  whole block (every symbol, not only the 16 sync symbols) and then re-finds its start
-  there. Receiver only, works with any 2.3.0 peer. MF1 single blocks: half decode at
-  about −21.4 dB and 90 % at about −20.7 dB (−21.26 and −20.56 before, +0.15 dB);
-  Watterson moderate and NVIS at −19.5 dB 79 of 100 against 73, poor and polar flutter
-  unchanged (simulator). About +31 % CPU for an M-FSK look on a PC.
-  `GQTOR_MFSK_WF=0` turns it off.
+- GQTor M-FSK floor, optional: `GQTOR_MFSK_WF=2` makes the receiver re-measure each
+  block's frequency offset from the whole block (every symbol, not only the 16 sync
+  symbols). MF1 single blocks gain about 0.15 dB, but it costs about +31 % CPU for every
+  M-FSK look, enough that idle stations on a busy PC reported the CPU as busy, so it is off
+  by default.
 - GQTor decodes less of what cannot decode under heavy static (simulator only): a fallback
   level whose first block's pilots are not there is skipped (`GQTOR_RHO_GATE`, under static
   only), and an M-FSK candidate that failed on the same audio in an earlier look is not

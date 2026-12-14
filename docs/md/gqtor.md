@@ -338,8 +338,10 @@ failures), or you can cap it with `mylevel`.
 > (not significant). CPU: the long window adds about 12 % (MF1) to 20 % (MF3) to an M-FSK look
 > on a PC; the GF(16) decoder costs the same as the binary decoder with BICM-ID.
 >
-> **The offset from the whole block (on by default since 2026-12-13, after 2.3.0;
-> `GQTOR_MFSK_WF=0` turns it off).** Where an MF1 block failed although the same block decoded
+> **The offset from the whole block (`GQTOR_MFSK_WF=2`; off by default: it was on for a day
+> after 2.3.0, and two idle test stations on the build VM then reported the CPU as busy in 5 of
+> 10 one-minute runs, against 0 of 5 with it off and 1 of 5 for 2.3.0; it needs to become cheaper,
+> or run only where a signal is likely, before it goes back on).** Where an MF1 block failed although the same block decoded
 > at its true start and offset, and acquisition had put the true start among its three
 > candidates, the cause was the fine sync: the offset is measured on the 16 sync symbols only and
 > was often 1–2 Hz off, which costs a 127 ms window energy and pulls the window's timing search

@@ -843,10 +843,19 @@ int P2Station::gqtor_ctrl_pick()
 	if (ids.empty()) return gqtor_mode_;
 	size_t best = 0, cur = ids.size();
 	for (size_t i = 0; i < ids.size(); i++) { if (score[i] > score[best]) best = i; if (ids[i] == gqtor_mode_) cur = i; }
-	if (cur < ids.size() && score[best] <= 1.1 * score[cur]) best = cur;   // hysteresis: a rung change re-cuts the frames
+	// Into the M-FSK floor only when it carries half as much again as the best OFDM rung: at the floor the advice says
+	// nothing about the OFDM rungs above the lowest (it is read from a constant-envelope burst), both ends run floor
+	// timing, and the way back is a probe. (The lowest OFDM rung and MF5 carry about the same, so without this one
+	// lost burst at link-up went to the floor: polar flutter 25 dB, 1,353 cpm against 19,979.)
+	if (ctrl_fsk(ids[best]) && cur < ids.size() && !ctrl_fsk(ids[cur])) {
+		size_t bo = cur;
+		for (size_t i = 0; i < ids.size(); i++) if (!ctrl_fsk(ids[i]) && score[i] > score[bo]) bo = i;
+		if (score[best] <= 1.5 * score[bo]) best = bo;
+	}
+	if (cur < ids.size() && score[best] <= 1.2 * score[cur]) best = cur;   // hysteresis: a rung change re-cuts the frames, and the estimates are noisy
 	// Exploring upward: a short burst one rung up while the rung in use delivers, at most every 30 s x 2^fails
 	// (every 8 of the probed rung's exchanges where those are longer than 30 s: the floor rungs).
-	if (gqtor_probe_on() && !cfg_.gqtor_chat && best + 1 < ids.size() && (gqtor_ctrl_down_ < 0.1 || ctrl_fsk(ids[best + 1]))) {
+	if (gqtor_probe_on() && !cfg_.gqtor_chat && best + 1 < ids.size()) {
 		const int u = ids[best + 1];
 		GqCtrl &g = gqtor_ctrl_[size_t(u)];
 		const auto *ru = signum::gqtor::rung_snr(u);
@@ -892,7 +901,8 @@ void P2Station::gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool 
 	if (reply) {
 		if (!c) gqtor_ctrl_down_ = kCtrlHazard;
 		// at a floor rung, a reply that advises an OFDM rung is the receiver's measurement that OFDM will carry
-		else if (held > 0 && gqtor_peer_advice_ != 0 && !ctrl_fsk(gqtor_peer_advice_) && signum::gqtor::mode(gqtor_peer_advice_)) gqtor_ctrl_down_ = std::min(gqtor_ctrl_down_, 0.2);
+		// (down to 0.2 at once, then halved by each further one)
+		else if (held > 0 && gqtor_peer_advice_ != 0 && !ctrl_fsk(gqtor_peer_advice_) && signum::gqtor::mode(gqtor_peer_advice_)) gqtor_ctrl_down_ = std::max(kCtrlHazard, std::min(0.2, 0.5 * gqtor_ctrl_down_));
 	} else if (!c) gqtor_ctrl_down_ = std::min(0.995, gqtor_ctrl_down_ / (gqtor_ctrl_down_ + (1.0 - gqtor_ctrl_down_) * E));
 	if (fail) {
 		// A whole burst lost (silence, or a reply holding none of it): the class's burst-loss rate counts it, and the

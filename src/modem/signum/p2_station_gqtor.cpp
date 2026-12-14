@@ -300,9 +300,9 @@ void P2Station::gqtor_watchdog()
 	if (gqtor_wd_waited_) { gqtor_wd_waited_ = false; char b[120]; std::snprintf(b, sizeof b, "[gqtor] watchdog: waited %.1f s for a reply, none made progress", double(n_ - gqtor_last_progress_) / cfg_.fs - wd); log(b); }
 	// GQTOR_CTRL: the first two expiries only resend (the model picks the rung; the silence is counted like any
 	// other); the third in a row (75 s) is the reset to the floor. The resend is needed, not only the reset: under
-	// static the sender is at times left waiting with no reply timer running, and in the old logic it is this
-	// watchdog that restarts it (simulator, noisy urban and NVIS 25 dB: 12-19 s gaps between 3 s bursts, legacy;
-	// 75 s with the watchdog at 3x, CTRL).
+	// static the sender was at times left with text queued and nothing to send it (a late reply acknowledged the
+	// burst on the air and the burst it drove was refused; fixed 2026-12-13 in the reply timer, GQTOR_TIMER_SEND),
+	// and in the old logic it was this watchdog that restarted it.
 	// Only a real stall is restarted: while our own bursts are going out (one ended in the last 15 s) the reply timer
 	// is running and a resend from here cuts its wait short and lands on the peer's reply (noisy urban 25 dB: 10
 	// such resends in one 200 s link, 26 data bursts against the old logic's 43).

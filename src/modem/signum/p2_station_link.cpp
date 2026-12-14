@@ -532,6 +532,22 @@ void P2Station::handle(const Event &e)
 					}
 				}
 				if (gqtor_waiting_ || !gqtor_estab_) gqtor_arq_tx(n_ + samples(0.05));   // retransmit data, or keepalive the upgrade
+				// Everything we had out is acknowledged, but nothing followed it and text is waiting: send it now
+				// (2026-12-13). A reply decoded late, while our next burst was already on the air, acknowledged that
+				// burst's frames too: the window emptied (gqtor_waiting_ false) and the burst that reply should have
+				// driven was refused, since no burst is stacked behind one on the air. Only the peer's reply to the
+				// burst on the air could then restart us; when that reply was lost too (static), this timer found
+				// nothing outstanding and did nothing, and the sender sat silent with text queued until the watchdog
+				// (simulator, noisy urban / NVIS 25 dB: gaps of ~20-25 s, longer under GQTOR_CTRL). The same holds for
+				// a reply dropped for any other reason after a full acknowledgement (a held reply superseded by a look
+				// that decoded nothing). GQTOR_TIMER_SEND=0: off (the timer only retransmits, as before).
+				else {
+					static const bool timer_send = [] { const char *v = std::getenv("GQTOR_TIMER_SEND"); return !v || std::atoi(v) != 0; }();
+					if (timer_send && gqtor_estab_ && (gqtor_have_tx() || gqtor_want_qrt_)) {
+						log("[gqtor] reply timer: our burst is acknowledged but nothing followed it; sending what is queued");
+						gqtor_arq_tx(n_ + samples(0.05));
+					}
+				}
 			}
 		} else { queue_gqtor(n_ + samples(0.05)); schedule(n_ + samples(2.0), EV_GQTOR_TX, 0, 0); }              // beacon
 		break;

@@ -1010,6 +1010,34 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   a reply at the level the link started at, not the slowest agreed level (an MF3
   block made every missed reply cost ~10 s). The QRT acknowledgement wait allows
   for the level we advised the peer.
+- **A sender with text queued is never left with nothing to send it
+  (2026-12-13).** Under static the receiver is often behind the air, so the peer's
+  reply to a burst is sometimes decoded only after the sender's next burst (its
+  retransmit) has keyed. That late reply acknowledged the burst on the air as well,
+  so nothing was outstanding any more, and the burst it should have driven was
+  refused (no burst is stacked behind one on the air). If the peer's reply to the
+  burst on the air was then lost too, the reply timer found nothing outstanding and
+  did nothing: the sender sat silent with text queued until the watchdog, about
+  25 s later, and in the old logic that watchdog then dropped the link to the M-FSK
+  floor (a 27 s MF3 burst). Now the reply timer sends what is queued when everything
+  it had out is acknowledged (log: "our burst is acknowledged but nothing followed
+  it"). `GQTOR_TIMER_SEND=0` turns it off. Simulator, 25 dB, 60,000 characters in
+  200 s, seeds 4101-4108 on noisy urban and NVIS, old logic and `GQTOR_CTRL=1`, the
+  two arms interleaved (64 links, build VM heavily loaded): without it, 6 such
+  stalls in 5 of 32 links, silent for 5-32 s after the reply timer did nothing,
+  and 4 silences on the channel longer than 20 s (21-35 s); with it, the timer
+  sent the queued text 7 times in 5 of 32 links, and no silence was longer than
+  17 s. Throughput: no change beyond the spread (it acts in about one link in
+  six, and links under static vary by ±30 % between runs): noisy urban −2 %
+  (CTRL) and −38 % ± 38 % (old logic, with two links stuck from link-up in which
+  it never acted), NVIS +4 % (CTRL) and +47 % ± 27 %; 15 of 32 seeds better.
+  The 10-17 s silences that remain (42 in the 32 links with it) are not this stall.
+  In 30 the sender's reply timer was running and fired inside the silence; in the
+  ones looked at, it was held by listen-before-talk, up to its 12 s cap, while a
+  look at the peer's audio was still decoding (under static the receiver, behind
+  the air, launches one look after another; `GQTOR_HOLD_ONE`, measured and not
+  adopted, is the one attempt at that so far). The other 12 ended with the peer's
+  reply, mostly the slow turnaround after an M-FSK floor burst.
 - **The answerer waits for the caller's first burst.** On a direct call the
   answering station sends nothing, even text typed as the link came up, until it
   has heard the caller's first data burst; that text then goes with its reply.
@@ -1463,7 +1491,10 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   bursts at 0 dB as low as 0.17, so it cannot veto a false burst end.
 - **Owed reply (`GQTOR_OWED=1|2`).** A reply decided while a burst of ours is on the air is dropped (no burst is
   stacked behind ours). About once a run on weak channels; in 19 of 25 cases the burst on the air already carried
-  the same acknowledgement. Sending it when our burst ends changed nothing measurable.
+  the same acknowledgement. Sending it when our burst ends changed nothing measurable. (That looked at the
+  acknowledgement owed to the peer. The other half of the same drop, our own queued text that the reply should
+  have sent, did stall the sender; it is fixed in the reply timer, see "A sender with text queued is never left
+  with nothing to send it".)
 - **Decoding when the reply timer runs out (`GQTOR_DEADLINE_LOOK`)**, and **floor chunks by median power
   (`GQTOR_QCHUNK_MEDIAN`)**: no gain beyond the spread (6–12 seeds on NVIS and noisy urban 25 dB).
 - **No floor rise (`GQTOR_FLOOR_RISE=0`).** The carrier-sense floor's rise, added for a radio's AGC on the bench,
@@ -1566,9 +1597,10 @@ What it turns off while on: the advice-follow / probe / loss-cap / `GQTOR_GOODPU
 "once more before the floor" and static-hold rules of the sender, `GQTOR_LOSSADV` and (for a peer that is sending
 data) the advice step-down on an undecoded burst at the receiver. The watchdog stays, changed: the reset to the
 floor comes after 75 s without progress, not 25; before that, an expiry with no burst of ours in the last 15 s
-only resends, at the level the model picks. That resend matters: under static the sender is at times left
-waiting with no reply timer running (12-19 s gaps between 3 s bursts in the old logic, simulator, noisy urban and
-NVIS at 25 dB), and it is the watchdog that restarts it. That stall is a fault of its own, not yet found.
+only resends, at the level the model picks. That resend mattered: under static the sender was at times left
+with text queued and nothing to send it, and it was the watchdog that restarted it. That stall was a fault of its
+own, found and fixed 2026-12-13 (see "A sender with text queued is never left with nothing to send it" in the
+link layer section).
 Not covered yet: the level of the acknowledging end's replies (still the
 old advice loop), the burst length, and the receive-timing rules. Ideas: rate choice by measured delivery
 (SampleRate, Minstrel), telling collision loss from channel loss (the loss-differentiation line of 802.11 rate

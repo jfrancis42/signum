@@ -1040,10 +1040,10 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   the air, launches one look after another; `GQTOR_HOLD_ONE`, measured and not
   adopted, is the one attempt at that so far). The other 12 ended with the peer's
   reply, mostly the slow turnaround after an M-FSK floor burst.
-- **The reply timer waits only for a look that may hold the answer (2026-12-14,
-  `GQTOR_FRESH`, default 6; `GQTOR_FRESH=0` restores the old hold).** The timer
-  is held while a look at the peer's audio is decoding, 0.3 s at a time up to 12 s.
-  Now it is held only if the peer has sent a chirp since our burst ended (the
+- **Measured, not adopted: the reply timer waits only for a look that may hold
+  the answer (2026-12-14, `GQTOR_FRESH=6`; off by default).** The timer is held
+  while a look at the peer's audio is decoding, 0.3 s at a time up to 12 s. With
+  it, the timer is held only if the peer has sent a chirp since our burst ended (the
   station searches the new audio for one, incrementally, at most once per hold
   step). Two kinds of look are no longer waited for while no such chirp has come:
   a look whose audio began before our burst ended (bit 2: it cannot hold the
@@ -1063,18 +1063,25 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   the arms interleaved): the timer's hold inside silences over 6 s fell from 56 s
   to 7 s, silences over 10 s from 5 (54 s) to 0; NVIS +26 % (+1226 ± 386 cpm,
   9 of 10 seeds better), noisy urban +6 % (+193 ± 496, 6 of 10), clean 14 dB
-  -0.3 % (6 seeds, within the spread; it never acted there). Measured and not
-  adopted alongside it: abandoning a look in flight (a cancel flag the decoder
+  -0.3 % (6 seeds, within the spread; it never acted there). But on one VM core
+  a link, closer to a Pi 4 (same seeds, VM load average 20-45 from other work):
+  noisy urban -18 % (-416 ± 496, 4 of 10 better), NVIS -7 % (-234 ± 712, 5 of 10),
+  clean 14 dB -1.4 % (-649 ± 437, 2 of 6); the held-timer silences over 6 s still
+  fell (13, 132 s -> 3, 28 s) but the listen silences after an M-FSK floor burst
+  rose (8, 67 s -> 13, 113 s). Not a robust win, so it stays off. A guess, not
+  checked: retransmitting sooner on a slow CPU drops the link to the floor more
+  often. Also measured and not adopted: abandoning a look in flight (a cancel flag the decoder
   polls) and starting the next look at the peer's new chirp, so the receiver goes
-  to the newest audio (bit 1): noisy urban -33 %, NVIS -16 % (10 seeds). At the
-  receiving end of a transfer the audio before our burst holds the peer's data;
-  skipping it lost bursts no look ever covered (13 -> 22) and cost retransmissions.
+  to the newest audio (bit 1; first version, with bit 2): noisy urban -33 %,
+  NVIS -16 % (10 seeds, two cores). The station's bursts that no look covered
+  rose 13 -> 22; the likely cause (inferred) is that at the receiving end of a
+  transfer the audio before our burst holds the peer's data, and skipping it
+  costs a retransmission. That code is not kept.
   All three bits (=7) were no better than the baseline (noisy urban +2 %, NVIS -10 %).
   CPU (one station's looks replayed, one core): a Pi 4 decodes them 1.45-1.65x
   slower than a build-VM core, and in the heaviest link it needed about 95 % of
   real time even with all four cores, so under heavy static the receiver on a Pi
-  is close to the CPU's limit; this change does not make the decoder cheaper, it
-  stops the turn-taking from waiting on work that cannot help.
+  is close to the CPU's limit. Neither change makes the decoder cheaper.
 - **The answerer waits for the caller's first burst.** On a direct call the
   answering station sends nothing, even text typed as the link came up, until it
   has heard the caller's first data burst; that text then goes with its reply.

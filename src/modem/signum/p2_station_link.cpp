@@ -435,13 +435,14 @@ void P2Station::handle(const Event &e)
 					  if (gqtor_hold_base_ < 0) gqtor_hold_base_ = gqtor_snap_base_;
 					  else if (gqtor_snap_base_ != gqtor_hold_base_) decoding = false;
 				  }
-				  // GQTOR_FRESH (2026-12-14, default 6; gqtor_fresh_live): the decode in flight holds the timer only while a
+				  // GQTOR_FRESH=6 (2026-12-14, off by default; gqtor_fresh_live): the decode in flight holds the timer only while a
 				  // chirp of the peer's has come since our burst ended (and, bit 4, since the last chirp whose first block was
 				  // wholly in a look and decoded at no rung). Bit 2: a look whose audio began before our burst ended; bit 4: any
 				  // look. Without such a chirp the look cannot hold the answer to our burst: it re-reads older audio or a dead
 				  // burst. Simulator (25 dB, 10 paired seeds, two VM cores a link): the timer's hold in silences over 6 s fell
-				  // 56 -> 7 s, silences over 10 s 5 -> 0; NVIS +26 % (9 of 10 better), noisy urban +6 %, clean 14 dB unchanged
-				  // (it never acted there). GQTOR_FRESH=0: off.
+				  // 56 -> 7 s, silences over 10 s 5 -> 0; NVIS +26 % (9 of 10 better), noisy urban +6 %, clean 14 dB unchanged.
+				  // NOT adopted: on one VM core a link (Pi-like) noisy urban -18 %, NVIS -7 %, clean -1.4 % (within the
+				  // spread, but no gain). Measured, not adopted; see docs/md/gqtor.md.
 				  if (decoding && gqtor_tx_end_ > 0 && (((gqtor_fresh_mode() & 2) && gqtor_snap_base_ < gqtor_tx_end_ - samples(0.2)) || (gqtor_fresh_mode() & 4))) {
 					  if (gqtor_fresh_live() < 0 && gqtor_fresh_ok_) {
 						  decoding = false;

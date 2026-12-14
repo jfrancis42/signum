@@ -7,6 +7,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Improved
 
+- **GQTor chooses its speed with one model instead of a stack of rules.** The sending station keeps, for each
+  level, the share of its frames the other station actually received, keeps lost acknowledgements apart from lost
+  data, and picks the level that is expected to deliver the most text, probing faster levels with short bursts. It
+  drops to the M-FSK floor only when OFDM is believed to be getting nothing through. Simulator, two independent
+  batches: faster on every channel tested, for example noisy urban +149 %, residential +37 to +97 %, NVIS +18 to
+  +80 %, polar flutter +38 %, clean 14 dB +15 %. Nothing changes on the air, so it works with any 2.3.0 station.
+  `GQTOR_CTRL=0` restores the old rules. See [GQTor](gqtor.md), "The rung controller".
 - GQTor M-FSK floor: the receiver re-measures each block's frequency offset from the
   whole block (every symbol, not only the 16 sync symbols) and then re-finds its start
   there. Receiver only, works with any 2.3.0 peer. MF1 single blocks: half decode at
@@ -23,6 +30,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **A GQTor sender could go silent with text waiting.** Under static, a late reply sometimes acknowledged
+  everything outstanding while our next burst was already on the air; if the following reply was lost, the
+  reply timer found nothing outstanding and did nothing, and the text waited for the 25 s watchdog. The timer now
+  sends the waiting text. Simulator: every silence over 20 s gone (4 in 32 links before). `GQTOR_TIMER_SEND=0`
+  restores the old behaviour.
 - **P3 connections under fast fading set up much faster.** While setting up a P3 link, the caller threw away
   the callee's answer whenever more than one of its 12 bits had faded, so under flutter it missed answer after
   answer (20 in a row, 26 s, in one run). In the set-up phase, where the callee has already answered and its

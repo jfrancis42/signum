@@ -710,7 +710,7 @@ public:
 	// GQTOR_CTRL=1 (2026-12-13, experimental, off): ONE model-based rung controller for the data sender in place of the
 	// advice-follow / probe / loss-cap / GOODPUT / floor-hold / watchdog-reset rules. See gqtor_ctrl_pick
 	// (p2_station_gqtor.cpp) and docs/md/gqtor.md "The rung controller".
-	static bool gqtor_ctrl_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_CTRL"); return e && std::atoi(e) != 0; }(); return on; }
+	static bool gqtor_ctrl_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_CTRL"); return !e || std::atoi(e) != 0; }(); return on; }
 	struct GqCtrl { double n = 0, ok = 0; int64_t at = 0; int fails = 0, again = 0; int64_t tried = 0; };   // per rung: replied bursts (decayed), their held fraction; failed probes, last probe
 	std::array<GqCtrl, 64> gqtor_ctrl_{};
 	double gqtor_ctrl_en_[2] = {0, 0}, gqtor_ctrl_ef_[2] = {0, 0};   // data bursts and those that drew no reply, per class (0 OFDM, 1 M-FSK), decayed

@@ -1546,7 +1546,7 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   two blocks at every wrong level, and the decode time cost more than it saved. The existing
   `GQTOR_LENIENT2=1` (only the advised level as well) was −19 % on noisy urban, ±0 on clean. The code was removed.
 
-### The rung controller (`GQTOR_CTRL=1`, experimental, off by default; 2026-12-13)
+### The rung controller (on by default since 2026-12-14; `GQTOR_CTRL=0` restores the old rules)
 
 The level choice above grew rule by rule: follow the receiver's advice, probe one level up after three clean
 bursts, cap the level after an unacknowledged burst, hold out of the M-FSK floor in three places, reset to the
@@ -1622,8 +1622,29 @@ interleaved in one batch, three jobs at a time, build VM load 3-21; characters p
 No channel loses on the mean; noisy urban is within its spread (one seed 6,473 → 1,250). Share of the data
 airtime on the M-FSK floor: noisy urban 21 % → 2 %, NVIS 12 % → 3 %, polar flutter 5 % → 0. It stays off: one
 batch, one simulator, no radio; three earlier versions of the same controller lost noisy urban badly (to -80 %)
-through the floor rule and the watchdog, so the result depends on those two details and wants a second,
-independent batch and a bench test before it is believed.
+through the floor rule and the watchdog, so the result depended on those two details.
+
+A second, independent batch (2026-12-14, new seeds 3101-3108, eight pairs per point, old logic and the controller
+interleaved, build VM heavily loaded, so the spread is wide) confirmed it on every channel and S/N:
+
+| Channel | Old logic | Controller | Change | Seeds better |
+|---|---|---|---|---|
+| clean 3 dB | 1,818 | 2,628 | +45 % | 6/8 |
+| clean 14 dB | 36,313 | 41,748 | +15 % | 8/8 |
+| clean 25 dB | 70,034 | 75,273 | +7 % | 6/8 |
+| residential 10 dB | 1,201 | 2,372 | +97 % | 8/8 |
+| residential 25 dB | 12,118 | 16,611 | +37 % | 8/8 |
+| noisy urban 25 dB | 979 | 2,435 | +149 % | 7/8 |
+| polar flutter 25 dB | 17,050 | 23,501 | +38 % | 8/8 |
+| NVIS 10 dB | 543 | 641 | +18 % | 5/8 |
+| NVIS 25 dB | 2,445 | 4,413 | +80 % | 6/8 |
+
+So it is now the default. The rules it replaces are still in the code behind `GQTOR_CTRL=0`, until it has been
+used on the air; they will then be deleted. Not yet measured: a radio bench, and a link with data flowing both
+ways (chat). The same batch tried the controller with the receive package of the previous section
+(`GQTOR_TCENTER=1 GQTOR_CPE_MAX=0.35 GQTOR_CLIPHI=7 GQTOR_HPNEED=1`): NVIS gained more (+83 % at 10 dB, +123 %
+at 25 dB) but residential lost (+52 % and +12 % against the controller's +97 % and +37 %), so that package
+stays off.
 
 ## How it was developed — the HF channel simulator
 

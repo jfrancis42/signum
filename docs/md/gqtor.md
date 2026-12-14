@@ -1402,6 +1402,26 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   but the second loss still sends that end to the floor (noisy urban 4 of 16 links against 5 of 16) and
   nothing raises it again. Noisy urban +271 ± 516 cpm (9 of 16 better), NVIS −502 ± 410 (5 of 16), clean
   14 dB +132 ± 186. Off. What remains to fix is the way back up, not the first step down.
+- **Where a link sits on the ladder, and the sender's own frame count (`GQTOR_GOODPUT=1|2`, 2026-12-13; measured,
+  not adopted).** Each burst's rung and the share of its frames the receiver decoded were logged on 51 baseline
+  links (`GQTOR_ADLOG=1`, 25 dB unless stated). The rung advice is read from the S/N of the blocks that decoded,
+  so on channels that lose blocks at a good S/N it names a rung that loses most of them: on residential the link
+  spent 36 % of its data airtime on SL9, which got 18 % of its frames through, against SL8's 49 % (744 against
+  1,288 bit/s of airtime); on polar flutter 53 % on SL9 at 47 %, against SL8 at 94 %. On noisy urban and NVIS
+  the rung was not the problem: SL7 at about 38 % still carried more than SL6 at about 62 %. On clean 14, 20 and
+  25 dB every probe of the level above the advice failed (0 of 154, 0 of 92 and 15 of 63 frames; about a tenth of
+  the data airtime), and the same on the owner's 80 m QRN recording at 20 dB (0 of 165), where the advice itself
+  was right (SL9, every frame through): a 120 Hz-modulated noise floor did not mislead it. With the switch, the
+  sender counts per OFDM level how many of the frames it sent were acknowledged or held by the peer (halving
+  every 30 s, `GQTOR_GP_HL`) and sends one level lower while that level's rate times its success beats the
+  chosen one's by 10 %; never into or out of the M-FSK floor. Simulator, 7–8 paired seeds, build VM at load
+  30–70: residential +49 % (5 of 7 better; delivered 51 % → 75 %), polar flutter +43 % (5 of 7), noisy urban
+  +16 % (5 of 8, within the spread), clean 25 dB +2 %, but **NVIS −20 % (2 of 7)**: there `=1` guessed the
+  success of a level with too few frames on record, and lost or late acknowledgements made SL7 look worse than it
+  was, so it stepped down to SL6, which carries less there. `=2` (no guess) could not be measured cleanly before
+  the build VM's load reached 60–90. Off; worth re-measuring `=2` on a quiet machine, and counting only bursts that
+  drew a reply. The idea (rate choice by measured delivery, not S/N) is SampleRate/Minstrel's from 802.11; the
+  implementation is our own.
 - **Measured, not adopted: a watchdog reset goes to the lowest OFDM level first, not the
   M-FSK floor (`GQTOR_WD_OFDM=1`, 2026-12-12).** In noisy urban 25 dB the sender spends
   about 27 % of a link at M-FSK levels after ~2.75 watchdog resets. With the peer last heard

@@ -694,6 +694,19 @@ public:
 	// with selective repeat, and the receiver decoding on past a lost block, a longer burst loses no more per
 	// block; it pays the fixed ack and turnaround less often, which on the robust rungs is half of each cycle).
 	void gqtor_noack_loss();                 // a burst of ours drew no ack: loss cap, failure count, probe given up (p2_station_link.cpp)
+	// GQTOR_GOODPUT (2026-12-13, link adaptation): the sender's own record of how many of its data frames each OFDM rung
+	// got through (time-decayed), and a step below the rung the advice picks while the rung below is expected to carry
+	// more (its rate times its frame success). See gqtor_gp_pick (p2_station_gqtor.cpp).
+	struct GqGp { double n = 0, ok = 0; int64_t at = 0; };
+	std::array<GqGp, 64> gqtor_gp_{};
+	bool gqtor_gp_open_ = false;             // a data burst of ours whose outcome is not yet counted
+	int gqtor_gp_rung_ = 0;
+	int64_t gqtor_gp_end_ = 0;               // when that burst ended
+	std::vector<std::pair<uint32_t, uint32_t>> gqtor_gp_frames_;   // its frames' stream ranges [start, end)
+	void gqtor_gp_eval(bool reply);
+	int gqtor_gp_pick(int to);
+	double gqtor_gp_rate(int id);
+	double gqtor_gp_est(int id, double &n);
 	// GQTOR_BURST_RESET=1: the old reset.
 	void gqtor_burst_lost()
 	{

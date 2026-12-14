@@ -524,6 +524,16 @@ public:
 	bool gqtor_started_ = false;             // the GQTor cadence has begun on this link
 	std::shared_future<signum::gqtor::DecodedBurst> gqtor_dec_;   // async burst decode in flight (off the audio thread)
 	int64_t gqtor_snap_base_ = 0;            // raw_ index the in-flight snapshot started at
+	// GQTOR_FRESH (the reply timer waits only for a look that may hold the peer's answer; gqtor_fresh_live)
+	int64_t gqtor_fresh_scan_ = 0;           // the audio after our burst searched for a chirp up to here (raw_ index)
+	int64_t gqtor_fresh_scan_tx_ = -1;       // ... from here (our burst's end, or just past the last dead chirp)
+	int64_t gqtor_fresh_chirp_ = -1;         // ... and the chirp found (-1: none yet)
+	int64_t gqtor_fresh_live();              // the peer's first live chirp after our last burst (-1: none); sets gqtor_fresh_ok_
+	bool gqtor_fresh_ok_ = false;            // gqtor_fresh_live's "none" covers the audio up to ~now
+	int64_t gqtor_dead_chirp_ = -1;          // the latest chirp whose burst's first block was wholly in a look and decoded at no rung
+	// GQTOR_FRESH bits: 2 = a look at audio from before our last burst, 4 = a look at a dead burst, does not hold the reply
+	// timer while no live chirp has come since. 0 (default) = off; 6 = both (measured, not adopted).
+	static int gqtor_fresh_mode() { static const int m = [] { const char *e = std::getenv("GQTOR_FRESH"); return e ? std::atoi(e) : 0; }(); return m; }
 	// ARQ state (connected mode): piggybacked seq/ack, go-back-N sliding window (window 1 = stop-and-wait)
 	int gqtor_tx_base_ = 0;                  // seq of the oldest unacked frame (window base); chunk 0 of gqtor_tx_pending_
 	int gqtor_rx_next_ = 0;                  // frames delivered (for the log only: delivery is by stream offset)

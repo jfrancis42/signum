@@ -1462,6 +1462,42 @@ int64_t P2Station::gqtor_unread_chirp()
 	return off >= 0 && best >= signum::gqtor::chirp_min() ? from + int64_t(off) : -1;
 }
 
+// GQTOR_FRESH (2026-12-14): the reply timer waits only for a look that may hold the peer's answer. Under heavy static,
+// and more on a slow CPU, the receiver falls behind the air: a look that decodes nothing keeps its audio, so the next
+// look re-reads it with a little more, each taking longer (up to 3-6 s on two VM cores), and a decode in flight held
+// the reply timer 0.3 s at a time, up to 12 s. Two kinds of look cannot hold the answer to our last burst: one whose
+// audio began before that burst ended, when no chirp of the peer's has come since (=2), and a repeat look at a burst
+// whose first block was already wholly in a look and decoded at no rung, when no other chirp has come since (=4).
+// This returns the peer's first chirp after our burst's end (and after the last such dead chirp, with 4): raw_ index,
+// -1 if none. gqtor_fresh_ok_ says the "none" covers the audio up to ~now. Not at an M-FSK floor rung (its frames carry
+// no chirp: the hold stays as it was).
+int64_t P2Station::gqtor_fresh_live()
+{
+	gqtor_fresh_ok_ = false;
+	const int64_t te = gqtor_tx_end_;
+	if (te <= 0 || n_ < te + samples(0.3)) return -1;   // our burst on the air, or just ended (the receiver coming back)
+	{ auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	  if (fsk(gqtor_mode_) || fsk(gqtor_peer_rung_)) return -1; }
+	const long pre = gqtor_rx_fr_.pre_n;
+	const int64_t after = std::max(te, (gqtor_fresh_mode() & 4) && gqtor_dead_chirp_ >= 0 ? gqtor_dead_chirp_ + int64_t(pre) : int64_t(0));
+	if (gqtor_fresh_scan_tx_ != after) { gqtor_fresh_scan_tx_ = after; gqtor_fresh_scan_ = after; gqtor_fresh_chirp_ = -1; }
+	if (gqtor_fresh_chirp_ < 0) {                      // searched again only past what was searched (with a chirp's overlap)
+		const int64_t from = std::max({after, gqtor_fresh_scan_ - 2 * int64_t(pre), n_ - samples(30.0)}), len = n_ - from;
+		if (len >= 3 * pre) {
+			std::vector<float> b(static_cast<size_t>(len));
+			for (int64_t i = 0; i < len; i++) b[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
+			static thread_local std::vector<float> tmpl; static thread_local double tme = 0;
+			if (tmpl.empty()) { tmpl = gqtor_rx_fr_.chirp(); for (float v : tmpl) tme += double(v) * v; }
+			double best = 0; long off = -1;
+			signum::gqtor::chirp_search(b, tmpl, tme, pre, long(len) - pre - 1, best, off);
+			gqtor_fresh_scan_ = n_;
+			if (off >= 0 && best >= signum::gqtor::chirp_min()) gqtor_fresh_chirp_ = from + int64_t(off);
+		}
+	}
+	gqtor_fresh_ok_ = gqtor_fresh_chirp_ < 0 && gqtor_fresh_scan_ >= n_ - samples(0.6);
+	return gqtor_fresh_chirp_;
+}
+
 // a decoded OFDM data/ping frame of the peer's: note where its burst ends (block_end: the block's last sample).
 // Called after gqtor_arq_rx_frame, so a capability agreed by this very frame counts for its burst (bench sim: the
 // first data burst of a link was otherwise never held).
@@ -1910,6 +1946,14 @@ void P2Station::gqtor_rx_poll()
 			  log("[gqtor] adapt: the peer's reply acknowledged nothing of our burst at probe rung " + std::to_string(gqtor_mode_) + ": a lost burst");
 			  gqtor_noack_loss();
 		  } }
+		// GQTOR_FRESH: a chirp whose burst's first block was wholly in this look and decoded at no rung is dead: the reply
+		// timer does not wait for later looks at it (gqtor_fresh_live)
+		if (!any && br.chirp_at >= 0 && gqtor_conn_ && br.id > 0) {
+			const int pr = gqtor_peer_rung_ > 0 && signum::gqtor::mf_number(gqtor_peer_rung_) == 0 ? gqtor_peer_rung_ : gqtor_low_ofdm();
+			const int64_t need = int64_t(gqtor_rx_fr_.pre_max()) + std::max<int64_t>(pr > 0 ? gqtor_rx_fr_.frame_body_max(pr) : 0, gqtor_rx_fr_.frame_body_max(signum::gqtor::kAckId)) + samples(0.1);
+			const int64_t c = gqtor_snap_base_ + int64_t(br.chirp_at);
+			if (gqtor_snap_len_ - int64_t(br.chirp_at) >= need && c > gqtor_dead_chirp_) gqtor_dead_chirp_ = c;
+		}
 		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; gqtor_floor_fails_ = 0; gqtor_floor_fail_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); else gqtor_ack_rung_fix(); }   // decoded something: not starved, not failing
 		else if (relook_result) {}                     // the look again at a cut burst decoded nothing: no news (see cut_burst)
 		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()

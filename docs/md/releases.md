@@ -3,6 +3,12 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### New
+
+- **`--rig-mode MODE[:PASSBAND]` and `--rig-power PERCENT`** keep the radio in its data mode, filter and RF POWER on every band, whoever moves it (Pat's QSY, the front panel): checked through rigctld when the frequency changes and every 30 s, set in standby only, each correction logged. Any radio Hamlib knows. (A radio left in CW on one band came back to Signum with a 500 Hz filter.)
+
 ## 2.4.0 (2026-12-14)
 
 ### Improved

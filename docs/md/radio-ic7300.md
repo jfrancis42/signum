@@ -236,6 +236,18 @@ not a settings-file option), the default 40 ms playback buffer, and
 self-calibration on. Signum starts with them from then on. Your call sign is
 not touched (`call = ...`).
 
+**Keeping the mode, filter and power on every band.** Add these two lines and Signum puts the radio back in
+USB-D with the 3 kHz filter, and its RF POWER back where `--ic7300-power` set it, whenever the band changes
+(Pat's QSY, the front panel) or every 30 s, in standby only:
+
+```
+rig-mode  = PKTUSB:3000
+rig-power = 41        # the RF POWER % that `signum --ic7300-power 25` printed ("the radio shows 41 %")
+```
+
+Without them, a band the radio last used in CW comes back in CW with its 500 Hz filter: the waterfall shows
+one bright strip and nothing else, and Signum can neither hear nor be heard properly.
+
 `own-rigctld` tells Signum to **run and supervise its own Hamlib rigctld** for
 the IC-7300 (model 3073, CI-V address 0x94) on `127.0.0.1:4532`, so Pat can
 change the frequency (QSY) and the GUI shows the radio's kHz (`rig-freq`), with

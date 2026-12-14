@@ -48,6 +48,7 @@
 #include "radio_select.hpp"
 #include "alsa_mixer.hpp"
 #include "radio/rig_freq.hpp"
+#include "radio/rig_hold.hpp"
 #include "radio/own_rigctld.hpp"
 #include "radio/gps.hpp"
 #include "event_notify.hpp"
@@ -362,6 +363,11 @@ static void usage(FILE *f)
 	    "                         rigctld service is needed (Pat's QSY, the panel frequency). SPEC is\n"
 	    "                         MODEL[:DEVICE[:BAUD[:CONF]]] (model from `rigctl -l`; CONF is --set-conf, e.g.\n"
 	    "                         serial_handshake=None). On 127.0.0.1:4532, where --ptt rig:/--rig-freq point\n"
+	    "  --rig-mode MODE[:PB]   keep the radio in this Hamlib mode (PKTUSB: the IC-7300's USB-D) and filter PB Hz,\n"
+	    "                         whatever band it is moved to; set through rigctld (--rig-freq's, else 127.0.0.1:4532)\n"
+	    "                         in standby only, when the frequency changes and every 30 s\n"
+	    "  --rig-power PERCENT    likewise keep the radio's RF POWER setting at PERCENT (1-100; not watts: on an\n"
+	    "                         IC-7300 the one --ic7300-power W sets and prints)\n"
 	    "  --gps [HOST:PORT]      the GPS status lamp from gpsd (default 127.0.0.1:2947; 'off' to disable): red no\n"
 	    "                         GPS, yellow a receiver but no lock, green locked\n"
 	    "  --on-event CMD         run CMD on events: `CMD <event> [args]` (connected <call> <plevel>, disconnected\n"
@@ -536,6 +542,7 @@ int main(int argc, char **argv)
 	cfg.inline_status = false;                     // link texts come from the host interface
 	cfg.p3_greeting = "\rSignum: P1/P2/P3/GQTor station\r";   // the callee's connect text (CMsg 0: none)
 	signum::HostParams par;
+	radio::RigHold rig_hold;                          // --rig-mode / --rig-power (src/radio/rig_hold.hpp)
 	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, own_rigctld_spec, gps_spec, on_event_cmd, station_log_spec = "on", ain, aout, cal_path = default_cal_path();
 	std::vector<std::string> allow_calls;      // --allow-calls: answer incoming calls only from these stations
 	radio::PttSpec ptt_spec; bool ptt_given = false;
@@ -616,6 +623,8 @@ int main(int argc, char **argv)
 		else if (a == "--alsa-mixer") alsa_mixer = val();
 		else if (a == "--rig-freq") rig_freq_spec = val();
 		else if (a == "--own-rigctld") own_rigctld_spec = val();
+		else if (a == "--rig-mode") { if (!rig_hold.set_mode(val())) { std::fprintf(stderr, "--rig-mode: MODE[:PASSBAND] (a Hamlib mode, e.g. PKTUSB:3000)\n"); return 2; } }
+		else if (a == "--rig-power") { if (!rig_hold.set_power(val())) { std::fprintf(stderr, "--rig-power: PERCENT, the RF POWER setting (1-100)\n"); return 2; } }
 		else if (a == "--allow-calls") { const std::string v = val(); allow_calls.clear(); for (size_t p = 0; p < v.size();) { size_t c = v.find(',', p); std::string one = v.substr(p, c == std::string::npos ? std::string::npos : c - p); while (!one.empty() && (one.front() == ' ')) one.erase(0, 1); while (!one.empty() && one.back() == ' ') one.pop_back(); if (!one.empty()) allow_calls.push_back(one); if (c == std::string::npos) break; p = c + 1; } }
 		else if (a == "--gps") gps_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
 		else if (a == "--on-event") on_event_cmd = val();
@@ -998,6 +1007,16 @@ int main(int argc, char **argv)
 		if (rig_freq.start(rig_freq_spec)) std::printf("[rig] the front panel's frequency from rigctld at %s (read in standby only)\n", rig_freq_spec.c_str());
 		else std::printf("[rig] --rig-freq %s: not HOST:PORT (ignored)\n", rig_freq_spec.c_str());
 	}
+	if (rig_hold.wanted()) {                          // --rig-mode / --rig-power: through --rig-freq's rigctld, else Signum's own
+		std::string host = "127.0.0.1";
+		int port = 4532;
+		if (!rig_freq_spec.empty()) {
+			const size_t c = rig_freq_spec.rfind(':');
+			if (c != std::string::npos && c > 0) host = rig_freq_spec.substr(0, c);
+			port = std::atoi(rig_freq_spec.c_str() + (c == std::string::npos ? 0 : c + 1));
+		}
+		if (port > 0 && rig_hold.start(host, port)) std::printf("[rig] holding the radio at %s, through rigctld at %s:%d (set in standby only)\n", rig_hold.describe().c_str(), host.c_str(), port);
+	}
 	signum::GpsReader gps_reader;                     // --gps: the GPS status lamp from gpsd (src/radio/gps.hpp)
 	bool gps_on = false;
 	if (!gps_spec.empty() && gps_spec != "off") {
@@ -1082,6 +1101,7 @@ int main(int argc, char **argv)
 			if (ptt_given) g_ptt.external_tx(core.tune().radio_tuning(), mono_s());
 			if (ptt_given) { const bool want = core.key(); if (want != keyed) { keyed = want; core.alc_key(keyed); } g_ptt.set(keyed, mono_s()); }
 			if (ptt_given && n % 960 == 0) { g_ptt.freq_poll(core.rig_standby()); core.rig_freq(g_ptt.freq_hz(mono_s())); }   // the panel's frequency (rig:)
+			if (n % 960 == 0) rig_hold.standby(core.rig_standby());                                                      // (--rig-mode/--rig-power)
 			if (rig_freq_on && n % 960 == 0) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }        // (--rig-freq)
 			if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                                 // (--gps)
 			if (notifier.on() && n % 960 == 0) check_events();                                                              // (--on-event)
@@ -1271,6 +1291,7 @@ int main(int argc, char **argv)
 		}
 		if (ptt_given) { g_ptt.external_tx(core.tune().radio_tuning(), mono_s()); g_ptt.set(keyed, mono_s()); }     // the watchdog's service
 		if (ptt_given) { g_ptt.freq_poll(core.rig_standby()); core.rig_freq(g_ptt.freq_hz(mono_s())); }   // the panel's frequency (rig:)
+		rig_hold.standby(core.rig_standby());                                                                           // (--rig-mode/--rig-power)
 		if (rig_freq_on) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }                     // (--rig-freq)
 		if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                             // (--gps)
 		if (notifier.on() && n % 960 == 0) check_events();                                                          // (--on-event)

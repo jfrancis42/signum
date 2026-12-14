@@ -864,7 +864,11 @@ int P2Station::gqtor_ctrl_pick()
 	if (ctrl_fsk(ids[best]) && cur < ids.size() && !ctrl_fsk(ids[cur])) {
 		size_t bo = cur;
 		for (size_t i = 0; i < ids.size(); i++) if (!ctrl_fsk(ids[i]) && score[i] > score[bo]) bo = i;
-		if (score[best] <= 1.5 * score[bo]) best = bo;
+		// ...and only when the OFDM path is believed down or the peer itself advises a floor rung: the early estimates of a
+		// link under static are a few bursts, most of them lost to crashes, and a floor chosen on them is not unlearned
+		// (noisy urban 25 dB, 439 cpm against 2,655).
+		const bool weak = gqtor_peer_advice_ != 0 && ctrl_fsk(gqtor_peer_advice_);
+		if ((gqtor_ctrl_down_ < 0.9 && !weak) || score[best] <= 1.5 * score[bo]) best = bo;
 	}
 	if (cur < ids.size() && score[best] <= 1.2 * score[cur]) best = cur;   // hysteresis: a rung change re-cuts the frames, and the estimates are noisy
 	// Exploring upward: a short burst one rung up while the rung in use delivers, at most every 30 s x 2^fails
@@ -880,7 +884,7 @@ int P2Station::gqtor_ctrl_pick()
 		GqCtrl &g = gqtor_ctrl_[size_t(u)];
 		const auto *ru = signum::gqtor::rung_snr(u);
 		const bool adv_ok = gqtor_peer_advice_ != 0 && signum::gqtor::rung_index(gqtor_peer_advice_) >= signum::gqtor::rung_index(u);
-		if (adv_ok) g.fails = 0;                         // the advice has caught up: an old failure is no longer the question
+		if (adv_ok && !exitp) g.fails = 0;               // the advice has caught up: an old failure is no longer the question
 		const double every = (exitp ? 30.0 : std::max(30.0, 8.0 * gqtor_ctrl_cycle_[size_t(u)])) * double(1 << std::min(g.fails, 4));
 		const bool due = gqtor_ctrl_again_ == u || g.tried == 0 || n_ - g.tried >= samples(every);
 		if (ru && ru->need_db < 90 && due && (exitp ? gqtor_ctrl_[size_t(ids[best])].n >= 1.0 : gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85)) {

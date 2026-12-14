@@ -806,6 +806,9 @@ public:
 	// in a reply that carries data. GQTOR_NO_SR=1 (both ends): go-back-N, as before.
 	static constexpr int kGqSacked = 1 << 30;
 	static int gq_len(int x) { return x & ~kGqSacked; }
+	// GQTOR_LNAK_GUARD=<s>: the reply timer's retransmit waits <s> more while nothing from the peer has decoded for 9.5 s
+	// (its late NAK may be due; p2_station_link.cpp). 0: off.
+	static double gqtor_lnak_guard_s() { static const double g = [] { const char *e = std::getenv("GQTOR_LNAK_GUARD"); return e ? std::max(0.0, std::atof(e)) : 0.0; }(); return g; }
 	static bool gq_sr_on() { static const bool on = std::getenv("GQTOR_NO_SR") == nullptr; return on; }
 	std::map<uint32_t, std::string> gqtor_ooo_;   // the peer's frames received beyond a gap: absolute stream offset -> bytes
 	size_t gqtor_ooo_bytes_ = 0;

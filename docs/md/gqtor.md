@@ -1082,6 +1082,87 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   slower than a build-VM core, and in the heaviest link it needed about 95 % of
   real time even with all four cores, so under heavy static the receiver on a Pi
   is close to the CPU's limit. Neither change makes the decoder cheaper.
+- **The silences after an M-FSK floor burst, and an acknowledging end at the
+  floor (2026-12-14, `GQTOR_MFACK=1|2`; measured, not adopted, off by default).**
+  Where the time goes (simulator, 25 dB, noisy urban and NVIS, 10 seeds each, two
+  VM cores a link, `GQTOR_RXDBG`, 2.4.0): of 19 silences over 6 s (160 s), 16
+  (134 s) followed a data burst of the sending end at an OFDM level while the
+  acknowledging end was at MF5, the M-FSK floor (the "acknowledging end stuck at
+  the floor" case above). In all 16 the acknowledging end had found the burst's
+  chirp (in 2 to 9 looks) but decoded no block, so it sent nothing; the sender
+  waited out its reply timer, which at a floor rung allows the peer's reply plus a
+  quarter of a floor *data* block plus 3 s (7.65 s at MF5, against 3.2 s with the
+  peer at an OFDM level), and its 0-1.5 s random back-off: 7.6-9.9 s. A lost burst
+  cost a median 8.8 s with the peer at the floor and 4.1 s with it at OFDM. Two
+  more were an MF5 acknowledgement the sender did not decode (the same timer), one
+  a late reply. The peer's MF5 acknowledgements themselves came fast: a median
+  0.20 s after our burst ended (90th percentile 2.1 s, longest 5.5 s, 132 acks).
+  A larger loss sat in gaps under 6 s: the sender decoded an MF5 acknowledgement a
+  median 2.85 s after it ended (an OFDM one 0.23 s), 2.8 s of idle air after every
+  one (noisy urban: 302 s in 10 links, 15 % of the link time). Its receiver timed
+  its looks for an M-FSK data block: the first look came only once a block and a
+  quarter of audio (5.7 s at MF5) had gathered from where its window started,
+  which was the start of its own muted burst, so it came a median 1.85 s after the
+  acknowledgement ended and decoded a 10 s window (0.3-2.2 s). The switch acts only
+  when the sender is at an OFDM level and the peer's last burst was an M-FSK one
+  (decoded within 20 s) and the peer has sent no data for 30 s: `=1` sizes the
+  timed looks for the peer's 0.83 s acknowledgement frame and starts the window
+  where our own burst ended; `=2` also takes the floor block out of the reply
+  timer (a quarter of the acknowledgement frame plus 1.5 s: 5.2 s at MF5). Unlike
+  `GQTOR_ACKMF_FAST` above, the receiver keeps its M-FSK looks. It did what it was
+  meant to: the acknowledgement was decoded a median 0.5 s after it ended (window
+  1.8 s; `=1`, 17 acks), and the time from a data burst's end to our next burst
+  while the peer was at the floor fell from 5.5 to 3.9 s (`=2`, two cores) and
+  from 4.0 to 3.0 s (one core).
+  Throughput, `=2` against off, paired seeds, the arms interleaved, 60,000
+  characters in 200 s:
+
+  | cores a link | channel | n | off | `=2` | difference | `=2` better |
+  |---|---|---|---|---|---|---|
+  | 2 | noisy urban 25 dB | 12 | 3,314 | 3,383 | +69 ± 600 (+2 %) | 6 of 12 |
+  | 2 | NVIS 25 dB | 12 | 5,129 | 4,769 | -360 ± 683 (-7 %) | 6 of 12 |
+  | 2 | clean 14 dB | 6 | 42,962 | 42,908 | -55 ± 235 (0 %) | 3 of 6 |
+  | 1 | noisy urban 25 dB | 12 | 1,874 | 1,523 | -351 ± 328 (-19 %) | 6 of 12 |
+  | 1 | NVIS 25 dB | 12 | 3,248 | 3,048 | -200 ± 652 (-6 %) | 5 of 12 |
+  | 1 | clean 14 dB | 6 | 44,227 | 44,544 | +317 ± 581 (+1 %) | 3 of 6 |
+
+  It can act only in links whose acknowledging end goes to the floor, which in
+  these batches was 5 to 7 of 12 noisy urban links and 0 to 2 of 12 NVIS links per
+  arm; in the rest the two arms run the same code, and their spread (NVIS 1,083
+  against 4,328 cpm on one seed with neither end ever at the floor) is what these
+  tables measure. So the case was forced: with the test hook
+  `GQTOR_TEST_ACKRUNG=21` the acknowledging end acks at MF5 in every link
+  (cpm, 200 s, paired seeds):
+
+  | batch | cores a link | links at once | channel | n | off | `=2` | difference | `=2` better | silences > 6 s (off -> `=2`) |
+  |---|---|---|---|---|---|---|---|---|---|
+  | f1 | 1 | 12 | noisy urban 25 dB | 12 | 1,365 | 2,141 | +776 ± 563 (+57 %) | 8 of 12 | 30 (251 s) -> 23 (149 s) |
+  | f1 | 1 | 12 | NVIS 25 dB | 12 | 2,233 | 3,016 | +783 ± 584 (+35 %) | 7 of 12 | 32 (289 s) -> 22 (179 s) |
+  | f2 | 2 | 6 | noisy urban 25 dB | 12 | 2,278 | 2,518 | +241 ± 440 (+11 %) | 7 of 12 | 35 (322 s) -> 24 (160 s) |
+  | f2 | 2 | 6 | NVIS 25 dB | 12 | 4,171 | 4,041 | -130 ± 914 (-3 %) | 6 of 12 | 26 (227 s) -> 22 (187 s) |
+  | r2 | 2 | 5 | noisy urban 25 dB | 8 | 2,515 | 2,688 | +173 ± 1,000 (+7 %) | 3 of 8 | 27 (221 s) -> 19 (133 s) |
+  | r2 | 2 | 5 | NVIS 25 dB | 8 | 4,608 | 4,550 | -58 ± 1,039 (-1 %) | 4 of 8 | 22 (185 s) -> 13 (96 s) |
+  | r1 | 1 | 5 | noisy urban 25 dB | 8 | 1,132 | 1,563 | +431 ± 189 (+38 %) | 6 of 8 | 30 (241 s) -> 18 (123 s) |
+  | r1 | 1 | 5 | NVIS 25 dB | 8 | 4,025 | 3,609 | -416 ± 553 (-10 %) | 2 of 8 | 18 (152 s) -> 17 (130 s) |
+  | r1 | 1 | 5 | clean 14 dB | 4 | 44,035 | 44,302 | +266 ± 330 (+1 %) | 3 of 4 | 0 -> 0 |
+
+  f1 and f2 ran with the build VM's load average at 45-120 (other work on it);
+  r1 and r2 at five links at once, still at a load of 39-49, part of it other
+  helpers' unpinned stations. In every batch the silences over 6 s fell by a
+  quarter to a half and the sender's turnaround with the peer at the floor by
+  0.5-1.0 s (r2 4.09 -> 3.44 s, r1 3.09 -> 2.64 s), but throughput moved only on
+  noisy urban, and NVIS went from +35 % (f1) to -10 % (r1) on one core.
+  Not adopted: in ordinary links it is not a measured gain on either channel, on
+  one core or two; forced, it gains on noisy urban in all four batches but only
+  once beyond two standard errors, and is level or worse on NVIS in three of four.
+  Why the shorter silences do not turn into throughput on NVIS is not
+  established. Also
+  measured: on noisy urban the simulator itself ran slower than real time, because
+  its stations are joined in lockstep and one whose audio loop falls behind holds
+  the channel back: the stations' clocks reached 83-87 % of real time on two VM
+  cores and 51-53 % on one (NVIS 98 % and 73 %, clean 100 %), 43-69 % in the
+  forced tests. On the air the receiver would fall behind instead; the throughput
+  figures under heavy static are partly a measure of CPU.
 - **The answerer waits for the caller's first burst.** On a direct call the
   answering station sends nothing, even text typed as the link came up, until it
   has heard the caller's first data burst; that text then goes with its reply.

@@ -654,7 +654,8 @@ void P2Station::gqtor_ack_rung_fix()
 // nothing on the air changes; it never moves into the M-FSK floor (that stays with the advice and the watchdog).
 // A/B (=1, simulator, 25 dB, 7-8 paired seeds, VM load 30-70): residential +49 % (5/7), polar flutter +43 % (5/7),
 // noisy urban +16 % (5/8), clean 25 +2 %, NVIS -20 % (2/7: the guess for a rung below with no record, and lost or late
-// acks counted as lost frames, stepped SL7 down to SL6, which carries less there). =2 not measured cleanly (load). Off.
+// acks counted as lost frames, stepped SL7 down to SL6, which carries less there). =2 not measured cleanly (load).
+// =3 = =2 plus only bursts that drew a reply are counted (see gqtor_gp_eval). Off.
 static int gp_mode() { static const int m = [] { const char *e = std::getenv("GQTOR_GOODPUT"); return e ? std::atoi(e) : 0; }(); return m; }
 static bool gp_on() { return gp_mode() != 0; }
 static double gp_hl() { static const double h = [] { const char *e = std::getenv("GQTOR_GP_HL"); return e ? std::max(1.0, std::atof(e)) : 30.0; }(); return h; }
@@ -681,6 +682,9 @@ void P2Station::gqtor_gp_eval(bool reply)
 {
 	if (!gqtor_gp_open_) return;
 	gqtor_gp_open_ = false;
+	// =3: only a burst that drew a reply is counted. A reply timer running out says nothing about the rung when the
+	// reply itself was lost (NVIS: late or lost acks made SL7 look worse than it was, -20 % with =1).
+	if (!reply && gp_mode() >= 3) return;
 	const int id = gqtor_gp_rung_;
 	if (id <= 0 || id >= 64 || gqtor_gp_frames_.empty()) return;
 	std::vector<std::pair<uint32_t, uint32_t>> sk;            // the frames the peer holds past its ack

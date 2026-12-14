@@ -303,12 +303,16 @@ void P2Station::gqtor_watchdog()
 	// static the sender is at times left waiting with no reply timer running, and in the old logic it is this
 	// watchdog that restarts it (simulator, noisy urban and NVIS 25 dB: 12-19 s gaps between 3 s bursts, legacy;
 	// 75 s with the watchdog at 3x, CTRL).
-	if (gqtor_ctrl_on() && gqtor_auto() && gqtor_ctrl_wd_ < 2) {
+	// Only a real stall is restarted: while our own bursts are going out (one ended in the last 15 s) the reply timer
+	// is running and a resend from here cuts its wait short and lands on the peer's reply (noisy urban 25 dB: 10
+	// such resends in one 200 s link, 26 data bursts against the old logic's 43).
+	if (gqtor_ctrl_on() && gqtor_auto() && n_ - gqtor_last_progress_ <= samples(3.0 * wd)
+	    && (gqtor_kick_pending_ || (gqtor_tx_end_ != 0 && n_ - gqtor_tx_end_ < samples(std::max(15.0, 0.5 * wd))))) return;
+	if (gqtor_ctrl_on() && gqtor_auto() && gqtor_ctrl_wd_ < 2 && n_ - gqtor_last_progress_ <= samples(3.0 * wd)) {
 		gqtor_ctrl_wd_++;
 		log("[gqtor] ctrl: watchdog: no progress for " + std::to_string(int(wd)) + " s: resending (" + std::to_string(gqtor_ctrl_wd_) + " of 2 before the reset to the floor)");
 		gqtor_gp_eval(false);
 		gqtor_sent_len_.clear();
-		gqtor_last_progress_ = n_;
 		if (gqtor_conn_ && !gqtor_kick_pending_ && gqtor_have_tx()) { gqtor_kick_pending_ = true; schedule(n_ + samples(0.3), EV_GQTOR_TX, -2, 0); }
 		return;
 	}

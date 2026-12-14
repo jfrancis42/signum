@@ -552,8 +552,10 @@ affiliated with or supported by him.
   report it.
 - **The IC-7300 keys on RTS when USB SEND = RTS.** Any program that
   opens the radio's serial port (gpsd, a second rigctld, a USB
-  re-plug) can key the transmitter. Set USB SEND to OFF and key over
-  CAT (`--ptt civ:`); see the [IC-7300 chapter](docs/md/radio-ic7300.md).
+  re-plug) can key the transmitter. Keying over CI-V (`--ptt civ:`)
+  avoids it but lost receive in 5 of 7 bench links, so RTS stays the
+  default: keep gpsd and other programs off the port (see the
+  [IC-7300 chapter](docs/md/radio-ic7300.md)).
 - **The M-FSK floor changed in 2.3.0.** A 2.2.0 station cannot decode a
   2.3.0 station's MF1–MF5 blocks, and the other way round: both ends need
   2.3.0, or `GQTOR_MFSK_NB=0` on the newer end.

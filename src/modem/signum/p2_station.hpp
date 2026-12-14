@@ -703,10 +703,31 @@ public:
 	int gqtor_gp_rung_ = 0;
 	int64_t gqtor_gp_end_ = 0;               // when that burst ended
 	std::vector<std::pair<uint32_t, uint32_t>> gqtor_gp_frames_;   // its frames' stream ranges [start, end)
-	void gqtor_gp_eval(bool reply);
+	void gqtor_gp_eval(bool reply, bool at_tx = false);
 	int gqtor_gp_pick(int to);
 	double gqtor_gp_rate(int id);
 	double gqtor_gp_est(int id, double &n);
+	// GQTOR_CTRL=1 (2026-12-13, experimental, off): ONE model-based rung controller for the data sender in place of the
+	// advice-follow / probe / loss-cap / GOODPUT / floor-hold / watchdog-reset rules. See gqtor_ctrl_pick
+	// (p2_station_gqtor.cpp) and docs/md/gqtor.md "The rung controller".
+	static bool gqtor_ctrl_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_CTRL"); return e && std::atoi(e) != 0; }(); return on; }
+	struct GqCtrl { double n = 0, ok = 0; int64_t at = 0; int fails = 0, again = 0; int64_t tried = 0; };   // per rung: replied bursts (decayed), their held fraction; failed probes, last probe
+	std::array<GqCtrl, 64> gqtor_ctrl_{};
+	double gqtor_ctrl_en_[2] = {0, 0}, gqtor_ctrl_ef_[2] = {0, 0};   // data bursts and those that drew no reply, per class (0 OFDM, 1 M-FSK), decayed
+	int64_t gqtor_ctrl_eat_[2] = {0, 0};
+	double gqtor_ctrl_down_ = 0.02;          // P(the OFDM path is down now)
+	int gqtor_ctrl_failrun_ = 0;             // failed data bursts in a row (no reply, or a reply holding none of it)
+	int gqtor_ctrl_probe_ = 0;               // the rung the burst being sent probes (0: not a probe)
+	bool gqtor_ctrl_was_probe_ = false;      // the data burst whose outcome is open was a probe
+	bool gqtor_ctrl_last_probe_ = false;     // ...and the one whose outcome was counted last
+	std::array<double, 64> gqtor_ctrl_cycle_{};   // per rung: one exchange (burst, ack, turnaround) in seconds
+	int gqtor_ctrl_again_ = 0;               // a probe rung that got through: probe it again at once
+	int gqtor_ctrl_wcap_ = 0;                // the window cap of that probe burst
+	void gqtor_ctrl_reset();
+	double gqtor_ctrl_eloss(int cls);        // the reply-loss rate of a class
+	void gqtor_ctrl_model(std::vector<int> &ids, std::vector<double> &p, std::vector<double> &score);
+	int gqtor_ctrl_pick();
+	void gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool at_tx);
 	// GQTOR_BURST_RESET=1: the old reset.
 	void gqtor_burst_lost()
 	{

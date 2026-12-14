@@ -485,6 +485,12 @@ void P2Station::handle(const Event &e)
 					const bool crossing = !gqtor_agreed_.empty() && lo1 != gqtor_mode_ && signum::gqtor::mf_number(lo1) > 0 && signum::gqtor::mf_number(gqtor_mode_) == 0
 					                      && !(gqtor_peer_advice_ != 0 && signum::gqtor::mf_number(gqtor_peer_advice_) > 0);
 					static const double shold = signum::gqtor::static_hold_db();
+					// GQTOR_CTRL: the controller has charged this silence already (gqtor_gp_eval above: the reply-loss rate,
+					// the OFDM-path belief, a share to the rung); none of the rules below apply.
+					if (gqtor_ctrl_on() && signum::gqtor::adapt_on() && gqtor_auto() && !gqtor_agreed_.empty()) {
+						gqtor_ok_run_ = 0;
+						if (!gqtor_ctrl_last_probe_) gqtor_burst_lost();   // (a failed probe says nothing about the burst length)
+					} else
 					if (!mfcross_now && crossing && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
 						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> once more at this rung before the M-FSK floor");
 						gqtor_ok_run_ = 0;
@@ -839,6 +845,7 @@ void P2Station::disconnect_quiet()
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
 	gqtor_ooo_.clear(); gqtor_ooo_bytes_ = 0; gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = gqtor_fail_step_at_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_probe_up_ = false; gqtor_burst_s_ = gqtor_burst_start(); gqtor_burst_ok_ = 0; gqtor_noack_run_ = 0; gqtor_heard_failed_run_ = 0; gqtor_fail_need_.fill(0); gqtor_fail_ok_ = 0; gqtor_clean_since_loss_ = 0; gqtor_floor_ = 0; gqtor_floor_seeded_ = false; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qcon_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>(); gqtor_chased_ = 0; gqtor_starve_dense_ = false; gqtor_cfo_ = 0; gqtor_call_heard_id_ = 0; gqtor_ans_adv_ = -1; gqtor_ans_left_ = 0; gqtor_ans_gen_++; gqtor_mf_owe_ = false; gqtor_mf_held_ = 0; gqtor_rx_last_full_ = false; gqtor_peer_data_at_ = 0;
 	gqtor_gp_.fill(GqGp{}); gqtor_gp_open_ = false; gqtor_gp_rung_ = 0; gqtor_gp_end_ = 0; gqtor_gp_frames_.clear();
+	gqtor_ctrl_reset();
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0; gqtor_snap_len_ = 0; gqtor_poll_hold_ = 0; gqtor_poll_defers_ = 0; gqtor_poll_launch_ = false; gqtor_look_capped_ = false; gqtor_relook_until_ = 0; gqtor_dead_base_ = -1; gqtor_contrast_.clear();
 	gqtor_calling_ = false; gqtor_direct_ = false; gqtor_scan_stop();   // the scanner restarts by itself in Listen
 	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)

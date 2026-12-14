@@ -32,7 +32,7 @@ at the end of the address (http://127.0.0.1:8770/#terminal).
 | Item | What it shows |
 |---|---|
 | **Signum · CALL**, **P1/P2/P3** | the program, your call sign and the modes |
-| **CPU temp** | the computer's CPU temperature in °C and °F, with a lamp: amber from 70 °C, red from 80 °C. `--.-` when the system does not report a temperature |
+| **CPU temp** | the computer's CPU temperature in °C and °F, with a lamp: green under 70 °C, amber from 70 °C, red from 80 °C. `--.-` and the lamp dark when the system does not report a temperature |
 | **Computer** lamp | CPU health: green OK, yellow BUSY, red and blinking STARVED. Hover over it (or tap it) for the reason. See [CPU health](performance.md#cpu-health-ok-busy-starved) |
 | **GPS** lamp | only when `--gps` is on: red no GPS, yellow a receiver but no lock, green locked (from gpsd). See [`--gps`](options.md#audio-and-radio) |
 | **t ... s** | Signum's own clock: seconds of audio since it started |

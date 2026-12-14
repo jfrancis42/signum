@@ -7,6 +7,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Improved
 
+- **The CPU temperature lamp is always lit:** green under 70 °C, amber from 70, red from 80 (it was dark below 70 °C, so it looked broken).
 - **A shorter front panel.** The GQTor level lamps are columns in the same row as P1/P2/P3 (TX over RX), not three lines under them; the mode row has a line of its own across the panel, and on a screen 1640 px or wider the panel is wider and everything sits beside the display: 620 → 457 px tall at 1920 px, 620 → 518 px at 1366 px, 787 → 706 px at 1000 px.
 
 ### New

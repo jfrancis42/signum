@@ -461,7 +461,7 @@ body:not(.crypto) .crypto-only { display: none !important; }
   <h1 id="title">Signum <span class="by">by N0GQ</span></h1>
   <span class="pill modem" id="modem">P1/P2/P3/GQTor</span>
   <span class="sp"></span>
-  <div class="cputemp" title="CPU temperature; lamp amber from 70 °C, red from 80 °C">
+  <div class="cputemp" title="CPU temperature; lamp green under 70 °C, amber from 70 °C, red from 80 °C">
     <span class="cap">CPU temp</span>
     <div class="segwin" id="ro_tc"></div><span class="unit">&deg;C</span>
     <div class="segwin" id="ro_tf"></div><span class="unit">&deg;F</span>
@@ -1266,7 +1266,9 @@ function cpuTemp(st) {
   const tf = !online || !st ? "" : c === null ? "---.-" : (c * 9 / 5 + 32).toFixed(1);
   if (roLast.tc !== tc) { roLast.tc = tc; D("ro_tc").innerHTML = seg7(tc, 5); }
   if (roLast.tf !== tf) { roLast.tf = tf; D("ro_tf").innerHTML = seg7(tf, 5); }
-  setLed(D("L_hot"), online && c !== null && c >= 80 ? "red" : online && c !== null && c >= 70 ? "yellow" : "off");
+  // green under 70 °C, amber from 70, red from 80 (owner, 2026-12-14: always lit while there is a reading); dark only
+  // offline or with no temperature sensor
+  setLed(D("L_hot"), !online || c === null ? "off" : c >= 80 ? "red" : c >= 70 ? "yellow" : "green");
 }
 // CPU health: the panel's "cpu" {state ok|busy|starved, reason, applies[], advice}; information only
 function cpuHealth(st) {

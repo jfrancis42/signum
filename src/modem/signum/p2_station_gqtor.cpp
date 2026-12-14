@@ -360,6 +360,11 @@ void P2Station::gqtor_adapt()
 		static const bool follow_any = std::getenv("GQTOR_ACK_FOLLOW_ANY") != nullptr;
 		const bool peer_sending = follow_any || (gqtor_peer_data_at_ != 0 && n_ - gqtor_peer_data_at_ < samples(60.0));
 		if (!gqtor_have_tx() && peer_sending && in(gqtor_peer_rung_) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(gqtor_peer_rung_)) to = gqtor_peer_rung_;
+		// GQTOR_TEST_ACKRUNG=<id> (test hook): an end with nothing to send acks at this rung once the peer is sending it
+		// data, whatever the advice: an acknowledging end held at an M-FSK rung (21 = MF5), the case GQTOR_MFACK is for,
+		// in every link instead of a quarter of them
+		{ static const int ackrung = [] { const char *e = std::getenv("GQTOR_TEST_ACKRUNG"); return e ? std::atoi(e) : 0; }();
+		  if (ackrung && !gqtor_have_tx() && gqtor_peer_data_at_ != 0 && n_ - gqtor_peer_data_at_ < samples(60.0) && in(ackrung)) to = ackrung; }
 		// Chat mode holds the link at a robust rung (GQChat): advice may move it down, never above that.
 		if (cfg_.gqtor_chat) { const int cap = signum::gqtor::fastest_robust(gqtor_agreed_); if (in(cap) && signum::gqtor::rung_index(to) > signum::gqtor::rung_index(cap)) to = cap; }
 		if (to != gqtor_mode_) {
@@ -1328,6 +1333,10 @@ bool P2Station::gqtor_ackmf_fast()
 // rung, the peer's last burst was at an M-FSK rung (decoded within 20 s), and it has sent no data for 30 s: all it
 // sends is its rung's short ack frame. =1: our timed looks are sized for that frame (gqtor_rx_poll); =2: also our
 // reply timer allows a quarter of that frame plus 1.5 s for the floor receiver's lag, not a quarter data block + 3 s.
+// Measured, NOT adopted (simulator, 25 dB, paired seeds, docs/md/gqtor.md): silences over 6 s fall by a quarter to
+// a half, but in ordinary links (the acknowledging end reaches the floor in about half the noisy urban links, rarely on
+// NVIS) no throughput gain: two cores noisy urban +2 %, NVIS -7 %; one core -19 %, -6 %; clean 14 dB 0 / +1 %. With that
+// end forced to MF5 (GQTOR_TEST_ACKRUNG=21), four batches: noisy urban +7..+57 %, NVIS +35 % once, else -1..-10 %.
 int P2Station::gqtor_mfack_on()
 {
 	static const int v = [] { const char *e = std::getenv("GQTOR_MFACK"); return e ? std::atoi(e) : 0; }();

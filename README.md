@@ -344,7 +344,12 @@ radio](docs/md/radio-other.md).
   the same seeds (~2,100 and ~1,400), and ~38,700 on a clean 14 dB channel (+14 %):
   the receiver decodes an OFDM burst before searching for M-FSK floor frames, tries
   the fallback rungs in parallel, and the ends no longer stay in floor timing after
-  one lost acknowledgement. In 200 s that is still only part of the text. At the weak end, on the same
+  one lost acknowledgement. 2.4.0 chooses its speed with one model of
+  what each level actually delivers instead of a stack of rules; in the simulator
+  (2026-12-14, 8 paired seeds per point) that moved noisy urban at 25 dB from ~1,000 to
+  ~2,400 characters per minute, NVIS from ~2,400 to ~4,400, residential from ~12,100
+  to ~16,600, polar flutter from ~17,000 to ~23,500 and a clean 14 dB channel from
+  ~36,300 to ~41,700, all on the same seeds and load. In 200 s that is still only part of the text. At the weak end, on the same
   scale: ~2,400 characters per minute at a clean 0 dB, ~1,300 at −2 dB, ~800 at
   −6 dB and ~450 at −10 dB, all on the M-FSK floor (simulator). The slowest
   level, MF1, decodes half of single blocks at about −21.4 dB and 90 % at about

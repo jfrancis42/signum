@@ -279,8 +279,10 @@ inline double cliphi_db() { static const double v = [] { const char *e = std::ge
 inline bool hpneed_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_HPNEED"); return e && std::atoi(e) != 0; }(); return v; }
 inline double hp_need_delta(int i)
 {
-	// measured gain at the 90 % point less ~0.2 dB (SL6, SL7b: not measured, set below their neighbours)
-	static const double d[] = {0, 0, 0, 0, /*SL5*/ 0.6, /*SL6*/ 0.4, /*SL7*/ 0.7, /*SL7b*/ 0.5, /*SL8*/ 0.6, /*SL9*/ 1.2,
+	// SL10 up: the measured white-noise gain less ~0.2 dB. SL5-SL9 unchanged: lowering them by their white-noise
+	// gains (0.6-1.2 dB) over-advised on noisy urban (impulsive static: the median block SNR reads high there, and
+	// the better channel estimate raises it again), and the link kept losing bursts at SL7 (2026-12-13, 5 seeds).
+	static const double d[] = {0, 0, 0, 0, /*SL5*/ 0.0, /*SL6*/ 0.0, /*SL7*/ 0.0, /*SL7b*/ 0.0, /*SL8*/ 0.0, /*SL9*/ 0.0,
 	                           /*SL10*/ 0.8, /*SL11*/ 0.2, /*SL12*/ 0.8, /*SL13*/ 0.7, /*SL14*/ 0.5};
 	return i >= 0 && i < int(sizeof d / sizeof d[0]) ? d[i] : 0.0;
 }

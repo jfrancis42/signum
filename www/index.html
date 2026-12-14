@@ -178,15 +178,14 @@ body { min-height: 100vh; padding: 18px 20px 28px; }
 .mcol .lt { font-size: 10px; letter-spacing: .02em; }
 .mcol.mode .lt { font-weight: 700; color: #8fe9a8; }
 .msep { width: 1px; align-self: stretch; background: rgba(0,0,0,.45); box-shadow: 1px 0 0 rgba(255,255,255,.05); margin: 0 2px; }
-/* GQTor SLn ladder: two always-present lamp lines (TX, RX) + a shared number line, below the P1/P2/P3 lamps.
-   Each is a full-width flex row (flex-basis 100% forces its own line in the wrapping #mlamps box); the SL lamps
-   stay fixed in number (the whole registry), like P3's levels, so nothing swaps in or out (physical panel). */
-.slrow { flex-basis: 100%; display: flex; align-items: center; gap: 4px; margin-top: 2px; }
-.slrow:first-of-type { margin-top: 5px; }
-.slrow .sllead { width: 26px; flex: none; text-align: right; font-size: 9px; letter-spacing: .1em; color: rgba(220,228,236,.55); text-transform: uppercase; }
-.slrow .slcell { width: 15px; flex: none; display: flex; justify-content: center; }
-.slrow.sllab .slcell { font-size: 9px; color: rgba(220,228,236,.5); }
-.slrow.sllab .sllead { color: rgba(143,233,168,.75); font-weight: 700; }
+/* GQTor levels: columns like P1-P3's (TX over RX, the name beneath), packed a little tighter: 15 of them */
+.mgrp.sl { gap: 3px; } .mgrp.sl .mcol { min-width: 14px; } .mgrp.sl .lt { font-size: 9px; letter-spacing: 0; text-transform: none; }
+/* the mode group: its own row under the display and the lamp block (the whole panel's width: one line of lamps,
+   P1 P2 P3 L/S and the GQTor levels); on a wide screen (1640 px and up) the panel is wider and it sits in the
+   lamp block's column, beside the display (owner, 2026-12-14: the panel no taller than it must be) */
+#modegrp { grid-column: 1 / -1; align-items: flex-start; margin-top: -6px; }
+#mlamps { flex-wrap: nowrap; }
+@media (min-width: 1640px) { .top, .wrap { max-width: 1560px !important; } #dispcol { grid-row: 1 / span 2; } #modegrp { grid-column: 2; align-items: flex-end; margin-top: 0; } }
 /* tuning row */
 .tuning { display: flex; gap: 4px; align-items: center; height: 17px; }
 .tuning .seg { width: 15px; height: 9px; border-radius: 2px; background: #2a1312;
@@ -231,9 +230,10 @@ body { min-height: 100vh; padding: 18px 20px 28px; }
 .pb .led { width: 13px; height: 13px; box-shadow: 0 0 0 2px #5a5f66, 0 0 0 3px rgba(255,255,255,.35), 0 0 12px 3px var(--g); }
 .pb .led:not(.yellow) { --c: #3a3520; }
 
-/* a narrow two-column panel (1101-1260 px): a smaller display, so the lamp block keeps its two rows and the tuning
-   row its one line */
-@media (min-width: 1101px) and (max-width: 1260px) { #dm { max-width: 420px !important; } #inforow { column-gap: 12px; } #row3 { column-gap: 18px; } .clocks { column-gap: 14px; } }
+/* a two-column panel under 1640 px: a smaller display, so Channel, Link and RX audio stay one row beside it; under
+   1260 px the tuning row is tightened to stay one line */
+@media (min-width: 1101px) and (max-width: 1639px) { #dm { max-width: 420px !important; } }
+@media (min-width: 1101px) and (max-width: 1260px) { #inforow { column-gap: 12px; } #row3 { column-gap: 18px; } .clocks { column-gap: 14px; } }
 @media (max-width: 1100px) { .top { flex-wrap: wrap; row-gap: 8px; } .panel { grid-template-columns: 1fr; } .lampblk { justify-content: flex-start; } .readouts { justify-content: flex-start; } #row3 .clocks { margin-left: 0; }
   .ro-narrow { display: flex; } #snr_ro, #khz_ro, #fargrp { display: none; } }
 @media (max-width: 560px) { body { padding: 12px 16px 24px; } .panel { padding: 22px 14px 34px; gap: 16px; } .prow { gap: 14px 14px; }
@@ -241,8 +241,8 @@ body { min-height: 100vh; padding: 18px 20px 28px; }
   .readouts { gap: 10px 10px; } .segwin svg { height: 22px; } .segwin { padding: 5px 6px; }
   .lt { font-size: 9px; } .lc { gap: 7px; } .led { width: 14px; height: 14px; } .mgrp { gap: 6px; } .tuning .seg { width: 12px; }
   .lgrp > .lamps { padding: 8px 10px 6px; gap: 10px 14px; } .top h1 { font-size: 13px; }
-  .top { flex-wrap: wrap; gap: 8px 10px; } .tabs { flex-wrap: wrap; } .tab { padding: 10px 10px; } #mlamps { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 8px; } .mline { display: flex; align-items: flex-end; gap: 10px; } .msep { display: none; } .mlab2 { display: flex; } .lgrp { align-items: stretch; } .slrow { gap: 3px; } .slrow .slcell { width: 13px; }
-  #tunecol { order: 2; } .lgrp > .farbox { width: auto; } .lampblk > .lgrp:nth-child(5) { order: 3; } #farlg2 { order: 4; } }
+  .top { flex-wrap: wrap; gap: 8px 10px; } .tabs { flex-wrap: wrap; } .tab { padding: 10px 10px; } #mlamps { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 8px; } .mline { display: flex; align-items: flex-end; gap: 10px; } .msep { display: none; } .mlab2 { display: flex; } .lgrp { align-items: stretch; } #mlamps { flex-wrap: nowrap; } .mgrp.sl { gap: 2px; } .mgrp.sl .mcol { min-width: 12px; } .mgrp.sl .led.sm { width: 11px; height: 11px; }
+  #tunecol { order: 2; } .lgrp > .farbox { width: auto; } #farlg2 { order: 4; } }
 /* a phone too narrow for Channel and Link on one row: the RX audio lamps beside the Channel lamp instead */
 @media (max-width: 440px) { #augrp { order: 1; } .lampblk > .lgrp:nth-child(2) { order: 2; } }
 
@@ -500,8 +500,8 @@ body:not(.crypto) .crypto-only { display: none !important; }
         <div class="lc" id="LC_ahigh" data-tip tabindex="0"><i class="led sm" id="L_ahigh"></i><span class="lt"><span class="y">High</span>/<span class="r">Clip</span></span></div>
       </div><div class="cap">RX audio</div></div>
       <div class="lgrp ro-narrow" id="farlg2"><div class="lamps fargrp farbox" id="fargrp2"></div><div class="cap" id="farcap2" data-tip tabindex="0">Far end</div></div>
-      <div class="lgrp"><div class="lamps" id="mlamps"></div><div class="cap">Mode &middot; speed level &middot; TX over RX</div></div>
     </div>
+    <div class="lgrp" id="modegrp"><div class="lamps" id="mlamps"></div><div class="cap">Mode &middot; speed level &middot; TX over RX</div></div>
     <div class="prow readouts">
       <div class="ro"><div class="segwin" id="ro_time"></div><div class="cap">Link time</div></div>
       <div class="ro"><div class="segwin" id="ro_in"></div><div class="cap">Chars in</div></div>
@@ -985,28 +985,26 @@ D("mlamps").innerHTML = `<div class="mline">` + MLAB("mlab") +
   lv.map((n, k) => `<div class="mcol"><div class="mstk">` + DIRS.map(([d, t]) =>
     `<i class="led sm" id="M${d}${p}_${k + 1}" title="${t} P${p} ${p === 1 ? n + " Bd" : "speed level " + n}"></i>`).join("") +
     `</div><span class="lt">${n}</span></div>`).join("") + `</div>`).join("") +
-  // GQTor mode lamp (a 4th mode light beside P1/P2/P3); lit when a Signum-to-Signum link has upgraded to the
-  // GQTor waveform. Its rung is shown on the two SL lines below (not stacked columns here), physical-panel style.
-  `<span class="msep"></span><div class="mgrp"><div class="mcol mode"><div class="mstk"><i class="led" id="MG" title="GQTor: this link has upgraded to the GQTor waveform (the SL lines below show the rung)"></i></div><span class="lt">GQTor</span></div></div>` +
   `<span class="msep"></span><div class="mgrp"><div class="mcol ls"><div class="mstk">` + DIRS.map(([d, t]) =>
     `<i class="led sm" id="M${d}_ls" title="${t}: long packets (green) or short packets (red)"></i>`).join("") +
   `</div><span class="lt"><span class="g">L</span>/<span class="r">S</span></span></div></div></div>` +
-  // SLn ladder: always-present TX and RX lamp lines + a shared number line (filled by buildSL once gq_n is known)
-  `<div class="slrow" id="slTx"></div><div class="slrow" id="slRx"></div><div class="slrow sllab" id="slLab"></div>`;
-// Build the SLn lamp lines for an n-rung ladder (n = the whole GQTor registry this build knows, so the lamps are
-// fixed and nothing swaps). Called when gq_n first arrives or changes. TX line over RX line, numbers beneath.
+  // GQTor: its mode lamp (lit when a Signum-to-Signum link has upgraded to the GQTor waveform), then its levels as
+  // columns like P1-P3's, TX over RX, in the same row (owner, 2026-12-14: in line with the PACTOR levels, not
+  // under them); the columns are filled by buildSL once gq_n is known (a third line on a phone)
+  `<div class="mline">` + MLAB("mlab2") + `<span class="msep"></span><div class="mgrp" id="slgrp">` +
+  `<div class="mcol mode"><div class="mstk"><i class="led" id="MG" title="GQTor: this link has upgraded to the GQTor waveform (the lamps beside it show the level each way)"></i></div><span class="lt">GQ</span></div>` +
+  `<span id="slcols" class="mgrp sl"></span></div></div>`;
+// Build the GQTor level columns for an n-rung ladder (n = the whole GQTor registry this build knows, so the lamps are
+// fixed and nothing swaps). Called when gq_n first arrives or changes. TX lamp over RX lamp, the level's name beneath.
 let slN = 0, slNames = "";
 // names: the rung names from the TNC (gq_names: "MF1".."MF5", "SL5".."SL14"); an older TNC sends none: SL1..SLn.
 // The label line shows them short (F1..F5 for the M-FSK floor MF1..MF5, 5..14 for SL5..SL14); the tooltips in full.
 function buildSL(n, names) {
   const nm = (i) => (names && names[i]) || `SL${i + 1}`;
   const short = (s) => s.startsWith("MF") ? "F" + s.slice(2) : s.startsWith("SL") ? s.slice(2) : s;
-  const cell = (inner) => `<div class="slcell">${inner}</div>`;
-  const lamps = (d) => Array.from({length: n}, (_, i) =>
-    cell(`<i class="led sm" id="SL${d}_${i + 1}" title="${d === "T" ? "TX" : "RX"}: GQTor level ${nm(i)}"></i>`)).join("");
-  D("slTx").innerHTML = `<span class="sllead">TX</span>` + lamps("T");
-  D("slRx").innerHTML = `<span class="sllead">RX</span>` + lamps("R");
-  D("slLab").innerHTML = `<span class="sllead">GQ</span>` + Array.from({length: n}, (_, i) => `<div class="slcell" title="${nm(i)}">${short(nm(i))}</div>`).join("");
+  D("slcols").innerHTML = Array.from({length: n}, (_, i) => `<div class="mcol" title="${nm(i)}"><div class="mstk">` +
+    DIRS.map(([d]) => `<i class="led sm" id="SL${d}_${i + 1}" title="${d === "T" ? "TX" : "RX"}: GQTor level ${nm(i)}"></i>`).join("") +
+    `</div><span class="lt">${short(nm(i))}</span></div>`).join("");
   slN = n; slNames = JSON.stringify(names || []);
 }
 // Tooltips on a tap: a lamp with data-tip shows its title in a box under it on a tap (phones have no hover),

@@ -5,6 +5,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+### Improved
+
+- **A shorter front panel.** The GQTor level lamps are columns in the same row as P1/P2/P3 (TX over RX), not three lines under them; the mode row has a line of its own across the panel, and on a screen 1640 px or wider the panel is wider and everything sits beside the display: 620 → 457 px tall at 1920 px, 620 → 518 px at 1366 px, 787 → 706 px at 1000 px.
+
 ### New
 
 - **`--rig-mode MODE[:PASSBAND]` and `--rig-power PERCENT`** keep the radio in its data mode, filter and RF POWER on every band, whoever moves it (Pat's QSY, the front panel): checked through rigctld when the frequency changes and every 30 s, set in standby only, each correction logged. Any radio Hamlib knows. (A radio left in CW on one band came back to Signum with a 500 Hz filter.)

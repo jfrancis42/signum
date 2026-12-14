@@ -47,6 +47,11 @@ same place with the same label; only lamps light up or go dark, and values
 change only inside their windows. Explanations are in tooltips: hover over
 any part.
 
+The panel uses the window's width to stay short. At 1640 px and wider, every lamp, including the whole
+mode row (P1, P2, P3, L/S and the GQTor levels on one line), sits beside the display. Narrower, the
+mode row goes under the display across the panel's width. Under 1100 px the panel is one column, and on a
+phone the mode row splits into three lines (P1 P2, P3 L/S, GQTor).
+
 **Display** (two lines of dot matrix): Signum's status text, such as
 `---STBY---` (standby), `CALL N0BBB` (calling) or `P3 N0BBB` (linked in P3),
 and below it `OUTGOING` (we called), `INCOMING` (they called), or our own call
@@ -68,7 +73,7 @@ in standby.
 | Peer | **Signum** | green: the other station is a Signum: it sent Signum's peer marker or its encryption record on this link (the tooltip names its version). Lit with the marker on or off here |
 | Peer | **Other** | amber: the peer marker is on here and the other station has sent 64 characters with no marker: **not a Signum with its marker on**, most likely the reference unit or another P1/P2/P3 modem. Inferred, not proven: an older Signum or one with its marker off looks the same. Turns to Signum if a marker comes later |
 | Mode · speed level | **P1** `100 200`, **P2** `1 2 3 4`, **P3** `1 2 3 4 5 6` | the mode in use lights green, its speed level amber ([Modes and speed levels](modes.md)). Two rows of speed lamps: **TX** on top, the level this station sends at; **RX** below, the level the other station sends at. In P3 each direction picks its own level from how well the far end hears it, so the rows often differ. P2 keeps one level: its TX row shows the level last sent at, or now expected. The mode lamp sits once, between the rows |
-| Mode · speed level | **GQTor** and its level lines | the GQTor lamp lights green when the link has upgraded to GQTor; below the P1/P2/P3 lamps, a TX and an RX line of lamps, one per GQTor level, labelled **F1-F5** (the M-FSK floor MF1-MF5) and **5-14** (SL5-SL14), light the level in use amber (hover or tap a lamp for its full name). On the 3.5" LCD panel the TX/RX level readouts show the GQTor level instead (`F3`, `14`); `signum-tui` has a **GQTor** readout with the full name (`MF3`, `SL8`, `---` off GQTor) |
+| Mode · speed level | **GQ** and its level columns | the **GQ** lamp lights green when the link has upgraded to GQTor; beside it, in the same row as the P1/P2/P3 lamps, a column per GQTor level (TX lamp over RX lamp, like P1-P3's), labelled **F1-F5** (the M-FSK floor MF1-MF5) and **5-14** (SL5-SL14), light the level in use amber (hover or tap a lamp for its full name). On the 3.5" LCD panel the TX/RX level readouts show the GQTor level instead (`F3`, `14`); `signum-tui` has a **GQTor** readout with the full name (`MF3`, `SL8`, `---` off GQTor) |
 | Mode · speed level | **L/S** | one per row, after the P3 lamps: green, long packets that way; red, short packets; dark in standby, during the P1 phase and on a P1 link |
 | RX audio | **Low** | amber: the receive audio is too quiet (RMS under -60 dBFS): turn the radio's audio output or the sound card's capture level up |
 | RX audio | **OK** | green: the receive audio level is fine |

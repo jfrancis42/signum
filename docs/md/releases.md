@@ -3,6 +3,33 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Fixed
+
+- **P3 set-up under fast fading: a P3 link that connected and then delivered nothing (fix 288).** When the called
+  station missed the caller's answer to its first reply and then read the caller's next letter (P, its fall-back)
+  as a weak R, it took that R as "send the long level-1 packet", the answer the reference unit gives when the line
+  is poor. The caller had asked for nothing of the kind and never looks for the long packet while setting up, and
+  no later letter (P, then T every cycle) moved the called station off it: it sent the long packet until the
+  2-minute set-up timeout. Measured: one natural stall in 69 links (polar flutter 25 dB, −100 Hz, seed 78039) was
+  exactly this; with the misreading forced (test hooks `P3_TEST_B1_ANS_MISS=1 P3_TEST_B1_SOFT_R=2`) 6 of 6 links
+  stalled before and 0 of 6 after on a clean channel, and 6 of 6 against 0 of 6 on polar flutter 25 dB (delivered
+  in 17-32 s). Now a called station whose long packet went on an R read only weakly treats a T, S or P from the
+  caller as proof the R was misread, leaves the long packet and follows the caller's fall-back from T or S. A
+  clearly read R (the reference unit's letter) is untouched. `P3_SOFT_R_FB=0`: off.
+- **P3 set-up: the caller now also looks for the called station's first packet above the level it expects
+  (fix 287).** The caller lowers the level it expects on its own count of failed looks, while the called
+  station steps down only on the letters it reads; under flutter the two parted with the called station sending
+  faster than the caller was looking for, and its packets were not even tried (simulator, polar flutter: 13
+  looks in 12 of 69 links at 25 dB, 6 in 30 links at 20 dB; one link went 6 cycles like this). Every level
+  above the expected one, up to the one the caller asked for, is now decoded too, and a packet found there sets
+  the level. Receive side only. Simulator, paired seeds: polar flutter 25 dB 68 pairs and 20 dB 30 pairs, no
+  look left with the sender above the levels tried, delivery time unchanged (16.8 against 17.2 s, 18.8 against
+  18.6 s), clean channel identical; with the called station's levels forced (SL2, SL2, then SL5) 28 s to 9 s.
+  `P3_SU_ABOVE=0`: off.
+- Both work against the SCS emulator as before (we call it, and it calls us).
+
 ## 2.4.0 (2026-12-14)
 
 ### Improved

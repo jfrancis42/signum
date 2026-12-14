@@ -522,11 +522,15 @@ affiliated with or supported by him.
   the [release history](docs/md/releases.md)). The commonest remaining
   stall, the caller taking the start of the called station's first
   reply 14–20 ms early when one tone is fading and then never finding
-  its P3 packets, is fixed too (fix 286, receive side). A rarer stall,
-  where the caller times the reply correctly but still decodes none of
-  the called station's first P3 packets, remains under investigation.
-  It affects every P3 link, Signum to Signum and Signum to reference
-  units alike, and is not yet seen on the air.
+  its P3 packets, is fixed too (fix 286, receive side). Two rarer
+  causes of the caller timing the reply correctly yet decoding none of
+  the called station's first P3 packets are addressed: the caller
+  now also looks above the level it expects (fix 287), and a called
+  station that misread the caller's fall-back as a request for the
+  long level-1 packet now notices and follows the caller (fix 288). In
+  the simulator no stall was seen in 138 links on polar flutter 25 dB
+  with these fixes, but a cause rarer than about 1 in 100 links cannot
+  be ruled out, and none of this has been seen on the air.
 - **P3 calls on one bench radio pair.** On the air bench, P3 calls from
   an IC-7300 to an FT-817 connected and delivered nothing in 13 of 13
   runs one morning, then every line in 10 of the next 11, with nothing

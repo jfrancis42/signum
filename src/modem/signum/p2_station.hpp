@@ -2456,6 +2456,9 @@ private:
 	bool p3_t_untaken_ = false;
 	static bool p3_diag() { static const bool v = std::getenv("P3_SU_DIAG") != nullptr; return v; }   // dev: each P3 level decode's sync timing and score (stderr)
 	static bool p3_su_neighbour() { static const bool v = [] { const char *e = std::getenv("P3_SU_NEIGHBOUR"); return !e || std::atoi(e) != 0; }(); return v; }                      // fix 219: this decode came above the level our T asked for
+	// Fix 287 (stall kind 2): the caller, waiting for the callee's first P3 packet, also tries every level
+	// above the one it now expects, up to the level its B1 answer asked for. P3_SU_ABOVE=0: off. See p3_levels_now.
+	static bool p3_su_above() { static const bool v = [] { const char *e = std::getenv("P3_SU_ABOVE"); return !e || std::atoi(e) != 0; }(); return v; }
 	// slot: the packet's (the CPU fallback is decided once per packet); trimmed: set when it left levels out.
 	std::vector<int> p3_levels_now(int64_t slot, bool *trimmed = nullptr) const;
 	// CPU fallback (TODO 5): the other levels are tried in case the sender changed level unasked (it
@@ -2767,7 +2770,10 @@ private:
 	int fb_next_ = 0, b1_resends_ = 0, b1_soft_ = -1;
 	int greet_scan_ = -1;                             // >= 0: the model lost, every level tried in turn (index into kScan)
 	bool greet_guess_ = false, greet_skip_p_ = false;
-	void b1_reset() { greet_sent_ = false; a2_quiet_at_ = -1; b1_resends_ = 0; b1_soft_ = -1; greet_guess_ = false; greet_skip_p_ = false; fb_[0].alive = fb_[1].alive = false; greet_scan_ = -1; }
+	// Fix 288: our long SL1 greeting went on a B1 answer read as a soft R only (fix 210's guess); see set-up step 12.
+	bool greet_soft_r_ = false;
+	static bool p3_soft_r_fb() { static const bool v = [] { const char *e = std::getenv("P3_SOFT_R_FB"); return !e || std::atoi(e) != 0; }(); return v; }
+	void b1_reset() { greet_sent_ = false; a2_quiet_at_ = -1; b1_resends_ = 0; b1_soft_ = -1; greet_guess_ = false; greet_skip_p_ = false; greet_soft_r_ = false; fb_[0].alive = fb_[1].alive = false; greet_scan_ = -1; }
 	// The last resort: the caller's letters fit no model (e.g. its T run had begun before we heard
 	// a letter). While it fails our packets its expected level holds for at least 3 cycles (P, P
 	// before its first T, then 5 T per level) and ends at SL2 or SL1, so a sweep of the short

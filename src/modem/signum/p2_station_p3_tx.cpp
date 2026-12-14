@@ -589,6 +589,20 @@ std::vector<int> P2Station::p3_levels_now(int64_t slot, bool *trimmed) const
 	// Our receiver steps down to SL1 every 5 failures after its T, while a sender following the reference unit
 	// stops at SL2 (fix 210's notes): the two never met again (simulator, polar flutter 25 dB, set-up timeout).
 	if (p3_su_neighbour() && state_ == ST_P3SETUP && p3_rx_level_ == 1 && std::find(v.begin(), v.end(), 2) == v.end()) v.push_back(2);
+	// Fix 287 (stall kind 2, 2026-12-14): the caller waiting for the callee's first P3 packet steps its expected level
+	// down on its own count of failed looks (fix 69: P after 2, then T and one lower every 5), and tried only that level
+	// and the one below. The callee steps down only on the letters it reads, and a silent cycle of its own (fix 235's A2
+	// watch) counts as a failure here: under flutter the two parted with the callee ABOVE us, and its packets were never
+	// even tried (simulator, polar flutter, MEASURED from the logs: the callee sending SL5 for 6 cycles while we
+	// tried SL4/SL3 only; paired A/B, 25 dB: 13 such looks in 12 of 70 links, 0 with the fix. Inferred, not shown:
+	// two old stalls whose SL4/SL3 packets decode offline at the right slot, which our looks never did). Now every
+	// level above the one expected, up to the level our B1 answer asked for, is tried too. Receive-only: what we
+	// send is unchanged. P3_SU_ABOVE=0: off.
+	if (p3_su_above() && master_ && state_ == ST_P3SETUP && p3_rx_level_ >= 1) {
+		const int top = std::min(5, letter_level(level_letter(cfg_.p3_level)));
+		for (int l = std::max(2, p3_rx_level_ + 1); l <= top; l++)
+			if (std::find(v.begin(), v.end(), l) == v.end()) v.push_back(l);
+	}
 	static const bool lastlv_off = std::getenv("P3_LASTLV_OFF") != nullptr;   // test: off
 	if (!p3_drift_off() && !lastlv_off && misses_ >= 2 && p3_last_ok_level_ >= 2 && p3_last_ok_level_ <= 6 && std::find(v.begin(), v.end(), p3_last_ok_level_) == v.end())
 		v.push_back(p3_last_ok_level_);
@@ -855,6 +869,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 	bool trimmed = false;
 	const auto lvs = p3_levels_now(slot, &trimmed);
 	if (trimmed) fb_note(0, load_.fb_p3_levels);
+	if (p3_diag()) std::fprintf(stderr, "P3 diag: launch slot %.4f s, state %d, rx level %d, rx shift %.2f Hz, afc %.2f Hz, fsk %.2f Hz (w %.2f)\n", double(slot) / cfg_.fs, int(state_), p3_rx_level_, p3_rx_df_, afc_hz(), fsk_afc_w_ > 0 ? fsk_afc_sum_ / fsk_afc_w_ : 0.0, fsk_afc_w_);
 	// the early timing search, if it was for this slot. Fix 236: per level; a level searched early is
 	// used when the level set is the one searched (as before), or else when the receive shift has not
 	// changed since (the same search on the same audio: before, every level searched again then)

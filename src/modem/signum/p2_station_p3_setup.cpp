@@ -764,6 +764,11 @@ void P2Station::on_p3(int64_t ref, int step)
 				}
 			}
 		}
+		if (r.ok && p3_su_above() && r.hscore >= 2 && r.hscore <= 5 && int(r.hscore) > p3_rx_level_) {   // fix 287
+			log("P3: set-up: the packet came at SL" + std::to_string(int(r.hscore)) + ", above the SL" + std::to_string(p3_rx_level_) +
+			    " we expected (our step-down not taken): now expecting it (fix 287)");
+			p3_rx_level_ = int(r.hscore);
+		}
 		if (r.ok) {
 			misses_ = 0;
 			deliver(r.r.info, p3::level_data_bytes(p3_rx_level_), r.r.info[p3::kDataBytes]);
@@ -1094,6 +1099,7 @@ void P2Station::on_p3(int64_t ref, int step)
 		// than 0.50 / margin 0.50 (RF bench rb8-4: hard 0.67-0.76, soft T 0.36-0.53).
 		if (const char *e = std::getenv("P3_TEST_B1_ANS_MISS")) { static int n = 0; if (n++ < std::atoi(e)) { if (debug_) log("P3: test: B1 answer ignored"); cs = -1; look_soft_cs_ = -1; } }
 		if (const char *e = std::getenv("P3_TEST_B1_FAKE_T")) { static int n = 0; if (n++ < std::atoi(e) && cs < 0) { if (debug_) log("P3: test: soft T made up"); look_soft_cs_ = p2arq::CS_T; look_soft_ = 0.6; look_margin_ = 0.6; } }
+		if (const char *e = std::getenv("P3_TEST_B1_SOFT_R")) { static int n = 0; if (++n == std::atoi(e)) { if (debug_) log("P3: test: this B1 answer read as soft R only"); cs = -1; look_soft_cs_ = p2arq::CS_R; look_soft_ = 0.6; look_margin_ = 0.6; } }   // fix 288's test: look N
 		if (const char *e = std::getenv("P3_TEST_B1_ANS_WEAK")) { static int n = 0; if (n++ < std::atoi(e)) { if (debug_) log("P3: test: B1 answer weak"); cs = -1; look_soft_ = std::min(look_soft_, 0.50); look_margin_ = std::min(look_margin_, 0.50); } }
 		// The caller acknowledges B1 with a speed request (T from the
 		// firmware's own distorted signal; S/P from ours). We only have the
@@ -1144,6 +1150,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			// caller's A2 follows a long cycle later (emulated firmware pair
 			// 30 Hz apart, 2026-10-20) [bb-ext].
 			greet_long_ = cs == p2arq::CS_R && !no_r && p3::long_payload(1) > 0;
+			greet_soft_r_ = guess && cs == p2arq::CS_R;   // fix 288
 			const int64_t slot = ref + cyc;
 			send_greeting(slot);
 			my_start_ = slot;
@@ -1198,6 +1205,26 @@ void P2Station::on_p3(int64_t ref, int step)
 					b1_resends_ = 0; b1_soft_ = -1;
 					queue_words(ref + cyc, my_bk(true), 82);
 					schedule(callee_look_at(my_start_), EV_P3, my_start_, 11);
+				}
+				return;
+			}
+			// Fix 288 (stall kind 2, 2026-12-14): our greeting is the long SL1 packet because the caller's answer to
+			// B1 was read as a soft R only (fix 210), and now the caller sends T, S or P: its set-up episode after a T or
+			// S answer, so the R was a misreading (the letter it sent then was P, its fall-back). Nothing in the step-down
+			// rules below follows an R episode, and our caller never tries the long SL1 packet in set-up: we sent it for
+			// the whole set-up timeout and nothing was delivered (simulator, polar flutter 25 dB, -100 Hz, seed 78039,
+			// MEASURED from the logs: its T missed, its P read as soft R, then P, T, T ... for 60 s, the caller
+			// stepping down to SL1 short and never decoding a packet). Now we leave the long packet and follow the
+			// caller's fall-back from T or S (fix 210's two models, tried in turn). A hard R (the reference unit's
+			// alternation letter) is not touched. P3_SOFT_R_FB=0: off.
+			if (greet_soft_r_ && p3_soft_r_fb() && (cs2 == p2arq::CS_T || cs2 == p2arq::CS_S || cs2 == p2arq::CS_P)) {
+				greet_soft_r_ = false; greet_long_ = false; greet_ep_cs_ = -1; greet_t_run_ = 0; greet_scan_ = -1;
+				fb_start(true, true);
+				log(std::string("P3: the caller sends ") + p2arq::kCsName[cs2] + " after our long greeting on a soft R: the R was misread, now sending at level " + std::to_string(p3_level_) + " (fix 288)");
+				if (!miss()) {
+					send_greeting(ref + cyc);
+					my_start_ = ref + cyc;
+					schedule(callee_look_at(my_start_), EV_P3, my_start_, 12);
 				}
 				return;
 			}

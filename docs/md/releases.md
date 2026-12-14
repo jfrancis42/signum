@@ -3,6 +3,18 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Improved
+
+- **Fewer long silences on a GQTor link under heavy static.** While a look at the other station's audio was still
+  decoding, the reply timer waited for it, up to 12 s, even when that look could not hold the answer (audio from
+  before our own burst, or a burst that had already failed to decode). Now it waits only if the other station has
+  started a new burst since. Simulator, 25 dB, 10 seeds each: silences over 10 s 5 -> 0, NVIS +26 % (9 of 10
+  better), noisy urban +6 %, clean 14 dB unchanged. Receiver-side only: nothing changes on the air.
+  `GQTOR_FRESH=0` restores the old hold. See [GQTor](gqtor.md), "The reply timer waits only for a look that may
+  hold the answer".
+
 ## 2.4.0 (2026-12-14)
 
 ### Improved

@@ -435,6 +435,20 @@ void P2Station::handle(const Event &e)
 					  if (gqtor_hold_base_ < 0) gqtor_hold_base_ = gqtor_snap_base_;
 					  else if (gqtor_snap_base_ != gqtor_hold_base_) decoding = false;
 				  }
+				  // GQTOR_FRESH (2026-12-14, default 6; gqtor_fresh_live): the decode in flight holds the timer only while a
+				  // chirp of the peer's has come since our burst ended (and, bit 4, since the last chirp whose first block was
+				  // wholly in a look and decoded at no rung). Bit 2: a look whose audio began before our burst ended; bit 4: any
+				  // look. Without such a chirp the look cannot hold the answer to our burst: it re-reads older audio or a dead
+				  // burst. Simulator (25 dB, 10 paired seeds, two VM cores a link): the timer's hold in silences over 6 s fell
+				  // 56 -> 7 s, silences over 10 s 5 -> 0; NVIS +26 % (9 of 10 better), noisy urban +6 %, clean 14 dB unchanged
+				  // (it never acted there). GQTOR_FRESH=0: off.
+				  if (decoding && gqtor_tx_end_ > 0 && (((gqtor_fresh_mode() & 2) && gqtor_snap_base_ < gqtor_tx_end_ - samples(0.2)) || (gqtor_fresh_mode() & 4))) {
+					  if (gqtor_fresh_live() < 0 && gqtor_fresh_ok_) {
+						  decoding = false;
+						  log(std::string("[gqtor] fresh: reply timer not held by a look ") + (gqtor_snap_base_ < gqtor_tx_end_ - samples(0.2) ? "at audio from before our burst" : "at a dead burst")
+						      + " (no new chirp of the peer's since " + std::to_string(double(gqtor_fresh_scan_tx_) / cfg_.fs).substr(0, 7) + " s)");
+					  }
+				  }
 				  const bool busy = gqtor_channel_busy() || decoding;
 				  static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
 				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " floor " + std::to_string(gqtor_cs_floor_) + " defers " + std::to_string(gqtor_cs_defer_));
@@ -849,7 +863,7 @@ void P2Station::disconnect_quiet()
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
 	gqtor_qrt_tries_ = 0; gqtor_qrt_acking_ = gqtor_qrt_confirmed_ = false;   // the acknowledged QRT
 	gqtor_owed_ = false; gqtor_lnak_until_ = 0; gqtor_tx_ack_ = 0; gqtor_tx_adv_ = 0; gqtor_tx_data_ = false;
-	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;
+	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_dead_chirp_ = -1; gqtor_fresh_scan_tx_ = -1; gqtor_fresh_chirp_ = -1; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;
 	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
 	gqtor_clean_run_ = 0; gqtor_retx_ = 0; gqtor_acked_bytes_ = 0;
 	gqtor_floor_fails_ = 0; gqtor_floor_fail_at_ = 0; gqtor_ackup_run_ = gqtor_ackup_need_ = gqtor_ackup_ok_ = 0; gqtor_ackup_probe_ = false; gqtor_short_ack_at_ = 0;

@@ -652,6 +652,9 @@ void P2Station::gqtor_ack_rung_fix()
 // and sends one rung lower (repeatedly) while that rung's rate times its frame success beats the chosen rung's by 10 %.
 // A rung below with too few frames on record is assumed to get half of the chosen rung's losses through. Sender only,
 // nothing on the air changes; it never moves into the M-FSK floor (that stays with the advice and the watchdog).
+// A/B (=1, simulator, 25 dB, 7-8 paired seeds, VM load 30-70): residential +49 % (5/7), polar flutter +43 % (5/7),
+// noisy urban +16 % (5/8), clean 25 +2 %, NVIS -20 % (2/7: the guess for a rung below with no record, and lost or late
+// acks counted as lost frames, stepped SL7 down to SL6, which carries less there). =2 not measured cleanly (load). Off.
 static int gp_mode() { static const int m = [] { const char *e = std::getenv("GQTOR_GOODPUT"); return e ? std::atoi(e) : 0; }(); return m; }
 static bool gp_on() { return gp_mode() != 0; }
 static double gp_hl() { static const double h = [] { const char *e = std::getenv("GQTOR_GP_HL"); return e ? std::max(1.0, std::atof(e)) : 30.0; }(); return h; }

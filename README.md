@@ -546,6 +546,14 @@ affiliated with or supported by him.
   2.3.0 moves about twice what 2.2.0 did. What is left is mostly decode
   time on looks that find nothing, and failed OFDM rung searches.
   Work continues.
+- **The GQTor rung controller (default since 2.4.0) is untested on
+  the air.** It was chosen on simulator results only. If a link picks
+  levels badly, `GQTOR_CTRL=0` brings back the earlier rules; please
+  report it.
+- **The IC-7300 keys on RTS when USB SEND = RTS.** Any program that
+  opens the radio's serial port (gpsd, a second rigctld, a USB
+  re-plug) can key the transmitter. Set USB SEND to OFF and key over
+  CAT (`--ptt civ:`); see the [IC-7300 chapter](docs/md/radio-ic7300.md).
 - **The M-FSK floor changed in 2.3.0.** A 2.2.0 station cannot decode a
   2.3.0 station's MF1–MF5 blocks, and the other way round: both ends need
   2.3.0, or `GQTOR_MFSK_NB=0` on the newer end.

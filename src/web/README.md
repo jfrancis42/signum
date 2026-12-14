@@ -102,7 +102,7 @@ points U+0000-U+00FF to one byte each; send text the same way).
 | `error` | `id`, `error` | a request not understood, or not logged in |
 | `pong` | `id` | per `ping` |
 | `waterfall_info` | `id`, `on`, `rate`, `bin_hz` (9.375), `bins` (427), `db0` (-127.5), `db_step` (0.5) | per `waterfall` |
-| `waterfall` | `t`, `tx`, `lo`, `hi`, `afc`, `row` (base64, one byte per bin from 0 Hz; level `db0 + byte * db_step` dBFS) | to clients that asked, `rate` rows a second |
+| `waterfall` | `t`, `tx` (true: the row is our own transmit audio, sent while we are keyed), `lo`, `hi`, `afc`, `row` (base64, one byte per bin from 0 Hz; level `db0 + byte * db_step` dBFS) | to clients that asked, `rate` rows a second |
 | `links` | `id`, `kept` (true), `links`: [{id, start, end (unix s), open, call, role, modem, plevel, level_max, level_last, rx_bytes, tx_bytes}] | per `links`: this run's links, newest first (not kept across runs) |
 | `about` | `id`, `version`, `built` | per `about` |
 | `link_status` | `id`, `link` (see the request) | per `link_status` |

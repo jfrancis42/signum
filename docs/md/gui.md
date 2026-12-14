@@ -251,8 +251,10 @@ It also stops a call in progress. With no link and no call it does nothing.
   program, which overrides the Configure tab's Encryption setting for that link (its tooltip says so).
 - **Waterfall · receive audio:** what the modem hears. **Span** (0-4000,
   300-2700 or 1000-2000 Hz), **Range** (20-90 dB of contrast), **Speed**
-  (slow, normal, fast). The station's two FSK tones are marked; a red mark
-  at the left edge shows rows heard while we were transmitting.
+  (slow, normal, fast). The station's two FSK tones are marked. While we
+  transmit, the waterfall shows our own transmitted audio (scaled to its own
+  peak, so you see the signal's shape) instead of the black of a receiver the
+  radio mutes; a red mark at the left edge marks those rows.
   **Listen** streams the received audio to this browser (Opus) so you can
   hear the band from anywhere the GUI reaches — press it once to start, again
   to stop. Nothing is sent until you do, and the decoder is built into the

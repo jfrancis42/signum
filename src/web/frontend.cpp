@@ -170,6 +170,7 @@ public:
 	double settings_t = 0;
 	wfall::Waterfall wf{10};
 	int wf_n = 0;
+	int wf_tx_tail = 0;     // samples of TX rows still to come after our audio ended (audio())
 	signum::OpusTap opus;
 	int rxaudio_n = 0;
 	double tone_lo = 1400, tone_hi = 1600, afc = 0;
@@ -215,7 +216,7 @@ public:
 		c.on_monitor([this](const std::string &who, const std::string &text) {
 			ws.post("monitor", "{\"type\":\"monitor\",\"t\":" + num(now_s()) + ",\"who\":" + jsonm::quote(who) + ",\"text\":" + jsonm::quote(text) + "}");
 		});
-		c.on_audio([this](const int16_t *rxs, const int16_t *, size_t n) { audio(rxs, n); });
+		c.on_audio([this](const int16_t *rxs, const int16_t *txs, size_t n) { audio(rxs, txs, n); });
 		// native chat (the Chat tab): histories under $XDG_STATE_HOME/signum/chat (or ~/.local/state/...).
 		{
 			const char *xs = std::getenv("XDG_STATE_HOME"), *h = std::getenv("HOME");
@@ -416,7 +417,7 @@ private:
 		if (log_ring.size() > 500) log_ring.pop_front();
 		ws.post("log", j);
 	}
-	void audio(const int16_t *rxs, size_t n)
+	void audio(const int16_t *rxs, const int16_t *txs, size_t n)
 	{
 		if ((wf_n <= 0 && rxaudio_n <= 0) || !rxs) return;
 		if (rxaudio_n > 0 && opus.ok())
@@ -425,11 +426,21 @@ private:
 				for (auto &kv : cl) if (kv.second.rxaudio) ws.post_bytes(kv.first, bytes);
 			});
 		if (wf_n <= 0) return;
+		// While we transmit, the waterfall shows what we send (owner, 2026-12-14: not the black of a receiver the
+		// radio mutes while keyed): the TX audio when keyed or when this block carries any (the key state reaches
+		// us a little late), else the receive audio. Such rows are marked "tx".
+		// After the TX audio ends, TX rows go on for one analysis frame (kN samples, ~0.1 s), so that the rows whose
+		// window still holds the end of our burst are scaled as ours, not as receive rows (where they showed white).
+		bool txa = false;
+		if (txs) { if (ptt) txa = true; else for (size_t i = 0; i < n && !txa; i++) txa = txs[i] != 0; }
+		if (txa) wf_tx_tail = wfall::Waterfall::kN;
+		else if (txs && wf_tx_tail > 0) { txa = true; wf_tx_tail -= int(n); }
+		const int16_t *src = txa ? txs : rxs;
 		for (size_t i = 0; i < n; i++) {
-			if (!wf.put(rxs[i])) continue;
+			if (!wf.put(src[i])) continue;
 			char hd[200];
 			std::snprintf(hd, sizeof hd, "{\"type\":\"waterfall\",\"t\":%.2f,\"tx\":%s,\"lo\":%.0f,\"hi\":%.0f,\"afc\":%.1f,\"row\":\"",
-			              now_s(), ptt ? "true" : "false", tone_lo, tone_hi, afc);
+			              now_s(), ptt || txa ? "true" : "false", tone_lo, tone_hi, afc);
 			const std::string j = hd + wfall::Waterfall::base64(wf.row(), wfall::Waterfall::kBins) + "\"}";
 			for (auto &kv : cl) if (kv.second.wf) ws.post("", j, kv.first);
 		}

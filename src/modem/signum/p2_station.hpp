@@ -501,6 +501,7 @@ public:
 	int64_t gqtor_chirp_hold_at_ = -1;         // GQTOR_CHIRP_HOLD: a reply held for a chirp in audio not yet looked at (that chirp)
 	int64_t gqtor_chirp_hold_since_ = 0;       // when that hold began
 	int64_t gqtor_looked_to_ = 0;              // the end of the last finished look's window (raw_ index)
+	bool gqtor_look_empty_ = false;            // that look decoded no block (GQTOR_LOOK_STEP)
 	int64_t gqtor_unread_chirp();              // the peer's chirp in the audio not yet looked at (raw_ index), -1 if none
 	// A decoded OFDM data/ping frame of the peer's: note where its burst ends (block_end: the block's last sample)
 	void gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int pilotP, int64_t block_end);

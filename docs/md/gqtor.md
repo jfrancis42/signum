@@ -1515,6 +1515,84 @@ All of these are switches, off by default; the measurements are in `wip/` (not p
   two blocks at every wrong level, and the decode time cost more than it saved. The existing
   `GQTOR_LENIENT2=1` (only the advised level as well) was −19 % on noisy urban, ±0 on clean. The code was removed.
 
+### The rung controller (`GQTOR_CTRL=1`, experimental, off by default; 2026-12-13)
+
+The level choice above grew rule by rule: follow the receiver's advice, probe one level up after three clean
+bursts, cap the level after an unacknowledged burst, hold out of the M-FSK floor in three places, reset to the
+floor after 25 s without progress, and a dozen measured-and-rejected variants. Each was measured alone. One lost
+burst is charged several times (the sender's cap, the receiver's advice step, the burst length, later the
+watchdog), a lost acknowledgement is charged to the data level as if the data had been lost, and the advice is
+read from the blocks that survived, so it names a level that loses most of its frames on channels that lose
+blocks at a good S/N.
+
+`GQTOR_CTRL=1` replaces those rules, for the station that is sending data, with one model and one rule. Nothing
+changes on the air; both ends should run it (the receiving end then leaves its advice a plain measurement).
+
+- **A record per level**: of each data burst that got something through, the share of its frames the peer holds
+  (from the acknowledgement and the selective-repeat report). Bursts are the unit, not frames: the frames of a
+  burst share its fade or its crash. The record is forgotten with a half-life of 180 s (`GQTOR_CTRL_HL`).
+- **A prior for every level**, so none is ever guessed: the peer's advice says the channel clears that level's
+  need plus the 2 dB advice margin; the need table then gives each level's chance (0.92 at the advised level,
+  about 0.2 one level up across a 3 dB step, 0.98 below). The prior weighs as much as one burst. A level with no
+  record of its own is not expected to do better than a tried level below it, nor worse than a tried one above.
+- **Whole-burst losses are kept apart.** A burst of which nothing got through (no reply, or a reply that holds
+  none of it) is mostly a collision, a static crash on the chirp, a lost acknowledgement or a receiver behind the
+  air, and those do not depend on the level. Their rate is measured per class of level (OFDM, M-FSK), and the
+  level is charged only the share of the loss that, by Bayes' rule, is the level's own: about 0.6 of a burst on a
+  clean link, 0.2 under heavy static, 0.9 for a level already in doubt. From the second such loss in a row the old
+  successes at that level and above are discounted.
+- **Is the OFDM path there at all?** A belief, moved by each silent OFDM burst (by the measured burst-loss rate)
+  and reset by a reply. On a clean link four silent bursts put it above 0.95; under heavy static, where silence is
+  common, about ten. This is the watchdog's question, answered from what the link has measured.
+- **One rule**: every data burst goes at the level with the highest expected goodput: chance of success, times
+  the bytes a burst carries, over the whole exchange (burst, acknowledgement, turnaround, and the time a lost burst
+  costs). The level in use keeps a 20 % advantage (a change re-cuts the frames, and the estimates are noisy).
+- **The M-FSK floor** is scored by the same rule, with its long exchanges counted, but the link leaves OFDM for it
+  only when the OFDM path is believed down (0.9) or the peer itself advises a floor level, and the floor carries
+  half as much again as the best OFDM level. The plain rule was measured and was wrong: a link under static
+  starts with a few bursts lost to crashes, the lowest OFDM level and MF5 carry about the same, and at the floor
+  the advice says nothing about the faster levels, so a floor chosen on those few bursts was never unlearned
+  (noisy urban 25 dB: 84 % of the airtime on the floor). The way back is a probe of the lowest OFDM level every
+  30 s (doubling with each failure) while the peer advises OFDM.
+- **Probing upward is a priced, bounded cost**: while the level in use delivers (0.85 or better), one burst of at
+  most 2 s goes one level up, at most every 30 s, the interval doubling with each probe that fails (to 480 s;
+  at the floor levels every 8 exchanges, doubling likewise);
+  one that gets half its frames through is repeated at full length up to three times, and by then the record
+  carries the level or it does not. The first burst at any faster level with no record is short in the same way.
+  Nothing probes downward: an untried lower level has its prior, and is tried
+  when the level in use stops paying.
+
+What it turns off while on: the advice-follow / probe / loss-cap / `GQTOR_GOODPUT` choice for data bursts, the
+"once more before the floor" and static-hold rules of the sender, `GQTOR_LOSSADV` and (for a peer that is sending
+data) the advice step-down on an undecoded burst at the receiver. The watchdog stays, changed: the reset to the
+floor comes after 75 s without progress, not 25; before that, an expiry with no burst of ours in the last 15 s
+only resends, at the level the model picks. That resend matters: under static the sender is at times left
+waiting with no reply timer running (12-19 s gaps between 3 s bursts in the old logic, simulator, noisy urban and
+NVIS at 25 dB), and it is the watchdog that restarts it. That stall is a fault of its own, not yet found.
+Not covered yet: the level of the acknowledging end's replies (still the
+old advice loop), the burst length, and the receive-timing rules. Ideas: rate choice by measured delivery
+(SampleRate, Minstrel), telling collision loss from channel loss (the loss-differentiation line of 802.11 rate
+control), change-point detection; the implementation is our own.
+
+Measured 2026-12-13 (simulator, 60,000 characters, 200 s, paired seeds 2801-2810, old logic and `GQTOR_CTRL=1`
+interleaved in one batch, three jobs at a time, build VM load 3-21; characters per minute delivered):
+
+| Channel | Pairs | Old logic | `GQTOR_CTRL=1` | Difference | Seeds better | Floor resets per link |
+|---|---|---|---|---|---|---|
+| clean 3 dB | 6 | 2,290 | 4,054 | +1,765 ± 343 (+77 %) | 6/6 | 1.17 → 0 |
+| clean 14 dB | 6 | 38,491 | 41,780 | +3,290 ± 126 (+9 %) | 6/6 | 0 → 0 |
+| clean 25 dB | 6 | 74,578 | 77,164 | +2,586 ± 2,305 (+3 %) | 5/6 | 0 → 0 |
+| residential 25 dB | 10 | 11,607 | 15,708 | +4,102 ± 1,160 (+35 %) | 8/10 | 0.30 → 0 |
+| noisy urban 25 dB | 10 | 3,212 | 3,862 | +650 ± 806 (+20 %) | 7/10 | 1.30 → 0 |
+| polar flutter 25 dB | 10 | 16,872 | 23,056 | +6,184 ± 2,267 (+37 %) | 9/10 | 0.40 → 0 |
+| NVIS 25 dB | 10 | 3,455 | 5,196 | +1,741 ± 673 (+50 %) | 7/10 | 0.90 → 0.40 |
+
+No channel loses on the mean; noisy urban is within its spread (one seed 6,473 → 1,250). Share of the data
+airtime on the M-FSK floor: noisy urban 21 % → 2 %, NVIS 12 % → 3 %, polar flutter 5 % → 0. It stays off: one
+batch, one simulator, no radio; three earlier versions of the same controller lost noisy urban badly (to -80 %)
+through the floor rule and the watchdog, so the result depends on those two details and wants a second,
+independent batch and a bench test before it is believed.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

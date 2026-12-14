@@ -869,20 +869,26 @@ int P2Station::gqtor_ctrl_pick()
 	if (cur < ids.size() && score[best] <= 1.2 * score[cur]) best = cur;   // hysteresis: a rung change re-cuts the frames, and the estimates are noisy
 	// Exploring upward: a short burst one rung up while the rung in use delivers, at most every 30 s x 2^fails
 	// (every 8 of the probed rung's exchanges where those are longer than 30 s: the floor rungs).
-	if (gqtor_probe_on() && !cfg_.gqtor_chat && best + 1 < ids.size()) {
-		const int u = ids[best + 1];
+	// From a floor rung while the peer advises an OFDM rung, the probe goes to the lowest OFDM rung, every 30 s x
+	// 2^fails, whatever the floor rung's own record: the floor learns nothing about OFDM by itself, and without this
+	// it was a trap (noisy urban 25 dB: 84 % of the data airtime at MF4/MF5, 725 cpm against 3,612).
+	size_t ui = best + 1; bool exitp = false;
+	if (ctrl_fsk(ids[best]) && gqtor_peer_advice_ != 0 && !ctrl_fsk(gqtor_peer_advice_))
+		for (size_t i = best + 1; i < ids.size(); i++) if (!ctrl_fsk(ids[i])) { ui = i; exitp = true; break; }
+	if (gqtor_probe_on() && !cfg_.gqtor_chat && ui < ids.size()) {
+		const int u = ids[ui];
 		GqCtrl &g = gqtor_ctrl_[size_t(u)];
 		const auto *ru = signum::gqtor::rung_snr(u);
 		const bool adv_ok = gqtor_peer_advice_ != 0 && signum::gqtor::rung_index(gqtor_peer_advice_) >= signum::gqtor::rung_index(u);
 		if (adv_ok) g.fails = 0;                         // the advice has caught up: an old failure is no longer the question
-		const double every = std::max(30.0, 8.0 * gqtor_ctrl_cycle_[size_t(u)]) * double(1 << std::min(g.fails, 4));
+		const double every = (exitp ? 30.0 : std::max(30.0, 8.0 * gqtor_ctrl_cycle_[size_t(u)])) * double(1 << std::min(g.fails, 4));
 		const bool due = gqtor_ctrl_again_ == u || g.tried == 0 || n_ - g.tried >= samples(every);
-		if (ru && ru->need_db < 90 && gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85 && due) {
+		if (ru && ru->need_db < 90 && due && (exitp ? gqtor_ctrl_[size_t(ids[best])].n >= 1.0 : gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85)) {
 			const int body = gqtor_fr_.frame_body(u, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
 			if (gqtor_ctrl_again_ != u) g.again = 0;
 			gqtor_ctrl_probe_ = u; g.tried = n_;
 			gqtor_ctrl_wcap_ = (gqtor_ctrl_again_ == u || ctrl_fsk(u)) ? 0 : std::max(1, int(samples(2.0) / std::max(1, body)));
-			if (u != gqtor_mode_) { char b[200]; std::snprintf(b, sizeof b, "[gqtor] ctrl: rung %d delivers (p %.2f): probing rung %d (p %.2f, %d failed, next in %.0f s)", ids[best], p[best], u, p[best + 1], g.fails, every); log(b); }
+			if (u != gqtor_mode_) { char b[200]; std::snprintf(b, sizeof b, "[gqtor] ctrl: rung %d delivers (p %.2f): probing rung %d (p %.2f, %d failed, next in %.0f s)", ids[best], p[best], u, p[ui], g.fails, every); log(b); }
 			return u;
 		}
 	}
@@ -922,7 +928,7 @@ void P2Station::gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool 
 		// at a floor rung, a reply that advises an OFDM rung is the receiver's measurement that OFDM will carry
 		// (down to 0.2 at once, then halved by each further one)
 		else if (held > 0 && gqtor_peer_advice_ != 0 && !ctrl_fsk(gqtor_peer_advice_) && signum::gqtor::mode(gqtor_peer_advice_)) gqtor_ctrl_down_ = std::max(kCtrlHazard, std::min(0.2, 0.5 * gqtor_ctrl_down_));
-	} else if (!c) gqtor_ctrl_down_ = std::min(0.995, gqtor_ctrl_down_ / (gqtor_ctrl_down_ + (1.0 - gqtor_ctrl_down_) * E));
+	} else if (!c) gqtor_ctrl_down_ = std::min(0.995, gqtor_ctrl_down_ / (gqtor_ctrl_down_ + (1.0 - gqtor_ctrl_down_) * std::max(E, 0.3)));   // (never faster than a 0.3 loss rate allows: early in a link the rate is not known)
 	if (fail) {
 		// A whole burst lost (silence, or a reply holding none of it): the class's burst-loss rate counts it, and the
 		// rung is charged the posterior share that the rung, not a crash or a collision, was the cause.

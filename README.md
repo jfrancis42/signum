@@ -79,21 +79,21 @@ kHz), each on a short wire antenna, an IC-7300 at minimum power and
 an FT-817 at its lowest setting. But they are genuinely over the air:
 real transmitters, real receivers, real AGC, no cables or attenuators
 between the stations. Each test sent 200 lines of text over a GQTor
-link set up by a direct call, two runs of each:
+link set up by a direct call, four runs of each:
 
 | Text | Direction | Characters | Time | Rate | Highest level | 2.1.0 (12-11) |
 |---|---|---|---|---|---|---|
-| Random characters | IC-7300 → FT-817 | 18,101 | 42 s, 42 s | ≈25,800 characters/min | SL10 | ≈21,000–23,400 |
-| English (the GPL-3 text) | IC-7300 → FT-817 | 17,477 | 30 s, 28 s | ≈35,000–37,500 characters/min | SL10 | ≈44,200 |
-| Random characters | FT-817 → IC-7300 | 18,101 | 60 s, 63 s | ≈17,200–18,100 characters/min | SL9 | ≈15,300 |
-| English (the GPL-3 text) | FT-817 → IC-7300 | 17,477 | 39 s, 56 s | ≈18,700–26,800 characters/min | SL8–SL9 | ≈31,200 |
+| Random characters | IC-7300 → FT-817 | 18,101 | 42–55 s (three of four 42 s) | ≈19,700–25,900 characters/min | SL10 | ≈21,000–23,400 |
+| English (the GPL-3 text) | IC-7300 → FT-817 | 17,477 | 28–31 s | ≈33,800–37,500 characters/min | SL10 | ≈44,200 |
+| Random characters | FT-817 → IC-7300 | 18,101 | 60–96 s (three of four 60–63 s) | ≈11,300–18,100 characters/min | SL9 | ≈15,300 |
+| English (the GPL-3 text) | FT-817 → IC-7300 | 17,477 | 39–56 s (three of four 39–40 s) | ≈18,700–26,800 characters/min | SL8–SL9 | ≈31,200 |
 
-Every line arrived intact in all eight runs. English moves faster than
+Every line arrived intact in all sixteen runs. English moves faster than
 random text because GQTor compresses it. The rates run from the first
 line sent to the last line received, to the nearest second, so the
 short English runs are only good to about ±5 % each, and run-to-run
-spread on this bench is larger than that (39 s against 56 s for the
-same text). Against 2.1.0, random text is about 10–20 % faster in both
+spread on this bench is larger than that (one run in four took up to
+50 % longer). Against 2.1.0, random text is about 10–20 % faster in both
 directions and English is slower; the 2.1.0 English figures are one
 run each, and that bench was set up differently (the two radios were
 on two computers and the FT-817's signal reached the IC-7300 only about

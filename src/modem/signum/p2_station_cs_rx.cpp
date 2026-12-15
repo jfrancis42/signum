@@ -55,10 +55,8 @@ auto P2Station::cs_pred(int64_t exp, int k) -> CsPred
 	CsTrk &T = cstk_[k];
 	p.trk = k;
 	if (exp != T.last_exp) { T.last_exp = exp; T.calls++; }
-	// long cycles: off by default (fix 72: better detection, no throughput gain;
-	// P2_LONGTRACK=1 turns it on)
-	static const bool long_on = std::getenv("P2_LONGTRACK") != nullptr;
-	if (!T.ok || std::getenv("P2_NO_CSTRACK") || (k == 1 && !long_on)) return p;
+	// long cycles: no prediction (fix 72: better detection, no throughput gain)
+	if (!T.ok || std::getenv("P2_NO_CSTRACK") || k == 1) return p;
 	p.ok = true;
 	const double lead = double(exp) + T.dt + T.lead, lag = lead + T.stag;
 	p.c[0][0] = lead; p.c[0][1] = lag;               // swap 0: the low carrier leads
@@ -150,7 +148,7 @@ auto P2Station::classify_reply(int64_t exp, bool want_bk, const Snap *sp, double
 					return r;
 				}
 			}
-			if (cs_soft_ok(r) && !std::getenv("P2_CS_NO_CROSS")) {
+			if (cs_soft_ok(r)) {
 				// Fix 169 (E93 check): the tracked look reads the 21 steps at the
 				// predicted word positions only, so a control signal a pulse or two
 				// off the track is read there as another letter at soft 0.50-0.56,
@@ -160,7 +158,7 @@ auto P2Station::classify_reply(int64_t exp, bool want_bk, const Snap *sp, double
 				// word position) reads such a burst right. When it reads another
 				// letter clearly (hard >= 0.8, or soft >= 0.55 with margin >= 0.30),
 				// the letter is doubtful: nothing heard (we repeat; repeating is
-				// safe, a wrong acknowledgement loses a packet). P2_CS_NO_CROSS: off.
+				// safe, a wrong acknowledgement loses a packet).
 				const Demod dx = demod_cs(from, to, 26, sp, nullptr, afc);
 				if (dx.ok) {
 					int hc = -1, sc = -1; double hs = 0, sb = -2, s2 = -2;
@@ -188,7 +186,7 @@ auto P2Station::classify_reply(int64_t exp, bool want_bk, const Snap *sp, double
 				// (soft 0.99 -> 0.45 every ~22 s), and the caller's break-in and packets
 				// after it were looked for in the wrong place. A free demodulation measures
 				// where the carriers are; within half a pulse it moves the track.
-				if (!std::getenv("P2_CSTRACK_STILL")) {
+				{
 					const Demod df = demod_cs(from, to, 26, sp, nullptr, afc);
 					const double dc = df.ok ? 0.5 * ((df.c[0] - pred.c[sw][0]) + (df.c[1] - pred.c[sw][1])) : 1e9;
 					if (std::fabs(dc) < 0.5 * T_) { r.start += dc; r.hc[0] = df.c[0]; r.hc[1] = df.c[1]; r.has_hc = true; }
@@ -367,9 +365,7 @@ void P2Station::heard_cs(int64_t exp, const Snap *sp, double afc, int64_t heard,
 
 int64_t P2Station::p3_tx_earliest(int64_t slot) const
 {
-	static const bool old = std::getenv("P3_LOOK_LEAD_OLD") != nullptr;
 	int64_t e = slot - int64_t(std::lround(p2::preroll(cfg_.fs)));
-	if (old) return e;
 	for (int lv = 2; lv <= 6; lv++) {               // (the next level is not known at a break-in's or B1's look: all of them)
 		int64_t st; double ld;
 		const bool lng = p3_long_ && lv == p3_level_ && p3::long_payload(lv) > 0;
@@ -459,7 +455,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 			if (!master_ && !p3_) { const int64_t d = bk_data_shift(); next_start_ += d; grid_ += d; }   // fix 201
 			log("break-in acknowledged, now sending");
 			build_packet(true);
-		} else if ((cs == p2arq::CS_Q || cs == p2arq::CS_T) && !master_ && !p3_ && !std::getenv("P2_BK_AT_OLD") && !std::getenv("P2_TEST_BK_REPEAT")) {
+		} else if ((cs == p2arq::CS_Q || cs == p2arq::CS_T) && !master_ && !p3_ && !std::getenv("P2_TEST_BK_REPEAT")) {
 			// Fix 215: Q (or T) to our break-in: the caller has taken it and its data did not decode
 			// (the reference unit: Q until the break-in's data, counter 0, has come in; then P;
 			// fix 201). It now reads us as its sender, in the window of our packets
@@ -483,7 +479,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 			if (++misses_ > cfg_.timeout_cycles) { disconnect("timeout"); return; }
 			if (cs == p2arq::CS_T && level_ > 1) { level_--; log("break-in: speed down to level " + std::to_string(level_)); }
 			if (bk_lattice_ >= 0) bk_lattice_ += samples(cyc_s());
-			if (!master_ && !p3_ && !std::getenv("P2_BK_AT_OLD")) send_bk(ref + samples(cyc_s()) + samples(bk_rel_s()));   // fix 215: in the same place
+			if (!master_ && !p3_) send_bk(ref + samples(cyc_s()) + samples(bk_rel_s()));   // fix 215: in the same place
 			else send_bk(ref + samples(cyc_s()));
 			schedule(bk_check_at(ref + samples(cyc_s())), EV_REPLY, ref + samples(cyc_s()), 2);
 		}
@@ -544,9 +540,8 @@ void P2Station::on_reply(int64_t ref, int arg)
 	}
 	if (kind == 1 && cs != p2arq::CS_NONE && !cj_moved) {
 		// Fix 217: in P2 the reading is the control signal's energy onset (cs_onset).
-		static const bool onset_off = std::getenv("P2_LONG_ONSET") && std::atoi(std::getenv("P2_LONG_ONSET")) == 0;
 		double on = 0;
-		if (p3_ || onset_off) long_follow(start - double(ref) + tsh, p3_ || long_read_good(rr));
+		if (p3_) long_follow(start - double(ref) + tsh, p3_ || long_read_good(rr));
 		else if (cs_onset(start, on)) { long_onset_mode_ = true; long_follow(on - double(ref) + tsh, long_read_good(rr)); }
 		else long_follow(start - double(ref) - long_onset_lag_ + tsh, false);
 	}
@@ -570,7 +565,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		// panicked (KB0TNG, 20 m, 2026-10-17 10:32: R to our QRT packet,
 		// then nothing). A peer that did not decode the end packet asks for
 		// it again, which is not silence.
-		if (qrt_end_sent_ && misses_ + 1 >= kQrtEndSilent && !std::getenv("P2_QRT_WAIT")) { disconnect("QRT: end packet unanswered, peer silent"); return; }
+		if (qrt_end_sent_ && misses_ + 1 >= kQrtEndSilent) { disconnect("QRT: end packet unanswered, peer silent"); return; }
 		if (++misses_ > cfg_.timeout_cycles) { disconnect("timeout"); return; }
 		transmit_pending();
 		return;

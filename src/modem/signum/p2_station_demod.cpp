@@ -20,9 +20,8 @@ void P2Station::send_cs(int cs, int64_t start)
 		if (q) cs = int(q - p2arq::kCsName);
 	}
 	// Fix 203: an answer whose time passed more than 20 ms ago is not sent (it would go out at
-	// once, at no time the sender listens). P2_SEND_PAST_CS=1: as before (test).
-	static const bool past_ok = std::getenv("P2_SEND_PAST_CS") != nullptr;
-	if (!p3_ && !past_ok && start < n_ - samples(0.02)) {
+	// once, at no time the sender listens).
+	if (!p3_ && start < n_ - samples(0.02)) {
 		log(std::string("send CS ") + p2arq::kCsName[cs] + ": its time passed " + std::to_string(double(n_ - start) / cfg_.fs * 1000.0) + " ms ago, not sent");
 		last_tx_cs_ = cs;
 		psk_swap_ = !psk_swap_;
@@ -130,10 +129,9 @@ auto P2Station::demod(int64_t from, int64_t to, int npulses, const Snap *sp, con
 
 double P2Station::cs_shift_hz(double afc) const
 {
-	static const bool off2 = std::getenv("P2_CS_NO_DEMOD_AFC") != nullptr, off3 = std::getenv("P3_CS_NO_DEMOD_AFC") != nullptr;
 	static const double mn = std::getenv("P2_CS_AFC_MIN") ? std::atof(std::getenv("P2_CS_AFC_MIN")) : 1.0;
 	const double hz = afc * kAfcHzPerUnit;
-	return (!(p3_ ? off3 : off2) && std::fabs(hz) > mn) ? hz : 0.0;
+	return std::fabs(hz) > mn ? hz : 0.0;
 }
 
 auto P2Station::demod_cs(int64_t from, int64_t to, int npulses, const Snap *sp, const double *cc, double afc) const -> Demod
@@ -148,13 +146,11 @@ auto P2Station::demod_cs(int64_t from, int64_t to, int npulses, const Snap *sp, 
 	return d;
 }
 
-auto P2Station::slipped(const Demod &d, int v, int64_t from, int64_t to, int npulses, const Snap *sp) const -> Demod
+auto P2Station::slipped(const Demod &d, int v, int64_t /*from*/, int64_t /*to*/, int /*npulses*/, const Snap * /*sp*/) const -> Demod
 {
 	const int e = d.c[0] <= d.c[1] ? 0 : 1;
 	double c2[2] = {d.c[0], d.c[1]};
 	if (v == 0) c2[e] += T_; else c2[1 - e] -= T_;
-	static const bool redemod = std::getenv("P2_SLIP_REDEMOD") != nullptr;
-	if (redemod) return demod(from, to, npulses, sp, c2);   // (test; nominal tones)
 	Demod d2 = d;
 	d2.c[0] = c2[0]; d2.c[1] = c2[1];
 	d2.start = std::min(c2[0], c2[1]) - nw_ / 2.0;
@@ -248,7 +244,7 @@ int P2Station::find_psk_cs_apply(int64_t exp, ReplyRx r, double &start, int trac
 		if (on) { if (state_ != ST_P3SETUP) afc_update(r.bias, 8.0); cs = r.cs; }
 		else if (debug_) log("cs: hard detection off the track, not taken");
 	} else if (cs_soft_ok(r)) { cs_track(r, true); cs = r.soft_cs; start = r.soft_start; }
-	else if (!track && r.soft_cs >= 0 && r.soft >= 0.55 && r.margin >= 0.40 && !std::getenv("P2_NO_CSPAIR")) {
+	else if (!track && r.soft_cs >= 0 && r.soft >= 0.55 && r.margin >= 0.40) {
 		// Fix 68: an untracked look (P3 set-up, changeovers) takes a soft
 		// letter only when the previous look gave the same one (single looks:
 		// ~1 % wrong, 1e-4 false in noise; the answer repeats every cycle
@@ -316,17 +312,14 @@ void P2Station::shift_cached(std::vector<float> &x, double df, double fs, int64_
 
 double P2Station::bk_rel_s() const
 {
-	static const bool old = std::getenv("P2_BK_AT_OLD") != nullptr;
 	static const double tsh = std::getenv("P2_TEST_BK_SHIFT_MS") ? std::atof(std::getenv("P2_TEST_BK_SHIFT_MS")) / 1000.0 : 0.0;
 	if (master_) return cfg_.master_bk_adjust_s;
-	if (old) return cfg_.callee_bk_adjust_s + tsh;
 	return cs_ref_s() + kBkAfterCs + tsh;
 }
 
 int64_t P2Station::bk_data_shift()
 {
 	if (const char *e = std::getenv("P2_DATA_SHIFT_MS")) { log(std::string("test: our packets after the break-in at ") + e + " ms"); return samples(std::atof(e) / 1000.0); }
-	if (std::getenv("P2_BK_DATA_OLD")) return 0;
 	static const double lead = std::getenv("P2_BK_DATA_LEAD_MS") ? std::atof(std::getenv("P2_BK_DATA_LEAD_MS")) / 1000.0 : kBkDataLead;
 	const double s = -(lead + double(cfg_.rt_latency_s) + double(cfg_.reply_adjust_s));
 	if (debug_) log("our packets after the break-in " + std::to_string(s * 1000.0) + " ms from the reply lattice (fix 201)");
@@ -337,7 +330,6 @@ int64_t P2Station::reply_check_at(int64_t ref, bool lng) const
 {
 	const int64_t usual = ref + (lng ? samples(lcyc_s() - cyc_s()) : 0) + reply_delay_theirs() + samples(0.30);
 	if (p3_) {
-		static const bool old = std::getenv("P3_DATA_LOOK_OLD") != nullptr;
 		const int64_t cap = p3_look_deadline(ref + samples(lng ? lcyc_s() : cyc_s()));
 		int64_t at = usual;
 		// Fix 243: our round trip longer than the default path's (rt_latency > 0): the control
@@ -350,12 +342,9 @@ int64_t P2Station::reply_check_at(int64_t ref, bool lng) const
 		// header must be in: on the air A looked 3.68 s after its long packet's start, had heard 272 ms of B's
 		// break-in (18 words) and read "cs -"; B's break-in went unseen for 87 s (B's set-up timeout), A sent
 		// on until killed. The recorded audio cut where A looked: no break-in; cut 25 ms later: the break-in.
-		// P3_LONG_LOOK_OLD=1: as before.
-		static const bool long_old = std::getenv("P3_LONG_LOOK_OLD") != nullptr;
-		if (lng && !long_old) at = std::max(at, cap - samples(0.015));
-		return old ? at : std::min(at, cap);
+		if (lng) at = std::max(at, cap - samples(0.015));
+		return std::min(at, cap);
 	}
-	if (std::getenv("P2_LATE_REPLY_LOOK")) return usual;
 	const int64_t next = ref + samples(lng ? lcyc_s() : cyc_s());
 	return std::min(usual, p2_irs_look_old() ? next - samples(0.005) : p2_look_deadline(next));
 }
@@ -486,7 +475,7 @@ bool P2Station::looks_like_bk_apply(int64_t exp, const CsPred &pred, const BkLoo
 	// alone it is refused (counted as a missed signal: a real break-in is
 	// repeated). KC0TPS (40 m, 2026-10-17 02:35, a weak link) gave a match
 	// 27.5 ms late; its data never decoded, nor did anything after it.
-	if (pred.ok && !cstk_[0].turn_new && !std::getenv("P2_NO_BKGATE")) {
+	if (pred.ok && !cstk_[0].turn_new) {
 		const double off = start - pred.start;
 		if (std::fabs(off) > 1.0 * T_) {
 			const bool pair = bk_off_exp_ >= 0 && exp - bk_off_exp_ == samples(cyc_s()) && std::fabs(off - bk_off_) <= 1.0 * T_;
@@ -552,13 +541,11 @@ bool P2Station::bk_match(const Demod &d, double &start, double afc, int64_t hear
 	return false;
 }
 
-double P2Station::packet_fshift(bool bk_only) const
+double P2Station::packet_fshift(bool /*bk_only*/) const
 {
-	static const bool off = std::getenv("P2_NO_DEMOD_AFC") != nullptr;
 	// Fix 147: P2 break-ins shifted too. Demodulated at the nominal tones, the firmware's
 	// break-in 60 Hz off never decoded (answered Q to the end of the link; 40 Hz still did).
-	static const bool bk_unshifted = std::getenv("P2_BK_NO_DEMOD_AFC") != nullptr;
-	return (demod_afc_on() && (!bk_only || !bk_unshifted) && !off && std::fabs(afc_hz()) > 1.0) ? afc_hz() : 0.0;
+	return (demod_afc_on() && std::fabs(afc_hz()) > 1.0) ? afc_hz() : 0.0;
 }
 
 auto P2Station::find_packet(int64_t exp, bool bk_only, bool allow_long, const Snap *sp, const double *cc, const TrkView *tv) -> RxPacket
@@ -633,11 +620,9 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 			//   (kLongMaxMetric: its 1st percentile; good decodes 42-107 at L2).
 			// - Its soft values go to memory ARQ (the firmware needed 2-3 copies at
 			//   noise 3000-5000 where we had no long combining at all).
-			// P2_LONG_OLD: the header-only decode, as before.
-			static const bool long_old = std::getenv("P2_LONG_OLD") != nullptr;
 			const double want_st = double(exp) + (tracked ? tk.dt : 0.0);
 			const bool at_exp = std::fabs(d.start + (o - 1) * T_ - want_st) <= (tracked ? 0.6 : 1.6) * T_;
-			const int lvx = lv_long ? lv_long : (!long_old && allow_long && !bk_only && long_known(level_) && at_exp ? level_ : 0);
+			const int lvx = lv_long ? lv_long : (allow_long && !bk_only && long_known(level_) && at_exp ? level_ : 0);
 			if (lvx) {
 				if (lv_long) hdr_seen[idx] = 1;
 				steps_of(d, swap, o, 329, st);
@@ -647,14 +632,12 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 				// s: the data steps less `bias`. Fix 216: filled without a decode where only the steps
 				// are needed (the soft decode, memory ARQ); each refill was a full hard Viterbi decode,
 				// two of them on the way to the soft decode (Pi 4: ~65 ms against a ~27 ms budget).
-				static const bool refill_old = std::getenv("P2_LONG_REFILL_OLD") != nullptr;   // test: as before
 				auto fill_s = [&](double bias) {
 					for (int k = 0; k < 320; k++) for (int c = 0; c < 2; c++) s[k][c] = std::fmod(st[size_t(8 + k)][size_t(c)] - bias + 32, 16);
 				};
 				auto decode_with = [&](double bias) { fill_s(bias); return p2::decode_steps(lvx, s, 40); };
-				auto refill = [&](double bias) { if (refill_old) decode_with(bias); else fill_s(bias); };
 				double bias = long_bias;
-				if (!long_old) {                               // the bias from the data, the alias nearest the header's (or 0)
+				{                                              // the bias from the data, the alias nearest the header's (or 0)
 					const int M = 1 << p2::kBitsPerSym[lvx], base = lvx <= 2 ? 2 : 0;
 					std::complex<double> acc = 0;
 					for (int k = 0; k < 320; k++) for (int c = 0; c < 2; c++) acc += std::polar(1.0, 2 * M_PI * M * (st[size_t(8 + k)][size_t(c)] - base) / 16.0);
@@ -663,7 +646,7 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 					bias += step * std::round((ref - bias) / step);
 				}
 				auto res = decode_with(bias);
-				if (!res.ok && lv_long && !long_old) { const auto r2 = decode_with(long_bias); if (r2.ok) { res = r2; bias = long_bias; } else refill(bias); }
+				if (!res.ok && lv_long) { const auto r2 = decode_with(long_bias); if (r2.ok) { res = r2; bias = long_bias; } else fill_s(bias); }
 				// The amplitude-weighted soft decode when the hard one fails (steps in
 				// a fade or a noise burst count less; as memory ARQ already decodes).
 				// Single long copies, firmware ⇄ firmware links (a bench tool):
@@ -674,8 +657,7 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 				// P2_NO_WSOFT: hard decisions only (test).
 				static constexpr int kLongMaxSoft[5] = {0, 103, 211, 208, 100};
 				bool soft = false;
-				if (!res.ok && !long_old && wsoft_on()) {
-					if (refill_old) decode_with(bias);         // (s already holds the steps with this bias)
+				if (!res.ok && wsoft_on()) {                   // (s already holds the steps with this bias)
 					step_weights(d, swap, o, 8, 320, ww);
 					const auto r4 = p2::decode_llr(lvx, p2::level_llr(lvx, s, 40, ww), 40);
 					if (r4.ok && (lv_long || r4.metric < kLongMaxSoft[lvx] || std::getenv("P2_HL_ANY"))) { res = r4; soft = true; }
@@ -687,9 +669,9 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 					if (std::getenv("HL_DEBUG") && !lv_long) std::fprintf(stderr, "HL long swap %d o %d level %d metric %d\n", swap, o, lvx, res.metric);
 					return;
 				}
-				if (marq_on() && !long_old && lvx == level_ && at_exp) {   // memory ARQ: this copy's soft values (s holds the data-bias steps)
+				if (marq_on() && lvx == level_ && at_exp) {   // memory ARQ: this copy's soft values (s holds the data-bias steps)
 					step_weights(d, swap, o, 8, 320, ww);
-					r.llr = p2::level_llr(lvx, s, 40, std::getenv("P2_MARQ_NOWT") ? nullptr : ww); r.llr_level = lvx; r.llr_parity = -1; r.llr_rms = lv_long ? long_rms : 2.0;
+					r.llr = p2::level_llr(lvx, s, 40, ww); r.llr_level = lvx; r.llr_parity = -1; r.llr_rms = lv_long ? long_rms : 2.0;
 					r.lng = true; r.start = d.start + (o - 1) * T_; r.bias = bias; r.swap = swap;
 				}
 				if (lv_long) return;                           // a long header: not a short packet
@@ -702,7 +684,7 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 				double s2[72][2], w2[72][2];
 				for (int k = 0; k < 72; k++) { s2[k][0] = std::fmod(sw[size_t(8 + k)][0] - hw.bias + 32, 16); s2[k][1] = std::fmod(sw[size_t(8 + k)][1] - hw.bias + 32, 16); }
 				step_weights(d, swap, o, 8, 72, w2);
-				r.llr = p2::level_llr(want, s2, 9, std::getenv("P2_MARQ_NOWT") ? nullptr : w2); r.llr_level = want; r.llr_parity = hw.parity; r.llr_rms = hw.rms;
+				r.llr = p2::level_llr(want, s2, 9, w2); r.llr_level = want; r.llr_parity = hw.parity; r.llr_rms = hw.rms;
 				r.start = d.start + (o - 1) * T_; r.bias = hw.bias; r.swap = swap;
 			}
 			// Header fit limit (rms, 1/16 turn): 2.0 since fix 52 (was 1.0: at
@@ -745,10 +727,9 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 		// order, word 0 nearest the expected start) alone first; the six only when it fails.
 		// All six cost two rounds on four cores and every one of them a full decode: a long
 		// packet's search took 12-23 ms on the Pi 4 against a ~31 ms reply window. A packet
-		// decodes at one candidate only in practice; P2_SEARCH_ALL: the six at once (test).
-		static const bool search_all = std::getenv("P2_SEARCH_ALL") != nullptr;
+		// decodes at one candidate only in practice.
 		int first = -1;
-		if (tracked && want_swap_ >= 0 && !search_all) {
+		if (tracked && want_swap_ >= 0) {
 			const double want = double(exp) + tk.dt;
 			int bo = 0; double bd = 1e18;
 			for (int o = 0; o < no; o++) { const double dd = std::fabs(d.start + (o - 1) * T_ - want); if (dd < bd) { bd = dd; bo = o; } }
@@ -797,13 +778,12 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 		// off, which never decodes. Each order is now paired with A
 		// leading (slipped: the same number of trials, so the same
 		// false-decode rate). A's cut packets (P2, 2026-10-19) decoded at
-		// metric 0 this way and at no alignment before. P2_HL_NOSLIP: the old pairing.
-		static const bool noslip = std::getenv("P2_HL_NOSLIP") != nullptr;
+		// metric 0 this way and at no alignment before.
 		for (int swap = 0; swap < 2; swap++) {
 			const bool a_lags = dd_in.c[swap] > dd_in.c[1 - swap];
 			Demod slip;
-			if (a_lags && !noslip) slip = slipped(dd_in, 0, exp - samples(0.04), exp + samples(allow_long ? 3.36 : 0.86), maxp, sp);
-			const Demod &dd = a_lags && !noslip ? slip : dd_in;
+			if (a_lags) slip = slipped(dd_in, 0, exp - samples(0.04), exp + samples(allow_long ? 3.36 : 0.86), maxp, sp);
+			const Demod &dd = a_lags ? slip : dd_in;
 			for (int o = -6; o <= 1; o++) {      // z index of word 0 = 1 + o
 				if (std::fabs(dd.start + o * T_ - want_start) > win) continue;
 				const auto &A = swap ? dd.hi : dd.lo, &B = swap ? dd.lo : dd.hi;
@@ -863,13 +843,12 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 	// the first 23 packets repeated, 88 % first copies; 97 % with this).
 	// Lead and stagger as the track learns them on clean packets: lead 77
 	// samples at 9600 Hz; stagger 48.75 (ours) or 58 (the emulated
-	// firmware's data packets) [bb-ext]. P2_NO_PRIOR: off (test).
-	static const bool prior_off = std::getenv("P2_NO_PRIOR") != nullptr;
+	// firmware's data packets) [bb-ext].
 	// All four are tried and the best header fit kept: the first that
 	// decoded set the track, and our stagger decodes the TNC's clean
 	// packets too, ~1 ms off for the rest of the link (emulated firmware,
 	// 60 Hz: 4,637 → 3,953 characters until this).
-	if (!tracked && !bk_only && !prior_off && track_on()) {
+	if (!tracked && !bk_only && track_on()) {
 		RxPacket best;
 		for (int k = 0; k < 4; k++) {
 			const int sw = k & 1;
@@ -1035,9 +1014,8 @@ void P2Station::trk_retime(const double *cc, double *c2) const
 
 bool P2Station::trk_refine(const RxPacket &q, double c[2], const Snap *sp) const
 {
-	static const bool off = std::getenv("P2_NO_TRK_REFINE") != nullptr;
 	const auto t_begin = std::chrono::steady_clock::now();
-	if (off || q.lng || q.info.empty() || q.level < 1 || q.level > 4) return false;
+	if (q.lng || q.info.empty() || q.level < 1 || q.level > 4) return false;
 	std::vector<uint8_t> words;
 	if (p3_) {
 		if (q.level != 1 || q.info.size() < size_t(p3::kSl1Data + 1)) return false;
@@ -1049,7 +1027,7 @@ bool P2Station::trk_refine(const RxPacket &q, double c[2], const Snap *sp) const
 		words = p2::encode_data(q.level, q.info.data(), 9);
 	}
 	const double h = 0.125 * T_;
-	const double fsh = (demod_afc_on() && std::fabs(afc_hz()) > 1.0 && !std::getenv("P2_NO_DEMOD_AFC")) ? afc_hz() : 0.0;
+	const double fsh = (demod_afc_on() && std::fabs(afc_hz()) > 1.0) ? afc_hz() : 0.0;
 	const double fq[2] = {(p3_ ? p3::kCsLo : cfg_.tone_lo) + fsh, (p3_ ? p3::kCsHi : cfg_.tone_hi) + fsh};
 	const auto &tab = p3_ ? p3::cs_pulse_table(cfg_.fs) : p2::pulse_table(cfg_.fs);
 	const int half = int(std::lround(2 * T_));

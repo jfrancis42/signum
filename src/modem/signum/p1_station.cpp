@@ -64,7 +64,7 @@ int16_t P1Station::tick(int16_t rx_sample)
 	soft_[i] = d;
 	raw_[i] = x;
 	pre_[i] = (n_ ? pre_[(n_ - 1) % kRing] : 0.0) + d;
-	if (tone_det_) {                                // experiment: per-tone correlation sums (tone-energy bits)
+	{                                               // per-tone correlation sums (tone-energy bits)
 		if (chi_.empty()) { chi_.assign(kRing, {0, 0}); clo_.assign(kRing, {0, 0}); }
 		const std::complex<double> phi = std::polar(1.0, -2 * M_PI * (cfg_.tone_hi + cfg_.rx_shift_hz) * double(n_) / cfg_.fs), plo = std::polar(1.0, -2 * M_PI * (cfg_.tone_lo + cfg_.rx_shift_hz) * double(n_) / cfg_.fs);
 		chi_[i] = (n_ ? chi_[(n_ - 1) % kRing] : 0.0) + double(x) * phi;
@@ -89,7 +89,7 @@ int16_t P1Station::tick(int16_t rx_sample)
 double P1Station::bit_soft(double a, int baud) const
 {
 	const double w = spb(baud);
-	if (tone_det_ && !chi_.empty()) {               // tone energy over the bit (no discriminator delay)
+	if (!chi_.empty()) {                            // tone energy over the bit (no discriminator delay)
 		const int64_t lo = int64_t(a + 0.05 * w), hi = int64_t(a + 0.95 * w);
 		if (lo < 1 || hi >= n_ || n_ - lo >= kRing - 1) return 0.0;
 		const double eh = std::norm(chi_[hi % kRing] - chi_[(lo - 1) % kRing]), el = std::norm(clo_[hi % kRing] - clo_[(lo - 1) % kRing]);
@@ -125,10 +125,10 @@ double P1Station::find_cs(int64_t a, int64_t b, Cs &cs, int64_t &at, bool &inv) 
 		// bits would otherwise "correlate perfectly" with some code. At most
 		// one bit may be weak (< 0.35 of the strongest), as P2Station's
 		// control signals (fix 37: real replies with one bit near zero on
-		// the air; fix 161 here). P1_CS_ALL_BITS: every bit (old).
+		// the air; fix 161 here).
 		int weak = 0;
 		for (int k = 0; k < m; k++) weak += std::fabs(s[k]) < 0.35 * mx;
-		if (norm <= 0 || weak > (cs_all_bits() ? 0 : 1)) continue;
+		if (norm <= 0 || weak > 1) continue;
 		for (int c = 1; c <= 4; c++) {
 			double corr = 0;
 			for (int k = 0; k < m; k++) corr += ((kCsBits[c] >> k) & 1 ? s[k] : -s[k]);
@@ -143,7 +143,7 @@ double P1Station::find_cs(int64_t a, int64_t b, Cs &cs, int64_t &at, bool &inv) 
 	// A control signal is only real if there is a signal: the power at the two
 	// tones at least 6 dB over two tones outside the signal (fix 38's check,
 	// with fix 37's weak bit; fix 161). P1_NO_SNR: off.
-	if (best > 0 && !cs_all_bits() && !std::getenv("P1_NO_SNR") && tone_snr_db(at, int(12 * w)) < 6.0) { best = 0; cs = CS_NONE; }
+	if (best > 0 && !std::getenv("P1_NO_SNR") && tone_snr_db(at, int(12 * w)) < 6.0) { best = 0; cs = CS_NONE; }
 	return best;
 }
 
@@ -201,7 +201,6 @@ int64_t P1Station::best_timing(int64_t a, int64_t b, int baud) const
 bool P1Station::find_packet(int64_t a, int64_t b, RxPacket &p, bool allow_bk, bool focus) const
 {
 	uint8_t bits[200], bytes[25];
-	focus = focus && !focus_old();
 	int64_t ft[2] = {0, 0};                         // fix 249: the best timing at 200 / 100 Bd
 	if (focus) { ft[0] = best_timing(a, b, 200); ft[1] = best_timing(a, b, 100); }
 	for (int64_t t = a - (focus ? focus_half() : 0); t <= b + (focus ? focus_half() : 0); t += focus ? 1 : 2)
@@ -216,9 +215,8 @@ bool P1Station::find_packet(int64_t a, int64_t b, RxPacket &p, bool allow_bk, bo
 				// The header is 55 or AA [spec: P1 description, header
 				// byte]: ~400 positions, polarities and speeds per look made
 				// random CRC passes, ~1 % of looks at low SNR (a bench tool),
-				// garbage delivered as text. P1_ANY_HEADER: the old check (test).
-				static const bool any_hdr = std::getenv("P1_ANY_HEADER") != nullptr;
-				if (!any_hdr && bytes[0] != 0x55 && bytes[0] != 0xAA) continue;
+				// garbage delivered as text.
+				if (bytes[0] != 0x55 && bytes[0] != 0xAA) continue;
 				if (crc16_ccitt_reflected(bytes + 1, size_t(body)) == crc) {
 					p.baud = baud; p.inv = inv; p.header = bytes[0]; p.status = bytes[body];
 					p.data_bits = db; std::memcpy(p.data, bytes + 1, size_t(db / 8)); p.first = t; p.bk = false;
@@ -259,22 +257,16 @@ bool P1Station::marq_decode(int64_t exp, int baud, RxPacket &p)
 	// a fine search on the whole packet's bit energy. (The header's
 	// alternating bits correlate the same every 2 bits: searching +-10 ms
 	// on them locked whole bits off, and the copies did not add up.)
-	double best = -1; int64_t bt = exp;
+	int64_t bt = exp;
 	// Fix 249: each copy at its best timing within +-kMarqHalf samples (3.1 ms) of exp, not +-6: the
 	// packets we read land up to +-26 samples from exp in noise (p1-rx-stepdown), and a copy summed
 	// off its timing adds less than it should. With the CRC tried at fewer timings (find_packet's
 	// focus) the sum carries more of the decoding: p1-rx-stepdown CHAN_SEED 0-8 with the focus alone
 	// 881 / 857 / 881 / 857 / 857 / 869 / 881 / 918 / 845 characters, with this too 990 / 905 / 905 /
-	// 930 / 951 / 905 / 893 / 881 / 893. P1_RX_FOCUS_OLD=1: +-6 as before (with the old look).
-	if (!focus_old()) {                              // the start of that phase nearest exp (which bit: as focus_take)
+	// 930 / 951 / 905 / 893 / 881 / 893.
+	{                                                // the start of that phase nearest exp (which bit: as focus_take)
 		bt = best_timing(exp - kMarqHalf, exp + kMarqHalf, baud);
 		bt += int64_t(std::llround(std::round(double(exp - bt) / w) * w));
-	}
-	else
-	for (int64_t t = exp - 6; t <= exp + 6; t += 2) {
-		double e = 0;
-		for (int k = 0; k < nb; k++) e += std::fabs(bit_soft(t + k * w, baud));
-		if (e > best) { best = e; bt = t; }
 	}
 	std::vector<double> cur(static_cast<size_t>(nb));
 	for (int k = 0; k < nb; k++) cur[size_t(k)] = bit_soft(bt + k * w, baud);
@@ -359,7 +351,7 @@ void P1Station::acquire_call()
 		}
 		master_ = false;
 		state_ = ST_IRS;
-		ident_pending_ = true; ident_buf_.clear(); esc_pending_ = false; si_ = text::SiFilter();
+		ident_pending_ = true; ident_buf_.clear(); si_ = text::SiFilter();
 		fast_ = ok200;
 		rx_fast_ = ok200; rx_bad_ = rx_good100_ = 0; rx_up_after_ = kRxUpAfter; rx_up_try_ = false; rx_up_wait_ = false;
 		ack_cs_ = ok200 ? CS1 : CS4;
@@ -465,8 +457,8 @@ void P1Station::build_packet(bool new_info)
 		// packet with any header, then expects AA, 55, AA ... Its hard
 		// decode never looks at the header, but its P1 memory ARQ adds only a copy whose header
 		// matches: with 55 here every later copy of ours was refused for the
-		// rest of the link (CCIR poor, we call and send). P1_BK_HEADER_OLD=1: 55.
-		if (after_bk_) { header_ = std::getenv("P1_BK_HEADER_OLD") ? 0x55 : 0xAA; after_bk_ = false; }
+		// rest of the link (CCIR poor, we call and send).
+		if (after_bk_) { header_ = 0xAA; after_bk_ = false; }
 		const int dbits = fast_ ? 160 : 64;
 		int mode = 0;
 		pending_qrt_ = false;
@@ -498,7 +490,7 @@ void P1Station::build_packet(bool new_info)
 		// "Over" (status bit 6 obliges the receiver to answer with a break-in), as the reference unit
 		// (owner decision a, 2026-11-15): only after the changeover key (CHOchr, host %O) or, with
 		// PDuplex 1, while our queue is empty; kept on every new packet until the link is taken
-		// (as the reference unit). P1_BK_AUTO_OLD=1 or OVER_OLD=1: the
+		// (as the reference unit). OVER_OLD=1: the
 		// old way, once on the first packet after our text has gone (fix 50), or after the key.
 		bool over = false;
 		if (!pending_qrt_ && pending_used_ == 0 && txq_.empty()) {
@@ -539,8 +531,8 @@ void P1Station::send_bk(int64_t first_bit, bool repeat)
 	// Decision a: text in our break-in packet is text sent, so the "over" follows when the queue
 	// runs empty (the peer, as P1 receiver, no longer breaks in on its own text). Before, a reply
 	// that fitted the break-in packet was never followed by "over" (harmless while every receiver
-	// broke in on text: Pat over P1 hung here). P1_BK_AUTO_OLD=1: as before.
-	if (pending_used_ > 0 && !bk_auto_old()) sent_text_ = true;
+	// broke in on text: Pat over P1 hung here).
+	if (pending_used_ > 0) sent_text_ = true;
 	const uint8_t status = uint8_t(0 | mode << 2);
 	if (debug_) {
 		std::string t = txq_.substr(0, size_t(pending_used_));
@@ -575,8 +567,6 @@ void P1Station::send_bk(int64_t first_bit, bool repeat)
 
 int64_t P1Station::follow_step(int64_t reading, Follow &f, const char *what)
 {
-	static const bool off = std::getenv("P1_NO_SLAVE_FOLLOW") != nullptr;
-	if (off && &f == &fl_ && !master_) return 0;
 	const double th = double(reading) + f.shift;
 	if (f.base_n < 4) { f.base_sum += th; f.base_n++; return 0; }
 	f.hist.push_back(th);
@@ -623,8 +613,7 @@ void P1Station::reply_as_irs(int64_t rx_first, bool after_bk_packet)
 		// Our break-in goes at the speed the other station's packets run at: the
 		// emulated reference unit, sending at 200 Bd after our CS4, did not read our 100 Bd
 		// break-in (CS2 x4, then CS4) [bb-emu, owner's p1-cs4, fix 162].
-		// P1_OLD_BK_SPEED: our own sending speed (old).
-		if (!std::getenv("P1_OLD_BK_SPEED")) fast_ = rx_fast_;
+		fast_ = rx_fast_;
 		send_bk(at);
 		bk_rx_off_ = at - rx_first;                 // fix 234: where its packets are against our break-in
 		state_ = ST_BK_SENT;
@@ -654,8 +643,7 @@ void P1Station::on_cs_window(int64_t ref)
 	// cycle by cycle in both runs), so once a clear one has shown the polarity, the next is
 	// predictable; and the reply track (fix 183) gives the time. In +-4 ms of the track, with the
 	// predicted polarity, no weak-bit rule; score >= 0.85; the 6 dB tone check stays.
-	// P1_CS_EXPECT_OFF: off.
-	if (score < 0.75 && state_ == ST_ISS && cs_ref_ok_ && pol_ok_ && !std::getenv("P1_CS_EXPECT_OFF")) {
+	if (score < 0.75 && state_ == ST_ISS && cs_ref_ok_ && pol_ok_) {
 		const int64_t k = std::llround(double(ref - pol_ref_) / (cyc_s() * cfg_.fs));
 		if (k > 0 && k <= 8) {
 			const bool want = pol_inv_ ^ bool(k & 1);
@@ -686,8 +674,8 @@ void P1Station::on_cs_window(int64_t ref)
 			// for the first 100 Bd block, acknowledged with CS1" [spec: P1 1990], as after
 			// a speed-down below and as P2Station's caller since fix 159. We took the reference unit's CS1
 			// as "again" and repeated our first packet for ever (it answers our call with CS4
-			// when it hears it 40 Hz and more off: 0 characters). P1_OLD_CALL_CS4: the old way.
-			if (cs == CS4 && !std::getenv("P1_OLD_CALL_CS4")) { last_rx_cs_ = CS4; last_was_cs4_ = true; }
+			// when it hears it 40 Hz and more off: 0 characters).
+			if (cs == CS4) { last_rx_cs_ = CS4; last_was_cs4_ = true; }
 			counter_ = 0; header_ = 0x55; si_ = text::SiFilter();
 			log(std::string("connected to ") + remote_ + (fast_ ? " (200 Bd)" : " (100 Bd)"));
 			if (cfg_.inline_status) rx_ += "*** CONNECTED TO " + remote_ + "\r";
@@ -708,8 +696,8 @@ void P1Station::on_cs_window(int64_t ref)
 		// sent our text at 100 Bd on top of its packets for 35 s (more "CS4"s at 0.66-0.77, none
 		// real: every real control signal in the P1 bench logs scores 1.000). A weak one is now
 		// nothing heard: the break-in again (a peer that did REJECT answers it with CS4 again at
-		// once [bb-emu]). P1_BK_WEAK_CS4: the old way.
-		if (cs == CS4 && score < 0.95 && !std::getenv("P1_BK_WEAK_CS4")) {
+		// once [bb-emu]).
+		if (cs == CS4 && score < 0.95) {
 			log("cs4 (" + std::to_string(score) + ") to our break-in not clear: taken as nothing heard");
 			cs = CS_NONE;
 		}
@@ -729,7 +717,7 @@ void P1Station::on_cs_window(int64_t ref)
 			log("break-in rejected (CS4): sending at 100 Bd");
 			rej_cs4_ = 1;
 			rebuild_same();
-		} else if (cs == CS4 && !fast_ && !std::getenv("P1_OLD_BK_SPEED")) {
+		} else if (cs == CS4 && !fast_) {
 			// A CS4 to our 100 Bd break-in: the other station wants 200 Bd; the
 			// break-in again at 200 Bd (fix 162; with the CS4 to a 200 Bd break-in
 			// above, a CS4 never leaves the break-in unanswered).
@@ -738,11 +726,11 @@ void P1Station::on_cs_window(int64_t ref)
 			log("break-in answered with CS4: again at 200 Bd");
 			send_bk(next_first_bit_, true);
 			events_.push_back({next_first_bit_ + samples(cyc_s() - 0.01) - samples(cfg_.txd_s), EV_CS_WINDOW, next_first_bit_});
-		} else if (cs == CS3 && !std::getenv("P1_OLD_REBREAK")) {
+		} else if (cs == CS3) {
 			// "Rebreak": our break-in read, and the other station breaks in at
 			// once; its CS3 heads its own break-in packet [spec: P1 1990,
 			// Senderichtungswechsel: "CS1, bzw. CS3, falls ein sofortiges Rebreak
-			// gewuenscht wird"] (fix 162). P1_OLD_REBREAK: repeated as unanswered.
+			// gewuenscht wird"] (fix 162).
 			txq_.erase(0, size_t(std::max(0, pending_used_))); pending_used_ = 0;
 			log("break-in answered by a break-in");
 			state_ = ST_BK_RX;
@@ -757,10 +745,10 @@ void P1Station::on_cs_window(int64_t ref)
 			// all, so we never saw where they had moved and every break-in went on the old grid:
 			// emulator, capture -38 ms over 10 s just before our break-in, the break-in sent 58
 			// times untaken until the link timed out. The packet read moves the grid (reply_as_irs)
-			// and the break-in goes again from it. P1_WIDEN_OFF=1: as before.
+			// and the break-in goes again from it.
 			if (rx_search_s() > 0.010 && bk_rx_off_ > 0) {
 				state_ = ST_IRS;
-				if (bk_asked_ && !bk_auto_old()) bk_req_ = true;   // decision a: the reason to break in still stands (text alone may not be one)
+				if (bk_asked_) bk_req_ = true;   // decision a: the reason to break in still stands (text alone may not be one)
 				tx_inv_ = !tx_inv_;                 // the silent cycle counts: the polarity keeps the cycle (fix 227b's rule)
 				const int64_t exp = ref - bk_rx_off_ + 2 * samples(cyc_s());   // its first packet our break-in does not cover
 				log("break-in not taken while our capture slips: listening for its packet");
@@ -780,7 +768,7 @@ void P1Station::on_cs_window(int64_t ref)
 	// [p1cs_conf, offline]. The receiver answers at a fixed time after our packet
 	// (+0.996 s on the reference unit, the same within 0.3 ms over a link). Once 3 clear ones
 	// (>= 0.95) have shown where, a weaker one more than 6 ms away is nothing heard (we
-	// repeat). A new sending turn starts the track again. P1_NO_CS_GATE: off.
+	// repeat). A new sending turn starts the track again.
 	// Fix 234: as sender while our capture slips (slip_hint_on), our next packet moves by a whole
 	// offset of the master's control signal from the reply track (2-60 ms) at once, instead of the
 	// follow's 0.5 ms a cycle. With the round trip held, what we hear and what we send move together
@@ -792,8 +780,8 @@ void P1Station::on_cs_window(int64_t ref)
 	// candidate; the jump needs the next cycle's clear reading off the same way, at least as far less
 	// 1 ms, at most 10 ms further (a slip goes on one way), and the audio layer's report besides. Our
 	// packet then moves by that second reading. Otherwise a reading is handled as before (the track,
-	// the follow). P1_WIDEN_OFF=1: none of this.
-	if (cs != CS_NONE && score >= 0.95 && cs_trk_n_ >= 3 && slip_hint_on() && (!master_ || master_follow_on()) && !std::getenv("P1_NO_CS_GATE")) {
+	// the follow).
+	if (cs != CS_NONE && score >= 0.95 && cs_trk_n_ >= 3 && slip_hint_on() && (!master_ || master_follow_on())) {
 		const double dj = double(at - ref) - cs_trk_off_, ms = cfg_.fs / 1000.0;
 		if (std::fabs(dj) > 2 * ms && std::fabs(dj) <= double(samples(kRxSearchMaxS))) {
 			const bool confirmed = jc_have_ && ref - jc_ref_ <= samples(1.6 * cyc_s()) && (dj > 0) == (jc_off_ > 0) &&
@@ -810,7 +798,7 @@ void P1Station::on_cs_window(int64_t ref)
 			log("control signal " + std::to_string(dj / ms) + " ms off the reply track while our capture slips: held for the next reading");
 		} else jc_have_ = false;
 	} else if (cs != CS_NONE && score >= 0.95) jc_have_ = false;
-	if (cs != CS_NONE && !std::getenv("P1_NO_CS_GATE")) {
+	if (cs != CS_NONE) {
 		const double d = double(at - ref);
 		if (cs_trk_last_ < 0 || ref - cs_trk_last_ > samples(1.6 * cyc_s())) cs_trk_n_ = 0;
 		cs_trk_last_ = ref;
@@ -845,9 +833,9 @@ tracked:
 		// [spec]; the real reference unit answered every copy with CS4 for 80 s (bench p1-504: 0 of the
 		// line got through, we never timed out). Every 4th CS4 in a row the break-in goes again
 		// at 200 Bd instead, with the same text: a peer that never took the REJECT, or reads the
-		// 200 Bd break-in, takes it; a CS4 to it REJECTs again. P1_NO_REJ_RETRY: off.
+		// 200 Bd break-in, takes it; a CS4 to it REJECTs again.
 		if (rej_cs4_ > 0 && ++rej_total_ > cfg_.timeout_cycles) { disconnect("timeout"); return; }   // (misses_ is reset by every CS4)
-		if (rej_cs4_ > 0 && !std::getenv("P1_NO_REJ_RETRY") && ++rej_cs4_ > 4) {
+		if (rej_cs4_ > 0 && ++rej_cs4_ > 4) {
 			rej_cs4_ = 0;
 			fast_ = true; counter_ = 0; state_ = ST_BK_SENT;
 			log("CS4 to the 100 Bd copy of our break-in 4 times: the break-in again at 200 Bd");
@@ -866,8 +854,8 @@ tracked:
 			// rejects the speed-up [spec: P1 description 1990,
 			// "Geschwindigkeitserhoehung"]. The real reference unit: CS1, CS4, CS1
 			// [bb-ext, 2026-10-20]. We took that CS1 as a request and repeated
-			// the packet forever. P1_UP_OLD: the old way.
-			if (!up_old()) { last_rx_cs_ = last_rx_cs_ == CS1 ? CS2 : CS1; up_wait_ = true; }
+			// the packet forever.
+			last_rx_cs_ = last_rx_cs_ == CS1 ? CS2 : CS1; up_wait_ = true;
 			log("speed up to 200 Bd");
 			build_packet(true);
 		} else {                                    // at 200 Bd: reject, speed down
@@ -887,8 +875,7 @@ tracked:
 			fast_ = false;
 			// Fix 245: the packet keeps its header. The reference unit has not taken it, and its
 			// expected header changes only when it takes a packet; with 55 here its
-			// memory ARQ refused every later copy of ours. P1_BK_HEADER_OLD=1: 55 (the old guess).
-			if (std::getenv("P1_BK_HEADER_OLD")) header_ = 0x55;
+			// memory ARQ refused every later copy of ours.
 			log("speed-up rejected: back to 100 Bd");
 			rebuild_same();
 			return;
@@ -975,10 +962,9 @@ void P1Station::on_packet_due(int64_t exp)
 			// toggled), so the first 200 Bd packet gets the letter from before
 			// the CS4; the other letter would reject the speed-up. Until then a
 			// request is CS4 again. We sent the other letter, and a real reference unit
-			// went back to 100 Bd every time. P1_UP_OLD: the old way.
+			// went back to 100 Bd every time.
 			if (p.baud == 100 && !(p.status & 0xC0) && ++rx_good100_ >= rx_up_after_ && !want_qrt_ && txq_.empty() && !std::getenv("P1_NO_SPEEDCHANGE")) {
-				if (up_old()) ack_cs_ = ack_cs_ == CS1 ? CS2 : CS1;   // (old: undo)
-				else { rx_up_wait_ = true; rx_up_fail_ = 0; }
+				rx_up_wait_ = true; rx_up_fail_ = 0;
 				rx_good100_ = 0; rx_up_try_ = true;
 				log("asking for 200 Bd (CS4)");
 				send_cs(CS4, reply_time(p.first, false));
@@ -1076,20 +1062,9 @@ void P1Station::deliver(const RxPacket &p)
 			out.swap(ident_buf_); ident_pending_ = false;
 		}
 	}
-	if (!std::getenv("P1_NO_ESCAPE")) {             // the SI layer (compress.hpp SiFilter); may span packets
+	{                                               // the SI layer (compress.hpp SiFilter); may span packets
 		std::string o;
-		if (std::getenv("P1_OLD_ESCAPE")) {         // the old rule: 1C + anything below 0x61 printed as a plain FS
-			for (char ch : out) {
-				const uint8_t c = uint8_t(ch);
-				if (esc_pending_) {
-					esc_pending_ = false;
-					if (c >= 0x61 && c <= 0x7F) { o += char(c - 0x60); continue; }
-					o += char(0x1C);
-				}
-				if (c == 0x1C) { esc_pending_ = true; continue; }
-				o += ch;
-			}
-		} else for (char ch : out) si_.feed(uint8_t(ch), o);
+		for (char ch : out) si_.feed(uint8_t(ch), o);
 		out.swap(o);
 	}
 	last_rx_text_ = !out.empty();

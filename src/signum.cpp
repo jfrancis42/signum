@@ -776,8 +776,8 @@ int main(int argc, char **argv)
 		// later, so it keys as long before our audio as with the default (it used to key a whole
 		// playback path early, deaf to answers still arriving: as caller our own key-up cut the
 		// callee's answer once the prime passed ~60 ms). The modem's receive blanking moves with
-		// it. SIGNUM_PTT_EARLY=1: the old way (key at once).
-		if (prime > kPrime && !std::getenv("SIGNUM_PTT_EARLY")) {
+		// it.
+		if (prime > kPrime) {
 			g_key_delay = prime - kPrime;
 			cfg.rx_mute_delay = int(g_key_delay);
 			std::printf("[ptt] keyed %.1f ms after our audio starts (the playback path is %.1f ms longer than the default)\n", g_key_delay / 9.6, g_key_delay / 9.6);
@@ -1166,8 +1166,8 @@ int main(int argc, char **argv)
 	snd_pcm_t *cap = open_pcm(alsa.c_str(), SND_PCM_STREAM_CAPTURE, 4800);
 	// The playback buffer holds the prime and 50 ms more (fix 257): it was 100 ms whatever the prime, so a
 	// prime above ~95 ms was cut to what fitted (--prime-ms 150 measured a 102 ms software round trip)
-	// while the timing was set for the prime asked for. SIGNUM_PLAY_BUF_OLD=1: 100 ms always.
-	const snd_pcm_uframes_t play_buf = std::getenv("SIGNUM_PLAY_BUF_OLD") ? 4800 : std::max<snd_pcm_uframes_t>(4800, snd_pcm_uframes_t(prime) * 5 + 2400);
+	// while the timing was set for the prime asked for.
+	const snd_pcm_uframes_t play_buf = std::max<snd_pcm_uframes_t>(4800, snd_pcm_uframes_t(prime) * 5 + 2400);
 	snd_pcm_t *play = open_pcm(alsa.c_str(), SND_PCM_STREAM_PLAYBACK, play_buf);
 	{
 		snd_pcm_uframes_t bs = 0, ps = 0;
@@ -1245,10 +1245,9 @@ int main(int argc, char **argv)
 			// its looks stay on the link's grid: before, the clock simply resumed, every later
 			// packet went out the stall's length late, and the far end decoded none of them (a
 			// 0.2 s stall ended every link). Playback is primed again as at the start, so the round
-			// trip is unchanged. SIGNUM_RESYNC_NO_SKIP=1: the old way.
-			static const bool no_skip = std::getenv("SIGNUM_RESYNC_NO_SKIP") != nullptr;
+			// trip is unchanged.
 			const double t_s = mono_s();
-			if (last_good_t > 0 && !no_skip) {
+			if (last_good_t > 0) {
 				const long skip = std::min(10L * 9600, std::lround(((t_s - last_good_t) * 48000.0 + double(last_backlog)) / 5.0));
 				lost_ms = skip / 9.6;
 				for (long k = 0; k < skip; k++, n++) { const int16_t z = 0, o = tick1(0); rec.push(&z, &o, 1); }   // (recorded as heard: silence)

@@ -171,7 +171,7 @@ void P2Monitor::on_accept(int64_t t1)
 		// "<level><call>\r" and its first text): the callee acknowledged it.
 		note("P1 link " + caller_ + " - " + callee_);
 		phase_ = P1DATA; p1_iss_ = 0; misses_ = 0; p1_last_cnt_[0] = 1; p1_last_cnt_[1] = -1;
-		for (auto &p : p1rx_) { p.ident_pending_ = false; p.esc_pending_ = false; p.rx_.clear(); }
+		for (auto &p : p1rx_) { p.ident_pending_ = false; p.rx_.clear(); }
 		uint8_t bytes[24]; int64_t t2 = 0;
 		if (rx_.p1_setup_at(t1, t2, bytes)) {
 			const std::string body = text::decode((bytes[21] >> 2) & 3, bytes + 1, 20);

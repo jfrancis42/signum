@@ -81,23 +81,24 @@ real transmitters, real receivers, real AGC, no cables or attenuators
 between the stations. Each test sent 200 lines of text over a GQTor
 link set up by a direct call, four runs of each:
 
-| Text | Direction | Characters | Time | Rate | Highest level | 2.1.0 (12-11) |
+| Text | Direction | Characters | Time | Rate | Highest level | 2.1.0, same bench |
 |---|---|---|---|---|---|---|
-| Random characters | IC-7300 → FT-817 | 18,101 | 42–55 s (three of four 42 s) | ≈19,700–25,900 characters/min | SL10 | ≈21,000–23,400 |
-| English (the GPL-3 text) | IC-7300 → FT-817 | 17,477 | 28–31 s | ≈33,800–37,500 characters/min | SL10 | ≈44,200 |
-| Random characters | FT-817 → IC-7300 | 18,101 | 60–96 s (three of four 60–63 s) | ≈11,300–18,100 characters/min | SL9 | ≈15,300 |
-| English (the GPL-3 text) | FT-817 → IC-7300 | 17,477 | 39–56 s (three of four 39–40 s) | ≈18,700–26,800 characters/min | SL8–SL9 | ≈31,200 |
+| Random characters | IC-7300 → FT-817 | 18,101 | 42–55 s (three of four 42 s) | ≈19,700–25,900 characters/min | SL10 | 71 s, 146 s (≈7,400–15,300) |
+| English (the GPL-3 text) | IC-7300 → FT-817 | 17,477 | 28–31 s | ≈33,800–37,500 characters/min | SL10 | 31 s, 30 s (≈33,800–35,000) |
+| Random characters | FT-817 → IC-7300 | 18,101 | 60–96 s (three of four 60–63 s) | ≈11,300–18,100 characters/min | SL9 | 81 s, 150 s (≈7,200–13,400) |
+| English (the GPL-3 text) | FT-817 → IC-7300 | 17,477 | 39–56 s (three of four 39–40 s) | ≈18,700–26,800 characters/min | SL8–SL9 | 37 s, 38 s (≈27,600–28,300) |
 
 Every line arrived intact in all sixteen runs. English moves faster than
 random text because GQTor compresses it. The rates run from the first
 line sent to the last line received, to the nearest second, so the
 short English runs are only good to about ±5 % each, and run-to-run
 spread on this bench is larger than that (one run in four took up to
-50 % longer). Against 2.1.0, random text is about 10–20 % faster in both
-directions and English is slower; the 2.1.0 English figures are one
-run each, and that bench was set up differently (the two radios were
-on two computers and the FT-817's signal reached the IC-7300 only about
-6–10 dB above the noise), so treat the comparison as rough.
+50 % longer). The last column is 2.1.0 run on the same bench the same day (two runs
+each): random text now moves about 1.3–3 times as fast in both directions,
+and English is the same as it was (English was already fast because it
+compresses well). An earlier 2.1.0 bench on 12-11, set up differently,
+gave higher English figures (≈44,200 and ≈31,200 characters a minute, one
+run each); on today's set-up 2.1.0 does not reach them either.
 
 What limits the top speed on this bench is the radios, not the noise:
 an analysis of recorded bench audio found the decoded OFDM blocks

@@ -637,6 +637,25 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 			if (low != 0 && signum::gqtor::rung_index(adv) > signum::gqtor::rung_index(low)) adv = low;
 		}
 	}
+	// GQTOR_PROBEADV=1 (hiphy2, 2026-12-15): a burst at a rung above the one we last advised (the sender probing up)
+	// never advises below that advice. The blocks of a failed probe that still decode are the marginal ones, and they
+	// read low: with the channel estimate (GQTOR_CE) decoding some of them, a failed probe of the next rung at clean
+	// 25 dB read 16 dB and advised two rungs down, and the rung controller then stayed a rung low for 65 s, until its
+	// next probe (3 of 8 links, -15 % each). The probe's failure is the sender's to count; what the rung below holds
+	// is known from the bursts that set the last advice, and the next burst there measures it again.
+	// =2 (the DEFAULT since 2026-12-15, =0 off): only for a burst a rung ABOVE the peer's previous burst as well (a step up: the probe itself). =1 also held
+	// the advice for every burst of a sender that stayed above it (the rung controller may), so on clean 6 dB the
+	// advice never came down and the sender kept a rung that lost bursts (-13 %, 0 of 3).
+	{
+		static const int pa = [] { const char *e = std::getenv("GQTOR_PROBEADV"); return e ? std::atoi(e) : 2; }();
+		const bool step_up = gqtor_rx_last_rung_ != 0 && !signum::gqtor::mf_number(gqtor_rx_last_rung_)
+		                     && signum::gqtor::rung_index(br.id) > signum::gqtor::rung_index(gqtor_rx_last_rung_);
+		if (pa && (pa == 1 || step_up) && adv != 0 && gqtor_rx_advice_ != 0 && !signum::gqtor::mf_number(br.id) && !signum::gqtor::mf_number(gqtor_rx_advice_)
+		    && signum::gqtor::rung_index(br.id) > signum::gqtor::rung_index(gqtor_rx_advice_)
+		    && signum::gqtor::rung_index(adv) < signum::gqtor::rung_index(gqtor_rx_advice_))
+			adv = gqtor_rx_advice_;
+		gqtor_rx_last_rung_ = br.id;
+	}
 	if (adv != gqtor_rx_advice_) log("[gqtor] peer's burst at rung " + std::to_string(br.id) + ": median block SNR " + std::to_string(int(std::lround(lo))) + " dB -> advise rung " + std::to_string(adv));
 	// GQTOR_ADLOG=1 (link-adaptation study, 2026-12-13): one line per decoded data burst, for offline rung-occupancy and
 	// oracle analysis (wip/snr-results/adapt-2026-12-13.md). Log only.

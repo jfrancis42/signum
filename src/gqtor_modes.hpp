@@ -276,7 +276,25 @@ inline double cliphi_db() { static const double v = [] { const char *e = std::ge
 // a block (GQTOR_LONGCW). Without it the advice would keep the link on the rung below a channel the faster one now
 // holds. Index as the tables below (SL1-SL4 slots, then SL5, SL6, SL7, SL7b, SL8 ... SL14). Both ends' advice uses
 // its own table, so a mixed pair only advises differently, it does not break.
-inline bool hpneed_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_HPNEED"); return e && std::atoi(e) != 0; }(); return v; }
+// GQTOR_HPNEED=2 (hiphy2, 2026-12-14): SL10-SL14 from a calibration of the receiver actually in use instead
+// (hp_cal2 below); SL5-SL9 and every rung without GQTOR_CLIPHI as without HPNEED. =1 counted CE's gain into the
+// needs, and without CE (or with CE_SNRI, which reads the SNR as before) it over-advised SL10 / SL12 / SL13 by
+// 1.0 / 1.1 / 1.8 dB (the reading at the 90 % point against the table's need - offset).
+inline int hpneed_mode() { static const int v = [] { const char *e = std::getenv("GQTOR_HPNEED"); return e ? std::atoi(e) : 0; }(); return v; }
+inline bool hpneed_on() { return hpneed_mode() == 1; }
+inline const RungSnr *hp_cal2(int i)
+{
+	// Burst decoder (find_decode_burst_auto: chirp, offset, timing), simplex-sim's clean channel (white noise + its mild
+	// impulses), 40 bursts x 4 blocks a point, 1 dB steps: need = the PEP S/N where 90 % of blocks decode, offset =
+	// need - the SNR the decoder reads there. GQTOR_CLIPHI=7 GQTOR_CNC=2 GQTOR_CNC_MINBITS=6 (no CE). The same
+	// calibration of the defaults gave the default table back within 0.15 dB of reading (need - offset).
+	// With GQTOR_CE=1 GQTOR_CE_SNRI=1 as well, the second table (CE decodes nearer the edge; the reading is the
+	// interpolation's, so the same channel reads the same and only the 90 % point moves).
+	static const RungSnr d[] = {/*SL10*/ {21.8, 6.2}, /*SL11*/ {24.9, 6.0}, /*SL12*/ {25.9, 6.6}, /*SL13*/ {30.8, 7.2}, /*SL14*/ {32.0, 7.4}};
+	static const RungSnr dce[] = {/*SL10*/ {21.4, 6.8}, /*SL11*/ {23.9, 6.4}, /*SL12*/ {24.6, 6.9}, /*SL13*/ {30.9, 7.5}, /*SL14*/ {30.9, 7.5}};
+	static const bool ce = [] { const char *a = std::getenv("GQTOR_CE"), *b = std::getenv("GQTOR_CE_SNRI"); return (!a || std::atoi(a) != 0) && (!b || std::atoi(b) != 0); }();
+	return i >= 10 && i < 15 ? (ce ? &dce[i - 10] : &d[i - 10]) : nullptr;
+}
 inline double hp_need_delta(int i)
 {
 	// SL10 up: the measured white-noise gain less ~0.2 dB. SL5-SL9 unchanged: lowering them by their white-noise
@@ -344,6 +362,7 @@ inline const RungSnr *rung_snr(int id)
 	if (mfsk_on() && i >= kMfRungs) i -= kMfRungs - 4;  // the tables below keep the four slots of SL1-SL4
 	if (i < 0 || i >= int(sizeof t / sizeof t[0])) return nullptr;
 	const bool clipped = i < int(sizeof tc / sizeof tc[0]) && registry()[size_t(ri)].carriers >= 8 && registry()[size_t(ri)].bits <= clip_top_bits();
+	if (hpneed_mode() == 2 && cliphi_db() > 0 && !clipped && hp_cal2(i)) return hp_cal2(i);   // GQTOR_HPNEED=2
 	if (hpneed_on()) {   // GQTOR_HPNEED: the same tables, each need lowered by hp_need_delta
 		static const std::vector<RungSnr> th = [] { std::vector<RungSnr> v(std::begin(t), std::end(t)); for (size_t j = 0; j < v.size(); j++) if (v[j].need_db < 90) v[j].need_db -= hp_need_delta(int(j)); return v; }();
 		static const std::vector<RungSnr> tch = [] { std::vector<RungSnr> v(std::begin(tc), std::end(tc)); for (size_t j = 0; j < v.size(); j++) if (v[j].need_db < 90) v[j].need_db -= hp_need_delta(int(j)); return v; }();

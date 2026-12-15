@@ -73,35 +73,41 @@ state before I start optimizing (as Donald Knuth famously said,
 probably work fine. The slow ones almost certainly don't. Yet. We'll
 see.
 
-**Over-the-air bench results (2.1.0, 2026-12-11).** These are bench
-tests, not a real path: two radios a few feet apart on 6 m (50,640
+**Over-the-air bench results (2.5.0 development build, 2026-12-15).** These are bench
+tests, not a real path: two radios about 18 inches apart on 6 m (50,640
 kHz), each on a short wire antenna, an IC-7300 at minimum power and
 an FT-817 at its lowest setting. But they are genuinely over the air:
 real transmitters, real receivers, real AGC, no cables or attenuators
-between the stations. One direction is strong and the other weak (the
-FT-817's signal reaches the IC-7300 only about 6–10 dB above the noise).
-Each test sent 200 lines of text over a GQTor link set up by a direct
-call:
+between the stations. Each test sent 200 lines of text over a GQTor
+link set up by a direct call, four runs of each:
 
-| Text | Direction | Characters | Time | Rate | Highest level |
-|---|---|---|---|---|---|
-| Random characters | IC-7300 → FT-817 (strong) | 18,301 | 47–52 s | ≈21,000–23,400 characters/min | SL10 |
-| English (the GPL-3 text) | IC-7300 → FT-817 (strong) | 17,677 | 24 s | ≈44,200 characters/min | SL10 |
-| Random characters | FT-817 → IC-7300 (weak) | 18,301 | 72 s | ≈15,300 characters/min | SL9 |
-| English (the GPL-3 text) | FT-817 → IC-7300 (weak) | 17,677 | 34 s | ≈31,200 characters/min | SL8 |
+| Text | Direction | Characters | Time | Rate | Highest level | 2.1.0, same bench |
+|---|---|---|---|---|---|---|
+| Random characters | IC-7300 → FT-817 | 18,101 | 42–55 s (three of four 42 s) | ≈19,700–25,900 characters/min | SL10 | 71 s, 146 s (≈7,400–15,300) |
+| English (the GPL-3 text) | IC-7300 → FT-817 | 17,477 | 28–31 s | ≈33,800–37,500 characters/min | SL10 | 31 s, 30 s (≈33,800–35,000) |
+| Random characters | FT-817 → IC-7300 | 18,101 | 60–96 s (three of four 60–63 s) | ≈11,300–18,100 characters/min | SL9 | 81 s, 150 s (≈7,200–13,400) |
+| English (the GPL-3 text) | FT-817 → IC-7300 | 17,477 | 39–56 s (three of four 39–40 s) | ≈18,700–26,800 characters/min | SL8–SL9 | 37 s, 38 s (≈27,600–28,300) |
 
-Every line arrived intact, in both directions. English moves about two
-times faster than random text because GQTor compresses it. The rates
-run from the first line sent to the last line received, to the nearest
-second, so the short English runs are only good to about ±5 %. The
-random strong-path figure is three runs; the others are one run each.
-The weak direction is the one 2.1.0 improved most: on the 12-10
-development build (just after 2.0.0) the same tests took 375 s (random, ≈2,900 characters a minute) and 230 s
-(English, ≈4,600). One run on that build reached ≈33,300 on the
-strong path with random text, which 2.1.0 has not matched; treat run-to-run
-spread on this bench as about ±20 %.
+Every line arrived intact in all sixteen runs. English moves faster than
+random text because GQTor compresses it. The rates run from the first
+line sent to the last line received, to the nearest second, so the
+short English runs are only good to about ±5 % each, and run-to-run
+spread on this bench is larger than that (one run in four took up to
+50 % longer). The last column is 2.1.0 run on the same bench the same day (two runs
+each): random text now moves about 1.3–3 times as fast in both directions,
+and English is the same as it was (English was already fast because it
+compresses well). An earlier 2.1.0 bench on 12-11, set up differently,
+gave higher English figures (≈44,200 and ≈31,200 characters a minute, one
+run each); on today's set-up 2.1.0 does not reach them either.
 
-The same bench also ran 26 soak runs of 60 lines (about 5,400
+What limits the top speed on this bench is the radios, not the noise:
+an analysis of recorded bench audio found the decoded OFDM blocks
+capped at about 12–15 dB by an amplitude error that follows the
+signal's envelope (probably the transmitters' ALC at minimum power;
+to be confirmed with a dummy load), so the links stay at SL8–SL10.
+Work on tracking that in the receiver is under way.
+
+The 12-11 bench also ran 26 soak runs of 60 lines (about 5,400
 characters) each on 2.1.0: every line arrived in every run, at
 13,000–27,000 characters a minute (most above 21,000) on the strong
 path (SL9), 7,000–13,500 on the weak path (SL8), and 11,000–19,600

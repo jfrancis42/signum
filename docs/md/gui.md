@@ -48,9 +48,11 @@ change only inside their windows. Explanations are in tooltips: hover over
 any part.
 
 The panel uses the window's width to stay short. At 1640 px and wider, every lamp, including the whole
-mode row (P1, P2, P3, L/S and the GQTor levels on one line), sits beside the display. Narrower, the
-mode row goes under the display across the panel's width. Under 1100 px the panel is one column, and on a
-phone the mode row splits into three lines (P1 P2, P3 L/S, GQTor).
+mode row (P1, P2, P3, L/S and the GQTor levels on one line), sits beside the display. From 1101 to 1639 px the
+mode row still sits beside the display, under the other lamps, its GQTor levels on a second line, so the Crypto
+lamps under the display never make the panel taller. Under 1100 px the panel is one column, with the PACTOR and
+GQTor halves of the mode row on two lines when the window is too narrow for one; on a phone it splits into three
+lines (P1 P2, P3 L/S, GQTor).
 
 **Display** (two lines of dot matrix): Signum's status text, such as
 `---STBY---` (standby), `CALL N0BBB` (calling) or `P3 N0BBB` (linked in P3),

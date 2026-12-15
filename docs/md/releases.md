@@ -3,7 +3,7 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased
+## 2.5.0 (2026-12-14)
 
 ### Improved
 
@@ -17,7 +17,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   them off. See [GQTor](gqtor.md), "Decoding less under heavy static".
 - **The waterfall shows your own transmission** while you are keyed (the audio Signum sends, scaled to its own peak) instead of a black band where the radio mutes its receiver.
 - **The CPU temperature lamp is always lit:** green under 70 °C, amber from 70, red from 80 (it was dark below 70 °C, so it looked broken).
-- **A shorter front panel.** The GQTor level lamps are columns in the same row as P1/P2/P3 (TX over RX), not three lines under them; the mode row has a line of its own across the panel, and on a screen 1640 px or wider the panel is wider and everything sits beside the display: 620 → 457 px tall at 1920 px, 620 → 518 px at 1366 px, 787 → 706 px at 1000 px.
+- **A shorter front panel.** The GQTor level lamps are columns in the same row as P1/P2/P3 (TX over RX), not three lines under them; the mode row sits beside the display, under the other lamps, from 1101 px up (on a screen 1640 px or wider the panel is wider too); narrower, it goes under the display: 620 → 457 px tall at 1920 px.
 
 ### New
 

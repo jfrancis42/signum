@@ -232,9 +232,11 @@ body { min-height: 100vh; padding: 18px 20px 28px; }
 
 /* a two-column panel under 1640 px: a smaller display, so Channel, Link and RX audio stay one row beside it; under
    1260 px the tuning row is tightened to stay one line */
-@media (min-width: 1101px) and (max-width: 1639px) { #dm { max-width: 420px !important; } }
+/* ... and the mode row in the lamp block's column, under it (its two lines may wrap there), so the Crypto lamps under
+   the display never make the panel taller */
+@media (min-width: 1101px) and (max-width: 1639px) { #dm { max-width: 420px !important; } #dispcol { grid-row: 1 / span 2; } #modegrp { grid-column: 2; margin-top: 0; } #mlamps { flex-wrap: wrap; row-gap: 6px; } }
 @media (min-width: 1101px) and (max-width: 1260px) { #inforow { column-gap: 12px; } #row3 { column-gap: 18px; } .clocks { column-gap: 14px; } }
-@media (max-width: 1100px) { .top { flex-wrap: wrap; row-gap: 8px; } .panel { grid-template-columns: 1fr; } .lampblk { justify-content: flex-start; } .readouts { justify-content: flex-start; } #row3 .clocks { margin-left: 0; }
+@media (max-width: 1100px) { #mlamps { flex-wrap: wrap; row-gap: 8px; } .top { flex-wrap: wrap; row-gap: 8px; } .panel { grid-template-columns: 1fr; } .lampblk { justify-content: flex-start; } .readouts { justify-content: flex-start; } #row3 .clocks { margin-left: 0; }
   .ro-narrow { display: flex; } #snr_ro, #khz_ro, #fargrp { display: none; } }
 @media (max-width: 560px) { body { padding: 12px 16px 24px; } .panel { padding: 22px 14px 34px; gap: 16px; } .prow { gap: 14px 14px; }
   .clocks { gap: 10px 14px; } .clocks .segwin svg { height: 22px; }

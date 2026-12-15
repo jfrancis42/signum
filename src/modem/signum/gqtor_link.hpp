@@ -30,6 +30,7 @@
 #include "gqtor_fastdsp.hpp"
 #include <atomic>
 #include <thread>
+#include <mutex>
 
 namespace signum::gqtor {
 
@@ -861,6 +862,37 @@ struct ChaseMemory {
 // GQTOR_OFDM_FIRST (see find_decode_burst_auto): the station's hint for this decode (thread-local, set on the decoding
 // thread like blank_phase): the peer's last burst was at an OFDM rung.
 inline bool &ofdm_first_hint() { static thread_local bool v = false; return v; }
+// The idle call listener's gate (2026-12-14, GQTOR_SCAN_GATE, on by default; =0 off). The station marks its listener's
+// looks (scan_look(), thread-local, set on the decoding thread). In them every M-FSK candidate (each call rung,
+// suppressed and raw audio) is acquired first and given its presence z (Mfsk::presence_z). Decoded: the first rung's
+// best-z candidate and any at GQTOR_SCAN_Z (default 8) or above, at once as they are scored, then the GQTOR_SCAN_TOPK
+// (default 1) best of the rest. A fixed z threshold alone lost frames near the floor: under static the look's other
+// starts sometimes read z 5-10, and a weak real frame 4. But the real frame is the most frame-like thing in its look,
+// so ranking by z keeps it. Measured (docs/md/gqtor.md, "The idle listener's presence gate"): 0 of 153 CALL frames
+// lost in replay; idle CPU of two stations on a Pi 4 under heavy static 250-291 % -> 148-169 % with GQTOR_SCAN_GRID.
+// GQTOR_CFAR_LOG=1: every candidate's z logged ("[cfar] ..."), decoded or not (replay tooling; computes z in any look).
+inline bool &scan_look() { static thread_local bool v = false; return v; }
+inline bool scan_gate() { static const bool v = [] { const char *e = std::getenv("GQTOR_SCAN_GATE"); return !e || std::atoi(e) != 0; }(); return v; }
+inline int scan_topk() { static const int v = [] { const char *e = std::getenv("GQTOR_SCAN_TOPK"); return e ? std::max(0, std::atoi(e)) : 1; }(); return v; }
+inline double scan_z() { static const double v = [] { const char *e = std::getenv("GQTOR_SCAN_Z"); return e ? std::atof(e) : 8.0; }(); return v; }
+// The plan a gated look decodes by: per (rung, suppressed audio) the acquisition's candidates, their z, and which to decode
+struct ScanPlan {
+	struct E { int id = 0; bool bl = false; std::vector<::gqtor::Mfsk::Cand> cs; std::vector<double> z, lam, med, sc; std::vector<char> allow; };
+	std::vector<E> e;
+	const E *find(int id, bool bl) const { for (const auto &x : e) if (x.id == id && x.bl == bl) return &x; return nullptr; }
+};
+inline const ScanPlan *&scan_plan() { static thread_local const ScanPlan *p = nullptr; return p; }
+inline long &scan_base() { static thread_local long v = std::numeric_limits<long>::min(); return v; }   // the look's window start in the stream
+// GQTOR_SCAN_GRID (on by default; =0 off): the listener's looks reuse the spectrogram rows of the look before (see
+// find_decode_burst_auto)
+inline bool scan_grid() { static const bool v = [] { const char *e = std::getenv("GQTOR_SCAN_GRID"); return !e || std::atoi(e) != 0; }(); return v; }
+// marks the looks on this thread as the idle listener's for the scope (the station's listener job)
+struct ScanMark {
+	explicit ScanMark(long base) { scan_look() = true; scan_base() = base; }
+	~ScanMark() { scan_look() = false; scan_base() = std::numeric_limits<long>::min(); }
+	ScanMark(const ScanMark &) = delete; ScanMark &operator=(const ScanMark &) = delete;
+};
+inline bool cfar_log() { static const bool v = [] { const char *e = std::getenv("GQTOR_CFAR_LOG"); return e && std::atoi(e) != 0; }(); return v; }
 inline bool ofdm_first_on() { static const bool o = [] { const char *e = std::getenv("GQTOR_OFDM_FIRST"); return !e || std::atoi(e) != 0; }(); return o; }
 // GQTOR_PROF stage timers (thread-local: each decode thread its own)
 inline int &prof_depth() { static thread_local int d = 0; return d; }
@@ -908,8 +940,10 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		}
 	}
 	// the spectrogram is shared by every candidate with the same window length (a rung and its short frame)
+	// a gated listener look (scan_plan()): its candidates were acquired and judged already
+	const ScanPlan::E *pe = scan_plan() ? scan_plan()->find(id, fbl) : nullptr;
 	const ::gqtor::Mfsk::AcqGrid *gp = nullptr;
-	if (grids) {
+	if (grids && !pe) {
 		for (const auto &g : *grids) if (g.N == phy.N && g.ny == long(fb.size()) && g.from == gfrom) gp = &g;
 		if (!gp) { ProfStage pg(6); grids->push_back(phy.grid(fb.data(), long(fb.size()), gfrom, phy.fmax)); gp = &grids->back(); }
 	}
@@ -919,12 +953,12 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	static const int KX = [] { const char *e = std::getenv("GQTOR_CHASE_CANDS"); return e ? std::max(0, std::atoi(e)) : 0; }();
 	const int Kacq = cm && (ChaseMemory::tones_on() || cm->tones) ? std::max(K, KX) : K;
 	::gqtor::Mfsk::AcqGrid lg;
-	if (!gp) { ProfStage pg(6); lg = phy.grid(fb.data(), long(fb.size()), gfrom, phy.fmax); gp = &lg; }
-	auto cs = [&] { ProfStage pa(7); return phy.acquire(ncoded, *gp, Kacq); }();
+	if (!gp && !pe) { ProfStage pg(6); lg = phy.grid(fb.data(), long(fb.size()), gfrom, phy.fmax); gp = &lg; }
+	auto cs = pe ? pe->cs : [&] { ProfStage pa(7); return phy.acquire(ncoded, *gp, Kacq); }();
 	std::vector<::gqtor::Mfsk::Cand> cs_extra;
 	if (int(cs.size()) > K) { cs_extra.assign(cs.begin() + K, cs.end()); cs.resize(size_t(K)); }
 	// the anchored search's candidates first (FskAnchor), then the full search's that are not the same hypothesis
-	if (an && (an->f_ok || an->t_ok)) {
+	if (an && (an->f_ok || an->t_ok) && gp) {
 		::gqtor::Mfsk::Win w;
 		if (an->f_ok) { w.f_lo = an->f - fsk_anchor_fw(); w.f_hi = an->f + fsk_anchor_fw(); }
 		if (an->t_ok) { w.t_lo = an->t_lo; w.t_hi = an->t_hi; }
@@ -989,6 +1023,14 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		const long cabs = fm ? fm->base + cs[ci].start : 0;
 		const bool seen = nr > 0 && fm->fsk_failed(id, cabs, cs[ci].foff, fbl, phy.S(), phy.spacing());
 		if (seen && nr == 1) continue;
+		// GQTOR_SCAN_GATE: a listener look's plan says which candidates to decode (GQTOR_CFAR_LOG: z logged)
+		double pz = 1e9, plam = 0, pmed = 0, psc = 0;
+		if (pe && ci < pe->z.size()) { pz = pe->z[ci]; plam = pe->lam[ci]; pmed = pe->med[ci]; psc = pe->sc[ci]; }
+		else if (cfar_log() && gp) pz = phy.presence_z(ncoded, *gp, cs[ci], &plam, &pmed, &psc);
+		if (pe && ci < pe->allow.size() && !pe->allow[ci]) {
+			if (cfar_log()) std::fprintf(stderr, "[cfar] id %d bl %d cand %zu score %.2f lam %.4f med %.4f sc %.4f z %.2f gated\n", id, int(fbl), ci, cs[ci].score, plam, pmed, psc, pz);
+			continue;
+		}
 		double foff = 0, sy = 0; long found = cs[ci].start;
 		ProfStage pd(8);
 		auto o = fr.codec.decode_fsk(id, fb.data(), long(fb.size()), cs[ci].start, phy.acq_step() + 2, cs[ci].foff, phy.spacing() / 4 * 1.5, foff, found,
@@ -1011,6 +1053,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		if (good && tc && !o.cw.empty()) cm->forget(id, data_tones(o.cw), phy.M);
 		if (!good && tc && !o.tx.empty()) fails.push_back({id, cm->base + found, fbody, long(phy.S()), std::move(o.tx), o.esn, cs[ci].score});
 		if (bd) std::fprintf(stderr, "[blk] fsk id %d cand %zu score %.2f ok %d good %d esn0 %.1f foff %.1f at %ld\n", id, ci, cs[ci].score, int(o.ok), int(good), o.snr_db, foff, found);
+		if (cfar_log()) std::fprintf(stderr, "[cfar] id %d bl %d cand %zu score %.2f lam %.4f med %.4f sc %.4f z %.2f good %d esn0 %.1f\n", id, int(fbl), ci, cs[ci].score, plam, pmed, psc, pz, int(good), o.snr_db);
 		if (nr == 2 && seen) std::fprintf(stderr, "[redo] fsk id %d abs %ld bl %d good %d\n", id, cabs, int(fbl), int(good));
 		if (nr > 0 && !good && !seen && cs[ci].start + fbody <= long(fb.size())) fm->add_fsk_fail(id, cabs, cs[ci].foff, fbl);
 		if (good) {
@@ -1196,7 +1239,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		char fn[256]; std::snprintf(fn, sizeof fn, "%s/buf%d-%03d.f32", dd, int(getpid()), dn++);
 		if (FILE *f = std::fopen(fn, "wb")) { std::fwrite(buf_in.data(), 4, buf_in.size(), f); std::fclose(f); }
 		std::strcat(fn, ".ids");                          // the candidates and the OFDM-first hint, for an offline replay
-		if (FILE *f = std::fopen(fn, "w")) { std::fprintf(f, "%d %ld", int(ofdm_first_hint()), om ? om->base : -1L); for (int id : ids) std::fprintf(f, " %d", id); std::fprintf(f, "\n"); std::fclose(f); }
+		if (FILE *f = std::fopen(fn, "w")) { std::fprintf(f, "%d %ld", int(ofdm_first_hint()), om ? om->base : scan_look() && scan_base() != ::gqtor::Mfsk::kNoAbs ? scan_base() : -1L); for (int id : ids) std::fprintf(f, " %d", id); std::fprintf(f, "\n"); std::fclose(f); }
 	}
 	std::vector<float> raw0 = rx_mitigate(buf_in);
 	// Steady lines (a powerline comb, a carrier) out first: the comb otherwise sums to spikes the blanker takes for
@@ -1267,10 +1310,21 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		std::vector<float> fsk_raw = raw0, fsk_bl;
 		// GQTOR_GRID_ABS (Mfsk::GridPrev): the acquisition's rows, and the suppressor's stretches, on the receive stream's
 		// own grid, so the rows of audio an earlier look already transformed are reused
-		static const bool gabs = [] { const char *e = std::getenv("GQTOR_GRID_ABS"); return e && std::atoi(e) != 0; }();
-		const long sbase = om ? om->base : cm ? cm->base : ::gqtor::Mfsk::kNoAbs;
+		// GQTOR_SCAN_GRID (2026-12-14): the same for the idle call listener's looks (scan_base(): its window's place in the
+		// stream), whose window moves a quarter frame a look and so recomputed four fifths of its rows every time.
+		static const bool gabs_env = [] { const char *e = std::getenv("GQTOR_GRID_ABS"); return e && std::atoi(e) != 0; }();
+		const bool sgrid = scan_look() && scan_grid() && !om && !cm && scan_base() != ::gqtor::Mfsk::kNoAbs;
+		const bool gabs = gabs_env || sgrid;
+		const long sbase = om ? om->base : cm ? cm->base : sgrid ? scan_base() : ::gqtor::Mfsk::kNoAbs;
 		struct AbsSet { long old; explicit AbsSet(long v) : old(::gqtor::Mfsk::abs_base()) { ::gqtor::Mfsk::abs_base() = v; } ~AbsSet() { ::gqtor::Mfsk::abs_base() = old; } }
 			absset(gabs ? sbase : ::gqtor::Mfsk::kNoAbs);
+		// GQTOR_SCAN_GRID: the listener's looks share one row cache whichever pool thread runs them (they never overlap;
+		// the lock only keeps a second station in the same process out of it)
+		static std::mutex scan_cache_mx; static std::vector<::gqtor::Mfsk::GridPrev> scan_cache;
+		std::unique_lock<std::mutex> scan_cache_lk(scan_cache_mx, std::defer_lock);
+		if (sgrid) scan_cache_lk.lock();
+		struct CacheSet { std::vector<::gqtor::Mfsk::GridPrev> *old; explicit CacheSet(std::vector<::gqtor::Mfsk::GridPrev> *p) : old(::gqtor::Mfsk::prev_cache()) { ::gqtor::Mfsk::prev_cache() = p; }
+			~CacheSet() { ::gqtor::Mfsk::prev_cache() = old; } } cacheset(sgrid ? &scan_cache : ::gqtor::Mfsk::prev_cache());
 		const bool bl = [&] { ProfStage pb(3);
 			const long ph0 = blank_phase();
 			if (gabs && sbase != ::gqtor::Mfsk::kNoAbs) blank_phase() = ((-sbase) % 2048 + 2048) % 2048;
@@ -1288,6 +1342,71 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			}
 			if (an.f_ok || an.t_ok) anp = &an;
 		}
+		// GQTOR_SCAN_GATE: an idle listener's look acquires every M-FSK candidate first (each spectrogram once, as the
+		// loop below would), gives each its presence z, and decodes only the GQTOR_SCAN_TOPK best and those at
+		// GQTOR_SCAN_Z or above (those at once, as they are scored), in the usual order. (The listener has no link
+		// memories: no anchor, no incremental acquisition, no chase memory, so the candidates are the ones the loop
+		// below would find.)
+		ScanPlan plan;
+		struct PlanSet { explicit PlanSet(const ScanPlan *p) { scan_plan() = p; } ~PlanSet() { scan_plan() = nullptr; } };
+		const bool gated = scan_look() && scan_gate() && !cm && !om && !anp;
+		if (gated) {
+			ProfStage psf(1);
+			std::vector<std::pair<double, std::pair<size_t, size_t>>> rank;
+			for (int pass = 0; pass < (bl ? 2 : 1); pass++) {
+				const std::vector<float> &fb = pass == 0 && bl ? fsk_bl : fsk_raw;
+				std::vector<::gqtor::Mfsk::AcqGrid> pg;
+				for (int id : fids) {
+					const ModeDef *m = mode(id);
+					const ::gqtor::Mfsk phy = Codec::fsk_phy(*m);
+					const int ncoded = fr.codec.code_n(id);
+					const long fbody = fr.frame_body(id);
+					ScanPlan::E e; e.id = id; e.bl = pass == 0 && bl;
+					if (fbody > 0 && ncoded > 0 && long(fb.size()) >= fbody) {
+						static const int K = [] { const char *ev = std::getenv("GQTOR_MFSK_TOPK"); return ev ? std::max(1, std::atoi(ev)) : 3; }();
+						const long gab = ::gqtor::Mfsk::abs_base(), gstep = phy.acq_step();
+						const long gfrom = gab == ::gqtor::Mfsk::kNoAbs ? 0 : ((-gab) % gstep + gstep) % gstep;
+						const ::gqtor::Mfsk::AcqGrid *g = nullptr;
+						for (const auto &x : pg) if (x.N == phy.N && x.ny == long(fb.size()) && x.from == gfrom) g = &x;
+						if (!g) { ProfStage pgs(6); pg.push_back(phy.grid(fb.data(), long(fb.size()), gfrom, phy.fmax)); g = &pg.back(); }
+						{ ProfStage pa(7); e.cs = phy.acquire(ncoded, *g, K); }
+						if (int(e.cs.size()) > K) e.cs.resize(size_t(K));
+						for (const auto &c : e.cs) {
+							double lam = 0, md = 0, sc = 0;
+							const double z = c.score < 1.0 ? -1e9 : phy.presence_z(ncoded, *g, c, &lam, &md, &sc);
+							e.z.push_back(z); e.lam.push_back(lam); e.med.push_back(md); e.sc.push_back(sc);
+						}
+						e.allow.assign(e.cs.size(), 0);
+						// Decoded at once, before the other rungs are acquired: a candidate at GQTOR_SCAN_Z or above, and the
+						// best-z candidate of the first (most likely) rung on the first audio, which is where the ungated loop
+						// starts. Waiting for every rung's spectrogram and z first made the look that holds a call 0.25-0.55 s
+						// slower than the 0.1 s the first candidate takes (replay), and set-up ~0.5 s later (build VM); a
+						// call near the floor (z under 8) was still answered 0.25 s later. The rest are ranked below.
+						std::vector<char> now(e.cs.size(), 0);
+						size_t ib = e.cs.size();
+						for (size_t i = 0; i < e.cs.size(); i++) if (e.cs[i].score >= 1.0 && (ib == e.cs.size() || e.z[i] > e.z[ib])) ib = i;
+						if (plan.e.empty() && ib < e.cs.size()) now[ib] = 1;
+						for (size_t i = 0; i < e.cs.size(); i++) {
+							if (e.z[i] >= scan_z()) now[i] = 1;
+							if (!now[i] && e.cs[i].score >= 1.0) rank.push_back({e.z[i], {plan.e.size(), i}});
+						}
+						ScanPlan one; one.e.push_back(e);
+						bool hot = false;
+						for (size_t i = 0; i < e.cs.size(); i++) if (now[i]) { one.e[0].allow[i] = 1; hot = true; }
+						if (hot) {
+							DecodedBurst f2;
+							{ const PlanSet ps1(&one); std::vector<::gqtor::Mfsk::AcqGrid> g1; f2 = fsk_decode_burst(fr, id, fb, maxblocks, valid, nullptr, &g1, anp, om, e.bl); }
+							if (!f2.blocks.empty()) { f2.lines = r.lines; f2.blanked = e.bl; return f2; }
+						}
+					}
+					plan.e.push_back(std::move(e));
+				}
+			}
+			std::sort(rank.begin(), rank.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+			for (size_t i = 0; i < rank.size(); i++)
+				if (int(i) < scan_topk() || rank[i].first >= scan_z()) plan.e[rank[i].second.first].allow[rank[i].second.second] = 1;
+		}
+		const PlanSet planset(gated ? &plan : nullptr);
 		{ ProfStage psf(1);
 		for (int pass = 0; pass < (bl ? 2 : 1); pass++) {
 			std::vector<::gqtor::Mfsk::AcqGrid> grids;

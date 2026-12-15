@@ -7,6 +7,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Improved
 
+- **An idle station listening for GQTor calls uses about 40 % less CPU under heavy static.** The call
+  listener decoded its best candidates at every call level on every look, and under static every look
+  finds candidates. Now each candidate first gets a presence score: the whole call frame's likelihood
+  against noise, compared with the same score at other places in the look. Only the most frame-like
+  candidates are decoded (`GQTOR_SCAN_GATE`). Successive looks also reuse the spectrogram rows they
+  share (`GQTOR_SCAN_GRID`). Two idle stations on a Raspberry Pi 4 with 25 dB static: noisy urban
+  272 % → 169 % of a core, NVIS 291 % → 168 %, residential 250 % → 148 %. Silent channel 57 % → 62 %.
+  In replay the listener decoded the same calls at the same moments (153 call frames, none lost, from
+  −16 dB clean to 25 dB static and over the New Mexico QRN recordings). In simulator A/B tests, call
+  set-up time and success were unchanged on every channel, including near the floor. Links are not
+  affected: the listener stops when a link comes up. `GQTOR_SCAN_GATE=0` and `GQTOR_SCAN_GRID=0`
+  turn them off. See [GQTor](gqtor.md), "The idle listener's presence gate".
 - **GQTor keeps up better under heavy static.** A look that decodes nothing keeps its audio, and the next look
   decoded all of it again. Now a fallback level that failed on a burst's chirp is not tried on that chirp again
   (`GQTOR_DEAD_MEM`), and each M-FSK search covers only audio it has not searched before (`GQTOR_FSK_INCR`).

@@ -245,7 +245,7 @@ and P3 set-up failed links the station on air would not. Polar flutter 25 dB, P3
 4 seeds: at +50 Hz 1 of 4 runs delivered before, 4 of 4 after; at ±25/−50 Hz 3 of 4 →
 4 of 4; the P3-to-GQTor upgrade path under flutter with ±50/100 Hz offsets 3 of 12 → 12
 of 12. Results with P3 under flutter and an offset from before this date understate P3.
-`P3_SIM_LATE_LOOK=1` restores the old simulator behaviour. Still failing: polar flutter
+Still failing: polar flutter
 at +100 Hz, P1 call set-up (2 of 4 runs never got past it).
 
 The P1 caller's early read of an answer (fix 78) runs in real time only, so over the FIFO link

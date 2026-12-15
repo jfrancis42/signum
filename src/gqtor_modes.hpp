@@ -292,7 +292,7 @@ inline const RungSnr *hp_cal2(int i)
 	// interpolation's, so the same channel reads the same and only the 90 % point moves).
 	static const RungSnr d[] = {/*SL10*/ {21.8, 6.2}, /*SL11*/ {24.9, 6.0}, /*SL12*/ {25.9, 6.6}, /*SL13*/ {30.8, 7.2}, /*SL14*/ {32.0, 7.4}};
 	static const RungSnr dce[] = {/*SL10*/ {21.4, 6.8}, /*SL11*/ {23.9, 6.4}, /*SL12*/ {24.6, 6.9}, /*SL13*/ {30.9, 7.5}, /*SL14*/ {30.9, 7.5}};
-	static const bool ce = [] { const char *a = std::getenv("GQTOR_CE"), *b = std::getenv("GQTOR_CE_SNRI"); return a && std::atoi(a) != 0 && b && std::atoi(b) != 0; }();
+	static const bool ce = [] { const char *a = std::getenv("GQTOR_CE"), *b = std::getenv("GQTOR_CE_SNRI"); return (!a || std::atoi(a) != 0) && (!b || std::atoi(b) != 0); }();
 	return i >= 10 && i < 15 ? (ce ? &dce[i - 10] : &d[i - 10]) : nullptr;
 }
 inline double hp_need_delta(int i)

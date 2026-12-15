@@ -885,7 +885,7 @@ void P2Station::disconnect_quiet()
 	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
 	gqtor_clean_run_ = 0; gqtor_retx_ = 0; gqtor_acked_bytes_ = 0;
 	gqtor_floor_fails_ = 0; gqtor_floor_fail_at_ = 0; gqtor_ackup_run_ = gqtor_ackup_need_ = gqtor_ackup_ok_ = 0; gqtor_ackup_probe_ = false; gqtor_short_ack_at_ = 0;
-	gqtor_rx_advice_ = 0; gqtor_peer_advice_ = 0; gqtor_peer_advice_run_ = 0; gqtor_rx_snr_db_ = -99; gqtor_rx_snr_at_ = 0; gqtor_wd_ofdm_at_ = 0;
+	gqtor_rx_advice_ = 0; gqtor_rx_last_rung_ = 0; gqtor_peer_advice_ = 0; gqtor_peer_advice_run_ = 0; gqtor_rx_snr_db_ = -99; gqtor_rx_snr_at_ = 0; gqtor_wd_ofdm_at_ = 0;
 	gqtor_switch_to_ = 0; gqtor_rung_alt_ = 0; gqtor_rung_trial_until_ = 0; gqtor_force_reply_ = false; gqtor_switch_tested_ = false; gqtor_last_progress_ = 0; gqtor_rung_ceiling_ = 0; gqtor_ceiling_seen_ = 0; gqtor_ceiling_at_ = 0; gqtor_follow_revert_rung_ = 0; gqtor_follow_at_ = 0; gqtor_stall_resets_ = 0;
 	gqtor_climb_backoff_ = 1; gqtor_retx_run_ = 0; gqtor_adapt_hold_ = 0; gqtor_switch_tries_ = 0; gqtor_last_decode_ = 0; gqtor_decode_fail_ = 0; gqtor_w_cap_ = 0;
 	gqtor_ka_ = 0;

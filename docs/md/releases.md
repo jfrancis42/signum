@@ -3,6 +3,25 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Improved
+
+- **GQTor decodes faded and dispersive channels better: a channel estimate is on by default.**
+  - **The estimate:** each OFDM block now decodes first with a two-dimensional channel estimate (LMMSE across the
+    carriers and the pilot rows, `GQTOR_CE`), then with the two-pilot interpolation as before.
+  - **The S/N reading** for the rung advice and the static hold is still taken through the interpolation
+    (`GQTOR_CE_SNRI`): through the estimate, the BPSK frames read 3-4 dB low and links fell to slower levels.
+  - **CPU:** a block whose estimate decode failed far from decoding (a wrong level candidate, a hopeless block) is
+    not tried a third time with the block average (`GQTOR_CE_NOAVG=3`). Blocks that came near still are, and at the
+    clean threshold that rescues a few.
+  - **Failed probes:** when the sender steps up a level above the one the receiver last advised (a probe), that
+    burst no longer advises below the advice (`GQTOR_PROBEADV=2`). A failed probe's marginal blocks read low, and
+    the link then sat a level low for a minute.
+  - **Measured** (simulator, paired seeds, characters per minute): NVIS 25 dB +22 % (8 of 8 seeds), residential 10 dB
+    +15 %, noisy urban 25 dB +6 % (24 pairs, 12/11), clean 25 dB +2 % (9 of 12), clean 6 and 14 dB unchanged.
+  - Receive side only. `GQTOR_CE=0` turns it off; see [GQTor](gqtor.md), "The fast rungs' receiver, second pass".
+
 ## 2.5.0 (2026-12-14)
 
 ### Improved

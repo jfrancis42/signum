@@ -840,6 +840,7 @@ public:
 	// retransmit resets it and bumps gqtor_retx_. gqtor_acked_bytes_ is the goodput numerator (payload delivered).
 	int gqtor_clean_run_ = 0;
 	int gqtor_rx_advice_ = 0;                 // the rung we advise the peer to send at (from the SNR of its last burst); rides in every frame
+	int gqtor_rx_last_rung_ = 0;              // the rung of the peer's last data burst we decoded (GQTOR_PROBEADV: a step up is a probe)
 	int gqtor_peer_advice_ = 0;               // the peer's advice for OUR sending rung (from its last frame)
 	int gqtor_peer_advice_run_ = 0;           // consecutive bursts carrying that same advice (a climb waits for 2)
 	double gqtor_rx_snr_db_ = -99;            // the lowest per-block SNR in the peer's last burst (status/log)

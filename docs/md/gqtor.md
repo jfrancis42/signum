@@ -1858,6 +1858,127 @@ ways (chat). The same batch tried the controller with the receive package of the
 at 25 dB) but residential lost (+52 % and +12 % against the controller's +97 % and +37 %), so that package
 stays off.
 
+### The fast rungs' receiver, second pass (2026-12-14/15, simulator; the channel estimate on by default)
+
+The receive switches of 2026-12-13 (`GQTOR_CE`, `GQTOR_TCENTER`, `GQTOR_CNC`, `GQTOR_CLIPHI`, `GQTOR_HPNEED`,
+`GQTOR_CPE_MAX`) were measured again on links, paired (both arms of a seed side by side), 4-5 links at a time on
+the build VM, then on one core per link. Characters per minute; full tables in the helper's results
+(`wip/snr-results/hiphy2-2026-12-14.md`, not in git).
+
+**The package** (`GQTOR_CNC=2 GQTOR_TCENTER=1 GQTOR_CPE_MAX=0.35 GQTOR_CLIPHI=7 GQTOR_HPNEED=1`): NVIS 25 dB
++85 % (16 of 16 seeds), noisy urban +6 % (7 of 16), clean 14 dB -1 %, clean 25 dB **-10 % (0 of 8)**. Off.
+The clean loss is `GQTOR_HPNEED=1`: its SL10-SL14 needs include the gain of the channel estimate (CE), and without
+CE a calibration of the receiver in use (burst decoder, 160 blocks a point, the S/N where 90 % of blocks decode and
+the SNR the receiver reads there) showed it advising SL10, SL12 and SL13 1.0, 1.1 and 1.8 dB too early.
+The same calibration of the defaults reproduced the default table within 0.15 dB.
+
+**Why CE helped single blocks and hurt links.** Not its decoding: the short acknowledgement and SL5 decode as
+often or slightly more often with it. Its per-carrier noise estimate (`GQTOR_CE_NOISE`, and the new
+`GQTOR_CE_NFB` for where it is used) changed nothing. CE moved the SNR the receiver *reports*:
+- BPSK frames (SL5, the short acknowledgement) read 3-4 dB lower on NVIS and noisy urban, at the same decode rate.
+- 16-QAM read about 0.5 dB higher.
+
+The LMMSE estimate is shrunk toward zero where a cell's S/N is low, so through it the signal looks smaller and the
+error larger. Two things read that number:
+- The static hold (`GQTOR_STATIC_HOLD`, 4 dB) reads the acknowledgement's SNR. At 25 dB the acknowledgement read
+  about 4 dB without CE and 0-1 dB with it, so the hold never held.
+- The rung advice reads the SL5 blocks' SNR, and with CE it advised the link down.
+
+`GQTOR_CE_SNRI=1` fixes it: a block decoded through CE reports the SNR measured through the two-pilot
+interpolation, the receiver the tables were calibrated with. Readings return to within 0.4 dB and the decode gain
+stays.
+
+CE with that fix (`GQTOR_CE=1 GQTOR_CE_SNRI=1`) against the old defaults (all off):
+
+| Channel | Pairs | Change | Seeds better |
+|---|---|---|---|
+| residential 25 dB | 8 | **+38 %** | 8/0 |
+| residential 10 dB | 8 | +23 % | 5/3 |
+| NVIS 25 dB | 16 | +34 % | 12/4 |
+| NVIS 25 dB, one core a link | 6 | +23 % | 4/2 |
+| NVIS 10 dB | 8 | +19 % | 5/3 |
+| noisy urban 25 dB | 16 | +10 % | 7/9 |
+| noisy urban 25 dB, one core a link | 6 | +13 % | 5/1 |
+| polar flutter 25 dB | 8 | +7 % | 4/4 |
+| clean 6 dB | 8 | +2 % | 5/3 |
+| clean 25 dB | 16 | 0 % | 11/5 |
+| clean 14 dB | 39 | **-0.5 to -0.9 %** in each of 4 batches | 10/29 |
+
+Three things kept that from being the default.
+
+**Clean 14 dB lost a little.** Both ends made exactly the same decisions there. The CE link fell behind when the
+receiver took longer to give up on an undecodable burst (one link read in detail: 0.7 s). A failed block was
+decoded three times with CE (CE, interpolation, block average) against twice without. `GQTOR_CE_NOAVG` skips the
+block average after CE and the interpolation have both failed:
+- `=1` skips it always. That removed the clean-14 cost (39 pairs over three batches, 19 better and 20 worse,
+  0.0 %), but the average still rescues a few blocks at the clean threshold (SL10 at 22 dB: 65 → 63 of 240).
+- `=2` skips it when the interpolation's failure was far. It rescued none of those blocks.
+- `=3` skips it when CE's own failure was far (a codeword's share of failed checks over `GQTOR_CE_GATE`, 0.35):
+  a wrong rung candidate in the rung search, or a block far below its rung. Every one of those blocks came back
+  (77 and 65 of 240, as without NOAVG).
+
+`GQTOR_CE=3` (the interpolation first, CE only for a failed block that came near) kept the clean-14 cost and lost
+CE's gain under static (noisy urban -9 %, 2/6). Rejected.
+
+**Clean 25 dB had rare deep losses** (-15 % in 1-3 links of 8). After a failed probe of the next rung, the CE
+receiver decoded some of the probe's blocks, the marginal ones, which read low (16 dB). It advised two rungs down,
+and the rung controller stayed a rung low for 65 s, until its next probe. Without CE the same probe decoded nothing
+and advised nothing. `GQTOR_PROBEADV` holds the advice: a burst at a rung above the one we last advised does not
+advise below that advice. The probe's failure is the sender's to count.
+- `=1` held it for every such burst. Clean 25 dB, 16 pairs: CE + NOAVG -1 % (8/8, three deep losses); with
+  PROBEADV=1 +3 % (12/4), none.
+- `=1` broke clean 6 dB (-10 %, 2/6; -13 %, 0/3 in a second batch). There the controller settles on a rung above
+  the receiver's advice, every burst looked like a probe, the advice never came down, and the sender kept a rung
+  that lost whole bursts.
+- `=2` holds it only for a burst a rung above the peer's previous burst: the step up, the probe itself.
+
+The four together (`GQTOR_CE=1 GQTOR_CE_SNRI=1 GQTOR_CE_NOAVG=3 GQTOR_PROBEADV=2`) against all four off, paired:
+
+| Channel | Pairs | Change | Seeds better/worse |
+|---|---|---|---|
+| clean 6 dB | 12 | -2 % (within noise) | 5/7 |
+| clean 14 dB | 12 | +0.4 % | 5/7 |
+| clean 25 dB | 12 | +2 % | 9/3 |
+| noisy urban 25 dB | 24 | +6 % | 12/11 |
+| noisy urban 25 dB, an earlier batch | 8 | -8 % (within noise) | 4/4 |
+| noisy urban 25 dB, one core a link | 6 | +8 % | 3/3 |
+| NVIS 25 dB | 8 | **+22 %** | 8/0 |
+| residential 10 dB | 8 | +15 % | 4/4 |
+
+Not run with exactly these four: residential 25 dB and polar flutter 25 dB (+34 %, 7/1 and +7 %, 7/1 with
+NOAVG=1 and PROBEADV=1), NVIS on one core a link (+107 %, 5/1, the same).
+
+They are the default since 2026-12-15. `GQTOR_CE=0` turns the channel estimate off (SNRI and NOAVG then do
+nothing); `GQTOR_CE_SNRI=0`, `GQTOR_CE_NOAVG=0` and `GQTOR_PROBEADV=0` turn the others off. Receive side only: a
+link with an older peer works, and gains on what this end receives. CPU per burst (one idle core): about the same
+where blocks decode (0-5 %), more where many fail, because the CE decode is tried first (noisy urban SL5 bursts
++14-21 % without NOAVG; NOAVG=3 skips only the hopeless blocks' third decode).
+
+Noisy urban is where this is least settled. With CE alone or with NOAVG=1, every batch gained on noisy urban:
+- with whole cores: +10 % (16 pairs), +14 % (8), +39 % (16, NOAVG=1);
+- one core a link: +13 % (6), +23 % (6).
+
+With the final four it measured -8 % (8 pairs, 4/4) and +6 % (24 pairs, 12/11) with whole cores, and +8 % (6
+pairs, 3/3) on one core a link: no loss, a small gain at most. Inferred: under static NOAVG=1's saving was part of
+the gain. =3 keeps the third decode for blocks that came near, and those are many under static.
+
+**TCENTER alone** (`GQTOR_TCENTER=1`, the DFT window on the delay spread): NVIS 25 dB +78 % (15 of 16), clean
+unchanged, noisy urban -2 % (8/8) with a whole core per station. On one core a link, noisy urban **-45 % (1 of 6)**:
+- It raises the noisy-urban reading 1.8-2.4 dB, so the link moves to SL8 (5 of 6 links).
+- SL8 still loses 62 % of its blocks there to the static.
+- Every failed SL8 block costs a full rung search, which a one-core receiver cannot afford.
+
+Off. It needs an advice that sees the block losses under static, not a different window. `GQTOR_TCENTER=2`
+(the delay profile from the lead pilot row only, the same in every layout) lost everywhere but NVIS (clean 14 dB
+-30 %, noisy urban -39 %). Rejected.
+
+**The high-rung package alone** (`GQTOR_CLIPHI=7 GQTOR_CNC=2 GQTOR_CNC_MINBITS=6 GQTOR_HPNEED=2`):
+- CNC only on the 64/256-QAM rungs (`GQTOR_CNC_MINBITS`).
+- `GQTOR_HPNEED=2` is the SL10-SL14 advice from the calibration above, a second table when CE+SNRI is on.
+
+Clean 25 dB +5 % (7 of 8; SL11 and SL12 become reachable), clean 20 and 30 dB -2 %, noisy urban +6 %, NVIS -7 %.
+Off. Clipping at 8 dB gains 1.8-2.2 dB on SL10-SL12 but nothing on SL13, where a 30 dB link spends its time.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

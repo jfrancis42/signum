@@ -509,6 +509,17 @@ struct Phy {
 		return srt[NG - 1] / fl;
 	}
 
+	// GQTOR_CE_NFB (hiphy2, 2026-12-14): where CE's per-carrier noise (GQTOR_CE_NOISE) is used besides the CE decode
+	// itself. 2 = also in the two-pilot interpolation decode after a failed CE block and when CE declined (a fast
+	// fade), as of 63f50d2; 1 = only when CE declined; 0 = only in the CE decode.
+	static int ce_nfb() { static const int v = [] { const char *e = std::getenv("GQTOR_CE_NFB"); return e ? std::atoi(e) : 2; }(); return v; }
+	// GQTOR_CE_SNRI=1 (hiphy2, 2026-12-14): a block decoded with the CE estimate reports its SNR (the rung advice's
+	// input) measured through the two-pilot interpolation estimate, the receiver the advice tables were calibrated
+	// with. Measured through CE the readings moved with the estimate, not the channel (burst decoder, 2026-12-14): the
+	// BPSK frames (SL5 and the short ACK) read 3-4 dB LOWER on NVIS and noisy urban at the same decode rate, 16-QAM
+	// (SL8, SL9) ~0.5 dB higher. The low ack reading kept the static hold (GQTOR_STATIC_HOLD, 4 dB) from holding,
+	// and the low SL5 reading advised the link down: the CE links lost 37-49 % on NVIS / noisy urban (hiphy run HR).
+	static bool ce_snri() { static const bool v = [] { const char *e = std::getenv("GQTOR_CE_SNRI"); return e && std::atoi(e) != 0; }(); return v; }
 	// GQTOR_CE=1 (hiphy, 2026-12-13): a two-dimensional LMMSE channel estimate from the pilot rows, in place of the
 	// two-pilot linear interpolation. Frequency: each pilot row is smoothed across the carriers with the correlation of
 	// a uniform delay profile over the window that holds the channel's energy (found from the block's pilots: a
@@ -887,6 +898,7 @@ struct Phy {
 			double s2n = 0; std::vector<double> nkv;
 			const bool ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
 			if (cen && nkv.size() == size_t(nc)) { sig2k_ce = nkv; ce_noise = true; }   // also for the interpolation (fast fades)
+			if (!ok && ce_nfb() < 1) ce_noise = false;
 			if (ok) {
 				use_ce = true;
 				if (!ce_noise) { const double f = std::min(1.0, s2n / std::max(sigma2, 1e-30)); sig2k_ce = sig2k; for (double &v : sig2k_ce) v *= f; }
@@ -958,7 +970,7 @@ struct Phy {
 		if (use_ce) {                                            // GQTOR_CE: the LMMSE estimate first
 			std::swap(hgrid, hce);
 			l0 = run(true); r = decode_all(l0);
-			if (!r.ok) { std::swap(hgrid, hce); use_ce = false; }
+			if (!r.ok) { std::swap(hgrid, hce); use_ce = false; if (ce_nfb() < 2) ce_noise = false; }
 			// then the interpolation, as before CE, whenever the CE block failed: impulsive static with a comb (noisy
 			// urban) takes the LMMSE off the channel, and SL5 bursts there decoded 20 % of blocks without this step
 			// against 100 % with it (and without CE). GQTOR_CE_IR=<r> keeps the old CE=1 behaviour (the interpolation
@@ -987,7 +999,10 @@ struct Phy {
 			}
 			return true;
 		};
-		if (!r.ok && cnc > 0 && clip_level() > 0 && !G && near(r)) {
+		// GQTOR_CNC_MINBITS=b (hiphy2, 2026-12-14; default 0 = every clipped rung): only rungs of at least b bits a
+		// symbol (6 = the 64/256-QAM rungs that GQTOR_CLIPHI clips), so the high-rung package leaves SL5-SL9 alone.
+		static const int cnc_minb = [] { const char *e = std::getenv("GQTOR_CNC_MINBITS"); return e ? std::atoi(e) : 0; }();
+		if (!r.ok && cnc > 0 && q.b >= cnc_minb && clip_level() > 0 && !G && near(r)) {
 			const bool ce_avail = !hce.empty();
 			if (ce_avail) { std::swap(hgrid, hce); use_ce = true; }   // the CE estimate when there is one, else the interpolation
 			const auto z0 = z;
@@ -1076,7 +1091,8 @@ struct Phy {
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
-				const cd h = used_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
+				const bool hi = use_ce && ce_snri() && hce.size() == size_t(np);   // GQTOR_CE_SNRI: hce holds the interpolation here
+				const cd h = used_interp ? (hi ? hce[size_t(p)][size_t(k)] : hgrid[size_t(p)][size_t(k)]) : havg[size_t(k)];
 				const cd x = h * (zref.empty() ? q.map(grp.data()) : zref[size_t(p)][size_t(k)]);
 				ps += std::norm(x); pe += std::norm(z[size_t(p)][size_t(k)] - x);
 				es.push_back(std::norm(z[size_t(p)][size_t(k)] - x));

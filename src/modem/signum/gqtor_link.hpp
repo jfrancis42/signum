@@ -1088,7 +1088,11 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 // removes (NVIS: about 8 dB SINR at any S/N, so nothing above SL8 decoded). The pilot rows of the burst's first block
 // give the delay profile (Phy::delay_arc); the window moves by the distance from the profile's centre to the middle of
 // the prefix (at most a prefix, and only when the profile stands well clear of the noise). Receiver only.
-inline bool tcenter_on() { static const bool o = [] { const char *e = std::getenv("GQTOR_TCENTER"); return e && std::atoi(e) != 0; }(); return o; }
+// GQTOR_TCENTER=2 (hiphy2, 2026-12-14): the delay profile from the block's LEAD pilot row only, which sits at the same
+// place (row 0) in every rung's layout and both pilot spacings, so a wrong first candidate (the peer answering at
+// another rung or spacing) still reads pilots; =1 reads every pilot row of the first candidate's layout.
+inline int tcenter_mode() { static const int o = [] { const char *e = std::getenv("GQTOR_TCENTER"); return e ? std::atoi(e) : 0; }(); return o; }
+inline bool tcenter_on() { return tcenter_mode() != 0; }
 inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &buf, long w0)
 {
 	const ModeDef *m = mode(id);
@@ -1096,6 +1100,7 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 	::gqtor::Phy ph; ph.nc = m->carriers; ph.pilotP = fr.codec.spacing(id, P);
 	const int nsym = (fr.codec.code_n(id) * std::max(1, fr.codec.cws_of(id)) + m->bits - 1) / m->bits;
 	int np; std::vector<int> ppos; std::vector<std::pair<int, int>> dmap; ph.layout(nsym, np, ppos, dmap);
+	if (tcenter_mode() == 2) { ppos.resize(1); np = 1; }   // the lead pilot row (row 0 in every layout)
 	if (w0 + long(np) * ::gqtor::Phy::kStride > long(buf.size())) return 0;
 	const auto tab = ph.table(np * ::gqtor::Phy::kStride);
 	std::vector<std::vector<std::complex<double>>> zp;

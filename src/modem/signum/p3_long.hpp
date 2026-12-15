@@ -85,10 +85,9 @@ inline constexpr uint8_t kQpsk[4] = {0x0A, 0x06, 0x0E, 0x02};
 // 592 inverted (the measured table has 592 twice, here and at channel bit 76; 593 continues its
 // row: channel bits 30, 32, 34, 38 carry 497, 529, 561, 625). Checked on the emulated reference unit's U 36:
 // with the table our words for 10 of its 14 packets differed from the words it sent, in that
-// bit alone. P3_L1_CODED_OLD=1: the table as it was.
-inline bool l1_old() { static const bool old = std::getenv("P3_L1_CODED_OLD") != nullptr; return old; }
-inline int l1_coded(int i) { return i == 36 && !l1_old() ? 593 : lng::level(1).coded[i]; }
-inline int l1_comp(int i) { return i == 36 && !l1_old() ? 0 : lng::level(1).comp[i]; }
+// bit alone.
+inline int l1_coded(int i) { return i == 36 ? 593 : lng::level(1).coded[i]; }
+inline int l1_comp(int i) { return i == 36 ? 0 : lng::level(1).comp[i]; }
 
 // payload bytes + plain status -> the packet's words (counter = status & 3).
 std::vector<uint8_t> long_encode(int level, const uint8_t *data, uint8_t status);

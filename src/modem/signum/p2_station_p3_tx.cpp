@@ -44,9 +44,8 @@ void P2Station::trk_update(const RxPacket &q_in, int64_t exp)
 	// the demodulation kept starting a pulse late (its last pulses cut by the
 	// window): P2 L1 -10 dB +20 Hz seed 1, 81 of 210 good packets. Taken
 	// modulo the pulse to the nominal lead (77 samples at 9600 Hz, the
-	// demodulator's word 0 at index 1). P2_TRK_LEAD_RAW: as before (test).
-	static const bool lead_raw = std::getenv("P2_TRK_LEAD_RAW") != nullptr;
-	if (!lead_raw) { const double l0 = nw_ / 2.0; lead -= T_ * std::round((lead - l0) / T_); }
+	// demodulator's word 0 at index 1).
+	{ const double l0 = nw_ / 2.0; lead -= T_ * std::round((lead - l0) / T_); }
 	if (trk_ok_ && sq - trk_seq_ == 1) trk_alt_ = q.swap != trk_swap_;   // consecutive transmissions
 	if (!trk_ok_ || std::fabs(dt - trk_dt_) > 0.6 * T_ || std::fabs(stag - trk_stag_) > 0.3 * T_) { trk_dt_ = dt; trk_lead_ = lead; trk_stag_ = stag; }
 	else { trk_dt_ += 0.3 * (dt - trk_dt_); trk_lead_ += 0.3 * (lead - trk_lead_); trk_stag_ += 0.3 * (stag - trk_stag_); }
@@ -88,7 +87,7 @@ auto P2Station::marq(RxPacket q, int64_t exp) -> RxPacket
 	// trusted. A sum that has not decoded after kMarqRestart copies
 	// starts again (a copy from a wrong alignment or level spoils it).
 	if (marq_n_ > 0 && q.llr_level == marq_level_ && marq_sum_.size() == q.llr.size() && marq_n_ < kMarqRestart) {
-		const bool pre = q.mq_pre && q.mq_ver == marq_ver_ && !std::getenv("P2_MARQ_INLINE");   // decoded ahead on the worker (2026-10-19: 5-9 ms on the audio loop at L3/L4)
+		const bool pre = q.mq_pre && q.mq_ver == marq_ver_;   // decoded ahead on the worker (2026-10-19: 5-9 ms on the audio loop at L3/L4)
 		for (size_t i = 0; i < marq_sum_.size(); i++) marq_sum_[i] += w * q.llr[i];
 		marq_n_++; marq_ver_++;
 		p2::RxResult res;
@@ -136,20 +135,16 @@ uint8_t P2Station::more_bit(bool more, size_t queued, int cap) const
 	// (R R R, 1,432 characters against 6,788 at 0 Hz), and the real reference unit at -19 Hz (f217-8).
 	// Fix 223: the limit is on the offset the reference unit hears us at: ours less our transmit shift (as
 	// caller we follow it, so ~0 at any offset up to the 50 Hz clamp; as callee the whole offset,
-	// as before). P3_LONG_GATE_ABS=1: on our own offset (217b).
+	// as before).
 	static const double max_df = std::getenv("P3_LONG_MAX_DF_TX") ? std::atof(std::getenv("P3_LONG_MAX_DF_TX")) : kP3LongMaxDfTx;
-	static const bool gate_abs = std::getenv("P3_LONG_GATE_ABS") != nullptr;
 	// Only as caller: a reference unit caller moves its own transmit toward us (fix 223), so as callee
 	// fix 145's shift (from 40 Hz) does not put us on its frequency: p3-off50-it-call-we-send fell
 	// 4,167 -> 1,435 with the shift counted there (its R, then none of our long packets decoded).
-	const double u = gate_abs || !master_ ? 0.0 : tx_shift_now();
+	const double u = !master_ ? 0.0 : tx_shift_now();
 	const double heard = std::max(std::fabs(afc_hz() - u), p3_df_set_ || std::fabs(p3_rx_df_) > 0 ? std::fabs(-p3_rx_df_ - u) : 0.0);
 	if (!p3_long_ && heard > max_df) lots = false;
 	// Fix 225b: long packets in real time again (fix 225's placement proven on the real reference unit,
 	// f225-1..3: SL6 long packets taken first time, 12,000 in 41-45 s against 59 s short-only).
-	// P3_LONG_TX_RT=0 restores fix 225's stop-gap (no "much to send" in real time, so no R).
-	static const bool long_tx_rt = !(std::getenv("P3_LONG_TX_RT") && std::atoi(std::getenv("P3_LONG_TX_RT")) == 0);
-	if (!p3_long_ && cfg_.realtime && !long_tx_rt) lots = false;
 	return uint8_t(lots != p3_short_xor(p3_level_, p3_long_) ? 0x20 : 0);
 }
 
@@ -417,8 +412,7 @@ bool P2Station::predict_same(std::vector<uint8_t> &d, uint8_t &st) const
 
 void P2Station::premod_after_bk()
 {
-	static const bool old = std::getenv("P3_BK_PREMOD_OLD") != nullptr;
-	if (old || !p3_ || !premod_on() || !cfg_.realtime || pool_.size() == 0) return;
+	if (!p3_ || !premod_on() || !cfg_.realtime || pool_.size() == 0) return;
 	premod_.clear();
 	const int lv0 = p3_level_, ctr0 = counter_; const bool lng0 = p3_long_, first0 = p3_first_tx_, qe0 = qrt_end_sent_;
 	const float fs = cfg_.fs, lo = cfg_.tone_lo, hi = cfg_.tone_hi;
@@ -540,7 +534,7 @@ void P2Station::queue_lv(int64_t slot, int level, const std::vector<uint8_t> &wo
 	int64_t start; double lead;
 	p3_place(p3_pulse0(slot, level, lng), 0.03, start, lead);
 	TxBurst tb;
-	if (cfg_.realtime && (lng || !std::getenv("P3_LV_SYNC_MOD"))) {   // fix 80: short packets too
+	if (cfg_.realtime) {   // fix 80: short packets too
 		// A long packet (~3.4 s of audio) made on the audio loop with a
 		// control-signal look in the same callback underran playback on the
 		// RF bench (KB5LZK, 2026-10-16 16:27: our first SL2 long packet
@@ -603,8 +597,7 @@ std::vector<int> P2Station::p3_levels_now(int64_t slot, bool *trimmed) const
 		for (int l = std::max(2, p3_rx_level_ + 1); l <= top; l++)
 			if (std::find(v.begin(), v.end(), l) == v.end()) v.push_back(l);
 	}
-	static const bool lastlv_off = std::getenv("P3_LASTLV_OFF") != nullptr;   // test: off
-	if (!p3_drift_off() && !lastlv_off && misses_ >= 2 && p3_last_ok_level_ >= 2 && p3_last_ok_level_ <= 6 && std::find(v.begin(), v.end(), p3_last_ok_level_) == v.end())
+	if (!p3_drift_off() && misses_ >= 2 && p3_last_ok_level_ >= 2 && p3_last_ok_level_ <= 6 && std::find(v.begin(), v.end(), p3_last_ok_level_) == v.end())
 		v.push_back(p3_last_ok_level_);
 	if (v.size() > 1 && p3_fb_steady() && cpu_fb_at(slot)) { v.resize(1); if (trimmed) *trimmed = true; }
 	return v;
@@ -638,8 +631,7 @@ std::vector<float> P2Station::p3_window(int64_t a, int64_t b) const
 void P2Station::p3_df_seed()
 {
 	fs_poll();                                     // a frequency search finished since (2026-11-14)
-	static const bool off = std::getenv("P3_NO_DF_SEED") != nullptr;
-	if (p3_df_set_ || off) return;
+	if (p3_df_set_) return;
 	p3_df_set_ = true;
 	if (std::fabs(afc_hz()) <= 3.0) return;
 	p3_rx_df_ = -afc_hz();
@@ -665,9 +657,7 @@ void P2Station::fs_failed()
 	const bool untouched = std::fabs(-p3_rx_df_ - fs_trial_hz_) < 1e-9;   // nothing else moved it meanwhile
 	// Fix 265 (TODO ff 2): back to the last DECODED shift (fix 261's anchor), not to the shift in use before
 	// the try (on the air that was the set-up's, ~10 Hz off: n4a10 "back to 8.75 Hz" with 1.66 decoded).
-	// P3_RXSHIFT_BACK_OLD=1: back to the shift before the try.
-	static const bool back_old = std::getenv("P3_RXSHIFT_BACK_OLD") != nullptr;
-	if (untouched) { p3_rx_df_ = (fs_anchor_ok_ && !back_old) ? -fs_anchor_ : fs_trial_was_df_; afc_ = fs_trial_was_afc_; }
+	if (untouched) { p3_rx_df_ = fs_anchor_ok_ ? -fs_anchor_ : fs_trial_was_df_; afc_ = fs_trial_was_afc_; }
 	fs_wait_ = std::min(kFsMaxWait, fs_wait_ * 2); fs_fails_ = 0; fs_prev_ = {}; fs_prev2_ = {};
 	log("P3: receive shift " + std::to_string(fs_trial_hz_) + " Hz not confirmed: " + std::to_string(kFsTrial) + " packets failed at it; " +
 	    (untouched ? "back to " + std::to_string(-p3_rx_df_) + " Hz" : "the shift was set meanwhile, left at " + std::to_string(-p3_rx_df_) + " Hz") +
@@ -744,9 +734,8 @@ void P2Station::fs_poll()
 			                   std::max({fs_prev2_.hz, fs_prev_.hz, r.hz}) - std::min({fs_prev2_.hz, fs_prev_.hz, r.hz}) <= 5.0;
 			// Fix 265 (TODO ff 2): a candidate within kFsNearDec of the last decoded shift is not thinned out
 			// (n4a10: -0.12, -0.04, -0.07 Hz against 1.66 decoded "not tried: only 1/2/3 failed packets (8
-			// needed)"); kFsMinFails as for a first try. P3_RXSHIFT_THIN_OLD=1: thinned as any other.
-			static const bool thin_old = std::getenv("P3_RXSHIFT_THIN_OLD") != nullptr;
-			const bool near_dec = !thin_old && fs_anchor_ok_ && std::fabs(hz - fs_anchor_) <= kFsNearDec;
+			// needed)"); kFsMinFails as for a first try.
+			const bool near_dec = fs_anchor_ok_ && std::fabs(hz - fs_anchor_) <= kFsNearDec;
 			std::string why;
 			if (fs_trial_) why = "a try is already running (" + std::to_string(fs_trial_hz_) + " Hz)";
 			else if (fs_fails_ < (near_dec ? kFsMinFails : fs_wait_)) why = "only " + std::to_string(fs_fails_) + " failed packets since the last decode (" + std::to_string(near_dec ? kFsMinFails : fs_wait_) + " needed)";
@@ -791,7 +780,6 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 	// (the factor) is made here too, while the packet is still arriving: for launch_p3's
 	// window (same start a, ending at slot + kP3Launch).
 	const long n_dec = long(std::max<int64_t>(slot + samples(kP3Launch) - a, 1));
-	static const bool no_plan = std::getenv("P3_NO_PLAN") != nullptr;
 	static const bool prof = std::getenv("P3_PROF") != nullptr;
 	const int ng = p3_sync_groups(lvs.size());
 	const auto w0 = std::chrono::steady_clock::now();
@@ -808,10 +796,8 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 				std::unique_ptr<par::FifoPrioScope> ps;
 				if (order) ps.reset(new par::FifoPrioScope(gp[k]));   // below the decodes (above)
 				P3LvSync r = p3_sync_lv(l, x->data(), long(x->size()), fs, base, search_ms);
-				if (!no_plan) {
-					if (l == 5) r.plan5 = std::make_shared<const p3::DemodPlan>(p3::demod_plan(n_dec, fs, r.s5.tb, 0, p3::kAllPulses, r.s5.hb.bias / (16 * p3::kT)));
-					else if (!p3::layout(l).narrow) r.plan = std::make_shared<const p3::FlatPlan>(p3::demod_flat_plan(l, n_dec, fs, r.s.t, 0));
-				}
+				if (l == 5) r.plan5 = std::make_shared<const p3::DemodPlan>(p3::demod_plan(n_dec, fs, r.s5.tb, 0, p3::kAllPulses, r.s5.hb.bias / (16 * p3::kT)));
+				else if (!p3::layout(l).narrow) r.plan = std::make_shared<const p3::FlatPlan>(p3::demod_flat_plan(l, n_dec, fs, r.s.t, 0));
 				(*pr)[k].set_value(std::move(r));
 			}
 			if (prof) {
@@ -844,9 +830,8 @@ void P2Station::launch_sl1(int64_t slot)
 	// Fix 216b: also while packets fail now and then (one of the last kSl1Recent failed). The try after
 	// a failure is otherwise started at the look, ~3-10 ms before our answer, and was never in time on
 	// the Pi 4 (f216-13, SL6 with every first copy failing and its repeat decoded by memory ARQ: 125
-	// "SL1 decode not ready" of 125). P3_SL1_EARLY_OLD=1: as before.
-	static const bool early_old = std::getenv("P3_SL1_EARLY_OLD") != nullptr;
-	const bool recent = !early_old && p3_since_fail_ < kSl1Recent;
+	// "SL1 decode not ready" of 125).
+	const bool recent = p3_since_fail_ < kSl1Recent;
 	if (cfg_.realtime && p3_ && (p3_rx_level_ <= 2 || misses_ > 0 || recent) && sl1_slot_ != slot) {
 		sl1_slot_ = slot;
 		sl1_fut_ = submit_sl1(slot, p3_rx_level_ > 2);
@@ -1106,7 +1091,6 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	// nibbles were read from the wrong pulses. A1 then decoded anyway (fix 213c), but A2 never
 	// matched and the caller repeated it unanswered until its set-up timeout. Each carrier's
 	// timing is tried taken from the other's, half a pulse later or earlier.
-	// P3_SETUP_NO_REALIGN=1: off.
 	const double stag = d0.c[1] - d0.c[0];
 	// Fix 286b: also when the words already matched with the carriers that far apart. One carrier pulses off
 	// lets about 85 % of the nibbles fit (the other carrier's all, the B1 pattern's own shifted ones), just over
@@ -1121,7 +1105,7 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	static const bool realign_env = !(std::getenv("P3_SU_REALIGN") && std::atoi(std::getenv("P3_SU_REALIGN")) == 0);
 	const bool realign_all = realign_env && w == p3::kSetupB1;
 	const double direct_frac = best_frac, direct_start = best_start;
-	if ((best_frac <= 0 || realign_all) && std::fabs(stag) > 1.25 * T_ && !std::getenv("P3_SETUP_NO_REALIGN")) {
+	if ((best_frac <= 0 || realign_all) && std::fabs(stag) > 1.25 * T_) {
 		for (int k = 0; k < 4 && (best_frac <= 0 || realign_all); k++) {
 			const double h = (k & 1 ? -0.5 : 0.5) * T_;
 			double cc[2] = {d0.c[0], d0.c[1]};
@@ -1166,12 +1150,6 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 void P2Station::p3_rx_clean(std::vector<float> &w)
 {
 	static const int blank = rx_filter_mode("P3_BLANK"), notch = rx_filter_mode("P3_NOTCH");
-	// P3_SOFT=1 (S/N idea 15, 2026-12-07, test only, OFF): GQTor's soft impulse suppressor (impulse_blank.hpp
-	// soften_impulses) on the window. Receive-only. Measured on P3 links (simulator, 12 seeds x NVIS/urban crash
-	// static 15/25 dB): 23 of 48 paired wins, median change 0 %, same 5 failed runs each arm; clean/rural -2..+4 %.
-	// No gain: P3's per-word weights already discount a hit word. Not adopted.
-	static const bool soft = [] { const char *e = std::getenv("P3_SOFT"); return e && std::atoi(e) != 0; }();
-	if (soft) signum::soften_impulses(w.data(), long(w.size()));
 	if (blank == 1) signum::blank_impulses(w.data(), long(w.size()), 6.0);
 	else if (blank == 2) signum::blank_impulses_auto(w.data(), long(w.size()), 6.0, long(samples(0.02)), long(samples(0.012)));
 	if (notch == 1) signum::blank_cw(w.data(), long(w.size()), cfg_.fs);

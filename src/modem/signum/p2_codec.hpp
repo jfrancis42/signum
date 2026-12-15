@@ -143,7 +143,6 @@ struct ModPlan {
 	float fs = 0;
 	double T = 0, stagger = 0, start0 = 0, norm = 0, A = 0, g0 = 0, gr = 0;
 	size_t len = 0;
-	bool gate = true;
 	double f[2] = {0, 0};
 	std::vector<double> ph[2];                       // each pulse's phase, per carrier (role)
 };

@@ -70,7 +70,7 @@ ModPlan modulate_plan(const std::vector<uint8_t> &words, float fs, float lo, flo
 	p.fs = fs;
 	const double T = 0.010 * fs;
 	p.T = T;
-	p.stagger = (std::getenv("P2X_STAG48") ? 0.5 : 0.5078125) * T;   // 48.75 samples at 9600 Hz (measured; not exactly T/2)
+	p.stagger = 0.5078125 * T;   // 48.75 samples at 9600 Hz (measured; not exactly T/2)
 	p.start0 = txd_s * fs + preroll(fs);
 	p.len = size_t(p.start0 + words.size() * T + p.stagger + 3 * T) + 1;
 	const auto &P = pulse_table(fs);
@@ -91,7 +91,6 @@ ModPlan modulate_plan(const std::vector<uint8_t> &words, float fs, float lo, flo
 	// its signal jumps up between -61 and -13 samples of that centre).
 	const double c0 = p.start0 + 0.8 * T;
 	p.g0 = c0 - 0.0067 * fs; p.gr = 0.0033 * fs;
-	p.gate = !std::getenv("P2X_NOGATE");
 	return p;
 }
 
@@ -118,7 +117,7 @@ void modulate_range(const ModPlan &p, float *y, size_t a, size_t b)
 		}
 	}
 	const double g0 = p.g0, gr = p.gr;
-	for (size_t n = a; p.gate && n < b && double(n) < g0 + gr; n++)
+	for (size_t n = a; n < b && double(n) < g0 + gr; n++)
 		y[n] *= double(n) < g0 ? 0.0f : float(0.5 - 0.5 * std::cos(M_PI * (double(n) - g0) / gr));
 }
 

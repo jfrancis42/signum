@@ -93,7 +93,7 @@ std::vector<int> levels_for(const std::vector<float> &x, double fs, double a);
 // long slots without a packet drop the lock. Each new counter's text once (a repetition has the
 // counter of the copy before it). The sender's frequency offset is measured from the burst's
 // spectrum (freq_search.hpp) and the audio shifted by it before decoding (measured again on a
-// miss; P3U_OFFSET_OLD=1: none). P3U_DEBUG=1: a line per decode to stderr.
+// miss). P3U_DEBUG=1: a line per decode to stderr.
 class P3UnprotoRx {
 public:
 	explicit P3UnprotoRx(int fs = 9600) : fs_(fs) { hist_.assign(800, 1e18); }
@@ -128,7 +128,6 @@ private:
 	bool lock_ = false, lng_ = false; int lv_ = 0;
 	double s_ref_ = 0, s_last_ = 0, per_ = 0; int64_t k_last_ = 0; int miss_ = 0;
 	double df_ = 0;                                    // the sender's frequency offset, Hz as received
-	static bool offset_old() { static const bool v = std::getenv("P3U_OFFSET_OLD") != nullptr; return v; }   // no offset measured
 	double next_ = 0;
 	int last_counter_ = -1; double last_at_ = -1e18; std::string last_text_;
 	std::string text_;
@@ -153,13 +152,12 @@ private:
 		}
 		while (starts_.size() > 12) starts_.pop_front();
 		comb_[0].add(double(n_), e); comb_[1].add(double(n_), e);
-		if (!lock_ && !comb_old()) { comb_try(comb_[0], false); if (!lock_) comb_try(comb_[1], true); }
+		if (!lock_) { comb_try(comb_[0], false); if (!lock_) comb_try(comb_[1], true); }
 	}
 	// In noise the energy starts miss the bursts (and long bursts' lengths): the band energy folded on each
 	// period (as the P2 unproto receiver, fix 248): 180 bins of one period, a running mean (1/4) per bin; once kMin
 	// periods are in and the quietest run of bins (most of the gap between bursts: 62 ms short, 82 ms long)
 	// is under half the median, the burst after the gap is tried, once a period, until a packet decodes.
-	// P3U_COMB_OLD=1: off.
 	struct Comb {
 		double P = 0; int gap = 8, kmin = 4;
 		double v[180] = {}; int hits[180] = {};
@@ -175,7 +173,6 @@ private:
 	Comb comb_[2] = {mk_comb(false), mk_comb(true)};
 	double sm_[3] = {0, 0, 0}; uint64_t si_ = 0;
 	Comb mk_comb(bool lng) const { Comb c; c.P = p3u::period(lng) * fs_; c.gap = lng ? 3 : 8; c.kmin = lng ? 3 : 4; return c; }
-	static bool comb_old() { static const bool v = std::getenv("P3U_COMB_OLD") != nullptr; return v; }
 	void comb_try(Comb &c, bool lng)
 	{
 		if (c.periods < c.kmin) return;
@@ -233,7 +230,7 @@ private:
 		for (int lv : lvs) {
 			// the frequency offset from the burst's spectrum (the decoders remove only a small residual):
 			// the audio shifted onto the nominal carriers first
-			const auto fo = offset_old() ? fsearch::Result{} : p3u::offset(x, fs_, lv);
+			const auto fo = p3u::offset(x, fs_, lv);
 			const double df = fo.ok && std::fabs(fo.hz) > 1.0 ? fo.hz : 0.0;
 			std::vector<float> xs;
 			if (df != 0.0) { xs = x; p3u::shift(xs, -df, fs_); }
@@ -268,15 +265,14 @@ private:
 			next_ += per_;
 			if (!try_slot(s, miss_ == 0 ? 1.5 : 3.0, true)) {
 				++miss_;
-				if (miss_ >= (lng_ ? 1 : 2) && !reanchor_old() && reanchor(s)) continue;
+				if (miss_ >= (lng_ ? 1 : 2) && reanchor(s)) continue;
 				if (miss_ >= (lng_ ? 4 : 12)) { lock_ = false; comb_[0] = mk_comb(false); comb_[1] = mk_comb(true); if (dbg()) std::fprintf(stderr, "p3u lock lost\n"); return; }
 			}
 		}
 	}
 	// The sender's audio may jump (a capture overrun skipped on a slow computer, a sound card restart): its
 	// bursts then leave the grid. After misses, a burst start of the right length near the missed slot but off
-	// the grid is decoded at the locked level, and the grid starts again from it. P3U_REANCHOR_OLD=1: off.
-	static bool reanchor_old() { static const bool v = std::getenv("P3U_REANCHOR_OLD") != nullptr; return v; }
+	// the grid is decoded at the locked level, and the grid starts again from it.
 	bool reanchor(double s)
 	{
 		const double P = p3u::period(lng_) * fs_;
@@ -306,7 +302,7 @@ private:
 		const auto raw = df_ != 0.0 || track ? x : std::vector<float>();
 		if (df_ != 0.0) p3u::shift(x, -df_, fs_);
 		auto p = p3u::decode(lv_, lng_, x, fs_, 0.05 * fs_, search_ms);
-		if (!p.ok && track && !offset_old()) {
+		if (!p.ok && track) {
 			// a miss: the offset measured again on this burst (the sender's radio may drift or step)
 			const auto fo = p3u::offset(raw, fs_, lv_);
 			if (fo.ok && std::fabs(fo.hz - df_) > 5.0) {   // (readings scatter +-3 Hz on the air: a step, not the scatter)

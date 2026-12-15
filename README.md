@@ -220,6 +220,10 @@ radio](docs/md/radio-other.md).
   "xruns", stuck-key count, SNR — for LibreNMS, Prometheus or a plain
   scrape. Off by default; safe to bind to the LAN
   ([monitoring](docs/md/monitoring.md)).
+- **MQTT telemetry** (`--mqtt HOST[:PORT]`): publish-only state, events
+  and stats on an MQTT broker for home automation; several stations can
+  share one broker (`--mqtt-id`). Off by default, no TLS
+  ([details](docs/md/connections.md#mqtt-telemetry---mqtt-hostport)).
 - **Browser GUI**: a hardware-style front panel (lamps, seven-segment
   readouts, tuning row, UTC and local clocks), receive waterfall,
   every setting on one Configure tab (live, or kept in a settings file

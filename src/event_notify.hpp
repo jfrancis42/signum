@@ -9,6 +9,7 @@
 //   connected    <remote> <plevel>     a link came up
 //   disconnected <remote>              a link (or a call) ended
 //   incoming     <remote|?>            a call is being answered (we did not place it)
+//   mqtt-collision <host> <instance>   (--mqtt) another Signum publishes under our --mqtt-id
 //   stuck-key                          the radio was found keyed after our unkey (a second keying path)
 //   cpu-starved                        the audio loop or the decodes are running late
 //

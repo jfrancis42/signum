@@ -952,6 +952,61 @@ struct Phy {
 			}
 			return M;
 		};
+		// GQTOR_DDROW=1 (prototype, bench 2026-12-15, wip/bench-rec-20261215/analysis.md): a decision-directed common
+		// complex gain for every DATA row. On the two-radio bench the radios' envelope-dependent gain (AGC/ALC acting on
+		// the OFDM peaks) moved each 12.5 ms row by ~0.5-2.5 dB, and the data rows sat ~3 dB further off the pilot-row
+		// channel than the pilot rows themselves: the pilot interpolation cannot see either. Per data row: slice the
+		// equalised cells, g = sum z conj(h x^) / sum |h x^|^2 over its carriers; the spread of g over the rows is shrunk
+		// by how much of it the estimation noise alone would make (no real variation: nothing applied), and the block's
+		// mean data-row gain is taken out with it. Decoded first with the correction; if LDPC fails, the uncorrected
+		// rows are decoded as before (an extra decode only on a failure).
+		static const int ddrow = [] { const char *e = std::getenv("GQTOR_DDROW"); return e ? std::atoi(e) : 0; }();
+		std::vector<std::vector<cd>> z_nodd;
+		auto dd_rows = [&]() -> bool {
+			if (!ddrow || G || nc < 8 || (hinterp && hgrid.size() != size_t(np))) return false;
+			// Only where the hard decisions are reliable: decision errors pull every row's gain toward 0 (BPSK: by 1 - 2 Pe)
+			// and the correction then read a weak block's SNR 1-2 dB LOW (replay with added noise, 2026-12-15). The pilot
+			// rows' SNR (their residual around the block average, which also carries the row-to-row variation, so it is a
+			// lower bound) must clear the constellation's ~1 % symbol-error point plus a margin: 8 dB + 3 dB a bit over 1.
+			{
+				double hp = 0; for (int k = 0; k < nc; k++) hp += std::norm(havg[size_t(k)]); hp /= double(nc);
+				const double psnr = 10.0 * std::log10(hp / sigma2 + 1e-30);
+				static const double base = [] { const char *e = std::getenv("GQTOR_DDROW_MIN"); return e ? std::atof(e) : 8.0; }();
+				if (psnr < base + 3.0 * double(q.b - 1)) return false;
+			}
+			std::vector<char> isp(size_t(np), 0); for (int pp : ppos) isp[size_t(pp)] = 1;
+			std::vector<cd> num(size_t(np), cd(0, 0)); std::vector<double> den(size_t(np), 0.0), nv(size_t(np), 0.0);
+			for (int s = 0; s < nsym; s++) {
+				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
+				const cd h = hinterp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
+				const double hn = std::norm(h); if (hn < 1e-12) continue;
+				const cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / hn;
+				const cd xh(slice(yk.real(), q.ampI), q.hq ? slice(yk.imag(), q.ampQ) : 0.0);
+				const cd m = h * xh;
+				num[size_t(p)] += z[size_t(p)][size_t(k)] * std::conj(m); den[size_t(p)] += std::norm(m); nv[size_t(p)] += sig2k[size_t(k)] * std::norm(m);
+			}
+			std::vector<cd> g(size_t(np), cd(1, 0)); std::vector<double> ve(size_t(np), 0.0);
+			int n = 0; cd gm = 0;
+			for (int p = 0; p < np; p++) if (!isp[size_t(p)] && den[size_t(p)] > 0) { g[size_t(p)] = num[size_t(p)] / den[size_t(p)]; ve[size_t(p)] = nv[size_t(p)] / (den[size_t(p)] * den[size_t(p)]); gm += g[size_t(p)]; n++; }
+			if (n < 3) return false;
+			gm /= double(n);
+			double vobs = 0, vest = 0;
+			for (int p = 0; p < np; p++) if (!isp[size_t(p)] && den[size_t(p)] > 0) { vobs += std::norm(g[size_t(p)] - gm); vest += ve[size_t(p)]; }
+			vobs /= double(n - 1); vest /= double(n);
+			const double w = vobs > 0 ? std::max(0.0, vobs - vest) / vobs : 0.0;
+			{ static const bool dbg = std::getenv("GQTOR_DDROW_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[ddrow] rows %d |gm| %.3f arg %.3f sd %.3f est-sd %.3f w %.2f\n", n, std::abs(gm), std::arg(gm), std::sqrt(vobs), std::sqrt(vest), w); }
+			if (w <= 0 || std::abs(gm) < 0.5 || std::abs(gm) > 2.0) return false;
+			z_nodd = z;
+			for (int p = 0; p < np; p++) {
+				if (isp[size_t(p)] || den[size_t(p)] <= 0) continue;
+				const cd gs = gm + w * (g[size_t(p)] - gm);
+				if (std::abs(gs) < 1e-3) continue;
+				const cd inv = 1.0 / gs;
+				for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= inv;
+			}
+			return true;
+		};
+		const bool dd_on = dd_rows();
 		bool used_interp = hinterp;
 		std::vector<double> l0;
 		Multi r;
@@ -967,6 +1022,11 @@ struct Phy {
 			if (!r.ok && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
 		} else { l0 = run(hinterp); r = decode_all(l0); }       // interp if enabled (fading + clean)
 		if (hinterp && !r.ok && !(G && G->h)) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
+		if (dd_on && !r.ok) {                                   // GQTOR_DDROW: the corrected rows did not decode: as before
+			z = z_nodd;
+			l0 = run(hinterp); r = decode_all(l0); used_interp = hinterp;
+			if (hinterp && !r.ok) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }
+		}
 		// GQTOR_CNC=N (hiphy, 2026-12-13; 0 = off): clipping-noise cancellation on a clipped rung (SL5-SL9). The
 		// transmitter's crest-factor reduction (clip_rows) leaves in-band distortion on every data cell, about 1 dB of
 		// Es/N0 at SL7, which the receiver can rebuild exactly from the bits. After every estimate has failed, the

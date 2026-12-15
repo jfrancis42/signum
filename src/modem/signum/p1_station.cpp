@@ -48,7 +48,7 @@ void P1Station::adopt_master(const std::string &callee, int64_t call_first, int6
 	remote_ = callee; master_ = true; state_ = ST_ISS; fast_ = fast; grid0_ = call_first;
 	cs_ref_ok_ = pol_ok_ = false;
 	my_first_ = pkt_first; header_ = header; counter_ = counter; last_rx_cs_ = acked; tx_inv_ = next_inv;
-	txq_ = txq; pending_used_ = 0; sent_text_ = false; misses_ = 0; last_was_cs4_ = false; up_wait_ = false;
+	txq_ = txq; pending_used_ = 0; misses_ = 0; last_was_cs4_ = false; up_wait_ = false;
 	next_first_bit_ = pkt_first + samples(cyc_s());
 	log("P1 link with " + remote_ + " (caller)");
 	build_packet(true);
@@ -113,7 +113,7 @@ double P1Station::find_cs(int64_t a, int64_t b, Cs &cs, int64_t &at, bool &inv) 
 		double s[12], norm = 0, mx = 0;
 		int m = 0;                                   // bits received so far
 		while (m < 12 && int64_t(double(t) + gd_ + m * w + 0.8 * w) < n_) m++;
-		if (m < (std::getenv("P1_FULL_REPLY") ? 12 : 10)) continue;
+		if (m < 10) continue;
 		for (int k = 0; k < 12; k++) {
 			s[k] = k < m ? bit_soft(t + k * w, 100) : 0.0;
 			if (k >= m) continue;
@@ -136,14 +136,14 @@ double P1Station::find_cs(int64_t a, int64_t b, Cs &cs, int64_t &at, bool &inv) 
 			double sc = std::fabs(corr);
 			// as P2Station's call answers (fix 85): a CS not yet complete counts
 			// only when strong (a misread CS here acknowledges a lost packet)
-			if (m < 12 && sc < 0.95 && !std::getenv("P1_PARTIAL_WEAK")) sc = std::min(sc, 0.74);
+			if (m < 12 && sc < 0.95) sc = std::min(sc, 0.74);
 			if (sc > best) { best = sc; cs = Cs(c); at = t; inv = corr < 0; }
 		}
 	}
 	// A control signal is only real if there is a signal: the power at the two
 	// tones at least 6 dB over two tones outside the signal (fix 38's check,
-	// with fix 37's weak bit; fix 161). P1_NO_SNR: off.
-	if (best > 0 && !std::getenv("P1_NO_SNR") && tone_snr_db(at, int(12 * w)) < 6.0) { best = 0; cs = CS_NONE; }
+	// with fix 37's weak bit; fix 161).
+	if (best > 0 && tone_snr_db(at, int(12 * w)) < 6.0) { best = 0; cs = CS_NONE; }
 	return best;
 }
 
@@ -490,14 +490,9 @@ void P1Station::build_packet(bool new_info)
 		// "Over" (status bit 6 obliges the receiver to answer with a break-in), as the reference unit
 		// (owner decision a, 2026-11-15): only after the changeover key (CHOchr, host %O) or, with
 		// PDuplex 1, while our queue is empty; kept on every new packet until the link is taken
-		// (as the reference unit). OVER_OLD=1: the
-		// old way, once on the first packet after our text has gone (fix 50), or after the key.
+		// (as the reference unit). (Fix 50 set it once, on the first packet after our text had gone.)
 		bool over = false;
-		if (!pending_qrt_ && pending_used_ == 0 && txq_.empty()) {
-			if (over_old()) { if (sent_text_ || cho_req_) { over = true; sent_text_ = false; cho_req_ = false; } }
-			else over = cho_req_ || cfg_.pduplex;
-		}
-		if (pending_used_ > 0) sent_text_ = true;
+		if (!pending_qrt_ && pending_used_ == 0 && txq_.empty()) over = cho_req_ || cfg_.pduplex;
 		pending_status_ = uint8_t(counter_ | mode << 2 | (pending_qrt_ ? 0x80 : 0) | (over ? 0x40 : 0));
 	}
 	const int dbits = fast_ ? 160 : 64, body = dbits / 8 + 1;
@@ -528,11 +523,6 @@ void P1Station::send_bk(int64_t first_bit, bool repeat)
 	int mode = 0;
 	if (repeat && !std::getenv("P1_BK_REFILL")) pending_used_ = fill_data(txq_.substr(0, size_t(std::max(0, pending_used_))), data, dbits, mode);
 	else pending_used_ = fill_data(txq_, data, dbits, mode);
-	// Decision a: text in our break-in packet is text sent, so the "over" follows when the queue
-	// runs empty (the peer, as P1 receiver, no longer breaks in on its own text). Before, a reply
-	// that fitted the break-in packet was never followed by "over" (harmless while every receiver
-	// broke in on text: Pat over P1 hung here).
-	if (pending_used_ > 0) sent_text_ = true;
 	const uint8_t status = uint8_t(0 | mode << 2);
 	if (debug_) {
 		std::string t = txq_.substr(0, size_t(pending_used_));
@@ -629,7 +619,7 @@ void P1Station::on_cs_window(int64_t ref)
 {
 	if (state_ != ST_ISS && state_ != ST_CALLING && state_ != ST_BK_SENT) return;
 	Cs cs = CS_NONE; int64_t at = 0; bool inv = false;
-	const double score = find_cs(ref + samples(0.90), ref + samples(cyc_s() - 0.01) - (std::getenv("P1_FULL_REPLY") ? 12 : 10) * int64_t(spb(100)) - samples(cfg_.txd_s) + samples(0.01), cs, at, inv);
+	const double score = find_cs(ref + samples(0.90), ref + samples(cyc_s() - 0.01) - 10 * int64_t(spb(100)) - samples(cfg_.txd_s) + samples(0.01), cs, at, inv);
 	if (debug_) log("cs window: cs" + std::to_string(int(cs)) + " score " + std::to_string(score) +
 	                 " at +" + std::to_string(double(at - ref) / cfg_.fs) + " s, last " + std::to_string(int(last_rx_cs_)));
 	double score2 = score;
@@ -1080,7 +1070,7 @@ void P1Station::disconnect(const std::string &why)
 	state_ = cfg_.inline_status ? ST_LISTEN : ST_IDLE;
 	events_.clear();
 	txq_.clear(); want_qrt_ = false; pending_qrt_ = false; pending_used_ = 0;
-	last_rx_counter_ = -1; rx_ok_since_connect_ = false; sent_text_ = false; must_break_in_ = false; rej_cs4_ = rej_total_ = 0;
+	last_rx_counter_ = -1; rx_ok_since_connect_ = false; must_break_in_ = false; rej_cs4_ = rej_total_ = 0;
 	bk_req_ = cho_req_ = false; bk_hold_until_ = 0;
 }
 

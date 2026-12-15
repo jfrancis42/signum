@@ -639,7 +639,7 @@ private:
 	P3UnprotoRx p3_;                                   // fix 256: P3 unproto (modes 30-41)
 	// The reference unit has no P3 unproto receiver (its standby prints nothing of U 30-41), so ours is an option,
 	// off by default (owner rule: defaults match the reference unit): P3U_RX=1 turns it on (Signum: --p3-unproto-rx).
-	static bool p3_off() { static const bool v = std::getenv("P3U_OLD") != nullptr || std::getenv("P3U_RX") == nullptr; return v; }
+	static bool p3_off() { static const bool v = std::getenv("P3U_RX") == nullptr; return v; }
 	uint64_t n_ = 0, owned_at_ = 0;
 	int owner_ = -1;
 	std::string text_;

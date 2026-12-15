@@ -56,7 +56,7 @@ auto P2Station::cs_pred(int64_t exp, int k) -> CsPred
 	p.trk = k;
 	if (exp != T.last_exp) { T.last_exp = exp; T.calls++; }
 	// long cycles: no prediction (fix 72: better detection, no throughput gain)
-	if (!T.ok || std::getenv("P2_NO_CSTRACK") || k == 1) return p;
+	if (!T.ok || k == 1) return p;
 	p.ok = true;
 	const double lead = double(exp) + T.dt + T.lead, lag = lead + T.stag;
 	p.c[0][0] = lead; p.c[0][1] = lag;               // swap 0: the low carrier leads
@@ -136,7 +136,7 @@ auto P2Station::classify_reply(int64_t exp, bool want_bk, const Snap *sp, double
 			const Demod dp = demod_cs(from, to, 26, sp, pred.c[sw], afc);
 			if (!dp.ok) continue;
 			soft_score(dp, true);
-			if (want_bk && !std::getenv("P2_NO_BKTRACK")) {
+			if (want_bk) {
 				// fix 63: the break-in at the tracked timing (word 0 one index
 				// before the control signal's: bk_match's o counts from z 1)
 				const int ot = std::max(0, std::min(2, 1 + int(std::lround((pred.start - dp.start) / T_))));
@@ -178,7 +178,8 @@ auto P2Station::classify_reply(int64_t exp, bool want_bk, const Snap *sp, double
 				}
 			}
 			if (cs_soft_ok(r)) {
-				r.cs = r.soft_cs; r.score = 1.0; r.start = r.soft_start; r.bias = pattern_bias_of(dp, r);
+				r.cs = r.soft_cs; r.score = 1.0; r.start = r.soft_start;
+				r.bias = r.soft_bias;   // its letter's own bias fit, not the prior: else a tracked link's AFC learnt nothing from control signals (2026-10-19)
 				// Fix 135: the demodulation above runs at the predicted carrier timing, so it
 				// measures none: the track froze at its first lock, and a reply drifting
 				// against it (the reference firmware as caller and receiver: -1.4 ms a cycle)
@@ -203,7 +204,7 @@ auto P2Station::classify_reply(int64_t exp, bool want_bk, const Snap *sp, double
 	const int e = d0.c[0] <= d0.c[1] ? 0 : 1;
 	(void)e;
 	auto variant = [&](int v) -> const Demod & {
-		if (!have[v]) { dv[v] = slipped(d0, v, from, to, 26, sp); have[v] = true; soft_score(dv[v], false); }
+		if (!have[v]) { dv[v] = slipped(d0, v); have[v] = true; soft_score(dv[v], false); }
 		return dv[v];
 	};
 	if (want_bk) {
@@ -297,7 +298,7 @@ bool P2Station::p3_look(int64_t exp, bool want_bk, bool bk_track, int track, int
 	if (p3k_exp_ != exp || p3k_ev_ != int(ev) || !p3k_fut_.valid()) {
 		p3k_exp_ = exp; p3k_ev_ = int(ev);
 		// the timing predictions as the inline look takes them, in its order (cs_pred counts looks)
-		p3k_pbk_ = want_bk && bk_track && !std::getenv("P2_NO_BKTRACK") ? cs_pred(exp) : CsPred{};
+		p3k_pbk_ = want_bk && bk_track ? cs_pred(exp) : CsPred{};
 		p3k_trk_k_ = track == 2 ? 1 : 0;
 		p3k_trk_exp_ = cstk_[p3k_trk_k_].last_exp; p3k_trk_calls_ = cstk_[p3k_trk_k_].calls;
 		p3k_pcs_ = track ? cs_pred(exp, p3k_trk_k_) : CsPred{};
@@ -423,8 +424,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 			// (emulator: the firmware's host typed D just as our FQ came, its
 			// break-in every cycle, ours every cycle, until the run ended).
 			// Receive it as the sender does; its QRT follows.
-			const bool want_bk = !std::getenv("P2_BK_NO_BK");
-			if (!reply_rx(exp, ref, arg, want_bk, ref + samples(cyc_s()) - samples(0.003), rr)) return;
+			if (!reply_rx(exp, ref, arg, true, ref + samples(cyc_s()) - samples(0.003), rr)) return;
 			if (rr.bk) {
 				log("our break-in answered by a break-in");
 				txq_consume(size_t(pending_used_)); pending_used_ = 0;   // the firmware printed our break-in's characters
@@ -432,7 +432,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 				misses_ = 0;
 				grid_ = ref;                        // it answers on our break-in's lattice: our replies follow it
 				bk_cc_ok_ = rr.bk_tracked; bk_cc_[0] = rr.c[0]; bk_cc_[1] = rr.c[1]; bk_cc_start_ = int64_t(rr.start);
-				schedule(int64_t(rr.start) + samples(std::getenv("P2_NO_EARLY") ? 0.86 : kP2Launch), EV_BK_DONE, int64_t(rr.start));
+				schedule(int64_t(rr.start) + samples(kP2Launch), EV_BK_DONE, int64_t(rr.start));
 				return;
 			}
 			cs = reply_cs(rr);
@@ -493,7 +493,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		if (rr.bk) {
 			bk_cc_ok_ = rr.bk_tracked; bk_cc_[0] = rr.c[0]; bk_cc_[1] = rr.c[1]; bk_cc_start_ = int64_t(rr.start);
 			if (debug_) log(std::string("break-in seen") + (rr.bk_tracked ? " (tracked, soft " + std::to_string(rr.bk_soft) + ")" : ""));
-			schedule(int64_t(rr.start) + samples(std::getenv("P2_NO_EARLY") ? 0.86 : kP2Launch), EV_BK_DONE, int64_t(rr.start));   // fix 73: as soon as it is in
+			schedule(int64_t(rr.start) + samples(kP2Launch), EV_BK_DONE, int64_t(rr.start));   // fix 73: as soon as it is in
 			return;
 		}
 	}
@@ -545,7 +545,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		else if (cs_onset(start, on)) { long_onset_mode_ = true; long_follow(on - double(ref) + tsh, long_read_good(rr)); }
 		else long_follow(start - double(ref) - long_onset_lag_ + tsh, false);
 	}
-	else if (kind != 1) { long_cs_off_ = -1; long_jump_ = 0; long_cand_n_ = 0; long_rate_ = 0; }
+	else if (kind != 1) { long_cs_off_ = -1; long_cand_n_ = 0; long_rate_ = 0; }
 	if (kind == 0 && !master_) {                     // fix 231: as callee our short-cycle packets follow the caller's signals
 		double on = 0;
 		const bool have = cs != p2arq::CS_NONE;

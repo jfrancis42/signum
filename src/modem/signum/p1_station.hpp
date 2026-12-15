@@ -372,7 +372,6 @@ private:
 	static double slave_advance_s() { static const double a = (std::getenv("P1_SLAVE_ADVANCE_MS") ? std::atof(std::getenv("P1_SLAVE_ADVANCE_MS")) : 2.0) * 1e-3; return a; }
 
 	// PDuplex 1: text waiting is a reason to break in by itself.
-	static bool over_old() { static const bool o = std::getenv("OVER_OLD") != nullptr; return o; }
 	bool auto_break_in() const
 	{
 		if (txq_.empty()) return false;
@@ -487,7 +486,7 @@ private:
 	uint8_t header_ = 0x55, pending_status_ = 0, pending_data_[20]{};
 	bool want_qrt_ = false, pending_qrt_ = false, after_bk_ = false, bk_sent_ = false;
 	bool rx_ok_since_connect_ = false, debug_ = false, last_was_cs4_ = false;
-	bool sent_text_ = false, must_break_in_ = false, last_rx_text_ = false;
+	bool must_break_in_ = false, last_rx_text_ = false;
 	bool bk_req_ = false, cho_req_ = false;        // decision a: the user's break-in / changeover key (changeover_key)
 	bool bk_asked_ = false;                        // our break-in in progress was asked for (key or the sender's changeover)
 	int64_t bk_hold_until_ = 0;                    // PDuplex: no break-in on waiting text before this (PDTimer)

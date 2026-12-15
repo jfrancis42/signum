@@ -10,8 +10,7 @@ P2Station::P2Station(const P2Config &c)
 	: cfg_(c), disc_(c.fs, (c.tone_lo + c.tone_hi) / 2, c.tone_hi - c.tone_lo)
 {
 	if (std::getenv("P2_DEBUG")) debug_ = true;    // test: the debug log lines
-	pre_.assign(kRing, 0.0);                   // the larger ring first (esp32/: it needs the largest free block)
-	raw_.assign(kRing, 0.0f);
+	raw_.assign(kRing, 0.0f);                  // the larger ring first (esp32/: it needs the largest free block)
 	if (cfg_.rx_mute_delay > 0) ptt_hist_.assign(kRing, 0);   // fix 243
 	ps_hi_.assign(size_t(0.6 * cfg_.fs) + 2, 0.0); ps_lo_.assign(size_t(0.6 * cfg_.fs) + 2, 0.0);   // the answer search's running sums (p1_tone_sums)
 	gd_ = (disc_.taps() - 1) / 2.0 + 0.5;
@@ -54,14 +53,7 @@ void P2Station::connect_p1(const std::string &call)
 	// Now the P2 station places it as every other call (fix 185's answer grid, fix 108's FSK
 	// measurement, fix 145's transmit shift), with a plain P1 set-up packet (no P2/P3
 	// bits: send_p1_setup), and hands the link over on its acknowledgement with the
-	// measured offset (fix 184). P1_OWN_CALL=1: the old way.
-	if (cfg_.p1_only && kP1Link && p1_own_call()) {
-		p1_new(n_);
-		p1_->connect((long_path_ ? "!" : "") + remote_);
-		master_ = true; state_ = ST_P1; p1_up_seen_ = false;
-		log("calling " + remote_ + " (P1)");
-		return;
-	}
+	// measured offset (fix 184).
 	master_ = true;
 	state_ = ST_CALLING;
 	fsk_afc_reset();
@@ -110,9 +102,8 @@ bool P2Station::changeover_key(int keys)
 bool P2Station::start_unproto(int mode, int reps)
 {
 	// Fix 256: modes 30-41, P3 unproto (30-35 SL1-SL6 short, 36-41 long; the reference
-	// firmware's U command). P3U_OLD=1: refused, as before.
-	static const bool p3u_old = std::getenv("P3U_OLD") != nullptr;
-	const bool p3 = mode >= 30 && mode <= 41 && !p3u_old;
+	// firmware's U command).
+	const bool p3 = mode >= 30 && mode <= 41;
 	if ((state_ != ST_IDLE && state_ != ST_LISTEN) || ((mode < 1 || mode > 10) && !p3)) return false;
 	up_p3_ = p3;
 	up_long_ = p3 ? mode >= 36 : mode >= 7;
@@ -162,8 +153,6 @@ int16_t P2Station::tick(int16_t rx_sample)
 	const float x = muted ? 0.0f : float(rx_sample);
 	raw_[size_t(i)] = x;
 	if (ImpulseLimiter::k() > 0) { if (p1raw_.empty()) p1raw_.assign(kRing, 0.0f); p1raw_[size_t(i)] = limiter_(x); }   // P1_CLIP: the P1 tones' copy
-	const float d = disc_.process(x);
-	pre_[size_t(i)] = (n_ ? pre_[size_t((n_ - 1) % kRing)] : 0.0) + d;
 	busy_tick(x);
 	// the front panel's S/N and audio level (rx_meter.hpp): measurement only, read by nothing here
 	if (link_up_ != meter_link_) { meter_link_ = link_up_; if (link_up_) meter_.reset_snr(); }
@@ -214,7 +203,7 @@ void P2Station::schedule(int64_t at, EvType t, int64_t ref, int arg)
 	// not at the first look (0.86 s): as caller our reply was due only ~3 ms
 	// after that look with N5TW (40 m, 2026-10-16 23:48; decodes took 4-5 ms,
 	// all late, then our T and fix 53 no longer applied: timeout).
-	if (t == EV_PACKET && arg == 0 && !p3_ && cfg_.realtime && !std::getenv("P2_NO_EARLY"))
+	if (t == EV_PACKET && arg == 0 && !p3_ && cfg_.realtime)
 		schedule(ref + samples(kP2Launch) + (trk_ok_ ? int64_t(std::max(0.0, trk_dt_)) : 0), EV_P2_LAUNCH, ref, 0);
 	// Fix 79: in real time the first look at a P3 packet follows its decode
 	// (launched at kP3Launch; on_packet polls every 2 ms until shortly before
@@ -227,9 +216,7 @@ void P2Station::schedule(int64_t at, EvType t, int64_t ref, int arg)
 	// fixed 0.92 s instead, so whenever our answer fell due before that (a caller with a
 	// radio offset under flutter: every answer 22 ms late and clipped, P3 set-up failed
 	// in 3 of 4 runs at 50 Hz) the simulator failed links the station on air would not.
-	// P3_SIM_LATE_LOOK=1: the simulator as before.
-	static const bool sim_late = std::getenv("P3_SIM_LATE_LOOK") != nullptr;
-	if (t == EV_PACKET && arg == 0 && p3_ && (cfg_.realtime || !sim_late) && !qrt_rx_ && !std::getenv("P3_LATE_LOOK"))
+	if (t == EV_PACKET && arg == 0 && p3_ && !qrt_rx_)
 		at = std::min(at, ref + samples(kP3Launch + 0.004));
 	Event e{at, t, ref, arg};
 	auto it = events_.begin();
@@ -325,8 +312,7 @@ double P2Station::find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t>
 	// zeros, failed the weak-bit rule and was never seen. The loopback
 	// bench lost the call phase at +60 ms this way (fix 73's notes).
 	const int64_t bw = int64_t(cfg_.fs / 100);
-	static const int min_bits = std::getenv("P1_FULL_REPLY") ? 12 : 10;
-	static const bool partial_weak = std::getenv("P1_PARTIAL_WEAK") != nullptr;
+	static constexpr int min_bits = 10;
 	const bool fast = p1_tone_sums(a, b);          // the bits from running sums (same values, ~100x less work)
 	for (int64_t t = a; t <= b; t += 2) {
 		double s[12], norm = 0, mx = 0;
@@ -354,7 +340,7 @@ double P2Station::find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t>
 			// Fix 85: a reply not yet complete (m < 12) counts only when strong
 			// (KC0TPS 2026-10-18 00:41: a CS1 at 0.87 on 11 bits, nothing with the
 			// 12th; we took it and the link set-up timed out)
-			if (m < 12 && sc < 0.95 && !partial_weak) sc = std::min(sc, 0.74);
+			if (m < 12 && sc < 0.95) sc = std::min(sc, 0.74);
 			if (weak > 1 && sc < 0.95) continue;
 			if (sc > best) { best = sc; code = c; at = t; }
 		}
@@ -363,7 +349,7 @@ double P2Station::find_p1_code(int64_t a, int64_t b, const std::vector<uint16_t>
 	// alone matched band noise once in ~60 cycles after the one-weak-bit
 	// rule (a false CS1 on the air, 2026-10-15: +1.4 dB in that gap; real
 	// replies +7.4 dB and up; the worst false match +4.6 dB: threshold +6).
-	if (best > 0 && !std::getenv("P1_NO_SNR") && p1_tone_snr_db(at + int64_t(gd_), int(12 * cfg_.fs / 100)) < 6.0) { best = 0; code = 0; }
+	if (best > 0 && p1_tone_snr_db(at + int64_t(gd_), int(12 * cfg_.fs / 100)) < 6.0) { best = 0; code = 0; }
 	return best;
 }
 
@@ -957,7 +943,7 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 		// Fix 207: fix 183's reply track (P1 sender) starts from the replies the set-up heard
 		// clearly (2 or more, within 6 ms of each other), not empty. Empty, a false CS4 (0.83,
 		// 17 ms early) to our first P1 packet in noise was taken as a speed-down; the link then
-		// never read the reference unit's break-in (0 of 600 characters). P1_NO_TRACK_SEED=1: off.
+		// never read the reference unit's break-in (0 of 600 characters).
 		if (p1_trk_n_ >= 2 && p1_trk_hi_ - p1_trk_lo_ <= double(samples(0.006))) p1_->seed_reply_track(p1_trk_sum_ / p1_trk_n_, ref);
 		txq_reset(); pending_used_ = 0;
 		p1_take_over();

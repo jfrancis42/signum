@@ -139,7 +139,7 @@ double P2Station::track_step_hz(double err_hz, bool p3)
 void P2Station::tx_shift_choose()
 {
 	const double t = tx_target();
-	if (tx_follow_old() || !tx_target_follows()) {
+	if (!tx_target_follows()) {
 		if (std::fabs(t - tx_df_) >= 0.5) { if (debug_) log("transmit shift " + std::to_string(t) + " Hz (was " + std::to_string(tx_df_) + ")"); tx_df_ = t; }
 		return;
 	}
@@ -154,17 +154,15 @@ void P2Station::tx_shift_choose()
 
 double P2Station::tx_target() const
 {
-	if (!tx_afc_on()) return 0;
 	const double fsk = fsk_afc_w_ > 0 ? fsk_afc_sum_ / fsk_afc_w_ : 0.0;
 	if (std::fabs(fsk) >= tx_afc_min()) return fsk;                 // fix 145, every role
-	if (!master_ || !tx_follow_on() || tx_est_n_ == 0) return 0;
+	if (!master_ || tx_est_n_ == 0) return 0;
 	const double v = std::max(-kTxFollowMaxHz, std::min(kTxFollowMaxHz, tx_est_));
 	return std::fabs(v) >= 1.0 ? v : 0.0;
 }
 
 void P2Station::fsk_afc_add(int64_t a, int64_t b, const char *what)
 {
-	if (!fsk_afc_on()) return;
 	double hz = 0;
 	if (!fsk_offset_hz(a, b, hz)) { if (debug_) log(std::string("fsk afc: no clear peak (") + what + ")"); return; }
 	// Fix 207: a measurement of a reply to our call or set-up packet is not taken if it lies more
@@ -218,9 +216,7 @@ void P2Station::on_p1_again(int64_t exp)
 		return;
 	}
 	if (++misses_ > cfg_.timeout_cycles) { disconnect("timeout"); return; }
-	if (!std::getenv("P2_SETUP_NAK")) { p2_accept_again(exp, "no set-up packet read"); return; }   // fix 218
-	const int64_t next = exp + samples(cyc_s());
-	schedule(next + samples(0.86), EV_PACKET, next);
+	p2_accept_again(exp, "no set-up packet read");   // fix 218
 }
 
 void P2Station::enter_psk_irs(int64_t expected_start)
@@ -239,7 +235,6 @@ void P2Station::enter_psk_irs(int64_t expected_start)
 
 int P2Station::p3_search_us(bool ok) const
 {
-	if (p3_drift_off()) return ok ? 0 : 2000;
 	if (ok) return p3_drift_on_ ? 2000 : 0;
 	static const bool widen_always = std::getenv("P3_WIDEN_ALWAYS") != nullptr;   // test: without the audio layer's word
 	if (!widen_always && (slip_hint_n_ < 0 || n_ - slip_hint_n_ > samples(kSlipHintS))) return 2000;
@@ -248,7 +243,7 @@ int P2Station::p3_search_us(bool ok) const
 
 void P2Station::p3_drift_note(double err, int cycles)
 {
-	if (p3_drift_off() || cycles < 1) return;
+	if (cycles < 1) return;
 	const double ms = cfg_.fs / 1000.0, e = err / cycles;
 	if (!p3_drift_on_) {
 		const bool two = std::fabs(e) >= ms && std::fabs(p3_drift_prev_) >= ms && (e > 0) == (p3_drift_prev_ > 0);
@@ -534,7 +529,6 @@ std::vector<int> P2Station::p3_long_levels(int64_t slot, bool *trimmed) const
 
 void P2Station::launch_p3_long_sync(int64_t slot)
 {
-	if (p3_long_early_off()) return;
 	p3_df_seed();
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Sync);
 	const long n_long = long(std::max<int64_t>(slot + samples(kP3LongIn + 0.05) - a, 1));   // launch_p3_long's window
@@ -676,7 +670,6 @@ void P2Station::on_p3_long(int64_t exp)
 		const int64_t step = samples(0.002);
 		if (n_ + step < long_deadline) { schedule(n_ + step, EV_PACKET, exp, 1 | 2); return; }
 		if (p3_long_adaptive()) { note_late(p3_rx_level_, false); if (p3_rx_level_ - 1 >= p3l_ceil_ || backoff_evidence(1, "long decode late at SL" + std::to_string(p3_rx_level_))) p3_long_lower(p3_rx_level_ - 1, "long decode late at SL" + std::to_string(p3_rx_level_)); }   // fix 241 (264: on evidence)
-		else if (p3_long_budget_off()) note_late(p3_rx_level_, true);
 		else { note_late(p3_rx_level_, false); p3_long_hold("long decode late at SL" + std::to_string(p3_rx_level_)); }
 		log("P3: long decode not ready in time, counted as failed");
 		p3l_fut_ = {}; p3l_slot_ = -1;                  // (a pool future: dropping it does not block)
@@ -696,8 +689,7 @@ void P2Station::on_p3_long(int64_t exp)
 		if (p3_long_adaptive()) {                     // fix 241
 			note_margin(p3_rx_level_, long_deadline, p3l_done_->load(), false);
 			if (cfg_.paced) p3_long_measured(p3_rx_level_, dstats_.last_ms);
-		} else if (p3_long_budget_off()) note_margin(p3_rx_level_, long_deadline, p3l_done_->load(), true);
-		else {
+		} else {
 			note_margin(p3_rx_level_, long_deadline, p3l_done_->load(), false);
 			if (cfg_.paced && cfg_.backoff && dstats_.last_ms < kThinMs) p3_long_hold("long decode margin " + std::to_string(int(std::lround(dstats_.last_ms))) + " ms at SL" + std::to_string(p3_rx_level_));
 		}

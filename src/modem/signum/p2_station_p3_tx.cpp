@@ -55,7 +55,7 @@ void P2Station::trk_update(const RxPacket &q_in, int64_t exp)
 
 void P2Station::trk_reframe(int64_t moved, int64_t exp)
 {
-	if (p3_ || !trk_ok_ || trk_frame_old()) return;
+	if (p3_ || !trk_ok_) return;
 	const double cyc = double(samples(cyc_s()));
 	if (trk_v_exp_ < 0) { trk_v_exp_ = exp; trk_v_n_ = 0; trk_v_i_ = 0; }
 	const double k = std::round(double(exp - trk_v_exp_) / cyc);
@@ -114,7 +114,6 @@ auto P2Station::marq(RxPacket q, int64_t exp) -> RxPacket
 uint8_t P2Station::more_bit(bool more, size_t queued, int cap) const
 {
 	if (!p3_) return more ? 0x20 : 0;
-	static const bool old = std::getenv("P3_MORE_OLD") != nullptr;
 	static const bool nohold = std::getenv("P3_MORE_HOLD") == nullptr;
 	// Long packets (and SL1): 0x20 always, as before (the reference unit's flag up: it keeps us on
 	// long packets; its own sender lets it fall as its text runs low, and its receiver then asks
@@ -124,8 +123,8 @@ uint8_t P2Station::more_bit(bool more, size_t queued, int cap) const
 	// so a test sender ends its text as the reference unit does (its receiver
 	// then asks R back to short packets).
 	static const bool long_low = std::getenv("P3_LONG_MORE_LOW") != nullptr;
-	if (long_low && !old && p3_long_ && p3_level_ >= 2) return uint8_t(queued * 3 >= size_t(5 * cap) ? 0x20 : 0);
-	if (old || p3_long_ || p3_level_ < 2) return 0x20;
+	if (long_low && p3_long_ && p3_level_ >= 2) return uint8_t(queued * 3 >= size_t(5 * cap) ? 0x20 : 0);
+	if (p3_long_ || p3_level_ < 2) return 0x20;
 	bool lots = queued * (p3_long_ ? 3 : 1) >= size_t(5 * cap);
 	if (!nohold && !p3_long_ && p3_level_ < 6 && !last_pkt_full_) lots = false;
 	// Not with a frequency offset: at 50 Hz the reference firmware asked R on the flag and then
@@ -157,8 +156,6 @@ void P2Station::build_packet(bool new_info)
 		const int type = fill_pending(cap);
 		const bool more = txq_.size() > size_t(pending_used_);
 		const bool over = over_due(pending_used_);
-		if (over) sent_text_ = false;
-		if (pending_used_ > 0) sent_text_ = true;
 		pending_qrt_ = want_qrt_ && txq_.empty();     // QRT: status bit 7, idle data
 		if (pending_qrt_) qrt_tx_since_take_ = true;
 		pending_status_ = uint8_t(counter_ | type << 2 | more_bit(more, txq_.size(), cap) | (over ? 0x40 : 0) | (pending_qrt_ ? 0x80 : 0));
@@ -440,7 +437,6 @@ void P2Station::send_bk(int64_t start)
 	w.push_back(p2arq::kBkTail[level_]);
 	queue_psk(start, w);
 	my_start_ = start;
-	if (pending_used_ > 0) sent_text_ = true;
 	log("break-in");
 }
 
@@ -582,7 +578,7 @@ std::vector<int> P2Station::p3_levels_now(int64_t slot, bool *trimmed) const
 	// Fix 280 (2026-12-07): in P3 set-up at SL1, SL2 is tried too (decoded alongside, so no extra wait at the answer).
 	// Our receiver steps down to SL1 every 5 failures after its T, while a sender following the reference unit
 	// stops at SL2 (fix 210's notes): the two never met again (simulator, polar flutter 25 dB, set-up timeout).
-	if (p3_su_neighbour() && state_ == ST_P3SETUP && p3_rx_level_ == 1 && std::find(v.begin(), v.end(), 2) == v.end()) v.push_back(2);
+	if (state_ == ST_P3SETUP && p3_rx_level_ == 1 && std::find(v.begin(), v.end(), 2) == v.end()) v.push_back(2);
 	// Fix 287 (stall kind 2, 2026-12-14): the caller waiting for the callee's first P3 packet steps its expected level
 	// down on its own count of failed looks (fix 69: P after 2, then T and one lower every 5), and tried only that level
 	// and the one below. The callee steps down only on the letters it reads, and a silent cycle of its own (fix 235's A2
@@ -591,13 +587,13 @@ std::vector<int> P2Station::p3_levels_now(int64_t slot, bool *trimmed) const
 	// tried SL4/SL3 only; paired A/B, 25 dB: 13 such looks in 12 of 70 links, 0 with the fix. Inferred, not shown:
 	// two old stalls whose SL4/SL3 packets decode offline at the right slot, which our looks never did). Now every
 	// level above the one expected, up to the level our B1 answer asked for, is tried too. Receive-only: what we
-	// send is unchanged. P3_SU_ABOVE=0: off.
-	if (p3_su_above() && master_ && state_ == ST_P3SETUP && p3_rx_level_ >= 1) {
+	// send is unchanged.
+	if (master_ && state_ == ST_P3SETUP && p3_rx_level_ >= 1) {
 		const int top = std::min(5, letter_level(level_letter(cfg_.p3_level)));
 		for (int l = std::max(2, p3_rx_level_ + 1); l <= top; l++)
 			if (std::find(v.begin(), v.end(), l) == v.end()) v.push_back(l);
 	}
-	if (!p3_drift_off() && misses_ >= 2 && p3_last_ok_level_ >= 2 && p3_last_ok_level_ <= 6 && std::find(v.begin(), v.end(), p3_last_ok_level_) == v.end())
+	if (misses_ >= 2 && p3_last_ok_level_ >= 2 && p3_last_ok_level_ <= 6 && std::find(v.begin(), v.end(), p3_last_ok_level_) == v.end())
 		v.push_back(p3_last_ok_level_);
 	if (v.size() > 1 && p3_fb_steady() && cpu_fb_at(slot)) { v.resize(1); if (trimmed) *trimmed = true; }
 	return v;
@@ -783,18 +779,16 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 	static const bool prof = std::getenv("P3_PROF") != nullptr;
 	const int ng = p3_sync_groups(lvs.size());
 	const auto w0 = std::chrono::steady_clock::now();
-	const bool order = !p3_sched_old();
 	for (int g = 0; g < ng; g++) {
 		std::vector<int> gl, gp;
 		for (size_t i = size_t(g); i < lvs.size(); i += size_t(ng)) { gl.push_back(lvs[i]); gp.push_back(p3_prio(2 + int(i))); }
 		auto pr = std::make_shared<std::vector<std::promise<P3LvSync>>>(gl.size());
 		for (size_t k = 0; k < gl.size(); k++) p3_early_.f.emplace_back(gl[k], (*pr)[k].get_future().share());
-		(order ? sync_pool_ : pool_).submit([x, gl, gp, order, pr, fs, base, search_ms, n_dec, w0, g, ng]() {
+		sync_pool_.submit([x, gl, gp, pr, fs, base, search_ms, n_dec, w0, g, ng]() {
 			const auto s0 = std::chrono::steady_clock::now();
 			for (size_t k = 0; k < gl.size(); k++) {
 				const int l = gl[k];
-				std::unique_ptr<par::FifoPrioScope> ps;
-				if (order) ps.reset(new par::FifoPrioScope(gp[k]));   // below the decodes (above)
+				std::unique_ptr<par::FifoPrioScope> ps(new par::FifoPrioScope(gp[k]));   // below the decodes (above)
 				P3LvSync r = p3_sync_lv(l, x->data(), long(x->size()), fs, base, search_ms);
 				if (l == 5) r.plan5 = std::make_shared<const p3::DemodPlan>(p3::demod_plan(n_dec, fs, r.s5.tb, 0, p3::kAllPulses, r.s5.hb.bias / (16 * p3::kT)));
 				else if (!p3::layout(l).narrow) r.plan = std::make_shared<const p3::FlatPlan>(p3::demod_flat_plan(l, n_dec, fs, r.s.t, 0));
@@ -813,7 +807,7 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 auto P2Station::submit_sl1(int64_t slot, bool in_case) -> std::future<RxPacket>
 {
 	const bool dbg = debug_;
-	const int prio = in_case && !p3_sched_old() ? p3_prio(1) : 0;
+	const int prio = in_case ? p3_prio(1) : 0;
 	return pool_.submit([this, slot, dbg, prio, sp = snapshot_short(slot), tv = trk_view(slot)]() {
 		std::unique_ptr<par::FifoPrioScope> ps;
 		if (prio > 0) ps.reset(new par::FifoPrioScope(prio));
@@ -883,7 +877,6 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 	// a level's decode, run by whichever comes first: its worker or the task choosing (above)
 	struct LvJob { std::atomic<bool> claimed{false}; std::packaged_task<p3::RxPacket()> task; };
 	std::vector<std::shared_ptr<LvJob>> jobs;
-	const bool sched_old = p3_sched_old();
 	bool early = false;
 	for (size_t i = 0; i < lvs.size(); i++) {
 		const int l = lvs[i];
@@ -967,7 +960,6 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 			if (i < DecodeTimes::kMax) jt->e[i] = wall_ns();
 			return r;
 		};
-		if (sched_old) { fin.push_back(pool_.submit(timed).share()); continue; }
 		auto j = std::make_shared<LvJob>();
 		j->task = std::packaged_task<p3::RxPacket()>(std::move(timed));
 		fin.push_back(j->task.get_future().share());
@@ -1010,7 +1002,7 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	Demod d0 = demod_cs(exp - samples(0.04), exp + samples(0.30), n + 2, nullptr, nullptr, afc_);
 	if (!d0.ok) return false;
 	const int64_t nn = heard_upto >= 0 ? std::min(heard_upto, n_) : n_;
-	const int64_t to_x = setup_heard_off() ? exp + samples(0.30) : std::max(exp + samples(0.30), nn - int64_t(2 * T_));
+	const int64_t to_x = std::max(exp + samples(0.30), nn - int64_t(2 * T_));
 	if (to_x > exp + samples(0.30)) {               // heard late: the found burst's pulses from all that is heard
 		const double cc[2] = {d0.c[0], d0.c[1]};
 		const Demod dx = demod_cs(exp - samples(0.04), to_x, n + 2, nullptr, cc, afc_);
@@ -1033,7 +1025,7 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	// Heard late: only pulses already heard are scored (pulse k on carrier c: centre d.c[c] + (k - 1) T,
 	// reaching 2 T either side).
 	const double heard_to = std::min(double(nn), double(to_x) + 2 * T_);
-	auto heard = [&](const Demod &d, int car, int k) { return setup_heard_off() || d.c[car] + (k + 1) * T_ <= heard_to; };
+	auto heard = [&](const Demod &d, int car, int k) { return d.c[car] + (k + 1) * T_ <= heard_to; };
 	auto score = [&](const Demod &d) {
 	for (int swap = 0; swap < 2; swap++)
 		for (int o = -6; o <= 2; o++) {

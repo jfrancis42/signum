@@ -223,7 +223,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 		txq_consume(size_t(pending_used_)); pending_used_ = 0;
 		const int n = again ? p2::data_bytes(p.level, 9) : p2::data_bytes(p.level, 7);
 		deliver(p.info, n, p.info[size_t(n)]);
-		if ((p.info[size_t(n)] & 0x80) && !std::getenv("P2_BK_NO_BK")) qrt_rx_ = true;   // fix 90: a break-in that asks QRT: its end packet follows
+		if (p.info[size_t(n)] & 0x80) qrt_rx_ = true;   // fix 90: a break-in that asks QRT: its end packet follows
 		level_ = p.level;
 		rx_level_ = p.level;                        // fix 54: else a stale level 2 asked T of a sender at level 1
 		rx_t_state_ = false;
@@ -680,7 +680,7 @@ void P2Station::link_status(bool up, const std::string &note)
 	link_note_ = up ? std::string() : note;
 	if (up && state_ != ST_P1) p1_link_ = false;   // a P2/P3 link (link_plevel)
 	if (up && !link_up_) p3_long_link_start();      // fix 241
-	if (up && !link_up_) { pstats_ = PanelStats{}; pstats_.t_up = n_; dstats_ = DecodeStats{}; p3_cap_ = 6; cap_hold_ = 0; caps_ = 0; last_cap_at_ = -1; ev_at_[0] = ev_at_[1] = -1; late_sl1_logged_ = false; hunt_s_ = 0; hunt_base_ = 0; hunt_i_ = 0; deaf_ = 0; confirm_left_ = 0; probation_ = 0; hunt_k_ = 0; hunt_trial_ = false; hunt_backoff_ = 1; hunt_quiet_ = 0; fail_hist_ = 0; rep_hist_ = 0; hunt_noisy_ = false; ack_new_cs_ = -1; hunt_new_ = 0; hunt_fail_cs_ = -1; hunt_fail_seen_ = false; up_miss_run_ = 0; up_miss_steps_ = 0; early_seen_ = false; }   // fix 171: each link at the nominal answer time
+	if (up && !link_up_) { pstats_ = PanelStats{}; pstats_.t_up = n_; dstats_ = DecodeStats{}; p3_cap_ = 6; cap_hold_ = 0; caps_ = 0; last_cap_at_ = -1; ev_at_[0] = ev_at_[1] = -1; late_sl1_logged_ = false; hunt_s_ = 0; hunt_base_ = 0; hunt_i_ = 0; deaf_ = 0; hunt_k_ = 0; hunt_trial_ = false; hunt_backoff_ = 1; hunt_quiet_ = 0; fail_hist_ = 0; rep_hist_ = 0; hunt_noisy_ = false; ack_new_cs_ = -1; hunt_new_ = 0; hunt_fail_cs_ = -1; hunt_fail_seen_ = false; up_miss_run_ = 0; up_miss_steps_ = 0; early_seen_ = false; }   // fix 171: each link at the nominal answer time
 	if (up && !link_up_) { p3l_hold_ = 0; p3l_holds_ = 0; }   // fix 236: the long-decode budget, per link
 	link_up_ = up;
 }
@@ -853,12 +853,12 @@ void P2Station::disconnect_quiet()
 	tx_df_ = 0; tx_est_ = 0; tx_est_n_ = 0; tx_est_out_ = 0; tx_step_at_ = -(int64_t(1) << 40);   // the next link (or unproto) measures afresh
 	txq_reset(); want_qrt_ = false; pending_qrt_ = false; pending_used_ = 0; qrt_hold_ = 0; qrt_takes_ = 0; qrt_tx_since_take_ = false;
 	bk_rep_watch_ = false; bk_rep_dedup_ = false; bk_last_info_.clear();   // fix 270
-	last_rx_counter_ = -1; sent_text_ = false; must_break_in_ = false; bk_req_ = cho_req_ = false; gqtor_p3_idle_run_ = 0; bk_hold_until_ = 0; p3_long_ = false; rx_long_ = false; p2_quick_s_ = false; rx_last_fail_ = -(int64_t(1) << 40); rx_full_ = false; p3_last_full_ = false; p3_full_ok_ = true; last_pkt_full_ = false; p3_clean_run_ = 0; marq_clear(); led_marq_ = 0; p2_late_ = {}; late_slot_ = -1; p2_decided_ = -1; bk_late_ = {}; trk_clear(); cst_clear(); p3_backoff_ = 1;
+	last_rx_counter_ = -1; must_break_in_ = false; bk_req_ = cho_req_ = false; gqtor_p3_idle_run_ = 0; bk_hold_until_ = 0; p3_long_ = false; rx_long_ = false; p2_quick_s_ = false; rx_last_fail_ = -(int64_t(1) << 40); rx_full_ = false; p3_last_full_ = false; p3_full_ok_ = true; last_pkt_full_ = false; p3_clean_run_ = 0; marq_clear(); led_marq_ = 0; p2_late_ = {}; late_slot_ = -1; p2_decided_ = -1; bk_late_ = {}; trk_clear(); cst_clear(); p3_backoff_ = 1;
 	last_rx_cs_ = -1; last_tx_cs_ = -1; p3_a2_rx_t_ = false;
 	p1_late_ref_ = p1_late_dec_ = p3_b1_prev_ = -1; p1_late_which_ = -1; fsk_late_logs_ = 0; psk_late_logs_ = 0; late_cs_logs_ = 0;
 	qrt_rx_ = false; qrt_end_sent_ = false; p2_setup_watch_ = false;
 	p3_ = false; p3_first_tx_ = true; p3_level_ = 5;
-	bk_tx_.clear(); p3_greet_off_ = 0; greet_long_ = false; rle_ = text::RleExpander(); si_rx_.clear(); rle_tx_ = text::RleCompressor(); hdr_flip_ = 0; acc_first_ = -1; p1_slow_ = false; p1_hdr_ = 0xAA; p1_sd_ = false; p3_rx_long_ = false; p3_r_pending_ = false; p3_long_good_ = 0; p3l_slot_ = -1; p3_last_lv_ = -1; p3_last_data_.clear(); mq3_.clear(); mql_.clear();
+	bk_tx_.clear(); p3_greet_off_ = 0; greet_long_ = false; rle_ = text::RleExpander(); si_rx_.clear(); rle_tx_ = text::RleCompressor(); hdr_flip_ = 0; acc_first_ = -1; p1_slow_ = false; p1_hdr_ = 0xAA; p1_sd_ = false; p3_rx_long_ = false; p3_r_pending_ = false; p3l_slot_ = -1; p3_last_lv_ = -1; p3_last_data_.clear(); mq3_.clear(); mql_.clear();
 	new_send_turn(); bk_ans_at_ = -1; a2_ans_at_ = -1; p3_rx_df_ = 0; p3_df_set_ = false; fs_prev_ = {}; fs_prev2_ = {}; fs_reseeds_ = 0; fs_anchor_ok_ = false; fs_fails_ = 0; fs_wait_ = kFsMinFails; fs_trial_ = false; led_ir_ = led_te_ = led_tx_type_ = 0; led_good_role_ = -1; led_trk_n_ = -1; led_rx_data_ = led_rx_idle_ = false;
 	link_up_ = false; watch_since_ = -1; watch_p3_next_ = -1;
 	// GQTor: tear the waveform mode down WITH the link. Without this the receiver keeps polling (injecting

@@ -110,7 +110,7 @@ auto P2Station::demod(int64_t from, int64_t to, int npulses, const Snap *sp, con
 	const double flo = (p3_ ? p3::kCsLo : cfg_.tone_lo) + fshift, fhi = (p3_ ? p3::kCsHi : cfg_.tone_hi) + fshift;
 	double c_lo = 0, c_hi = 0;
 	if (cc) { c_lo = cc[0]; c_hi = cc[1]; }     // timing found earlier (p2_sync)
-	else if (!timing_of(x, from, c_lo, c_hi, timing_shift(fshift))) return d;
+	else if (!timing_of(x, from, c_lo, c_hi, fshift)) return d;   // the mixing follows the demodulation's shift (fix 206)
 	d.start = std::min(c_lo, c_hi) - nw_ / 2.0;
 	d.c[0] = c_lo; d.c[1] = c_hi;
 	const LsArgs la = ls_args(from, to, c_lo, c_hi, flo, fhi, npulses);
@@ -146,7 +146,7 @@ auto P2Station::demod_cs(int64_t from, int64_t to, int npulses, const Snap *sp, 
 	return d;
 }
 
-auto P2Station::slipped(const Demod &d, int v, int64_t /*from*/, int64_t /*to*/, int /*npulses*/, const Snap * /*sp*/) const -> Demod
+auto P2Station::slipped(const Demod &d, int v) const -> Demod
 {
 	const int e = d.c[0] <= d.c[1] ? 0 : 1;
 	double c2[2] = {d.c[0], d.c[1]};
@@ -335,7 +335,7 @@ int64_t P2Station::reply_check_at(int64_t ref, bool lng) const
 		// Fix 243: our round trip longer than the default path's (rt_latency > 0): the control
 		// signal reaches us that much later, so the look waits that much longer, up to just before
 		// our next packet (with the default path, rt_latency <= 0: unchanged).
-		if (cfg_.realtime && cfg_.rt_latency_s > 0.0f && !std::getenv("P3_LONG_PATH_LOOK_OFF"))
+		if (cfg_.realtime && cfg_.rt_latency_s > 0.0f)
 			at = std::max(usual, std::min(usual + samples(cfg_.rt_latency_s), cap));
 		// Fix 265 (TODO ff 3, n4a10): after a long packet the look waits until 15 ms before the decision is due.
 		// The receiver's break-in burst there (824 ms) starts where its control signal would, and its 24-word
@@ -346,7 +346,7 @@ int64_t P2Station::reply_check_at(int64_t ref, bool lng) const
 		return std::min(at, cap);
 	}
 	const int64_t next = ref + samples(lng ? lcyc_s() : cyc_s());
-	return std::min(usual, p2_irs_look_old() ? next - samples(0.005) : p2_look_deadline(next));
+	return std::min(usual, p2_look_deadline(next));
 }
 
 auto P2Station::bk_look(int64_t exp, const CsPred &pred, const Snap *sp, double afc, int64_t heard) const -> BkLook
@@ -541,16 +541,16 @@ bool P2Station::bk_match(const Demod &d, double &start, double afc, int64_t hear
 	return false;
 }
 
-double P2Station::packet_fshift(bool /*bk_only*/) const
+double P2Station::packet_fshift() const
 {
 	// Fix 147: P2 break-ins shifted too. Demodulated at the nominal tones, the firmware's
 	// break-in 60 Hz off never decoded (answered Q to the end of the link; 40 Hz still did).
-	return (demod_afc_on() && std::fabs(afc_hz()) > 1.0) ? afc_hz() : 0.0;
+	return std::fabs(afc_hz()) > 1.0 ? afc_hz() : 0.0;
 }
 
 auto P2Station::find_packet(int64_t exp, bool bk_only, bool allow_long, const Snap *sp, const double *cc, const TrkView *tv) -> RxPacket
 {
-	const double fs_hz = packet_fshift(bk_only);
+	const double fs_hz = packet_fshift();
 	RxPacket r = find_packet_at(exp, bk_only, allow_long, sp, cc, fs_hz, tv);
 	if (fs_hz != 0.0 && r.ok) r.bias += afc_;
 	// fix 212: the track's refinement computed here when on a worker (a snapshot), off the audio loop
@@ -782,7 +782,7 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 		for (int swap = 0; swap < 2; swap++) {
 			const bool a_lags = dd_in.c[swap] > dd_in.c[1 - swap];
 			Demod slip;
-			if (a_lags) slip = slipped(dd_in, 0, exp - samples(0.04), exp + samples(allow_long ? 3.36 : 0.86), maxp, sp);
+			if (a_lags) slip = slipped(dd_in, 0);
 			const Demod &dd = a_lags ? slip : dd_in;
 			for (int o = -6; o <= 1; o++) {      // z index of word 0 = 1 + o
 				if (std::fabs(dd.start + o * T_ - want_start) > win) continue;
@@ -879,7 +879,7 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 		// earlier carrier a pulse later, then the later one a pulse earlier.
 		if (!hdr) {
 			for (int v = 0; v < 2; v++) {
-				const Demod d2 = slipped(d, v, exp - samples(0.04), exp + samples(allow_long ? 3.36 : 0.86), maxp, sp);
+				const Demod d2 = slipped(d, v);
 				if (!d2.ok) continue;
 				bool h2 = false;
 				p = search(d2, h2);
@@ -978,7 +978,7 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 		// (RF bench: the real reference unit's break-in after our long packets);
 		// decoding with the unmoved timing then always failed.
 		for (int v = 0; v < 2; v++) {
-			const Demod d2 = slipped(d, v, exp - samples(0.04), exp + samples(0.86), maxp, sp);
+			const Demod d2 = slipped(d, v);
 			if (d2.ok && bk_search(d2)) return r;
 		}
 	}
@@ -1027,7 +1027,7 @@ bool P2Station::trk_refine(const RxPacket &q, double c[2], const Snap *sp) const
 		words = p2::encode_data(q.level, q.info.data(), 9);
 	}
 	const double h = 0.125 * T_;
-	const double fsh = (demod_afc_on() && std::fabs(afc_hz()) > 1.0) ? afc_hz() : 0.0;
+	const double fsh = std::fabs(afc_hz()) > 1.0 ? afc_hz() : 0.0;
 	const double fq[2] = {(p3_ ? p3::kCsLo : cfg_.tone_lo) + fsh, (p3_ ? p3::kCsHi : cfg_.tone_hi) + fsh};
 	const auto &tab = p3_ ? p3::cs_pulse_table(cfg_.fs) : p2::pulse_table(cfg_.fs);
 	const int half = int(std::lround(2 * T_));

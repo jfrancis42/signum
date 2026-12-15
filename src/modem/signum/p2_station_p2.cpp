@@ -8,9 +8,8 @@ namespace fmodem {
 
 double P2Station::cs_ref_s() const
 {
-	static const bool old = std::getenv("P2_CS_REF_OLD") != nullptr;
 	static const double bias = std::getenv("P2_CS_BIAS_MS") ? std::atof(std::getenv("P2_CS_BIAS_MS")) / 1000.0 : kP2CsBias;
-	if (old || master_ || p3_) return 0.0;
+	if (master_ || p3_) return 0.0;
 	return bias - (double(cfg_.rt_latency_s) + double(cfg_.reply_adjust_s));
 }
 
@@ -18,7 +17,7 @@ void P2Station::p2_up_result(bool taken)
 {
 	if (taken) { up_miss_run_ = 0; early_seen_ = false; return; }
 	const int n = up_miss_step();
-	if (n <= 0 || p3_ || hunt_old() || hunt_k_ > 0 || up_miss_steps_ >= kUpMissMax || ++up_miss_run_ < n) return;
+	if (n <= 0 || p3_ || hunt_k_ > 0 || up_miss_steps_ >= kUpMissMax || ++up_miss_run_ < n) return;
 	up_miss_run_ = 0; up_miss_steps_++; early_seen_ = true;
 	hunt_base_ = std::min(0.02, hunt_base_ + up_miss_late()); hunt_s_ = hunt_base_;
 	p2_backoff_[0] = p2_backoff_[1] = 1;
@@ -44,103 +43,54 @@ void P2Station::p2_hunt_update(bool ok, bool new_info)
 {
 	static const bool off = std::getenv("P2_NO_HUNT") != nullptr;
 	if (off) return;
-	if (!hunt_old()) {                                // fix 208
-		fail_hist_ = ((fail_hist_ << 1) | (ok ? 0u : 1u)) & 0xffu;
-		if (new_info) {
-			// Fix 208b: kHuntKeep new packets in a row (fix 208: 2), one of them moved on by the letter that
-			// was due when the hunt began. sb208-14 (bench, P1 answer -7 ms): +4 ms (the wrong side) kept
-			// on two new packets, the stall back 60 s later. The letter the sender just read is the last
-			// P/Q we sent (last_ack_cs_, still the previous answer's here).
-			if (hunt_k_ > 0) {
-				hunt_trial_ = true; ++hunt_new_;
-				if (last_ack_cs_ == hunt_fail_cs_ || hunt_fail_cs_ < 0) hunt_fail_seen_ = true;
-				if (hunt_new_ >= hunt_keep() && hunt_fail_seen_) {   // kept
-					hunt_base_ = hunt_s_; hunt_k_ = 0; hunt_trial_ = false; hunt_backoff_ = 1; hunt_quiet_ = 0; hunt_new_ = 0; early_seen_ = false;
-					log("P2: answer time " + std::to_string(hunt_s_ * 1e3) + " ms kept (new packets)");
-				} else if (debug_) log("P2: a new packet with our answers at " + std::to_string(hunt_s_ * 1e3) + " ms (on trial, " + std::to_string(hunt_new_) + ")");
-			} else if (++hunt_quiet_ >= 24) hunt_backoff_ = 1;
-			rep_hist_ <<= 1;
-			deaf_ = 0;
-			return;
-		}
-		if (!ok) return;                              // a failed decode says nothing about our answers
-		if (hunt_k_ == 0 && p2_up_pending_) return;   // repeats while our S/R is pending are fix 170's (2 at most)
-		if (++deaf_ == 1) hunt_noisy_ = fail_hist_ != 0 || __builtin_popcount(rep_hist_ & 0xffffu) >= 2;   // this run's start: the 16 answers before it
-		rep_hist_ = (rep_hist_ << 1) | 1u;
-		if (hunt_trial_) {                            // on trial and the same packet again: on with the hunt
-			hunt_trial_ = false; hunt_new_ = 0; hunt_fail_seen_ = false; deaf_ = hunt_k_;
-		} else if (hunt_k_ == 0) {
-			const int k = (hunt_noisy_ ? hunt_after_noisy() : hunt_after_clean()) * hunt_backoff_;
-			if (deaf_ < k) return;
-			hunt_k_ = k; hunt_i_ = 0; hunt_quiet_ = 0; hunt_new_ = 0; hunt_fail_seen_ = false; up_miss_run_ = 0;
-			hunt_fail_cs_ = ack_new_cs_ == p2arq::CS_P || ack_new_cs_ == p2arq::CS_Q ? ack_new_cs_ : -1;
-			// Fix 208b: early first whatever the due letter (P2_HUNT_DUE_DIR=1: fix 208, late first when P is
-			// due). The stalls that happen are late ones (the bench's history, the firmware's dead side:
-			// late it reads P and not Q, and its window then moves away); sb208-14 had P due and stepped
-			// late first. An early stall shows as requests not taken, handled by p2_up_result.
-			hunt_dir_ = (hunt_due_dir() || early_seen_) && ack_new_cs_ == p2arq::CS_P ? 1 : -1;
-			log(std::string("P2: the same packet ") + std::to_string(deaf_) + " times (" + (hunt_noisy_ ? "repeats or failed decodes lately" : "clean before") +
-			    "), " + (ack_new_cs_ == p2arq::CS_P || ack_new_cs_ == p2arq::CS_Q ? std::string(1, p2arq::kCsName[ack_new_cs_]) : std::string("?")) + " due: hunting " + (hunt_dir_ < 0 ? "early" : "late") + " first");
-		} else if ((deaf_ - hunt_k_) % kHuntEach) return;
-		static const double mag[] = {0.004, 0.004, 0.008, 0.008, 0.012, 0.012};
-		const int i = hunt_i_++;
-		if (i >= 6) {                                 // every offset tried: back to the base, the next hunt after twice the repeats
-			hunt_s_ = hunt_base_; hunt_k_ = 0; deaf_ = 0; hunt_trial_ = false; hunt_new_ = 0; hunt_backoff_ = std::min(hunt_backoff_ * 2, 4);
-			log("P2: no answer time found: back to " + std::to_string(hunt_s_ * 1e3) + " ms from nominal; the next hunt after " + std::to_string(hunt_after_clean() * hunt_backoff_) + "+ repeats");
-			return;
-		}
-		const double off_s = (i % 2 == 0 ? 1 : -1) * hunt_dir_ * mag[i];
-		hunt_s_ = std::max(-0.02, std::min(0.02, hunt_base_ + off_s));
-		log("P2: the same packet " + std::to_string(deaf_) + " times: our answers now " + std::to_string(hunt_s_ * 1e3) + " ms from nominal");
-		return;
-	}
-	static const double steps[] = {0.0, -0.004, 0.004, -0.008, 0.008, -0.012, 0.012};
-	static const bool recentre = std::getenv("P2_HUNT_RECENTRE") != nullptr;
-	if (recentre) {                                   // fix 205, bench option
-		if (new_info) {
-			if (deaf_ >= kHuntAfter) {               // hunting: an offset got a new packet; on probation
-				probation_ = 1;
-				if (debug_) log("P2: a new packet with our answers at " + std::to_string(hunt_s_ * 1e3) + " ms (on probation)");
-			} else if (probation_ > 0 && ++probation_ >= kConfirm) {
-				// confirmed: the edge we were beyond lies within one step behind this offset
-				const double d = hunt_s_ - hunt_base_, x = hunt_s_;
-				if (d != 0) hunt_base_ = std::max(-0.02, std::min(0.02, x + (d > 0 ? kRecentre : -kRecentre)));
-				hunt_s_ = hunt_base_; hunt_i_ = 0; probation_ = 0;
-				log("P2: our answers at " + std::to_string(x * 1e3) + " ms confirmed: now " + std::to_string(hunt_s_ * 1e3) + " ms from nominal (re-centred)");
-			}
-			deaf_ = 0;
-			return;
-		}
-		if (!ok) return;
-		++deaf_;
-		if (probation_ > 0 && deaf_ >= 2) {          // on probation: twice the same packet again
-			probation_ = 0; deaf_ = kHuntAfter;
-		} else if (deaf_ < kHuntAfter || (deaf_ - kHuntAfter) % kHuntEach) return;
-		hunt_i_ = (hunt_i_ + 1) % 7;
-		hunt_s_ = hunt_base_ + steps[hunt_i_];
-		log("P2: the same packet " + std::to_string(deaf_) + " times: our answers now " + std::to_string(hunt_s_ * 1e3) + " ms from nominal");
-		return;
-	}
-	auto step = [&](const char *why) {
-		hunt_i_ = (hunt_i_ + 1) % 7;
-		hunt_s_ = steps[hunt_i_];
-		log(std::string("P2: ") + why + ": our answers now " + std::to_string(hunt_s_ * 1e3) + " ms from nominal");
-	};
+	// fix 208
+	fail_hist_ = ((fail_hist_ << 1) | (ok ? 0u : 1u)) & 0xffu;
 	if (new_info) {
-		// a new packet after hunting: keep the offset, but on probation for 12 packets (near the
-		// edge the sender still reads some of our letters)
-		if (deaf_ >= kHuntAfter) { confirm_left_ = 12; if (debug_) log("P2: answer time " + std::to_string(hunt_s_ * 1e3) + " ms kept (a new packet)"); }
-		else if (confirm_left_ > 0) confirm_left_--;
+		// Fix 208b: kHuntKeep new packets in a row (fix 208: 2), one of them moved on by the letter that
+		// was due when the hunt began. sb208-14 (bench, P1 answer -7 ms): +4 ms (the wrong side) kept
+		// on two new packets, the stall back 60 s later. The letter the sender just read is the last
+		// P/Q we sent (last_ack_cs_, still the previous answer's here).
+		if (hunt_k_ > 0) {
+			hunt_trial_ = true; ++hunt_new_;
+			if (last_ack_cs_ == hunt_fail_cs_ || hunt_fail_cs_ < 0) hunt_fail_seen_ = true;
+			if (hunt_new_ >= hunt_keep() && hunt_fail_seen_) {   // kept
+				hunt_base_ = hunt_s_; hunt_k_ = 0; hunt_trial_ = false; hunt_backoff_ = 1; hunt_quiet_ = 0; hunt_new_ = 0; early_seen_ = false;
+				log("P2: answer time " + std::to_string(hunt_s_ * 1e3) + " ms kept (new packets)");
+			} else if (debug_) log("P2: a new packet with our answers at " + std::to_string(hunt_s_ * 1e3) + " ms (on trial, " + std::to_string(hunt_new_) + ")");
+		} else if (++hunt_quiet_ >= 24) hunt_backoff_ = 1;
+		rep_hist_ <<= 1;
 		deaf_ = 0;
 		return;
 	}
-	if (!ok) return;                                  // a failed decode says nothing about our answers
-	++deaf_;
-	if (confirm_left_ > 0 && deaf_ >= 2) {            // on probation: twice the same packet again
-		confirm_left_ = 0; deaf_ = kHuntAfter; step("the kept answer time failed"); return;
+	if (!ok) return;                              // a failed decode says nothing about our answers
+	if (hunt_k_ == 0 && p2_up_pending_) return;   // repeats while our S/R is pending are fix 170's (2 at most)
+	if (++deaf_ == 1) hunt_noisy_ = fail_hist_ != 0 || __builtin_popcount(rep_hist_ & 0xffffu) >= 2;   // this run's start: the 16 answers before it
+	rep_hist_ = (rep_hist_ << 1) | 1u;
+	if (hunt_trial_) {                            // on trial and the same packet again: on with the hunt
+		hunt_trial_ = false; hunt_new_ = 0; hunt_fail_seen_ = false; deaf_ = hunt_k_;
+	} else if (hunt_k_ == 0) {
+		const int k = (hunt_noisy_ ? hunt_after_noisy() : hunt_after_clean()) * hunt_backoff_;
+		if (deaf_ < k) return;
+		hunt_k_ = k; hunt_i_ = 0; hunt_quiet_ = 0; hunt_new_ = 0; hunt_fail_seen_ = false; up_miss_run_ = 0;
+		hunt_fail_cs_ = ack_new_cs_ == p2arq::CS_P || ack_new_cs_ == p2arq::CS_Q ? ack_new_cs_ : -1;
+		// Fix 208b: early first whatever the due letter (fix 208: late first when P is
+		// due). The stalls that happen are late ones (the bench's history, the firmware's dead side:
+		// late it reads P and not Q, and its window then moves away); sb208-14 had P due and stepped
+		// late first. An early stall shows as requests not taken, handled by p2_up_result.
+		hunt_dir_ = early_seen_ && ack_new_cs_ == p2arq::CS_P ? 1 : -1;
+		log(std::string("P2: the same packet ") + std::to_string(deaf_) + " times (" + (hunt_noisy_ ? "repeats or failed decodes lately" : "clean before") +
+		    "), " + (ack_new_cs_ == p2arq::CS_P || ack_new_cs_ == p2arq::CS_Q ? std::string(1, p2arq::kCsName[ack_new_cs_]) : std::string("?")) + " due: hunting " + (hunt_dir_ < 0 ? "early" : "late") + " first");
+	} else if ((deaf_ - hunt_k_) % kHuntEach) return;
+	static const double mag[] = {0.004, 0.004, 0.008, 0.008, 0.012, 0.012};
+	const int i = hunt_i_++;
+	if (i >= 6) {                                 // every offset tried: back to the base, the next hunt after twice the repeats
+		hunt_s_ = hunt_base_; hunt_k_ = 0; deaf_ = 0; hunt_trial_ = false; hunt_new_ = 0; hunt_backoff_ = std::min(hunt_backoff_ * 2, 4);
+		log("P2: no answer time found: back to " + std::to_string(hunt_s_ * 1e3) + " ms from nominal; the next hunt after " + std::to_string(hunt_after_clean() * hunt_backoff_) + "+ repeats");
+		return;
 	}
-	if (deaf_ < kHuntAfter || (deaf_ - kHuntAfter) % kHuntEach) return;
-	step(("the same packet " + std::to_string(deaf_) + " times").c_str());
+	const double off_s = (i % 2 == 0 ? 1 : -1) * hunt_dir_ * mag[i];
+	hunt_s_ = std::max(-0.02, std::min(0.02, hunt_base_ + off_s));
+	log("P2: the same packet " + std::to_string(deaf_) + " times: our answers now " + std::to_string(hunt_s_ * 1e3) + " ms from nominal");
 }
 
 void P2Station::p2_tone_anchor()
@@ -293,17 +243,10 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// packets asked for). P3_A2_FIRST_OLD=1: as before.
 		static const bool a2_first_old = std::getenv("P3_A2_FIRST_OLD") != nullptr;
 		if (new_info && p3_a2_rx_t_ && last_ack_cs_ == p2arq::CS_T && !a2_first_old) r_just = true;
-		// a good path only: kP3LongAfter good new packets in a row (long
-		// packets lose 3.75 s per failure; in steady noise they did worse)
-		if (ok && new_info) p3_long_good_++; else p3_long_good_ = 0;
 		// Fix 217: as the firmware's receiver, R as soon as the sender's
 		// "much to send" flag is up (no run of good packets first), and R back to short packets
 		// when it is down. The flag was read inverted before (more_bit), so this never ran on
-		// the firmware's packets; it was off by default as well. P3_LONG_OLD=1: the old rule
-		// (kP3LongAfter good packets, no return to short unless P3_LONG_LEAVE).
-		static const bool long_old = std::getenv("P3_LONG_OLD") != nullptr;
-		const int long_after = long_old ? kP3LongAfter : 0;
-		const bool leave = long_old ? std::getenv("P3_LONG_LEAVE") != nullptr : true;
+		// the firmware's packets.
 		// Fix 217, beyond the firmware: a full packet (no fill) also asks for long packets, once
 		// until the flag is seen up again after we went back to short ones (the reference unit's sender
 		// raises the flag only with plenty queued: one short SL6 cycle later; with a
@@ -311,7 +254,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// short packets only when the flag is down and the packet had fill. Off by default since the
 		// defaults audit (owner rule: the reference unit's behaviour unless decided otherwise; its R
 		// reads the flag alone). P3_LONG_FULL=1: on.
-		static const bool full_on = !long_old && std::getenv("P3_LONG_FULL") && std::atoi(std::getenv("P3_LONG_FULL")) > 0;
+		static const bool full_on = std::getenv("P3_LONG_FULL") && std::atoi(std::getenv("P3_LONG_FULL")) > 0;
 		if (rx_more_) p3_full_ok_ = true;
 		static const double long_max_df = std::getenv("P3_LONG_MAX_DF") ? std::atof(std::getenv("P3_LONG_MAX_DF")) : 20.0;
 		const bool df_ok = std::max(std::fabs(p3_rx_df_), std::fabs(afc_hz())) <= long_max_df;   // as more_bit: not with an offset
@@ -325,7 +268,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		if (p3_rx_level_ < l_ceil) p3l_up_ = false;
 		const bool l_room = !l_adapt || (p3_rx_level_ <= l_ceil && !(p3l_up_ && p3_rx_level_ >= l_ceil));
 		const bool rt_ok = !cfg_.realtime || (p3_long_rt_env() > 0 ? p3_long_budget_ok() : p3_long_rt_env() == 0 ? false : l_room);
-		const bool want_long = (rx_more_ || (full_on && rx_full_ && p3_full_ok_)) && df_ok && rt_ok && (long_old || rx_clean());
+		const bool want_long = (rx_more_ || (full_on && rx_full_ && p3_full_ok_)) && df_ok && rt_ok && rx_clean();
 		const bool want_short = ((!rx_more_ && (!full_on || !rx_full_)) || !p3_long_budget_ok() || (l_adapt && p3_rx_level_ > l_ceil)) && !r_just;
 		// Fix 224: the reference unit's order as receiver: S when
 		// MAXUp - 2 good packets came AND the fill count is 0 (still the previous packet's when it
@@ -334,8 +277,8 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// reference-unit pair goes SL3 -> R -> long SL3 -> S -> long SL4 with no failure; we went S, S to short
 		// SL5 and every packet needed two copies (p3-snr3: 2,150 against 3,217). Still missing: the
 		// reference unit also asks S only on packets it reads cleanly enough; as fix 217's
-		// Viterbi-metric gate in P2, ours is the decode residual (p3_resid_, the average of the
-		// clean decodes at this level, fix 173): S only at most kP3SResid. Not calibrated against
+		// Viterbi-metric gate in P2, ours was the decode residual (the average of the
+		// clean decodes at this level, fix 173): S only at most 0.47. Not calibrated against
 		// the reference unit [inf]: 0.47 lies between what we measure at 9 dB (SL3-SL6 0.33-0.44, where S pays)
 		// and at 3 dB (0.53-0.56, where the pair never leaves SL3/SL4). SL1 has no residual: as
 		// before. (Fix 229 below replaced this residual gate.)
@@ -363,15 +306,14 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// Fix 229: the reference unit asks R whatever the signal quality; fix 173's clean-path gate
 		// (smoothed residual <= 0.36) kept us on short SL3 at 3 dB where the reference unit pair goes long.
 		// (fix 229: the reference unit asks R at SL4 too; ours stood for the flag read inverted there)
-		static const bool sl4_r_old = std::getenv("P3_SL4_XOR_OLD") != nullptr;
 		// fix 241: at the long ceiling a speed-up due is asked as R first (then S on short packets)
 		const bool climb_short = l_adapt && p3_rx_long_ && p3_rx_level_ >= l_ceil && s_due;
 		if (cfg_.p3_request_long && ok && new_info && !rx_t_state_ && !rx_up_pending_ && !p3_r_pending_ && !qrt_rx_ &&
-		    ((!p3_rx_long_ && want_long && !r_just && (p3_rx_level_ != 4 || !sl4_r_old) && p3::long_payload(p3_rx_level_) > 0 &&
-		      !s_due && p3_long_good_ >= long_after) || (p3_rx_long_ && (want_short || climb_short) && leave))) {
+		    ((!p3_rx_long_ && want_long && !r_just && p3::long_payload(p3_rx_level_) > 0 &&
+		      !s_due) || (p3_rx_long_ && (want_short || climb_short)))) {
 			if (p3_rx_long_ && !rx_more_) p3_full_ok_ = false;   // back to short: the full trigger waits for the flag
 			if (p3_rx_long_ && climb_short && !want_short) { p3l_up_ = true; log("P3: long packets: at SL" + std::to_string(p3_rx_level_) + ", this computer's long ceiling: short packets to climb"); }
-			p3_rx_long_ = !p3_rx_long_; p3_r_pending_ = true; p3_long_good_ = 0;
+			p3_rx_long_ = !p3_rx_long_; p3_r_pending_ = true;
 			ack_phase_ = 1; last_ack_cs_ = p2arq::CS_R; rx_fails_ = 0; rx_good_ = 0;
 			log(std::string("P3: asking for ") + (p3_rx_long_ ? "long" : "short") + " packets (R) at level " + std::to_string(p3_rx_level_));
 			// Test hook (fix 284): P3_TEST_R_MUTE=N, our first N R requests to long packets not sent (as if the
@@ -427,7 +369,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// (a slip test channel, 36/30/10 ms: our T's went out where we expected the packets, 20 ms off,
 		// while the drift lost them; f216b-1 ended the same way: status 35, P, P, P). Now the
 		// T state ends there and the letters alternate as if the T had not been sent.
-		if (ok && rx_t_state_ && p3_t_untaken_ && !p3_drift_off()) { rx_t_state_ = false; log("P3: our T was not taken (the sender is at level " + std::to_string(p3_rx_level_) + ")"); }
+		if (ok && rx_t_state_ && p3_t_untaken_) { rx_t_state_ = false; log("P3: our T was not taken (the sender is at level " + std::to_string(p3_rx_level_) + ")"); }
 		p3_t_untaken_ = false;
 		if (!new_info) rx_good_ = 0;
 		if (new_info) {
@@ -615,7 +557,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// letters in noise (emulator, --tx-noise 12000, our decodes clean) that never moved it on: the
 		// same packet 40 cycles running, at offsets 0 and +-4 ms too, where holding one letter (no hunt)
 		// let packets through within a few cycles.
-		if (ok && !new_info && cs != p2arq::CS_T && (cs == p2arq::CS_P || cs == p2arq::CS_Q) && hunting() && !hunt_old() &&
+		if (ok && !new_info && cs != p2arq::CS_T && (cs == p2arq::CS_P || cs == p2arq::CS_Q) && hunting() &&
 		    (ack_new_cs_ == p2arq::CS_P || ack_new_cs_ == p2arq::CS_Q)) {
 			const bool probe = ++rep_same_ >= kRepeatProbe;
 			if (probe) rep_same_ = 0;
@@ -623,7 +565,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			ack_phase_ = cs == p2arq::CS_Q ? 1 : 0;
 			if (probe || debug_) log(std::string("P2: the same packet again: answered ") + p2arq::kCsName[cs] + (probe ? " (hunting, probe)" : " (hunting)"));
 		} else if (ok && !new_info && cs != p2arq::CS_T && (cs == p2arq::CS_P || cs == p2arq::CS_Q)) {
-			if (++rep_same_ >= kRepeatProbe || (hunting() && hunt_old())) {   // fix 171: every cycle while hunting (P2_HUNT_OLD=1)
+			if (++rep_same_ >= kRepeatProbe) {
 				rep_same_ = 0;
 				cs = cs == p2arq::CS_P ? p2arq::CS_Q : p2arq::CS_P;
 				ack_phase_ = cs == p2arq::CS_Q ? 1 : 0;
@@ -734,7 +676,7 @@ void P2Station::advance_p2_long(int64_t exp)
 	}
 	double c2[2];
 	tracked_c2(exp, tk, tm.ok ? tm.c : nullptr, c2);
-	const double fsh = packet_fshift(false);
+	const double fsh = packet_fshift();
 	const LsArgs la = ls_args(exp - samples(0.04), exp + samples(3.36), c2[0], c2[1], cfg_.tone_lo + fsh, cfg_.tone_hi + fsh, 332);
 	const long avail = long(n_ - la.base);
 	if (avail <= 0) return;
@@ -752,7 +694,7 @@ void P2Station::launch_p2_sync(int64_t exp)
 	const int64_t from = exp - samples(0.04), to = exp + samples(kP2Sync);
 	p2_sync_slot_ = exp;
 	// fix 206: the timing mixed at the tones find_packet demodulates at
-	const double fsh = timing_shift((demod_afc_on() && std::fabs(afc_hz()) > 1.0) ? afc_hz() : 0.0);
+	const double fsh = std::fabs(afc_hz()) > 1.0 ? afc_hz() : 0.0;   // timing_of's mixing follows the demodulation's shift (fix 206)
 	p2_sync_fut_ = pool_.submit([this, from, fsh, sp = snapshot(from, to)]() {
 		P2Timing r;
 		std::vector<float> x(sp.v);
@@ -817,7 +759,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 		schedule(exp + samples(3.36), EV_PACKET, exp, 1);
 		// fix 73: the long packet's decode as soon as it is in, too (its reply was
 		// due ~1 ms after the look; N5TW 40 m, 2026-10-17 00:13: all late)
-		if (cfg_.realtime && !std::getenv("P2_NO_EARLY"))
+		if (cfg_.realtime)
 			schedule(exp + samples(kP2Launch + 2.5) + (trk_ok_ ? int64_t(std::max(0.0, trk_dt_)) : 0), EV_P2_LAUNCH, exp, 1);
 		if (p2_long_pre_on()) {                     // its fit in pieces while it arrives (TODO o)
 			p2l_pre_ = std::make_shared<p2::LsPre>(); p2l_pre_slot_ = exp;
@@ -1048,8 +990,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 					else deliver(r.r.info, p3::level_data_bytes(int(r.hscore)), status);
 				}
 			}
-			if (r.hscore >= 1 && r.hscore <= 6 && int(r.hscore) != p3_rx_level_) { p3_rx_level_ = int(r.hscore); log("P3: receiving level " + std::to_string(p3_rx_level_)); p3_resid_n_ = 0; }
-			if (int(r.hscore) >= 2 && !r.marq) { p3_resid_ = p3_resid_n_ ? 0.7 * p3_resid_ + 0.3 * r.resid : r.resid; p3_resid_n_++; }   // fix 173
+			if (r.hscore >= 1 && r.hscore <= 6 && int(r.hscore) != p3_rx_level_) { p3_rx_level_ = int(r.hscore); log("P3: receiving level " + std::to_string(p3_rx_level_)); }
 			p3_q_ = r.marq ? -1 : r.resid; p3_q_lv_ = int(r.hscore); p3_q_long_ = false;   // fix 229 (memory ARQ: no reading)
 			// residual after our shift (fix 49; fix 70: every level, not SL5
 			// only: SL4 fails 10 Hz off, SL3 20 Hz, and between break-ins nothing
@@ -1211,8 +1152,8 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 		if (++misses_ > cfg_.timeout_cycles) { disconnect("timeout"); return; }
 		// Fix 218: before the caller's first good packet the switch to P2 is not
 		// confirmed; the reference unit as callee answers such a slot with its P2-accept
-		// again, not a PSK control signal (as in P3, on_p3 case 13). P2_SETUP_NAK=1: the old way.
-		if (p2_setup_watch_ && !waited_long && !std::getenv("P2_SETUP_NAK")) { p2_accept_again(exp, "no good first packet"); return; }
+		// again, not a PSK control signal (as in P3, on_p3 case 13).
+		if (p2_setup_watch_ && !waited_long) { p2_accept_again(exp, "no good first packet"); return; }
 		// Packet missing or bad: repeat our last CS (in our slot for it:
 		// after a long wait the long packet's slot, fix 55).
 		reply_as_irs(exp, waited_long, false, false);

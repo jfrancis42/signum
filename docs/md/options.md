@@ -50,7 +50,7 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | Option | Default | What it does |
 |---|---|---|
 | `--station-log [PATH]` | on | a persistent log book: one JSON line per link appended to `PATH` (default `~/.local/state/signum/stationlog.jsonl`, or `$XDG_STATE_HOME/signum/`). Each record has the start and end (UTC), seconds, the other station, caller/callee, whether it connected, the speed-level range, the frequency (with `--rig-freq` or `--ptt rig:`), the SNR range, and the bytes each way. `off` turns it off. Append-only, `fsync`'d, survives restarts; the web GUI's **Links** list shows this run's links live |
-| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`. Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
+| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`, `mqtt-collision <host> <instance>` (with `--mqtt`). Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
 
 ## Icom IC-7300 set-up
 
@@ -131,6 +131,11 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--ardop-bind ADDR` | `127.0.0.1` | its address; `0.0.0.0` for every interface (it has no login) |
 | `--ardop-ptt on\|off` | off | send `PTT TRUE`/`PTT FALSE` to the ARDOP client (Signum keys the radio itself either way) |
 | `--metrics [ADDR:]PORT` | off | a read-only [Prometheus metrics endpoint](connections.md#the-metrics-endpoint-prometheus---metrics-addrport) (`GET /metrics`); `ADDR` default `127.0.0.1` (use `0.0.0.0` for the LAN) |
+| `--mqtt HOST[:PORT]` | off | publish state, events and stats to an [MQTT broker](connections.md#mqtt-telemetry---mqtt-hostport) (publish-only, QoS 0, no TLS; port 1883) |
+| `--mqtt-id NAME` | the call sign | this station's name on the broker, used in the topic and the client ID: letters, digits, `-` `_` `.`; give every station on a broker its own |
+| `--mqtt-topic PREFIX` | `signum/<id>` | the whole topic prefix: `PREFIX/status`, `/state`, `/event`, `/stats` |
+| `--mqtt-user U`, `--mqtt-pass P` | none | the broker login |
+| `--mqtt-pass-file F` | | the broker password from the first non-`#` line of a file (keeps it off the command line) |
 | `--ws [ADDR:]PORT` | `127.0.0.1:8770` | the GUI, the WebSocket API and `/shell` |
 | `--no-ws` | | none of them |
 | `--web-auth USER:PASS` | open | a login for the GUI pages |

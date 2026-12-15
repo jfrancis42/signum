@@ -47,6 +47,7 @@ toolchain in [pdf/README.md](../pdf/README.md).
 | telnet (command interpreter) | `127.0.0.1:3000` |
 | VARA-style interface (commands / data) | `127.0.0.1:8300` / `8301` |
 | ARDOP interface (commands / data) | `127.0.0.1:8515` / `8516` |
+| MQTT telemetry (publish-only) | `--mqtt HOST[:PORT]` (off by default) |
 | Prometheus metrics (read-only) | `--metrics [ADDR:]PORT` → `/metrics` (off by default) |
 | host-mode serial port (for Pat) | `/tmp/ttysignum0` |
 | calibration file | `~/.config/signum/calibration.conf` (optional) |

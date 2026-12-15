@@ -34,6 +34,28 @@
 
 namespace signum {
 
+// Station-wide counters that the per-link LinkState does not keep: total bytes and links, across links.
+// Shared by the metrics endpoint and the MQTT stats (src/mqtt.hpp). Feed it the LinkState regularly.
+struct LinkTotals {
+	uint64_t base_rx = 0, base_tx = 0, cur_rx = 0, cur_tx = 0, links = 0;
+	bool was_conn = false;
+	void update(const Core::LinkState &L)
+	{
+		if (L.state == Core::LinkState::CONNECTED) {
+			cur_rx = L.rx_bytes;
+			cur_tx = L.tx_bytes;
+			if (!was_conn) { links++; was_conn = true; }
+		} else if (was_conn) {
+			base_rx += cur_rx;
+			base_tx += cur_tx;
+			cur_rx = cur_tx = 0;
+			was_conn = false;
+		}
+	}
+	uint64_t rx() const { return base_rx + cur_rx; }
+	uint64_t tx() const { return base_tx + cur_tx; }
+};
+
 class MetricsServer {
 public:
 	int port = 0;                          // 0 = off
@@ -99,21 +121,7 @@ private:
 		return true;
 	}
 
-	// Keep station-wide counters that the per-link LinkState does not: total bytes and links, across links.
-	void accumulate()
-	{
-		const Core::LinkState L = core_->link_state();
-		if (L.state == Core::LinkState::CONNECTED) {
-			cur_rx_ = L.rx_bytes;
-			cur_tx_ = L.tx_bytes;
-			if (!was_conn_) { links_total_++; was_conn_ = true; }
-		} else if (was_conn_) {
-			base_rx_ += cur_rx_;
-			base_tx_ += cur_tx_;
-			cur_rx_ = cur_tx_ = 0;
-			was_conn_ = false;
-		}
-	}
+	void accumulate() { totals_.update(core_->link_state()); }
 
 	// true: this client is done (close it)
 	bool service(Client &cl)
@@ -183,9 +191,9 @@ private:
 		if (L.snr_valid) g("signum_link_snr_db", "Received signal-to-noise ratio on the current link (dB).", L.snr_db);
 		g("signum_tx_pending_bytes", "Bytes given to the link and not yet acknowledged.", double(L.tx_pending));
 
-		c("signum_rx_bytes_total", "Total link data received, across links.", double(base_rx_ + cur_rx_));
-		c("signum_tx_bytes_total", "Total link data sent, across links.", double(base_tx_ + cur_tx_));
-		c("signum_links_total", "Links established since start.", double(links_total_));
+		c("signum_rx_bytes_total", "Total link data received, across links.", double(totals_.rx()));
+		c("signum_tx_bytes_total", "Total link data sent, across links.", double(totals_.tx()));
+		c("signum_links_total", "Links established since start.", double(totals_.links));
 
 		if (health) {
 			g("signum_cpu_health_state", "CPU health: 0 ok, 1 busy, 2 starved.", int(health->state()));
@@ -219,8 +227,8 @@ private:
 	Core *core_ = nullptr;
 	int lfd_ = -1;
 	std::vector<Client> clients_;
-	uint64_t base_rx_ = 0, base_tx_ = 0, cur_rx_ = 0, cur_tx_ = 0, links_total_ = 0, scrapes_ = 0;
-	bool was_conn_ = false;
+	LinkTotals totals_;
+	uint64_t scrapes_ = 0;
 };
 
 }  // namespace signum

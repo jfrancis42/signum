@@ -5,6 +5,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+### New
+
+- **MQTT telemetry.** `--mqtt HOST[:PORT]` publishes the station's state to an MQTT broker, for Home Assistant,
+  Node-RED or `mosquitto_sub`: `PREFIX/status` (retained, with a Last Will), `PREFIX/state` (link, peer, level, SNR,
+  PTT, frequency, channel busy, CPU health; on change and every 30 s), `PREFIX/event` (the `--on-event` events) and
+  `PREFIX/stats` (throughput and CPU counters). **Publish-only:** nothing received over MQTT can change a setting or
+  key the transmitter. Off by default; plain TCP, no TLS. Several stations can share one broker: `--mqtt-id` names
+  each (default the call sign), every payload carries `id`, `call`, `host` and a per-run `instance`, client IDs are
+  unique per run, and a duplicate name is reported as a warning and an `mqtt-collision` event. Also `--mqtt-topic`,
+  `--mqtt-user`, `--mqtt-pass`, `--mqtt-pass-file`, the settings file and the Configure tab.
+  See [MQTT telemetry](connections.md#mqtt-telemetry---mqtt-hostport).
+
 ### Improved
 
 - **An idle station listening for GQTor calls uses about 40 % less CPU under heavy static.** The call

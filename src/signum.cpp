@@ -59,6 +59,7 @@
 #include "vara.hpp"
 #include "ardop.hpp"
 #include "metrics.hpp"
+#include "mqtt.hpp"
 #include "async_out.hpp"
 #include "audio_rec.hpp"
 #include "ptt.hpp"
@@ -447,6 +448,11 @@ static void usage(FILE *f)
 	    "  --ardop PORT           ARDOP host interface: commands on PORT, data on PORT+1 (default %d; 0 = off)\n"
 	    "  --ardop-bind ADDR      its address (default 127.0.0.1; 0.0.0.0 for every interface: no password)\n"
 	    "  --ardop-ptt on|off     send PTT TRUE/FALSE to the ARDOP client (default off: Signum keys the radio itself)\n"
+	    "  --mqtt HOST[:PORT]     publish state, events and stats to an MQTT broker (publish-only, QoS 0, no TLS; off by default; port 1883)\n"
+	    "  --mqtt-id NAME         this station's name on the broker (letters, digits, - _ .; default the lowercased call sign, e.g. n0gq-1)\n"
+	    "  --mqtt-topic PREFIX    the topic prefix (default signum/<id>, e.g. signum/n0gq-1)\n"
+	    "  --mqtt-user U, --mqtt-pass P   the broker login (optional)\n"
+	    "  --mqtt-pass-file F     the broker password from the first non-# line of a file (not on the command line)\n"
 	    "  --metrics [ADDR:]PORT  Prometheus metrics (read-only HTTP GET /metrics; off by default; ADDR default 127.0.0.1)\n"
 	    "  --config FILE          the settings file (default ~/.config/signum/signum.conf; env SIGNUM_CONFIG):\n"
 	    "                         \"option = value\" lines, read first, so the command line overrides it; the GUI's\n"
@@ -560,6 +566,7 @@ int main(int argc, char **argv)
 	signum::VaraServer vara;
 	signum::ArdopServer ardop;
 	signum::MetricsServer metrics;
+	signum::mqtt::Telemetry mqtt;
 	// The settings file first (src/start_config.hpp), then the command line, which wins.
 	signum::StartConfig scfg;
 	scfg.path = signum::StartConfig::default_path();
@@ -682,6 +689,12 @@ int main(int argc, char **argv)
 		else if (a == "--ardop") { ardop.port = std::atoi(val()); ardop.port_given = true; if (ardop.port < 0 || ardop.port > 65534) { std::fprintf(stderr, "bad --ardop (0 = off, 1-65534)\n"); return 2; } }
 		else if (a == "--ardop-bind") ardop.bind_addr = val();
 		else if (a == "--ardop-ptt") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --ardop-ptt (on|off)\n"); return 2; } ardop.ptt_notify = v == "on"; }
+		else if (a == "--mqtt") { if (!signum::mqtt::parse_hostport(val(), mqtt.conn.host, mqtt.conn.port)) { std::fprintf(stderr, "bad --mqtt (HOST[:PORT])\n"); return 2; } mqtt.given = true; }
+		else if (a == "--mqtt-id") mqtt.id = val();
+		else if (a == "--mqtt-topic") mqtt.prefix = val();
+		else if (a == "--mqtt-user") mqtt.conn.user = val();
+		else if (a == "--mqtt-pass") mqtt.conn.pass = val();
+		else if (a == "--mqtt-pass-file") { std::string e; if (!signum::mqtt::read_secret_file(val(), mqtt.conn.pass, e)) { std::fprintf(stderr, "--mqtt-pass-file: %s\n", e.c_str()); return 2; } }
 		else if (a == "--metrics") { std::string v = val(); const size_t colon = v.rfind(':'); if (colon != std::string::npos) { metrics.bind_addr = v.substr(0, colon); v = v.substr(colon + 1); } metrics.port = std::atoi(v.c_str()); metrics.port_given = true; if (metrics.port < 0 || metrics.port > 65535) { std::fprintf(stderr, "bad --metrics ([ADDR:]PORT)\n"); return 2; } }
 		else if (a == "--quiet") quiet = true;
 		else if (a == "--version") {
@@ -701,7 +714,7 @@ int main(int argc, char **argv)
 		std::string shown;
 		for (size_t k = 0; k < n_file_args; k++) {
 			const std::string &x = args_s[k];
-			const bool secret = k > 0 && (args_s[k - 1] == "--telnet-auth" || args_s[k - 1] == "--web-auth" || args_s[k - 1] == "--ws-auth");
+			const bool secret = k > 0 && (args_s[k - 1] == "--telnet-auth" || args_s[k - 1] == "--mqtt-pass" || args_s[k - 1] == "--web-auth" || args_s[k - 1] == "--ws-auth");
 			shown += " " + (secret ? std::string("***") : x);
 		}
 		std::printf("[config] settings file %s%s:%s\n", scfg.path.c_str(), rcfg.read ? (" and " + rcfg.path).c_str() : "", shown.empty() ? " (no options)" : shown.c_str());
@@ -836,7 +849,7 @@ int main(int argc, char **argv)
 			if (k + 1 < args_s.size()) put(key, args_s[++k]);
 		}
 		auto mask = [](const std::string &k, const std::string &v) {
-			if (k == "telnet-auth") return std::string("***");
+			if (k == "telnet-auth" || k == "mqtt-pass") return std::string("***");
 			if ((k == "web-auth" || k == "ws-auth") && v.rfind("(from ", 0) != 0) return v.substr(0, v.find(':')) + ":***";
 			return v;
 		};
@@ -908,6 +921,10 @@ int main(int argc, char **argv)
 		metrics.health = &core.health();
 		{ const bool pg = ptt_given; metrics.stuck_keys = [pg]() -> long { return pg ? g_ptt.rig_unkeys() : 0; }; }
 		if (!metrics.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+		mqtt.health = &core.health();
+		mqtt.stuck_keys = metrics.stuck_keys;
+		mqtt.freq_hz = [&core]() { return core.rig_hz(); };
+		if (!mqtt.start(core)) return 2;
 	}
 	g_ppid0 = getppid();
 	for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, on_stop_signal);   // (before PR_SET_PDEATHSIG: never killed unlogged)
@@ -994,6 +1011,7 @@ int main(int argc, char **argv)
 		vara.pump();
 		ardop.pump();
 		metrics.pump();
+		mqtt.pump();
 		// self-healing watchdog: a heartbeat to systemd from the audio loop (so a wedged sound card, which
 		// stalls this loop, stops the heartbeat and `Type=notify` + `WatchdogSec=` restarts us). ~1 s; no-op
 		// off systemd (dist/signum.service, docs/md/running.md).
@@ -1027,21 +1045,23 @@ int main(int argc, char **argv)
 	signum::EventNotify notifier;                     // --on-event: run a command on key events (src/event_notify.hpp)
 	if (!on_event_cmd.empty()) { notifier.start(on_event_cmd); std::printf("[event] --on-event %s (connected, disconnected, incoming, stuck-key, cpu-starved)\n", on_event_cmd.c_str()); }
 	int ev_state = -1, ev_cpu = 0; std::string ev_remote; long ev_unkeys = 0;
+	auto emit_ev = [&](const std::string &e, std::vector<std::string> a = {}) { notifier.emit(e, a); mqtt.event(e, a); };   // --on-event and --mqtt say the same things
+	mqtt.on_collision = emit_ev;
 	auto check_events = [&]() {                        // watched every ~0.1 s; a transition fires the notifier
 		using LS = decltype(core.link_state());
 		const LS L = core.link_state();
 		const int s = int(L.state);
 		if (s != ev_state) {
-			if (L.state == LS::CONNECTED) notifier.emit("connected", {L.remote.empty() ? "?" : L.remote, std::to_string(L.plevel)});
-			else if (L.state == LS::CALLING && !L.caller) notifier.emit("incoming", {L.remote.empty() ? "?" : L.remote});
-			else if (L.state == LS::STANDBY && ev_state > 0) notifier.emit("disconnected", {ev_remote.empty() ? "?" : ev_remote});
+			if (L.state == LS::CONNECTED) emit_ev("connected", {L.remote.empty() ? "?" : L.remote, std::to_string(L.plevel)});
+			else if (L.state == LS::CALLING && !L.caller) emit_ev("incoming", {L.remote.empty() ? "?" : L.remote});
+			else if (L.state == LS::STANDBY && ev_state > 0) emit_ev("disconnected", {ev_remote.empty() ? "?" : ev_remote});
 			ev_state = s;
 		}
 		if (!L.remote.empty()) ev_remote = L.remote;
 		const long u = ptt_given ? g_ptt.rig_unkeys() : 0;
-		if (u > ev_unkeys) { notifier.emit("stuck-key"); ev_unkeys = u; }
+		if (u > ev_unkeys) { emit_ev("stuck-key"); ev_unkeys = u; }
 		const int c = int(core.health().state());
-		if (c == 2 && ev_cpu != 2) notifier.emit("cpu-starved");   // 2 = STARVED
+		if (c == 2 && ev_cpu != 2) emit_ev("cpu-starved");   // 2 = STARVED
 		ev_cpu = c;
 	};
 	std::string slog_path;                            // --station-log [off|PATH]: one JSON line per link (src/util/station_log.hpp)
@@ -1104,7 +1124,7 @@ int main(int argc, char **argv)
 			if (n % 960 == 0) rig_hold.standby(core.rig_standby());                                                      // (--rig-mode/--rig-power)
 			if (rig_freq_on && n % 960 == 0) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }        // (--rig-freq)
 			if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                                 // (--gps)
-			if (notifier.on() && n % 960 == 0) check_events();                                                              // (--on-event)
+			if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                              // (--on-event)
 			if (slog_on && n % 960 == 0) pump_log();                                                                        // (--station-log)
 			period_done();
 			if (pace) {                                // real time: wait for the wall clock
@@ -1119,6 +1139,8 @@ int main(int argc, char **argv)
 		vara.stop();
 		ardop.stop();
 		metrics.stop();
+	mqtt.stop();
+		mqtt.stop();
 		return 0;
 	}
 
@@ -1294,7 +1316,7 @@ int main(int argc, char **argv)
 		rig_hold.standby(core.rig_standby());                                                                           // (--rig-mode/--rig-power)
 		if (rig_freq_on) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }                     // (--rig-freq)
 		if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                             // (--gps)
-		if (notifier.on() && n % 960 == 0) check_events();                                                          // (--on-event)
+		if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                          // (--on-event)
 		if (slog_on && n % 960 == 0) pump_log();                                                                    // (--station-log)
 		if (g_cpu.want(core.st().link_up() || core.st().setting_up()) && cpu_mode == signum::CpuClock::AUTO)
 			g_out.say(g_so, "%8.3f [cpu] CPU clock %s\n", n / 9600.0, g_cpu.high() ? "at its maximum (link)" : "back to the governor's minimum (standby)");
@@ -1420,6 +1442,7 @@ int main(int argc, char **argv)
 	vara.stop();
 	ardop.stop();
 	metrics.stop();
+	mqtt.stop();
 	g_out.finish();
 	return 0;
 }

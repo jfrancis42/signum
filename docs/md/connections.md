@@ -13,6 +13,7 @@ link.
 | VARA-style interface | `127.0.0.1:8300` (data 8301) | programs written for VARA HF: Pat's `varahf`, Winlink Express, ... |
 | ARDOP interface | `127.0.0.1:8515` (data 8516) | programs written for an ARDOP TNC: Pat's `ardop`, and others |
 | Prometheus metrics | `ADDR:PORT/metrics` (off by default) | monitoring: LibreNMS, Prometheus, a plain scrape |
+| MQTT telemetry (publish-only) | `--mqtt HOST[:PORT]` (off by default) | home automation: Home Assistant, Node-RED, `mosquitto_sub` |
 | WebSocket command shell | `ws://127.0.0.1:8770/shell` | programs that prefer WebSockets |
 | JSON WebSocket API | `ws://127.0.0.1:8770/` | the GUI, the TUI, your own front ends |
 
@@ -470,6 +471,70 @@ What it exposes (each with `# HELP`/`# TYPE`):
 
 A scrape is cheap and does not touch the audio loop's timing. See
 [Monitoring with LibreNMS](monitoring.md) for a ready-made application.
+
+## MQTT telemetry: `--mqtt HOST[:PORT]`
+
+`--mqtt HOST` makes Signum publish its state to an [MQTT](https://mqtt.org/) broker (Mosquitto, Home Assistant,
+Node-RED, ...), the same things the GUI and the [metrics endpoint](#the-metrics-endpoint-prometheus---metrics-addrport)
+show. **Off by default**; the port is 1883. It is **publish-only**: Signum never subscribes to a topic that could
+carry a command, so nothing received over MQTT can change a setting or key the transmitter. (The one thing it
+reads from the broker, for two seconds after connecting, is its own `status` topic, to notice a duplicate; see
+"Two stations on one broker".) MQTT 3.1.1, QoS 0, plain TCP: **no TLS** in this version, so use a broker on the
+LAN or `localhost` (a TLS-terminating proxy or a broker bridge works if you need more). Also in the
+[settings file](options.md#the-settings-file) (`mqtt = broker.lan`) and on the GUI's **Configure** tab.
+
+| Option | What |
+|---|---|
+| `--mqtt HOST[:PORT]` | the broker; `[::1]:1883` for an IPv6 address |
+| `--mqtt-id NAME` | this station's name on the broker (default the call sign, lowercased, SSID kept: `n0gq-1`) |
+| `--mqtt-topic PREFIX` | the whole topic prefix (default `signum/<id>`) |
+| `--mqtt-user U`, `--mqtt-pass P` | a broker login, if it needs one |
+| `--mqtt-pass-file F` | the password from the first non-`#` line of a file, so it is not on the command line (a warning if others can read the file) |
+
+Topics under `PREFIX` (R = retained):
+
+| Topic | What |
+|---|---|
+| `PREFIX/status` (R) | JSON `{"state":"online"\|"offline","id","call","host","instance","pid","since"}`. The broker publishes the `offline` form as the Last Will if Signum dies (`kill -9`, power cut, network gone) |
+| `PREFIX/state` (R) | JSON: `state` (`standby`/`calling`/`connected`), `peer`, `plevel`, `snr_db`, `ptt`, `freq_khz` (when the rig is read), `channel_busy`, `cpu` (`ok`/`busy`/`starved`) and the GUI's `link` object (speed level, queue, byte counters, why the last link ended). On every change (at most once a second) and at least every 30 s |
+| `PREFIX/event` | JSON, one message per link event, not retained: the events `--on-event` runs a command for (`connected`, `disconnected`, `incoming`, `stuck-key`, `cpu-starved`) with `args`, plus `mqtt-collision` (below) |
+| `PREFIX/stats` (R) | JSON, every 30 s: `rx_bytes_total`, `tx_bytes_total`, `links_total`, `uptime_s`, `cpu_events` (the "xruns"), `stuck_keys`, `mqtt_dropped` |
+
+```
+$ mosquitto_sub -h broker.lan -t 'signum/#' -v
+signum/n0gq-1/status {"state":"online","id":"n0gq-1","call":"N0GQ-1","host":"shack","instance":"38eb3faeadb826d5","pid":2931,"since":1797327999}
+signum/n0gq-1/event {"id":"n0gq-1","call":"N0GQ-1","host":"shack","instance":"38eb3faeadb826d5","event":"connected","args":["N0BBB","3"],"peer":"N0BBB","plevel":3,"ts":1797328007}
+signum/n0gq-1/state {"id":"n0gq-1","call":"N0GQ-1",...,"state":"connected","peer":"N0BBB","plevel":3,"snr_db":14.0,"ptt":false,...}
+```
+
+The connection runs in a thread of its own: the modem only drops messages on a queue (when the broker is away the
+queue keeps the newest 256 and counts what it drops, `mqtt_dropped`), never waits for the network, and reconnects
+with a backoff (1 s up to 30 s). On every (re)connect the retained `status`, `state` and `stats` are published
+again at once.
+
+### Two stations on one broker
+
+Several Signum stations (even one call sign on two radios, or test instances on one computer) can share a broker
+without their data mixing:
+
+- **Name each station** with `--mqtt-id`: letters, digits, `-`, `_` and `.` only (no `/`, `+`, `#` or spaces; at most 64
+  characters). The default is the call sign, so two stations with different calls need nothing. The topic prefix is
+  `signum/<id>`; `--mqtt-topic` replaces the whole prefix.
+- **Every payload says who sent it:** `id`, `call`, `host`, and `instance`, a random value new at every start, so
+  even two runs misconfigured onto one topic can be told apart.
+- **The MQTT client ID is unique per run** (`signum-<id>-<host>-<instance>`, cut to 23 bytes with a hash of the whole
+  when longer), so two instances never knock each other off the broker.
+- **A duplicate is reported.** Right after connecting, Signum subscribes read-only to its own `PREFIX/status` for two
+  seconds. If a retained `online` from a different `instance` is there and that process looks alive (another host,
+  or a pid that still exists), Signum logs `[mqtt] WARNING: another Signum is publishing as ...` and emits an
+  `mqtt-collision` event (to `--on-event` and to `PREFIX/event`). It changes nothing else. A retained `offline`
+  (a previous run's Last Will) or a dead pid on this host is not a collision.
+
+```
+signum --call N0GQ-1 --mqtt broker.lan --mqtt-id ic7300 ...      # publishes signum/ic7300/...
+signum --call N0GQ-1 --mqtt broker.lan --mqtt-id ft817  ...      # publishes signum/ft817/...
+mosquitto_sub -h broker.lan -t 'signum/+/state' -v               # both at once
+```
 
 ## The WebSocket command shell: `ws://127.0.0.1:8770/shell`
 

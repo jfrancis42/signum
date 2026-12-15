@@ -377,6 +377,9 @@ struct Mfsk {
 	static long &abs_base() { static thread_local long v = kNoAbs; return v; }
 	static double &grid_reuse_stat() { static thread_local double v = 0; return v; }
 	struct GridPrev { int N = 0, nb = 0, klo = 0; long from = 0, ny = 0; double fsrch = 0; std::vector<float> y; std::vector<float> S2; long ab = kNoAbs; };
+	// The rows kept are the decoding thread's own, unless the caller hands grid() a cache of its own for the scope (the
+	// idle call listener, GQTOR_SCAN_GRID: its looks follow one another but run on whichever pool thread is free).
+	static std::vector<GridPrev> *&prev_cache() { static thread_local std::vector<GridPrev> *p = nullptr; return p; }
 	bool reuse_row(const std::vector<GridPrev> &prevs, long ab, long w, const float *y, const AcqGrid &gr, double fsrch, long g, int W0, float *out) const
 	{
 		static const double tol = [] { const char *e = std::getenv("GQTOR_GRID_TOL"); return e ? std::atof(e) : 1e-3; }();
@@ -417,7 +420,8 @@ struct Mfsk {
 			// Repeat looks from the same start re-read the same audio: a row whose N input samples are bit-identical to
 			// the last grid's (same N, start, search range and bins) is copied, not recomputed (exact: same arithmetic).
 			using Prev = GridPrev;
-			thread_local std::vector<Prev> prevs;
+			thread_local std::vector<Prev> prevs_tl;
+			std::vector<Prev> &prevs = prev_cache() ? *prev_cache() : prevs_tl;
 			Prev *pv = nullptr;
 			const long ab = abs_base();
 			if (ab == kNoAbs) for (auto &p : prevs) if (p.ab == kNoAbs && p.N == N && p.from == from && p.fsrch == fsrch && p.nb == gr.nb && p.klo == gr.klo) pv = &p;
@@ -450,7 +454,7 @@ struct Mfsk {
 					for (int k = gr.klo; k < khi; k++) { const double x = pw[k - lo] / n0; row[k - gr.klo] = float(x / (1.0 + x / clipv)); }
 				}
 			}
-			if (!pv) { if (prevs.size() >= 8) prevs.erase(prevs.begin()); prevs.emplace_back(); pv = &prevs.back(); }
+			if (!pv) { if (prevs.size() >= (prev_cache() ? 12u : 8u)) prevs.erase(prevs.begin()); prevs.emplace_back(); pv = &prevs.back(); }   // the listener: 6 grids a look, 2 looks
 			pv->N = N; pv->nb = gr.nb; pv->klo = gr.klo; pv->from = from; pv->ny = ny; pv->fsrch = fsrch; pv->ab = ab;
 			pv->y.assign(y, y + ny); pv->S2 = gr.S2;
 			return gr;
@@ -523,6 +527,101 @@ struct Mfsk {
 		}
 		if (da_seeds() > 0 && !win) rerank_da(ncoded, gr, out, K);
 		return out;
+	}
+
+	// ---- The presence test (2026-12-14, GQTOR_SCAN_GATE: the idle call listener's gate ahead of its decodes) ----
+	// The acquisition ranks starts by the sync symbols alone (8 of a CALL frame's 136), and under static their score
+	// does not tell a frame from a crash: an idle listener decoded its best candidates on every look. Every symbol of a
+	// real block puts one tone in its known hop group, so the whole block's noncoherent likelihood ratio against noise,
+	//   Lambda(p, j) = sum over sync symbols of phi(cell at the known tone)
+	//                + sum over data symbols of log(mean over the M tones of exp(phi(cell))),
+	//   phi(x) = log I0(2 sqrt(a x)) - a, a = 1 (0 dB a symbol, where a CALL frame decodes),
+	// read from the acquisition's own spectrogram (no new transforms), separates them with all 136 symbols voting.
+	// Its level under noise depends on the noise (static, QRN lines, a buzz), so the candidate's value is judged
+	// against the same statistic at many other starts of the same look, at the candidate's own offset: a CFAR test,
+	// z = (Lambda_cand - median) / (1.4826 MAD), Lambda per symbol. (Cell-averaging CFAR is radar's; the whole-block
+	// likelihood is the data-aided acquisition above, rerank_da; this use of it as a detector is our own.)
+	// exp(phi(x)) tabulated over the soft-limited cell range [0, 20) at 1/64 steps
+	static const std::vector<float> &pres_tab()
+	{
+		static const std::vector<float> t = [] {
+			std::vector<float> v(20 * 64 + 2);
+			for (size_t i = 0; i < v.size(); i++) { const double x = double(i) / 64.0; v[i] = float(std::exp(log_i0(2.0 * std::sqrt(x)) - 1.0)); }
+			return v;
+		}();
+		return t;
+	}
+	struct PresCtx { int total = 0, nb = 0, J = 0; long P = 0; std::vector<int> base, syt, hp; };
+	PresCtx pres_ctx(int ncoded, const AcqGrid &gr) const
+	{
+		PresCtx c;
+		const int Qa = 4, nd = nsym_data(ncoded);
+		c.total = nd + nsync; c.nb = gr.nb; c.J = gr.J;
+		const long g = acq_step(), blen = long(c.total) * S();
+		c.P = std::min(gr.R - 16L * (c.total - 1), (gr.ny - blen - gr.from) / g + 1);
+		const std::vector<char> sm = sync_map(c.total);
+		c.base.resize(size_t(c.total)); c.hp.resize(size_t(c.total)); c.syt.assign(size_t(c.total), -1);
+		int si = 0;
+		for (int s = 0; s < c.total; s++) { c.hp[size_t(s)] = hop(s); c.base[size_t(s)] = Qa * (b0() + hop(s)) - gr.klo; if (sm[size_t(s)]) c.syt[size_t(s)] = sync_tone(si++); }
+		return c;
+	}
+	// Lambda(p, j) per symbol (p: start row, j: offset in quarter tones, |j| <= J)
+	double presence(const PresCtx &c, const AcqGrid &gr, long p, int j) const
+	{
+		const std::vector<float> &T = pres_tab();
+		const int Qa = 4, L = slots();
+		auto ex = [&](float x) { const float u = std::max(0.0f, std::min(19.99f, x)) * 64.0f; const int i = int(u); const float f = u - float(i); return T[size_t(i)] + f * (T[size_t(i) + 1] - T[size_t(i)]); };
+		double tot = 0; int n = 0;
+		for (int s = 0; s < c.total; s++) {
+			const float *row = &gr.S2[size_t(p + 16L * s) * size_t(c.nb)];
+			const int k0 = c.base[size_t(s)] + j;
+			const int hs = c.hp[size_t(s)];                    // the group's first slot
+			if (c.syt[size_t(s)] >= 0) {
+				if (hs + c.syt[size_t(s)] >= L) continue;
+				tot += std::log(double(ex(row[k0 + Qa * c.syt[size_t(s)]])) + 1e-30); n++; continue;
+			}
+			double e = 0; int m0 = 0;
+			for (int m = 0; m < M; m++) { if (hs + m >= L) break; e += ex(row[k0 + Qa * m]); m0++; }
+			if (m0 > 0) { tot += std::log(e / m0 + 1e-30); n++; }
+		}
+		return n ? tot / n : 0.0;
+	}
+	// The candidate's z against the look's other starts. Candidate: the best of its row +-1 and offset +-2 quarter tones
+	// (the acquisition's grid is coarser than the decoder's search). Reference: up to 64 starts spread over the look
+	// (GQTOR_SCAN_REF; 128 kept the same calls in replay at twice the cost), none within two symbols of the candidate,
+	// each the best of the same five offsets. Returns 1e9 with too few starts to judge (a look shorter than a block and
+	// a bit): the candidate then ranks first and is decoded, as before.
+	double presence_z(int ncoded, const AcqGrid &gr, const Cand &cd, double *lam = nullptr, double *med = nullptr, double *sc = nullptr) const
+	{
+		const PresCtx c = pres_ctx(ncoded, gr);
+		if (c.P <= 0) return 1e9;
+		const long g = acq_step();
+		const double df = spacing() / 4.0;
+		const long pc = std::max(0L, std::min(c.P - 1, (cd.start - gr.from) / g));
+		const int jc = std::max(-c.J, std::min(c.J, int(std::lround(cd.foff / df))));
+		const int jlo = std::max(-c.J, jc - 2), jhi = std::min(c.J, jc + 2);
+		double lc = -1e300;
+		for (long p = std::max(0L, pc - 1); p <= std::min(c.P - 1, pc + 1); p++)
+			for (int j = jlo; j <= jhi; j++) lc = std::max(lc, presence(c, gr, p, j));
+		std::vector<double> ref;
+		const long guard = 32;                                  // two symbols: a start nearer than that still reads the block
+		const long avail = c.P - std::min(c.P, std::min(pc + guard + 1, c.P) - std::max(0L, pc - guard));
+		if (avail < 24) { if (lam) *lam = lc; return 1e9; }
+		static const long nref = [] { const char *e = std::getenv("GQTOR_SCAN_REF"); return e ? std::max(24L, std::atol(e)) : 64L; }();
+		const long stp = std::max(1L, avail / nref);
+		for (long p = 0; p < c.P; p += stp) {
+			if (std::labs(p - pc) <= guard) continue;
+			double b = -1e300; for (int j = jlo; j <= jhi; j++) b = std::max(b, presence(c, gr, p, j));
+			ref.push_back(b);
+		}
+		if (ref.size() < 24) { if (lam) *lam = lc; return 1e9; }
+		const double md = median(ref);
+		std::vector<double> dv(ref.size()); for (size_t i = 0; i < ref.size(); i++) dv[i] = std::fabs(ref[i] - md);
+		const double s = 1.4826 * median(dv) + 1e-6;
+		if (lam) *lam = lc;
+		if (med) *med = md;
+		if (sc) *sc = s;
+		return (lc - md) / s;
 	}
 
 	// Data-aided re-ranking of the acquisition (2026-12-12, GQTOR_MFSK_DA=<seeds>, 0 = off). The sync symbols are 16

@@ -1756,7 +1756,140 @@ Measured, not adopted:
     repeats), and the rest about 3 s later.
   - A cheaper gate first: a candidate's sync score does not separate real frames from static. Real
     MF5 acks decoded at scores of 3.5–16, while failed ones had a median of 4.3 and reached 11.
-  Open: a noise-normalised detector ahead of the candidate decodes.
+  Solved since by a noise-normalised detector ahead of the candidate decodes: see the next section.
+
+### The idle listener's presence gate (2026-12-14, simulator; on by default)
+
+An idle station listening for GQTor calls under heavy static spent most of its CPU decoding static
+(above). The listener looks every quarter of a call frame. Each look acquires the three best
+candidates at each M-FSK call level (MF3, MF4, MF5), on the suppressed and on the raw audio, and
+decoded all 18. Under static every look finds candidates, and a call frame is rare. Two switches, on
+by default, now cut that work. Both act only in the idle listener's looks. A link stops the listener,
+so a link decodes exactly as before.
+
+- **`GQTOR_SCAN_GATE`: rank the candidates by a presence statistic and decode only the best.**
+  Before any decode, every candidate gets a score for "a whole call frame starts here". It is the
+  frame's noncoherent likelihood ratio against noise, summed over all 136 symbols and read from the
+  acquisition's own spectrogram (no new transforms). A sync symbol adds φ(cell) at its known tone, and
+  a data symbol adds log(mean over the 16 tones of exp φ(cell)), with φ(x) = log I0(2√x) − 1. The
+  value is compared with the same statistic at up to 64 other starts of the same look
+  (`GQTOR_SCAN_REF`). Those starts are at least two symbols from the candidate, at its frequency
+  ± 2 quarter tones: z = (Λ − median) / (1.4826 · MAD). This is a CFAR test (radar's cell-averaging
+  idea, with a median for robustness), so the level of the static, a buzz or a QRN line does not move
+  the threshold. Two kinds of candidate are decoded at once, as they are scored: the first call
+  level's best-z candidate on the first audio (where the ungated listener starts), and any candidate
+  with z ≥ 8 (`GQTOR_SCAN_Z`). After that the look decodes the best of the rest
+  (`GQTOR_SCAN_TOPK`, 1). `GQTOR_CFAR_LOG=1` logs every candidate's z. `=0` turns it off.
+- **`GQTOR_SCAN_GRID`: reuse the spectrogram rows of the previous look.** Successive looks overlap
+  by four fifths, and each look recomputed every row. The listener now places its window in the
+  receive stream (as `GQTOR_GRID_ABS` does for links), and a row whose audio matches the earlier
+  look's is copied. The listener's looks share one row cache, whichever decode thread runs them.
+  Without that, a pool thread rarely found the previous look's rows, and the switch saved nothing.
+  `=0` turns it off.
+
+**Why not a threshold.** A fixed z threshold loses calls near the floor. Under static the look's
+other starts reach z 5–10. A real frame near the floor can score 3.8, because it fills most of the
+window and widens the reference spread. A running noise reference across looks did not fix it. In
+its own look, though, the real frame was always the most frame-like candidate, so ranking keeps it.
+
+**ROC.** The listener's windows were replayed with every candidate decoded and its z logged. A
+"frame" is a CALL frame that the ungated listener decoded.
+
+- Static-only sets: simulator presets at 25 dB with no one transmitting, white noise, and the
+  owner's New Mexico QRN recordings (`tests/noise/nm-qrn-20261213/`, Christmas-light buzz with
+  120 Hz pulsing and 1 kHz-spaced tones) cut into listener windows.
+- Call sets, 7 CALLs each: clean −9 to −16 dB, noisy urban −9 to 25 dB, NVIS −9 to 25 dB,
+  residential −14 to 0 dB, polar flutter −12 to 0 dB, quiet rural −14 and −16 dB, and calls over
+  the 3590, 7103 and 14100 kHz QRN.
+
+| static only | candidates | z ≥ 4 | z ≥ 6 | z ≥ 8 | max z |
+|---|---|---|---|---|---|
+| noisy urban | 3,240 | 4.7 % | 0.46 % | 0.06 % | 10.2 |
+| NVIS | 3,240 | 5.0 % | 0.09 % | 0 | 6.5 |
+| residential | 3,276 | 12.3 % | 0.09 % | 0 | 7.8 |
+| polar flutter | 3,276 | 5.5 % | 0 | 0 | 5.5 |
+| quiet rural | 2,016 | 5.3 % | 0.10 % | 0 | 6.5 |
+| NM QRN 3590 / 7103 / 14100 / 28120 kHz | 6,867 | 3.7–5.3 % | 0 | 0 | 6.0 |
+| white noise | 1,152 | 4.6 % | 0.09 % | 0 | 6.7 |
+
+With a fixed threshold, the 153 call frames lose 1 at z ≥ 4, 3 at z ≥ 6 and 7 at z ≥ 8. The weakest
+decoded frame scored z 3.8 (clean −14 dB). Ranked by z, decoding the best candidate of each look and
+any at z ≥ 8 lost none of the 153, and decoded 9 % of what the ungated listener decoded. The best two
+would have decoded 17 %.
+
+**Replay** of the same windows through the code, one core, on minime: in every set the same CALL
+frames decoded at the same looks, with none later and none extra. The final code kept 42 of 42
+frames over 8 call sets. Every earlier version kept 147 of 147. The gate also kept every frame on
+5 live gated runs' own windows (7 of 7), which were replayed ungated to check them. Listener CPU,
+final code:
+
+- static only: −65 % to −69 %;
+- call sets: −44 % to −65 %;
+- the gate alone: about −20 %. Once the decodes are gone, the spectrogram is most of the cost, and
+  the row reuse removes most of that.
+
+The look that holds a call takes 45–130 ms, as before (ungated: 90–130 ms).
+
+**Idle CPU on a Raspberry Pi 4.** Two idle stations, simulator at 25 dB, CPU over 100 s after
+30 s, in % of one core. Each "on" figure is from the final code, then from two runs of the same code
+before the first-level decode was added:
+
+| channel | off | gate only | gate + grid |
+|---|---|---|---|
+| noisy urban | 272, 281, 267 | 201, 198 | **169**, 142, 164 |
+| NVIS | 291, 301, 279 | 198, 216 | **168**, 165, 164 |
+| residential | 250, 250, 251 | 182, 182 | **148**, 138, 139 |
+| clean (silence) | 57, 57 | 54, 57 | 62, 62 |
+
+That is about −40 % under heavy static. On a silent channel the row cache costs about 5 points
+across the two stations. It copies each look's audio and compares rows that a silent look would have
+transformed just as fast. The Pi reported a past soft temperature limit throughout
+(`vcgencmd get_throttled` 0xe0000). Two "off" runs started while it was throttling (0xe0008), and
+those runs read highest.
+
+**Call set-up**, base against both switches, paired seeds, arms swapped each seed. Direct GQTor
+calls (`--mylevel 4 --gqtor-call always`); connect time is from start to link up. Build VM, 4–6 links
+at once. Where n is 12, 6 runs are the final code and 6 the version before the first-level decode.
+The −15 dB row is final code only. The last three rows are the earlier version only:
+
+| channel | n | linked off / on | connect median off / on |
+|---|---|---|---|
+| clean 14 dB | 12 | 12 / 12 | 10.9 / 11.0 s |
+| clean −15 dB (near the floor) | 36 | 28 / 30 | 11.1 / 10.9 s |
+| noisy urban 25 dB | 12 | 12 / 12 | 11.2 / 11.2 s |
+| NVIS 25 dB | 12 | 12 / 12 | 11.1 / 11.3 s |
+| residential 25 dB | 12 | 12 / 12 | 11.1 / 11.1 s |
+| residential −6 dB | 6 | 6 / 6 | 10.9 / 10.9 s |
+| polar flutter 25 dB | 6 | 6 / 6 | 11.0 / 11.2 s |
+| NM QRN (7103 kHz recording), −8 dB | 6 | 6 / 6 | 11.3 / 11.4 s |
+
+At −15 dB the callee answered the first CALL in 26 of 36 runs with the gate off and 24 of 36 with it
+on. The call linked at the first CALL in 18 and 20. On the Pi (one link at a time, 6 seeds each),
+noisy urban 25 dB linked 6 of 6 in both arms, with medians 11.5 / 11.1 s. Clean −15 dB linked 6 of 6
+off and 5 of 6 on in 60 s, both arms at the first CALL in 3 of 6.
+
+An earlier version computed every level's spectrogram and z before decoding anything. The look that
+held a call then took 0.25–0.55 s instead of 0.1 s. Set-up was 0.5 s later on every static channel
+(5–6 of 6 seeds each), and near the floor the ANSWER went out 0.25 s later in every run. The
+decode-at-once rules above restored both: the ANSWER now leaves at the same time in both arms
+(6.25 s after the call starts).
+
+**Linked throughput** is unchanged by construction: the listener stops when a link comes up. On the
+same runs (3,000 characters in 120 s, paired), the chars/min difference, on minus off, was:
+
+| channel | n | chars/min difference (± s.e.) |
+|---|---|---|
+| clean 14 dB | 12 | +46 ± 116 |
+| noisy urban | 12 | +316 ± 710 |
+| NVIS | 12 | −35 ± 485 |
+| residential | 12 | −271 ± 1,655 |
+| polar flutter | 6 | −1,668 ± 1,264 |
+
+Measured, not adopted along the way:
+
+- A fixed z threshold (lost 1–7 of 153 frames, above).
+- A running noise reference across looks (no better).
+- 128 reference starts instead of 64: the same frames at twice the presence cost.
 
 ### The rung controller (on by default since 2026-12-14; `GQTOR_CTRL=0` restores the old rules)
 

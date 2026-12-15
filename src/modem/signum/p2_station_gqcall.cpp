@@ -475,6 +475,10 @@ void P2Station::gqtor_scan_poll()
 		gqtor_scan_base_ = from;
 		// every CALL frame we accept (signum::gqtor::find_decode_burst_auto tries M-FSK frames from their own sync)
 		auto job = [this, sids, cm = gqtor_scan_cm_, from, snap = std::move(snap)]() {
+			// this look is the idle listener's (GQTOR_SCAN_GATE: its M-FSK candidates are ranked by presence first),
+			// and its window's place in the stream (GQTOR_SCAN_GRID: the rows earlier looks computed are reused).
+			// Braces, not parentheses: "ScanMark mark(long(from))" declares a function.
+			const signum::gqtor::ScanMark mark{static_cast<long>(from)};
 			if (cm) { cm->base = long(from); return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, sids, snap, 1, gq_callframe_valid(), false, nullptr, cm.get()); }
 			return sids.size() == 1 ? signum::gqtor::find_decode_burst(gqtor_rx_fr_, sids[0], snap, 1) : signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, sids, snap, 1); };
 		if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();

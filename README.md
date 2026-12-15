@@ -553,12 +553,12 @@ affiliated with or supported by him.
   longer decodes the same failed audio twice, which helps noisy urban
   most (+53 % to +75 %). What is left is mostly decode time on looks
   that find nothing. Work continues.
-- **An idle GQTor station on a noisy band is CPU-hungry.** In the
-  simulator, two stations listening for GQTor calls on noisy-urban static
-  used 2.6 cores of a Raspberry Pi 4, against about half a core on a clean
-  channel. The call listener decodes its best candidates on every look, and
-  under static every look finds candidates. A cheaper way to tell a call
-  from static is being looked for.
+- **An idle GQTor station on a noisy band still uses more CPU than on a
+  quiet one.** In the simulator, two stations listening for GQTor calls on
+  noisy-urban, NVIS or residential static used 1.5–1.7 cores of a
+  Raspberry Pi 4, down from 2.5–2.9 before the call listener's presence
+  gate. On a silent channel they use about 0.6 of a core. The rest is the
+  other receivers' work under static, not the call listener.
 - **The GQTor rung controller (default since 2.4.0) is untested on
   the air.** It was chosen on simulator results only. If a link picks
   levels badly, `GQTOR_CTRL=0` brings back the earlier rules; please

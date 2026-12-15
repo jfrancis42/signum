@@ -240,6 +240,13 @@ int main(int argc, char **argv)
 	double tr_ms[2] = {0, 0}, tr_db[2] = {0, 0}, tr_frac[2] = {0, 0};
 	double keyup_ms[2] = {0, 0}, late_ms[2] = {0, 0}; bool late_jit[2] = {false, false};
 	double agc_decay = 0, agc_knee = 0;
+	// the real-radio signal path (--radio PRESET and --radio-* parts; simrig::RadioPath), per transmitting station
+	std::string radio_preset[2] = {"", ""};
+	double r_comp[2][3] = {{0, 0, 0}, {0, 0, 0}}, r_gate[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}}, r_exp[2][2] = {{0, 0}, {0, 0}}, r_noise[2] = {-999, -999};
+	bool r_comp_set[2] = {false, false}, r_gate_set[2] = {false, false}, r_exp_set[2] = {false, false}, r_wander_set[2] = {false, false};
+	double r_wander[2][2] = {{0, 0}, {0, 0}};
+	std::string r_filter[2] = {"", ""};
+	if (const char *e = std::getenv("SIMPLEX_RADIO")) radio_preset[0] = radio_preset[1] = e;   // the same as --radio E
 	auto need = [&](int &i) -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "missing value after %s\n", argv[i]); std::exit(2); } return argv[++i]; };
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -283,7 +290,7 @@ int main(int argc, char **argv)
 		else if (a == "--tx-ampm") ampm = std::atof(need(i));
 		else if (a == "--agc-decay") agc_decay = std::atof(need(i));
 		else if (a == "--agc-knee") agc_knee = std::atof(need(i));
-		else if (a.rfind("--tx-drive", 0) == 0 || a.rfind("--tr-recovery", 0) == 0 || a.rfind("--keyup", 0) == 0 || a.rfind("--tx-late", 0) == 0) {
+		else if (a.rfind("--tx-drive", 0) == 0 || a.rfind("--tr-recovery", 0) == 0 || a.rfind("--keyup", 0) == 0 || a.rfind("--tx-late", 0) == 0 || a.rfind("--radio", 0) == 0) {
 			// per station: --X (both), --X-a, --X-b
 			std::string base = a; int lo = 0, hi = 1;
 			if (base.size() > 2 && base.compare(base.size() - 2, 2, "-a") == 0) { base.resize(base.size() - 2); hi = 0; }
@@ -294,6 +301,13 @@ int main(int argc, char **argv)
 				else if (base == "--tr-recovery") { double m = 0, d = 0, f = 0; if (std::sscanf(v, "%lf,%lf,%lf", &m, &d, &f) < 2) { std::fprintf(stderr, "%s MS,DB[,FRAC]\n", a.c_str()); return 2; } tr_ms[k] = m; tr_db[k] = d; tr_frac[k] = f; }
 				else if (base == "--keyup") keyup_ms[k] = std::atof(v);
 				else if (base == "--tx-late") { const std::string sv = v; late_ms[k] = std::atof(v); late_jit[k] = sv.find(",j") != std::string::npos; }
+				else if (base == "--radio") radio_preset[k] = v;
+				else if (base == "--radio-comp") { if (std::sscanf(v, "%lf,%lf,%lf", &r_comp[k][0], &r_comp[k][1], &r_comp[k][2]) != 3) { std::fprintf(stderr, "%s ATT_MS,DEC_MS,DEPTH\n", a.c_str()); return 2; } r_comp_set[k] = true; }
+				else if (base == "--radio-gate") { if (std::sscanf(v, "%lf,%lf,%lf,%lf", &r_gate[k][0], &r_gate[k][1], &r_gate[k][2], &r_gate[k][3]) != 4) { std::fprintf(stderr, "%s ATT_MS,DEC_MS,THR_DB,N\n", a.c_str()); return 2; } r_gate_set[k] = true; }
+				else if (base == "--radio-expand") { if (std::sscanf(v, "%lf,%lf", &r_exp[k][0], &r_exp[k][1]) != 2) { std::fprintf(stderr, "%s THR_DB,N\n", a.c_str()); return 2; } r_exp_set[k] = true; }
+				else if (base == "--radio-noise") r_noise[k] = std::atof(v);
+				else if (base == "--radio-wander") { if (std::sscanf(v, "%lf,%lf", &r_wander[k][0], &r_wander[k][1]) != 2) { std::fprintf(stderr, "%s DB,HZ\n", a.c_str()); return 2; } r_wander_set[k] = true; }
+				else if (base == "--radio-filter") r_filter[k] = v;
 				else { std::fprintf(stderr, "simplex-sim: unknown arg %s\n", a.c_str()); return 2; }
 			}
 		}
@@ -347,7 +361,17 @@ int main(int argc, char **argv)
 			    "  --agc-knee DB    the AGC ignores anything DB below the far transmitter's level, so its gain\n"
 			    "                   rises by at most DB between bursts (default: no knee, unlimited)\n"
 			    "  --keyup[-a|-b] MS  the radio radiates MS ms after it is keyed: the start of each burst is cut\n"
-			    "  --tx-late[-a|-b] MS[,j]  each burst goes on the air MS ms late (,j: a random 0..MS)\n");
+			    "  --tx-late[-a|-b] MS[,j]  each burst goes on the air MS ms late (,j: a random 0..MS)\n"
+			    "  the radios' own signal path, fitted to the 2026-12-15 bench (any build; off by default; applied to\n"
+			    "  what each station radiates; -a / -b = what station A / B sends; env SIMPLEX_RADIO=P = --radio P):\n"
+			    "  --radio[-a|-b] P   bench: A sends like the IC-7300, B like the FT-817 (as each was heard);\n"
+			    "                   ic7300 / ft817: that radio's path; none: off. The parts below override a preset's\n"
+			    "  --radio-comp[-a|-b] ATT,DEC,DEPTH  envelope-following gain (ALC/AGC): attack/decay ms, depth 0..1\n"
+			    "  --radio-gate[-a|-b] ATT,DEC,THR,N  downward expander on the detected envelope, THR dB below the peak\n"
+			    "  --radio-expand[-a|-b] THR,N        the same on the instantaneous envelope (AM/AM expansion)\n"
+			    "  --radio-wander[-a|-b] DB,HZ        a slow random gain: rms DB, bandwidth HZ (one pole)\n"
+			    "  --radio-noise[-a|-b] DB            noise carried on the transmission, DB re its mean power (e.g. -20)\n"
+			    "  --radio-filter[-a|-b] F            the path's measured filter: ic7300 | ft817 | none\n");
 			return 0;
 		} else { std::fprintf(stderr, "simplex-sim: unknown arg %s\n", a.c_str()); return 2; }
 	}
@@ -417,6 +441,30 @@ int main(int argc, char **argv)
 	simrig::TrRecovery trA, trB;                   // A's receiver after A's own transmission, B's
 	simrig::KeyUp kuA, kuB;
 	simrig::BurstDelay lateA, lateB;
+	simrig::RadioPath rpA, rpB;                    // what A radiates, what B radiates (--radio)
+	for (int k = 0; k < 2; k++) {
+		simrig::RadioPath &rp = k ? rpB : rpA;
+		rp.fs = fs; rp.rng.seed(seed ^ (0x7AD1ull * (k + 3)));
+		const std::string &p = radio_preset[k];
+		if (p == "bench") simrig::bench_radio(rp, k == 0);
+		else if (p == "ic7300" || p == "ft817") simrig::bench_radio(rp, p == "ic7300");
+		else if (!p.empty() && p != "none") { std::fprintf(stderr, "simplex-sim: --radio %s: unknown (bench, ic7300, ft817, none)\n", p.c_str()); return 2; }
+		if (r_comp_set[k]) { rp.c_att_ms = r_comp[k][0]; rp.c_dec_ms = r_comp[k][1]; rp.c_depth = r_comp[k][2]; }
+		if (r_gate_set[k]) { rp.e_att_ms = r_gate[k][0]; rp.e_dec_ms = r_gate[k][1]; rp.e_thr_db = r_gate[k][2]; rp.e_n = r_gate[k][3]; }
+		if (r_exp_set[k]) { rp.x_thr_db = r_exp[k][0]; rp.x_n = r_exp[k][1]; }
+		if (r_noise[k] > -900) rp.n_db = r_noise[k];
+		if (r_wander_set[k]) { rp.w_db = r_wander[k][0]; rp.w_hz = r_wander[k][1]; }
+		if (r_filter[k] == "ic7300" || r_filter[k] == "ft817") rp.set_filter(simrig::bench_filter(r_filter[k] == "ic7300"));
+		else if (r_filter[k] == "none") rp.fir.clear();
+		else if (!r_filter[k].empty()) { std::fprintf(stderr, "simplex-sim: --radio-filter %s: unknown (ic7300, ft817, none)\n", r_filter[k].c_str()); return 2; }
+		if (rp.active())
+			std::fprintf(stderr, "[simplex-sim] %c radio path: compressor %s, wander %s, gate %s, expansion %s, carried noise %s, filter %s\n", char('A' + k),
+			             rp.comp() ? (std::to_string(rp.c_att_ms) + "/" + std::to_string(rp.c_dec_ms) + " ms depth " + std::to_string(rp.c_depth)).c_str() : "off",
+			             rp.wander() ? (std::to_string(rp.w_db) + " dB at " + std::to_string(rp.w_hz) + " Hz").c_str() : "off",
+			             rp.gate() ? (std::to_string(rp.e_thr_db) + " dB below peak, n " + std::to_string(rp.e_n)).c_str() : "off",
+			             rp.expand() ? (std::to_string(rp.x_thr_db) + " dB below peak, n " + std::to_string(rp.x_n)).c_str() : "off",
+			             rp.n_db > -900 ? (std::to_string(rp.n_db) + " dB").c_str() : "off", rp.fir.empty() ? "off" : "measured");
+	}
 	{
 		simrig::TxChain *tx[2] = {&txA, &txB}; simrig::TrRecovery *tr[2] = {&trA, &trB};
 		simrig::KeyUp *ku[2] = {&kuA, &kuB}; simrig::BurstDelay *lt[2] = {&lateA, &lateB};
@@ -546,6 +594,8 @@ int main(int argc, char **argv)
 		}
 		txA.process(af.data(), blk, a_onair);   // the power stage's compression (--tx-drive), always run (fixed delay)
 		txB.process(bf.data(), blk, b_onair);
+		rpA.process(af.data(), blk, a_onair);   // the radio's own signal path (--radio): envelope gain, carried noise, filter
+		rpB.process(bf.data(), blk, b_onair);
 		kuA.process(af.data(), blk, a_onair);   // the radio not radiating yet after key-up (--keyup)
 		kuB.process(bf.data(), blk, b_onair);
 		if (a_loud) for (int i = 0; i < blk; i++) { const double v = double(af[i]) * scale; a_pw += v * v; a_n++; if (std::fabs(v) > a_tpk) a_tpk = std::fabs(v); }

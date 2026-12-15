@@ -14,13 +14,17 @@
 //   TrRecovery  the receiver's T/R recovery after its own transmission: muted, then attenuated (2026-12-10)
 //   KeyUp       the radio starts radiating some time after it is keyed (2026-12-10)
 //   BurstDelay  a burst reaches the air later than the modem meant (a late burst build) (2026-12-10)
+//   RadioPath   one direction's own signal path as the 2026-12-15 bench measured it: envelope-following gain,
+//               expansion, gate, gain wander, carried noise, the measured filter; bench_radio() = the calibrated pair
 //
 // The 2026-12-10 models come from the first on-air bench (IC-7300 + FT-817, 6 m, feet apart), which loopback
 // testing had never shown: an M-FSK call read 42-54 dB while OFDM blocks decoded at ~10-16 dB on the same path; the
 // FT-817 heard ~5 dB low for ~100 ms after its own transmission, and the IC-7300 lost about a third of its samples
 // in that time; the two dials differed by ~40 Hz at 50 MHz.
 #pragma once
+#include <array>
 #include <algorithm>
+#include <complex>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -287,5 +291,163 @@ struct BurstDelay {
 		for (int i = 0; i < n; i++) { buf[i] = q.front(); q.pop_front(); }
 	}
 };
+
+// --- a real radio's own SIGNAL PATH, as measured on the 2026-12-15 two-radio bench (IC-7300 + FT-817 at minimum
+// power, antennas an inch apart, 6 m). The bench's OFDM blocks decoded ~6-10 dB under the in-band S/N, and the
+// error was amplitude, depended on the envelope's recent history and was absent on the constant-envelope chirp
+// (wip/bench-rec-20261215/analysis.md). Fitted to the recordings (wip/snr-results/radio-model-2026-12-15.md):
+//   compressor  an envelope-following gain, the ALC / AGC kind: g = (d / dbar)^-c_depth, d a detector of the
+//               envelope with attack c_att_ms and decay c_dec_ms, dbar its mean while keyed (so the mean gain is ~1).
+//               IC-7300 -> FT-817: attack ~0.75 ms, decay ~17 ms, depth ~0.95 (the smoothed envelope held almost
+//               flat): each 12.5 ms OFDM row comes out ~+-1-2 dB off, and fast parts of it within the row.
+//   gate        a downward expander on the slow envelope: g = 1 / (1 + (thr / d)^e_n), thr e_thr_db below the
+//               loudest envelope this transmitter has sent; d a detector with attack e_att_ms, decay e_dec_ms.
+//               FT-817 -> IC-7300: a stretch whose envelope sags a few dB is cut by up to 10-25 dB for a few ms.
+//               It is set against the PEAK, so a burst with a higher crest factor (16-QAM: 2 dB less average at
+//               the same peak) spends more time near the threshold: the bench's 16-QAM penalty at the IC-7300.
+//   expand      the same law on the INSTANTANEOUS envelope (an AM/AM expansion: the low parts of the envelope come
+//               out weaker, as from a class-AB stage near cut-off): FT-817 -> IC-7300: thr 8 dB below the peak, n 2.4 (calibrated on block SNR).
+//   wander      a slow random gain (rms w_db, one-pole bandwidth w_hz) not tied to the envelope: what of the bench's
+//               row-to-row gain the envelope models did not explain (an ALC hunting, say).
+//   noise       white noise carried on the transmission, n_db below the transmitter's mean keyed power (a noise
+//               floor that scales with the signal, which no S/N improves), or (n_peak) below its loudest envelope.
+//   filter      the path's measured |H(f)| and group delay (a table of Hz, dB, ms), as an FIR (plus a fixed bulk delay).
+// Where it really sits (transmitter ALC, receiver AGC or DSP) is not known: the bench recorded only the two ends.
+// It is applied per DIRECTION, to what a station radiates, before the band's noise. Every part is off until set.
+struct RadioPath {
+	double fs = 9600;
+	double c_att_ms = 0, c_dec_ms = 0, c_depth = 0;
+	double e_att_ms = 0, e_dec_ms = 0, e_thr_db = 0, e_n = 0;
+	double x_thr_db = 0, x_n = 0;
+	double w_db = 0, w_hz = 20;   // gain wander not tied to the envelope: rms dB, one-pole bandwidth Hz
+	double n_db = -999;
+	bool n_peak = false;   // the carried noise against the loudest envelope (half its square) instead of the mean power
+	std::vector<double> fir, fh;
+	int fpos = 0;
+	Hilbert hil;
+	double peak = 0, cdet = -1, edet = -1, csum = 0, psum = 0; long ccnt = 0, pcnt = 0;
+	std::mt19937_64 rng{0x7AD10};
+	std::normal_distribution<double> gn{0.0, 1.0};
+	bool comp() const { return c_depth > 0 && c_att_ms > 0 && c_dec_ms > 0; }
+	bool gate() const { return e_n > 0 && e_att_ms > 0 && e_dec_ms > 0; }
+	bool expand() const { return x_n > 0; }
+	bool wander() const { return w_db > 0 && w_hz > 0; }
+	bool active() const { return comp() || gate() || expand() || wander() || n_db > -900 || !fir.empty(); }
+	double wst = 0;   // the wander's state (dB)
+	// tab: rows of {Hz, dB, group delay ms (relative)}, ascending; below the first row the response falls to -40 dB at
+	// 0 Hz, above the last to -40 dB at fs/2. The FIR's bulk delay is (taps - 1) / 2 samples.
+	void set_filter(const std::vector<std::array<double, 3>> &tab, int taps = 193)
+	{
+		fir.clear(); fh.clear(); fpos = 0;
+		if (tab.size() < 2) return;
+		const int N = 2048;
+		auto lerp = [&](double f, int col, double lo, double hi) {
+			if (f <= tab.front()[0]) { const double f0 = tab.front()[0]; return col == 1 ? lo + (tab.front()[1] - lo) * f / f0 : tab.front()[2]; }
+			if (f >= tab.back()[0]) { const double f1 = tab.back()[0]; return col == 1 ? tab.back()[1] + (hi - tab.back()[1]) * (f - f1) / (fs / 2 - f1) : tab.back()[2]; }
+			size_t j = 1; while (j < tab.size() && tab[j][0] < f) j++;
+			const double t = (f - tab[j - 1][0]) / (tab[j][0] - tab[j - 1][0]);
+			return tab[j - 1][size_t(col)] + t * (tab[j][size_t(col)] - tab[j - 1][size_t(col)]);
+		};
+		const double D = 0.5 * double(taps - 1);
+		std::vector<std::complex<double>> H(size_t(N / 2 + 1));
+		double ph = 0;
+		for (int k = 0; k <= N / 2; k++) {
+			const double f = fs * k / N, df = fs / N;
+			if (k > 0) ph -= 2 * M_PI * df * 1e-3 * 0.5 * (lerp(f - df, 2, 0, 0) + lerp(f, 2, 0, 0));
+			const double mag = std::pow(10.0, lerp(f, 1, -40.0, -40.0) / 20.0);
+			H[size_t(k)] = std::polar(mag, ph - 2 * M_PI * f * D / fs);
+		}
+		fir.assign(size_t(taps), 0.0);
+		for (int n = 0; n < taps; n++) {
+			double acc = H[0].real() + (H[size_t(N / 2)] * std::polar(1.0, M_PI * n)).real();
+			for (int k = 1; k < N / 2; k++) acc += 2.0 * (H[size_t(k)] * std::polar(1.0, 2 * M_PI * k * n / N)).real();
+			const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (n + 0.5) / taps);   // Hann
+			fir[size_t(n)] = acc / N * w;
+		}
+		fh.assign(size_t(taps), 0.0);
+	}
+	void process(float *buf, int n, bool keyed)
+	{
+		if (!active()) return;
+		const bool env = comp() || gate() || expand() || wander() || (n_peak && n_db > -900);
+		const double wa = wander() ? 1.0 - std::exp(-2 * M_PI * w_hz / fs) : 0;
+		const double wsd = wander() ? w_db * std::sqrt((2.0 - wa) / wa) : 0;   // a one-pole of this input sd has output sd w_db
+		const double ca = comp() ? 1.0 - std::exp(-1.0 / (c_att_ms * 1e-3 * fs)) : 0, cdc = comp() ? 1.0 - std::exp(-1.0 / (c_dec_ms * 1e-3 * fs)) : 0;
+		const double ea = gate() ? 1.0 - std::exp(-1.0 / (e_att_ms * 1e-3 * fs)) : 0, edc = gate() ? 1.0 - std::exp(-1.0 / (e_dec_ms * 1e-3 * fs)) : 0;
+		for (int i = 0; i < n; i++) {
+			double x = buf[i];
+			if (env) {
+				double re, im;
+				hil.step(x, re, im);
+				const double a = std::sqrt(re * re + im * im);
+				x = re;
+				if (keyed) {
+					if (a > peak) peak = a;
+					double g = 1.0;
+					if (comp()) {
+						if (cdet < 0) cdet = a;
+						cdet += (a > cdet ? ca : cdc) * (a - cdet);
+						csum += cdet; ccnt++;
+						const double dbar = csum / double(ccnt);
+						g *= std::pow(std::max(cdet, 1e-6 * dbar) / dbar, -c_depth);
+					}
+					if (gate()) {
+						if (edet < 0) edet = a;
+						edet += (a > edet ? ea : edc) * (a - edet);
+						const double thr = peak * std::pow(10.0, -e_thr_db / 20.0);
+						g /= 1.0 + std::pow(thr / std::max(edet, 1e-9 * thr), e_n);
+					}
+					if (expand()) {
+						const double thr = peak * std::pow(10.0, -x_thr_db / 20.0);
+						g /= 1.0 + std::pow(thr / std::max(a, 1e-9 * thr), x_n);
+					}
+					if (wander()) { wst += wa * (wsd * gn(rng) - wst); g *= std::pow(10.0, wst / 20.0); }
+					x *= g;
+				}
+			}
+			if (keyed) {
+				psum += double(buf[i]) * buf[i]; pcnt++;
+				if (n_db > -900) x += std::sqrt((n_peak ? 0.5 * peak * peak : psum / double(pcnt)) * std::pow(10.0, n_db / 10.0)) * gn(rng);
+			}
+			if (!fir.empty()) {
+				const int T = int(fir.size());
+				fh[size_t(fpos)] = x;
+				double acc = 0;
+				for (int k = 0; k < T; k++) { int j = fpos - k; if (j < 0) j += T; acc += fir[size_t(k)] * fh[size_t(j)]; }
+				fpos = (fpos + 1) % T;
+				x = acc;
+			}
+			buf[i] = float(x);
+		}
+	}
+};
+
+// The paths measured on the 2026-12-15 bench (m6 of the radio-model fit: |H| re its 1-2 kHz mean, group delay re
+// its 1-2 kHz mean). "ic7300" = what the IC-7300 sent as the FT-817 heard it, "ft817" = the reverse.
+inline std::vector<std::array<double, 3>> bench_filter(bool ic7300)
+{
+	static const std::vector<std::array<double, 3>> a = {
+		{200, -16.1, 4.2}, {300, -4.4, 4.0}, {400, -3.1, 2.8}, {500, -0.7, 1.5}, {600, 0.8, 1.2}, {700, 0.6, 0.9}, {800, 0.2, 0.5},
+		{900, -0.2, 0.2}, {1000, 0.0, 0.0}, {1100, 0.9, 0.1}, {1200, 1.6, 0.2}, {1300, 1.3, 0.1}, {1400, 0.3, -0.1}, {1500, -0.6, -0.3},
+		{1600, -1.0, -0.2}, {1700, -0.9, -0.2}, {1800, -0.6, 0.0}, {1900, -0.5, 0.1}, {2000, -0.9, 0.2}, {2100, -1.3, 0.3},
+		{2200, -1.6, 0.5}, {2300, -2.3, 0.8}, {2400, -3.7, 1.1}, {2500, -5.3, 1.6}, {2600, -9.5, 2.8}, {2700, -15.1, 2.0},
+		{2800, -24.2, 0.7}, {3000, -25.0, 0.5}, {3200, -25.0, 0.0}};
+	static const std::vector<std::array<double, 3>> b = {
+		{200, -8.2, 2.8}, {300, -8.1, 1.9}, {400, -5.1, 1.0}, {500, -4.4, 0.8}, {600, -0.7, 0.6}, {700, -0.6, 0.5}, {800, -0.9, 0.2},
+		{900, -1.3, 0.0}, {1000, -0.7, -0.1}, {1100, 0.3, 0.0}, {1200, 1.2, 0.1}, {1300, 1.4, 0.1}, {1400, 0.5, 0.0}, {1500, -0.4, -0.2},
+		{1600, -1.1, -0.2}, {1700, -1.0, -0.1}, {1800, -0.6, 0.0}, {1900, 0.1, 0.2}, {2000, -0.2, 0.2}, {2100, -1.0, 0.3},
+		{2200, -2.2, 0.4}, {2300, -3.1, 0.6}, {2400, -4.1, 0.9}, {2500, -5.9, 1.3}, {2600, -8.8, 1.6}, {2700, -13.6, 1.8},
+		{2800, -16.1, 1.1}, {3000, -16.0, 0.0}, {3200, -30.0, 0.0}};
+	return ic7300 ? a : b;
+}
+// The two measured paths as a whole (calibrated 2026-12-15 against the bench's block SNR, see the results file):
+// "ic7300" = the IC-7300's transmission as the FT-817 heard it, "ft817" = the FT-817's as the IC-7300 heard it.
+inline void bench_radio(RadioPath &rp, bool ic7300)
+{
+	rp.c_depth = rp.e_n = rp.x_n = rp.w_db = 0; rp.n_db = -999; rp.n_peak = false;
+	if (ic7300) { rp.c_att_ms = 0.75; rp.c_dec_ms = 17; rp.c_depth = 0.95; rp.w_db = 1.0; rp.w_hz = 20; }
+	else { rp.x_thr_db = 8.0; rp.x_n = 2.4; rp.e_att_ms = 0.3; rp.e_dec_ms = 1.0; rp.e_thr_db = 12.1; rp.e_n = 2.6; }
+	rp.set_filter(bench_filter(ic7300));
+}
 
 }  // namespace simrig

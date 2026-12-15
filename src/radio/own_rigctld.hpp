@@ -32,6 +32,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -71,6 +75,16 @@ public:
 	{
 		if (!parse(spec, model_, device_, baud_, conf_)) { why = "own-rigctld: no model number in \"" + spec + "\""; return false; }
 		port_ = port > 0 ? port : 4532;
+		// Something already listening there (another rigctld, a second Signum): Linux lets a second rigctld bind the
+		// same port too (SO_REUSEPORT), and connections are then shared out between the two, so Pat's QSY, the
+		// frequency readout and a "--ptt rig:" could reach the OTHER radio (bench 2026-12-15: an IC-7300 station's
+		// own rigctld and an FT-817 station's both on 4532). Refuse instead.
+		if (port_listening(port_)) {
+			why = "own-rigctld: something is already listening on 127.0.0.1:" + std::to_string(port_) +
+			      " (another rigctld or another Signum with --own-rigctld); two rigctlds on one port would mix up the radios";
+			busy_ = true;
+			return false;
+		}
 		run_ = true;
 		if (!spawn()) { why = "own-rigctld: could not fork rigctld"; run_ = false; return false; }
 		th_ = std::thread([this] { supervise(); });
@@ -85,6 +99,19 @@ public:
 		kill_child();
 	}
 
+	bool port_busy() const { return busy_; }
+
+	// True when a TCP connection to 127.0.0.1:port is accepted.
+	static bool port_listening(int port)
+	{
+		const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+		if (fd < 0) return false;
+		sockaddr_in sa{}; sa.sin_family = AF_INET; sa.sin_port = htons(uint16_t(port)); sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		const bool ok = ::connect(fd, reinterpret_cast<sockaddr *>(&sa), sizeof sa) == 0;
+		::close(fd);
+		return ok;
+	}
+
 	// For the start-up message: how Signum launched it.
 	std::string describe() const
 	{
@@ -97,6 +124,7 @@ public:
 
 private:
 	int model_ = 0, baud_ = 0, port_ = 4532;
+	bool busy_ = false;
 	std::string device_, conf_;
 	pid_t pid_ = -1;
 	std::atomic<bool> run_{false};

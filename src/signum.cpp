@@ -937,6 +937,7 @@ int main(int argc, char **argv)
 	if (!own_rigctld_spec.empty()) {
 		std::string why;
 		if (own_rigctld.start(own_rigctld_spec, 4532, why)) std::printf("[rig] own rigctld: %s\n", own_rigctld.describe().c_str());
+		else if (own_rigctld.port_busy()) { std::fprintf(stderr, "[rig] %s: not starting\n", why.c_str()); return 1; }
 		else std::fprintf(stderr, "[rig] %s (ignored)\n", why.c_str());
 	}
 	const bool can_key = ptt_given && ptt_spec.kind != radio::PttKind::NONE;   // (VOX keys on our audio: it too ends with its parent)

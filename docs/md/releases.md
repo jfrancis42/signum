@@ -5,6 +5,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+### Fixed
+
+- **`--own-rigctld` no longer starts a second rigctld on a port that is already in use.** Linux let it bind
+  127.0.0.1:4532 beside another rigctld, and connections were then shared between the two, so Pat's QSY, the
+  frequency readout and a `--ptt rig:` could reach the other radio (seen on a two-radio bench, where one station's
+  settings file also asked for its own rigctld). Signum now refuses to start and says why.
+
 ### New
 
 - **MQTT telemetry.** `--mqtt HOST[:PORT]` publishes the station's state to an MQTT broker, for Home Assistant,

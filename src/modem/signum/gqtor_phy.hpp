@@ -893,7 +893,7 @@ struct Phy {
 		std::vector<std::vector<cd>> hce;
 		double ce_r1 = 1.0;      // the CE's time coherence (a pilot spacing apart)
 		bool ce_noise = false;   // sig2k_ce holds the frequency-residual noise (GQTOR_CE_NOISE, default on with CE)
-		if (ce_mode && !G && hinterp) {
+		auto do_ce = [&] {
 			static const bool cen = [] { const char *e = std::getenv("GQTOR_CE_NOISE"); return !e || std::atoi(e) != 0; }();
 			double s2n = 0; std::vector<double> nkv;
 			const bool ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
@@ -903,7 +903,13 @@ struct Phy {
 				use_ce = true;
 				if (!ce_noise) { const double f = std::min(1.0, s2n / std::max(sigma2, 1e-30)); sig2k_ce = sig2k; for (double &v : sig2k_ce) v *= f; }
 			} else hce.clear();
-		}
+		};
+		// GQTOR_CE=3 (hiphy2, 2026-12-15): the interpolation first, exactly as without CE; the LMMSE estimate is computed
+		// and decoded only for a block the interpolation failed that came near (every codeword's share of failed checks
+		// under GQTOR_CE_GATE, default 0.35). A block that decodes, and a wrong rung candidate in a rung search, cost
+		// what they cost without CE.
+		const bool ce_late = ce_mode == 3 && !G && hinterp;
+		if (ce_mode && !ce_late && !G && hinterp) do_ce();
 		auto slice = [](double r, const std::vector<double> &amp) {
 			double best = amp.empty() ? 0.0 : amp[0];
 			for (double a : amp) if (std::fabs(r - a) < std::fabs(r - best)) best = a;
@@ -967,7 +973,36 @@ struct Phy {
 		bool used_interp = hinterp;
 		std::vector<double> l0;
 		Multi r;
-		if (use_ce) {                                            // GQTOR_CE: the LMMSE estimate first
+		// GQTOR_CE_NOAVG=1 (hiphy2, 2026-12-15): after a CE block and the interpolation both failed, skip the block
+		// average's decode. CE weighs the pilot rows by their measured coherence, so on a steady channel it already is
+		// the block average (with a better frequency fit) and on a fading one the average is no use: a failed block
+		// cost three LDPC decodes with CE against two without.
+		static const bool ce_noavg = [] { const char *e = std::getenv("GQTOR_CE_NOAVG"); return e && std::atoi(e) != 0; }();
+		bool ce_tried = use_ce;
+		if (ce_late) {
+			l0 = run(true); r = decode_all(l0);
+			static const double ce_gate = [] { const char *e = std::getenv("GQTOR_CE_GATE"); return e ? std::atof(e) : 0.35; }();
+			auto came_near = [&](const Multi &mm) {
+				if (int(mm.hard.size()) < ncoded) return false;
+				std::vector<uint8_t> cwb(size_t(code.n));
+				for (int m = 0; m < K; m++) {
+					for (int i = 0; i < code.n; i++) cwb[size_t(i)] = mm.hard[slot(i, m, K)];
+					if (code.failed_checks(cwb) > ce_gate * code.m) return false;
+				}
+				return true;
+			};
+			if (!r.ok && came_near(r)) {
+				do_ce();
+				if (use_ce) {
+					ce_tried = true;
+					std::swap(hgrid, hce);
+					auto l1 = run(true); auto rc = decode_all(l1);
+					if (rc.ok) { r = rc; l0 = l1; }                    // hce holds the interpolation (GQTOR_CE_SNRI)
+					else { std::swap(hgrid, hce); use_ce = false; }
+				}
+				ce_noise = false;   // the block average below, as without CE
+			}
+		} else if (use_ce) {                                            // GQTOR_CE: the LMMSE estimate first
 			std::swap(hgrid, hce);
 			l0 = run(true); r = decode_all(l0);
 			if (!r.ok) { std::swap(hgrid, hce); use_ce = false; if (ce_nfb() < 2) ce_noise = false; }
@@ -978,7 +1013,7 @@ struct Phy {
 			static const double ce_ir = [] { const char *e = std::getenv("GQTOR_CE_IR"); return e ? std::atof(e) : 2.0; }();
 			if (!r.ok && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
 		} else { l0 = run(hinterp); r = decode_all(l0); }       // interp if enabled (fading + clean)
-		if (hinterp && !r.ok && !(G && G->h)) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
+		if (hinterp && !r.ok && !(G && G->h) && !(ce_tried && ce_noavg)) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
 		// GQTOR_CNC=N (hiphy, 2026-12-13; 0 = off): clipping-noise cancellation on a clipped rung (SL5-SL9). The
 		// transmitter's crest-factor reduction (clip_rows) leaves in-band distortion on every data cell, about 1 dB of
 		// Es/N0 at SL7, which the receiver can rebuild exactly from the bits. After every estimate has failed, the

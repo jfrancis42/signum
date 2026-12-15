@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "knobs.hpp"
 
 namespace fmodem::vit {
 
@@ -31,7 +32,7 @@ namespace fmodem::vit {
 // P3_VIT_OLD=1: fmod always.
 inline double mod16(double v)
 {
-	static const bool old = std::getenv("P3_VIT_OLD") != nullptr;
+	static const bool old = SIGNUM_KNOB("P3_VIT_OLD") != nullptr;
 	if (!old && v >= 0 && v < 1e15) return v - 16.0 * std::floor(v * 0.0625);
 	return std::fmod(v, 16.0);
 }

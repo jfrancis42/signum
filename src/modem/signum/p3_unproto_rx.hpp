@@ -28,6 +28,7 @@
 #include "p3_modem.hpp"
 #include "p3_rx.hpp"
 #include "freq_search.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 namespace p3u {
@@ -132,7 +133,7 @@ private:
 	int last_counter_ = -1; double last_at_ = -1e18; std::string last_text_;
 	std::string text_;
 	text::RleExpander rle_;
-	static bool dbg() { static const bool d = std::getenv("P3U_DEBUG") != nullptr; return d; }
+	static bool dbg() { static const bool d = SIGNUM_KNOB("P3U_DEBUG") != nullptr; return d; }
 	double secs(double s) const { return s / fs_; }
 	void block()
 	{

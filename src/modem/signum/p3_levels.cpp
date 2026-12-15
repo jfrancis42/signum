@@ -3,6 +3,7 @@
 //
 // The functions of p3_levels.hpp (out of the header, so that they build in parallel).
 #include "p3_levels.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3 {
 
@@ -36,7 +37,7 @@ std::vector<float> modulate_lv(int level, const std::vector<uint8_t> &words, dou
 	for (int k = 0; k < 18; k++) ph[k] = (k * k) % 16;
 	// Fast path as p3::modulate (fix 153): one pulse table per slot kind (leading or
 	// staggered) when T and the lead are whole samples, carriers by phase rotation.
-	static const bool slow = std::getenv("P3_MOD_SLOW") != nullptr;
+	static const bool slow = SIGNUM_KNOB("P3_MOD_SLOW") != nullptr;
 	const double Tf = kT * fs, Lf = lead_s * fs;
 	if (!slow && std::fabs(Tf - std::round(Tf)) < 1e-9 && std::fabs(Lf - std::round(Lf)) < 1e-9) {
 		const long Tn = long(std::lround(Tf));
@@ -83,7 +84,7 @@ std::vector<float> modulate_lv(int level, const std::vector<uint8_t> &words, dou
 
 std::optional<std::vector<std::vector<std::complex<double>>>> demod_lv_fast(const Layout &L, int np, const float *x, long n, double fs, double t0, bool odd, double df, double *resid)
 {
-	static const bool slow = std::getenv("P3_LV_SLOW") != nullptr;
+	static const bool slow = SIGNUM_KNOB("P3_LV_SLOW") != nullptr;
 	if (slow) return std::nullopt;
 	const double Tf = kT * fs;
 	const long Tn = std::lround(Tf);
@@ -363,7 +364,7 @@ std::vector<std::array<std::complex<double>, 18>> demod_flat_run(const FlatPlan 
 	for (int c = 0; c < NC; c++) cols[size_t(c)] = {P.col_r[size_t(c)], P.col_k[size_t(c)]};
 	std::vector<double> rhs(size_t(N), 0.0);
 	auto w_of = [&](int k) { return 2 * M_PI * (carrier_hz(k) + df) / fs; };
-	static const bool slow = std::getenv("P3_LS_SLOW") != nullptr;   // test: the forms before fix 216b (p3_modem.hpp ls_rhs_rows)
+	static const bool slow = SIGNUM_KNOB("P3_LS_SLOW") != nullptr;   // test: the forms before fix 216b (p3_modem.hpp ls_rhs_rows)
 	if (!slow) ls_rhs_rows(P.col_r.data(), P.col_k.data(), NC, base, Tn, Lg, g.data(), x, w_of, rhs.data());
 	else for (int c = 0; c < NC; c++) {
 		const long s0 = base + long(cols[size_t(c)].r) * Tn;

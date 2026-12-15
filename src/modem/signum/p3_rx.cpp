@@ -4,6 +4,7 @@
 // The functions of p3_rx.hpp (out of the header, so that they build in parallel).
 #include <algorithm>
 #include "p3_rx.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3 {
 
@@ -63,12 +64,12 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 	std::vector<double> st(size_t(L.nwords()), 0.0), wt(size_t(L.nwords()), 0.0);
 	// soft bits weighted by each word's |differential product| (normalised;
 	// 2026-10-18: SL3 at noise 2800 4 -> 21 of 60 single copies). P3_NO_WT=1: off.
-	static const bool use_wt = std::getenv("P3_NO_WT") == nullptr;
+	static const bool use_wt = SIGNUM_KNOB("P3_NO_WT") == nullptr;
 	// 2026-12-07 (S/N idea 13): P3_WT_CAP=C normalises the weights to their MEDIAN and caps each at C times it.
 	// The weight is |z_p| |z_p-1|, so a static crash, which inflates |z|, gave the most corrupted words the
 	// MOST weight (and pulled the mean up, shrinking every clean word's). Receive-only: nothing on the air
 	// changes. Off by default until measured.
-	static const double wt_cap = [] { const char *e = std::getenv("P3_WT_CAP"); return e ? std::atof(e) : 0.0; }();
+	static const double wt_cap = [] { const char *e = SIGNUM_KNOB("P3_WT_CAP"); return e ? std::atof(e) : 0.0; }();
 	auto norm_wt = [&]() {
 		if (wt_cap > 0) {
 			std::vector<double> v; for (double x : wt) if (x > 0) v.push_back(x);
@@ -182,7 +183,7 @@ void level_diffs(int level, const float *x, long n, double fs, const LvSync &s, 
 
 Lv23Rx decode_level_diffs(int level, const std::vector<std::complex<double>> &d)
 {
-	static const bool use_wt = std::getenv("P3_NO_WT") == nullptr;
+	static const bool use_wt = SIGNUM_KNOB("P3_NO_WT") == nullptr;
 	std::vector<double> st(d.size(), 0.0), wt(d.size(), 1.0);
 	double m = 0; int c = 0;
 	for (size_t i = 0; i < d.size(); i++) {

@@ -8,13 +8,13 @@
 
 #include <cstdlib>
 #include <cstring>
+#include "knobs.hpp"
 
 namespace {
 // R6/R7 mode from the environment: 0 off (the default), 1 always, 2 automatic (only when the window shows
 // the interference: see P2Station::p3_rx_clean).
-int rx_filter_mode(const char *name)
+int rx_filter_mode(const char *e)
 {
-	const char *e = std::getenv(name);
 	if (!e || !*e || std::strcmp(e, "0") == 0 || std::strcmp(e, "off") == 0) return 0;
 	return std::strcmp(e, "auto") == 0 || std::strcmp(e, "2") == 0 ? 2 : 1;
 }
@@ -50,7 +50,7 @@ void P2Station::trk_update(const RxPacket &q_in, int64_t exp)
 	if (!trk_ok_ || std::fabs(dt - trk_dt_) > 0.6 * T_ || std::fabs(stag - trk_stag_) > 0.3 * T_) { trk_dt_ = dt; trk_lead_ = lead; trk_stag_ = stag; }
 	else { trk_dt_ += 0.3 * (dt - trk_dt_); trk_lead_ += 0.3 * (lead - trk_lead_); trk_stag_ += 0.3 * (stag - trk_stag_); }
 	trk_swap_ = q.swap; trk_seq_ = sq; trk_ok_ = true;
-	if (std::getenv("TRK_EACH")) std::fprintf(stderr, "trk update dt %.2f lead %.2f stag %.2f (packet dt %.2f lead %.2f stag %.2f)\n", trk_dt_, trk_lead_, trk_stag_, dt, lead, stag);
+	if (SIGNUM_KNOB("TRK_EACH")) std::fprintf(stderr, "trk update dt %.2f lead %.2f stag %.2f (packet dt %.2f lead %.2f stag %.2f)\n", trk_dt_, trk_lead_, trk_stag_, dt, lead, stag);
 }
 
 void P2Station::trk_reframe(int64_t moved, int64_t exp)
@@ -71,7 +71,7 @@ void P2Station::trk_reframe(int64_t moved, int64_t exp)
 				if (trk_v_k_[j] != trk_v_k_[i]) sl[m++] = (trk_v_y_[j] - trk_v_y_[i]) / (trk_v_k_[j] - trk_v_k_[i]);
 		if (m > 0) { std::nth_element(sl, sl + m / 2, sl + m); trk_v_ = std::max(-kTrkVMax, std::min(kTrkVMax, sl[m / 2])); }
 	}
-	if (std::getenv("TRK_EACH")) std::fprintf(stderr, "trk reframe %lld samples: dt now %.2f, drift %.3f a cycle\n", (long long)moved, trk_dt_, trk_v_);
+	if (SIGNUM_KNOB("TRK_EACH")) std::fprintf(stderr, "trk reframe %lld samples: dt now %.2f, drift %.3f a cycle\n", (long long)moved, trk_dt_, trk_v_);
 }
 
 auto P2Station::marq(RxPacket q, int64_t exp) -> RxPacket
@@ -114,7 +114,7 @@ auto P2Station::marq(RxPacket q, int64_t exp) -> RxPacket
 uint8_t P2Station::more_bit(bool more, size_t queued, int cap) const
 {
 	if (!p3_) return more ? 0x20 : 0;
-	static const bool nohold = std::getenv("P3_MORE_HOLD") == nullptr;
+	static const bool nohold = SIGNUM_KNOB("P3_MORE_HOLD") == nullptr;
 	// Long packets (and SL1): 0x20 always, as before (the reference unit's flag up: it keeps us on
 	// long packets; its own sender lets it fall as its text runs low, and its receiver then asks
 	// R back to short. Kept long, p3-send-fade
@@ -122,7 +122,7 @@ uint8_t P2Station::more_bit(bool more, size_t queued, int cap) const
 	// P3_LONG_MORE_LOW=1 (test): on long packets the flag down under 5/3 of a long packet queued,
 	// so a test sender ends its text as the reference unit does (its receiver
 	// then asks R back to short packets).
-	static const bool long_low = std::getenv("P3_LONG_MORE_LOW") != nullptr;
+	static const bool long_low = SIGNUM_KNOB("P3_LONG_MORE_LOW") != nullptr;
 	if (long_low && p3_long_ && p3_level_ >= 2) return uint8_t(queued * 3 >= size_t(5 * cap) ? 0x20 : 0);
 	if (p3_long_ || p3_level_ < 2) return 0x20;
 	bool lots = queued * (p3_long_ ? 3 : 1) >= size_t(5 * cap);
@@ -135,7 +135,7 @@ uint8_t P2Station::more_bit(bool more, size_t queued, int cap) const
 	// Fix 223: the limit is on the offset the reference unit hears us at: ours less our transmit shift (as
 	// caller we follow it, so ~0 at any offset up to the 50 Hz clamp; as callee the whole offset,
 	// as before).
-	static const double max_df = std::getenv("P3_LONG_MAX_DF_TX") ? std::atof(std::getenv("P3_LONG_MAX_DF_TX")) : kP3LongMaxDfTx;
+	static const double max_df = SIGNUM_KNOB("P3_LONG_MAX_DF_TX") ? std::atof(SIGNUM_KNOB("P3_LONG_MAX_DF_TX")) : kP3LongMaxDfTx;
 	// Only as caller: a reference unit caller moves its own transmit toward us (fix 223), so as callee
 	// fix 145's shift (from 40 Hz) does not put us on its frequency: p3-off50-it-call-we-send fell
 	// 4,167 -> 1,435 with the shift counted there (its R, then none of our long packets decoded).
@@ -174,8 +174,8 @@ int P2Station::fill_pending(int cap)
 	// Long packets carry the whole status byte through the coding (as short
 	// ones do), so they may be compressed too.
 	int type = cfg_.compress ? text::choose(txq_, cap, cfg_.allow_pmc, !p3_) : 0;
-	if (const char *ft = std::getenv("P3_FORCE_TYPE")) type = std::atoi(ft);   // test: one data type for every packet
-	if (const char *fs = std::getenv("P3_FORCE_SEQ"); fs && cfg_.compress && !txq_.empty()) {   // test: the types of the first data packets ("6,4,4")
+	if (const char *ft = SIGNUM_KNOB("P3_FORCE_TYPE")) type = std::atoi(ft);   // test: one data type for every packet
+	if (const char *fs = SIGNUM_KNOB("P3_FORCE_SEQ"); fs && cfg_.compress && !txq_.empty()) {   // test: the types of the first data packets ("6,4,4")
 		static int seq_i = 0; static int64_t seq_last = -1;
 		if (seq_last != counter_ + 1000 * int64_t(level_)) { seq_last = counter_ + 1000 * int64_t(level_); }
 		int k = 0; const char *q = fs;
@@ -185,7 +185,7 @@ int P2Station::fill_pending(int cap)
 	}
 	// test hook (fix 220): with P2_TEST_ZERO_PKT set, each '~' in the text is sent as one packet of data
 	// type 1 (Huffman) whose information is all zero bits, as the reference unit's junk packets
-	if (static const bool zp = std::getenv("P2_TEST_ZERO_PKT") != nullptr; zp && !txq_.empty()) {
+	if (static const bool zp = SIGNUM_KNOB("P2_TEST_ZERO_PKT") != nullptr; zp && !txq_.empty()) {
 		if (txq_[0] == '~') { pending_data_.assign(size_t(cap), 0); pending_used_ = 1; return 1; }
 		const size_t t = txq_.find('~');
 		if (t != std::string::npos) {
@@ -280,7 +280,7 @@ void P2Station::transmit_pending()
 	my_start_ = next_start_;
 	const bool lng = p3_ ? p3_long_ : long_;
 	schedule(reply_check_at(my_start_, lng), EV_REPLY, my_start_, lng ? 1 : 0);
-	if (debug_ && std::getenv("P2_TX_HEX")) {   // test: the packet's data bytes
+	if (debug_ && SIGNUM_KNOB("P2_TX_HEX")) {   // test: the packet's data bytes
 		std::string h;
 		char b[4];
 		for (uint8_t v : pending_data_) { std::snprintf(b, sizeof b, "%02x", v); h += b; }
@@ -343,13 +343,13 @@ bool P2Station::premod_key(const TxWords &t, PremodKey &k) const
 
 bool P2Station::predict_new(std::vector<uint8_t> &d, uint8_t &st) const
 {
-	if (std::getenv("P3_FORCE_SEQ") || qrt_end_sent_) return false;
+	if (SIGNUM_KNOB("P3_FORCE_SEQ") || qrt_end_sent_) return false;
 	std::string q = txq_.substr(std::min(txq_.size(), size_t(std::max(0, pending_used_))));
 	const int ctr = (counter_ + 1) & 3;
 	const int cap = capacity();
 	d.assign(size_t(cap), 0x1e);
 	int type = cfg_.compress ? text::choose(q, cap, cfg_.allow_pmc, !p3_) : 0;
-	if (const char *ft = std::getenv("P3_FORCE_TYPE")) type = std::atoi(ft);
+	if (const char *ft = SIGNUM_KNOB("P3_FORCE_TYPE")) type = std::atoi(ft);
 	const int used = text::encode(type, q, d.data(), cap, !p3_);
 	if (size_t(used) >= q.size()) { text::RleCompressor r = rle_tx_; q += r.flush(); }
 	const bool more = q.size() > size_t(used);
@@ -393,12 +393,12 @@ void P2Station::premod_next(bool fresh)
 
 bool P2Station::predict_same(std::vector<uint8_t> &d, uint8_t &st) const
 {
-	if (std::getenv("P3_FORCE_SEQ") || std::getenv("P2_TEST_ZERO_PKT") || qrt_end_sent_) return false;
+	if (SIGNUM_KNOB("P3_FORCE_SEQ") || SIGNUM_KNOB("P2_TEST_ZERO_PKT") || qrt_end_sent_) return false;
 	std::string q = txq_;
 	const int cap = capacity();
 	d.assign(size_t(cap), 0x1e);
 	int type = cfg_.compress ? text::choose(q, cap, cfg_.allow_pmc, !p3_) : 0;
-	if (const char *ft = std::getenv("P3_FORCE_TYPE")) type = std::atoi(ft);
+	if (const char *ft = SIGNUM_KNOB("P3_FORCE_TYPE")) type = std::atoi(ft);
 	const int used = text::encode(type, q, d.data(), cap, !p3_);
 	if (size_t(used) >= q.size()) { text::RleCompressor r = rle_tx_; q += r.flush(); }
 	const bool more = q.size() > size_t(used);
@@ -448,7 +448,7 @@ void P2Station::queue_p3(int64_t slot, const std::vector<uint8_t> &words_in)
 	TxBurst tb;
 	// Fix 80: made on a worker in real time (13 ms on the audio loop every
 	// cycle we send: with a shorter playback prime it underran).
-	if (cfg_.realtime && !std::getenv("P3_REPLAY")) {
+	if (cfg_.realtime && !SIGNUM_KNOB("P3_REPLAY")) {
 		const float fs = cfg_.fs, amp = kP3DataGain * p3_data_amp(), clip = p3_clip_now();
 		const bool sw = psk_swap_;
 		tb.fut = premod_take(PremodKey{TX_P3, 5, false, sw, amp, 0.0, words, lead, clip}, &tb.tr);
@@ -464,7 +464,7 @@ void P2Station::queue_p3(int64_t slot, const std::vector<uint8_t> &words_in)
 	tb.start = start;
 	// Test hook: P3_REPLAY=FILE.raw:SAMPLE replaces this packet's audio by a
 	// recording (s16, 9600 Hz) whose slot starts at SAMPLE, aligned to ours.
-	if (const char *rp = std::getenv("P3_REPLAY")) {
+	if (const char *rp = SIGNUM_KNOB("P3_REPLAY")) {
 		std::string spec(rp);
 		const size_t c = spec.rfind(':');
 		if (FILE *f = std::fopen(spec.substr(0, c).c_str(), "rb")) {
@@ -486,7 +486,7 @@ void P2Station::queue_p3(int64_t slot, const std::vector<uint8_t> &words_in)
 int P2Station::p3_test_skew_step() const
 {
 	static double at = -1, until = -1, step0 = 1;
-	static const bool on = [] { const char *e = std::getenv("P3_TEST_TX_SKEW"); return e && std::sscanf(e, "%lf:%lf:%lf", &at, &until, &step0) >= 2; }();
+	static const bool on = [] { const char *e = SIGNUM_KNOB("P3_TEST_TX_SKEW"); return e && std::sscanf(e, "%lf:%lf:%lf", &at, &until, &step0) >= 2; }();
 	const double t = double(n_) / cfg_.fs;
 	if (!on || t < at || t >= until) return 0;
 	return std::max(1, int(step0) + int((t - at) / 10.0));
@@ -515,7 +515,7 @@ void P2Station::queue_lv(int64_t slot, int level, const std::vector<uint8_t> &wo
 	// COUNT data packets at LEVEL, so the receiver fails them and refuses our speed-up as on the air.
 	// "LEVEL+:COUNT": every level from LEVEL up (drives the link down to LEVEL-1 first, as a weak path does).
 	static int fail_lv = 0, fail_n = 0; static bool fail_up = false;
-	static const bool fail_on = [] { const char *e = std::getenv("P3_TEST_TX_FAIL"); if (!e) return false;
+	static const bool fail_on = [] { const char *e = SIGNUM_KNOB("P3_TEST_TX_FAIL"); if (!e) return false;
 		fail_up = std::strchr(e, '+') != nullptr; char c; return std::sscanf(e, "%d%c", &fail_lv, &c) >= 1 &&
 		std::sscanf(std::strchr(e, ':') ? std::strchr(e, ':') + 1 : "", "%d", &fail_n) == 1; }();
 	std::vector<uint8_t> garbled;
@@ -776,7 +776,7 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 	// (the factor) is made here too, while the packet is still arriving: for launch_p3's
 	// window (same start a, ending at slot + kP3Launch).
 	const long n_dec = long(std::max<int64_t>(slot + samples(kP3Launch) - a, 1));
-	static const bool prof = std::getenv("P3_PROF") != nullptr;
+	static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;
 	const int ng = p3_sync_groups(lvs.size());
 	const auto w0 = std::chrono::steady_clock::now();
 	for (int g = 0; g < ng; g++) {
@@ -813,7 +813,7 @@ auto P2Station::submit_sl1(int64_t slot, bool in_case) -> std::future<RxPacket>
 		if (prio > 0) ps.reset(new par::FifoPrioScope(prio));
 		const auto w0 = std::chrono::steady_clock::now();
 		RxPacket r = find_packet(slot, false, false, &sp, nullptr, &tv);
-		static const bool prof = std::getenv("P3_PROF") != nullptr;
+		static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;
 		if (dbg || prof) std::fprintf(stderr, "P3 SL1 worker: decode %.1f ms, ok %d\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count(), int(r.ok));
 		return r;
 	});
@@ -886,7 +886,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 		auto job = [x, fs, a, base, search_ms, l, sf, mq_lv, mq_cnt, mq_store, w0]() {
 			const float *xd = x->data();
 			const long n = long(x->size());
-			static const bool prof = std::getenv("P3_PROF") != nullptr;   // where a decode's time goes (slow CPUs: the Pi 4)
+			static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;   // where a decode's time goes (slow CPUs: the Pi 4)
 			const auto q0 = std::chrono::steady_clock::now();
 			P3LvSync sy;
 			if (sf.valid()) sy = sf.get();
@@ -899,9 +899,9 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 			p3::RxPacket r;
 			// memory ARQ: copies of this packet stored at this level (oldest first)
 			std::vector<const MqCopy *> st;
-			if (l == mq_lv && !std::getenv("P3_NO_MARQ")) for (const auto &c : *mq_store) if (c.level == l) st.push_back(&c);
+			if (l == mq_lv && !SIGNUM_KNOB("P3_NO_MARQ")) for (const auto &c : *mq_store) if (c.level == l) st.push_back(&c);
 			if (l == 5) {
-				const bool want = l == mq_lv && !std::getenv("P3_NO_MARQ");
+				const bool want = l == mq_lv && !SIGNUM_KNOB("P3_NO_MARQ");
 				std::vector<std::complex<double>> dd;
 				r = p3::finish_at(xd, n, fs, sy.s5, want ? &dd : nullptr, sy.plan5.get());
 				r.t0 += double(a);
@@ -918,7 +918,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 				if (p3_diag()) std::fprintf(stderr, "P3 diag: SL5 %s, sync %.2f ms from the slot, header %.3f (slot %.4f s)\n", r.ok ? "ok" : "failed", (sy.s5.tb - base) / fs * 1000.0, sy.s5.hb.score, (double(a) + base) / fs - 0.8 * p3::kT);
 				return r;
 			}
-			const bool want = l == mq_lv && !std::getenv("P3_NO_MARQ");
+			const bool want = l == mq_lv && !SIGNUM_KNOB("P3_NO_MARQ");
 			auto q = p3::finish_level(l, xd, n, fs, sy.s, 0, want ? &r.mq_d0 : nullptr, want ? &r.mq_d1 : nullptr, sy.plan.get());
 			if (!q.ok && want) {
 				r.mq_level = l;
@@ -977,18 +977,18 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 			if (lvs[i] == mq_lv && r.mq_level) mq = &r;
 		}
 		if (mq && !out.ok) { out.mq_level = mq->mq_level; out.mq_d0 = mq->mq_d0; out.mq_d1 = mq->mq_d1; }
-		static const bool prof = std::getenv("P3_PROF") != nullptr;
+		static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;
 		if (dbg || prof) std::fprintf(stderr, "P3 worker: levels %zu early-sync %d took %.1f ms\n", lvs.size(), int(early), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count());
 		// test only: a slow computer (the back-off test): P3_TEST_DECODE_DELAY_MS more per
 		// decode when a candidate level is P3_TEST_SLOW_FROM or higher (default 1: all)
-		static const int t_dly = std::getenv("P3_TEST_DECODE_DELAY_MS") ? std::atoi(std::getenv("P3_TEST_DECODE_DELAY_MS")) : 0;
-		static const int t_from = std::getenv("P3_TEST_SLOW_FROM") ? std::atoi(std::getenv("P3_TEST_SLOW_FROM")) : 1;
+		static const int t_dly = SIGNUM_KNOB("P3_TEST_DECODE_DELAY_MS") ? std::atoi(SIGNUM_KNOB("P3_TEST_DECODE_DELAY_MS")) : 0;
+		static const int t_from = SIGNUM_KNOB("P3_TEST_SLOW_FROM") ? std::atoi(SIGNUM_KNOB("P3_TEST_SLOW_FROM")) : 1;
 		if (t_dly > 0 && !lvs.empty() && *std::max_element(lvs.begin(), lvs.end()) >= t_from) std::this_thread::sleep_for(std::chrono::milliseconds(t_dly));
 		// fix 226, test only: ONE slow decode (the bench's f223-7 hiccup, an SL5 decode of 225 ms):
 		// the P3_TEST_SLOW_ONCE-th P3 decode of the process (counted from 1) takes
 		// P3_TEST_SLOW_ONCE_MS (default 250) more
-		static const long t_once = std::getenv("P3_TEST_SLOW_ONCE") ? std::atol(std::getenv("P3_TEST_SLOW_ONCE")) : 0;
-		static const int t_once_ms = std::getenv("P3_TEST_SLOW_ONCE_MS") ? std::atoi(std::getenv("P3_TEST_SLOW_ONCE_MS")) : 250;
+		static const long t_once = SIGNUM_KNOB("P3_TEST_SLOW_ONCE") ? std::atol(SIGNUM_KNOB("P3_TEST_SLOW_ONCE")) : 0;
+		static const int t_once_ms = SIGNUM_KNOB("P3_TEST_SLOW_ONCE_MS") ? std::atoi(SIGNUM_KNOB("P3_TEST_SLOW_ONCE_MS")) : 250;
 		static std::atomic<long> t_count{0};
 		if (t_once > 0 && ++t_count == t_once) { std::fprintf(stderr, "P3 test: this decode made %d ms slower (P3_TEST_SLOW_ONCE)\n", t_once_ms); std::this_thread::sleep_for(std::chrono::milliseconds(t_once_ms)); }
 		done->store(wall_ns());
@@ -1010,7 +1010,7 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	}
 	// Test hook (fix 235): P3_TEST_SETUP_HI_EARLY=K: the high carrier's first pulse found K pulses
 	// early (K may be fractional), as on the bench (f232-2: timing lo +70 hi -359 samples).
-	if (const char *e = std::getenv("P3_TEST_SETUP_HI_EARLY"); e && state_ == ST_P3SETUP) {
+	if (const char *e = SIGNUM_KNOB("P3_TEST_SETUP_HI_EARLY"); e && state_ == ST_P3SETUP) {
 		double cc[2] = {d0.c[0], d0.c[1] - std::atof(e) * T_};
 		d0 = demod_cs(exp - samples(0.04), to_x, n + 2, nullptr, cc, afc_);
 		if (!d0.ok) return false;
@@ -1094,7 +1094,7 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 	// P3_SU_REALIGN=0: only when nothing matched (as before).
 	// Only for the callee's B1 (the caller's match, where the stall was): the callee's matches of A1/A2
 	// and their AFC seed (best_bias below) stay as they were.
-	static const bool realign_env = !(std::getenv("P3_SU_REALIGN") && std::atoi(std::getenv("P3_SU_REALIGN")) == 0);
+	static const bool realign_env = !(SIGNUM_KNOB("P3_SU_REALIGN") && std::atoi(SIGNUM_KNOB("P3_SU_REALIGN")) == 0);
 	const bool realign_all = realign_env && w == p3::kSetupB1;
 	const double direct_frac = best_frac, direct_start = best_start;
 	if ((best_frac <= 0 || realign_all) && std::fabs(stag) > 1.25 * T_) {
@@ -1141,7 +1141,7 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 //          before the other station's packet, where the modem's own carriers are silent.
 void P2Station::p3_rx_clean(std::vector<float> &w)
 {
-	static const int blank = rx_filter_mode("P3_BLANK"), notch = rx_filter_mode("P3_NOTCH");
+	static const int blank = rx_filter_mode(SIGNUM_KNOB("P3_BLANK")), notch = rx_filter_mode(SIGNUM_KNOB("P3_NOTCH"));
 	if (blank == 1) signum::blank_impulses(w.data(), long(w.size()), 6.0);
 	else if (blank == 2) signum::blank_impulses_auto(w.data(), long(w.size()), 6.0, long(samples(0.02)), long(samples(0.012)));
 	if (notch == 1) signum::blank_cw(w.data(), long(w.size()), cfg_.fs);

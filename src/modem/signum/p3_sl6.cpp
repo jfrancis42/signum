@@ -3,6 +3,7 @@
 //
 // The functions of p3_sl6.hpp (out of the header, so that they build in parallel).
 #include "p3_sl6.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3 {
 
@@ -87,7 +88,7 @@ Lv23Rx sl6_decode_hard(const double *steps)
 
 Lv23Rx sl6_decode(const double *steps, const double *wt)
 {
-	static const bool hard = std::getenv("P3_SL6_HARD") != nullptr;
+	static const bool hard = SIGNUM_KNOB("P3_SL6_HARD") != nullptr;
 	if (hard) return sl6_decode_hard(steps);
 	std::vector<double> soft(kSl6Coded, 0.0);          // > 0: coded bit 1; 0: not sent
 	const auto &kp = sl6_kept_positions();
@@ -113,7 +114,7 @@ Lv23Rx sl6_decode(const double *steps, const double *wt)
 	std::vector<uint8_t> dec(size_t(kSl6Steps) * NS), prev(size_t(kSl6Steps) * NS);
 	pm[0] = 0;
 	// all 64 states per step at once (viterbi64.hpp; P3_VIT_OLD=1: the loop it replaces)
-	static const bool vit_old = std::getenv("P3_VIT_OLD") != nullptr;
+	static const bool vit_old = SIGNUM_KNOB("P3_VIT_OLD") != nullptr;
 	static const vit::AcsTables<double, vit::Form::Sel> acs(vit::parity_mask(0x6D), vit::parity_mask(0x4F));
 	for (int i = 0; i < kSl6Steps; i++) {
 		const int lim = i < kSl6InfoBits ? 2 : 1;

@@ -3,6 +3,7 @@
 //
 // LinkCrypto member functions (out of link_crypto.hpp, so that they build in parallel).
 #include "link_crypto.hpp"
+#include "knobs.hpp"
 
 namespace signum::crypto {
 
@@ -17,7 +18,7 @@ void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, doubl
 			// record), set up plaintext COMPRESSION: send our caps and wait for the peer's, exactly like the
 			// crypto handshake but with no keys. On a P1 link, with compression off, or a non-Signum/no-zen1 peer
 			// (resolved on the peer's caps), it falls back to a plain passthrough — byte-compatible, nothing lost.
-			if (cfg_.compress && cfg_.compress_plain && !std::getenv("SIGNUM_CRYPTO_NO_COMPRESS") && plevel >= 2) {
+			if (cfg_.compress && cfg_.compress_plain && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS") && plevel >= 2) {
 				prot_ = Agreement::COMPRESS;
 				my_caps_ = make_caps(); my_body_ = caps_body(my_caps_);
 				st_ = WAIT_CAPS; t0_ = t;
@@ -217,7 +218,7 @@ Caps LinkCrypto::make_caps() const
 	else if (cfg_.verify) { c.ver = {1}; c.sign = cfg_.sign; }
 	// else: no crypto intent (COMPRESS-only) — advertise just the product and the compression method below
 	if (!cfg_.otp) if (const Key32 *p = ks_.psk(call_)) c.psk_id = psk_id(*p);   // OTP does not use Noise keys/PSK
-	if ((cfg_.encrypting() || prot_ == Agreement::COMPRESS) && cfg_.compress && !std::getenv("SIGNUM_CRYPTO_NO_COMPRESS")) c.comp = {"zen1"};   // tests: the records uncompressed (the measurement without it)
+	if ((cfg_.encrypting() || prot_ == Agreement::COMPRESS) && cfg_.compress && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS")) c.comp = {"zen1"};   // tests: the records uncompressed (the measurement without it)
 	if (gqtor_ids) c.gqtor = gqtor_ids();   // GQTor now carries the system sequences these records ride on (2026-12-05)
 	c.valid = true;
 	return c;

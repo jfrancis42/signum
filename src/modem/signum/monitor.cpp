@@ -3,6 +3,7 @@
 //
 // P2Monitor member functions (out of monitor.hpp, so that they build in parallel).
 #include "monitor.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -14,7 +15,7 @@ void P2Monitor::tick(int16_t x)
 	const int64_t n = rx_.n_;
 	if (phase_ == P3DATA) p3_bursts();
 	if (phase_ == SEARCH && n % 4 == 0) search_call();
-	if (phase_ == SEARCH && !std::getenv("MON_NO_JOIN")) join_bursts();
+	if (phase_ == SEARCH && !SIGNUM_KNOB("MON_NO_JOIN")) join_bursts();
 	while (!ev_.empty() && ev_.front().at <= n) { const Ev e = ev_.front(); ev_.pop_front(); handle(e); }
 }
 
@@ -383,7 +384,7 @@ void P2Monitor::p3_bursts()
 	if (nf_ < 0) nf_ = std::max(p, 1e4);
 	nf_ = std::max(1e4, p < nf_ ? 0.9 * nf_ + 0.1 * p : std::min(nf_ * 1.002, p));
 	const bool on = p > 1.8 * nf_;                     // ~5 sigma over the floor (96-sample frames); 6x missed every burst at noise 2000 (signal ~ noise)
-	if (debug_ && std::getenv("MON_PWR") && n % S(0.25) == 0) dbg("p " + std::to_string(int(p)) + " nf " + std::to_string(int(nf_)) + (on ? " on" : ""));
+	if (debug_ && SIGNUM_KNOB("MON_PWR") && n % S(0.25) == 0) dbg("p " + std::to_string(int(p)) + " nf " + std::to_string(int(nf_)) + (on ? " on" : ""));
 	if (on) { if (!b_on_) { b_on_ = true; b_start_ = n - F; } b_last_ = n; quiet_ = 0; }
 	else if (b_on_ && n - b_last_ > S(0.05)) { b_on_ = false; p3_burst(b_start_, b_last_); }
 	else if (!b_on_ && ++quiet_ > 1000) { note("signal lost: end of the QSO"); reset(); }   // 10 s of nothing
@@ -444,7 +445,7 @@ bool P2Monitor::p3_burst_at(int64_t s, int64_t e, bool long_burst)
 		const bool on_phase = p3_phase_ >= 0 && std::fabs(std::remainder(ph_b - p3_phase_, 1.25)) < 0.15;
 		for (int oi5 = 0; oi5 < nlv && !level; oi5++) {
 			const int lv = order[oi5];
-			const bool mq = lv == lvl_hint_ && on_phase && !std::getenv("MON_NO_MARQ");
+			const bool mq = lv == lvl_hint_ && on_phase && !SIGNUM_KNOB("MON_NO_MARQ");
 			if (lv == 5) {
 				std::vector<std::complex<double>> dd;
 				const p3::RxPacket r = p3::finish_at(x.data(), long(x.size()), fs, p3::sync_at(x.data(), long(x.size()), fs, t0, 25.0), mq ? &dd : nullptr);
@@ -485,14 +486,14 @@ bool P2Monitor::p3_burst_at(int64_t s, int64_t e, bool long_burst)
 			}
 		}
 	}
-	if (!level && lvl_hint_ < 2 && !retimed_ && !std::getenv("MON_NO_RETIME")) {   // no level at the energy edge: the packet may sit off it (a control signal ran into it)
+	if (!level && lvl_hint_ < 2 && !retimed_ && !SIGNUM_KNOB("MON_NO_RETIME")) {   // no level at the energy edge: the packet may sit off it (a control signal ran into it)
 		retimed_ = true;
 		bool got = false;
 		for (int off : {-40, 40, -80, 80}) if (!got) got = p3_burst_at(s + S(off / 1000.0), e + S(off / 1000.0), long_burst);
 		retimed_ = false;
 		if (got) return true;
 	}
-	if (!level) { fails_++; dbg("burst at " + std::to_string(T(s)).substr(0, 7) + " not decoded" + (std::getenv("MON_MQDBG") ? " ph " + std::to_string(ph_b) + " want " + std::to_string(p3_phase_) + " hint " + std::to_string(lvl_hint_) + " stored " + std::to_string(mq3m_.size()) : std::string())); return false; }
+	if (!level) { fails_++; dbg("burst at " + std::to_string(T(s)).substr(0, 7) + " not decoded" + (SIGNUM_KNOB("MON_MQDBG") ? " ph " + std::to_string(ph_b) + " want " + std::to_string(p3_phase_) + " hint " + std::to_string(lvl_hint_) + " stored " + std::to_string(mq3m_.size()) : std::string())); return false; }
 	fails_ = 0; mq3m_.clear(); last_dec_ = rx_.n_;
 	if (level >= 2) lvl_hint_ = level;
 	// whose: the sender keeps its phase on the 1.25 s cycle
@@ -521,7 +522,7 @@ bool P2Monitor::p3_burst_at(int64_t s, int64_t e, bool long_burst)
 	}
 	deliver(p3_sender_, data.data(), int(data.size()), status);
 	if (status & 0x80) note("QRT from " + call(p3_sender_));
-	if (!lng && level >= 1 && !std::getenv("MON_NO_LATTICE")) lat_start(a + int64_t(t_pkt) + S(1.25));
+	if (!lng && level >= 1 && !SIGNUM_KNOB("MON_NO_LATTICE")) lat_start(a + int64_t(t_pkt) + S(1.25));
 	else lat_on_ = false;
 	return true;
 }
@@ -631,7 +632,7 @@ void P2Monitor::on_p3_acquire(int64_t cyc0)
 {
 	if (phase_ != P3DATA) return;
 	at(cyc0 + S(1.25 + 0.885 + 0.92), K_P3ACQ, cyc0 + S(1.25));
-	if (lat_on_ || rx_.n_ - last_dec_ < S(2.6) || std::getenv("MON_NO_ACQ")) { acq_left_ = 12; return; }
+	if (lat_on_ || rx_.n_ - last_dec_ < S(2.6) || SIGNUM_KNOB("MON_NO_ACQ")) { acq_left_ = 12; return; }
 	if (acq_left_-- <= 0) {                            // 15 s of nothing on any candidate: the QSO is over
 		if (acq_left_ == -1) { note("signal lost: end of the QSO"); reset(); }
 		return;
@@ -670,7 +671,7 @@ void P2Monitor::on_p3_acquire(int64_t cyc0)
 void P2Monitor::p3_decode_level(int lv, const std::vector<float> &x, double t0, double search_ms, bool mq, int &level, int &status, std::vector<uint8_t> &data, double &t_pkt)
 {
 	const double fs = rx_.cfg_.fs;
-	mq = mq && !std::getenv("MON_NO_MARQ");
+	mq = mq && !SIGNUM_KNOB("MON_NO_MARQ");
 	if (lv == 5) {
 		std::vector<std::complex<double>> dd;
 		const p3::RxPacket r = p3::finish_at(x.data(), long(x.size()), fs, p3::sync_at(x.data(), long(x.size()), fs, t0, search_ms), mq ? &dd : nullptr);

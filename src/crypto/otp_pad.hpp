@@ -29,6 +29,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "knobs.hpp"
 
 namespace signum {
 namespace otp {
@@ -38,8 +39,8 @@ namespace otp {
 inline std::string pads_root(const std::string &override_dir)
 {
 	if (!override_dir.empty()) return override_dir;
-	if (const char *e = std::getenv("SIGNUM_PAD_DIR")) if (*e) return e;
-	const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
+	if (const char *e = SIGNUM_KNOB("SIGNUM_PAD_DIR")) if (*e) return e;
+	const char *x = SIGNUM_KNOB("XDG_CONFIG_HOME"), *h = SIGNUM_KNOB("HOME");
 	return x && *x ? std::string(x) + "/signum/pads" : std::string(h ? h : ".") + "/.config/signum/pads";
 }
 

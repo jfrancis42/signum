@@ -43,6 +43,7 @@
 #include "../radio/ptt.hpp"
 
 #include <mutex>
+#include "knobs.hpp"
 
 namespace signum {
 namespace {
@@ -219,7 +220,7 @@ public:
 		c.on_audio([this](const int16_t *rxs, const int16_t *txs, size_t n) { audio(rxs, txs, n); });
 		// native chat (the Chat tab): histories under $XDG_STATE_HOME/signum/chat (or ~/.local/state/...).
 		{
-			const char *xs = std::getenv("XDG_STATE_HOME"), *h = std::getenv("HOME");
+			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
 			chat_.root = opt.chat_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/chat" : h ? std::string(h) + "/.local/state/signum/chat" : "chat") : opt.chat_dir;
 			chat_.on_event = [this](const std::string &kind, const std::string &json) {
 				ws.post("chat", "{\"type\":\"chat\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
@@ -230,7 +231,7 @@ public:
 		}
 		// file sync (the Sync tab): folders under $XDG_STATE_HOME/signum/sync (or ~/.local/state/...).
 		{
-			const char *xs = std::getenv("XDG_STATE_HOME"), *h = std::getenv("HOME");
+			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
 			sync_.root = opt.sync_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/sync" : h ? std::string(h) + "/.local/state/signum/sync" : "sync") : opt.sync_dir;
 			sync_.on_event = [this](const std::string &kind, const std::string &json) {
 				ws.post("sync", "{\"type\":\"sync\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
@@ -527,7 +528,7 @@ private:
 				rig_done_msg = "{\"type\":\"ic7300\",\"event\":\"done\",\"op\":" + jsonm::quote(op) + ",\"profile\":" + jsonm::quote(external ? "external" : "signum") + ",\"ok\":" + (ok ? "true" : "false") + extra + "}";
 				rig_done = true;
 			};
-			const char *root = std::getenv("SIGNUM_TEST_IC7300_ROOT");   // tests: a fake /dev + /sys tree
+			const char *root = SIGNUM_KNOB("SIGNUM_TEST_IC7300_ROOT");   // tests: a fake /dev + /sys tree
 			const auto all = ic::find(root ? root : "");
 			if (op == "power") {                         // RF POWER for a wanted P2/P3 peak (the model; never transmits)
 				const ic::Radio *r = nullptr;

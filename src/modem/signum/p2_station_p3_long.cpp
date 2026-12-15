@@ -3,6 +3,7 @@
 //
 // P2Station member functions, part 5 of 8 (split out of p2_station.hpp so they build in parallel).
 #include "p2_station.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -61,7 +62,7 @@ void P2Station::deliver(const uint8_t *info, int nbytes, int status)
 	{
 		const size_t base = rx_.size();
 		rx_ += rle_.feed(dec);
-		if (std::getenv("SIGNUM_SIDBG") && !dec.empty()) { bool h = false; for (char c : dec) if ((unsigned char)c == 0x1c) { h = true; break; } log("[sidbg] p3rx dec=" + std::to_string(dec.size()) + " has1c=" + (h ? "1" : "0") + " ext=" + std::to_string(rle_.si.ext_done.size())); }
+		if (SIGNUM_KNOB("SIGNUM_SIDBG") && !dec.empty()) { bool h = false; for (char c : dec) if ((unsigned char)c == 0x1c) { h = true; break; } log("[sidbg] p3rx dec=" + std::to_string(dec.size()) + " has1c=" + (h ? "1" : "0") + " ext=" + std::to_string(rle_.si.ext_done.size())); }
 		for (auto &e : rle_.si.ext_done) if (si_rx_.size() < 16) si_rx_.push_back({base + e.pos, std::move(e.body)});   // our 'X' SIs (host layer)
 		rle_.si.ext_done.clear();
 	}
@@ -119,7 +120,7 @@ void P2Station::tx_est_feed(double hz, const char *what)
 	if (tx_est_n_ == 0) { tx_est_ = hz; tx_est_n_ = 1; return; }
 	// one reading far from the average (a wrong unwrap, a noise hit) is not taken; four in a row are
 	if (std::fabs(hz - tx_est_) > 8.0 && ++tx_est_out_ < 4) {
-		if (debug_ && std::getenv("TX_FOLLOW_DEBUG")) log(std::string("tx follow: ") + what + " " + std::to_string(hz) + " Hz far from " + std::to_string(tx_est_) + ": not taken");
+		if (debug_ && SIGNUM_KNOB("TX_FOLLOW_DEBUG")) log(std::string("tx follow: ") + what + " " + std::to_string(hz) + " Hz far from " + std::to_string(tx_est_) + ": not taken");
 		return;
 	}
 	if (tx_est_out_ >= 4) tx_est_ = hz;
@@ -185,7 +186,7 @@ void P2Station::fsk_afc_add(int64_t a, int64_t b, const char *what)
 	// caller moves its transmit a little each cycle, so its readings agree and nothing changes.
 	// P1_AFC_SETUP_RESTART=0: averaged, as before.
 	{
-		static const bool on = [] { const char *e = std::getenv("P1_AFC_SETUP_RESTART"); return !e || std::atoi(e) != 0; }();
+		static const bool on = [] { const char *e = SIGNUM_KNOB("P1_AFC_SETUP_RESTART"); return !e || std::atoi(e) != 0; }();
 		if (on && !master_ && std::strcmp(what, "set-up packet") == 0 && fsk_afc_n_ >= 1 && fsk_afc_w_ > 0 && std::fabs(hz - fsk_afc_sum_ / fsk_afc_w_) > 8.0) {
 			log("fsk afc " + std::to_string(hz) + " Hz (set-up packet), " + std::to_string(fsk_afc_sum_ / fsk_afc_w_) + " Hz on the call: the caller moved its transmit; measuring afresh (fix 285)");
 			fsk_afc_n_ = 0; fsk_afc_sum_ = 0; fsk_afc_w_ = 0;
@@ -236,7 +237,7 @@ void P2Station::enter_psk_irs(int64_t expected_start)
 int P2Station::p3_search_us(bool ok) const
 {
 	if (ok) return p3_drift_on_ ? 2000 : 0;
-	static const bool widen_always = std::getenv("P3_WIDEN_ALWAYS") != nullptr;   // test: without the audio layer's word
+	static const bool widen_always = SIGNUM_KNOB("P3_WIDEN_ALWAYS") != nullptr;   // test: without the audio layer's word
 	if (!widen_always && (slip_hint_n_ < 0 || n_ - slip_hint_n_ > samples(kSlipHintS))) return 2000;
 	return std::min(kP3SearchMaxUs, 2000 + 5000 * std::max(0, misses_ - 1));
 }
@@ -277,7 +278,7 @@ void P2Station::schedule_p3_rx(int64_t next, bool ok)
 
 void P2Station::link_watch()
 {
-	static const bool off = std::getenv("P2_WATCHDOG_OFF") != nullptr;
+	static const bool off = SIGNUM_KNOB("P2_WATCHDOG_OFF") != nullptr;
 	if (off) return;
 	// GQTor suspends P1/P2/P3 and runs its own cadence + keepalive/failsafe, so there are no P3 looks to schedule.
 	// The P3 stall watchdog must NOT run here or it reads "no P3 look scheduled" as a dead link and disconnects —
@@ -448,10 +449,10 @@ auto P2Station::decode_p3_long_lv(int64_t slot, const std::vector<float> &x, int
 	}
 	const p3::LvSync sy = pre ? pre->s : p3::sync_level(lv, x.data(), long(x.size()), fs, base, 3.0);
 	const p3::Layout &L = p3::layout_long(lv);
-	const bool mq = lv == mq_lv && !std::getenv("P3_NO_MARQ");
+	const bool mq = lv == mq_lv && !SIGNUM_KNOB("P3_NO_MARQ");
 	// wide levels: both carrier maps tried (one demodulation); narrow: the sync's map
 	std::vector<std::complex<double>> d0, d1;
-	static const bool prof = std::getenv("P3_PROF") != nullptr;
+	static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;
 	const auto t0 = std::chrono::steady_clock::now();
 	const bool planned = !L.narrow && pre && pre->plan && pre->plan->ok && pre->plan->t0 == sy.t && pre->plan->df == 0 && pre->plan->lng && pre->plan->level == lv;
 	if (planned) {
@@ -465,7 +466,7 @@ auto P2Station::decode_p3_long_lv(int64_t slot, const std::vector<float> &x, int
 	// before: the same decodes, the other map's ready at once when the first fails (on the Raspberry
 	// Pi 4 a failed long SL6 decode with memory ARQ was four Viterbis in a row, 117 ms before the
 	// faster Viterbi). P3_LONG_PAR_OFF=1: one after the other, as before.
-	static const bool par_off = std::getenv("P3_LONG_PAR_OFF") != nullptr;
+	static const bool par_off = SIGNUM_KNOB("P3_LONG_PAR_OFF") != nullptr;
 	p3::LongRx rs[2];
 	const bool par2 = !par_off && !L.narrow && !d0.empty() && !d1.empty();
 	if (par2) par::parallel_for(2, [&](int oi) { const bool odd = oi ? !sy.odd : sy.odd; rs[oi] = long_decode_d(lv, odd ? d1 : d0); });
@@ -536,7 +537,7 @@ void P2Station::launch_p3_long_sync(int64_t slot)
 	const double fs = cfg_.fs, base = double(slot) + 0.8 * T_ - double(a);
 	p3l_early_ = P3LEarly{};
 	p3l_early_.slot = slot; p3l_early_.df = p3_rx_df_;
-	static const bool prof = std::getenv("P3_PROF") != nullptr;
+	static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;
 	const auto w0 = std::chrono::steady_clock::now();
 	for (int lv : p3_long_levels(slot)) {
 		if (lv < 2 || lv > 6) continue;
@@ -593,7 +594,7 @@ void P2Station::launch_p3_long(int64_t slot)
 	if (p3l_early_.slot == slot) es = std::move(p3l_early_);
 	p3l_early_ = P3LEarly{};
 	const bool es_use = es.slot == slot && es.df == p3_rx_df_;
-	static const bool prof = std::getenv("P3_PROF") != nullptr;
+	static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;
 	const auto w0 = std::chrono::steady_clock::now();
 	std::vector<std::shared_future<P3Long>> fin;
 	for (int lv : lvs) {
@@ -706,7 +707,7 @@ void P2Station::on_p3_long(int64_t exp)
 	// there), and both looks at the next slot. P3_R_FAIL_OLD=1: as before (silent).
 	const bool r_short_pending = !p3_rx_long_;
 	if (r_short_pending) {
-		static const bool r_fail_old = std::getenv("P3_R_FAIL_OLD") != nullptr;
+		static const bool r_fail_old = SIGNUM_KNOB("P3_R_FAIL_OLD") != nullptr;
 		if (!r.ok && r_fail_old) return;
 		if (r.ok) {
 			log("P3: R (short) not taken, the sender stayed on long packets");
@@ -735,7 +736,7 @@ void P2Station::on_p3_long(int64_t exp)
 	const int cnt = status & 3;
 	const bool fresh = p3_fresh(cnt, 10 + r.level, r.data.data(), int(r.data.size()));
 	rx_more_ = p3_rx_lots(status, r.level, true);
-	if ((status & 0x80) && !gqtor_switching_) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
+	if ((status & 0x80) && !gqtor_switching_) { if (SIGNUM_KNOB("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
 	if (fresh) {
 		repack_cand_ = cnt == last_rx_counter_; last_rx_counter_ = cnt; p3_note_rx(10 + r.level, r.data.data(), int(r.data.size()));
 		if ((status & 0x40) && !(status & 0x80)) must_break_in_ = true;   // fix 50

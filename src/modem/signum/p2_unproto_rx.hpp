@@ -22,6 +22,7 @@
 #include "p1_huffman.hpp"
 #include "p2_codec.hpp"
 #include "p3_unproto_rx.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -166,7 +167,7 @@ private:
 	// carried from the last good packet (both carrier orders, +-1 ms), then as before.
 	bool tref_ok_ = false, backfill_ = false;
 	double tref_lo_ = 0, tref_hi_ = 0, tref_b_ = 0;
-	static bool silence_old() { static const bool v = std::getenv("LISTEN_SILENCE_OLD") != nullptr; return v; }
+	static bool silence_old() { static const bool v = SIGNUM_KNOB("LISTEN_SILENCE_OLD") != nullptr; return v; }
 	static bool grid(uint64_t a, uint64_t b, int fs) { const double d = std::fabs(double(a) - double(b)) / fs; return std::fabs(d - 0.8875) < 0.03; }
 	bool off_grid(uint64_t b) const
 	{
@@ -224,7 +225,7 @@ private:
 		comb_next_ = s;
 		bool near = false;
 		for (uint64_t st : starts_) if ((st > s ? st - s : s - st) < uint64_t(0.04 * fs_)) near = true;
-		if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto comb: gap %.2f of the median, slot %.3f s%s\n", best / kCombGap / v[kCombBins / 2], double(s) / fs_, near ? " (a start near: decoded as that)" : "");
+		if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto comb: gap %.2f of the median, slot %.3f s%s\n", best / kCombGap / v[kCombBins / 2], double(s) / fs_, near ? " (a start near: decoded as that)" : "");
 		if (!near) decode_at(s, true);
 	}
 	void decode_at(uint64_t b, bool b0_start = false)
@@ -247,13 +248,13 @@ private:
 			tref_ok_ = true; tref_lo_ = x0 + tm.out_lo; tref_hi_ = x0 + tm.out_hi;
 			tref_b_ = tm.pred ? tref_b_ + std::round((double(b) - tref_b_) / P) * P : double(b);
 		}
-		if (std::getenv("UNPROTO_DEBUG") && tm.pred) std::fprintf(stderr, "unproto burst %.3f s: predicted timing %s\n", double(b) / fs_, tm.by_pred ? "decoded" : "failed");
+		if (SIGNUM_KNOB("UNPROTO_DEBUG") && tm.pred) std::fprintf(stderr, "unproto burst %.3f s: predicted timing %s\n", double(b) / fs_, tm.by_pred ? "decoded" : "failed");
 		if (!p.ok && !fail_cands_.empty() && grid(fail_at_, b, fs_)) {
 			p = unproto_combine(fail_cands_, cands);       // fix 148: with the failed copy before it
-			if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto burst %.3f s: two copies combined: %s\n", double(b) / fs_, p.ok ? "ok" : "no");
+			if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto burst %.3f s: two copies combined: %s\n", double(b) / fs_, p.ok ? "ok" : "no");
 		}
 		if (p.ok) fail_cands_.clear(); else { fail_cands_.swap(cands); fail_at_ = b; }
-		if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto burst %.3f s: %s level %d status %02x \"%s\"\n", double(b) / fs_, p.ok ? "ok" : "no", p.level, p.status, p.text.c_str());
+		if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto burst %.3f s: %s level %d status %02x \"%s\"\n", double(b) / fs_, p.ok ? "ok" : "no", p.level, p.status, p.text.c_str());
 		if (!p.ok) return;
 		// fix 239: the grid from any packet that decodes (CRC-valid), before it is confirmed: the
 		// slots after it are decoded, and those that decode confirm it (on gridk)
@@ -345,7 +346,7 @@ private:
 		const size_t off = size_t(0.05 * fs_);
 		std::vector<float> x(buf_.begin() + long(b - base_ - off), buf_.end());
 		const UnprotoPacket p = unproto_decode_long(x, fs_, off, lo_, hi_, lh_);
-		if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "long unproto burst %.3f s: %s level %d counter %d \"%s\"\n", double(b) / fs_, p.ok ? "ok" : "no", p.level, p.counter, p.text.c_str());
+		if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "long unproto burst %.3f s: %s level %d counter %d \"%s\"\n", double(b) / fs_, p.ok ? "ok" : "no", p.level, p.counter, p.text.c_str());
 		if (!p.ok) return;
 		dec_.push_back({b, p, false});
 		while (dec_.size() > 6) dec_.pop_front();
@@ -427,8 +428,8 @@ private:
 	// in every combination (2^K header + CRC checks). P1U_CHASE_ACQ / P1U_CHASE_GRID = K (0 = off).
 	static int chase_k(bool grid)
 	{
-		static const int a = std::getenv("P1U_CHASE_ACQ") ? std::atoi(std::getenv("P1U_CHASE_ACQ")) : 4;
-		static const int g = std::getenv("P1U_CHASE_GRID") ? std::atoi(std::getenv("P1U_CHASE_GRID")) : 6;
+		static const int a = SIGNUM_KNOB("P1U_CHASE_ACQ") ? std::atoi(SIGNUM_KNOB("P1U_CHASE_ACQ")) : 4;
+		static const int g = SIGNUM_KNOB("P1U_CHASE_GRID") ? std::atoi(SIGNUM_KNOB("P1U_CHASE_GRID")) : 6;
 		return grid ? g : a;
 	}
 	static bool chase(const std::vector<float> &soft, int nb, int baud, int K, bool inv, P1Packet &q)
@@ -452,7 +453,7 @@ private:
 	void add_cand(double t, int baud, const P1Packet &q)
 	{
 		for (const auto &e : pk_) if (std::fabs(e.t - t) < 0.02) return;
-		if (std::getenv("P1U_DEBUG")) std::fprintf(stderr, "p1u cand t %.3f baud %d status %02x\n", t, baud, q.status);
+		if (SIGNUM_KNOB("P1U_DEBUG")) std::fprintf(stderr, "p1u cand t %.3f baud %d status %02x\n", t, baud, q.status);
 		Pk e{t, baud, q.header, q.status, q.data_bits, {}, false};
 		std::memcpy(e.data, q.data, sizeof e.data);
 		auto it = pk_.begin(); while (it != pk_.end() && it->t < t) ++it;
@@ -529,7 +530,7 @@ private:
 					Pk e{tf, grid_baud_, q.header, q.status, q.data_bits, {}, true};
 					std::memcpy(e.data, q.data, sizeof e.data);
 					marq_ok_++;
-					if (std::getenv("P1U_DEBUG")) std::fprintf(stderr, "p1u memory ARQ t %.3f from %zu copies\n", tf, j + 1);
+					if (SIGNUM_KNOB("P1U_DEBUG")) std::fprintf(stderr, "p1u memory ARQ t %.3f from %zu copies\n", tf, j + 1);
 					take(e);
 					ok = true;
 				}
@@ -639,7 +640,7 @@ private:
 	P3UnprotoRx p3_;                                   // fix 256: P3 unproto (modes 30-41)
 	// The reference unit has no P3 unproto receiver (its standby prints nothing of U 30-41), so ours is an option,
 	// off by default (owner rule: defaults match the reference unit): P3U_RX=1 turns it on (Signum: --p3-unproto-rx).
-	static bool p3_off() { static const bool v = std::getenv("P3U_RX") == nullptr; return v; }
+	static bool p3_off() { static const bool v = SIGNUM_KNOB("P3U_RX") == nullptr; return v; }
 	uint64_t n_ = 0, owned_at_ = 0;
 	int owner_ = -1;
 	std::string text_;
@@ -647,7 +648,7 @@ private:
 	{
 		if (t.empty()) return;
 		if (owner_ >= 0 && owner_ != k && n_ - owned_at_ < uint64_t(8 * fs_)) {
-			if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto: receiver %d dropped \"%s\" (receiver %d owns)\n", k, t.c_str(), owner_);
+			if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto: receiver %d dropped \"%s\" (receiver %d owns)\n", k, t.c_str(), owner_);
 			return;
 		}
 		owner_ = k; owned_at_ = n_; text_ += t;

@@ -17,6 +17,7 @@
 
 #include "signum/p2_station.hpp"
 #include "gqtor_compact.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -469,7 +470,7 @@ void P2Station::gqtor_carry_txq()
 {
 	std::string rest = pending_used_ > 0 && size_t(pending_used_) <= txq_.size() ? txq_.substr(size_t(pending_used_)) : (pending_used_ > 0 ? std::string() : txq_);
 	rest += rle_tx_.flush();
-	if (std::getenv("SIGNUM_TXQDBG")) log("[txqdbg] carry-over: txq " + std::to_string(txq_.size()) + " pending_used " + std::to_string(pending_used_) + " rest " + std::to_string(rest.size()) + " head '" + dbg_esc(rest.substr(0, 40)) + "'");
+	if (SIGNUM_KNOB("SIGNUM_TXQDBG")) log("[txqdbg] carry-over: txq " + std::to_string(txq_.size()) + " pending_used " + std::to_string(pending_used_) + " rest " + std::to_string(rest.size()) + " head '" + dbg_esc(rest.substr(0, 40)) + "'");
 	txq_reset(); pending_used_ = 0;
 	// A D typed while the link was still P3 (want_qrt_) must follow the queue onto GQTor: P3 is suspended from here,
 	// so left in want_qrt_ it was never acted on and both ends kept the link up for ever (bench, 2026-12-10).

@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include "knobs.hpp"
 
 #ifdef __linux__
 #include <dirent.h>
@@ -58,7 +59,7 @@ public:
 		mode_ = m; n_ = 0; msg.clear(); denied_ = false;
 		if (m == OFF) return false;
 #ifdef __linux__
-		const char *env = std::getenv("SIGNUM_TEST_CPUFREQ_ROOT");
+		const char *env = SIGNUM_KNOB("SIGNUM_TEST_CPUFREQ_ROOT");
 		const std::string root = env && *env ? env : "/sys/devices/system/cpu/cpufreq";
 		std::vector<std::string> pols;
 		if (DIR *d = ::opendir(root.c_str())) {

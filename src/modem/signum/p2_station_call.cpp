@@ -3,13 +3,14 @@
 //
 // P2Station member functions, part 1 of 8 (split out of p2_station.hpp so they build in parallel).
 #include "p2_station.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
 P2Station::P2Station(const P2Config &c)
 	: cfg_(c), disc_(c.fs, (c.tone_lo + c.tone_hi) / 2, c.tone_hi - c.tone_lo)
 {
-	if (std::getenv("P2_DEBUG")) debug_ = true;    // test: the debug log lines
+	if (SIGNUM_KNOB("P2_DEBUG")) debug_ = true;    // test: the debug log lines
 	raw_.assign(kRing, 0.0f);                  // the larger ring first (esp32/: it needs the largest free block)
 	if (cfg_.rx_mute_delay > 0) ptt_hist_.assign(kRing, 0);   // fix 243
 	ps_hi_.assign(size_t(0.6 * cfg_.fs) + 2, 0.0); ps_lo_.assign(size_t(0.6 * cfg_.fs) + 2, 0.0);   // the answer search's running sums (p1_tone_sums)
@@ -66,10 +67,10 @@ void P2Station::connect_p1(const std::string &call)
 void P2Station::send_text(const std::string &t)
 {
 	pstats_.tx_text += t.size();
-	if (std::getenv("SIGNUM_TXQDBG") && (pstats_.tx_text / 5000 != (pstats_.tx_text - t.size()) / 5000 || pstats_.tx_text <= t.size()))
+	if (SIGNUM_KNOB("SIGNUM_TXQDBG") && (pstats_.tx_text / 5000 != (pstats_.tx_text - t.size()) / 5000 || pstats_.tx_text <= t.size()))
 		log("[txqdbg] host text total " + std::to_string(pstats_.tx_text) + " (+" + std::to_string(t.size()) + ", state " + std::to_string(int(state_)) + ", txq " + std::to_string(txq_.size()) + "): '" + dbg_esc(t.substr(0, 30)) + "'");
 	if (gqtor_active_) {   // GQTor carries the host text when engaged
-		if (std::getenv("SIGNUM_TXQDBG")) { static size_t dn = 0; if (dn < 3 || (pstats_.tx_text / 1000) != ((pstats_.tx_text - t.size()) / 1000)) { dn++; log("[txqdbg] host text to GQTor: +" + std::to_string(t.size()) + " (total host " + std::to_string(pstats_.tx_text) + ") '" + dbg_esc(t.substr(0, 30)) + "'"); } }
+		if (SIGNUM_KNOB("SIGNUM_TXQDBG")) { static size_t dn = 0; if (dn < 3 || (pstats_.tx_text / 1000) != ((pstats_.tx_text - t.size()) / 1000)) { dn++; log("[txqdbg] host text to GQTor: +" + std::to_string(t.size()) + " (total host " + std::to_string(pstats_.tx_text) + ") '" + dbg_esc(t.substr(0, 30)) + "'"); } }
 		// The same run-length-coded stream as P3 (rle_tx_), flushed at once: an idle GQTor link would otherwise
 		// hold the last run forever, and its deflate layer compresses runs anyway.
 		gqtor_plain_ += rle_tx_.feed(t);
@@ -361,13 +362,13 @@ std::vector<uint8_t> P2Station::call200(const std::string &call)
 	// air had 0x00 there (off-air recording, 2026-10-15); with 'T' ours was
 	// never answered. Only callees shorter than 5 characters expose it.
 	std::vector<uint8_t> v(8, 0);
-	if (std::getenv("P1_CALL_BAD200")) { v.assign(6, 0x5A); return v; }   // test: a 200 Bd part that grades badly (callee answers CS4)
+	if (SIGNUM_KNOB("P1_CALL_BAD200")) { v.assign(6, 0x5A); return v; }   // test: a 200 Bd part that grades badly (callee answers CS4)
 	for (size_t i = 0; i < call.size() && i < 8; i++) v[i] = uint8_t(call[i]);
 	if (call.size() < 8) v[call.size()] = 0;
 	v.resize(6);
 	// test (fix 180's grading measured on the reference unit): P1_CALL_FLIP200="i,j,..." flips those
 	// bits (0 = LSB of the first byte) of our call's 200 Bd part
-	if (const char *e = std::getenv("P1_CALL_FLIP200"))
+	if (const char *e = SIGNUM_KNOB("P1_CALL_FLIP200"))
 		for (const char *q = e; *q; ) { const int b = std::atoi(q); if (b >= 0 && b < 48) v[size_t(b / 8)] ^= uint8_t(1 << (b % 8)); const char *c = std::strchr(q, ','); if (!c) break; q = c + 1; }
 	return v;
 }
@@ -419,7 +420,7 @@ void P2Station::queue_fsk(int64_t first, const std::vector<std::pair<int, std::v
 void P2Station::queue_accept(int64_t first, uint16_t code)
 {
 	queue_fsk(first, {{100, code_bits(code)}});
-	const char *e = std::getenv(code == p3::kP3Accept ? "P3_TEST_ACCEPT_MUTE" : "P2_TEST_ACCEPT_MUTE");
+	const char *e = (code == p3::kP3Accept ? SIGNUM_KNOB("P3_TEST_ACCEPT_MUTE") : SIGNUM_KNOB("P2_TEST_ACCEPT_MUTE"));
 	static int n = 0;
 	if (e && n++ < std::atoi(e)) { std::fill(tx_.back().audio.begin(), tx_.back().audio.end(), 0.0f); log("test: our accept muted"); }
 }
@@ -449,7 +450,7 @@ void P2Station::send_p1_setup(int64_t first)
 	// Test hook: P1_TEST_SETUP_TEXT=hex: this text after the call in the set-up
 	// packet, escaped as the stream (as the reference unit sends the first text it has queued; our queue is
 	// not taken from here).
-	if (const char *e = std::getenv("P1_TEST_SETUP_TEXT")) {
+	if (const char *e = SIGNUM_KNOB("P1_TEST_SETUP_TEXT")) {
 		std::string x;
 		for (size_t i = 0; e[i] && e[i + 1]; i += 2) { char h[3] = {e[i], e[i + 1], 0}; x += char(std::strtol(h, nullptr, 16)); }
 		t += text::rle_escape(x);
@@ -464,7 +465,7 @@ void P2Station::send_p1_setup(int64_t first)
 	const uint16_t crc = crc16_ccitt_reflected(pkt + 1, size_t(nd + 1));
 	pkt[2 + nd] = uint8_t(crc);
 	pkt[3 + nd] = uint8_t(crc >> 8);
-	if (std::getenv("P1_SETUP_BAD200") && !p1_slow_) pkt[2 + nd] ^= 0x5A;   // test: a 200 Bd set-up packet that fails its CRC
+	if (SIGNUM_KNOB("P1_SETUP_BAD200") && !p1_slow_) pkt[2 + nd] ^= 0x5A;   // test: a 200 Bd set-up packet that fails its CRC
 	std::vector<uint8_t> bits;
 	push_bits(bits, pkt, (nd + 4) * 8);
 	queue_fsk(first, {{p1_slow_ ? 100 : 200, bits}});
@@ -504,7 +505,7 @@ void P2Station::acquire_call_at()
 	for (int inv = 0; inv < 2; inv++) {
 		bits_at(t, 100, 72, inv, bits);
 		pack(bits, 72, bytes);
-		if (std::getenv("P1_CALL_DUMP") && bytes[0] == 0x55 && n_ - last_call_dump_ > samples(0.5)) {   // test: what a call frame carries
+		if (SIGNUM_KNOB("P1_CALL_DUMP") && bytes[0] == 0x55 && n_ - last_call_dump_ > samples(0.5)) {   // test: what a call frame carries
 			uint8_t b2[48], by2[6];
 			bits_at(t + 72 * 96.0, 200, 48, inv, b2);
 			pack(b2, 48, by2);
@@ -530,7 +531,7 @@ void P2Station::acquire_call_at()
 		t = (lo + hi) / 2.0;
 		// P1_TEST_CALL_CENTRE_SHIFT=S: test, the 100 Bd span's centre moved S samples (-48: the bench's
 		// p1-404/504 calls, read 5 ms early; fix 234).
-		if (const char *e = std::getenv("P1_TEST_CALL_CENTRE_SHIFT")) t += std::atof(e);
+		if (const char *e = SIGNUM_KNOB("P1_TEST_CALL_CENTRE_SHIFT")) t += std::atof(e);
 		if (const int ta = test_call_answer(); ta != 1) {
 			log("call received: test answer " + std::to_string(ta));
 			if (ta == 2 || ta == 4) queue_fsk(int64_t(t) + samples(kP1Reply - cfg_.rt_latency_s + test_call_answer_s()), {{100, code_bits(ta == 2 ? p2arq::kP1Cs2 : p2arq::kP1Cs4)}});
@@ -563,7 +564,7 @@ void P2Station::acquire_call_at()
 			// P1_TEST_CALL200_SHIFT=S: test, the 200 Bd part's nominal position moved S samples (-48: the
 			// bench's one-bit-early read) before the alignment.
 			double call_corr = 0;
-			double t2 = t + 72 * 96.0 + (std::getenv("P1_TEST_CALL200_SHIFT") ? std::atof(std::getenv("P1_TEST_CALL200_SHIFT")) : 0.0);
+			double t2 = t + 72 * 96.0 + (SIGNUM_KNOB("P1_TEST_CALL200_SHIFT") ? std::atof(SIGNUM_KNOB("P1_TEST_CALL200_SHIFT")) : 0.0);
 			double best = -1e300, bt = t2;
 			for (int d = -60; d <= 60; d += 2) {
 				double c = 0;
@@ -603,9 +604,9 @@ void P2Station::acquire_call_at()
 			// Fix 227: the reference unit's grade has a second part: a call whose 100 Bd part it reads only
 			// narrowly gets CS4 however the 200 Bd part reads. Our span (hi - lo, samples of
 			// our integrating detector) stands in for it; P1_CALL_SPAN_MIN=N: the threshold (0: off).
-			static const int kSpanMin = std::getenv("P1_CALL_SPAN_MIN") ? std::atoi(std::getenv("P1_CALL_SPAN_MIN")) : 30;
+			static const int kSpanMin = SIGNUM_KNOB("P1_CALL_SPAN_MIN") ? std::atoi(SIGNUM_KNOB("P1_CALL_SPAN_MIN")) : 30;
 			const bool span_ok = hi - lo >= kSpanMin;
-			p1_slow_ = callee_cs4() && (!ok200 || !span_ok || std::getenv("P2_CALLEE_FORCE_CS4"));
+			p1_slow_ = callee_cs4() && (!ok200 || !span_ok || SIGNUM_KNOB("P2_CALLEE_FORCE_CS4"));
 			if (debug_) { char hx[32]; std::snprintf(hx, sizeof hx, "%02x%02x%02x%02x%02x%02x", by2[0], by2[1], by2[2], by2[3], by2[4], by2[5]); log(std::string("call 200 Bd part ") + hx + (ok200 ? " read" : " not read") + ", 100 Bd span " + std::to_string(hi - lo) + (span_ok ? "" : " (narrow)")); }
 		}
 		log(std::string(lp ? "call received (long path)" : "call received") + (p1_slow_ ? ", its 200 Bd part not read: CS4, link at 100 Bd" : "") + (p1_df_ != 0 ? " (" + std::to_string(int(p1_df_)) + " Hz grid)" : std::string()));
@@ -669,7 +670,7 @@ void P2Station::on_p1_packet(int64_t exp)
 	const int baud = p1_slow_ ? 100 : 200, nb = p1_slow_ ? 96 : 192, nd = p1_slow_ ? 8 : 20;
 	int64_t t = 0;
 	// Fix 227b test hook: P1_TEST_SETUP_MISS=N takes the first N set-up packets as not read.
-	static int test_miss = std::getenv("P1_TEST_SETUP_MISS") ? std::atoi(std::getenv("P1_TEST_SETUP_MISS")) : 0;
+	static int test_miss = SIGNUM_KNOB("P1_TEST_SETUP_MISS") ? std::atoi(SIGNUM_KNOB("P1_TEST_SETUP_MISS")) : 0;
 	const bool test_skip = test_miss > 0 && (test_miss--, log("test: set-up packet taken as not read"), true);
 	if (!test_skip && p1_setup_scan(exp, baud, nb, nd, t, bytes)) {
 		bytes[21] = bytes[1 + nd];
@@ -678,7 +679,7 @@ void P2Station::on_p1_packet(int64_t exp)
 		// link, 600 of 600 characters) and our P3 accept [bb-emu] (the clean side saw its P2
 		// accept refused, bb-clean P1-16; not here). P2_CALLEE_CS4_P1=1: a P1 link
 		// instead, unless P3 (the clean side's rule).
-		const bool slow_p2 = p1_slow_ && !(cfg_.allow_p3 && (bytes[21] & 0x20)) && std::getenv("P2_CALLEE_CS4_P1");
+		const bool slow_p2 = p1_slow_ && !(cfg_.allow_p3 && (bytes[21] & 0x20)) && SIGNUM_KNOB("P2_CALLEE_CS4_P1");
 		if (!(bytes[21] & 0x10) || cfg_.p1_only || slow_p2) {
 			// TODO O: a P1 link (the caller offers no P2, or we
 			// are at MYLevel 1). The P1 station takes over: as if it had
@@ -714,7 +715,7 @@ void P2Station::on_p1_packet(int64_t exp)
 		// P1_SETUP_TEXT_RAW=1: raw, as before (test).
 		const std::string first = cr == std::string::npos ? std::string() : body.substr(cr + 1);
 		auto deliver_first = [&]() {
-			static const bool raw = std::getenv("P1_SETUP_TEXT_RAW") != nullptr;
+			static const bool raw = SIGNUM_KNOB("P1_SETUP_TEXT_RAW") != nullptr;
 			if (raw) { rx_ += first; return; }
 			const size_t base = rx_.size();
 			rx_ += rle_.feed(first);
@@ -792,7 +793,7 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 	// fades 2+ of the 12 bits of nearly every answer: 20 set-up packets in a row read score 0, 26 s lost.
 	// A/B (16 seeds x -100/0/+100 Hz, polar flutter 25 dB): mean connect 33.2 -> 21.8 s, faster on 34/48;
 	// NVIS 25 17.5 -> 6.3 s, noisy urban 25 32.1 -> 21.2 s; clean 14 unchanged (8 seeds each).
-	static const int su_weak = std::getenv("P1_SU_WEAK") ? std::max(1, std::atoi(std::getenv("P1_SU_WEAK"))) : 3;
+	static const int su_weak = SIGNUM_KNOB("P1_SU_WEAK") ? std::max(1, std::atoi(SIGNUM_KNOB("P1_SU_WEAK"))) : 3;
 	double sc = late_hit ? 1.0 : find_p1_code(ref + samples(0.90), ref + samples(1.35), want, code, at, which == 1 ? su_weak : 1);
 	// Fix 185: no answer read on the nominal tones while calling: the offset grid (as acquire_call).
 	if (!late_hit && which == 0 && sc < 0.95 && fsk_afc_w_ == 0 && p1_df_ == 0) {
@@ -888,7 +889,7 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 	// P2- / P3-accepts taken as nothing heard (the set-up packet goes again), to see what a
 	// callee does when its accept is lost.
 	if (code == p3::kP3Accept || code == p2arq::kP2Accept) {
-		const char *e = std::getenv(code == p3::kP3Accept ? "P3_TEST_ACCEPT_MISS" : "P2_TEST_ACCEPT_MISS");
+		const char *e = (code == p3::kP3Accept ? SIGNUM_KNOB("P3_TEST_ACCEPT_MISS") : SIGNUM_KNOB("P2_TEST_ACCEPT_MISS"));
 		static int n = 0;
 		if (e && n++ < std::atoi(e)) { log("test: accept ignored"); code = 0; }
 	}

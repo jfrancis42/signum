@@ -64,6 +64,7 @@
 #include "otp_pad.hpp"
 #include "otp_session.hpp"
 #include "json_mini.hpp"
+#include "knobs.hpp"
 
 namespace signum::crypto {
 
@@ -208,8 +209,8 @@ public:
 	~LinkCrypto() { worker_stop(); }
 	LinkCrypto(KeyStore &ks, CryptoConfig &cfg) : ks_(ks), cfg_(cfg)
 	{
-		if (const char *e = std::getenv("SIGNUM_CRYPTO_REKEY_EVERY")) rekey_every_ = std::max<uint64_t>(1, std::strtoull(e, nullptr, 10));
-		if (const char *e = std::getenv("SIGNUM_CRYPTO_TEST_FAIL")) test_fail_ = e;   // tests: "rekey", "nomem"
+		if (const char *e = SIGNUM_KNOB("SIGNUM_CRYPTO_REKEY_EVERY")) rekey_every_ = std::max<uint64_t>(1, std::strtoull(e, nullptr, 10));
+		if (const char *e = SIGNUM_KNOB("SIGNUM_CRYPTO_TEST_FAIL")) test_fail_ = e;   // tests: "rekey", "nomem"
 	}
 
 	State state() const { return st_; }

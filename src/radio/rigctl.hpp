@@ -50,6 +50,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "knobs.hpp"
 
 namespace radio {
 
@@ -575,7 +576,7 @@ private:
 					q = civ_cmd(body, 6);
 				}
 				if (!(ok = cmd(fd, q, L, rp))) break;
-				if (std::getenv("RIG_DEBUG")) std::fprintf(stderr, "[rig] %s -> RPRT %d\n", q.c_str(), rp);
+				if (SIGNUM_KNOB("RIG_DEBUG")) std::fprintf(stderr, "[rig] %s -> RPRT %d\n", q.c_str(), rp);
 				if (rp != 0) set_error(q.substr(1) + ": rigctld error " + std::to_string(rp));
 			}
 			RigState n; { std::lock_guard<std::mutex> g(m_); n = st_; }

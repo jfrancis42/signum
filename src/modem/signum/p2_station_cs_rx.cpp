@@ -4,6 +4,7 @@
 // P2Station member functions, part 7 of 8 (split out of p2_station.hpp so they build in parallel).
 #include <cstring>
 #include "p2_station.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -80,7 +81,7 @@ void P2Station::cs_track(const ReplyRx &r, bool soft)
 	const double dt = st - double(r.exp), lead = std::min(c[0], c[1]) - st, stag = std::fabs(c[1] - c[0]);
 	const int sw = c[1] < c[0] ? 1 : 0;
 	const bool off = T.ok && (std::fabs(dt - T.dt) > 0.6 * T_ || std::fabs(stag - T.stag) > 0.3 * T_);
-	if (std::getenv("P2_CSTRACK_LOG")) log("cs track " + std::to_string(r.trk) + (soft ? " soft" : " hard") + ": dt " + std::to_string(dt / cfg_.fs * 1e3) + " ms (track " +
+	if (SIGNUM_KNOB("P2_CSTRACK_LOG")) log("cs track " + std::to_string(r.trk) + (soft ? " soft" : " hard") + ": dt " + std::to_string(dt / cfg_.fs * 1e3) + " ms (track " +
 	                                       std::to_string(T.dt / cfg_.fs * 1e3) + "), lead " + std::to_string(lead / cfg_.fs * 1e3) + ", stag " + std::to_string(stag / cfg_.fs * 1e3) +
 	                                       (r.tracked_look ? " tracked" : "") + (off ? " OFF" : ""));
 	const bool turn = T.turn_new;
@@ -172,7 +173,7 @@ auto P2Station::classify_reply(int64_t exp, bool want_bk, const Snap *sp, double
 							if (v > sb) { if (sc != c) s2 = sb; sb = v; sc = c; } else if (v > s2 && c != sc) s2 = v;
 						}
 					}
-					static const double xs = std::getenv("P2_CROSS_SOFT") ? std::atof(std::getenv("P2_CROSS_SOFT")) : 0.55, xm = std::getenv("P2_CROSS_MARGIN") ? std::atof(std::getenv("P2_CROSS_MARGIN")) : 0.30, xh = std::getenv("P2_CROSS_HARD") ? std::atof(std::getenv("P2_CROSS_HARD")) : 0.8;
+					static const double xs = SIGNUM_KNOB("P2_CROSS_SOFT") ? std::atof(SIGNUM_KNOB("P2_CROSS_SOFT")) : 0.55, xm = SIGNUM_KNOB("P2_CROSS_MARGIN") ? std::atof(SIGNUM_KNOB("P2_CROSS_MARGIN")) : 0.30, xh = SIGNUM_KNOB("P2_CROSS_HARD") ? std::atof(SIGNUM_KNOB("P2_CROSS_HARD")) : 0.8;
 					const int other = hs >= xh ? hc : (sb >= xs && sb - s2 >= xm ? sc : -1);
 					if (other >= 0 && other != r.soft_cs) { r.cross_cs = other; return r; }
 				}
@@ -243,14 +244,14 @@ auto P2Station::classify_reply(int64_t exp, bool want_bk, const Snap *sp, double
 	// that leaves the carriers' first pulses within a pulse of each other, and such a reading is
 	// taken from 0.9 up (and only over a weaker one). P2 only. P2_CS_SLACK=N (0 or 1: off),
 	// P2_CS_WIDE_MIN (0.9).
-	static const int cs_slack = std::getenv("P2_CS_SLACK") ? std::atoi(std::getenv("P2_CS_SLACK")) : 4;
-	static const double wide_min = std::getenv("P2_CS_WIDE_MIN") ? std::atof(std::getenv("P2_CS_WIDE_MIN")) : 0.9;
+	static const int cs_slack = SIGNUM_KNOB("P2_CS_SLACK") ? std::atoi(SIGNUM_KNOB("P2_CS_SLACK")) : 4;
+	static const double wide_min = SIGNUM_KNOB("P2_CS_WIDE_MIN") ? std::atof(SIGNUM_KNOB("P2_CS_WIDE_MIN")) : 0.9;
 	// Fix 265: P3 too. On the air the reference unit's control signal answering our break-in (the first after
 	// its own sending) read "cs - 0.64" in 8 of 9 P-answer cases (s2s-pcall a.2: the two carriers' first pulses
 	// found 25 ms apart, the high one in the lead-in): its T was missed twice, the unit's next P ("one level
 	// lower, again") was then taken for "send at SL1", and the link stalled with T every cycle (TODO ff, fix 265).
 	// The same audio re-aligned by k pulses reads T 1.000 / 0.99. P3_CS_SLACK_OLD=1: P2 only, as before.
-	static const bool p3_slack = !std::getenv("P3_CS_SLACK_OLD");
+	static const bool p3_slack = !SIGNUM_KNOB("P3_CS_SLACK_OLD");
 	if ((!p3_ || p3_slack) && cs_slack >= 2 && r.score < 0.8 && !cs_soft_ok(r)) {
 		const double lag = std::fabs(d0.c[1] - d0.c[0]) / T_;   // the later carrier's first pulse after the earlier one's
 		const ReplyRx keep = r;
@@ -439,7 +440,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		}
 		// Test: P2_TEST_BK_MISS=N: the first N answers to our break-ins taken as nothing heard
 		// (the break-in acknowledged only on the N+1-th try, as on the bench 2026-11-10).
-		static int bk_miss = std::getenv("P2_TEST_BK_MISS") ? std::atoi(std::getenv("P2_TEST_BK_MISS")) : 0;
+		static int bk_miss = SIGNUM_KNOB("P2_TEST_BK_MISS") ? std::atoi(SIGNUM_KNOB("P2_TEST_BK_MISS")) : 0;
 		if (bk_miss > 0 && cs != p2arq::CS_NONE) { bk_miss--; log(std::string("test: answer ") + p2arq::kCsName[cs] + " to our break-in taken as nothing heard"); cs = p2arq::CS_NONE; }
 		// the front panel's far-end lamps (measurement only): P takes the break-in, Q / T ask again, T lower
 		far_set(cs == p2arq::CS_P ? FAR_OK : cs == p2arq::CS_T ? FAR_REPEAT | (level_ > 1 ? FAR_SLOWER : 0) : cs == p2arq::CS_NONE ? 0 : FAR_REPEAT);
@@ -455,7 +456,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 			if (!master_ && !p3_) { const int64_t d = bk_data_shift(); next_start_ += d; grid_ += d; }   // fix 201
 			log("break-in acknowledged, now sending");
 			build_packet(true);
-		} else if ((cs == p2arq::CS_Q || cs == p2arq::CS_T) && !master_ && !p3_ && !std::getenv("P2_TEST_BK_REPEAT")) {
+		} else if ((cs == p2arq::CS_Q || cs == p2arq::CS_T) && !master_ && !p3_ && !SIGNUM_KNOB("P2_TEST_BK_REPEAT")) {
 			// Fix 215: Q (or T) to our break-in: the caller has taken it and its data did not decode
 			// (the reference unit: Q until the break-in's data, counter 0, has come in; then P;
 			// fix 201). It now reads us as its sender, in the window of our packets
@@ -503,9 +504,9 @@ void P2Station::on_reply(int64_t ref, int arg)
 		// Test hook (fix 270): P3_TEST_BK_EARLY_MS=x: the first P3_TEST_BK_EARLY_N (1) peer break-ins we take
 		// are read x ms early, as the weak tracked readings on the air (u5-4, u5-5: 15-20 ms): our answer goes
 		// that much early and our receive lattice is that much off.
-		if (const char *e = std::getenv("P3_TEST_BK_EARLY_MS")) {
+		if (const char *e = SIGNUM_KNOB("P3_TEST_BK_EARLY_MS")) {
 			static int n = 0;
-			const int nmax = std::getenv("P3_TEST_BK_EARLY_N") ? std::atoi(std::getenv("P3_TEST_BK_EARLY_N")) : 1;
+			const int nmax = SIGNUM_KNOB("P3_TEST_BK_EARLY_N") ? std::atoi(SIGNUM_KNOB("P3_TEST_BK_EARLY_N")) : 1;
 			if (n++ < nmax) { start -= std::atof(e) * cfg_.fs / 1000.0; log("test: break-in read " + std::string(e) + " ms early"); }
 		}
 		take_p3_bk(start);
@@ -518,7 +519,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 	cs = test_csfault(cs);
 	// Test hook (fix 284): P3_TEST_R_DEAF=N, our P3 sender takes the first N R's it reads as nothing heard (the
 	// receiver's R lost: we repeat the packet), to see what the receiver answers next.
-	static int r_deaf = std::getenv("P3_TEST_R_DEAF") ? std::atoi(std::getenv("P3_TEST_R_DEAF")) : 0;
+	static int r_deaf = SIGNUM_KNOB("P3_TEST_R_DEAF") ? std::atoi(SIGNUM_KNOB("P3_TEST_R_DEAF")) : 0;
 	if (r_deaf > 0 && p3_ && cs == p2arq::CS_R) { r_deaf--; log("test: R read as nothing heard"); cs = p2arq::CS_NONE; }
 	next_start_ = ref + samples(kind == 1 ? lcyc_s() : cyc_s());
 	// Long cycle: the receiver keeps its own 3.75 s grid (slightly fast
@@ -596,7 +597,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 			// is at a lower level. Repeating SL5 for ever on T (on air s2s-pcall e.3: 80 cycles, link lost)
 			// never met it. So the 5th T in a row lowers us one level, as the T rule below then goes on.
 			// P3_ANS_T_OLD=1: the answer's letter always a repeat request.
-			static const bool ans_old = std::getenv("P3_ANS_T_OLD") != nullptr;
+			static const bool ans_old = SIGNUM_KNOB("P3_ANS_T_OLD") != nullptr;
 			if (!ans_old && cs == p2arq::CS_T && ++p3_ans_rep_ >= kP3TDown && lv > 1) {
 				p3_ans_cs_ = -1; p3_ans_rep_ = 0;
 				p3_up_fails_ = -1; p3_clean_run_ = 0;
@@ -670,7 +671,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		// unit sender reads its answers, so it never has to guess: repeating SL4
 		// for ever met the receiver's P 71 times (on air 2026-11-23 17:44, 80 m, link 22) until the timeout.
 		// P3_BK_GUESS_OLD=1: the old way (the guessed level kept).
-		static const bool guess_old = std::getenv("P3_BK_GUESS_OLD") != nullptr;
+		static const bool guess_old = SIGNUM_KNOB("P3_BK_GUESS_OLD") != nullptr;
 		if (p3_guess_rep_ >= 0 && cs == p2arq::CS_P && !after_s && lv > 1 && !guess_old && ++p3_guess_rep_ >= kP3TDown) {
 			const int from = lv;
 			p3_guess_rep_ = -1; p3_up_fails_ = -1; p3_t_run_ = 0;
@@ -739,7 +740,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 	}
 	r_pending_ = cs == p2arq::CS_R; r_run_ = 0;     // a switch of packet length is pending until a plain ack
 	if (cs == p2arq::CS_R && !p3_) { long_ = !long_ && long_ok(level_); log(long_ ? "long packets" : "short packets"); }
-	if (cs == p2arq::CS_R && p3_ && !std::getenv("P3_NO_LONG")) {   // P3: R = toggle long-cycle packets (the protocol description 4.1)
+	if (cs == p2arq::CS_R && p3_ && !SIGNUM_KNOB("P3_NO_LONG")) {   // P3: R = toggle long-cycle packets (the protocol description 4.1)
 		p3_long_ = !p3_long_ && p3::long_payload(p3_level_) > 0;
 		log(std::string("P3: ") + (p3_long_ ? "long" : "short") + " packets at SL" + std::to_string(p3_level_));
 	}

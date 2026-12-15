@@ -3,12 +3,13 @@
 //
 // P2Station member functions, part 6 of 8 (split out of p2_station.hpp so they build in parallel).
 #include "p2_station.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
 double P2Station::cs_ref_s() const
 {
-	static const double bias = std::getenv("P2_CS_BIAS_MS") ? std::atof(std::getenv("P2_CS_BIAS_MS")) / 1000.0 : kP2CsBias;
+	static const double bias = SIGNUM_KNOB("P2_CS_BIAS_MS") ? std::atof(SIGNUM_KNOB("P2_CS_BIAS_MS")) / 1000.0 : kP2CsBias;
 	if (master_ || p3_) return 0.0;
 	return bias - (double(cfg_.rt_latency_s) + double(cfg_.reply_adjust_s));
 }
@@ -28,7 +29,7 @@ int64_t P2Station::test_cs_shift() const
 {
 	static std::vector<std::pair<double, double>> v = [] {
 		std::vector<std::pair<double, double>> r;
-		if (const char *e = std::getenv("P2_TEST_CS_SHIFT"))
+		if (const char *e = SIGNUM_KNOB("P2_TEST_CS_SHIFT"))
 			for (const char *p = e; p && *p; p = std::strchr(p, ',') ? std::strchr(p, ',') + 1 : nullptr) {
 				double a, b; if (std::sscanf(p, "%lf:%lf", &a, &b) == 2) r.push_back({a, b / 1000.0});
 			}
@@ -41,7 +42,7 @@ int64_t P2Station::test_cs_shift() const
 
 void P2Station::p2_hunt_update(bool ok, bool new_info)
 {
-	static const bool off = std::getenv("P2_NO_HUNT") != nullptr;
+	static const bool off = SIGNUM_KNOB("P2_NO_HUNT") != nullptr;
 	if (off) return;
 	// fix 208
 	fail_hist_ = ((fail_hist_ << 1) | (ok ? 0u : 1u)) & 0xffu;
@@ -97,9 +98,9 @@ void P2Station::p2_tone_anchor()
 {
 	// test hook: P2_TEST_SKIP_TOGGLE=T: once, at the first answer after T s, our toggle one step off
 	// (as a cycle in which we sent nothing); the anchor below must undo it
-	static double skip_at = std::getenv("P2_TEST_SKIP_TOGGLE") ? std::atof(std::getenv("P2_TEST_SKIP_TOGGLE")) : -1;
+	static double skip_at = SIGNUM_KNOB("P2_TEST_SKIP_TOGGLE") ? std::atof(SIGNUM_KNOB("P2_TEST_SKIP_TOGGLE")) : -1;
 	if (skip_at >= 0 && double(n_) / cfg_.fs >= skip_at) { skip_at = -1; psk_swap_ = !psk_swap_; if (debug_) log("P2: test: toggle skipped"); }
-	static const double slip_at = std::getenv("P2_TEST_TONE_SLIP") ? std::atof(std::getenv("P2_TEST_TONE_SLIP")) : -1;
+	static const double slip_at = SIGNUM_KNOB("P2_TEST_TONE_SLIP") ? std::atof(SIGNUM_KNOB("P2_TEST_TONE_SLIP")) : -1;
 	const bool want_slip = slip_at >= 0 && double(n_) / cfg_.fs >= slip_at;
 	if (ans_swap_ < 0) return;
 	const bool want = (ans_swap_ != 0) != master_;  // called: same carrier; caller: the other
@@ -147,7 +148,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		const bool qrt_bk = qrt_bk_now();
 		// Test hook (fix 274): break in on the short packet that completes our R back to short packets,
 		// when text is waiting (as on the air 2026-11-20 18:24): the switch's pending flag then outlives it.
-		static const bool bk_at_r = std::getenv("P3_TEST_BK_AT_R") != nullptr;
+		static const bool bk_at_r = SIGNUM_KNOB("P3_TEST_BK_AT_R") != nullptr;
 		if (bk_at_r && ok && new_info && !was_long && p3_r_pending_ && !p3_rx_long_ && !txq_.empty() && !bk_req_) { bk_req_ = true; log("test: break-in on the packet completing our R"); }
 		if (ok && !qrt_rx_ && ((must_break_in_ && !qrt_hold_on_over()) || bk_req_ || auto_break_in() || qrt_bk)) {
 			must_break_in_ = false;
@@ -164,8 +165,8 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			return;
 		}
 		int cs;
-		static int forced_t = std::getenv("P3_DATA_T") ? std::atoi(std::getenv("P3_DATA_T")) : 0;   // experiment hook
-		static int forced_s = std::getenv("P3_DATA_S") ? std::atoi(std::getenv("P3_DATA_S")) : 0;   // experiment hook: S as the ack
+		static int forced_t = SIGNUM_KNOB("P3_DATA_T") ? std::atoi(SIGNUM_KNOB("P3_DATA_T")) : 0;   // experiment hook
+		static int forced_s = SIGNUM_KNOB("P3_DATA_S") ? std::atoi(SIGNUM_KNOB("P3_DATA_S")) : 0;   // experiment hook: S as the ack
 		if (forced_s > 0 && new_info && ok && good_run_ >= 0) {
 			forced_s--; cs = p2arq::CS_S; ack_phase_ = 1; last_ack_cs_ = cs;   // after S the next plain ack is P
 			if (p3_rx_level_ < 6) p3_rx_level_++;
@@ -173,9 +174,9 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			send_cs(cs, at); schedule_p3_rx(next, false); return;
 		}
 		if (forced_t > 0) { forced_t--; cs = p2arq::CS_T; send_cs(cs, at); schedule_p3_rx(next, false); return; }
-		static const char *after_s = std::getenv("P3_AFTER_S");   // experiment hook: the first ack after our S
+		static const char *after_s = SIGNUM_KNOB("P3_AFTER_S");   // experiment hook: the first ack after our S
 		static bool s_sent = false;
-		if (forced_s == 0 && std::getenv("P3_DATA_S") && !s_sent && new_info && after_s) {
+		if (forced_s == 0 && SIGNUM_KNOB("P3_DATA_S") && !s_sent && new_info && after_s) {
 			s_sent = true;
 			const char *q = std::strchr(p2arq::kCsName, after_s[0]);
 			cs = q ? int(q - p2arq::kCsName) : p2arq::CS_P;
@@ -241,7 +242,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// down and send the same again, and every later P read as a repeat request; neither side counted
 		// a failure, so the link stayed up for good with nothing moving (the SDK's emulator test, long
 		// packets asked for). P3_A2_FIRST_OLD=1: as before.
-		static const bool a2_first_old = std::getenv("P3_A2_FIRST_OLD") != nullptr;
+		static const bool a2_first_old = SIGNUM_KNOB("P3_A2_FIRST_OLD") != nullptr;
 		if (new_info && p3_a2_rx_t_ && last_ack_cs_ == p2arq::CS_T && !a2_first_old) r_just = true;
 		// Fix 217: as the firmware's receiver, R as soon as the sender's
 		// "much to send" flag is up (no run of good packets first), and R back to short packets
@@ -254,9 +255,9 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		// short packets only when the flag is down and the packet had fill. Off by default since the
 		// defaults audit (owner rule: the reference unit's behaviour unless decided otherwise; its R
 		// reads the flag alone). P3_LONG_FULL=1: on.
-		static const bool full_on = std::getenv("P3_LONG_FULL") && std::atoi(std::getenv("P3_LONG_FULL")) > 0;
+		static const bool full_on = SIGNUM_KNOB("P3_LONG_FULL") && std::atoi(SIGNUM_KNOB("P3_LONG_FULL")) > 0;
 		if (rx_more_) p3_full_ok_ = true;
-		static const double long_max_df = std::getenv("P3_LONG_MAX_DF") ? std::atof(std::getenv("P3_LONG_MAX_DF")) : 20.0;
+		static const double long_max_df = SIGNUM_KNOB("P3_LONG_MAX_DF") ? std::atof(SIGNUM_KNOB("P3_LONG_MAX_DF")) : 20.0;
 		const bool df_ok = std::max(std::fabs(p3_rx_df_), std::fabs(afc_hz())) <= long_max_df;   // as more_bit: not with an offset
 		// Fix 217b: not in real time unless P3_LONG_RT=1. Our P3 long decode does not fit its answer
 		// time on the build VM (a real-time loopback fell to SL1 by computer back-off, the long decodes
@@ -318,7 +319,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			log(std::string("P3: asking for ") + (p3_rx_long_ ? "long" : "short") + " packets (R) at level " + std::to_string(p3_rx_level_));
 			// Test hook (fix 284): P3_TEST_R_MUTE=N, our first N R requests to long packets not sent (as if the
 			// sender had not read them: it repeats the packet).
-			static int r_mute = std::getenv("P3_TEST_R_MUTE") ? std::atoi(std::getenv("P3_TEST_R_MUTE")) : 0;
+			static int r_mute = SIGNUM_KNOB("P3_TEST_R_MUTE") ? std::atoi(SIGNUM_KNOB("P3_TEST_R_MUTE")) : 0;
 			// (the control-signal phase alternation still steps, as for a signal lost on the air)
 			if (r_mute > 0 && p3_rx_long_) { r_mute--; psk_swap_ = !psk_swap_; last_tx_cs_ = p2arq::CS_R; log("test: our R not sent"); }
 			else send_cs(p2arq::CS_R, at);
@@ -623,11 +624,11 @@ void P2Station::p2_launch(int64_t exp, bool waited_long)
 	// with P2_TEST_DELAY_LONG=1; P2_TEST_SLOW_PATH_MS=D: D ms more for every decode that did
 	// not come from the predicted tracked candidate (a CPU on which only that path is in time,
 	// as the Pi 4 at level 4 long: ~20 ms against 55-140 ms).
-	static const int t_dly = std::getenv("P2_TEST_DECODE_DELAY_MS") ? std::atoi(std::getenv("P2_TEST_DECODE_DELAY_MS")) : 0;
-	static const double t_at = std::getenv("P2_TEST_DELAY_AT") ? std::atof(std::getenv("P2_TEST_DELAY_AT")) : 0.0;
-	static int t_left = std::getenv("P2_TEST_DELAY_N") ? std::atoi(std::getenv("P2_TEST_DELAY_N")) : -1;
-	static const bool t_long = std::getenv("P2_TEST_DELAY_LONG") != nullptr;
-	static const int t_slow = std::getenv("P2_TEST_SLOW_PATH_MS") ? std::atoi(std::getenv("P2_TEST_SLOW_PATH_MS")) : 0;
+	static const int t_dly = SIGNUM_KNOB("P2_TEST_DECODE_DELAY_MS") ? std::atoi(SIGNUM_KNOB("P2_TEST_DECODE_DELAY_MS")) : 0;
+	static const double t_at = SIGNUM_KNOB("P2_TEST_DELAY_AT") ? std::atof(SIGNUM_KNOB("P2_TEST_DELAY_AT")) : 0.0;
+	static int t_left = SIGNUM_KNOB("P2_TEST_DELAY_N") ? std::atoi(SIGNUM_KNOB("P2_TEST_DELAY_N")) : -1;
+	static const bool t_long = SIGNUM_KNOB("P2_TEST_DELAY_LONG") != nullptr;
+	static const int t_slow = SIGNUM_KNOB("P2_TEST_SLOW_PATH_MS") ? std::atoi(SIGNUM_KNOB("P2_TEST_SLOW_PATH_MS")) : 0;
 	int dly = 0;
 	if (t_dly > 0 && double(n_) / cfg_.fs >= t_at && t_left != 0 && (waited_long || !t_long)) {
 		dly = t_dly; if (t_left > 0) t_left--;
@@ -646,7 +647,7 @@ void P2Station::p2_launch(int64_t exp, bool waited_long)
 		p2::ls_pre_tls = nullptr;
 		// test hook: P2_TEST_FIT_US=U, a long packet's fit as slow as
 		// on one Pi 4 core: U microseconds per 256 of its samples summed now (not while it arrived)
-		static const int fit_us = std::getenv("P2_TEST_FIT_US") ? std::atoi(std::getenv("P2_TEST_FIT_US")) : 0;
+		static const int fit_us = SIGNUM_KNOB("P2_TEST_FIT_US") ? std::atoi(SIGNUM_KNOB("P2_TEST_FIT_US")) : 0;
 		if (fit_us > 0 && waited_long) {
 			const double left = std::max(0.0, 3.40 * cfg_.fs - (lpre ? double(lpre->taken.load()) : 0.0));
 			std::this_thread::sleep_for(std::chrono::microseconds(int64_t(fit_us * left / 256.0)));
@@ -879,11 +880,11 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 		// the link lost). agree = -path metric / sum |soft| (1: every coded bit agrees).
 		// P3_AGREE_MIN at the expected level, P3_AGREE_MIN_OTHER at another (calibration below).
 		if (r.ok && r.hscore >= 2) {
-			static const double agree_min = std::getenv("P3_AGREE_MIN") ? std::atof(std::getenv("P3_AGREE_MIN")) : 0.0;
-			static const double agree_other = std::getenv("P3_AGREE_MIN_OTHER") ? std::atof(std::getenv("P3_AGREE_MIN_OTHER")) : 0.0;
+			static const double agree_min = SIGNUM_KNOB("P3_AGREE_MIN") ? std::atof(SIGNUM_KNOB("P3_AGREE_MIN")) : 0.0;
+			static const double agree_other = SIGNUM_KNOB("P3_AGREE_MIN_OTHER") ? std::atof(SIGNUM_KNOB("P3_AGREE_MIN_OTHER")) : 0.0;
 			const int lv = int(r.hscore);
 			const double ag = lv == 5 ? r.r.agree : r.agree;
-			if (std::getenv("P3_AGREE_LOG")) log("rx P3 agree " + std::to_string(ag) + " SL" + std::to_string(lv) + (lv == p3_rx_level_ ? " expected" : " other") + (r.marq ? " marq" : ""));
+			if (SIGNUM_KNOB("P3_AGREE_LOG")) log("rx P3 agree " + std::to_string(ag) + " SL" + std::to_string(lv) + (lv == p3_rx_level_ ? " expected" : " other") + (r.marq ? " marq" : ""));
 			if (ag < (lv != p3_rx_level_ ? agree_other : agree_min)) { log("P3: decode at SL" + std::to_string(lv) + " rejected, agreement " + std::to_string(ag)); r.ok = false; }
 		}
 		if (r.ok) { marq_clear(); mq3_clear(); }       // a good packet at a P3 level ends any combining
@@ -903,7 +904,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 		// worker, and the link timed out at SL1 (two Signums on the ALSA loopback, 2026-11-13:
 		// SL5 -> SL1 by computer back-off, then nothing decoded for 89 s). The late SL1 try is
 		// only taken if ready: no new decode, no wait. P3_LATE_SL1_OLD=1: as before.
-		static const bool late_sl1_old = std::getenv("P3_LATE_SL1_OLD") != nullptr;
+		static const bool late_sl1_old = SIGNUM_KNOB("P3_LATE_SL1_OLD") != nullptr;
 		if (!r.ok && late && !late_sl1_old && cfg_.realtime && sl1_slot_ == exp && sl1_fut_.valid() &&
 		    sl1_fut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 			RxPacket q = sl1_fut_.get();
@@ -981,7 +982,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 			const int pn = r.lvdata.empty() ? p3::level_data_bytes(int(r.hscore)) : int(r.lvdata.size());
 			const bool fresh = p3_fresh(cnt, int(r.hscore), pd, pn);
 			rx_more_ = p3_rx_lots(status, int(r.hscore), false);
-			if ((status & 0x80) && !gqtor_switching_) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
+			if ((status & 0x80) && !gqtor_switching_) { if (SIGNUM_KNOB("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
 			if (fresh) {
 				repack_cand_ = cnt == last_rx_counter_; last_rx_counter_ = cnt; p3_note_rx(int(r.hscore), pd, pn);
 				if ((status & 0x40) && !(status & 0x80)) must_break_in_ = true;   // fix 50
@@ -997,8 +998,8 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 			// else kept the shift current on a drifting link)
 			if (std::fabs(r.df) < 12.0) { p3_rx_df_ += 0.5 * r.df; tx_est_feed(-p3_rx_df_, "P3 packet"); }
 			fs_decoded(int(r.hscore));                    // fix 261/263: a shift a decode confirmed
-			if (debug_ && std::getenv("P3_DF_DEBUG")) log("P3 df " + std::to_string(r.df) + " shift now " + std::to_string(p3_rx_df_) + " SL" + std::to_string(int(r.hscore)));
-			if (debug_ && std::getenv("P3_LOG_DATA")) {      // dev: the data of every decoded packet, new or not
+			if (debug_ && SIGNUM_KNOB("P3_DF_DEBUG")) log("P3 df " + std::to_string(r.df) + " shift now " + std::to_string(p3_rx_df_) + " SL" + std::to_string(int(r.hscore)));
+			if (debug_ && SIGNUM_KNOB("P3_LOG_DATA")) {      // dev: the data of every decoded packet, new or not
 				std::string h; char hb[4];
 				const int nb = r.lvdata.empty() ? p3::level_data_bytes(int(r.hscore)) : int(r.lvdata.size());
 				for (int i = 0; i < std::min(nb, 12); i++) { std::snprintf(hb, sizeof hb, "%02x", r.lvdata.empty() ? r.r.info[i] : r.lvdata[size_t(i)]); h += hb; }
@@ -1028,8 +1029,8 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 			// then every 6th) the sender repeats the same packet at the same
 			// level, and those copies are what combining needs (emulator,
 			// noise 2500: no SL4 packet decoded in 6 tries before).
-			if (p3_rx_level_ != lv_before && !std::getenv("P3_MQ_CLEAR_ON_T")) mq3_clear();
-			else if (std::getenv("P3_MQ_CLEAR_ON_T") && (p3_rx_level_ != lv_before || rx_t_state_)) mq3_clear();   // test: the old rule
+			if (p3_rx_level_ != lv_before && !SIGNUM_KNOB("P3_MQ_CLEAR_ON_T")) mq3_clear();
+			else if (SIGNUM_KNOB("P3_MQ_CLEAR_ON_T") && (p3_rx_level_ != lv_before || rx_t_state_)) mq3_clear();   // test: the old rule
 		}
 		return;
 	}
@@ -1116,7 +1117,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 	p = marq(p, exp);                                  // memory ARQ over failed copies
 	if (p.ok && p2_setup_watch_ && !p3_) {           // test hook (fix 222): P2_TEST_FIRST_MISS=N, the caller's first N good packets taken as failed
 		static int fm = 0;
-		if (const char *e = std::getenv("P2_TEST_FIRST_MISS"); e && fm < std::atoi(e)) { fm++; p.ok = false; log("test: the caller's first packet taken as failed"); }
+		if (const char *e = SIGNUM_KNOB("P2_TEST_FIRST_MISS"); e && fm < std::atoi(e)) { fm++; p.ok = false; log("test: the caller's first packet taken as failed"); }
 	}
 	if (!p.ok && setup_again_exp_ == exp && p2_setup_watch_) { setup_again_exp_ = -1; schedule(exp + samples(0.955), EV_P1_AGAIN, exp); return; }
 	if (p.ok) {
@@ -1131,7 +1132,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 		const bool fresh = p3_fresh(cnt, p.level + (p.lng ? 10 : 0), p.info.data(), n);   // fix 84, also in P2 (122 copies of one new L1 packet answered T)
 		rx_more_ = (status & 0x20) != 0;
 		rx_long_ = p.lng;
-		if ((status & 0x80) && !gqtor_switching_) { if (std::getenv("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
+		if ((status & 0x80) && !gqtor_switching_) { if (SIGNUM_KNOB("P2_TEST_TAKEBACK")) must_break_in_ = true; else qrt_rx_ = true; }   // test: take the link back on a QRT, as an RMS did (fix 91)
 		if (fresh) {
 			repack_cand_ = cnt == last_rx_counter_; last_rx_counter_ = cnt; p3_note_rx(p.level + (p.lng ? 10 : 0), p.info.data(), n);
 			if (!(status & 0x80)) deliver(p.info, n, status);

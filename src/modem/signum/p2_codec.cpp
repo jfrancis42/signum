@@ -3,6 +3,7 @@
 //
 // The functions of p2_codec.hpp (out of the header, so that they build in parallel).
 #include "p2_codec.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p2 {
 
@@ -145,7 +146,7 @@ std::vector<std::complex<double>> ls_pulses_core(const std::vector<float> &x, do
 	const long t0 = std::max(0L, lo), t1 = std::min(hi, long(x.size()));
 	// Short packets too (2026-10-22, the Pi 4: 84 pulses summed on one core took 10 ms of a
 	// 31 ms reply window); P2_LS_MIN_SPLIT sets the smallest burst split (default 40 pulses).
-	static const int min_split = std::getenv("P2_LS_MIN_SPLIT") ? std::atoi(std::getenv("P2_LS_MIN_SPLIT")) : 40;
+	static const int min_split = SIGNUM_KNOB("P2_LS_MIN_SPLIT") ? std::atoi(SIGNUM_KNOB("P2_LS_MIN_SPLIT")) : 40;
 	const int parts = n >= min_split ? std::min(par::ways(), 8) : 1;
 	std::vector<std::vector<double>> Np(size_t(parts - 1)), rp(size_t(parts - 1));
 	// the sums of earlier ranges, made while the packet arrived (LsPre): only for exactly this fit
@@ -171,7 +172,7 @@ std::vector<std::complex<double>> ls_pulses_core(const std::vector<float> &x, do
 	// timings) they span more than bw, and those pairs are dropped as before; in ascending
 	// order they are the first of each row (a first version added them past the band: noisy
 	// links failed). The same sums in the same order per entry; P2_LS_SLOW: the old loop (test).
-	static const bool slow = std::getenv("P2_LS_SLOW") != nullptr;
+	static const bool slow = SIGNUM_KNOB("P2_LS_SLOW") != nullptr;
 	if (!slow) {
 		for (long t = from; t < b; t++) {
 			if (t == from || ((t - a) & 255) == 0)
@@ -540,7 +541,7 @@ RxResult decode_steps(int level, const double (*steps)[2], int ppr)
 		r.metric = viterbi_soft(llr.data(), nbits, r.info);
 		const int n = data_bytes(level, ppr);
 		r.ok = crc16_ccitt_reflected(r.info.data(), size_t(n + 1)) == uint16_t(r.info[size_t(n + 1)] | r.info[size_t(n + 2)] << 8);
-		if (std::getenv("P2_SOFT_CMP")) {                // experiment: count hard vs soft outcomes
+		if (SIGNUM_KNOB("P2_SOFT_CMP")) {                // experiment: count hard vs soft outcomes
 			static std::mutex mu; static int cnt[2][2];
 			std::vector<uint8_t> coded(size_t(L), 0), erased(size_t(L), 1), hi;
 			for (int j = 0; j < L; j++) if (llr[size_t(j)] != 0) { erased[size_t(j)] = 0; coded[size_t(j)] = llr[size_t(j)] < 0; }

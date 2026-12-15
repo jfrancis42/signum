@@ -68,6 +68,7 @@
 #include "features.hpp"
 #include "busy_detector.hpp"
 #include "rx_meter.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -154,7 +155,7 @@ inline void ssb_shift_range(const float *a, long n, float *y, long i0, long i1, 
 			const double xm = i - k >= 0 ? a[size_t(i - k)] : 0.0, xp = i + k < n ? a[size_t(i + k)] : 0.0;
 			q += h[size_t(47 + k)] * (xm - xp);
 		}
-		static const double ph0 = std::getenv("P2_TX_SHIFT_PHASE") ? std::atof(std::getenv("P2_TX_SHIFT_PHASE")) : 0.0;   // test
+		static const double ph0 = SIGNUM_KNOB("P2_TX_SHIFT_PHASE") ? std::atof(SIGNUM_KNOB("P2_TX_SHIFT_PHASE")) : 0.0;   // test
 		const double ph = dw * double(start + i) + ph0;
 		y[size_t(i)] = float(a[size_t(i)] * std::cos(ph) - q * std::sin(ph));
 	}
@@ -248,7 +249,7 @@ struct P2Config {
 // 2026-12-07 (S/N idea 14): P3_MQ_CAP=C caps each copy's differential products at C x that copy's median
 // magnitude before memory ARQ adds the copies, so a copy hit by a static crash (whose products the crash
 // inflates) cannot outweigh the clean ones; copies keep their relative strength. Receive-only; off by default.
-inline double p3_mq_cap() { static const double v = [] { const char *e = std::getenv("P3_MQ_CAP"); return e ? std::atof(e) : 0.0; }(); return v; }
+inline double p3_mq_cap() { static const double v = [] { const char *e = SIGNUM_KNOB("P3_MQ_CAP"); return e ? std::atof(e) : 0.0; }(); return v; }
 inline std::vector<std::complex<double>> p3_mq_capped(const std::vector<std::complex<double>> &d)
 {
 	const double C = p3_mq_cap();
@@ -1313,14 +1314,14 @@ public:
 		}
 		if (priority) {
 			const size_t front = txq_boundary(std::min(txq_.size(), size_t(std::max(0, pending_used_))));
-			if (std::getenv("SIGNUM_TXQDBG")) log("[txqdbg] priority SI at " + std::to_string(front) + " of " + std::to_string(txq_.size()) + " (pending_used " + std::to_string(pending_used_) + "), before: '" + dbg_esc(txq_.substr(front > 24 ? front - 24 : 0, front > 24 ? 24 : front)) + "' after: '" + dbg_esc(txq_.substr(front, 24)) + "'");
+			if (SIGNUM_KNOB("SIGNUM_TXQDBG")) log("[txqdbg] priority SI at " + std::to_string(front) + " of " + std::to_string(txq_.size()) + " (pending_used " + std::to_string(pending_used_) + "), before: '" + dbg_esc(txq_.substr(front > 24 ? front - 24 : 0, front > 24 ? 24 : front)) + "' after: '" + dbg_esc(txq_.substr(front, 24)) + "'");
 			txq_.insert(front, si);
 		} else {
 			txq_ += rle_tx_.flush();                   // a held run first, so the SI follows it in the stream
 			txq_ += si;
 		}
 		if (state_ == ST_ISS && !premod_.empty()) premod_stale_ = true;
-		if (std::getenv("SIGNUM_SIDBG")) log("[sidbg] send_si pri=" + std::to_string(int(priority)) + " state=" + std::to_string(int(state_)) + " txq=" + std::to_string(txq_.size()) + " premod=" + std::to_string(premod_.size()) + " bodylen=" + std::to_string(body.size()));
+		if (SIGNUM_KNOB("SIGNUM_SIDBG")) log("[sidbg] send_si pri=" + std::to_string(int(priority)) + " state=" + std::to_string(int(state_)) + " txq=" + std::to_string(txq_.size()) + " premod=" + std::to_string(premod_.size()) + " bodylen=" + std::to_string(body.size()));
 	}
 	// Is a system sequence whose body starts with `prefix` still waiting to be sent (queued, not yet in a packet)?
 	bool si_unsent(const std::string &prefix) const
@@ -1344,7 +1345,7 @@ private:
 	struct TxTrace { std::atomic<double> sub{0}, beg{0}, end{0}; std::atomic<int> khz{0}; int64_t queued_n = 0; bool hit = false; };
 	static int cur_khz() { int v = 0; if (FILE *f = std::fopen("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "r")) { if (std::fscanf(f, "%d", &v) != 1) v = 0; std::fclose(f); } return v; }
 	static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-	static bool tx_prof() { static const bool on = std::getenv("P2_TX_PROF") != nullptr; return on; }
+	static bool tx_prof() { static const bool on = SIGNUM_KNOB("P2_TX_PROF") != nullptr; return on; }
 	template <class F> static auto traced(std::shared_ptr<TxTrace> tr, F f) { tr->sub = now_ms(); return [tr, f]() { if (tx_prof()) tr->khz = cur_khz(); tr->beg = now_ms(); auto r = f(); tr->end = now_ms(); return r; }; }
 	// A P2 long packet made in pieces on a worker (p2::modulate_range; scs-modem TODO: the one-core
 	// sender): its first kHead samples first, then kChunk at a time; `done` says how far it is. The
@@ -1371,10 +1372,10 @@ private:
 		size_t ready() const { return done.load(std::memory_order_acquire); }
 		// test hook: P2_TEST_TX_US=U, a P2 long packet's audio made
 		// as slowly as on a slow core: U microseconds more per 256 samples made (600: ~75 ms a packet)
-		static int test_us() { static const int v = std::getenv("P2_TEST_TX_US") ? std::atoi(std::getenv("P2_TEST_TX_US")) : 0; return v; }
+		static int test_us() { static const int v = SIGNUM_KNOB("P2_TEST_TX_US") ? std::atoi(SIGNUM_KNOB("P2_TEST_TX_US")) : 0; return v; }
 		void wait(size_t n) { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [&] { return done.load(std::memory_order_acquire) >= std::min(n, y.size()); }); }
 	};
-	static bool tx_pieces_on() { static const bool old = std::getenv("P2_TX_PIECES_OLD") != nullptr || std::getenv("TX_TEST_STEP") != nullptr; return !old; }
+	static bool tx_pieces_on() { static const bool old = SIGNUM_KNOB("P2_TX_PIECES_OLD") != nullptr || SIGNUM_KNOB("TX_TEST_STEP") != nullptr; return !old; }
 	struct TxBurst {
 		int64_t start; std::vector<float> audio; std::shared_future<std::vector<float>> fut; bool shifted = false; std::shared_ptr<TxTrace> tr;
 		bool gq = false;                                // a GQTor link burst (gqtor_tx_push)
@@ -1536,7 +1537,7 @@ private:
 	// up to p1_acq_max_hz(), the non-zero ones every 16th sample), the tones' correlation over a
 	// bit (bit_soft) moved by each. On the nominal tones alone a call 100 Hz off puts its low
 	// tone half-way between ours: its 0 bits read at random. P1_ACQ_MAX_HZ=0: the old search.
-	static double p1_acq_max_hz() { static const double v = std::getenv("P1_ACQ_MAX_HZ") ? std::atof(std::getenv("P1_ACQ_MAX_HZ")) : kP1AcqMaxHz; return v; }
+	static double p1_acq_max_hz() { static const double v = SIGNUM_KNOB("P1_ACQ_MAX_HZ") ? std::atof(SIGNUM_KNOB("P1_ACQ_MAX_HZ")) : kP1AcqMaxHz; return v; }
 	static constexpr double kP1AcqMaxHz = 100.0;
 	void acquire_call();
 	// Test hook (fix 187's measurement): P2_TEST_CALL_ANSWER="2,2,0,1": what we answer the
@@ -1546,7 +1547,7 @@ private:
 	size_t test_answer_i_ = 0;
 	int test_call_answer()
 	{
-		const char *e = std::getenv("P2_TEST_CALL_ANSWER");
+		const char *e = SIGNUM_KNOB("P2_TEST_CALL_ANSWER");
 		if (!e) return 1;
 		std::vector<int> v;
 		for (const char *q = e; *q; ) { v.push_back(std::atoi(q)); const char *c = std::strchr(q, ','); if (!c) break; q = c + 1; }
@@ -1554,7 +1555,7 @@ private:
 	}
 	void acquire_call_at();
 	// Fix 180's switch (callee CS4): env P2_CALLEE_CS4=0/1 over P2Config::callee_cs4.
-	bool callee_cs4() const { const char *e = std::getenv("P2_CALLEE_CS4"); return e ? std::atoi(e) != 0 : cfg_.callee_cs4; }
+	bool callee_cs4() const { const char *e = SIGNUM_KNOB("P2_CALLEE_CS4"); return e ? std::atoi(e) != 0 : cfg_.callee_cs4; }
 	static constexpr uint16_t kP1Cs1() { return p2arq::kP1Cs1; }
 	// Callee's P1 replies (CS1, accept codes): first bit this long after the
 	// first bit of what it answers. 1.003 s worked for P2, but a P3 caller
@@ -1587,8 +1588,8 @@ private:
 	int64_t queue_psk(int64_t start, const std::vector<uint8_t> &words, bool may_move = false);
 	bool late_psk_whole() const
 	{
-		static const bool old = std::getenv("P3_LATE_CUT_OLD") != nullptr;
-		static const bool always = std::getenv("P3_LATE_WHOLE") != nullptr;
+		static const bool old = SIGNUM_KNOB("P3_LATE_CUT_OLD") != nullptr;
+		static const bool always = SIGNUM_KNOB("P3_LATE_WHOLE") != nullptr;
 		return cfg_.realtime && !old && (always || peer_signum_);
 	}
 	void send_cs(int cs, int64_t start);
@@ -1925,8 +1926,8 @@ private:
 	// and decodes the sum (the 1990 protocol description; "MARQ"). Each copy
 	// is weighted by its header fit (1/rms^2). Cleared by any good packet, a
 	// new level or parity, or after kMarqMax copies.
-	static bool wsoft_on() { static const bool on = std::getenv("P2_NO_WSOFT") == nullptr; return on; }   // fix 105: weighted soft decoding of P2 data packets
-	static bool marq_on() { static const bool on = std::getenv("P2_NO_MARQ") == nullptr; return on; }   // test: P2_NO_MARQ turns it off
+	static bool wsoft_on() { static const bool on = SIGNUM_KNOB("P2_NO_WSOFT") == nullptr; return on; }   // fix 105: weighted soft decoding of P2 data packets
+	static bool marq_on() { static const bool on = SIGNUM_KNOB("P2_NO_MARQ") == nullptr; return on; }   // test: P2_NO_MARQ turns it off
 	static constexpr int kMarqRestart = 6;
 	std::vector<float> marq_sum_;
 	int marq_level_ = 0, marq_parity_ = -1, marq_n_ = 0, marq_swap_ = -1;
@@ -1964,7 +1965,7 @@ private:
 	int64_t trk_n_ = 0, trk_seq_ = 0;
 	std::array<std::pair<int64_t, int64_t>, 16> trk_slots_{};   // (slot, number); number 0: empty
 	size_t trk_slot_i_ = 0;
-	static bool track_on() { static const bool on = std::getenv("P2_NO_TRACK") == nullptr; return on; }
+	static bool track_on() { static const bool on = SIGNUM_KNOB("P2_NO_TRACK") == nullptr; return on; }
 	void trk_clear() { trk_ok_ = false; trk_alt_ = true; trk_seq_ = trk_n_; for (auto &e : trk_slots_) e = {0, 0}; trk_v_ = 0; trk_vacc_ = 0; trk_v_exp_ = -1; trk_v_n_ = 0; trk_v_i_ = 0; }
 	// The number of the slot starting at `exp` (add: a new one if it has none; else 0).
 	int64_t trk_seq_of(int64_t exp, bool add)
@@ -1998,7 +1999,7 @@ private:
 	// slip, the reason for tracking, is not taken). On the bench it took the clean side's P2
 	// receive from 1,780-2,404 to 3,000 x4 against a reference unit 130 ppm off [bb-clean E58].
 	// P2_TRK_RETIME=0: off; =1: the full offset.
-	static double trk_retime_gain() { static const double g = std::getenv("P2_TRK_RETIME") ? (std::atoi(std::getenv("P2_TRK_RETIME")) == 0 ? 0.0 : std::atoi(std::getenv("P2_TRK_RETIME")) == 1 ? 1.0 : 0.5) : 0.5; return g; }
+	static double trk_retime_gain() { static const double g = SIGNUM_KNOB("P2_TRK_RETIME") ? (std::atoi(SIGNUM_KNOB("P2_TRK_RETIME")) == 0 ? 0.0 : std::atoi(SIGNUM_KNOB("P2_TRK_RETIME")) == 1 ? 1.0 : 0.5) : 0.5; return g; }
 	void trk_retime(const double *cc, double *c2) const;
 	// Fix 212: the decoded packet's own timing refined from its data, for the timing track. A
 	// decode at the tracked timing returned that timing, so the track learned only from packets
@@ -2146,14 +2147,14 @@ private:
 	bool premod_hit_ = false, premod_stale_ = false;
 	const char *premod_why_ = nullptr;                 // the packet just queued: which of fix 273's guesses made it (nullptr: none)
 	int premod_hits_ = 0, premod_misses_ = 0;
-	bool premod_on() const { static const bool off = std::getenv("P3_NO_PREMOD") != nullptr; return !off; }
+	bool premod_on() const { static const bool off = SIGNUM_KNOB("P3_NO_PREMOD") != nullptr; return !off; }
 	// P3_PREMOD_CHECK=1 (simulation): the guesses are compared with the packets
 	// sent, nothing is made ahead (the hit count tests predict_new offline)
-	static bool premod_check() { static const bool on = std::getenv("P3_PREMOD_CHECK") != nullptr; return on; }
+	static bool premod_check() { static const bool on = SIGNUM_KNOB("P3_PREMOD_CHECK") != nullptr; return on; }
 	// The audio made ahead for this burst, if any (and counts hit or miss).
 	std::shared_future<std::vector<float>> premod_take(const PremodKey &k, std::shared_ptr<TxTrace> *tr = nullptr, std::shared_ptr<TxProg> *prog = nullptr);
 	// a level in dB from the environment; unset or empty: the default
-	static double env_db(const char *name, double def) { const char *e = std::getenv(name); return e && *e ? std::atof(e) : def; }
+	static double env_db(const char *e, double def) { return e && *e ? std::atof(e) : def; }
 	// P2 PSK bursts (packets, control signals): P2_GAIN_DB raises them over
 	// the P1 level (2026-10-18: at one amplitude our P2 data peaks ~1 dB under
 	// our P1 peak and ~3 dB under our P3 peaks; the reference firmware sends
@@ -2165,14 +2166,14 @@ private:
 	// +3 dB. Both checked on the air in the night soak of 2026-10-18/19: ALC 0
 	// in every session, 37-47 W under the 0128 limit; the raised peaks stay
 	// under our P3 data peaks. 0 = the old levels.
-	float p3_psk_amp() const { static const float g = std::pow(10.0f, float(env_db("P3_PSK_GAIN_DB", 3.0)) / 20.0f); return kP3CsGain * cfg_.amplitude * g; }
-	float p2_amp() const { static const float g = std::pow(10.0f, float(env_db("P2_GAIN_DB", 2.0)) / 20.0f); return cfg_.amplitude * g; }
+	float p3_psk_amp() const { static const float g = std::pow(10.0f, float(env_db(SIGNUM_KNOB("P3_PSK_GAIN_DB"), 3.0)) / 20.0f); return kP3CsGain * cfg_.amplitude * g; }
+	float p2_amp() const { static const float g = std::pow(10.0f, float(env_db(SIGNUM_KNOB("P2_GAIN_DB"), 2.0)) / 20.0f); return cfg_.amplitude * g; }
 	// P3 data bursts: the modulators, then clip-and-filter peak reduction
 	// (p3_papr.hpp): clip at 2 x RMS, the peak kept, so at the same peak
 	// (a transmitter's limit) ~3.7 dB more average power. Emulator, noise on
 	// what the firmware hears, our text to it: 2.2-2.7x the characters
 	// (README). P3_PAPR=R: another clip level, 0 = off.
-	static float p3_papr_clip() { static const float v = std::getenv("P3_PAPR") ? float(std::atof(std::getenv("P3_PAPR"))) : 2.0f; return v; }
+	static float p3_papr_clip() { static const float v = SIGNUM_KNOB("P3_PAPR") ? float(std::atof(SIGNUM_KNOB("P3_PAPR"))) : 2.0f; return v; }
 	// Fix 217: SL5 short packets on a clean link are clipped at P3_PAPR_CLEAN (3 x RMS) instead:
 	// the reference unit as receiver asks S to SL6 only on SL5 packets it reads cleanly enough
 	// (judged for each packet), and with the
@@ -2184,7 +2185,7 @@ private:
 	static constexpr int kP3CleanRun = 4;
 	float p3_clip_now() const
 	{
-		static const float clean = std::getenv("P3_PAPR_CLEAN") ? float(std::atof(std::getenv("P3_PAPR_CLEAN"))) : 3.0f;
+		static const float clean = SIGNUM_KNOB("P3_PAPR_CLEAN") ? float(std::atof(SIGNUM_KNOB("P3_PAPR_CLEAN"))) : 3.0f;
 		const float base = p3_papr_clip();
 		return base > 0 && clean > 0 && p3_clean_run_ >= kP3CleanRun ? clean : base;
 	}
@@ -2194,7 +2195,7 @@ private:
 	// on a slow core: U microseconds more per 256 samples (600: ~20 ms a short packet, ~75 ms a long one)
 	static void p3_test_tx_slow(size_t n)
 	{
-		static const int us = std::getenv("P3_TEST_TX_US") ? std::atoi(std::getenv("P3_TEST_TX_US")) : 0;
+		static const int us = SIGNUM_KNOB("P3_TEST_TX_US") ? std::atoi(SIGNUM_KNOB("P3_TEST_TX_US")) : 0;
 		if (us > 0) std::this_thread::sleep_for(std::chrono::microseconds(int64_t(us * double(n) / 256.0)));
 	}
 	static std::vector<float> mod_p3(const std::vector<uint8_t> &w, float fs, bool sw, float amp, double lead, float clip = -1.0f)
@@ -2244,7 +2245,7 @@ private:
 	// matches the packet queued (premod_take), so the audio is the same numbers and a wrong guess costs CPU
 	// (the sender's worker is otherwise idle while its packet is on the air), never the signal.
 	// P3_TX_EARLY_OLD=1: not made ahead (the old way).
-	static bool p3_tx_early_old() { static const bool v = std::getenv("P3_TX_EARLY_OLD") != nullptr; return v; }
+	static bool p3_tx_early_old() { static const bool v = SIGNUM_KNOB("P3_TX_EARLY_OLD") != nullptr; return v; }
 	// The repeat as rebuild_same would make it now (at the current level and length), without changing anything.
 	bool predict_same(std::vector<uint8_t> &d, uint8_t &st) const;
 	template <class Add> void premod_p3_changes(Add &add)
@@ -2278,7 +2279,7 @@ private:
 			if (predict_new(d, st)) add(tx_words(d, st, (counter_ + 1) & 3, false), "level up");
 			restore();
 		}
-		if (!std::getenv("P3_NO_LONG") && (lng0 || p3::long_payload(lv0) > 0)) {   // R: the other packet length, the next packet
+		if (!SIGNUM_KNOB("P3_NO_LONG") && (lng0 || p3::long_payload(lv0) > 0)) {   // R: the other packet length, the next packet
 			p3_long_ = !lng0 && p3::long_payload(lv0) > 0; p3_clean_run_ = cr0 + 1;
 			if (predict_new(d, st)) add(tx_words(d, st, (counter_ + 1) & 3, false), p3_long_ ? "long packets" : "short packets");
 			restore();
@@ -2332,7 +2333,7 @@ private:
 	// fraction carried in the lead.
 	static double p3_tx_shift()
 	{
-		static const double v = std::getenv("P3_TX_SHIFT") ? std::atof(std::getenv("P3_TX_SHIFT")) : std::nan("");
+		static const double v = SIGNUM_KNOB("P3_TX_SHIFT") ? std::atof(SIGNUM_KNOB("P3_TX_SHIFT")) : std::nan("");
 		return v;
 	}
 	void p3_place(double pulse0, double lead0, int64_t &start, double &lead) const
@@ -2353,7 +2354,7 @@ private:
 	// at every level (test).
 	double p3_long_offset_s(int level) const
 	{
-		static const char *e = std::getenv("P3_LONG_SHIFT");
+		static const char *e = SIGNUM_KNOB("P3_LONG_SHIFT");
 		if (e) return std::atof(e) / 9600.0;
 		if (level <= 2) return 0.0;
 		return std::max(0.0, p3::level_offset_s(level) - 6.5 / 9600.0);
@@ -2374,8 +2375,8 @@ private:
 	// 1,843) [bb-ext, D/A]; changing ours moved 0b's stalls around without a
 	// trend (2026-10-20: FSK 0.95 / 0.85 cured the 4 stalling texts, 0.90 not,
 	// and other scenarios flipped the same way), so the levels stay as they were.
-	float p3_data_amp() const { static const float k = std::getenv("P3_DATA_SCALE") ? float(std::atof(std::getenv("P3_DATA_SCALE"))) : 1.0f; return cfg_.amplitude * k; }
-	static float fsk_scale() { static const float k = std::getenv("P1_FSK_SCALE") ? float(std::atof(std::getenv("P1_FSK_SCALE"))) : 1.0f; return k; }
+	float p3_data_amp() const { static const float k = SIGNUM_KNOB("P3_DATA_SCALE") ? float(std::atof(SIGNUM_KNOB("P3_DATA_SCALE"))) : 1.0f; return cfg_.amplitude * k; }
+	static float fsk_scale() { static const float k = SIGNUM_KNOB("P1_FSK_SCALE") ? float(std::atof(SIGNUM_KNOB("P1_FSK_SCALE"))) : 1.0f; return k; }
 	static float lv_gain(int level) { return level == 2 ? 0.354f : level == 3 ? 0.162f : level == 4 ? 0.149f : kP3DataGain; }
 	// Test hook (fix 263): P3_TEST_TX_SKEW="AT:UNTIL[:STEP]": from AT to UNTIL s of audio our P3 data packets
 	// (levels 2-6) go out with their words' phase steps replaced by skewed ones (90 % within one step of
@@ -2431,7 +2432,7 @@ private:
 	// may not have read them (a slip test channel, 36/30/10 ms: it stayed at SL6 while we looked at 4/3).
 	int p3_last_ok_level_ = 0;
 	bool p3_t_untaken_ = false;
-	static bool p3_diag() { static const bool v = std::getenv("P3_SU_DIAG") != nullptr; return v; }   // dev: each P3 level decode's sync timing and score (stderr)
+	static bool p3_diag() { static const bool v = SIGNUM_KNOB("P3_SU_DIAG") != nullptr; return v; }   // dev: each P3 level decode's sync timing and score (stderr)
 	// Fix 287 (stall kind 2): the caller, waiting for the callee's first P3 packet, also tries every level
 	// above the one it now expects, up to the level its B1 answer asked for. See p3_levels_now.
 	// slot: the packet's (the CPU fallback is decided once per packet); trimmed: set when it left levels out.
@@ -2452,7 +2453,7 @@ private:
 	int64_t fb_at_[1] = {-1};                        // when each fallback last changed something (FB_* bit k)
 	mutable int64_t fb_slot_ = -1;
 	mutable bool fb_slot_on_ = false;
-	static int cpu_fb_env() { static const int v = std::getenv("CPU_FALLBACK_OLD") ? 0 : std::getenv("CPU_FALLBACK_FORCE") ? 1 : -1; return v; }
+	static int cpu_fb_env() { static const int v = SIGNUM_KNOB("CPU_FALLBACK_OLD") ? 0 : SIGNUM_KNOB("CPU_FALLBACK_FORCE") ? 1 : -1; return v; }
 	bool cpu_fb_now() const
 	{
 		if (!cfg_.realtime || !cfg_.p3_request_long || cpu_fb_env() == 0) return false;
@@ -2499,7 +2500,7 @@ private:
 	// shift in use set the shift: the P3 receive shift and the AFC (SL1 and control signals are read
 	// at the AFC's tones). Nothing we send changes (the caller's transmit follow then sees the
 	// AFC's readings as before). SIGNUM_FSTEP_OLD=1: off (the old behaviour).
-	static bool fstep_old() { static const bool v = std::getenv("SIGNUM_FSTEP_OLD") != nullptr; return v; }
+	static bool fstep_old() { static const bool v = SIGNUM_KNOB("SIGNUM_FSTEP_OLD") != nullptr; return v; }
 	// Fix 261 (on the air 2026-11-18, TODO ff 2): the P3 callee's packets failed for a while after a
 	// computer back-off (t2s-pcall, t2s-pcall.3), and each failed packet's spectrum was searched. The
 	// 18-carrier comb (template 2) matched the radio's receive pass band itself at 0.50-0.52, over the
@@ -2517,7 +2518,7 @@ private:
 	//       within +-70 Hz of a shift that was confirmed by a decode.
 	// The two-carrier templates (0: P3 SL1 and control signals; 3: P2) are absolute (searched around 0)
 	// and band noise matches them under 0.25: unchanged. P3_RXSHIFT_OLD=1: as before.
-	static bool rxshift_old() { static const bool v = std::getenv("P3_RXSHIFT_OLD") != nullptr; return v; }
+	static bool rxshift_old() { static const bool v = SIGNUM_KNOB("P3_RXSHIFT_OLD") != nullptr; return v; }
 	static constexpr double kFsComb = 0.30;
 	double fs_anchor_ = 0;                           // fix 261: the shift (Hz as heard) at the last decoded P3 data packet
 	bool fs_anchor_ok_ = false;
@@ -2546,7 +2547,7 @@ private:
 	//       the next one out);
 	//   (5) every candidate not taken and every trial that failed is logged with its scores.
 	// P3_RXSHIFT_261=1: fix 261 as it was (applied at once); P3_RXSHIFT_OLD=1: before fix 261.
-	static bool rxshift_261() { static const bool v = std::getenv("P3_RXSHIFT_261") != nullptr; return v; }
+	static bool rxshift_261() { static const bool v = SIGNUM_KNOB("P3_RXSHIFT_261") != nullptr; return v; }
 	bool fs_trial_on() const { return !rxshift_old() && !rxshift_261(); }
 	static constexpr int kFsMinFails = 2, kFsTrial = 3, kFsMaxWait = 32;
 	static constexpr double kFsEdge = 10.0, kFsCap = 15.0, kFsNearDec = 3.0;
@@ -2596,7 +2597,7 @@ private:
 	void fs_submit(int64_t slot, int64_t a, int64_t b, int kind);
 	// A finished estimate, if there is one (no wait): two in a row that agree set the shift.
 	void fs_poll();
-	static double kLvBiasHz_() { return std::getenv("P3_LVBIAS_HZ") ? std::atof(std::getenv("P3_LVBIAS_HZ")) : 6.25; }
+	static double kLvBiasHz_() { return SIGNUM_KNOB("P3_LVBIAS_HZ") ? std::atof(SIGNUM_KNOB("P3_LVBIAS_HZ")) : 6.25; }
 	static P3LvSync p3_sync_lv(int l, const float *x, long n, double fs, double base, double search_ms)
 	{
 		P3LvSync r; r.lv = l;
@@ -2634,7 +2635,7 @@ private:
 	static int p3_prio(int below) { return std::max(1, par::worker_prio() - below); }
 	int p3_sync_groups(size_t nlv) const
 	{
-		static const int env = std::getenv("P3_SYNC_GROUPS") ? std::atoi(std::getenv("P3_SYNC_GROUPS")) : 0;
+		static const int env = SIGNUM_KNOB("P3_SYNC_GROUPS") ? std::atoi(SIGNUM_KNOB("P3_SYNC_GROUPS")) : 0;
 		const int g = env > 0 ? env : std::max(1, sync_pool_.size());
 		return std::max(1, std::min(g, int(nlv)));
 	}
@@ -2689,7 +2690,7 @@ private:
 	// only (lockstep runs as before).
 	bool a1_async() const { return cfg_.realtime && pool_.size() > 0; }
 	// Fix 271: the A1 decoded without a header match (set-up step 13) on a worker, and what follows it.
-	static bool setup_late_old() { static const bool old = std::getenv("P3_SETUP_LATE_OLD") != nullptr; return old; }
+	static bool setup_late_old() { static const bool old = SIGNUM_KNOB("P3_SETUP_LATE_OLD") != nullptr; return old; }
 	std::future<RxPacket> a1n_fut_;
 	int64_t a1n_slot_ = -1;
 	// A good SL1 decode of slot `ref` is the caller's A1: B1 at its own start, or at the caller's next A1 when
@@ -2903,7 +2904,7 @@ private:
 	// at its instant, the lattice re-anchored), its data not delivered a second time. The reference unit does
 	// the same as the station taking a break-in: it answers each repeat of our break-in again (emulator:
 	// T T P ...). P3_BK_REPEAT_OLD=1: as before (the repeats not looked for).
-	static bool bk_rep_old() { static const bool old = std::getenv("P3_BK_REPEAT_OLD") != nullptr; return old; }
+	static bool bk_rep_old() { static const bool old = SIGNUM_KNOB("P3_BK_REPEAT_OLD") != nullptr; return old; }
 	static constexpr double kBkRepWin = 0.035;       // s: the repeat's start this far from where we expect it
 	static constexpr int kBkRepMax = 40;            // re-takes after one break-in (the peer's own sender timeout ends it first)
 	bool bk_rep_watch_ = false;                     // a peer break-in taken, no packet decoded since
@@ -2946,7 +2947,7 @@ private:
 		// links: old code 4 stalls in 263, every look wide 5 in 263, every other look 0 in 100 (no
 		// significant difference yet); B1 forced 15 ms early: 12/12, 1/12, 2/12 stalled.
 		// P3_SU_WIDE_ALL=1: every look wide (as first merged).
-		static const bool all = std::getenv("P3_SU_WIDE_ALL") && std::atoi(std::getenv("P3_SU_WIDE_ALL")) != 0;
+		static const bool all = SIGNUM_KNOB("P3_SU_WIDE_ALL") && std::atoi(SIGNUM_KNOB("P3_SU_WIDE_ALL")) != 0;
 		if (!all && !(fails & 1)) return 2000;
 		return std::min(kP3SearchMaxUs, 2000 + 5000 * fails);
 	}
@@ -3011,7 +3012,7 @@ private:
 	// on the RF bench (radios 13.75 Hz apart) the real reference unit, hearing our shifted signal, kept
 	// moving its own transmit ~1 Hz a cycle through 0 and beyond until the link timed out (its
 	// view of us is not the mirror of ours there: an asymmetric channel). P2_TX_AFC_MIN_HZ.
-	static double tx_afc_min() { static const double v = std::getenv("P2_TX_AFC_MIN_HZ") ? std::atof(std::getenv("P2_TX_AFC_MIN_HZ")) : 40.0; return v; }
+	static double tx_afc_min() { static const double v = SIGNUM_KNOB("P2_TX_AFC_MIN_HZ") ? std::atof(SIGNUM_KNOB("P2_TX_AFC_MIN_HZ")) : 40.0; return v; }
 	// Fix 223: as CALLER, our transmit follows the callee below 40 Hz too, as the reference unit's own
 	// caller does: as the link's caller it moves its transmit toward the callee a little each cycle,
 	// as callee it never moves its transmit in the link. Emulator run, the radios 15 Hz apart in one
@@ -3228,7 +3229,7 @@ private:
 	// 63 taps either side, reads past them). P3_LONG_PRE_OFF=1: as before (all at the deadline).
 	// (not at 0.80-0.95 s: the packet's short look, kP3Launch, decodes then)
 	static constexpr double kP3LPre[6] = {1.0, 1.5, 2.0, 2.5, 2.95, 3.2};
-	static bool p3_long_pre_off() { static const bool v = std::getenv("P3_LONG_PRE_OFF") != nullptr; return v; }
+	static bool p3_long_pre_off() { static const bool v = SIGNUM_KNOB("P3_LONG_PRE_OFF") != nullptr; return v; }
 	void advance_p3_long(int64_t slot);
 	void launch_p3_long(int64_t slot);
 	// Fix 236: the long-packet decode budget (real time). A long decode that is late, or done with less
@@ -3263,7 +3264,7 @@ private:
 	// cfg_.p3_request_long false: no long packets at all (the user's "off").
 	// P3_LONG_RT=0: never in real time (fix 217b); P3_LONG_RT=1: always, with fix 236's hold (no
 	// ceiling); unset: adaptive. Lockstep runs (no deadline) are not affected.
-	static int p3_long_rt_env() { static const int v = std::getenv("P3_LONG_RT") ? (std::atoi(std::getenv("P3_LONG_RT")) > 0 ? 1 : 0) : -1; return v; }
+	static int p3_long_rt_env() { static const int v = SIGNUM_KNOB("P3_LONG_RT") ? (std::atoi(SIGNUM_KNOB("P3_LONG_RT")) > 0 ? 1 : 0) : -1; return v; }
 	bool p3_long_adaptive() const { return cfg_.realtime && p3_long_rt_env() < 0; }
 	int p3l_ceil_ = 6;                               // the highest level we ask long packets at (0: none); kept between links
 	int p3l_need_ = 10;                              // long decodes at the ceiling, all with room, that let it rise at the next link
@@ -3374,7 +3375,7 @@ private:
 	// Fix 208b: an offset is kept after kHuntKeep new packets in a row at it, one of them moved on by the
 	// letter that was due when the hunt began (the one the sender had stopped reading).
 	int hunt_new_ = 0, hunt_fail_cs_ = -1; bool hunt_fail_seen_ = false;
-	static int hunt_keep() { static const int v = std::getenv("P2_HUNT_KEEP") ? std::max(1, std::atoi(std::getenv("P2_HUNT_KEEP"))) : 3; return v; }
+	static int hunt_keep() { static const int v = SIGNUM_KNOB("P2_HUNT_KEEP") ? std::max(1, std::atoi(SIGNUM_KNOB("P2_HUNT_KEEP"))) : 3; return v; }
 	// Fix 208b: our speed-up / long request not taken kUpMissStep times in a row while our P/Q move the
 	// sender on is a timing symptom: answers 8+ ms early, the firmware reads P and Q but not S or R
 	// (emulator, P1 answer +7 ms: link held at level 2, 2,033 of 4,356; bench sb208-12: 966). Then our
@@ -3382,15 +3383,15 @@ private:
 	// and the requests start again from no backoff. P2_UP_MISS_STEP=0: off.
 	int up_miss_run_ = 0, up_miss_steps_ = 0;
 	bool early_seen_ = false;                         // requests not taken lately: we were early (a P-due stall then hunts late first)
-	static double up_miss_late() { static const double v = std::getenv("P2_UP_MISS_MS") ? std::atof(std::getenv("P2_UP_MISS_MS")) / 1000.0 : 0.006; return v; }
-	static int up_miss_step() { static const int v = std::getenv("P2_UP_MISS_STEP") ? std::atoi(std::getenv("P2_UP_MISS_STEP")) : 2; return v; }
+	static double up_miss_late() { static const double v = SIGNUM_KNOB("P2_UP_MISS_MS") ? std::atof(SIGNUM_KNOB("P2_UP_MISS_MS")) / 1000.0 : 0.006; return v; }
+	static int up_miss_step() { static const int v = SIGNUM_KNOB("P2_UP_MISS_STEP") ? std::atoi(SIGNUM_KNOB("P2_UP_MISS_STEP")) : 2; return v; }
 	static constexpr int kUpMissMax = 2;
 	void p2_up_result(bool taken);
-	static int hunt_after_clean() { static const int v = std::getenv("P2_HUNT_AFTER") ? std::max(2, std::atoi(std::getenv("P2_HUNT_AFTER"))) : 4; return v; }
-	static int hunt_after_noisy() { static const int v = std::getenv("P2_HUNT_AFTER_NOISY") ? std::max(2, std::atoi(std::getenv("P2_HUNT_AFTER_NOISY"))) : 8; return v; }
-	static double test_call_answer_s() { static const double v = std::getenv("P2_TEST_CALL_ANSWER_MS") ? std::atof(std::getenv("P2_TEST_CALL_ANSWER_MS")) / 1000.0 : 0.0; return v; }
+	static int hunt_after_clean() { static const int v = SIGNUM_KNOB("P2_HUNT_AFTER") ? std::max(2, std::atoi(SIGNUM_KNOB("P2_HUNT_AFTER"))) : 4; return v; }
+	static int hunt_after_noisy() { static const int v = SIGNUM_KNOB("P2_HUNT_AFTER_NOISY") ? std::max(2, std::atoi(SIGNUM_KNOB("P2_HUNT_AFTER_NOISY"))) : 8; return v; }
+	static double test_call_answer_s() { static const double v = SIGNUM_KNOB("P2_TEST_CALL_ANSWER_MS") ? std::atof(SIGNUM_KNOB("P2_TEST_CALL_ANSWER_MS")) / 1000.0 : 0.0; return v; }
 	int64_t test_cs_shift() const;
-	bool hunting() const { static const bool off = std::getenv("P2_NO_HUNT") != nullptr; return !off && hunt_k_ > 0; }
+	bool hunting() const { static const bool off = SIGNUM_KNOB("P2_NO_HUNT") != nullptr; return !off && hunt_k_ > 0; }
 	void p2_hunt_update(bool ok, bool new_info);
 	int ans_swap_ = -1;
 	int tone_slips_ = 0;
@@ -3439,7 +3440,7 @@ private:
 	static constexpr double kP2LPre[6] = {1.0, 1.5, 2.0, 2.5, 3.0, 3.25};
 	std::shared_ptr<p2::LsPre> p2l_pre_;
 	int64_t p2l_pre_slot_ = -1;
-	bool p2_long_pre_on() const { static const bool off = std::getenv("P2_LONG_PRE_OFF") != nullptr; return cfg_.realtime && !off && !p3_ && pool_.size() > 0; }
+	bool p2_long_pre_on() const { static const bool off = SIGNUM_KNOB("P2_LONG_PRE_OFF") != nullptr; return cfg_.realtime && !off && !p3_ && pool_.size() > 0; }
 	void advance_p2_long(int64_t exp);
 	void launch_p2_sync(int64_t exp);
 	void on_packet(int64_t exp, bool waited_long, bool relook = false);
@@ -3455,7 +3456,7 @@ private:
 	// Soft score of the break-in pattern (pulses 1-20, as bk_match) with word 0
 	// at z index 1 + o: the mean cos of the phase error after a bias fit.
 	double bk_soft(const Demod &d, int o, double prior, double *bias_out = nullptr) const;
-	static double bk_soft_min() { static const double v = std::getenv("P2_BK_SOFT") ? std::atof(std::getenv("P2_BK_SOFT")) : 0.60; return v; }
+	static double bk_soft_min() { static const double v = SIGNUM_KNOB("P2_BK_SOFT") ? std::atof(SIGNUM_KNOB("P2_BK_SOFT")) : 0.60; return v; }
 	// ---- control-signal timing tracking (fix 62) ----------------------------
 	// As for packets (fix 57): a control signal's own first pulses give its
 	// timing badly at low SNR; the peer's replies keep their timing against
@@ -3482,8 +3483,8 @@ private:
 	ReplyRx classify_reply(int64_t exp, bool want_bk, const Snap *sp, double afc) const { return classify_reply(exp, want_bk, sp, afc, CsPred{}); }
 	ReplyRx classify_reply(int64_t exp, bool want_bk, const Snap *sp, double afc, CsPred pred) const;
 	// Soft acceptance (fix 62): thresholds from noise-only runs (a bench tool --cs).
-	static double cs_soft_min() { static const double v = std::getenv("P2_CS_SOFT") ? std::atof(std::getenv("P2_CS_SOFT")) : 0.50; return v; }
-	static double cs_margin_min() { static const double v = std::getenv("P2_CS_MARGIN") ? std::atof(std::getenv("P2_CS_MARGIN")) : 0.25; return v; }
+	static double cs_soft_min() { static const double v = SIGNUM_KNOB("P2_CS_SOFT") ? std::atof(SIGNUM_KNOB("P2_CS_SOFT")) : 0.50; return v; }
+	static double cs_margin_min() { static const double v = SIGNUM_KNOB("P2_CS_MARGIN") ? std::atof(SIGNUM_KNOB("P2_CS_MARGIN")) : 0.25; return v; }
 	// With the track locked, a hard detection far from it is taken only as a
 	// relock candidate (cs_track), not acted on: the peer's reply timing does
 	// not jump, noise does (the hard detector's ~5e-4 false rate per look).
@@ -3648,7 +3649,7 @@ private:
 	static constexpr double kCalleeStepS = 0.00025;  // short-cycle drift follow: at most per cycle
 	static bool callee_follow_off()
 	{
-		static const bool v = std::getenv("CALLEE_FOLLOW_OFF") != nullptr || (std::getenv("CALLEE_FOLLOW") && std::atoi(std::getenv("CALLEE_FOLLOW")) == 0);
+		static const bool v = SIGNUM_KNOB("CALLEE_FOLLOW_OFF") != nullptr || (SIGNUM_KNOB("CALLEE_FOLLOW") && std::atoi(SIGNUM_KNOB("CALLEE_FOLLOW")) == 0);
 		return v;
 	}
 	double rt_pend_ = 0;                              // reported, not yet followed: where the signal should land now (samples)
@@ -3752,7 +3753,7 @@ private:
 	int up_level_ = 1, up_reps_ = 2, up_counter_ = 1, up_rep_ = 0, up_baud_ = 100;
 	int64_t up_slot_ = 0, up_idle_since_ = 0;
 	bool up_first_ = false, up_p1_ = false, up_inv_ = false, up_long_ = false, up_p3_ = false, up_qrt_sent_ = false;
-	static bool p3u_qrt_old() { static const bool v = std::getenv("P3U_QRT_OLD") != nullptr; return v; }   // fix 256 test: P3 unproto ends without its end packet
+	static bool p3u_qrt_old() { static const bool v = SIGNUM_KNOB("P3U_QRT_OLD") != nullptr; return v; }   // fix 256 test: P3 unproto ends without its end packet
 	uint8_t up_hdr_ = 0x55;
 	double up_phase_ = 0;
 	std::vector<uint8_t> up_words_, up_p1bits_;
@@ -3918,7 +3919,7 @@ private:
 	// DD, which made Pat's driver panic). P2_QRT_TAKEBACKS=N: end at the Nth (0: never).
 	int qrt_takes_ = 0;
 	bool qrt_tx_since_take_ = false;
-	static int qrt_takebacks_max() { const char *e = std::getenv("P2_QRT_TAKEBACKS"); return e && *e ? std::atoi(e) : 3; }
+	static int qrt_takebacks_max() { const char *e = SIGNUM_KNOB("P2_QRT_TAKEBACKS"); return e && *e ? std::atoi(e) : 3; }
 	// True when the link was ended here.
 	bool qrt_peer_took_link();
 	int last_rx_cs_ = -1, last_tx_cs_ = -1, ack_phase_ = 0, good_run_ = 0;
@@ -3982,7 +3983,7 @@ private:
 	static constexpr int kP2SpeedUp = 4;              // the firmware's MAXUp (4) in P2
 	bool p2_up_pending_ = false;
 	// P2 receiver: failures before our T (experiment, fix 171 measures it; the firmware: 5)
-	static int p2_rx_tdown() { static const int v = std::getenv("P2_RX_TDOWN") ? std::atoi(std::getenv("P2_RX_TDOWN")) : 2; return v; }
+	static int p2_rx_tdown() { static const int v = SIGNUM_KNOB("P2_RX_TDOWN") ? std::atoi(SIGNUM_KNOB("P2_RX_TDOWN")) : 2; return v; }
 	int rep_same_ = 0;                                // fix 170: repeats of a held packet answered with one letter
 	static constexpr int kRepeatProbe = 4;
 	int p2_up_fails_ = 0, p2_up_bad_ = 0, p2_up_from_ = 0, p2_pre_s_ = p2arq::CS_P, p2_req_cs_ = p2arq::CS_S;
@@ -4053,7 +4054,7 @@ private:
 	static constexpr double kHiccupSlipS = 2.0;       // fix 264: a decode this soon after an audio stall is a hiccup, not counted
 	static constexpr double kCapHoldFirstS = 60.0;    // fix 264: the first cap of a link holds this long at least (then doubled per cap)
 	int64_t ev_at_[2] = {-1, -1};                     // fix 264: the last late or thin decode (kinds 0, 1) that was not a stall's
-	static bool backoff_old() { static const bool v = std::getenv("P3_BACKOFF_OLD") != nullptr; return v; }
+	static bool backoff_old() { static const bool v = SIGNUM_KNOB("P3_BACKOFF_OLD") != nullptr; return v; }
 	bool backoff_evidence(int kind, const std::string &what);
 	void cap_to(int lv, const std::string &why);
 	// a cap's hold: 120 s, then 240, 480, 960 s for the next caps of the same link (as the

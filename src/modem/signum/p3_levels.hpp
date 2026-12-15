@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "p3_modem.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3 {
 
@@ -118,7 +119,7 @@ inline void ls_backward(const double *A, int N, int bw, double *y)
 {
 	for (int i = N - 1; i >= 0; i--) { for (int j = i + 1; j < std::min(N, i + bw); j++) y[size_t(i)] -= A[size_t(i) * size_t(bw) + size_t(j - i)] * y[size_t(j)]; y[size_t(i)] /= A[size_t(i) * size_t(bw)]; }
 }
-inline bool ls_slow() { static const bool slow = std::getenv("P3_LS_SLOW") != nullptr; return slow; }   // test: the forms before fix 216b
+inline bool ls_slow() { static const bool slow = SIGNUM_KNOB("P3_LS_SLOW") != nullptr; return slow; }   // test: the forms before fix 216b
 void demod_flat_advance(const FlatPlan &P, const float *x, long n_avail, FlatProgress &g);
 std::vector<std::array<std::complex<double>, 18>> demod_flat_run(const FlatPlan &P, const float *x, long n, double *resid = nullptr, FlatProgress *prog = nullptr);
 inline std::vector<std::array<std::complex<double>, 18>> demod_flat(int level, const float *x, long n, double fs, double t0, double df = 0, double *resid = nullptr, int p1 = -1, bool lng = false)

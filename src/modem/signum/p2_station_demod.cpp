@@ -3,17 +3,18 @@
 //
 // P2Station member functions, part 2 of 8 (split out of p2_station.hpp so they build in parallel).
 #include "p2_station.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
 void P2Station::send_cs(int cs, int64_t start)
 {
 	// test hook (fix 168): from P2_TEST_FORCE_AT s on, the letters of P2_TEST_FORCE_CS in turn
-	static const char *force = std::getenv("P2_TEST_FORCE_CS");
-	static const double force_at = std::getenv("P2_TEST_FORCE_AT") ? std::atof(std::getenv("P2_TEST_FORCE_AT")) : 0.0;
+	static const char *force = SIGNUM_KNOB("P2_TEST_FORCE_CS");
+	static const double force_at = SIGNUM_KNOB("P2_TEST_FORCE_AT") ? std::atof(SIGNUM_KNOB("P2_TEST_FORCE_AT")) : 0.0;
 	static size_t force_i = 0;
-	static const size_t force_n = std::getenv("P2_TEST_FORCE_N") ? size_t(std::atoi(std::getenv("P2_TEST_FORCE_N"))) : size_t(-1);   // how many
-	static const char *force3 = std::getenv("P2_TEST_FORCE3_CS");   // the same in P3 (data phase)
+	static const size_t force_n = SIGNUM_KNOB("P2_TEST_FORCE_N") ? size_t(std::atoi(SIGNUM_KNOB("P2_TEST_FORCE_N"))) : size_t(-1);   // how many
+	static const char *force3 = SIGNUM_KNOB("P2_TEST_FORCE3_CS");   // the same in P3 (data phase)
 	const char *fl = p3_ ? force3 : force;
 	if (fl && *fl && state_ == ST_IRS && double(n_) / cfg_.fs >= force_at && force_i < force_n) {
 		const char *q = std::strchr(p2arq::kCsName, fl[force_i++ % std::strlen(fl)]);
@@ -129,7 +130,7 @@ auto P2Station::demod(int64_t from, int64_t to, int npulses, const Snap *sp, con
 
 double P2Station::cs_shift_hz(double afc) const
 {
-	static const double mn = std::getenv("P2_CS_AFC_MIN") ? std::atof(std::getenv("P2_CS_AFC_MIN")) : 1.0;
+	static const double mn = SIGNUM_KNOB("P2_CS_AFC_MIN") ? std::atof(SIGNUM_KNOB("P2_CS_AFC_MIN")) : 1.0;
 	const double hz = afc * kAfcHzPerUnit;
 	return std::fabs(hz) > mn ? hz : 0.0;
 }
@@ -269,7 +270,7 @@ void P2Station::afc_update(double b, double mod)
 	afc_ += 0.5 * (c - afc_);
 	led_trk_n_ = n_;
 	tx_est_feed(afc_hz(), "afc");
-	if (debug_) log("afc " + std::to_string(afc_hz()) + " Hz" + (std::getenv("AFC_DEBUG") ? " (measured " + std::to_string(b) + " mod " + std::to_string(mod) + ")" : std::string()));
+	if (debug_) log("afc " + std::to_string(afc_hz()) + " Hz" + (SIGNUM_KNOB("AFC_DEBUG") ? " (measured " + std::to_string(b) + " mod " + std::to_string(mod) + ")" : std::string()));
 }
 
 void P2Station::shift_audio_part(const std::vector<float> &a, double hz, double fs, float *out, long i0)
@@ -297,7 +298,7 @@ void P2Station::shift_audio_part(const std::vector<float> &a, double hz, double 
 
 void P2Station::shift_cached(std::vector<float> &x, double df, double fs, int64_t a, long heard, ShiftCache &c)
 {
-	static const bool old = std::getenv("P3_SHIFT_CACHE_OLD") != nullptr;
+	static const bool old = SIGNUM_KNOB("P3_SHIFT_CACHE_OLD") != nullptr;
 	if (old) { shift_audio(x, df, fs); return; }
 	const long n = long(x.size());
 	std::vector<float> out(x.size());
@@ -312,15 +313,15 @@ void P2Station::shift_cached(std::vector<float> &x, double df, double fs, int64_
 
 double P2Station::bk_rel_s() const
 {
-	static const double tsh = std::getenv("P2_TEST_BK_SHIFT_MS") ? std::atof(std::getenv("P2_TEST_BK_SHIFT_MS")) / 1000.0 : 0.0;
+	static const double tsh = SIGNUM_KNOB("P2_TEST_BK_SHIFT_MS") ? std::atof(SIGNUM_KNOB("P2_TEST_BK_SHIFT_MS")) / 1000.0 : 0.0;
 	if (master_) return cfg_.master_bk_adjust_s;
 	return cs_ref_s() + kBkAfterCs + tsh;
 }
 
 int64_t P2Station::bk_data_shift()
 {
-	if (const char *e = std::getenv("P2_DATA_SHIFT_MS")) { log(std::string("test: our packets after the break-in at ") + e + " ms"); return samples(std::atof(e) / 1000.0); }
-	static const double lead = std::getenv("P2_BK_DATA_LEAD_MS") ? std::atof(std::getenv("P2_BK_DATA_LEAD_MS")) / 1000.0 : kBkDataLead;
+	if (const char *e = SIGNUM_KNOB("P2_DATA_SHIFT_MS")) { log(std::string("test: our packets after the break-in at ") + e + " ms"); return samples(std::atof(e) / 1000.0); }
+	static const double lead = SIGNUM_KNOB("P2_BK_DATA_LEAD_MS") ? std::atof(SIGNUM_KNOB("P2_BK_DATA_LEAD_MS")) / 1000.0 : kBkDataLead;
 	const double s = -(lead + double(cfg_.rt_latency_s) + double(cfg_.reply_adjust_s));
 	if (debug_) log("our packets after the break-in " + std::to_string(s * 1000.0) + " ms from the reply lattice (fix 201)");
 	return samples(s);
@@ -379,8 +380,8 @@ auto P2Station::bk_look(int64_t exp, const CsPred &pred, const Snap *sp, double 
 				// kBkWeak 0.75: the failing readings were 0.60-0.68; between two of our stations the tracked
 				// readings of 0.78-0.92 were all answered and decoded (fourth session, 22 of 22), so they stay.
 				// P3_BK_OWN_OLD=1: the tracked reading as it is; P3_BK_OWN_BELOW=x: the threshold (0.75).
-				static const bool own_old = std::getenv("P3_BK_OWN_OLD") != nullptr;
-				static const double kBkWeak = std::getenv("P3_BK_OWN_BELOW") ? std::atof(std::getenv("P3_BK_OWN_BELOW")) : 0.75;
+				static const bool own_old = SIGNUM_KNOB("P3_BK_OWN_OLD") != nullptr;
+				static const double kBkWeak = SIGNUM_KNOB("P3_BK_OWN_BELOW") ? std::atof(SIGNUM_KNOB("P3_BK_OWN_BELOW")) : 0.75;
 				constexpr double kBkClean = 0.9;
 				if (!own_old && sb < kBkWeak) {
 					const Demod d0 = demod_cs(exp - samples(0.04), exp + samples(0.30), 26, sp, nullptr, afc);
@@ -605,7 +606,7 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 					if (rms < long_rms) { long_rms = rms; long_bias = bias; lv_long = lv; }
 				}
 			}
-			static const double long_max = std::getenv("P2_LONG_RMS") ? std::atof(std::getenv("P2_LONG_RMS")) : 1.0;   // test
+			static const double long_max = SIGNUM_KNOB("P2_LONG_RMS") ? std::atof(SIGNUM_KNOB("P2_LONG_RMS")) : 1.0;   // test
 			if (!(long_rms < long_max && long_rms < hf.rms)) lv_long = 0;
 			// Long packets (2026-10-20, TODO A: firmware -> firmware P2 links, our
 			// decoder on the same noisy audio, a bench tool): at noise 4000
@@ -660,13 +661,13 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 				if (!res.ok && wsoft_on()) {                   // (s already holds the steps with this bias)
 					step_weights(d, swap, o, 8, 320, ww);
 					const auto r4 = p2::decode_llr(lvx, p2::level_llr(lvx, s, 40, ww), 40);
-					if (r4.ok && (lv_long || r4.metric < kLongMaxSoft[lvx] || std::getenv("P2_HL_ANY"))) { res = r4; soft = true; }
+					if (r4.ok && (lv_long || r4.metric < kLongMaxSoft[lvx] || SIGNUM_KNOB("P2_HL_ANY"))) { res = r4; soft = true; }
 				}
 				static constexpr int kLongMaxMetric[5] = {0, 76, 152, 131, 54};
-				if (res.ok && (lv_long || soft || res.metric < kLongMaxMetric[lvx] || std::getenv("P2_HL_ANY"))) {
+				if (res.ok && (lv_long || soft || res.metric < kLongMaxMetric[lvx] || SIGNUM_KNOB("P2_HL_ANY"))) {
 					r.ok = true; r.lng = true; r.level = lvx; r.info = res.info; r.start = d.start + (o - 1) * T_; r.bias = bias; r.swap = swap; r.c[0] = d.c[0]; r.c[1] = d.c[1]; r.has_c = true; r.metric = res.metric;
 					if (!lv_long) hdr_seen[idx] = 1;
-					if (std::getenv("HL_DEBUG") && !lv_long) std::fprintf(stderr, "HL long swap %d o %d level %d metric %d\n", swap, o, lvx, res.metric);
+					if (SIGNUM_KNOB("HL_DEBUG") && !lv_long) std::fprintf(stderr, "HL long swap %d o %d level %d metric %d\n", swap, o, lvx, res.metric);
 					return;
 				}
 				if (marq_on() && lvx == level_ && at_exp) {   // memory ARQ: this copy's soft values (s holds the data-bias steps)
@@ -690,7 +691,7 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 			// Header fit limit (rms, 1/16 turn): 2.0 since fix 52 (was 1.0: at
 			// low SNR most SL1 packets were rejected here undecoded; the CRC
 			// decides). P2_HDR_RMS overrides (test).
-			static const double hdr_max = std::getenv("P2_HDR_RMS") ? std::atof(std::getenv("P2_HDR_RMS")) : 2.0;
+			static const double hdr_max = SIGNUM_KNOB("P2_HDR_RMS") ? std::atof(SIGNUM_KNOB("P2_HDR_RMS")) : 2.0;
 			if (hf.rms > hdr_max) return;     // no header: maybe its start was lost (see below)
 			hdr_seen[idx] = 1;
 			steps_of(d, swap, o, 80, st);
@@ -707,18 +708,18 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 				// metric (the monitor, noise 2000: an L4 idle packet decoded to
 				// garbage at metric 27, the limit 21).
 				static constexpr int kShortMaxSoft[5] = {0, 22, 45, 44, 21};
-				if (rs.ok && (rs.metric < kShortMaxSoft[hf.level] || std::getenv("P2_HL_ANY"))) res = rs;
+				if (rs.ok && (rs.metric < kShortMaxSoft[hf.level] || SIGNUM_KNOB("P2_HL_ANY"))) res = rs;
 			}
 			std::vector<uint8_t> inf = res.info;
-			if (std::getenv("P2_FP_DEBUG") && !p3_) std::fprintf(stderr, "P2 cand exp %.3f swap %d o %d level %d par %d rms %.2f bias %.2f metric %d ok %d\n", exp / cfg_.fs, swap, o, hf.level, hf.parity, hf.rms, hf.bias, int(res.metric), int(res.ok));   // experiment
-			if (std::getenv("SL1_DEBUG") && p3_) { std::vector<uint8_t> t = inf; std::fprintf(stderr, "SL1 cand exp %.3f swap %d o %d level %d par %d rms %.2f bias %.2f ok %d\n", exp / cfg_.fs, swap, o, hf.level, hf.parity, hf.rms, hf.bias, int(hf.level == 1 && sl1_plain(t))); }   // experiment
+			if (SIGNUM_KNOB("P2_FP_DEBUG") && !p3_) std::fprintf(stderr, "P2 cand exp %.3f swap %d o %d level %d par %d rms %.2f bias %.2f metric %d ok %d\n", exp / cfg_.fs, swap, o, hf.level, hf.parity, hf.rms, hf.bias, int(res.metric), int(res.ok));   // experiment
+			if (SIGNUM_KNOB("SL1_DEBUG") && p3_) { std::vector<uint8_t> t = inf; std::fprintf(stderr, "SL1 cand exp %.3f swap %d o %d level %d par %d rms %.2f bias %.2f ok %d\n", exp / cfg_.fs, swap, o, hf.level, hf.parity, hf.rms, hf.bias, int(hf.level == 1 && sl1_plain(t))); }   // experiment
 			if (p3_ ? (hf.level == 1 && sl1_plain(inf)) : res.ok) {
 				// a short packet: lng may still be set by the long attempt's memory-ARQ
 				// copy (fix 102), and its status was then read as a long packet's
 				// (garbage text from a short packet in a long-packet wait; found by
 				// the monitor, 2026-10-20)
 				r.ok = true; r.lng = false; r.level = hf.level; r.info = inf; r.start = d.start + (o - 1) * T_; r.bias = hf.bias; r.swap = swap; r.llr.clear(); r.metric = res.metric; r.hdr_rms = hf.rms; r.c[0] = d.c[0]; r.c[1] = d.c[1]; r.has_c = true;
-				if (std::getenv("HDR_DEBUG")) std::fprintf(stderr, "HDR %s level %d parity %d status 0x%02x at %.3f\n", p3_ ? "P3" : "P2", hf.level, hf.parity,
+				if (SIGNUM_KNOB("HDR_DEBUG")) std::fprintf(stderr, "HDR %s level %d parity %d status 0x%02x at %.3f\n", p3_ ? "P3" : "P2", hf.level, hf.parity,
 				                                       inf.size() > 5 ? inf[p3_ ? size_t(p3::kSl1Data) : size_t(p2::data_bytes(hf.level, 9))] : 0, r.start / cfg_.fs);
 				return;
 			}
@@ -803,12 +804,12 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 				for (auto &v : s) for (double &x : v) x = std::fmod(x - bias + 32.0, 16.0);
 				const auto res = p2::decode_steps(lv, s, 9);
 				std::vector<uint8_t> inf = res.info;
-				if (std::getenv("HL_DEBUG") && std::atoi(std::getenv("HL_DEBUG")) > 1) std::fprintf(stderr, "HLc exp %.3f lv %d swap %d o %d start-want %.1f dstart-exp %.1f c %.1f/%.1f bias %.2f metric %d ok %d\n", exp / cfg_.fs, lv, swap, o, dd.start + o * T_ - want_start, dd.start - double(exp), dd.c[0] - double(exp), dd.c[1] - double(exp), bias, int(res.metric), int(res.ok));   // experiment
+				if (SIGNUM_KNOB("HL_DEBUG") && std::atoi(SIGNUM_KNOB("HL_DEBUG")) > 1) std::fprintf(stderr, "HLc exp %.3f lv %d swap %d o %d start-want %.1f dstart-exp %.1f c %.1f/%.1f bias %.2f metric %d ok %d\n", exp / cfg_.fs, lv, swap, o, dd.start + o * T_ - want_start, dd.start - double(exp), dd.c[0] - double(exp), dd.c[1] - double(exp), bias, int(res.metric), int(res.ok));   // experiment
 				if (!(p3_ ? (lv == 1 && sl1_plain(inf)) : res.ok)) continue;
-				if (res.metric >= kHlMaxMetric[lv] && !std::getenv("P2_HL_ANY")) continue;
+				if (res.metric >= kHlMaxMetric[lv] && !SIGNUM_KNOB("P2_HL_ANY")) continue;
 				out.ok = true; out.level = lv; out.info = inf; out.start = dd.start + o * T_; out.swap = swap; out.metric = res.metric; out.bias = bias;
 				out.c[0] = dd.c[0]; out.c[1] = dd.c[1]; out.has_c = true;
-				if (std::getenv("HL_DEBUG")) std::fprintf(stderr, "HL swap %d o %d start-exp %.1f metric %d\n", swap, o, out.start - double(exp), res.metric);
+				if (SIGNUM_KNOB("HL_DEBUG")) std::fprintf(stderr, "HL swap %d o %d start-exp %.1f metric %d\n", swap, o, out.start - double(exp), res.metric);
 				return true;
 			}
 		}
@@ -826,8 +827,8 @@ auto P2Station::find_packet_at(int64_t exp, bool bk_only, bool allow_long, const
 		if (dp.ok) {
 			bool h = false;
 			RxPacket p = search(dp, h);
-			static const bool prof = std::getenv("P2_PROF") != nullptr;   // every decode's two stages (slow CPUs: the Pi 4)
-			if ((allow_long && std::getenv("P2_TIME_LONG")) || prof) std::fprintf(stderr, "%s decode: demod %.1f ms, search %.1f ms, ok %d lng %d\n", allow_long ? "long" : "short",
+			static const bool prof = SIGNUM_KNOB("P2_PROF") != nullptr;   // every decode's two stages (slow CPUs: the Pi 4)
+			if ((allow_long && SIGNUM_KNOB("P2_TIME_LONG")) || prof) std::fprintf(stderr, "%s decode: demod %.1f ms, search %.1f ms, ok %d lng %d\n", allow_long ? "long" : "short",
 				std::chrono::duration<double, std::milli>(tq1 - tq0).count(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tq1).count(), int(p.ok), int(p.lng));
 			if (p.ok) { p.pred = want_swap_; return p; }
 			fail = p;
@@ -1003,7 +1004,7 @@ void P2Station::trk_retime(const double *cc, double *c2) const
 {
 	if (!cc) return;
 	const double d0 = cc[0] - c2[0], d1 = cc[1] - c2[1];
-	static const bool each = std::getenv("TRK_EACH") != nullptr;
+	static const bool each = SIGNUM_KNOB("TRK_EACH") != nullptr;
 	if (each) std::fprintf(stderr, "trk early timing against the track %.2f / %.2f samples\n", d0, d1);
 	if (trk_retime_gain() == 0.0) return;
 	if (std::fabs(d0) > 0.3 * T_ || std::fabs(d1) > 0.3 * T_ || std::fabs(d0 - d1) > 0.15 * T_) return;
@@ -1067,7 +1068,7 @@ bool P2Station::trk_refine(const RxPacket &q, double c[2], const Snap *sp) const
 		else e = a > cc ? -h : cc > a ? h : 0;
 		c[car] = q.c[car] + e;
 	}
-	if (std::getenv("TRK_EACH")) std::fprintf(stderr, "trk refine lo %+.2f hi %+.2f (o %d lvl %d) %.0f us\n", c[0] - q.c[0], c[1] - q.c[1], o, q.level,
+	if (SIGNUM_KNOB("TRK_EACH")) std::fprintf(stderr, "trk refine lo %+.2f hi %+.2f (o %d lvl %d) %.0f us\n", c[0] - q.c[0], c[1] - q.c[1], o, q.level,
 	                                         std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t_begin).count());
 	return true;
 }

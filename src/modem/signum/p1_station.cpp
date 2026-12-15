@@ -3,6 +3,7 @@
 //
 // P1Station member functions (out of p1_station.hpp, so that they build in parallel).
 #include "p1_station.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -250,7 +251,7 @@ bool P1Station::find_packet(int64_t a, int64_t b, RxPacket &p, bool allow_bk, bo
 
 bool P1Station::marq_decode(int64_t exp, int baud, RxPacket &p)
 {
-	if (std::getenv("P1_NO_MARQ")) return false;
+	if (SIGNUM_KNOB("P1_NO_MARQ")) return false;
 	const int nb = baud == 200 ? 192 : 96, db = baud == 200 ? 160 : 64;
 	const double w = spb(baud);
 	// The link knows the packet's start to a sample or two (the lattice):
@@ -305,7 +306,7 @@ bool P1Station::marq_decode(int64_t exp, int baud, RxPacket &p)
 	marq_.push_back(std::move(cur));
 	// Fix 181: up to 30 copies kept, as the reference unit's MAXSum default (30) [bb-emu: its console,
 	// "MAXSUM" no argument]; were 4. P1_MARQ_MAX=N: other.
-	static const size_t kMax = std::getenv("P1_MARQ_MAX") ? size_t(std::max(1, std::atoi(std::getenv("P1_MARQ_MAX")))) : 30;
+	static const size_t kMax = SIGNUM_KNOB("P1_MARQ_MAX") ? size_t(std::max(1, std::atoi(SIGNUM_KNOB("P1_MARQ_MAX")))) : 30;
 	if (marq_.size() > kMax) marq_.erase(marq_.begin());
 	return false;
 }
@@ -377,7 +378,7 @@ void P1Station::queue_burst(int64_t first_bit, std::vector<Seg> segs, bool on_gr
 	// tone-energy decoder). -1 ms did better on compat p1-poor and plain noise but made the owner's
 	// p1-send-fade slower (1,483 of 1,500 in time), so -0.5. The grid itself (CS windows, 100 Bd,
 	// break-ins) is unchanged. P1_TX200_SHIFT_MS=X: X ms instead (0 = the old timing).
-	{ static const double sh = std::getenv("P1_TX200_SHIFT_MS") ? std::atof(std::getenv("P1_TX200_SHIFT_MS")) : -0.5;
+	{ static const double sh = SIGNUM_KNOB("P1_TX200_SHIFT_MS") ? std::atof(SIGNUM_KNOB("P1_TX200_SHIFT_MS")) : -0.5;
 	  if (on_grid && master_ && !segs.empty() && segs[0].baud == 200) first_bit += samples(sh * 1e-3); }
 	Burst b;
 	b.first_bit = first_bit;
@@ -521,7 +522,7 @@ void P1Station::send_bk(int64_t first_bit, bool repeat)
 	uint8_t data[24];   // 18 used at most (24: GCC's vectorised fill warned at 20)
 	const int dbits = fast_ ? 144 : 56;
 	int mode = 0;
-	if (repeat && !std::getenv("P1_BK_REFILL")) pending_used_ = fill_data(txq_.substr(0, size_t(std::max(0, pending_used_))), data, dbits, mode);
+	if (repeat && !SIGNUM_KNOB("P1_BK_REFILL")) pending_used_ = fill_data(txq_.substr(0, size_t(std::max(0, pending_used_))), data, dbits, mode);
 	else pending_used_ = fill_data(txq_, data, dbits, mode);
 	const uint8_t status = uint8_t(0 | mode << 2);
 	if (debug_) {
@@ -535,11 +536,11 @@ void P1Station::send_bk(int64_t first_bit, bool repeat)
 	uint16_t crc = crc16_ccitt_reflected(body, size_t(dbits / 8 + 1));
 	// P1_TEST_BK_SPOIL=N: test, the CRC of our first N 200 Bd break-ins spoilt, so the other station
 	// cannot read them and REJECTs (CS4) [fix 211: the REJECT path on the reference unit].
-	static int spoil_left = std::getenv("P1_TEST_BK_SPOIL") ? std::atoi(std::getenv("P1_TEST_BK_SPOIL")) : 0;
+	static int spoil_left = SIGNUM_KNOB("P1_TEST_BK_SPOIL") ? std::atoi(SIGNUM_KNOB("P1_TEST_BK_SPOIL")) : 0;
 	if (fast_ && spoil_left > 0) { spoil_left--; crc ^= 0x5A5A; log("test: break-in CRC spoilt"); }
 	// P1_TEST_BK_NOHEAD=N: test, our first N break-ins sent with their CS3 head blanked, so the
 	// other station does not take them and goes on sending [fix 211, p1-504's case].
-	static int nohead_left = std::getenv("P1_TEST_BK_NOHEAD") ? std::atoi(std::getenv("P1_TEST_BK_NOHEAD")) : 0;
+	static int nohead_left = SIGNUM_KNOB("P1_TEST_BK_NOHEAD") ? std::atoi(SIGNUM_KNOB("P1_TEST_BK_NOHEAD")) : 0;
 	const bool nohead = nohead_left > 0;
 	if (nohead) { nohead_left--; log("test: break-in head blanked"); }
 	std::vector<Seg> segs(2);
@@ -652,7 +653,7 @@ void P1Station::on_cs_window(int64_t ref)
 	// off where it was (a misread timing, as the f231-4 bench run's; fix 234 must not move on one).
 	if (state_ == ST_ISS && score >= 0.95 && cs != CS_NONE) {
 		static int mr_n = 0, mr_k = 0; static double mr_ms = 0; static bool mr_init = false;
-		if (!mr_init) { mr_init = true; if (const char *e = std::getenv("P1_TEST_CS_MISREAD")) std::sscanf(e, "%d:%lf", &mr_n, &mr_ms); }
+		if (!mr_init) { mr_init = true; if (const char *e = SIGNUM_KNOB("P1_TEST_CS_MISREAD")) std::sscanf(e, "%d:%lf", &mr_n, &mr_ms); }
 		if (mr_n > 0 && ++mr_k % mr_n == 0) { at += samples(mr_ms / 1000.0); log("test: control signal timing misread " + std::to_string(mr_ms) + " ms"); }
 	}
 	next_first_bit_ = ref + samples(cyc_s());
@@ -699,7 +700,7 @@ void P1Station::on_cs_window(int64_t ref)
 			rej_cs4_ = 0; rej_total_ = 0;
 			follow_reset();
 			build_packet(true);                     // drops the BK's text, header 55, counter 1
-		} else if (cs == CS4 && fast_ && !std::getenv("P1_NO_SPEEDCHANGE")) {
+		} else if (cs == CS4 && fast_ && !SIGNUM_KNOB("P1_NO_SPEEDCHANGE")) {
 			// REJECT of our break-in [spec]: its text again as an ordinary
 			// 100 Bd packet, header 55, the break-in's counter (0); CS1 acknowledges it.
 			state_ = ST_ISS; misses_ = 0; last_was_cs4_ = false; up_wait_ = false;
@@ -851,7 +852,7 @@ tracked:
 		} else {                                    // at 200 Bd: reject, speed down
 			fast_ = false;
 			header_ = 0x55;
-			if (!std::getenv("P1_NO_SPEEDCHANGE")) last_rx_cs_ = CS4;   // the receiver acknowledges the first 100 Bd block with CS1 [spec]
+			if (!SIGNUM_KNOB("P1_NO_SPEEDCHANGE")) last_rx_cs_ = CS4;   // the receiver acknowledges the first 100 Bd block with CS1 [spec]
 			log("speed down to 100 Bd");
 			rebuild_same();
 		}
@@ -902,7 +903,7 @@ void P1Station::on_bk_done(int64_t at)
 		// then sends its text as an ordinary 100 Bd packet, header 55
 		// [spec: "REJECT eines BK-Paketes"].
 		if (++misses_ > cfg_.timeout_cycles) { disconnect("timeout"); return; }
-		if (fast_ && ++rx_bad_ >= kRxDownAfter && !std::getenv("P1_NO_SPEEDCHANGE")) {
+		if (fast_ && ++rx_bad_ >= kRxDownAfter && !SIGNUM_KNOB("P1_NO_SPEEDCHANGE")) {
 			rx_bad_ = 0; rx_good100_ = 0; rx_fast_ = false;
 			log("break-in not read: asking for 100 Bd (CS4)");
 			send_cs(CS4, reply_time(at, true));
@@ -953,7 +954,7 @@ void P1Station::on_packet_due(int64_t exp)
 			// the CS4; the other letter would reject the speed-up. Until then a
 			// request is CS4 again. We sent the other letter, and a real reference unit
 			// went back to 100 Bd every time.
-			if (p.baud == 100 && !(p.status & 0xC0) && ++rx_good100_ >= rx_up_after_ && !want_qrt_ && txq_.empty() && !std::getenv("P1_NO_SPEEDCHANGE")) {
+			if (p.baud == 100 && !(p.status & 0xC0) && ++rx_good100_ >= rx_up_after_ && !want_qrt_ && txq_.empty() && !SIGNUM_KNOB("P1_NO_SPEEDCHANGE")) {
 				rx_up_wait_ = true; rx_up_fail_ = 0;
 				rx_good100_ = 0; rx_up_try_ = true;
 				log("asking for 200 Bd (CS4)");
@@ -999,7 +1000,7 @@ void P1Station::on_packet_due(int64_t exp)
 		// We never asked, so on a weak path a 200 Bd link stayed there and
 		// timed out (6 m at 0 W, 2026-10-20). After 2 failures at 200 Bd; a
 		// speed-up that failed doubles the wait before the next one.
-		if (rx_fast_ && ++rx_bad_ >= kRxDownAfter && !std::getenv("P1_NO_SPEEDCHANGE")) {
+		if (rx_fast_ && ++rx_bad_ >= kRxDownAfter && !SIGNUM_KNOB("P1_NO_SPEEDCHANGE")) {
 			rx_bad_ = 0; rx_good100_ = 0; rx_fast_ = false;
 			if (rx_up_try_) { rx_up_try_ = false; rx_up_after_ = std::min(4 * kRxUpAfter, 2 * rx_up_after_); }
 			log("asking for 100 Bd (CS4)");

@@ -5,6 +5,7 @@
 #include "p2_station.hpp"
 
 #include <random>
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -39,7 +40,7 @@ bool P2Station::cs_onset(double coarse, double &onset)
 void P2Station::long_follow(double off, bool good)
 {
 	long_reads_++;
-	if (const char *e = std::getenv("P2_TEST_LONG_CS")) {
+	if (const char *e = SIGNUM_KNOB("P2_TEST_LONG_CS")) {
 		for (const char *p = e; *p; ) {
 			int k = 0; double ms = 0; int n = 0;
 			if (std::sscanf(p, "%d:%lf%n", &k, &ms, &n) >= 2 && k == long_reads_) {
@@ -58,12 +59,12 @@ void P2Station::long_follow(double off, bool good)
 	std::string note;
 	// Where the signal lands on our unmoved lattice: the reading plus every move of ours.
 	const double place = off + long_moved_;
-	static const double step = std::getenv("P2_LONG_STEP_MS") ? std::atof(std::getenv("P2_LONG_STEP_MS")) / 1000.0 : 0.001;
+	static const double step = SIGNUM_KNOB("P2_LONG_STEP_MS") ? std::atof(SIGNUM_KNOB("P2_LONG_STEP_MS")) / 1000.0 : 0.001;
 	// (fix 217: with the onset readings, ~0.1 ms where the old ones wandered +-1 ms, the
 	// follow is tighter: 0.6 / 0.2. At 130 ppm (0.5 ms a cycle) 0.4 / 0.08 lagged and the
 	// firmware failed our long packets: a 130 ppm run, we call and send, 1,762 -> 3,425; clean the same.)
-	static const double kp_env = std::getenv("P2_LONG_GAIN") ? std::atof(std::getenv("P2_LONG_GAIN")) : -1;
-	static const double ki_env = std::getenv("P2_LONG_RATE_GAIN") ? std::atof(std::getenv("P2_LONG_RATE_GAIN")) : -1;
+	static const double kp_env = SIGNUM_KNOB("P2_LONG_GAIN") ? std::atof(SIGNUM_KNOB("P2_LONG_GAIN")) : -1;
+	static const double ki_env = SIGNUM_KNOB("P2_LONG_RATE_GAIN") ? std::atof(SIGNUM_KNOB("P2_LONG_RATE_GAIN")) : -1;
 	const double kp = kp_env >= 0 ? kp_env : long_onset_mode_ ? kLongGainOnset : 0.4;
 	const double ki = ki_env >= 0 ? ki_env : long_onset_mode_ ? kLongRateGainOnset : 0.08;
 	const double lim = step * cfg_.fs;
@@ -91,7 +92,7 @@ void P2Station::long_follow(double off, bool good)
 	// long packets between two of our stations (the follow at its step limit, 82 ms in 16 KB on the
 	// paced FIFO link) our P to the break-in went that far off; the callee never read it and
 	// repeated its break-in until both timed out. P2_MASTER_GRID_OLD=1: the old lattice.
-	static const bool grid_old = std::getenv("P2_MASTER_GRID_OLD") != nullptr;
+	static const bool grid_old = SIGNUM_KNOB("P2_MASTER_GRID_OLD") != nullptr;
 	if (master_ && !grid_old) grid_ += int64_t(moved);
 	if (debug_) log("long cycle: cs at +" + std::to_string(off / cfg_.fs * 1000.0) + " ms (ref " + std::to_string(was / cfg_.fs * 1000.0) + " ms), next start moved " +
 	                std::to_string(moved / cfg_.fs * 1000.0) + " ms, " + std::to_string(long_moved_ / cfg_.fs * 1000.0) + " ms in all" + note);
@@ -100,7 +101,7 @@ void P2Station::long_follow(double off, bool good)
 double P2Station::callee_test_shift()
 {
 	cj_reads_++;
-	const char *e = std::getenv("CALLEE_TEST_CS");   // "K:MS[,K:MS]": the K-th callee reading (from 1) MS ms off
+	const char *e = SIGNUM_KNOB("CALLEE_TEST_CS");   // "K:MS[,K:MS]": the K-th callee reading (from 1) MS ms off
 	if (!e) return 0;
 	for (const char *p = e; *p; ) {
 		int k = 0; double ms = 0;
@@ -158,7 +159,7 @@ void P2Station::callee_follow(int64_t ref, bool have, double off, bool good, boo
 
 int P2Station::test_csfault(int cs)
 {
-	static const char *e = std::getenv("P2_TEST_CSFAULT");
+	static const char *e = SIGNUM_KNOB("P2_TEST_CSFAULT");
 	if (!e || tf_idx_ < 0) return cs;
 	const int k = tf_idx_++;
 	for (const char *p = e; *p; ) {
@@ -244,7 +245,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 		p2_quick_s_ = true;                         // fix 217
 		// Test: P2_TEST_MUTE_BK_ACK=N: our P to the first N break-ins received is not sent
 		// (how the firmware repeats a break-in whose acknowledgement it missed).
-		static int mute_bk_ack = std::getenv("P2_TEST_MUTE_BK_ACK") ? std::atoi(std::getenv("P2_TEST_MUTE_BK_ACK")) : 0;
+		static int mute_bk_ack = SIGNUM_KNOB("P2_TEST_MUTE_BK_ACK") ? std::atoi(SIGNUM_KNOB("P2_TEST_MUTE_BK_ACK")) : 0;
 		if (mute_bk_ack > 0) { mute_bk_ack--; log("test: our P to the break-in not sent"); }
 		else send_cs(p2arq::CS_P, cs_at(int64_t(p.start), false));
 		ack_phase_ = 0;
@@ -261,7 +262,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 		// decode at that SNR repeated until the timeout (on the air against the real unit, and on
 		// the emulator from noise RMS 2500). P2_BK_RX_T_OLD=1: Q for ever.
 		const int n = retry ? ++bk_rx_fails_ : (bk_rx_fails_ = 1);
-		static const bool t_old = std::getenv("P2_BK_RX_T_OLD") != nullptr;
+		static const bool t_old = SIGNUM_KNOB("P2_BK_RX_T_OLD") != nullptr;
 		const bool t = !p3_ && !t_old && n > kBkRxQ;
 		if (t && n == kBkRxQ + 1) log("break-in not decoded " + std::to_string(kBkRxQ) + " times: answering T (asking for a lower level)");
 		send_cs(t ? p2arq::CS_T : p2arq::CS_Q, cs_at(start, false));   // ask for it again (T: at a lower level)
@@ -971,7 +972,7 @@ int16_t P2Station::play()
 			if (std::fabs(tx_df_) >= 0.5) ssb_shift(b.audio, tx_df_, b.start, cfg_.fs);
 			// Test hook: TX_TEST_STEP="S:HZ": every burst from S s of audio on moved HZ (a radio's
 			// frequency step: a VFO jump or a retune during a link).
-			static const char *step = std::getenv("TX_TEST_STEP");
+			static const char *step = SIGNUM_KNOB("TX_TEST_STEP");
 			if (step) { const double at = std::atof(step); const char *c = std::strchr(step, ':'); const double hz = c ? std::atof(c + 1) : 0.0;
 			            if (double(b.start) >= at * cfg_.fs && hz != 0.0) {
 			                ssb_shift(b.audio, hz, b.start, cfg_.fs);

@@ -35,6 +35,7 @@
 #include "crc16.hpp"
 #include "fsk_discriminator.hpp"
 #include "p1_huffman.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -231,7 +232,7 @@ private:
 	// there on; +-6 costs a few per cent of the packets a wider look reads. P1_RX_FOCUS_HALF=N: other
 	// half-width.
 	static constexpr int kFocusHalf = 6, kMarqHalf = 30;
-	static int focus_half() { static const int v = std::getenv("P1_RX_FOCUS_HALF") ? std::atoi(std::getenv("P1_RX_FOCUS_HALF")) : kFocusHalf; return v; }
+	static int focus_half() { static const int v = SIGNUM_KNOB("P1_RX_FOCUS_HALF") ? std::atoi(SIGNUM_KNOB("P1_RX_FOCUS_HALF")) : kFocusHalf; return v; }
 	int64_t best_timing(int64_t a, int64_t b, int baud) const;
 	// fix 249: t is a timing tried: within focus_half() of the best timing's phase (whole bits either way:
 	// the bit energy fixes the timing within a bit, not which bit), every second sample
@@ -350,7 +351,7 @@ private:
 	struct Follow { double base_sum = 0, shift = 0; int base_n = 0; std::deque<double> hist; };
 	Follow fl_, fr_;
 	void follow_reset() { fl_ = Follow(); jc_have_ = false; }
-	static bool master_follow_on() { static const bool on = std::getenv("P1_MASTER_FOLLOW") && std::atoi(std::getenv("P1_MASTER_FOLLOW")) != 0; return on; }
+	static bool master_follow_on() { static const bool on = SIGNUM_KNOB("P1_MASTER_FOLLOW") && std::atoi(SIGNUM_KNOB("P1_MASTER_FOLLOW")) != 0; return on; }
 	int64_t follow_step(int64_t reading, Follow &f, const char *what);
 	// The master transmits on its own fixed grid (first bits at grid0_ +
 	// k*1.25 s) whatever the propagation delay; only the slave aligns to what
@@ -363,13 +364,13 @@ private:
 	// take the CS1 at 1.042 (nor at 1.020) and sent its break-in again: every turn it took cost a
 	// cycle, on the reference unit and on the bench (p1-701/702: 2.5 s from its break-in to its next
 	// packet) [bb-emu, P1_DIAG run c0-c2]. P1_BK_REPLY_S=S: other.
-	static double slave_bk_reply_s() { static const double v = std::getenv("P1_BK_REPLY_S") ? std::atof(std::getenv("P1_BK_REPLY_S")) : 1.003; return v; }
+	static double slave_bk_reply_s() { static const double v = SIGNUM_KNOB("P1_BK_REPLY_S") ? std::atof(SIGNUM_KNOB("P1_BK_REPLY_S")) : 1.003; return v; }
 	// Fix 195: our slave replies (control signals and break-ins) leave 2 ms earlier (the clean
 	// tree's P1_SLAVE_ADVANCE_MS, its PROVENANCE P1-26/P1-27/E91/E92, ported). On the real reference unit as
 	// master (bench, audio_ppm set) it removed the repeats of the reference unit's first packet when it
 	// called and we sent: 0 of 8 runs with repeats at 2 or 4 ms against 5 of 12 at 0 ms, and break-ins
 	// taken a copy or two sooner [bb-clean]. P1_SLAVE_ADVANCE_MS=A: A ms (0 = the old timing).
-	static double slave_advance_s() { static const double a = (std::getenv("P1_SLAVE_ADVANCE_MS") ? std::atof(std::getenv("P1_SLAVE_ADVANCE_MS")) : 2.0) * 1e-3; return a; }
+	static double slave_advance_s() { static const double a = (SIGNUM_KNOB("P1_SLAVE_ADVANCE_MS") ? std::atof(SIGNUM_KNOB("P1_SLAVE_ADVANCE_MS")) : 2.0) * 1e-3; return a; }
 
 	// PDuplex 1: text waiting is a reason to break in by itself.
 	bool auto_break_in() const
@@ -419,7 +420,7 @@ private:
 	bool jc_have_ = false; double jc_off_ = 0;   // fix 234: a jump candidate (one reading), waiting for the next
 	bool slip_hint_on() const
 	{
-		static const bool always = std::getenv("P1_WIDEN_ALWAYS") != nullptr;
+		static const bool always = SIGNUM_KNOB("P1_WIDEN_ALWAYS") != nullptr;
 		return always || (slip_hint_n_ >= 0 && n_ - slip_hint_n_ <= samples(kSlipHintS));
 	}
 	double rx_search_s() const
@@ -468,8 +469,8 @@ private:
 	// ("SPEED-DOWN-PARAMETER: 5", "SPEED-UP-PARAMETER: 4", "SPEED-UP-TRY-PARAMETER: 2" at its console,
 	// and its receiver stepped down at the 5th bad packet and up at the 4th good one [bb-emu], fix 160).
 	// P1_RX_DOWN / P1_RX_UP: other counts (test; the old 2 / 6).
-	static int env_int(const char *k, int d) { const char *e = std::getenv(k); return e && *e ? std::max(1, std::atoi(e)) : d; }
-	const int kRxDownAfter = env_int("P1_RX_DOWN", 5), kRxUpAfter = env_int("P1_RX_UP", 4);
+	static int env_int(const char *e, int d) { return e && *e ? std::max(1, std::atoi(e)) : d; }
+	const int kRxDownAfter = env_int(SIGNUM_KNOB("P1_RX_DOWN"), 5), kRxUpAfter = env_int(SIGNUM_KNOB("P1_RX_UP"), 4);
 	static constexpr int kRxMaxTry = 2;
 	int rx_bad_ = 0, rx_good100_ = 0, rx_up_after_ = kRxUpAfter;
 	bool rx_fast_ = true, rx_up_try_ = false, rx_up_wait_ = false, up_wait_ = false;

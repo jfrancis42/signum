@@ -509,7 +509,18 @@ struct Phy {
 		return srt[NG - 1] / fl;
 	}
 
-	// GQTOR_CE=1 (hiphy, 2026-12-13): a two-dimensional LMMSE channel estimate from the pilot rows, in place of the
+	// GQTOR_CE_NFB (hiphy2, 2026-12-14): where CE's per-carrier noise (GQTOR_CE_NOISE) is used besides the CE decode
+	// itself. 2 = also in the two-pilot interpolation decode after a failed CE block and when CE declined (a fast
+	// fade), as of 63f50d2; 1 = only when CE declined; 0 = only in the CE decode.
+	static int ce_nfb() { static const int v = [] { const char *e = std::getenv("GQTOR_CE_NFB"); return e ? std::atoi(e) : 2; }(); return v; }
+	// GQTOR_CE_SNRI=1 (hiphy2, 2026-12-14; ON by default since 2026-12-15, =0 off): a block decoded with the CE estimate reports its SNR (the rung advice's
+	// input) measured through the two-pilot interpolation estimate, the receiver the advice tables were calibrated
+	// with. Measured through CE the readings moved with the estimate, not the channel (burst decoder, 2026-12-14): the
+	// BPSK frames (SL5 and the short ACK) read 3-4 dB LOWER on NVIS and noisy urban at the same decode rate, 16-QAM
+	// (SL8, SL9) ~0.5 dB higher. The low ack reading kept the static hold (GQTOR_STATIC_HOLD, 4 dB) from holding,
+	// and the low SL5 reading advised the link down: the CE links lost 37-49 % on NVIS / noisy urban (hiphy run HR).
+	static bool ce_snri() { static const bool v = [] { const char *e = std::getenv("GQTOR_CE_SNRI"); return !e || std::atoi(e) != 0; }(); return v; }
+	// GQTOR_CE=1 (hiphy, 2026-12-13; ON by default since 2026-12-15, =0 off): a two-dimensional LMMSE channel estimate from the pilot rows, in place of the
 	// two-pilot linear interpolation. Frequency: each pilot row is smoothed across the carriers with the correlation of
 	// a uniform delay profile over the window that holds the channel's energy (found from the block's pilots: a
 	// single path is a short window and averages ~all carriers, a 3 ms NVIS spread a long one). Time: every pilot row
@@ -875,23 +886,30 @@ struct Phy {
 		// GQTOR_LSQ=3 (see there: the pair +8.7 % over 30 paired impaired runs; alone it was +3.4 %, not significant).
 		// GQTOR_ROWNOISE=0 turns it off.
 		static const bool rownoise = [] { const char *e = std::getenv("GQTOR_ROWNOISE"); return !e || std::atoi(e) != 0; }();
-		// GQTOR_CE (hiphy 2026-12-13): 1 = decode first with the LMMSE estimate (ce_lmmse), then the block average;
+		// GQTOR_CE (hiphy 2026-12-13; default 1 since 2026-12-15): 1 = decode first with the LMMSE estimate (ce_lmmse), then the block average;
 		// 2 = LMMSE, then the interpolation, then the average; 0 = interpolation, then the average (as before).
-		static const int ce_mode = [] { const char *e = std::getenv("GQTOR_CE"); return e ? std::atoi(e) : 0; }();
+		static const int ce_mode = [] { const char *e = std::getenv("GQTOR_CE"); return e ? std::atoi(e) : 1; }();
 		bool use_ce = false; std::vector<double> hmse, sig2k_ce;
 		std::vector<std::vector<cd>> hce;
 		double ce_r1 = 1.0;      // the CE's time coherence (a pilot spacing apart)
 		bool ce_noise = false;   // sig2k_ce holds the frequency-residual noise (GQTOR_CE_NOISE, default on with CE)
-		if (ce_mode && !G && hinterp) {
+		auto do_ce = [&] {
 			static const bool cen = [] { const char *e = std::getenv("GQTOR_CE_NOISE"); return !e || std::atoi(e) != 0; }();
 			double s2n = 0; std::vector<double> nkv;
 			const bool ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
 			if (cen && nkv.size() == size_t(nc)) { sig2k_ce = nkv; ce_noise = true; }   // also for the interpolation (fast fades)
+			if (!ok && ce_nfb() < 1) ce_noise = false;
 			if (ok) {
 				use_ce = true;
 				if (!ce_noise) { const double f = std::min(1.0, s2n / std::max(sigma2, 1e-30)); sig2k_ce = sig2k; for (double &v : sig2k_ce) v *= f; }
 			} else hce.clear();
-		}
+		};
+		// GQTOR_CE=3 (hiphy2, 2026-12-15): the interpolation first, exactly as without CE; the LMMSE estimate is computed
+		// and decoded only for a block the interpolation failed that came near (every codeword's share of failed checks
+		// under GQTOR_CE_GATE, default 0.35). A block that decodes, and a wrong rung candidate in a rung search, cost
+		// what they cost without CE.
+		const bool ce_late = ce_mode == 3 && !G && hinterp;
+		if (ce_mode && !ce_late && !G && hinterp) do_ce();
 		auto slice = [](double r, const std::vector<double> &amp) {
 			double best = amp.empty() ? 0.0 : amp[0];
 			for (double a : amp) if (std::fabs(r - a) < std::fabs(r - best)) best = a;
@@ -1010,10 +1028,45 @@ struct Phy {
 		bool used_interp = hinterp;
 		std::vector<double> l0;
 		Multi r;
-		if (use_ce) {                                            // GQTOR_CE: the LMMSE estimate first
+		// GQTOR_CE_NOAVG=1 (hiphy2, 2026-12-15): after a CE block and the interpolation both failed, skip the block
+		// average's decode. CE weighs the pilot rows by their measured coherence, so on a steady channel it already is
+		// the block average (with a better frequency fit) and on a fading one the average is no use: a failed block
+		// cost three LDPC decodes with CE against two without.
+		// =1 skips it always; that also cost blocks at the clean threshold, where the average still rescues a few
+		// (SL5 clean -1 dB 77 -> 74 of 240, SL10 clean 22 dB 65 -> 63). =2 skips it when the interpolation's failure
+		// was far (a codeword's share of failed checks over GQTOR_CE_GATE, 0.35): it rescued none of those blocks.
+		// =3 (the DEFAULT since 2026-12-15, =0 never skips): skips it when the CE attempt's own failure was far (a
+		// wrong rung candidate, a block far below its rung): every one of those blocks came back (77, 65).
+		static const int ce_noavg = [] { const char *e = std::getenv("GQTOR_CE_NOAVG"); return e ? std::atoi(e) : 3; }();
+		static const double ce_gate = [] { const char *e = std::getenv("GQTOR_CE_GATE"); return e ? std::atof(e) : 0.35; }();
+		auto came_near = [&](const Multi &mm) {
+			if (int(mm.hard.size()) < ncoded) return false;
+			std::vector<uint8_t> cwb(size_t(code.n));
+			for (int m = 0; m < K; m++) {
+				for (int i = 0; i < code.n; i++) cwb[size_t(i)] = mm.hard[slot(i, m, K)];
+				if (code.failed_checks(cwb) > ce_gate * code.m) return false;
+			}
+			return true;
+		};
+		bool ce_tried = use_ce, ce_near = false;   // =3: the CE attempt (not the interpolation's) came near
+		if (ce_late) {
+			l0 = run(true); r = decode_all(l0);
+			if (!r.ok && came_near(r)) {
+				do_ce();
+				if (use_ce) {
+					ce_tried = true;
+					std::swap(hgrid, hce);
+					auto l1 = run(true); auto rc = decode_all(l1);
+					if (rc.ok) { r = rc; l0 = l1; }                    // hce holds the interpolation (GQTOR_CE_SNRI)
+					else { std::swap(hgrid, hce); use_ce = false; }
+				}
+				ce_noise = false;   // the block average below, as without CE
+			}
+		} else if (use_ce) {                                            // GQTOR_CE: the LMMSE estimate first
 			std::swap(hgrid, hce);
 			l0 = run(true); r = decode_all(l0);
-			if (!r.ok) { std::swap(hgrid, hce); use_ce = false; }
+			ce_near = !r.ok && came_near(r);
+			if (!r.ok) { std::swap(hgrid, hce); use_ce = false; if (ce_nfb() < 2) ce_noise = false; }
 			// then the interpolation, as before CE, whenever the CE block failed: impulsive static with a comb (noisy
 			// urban) takes the LMMSE off the channel, and SL5 bursts there decoded 20 % of blocks without this step
 			// against 100 % with it (and without CE). GQTOR_CE_IR=<r> keeps the old CE=1 behaviour (the interpolation
@@ -1021,7 +1074,7 @@ struct Phy {
 			static const double ce_ir = [] { const char *e = std::getenv("GQTOR_CE_IR"); return e ? std::atof(e) : 2.0; }();
 			if (!r.ok && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
 		} else { l0 = run(hinterp); r = decode_all(l0); }       // interp if enabled (fading + clean)
-		if (hinterp && !r.ok && !(G && G->h)) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
+		if (hinterp && !r.ok && !(G && G->h) && !(ce_tried && (ce_noavg == 1 || (ce_noavg == 2 && !came_near(r)) || (ce_noavg == 3 && !ce_near)))) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
 		if (dd_on && !r.ok) {                                   // GQTOR_DDROW: the corrected rows did not decode: as before
 			z = z_nodd;
 			l0 = run(hinterp); r = decode_all(l0); used_interp = hinterp;
@@ -1047,7 +1100,10 @@ struct Phy {
 			}
 			return true;
 		};
-		if (!r.ok && cnc > 0 && clip_level() > 0 && !G && near(r)) {
+		// GQTOR_CNC_MINBITS=b (hiphy2, 2026-12-14; default 0 = every clipped rung): only rungs of at least b bits a
+		// symbol (6 = the 64/256-QAM rungs that GQTOR_CLIPHI clips), so the high-rung package leaves SL5-SL9 alone.
+		static const int cnc_minb = [] { const char *e = std::getenv("GQTOR_CNC_MINBITS"); return e ? std::atoi(e) : 0; }();
+		if (!r.ok && cnc > 0 && q.b >= cnc_minb && clip_level() > 0 && !G && near(r)) {
 			const bool ce_avail = !hce.empty();
 			if (ce_avail) { std::swap(hgrid, hce); use_ce = true; }   // the CE estimate when there is one, else the interpolation
 			const auto z0 = z;
@@ -1136,7 +1192,8 @@ struct Phy {
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
-				const cd h = used_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
+				const bool hi = use_ce && ce_snri() && hce.size() == size_t(np);   // GQTOR_CE_SNRI: hce holds the interpolation here
+				const cd h = used_interp ? (hi ? hce[size_t(p)][size_t(k)] : hgrid[size_t(p)][size_t(k)]) : havg[size_t(k)];
 				const cd x = h * (zref.empty() ? q.map(grp.data()) : zref[size_t(p)][size_t(k)]);
 				ps += std::norm(x); pe += std::norm(z[size_t(p)][size_t(k)] - x);
 				es.push_back(std::norm(z[size_t(p)][size_t(k)] - x));

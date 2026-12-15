@@ -3,7 +3,7 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## 2.5.0 (2026-12-14)
+## Unreleased
 
 ### Improved
 
@@ -19,6 +19,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   set-up time and success were unchanged on every channel, including near the floor. Links are not
   affected: the listener stops when a link comes up. `GQTOR_SCAN_GATE=0` and `GQTOR_SCAN_GRID=0`
   turn them off. See [GQTor](gqtor.md), "The idle listener's presence gate".
+
+## 2.5.0 (2026-12-14)
+
+### Improved
+
 - **GQTor keeps up better under heavy static.** A look that decodes nothing keeps its audio, and the next look
   decoded all of it again. Now a fallback level that failed on a burst's chirp is not tried on that chirp again
   (`GQTOR_DEAD_MEM`), and each M-FSK search covers only audio it has not searched before (`GQTOR_FSK_INCR`).

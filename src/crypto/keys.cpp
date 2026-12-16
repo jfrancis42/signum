@@ -3,14 +3,15 @@
 //
 // KeyStore member functions (out of keys.hpp, so that they build in parallel).
 #include "keys.hpp"
+#include "knobs.hpp"
 
 namespace signum::crypto {
 
 void KeyStore::set_dir(const std::string &dir)
 {
 	if (!dir.empty()) { dir_ = dir; return; }
-	if (const char *e = std::getenv("SIGNUM_KEY_DIR")) if (*e) { dir_ = e; return; }
-	const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
+	if (const char *e = SIGNUM_KNOB("SIGNUM_KEY_DIR")) if (*e) { dir_ = e; return; }
+	const char *x = SIGNUM_KNOB("XDG_CONFIG_HOME"), *h = SIGNUM_KNOB("HOME");
 	dir_ = x && *x ? std::string(x) + "/signum/keys" : std::string(h ? h : ".") + "/.config/signum/keys";
 }
 

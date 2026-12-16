@@ -22,6 +22,7 @@
 #include "p1_huffman.hpp"
 #include "p2_codec.hpp"
 #include "p3_unproto_rx.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -122,7 +123,7 @@ public:
 		// the burst finder found no start near it: in noise its starts miss the bursts (emulated
 		// reference unit U 3 at -3 dB, p2-fec3-snr-3-it-send: starts 0.1-0.4 s late, 3 packets in 30 s).
 		if (slot_ && n_ >= slot_ + uint64_t(0.95 * fs_)) {
-			if (n_ - last_ok_ > uint64_t(30 * fs_) || std::getenv("UNPROTO_NO_SLOTS")) slot_ = 0;   // the grid is lost
+			if (n_ - last_ok_ > uint64_t(30 * fs_)) slot_ = 0;   // the grid is lost
 			else {
 				bool near = false;
 				for (uint64_t s : starts_) if ((s > slot_ ? s - slot_ : slot_ - s) < uint64_t(0.04 * fs_)) near = true;
@@ -164,15 +165,13 @@ private:
 	// ARQ receiver's timing track (with the true timing P2 level 1 decodes ~99 %
 	// of first copies where per-packet timing gets 14 %), each burst is decoded first at the timing
 	// carried from the last good packet (both carrier orders, +-1 ms), then as before.
-	// UNPROTO_TRACK_OLD=1: off.
 	bool tref_ok_ = false, backfill_ = false;
 	double tref_lo_ = 0, tref_hi_ = 0, tref_b_ = 0;
-	static bool silence_old() { static const bool v = std::getenv("LISTEN_SILENCE_OLD") != nullptr; return v; }
-	static bool track_old() { static const bool v = std::getenv("UNPROTO_TRACK_OLD") != nullptr; return v; }
+	static bool silence_old() { static const bool v = SIGNUM_KNOB("LISTEN_SILENCE_OLD") != nullptr; return v; }
 	static bool grid(uint64_t a, uint64_t b, int fs) { const double d = std::fabs(double(a) - double(b)) / fs; return std::fabs(d - 0.8875) < 0.03; }
 	bool off_grid(uint64_t b) const
 	{
-		if (!slot_ || std::getenv("UNPROTO_NO_SLOTS")) return false;
+		if (!slot_) return false;
 		const double P = 0.8875 * fs_, r = std::fmod(std::fabs(double(b) - double(slot_)), P);
 		return std::min(r, P - r) > 0.04 * fs_;
 	}
@@ -191,7 +190,7 @@ private:
 	// kCombMin periods are in and that gap is under half the bins' median, each slot at its end (the
 	// burst's start) is decoded as the burst's start (UnprotoTiming::b0_start), unless a start of the
 	// burst finder lies within 40 ms of it. Until the first packet decodes (then the grid's slots and
-	// the timing carry take over). UNPROTO_TRACK_OLD=1: off.
+	// the timing carry take over).
 	static constexpr int kCombBins = 180, kCombGap = 8, kCombMin = 4;
 	double comb_[kCombBins] = {}; int comb_hits_[kCombBins] = {};
 	uint64_t comb_next_ = 0;
@@ -199,7 +198,7 @@ private:
 	void comb_tick()
 	{
 		double e;
-		if (!bf_.block(e) || track_old()) return;
+		if (!bf_.block(e)) return;
 		const double P = 0.8875 * fs_, w = P / kCombBins;
 		const double ph = std::fmod(double(n_), P);
 		const int bin = std::min(kCombBins - 1, int(ph / w));
@@ -226,7 +225,7 @@ private:
 		comb_next_ = s;
 		bool near = false;
 		for (uint64_t st : starts_) if ((st > s ? st - s : s - st) < uint64_t(0.04 * fs_)) near = true;
-		if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto comb: gap %.2f of the median, slot %.3f s%s\n", best / kCombGap / v[kCombBins / 2], double(s) / fs_, near ? " (a start near: decoded as that)" : "");
+		if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto comb: gap %.2f of the median, slot %.3f s%s\n", best / kCombGap / v[kCombBins / 2], double(s) / fs_, near ? " (a start near: decoded as that)" : "");
 		if (!near) decode_at(s, true);
 	}
 	void decode_at(uint64_t b, bool b0_start = false)
@@ -240,7 +239,7 @@ private:
 		UnprotoTiming tm;
 		tm.b0_start = b0_start;
 		const double x0 = double(b) - double(off), P = 0.8875 * fs_;
-		if (tref_ok_ && !track_old()) {
+		if (tref_ok_) {
 			const double kk = (double(b) - tref_b_) / P, k = std::round(kk);
 			if (k != 0 && std::fabs(k) <= 40 && std::fabs(kk - k) * P < 0.06 * fs_) { tm.pred = true; tm.swap = std::fmod(std::fabs(k), 2.0) == 1.0; tm.lo = tref_lo_ + k * P - x0; tm.hi = tref_hi_ + k * P - x0; }
 		}
@@ -249,13 +248,13 @@ private:
 			tref_ok_ = true; tref_lo_ = x0 + tm.out_lo; tref_hi_ = x0 + tm.out_hi;
 			tref_b_ = tm.pred ? tref_b_ + std::round((double(b) - tref_b_) / P) * P : double(b);
 		}
-		if (std::getenv("UNPROTO_DEBUG") && tm.pred) std::fprintf(stderr, "unproto burst %.3f s: predicted timing %s\n", double(b) / fs_, tm.by_pred ? "decoded" : "failed");
-		if (!p.ok && !fail_cands_.empty() && grid(fail_at_, b, fs_) && !std::getenv("UNPROTO_NO_COMBINE")) {
+		if (SIGNUM_KNOB("UNPROTO_DEBUG") && tm.pred) std::fprintf(stderr, "unproto burst %.3f s: predicted timing %s\n", double(b) / fs_, tm.by_pred ? "decoded" : "failed");
+		if (!p.ok && !fail_cands_.empty() && grid(fail_at_, b, fs_)) {
 			p = unproto_combine(fail_cands_, cands);       // fix 148: with the failed copy before it
-			if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto burst %.3f s: two copies combined: %s\n", double(b) / fs_, p.ok ? "ok" : "no");
+			if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto burst %.3f s: two copies combined: %s\n", double(b) / fs_, p.ok ? "ok" : "no");
 		}
 		if (p.ok) fail_cands_.clear(); else { fail_cands_.swap(cands); fail_at_ = b; }
-		if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto burst %.3f s: %s level %d status %02x \"%s\"\n", double(b) / fs_, p.ok ? "ok" : "no", p.level, p.status, p.text.c_str());
+		if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto burst %.3f s: %s level %d status %02x \"%s\"\n", double(b) / fs_, p.ok ? "ok" : "no", p.level, p.status, p.text.c_str());
 		if (!p.ok) return;
 		// fix 239: the grid from any packet that decodes (CRC-valid), before it is confirmed: the
 		// slots after it are decoded, and those that decode confirm it (on gridk)
@@ -272,7 +271,7 @@ private:
 		// first (with the fix 148 combining of a failed copy and the next): in noise the packets
 		// before the first that decodes were otherwise lost (seed 2 of p2-fec3-snr-3-it-send: the
 		// first two; the reference unit printed them)
-		if (new_grid && !std::getenv("UNPROTO_NO_SLOTS")) {
+		if (new_grid) {
 			std::vector<UnprotoCand> fc; fc.swap(fail_cands_); const uint64_t fa = fail_at_;
 			const uint64_t P = uint64_t(0.8875 * fs_ + 0.5);
 			int k = 1;
@@ -287,8 +286,8 @@ private:
 		// Fix 248: not while the slots before a new grid's first packet are being decoded (each of
 		// those decode_at calls came here, and the first packet went out once the oldest one was in,
 		// ahead of the slots between: "foxtrot golf 7de de Tnx" with the timing carry, which decodes
-		// several of them); once they are all in. UNPROTO_TRACK_OLD=1: as before.
-		if (backfill_ && !track_old()) return;
+		// several of them); once they are all in.
+		if (backfill_) return;
 		for (auto &d : dec_) {
 			if (d.done) continue;
 			bool on = false;
@@ -347,7 +346,7 @@ private:
 		const size_t off = size_t(0.05 * fs_);
 		std::vector<float> x(buf_.begin() + long(b - base_ - off), buf_.end());
 		const UnprotoPacket p = unproto_decode_long(x, fs_, off, lo_, hi_, lh_);
-		if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "long unproto burst %.3f s: %s level %d counter %d \"%s\"\n", double(b) / fs_, p.ok ? "ok" : "no", p.level, p.counter, p.text.c_str());
+		if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "long unproto burst %.3f s: %s level %d counter %d \"%s\"\n", double(b) / fs_, p.ok ? "ok" : "no", p.level, p.counter, p.text.c_str());
 		if (!p.ok) return;
 		dec_.push_back({b, p, false});
 		while (dec_.size() > 6) dec_.pop_front();
@@ -376,8 +375,7 @@ private:
 // printed); every eighth of a bit is tried now. (2) Memory ARQ on the grid: once packets have
 // been taken, each grid slot that does not decode keeps its soft bits (up to 30, MAXSum), and
 // the sums of the last 2..8 failed copies (signs aligned by correlation, the header from the
-// newest copy) are tried; a sum is believed only for the next counter. P1U_OLD=1: the old
-// receiver (one clock per window, no grid, no memory ARQ).
+// newest copy) are tried; a sum is believed only for the next counter.
 class P1UnprotoRx {
 public:
 	explicit P1UnprotoRx(int fs = 9600, float lo = 1400, float hi = 1600) : fs_(fs), disc_(float(fs), (lo + hi) / 2, hi - lo),
@@ -416,7 +414,6 @@ private:
 	// soft value of the bit window [i0, i0 + w) (indices into soft_): tone magnitudes, hi minus lo
 	float tone_bit(size_t i0, int w) const
 	{
-		if (old()) { float acc = 0; for (int j = 0; j < w; j++) acc += soft_[i0 + size_t(j)]; return acc / w; }
 		return float((std::abs(ch_[i0 + size_t(w)] - ch_[i0]) - std::abs(cl_[i0 + size_t(w)] - cl_[i0])) / w);
 	}
 	uint64_t n_ = 0, base_ = 0;
@@ -427,14 +424,13 @@ private:
 	int grid_baud_ = 0; double grid_t_ = -1, grid_next_ = -1; int grid_miss_ = 0;
 	std::deque<std::vector<float>> marq_;
 	int marq_ok_ = 0;
-	static bool old() { static const bool o = std::getenv("P1U_OLD") != nullptr; return o; }
 	// Fix 187: Chase decoding at 200 Bd: the K least reliable bits of a packet's soft values flipped
 	// in every combination (2^K header + CRC checks). P1U_CHASE_ACQ / P1U_CHASE_GRID = K (0 = off).
 	static int chase_k(bool grid)
 	{
-		static const int a = std::getenv("P1U_CHASE_ACQ") ? std::atoi(std::getenv("P1U_CHASE_ACQ")) : 4;
-		static const int g = std::getenv("P1U_CHASE_GRID") ? std::atoi(std::getenv("P1U_CHASE_GRID")) : 6;
-		return old() ? 0 : grid ? g : a;
+		static const int a = SIGNUM_KNOB("P1U_CHASE_ACQ") ? std::atoi(SIGNUM_KNOB("P1U_CHASE_ACQ")) : 4;
+		static const int g = SIGNUM_KNOB("P1U_CHASE_GRID") ? std::atoi(SIGNUM_KNOB("P1U_CHASE_GRID")) : 6;
+		return grid ? g : a;
 	}
 	static bool chase(const std::vector<float> &soft, int nb, int baud, int K, bool inv, P1Packet &q)
 	{
@@ -457,7 +453,7 @@ private:
 	void add_cand(double t, int baud, const P1Packet &q)
 	{
 		for (const auto &e : pk_) if (std::fabs(e.t - t) < 0.02) return;
-		if (std::getenv("P1U_DEBUG")) std::fprintf(stderr, "p1u cand t %.3f baud %d status %02x\n", t, baud, q.status);
+		if (SIGNUM_KNOB("P1U_DEBUG")) std::fprintf(stderr, "p1u cand t %.3f baud %d status %02x\n", t, baud, q.status);
 		Pk e{t, baud, q.header, q.status, q.data_bits, {}, false};
 		std::memcpy(e.data, q.data, sizeof e.data);
 		auto it = pk_.begin(); while (it != pk_.end() && it->t < t) ++it;
@@ -491,7 +487,7 @@ private:
 	bool soft_at(double t, int baud, std::vector<float> &out, double &tf) const
 	{
 		const double spb = double(fs_) / baud;
-		const int nb = p1_packet_bits(baud), win = old() ? int(spb * 0.7) : int(spb * 0.9);
+		const int nb = p1_packet_bits(baud), win = int(spb * 0.9);
 		double best = -1;
 		for (int d = -6; d <= 6; d += 2) {
 			const double i0 = t * fs_ + d - double(base_);
@@ -534,7 +530,7 @@ private:
 					Pk e{tf, grid_baud_, q.header, q.status, q.data_bits, {}, true};
 					std::memcpy(e.data, q.data, sizeof e.data);
 					marq_ok_++;
-					if (std::getenv("P1U_DEBUG")) std::fprintf(stderr, "p1u memory ARQ t %.3f from %zu copies\n", tf, j + 1);
+					if (SIGNUM_KNOB("P1U_DEBUG")) std::fprintf(stderr, "p1u memory ARQ t %.3f from %zu copies\n", tf, j + 1);
 					take(e);
 					ok = true;
 				}
@@ -547,21 +543,19 @@ private:
 		const size_t w0 = soft_.size() - size_t(2.4 * fs_);
 		for (int baud : {100, 200}) {
 			const double spb = double(fs_) / baud;
-			const int win = old() ? int(spb * 0.7) : int(spb * 0.9);
-			const int nph = old() ? 16 : 8;
-			double best_eye = -1;
+			const int win = int(spb * 0.9);
+			const int nph = 8;
 			std::vector<std::pair<int, std::vector<uint8_t>>> clocks;   // (phase, bits)
 			for (int p = 0; p < nph; p++) {
 				const double off = p * spb / nph;
-				std::vector<uint8_t> b; double eye = 0;
+				std::vector<uint8_t> b;
 				for (int k = 0;; k++) {
 					const size_t i0 = w0 + size_t(off + k * spb);
 					if (i0 + size_t(win) >= soft_.size()) break;
 					const float acc = tone_bit(i0, win);
-					b.push_back(acc > 0); eye += std::fabs(acc);
+					b.push_back(acc > 0);
 				}
-				if (old()) { if (!b.empty() && eye / b.size() > best_eye) { best_eye = eye / b.size(); clocks.assign(1, {p, std::move(b)}); } }
-				else clocks.push_back({p, std::move(b)});
+				clocks.push_back({p, std::move(b)});
 			}
 			for (auto &ck : clocks) {
 				const auto &bits = ck.second;
@@ -575,7 +569,7 @@ private:
 			}
 			// Acquisition in noise (fix 182): two copies one period apart summed (the shift
 			// inverted between them, so the second subtracted), at every clock phase and offset.
-			if (!old() && !std::getenv("P1U_NO_PAIRS")) {
+			{
 				const int nb = p1_packet_bits(baud), per = int(std::lround(kPer * fs_));
 				std::vector<uint8_t> bits(static_cast<size_t>(nb));
 				std::vector<float> pv(static_cast<size_t>(nb));
@@ -600,16 +594,16 @@ private:
 		for (auto &e : pk_) {
 			if (e.done) continue;
 			bool on = false;
-			const int kmax = old() ? 1 : 3;
+			const int kmax = 3;
 			for (const auto &o : pk_)
 				if (&o != &e && o.baud == e.baud)
 					for (int k = 1; k <= kmax; k++) if (std::fabs(std::fabs(o.t - e.t) - k * kPer) < 0.025) on = true;
-			if (!old() && on_grid(e.t, e.baud)) on = true;
-			if (!on) { if (now() - e.t > (old() ? 3.5 : 4.5)) e.done = true; if (old()) break; continue; }   // a lone one, old: dropped
+			if (on_grid(e.t, e.baud)) on = true;
+			if (!on) { if (now() - e.t > 4.5) e.done = true; continue; }
 			e.done = true;
-			if (old()) deliver(e); else take(e);
+			take(e);
 		}
-		if (!old()) grid_slots();
+		grid_slots();
 	}
 };
 
@@ -638,7 +632,7 @@ public:
 	std::string take() { std::string t; t.swap(text_); return t; }
 	// Fix 256: the P3 receiver holds a P3 unproto transmission (no QSO and no other unproto is on the channel
 	// then: the QSO monitor pauses too, monitor_thread.hpp)
-	bool p3_holds() const { return !p3_off() && p3_.level() > 0 && !p3_shed_old(); }
+	bool p3_holds() const { return !p3_off() && p3_.level() > 0; }
 
 private:
 	int fs_;
@@ -646,8 +640,7 @@ private:
 	P3UnprotoRx p3_;                                   // fix 256: P3 unproto (modes 30-41)
 	// The reference unit has no P3 unproto receiver (its standby prints nothing of U 30-41), so ours is an option,
 	// off by default (owner rule: defaults match the reference unit): P3U_RX=1 turns it on (Signum: --p3-unproto-rx).
-	static bool p3_off() { static const bool v = std::getenv("P3U_OLD") != nullptr || std::getenv("P3U_RX") == nullptr; return v; }
-	static bool p3_shed_old() { static const bool v = std::getenv("P3U_SHED_OLD") != nullptr; return v; }   // the others run beside a P3 lock
+	static bool p3_off() { static const bool v = SIGNUM_KNOB("P3U_RX") == nullptr; return v; }
 	uint64_t n_ = 0, owned_at_ = 0;
 	int owner_ = -1;
 	std::string text_;
@@ -655,7 +648,7 @@ private:
 	{
 		if (t.empty()) return;
 		if (owner_ >= 0 && owner_ != k && n_ - owned_at_ < uint64_t(8 * fs_)) {
-			if (std::getenv("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto: receiver %d dropped \"%s\" (receiver %d owns)\n", k, t.c_str(), owner_);
+			if (SIGNUM_KNOB("UNPROTO_DEBUG")) std::fprintf(stderr, "unproto: receiver %d dropped \"%s\" (receiver %d owns)\n", k, t.c_str(), owner_);
 			return;
 		}
 		owner_ = k; owned_at_ = n_; text_ += t;

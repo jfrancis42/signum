@@ -25,6 +25,7 @@
 #include "p2_codec.hpp"
 #include "p3_codec.hpp"
 #include "p3_pulse.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3 {
 
@@ -32,7 +33,7 @@ namespace fmodem::p3 {
 // column update): every element alone, so two at a time with 16-byte vectors is the same operation on
 // each (a multiply and a subtract, fused or not as the compiler makes the scalar form: on ARM both are
 // fused, on x86 neither). P3_LS_OLD=1: one at a time.
-inline bool ls_old() { static const bool v = std::getenv("P3_LS_OLD") != nullptr; return v; }
+inline bool ls_old() { static const bool v = SIGNUM_KNOB("P3_LS_OLD") != nullptr; return v; }
 void ls_axmy(double *r, const double *k, double u, int n);
 // The banded Cholesky factor in place (A = U^T U, row i: A[i bw + (j - i)]): row by row, each row
 // updated from the rows above it in ascending order (ls_axmy), then divided by its pivot.

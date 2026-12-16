@@ -3,6 +3,7 @@
 //
 // HostIface member functions (out of host_iface.hpp, so that they build in parallel).
 #include "host_iface.hpp"
+#include "knobs.hpp"
 
 namespace signum {
 
@@ -25,7 +26,7 @@ void HostIface::deliver(const std::string &rx, const std::deque<LinkEvent> &ev)
 	// arrives with the link-up event), then DISCONNECTED: a host program drops data that comes before the
 	// link it belongs to (the reference unit sends its CONNECTED before the link's first data).
 	// HOST_ORDER_OLD=1: the data first, then every link message, as before (test).
-	static const bool old = std::getenv("HOST_ORDER_OLD") != nullptr;
+	static const bool old = SIGNUM_KNOB("HOST_ORDER_OLD") != nullptr;
 	for (const auto &e : ev) if (e.up && !old) q_.push_back({3, "(" + std::to_string(hostch()) + ") CONNECTED to " + e.call});
 	for (size_t i = 0; i < rx.size(); i += 256) q_.push_back({7, rx.substr(i, 256)});
 	for (const auto &e : ev) {

@@ -35,6 +35,7 @@
 #include "crc16.hpp"
 #include "fsk_discriminator.hpp"
 #include "p1_huffman.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -122,7 +123,7 @@ public:
 	// Fix 234: the audio layer saw our round trip move (as P2Station::note_audio_slip, fix 219):
 	// for 30 s our receiver's look after a missed packet widens (rx_search_s).
 	void note_audio_slip() { slip_hint_n_ = n_; }
-	void begin_at(int64_t n) { n_ = n; state_ = ST_IDLE; esc_pending_ = false; si_ = text::SiFilter(); }
+	void begin_at(int64_t n) { n_ = n; state_ = ST_IDLE; si_ = text::SiFilter(); }
 	// Callee: we answered the call whose first bit was at call_first with
 	// `ack` (CS1 at 200 Bd, CS4 at 100 Bd); the caller's first packet follows
 	// 1.25 s after it. next_inv: our next burst's polarity.
@@ -136,7 +137,6 @@ public:
 	// from there instead of from nothing (`ref`: the first bit of our last burst).
 	void seed_reply_track(double off, int64_t ref)
 	{
-		if (std::getenv("P1_NO_TRACK_SEED")) return;
 		cs_trk_off_ = off; cs_trk_n_ = 3; cs_trk_away_ = 0; cs_trk_last_ = ref;
 		cs_ref_off_ = off; cs_ref_ok_ = true;
 		log("reply track from the set-up: +" + std::to_string(off / cfg_.fs) + " s");
@@ -152,7 +152,6 @@ public:
 	static bool escaped_ctl(uint8_t c) { return c == 0x0E || c == 0x0F || c == 0x10 || (c >= 0x14 && c <= 0x17) || c == 0x1C || c == 0x1E || c == 0x1F; }
 	static std::string escape(const std::string &t)
 	{
-		if (std::getenv("P1_NO_ESCAPE")) return t;     // test: the old, lossy way
 		std::string o;
 		for (char ch : t) { if (escaped_ctl(uint8_t(ch))) { o += char(0x1C); o += char(uint8_t(ch) + 0x60); } else o += ch; }
 		return o;
@@ -209,7 +208,6 @@ private:
 	// expected polarity, without the weak-bit rule. Codes of one polarity are 8 or more bits apart (the
 	// polarity-free search above has CS1 3 bits from an inverted CS2), so the strong bits alone decide.
 	double find_cs_expected(int64_t a, int64_t b, bool want_inv, Cs &cs, int64_t &at) const;
-	static bool cs_all_bits() { static const bool o = std::getenv("P1_CS_ALL_BITS") != nullptr; return o; }
 	// Power at the two FSK tones against two tones outside the signal, in dB, over n samples
 	// from t0 (Goertzel on the received audio); what has arrived, at least 3/4 of it (as
 	// P2Station::p1_tone_snr_db).
@@ -231,11 +229,10 @@ private:
 	// packet): every second sample, both polarities, both speeds. Measured on p1-rx-stepdown, CHAN_SEED 0-17, with
 	// memory ARQ's timing below: +-6 no wrong packet in 18 runs (832-990 characters); +-12 one in 18;
 	// the old look 1 in 14 even with the better memory ARQ. A wrong packet costs the link's text from
-	// there on; +-6 costs a few per cent of the packets a wider look reads. P1_RX_FOCUS_OLD=1: every
-	// timing of the look and memory ARQ's +-6, as before; P1_RX_FOCUS_HALF=N: other half-width.
+	// there on; +-6 costs a few per cent of the packets a wider look reads. P1_RX_FOCUS_HALF=N: other
+	// half-width.
 	static constexpr int kFocusHalf = 6, kMarqHalf = 30;
-	static int focus_half() { static const int v = std::getenv("P1_RX_FOCUS_HALF") ? std::atoi(std::getenv("P1_RX_FOCUS_HALF")) : kFocusHalf; return v; }
-	static bool focus_old() { static const bool v = std::getenv("P1_RX_FOCUS_OLD") != nullptr; return v; }
+	static int focus_half() { static const int v = SIGNUM_KNOB("P1_RX_FOCUS_HALF") ? std::atoi(SIGNUM_KNOB("P1_RX_FOCUS_HALF")) : kFocusHalf; return v; }
 	int64_t best_timing(int64_t a, int64_t b, int baud) const;
 	// fix 249: t is a timing tried: within focus_half() of the best timing's phase (whole bits either way:
 	// the bit energy fixes the timing within a bit, not which bit), every second sample
@@ -335,7 +332,7 @@ private:
 	// the mean of the middle 4 of the last 6 (the reading alternates by ~2 ms with the shift's
 	// polarity under fading: the clean tree's P1-20, ported); our packets move toward held - base
 	// by at most 0.5 ms a cycle once 0.5 ms or more away. Only as slave: a master that followed a
-	// slave which follows it would run away. P1_NO_SLAVE_FOLLOW: off (old).
+	// slave which follows it would run away.
 	//
 	// Fix 192 (OFF by default; P1_MASTER_FOLLOW=1: on): the master follows too (the clean tree's
 	// P1_TX_FOLLOW, its PROVENANCE P1-20/21, ported): as sender its next packet moves with the
@@ -354,7 +351,7 @@ private:
 	struct Follow { double base_sum = 0, shift = 0; int base_n = 0; std::deque<double> hist; };
 	Follow fl_, fr_;
 	void follow_reset() { fl_ = Follow(); jc_have_ = false; }
-	static bool master_follow_on() { static const bool on = std::getenv("P1_MASTER_FOLLOW") && std::atoi(std::getenv("P1_MASTER_FOLLOW")) != 0; return on; }
+	static bool master_follow_on() { static const bool on = SIGNUM_KNOB("P1_MASTER_FOLLOW") && std::atoi(SIGNUM_KNOB("P1_MASTER_FOLLOW")) != 0; return on; }
 	int64_t follow_step(int64_t reading, Follow &f, const char *what);
 	// The master transmits on its own fixed grid (first bits at grid0_ +
 	// k*1.25 s) whatever the propagation delay; only the slave aligns to what
@@ -367,22 +364,18 @@ private:
 	// take the CS1 at 1.042 (nor at 1.020) and sent its break-in again: every turn it took cost a
 	// cycle, on the reference unit and on the bench (p1-701/702: 2.5 s from its break-in to its next
 	// packet) [bb-emu, P1_DIAG run c0-c2]. P1_BK_REPLY_S=S: other.
-	static double slave_bk_reply_s() { static const double v = std::getenv("P1_BK_REPLY_S") ? std::atof(std::getenv("P1_BK_REPLY_S")) : 1.003; return v; }
+	static double slave_bk_reply_s() { static const double v = SIGNUM_KNOB("P1_BK_REPLY_S") ? std::atof(SIGNUM_KNOB("P1_BK_REPLY_S")) : 1.003; return v; }
 	// Fix 195: our slave replies (control signals and break-ins) leave 2 ms earlier (the clean
 	// tree's P1_SLAVE_ADVANCE_MS, its PROVENANCE P1-26/P1-27/E91/E92, ported). On the real reference unit as
 	// master (bench, audio_ppm set) it removed the repeats of the reference unit's first packet when it
 	// called and we sent: 0 of 8 runs with repeats at 2 or 4 ms against 5 of 12 at 0 ms, and break-ins
 	// taken a copy or two sooner [bb-clean]. P1_SLAVE_ADVANCE_MS=A: A ms (0 = the old timing).
-	static double slave_advance_s() { static const double a = (std::getenv("P1_SLAVE_ADVANCE_MS") ? std::atof(std::getenv("P1_SLAVE_ADVANCE_MS")) : 2.0) * 1e-3; return a; }
+	static double slave_advance_s() { static const double a = (SIGNUM_KNOB("P1_SLAVE_ADVANCE_MS") ? std::atof(SIGNUM_KNOB("P1_SLAVE_ADVANCE_MS")) : 2.0) * 1e-3; return a; }
 
-	// PDuplex 1 (or P1_BK_AUTO_OLD=1, the way before decision a: at once, no PDTimer): text waiting is
-	// a reason to break in by itself.
-	static bool bk_auto_old() { static const bool o = std::getenv("P1_BK_AUTO_OLD") != nullptr; return o; }
-	static bool over_old() { static const bool o = bk_auto_old() || std::getenv("OVER_OLD") != nullptr; return o; }
+	// PDuplex 1: text waiting is a reason to break in by itself.
 	bool auto_break_in() const
 	{
 		if (txq_.empty()) return false;
-		if (bk_auto_old()) return true;
 		return cfg_.pduplex && n_ >= bk_hold_until_;
 	}
 	// IRS reply to the packet whose first bit we received at `rx_first`:
@@ -421,14 +414,14 @@ private:
 	// signal ends ~1.12 s into the cycle, the next packet starts at 1.25 s); a packet read there
 	// moves the grid with it (reply_as_irs: the next look and our reply follow its first bit).
 	// Not otherwise: a wider look in noise alone is more chances of a random CRC pass.
-	// P1_WIDEN_OFF=1: never (as before); P1_WIDEN_ALWAYS=1: test, without the audio layer's word.
+	// P1_WIDEN_ALWAYS=1: test, without the audio layer's word.
 	static constexpr double kSlipHintS = 30.0, kRxSearchMaxS = 0.060;
 	int64_t slip_hint_n_ = -1, bk_rx_off_ = 0, jc_ref_ = 0;
 	bool jc_have_ = false; double jc_off_ = 0;   // fix 234: a jump candidate (one reading), waiting for the next
 	bool slip_hint_on() const
 	{
-		static const bool off = std::getenv("P1_WIDEN_OFF") != nullptr, always = std::getenv("P1_WIDEN_ALWAYS") != nullptr;
-		return !off && (always || (slip_hint_n_ >= 0 && n_ - slip_hint_n_ <= samples(kSlipHintS)));
+		static const bool always = SIGNUM_KNOB("P1_WIDEN_ALWAYS") != nullptr;
+		return always || (slip_hint_n_ >= 0 && n_ - slip_hint_n_ <= samples(kSlipHintS));
 	}
 	double rx_search_s() const
 	{
@@ -454,8 +447,7 @@ private:
 	// FSK: 200 Hz apart is 1/T at 200 Bd) instead of the integrated FM
 	// discriminator, which has a threshold: white noise, 50 % of packets at
 	// -1.6 dB SNR (was -0.6) at 200 Bd, 89 % at -4.3 dB (was 15 %) at 100 Bd
-	// (a bench tool, 2026-10-20). P1_DISC: the discriminator.
-	bool tone_det_ = std::getenv("P1_DISC") == nullptr;
+	// (a bench tool, 2026-10-20).
 	std::vector<std::complex<double>> chi_, clo_;
 	int64_t n_ = 0;
 	int far_ = 0;                                  // the front panel: the last control signal's meaning (far_end)
@@ -470,7 +462,6 @@ private:
 	std::string remote_, txq_, rx_, log_, why_, ident_buf_;
 	size_t rx_data_ = 0;   // received text, for the panel's chars in (take_rx_data)
 	bool ident_pending_ = false;                   // callee: the caller's "<level><call>\r" not yet read
-	bool esc_pending_ = false;                     // received an FS: the next byte says what it stands for (P1_OLD_ESCAPE)
 	text::SiFilter si_;                            // the SI layer: escapes, position reports, unknown SIs swallowed
 	// Receiver speed changes: failures at 200 Bd before the CS4 that asks for 100 Bd (MAXDown), good
 	// 100 Bd packets before the CS4 that asks for 200 Bd (MAXUp), cycles without a 200 Bd packet after
@@ -478,13 +469,12 @@ private:
 	// ("SPEED-DOWN-PARAMETER: 5", "SPEED-UP-PARAMETER: 4", "SPEED-UP-TRY-PARAMETER: 2" at its console,
 	// and its receiver stepped down at the 5th bad packet and up at the 4th good one [bb-emu], fix 160).
 	// P1_RX_DOWN / P1_RX_UP: other counts (test; the old 2 / 6).
-	static int env_int(const char *k, int d) { const char *e = std::getenv(k); return e && *e ? std::max(1, std::atoi(e)) : d; }
-	const int kRxDownAfter = env_int("P1_RX_DOWN", 5), kRxUpAfter = env_int("P1_RX_UP", 4);
+	static int env_int(const char *e, int d) { return e && *e ? std::max(1, std::atoi(e)) : d; }
+	const int kRxDownAfter = env_int(SIGNUM_KNOB("P1_RX_DOWN"), 5), kRxUpAfter = env_int(SIGNUM_KNOB("P1_RX_UP"), 4);
 	static constexpr int kRxMaxTry = 2;
 	int rx_bad_ = 0, rx_good100_ = 0, rx_up_after_ = kRxUpAfter;
 	bool rx_fast_ = true, rx_up_try_ = false, rx_up_wait_ = false, up_wait_ = false;
 	int rx_up_fail_ = 0;
-	static bool up_old() { static const bool o = std::getenv("P1_UP_OLD") != nullptr; return o; }
 	std::deque<Event> events_;
 	std::vector<Burst> bursts_;
 	double phase_ = 0;
@@ -497,7 +487,7 @@ private:
 	uint8_t header_ = 0x55, pending_status_ = 0, pending_data_[20]{};
 	bool want_qrt_ = false, pending_qrt_ = false, after_bk_ = false, bk_sent_ = false;
 	bool rx_ok_since_connect_ = false, debug_ = false, last_was_cs4_ = false;
-	bool sent_text_ = false, must_break_in_ = false, last_rx_text_ = false;
+	bool must_break_in_ = false, last_rx_text_ = false;
 	bool bk_req_ = false, cho_req_ = false;        // decision a: the user's break-in / changeover key (changeover_key)
 	bool bk_asked_ = false;                        // our break-in in progress was asked for (key or the sender's changeover)
 	int64_t bk_hold_until_ = 0;                    // PDuplex: no break-in on waiting text before this (PDTimer)

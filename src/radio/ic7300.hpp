@@ -46,6 +46,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "knobs.hpp"
 
 namespace radio {
 namespace ic7300 {
@@ -429,7 +430,7 @@ void read_all(Link &l, Plan &p);
 // ---- the backup file -------------------------------------------------------------------------------
 inline std::string config_dir()
 {
-	const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
+	const char *x = SIGNUM_KNOB("XDG_CONFIG_HOME"), *h = SIGNUM_KNOB("HOME");
 	return x && *x ? std::string(x) + "/signum" : h ? std::string(h) + "/.config/signum" : std::string();
 }
 inline std::string utc_stamp(bool file)

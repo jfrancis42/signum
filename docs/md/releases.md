@@ -60,6 +60,21 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   affected: the listener stops when a link comes up. `GQTOR_SCAN_GATE=0` and `GQTOR_SCAN_GRID=0`
   turn them off. See [GQTor](gqtor.md), "The idle listener's presence gate".
 
+### Changed
+
+- **Internal clean-up: 220 environment switches removed, no change in behaviour.** Every adopted fix had left
+  the behaviour it replaced behind an environment switch (`..._OLD=1`, `..._NO_...=1`, `..._OFF=1`, or an
+  experiment measured and not adopted) for its A/B test. Those switches and the code behind them are gone
+  from the P1, P2 and P3 code (206), the unproto receivers (10) and the audio and PTT code (4), so most of the
+  protocol code has one path instead of two or three. The default behaviour is unchanged: two stations in lockstep
+  through a seeded channel (P1, P2, P3 and unproto; clean, noisy, faded and off-frequency) send and receive
+  the same samples, text and log lines as before, and the test suite gives the same results as before. A switch set in an
+  old script now has no effect. Kept: tuning values, the switches the test suite uses (including its checks
+  that the old behaviour still fails a regression test), and debug output. The GQTor switches are next.
+- **`signum --list-knobs`** prints every environment variable Signum still reads (496: tuning values, test
+  hooks, debug output, paths) with its default, its value if set, and what it is for. They are registered in
+  `src/knobs.hpp`; the rule for new ones is in the [developer notes](development.md#environment-knobs).
+
 ## 2.5.0 (2026-12-14)
 
 ### Improved

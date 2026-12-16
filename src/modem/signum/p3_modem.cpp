@@ -3,6 +3,7 @@
 //
 // The functions of p3_modem.hpp (out of the header, so that they build in parallel).
 #include "p3_modem.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3 {
 
@@ -47,7 +48,7 @@ std::vector<float> modulate(const std::vector<uint8_t> &words, double fs, bool o
 	// late stalls the audio loop): the pulse is the same table at every position when T and
 	// the lead are whole samples, and each carrier's phase advances by a fixed rotation per
 	// sample. Same waveform to float rounding. P3_MOD_SLOW: the per-sample cos (test).
-	static const bool slow = std::getenv("P3_MOD_SLOW") != nullptr;
+	static const bool slow = SIGNUM_KNOB("P3_MOD_SLOW") != nullptr;
 	const double Tf = kT * fs, Lf = lead_s * fs;
 	if (!slow && std::fabs(Tf - std::round(Tf)) < 1e-9 && std::fabs(Lf - std::round(Lf)) < 1e-9) {
 		const long Tn = long(std::lround(Tf));
@@ -340,7 +341,7 @@ Demod demod_run(const DemodPlan &P, const float *x, long n)
 	auto w_of = [&](int k) { return 2 * M_PI * (carrier_hz(k) + df) / fs; };
 	// right-hand side: z = sum g x e^{-jwn} -> (a, b) = (Re z, Im z)
 	std::vector<double> rhs(size_t(N), 0.0);
-	static const bool slow = std::getenv("P3_LS_SLOW") != nullptr;   // test: the forms before fix 216b
+	static const bool slow = SIGNUM_KNOB("P3_LS_SLOW") != nullptr;   // test: the forms before fix 216b
 	if (!slow) ls_rhs_rows(P.col_r.data(), P.col_k.data(), NC, base, Tn, L, g.data(), x, w_of, rhs.data());
 	else for (int c = 0; c < NC; c++) {
 		const long s0 = base + long(P.col_r[size_t(c)]) * Tn;
@@ -459,7 +460,7 @@ RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vecto
 			wm += wt[size_t((p - kHdrPulses) * kCarriers + j)] = std::abs(d.at(p, k)) * std::abs(d.at(p - 1, k));
 		}
 	// soft bits weighted by |differential product| (2026-10-18); P3_NO_WT=1: off
-	static const bool use_wt = std::getenv("P3_NO_WT") == nullptr;
+	static const bool use_wt = SIGNUM_KNOB("P3_NO_WT") == nullptr;
 	if (wm > 0) for (auto &v : wt) v /= wm / double(wt.size());
 	out.r = decode_steps(st.data(), use_wt && wm > 0 ? wt.data() : nullptr);
 	out.ok = out.r.ok; out.t0 = tb; out.odd = hb.odd; out.parity = hb.parity; out.hscore = h2.score; out.resid = d.resid; out.df = df;
@@ -484,7 +485,7 @@ std::vector<std::complex<double>> sl5_diffs(const float *x, long n, double fs, c
 
 RxResult sl5_decode_diffs(const std::vector<std::complex<double>> &dd)
 {
-	static const bool use_wt = std::getenv("P3_NO_WT") == nullptr;
+	static const bool use_wt = SIGNUM_KNOB("P3_NO_WT") == nullptr;
 	std::vector<double> st(dd.size()), wt(dd.size(), 1.0);
 	double wm = 0;
 	for (size_t i = 0; i < dd.size(); i++) { const double v = -std::arg(dd[i]) / (2 * M_PI) * 16; st[i] = v < 0 ? v + 16 : v; wm += wt[i] = std::abs(dd[i]); }

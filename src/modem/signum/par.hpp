@@ -26,6 +26,7 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#include "knobs.hpp"
 
 namespace fmodem::par {
 
@@ -72,7 +73,7 @@ inline int audio_prio() { return std::min(80, rt_ceiling()); }
 inline int worker_prio()
 {
 	static const int want = [] {
-		const char *e = std::getenv("SIGNUM_WORKER_PRIO");
+		const char *e = SIGNUM_KNOB("SIGNUM_WORKER_PRIO");
 		const int v = e ? std::atoi(e) : 20;
 		return std::max(0, std::min({v, 79, audio_prio() - 1}));
 	}();

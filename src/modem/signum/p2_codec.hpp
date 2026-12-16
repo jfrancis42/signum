@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "crc16.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p2 {
 
@@ -143,7 +144,6 @@ struct ModPlan {
 	float fs = 0;
 	double T = 0, stagger = 0, start0 = 0, norm = 0, A = 0, g0 = 0, gr = 0;
 	size_t len = 0;
-	bool gate = true;
 	double f[2] = {0, 0};
 	std::vector<double> ph[2];                       // each pulse's phase, per carrier (role)
 };
@@ -255,7 +255,7 @@ int viterbi_soft(const float *llr, int nbits, std::vector<uint8_t> &out);
 void psk_soft(double v, int k, unsigned comp, float *out);
 inline bool soft_decoding()   // experiment
 {
-	static const bool on = [] { const bool v = std::getenv("P2_SOFT") != nullptr; if (v) std::fprintf(stderr, "[p2] soft-decision decoding\n"); return v; }();
+	static const bool on = [] { const bool v = SIGNUM_KNOB("P2_SOFT") != nullptr; if (v) std::fprintf(stderr, "[p2] soft-decision decoding\n"); return v; }();
 	return on;
 }
 

@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstddef>
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -30,7 +31,7 @@ namespace fmodem {
 // nvis_crashes 15 dB +40 %, urban_crashes 15 dB +87 %, both at 25 dB unchanged (+1 / +2 %).
 struct ImpulseLimiter {
 	double lvl = 1000.0;                            // running mean |x| (int16 scale)
-	static double k() { static const double v = [] { const char *e = std::getenv("P1_CLIP"); return e ? std::atof(e) : 3.0; }(); return v; }
+	static double k() { static const double v = [] { const char *e = SIGNUM_KNOB("P1_CLIP"); return e ? std::atof(e) : 3.0; }(); return v; }
 	float operator()(float x)
 	{
 		const double kk = k();

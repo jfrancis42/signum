@@ -15,13 +15,14 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include "knobs.hpp"
 
 namespace signum {
 
 // Send a state string ("READY=1", "WATCHDOG=1", "STOPPING=1", ...) to systemd. Safe to call from any thread.
 inline void sd_notify(const char *state)
 {
-	const char *path = std::getenv("NOTIFY_SOCKET");
+	const char *path = SIGNUM_KNOB("NOTIFY_SOCKET");
 	if (!path || !*path) return;                         // not run under systemd Type=notify
 	const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 	if (fd < 0) return;

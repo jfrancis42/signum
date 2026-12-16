@@ -71,6 +71,7 @@
 #include "signum/resample5.hpp"
 #include "signum/clock_skew.hpp"
 #include "signum/autocal.hpp"
+#include "knobs.hpp"
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 #include "crypto/crypto_cli.hpp"
 #endif
@@ -223,7 +224,7 @@ static constexpr float kRtFromRound = 0.065f, kRaFromRound = 0.068f;
 // value, so a never-calibrated callee answers as a calibrated one does. SIGNUM_HW_GUESS_OLD=1: 5 ms.
 // (A Signum callee still answers ~40 ms after the reference unit on the air: the unit answers 35 ms
 // after a P1 packet's end, less than our software round trip alone.)
-static const float kHwGuess = std::getenv("SIGNUM_HW_GUESS_OLD") ? 0.005f : 0.020f;
+static const float kHwGuess = SIGNUM_KNOB("SIGNUM_HW_GUESS_OLD") ? 0.005f : 0.020f;
 static constexpr double kPeerFrame = 0.0;
 // The sound card against the system's monotonic clock, for the very first link (no reading from a
 // far station yet; the reference unit's crystal and an NTP-disciplined clock agree within a few ppm,
@@ -270,14 +271,14 @@ struct MonoRate {
 
 static std::string default_autocal_path(const std::string &dev)
 {
-	const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
+	const char *x = SIGNUM_KNOB("XDG_CONFIG_HOME"), *h = SIGNUM_KNOB("HOME");
 	std::string d = dev;
 	for (auto &c : d) if (!std::isalnum(uint8_t(c))) c = '_';
 	return x && *x ? std::string(x) + "/signum/autocal-" + d + ".conf" : h ? std::string(h) + "/.config/signum/autocal-" + d + ".conf" : "";
 }
 static std::string default_cal_path()
 {
-	const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
+	const char *x = SIGNUM_KNOB("XDG_CONFIG_HOME"), *h = SIGNUM_KNOB("HOME");
 	return x && *x ? std::string(x) + "/signum/calibration.conf" : h ? std::string(h) + "/.config/signum/calibration.conf" : "";
 }
 static bool load_cal(const std::string &path, fmodem::P2Config &cfg, bool timing)
@@ -514,6 +515,8 @@ static void usage(FILE *f)
 	    "  --i-understand-this-overwrites-my-ft817-settings   (scripts) confirm without typing YES\n"
 	    "  --radio auto|ic7300|ft891|ft817|none   whose own settings (sound card, PTT, TX gain, ...) to use: radio-NAME.conf\n"
 	    "                         beside the settings file; auto: the radio plugged in (also radio = ... in the file)\n"
+	    "  --list-knobs           every environment variable Signum reads (src/knobs.hpp): category, default,\n"
+	    "                         the value if set, purpose; then exit\n"
 	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort, signum::kVaraDefaultPort, signum::kArdopDefaultPort);
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	signum::crypto::crypto_usage(f);
@@ -523,6 +526,8 @@ static void usage(FILE *f)
 
 int main(int argc, char **argv)
 {
+	for (int i = 1; i < argc; i++)   // the environment knobs (src/knobs.hpp, docs/md/development.md), then exit
+		if (!std::strcmp(argv[i], "--list-knobs")) { signum::knobs::list(stdout); return 0; }
 	{	// the IC-7300 set-up, detection and restore: one action, then exit (src/ic7300_cli.hpp)
 		bool help = false;
 		for (int i = 1; i < argc; i++) help = help || !std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h") || !std::strcmp(argv[i], "--version");
@@ -743,7 +748,7 @@ int main(int argc, char **argv)
 	long prime = kPrime;
 	bool self_timing = false, ac_hw = false, ac_ppm = false;
 	fmodem::AutoCal ac;
-	if (autocal_max_ms < 0) if (const char *e = std::getenv("AUTOCAL_HW_MAX_MS")) { autocal_max_ms = std::atof(e); if (!(autocal_max_ms > 0 && autocal_max_ms <= 1000)) { std::fprintf(stderr, "bad AUTOCAL_HW_MAX_MS (0 < N <= 1000)\n"); return 2; } }
+	if (autocal_max_ms < 0) if (const char *e = SIGNUM_KNOB("AUTOCAL_HW_MAX_MS")) { autocal_max_ms = std::atof(e); if (!(autocal_max_ms > 0 && autocal_max_ms <= 1000)) { std::fprintf(stderr, "bad AUTOCAL_HW_MAX_MS (0 < N <= 1000)\n"); return 2; } }
 	if (autocal_max_ms > 0) { ac.set_hw_max_ms(autocal_max_ms); std::printf("[cal] self-calibration: hardware round-trip readings above %.1f ms refused\n", autocal_max_ms); }
 	auto ac_save = [&]() {
 		if (ac_path.empty()) return;
@@ -755,7 +760,7 @@ int main(int argc, char **argv)
 	};
 	if (!fifo) {
 		const bool in_file = load_cal(cal_path, cfg, !rtl_given);
-		const char *ape = std::getenv("AUDIO_PPM");
+		const char *ape = SIGNUM_KNOB("AUDIO_PPM");
 		if (ppm_given) g_audio_ppm = audio_ppm_cli;
 		else if (ape && *ape) g_audio_ppm = std::atof(ape);
 		// Self-calibration for whatever the file and the options leave open (they win)
@@ -789,8 +794,8 @@ int main(int argc, char **argv)
 		// later, so it keys as long before our audio as with the default (it used to key a whole
 		// playback path early, deaf to answers still arriving: as caller our own key-up cut the
 		// callee's answer once the prime passed ~60 ms). The modem's receive blanking moves with
-		// it. SIGNUM_PTT_EARLY=1: the old way (key at once).
-		if (prime > kPrime && !std::getenv("SIGNUM_PTT_EARLY")) {
+		// it.
+		if (prime > kPrime) {
 			g_key_delay = prime - kPrime;
 			cfg.rx_mute_delay = int(g_key_delay);
 			std::printf("[ptt] keyed %.1f ms after our audio starts (the playback path is %.1f ms longer than the default)\n", g_key_delay / 9.6, g_key_delay / 9.6);
@@ -969,7 +974,7 @@ int main(int argc, char **argv)
 	signum::AudioRec rec;
 	auto fmt_t = [](uint64_t k) { static char b[24]; std::snprintf(b, sizeof b, "%8.3f", double(k) / 9600.0); return b; };
 	auto rec_say = [&](const std::string &m) { if (g_so >= 0) g_out.say_str(g_so, m); else { std::fputs(m.c_str(), stdout); std::fflush(stdout); } };   // (the FIFO link has no console thread)
-	if (const char *e = std::getenv("SIGNUM_REC_AUDIO"); e && *e) {
+	if (const char *e = SIGNUM_KNOB("SIGNUM_REC_AUDIO"); e && *e) {
 		std::string m;
 		const bool ok = rec.start(e, m);
 		rec_say(std::string("[rec] ") + (ok ? "" : "not recording: ") + m + "\n");
@@ -1067,7 +1072,7 @@ int main(int argc, char **argv)
 	};
 	std::string slog_path;                            // --station-log [off|PATH]: one JSON line per link (src/util/station_log.hpp)
 	if (station_log_spec == "on") {
-		const char *x = ::getenv("XDG_STATE_HOME"), *h = ::getenv("HOME");
+		const char *x = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
 		if (x && *x) slog_path = std::string(x) + "/signum/stationlog.jsonl";
 		else if (h) slog_path = std::string(h) + "/.local/state/signum/stationlog.jsonl";
 	} else if (station_log_spec != "off") slog_path = station_log_spec;
@@ -1160,7 +1165,7 @@ int main(int argc, char **argv)
 	sched_param sp{}; sp.sched_priority = fmodem::par::audio_prio();
 	// SIGNUM_TEST_NO_RT=1 (tests only): as if the program had no real-time permission (with SIGNUM_WORKER_PRIO=0
 	// for the decode workers too), so busy loops can starve it
-	const bool rt_ok = !std::getenv("SIGNUM_TEST_NO_RT") && sp.sched_priority > 0 && sched_setscheduler(0, SCHED_FIFO, &sp) == 0;
+	const bool rt_ok = !SIGNUM_KNOB("SIGNUM_TEST_NO_RT") && sp.sched_priority > 0 && sched_setscheduler(0, SCHED_FIFO, &sp) == 0;
 	if (!rt_ok) std::printf("[rt] no real-time priority (run with CAP_SYS_NICE / rtprio for the best timing)\n");
 	else if (sp.sched_priority < 80)
 		std::printf("[rt] real-time priority %d, not 80: the rtprio limit (decode workers %d; raise it to 80 or more, docs/md/performance.md)\n",
@@ -1189,8 +1194,8 @@ int main(int argc, char **argv)
 	snd_pcm_t *cap = open_pcm(alsa.c_str(), SND_PCM_STREAM_CAPTURE, 4800);
 	// The playback buffer holds the prime and 50 ms more (fix 257): it was 100 ms whatever the prime, so a
 	// prime above ~95 ms was cut to what fitted (--prime-ms 150 measured a 102 ms software round trip)
-	// while the timing was set for the prime asked for. SIGNUM_PLAY_BUF_OLD=1: 100 ms always.
-	const snd_pcm_uframes_t play_buf = std::getenv("SIGNUM_PLAY_BUF_OLD") ? 4800 : std::max<snd_pcm_uframes_t>(4800, snd_pcm_uframes_t(prime) * 5 + 2400);
+	// while the timing was set for the prime asked for.
+	const snd_pcm_uframes_t play_buf = std::max<snd_pcm_uframes_t>(4800, snd_pcm_uframes_t(prime) * 5 + 2400);
 	snd_pcm_t *play = open_pcm(alsa.c_str(), SND_PCM_STREAM_PLAYBACK, play_buf);
 	{
 		snd_pcm_uframes_t bs = 0, ps = 0;
@@ -1248,9 +1253,9 @@ int main(int argc, char **argv)
 	// receiver add delay that the software round trip does not see (the loopback card has none)
 	std::vector<int16_t> hw_dl;
 	size_t hw_dl_i = 0;
-	if (const char *e = std::getenv("SIGNUM_TEST_HW_DELAY_MS")) { const long k = std::lround(std::atof(e) * 9.6); if (k > 0 && k < 96000) hw_dl.assign(size_t(k), 0); }
+	if (const char *e = SIGNUM_KNOB("SIGNUM_TEST_HW_DELAY_MS")) { const long k = std::lround(std::atof(e) * 9.6); if (k > 0 && k < 96000) hw_dl.assign(size_t(k), 0); }
 	long test_stall_ms = 0; uint64_t test_stall_n = 0;   // SIGNUM_TEST_STALL=S:MS: the loop sleeps MS ms once, at S s of audio
-	if (const char *e = std::getenv("SIGNUM_TEST_STALL")) { double a = 0, b = 0; if (std::sscanf(e, "%lf:%lf", &a, &b) == 2) { test_stall_n = uint64_t(a * 9600); test_stall_ms = long(b); } }
+	if (const char *e = SIGNUM_KNOB("SIGNUM_TEST_STALL")) { double a = 0, b = 0; if (std::sscanf(e, "%lf:%lf", &a, &b) == 2) { test_stall_n = uint64_t(a * 9600); test_stall_ms = long(b); } }
 	resync("start");
 	signum::sd_notify("READY=1");                      // set up and about to run: the service is up (Type=notify)
 	while (!g_stop) {
@@ -1268,10 +1273,9 @@ int main(int argc, char **argv)
 			// its looks stay on the link's grid: before, the clock simply resumed, every later
 			// packet went out the stall's length late, and the far end decoded none of them (a
 			// 0.2 s stall ended every link). Playback is primed again as at the start, so the round
-			// trip is unchanged. SIGNUM_RESYNC_NO_SKIP=1: the old way.
-			static const bool no_skip = std::getenv("SIGNUM_RESYNC_NO_SKIP") != nullptr;
+			// trip is unchanged.
 			const double t_s = mono_s();
-			if (last_good_t > 0 && !no_skip) {
+			if (last_good_t > 0) {
 				const long skip = std::min(10L * 9600, std::lround(((t_s - last_good_t) * 48000.0 + double(last_backlog)) / 5.0));
 				lost_ms = skip / 9.6;
 				for (long k = 0; k < skip; k++, n++) { const int16_t z = 0, o = tick1(0); rec.push(&z, &o, 1); }   // (recorded as heard: silence)
@@ -1330,7 +1334,7 @@ int main(int argc, char **argv)
 		// assumes, and links failed. Silence is dropped or added (at most 1 ms a period) to put the queue back at
 		// its reference (the first 400 periods); never while keyed or with audio to send. SIGNUM_PLAY_TRIM=0: off.
 		long trim = 0;
-		static const bool trim_on = !std::getenv("SIGNUM_PLAY_TRIM") || std::strcmp(std::getenv("SIGNUM_PLAY_TRIM"), "0") != 0;
+		static const bool trim_on = !SIGNUM_KNOB("SIGNUM_PLAY_TRIM") || std::strcmp(SIGNUM_KNOB("SIGNUM_PLAY_TRIM"), "0") != 0;
 		if (trim_on && !play_wait && !keyed && unkey_in < 0 && play_ref_n >= 400) {
 			bool quiet = true;
 			for (size_t i = 0; i < kPeriod && quiet; i++) quiet = txp[i] == 0;

@@ -3,6 +3,7 @@
 //
 // CoreImpl member functions (out of core_impl.hpp, so that they build in parallel).
 #include "core_impl.hpp"
+#include "knobs.hpp"
 
 namespace signum {
 
@@ -32,8 +33,8 @@ CoreImpl::CoreImpl(const fmodem::P2Config &cfg, const HostParams &par, const std
 #endif
 	};
 	gq_known_load();
-	if (const char *f = std::getenv("SIGNUM_RX_TRACE")) rx_trace_ = std::fopen(f, "ab");   // tests: the link text as received, before any decryption
-	if (const char *f = std::getenv("SIGNUM_RX_AUDIO")) rx_audio_ = std::fopen(f, "wb");   // diagnostics: the received audio (s16le, 9600 Hz)
+	if (const char *f = SIGNUM_KNOB("SIGNUM_RX_TRACE")) rx_trace_ = std::fopen(f, "ab");   // tests: the link text as received, before any decryption
+	if (const char *f = SIGNUM_KNOB("SIGNUM_RX_AUDIO")) rx_audio_ = std::fopen(f, "wb");   // diagnostics: the received audio (s16le, 9600 Hz)
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	crypto_init(version);
 #endif
@@ -42,10 +43,10 @@ CoreImpl::CoreImpl(const fmodem::P2Config &cfg, const HostParams &par, const std
 void CoreImpl::gq_known_load()
 {
 	std::string dir;
-	if (const char *e = std::getenv("SIGNUM_KEY_DIR")) if (*e) dir = e;
+	if (const char *e = SIGNUM_KNOB("SIGNUM_KEY_DIR")) if (*e) dir = e;
 	if (dir.empty()) {
-		if (const char *x = std::getenv("XDG_CONFIG_HOME")) if (*x) dir = std::string(x) + "/signum";
-		if (dir.empty()) if (const char *h = std::getenv("HOME")) if (*h) dir = std::string(h) + "/.config/signum";
+		if (const char *x = SIGNUM_KNOB("XDG_CONFIG_HOME")) if (*x) dir = std::string(x) + "/signum";
+		if (dir.empty()) if (const char *h = SIGNUM_KNOB("HOME")) if (*h) dir = std::string(h) + "/.config/signum";
 	}
 	if (dir.empty()) return;
 	gq_known_path_ = dir + "/gqtor-peers";
@@ -116,9 +117,9 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		for (const auto &e : ev) if (!e.up && sh_.peer.begun()) { sh_.peer.end(); ch = true; }
 		if (!sh_.peer.begun() && st().link_up()) { peer_begin(); ch = true; }
 		ch = sh_.peer.text(r.size()) || ch;
-		if (std::getenv("SIGNUM_PEERDBG") && !r.empty()) log_line("[peerdbg] rx text +" + std::to_string(r.size()) + " chars (total " + std::to_string(sh_.peer.chars()) + ")\n", t);
+		if (SIGNUM_KNOB("SIGNUM_PEERDBG") && !r.empty()) log_line("[peerdbg] rx text +" + std::to_string(r.size()) + " chars (total " + std::to_string(sh_.peer.chars()) + ")\n", t);
 		for (const auto &x : si) {
-			if (std::getenv("SIGNUM_PEERDBG")) log_line("[peerdbg] rx SI len=" + std::to_string(x.body.size()) + " body='" + x.body + "'\n", t);
+			if (SIGNUM_KNOB("SIGNUM_PEERDBG")) log_line("[peerdbg] rx SI len=" + std::to_string(x.body.size()) + " body='" + x.body + "'\n", t);
 			if (x.body == "GQGO") { st().gqtor_switch_received(); continue; }   // peer is switching to GQTor now (coordinated over P3)
 			if (sh_.peer.si(x.body)) {
 				ch = true;
@@ -390,7 +391,7 @@ std::string CoreImpl::icpower_cmd(const std::string &arg)
 		namespace ic = radio::ic7300;
 		std::vector<std::string> out;
 		std::string state;
-		const char *root = std::getenv("SIGNUM_TEST_IC7300_ROOT");   // tests: a fake /dev + /sys tree
+		const char *root = SIGNUM_KNOB("SIGNUM_TEST_IC7300_ROOT");   // tests: a fake /dev + /sys tree
 		const auto all = ic::find(root ? root : "");
 		if (all.empty()) state = "NO IC-7300 FOUND";
 		else if (all.size() > 1) state = "MORE THAN ONE IC-7300: USE THE GUI OR signum --ic7300-power W --ic7300-serial N";

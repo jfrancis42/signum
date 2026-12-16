@@ -142,8 +142,7 @@ struct RleExpander {
 			case 0: if (c == 0x1D) state = 1; else si.feed(c, out); break;
 			case 1: code = c; state = 2; break;
 			default: {
-				static const bool old_count = std::getenv("RLE_OLD_COUNT") != nullptr;   // the old rule: 0x60 -> 0
-				const int n = old_count ? (c >= 0x60 ? c - 0x60 : c) : (c >= 0x61 ? c - 0x60 : c);
+				const int n = c >= 0x61 ? c - 0x60 : c;
 				for (int k = 0; k < n; k++) si.feed(code, out);
 				state = 0; break;
 			}

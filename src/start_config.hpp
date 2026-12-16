@@ -23,6 +23,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "knobs.hpp"
 
 namespace signum {
 
@@ -36,7 +37,7 @@ struct StartOpt {
 
 // Every option the settings file takes (the command line's, without the test and
 // one-shot ones: --audio-in/--audio-out/--pace/--duration/--rx-noise, --rts (= ptt),
-// --web-auth-file/--ws-auth-file (the logins themselves are here), --version, --help).
+// --web-auth-file/--ws-auth-file (the logins themselves are here), --list-knobs, --version, --help).
 inline const std::vector<StartOpt> &start_opts()
 {
 	static const std::vector<StartOpt> t = {
@@ -129,8 +130,8 @@ public:
 
 	static std::string default_path()
 	{
-		if (const char *e = std::getenv("SIGNUM_CONFIG")) return !std::strcmp(e, "none") ? std::string() : std::string(e);
-		const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
+		if (const char *e = SIGNUM_KNOB("SIGNUM_CONFIG")) return !std::strcmp(e, "none") ? std::string() : std::string(e);
+		const char *x = SIGNUM_KNOB("XDG_CONFIG_HOME"), *h = SIGNUM_KNOB("HOME");
 		return x && *x ? std::string(x) + "/signum/signum.conf" : h ? std::string(h) + "/.config/signum/signum.conf" : "";
 	}
 	static const StartOpt *find(const std::string &k)

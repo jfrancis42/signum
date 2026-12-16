@@ -3,6 +3,7 @@
 //
 // P2Station member functions, part 4 of 8 (split out of p2_station.hpp so they build in parallel).
 #include "p2_station.hpp"
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -28,18 +29,10 @@ bool P2Station::a1_nomatch_decoded(const RxPacket &q, int64_t ref)
 void P2Station::a1_none(int64_t ref)
 {
 	const int64_t exp = ref - samples(0.0135), cyc = samples(cyc_s());
-	if (!std::getenv("P3_SETUP_B1")) {
-		if (++misses_ > cfg_.timeout_cycles) { disconnect("P3 set-up timeout"); return; }
-		log("P3: no A1 and no set-up packet: P3-accept again");
-		queue_accept(exp + samples(kP1Reply - cfg_.rt_latency_s + test_call_answer_s()), p3::kP3Accept);
-		schedule(ref + cyc + samples(0.86), EV_P3, ref + cyc, 10);
-		return;
-	}
-	const int64_t a1 = ref;                          // as before: B1 on the expected slot
-	schedule(a1 + samples(0.86), EV_BK_DATA, a1, 3);
-	bk_tx_.clear(); b1_reset();
-	queue_words(a1 + samples(kP3CalleeReply - cfg_.rt_latency_s), my_bk(true), 82);
-	schedule(callee_look_at(my_start_), EV_P3, my_start_, 11);
+	if (++misses_ > cfg_.timeout_cycles) { disconnect("P3 set-up timeout"); return; }
+	log("P3: no A1 and no set-up packet: P3-accept again");
+	queue_accept(exp + samples(kP1Reply - cfg_.rt_latency_s + test_call_answer_s()), p3::kP3Accept);
+	schedule(ref + cyc + samples(0.86), EV_P3, ref + cyc, 10);
 }
 
 void P2Station::greet_scan_next(const char *why)
@@ -83,7 +76,7 @@ double P2Station::p3_tone_power(int64_t from, int64_t to, const int *ks, int nk)
 
 bool P2Station::p3_bk_peer_packet(int64_t exp)
 {
-	static const bool old = std::getenv("P3_BK_PK_OLD") != nullptr;
+	static const bool old = SIGNUM_KNOB("P3_BK_PK_OLD") != nullptr;
 	if (old || p3_bk_ref_far_ <= 0) return false;
 	const int64_t a = exp - samples(0.04), b = exp + samples(0.20);
 	const double far = p3_tone_power(a, b, kP3FarTones, 4), cs = p3_tone_power(a, b, kP3CsTones, 2);
@@ -99,24 +92,22 @@ void P2Station::take_setup_a2(int64_t a2)
 {
 	const int64_t cyc = samples(cyc_s());
 	misses_ = 0;
-	if (!early_old()) {
-		greet_taken();                              // A2 takes our greeting (what it carried of our queued text)
-		// A changeover key pressed while our first turn went out is spent with its "over", as on the
-		// reference unit (emulated: a Ctrl-Y typed then is lost; the text waits for the next one).
-		cho_req_ = false;
-	}
+	greet_taken();                                  // A2 takes our greeting (what it carried of our queued text)
+	// A changeover key pressed while our first turn went out is spent with its "over", as on the
+	// reference unit (emulated: a Ctrl-Y typed then is lost; the text waits for the next one).
+	cho_req_ = false;
 	p3_bk_rx(a2, "A2");
 	// Our answer sets the caller's level: T = 5, P = 1 (cfg p3_level).
 	int a2cs = level_letter(cfg_.p3_level);                       // experiment hook: P3_A2_CS=P|Q|R|S|T
-	if (const char *e = std::getenv("P3_A2_CS")) { const char *q = std::strchr(p2arq::kCsName, e[0]); if (q) a2cs = int(q - p2arq::kCsName); }
+	if (const char *e = SIGNUM_KNOB("P3_A2_CS")) { const char *q = std::strchr(p2arq::kCsName, e[0]); if (q) a2cs = int(q - p2arq::kCsName); }
 	// Fix 229: the reference unit as callee answers the A2 by how cleanly it came through, as a
 	// changeover break-in: T (SL5) when clean, S (SL3) at 3 dB in the emulator's pair runs, else its
 	// alternation letter. We answered T always, so at 3 dB the reference unit sent SL5 that needed
 	// two copies a packet. Our reading is fix 42's (bk_error), taken when the A2's data has decoded (0.86 s)
 	// if the answer is due at least 10 ms later; otherwise, or if the A2 did not decode,
-	// the configured letter as before. Never above it. P3_A2_FIXED=1: always configured.
+	// the configured letter as before. Never above it.
 	const int64_t a2at = a2 + samples(kP3CalleeReply - cfg_.rt_latency_s);
-	static const bool a2_fixed = std::getenv("P3_A2_FIXED") != nullptr || std::getenv("P3_A2_CS") != nullptr;
+	static const bool a2_fixed = SIGNUM_KNOB("P3_A2_CS") != nullptr;
 	if (!a2_fixed && a2at - (a2 + samples(0.86)) >= samples(0.010)) { a2_ans_at_ = a2at; a2_ans_cap_ = a2cs; }
 	else { send_cs(a2cs, a2at); a2_ans_at_ = -1; }
 	p3_rx_level_ = letter_level(a2cs);
@@ -135,7 +126,7 @@ void P2Station::take_setup_a2(int64_t a2)
 bool P2Station::match_a2(int64_t exp, double &st)
 {
 	static int nomatch_n = 0;                     // test hook (fix 235): P3_TEST_A2_NOMATCH=N, our first N A2 header matches fail
-	if (const char *e = std::getenv("P3_TEST_A2_NOMATCH"); e && nomatch_n < std::atoi(e)) { nomatch_n++; if (debug_) log("P3: test: A2 header match made to fail"); return false; }
+	if (const char *e = SIGNUM_KNOB("P3_TEST_A2_NOMATCH"); e && nomatch_n < std::atoi(e)) { nomatch_n++; if (debug_) log("P3: test: A2 header match made to fail"); return false; }
 	const bool ok = match_words(exp, p3::kSetupA2, 24, st);
 	a2_partial_ = !ok && mw_partial_;
 	a2_partial_at_ = a2_partial_ ? mw_partial_at_ : -1;
@@ -145,10 +136,9 @@ bool P2Station::match_a2(int64_t exp, double &st)
 bool P2Station::a2_quiet(int64_t exp)
 {
 	// Fix 257: also an A2 whose header words heard so far all fit but began too late for the look
-	// (a long audio path: the caller's A2 went whole, late). P3_LATE_A2_OFF=1: score only.
-	static const bool late_off = std::getenv("P3_LATE_A2_OFF") != nullptr;
-	const bool late_a2 = !late_off && cfg_.realtime && a2_partial_;
-	if (std::getenv("P3_NO_A2_WATCH") || !greet_sent_ || (look_score_ < 0.60 && !late_a2)) return false;
+	// (a long audio path: the caller's A2 went whole, late).
+	const bool late_a2 = cfg_.realtime && a2_partial_;
+	if (!greet_sent_ || (look_score_ < 0.60 && !late_a2)) return false;
 	if (a2_quiet_at_ >= 0 && std::llabs(exp - a2_quiet_at_ - samples(2 * cyc_s())) < samples(0.1)) return false;   // the cycle after a silent one: sent
 	a2_quiet_at_ = exp;
 	a2_late_at_ = late_a2 && a2_partial_at_ > exp ? a2_partial_at_ : -1;   // fix 257: read where it began
@@ -197,7 +187,7 @@ void P2Station::send_greeting(int64_t slot)
 {
 	greet_sent_ = true;
 	const std::string g = greet_txt_.substr(std::min(p3_greet_off_, greet_txt_.size()));   // B1 carried the start
-	if (const char *e = std::getenv("P3_TEST_GREET_LEVEL")) {   // test hook (fix 210): the greetings' levels, "4" or "4,4,2,1" (the last repeats)
+	if (const char *e = SIGNUM_KNOB("P3_TEST_GREET_LEVEL")) {   // test hook (fix 210): the greetings' levels, "4" or "4,4,2,1" (the last repeats)
 		static int k = 0; int i = 0; const char *q = e;
 		while (i < k && std::strchr(q, ',')) { q = std::strchr(q, ',') + 1; i++; }
 		k++; p3_level_ = std::atoi(q);
@@ -297,7 +287,7 @@ void P2Station::p3_bk_decode(int64_t start, int kind)
 		return;
 	}
 	RxPacket p;
-	if (cfg_.realtime && kind == 2 && !std::getenv("P3_BK_SYNC_DECODE")) {
+	if (cfg_.realtime && kind == 2) {
 		// Fix 83: on a worker (it blocked the audio loop 10-40 ms), polled.
 		if (bkd_slot_ != start) {
 			bkd_slot_ = start;
@@ -329,19 +319,19 @@ void P2Station::p3_bk_decode(int64_t start, int kind)
 	// and taken when repeated). Answering with a level letter acknowledged
 	// it and its characters were lost (K0NTS 40 m, 2026-10-17 20:05: the
 	// banner's first word).
-	if (const char *f = std::getenv("P3_TEST_A2_FAIL"); f && kind == 1) { static int n = 0; if (n++ < std::atoi(f)) { p.ok = false; log("test: A2 decode failed"); } }   // fix 213b test hook
-	if (const char *f = std::getenv("P3_BK_RX_FAIL"); f && kind == 2 && bk_rxfail_n_ < std::atoi(f)) { p.ok = false; bk_rxfail_n_++; log("test: break-in decode failed"); }
+	if (const char *f = SIGNUM_KNOB("P3_TEST_A2_FAIL"); f && kind == 1) { static int n = 0; if (n++ < std::atoi(f)) { p.ok = false; log("test: A2 decode failed"); } }   // fix 213b test hook
+	if (const char *f = SIGNUM_KNOB("P3_BK_RX_FAIL"); f && kind == 2 && bk_rxfail_n_ < std::atoi(f)) { p.ok = false; bk_rxfail_n_++; log("test: break-in decode failed"); }
 	// Fix 268: the same for the caller's A2. The reference unit (emulator) answers an A2 whose data did not
 	// decode with Q and takes it when repeated; our T there acknowledged it and its characters were lost
 	// (on the air 2026-11-19 u5-3: the A2's "~~f" missing, the sync handshake never recognised, link
 	// stalled; emulator P3_TEST_A2_FAIL=1: "ECHO F" missing). P3_A2_NO_Q=1: the configured letter as before.
-	if (kind == 1 && a2_ans_at_ >= 0 && !p.ok && !std::getenv("P3_A2_NO_Q")) {
+	if (kind == 1 && a2_ans_at_ >= 0 && !p.ok && !SIGNUM_KNOB("P3_A2_NO_Q")) {
 		log("P3: A2 data NOT decoded: answering Q (repeat request, fix 268)");
 		bk_wait_q(start, a2_ans_at_);
 		a2_ans_at_ = -1;
 		return;
 	}
-	if (kind == 2 && bk_ans_at_ >= 0 && !p.ok && !std::getenv("P3_BK_NO_Q")) {
+	if (kind == 2 && bk_ans_at_ >= 0 && !p.ok) {
 		log("P3: break-in data NOT decoded: answering Q (repeat request)");
 		bk_wait_q(start, bk_ans_at_);
 		bk_ans_at_ = -1;
@@ -369,7 +359,7 @@ void P2Station::p3_bk_decode(int64_t start, int kind)
 		// set-up's FSK tens of Hz from the PSK that follows (n4a10: 8.75 Hz re-imposed at every break-in
 		// while the decodes had tracked to 1.66 Hz; then every try "back to 8.75"). Only the set-up's
 		// bursts (B1/A2, before any data packet decoded) take it. P3_BK_SHIFT_OLD=1: at every break-in.
-		static const bool bk_shift_old = std::getenv("P3_BK_SHIFT_OLD") != nullptr;
+		static const bool bk_shift_old = SIGNUM_KNOB("P3_BK_SHIFT_OLD") != nullptr;
 		if (kind == 2 && fs_anchor_ok_ && !bk_shift_old) {
 			if (debug_) log("P3: break-in offset " + std::to_string(6.25 * bu) + " Hz by its pattern; the receive shift kept at the decodes' " + std::to_string(p3_rx_df_) + " Hz (fix 265)");
 		} else {
@@ -384,9 +374,8 @@ void P2Station::p3_bk_decode(int64_t start, int kind)
 			const double q = bk_error(start, p.has_bkc ? p.bkc : nullptr);
 			// In heavier noise the reference unit answers its alternation letter (SL1). We stop at S: one
 			// faded A2 put us at SL1 for the link (p3-poor seed 2: phase error 23.2 degrees, P, 289 characters against
-			// 1,435 with T). P3_A2_SL1=1: P from kBkErrS, as the reference unit.
-			static const bool a2_sl1 = std::getenv("P3_A2_SL1") != nullptr;
-			const int by_q = q < kBkErrT ? p2arq::CS_T : (q < kBkErrS || !a2_sl1) ? p2arq::CS_S : p2arq::CS_P;
+			// 1,435 with T).
+			const int by_q = q < kBkErrT ? p2arq::CS_T : p2arq::CS_S;
 			if (letter_level(by_q) < letter_level(letter)) letter = by_q;   // never above our configured level
 			char m[96];
 			std::snprintf(m, sizeof m, "P3: A2 phase error %.1f deg, answering %c", q, p2arq::kCsName[letter]);
@@ -445,7 +434,7 @@ const uint8_t * P2Station::my_bk(bool b1)
 		bool more;
 		if (b1) {
 			greet_txt_ = cfg_.p3_greeting; greet_q_ = 0; greet_used_ = 0; greet_more_ = false;
-			if (!early_old()) { greet_txt_ += txq_; greet_q_ = txq_.size(); }   // what is queued now goes in our first turn
+			greet_txt_ += txq_; greet_q_ = txq_.size();   // what is queued now goes in our first turn
 			p3_greet_off_ = std::min<size_t>(p3::kBkData, greet_txt_.size());
 			for (size_t i = 0; i < p3_greet_off_; i++) d[i] = uint8_t(greet_txt_[i]);
 			more = greet_txt_.size() > p3_greet_off_;
@@ -453,7 +442,6 @@ const uint8_t * P2Station::my_bk(bool b1)
 			pending_used_ = int(std::min<size_t>(p3::kBkData, txq_.size()));
 			for (int i = 0; i < pending_used_; i++) d[i] = uint8_t(txq_[size_t(i)]);
 			more = txq_.size() > size_t(pending_used_);
-			if (pending_used_ > 0) sent_text_ = true;
 		}
 		bk_tx_ = p3::bk_words(d, more, b1 ? 0xaa : 0x22);
 	}
@@ -465,7 +453,7 @@ int64_t P2Station::queue_words(int64_t at, const uint8_t *w, int n)
 	std::vector<uint8_t> words(w, w + n);
 	// Test hook: P3_BK_SPOIL=N spoils the data of our first N changeover
 	// break-in transmissions (pattern intact, CRC fails at the peer).
-	if (const char *sp = std::getenv("P3_BK_SPOIL"); sp && !bk_tx_.empty() && w == bk_tx_.data() && state_ != ST_P3SETUP && bk_spoil_n_ < std::atoi(sp)) {
+	if (const char *sp = SIGNUM_KNOB("P3_BK_SPOIL"); sp && !bk_tx_.empty() && w == bk_tx_.data() && state_ != ST_P3SETUP && bk_spoil_n_ < std::atoi(sp)) {
 		for (int i = 40; i < n; i += 3) words[size_t(i)] ^= 0x88;
 		bk_spoil_n_++;
 		log("test: break-in spoilt");
@@ -473,7 +461,7 @@ int64_t P2Station::queue_words(int64_t at, const uint8_t *w, int n)
 	at = queue_psk(at, words, true);
 	my_start_ = at;
 	// Test hook: P3_REPLAY_B1=FILE.raw:SLOT sends a recorded B1 instead.
-	const char *rp = std::getenv("P3_REPLAY_B1");
+	const char *rp = SIGNUM_KNOB("P3_REPLAY_B1");
 	if (rp && w == p3::kSetupB1) {
 		std::string spec(rp);
 		const size_t c = spec.rfind(':');
@@ -510,7 +498,7 @@ void P2Station::new_send_turn()
 {
 	cstk_[0].turn_new = cstk_[1].turn_new = true;   // fix 67: the peer's reply timing may move with the turn (KB2PCN-8 80 m: a 0.95 R refused as off the track)
 	mq3_clear();
-	p3_up_fails_ = -1; p3_t_run_ = 0; r_pending_ = false; r_run_ = 0; long_cs_off_ = -1; long_jump_ = 0; long_cand_n_ = 0; long_rate_ = 0; p3_ans_cs_ = -1;
+	p3_up_fails_ = -1; p3_t_run_ = 0; r_pending_ = false; r_run_ = 0; long_cs_off_ = -1; long_cand_n_ = 0; long_rate_ = 0; p3_ans_cs_ = -1;
 	p3_guess_rep_ = -1;                             // fix 276
 	must_break_in_ = false;                         // an "over" heard before this turn is spent (fix 50)
 	bk_req_ = false;                                // decision a: our break-in key is spent once we send
@@ -519,7 +507,7 @@ void P2Station::new_send_turn()
 	// had asked it up from) and that turn's first new packet answered P, the letter from
 	// before the S, for Q: the firmware repeated it for the rest of the link. Seen at 40-70
 	// Hz, where the firmware answers our call with CS4 and the link starts at level 1 [bb-emu].
-	if (!std::getenv("P2_UP_ACROSS_TURNS")) { p2_up_pending_ = false; p2_up_fails_ = 0; p2_up_bad_ = 0; }
+	p2_up_pending_ = false; p2_up_fails_ = 0; p2_up_bad_ = 0;
 }
 
 void P2Station::arm_bk_answer(int letter)
@@ -536,7 +524,7 @@ void P2Station::arm_bk_answer(int letter)
 		// takes for a repeat request, and its repeat, decoded again, got Q again: the link stuck
 		// (lockstep, p3_bk_guess_test). The reference receiver repeats its P (on air 2026-11-23 17:44,
 		// 80 m: P 71 times to our failing packets). P3_BK_P_REPEAT_OLD=1: T as before.
-		static const bool p_rep_old = std::getenv("P3_BK_P_REPEAT_OLD") != nullptr;
+		static const bool p_rep_old = SIGNUM_KNOB("P3_BK_P_REPEAT_OLD") != nullptr;
 		if (letter == p2arq::CS_P && !p_rep_old) last_ack_cs_ = p2arq::CS_P;
 	}
 }
@@ -616,8 +604,8 @@ void P2Station::take_p3_bk(double start, int64_t at_override, bool repeat)
 	// chosen there (p3_bk_decode); otherwise as configured.
 	// (Fix 83: in real time the decode runs on a worker and is polled up to
 	// 3 ms before the answer; a late one falls back to the configured letter.)
-	const int64_t spare = cfg_.realtime && !std::getenv("P3_BK_SYNC_DECODE") ? samples(0.004) : samples(0.010);
-	if (at - (bk + samples(0.86)) >= spare && !std::getenv("P3_BK_FIXED_LETTER")) { bk_ans_at_ = at; bk_ans_cap_ = letter; }
+	const int64_t spare = cfg_.realtime ? samples(0.004) : samples(0.010);
+	if (at - (bk + samples(0.86)) >= spare) { bk_ans_at_ = at; bk_ans_cap_ = letter; }
 	else { send_cs(letter, at); bk_ans_at_ = -1; }
 	p3_bk_rx(bk, "break-in");
 	p3_run_ = 1; p3_q_ = -1;                        // fix 229: as after A2
@@ -634,13 +622,12 @@ void P2Station::take_p3_bk(double start, int64_t at_override, bool repeat)
 	// was never scheduled: no answer, nothing scheduled, the watchdog 4.3 s later (9 cycles counted
 	// failed), then both looks on long timing (one answer per 3.75 s) for the rest of the link, which
 	// timed out 220 s later. P3_BK_RX_SHORT_OLD=1: the state kept as before.
-	static const bool bk_rx_short_old = std::getenv("P3_BK_RX_SHORT_OLD") != nullptr;
+	static const bool bk_rx_short_old = SIGNUM_KNOB("P3_BK_RX_SHORT_OLD") != nullptr;
 	if (!bk_rx_short_old) {
 		if (p3_rx_long_ || p3_r_pending_) log("P3: receiving after the break-in: short packets (our pending long/short switch dropped, fix 274)");
-		p3_rx_long_ = false; p3_r_pending_ = false; p3_long_good_ = 0;
+		p3_rx_long_ = false; p3_r_pending_ = false;
 	}
 	arm_bk_answer(letter);
-	sent_text_ = false;
 	schedule(bk + cyc + samples(kP3Launch), EV_P3_LAUNCH, bk + cyc, 2000);
 	schedule(bk + cyc + samples(0.88), EV_PACKET, bk + cyc);
 	log("P3: break-in received, now receiving");
@@ -662,14 +649,13 @@ void P2Station::on_p3(int64_t ref, int step)
 		// must come before our next A1 (each A1 then went again, unanswered). The callee answers
 		// every A1 that decodes with B1 at the same place, so a B1 read whole one cycle late tells
 		// where the B1 to the A1 we just sent lies: answered there (our letter at its reply instant,
-		// its data read when it is in). P3_LATE_B1_OFF=1: the old way.
+		// its data read when it is in).
 		bool late_b1 = false;
 		{
-			static const bool late_off = std::getenv("P3_LATE_B1_OFF") != nullptr;
 			const int64_t prev = p3_b1_prev_;
 			p3_b1_prev_ = ref;
 			double st0 = 0;
-			if (!late_off && cfg_.realtime && prev >= 0 && ref - prev == cyc
+			if (cfg_.realtime && prev >= 0 && ref - prev == cyc
 			    && match_words(prev + samples(kP3CalleeReply), p3::kSetupB1, 24, st0,
 			                   std::min(prev + samples(kP3CalleeReply + 0.50), ref - int64_t(std::lround(p2::preroll(cfg_.fs))) + cfg_.rx_mute_delay))) {   // (heard up to our A1's blanking)
 				st = st0 + double(cyc); late_b1 = true;
@@ -680,7 +666,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			misses_ = 0; p3_b1_prev_ = -1;
 			// Test hook (fix 286): P3_TEST_B1_SHIFT_MS=x, the callee's B1 taken x ms from where it matched (the
 			// flutter stalls: B1 read 14-20 ms early), so the looks for its first packet sit off its lattice.
-			if (const char *e = std::getenv("P3_TEST_B1_SHIFT_MS")) { st += std::atof(e) * cfg_.fs / 1000.0; log("test: B1 taken " + std::string(e) + " ms from where it matched"); }
+			if (const char *e = SIGNUM_KNOB("P3_TEST_B1_SHIFT_MS")) { st += std::atof(e) * cfg_.fs / 1000.0; log("test: B1 taken " + std::string(e) + " ms from where it matched"); }
 			if (p3_diag()) std::fprintf(stderr, "P3 diag: B1 at %.4f s, %.2f ms from where expected (A1 %.4f s)\n", st / cfg_.fs, (st - double(ref + samples(kP3CalleeReply))) / cfg_.fs * 1000.0, double(ref) / cfg_.fs);
 			p3_bk_rx(int64_t(st), "B1");
 			p3_rx_level_ = letter_level(level_letter(cfg_.p3_level));
@@ -689,7 +675,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			schedule(int64_t(st) + cyc + samples(kP3Launch), EV_P3_LAUNCH, int64_t(st) + cyc, 2000);
 			schedule(int64_t(st) + cyc + samples(p3_su_look()), EV_P3, int64_t(st) + cyc, 1);
 		} else if (const int cs = find_psk_cs(ref + samples(kP3CalleeReply), st);
-		           !std::getenv("P3_A1_NO_CS") && (cs == p2arq::CS_P || cs == p2arq::CS_S || cs == p2arq::CS_T)) {
+		           (cs == p2arq::CS_P || cs == p2arq::CS_S || cs == p2arq::CS_T)) {
 			// A callee with nothing to send (an RMS: its modem in host mode,
 			// no connect text) acknowledges A1 with a control signal instead
 			// of breaking in with B1 (KO0OOO on the air, 2026-10-15: P to
@@ -704,8 +690,8 @@ void P2Station::on_p3(int64_t ref, int step)
 			// As fix 88 (A2): an S answer starts the receiver's speed-up
 			// episode, P after two failures = it dropped one level [inf: the
 			// same rule; this path is not reachable on the reference unit,
-			// whose callee breaks in with B1]. P3_A2_LAST_T=1: off.
-			if (cs == p2arq::CS_S && !std::getenv("P3_A2_LAST_T")) { p3_up_fails_ = 0; p3_pre_s_ = p2arq::CS_Q; }
+			// whose callee breaks in with B1].
+			if (cs == p2arq::CS_S) { p3_up_fails_ = 0; p3_pre_s_ = p2arq::CS_Q; }
 			p3_first_tx_ = false; qrt_end_sent_ = false;
 			next_start_ = ref + cyc;
 			build_packet(true);
@@ -721,7 +707,7 @@ void P2Station::on_p3(int64_t ref, int step)
 		// 2 ms) up to our answer, never giving up before the old 0.92 s look:
 		// that look came ~60 ms after our answer was due on the air (KB0TNG
 		// 2026-10-17: "send CS P at -61 ms", half the signal cut off).
-		if (cfg_.realtime && !std::getenv("P3_LATE_LOOK")) {
+		if (cfg_.realtime) {
 			const bool sl1 = p3_rx_level_ == 1;
 			const bool ready = sl1 ? (sl1_fut_.valid() && sl1_slot_ == ref && sl1_fut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
 			                       : (p3_fut_.valid() && p3_fut_slot_ == ref && p3_fut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
@@ -744,8 +730,8 @@ void P2Station::on_p3(int64_t ref, int step)
 		// (p3_levels_now) and is collected here; at SL2 the two-carrier SL1 receiver is tried on the same window.
 		// Both ends step down unheard during set-up, by different rules, and could settle one level apart for good
 		// (simulator, polar flutter 25 dB: A at SL1 and B at SL2, or A at SL2 and B at SL1 after B took A's
-		// fall-back P as its B1 answer). Receive-only: what we send is unchanged. P3_SU_NEIGHBOUR=0: off.
-		if (!r.ok && p3_su_neighbour()) {
+		// fall-back P as its B1 answer). Receive-only: what we send is unchanged.
+		if (!r.ok) {
 			if (p3_rx_level_ == 1) {
 				const p3::RxPacket r2 = find_p3(ref, 2.0);
 				if (r2.ok) {   // hscore carries the level it decoded at (SL5 was tried too, as before)
@@ -764,7 +750,7 @@ void P2Station::on_p3(int64_t ref, int step)
 				}
 			}
 		}
-		if (r.ok && p3_su_above() && r.hscore >= 2 && r.hscore <= 5 && int(r.hscore) > p3_rx_level_) {   // fix 287
+		if (r.ok && r.hscore >= 2 && r.hscore <= 5 && int(r.hscore) > p3_rx_level_) {   // fix 287
 			log("P3: set-up: the packet came at SL" + std::to_string(int(r.hscore)) + ", above the SL" + std::to_string(p3_rx_level_) +
 			    " we expected (our step-down not taken): now expecting it (fix 287)");
 			p3_rx_level_ = int(r.hscore);
@@ -772,7 +758,7 @@ void P2Station::on_p3(int64_t ref, int step)
 		if (r.ok) {
 			misses_ = 0;
 			deliver(r.r.info, p3::level_data_bytes(p3_rx_level_), r.r.info[p3::kDataBytes]);
-			if (!early_old() && !(r.r.info[p3::kDataBytes] & 0x40)) {
+			if (!(r.r.info[p3::kDataBytes] & 0x40)) {
 				// The callee's first P3 packet without "over": its first turn goes on with the text it had
 				// queued (the reference unit's callee, emulated: status 0x27, its whole text, then over).
 				// The reference unit's caller acknowledges it with Q and receives; we did the same as for an
@@ -799,8 +785,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			// sent T for ever and kept expecting SL5 while the callee stepped
 			// down (emulator, noise 3000 from the start: 45 T, link lost).
 			++su_fail_;
-			if (std::getenv("P3_SU_ALWAYS_T")) su_letter_ = p2arq::CS_T;
-			else if (su_fail_ == 2 && p3_rx_level_ > 1) {
+			if (su_fail_ == 2 && p3_rx_level_ > 1) {
 				p3_rx_level_ = p3_rx_level_ == 5 ? 4 : p3_rx_level_ == 3 ? 2 : p3_rx_level_ - 1;
 				su_letter_ = p2arq::CS_P;
 				log("P3: set-up: no packet after our answer, P, now expecting level " + std::to_string(p3_rx_level_));
@@ -824,14 +809,14 @@ void P2Station::on_p3(int64_t ref, int step)
 		// Fix 268: Q is the receiver's repeat request (its A2 data did not decode), not a level: the reference
 		// unit (emulator, our A2 spoilt) answered Q and kept answering Q to every packet we sent after it, nothing
 		// printed. Our A2 goes again, unchanged. P3_A2_Q_OLD=1: Q taken as level 5 as before.
-		static const bool a2_q_old = std::getenv("P3_A2_Q_OLD") != nullptr;
+		static const bool a2_q_old = SIGNUM_KNOB("P3_A2_Q_OLD") != nullptr;
 		if (cs == p2arq::CS_Q && !a2_q_old) log("P3: A2 answered with Q (not taken): our A2 again (fix 268)");
 		if (cs == p2arq::CS_T || cs == p2arq::CS_S || cs == p2arq::CS_P || (cs == p2arq::CS_Q && a2_q_old) || cs == p2arq::CS_R) {
 			p3_level_ = letter_level(cs);
-			if (const char *e = std::getenv("P3_TX_LEVEL")) p3_level_ = std::atoi(e);   // experiment hook: force our sending level
+			if (const char *e = SIGNUM_KNOB("P3_TX_LEVEL")) p3_level_ = std::atoi(e);   // experiment hook: force our sending level
 			// Fix 268: R is SL1 long, as for a break-in's answer (the reference unit answered our repeated A2 with R
 			// in the emulator; sent short, nothing was taken). P3_A2_Q_OLD=1: short as before.
-			if (cs == p2arq::CS_R && !a2_q_old && !std::getenv("P3_NO_LONG") && p3::long_payload(1) > 0) p3_long_ = true;
+			if (cs == p2arq::CS_R && !a2_q_old && !SIGNUM_KNOB("P3_NO_LONG") && p3::long_payload(1) > 0) p3_long_ = true;
 			log("P3: A2 answered with " + std::string(1, p2arq::kCsName[cs]) + ", level " + std::to_string(p3_level_) + (p3_long_ ? " (long)" : ""));
 			state_ = ST_ISS; new_send_turn(); misses_ = 0;
 			counter_ = 2;                                   // the first P3 packet is counter 3
@@ -841,8 +826,8 @@ void P2Station::on_p3(int64_t ref, int step)
 			// again is a repeat request (2026-10-19: with T hard-coded, an
 			// A2 answered with S followed by S for our first packet read as
 			// "acknowledged + speed up"; under fading that packet was lost,
-			// 101 characters missing at the firmware). P3_A2_LAST_T=1: old.
-			last_rx_cs_ = std::getenv("P3_A2_LAST_T") ? p2arq::CS_T : cs;
+			// 101 characters missing at the firmware).
+			last_rx_cs_ = cs;
 			// A2 answered with S starts a speed-up episode at the reference
 			// unit as receiver, as our S does: a failed packet is
 			// answered S again, after 2 failures it drops one level and
@@ -850,7 +835,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			// moderate fading: the reference unit failed our first SL3 packet twice, dropped to SL2
 			// and answered P; we took the P as an acknowledgement and the
 			// packet (101 characters) was lost (2026-10-19).
-			if (cs == p2arq::CS_S && !std::getenv("P3_A2_LAST_T")) { p3_up_fails_ = 0; p3_pre_s_ = p2arq::CS_Q; }
+			if (cs == p2arq::CS_S) { p3_up_fails_ = 0; p3_pre_s_ = p2arq::CS_Q; }
 			// Fix 267: A2 answered with T, then T for our first packet: a repeat request, as after a
 			// break-in answered T (fix 48/265: the 5th T in a row lowers us one level, P lowers one level,
 			// Q acknowledges). Emulator (the emulated reference unit): as sender it repeats the same SL5
@@ -858,7 +843,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			// it answered our SL4 rebuild with P and dropped the packet's characters (83 lost, acknowledged).
 			// Speeding down on that T deadlocked two Signums on the air (f2a5, f2b2: Q read as a repeat
 			// request for 30 cycles). P3_A2_T_OLD=1: as before (the T rule: one level down at once).
-			if (cs == p2arq::CS_T && !std::getenv("P3_A2_T_OLD") && !std::getenv("P3_A2_LAST_T")) { p3_ans_cs_ = cs; p3_ans_rep_ = 0; }
+			if (cs == p2arq::CS_T && !SIGNUM_KNOB("P3_A2_T_OLD")) { p3_ans_cs_ = cs; p3_ans_rep_ = 0; }
 			next_start_ = ref + cyc;
 			log("P3: sending");
 			build_packet(true);
@@ -886,7 +871,7 @@ void P2Station::on_p3(int64_t ref, int step)
 		int cs = la ? p3_look_cs(bkx, st, 0) : find_psk_cs(bkx, st);
 		// Test hook (fix 265): P3_TEST_BK_MISS=N, the first N answers to our P3 break-ins taken as nothing heard
 		// (the on-air misread of the reference unit's first answer).
-		static int p3_bk_miss = std::getenv("P3_TEST_BK_MISS") ? std::atoi(std::getenv("P3_TEST_BK_MISS")) : 0;
+		static int p3_bk_miss = SIGNUM_KNOB("P3_TEST_BK_MISS") ? std::atoi(SIGNUM_KNOB("P3_TEST_BK_MISS")) : 0;
 		if (p3_bk_miss > 0 && cs != p2arq::CS_NONE) { p3_bk_miss--; log(std::string("test: answer ") + p2arq::kCsName[cs] + " to our break-in taken as nothing heard"); cs = p2arq::CS_NONE; }
 		// The reference unit as receiver answers a break-in with T (SL5) or S (SL3)
 		// when it was received well, else with its alternation letter,
@@ -906,7 +891,7 @@ void P2Station::on_p3(int64_t ref, int step)
 		// level 4 acknowledged, S S P P: level 2). P3_BK_P_OLD=1: SL1 always.
 		bool lv_guessed = false;                    // fix 276: the level below is fix 265's guess, not a letter read
 		auto bk_letter_level = [&](int c) {
-			if (c == p2arq::CS_P && p3_bk_tries_ > 0 && !std::getenv("P3_BK_P_OLD")) {
+			if (c == p2arq::CS_P && p3_bk_tries_ > 0 && !SIGNUM_KNOB("P3_BK_P_OLD")) {
 				const int g = p3_bk_guess_;
 				const int lv = g == p2arq::CS_P ? 1 : g == p2arq::CS_S ? 2 : 4;
 				log(std::string("P3: P after ") + std::to_string(p3_bk_tries_) + " unread answer" + (p3_bk_tries_ > 1 ? "s" : "") + " to our break-in (read there: " +
@@ -923,7 +908,7 @@ void P2Station::on_p3(int64_t ref, int step)
 		}
 		if (cs == p2arq::CS_T || cs == p2arq::CS_S || cs == p2arq::CS_P || cs == p2arq::CS_R) {
 			p3_level_ = bk_letter_level(cs);
-			p3_long_ = cs == p2arq::CS_R && !std::getenv("P3_NO_LONG") && p3::long_payload(1) > 0;
+			p3_long_ = cs == p2arq::CS_R && !SIGNUM_KNOB("P3_NO_LONG") && p3::long_payload(1) > 0;
 			log("P3: break-in answered with " + std::string(1, p2arq::kCsName[cs]) + ", sending at level " + std::to_string(p3_level_) + (p3_long_ ? " (long)" : ""));
 			state_ = ST_ISS; new_send_turn(); misses_ = 0;
 			if (lv_guessed) p3_guess_rep_ = 0;      // fix 276
@@ -947,7 +932,7 @@ void P2Station::on_p3(int64_t ref, int step)
 	case 10: {
 		int64_t a1 = ref;
 		static int a1_nomatch_n = 0;                  // test hook (fix 213c): P3_TEST_A1_NOMATCH=N, our first N A1 header matches fail
-		const bool a1_nomatch = std::getenv("P3_TEST_A1_NOMATCH") && a1_nomatch_n++ < std::atoi(std::getenv("P3_TEST_A1_NOMATCH"));
+		const bool a1_nomatch = SIGNUM_KNOB("P3_TEST_A1_NOMATCH") && a1_nomatch_n++ < std::atoi(SIGNUM_KNOB("P3_TEST_A1_NOMATCH"));
 		if (!a1_nomatch && match_words(ref, p3::kSetupA1, 9, st)) a1 = int64_t(st);   // the SL1 header (its data is the caller's text)
 		else {
 			if (debug_) log("P3: A1 not matched");
@@ -956,16 +941,17 @@ void P2Station::on_p3(int64_t ref, int step)
 			// the A1 slot). The firmware through CCIR poor fading repeated it
 			// for 90 s while we, past it, answered B1 to nothing. Look for it
 			// once it is in (case 13), before our B1 is due.
-			// P3_NO_SETUP_AGAIN: the old way (test).
-			if (!std::getenv("P3_NO_SETUP_AGAIN")) { schedule(ref + samples(0.955), EV_P3, ref, 13); return; }
+			schedule(ref + samples(0.955), EV_P3, ref, 13);
+			return;
 		}
 		// Fix 218: B1 only for an A1 that decodes. A header match alone is no confirmation:
 		// through CCIR poor fading the A1 header matched in the reference unit's repeated P1 set-up
 		// packet (its caller had lost our P3-accept), we sent B1, and then B1 every cycle to
 		// a caller still at level 1 (a compatibility run, CCIR poor, P3). The decode is made
 		// once the packet is in (step 14); a failed one goes on as no A1 (step 13: the set-up
-		// packet again, else P3-accept again). P3_SETUP_B1=1: the old way.
-		if (!std::getenv("P3_SETUP_B1") && !std::getenv("P3_A1_CS")) {
+		// packet again, else P3-accept again).
+		const char *a1e = SIGNUM_KNOB("P3_A1_CS");
+		if (!a1e) {
 			p3_a1_at_ = a1;
 			schedule(std::max(a1 + samples(a1_async() ? 0.84 : 0.86), n_), EV_P3, ref, 14);   // (fix 252: on a worker from 0.84 s)
 			return;
@@ -975,21 +961,15 @@ void P2Station::on_p3(int64_t ref, int step)
 		// signal instead of the B1 break-in, as some Winlink RMS do (on the
 		// air 2026-10-15: K0NTS answers T, KO0OOO P or S),
 		// to see what the reference V4.1r caller does with each.
-		if (const char *e = std::getenv("P3_A1_CS")) {
-			const char *q = std::strchr(p2arq::kCsName, e[0]);
-			const int a1cs = q ? int(q - p2arq::kCsName) : p2arq::CS_T;
-			send_cs(a1cs, a1 + samples(kP3CalleeReply - cfg_.rt_latency_s));
-			log(std::string("P3: A1 answered with ") + p2arq::kCsName[a1cs] + " (experiment), receiving at level " + std::to_string(letter_level(a1cs)));
-			p3_rx_level_ = letter_level(a1cs);
-			state_ = ST_IRS;
-			ack_phase_ = 0; last_ack_cs_ = p2arq::CS_T; last_rx_counter_ = -1; rx_fails_ = 0; good_run_ = 0;
-			schedule(a1 + cyc + samples(kP3Launch), EV_P3_LAUNCH, a1 + cyc, 2000);
-			schedule(a1 + cyc + samples(0.88), EV_PACKET, a1 + cyc);
-			return;
-		}
-		bk_tx_.clear(); b1_reset();
-		queue_words(a1 + samples(kP3CalleeReply - cfg_.rt_latency_s), my_bk(true), 82);
-		schedule(callee_look_at(my_start_), EV_P3, my_start_, 11);
+		const char *q = std::strchr(p2arq::kCsName, a1e[0]);
+		const int a1cs = q ? int(q - p2arq::kCsName) : p2arq::CS_T;
+		send_cs(a1cs, a1 + samples(kP3CalleeReply - cfg_.rt_latency_s));
+		log(std::string("P3: A1 answered with ") + p2arq::kCsName[a1cs] + " (experiment), receiving at level " + std::to_string(letter_level(a1cs)));
+		p3_rx_level_ = letter_level(a1cs);
+		state_ = ST_IRS;
+		ack_phase_ = 0; last_ack_cs_ = p2arq::CS_T; last_rx_counter_ = -1; rx_fails_ = 0; good_run_ = 0;
+		schedule(a1 + cyc + samples(kP3Launch), EV_P3_LAUNCH, a1 + cyc, 2000);
+		schedule(a1 + cyc + samples(0.88), EV_PACKET, a1 + cyc);
 		return;
 	}
 	case 15:                                         // fix 235: the A2 slot `ref` decoded as a break-in
@@ -1047,14 +1027,13 @@ void P2Station::on_p3(int64_t ref, int step)
 		// lost our accept in a fade repeating its set-up packet at level 1 for the whole link,
 		// our B1 covering the end of every copy (a compatibility run, CCIR poor, P3: 0 of 2,421).
 		// The accept goes at the reply time of the set-up packet the slot would hold.
-		// P3_SETUP_B1=1: the old way (B1 on the expected slot).
 		// Fix 213c: the A1 decoded where its header did not match. match_words looks for the
 		// set-up words from 40 ms before to 20 ms after the expected slot; on the bench the
 		// the reference unit's first A1 arrived outside that (f216-15: "A1 not matched",
 		// then the same packet decoded by find_packet, whose timing comes from the burst), so
 		// fix 218 took a sent A1 for none and answered it with P3-accept again: the reference unit never
 		// answered the B1 that followed (the same run: 90 s, P3 set-up timeout). A good
-		// SL1 decode of the slot is the caller's A1: B1 at its own start. P3_A1_NO_DECODE: off.
+		// SL1 decode of the slot is the caller's A1: B1 at its own start.
 		// Fix 271 (on the air u1-3, u6-6, the third session's e: 3 of ~34 unit calls): this look comes at the
 		// slot + 0.955 s, 70 ms after B1's instant (+0.8848 s less our round trip), so that B1 went out
 		// 85 ms late: whole (fix 257) or, since fix 269, cut. The reference unit answered the late whole B1
@@ -1064,15 +1043,13 @@ void P2Station::on_p3(int64_t ref, int step)
 		// whose instant has passed answers the caller's next A1, on time, as fix 252 does for a matched A1
 		// decoded late (the caller sends its A1 again on its lattice when no B1 came).
 		// P3_SETUP_LATE_OLD=1: as before (decoded here, B1 at its own instant whatever the time).
-		if (!std::getenv("P3_A1_NO_DECODE")) {
-			if (!setup_late_old() && cfg_.realtime && pool_.size() > 0) {
-				a1n_slot_ = ref;
-				a1n_fut_ = pool_.submit([this, ref, sp = snapshot_short(ref)]() { return find_packet(ref, false, false, &sp); });
-				schedule(n_ + samples(0.002), EV_P3, ref, 16);
-				return;
-			}
-			if (a1_nomatch_decoded(find_packet(ref, false, false), ref)) return;
+		if (!setup_late_old() && cfg_.realtime && pool_.size() > 0) {
+			a1n_slot_ = ref;
+			a1n_fut_ = pool_.submit([this, ref, sp = snapshot_short(ref)]() { return find_packet(ref, false, false, &sp); });
+			schedule(n_ + samples(0.002), EV_P3, ref, 16);
+			return;
 		}
+		if (a1_nomatch_decoded(find_packet(ref, false, false), ref)) return;
 		a1_none(ref);
 		return;
 	}
@@ -1088,7 +1065,7 @@ void P2Station::on_p3(int64_t ref, int step)
 		// Fix 235: B1 again after a greeting (fix 210's soft-answer path): the caller may have taken
 		// the greeting and be repeating its A2, which we did not match (f232-2: 35 B1 into its A2
 		// for 46 s). Its repeat, decoded the cycle before, or matched here, is answered.
-		if (greet_sent_ && !std::getenv("P3_NO_A2_WATCH") && match_a2(ref + samples(master_seen_s()), st)) {
+		if (greet_sent_ && match_a2(ref + samples(master_seen_s()), st)) {
 			log("P3: A2 after B1 again: the greeting had been taken (fix 235)");
 			take_setup_a2(int64_t(st));
 			return;
@@ -1097,19 +1074,17 @@ void P2Station::on_p3(int64_t ref, int step)
 		// Test hooks (fix 210): P3_TEST_B1_ANS_MISS=N: the caller's first N answers to B1 taken as
 		// nothing heard; P3_TEST_B1_ANS_WEAK=N: read as no letter with a soft reading no better
 		// than 0.50 / margin 0.50 (RF bench rb8-4: hard 0.67-0.76, soft T 0.36-0.53).
-		if (const char *e = std::getenv("P3_TEST_B1_ANS_MISS")) { static int n = 0; if (n++ < std::atoi(e)) { if (debug_) log("P3: test: B1 answer ignored"); cs = -1; look_soft_cs_ = -1; } }
-		if (const char *e = std::getenv("P3_TEST_B1_FAKE_T")) { static int n = 0; if (n++ < std::atoi(e) && cs < 0) { if (debug_) log("P3: test: soft T made up"); look_soft_cs_ = p2arq::CS_T; look_soft_ = 0.6; look_margin_ = 0.6; } }
-		if (const char *e = std::getenv("P3_TEST_B1_SOFT_R")) { static int n = 0; if (++n == std::atoi(e)) { if (debug_) log("P3: test: this B1 answer read as soft R only"); cs = -1; look_soft_cs_ = p2arq::CS_R; look_soft_ = 0.6; look_margin_ = 0.6; } }   // fix 288's test: look N
-		if (const char *e = std::getenv("P3_TEST_B1_ANS_WEAK")) { static int n = 0; if (n++ < std::atoi(e)) { if (debug_) log("P3: test: B1 answer weak"); cs = -1; look_soft_ = std::min(look_soft_, 0.50); look_margin_ = std::min(look_margin_, 0.50); } }
+		if (const char *e = SIGNUM_KNOB("P3_TEST_B1_ANS_MISS")) { static int n = 0; if (n++ < std::atoi(e)) { if (debug_) log("P3: test: B1 answer ignored"); cs = -1; look_soft_cs_ = -1; } }
+		if (const char *e = SIGNUM_KNOB("P3_TEST_B1_FAKE_T")) { static int n = 0; if (n++ < std::atoi(e) && cs < 0) { if (debug_) log("P3: test: soft T made up"); look_soft_cs_ = p2arq::CS_T; look_soft_ = 0.6; look_margin_ = 0.6; } }
+		if (const char *e = SIGNUM_KNOB("P3_TEST_B1_SOFT_R")) { static int n = 0; if (++n == std::atoi(e)) { if (debug_) log("P3: test: this B1 answer read as soft R only"); cs = -1; look_soft_cs_ = p2arq::CS_R; look_soft_ = 0.6; look_margin_ = 0.6; } }   // fix 288's test: look N
+		if (const char *e = SIGNUM_KNOB("P3_TEST_B1_ANS_WEAK")) { static int n = 0; if (n++ < std::atoi(e)) { if (debug_) log("P3: test: B1 answer weak"); cs = -1; look_soft_ = std::min(look_soft_, 0.50); look_margin_ = std::min(look_margin_, 0.50); } }
 		// The caller acknowledges B1 with a speed request (T from the
 		// firmware's own distorted signal; S/P from ours). We only have the
 		// 2400 Bd level so far: accept any of them and send at that level.
 		// A poor B1 is answered with the caller's alternation letter (fix 42:
 		// SL1); from the reference firmware that is R (a P3 caller 30 Hz off:
 		// R every cycle, and we resent B1 until the set-up timed out).
-		// P3_B1_NO_R: the old refusal (test).
 		if (cs < 0 && a2_quiet(ref + samples(master_seen_s()))) return;   // fix 235 (only once a greeting went)
-		static const bool no_r = std::getenv("P3_B1_NO_R") != nullptr;
 		// Fix 210 (RF bench rb8-4: the real reference unit's T to our first B1 read at hard 0.67 /
 		// soft T 0.36, the next at soft T 0.53; we sent B1 twice more, its fall-back P was
 		// taken as "level 1", and the set-up timed out). The caller is silent until it has
@@ -1118,16 +1093,15 @@ void P2Station::on_p3(int64_t ref, int step)
 		// T, SL2 after S; emulator, P3_TEST_B1_ANS_MISS). So: (1) a look with no letter but a
 		// clear soft T, S or R is taken as the answer (greeting sent, not B1; if the caller
 		// was in fact still waiting, the next look is silent and B1 goes again); (2) a P after
-		// our B1 went again is that fall-back, not SL1. P3_B1_NO_GUESS=1: the old way.
-		static const bool no_guess = std::getenv("P3_B1_NO_GUESS") != nullptr;
-		const bool soft_ans = look_soft_cs_ == p2arq::CS_T || look_soft_cs_ == p2arq::CS_S || (look_soft_cs_ == p2arq::CS_R && !no_r);
+		// our B1 went again is that fall-back, not SL1.
+		const bool soft_ans = look_soft_cs_ == p2arq::CS_T || look_soft_cs_ == p2arq::CS_S || look_soft_cs_ == p2arq::CS_R;
 		if (cs < 0 && soft_ans && look_soft_ >= 0.30 && look_margin_ >= 0.20) b1_soft_ = look_soft_cs_;
 		bool guess = false;
-		if (cs < 0 && !no_guess && soft_ans && look_soft_ >= 0.45 && look_margin_ >= 0.40) {
+		if (cs < 0 && soft_ans && look_soft_ >= 0.45 && look_margin_ >= 0.40) {
 			cs = look_soft_cs_; guess = true;
 			log(std::string("P3: B1 answer read as soft ") + p2arq::kCsName[cs] + " only: taken (fix 210)");
 		}
-		if (cs == p2arq::CS_P && b1_resends_ > 0 && !no_guess) {
+		if (cs == p2arq::CS_P && b1_resends_ > 0) {
 			const int path = b1_soft_ == p2arq::CS_S ? p2arq::CS_S : p2arq::CS_T;
 			misses_ = 0;
 			greet_ep_cs_ = -1; greet_fails_ = 0; greet_t_run_ = 0; greet_long_ = false;
@@ -1139,7 +1113,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			send_greeting(slot);
 			my_start_ = slot;
 			schedule(callee_look_at(slot), EV_P3, slot, 12);
-		} else if (cs == p2arq::CS_T || cs == p2arq::CS_S || cs == p2arq::CS_P || (cs == p2arq::CS_R && !no_r)) {
+		} else if (cs == p2arq::CS_T || cs == p2arq::CS_S || cs == p2arq::CS_P || cs == p2arq::CS_R) {
 			log(std::string("P3: B1 answered with ") + p2arq::kCsName[cs] + ", sending at level " + std::to_string(letter_level(cs)));
 			misses_ = 0;
 			p3_level_ = letter_level(cs);
@@ -1149,7 +1123,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			// sends its greeting as one 3.32 s burst on the 3.75 s cycle and the
 			// caller's A2 follows a long cycle later (emulated firmware pair
 			// 30 Hz apart, 2026-10-20) [bb-ext].
-			greet_long_ = cs == p2arq::CS_R && !no_r && p3::long_payload(1) > 0;
+			greet_long_ = cs == p2arq::CS_R && p3::long_payload(1) > 0;
 			greet_soft_r_ = guess && cs == p2arq::CS_R;   // fix 288
 			const int64_t slot = ref + cyc;
 			send_greeting(slot);
@@ -1174,7 +1148,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			// (first T at once, then every 6th, as in the data phase). Until
 			// 2026-10-19 we resent at the B1 level for ever (emulator,
 			// Watterson fading seed 11: it answered T, P, P, P, T, T ... and
-			// the set-up timed out). P3_GREET_NO_STEP=1: old.
+			// the set-up timed out).
 			double st2 = 0;
 			const int cs2 = find_psk_cs(ref + samples(master_seen_s()), st2);
 			if (debug_) log(std::string("P3: set-up step 12: no A2, control signal ") + (cs2 >= 0 ? std::string(1, p2arq::kCsName[cs2]) : std::string("-")));
@@ -1216,8 +1190,8 @@ void P2Station::on_p3(int64_t ref, int step)
 			// MEASURED from the logs: its T missed, its P read as soft R, then P, T, T ... for 60 s, the caller
 			// stepping down to SL1 short and never decoding a packet). Now we leave the long packet and follow the
 			// caller's fall-back from T or S (fix 210's two models, tried in turn). A hard R (the reference unit's
-			// alternation letter) is not touched. P3_SOFT_R_FB=0: off.
-			if (greet_soft_r_ && p3_soft_r_fb() && (cs2 == p2arq::CS_T || cs2 == p2arq::CS_S || cs2 == p2arq::CS_P)) {
+			// alternation letter) is not touched.
+			if (greet_soft_r_ && (cs2 == p2arq::CS_T || cs2 == p2arq::CS_S || cs2 == p2arq::CS_P)) {
 				greet_soft_r_ = false; greet_long_ = false; greet_ep_cs_ = -1; greet_t_run_ = 0; greet_scan_ = -1;
 				fb_start(true, true);
 				log(std::string("P3: the caller sends ") + p2arq::kCsName[cs2] + " after our long greeting on a soft R: the R was misread, now sending at level " + std::to_string(p3_level_) + " (fix 288)");
@@ -1228,17 +1202,7 @@ void P2Station::on_p3(int64_t ref, int step)
 				}
 				return;
 			}
-			static const bool old_step = std::getenv("P3_GREET_OLD_STEP") != nullptr;   // fix 210: the old rules (test)
-			if (!std::getenv("P3_GREET_NO_STEP") && old_step && p3_level_ > 1) {
-				if (greet_ep_cs_ >= 0 && cs2 == greet_ep_cs_) {
-					greet_fails_++;                         // the episode: failed at its level
-				} else if (greet_ep_cs_ >= 0 && cs2 == p2arq::CS_P && greet_fails_ >= 1) {
-					p3_level_--; greet_ep_cs_ = -1;         // it dropped one level
-					log("P3: greeting not taken, now sending at level " + std::to_string(p3_level_));
-				} else if (greet_ep_cs_ < 0 && cs2 == p2arq::CS_T) {
-					if (greet_t_run_++ % 6 == 0) { p3_level_--; log("P3: greeting: T, now sending at level " + std::to_string(p3_level_)); }
-				}
-			} else if (!std::getenv("P3_GREET_NO_STEP") && !old_step) {
+			{
 				// Fix 210, the caller's receiver after its T or S answer (emulator, every
 				// level forced): a failed packet is answered
 				// with the same letter; the second with P, and it then expects one level

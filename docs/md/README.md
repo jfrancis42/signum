@@ -33,7 +33,8 @@ installing it to working stations and finding faults.
 | [Testing without radios](simulators.md) | the bench simulators that join two stations with no radio: `signum-loopback` (clean), `signum-simplex` (a proper simplex/half-duplex channel for turn-taking work — ARQ, the GQTor upgrade, break-in), and the optional realistic atmosphere (fading, QRM, QRN) behind them |
 | [Troubleshooting and FAQ](troubleshooting.md) | common problems and what to do |
 
-For developers: the WebSocket protocol in
+For developers: the [developer notes](development.md) (the environment knobs
+and their rules), the WebSocket protocol in
 [src/web/README.md](../../src/web/README.md) and the PDF
 toolchain in [pdf/README.md](../pdf/README.md).
 

@@ -3,6 +3,7 @@
 //
 // The functions of p3_long.hpp (out of the header, so that they build in parallel).
 #include "p3_long.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3::lchain {
 
@@ -229,7 +230,7 @@ LongRx long_decode(int level, const double *steps, const double *wt)
 	std::vector<float> pm(S, 1e30f), npm(S);
 	pm[0] = 0;
 	std::vector<uint8_t> prv(size_t(NI) * S);
-	static const bool vit_old = std::getenv("P3_VIT_OLD") != nullptr;
+	static const bool vit_old = SIGNUM_KNOB("P3_VIT_OLD") != nullptr;
 	static const vit::AcsTables<float, vit::Form::Sel> acs(vit::parity_mask(0x4F), vit::parity_mask(0x6D));
 	for (int i = 0; i < NI; i++) {
 		const float s0 = idx[size_t(2 * i)] >= 0 ? coded[size_t(idx[size_t(2 * i)])] : 0.f;

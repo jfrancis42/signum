@@ -3,6 +3,7 @@
 //
 // The functions of p3_lv23.hpp (out of the header, so that they build in parallel).
 #include "p3_lv23.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3 {
 
@@ -65,7 +66,7 @@ Lv23Rx lv23_decode(int level, const double *steps, int counter_hint, const doubl
 		pm[0] = 0;
 		std::vector<uint8_t> dec(size_t(nbits + 8) * S), prv(size_t(nbits + 8) * S);
 		// all 64 states per step at once (viterbi64.hpp; P3_VIT_OLD=1: the loop it replaces)
-		static const bool vit_old = std::getenv("P3_VIT_OLD") != nullptr;
+		static const bool vit_old = SIGNUM_KNOB("P3_VIT_OLD") != nullptr;
 		static const vit::AcsTables<double, vit::Form::Mul> acs(vit::parity_mask(0x6D), vit::parity_mask(0x4F));
 		for (int i = 0; i < nbits + 8; i++) {
 			if (!vit_old) { vit::acs_step(acs, pm.data(), npm.data(), &dec[size_t(i) * S], soft[size_t(2 * i)], soft[size_t(2 * i + 1)], true, i < nbits, 1e18, 1e17); pm.swap(npm); continue; }
@@ -157,7 +158,7 @@ Lv23Rx lv4_decode(const double *steps, const double *wt)
 	pm[0x3F] = 0;
 	std::vector<uint8_t> dec(size_t(NI) * S), prv(size_t(NI) * S);
 	// all 64 states per step at once (viterbi64.hpp; P3_VIT_OLD=1: the loop it replaces)
-	static const bool vit_old = std::getenv("P3_VIT_OLD") != nullptr;
+	static const bool vit_old = SIGNUM_KNOB("P3_VIT_OLD") != nullptr;
 	static const vit::AcsTables<double, vit::Form::Mul> acs(vit::parity_mask(0x6D), vit::parity_mask(0x4F));
 	for (int i = 0; i < NI; i++) {
 		const bool tail = i >= NI - 8;

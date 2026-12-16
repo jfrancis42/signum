@@ -174,6 +174,7 @@ with `./configure --enable-encryption` (not the default). See [Encryption](encry
 | `--quiet` | no modem log on standard output |
 | `--version` | version and licence |
 | `--help` | the option list |
+| `--list-knobs` | every environment variable Signum reads (tuning values, test hooks, debug output, paths): category, name, type, what happens when it is not set, its value if it is set, and what it is for; then exits. For developers and for checking what a test environment has set; none of them is needed to run a station ([developer notes](development.md#environment-knobs)) |
 
 ## The settings file
 

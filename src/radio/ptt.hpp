@@ -210,7 +210,7 @@ private:
 	// civ: a TX on/off the port did not take whole (EAGAIN with its buffer full, a short write, an
 	// error) was lost without a word: a lost "TX off" leaves the radio keyed, deaf to the next packet
 	// until the stuck-key check (0.3-0.8 s later). Written again at the next period if it is still
-	// what we want (a frame cut short is resynchronised by the next FE FE). PTT_CIV_RETRY_OFF=1: not.
+	// what we want (a frame cut short is resynchronised by the next FE FE).
 	void civ_retry(bool want_on)
 	{
 		if (civ_pend_ < 0) return;
@@ -326,9 +326,8 @@ private:
 	{
 		if (!spec_.civ_addr) return;
 		const uint8_t cmd[] = {0xFE, 0xFE, spec_.civ_addr, 0xE0, 0x1C, 0x00, uint8_t(on ? 1 : 0), 0xFD};
-		static const bool no_retry = std::getenv("PTT_CIV_RETRY_OFF") != nullptr;
 		const bool whole = port_.write(cmd, sizeof cmd) == ssize_t(sizeof cmd);   // (no output here: signal handlers call this)
-		civ_pend_ = whole || no_retry ? -1 : int(on);
+		civ_pend_ = whole ? -1 : int(on);
 	}
 	// civ: does the radio answer at the port's rate? Asks the TX state (1C 00) up to 3 times, 0.2 s each,
 	// for any frame from ADDR to us (the open only: it blocks). Several tries: another program holding

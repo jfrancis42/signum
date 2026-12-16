@@ -5,6 +5,7 @@
 #include "p2_station.hpp"
 
 #include <random>
+#include "knobs.hpp"
 
 namespace fmodem {
 
@@ -39,7 +40,7 @@ bool P2Station::cs_onset(double coarse, double &onset)
 void P2Station::long_follow(double off, bool good)
 {
 	long_reads_++;
-	if (const char *e = std::getenv("P2_TEST_LONG_CS")) {
+	if (const char *e = SIGNUM_KNOB("P2_TEST_LONG_CS")) {
 		for (const char *p = e; *p; ) {
 			int k = 0; double ms = 0; int n = 0;
 			if (std::sscanf(p, "%d:%lf%n", &k, &ms, &n) >= 2 && k == long_reads_) {
@@ -56,45 +57,33 @@ void P2Station::long_follow(double off, bool good)
 	const double was = long_cs_off_;
 	double d = off - was, moved = 0;
 	std::string note;
-	if (std::getenv("P2_LONG_FOLLOW_OLD")) {
-		// Fix 77: a move up to 4 ms followed at once, a larger one (< 20 ms) when the look
-		// before measured the same one (within 2 ms).
-		if (was > 0 && std::fabs(d) < double(samples(0.02))) {
-			const bool small = std::fabs(d) <= double(samples(0.004)) || std::getenv("P2_LONG_FOLLOW_ANY");
-			const bool again = long_jump_ != 0 && std::fabs(d - long_jump_) <= double(samples(0.002));
-			if (small || again) { moved = d; next_start_ += int64_t(std::llround(d)); long_jump_ = 0; }
-			else long_jump_ = d;
-		} else { long_cs_off_ = off; long_jump_ = 0; }
-		if (long_jump_ != 0) note = " (a jump: held until seen again)";
+	// Where the signal lands on our unmoved lattice: the reading plus every move of ours.
+	const double place = off + long_moved_;
+	static const double step = SIGNUM_KNOB("P2_LONG_STEP_MS") ? std::atof(SIGNUM_KNOB("P2_LONG_STEP_MS")) / 1000.0 : 0.001;
+	// (fix 217: with the onset readings, ~0.1 ms where the old ones wandered +-1 ms, the
+	// follow is tighter: 0.6 / 0.2. At 130 ppm (0.5 ms a cycle) 0.4 / 0.08 lagged and the
+	// firmware failed our long packets: a 130 ppm run, we call and send, 1,762 -> 3,425; clean the same.)
+	static const double kp_env = SIGNUM_KNOB("P2_LONG_GAIN") ? std::atof(SIGNUM_KNOB("P2_LONG_GAIN")) : -1;
+	static const double ki_env = SIGNUM_KNOB("P2_LONG_RATE_GAIN") ? std::atof(SIGNUM_KNOB("P2_LONG_RATE_GAIN")) : -1;
+	const double kp = kp_env >= 0 ? kp_env : long_onset_mode_ ? kLongGainOnset : 0.4;
+	const double ki = ki_env >= 0 ? ki_env : long_onset_mode_ ? kLongRateGainOnset : 0.08;
+	const double lim = step * cfg_.fs;
+	double m = 0;
+	if (!good) { m = long_rate_; note = " (weak reading: drift estimate only)"; }
+	else if (was < 0) { long_cs_off_ = off; long_cand_n_ = 0; note = " (reference)"; }
+	else if (std::fabs(d) <= double(samples(0.004))) {
+		long_rate_ = std::max(-lim, std::min(lim, long_rate_ + ki * d));
+		m = long_rate_ + kp * d;
+		long_cand_n_ = 0;
+	} else if (long_cand_n_ > 0 && std::fabs(place - long_cand_) <= double(samples(0.002))) {
+		long_cs_off_ = (long_cand_ + place) / 2 - long_moved_; long_cand_n_ = 0;
+		log("long cycle: reference re-taken " + std::to_string(d / cfg_.fs * 1000.0) + " ms away (seen twice; not followed)");
 	} else {
-		// Where the signal lands on our unmoved lattice: the reading plus every move of ours.
-		const double place = off + long_moved_;
-		static const double step = std::getenv("P2_LONG_STEP_MS") ? std::atof(std::getenv("P2_LONG_STEP_MS")) / 1000.0 : 0.001;
-		// (fix 217: with the onset readings, ~0.1 ms where the old ones wandered +-1 ms, the
-		// follow is tighter: 0.6 / 0.2. At 130 ppm (0.5 ms a cycle) 0.4 / 0.08 lagged and the
-		// firmware failed our long packets: a 130 ppm run, we call and send, 1,762 -> 3,425; clean the same.)
-		static const double kp_env = std::getenv("P2_LONG_GAIN") ? std::atof(std::getenv("P2_LONG_GAIN")) : -1;
-		static const double ki_env = std::getenv("P2_LONG_RATE_GAIN") ? std::atof(std::getenv("P2_LONG_RATE_GAIN")) : -1;
-		const double kp = kp_env >= 0 ? kp_env : long_onset_mode_ ? kLongGainOnset : 0.4;
-		const double ki = ki_env >= 0 ? ki_env : long_onset_mode_ ? kLongRateGainOnset : 0.08;
-		const double lim = step * cfg_.fs;
-		double m = 0;
-		if (!good) { m = long_rate_; note = " (weak reading: drift estimate only)"; }
-		else if (was < 0) { long_cs_off_ = off; long_cand_n_ = 0; note = " (reference)"; }
-		else if (std::fabs(d) <= double(samples(0.004))) {
-			long_rate_ = std::max(-lim, std::min(lim, long_rate_ + ki * d));
-			m = long_rate_ + kp * d;
-			long_cand_n_ = 0;
-		} else if (long_cand_n_ > 0 && std::fabs(place - long_cand_) <= double(samples(0.002))) {
-			long_cs_off_ = (long_cand_ + place) / 2 - long_moved_; long_cand_n_ = 0;
-			log("long cycle: reference re-taken " + std::to_string(d / cfg_.fs * 1000.0) + " ms away (seen twice; not followed)");
-		} else {
-			long_cand_ = place; long_cand_n_ = 1;
-			note = " (off the reference: not followed)";
-		}
-		moved = double(std::llround(std::max(-lim, std::min(lim, m))));
-		next_start_ += int64_t(moved);
+		long_cand_ = place; long_cand_n_ = 1;
+		note = " (off the reference: not followed)";
 	}
+	moved = double(std::llround(std::max(-lim, std::min(lim, m))));
+	next_start_ += int64_t(moved);
 	long_moved_ += moved;
 	// Fix 259 (P2 stall after a break-in): as caller our answers go on our own transmit lattice
 	// (reply_at: grid_ + 0.6 s), which is where the callee looks for them after its break-in
@@ -103,7 +92,7 @@ void P2Station::long_follow(double off, bool good)
 	// long packets between two of our stations (the follow at its step limit, 82 ms in 16 KB on the
 	// paced FIFO link) our P to the break-in went that far off; the callee never read it and
 	// repeated its break-in until both timed out. P2_MASTER_GRID_OLD=1: the old lattice.
-	static const bool grid_old = std::getenv("P2_MASTER_GRID_OLD") != nullptr;
+	static const bool grid_old = SIGNUM_KNOB("P2_MASTER_GRID_OLD") != nullptr;
 	if (master_ && !grid_old) grid_ += int64_t(moved);
 	if (debug_) log("long cycle: cs at +" + std::to_string(off / cfg_.fs * 1000.0) + " ms (ref " + std::to_string(was / cfg_.fs * 1000.0) + " ms), next start moved " +
 	                std::to_string(moved / cfg_.fs * 1000.0) + " ms, " + std::to_string(long_moved_ / cfg_.fs * 1000.0) + " ms in all" + note);
@@ -112,7 +101,7 @@ void P2Station::long_follow(double off, bool good)
 double P2Station::callee_test_shift()
 {
 	cj_reads_++;
-	const char *e = std::getenv("CALLEE_TEST_CS");   // "K:MS[,K:MS]": the K-th callee reading (from 1) MS ms off
+	const char *e = SIGNUM_KNOB("CALLEE_TEST_CS");   // "K:MS[,K:MS]": the K-th callee reading (from 1) MS ms off
 	if (!e) return 0;
 	for (const char *p = e; *p; ) {
 		int k = 0; double ms = 0;
@@ -170,7 +159,7 @@ void P2Station::callee_follow(int64_t ref, bool have, double off, bool good, boo
 
 int P2Station::test_csfault(int cs)
 {
-	static const char *e = std::getenv("P2_TEST_CSFAULT");
+	static const char *e = SIGNUM_KNOB("P2_TEST_CSFAULT");
 	if (!e || tf_idx_ < 0) return cs;
 	const int k = tf_idx_++;
 	for (const char *p = e; *p; ) {
@@ -235,7 +224,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 		txq_consume(size_t(pending_used_)); pending_used_ = 0;
 		const int n = again ? p2::data_bytes(p.level, 9) : p2::data_bytes(p.level, 7);
 		deliver(p.info, n, p.info[size_t(n)]);
-		if ((p.info[size_t(n)] & 0x80) && !std::getenv("P2_BK_NO_BK")) qrt_rx_ = true;   // fix 90: a break-in that asks QRT: its end packet follows
+		if (p.info[size_t(n)] & 0x80) qrt_rx_ = true;   // fix 90: a break-in that asks QRT: its end packet follows
 		level_ = p.level;
 		rx_level_ = p.level;                        // fix 54: else a stale level 2 asked T of a sender at level 1
 		rx_t_state_ = false;
@@ -256,7 +245,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 		p2_quick_s_ = true;                         // fix 217
 		// Test: P2_TEST_MUTE_BK_ACK=N: our P to the first N break-ins received is not sent
 		// (how the firmware repeats a break-in whose acknowledgement it missed).
-		static int mute_bk_ack = std::getenv("P2_TEST_MUTE_BK_ACK") ? std::atoi(std::getenv("P2_TEST_MUTE_BK_ACK")) : 0;
+		static int mute_bk_ack = SIGNUM_KNOB("P2_TEST_MUTE_BK_ACK") ? std::atoi(SIGNUM_KNOB("P2_TEST_MUTE_BK_ACK")) : 0;
 		if (mute_bk_ack > 0) { mute_bk_ack--; log("test: our P to the break-in not sent"); }
 		else send_cs(p2arq::CS_P, cs_at(int64_t(p.start), false));
 		ack_phase_ = 0;
@@ -273,7 +262,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 		// decode at that SNR repeated until the timeout (on the air against the real unit, and on
 		// the emulator from noise RMS 2500). P2_BK_RX_T_OLD=1: Q for ever.
 		const int n = retry ? ++bk_rx_fails_ : (bk_rx_fails_ = 1);
-		static const bool t_old = std::getenv("P2_BK_RX_T_OLD") != nullptr;
+		static const bool t_old = SIGNUM_KNOB("P2_BK_RX_T_OLD") != nullptr;
 		const bool t = !p3_ && !t_old && n > kBkRxQ;
 		if (t && n == kBkRxQ + 1) log("break-in not decoded " + std::to_string(kBkRxQ) + " times: answering T (asking for a lower level)");
 		send_cs(t ? p2arq::CS_T : p2arq::CS_Q, cs_at(start, false));   // ask for it again (T: at a lower level)
@@ -623,7 +612,7 @@ void P2Station::gqtor_noack_loss()
 
 void P2Station::first_psk_parity(int64_t at)
 {
-	if (acc_first_ < 0 || std::getenv("P3_B1_NO_PARITY") || (!p3_ && std::getenv("P2_SWAP_START"))) return;
+	if (acc_first_ < 0) return;
 	const long k = std::lround(double(at - acc_first_) / double(samples(cyc_s())));
 	const bool sw = k % 2 == 0;
 	if (sw != psk_swap_ && debug_) log("first PSK burst " + std::to_string(k) + " cycles after our accept: carrier order " + (sw ? "high" : "low") + " first");
@@ -640,11 +629,11 @@ void P2Station::p1_new(int64_t from)
 	// Fix 184: the offset the set-up's FSK measured (fsk_afc_add) moves the P1 link's receive
 	// tones: the P1 station listened on the nominal tones and from 50 Hz decoded nothing (the
 	// reference unit calls us in P1 at 50/60/80 Hz: 0 of 1,500 characters; 40 Hz passed).
-	// From 10 Hz; P1_NO_RX_AFC: off.
+	// From 10 Hz.
 	// And what we send keeps the shift our P2 station's bursts had (fix 145, from 40 Hz): the P1
 	// station sent on the nominal tones, a jump of the whole offset after our CS1 / set-up packet.
-	if (std::fabs(afc_hz()) >= 10.0 && !std::getenv("P1_NO_RX_AFC")) { c.rx_shift_hz = float(afc_hz()); log("P1: receive tones moved " + std::to_string(afc_hz()) + " Hz"); }
-	if (tx_df_ != 0 && !std::getenv("P1_NO_TX_AFC")) { c.tx_shift_hz = float(tx_df_); log("P1: transmit moved " + std::to_string(tx_df_) + " Hz"); }
+	if (std::fabs(afc_hz()) >= 10.0) { c.rx_shift_hz = float(afc_hz()); log("P1: receive tones moved " + std::to_string(afc_hz()) + " Hz"); }
+	if (tx_df_ != 0) { c.tx_shift_hz = float(tx_df_); log("P1: transmit moved " + std::to_string(tx_df_) + " Hz"); }
 	p1_ = std::make_unique<P1Station>(c);
 	p1_->set_debug(debug_);
 	from = std::max<int64_t>(0, std::max(from, n_ - kRing + samples(0.5)));
@@ -692,7 +681,7 @@ void P2Station::link_status(bool up, const std::string &note)
 	link_note_ = up ? std::string() : note;
 	if (up && state_ != ST_P1) p1_link_ = false;   // a P2/P3 link (link_plevel)
 	if (up && !link_up_) p3_long_link_start();      // fix 241
-	if (up && !link_up_) { pstats_ = PanelStats{}; pstats_.t_up = n_; dstats_ = DecodeStats{}; p3_cap_ = 6; cap_hold_ = 0; caps_ = 0; last_cap_at_ = -1; ev_at_[0] = ev_at_[1] = -1; late_sl1_logged_ = false; hunt_s_ = 0; hunt_base_ = 0; hunt_i_ = 0; deaf_ = 0; confirm_left_ = 0; probation_ = 0; hunt_k_ = 0; hunt_trial_ = false; hunt_backoff_ = 1; hunt_quiet_ = 0; fail_hist_ = 0; rep_hist_ = 0; hunt_noisy_ = false; ack_new_cs_ = -1; hunt_new_ = 0; hunt_fail_cs_ = -1; hunt_fail_seen_ = false; up_miss_run_ = 0; up_miss_steps_ = 0; early_seen_ = false; }   // fix 171: each link at the nominal answer time
+	if (up && !link_up_) { pstats_ = PanelStats{}; pstats_.t_up = n_; dstats_ = DecodeStats{}; p3_cap_ = 6; cap_hold_ = 0; caps_ = 0; last_cap_at_ = -1; ev_at_[0] = ev_at_[1] = -1; late_sl1_logged_ = false; hunt_s_ = 0; hunt_base_ = 0; hunt_i_ = 0; deaf_ = 0; hunt_k_ = 0; hunt_trial_ = false; hunt_backoff_ = 1; hunt_quiet_ = 0; fail_hist_ = 0; rep_hist_ = 0; hunt_noisy_ = false; ack_new_cs_ = -1; hunt_new_ = 0; hunt_fail_cs_ = -1; hunt_fail_seen_ = false; up_miss_run_ = 0; up_miss_steps_ = 0; early_seen_ = false; }   // fix 171: each link at the nominal answer time
 	if (up && !link_up_) { p3l_hold_ = 0; p3l_holds_ = 0; }   // fix 236: the long-decode budget, per link
 	link_up_ = up;
 }
@@ -865,12 +854,12 @@ void P2Station::disconnect_quiet()
 	tx_df_ = 0; tx_est_ = 0; tx_est_n_ = 0; tx_est_out_ = 0; tx_step_at_ = -(int64_t(1) << 40);   // the next link (or unproto) measures afresh
 	txq_reset(); want_qrt_ = false; pending_qrt_ = false; pending_used_ = 0; qrt_hold_ = 0; qrt_takes_ = 0; qrt_tx_since_take_ = false;
 	bk_rep_watch_ = false; bk_rep_dedup_ = false; bk_last_info_.clear();   // fix 270
-	last_rx_counter_ = -1; sent_text_ = false; must_break_in_ = false; bk_req_ = cho_req_ = false; gqtor_p3_idle_run_ = 0; bk_hold_until_ = 0; p3_long_ = false; rx_long_ = false; p2_quick_s_ = false; rx_last_fail_ = -(int64_t(1) << 40); rx_full_ = false; p3_last_full_ = false; p3_full_ok_ = true; last_pkt_full_ = false; p3_clean_run_ = 0; marq_clear(); led_marq_ = 0; p2_late_ = {}; late_slot_ = -1; p2_decided_ = -1; bk_late_ = {}; trk_clear(); cst_clear(); p3_backoff_ = 1;
+	last_rx_counter_ = -1; must_break_in_ = false; bk_req_ = cho_req_ = false; gqtor_p3_idle_run_ = 0; bk_hold_until_ = 0; p3_long_ = false; rx_long_ = false; p2_quick_s_ = false; rx_last_fail_ = -(int64_t(1) << 40); rx_full_ = false; p3_last_full_ = false; p3_full_ok_ = true; last_pkt_full_ = false; p3_clean_run_ = 0; marq_clear(); led_marq_ = 0; p2_late_ = {}; late_slot_ = -1; p2_decided_ = -1; bk_late_ = {}; trk_clear(); cst_clear(); p3_backoff_ = 1;
 	last_rx_cs_ = -1; last_tx_cs_ = -1; p3_a2_rx_t_ = false;
 	p1_late_ref_ = p1_late_dec_ = p3_b1_prev_ = -1; p1_late_which_ = -1; fsk_late_logs_ = 0; psk_late_logs_ = 0; late_cs_logs_ = 0;
 	qrt_rx_ = false; qrt_end_sent_ = false; p2_setup_watch_ = false;
 	p3_ = false; p3_first_tx_ = true; p3_level_ = 5;
-	bk_tx_.clear(); p3_greet_off_ = 0; greet_long_ = false; rle_ = text::RleExpander(); si_rx_.clear(); rle_tx_ = text::RleCompressor(); hdr_flip_ = 0; acc_first_ = -1; p1_slow_ = false; p1_hdr_ = 0xAA; p1_sd_ = false; p3_rx_long_ = false; p3_r_pending_ = false; p3_long_good_ = 0; p3l_slot_ = -1; p3_last_lv_ = -1; p3_last_data_.clear(); mq3_.clear(); mql_.clear();
+	bk_tx_.clear(); p3_greet_off_ = 0; greet_long_ = false; rle_ = text::RleExpander(); si_rx_.clear(); rle_tx_ = text::RleCompressor(); hdr_flip_ = 0; acc_first_ = -1; p1_slow_ = false; p1_hdr_ = 0xAA; p1_sd_ = false; p3_rx_long_ = false; p3_r_pending_ = false; p3l_slot_ = -1; p3_last_lv_ = -1; p3_last_data_.clear(); mq3_.clear(); mql_.clear();
 	new_send_turn(); bk_ans_at_ = -1; a2_ans_at_ = -1; p3_rx_df_ = 0; p3_df_set_ = false; fs_prev_ = {}; fs_prev2_ = {}; fs_reseeds_ = 0; fs_anchor_ok_ = false; fs_fails_ = 0; fs_wait_ = kFsMinFails; fs_trial_ = false; led_ir_ = led_te_ = led_tx_type_ = 0; led_good_role_ = -1; led_trk_n_ = -1; led_rx_data_ = led_rx_idle_ = false;
 	link_up_ = false; watch_since_ = -1; watch_p3_next_ = -1;
 	// GQTor: tear the waveform mode down WITH the link. Without this the receiver keeps polling (injecting
@@ -983,7 +972,7 @@ int16_t P2Station::play()
 			if (std::fabs(tx_df_) >= 0.5) ssb_shift(b.audio, tx_df_, b.start, cfg_.fs);
 			// Test hook: TX_TEST_STEP="S:HZ": every burst from S s of audio on moved HZ (a radio's
 			// frequency step: a VFO jump or a retune during a link).
-			static const char *step = std::getenv("TX_TEST_STEP");
+			static const char *step = SIGNUM_KNOB("TX_TEST_STEP");
 			if (step) { const double at = std::atof(step); const char *c = std::strchr(step, ':'); const double hz = c ? std::atof(c + 1) : 0.0;
 			            if (double(b.start) >= at * cfg_.fs && hz != 0.0) {
 			                ssb_shift(b.audio, hz, b.start, cfg_.fs);
@@ -1044,9 +1033,8 @@ void P2Station::note_late(int level, bool p3)
 	// Pi 4, ~24 ms allowed) and come late too: f223-7 went SL5 -> 4 -> 3 -> 2 -> 1 in 7.5 s on one
 	// 225 ms hiccup and stayed at SL1 for 16 minutes. Lateness within kCapGraceS of the last cap
 	// does not cap again; a computer that is too slow all along still steps down, one level per
-	// kCapGraceS, and settles where it keeps up. P3_CAP_GRACE_OFF=1: as before.
-	static const bool grace_off = std::getenv("P3_CAP_GRACE_OFF") != nullptr;
-	if (!grace_off && last_cap_at_ >= 0 && n_ - last_cap_at_ < samples(kCapGraceS)) {
+	// kCapGraceS, and settles where it keeps up.
+	if (last_cap_at_ >= 0 && n_ - last_cap_at_ < samples(kCapGraceS)) {
 		log("P3: computer back-off: decode late at SL" + std::to_string(level) + " within " + std::to_string(int(kCapGraceS)) + " s of the last cap, not capped again");
 		return;
 	}
@@ -1080,9 +1068,8 @@ void P2Station::cap_to(int lv, const std::string &why)
 	load_.caps++;
 	// fix 226: caps within kCapBurstS of the last count as one for the hold doubling (one
 	// hiccup cost 120+240+480+960 s on f223-7)
-	static const bool burst_off = std::getenv("P3_CAP_GRACE_OFF") != nullptr;
 	const bool first = last_cap_at_ < 0;           // this link's first cap: say why it happens (once)
-	if (burst_off || last_cap_at_ < 0 || n_ - last_cap_at_ >= samples(kCapBurstS)) caps_++;
+	if (last_cap_at_ < 0 || n_ - last_cap_at_ >= samples(kCapBurstS)) caps_++;
 	caps_ = std::max(caps_, 1);
 	last_cap_at_ = n_;
 	cap_hold_ = n_ + samples(cap_hold_s());

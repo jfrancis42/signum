@@ -3,6 +3,7 @@
 //
 // The functions of p3_codec.hpp (out of the header, so that they build in parallel).
 #include "p3_codec.hpp"
+#include "knobs.hpp"
 
 namespace fmodem::p3 {
 
@@ -82,7 +83,7 @@ RxResult decode_steps_hard(const double *steps)
 
 RxResult decode_steps(const double *steps, const double *wt)
 {
-	static const bool hard = std::getenv("P3_SL5_HARD") != nullptr;
+	static const bool hard = SIGNUM_KNOB("P3_SL5_HARD") != nullptr;
 	if (hard) return decode_steps_hard(steps);
 	std::vector<double> soft(kCoded, 0.0);             // > 0: coded bit 1
 	auto dist = [](double a, double b) { double d = vit::mod16(a - b + 64.0); return d > 8 ? 16 - d : d; };
@@ -107,7 +108,7 @@ RxResult decode_steps(const double *steps, const double *wt)
 	std::vector<uint8_t> dec(size_t(kSteps) * NS), prev(size_t(kSteps) * NS);
 	pm[0] = 0;
 	// all 64 states per step at once (viterbi64.hpp; P3_VIT_OLD=1: the loop it replaces)
-	static const bool vit_old = std::getenv("P3_VIT_OLD") != nullptr;
+	static const bool vit_old = SIGNUM_KNOB("P3_VIT_OLD") != nullptr;
 	static const vit::AcsTables<double, vit::Form::Sel> acs(vit::parity_mask(0x6D), vit::parity_mask(0x4F));
 	for (int i = 0; i < kSteps; i++) {
 		const int lim = i < kInfoBits ? 2 : 1;

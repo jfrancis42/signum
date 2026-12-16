@@ -555,7 +555,7 @@ affiliated with or supported by him.
   all in 43 simulated links at 14 dB). Under heavy static about 1 late
   NAK in 14 still collides (about 1 link in 10); it costs a few
   seconds, not the 25 s watchdog. Neither holding the NAK nor
-  making the sender wait for it (`GQTOR_LNAK_GUARD`) measurably helps,
+  making the sender wait for it measurably helps,
   so neither is on.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
   still moves only part of a 60,000-character text in 200 s, although

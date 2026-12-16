@@ -33,6 +33,6 @@ The rules:
   application around the modem. `_TEST_` in a name marks a test hook.
 
 The 2026-12 clean-up removed the switches of decided A/B tests from the P1, P2,
-P3, unproto and application code (see the release notes). The GQTor switches are
-registered but not yet cleaned up: their call sites still read `std::getenv`
-directly, and `tools/knobs_lint.sh` holds them to the registry.
+P3, unproto, application and GQTor code (see the release notes), and every read
+now goes through `SIGNUM_KNOB`. A switch whose A/B is still open is marked
+`[undecided]` in its registry entry: decide it, then delete the losing side.

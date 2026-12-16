@@ -125,7 +125,7 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   40 dB (+1-2 %) and polar flutter (+20-36 %) gained (3 runs each, 120,000
   characters, 2026-12-06). `GQTOR_GROW=n` sets the count, for testing. Until
   2026-12-06 a lossy burst went straight back to 4 s; stepping down measured +10 % on
-  clean 14 dB and the same elsewhere (`GQTOR_BURST_RESET=1`: the old reset).
+  clean 14 dB and the same elsewhere.
 - **Chat mode** (`GQChat 1`, or the **GQChat** toggle on the Configure tab; off by
   default): a low-latency profile for interactive keyboard-to-keyboard work. When on,
   an upgraded link is held at a **robust** rung (good sensitivity, lower latency)
@@ -153,7 +153,7 @@ The ANSWER goes at SL8 (0.35 s) when the CALL arrived strong enough for SL10, at
 (0.7 s) when it was good for SL8, and otherwise at SL5 (1.5 s); a CALL repeated
 after an ANSWER (the caller missed it) is answered at SL5. On a clean channel the
 link is up about 2.8 s after the first CALL instead of 4 s (simulator, 2026-12-06).
-`GQTOR_FAST_ANSWER=0` answers at SL5 always. Builds from before 2026-12-06 cannot
+Builds from before 2026-12-06 cannot
 call or answer this one (new call version, and a new SL5 code, below): both ends
 need the same build while GQTor is alpha. Both frames carry
 the two callsigns and the sender's speed ladder, and the ANSWER carries the level
@@ -243,7 +243,7 @@ percentile of 12.5 ms chunks, used only if it sits well below the median).
 Simulator, P1 call then upgrade, 40,000 characters: clean 14 dB +14.5% (12 runs
 each), clean 20 dB −3.4% (12 runs, within the run-to-run spread), quiet rural
 20 dB +6%, residential 25 dB +10%, polar flutter 25 dB +8%, clean 26 and 40 dB
-unchanged (6 runs each). `GQTOR_SEED_OLD=1` turns it off.
+unchanged (6 runs each).
 
 Two regressions in the upgrade, fixed 2026-12-10 (in-process two-station test, P1
 call, P3 at SL5, upgrade):
@@ -415,7 +415,7 @@ sample timing) followed by up to a window's worth of blocks. Since 2026-12-07 th
 chirp goes out at the burst's peak level rather than at its average power (a chirp
 has an almost constant envelope, so the average left several dB of the
 transmitter unused): SL3's bursts are found about 3 dB deeper and SL5's chirp no
-longer limits it (`GQTOR_CHIRP_PEAK=0`: the old level). On the slow rungs the
+longer limits it. On the slow rungs the
 chirp is still what sets the floor: SL1–SL3 decode every block with perfect timing
 at 8 dB of noise above the peak, but their bursts are found only to about 5 dB
 above it (see the S/N work in `wip/snr-plan.md`). The OFDM ladder runs from
@@ -447,7 +447,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   first burst that is not. A high-rate code has too little redundancy to ride over
   faded carriers: always on, it lost 5–20 % under rural, residential and flutter
   fading, while on a steady channel it gains ~10 % (clean 10–14 dB at the same peak
-  power). It counts as SL7 for `GQMax`. `GQTOR_NO_7B=1` leaves it out (A/B).
+  power). It counts as SL7 for `GQMax`.
 - **Holds at** (noise below the transmit peak) for SL5–SL9 is with their lower peaks
   (crest-factor reduction, below); **white noise, average S/N** is measured through
   the burst receiver, one block a burst, with the noise in 3 kHz against the burst's
@@ -499,8 +499,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   block after it, decoded or not, and the sender sent them all again. The report rides
   only in an ack that carries no data and is a full frame at its level (from SL8 up;
   the short ACK below SL8 has no room for it), flagged by the top bit of the frame's
-  first byte, so data frames keep their 10-byte header. `GQTOR_NO_SR=1` on both ends
-  restores go-back-N. Measured against go-back-N (6 runs each, simulator, PEP S/N):
+  first byte, so data frames keep their 10-byte header. Measured against go-back-N (6 runs each, simulator, PEP S/N):
   quiet rural 15/20/25 dB +4/+18/+1 %, residential 25 dB +15 % (3 of 6 runs
   delivered all the text, against 1), polar flutter 25 dB +7 %, clean unchanged. With
   6 runs, differences under about 10 % on the fading channels are within the spread.
@@ -601,7 +600,6 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   simulator): clean 26 dB 26,600 → 158,900 characters a minute, quiet rural 25 dB
   20,000 → 66,200, polar flutter 25 dB 3,900 → 23,800 (and every run now
   completes, against 12 of 18). One-way traffic is unchanged within the spread.
-  `GQTOR_CS_OLD=1` restores the old test.
 - **An upgrade that does not engage falls back to P3.** The receiver asks for the
   upgrade with S at the P3 entry level and then listens for GQTor. If the sender never
   takes that S, the receiver goes back to P3 after 15 s, the link carries on in P3,
@@ -628,11 +626,11 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   samples from what doesn't fit the expected signal and solves for the signal under
   them, instead of trusting zeroed samples (`GQTOR_LSQ=3`, 16-QAM rungs and up). Each
   OFDM symbol that still fits badly has its noise raised, so its bits come out weak
-  rather than confidently wrong (`GQTOR_ROWNOISE`). Together, over 6 seeds on quiet
+  rather than confidently wrong. Together, over 6 seeds on quiet
   rural 20 dB, NVIS and urban crash static at 15 and 25 dB, and polar flutter 25 dB,
   they won 23 of 30 paired runs, +8.7 % on average (largest: urban crashes 15 dB
   +20 %, NVIS crashes 15 dB +14 %); clean was unchanged. Either one alone was not a
-  significant gain. Simulator only. `GQTOR_LSQ=0` and `GQTOR_ROWNOISE=0` turn them off.
+  significant gain. Simulator only. `GQTOR_LSQ=0` turns the rebuild off.
 - **Burst length from the channel.** Every burst has a fixed cost (the chirp, the
   turnaround, the ack), so on a steady channel longer bursts are faster, and on a
   fading one shorter bursts lose less. Bursts start at about 4 s of data, grow by
@@ -643,7 +641,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   about 9 dB. After 3 clean bursts the sender tries the next level up; a probe that
   fails is abandoned, and the next probe waits twice as long. A probe level that has
   carried 2 clean bursts survives one loss, since under static the losses come at
-  random and the faster level still wins (`GQTOR_PROBE=0` turns probing off).
+  random and the faster level still wins.
   Over 3 runs each: residential +16 %, noisy urban +23 %, NVIS +9 %, others unchanged.
 - **Frequency offset between the radios, up to ±150 Hz.** Every GQTor symbol is
   cyclic (each carrier sits on a multiple of 100 Hz, so a symbol's last 96 samples
@@ -655,15 +653,14 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   back before decoding. Inside each block, the phase drift shared by all carriers
   (what is left of the offset, or a steady Doppler shift) is measured from the pilots
   and taken out too. Without this, 2 Hz cost a third of the speed, 5 Hz 40 % of the
-  text, and 10 Hz or more broke the link (simulator, `--freq-offset`). `GQTOR_CFO=0`
-  and `GQTOR_CPE=0` turn the two parts off. A difference of up to 100 ppm between
+  text, and 10 Hz or more broke the link (simulator, `--freq-offset`). A difference of up to 100 ppm between
   the two sound cards' clocks did no harm. **Under static** the crashes dominated
   that prefix measurement, and a zero offset read as anything from 0.6 to 3.4 Hz;
   the "correction" then broke every block of the burst. Each prefix sample is now
   weighted by its chance of being free of static (from the same fit the static
   suppressor uses). Single bursts under close-lightning static (8 % of samples,
   800× the background): SL5 at 5 dB 70 % → 87 % of blocks, SL7 at 10 dB
-  0 % → 66 %, SL8 at 22 dB 50 % → 75 % (`GQTOR_CFO_W=0`: unweighted).
+  0 % → 66 %, SL8 at 22 dB 50 % → 75 %.
   **At low S/N** (2026-12-07) the estimate is itself noise: on SL3 (2 carriers) at
   4 dB of noise above the peak, with no real offset, it read anywhere from −4.6 to
   +2.5 Hz, and applying it lost 7 of 30 blocks that decode uncorrected. The
@@ -671,7 +668,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   match (about 2 Hz there) and shrinks the correction toward zero by it: a small,
   uncertain one is dropped, a large, confident one applies in full. SL3 at 4 dB
   over the peak 23 → 29 of 30 blocks; links at ±100 Hz and 50 ppm unchanged (60
-  runs, all delivered). `GQTOR_CFO_SHRINK=0` turns it off.
+  runs, all delivered).
 - **A steady transmit level.** Every burst used to be scaled so that its single
   highest sample reached the peak level, so on the 64- and 256-QAM rungs a burst's
   average power depended on its data: ±0.5 dB typical, 1.8 dB between two copies of
@@ -681,8 +678,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   most ~1.6 dB: under −45 dB of distortion). On those rungs the average power is
   ~1 dB higher at the same peak and varies by 0.2 dB; near their thresholds, at the
   same peak S/N, SL10 69 % → 100 % of blocks, SL11 65 % → 100 %, SL13 95 % → 100 %.
-  The crest-reduced rungs (BPSK to 16-QAM) are unchanged. `GQTOR_PEAKQ=0`: the old
-  scaling.
+  The crest-reduced rungs (BPSK to 16-QAM) are unchanged.
 - **The link remembers its frequency offset.** Two radios' offset stays the same from
   burst to burst, but each burst's estimate comes from that burst alone, and near the
   floor it is off by several hertz (a rate-1/12 BPSK test rung at −7 dB: estimates
@@ -692,7 +688,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   (only when the two differ by more than 1 Hz). It costs one more decode, and only on
   a failure. On today's ladder the gain is small (SL5 at −4 dB 40 % → 43 % of bursts):
   there the burst is lost to detection first. It matters for anything slower than
-  SL5. `GQTOR_OFFMEM=0` turns it off.
+  SL5.
 - **The rung advice re-measured.** The table of what S/N each rung needs (below the
   transmit peak, 29 of 30 blocks decoding) was measured before the steady transmit
   level and the new SL5 code. Re-measured: SL5 2.0 dB (was 4.0), SL6 4.5 (6.0), SL8
@@ -720,7 +716,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   about 0.8 s, so text now goes 1.2 s after that burst ends if the channel is quiet
   (re-checked every 0.3 s while the peer is transmitting). With the shared codes,
   clean 40 dB: 60,000 characters in 22.4 s instead of 24.2 (161,000 characters a
-  minute instead of 148,000). `GQTOR_EARLY=0`: wait out the timer.
+  minute instead of 148,000).
 - **Lower peaks on the robust rungs (crest-factor reduction).** A rig is limited by
   its peak power, and an OFDM block of 22 carriers peaks 11-14 dB over its average
   where P3 peaks 9-10 dB, so at the same PEP GQTor sent ~5 dB less average power.
@@ -747,7 +743,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   gain explains at least three quarters of how the pilots move and the pilots are
   coherent, which is true of an AGC and not of fading: slow AGC at 30 dB +60 %,
   rural 15 dB with the rig filter and AGC +20 %, polar flutter unchanged over six
-  runs (`GQTOR_CGT=0` turns it off). Still well short of no AGC, so **run the rig's
+  runs. Still well short of no AGC, so **run the rig's
   AGC off or fast for GQTor** where it allows it.
 - **Steady lines removed (simulator only so far).** A power-line comb or an idle
   carrier is learned from the band's quiet audio — the 0.1 s or more of it after
@@ -759,7 +755,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   so that stretch is digital zero. Muted samples are left out of the fit. On single
   bursts under the simulator's urban comb with its static, SL7 and SL8 went from
   66 % and 0 % of blocks to 100 %; it also removes a false 1–2 Hz frequency offset
-  the comb put into the offset estimate (`GQTOR_LINES=0` turns it off).
+  the comb put into the offset estimate.
 - **End of the other station's burst judged above the noise floor.** The receiver
   decides a burst has ended when its last 0.1 s falls back to the quietest level
   heard since its own transmission, not to silence: a loud comb or a low SNR made
@@ -775,34 +771,31 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   that needs the same signal as SL5. It is advertised in the capability marker like
   a level but is never on the ladder, and it is used only once the link has decoded
   the other station, and only when it is shorter than the current level's block.
-  (`GQTOR_NO_SHORTACK=1` turns it off; it must be off at both ends to stop it.)
   Its code changed on 2026-12-07 (capability tag `S`): a short rate-1/3 code
   (288 bits) sent twice, in place of a rate-1/6 code of the full 576 bits. On
   BPSK in plain noise the repeated short code is 0.8 dB better (S/N idea 6); in
   the burst receiver it decodes more often near its threshold (e.g. 54 against 26
   of 300 at 2 dB above it) and the same higher up. Whole links at 2-10 dB moved
   between −2 % and +15 %, within run-to-run spread except quiet rural 10 dB
-  (+15 %), where acks are lost in fades. `GQTOR_ACK_OLD=1` (both ends) restores
-  the old code.
+  (+15 %), where acks are lost in fades.
 - **Memory ARQ (soft combining).** When a block fails, the receiver keeps its soft
   bits (the last 8 failed blocks). When the same block is sent again it is decoded
   on its own first, then, if that fails, together with each stored copy at the same
   level: two copies of a block that were each a little too noisy often decode
   together. Every combined decode must also pass the frame's CRC and the stream-offset
-  check, so a wrong pairing cannot deliver text. (`GQTOR_CHASE=0` turns it off.)
+  check, so a wrong pairing cannot deliver text.
 - **Dense pilots when nothing is heard.** Under fast flutter a link could come up in
   a fade and stop for good: the receiver decoded nothing at normal pilot spacing, so
   it never sent an ack, so it never asked for dense pilots, and the other station
   never sent them. A station that has decoded nothing from the other for 8 s now
   sends with dense pilots until it hears something. In the case that showed it
   (polar flutter 25 dB) the link delivered 52–66 % of the text in 120 s in 4 runs
-  out of 4, against 0 % in 2 runs out of 3 before. (`GQTOR_STARVE_DENSE=0` turns it
-  off.)
+  out of 4, against 0 % in 2 runs out of 3 before.
 - **Advice that does not flap.** A receiver advising the level it is already
   receiving keeps it until the SNR falls 1.5 dB below the threshold for moving there
   (`GQTOR_HYST=dB`). A receiver that lost at least 2 of the blocks of a burst of 3 or
-  more advises one level lower, whatever the SNR says (`GQTOR_LOSSADV=0` turns that
-  off). Measured over 4 runs on each of 6 channels, both are within the
+  more advises one level lower, whatever the SNR says (not while the rung controller,
+  `GQTOR_CTRL`, is on). Measured over 4 runs on each of 6 channels, both are within the
   run-to-run spread (−1.5 % to +12 %); they are kept for the residential channel,
   where blocks are lost to static at a good SNR.
 - **How long the receiver keeps trying a level inside a burst.** After two failed
@@ -849,7 +842,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   the 10 s cap, is logged with the level, floor and threshold.
   (`GQTOR_CS_RATIO=<x>`: a fixed threshold.)
   The floor itself follows the quiet noise (the 20th percentile of the last 6 s)
-  down, and up by at most 3× (`GQTOR_FLOOR_RISE=0`: down only): the FT-817's noise
+  down, and up by at most 3×: the FT-817's noise
   stepped up about 3× for tens of seconds at a time.
 - **The first burst of a link is always answered.** A caller sends its first
   burst at once (its ack and "I heard your ANSWER", nothing typed yet) and holds
@@ -1038,7 +1031,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   ones looked at, it was held by listen-before-talk, up to its 12 s cap, while a
   look at the peer's audio was still decoding (under static the receiver, behind
   the air, launches one look after another; `GQTOR_HOLD_ONE`, measured and not
-  adopted, is the one attempt at that so far). The other 12 ended with the peer's
+  adopted and since removed, is the one attempt at that so far). The other 12 ended with the peer's
   reply, mostly the slow turnaround after an M-FSK floor burst.
 - **Measured, not adopted: the reply timer waits only for a look that may hold
   the answer (2026-12-14, `GQTOR_FRESH=6`; off by default).** The timer is held
@@ -1083,7 +1076,7 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   real time even with all four cores, so under heavy static the receiver on a Pi
   is close to the CPU's limit. Neither change makes the decoder cheaper.
 - **The silences after an M-FSK floor burst, and an acknowledging end at the
-  floor (2026-12-14, `GQTOR_MFACK=1|2`; measured, not adopted, off by default).**
+  floor (2026-12-14, `GQTOR_MFACK=1|2`; measured, not adopted; the switch was removed on 2026-12-15).**
   Where the time goes (simulator, 25 dB, noisy urban and NVIS, 10 seeds each, two
   VM cores a link, `GQTOR_RXDBG`, 2.4.0): of 19 silences over 6 s (160 s), 16
   (134 s) followed a data burst of the sending end at an OFDM level while the
@@ -1231,7 +1224,8 @@ robust rungs carry ~4 dB more average power at the same peak than 64/256-QAM), s
 change to the ladder moved every rung's noise by 1–2 dB and confounded A/B
 comparisons. The earlier tables below are on `--snr`, and on the old channel.
 
-**Measured and not adopted** (all switchable, all off; three seeds each, 2026-12-06):
+**Measured and not adopted** (three seeds each, 2026-12-06; the switches named here were removed on 2026-12-15 with
+the code of the losing side, and their names are kept for the record):
 - `GQTOR_FAIL_BACKOFF=1` (a level that keeps failing waits longer: each loss
   doubles the clean bursts needed below it before it is tried again, 1 to 8): on
   the air, on the weak bench path, alternating runs of 60 lines, off ~5,200
@@ -1384,7 +1378,8 @@ turnaround and the ack. Where GQTor is behind:
 
 ### Heavy static and timing races (2026-12-11, simulator; measured, not adopted)
 
-All of these are switches, off by default; the measurements are in `wip/` (not published).
+The measurements are in `wip/` (not published). The A/B switches named here were removed on 2026-12-15 with the code
+behind them, except `GQTOR_GOODPUT` (kept, undecided); `signum --list-knobs` lists what is left.
 
 - **The sender waits for the peer's late NAK (`GQTOR_LNAK_GUARD=<s>`, off).** In 2.4.0 a clean channel no longer
   produces late NAKs at all (43 simulated links at 14 dB), so the collision with the sender's retransmit seen in 2.3.0
@@ -1782,7 +1777,7 @@ so a link decodes exactly as before.
   (`GQTOR_SCAN_TOPK`, 1). `GQTOR_CFAR_LOG=1` logs every candidate's z. `=0` turns it off.
 - **`GQTOR_SCAN_GRID`: reuse the spectrogram rows of the previous look.** Successive looks overlap
   by four fifths, and each look recomputed every row. The listener now places its window in the
-  receive stream (as `GQTOR_GRID_ABS` does for links), and a row whose audio matches the earlier
+  receive stream (as the links' looks did in the `GQTOR_GRID_ABS` measurement), and a row whose audio matches the earlier
   look's is copied. The listener's looks share one row cache, whichever decode thread runs them.
   Without that, a pool thread rarely found the previous look's rows, and the switch saved nothing.
   `=0` turns it off.
@@ -1939,7 +1934,7 @@ changes on the air; both ends should run it (the receiving end then leaves its a
   when the level in use stops paying.
 
 What it turns off while on: the advice-follow / probe / loss-cap / `GQTOR_GOODPUT` choice for data bursts, the
-"once more before the floor" and static-hold rules of the sender, `GQTOR_LOSSADV` and (for a peer that is sending
+"once more before the floor" and static-hold rules of the sender, the loss advice above and (for a peer that is sending
 data) the advice step-down on an undecoded burst at the receiver. The watchdog stays, changed: the reset to the
 floor comes after 75 s without progress, not 25; before that, an expiry with no burst of ours in the last 15 s
 only resends, at the level the model picks. That resend mattered: under static the sender was at times left

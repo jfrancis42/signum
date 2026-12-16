@@ -141,7 +141,9 @@ public:
 	{
 		if (m.carriers >= 8 && m.bits >= 6 && cliphi_db() > 0 && clip_top_bits() > 0) return m.bits >= 8 ? cliphi_db() + 1.0 : cliphi_db();   // GQTOR_CLIPHI (256-QAM 1 dB higher)
 		if (m.carriers < 8 || m.bits > clip_top_bits()) return 0.0;
-		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? 6.0 : 8.0;
+		// GQTOR_CLIP16=<dB> (radio model, 2026-12-15; both ends): SL8 (16-QAM rate 1/2) clipped at dB instead of 6 (A/B; SL9 lost)
+		static const double c16 = [] { const char *e = std::getenv("GQTOR_CLIP16"); return e ? std::atof(e) : 0.0; }();
+		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? (c16 > 0 && m.rate <= 0.5 ? c16 : 6.0) : 8.0;
 	}
 
 	// A rung's block length in samples, without encoding one (Phy::block_len). Same value as encode(...).size().

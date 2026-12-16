@@ -154,6 +154,53 @@ recovering as a signal and defers its reply up to its 40-defer limit, and the
 weak-path receiver cannot see an 8 dB burst once the AGC has levelled noise and
 signal. `tests/bench_profile_test.py` (private) runs this.
 
+### The radios' own signal path (2026-12-15)
+
+The second bench (the same two radios at minimum power, antennas an inch apart,
+6 m, recorded at both ends) found why OFDM decoded so far under the in-band S/N:
+the radios change the signal's **amplitude**, following its envelope, by ±1–2 dB
+from one 12.5 ms row to the next and by up to 10–25 dB in the envelope's dips,
+and the outer carriers sit on the filter skirts. With in-band S/N of 25 dB
+(IC-7300 → FT-817) and 19 dB (FT-817 → IC-7300), the blocks read 14.4 and
+8.4–11.7 dB. A linear simulated radio reads ~22 dB at the same S/N, so every
+high-rung result from the simulator overstated what a real station gets. These
+options put the measured paths in (`simrig::RadioPath` in
+`tools/radio_model.hpp`), applied to what each station radiates, before the band:
+
+| Option | What |
+|---|---|
+| `--radio[-a\|-b] P` | `bench`: A sends as the IC-7300 was heard, B as the FT-817 was (the two calibrated paths); `ic7300` / `ft817`: that path on the station(s); `none`: off (default). `SIMPLEX_RADIO=P` in the environment does the same |
+| `--radio-comp[-a\|-b] ATT,DEC,DEPTH` | envelope-following gain (ALC / AGC kind): a detector with attack/decay ATT/DEC ms; the gain is (detector / its mean)^−DEPTH, so DEPTH 1 holds the smoothed envelope flat |
+| `--radio-gate[-a\|-b] ATT,DEC,THR,N` | downward expander on a detector (ATT/DEC ms): gain 1/(1+(T/d)^N), T THR dB below the loudest envelope that transmitter has sent |
+| `--radio-expand[-a\|-b] THR,N` | the same law on the instantaneous envelope (AM/AM expansion, as a class-AB stage near cut-off) |
+| `--radio-wander[-a\|-b] DB,HZ` | a slow random gain, rms DB, one-pole bandwidth HZ |
+| `--radio-noise[-a\|-b] DB` | noise carried on the transmission, DB below its mean keyed power (a floor no S/N improves) |
+| `--radio-filter[-a\|-b] ic7300\|ft817\|none` | the measured \|H(f)\| and group delay of that path (adds a fixed 10 ms latency) |
+
+The parts override a preset's. The S/N options are still set against what the
+transmitter radiates, now after its radio path. The calibrated paths (fitted to
+the recordings' waveforms, then tuned on block SNR; how, and what is measured and
+what inferred: `wip/snr-results/radio-model-2026-12-15.md`):
+
+- **ic7300**: compressor 0.75 / 17 ms, depth 0.95; wander 1 dB at 20 Hz; filter.
+- **ft817**: expansion 8 dB below the peak, n 2.4; gate 0.3 / 1 ms, 12.1 dB below
+  the peak, n 2.6; filter.
+
+Block SNR (median, decoded blocks) on a clean channel at the bench's in-band S/N:
+
+| Path, S/N | | SL5 | SL7 | SL8 (16-QAM) | SL5 / SL8 with GQTOR_DDROW |
+|---|---|---|---|---|---|
+| IC-7300 → FT-817, 23.5 dB | bench | 14.4 | – | 14.4 | 17.0 / ~17 |
+| | `--radio ic7300` | 14.8 | – | 14.0 | 17.6 / 16.2 |
+| | linear (no radio) | 22.5 | 22.5 | 22.5 | – |
+| FT-817 → IC-7300, 17.2 dB | bench | 11.7 | 11.7 | 8.4 | 12.6 / 9.0–9.5 |
+| | `--radio ft817` | 10.7 | 11.4 | 8.6 | 12.0 / 9.0 |
+| | filter only | 16.2 | 16.2 | 15.8 | – |
+
+The model reproduces the level, the FT-817 path's 16-QAM penalty (~3 dB) and
+what GQTOR_DDROW gets back, not the cause: where in the two radios this happens
+(transmitter ALC or power stage, receiver AGC or DSP) the bench could not tell.
+
 ### The noise floor is fixed
 
 Since 2026-12-06 the simulator's noise is a constant floor, as on a real band: with

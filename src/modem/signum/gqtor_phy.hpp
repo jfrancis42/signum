@@ -990,7 +990,8 @@ struct Phy {
 				double hp = 0; for (int k = 0; k < nc; k++) hp += std::norm(havg[size_t(k)]); hp /= double(nc);
 				const double psnr = 10.0 * std::log10(hp / sigma2 + 1e-30);
 				static const double base = [] { const char *e = std::getenv("GQTOR_DDROW_MIN"); return e ? std::atof(e) : 8.0; }();
-				if (psnr < base + 3.0 * double(q.b - 1)) return false;
+				static const double step = [] { const char *e = std::getenv("GQTOR_DDROW_STEP"); return e ? std::atof(e) : 3.0; }();
+				if (psnr < base + step * double(q.b - 1)) return false;
 			}
 			std::vector<char> isp(size_t(np), 0); for (int pp : ppos) isp[size_t(pp)] = 1;
 			std::vector<cd> num(size_t(np), cd(0, 0)); std::vector<double> den(size_t(np), 0.0), nv(size_t(np), 0.0);
@@ -1025,6 +1026,44 @@ struct Phy {
 			return true;
 		};
 		const bool dd_on = dd_rows();
+		// GQTOR_DNOISE=1 (radio model, 2026-12-15): each carrier's noise from its DATA cells (decision-directed: the
+		// distance of every equalised cell to its nearest point) instead of from the pilot rows alone. On the bench the
+		// pilot rows sat ~3 dB nearer the channel than the data rows (the radios' envelope-following gain treats the
+		// low-peak pilot rows differently), so the soft bits were overconfident, and unevenly so across carriers. The
+		// decoder is normalised min-sum (blind to one common scale), so what this changes is the weighting between
+		// carriers. Only where the hard decisions are reliable (the DDROW gate); shrunk toward the median carrier.
+		static const int dnoise = [] { const char *e = std::getenv("GQTOR_DNOISE"); return e ? std::atoi(e) : 0; }();
+		std::vector<double> sig2k_nodn;
+		if (dnoise && !G && nc >= 8 && (!hinterp || hgrid.size() == size_t(np))) {
+			double hp = 0; for (int k = 0; k < nc; k++) hp += std::norm(havg[size_t(k)]); hp /= double(nc);
+			static const double base = [] { const char *e = std::getenv("GQTOR_DDROW_MIN"); return e ? std::atof(e) : 8.0; }();
+			static const double step = [] { const char *e = std::getenv("GQTOR_DDROW_STEP"); return e ? std::atof(e) : 3.0; }();
+			if (10.0 * std::log10(hp / sigma2 + 1e-30) >= base + step * double(q.b - 1)) {
+				std::vector<double> nk(size_t(nc), 0.0); std::vector<int> ck(size_t(nc), 0);
+				for (int s = 0; s < nsym; s++) {
+					const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
+					const cd h = hinterp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
+					const double hn = std::norm(h); if (hn < 1e-12) continue;
+					const cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / hn;
+					const cd xh(slice(yk.real(), q.ampI), q.hq ? slice(yk.imag(), q.ampQ) : 0.0);
+					nk[size_t(k)] += std::norm(z[size_t(p)][size_t(k)] - h * xh); ck[size_t(k)]++;
+				}
+				std::vector<double> raw(size_t(nc), 0.0), srt;
+				for (int k = 0; k < nc; k++) if (ck[size_t(k)] > 0) { raw[size_t(k)] = nk[size_t(k)] / double(ck[size_t(k)]); srt.push_back(raw[size_t(k)]); }
+				if (srt.size() >= size_t(nc / 2)) {
+					std::nth_element(srt.begin(), srt.begin() + long(srt.size() / 2), srt.end());
+					const double med = srt[srt.size() / 2] + 1e-12;
+					constexpr double kShrink = 3.0;
+					sig2k_nodn = sig2k;
+					for (int k = 0; k < nc; k++) {
+						const double n = double(ck[size_t(k)]);
+						const double v = n > 0 ? (n * raw[size_t(k)] + kShrink * med) / (n + kShrink) : med;
+						sig2k[size_t(k)] = std::max(v, 0.5 * med);
+					}
+					if (dnoise == 2) for (int k = 0; k < nc; k++) sig2k[size_t(k)] = std::max(sig2k[size_t(k)], sig2k_nodn[size_t(k)]);
+				}
+			}
+		}
 		bool used_interp = hinterp;
 		std::vector<double> l0;
 		Multi r;
@@ -1189,14 +1228,19 @@ struct Phy {
 					zref[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 			}
 			std::vector<double> es; es.reserve(size_t(nsym));
+			// GQTOR_DDROW_SNR=0 (radio model, 2026-12-15): with GQTOR_DDROW, read the SNR on the rows as received (the
+			// row correction helps the decode only): with it the reading rose ~2 dB on the radio model and the rung
+			// advice then sent bursts at a 16-QAM 3/4 rung that the corrected decode could not carry. Default 1 (as before).
+			static const int dd_snr = [] { const char *e = std::getenv("GQTOR_DDROW_SNR"); return e ? std::atoi(e) : 1; }();
+			const std::vector<std::vector<cd>> &zs = (dd_snr == 0 && dd_on && !z_nodd.empty()) ? z_nodd : z;
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				const bool hi = use_ce && ce_snri() && hce.size() == size_t(np);   // GQTOR_CE_SNRI: hce holds the interpolation here
 				const cd h = used_interp ? (hi ? hce[size_t(p)][size_t(k)] : hgrid[size_t(p)][size_t(k)]) : havg[size_t(k)];
 				const cd x = h * (zref.empty() ? q.map(grp.data()) : zref[size_t(p)][size_t(k)]);
-				ps += std::norm(x); pe += std::norm(z[size_t(p)][size_t(k)] - x);
-				es.push_back(std::norm(z[size_t(p)][size_t(k)] - x));
+				ps += std::norm(x); pe += std::norm(zs[size_t(p)][size_t(k)] - x);
+				es.push_back(std::norm(zs[size_t(p)][size_t(k)] - x));
 			}
 			o.snr_db = 10.0 * std::log10((ps + 1e-30) / (pe + 1e-30));
 			// Robust noise (2026-12-05): the MEAN error above is dominated by a few symbols — a static crash the

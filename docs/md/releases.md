@@ -31,6 +31,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   `--mqtt-user`, `--mqtt-pass`, `--mqtt-pass-file`, the settings file and the Configure tab.
   See [MQTT telemetry](connections.md#mqtt-telemetry---mqtt-hostport).
 
+- **Simulator: the bench radios' own signal path.** `signum-simplex --radio bench` (or `--radio-a/-b ic7300|ft817`,
+  `SIMPLEX_RADIO`) adds the envelope-following gain, expansion, gain wander and filter measured on the 2026-12-15
+  IC-7300 / FT-817 bench, calibrated on block SNR; parts can be set one by one (`--radio-comp`, `--radio-gate`,
+  `--radio-expand`, `--radio-wander`, `--radio-noise`, `--radio-filter`). Off by default. New receive/transmit
+  switches measured with it, all off by default: `GQTOR_DNOISE`, `GQTOR_CLIP16`, `GQTOR_DDROW_STEP`,
+  `GQTOR_DDROW_SNR`. See [the simulators](simulators.md) and [GQTor](gqtor.md), "Real radios".
+
 ### Improved
 
 - **GQTor decodes faded and dispersive channels better: a channel estimate is on by default.**

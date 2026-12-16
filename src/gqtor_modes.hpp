@@ -89,7 +89,7 @@ inline const ModeDef *fsk_short_mode(int id)
 	static const std::vector<ModeDef> v = [] {
 		std::vector<ModeDef> o;
 		// MF1's ack is rate 1/7 (n448): rate 1/5 left it 0.1 dB short of MF1's data (-18.3 against -18.4)
-		for (ModeDef m : mfsk_rungs()) { m.code = std::getenv("GQTOR_MFSK_ACK_OLD") ? 'S' : m.id == kMfFirstId ? 'C' : 'B';   /* A/B: the old 128-bit short frame */ m.id += kFskAckOff; m.fsk_sync = 8; m.name = "MF ack"; m.profile = "general"; o.push_back(m); }
+		for (ModeDef m : mfsk_rungs()) { m.code = m.id == kMfFirstId ? 'C' : 'B'; m.id += kFskAckOff; m.fsk_sync = 8; m.name = "MF ack"; m.profile = "general"; o.push_back(m); }
 		for (ModeDef m : mfsk_rungs()) { m.id += kFskCallOff; m.code = 'S'; m.fsk_sync = 8; m.name = "MF call"; m.profile = "general"; o.push_back(m); }
 		return o;
 	}();
@@ -163,7 +163,6 @@ inline bool steady_only(int id) { return id == 15; }
 // of every cycle on the robust rungs. This is BPSK on all 22 carriers, rate 1/6, one 576-bit codeword (96 info
 // bits: the header plus 2 spare bytes), ~0.4 s plus the chirp, and a little more robust than SL5. Advertised
 // in the supported-id list so both ends know the other decodes it; set_agreed() takes it back out of the ladder.
-// GQTOR_NO_SHORTACK=1: not advertised (full-frame acks, as before).
 constexpr int kAckId = 16;
 // kBurstRemCap (2026-12-12): not a rung but a capability, advertised in the ladder like the short ACK. Id 12 is the
 // retired SL1 rung's, which no default build ever advertised, so its bit in the compact CALL's ladder mask is free.
@@ -176,7 +175,6 @@ constexpr int kAckId = 16;
 constexpr int kBurstRemCap = 12;
 inline bool burst_rem_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_BURST_REM"); return !e || std::atoi(e) != 0; }(); return on; }
 inline const ModeDef &ack_mode() { static const ModeDef a{kAckId, 22, 100, 1, 1.0 / 6, "general", "ACK", 1}; return a; }
-inline bool short_ack_on() { static const bool on = std::getenv("GQTOR_NO_SHORTACK") == nullptr; return on; }
 
 // The SL number of registry entry i: its place in the ladder, where a steady_only rung shares the number of
 // the rung below it (SL7b is SL7 for GQMax), so adding one did not renumber the rungs above it.
@@ -191,13 +189,12 @@ inline int sl_number(size_t i)
 // min_mf (GQMin): the slowest M-FSK rung advertised (MF min_mf; 6 = none). Like max_sl, applied to what we advertise.
 inline std::vector<int> supported_ids(int max_sl = 0, int min_mf = kGqMinDefault)
 {
-	const bool no7b = std::getenv("GQTOR_NO_7B") != nullptr;   // A/B: leave the steady-only rungs out
 	const auto &r = registry();
 	std::vector<int> v;
 	for (size_t i = 0; i < r.size(); i++)
 		if ((max_sl <= 0 || sl_number(i) <= max_sl)
-		    && !(no7b && steady_only(r[i].id)) && !(mf_number(r[i].id) && mf_number(r[i].id) < min_mf)) v.push_back(r[i].id);
-	if (short_ack_on()) v.push_back(kAckId);
+		    && !(mf_number(r[i].id) && mf_number(r[i].id) < min_mf)) v.push_back(r[i].id);
+	v.push_back(kAckId);
 	if (burst_rem_on()) v.push_back(kBurstRemCap);
 	return v;
 }

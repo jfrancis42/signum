@@ -362,7 +362,7 @@ struct Mfsk {
 	// trying both computes it once): row r = the N-sample window at from + r g + w0(), quarter-tone bins, each row
 	// divided by its median slot energy and clipped.
 	struct AcqGrid { long from = 0, ny = 0, R = 0; int N = 0, nb = 0, klo = 0, J = 0; std::vector<float> S2; };
-	// Rows kept across looks by where they lie in the receive STREAM (2026-12-13, GQTOR_GRID_ABS; the caller sets
+	// Rows kept across looks by where they lie in the receive STREAM (2026-12-13; the idle call listener, GQTOR_SCAN_GRID; the caller sets
 	// abs_base(), the stream index of y[0], for the grid it asks for, and aligns `from` to the stream's row grid).
 	// At the M-FSK floor a look comes every quarter block and its window holds the whole block before it, and a look
 	// at the OFDM rungs keeps a floor ack's worth of audio for the next (find_decode_burst_auto): the same audio's rows
@@ -764,9 +764,8 @@ struct Mfsk {
 			for (int l = 0; l < L; l++) E[size_t(s)][size_t(l)] = std::norm(fb[size_t(b0() + l)]);
 			n0s[size_t(s)] = median(E[size_t(s)]) / std::log(2.0) + 1e-30;
 		}
-		static const bool slotn = [] { const char *e = std::getenv("GQTOR_MFSK_SLOTN"); return !e || std::atoi(e) != 0; }();
 		std::vector<double> sf(size_t(L), 1.0);
-		if (slotn && total >= 16) {
+		if (total >= 16) {
 			std::vector<double> med(static_cast<size_t>(L));
 			for (int l = 0; l < L; l++) { std::vector<double> v(static_cast<size_t>(total)); for (int s = 0; s < total; s++) v[size_t(s)] = E[size_t(s)][size_t(l)] / n0s[size_t(s)]; med[size_t(l)] = median(v); }
 			const double mm = median(med) + 1e-30;
@@ -1010,10 +1009,9 @@ struct Mfsk {
 			n0s[size_t(s)] = median(E[size_t(s)]) / std::log(2.0) + 1e-30;
 		}
 		// per-slot noise (a narrowband interferer sits in one slot for the whole block): each slot's median over the
-		// block, relative to the block's median; a slot well above the rest has its noise raised. GQTOR_MFSK_SLOTN=0: off.
-		static const bool slotn = [] { const char *e = std::getenv("GQTOR_MFSK_SLOTN"); return !e || std::atoi(e) != 0; }();
+		// block, relative to the block's median; a slot well above the rest has its noise raised.
 		std::vector<double> sf(size_t(L), 1.0);
-		if (slotn && total >= 16) {
+		if (total >= 16) {
 			std::vector<double> med(static_cast<size_t>(L));
 			for (int l = 0; l < L; l++) { std::vector<double> v(static_cast<size_t>(total)); for (int s = 0; s < total; s++) v[size_t(s)] = E[size_t(s)][size_t(l)] / n0s[size_t(s)]; med[size_t(l)] = median(v); }
 			const double mm = median(med) + 1e-30;

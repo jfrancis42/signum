@@ -84,8 +84,7 @@ struct Phy {
 	// rungs (fewer carriers) keep all-ones pilots.
 	cd pilot(int k) const
 	{
-		static const bool ones = std::getenv("GQTOR_ONES_PILOT") != nullptr;   // A/B: the old all-ones pilots
-		return (nc >= 8 && !ones) ? std::polar(1.0, M_PI * double(k) * double(k) / double(nc)) : cd(1, 0);
+		return nc >= 8 ? std::polar(1.0, M_PI * double(k) * double(k) / double(nc)) : cd(1, 0);
 	}
 	// deterministic grid layout: pilot pulse, then data pulses (nc syms) with a pilot every P, trailing pilot
 	// The length in samples of a block of K codewords of n coded bits at b bits a symbol: encode's output size,
@@ -149,8 +148,8 @@ struct Phy {
 	// it a zero-padded block (every short burst, every ack) put the same point on every carrier, the OFDM symbol
 	// summed in phase into a spike, and a transmitter limited by its peak sent the block ~half as loud: SL14 with a
 	// mostly-zero payload decoded 5/10 at 40 dB where random data decodes at 34. Not for the weak rungs (fewer
-	// than 8 carriers), which keep their on-air format. GQTOR_NO_WHITEN=1 (both ends!) turns it off.
-	bool whiten() const { static const bool off = std::getenv("GQTOR_NO_WHITEN") != nullptr; return nc >= 8 && !off; }
+	// than 8 carriers), which keep their on-air format.
+	bool whiten() const { return nc >= 8; }
 	static uint8_t pn(int idx)
 	{
 		static const std::vector<uint8_t> t = [] {
@@ -637,14 +636,13 @@ struct Phy {
 	// suppressor that already scaled y (soften_impulses' gout). With GQTOR_LSQ=1|2 the rows it touched are
 	// demodulated again from the samples it trusts (reconstruct_rows), and their noise is raised in the soft bits.
 	// xr (optional, y.size() entries): the same window before the suppressor, for GQTOR_LSQ=3 (reconstruct_iter).
-	// A block whose rebuilt rows did not decode is decoded again as it was (GQTOR_LSQ_FALLBACK=0: not): at a low S/N
+	// A block whose rebuilt rows did not decode is decoded again as it was: at a low S/N
 	// the residual fit can take signal for static (SL5 under NVIS static at 15 dB PEP: 92 % of blocks -> 72 % without it).
 	RxOut decode(const Ldpc &code, const Qam &q, const std::vector<float> &y, bool cw_cancel = true, double blank_sigma = 0, int K = 1,
 	             const std::vector<const std::vector<double> *> *chase = nullptr, std::vector<double> *llr_out = nullptr,
 	             int *chase_used = nullptr, const float *gw = nullptr, const float *xr = nullptr) const {
-		static const bool fb = [] { const char *e = std::getenv("GQTOR_LSQ_FALLBACK"); return !e || std::atoi(e) != 0; }();
 		RxOut o = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out, chase_used, gw, xr);
-		if (!o.ok && o.lsq_rows > 0 && fb) {
+		if (!o.ok && o.lsq_rows > 0) {
 			std::vector<double> l2; int cu = -1;
 			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, nullptr, nullptr);
 			if (o2.ok) { if (llr_out) *llr_out = std::move(l2); if (chase_used) *chase_used = cu; return o2; }
@@ -675,12 +673,10 @@ struct Phy {
 		// (2026-12-07), together with the per-row noise below: 6 seeds x 5 impaired channels (quiet rural 20, NVIS and
 		// urban crash static 15/25, polar flutter 25), the pair won 23 of 30 paired runs, +8.7 % (t 2.8); clean
 		// unchanged. Neither alone was significant (LSQ 3 alone +0.1 %, per-row noise alone +3.4 %). Simulator only.
-		// GQTOR_LSQ_VAR=0: rebuild, but leave the soft bits' noise as it was.
 		std::vector<std::vector<double>> lsqf;
 		int lsq_rows = 0;
 		{
 			static const int lsq = [] { const char *e = std::getenv("GQTOR_LSQ"); return e ? std::atoi(e) : 3; }();
-			static const bool lsq_var = [] { const char *e = std::getenv("GQTOR_LSQ_VAR"); return !e || std::atoi(e) != 0; }();
 			// GQTOR_LSQ_MINBITS (default 2): only rungs of at least that many bits a symbol. On the BPSK rungs (SL5, SL6)
 			// it gained nothing in single bursts under static and cost ~2.5x the decode time (the link lives there).
 			static const int minbits = [] { const char *e = std::getenv("GQTOR_LSQ_MINBITS"); return e ? std::atoi(e) : 2; }();
@@ -688,7 +684,7 @@ struct Phy {
 				std::vector<std::vector<double>> f(size_t(np), std::vector<double>(size_t(nc), 1.0));
 				const int ch = lsq == 3 ? reconstruct_iter(xr, y.size(), gw, np, w, z, f) : reconstruct_rows(y, gw, np, w, z, f, lsq);
 				lsq_rows = ch;
-				if (ch > 0 && lsq_var) {
+				if (ch > 0) {
 					// sig2k comes from the pilot rows' residuals, which already carry those rows' factors: make the
 					// factors relative to the pilot rows' mean per carrier, so the average noise level is unchanged
 					for (int k = 0; k < nc; k++) {
@@ -737,10 +733,8 @@ struct Phy {
 		// row: 0.1 Hz is ~1 rad over an SL5 block, and the static per-carrier average below (the floor's estimate)
 		// then smeared. One slope from the pilots — the mean phase step between full-spaced pilot rows, summed over
 		// every carrier — is taken out of every row. A straight line cannot follow a fade, so fading is untouched.
-		// GQTOR_CPE=0 turns it off.
 		{
-			static const bool cpe = [] { const char *e = std::getenv("GQTOR_CPE"); return !e || std::atoi(e) != 0; }();
-			if (cpe && !G && ppos.size() >= 2) {
+			if (!G && ppos.size() >= 2) {
 				cd acc = 0; double e2 = 0;
 				for (size_t i = 0; i + 1 < ppos.size(); i++) {
 					if (ppos[i + 1] - ppos[i] != pilotP + 1) continue;
@@ -770,13 +764,12 @@ struct Phy {
 		// gives one complex gain shared by all carriers (its projection on the block's per-carrier average);
 		// smoothed over neighbouring pilot rows, interpolated row by row and divided out — but only when the gains
 		// vary more than the pilots' own noise would make them (3x its variance), so a steady block, and the
-		// low-SNR floor where that estimate is noisy, are left alone. GQTOR_CGT=0 turns it off.
+		// low-SNR floor where that estimate is noisy, are left alone.
 		{
-			static const bool cgt = [] { const char *e = std::getenv("GQTOR_CGT"); return !e || std::atoi(e) != 0; }();
 			const size_t npl = ppos.size();
 			// fast fading (pilot coherence under 0.8: flutter reads 0.06-0.4) is the per-carrier interpolation's job;
 			// a smoothed common gain there blurred what it should follow (polar flutter 34k -> 5k)
-			if (cgt && !G && npl >= 3 && rho >= 0.8) {
+			if (!G && npl >= 3 && rho >= 0.8) {
 				std::vector<cd> href(size_t(nc), cd(0, 0));
 				for (int pp : ppos) for (int k = 0; k < nc; k++) href[size_t(k)] += z[size_t(pp)][size_t(k)];
 				double hp = 0;
@@ -834,10 +827,9 @@ struct Phy {
 		// the decoder WEAK soft bits, not confident wrong ones. Each carrier's pilot residual, shrunk toward the
 		// MEDIAN carrier (a block has few pilots per carrier; the median is not inflated by the jammed ones) with
 		// kShrink pseudo-observations. Never below the median: a lucky-quiet carrier must not be over-trusted.
-		// On the residential comb the fast rungs went from ~0% to see below. GQTOR_GLOBAL_SIGMA=1: one sigma.
-		static const bool global_sigma = std::getenv("GQTOR_GLOBAL_SIGMA") != nullptr;
+		// On the residential comb the fast rungs went from ~0% to see below.
 		std::vector<double> sig2k(size_t(nc), sigma2);
-		if (!global_sigma && nc > 2) {
+		if (nc > 2) {
 			std::vector<double> nk(size_t(nc), 0.0); std::vector<int> ck(size_t(nc), 0);
 			for (int pp : ppos) for (int k = 0; k < nc; k++) { nk[size_t(k)] += std::norm(z[size_t(pp)][size_t(k)] - havg[size_t(k)]); ck[size_t(k)]++; }
 			std::vector<double> raw(size_t(nc), 0.0);
@@ -857,9 +849,9 @@ struct Phy {
 		// Interp is the big fading win (fast-fading 0->100%, quiet-rural intermittency gone) but costs ~4 dB at
 		// the low-SNR floor. So DECODE with interp first; if its LDPC does not converge, retry with havg. The
 		// fallback fires exactly in the band where interp fails but averaging works (the floor) -> recovers the
-		// 4 dB while keeping the fading win; it is a second decode only on a failure. GQTOR_NO_HINTERP = havg only.
-		static const bool hinterp0 = std::getenv("GQTOR_NO_HINTERP") == nullptr;
-		const bool hinterp = hinterp0 || (G && G->h);
+		// 4 dB while keeping the fading win; it is a second decode only on a failure. (An averaging-only switch,
+		// GQTOR_NO_HINTERP, was removed on 2026-12-15: the interpolation is always tried.)
+		constexpr bool hinterp = true;
 		std::vector<std::vector<cd>> hgrid;
 		if (G && G->sigma2 > 0) { sigma2 = G->sigma2; std::fill(sig2k.begin(), sig2k.end(), G->sigma2); }
 		if (G && G->h) hgrid = *G->h;
@@ -884,8 +876,6 @@ struct Phy {
 		// crash, the LLRs collapsed and LDPC "converged" on the all-zero codeword (measured: clean link 64k ->
 		// 17k cpm). The returned factor multiplies the noise (1 = unchanged). ON by default since 2026-12-07 with
 		// GQTOR_LSQ=3 (see there: the pair +8.7 % over 30 paired impaired runs; alone it was +3.4 %, not significant).
-		// GQTOR_ROWNOISE=0 turns it off.
-		static const bool rownoise = [] { const char *e = std::getenv("GQTOR_ROWNOISE"); return !e || std::atoi(e) != 0; }();
 		// GQTOR_CE (hiphy 2026-12-13; default 1 since 2026-12-15): 1 = decode first with the LMMSE estimate (ce_lmmse), then the block average;
 		// 2 = LMMSE, then the interpolation, then the average; 0 = interpolation, then the average (as before).
 		static const int ce_mode = [] { const char *e = std::getenv("GQTOR_CE"); return e ? std::atoi(e) : 1; }();
@@ -917,7 +907,7 @@ struct Phy {
 		};
 		auto row_factor = [&](bool use_interp) {
 			std::vector<double> f(size_t(np), 1.0);
-			if (!rownoise || (G && G->sigma2 > 0)) return f;
+			if (G && G->sigma2 > 0) return f;
 			std::vector<double> res(size_t(np), 0.0); std::vector<int> cnt(size_t(np), 0);
 			for (int s = 0; s < nsym; s++) {
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;

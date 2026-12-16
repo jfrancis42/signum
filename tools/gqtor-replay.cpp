@@ -20,7 +20,7 @@
 //       --capinc            with --live: a capped look whose chirp came too late is kept (GQTOR_CAP_INCOMPLETE)
 //       --hold S            with --live: the burst-end test must hold S seconds before a look (an alternative tried)
 //     --mem                 keep the line and offset memories across bursts, as the station does
-//     --phase N             the soft suppressor's grid moved N samples (blank_phase, as GQTOR_BLANK_ROTATE's looks again)
+//     --phase N             the soft suppressor's grid moved N samples (blank_phase; a repeat look moved it in a 2026-12-11 A/B, not adopted)
 //
 // One line per burst or look: time, chirp correlation, the rung that decoded (or none), blocks decoded, median SNR,
 // the offset the decoder corrected. GQTOR_BLKDBG=1 prints every block try (the decoder's own debug line);
@@ -93,8 +93,8 @@ static DecodedBurst decode(Framer &fr, const Opts &o, const std::vector<float> &
 	return find_decode_burst_auto(fr, o.ids, w, 12, valid, false, lm, nullptr, om);
 }
 
-// The live receiver's burst capture (P2Station::gqtor_rx_poll, defaults: GQTOR_ROBUST_CAP off, GQTOR_FLOOR_RISE
-// on, GQTOR_FLOOR_SKIP_MS 120), polled every 0.03 s; each launched window is decoded at once and its result
+// The live receiver's burst capture (P2Station::gqtor_rx_poll, defaults: GQTOR_ROBUST_CAP off, the floor
+// allowed to rise, GQTOR_FLOOR_SKIP_MS 120), polled every 0.03 s; each launched window is decoded at once and its result
 // "collected" after the time the decode took here. The receiver is muted (zeros) while we transmit.
 static int live(Framer &fr, const Opts &o, const std::vector<float> &rx_in, const std::vector<std::pair<long, long>> &txs, LineMemory *lmp, OffsetMemory *omp)
 {

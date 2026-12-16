@@ -244,7 +244,7 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		from = gq_cc_dec(bits_get(b, at, 42), base); to = gq_cc_dec(bits_get(b, at, 42), base);
 		const uint32_t mask = uint32_t(bits_get(b, at, 20));
 		for (int id = 1; id <= 21; id++) if (gq_cc_bit(id) >= 0 && (mask & (1u << gq_cc_bit(id)))) peer.push_back(id);
-		if (signum::gqtor::short_ack_on()) peer.push_back(signum::gqtor::kAckId);   // not in the mask: always advertised
+		peer.push_back(signum::gqtor::kAckId);   // not in the mask: always advertised
 	} else {
 		if (by[0] != 'G' || by[1] != 'Q' || (by[2] != 'C' && by[2] != 'A') || by[3] < 1 || by[3] > kGqCallVer) return false;
 		ver = by[3];
@@ -284,10 +284,9 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		if (fresh) { remote_ = from; master_ = false; }
 		// A strong CALL from a version-2 caller is answered faster: SL8 when the call says SL10 or better holds,
 		// SL7 when SL8 does (both several dB inside what the call measured). A repeated CALL means our last
-		// ANSWER was missed, so that one goes at SL5. GQTOR_FAST_ANSWER=0: always SL5.
-		static const bool fast_on = [] { const char *e = std::getenv("GQTOR_FAST_ANSWER"); return !e || std::atoi(e) != 0; }();
+		// ANSWER was missed, so that one goes at SL5.
 		int arung = rung;
-		if (fast_on && ver >= 2 && fresh && adv != 0) {
+		if (ver >= 2 && fresh && adv != 0) {
 			const auto has = [&](int id) { return std::find(agreed.begin(), agreed.end(), id) != agreed.end(); };
 			const int ai = signum::gqtor::rung_index(adv);
 			if (has(6) && ai >= signum::gqtor::rung_index(8)) arung = 6;

@@ -152,26 +152,13 @@ struct Ldpc {
 	// decoder CPU: not adopted on the current ladder; to be re-measured on the floor rungs. The decoder stops as soon as every check holds, so the extra iterations cost
 	// CPU only on blocks that are struggling. Needs true LLRs (Phy's are: 4 a y |h|^2 / sigma^2).
 	static int ldpc_mode() { static const int m = [] { const char *e = std::getenv("GQTOR_LDPC"); return e && std::string(e) == "spa" ? 1 : 0; }(); return m; }
-	// GQTOR_LDPC_GIVEUP=1 (off by default): from iteration 12 on, a decode whose count of failed checks has not
-	// fallen below its best of 6 iterations earlier and is still over a fifth of the checks stops. Measured
-	// 2026-12-07 (300 blocks per point): it saved only ~10 % of the burst decoder's CPU and lost blocks that
-	// converge late (SL10 at 22 dB below peak 101 -> 84 of 300, SL7 at 5 dB 200 -> 185). Not adopted.
-	static bool ldpc_giveup() { static const bool g = [] { const char *e = std::getenv("GQTOR_LDPC_GIVEUP"); return e && *e == '1'; }(); return g; }
+	// (A give-up rule for decodes that stop improving was measured on 2026-12-07 and not adopted: ~10 % less CPU, but
+	// it lost blocks that converge late.)
 	int failed_checks(const std::vector<uint8_t> &hard) const
 	{
 		int f = 0;
 		for (int c = 0; c < m; c++) { int x = 0; for (int v : chk[c]) x ^= hard[size_t(v)]; f += x; }
 		return f;
-	}
-	bool hopeless(std::vector<int> &hist, const std::vector<uint8_t> &hard) const
-	{
-		if (!ldpc_giveup()) return false;
-		hist.push_back(failed_checks(hard));
-		const size_t it = hist.size();
-		if (it < 12) return false;
-		const int now = hist.back();
-		int best_before = 1 << 30; for (size_t i = 0; i + 6 < it; i++) best_before = std::min(best_before, hist[i]);
-		return now >= best_before && now * 5 > m;
 	}
 	static int ldpc_iters(int dflt) { static const int it = [] { const char *e = std::getenv("GQTOR_LDPC_IT"); return e ? std::atoi(e) : 0; }(); return it > 0 ? it : dflt; }
 	// post (optional): the a-posteriori totals of the last iteration (channel + every check), for iterative
@@ -188,7 +175,6 @@ struct Ldpc {
 		std::vector<uint8_t> hard(n, 0);
 		if (post) post->assign(size_t(n), 0.0);
 		DecRes res; res.ok = false; res.iters = 0;
-		std::vector<int> hist;
 		for (int it = 0; it < max_iter; it++) {
 			res.iters = it + 1;
 			// check update: normalized min-sum (sign product x min-magnitude, excluding self)
@@ -216,7 +202,6 @@ struct Ldpc {
 				for (auto &e : vedge[v]) Mvc[e.first][e.second] = tot - Mcv[e.first][e.second];
 			}
 			if (syndrome_ok(hard)) { res.ok = true; break; }
-			if (hopeless(hist, hard)) break;
 		}
 		res.hard = std::move(hard);
 		return res;
@@ -232,7 +217,6 @@ struct Ldpc {
 		std::vector<uint8_t> hard(n, 0);
 		if (post) post->assign(size_t(n), 0.0);
 		DecRes res; res.ok = false; res.iters = 0;
-		std::vector<int> hist;
 		for (int it = 0; it < max_iter; it++) {
 			res.iters = it + 1;
 			for (int c = 0; c < m; c++) {
@@ -261,7 +245,6 @@ struct Ldpc {
 				for (int i = a; i < z; i++) Mvc[size_t(vflat[size_t(i)])] = tot - Mcv[size_t(vflat[size_t(i)])];
 			}
 			if (syndrome_ok(hard)) { res.ok = true; break; }
-			if (hopeless(hist, hard)) break;
 		}
 		res.hard = std::move(hard);
 		return res;
@@ -277,7 +260,6 @@ struct Ldpc {
 		std::vector<uint8_t> hard(n, 0);
 		std::vector<double> ph;
 		DecRes res; res.ok = false; res.iters = 0;
-		std::vector<int> hist;
 		for (int it = 0; it < max_iter; it++) {
 			res.iters = it + 1;
 			for (int c = 0; c < m; c++) {
@@ -298,7 +280,6 @@ struct Ldpc {
 				for (auto &e : vedge[v]) Mvc[e.first][e.second] = tot - Mcv[e.first][e.second];
 			}
 			if (syndrome_ok(hard)) { res.ok = true; break; }
-			if (hopeless(hist, hard)) break;
 		}
 		res.hard = std::move(hard);
 		return res;

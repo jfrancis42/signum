@@ -537,22 +537,10 @@ public:
 	// re-cut at a new rung can never be taken for an old one (that corrupted text under flutter, 2026-12-05).
 	uint32_t gqtor_tx_off_ = 0;              // stream offset of gqtor_tx_pending_[0] (the oldest unacked byte)
 	uint32_t gqtor_tx_hi_ = 0;               // highest stream offset we have ever put in a frame (bounds a valid ack)
-	int gqtor_floor_fails_ = 0;              // GQTOR_FLOOR2: peer bursts heard, not decoded, since the last decode (one per burst we sent between)
-	int64_t gqtor_floor_fail_at_ = 0;        // GQTOR_FLOOR2: when the last one was counted
-	int gqtor_ackup_run_ = 0;                // GQTOR_ACK_UP: M-FSK acks decoded in a row from an ack-only peer we advised into the floor
-	int gqtor_ackup_need_ = 0;               // GQTOR_ACK_UP: how many of them earn a probe back up (doubles per failed probe; 0 = initial)
-	int gqtor_ackup_ok_ = 0;                 // GQTOR_ACK_UP: OFDM short acks decoded since the probe (confirmed at 3)
-	bool gqtor_ackup_probe_ = false;
-	int64_t gqtor_short_ack_at_ = 0;          // when the peer's last OFDM short ack decoded (GQTOR_ACK_HOLD)         // GQTOR_ACK_UP: a probe up from the floor is unconfirmed
 	bool gqtor_wd_waited_ = false;           // GQTOR_WD_WAIT: the watchdog is due and waiting for a reply that may be on its way
 	bool gqtor_poll_launch_ = false;          // the burst decode in flight was a floor-rung timed look, not a burst end
-	int64_t gqtor_blank_base_ = -1; int gqtor_blank_looks_ = 0;   // GQTOR_BLANK_ROTATE: the window start of the last look, and how many looks began there
 	int64_t gqtor_dead_base_ = -1;            // GQTOR_SKIP_DEAD: the window start of the last look that heard a burst and decoded nothing
 	int64_t gqtor_skipdbg_mark_ = 0, gqtor_skipdbg_chirp_ = 0;   // GQTOR_SKIPDBG: where the skip would have gone, and the dead burst's chirp
-	int64_t gqtor_relook_until_ = 0;          // GQTOR_CAP_SPLIT: a capped look that cut a burst is being redone; replies wait until then
-	int64_t gqtor_hold_base_ = -1;            // GQTOR_HOLD_ONE: the look whose decode the reply timer is holding for
-	bool gqtor_force_look_ = false;          // GQTOR_DEADLINE_LOOK: the reply timer ran out with no look in flight: look now
-	int64_t gqtor_deadline_ref_ = -1;         // the burst (its send time) whose reply timer already forced a look
 	bool gqtor_look_capped_ = false;         // ... launched by the capture cap at an OFDM rung (no burst end heard): its last burst may have only begun
 	int64_t gqtor_snap_len_ = 0, gqtor_poll_hold_ = 0; int gqtor_poll_defers_ = 0;
 	uint32_t gqtor_rx_off_ = 0;              // stream bytes delivered from the peer (the ack we send)
@@ -593,7 +581,7 @@ public:
 	// back-off — unless the probe rung had carried 2+ clean bursts since its last loss: under static, losses come
 	// at random and the next rung (~2x the rate) still wins with a fair share of them, so one loss then only costs
 	// the loss cap's one burst a rung lower. Measured over direct calls: NVIS +11 %, residential ~+13 %, noisy
-	// urban -4 % (2 runs each). GQTOR_PROBE=0 turns it off.
+	// urban -4 % (2 runs each).
 	int gqtor_probe_rung_ = 0, gqtor_ok_run_ = 0, gqtor_probe_backoff_ = 1;
 	int gqtor_probe_good_ = 0;               // clean bursts at the probe rung since its last loss: 2+ and a loss keeps it
 	// Burst length follows the channel (2026-12-05): each burst carries gqtor_burst_s_ of data. It starts at
@@ -639,24 +627,6 @@ public:
 	// (within 2 dB of it); 0: cannot tell (fewer than 20 chunks, bursts in the history not >= 8 dB over the quiet,
 	// e.g. band-limited noise with nothing outside the band, or our muted receiver): the power test decides.
 	// GQTOR_CS_CONTRAST=0: off.
-	// cp_presence over the last 0.5 s (gqtor_link.hpp), at most once per 0.1 s; 0 with our own muted audio in it
-	double gqtor_cp_level()
-	{
-		if (gqtor_cp_at_ != 0 && n_ - gqtor_cp_at_ < samples(0.1)) return gqtor_cp_val_;
-		gqtor_cp_at_ = n_;
-		const int64_t w = samples(0.5);
-		gqtor_cp_val_ = 0.0;
-		if (n_ < w) return 0.0;
-		std::vector<float> x(static_cast<size_t>(w));
-		long z = 0;
-		for (int64_t i = 0; i < w; i++) { x[size_t(i)] = raw_[size_t((n_ - w + i) & (kRing - 1))]; if (x[size_t(i)] == 0.0f) z++; }
-		if (z >= w / 10) return 0.0;
-		gqtor_cp_val_ = signum::gqtor::cp_presence(x.data(), long(w));
-		return gqtor_cp_val_;
-	}
-	int64_t gqtor_cp_at_ = 0;
-	double gqtor_cp_val_ = 0.0;
-	bool gqtor_cp_busy_logged_ = false;
 	int gqtor_cs_contrast()
 	{
 		if (!signum::gqtor::cs_contrast_on() || gqtor_qcon_.size() < 20) return 0;
@@ -688,11 +658,8 @@ public:
 	bool gqtor_starve_dense_ = false;         // sending dense pilots because nothing from the peer has decoded lately (logged once)                   // blocks decoded only with an earlier copy, this link
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
 	int gqtor_burst_ok_ = 0;
-	std::array<int, 64> gqtor_fail_need_{};   // the rung-failure back-off per rung id, in HALF bursts: 2 x the clean bursts below it before it is tried again
-	int gqtor_fail_ok_ = 0;                   // clean bursts under the current loss cap
-	int gqtor_clean_since_loss_ = 0;          // acknowledged bursts since our last unacknowledged one
 	int gqtor_noack_run_ = 0;
-	int gqtor_heard_failed_run_ = 0;          // peer bursts heard (chirp) but not decoded, in a row (the late NAK)                // unacknowledged bursts in a row (GQTOR_NOACK_SAME: the first is resent at the same rung)
+	int gqtor_heard_failed_run_ = 0;          // peer bursts heard (chirp) but not decoded, in a row (the late NAK)                // unacknowledged bursts in a row
 	// The first burst's data seconds (A/B: GQTOR_BURST_START; default kWindowBurstS), within 1 s .. gqtor_burst_max().
 	static double gqtor_burst_start() { static const double v = [] { const char *e = std::getenv("GQTOR_BURST_START"); const double x = e ? std::atof(e) : kWindowBurstS; return std::max(1.0, std::min(x, gqtor_burst_max())); }(); return v; }
 	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 20.0 ? 20.0 : v); }(); return m; }
@@ -735,11 +702,9 @@ public:
 	void gqtor_ctrl_model(std::vector<int> &ids, std::vector<double> &p, std::vector<double> &score);
 	int gqtor_ctrl_pick();
 	void gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool at_tx);
-	// GQTOR_BURST_RESET=1: the old reset.
 	void gqtor_burst_lost()
 	{
-		static const bool reset = std::getenv("GQTOR_BURST_RESET") != nullptr;
-		const double to = reset ? kWindowBurstS : std::max(kWindowBurstS, gqtor_burst_s_ - 2.0);
+		const double to = std::max(kWindowBurstS, gqtor_burst_s_ - 2.0);
 		if (to < gqtor_burst_s_) log("[gqtor] adapt: a burst lost data -> bursts of " + std::to_string(int(to)) + " s");
 		gqtor_burst_s_ = to; gqtor_burst_ok_ = 0;
 	}
@@ -780,7 +745,6 @@ public:
 	int64_t gqtor_scan_look_ = 0;            // the caller's last look for an ANSWER (it looks every 0.3 s)
 	void gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, int start_rung);
 	void connect_p1(const std::string &call);   // the P1 call (connect() without the GQTor decision)
-	static bool gqtor_probe_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_PROBE"); return !e || std::atoi(e) != 0; }(); return on; }
 	static bool gqtor_auto() { static const bool on = std::getenv("GQTOR_NO_AUTODETECT") == nullptr; return on; }
 	std::string gqtor_plain_;                // host text not yet packed into gqtor_tx_pending_'s records (gqtor_stream.hpp)
 	signum::gqtor::TextTx gqtor_stx_;      // the link's deflate stream, send side
@@ -799,19 +763,14 @@ public:
 	// frames inside it and sends only the rest. The report rides only in an ack-only frame of full size (byte 0 bit
 	// 7 set, bytes 8-11), so a data frame keeps the 10-byte header: a 14-byte header on every frame cost 5-8 % on
 	// every channel, clean ones included (2026-12-06). No report in the short ACK (SL5-SL7b, few blocks a burst) or
-	// in a reply that carries data. GQTOR_NO_SR=1 (both ends): go-back-N, as before.
+	// in a reply that carries data.
 	static constexpr int kGqSacked = 1 << 30;
 	static int gq_len(int x) { return x & ~kGqSacked; }
-	// GQTOR_LNAK_GUARD=<s>: the reply timer's retransmit waits <s> more while nothing from the peer has decoded for 9.5 s
-	// (its late NAK may be due; p2_station_link.cpp). 0: off.
-	static double gqtor_lnak_guard_s() { static const double g = [] { const char *e = std::getenv("GQTOR_LNAK_GUARD"); return e ? std::max(0.0, std::atof(e)) : 0.0; }(); return g; }
-	static bool gq_sr_on() { static const bool on = std::getenv("GQTOR_NO_SR") == nullptr; return on; }
 	std::map<uint32_t, std::string> gqtor_ooo_;   // the peer's frames received beyond a gap: absolute stream offset -> bytes
 	size_t gqtor_ooo_bytes_ = 0;
 	void gq_sack(uint32_t &s, uint32_t &e) const     // the first range held past our ack, [s, e); s == e: none
 	{
 		s = e = gqtor_rx_off_;
-		if (!gq_sr_on()) return;
 		for (const auto &kv : gqtor_ooo_) {
 			const uint32_t a = kv.first, b = kv.first + uint32_t(kv.second.size());
 			if (b <= gqtor_rx_off_) continue;
@@ -840,7 +799,6 @@ public:
 	int gqtor_peer_advice_run_ = 0;           // consecutive bursts carrying that same advice (a climb waits for 2)
 	double gqtor_rx_snr_db_ = -99;            // the lowest per-block SNR in the peer's last burst (status/log)
 	int64_t gqtor_rx_snr_at_ = 0;             // when gqtor_rx_snr_db_ was measured (a real decode; step_down does not touch it)
-	int64_t gqtor_wd_ofdm_at_ = 0;            // a watchdog reset went to the lowest OFDM rung, not the M-FSK floor (GQTOR_WD_OFDM)
 	int gqtor_retx_ = 0;
 	int64_t gqtor_acked_bytes_ = 0;
 	// Rung change (approach A, confirmed switch). ALL inert unless a switch is pending/active, so the steady-state
@@ -951,9 +909,8 @@ public:
 		// or two and the median ignores it). The old floor below was seeded at the first call, which could fall
 		// inside the peer's burst: it then sat at the peer's level and the peer's 8 s data burst read "quiet", so
 		// with text both ways each side's retransmit keyed over the other's burst for good (clean 26 dB: 13,000
-		// characters a minute instead of ~100,000). GQTOR_CS_OLD=1: the old test.
-		static const bool cs_old = std::getenv("GQTOR_CS_OLD") != nullptr;
-		if (!cs_old && gqtor_floor_ > 0) {
+		// characters a minute instead of ~100,000).
+		if (gqtor_floor_ > 0) {
 			const int64_t ck = 120;
 			std::vector<double> pc;
 			for (int64_t c = n_ - w; c + ck <= n_; c += ck) {
@@ -980,13 +937,6 @@ public:
 			gqtor_cs_thr_ = thr;
 			const int cv = gqtor_cs_contrast();
 			bool busy = cv != 0 ? cv > 0 : med > thr * gqtor_floor_;
-			// Only while static is being blanked: there the power test reads the peer's burst as quiet (heavy static,
-			// 2026-12-12 A/B: noisy collisions 6.1 -> 2.0 a link). On a clean channel the power test is right and the
-			// 0.5 s window only delays each reply (clean 14 dB: -4.5 %, 12/12 seeds worse), so it stays out of the way.
-			if (!busy && signum::gqtor::cp_cs_on() && gqtor_blanking_ && gqtor_cp_level() >= 0.35) {
-				if (!gqtor_cp_busy_logged_) { gqtor_cp_busy_logged_ = true; log("[gqtor] carrier sense: the peer's OFDM is on the air (cyclic prefix " + std::to_string(gqtor_cp_val_).substr(0, 4) + ") although its power reads quiet"); }
-				busy = true;
-			}
 			gqtor_cs_med_ = med;
 			// A floor read while the receiver's AGC was pulled down (just after a strong burst) is too low once the
 			// AGC recovers: the noise then reads "busy" for good, every reply waits out its defers and the idle
@@ -1028,32 +978,13 @@ public:
 	void gqtor_reply_or_defer(bool chirp_recheck = false)
 	{
 		// A reply decided while a burst of ours is on the air (the decode of the peer's burst finished after we keyed):
-		// gqtor_arq_tx will not stack a burst behind it, and the reply was dropped; only our burst's reply timer then
-		// recovered. GQTOR_OWED (measured, NOT adopted, off by default): remember the reply and send it when our burst
-		// ends. =1: always; =2: only after an ack-only burst of ours (a data burst draws the peer's reply, and ours would
-		// key over it). Not sent when our burst already carried this ack and advice. Measured (simulator, 24 paired runs
-		// an arm, 2026-12-11): it happens ~1 a run on weak channels, ~0 on clean 14 dB, and in nearly every case our
-		// burst on the air already carried the same ack (=1 sent 4 of 25 owed replies): no gain to measure.
-		// GQTOR_RXDBG logs every case.
-		{ static const int owed_mode = [] { const char *e = std::getenv("GQTOR_OWED"); return e ? std::atoi(e) : 0; }();
-		  static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
-		  if (gqtor_on_air() && !std::getenv("GQTOR_STACK")) {
-			  if (rxdbg || owed_mode) log("[gqtor] owed: a reply decided while our burst is on the air (ack " + std::to_string(gqtor_rx_off_) + ", our burst carried " + std::to_string(gqtor_tx_ack_) + (gqtor_tx_data_ ? ", data" : ", ack only") + ")");
-			  if (owed_mode && !gqtor_owed_) {
-				  if (owed_mode == 2 && gqtor_tx_data_) { log("[gqtor] owed: not kept (our burst carries data; the peer answers it)"); return; }
-				  gqtor_owed_ = true;
-				  schedule(gqtor_on_air_end() + samples(0.02), EV_GQTOR_TX, -4, 0);
-			  }
-			  if (owed_mode) return;
-		  }
-		  if (gqtor_owed_) {
-			  gqtor_owed_ = false;
-			  if (gqtor_tx_ack_ == gqtor_rx_off_ && gqtor_tx_adv_ == gqtor_rx_advice_ && !gqtor_force_reply_) { log("[gqtor] owed: our burst already carried this ack; not sent"); return; }
-			  log("[gqtor] owed: our burst ended; sending the reply");
-		  } }
+		// gqtor_arq_tx will not stack a burst behind it, and the reply is dropped; our burst's reply timer recovers.
+		// (Keeping it and sending it when our burst ends was measured on 2026-12-11 and not adopted: in nearly every
+		// case our burst on the air already carried the same ack.) GQTOR_RXDBG logs every case.
+		{ static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
+		  if (rxdbg && gqtor_on_air() && !std::getenv("GQTOR_STACK")) log("[gqtor] owed: a reply decided while our burst is on the air (ack " + std::to_string(gqtor_rx_off_) + ", our burst carried " + std::to_string(gqtor_tx_ack_) + (gqtor_tx_data_ ? ", data" : ", ack only") + ")"); }
 		static const bool rdbg = std::getenv("GQTOR_RXDBG") != nullptr;
-		if (rdbg) log("[gqtor] rxdbg: reply_or_defer" + std::string(chirp_recheck ? " (chirp recheck)" : "") + " relook " + std::to_string(n_ < gqtor_relook_until_) + " rem " + std::to_string(gqtor_peer_burst_end_ != 0 && n_ < gqtor_peer_burst_end_ + samples(0.05)) + " hold " + std::to_string(gqtor_chirp_hold_at_ >= 0) + " defers " + std::to_string(gqtor_cs_defer_));
-		if (n_ < gqtor_relook_until_) { schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }   // a capped look's burst is decoded again first (GQTOR_CAP_SPLIT)
+		if (rdbg) log("[gqtor] rxdbg: reply_or_defer" + std::string(chirp_recheck ? " (chirp recheck)" : "") + " rem " + std::to_string(gqtor_peer_burst_end_ != 0 && n_ < gqtor_peer_burst_end_ + samples(0.05)) + " hold " + std::to_string(gqtor_chirp_hold_at_ >= 0) + " defers " + std::to_string(gqtor_cs_defer_));
 		// the peer's burst still has blocks to come (kBurstRemCap): its end was heard early (a fade, a static crash).
 		// Reply when it ends, not into it.
 		if (gqtor_peer_burst_end_ != 0 && n_ < gqtor_peer_burst_end_ + samples(0.05)) {
@@ -1113,11 +1044,8 @@ public:
 	void gqtor_send_switch(int64_t at);      // send one SWITCH(gqtor_switch_to_) control frame at the current rung
 	void gqtor_request_rung(int id);         // begin a confirmed switch to rung `id` (the policy / a test trigger calls this)
 	void gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br);
-	void gqtor_ack_up(const signum::gqtor::DecodedBurst &br);  // GQTOR_ACK_UP: an ack-only peer in the M-FSK floor probes back up
-	void gqtor_ack_up_lost();                                   // ... its probe's first OFDM ack lost: back down, longer wait
 	void gqtor_ack_rung_fix();                                  // GQTOR_ACK_RUNG: an OFDM short ack moves gqtor_peer_rung_ off the floor
 	int gqtor_low_ofdm();                                       // the lowest agreed OFDM rung (0: none)
-	bool gqtor_ackmf_fast();                                    // GQTOR_ACKMF_FAST: an acknowledging end at M-FSK imposes no floor timing   // the peer burst's SNR -> our rung advice
 	int gqtor_eff_window();            // effective ARQ window (chat forces 1; GQTOR_WINDOW env overrides)
 	void gqtor_qrt();                        // QRT on a GQTor link, one try: the QRT burst, then wait for the peer's acknowledgement (EV_GQTOR_TX -3)
 	void gqtor_qrt_ack();                    // the peer's QRT heard: send our acknowledgement burst, then tear down
@@ -1125,8 +1053,6 @@ public:
 	void gqtor_qrt_shape(int rung, int &id, int &copies);   // the frame id and copies a QRT burst at `rung` uses
 	int64_t gqtor_qrt_listen();              // the wait after our QRT for the peer's acknowledgement burst
 	int64_t gqtor_floor_block();             // the longest M-FSK floor block either end may be using (0: no floor rung involved)
-	int gqtor_mfack_on();                    // GQTOR_MFACK (A/B): 0 off, 1 looks sized for an ack-only M-FSK peer's ack frame, 2 also the reply timer
-	bool gqtor_mfack_peer();                 // GQTOR_MFACK on and the only M-FSK rung is an ack-only peer's (we send at OFDM)
 	bool caller() const { return master_; }         // we called (valid while/after a link)
 	// Answer incoming calls (default) or not: with OFDM answering only, or while
 	// the OFDM modem has the link (a multi-modem station).
@@ -1450,12 +1376,8 @@ private:
 		for (const TxBurst &o : tx_) if (o.gq && o.start + int64_t(o.len()) > e) e = o.start + int64_t(o.len());
 		return e;
 	}
-	bool gqtor_owed_ = false;                // GQTOR_OWED: a reply decided while our burst was on the air, sent when it ends
 	uint32_t gqtor_tx_ack_ = 0;              // the ack our last ARQ burst carried
-	int gqtor_tx_adv_ = 0;                   // the advice our last ARQ burst carried
 	bool gqtor_tx_data_ = false;             // our last ARQ burst carried data frames
-	int64_t gqtor_lnak_until_ = 0;           // GQTOR_LATE_NAK_YIELD: a held late NAK goes at this time (0: none held)
-	int64_t gqtor_lnak_sent_ = 0, gqtor_lnak_dec_ = 0;   // gqtor_last_sent_ / gqtor_last_decode_ when it was held
 	int64_t gqtor_tx_push(TxBurst &&tb)
 	{
 		tb.gq = true;

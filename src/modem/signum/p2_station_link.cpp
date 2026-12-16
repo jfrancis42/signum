@@ -343,13 +343,11 @@ void P2Station::handle(const Event &e)
 				// quiet, not when the full reply timer runs out: a direct call's first data went 3-4 s late, the
 				// caller's opening burst being empty because the host had not sent its text yet (the simulator,
 				// clean 40 dB, 2026-12-06). Re-checked every 0.3 s while the peer is on the air.
-				// GQTOR_EARLY=0: wait out the timer, as before.
-				static const bool early_on = [] { const char *v = std::getenv("GQTOR_EARLY"); return !v || std::atoi(v) != 0; }();
 				// (2.5 s: on the bench the answerer keyed 1.1-1.3 s after our burst ended, with its burst made on the
 				// worker and the radio's key-up, so 1.2 s sent our text on top of its reply: 2026-12-10.)
 				static const double react_s = [] { const char *v = std::getenv("GQTOR_EARLY_S"); return v ? std::atof(v) : 2.5; }();
 				const int64_t react = gqtor_tx_end_ + samples(react_s);
-				if (early_on && !gqtor_waiting_ && gqtor_tx_end_ > 0 && react < gqtor_busy_until_) {
+				if (!gqtor_waiting_ && gqtor_tx_end_ > 0 && react < gqtor_busy_until_) {
 					if (n_ >= react && !gqtor_channel_busy()) {
 						if (gqtor_active_ && gqtor_conn_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));
 						break;
@@ -380,13 +378,6 @@ void P2Station::handle(const Event &e)
 		if (e.ref == -6) { if (gqtor_active_ && gqtor_qrt_acking_) gqtor_qrt_ack(); break; }   // acknowledge the peer's GQTor QRT (listen before talk)
 		if (e.ref == -4) { if (gqtor_active_ && gqtor_conn_) gqtor_reply_or_defer(); break; }   // deferred ARQ reply: re-check listen-before-talk, then ack
 		if (e.ref == -8) { if (gqtor_active_ && gqtor_conn_) gqtor_reply_or_defer(true); break; }   // a reply held for the peer's unread chirp (GQTOR_CHIRP_HOLD)
-		if (e.ref == -7) {                              // a held late NAK (GQTOR_LATE_NAK_YIELD): listen, then send or yield
-			if (!gqtor_active_ || !gqtor_conn_ || gqtor_lnak_until_ == 0) break;
-			if (gqtor_last_sent_ != gqtor_lnak_sent_ || gqtor_last_decode_ != gqtor_lnak_dec_) { gqtor_lnak_until_ = 0; log("[gqtor] held late NAK dropped: a burst sent or decoded since"); break; }
-			if (gqtor_channel_busy()) { gqtor_lnak_until_ = 0; log("[gqtor] held late NAK yields: the peer is keying"); break; }
-			if (n_ >= gqtor_lnak_until_) { gqtor_lnak_until_ = 0; log("[gqtor] held late NAK: the channel stayed quiet, sending it"); gqtor_reply_or_defer(); break; }
-			schedule(n_ + samples(0.1), EV_GQTOR_TX, -7, 0); break;
-		}
 		if (!gqtor_active_) break;
 		if (gqtor_conn_) {
 			if (e.ref == gqtor_tx_at_) {                 // our latest burst's timer (stale timers ignored)
@@ -397,33 +388,7 @@ void P2Station::handle(const Event &e)
 				// (A decode of the peer's burst still running counts as busy too: the timer fired 0.4 s after the peer's
 				// burst ended, the retransmit went, and the decode then queued a second burst right behind it; the
 				// peer answered the first and collided with the second. simplex-sim bench profile, 2026-12-10.)
-				// The deadline look (2026-12-11, GQTOR_DEADLINE_LOOK=1): the reply is due by now, but under heavy static the
-				// burst-end test (power back at the floor) rarely fires, so no look of the peer's reply had been launched:
-				// the timer retransmitted with the reply sitting undecoded in the buffer, and the 10 s capture cap decoded
-				// it only after the retransmit (simulator nvis 25 dB: 25 of the 45 data bursts the peer decoded without
-				// the sender advancing; wip/snr-results/item7-static.md). So look at what has been heard since our burst
-				// first, once per burst; the decode in flight then holds the retransmit (below) until it is read.
-				{ static const bool dl_on = [] { const char *v = std::getenv("GQTOR_DEADLINE_LOOK"); return v && std::atoi(v) != 0; }();
-				  if (dl_on && gqtor_waiting_ && gqtor_estab_ && gqtor_deadline_ref_ != e.ref && !gqtor_dec_.valid() && gqtor_rx_fed_ < n_ - samples(0.5)) {
-					  gqtor_deadline_ref_ = e.ref;
-					  gqtor_force_look_ = true;
-					  gqtor_rx_poll();
-					  gqtor_force_look_ = false;
-					  if (gqtor_dec_.valid()) { schedule(n_ + samples(0.1), EV_GQTOR_TX, e.ref, 0); break; }
-				  } }
 				{ bool decoding = gqtor_dec_.valid() && !gqtor_poll_launch_ && gqtor_dec_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
-				  // GQTOR_HOLD_ONE=1 (2026-12-11): hold for the decode that was running when the timer first fired, not for
-				  // every look launched after it. Under heavy static the receiver kept launching 10 s capped looks of old
-				  // audio one after another, and each held the retransmit again: 3.5 s of silence after one timer
-				  // (simulator nvis 25 dB, 76.3 -> 79.8 s; wip/static-evidence/A.log).
-				  // Measured, NOT adopted (2026-12-12, 12 paired seeds each): noisy urban 25 dB -26 % (-677 +/- 384 cpm,
-				  // 3 of 12 better), NVIS 25 dB -10 % (within the spread). The later, longer looks often do decode the
-				  // peer's reply; retransmitting before they finish throws that away.
-				  static const bool hold_one = [] { const char *v = std::getenv("GQTOR_HOLD_ONE"); return v && std::atoi(v) != 0; }();
-				  if (hold_one && decoding) {
-					  if (gqtor_hold_base_ < 0) gqtor_hold_base_ = gqtor_snap_base_;
-					  else if (gqtor_snap_base_ != gqtor_hold_base_) decoding = false;
-				  }
 				  // GQTOR_FRESH=6 (2026-12-14, off by default; gqtor_fresh_live): the decode in flight holds the timer only while a
 				  // chirp of the peer's has come since our burst ended (and, bit 4, since the last chirp whose first block was
 				  // wholly in a look and decoded at no rung). Bit 2: a look whose audio began before our burst ended; bit 4: any
@@ -454,27 +419,10 @@ void P2Station::handle(const Event &e)
 					  static std::mt19937 rng{std::random_device{}()};
 					  const double span = signum::gqtor::mf_number(gqtor_mode_) > 0 ? 4.0 : 1.5;
 					  double d = std::uniform_real_distribution<double>(0.0, span)(rng);
-					  // The sender steps aside for the peer's late NAK (GQTOR_LNAK_GUARD=<s>, 2026-12-14). A peer that has sent
-					  // nothing for 10 s answers a burst it heard but could not decode with a late NAK, decided at the end of its
-					  // second look at it, ~1.5 s after the burst on a clean channel: inside this timer's window, so the two keyed
-					  // within carrier sense's ~0.15 s blind spot now and then, neither heard the other, and the link waited for its
-					  // watchdog (simulator, clean 14 dB; wip/snr-results/races-2026-12-11.md). Holding the NAK at the receiver
-					  // removed that but cost ~3 % on every clean run (the timely NAK gets us down sooner). Here the sender waits
-					  // <s> longer instead, and only when nothing from the peer has decoded for 9.5 s, i.e. only when a late NAK
-					  // can come at all: the NAK then keys first and carrier sense (or its decode) holds this retransmit.
-					  // Measured, NOT adopted (2026-12-14, simulator, 1.5 s, paired seeds; wip/snr-results/lnak-2026-12-14.md): in 2.4.0
-					  // the clean-channel race is gone (no late NAK at all in 43 links at 14 dB; with GQTOR_CTRL=0 one a link, answered
-					  // ~0.9 s later, 0 collisions in 24). Under heavy static the colliding NAKs come from a receiver seconds behind the
-					  // air or out of a carrier-sense defer, not at a time this guard can predict: collisions 6 of 47 late NAKs with it,
-					  // 4 of 39 without; cpm noisy urban -4 %, NVIS -2 %, residential +4 % (12 seeds each, all inside the spread).
-					  if (gqtor_lnak_guard_s() > 0 && gqtor_last_heard_ != 0 && n_ - gqtor_last_heard_ > samples(9.5)) {
-					  	d += gqtor_lnak_guard_s();
-					  	log("[gqtor] reply timer: nothing from the peer for " + std::to_string(double(n_ - gqtor_last_heard_) / cfg_.fs).substr(0, 4) + " s, its late NAK may be due: retransmit in " + std::to_string(d).substr(0, 4) + " s");
-					  }
 					  schedule(n_ + samples(d), EV_GQTOR_TX, e.ref, 0); break;
 				  }
 				  gqtor_retx_jittered_ = false; }
-				gqtor_cs_defer_ = 0; gqtor_hold_base_ = -1;
+				gqtor_cs_defer_ = 0;
 				// Until the GQTor link is confirmed (a frame received back), keepalive the handshake so the
 				// link cannot go silent — the upgrade suspends P1/P2/P3, so a silent GQTor side is a dead link.
 				// Failsafe: if the peer never answers, disconnect cleanly rather than hang forever.
@@ -493,10 +441,6 @@ void P2Station::handle(const Event &e)
 					// is the rung itself too fast: then drop a rung (the hard, coordinated path). Never mid-switch.
 					// Per-burst detection: no ack for this burst -> the next one goes one rung lower (cap lifts again
 					// one rung per acknowledged burst). Immediate, no handshake; the watchdog stays the backstop.
-					// GQTOR_NOACK_SAME (A/B, off): the first unacknowledged burst is resent at the SAME rung, so the
-					// receiver's memory ARQ can combine it with the failed copy it kept (~3 dB) instead of the copy
-					// going to waste at a lower rung; a second loss in a row steps down as usual.
-					static const bool noack_same = std::getenv("GQTOR_NOACK_SAME") != nullptr;
 					// Into the M-FSK floor only on a second loss in a row (2026-12-10): one missed reply at SL5, most
 					// often a collision at link-up, put the sender on MF5 (~10 s bursts) for ~15 s and cost a 200-line
 					// run a quarter of its time (bench, strong path at 17 dB). Not when the peer itself advises an
@@ -514,10 +458,6 @@ void P2Station::handle(const Event &e)
 					} else
 					if (!mfcross_now && crossing && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
 						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> once more at this rung before the M-FSK floor");
-						gqtor_ok_run_ = 0;
-					} else
-					if (noack_same && signum::gqtor::ChaseMemory::on() && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
-						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> resending once at the same rung (memory ARQ)");
 						gqtor_ok_run_ = 0;
 					} else
 					// GQTOR_STATIC_HOLD=<dB> (see gqtor_rx_poll): nor does the sender cross into the floor while the peer's
@@ -587,9 +527,6 @@ void P2Station::gqtor_noack_loss()
 	const int lo = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
 	if (lo != gqtor_mode_) {
 		gqtor_loss_cap_ = lo; gqtor_loss_at_ = gqtor_mode_;
-		// the same rung failing again: twice the clean bursts below it before trying it again
-		if (gqtor_mode_ > 0 && gqtor_mode_ < 64) { int &nd = gqtor_fail_need_[size_t(gqtor_mode_)]; nd = nd < 2 ? 2 : std::min(16, nd * 2); }   // (half bursts: 1, 2, 4, 8 clean bursts)
-		gqtor_fail_ok_ = 0; gqtor_clean_since_loss_ = 0;
 		log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> next burst at rung " + std::to_string(lo) + " or below");
 	}
 	gqtor_ok_run_ = 0;
@@ -602,10 +539,6 @@ void P2Station::gqtor_noack_loss()
 		const bool above = gqtor_peer_advice_ == 0 || signum::gqtor::rung_index(lo) > signum::gqtor::rung_index(gqtor_peer_advice_);
 		gqtor_probe_rung_ = (lo != gqtor_mode_ && above) ? lo : 0;
 		gqtor_probe_backoff_ = std::min(16, gqtor_probe_backoff_ * 2); gqtor_probe_up_ = false;
-		// GQTOR_PROBE_WD (test, 2026-12-08): a failed probe is an answered question, not a stuck link. Rearm the
-		// watchdog so the fall-back burst gets its full window; otherwise the watchdog fired ~7 s into the
-		// fall-back burst at clean +6 dB and reset the link to the M-FSK floor, then ~100 s to re-climb.
-		if (std::getenv("GQTOR_PROBE_WD") && gqtor_last_progress_ != 0) gqtor_last_progress_ = n_;
 		log("[gqtor] adapt: probe at rung " + std::to_string(gqtor_mode_) + " failed -> probe rung " + std::to_string(gqtor_probe_rung_) + ", next probe after " + std::to_string(3 * gqtor_probe_backoff_) + " clean bursts");
 	}
 }
@@ -869,21 +802,20 @@ void P2Station::disconnect_quiet()
 	gqtor_active_ = gqtor_detect_ = gqtor_conn_ = gqtor_started_ = gqtor_waiting_ = gqtor_estab_ = gqtor_peer_estab_ = gqtor_tx_lead_ = gqtor_want_qrt_ = gqtor_rx_first_done_ = false;
 	gqtor_switch_sent_ = gqtor_switching_ = false; gqtor_switch_at_ = 0;
 	gqtor_qrt_tries_ = 0; gqtor_qrt_acking_ = gqtor_qrt_confirmed_ = false;   // the acknowledged QRT
-	gqtor_owed_ = false; gqtor_lnak_until_ = 0; gqtor_tx_ack_ = 0; gqtor_tx_adv_ = 0; gqtor_tx_data_ = false;
+	gqtor_tx_ack_ = 0; gqtor_tx_data_ = false;
 	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_dead_chirp_ = -1; gqtor_fresh_scan_tx_ = -1; gqtor_fresh_chirp_ = -1; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;
 	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
 	gqtor_clean_run_ = 0; gqtor_retx_ = 0; gqtor_acked_bytes_ = 0;
-	gqtor_floor_fails_ = 0; gqtor_floor_fail_at_ = 0; gqtor_ackup_run_ = gqtor_ackup_need_ = gqtor_ackup_ok_ = 0; gqtor_ackup_probe_ = false; gqtor_short_ack_at_ = 0;
-	gqtor_rx_advice_ = 0; gqtor_rx_last_rung_ = 0; gqtor_peer_advice_ = 0; gqtor_peer_advice_run_ = 0; gqtor_rx_snr_db_ = -99; gqtor_rx_snr_at_ = 0; gqtor_wd_ofdm_at_ = 0;
+	gqtor_rx_advice_ = 0; gqtor_rx_last_rung_ = 0; gqtor_peer_advice_ = 0; gqtor_peer_advice_run_ = 0; gqtor_rx_snr_db_ = -99; gqtor_rx_snr_at_ = 0;
 	gqtor_switch_to_ = 0; gqtor_rung_alt_ = 0; gqtor_rung_trial_until_ = 0; gqtor_force_reply_ = false; gqtor_switch_tested_ = false; gqtor_last_progress_ = 0; gqtor_rung_ceiling_ = 0; gqtor_ceiling_seen_ = 0; gqtor_ceiling_at_ = 0; gqtor_follow_revert_rung_ = 0; gqtor_follow_at_ = 0; gqtor_stall_resets_ = 0;
 	gqtor_climb_backoff_ = 1; gqtor_retx_run_ = 0; gqtor_adapt_hold_ = 0; gqtor_switch_tries_ = 0; gqtor_last_decode_ = 0; gqtor_decode_fail_ = 0; gqtor_w_cap_ = 0;
 	gqtor_ka_ = 0;
 	gqtor_agreed_.clear(); gqtor_short_ack_ = false; gqtor_burst_rem_ = false; gqtor_peer_burst_end_ = 0; gqtor_rem_hold_logged_ = false; gqtor_chirp_hold_at_ = -1; gqtor_looked_to_ = 0; gqtor_look_empty_ = false; gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
-	gqtor_ooo_.clear(); gqtor_ooo_bytes_ = 0; gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = gqtor_fail_step_at_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_probe_up_ = false; gqtor_burst_s_ = gqtor_burst_start(); gqtor_burst_ok_ = 0; gqtor_noack_run_ = 0; gqtor_heard_failed_run_ = 0; gqtor_fail_need_.fill(0); gqtor_fail_ok_ = 0; gqtor_clean_since_loss_ = 0; gqtor_floor_ = 0; gqtor_floor_seeded_ = false; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qcon_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>(); gqtor_chased_ = 0; gqtor_starve_dense_ = false; gqtor_cfo_ = 0; gqtor_call_heard_id_ = 0; gqtor_ans_adv_ = -1; gqtor_ans_left_ = 0; gqtor_ans_gen_++; gqtor_mf_owe_ = false; gqtor_mf_held_ = 0; gqtor_rx_last_full_ = false; gqtor_peer_data_at_ = 0;
+	gqtor_ooo_.clear(); gqtor_ooo_bytes_ = 0; gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = gqtor_fail_step_at_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_probe_up_ = false; gqtor_burst_s_ = gqtor_burst_start(); gqtor_burst_ok_ = 0; gqtor_noack_run_ = 0; gqtor_heard_failed_run_ = 0; gqtor_floor_ = 0; gqtor_floor_seeded_ = false; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qcon_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>(); gqtor_chased_ = 0; gqtor_starve_dense_ = false; gqtor_cfo_ = 0; gqtor_call_heard_id_ = 0; gqtor_ans_adv_ = -1; gqtor_ans_left_ = 0; gqtor_ans_gen_++; gqtor_mf_owe_ = false; gqtor_mf_held_ = 0; gqtor_rx_last_full_ = false; gqtor_peer_data_at_ = 0;
 	gqtor_gp_.fill(GqGp{}); gqtor_gp_open_ = false; gqtor_gp_rung_ = 0; gqtor_gp_end_ = 0; gqtor_gp_frames_.clear();
 	gqtor_ctrl_reset();
-	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0; gqtor_snap_len_ = 0; gqtor_poll_hold_ = 0; gqtor_poll_defers_ = 0; gqtor_poll_launch_ = false; gqtor_look_capped_ = false; gqtor_relook_until_ = 0; gqtor_dead_base_ = -1; gqtor_contrast_.clear();
+	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0; gqtor_snap_len_ = 0; gqtor_poll_hold_ = 0; gqtor_poll_defers_ = 0; gqtor_poll_launch_ = false; gqtor_look_capped_ = false; gqtor_dead_base_ = -1; gqtor_contrast_.clear();
 	gqtor_calling_ = false; gqtor_direct_ = false; gqtor_scan_stop();   // the scanner restarts by itself in Listen
 	if (gqtor_dec_.valid()) gqtor_dec_.wait();   // WAIT for the worker to finish before dropping it: a quick disconnect+reconnect must not start a second decode on gqtor_rx_fr_ while this one still runs (same framer, shared state -> UB)
 	gqtor_dec_ = {};   // drop any in-flight async decode (its result is discarded)

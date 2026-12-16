@@ -237,7 +237,6 @@ private:
 		}
 		::gqtor::Ldpc c;
 		DesignedCode dz;
-		static const bool ack_old = std::getenv("GQTOR_ACK_OLD") != nullptr;   // A/B (both ends): the old ACK code
 		if (m.code == 't') {                    // M-FSK: rate 1/3, n = 540 (S/N idea 6's short code, unrepeated)
 			::gqtor::construct_peg(c, 540, 360, ::gqtor::DegSpec{{2, 270}, {3, 216}, {6, 27}, {20, 27}}, 7);
 		} else if (m.code == 'h') {             // M-FSK MF2-MF4: rate 1/2, n = 1008 (the code the single-block sweep measured)
@@ -250,7 +249,7 @@ private:
 			::gqtor::construct_peg(c, 448, 384, ::gqtor::DegSpec{{2, 224}, {3, 180}, {6, 22}, {20, 22}}, 7);
 		} else if (m.code == 'S') {             // M-FSK short frame: rate 1/4, n = 512, k = 128 (SL5's degree mix)
 			::gqtor::construct_peg(c, 512, 384, ::gqtor::DegSpec{{2, 256}, {3, 204}, {6, 28}, {20, 24}}, 7);
-		} else if (m.id == kAckId && !ack_old) {       // the short ACK frame (2026-12-07): a rate-1/3 n = 288 code sent twice (k = 96, n = 576), 0.8 dB better
+		} else if (m.id == kAckId) {       // the short ACK frame (2026-12-07): a rate-1/3 n = 288 code sent twice (k = 96, n = 576), 0.8 dB better
 			::gqtor::construct_peg_rep(c, 288, 192, ::gqtor::DegSpec{{2, 140}, {3, 120}, {6, 14}, {20, 14}}, 2, 7);
 		} else if (m.id == kAckId) {            // the old short ACK: the rate-1/6 design scaled to n = 576 (k = 96)
 			::gqtor::construct_peg(c, 576, 480, ::gqtor::DegSpec{{2, 347}, {3, 203}, {6, 26}}, 7);

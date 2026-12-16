@@ -162,7 +162,7 @@ int16_t P2Station::tick(int16_t rx_sample)
 	if (premod_stale_) { premod_stale_ = false; if (state_ == ST_ISS && !premod_.empty()) premod_next(false); }
 	else if (chg_redo_ && n_ - chg_at_ >= samples(kChgRedoS)) { chg_redo_ = false; if (state_ == ST_ISS && !premod_.empty()) premod_next(false); }
 	// GQTor bring-up (milestone 1): a link-less beacon/listen mode, env-gated so normal operation is untouched.
-	static const bool gqtor_test = std::getenv("GQTOR_BEACON") != nullptr || std::getenv("GQTOR_LISTEN") != nullptr || std::getenv("GQTOR_CHAT") != nullptr;
+	static const bool gqtor_test = SIGNUM_KNOB("GQTOR_BEACON") != nullptr || SIGNUM_KNOB("GQTOR_LISTEN") != nullptr || SIGNUM_KNOB("GQTOR_CHAT") != nullptr;
 	if (gqtor_test && !gqtor_started_) gqtor_start();
 	// In Listen with GQTor allowed: scan for direct GQTor calls (p2_station_gqcall.cpp).
 	if (!gqtor_scan_ && cfg_.allow_gqtor && state_ == ST_LISTEN && (n_ & 1023) == 0) gqtor_scan_start();

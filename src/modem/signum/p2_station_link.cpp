@@ -345,7 +345,7 @@ void P2Station::handle(const Event &e)
 				// clean 40 dB, 2026-12-06). Re-checked every 0.3 s while the peer is on the air.
 				// (2.5 s: on the bench the answerer keyed 1.1-1.3 s after our burst ended, with its burst made on the
 				// worker and the radio's key-up, so 1.2 s sent our text on top of its reply: 2026-12-10.)
-				static const double react_s = [] { const char *v = std::getenv("GQTOR_EARLY_S"); return v ? std::atof(v) : 2.5; }();
+				static const double react_s = [] { const char *v = SIGNUM_KNOB("GQTOR_EARLY_S"); return v ? std::atof(v) : 2.5; }();
 				const int64_t react = gqtor_tx_end_ + samples(react_s);
 				if (!gqtor_waiting_ && gqtor_tx_end_ > 0 && react < gqtor_busy_until_) {
 					if (n_ >= react && !gqtor_channel_busy()) {
@@ -405,7 +405,7 @@ void P2Station::handle(const Event &e)
 					  }
 				  }
 				  const bool busy = gqtor_channel_busy() || decoding;
-				  static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
+				  static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " floor " + std::to_string(gqtor_cs_floor_) + " defers " + std::to_string(gqtor_cs_defer_));
 				  if (busy && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; } }
 				// A random back-off before a DATA retransmit (2026-12-10). With data both ways, two stations that missed
@@ -413,7 +413,7 @@ void P2Station::handle(const Event &e)
 				// together: a 26.8 s MF3 burst each, twice, 115 s apart (bench, IC-7300 + FT-817). Listen-before-talk
 				// cannot part two stations that start within its 0.1 s window; a random 0-1.5 s (0-4 s at an M-FSK
 				// rung) lets the later one hear the earlier and defer. GQTOR_RETX_JITTER=0: off.
-				{ static const bool jit_on = [] { const char *v = std::getenv("GQTOR_RETX_JITTER"); return !v || std::atoi(v) != 0; }();
+				{ static const bool jit_on = [] { const char *v = SIGNUM_KNOB("GQTOR_RETX_JITTER"); return !v || std::atoi(v) != 0; }();
 				  if (jit_on && gqtor_waiting_ && gqtor_estab_ && !gqtor_retx_jittered_) {
 					  gqtor_retx_jittered_ = true;
 					  static std::mt19937 rng{std::random_device{}()};
@@ -445,7 +445,7 @@ void P2Station::handle(const Event &e)
 					// often a collision at link-up, put the sender on MF5 (~10 s bursts) for ~15 s and cost a 200-line
 					// run a quarter of its time (bench, strong path at 17 dB). Not when the peer itself advises an
 					// M-FSK rung: then the channel really is that weak. GQTOR_MFCROSS_NOW=1: drop on the first loss.
-					static const bool mfcross_now = std::getenv("GQTOR_MFCROSS_NOW") != nullptr;
+					static const bool mfcross_now = SIGNUM_KNOB("GQTOR_MFCROSS_NOW") != nullptr;
 					const int lo1 = signum::gqtor::next_rung(gqtor_ladder(), gqtor_mode_, -1);
 					const bool crossing = !gqtor_agreed_.empty() && lo1 != gqtor_mode_ && signum::gqtor::mf_number(lo1) > 0 && signum::gqtor::mf_number(gqtor_mode_) == 0
 					                      && !(gqtor_peer_advice_ != 0 && signum::gqtor::mf_number(gqtor_peer_advice_) > 0);
@@ -503,7 +503,7 @@ void P2Station::handle(const Event &e)
 				// a reply dropped for any other reason after a full acknowledgement (a held reply superseded by a look
 				// that decoded nothing). GQTOR_TIMER_SEND=0: off (the timer only retransmits, as before).
 				else {
-					static const bool timer_send = [] { const char *v = std::getenv("GQTOR_TIMER_SEND"); return !v || std::atoi(v) != 0; }();
+					static const bool timer_send = [] { const char *v = SIGNUM_KNOB("GQTOR_TIMER_SEND"); return !v || std::atoi(v) != 0; }();
 					if (timer_send && gqtor_estab_ && (gqtor_have_tx() || gqtor_want_qrt_)) {
 						log("[gqtor] reply timer: our burst is acknowledged but nothing followed it; sending what is queued");
 						gqtor_arq_tx(n_ + samples(0.05));

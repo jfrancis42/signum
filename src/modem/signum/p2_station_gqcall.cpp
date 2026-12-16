@@ -14,6 +14,7 @@
 //
 // The frames' CRC is XORed with kGqCallCrcXor, so a CALL is never taken for a data frame or the reverse.
 
+#include "knobs.hpp"
 #include "p2_station.hpp"
 #include "gqtor_modes.hpp"
 #include "gqtor_compact.hpp"
@@ -212,7 +213,7 @@ bool gq_cc_version_ok(const std::string &a, const std::string &b) { return gq_cc
 
 static int gq_fsk_advice_cap(const std::vector<int> &agreed, int adv)
 {
-	static const bool on = [] { const char *e = std::getenv("GQTOR_FSKADV_CAP"); return !e || std::atoi(e) != 0; }();
+	static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_FSKADV_CAP"); return !e || std::atoi(e) != 0; }();
 	if (!on || adv == 0) return adv;
 	int low = 0;
 	for (int id : agreed) { const auto *b = signum::gqtor::rung_snr(id); if (!signum::gqtor::mf_number(signum::gqtor::fsk_rung_of(id)) && b && b->need_db < 90 && (low == 0 || signum::gqtor::rung_index(id) < signum::gqtor::rung_index(low))) low = id; }

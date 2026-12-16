@@ -11,6 +11,7 @@
 // Development lives in the git-excluded /wip/ tree (out of GitHub, shipping modem untouched) until the
 // owner says integrate-and-ship. No modem files are modified.
 #pragma once
+#include "knobs.hpp"
 #include <cstdint>
 #include <cmath>
 #include <random>
@@ -151,7 +152,7 @@ struct Ldpc {
 	// codes. Through the whole burst receiver (300 blocks per point, SL5-SL14) only ~0.1 dB, at 1.5-2.6x the
 	// decoder CPU: not adopted on the current ladder; to be re-measured on the floor rungs. The decoder stops as soon as every check holds, so the extra iterations cost
 	// CPU only on blocks that are struggling. Needs true LLRs (Phy's are: 4 a y |h|^2 / sigma^2).
-	static int ldpc_mode() { static const int m = [] { const char *e = std::getenv("GQTOR_LDPC"); return e && std::string(e) == "spa" ? 1 : 0; }(); return m; }
+	static int ldpc_mode() { static const int m = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC"); return e && std::string(e) == "spa" ? 1 : 0; }(); return m; }
 	// (A give-up rule for decodes that stop improving was measured on 2026-12-07 and not adopted: ~10 % less CPU, but
 	// it lost blocks that converge late.)
 	int failed_checks(const std::vector<uint8_t> &hard) const
@@ -160,14 +161,14 @@ struct Ldpc {
 		for (int c = 0; c < m; c++) { int x = 0; for (int v : chk[c]) x ^= hard[size_t(v)]; f += x; }
 		return f;
 	}
-	static int ldpc_iters(int dflt) { static const int it = [] { const char *e = std::getenv("GQTOR_LDPC_IT"); return e ? std::atoi(e) : 0; }(); return it > 0 ? it : dflt; }
+	static int ldpc_iters(int dflt) { static const int it = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_IT"); return e ? std::atoi(e) : 0; }(); return it > 0 ? it : dflt; }
 	// post (optional): the a-posteriori totals of the last iteration (channel + every check), for iterative
 	// demapping (BICM-ID, gqtor_mfsk.hpp); nothing else changes when it is given.
 	DecRes decode(const std::vector<double> &llr, int max_iter = 50, double alpha = 0.75, std::vector<double> *post = nullptr) const
 	{
 		if (ldpc_mode() == 1) return decode_spa(llr, ldpc_iters(max_iter), post);
 		max_iter = ldpc_iters(max_iter);
-		static const bool flat = [] { const char *e = std::getenv("GQTOR_FASTDSP"); return !e || std::atoi(e) != 0; }();
+		static const bool flat = [] { const char *e = SIGNUM_KNOB("GQTOR_FASTDSP"); return !e || std::atoi(e) != 0; }();
 		if (flat && int(cofs.size()) == m + 1 && int(vofs.size()) == n + 1) return decode_flat(llr, max_iter, alpha, post);
 		std::vector<std::vector<double>> Mvc(m), Mcv(m);
 		for (int c = 0; c < m; c++) { Mvc[c].assign(chk[c].size(), 0); Mcv[c].assign(chk[c].size(), 0); }

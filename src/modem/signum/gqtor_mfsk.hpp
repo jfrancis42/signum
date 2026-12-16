@@ -28,6 +28,7 @@
 //
 // No OS calls (the core may run on a small controller).
 #pragma once
+#include "knobs.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -121,7 +122,7 @@ struct Mfsk {
 	// -20 / -20.5 / -21 dB 38 / 8 / 0 -> 199 / 160 / 79 (the binary code with BICM-ID against this); the whole receiver,
 	// 100 blocks: -20 / -20.5 / -21 10 / 0 / 0 -> 91 / 65 / 21, and with the long window (wx_frac) 98 / 94 / 72.
 	// On by default; GQTOR_MFSK_NB=0 (both ends): the binary code (2.2.0's waveform).
-	static bool nb_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK_NB"); return !e || std::atoi(e) != 0; }(); return v; }
+	static bool nb_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_NB"); return !e || std::atoi(e) != 0; }(); return v; }
 	bool nb_ok(const Ldpc &code) const { return M == 16 && code.n % 4 == 0 && code.k % 4 == 0 && code.k > 0; }
 	// the GF(16) code for a frame of nbits coded / kbits info bits: PEG graph, fixed coefficients, built once, shared.
 	// Variables of degree 2 except one in 6 of degree 4 (GQTOR_MFSK_NBHI = that degree, GQTOR_MFSK_NBFR = their
@@ -134,8 +135,8 @@ struct Mfsk {
 		std::lock_guard<std::mutex> lk(mu);
 		auto it = cache.find({nbits, kbits});
 		if (it != cache.end()) return it->second;
-		static const int dh = [] { const char *e = std::getenv("GQTOR_MFSK_NBHI"); return e ? std::max(3, std::atoi(e)) : 4; }();
-		static const int fr = [] { const char *e = std::getenv("GQTOR_MFSK_NBFR"); return e ? std::max(0, std::min(1000, std::atoi(e))) : 167; }();
+		static const int dh = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_NBHI"); return e ? std::max(3, std::atoi(e)) : 4; }();
+		static const int fr = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_NBFR"); return e ? std::max(0, std::min(1000, std::atoi(e))) : 167; }();
 		const int ns = nbits / 4, nh = (ns * fr + 500) / 1000;
 		DegSpec sp; if (ns - nh > 0) sp.push_back({2, ns - nh}); if (nh > 0) sp.push_back({dh, nh});
 		nb::Code c; c.build(ns, ns - kbits / 4, sp, 7);
@@ -166,7 +167,7 @@ struct Mfsk {
 	// with 1 in 6 variables of degree 4 170 / 77 / 13, 1 in 10 of degree 3 178 / 109 / 29. About +0.1 dB for an on-air
 	// change, a dearer check node and a weaker distance: NOT adopted, off (test hook; coefficient optimisation of the
 	// degree-2 graph, untried, is what could make it worth it).
-	static int nb_q() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_Q"); return e && std::atoi(e) == 256 ? 256 : 16; }(); return v; }
+	static int nb_q() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_Q"); return e && std::atoi(e) == 256 ? 256 : 16; }(); return v; }
 	bool nb8_ok(const Ldpc &code) const { return nb_ok(code) && (code.n / 4) % 2 == 0; }
 	bool use256(const Ldpc &code) const { return nb_q() == 256 && nb8_ok(code); }
 	static const nb::Code256 &nb_code8(int nbits, int kbits)
@@ -175,8 +176,8 @@ struct Mfsk {
 		std::lock_guard<std::mutex> lk(mu);
 		auto it = cache.find({nbits, kbits});
 		if (it != cache.end()) return it->second;
-		static const int dh = [] { const char *e = std::getenv("GQTOR_MFSK_Q8HI"); return e ? std::max(3, std::atoi(e)) : 4; }();
-		static const int fr = [] { const char *e = std::getenv("GQTOR_MFSK_Q8FR"); return e ? std::max(0, std::min(1000, std::atoi(e))) : 0; }();
+		static const int dh = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_Q8HI"); return e ? std::max(3, std::atoi(e)) : 4; }();
+		static const int fr = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_Q8FR"); return e ? std::max(0, std::min(1000, std::atoi(e))) : 0; }();
 		const int ns = nbits / 8, ks = (kbits + 7) / 8, nh = (ns * fr + 500) / 1000;
 		DegSpec sp; if (ns - nh > 0) sp.push_back({2, ns - nh}); if (nh > 0) sp.push_back({dh, nh});
 		nb::Code256 c; c.build(ns, ns - ks, sp, 7);
@@ -208,7 +209,7 @@ struct Mfsk {
 		return cw;
 	}
 	// tone metrics (nd x 16) -> GF(16) BP; on success the binary-form codeword and the info bits
-	static int nb_iters() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_NBIT"); return e ? std::max(1, std::atoi(e)) : 100; }(); return v; }
+	static int nb_iters() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_NBIT"); return e ? std::max(1, std::atoi(e)) : 100; }(); return v; }
 	bool nb_decode(const Ldpc &code, const std::vector<double> &tm, std::vector<uint8_t> &cwb, std::vector<uint8_t> &info, int &iters) const
 	{
 		if (use256(code)) return nb_decode8(code, tm, cwb, info, iters);
@@ -342,7 +343,7 @@ struct Mfsk {
 	// nothing. GQTOR_MFSK_SYNCDR=<dB> sets it, 0: no floor (as before).
 	static double sync_n0(const std::vector<double> &slots_e)
 	{
-		static const double fl = [] { const char *e = std::getenv("GQTOR_MFSK_SYNCDR"); const double d = e ? std::atof(e) : 70.0; return d > 0 ? std::pow(10.0, -d / 10.0) : 0.0; }();
+		static const double fl = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_SYNCDR"); const double d = e ? std::atof(e) : 70.0; return d > 0 ? std::pow(10.0, -d / 10.0) : 0.0; }();
 		double pk = 0; for (double v : slots_e) pk = std::max(pk, v);
 		return std::max(median(slots_e) / std::log(2.0), pk * fl) + 1e-30;
 	}
@@ -382,7 +383,7 @@ struct Mfsk {
 	static std::vector<GridPrev> *&prev_cache() { static thread_local std::vector<GridPrev> *p = nullptr; return p; }
 	bool reuse_row(const std::vector<GridPrev> &prevs, long ab, long w, const float *y, const AcqGrid &gr, double fsrch, long g, int W0, float *out) const
 	{
-		static const double tol = [] { const char *e = std::getenv("GQTOR_GRID_TOL"); return e ? std::atof(e) : 1e-3; }();
+		static const double tol = [] { const char *e = SIGNUM_KNOB("GQTOR_GRID_TOL"); return e ? std::atof(e) : 1e-3; }();
 		const long wa = ab + w;                                    // the row's window in the stream
 		for (auto it = prevs.rbegin(); it != prevs.rend(); ++it) {
 			const GridPrev &p = *it;
@@ -410,7 +411,7 @@ struct Mfsk {
 		gr.J = int(std::ceil(fsrch / df));
 		gr.klo = Qa * b0() - gr.J - 1; const int khi = Qa * (b0() + L) + gr.J + 1; gr.nb = khi - gr.klo;
 		gr.R = std::max(0L, (ny - from - W0 - N) / g + 1);
-		static const double clipv = [] { const char *e = std::getenv("GQTOR_MFSK_CLIP"); return e ? std::atof(e) : 20.0; }();
+		static const double clipv = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_CLIP"); return e ? std::atof(e) : 20.0; }();
 		gr.S2.assign(size_t(gr.R) * size_t(gr.nb), 0.0f);
 		std::vector<cd> fb(static_cast<size_t>(nf)); std::vector<double> tmp(static_cast<size_t>(L));
 		if (signum::gqtor::fastdsp_on()) {               // two rows per complex FFT (gqtor_fastdsp.hpp): same cells
@@ -607,7 +608,7 @@ struct Mfsk {
 		const long guard = 32;                                  // two symbols: a start nearer than that still reads the block
 		const long avail = c.P - std::min(c.P, std::min(pc + guard + 1, c.P) - std::max(0L, pc - guard));
 		if (avail < 24) { if (lam) *lam = lc; return 1e9; }
-		static const long nref = [] { const char *e = std::getenv("GQTOR_SCAN_REF"); return e ? std::max(24L, std::atol(e)) : 64L; }();
+		static const long nref = [] { const char *e = SIGNUM_KNOB("GQTOR_SCAN_REF"); return e ? std::max(24L, std::atol(e)) : 64L; }();
 		const long stp = std::max(1L, avail / nref);
 		for (long p = 0; p < c.P; p += stp) {
 			if (std::labs(p - pc) <= guard) continue;
@@ -633,7 +634,7 @@ struct Mfsk {
 	// the noncoherent likelihood ratio of "a block starts here" against noise, and the K best are returned in that
 	// order (their sync score is kept in Cand::score). Measured on MF1: wip/snr-results/lowsnr-2026-12-12.md.
 	// The use of data symbols for timing (non-data-aided / "blind" ML timing of M-FSK) is textbook; this is our own.
-	static int da_seeds() { static const int n = [] { const char *e = std::getenv("GQTOR_MFSK_DA"); return e ? std::max(0, std::atoi(e)) : 0; }(); return n; }
+	static int da_seeds() { static const int n = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_DA"); return e ? std::max(0, std::atoi(e)) : 0; }(); return n; }
 	void rerank_da(int ncoded, const AcqGrid &gr, std::vector<Cand> &cs, int K) const
 	{
 		const int Qa = 4, nd = nsym_data(ncoded), total = nd + nsync, J = gr.J, nb = gr.nb;
@@ -684,7 +685,7 @@ struct Mfsk {
 	// digital silence (tests/gqtor_mfsk_silence_test, 2026-12-13). The binary path keeps X = 0 there (as before).
 	static std::vector<double> tone_metrics(const std::vector<float> &X, double esn)
 	{
-		static const int metric = [] { const char *e = std::getenv("GQTOR_MFSK_METRIC"); return e ? std::atoi(e) : 0; }();   // 0 log-I0, 1 square-law (Rayleigh)
+		static const int metric = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_METRIC"); return e ? std::atoi(e) : 0; }();   // 0 log-I0, 1 square-law (Rayleigh)
 		std::vector<double> tm(X.size());
 		for (size_t i = 0; i < X.size(); i++) {
 			const double e = X[i];
@@ -729,7 +730,7 @@ struct Mfsk {
 	// On the whole receiver (acquisition + decode) -19 dB went 34 -> 56 of 60 blocks, about +0.5 dB; +0.2..0.6 dB on
 	// MF2/MF3/MF5 and the MF1 ack, never worse. Receiver only (any peer); the CPU is spent only on blocks that failed.
 	// The idea is the textbook BICM-ID (Li and Ritcey 1997, ten Brink 1998); this implementation is our own.
-	static int id_rounds() { static const int r = [] { const char *e = std::getenv("GQTOR_MFSK_ID"); return e ? std::max(0, std::atoi(e)) : 6; }(); return r; }
+	static int id_rounds() { static const int r = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_ID"); return e ? std::max(0, std::atoi(e)) : 6; }(); return r; }
 	// post: the a-posteriori totals of the decode of llr that already failed (Ldpc::decode's post).
 	Ldpc::DecRes decode_id(const Ldpc &code, const std::vector<double> &tm, const std::vector<double> &llr0, std::vector<double> post) const
 	{
@@ -825,9 +826,9 @@ struct Mfsk {
 	// (wip/snr-results/floor-2026-12-13.md): white noise -19.5 / -20 / -20.5 dB 42 / 10 / 0 -> 93 / 55 / 20 of 100
 	// (50 % point -19.4 -> -20.1, +0.65 dB); Watterson moderate -18 dB 62 -> 84, nvis -18 65 -> 86, poor -17 93 -> 99;
 	// f = 0.5 gave less (78 / 40 / 6: its own timing plateau). On by default (f = 1); GQTOR_MFSK_WX=0: off.
-	static double wx_frac() { static const double f = [] { const char *e = std::getenv("GQTOR_MFSK_WX"); return e ? std::max(0.0, std::min(1.0, std::atof(e))) : 1.0; }(); return f; }
-	static int wf_steps() { static const int v = [] { const char *e = std::getenv("GQTOR_MFSK_WF"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
-	static bool wt_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK_WT"); return !e || std::atoi(e) != 0; }(); return v; }
+	static double wx_frac() { static const double f = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WX"); return e ? std::max(0.0, std::min(1.0, std::atof(e))) : 1.0; }(); return f; }
+	static int wf_steps() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WF"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
+	static bool wt_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WT"); return !e || std::atoi(e) != 0; }(); return v; }
 	// Fine timing for the long window: the start (relative to `start`) in [-D, D] that maximises the noncoherent
 	// likelihood of the whole block, sum over symbols of log mean_m exp(phi(e_m)) (data: unknown tone of the hop
 	// group; sync: the known tone), phi(e) = log I0(2 sqrt(a e)), a = 2 (about the floor's operating point), e in
@@ -904,7 +905,7 @@ struct Mfsk {
 		const int jc = int(std::lround(f_center / df)), J = int(std::ceil(fsrch / df));
 		const int klo = Q * b0() + jc - J - 2, khi = Q * (b0() + slots()) + jc + J + 2;
 		const long tstep = std::max<long>(2, (G - glide()) / 4);
-		static const double clipv = [] { const char *e = std::getenv("GQTOR_MFSK_CLIP"); return e ? std::atof(e) : 20.0; }();
+		static const double clipv = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_CLIP"); return e ? std::atof(e) : 20.0; }();
 		std::vector<double> P, tmp; std::vector<cd> fb;
 		double best = -1; long bt = 0; int bj = 0;
 		// (Clock drift needs no search: 50 ppm moves a 10 s block's last symbol under 5 samples against its first.)
@@ -978,7 +979,7 @@ struct Mfsk {
 			// before). GQTOR_MFSK_WFU=1 (test hook): only as a second try of a block that failed at the sync offset
 			// (with n = 4: 130 of 150 at -21 dB, no loss on flutter, but +130 % CPU on failing looks).
 			if (wf_steps() > 0 && (!wf_union() || wf_force())) {
-				static const double wfs = [] { const char *e = std::getenv("GQTOR_MFSK_WFS"); return e ? std::max(1.0, std::atof(e)) : 16.0; }();
+				static const double wfs = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WFS"); return e ? std::max(1.0, std::atof(e)) : 16.0; }();
 				const int nf = wf_steps(); const double fs32 = spacing() / wfs;
 				std::vector<double> v(size_t(2 * nf + 1));
 				for (int i = -nf; i <= nf; i++) long_timing(y, ny, o.start, o.foff + i * fs32, Nw, Wst, ncoded, 0, &v[size_t(i + nf)]);
@@ -986,7 +987,7 @@ struct Mfsk {
 				double fr = 0;
 				if (bi > 0 && bi < 2 * nf) { const double a = v[size_t(bi - 1)], c0 = v[size_t(bi)], d = v[size_t(bi + 1)], den = a - 2 * c0 + d; if (den < 0) fr = std::max(-0.5, std::min(0.5, 0.5 * (a - d) / den)); }
 				o.foff += (double(bi - nf) + fr) * fs32;
-				static const int wft = [] { const char *e = std::getenv("GQTOR_MFSK_WFT"); return e ? std::atoi(e) : 1; }();
+				static const int wft = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WFT"); return e ? std::atoi(e) : 1; }();
 				if (wft && wt_on()) o.start += long_timing(y, ny, o.start, o.foff, Nw, Wst, ncoded);
 			}
 		}
@@ -1084,7 +1085,7 @@ struct Mfsk {
 		}
 		return o;
 	}
-	static bool wf_union() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK_WFU"); return e && std::atoi(e) != 0; }(); return v; }
+	static bool wf_union() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WFU"); return e && std::atoi(e) != 0; }(); return v; }
 	static bool &wf_force() { static thread_local bool v = false; return v; }
 };
 

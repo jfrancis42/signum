@@ -12,6 +12,7 @@
 // ldpc_designed.hpp are swapped in per rung as they are finalized). Codes are built once and cached by id.
 // No OS calls (the core may run on a small controller).
 #pragma once
+#include "knobs.hpp"
 #include <cstdlib>
 #include <algorithm>
 #include <mutex>
@@ -63,7 +64,7 @@ inline bool designed_spec_for(double rate, DesignedCode &out)
 // 2026-12-07 (S/N idea 6): the slow rates as a short PEG code whose coded bits are sent `rep` times (the
 // same n = 1080). Measured on BPSK/AWGN against the designed codes above: 1/6 +0.8 dB, 1/12 +1.7, 1/24 +3.2
 // (4000 blocks, 10 % block errors). GQTOR_LOWREP=1 (both ends) until measured in the burst receiver.
-inline bool lowrep_on() { static const bool v = std::getenv("GQTOR_LOWREP") != nullptr; return v; }
+inline bool lowrep_on() { static const bool v = SIGNUM_KNOB("GQTOR_LOWREP") != nullptr; return v; }
 inline bool lowrep_for(double rate, ::gqtor::Ldpc &c)
 {
 	if (std::fabs(rate - 1.0 / 6) < 0.005) { ::gqtor::construct_peg_rep(c, 540, 360, ::gqtor::DegSpec{{2, 270}, {3, 216}, {6, 27}, {20, 27}}, 2, 7); return true; }
@@ -87,13 +88,13 @@ inline void pick_dvdc(double rate, int &dv, int &dc)
 }
 
 // Test only: GQTOR_PILOT=n forces a pilot every n data pulses on every rung.
-inline int pilot_override(int p) { static const int o = [] { const char *e = std::getenv("GQTOR_PILOT"); return e ? std::atoi(e) : 0; }(); return o > 0 ? o : p; }
+inline int pilot_override(int p) { static const int o = [] { const char *e = SIGNUM_KNOB("GQTOR_PILOT"); return e ? std::atoi(e) : 0; }(); return o > 0 ? o : p; }
 
 // GQTOR_LONGCW=1 (hiphy, 2026-12-13; both ends; off by default until measured): a rung that carried K LDPC codewords
 // of ~1000 bits a block carries ONE codeword K times as long instead (same info bits, same block, same airtime). The
 // block needed every one of its K codewords, and a longer code's waterfall is steeper: measured on BPSK/AWGN at 10 %
 // errors (wip/snr-results/hiphy-2026-12-13.md). The degree mix is the short code's, scaled by K.
-inline bool longcw_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_LONGCW"); return e && std::atoi(e) != 0; }(); return v; }
+inline bool longcw_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCW"); return e && std::atoi(e) != 0; }(); return v; }
 inline int kcw(const ModeDef &m) { return (longcw_on() && m.cws > 1 && !is_fsk(m)) ? 1 : m.cws; }
 
 class Codec {
@@ -142,7 +143,7 @@ public:
 		if (m.carriers >= 8 && m.bits >= 6 && cliphi_db() > 0 && clip_top_bits() > 0) return m.bits >= 8 ? cliphi_db() + 1.0 : cliphi_db();   // GQTOR_CLIPHI (256-QAM 1 dB higher)
 		if (m.carriers < 8 || m.bits > clip_top_bits()) return 0.0;
 		// GQTOR_CLIP16=<dB> (radio model, 2026-12-15; both ends): SL8 (16-QAM rate 1/2) clipped at dB instead of 6 (A/B; SL9 lost)
-		static const double c16 = [] { const char *e = std::getenv("GQTOR_CLIP16"); return e ? std::atof(e) : 0.0; }();
+		static const double c16 = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIP16"); return e ? std::atof(e) : 0.0; }();
 		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? (c16 > 0 && m.rate <= 0.5 ? c16 : 6.0) : 8.0;
 	}
 
@@ -159,7 +160,7 @@ public:
 	static ::gqtor::Mfsk fsk_phy(const ModeDef &m)
 	{
 		::gqtor::Mfsk f; f.N = m.fsk_n; f.G = m.fsk_g; f.M = m.fsk_m; f.nsync = m.fsk_sync;
-		static const double fmax = [] { const char *e = std::getenv("GQTOR_MFSK_FMAX"); return e ? std::atof(e) : 160.0; }();
+		static const double fmax = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_FMAX"); return e ? std::atof(e) : 160.0; }();
 		f.fmax = fmax;
 		return f;
 	}

@@ -11,6 +11,7 @@
 // (exactly the compression-dictionary rule). The on-air waveform parameters per id live here too (for the
 // PHY, when it is wired); negotiation itself uses only the id list. No OS calls (runs on a small controller).
 #pragma once
+#include "knobs.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -42,7 +43,7 @@ inline bool is_fsk(const ModeDef &m) { return m.fsk_n > 0; }
 // goes at the floor (compact CALL/ANSWER). Without it every rung, frame and call is as before.
 // The M-FSK floor is part of GQTor: on whenever GQTor is (owner, 2026-12-08). GQTOR_MFSK=0: off, a test hook only
 // (both ends must agree: the rung ids and the advice tables depend on it).
-inline bool mfsk_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_MFSK"); return !e || std::atoi(e) != 0; }(); return v; }
+inline bool mfsk_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK"); return !e || std::atoi(e) != 0; }(); return v; }
 
 // The M-FSK floor rungs, slowest first; profile "floor". Chosen by the single-block sweeps of
 // 2026-12-07 (wip/snr-results/idea-5.md); the 90 % points are noise in dB against the transmit peak, white noise,
@@ -67,7 +68,7 @@ inline std::vector<ModeDef> mfsk_rungs()
 // not a weak channel, and at the floor every reply wait grows to ~24 s. GQTOR_STATIC_HOLD=off: the old behaviour.
 inline double static_hold_db()
 {
-	const char *e = std::getenv("GQTOR_STATIC_HOLD");
+	const char *e = SIGNUM_KNOB("GQTOR_STATIC_HOLD");
 	if (!e) return 4.0;
 	if (std::strcmp(e, "off") == 0) return -1e9;
 	return std::atof(e);
@@ -173,7 +174,7 @@ constexpr int kAckId = 16;
 // timer (simulator, 48 links NVIS + noisy urban: 233 of 312 collisions came right after the replier had decoded
 // blocks of that burst). GQTOR_BURST_REM=0: neither advertised nor used.
 constexpr int kBurstRemCap = 12;
-inline bool burst_rem_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_BURST_REM"); return !e || std::atoi(e) != 0; }(); return on; }
+inline bool burst_rem_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_REM"); return !e || std::atoi(e) != 0; }(); return on; }
 inline const ModeDef &ack_mode() { static const ModeDef a{kAckId, 22, 100, 1, 1.0 / 6, "general", "ACK", 1}; return a; }
 
 // The SL number of registry entry i: its place in the ladder, where a steady_only rung shares the number of
@@ -256,9 +257,9 @@ struct RungSnr { double need_db, offset_db; };
 inline int clip_top_bits()
 {
 	static const int t = [] {
-		const char *c = std::getenv("GQTOR_CLIP");
+		const char *c = SIGNUM_KNOB("GQTOR_CLIP");
 		if (c && std::atof(c) <= 0) return 0;
-		const char *e = std::getenv("GQTOR_CLIP_BITS");
+		const char *e = SIGNUM_KNOB("GQTOR_CLIP_BITS");
 		return e ? std::atoi(e) : 4;
 	}();
 	return t;
@@ -266,7 +267,7 @@ inline int clip_top_bits()
 // GQTOR_CLIPHI=<dB> (hiphy, 2026-12-13; 0 = off): clip the 64- and 256-QAM rungs too, at this many dB over the
 // RMS. Alone it gained little (2026-12-05); with the receiver cancelling the clipping noise (GQTOR_CNC) the peaks
 // come down without the distortion costing the decode. Both ends must agree (the advice below depends on it).
-inline double cliphi_db() { static const double v = [] { const char *e = std::getenv("GQTOR_CLIPHI"); return e ? std::atof(e) : 0.0; }(); return v; }
+inline double cliphi_db() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIPHI"); return e ? std::atof(e) : 0.0; }(); return v; }
 // GQTOR_HPNEED=1 (hiphy, 2026-12-13): the OFDM rungs' "need" lowered by what the hiphy receiver gained at the 90 %
 // point on white noise (single blocks, noise against the peak; wip/snr-results/hiphy-2026-12-13.md): the LMMSE
 // channel estimate (GQTOR_CE), clipping-noise cancellation on the clipped rungs (GQTOR_CNC) and one long codeword
@@ -277,7 +278,7 @@ inline double cliphi_db() { static const double v = [] { const char *e = std::ge
 // (hp_cal2 below); SL5-SL9 and every rung without GQTOR_CLIPHI as without HPNEED. =1 counted CE's gain into the
 // needs, and without CE (or with CE_SNRI, which reads the SNR as before) it over-advised SL10 / SL12 / SL13 by
 // 1.0 / 1.1 / 1.8 dB (the reading at the 90 % point against the table's need - offset).
-inline int hpneed_mode() { static const int v = [] { const char *e = std::getenv("GQTOR_HPNEED"); return e ? std::atoi(e) : 0; }(); return v; }
+inline int hpneed_mode() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_HPNEED"); return e ? std::atoi(e) : 0; }(); return v; }
 inline bool hpneed_on() { return hpneed_mode() == 1; }
 inline const RungSnr *hp_cal2(int i)
 {
@@ -289,7 +290,7 @@ inline const RungSnr *hp_cal2(int i)
 	// interpolation's, so the same channel reads the same and only the 90 % point moves).
 	static const RungSnr d[] = {/*SL10*/ {21.8, 6.2}, /*SL11*/ {24.9, 6.0}, /*SL12*/ {25.9, 6.6}, /*SL13*/ {30.8, 7.2}, /*SL14*/ {32.0, 7.4}};
 	static const RungSnr dce[] = {/*SL10*/ {21.4, 6.8}, /*SL11*/ {23.9, 6.4}, /*SL12*/ {24.6, 6.9}, /*SL13*/ {30.9, 7.5}, /*SL14*/ {30.9, 7.5}};
-	static const bool ce = [] { const char *a = std::getenv("GQTOR_CE"), *b = std::getenv("GQTOR_CE_SNRI"); return (!a || std::atoi(a) != 0) && (!b || std::atoi(b) != 0); }();
+	static const bool ce = [] { const char *a = SIGNUM_KNOB("GQTOR_CE"), *b = SIGNUM_KNOB("GQTOR_CE_SNRI"); return (!a || std::atoi(a) != 0) && (!b || std::atoi(b) != 0); }();
 	return i >= 10 && i < 15 ? (ce ? &dce[i - 10] : &d[i - 10]) : nullptr;
 }
 inline double hp_need_delta(int i)
@@ -376,10 +377,10 @@ inline const RungSnr *rung_snr(int id)
 // Hysteresis (2026-12-06): the rung measured on keeps itself with GQTOR_HYST (1.5 dB) less margin than a move to
 // another rung needs. Two rungs' readings of one channel can differ by ~2 dB (a clipped rung and an unclipped
 // one: SL9 read clean 26 dB as 27, SL10 as 25), and without it the advice swapped them on every burst.
-inline double advise_hyst() { static const double h = [] { const char *e = std::getenv("GQTOR_HYST"); return e ? std::atof(e) : 1.5; }(); return h; }
+inline double advise_hyst() { static const double h = [] { const char *e = SIGNUM_KNOB("GQTOR_HYST"); return e ? std::atof(e) : 1.5; }(); return h; }
 // Speed adaptation (a level chosen for every burst from what the receiver measures): on whenever GQTor is
 // (owner, 2026-12-06). GQTOR_ADAPT=0 turns it off: the link then stays on its entry level, for testing.
-inline bool adapt_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_ADAPT"); return !e || std::atoi(e) != 0; }(); return on; }
+inline bool adapt_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_ADAPT"); return !e || std::atoi(e) != 0; }(); return on; }
 
 inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, double margin_db = 2.0, bool steady = true)
 {
@@ -391,7 +392,7 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 	// channel at twice MF5's rate; without the floor the link simply stayed on SL5 (simulator: 2.3k vs 4.4k cpm).
 	// Default 0.5 dB on a steady channel (2026-12-08, 6 seeds x 7 channels: +6..+11% on 6 of 7, clean +4 dB -6%
 	// within the spread). GQTOR_UPX_MARGIN=-1 turns it off (full margin everywhere); any other value replaces 0.5.
-	static const double upx = [] { const char *e = std::getenv("GQTOR_UPX_MARGIN"); return e ? std::atof(e) : 0.5; }();
+	static const double upx = [] { const char *e = SIGNUM_KNOB("GQTOR_UPX_MARGIN"); return e ? std::atof(e) : 0.5; }();
 	// The same margin both ways for the lowest OFDM rung (the one the floor competes with): with the small margin only
 	// for the step up, a link at clean +2 dB went MF5 -> SL5 -> MF5 every burst or two.
 	int low_ofdm = 0;

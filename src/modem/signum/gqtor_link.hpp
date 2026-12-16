@@ -11,6 +11,7 @@
 // the frame length once the mode is negotiated. Self-contained and standalone-testable; the station wiring
 // (tx_push on TX, feeding the raw_ ring on RX) is thin on top of this. No OS calls.
 #pragma once
+#include "knobs.hpp"
 #include <array>
 #include <deque>
 #include <map>
@@ -60,7 +61,7 @@ public:
 	// (fsk_decode_burst), which beat a 4-chirp train by ~1 dB at the slowest rung and do not lose it to a 100 Hz
 	// offset (idea-5 results). One chirp stays in front (the receiver's burst capture and line memory use it);
 	// GQTOR_FLOOR_TRAIN=R sends a train of R for comparison.
-	static int floor_train() { static const int v = [] { const char *e = std::getenv("GQTOR_FLOOR_TRAIN"); return e ? std::max(1, std::atoi(e)) : 1; }(); return v; }
+	static int floor_train() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_FLOOR_TRAIN"); return e ? std::max(1, std::atoi(e)) : 1; }(); return v; }
 	int pre_reps(int id) const { const ModeDef *m = mode(id); return !m ? 1 : is_fsk(*m) ? floor_train() : 1; }   // the MF rungs (GQTOR_FLOOR_TRAIN)
 	long pre_len(int id) const { return long(pre_n) * pre_reps(id); }
 	long pre_max() const { return long(pre_n) * (mfsk_on() ? floor_train() : 1); }   // the longest preamble any rung may have (link timers)
@@ -198,7 +199,7 @@ private:
 // The chirp detection bar (normalized correlation). Noise alone peaks near 0.15 over a burst's worth of offsets
 // (1/sqrt(960) per offset, ~4.5 sigma at the maximum); the chirp itself reads ~sqrt(S/(S+N)) in the buffer's band,
 // 0.31 at -7 dB S/N in 3 kHz. GQTOR_CHIRP_MIN overrides (2026-12-06: being measured).
-inline double chirp_min() { static const double v = [] { const char *e = std::getenv("GQTOR_CHIRP_MIN"); return e ? std::atof(e) : 0.35; }(); return v; }
+inline double chirp_min() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHIRP_MIN"); return e ? std::atof(e) : 0.35; }(); return v; }
 
 inline void chirp_search(const std::vector<float> &buf, const std::vector<float> &tmpl, double te, long pre, long last,
                          double &best, long &bestoff, double thresh = -1)
@@ -241,7 +242,7 @@ inline void chirp_search(const std::vector<float> &buf, const std::vector<float>
 
 // The train search (Framer::pre_reps > 1): the sum of R chirps' |correlation|, normalised so a clean train reads 1.
 // Noise alone reads ~0.03 with a spread that shrinks as 1/sqrt(R), so the bar is lower than one chirp's.
-inline double train_min() { static const double v = [] { const char *e = std::getenv("GQTOR_TRAIN_MIN"); return e ? std::atof(e) : 0.12; }(); return v; }
+inline double train_min() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_TRAIN_MIN"); return e ? std::atof(e) : 0.12; }(); return v; }
 inline void chirp_search_train(const std::vector<float> &buf, const std::vector<float> &tmpl, double te, long pre, int R, long last,
                                double &best, long &bestoff)
 {
@@ -273,8 +274,8 @@ inline void chirp_search_train(const std::vector<float> &buf, const std::vector<
 // chirp_min() is not thrown away: the K best correlation peaks at least a half chirp apart (all >= GQTOR_TOPK_MIN,
 // default 0.15) are each tried as the burst start, the decoder's own checks (LDPC syndrome + the frame CRC the
 // station passes as `valid`) being the judge. The cost is up to K extra decodes per sub-threshold burst.
-inline int chirp_topk_n() { static const int v = [] { const char *e = std::getenv("GQTOR_TOPK"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
-inline double chirp_topk_min() { static const double v = [] { const char *e = std::getenv("GQTOR_TOPK_MIN"); return e ? std::atof(e) : 0.15; }(); return v; }
+inline int chirp_topk_n() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_TOPK"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
+inline double chirp_topk_min() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_TOPK_MIN"); return e ? std::atof(e) : 0.15; }(); return v; }
 // the lowest correlation the chirp search may report a find at: chirp_min() normally, the top-K floor with top-K on
 inline double chirp_gate() { return chirp_topk_n() > 0 ? std::min(chirp_min(), chirp_topk_min()) : chirp_min(); }
 inline long &chirp_forced_off() { static thread_local long v = -1; return v; }   // top-K retry in progress: the offset to take as the chirp
@@ -323,7 +324,7 @@ inline std::vector<float> rx_mitigate(const std::vector<float> &in)
 	// the interference presets and the notch costs an FFT per decode (matters on the Pi), so it is OFF by
 	// default pending whole-burst / on-air A/B. The dominant realistic killer is fading, not QRM, and that
 	// needs channel estimation (denser pilots), not this.
-	static const bool on = std::getenv("GQTOR_MITIGATE") != nullptr;
+	static const bool on = SIGNUM_KNOB("GQTOR_MITIGATE") != nullptr;
 	if (!on || in.empty()) return in;
 	std::vector<float> x = in;
 	blank_impulses(x.data(), long(x.size()));
@@ -419,7 +420,7 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 		const double rho = m_best / a_best;
 		const double sig = fr.fs / (2.0 * M_PI * double(B)) / (rho * std::sqrt(2.0 * std::max<long>(n_best, 1) / 3.0));
 		f = std::fabs(f) <= sig ? 0.0 : f * (1.0 - sig * sig / (f * f));
-		if (std::getenv("GQTOR_CFO_DBG")) std::fprintf(stderr, "cfo: sigma %.2f Hz -> fine %.2f\n", sig, f);
+		if (SIGNUM_KNOB("GQTOR_CFO_DBG")) std::fprintf(stderr, "cfo: sigma %.2f Hz -> fine %.2f\n", sig, f);
 	}
 	// The prefixes read the offset only modulo the carrier spacing (100 Hz): 100 Hz looks like 0 with every carrier
 	// one slot up. Which whole number of slots (-1, 0, +1: up to +-150 Hz in all) is found from where the band's
@@ -445,7 +446,7 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 			if (sc > best_sc) { best_sc = sc; best_m = m; }
 		}
 		if (best_m != 0 && best_sc - sc0 < 1.5) best_m = 0;   // no clear winner: no whole-carrier step (the usual case)
-		if (std::getenv("GQTOR_CFO_DBG")) std::fprintf(stderr, "cfo: fine %.2f Hz coh %.3f step %d (sc %.1f vs %.1f)\n", f, m_best / a_best, best_m, best_sc, sc0);
+		if (SIGNUM_KNOB("GQTOR_CFO_DBG")) std::fprintf(stderr, "cfo: fine %.2f Hz coh %.3f step %d (sc %.1f vs %.1f)\n", f, m_best / a_best, best_m, best_sc, sc0);
 		f += 100.0 * best_m;
 	}
 	if (std::fabs(f) < 0.5) return 0;
@@ -585,8 +586,8 @@ struct BurstContrast {
 		return 0;
 	}
 };
-inline bool cs_contrast_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_CS_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
-inline bool burst_contrast_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_BURST_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
+inline bool cs_contrast_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_CS_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
+inline bool burst_contrast_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_CONTRAST"); return !e || std::atoi(e) != 0; }(); return on; }
 
 // Move a real buffer down by f Hz (the shift cfo_fix applies once it has an estimate).
 inline void shift_freq(std::vector<float> &buf, double f, double fs)
@@ -637,7 +638,7 @@ struct OffsetMemory {
 	// such repeats and none of them decoded. On by default; GQTOR_FSK_NOREDO=0: off (=2: decode anyway and log).
 	struct FskFail { int id; long abs; double foff; bool bl; };
 	std::deque<FskFail> fsk_fail;
-	static int noredo() { static const int v = [] { const char *e = std::getenv("GQTOR_FSK_NOREDO"); return e ? std::atoi(e) : 1; }(); return v; }
+	static int noredo() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_FSK_NOREDO"); return e ? std::atoi(e) : 1; }(); return v; }
 	bool fsk_failed(int id, long abs, double foff, bool bl, long sym, double sp) const
 	{
 		for (const auto &x : fsk_fail) if (x.id == id && x.bl == bl && std::labs(x.abs - abs) < sym / 2 && std::fabs(x.foff - foff) < sp / 2) return true;
@@ -658,11 +659,11 @@ struct OffsetMemory {
 	struct DeadTry { int id, P, pass, round; };
 	struct Dead { long abs = 0; int lines = 0; double cfo = 0; bool bl = false; std::vector<DeadTry> tries; double rho = -1; int gap = 0, pilotP = 0; };
 	std::deque<Dead> dead;
-	static int dead_mem() { static const int v = [] { const char *e = std::getenv("GQTOR_DEAD_MEM"); return e ? std::atoi(e) : 1; }(); return v; }
+	static int dead_mem() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DEAD_MEM"); return e ? std::atoi(e) : 1; }(); return v; }
 	// (GQTOR_DEAD_CFO=<Hz>: only when the look's offset estimate is within that of the earlier one's; GQTOR_DEAD_LINES=1:
 	// only with as many steady lines cancelled. Neither by default: under heavy static both vary from look to look.)
-	static double dead_cfo_tol() { static const double v = [] { const char *e = std::getenv("GQTOR_DEAD_CFO"); return e ? std::atof(e) : 1e9; }(); return v; }
-	static bool dead_lines() { static const bool v = [] { const char *e = std::getenv("GQTOR_DEAD_LINES"); return e && std::atoi(e) != 0; }(); return v; }
+	static double dead_cfo_tol() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_DEAD_CFO"); return e ? std::atof(e) : 1e9; }(); return v; }
+	static bool dead_lines() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_DEAD_LINES"); return e && std::atoi(e) != 0; }(); return v; }
 	const Dead *dead_find(long abs, int lines, double cfo, bool bl) const
 	{
 		for (const auto &d : dead) if (std::labs(d.abs - abs) <= 24 && (!dead_lines() || d.lines == lines) && d.bl == bl && std::fabs(d.cfo - cfo) <= dead_cfo_tol()) return &d;
@@ -675,8 +676,8 @@ struct OffsetMemory {
 	// 3 (both) by default since 2026-12-14; GQTOR_FSK_INCR=0: off.
 	struct FskSeen { long base = 0, end = 0; };
 	std::map<std::pair<int, bool>, FskSeen> fsk_seen;
-	static int fsk_incr() { static const int v = [] { const char *e = std::getenv("GQTOR_FSK_INCR"); return e ? std::atoi(e) : 3; }(); return v; }
-	static double fsk_step() { static const double v = [] { const char *e = std::getenv("GQTOR_FSK_STEP"); return e ? std::max(0.0, std::atof(e)) : 0.25; }(); return v; }
+	static int fsk_incr() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_FSK_INCR"); return e ? std::atoi(e) : 3; }(); return v; }
+	static double fsk_step() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_FSK_STEP"); return e ? std::max(0.0, std::atof(e)) : 0.25; }(); return v; }
 	void dead_erase(long abs) { for (auto it = dead.begin(); it != dead.end(); ++it) if (std::labs(it->abs - abs) <= 24) { dead.erase(it); return; } }
 	void dead_put(Dead d)
 	{
@@ -694,8 +695,8 @@ struct OffsetMemory {
 // default 2.4, a quarter tone at MF1) and those candidates are decoded FIRST, before the full search's (which still
 // runs, so nothing that decodes without the anchor stops decoding). Measured: wip/snr-results/lowsnr-acq-2026-12-12.md.
 struct FskAnchor { bool f_ok = false; double f = 0; bool t_ok = false; long t_lo = 0, t_hi = 0; };   // t: buffer sample index
-inline bool fsk_anchor_on() { static const bool o = [] { const char *e = std::getenv("GQTOR_MFSK_ANCHOR"); return e && std::atoi(e) != 0; }(); return o; }
-inline double fsk_anchor_fw() { static const double v = [] { const char *e = std::getenv("GQTOR_ANCHOR_FW"); return e ? std::max(0.0, std::atof(e)) : 2.4; }(); return v; }
+inline bool fsk_anchor_on() { static const bool o = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_ANCHOR"); return e && std::atoi(e) != 0; }(); return o; }
+inline double fsk_anchor_fw() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_ANCHOR_FW"); return e ? std::max(0.0, std::atof(e)) : 2.4; }(); return v; }
 
 // Transmit level (2026-12-06). Every burst used to be scaled so that its single highest sample hit the peak level,
 // so a burst's average power depended on the luck of its data: about +-1.5 dB from burst to burst on the 64- and
@@ -735,7 +736,7 @@ inline long rx_blank_auto(const std::vector<float> &in, std::vector<float> &out,
 	// simulator's close-lightning static (8 % of samples, 800x the background), at the same transmit peak: SL5
 	// 82 % -> 100 % of blocks at 5 dB below the peak, SL7 40 % -> 100 % at 14 dB, SL8 0 % -> 97 % at 24 dB; and no
 	// change on plain noise or light static at any rung. GQTOR_BLANK=3: the old detected hard blanker above.
-	static const int mode = [] { const char *e = std::getenv("GQTOR_BLANK"); return e ? std::atoi(e) : 2; }();
+	static const int mode = [] { const char *e = SIGNUM_KNOB("GQTOR_BLANK"); return e ? std::atoi(e) : 2; }();
 	if (mode == 0 || in.empty()) return 0;
 	out = in;
 	if (mode == 2) {
@@ -801,8 +802,8 @@ struct ChaseMemory {
 	                                                  // (the call scanner's, GQTOR_CALL_MEM)
 	size_t cap = kMaxT;                               // copies kept (the call scanner keeps more: it looks every 0.3 s)
 	static constexpr size_t kMaxT = 256;              // ~8 copies x 2 looks x 16 candidates (MF1: 11 kB each)
-	static bool tones_on() { static const bool o = [] { const char *v = std::getenv("GQTOR_CHASE_TONES"); return v && std::atoi(v) != 0; }(); return o; }
-	static double z_min() { static const double z = [] { const char *v = std::getenv("GQTOR_CHASE_Z"); return v ? std::atof(v) : 3.0; }(); return z; }
+	static bool tones_on() { static const bool o = [] { const char *v = SIGNUM_KNOB("GQTOR_CHASE_TONES"); return v && std::atoi(v) != 0; }(); return o; }
+	static double z_min() { static const double z = [] { const char *v = SIGNUM_KNOB("GQTOR_CHASE_Z"); return v ? std::atof(v) : 3.0; }(); return z; }
 	// a failed candidate; the same hypothesis already stored (an earlier look at the same audio finds the same start to
 	// within a symbol) keeps the better score. Different starts stay apart: the group never combines overlapping ones.
 	void add_t(T x)
@@ -859,9 +860,9 @@ inline bool &ofdm_first_hint() { static thread_local bool v = false; return v; }
 // lost in replay; idle CPU of two stations on a Pi 4 under heavy static 250-291 % -> 148-169 % with GQTOR_SCAN_GRID.
 // GQTOR_CFAR_LOG=1: every candidate's z logged ("[cfar] ..."), decoded or not (replay tooling; computes z in any look).
 inline bool &scan_look() { static thread_local bool v = false; return v; }
-inline bool scan_gate() { static const bool v = [] { const char *e = std::getenv("GQTOR_SCAN_GATE"); return !e || std::atoi(e) != 0; }(); return v; }
-inline int scan_topk() { static const int v = [] { const char *e = std::getenv("GQTOR_SCAN_TOPK"); return e ? std::max(0, std::atoi(e)) : 1; }(); return v; }
-inline double scan_z() { static const double v = [] { const char *e = std::getenv("GQTOR_SCAN_Z"); return e ? std::atof(e) : 8.0; }(); return v; }
+inline bool scan_gate() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_SCAN_GATE"); return !e || std::atoi(e) != 0; }(); return v; }
+inline int scan_topk() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_SCAN_TOPK"); return e ? std::max(0, std::atoi(e)) : 1; }(); return v; }
+inline double scan_z() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_SCAN_Z"); return e ? std::atof(e) : 8.0; }(); return v; }
 // The plan a gated look decodes by: per (rung, suppressed audio) the acquisition's candidates, their z, and which to decode
 struct ScanPlan {
 	struct E { int id = 0; bool bl = false; std::vector<::gqtor::Mfsk::Cand> cs; std::vector<double> z, lam, med, sc; std::vector<char> allow; };
@@ -872,15 +873,15 @@ inline const ScanPlan *&scan_plan() { static thread_local const ScanPlan *p = nu
 inline long &scan_base() { static thread_local long v = std::numeric_limits<long>::min(); return v; }   // the look's window start in the stream
 // GQTOR_SCAN_GRID (on by default; =0 off): the listener's looks reuse the spectrogram rows of the look before (see
 // find_decode_burst_auto)
-inline bool scan_grid() { static const bool v = [] { const char *e = std::getenv("GQTOR_SCAN_GRID"); return !e || std::atoi(e) != 0; }(); return v; }
+inline bool scan_grid() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_SCAN_GRID"); return !e || std::atoi(e) != 0; }(); return v; }
 // marks the looks on this thread as the idle listener's for the scope (the station's listener job)
 struct ScanMark {
 	explicit ScanMark(long base) { scan_look() = true; scan_base() = base; }
 	~ScanMark() { scan_look() = false; scan_base() = std::numeric_limits<long>::min(); }
 	ScanMark(const ScanMark &) = delete; ScanMark &operator=(const ScanMark &) = delete;
 };
-inline bool cfar_log() { static const bool v = [] { const char *e = std::getenv("GQTOR_CFAR_LOG"); return e && std::atoi(e) != 0; }(); return v; }
-inline bool ofdm_first_on() { static const bool o = [] { const char *e = std::getenv("GQTOR_OFDM_FIRST"); return !e || std::atoi(e) != 0; }(); return o; }
+inline bool cfar_log() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CFAR_LOG"); return e && std::atoi(e) != 0; }(); return v; }
+inline bool ofdm_first_on() { static const bool o = [] { const char *e = SIGNUM_KNOB("GQTOR_OFDM_FIRST"); return !e || std::atoi(e) != 0; }(); return o; }
 // GQTOR_PROF stage timers (thread-local: each decode thread its own)
 inline int &prof_depth() { static thread_local int d = 0; return d; }
 inline std::array<double, 9> &prof_acc() { static thread_local std::array<double, 9> a{}; return a; }
@@ -906,8 +907,8 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	const int ncoded = fr.codec.code_n(id);
 	const long fbody = fr.frame_body(id);
 	if (fbody <= 0 || ncoded <= 0 || long(fb.size()) < fbody) return r;
-	static const int K = [] { const char *e = std::getenv("GQTOR_MFSK_TOPK"); return e ? std::max(1, std::atoi(e)) : 3; }();
-	static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr;
+	static const int K = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_TOPK"); return e ? std::max(1, std::atoi(e)) : 3; }();
+	static const bool bd = SIGNUM_KNOB("GQTOR_BLKDBG") != nullptr;
 	// the first row on the receive stream's row grid when the rows are kept by stream position (GQTOR_SCAN_GRID)
 	const long gab = ::gqtor::Mfsk::abs_base(), gstep = phy.acq_step();
 	long gfrom = gab == ::gqtor::Mfsk::kNoAbs ? 0 : ((-gab) % gstep + gstep) % gstep;
@@ -937,7 +938,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	// GQTOR_CHASE_CANDS=<n> (tone-level memory only, default = the decoded top K): a failed look also keeps the tone
 	// energies of its next best acquisition candidates, undecoded (Mfsk::tones_at), for the memory to choose from: at
 	// the depths where copies are combined the true start is often not among a look's best three.
-	static const int KX = [] { const char *e = std::getenv("GQTOR_CHASE_CANDS"); return e ? std::max(0, std::atoi(e)) : 0; }();
+	static const int KX = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE_CANDS"); return e ? std::max(0, std::atoi(e)) : 0; }();
 	const int Kacq = cm && (ChaseMemory::tones_on() || cm->tones) ? std::max(K, KX) : K;
 	::gqtor::Mfsk::AcqGrid lg;
 	if (!gp && !pe) { ProfStage pg(6); lg = phy.grid(fb.data(), long(fb.size()), gfrom, phy.fmax); gp = &lg; }
@@ -978,7 +979,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	// GQTOR_CHASE_ALLBLK=1 (2026-12-13, with the tone-level memory): the blocks of a burst after (and before) the one
 	// acquired keep their tones when they fail and are decoded with their stored copies too; before, only a look's
 	// acquired candidates did, so a floor burst of 2-3 blocks whose first decoded never combined the others.
-	static const bool allblk = [] { const char *e = std::getenv("GQTOR_CHASE_ALLBLK"); return e && std::atoi(e) != 0; }();
+	static const bool allblk = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE_ALLBLK"); return e && std::atoi(e) != 0; }();
 	const bool tcb = tc && allblk;
 	auto mem_more = [&](Codec::Rx &o, long found) -> bool {       // a block found by the walk: combine, keep, or forget
 		if (!tcb || o.tx.empty()) return false;
@@ -1091,7 +1092,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 		if (!before.empty()) r.blocks.insert(r.blocks.begin(), std::make_move_iterator(before.rbegin()), std::make_move_iterator(before.rend()));
 	}
 	long end = pos; int miss = 0;
-	static const int kMiss = [] { const char *e = std::getenv("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
+	static const int kMiss = [] { const char *e = SIGNUM_KNOB("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
 	for (int b = 1; b < maxblocks; b++) {
 		if (pos + fbody > long(fb.size()) + 64) break;
 		double foff = 0, sy = 0; long found = pos;
@@ -1120,7 +1121,7 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 // GQTOR_TCENTER=2 (hiphy2, 2026-12-14): the delay profile from the block's LEAD pilot row only, which sits at the same
 // place (row 0) in every rung's layout and both pilot spacings, so a wrong first candidate (the peer answering at
 // another rung or spacing) still reads pilots; =1 reads every pilot row of the first candidate's layout.
-inline int tcenter_mode() { static const int o = [] { const char *e = std::getenv("GQTOR_TCENTER"); return e ? std::atoi(e) : 0; }(); return o; }
+inline int tcenter_mode() { static const int o = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER"); return e ? std::atoi(e) : 0; }(); return o; }
 inline bool tcenter_on() { return tcenter_mode() != 0; }
 inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &buf, long w0)
 {
@@ -1141,12 +1142,12 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 		zp.push_back(std::move(row));
 	}
 	double tc = 0, T = 0;
-	static const double kmin = [] { const char *e = std::getenv("GQTOR_TCENTER_MIN"); return e ? std::atof(e) : 20.0; }();
+	static const double kmin = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER_MIN"); return e ? std::atof(e) : 20.0; }();
 	if (::gqtor::Phy::delay_arc(zp, tc, T) < kmin) return 0;
 	double d = tc - 1000.0 * (::gqtor::Phy::kCP / 2) / ::gqtor::Phy::kFs;   // ms from the prefix's middle
 	if (d > 5.0) d -= 10.0;
 	const long sh = std::lround(d * ::gqtor::Phy::kFs / 1000.0);
-	{ static const bool dbg = std::getenv("GQTOR_TCENTER_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[tc] tc %.2f T %.2f shift %ld\n", tc, T, sh); }
+	{ static const bool dbg = SIGNUM_KNOB("GQTOR_TCENTER_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[tc] tc %.2f T %.2f shift %ld\n", tc, T, sh); }
 	return std::max(-long(::gqtor::Phy::kCP), std::min(long(::gqtor::Phy::kCP), sh));
 }
 
@@ -1177,7 +1178,7 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 	// path inside the prefix; the constant phase turn it causes per carrier is taken out by the pilots.
 	// Measured 2026-12-05 (atmos residential: 2 paths 1 ms apart, 0.5 Hz): at 22-30 dB SL9 73-77% -> 100% and
 	// SL10 50-60% -> 97-100% of blocks; no change on AWGN. Half the prefix: GQTOR_TADV=N overrides (samples).
-	static const long adv = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
+	static const long adv = [] { const char *e = SIGNUM_KNOB("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
 	for (int b = 0; b < maxblocks; b++) {
 		if (pos + body > long(buf.size())) break;
 		const long w0 = std::max(0L, pos - adv);
@@ -1211,7 +1212,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 {
 	DecodedBurst r;
 	if (ids.empty()) return r;
-	static const bool prof = std::getenv("GQTOR_PROF") != nullptr;
+	static const bool prof = SIGNUM_KNOB("GQTOR_PROF") != nullptr;
 	const auto t0 = std::chrono::steady_clock::now();
 	int tries = 0;
 	// GQTOR_PROF: the look's time by stage (printed by the top-level call; nested calls add to it): lines (chirp
@@ -1223,7 +1224,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			std::fprintf(stderr, "[gqprof] auto %zu samp, %d decodes, %d blocks, id %d, %.1f ms; lines %.0f fsk %.0f cfo %.0f blank %.0f chirp %.0f dec %.0f; fsk grid %.0f acq %.0f dec %.0f; of %d reuse %.2f\n", len, n, int(r.blocks.size()), r.id,
 			             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(), a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], int(ofdm_first_hint()), ::gqtor::Mfsk::grid_reuse_stat());
 			a.fill(0.0); } } } rep{prof, t0, tries, buf_in.size(), r};
-	if (const char *dd = prof_depth() == 1 ? std::getenv("GQTOR_DUMPDIR") : nullptr) {    // testing: every buffer the decoder sees (not the nested calls'), for offline replay
+	if (const char *dd = prof_depth() == 1 ? SIGNUM_KNOB("GQTOR_DUMPDIR") : nullptr) {    // testing: every buffer the decoder sees (not the nested calls'), for offline replay
 		static std::atomic<int> dn{0};
 		char fn[256]; std::snprintf(fn, sizeof fn, "%s/buf%d-%03d.f32", dd, int(getpid()), dn++);
 		if (FILE *f = std::fopen(fn, "wb")) { std::fwrite(buf_in.data(), 4, buf_in.size(), f); std::fclose(f); }
@@ -1258,7 +1259,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				if (quiet(std::max(0L, o0 - 1024), o0)) M.add(raw0.data() + std::max(0L, o0 - 1024), std::min(1024L, o0));
 				const long t0 = std::max(s1, n0 - 1024);
 				if (t0 > s0 + 2 * fr.pre_n && quiet(t0, n0)) M.add(raw0.data() + t0, n0 - t0);
-				if (std::getenv("GQTOR_LCDBG")) std::fprintf(stderr, "[lcdbg] n %ld chirp %.2f at %ld, memory %d segs, %zu lines\n", n0, b0, o0, M.segs, M.lines(9600.0).size());
+				if (SIGNUM_KNOB("GQTOR_LCDBG")) std::fprintf(stderr, "[lcdbg] n %ld chirp %.2f at %ld, memory %d segs, %zu lines\n", n0, b0, o0, M.segs, M.lines(9600.0).size());
 			}
 			const std::vector<double> fl = M.lines(9600.0);
 			if (!fl.empty()) r.lines = cancel_known_lines(raw0.data(), n0, fl, 9600.0);
@@ -1271,7 +1272,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	if (any_fsk) {
 		// Each M-FSK candidate costs an acquisition over the whole buffer: at most GQTOR_MFSK_MAXIDS (default 6) of
 		// them, in the caller's order (most likely first).
-		static const int maxids = [] { const char *e = std::getenv("GQTOR_MFSK_MAXIDS"); return e ? std::max(1, std::atoi(e)) : 6; }();
+		static const int maxids = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_MAXIDS"); return e ? std::max(1, std::atoi(e)) : 6; }();
 		std::vector<int> fids, rest;
 		for (int id : ids) { const ModeDef *m = mode(id); if (m && is_fsk(*m)) { if (int(fids.size()) < maxids) fids.push_back(id); } else rest.push_back(id); }
 		// GQTOR_OFDM_FIRST (2026-12-13): the OFDM candidates first when the peer's last burst was OFDM (the station sets
@@ -1349,7 +1350,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 					const long fbody = fr.frame_body(id);
 					ScanPlan::E e; e.id = id; e.bl = pass == 0 && bl;
 					if (fbody > 0 && ncoded > 0 && long(fb.size()) >= fbody) {
-						static const int K = [] { const char *ev = std::getenv("GQTOR_MFSK_TOPK"); return ev ? std::max(1, std::atoi(ev)) : 3; }();
+						static const int K = [] { const char *ev = SIGNUM_KNOB("GQTOR_MFSK_TOPK"); return ev ? std::max(1, std::atoi(ev)) : 3; }();
 						const long gab = ::gqtor::Mfsk::abs_base(), gstep = phy.acq_step();
 						const long gfrom = gab == ::gqtor::Mfsk::kNoAbs ? 0 : ((-gab) % gstep + gstep) % gstep;
 						const ::gqtor::Mfsk::AcqGrid *g = nullptr;
@@ -1418,7 +1419,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	std::vector<std::pair<int, std::vector<double>>> fails0;
 	// GQTOR_DEAD_MEM (OffsetMemory::Dead): the tries an earlier look already made, and failed, on this same chirp
 	const int dmem = om && chirp_forced_off() < 0 ? OffsetMemory::dead_mem() : 0;
-	static const bool ddbg = std::getenv("GQTOR_DEADDBG") != nullptr;
+	static const bool ddbg = SIGNUM_KNOB("GQTOR_DEADDBG") != nullptr;
 	OffsetMemory::Dead dprev, dnow; bool have_dprev = false, dkeyed = false;
 	for (int round = 0; round < rounds; round++) {
 	if (round == 1) { raw0 = pre_cfo; shift_freq(raw0, om->value(), fr.fs); r.cfo = om->value(); r.blocks.clear(); }
@@ -1457,7 +1458,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	}
 	if ((best < chirp_min() || bestoff < 0) && !tfound) { r.consumed = std::max(0L, long(buf.size()) - (pre + minbody)); if (round + 1 < rounds) continue; return r; }
 	if (tfound && (best < chirp_min() || bestoff < 0)) { best = tbest; r.corr = tbest; }
-	static const long adv0 = [] { const char *e = std::getenv("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
+	static const long adv0 = [] { const char *e = SIGNUM_KNOB("GQTOR_TADV"); return e ? std::atol(e) : long(::gqtor::Phy::kCP / 2); }();
 	long adv = adv0;
 	const long start1 = bestoff >= 0 && best >= chirp_min() ? bestoff + pre : -1;
 	const long startT = tfound ? toff + long(trainR) * pre : -1;
@@ -1501,7 +1502,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// A/B on 66 paired links, 25 dB heavy static (cpm, par 3 minus off): noisy urban +347 ± 337, NVIS +642 ± 430,
 	// residential +3290 ± 1674; clean 14 dB -492 ± 426 (no clear change). Failed-look decode 2.1 -> 1.5 s median
 	// on noisy urban (build VM). Watch the Pi: GQTOR_PAR=1 if it reports CPU BUSY.
-	static const int par_n = [] { const char *e = std::getenv("GQTOR_PAR"); int n = e ? std::atoi(e) : 3;
+	static const int par_n = [] { const char *e = SIGNUM_KNOB("GQTOR_PAR"); int n = e ? std::atoi(e) : 3;
 		const int hw = int(std::thread::hardware_concurrency()); if (hw > 0) n = std::min(n, hw); return std::max(1, n); }();
 	// GQTOR_RHO_GATE=<rho> (2026-12-13, default 0.45, 0 = off): under static (the suppressor changed something), a candidate whose first
 	// block's pilot coherence (Phy::pilot_rho: the pilot rows only, plain demodulation, ~1 % of a decode) is under <rho>
@@ -1509,8 +1510,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// while most of the tries of a look that decodes nothing read 0.1-0.5. Not without static: fast flutter decodes at
 	// 0.06-0.4 (the common-gain tracking, gqtor_phy.hpp). The most likely rung (the first two candidates) on the suppressed audio is always decoded,
 	// and so is every BPSK rung: SL5 decodes at an Es/N0 near -5 dB, where the pilots' coherence is only ~0.2.
-	static const double rho_gate = [] { const char *e = std::getenv("GQTOR_RHO_GATE"); return e ? std::atof(e) : 0.45; }();
-	static const bool rho_log = std::getenv("GQTOR_RHO_LOG") != nullptr;
+	static const double rho_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_RHO_GATE"); return e ? std::atof(e) : 0.45; }();
+	static const bool rho_log = SIGNUM_KNOB("GQTOR_RHO_LOG") != nullptr;
 	auto gated = [&](size_t ci, int pass, int id, int P, const std::vector<float> &bf, long st, long bd) {
 		if (!(rho_gate > 0 || rho_log) || nblank <= 0 || (pass == 0 && ci < 2)) return false;
 		{ const ModeDef *md = mode(id); if (!md || md->bits < 2) return false; }   // BPSK (SL5, SL6): decodes near rho 0.2
@@ -1586,7 +1587,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			const float *gw = pass == 0 && nblank > 0 && gbuf.size() >= size_t(w0 + body) ? gbuf.data() + w0 : nullptr;
 			const float *xr = pass == 0 ? raw.data() + w0 : nullptr;   // the window before the suppressor (GQTOR_LSQ=3)
 			auto o = (b == 0 && have1[ci]) ? std::move(pre1[ci]) : fr.codec.decode(id, std::move(win), P, chase ? &prior : nullptr, chase, gw, xr); tries++;
-			{ static const bool bd = std::getenv("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f pass %d\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho, pass); }
+			{ static const bool bd = SIGNUM_KNOB("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f pass %d\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho, pass); }
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
 			// (and so must a block decoded only with an earlier copy: that copy may have been another frame)
@@ -1601,7 +1602,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			if (!good) {
 				// GQTOR_MISS: failed blocks in a row the most likely rung decodes past (default 2). A fade over the
 				// start of a burst (two SL8 blocks are 0.7 s) otherwise threw the whole burst away.
-				static const int kMiss = [] { const char *e = std::getenv("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
+				static const int kMiss = [] { const char *e = SIGNUM_KNOB("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
 				if (!lenient || ++miss >= kMiss) { failed_out = true; break; }
 				missed = true;
 				continue;

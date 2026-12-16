@@ -357,7 +357,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			if (rx_t_state_) { ack_phase_ = 0; rx_t_state_ = false; } else ack_phase_ ^= 1;
 			last_ack_cs_ = ack_phase_ ? p2arq::CS_Q : p2arq::CS_P; rx_fails_ = 0;
 			gqtor_switch_received();          // arm our GQTor receiver for the sender's imminent GQTor burst
-			static int drop_s = std::getenv("GQTOR_TEST_DROP_S") ? std::atoi(std::getenv("GQTOR_TEST_DROP_S")) : 0;   // test: the first n requests lost
+			static int drop_s = SIGNUM_KNOB("GQTOR_TEST_DROP_S") ? std::atoi(SIGNUM_KNOB("GQTOR_TEST_DROP_S")) : 0;   // test: the first n requests lost
 			if (drop_s > 0) { drop_s--; log("test: upgrade request (S) not sent"); return; }
 			send_cs(p2arq::CS_S, at);
 			return;

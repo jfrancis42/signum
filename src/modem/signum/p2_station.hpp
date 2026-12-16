@@ -477,7 +477,7 @@ public:
 	// GQTOR_ENTRY_LEVEL overrides (2..6). Both ends must match: the receiver's S at this level means "go to GQTor".
 	int gqtor_entry_level() const
 	{
-		static const int e = [] { const char *s = std::getenv("GQTOR_ENTRY_LEVEL"); int v = s && *s ? std::atoi(s) : 2; return v < 2 ? 2 : v > 6 ? 6 : v; }();
+		static const int e = [] { const char *s = SIGNUM_KNOB("GQTOR_ENTRY_LEVEL"); int v = s && *s ? std::atoi(s) : 2; return v < 2 ? 2 : v > 6 ? 6 : v; }();
 		return e;
 	}
 	bool gqtor_active() const { return gqtor_active_; }
@@ -511,7 +511,7 @@ public:
 	bool gqtor_qrt_confirmed_ = false;       // the peer acknowledged our QRT (teardown scheduled)
 	static constexpr uint8_t kGqQrtAckFlag = 0x80;   // byte 0 bit 7 of a kGqQrt frame: the QRT acknowledgement (survives the compact header as its "held range" bit)
 	static constexpr int kGqQrtCopies = 3;   // QRT / acknowledgement frames a burst at an OFDM rung (one short frame at an M-FSK floor rung)
-	static int gqtor_qrt_max_tries() { const char *e = std::getenv("GQTOR_QRT_TRIES"); const int v = e ? std::atoi(e) : 4; return v < 1 ? 1 : v > 10 ? 10 : v; }
+	static int gqtor_qrt_max_tries() { const char *e = SIGNUM_KNOB("GQTOR_QRT_TRIES"); const int v = e ? std::atoi(e) : 4; return v < 1 ? 1 : v > 10 ? 10 : v; }
 	// GQTor waveform state (used only when gqtor_active_; implemented in p2_station_gqtor.cpp)
 	signum::gqtor::Framer gqtor_fr_;        // TX framing (main thread)
 	signum::gqtor::Framer gqtor_rx_fr_;     // RX decode (worker thread only — no sharing with gqtor_fr_)
@@ -529,7 +529,7 @@ public:
 	int64_t gqtor_dead_chirp_ = -1;          // the latest chirp whose burst's first block was wholly in a look and decoded at no rung
 	// GQTOR_FRESH bits: 2 = a look at audio from before our last burst, 4 = a look at a dead burst, does not hold the reply
 	// timer while no live chirp has come since. 0 (default) = off; 6 = both (measured, not adopted).
-	static int gqtor_fresh_mode() { static const int m = [] { const char *e = std::getenv("GQTOR_FRESH"); return e ? std::atoi(e) : 0; }(); return m; }
+	static int gqtor_fresh_mode() { static const int m = [] { const char *e = SIGNUM_KNOB("GQTOR_FRESH"); return e ? std::atoi(e) : 0; }(); return m; }
 	// ARQ state (connected mode): piggybacked seq/ack, go-back-N sliding window (window 1 = stop-and-wait)
 	int gqtor_tx_base_ = 0;                  // seq of the oldest unacked frame (window base); chunk 0 of gqtor_tx_pending_
 	int gqtor_rx_next_ = 0;                  // frames delivered (for the log only: delivery is by stream offset)
@@ -661,8 +661,8 @@ public:
 	int gqtor_noack_run_ = 0;
 	int gqtor_heard_failed_run_ = 0;          // peer bursts heard (chirp) but not decoded, in a row (the late NAK)                // unacknowledged bursts in a row
 	// The first burst's data seconds (A/B: GQTOR_BURST_START; default kWindowBurstS), within 1 s .. gqtor_burst_max().
-	static double gqtor_burst_start() { static const double v = [] { const char *e = std::getenv("GQTOR_BURST_START"); const double x = e ? std::atof(e) : kWindowBurstS; return std::max(1.0, std::min(x, gqtor_burst_max())); }(); return v; }
-	static double gqtor_burst_max() { static const double m = [] { const char *e = std::getenv("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 20.0 ? 20.0 : v); }(); return m; }
+	static double gqtor_burst_start() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_START"); const double x = e ? std::atof(e) : kWindowBurstS; return std::max(1.0, std::min(x, gqtor_burst_max())); }(); return v; }
+	static double gqtor_burst_max() { static const double m = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 20.0 ? 20.0 : v); }(); return m; }
 	// A burst that lost data steps the length down 2 s (it went straight back to kWindowBurstS until 2026-12-06:
 	// with selective repeat, and the receiver decoding on past a lost block, a longer burst loses no more per
 	// block; it pays the fixed ack and turnaround less often, which on the robust rungs is half of each cycle).
@@ -683,7 +683,7 @@ public:
 	// GQTOR_CTRL=1 (2026-12-13, experimental, off): ONE model-based rung controller for the data sender in place of the
 	// advice-follow / probe / loss-cap / GOODPUT / floor-hold / watchdog-reset rules. See gqtor_ctrl_pick
 	// (p2_station_gqtor.cpp) and docs/md/gqtor.md "The rung controller".
-	static bool gqtor_ctrl_on() { static const bool on = [] { const char *e = std::getenv("GQTOR_CTRL"); return !e || std::atoi(e) != 0; }(); return on; }
+	static bool gqtor_ctrl_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_CTRL"); return !e || std::atoi(e) != 0; }(); return on; }
 	struct GqCtrl { double n = 0, ok = 0; int64_t at = 0; int fails = 0, again = 0; int64_t tried = 0; };   // per rung: replied bursts (decayed), their held fraction; failed probes, last probe
 	std::array<GqCtrl, 64> gqtor_ctrl_{};
 	double gqtor_ctrl_en_[2] = {0, 0}, gqtor_ctrl_ef_[2] = {0, 0};   // data bursts and those that drew no reply, per class (0 OFDM, 1 M-FSK), decayed
@@ -728,9 +728,9 @@ public:
 	// (GQTOR_ANS_REPEAT): how many are left, and a generation so a stale repeat timer does nothing.
 	std::shared_ptr<signum::gqtor::ChaseMemory> gqtor_scan_cm_;
 	int gqtor_ans_adv_ = -1, gqtor_ans_left_ = 0, gqtor_ans_gen_ = 0;
-	static int gq_call_mem() { static const int v = [] { const char *e = std::getenv("GQTOR_CALL_MEM"); return e ? std::atoi(e) : 0; }(); return v; }
-	static int gq_ans_repeat() { static const int v = [] { const char *e = std::getenv("GQTOR_ANS_REPEAT"); return e ? std::atoi(e) : 0; }(); return v; }
-	static int gq_call_tries() { static const int v = [] { const char *e = std::getenv("GQTOR_CALL_TRIES"); return e ? std::max(1, std::atoi(e)) : 4; }(); return v; }
+	static int gq_call_mem() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CALL_MEM"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int gq_ans_repeat() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_ANS_REPEAT"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int gq_call_tries() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CALL_TRIES"); return e ? std::max(1, std::atoi(e)) : 4; }(); return v; }
 	void gqtor_ans_repeat_tick(int gen);
 	std::function<bool(const std::vector<uint8_t> &, int)> gq_callframe_valid();   // a CALL/ANSWER frame's CRC     // EV_GQTOR_TX ref -11: the answering end's next repeated ANSWER
 	void gqtor_call_start();                 // place a direct GQTor call to remote_
@@ -745,7 +745,7 @@ public:
 	int64_t gqtor_scan_look_ = 0;            // the caller's last look for an ANSWER (it looks every 0.3 s)
 	void gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, int start_rung);
 	void connect_p1(const std::string &call);   // the P1 call (connect() without the GQTor decision)
-	static bool gqtor_auto() { static const bool on = std::getenv("GQTOR_NO_AUTODETECT") == nullptr; return on; }
+	static bool gqtor_auto() { static const bool on = SIGNUM_KNOB("GQTOR_NO_AUTODETECT") == nullptr; return on; }
 	std::string gqtor_plain_;                // host text not yet packed into gqtor_tx_pending_'s records (gqtor_stream.hpp)
 	signum::gqtor::TextTx gqtor_stx_;      // the link's deflate stream, send side
 	signum::gqtor::TextRx gqtor_srx_;      // ...and receive side
@@ -813,7 +813,7 @@ public:
 	int64_t gqtor_rung_trial_until_ = 0;     // while > n_: trial-decode {gqtor_mode_, gqtor_rung_alt_}
 	// Multi-block bursts at the M-FSK floor (GQTOR_MF_WINDOW, 2026-12-07). The receiver cannot hear a burst end there,
 	// so after a FULL data block it holds its reply until the next block slot has passed (or W_mf blocks came).
-	static int gq_mf_window() { static const int w = [] { const char *e = std::getenv("GQTOR_MF_WINDOW"); const int v = e ? std::atoi(e) : 3; return v < 1 ? 1 : v > 8 ? 8 : v; }(); return w; }
+	static int gq_mf_window() { static const int w = [] { const char *e = SIGNUM_KNOB("GQTOR_MF_WINDOW"); const int v = e ? std::atoi(e) : 3; return v < 1 ? 1 : v > 8 ? 8 : v; }(); return w; }
 	bool gqtor_mf_owe_ = false;              // a reply is owed, held for more blocks of the peer's burst
 	int gqtor_mf_held_ = 0;                  // blocks of the peer's burst decoded since the hold began
 	int64_t gqtor_mf_hold_until_ = 0;        // the hold's safety deadline (absolute sample)
@@ -837,7 +837,7 @@ public:
 	// call never goes slower than the caller allows; GQMin 6 (no M-FSK rungs): SL5, as with GQTOR_MFSK=0.
 	int gq_call_rung() const
 	{
-		static const int env = [] { const char *e = std::getenv("GQTOR_CALL_RUNG"); return e ? std::atoi(e) : 0; }();
+		static const int env = [] { const char *e = SIGNUM_KNOB("GQTOR_CALL_RUNG"); return e ? std::atoi(e) : 0; }();
 		if (env) return env;
 		if (!signum::gqtor::mfsk_on() || cfg_.gqtor_min >= signum::gqtor::kGqMinNone) return 3;
 		return signum::gqtor::kMfFirstId + std::max(1, cfg_.gqtor_min) - 1 + signum::gqtor::kFskCallOff;
@@ -847,7 +847,7 @@ public:
 	std::vector<int> gq_scan_ids() const
 	{
 		std::vector<int> v;
-		if (signum::gqtor::mfsk_on() && !std::getenv("GQTOR_CALL_RUNG"))
+		if (signum::gqtor::mfsk_on() && !SIGNUM_KNOB("GQTOR_CALL_RUNG"))
 			for (int m = std::max(1, cfg_.gqtor_min); m <= signum::gqtor::kMfRungs; m++) v.push_back(signum::gqtor::kMfFirstId + m - 1 + signum::gqtor::kFskCallOff);
 		if (std::find(v.begin(), v.end(), gq_call_rung()) == v.end()) v.push_back(gq_call_rung());
 		if (std::find(v.begin(), v.end(), 3) == v.end()) v.push_back(3);
@@ -926,7 +926,7 @@ public:
 			// over 10th percentile), between 1.5x (a steady noise floor, as before) and 3x (an OFDM burst 6 dB over
 			// the noise still reads busy). GQTOR_CS_RATIO=<x>: a fixed ratio.
 			double thr = 1.5;
-			{ static const double fixed = [] { const char *e = std::getenv("GQTOR_CS_RATIO"); return e ? std::atof(e) : 0.0; }();
+			{ static const double fixed = [] { const char *e = SIGNUM_KNOB("GQTOR_CS_RATIO"); return e ? std::atof(e) : 0.0; }();
 			  if (fixed > 0) thr = fixed;
 			  else if (gqtor_qchunks_.size() >= 20) {
 				  std::vector<double> v(gqtor_qchunks_.begin(), gqtor_qchunks_.end());
@@ -943,7 +943,7 @@ public:
 			// keepalive never goes (bench, FT-817 after a nearby IC-7300's bursts: the noise between bursts moved
 			// 5x, the floor sat 3 dB under it, both ends silent until the idle timeout). Busy for longer than any
 			// burst the peer can send is not the peer: re-read the floor from now. GQTOR_CS_STALE=0: off.
-			static const bool stale_on = [] { const char *e = std::getenv("GQTOR_CS_STALE"); return !e || std::atoi(e) != 0; }();
+			static const bool stale_on = [] { const char *e = SIGNUM_KNOB("GQTOR_CS_STALE"); return !e || std::atoi(e) != 0; }();
 			if (!busy) gqtor_busy_since_ = 0;
 			else if (stale_on) {
 				if (gqtor_busy_since_ == 0) gqtor_busy_since_ = n_;
@@ -981,9 +981,9 @@ public:
 		// gqtor_arq_tx will not stack a burst behind it, and the reply is dropped; our burst's reply timer recovers.
 		// (Keeping it and sending it when our burst ends was measured on 2026-12-11 and not adopted: in nearly every
 		// case our burst on the air already carried the same ack.) GQTOR_RXDBG logs every case.
-		{ static const bool rxdbg = std::getenv("GQTOR_RXDBG") != nullptr;
-		  if (rxdbg && gqtor_on_air() && !std::getenv("GQTOR_STACK")) log("[gqtor] owed: a reply decided while our burst is on the air (ack " + std::to_string(gqtor_rx_off_) + ", our burst carried " + std::to_string(gqtor_tx_ack_) + (gqtor_tx_data_ ? ", data" : ", ack only") + ")"); }
-		static const bool rdbg = std::getenv("GQTOR_RXDBG") != nullptr;
+		{ static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
+		  if (rxdbg && gqtor_on_air() && !SIGNUM_KNOB("GQTOR_STACK")) log("[gqtor] owed: a reply decided while our burst is on the air (ack " + std::to_string(gqtor_rx_off_) + ", our burst carried " + std::to_string(gqtor_tx_ack_) + (gqtor_tx_data_ ? ", data" : ", ack only") + ")"); }
+		static const bool rdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 		if (rdbg) log("[gqtor] rxdbg: reply_or_defer" + std::string(chirp_recheck ? " (chirp recheck)" : "") + " rem " + std::to_string(gqtor_peer_burst_end_ != 0 && n_ < gqtor_peer_burst_end_ + samples(0.05)) + " hold " + std::to_string(gqtor_chirp_hold_at_ >= 0) + " defers " + std::to_string(gqtor_cs_defer_));
 		// the peer's burst still has blocks to come (kBurstRemCap): its end was heard early (a fade, a static crash).
 		// Reply when it ends, not into it.
@@ -997,7 +997,7 @@ public:
 		// keyed into the peer's next burst, after its reply timer ran out). Hold until a look has read past the chirp:
 		// the reply decided there replaces this one. At most the longest burst + 1 s (a false chirp).
 		// GQTOR_CHIRP_HOLD=0: off.
-		{ static const bool on = [] { const char *e = std::getenv("GQTOR_CHIRP_HOLD"); return !e || std::atoi(e) != 0; }();
+		{ static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_CHIRP_HOLD"); return !e || std::atoi(e) != 0; }();
 		  // The hold re-checks on its own event (-8): a reply from the look that read the chirp is sent; the held one,
 		  // re-checked after that look, is dropped.
 		  if (on && gqtor_estab_) {
@@ -1342,7 +1342,7 @@ private:
 	{
 		if (infos.empty() || id <= 0 || id >= 128) return 0;
 		const int64_t len = int64_t(gqtor_fr_.pre_len(id)) + int64_t(infos.size()) * int64_t(gqtor_fr_.frame_body(id, pilotP));
-		static const bool async_on = [] { const char *e = std::getenv("GQTOR_TX_ASYNC"); return !e || std::atoi(e) != 0; }();
+		static const bool async_on = [] { const char *e = SIGNUM_KNOB("GQTOR_TX_ASYNC"); return !e || std::atoi(e) != 0; }();
 		if (!cfg_.realtime || !async_on || len <= 0 || pool_.size() == 0) {
 			tb.audio = gqtor_fr_.make_tx_multi(id, infos, pilotP);
 			signum::gqtor::scale_to_peak(tb.audio);

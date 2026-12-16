@@ -12,6 +12,7 @@
 //  - xcorr_block: the chirp's correlation at a block of offsets by overlap-save, one FFT pair per block.
 // Results match the old code to rounding (tests/gqtor_fastdsp_test). GQTOR_FASTDSP=0: the old code paths.
 #pragma once
+#include "knobs.hpp"
 #include <cmath>
 #include <complex>
 #include <cstdlib>
@@ -21,7 +22,7 @@
 
 namespace signum { namespace gqtor {
 
-inline bool fastdsp_on() { static const bool v = [] { const char *e = std::getenv("GQTOR_FASTDSP"); return !e || std::atoi(e) != 0; }(); return v; }
+inline bool fastdsp_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_FASTDSP"); return !e || std::atoi(e) != 0; }(); return v; }
 
 using cdd = std::complex<double>;
 

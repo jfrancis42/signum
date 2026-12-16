@@ -7,6 +7,7 @@
 // decode reconstruct the identical grid layout from (nsym, nc, pilot-period), so no side metadata is
 // passed. Channel application is left to the caller (channel.hpp / hfsim). Git-excluded (/wip/).
 #pragma once
+#include "knobs.hpp"
 #include <algorithm>
 #include <complex>
 #include <vector>
@@ -52,7 +53,7 @@ struct Phy {
 		}
 		cd map(const uint8_t *bits) const { return cd(demap_axis(bits, hi, ampI), demap_axis(bits + hi, hq, ampQ)); }
 		// GQTOR_LOGMAP=1: the exact per-axis bit LLR (log-sum-exp over the axis' levels) instead of max-log
-		static int &logmap_ref() { static int v = [] { const char *e = std::getenv("GQTOR_LOGMAP"); return e ? std::atoi(e) : 0; }(); return v; }
+		static int &logmap_ref() { static int v = [] { const char *e = SIGNUM_KNOB("GQTOR_LOGMAP"); return e ? std::atoi(e) : 0; }(); return v; }
 		static bool logmap() { return logmap_ref() != 0; }
 		static void axis_llr(double r, double rel, double *out, int nbits, const std::vector<double> &amp,
 		                     const std::vector<std::vector<uint8_t>> &gb) {
@@ -201,7 +202,7 @@ struct Phy {
 	}
 	double clip_level() const
 	{
-		static const double env = [] { const char *e = std::getenv("GQTOR_CLIP"); return e ? std::atof(e) : -1.0; }();
+		static const double env = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIP"); return e ? std::atof(e) : -1.0; }();
 		return nc < 8 ? 0.0 : env >= 0 ? env : clip_db;
 	}
 
@@ -335,7 +336,7 @@ struct Phy {
 	int reconstruct_rows(const std::vector<float> &y, const float *gw, int np, const std::vector<std::vector<cd>> &w,
 	                     std::vector<std::vector<cd>> &z, std::vector<std::vector<double>> &lsqf, int mode) const
 	{
-		static const int iters = [] { const char *e = std::getenv("GQTOR_LSQ_IT"); return e ? std::max(1, std::atoi(e)) : 3; }();
+		static const int iters = [] { const char *e = SIGNUM_KNOB("GQTOR_LSQ_IT"); return e ? std::max(1, std::atoi(e)) : 3; }();
 		int changed = 0;
 		std::vector<int> idxs; std::vector<double> rr;
 		for (int p = 0; p < np; p++) {
@@ -387,7 +388,7 @@ struct Phy {
 	int reconstruct_iter(const float *x, size_t n, const float *gw, int np, const std::vector<std::vector<cd>> &w,
 	                     std::vector<std::vector<cd>> &z, std::vector<std::vector<double>> &lsqf) const
 	{
-		static const int iters = [] { const char *e = std::getenv("GQTOR_LSQ_IT"); return e ? std::max(1, std::atoi(e)) : 3; }();
+		static const int iters = [] { const char *e = SIGNUM_KNOB("GQTOR_LSQ_IT"); return e ? std::max(1, std::atoi(e)) : 3; }();
 		if (n < size_t(np) * size_t(kStride)) return 0;
 		std::vector<std::vector<cd>> zx(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));   // plain demod of x
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
@@ -401,7 +402,7 @@ struct Phy {
 		// only) is over 8 robust sigmas (GQTOR_LSQ_INIT=k; 0 = off). Without it the first fit, on residuals where every
 		// crash still leaks into its neighbours, settled on a worse point: NVIS static at 35 dB PEP, 20.6 dB SINR -> 25.5 dB.
 		{
-			static const double kinit = [] { const char *e2 = std::getenv("GQTOR_LSQ_INIT"); return e2 ? std::atof(e2) : 8.0; }();
+			static const double kinit = [] { const char *e2 = SIGNUM_KNOB("GQTOR_LSQ_INIT"); return e2 ? std::atof(e2) : 8.0; }();
 			if (kinit > 0) {
 				for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
 					const int idx = p * kStride + kCP + i; double s = 0;
@@ -458,8 +459,8 @@ struct Phy {
 				v0 = std::max(s0e / std::max(double(nb) - w1, 1e-9), 1e-12);
 				if (v1 < 4.0 * v0) { imp = false; break; }
 			}
-			{ static const bool dbg = std::getenv("GQTOR_LSQ_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[lsq3] it %d imp %d q %.4f v1/v0 %.1f v0 %.4g\n", it, int(imp), q, v1 / v0, v0); }
-			static const double kq = [] { const char *e2 = std::getenv("GQTOR_LSQ_Q"); return e2 ? std::atof(e2) : 0.05; }();
+			{ static const bool dbg = SIGNUM_KNOB("GQTOR_LSQ_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[lsq3] it %d imp %d q %.4f v1/v0 %.1f v0 %.4g\n", it, int(imp), q, v1 / v0, v0); }
+			static const double kq = [] { const char *e2 = SIGNUM_KNOB("GQTOR_LSQ_Q"); return e2 ? std::atof(e2) : 0.05; }();
 			if (!imp || q < 2e-3 || q * v1 / v0 < kq) {
 				if (it == 0 && !gw) return 0;                         // no static in this block
 				std::fill(r.begin(), r.end(), 0.0);                   // the suppressor's find was not static: plain demod
@@ -467,7 +468,7 @@ struct Phy {
 			}
 			found = true;
 			r = rp;
-			{ static const double hard = [] { const char *e2 = std::getenv("GQTOR_LSQ_HARD"); return e2 ? std::atof(e2) : 0.0; }();
+			{ static const double hard = [] { const char *e2 = SIGNUM_KNOB("GQTOR_LSQ_HARD"); return e2 ? std::atof(e2) : 0.0; }();
 			  if (hard > 0) for (double &v : r) v = v > hard ? 1.0 : 0.0; }
 		}
 		if (!found && !gw) return 0;
@@ -511,14 +512,14 @@ struct Phy {
 	// GQTOR_CE_NFB (hiphy2, 2026-12-14): where CE's per-carrier noise (GQTOR_CE_NOISE) is used besides the CE decode
 	// itself. 2 = also in the two-pilot interpolation decode after a failed CE block and when CE declined (a fast
 	// fade), as of 63f50d2; 1 = only when CE declined; 0 = only in the CE decode.
-	static int ce_nfb() { static const int v = [] { const char *e = std::getenv("GQTOR_CE_NFB"); return e ? std::atoi(e) : 2; }(); return v; }
+	static int ce_nfb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_NFB"); return e ? std::atoi(e) : 2; }(); return v; }
 	// GQTOR_CE_SNRI=1 (hiphy2, 2026-12-14; ON by default since 2026-12-15, =0 off): a block decoded with the CE estimate reports its SNR (the rung advice's
 	// input) measured through the two-pilot interpolation estimate, the receiver the advice tables were calibrated
 	// with. Measured through CE the readings moved with the estimate, not the channel (burst decoder, 2026-12-14): the
 	// BPSK frames (SL5 and the short ACK) read 3-4 dB LOWER on NVIS and noisy urban at the same decode rate, 16-QAM
 	// (SL8, SL9) ~0.5 dB higher. The low ack reading kept the static hold (GQTOR_STATIC_HOLD, 4 dB) from holding,
 	// and the low SL5 reading advised the link down: the CE links lost 37-49 % on NVIS / noisy urban (hiphy run HR).
-	static bool ce_snri() { static const bool v = [] { const char *e = std::getenv("GQTOR_CE_SNRI"); return !e || std::atoi(e) != 0; }(); return v; }
+	static bool ce_snri() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_SNRI"); return !e || std::atoi(e) != 0; }(); return v; }
 	// GQTOR_CE=1 (hiphy, 2026-12-13; ON by default since 2026-12-15, =0 off): a two-dimensional LMMSE channel estimate from the pilot rows, in place of the
 	// two-pilot linear interpolation. Frequency: each pilot row is smoothed across the carriers with the correlation of
 	// a uniform delay profile over the window that holds the channel's energy (found from the block's pilots: a
@@ -533,9 +534,9 @@ struct Phy {
 	{
 		const int npl = int(ppos.size());
 		if (npl < 2 || nc < 8) return false;
-		static const double dfac = [] { const char *e = std::getenv("GQTOR_CE_DT"); return e ? std::atof(e) : 6.0; }();   // delay-window threshold over the floor
-		static const double tmin = [] { const char *e = std::getenv("GQTOR_CE_TMIN"); return e ? std::atof(e) : 1.0; }();  // ms
-		static const double tmarg = [] { const char *e = std::getenv("GQTOR_CE_TMARG"); return e ? std::atof(e) : 0.5; }(); // ms each side
+		static const double dfac = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_DT"); return e ? std::atof(e) : 6.0; }();   // delay-window threshold over the floor
+		static const double tmin = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_TMIN"); return e ? std::atof(e) : 1.0; }();  // ms
+		static const double tmarg = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_TMARG"); return e ? std::atof(e) : 0.5; }(); // ms each side
 		double tc, T;
 		{ std::vector<std::vector<cd>> zp; for (int pp : ppos) zp.push_back(z[size_t(pp)]); delay_arc(zp, tc, T, dfac, tmin, tmarg); }
 		tc *= 1e-3; const double Ts = T * 1e-3;
@@ -607,7 +608,7 @@ struct Phy {
 		if (r1out) *r1out = r1;
 		// a fast fade (pilot rows a pilot spacing apart agree less than GQTOR_CE_RMIN): the two-pilot interpolation
 		// does better than the Gaussian time model there (polar flutter, normal pilot spacing), so leave it to that
-		static const double rmin = [] { const char *e = std::getenv("GQTOR_CE_RMIN"); return e ? std::atof(e) : 0.6; }();
+		static const double rmin = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_RMIN"); return e ? std::atof(e) : 0.6; }();
 		if (r1 < rmin) return false;
 		const double lr1 = std::log(r1);
 		auto rt = [&](double drow) { const double x = drow / D; return std::exp(lr1 * x * x); };
@@ -628,7 +629,7 @@ struct Phy {
 			mse[size_t(p)] = std::max(0.0, Ph * (1.0 - rw));
 			for (int k = 0; k < nc; k++) { cd a = 0; for (int i = 0; i < npl; i++) a += w[size_t(i)] * zs[size_t(i)][size_t(k)]; h[size_t(p)][size_t(k)] = a; }
 		}
-		{ static const bool dbg = std::getenv("GQTOR_CE_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[ce] T %.2f ms tc %.2f ms s2 %.4g s2s %.4g Ph %.4g r1 %.4f mse_mid %.4g\n", T, tc * 1e3, s2, s2s, Ph, r1, mse[size_t(np / 2)]); }
+		{ static const bool dbg = SIGNUM_KNOB("GQTOR_CE_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[ce] T %.2f ms tc %.2f ms s2 %.4g s2s %.4g Ph %.4g r1 %.4f mse_mid %.4g\n", T, tc * 1e3, s2, s2s, Ph, r1, mse[size_t(np / 2)]); }
 		return true;
 	}
 
@@ -676,10 +677,10 @@ struct Phy {
 		std::vector<std::vector<double>> lsqf;
 		int lsq_rows = 0;
 		{
-			static const int lsq = [] { const char *e = std::getenv("GQTOR_LSQ"); return e ? std::atoi(e) : 3; }();
+			static const int lsq = [] { const char *e = SIGNUM_KNOB("GQTOR_LSQ"); return e ? std::atoi(e) : 3; }();
 			// GQTOR_LSQ_MINBITS (default 2): only rungs of at least that many bits a symbol. On the BPSK rungs (SL5, SL6)
 			// it gained nothing in single bursts under static and cost ~2.5x the decode time (the link lives there).
-			static const int minbits = [] { const char *e = std::getenv("GQTOR_LSQ_MINBITS"); return e ? std::atoi(e) : 2; }();
+			static const int minbits = [] { const char *e = SIGNUM_KNOB("GQTOR_LSQ_MINBITS"); return e ? std::atoi(e) : 2; }();
 			if (q.b >= minbits && ((lsq == 1 || lsq == 2) ? gw != nullptr : (lsq == 3 && xr != nullptr))) {
 				std::vector<std::vector<double>> f(size_t(np), std::vector<double>(size_t(nc), 1.0));
 				const int ch = lsq == 3 ? reconstruct_iter(xr, y.size(), gw, np, w, z, f) : reconstruct_rows(y, gw, np, w, z, f, lsq);
@@ -745,13 +746,13 @@ struct Phy {
 				// blocks with it, 85 % without). Pure noise sums like a random walk, |acc| ~ sqrt(e2); a real drift
 				// sums coherently, ~30x that on a clean fast rung. GQTOR_CPE_SIG=x: applied only above x times the random walk
 				// (default 0 = always, as before: a 3x gate did not help, the burst offset estimate is the bigger error).
-				static const double sig = [] { const char *e = std::getenv("GQTOR_CPE_SIG"); return e ? std::atof(e) : 0.0; }();   // 0 = off: under study
+				static const double sig = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_SIG"); return e ? std::atof(e) : 0.0; }();   // 0 = off: under study
 				// GQTOR_CPE_MAX=r (hiphy 2026-12-13; 0 = off, as before): only a slope of at most r radians per pilot gap.
 				// What is left of the radios' offset after cfo_fix is ~0.1 Hz, 0.05 rad a gap; a fast fade (polar flutter,
 				// 5 Hz) makes the pilot products point anywhere, and the "slope" then turned rows by up to pi a gap, which
 				// the two-pilot interpolation cannot follow: SL7 on flutter at 12 dB PEP decoded 4 of 30 blocks, 22 without
 				// the turn (the same as with the true noise).
-				static const double cmax = [] { const char *e = std::getenv("GQTOR_CPE_MAX"); return e ? std::atof(e) : 0.0; }();
+				static const double cmax = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_MAX"); return e ? std::atof(e) : 0.0; }();
 				if (std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
 					const double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
 					for (int p = 0; p < np; p++) { const cd r = std::polar(1.0, -slope * double(p)); for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= r; }
@@ -878,13 +879,13 @@ struct Phy {
 		// GQTOR_LSQ=3 (see there: the pair +8.7 % over 30 paired impaired runs; alone it was +3.4 %, not significant).
 		// GQTOR_CE (hiphy 2026-12-13; default 1 since 2026-12-15): 1 = decode first with the LMMSE estimate (ce_lmmse), then the block average;
 		// 2 = LMMSE, then the interpolation, then the average; 0 = interpolation, then the average (as before).
-		static const int ce_mode = [] { const char *e = std::getenv("GQTOR_CE"); return e ? std::atoi(e) : 1; }();
+		static const int ce_mode = [] { const char *e = SIGNUM_KNOB("GQTOR_CE"); return e ? std::atoi(e) : 1; }();
 		bool use_ce = false; std::vector<double> hmse, sig2k_ce;
 		std::vector<std::vector<cd>> hce;
 		double ce_r1 = 1.0;      // the CE's time coherence (a pilot spacing apart)
 		bool ce_noise = false;   // sig2k_ce holds the frequency-residual noise (GQTOR_CE_NOISE, default on with CE)
 		auto do_ce = [&] {
-			static const bool cen = [] { const char *e = std::getenv("GQTOR_CE_NOISE"); return !e || std::atoi(e) != 0; }();
+			static const bool cen = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_NOISE"); return !e || std::atoi(e) != 0; }();
 			double s2n = 0; std::vector<double> nkv;
 			const bool ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
 			if (cen && nkv.size() == size_t(nc)) { sig2k_ce = nkv; ce_noise = true; }   // also for the interpolation (fast fades)
@@ -968,7 +969,7 @@ struct Phy {
 		// by how much of it the estimation noise alone would make (no real variation: nothing applied), and the block's
 		// mean data-row gain is taken out with it. Decoded first with the correction; if LDPC fails, the uncorrected
 		// rows are decoded as before (an extra decode only on a failure).
-		static const int ddrow = [] { const char *e = std::getenv("GQTOR_DDROW"); return e ? std::atoi(e) : 0; }();
+		static const int ddrow = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW"); return e ? std::atoi(e) : 0; }();
 		std::vector<std::vector<cd>> z_nodd;
 		auto dd_rows = [&]() -> bool {
 			if (!ddrow || G || nc < 8 || (hinterp && hgrid.size() != size_t(np))) return false;
@@ -979,8 +980,8 @@ struct Phy {
 			{
 				double hp = 0; for (int k = 0; k < nc; k++) hp += std::norm(havg[size_t(k)]); hp /= double(nc);
 				const double psnr = 10.0 * std::log10(hp / sigma2 + 1e-30);
-				static const double base = [] { const char *e = std::getenv("GQTOR_DDROW_MIN"); return e ? std::atof(e) : 8.0; }();
-				static const double step = [] { const char *e = std::getenv("GQTOR_DDROW_STEP"); return e ? std::atof(e) : 3.0; }();
+				static const double base = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_MIN"); return e ? std::atof(e) : 8.0; }();
+				static const double step = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_STEP"); return e ? std::atof(e) : 3.0; }();
 				if (psnr < base + step * double(q.b - 1)) return false;
 			}
 			std::vector<char> isp(size_t(np), 0); for (int pp : ppos) isp[size_t(pp)] = 1;
@@ -1003,7 +1004,7 @@ struct Phy {
 			for (int p = 0; p < np; p++) if (!isp[size_t(p)] && den[size_t(p)] > 0) { vobs += std::norm(g[size_t(p)] - gm); vest += ve[size_t(p)]; }
 			vobs /= double(n - 1); vest /= double(n);
 			const double w = vobs > 0 ? std::max(0.0, vobs - vest) / vobs : 0.0;
-			{ static const bool dbg = std::getenv("GQTOR_DDROW_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[ddrow] rows %d |gm| %.3f arg %.3f sd %.3f est-sd %.3f w %.2f\n", n, std::abs(gm), std::arg(gm), std::sqrt(vobs), std::sqrt(vest), w); }
+			{ static const bool dbg = SIGNUM_KNOB("GQTOR_DDROW_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[ddrow] rows %d |gm| %.3f arg %.3f sd %.3f est-sd %.3f w %.2f\n", n, std::abs(gm), std::arg(gm), std::sqrt(vobs), std::sqrt(vest), w); }
 			if (w <= 0 || std::abs(gm) < 0.5 || std::abs(gm) > 2.0) return false;
 			z_nodd = z;
 			for (int p = 0; p < np; p++) {
@@ -1022,12 +1023,12 @@ struct Phy {
 		// low-peak pilot rows differently), so the soft bits were overconfident, and unevenly so across carriers. The
 		// decoder is normalised min-sum (blind to one common scale), so what this changes is the weighting between
 		// carriers. Only where the hard decisions are reliable (the DDROW gate); shrunk toward the median carrier.
-		static const int dnoise = [] { const char *e = std::getenv("GQTOR_DNOISE"); return e ? std::atoi(e) : 0; }();
+		static const int dnoise = [] { const char *e = SIGNUM_KNOB("GQTOR_DNOISE"); return e ? std::atoi(e) : 0; }();
 		std::vector<double> sig2k_nodn;
 		if (dnoise && !G && nc >= 8 && (!hinterp || hgrid.size() == size_t(np))) {
 			double hp = 0; for (int k = 0; k < nc; k++) hp += std::norm(havg[size_t(k)]); hp /= double(nc);
-			static const double base = [] { const char *e = std::getenv("GQTOR_DDROW_MIN"); return e ? std::atof(e) : 8.0; }();
-			static const double step = [] { const char *e = std::getenv("GQTOR_DDROW_STEP"); return e ? std::atof(e) : 3.0; }();
+			static const double base = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_MIN"); return e ? std::atof(e) : 8.0; }();
+			static const double step = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_STEP"); return e ? std::atof(e) : 3.0; }();
 			if (10.0 * std::log10(hp / sigma2 + 1e-30) >= base + step * double(q.b - 1)) {
 				std::vector<double> nk(size_t(nc), 0.0); std::vector<int> ck(size_t(nc), 0);
 				for (int s = 0; s < nsym; s++) {
@@ -1066,8 +1067,8 @@ struct Phy {
 		// was far (a codeword's share of failed checks over GQTOR_CE_GATE, 0.35): it rescued none of those blocks.
 		// =3 (the DEFAULT since 2026-12-15, =0 never skips): skips it when the CE attempt's own failure was far (a
 		// wrong rung candidate, a block far below its rung): every one of those blocks came back (77, 65).
-		static const int ce_noavg = [] { const char *e = std::getenv("GQTOR_CE_NOAVG"); return e ? std::atoi(e) : 3; }();
-		static const double ce_gate = [] { const char *e = std::getenv("GQTOR_CE_GATE"); return e ? std::atof(e) : 0.35; }();
+		static const int ce_noavg = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_NOAVG"); return e ? std::atoi(e) : 3; }();
+		static const double ce_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_GATE"); return e ? std::atof(e) : 0.35; }();
 		auto came_near = [&](const Multi &mm) {
 			if (int(mm.hard.size()) < ncoded) return false;
 			std::vector<uint8_t> cwb(size_t(code.n));
@@ -1100,7 +1101,7 @@ struct Phy {
 			// urban) takes the LMMSE off the channel, and SL5 bursts there decoded 20 % of blocks without this step
 			// against 100 % with it (and without CE). GQTOR_CE_IR=<r> keeps the old CE=1 behaviour (the interpolation
 			// only when the pilot coherence is under r), for A/B.
-			static const double ce_ir = [] { const char *e = std::getenv("GQTOR_CE_IR"); return e ? std::atof(e) : 2.0; }();
+			static const double ce_ir = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_IR"); return e ? std::atof(e) : 2.0; }();
 			if (!r.ok && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
 		} else { l0 = run(hinterp); r = decode_all(l0); }       // interp if enabled (fading + clean)
 		if (hinterp && !r.ok && !(G && G->h) && !(ce_tried && (ce_noavg == 1 || (ce_noavg == 2 && !came_near(r)) || (ce_noavg == 3 && !ce_near)))) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
@@ -1116,10 +1117,10 @@ struct Phy {
 		// got (clipped minus ideal point) is taken off the received cell through the channel estimate, and the block is
 		// decoded again; N rounds, each from the newest decisions. Decision-aided clipping-noise cancellation is an old
 		// idea (Tellado's book; Chen and Haimovich, 2003); the implementation is our own. Receiver only.
-		static const int cnc = [] { const char *e = std::getenv("GQTOR_CNC"); return e ? std::atoi(e) : 0; }();
+		static const int cnc = [] { const char *e = SIGNUM_KNOB("GQTOR_CNC"); return e ? std::atoi(e) : 0; }();
 		// Only for a block that came near (GQTOR_CNC_GATE: every codeword's share of failed checks under 0.35; noise, a
 		// window past a burst's end or the wrong rung leaves about half): the extra decodes cost CPU only where they can win.
-		static const double cnc_gate = [] { const char *e = std::getenv("GQTOR_CNC_GATE"); return e ? std::atof(e) : 0.35; }();
+		static const double cnc_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_CNC_GATE"); return e ? std::atof(e) : 0.35; }();
 		auto near = [&](const Multi &mm) {
 			if (int(mm.hard.size()) < ncoded) return false;
 			std::vector<uint8_t> cwb(size_t(code.n));
@@ -1131,7 +1132,7 @@ struct Phy {
 		};
 		// GQTOR_CNC_MINBITS=b (hiphy2, 2026-12-14; default 0 = every clipped rung): only rungs of at least b bits a
 		// symbol (6 = the 64/256-QAM rungs that GQTOR_CLIPHI clips), so the high-rung package leaves SL5-SL9 alone.
-		static const int cnc_minb = [] { const char *e = std::getenv("GQTOR_CNC_MINBITS"); return e ? std::atoi(e) : 0; }();
+		static const int cnc_minb = [] { const char *e = SIGNUM_KNOB("GQTOR_CNC_MINBITS"); return e ? std::atoi(e) : 0; }();
 		if (!r.ok && cnc > 0 && q.b >= cnc_minb && clip_level() > 0 && !G && near(r)) {
 			const bool ce_avail = !hce.empty();
 			if (ce_avail) { std::swap(hgrid, hce); use_ce = true; }   // the CE estimate when there is one, else the interpolation
@@ -1221,7 +1222,7 @@ struct Phy {
 			// GQTOR_DDROW_SNR=0 (radio model, 2026-12-15): with GQTOR_DDROW, read the SNR on the rows as received (the
 			// row correction helps the decode only): with it the reading rose ~2 dB on the radio model and the rung
 			// advice then sent bursts at a 16-QAM 3/4 rung that the corrected decode could not carry. Default 1 (as before).
-			static const int dd_snr = [] { const char *e = std::getenv("GQTOR_DDROW_SNR"); return e ? std::atoi(e) : 1; }();
+			static const int dd_snr = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_SNR"); return e ? std::atoi(e) : 1; }();
 			const std::vector<std::vector<cd>> &zs = (dd_snr == 0 && dd_on && !z_nodd.empty()) ? z_nodd : z;
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }

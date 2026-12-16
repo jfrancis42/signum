@@ -13,7 +13,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   from the P1, P2 and P3 code (206), the unproto receivers (10) and the audio and PTT code (4), so most of the
   protocol code has one path instead of two or three. The default behaviour is unchanged: two stations in lockstep
   through a seeded channel (P1, P2, P3 and unproto; clean, noisy, faded and off-frequency) send and receive
-  the same samples, text and log lines as before, and the test suite passes as before. A switch set in an
+  the same samples, text and log lines as before, and the test suite gives the same results as before. A switch set in an
   old script now has no effect. Kept: tuning values, the switches the test suite uses (including its checks
   that the old behaviour still fails a regression test), and debug output. The GQTor switches are next.
 - **`signum --list-knobs`** prints every environment variable Signum still reads (496: tuning values, test

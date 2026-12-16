@@ -1228,14 +1228,19 @@ struct Phy {
 					zref[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 			}
 			std::vector<double> es; es.reserve(size_t(nsym));
+			// GQTOR_DDROW_SNR=0 (radio model, 2026-12-15): with GQTOR_DDROW, read the SNR on the rows as received (the
+			// row correction helps the decode only): with it the reading rose ~2 dB on the radio model and the rung
+			// advice then sent bursts at a 16-QAM 3/4 rung that the corrected decode could not carry. Default 1 (as before).
+			static const int dd_snr = [] { const char *e = std::getenv("GQTOR_DDROW_SNR"); return e ? std::atoi(e) : 1; }();
+			const std::vector<std::vector<cd>> &zs = (dd_snr == 0 && dd_on && !z_nodd.empty()) ? z_nodd : z;
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				const bool hi = use_ce && ce_snri() && hce.size() == size_t(np);   // GQTOR_CE_SNRI: hce holds the interpolation here
 				const cd h = used_interp ? (hi ? hce[size_t(p)][size_t(k)] : hgrid[size_t(p)][size_t(k)]) : havg[size_t(k)];
 				const cd x = h * (zref.empty() ? q.map(grp.data()) : zref[size_t(p)][size_t(k)]);
-				ps += std::norm(x); pe += std::norm(z[size_t(p)][size_t(k)] - x);
-				es.push_back(std::norm(z[size_t(p)][size_t(k)] - x));
+				ps += std::norm(x); pe += std::norm(zs[size_t(p)][size_t(k)] - x);
+				es.push_back(std::norm(zs[size_t(p)][size_t(k)] - x));
 			}
 			o.snr_db = 10.0 * std::log10((ps + 1e-30) / (pe + 1e-30));
 			// Robust noise (2026-12-05): the MEAN error above is dominated by a few symbols — a static crash the

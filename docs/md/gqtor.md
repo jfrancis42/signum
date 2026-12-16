@@ -2112,6 +2112,57 @@ Off. It needs an advice that sees the block losses under static, not a different
 Clean 25 dB +5 % (7 of 8; SL11 and SL12 become reachable), clean 20 and 30 dB -2 %, noisy urban +6 %, NVIS -7 %.
 Off. Clipping at 8 dB gains 1.8-2.2 dB on SL10-SL12 but nothing on SL13, where a 30 dB link spends its time.
 
+### Real radios: the bench's amplitude errors in the simulator (2026-12-15; nothing changed by default)
+
+The 2026-12-15 two-radio bench (IC-7300 and FT-817 at minimum power, 6 m) decoded OFDM blocks 6–10 dB under
+the in-band S/N, and the error was amplitude that follows the signal's envelope (see
+[the simulators](simulators.md), "The radios' own signal path"). `signum-simplex --radio bench` now puts the two
+measured paths into the simulator, calibrated so that clean-channel block SNR by rung, the FT-817 path's 16-QAM
+penalty and what `GQTOR_DDROW` gets back match the bench within about 1 dB. With it, the high-rung ideas were
+measured again (block-level sweeps, then paired-seed links, 4–10 pairs a case, CE on as the new default).
+Characters per minute, paired difference against the defaults, seeds better/worse:
+
+| Switch | Clean 14 / 25 dB | Noisy urban 25 | NVIS 25 | IC-7300 path 25 / 35 dB | FT-817 path 27 / 37 dB |
+|---|---|---|---|---|---|
+| `GQTOR_DDROW=1 GQTOR_DDROW_STEP=1.5 GQTOR_DNOISE=1` | −1 % / +1 % | −16 % (6/12) | +4 % (10/6) | −5 % (5/7) / +13 % (10/0) | +3 % (10/0) / +7 % (11/1) |
+| the same, `GQTOR_DDROW_SNR=0` | – | −18 % (4/6) | −12 % (4/4) | 0 / +3 % | 0 / −2 % |
+| `GQTOR_CLIP16=5` (SL8 clipped at 5 dB) | −1 % / −3 % | −7 % (pooled) | +10 % / −11 % (two batches) | 0 / −3 % | 0 / +8 % (11/1) |
+| `GQTOR_TADV=6` (old base, CE off) | +1 % / −5 % | −36 % (2/6) | +4 % | – | – |
+| `GQTOR_CE=0` package off | 0 / −2 % | −15 % | −10 % (8 pairs) | 0 / −4 % | 0 / +9 % (6/0) |
+
+None is a win without a regression, so none is on by default:
+
+- **`GQTOR_DDROW`** (a decision-directed gain per data row) gains 2–17 % on both radio paths at a good S/N,
+  where it raises SL9–SL10 block decoding (IC-7300 path SL10: 18 → 31 of 120 blocks at 23.5 dB) and reads the
+  block SNR ~2 dB higher. It loses at the IC-7300 path's 25 dB: the higher reading sends a third of the bursts at
+  SL9 (16-QAM 3/4), which that path cannot carry, against 5–11 % without it. Noisy urban lost in both new-base
+  batches (−13 %, −19 %) but not on the old base (−2 %); the cause was not found. The pilot-SNR gate is now
+  `GQTOR_DDROW_MIN` (8 dB) + `GQTOR_DDROW_STEP` (default 3) dB per bit above one per axis; 3 kept 64-QAM out of the
+  correction entirely on the radio model, 1.5 lets it in and is what was measured. Reading the SNR on the
+  uncorrected rows (`GQTOR_DDROW_SNR=0`) removed the 25 dB loss and the gains with it.
+- **`GQTOR_DNOISE=1`**: each carrier's noise from its decided data cells instead of the pilot rows. On the
+  radio model it decoded more SL9 blocks on the FT-817 path (35 → 47 of 160 at 17.2 dB, 91 → 129 at 19 dB), with
+  `GQTOR_DDROW` 72 and 142; nothing changed on a linear channel. It does nothing when the CE decodes (the CE has
+  its own noise estimate). Measured only with `GQTOR_DDROW` at link level.
+- **`GQTOR_CLIP16=<dB>`**: SL8 (16-QAM 1/2) clipped harder than 6 dB. At 5 dB SL8 decodes ~0.7 dB lower on a
+  peak-limited channel (11.5 dB: 40 → 71 of 80 blocks) and on the FT-817 path; 4 dB is too much, and SL9 (rate
+  3/4) loses badly at any harder clip, so SL9 keeps 6. Links: FT-817 path at 37 dB +8 %, elsewhere mixed.
+- **`GQTOR_TADV`**: a later FFT window (6 instead of 12 samples early) helped the IC-7300 path's skirts (SL10
+  14 → 18 of 80 blocks) and lost noisy urban badly; it stays 12.
+- **The channel estimate (CE) on real radios**: on the model it did not cost anything on the IC-7300 path (it
+  gained 4 % at 35 dB; block level SL10 18 vs 22 at 23.5 dB, 28 vs 27 at 30 dB) and lost 9 % on the FT-817 path
+  at 37 dB, where it read the SNR ~0.5 dB lower. The bench (12-15) saw the loss on the other direction
+  (IC-7300 → FT-817, ~15 % slower), so the model does not reproduce it; CE with `GQTOR_DDROW` beat CE alone on
+  both paths at block level.
+- **The rung controller** with a ~15 dB ceiling: it settles at SL9 (IC-7300 path) or SL8 (FT-817 path) and
+  spends 5–11 % of the airtime one rung higher, which is its probing working as designed; SL10–SL14 are never
+  reached on the model. The losses above all come from extra time at SL9 when a change lifts the SNR reading
+  without lifting SL9's decoding as much: the advice table's needs assume a linear radio. A table per measured
+  radio, or advice from decode success rather than SNR, is the open fix.
+
+CPU: `GQTOR_DDROW` + `GQTOR_DNOISE` add one pass over the cells per block and, on a block the corrected rows
+fail, one more decode (rcal, whole runs including the channel: +0–9 %).
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

@@ -7,6 +7,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **P3: a break-in that arrives off the expected timing is taken on its second cycle again.** A break-in
+  more than about 2 ms from where the sender expects the reply is refused once, as a possible false match,
+  and taken when the next cycle shows it at the same place. That check compared the two looks to the exact
+  sample, but the sender's packet timing follows the other station's sound-card clock by a few samples a
+  cycle. So on two radios whose clocks differ, a real break-in was refused every cycle until the link aborted
+  (bench, 12-15: FT-817 against IC-7300, 60 refusals in a minute). The looks now only need to be a cycle
+  apart within one pulse (2 ms). The refusal log line shows how far apart the looks were.
 - **`--own-rigctld` no longer starts a second rigctld on a port that is already in use.** Linux let it bind
   127.0.0.1:4532 beside another rigctld, and connections were then shared between the two, so Pat's QSY, the
   frequency readout and a `--ptt rig:` could reach the other radio (seen on a two-radio bench, where one station's

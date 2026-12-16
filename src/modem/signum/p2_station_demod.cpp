@@ -489,9 +489,17 @@ bool P2Station::looks_like_bk_apply(int64_t exp, const CsPred &pred, const BkLoo
 	if (pred.ok && !cstk_[0].turn_new && !std::getenv("P2_NO_BKGATE")) {
 		const double off = start - pred.start;
 		if (std::fabs(off) > 1.0 * T_) {
-			const bool pair = bk_off_exp_ >= 0 && exp - bk_off_exp_ == samples(cyc_s()) && std::fabs(off - bk_off_) <= 1.0 * T_;
+			// Fix 289: the next look, not the next cycle to the sample. Our lattice follows the
+			// peer's clock (callee follow / long-cycle follow) by a few samples a cycle, so the
+			// looks are a cycle apart only within that; an exact match refused a real break-in
+			// on every cycle for a minute until the link aborted (bench 12-15, FT-817 against
+			// IC-7300: 5 samples a cycle, -16 ms growing to -22 ms, 60 refusals in a row).
+			const int64_t gap = bk_off_exp_ >= 0 ? exp - bk_off_exp_ - samples(cyc_s()) : 0;
+			const bool next = bk_off_exp_ >= 0 && (std::getenv("P3_BKGATE_EXACT") ? gap == 0 : std::llabs(gap) <= int64_t(T_));
+			const bool pair = next && std::fabs(off - bk_off_) <= 1.0 * T_;
 			bk_off_exp_ = exp; bk_off_ = off;
-			log("P3: break-in " + std::to_string(off / cfg_.fs * 1000.0) + " ms off the track" + (pair ? ", second in a row: taken" : ": refused"));
+			log("P3: break-in " + std::to_string(off / cfg_.fs * 1000.0) + " ms off the track" + (pair ? ", second in a row: taken" : ": refused")
+			    + (gap != 0 ? " (look " + std::to_string(gap) + " samples off a cycle after the last)" : ""));
 			if (!pair) return false;
 		}
 	}

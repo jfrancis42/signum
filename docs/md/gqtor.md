@@ -191,6 +191,39 @@ worse), noisy urban 5,872 → 5,733 (±391, 9/11), NVIS 6,206 → 5,917 (±384, 
 within the run-to-run spread; link-up 11 s median in both, one CALL every time.
 `GQTOR_TEST_ANS_MISS=<n>` makes the caller ignore its first n ANSWERs.
 
+**Only a decoded burst tells the answering station that the caller heard it (fixed
+2026-12-17).** Until then a burst it could not decode, but whose start correlated with
+the GQTor chirp, counted as the caller's first burst: "it heard our ANSWER". A repeated
+M-FSK CALL that the link could not decode reads exactly like that (the chirp search
+reads 0.8-0.97 on an M-FSK CALL at 25 dB), so when the caller had missed the ANSWER
+and the CALLs that followed were not decoded either, the answering station stayed on
+the dead link until its 90 s idle timeout, while the caller called three more times and
+fell back to P1, which nobody was listening for. Now such a burst only keeps the
+answering station waiting (its answered-dead time starts again from it), and only for
+as long as the caller could still be calling: until its last CALL could have come (from
+the first ANSWER: the caller's call time less one cycle, plus a CALL frame and 2 s).
+After that, with nothing from the caller decoded, it is back in Listen, where it hears
+both the P1 fall-back and a late GQTor CALL. A decoded data frame from the caller
+remains the proof, and so are two undecoded bursts that start less than a CALL cycle
+apart: the caller keys a CALL at most once a cycle, so such bursts are its link
+traffic (without this rule a live link on noisy urban 5 dB, whose first bursts were
+not decoded for 50 s, was given up in 1 of 20 runs). An undecoded burst still lets the
+answering station reply, as before (the reply carries the level the caller should
+drop to). Simulator, the caller made to miss its first ANSWER and the
+answering station's link made deaf to repeated CALLs (`GQTOR_TEST_ANS_MISS=1`,
+`GQTOR_TEST_CALL_DEAF=1`, clean 25 dB): the P1 link was up about 98 s after the call
+before (6 of 6), 64-65 s after (4 of 4; the caller only starts its P1 call at 60-63 s).
+Without the test hooks the case is rare: near the call floor (clean −14 dB, NVIS −12 dB,
+20 seeds each) an undecoded burst never correlated with the chirp at all, so nothing
+changed there; it shows on channels with static and fading where bursts fail with a
+clear chirp (NVIS +2 dB, noisy urban +5 dB: an undecoded burst after the ANSWER in 11
+and 14 of 20 links). There, paired with the old build (20 seeds, 300 characters in 60
+s), every link came up on the first CALL but one (old build), link-up 11.2-11.5 s median in both, and
+the text arrived in 19 of 20 links each (old: 17 and 18); on clean and NVIS 25 dB
+(20 seeds, 20,000 characters in 120 s) link-up 10.8/11.1 s in both and throughput
+within the spread (clean 66,158 → 65,994 cpm ± 676, NVIS 5,645 → 5,197 ± 652).
+`GQTOR_TEST_CALL_DEAF=1` makes the answering station's link decode no repeated CALL.
+
 With the M-FSK floor on, the CALL and ANSWER go at the floor in a compact form
 that packs each callsign into 42 bits: up to 8 characters of A–Z, 0–9 and `-`, so
 a callsign with an SSID (`N0GQ-1`) can be called directly (since 2026-12-10;

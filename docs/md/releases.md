@@ -46,6 +46,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   Calls whose first ANSWER is heard are unchanged (paired simulator runs, clean, noisy urban and NVIS at 25 dB:
   link-up and throughput within run-to-run spread). Two test hooks for these: `GQTOR_TEST_ANS_MISS`,
   `GQTOR_TEST_SCAN_DELAY_MS`. See [GQTor](gqtor.md), "Calling with GQTor".
+- **GQTor: a direct call's answering station no longer sits on a dead link when the caller's repeated CALLs
+  are too weak to decode.** After answering, it waited until the caller's first burst was heard, and a burst it
+  could not decode but whose start looked like a GQTor chirp counted as heard. A repeated M-FSK CALL looks like
+  that, so a caller that missed the ANSWER and whose next CALLs were not decoded called on and fell back to P1
+  while the answering station stayed on the link until its 90 s idle timeout. Only a decoded frame from the
+  caller counts now; an undecoded burst keeps the station waiting only while the caller could still be calling,
+  and then it is back in Listen for the P1 call (simulator, the caller made to miss its ANSWER and the repeated
+  CALLs made undecodable: the P1 link up ~98 s after the call before, ~64 s after). Two undecoded bursts less
+  than a CALL cycle apart still count as the caller's link traffic, and an undecoded burst still lets the
+  answering station reply, as before. Paired simulator runs, 20 seeds each: link-up unchanged on clean 25 dB,
+  NVIS 25 dB, NVIS +2 dB and noisy urban +5 dB (11 s median), text delivered in 19 of 20 links on the last two
+  (17 and 18 before), throughput on clean/NVIS 25 dB within the spread. New test hook `GQTOR_TEST_CALL_DEAF`.
 
 ## 2.6.0 (2026-12-17)
 

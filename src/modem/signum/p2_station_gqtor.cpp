@@ -192,6 +192,16 @@ void P2Station::gqtor_watchdog()
 		disconnect("GQTor: the caller sent nothing after our answer (it did not hear it); back to listening");
 		return;
 	}
+	// Kept waiting only by undecoded bursts (see gqtor_rx_poll) past the time the caller's last CALL could have come:
+	// a caller that missed our ANSWER is calling with P1 by now, and the answered-dead wait from its last CALL would
+	// leave us deaf to that P1 call for most of another call cycle (2026-12-17: P1 connected ~20 s after it began).
+	// (Back in Listen a late GQTor CALL of its is heard and answered too.)
+	if (gqtor_direct_ && !master_ && gqtor_answered_at_ != 0 && !gqtor_caller_heard_ && gqtor_ans_rearm_at_ != 0
+	    && gqtor_ans_rearm_at_ >= gqtor_answered_at_ && n_ > gqtor_ans_wait_until_) {
+		gqtor_answered_at_ = 0;
+		disconnect("GQTor: nothing decoded from the caller while it could still be calling (only bursts we could not decode); back to listening");
+		return;
+	}
 	// At an M-FSK floor rung one exchange (a ~26 s MF1 block, its ack, a failed probe and the retry) outlasts
 	// 90 s, so an idle end gave up on a live MF1 link (2026-12-07, clean -17 dB). Allow six of the slowest
 	// agreed rung's frames as well (four was not enough: a failed MF2 probe waits out an ack time, then the MF1 retry
@@ -1026,7 +1036,10 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	// answerer as the link came up went out at once, on top of the caller's first data burst, and neither decoded
 	// the other (bench 2026-12-10, both-ways run 603). The caller's burst, once decoded, drives our reply, which
 	// carries our text.
-	if (gqtor_direct_ && !master_ && gqtor_answered_at_ != 0 && !gqtor_caller_heard_) {
+	// (A burst of the caller's heard but not decoded releases the hold as before 2026-12-17, when it also counted as
+	// "heard": our reply to it carries the advice the caller needs. It no longer ends our wait for the caller; see
+	// gqtor_ans_undec_at_.)
+	if (gqtor_direct_ && !master_ && gqtor_answered_at_ != 0 && !gqtor_caller_heard_ && gqtor_ans_undec_at_ == 0) {
 		if (SIGNUM_KNOB("GQTOR_RXDBG")) log("[gqtor] rxdbg: answerer holds its burst until the caller's first burst is heard");
 		return;
 	}
@@ -1743,7 +1756,34 @@ void P2Station::gqtor_rx_poll()
 		static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id) + " lines " + std::to_string(br.lines) + " chirp_at " + (br.chirp_at >= 0 ? std::to_string(double(gqtor_snap_base_ + br.chirp_at) / cfg_.fs) : std::string("-")) + " corr_at " + (br.corr_at >= 0 ? std::to_string(double(gqtor_snap_base_ + br.corr_at) / cfg_.fs) : std::string("-")) + " len " + std::to_string(double(gqtor_snap_len_) / cfg_.fs) + " took " + std::to_string(double(n_ - gqtor_dbg_launch_n_) / cfg_.fs) + " pattern " + [&br] { std::string p; for (const auto &d : br.blocks) { if (d.idx < 0) continue; while (int(p.size()) < d.idx) p += '0'; p += '1'; } return p; }()); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
-		if (br.corr >= 0.4 && br.id != gq_call_rung() && !signum::gqtor::is_fsk_call(br.id)) gqtor_caller_heard_ = true;   // see gqtor_answered_at_
+		if (br.corr >= 0.4 && br.id != gq_call_rung() && !signum::gqtor::is_fsk_call(br.id)) {   // see gqtor_answered_at_
+			// A direct call we answered: an undecoded burst does not prove that the caller heard our ANSWER. It may be
+			// its next CALL, too weak to decode: an M-FSK CALL the link fails on reads as a chirp (0.97 at 25 dB) at an
+			// OFDM rung. Taken for the caller's first burst (before 2026-12-17), it kept us on a dead link while the
+			// caller called on and fell back to P1, which we heard only after the idle timeout (the caller made to miss
+			// the ANSWER, we to miss the repeated CALLs: 4 of 4 connected through P1 at ~100 s). It now only keeps us
+			// waiting while the caller could still be calling; a decoded frame (gqtor_arq_rx_frame) is the proof.
+			// Two such bursts that start closer together than a CALL cycle cannot both be CALLs (the caller keys a CALL
+			// at most once a cycle, after the previous one: its hold only delays it): the caller is sending on the link,
+			// so it heard us, as before. (Without that, a live link whose bursts we could not yet decode was given up
+			// once the caller could no longer be calling: noisy urban 5 dB, 1 of 20 links lost, 2026-12-17.)
+			if (gqtor_direct_ && !master_ && gqtor_answered_at_ != 0 && !gqtor_caller_heard_) {
+				if (std::none_of(br.blocks.begin(), br.blocks.end(), [](const auto &d) { return d.ok; })) {
+					const int crung = gqtor_call_heard_id_ ? gqtor_call_heard_id_ : gq_call_rung();
+					const double cyc = gq_call_cycle(gqtor_fr_, crung, cfg_.fs);
+					const int64_t at = gqtor_snap_base_ + int64_t(br.chirp_at >= 0 ? br.chirp_at : std::max(0L, br.corr_at));
+					const int64_t gap = gqtor_ans_undec_at_ != 0 ? at - gqtor_ans_undec_at_ : 0;
+					if (gap > samples(1.0) && gap < samples(cyc - 1.0)) {
+						log("[gqtor] bursts from " + remote_ + " " + std::to_string(double(gap) / cfg_.fs).substr(0, 4) + " s apart, not decoded: not CALLs (a CALL cycle is " + std::to_string(cyc).substr(0, 4) + " s); it heard our ANSWER");
+						gqtor_caller_heard_ = true;
+					} else if (n_ <= gqtor_ans_wait_until_) {
+						if (gap > samples(1.0) || gqtor_ans_undec_at_ == 0) gqtor_ans_undec_at_ = at;
+						if (n_ - gqtor_answered_at_ > samples(3.0)) log("[gqtor] a burst from " + remote_ + " not decoded (chirp " + std::to_string(br.corr).substr(0, 4) + ", id " + std::to_string(br.id) + "): still waiting for its first burst or a repeated CALL");
+						gqtor_answered_at_ = gqtor_ans_rearm_at_ = std::max(gqtor_answered_at_, n_);
+					}
+				}
+			} else gqtor_caller_heard_ = true;
+		}
 		bool any = false, delivered = false, heard_failed = false, call_again = false;
 		gqtor_rx_data_seen_ = false;
 		const int64_t acked_before = gqtor_acked_bytes_;
@@ -2267,7 +2307,9 @@ void P2Station::gqtor_rx_poll()
 					// Checked as gqtor_callframe_rx reads it, on the block's own bytes: an M-FSK CALL is not a compact
 					// data frame, and unpacked as one (gq_unpack) its XORed CRC read as broken, so the answerer never
 					// heard a repeated M-FSK CALL and never answered it again (answer-loss, 2026-12-17).
-					if (gqtor_direct_ && (id == gq_call_rung() || signum::gqtor::is_fsk_call(id)) && callv(info, id)) return true;
+					// GQTOR_TEST_CALL_DEAF=1 (test): the link never decodes a repeated CALL, as with one too weak to decode
+					static const bool call_deaf = SIGNUM_KNOB("GQTOR_TEST_CALL_DEAF") != nullptr;
+					if (gqtor_direct_ && (id == gq_call_rung() || signum::gqtor::is_fsk_call(id)) && !call_deaf && callv(info, id)) return true;
 					const std::vector<uint8_t> by = gq_unpack(id, info);
 					const int nb = gq_frame_bytes(id, gqtor_rx_fr_.info_bits(id));
 					if (nb < kGqHdr || int(by.size()) < nb) return false;

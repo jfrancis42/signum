@@ -383,7 +383,15 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 		for (const TxBurst &o : tx_) at = std::max(at, o.start + int64_t(o.len()) + samples(0.3));
 		gqtor_arq_tx(at);
 	} else {
-		gqtor_answered_at_ = n_; gqtor_caller_heard_ = false;
+		gqtor_answered_at_ = n_; gqtor_caller_heard_ = false; gqtor_ans_rearm_at_ = gqtor_ans_undec_at_ = 0;
+		// A caller that missed our ANSWER calls on, a call cycle apart, up to its first CALL plus tries x cycle (we
+		// may have answered its first), then calls with P1. An undecoded burst keeps us waiting until its last CALL
+		// could have been heard (one CALL frame and 2 s of slack for its hold), no longer.
+		{ const int crung = gqtor_call_heard_id_ ? gqtor_call_heard_id_ : gq_call_rung();
+		  const double cyc = gq_call_cycle(gqtor_fr_, crung, cfg_.fs);
+		  const double tries = gq_compact(crung) ? double(gq_call_tries()) : 4.0;
+		  const double frame = double(gqtor_fr_.pre_len(crung) + gqtor_fr_.frame_body(crung)) / cfg_.fs;
+		  gqtor_ans_wait_until_ = n_ + samples(std::max(kGqCallS, tries * cyc) - cyc + frame + 2.0); }
 		log("[gqtor] direct GQTor link from " + remote_ + " up; listening at rung " + std::to_string(gqtor_mode_));
 	}
 	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);

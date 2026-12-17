@@ -572,7 +572,13 @@ public:
 	// The caller sends its first burst 0.3 s after it hears our answer; one that never heard it keeps calling, then
 	// falls back to a P1 call after 20 s. Without a deadline we sat in a half-open GQTor link until the 90 s idle
 	// timeout and could not hear that P1 call (NVIS static, 2026-12-06: the link never came up).
+	// Only a DECODED frame of the caller's proves it heard us (2026-12-17): an undecoded burst may as well be its next
+	// CALL (an M-FSK CALL too weak to decode still reads as a chirp), so one only keeps us waiting, as long as the
+	// caller could still be calling (gqtor_ans_wait_until_), not until the idle timeout.
 	int64_t gqtor_answered_at_ = 0;
+	int64_t gqtor_ans_wait_until_ = 0;       // an undecoded burst re-arms gqtor_answered_at_ until here
+	int64_t gqtor_ans_rearm_at_ = 0;         // when one last did (0: none); past gqtor_ans_wait_until_ we give up
+	int64_t gqtor_ans_undec_at_ = 0;         // where the last such burst started (two less than a CALL cycle apart: not CALLs)
 	bool gqtor_caller_heard_ = false;
 	// Probing above the advice (2026-12-05): the advice comes from the decoded SNR, which under impulsive static
 	// reads far below what the code actually carries (NVIS: SNR ~1 dB advises SL5 while SL6/SL7 decode every

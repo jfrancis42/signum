@@ -320,6 +320,12 @@ OPTIONS
 
        --version, --help
 
+       --list-knobs
+              List every environment variable  Signum  reads  (tuning  values,
+              test hooks, debug output, paths): category, name, type, default,
+              the  value if set, and its purpose; then exit. None is needed to
+              run a station.
+
    Icom IC-7300 set-up
        One action each, then Signum exits. None changes the  radio's  transmit
        power or frequency, and none transmits.

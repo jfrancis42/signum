@@ -3,7 +3,7 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased
+## 2.6.0 (2026-12-17)
 
 ### Fixed
 
@@ -101,7 +101,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   old script now has no effect. Kept: tuning values, the switches the test suite uses (including its checks
   that the old behaviour still fails a regression test), and debug output. GQTor's switches whose A/B is still
   open stay, marked `[undecided]` in `signum --list-knobs`.
-- **`signum --list-knobs`** prints every environment variable Signum still reads (449: tuning values, test
+- **`signum --list-knobs`** prints every environment variable Signum still reads (458: tuning values, test
   hooks, debug output, paths) with its default, its value if set, and what it is for. They are registered in
   `src/knobs.hpp`; the rule for new ones is in the [developer notes](development.md#environment-knobs).
 

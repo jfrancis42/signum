@@ -165,6 +165,32 @@ listening when it has heard nothing from the caller for 22 s after its last
 ANSWER, so it is listening again when that P1 call comes. Encryption, signing and
 the capability marker work exactly as on any other link.
 
+**A missed ANSWER is answered again (fixed 2026-12-17).** The answering station's
+link listens for a repeated CALL until the caller's first burst arrives, and answers
+it again. With an M-FSK CALL that never worked: the link's frame check read the CALL
+as a compact data frame, its CRC (XORed so a CALL is never taken for data) failed,
+and the repeat was taken for an undecodable burst of the caller's, which also
+counted as "the caller has been heard", so the answering station stayed on a dead
+link. One missed ANSWER therefore cost the whole call: the caller called three more
+times, fell back to P1, and the answering station was not listening for it (simulator,
+the caller made to miss its first ANSWER: 4 of 4 runs connected only through P1,
+~98 s after the call; with the fix 8 of 8 connected as a direct GQTor link on the
+second CALL, 25-28 s). And the caller sends its next CALL (or gives up for P1) only
+once its scanner has decoded the audio up to when that CALL was due, waiting at
+most one CALL frame: on a busy CPU a look could still be decoding the ANSWER when the
+CALL timer fired, and the CALL then either moved the scanner past the ANSWER's audio
+(lost) or keyed while the ANSWER was being decoded (the link's first burst then went
+out over that CALL). With nothing to wait for the CALL goes at once; a look ends
+within about half a second of the due time on an idle computer. With each of the
+caller's looks slowed by 4 s (`GQTOR_TEST_SCAN_DELAY_MS`), a second CALL went out over
+the link's first burst in 10 of 10 runs before the fix (2,000 characters in 30 s:
+6,300 characters a minute) and in none after (21,800). On a link where the first
+ANSWER is heard nothing changes: paired runs, 60,000 characters in 200 s, 20 seeds a
+channel at 25 dB PEP (NVIS 36), clean 80,247 → 79,604 cpm (±1,070, 7 better / 13
+worse), noisy urban 5,872 → 5,733 (±391, 9/11), NVIS 6,206 → 5,917 (±384, 18/18): all
+within the run-to-run spread; link-up 11 s median in both, one CALL every time.
+`GQTOR_TEST_ANS_MISS=<n>` makes the caller ignore its first n ANSWERs.
+
 With the M-FSK floor on, the CALL and ANSWER go at the floor in a compact form
 that packs each callsign into 42 bits: up to 8 characters of A–Z, 0–9 and `-`, so
 a callsign with an SSID (`N0GQ-1`) can be called directly (since 2026-12-10;

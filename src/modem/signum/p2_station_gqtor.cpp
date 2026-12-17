@@ -1744,14 +1744,14 @@ void P2Station::gqtor_rx_poll()
 		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id) + " lines " + std::to_string(br.lines) + " chirp_at " + (br.chirp_at >= 0 ? std::to_string(double(gqtor_snap_base_ + br.chirp_at) / cfg_.fs) : std::string("-")) + " corr_at " + (br.corr_at >= 0 ? std::to_string(double(gqtor_snap_base_ + br.corr_at) / cfg_.fs) : std::string("-")) + " len " + std::to_string(double(gqtor_snap_len_) / cfg_.fs) + " took " + std::to_string(double(n_ - gqtor_dbg_launch_n_) / cfg_.fs) + " pattern " + [&br] { std::string p; for (const auto &d : br.blocks) { if (d.idx < 0) continue; while (int(p.size()) < d.idx) p += '0'; p += '1'; } return p; }()); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
 		if (br.corr >= 0.4 && br.id != gq_call_rung() && !signum::gqtor::is_fsk_call(br.id)) gqtor_caller_heard_ = true;   // see gqtor_answered_at_
-		bool any = false, delivered = false, heard_failed = false;
+		bool any = false, delivered = false, heard_failed = false, call_again = false;
 		gqtor_rx_data_seen_ = false;
 		const int64_t acked_before = gqtor_acked_bytes_;
 		const bool waiting_before = gqtor_waiting_;
 		for (const auto &d : br.blocks) {
 			if (!d.ok) continue;
 			if (gqtor_conn_) {
-				if (gqtor_direct_ && (br.id == gq_call_rung() || signum::gqtor::is_fsk_call(br.id)) && gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id)) continue;   // a repeated CALL: re-answered
+				if (gqtor_direct_ && (br.id == gq_call_rung() || signum::gqtor::is_fsk_call(br.id)) && gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id)) { call_again = true; continue; }   // a repeated CALL: re-answered
 				{ const auto fr = gq_unpack(br.id, d.info); delivered = gqtor_arq_rx_frame(fr, br.id) || delivered; gqtor_note_burst_rem(fr, br.id, br.pilotP, gqtor_snap_base_ + int64_t(d.consumed)); any = true; }
 			}
 			else {
@@ -1790,7 +1790,7 @@ void P2Station::gqtor_rx_poll()
 			if (gqtor_snap_len_ - int64_t(br.chirp_at) >= need && c > gqtor_dead_chirp_) gqtor_dead_chirp_ = c;
 		}
 		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); else gqtor_ack_rung_fix(); }   // decoded something: not starved, not failing
-		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty()
+		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty() && !call_again   // (a repeated CALL decoded fine)
 		         && ![this] { auto fsk = [](int id) { const auto *m = id ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
 		                      return fsk(gqtor_mode_) || fsk(gqtor_peer_rung_) || fsk(gqtor_rx_advice_); }()) {
 			// (Not at an M-FSK floor rung: there the receiver looks every quarter block, most looks fail by design, and
@@ -2262,13 +2262,17 @@ void P2Station::gqtor_rx_poll()
 			auto dec = [this, autod, bph, ofirst, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
 				struct Ph { explicit Ph(long v, bool of) { signum::gqtor::blank_phase() = v; signum::gqtor::ofdm_first_hint() = of; } ~Ph() { signum::gqtor::blank_phase() = 0; signum::gqtor::ofdm_first_hint() = false; } } ph(bph, ofirst);
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
-				auto valid = [this](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
+				auto valid = [this, callv = gq_callframe_valid()](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
+					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too.
+					// Checked as gqtor_callframe_rx reads it, on the block's own bytes: an M-FSK CALL is not a compact
+					// data frame, and unpacked as one (gq_unpack) its XORed CRC read as broken, so the answerer never
+					// heard a repeated M-FSK CALL and never answered it again (answer-loss, 2026-12-17).
+					if (gqtor_direct_ && (id == gq_call_rung() || signum::gqtor::is_fsk_call(id)) && callv(info, id)) return true;
 					const std::vector<uint8_t> by = gq_unpack(id, info);
 					const int nb = gq_frame_bytes(id, gqtor_rx_fr_.info_bits(id));
 					if (nb < kGqHdr || int(by.size()) < nb) return false;
 					const uint16_t got = uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)]), want = crc16_ccitt_reflected(by.data(), size_t(nb - 2));
-					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too
-					return got == want || (gqtor_direct_ && (id == gq_call_rung() || signum::gqtor::is_fsk_call(id)) && got == uint16_t(want ^ kGqCallCrcXor));
+					return got == want;
 				};
 				if (om) om->base = long(base);   // (the floor acquisition's due window, FskAnchor, is in stream indices too)
 				if (cm) cm->base = long(base);   // where this buffer lies in the receive stream (tone-level memory ARQ: overlapping looks are one copy)

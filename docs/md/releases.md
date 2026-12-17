@@ -3,6 +3,26 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Fixed
+
+- **GQTor: a direct call whose first ANSWER is missed now comes up on the next CALL, not through P1.** The
+  answering station listens on its new link for a repeated CALL and answers it again, but an M-FSK CALL (the
+  default since 2.0.0) failed that link's frame check, so it was never answered, and the undecoded CALL counted
+  as the caller's first burst, which kept the answering station on a dead link while the caller fell back to P1.
+  One missed ANSWER cost the whole direct call (simulator, the caller made to miss its first ANSWER: connected
+  only through P1, ~98 s after the call, 4 of 4 runs; now a direct link on the second CALL, 25-28 s, 8 of 8).
+- **GQTor: the caller's next CALL waits for its look at the ANSWER.** CALLs went out on a timer, so when a busy
+  computer was still decoding the audio that held the ANSWER, the next CALL either skipped that audio (the ANSWER
+  lost) or keyed while it was decoded, and the link's first burst then went out over that CALL. The next CALL,
+  and the fall-back to P1, now wait until the scanner has decoded the audio up to their time (at most one CALL
+  frame). Simulator, each look slowed by 4 s: a second CALL over the first burst in 10 of 10 runs before, none
+  after. Seen in the 2026-12-16 static runs on a loaded build VM (one clean 25 dB link fell back to P1).
+  Calls whose first ANSWER is heard are unchanged (paired simulator runs, clean, noisy urban and NVIS at 25 dB:
+  link-up and throughput within run-to-run spread). Two test hooks for these: `GQTOR_TEST_ANS_MISS`,
+  `GQTOR_TEST_SCAN_DELAY_MS`. See [GQTor](gqtor.md), "Calling with GQTor".
+
 ## 2.6.0 (2026-12-17)
 
 ### Fixed

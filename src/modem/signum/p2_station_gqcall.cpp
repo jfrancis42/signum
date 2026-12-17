@@ -19,6 +19,8 @@
 #include "gqtor_modes.hpp"
 #include "gqtor_compact.hpp"
 
+#include <thread>
+
 namespace fmodem {
 
 namespace {
@@ -103,7 +105,7 @@ void P2Station::gqtor_call_start()
 	master_ = true;
 	state_ = ST_GQCALL;
 	gqtor_calling_ = true; gqtor_direct_ = false;
-	gqtor_call_sent_ = 0; gqtor_ans_advice_ = 0;
+	gqtor_call_sent_ = 0; gqtor_ans_advice_ = 0; gqtor_call_due_ = 0;
 	// GQTOR_CALL_TRIES=<n> (default 4): CALLs at an M-FSK call rung (the floor), where one CALL is often not enough.
 	const double tries = gq_compact(gq_call_rung()) ? double(gq_call_tries()) : 4.0;
 	gqtor_call_until_ = n_ + samples(std::max(cfg_.gqtor_call == 3 ? kGqCallOnlyS : kGqCallS, tries * gq_call_cycle(gqtor_fr_, gq_call_rung(), cfg_.fs)));
@@ -115,6 +117,20 @@ void P2Station::gqtor_call_start()
 void P2Station::gqtor_call_tick()
 {
 	if (!gqtor_calling_ || state_ != ST_GQCALL) return;
+	// Every CALL after the first, and the give-up, wait until the scanner has decoded the audio up to the time they
+	// were due: an ANSWER heard by then is acted on, not keyed over. Before (answer-loss, 2026-12-17), the next CALL
+	// went on its timer while the look holding the ANSWER was still decoding (or not yet launched), and sending it
+	// moved the scanner past our own burst: the ANSWER's audio was never decoded, or it decoded after the CALL had
+	// keyed and the link's first burst went out over that CALL. Uncontended a look ends within ~0.5 s of the due time;
+	// a decoder slowed by the CPU (simulator, six links on two cores: 1 of 20 calls fell back to P1) can hold a CALL
+	// up to one call frame.
+	if (gqtor_call_sent_ > 0) {
+		if (gqtor_call_due_ == 0) gqtor_call_due_ = n_;
+		const int64_t hold = std::max(samples(1.0), gqtor_fr_.pre_len(gq_call_rung()) + gqtor_fr_.frame_body(gq_call_rung()));
+		if (gqtor_scan_ && gqtor_scan_looked_ < gqtor_call_due_ && n_ - gqtor_call_due_ < hold) { schedule(n_ + samples(0.05), EV_GQTOR_TX, -10, 0); return; }
+		if (gqtor_call_due_ != n_ && SIGNUM_KNOB("GQTOR_RXDBG")) log("[gqtor] rxdbg: CALL held " + std::to_string(double(n_ - gqtor_call_due_) / cfg_.fs) + " s for the scanner");
+		gqtor_call_due_ = 0;
+	}
 	if (n_ >= gqtor_call_until_) {
 		if (cfg_.gqtor_call == 3) {
 			log("[gqtor] no answer to " + std::to_string(gqtor_call_sent_) + " direct GQTor calls; giving up (GQCall ONLY)");
@@ -313,6 +329,8 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 	}
 	// An ANSWER to our call.
 	if (!gqtor_calling_ || state_ != ST_GQCALL || from != remote_) { log("[gqtor] direct GQTor ANSWER from " + from + " that we did not wait for; ignored"); return true; }
+	{ static int miss = [] { const char *e = SIGNUM_KNOB("GQTOR_TEST_ANS_MISS"); return e ? std::atoi(e) : 0; }();
+	  if (miss > 0) { miss--; log("[gqtor] test: the ANSWER from " + from + " taken as not heard (GQTOR_TEST_ANS_MISS)"); return true; } }
 	log("[gqtor] " + from + " answered the direct GQTor call (advises rung " + std::to_string(advice) + ")");
 	// Advice measured on our M-FSK CALL (an older answerer may not have capped it): see gq_fsk_advice_cap.
 	if (signum::gqtor::is_fsk_call(gq_call_rung())) {   // (the CALL we sent; the ANSWER itself may come at SL5)
@@ -360,7 +378,10 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 		gqtor_estab_ = true;
 		gqtor_tx_lead_ = true;
 		log("[gqtor] direct GQTor link to " + remote_ + " up; sending first at rung " + std::to_string(gqtor_mode_));
-		gqtor_arq_tx(n_ + samples(0.3));
+		// not over a CALL of ours still on the air (an ANSWER decoded after the next CALL keyed, its hold above run out)
+		int64_t at = n_ + samples(0.3);
+		for (const TxBurst &o : tx_) at = std::max(at, o.start + int64_t(o.len()) + samples(0.3));
+		gqtor_arq_tx(at);
 	} else {
 		gqtor_answered_at_ = n_; gqtor_caller_heard_ = false;
 		log("[gqtor] direct GQTor link from " + remote_ + " up; listening at rung " + std::to_string(gqtor_mode_));
@@ -389,6 +410,7 @@ void P2Station::gqtor_scan_start()
 	gqtor_scan_dec_ = {};
 	gqtor_scan_ = true;
 	gqtor_scan_fed_ = n_;
+	gqtor_scan_looked_ = gqtor_scan_snap_end_ = n_;
 	// GQTOR_CALL_MEM=1 (2026-12-13): the scanner's own tone-level memory ARQ, so a CALL (callee) or an ANSWER (caller)
 	// that fails alone is decoded with the stored copies of it (they are the same frame: a CALL never changes, and
 	// every ANSWER on a call carries the first one's advice). Fresh for each call or Listen.
@@ -414,6 +436,8 @@ void P2Station::gqtor_scan_poll()
 		if (gqtor_scan_dec_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { schedule(n_ + samples(0.05), EV_GQTOR_RX, -20, 0); return; }
 		const signum::gqtor::DecodedBurst br = gqtor_scan_dec_.get();
 		gqtor_scan_dec_ = {};
+		gqtor_scan_looked_ = std::max(gqtor_scan_looked_, gqtor_scan_snap_end_);
+		if (gqtor_calling_ && SIGNUM_KNOB("GQTOR_RXDBG")) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: call scan decoded from " + std::to_string(double(gqtor_scan_base_) / cfg_.fs) + " s: blocks " + std::to_string(ok) + " id " + std::to_string(br.id) + " corr " + std::to_string(br.corr)); }
 		for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, gqtor_scan_base_ + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id ? br.id : gq_call_rung())) break; }
 		if (!gqtor_scan_) return;                            // a link came up
 	}
@@ -430,11 +454,15 @@ void P2Station::gqtor_scan_poll()
 			std::vector<float> snap(static_cast<size_t>(cnt));
 			for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
 			if (cnt > need5 + samples(0.5)) gqtor_scan_fed_ = n_ - need5;   // keep a whole SL5 frame of overlap
-			gqtor_scan_base_ = from;
+			gqtor_scan_base_ = from; gqtor_scan_snap_end_ = from + cnt;
+			if (SIGNUM_KNOB("GQTOR_RXDBG")) log("[gqtor] rxdbg: call scan look from " + std::to_string(double(from) / cfg_.fs) + " s, " + std::to_string(double(cnt) / cfg_.fs) + " s of audio");
 			std::vector<int> ids{gq_call_rung()};
 			const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
 			for (int id : kGqAnsFast) if (std::find(mine.begin(), mine.end(), id) != mine.end()) ids.push_back(id);
 			auto job = [this, ids, cm = gqtor_scan_cm_, from, snap = std::move(snap)]() {
+				// GQTOR_TEST_SCAN_DELAY_MS=<ms>: each of the caller's looks for an ANSWER takes this much longer (a slow or busy CPU)
+				{ static const int dly = [] { const char *e = SIGNUM_KNOB("GQTOR_TEST_SCAN_DELAY_MS"); return e ? std::atoi(e) : 0; }();
+				  if (dly > 0) std::this_thread::sleep_for(std::chrono::milliseconds(dly)); }
 				signum::gqtor::DecodedBurst r;
 				std::vector<float> tmpl = gqtor_rx_fr_.chirp();
 				double te = 0; for (float v : tmpl) te += double(v) * v;
@@ -450,6 +478,7 @@ void P2Station::gqtor_scan_poll()
 			if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
 			else {
 				const auto br = job();
+				gqtor_scan_looked_ = std::max(gqtor_scan_looked_, gqtor_scan_snap_end_);
 				for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, from + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id ? br.id : gq_call_rung())) break; }
 				if (!gqtor_scan_) return;
 			}
@@ -472,7 +501,7 @@ void P2Station::gqtor_scan_poll()
 		std::vector<float> snap(static_cast<size_t>(cnt));
 		for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
 		gqtor_scan_fed_ = n_ - need;
-		gqtor_scan_base_ = from;
+		gqtor_scan_base_ = from; gqtor_scan_snap_end_ = from + cnt;
 		// every CALL frame we accept (signum::gqtor::find_decode_burst_auto tries M-FSK frames from their own sync)
 		auto job = [this, sids, cm = gqtor_scan_cm_, from, snap = std::move(snap)]() {
 			// this look is the idle listener's (GQTOR_SCAN_GATE: its M-FSK candidates are ranked by presence first),
@@ -484,6 +513,7 @@ void P2Station::gqtor_scan_poll()
 		if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
 		else {
 			const auto br = job();
+			gqtor_scan_looked_ = std::max(gqtor_scan_looked_, gqtor_scan_snap_end_);
 			for (const auto &d : br.blocks) if (d.ok) { gqtor_scan_fed_ = std::max(gqtor_scan_fed_, from + br.consumed); if (gqtor_callframe_rx(gq_bits_to_bytes(d.info), d.snr_db, br.id ? br.id : gq_call_rung())) break; }
 			if (!gqtor_scan_) return;
 		}

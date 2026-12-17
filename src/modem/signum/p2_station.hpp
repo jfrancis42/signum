@@ -755,6 +755,9 @@ public:
 	void gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung = 0);   // 0: gq_call_rung()
 	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung = 0);   // 0: gq_call_rung()
 	int64_t gqtor_scan_look_ = 0;            // the caller's last look for an ANSWER (it looks every 0.3 s)
+	int64_t gqtor_scan_snap_end_ = 0;        // the end of the audio the scanner's decode in flight holds
+	int64_t gqtor_scan_looked_ = 0;          // the scanner has DECODED the audio up to here (its last finished look)
+	int64_t gqtor_call_due_ = 0;             // the caller's next CALL was due here and waits for that look (0: none waiting)
 	void gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, int start_rung);
 	void connect_p1(const std::string &call);   // the P1 call (connect() without the GQTor decision)
 	static bool gqtor_auto() { static const bool on = SIGNUM_KNOB("GQTOR_NO_AUTODETECT") == nullptr; return on; }

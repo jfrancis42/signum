@@ -395,7 +395,9 @@ private:
 			}
 			if (!ok) break;
 			const double t = now_s();
-			if (t - last_tx > kKeepalive / 2 && ping_at == 0) {   // idle: a PINGREQ, and the PINGRESP must come back
+			// a PINGREQ when idle, or when the broker has said nothing for a while: QoS 0 publishes get no
+			// answer, so a busy link never went idle and a half-open connection went unseen for ~15 min
+			if ((t - last_tx > kKeepalive / 2 || t - last_rx > kKeepalive / 2) && ping_at == 0) {   // the PINGRESP must come back
 				if (!send_all(fd, pingreq_packet())) break;
 				last_tx = ping_at = t;
 			}

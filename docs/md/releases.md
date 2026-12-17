@@ -12,6 +12,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   intended, but then read the missing audio and crashed with a segmentation fault. Such a burst now sends
   silence, keyed, until its audio is ready, and the rest of it then goes out. Only a station on a sound card
   (real time) could hit this; the simulator and the tests run the other path, which is why they missed it.
+- **MQTT: a connection that died without closing is noticed within about 25 s during a link too.** The
+  keepalive ping went out only when nothing had been published for 15 s, which never happened while a link was
+  up, so a broker that vanished silently (a NAT timeout, a dropped VPN) went unnoticed for about 15 minutes.
 - **GQTor: a direct call whose first ANSWER is missed now comes up on the next CALL, not through P1.** The
   answering station listens on its new link for a repeated CALL and answers it again, but an M-FSK CALL (the
   default since 2.0.0) failed that link's frame check, so it was never answered, and the undecoded CALL counted

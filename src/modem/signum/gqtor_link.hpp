@@ -1248,12 +1248,28 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			chirp_search(raw0, tmpl0, te0, fr.pre_n, n0 - fr.pre_n, b0, o0);
 			if (b0 >= 0.35 && o0 >= 0) {
 				const long s0 = o0 + fr.pre_n, s1 = std::min(n0, s0 + 9600);
-				double sp = 0; for (long i = s0; i < s1; i++) sp += double(raw0[size_t(i)]) * raw0[size_t(i)];
-				sp /= double(std::max(1L, s1 - s0));
+				// GQTOR_LC_MED (static-x, 2026-12-16): the burst's and the quiet stretch's power as the MEDIAN of the
+				// squared samples, not the mean. Under heavy static (noisy urban: a comb, IMD and clipping on the
+				// impulses) the mean of either is mostly static, a quiet stretch read over 0.4 of the burst, the
+				// memory learned nothing and the comb stayed in (SL6 at 20 dB: 44 % of blocks, 89 % with the median).
+				// Links on noisy urban 25 dB +46 % (18 of 22 seeds), the other channels unchanged; default on.
+				static const bool lc_med = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_MED"); return e ? std::atoi(e) != 0 : true; }();
+				auto pwr = [&](long a, long b) {   // [a, b) inside raw0; an empty stretch reads 0
+					a = std::max(0L, a); b = std::min(b, long(raw0.size()));
+					if (b <= a) return 0.0;
+					if (lc_med) {
+						std::vector<double> q(size_t(b - a));
+						for (long i = a; i < b; i++) q[size_t(i - a)] = double(raw0[size_t(i)]) * raw0[size_t(i)];
+						std::nth_element(q.begin(), q.begin() + long(q.size() / 2), q.end());
+						return q[q.size() / 2];
+					}
+					double p = 0; for (long i = a; i < b; i++) p += double(raw0[size_t(i)]) * raw0[size_t(i)];
+					return p / double(std::max(1L, b - a));
+				};
+				const double sp = pwr(s0, s1);
 				auto quiet = [&](long a, long b) {           // band audio, not the burst and not our muted receiver
 					if (b - a < 480) return false;
-					double p = 0; for (long i = a; i < b; i++) p += double(raw0[size_t(i)]) * raw0[size_t(i)];
-					p /= double(b - a);
+					const double p = pwr(a, b);
 					return p < 0.4 * sp && p > 1e-5 * sp;
 				};
 				if (quiet(std::max(0L, o0 - 1024), o0)) M.add(raw0.data() + std::max(0L, o0 - 1024), std::min(1024L, o0));

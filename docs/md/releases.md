@@ -3,6 +3,24 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Changed
+
+- **GQTor on NVIS: the receiver's timing window sits on the channel's echoes, and the frequency offset no longer
+  spreads the static.** Two receive-side changes, on by default (simulator only; not yet tried on the air):
+  - `GQTOR_TCENTER`: the DFT window is centred on the delay profile read from the first block's pilots, not
+    placed 1.25 ms before the chirp's path. The simulator's NVIS has a 3 ms echo that ran into the next symbol;
+    the window now keeps most of it inside the guard interval. Shifts of 4 samples or fewer are not made
+    (`GQTOR_TCENTER_DEAD`): on a channel without echoes they are jitter, and cost clean 25 dB ~4 %.
+  - `GQTOR_CFO_RX`: under static, the burst is no longer turned to take out the radios' frequency offset (turning
+    it spread every static crash over its neighbours, where the static suppressor cannot find it); the decoder
+    demodulates at the offset instead. Under static even a 2 Hz offset used to lose most blocks.
+  Whole links, 20 paired seeds: NVIS 25 dB +81 % (18 of 20 better), NVIS 10 dB +49 %, NVIS 20 dB with the radios
+  5 Hz apart +500 % (20 of 20), NVIS 25 dB 25 Hz apart +372 % (10 seeds); noisy urban, residential, clean and the
+  bench radios' model within run-to-run spread. Noisy urban uses ~20 % more CPU. See [GQTor](gqtor.md), "NVIS: the
+  timing window and the offset under static".
+
 ## 2.6.0 (2026-12-17)
 
 ### Fixed

@@ -669,6 +669,12 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   uncertain one is dropped, a large, confident one applies in full. SL3 at 4 dB
   over the peak 23 → 29 of 30 blocks; links at ±100 Hz and 50 ppm unchanged (60
   runs, all delivered).
+  **Since 2026-12-17 the burst is not turned when there is static** (`GQTOR_CFO_RX`,
+  default on): turning it (on its analytic signal) spreads each crash over the
+  samples around it, where the static suppressor no longer finds it, so the decoder
+  instead demodulates the carriers at the measured offset, and the whole-carrier
+  step is read with the static suppressed. See "NVIS: the timing window and the
+  offset under static" below.
 - **A steady transmit level.** Every burst used to be scaled so that its single
   highest sample reached the peak level, so on the 64- and 256-QAM rungs a burst's
   average power depended on its data: ±0.5 dB typical, 1.8 dB between two copies of
@@ -2240,6 +2246,82 @@ No link aborted in either arm; the text counted is the part received correct fro
   change the decode. A hard threshold, iterated, was worse than the soft fit. Removed.
 - **LSQ on BPSK (`GQTOR_LSQ_MINBITS=1`).** +1 to +4 points in the burst decoder (NVIS SL6 15 dB 75 → 79 %);
   not tried on links.
+
+### NVIS: the timing window and the offset under static (2026-12-17, simulator; two switches on by default)
+
+Where NVIS lost its bits, measured with the burst decoder (120 blocks a point) and whole links:
+
+- **The timing window.** The simulator's NVIS has two equal paths 3 ms apart; the receiver started the DFT window
+  1.25 ms (kCP/2) before the chirp's path, so the late path ran 1.8 ms into the next symbol: about 8 dB SINR at
+  any S/N, and nothing above SL8 decoded. `GQTOR_TCENTER` (in since 2026-12-13, off until now) puts the window on
+  the delay profile read from the first block's pilots; that leaves 0.5 ms of the 3 ms outside the 2.5 ms prefix
+  (13-15 dB SINR). SL8 at 20 dB 14 → 52 % of blocks, SL7 at 15 dB 52 → 74 %.
+- **The offset fix under static**, the larger loss. The receiver measured the frequency offset and turned the
+  burst by it on its analytic signal. The Hilbert transform of a one-sample crash is a 1/t tail, so turning the
+  audio spread every crash over the samples around it, where the static suppressor and the LSQ fit no longer
+  find it. Under static the estimate itself is off by 0.7-1.9 Hz, so even with no offset at all whole bursts were
+  lost, and one burst in six was stepped 100 Hz wrong (crashes are white and flattened the band edges the step is
+  judged on). With a real offset it was much worse: SL8 at 20 dB, 2 Hz, 8 % of blocks; 25 Hz, 0 %.
+  `GQTOR_CFO_RX` (new, default on): when the offset fix finds static, the audio is left as it is and the OFDM
+  decoder demodulates every carrier at the measured offset (the chirp search alone reads a turned copy); the
+  whole-carrier step reads the spectrum with the static suppressed. The audio is real, so a carrier's image at
+  -(f + offset) is orthogonal to the others only when twice the offset is a multiple of 100 Hz; otherwise (up to
+  ~-17 dB at 25 Hz) each row is solved by least squares with the image terms in the model (`Phy::img_ls`, and
+  the same terms in the static reconstruction's normal equations). Without static nothing changes: turning clean
+  audio loses nothing.
+
+Burst decoder, % of blocks decoded, `GQTOR_TCENTER` on in both columns:
+
+| channel, rung, S/N (PEP) | true offset | offset turned (before) | `GQTOR_CFO_RX` |
+|---|---|---|---|
+| NVIS SL8 20 dB | 0 Hz | 52 | 66 |
+| NVIS SL8 20 dB | 2 Hz | 8 | 64 |
+| NVIS SL8 20 dB | 25 Hz | 0 | 70 |
+| NVIS SL6 10 dB | 2 Hz | 20 | 78 |
+| noisy urban SL7 20 dB | 2 Hz | 52 | 91 |
+| residential SL10 30 dB | 50 Hz | 31 | 42 |
+| clean SL12 30 dB (its light static) | 25 Hz | 31 | 91 |
+| clean SL12 30 dB, no static | 25 Hz | 100 | 100 |
+
+Whole links, 60,000 characters, 200 s, 20 paired seeds per channel (`GQTOR_RETX_JITTER=0`), characters per
+minute; ± is the standard error of the mean paired change:
+
+| channel | before | both switches | change | seeds better / worse | `GQTOR_CFO_RX` alone | CPU (s) |
+|---|---|---|---|---|---|---|
+| NVIS 25 dB | 6,449 | 11,671 | **+81 %** (± 16 %) | 18 / 2 | −2 % | 201 → 209 |
+| NVIS 10 dB | 690 | 1,026 | **+49 %** (± 21 %) | 14 / 6 | +4 % | 276 → 301 |
+| NVIS 20 dB, radios 5 Hz apart | 1,019 | 6,109 | **+500 %** (± 39 %) | 20 / 0 | +322 % | 321 → 237 |
+| noisy urban 25 dB | 6,300 | 6,640 | +5 % (± 7 %) | 12 / 7 | +16 % | 220 → 268 |
+| residential 25 dB | 21,834 | 21,503 | −2 % (± 3 %) | 10 / 10 | +1 % | 111 → 113 |
+| clean 14 dB | 42,066 | 42,300 | +1 % (± 1 %) | 11 / 9 | 0 % | 34 → 34 |
+| clean 25 dB | 78,539 | 75,644 | −4 % (± 2 %) | 9 / 11 | +2 % | 25 → 27 |
+| clean 30 dB, the bench's radios | 48,884 | 50,862 | +4 % (± 2 %) | 14 / 6 | −2 % | 32 → 32 |
+
+With the radios 25 Hz apart (10 paired seeds, no dead band yet): NVIS 25 dB 2,637 → 12,455 (+372 % ± 51 %, 10 / 0;
+`GQTOR_CFO_RX` alone +160 %), residential 25 dB −5.5 % (± 6.8 %, 6 / 4), clean 25 dB −6.7 % (± 3.4 %, 5 / 5;
+`GQTOR_CFO_RX` alone −1 %).
+
+Read: on NVIS the window is what lets SL8 through and the offset fix is what keeps it there once the radios are
+not exactly on frequency, which real radios never are; alone, each gains little on the simulator's
+zero-offset NVIS. The cost is noisy urban's CPU (+22 %: more SL8 tried). The clean 25 dB loss was the window's: with no echoes
+it read 1-4 samples of jitter per burst and moved by it, and the link sat on SL9 more often. Shifts of 4 samples or
+fewer are therefore not made (`GQTOR_TCENTER_DEAD`, default 4; NVIS's shifts are 11-24): against the window without
+it, clean 25 dB +3.2 % (± 1.5 %, 16 / 4); NVIS 25 dB −9 % (± 8 %, 10 / 10) and −1 % (± 10 %, 9 / 11) in two
+batches of 20 seeds, residential −4 % and +5 %, all within the spread. The tables above were measured without the
+dead band.
+
+**Measured, not adopted:**
+
+- **Static found from the slicer's decisions before the first decode** (decision-directed weights from the
+  sliced cells, then the row solve; an earlier start for `GQTOR_DDIMP`). SL9 at 25 dB 22 → 33 %, SL7 and SL8
+  unchanged, 1.5-2x the decode time. Removed.
+- **Turning only the static-free part of the audio** (the crash samples left unturned, by the suppressor's
+  weights): the crashes it misses still smear. Removed in favour of `GQTOR_CFO_RX`.
+- **`GQTOR_DDIMP` with the window on** (8 seeds): NVIS 25 dB +137 % against +105 % for the window alone, NVIS
+  10 dB +50 % against +61 %, NVIS 10 dB CPU +20 %. Still off.
+- **Bounds** (8 seeds, window on): without static NVIS 25 dB moves ~6x what it does with it; a 2.4 ms NVIS path
+  (no prefix overrun) +155 % against +105 %. Static is still the limit; a longer prefix for the NVIS rungs is worth
+  ~20-25 % more and was not built.
 
 ## How it was developed — the HF channel simulator
 

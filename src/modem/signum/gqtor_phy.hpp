@@ -73,11 +73,17 @@ struct Phy {
 		}
 	};
 
-	std::vector<std::vector<cd>> table(int ns) const {
+	// The carriers over ns samples, moved by fo Hz (fo: the receive side's offset, rx_foff; 0 on the transmit side and
+	// for every reference the receiver rebuilds of what was sent).
+	std::vector<std::vector<cd>> table(int ns, double fo = 0.0) const {
 		std::vector<std::vector<cd>> w(size_t(nc), std::vector<cd>(size_t(ns), cd(0, 0)));
-		for (int k = 0; k < nc; k++) { double f = kF0 + 100.0 * k; for (int i = 0; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * f * i / kFs); }
+		for (int k = 0; k < nc; k++) { double f = kF0 + 100.0 * k + fo; for (int i = 0; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * f * i / kFs); }
 		return w;
 	}
+	// GQTOR_CFO_RX (2026-12-17): the frequency offset left in the received audio, which the receive side demodulates at
+	// (set per decoding thread by the burst decoder for the decodes of one look; 0 = the audio was turned onto the grid).
+	static double &rx_foff() { static thread_local double v = 0.0; return v; }
+	struct RxFoff { double old; explicit RxFoff(double f) : old(rx_foff()) { rx_foff() = f; } ~RxFoff() { rx_foff() = old; } };
 	// The known symbol carrier k sends in a pilot pulse. With 8+ carriers: Newman phases (pi k^2 / nc), so the
 	// carriers do not all peak together. All-ones pilots summed every carrier in phase: the pulse was a spike,
 	// peak-to-average 15-16.5 dB on the fast rungs against ~11 dB for the data, and a transmitter limited by its
@@ -107,7 +113,7 @@ struct Phy {
 		for (size_t j = 0; j < ppos.size(); j++) {
 			const int i0 = ppos[j] * kStride + kCP;
 			for (int k = 0; k < nc; k++) {
-				const double f = kF0 + 100.0 * k;
+				const double f = kF0 + 100.0 * k + rx_foff();
 				const cd step = std::polar(1.0, -2 * M_PI * f / kFs);
 				cd ph = std::polar(1.0, -2 * M_PI * f * i0 / kFs), acc = 0;
 				for (int i = 0; i < kBody; i++) { acc += double(y[size_t(i0 + i)]) * ph; ph *= step; }
@@ -278,16 +284,52 @@ struct Phy {
 	//                 detected impulse activity (blanking clean high-PAPR peaks hurts a little).
 	// chase: soft bits kept from earlier failed copies of (perhaps) this block; tried one at a time, added to this
 	// copy's, only when this copy fails alone. llr_out: this copy's own soft bits. chase_used: which one decoded.
+	// GQTOR_CFO_RX: the received audio is real, so a carrier at f_k + fo is also at -(f_k + fo), and over a 96-sample
+	// body that image is orthogonal to the carriers only when 2 fo is a multiple of 100 Hz (each carrier then leaks
+	// into the others up to ~-17 dB at fo = 25 Hz, the low carriers worst). The rows are then solved with the image
+	// terms in the model (img_ls). rx_fo: the offset the receive side demodulates at; img_on: whether it has images.
+	double rx_fo() const { return genie() ? 0.0 : rx_foff(); }
+	bool img_on() const { return std::fabs(std::remainder(2.0 * rx_fo(), 100.0)) > 0.01; }
+	// S[k * nc + l] = sum over row p's body of w_k w_l (the carriers' sum frequency; a geometric series)
+	void img_sums(int p, std::vector<cd> &S) const
+	{
+		S.assign(size_t(nc) * size_t(nc), cd(0, 0));
+		const double fo = rx_fo(), i0 = double(p * kStride + kCP);
+		for (int k = 0; k < nc; k++) for (int l = k; l < nc; l++) {
+			const double th = 2 * M_PI * (2 * kF0 + 100.0 * (k + l) + 2 * fo) / kFs;
+			const cd v = std::polar(1.0, th * i0) * (std::polar(1.0, th * kBody) - 1.0) / (std::polar(1.0, th) - 1.0);
+			S[size_t(k) * size_t(nc) + size_t(l)] = S[size_t(l) * size_t(nc) + size_t(k)] = v;
+		}
+	}
+	// A row's least-squares carriers with the image terms, from its plain demodulation zb (B'y / 48): what the plain
+	// demodulation would be without images. Unchanged on failure.
+	void img_ls(int p, std::vector<cd> &zb) const
+	{
+		std::vector<double> rhs(static_cast<size_t>(2 * nc)), f;
+		for (int k = 0; k < nc; k++) { rhs[size_t(k)] = 0.5 * kBody * zb[size_t(k)].real(); rhs[size_t(nc + k)] = 0.5 * kBody * zb[size_t(k)].imag(); }
+		std::vector<cd> out(static_cast<size_t>(nc));
+		if (wls_row({}, p, {}, {}, rhs, out, f, false)) zb = out;
+	}
 	// One row's weighted least squares: (B'GB) theta = rhs, with B'GB = 48 I - sum_j rr_j b_j b_j' (R = 1 - G sparse:
 	// the samples idxs with weight 1 - rr), b = the carriers' columns at a sample (cos for Re z_k, -sin for Im z_k).
 	// rhs = B'Gx (2 nc entries, Re parts then Im parts). zp (out): the carriers; f (out): each carrier's noise factor,
 	// diag((B'GB)^-1) x 48 averaged over its two parts (1 = an untouched row). false: singular (left unchanged).
-	bool wls_row(const std::vector<std::vector<cd>> &w, const std::vector<int> &idxs, const std::vector<double> &rr,
+	// p: the row (for the image terms, GQTOR_CFO_RX: B'B = 48 I + 1/2 [[Re S, -Im S], [-Im S, -Re S]], img_sums).
+	bool wls_row(const std::vector<std::vector<cd>> &w, int p, const std::vector<int> &idxs, const std::vector<double> &rr,
 	             std::vector<double> &rhs, std::vector<cd> &zp, std::vector<double> &f, bool want_f = true) const
 	{
 		const int n2 = 2 * nc;
 		std::vector<double> M(size_t(n2) * size_t(n2), 0.0), col(static_cast<size_t>(n2));
 		for (int a = 0; a < n2; a++) M[size_t(a) * size_t(n2) + size_t(a)] = 0.5 * kBody;
+		if (img_on()) {
+			std::vector<cd> S; img_sums(p, S);
+			for (int k = 0; k < nc; k++) for (int l = 0; l < nc; l++) {
+				const cd v = 0.5 * S[size_t(k) * size_t(nc) + size_t(l)];
+				if (l <= k) M[size_t(k) * size_t(n2) + size_t(l)] += v.real();
+				M[size_t(nc + k) * size_t(n2) + size_t(l)] -= v.imag();
+				if (l <= k) M[size_t(nc + k) * size_t(n2) + size_t(nc + l)] -= v.real();
+			}
+		}
 		for (size_t j = 0; j < idxs.size(); j++) {
 			const int idx = idxs[j];
 			for (int k = 0; k < nc; k++) { const cd e = w[size_t(k)][size_t(idx)]; col[size_t(k)] = e.real(); col[size_t(nc + k)] = -e.imag(); }
@@ -372,7 +414,7 @@ struct Phy {
 			} else {
 				std::vector<double> rhs(static_cast<size_t>(2 * nc));             // B'y = 48 z (the plain demod of y)
 				for (int k = 0; k < nc; k++) { rhs[size_t(k)] = 0.5 * kBody * zp[size_t(k)].real(); rhs[size_t(nc + k)] = 0.5 * kBody * zp[size_t(k)].imag(); }
-				if (!wls_row(w, idxs, rr, rhs, zp, lsqf[size_t(p)])) { changed--; continue; }
+				if (!wls_row(w, p, idxs, rr, rhs, zp, lsqf[size_t(p)])) { changed--; continue; }
 			}
 		}
 		return changed;
@@ -398,10 +440,12 @@ struct Phy {
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
 			for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(x[idx]) * std::conj(wk[size_t(idx)]); }
 			zx[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
+		std::vector<std::vector<cd>> zu = zx;                       // ... without the image terms (GQTOR_CFO_RX; = zx else)
+		if (img_on()) for (int p = 0; p < np; p++) img_ls(p, zu[size_t(p)]);
 		const size_t nb = size_t(np) * size_t(kBody);
 		std::vector<double> r(nb, 0.0), e(nb, 0.0);                  // per body sample (row p, i): p * kBody + i
 		if (gw) for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) r[size_t(p) * kBody + size_t(i)] = 1.0 - double(gw[p * kStride + kCP + i]);
-		std::vector<std::vector<cd>> zs = zx;
+		std::vector<std::vector<cd>> zs = zu;
 		// First flag, hard, the samples whose plain-demod residual (the out-of-band part of the row: background and static
 		// only) is over 8 robust sigmas (GQTOR_LSQ_INIT=k; 0 = off). Without it the first fit, on residuals where every
 		// crash still leaks into its neighbours, settled on a worse point: NVIS static at 35 dB PEP, 20.6 dB SINR -> 25.5 dB.
@@ -410,7 +454,7 @@ struct Phy {
 			if (kinit > 0) {
 				for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
 					const int idx = p * kStride + kCP + i; double s = 0;
-					for (int k = 0; k < nc; k++) s += (zx[size_t(p)][size_t(k)] * w[size_t(k)][size_t(idx)]).real();
+					for (int k = 0; k < nc; k++) s += (zu[size_t(p)][size_t(k)] * w[size_t(k)][size_t(idx)]).real();
 					e[size_t(p) * kBody + size_t(i)] = std::fabs(double(x[idx]) - s);
 				}
 				std::vector<double> t = e;
@@ -426,7 +470,7 @@ struct Phy {
 			for (int p = 0; p < np; p++) {
 				idxs.clear(); rr.clear();
 				for (int i = 0; i < kBody; i++) { const double ri = r[size_t(p) * kBody + size_t(i)]; if (ri > 1e-3) { idxs.push_back(p * kStride + kCP + i); rr.push_back(ri); } }
-				zs[size_t(p)] = zx[size_t(p)];
+				zs[size_t(p)] = zu[size_t(p)];
 				std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0);
 				if (idxs.empty()) continue;
 				// B'Gx = B'x - sum_j rr_j x_j b_j = 48 zx - ...
@@ -435,7 +479,7 @@ struct Phy {
 					const double v = rr[j] * double(x[idxs[j]]);
 					for (int k = 0; k < nc; k++) { const cd ew = w[size_t(k)][size_t(idxs[j])]; rhs[size_t(k)] -= v * ew.real(); rhs[size_t(nc + k)] += v * ew.imag(); }
 				}
-				if (!wls_row(w, idxs, rr, rhs, zs[size_t(p)], f[size_t(p)], it == iters)) { zs[size_t(p)] = zx[size_t(p)]; std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0); }
+				if (!wls_row(w, p, idxs, rr, rhs, zs[size_t(p)], f[size_t(p)], it == iters)) { zs[size_t(p)] = zu[size_t(p)]; std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0); }
 			}
 			if (it == iters) break;
 			for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
@@ -680,12 +724,17 @@ struct Phy {
 			double med = a[a.size() / 2], rs = 1.4826 * med + 1e-12, thr = blank_sigma * rs;
 			for (auto &v : y) if (std::fabs(double(v)) > thr) v = 0.f;
 		}
-		auto w = table(np * kStride);
+		const double fo = genie() ? 0.0 : rx_foff();
+		auto w = table(np * kStride, fo);                    // the carriers as received
+		std::vector<std::vector<cd>> wr_store;              // ... and as sent (to demodulate what the receiver rebuilds of the sent rows)
+		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (wr_store.empty()) wr_store = table(np * kStride); return wr_store; };
 		// demod over the body (skip CP)
 		std::vector<std::vector<cd>> z(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
 			for (int i = 0; i < kBody; i++) { int idx = p * kStride + kCP + i; acc += double(y[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 			z[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
+		const bool img = img_on();
+		const std::vector<std::vector<cd>> zb = img ? z : std::vector<std::vector<cd>>();   // GQTOR_CFO_RX: the plain demod
 		// GQTOR_LSQ=1|2: rebuild the rows the static suppressor touched (reconstruct_rows); 3: find the static from the
 		// residual and solve (reconstruct_iter, needs xr: the samples before the suppressor); 0 = off. Default 3
 		// (2026-12-07), together with the per-row noise below: 6 seeds x 5 impaired channels (quiet rural 20, NVIS and
@@ -715,6 +764,8 @@ struct Phy {
 				}
 			}
 		}
+		// GQTOR_CFO_RX: every row the static reconstruction left as demodulated is solved with the image terms
+		if (img) for (int p = 0; p < np; p++) if (z[size_t(p)] == zb[size_t(p)]) img_ls(p, z[size_t(p)]);
 		// pilot pulses: remove the pilot's own phase, so z there is the channel itself (as with all-ones pilots)
 		for (int pp : ppos) for (int k = 0; k < nc; k++) z[size_t(pp)][size_t(k)] *= std::conj(pilot(k));
 		std::vector<cd> rowT(size_t(np), cd(1, 0));   // what the common phase and gain below did to each row (GQTOR_DDIMP undoes it)
@@ -1184,7 +1235,7 @@ struct Phy {
 				const std::vector<float> yt = synth(g, np, ppos);
 				for (int s2 = 0; s2 < nsym; s2++) {
 					const int p = dmap[size_t(s2)].first, k = dmap[size_t(s2)].second;
-					const auto &wk = w[size_t(k)]; cd acc = 0;
+					const auto &wk = wref()[size_t(k)]; cd acc = 0;
 					for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 					const cd d = acc * (2.0 / kBody) - xi[size_t(p)][size_t(k)];
 					const cd h = hinterp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
@@ -1246,7 +1297,7 @@ struct Phy {
 				}
 				const std::vector<float> yt = synth(g, np, ppos);
 				zref.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
-				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
+				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = wref()[size_t(k)]; cd acc = 0;
 					for (int i = 0; i < kBody; i++) { int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 					zref[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 			}
@@ -1305,7 +1356,7 @@ struct Phy {
 			std::vector<std::vector<cd>> zr = g;
 			if (clip_level() > 0) {   // the rows as the transmitter clipped them, in band
 				const std::vector<float> yt = synth(g, np, ppos);
-				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
+				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = wref()[size_t(k)]; cd acc = 0;
 					for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 					zr[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 			}

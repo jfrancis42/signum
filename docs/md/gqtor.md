@@ -2155,6 +2155,27 @@ None is a win without a regression, so none is on by default:
   without lifting SL9's decoding as much: the advice table's needs assume a linear radio. A table per measured
   radio, or advice from decode success rather than SNR, is the open fix.
 
+Advice from decode outcomes, tested 12-16 (simulator with the radio model, paired seeds, lockstep
+retransmission timing). The rung controller already learns from decode outcomes: on the radio model its
+rung choice matched the best fixed rung (SL9 on the IC-7300 path at 35 dB, SL8 elsewhere), so a learned
+table had little left to win. What was left, and what was tried (all **off** by default):
+- `GQTOR_BURST_TOL` — a burst with at least 1 − tol of its frames through counts as clean for the burst
+  length (now any lost frame shortens it). On the IC-7300 path at 35 dB the bursts were held at 4–6 s by
+  single lost frames; with tol 0.25 they reached 8 s. 16 paired runs: IC-7300 25 dB +2.1 %, 35 dB +3.3 %
+  (se 1.7 / 2.2), FT-817 paths and clean within ±0.5 %, fading channels within noise. Too small to adopt.
+- `GQTOR_CTRL_PRIOR` bit 1 — when no rung is expected to get through, send at the rung most likely to,
+  not at the one whose near-zero chance times its many bytes scores highest. It ends the SL11–SL14
+  bursts the controller sent on NVIS 10 dB with SL5 advised (24 dead fast bursts in 24 runs → 0), but
+  throughput there did not move beyond the noise. Bit 4 — a pending probe repeat ends once the rung has
+  carried a burst of its own.
+- A learned per-link S/N offset (fit from each burst's outcome) was removed: under static it fell
+  5–7 dB, because every rung loses there, and took noisy urban 25 dB to SL5 (−26 %).
+
+Both together (32 paired runs on the radio paths): IC-7300 +0.9 / +3.1 %, FT-817 −1.4 / +2.4 %, clean
+±0.1 %; on the fading channels (24 paired runs) urban 25 −7.6 %, NVIS 25 −11.1 %, NVIS 10 −14.0 % with an se
+of 7–10 %, where an A/A run (identical arms, 8 seeds) differed by −0.3 / −6.5 / −5.1 %. Each fading loss is
+within its noise, but all three lean the same way: probably a small real loss. Not adopted.
+
 CPU: `GQTOR_DDROW` + `GQTOR_DNOISE` add one pass over the cells per block and, on a block the corrected rows
 fail, one more decode (rcal, whole runs including the channel: +0–9 %).
 

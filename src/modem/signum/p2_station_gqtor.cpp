@@ -726,6 +726,8 @@ static constexpr double kCtrlN0 = 1.0;        // the prior's weight, in bursts
 static constexpr double kCtrlHazard = 0.02;   // P(OFDM path down) after a reply
 static bool ctrl_fsk(int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); }
 
+static int ctrl_prior() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CTRL_PRIOR"); return e ? std::atoi(e) : 0; }(); return v; }
+
 void P2Station::gqtor_ctrl_reset()
 {
 	gqtor_ctrl_.fill(GqCtrl{});
@@ -758,6 +760,7 @@ void P2Station::gqtor_ctrl_model(std::vector<int> &ids, std::vector<double> &p, 
 	const auto *ra = signum::gqtor::rung_snr(a);
 	const bool have_chan = ra && ra->need_db < 90;
 	const double chan = have_chan ? ra->need_db + 2.0 : 0.0;
+	const int prior = ctrl_prior();
 	std::vector<double> p0(N), n(N), ok(N);
 	for (size_t i = 0; i < N; i++) {
 		GqCtrl &g = gqtor_ctrl_[size_t(ids[i])];
@@ -767,14 +770,17 @@ void P2Station::gqtor_ctrl_model(std::vector<int> &ids, std::vector<double> &p, 
 		const auto *rs = signum::gqtor::rung_snr(ids[i]);
 		if (have_chan && rs && rs->need_db < 90) p0[i] = 1.0 / (1.0 + std::exp(-(chan - rs->need_db) / 0.8));
 		else { const int d = signum::gqtor::rung_index(ids[i]) - signum::gqtor::rung_index(a); p0[i] = d < 0 ? 0.98 : d == 0 ? 0.92 : 0.1; }
-		p0[i] = std::min(0.98, std::max(0.01, p0[i]));
+		// GQTOR_CTRL_PRIOR bit 1: a rung far above the channel keeps a prior near 0, not 0.01 (times its many bytes, 0.01
+		// out-scored a failing low rung: nvis 10 dB sent SL14 and SL13 bursts with SL5 advised, 2 links of 4, 2026-12-16)
+		p0[i] = std::min(0.98, std::max((prior & 1) ? 1e-3 : 0.01, p0[i]));
 	}
 	// monotone: an untried rung does no better than a tried rung below it, no worse than a tried rung above it
+	// (GQTOR_CTRL_PRIOR bit 1: "no better" scaled by how much less likely the prior makes it than the tried rung)
 	auto post = [&](size_t i, double pr) { return (kCtrlN0 * pr + ok[i]) / (kCtrlN0 + n[i]); };
 	for (size_t i = 0; i < N; i++) {
 		double pr = p0[i];
 		if (n[i] < 0.5) {
-			for (size_t j = 0; j < i; j++) if (n[j] >= 0.5) pr = std::min(pr, post(j, p0[j]));
+			for (size_t j = 0; j < i; j++) if (n[j] >= 0.5) pr = std::min(pr, post(j, p0[j]) * ((prior & 1) ? std::min(1.0, p0[i] / p0[j]) : 1.0));
 			for (size_t j = i + 1; j < N; j++) if (n[j] >= 0.5) pr = std::max(pr, post(j, p0[j]));
 		}
 		p[i] = post(i, pr);
@@ -806,6 +812,15 @@ int P2Station::gqtor_ctrl_pick()
 	if (ids.empty()) return gqtor_mode_;
 	size_t best = 0, cur = ids.size();
 	for (size_t i = 0; i < ids.size(); i++) { if (score[i] > score[best]) best = i; if (ids[i] == gqtor_mode_) cur = i; }
+	// GQTOR_CTRL_PRIOR bit 1: when the model expects almost nothing anywhere (p under 0.05 at the best-scoring rung),
+	// the burst goes where something is most likely to get through, not to the rung whose near-zero p times its many
+	// bytes happens to score highest (nvis 10 dB: eight SL14 bursts in a row with SL5 advised, every p 0.00).
+	const bool robust = (ctrl_prior() & 1) && p[best] < 0.05;
+	if (robust) {
+		size_t r = best;
+		for (size_t i = 0; i < ids.size(); i++) if (ctrl_fsk(ids[i]) == ctrl_fsk(ids[best]) && p[i] > p[r]) r = i;
+		best = r;
+	}
 	// Into the M-FSK floor only when it carries half as much again as the best OFDM rung: at the floor the advice says
 	// nothing about the OFDM rungs above the lowest (it is read from a constant-envelope burst), both ends run floor
 	// timing, and the way back is a probe. (The lowest OFDM rung and MF5 carry about the same, so without this one
@@ -819,7 +834,7 @@ int P2Station::gqtor_ctrl_pick()
 		const bool weak = gqtor_peer_advice_ != 0 && ctrl_fsk(gqtor_peer_advice_);
 		if ((gqtor_ctrl_down_ < 0.9 && !weak) || score[best] <= 1.5 * score[bo]) best = bo;
 	}
-	if (cur < ids.size() && score[best] <= 1.2 * score[cur]) best = cur;   // hysteresis: a rung change re-cuts the frames, and the estimates are noisy
+	if (cur < ids.size() && score[best] <= 1.2 * score[cur] && !(robust && p[cur] < p[best])) best = cur;   // hysteresis: a rung change re-cuts the frames, and the estimates are noisy
 	// Exploring upward: a short burst one rung up while the rung in use delivers, at most every 30 s x 2^fails
 	// (every 8 of the probed rung's exchanges where those are longer than 30 s: the floor rungs).
 	// From a floor rung while the peer advises an OFDM rung, the probe goes to the lowest OFDM rung, every 30 s x
@@ -899,11 +914,21 @@ void P2Station::gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool 
 	if (probe) {                                                // the probe's answer
 		if (reply && 2 * held >= sent) { g.fails = 0; gqtor_ctrl_again_ = ++g.again <= 3 ? id : 0; }   // (at most 3 more: then the record decides)
 		else { g.fails = std::min(g.fails + 1, 8); gqtor_ctrl_again_ = 0; }
-	} else if (fail && gqtor_ctrl_again_ == id) gqtor_ctrl_again_ = 0;
+	} else if ((fail || (ctrl_prior() & 4)) && gqtor_ctrl_again_ == id) gqtor_ctrl_again_ = 0;
+	// (GQTOR_CTRL_PRIOR bit 4: once the rung has carried a burst of its own choosing, its record decides; the pending
+	// repeat no longer forces it. Without it, IC-7300 path 25 dB: a 5-of-5 probe at SL9, then two more "repeats" after
+	// the record had already moved the link back to SL8, SL9 holding 35 % of its frames, 2026-12-16.)
+	// GQTOR_BURST_TOL: the burst length from this burst's outcome. With selective repeat a lost frame costs its own
+	// airtime only, so a burst that got most of its frames through is a reason to keep long bursts, not to cut them.
+	// A probe counts only when it got through (a failed probe is about its rung, not the burst length).
+	if (gqtor_burst_tol() >= 0 && !c) {
+		if (!fail && double(held) >= (1.0 - gqtor_burst_tol()) * double(sent) - 1e-9) gqtor_burst_clean();
+		else if (!probe) gqtor_burst_lost();
+	}
 	static const bool adlog = SIGNUM_KNOB("GQTOR_ADLOG") != nullptr;
 	if (adlog) {
-		char b[240]; std::snprintf(b, sizeof b, "[adlog] ctrl rung %d sent %d held %d (%s%s) record %.2f/%.2f p %.2f E %.2f down %.3f run %d adv %d",
-		                           id, sent, held, reply ? "reply" : "timer", probe ? ", probe" : "", g.ok, g.n, ph, E, gqtor_ctrl_down_, gqtor_ctrl_failrun_, gqtor_peer_advice_);
+		char b[320]; std::snprintf(b, sizeof b, "[adlog] ctrl rung %d sent %d held %d (%s%s) record %.2f/%.2f p %.2f E %.2f down %.3f run %d adv %d burst %.0f",
+		                           id, sent, held, reply ? "reply" : "timer", probe ? ", probe" : "", g.ok, g.n, ph, E, gqtor_ctrl_down_, gqtor_ctrl_failrun_, gqtor_peer_advice_, gqtor_burst_s_);
 		log(b);
 	}
 }
@@ -1431,14 +1456,9 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 					gqtor_ok_run_ = 0;
 				}
 			} else if (!gqtor_sent_len_.empty()) gqtor_ok_run_ = 0;   // part of the burst lost: not a clean burst
-			if (gqtor_sent_len_.empty()) {                   // the whole burst acknowledged: maybe longer bursts
-				// GQTOR_GROW: fully-acknowledged bursts in a row before the next 2 s step (default 3)
-				static const int grow = [] { const char *e = SIGNUM_KNOB("GQTOR_GROW"); return e ? std::max(1, std::atoi(e)) : 3; }();
-				if (++gqtor_burst_ok_ >= grow && gqtor_burst_s_ < gqtor_burst_max()) {
-					gqtor_burst_s_ = std::min(gqtor_burst_max(), gqtor_burst_s_ + 2.0); gqtor_burst_ok_ = 0;
-					log("[gqtor] adapt: " + std::to_string(grow) + " clean bursts -> bursts of " + std::to_string(int(gqtor_burst_s_)) + " s");
-				}
-			} else gqtor_burst_lost();
+			if (gqtor_burst_tol() >= 0 && gqtor_ctrl_on()) {}  // GQTOR_BURST_TOL: the burst's outcome sets the length (gqtor_ctrl_outcome)
+			else if (gqtor_sent_len_.empty()) gqtor_burst_clean();   // the whole burst acknowledged: maybe longer bursts
+			else gqtor_burst_lost();
 			// An acknowledged burst lifts the loss cap: back to the rung that failed, and on the next one away
 			// altogether (the advice then governs). It used to rise one rung per burst, so a single loss low on the
 			// ladder (a collision at the start, or the clipped rungs at the bottom) took ~8 bursts to climb out of

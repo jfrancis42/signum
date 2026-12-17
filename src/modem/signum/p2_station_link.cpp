@@ -454,7 +454,7 @@ void P2Station::handle(const Event &e)
 					// the OFDM-path belief, a share to the rung); none of the rules below apply.
 					if (gqtor_ctrl_on() && signum::gqtor::adapt_on() && gqtor_auto() && !gqtor_agreed_.empty()) {
 						gqtor_ok_run_ = 0;
-						if (!gqtor_ctrl_last_probe_) gqtor_burst_lost();   // (a failed probe says nothing about the burst length)
+						if (!gqtor_ctrl_last_probe_ && gqtor_burst_tol() < 0) gqtor_burst_lost();   // (GQTOR_BURST_TOL: charged in gqtor_ctrl_outcome) (a failed probe says nothing about the burst length)
 					} else
 					if (!mfcross_now && crossing && gqtor_noack_run_++ == 0 && signum::gqtor::adapt_on() && gqtor_auto()) {
 						log("[gqtor] adapt: no ack at rung " + std::to_string(gqtor_mode_) + " -> once more at this rung before the M-FSK floor");

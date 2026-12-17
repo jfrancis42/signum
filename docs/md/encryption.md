@@ -225,7 +225,7 @@ encrypted once it is; if the session never comes up, it is discarded. Every new 
 new keys; a link that drops and is called again goes through the whole set-up again.
 
 Two things do travel in clear, as on any link: the call set-up (call signs) and the
-station's connect text (`Signum: P1/P2/P3 station`, `CMsg`), which the modem sends before
+station's connect text (`Signum: P1/P2/P3/GQTor station`, `CMsg`), which the modem sends before
 any program's data; and the capability record and handshake, which hold no user data.
 
 ## How it works, briefly

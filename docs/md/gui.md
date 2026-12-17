@@ -301,8 +301,12 @@ Each card says when its settings apply:
 |---|---|---|---|
 | Callsign | `MYcall`, `--call` | a call sign | N0CALL |
 | Highest level | `MYLevel`, `--mylevel` | P1, P2, P3, GQTor (4): the highest mode offered or accepted | P3 |
+| GQTor | `GQTor` | Off / On: the same switch as Highest level GQTor | Off |
+| GQTor chat mode | `GQChat` | Off / On: hold an upgraded link at a robust, low-latency rung; set it before the link upgrades | Off |
+| GQTor call | `GQCall`, `--gqtor-call` | Off / Known / Always / Only: how a call is placed with GQTor on (Only: GQTor calls, never P1) | Known |
 | GQTor fastest rung | `GQMax` | 0 (no cap) or SL5-SL14: the fastest GQTor rung offered, from the next link | 0 |
 | GQTor slowest rung | `GQMIn`, `--gqtor-min` | MF1-MF5, or 6 = none (the ladder starts at SL5): the slowest GQTor rung offered and called at, from the next link | 3 (MF3) |
+| GQTor ARQ window | `GQWindow` | 1-32 (a debug knob); the command takes 0 = automatic, by rung | auto |
 | Compression | `MOde` | ASCII, Huffman, PMC | PMC |
 | Tones (Hz) | `TOnes`, `MARk`, `SPAce`, `--tones` | 300-3000; **TONES 4** = 1400 / 1600 Hz, the standard | 1400 / 1600 |
 | Connect text | `CMsg` | 0-2: the text sent when we are called and the link is P3; 0 = none | 1 |

@@ -57,24 +57,32 @@ Link messages: `*** NOW CALLING CALL`, `*** CONNECTED TO CALL`,
 
 ### Station settings
 
+The GQTor rows are described in [GQTor](gqtor.md#enabling-it).
+
 | Command | Values | Default | Notes |
 |---|---|---|---|
 | `MYcall [CALL]` | call sign | `--call`, else `N0CALL` | |
-| `MYLevel [1-3]` | highest mode: 1 = P1, 2 = P2, 3 = P3 | 3 (`--mylevel`) | also shows the level of the current or last link |
+| `MYLevel [1-4]` | highest mode: 1 = P1, 2 = P2, 3 = P3, 4 = P3 + GQTor (Signum-to-Signum, ALPHA; same switch as `GQTor 1`) | 3 (`--mylevel`) | also shows the level of the current or last link |
 | `MOde [0-2]` | compression: 0 ASCII, 1 Huffman, 2 Huffman or PMC | 2 | |
 | `TOnes [0\|1\|2\|4]` | FSK tones: 0 = 1200/1400, 1 = 2100/2300, 2 = the `MARk`/`SPAce` pair, 4 = 1400/1600 | 4 (`--tones`) | |
 | `MARk [Hz]`, `SPAce [Hz]` | 300-3000 | 1600, 1400 | used with `TOnes 2` |
 | `MAXErr [30-255]` | link timeout: bad cycles before a link or a call is given up; 255 = never | 70 | |
 | `TXDelay [1-31]` | × 5 ms: the FSK lead-in after keying | 4 (20 ms) | |
 | `PSKAmpl [10-1000]` | output level, mV peak-to-peak on the reference unit | 140 | [Audio levels](radio-setup.md#audio-levels) |
-| `CMsg [0-2]` | the connect text sent when we are called and the link is P3 (0 = none) | 1 | the text is `Signum: P1/P2/P3 station` |
+| `GQTor [0\|1]` | GQTor on or off (the same switch as `MYLevel 4`; `GQ` for short) | 0 (`--mylevel 4`) | |
+| `GQCall [OFF\|KNOWN\|ALWAYS\|ONLY]` | how a call is placed with GQTor on | KNOWN (`--gqtor-call`) | |
+| `GQChat [0\|1]` | the low-latency chat profile (set it before the link upgrades) | 0 | |
+| `GQMax [0\|N]` | the fastest GQTor rung offered, SL N; 0 = no cap; from the next link | 0 | |
+| `GQMIn [1-6]` | the slowest GQTor rung offered, M-FSK floor MF N; 6 = none (starts at SL5); from the next link | 3 (`--gqtor-min`) | |
+| `GQWindow [0-32]` | blocks per GQTor burst; 0 = by rung | 0 | |
+| `CMsg [0-2]` | the connect text sent when we are called and the link is P3 (0 = none) | 1 | the text is `Signum: P1/P2/P3/GQTor station` |
 | `PTChn [1-31]` | the host-mode channel of the modem | 4 | Pat sets 31 |
 | `STatus [0-2]` | status byte reporting; 2 = sent by itself on every change | 1 | RS (0x1E) asks for the status byte |
 | `ESCchr`, `QRTChr`, `BKchr`, `CHOchr` | the converse-mode keys (ASCII codes) | 27 (Esc), 4 (Ctrl-D), 25 (Ctrl-Y), 25 | |
 | `PDuplex [0\|1]` | automatic changeover, every mode: 0 = break in only on the sender's changeover, Ctrl-Y or a disconnect, and hand over only on Ctrl-Y (the reference unit); 1 = also break in whenever text is waiting and hand over whenever our text has run out (what a mailbox or gateway host program sets) | 0 (`--pduplex`) | answer `*** PACTOR DUPLEX: 0`; `PD` for short |
 | `PDTimer [2-30]` | with `PDuplex 1`: seconds after the other station broke in during which ours waits for a changeover or Ctrl-Y | 12 (`--pdtimer`) | answer `*** PACTOR DUPLEX BREAKIN TIME: 12`; `PDT` for short |
 
-Settings given at start-up (`--call`, `--mylevel`, `--tones`, `--listen`, `--pduplex`, `--pdtimer`)
+Settings given at start-up (`--call`, `--mylevel`, `--gqtor-call`, `--gqtor-min`, `--tones`, `--listen`, `--pduplex`, `--pdtimer`)
 can be changed with these commands while Signum runs. Commands do not save
 anything: Signum starts from its defaults, the [settings file](options.md#the-settings-file)
 and the command line each time (the GUI's Configure tab can keep the live

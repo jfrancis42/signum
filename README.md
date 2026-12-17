@@ -18,9 +18,10 @@ the CPU cools again).
 
 Since **2.0.0** Signum also has **GQTor**, an experimental,
 Signum-to-Signum-only high-performance mode that goes beyond the
-P1/P2/P3 hardware-compatibility envelope. This release (**2.1.0**)
-adds optional post-quantum encryption and a second round of GQTor
-fixes from on-air testing. GQTor is **alpha quality and
+P1/P2/P3 hardware-compatibility envelope. This release (**2.6.0**)
+is the latest of a series of GQTor speed and sensitivity improvements
+(see the [release notes](docs/md/releases.md)); optional post-quantum
+encryption came in 2.1.0. GQTor is **alpha quality and
 is disabled by default** in this release (enable it with `GQTor 1` in
 the console or the web GUI toggle); it falls back to P1/P2/P3
 automatically with any non-Signum station, so nothing it does breaks

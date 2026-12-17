@@ -468,6 +468,7 @@ What it exposes (each with `# HELP`/`# TYPE`):
 | `signum_stuck_key_total` | times the radio was found still keyed after an unkey (with `--ptt rig:`) |
 | `signum_sound_card_ppm_off` | the sound-card clock error being warned about (0 when within range) |
 | `signum_realtime_priority`, `signum_clock_pinned` | real-time priority is on; the CPU clock is held up |
+| `signum_metrics_scrapes_total` | scrapes served (counter) |
 
 A scrape is cheap and does not touch the audio loop's timing. See
 [Monitoring with LibreNMS](monitoring.md) for a ready-made application.
@@ -498,7 +499,7 @@ Topics under `PREFIX` (R = retained):
 | `PREFIX/status` (R) | JSON `{"state":"online"\|"offline","id","call","host","instance","pid","since"}`. The broker publishes the `offline` form as the Last Will if Signum dies (`kill -9`, power cut, network gone) |
 | `PREFIX/state` (R) | JSON: `state` (`standby`/`calling`/`connected`), `peer`, `plevel`, `snr_db`, `ptt`, `freq_khz` (when the rig is read), `channel_busy`, `cpu` (`ok`/`busy`/`starved`) and the GUI's `link` object (speed level, queue, byte counters, why the last link ended). On every change (at most once a second) and at least every 30 s |
 | `PREFIX/event` | JSON, one message per link event, not retained: the events `--on-event` runs a command for (`connected`, `disconnected`, `incoming`, `stuck-key`, `cpu-starved`) with `args`, plus `mqtt-collision` (below) |
-| `PREFIX/stats` (R) | JSON, every 30 s: `rx_bytes_total`, `tx_bytes_total`, `links_total`, `uptime_s`, `cpu_events` (the "xruns"), `stuck_keys`, `mqtt_dropped` |
+| `PREFIX/stats` (R) | JSON, every 30 s: `rx_bytes_total`, `tx_bytes_total`, `links_total`, `uptime_s`, `cpu_events` (the "xruns", counted by kind), `stuck_keys`, `mqtt_dropped`, `mqtt_connects` |
 
 ```
 $ mosquitto_sub -h broker.lan -t 'signum/#' -v

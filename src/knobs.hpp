@@ -218,6 +218,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_TCENTER_MIN", Type::Double, Cat::Tune, "20.0", "minimum delay-profile arc quality before window is shifted"},
 	{"GQTOR_TEST_ACKRUNG", Type::Int, Cat::Test, "0", "force the ack rung id on links where we have nothing to send"},
 	{"GQTOR_TEST_ANS_MISS", Type::Int, Cat::Test, "0", "test: the direct caller takes its first n decoded ANSWERs as not heard"},
+	{"GQTOR_TEST_CALL_DEAF", Type::Flag, Cat::Test, "off", "test: the answerer's link never decodes a repeated CALL (as one too weak to decode)"},
 	{"GQTOR_TEST_DROP_S", Type::Int, Cat::Test, "0", "test: first n upgrade requests (S) are not sent"},
 	{"GQTOR_TEST_SCAN_DELAY_MS", Type::Int, Cat::Test, "0", "test: each look of a direct caller for the ANSWER takes this many ms longer (a slow CPU)"},
 	{"GQTOR_TIMER_SEND", Type::Flag, Cat::Tune, "on", "send on the reply timer when we have data or a QRT; =0 turns off"},

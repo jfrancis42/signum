@@ -662,6 +662,9 @@ public:
 	int gqtor_heard_failed_run_ = 0;          // peer bursts heard (chirp) but not decoded, in a row (the late NAK)                // unacknowledged bursts in a row
 	// The first burst's data seconds (A/B: GQTOR_BURST_START; default kWindowBurstS), within 1 s .. gqtor_burst_max().
 	static double gqtor_burst_start() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_START"); const double x = e ? std::atof(e) : kWindowBurstS; return std::max(1.0, std::min(x, gqtor_burst_max())); }(); return v; }
+	// GQTOR_BURST_TOL (A/B, 2026-12-16; < 0 = off): with the rung controller, the burst length follows each data burst's
+	// outcome (gqtor_ctrl_outcome): at least 1 - tol of its frames through counts as a clean burst.
+	static double gqtor_burst_tol() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_TOL"); return e ? std::max(0.0, std::min(1.0, std::atof(e))) : -1.0; }(); return v; }
 	static double gqtor_burst_max() { static const double m = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_MAX"); const double v = e ? std::atof(e) : 8.0; return v < 1.0 ? 1.0 : (v > 20.0 ? 20.0 : v); }(); return m; }
 	// A burst that lost data steps the length down 2 s (it went straight back to kWindowBurstS until 2026-12-06:
 	// with selective repeat, and the receiver decoding on past a lost block, a longer burst loses no more per
@@ -702,6 +705,15 @@ public:
 	void gqtor_ctrl_model(std::vector<int> &ids, std::vector<double> &p, std::vector<double> &score);
 	int gqtor_ctrl_pick();
 	void gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool at_tx);
+	void gqtor_burst_clean()
+	{
+		// GQTOR_GROW: clean bursts in a row before the next 2 s step (default 3)
+		static const int grow = [] { const char *e = SIGNUM_KNOB("GQTOR_GROW"); return e ? std::max(1, std::atoi(e)) : 3; }();
+		if (++gqtor_burst_ok_ >= grow && gqtor_burst_s_ < gqtor_burst_max()) {
+			gqtor_burst_s_ = std::min(gqtor_burst_max(), gqtor_burst_s_ + 2.0); gqtor_burst_ok_ = 0;
+			log("[gqtor] adapt: " + std::to_string(grow) + " clean bursts -> bursts of " + std::to_string(int(gqtor_burst_s_)) + " s");
+		}
+	}
 	void gqtor_burst_lost()
 	{
 		const double to = std::max(kWindowBurstS, gqtor_burst_s_ - 2.0);

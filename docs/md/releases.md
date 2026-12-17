@@ -7,6 +7,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **2.6.0 could crash when a GQTor burst's audio was late.** When a station's CPU was so busy that a GQTor
+  burst (a CALL, an ANSWER or data) was still being made 25 ms after its start, 2.6.0 gave up waiting for it, as
+  intended, but then read the missing audio and crashed with a segmentation fault. Such a burst now sends
+  silence, keyed, until its audio is ready, and the rest of it then goes out. Only a station on a sound card
+  (real time) could hit this; the simulator and the tests run the other path, which is why they missed it.
 - **GQTor: a direct call whose first ANSWER is missed now comes up on the next CALL, not through P1.** The
   answering station listens on its new link for a repeated CALL and answers it again, but an M-FSK CALL (the
   default since 2.0.0) failed that link's frame check, so it was never answered, and the undecoded CALL counted

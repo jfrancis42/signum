@@ -945,7 +945,13 @@ int16_t P2Station::play()
 	float y = 0;
 	bool on = false;
 	for (auto &b : tx_)
-		if (n_ >= b.start && n_ < b.start + int64_t(b.len())) { y += b.prog ? prog_sample(b, size_t(n_ - b.start)) : b.audio[size_t(n_ - b.start)]; on = true; }
+		if (n_ >= b.start && n_ < b.start + int64_t(b.len())) {
+			// fix 292: a burst whose audio is still being made (fix 290 gave up waiting; len() is its
+			// n_hint) sends silence, keyed, until the audio arrives; it used to read an empty vector
+			if (b.prog) y += prog_sample(b, size_t(n_ - b.start));
+			else if (size_t(n_ - b.start) < b.audio.size()) y += b.audio[size_t(n_ - b.start)];
+			on = true;
+		}
 	// Unproto keeps the transmitter keyed between its bursts, as the reference unit does: the long
 	// cycle's 82.5 ms gaps outlasted our unkey delay, and every burst then began with the
 	// radio's TX switching (the real reference unit printed none of it; the reference unit has no radio)

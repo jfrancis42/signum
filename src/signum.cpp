@@ -356,6 +356,7 @@ static void usage(FILE *f)
 	    "  --call CALL            MYcall (default N0CALL)\n"
 	    "  --pty PATH             the host-mode serial interface (default /tmp/ttysignum0; 'none': no pty)\n"
 	    "  --alsa DEV             sound card (e.g. plughw:CARD=CODEC), real time, 48 kHz mono\n"
+	    "  --alsa-mixer \"N=V;...\"  sound-card mixer controls set at every start (on/off, a step count or max)\n"
 	    "  --audio-in F --audio-out F   instead: the lockstep FIFO link (tests, a second instance, the emulator)\n"
 	    "  --pace                 FIFO link at real time (else as fast as the peer)\n"
 	    "  --duration S           FIFO link: stop after S s of audio (default: run until stopped)\n"

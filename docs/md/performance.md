@@ -133,7 +133,8 @@ other station's. What the log says when one is not:
   waited for it. **Since fix 290 it waits at most 25 ms per burst**
   (`TX_WAIT_MS`, 0 = without limit, as before) and then goes on:
   `... waited 25.1 ms, no longer (fix 290: ...)`. What is still not made by
-  its time is not sent; the rest of the burst goes out on time. Before, a
+  its time is not sent (the radio stays keyed, silent, fix 292); the rest of
+  the burst goes out on time. Before, a
   starved worker held the audio loop for as long as it took (121 ms
   measured): a playback underrun, a capture stall, and the station's timing
   moved for the rest of the link.

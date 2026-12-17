@@ -7,6 +7,19 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **GQTor no longer stalls the audio at start-up and at a link's first bursts.** GQTor's error correction codes
+  were built in the background, but the first one needed before the background reached it was built on the audio
+  loop: 35-530 ms each time (the Listen scanner's first look, a CALL, a link's first burst), a playback underrun
+  every time, even on an idle computer with real-time priority (seen on the 2026-12-15 bench as "this period's work
+  70-80 ms" when a GQTor link came up). Every code is now built at start, on every core, before the audio starts
+  (about 1.6 s on three cores; longer on a Raspberry Pi). `GQTOR_LAZY_CODES=1` restores the old way.
+- **A burst whose audio is not ready at its start no longer holds the audio loop.** P3 and GQTor burst audio is
+  made on a decode worker; when a busy computer starved the worker, the audio loop waited for it as long as it
+  took (121 ms measured): a playback underrun, a capture stall, and the station's timing moved. It now waits at
+  most 25 ms per burst (`TX_WAIT_MS`; 0 = as before), then sends what is ready and leaves out what is not.
+  New log lines name what holds the audio loop: `TX audio not ready at its start`, `P3: control-signal look not
+  done by our next burst`, and `[slow]` for any sample's work over 10 ms (`SLOW_TICK_MS`).
+  See [Late transmissions](performance.md#late-transmissions).
 - **P3: a break-in that arrives off the expected timing is taken on its second cycle again.** A break-in
   more than about 2 ms from where the sender expects the reply is refused once, as a possible false match,
   and taken when the next cycle shows it at the same place. That check compared the two looks to the exact

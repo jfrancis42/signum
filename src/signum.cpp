@@ -1151,6 +1151,15 @@ int main(int argc, char **argv)
 	}
 
 	// ================= ALSA (real time) =================
+	// Fix 291: every GQTor code built now, before the audio runs, on every core (each built when first needed was
+	// built on the audio loop: 35-530 ms stalls, playback underruns, at start-up, a CALL and a link's first burst)
+	if (cfg.allow_gqtor && !SIGNUM_KNOB("GQTOR_LAZY_CODES")) {
+		const auto t0 = std::chrono::steady_clock::now();
+		cpu_set_t cs; CPU_ZERO(&cs);
+		const int ncpu = sched_getaffinity(0, sizeof cs, &cs) == 0 ? CPU_COUNT(&cs) : int(std::thread::hardware_concurrency());
+		signum::gqtor::Codec::prebuild(std::max(1, ncpu));
+		std::printf("[gqtor] GQTor codes built in %.1f s (%d threads)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), std::max(1, ncpu));
+	}
 	// Locked memory. MCL_FUTURE only when no limit can bite (CAP_IPC_LOCK, or memlock unlimited): under
 	// the usual 8 MB memlock limit every later mapping must fit in it too, so the first new thread's
 	// 8 MB stack would fail. Otherwise what is mapped now, if it fits (usually it does not: harmless).

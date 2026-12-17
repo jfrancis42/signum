@@ -26,6 +26,7 @@
 #include "ldpc.hpp"
 #include "ldpc_designed.hpp"    // ::gqtor::construct_peg, ::gqtor::DegSpec
 #include "gqtor_modes.hpp"      // signum::gqtor::ModeDef, mode()
+#include <atomic>
 #include <mutex>
 #include <thread>
 
@@ -107,11 +108,37 @@ public:
 	// ladder, the unused weak rungs last. No lock is held while a code is built (below), so the audio thread never
 	// waits on this one: holding it stalled the audio loop 268 ms while a weak rung's code was built (suite 1c).
 	Codec() { static std::once_flag f; std::call_once(f, [] { std::thread([] {
-		const auto &r = registry();
-		for (const auto &m : r) if (m.id == 3) shared_code(m);
-		shared_code(ack_mode());
-		for (const auto &m : r) shared_code(m);
+		for (const ModeDef *m : all_modes()) shared_code(*m);
 	}).detach(); }); }
+	// Every code a station may use: SL5 (every CALL and ANSWER) and the short ACK first, then the M-FSK call and
+	// ack frames (fix 291: the background build above left them out, so the first use built them wherever it came
+	// from), then the data ladder.
+	static std::vector<const ModeDef *> all_modes()
+	{
+		std::vector<const ModeDef *> v;
+		const auto &r = registry();
+		for (const auto &m : r) if (m.id == 3) v.push_back(&m);
+		v.push_back(&ack_mode());
+		for (int id = 0; id < 256; id++) if (const ModeDef *f = fsk_short_mode(id)) v.push_back(f);
+		for (const auto &m : r) if (m.id != 3) v.push_back(&m);
+		return v;
+	}
+	// Fix 291 (bench 2026-12-15, "this period's work 70-80 ms" as a GQTor link came up, every wake-up on time):
+	// build every code now, on `threads` threads, and return when all are built. A code not yet built when it is
+	// first needed is built by the thread that needs it, and that was the audio loop: the Listen scanner's first
+	// look (codes 29-31 and SL5: 260-530 ms), a CALL (SL8: 200 ms) and a link's first burst (the M-FSK ack frames,
+	// 24-26: 35-40 ms, 70-80 on the bench's laptop), each a playback underrun (measured on snd-aloop, real-time
+	// priority, no other load). The real-time program calls this before its audio starts.
+	static void prebuild(int threads)
+	{
+		const std::vector<const ModeDef *> v = all_modes();
+		std::atomic<size_t> next{0};
+		auto work = [&] { for (size_t i; (i = next++) < v.size();) shared_code(*v[i]); };
+		std::vector<std::thread> th;
+		for (int k = 1; k < threads; k++) th.emplace_back(work);
+		work();
+		for (auto &t : th) t.join();
+	}
 	// info-bit capacity (k) of a mode-id's frame, 0 if unknown.
 	int info_bits(int id) { const ModeDef *m = mode(id); return m ? code_for(*m).k * kcw(*m) : 0; }
 	int cws_of(int id) { const ModeDef *m = mode(id); return m ? kcw(*m) : 1; }   // codewords a block really carries (GQTOR_LONGCW)

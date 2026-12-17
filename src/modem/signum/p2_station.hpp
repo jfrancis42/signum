@@ -1261,6 +1261,13 @@ public:
 	std::string take_log() { std::string s; s.swap(log_); return s; }
 
 	int16_t tick(int16_t rx_sample);
+	// Fix 290: in real time a sample whose work took more than SLOW_TICK_MS (default 10 ms; 0 = off) on the audio loop
+	// is logged with the events handled in it ("[slow] ..."): the bench's underruns showed "this period's work 70-80 ms"
+	// with every wake-up on time, and nothing said what the loop had been doing.
+	static double slow_tick_ms() { static const double v = SIGNUM_KNOB("SLOW_TICK_MS") ? std::atof(SIGNUM_KNOB("SLOW_TICK_MS")) : 10.0; return v; }
+	std::vector<int> slow_evs_;
+	int slow_logs_ = 0;
+	int16_t tick_inner(int16_t rx_sample);
 
 private:
 	enum State { ST_IDLE, ST_LISTEN, ST_CALLING, ST_SETUP_M, ST_SETUP_S, ST_P3SETUP, ST_UNPROTO, ST_ISS, ST_IRS, ST_BK_SENT, ST_P1, ST_GQCALL };   // ST_GQCALL: placing a direct GQTor call
@@ -1301,7 +1308,21 @@ private:
 		// as slowly as on a slow core: U microseconds more per 256 samples made (600: ~75 ms a packet)
 		static int test_us() { static const int v = SIGNUM_KNOB("P2_TEST_TX_US") ? std::atoi(SIGNUM_KNOB("P2_TEST_TX_US")) : 0; return v; }
 		void wait(size_t n) { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [&] { return done.load(std::memory_order_acquire) >= std::min(n, y.size()); }); }
+		// at most ms; true when made up to n
+		bool wait_ms(size_t n, double ms)
+		{
+			std::unique_lock<std::mutex> lk(m);
+			return cv.wait_for(lk, std::chrono::duration<double, std::milli>(std::max(0.0, ms)), [&] { return done.load(std::memory_order_acquire) >= std::min(n, y.size()); });
+		}
 	};
+	// Fix 290 (bench 2026-12-15, a loaded laptop: "this period's work 70-80 ms" with every wake-up on time, i.e. the
+	// audio loop blocked on our own work): a burst whose audio a worker has not made by its start is waited for at
+	// most TX_WAIT_MS (default 25 ms, inside the 40 ms playback cushion, so a wait that short costs nothing on the
+	// air); after that the audio loop goes on, the part not made by its time is not sent (silence, keyed) and the
+	// rest goes out when made, at its own place. Before, the loop waited for all of it: a 121 ms wait under load
+	// (measured, snd-aloop) underran playback (which drops that much of the burst anyway) and lost 130 ms of capture,
+	// so what we were about to hear was lost too. TX_WAIT_MS=0: wait for all of it, as before.
+	static double tx_wait_ms() { static const double v = SIGNUM_KNOB("TX_WAIT_MS") ? std::atof(SIGNUM_KNOB("TX_WAIT_MS")) : 25.0; return v; }
 	static bool tx_pieces_on() { static const bool old = SIGNUM_KNOB("P2_TX_PIECES_OLD") != nullptr || SIGNUM_KNOB("TX_TEST_STEP") != nullptr; return !old; }
 	struct TxBurst {
 		int64_t start; std::vector<float> audio; std::shared_future<std::vector<float>> fut; bool shifted = false; std::shared_ptr<TxTrace> tr;
@@ -1310,6 +1331,8 @@ private:
 		double df = 0;                                  // prog: its shift (chosen at its start)
 		std::vector<float> sy; long sdone = 0;          // prog with a shift: the shifted samples, made up to sdone
 		int64_t n_hint = 0;                             // fut: its length, known before it is made (gqtor_make_burst)
+		double waited_ms = 0;                           // fix 290: how long the audio loop has waited for its audio so far
+		bool gave_up = false;                           // fix 290: the wait ran out: what is not made by its time is not sent
 		size_t len() const { return prog ? prog->y.size() : (audio.empty() && fut.valid()) ? size_t(n_hint) : audio.size(); }
 	};
 	// Fix 253: a burst queued after its start never sends its first part (play() is at n_): counted
@@ -1320,7 +1343,11 @@ private:
 	{
 		if (tb.start < n_) {
 			tx_cut_++;
-			if (debug_ || cfg_.realtime) { char b[96]; std::snprintf(b, sizeof b, "TX burst queued %.1f ms after its start: its first part not sent", 1e3 * double(n_ - tb.start) / cfg_.fs); log(b); }
+			if (debug_ || cfg_.realtime) {             // (fix 290: which burst: its length and our state, for the bench's logs)
+				char b[160]; std::snprintf(b, sizeof b, "TX burst queued %.1f ms after its start: its first part not sent (a %.0f ms burst, state %d)",
+				                           1e3 * double(n_ - tb.start) / cfg_.fs, 1e3 * double(tb.len()) / cfg_.fs, int(state_));
+				log(b);
+			}
 		}
 		tx_.push_back(std::move(tb));
 	}
@@ -3707,7 +3734,8 @@ private:
 	// ssb_shift on the whole burst, kShiftChunk samples at a time); waits only if not made yet.
 	static constexpr long kShiftChunk = 480;
 	float prog_sample(TxBurst &b, size_t i);
-	void prog_wait(TxBurst &b, size_t n);
+	bool prog_wait(TxBurst &b, size_t n);
+	void tx_wait_log(TxBurst &b, double ms, bool ready, bool at_start);
 	int16_t play();
 
 	// ---- state ----------------------------------------------------------------

@@ -149,6 +149,24 @@ void P2Station::host_status(uint8_t out[4]) const
 
 int16_t P2Station::tick(int16_t rx_sample)
 {
+	if (!cfg_.realtime || slow_tick_ms() <= 0) return tick_inner(rx_sample);
+	slow_evs_.clear();
+	const auto t0 = std::chrono::steady_clock::now();
+	const int16_t y = tick_inner(rx_sample);
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	if (ms > slow_tick_ms() && slow_logs_ < 200) {
+		slow_logs_++;
+		std::string ev;
+		for (int t : slow_evs_) ev += (ev.empty() ? "" : ",") + std::to_string(t);
+		char b[200];
+		std::snprintf(b, sizeof b, "[slow] one sample's work took %.1f ms on the audio loop (state %d, events %s)", ms, int(state_), ev.empty() ? "none" : ev.c_str());
+		log(b);
+	}
+	return y;
+}
+
+int16_t P2Station::tick_inner(int16_t rx_sample)
+{
 	const int64_t i = n_ % kRing;
 	const bool muted = cfg_.rx_mute_delay > 0 ? (n_ > cfg_.rx_mute_delay && ptt_hist_[size_t((n_ - 1 - cfg_.rx_mute_delay) % kRing)]) : ptt_;
 	const float x = muted ? 0.0f : float(rx_sample);
@@ -169,6 +187,7 @@ int16_t P2Station::tick(int16_t rx_sample)
 	while (!events_.empty() && events_.front().at <= n_) {
 		const Event e = events_.front();
 		events_.pop_front();
+		if (cfg_.realtime) slow_evs_.push_back(int(e.type));
 		handle(e);
 	}
 	if (link_up_ && state_ != ST_P1 && (n_ & 255) == 0) link_watch();

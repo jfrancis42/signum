@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 449 entries, sorted by name.
+// 452 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -127,6 +127,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_HPNEED", Type::Flag, Cat::Tune, "off", "[undecided] 1 = lower the OFDM rungs' needed S/N by the hiphy receiver gain"},
 	{"GQTOR_HYST", Type::Double, Cat::Tune, "1.5", "rung advice hysteresis in dB"},
 	{"GQTOR_LATE_NAK", Type::Flag, Cat::Tune, "on", "send a late NAK after repeated failed hearing; =0 turns off"},
+	{"GQTOR_LAZY_CODES", Type::Flag, Cat::Test, "every GQTor code built before the audio starts (real time)", "fix 291 off: each code built when first needed (on the audio loop: stalls), as before"},
 	{"GQTOR_LCDBG", Type::Flag, Cat::Debug, "off", "print line-cancel memory debug line to stderr"},
 	{"GQTOR_LDPC", Type::String, Cat::Tune, "unset (min-sum)", "[undecided] \"spa\" = sum-product LDPC decoding instead of min-sum (~0.1 dB in the burst receiver at 1.5-2.6x CPU; to re-measure on the floor)"},
 	{"GQTOR_LDPC_IT", Type::Int, Cat::Tune, "0 (code default)", "override the LDPC iteration count (>0)"},
@@ -475,10 +476,12 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_TEST_STALL", Type::String, Cat::Test, "off", "test: stall the audio loop once, T:MS (seconds:ms)"},
 	{"SIGNUM_TXQDBG", Type::Flag, Cat::Debug, "no output", "Debug: log where a priority SI goes into the transmit queue"},
 	{"SIGNUM_WORKER_PRIO", Type::Int, Cat::Test, "workers at RT priority 20 (below audio)", "Decode worker real-time priority (0 = normal scheduling; default 20, below audio)"},
+	{"SLOW_TICK_MS", Type::Double, Cat::Debug, "10 ms", "fix 290: in real time, log a sample whose work on the audio loop took longer than this, with its events (0 = off)"},
 	{"SL1_DEBUG", Type::Flag, Cat::Debug, "no output", "Debug: every P3 SL1 decode candidate to stderr"},
 	{"TRK_EACH", Type::Flag, Cat::Debug, "no output", "Debug: every P2 timing-track update to stderr"},
 	{"TX_FOLLOW_DEBUG", Type::Flag, Cat::Debug, "off", "Debug: log transmit-follow readings not taken (needs P2_DEBUG)"},
 	{"TX_TEST_STEP", Type::String, Cat::Test, "none", "Test: from S s on, every burst we send moved HZ (a VFO jump)"},
+	{"TX_WAIT_MS", Type::Double, Cat::Tune, "25 ms", "fix 290: the longest the audio loop waits for a burst's audio made on a worker; then what is not made by its time is not sent (0 = wait until made, as before)"},
 	{"UNPROTO_DEBUG", Type::Flag, Cat::Debug, "quiet", "debug: unproto receivers (comb, bursts, combining, ownership) on stderr"},
 	{"XDG_CONFIG_HOME", Type::String, Cat::Env, "~/.config", "XDG config base directory"},
 	{"XDG_STATE_HOME", Type::String, Cat::Env, "~/.local/state", "XDG state base directory"},

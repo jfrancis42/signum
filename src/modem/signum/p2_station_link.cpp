@@ -825,38 +825,61 @@ float P2Station::prog_sample(TxBurst &b, size_t i)
 {
 	TxProg &p = *b.prog;
 	if (b.df == 0) {
-		if (i >= p.ready()) prog_wait(b, i + 1);
+		if (i >= p.ready() && !prog_wait(b, i + 1)) return 0.0f;   // fix 290: not made by its time: not sent
 		return p.y[i];
 	}
 	if (long(i) >= b.sdone) {
 		const long n = long(p.y.size());
 		const long e = std::min(n, std::max(b.sdone + kShiftChunk, long(i) + 1));
 		const long need = std::min(n, e + kSsbReach);
-		if (long(p.ready()) < need) prog_wait(b, size_t(need));
+		if (long(p.ready()) < need && !prog_wait(b, size_t(need))) return 0.0f;
 		ssb_shift_range(p.y.data(), n, b.sy.data(), b.sdone, e, b.df, b.start, cfg_.fs);
 		b.sdone = e;
 	}
 	return b.sy[i];
 }
 
-void P2Station::prog_wait(TxBurst &b, size_t n)
+// Fix 290: the audio loop waits for a burst's audio at most tx_wait_ms() in all (TX_WAIT_MS=0: until made). Logged
+// as before when it waited; once the wait has run out, the part not made by its time is not sent (logged once).
+void P2Station::tx_wait_log(TxBurst &b, double ms, bool ready, bool at_start)
+{
+	if (ms >= 0.05 || !ready) {
+		tx_late_++;
+		load_.tx_late++; load_.last_tx_wait_ms = ms;
+	}
+	const int64_t at = n_ - b.start;
+	char w[48]; std::snprintf(w, sizeof w, "%.1f ms", ms);
+	if (ready) {
+		if (ms >= 0.05) log((at_start || at <= 0 ? std::string("TX audio not ready at its start: waited ") : "TX audio not ready " + std::to_string(1e3 * double(at) / cfg_.fs) + " ms into its burst: waited ") + w);
+		return;
+	}
+	char m[220];
+	std::snprintf(m, sizeof m, "TX audio not ready %.1f ms into its burst: waited %s, no longer (fix 290: the audio loop goes on; what is not made by its time is not sent)",
+	              1e3 * double(std::max<int64_t>(0, at)) / cfg_.fs, w);
+	log(m);
+}
+
+bool P2Station::prog_wait(TxBurst &b, size_t n)
 {
 	// the audio loop waits: a playback underrun is likely
+	if (b.gave_up) return false;
 	const auto w0 = std::chrono::steady_clock::now();
 	const size_t had = b.prog->ready();
-	b.prog->wait(n);
+	const double cap = tx_wait_ms();
+	bool ok = true;
+	if (cap <= 0) b.prog->wait(n);
+	else ok = b.prog->wait_ms(n, cap - b.waited_ms);
 	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
-	tx_late_++;
-	load_.tx_late++; load_.last_tx_wait_ms = ms;
-	const int64_t at = n_ - b.start;
-	log(at <= 0 ? "TX audio not ready at its start: waited " + std::to_string(ms) + " ms"
-	            : "TX audio not ready " + std::to_string(1e3 * double(at) / cfg_.fs) + " ms into its burst: waited " + std::to_string(ms) + " ms");
+	b.waited_ms += ms;
+	if (!ok) b.gave_up = true;
+	tx_wait_log(b, ms, ok, false);
 	if (tx_prof() && b.tr) {
 		const double t = now_ms();
 		char m[200]; std::snprintf(m, sizeof m, "TX prof: pieces %s, queued %.1f ms of audio before its start, submitted %.1f ms ago, began %.1f ms ago, %zu samples made, %zu needed",
 		    b.tr->hit ? "made ahead" : "made now", 1e3 * double(b.start - b.tr->queued_n) / cfg_.fs, t - b.tr->sub, b.tr->beg > 0 ? t - b.tr->beg : -1.0, had, n);
 		log(m);
 	}
+	return ok;
 }
 
 int16_t P2Station::play()
@@ -864,12 +887,18 @@ int16_t P2Station::play()
 	for (auto &b : tx_)
 		if (b.fut.valid() && n_ >= b.start) {   // normally long done
 			if (b.fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-				// the audio loop waits: a playback underrun is likely
+				if (b.gave_up) continue;                 // fix 290: still not made; silence until it is
+				// the audio loop waits: a playback underrun is likely (fix 290: at most tx_wait_ms())
 				const auto w0 = std::chrono::steady_clock::now();
-				b.fut.wait();
-				tx_late_++;
-				load_.tx_late++; load_.last_tx_wait_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
-				log("TX audio not ready at its start: waited " + std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count()) + " ms");
+				const double cap = tx_wait_ms();
+				bool ok = true;
+				if (cap <= 0) b.fut.wait();
+				else ok = b.fut.wait_for(std::chrono::duration<double, std::milli>(std::max(0.0, cap - b.waited_ms))) == std::future_status::ready;
+				const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
+				b.waited_ms += ms;
+				if (!ok) b.gave_up = true;
+				tx_wait_log(b, ms, ok, true);
+				if (!ok) continue;
 				if (tx_prof() && b.tr) {
 					const double t = now_ms();
 					char m[200]; std::snprintf(m, sizeof m, "TX prof: %s, queued %.1f ms of audio before its start, submitted %.1f ms ago, began %.1f ms ago, took %.1f ms at %d MHz",

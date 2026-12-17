@@ -317,7 +317,12 @@ bool P2Station::p3_look(int64_t exp, bool want_bk, bool bk_track, int track, int
 		const int64_t step = samples(0.002);
 		if (n_ + step < deadline) { schedule(n_ + step, ev, ref, arg); return false; }
 		load_.look_wait++;
-		if (debug_) log("P3: control-signal look not done by our next burst: waiting for it");
+		const auto w0 = std::chrono::steady_clock::now();
+		p3k_fut_.wait();
+		// (fix 290: logged in real time too, with the time the audio loop waited: our next burst goes that much late)
+		char b[120]; std::snprintf(b, sizeof b, "P3: control-signal look not done by our next burst: the audio loop waited %.1f ms for it",
+		                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count());
+		if (debug_ || cfg_.realtime) log(b);
 	}
 	p3k_res_ = p3k_fut_.get();
 	p3k_fut_ = {}; p3k_exp_ = -1; p3k_ev_ = -1;

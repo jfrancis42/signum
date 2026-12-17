@@ -111,6 +111,50 @@ works without it, but on a radio links are less reliable.
 Not needed on the loopback (`signum-loopback`), where there is no radio's
 turnaround to meet.
 
+**Measured (2026-12-16, two stations on the ALSA loopback sharing three
+cores with busy loops):** with real-time priority, eight busy loops per
+core, or busy loops at real-time priority 50 below the audio loop, left
+P3 links clean (no late bursts, no underruns). Without it, four busy loops per
+core cut P3's throughput to between 40 % and 100 % of normal (run to run) and
+eight broke the link. Real-time priority is
+the one thing that keeps a loaded computer on time.
+
+## Late transmissions
+
+A burst must start at its instant: P3 and GQTor answers are timed to the
+other station's. What the log says when one is not:
+
+- `TX burst queued 7.0 ms after its start: its first part not sent (a 230 ms burst, state 8)`:
+  the decision to send came after the burst's start (usually its decode was
+  late), so its leading part is left out. A few ms of a P3 answer's lead-in
+  cost nothing.
+- `TX audio not ready at its start: waited 15.6 ms`: the burst's audio, made
+  on a decode worker, was not finished at its start, and the audio loop
+  waited for it. **Since fix 290 it waits at most 25 ms per burst**
+  (`TX_WAIT_MS`, 0 = without limit, as before) and then goes on:
+  `... waited 25.1 ms, no longer (fix 290: ...)`. What is still not made by
+  its time is not sent; the rest of the burst goes out on time. Before, a
+  starved worker held the audio loop for as long as it took (121 ms
+  measured): a playback underrun, a capture stall, and the station's timing
+  moved for the rest of the link.
+- `P3: control-signal look not done by our next burst: the audio loop waited 9.5 ms for it`:
+  the look for the other station's answer had to finish before our next
+  packet could be chosen.
+- `[slow] one sample's work took 38.0 ms on the audio loop (state 7, events 20)`:
+  any one sample's work over 10 ms (`SLOW_TICK_MS`, 0 = off), with the
+  station state and the events handled in it, to find what held the loop.
+
+**GQTor codes are built before the audio starts (fix 291).** GQTor's error
+correction codes take 0.01-0.9 s each to build. They were built in the
+background, but the first one a station needed before the background reached
+it was built on the audio loop: the Listen scanner's first look, a CALL and
+a link's first burst each held the loop 35-530 ms (playback underruns at
+start-up and at every first GQTor link, on an idle computer with real-time
+priority). Now every code is built at start, on every core, before the audio
+starts: about 1.6 s on three cores (`[gqtor] GQTor codes built in 1.6 s`),
+longer on a Raspberry Pi. `GQTOR_LAZY_CODES=1` restores building them when
+first needed.
+
 ## CPU clock
 
 On a Raspberry Pi (and many other computers) the CPU clock drops when the

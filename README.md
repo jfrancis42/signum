@@ -564,9 +564,14 @@ affiliated with or supported by him.
   longer decodes the same failed audio twice, which helps noisy urban
   most (+53 % to +75 %). Since 2.6.0 the steady-line canceller also
   learns under static, which moves noisy urban another +46 %
-  ([GQTor](docs/md/gqtor.md), "Heavy static"). NVIS is limited by
-  impulses the receiver cannot yet tell from the signal, and its 3 ms
-  echo is longer than the fast levels' guard interval. Work continues.
+  ([GQTor](docs/md/gqtor.md), "Heavy static"). Since the next release
+  the receiver centres its timing window on NVIS's 3 ms echo and no
+  longer spreads the static when it corrects the radios' frequency
+  offset: NVIS +81 % at 25 dB, +49 % at 10 dB, several times more with
+  the radios a few hertz apart. NVIS is still limited by impulses the
+  receiver cannot tell from the signal (without static it would move
+  about six times as much), and part of its echo is still longer than
+  the fast levels' guard interval. Work continues.
 - **An idle GQTor station on a noisy band still uses more CPU than on a
   quiet one.** In the simulator, two stations listening for GQTor calls on
   noisy-urban, NVIS or residential static used 1.5–1.7 cores of a

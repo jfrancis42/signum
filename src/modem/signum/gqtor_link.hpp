@@ -357,8 +357,21 @@ inline long soften_phased(float *x, long n, long seg = 2048, int iters = 12, flo
 // burst is then turned back on the analytic signal. Without this GQTor lost a third of its speed at 2 Hz and
 // nearly everything from 5 Hz (the simulator, --freq-offset); two real rigs commonly differ by 5-50 Hz.
 // Returns the offset removed (0: none found, or under 0.5 Hz, and buf is untouched).
-inline double cfo_fix(Framer &fr, std::vector<float> &buf)
+// GQTOR_CFO_RX (2026-12-17): the offset is not taken out of the audio; the OFDM decoder demodulates at the offset
+// instead (Phy::rx_foff), and only the chirp search reads a turned copy. Turning the audio (its analytic signal) turns
+// each static crash's Hilbert transform, a 1/t tail, into the samples around it: a crash of one sample becomes a smear
+// over the row, which the decoder's static detection (soften_impulses, GQTOR_LSQ) cannot find. Under the simulator's
+// NVIS static at 20 dB PEP (SL8, burst decoder) a true offset of 2 Hz took the blocks decoded from 52 % to 8 %, and
+// even with no offset the estimate's own error (0.7-1.9 Hz under static) lost whole bursts. Also: under static the
+// whole-carrier step is judged on the spectrum of the audio with the static suppressed (a crash is white, and its power
+// flattened the band edges the step reads: one burst in six was turned 100 Hz wrong there).
+inline bool cfo_rx() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CFO_RX"); return e ? std::atoi(e) != 0 : true; }(); return v; }
+// demod_at (GQTOR_CFO_RX): set true when the offset returned was left in buf, for the decoder to demodulate at (only
+// under static: without it turning the audio costs nothing, and demodulating off the 100 Hz grid leaves a small image
+// of each carrier in the others, up to ~-25 dB at 25 Hz).
+inline double cfo_fix(Framer &fr, std::vector<float> &buf, bool *demod_at = nullptr)
 {
+	if (demod_at) *demod_at = false;
 	const long n = long(buf.size());
 	if (n < fr.pre_n + 4 * ::gqtor::Phy::kStride) return 0;
 	std::vector<float> tmpl = fr.chirp();
@@ -389,6 +402,13 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 		std::vector<float> tmp = buf;
 		cw.assign(size_t(n), 1.0f);
 		if (soften_phased(tmp.data(), n, 2048, 12, cw.data()) == 0) cw.clear();
+		// GQTOR_CFO_RX: under static the whole-carrier step reads the spectrum of the audio with the static suppressed
+		if (cfo_rx() && !cw.empty()) {
+			std::vector<std::complex<double>> T(static_cast<size_t>(nf), std::complex<double>(0.0, 0.0));
+			for (long i = 0; i < n; i++) T[size_t(i)] = std::complex<double>(double(tmp[size_t(i)]), 0.0);
+			cwdetail::fft(T.data(), nf, -1);
+			for (int i = 0; i < nf / 2; i++) psd[size_t(i)] = std::norm(T[size_t(i)]);
+		}
 	}
 	const long rows = std::min<long>((n - start - 48 - S) / S, long(4.0 * fr.fs / S));   // up to 4 s of rows
 	if (rows < 4) return 0;
@@ -452,6 +472,7 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf)
 	if (std::fabs(f) < 0.5) return 0;
 	const double w = -2.0 * M_PI * f / fr.fs;
 	std::complex<double> ph = 1.0, rot = std::polar(1.0, w);
+	if (demod_at && cfo_rx() && !cw.empty()) { *demod_at = true; return f; }   // GQTOR_CFO_RX: buf untouched
 	for (long i = 0; i < n; i++) {
 		buf[size_t(i)] = float((Z[size_t(i)] * ph).real()); ph *= rot;
 		if ((i & 4095) == 4095) ph /= std::abs(ph);
@@ -1111,18 +1132,15 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 	return r;
 }
 
-// GQTOR_TCENTER=1 (hiphy, 2026-12-13; off by default until measured): the DFT window is placed on the channel's
+// GQTOR_TCENTER (hiphy, 2026-12-13; on by default since 2026-12-17, with GQTOR_CFO_RX): the DFT window is placed on the channel's
 // delay spread, not on the path the chirp found. The window starts kCP/2 early (the timing advance), so any path
 // within +-1.25 ms of the found one is inside the prefix; a longer spread (the simulator's noisy urban: 2 ms, NVIS:
 // 3 ms, real NVIS often 1-3 ms) put the other path partly in the neighbouring symbol, an interference floor no S/N
 // removes (NVIS: about 8 dB SINR at any S/N, so nothing above SL8 decoded). The pilot rows of the burst's first block
 // give the delay profile (Phy::delay_arc); the window moves by the distance from the profile's centre to the middle of
 // the prefix (at most a prefix, and only when the profile stands well clear of the noise). Receiver only.
-// GQTOR_TCENTER=2 (hiphy2, 2026-12-14): the delay profile from the block's LEAD pilot row only, which sits at the same
-// place (row 0) in every rung's layout and both pilot spacings, so a wrong first candidate (the peer answering at
-// another rung or spacing) still reads pilots; =1 reads every pilot row of the first candidate's layout.
-inline int tcenter_mode() { static const int o = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER"); return e ? std::atoi(e) : 0; }(); return o; }
-inline bool tcenter_on() { return tcenter_mode() != 0; }
+// (A mode 2, the lead pilot row only, lost everywhere but NVIS on 2026-12-14 and was removed.)
+inline bool tcenter_on() { static const bool o = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER"); return e ? std::atoi(e) != 0 : true; }(); return o; }
 inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &buf, long w0)
 {
 	const ModeDef *m = mode(id);
@@ -1130,9 +1148,8 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 	::gqtor::Phy ph; ph.nc = m->carriers; ph.pilotP = fr.codec.spacing(id, P);
 	const int nsym = (fr.codec.code_n(id) * std::max(1, fr.codec.cws_of(id)) + m->bits - 1) / m->bits;
 	int np; std::vector<int> ppos; std::vector<std::pair<int, int>> dmap; ph.layout(nsym, np, ppos, dmap);
-	if (tcenter_mode() == 2) { ppos.resize(1); np = 1; }   // the lead pilot row (row 0 in every layout)
 	if (w0 + long(np) * ::gqtor::Phy::kStride > long(buf.size())) return 0;
-	const auto tab = ph.table(np * ::gqtor::Phy::kStride);
+	const auto tab = ph.table(np * ::gqtor::Phy::kStride, ::gqtor::Phy::rx_foff());
 	std::vector<std::vector<std::complex<double>>> zp;
 	for (int pp : ppos) {
 		std::vector<std::complex<double>> row(static_cast<size_t>(ph.nc));
@@ -1148,6 +1165,12 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 	if (d > 5.0) d -= 10.0;
 	const long sh = std::lround(d * ::gqtor::Phy::kFs / 1000.0);
 	{ static const bool dbg = SIGNUM_KNOB("GQTOR_TCENTER_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[tc] tc %.2f T %.2f shift %ld\n", tc, T, sh); }
+	// GQTOR_TCENTER_DEAD (default 4): a shift of this many samples or fewer is not made. A channel with no delay spread
+	// reads +-1-4 samples of jitter, the default window already has kCP/2 of slack each side, and making those shifts
+	// cost clean 25 dB 3-4 % on links (20 seeds: +3.2 % +-1.5 % with the dead band; NVIS and residential unchanged
+	// within the spread, 40 seeds).
+	static const long dead = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER_DEAD"); return e ? std::atol(e) : 4L; }();
+	if (std::labs(sh) <= dead) return 0;
 	return std::max(-long(::gqtor::Phy::kCP), std::min(long(::gqtor::Phy::kCP), sh));
 }
 
@@ -1429,7 +1452,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		if (o.blocks.empty()) o.consumed = std::min(o.consumed, maxc);
 		return o;
 	}
-	{ ProfStage pc(2); r.cfo = cfo_fix(fr, raw0); }
+	bool cfo_at = false;   // GQTOR_CFO_RX: the offset stays in the audio; the OFDM decodes demodulate at it
+	{ ProfStage pc(2); r.cfo = cfo_fix(fr, raw0, &cfo_at); }
 	// Round 1 only when round 0 decoded nothing and the link's offset differs from this burst's estimate
 	const int rounds = !pre_cfo.empty() && std::fabs(om->value() - r.cfo) > 1.0 ? 2 : 1;
 	std::vector<std::pair<int, std::vector<double>>> fails0;
@@ -1438,11 +1462,16 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	static const bool ddbg = SIGNUM_KNOB("GQTOR_DEADDBG") != nullptr;
 	OffsetMemory::Dead dprev, dnow; bool have_dprev = false, dkeyed = false;
 	for (int round = 0; round < rounds; round++) {
-	if (round == 1) { raw0 = pre_cfo; shift_freq(raw0, om->value(), fr.fs); r.cfo = om->value(); r.blocks.clear(); }
+	if (round == 1) { raw0 = pre_cfo; if (!cfo_at) shift_freq(raw0, om->value(), fr.fs); r.cfo = om->value(); r.blocks.clear(); }
+	const ::gqtor::Phy::RxFoff rxfo(cfo_at ? r.cfo : 0.0);
 	const std::vector<float> &raw = raw0;
 	std::vector<float> blanked, gbuf;
 	const long nblank = [&] { ProfStage pb(3); return rx_blank_auto(raw, blanked, &gbuf); }();
 	const std::vector<float> &buf = nblank > 0 ? blanked : raw;
+	// GQTOR_CFO_RX: the chirp search reads a copy turned onto the grid (under an offset a chirp locks early or late)
+	std::vector<float> acq_turned;
+	if (cfo_at && std::fabs(r.cfo) >= 0.05) { acq_turned = buf; shift_freq(acq_turned, r.cfo, fr.fs); }
+	const std::vector<float> &abuf = acq_turned.empty() ? buf : acq_turned;
 	r.blanked = nblank;
 	const long pre = fr.pre_n;
 	long minbody = 0;
@@ -1451,7 +1480,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	std::vector<float> tmpl = fr.chirp();
 	double te = 0; for (float v : tmpl) te += double(v) * v;
 	double best = 0; long bestoff = -1;
-	{ ProfStage pch(4); chirp_search(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff); }
+	{ ProfStage pch(4); chirp_search(abuf, tmpl, te, pre, long(buf.size()) - (pre + minbody), best, bestoff); }
 	if (chirp_forced_off() >= 0) { best = std::max(best, chirp_min()); bestoff = chirp_forced_off(); }   // a top-K retry
 	r.corr = best; r.id = ids.front();
 	r.chirp_at = best >= chirp_min() ? bestoff : -1;
@@ -1461,10 +1490,10 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	int trainR = 1; for (int id : ids) trainR = std::max(trainR, fr.pre_reps(id));
 	double tbest = 0; long toff = -1;
 	if (trainR > 1 && long(buf.size()) >= trainR * pre + minbody)
-		ProfStage(4), chirp_search_train(buf, tmpl, te, pre, trainR, long(buf.size()) - (trainR * pre + minbody), tbest, toff);
+		ProfStage(4), chirp_search_train(abuf, tmpl, te, pre, trainR, long(buf.size()) - (trainR * pre + minbody), tbest, toff);
 	const bool tfound = trainR > 1 && toff >= 0 && tbest >= train_min();
 	if ((best < chirp_min() || bestoff < 0) && !tfound && chirp_topk_n() > 0 && chirp_forced_off() < 0) {
-		const std::vector<long> offs = chirp_topk(buf, tmpl, te, pre, long(buf.size()) - (pre + minbody), chirp_topk_n(), chirp_topk_min());
+		const std::vector<long> offs = chirp_topk(abuf, tmpl, te, pre, long(buf.size()) - (pre + minbody), chirp_topk_n(), chirp_topk_min());
 		for (long o : offs) {
 			chirp_forced_off() = o;
 			DecodedBurst rr = find_decode_burst_auto(fr, ids, buf_in, maxblocks, valid, dense_first, lm, cm, om);
@@ -1570,7 +1599,9 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			}
 			if (todo.size() >= 2) {
 				std::atomic<size_t> next{0};
+				const double rxf = ::gqtor::Phy::rx_foff();
 				auto work = [&] {
+					const ::gqtor::Phy::RxFoff rxw(rxf);   // GQTOR_CFO_RX: the worker threads demodulate at the same offset
 					Codec cx;
 					for (size_t k; (k = next.fetch_add(1)) < todo.size(); ) {
 						const size_t cj = todo[k];

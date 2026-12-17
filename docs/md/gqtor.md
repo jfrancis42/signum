@@ -87,7 +87,7 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   is no cap; the slowest usable cap is SL5). It limits the ladder this station
   offers, so both ends stay at or below it — the lower of the two stations' caps
   wins. It takes effect from the **next** link (the ladder is agreed once per
-  link). Also a **GQMax** field on the Configure tab and the `gqmax` settings key.
+  link). Also a **GQMax** field on the Configure tab and the `gqmax` key of the WebSocket `config` message; it has no command-line option or settings-file line, so it starts at 0 each time.
 - **`GQMIn N`** sets the **slowest** level: the
   M-FSK floor rung **MF N** (1-5; `GQMIn 6` leaves the M-FSK rungs out, so the ladder
   starts at SL5). The default is **MF3** (about 56 bit/s): a station that carries mail
@@ -98,7 +98,7 @@ GQTor is **off by default**. Turn it on only when you want to test it.
   link. A direct call goes out at the CALL frame of this station's own slowest rung, so a
   call is never slower than the caller allows; a listening station decodes the CALL frames
   of every rung it accepts. Also `--gqtor-min N` on the command line, `gqtor-min` in the
-  settings file, a **GQMin** field on the Configure tab and the `gqmin` settings key.
+  settings file, a **GQMin** field on the Configure tab and the `gqmin` key of the WebSocket `config` message.
 - **Several blocks per turn at the M-FSK floor** (developers, `GQTOR_MF_WINDOW=N`, both
   ends the same; default 3, `GQTOR_MF_WINDOW=1` for one). At an MF rung the sender puts up to N blocks back to back in
   one transmission. The receiver cannot hear where a transmission ends below 0 dB, so

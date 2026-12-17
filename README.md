@@ -18,7 +18,7 @@ the CPU cools again).
 
 Since **2.0.0** Signum also has **GQTor**, an experimental,
 Signum-to-Signum-only high-performance mode that goes beyond the
-P1/P2/P3 hardware-compatibility envelope. This release (**2.6.0**)
+P1/P2/P3 hardware-compatibility envelope. This release (**2.7.0**)
 is the latest of a series of GQTor speed and sensitivity improvements
 (see the [release notes](docs/md/releases.md)); optional post-quantum
 encryption came in 2.1.0. GQTor is **alpha quality and
@@ -564,7 +564,7 @@ affiliated with or supported by him.
   longer decodes the same failed audio twice, which helps noisy urban
   most (+53 % to +75 %). Since 2.6.0 the steady-line canceller also
   learns under static, which moves noisy urban another +46 %
-  ([GQTor](docs/md/gqtor.md), "Heavy static"). Since the next release
+  ([GQTor](docs/md/gqtor.md), "Heavy static"). Since 2.7.0
   the receiver centres its timing window on NVIS's 3 ms echo and no
   longer spreads the static when it corrects the radios' frequency
   offset: NVIS +81 % at 25 dB, +49 % at 10 dB, several times more with

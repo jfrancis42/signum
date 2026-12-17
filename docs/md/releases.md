@@ -7,6 +7,14 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **GQTor: the steady-line canceller works under heavy static.** It learns a power-line comb or a carrier from
+  the quiet audio after the other station's bursts, and a stretch counted as quiet when its power was under 0.4 of
+  the burst's. Under heavy static that mean power was mostly static, nothing counted as quiet, and the comb stayed
+  in. Both are now median powers (`GQTOR_LC_MED`, default on). In the simulator, noisy urban at 25 dB moves 46 %
+  more text in 200 s (18 of 22 paired runs better), with less CPU; NVIS, urban crash static, residential and clean
+  channels are unchanged within run-to-run spread. A decision-directed static estimate, `GQTOR_DDIMP`, is in but
+  off: it decodes more blocks in the burst test but did not move whole links. See [GQTor](gqtor.md), "Heavy static".
+
 - **P3: a break-in that arrives off the expected timing is taken on its second cycle again.** A break-in
   more than about 2 ms from where the sender expects the reply is refused once, as a possible false match,
   and taken when the next cycle shows it at the same place. That check compared the two looks to the exact

@@ -561,8 +561,11 @@ affiliated with or supported by him.
   still moves only part of a 60,000-character text in 200 s, although
   2.3.0 moves about twice what 2.2.0 did. 2.5.0's receiver no
   longer decodes the same failed audio twice, which helps noisy urban
-  most (+53 % to +75 %). What is left is mostly decode time on looks
-  that find nothing. Work continues.
+  most (+53 % to +75 %). Since 2.5.0 the steady-line canceller also
+  learns under static, which moves noisy urban another +46 %
+  ([GQTor](docs/md/gqtor.md), "Heavy static"). NVIS is limited by
+  impulses the receiver cannot yet tell from the signal, and its 3 ms
+  echo is longer than the fast levels' guard interval. Work continues.
 - **An idle GQTor station on a noisy band still uses more CPU than on a
   quiet one.** In the simulator, two stations listening for GQTor calls on
   noisy-urban, NVIS or residential static used 1.5–1.7 cores of a

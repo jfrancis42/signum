@@ -755,7 +755,10 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   so that stretch is digital zero. Muted samples are left out of the fit. On single
   bursts under the simulator's urban comb with its static, SL7 and SL8 went from
   66 % and 0 % of blocks to 100 %; it also removes a false 1–2 Hz frequency offset
-  the comb put into the offset estimate.
+  the comb put into the offset estimate. Since 2026-12-16 the quiet audio and the
+  burst are compared by their median power, not their mean: under heavy static the
+  mean of either is mostly static, the quiet stretches read too loud to count, and
+  nothing was learned (see "Heavy static: the line canceller", below).
 - **End of the other station's burst judged above the noise floor.** The receiver
   decides a burst has ended when its last 0.1 s falls back to the quietest level
   heard since its own transmission, not to silence: a loud comb or a low SNR made
@@ -2157,6 +2160,65 @@ None is a win without a regression, so none is on by default:
 
 CPU: `GQTOR_DDROW` + `GQTOR_DNOISE` add one pass over the cells per block and, on a block the corrected rows
 fail, one more decode (rcal, whole runs including the channel: +0–9 %).
+
+### Heavy static: the line canceller, and static found from the decisions (2026-12-16, simulator; the first on by default)
+
+Where noisy urban and NVIS lose their throughput, measured in the burst decoder (120 blocks a point) by
+switching parts of the simulated channel off:
+
+| channel, rung, PEP S/N | as simulated | without the impulses | without the comb and carrier, impulses kept |
+|---|---|---|---|
+| noisy urban, SL6, 15 dB | 13 % | 86 % | 83 % |
+| noisy urban, SL6, 25 dB | 87 % | 98 % | — |
+| noisy urban, SL7, 25 dB | 74 % | 95 % | 98 % |
+| NVIS, SL6, 15 dB | 75 % | 92 % | — |
+| NVIS, SL7, 25 dB | 76 % | 91 % | — |
+
+Noisy urban's loss was neither the static nor the comb alone but the two together: the steady-line memory
+learns the comb from the quiet audio after the other station's bursts, and counts a stretch as quiet when its
+power is under 0.4 of the burst's. With the static (made louder by the simulated receiver's intermodulation and
+clipping) the MEAN power of a quiet stretch read above that, so nothing was learned and the comb stayed in;
+the live log showed the canceller going between "cancelling 8" and "idle". Both powers are now the MEDIAN of
+the squared samples, which a few crashes cannot move (`GQTOR_LC_MED`, default 1; 0 = the mean).
+
+| burst decoder | before | median |
+|---|---|---|
+| noisy urban, SL6, 15 / 20 / 25 dB | 13 / 44 / 87 % | 57 / 89 / 98 % |
+| noisy urban, SL7, 25 dB | 74 % | 90 % |
+| NVIS, residential, urban crashes, clean | — | unchanged |
+
+Whole links, 60,000 characters, 200 s, `GQTOR_RETX_JITTER=0`, 22 paired seeds a channel:
+
+| channel | before (cpm) | median (cpm) | change | seeds better / worse | CPU (signum, s) |
+|---|---|---|---|---|---|
+| noisy urban, 25 dB | 3,982 | 5,823 | **+46 %** (± 12 %) | 18 / 4 | 261 → 224 |
+| NVIS, 25 dB | 5,669 | 5,834 | +3 % (± 7 %) | 12 / 10 | 216 → 205 |
+| NVIS, 10 dB | 624 | 726 | +16 % (± 12 %) | 14 / 8 | 276 → 276 |
+| urban crash static, 20 dB | 6,148 | 6,369 | +4 % (± 9 %) | 14 / 8 | 245 → 228 |
+| residential, 25 dB | 22,005 | 21,607 | −2 % (± 4 %) | 7 / 15 | 128 → 113 |
+| clean, 14 dB | 42,439 | 42,323 | 0 % | 9 / 13 | 34 → 34 |
+| clean, 25 dB | 79,594 | 79,557 | 0 % | 8 / 14 | 25 → 25 |
+
+No link aborted in either arm; the text counted is the part received correct from its start.
+
+**Measured, not adopted:**
+
+- **Static found against the block's own decisions (`GQTOR_DDIMP`, off).** The suppressor and `GQTOR_LSQ`
+  look for static in the received samples, where the signal hides every crash smaller than itself. With the
+  true static positions (simulator only) SL7 on NVIS at 25 dB would reach 22 dB SINR, against 16 dB after the
+  suppressor and LSQ; with the true DECISIONS (a decoded block), finding the static on the residual and
+  solving each row by weighted least squares reaches the same 22 dB. `GQTOR_DDIMP=n` does that for real on a
+  block that failed but came near (its worst codeword's share of failed checks under `GQTOR_DDIMP_GATE`,
+  0.35), n rounds. Burst decoder: +2 to +19 points under every static (NVIS SL7 20 dB 56 → 75 %, noisy
+  urban SL8 34 → 49 %), clean unchanged. Whole links against the median canceller alone (16 seeds): NVIS 25 dB
+  +7 %, crash static +1 %, noisy urban −2 %, NVIS 10 dB −14 %, residential −4 %, all within noise, for up to
+  23 % more CPU. Most of the blocks it is tried on sit near the gate and are not rescued.
+- **More LSQ rounds and studentised residuals.** The LSQ fit reads the background low by the samples' leverage
+  (a row's fit takes 44 unknowns from ~90 samples), so it flags too much as static; more rounds made it worse
+  (NVIS SL7 20 dB: 13.9 dB SINR after 3, 13.4 after 10). Dividing each residual by sqrt(1 − leverage) did not
+  change the decode. A hard threshold, iterated, was worse than the soft fit. Removed.
+- **LSQ on BPSK (`GQTOR_LSQ_MINBITS=1`).** +1 to +4 points in the burst decoder (NVIS SL6 15 dB 75 → 79 %);
+  not tried on links.
 
 ## How it was developed — the HF channel simulator
 

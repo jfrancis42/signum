@@ -270,7 +270,7 @@ struct Phy {
 	// true noise per cell instead of the pilot residual. Either set skips the CW cancel, CPE and common gain.
 	struct Genie { const std::vector<std::vector<cd>> *h = nullptr; double sigma2 = 0; };
 	static const Genie *&genie() { static thread_local const Genie *g = nullptr; return g; }
-	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; int lsq_rows = 0; };   // sel_db: frequency selectivity (see below); lsq_rows: rows rebuilt (GQTOR_LSQ)
+	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; int lsq_rows = 0; std::vector<float> dd_w; };   // sel_db: frequency selectivity (see below); lsq_rows: rows rebuilt (GQTOR_LSQ); dd_w: GQTOR_DDIMP weights for a second decode
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
 	//   blank_sigma = impulse blanking (time-domain) for QRN: >0 zeroes samples whose |y| exceeds
@@ -318,6 +318,10 @@ struct Phy {
 		return true;
 	}
 
+	// GQTOR_DDIMP: rounds of the decision-directed static estimate (decode1, the end; 0 = off); GQTOR_DDIMP_GATE: how near
+	// a failed block must have come (its worst codeword's share of failed checks under it).
+	static int ddimp_rounds() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DDIMP"); return e ? std::atoi(e) : 0; }(); return v; }
+	static double ddimp_gate() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_DDIMP_GATE"); return e ? std::atof(e) : 0.35; }(); return v; }
 	// Reconstruction demod of the rows the soft impulse suppressor touched (idea 1 of wip/snr-plan, 2026-12-07).
 	// soften_impulses scales a sample it thinks carries a crash toward zero. Inside one 96-sample body that is a
 	// window on the row, and a window spreads each carrier into the others: with p of the samples taken out every
@@ -642,17 +646,30 @@ struct Phy {
 	RxOut decode(const Ldpc &code, const Qam &q, const std::vector<float> &y, bool cw_cancel = true, double blank_sigma = 0, int K = 1,
 	             const std::vector<const std::vector<double> *> *chase = nullptr, std::vector<double> *llr_out = nullptr,
 	             int *chase_used = nullptr, const float *gw = nullptr, const float *xr = nullptr) const {
-		RxOut o = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out, chase_used, gw, xr);
+		RxOut o = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out, chase_used, gw, xr, xr, 0);
+		// GQTOR_DDIMP (static-x, 2026-12-16): a block that failed but came near is decoded again with the static found
+		// against its own decisions (decode1, the end): the samples weighted by how free of static they are, each row
+		// solved by weighted least squares. Each round may find the static again from the newer decisions.
+		for (int round = 1; !o.ok && !o.dd_w.empty() && xr && round <= ddimp_rounds(); round++) {
+			std::vector<float> g = std::move(o.dd_w), yd(y.size());
+			for (size_t i = 0; i < y.size(); i++) yd[i] = xr[i] * g[i];
+			std::vector<double> l2; int cu = -1;
+			RxOut o2 = decode1(code, q, yd, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, g.data(), nullptr, xr, round);
+			static const bool dbg = SIGNUM_KNOB("GQTOR_DDIMP_DBG") != nullptr;
+			if (dbg) std::fprintf(stderr, "[ddimp] round %d -> %s\n", round, o2.ok ? "decoded" : "failed");
+			if (o2.ok) { if (llr_out) *llr_out = std::move(l2); if (chase_used) *chase_used = cu; return o2; }
+			o.dd_w = std::move(o2.dd_w);
+		}
 		if (!o.ok && o.lsq_rows > 0) {
 			std::vector<double> l2; int cu = -1;
-			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, nullptr, nullptr);
+			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, nullptr, nullptr, nullptr, 0);
 			if (o2.ok) { if (llr_out) *llr_out = std::move(l2); if (chase_used) *chase_used = cu; return o2; }
 		}
 		return o;
 	}
 	RxOut decode1(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel, double blank_sigma, int K,
 	              const std::vector<const std::vector<double> *> *chase, std::vector<double> *llr_out,
-	              int *chase_used, const float *gw, const float *xr) const {
+	              int *chase_used, const float *gw, const float *xr, const float *ddraw, int ddpass) const {
 		if (K < 1) K = 1;
 		const int ncoded = code.n * K, b = q.b; const int nsym = (ncoded + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
@@ -681,9 +698,10 @@ struct Phy {
 			// GQTOR_LSQ_MINBITS (default 2): only rungs of at least that many bits a symbol. On the BPSK rungs (SL5, SL6)
 			// it gained nothing in single bursts under static and cost ~2.5x the decode time (the link lives there).
 			static const int minbits = [] { const char *e = SIGNUM_KNOB("GQTOR_LSQ_MINBITS"); return e ? std::atoi(e) : 2; }();
-			if (q.b >= minbits && ((lsq == 1 || lsq == 2) ? gw != nullptr : (lsq == 3 && xr != nullptr))) {
+			if (ddpass > 0 ? gw != nullptr : (q.b >= minbits && ((lsq == 1 || lsq == 2) ? gw != nullptr : (lsq == 3 && xr != nullptr)))) {
 				std::vector<std::vector<double>> f(size_t(np), std::vector<double>(size_t(nc), 1.0));
-				const int ch = lsq == 3 ? reconstruct_iter(xr, y.size(), gw, np, w, z, f) : reconstruct_rows(y, gw, np, w, z, f, lsq);
+				// a GQTOR_DDIMP pass: y is the raw window weighted by gw, solved row by row (mode 2), on every rung
+				const int ch = ddpass > 0 ? reconstruct_rows(y, gw, np, w, z, f, 2) : lsq == 3 ? reconstruct_iter(xr, y.size(), gw, np, w, z, f) : reconstruct_rows(y, gw, np, w, z, f, lsq);
 				lsq_rows = ch;
 				if (ch > 0) {
 					// sig2k comes from the pilot rows' residuals, which already carry those rows' factors: make the
@@ -699,6 +717,7 @@ struct Phy {
 		}
 		// pilot pulses: remove the pilot's own phase, so z there is the channel itself (as with all-ones pilots)
 		for (int pp : ppos) for (int k = 0; k < nc; k++) z[size_t(pp)][size_t(k)] *= std::conj(pilot(k));
+		std::vector<cd> rowT(size_t(np), cd(1, 0));   // what the common phase and gain below did to each row (GQTOR_DDIMP undoes it)
 		const Genie *G = genie();
 		double rho = -1;
 		{
@@ -755,7 +774,7 @@ struct Phy {
 				static const double cmax = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_MAX"); return e ? std::atof(e) : 0.0; }();
 				if (std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
 					const double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
-					for (int p = 0; p < np; p++) { const cd r = std::polar(1.0, -slope * double(p)); for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= r; }
+					for (int p = 0; p < np; p++) { const cd r = std::polar(1.0, -slope * double(p)); rowT[size_t(p)] *= r; for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= r; }
 				}
 			}
 		}
@@ -807,6 +826,7 @@ struct Phy {
 							else { const double f = double(p - ppos[lo]) / double(ppos[lo + 1] - ppos[lo]); gp = gs[lo] * (1.0 - f) + gs[lo + 1] * f; }
 							if (std::abs(gp) < 1e-6) continue;
 							const cd inv = 1.0 / gp;
+							rowT[size_t(p)] *= inv;
 							for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= inv;
 						}
 					}
@@ -948,6 +968,9 @@ struct Phy {
 		// De-interleave and decode each of the K codewords; the block is ok only if all K converge. hard is
 		// re-interleaved (grid order) for the SNR measurement below; info is the K codewords' info in order.
 		struct Multi { bool ok = true; int iters = 0; std::vector<uint8_t> hard, info; };
+		// GQTOR_DDIMP: the failed decision nearest a codeword (the smallest worst-codeword share of failed checks)
+		const bool dd_track = ddraw != nullptr && ddpass < ddimp_rounds() && !G;
+		std::vector<uint8_t> dd_hard; double dd_share = 1e9;
 		auto decode_all = [&](const std::vector<double> &llr) {
 			Multi M; M.hard.assign(size_t(ncoded), 0);
 			for (int m = 0; m < K; m++) {
@@ -958,6 +981,15 @@ struct Phy {
 				for (int i = 0; i < code.n && i < int(r1.hard.size()); i++) M.hard[slot(i, m, K)] = r1.hard[size_t(i)];
 				const auto inf = code.extract_info(r1.hard);
 				M.info.insert(M.info.end(), inf.begin(), inf.end());
+			}
+			if (dd_track && !M.ok) {
+				double sh = 0;
+				std::vector<uint8_t> cwb(size_t(code.n));
+				for (int m = 0; m < K; m++) {
+					for (int i = 0; i < code.n; i++) cwb[size_t(i)] = M.hard[slot(i, m, K)];
+					sh = std::max(sh, double(code.failed_checks(cwb)) / double(std::max(1, code.m)));
+				}
+				if (sh < dd_share) { dd_share = sh; dd_hard = M.hard; }
 			}
 			return M;
 		};
@@ -1248,6 +1280,80 @@ struct Phy {
 				const double nmed = es[es.size() / 2] / 0.6931471805599453;
 				const double rob = 10.0 * std::log10((ps / double(es.size()) + 1e-30) / (nmed + 1e-30));
 				if (rob > o.snr_rob) o.snr_rob = rob;
+			}
+		}
+		// GQTOR_DDIMP=<rounds> (static-x, 2026-12-16; 0 = off): the static found against the block's own decisions.
+		// The suppressor and GQTOR_LSQ find static in the received samples, where the signal hides any crash smaller
+		// than itself: under the simulator's NVIS static at 25 dB PEP, SL7's rows came out at 16 dB SINR after the
+		// suppressor and LSQ, against 22 dB with the true static mask. A block that failed but came near (its worst
+		// codeword's share of failed checks under GQTOR_DDIMP_GATE) is rebuilt from its decisions: the sent cells (the
+		// clipped rows when the rung clips), through the channel estimate and back through the common phase and gain,
+		// give each row as received without noise; the window before the suppressor minus that is background plus
+		// static, where a crash stands against the background alone. A two-Gaussian fit of that residual gives each
+		// sample's chance of being free of static (dd_w); decode() solves every row by weighted least squares on those
+		// weights and decodes again. Receive side only. Measured, not adopted (2026-12-16): +2 to +19 points of blocks
+		// in the burst test under every static, but whole links moved within noise (NVIS 10 dB -14 %, NVIS 25 +7 %)
+		// for up to 23 % more CPU; most blocks it is tried on sit near the gate and are not rescued.
+		if (!r.ok && dd_track && !dd_hard.empty() && dd_share < ddimp_gate() && int(dd_hard.size()) >= ncoded) {
+			std::vector<uint8_t> grp(size_t(b), 0);
+			std::vector<std::vector<cd>> g(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
+			for (int pp : ppos) for (int k = 0; k < nc; k++) g[size_t(pp)][size_t(k)] = pilot(k);
+			for (int s = 0; s < nsym; s++) {
+				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? dd_hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
+				g[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
+			}
+			std::vector<std::vector<cd>> zr = g;
+			if (clip_level() > 0) {   // the rows as the transmitter clipped them, in band
+				const std::vector<float> yt = synth(g, np, ppos);
+				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
+					for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
+					zr[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
+			}
+			const std::vector<std::vector<cd>> &hh = hce.size() == size_t(np) ? hce : hgrid;   // CE when there is one
+			const size_t nb = size_t(np) * size_t(kBody);
+			std::vector<double> e(nb, 0.0);
+			std::vector<cd> c(static_cast<size_t>(nc));
+			for (int p = 0; p < np; p++) {
+				const cd inv = std::abs(rowT[size_t(p)]) > 1e-9 ? 1.0 / rowT[size_t(p)] : cd(1, 0);
+				for (int k = 0; k < nc; k++) {
+					const cd h = hh.size() == size_t(np) ? hh[size_t(p)][size_t(k)] : havg[size_t(k)];
+					c[size_t(k)] = h * zr[size_t(p)][size_t(k)] * inv;
+				}
+				for (int i = 0; i < kBody; i++) {
+					const int idx = p * kStride + kCP + i;
+					if (size_t(idx) >= y.size()) break;
+					double sv = 0; for (int k = 0; k < nc; k++) sv += (c[size_t(k)] * w[size_t(k)][size_t(idx)]).real();
+					e[size_t(p) * kBody + size_t(i)] = double(ddraw[idx]) - sv;
+				}
+			}
+			std::vector<double> t(nb); for (size_t i = 0; i < nb; i++) t[i] = e[i] * e[i];
+			std::nth_element(t.begin(), t.begin() + long(nb / 2), t.end());
+			double v0 = t[nb / 2] / 0.4549 + 1e-12, v1 = 30.0 * v0, qq = 0.05;
+			bool imp = true;
+			std::vector<double> rp(nb, 0.0);
+			for (int em = 0; em < 12; em++) {
+				double s0e = 0, s1e = 0, w1 = 0;
+				const double c0 = 1.0 / std::sqrt(v0), c1 = 1.0 / std::sqrt(v1);
+				for (size_t i = 0; i < nb; i++) {
+					const double ee = e[i] * e[i];
+					const double p1 = qq * c1 * std::exp(-0.5 * ee / v1), p0 = (1.0 - qq) * c0 * std::exp(-0.5 * ee / v0);
+					const double ri = p1 / (p0 + p1 + 1e-300);
+					rp[i] = ri; w1 += ri; s1e += ri * ee; s0e += (1.0 - ri) * ee;
+				}
+				qq = std::min(0.3, std::max(1e-5, w1 / double(nb)));
+				v1 = std::max(s1e / std::max(w1, 1e-9), 1.0001 * v0);
+				v0 = std::max(s0e / std::max(double(nb) - w1, 1e-9), 1e-12);
+				if (v1 < 4.0 * v0) { imp = false; break; }
+			}
+			static const bool dbg = SIGNUM_KNOB("GQTOR_DDIMP_DBG") != nullptr;
+			if (dbg) std::fprintf(stderr, "[ddimp] pass %d b%d share %.3f imp %d q %.4f v1/v0 %.1f\n", ddpass, q.b, dd_share, int(imp), qq, v1 / v0);
+			if (imp && qq >= 2e-3) {
+				o.dd_w.assign(y.size(), 1.0f);
+				for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
+					const int idx = p * kStride + kCP + i;
+					if (size_t(idx) >= y.size()) break;
+					o.dd_w[size_t(idx)] = float(1.0 - rp[size_t(p) * kBody + size_t(i)]);
+				}
 			}
 		}
 		return o;

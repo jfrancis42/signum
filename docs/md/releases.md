@@ -3,6 +3,19 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Changed
+
+- **GQTor's receiver measures the frequency offset with less CPU.** The prefix correlation the offset is read
+  from now comes from running sums instead of being summed again for every trial start; the same blocks decode.
+- **New, off by default: a longer cyclic prefix for NVIS (`GQTOR_LONGCP`).** A receiver that measures a long
+  delay spread can ask the sender for OFDM rows with a 3.75 ms instead of a 2.5 ms prefix (9 % more airtime). It
+  helps the fast rungs on the simulator's NVIS (SL9 at 25 dB 25 → 76 % of blocks), but NVIS links spend their
+  time at SL5-SL7, where static is the limit. Over 20 paired seeds it moved no more on any channel (NVIS 25 dB
+  −7.5 % ± 9.4 %, clean, residential, noisy urban and the bench radios within about 4 %), so it stays off. See
+  [GQTor](gqtor.md), "NVIS: a longer cyclic prefix".
+
 ## 2.7.0 (2026-12-17)
 
 ### Changed

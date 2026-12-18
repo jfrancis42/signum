@@ -64,7 +64,7 @@ int P2Station::gqtor_eff_window()
 	// monopolised the half-duplex channel and outlasted the engage failsafe (the FORCE_GQ pathology). Both ends
 	// compute this from the same agreed rung with no signalling; the receiver sizes its burst wait to match.
 	if (w == 0) {
-		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);   // the spacing we send
+		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_, gqtor_tx_layout(gqtor_peer_dense_));   // the layout we send
 		w = (body > 0) ? int(samples(gqtor_burst_s_) / body) : 1;
 	}
 	// An M-FSK floor rung: W_mf blocks a burst (GQTOR_MF_WINDOW, default 3). The receiver decodes every quarter block
@@ -490,6 +490,33 @@ void P2Station::gqtor_note_rho(const signum::gqtor::DecodedBurst &br, bool decod
 	}
 	if (want != gqtor_want_dense_) log(std::string("[gqtor] pilot coherence ") + std::to_string(rs).substr(0, 5) + (want ? ": asking the peer for dense pilots" : ": asking the peer for normal pilot spacing"));
 	gqtor_want_dense_ = want;
+	gqtor_note_delay(br, decoded);
+}
+
+// GQTOR_LONGCP: the long cyclic prefix from the delay spread: DecodedBurst::spread, the share of the delay profile's power
+// (Phy::delay_arc, from the first block's pilots) that no 2.75 ms window holds. Read through the burst decoder (40 decoded
+// bursts a channel, 12 and 25 dB): clean, quiet rural, residential, polar flutter 0.00-0.07, noisy urban (2 ms) up to
+// 0.11, NVIS (3 ms) median 0.29, 10th percentile 0.07-0.12 (one path faded). Asked for after two bursts at
+// GQTOR_LONGCP_ON (0.15) or more, dropped after GQTOR_LONGCP_OFF_N (6) in a row at GQTOR_LONGCP_OFF (0.08) or less.
+// GQTOR_LONGCP=2: always asked for.
+void P2Station::gqtor_note_delay(const signum::gqtor::DecodedBurst &br, bool decoded)
+{
+	const int mode = signum::gqtor::long_cp_mode();
+	if (mode == 0) return;
+	bool want = gqtor_want_long_;
+	if (mode == 2) want = true;
+	else if (decoded && br.spread > 0) {
+		static const double kOn = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCP_ON"); return e ? std::atof(e) : 0.15; }();
+		static const double kOff = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCP_OFF"); return e ? std::atof(e) : 0.08; }();
+		static const int kOffN = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCP_OFF_N"); return e ? std::max(1, std::atoi(e)) : 6; }();
+		const bool other = gqtor_want_long_ ? br.spread <= kOff : br.spread >= kOn;
+		gqtor_long_votes_ = other ? gqtor_long_votes_ + 1 : 0;
+		if (gqtor_long_votes_ >= (gqtor_want_long_ ? kOffN : 2)) { want = !gqtor_want_long_; gqtor_long_votes_ = 0; }
+		static const bool dbg = SIGNUM_KNOB("GQTOR_LONGCP_DBG") != nullptr;
+		if (dbg) { char b[120]; std::snprintf(b, sizeof b, "[gqtor] delay spread: %.2f outside 2.75 ms (layout %d)%s", br.spread, br.pilotP, want != gqtor_want_long_ ? " (flip)" : ""); log(b); }
+	}
+	if (want != gqtor_want_long_) log(std::string("[gqtor] delay spread ") + std::to_string(br.spread).substr(0, 4) + (want ? " outside the prefix: asking the peer for the long cyclic prefix" : " outside the prefix: asking the peer for the normal cyclic prefix"));
+	gqtor_want_long_ = want;
 }
 
 void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
@@ -799,7 +826,7 @@ void P2Station::gqtor_ctrl_model(std::vector<int> &ids, std::vector<double> &p, 
 	for (size_t i = 0; i < N; i++) {
 		const int id = ids[i];
 		const bool fsk = ctrl_fsk(id);
-		const double body = double(gqtor_fr_.frame_body(id, (!fsk && gqtor_peer_dense_) ? signum::gqtor::Codec::kDenseP : 0));
+		const double body = double(gqtor_fr_.frame_body(id, fsk ? 0 : gqtor_tx_layout(gqtor_peer_dense_)));
 		if (body <= 0) continue;
 		const double W = fsk ? double(gq_mf_window()) : std::max(1.0, std::min(double(kWindowMax), std::floor(double(samples(gqtor_burst_s_)) / body)));
 		const double E = gqtor_ctrl_eloss(fsk ? 1 : 0);
@@ -862,7 +889,7 @@ int P2Station::gqtor_ctrl_pick()
 		const double every = (exitp ? 30.0 : std::max(30.0, 8.0 * gqtor_ctrl_cycle_[size_t(u)])) * double(1 << std::min(g.fails, 4));
 		const bool due = gqtor_ctrl_again_ == u || g.tried == 0 || n_ - g.tried >= samples(every);
 		if (ru && ru->need_db < 90 && due && (exitp ? gqtor_ctrl_[size_t(ids[best])].n >= 1.0 : gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85)) {
-			const int body = gqtor_fr_.frame_body(u, gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
+			const int body = gqtor_fr_.frame_body(u, gqtor_tx_layout(gqtor_peer_dense_));
 			if (gqtor_ctrl_again_ != u) g.again = 0;
 			gqtor_ctrl_probe_ = u; g.tried = n_;
 			gqtor_ctrl_wcap_ = (gqtor_ctrl_again_ == u || ctrl_fsk(u)) ? 0 : std::max(1, int(samples(2.0) / std::max(1, body)));
@@ -873,7 +900,7 @@ int P2Station::gqtor_ctrl_pick()
 	// The first burst at a faster rung with no record of its own is a short one (it is an exploration like a probe).
 	if (cur < ids.size() && best > cur && !ctrl_fsk(ids[best]) && gqtor_ctrl_[size_t(ids[best])].n < 0.5) {
 		gqtor_ctrl_probe_ = ids[best];
-		gqtor_ctrl_wcap_ = std::max(1, int(samples(2.0) / std::max(1, gqtor_fr_.frame_body(ids[best], gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0))));
+		gqtor_ctrl_wcap_ = std::max(1, int(samples(2.0) / std::max(1, gqtor_fr_.frame_body(ids[best], gqtor_tx_layout(gqtor_peer_dense_)))));
 	}
 	if (ids[best] != gqtor_mode_) {
 		char b[240]; std::snprintf(b, sizeof b, "[gqtor] ctrl: rung %d (p %.2f, %.0f bit/s) -> rung %d (p %.2f, %.0f bit/s); reply loss %.2f, OFDM down %.2f, advice %d",
@@ -1126,7 +1153,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		gq_head(payload, gqtor_tx_off_ + uint32_t(off));  // this chunk's stream offset + our ack
 		gqtor_tx_hi_ = std::max(gqtor_tx_hi_, gqtor_tx_off_ + uint32_t(off + nd));
 		payload[5] = gq_flags(gqtor_estab_, (gqtor_ping_ && nd == 0) ? kGqPing : kGqData, nd);   // bit7 = "I have heard you" (established)
-		payload[6] = uint8_t(gqtor_rx_advice_ | (gqtor_want_dense_ ? 0x80 : 0));   // the rung we advise the peer to send at (0 = no advice); bit 7: send dense pilots
+		payload[6] = uint8_t(gqtor_rx_advice_ | (gqtor_want_dense_ ? 0x80 : 0) | (gqtor_want_long_ ? 0x40 : 0));   // the rung we advise the peer to send at (0 = no advice); bit 7: send dense pilots; bit 6: the long prefix (GQTOR_LONGCP)
 		payload[7] = uint8_t(nd & 0xff);
 		for (int i = 0; i < nd; i++) payload[size_t(kGqHdr - 2 + i)] = uint8_t(gqtor_tx_pending_[size_t(off + i)]);
 		if (nd == 0 && txid != signum::gqtor::kAckId) gq_sack_put(payload);   // ack-only: what we hold past the gap
@@ -1143,7 +1170,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	if (starved && !gqtor_peer_dense_ && !gqtor_starve_dense_) log("[gqtor] nothing from the peer decoded for 8 s: sending with dense pilots until it is heard");
 	gqtor_starve_dense_ = starved && !gqtor_peer_dense_;
 	TxBurst tb; tb.start = at;
-	const int64_t frame = gqtor_make_burst(tb, txid, std::move(infos), (gqtor_peer_dense_ || starved) ? signum::gqtor::Codec::kDenseP : 0);
+	const int64_t frame = gqtor_make_burst(tb, txid, std::move(infos), gqtor_tx_layout(gqtor_peer_dense_ || starved));
 	if (frame <= 0) return;
 	at = gqtor_tx_push(std::move(tb));
 	gqtor_last_sent_ = at;
@@ -1270,7 +1297,7 @@ int64_t P2Station::gqtor_qrt_burst(bool ack)
 	// made on the worker like every GQTor burst (gqtor_make_burst): its start may move later, so the end is taken
 	// from the start it was given
 	TxBurst tb; tb.start = start;
-	const int64_t len = gqtor_make_burst(tb, id, std::move(infos), gqtor_peer_dense_ ? signum::gqtor::Codec::kDenseP : 0);
+	const int64_t len = gqtor_make_burst(tb, id, std::move(infos), gqtor_tx_layout(gqtor_peer_dense_));
 	if (len <= 0) return end;
 	const char *drop_e = std::getenv(ack ? "GQTOR_QRTACK_DROP" : "GQTOR_QRT_DROP");
 	const int drop = drop_e ? std::atoi(drop_e) : 0;
@@ -1577,11 +1604,16 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		gqtor_adapt_hold_ = n_ + samples(8.0); gqtor_last_progress_ = n_; gqtor_last_decode_ = n_;
 	}
 	// the peer's advice for our sending rung (data/ack frames only; SWITCH uses byte 3 for its target)
-	const int advb = int(by[6] & 0x7f);
+	const int advb = int(by[6] & 0x3f);
 	if (gqtor_auto()) {
 		const bool d = (by[6] & 0x80) != 0;
 		if (d != gqtor_peer_dense_) log(std::string("[gqtor] peer asks for ") + (d ? "dense pilots (fast fading)" : "normal pilot spacing"));
 		gqtor_peer_dense_ = d;
+		if (!gq_compact(id) || signum::gqtor::is_fsk_ack(id)) {   // GQTOR_LONGCP: bit 6 (of the compact headers only an M-FSK ack's carries it)
+			const bool l = (by[6] & 0x40) != 0;
+			if (l != gqtor_peer_long_ && signum::gqtor::long_cp_on()) log(std::string("[gqtor] peer asks for ") + (l ? "the long cyclic prefix (long delay spread)" : "the normal cyclic prefix"));
+			gqtor_peer_long_ = l;
+		}
 	}
 	if (advb != 0 && signum::gqtor::mode(advb)) {
 		gqtor_peer_advice_run_ = advb == gqtor_peer_advice_ ? gqtor_peer_advice_run_ + 1 : 1;
@@ -2299,8 +2331,9 @@ void P2Station::gqtor_rx_poll()
 			// GQTOR_OFDM_FIRST: the peer's last burst was at an OFDM rung (known, not an M-FSK one): its next is decoded at
 			// the OFDM candidates before any M-FSK acquisition (find_decode_burst_auto)
 			const bool ofirst = [this] { const auto *m = gqtor_peer_rung_ > 0 ? signum::gqtor::mode(gqtor_peer_rung_) : nullptr; return m && !signum::gqtor::is_fsk(*m); }();
-			auto dec = [this, autod, bph, ofirst, wd = gqtor_want_dense_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
-				struct Ph { explicit Ph(long v, bool of) { signum::gqtor::blank_phase() = v; signum::gqtor::ofdm_first_hint() = of; } ~Ph() { signum::gqtor::blank_phase() = 0; signum::gqtor::ofdm_first_hint() = false; } } ph(bph, ofirst);
+			auto dec = [this, autod, bph, ofirst, wd = gqtor_want_dense_, wl = gqtor_want_long_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+				struct Ph { explicit Ph(long v, bool of, bool lc) { signum::gqtor::blank_phase() = v; signum::gqtor::ofdm_first_hint() = of; signum::gqtor::long_cp_asked() = lc; }
+					~Ph() { signum::gqtor::blank_phase() = 0; signum::gqtor::ofdm_first_hint() = false; signum::gqtor::long_cp_asked() = false; } } ph(bph, ofirst, wl);
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
 				auto valid = [this, callv = gq_callframe_valid()](const std::vector<uint8_t> &info, int id) {      // the frame CRC, as gqtor_arq_rx_frame checks it
 					// on a link set up by a direct call, a repeated CALL (the caller missed our ANSWER) must decode too.

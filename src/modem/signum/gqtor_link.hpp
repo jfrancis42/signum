@@ -120,18 +120,20 @@ public:
 	// A block's length in samples (Codec::block_len: from the layout, no encoding). Memoised: the receiver asks
 	// for every agreed rung on every poll (per-burst detection). It used to modulate a whole dummy block, which
 	// uncached took a full core (2026-12-05) and, the first time, stalled the audio thread 300 ms (2026-12-06).
-	// pilotP: 0 = the rung's own pilot spacing, Codec::kDenseP = the dense one (a longer block).
+	// pilotP: 0 = the rung's own pilot spacing, Codec::kDenseP = the dense one (a longer block); | Codec::kLongCP: the
+	// long cyclic prefix (GQTOR_LONGCP).
 	int frame_body(int id, int pilotP = 0)
 	{
-		const int slot = id * 2 + (pilotP > 0 ? 1 : 0);
+		const int slot = id * 4 + (Codec::spacing_part(pilotP) > 0 ? 1 : 0) + (Codec::is_long_cp(pilotP) ? 2 : 0);
 		if (id >= 0 && slot < int(body_cache_.size()) && body_cache_[size_t(slot)] >= 0) return body_cache_[size_t(slot)];
 		const int n = codec.block_len(id, pilotP);
 		if (id >= 0 && slot < int(body_cache_.size())) body_cache_[size_t(slot)] = n;
 		return n;
 	}
-	// the longest a block of this rung can be (dense pilots): for sizing receive windows
-	int frame_body_max(int id) { return std::max(frame_body(id), frame_body(id, Codec::kDenseP)); }
-	std::array<int, 128> body_cache_ = [] { std::array<int, 128> a{}; a.fill(-1); return a; }();
+	// the longest a block of this rung can be (dense pilots, and the long prefix when GQTOR_LONGCP is on): for sizing
+	// receive windows
+	int frame_body_max(int id) { return std::max(frame_body(id), frame_body(id, Codec::kDenseP | (long_cp_on() ? Codec::kLongCP : 0))); }
+	std::array<int, 256> body_cache_ = [] { std::array<int, 256> a{}; a.fill(-1); return a; }();
 	int info_bits(int id) { return codec.info_bits(id); }
 };
 
@@ -369,9 +371,13 @@ inline bool cfo_rx() { static const bool v = [] { const char *e = SIGNUM_KNOB("G
 // demod_at (GQTOR_CFO_RX): set true when the offset returned was left in buf, for the decoder to demodulate at (only
 // under static: without it turning the audio costs nothing, and demodulating off the 100 Hz grid leaves a small image
 // of each carrier in the others, up to ~-25 dB at 25 Hz).
-inline double cfo_fix(Framer &fr, std::vector<float> &buf, bool *demod_at = nullptr)
+// cp_hint (GQTOR_LONGCP): which cyclic prefix the burst's rows have, from the same prefix correlation read at both row
+// lengths (a row of the other length lines up with its copy in only a row or two of the burst): +1 the long one, -1 the
+// normal one, 2 a burst but neither clearly better, 0 no burst found. Only read while GQTOR_LONGCP is on.
+inline double cfo_fix(Framer &fr, std::vector<float> &buf, bool *demod_at = nullptr, int *cp_hint = nullptr)
 {
 	if (demod_at) *demod_at = false;
+	if (cp_hint) *cp_hint = 0;
 	const long n = long(buf.size());
 	if (n < fr.pre_n + 4 * ::gqtor::Phy::kStride) return 0;
 	std::vector<float> tmpl = fr.chirp();
@@ -391,7 +397,7 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf, bool *demod_at = null
 	for (int i = nf / 2 + 1; i < nf; i++) Z[size_t(i)] = 0.0;
 	cwdetail::fft(Z.data(), nf, +1);
 	for (auto &v : Z) v /= double(nf);                       // Z[0..n): the analytic signal
-	const int S = ::gqtor::Phy::kStride, B = ::gqtor::Phy::kBody, C = ::gqtor::Phy::kCP;
+	const int B = ::gqtor::Phy::kBody;
 	const long start = off + fr.pre_n;
 	// Static (2026-12-06): crash samples dominate the prefix products and the phase read was then nearly random
 	// (0 Hz read as -0.6 to -3.4 Hz under the simulator's close-lightning static, and every SL8 block of those bursts
@@ -410,22 +416,50 @@ inline double cfo_fix(Framer &fr, std::vector<float> &buf, bool *demod_at = null
 			for (int i = 0; i < nf / 2; i++) psd[size_t(i)] = std::norm(T[size_t(i)]);
 		}
 	}
-	const long rows = std::min<long>((n - start - 48 - S) / S, long(4.0 * fr.fs / S));   // up to 4 s of rows
-	if (rows < 4) return 0;
-	std::complex<double> g_best = 0.0; double m_best = -1, a_best = 1; long n_best = 0;
-	for (int d = -80; d <= 80; d++) {          // the chirp locks 0.48 samples late or early per Hz: +-80 covers +-160 Hz
-		std::complex<double> g = 0.0; double a = 0; long np = 0;
-		for (long r = 0; r < rows; r++) {
-			const long st = start + r * S + d;
-			if (st < 0 || st + B + C > n) continue;
-			for (int i = 0; i < C; i++) {
-				const double wi = cw.empty() ? 1.0 : double(cw[size_t(st + i + B)]) * double(cw[size_t(st + i)]);
-				g += wi * Z[size_t(st + i + B)] * std::conj(Z[size_t(st + i)]); a += wi * std::abs(Z[size_t(st + i + B)]) * std::abs(Z[size_t(st + i)]);
-				np++;
-			}
+	struct Scan { std::complex<double> g = 0.0; double m = -1, a = 1; long n = 0; bool ok = false; };
+	// The products of each sample with its copy B later depend only on the sample, not on the row length or the timing
+	// tried, so they are summed once (running sums) and a row's prefix is the difference of two sums: the same totals
+	// as summing every product for every (timing, row), ~C times less work (2026-12-17).
+	const long t0 = std::max(0L, start - 80);
+	std::vector<std::complex<double>> cg(1, 0.0); std::vector<double> ca(1, 0.0);
+	if (n - B > t0) {
+		cg.reserve(size_t(n - B - t0 + 1)); ca.reserve(size_t(n - B - t0 + 1));
+		for (long t = t0; t < n - B; t++) {
+			const double wi = cw.empty() ? 1.0 : double(cw[size_t(t + B)]) * double(cw[size_t(t)]);
+			cg.push_back(cg.back() + wi * Z[size_t(t + B)] * std::conj(Z[size_t(t)]));
+			ca.push_back(ca.back() + wi * std::abs(Z[size_t(t + B)]) * std::abs(Z[size_t(t)]));
 		}
-		if (std::abs(g) > m_best) { m_best = std::abs(g); g_best = g; a_best = a; n_best = np; }
 	}
+	auto scan = [&](int C) {
+		const int S = C + B;
+		Scan o;
+		const long rows = std::min<long>((n - start - 48 - S) / S, long(4.0 * fr.fs / S));   // up to 4 s of rows
+		if (rows < 4) return o;
+		o.ok = true;
+		for (int d = -80; d <= 80; d++) {          // the chirp locks 0.48 samples late or early per Hz: +-80 covers +-160 Hz
+			std::complex<double> g = 0.0; double a = 0; long np = 0;
+			for (long r = 0; r < rows; r++) {
+				const long st = start + r * S + d;
+				if (st < 0 || st + B + C > n) continue;
+				const size_t i0 = size_t(st - t0), i1 = i0 + size_t(C);
+				g += cg[i1] - cg[i0]; a += ca[i1] - ca[i0];
+				np += C;
+			}
+			if (std::abs(g) > o.m) { o.m = std::abs(g); o.g = g; o.a = a; o.n = np; }
+		}
+		return o;
+	};
+	Scan sc = scan(::gqtor::Phy::kCP);
+	if (long_cp_on()) {   // GQTOR_LONGCP: the long prefix too; the better-correlating one is the burst's
+		const Scan sl = scan(long_cp_len());
+		const double rn = sc.ok && sc.a > 0 ? sc.m / sc.a : 0.0, rl = sl.ok && sl.a > 0 ? sl.m / sl.a : 0.0;
+		static const double kr = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCP_HINT"); return e ? std::atof(e) : 1.5; }();
+		if (cp_hint && std::max(rn, rl) >= 0.05) *cp_hint = rl > kr * rn ? 1 : rn > kr * rl ? -1 : 2;   // 2: a burst, prefix unsure
+		if (SIGNUM_KNOB("GQTOR_CFO_DBG")) std::fprintf(stderr, "cfo: prefix coherence normal %.3f long %.3f\n", rn, rl);
+		if (rl > rn) sc = sl;
+	}
+	if (!sc.ok) return 0;
+	const std::complex<double> g_best = sc.g; const double m_best = sc.m, a_best = sc.a; const long n_best = sc.n;
 	// coherence of the prefixes with their copies: about snr/(1+snr) for a burst, ~1/sqrt(products) for noise
 	if (a_best <= 0 || m_best / a_best < 0.05) return 0;
 	double f = std::arg(g_best) * fr.fs / (2.0 * M_PI * double(B));
@@ -544,23 +578,29 @@ inline double cp_presence(const float *x, long n)
 	std::vector<double> sm(mag);
 	std::nth_element(sm.begin(), sm.begin() + long(n / 2), sm.end());
 	const double clip = 4.0 * sm[size_t(n / 2)];
-	std::vector<std::complex<double>> R(size_t(kS), std::complex<double>(0.0, 0.0));
-	std::vector<double> E(size_t(kS), 0.0);
-	for (long i = 0; i + kB < n; i++) {
-		if (mag[size_t(i)] > clip || mag[size_t(i + kB)] > clip) continue;
-		const size_t k = size_t(i % kS);
-		R[k] += Z[size_t(i)] * std::conj(Z[size_t(i + kB)]);
-		E[k] += 0.5 * (std::norm(Z[size_t(i)]) + std::norm(Z[size_t(i + kB)]));
-	}
-	std::complex<double> rall(0.0, 0.0); for (const auto &r : R) rall += r;
-	double best = 0.0;
-	for (int k0 = 0; k0 < kS; k0++) {
-		std::complex<double> rw(0.0, 0.0); double ew = 0.0;
-		for (int j = 0; j < kC; j++) { const size_t k = size_t((k0 + j) % kS); rw += R[k]; ew += E[k]; }
-		const std::complex<double> line = (rall - rw) * (double(kC) / double(kS - kC));   // the offset-independent part
-		if (ew > 0) best = std::max(best, std::abs(rw - line) / ew);
-	}
-	return best;
+	// folded on the row length; GQTOR_LONGCP: on the long-prefix row as well (132 samples, its 36-sample prefix), the best of the two
+	auto fold = [&](int C) {
+		const int S = kB + C;
+		std::vector<std::complex<double>> R(size_t(S), std::complex<double>(0.0, 0.0));
+		std::vector<double> E(size_t(S), 0.0);
+		for (long i = 0; i + kB < n; i++) {
+			if (mag[size_t(i)] > clip || mag[size_t(i + kB)] > clip) continue;
+			const size_t k = size_t(i % S);
+			R[k] += Z[size_t(i)] * std::conj(Z[size_t(i + kB)]);
+			E[k] += 0.5 * (std::norm(Z[size_t(i)]) + std::norm(Z[size_t(i + kB)]));
+		}
+		std::complex<double> rall(0.0, 0.0); for (const auto &r : R) rall += r;
+		double best = 0.0;
+		for (int k0 = 0; k0 < S; k0++) {
+			std::complex<double> rw(0.0, 0.0); double ew = 0.0;
+			for (int j = 0; j < C; j++) { const size_t k = size_t((k0 + j) % S); rw += R[k]; ew += E[k]; }
+			const std::complex<double> line = (rall - rw) * (double(C) / double(S - C));   // the offset-independent part
+			if (ew > 0) best = std::max(best, std::abs(rw - line) / ew);
+		}
+		return best;
+	};
+	const double b = fold(kC);
+	return long_cp_on() ? std::max(b, fold(long_cp_len())) : b;
 }
 // Polled by the receiver every 0.03 s over its capture window [fed, n), whose last stretch [tail0, n) the power test
 // judges: the contrast of each 0.1 s chunk on a fixed grid of the stream is computed once and kept (a poll costs one
@@ -794,7 +834,9 @@ inline Decoded find_decode(Framer &fr, int id, const std::vector<float> &buf_in)
 // Find the chirp once, then decode up to `maxblocks` consecutive codec blocks after it (multi-block burst).
 // `consumed` is how many leading samples to drop. On a bad block decode it stops (go-back-N: the rest will be
 // resent behind a fresh chirp). Safe on a worker thread with its own Framer.
-struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1; long blanked = 0; int lines = 0; double cfo = 0; int chased = 0; bool topk = false;
+struct DecodedBurst { std::vector<Decoded> blocks; long consumed = 0; double corr = 0; int id = 0; int pilotP = 0; double rho = -1; int gap = 0; double sel = -1;
+                      long blanked = 0; int lines = 0; double cfo = 0; int chased = 0; bool topk = false;
+                      double spread = -1;   // the delay profile's power outside a 2.75 ms window, from the first block's pilots (tcenter_shift; -1: none)
                      long chirp_at = -1; long corr_at = -1; };   // corr_at: where the best correlation (over the bar or not) lies   // chirp_at: where the chirp (a single one, over the bar) begins in the buffer, -1 if none
 
 // Memory ARQ (2026-12-06): the soft bits of blocks that failed, by rung, so a resend that fails alone can be
@@ -871,6 +913,9 @@ struct ChaseMemory {
 // GQTOR_OFDM_FIRST (see find_decode_burst_auto): the station's hint for this decode (thread-local, set on the decoding
 // thread like blank_phase): the peer's last burst was at an OFDM rung.
 inline bool &ofdm_first_hint() { static thread_local bool v = false; return v; }
+// GQTOR_LONGCP: this receiver has asked the peer for the long cyclic prefix (thread-local, set by the station on the
+// decoding thread like ofdm_first_hint): a burst whose prefix cfo_fix cannot read is tried with that one first.
+inline bool &long_cp_asked() { static thread_local bool v = false; return v; }
 // The idle call listener's gate (2026-12-14, GQTOR_SCAN_GATE, on by default; =0 off). The station marks its listener's
 // looks (scan_look(), thread-local, set on the decoding thread). In them every M-FSK candidate (each call rung,
 // suppressed and raw audio) is acquired first and given its presence z (Mfsk::presence_z). Decoded: the first rung's
@@ -1141,27 +1186,32 @@ inline DecodedBurst fsk_decode_burst(Framer &fr, int id, const std::vector<float
 // the prefix (at most a prefix, and only when the profile stands well clear of the noise). Receiver only.
 // (A mode 2, the lead pilot row only, lost everywhere but NVIS on 2026-12-14 and was removed.)
 inline bool tcenter_on() { static const bool o = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER"); return e ? std::atoi(e) != 0 : true; }(); return o; }
-inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &buf, long w0)
+// spread_out (out, when not null): the share of the delay profile's power outside the best 2.75 ms window
+// (Phy::delay_arc's outside); left alone when the profile does not stand clear of the noise.
+inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &buf, long w0, double *spread_out = nullptr)
 {
 	const ModeDef *m = mode(id);
 	if (!tcenter_on() || !m || is_fsk(*m) || m->carriers < 8 || w0 < 0) return 0;
-	::gqtor::Phy ph; ph.nc = m->carriers; ph.pilotP = fr.codec.spacing(id, P);
+	::gqtor::Phy ph; ph.nc = m->carriers; ph.pilotP = fr.codec.spacing(id, P); ph.cp = Codec::cp_of(P);
 	const int nsym = (fr.codec.code_n(id) * std::max(1, fr.codec.cws_of(id)) + m->bits - 1) / m->bits;
 	int np; std::vector<int> ppos; std::vector<std::pair<int, int>> dmap; ph.layout(nsym, np, ppos, dmap);
-	if (w0 + long(np) * ::gqtor::Phy::kStride > long(buf.size())) return 0;
-	const auto tab = ph.table(np * ::gqtor::Phy::kStride, ::gqtor::Phy::rx_foff());
+	if (w0 + long(np) * ph.stride() > long(buf.size())) return 0;
+	const auto tab = ph.table(np * ph.stride(), ::gqtor::Phy::rx_foff());
 	std::vector<std::vector<std::complex<double>>> zp;
 	for (int pp : ppos) {
 		std::vector<std::complex<double>> row(static_cast<size_t>(ph.nc));
 		for (int k = 0; k < ph.nc; k++) { std::complex<double> a = 0;
-			for (int i = 0; i < ::gqtor::Phy::kBody; i++) { const int idx = pp * ::gqtor::Phy::kStride + ::gqtor::Phy::kCP + i; a += double(buf[size_t(w0 + idx)]) * std::conj(tab[size_t(k)][size_t(idx)]); }
-			row[size_t(k)] = a * std::conj(ph.pilot(k)); }
+			for (int i = 0; i < ::gqtor::Phy::kBody; i++) { const int idx = pp * ph.stride() + ph.cp + i; a += double(buf[size_t(w0 + idx)]) * std::conj(tab[size_t(k)][size_t(idx)]); }
+			row[size_t(k)] = a; }
+		for (int k = 0; k < ph.nc; k++) row[size_t(k)] *= std::conj(ph.pilot(k));
 		zp.push_back(std::move(row));
 	}
 	double tc = 0, T = 0;
 	static const double kmin = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER_MIN"); return e ? std::atof(e) : 20.0; }();
-	if (::gqtor::Phy::delay_arc(zp, tc, T) < kmin) return 0;
-	double d = tc - 1000.0 * (::gqtor::Phy::kCP / 2) / ::gqtor::Phy::kFs;   // ms from the prefix's middle
+	double outside = 0;
+	if (::gqtor::Phy::delay_arc(zp, tc, T, 6.0, 1.0, 0.5, &outside) < kmin) return 0;
+	if (spread_out) *spread_out = outside;
+	double d = tc - 1000.0 * (ph.cp / 2) / ::gqtor::Phy::kFs;   // ms from the prefix's middle
 	if (d > 5.0) d -= 10.0;
 	const long sh = std::lround(d * ::gqtor::Phy::kFs / 1000.0);
 	{ static const bool dbg = SIGNUM_KNOB("GQTOR_TCENTER_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[tc] tc %.2f T %.2f shift %ld\n", tc, T, sh); }
@@ -1171,7 +1221,7 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 	// within the spread, 40 seeds).
 	static const long dead = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER_DEAD"); return e ? std::atol(e) : 4L; }();
 	if (std::labs(sh) <= dead) return 0;
-	return std::max(-long(::gqtor::Phy::kCP), std::min(long(::gqtor::Phy::kCP), sh));
+	return std::max(-long(ph.cp), std::min(long(ph.cp), sh));
 }
 
 inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,
@@ -1453,7 +1503,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		return o;
 	}
 	bool cfo_at = false;   // GQTOR_CFO_RX: the offset stays in the audio; the OFDM decodes demodulate at it
-	{ ProfStage pc(2); r.cfo = cfo_fix(fr, raw0, &cfo_at); }
+	int cp_hint = 0;       // GQTOR_LONGCP: the prefix the burst's rows read as having (cfo_fix)
+	{ ProfStage pc(2); r.cfo = cfo_fix(fr, raw0, &cfo_at, &cp_hint); }
 	// Round 1 only when round 0 decoded nothing and the link's offset differs from this burst's estimate
 	const int rounds = !pre_cfo.empty() && std::fabs(om->value() - r.cfo) > 1.0 ? 2 : 1;
 	std::vector<std::pair<int, std::vector<double>>> fails0;
@@ -1520,18 +1571,38 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	// can decode them: of 56 chirps looked at again in 4 replayed stations, one did, at that rung. =3: every try. =2: none,
 	// and a repeat that decodes is logged.)
 	auto dskip = [&](size_t ci, int id, int P, int pass) { return (dmem == 3 || (dmem == 1 && ci >= 2)) && dseen(id, P, pass); };
-	std::vector<std::pair<int, int>> cand;                 // (rung, pilot spacing)
-	const int first = dense_first ? Codec::kDenseP : 0, other = dense_first ? 0 : Codec::kDenseP;
+	std::vector<std::pair<int, int>> cand;                 // (rung, layout: pilot spacing | Codec::kLongCP)
+	// GQTOR_LONGCP: the prefix the burst has. Read from the burst (cp_hint) when it can be; otherwise the one this
+	// receiver asked the peer for (long_cp_asked(), set by the station) first, and, for a burst whose prefix reads
+	// unsure (2), the most likely rung at the other too. Noise (0) gets one prefix: trying both doubled the idle CPU.
+	const int cpf = !long_cp_on() ? 0 : cp_hint == 1 ? Codec::kLongCP : cp_hint < 0 ? 0 : long_cp_asked() ? Codec::kLongCP : 0;
+	const bool cp_both = long_cp_on() && cp_hint == 2;   // only a burst whose prefix reads unsure; noise (0) gets one
+	const int first = (dense_first ? Codec::kDenseP : 0) | cpf, other = (dense_first ? 0 : Codec::kDenseP) | cpf;
 	// The most likely rung at both spacings, then every other rung at the asked-for spacing, then at the other.
 	// Every rung needs both: a receiver that asked for dense pilots in an ack the sender never heard was left
 	// decoding only its first candidate at normal spacing, and so only that rung (a direct-call link stuck at
 	// SL5 for 80 s on a clean channel, 2026-12-05).
-	for (size_t i = 0; i < ids.size(); i++) { cand.push_back({ids[i], first}); if (i == 0) cand.push_back({ids[i], other}); }
+	for (size_t i = 0; i < ids.size(); i++) {
+		cand.push_back({ids[i], first});
+		if (i == 0) { cand.push_back({ids[i], other}); if (cp_both) { cand.push_back({ids[i], first ^ Codec::kLongCP}); cand.push_back({ids[i], other ^ Codec::kLongCP}); } }
+	}
 	for (size_t i = 1; i < ids.size(); i++) cand.push_back({ids[i], other});
+	// The timing advance per prefix length (GQTOR_LONGCP: half the long prefix for a long-prefix candidate)
+	long adv_l = adv0 + (long_cp_len() - ::gqtor::Phy::kCP) / 2;
+	const long adv0_l = adv_l;
 	if (tcenter_on())   // GQTOR_TCENTER: the window on the channel's delay spread, from the first OFDM candidate's pilots
 		for (const auto &c : cand) { const ModeDef *md = mode(c.first); if (!md || is_fsk(*md)) continue;
 			const long st = fr.pre_reps(c.first) > 1 ? startT : start1; if (st < 0) break;
-			adv = adv0 - tcenter_shift(fr, c.first, c.second, nblank > 0 ? blanked : raw, st - adv0); break; }
+			const bool lc = Codec::is_long_cp(c.second);
+			const long a0 = lc ? adv0_l : adv0;
+			const long a = a0 - tcenter_shift(fr, c.first, c.second, nblank > 0 ? blanked : raw, st - a0, &r.spread);
+			(lc ? adv_l : adv) = a;
+			if (cp_both) {   // the other prefix's window too (its own centre)
+				const int P2 = c.second ^ Codec::kLongCP; const long b0 = lc ? adv0 : adv0_l;
+				(lc ? adv : adv_l) = b0 - tcenter_shift(fr, c.first, P2, nblank > 0 ? blanked : raw, st - b0);
+			}
+			break; }
+	auto adv_of = [&](int P) { return Codec::is_long_cp(P) ? adv_l : adv; };
 	// The most likely rung (the first two candidates: its two pilot spacings) may lose a block and go on: a burst
 	// near a rung's threshold whose FIRST block failed was lost whole, 17 frames of it, though most of the rest
 	// would have decoded (SL10 at clean 20 dB, 2026-12-06). It stops after two failed blocks in a row, and every
@@ -1560,7 +1631,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	auto gated = [&](size_t ci, int pass, int id, int P, const std::vector<float> &bf, long st, long bd) {
 		if (!(rho_gate > 0 || rho_log) || nblank <= 0 || (pass == 0 && ci < 2)) return false;
 		{ const ModeDef *md = mode(id); if (!md || md->bits < 2) return false; }   // BPSK (SL5, SL6): decodes near rho 0.2
-		const long w0 = std::max(0L, st - adv);
+		const long w0 = std::max(0L, st - adv_of(P));
 		if (w0 + bd > long(bf.size())) return false;
 		const double pr = fr.codec.pilot_rho(id, P, bf.data() + w0, size_t(bd));
 		if (rho_log) std::fprintf(stderr, "[rhog] id %d P %d pass %d prho %.2f\n", id, P, pass, pr);
@@ -1607,7 +1678,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 						const size_t cj = todo[k];
 						const int idj = cand[cj].first, Pj = cand[cj].second;
 						const long bj = fr.frame_body(idj, Pj), sj = fr.pre_reps(idj) > 1 ? startT : start1;
-						const long w0 = std::max(0L, sj - adv);
+						const long w0 = std::max(0L, sj - adv_of(Pj));
 						std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + bj);
 						const float *gw = pass == 0 && nblank > 0 && gbuf.size() >= size_t(w0 + bj) ? gbuf.data() + w0 : nullptr;
 						const float *xr = pass == 0 ? raw.data() + w0 : nullptr;
@@ -1627,7 +1698,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		std::vector<std::pair<int, std::vector<double>>> fails;
 		for (int b = 0; b < maxblocks; b++, pos += body) {
 			if (pos + body > long(buf.size())) break;
-			const long w0 = std::max(0L, pos - adv);
+			const long w0 = std::max(0L, pos - adv_of(P));
 			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
 			std::vector<const std::vector<double> *> prior;
 			if (chase) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);

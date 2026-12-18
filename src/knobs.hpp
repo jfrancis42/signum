@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 452 entries, sorted by name.
+// 470 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -141,6 +141,13 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_LISTENDBG", Type::Flag, Cat::Debug, "off", "log listen-window details ([gqtor] listendbg)"},
 	{"GQTOR_LISTEN_SLOW", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the listen window sized for the slowest agreed rung before the peer is heard (the guess before 2026-12-10)"},
 	{"GQTOR_LOGMAP", Type::Int, Cat::Tune, "0", "[undecided] 1 = exact per-axis bit LLR (log-sum-exp) instead of max-log"},
+	{"GQTOR_LONGCP", Type::Int, Cat::Tune, "0 (off)", "[undecided] long cyclic prefix: 1 = asked for while the measured delay spread is long, 2 = always asked for (testing), 0 = never; any but 0 also looks for it (A/B 2026-12-18: no link gain, see gqtor.md)"},
+	{"GQTOR_LONGCP_DBG", Type::Flag, Cat::Debug, "off", "log every delay-spread reading the long-prefix request votes on"},
+	{"GQTOR_LONGCP_HINT", Type::Double, Cat::Tune, "1.5", "GQTOR_LONGCP: one prefix's correlation must beat the other's by this factor to be taken as the burst's"},
+	{"GQTOR_LONGCP_LEN", Type::Int, Cat::Tune, "36", "GQTOR_LONGCP: the long prefix in samples at 9600/s (24..96)"},
+	{"GQTOR_LONGCP_OFF", Type::Double, Cat::Tune, "0.08", "GQTOR_LONGCP: share of the delay profile outside 2.75 ms at or under which a burst votes to drop the long prefix"},
+	{"GQTOR_LONGCP_OFF_N", Type::Int, Cat::Tune, "6", "GQTOR_LONGCP: bursts in a row needed to drop it"},
+	{"GQTOR_LONGCP_ON", Type::Double, Cat::Tune, "0.15", "GQTOR_LONGCP: share of the delay profile outside 2.75 ms at or over which a burst votes to ask for the long prefix (two in a row)"},
 	{"GQTOR_LONGCW", Type::Flag, Cat::Tune, "off", "[undecided] 1 = one codeword K times as long per block on OFDM rungs (both ends; A/B)"},
 	{"GQTOR_LOOK_STEP", Type::Double, Cat::Tune, "0 (off)", "[undecided] seconds of new audio before a timed look after an empty one (0 = off; stays as a switch, docs/md/gqtor.md)"},
 	{"GQTOR_LOWREP", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the slow rates as a short code sent several times (both ends; until measured in the burst receiver)"},

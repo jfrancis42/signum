@@ -89,6 +89,14 @@ inline void pick_dvdc(double rate, int &dv, int &dc)
 }
 
 // Test only: GQTOR_PILOT=n forces a pilot every n data pulses on every rung.
+// GQTOR_LONGCP (2026-12-17): the long cyclic prefix (Codec::kLongCP). 0 = never asked for or sent; 1 = the receiver
+// asks for it while the delay spread it reads from the peer's pilots is long (P2Station::gqtor_note_delay); 2 = always
+// asked for (testing). Any value but 0 also makes the receiver look for it (cfo_fix reads which prefix a burst has).
+inline int long_cp_mode() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCP"); return e ? std::atoi(e) : 0; }(); return v; }
+inline bool long_cp_on() { return long_cp_mode() != 0; }
+// GQTOR_LONGCP_LEN: its length in samples at 9600/s (default 36: 3.75 ms against the normal 24, 2.5 ms; a row is then
+// 132 samples instead of 120, 9 % longer).
+inline int long_cp_len() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCP_LEN"); return e ? std::max(24, std::min(96, std::atoi(e))) : 36; }(); return v; }
 inline int pilot_override(int p) { static const int o = [] { const char *e = SIGNUM_KNOB("GQTOR_PILOT"); return e ? std::atoi(e) : 0; }(); return o > 0 ? o : p; }
 
 // GQTOR_LONGCW=1 (hiphy, 2026-12-13; both ends; off by default until measured): a rung that carried K LDPC codewords
@@ -148,14 +156,22 @@ public:
 	// pilotP: data rows between pilot rows; 0 = the rung's own spacing (ModeDef.pilot). A burst may use a denser
 	// spacing on a fast-fading channel (kDenseP); both ends must decode with the spacing it was sent with.
 	static constexpr int kDenseP = 2;
-	int spacing(int id, int pilotP) const { const ModeDef *m = mode(id); return pilotP > 0 ? pilotP : (m ? pilot_override(m->pilot) : 6); }
+	// GQTOR_LONGCP (2026-12-17): a burst may also carry a longer cyclic prefix (kLongCP, or'd into pilotP: the block
+	// "layout" a burst was sent with is its pilot spacing and its prefix), for a channel whose delay spread overruns the
+	// 2.5 ms one (the simulator's NVIS: two paths 3 ms apart). The receiver asks for it (bit 6 of the advice byte, like
+	// the dense pilots) when the delay profile it reads from the peer's pilots is that long; see long_cp_on().
+	static constexpr int kLongCP = 0x100;
+	static int spacing_part(int pilotP) { return pilotP & 0xff; }
+	static bool is_long_cp(int pilotP) { return (pilotP & kLongCP) != 0; }
+	static int cp_of(int pilotP) { return is_long_cp(pilotP) ? long_cp_len() : ::gqtor::Phy::kCP; }
+	int spacing(int id, int pilotP) const { const ModeDef *m = mode(id); const int s = spacing_part(pilotP); return s > 0 ? s : (m ? pilot_override(m->pilot) : 6); }
 	std::vector<float> encode(int id, const std::vector<uint8_t> &info, int pilotP = 0)
 	{
 		const ModeDef *m = mode(id);
 		if (!m) return {};
 		const ::gqtor::Ldpc &c = code_for(*m);
 		if (is_fsk(*m)) return fsk_phy(*m).encode(c, info);
-		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
+		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP); phy_.cp = cp_of(pilotP);
 		phy_.clip_db = clip_db(*m);
 		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, kcw(*m));
 	}
@@ -180,7 +196,7 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m) return 0;
 		if (is_fsk(*m)) return fsk_phy(*m).block_len(code_for(*m).n);
-		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP);
+		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP); p.cp = cp_of(pilotP);
 		return p.block_len(code_for(*m).n, m->bits, kcw(*m));
 	}
 	// The M-FSK PHY of a floor rung (gqtor_mfsk.hpp).
@@ -227,7 +243,7 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m || is_fsk(*m)) return {};   // an M-FSK rung decodes with decode_fsk (it searches timing and frequency)
 		const ::gqtor::Ldpc &c = code_for(*m);
-		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP);
+		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP); phy_.cp = cp_of(pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		std::vector<double> llr; int used = -1;
 		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, kcw(*m), chase, want_llr ? &llr : nullptr, &used, gw, xr);
@@ -239,7 +255,7 @@ public:
 	{
 		const ModeDef *m = mode(id);
 		if (!m || is_fsk(*m)) return -1;
-		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP);
+		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP); p.cp = cp_of(pilotP);
 		return p.pilot_rho(shared_code(*m).n, m->bits, m->cws, y, ny);
 	}
 

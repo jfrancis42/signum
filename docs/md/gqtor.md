@@ -2382,6 +2382,68 @@ dead band.
   (no prefix overrun) +155 % against +105 %. Static is still the limit; a longer prefix for the NVIS rungs is worth
   ~20-25 % more and was not built.
 
+### NVIS: a longer cyclic prefix (2026-12-18, simulator; `GQTOR_LONGCP`, off)
+
+The simulator's NVIS has a 3 ms echo (29 samples) and the OFDM rungs a 2.5 ms prefix (`kCP` 24 samples): even with
+the window centred (`GQTOR_TCENTER`) about 5 samples run into the next symbol. `GQTOR_LONGCP` gives every OFDM rung a
+second row layout with a longer prefix (`GQTOR_LONGCP_LEN`, default 36 samples = 3.75 ms, 9.1 % more airtime),
+chosen by the receiver:
+
+- **What the receiver measures.** The delay profile `GQTOR_TCENTER` already reads from the first block's pilots
+  gives the share of its power (over its floor) that no 2.75 ms window holds (`Phy::delay_arc`, "outside").
+  Measured per decoded burst (40 bursts a channel at 12 and 25 dB): clean, quiet rural, residential and polar
+  flutter read ≤ 0.07, noisy urban ≤ 0.11, NVIS median 0.29 (10th percentile 0.07-0.12). After 2 bursts
+  ≥ `GQTOR_LONGCP_ON` (0.15) the receiver asks for the long prefix; after `GQTOR_LONGCP_OFF_N` (6) bursts
+  ≤ `GQTOR_LONGCP_OFF` (0.08) it stops asking. `GQTOR_LONGCP=2` always asks.
+- **The ask** is bit 6 of header byte 6 (byte 6 bit 7 is the dense-pilot ask). In the compact M-FSK ack frames,
+  which are what a one-way transfer's receiver sends, it rides in compact bit 4 (their sack report bit, unused in
+  a frame that short).
+- **The sender** uses the long prefix on every OFDM burst while the peer asks (`gqtor_tx_layout`).
+- **The receiver tells which prefix a burst has** from the prefix correlation it already runs for the frequency
+  offset, read at both row lengths (a row of the wrong length lines up with its copy only once or twice per
+  burst): a clear winner (ratio `GQTOR_LONGCP_HINT`, 1.5) decides; a burst that reads unsure is decoded at both;
+  noise is tried only at the one it asked for (trying both on noise doubled the idle CPU on clean 25 dB).
+  Measured on 40 bursts each on clean, residential, noisy urban and NVIS at 25 dB: all read correctly.
+
+Burst decoder, NVIS, % of blocks decoded at 15 / 20 / 25 / 30 dB (240 blocks a point):
+
+| rung | prefix 24 | 32 | 36 (default) | 48 |
+|---|---|---|---|---|
+| SL7 | ~90-100 in every column | | | |
+| SL8 | 35 / 72 / 90 / 98 | 45 / 80 / 94 / 97 | 45 / 79 / 96 / 98 | 44 / 84 / 97 / 99 |
+| SL9 | 2 / 17 / 25 / 40 | as 36 | 2 / 38 / 76 / 95 | as 36 |
+| SL10 (25 / 30 dB) | 5 / 10 | 18 / 54 | 19 / 56 | 22 / 62 |
+
+Whole links, 60,000 characters, 200 s, 20 paired seeds a channel (`GQTOR_RETX_JITTER=0`), characters per minute,
+`GQTOR_LONGCP` 0 against 1 (adaptive); ± is the standard error of the mean paired change:
+
+| channel | off | adaptive | change | seeds better / worse | CPU (s) |
+|---|---|---|---|---|---|
+| NVIS 25 dB | 13,722 | 12,697 | −7.5 % (± 9.4 %) | 9 / 11 | 216 → 284 |
+| NVIS 10 dB | 1,656 | 1,653 | −0.2 % (± 17.3 %) | 9 / 11 | 295 → 286 |
+| noisy urban 25 dB | 6,965 | 7,010 | +0.6 % (± 5.3 %) | 8 / 12 | 308 → 290 |
+| residential 25 dB | 21,601 | 22,561 | +4.4 % (± 5.8 %) | 11 / 9 | 131 → 117 |
+| clean 14 dB | 42,382 | 41,743 | −1.5 % (± 0.7 %) | 6 / 14 | 37 → 37 |
+| clean 25 dB | 76,571 | 78,068 | +2.0 % (± 2.3 %) | 12 / 8 | 29 → 29 |
+| clean 30 dB, the bench's radios | 51,332 | 49,369 | −3.8 % (± 1.9 %) | 6 / 14 | 36 → 36 |
+
+Read: the block gains are at SL8-SL10, and NVIS links do not live there. They spend their time at SL5-SL7, where
+static, not the echo, limits them and the long prefix only costs its 9 % of airtime. With it the controller did
+climb more (of its rung choices on NVIS 25 dB, SL7 9 → 45 and SL8 0 → 15 across the 20 seeds), but those bursts
+failed often enough that the link moved no more. So `GQTOR_LONGCP` stays off. The clean 14 dB and bench
+losses (−1.5 %, −3.8 %) are with no long prefix ever asked for, so they are seed spread or the extra decode
+of unsure bursts; not chased, since the switch is off. Off, the decoder is unchanged.
+
+**Kept, on: the offset fix's prefix correlation by running sums.** `cfo_fix` summed the products of each
+prefix with its copy afresh for every trial start; it now takes them from running sums. Same estimate and the
+same blocks decoded (eq8 172 and 215 of 240, eq9 61 and 97 of 240, before and after); less CPU, more so with
+`GQTOR_LONGCP` on, which reads the correlation at two row lengths.
+
+**Measured, not adopted: the image terms in the two cheap pilot reads.** With `GQTOR_CFO_RX` the pilot
+coherence gate and the window-centring read do not model a carrier's mirror image (up to ~-17 dB at 25 Hz).
+Adding the terms (25 Hz offset, 480 blocks each): NVIS SL8 20 dB 322 → 322 blocks, noisy urban SL7 20 dB
+438 → 438, residential SL10 30 dB 204 → 202, clean SL12 30 dB 429 → 429, for 7-14 % more CPU. Removed.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

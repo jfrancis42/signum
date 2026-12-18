@@ -563,8 +563,17 @@ public:
 	bool gqtor_want_dense_ = false;          // receiver: we ask the peer for dense pilots
 	bool gqtor_peer_dense_ = false;          // sender: the peer asked us for dense pilots
 	int gqtor_dense_votes_ = 0;
+	// The long cyclic prefix (GQTOR_LONGCP, 2026-12-17): the receiver asks for it (bit 6 of the advice byte) while the
+	// delay spread it reads from the peer's pilots (DecodedBurst::spread) is longer than the normal prefix covers; the
+	// sender's OFDM bursts follow. A full header and an M-FSK ack frame carry the bit; an M-FSK data frame leaves the sender's state.
+	bool gqtor_want_long_ = false;           // receiver: we ask the peer for the long prefix
+	bool gqtor_peer_long_ = false;           // sender: the peer asked us for it
+	int gqtor_long_votes_ = 0;
+	// the block layout our OFDM bursts go out with (Codec::encode's pilotP): dense pilots and/or the long prefix
+	int gqtor_tx_layout(bool dense) const { return (dense ? signum::gqtor::Codec::kDenseP : 0) | (gqtor_peer_long_ && signum::gqtor::long_cp_on() ? signum::gqtor::Codec::kLongCP : 0); }
 	bool gqtor_blanking_ = false;            // the last burst with a chirp had static crashes blanked (log on change)              // receiver: consecutive bursts arguing for the other spacing (hysteresis)
 	void gqtor_note_rho(const signum::gqtor::DecodedBurst &br, bool decoded);
+	void gqtor_note_delay(const signum::gqtor::DecodedBurst &br, bool decoded);
 	int gqtor_loss_at_ = 0;                  // the rung whose burst drew no ack (the cap lifts back to it, then clears)
 	int gqtor_loss_cap_ = 0;                 // after a burst drew no ack: the highest rung we send at (0 = none)
 	// A direct-call link we ANSWERED: when it came up, and whether a burst from the caller has been heard since

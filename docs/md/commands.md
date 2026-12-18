@@ -53,7 +53,7 @@ Link messages: `*** NOW CALLING CALL`, `*** CONNECTED TO CALL`,
 | `Disconnect`, `Qrt` | orderly disconnect (also stops a call in progress, and the tuning tone before it) |
 | `DD` | disconnect at once |
 | `Unproto [mode]`, `U *n` | an unproto transmission; `*n` sets the repetitions (1-5, default 2). See [Unproto](modes.md#unproto-broadcast-no-arq) |
-| `Listen 0\|1` | Listen mode: decode other stations' QSOs while idle (default 1, as the reference unit) |
+| `Listen 0\|1` | Listen mode: decode other stations' QSOs while idle (default 1, as the reference unit; `5` is also accepted and acts as `1`, 2-4 are refused) |
 
 ### Station settings
 

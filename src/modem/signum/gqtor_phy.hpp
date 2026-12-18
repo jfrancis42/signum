@@ -24,6 +24,10 @@ struct Phy {
 	static constexpr int kBody = 96, kCP = 24, kStride = kCP + kBody;
 	static constexpr double kF0 = 500.0;
 	int nc = 16, pilotP = 6;
+	// The cyclic prefix of this block, in samples: kCP, or a longer one for a channel whose delay spread overruns it
+	// (GQTOR_LONGCP, Codec::kLongCP). A row is cp + kBody samples; the carriers stay 100 Hz apart.
+	int cp = kCP;
+	int stride() const { return cp + kBody; }
 	double clip_db = 0;   // crest-factor reduction of the data rows: clip level above their RMS, dB (0 = off); see clip_rows
 
 	// --- square M-QAM (M=4/16/64), Gray per-axis ---
@@ -100,7 +104,7 @@ struct Phy {
 	int block_len(int n, int b, int K = 1) const {
 		const int nsym = (n * (K < 1 ? 1 : K) + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
-		return np * kStride;
+		return np * stride();
 	}
 	// The pilot coherence (RxOut::rho) of a block of K codewords of n coded bits at b bits a symbol, from the pilot rows
 	// alone and the plain demodulation (no static reconstruction, no decode): a cheap look at whether a block at this
@@ -108,10 +112,10 @@ struct Phy {
 	double pilot_rho(int n, int b, int K, const float *y, size_t ny) const {
 		const int nsym = (n * (K < 1 ? 1 : K) + b - 1) / b;
 		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
-		if (ny < size_t(np) * size_t(kStride)) return -1;
+		if (ny < size_t(np) * size_t(stride())) return -1;
 		std::vector<std::vector<cd>> zp(ppos.size(), std::vector<cd>(size_t(nc)));
 		for (size_t j = 0; j < ppos.size(); j++) {
-			const int i0 = ppos[j] * kStride + kCP;
+			const int i0 = ppos[j] * stride() + cp;
 			for (int k = 0; k < nc; k++) {
 				const double f = kF0 + 100.0 * k + rx_foff();
 				const cd step = std::polar(1.0, -2 * M_PI * f / kFs);
@@ -199,10 +203,10 @@ struct Phy {
 	// know exactly what was sent, see decode's SNR)
 	std::vector<float> synth(const std::vector<std::vector<cd>> &grid, int np, const std::vector<int> &ppos) const
 	{
-		auto w = table(np * kStride);
-		std::vector<float> y(size_t(np * kStride), 0.f);
+		auto w = table(np * stride());
+		std::vector<float> y(size_t(np * stride()), 0.f);
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { cd s = grid[size_t(p)][size_t(k)]; const auto &wk = w[size_t(k)];
-			for (int i = 0; i < kStride; i++) { int idx = p * kStride + i; y[size_t(idx)] += float((s * wk[size_t(idx)]).real()); } }
+			for (int i = 0; i < stride(); i++) { int idx = p * stride() + i; y[size_t(idx)] += float((s * wk[size_t(idx)]).real()); } }
 		clip_rows(y, np, ppos);
 		return y;
 	}
@@ -227,7 +231,7 @@ struct Phy {
 		if (cdb <= 0) return;
 		std::vector<char> isp(size_t(np), 0); for (int pp : ppos) if (pp >= 0 && pp < np) isp[size_t(pp)] = 1;
 		double pw = 0; long cnt = 0;
-		for (int p = 0; p < np; p++) if (!isp[size_t(p)]) for (int i = kCP; i < kStride; i++) { const double v = y[size_t(p * kStride + i)]; pw += v * v; cnt++; }
+		for (int p = 0; p < np; p++) if (!isp[size_t(p)]) for (int i = cp; i < stride(); i++) { const double v = y[size_t(p * stride() + i)]; pw += v * v; cnt++; }
 		if (!cnt || pw <= 0) return;
 		const double A = std::sqrt(pw / double(cnt)) * std::pow(10.0, cdb / 20.0);
 		static const std::vector<cd> tw = [] { std::vector<cd> t(kBody); for (int n = 0; n < kBody; n++) t[size_t(n)] = std::polar(1.0, -2 * M_PI * n / kBody); return t; }();
@@ -236,8 +240,8 @@ struct Phy {
 		std::vector<cd> X0(static_cast<size_t>(nc)), X(static_cast<size_t>(nc));
 		for (int p = 0; p < np; p++) {
 			if (isp[size_t(p)]) continue;
-			float *row = &y[size_t(p * kStride)];
-			for (int j = 0; j < kBody; j++) x[size_t(j)] = row[kCP + j];
+			float *row = &y[size_t(p * stride())];
+			for (int j = 0; j < kBody; j++) x[size_t(j)] = row[cp + j];
 			auto dft = [&](std::vector<cd> &out) {   // in-band bins only
 				for (int b = b0; b <= b1; b++) { cd acc = 0; for (int j = 0; j < kBody; j++) acc += x[size_t(j)] * tw[size_t((b * j) % kBody)]; out[size_t(b - b0)] = acc; }
 			};
@@ -258,8 +262,8 @@ struct Phy {
 					x[size_t(j)] = ig * 2.0 * acc / kBody;
 				}
 			}
-			for (int j = 0; j < kBody; j++) row[kCP + j] = float(x[size_t(j)]);
-			for (int i = 0; i < kCP; i++) row[i] = row[kBody + i];       // prefix = copy of the body's end
+			for (int j = 0; j < kBody; j++) row[cp + j] = float(x[size_t(j)]);
+			for (int i = 0; i < cp; i++) row[i] = row[kBody + i];       // prefix = copy of the body's end
 		}
 	}
 
@@ -294,7 +298,7 @@ struct Phy {
 	void img_sums(int p, std::vector<cd> &S) const
 	{
 		S.assign(size_t(nc) * size_t(nc), cd(0, 0));
-		const double fo = rx_fo(), i0 = double(p * kStride + kCP);
+		const double fo = rx_fo(), i0 = double(p * stride() + cp);
 		for (int k = 0; k < nc; k++) for (int l = k; l < nc; l++) {
 			const double th = 2 * M_PI * (2 * kF0 + 100.0 * (k + l) + 2 * fo) / kFs;
 			const cd v = std::polar(1.0, th * i0) * (std::polar(1.0, th * kBody) - 1.0) / (std::polar(1.0, th) - 1.0);
@@ -388,7 +392,7 @@ struct Phy {
 		for (int p = 0; p < np; p++) {
 			idxs.clear(); rr.clear(); double rsum = 0;
 			for (int i = 0; i < kBody; i++) {
-				const int idx = p * kStride + kCP + i;
+				const int idx = p * stride() + cp + i;
 				if (size_t(idx) >= y.size()) break;
 				const double r = 1.0 - double(gw[idx]);
 				if (r > 1e-4) { idxs.push_back(idx); rr.push_back(r); rsum += r; }
@@ -435,16 +439,16 @@ struct Phy {
 	                     std::vector<std::vector<cd>> &z, std::vector<std::vector<double>> &lsqf) const
 	{
 		static const int iters = [] { const char *e = SIGNUM_KNOB("GQTOR_LSQ_IT"); return e ? std::max(1, std::atoi(e)) : 3; }();
-		if (n < size_t(np) * size_t(kStride)) return 0;
+		if (n < size_t(np) * size_t(stride())) return 0;
 		std::vector<std::vector<cd>> zx(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));   // plain demod of x
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
-			for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(x[idx]) * std::conj(wk[size_t(idx)]); }
+			for (int i = 0; i < kBody; i++) { const int idx = p * stride() + cp + i; acc += double(x[idx]) * std::conj(wk[size_t(idx)]); }
 			zx[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 		std::vector<std::vector<cd>> zu = zx;                       // ... without the image terms (GQTOR_CFO_RX; = zx else)
 		if (img_on()) for (int p = 0; p < np; p++) img_ls(p, zu[size_t(p)]);
 		const size_t nb = size_t(np) * size_t(kBody);
 		std::vector<double> r(nb, 0.0), e(nb, 0.0);                  // per body sample (row p, i): p * kBody + i
-		if (gw) for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) r[size_t(p) * kBody + size_t(i)] = 1.0 - double(gw[p * kStride + kCP + i]);
+		if (gw) for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) r[size_t(p) * kBody + size_t(i)] = 1.0 - double(gw[p * stride() + cp + i]);
 		std::vector<std::vector<cd>> zs = zu;
 		// First flag, hard, the samples whose plain-demod residual (the out-of-band part of the row: background and static
 		// only) is over 8 robust sigmas (GQTOR_LSQ_INIT=k; 0 = off). Without it the first fit, on residuals where every
@@ -453,7 +457,7 @@ struct Phy {
 			static const double kinit = [] { const char *e2 = SIGNUM_KNOB("GQTOR_LSQ_INIT"); return e2 ? std::atof(e2) : 8.0; }();
 			if (kinit > 0) {
 				for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
-					const int idx = p * kStride + kCP + i; double s = 0;
+					const int idx = p * stride() + cp + i; double s = 0;
 					for (int k = 0; k < nc; k++) s += (zu[size_t(p)][size_t(k)] * w[size_t(k)][size_t(idx)]).real();
 					e[size_t(p) * kBody + size_t(i)] = std::fabs(double(x[idx]) - s);
 				}
@@ -469,7 +473,7 @@ struct Phy {
 		for (int it = 0; it <= iters; it++) {
 			for (int p = 0; p < np; p++) {
 				idxs.clear(); rr.clear();
-				for (int i = 0; i < kBody; i++) { const double ri = r[size_t(p) * kBody + size_t(i)]; if (ri > 1e-3) { idxs.push_back(p * kStride + kCP + i); rr.push_back(ri); } }
+				for (int i = 0; i < kBody; i++) { const double ri = r[size_t(p) * kBody + size_t(i)]; if (ri > 1e-3) { idxs.push_back(p * stride() + cp + i); rr.push_back(ri); } }
 				zs[size_t(p)] = zu[size_t(p)];
 				std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0);
 				if (idxs.empty()) continue;
@@ -483,7 +487,7 @@ struct Phy {
 			}
 			if (it == iters) break;
 			for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
-				const int idx = p * kStride + kCP + i; double s = 0;
+				const int idx = p * stride() + cp + i; double s = 0;
 				for (int k = 0; k < nc; k++) s += (zs[size_t(p)][size_t(k)] * w[size_t(k)][size_t(idx)]).real();
 				e[size_t(p) * kBody + size_t(i)] = double(x[idx]) - s;
 			}
@@ -534,7 +538,10 @@ struct Phy {
 	// point over dfac x the profile's floor (its 20th percentile), widened by tmarg ms each side, at least tmin ms.
 	// tc: the arc's centre, T: its length, both ms; tc is where a path sits in the DFT window, 0..2.5 ms is inside the
 	// prefix. Returns the peak over the floor (how clearly there is a channel at all).
-	static double delay_arc(const std::vector<std::vector<cd>> &zp, double &tc, double &T, double dfac = 6.0, double tmin = 1.0, double tmarg = 0.5)
+	// outside (when not null): the share of the profile's power over its floor that no window of win_ms holds, at the
+	// best placement: how much of the channel a prefix that long leaves out (GQTOR_LONGCP; ~0 for paths within it).
+	static double delay_arc(const std::vector<std::vector<cd>> &zp, double &tc, double &T, double dfac = 6.0, double tmin = 1.0, double tmarg = 0.5,
+	                        double *outside = nullptr, double win_ms = 2.75)
 	{
 		constexpr int NG = 40; const double dtau = 10.0 / NG;   // ms
 		std::vector<double> E(NG, 0.0);
@@ -544,6 +551,13 @@ struct Phy {
 		}
 		std::vector<double> srt = E; std::sort(srt.begin(), srt.end());
 		const double fl = std::max(srt[NG / 5], 1e-30);
+		if (outside) {
+			const int nw = std::max(1, int(std::lround(win_ms / dtau)) + 1);
+			double tot = 0, bw = 0;
+			for (int g = 0; g < NG; g++) tot += std::max(0.0, E[size_t(g)] - fl);
+			for (int g = 0; g < NG; g++) { double w = 0; for (int j = 0; j < nw; j++) w += std::max(0.0, E[size_t((g + j) % NG)] - fl); bw = std::max(bw, w); }
+			*outside = tot > 0 ? 1.0 - bw / tot : 0.0;
+		}
 		std::vector<int> mk; for (int g = 0; g < NG; g++) if (E[size_t(g)] > dfac * fl) mk.push_back(g);
 		if (mk.empty()) { int gm = int(std::max_element(E.begin(), E.end()) - E.begin()); tc = gm * dtau; T = tmin; }
 		else {
@@ -725,13 +739,13 @@ struct Phy {
 			for (auto &v : y) if (std::fabs(double(v)) > thr) v = 0.f;
 		}
 		const double fo = genie() ? 0.0 : rx_foff();
-		auto w = table(np * kStride, fo);                    // the carriers as received
+		auto w = table(np * stride(), fo);                    // the carriers as received
 		std::vector<std::vector<cd>> wr_store;              // ... and as sent (to demodulate what the receiver rebuilds of the sent rows)
-		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (wr_store.empty()) wr_store = table(np * kStride); return wr_store; };
+		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (wr_store.empty()) wr_store = table(np * stride()); return wr_store; };
 		// demod over the body (skip CP)
 		std::vector<std::vector<cd>> z(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
-			for (int i = 0; i < kBody; i++) { int idx = p * kStride + kCP + i; acc += double(y[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
+			for (int i = 0; i < kBody; i++) { int idx = p * stride() + cp + i; acc += double(y[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 			z[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 		const bool img = img_on();
 		const std::vector<std::vector<cd>> zb = img ? z : std::vector<std::vector<cd>>();   // GQTOR_CFO_RX: the plain demod
@@ -1236,7 +1250,7 @@ struct Phy {
 				for (int s2 = 0; s2 < nsym; s2++) {
 					const int p = dmap[size_t(s2)].first, k = dmap[size_t(s2)].second;
 					const auto &wk = wref()[size_t(k)]; cd acc = 0;
-					for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
+					for (int i = 0; i < kBody; i++) { const int idx = p * stride() + cp + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 					const cd d = acc * (2.0 / kBody) - xi[size_t(p)][size_t(k)];
 					const cd h = hinterp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
 					z[size_t(p)][size_t(k)] = z0[size_t(p)][size_t(k)] - h * d;
@@ -1298,7 +1312,7 @@ struct Phy {
 				const std::vector<float> yt = synth(g, np, ppos);
 				zref.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = wref()[size_t(k)]; cd acc = 0;
-					for (int i = 0; i < kBody; i++) { int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
+					for (int i = 0; i < kBody; i++) { int idx = p * stride() + cp + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 					zref[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 			}
 			std::vector<double> es; es.reserve(size_t(nsym));
@@ -1357,7 +1371,7 @@ struct Phy {
 			if (clip_level() > 0) {   // the rows as the transmitter clipped them, in band
 				const std::vector<float> yt = synth(g, np, ppos);
 				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = wref()[size_t(k)]; cd acc = 0;
-					for (int i = 0; i < kBody; i++) { const int idx = p * kStride + kCP + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
+					for (int i = 0; i < kBody; i++) { const int idx = p * stride() + cp + i; acc += double(yt[size_t(idx)]) * std::conj(wk[size_t(idx)]); }
 					zr[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 			}
 			const std::vector<std::vector<cd>> &hh = hce.size() == size_t(np) ? hce : hgrid;   // CE when there is one
@@ -1371,7 +1385,7 @@ struct Phy {
 					c[size_t(k)] = h * zr[size_t(p)][size_t(k)] * inv;
 				}
 				for (int i = 0; i < kBody; i++) {
-					const int idx = p * kStride + kCP + i;
+					const int idx = p * stride() + cp + i;
 					if (size_t(idx) >= y.size()) break;
 					double sv = 0; for (int k = 0; k < nc; k++) sv += (c[size_t(k)] * w[size_t(k)][size_t(idx)]).real();
 					e[size_t(p) * kBody + size_t(i)] = double(ddraw[idx]) - sv;
@@ -1401,7 +1415,7 @@ struct Phy {
 			if (imp && qq >= 2e-3) {
 				o.dd_w.assign(y.size(), 1.0f);
 				for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
-					const int idx = p * kStride + kCP + i;
+					const int idx = p * stride() + cp + i;
 					if (size_t(idx) >= y.size()) break;
 					o.dd_w[size_t(idx)] = float(1.0 - rp[size_t(p) * kBody + size_t(i)]);
 				}

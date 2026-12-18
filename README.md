@@ -570,8 +570,11 @@ affiliated with or supported by him.
   offset: NVIS +81 % at 25 dB, +49 % at 10 dB, several times more with
   the radios a few hertz apart. NVIS is still limited by impulses the
   receiver cannot tell from the signal (without static it would move
-  about six times as much), and part of its echo is still longer than
-  the fast levels' guard interval. Work continues.
+  about six times as much). Part of its echo is still longer than the
+  fast levels' guard interval; a longer guard interval (`GQTOR_LONGCP`,
+  off) lets those levels decode but did not raise NVIS throughput, since
+  NVIS links run at the slower levels, where static is the limit. Work
+  continues.
 - **An idle GQTor station on a noisy band still uses more CPU than on a
   quiet one.** In the simulator, two stations listening for GQTor calls on
   noisy-urban, NVIS or residential static used 1.5–1.7 cores of a

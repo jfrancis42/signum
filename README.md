@@ -18,7 +18,7 @@ the CPU cools again).
 
 Since **2.0.0** Signum also has **GQTor**, an experimental,
 Signum-to-Signum-only high-performance mode that goes beyond the
-P1/P2/P3 hardware-compatibility envelope. This release (**2.7.0**)
+P1/P2/P3 hardware-compatibility envelope. This release (**2.7.1**)
 is the latest of a series of GQTor speed and sensitivity improvements
 (see the [release notes](docs/md/releases.md)); optional post-quantum
 encryption came in 2.1.0. GQTor is **alpha quality and

@@ -813,6 +813,12 @@ static constexpr double kCtrlHazard = 0.02;   // P(OFDM path down) after a reply
 static bool ctrl_fsk(int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); }
 
 static int ctrl_prior() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CTRL_PRIOR"); return e ? std::atoi(e) : 0; }(); return v; }
+// GQTOR_CTRL_GAP=<dB> (2026-12-18; 0 = off): a rung whose white-noise need is more than this over the channel the peer's
+// advice measures (the advised rung's need + the 2 dB advice margin) is neither chosen nor probed: its p is 0, not the
+// 0.01 every rung's prior is held above. At NVIS 10 dB, with SL5 advised and the lower rungs' records run down by lost
+// bursts, 0.01 times SL13/SL14's bytes out-scored them, and the probe one rung above that went to SL14 too (simulator,
+// 6 links: 12 bursts at SL9-SL14, none got anything through). Fading only raises a rung's need, so the gap is safe.
+static double ctrl_gap() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CTRL_GAP"); return e ? std::max(0.0, std::atof(e)) : 0.0; }(); return v; }
 
 void P2Station::gqtor_ctrl_reset()
 {
@@ -870,6 +876,7 @@ void P2Station::gqtor_ctrl_model(std::vector<int> &ids, std::vector<double> &p, 
 			for (size_t j = i + 1; j < N; j++) if (n[j] >= 0.5) pr = std::max(pr, post(j, p0[j]));
 		}
 		p[i] = post(i, pr);
+		if (have_chan && ctrl_gap() > 0) { const auto *rs = signum::gqtor::rung_snr(ids[i]); if (rs && rs->need_db < 90 && rs->need_db > chan + ctrl_gap()) p[i] = 0; }
 	}
 	const double pre = double(gqtor_fr_.pre_max());
 	for (size_t i = 0; i < N; i++) {
@@ -937,7 +944,7 @@ int P2Station::gqtor_ctrl_pick()
 		if (adv_ok && !exitp) g.fails = 0;               // the advice has caught up: an old failure is no longer the question
 		const double every = (exitp ? 30.0 : std::max(30.0, 8.0 * gqtor_ctrl_cycle_[size_t(u)])) * double(1 << std::min(g.fails, 4));
 		const bool due = gqtor_ctrl_again_ == u || g.tried == 0 || n_ - g.tried >= samples(every);
-		if (ru && ru->need_db < 90 && due && (exitp ? gqtor_ctrl_[size_t(ids[best])].n >= 1.0 : gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85)) {
+		if (ru && ru->need_db < 90 && p[ui] > 0 && due && (exitp ? gqtor_ctrl_[size_t(ids[best])].n >= 1.0 : gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85)) {
 			const int body = gqtor_fr_.frame_body(u, gqtor_tx_layout(gqtor_peer_dense_));
 			if (gqtor_ctrl_again_ != u) g.again = 0;
 			gqtor_ctrl_probe_ = u; g.tried = n_;
@@ -2182,9 +2189,10 @@ void P2Station::gqtor_rx_poll()
 				for (int64_t c = q0; c + 240 <= q1; c += 240) {
 					double e = 0; int zeros = 0;
 					for (int64_t i = c; i < c + 240; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
+					if (gq_rpow_on()) e = gqtor_pow(c, c + 240) * 240.0;   // GQTOR_RPOW
 					if (zeros < 24) ce.push_back(e / 240.0);
 				}
-				if (gq_robust_cap() && ce.size() >= 2) {   // the median of the 12.5 ms sub-chunks of the unmuted stretch
+				if (gq_robust_cap() && !gq_rpow_on() && ce.size() >= 2) {   // the median of the 12.5 ms sub-chunks of the unmuted stretch
 					ce.clear();
 					for (int64_t c = q0; c + 120 <= q1; c += 120) {
 						double e = 0; int zeros = 0;
@@ -2209,7 +2217,8 @@ void P2Station::gqtor_rx_poll()
 			while (gqtor_qchunk_at_ + qc <= n_) {
 				double e = 0; int zeros = 0;
 				for (int64_t i = gqtor_qchunk_at_; i < gqtor_qchunk_at_ + qc; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
-				if (gq_robust_cap() && zeros < int(qc / 10)) e = gq_qpow_median(raw_, kRing - 1, gqtor_qchunk_at_, gqtor_qchunk_at_ + qc) * double(qc);
+				if (gq_rpow_on()) e = gqtor_pow(gqtor_qchunk_at_, gqtor_qchunk_at_ + qc) * double(qc);   // GQTOR_RPOW
+				else if (gq_robust_cap() && zeros < int(qc / 10)) e = gq_qpow_median(raw_, kRing - 1, gqtor_qchunk_at_, gqtor_qchunk_at_ + qc) * double(qc);
 				// (not a chunk within 300 ms after our burst: the receiver is still coming back from transmit, see above)
 				const bool recovering = gqtor_tx_end_ > 0 && gqtor_qchunk_at_ + qc > gqtor_tx_end_ && gqtor_qchunk_at_ < gqtor_tx_end_ + samples(0.3);
 				if (zeros < int(qc / 10) && !recovering) { gqtor_qchunks_.push_back(e / double(qc)); if (gqtor_qchunks_.size() > 60) gqtor_qchunks_.pop_front(); }
@@ -2250,6 +2259,7 @@ void P2Station::gqtor_rx_poll()
 				for (int64_t c = b0; c + 120 <= gqtor_switch_at_; c += 120) {
 					double e = 0; bool z = false;
 					for (int64_t k2 = c; k2 < c + 120; k2++) { const double v = raw_[size_t(k2 & (kRing - 1))]; e += v * v; if (v == 0.0f) z = true; }
+					if (gq_rpow_on()) e = gqtor_pow(c, c + 120) * 120.0;   // GQTOR_RPOW
 					if (!z) ce.push_back(e / 120.0);
 				}
 				if (ce.size() >= 40) {
@@ -2267,7 +2277,8 @@ void P2Station::gqtor_rx_poll()
 			double peak = 0;
 			for (int64_t c = gqtor_rx_fed_; c + chunk <= n_; c += chunk) {
 				double e = 0;
-				if (gq_robust_cap()) e = gq_pow(raw_, kRing - 1, c, c + chunk) * double(chunk);
+				if (gq_rpow_on()) e = gqtor_pow(c, c + chunk) * double(chunk);   // GQTOR_RPOW
+				else if (gq_robust_cap()) e = gq_pow(raw_, kRing - 1, c, c + chunk) * double(chunk);
 				else for (int64_t i = c; i < c + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
 				if (e > peak) peak = e;
 			}
@@ -2275,7 +2286,8 @@ void P2Station::gqtor_rx_poll()
 				int64_t f = gqtor_rx_fed_;
 				while (f + chunk <= n_ - need) {
 					double e = 0;
-					if (gq_robust_cap()) e = gq_pow(raw_, kRing - 1, f, f + chunk) * double(chunk);
+					if (gq_rpow_on()) e = gqtor_pow(f, f + chunk) * double(chunk);   // GQTOR_RPOW
+					else if (gq_robust_cap()) e = gq_pow(raw_, kRing - 1, f, f + chunk) * double(chunk);
 					else for (int64_t i = f; i < f + chunk; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
 					// loud above the floor: the burst starts here. Over the floor by 1/16 of the loudest chunk, and by
 					// more than a noise chunk varies (0.35 of the floor: a 240-sample chunk varies ~9 %), or in noise
@@ -2297,11 +2309,14 @@ void P2Station::gqtor_rx_poll()
 			// the burst has ended once its last ~0.1 s is quiet: OFDM has no gaps inside a burst, so this holds at
 			// every rung (a whole block-time of quiet cost up to 1.9 s per turn at the slow rungs)
 			const int64_t tail0 = std::max(gqtor_rx_fed_, n_ - std::min<int64_t>(body, samples(0.1)));
-			for (int64_t i = gqtor_rx_fed_; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; eall += v * v; }
-			for (int64_t i = tail0; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; etail += v * v; }
+			if (!gq_rpow_on()) {
+				for (int64_t i = gqtor_rx_fed_; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; eall += v * v; }
+				for (int64_t i = tail0; i < n_; i++) { const double v = raw_[(i) & (kRing - 1)]; etail += v * v; }
+			}
 			double pall = eall / double(std::max<int64_t>(1, avail)) - floor_p;
 			double ptail = etail / double(std::max<int64_t>(1, n_ - tail0)) - floor_p;
-			if (gq_robust_cap()) { pall = gq_pow(raw_, kRing - 1, gqtor_rx_fed_, n_) - floor_p; ptail = gq_pow(raw_, kRing - 1, tail0, n_) - floor_p; }
+			if (gq_rpow_on()) { pall = gqtor_pow(gqtor_rx_fed_, n_) - floor_p; ptail = gqtor_pow(tail0, n_) - floor_p; }   // GQTOR_RPOW
+			else if (gq_robust_cap()) { pall = gq_pow(raw_, kRing - 1, gqtor_rx_fed_, n_) - floor_p; ptail = gq_pow(raw_, kRing - 1, tail0, n_) - floor_p; }
 			static const bool rxdbg4 = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 			if (rxdbg4) { gqtor_dbg_floor_ = floor_p; gqtor_dbg_pall_ = pall; gqtor_dbg_ptail_ = ptail; }
 			// tail back at the floor => the sender's burst ended. And there was a burst: above the floor by more than
@@ -2392,7 +2407,7 @@ void P2Station::gqtor_rx_poll()
 			// GQTOR_OFDM_FIRST: the peer's last burst was at an OFDM rung (known, not an M-FSK one): its next is decoded at
 			// the OFDM candidates before any M-FSK acquisition (find_decode_burst_auto)
 			const bool ofirst = [this] { const auto *m = gqtor_peer_rung_ > 0 ? signum::gqtor::mode(gqtor_peer_rung_) : nullptr; return m && !signum::gqtor::is_fsk(*m); }();
-			auto dec = [this, autod, bph, ofirst, wd = gqtor_want_dense_, wl = gqtor_want_long_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+			auto dec = [this, autod, bph, ofirst, brem = gqtor_burst_rem_, wd = gqtor_want_dense_, wl = gqtor_want_long_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
 				struct Ph { explicit Ph(long v, bool of, bool lc) { signum::gqtor::blank_phase() = v; signum::gqtor::ofdm_first_hint() = of; signum::gqtor::long_cp_asked() = lc; }
 					~Ph() { signum::gqtor::blank_phase() = 0; signum::gqtor::ofdm_first_hint() = false; signum::gqtor::long_cp_asked() = false; } } ph(bph, ofirst, wl);
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
@@ -2410,6 +2425,20 @@ void P2Station::gqtor_rx_poll()
 					const uint16_t got = uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)]), want = crc16_ccitt_reflected(by.data(), size_t(nb - 2));
 					return got == want;
 				};
+				// GQTOR_REM_MISS: a decoded data/ping block's count of the blocks of its burst after it (kBurstRemCap)
+				struct RemReader { RemReader(bool on, P2Station *st) {
+						if (!on) return;
+						signum::gqtor::burst_rem_reader() = [st](const std::vector<uint8_t> &info, int id) -> int {
+							if (gq_compact(id) || id == signum::gqtor::kAckId) return -1;
+							const std::vector<uint8_t> by = gq_unpack(id, info);
+							const int nb = gq_frame_bytes(id, st->gqtor_rx_fr_.info_bits(id));
+							if (nb < 8 || int(by.size()) < nb) return -1;
+							const int kind = (by[5] >> 5) & 3;
+							if (kind != kGqData && kind != kGqPing) return -1;
+							if (crc16_ccitt_reflected(by.data(), size_t(nb - 2)) != uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)])) return -1;
+							return (by[0] >> 4) & 7;
+						}; }
+					~RemReader() { signum::gqtor::burst_rem_reader() = nullptr; } } rem_reader(brem && signum::gqtor::rem_miss_on(), this);
 				if (om) om->base = long(base);   // (the floor acquisition's due window, FskAnchor, is in stream indices too)
 				if (cm) cm->base = long(base);   // where this buffer lies in the receive stream (tone-level memory ARQ: overlapping looks are one copy)
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd, lm.get(), cm.get(), om.get());

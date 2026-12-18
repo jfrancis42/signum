@@ -3,6 +3,26 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Changed
+
+- **GQTor on NVIS static: the receiver now sees where a burst ends.** The receive path's power tests (the noise
+  floor, the burst's start and end, carrier sense) read the mean square, which impulsive static dominates: on the
+  simulator's NVIS (8 % of the samples at 800x the background) the noise's mean square is 18 dB over its
+  background, a burst at 10 dB hardly lifted it, and half the looks waited for the ~10 s capture cap. Most
+  acknowledgements were decoded seconds after the sender's reply timer, so it resent frames the peer held and the
+  rung controller, reading those bursts as lost, wandered to SL9-SL14 bursts that could not decode. Now
+  (`GQTOR_RPOW`, on) they read a median-based power per 12.5 ms that impulses do not move, with less CPU.
+  Also on, `GQTOR_REM_MISS`: inside the burst length its decoded blocks announce, a lost block no longer ends the
+  burst. Simulator, 16 paired seeds against 2.7.1: NVIS 10 dB 1,683 → 4,394 characters a minute (+161 % ± 26 %),
+  NVIS 25 dB 11,603 → 27,140 (+134 % ± 9 %), residential 25 dB +20 %, noisy urban 25 dB +34 %; clean 14 and 25 dB,
+  the bench radios and NVIS 2 dB within the spread. With a receive SSB filter on the simulator, which spreads each
+  impulse, both builds are much slower and the gain is smaller (NVIS 10 dB +49 %, 25 dB +11 %). See
+  [GQTor](gqtor.md), "NVIS 10 dB: the burst end under static".
+- **New, off by default: `GQTOR_CTRL_GAP`**, which keeps the rung controller off levels far above the channel the
+  peer's advice reports. It lost at NVIS 10 dB (−19 %), and the hopeless probes it was meant for stopped without it.
+
 ## 2.7.1 (2026-12-18)
 
 ### Changed

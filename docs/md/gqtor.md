@@ -925,7 +925,9 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   where blocks are lost to static at a good SNR.
 - **How long the receiver keeps trying a level inside a burst.** After two failed
   blocks in a row on the level a burst is most likely at, the receiver stops
-  decoding that burst (`GQTOR_MISS=n`; 6 measured no better).
+  decoding that burst (`GQTOR_MISS=n`; 6 measured no better). Since 2026-12-18
+  (`GQTOR_REM_MISS`) that rule applies only past the burst's end as its decoded
+  blocks announce it; see "NVIS 10 dB: the burst end under static".
 - **The first level after an M-FSK call (bench, 2026-12-10).** A call sent at an
   M-FSK level measures the SNR of a constant-envelope signal. A real transmitter or
   receiver passes that undistorted but can spoil OFDM. On the first on-air bench
@@ -2500,6 +2502,82 @@ same blocks decoded (eq8 172 and 215 of 240, eq9 61 and 97 of 240, before and af
 coherence gate and the window-centring read do not model a carrier's mirror image (up to ~-17 dB at 25 Hz).
 Adding the terms (25 Hz offset, 480 blocks each): NVIS SL8 20 dB 322 → 322 blocks, noisy urban SL7 20 dB
 438 → 438, residential SL10 30 dB 204 → 202, clean SL12 30 dB 429 → 429, for 7-14 % more CPU. Removed.
+
+### NVIS 10 dB: the burst end under static (2026-12-18, simulator; `GQTOR_RPOW` and `GQTOR_REM_MISS` on)
+
+On the simulator's NVIS at 10 dB PEP, links lived at SL5-SL7 and moved ~1,700 characters a minute, though the
+burst decoder alone decodes 89 / 72 / 58 % of SL5 / SL6 / SL7 blocks there (200 blocks each). Where the bursts died,
+from the per-look logs (`GQTOR_RXDBG=1`) of 6 links, every data burst and acknowledgement matched to the peer's
+decode of it:
+
+- **Not the decoder: when the receiver decoded.** A look at the receive audio is launched when the burst has
+  ended (its last 0.1 s back at the noise floor) or at the ~10 s capture cap. The floor reads and the burst-end
+  test used the mean square. Under the simulator's NVIS static (8 % of the samples at 800x the background power)
+  the noise's mean square is 18 dB above its background, so a burst at 10 dB PEP lifted it by about 1 dB and the
+  end test seldom fired. Of the 64 acknowledgements the senders decoded, 48 came from looks launched by the cap,
+  a median 4.8 s after the acknowledgement ended (0.4 s when the end test fired), long after the sender's reply
+  timer; 43 more were not decoded at all. The sender resent frames the peer already held, the rung controller
+  read the late acknowledgements as lost bursts (its whole-burst loss rate reached 0.6-0.7), its records ran down,
+  and with every level's chance near its 0.01 floor it sent SL9-SL14 bursts (22 in 16 links) that could not decode,
+  or fell to the M-FSK floor. Data bursts at the receiver: 45 % of decodes via the cap.
+- **Inside a burst**, the decoder stopped at the second failed block in a row (`GQTOR_MISS`), so a fade over two
+  blocks lost the rest of the burst. Burst decoder, 5-block bursts at NVIS 10 dB, 600 blocks: decoding on past the
+  misses took SL6 66 → 72 % and SL7 50 → 57 %.
+- **The static at the block level**: without the impulses SL6 85 % / SL7 71 % of blocks, with them 72 / 58 %; the
+  rest is the fading and the echo.
+- **The short acknowledgement** decodes ~85 % at NVIS 10 dB and saturates at ~94 % without the static at any S/N:
+  every failure at 16 dB (13 of 200) was the offset fix choosing a 100 Hz wrong whole-carrier step on a 0.4 s
+  block whose band edge sat in a fade notch. In a link the second round at the link's known offset (OffsetMemory)
+  covers this; not changed.
+
+**`GQTOR_RPOW` (on; `=0` restores the mean square): the receive path's power tests read a robust power.** Per
+12.5 ms sub-chunk, the median of the squared samples divided by the median of chi-square(1) (0.4549): the power of
+the Gaussian part of the audio (the noise, and an OFDM burst, which is near Gaussian), blind to impulses on a few
+percent of the samples. It is used by every power test on the receive path: the per-turn and running floor reads,
+the burst's start and end, and carrier sense, so the floor and what is compared with it are on one scale.
+Sub-chunk values are memoised by index; it costs less than the mean squares it replaces (those summed the whole
+look window at every poll). With it, 236 of 246 acknowledgements in 8 links were decoded via the end test, median
+0.41 s after they ended, and no link sent a level above SL7 (0 of 16; 22 bursts at SL9-SL14 before).
+
+**`GQTOR_REM_MISS` (on; `=0` restores the two-misses rule): a burst's own length.** Every data block already
+carries the number of blocks of its burst after it (`kBurstRemCap`, 0-7, 7 = "7 or more"). Once a block has
+decoded, the decoder knows where the burst ends: a lost block before that end no longer stops the burst (each block
+after a miss must still pass its frame check, as before), and nothing past it is decoded. Receiver only. On top
+of `GQTOR_RPOW`, 32 paired seeds at NVIS 10 dB: 3,601 → 4,204 characters a minute (+16.7 % ± 9.3 %, 21 better / 11
+worse); NVIS 25 dB +1.6 % (± 4.2 %, 16 seeds). The smaller of the two gains and less than two standard errors, but
+in the direction the burst decoder measures (above) and lost nowhere in the table below, so it is on.
+
+**`GQTOR_CTRL_GAP=<dB>` (off): no level far above the channel.** A level whose white-noise need is more than this
+over the channel implied by the peer's advice is neither chosen nor probed (its chance is 0 instead of the 0.01
+floor). It was aimed at the SL9-SL14 bursts above, but with `GQTOR_RPOW` the controller's records no longer collapse
+and those bursts stopped without it. With 8 dB, over 16 paired seeds against `GQTOR_RPOW` + `GQTOR_REM_MISS`:
+NVIS 10 dB −19.4 % (± 11.3 %, 8 better / 8 worse), NVIS 25 dB −3.0 % (± 4.2 %, 5 / 11). The advice reads the
+blocks of a fading channel low, so the gap also removes SL7 when it would decode. Stays off.
+
+Simulator, both switches against neither (the 2.7.1 build), 60,000 characters or 200 s, 16 paired seeds per channel
+(8001-8016), mean characters a minute, change with its standard error, better / worse seeds, CPU seconds per link:
+
+| channel | before | after | change | better / worse | CPU |
+|---|---|---|---|---|---|
+| NVIS 10 dB | 1,683 | 4,394 | +161 % (± 26 %) | 15 / 1 | 310 → 225 |
+| NVIS 25 dB | 11,603 | 27,140 | +134 % (± 9 %) | 16 / 0 | 213 → 98 |
+| NVIS 2 dB | 1,377 | 1,415 | +2.7 % (± 6.2 %) | 9 / 7 | 297 → 292 |
+| residential 25 dB | 21,396 | 25,626 | +19.8 % (± 5.2 %) | 13 / 3 | 138 → 109 |
+| noisy urban 25 dB | 6,896 | 9,229 | +33.8 % (± 6.2 %) | 14 / 2 | 282 → 246 |
+| clean 14 dB | 42,287 | 42,391 | +0.2 % (± 0.4 %) | 11 / 5 | 38 → 36 |
+| clean 25 dB | 78,020 | 77,908 | −0.1 % (± 1.7 %) | 7 / 9 | 26 → 25 |
+| clean 30 dB, the bench's radios | 48,785 | 50,285 | +3.1 % (± 2.7 %) | 9 / 7 | 34 → 34 |
+
+`GQTOR_RPOW` alone, same seeds: NVIS 10 dB +106 % (± 32 %, 14 / 2), NVIS 25 dB +130 % (± 6 %, 16 / 0). NVIS 2 dB runs
+at the M-FSK floor, which neither switch touches. The NVIS 25 dB links now deliver the whole text in ~2 minutes.
+
+**Caveat: the simulator's static is white single samples.** The NVIS preset adds its impulses after any receive
+filter, so the receiver sees one-sample spikes that the impulse suppressor and a median remove almost entirely. A
+radio's SSB filter spreads each impulse over about a millisecond. With simplex-sim's receive filter
+(`--ssb 300,2700`, 12 paired seeds) both builds lose most of their throughput (NVIS 25 dB about 2,500 characters a
+minute, with a block S/N of 5-7 dB: the 18 dB of impulse energy is now noise), and the switches still help:
+NVIS 10 dB 430 → 639 (+48.7 % ± 21.5 %, 9 / 3), NVIS 25 dB 2,537 → 2,805 (+10.6 % ± 15.5 %, 5 / 7). How real static
+looks after a real radio's filter, noise blanker and AGC decides which of the two the air resembles; not measured.
 
 ## How it was developed — the HF channel simulator
 

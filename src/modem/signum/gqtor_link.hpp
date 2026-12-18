@@ -912,6 +912,11 @@ struct ChaseMemory {
 };   // pilotP: the spacing that decoded (0 = the rung's own); rho/gap: the first block's pilot coherence (Phy::RxOut), set even when nothing decoded   // id = the rung the burst decoded at (for rung-change trial-decode)
 // GQTOR_OFDM_FIRST (see find_decode_burst_auto): the station's hint for this decode (thread-local, set on the decoding
 // thread like blank_phase): the peer's last burst was at an OFDM rung.
+// GQTOR_REM_MISS (2026-12-18): the station's reader of a decoded block's own count of the blocks of its burst after it
+// (the frame header's kBurstRemCap field; -1: none, e.g. an ack, or a frame of a peer without it). Thread-local, set by
+// the station on the decoding thread for one decode. With it the decoder knows where a burst ends.
+inline std::function<int(const std::vector<uint8_t> &, int)> &burst_rem_reader() { static thread_local std::function<int(const std::vector<uint8_t> &, int)> f; return f; }
+inline bool rem_miss_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_REM_MISS"); return e ? std::atoi(e) != 0 : true; }(); return v; }
 inline bool &ofdm_first_hint() { static thread_local bool v = false; return v; }
 // GQTOR_LONGCP: this receiver has asked the peer for the long cyclic prefix (thread-local, set by the station on the
 // decoding thread like ofdm_first_hint): a burst whose prefix cfo_fix cannot read is tried with that one first.
@@ -1655,6 +1660,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		const bool lenient = ci < 2 && c.first == cand[0].first;
 		long pos = start, end = start;
 		int miss = 0; bool missed = false;
+		int last_rem = -1, until = -1;   // GQTOR_REM_MISS: the last decoded block's count, and the burst's last block it gives (-1 unknown)
 		const bool chase = cm && lenient && pass == 0;
 		if (par_n > 1 && ci >= 2 && !have1[ci] && !chase) {
 			// the first candidate past the most likely rung: decode every remaining candidate's first block now
@@ -1721,11 +1727,17 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				// GQTOR_MISS: failed blocks in a row the most likely rung decodes past (default 2). A fade over the
 				// start of a burst (two SL8 blocks are 0.7 s) otherwise threw the whole burst away.
 				static const int kMiss = [] { const char *e = SIGNUM_KNOB("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
-				if (!lenient || ++miss >= kMiss) { failed_out = true; break; }
+				// GQTOR_REM_MISS: inside the burst its decoded blocks announce, a lost block (a fade, a crash) does not end
+				// it: the rest is decoded (each block after a miss still passes the frame check); past it nothing is, unless
+				// the count was 7, which means "7 or more" (the field saturates) and leaves the old rule.
+				const bool inside = until >= 0 && b < until;
+				if (until >= 0 && b > until && last_rem < 7) { failed_out = true; break; }
+				if (!inside && (!lenient || ++miss >= kMiss)) { failed_out = true; break; }
 				missed = true;
 				continue;
 			}
 			miss = 0;
+			if (rem_miss_on() && burst_rem_reader()) { const int rm = burst_rem_reader()(o.info, id); if (rm >= 0) { last_rem = rm; until = b + rm; } }
 			if (r.blocks.empty()) { r.rho = o.rho; r.gap = o.gap; r.sel = o.sel_db; }
 			Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob; d.idx = b;
 			r.blocks.push_back(std::move(d));

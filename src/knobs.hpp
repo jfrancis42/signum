@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 470 entries, sorted by name.
+// 475 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -96,6 +96,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CS_STALE", Type::Flag, Cat::Tune, "on", "re-read the floor when busy lasts too long; =0 turns off"},
 	{"GQTOR_CTRL", Type::Flag, Cat::Tune, "on", "rung controller (change-point detector); =0 turns off"},
 	{"GQTOR_CTRL_PRIOR", Type::Int, Cat::Tune, "0", "[undecided] rung controller: bit 1 = no blind jump to a fast rung when nothing is expected anywhere, bit 4 = a probe repeat ends once the rung carried a burst of its own (bits 2, 8: the learned S/N offset, removed)"},
+	{"GQTOR_CTRL_GAP", Type::Double, Cat::Tune, "0", "rung controller: a rung whose need is more than this many dB over the channel the peer's advice measures is neither chosen nor probed; 0 = off"},
 	{"GQTOR_CTRL_HL", Type::Double, Cat::Tune, "180.0", "rung controller half-life (clamped >=5)"},
 	{"GQTOR_DDIMP", Type::Int, Cat::Tune, "0", "[undecided] decision-directed static: a failed block that came near is decoded again with the static found against its own decisions (rounds; 0 off)"},
 	{"GQTOR_DDIMP_DBG", Type::Flag, Cat::Debug, "off", "Debug: print the decision-directed static fits ([ddimp] lines) to stderr"},
@@ -201,11 +202,13 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_QRT_SHORT", Type::Flag, Cat::Tune, "on", "short QRT frame at M-FSK rungs; =0 turns off"},
 	{"GQTOR_QRT_TRIES", Type::Int, Cat::Tune, "4", "QRT attempts before giving up (clamped 1..10)"},
 	{"GQTOR_RETX_JITTER", Type::Flag, Cat::Tune, "on", "random delay on retransmit so two stations do not collide; =0 off"},
+	{"GQTOR_REM_MISS", Type::Int, Cat::Tune, "1", "decoder: inside the burst length its decoded blocks announce (kBurstRemCap), a lost block does not end the burst, and nothing past it is decoded; 0 = the old two-misses rule"},
 	{"GQTOR_RHO_GATE", Type::Double, Cat::Tune, "0.45", "pilot coherence gate for a decode pass"},
 	{"GQTOR_RHO_LOG", Type::Flag, Cat::Debug, "off", "log pilot-coherence gating decisions"},
 	{"GQTOR_RHO_OFF", Type::Double, Cat::Tune, "0.95", "coherence above which dense-pilot mode switches off"},
 	{"GQTOR_RHO_ON", Type::Double, Cat::Tune, "0.90", "coherence below which dense-pilot mode switches on"},
 	{"GQTOR_ROBUST_CAP", Type::Flag, Cat::Tune, "off", "[undecided] 1 = median of 12.5 ms sub-chunk powers for burst start/end and the floor reads (measured 2026-12-07/11, not adopted; kept for a correlation-driven capture)"},
+	{"GQTOR_RPOW", Type::Int, Cat::Tune, "1", "receive power tests (floor, burst start/end, carrier sense) on the median-based power of 12.5 ms sub-chunks, blind to static impulses; 0 = mean square"},
 	{"GQTOR_RXDBG", Type::Flag, Cat::Debug, "off", "log receive-side decisions ([gqtor] rxdbg lines)"},
 	{"GQTOR_RX_FOLLOW", Type::Flag, Cat::Tune, "on", "follow the peer's rung family (M-FSK vs OFDM) when it changes; =0 turns off"},
 	{"GQTOR_SCAN_GATE", Type::Flag, Cat::Tune, "1", "idle listener: presence gate before the expensive call decodes (0 = off)"},

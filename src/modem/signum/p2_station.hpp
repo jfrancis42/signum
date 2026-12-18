@@ -619,6 +619,42 @@ public:
 	// judged ABOVE this floor, not against the burst: a powerline comb or noise at low SNR is never "quiet"
 	// against the burst, and burst-end detection then fell back to a cap of 8+ s per turn (2026-12-05).
 	double gqtor_floor_ = 0;
+	// GQTOR_RPOW (2026-12-18): the power of raw_[a, b) for the receive path's power tests (the floor reads, the burst's
+	// start and end, carrier sense). Off: the mean square. On: per 12.5 ms sub-chunk the median of the squared samples
+	// over the median of chi-square(1) (0.4549), i.e. the power of the Gaussian part of the audio (the noise and an
+	// OFDM burst, which is near Gaussian), averaged over the sub-chunks. Static impulses are a few percent of the samples
+	// and leave a median alone, while they make most of a mean square: under the simulator's NVIS static (8 % of the
+	// samples at 800x the background) the noise's mean square is 18 dB over its background, so a burst at 10 dB PEP read
+	// as a ~1 dB rise of the mean, the burst-end test (tail back at the floor) seldom fired, and half the looks waited
+	// for the 10 s capture cap: acks were decoded a median 4.8 s after they ended, after the sender's reply timer.
+	// Sub-chunk values are memoised by sub-chunk index (the audio of a completed sub-chunk never changes).
+	struct GqRp { int64_t k = -1; float p = 0; };
+	std::vector<GqRp> gqtor_rp_;
+	static constexpr int64_t kRpSub = 120;
+	static double gq_rmed(const std::vector<float> &ring, int64_t mask, int64_t a, int64_t b)   // median-based power of [a, b)
+	{
+		if (b <= a) return 0;
+		static thread_local std::vector<float> s;
+		s.resize(size_t(b - a));
+		for (int64_t i = a; i < b; i++) { const float v = ring[size_t(i & mask)]; s[size_t(i - a)] = v * v; }
+		std::nth_element(s.begin(), s.begin() + long(s.size() / 2), s.end());
+		return double(s[s.size() / 2]) / 0.45494;
+	}
+	double gqtor_pow(int64_t a, int64_t b)
+	{
+		if (b <= a) return 0;
+		const int64_t k0 = (a + kRpSub - 1) / kRpSub, k1 = b / kRpSub;   // the whole sub-chunks inside [a, b)
+		if (k1 <= k0) return gq_rmed(raw_, kRing - 1, a, b);
+		if (gqtor_rp_.empty()) gqtor_rp_.resize(size_t(kRing / kRpSub + 2));
+		double s = 0;
+		for (int64_t k = k0; k < k1; k++) {
+			GqRp &r = gqtor_rp_[size_t(k % int64_t(gqtor_rp_.size()))];
+			if (r.k != k) { r.k = k; r.p = float(gq_rmed(raw_, kRing - 1, k * kRpSub, (k + 1) * kRpSub)); }
+			s += r.p;
+		}
+		return s / double(k1 - k0);
+	}
+	static bool gq_rpow_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_RPOW"); return e ? std::atoi(e) != 0 : true; }(); return on; }
 	int64_t gqtor_busy_since_ = 0;   // carrier sense: busy without a break since (0: not busy); see gqtor_channel_busy
 	bool gqtor_retx_jittered_ = false;
 	double gqtor_cs_med_ = 0;
@@ -953,7 +989,9 @@ public:
 			const int64_t ck = 120;
 			std::vector<double> pc;
 			for (int64_t c = n_ - w; c + ck <= n_; c += ck) {
-				double e = 0; for (int64_t i = c; i < c + ck; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+				double e = 0;
+				if (gq_rpow_on()) e = gq_rmed(raw_, kRing - 1, c, c + ck) * double(ck);   // GQTOR_RPOW: the floor is read the same way
+				else for (int64_t i = c; i < c + ck; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
 				pc.push_back(e / double(ck));
 			}
 			if (pc.empty()) return false;

@@ -100,6 +100,17 @@ double P2Station::gq_call_cycle(signum::gqtor::Framer &fr, int rung, double fs)
 	return std::max(kGqCallCycleS, gq_compact(rung) ? 2.5 * b + 3.0 : 2.0 * b + 3.0);
 }
 
+// The answerer's window for a caller that missed its ANSWER: that caller calls on, a call cycle apart, up to its first
+// CALL plus tries x cycle (the ANSWER may have been to its first), then calls with P1. One CALL frame and 2 s of slack
+// for its hold on top.
+double P2Station::gq_ans_wait_s(int crung)
+{
+	const double cyc = gq_call_cycle(gqtor_fr_, crung, cfg_.fs);
+	const double tries = gq_compact(crung) ? double(gq_call_tries()) : 4.0;
+	const double frame = double(gqtor_fr_.pre_len(crung) + gqtor_fr_.frame_body(crung)) / cfg_.fs;
+	return std::max(kGqCallS, tries * cyc) - cyc + frame + 2.0;
+}
+
 void P2Station::gqtor_call_start()
 {
 	master_ = true;
@@ -374,6 +385,8 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 	gqtor_estab_ = !caller;                                  // the answerer has heard the caller; the caller has heard the answer too, but
 	gqtor_last_progress_ = n_;                               // its first data burst is what tells the answerer
 	gqtor_last_heard_ = n_;
+	gqtor_callee_heard_ = gqtor_callee_burst_ = false; gqtor_direct_up_at_ = n_;
+	gqtor_first_rung_ = caller && gq_compact(gq_call_rung()) && signum::gqtor::mf_number(gqtor_mode_) ? gqtor_mode_ : 0;
 	if (caller) {
 		gqtor_estab_ = true;
 		gqtor_tx_lead_ = true;
@@ -387,11 +400,7 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 		// A caller that missed our ANSWER calls on, a call cycle apart, up to its first CALL plus tries x cycle (we
 		// may have answered its first), then calls with P1. An undecoded burst keeps us waiting until its last CALL
 		// could have been heard (one CALL frame and 2 s of slack for its hold), no longer.
-		{ const int crung = gqtor_call_heard_id_ ? gqtor_call_heard_id_ : gq_call_rung();
-		  const double cyc = gq_call_cycle(gqtor_fr_, crung, cfg_.fs);
-		  const double tries = gq_compact(crung) ? double(gq_call_tries()) : 4.0;
-		  const double frame = double(gqtor_fr_.pre_len(crung) + gqtor_fr_.frame_body(crung)) / cfg_.fs;
-		  gqtor_ans_wait_until_ = n_ + samples(std::max(kGqCallS, tries * cyc) - cyc + frame + 2.0); }
+		gqtor_ans_wait_until_ = n_ + samples(gq_ans_wait_s(gqtor_call_heard_id_ ? gqtor_call_heard_id_ : gq_call_rung()));
 		log("[gqtor] direct GQTor link from " + remote_ + " up; listening at rung " + std::to_string(gqtor_mode_));
 	}
 	schedule(n_ + samples(0.1), EV_GQTOR_RX, 0, 0);

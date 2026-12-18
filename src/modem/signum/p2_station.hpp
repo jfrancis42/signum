@@ -580,6 +580,15 @@ public:
 	int64_t gqtor_ans_rearm_at_ = 0;         // when one last did (0: none); past gqtor_ans_wait_until_ we give up
 	int64_t gqtor_ans_undec_at_ = 0;         // where the last such burst started (two less than a CALL cycle apart: not CALLs)
 	bool gqtor_caller_heard_ = false;
+	// A direct-call link we PLACED (GQTOR_FIRST_CONTACT): the rung our first burst went at when it was an M-FSK rung after
+	// an M-FSK call (else 0), when the ANSWER was decoded, and whether any frame of the answerer's has been decoded since.
+	int gqtor_first_rung_ = 0;
+	int64_t gqtor_direct_up_at_ = 0;
+	bool gqtor_callee_heard_ = false;
+	bool gqtor_callee_burst_ = false;        // ...or any burst of its (chirp >= 0.4), decoded or not
+	static int gq_first_contact() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_FIRST_CONTACT"); return e ? std::atoi(e) : 7; }(); return v; }
+	double gq_answered_dead_s();             // the answerer's wait for the caller's first frame, seconds (both ends compute it)
+	double gq_ans_wait_s(int crung);         // from an ANSWER to the end of the caller's last possible CALL (+2 s), seconds
 	// Probing above the advice (2026-12-05): the advice comes from the decoded SNR, which under impulsive static
 	// reads far below what the code actually carries (NVIS: SNR ~1 dB advises SL5 while SL6/SL7 decode every
 	// block). After gqtor_ok_run_ fully-acked bursts (3 x gqtor_probe_backoff_) the sender tries one rung higher;

@@ -224,6 +224,63 @@ the text arrived in 19 of 20 links each (old: 17 and 18); on clean and NVIS 25 d
 within the spread (clean 66,158 → 65,994 cpm ± 676, NVIS 5,645 → 5,197 ± 652).
 `GQTOR_TEST_CALL_DEAF=1` makes the answering station's link decode no repeated CALL.
 
+**Near the call floor: the first contact (`GQTOR_FIRST_CONTACT`, 2026-12-17).** The M-FSK
+CALL and ANSWER (rate 1/4) are deeper than the data at the same rung (MF3, rate 1/2), so
+just above the call floor the ANSWER is heard and the first data burst is not. Three
+things then went wrong together (simulator, clean −14 dB, NVIS −10 and −12 dB, 6 seeds
+each, 2.7.0): the answering station decoded the caller's first MF3 burst in 1 of 18
+links; the caller, which had not decoded the answerer's reply either, left the floor on
+its next burst for an OFDM rung its controller rated at p 0.01 (0.01 × the OFDM rate
+outscores the floor), then stepped down through the OFDM ladder, none of which the
+answerer could decode; the answerer gave up 27.6 s after its ANSWER, and the caller sent
+on to nobody until its idle timeout, 180 s after the ANSWER. A P1 call does no better
+there: with `--gqtor-call off` none of 17 links connected in 300 s, and a fresh direct
+call would only repeat the CALL/ANSWER that already worked. `GQTOR_FIRST_CONTACT` is a bit
+mask:
+
+- **1** (caller): a direct link placed with an M-FSK CALL whose first burst went at an
+  M-FSK rung stays at that rung until a frame of the answerer's is decoded, and after
+  that does not leave the M-FSK rungs for OFDM while the answerer advises nothing above
+  the floor (the exit probe still runs once it advises an OFDM rung).
+- **2** (answerer): it waits for the caller's first frame until the caller could have
+  stopped calling (the same deadline that limits the wait on undecoded bursts), not 27.6 s.
+  A caller that missed the ANSWER is still calling until then, and its CALLs are re-answered
+  on the link, so this costs its P1 fall-back nothing.
+- **4** (caller): nothing of the answerer's decoded, and no burst of its heard (chirp),
+  by the time the answerer must have given up: its wait (as above, counted from our decode
+  of the ANSWER), but never less than its 90 s idle limit, plus one floor burst and 3 s
+  (~103 s). Then the link is ended ("it has stopped waiting for us") instead of at the
+  caller's own idle limit, 180 s after the ANSWER with data outstanding. The 90 s floor is
+  there because an answerer that decodes our bursts stays on the link while we cannot
+  decode its replies, and such a link can still turn two-way: with the answerer's wait as
+  the only limit (~62 s), NVIS −6 dB lost one link the old build delivered (1 of 8). Alone
+  (without 1, at the old 45 s) it cut every clean −11 dB link (8 of 8) while the old build
+  got 21 % of the text through, so it is meant with 1 and 2.
+
+On by default (7) since 2026-12-17. Simulator, paired seeds, 300 characters in 120 s near the
+floor, old build against 7 (each number measured):
+
+| channel | seeds | text all through | share of the text through | caller ends a dead link |
+|---|---|---|---|---|
+| clean −11 dB | 8 | 0 → 8 | 21 % → 100 % | — |
+| NVIS −6 dB | 8 | 3 → 4 | 56 % → 80 % | — |
+| NVIS −8 dB | 8 | 0 → 2 | 2 % → 60 % | — |
+| clean −14, NVIS −10/−12 dB | 18 | 0 → 0 | ~1 % both | 180 s → 102 s after the ANSWER (14 of 18) |
+
+The required channels did not move beyond run-to-run spread (base → 7, link-up on the caller's
+clock, characters a minute): clean 25 dB (10 seeds, 20,000 characters in 120 s) 10.9 → 11.3 s,
+67,613 → 66,635 (−1.4 % ± 2,116); NVIS 25 dB (10) 11.5 → 11.3 s, 10,484 → 10,490 (+0.1 % ± 2,043);
+noisy urban 5 dB (19, 300 characters in 60 s) 11.3 → 11.5 s, 546 → 571 (+4.6 % ± 89), text through
+16 → 18; NVIS 2 dB (10) 11.4 → 11.3 s, 524 → 559 (+6.6 % ± 82), 9 → 10. Bit 4 ended no link on those
+channels, and bit 1 hardly acts there (the ANSWER advises an OFDM rung at 25 dB; at noisy urban
+and NVIS 2 dB it advises MF5 and the old build stays there too, but for one noisy urban link that
+tried an OFDM rung once); the clean 25 dB link-up is measured before any of the rules acts.
+Bits 1 and 2 without 4: NVIS −6 dB 79 %, NVIS −8 dB 42 % of the text (8 seeds).
+
+`GQTOR_TEST_LINK_DEAF=1` makes the answering station's link decode nothing and hear no chirp
+(`tests/gqtor_call_reanswer_test.py --case dead`): the caller ends the link ~103 s after the ANSWER
+with bit 4, 180 s without.
+
 With the M-FSK floor on, the CALL and ANSWER go at the floor in a compact form
 that packs each callsign into 42 bits: up to 8 characters of A–Z, 0–9 and `-`, so
 a callsign with an SSID (`N0GQ-1`) can be called directly (since 2026-12-10;

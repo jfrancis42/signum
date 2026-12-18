@@ -3,6 +3,22 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Fixed
+
+- **A direct GQTor call just above the call floor no longer leaves the caller sending to nobody.** The M-FSK
+  CALL and ANSWER are deeper than the data at the same level, so near the floor the caller heard the ANSWER
+  but the answering station did not decode its first burst. The caller then left the floor for a fast level
+  nothing could decode, the answering station gave up 28 s after its ANSWER, and the caller kept sending for
+  180 s. Now (`GQTOR_FIRST_CONTACT`, on by default) the caller stays at the floor until it has heard the
+  answering station, the answering station waits as long as the caller could still be calling, and a caller
+  that has heard nothing at all ends the link after ~103 s instead of 180 s. Simulator, paired seeds: clean
+  −11 dB delivered the text in 8 of 8 links (old build 0 of 8), NVIS −8 dB carried 60 % of it (old 2 %),
+  NVIS −6 dB 80 % (old 56 %), 8 seeds each; clean and NVIS 25 dB, noisy urban 5 dB and NVIS 2 dB within run-to-run spread.
+  Below that (clean −14, NVIS −10 and −12 dB) no level carries data either way, and P1 does not connect
+  there at all. See [GQTor](gqtor.md), "Near the call floor: the first contact".
+
 ## 2.7.0 (2026-12-17)
 
 ### Changed

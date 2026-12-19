@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 475 entries, sorted by name.
+// 478 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -48,6 +48,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_ADLOG", Type::Flag, Cat::Debug, "off", "log [adlog] lines for rung-adaptation oracle analysis"},
 	{"GQTOR_ANCHOR_FW", Type::Double, Cat::Tune, "2.4", "M-FSK anchor filter width (clamped >=0); used only with GQTOR_MFSK_ANCHOR=1"},
 	{"GQTOR_ANS_REPEAT", Type::Int, Cat::Tune, "0", "[undecided] direct call: repeated ANSWERs in the caller's next CALL slots at an M-FSK call rung (0 = none; A/B 2026-12-13)"},
+	{"GQTOR_ARC_WIN", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the delay profile (GQTOR_TCENTER, the CE window, LONGCP) from Hann-tapered pilots, its floor at most 30 dB under the peak: no sidelobes taken for paths at high S/N (SL11 lost blocks as the S/N rose) (hiSL 2026-12-19)"},
 	{"GQTOR_BEACON", Type::String, Cat::Test, "unset", "text to beacon with in link-less GQTor bring-up mode (starts GQTor TX)"},
 	{"GQTOR_BLANK", Type::Int, Cat::Tune, "2", "static suppressor: 2 the soft suppressor (default), 3 the old detected hard blanker, 0 none"},
 	{"GQTOR_BLKDBG", Type::Flag, Cat::Debug, "off", "print per-block decode results ([blk] lines) to stderr"},
@@ -140,6 +141,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_LCDBG", Type::Flag, Cat::Debug, "off", "print line-cancel memory debug line to stderr"},
 	{"GQTOR_LDPC", Type::String, Cat::Tune, "unset (min-sum)", "[undecided] \"spa\" = sum-product LDPC decoding instead of min-sum (~0.1 dB in the burst receiver at 1.5-2.6x CPU; to re-measure on the floor)"},
 	{"GQTOR_LDPC_IT", Type::Int, Cat::Tune, "0 (code default)", "override the LDPC iteration count (>0)"},
+	{"GQTOR_LDPC_LAYER", Type::Int, Cat::Tune, "0 (flooding schedule)", "[undecided] 1 = layered (row-by-row) min-sum schedule: about half the iterations to converge (hiSL 2026-12-19)"},
+	{"GQTOR_LDPC_LAYER_A", Type::Double, Cat::Tune, "the caller's (0.75)", "[undecided] normalisation of the layered min-sum (GQTOR_LDPC_LAYER)"},
 	{"GQTOR_LISTEN", Type::Flag, Cat::Test, "off", "link-less GQTor bring-up: listen only (schedules RX)"},
 	{"GQTOR_LISTENDBG", Type::Flag, Cat::Debug, "off", "log listen-window details ([gqtor] listendbg)"},
 	{"GQTOR_LISTEN_SLOW", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the listen window sized for the slowest agreed rung before the peer is heard (the guess before 2026-12-10)"},

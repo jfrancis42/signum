@@ -540,17 +540,28 @@ struct Phy {
 	// prefix. Returns the peak over the floor (how clearly there is a channel at all).
 	// outside (when not null): the share of the profile's power over its floor that no window of win_ms holds, at the
 	// best placement: how much of the channel a prefix that long leaves out (GQTOR_LONGCP; ~0 for paths within it).
+	static bool arc_win() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_ARC_WIN"); return e && std::atoi(e) != 0; }(); return v; }
 	static double delay_arc(const std::vector<std::vector<cd>> &zp, double &tc, double &T, double dfac = 6.0, double tmin = 1.0, double tmarg = 0.5,
 	                        double *outside = nullptr, double win_ms = 2.75)
 	{
 		constexpr int NG = 40; const double dtau = 10.0 / NG;   // ms
+		// GQTOR_ARC_WIN=1 (hiSL, 2026-12-19; off until proven): a Hann taper over the carriers, and the floor never more
+		// than 30 dB under the peak. With the plain sum one path's profile is the Dirichlet kernel: sidelobes of -13 dB
+		// that stand over 6 x the floor once the noise is low, so on a clean channel the arc took the sidelobes for paths
+		// (T 2.5-6 ms for one path on the 22-carrier rungs from ~20 dB, so CE smoothed across far fewer carriers than it
+		// could). On SL11's 20 carriers the kernel's zeros fall exactly on the 0.25 ms grid: the floor was ~0, every
+		// point counted, T = 9 ms and a random centre, and GQTOR_TCENTER moved the window by a whole prefix. SL11 then
+		// decoded LESS as the S/N rose (AWGN: 88 % of blocks at 25.9 dB PEP, 38 % at 27.9, none at 30-60).
+		const bool wn = arc_win();
 		std::vector<double> E(NG, 0.0);
 		for (int g = 0; g < NG; g++) {
 			const double tau = g * dtau * 1e-3;
-			for (const auto &row : zp) { cd a = 0; for (size_t k = 0; k < row.size(); k++) a += row[k] * std::polar(1.0, 2 * M_PI * 100.0 * double(k) * tau); E[size_t(g)] += std::norm(a); }
+			for (const auto &row : zp) { cd a = 0; const double nk = double(row.size());
+				for (size_t k = 0; k < row.size(); k++) a += row[k] * std::polar(wn ? 0.5 - 0.5 * std::cos(2 * M_PI * (double(k) + 0.5) / nk) : 1.0, 2 * M_PI * 100.0 * double(k) * tau);
+				E[size_t(g)] += std::norm(a); }
 		}
 		std::vector<double> srt = E; std::sort(srt.begin(), srt.end());
-		const double fl = std::max(srt[NG / 5], 1e-30);
+		const double fl = std::max(wn ? srt[NG - 1] * 1e-3 : 0.0, std::max(srt[NG / 5], 1e-30));
 		if (outside) {
 			const int nw = std::max(1, int(std::lround(win_ms / dtau)) + 1);
 			double tot = 0, bw = 0;

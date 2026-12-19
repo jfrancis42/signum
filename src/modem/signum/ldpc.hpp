@@ -169,6 +169,7 @@ struct Ldpc {
 		if (ldpc_mode() == 1) return decode_spa(llr, ldpc_iters(max_iter), post);
 		max_iter = ldpc_iters(max_iter);
 		static const bool flat = [] { const char *e = SIGNUM_KNOB("GQTOR_FASTDSP"); return !e || std::atoi(e) != 0; }();
+		if (layered() && !post && int(cofs.size()) == m + 1) return decode_layered(llr, max_iter, layer_alpha(alpha));
 		if (flat && int(cofs.size()) == m + 1 && int(vofs.size()) == n + 1) return decode_flat(llr, max_iter, alpha, post);
 		std::vector<std::vector<double>> Mvc(m), Mcv(m);
 		for (int c = 0; c < m; c++) { Mvc[c].assign(chk[c].size(), 0); Mcv[c].assign(chk[c].size(), 0); }
@@ -245,6 +246,52 @@ struct Ldpc {
 				if (post) (*post)[size_t(v)] = tot;
 				for (int i = a; i < z; i++) Mvc[size_t(vflat[size_t(i)])] = tot - Mcv[size_t(vflat[size_t(i)])];
 			}
+			if (syndrome_ok(hard)) { res.ok = true; break; }
+		}
+		res.hard = std::move(hard);
+		return res;
+	}
+	// GQTOR_LDPC_LAYER=1 (hiSL, 2026-12-19; off by default until measured): the same normalised min-sum, but with a
+	// layered (row-by-row, "serial") schedule: each check reads the variables' totals as the checks before it in the
+	// same iteration have just left them, instead of as the previous iteration left them (the flooding schedule).
+	// Information crosses the graph about twice as fast, so a block that will decode needs about half the iterations
+	// (less CPU), and a block that needs more than the cap at flooding (the high-rate codes near their threshold)
+	// gets them. The layered schedule is a textbook decoder (e.g. Hocevar 2004, Mansour and Shanbhag 2003); the
+	// implementation is our own. Receiver only. GQTOR_LDPC_LAYER_A=<alpha>: its normalisation (default: the caller's).
+	static bool layered() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_LAYER"); return e && std::atoi(e) != 0; }(); return v; }
+	static double layer_alpha(double dflt) { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_LAYER_A"); return e ? std::atof(e) : 0.0; }(); return v > 0 ? v : dflt; }
+	DecRes decode_layered(const std::vector<double> &llr, int max_iter, double alpha) const
+	{
+		const size_t E = cvar.size();
+		thread_local std::vector<double> R, Q, T;
+		R.assign(E, 0.0); Q.assign(size_t(n), 0.0);
+		for (int v = 0; v < n; v++) Q[size_t(v)] = llr[size_t(v)];
+		std::vector<uint8_t> hard(size_t(n), 0);
+		DecRes res; res.ok = false; res.iters = 0;
+		for (int it = 0; it < max_iter; it++) {
+			res.iters = it + 1;
+			for (int c = 0; c < m; c++) {
+				const int b = cofs[size_t(c)], deg = cofs[size_t(c) + 1] - b;
+				if (T.size() < size_t(deg)) T.resize(size_t(deg));
+				double min1 = 1e18, min2 = 1e18; int argmin = -1; int sgn = 1;
+				for (int j = 0; j < deg; j++) {
+					const double t = Q[size_t(cvar[size_t(b + j)])] - R[size_t(b + j)];
+					T[size_t(j)] = t;
+					const double a = std::fabs(t);
+					if (t < 0) sgn = -sgn;
+					if (a < min1) { min2 = min1; min1 = a; argmin = j; }
+					else if (a < min2) min2 = a;
+				}
+				const double sc = deg == 2 ? 1.0 : alpha;
+				for (int j = 0; j < deg; j++) {
+					const double t = T[size_t(j)];
+					const int s = (t < 0) ? -sgn : sgn;
+					const double r = sc * double(s) * ((j == argmin) ? min2 : min1);
+					R[size_t(b + j)] = r;
+					Q[size_t(cvar[size_t(b + j)])] = t + r;
+				}
+			}
+			for (int v = 0; v < n; v++) hard[size_t(v)] = Q[size_t(v)] < 0 ? 1 : 0;
 			if (syndrome_ok(hard)) { res.ok = true; break; }
 		}
 		res.hard = std::move(hard);

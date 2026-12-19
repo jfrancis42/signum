@@ -1204,7 +1204,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		const int off = j < int(sendf.size()) ? sendf[size_t(j)].second : int(gqtor_framed());
 		payload[0] = uint8_t((gqtor_tx_base_ + ci) & 0x7f);   // seq of this data chunk (window base + its index; log only)
 		if (gqtor_burst_rem_ && !floor_rung && txid != signum::gqtor::kAckId)   // kBurstRemCap: bits 6-4 = blocks of this burst after this one
-			payload[0] = uint8_t(((gqtor_tx_base_ + ci) & 0x0f) | (std::min(7, nf - 1 - j) << 4));
+			payload[0] = signum::gqtor::burst_rem_put(gqtor_tx_base_ + ci, nf - 1 - j);
 		const int nd = j < int(sendf.size()) ? gq_len(gqtor_sent_len_[size_t(ci)]) : 0;
 		gq_head(payload, gqtor_tx_off_ + uint32_t(off));  // this chunk's stream offset + our ack
 		gqtor_tx_hi_ = std::max(gqtor_tx_hi_, gqtor_tx_off_ + uint32_t(off + nd));
@@ -1403,7 +1403,7 @@ void P2Station::gqtor_qrt()
 	const int64_t end = gqtor_qrt_burst(false);
 	const int64_t listen = gqtor_qrt_listen();
 	gqtor_busy_until_ = end + listen;
-	gqtor_cs_defer_ = 0;
+	gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0;
 	log("[gqtor] QRT: sent disconnect to peer (try " + std::to_string(gqtor_qrt_tries_) + " of " + std::to_string(gqtor_qrt_max_tries()) + "); waiting " + std::to_string(double(listen) / cfg_.fs).substr(0, 4) + " s for its acknowledgement");
 	schedule(end + listen, EV_GQTOR_TX, -3, 0);
 }
@@ -1413,7 +1413,7 @@ void P2Station::gqtor_qrt()
 void P2Station::gqtor_qrt_ack()
 {
 	if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.25), EV_GQTOR_TX, -6, 0); return; }
-	gqtor_cs_defer_ = 0;
+	gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0;
 	const int64_t end = gqtor_qrt_burst(true);
 	gqtor_busy_until_ = end;
 	log("[gqtor] QRT: acknowledged the peer's disconnect; tearing down after the burst");
@@ -1509,7 +1509,7 @@ void P2Station::gqtor_turn_key(int gen)
 	}
 	log("[gqtor] turn: late NAK keyed " + std::to_string(double(n_ - gqtor_turn_end_) / cfg_.fs).substr(0, 4) + " s after the peer's burst ended (its reply window: " + std::to_string(double(gqtor_turn_window()) / cfg_.fs).substr(0, 4) + " s)");
 	gqtor_nak_owed_ = false;
-	gqtor_cs_defer_ = 0;
+	gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0;
 	gqtor_arq_tx(n_ + samples(0.08));
 }
 
@@ -1557,13 +1557,21 @@ void P2Station::gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int 
 	if (!gqtor_burst_rem_ || f.size() < 8 || gq_compact(id) || id == signum::gqtor::kAckId) return;
 	const int kind = (f[5] >> 5) & 3;
 	if (kind != kGqData && kind != kGqPing) return;
-	const uint16_t crc = crc16_ccitt_reflected(f.data(), f.size() - 2);
-	if (f[f.size() - 2] != uint8_t(crc >> 8) || f[f.size() - 1] != uint8_t(crc & 0xff)) return;
-	const int rem = (f[0] >> 4) & 7;
+	// GQTOR_REM_SL5 (2026-12-19): the frame check must cover the frame's own bytes. SL5's block carries 540 info bits,
+	// not a whole number of bytes, so the unpacked frame has one byte more than the frame, the check over all of it
+	// always failed, and no SL5 burst was ever held for: the rung that static drives links to (simulator, NVIS 10 dB:
+	// acks keyed 2-4 s into the peer's SL5 burst with the hold silent). Every other rung is whole bytes.
+	static const bool sl5 = [] { const char *e = SIGNUM_KNOB("GQTOR_REM_SL5"); return !e || std::atoi(e) != 0; }();
+	const size_t nb = sl5 ? size_t(gq_frame_bytes(id, gqtor_fr_.info_bits(id))) : f.size();
+	if (nb < 8 || f.size() < nb) return;
+	const uint16_t crc = crc16_ccitt_reflected(f.data(), nb - 2);
+	if (f[nb - 2] != uint8_t(crc >> 8) || f[nb - 1] != uint8_t(crc & 0xff)) return;
+	const int rem = signum::gqtor::burst_rem_get(f[0]);
 	// The burst's own pilot spacing: a dense block is ~30 % longer. The first version used the normal length, so under
 	// fading most remaining collisions keyed 0.4-0.85 s early (simulator NVIS 25 dB, 17 pairs: +20 %, collisions 2.8 -> 2.3/link).
 	const int64_t fb = int64_t(gqtor_rx_fr_.frame_body(id, pilotP));
 	if (rem == 0 || fb <= 0) return;
+	{ static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr; if (rxdbg && rem >= signum::gqtor::burst_rem_sat()) log("[gqtor] rxdbg: burst rem saturated (" + std::to_string(rem) + " or more)"); }
 	const int64_t end = std::min(block_end + int64_t(rem) * fb, n_ + samples(gqtor_burst_max() + 1.0));
 	if (end > gqtor_peer_burst_end_) gqtor_peer_burst_end_ = end;
 }
@@ -1698,7 +1706,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			return true;
 		}
 		if (!gqtor_qrt_acking_ && !gqtor_qrt_confirmed_) {   // the QRT (ours may have crossed it: acknowledge it all the same)
-			gqtor_qrt_acking_ = true; gqtor_cs_defer_ = 0;
+			gqtor_qrt_acking_ = true; gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0;
 			log(std::string("[gqtor] peer sent QRT") + (gqtor_qrt_tries_ > 0 ? " (crossing ours)" : "") + "; acknowledging, then disconnecting");
 			schedule(n_ + samples(0.02), EV_GQTOR_TX, -6, 0);
 		}
@@ -1773,7 +1781,7 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 		for (auto &e : rle_.si.ext_done) if (si_rx_.size() < 16) si_rx_.push_back({base + e.pos, std::move(e.body)});   // our 'X' SIs: encryption, signing, the marker (host layer)
 		rle_.si.ext_done.clear();
 		std::string show; for (char c : t) show += (uint8_t(c) >= 32 && uint8_t(c) < 127) ? c : '?';
-		log("[gqtor] RX text (seq " + std::to_string(pseq & (gqtor_burst_rem_ ? 0x0f : 0x7f)) + "): \"" + show + "\"");
+		log("[gqtor] RX text (seq " + std::to_string(pseq & (gqtor_burst_rem_ ? 0x0f : 0x7f)) + (gqtor_burst_rem_ && signum::gqtor::burst_rem_wide() && ((pseq >> 4) & 7) == 7 ? "?" : "") + "): \"" + show + "\"");
 		gqtor_rx_next_++;
 		delivered = true;
 		gqtor_last_progress_ = n_; gqtor_stall_resets_ = 0;   // watchdog: new in-order data delivered (genuine progress clears the dead-link counter)
@@ -2543,7 +2551,7 @@ void P2Station::gqtor_rx_poll()
 							const int kind = (by[5] >> 5) & 3;
 							if (kind != kGqData && kind != kGqPing) return -1;
 							if (crc16_ccitt_reflected(by.data(), size_t(nb - 2)) != uint16_t((uint16_t(by[size_t(nb - 2)]) << 8) | by[size_t(nb - 1)])) return -1;
-							return (by[0] >> 4) & 7;
+							return signum::gqtor::burst_rem_get(by[0]);
 						}; }
 					~RemReader() { signum::gqtor::burst_rem_reader() = nullptr; } } rem_reader(brem && signum::gqtor::rem_miss_on(), this);
 				if (om) om->base = long(base);   // (the floor acquisition's due window, FskAnchor, is in stream indices too)

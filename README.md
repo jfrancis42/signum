@@ -562,7 +562,12 @@ affiliated with or supported by him.
   later decode's ack often takes the NAK's place and races the same
   way, so collisions and throughput are unchanged and it is off.
   Neither holding the NAK nor making the sender wait for it helps
-  either.
+  either. With the burst-length fixes (`GQTOR_REM_WIDE`,
+  `GQTOR_REM_SL5`, on after 2.8.0) acks collide far less (all
+  collisions under static 51 → 18 in 64 links), but late-NAK
+  collisions rose to about 1 in 9 links (7 in 64; 11 in 95 over three
+  batches, against 4 in 159 without). The cause of the rise is not
+  known.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
   still moves only part of a 60,000-character text in 200 s, although
   2.3.0 moves about twice what 2.2.0 did. 2.5.0's receiver no

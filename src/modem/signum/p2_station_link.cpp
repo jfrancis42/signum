@@ -360,7 +360,7 @@ void P2Station::handle(const Event &e)
 			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_) && gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) {
 				gqtor_cs_defer_++; gqtor_cs_note(); gqtor_kick_pending_ = true; schedule(n_ + samples(0.3), EV_GQTOR_TX, -2, 0); break;
 			}
-			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_)) { gqtor_cs_defer_ = 0; gqtor_arq_tx(n_ + samples(0.05)); }   // (a D on an idle link: the QRT goes now, not with the next keepalive)
+			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_)) { gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0; gqtor_arq_tx(n_ + samples(0.05)); }   // (a D on an idle link: the QRT goes now, not with the next keepalive)
 			break;
 		}
 		if (e.ref == -3) {   // our GQTor QRT went unacknowledged for its wait: try again, or after the last try tear down anyway
@@ -405,10 +405,24 @@ void P2Station::handle(const Event &e)
 						      + " (no new chirp of the peer's since " + std::to_string(double(gqtor_fresh_scan_tx_) / cfg_.fs).substr(0, 7) + " s)");
 					  }
 				  }
-				  const bool busy = gqtor_channel_busy() || decoding;
+				  const bool cs = gqtor_channel_busy();
+				  const bool busy = cs || decoding;
 				  static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
-				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " floor " + std::to_string(gqtor_cs_floor_) + " defers " + std::to_string(gqtor_cs_defer_));
-				  if (busy && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; } }
+				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " cs " + std::to_string(cs) + " dec " + std::to_string(decoding) + " defers " + std::to_string(gqtor_cs_defer_) + "/" + std::to_string(gqtor_dec_defer_));
+				  // GQTOR_CS_DEC (2026-12-19): the hold for a decode in flight and the hold for a busy channel each have their
+				  // own budget. Under static a look runs 0.5-5 s and the next starts as it ends, so "decoding" stayed true for
+				  // 12 s, the shared budget ran out, and the timer keyed regardless (simulator, static: every 10 s give-up traced
+				  // was this timer, ~60 % of its defers the decode alone; 5 of 35 such bursts collided). With it on: a busy
+				  // channel defers on its own count, a decode alone on the other, and at the end of the decode's budget the
+				  // burst still goes only into a quiet channel. Off: it fired 8 times in 64 static links and did not help.
+				  static const bool csdec = [] { const char *v = SIGNUM_KNOB("GQTOR_CS_DEC"); return v && std::atoi(v) != 0; }();
+				  if (csdec) {
+					  if (cs && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; }
+					  if (decoding && !cs && gqtor_dec_defer_ < kCsDefers) {
+						  if (++gqtor_dec_defer_ == kCsDefers) log("[gqtor] reply timer held 12 s by our own decoding, the channel quiet now: sending");
+						  schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break;
+					  }
+				  } else if (busy && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; if (!cs) gqtor_cs_decn_++; gqtor_cs_note(); schedule(n_ + samples(0.3), EV_GQTOR_TX, e.ref, 0); break; } }
 				// A random back-off before a DATA retransmit (2026-12-10). With data both ways, two stations that missed
 				// each other's bursts ran out their reply timers 0.16 s apart, both found the channel quiet and keyed
 				// together: a 26.8 s MF3 burst each, twice, 115 s apart (bench, IC-7300 + FT-817). Listen-before-talk
@@ -423,7 +437,7 @@ void P2Station::handle(const Event &e)
 					  schedule(n_ + samples(d), EV_GQTOR_TX, e.ref, 0); break;
 				  }
 				  gqtor_retx_jittered_ = false; }
-				gqtor_cs_defer_ = 0;
+				gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0; gqtor_dec_defer_ = 0;
 				// Until the GQTor link is confirmed (a frame received back), keepalive the handshake so the
 				// link cannot go silent — the upgrade suspends P1/P2/P3, so a silent GQTor side is a dead link.
 				// Failsafe: if the peer never answers, disconnect cleanly rather than hang forever.
@@ -805,7 +819,7 @@ void P2Station::disconnect_quiet()
 	gqtor_qrt_tries_ = 0; gqtor_qrt_acking_ = gqtor_qrt_confirmed_ = false;   // the acknowledged QRT
 	gqtor_tx_ack_ = 0; gqtor_tx_data_ = false;
 	gqtor_kick_pending_ = false; gqtor_rx_data_seen_ = false; gqtor_busy_until_ = 0; gqtor_tx_end_ = 0; gqtor_dead_chirp_ = -1; gqtor_fresh_scan_tx_ = -1; gqtor_fresh_chirp_ = -1; gqtor_floor_turn_ = -1; gqtor_scan_look_ = 0;
-	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0;
+	gqtor_cs_floor_ = 0; gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0; gqtor_dec_defer_ = 0;
 	gqtor_clean_run_ = 0; gqtor_retx_ = 0; gqtor_acked_bytes_ = 0;
 	gqtor_rx_advice_ = 0; gqtor_rx_last_rung_ = 0; gqtor_peer_advice_ = 0; gqtor_peer_advice_run_ = 0; gqtor_rx_snr_db_ = -99; gqtor_rx_snr_at_ = 0;
 	gqtor_switch_to_ = 0; gqtor_rung_alt_ = 0; gqtor_rung_trial_until_ = 0; gqtor_force_reply_ = false; gqtor_switch_tested_ = false; gqtor_last_progress_ = 0; gqtor_rung_ceiling_ = 0; gqtor_ceiling_seen_ = 0; gqtor_ceiling_at_ = 0; gqtor_follow_revert_rung_ = 0; gqtor_follow_at_ = 0; gqtor_stall_resets_ = 0;

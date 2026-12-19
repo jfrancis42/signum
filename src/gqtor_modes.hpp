@@ -13,6 +13,7 @@
 #pragma once
 #include "knobs.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -175,6 +176,21 @@ constexpr int kAckId = 16;
 // blocks of that burst). GQTOR_BURST_REM=0: neither advertised nor used.
 constexpr int kBurstRemCap = 12;
 inline bool burst_rem_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_REM"); return !e || std::atoi(e) != 0; }(); return on; }
+// GQTOR_REM_WIDE (2026-12-19): the count in bits 6-4 saturated at 7, so on an 11-block burst a receiver that decoded
+// only its first blocks ended its hold 3-4 blocks early and the ack keyed over the burst's tail (simulator, noisy
+// urban: 41 of 176 data bursts had 11 or 17 blocks). With it on, a count of 7 or more puts 7 in bits 6-4 and the
+// count above 7 in bits 3-0 (the sequence number there is only logged): up to 22, which is then "22 or more". A peer
+// without it reads 7 as before ("7 or more"); a peer with it reading an old sender's 7 takes the sequence number
+// for the excess and holds too long, at most to the longest burst (alpha: both ends upgrade together). On by default
+// (with GQTOR_REM_SL5): simulator, 16 paired seeds a channel, collisions on static 51 -> 18; GQTOR_REM_WIDE=0: capped at 7.
+inline bool burst_rem_wide() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_REM_WIDE"); return !e || std::atoi(e) != 0; }(); return on; }
+inline int burst_rem_sat() { return burst_rem_wide() ? 22 : 7; }   // the count that means "this many or more"
+inline uint8_t burst_rem_put(int seq, int rem)   // byte 0 of a data block: the count of the blocks after it, and seq
+{
+	if (rem < 7 || !burst_rem_wide()) return uint8_t((seq & 0x0f) | (std::min(7, rem) << 4));
+	return uint8_t(0x70 | std::min(15, rem - 7));
+}
+inline int burst_rem_get(uint8_t b0) { const int r = (b0 >> 4) & 7; return (r == 7 && burst_rem_wide()) ? 7 + (b0 & 0x0f) : r; }
 inline const ModeDef &ack_mode() { static const ModeDef a{kAckId, 22, 100, 1, 1.0 / 6, "general", "ACK", 1}; return a; }
 
 // The SL number of registry entry i: its place in the ladder, where a steady_only rung shares the number of

@@ -675,11 +675,17 @@ public:
 	double gqtor_cs_thr_ = 1.5;          // carrier sense: the busy threshold it used last (x the floor)            // carrier sense: the last median chunk power it read (for gqtor_cs_note)
 	// A burst held by carrier sense for ~2 s, and again at the cap, is logged with what it read: silences on the air
 	// with no log line on either station could not be explained (bench 2026-12-10).
+	// (2026-12-19) The reply timer's defers include the ones for our own decode in flight (gqtor_cs_decn_): under static
+	// those were most of a "held 10 s by a busy channel", and the line blamed carrier sense, which had read the peer's
+	// burst correctly.
 	void gqtor_cs_note()
 	{
 		if (gqtor_cs_defer_ == 8 || gqtor_cs_defer_ == kCsDefers)
-			log("[gqtor] carrier sense: our burst held " + std::to_string(gqtor_cs_defer_ == 8 ? 2 : 10) + " s by a busy channel (level " + std::to_string(int(gqtor_cs_med_)) + ", floor " + std::to_string(int(gqtor_floor_)) + ", threshold x" + std::to_string(gqtor_cs_thr_).substr(0, 4) + ")");
-	}   // this retransmit timer has had its random back-off (p2_station_link.cpp)
+			log("[gqtor] carrier sense: our burst held " + std::to_string(gqtor_cs_defer_ == 8 ? 2 : 10) + " s by a busy channel"
+			    + (gqtor_cs_decn_ > 0 ? " or our own decode in flight (" + std::to_string(gqtor_cs_decn_) + " of " + std::to_string(gqtor_cs_defer_) + " defers the decode alone)" : std::string())
+			    + " (level " + std::to_string(int(gqtor_cs_med_)) + ", floor " + std::to_string(int(gqtor_floor_)) + ", threshold x" + std::to_string(gqtor_cs_thr_).substr(0, 4) + ")");
+	}
+	int gqtor_cs_decn_ = 0;   // of gqtor_cs_defer_, the reply timer's defers for our decode in flight with the channel quiet   // this retransmit timer has had its random back-off (p2_station_link.cpp)
 	bool gqtor_floor_seeded_ = false;      // the floor was seeded from the gap after our upgrade request (once per link)
 	bool gqtor_steady_ = false;               // the peer's bursts show a steady channel (pilot coherence high, no notches): steady_only rungs allowed
 	int gqtor_steady_votes_ = 0;
@@ -878,6 +884,7 @@ public:
 	bool gqtor_rx_data_seen_ = false;        // this burst carried ≥1 data frame (len>0), even if a duplicate we already have: the receiver MUST re-ack every data-bearing burst or a single lost ack deadlocks go-back-N (reset per burst in gqtor_rx_poll, set in gqtor_arq_rx_frame)
 	double gqtor_cs_floor_ = 0;              // carrier-sense noise-floor estimate (RMS): tracks down fast, decays up slowly
 	int gqtor_cs_defer_ = 0;                 // consecutive retransmits deferred because the channel was busy (bounded)
+	int gqtor_dec_defer_ = 0;                // (GQTOR_CS_DEC) the reply timer's defers for a decode in flight alone (bounded)
 	// Rung-adaptation measurement (sender side): the climb/back-off signal. gqtor_clean_run_ counts frames the
 	// peer has acked since the last data retransmit (a clean run = the current rung is carrying cleanly); a data
 	// retransmit resets it and bumps gqtor_retx_. gqtor_acked_bytes_ is the goodput numerator (payload delivered).
@@ -1110,7 +1117,7 @@ public:
 			  } else return;   // a re-check with no hold (cleared by a fresh reply): nothing to send
 		  } }
 		if (gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) { gqtor_cs_defer_++; gqtor_cs_note(); schedule(n_ + samples(0.25), EV_GQTOR_TX, -4, 0); return; }
-		gqtor_cs_defer_ = 0;
+		gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0;
 		gqtor_arq_tx(n_ + samples(0.08));
 	}
 	bool gqtor_estab_ = false;               // a valid GQTor frame has arrived from the peer: the GQTor link is confirmed up

@@ -1729,9 +1729,9 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				static const int kMiss = [] { const char *e = SIGNUM_KNOB("GQTOR_MISS"); return e ? std::max(1, std::atoi(e)) : 2; }();
 				// GQTOR_REM_MISS: inside the burst its decoded blocks announce, a lost block (a fade, a crash) does not end
 				// it: the rest is decoded (each block after a miss still passes the frame check); past it nothing is, unless
-				// the count was 7, which means "7 or more" (the field saturates) and leaves the old rule.
+				// the count was 7, which means "7 or more" (the field saturates; 22 with GQTOR_REM_WIDE) and leaves the old rule.
 				const bool inside = until >= 0 && b < until;
-				if (until >= 0 && b > until && last_rem < 7) { failed_out = true; break; }
+				if (until >= 0 && b > until && last_rem < burst_rem_sat()) { failed_out = true; break; }
 				if (!inside && (!lenient || ++miss >= kMiss)) { failed_out = true; break; }
 				missed = true;
 				continue;

@@ -2698,8 +2698,93 @@ change outside the spread on any channel.
 The real fix would be a receiver that decides inside the window: a look that keeps up with the air under static,
 which is CPU, not timing. The remaining collisions under static are mostly ordinary acks keyed in the last 0.1-1.7 s
 of the sender's burst (noisy urban: 23 of 29 in 16 links on 2.8.0). In the one traced case, the burst's
-blocks-to-come count is capped at 7, so the REM hold ended two blocks early on an 11-frame burst. That is a
-separate issue and is not changed here.
+blocks-to-come count is capped at 7, so the REM hold ended two blocks early on an 11-frame burst. That is taken up
+in the next section.
+
+### The rest of the peer's burst: a count past 7, and SL5 (2026-12-19, simulator; `GQTOR_REM_WIDE`, `GQTOR_REM_SL5` on)
+
+**How the count works.** With `kBurstRemCap` agreed, byte 0 of every OFDM data block carries, in bits 6-4, the
+number of blocks of its burst still to come (bits 3-0: the sequence number, only logged). Two readers use it:
+
+- the station (`gqtor_note_burst_rem`): after a decoded block, the burst ends at that block's end + count × the
+  block length (at the burst's own pilot spacing, capped at now + the longest burst + 1 s). A reply decided before
+  then waits for that end + 0.08 s (`gqtor_reply_or_defer`, "the peer's burst has blocks to come");
+- the decoder (`GQTOR_REM_MISS`): inside that length a lost block does not end the burst; past it nothing is decoded,
+  unless the count was saturated, which means "this many or more" and leaves the old two-misses rule.
+
+Nothing else reads it.
+
+**Two faults [measured].**
+
+- *The cap.* The field held 0-7, but bursts are longer. On noisy urban 25 dB, 41 of 176 data bursts had 11 or 17
+  blocks, and 7 was sent for every block with 7 or more to come, which gives "7 or more". The station took it as
+  exactly 7, so a receiver that decoded only the first blocks ended its hold 3-4 blocks early, and the ack keyed
+  over the tail. On 2.8.0 the count saturated 169-1,561 times per 16 links per channel (NVIS 10 dB, almost all
+  SL5: once).
+- *SL5 never held.* SL5's block carries 540 info bits, which is not a whole number of bytes. The unpacked frame is
+  one byte longer than the frame (68 against 67), and the station's frame check ran over all of it, so it always
+  failed. No SL5 burst was ever held for. SL5 is the rung that heavy static drives a link to, and NVIS 10 dB acks
+  keyed 2-4 s into the peer's SL5 burst with the hold silent. Every other rung is a whole number of bytes (a probe
+  over the registry). The decoder's reader computed the size correctly, so `GQTOR_REM_MISS` was not affected.
+
+**The fixes.**
+
+- `GQTOR_REM_WIDE` (on; `=0`: capped at 7). A count of 7 or more puts 7 in bits 6-4 and the count above 7 in bits
+  3-0, in place of the sequence number, so counts up to 22 are exact. 22 now means "22 or more". The decoder's
+  saturation test follows. A peer without the change still reads 7 as "7 or more". A peer with it, receiving
+  from an older sender, takes that sender's sequence number for the excess and holds too long, at most to the
+  longest burst (alpha: both ends upgrade together). The "RX text (seq N)" log shows `?` for such blocks.
+- `GQTOR_REM_SL5` (on; `=0`: the old check). The frame check covers the frame's own bytes.
+
+**Measured, both on (`W`) against neither (`A`).** 16 paired seeds per channel (9301-9316), 60,000 characters in
+200 s, both arms on one binary. Three links at a time, each pinned to 4 cores (two at a time for the last 120).
+A collision is any stretch with both stations keyed inside the text window (simplex-sim's keying log).
+
+| channel | cpm A | cpm W | change ± se | W better / worse | collisions A → W |
+|---|---|---|---|---|---|
+| noisy urban 25 dB | 9,028 | 9,318 | +3.2 % ± 6.8 | 7 / 9 | 16 → 3 |
+| NVIS 10 dB | 3,537 | 3,537 | +0.0 % ± 14.0 | 10 / 6 | 23 → 14 |
+| NVIS 25 dB | 26,748 | 26,869 | +0.5 % ± 5.0 | 10 / 6 | 0 → 1 |
+| residential 25 dB | 24,459 | 25,553 | +4.5 % ± 6.0 | 10 / 6 | 12 → 0 |
+| clean 14 dB | 41,619 | 42,396 | +1.9 % ± 1.2 | 9 / 7 | 0 → 0 |
+| clean 25 dB | 88,207 | 87,370 | −0.9 % ± 3.2 | 6 / 10 | 0 → 0 |
+| bench radios (clean 30 dB) | 52,293 | 51,476 | −1.6 % ± 2.2 | 6 / 10 | 0 → 0 |
+
+Collisions under static fell from 51 to 18 in 64 links. Characters a minute did not move outside the spread on any
+channel, in either direction. Two earlier batches agree. `GQTOR_REM_WIDE` alone (seeds 9101-9116): 37 → 25
+collisions. On 7-8 seeds of 9201-9216 per static channel, both together: 28 → 18; `GQTOR_REM_SL5` alone: 28 → 15.
+Both of those batches ran six links at once, two cores each, with a load of 20-30 on 14 cores, so they are
+supporting evidence only. They show no more lateness than the run above: no burst keyed over 0.25 s later than its
+link's usual delay after the decision, and the looks' CPU time was similar (90th percentile 0.4-0.6 s under
+static, 0.5-0.8 s in the run above). By the same count over every both-keyed stretch of a link, the late-NAK tool's,
+the run above went from 58 to 21.
+
+One measure went the other way. Late NAKs that collided with the sender's retransmit: 0 in 64 static links
+without the fixes, 7 with them (5 of the 7 on NVIS 10 dB, in 3 links). All 7 are the timer race of the previous
+section: the sender keyed 0.06-1.8 s before the NAK. Pooled over all three batches: 4 in 159 links without, 11 in
+95 with both. The cause is not known. Fewer acks collide, and those cost about as much as a NAK collision, so the
+total still falls by more than half.
+
+**Cost.** Two shifts and a compare per decoded block. The saturated count no longer leaves the decoder on the
+two-misses rule past the announced end, so a little less is decoded after a burst.
+
+### Carrier sense "held 10 s" under static: the decode, not the channel (2026-12-19, simulator; `GQTOR_CS_DEC`, off)
+
+The late-NAK study counted 33 "carrier sense: our burst held 10 s by a busy channel" give-ups per 96 static links.
+After each give-up the burst keyed anyway. **Carrier sense was not at fault [measured].** Every give-up traced (4 in
+the first diagnosis, then 35 in 128 static links, timer path logged per defer) came from the reply timer of the
+data receiver's ack. That timer counts as "busy" both a busy channel and a decode of ours still running, and both
+use carrier sense's budget of 40 defers. Under static one look follows another for many seconds. Of the 40 defers,
+about 40 % read the channel busy, matching the time the peer was really keyed (on average 5 s of each 11.7 s
+hold), and about 60 % waited only on our own decode with the channel quiet. The power test read the peer's bursts
+correctly. The log line blamed the channel for all of it. It now also says how many defers were the decode alone.
+Five of the 35 bursts keyed at the give-up collided.
+
+`GQTOR_CS_DEC=1` gives the decode wait a budget of its own: at its end the burst still goes only into a quiet
+channel. Measured with 16 paired seeds per channel in the six-at-once batch: it fired 8 times in 64 static links.
+Collisions went from 37 to 55, characters a minute from −13.3 % ± 9.0 (noisy urban) to +10.0 % ± 6.3 (NVIS
+25 dB). Residential moved −7.7 % ± 4.7 (5 / 11), but the switch never fired there, so that is the run-to-run
+spread. The event it removes is rare and usually harmless, so the switch stays off.
 
 ## How it was developed — the HF channel simulator
 

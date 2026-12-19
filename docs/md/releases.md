@@ -17,7 +17,23 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   the retransmit the same way, so collisions and throughput did not change outside the spread. It is left off. Details:
   gqtor.md "The late NAK and the retransmit: one turn schedule".
 
+- **GQTor: `GQTOR_CS_DEC` (off).** The "carrier sense: our burst held 10 s by a busy channel" give-ups under
+  static were not carrier sense. The reply timer also waits on a decode of ours still running, on the same budget
+  of defers, and about 60 % of each 10 s was that wait with the channel quiet. Carrier sense itself read the
+  peer's bursts correctly. `GQTOR_CS_DEC=1` gives that wait its own budget and still keys only into a quiet
+  channel. It fired 8 times in 64 static links and changed nothing measurable, so it is off. The log line now
+  says how many of the defers were our decode alone. Details: gqtor.md "Carrier sense held 10 s under static".
+
 ### Changed
+
+- **GQTor: the hold for the rest of the peer's burst now works on long bursts (`GQTOR_REM_WIDE`, on).** The
+  blocks-to-come count in each data block stopped at 7, and the receiver took 7 as exact. On an 11-block burst it
+  replied 3-4 blocks early, over the burst's tail. Counts up to 22 are now carried (7 or more uses the 4 bits of the
+  logged sequence number). Simulator, 16 paired seeds a channel, together with the fix below: collisions under
+  static 51 → 18 in 64 links. Characters a minute unchanged within the spread everywhere (−1.6 % to +4.5 %).
+  Late NAKs that collided with the retransmit went from 0 to 7 in the same links (cause unknown).
+  A receiver with this change, hearing an older sender's burst of 8 or more blocks, holds its reply too long.
+  `GQTOR_REM_WIDE=0`: the old count. Details: gqtor.md "The rest of the peer's burst".
 
 - **2.8.0 measured on real band noise.** The owner's four recordings of heavy local noise (80, 40, 20 and 10 m,
   New Mexico) are close to Gaussian, with no impulses, unlike the simulator's impulsive presets. Against 2.7.1's
@@ -29,6 +45,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   start from `--seed`.
 
 ### Fixed
+
+- **GQTor: the reply hold never worked at SL5** (`GQTOR_REM_SL5`, on; `=0` restores the bug for A/B). SL5's
+  block is 540 info bits, not a whole number of bytes, so the frame check of the hold always failed. Acks were
+  then keyed into the peer's SL5 bursts, the rung that heavy static drives a link to.
 
 - **Simulator: `--preset clean` with any channel override** (`--cw`, `--no-cw`, `--doppler`, ...) silently added
   impulsive static (2 % of the samples at 20 dB over the floor, the channel library's default). The clean preset is

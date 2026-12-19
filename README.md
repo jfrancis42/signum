@@ -18,7 +18,7 @@ the CPU cools again).
 
 Since **2.0.0** Signum also has **GQTor**, an experimental,
 Signum-to-Signum-only high-performance mode that goes beyond the
-P1/P2/P3 hardware-compatibility envelope. This release (**2.7.1**)
+P1/P2/P3 hardware-compatibility envelope. This release (**2.8.0**)
 is the latest of a series of GQTor speed and sensitivity improvements
 (see the [release notes](docs/md/releases.md)); optional post-quantum
 encryption came in 2.1.0. GQTor is **alpha quality and
@@ -573,7 +573,11 @@ affiliated with or supported by him.
   about six times as much). Part of its echo is still longer than the
   fast levels' guard interval; a longer guard interval (`GQTOR_LONGCP`,
   off) lets those levels decode but did not raise NVIS throughput, since
-  NVIS links run at the slower levels, where static is the limit. Work
+  NVIS links run at the slower levels, where static is the limit. Since
+  2.8.0 the receiver's burst start/end tests are no longer fooled by
+  impulses, so acks arrive on time: NVIS +161 % at 10 dB and +134 % at
+  25 dB, noisy urban +34 % (smaller gains, +49 % and +11 % on NVIS, when
+  the simulator filters the static like an SSB receiver). Work
   continues.
 - **An idle GQTor station on a noisy band still uses more CPU than on a
   quiet one.** In the simulator, two stations listening for GQTor calls on

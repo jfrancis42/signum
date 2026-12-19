@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 478 entries, sorted by name.
+// 479 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -90,6 +90,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CNC", Type::Int, Cat::Tune, "0", "[undecided] clipping-noise cancellation in the OFDM receiver (0 off; hiphy A/B)"},
 	{"GQTOR_CNC_GATE", Type::Double, Cat::Tune, "0.35", "only run CNC when the failed-check share is under this"},
 	{"GQTOR_CNC_MINBITS", Type::Int, Cat::Tune, "0", "minimum bits for the cancel-and-retry decode (0 = no minimum)"},
+	{"GQTOR_CPE_LS", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the common-phase slope refined by a straight-line fit over every pilot row (hiSL 2026-12-19)"},
 	{"GQTOR_CPE_MAX", Type::Double, Cat::Tune, "0.0 (off)", "[undecided] only apply a common-phase slope up to this many radians per pilot gap (hiphy A/B)"},
 	{"GQTOR_CPE_SIG", Type::Double, Cat::Tune, "0.0 (off)", "[undecided] common-phase slope applied only above x times the random walk (0 = always; a 3x gate did not help)"},
 	{"GQTOR_CS_CONTRAST", Type::Flag, Cat::Tune, "on", "carrier sense uses contrast test; =0 turns off"},

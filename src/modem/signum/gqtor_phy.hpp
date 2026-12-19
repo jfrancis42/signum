@@ -849,7 +849,30 @@ struct Phy {
 				// the turn (the same as with the true noise).
 				static const double cmax = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_MAX"); return e ? std::atof(e) : 0.0; }();
 				if (std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
-					const double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
+					double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
+					// GQTOR_CPE_LS=1 (hiSL, 2026-12-19; off until proven): refine that slope with a straight-line fit over
+					// every pilot row. The neighbour products see one pilot gap each, so near a rung's threshold the slope
+					// was off by ~0.01 rad a row (SL5 at -1 dB PEP: +-0.012 where the truth was 0), ~1 rad by the end of a
+					// 117-row block, which the per-carrier average then smeared: with the stage simply off, SL5 on white
+					// noise decoded 267 / 286 / 290 of 300 blocks at -1.5 / -1 / -0.5 dB PEP instead of 198 / 237 / 266
+					// (SL7 177 / 275 vs 155 / 263). The coarse slope is taken out first, so the per-row phases left
+					// (each pilot row against the block's mean pilot row) are small and need no unwrapping; their fit over
+					// the whole block is ~10x more precise on SL5's 18 pilot rows. The coarse step still catches an offset
+					// too big for the fit.
+					static const bool ls = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS"); return e && std::atoi(e) != 0; }();
+					if (ls && ppos.size() >= 3) {
+						std::vector<cd> hb(size_t(nc), cd(0, 0));
+						for (int pp : ppos) { const cd r = std::polar(1.0, -slope * double(pp)); for (int k = 0; k < nc; k++) hb[size_t(k)] += z[size_t(pp)][size_t(k)] * r; }
+						double tm = 0; for (int pp : ppos) tm += double(pp); tm /= double(ppos.size());
+						double sxy = 0, sxx = 0;
+						for (int pp : ppos) {
+							const cd r = std::polar(1.0, -slope * double(pp)); cd c = 0;
+							for (int k = 0; k < nc; k++) c += z[size_t(pp)][size_t(k)] * r * std::conj(hb[size_t(k)]);
+							if (std::abs(c) <= 0) continue;
+							sxy += (double(pp) - tm) * std::arg(c); sxx += (double(pp) - tm) * (double(pp) - tm);
+						}
+						if (sxx > 0) slope += sxy / sxx;
+					}
 					for (int p = 0; p < np; p++) { const cd r = std::polar(1.0, -slope * double(p)); rowT[size_t(p)] *= r; for (int k = 0; k < nc; k++) z[size_t(p)][size_t(k)] *= r; }
 				}
 			}

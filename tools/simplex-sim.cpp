@@ -231,7 +231,7 @@ int main(int argc, char **argv)
 	double f_off = 0, ppm = 0;
 	double pep_snr = -999;
 	bool rel_noise = false;                       // --rel-noise: the old noise floor, set against each block's own power                        // --pep-snr: noise against each transmitter's PEAK (a PEP-limited rig)
-	double ssb_lo = 0, ssb_hi = 0, noise_snr = 99; int agc_mode = 0; std::string noise_file;   // the receiving rig                    // radio frequency offset (Hz) and clock difference (ppm), A->B; B->A gets the opposite                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
+	double ssb_lo = 0, ssb_hi = 0, noise_snr = 99; int agc_mode = 0; std::string noise_file, noise_start;   // the receiving rig                    // radio frequency offset (Hz) and clock difference (ppm), A->B; B->A gets the opposite                          // samples: the channel's Hilbert lookahead (atmos Stream; see --help)
 	// 2026-12-10, from the first on-air bench: per-direction S/N, per-station radio errors, the transmitter's
 	// compression, the receiver's T/R recovery and AGC knee, key-up delay, late bursts (tools/radio_model.hpp)
 	double snr_ab = -999, snr_ba = -999, pep_ab = -999, pep_ba = -999;
@@ -275,6 +275,7 @@ int main(int argc, char **argv)
 		else if (a == "--agc") { const std::string v = need(i); agc_mode = v == "fast" ? 1 : v == "slow" ? 2 : 0; if (!agc_mode) { std::fprintf(stderr, "--agc fast|slow\n"); return 2; } }
 		else if (a == "--noise-file") noise_file = need(i);
 		else if (a == "--noise-snr") noise_snr = std::atof(need(i));
+		else if (a == "--noise-start") noise_start = need(i);
 		else if (a == "--qrn") { const char *v = need(i); if (std::sscanf(v, "%lf,%lf", &qrn_eps, &qrn_gamma) != 2) { std::fprintf(stderr, "--qrn EPS,GAMMA\n"); return 2; } }
 		else if (a == "--cw") { const char *v = need(i); double hz, amp; if (std::sscanf(v, "%lf,%lf", &hz, &amp) != 2) { std::fprintf(stderr, "--cw HZ,AMP\n"); return 2; } cws.push_back({hz, amp}); }
 		else if (a == "--lookahead") lookahead = std::atoi(need(i));
@@ -339,6 +340,9 @@ int main(int argc, char **argv)
 			    "                   first channel, resampled) or raw s16le mono at the sim rate. Alone it REPLACES\n"
 			    "                   the synthetic noise floor, at the --pep-snr / --snr level\n"
 			    "  --noise-snr dB   keep the synthetic floor and add the recording on top at this S/N (3 kHz)\n"
+			    "  --noise-start S  where each receiver starts in the recording: 'seed' = a point drawn from --seed for\n"
+			    "                   each (paired seeds then hear different noise), or seconds for A (B half the file\n"
+			    "                   later); default A at 0 and B half the file later, whatever the seed\n"
 			    "  --qrn EPS,GAMMA  impulsive noise (Class-A: fraction EPS of samples GAMMA x the floor power)   --no-qrn\n"
 			    "  --cw HZ,AMP      add a steady carrier (AMP x the signal RMS; repeatable)   --no-cw  drop the preset's\n"
 			    "  --no-comb        drop the preset's power-line comb (it is anchored to the SIGNAL RMS, so it stays\n"
@@ -400,7 +404,10 @@ int main(int argc, char **argv)
 
 #ifdef SIGNUM_HFSIM
 	auto mkchan = [&](const std::string &name, double snr) -> hfsim::Channel {
-		if (name == "clean") { hfsim::Channel c; c.fs = fs; c.prop.fs = fs; c.snr_db = snr; return c; }
+		// clean: no static either. hfsim::Channel's default ImpulsiveNoise is (0.02, 100), so until 2026-12-18 an
+		// override on the clean preset (--no-cw, --cw, --doppler, ...), which turns the channel on, silently added
+		// impulses on 2 % of the samples at 20 dB over the floor; --qrn still sets them explicitly.
+		if (name == "clean") { hfsim::Channel c; c.fs = fs; c.prop.fs = fs; c.snr_db = snr; c.impulse = hfsim::ImpulsiveNoise(0.0, 0.0); return c; }
 		hfsim::Channel c;
 		if (name == "quiet_rural") c = hfsim::Channel::quiet_rural(fs);
 		else if (name == "residential") c = hfsim::Channel::residential(fs);
@@ -528,6 +535,17 @@ int main(int argc, char **argv)
 		rigA.nsnr = pep_ba > -900 ? pep_ba : snr_ba < 90 ? snr_ba : 15;
 	}
 	rigB.npos = noise_pcm.size() / 2;              // the two receivers hear different stretches of the recording
+	if (!noise_pcm.empty() && !noise_start.empty()) {
+		const size_t L = noise_pcm.size();
+		if (noise_start == "seed") {               // 2026-12-18: paired seeds hear different stretches of the recording
+			std::mt19937_64 nr(seed ^ 0x0153A11Dull);
+			rigA.npos = size_t(nr() % L); rigB.npos = size_t(nr() % L);
+		} else {
+			rigA.npos = size_t(std::max(0.0, std::atof(noise_start.c_str())) * fs) % L;
+			rigB.npos = (rigA.npos + L / 2) % L;
+		}
+		std::fprintf(stderr, "[simplex-sim] noise file: A starts at %.1f s, B at %.1f s of %.1f s\n", double(rigA.npos) / fs, double(rigB.npos) / fs, double(L) / fs);
+	}
 	if (rigA.active()) std::fprintf(stderr, "[simplex-sim] receivers: ssb %s, agc %s, recorded noise %s\n", ssb_hi > 0 ? "on" : "off", agc_mode == 1 ? "fast" : agc_mode == 2 ? "slow" : agc_mode == 3 ? "custom" : "off", noise_pcm.empty() ? "none" : noise_file.c_str());
 	if (radAB.active()) std::fprintf(stderr, "[simplex-sim] radios: frequency offset %.1f Hz, clock difference %.1f ppm\n", f_off, ppm);
 
@@ -623,7 +641,7 @@ int main(int argc, char **argv)
 			if (b_ema > 0) dirBA.set_interf(std::sqrt(b_ema * s2));
 			auto setdir = [&](Direction &d, Rig &r, double pep, double mean, double tpk) {
 				if (pep > -900) { if (tpk > 0) { d.set_snr(rec_only ? 99 : pep); d.set_ref(0.5 * tpk * tpk * s2); r.ref_p = 0.5 * tpk * tpk * s2; } }
-				else if (mean > 0) { d.set_ref(mean * s2); r.ref_p = mean * s2; }
+				else if (mean > 0) { if (rec_only) d.set_snr(99); d.set_ref(mean * s2); r.ref_p = mean * s2; }   // (until 2026-12-18 --snr kept the synthetic floor under the recording)
 			};
 			setdir(dirAB, rigB, pep_ab, a_ema, a_tpk);
 			setdir(dirBA, rigA, pep_ba, b_ema, b_tpk);

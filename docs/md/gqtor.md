@@ -2579,6 +2579,41 @@ minute, with a block S/N of 5-7 dB: the 18 dB of impulse energy is now noise), a
 NVIS 10 dB 430 → 639 (+48.7 % ± 21.5 %, 9 / 3), NVIS 25 dB 2,537 → 2,805 (+10.6 % ± 15.5 %, 5 / 7). How real static
 looks after a real radio's filter, noise blanker and AGC decides which of the two the air resembles; not measured.
 
+### Real band noise (2026-12-18, simulator with the owner's recordings)
+
+Four recordings of heavy local noise (New Mexico, 2026-12-13, IC-7300 3 kHz filter, AGC MID: 3590, 7103, 14100 and
+28120 kHz, S9+3 to S4) are **not impulsive**: after a 300-2700 Hz filter their kurtosis is 3.05-3.71 (Gaussian
+3.0), no envelope peak in 150 s is more than 15 dB over the median, and a median-based power reads within 0.1-0.8 dB
+of the mean square. They look like the clean preset's Gaussian floor (plus a weak 120 Hz swell on 80 m and two
+steady carriers), not like any of the simulator's impulsive presets (see [simulators](simulators.md), "Recording
+real band noise"). So `GQTOR_RPOW`, which exists for impulses, should change little on them, and it does not.
+2.8.0 against 2.7.1's behaviour (`GQTOR_RPOW=0 GQTOR_REM_MISS=0`), the recording as the only noise
+(`--noise-file F --noise-start seed`, each seed a different stretch), 12 paired seeds (8101-8112), 60,000
+characters or 200 s, mean characters a minute:
+
+| channel | 2.7.1 | 2.8.0 | change | better / worse |
+|---|---|---|---|---|
+| 80 m recording, 8 dB PEP | 22,108 | 22,105 | −0.0 % (± 3.6 %) | 6 / 6 |
+| 80 m recording, 13 dB | 41,274 | 41,658 | +0.9 % (± 0.7 %) | 9 / 3 |
+| 40 m recording, 8 dB | 21,458 | 22,436 | +4.6 % (± 3.4 %) | 7 / 5 |
+| 40 m recording, 13 dB | 41,414 | 40,897 | −1.2 % (± 1.2 %) | 5 / 7 |
+| 20 m recording, 8 dB | 22,294 | 22,526 | +1.0 % (± 1.1 %) | 8 / 4 |
+| 20 m recording, 13 dB (24 seeds) | 41,753 | 41,490 | −0.6 % (± 0.4 %) | 10 / 14 |
+| 10 m recording, 8 dB | 21,412 | 21,819 | +1.9 % (± 2.3 %) | 8 / 4 |
+| 10 m recording, 13 dB (24 seeds) | 41,541 | 41,154 | −0.9 % (± 0.9 %) | 15 / 9 |
+| NVIS fading + 80 m recording, 10 dB | 5,309 | 6,051 | +14.0 % (± 10.2 %) | 8 / 4 |
+| NVIS fading + 80 m recording, 16 dB | 13,896 | 14,743 | +6.1 % (± 6.6 %) | 9 / 3 |
+| NVIS preset, receive SSB filter, 10 dB | 528 | 520 | −1.4 % (± 10.8 %) | 5 / 4 |
+| NVIS preset, receive SSB filter, 25 dB | 2,740 | 3,618 | +32.1 % (± 17.5 %) | 7 / 5 |
+| NVIS preset, receive SSB filter, 35 dB | 14,708 | 15,538 | +5.6 % (± 5.9 %) | 7 / 5 |
+
+Nothing is lost on real noise (the 13 dB rows' first 12 seeds read −2.3 % and −1.1 %, at a VM load of 11-16; 12 more
+seeds at a lower load read +0.5 % and −0.1 %). The NVIS fading with real noise gains a little, within the spread,
+in the direction `GQTOR_REM_MISS` measures on fades. With the receive filter, NVIS 10 dB is a dead link either way
+(3 % of the text). **The +161 % at NVIS 10 dB is a result on the simulator's single-sample white impulses, which no
+recording shows**; on the noise recorded so far, 2.8.0 is as good as 2.7.1 and no better. Lightning static has not
+been recorded yet; that is the case it was built for.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

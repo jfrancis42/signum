@@ -3,6 +3,27 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Changed
+
+- **2.8.0 measured on real band noise.** The owner's four recordings of heavy local noise (80, 40, 20 and 10 m,
+  New Mexico) are close to Gaussian, with no impulses, unlike the simulator's impulsive presets. Against 2.7.1's
+  behaviour, with each recording as the only noise, 12-24 paired seeds: every case within its spread (−1.2 % to
+  +4.6 %); NVIS fading with the 80 m recording +14 % ± 10 % at 10 dB, +6 % ± 7 % at 16 dB. 2.8.0's large NVIS gain
+  is a result on the simulator's single-sample impulses. See [GQTor](gqtor.md), "Real band noise".
+- **Simulator: `--noise-start seed|S`** chooses where each receiver starts in a `--noise-file` recording. Until now
+  every seed heard the same stretch from the same point, so paired seeds were repeats of one noise; `seed` draws a
+  start from `--seed`.
+
+### Fixed
+
+- **Simulator: `--preset clean` with any channel override** (`--cw`, `--no-cw`, `--doppler`, ...) silently added
+  impulsive static (2 % of the samples at 20 dB over the floor, the channel library's default). The clean preset is
+  now clean; `--qrn` still adds static on purpose.
+- **Simulator: `--noise-file` with `--snr`** kept the synthetic noise floor under the recording; it now replaces it,
+  as with `--pep-snr` and as the help says.
+
 ## 2.8.0 (2026-12-18)
 
 ### Changed

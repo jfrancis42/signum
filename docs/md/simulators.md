@@ -93,8 +93,9 @@ signum-simplex start --preset residential --sim-args "--no-multipath"   # its no
 | `--rel-noise` | the old noise floor, set against each block's own received power: it follows a fade (a flat fade never lowers the S/N) and drops away between transmissions. The default since 2026-12-06 is a fixed floor (see below) |
 | `--ssb LO,HI` | each receiver's SSB filter, 4th order (e.g. `300,2700`) (any build) |
 | `--agc fast\|slow` | each receiver's AGC: ~1.5 ms attack, 100 ms or 500 ms decay (any build) |
-| `--noise-file F` | real recorded band noise at each receiver, looped (the two receivers start at different points): a WAV (16/24/32-bit PCM or float, any sample rate, the first channel; resampled) or raw 16-bit little-endian mono at the simulator's rate (9600 Hz). **Alone, it replaces the synthetic noise floor** and is set to the `--pep-snr` (or `--snr`) level, on the same fixed reference |
+| `--noise-file F` | real recorded band noise at each receiver, looped (the two receivers start at different points): a WAV (16/24/32-bit PCM or float, any sample rate, the first channel; resampled) or raw 16-bit little-endian mono at the simulator's rate (9600 Hz). **Alone, it replaces the synthetic noise floor** (and the preset's impulses; its fading, carriers and comb stay) and is set to the `--pep-snr` (or `--snr`) level, on the same fixed reference. Until 2026-12-18 `--snr` kept the synthetic floor under the recording; `--pep-snr` was always right |
 | `--noise-snr dB` | keep the synthetic floor and add the recording on top, at this S/N in 3 kHz |
+| `--noise-start seed\|S` | where in the recording each receiver starts. `seed`: a point drawn from `--seed` for each receiver, so paired seeds hear different stretches (use it for A/B runs: by default every seed hears the same noise from the same point). A number: A starts S seconds in, B half the file later. Default: A at 0, B half the file later (2026-12-18) |
 
 ### Real-radio behaviour (2026-12-10)
 
@@ -271,6 +272,20 @@ link sitting at a rung boundary where half a dB moves it; P3, at its top level t
 was unchanged (34,100). No mitigation switched itself on (no lines found, no static
 blanked). An afternoon band with no storms and no power-line noise: recordings with
 static crashes or a comb are still needed to check those features against real noise.
+**New Mexico, 2026-12-13 (3590, 7103, 14100, 28120 kHz, 150 s each, IC-7300 USB 3 kHz,
+AGC MID, NB off; heavy local noise, S9+3 on 80 m, thought to be Christmas lights).**
+Loud, but not impulsive: after a 300-2700 Hz filter, kurtosis 3.05-3.71, no envelope
+excursion more than 15 dB over the median on any band in 150 s (the highest 11-14 dB,
+what Gaussian noise of that length reaches), the power steady within ±0.3 dB a second.
+80 m's envelope is modulated at 120 Hz and its harmonics, but weakly (0.4 dB folded);
+every band has two steady carriers 1000 Hz apart, ~16 dB under the noise power. The
+simulator's impulsive presets look nothing like this: through the same filter NVIS has
+kurtosis 6-12, 140-210 excursions a second more than 15 dB over the median, and its
+impulses add 13-18 dB of in-band power over the floor its S/N names; noisy urban and
+residential are similar. These recordings are the clean preset's Gaussian floor, which is
+what they should be played as (`--noise-file`, `--noise-start seed`). Lightning static has
+still not been recorded. What GQTor does on them: [GQTor](gqtor.md), "Real band noise".
+
 A noisy time of day (local power-line noise, static from distant storms) is the
 useful case. Several recordings from different bands and times are better than
 one long one.

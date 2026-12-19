@@ -577,8 +577,12 @@ affiliated with or supported by him.
   2.8.0 the receiver's burst start/end tests are no longer fooled by
   impulses, so acks arrive on time: NVIS +161 % at 10 dB and +134 % at
   25 dB, noisy urban +34 % (smaller gains, +49 % and +11 % on NVIS, when
-  the simulator filters the static like an SSB receiver). Work
-  continues.
+  the simulator filters the static like an SSB receiver). The owner's
+  recordings of heavy local noise on 80, 40, 20 and 10 m (New Mexico,
+  2026-12) turned out loud but not impulsive, like plain Gaussian noise;
+  on them 2.8.0 moves the same as 2.7.1. So that gain applies to
+  impulsive static such as lightning, and how closely the simulator's
+  impulses match real lightning is still unmeasured. Work continues.
 - **An idle GQTor station on a noisy band still uses more CPU than on a
   quiet one.** In the simulator, two stations listening for GQTor calls on
   noisy-urban, NVIS or residential static used 1.5–1.7 cores of a

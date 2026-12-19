@@ -187,7 +187,10 @@ public:
 		if (m.carriers < 8 || m.bits > clip_top_bits()) return 0.0;
 		// GQTOR_CLIP16=<dB> (radio model, 2026-12-15; both ends): SL8 (16-QAM rate 1/2) clipped at dB instead of 6 (A/B; SL9 lost)
 		static const double c16 = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIP16"); return e ? std::atof(e) : 0.0; }();
-		return m.bits <= 2 ? 3.5 : m.bits <= 4 ? (c16 > 0 && m.rate <= 0.5 ? c16 : 6.0) : 8.0;
+		// GQTOR_CLIP_LO=<dB> (hiSL 2026-12-19; both ends): the BPSK/QPSK rungs SL5-SL7b clipped at dB instead of 3.5.
+		// Single blocks at a fixed peak, 90 % points: at 4.5 dB SL6 0.6 dB lower, SL5/SL7/SL7b 0.15-0.2 dB lower.
+		static const double clo = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIP_LO"); return e ? std::atof(e) : 0.0; }();
+		return m.bits <= 2 ? (clo > 0 ? clo : 3.5) : m.bits <= 4 ? (c16 > 0 && m.rate <= 0.5 ? c16 : 6.0) : 8.0;
 	}
 
 	// A rung's block length in samples, without encoding one (Phy::block_len). Same value as encode(...).size().

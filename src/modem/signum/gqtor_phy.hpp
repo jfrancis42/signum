@@ -540,7 +540,7 @@ struct Phy {
 	// prefix. Returns the peak over the floor (how clearly there is a channel at all).
 	// outside (when not null): the share of the profile's power over its floor that no window of win_ms holds, at the
 	// best placement: how much of the channel a prefix that long leaves out (GQTOR_LONGCP; ~0 for paths within it).
-	static bool arc_win() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_ARC_WIN"); return e && std::atoi(e) != 0; }(); return v; }
+	static int arc_win() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_ARC_WIN"); return e ? std::atoi(e) : 0; }(); return v; }
 	static double delay_arc(const std::vector<std::vector<cd>> &zp, double &tc, double &T, double dfac = 6.0, double tmin = 1.0, double tmarg = 0.5,
 	                        double *outside = nullptr, double win_ms = 2.75)
 	{
@@ -552,7 +552,10 @@ struct Phy {
 		// could). On SL11's 20 carriers the kernel's zeros fall exactly on the 0.25 ms grid: the floor was ~0, every
 		// point counted, T = 9 ms and a random centre, and GQTOR_TCENTER moved the window by a whole prefix. SL11 then
 		// decoded LESS as the S/N rose (AWGN: 88 % of blocks at 25.9 dB PEP, 38 % at 27.9, none at 30-60).
-		const bool wn = arc_win();
+		// GQTOR_ARC_WIN=2: the floor rule alone, no taper. Only a profile whose floor reads more than 30 dB under its peak
+		// changes: SL11's from ~20 dB S/N, the 22-carrier rungs' only well above their thresholds (SL10 at 40 dB: one
+		// path read 4 ms instead of 6).
+		const bool wn = arc_win() == 1, fclamp = arc_win() != 0;
 		std::vector<double> E(NG, 0.0);
 		for (int g = 0; g < NG; g++) {
 			const double tau = g * dtau * 1e-3;
@@ -561,7 +564,7 @@ struct Phy {
 				E[size_t(g)] += std::norm(a); }
 		}
 		std::vector<double> srt = E; std::sort(srt.begin(), srt.end());
-		const double fl = std::max(wn ? srt[NG - 1] * 1e-3 : 0.0, std::max(srt[NG / 5], 1e-30));
+		const double fl = std::max(fclamp ? srt[NG - 1] * 1e-3 : 0.0, std::max(srt[NG / 5], 1e-30));
 		if (outside) {
 			const int nw = std::max(1, int(std::lround(win_ms / dtau)) + 1);
 			double tot = 0, bw = 0;

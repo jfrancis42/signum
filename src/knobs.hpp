@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 479 entries, sorted by name.
+// 484 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -48,7 +48,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_ADLOG", Type::Flag, Cat::Debug, "off", "log [adlog] lines for rung-adaptation oracle analysis"},
 	{"GQTOR_ANCHOR_FW", Type::Double, Cat::Tune, "2.4", "M-FSK anchor filter width (clamped >=0); used only with GQTOR_MFSK_ANCHOR=1"},
 	{"GQTOR_ANS_REPEAT", Type::Int, Cat::Tune, "0", "[undecided] direct call: repeated ANSWERs in the caller's next CALL slots at an M-FSK call rung (0 = none; A/B 2026-12-13)"},
-	{"GQTOR_ARC_WIN", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the delay profile (GQTOR_TCENTER, the CE window, LONGCP) from Hann-tapered pilots, its floor at most 30 dB under the peak: no sidelobes taken for paths at high S/N (SL11 lost blocks as the S/N rose) (hiSL 2026-12-19)"},
+	{"GQTOR_ARC_WIN", Type::Int, Cat::Tune, "0 (off)", "[undecided] delay profile (GQTOR_TCENTER, the CE window, LONGCP): 2 = its floor kept within 30 dB of the peak (SL11 lost blocks as the S/N rose); 1 = that and Hann-tapered pilots (hiSL 2026-12-19)"},
 	{"GQTOR_BEACON", Type::String, Cat::Test, "unset", "text to beacon with in link-less GQTor bring-up mode (starts GQTor TX)"},
 	{"GQTOR_BLANK", Type::Int, Cat::Tune, "2", "static suppressor: 2 the soft suppressor (default), 3 the old detected hard blanker, 0 none"},
 	{"GQTOR_BLKDBG", Type::Flag, Cat::Debug, "off", "print per-block decode results ([blk] lines) to stderr"},
@@ -87,6 +87,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CLIP16", Type::Double, Cat::Tune, "0 (the level's own clip)", "[undecided] SL8 transmit clip level in dB (5 = crest-factor reduction A/B; off by default)"},
 	{"GQTOR_CLIPHI", Type::Double, Cat::Tune, "0.0", "[undecided] extra clip dB on high rungs SL10..SL14 (both ends must agree; hiphy A/B)"},
 	{"GQTOR_CLIP_BITS", Type::Int, Cat::Tune, "4", "bits for the clipping side information"},
+	{"GQTOR_CLIP_LO", Type::Double, Cat::Tune, "0 (3.5 dB)", "[undecided] clip level in dB of the BPSK/QPSK rungs SL5-SL7b (both ends must agree; hiSL 2026-12-19)"},
 	{"GQTOR_CNC", Type::Int, Cat::Tune, "0", "[undecided] clipping-noise cancellation in the OFDM receiver (0 off; hiphy A/B)"},
 	{"GQTOR_CNC_GATE", Type::Double, Cat::Tune, "0.35", "only run CNC when the failed-check share is under this"},
 	{"GQTOR_CNC_MINBITS", Type::Int, Cat::Tune, "0", "minimum bits for the cancel-and-retry decode (0 = no minimum)"},

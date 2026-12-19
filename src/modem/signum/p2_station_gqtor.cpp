@@ -1231,6 +1231,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 	at = gqtor_tx_push(std::move(tb));
 	gqtor_last_sent_ = at;
 	gqtor_tx_at_ = at;
+	gqtor_nak_owed_ = false;   // (GQTOR_TURN) this burst carries our ack and advice
 	if ((gp_on() || gqtor_ctrl_on()) && !sendf.empty() && txid == gqtor_mode_) {   // GQTOR_GOODPUT / GQTOR_CTRL: this data burst's frames, counted at its reply
 		gqtor_gp_eval(true, true);                               // (an earlier burst not yet counted: what is acked by now)
 		gqtor_gp_frames_.clear();
@@ -1435,6 +1436,81 @@ int64_t P2Station::gqtor_unread_chirp()
 	double best = 0; long off = -1;
 	signum::gqtor::chirp_search(b, tmpl, te, pre, long(len) - pre - 1, best, off);
 	return off >= 0 && best >= signum::gqtor::chirp_min() ? from + int64_t(off) : -1;
+}
+
+// GQTOR_TURN (2026-12-18): the late NAK's turn. After each burst the peer listens for its reply for at least the reply
+// timer it computes in gqtor_arq_tx: the reply burst it expects (a preamble and a block at least as long as the
+// shortest agreed one, dense pilots counted) plus 1.2 s for the link's lead, 2.2 s for the other end (exactly one end
+// leads, so the peer leads when we do not), then a random back-off and carrier sense. Inside that
+// window it never keys on its own; after it, it may key at any moment. A late NAK is decided when a look at the
+// peer's second undecodable burst finishes, which under static is seconds after that burst ended (the look waits for
+// the burst's end, then decodes up to ~12 s of audio, 1-4 s of CPU on a loaded machine): it then keyed inside the
+// peer's back-off or the end of a carrier-sense hold, and now and then on top of its retransmit (both keyed within
+// ~0.15 s, too close for either to hear the other). Both ends can compute the window from the end of the peer's burst,
+// so the late NAK keys only inside it; decided after it closed, it is owed to the window after the peer's next burst
+// (its retransmit), keyed there when the look at that burst has not answered by the window's end.
+// The window less a margin: our key-up latency (0.08 s) plus the peer's carrier-sense window (0.1 s) plus slack.
+int64_t P2Station::gqtor_turn_window()
+{
+	int body = 0;
+	auto take = [&](int id) {   // a rung the peer can send at (not the short ack: its timer is sized by rungs)
+		const int b = id > 0 && id != signum::gqtor::kAckId && signum::gqtor::mode(id) ? gqtor_fr_.frame_body_max(id) : 0;
+		if (b > 0 && (body == 0 || b < body)) body = b; };
+	for (int id : gqtor_agreed_) take(id);
+	take(gqtor_mode_);
+	return int64_t(gqtor_fr_.pre_max()) + int64_t(body) + samples(gqtor_tx_lead_ ? 2.2 : 1.2) - samples(0.35);
+}
+
+// Where the last loud stretch of [from, n_) ends (25 ms chunks, the robust power when GQTOR_RPOW is on): the end of
+// the peer's burst as heard, when a look is launched at it. Loud = 8 chunks in a row (0.2 s) 2 dB over the floor: a
+// single chunk 1.3 dB over it (the first try) was met by static seconds after a burst on NVIS 10 dB and put the end
+// 2.9 s late, which keyed a late NAK onto the retransmit. -1: nothing loud (or no floor yet).
+int64_t P2Station::gqtor_burst_tail_end(int64_t from, int64_t to, double floor_p)
+{
+	if (floor_p <= 0 || to - from > int64_t(kRing) - samples(1.0)) return -1;
+	constexpr int64_t ck = 240;
+	constexpr int run_need = 8;
+	int run = 0;
+	int64_t run_end = -1;
+	for (int64_t c = to - ck; c >= from; c -= ck) {
+		double e = 0;
+		if (gq_rpow_on()) e = gqtor_pow(c, c + ck);
+		else { for (int64_t i = c; i < c + ck; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; } e /= double(ck); }
+		if (e > 1.585 * floor_p) {
+			if (run++ == 0) run_end = c + ck;
+			if (run >= run_need) return run_end;
+		} else run = 0;
+	}
+	return -1;
+}
+
+// The end of the burst the last look was launched at, found when first asked (only a late NAK asks: no cost per look).
+int64_t P2Station::gqtor_turn_end()
+{
+	if (gqtor_turn_end_ == -2) {
+		gqtor_turn_end_ = n_ - gqtor_turn_from_ < int64_t(kRing) - samples(1.0) ? gqtor_burst_tail_end(gqtor_turn_from_, gqtor_turn_to_, gqtor_turn_floor_) : -1;
+		static const bool rxdbg_t = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
+		if (rxdbg_t && gqtor_turn_end_ >= 0) log("[gqtor] rxdbg: turn end " + std::to_string(double(gqtor_turn_end_) / cfg_.fs) + " s");
+	}
+	return gqtor_turn_end_;
+}
+
+// Key the late NAK now if the peer's reply window (after the burst gqtor_turn_end_ marks) is still open; otherwise it
+// stays owed. Carrier sense still applies (a false burst end), re-checked every 0.1 s while the window lasts.
+void P2Station::gqtor_turn_key(int gen)
+{
+	if (gen != gqtor_turn_gen_ || !gqtor_nak_owed_ || !gqtor_conn_ || !gqtor_active_ || gqtor_on_air()) return;
+	const int64_t te = gqtor_turn_end();
+	const int64_t dl = te >= 0 ? te + gqtor_turn_window() : -1;
+	if (dl < 0 || n_ + samples(0.08) > dl) return;
+	if (gqtor_channel_busy()) {
+		if (n_ + samples(0.18) <= dl) schedule(n_ + samples(0.1), EV_GQTOR_TX, -21, gen);
+		return;
+	}
+	log("[gqtor] turn: late NAK keyed " + std::to_string(double(n_ - gqtor_turn_end_) / cfg_.fs).substr(0, 4) + " s after the peer's burst ended (its reply window: " + std::to_string(double(gqtor_turn_window()) / cfg_.fs).substr(0, 4) + " s)");
+	gqtor_nak_owed_ = false;
+	gqtor_cs_defer_ = 0;
+	gqtor_arq_tx(n_ + samples(0.08));
 }
 
 // GQTOR_FRESH (2026-12-14): the reply timer waits only for a look that may hold the peer's answer. Under heavy static,
@@ -2057,6 +2133,28 @@ void P2Station::gqtor_rx_poll()
 		const bool first_reply = first_reply_on && any && !gqtor_tx_lead_ && !gqtor_rx_first_done_;
 		if (any) gqtor_rx_first_done_ = true;
 		bool reply = gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || first_reply || gqtor_force_reply_ || late_nak);
+		// GQTOR_TURN: a reply for no reason but the late NAK keys only inside the peer's reply window (gqtor_turn_window);
+		// decided after it, it is owed to the next one. Anything decoded answers in the usual way.
+		if (gq_turn_on()) {
+			if (any) gqtor_nak_owed_ = false;
+			const bool other = gqtor_conn_ && ((any && (delivered || gqtor_rx_data_seen_ || gqtor_have_tx() || !gqtor_peer_estab_)) || first_reply || gqtor_force_reply_);
+			if (late_nak && !other) {
+				reply = false;
+				const bool was = gqtor_nak_owed_;
+				gqtor_nak_owed_ = true;
+				if (!was) gqtor_nak_owed_at_ = n_;
+				const int64_t te = gqtor_turn_end();
+				const int64_t dl = te >= 0 ? te + gqtor_turn_window() : -1;
+				if ((dl < 0 && !gqtor_look_capped_) || (was && n_ - gqtor_nak_owed_at_ > samples(15.0))) {
+					// No burst end to time it from (a burst we cannot hear above the floor), or owed 15 s without a window
+					// this receiver could meet (it runs that far behind): the late NAK goes now, as without the turn.
+					log(std::string("[gqtor] turn: late NAK sent without a window (") + (dl < 0 ? "no burst end heard" : "owed 15 s") + ")");
+					reply = true;
+				} else if (dl >= 0 && n_ + samples(0.08) <= dl) gqtor_turn_key(gqtor_turn_gen_);
+				else if (!was) log("[gqtor] turn: late NAK decided " + (te >= 0 ? std::to_string(double(n_ - te) / cfg_.fs).substr(0, 4) + " s after the peer's burst ended" : std::string("on a look at the capture cap"))
+				                   + ", after its reply window (" + std::to_string(double(gqtor_turn_window()) / cfg_.fs).substr(0, 4) + " s): owed to the window after its next burst");
+			}
+		}
 		// Multi-block bursts at the M-FSK floor (GQTOR_MF_WINDOW = W_mf > 1): the peer may send up to W_mf blocks back
 		// to back, and below 0 dB we cannot hear its burst end. After a data block carrying the rung's FULL payload more
 		// may follow, so hold the reply until the next block slot has passed (the block's end + one block + a look and
@@ -2356,6 +2454,15 @@ void P2Station::gqtor_rx_poll()
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			gqtor_poll_launch_ = !burst_done && fsk_len > 0; gqtor_snap_len_ = cnt;
 			gqtor_look_capped_ = !burst_done && fsk_len == 0;
+			// GQTOR_TURN: the end of the peer's burst this look was launched at opens its reply window (a look at the cap:
+			// the burst may still be on, no window). An owed late NAK goes at the window's end unless this look answers first.
+			if (gq_turn_on()) {
+				++gqtor_turn_gen_;
+				gqtor_turn_end_ = burst_done ? -2 : -1;   // -2: found when first asked (gqtor_turn_end)
+				gqtor_turn_from_ = from; gqtor_turn_to_ = n_; gqtor_turn_floor_ = floor_p;
+				if (gqtor_nak_owed_ && gqtor_turn_end() >= 0)
+					schedule(std::max(n_, gqtor_turn_end_ + gqtor_turn_window() - samples(0.3)), EV_GQTOR_TX, -21, gqtor_turn_gen_);
+			}
 			static const bool rxdbg2 = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 			gqtor_dbg_launch_n_ = n_;
 			if (rxdbg2) log("[gqtor] rxdbg: launch from " + std::to_string(double(from) / cfg_.fs) + " s, " + std::to_string(double(cnt) / cfg_.fs) + " s of audio, " + (burst_done ? "tail quiet" : "cap") + ", window " + std::to_string(win) + ", floor " + std::to_string(gqtor_dbg_floor_) + " pall " + std::to_string(gqtor_dbg_pall_) + " ptail " + std::to_string(gqtor_dbg_ptail_));

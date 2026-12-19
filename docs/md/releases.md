@@ -5,6 +5,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+### Added
+
+- **GQTor: `GQTOR_TURN` (off), a turn schedule for the late NAK.** Measured again on 2.8.0 (simulator, 16 paired
+  seeds): 2.8.0 halved the late NAKs under static, and with them the late-NAK collisions with the sender's
+  retransmit (0.14 → 0.06 a link). About 1 late NAK in 6 still collides, at about 11 s each. None of this happens on
+  a clean channel. The cause is two clocks: the sender keys on its reply timer, while the receiver keys when a slow
+  look finishes decoding. `GQTOR_TURN=1` keys the late NAK only inside the stretch after the sender's burst in which
+  its own schedule keeps it listening; a NAK decided later is owed to the window after the sender's next burst.
+  None of its NAKs collided. Usually, though, a later decode replaced the withheld NAK, and that decode's ack raced
+  the retransmit the same way, so collisions and throughput did not change outside the spread. It is left off. Details:
+  gqtor.md "The late NAK and the retransmit: one turn schedule".
+
 ### Changed
 
 - **2.8.0 measured on real band noise.** The owner's four recordings of heavy local noise (80, 40, 20 and 10 m,

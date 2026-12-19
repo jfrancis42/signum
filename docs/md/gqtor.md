@@ -2579,6 +2579,93 @@ minute, with a block S/N of 5-7 dB: the 18 dB of impulse energy is now noise), a
 NVIS 10 dB 430 → 639 (+48.7 % ± 21.5 %, 9 / 3), NVIS 25 dB 2,537 → 2,805 (+10.6 % ± 15.5 %, 5 / 7). How real static
 looks after a real radio's filter, noise blanker and AGC decides which of the two the air resembles; not measured.
 
+### The late NAK and the retransmit: one turn schedule (2026-12-18/19, simulator; `GQTOR_TURN`, off)
+
+**What 2.8.0 did to the late NAK.** Simulator, 16 paired seeds per channel, 2.8.0 against `GQTOR_RPOW=0
+GQTOR_REM_MISS=0`, every keying change in simplex-sim's timeline. A collision means the NAK's burst overlapped any
+keyed stretch of the sender.
+
+| | 2.8.0 | RPOW=0 REM_MISS=0 |
+|---|---|---|
+| late NAKs, 64 links of static (residential, NVIS 25, noisy urban, NVIS 10) | 25 | 57 |
+| NAK bursts that collided (incl. ones a late decode replaced) | 4 | 9 |
+| per late NAK | 16 % | 16 % |
+| clean 14 dB, 16 links | 0 late NAKs | 0 late NAKs |
+
+2.8.0's burst-end tests halved the late NAKs, and with them the collisions per link (0.14 → 0.06). The share of late
+NAKs that collide did not move. A collided NAK delayed the sender's next decode of anything from the receiver by a
+median 13.2 s, against 2.1 s when it did not collide, so about 11 s each. That comes to about 0.3 % of the link time
+on these channels, too little to show in characters a minute.
+
+**Why it collides.** Two unrelated clocks decide the two key-ups:
+
+- The sender keys its retransmit from a schedule: its burst's end, plus the reply it expects (a preamble and a
+  block), plus 1.2 s (the link's lead) or 2.2 s, plus a random 0-1.5 s back-off, then carrier sense.
+- The receiver keys the late NAK when a look finishes decoding. Under static that look covers 10-20 s of audio and
+  takes seconds of CPU, so the decision lands 1.5-11 s after the burst ended.
+
+All four 2.8.0 collisions were the same race. The NAK keyed 3.5-3.9 s after the sender's burst ended, inside the
+sender's back-off, and the sender's own timer had keyed 0.03-0.13 s earlier. Neither end heard the other. No timer on
+one side can fix this, which is why the 2.4.0 sender guard and the 2026-12-11 hold both failed.
+
+**The rule (`GQTOR_TURN=1`).** Both ends can compute when the sender is sure to be listening. After its burst ends
+at E, the sender does not key before E + `pre_max` + the longest block of the slowest agreed rung + 1.2 s or
+2.2 s. Exactly one end leads, so the receiver knows which margin applies.
+
+- The receiver takes E from the audio of the look launched at that burst. E is the end of the last 0.2 s stretch
+  that stands 2 dB over the floor. The first try used a single 25 ms chunk 1.3 dB over the floor; static after a
+  burst met that test, put E 2.9 s late, and keyed a NAK onto the retransmit.
+- The late NAK keys only inside [E, window − 0.35 s]. Carrier sense is re-checked every 0.1 s while the window
+  lasts.
+- A late NAK decided after the window is **owed**. It is keyed 0.3 s before the window after the sender's next
+  burst closes, unless the look at that burst answers first (a decode replies in the usual way and clears it).
+- Fallbacks: a burst with no stretch over the floor, or a NAK owed for 15 s, is sent at once, as without the
+  switch.
+- Nothing else changes: acks, data, first replies.
+
+Over 16,616 estimates, E landed a median 8 ms after the sender's real key-down (10th percentile −0.78 s, 90th
++0.03 s). An early E only shortens the window.
+
+**Measured, 16 paired seeds per channel (two runs on noisy urban, NVIS 10 dB, clean 25 dB and the bench radios).**
+Late-NAK accounting over the 96 static links per arm:
+
+| | off | `GQTOR_TURN=1` |
+|---|---|---|
+| late NAKs decided | 57 | 61 |
+| NAK bursts sent | 48 | 20 |
+| replaced by a reply to a later decode | 7 | 31 |
+| NAK bursts that collided | 3 (1 the race, 2 keyed 5 s into a burst carrier sense missed) | **0** |
+| replacing replies that collided | 0 | 4 (2 the race, 2 a reply that carrier sense held 10 s and then sent) |
+| every collision of the link, any cause | 145 | 128 |
+
+Characters a minute, `GQTOR_TURN=1` against off:
+
+| channel | change ± se | better / worse |
+|---|---|---|
+| clean 14 dB | +0.4 % (± 0.8 %) | 9 / 7 |
+| clean 25 dB (two runs) | −4.5 % (± 2.7 %), −1.8 % (± 2.7 %) | 4 / 12, 6 / 10 |
+| clean 30 dB, the bench's radios (two runs) | −0.6 % (± 2.6 %), −0.9 % (± 2.4 %) | 9 / 7, 7 / 9 |
+| residential 25 dB | −1.5 % (± 5.5 %) | 8 / 8 |
+| NVIS 25 dB | −0.6 % (± 5.0 %) | 7 / 9 |
+| noisy urban 25 dB (two runs) | +8.9 % (± 8.0 %), +6.2 % (± 10.2 %) | 10 / 6, 10 / 6 |
+| NVIS 10 dB (two runs) | +16.0 % (± 14.9 %), −8.3 % (± 17.7 %) | 11 / 5, 9 / 7 |
+
+No clean or bench link decided a late NAK, so the switch never acted there; those rows show the simulator's spread.
+
+**Why it is off.** The switch removes what it targets: every late NAK it keyed went 0.1-1.15 s after the burst's
+end, inside the window, and none collided. The collisions themselves were not removed, though. A withheld NAK is
+usually overtaken by a decode of the same burst (31 of 61), and that decode's ack is decided by the same CPU-timed
+look, so it races the retransmit in exactly the same way (2 of the 4). Putting those acks on the turn schedule too
+would mean holding an ack the sender needs until after a retransmit it could have skipped. That costs a burst
+almost every time, to save an 11 s collision about one time in seven, so it was not tried. Throughput shows no
+change outside the spread on any channel.
+
+The real fix would be a receiver that decides inside the window: a look that keeps up with the air under static,
+which is CPU, not timing. The remaining collisions under static are mostly ordinary acks keyed in the last 0.1-1.7 s
+of the sender's burst (noisy urban: 23 of 29 in 16 links on 2.8.0). In the one traced case, the burst's
+blocks-to-come count is capped at 7, so the REM hold ended two blocks early on an 11-frame burst. That is a
+separate issue and is not changed here.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

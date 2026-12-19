@@ -553,11 +553,16 @@ affiliated with or supported by him.
   and now and then it keys within about 0.15 s of the sender's
   retransmit, too close for listen-before-talk; that exchange is lost.
   Since 2.4.0 this no longer happens on a clean channel (no late NAK at
-  all in 43 simulated links at 14 dB). Under heavy static about 1 late
-  NAK in 14 still collides (about 1 link in 10); it costs a few
-  seconds, not the 25 s watchdog. Neither holding the NAK nor
-  making the sender wait for it measurably helps,
-  so neither is on.
+  all in 43 simulated links at 14 dB, none in 2.8.0's 16). Under heavy
+  static 2.8.0 halved it: about 1 collision in 16 links (simulator,
+  64 links of static), at about 11 s each. The cause is that the
+  receiver decides the NAK when a slow decode finishes, not on the
+  sender's schedule. `GQTOR_TURN=1` keys the late NAK only while the
+  sender is sure to be listening. None of its NAKs collided, but a
+  later decode's ack often takes the NAK's place and races the same
+  way, so collisions and throughput are unchanged and it is off.
+  Neither holding the NAK nor making the sender wait for it helps
+  either.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
   still moves only part of a 60,000-character text in 200 s, although
   2.3.0 moves about twice what 2.2.0 did. 2.5.0's receiver no

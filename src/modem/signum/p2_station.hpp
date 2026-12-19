@@ -495,6 +495,20 @@ public:
 	bool gqtor_rem_hold_logged_ = false;
 	int64_t gqtor_chirp_hold_at_ = -1;         // GQTOR_CHIRP_HOLD: a reply held for a chirp in audio not yet looked at (that chirp)
 	int64_t gqtor_chirp_hold_since_ = 0;       // when that hold began
+	// GQTOR_TURN (2026-12-18): the late NAK keys only inside the peer's reply window, the stretch after its burst in which
+	// its own schedule keeps it listening (gqtor_turn_window); decided later, it is owed to the window after the peer's
+	// next burst (gqtor_turn_key, EV_GQTOR_TX ref -21).
+	int64_t gqtor_turn_end_ = -1;              // the end of the peer's burst the look in flight (or last finished) was launched at; -1: unknown (a capped look); -2: not yet found
+	int64_t gqtor_turn_from_ = 0, gqtor_turn_to_ = 0;   // that look's audio, where gqtor_turn_end() looks for the end
+	double gqtor_turn_floor_ = 0;
+	int64_t gqtor_turn_end();                  // gqtor_turn_end_, found on first use
+	bool gqtor_nak_owed_ = false;              // a late NAK decided after the peer's reply window had closed
+	int64_t gqtor_nak_owed_at_ = -1;           // when it was first owed (owed 15 s: sent without a window)
+	int gqtor_turn_gen_ = 0;                   // the reply window a -21 event belongs to (stale events ignored)
+	static int gq_turn_on() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_TURN"); return e ? std::atoi(e) : 0; }(); return v; }
+	int64_t gqtor_turn_window();               // how long after the end of its burst the peer is surely still listening, less a margin
+	int64_t gqtor_burst_tail_end(int64_t from, int64_t to, double floor_p);   // where the last loud stretch of audio in [from, to) ends
+	void gqtor_turn_key(int gen);              // key the owed/decided late NAK if still inside the peer's reply window
 	int64_t gqtor_looked_to_ = 0;              // the end of the last finished look's window (raw_ index)
 	bool gqtor_look_empty_ = false;            // that look decoded no block (GQTOR_LOOK_STEP)
 	int64_t gqtor_unread_chirp();              // the peer's chirp in the audio not yet looked at (raw_ index), -1 if none

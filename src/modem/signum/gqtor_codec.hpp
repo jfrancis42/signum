@@ -225,8 +225,11 @@ public:
 		static const double c16 = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIP16"); return e ? std::atof(e) : 0.0; }();
 		// GQTOR_CLIP_LO=<dB> (hiSL 2026-12-19; both ends): the BPSK/QPSK rungs SL5-SL7b clipped at dB instead of 3.5.
 		// Single blocks at a fixed peak, 90 % points: at 4.5 dB SL6 0.6 dB lower, SL5/SL7/SL7b 0.15-0.2 dB lower.
+		// The short ACK (BPSK, rate 1/6) is not a data rung and keeps 3.5: at its far lower operating S/N the clipping
+		// noise is small against the channel's and the higher mean power wins (corpus replay 2026-12-20: ACKs clipped
+		// at 4.5 lost blocks on every channel, 0 better / 12 worse bursts over two corpora).
 		static const double clo = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIP_LO"); return e ? std::atof(e) : 0.0; }();
-		return m.bits <= 2 ? (clo > 0 ? clo : 3.5) : m.bits <= 4 ? (c16 > 0 && m.rate <= 0.5 ? c16 : 6.0) : 8.0;
+		return m.bits <= 2 ? (clo > 0 && m.id != kAckId ? clo : 3.5) : m.bits <= 4 ? (c16 > 0 && m.rate <= 0.5 ? c16 : 6.0) : 8.0;
 	}
 
 	// A rung's block length in samples, without encoding one (Phy::block_len). Same value as encode(...).size().

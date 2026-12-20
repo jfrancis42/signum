@@ -364,10 +364,15 @@ struct Phy {
 		return true;
 	}
 
-	// GQTOR_DDIMP: rounds of the decision-directed static estimate (decode1, the end; 0 = off); GQTOR_DDIMP_GATE: how near
-	// a failed block must have come (its worst codeword's share of failed checks under it).
-	static int ddimp_rounds() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DDIMP"); return e ? std::atoi(e) : 0; }(); return v; }
-	static double ddimp_gate() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_DDIMP_GATE"); return e ? std::atof(e) : 0.35; }(); return v; }
+	// GQTOR_DDIMP: rounds of the decision-directed static estimate (decode1, the end; 0 = off; 2 by default since
+	// 2026-12-20, corpus replay: wip/snr-results/replay2-2026-12-20.md); GQTOR_DDIMP_GATE: how near a failed block must
+	// have come (its worst codeword's share of failed checks under it). Default 0.35 with the flooding schedule, 0.30
+	// with the layered one (GQTOR_LDPC_LAYER, the default): a failed layered decode ends with fewer failed checks, so
+	// at 0.35 far more blocks counted as near. Corpus replay 2026-12-20 (DDIMP + layered against neither): decode
+	// time +33-39 % at 0.35, +12-13 % at 0.30 for nearly the same blocks (NVIS +218 against +222), ~0 % at 0.25 but
+	// NVIS only +159.
+	static int ddimp_rounds() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DDIMP"); return e ? std::atoi(e) : 2; }(); return v; }
+	static double ddimp_gate() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_DDIMP_GATE"); return e ? std::atof(e) : Ldpc::layered() ? 0.30 : 0.35; }(); return v; }
 	// Reconstruction demod of the rows the soft impulse suppressor touched (idea 1 of wip/snr-plan, 2026-12-07).
 	// soften_impulses scales a sample it thinks carries a crash toward zero. Inside one 96-sample body that is a
 	// window on the row, and a window spreads each carrier into the others: with p of the samples taken out every
@@ -540,7 +545,7 @@ struct Phy {
 	// prefix. Returns the peak over the floor (how clearly there is a channel at all).
 	// outside (when not null): the share of the profile's power over its floor that no window of win_ms holds, at the
 	// best placement: how much of the channel a prefix that long leaves out (GQTOR_LONGCP; ~0 for paths within it).
-	static int arc_win() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_ARC_WIN"); return e ? std::atoi(e) : -1; }(); return v; }
+	static int arc_win() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_ARC_WIN"); return e ? std::atoi(e) : 2; }(); return v; }
 	static double delay_arc(const std::vector<std::vector<cd>> &zp, double &tc, double &T, double dfac = 6.0, double tmin = 1.0, double tmarg = 0.5,
 	                        double *outside = nullptr, double win_ms = 2.75)
 	{
@@ -555,8 +560,9 @@ struct Phy {
 		// GQTOR_ARC_WIN=2: the floor rule alone, no taper. Only a profile whose floor reads more than 30 dB under its peak
 		// changes: SL11's from ~20 dB S/N, the 22-carrier rungs' only well above their thresholds (SL10 at 40 dB: one
 		// path read 4 ms instead of 6).
-		// Default (-1, 2026-12-19): the floor rule (=2) on the 20-carrier rows only (SL11), where the zero floor is a
-		// bug; every other rung unchanged, as =0.
+		// -1 (the default 2026-12-19 to 12-20): the floor rule (=2) on the 20-carrier rows only (SL11), where the zero
+		// floor is a bug; every other rung as =0. Default since 2026-12-20: 2 on every rung (corpus replays: SL13/SL14
+		// gained, nothing lost on any channel; wip/snr-results/replay2-2026-12-20.md).
 		const size_t nc0 = zp.empty() ? 0 : zp[0].size();
 		const bool wn = arc_win() == 1, fclamp = arc_win() > 0 || (arc_win() < 0 && nc0 == 20);
 		std::vector<double> E(NG, 0.0);
@@ -1106,7 +1112,8 @@ struct Phy {
 		// by how much of it the estimation noise alone would make (no real variation: nothing applied), and the block's
 		// mean data-row gain is taken out with it. Decoded first with the correction; if LDPC fails, the uncorrected
 		// rows are decoded as before (an extra decode only on a failure).
-		static const int ddrow = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW"); return e ? std::atoi(e) : 0; }();
+		// ON by default since 2026-12-20 (corpus replay: the bench radio model +0.9 dB; every linear channel unchanged).
+		static const int ddrow = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW"); return e ? std::atoi(e) : 1; }();
 		std::vector<std::vector<cd>> z_nodd;
 		auto dd_rows = [&]() -> bool {
 			if (!ddrow || G || nc < 8 || (hinterp && hgrid.size() != size_t(np))) return false;

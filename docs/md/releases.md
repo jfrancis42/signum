@@ -33,6 +33,22 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   Testing only: nothing changes unless `GQTOR_CORPUS` is set. Details: simulators.md "Decoder A/B on recorded
   bursts".
 
+### Changed
+
+- **GQTor: four receiver switches on by default (`GQTOR_DDIMP=2`, `GQTOR_LDPC_LAYER=1`, `GQTOR_ARC_WIN=2`,
+  `GQTOR_DDROW=1`).** Decided on recorded link bursts with the new codes (184 deterministic links, 25,735 decodes):
+  static found against a failed block's own decisions (`DDIMP`), the layered LDPC schedule, the delay-profile floor
+  rule on every level (it was SL11 only) and the per-row gain correction for real radios (`DDROW`). Together they
+  decode more blocks on every channel and fewer on none: NVIS ≈ +2.3 dB (126 bursts better, 0 worse), noisy urban
+  67/0, the bench radio model ≈ +1.5 dB (33/0), residential 13/0, clean 38/3. With the layered decoder, `DDIMP`'s
+  gate (`GQTOR_DDIMP_GATE`) is now 0.30 (0.35 with `GQTOR_LDPC_LAYER=0`): at 0.35 it re-decoded far more blocks for
+  nearly no more gain. Whole links (16-30 paired seeds a channel): bench radio model +15.6 % (15 of 16 better),
+  NVIS 25 dB +9.3 %, NVIS 10 dB +16 % ± 13, noisy urban +5.0 % ± 3.4, clean and residential level. Decode CPU
+  +12-24 %, more on static-heavy channels. Receiver only (`=0` restores each). Details: gqtor.md "Four receiver
+  switches on by default".
+- **GQTor: `GQTOR_CLIP_LO` no longer clips the ACK** (it lost ACK blocks on every channel). The switch stays off:
+  mixed on whole links (NVIS 10 dB and residential up, the bench radio model −2 %).
+
 ## 2.9.0 (2026-12-19)
 
 ### Added

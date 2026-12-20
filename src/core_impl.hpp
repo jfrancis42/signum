@@ -224,6 +224,7 @@ private:
 		if (sh_.peer.begun() || !st().link_up()) return;
 		bool record = false;
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+		crypto_.cfg.announce = sh_.peer.marker;      // plaintext compression is offered only with the marker on
 		record = crypto_.cfg.sends_record(st().link_plevel());   // encryption, verify, OTP or plaintext compression
 #endif
 		sh_.peer.begin(st().link_plevel(), record);

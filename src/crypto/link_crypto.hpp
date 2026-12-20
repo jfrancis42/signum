@@ -167,7 +167,8 @@ struct CryptoConfig {
 	Trust trust = Trust::TOFU;           // encryption's first-contact policy (--encryption-trust; default tofu, as before)
 	Trust vtrust = Trust::STORED;        // verify's (--verify-trust; default stored)
 	bool compress = true;                // offer zstd+en1 in the capability record (both must offer it; else records go raw)
-	bool compress_plain = false;         // ALSO compress WITHOUT encryption (Signum<->Signum plaintext). OFF by default: it makes every plain link exchange a cap record and briefly hold data for the handshake, and a non-Signum peer must time out to plain — so it is opt-in until that interop (esp. vs a reference modem) is validated and the wait shortened. When on, the js8/zstd+dict stack replaces native SCS on a plain Signum<->Signum link.
+	bool announce = true;                // the peer marker is on (PEERmark): plaintext compression's record names us as a Signum, so it is offered only then (set by the core at each link)
+	bool compress_plain = true;          // ALSO compress WITHOUT encryption (Signum<->Signum plaintext; on by default since 2.10.0). Every plain P2/P3 link exchanges a cap record; a peer that sends text and no record (a reference modem, an older Signum) gets plain text at once, a silent one after the wait. When on, the js8/zstd+dict stack replaces native SCS on a plain Signum<->Signum link.
 	bool pq = false;                     // encryption on: REQUIRE the hybrid post-quantum handshake (ML-KEM-768; --enable-pqc builds only). Both stations must, or the link ends (never a fallback to non-PQC)
 	std::string pad_dir;                 // OTP: the pads root (--pad-dir; default ~/.config/signum/pads), per-peer subdir
 	bool active() const { return on || verify || otp; }
@@ -284,7 +285,6 @@ private:
 
 	// ---- receive ----
 	void segment(const std::string &s, std::string &out);
-	void compress_fallback(const std::string &why);   // COMPRESS: the peer does not do it; plain from here, held text sent
 	void record_in(const std::string &body, double t);
 	std::string feature_line() const;
 	Bytes prologue() const
@@ -428,6 +428,8 @@ private:
 	size_t pre_chars_ = 0;                               // characters before the other station's record
 	double pend_t_ = 0;
 	double turn_t_ = -10;
+	bool gave_turn_ = false;             // turns() handed the sending direction over for the set-up (take it back at a fallback)
+	bool rx_framed_ = false;             // plaintext compression: the other station's 'FZ' arrived, its text is compressed from there
 	uint64_t tx_rec_ = 0, rx_rec_ = 0, tx_plain_ = 0, tx_comp_ = 0, tx_chars_ = 0, rx_plain_ = 0, tx_n_ = 0, rx_n_ = 0, rekey_every_ = 1u << 16;
 };
 

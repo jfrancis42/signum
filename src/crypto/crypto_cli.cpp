@@ -41,7 +41,7 @@ void crypto_usage(FILE *f)
 	    "  --encryption-pq on|off  encryption on: require post-quantum (hybrid X25519 + ML-KEM-768) key exchange\n"
 	    "                         (default off; only in a build made with ./configure --enable-pqc). Both stations\n"
 	    "                         must require it, or the link ends: never a fallback to non-post-quantum\n"
-	    "  --plaintext-compression on|off  compress a plain (unencrypted) Signum-to-Signum link too (ALPHA; default off)\n"
+	    "  --plaintext-compression on|off  compress a plain (unencrypted) Signum-to-Signum link too (default on)\n"
 	    "  --key-dir DIR          the encryption keys (default ~/.config/signum/keys); one Signum per\n"
 	    "                         directory (it is locked while Signum runs)\n"
 	    "  --keygen               make this station's key pair (if it has none), print the public key, exit\n"
@@ -118,7 +118,7 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 	c.cfg.sign = o.sign == "on";
 	c.cfg.wait_s = o.wait_s;
 	c.cfg.compress = o.compression == "on";
-	c.cfg.compress_plain = o.compression_plain == "on";
+	c.cfg.compress_plain = o.compression_plain != "off";
 	c.cfg.pq = o.pq == "on";
 	if (o.encryption == "on") {
 		if (upper(o.ack) != kAck) {

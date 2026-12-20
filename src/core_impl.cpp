@@ -155,7 +155,7 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 	gqtor_was_on_ = st().allow_gqtor();
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	// The encryption layer: a new link first, then the received text (decrypted, or held back), then an end.
-	for (const auto &e : ev) if (e.up) crypto_.link.link_up(e.call, st().master(), st().link_plevel(), t);
+	for (const auto &e : ev) if (e.up) { crypto_.cfg.announce = sh_.peer.marker; crypto_.link.link_up(e.call, st().master(), st().link_plevel(), t); }
 	{
 		std::vector<std::pair<size_t, std::string>> s2;
 		for (auto &x : si) s2.emplace_back(x.pos, std::move(x.body));

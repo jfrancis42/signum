@@ -9,7 +9,7 @@ namespace signum::crypto {
 
 bool CryptoConfig::plain_compress(int plevel) const
 {
-	return !active() && compress && compress_plain && plevel >= 2 && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS");
+	return !active() && compress && compress_plain && announce && plevel >= 2 && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS");
 }
 
 void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, double t)
@@ -20,15 +20,16 @@ void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, doubl
 		call_ = call; caller_ = caller; t0_ = t;
 		if (!cfg_.active()) {
 			// No encryption/verify/OTP. If compression is on and this is a P2/P3 link (needed to carry the cap
-			// record), set up plaintext COMPRESSION: send our caps and wait for the peer's, exactly like the
-			// crypto handshake but with no keys. On a P1 link, with compression off, or a non-Signum/no-zen1 peer
-			// (resolved on the peer's caps), it falls back to a plain passthrough — byte-compatible, nothing lost.
+			// record), offer plaintext COMPRESSION (method zen2): send our caps; the link runs as an ordinary plain
+			// link meanwhile (nothing is held). When the other station's caps agree, each direction switches on its
+			// own: an 'FZ' system sequence, in order with the text, marks where that direction's compressed
+			// records begin. A station that never sends caps (another modem, a silent one) stays plain, no wait.
 			if (cfg_.plain_compress(plevel)) {
 				prot_ = Agreement::COMPRESS;
 				my_caps_ = make_caps(); my_body_ = caps_body(my_caps_);
 				st_ = WAIT_CAPS; t0_ = t;
 				modem_si(my_body_);
-				say("link up with " + call + ": compression capability sent (" + my_body_ + "); waiting for the other station's");
+				say("link up with " + call + ": compression capability sent (" + my_body_ + "); plain until the other station's agrees");
 				notify(); return;
 			}
 			st_ = PLAIN; notify(); return;
@@ -79,7 +80,7 @@ std::string LinkCrypto::rx(const std::string &text, const std::vector<std::pair<
 
 void LinkCrypto::host_send(const std::string &d)
 {
-	if (!cfg_.active() && (st_ == PLAIN || st_ == IDLE)) { modem_send(d); return; }
+	if (!cfg_.active() && (st_ == PLAIN || st_ == IDLE || (prot_ == Agreement::COMPRESS && st_ == WAIT_CAPS))) { modem_send(d); return; }   // plain (compression not agreed yet: plain, never held)
 	if (st_ == FAILED) { if (!discard_noted_) { say(prot_ == Agreement::VERIFY ? "data from the host discarded: the identity check failed on this link (never sent unverified)" : "data from the host discarded: encryption failed on this link (never sent in clear)"); discard_noted_ = true; } return; }
 	if (st_ == SECURE && prot_ == Agreement::VERIFY && tx_clear_ && !agreement_.sign) { tx_plain_ += d.size(); tx_chars_ += d.size(); modem_send(d); return; }   // verified, signing off: as typed
 	guard([&] {
@@ -100,12 +101,9 @@ bool LinkCrypto::take_qrt()
 void LinkCrypto::tick(double t)
 {
 	guard([&] {
-		// COMPRESS is optional: a peer that never sends caps (a reference modem, a Signum with compression off, or
-		// a lost record) is not a failure — fall back to a plain, byte-compatible passthrough and flush what's held.
-		if (st_ == WAIT_CAPS && prot_ == Agreement::COMPRESS && t - t0_ > cfg_.wait()) {
-			compress_fallback("no capability record within " + std::to_string(int(cfg_.wait())) + " s");
-			return;
-		}
+		// COMPRESS is optional and holds nothing: a peer that never sends caps (a reference modem, a Signum with
+		// compression off) just leaves the link plain, with no time limit (a late record still switches it).
+		if (prot_ == Agreement::COMPRESS && st_ == WAIT_CAPS) return;
 		if ((st_ == WAIT_CAPS || st_ == HANDSHAKE) && t - t0_ > cfg_.wait())
 			fail(st_ == WAIT_CAPS ? "no capability record from the other station within " + std::to_string(int(cfg_.wait())) +
 			                            (prot_ == Agreement::VERIFY ? " s: it is not a Signum with the identity check on (a reference unit, another modem, or the record was lost): modem-layer identity check unavailable"
@@ -151,7 +149,8 @@ std::string LinkCrypto::status_json() const
 	static const char *names[] = {"idle", "plain", "waiting", "handshake", "secure", "failed"};
 	auto q = [](const std::string &s) { return jsonm::quote(s); };
 	// "secure": encrypted; "verified": the identity check passed, the data in clear (never "secure")
-	const std::string sn = st_ == SECURE && prot_ == Agreement::VERIFY ? "verified" : names[st_];
+	// plaintext compression offered, no answer yet: the link is plain, nothing held, no key work: "plain"
+	const std::string sn = st_ == SECURE && prot_ == Agreement::VERIFY ? "verified" : prot_ == Agreement::COMPRESS && st_ == WAIT_CAPS ? "plain" : names[st_];
 	std::string j = "{\"state\":" + q(sn) + ",\"reason\":" + q(reason_) + ",\"call\":" + q(call_) +
 	                ",\"role\":" + q(st_ == IDLE ? "" : caller_ ? "caller" : "callee") + ",\"held\":" + std::to_string(pend_.size());
 	j += ",\"protection\":" + q(st_ == IDLE || st_ == PLAIN ? "" : prot_ == Agreement::VERIFY ? "verify" : prot_ == Agreement::OTP ? "otp" : prot_ == Agreement::COMPRESS ? "compress" : "encrypt") + ",\"signed\":" + std::string(st_ == SECURE && prot_ == Agreement::VERIFY && agreement_.sign ? "true" : "false") +
@@ -210,7 +209,7 @@ void LinkCrypto::reset_session()
 	peer_caps_ = Caps(); my_caps_ = Caps(); my_body_.clear(); peer_body_.clear(); agreement_ = Agreement();
 	pattern_.clear(); mode_text_.clear(); sas_.clear(); peer_fp_.clear(); peer_key_note_.clear(); psk_name_.clear(); peer_verified_ = false; reason_.clear(); have_peer_pub_ = false; peer_pub_ = Key32{};
 	tx_rec_ = rx_rec_ = tx_plain_ = tx_comp_ = tx_chars_ = rx_plain_ = 0; tx_n_ = rx_n_ = 0;
-	fail_t_ = -1; discard_noted_ = false; before_noted_ = 0; qrt_wanted_ = false; hand_back_ = false; turn_t_ = -10;
+	fail_t_ = -1; discard_noted_ = false; before_noted_ = 0; qrt_wanted_ = false; hand_back_ = false; turn_t_ = -10; gave_turn_ = false; rx_framed_ = false;
 	prot_ = Agreement::NONE; tx_clear_ = rx_clear_ = false; rxbuf_.clear(); pending_out_.clear(); peer_trust_.clear(); pre_chars_ = 0; pend_t_ = 0;
 }
 
@@ -223,7 +222,8 @@ Caps LinkCrypto::make_caps() const
 	else if (cfg_.verify) { c.ver = {1}; c.sign = cfg_.sign; }
 	// else: no crypto intent (COMPRESS-only) — advertise just the product and the compression method below
 	if (!cfg_.otp) if (const Key32 *p = ks_.psk(call_)) c.psk_id = psk_id(*p);   // OTP does not use Noise keys/PSK
-	if ((cfg_.encrypting() || prot_ == Agreement::COMPRESS) && cfg_.compress && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS")) c.comp = {"zen1"};   // tests: the records uncompressed (the measurement without it)
+	if ((cfg_.encrypting() || prot_ == Agreement::COMPRESS) && cfg_.compress && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS"))
+		c.comp = {prot_ == Agreement::COMPRESS ? "zen2" : "zen1"};   // zen2: plaintext, plain until 'FZ' (2.10.0); 2.9.0's zen1 held the text from the start   // tests: the records uncompressed (the measurement without it)
 	if (gqtor_ids) c.gqtor = gqtor_ids();   // GQTor now carries the system sequences these records ride on (2026-12-05)
 	c.valid = true;
 	return c;
@@ -259,21 +259,6 @@ std::string LinkCrypto::features_json() const
 	return j;
 }
 
-// Plaintext compression (COMPRESS) found the other station does not do it: go on as a plain, byte-compatible link
-// and send what was held for the agreement.
-void LinkCrypto::compress_fallback(const std::string &why)
-{
-	say(why + ": the other station does not do plaintext compression; continuing uncompressed");
-	agreement_ = Agreement(); prot_ = Agreement::NONE; st_ = PLAIN;
-	if (!pend_.empty()) {
-		tx_plain_ += pend_.size(); tx_chars_ += pend_.size(); modem_send(pend_); pend_.clear();
-		// The operator typed this while we held it; on a plain link it would already have been queued when
-		// they broke in, and that break-in went by with nothing to send. Ask for the turn now so it goes.
-		if (modem_sending && modem_break_in && !modem_sending()) modem_break_in();
-	}
-	notify();
-}
-
 void LinkCrypto::segment(const std::string &s, std::string &out)
 {
 	switch (st_) {
@@ -287,8 +272,6 @@ void LinkCrypto::segment(const std::string &s, std::string &out)
 			// than holding our own text for the whole wait.
 			out += s;
 			pre_chars_ += s.size();
-			if (pre_chars_ >= kNoRecordAfter && !peer_caps_.valid)
-				compress_fallback("the other station sent " + std::to_string(pre_chars_) + " characters and no capability record");
 			break;
 		}
 		// before the peer's record: never passed on (the host must not start in clear)
@@ -308,6 +291,7 @@ void LinkCrypto::segment(const std::string &s, std::string &out)
 		}
 		break;
 	case HANDSHAKE: case SECURE:
+		if (prot_ == Agreement::COMPRESS && !rx_framed_) { out += s; break; }   // the other station's text before its 'FZ': plain
 		for (size_t i = 0; i < s.size(); i++) {
 			if (st_ != HANDSHAKE && st_ != SECURE) break;
 			if (rx_clear_) { clear_in(s.substr(i), out); break; }   // verify: after the other station's 'C', its data in clear
@@ -331,6 +315,13 @@ void LinkCrypto::record_in(const std::string &body, double t)
 		return;
 	}
 	if (st_ == SECURE && prot_ == Agreement::VERIFY && (body.compare(0, 2, "FT") == 0 || body.compare(0, 2, "FR") == 0)) { clear_si(body); return; }
+	if (body.compare(0, 2, "FZ") == 0 && prot_ == Agreement::COMPRESS) {
+		// plaintext compression: the other station's text is compressed records from this point of the stream on
+		if (prot_ != Agreement::COMPRESS || st_ != SECURE) { fail("the other station started compressing, but no compression was agreed here", false); return; }
+		rx_framed_ = true;
+		say("the text from " + call_ + " is compressed from here");
+		notify(); return;
+	}
 	if (st_ != WAIT_CAPS && prot_ == Agreement::COMPRESS && body.compare(0, 2, "FE") == 0) {
 		// Plaintext compression is up and a second record arrives: a 2.9.0 Signum sends its peer marker as well as
 		// its capability record (a bug fixed in 2.10.0). The marker carries nothing for this layer: ignore it.
@@ -350,9 +341,14 @@ void LinkCrypto::record_in(const std::string &body, double t)
 	// COMPRESS intent: compression is optional, so a peer that cannot do it (not a Signum, no common method) is
 	// NOT a link failure — fall back to a plain, byte-compatible passthrough and flush anything held.
 	if (prot_ == Agreement::COMPRESS && agreement_.prot != Agreement::COMPRESS) {
-		say("plaintext compression unavailable with this peer (" + (agreement_.reason.empty() ? "no common method" : agreement_.reason) + "); continuing uncompressed");
+		if (!peer_caps_.enc.empty()) say("the other station asks for encryption, which is off here: the link stays plain at this end");
+		else if (!peer_caps_.ver.empty()) say("the other station asks for the modem-layer identity check (verify), which is off here: the link stays plain at this end (the other station ends it)");
+		else say("plaintext compression unavailable with this peer (" + (agreement_.reason.empty() ? "no common method" : agreement_.reason) + "); continuing uncompressed");
 		agreement_ = Agreement(); prot_ = Agreement::NONE; st_ = PLAIN;
+		const bool want_turn = gave_turn_ || !pend_.empty();   // the turn we handed over for its record, or text held: take it back
+		gave_turn_ = false;
 		if (!pend_.empty()) { tx_plain_ += pend_.size(); tx_chars_ += pend_.size(); modem_send(pend_); pend_.clear(); }
+		if (want_turn && modem_sending && modem_break_in && !modem_sending()) modem_break_in();
 		notify(); return;
 	}
 	if (!agreement_.reason.empty()) { fail(agreement_.reason, false); return; }
@@ -361,9 +357,11 @@ void LinkCrypto::record_in(const std::string &body, double t)
 		zs_.reset(new Zstd());
 		if (!zs_->ok()) { fail("the compressor could not start (out of memory?)", true); return; }
 	}
-	if (agreement_.prot == Agreement::COMPRESS) {   // plaintext compression: no Noise handshake, no keys — records start now
+	if (agreement_.prot == Agreement::COMPRESS) {   // plaintext compression: no Noise handshake, no keys
+		// Our direction switches now: 'FZ' goes in order after the plain text already queued, then records.
 		st_ = SECURE;
-		say("compression up with " + call_ + ": " + agreement_.summary);
+		modem_si("FZ1");
+		say("compression up with " + call_ + ": " + agreement_.summary + "; our text is compressed from here");
 		notify(); pump(); return;
 	}
 	if (agreement_.prot == Agreement::OTP) { otp_start(t); return; }
@@ -710,7 +708,7 @@ void LinkCrypto::turns(double t)
 	bool asked = false;
 	if (st_ == WAIT_CAPS || st_ == HANDSHAKE || (st_ == FAILED && fail_t_ >= 0)) {
 		if (!sending && unsent > 0) asked = modem_break_in();
-		else if (sending && unsent == 0 && st_ != FAILED && !worker_busy()) asked = modem_changeover();
+		else if (sending && unsent == 0 && st_ != FAILED && !worker_busy()) { asked = modem_changeover(); if (asked) gave_turn_ = true; }
 	} else if (st_ == SECURE && hand_back_ && sending && unsent == 0 && pend_.empty() && !worker_busy()) {
 		hand_back_ = false;
 		asked = modem_changeover();

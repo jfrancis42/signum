@@ -256,25 +256,25 @@ any program's data; and the capability record and handshake, which hold no user 
    GUI's **Compression** switch, `CRYPTO COMPRESS OFF`) sends the records uncompressed, which
    cost 30-43% of the throughput on English text in the measurements.
 
-**Plaintext compression (ALPHA, off by default).** The same compression can run on a plain,
-unencrypted link between two Signums: `--plaintext-compression on` (console
-`CRYPTO PLAINCOMPRESS ON`). At link-up each end sends its
-capability record and holds your text until the other's arrives (P2/P3 links only; a P1 link
-stays uncompressed). With any other station it falls back to an ordinary plain link and nothing
-is lost:
+**Plaintext compression (on by default since 2.10.0).** The same compression runs on a plain,
+unencrypted link between two Signums: `--plaintext-compression` (default on; `off` to turn it off; console
+`CRYPTO PLAINCOMPRESS ON|OFF`; the GUI's Configure tab, **Compression** card).
+It needs a build with encryption (`./configure --enable-encryption`); the release packages have PACTOR's
+compression only. It works on P2/P3 links (a P1 link stays uncompressed), only with the peer marker on
+(`PEERmark 1`, the default: its record names the station as a Signum), and never holds your text:
 
-- text the other station sends before it has sent a record is passed to you as received (a
-  compressing Signum holds its own text, so anything that arrives early is plain);
-- once the other station has sent 64 characters and no record, Signum falls back at once;
-  otherwise it falls back when the wait (`--encryption-wait`, default 60 s) runs out;
-- the text you typed while it waited goes out uncompressed at the fallback, and if you had
-  broken in (Ctrl-Y) meanwhile, Signum asks for the turn again so it is sent.
+- every link starts as an ordinary plain link, with PACTOR's compression; each end sends its
+  capability record (method `zen2`) at link-up and your text goes out at once;
+- when a station has the other's record and both offer `zen2`, it switches its own direction:
+  it sends a short `FZ` system sequence, in order with its text, and everything after it is
+  compressed. Each direction switches on its own, so the first line or two may go uncompressed;
+- a station that never sends a record (another modem, a Signum with compression off, a silent
+  unit) just leaves the link plain: there is no wait and no fallback.
 
-A quiet reference unit (one that sends nothing) still costs your first text the whole wait,
-which is why it stays off by default. Releases are built without encryption, so this option
-is only in a build made with `./configure --enable-encryption`.
+2.9.0 Signums offered method `zen1`, which held the text until the records had crossed; the two
+methods do not mix, so a 2.10.0 and a 2.9.0 Signum stay plain on an unencrypted link.
 
-While it sets the session up, Signum changes the link's direction by itself so that the
+While an encrypted session (or the identity check) is set up, Signum changes the link's direction by itself so that the
 records and handshake messages can cross (as if the operator pressed Ctrl-Y), and once the
 session is up the callee gives the turn back to the caller. After that the direction changes
 exactly as on a plain link: the receiver's text waits for Ctrl-Y (or host `%O`/`%I`, or
@@ -525,8 +525,8 @@ falls back to clear text. The controls:
 - **Acknowledgement: Withdraw acknowledgement** removes the stored acknowledgement and turns
   encryption off (verify stays as it is); enabled only while one is stored ("stored" / "not given yet" beside it). The
   next On asks for the phrase again.
-- **Compression: On / Off** (`--encryption-compression`), from the next link. Default on.
-- **Plaintext compression: On / Off** (`--plaintext-compression`, ALPHA), from the next link. Default off.
+- **Compression**: both Signum compression switches (`--encryption-compression`, `--plaintext-compression`,
+  each default on, from the next link) are on the Configure tab's **Compression** card, beside PACTOR's own (`MOde`).
 - **Post-quantum: Required / Off** (`--encryption-pq`), from the next link. Default off. Shown only in a build
   made with `./configure --enable-encryption` (not `--no-pqc`); the link status then reads `Noise IK + ML-KEM-768 (post-quantum)`.
 - **Trust (encryption): Stored only / First contact / Verified only** (`--encryption-trust stored|tofu|verified`, default first contact).

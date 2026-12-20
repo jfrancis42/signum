@@ -28,7 +28,9 @@
 //   k  "s" when this station has a static key pair (for IK / XX)
 //   q  the id of the pre-shared key it would use for this peer, when it has one
 //   c  compression for the encryption layer's records, in this station's order of preference,
-//      comma-separated: "zen1" = zstd with the dictionary en1; "none" is always possible
+//      comma-separated: "zen1" = zstd with the dictionary en1; "none" is always possible. On a plain
+//      (unencrypted) link the method is "zen2" (2.10.0): the same zstd + en1, but the link starts plain and
+//      each direction switches at an 'FZ1' system sequence sent once the other's record has arrived
 //   g  GQTor: the GQTor mode-IDs this station supports, comma-separated (Signum-to-Signum only; present
 //      only while GQTor is enabled). Absent/empty = no GQTor; the agreed mode set is the intersection.
 //      (2.0.0 and later; older Signums skip it.)

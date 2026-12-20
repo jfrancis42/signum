@@ -229,6 +229,16 @@ private:
 	void deliver(const Frame &f)
 	{
 		rx_expect_ = uint16_t(rx_expect_ + 1);
+		// everything but HELLO, MANIFEST and NEEDFULL needs the plan: held until it is made, then handled in order
+		// (as hf-sync does). Without this an ACK that came first (the other side planned sooner and answered at
+		// once, e.g. a directory it made) was dropped, and the op it settled was waited for until the link ended.
+		if (!planned_ && f.type != HELLO && f.type != MANIFEST && f.type != NEEDFULL) { held_.push_back(f); return; }
+		handle(f);
+	}
+	std::deque<Frame> held_;                         // frames that came before the plan, handled once it is made
+
+	void handle(const Frame &f)
+	{
 		if (f.type == DATA) { uint32_t op, off; std::string dat; if (unpack_data(f.payload, op, off, dat)) on_data(int(op), off, dat); return; }
 		jsonm::Value v;
 		if (!parse(f, v)) return;
@@ -386,6 +396,9 @@ private:
 		recount_total();
 		planned_ = true;
 		progress();
+		std::deque<Frame> held;
+		held.swap(held_);
+		for (const Frame &f : held) handle(f);
 	}
 
 	// ---------- the sender ----------

@@ -88,6 +88,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   unchanged (simulator: 23 links on clean, NVIS, residential and floor channels, the same characters in the same
   seconds). `GQTOR_NOISELESS=0` restores the old behaviour. gqtor.md, "Noiseless channels".
 
+- **Sync: an answer that came before this side's plan was dropped, and the sync never ended.** The other station
+  plans and acts at once (a folder it makes, a file it already holds), so its ACK can arrive before this side has
+  made its plan; it was thrown away and the op it settled was waited for until the link ended (seen as a sync
+  sharing a link with a chat that "never finished": every file there, the link up 12 minutes). Frames other than
+  HELLO, MANIFEST and NEEDFULL are now held until the plan is made, then handled in order, as hf-sync does.
 - **Sync no longer stalls the audio loop.** The sync session ran on the station's audio loop, which must never
   block: its folder scan and hashing, the reads, compression and deltas of the files it sends, and the `fsync`'d
   writes of what it receives, its state and its cache all ran there. On minime every sync link stalled the

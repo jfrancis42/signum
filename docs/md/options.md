@@ -144,7 +144,7 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--ws-auth USER:PASS` | open | a login for the WebSocket API and `/shell` |
 | `--web-auth-file F`, `--ws-auth-file F` | | the same, read from the first line of F that is not a `#` comment |
 | `--gui DIR` | the installed or nearby `www/` | the directory served over HTTP |
-| `--chat-dir DIR`, `--chat-listen [on\|off]` | | where native chat keeps its histories, and whether it accepts incoming chat calls at start ([Chat](chat.md)); command line only, not in the settings file |
+| `--chat-dir DIR`, `--chat-listen [on\|off]` | | where native chat keeps its histories, and whether it accepts incoming chats (default on; [Chat](chat.md)); command line only, not in the settings file |
 | `--sync-dir DIR`, `--sync-listen [on\|off]` | | the same for file sync ([Sync](sync.md)) |
 
 See [Connecting programs](connections.md).

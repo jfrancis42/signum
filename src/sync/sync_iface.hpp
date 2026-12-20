@@ -45,8 +45,10 @@ public:
 
 		if (L.state == Core::LinkState::CONNECTED && last_ != Core::LinkState::CONNECTED && !sess_) {
 			if (L.caller && !want_call_.empty()) start_session("caller", want_call_, now);
-			else if (!L.caller && listen_) start_session("callee", L.remote.empty() ? std::string("?") : L.remote, now);
+			// The answering side starts when the caller's sync HELLO arrives (below), not when the link comes up:
+			// the link may be for a chat or a host interface, or a sync may be started on a link already up.
 		}
+		if (L.state != Core::LinkState::CONNECTED) { probe_ = hfsync::Scanner{}; pre_.clear(); }
 		if (L.state == Core::LinkState::STANDBY && last_ != Core::LinkState::STANDBY) {
 			if (sess_) { sess_->link_down(now); end_session(); }
 			else if (!want_call_.empty()) emit("info", "{\"text\":\"call to " + want_call_ + " did not connect\"}");
@@ -56,12 +58,26 @@ public:
 
 		std::string rx;
 		{ std::lock_guard<std::mutex> g(m_); rx.swap(rxbuf_); }
+		if (!sess_ && listen_ && L.state == Core::LinkState::CONNECTED && !rx.empty()) {
+			// a link without a sync: answer when the other station's sync HELLO arrives (a whole, checked frame)
+			pre_ += rx;
+			if (pre_.size() > 65536) pre_.erase(0, pre_.size() - 65536);
+			bool hello = false;
+			for (const hfsync::Frame &f : probe_.feed(rx)) hello = hello || f.type == hfsync::HELLO;
+			if (hello) {
+				start_session("callee", L.remote.empty() ? std::string("?") : L.remote, now);
+				rx.swap(pre_);
+				pre_.clear();
+				probe_ = hfsync::Scanner{};
+			}
+		}
 		if (sess_) {
 			if (!rx.empty()) sess_->feed(rx, now);
 			sess_->set_tx_pending(L.tx_pending);
 			sess_->tick(now);
 			if (sess_->done()) {
-				if (L.state == Core::LinkState::CONNECTED) core_->disconnect();
+				if (others_busy && others_busy()) end_session();   // a chat shares the link: leave it up
+				else if (L.state == Core::LinkState::CONNECTED) core_->disconnect();
 			}
 		}
 		maybe_post_state();
@@ -75,9 +91,19 @@ public:
 	{
 		if (!core_) return "sync not started";
 		const Core::LinkState L = core_->link_state();
-		if (sess_ || L.state != Core::LinkState::STANDBY) return "a link is already up or being set up";
+		if (sess_) return "a sync is already running";
+		if (L.state == Core::LinkState::CALLING) return "a link is being set up";
 		const std::string p = up(peer);
 		if (p.empty()) return "no call sign";
+		if (L.state == Core::LinkState::CONNECTED) {
+			// a link is up already (a chat, or a sync that ended): sync over it, no new call
+			const std::string r = up(L.remote);
+			if (!r.empty() && r != p) return "linked with " + r + ": end that link first to sync with " + p;
+			hfsync::Folder::mkpath(root + "/" + p);
+			start_session("caller", r.empty() ? p : r, hfsync::now_s());
+			emit("info", "{\"text\":\"syncing with " + p + " over the link that is up\"}");
+			return "";
+		}
 		want_call_ = p;
 		hfsync::Folder::mkpath(root + "/" + p);   // the folder we keep in sync with p — ready for files now
 		core_->connect(p);
@@ -94,8 +120,12 @@ public:
 
 	void stop_sync()
 	{
-		if (sess_) { sess_->link_down(hfsync::now_s()); }
-		if (core_ && core_->link_state().state != Core::LinkState::STANDBY) core_->disconnect();
+		if (others_busy && others_busy()) {   // a chat shares the link: end the sync only, keep the link
+			if (sess_) { sess_->link_down(hfsync::now_s()); end_session(); }
+		} else {
+			if (sess_) { sess_->link_down(hfsync::now_s()); }
+			if (core_ && core_->link_state().state != Core::LinkState::STANDBY) core_->disconnect();
+		}
 		want_call_.clear();
 	}
 
@@ -122,6 +152,13 @@ public:
 		return j + "]";
 	}
 
+	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
+	// value to restore when this one ends first. Set by the front end.
+	std::function<bool()> others_busy;
+	std::function<void(int)> hand_pduplex;
+	bool active() const { return sess_ != nullptr; }
+	void adopt_pduplex(int v) { saved_pduplex_ = v; }
+
 	std::string state_json() const
 	{
 		const Core::LinkState L = core_ ? core_->link_state() : Core::LinkState{};
@@ -138,6 +175,8 @@ private:
 	std::unique_ptr<hfsync::SyncSession> sess_;
 	std::string want_call_, sess_peer_, last_state_json_;
 	bool listen_ = false;
+	hfsync::Scanner probe_;              // on a link without a sync: looks for the other station's HELLO
+	std::string pre_;                    // what arrived meanwhile (fed to the session it starts)
 	int saved_pduplex_ = 0;
 	Core::LinkState::State last_ = Core::LinkState::STANDBY;
 	std::mutex m_;
@@ -175,7 +214,10 @@ private:
 		folder_.reset();
 		fstate_.reset();
 		cache_.reset();
-		if (core_ && saved_pduplex_ != 1) core_->set("pduplex", std::to_string(saved_pduplex_));
+		if (core_ && saved_pduplex_ != 1) {   // put the changeover setting back (or leave that to a chat still running)
+			if (others_busy && others_busy() && hand_pduplex) hand_pduplex(saved_pduplex_);
+			else core_->set("pduplex", std::to_string(saved_pduplex_));
+		}
 		maybe_post_state();
 	}
 

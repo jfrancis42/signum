@@ -56,9 +56,9 @@ struct Options {
 	std::string web_auth, ws_auth;     // "user:pass", "" = open
 	std::string gui;                   // directory served over HTTP ("" = found at start)
 	std::string chat_dir;              // --chat-dir: where chat histories live ("" = default state dir)
-	bool chat_listen = false;          // --chat-listen: accept incoming chat calls at start
+	bool chat_listen = true;           // --chat-listen [on|off]: accept incoming chat calls at start (on by default)
 	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = default state dir)
-	bool sync_listen = false;          // --sync-listen: accept incoming sync calls at start
+	bool sync_listen = true;           // --sync-listen [on|off]: accept incoming sync calls at start (on by default)
 } opt;
 
 bool read_cred_file(const std::string &path, std::string &out, std::string &err)
@@ -240,6 +240,12 @@ public:
 			sync_.start(c, serr);
 			if (opt.sync_listen) sync_.set_listen(true);
 		}
+		// chat and sync can share one link (either started on a link the other has up): each ends only its
+		// own session while the other runs, and hands over the PDuplex setting to restore at the end.
+		chat_.others_busy = [this]() { return sync_.active(); };
+		sync_.others_busy = [this]() { return chat_.active(); };
+		chat_.hand_pduplex = [this](int v) { sync_.adopt_pduplex(v); };
+		sync_.hand_pduplex = [this](int v) { chat_.adopt_pduplex(v); };
 		return true;
 	}
 
@@ -991,10 +997,10 @@ void frontend_usage(FILE *f)
 	             "  --gui DIR               the directory served over HTTP (default: www/ beside the binary)\n"
 	             "  --chat-dir DIR          where native chat keeps its per-callsign histories (default:\n"
 	             "                          $XDG_STATE_HOME/signum/chat, else ~/.local/state/signum/chat)\n"
-	             "  --chat-listen [on|off]  accept incoming chat calls at start (the GUI's Chat tab toggles it)\n"
+	             "  --chat-listen [on|off]  accept incoming chat calls (default on; the Chat tab toggles it)\n"
 	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default:\n"
 	             "                          $XDG_STATE_HOME/signum/sync, else ~/.local/state/signum/sync)\n"
-	             "  --sync-listen [on|off]  accept incoming sync calls at start (the GUI's Sync tab toggles it)\n");
+	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n");
 }
 
 bool frontend_start(Core &core, std::string &err)

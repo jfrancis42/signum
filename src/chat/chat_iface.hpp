@@ -51,9 +51,10 @@ public:
 		// ---- link transitions ----
 		if (L.state == Core::LinkState::CONNECTED && last_ != Core::LinkState::CONNECTED && !sess_) {
 			if (L.caller && !want_call_.empty()) start_session("caller", want_call_, now);
-			else if (!L.caller && listen_) start_session("callee", L.remote.empty() ? std::string("?") : L.remote, now);
-			// otherwise it is not our link (a host interface's): leave it alone
+			// The answering side starts when the caller's chat HELLO arrives (below), not when the link comes up:
+			// the link may be for a sync or a host interface, or a chat may be started on a link already up.
 		}
+		if (L.state != Core::LinkState::CONNECTED) { probe_ = chat::Scanner{}; pre_.clear(); }
 		if (L.state == Core::LinkState::STANDBY && last_ != Core::LinkState::STANDBY) {
 			if (sess_) { sess_->link_down(now); end_session(); }
 			else if (!want_call_.empty()) { emit("info", "{\"text\":\"call to " + want_call_ + " did not connect\"}"); }
@@ -64,11 +65,25 @@ public:
 		// ---- feed + tick the session ----
 		std::string rx;
 		{ std::lock_guard<std::mutex> g(m_); rx.swap(rxbuf_); }
+		if (!sess_ && listen_ && L.state == Core::LinkState::CONNECTED && !rx.empty()) {
+			// a link without a chat: answer when the other station's chat HELLO arrives (a whole, checked frame)
+			pre_ += rx;
+			if (pre_.size() > 65536) pre_.erase(0, pre_.size() - 65536);
+			bool hello = false;
+			for (const chat::Frame &f : probe_.feed(rx)) hello = hello || f.type == chat::HELLO;
+			if (hello) {
+				start_session("callee", L.remote.empty() ? std::string("?") : L.remote, now);
+				rx.swap(pre_);
+				pre_.clear();
+				probe_ = chat::Scanner{};
+			}
+		}
 		if (sess_) {
 			if (!rx.empty()) sess_->feed(rx, now);
 			sess_->tick(now);
 			if (sess_->done()) {
-				if (L.state == Core::LinkState::CONNECTED) core_->disconnect();   // tear the link down; end_session on STANDBY
+				if (others_busy && others_busy()) end_session();   // a sync shares the link: leave it up
+				else if (L.state == Core::LinkState::CONNECTED) core_->disconnect();   // tear the link down; end_session on STANDBY
 			}
 		}
 		maybe_post_state();
@@ -83,9 +98,18 @@ public:
 	{
 		if (!core_) return "chat not started";
 		const Core::LinkState L = core_->link_state();
-		if (sess_ || L.state != Core::LinkState::STANDBY) return "a link is already up or being set up";
+		if (sess_) return "a chat is already running";
+		if (L.state == Core::LinkState::CALLING) return "a link is being set up";
 		const std::string p = up(peer);
 		if (p.empty()) return "no call sign";
+		if (L.state == Core::LinkState::CONNECTED) {
+			// a link is up already (a sync, or a chat that ended): chat over it, no new call
+			const std::string r = up(L.remote);
+			if (!r.empty() && r != p) return "linked with " + r + ": end that link first to chat with " + p;
+			start_session("caller", r.empty() ? p : r, chat::now_s());
+			emit("info", "{\"text\":\"chatting with " + p + " over the link that is up\"}");
+			return "";
+		}
 		want_call_ = p;
 		core_->connect(p);
 		emit("info", "{\"text\":\"calling " + p + "\"}");
@@ -118,7 +142,7 @@ public:
 	void hangup()
 	{
 		if (sess_) sess_->request_end("us", chat::now_s());
-		else if (core_ && core_->link_state().state != Core::LinkState::STANDBY) core_->disconnect();
+		else if (core_ && core_->link_state().state != Core::LinkState::STANDBY && !(others_busy && others_busy())) core_->disconnect();
 		want_call_.clear();
 	}
 
@@ -157,6 +181,13 @@ public:
 		return j + "]";
 	}
 
+	// The other application on the same link (file sync): whether it has a session now, and taking over the
+	// PDuplex value to restore when this one ends first. Set by the front end.
+	std::function<bool()> others_busy;
+	std::function<void(int)> hand_pduplex;
+	bool active() const { return sess_ != nullptr; }
+	void adopt_pduplex(int v) { saved_pduplex_ = v; }
+
 	std::string state_json() const
 	{
 		const Core::LinkState L = core_ ? core_->link_state() : Core::LinkState{};
@@ -177,6 +208,8 @@ private:
 	std::string last_state_json_;
 	std::mutex m_;
 	std::string rxbuf_;
+	chat::Scanner probe_;                // on a link without a chat: looks for the other station's HELLO
+	std::string pre_;                    // what arrived meanwhile (fed to the session it starts)
 
 	static std::string up(const std::string &s) { std::string r = s; for (char &c : r) c = char(std::toupper((unsigned char)c)); return r; }
 	std::string dir_for(const std::string &peer) const { return root + "/" + peer; }
@@ -217,7 +250,10 @@ private:
 	{
 		sess_.reset();
 		conv_.reset();
-		if (core_ && saved_pduplex_ != 1) core_->set("pduplex", std::to_string(saved_pduplex_));   // put the changeover setting back
+		if (core_ && saved_pduplex_ != 1) {   // put the changeover setting back (or leave that to a sync still running)
+			if (others_busy && others_busy() && hand_pduplex) hand_pduplex(saved_pduplex_);
+			else core_->set("pduplex", std::to_string(saved_pduplex_));
+		}
 		maybe_post_state();
 	}
 

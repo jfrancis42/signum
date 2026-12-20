@@ -22,7 +22,12 @@ call), compares the two folders, moves only what changed — in both directions 
   **radio's current frequency** (a `C <callsign>`, exactly like the Chat tab) and syncs. (Calling on a
   frequency designated per station, and a time-of-day schedule the two radios step through together, are
   planned.)
-- **Listen for sync calls:** tick it and Signum answers an incoming sync call.
+- **On a link that is already up** (a chat with that station, say), **Call & sync** syncs over it: no new call,
+  no hang-up first. When the sync ends, the link stays up for the chat. A link with a different station is
+  refused (end it first).
+- **Listen for sync calls** (ticked by default) lets Signum answer an incoming sync. It answers when the other
+  station's sync greeting arrives, not when a link comes up, so it also answers a sync started on a link that is
+  already up, and a link that carries a chat or a Pat session gets no sync.
 - **Stop** ends the current sync (a dropped sync is safe: no file is half-written).
 - While a sync runs, two **progress bars**, **sending** and **receiving** (each shown when this station has
   something to move that way, each against its own total), the **bytes moved and the rate**, an **ETA**, and the
@@ -81,7 +86,7 @@ even be the same directory).
 | Option | Effect |
 |---|---|
 | `--sync-dir DIR` | where the per-peer folders live (default `$XDG_STATE_HOME/signum/sync`, else `~/.local/state/signum/sync`) |
-| `--sync-listen [on\|off]` | accept incoming sync calls from the start (the Sync tab toggles it too) |
+| `--sync-listen [on\|off]` | accept incoming syncs (default on; the Sync tab toggles it too) |
 
 Sync is part of the web GUI, so it needs the WebSocket front end (on by default; `--no-ws` turns it, and the
 whole front end, off).

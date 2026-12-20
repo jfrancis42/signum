@@ -17,7 +17,11 @@ in the queue and goes at the next connect; you never have to be linked to write.
   link is up, Signum connects on the **radio's current frequency** (a `C <callsign>`); once the link is up, the
   two stations exchange whatever each has queued. (Calling on a frequency designated per station, and a
   time-of-day schedule the two radios step through together, are planned.)
-- **Listen for calls:** tick **Listen for calls** and Signum answers an incoming chat call and chats with it.
+- **On a link that is already up** (a sync with that station, say), **Call** starts the chat over it: no new
+  call, no hang-up first. A link with a different station is refused (end it first).
+- **Listen for calls** (ticked by default) lets Signum answer an incoming chat and chat with it. It answers
+  when the other station's chat greeting arrives, not when a link comes up, so it also answers a chat started on
+  a link that is already up, and a link that carries a sync or a Pat session gets no chat.
 - **Type a message** in the box and press **Enter** (or **Send**). It is stored at once and sent on the link;
   if no link is up it waits in the queue.
 - **Hang up** ends the chat gracefully (the acknowledgements are awaited, then the link is dropped).
@@ -45,9 +49,10 @@ and acknowledgements, and puts the setting back when the chat ends.
 Histories are kept per call sign under `$XDG_STATE_HOME/signum/chat` (else `~/.local/state/signum/chat`), one
 `chat.jsonl` per peer — the **same format `hf-chat` uses**, so the two programs can share a history directory.
 
-**Chat owns the link while a conversation is up.** Do not run it at the same time as Pat (or another host
-program) driving the same link: use the station for chat, or for Pat, not both at once. Chat stays out of the
-way until you call someone or turn on Listen, so a Pat session or a manual terminal QSO is untouched by it.
+**Chat and sync can share a link;** a host program cannot. A chat and a sync with the same station run on one
+link side by side (each started on the link the other has up), and the link ends when the last of the two
+ends. Do not chat while Pat (or another host program) drives the same link. Chat stays out of the way until
+you call someone or a chat greeting arrives, so a Pat session or a manual terminal QSO is untouched by it.
 
 **No protection.** Messages go over the air as the modem carries them: not encrypted and not authenticated
 beyond the call sign.
@@ -64,7 +69,7 @@ reverse. Both sides see the same queued / sent / delivered / received and the sa
 | Option | Effect |
 |---|---|
 | `--chat-dir DIR` | where the per-call-sign histories live (default `$XDG_STATE_HOME/signum/chat`, else `~/.local/state/signum/chat`) |
-| `--chat-listen [on\|off]` | accept incoming chat calls from the start (the Chat tab toggles it too) |
+| `--chat-listen [on\|off]` | accept incoming chats (default on; the Chat tab toggles it too) |
 
 Chat is part of the web GUI, so it needs the WebSocket front end (it is on by default; `--no-ws` turns the
 whole front end, chat included, off).

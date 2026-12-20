@@ -35,6 +35,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Changed
 
+- **Chat and sync: Listen is on by default, and Call works on a link that is already up.** "Listen for calls"
+  (Chat) and "Listen for sync calls" (Sync) start ticked; `--chat-listen off` / `--sync-listen off` turn them
+  off. **Call** (Chat) and **Call & sync** start over a link to the same station that is up already, with no
+  hang-up and new call; a chat and a sync run side by side on one link, and the link ends when the last of the
+  two ends (the automatic changeover setting is put back once, at the end). The answering station now starts a
+  chat or a sync when that protocol's greeting arrives, not when a link comes up: with both boxes ticked, a sync
+  link no longer starts a chat as well, and a Pat or terminal link gets neither.
 - **`./configure --enable-encryption` now builds post-quantum encryption too** (hybrid X25519 + ML-KEM-768),
   so it needs OpenSSL 3.5 or later; configure stops and says so when OpenSSL is older. `--no-pqc` builds
   classical encryption only (OpenSSL 3.0 is enough, as before); `--enable-pqc` is kept and means the same as

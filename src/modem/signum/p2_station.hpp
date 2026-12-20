@@ -385,7 +385,7 @@ public:
 	// the audio loop; a slip test channel): for 30 s the P3 receiver widens its search after misses (p3_search_us).
 	// Not otherwise: in noise alone the wider search changed what the 30 decode (p3-rx-fade 4,106 ->
 	// 3,899, p3-rx-stepdown 3,756 -> 4,063).
-	void note_audio_slip() { slip_hint_n_ = n_; if (p1_) p1_->note_audio_slip(); }   // fix 234: the P1 link too
+	void note_audio_slip() { slip_hint_n_ = n_; if (p1_) p1_->note_audio_slip(); if (gqtor_zrun_ > 0) { gqtor_dsil_at_ = gqtor_dsil_prev_; gqtor_zrun_ = 0; } }   // fix 234: the P1 link too; (GQTOR_NOISELESS: a stall's zeros are not silence)
 	// Self-calibration (autocal.hpp): the callee's clear P1 answers to our call and set-up packets
 	// (fix 207's track; s after our first bit), and our role in the link.
 	int p1_answers(double &mean_s, double &spread_s) const
@@ -645,6 +645,36 @@ public:
 	// judged ABOVE this floor, not against the burst: a powerline comb or noise at low SNR is never "quiet"
 	// against the burst, and burst-end detection then fell back to a cap of 8+ s per turn (2026-12-05).
 	double gqtor_floor_ = 0;
+	double gqtor_floor_logged_ = 0;        // (GQTOR_RXDBG: the floor last logged)
+	// A noiseless channel (snd-aloop, signum-netloop, a simulator run without noise): the receiver's audio between the
+	// peer's bursts is digital silence, exact zeros. A receiver's own mute (our transmit, and its hang) gives exact zeros
+	// too, so silence counts only while not muted and from 0.3 s after the last muted sample. A radio's receiver never
+	// gives 0.1 s of exact zeros. gqtor_zrun_: exact zeros in a row (unmuted); gqtor_dsil_at_: when 0.1 s of them was
+	// last seen; gqtor_muted_at_: the last muted sample (all set in tick_inner).
+	// The audio layer fills a stalled capture with zeros (signum.cpp, "the audio loop stalled"): that is not the band's
+	// silence, so note_audio_slip() undoes what the zero run it ended had set (gqtor_dsil_prev_: before the run began).
+	// The first 5 s are not counted (a sound card may start with zeros).
+	int64_t gqtor_zrun_ = 0, gqtor_dsil_at_ = -1, gqtor_dsil_prev_ = -1, gqtor_muted_at_ = -1;
+	bool gqtor_nl_logged_ = false, gqtor_heard_nz_ = false;          // (the noiseless state last logged)
+	void gqtor_silence_tick(bool muted, float x)
+	{
+		// Only zeros AFTER heard audio count (silence between bursts): a simulator is silent until a direction's
+		// first burst, and a noisy channel then never is.
+		if (muted) { gqtor_muted_at_ = n_; gqtor_zrun_ = 0; }
+		else if (x == 0.0f) {
+			if (gqtor_zrun_++ == 0) gqtor_dsil_prev_ = gqtor_dsil_at_;
+			if (gqtor_heard_nz_ && gqtor_zrun_ >= samples(0.1) && n_ - gqtor_muted_at_ > samples(0.3) && n_ > samples(5.0))
+				gqtor_dsil_at_ = n_;
+		}
+		else { gqtor_zrun_ = 0; gqtor_heard_nz_ = true; }
+	}
+	// GQTOR_NOISELESS (default on; =0 off): digital silence heard in the last 30 s. Then the band's floor is 0 (the
+	// floor reads otherwise climb to the peer's burst level, see gqtor_rx_poll) and carrier sense is an absolute test.
+	bool gqtor_noiseless() const
+	{
+		static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_NOISELESS"); return !e || std::atoi(e) != 0; }();
+		return on && gqtor_dsil_at_ >= 0 && n_ - gqtor_dsil_at_ < samples(30.0);
+	}
 	// GQTOR_RPOW (2026-12-18): the power of raw_[a, b) for the receive path's power tests (the floor reads, the burst's
 	// start and end, carrier sense). Off: the mean square. On: per 12.5 ms sub-chunk the median of the squared samples
 	// over the median of chi-square(1) (0.4549), i.e. the power of the Gaussian part of the audio (the noise and an
@@ -1032,6 +1062,25 @@ public:
 	{
 		const int64_t w = gqtor_fr_.pre_n;              // ~0.1 s window
 		if (n_ < w) return false;
+		// A noiseless channel (GQTOR_NOISELESS): busy when the median 12 ms chunk of the last 0.1 s holds any real
+		// signal (rms over 150, as the old test's absolute gate). Without it the floor was 0 there, so the old test below
+		// ran, and that one seeds its floor at its first call, which on a digitally silent channel resets at every
+		// silence: the next call, inside the peer's burst, seeded the floor at the burst and read it "quiet" (snd-aloop,
+		// 2026-12-20: replies and retransmits keyed into the peer's bursts).
+		if (gqtor_noiseless()) {
+			const int64_t ck = 120;
+			std::vector<double> pc;
+			for (int64_t c = n_ - w; c + ck <= n_; c += ck) {
+				double e = 0;
+				for (int64_t i = c; i < c + ck; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; }
+				pc.push_back(e / double(ck));
+			}
+			if (pc.empty()) return false;
+			std::nth_element(pc.begin(), pc.begin() + long(pc.size() / 2), pc.end());
+			gqtor_cs_med_ = pc[pc.size() / 2]; gqtor_cs_thr_ = 0;
+			gqtor_busy_since_ = 0;
+			return gqtor_cs_med_ > 150.0 * 150.0;
+		}
 		// Against the receiver's own noise floor (2026-12-06): the median of the last 0.1 s in 12 ms chunks above
 		// 1.5x it (a signal ~3 dB below the noise, about 8 dB PEP S/N, still counts; a static crash fills a chunk
 		// or two and the median ignores it). The old floor below was seeded at the first call, which could fall

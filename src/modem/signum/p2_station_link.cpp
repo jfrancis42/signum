@@ -422,7 +422,8 @@ void P2Station::handle(const Event &e)
 				  const bool cs = gqtor_channel_busy();
 				  const bool busy = cs || decoding;
 				  static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
-				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " cs " + std::to_string(cs) + " dec " + std::to_string(decoding) + " defers " + std::to_string(gqtor_cs_defer_) + "/" + std::to_string(gqtor_dec_defer_));
+				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " cs " + std::to_string(cs) + " dec " + std::to_string(decoding) + " defers " + std::to_string(gqtor_cs_defer_) + "/" + std::to_string(gqtor_dec_defer_)
+				                   + " floor " + std::to_string(int64_t(gqtor_floor_)) + " med " + std::to_string(int64_t(gqtor_cs_med_)) + " csfloor " + std::to_string(int64_t(gqtor_cs_floor_)));
 				  // GQTOR_CS_DEC (2026-12-19): the hold for a decode in flight and the hold for a busy channel each have their
 				  // own budget. Under static a look runs 0.5-5 s and the next starts as it ends, so "decoding" stayed true for
 				  // 12 s, the shared budget ran out, and the timer keyed regardless (simulator, static: every 10 s give-up traced

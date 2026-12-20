@@ -1890,7 +1890,7 @@ void P2Station::gqtor_rx_poll()
 		gqtor_rung_trial_until_ = 0; gqtor_rung_alt_ = 0;
 	}
 	// 1) collect a finished async burst decode, process every block, then reply ONCE
-	if (gqtor_dec_.valid() && gqtor_dec_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+	if (gqtor_dec_.valid() && fut_ready(gqtor_dec_, gqtor_dec_n_)) {
 		signum::gqtor::DecodedBurst br = gqtor_dec_.get();
 		gqtor_dec_ = {};
 		// GQTOR_TEST_LINK_DEAF=1 (test): the answerer of a direct call hears nothing on the link (the caller's bursts below
@@ -2559,6 +2559,7 @@ void P2Station::gqtor_rx_poll()
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd, lm.get(), cm.get(), om.get());
 			};
 			if (pool_.size() > 0) {
+				gqtor_dec_n_ = n_;
 				gqtor_dec_ = pool_.submit([dec, snap = std::move(snap), cands, maxb]() { return dec(cands, snap, maxb); }).share();
 			} else {
 				const auto br = dec(cands, snap, maxb);   // no workers: inline

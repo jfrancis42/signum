@@ -318,13 +318,102 @@ the misreading it guards against (the called station's P3 accept read three bits
 start at slightly different moments against it, so the same seed and offset can connect at
 4 s in one run and fail at 120 s in the next (polar flutter 25 dB: one build, the same 96
 seed/offset pairs twice, 3 and 9 links that connected and delivered nothing). Compare arms by counts over
-many links run the same way, never seed by seed.
+many links run the same way, never seed by seed. For seed-by-seed comparisons use the deterministic link below.
 
 The lookahead matters whenever the channel fades: the fading needs the
 signal's quadrature part, which needs a few milliseconds of signal *after*
 each sample. Without it (`--lookahead 0`, the behaviour before 2026-12-05)
 the channel itself adds distortion about 27 dB below the signal on every
 fading preset, whatever `--snr` says; with 128 samples it is about 58 dB down.
+
+### Deterministic runs (`--det`, 2026-12-19)
+
+A real-time link is not a function of its seed. The stations run against the wall clock: when a decode finishes,
+when the driver's typing reaches the terminal and when a timer looks at a result all depend on thread scheduling
+and machine load. A burst keys tens of milliseconds earlier or later, meets a different stretch of fading and noise,
+and from then on the two runs are different links. Measured (minime, one binary, seed 7201, 7 runs each, 200 s):
+clean 25 dB 90,729-94,092 chars/min (sd 1.6 %), noisy urban 25 dB 11,506-14,375 (sd 7.6 %), NVIS 10 dB
+2,448-5,195 (sd 26 %, a factor 2.1). Every run is the same until the caller collects the answer to its call: that
+look finished 11.15 s into one run and 11.30 s into another, so the first data burst keyed at 11.35-11.80 s, and the
+runs differ from there (wip/snr-results/detsim-2026-12-19.md).
+
+`--det` makes the link a function of the seed, the binary and the options only:
+
+```
+python3 tools/detlink.py . TAG --preset nvis --sim-args "--pep-snr 10 --seed 7201" --chars 60000 --secs 200 \
+    --textfile /usr/share/common-licenses/GPL-3 -- --mylevel 4 --gqtor-call always
+signum-simplex start --preset nvis --sim-args "--pep-snr 10 --seed 7201" --det -- --mylevel 4 --gqtor-call always
+```
+
+`tools/detlink.py` takes the arguments of the real-time link scripts, starts `signum-simplex --det` itself, drives
+the link and prints the same result line plus `sim_s`, `wall_s` and `speed` (audio seconds a wall second). The
+second form starts the stations for a driver of your own.
+
+- **No real time.** The stations run without `--pace`, as fast as the computer allows, still in lockstep with
+  `simplex-sim` sample by sample.
+- **Decodes on the sample clock.** Every task a station would give its worker threads runs at once, in the
+  station's own thread, when it is submitted (the work inside a decode is still spread over cores as usual). A
+  GQTor look's result is seen at the first look at least MS ms of audio after its launch (`--det MS`,
+  `--det-decode-ms MS`; default 250 in both scripts, 0 in `signum --det-ctl` itself); every other result at the
+  first look. A slow decode costs wall time, never link time.
+- **The terminal on the sample clock.** The stations have no pty; every 0.1 s of audio each stops and exchanges its
+  terminal with the driver over two FIFOs (`signum --det-ctl PREFIX`: `PREFIX.out` "S sample bytes" + the output,
+  `PREFIX.in` "G bytes" + the typing, or "Q" to stop).
+- **Random choices seeded.** The retransmit back-off (`GQTOR_RETX_JITTER`) is seeded from the call sign.
+- **No VARA or ARDOP listeners** in the stations it starts (`--vara 0 --ardop 0`): two stations racing for the same
+  port wrote different logs.
+
+The real-time path is unchanged; `--det` only takes effect with `--det-ctl`. Both stations must be built with it
+(`--bin-b` with an older release does not work). The one field that still differs between runs is the wall-clock
+time printed in the terminal's "RECEIVED ... HH:MM:SS" line; it is display only.
+
+**Which decode delay.** In real time a GQTor look takes 160-450 ms (median on the build VM), p90 280-1,770 ms,
+longest 9 s under static. The delay sets how often the receiver can look, and with it the link's timing:
+
+| delay | clean 25 dB | noisy urban 25 dB | NVIS 10 dB |
+|---|---|---|---|
+| real time, mean of 7 runs (spread) | 91,873 (± 1.6 %) | 12,724 (± 7.6 %) | 3,717 (± 26 %) |
+| 0 (an infinitely fast computer) | 92,545 | | 3,593 (0.35 x real time) |
+| 250 (the default) | 86,957 (−5 %) | 12,188 (−4 %) | 4,202 (+13 %) |
+| 500 | 78,261 (−15 %) | 7,323 (−42 %) | 4,553 (+22 %) |
+
+(chars/min, seed 7201, one det run each, as it is the same every time). 0 tracks real time on a clean channel, but
+on static each look costs a second or more of CPU and the receiver looks every 30 ms, so the link runs slower than
+real time. 500 looks too seldom: noisy urban loses 42 %. 250 is within the real-time spread on all three.
+A change that makes decoding slower or faster is invisible to a det A/B: test that one in real time.
+
+**What it buys, and what it does not (measured 2026-12-19).**
+
+- **Repeats are byte-identical.** Every station log, the keying log and the delivered text match: four runs each
+  on clean 25, noisy urban 25 and NVIS 10, and the same runs on two machines (Ubuntu and Debian).
+- **A no-op arm reads exactly 0.** A change that never alters a decode leaves the link identical, seed by seed.
+  GQTOR_ARC_WIN=0 against the default on clean 30 dB: 12 of 16 seeds byte-identical. It touched 4 links, all
+  worse, −1.55 % ± 1.44 overall.
+- **Both arms run the same link until the change first alters a decode.** A comparison of the two arms'
+  keying logs shows where: 119 s into one NVIS pair, 64 s into a noisy urban pair. From there it is a different
+  link.
+
+That last point limits what det mode does for small S/N changes on fading channels. Raising the S/N by 0.5 dB
+changes some decode, and the rest of the link is then a different draw. 16 paired seeds, the default delay:
+
+| channel | +0.5 dB change ± se | paired sd | better / worse / same |
+|---|---|---|---|
+| clean 14 dB | +0.06 % ± 0.14 | 0.6 % | 2 / 1 / 13 |
+| noisy urban 25 dB | +2.3 % ± 2.2 | 8.7 % | 10 / 6 / 0 |
+| NVIS 10 dB | +14 % ± 9 | 36 % | 10 / 5 / 1 |
+
+The paired sd on fading channels is about what the real-time no-op spread already was (10.7 % and 37 %). Det mode
+removes the scheduler's noise, not the channel's sensitivity to burst timing.
+
+A 0.3 dB change, scaled from these, needs about 160 seed pairs on noisy urban and 75 on NVIS at 2 se. A real-time
+A/B needs about 250 and 80. Use det links:
+
+- to prove a change is a no-op;
+- to find the exact seed and moment a change first acts;
+- for clean-channel A/Bs, where the paired sd falls from ~2.3 % to 0.6 %.
+
+For decoder S/N gains on fading channels, compare decoders on the same recorded bursts instead
+(GQTOR_DUMPDIR buffers).
 
 ### Keying timeline
 

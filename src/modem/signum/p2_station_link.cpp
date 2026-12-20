@@ -196,7 +196,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 	const bool retry = arg & 1;
 	BkRx b;
 	bool late_used = false;
-	if (cfg_.realtime && retry && bk_late_.valid() && bk_late_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+	if (cfg_.realtime && retry && bk_late_.valid() && fut_ready(bk_late_)) {
 		BkRx l = bk_late_.get();                       // fix 53: the previous copy's decode, finished late
 		if (l.retried) trk_seq_of(bk_late_slot_, true);   // fix 200: its packet look counted here, on the audio loop
 		if (l.p.ok) { b = l; b.p.start += double(start - bk_late_slot_); late_used = true; log("P2: the break-in decoded late: used for its repeat"); }
@@ -209,7 +209,7 @@ void P2Station::on_bk_done(int64_t start, int arg)
 			bk_fut_slot_ = start;
 			bk_fut_ = pool_.submit([this, start, retry, sp = snapshot_short(start), tv = trk_view(start, false)]() { return bk_decode(start, retry, &sp, &tv); });
 		}
-		if (bk_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+		if (!fut_ready(bk_fut_)) {
 			const int64_t step = samples(0.002);
 			if (n_ + step < cs_at(start, false) - samples(0.003)) { schedule(n_ + step, EV_BK_DONE, start, arg | 2); return; }
 			bk_late_ = std::move(bk_fut_); bk_late_slot_ = start;   // kept for the repeat (fix 53)
@@ -389,7 +389,7 @@ void P2Station::handle(const Event &e)
 				// (A decode of the peer's burst still running counts as busy too: the timer fired 0.4 s after the peer's
 				// burst ended, the retransmit went, and the decode then queued a second burst right behind it; the
 				// peer answered the first and collided with the second. simplex-sim bench profile, 2026-12-10.)
-				{ bool decoding = gqtor_dec_.valid() && !gqtor_poll_launch_ && gqtor_dec_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+				{ bool decoding = gqtor_dec_.valid() && !gqtor_poll_launch_ && !fut_ready(gqtor_dec_, gqtor_dec_n_);
 				  // GQTOR_FRESH=6 (2026-12-14, off by default; gqtor_fresh_live): the decode in flight holds the timer only while a
 				  // chirp of the peer's has come since our burst ended (and, bit 4, since the last chirp whose first block was
 				  // wholly in a look and decoded at no rung). Bit 2: a look whose audio began before our burst ended; bit 4: any
@@ -431,7 +431,8 @@ void P2Station::handle(const Event &e)
 				{ static const bool jit_on = [] { const char *v = SIGNUM_KNOB("GQTOR_RETX_JITTER"); return !v || std::atoi(v) != 0; }();
 				  if (jit_on && gqtor_waiting_ && gqtor_estab_ && !gqtor_retx_jittered_) {
 					  gqtor_retx_jittered_ = true;
-					  static std::mt19937 rng{std::random_device{}()};
+					  // (the deterministic simulator link: seeded from our call, so a run repeats and the two ends differ)
+					  static std::mt19937 rng{cfg_.det ? uint32_t(std::hash<std::string>{}(cfg_.mycall)) : std::random_device{}()};
 					  const double span = signum::gqtor::mf_number(gqtor_mode_) > 0 ? 4.0 : 1.5;
 					  double d = std::uniform_real_distribution<double>(0.0, span)(rng);
 					  schedule(n_ + samples(d), EV_GQTOR_TX, e.ref, 0); break;
@@ -901,7 +902,7 @@ int16_t P2Station::play()
 {
 	for (auto &b : tx_)
 		if (b.fut.valid() && n_ >= b.start) {   // normally long done
-			if (b.fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+			if (!fut_ready(b.fut)) {
 				if (b.gave_up) continue;                 // fix 290: still not made; silence until it is
 				// the audio loop waits: a playback underrun is likely (fix 290: at most tx_wait_ms())
 				const auto w0 = std::chrono::steady_clock::now();

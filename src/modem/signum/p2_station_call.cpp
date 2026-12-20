@@ -11,6 +11,7 @@ P2Station::P2Station(const P2Config &c)
 	: cfg_(c), disc_(c.fs, (c.tone_lo + c.tone_hi) / 2, c.tone_hi - c.tone_lo)
 {
 	if (SIGNUM_KNOB("P2_DEBUG")) debug_ = true;    // test: the debug log lines
+	if (cfg_.det) { pool_.set_inline(true); sync_pool_.set_inline(true); }   // the deterministic simulator link
 	raw_.assign(kRing, 0.0f);                  // the larger ring first (esp32/: it needs the largest free block)
 	if (cfg_.rx_mute_delay > 0) ptt_hist_.assign(kRing, 0);   // fix 243
 	ps_hi_.assign(size_t(0.6 * cfg_.fs) + 2, 0.0); ps_lo_.assign(size_t(0.6 * cfg_.fs) + 2, 0.0);   // the answer search's running sums (p1_tone_sums)

@@ -3,9 +3,21 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased
+## 2.9.0 (2026-12-19)
 
 ### Added
+
+- **Simulator: deterministic links (`signum-simplex --det`, `tools/detlink.py`, `signum --det-ctl`).** A real-time
+  simulator link is not a function of its seed. Decode completion, typing and timers run on the wall clock, so
+  one seed and binary gave NVIS 10 dB 2,448-5,195 chars/min over 7 runs. The runs part when the caller collects
+  the answer to its call: in one run that look finished 0.15 s later than in another. In det mode, worker
+  tasks run in the station's thread and a GQTor look's result is seen a fixed 250 ms of audio after its launch.
+  The terminal is exchanged with the driver every 0.1 s of audio over FIFOs, and the retransmit jitter is
+  seeded. The same seed and binary then give byte-identical station logs, keying and delivery, run after run
+  and across machines, at 1.3-11 times real time. A no-op change reads exactly 0. On fading channels, though, a
+  real change still reshuffles the link after the first decode it alters: +0.5 dB on 16 paired seeds has a
+  paired sd of 9 % (noisy urban) and 36 % (NVIS), close to the real-time spread. The real-time path is unchanged
+  and stays the default. Details: simulators.md "Deterministic runs".
 
 - **GQTor: `GQTOR_TURN` (off), a turn schedule for the late NAK.** Measured again on 2.8.0 (simulator, 16 paired
   seeds): 2.8.0 halved the late NAKs under static, and with them the late-NAK collisions with the sender's

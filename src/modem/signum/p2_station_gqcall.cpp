@@ -450,7 +450,7 @@ void P2Station::gqtor_scan_poll()
 	// Listen ended some other way (a P1 call came in, Listen turned off), or GQTor was turned off: stop.
 	if ((!gqtor_calling_ && state_ != ST_LISTEN) || !cfg_.allow_gqtor) { gqtor_scan_stop(); return; }
 	if (gqtor_scan_dec_.valid()) {
-		if (gqtor_scan_dec_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { schedule(n_ + samples(0.05), EV_GQTOR_RX, -20, 0); return; }
+		if (!fut_ready(gqtor_scan_dec_, gqtor_scan_dec_n_)) { schedule(n_ + samples(0.05), EV_GQTOR_RX, -20, 0); return; }
 		const signum::gqtor::DecodedBurst br = gqtor_scan_dec_.get();
 		gqtor_scan_dec_ = {};
 		gqtor_scan_looked_ = std::max(gqtor_scan_looked_, gqtor_scan_snap_end_);
@@ -492,7 +492,7 @@ void P2Station::gqtor_scan_poll()
 				return cm ? signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, ids, snap, 1, gq_callframe_valid(), false, nullptr, cm.get())
 				          : signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, ids, snap, 1);
 			};
-			if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
+			if (pool_.size() > 0) { gqtor_scan_dec_n_ = n_; gqtor_scan_dec_ = pool_.submit(job).share(); }
 			else {
 				const auto br = job();
 				gqtor_scan_looked_ = std::max(gqtor_scan_looked_, gqtor_scan_snap_end_);
@@ -527,7 +527,7 @@ void P2Station::gqtor_scan_poll()
 			const signum::gqtor::ScanMark mark{static_cast<long>(from)};
 			if (cm) { cm->base = long(from); return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, sids, snap, 1, gq_callframe_valid(), false, nullptr, cm.get()); }
 			return sids.size() == 1 ? signum::gqtor::find_decode_burst(gqtor_rx_fr_, sids[0], snap, 1) : signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, sids, snap, 1); };
-		if (pool_.size() > 0) gqtor_scan_dec_ = pool_.submit(job).share();
+		if (pool_.size() > 0) { gqtor_scan_dec_n_ = n_; gqtor_scan_dec_ = pool_.submit(job).share(); }
 		else {
 			const auto br = job();
 			gqtor_scan_looked_ = std::max(gqtor_scan_looked_, gqtor_scan_snap_end_);

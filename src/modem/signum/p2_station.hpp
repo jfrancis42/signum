@@ -110,6 +110,9 @@ public:
 		for (auto &t : th_) t.join();
 	}
 	int size() const { return int(th_.size()); }
+	// The deterministic simulator link (P2Config::det): every task runs at once, in the caller, in submission
+	// order, whatever the thread count. size() is unchanged, so the code paths are the real-time ones.
+	void set_inline(bool on) { inline_ = on; }
 	// urgent: to the front of the queue (our transmit audio, due within
 	// ~50 ms: behind two queued decodes it was late, 2026-10-18). Safe with
 	// the ordering rule: no task ever waits on an urgent one.
@@ -117,7 +120,7 @@ public:
 	{
 		auto t = std::make_shared<std::packaged_task<decltype(f())()>>(std::move(f));
 		auto fut = t->get_future();
-		if (th_.empty()) { (*t)(); return fut; }
+		if (th_.empty() || inline_) { (*t)(); return fut; }
 		{
 			std::lock_guard<std::mutex> lk(m_);
 			if (urgent) q_.emplace_front([t] { (*t)(); }); else q_.emplace_back([t] { (*t)(); });
@@ -131,6 +134,7 @@ private:
 	std::deque<std::function<void()>> q_;
 	std::vector<std::thread> th_;
 	bool stop_ = false;
+	bool inline_ = false;
 };
 
 // Shift audio up by df Hz (single sideband: a centred Hilbert FIR, 95 taps; the burst is
@@ -176,6 +180,12 @@ struct P2Config {
 	std::string mycall = "N0CALL";
 	int timeout_cycles = 70;                       // the firmware's MAXErr default ("TIMEOUT-PARAMETER: 70")
 	bool realtime = false;                         // live audio: never block the audio loop on a decode
+	// The deterministic simulator link (signum --det-ctl, signum-simplex --det; docs/md/simulators.md): every
+	// worker task runs at once, in the caller, and a decode's result is seen det_decode_s after it was launched
+	// (at the first look from then), however long it took on the CPU. A run then depends only on the audio it
+	// hears and the host input, never on thread timing. Off: real behaviour (the default, and on the air).
+	bool det = false;
+	double det_decode_s = 0.0;
 	// Highest level we send at and ask for (S) as receiver. 4 since
 	// 2026-10-21: the real reference unit acknowledged our level-4 packets and
 	// break-ins (the protocol description 3).
@@ -533,6 +543,7 @@ public:
 	int64_t gqtor_rx_fed_ = 0;               // raw_ index fed to the GQTor receiver so far
 	bool gqtor_started_ = false;             // the GQTor cadence has begun on this link
 	std::shared_future<signum::gqtor::DecodedBurst> gqtor_dec_;   // async burst decode in flight (off the audio thread)
+	int64_t gqtor_dec_n_ = 0;                // when it was launched (P2Config::det: its result is seen det_decode_s later)
 	int64_t gqtor_snap_base_ = 0;            // raw_ index the in-flight snapshot started at
 	// GQTOR_FRESH (the reply timer waits only for a look that may hold the peer's answer; gqtor_fresh_live)
 	int64_t gqtor_fresh_scan_ = 0;           // the audio after our burst searched for a chirp up to here (raw_ index)
@@ -814,6 +825,7 @@ public:
 	int gqtor_call_sent_ = 0;                // CALL bursts sent on this call
 	int gqtor_ans_advice_ = 0;               // the rung the answering station advised from our CALL burst
 	std::shared_future<signum::gqtor::DecodedBurst> gqtor_scan_dec_;
+	int64_t gqtor_scan_dec_n_ = 0;           // when it was launched (as gqtor_dec_n_)
 	// Call set-up at the M-FSK floor (2026-12-13, wip floorlink): the scanner's own tone-level memory, so the copies
 	// of a CALL (or of an ANSWER) that failed alone are decoded together (GQTOR_CALL_MEM); the answering end's
 	// advice, kept so every ANSWER it sends on this call is the same frame (copies combine); its repeated ANSWERs
@@ -2467,7 +2479,7 @@ private:
 	{
 		late_watch_poll();
 		for (size_t i = 0; i < stale_futs_.size();)
-			if (stale_futs_[i].wait_for(std::chrono::seconds(0)) == std::future_status::ready) stale_futs_.erase(stale_futs_.begin() + long(i));
+			if (fut_ready(stale_futs_[i])) stale_futs_.erase(stale_futs_.begin() + long(i));
 			else i++;
 	}
 	// The levels a P3 packet is tried at, in order: the expected level, then
@@ -4121,6 +4133,18 @@ private:
 	std::future<RxPacket> sl1_fut_;
 	int64_t sl1_slot_ = -1;
 	int64_t p3_fut_slot_ = -1;
+	// A worker's result: ready now? In real time, whether the worker has finished. On the deterministic simulator
+	// link (P2Config::det) the task ran when it was submitted, so the answer depends only on the sample clock: ready
+	// once det_decode_s has passed since `since` (the sample it was launched at; -1: not known, at once).
+	template <class F> bool fut_ready(const F &f, int64_t since = -1) const
+	{
+		if (cfg_.det) {
+			if (since >= 0 && n_ - since < int64_t(std::lround(cfg_.det_decode_s * cfg_.fs))) return false;
+			f.wait();
+			return true;
+		}
+		return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+	}
 	// last: destroyed first, finishing its queued decodes while the rest
 	// of the station (which they read) still exists
 	DecodePool pool_{SIGNUM_DECODE_THREADS};

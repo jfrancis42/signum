@@ -2785,6 +2785,61 @@ channel. Measured with 16 paired seeds per channel in the six-at-once batch: it 
 Collisions went from 37 to 55, characters a minute from −13.3 % ± 9.0 (noisy urban) to +10.0 % ± 6.3 (NVIS
 25 dB). Residential moved −7.7 % ± 4.7 (5 / 11), but the switch never fired there, so that is the run-to-run
 spread. The event it removes is rare and usually harmless, so the switch stays off.
+### Each level's threshold against theory (2026-12-19, simulator; five switches, all off)
+
+Each speed level's 90 % block threshold was measured against what its modulation and code could do in theory
+(BICM capacity with the finite-length normal approximation for its K codewords), on white noise, the simulator's
+clean, residential and NVIS channels (block harness and the burst decoder; `wip/snr-results/hisl-2026-12-19.md`).
+On white noise every level sits 2.3-3.9 dB from theory (Es/N0 per data cell). Roughly: the LDPC codes 0.7-1.5 dB
+(rate 1/4 the worst; a better decoder buys only 0.05-0.2 dB of it), the peak-to-average side 0.5-2.2 dB (clipping
+distortion on the BPSK/QPSK/16-QAM levels, which the lower peak more than repays, and at a fixed peak power the
+block-to-block spread of average power, ~0.6 dB), the channel and noise estimate 0.1-1 dB, and the burst's sync and
+framing 0.1-1.3 dB more. Four fixes came out of it, each behind a switch:
+
+- **`GQTOR_ARC_WIN=2` / `=1`** (off). The delay profile that places the DFT window (`GQTOR_TCENTER`) and sets the channel
+  estimate's smoothing window (`GQTOR_CE`) was a plain sum over the carriers: one path gives a Dirichlet kernel
+  whose -13 dB sidelobes counted as paths once the noise was low. On the 22-carrier levels the window read
+  2.5-6 ms for a single path from ~20 dB; on SL11's 20 carriers the kernel's zeros fall on the 0.25 ms grid, the
+  floor read ~0, the arc spanned 9 ms with a random centre and the window moved by a whole prefix: **SL11 decoded
+  less as the S/N rose** (burst decoder, white noise: 88 % of blocks at 25.9 dB PEP, 38 % at 27.9; clean 100 % at
+  27, 73 % at 30; single blocks none at 30-60 dB). `=2` keeps the profile's floor at most 30 dB under its peak:
+  SL11 reaches 90 % at 25.9 dB PEP (white noise) / 26.7 dB (clean) and stays at 100 % from 28 dB; the other levels
+  are within 0.2 dB of off (only a profile whose floor read deeper than that changes). `=1` adds a Hann taper over
+  the carriers: SL11 25.8 / 26.2 dB, SL12-SL14 0.1-0.4 dB lower than off, SL8-SL10 unchanged.
+- **`GQTOR_LDPC_LAYER=1`** (off). Layered (row-by-row) min-sum: 25-40 % fewer iterations to the same frame error
+  rate, thresholds 0.05-0.2 dB lower (SL5 most). `GQTOR_LDPC_LAYER_A` sets its normalisation.
+- **`GQTOR_CPE_LS=1`** (off). The common-phase slope (what is left of the radios' offset) was the angle of the
+  summed neighbouring pilot-row products, one pilot gap each: near SL5's threshold it read +-0.012 rad a row with
+  no offset at all, ~1 rad by the end of a 117-row block. The switch refines it with a straight-line fit over every
+  pilot row: single blocks SL5 ~0.7 dB, SL6 ~0.3, SL7 ~0.15 dB better; burst decoder with a 37 Hz radio offset SL5
+  clean 32 / 67 -> 54 / 80 % at -1 / 0 dB PEP, NVIS and residential +3-5 points.
+- **`GQTOR_CLIP_LO=<dB>`** (off; both ends must agree). The BPSK/QPSK levels SL5-SL7b clipped at dB instead of
+  3.5. At 4.5 dB, single blocks at a fixed peak: SL6 0.6 dB lower, SL5 / SL7 / SL7b 0.15-0.2 dB; burst decoder SL6
+  ~0.4-0.6 dB lower on white noise, clean and NVIS, more on residential (60 bursts a point: rough); SL5 ~0.4 dB on white noise, ~0.2 on NVIS; SL7 neutral. The rung
+  advice tables were measured at 3.5 dB and were not re-measured.
+
+**On links none of them won** (simplex-sim, paired seeds, 60,000 characters, clean 14/25, residential 25, noisy
+urban 25, NVIS 10/25, the bench radio model; table below). The differences stayed inside the run-to-run spread, and
+that spread is large: `GQTOR_ARC_WIN=2` changes nothing at NVIS 10 dB (bit-identical burst decodes there), yet read
+-17.7 % (3 of 16 seeds won) on one machine and +31 % (6 of 8) on the other. At 12-16 seeds, a link A/B cannot resolve
+a 0.2-0.6 dB receiver gain on the faded channels; a block-level gain this size is a gain on the level's threshold,
+not a guaranteed throughput gain.
+
+| 16 paired seeds (build VM) | base, chars/min | `ARC_WIN=2` | `LDPC_LAYER=1` | `CLIP_LO=4.5` |
+|---|---|---|---|---|
+| clean 14 | 42,048 | +1.1 % | -0.4 % | -0.3 % |
+| clean 25 | 89,273 | -0.3 % | **-8.2 %** | -4.0 % |
+| residential 25 | 27,299 | -3.4 % | -6.0 % | -3.6 % |
+| noisy urban 25 | 9,772 | -1.8 % | -6.6 % | +3.0 % |
+| NVIS 10 | 4,130 | -17.7 % (no-op here) | -14.6 % | -10.4 % |
+| NVIS 25 | 26,675 | -6.9 % | +1.8 % | -1.9 % |
+| bench radio, 30 | 51,353 | +1.4 % | +0.4 % | +0.1 % |
+
+Clean 25 is the one tight case (standard error 0.4 %). There `LDPC_LAYER` and `CLIP_LO` sometimes finish at
+~69,000 characters a minute instead of ~87,000-91,000: 5 and 3 links of 16, against none for the base and for
+`ARC_WIN=2`. The cause was not traced. `ARC_WIN=2` lost nowhere outside the spread and fixes SL11; it is left off
+only because it did not win clearly, and is the candidate to turn on as a bug fix. `ARC_WIN=1` (clean 25 -3.5 %,
+4 of 15 won) and `CPE_LS=1` (NVIS 25 -8 %, clean 25 -3 %) lost on the 2.8.0 base.
 
 ## How it was developed — the HF channel simulator
 

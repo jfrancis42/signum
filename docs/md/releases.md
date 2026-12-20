@@ -24,6 +24,23 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   channel. It fired 8 times in 64 static links and changed nothing measurable, so it is off. The log line now
   says how many of the defers were our decode alone. Details: gqtor.md "Carrier sense held 10 s under static".
 
+- **GQTor: five receiver and waveform switches from a per-level threshold study (all off).** Each speed level's
+  90 % block threshold was measured against theory: 2.3-3.9 dB from it on white noise (code 0.7-1.5 dB, peak to
+  average 0.5-2.2, channel and noise estimate 0.1-1, burst sync and framing 0.1-1.3). Details: gqtor.md "Each
+  level's threshold against theory".
+  - `GQTOR_ARC_WIN=2` fixes SL11, which decoded *less* as the S/N rose (the delay profile's floor read ~0 on its
+    20 carriers, and the timing window moved by a whole prefix). Burst decoder on white noise: never 90 % before,
+    25.9 dB PEP with it; other levels within 0.2 dB. `=1` adds a Hann taper over the pilots (SL12-SL14 0.1-0.4 dB
+    lower on single blocks, but it lost on clean links).
+  - `GQTOR_LDPC_LAYER=1`: layered min-sum, 25-40 % fewer iterations, thresholds 0.05-0.2 dB lower.
+  - `GQTOR_CPE_LS=1`: the common-phase slope fitted over every pilot row; SL5 ~0.7 dB lower on single blocks.
+  - `GQTOR_CLIP_LO=<dB>`: the BPSK/QPSK levels clipped at dB instead of 3.5 (both ends); at 4.5 SL6 ~0.4-0.6 dB lower
+    (white noise, clean, NVIS).
+  None won on links (simulator, 16 paired seeds). Most differences stayed inside the run-to-run spread, which a
+  no-op arm put at -18 % / +31 % on NVIS 10 dB. On clean 25 dB, `LDPC_LAYER` and `CLIP_LO` lost: 5 and 3 links of
+  16 finished ~20 % slower, against none for the base. `ARC_WIN=2` lost nowhere and is the candidate to turn on as
+  a bug fix.
+
 ### Changed
 
 - **GQTor: the hold for the rest of the peer's burst now works on long bursts (`GQTOR_REM_WIDE`, on).** The

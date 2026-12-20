@@ -23,10 +23,17 @@ inline void uv(std::string &out, uint64_t n)
 {
 	for (;;) { unsigned b = n & 0x7F; n >>= 7; if (n) out.push_back(char(b | 0x80)); else { out.push_back(char(b)); return; } }
 }
-inline uint64_t rv(const std::string &buf, size_t &i)
+// false on a number that runs past the end (or past 64 bits): a malformed delta
+inline bool rv(const std::string &buf, size_t &i, uint64_t &n)
 {
-	uint64_t n = 0; int sh = 0;
-	for (;;) { const unsigned b = (unsigned char)buf[i++]; n |= uint64_t(b & 0x7F) << sh; sh += 7; if (!(b & 0x80)) return n; }
+	n = 0;
+	for (int sh = 0; sh < 64; sh += 7) {
+		if (i >= buf.size()) return false;
+		const unsigned b = (unsigned char)buf[i++];
+		n |= uint64_t(b & 0x7F) << sh;
+		if (!(b & 0x80)) return true;
+	}
+	return false;
 }
 
 // Reconstruct new from old + delta. false on a malformed delta.
@@ -37,13 +44,12 @@ inline bool apply(const std::string &old, const std::string &delta, std::string 
 	while (i < delta.size()) {
 		const char k = delta[i++];
 		if (k == 'C') {
-			if (i >= delta.size()) return false;
-			const uint64_t off = rv(delta, i), ln = rv(delta, i);
-			if (off + ln > old.size()) return false;
+			uint64_t off, ln;
+			if (!rv(delta, i, off) || !rv(delta, i, ln) || off > old.size() || ln > old.size() - off) return false;
 			out.append(old, size_t(off), size_t(ln));
 		} else if (k == 'L') {
-			const uint64_t ln = rv(delta, i);
-			if (i + ln > delta.size()) return false;
+			uint64_t ln;
+			if (!rv(delta, i, ln) || ln > delta.size() - i) return false;
 			out.append(delta, i, size_t(ln));
 			i += size_t(ln);
 		} else return false;

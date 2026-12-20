@@ -33,8 +33,28 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   Testing only: nothing changes unless `GQTOR_CORPUS` is set. Details: simulators.md "Decoder A/B on recorded
   bursts".
 
+### Changed
+
+- **`./configure --enable-encryption` now builds post-quantum encryption too** (hybrid X25519 + ML-KEM-768),
+  so it needs OpenSSL 3.5 or later; configure stops and says so when OpenSSL is older. `--no-pqc` builds
+  classical encryption only (OpenSSL 3.0 is enough, as before); `--enable-pqc` is kept and means the same as
+  `--enable-encryption`. Post-quantum is still off at run time until `--encryption-pq on`. The release packages
+  (built without encryption) are unchanged.
+
 ### Fixed
 
+- **Sync: an interrupted file is resumed, not sent again from the start.** What has arrived of a file is kept on
+  disk as it comes (`partial/` in the sync's state folder, as `hf-sync` does); the next sync lists it in its
+  greeting and the sender continues from there. Matched by content, so a file moved or renamed in between
+  still resumes. Interoperates with `hf-sync` both ways.
+- **Sync: an edit goes as the changed bytes again.** Three faults stopped the difference ("delta") path:
+  the station never kept the agreed versions in its sync cache at the end of a sync (`hf-sync` does), so it had
+  no old version to diff against and sent the whole file; a receiver could not decode a delta that went
+  uncompressed (and allocated 2 GB for a compressed one); and a delta the receiver refused was sent again as
+  the same delta, forever, where `hf-sync` sends the whole file. A few-byte edit to a 300 KB file now moves
+  about 1.5 KB. The C++ deltas are byte-identical to `hf-sync`'s, and each side applies the other's (60 cases).
+  The cache keeps a copy-on-write clone where the file system can, and stores a file only when it still has the
+  agreed hash. A malformed delta can no longer read past its end.
 - **Sync: the progress bar never moved.** The receiving station's total counted only its own outgoing files (0
   when it only receives), and the sending station sent no progress after the plan, counting a file as sent when it
   was queued. Now there is a bar each way, **sending** and **receiving**, each against its own total, updated on

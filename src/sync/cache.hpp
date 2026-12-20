@@ -11,6 +11,11 @@
 #include "../util/json_mini.hpp"
 
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#ifdef __linux__
+#include <linux/fs.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -78,12 +83,30 @@ public:
 		touch(h);
 	}
 
-	// Keep a file by content hash (a plain copy; hf-sync may clone, but a copy is always correct).
+	// Keep a file by content hash, if it still has that hash: a copy-on-write clone where the file system can
+	// (btrfs, XFS: no disk space until one of them changes), else a copy — like hf-sync's _clone_or_copy. Never a
+	// hard link: an edit in place would change the cached version too.
 	void add_file(const std::string &src, const std::string &h)
 	{
 		if (!enabled_ || !valid_hash(h) || has(h)) { if (has(h)) touch(h); return; }
 		std::string data;
-		if (read_file(src, data)) add_bytes(h, data);
+		if (!read_file(src, data) || data_hash(data) != h) return;
+#ifdef FICLONE
+		const std::string dst = path(h);
+		mkpath(dir_ + "/" + h.substr(0, 2));
+		const std::string tmp = dst + ".tmp" + std::to_string(::getpid());
+		const int in = ::open(src.c_str(), O_RDONLY);
+		if (in >= 0) {
+			const int out = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+			bool ok = false;
+			if (out >= 0) { ok = ::ioctl(out, FICLONE, in) == 0; ::close(out); }
+			::close(in);
+			std::string back;
+			if (ok && read_file(tmp, back) && data_hash(back) == h && std::rename(tmp.c_str(), dst.c_str()) == 0) { touch(h); return; }
+			::unlink(tmp.c_str());
+		}
+#endif
+		add_bytes(h, data);
 	}
 
 	void save()

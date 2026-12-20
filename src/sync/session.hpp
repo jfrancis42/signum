@@ -20,6 +20,7 @@
 #include "folder.hpp"
 #include "frame.hpp"
 #include "merge.hpp"
+#include "partial.hpp"
 #include "transfer.hpp"
 #include "../util/json_mini.hpp"
 
@@ -59,13 +60,14 @@ public:
 	{
 		now_ = now;
 		local_ = folder_.scan(&state_.scan_cache);
+		partials_.dir = state_.dir + "/partial";
 		const std::string date = o_.date.empty() ? today() : o_.date;
 		std::string live_count = std::to_string(local_.size());
 		std::string hello = "{\"proto\":1,\"app\":\"hf-sync\",\"call\":" + jsonm::quote(mycall_) + ",\"peer\":" + jsonm::quote(peer_) +
 		                    ",\"role\":" + jsonm::quote(role_) + ",\"session\":" + std::to_string(state_.session) +
 		                    ",\"fresh\":" + (state_.session == 0 && state_.base.empty() ? "true" : "false") +
 		                    ",\"date\":" + jsonm::quote(date) + ",\"ignore\":" + strarr(o_.ignore) + ",\"max_size\":" + std::to_string(o_.max_size) +
-		                    ",\"methods\":" + strarr(o_.methods) + ",\"partials\":[],\"dry_run\":" + (o_.dry_run ? "true" : "false") +
+		                    ",\"methods\":" + strarr(o_.methods) + ",\"partials\":" + partials_.held_json() + ",\"dry_run\":" + (o_.dry_run ? "true" : "false") +
 		                    ",\"delta\":" + (o_.delta ? "true" : "false") + "}";
 		send_(pad());
 		queue(HELLO, hello);
@@ -102,6 +104,7 @@ public:
 	void link_down(double now)
 	{
 		now_ = now;
+		partials_.close();   // what has arrived of the file in transfer stays on disk: the next sync resumes it
 		if (!state_done_) finish("link", "the link ended");
 	}
 
@@ -130,7 +133,10 @@ private:
 	int64_t since_pending_ = 0;                      // wire bytes handed over since tx_pending_ was read
 	struct Inflight { int64_t start, end, equiv; };   // a DATA frame in the link: its wire span, its file bytes
 	std::deque<Inflight> inflight_;
-	int64_t sent_done_ = 0;                          // file bytes of DATA frames the link has fully acknowledged
+	int64_t sent_done_ = 0;
+	Partials partials_;                              // what we have received of interrupted transfers (resume)
+	std::map<std::pair<std::string, std::string>, int64_t> peer_partials_;   // (file hash, payload hash) -> bytes the peer holds
+	std::set<int> resend_full_;                      // ops the peer NAKed: sent again from the start                          // file bytes of DATA frames the link has fully acknowledged
 	std::deque<std::string> resend_;
 	std::unordered_map<uint16_t, std::string> sent_;
 	std::deque<uint16_t> order_;
@@ -248,6 +254,10 @@ private:
 		const std::string their = up(v.str("call"));
 		if (!their.empty() && base_call(their) != base_call(peer_)) { error_ = "the other side is " + their + ", not " + peer_; finish("link", error_); return; }
 		peer_hello_ok_ = true;
+		peer_partials_.clear();
+		if (const jsonm::Value *pp = v.get("partials"))
+			for (const auto &e : pp->a)
+				if (e.kind == jsonm::Value::OBJ && e.num("have") > 0) peer_partials_[{e.str("file"), e.str("payload")}] = int64_t(e.num("have"));
 	}
 
 	void check_manifest()
@@ -380,11 +390,11 @@ private:
 		while (send_i_ < send_ops_.size() && data_.size() < 8) {
 			const Op op = send_ops_[send_i_++];
 			if (!peer_need_.count(op.index)) { /* peer found it locally */ continue; }
-			send_file(op);
+			send_file(op, !resend_full_.count(op.index));
 		}
 	}
 
-	void send_file(const Op &op)
+	void send_file(const Op &op, bool resume)
 	{
 		emit_file(op.index, "active");
 		std::string data;
@@ -392,7 +402,8 @@ private:
 		if (!op.hash || data_hash(data) != *op.hash) { skip(op, "changed here since the sync started"); return; }
 		Outgoing out = Outgoing::make(op.index, op.path, data, op.mtime, o_.methods);
 		std::optional<std::string> base;
-		if (o_.delta && peer_hello_ && peer_hello_->get("delta") && peer_hello_->get("delta")->b && op.expect && *op.expect != DIR_HASH) {
+		// a delta against the version the peer has, the first time only: sent again (NAKed) it goes whole (hf-sync does the same)
+		if (resume && o_.delta && peer_hello_ && peer_hello_->get("delta") && peer_hello_->get("delta")->b && op.expect && *op.expect != DIR_HASH) {
 			std::string old;
 			if (find_local(*op.expect, old)) {
 				std::string dm, dp;
@@ -400,14 +411,25 @@ private:
 				if (dp.size() < out.payload.size()) { out.method = dm; out.payload = dp; out.payload_hash = data_hash(dp); base = op.expect; }
 			}
 		}
+		// the peer holds the start of this transfer (same file, same compressed bytes): go on from there
+		int64_t start = 0;
+		if (resume) {
+			auto it = peer_partials_.find({out.hash, out.payload_hash});
+			if (it != peer_partials_.end()) { start = it->second; peer_partials_.erase(it); }
+			if (start < 0 || start > int64_t(out.payload.size())) start = 0;
+		}
+		if (start) {
+			sent_done_ += share(op.size, 0, start, int64_t(out.payload.size()));
+			emit_("info", "{\"text\":" + jsonm::quote("resuming " + op.path + ": " + std::to_string(start) + " bytes already there, not sent again") + "}");
+		}
 		char mb[64]; std::snprintf(mb, sizeof mb, "%s", json_float(op.mtime).c_str());
 		std::string fj = "{\"op\":" + std::to_string(op.index) + ",\"path\":" + jsonm::quote(op.path) + ",\"hash\":" + jsonm::quote(out.hash) +
 		                 ",\"size\":" + std::to_string(out.size) + ",\"mtime\":" + mb + ",\"method\":" + jsonm::quote(out.method) +
 		                 ",\"payload\":" + std::to_string(out.payload.size()) + ",\"payload_hash\":" + jsonm::quote(out.payload_hash) +
-		                 ",\"start\":0,\"base\":" + (base ? jsonm::quote(*base) : "null") + "}";
+		                 ",\"start\":" + std::to_string(start) + ",\"base\":" + (base ? jsonm::quote(*base) : "null") + "}";
 		queue_raw_json(FILE, fj);
 		const int64_t pl = int64_t(out.payload.size());
-		for (size_t off = 0; off < out.payload.size(); off += size_t(o_.frame_bytes)) {
+		for (size_t off = size_t(start); off < out.payload.size(); off += size_t(o_.frame_bytes)) {
 			const int64_t end = std::min<int64_t>(pl, int64_t(off) + o_.frame_bytes);
 			queue_raw(DATA, pack_data(uint32_t(op.index), uint32_t(off), out.payload.substr(off, size_t(o_.frame_bytes))),
 			          share(op.size, int64_t(off), end, pl));
@@ -430,21 +452,32 @@ private:
 		if (i < 0 || i >= int(plan_.ops.size())) return;
 		const Op &op = plan_.ops[i];
 		if (op.kind != "put" || op.dst != me_) return;
-		emit_file(op.index, "active");
-		rx_active_ = true;
-		rx_op_ = op;
+		if (rx_active_) { rx_active_ = false; partials_.close(); }
+		if (!op.hash || m.str("hash") != *op.hash) { nak(op, true, "the transfer does not match the plan"); return; }
 		rx_buf_.clear();
 		rx_method_ = m.str("method");
 		rx_payload_hash_ = m.str("payload_hash");
 		rx_payload_len_ = int64_t(m.num("payload"));
 		rx_base_.reset();
 		if (m.get("base") && m.get("base")->kind == jsonm::Value::STR) rx_base_ = m.str("base");
+		// what arrives is kept on disk as it comes, so a dropped link resumes here next time (start > 0: we said we hold it)
+		const int64_t start = int64_t(m.num("start", 0));
+		const std::string meta = "{\"file\":" + jsonm::quote(*op.hash) + ",\"path\":" + jsonm::quote(op.path) + ",\"method\":" + jsonm::quote(rx_method_) +
+		                         ",\"payload\":" + std::to_string(rx_payload_len_) + ",\"size\":" + std::to_string(op.size) +
+		                         ",\"base\":" + (rx_base_ ? jsonm::quote(*rx_base_) : std::string("null")) + "}";
+		std::string err;
+		if (!partials_.open(rx_payload_hash_, meta, start, rx_buf_, err)) { nak(op, true, err); return; }
+		if (start) emit_("info", "{\"text\":" + jsonm::quote("resuming " + op.path + ": " + std::to_string(start) + " bytes already here") + "}");
+		emit_file(op.index, "active");
+		rx_active_ = true;
+		rx_op_ = op;
 	}
 	void on_data(int i, uint32_t off, const std::string &dat)
 	{
 		if (!rx_active_ || rx_op_.index != i) return;
-		if (off != rx_buf_.size()) { rx_active_ = false; nak(rx_op_, true, "bytes out of order"); return; }
+		if (off != rx_buf_.size()) { rx_active_ = false; partials_.drop(rx_payload_hash_); nak(rx_op_, true, "bytes out of order"); return; }
 		rx_buf_ += dat;
+		partials_.append(dat);
 		bytes_recv_ = recv_done_ + (rx_payload_len_ > 0 ? share(rx_op_.size, 0, int64_t(rx_buf_.size()), rx_payload_len_) : 0);
 	}
 	void on_fend(int i)
@@ -452,13 +485,14 @@ private:
 		if (!rx_active_ || rx_op_.index != i) return;
 		Op op = rx_op_;
 		rx_active_ = false;
+		partials_.drop(rx_payload_hash_);   // complete (or bad): either way nothing to resume
 		if (int64_t(rx_buf_.size()) != rx_payload_len_ || data_hash(rx_buf_) != rx_payload_hash_) { nak(op, true, "bytes do not match their hash"); return; }
 		std::string data;
 		if (rx_base_) {
 			std::string old;
 			if (!folder_.read_rel(op.path, old) || data_hash(old) != *rx_base_) { nak(op, true, "the version here is not the delta's base"); return; }
 			std::string raw;
-			if (!decompress(rx_method_, rx_buf_, 1u << 31, raw) || !delta::apply(old, raw, data)) { nak(op, true, "delta apply failed"); return; }
+			if (!decompress_upto(rx_method_, rx_buf_, size_t(1) << 31, raw) || !delta::apply(old, raw, data)) { nak(op, true, "delta apply failed"); return; }
 		} else if (!decompress(rx_method_, rx_buf_, size_t(op.size), data)) { nak(op, true, "decompress failed"); return; }
 		if (int64_t(data.size()) != op.size || !op.hash || data_hash(data) != *op.hash) { nak(op, true, "file does not match its hash"); return; }
 		recv_done_ += op.size;
@@ -517,7 +551,7 @@ private:
 		const int i = int(m.num("op"));
 		if (i < 0 || i >= int(plan_.ops.size())) return;
 		const Op &op = plan_.ops[i];
-		if (t == SKIP) { if (op.kind == "put" && op.dst == me_) { final_[op.index] = "skipped"; emit_file(op.index, "skipped"); if (rx_active_ && rx_op_.index == op.index) rx_active_ = false; } return; }
+		if (t == SKIP) { if (op.kind == "put" && op.dst == me_) { final_[op.index] = "skipped"; emit_file(op.index, "skipped"); if (rx_active_ && rx_op_.index == op.index) { rx_active_ = false; partials_.close(); } } return; }
 		if (op.src != me_ || final_.count(op.index)) return;
 		if (t == ACK) {
 			if (op.kind == "put") { state_.set_base(op.path, op.hash, session_); sent_ct_++; }
@@ -527,7 +561,7 @@ private:
 			emit_file(op.index, "ok");
 			state_.save();
 		} else {   // NAK of my send: resend from start
-			if (op.kind == "put" && m.get("retry") && m.get("retry")->b) { send_ops_.push_back(op); return; }   // re-queue
+			if (op.kind == "put" && m.get("retry") && m.get("retry")->b) { resend_full_.insert(op.index); send_ops_.push_back(op); return; }   // re-queue
 			final_[op.index] = "failed";
 			emit_file(op.index, "failed");
 		}
@@ -641,6 +675,22 @@ private:
 	// one file's status changed (the GUI's per-file list): queued (in "plan") -> active -> ok/local/skipped/failed.
 	void emit_file(int idx, const char *status) { emit_("file", std::string("{\"op\":") + std::to_string(idx) + ",\"status\":\"" + status + "\"}"); }
 
+	// At the end: every file both sides agree on goes into the cache (hf_sync session._cache_agreed), so the next
+	// edit of it can go as a delta against this version, and a later move, rename, revert or restore needs no
+	// transfer. Files already cached cost nothing; the cache's limits are applied after.
+	void cache_agreed()
+	{
+		for (const auto &kv : state_.live_base()) {
+			const std::string &p = kv.first, &h = kv.second;
+			if (h.empty() || h == DIR_HASH || cache_.has(h)) continue;
+			auto in = installed_.find(p);
+			auto lo = local_.find(p);
+			if ((in != installed_.end() && in->second == h) || (lo != local_.end() && lo->second.hash == h)) cache_.add_file(folder_.full(p), h);
+		}
+		cache_.prune();
+		cache_.save();
+	}
+
 	void finish(const std::string &by, const std::string &err)
 	{
 		if (state_done_) return;
@@ -648,6 +698,8 @@ private:
 		if (!err.empty() && error_.empty()) error_ = err;
 		state_done_ = true;
 		state_.save();
+		partials_.close();
+		if (planned_ && !o_.dry_run) cache_agreed();
 		emit_("ended", "{\"by\":" + jsonm::quote(ended_by_) + ",\"error\":" + jsonm::quote(error_) + ",\"sent\":" + std::to_string(sent_ct_) +
 		                   ",\"received\":" + std::to_string(recv_ct_) + ",\"local\":" + std::to_string(local_ct_) + ",\"failed\":" + std::to_string(failed_ct_) + "}");
 	}

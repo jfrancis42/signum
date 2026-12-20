@@ -86,6 +86,54 @@ inline bool decompress(const std::string &method, const std::string &data, size_
 	return false;
 }
 
+// Decompress something of unknown size (a delta), growing the output as it comes, up to `limit` bytes: false
+// when it is bad or larger. (decompress() needs the exact size and allocates it up front.)
+inline bool decompress_upto(const std::string &method, const std::string &data, size_t limit, std::string &out)
+{
+	out.clear();
+	if (method == "none") { if (data.size() > limit) return false; out = data; return true; }
+	if (method == "zlib") {
+		z_stream z{};
+		if (::inflateInit(&z) != Z_OK) return false;
+		z.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(data.data()));
+		z.avail_in = uInt(data.size());
+		char buf[1 << 16];
+		int r;
+		do {
+			z.next_out = reinterpret_cast<Bytef *>(buf);
+			z.avail_out = sizeof buf;
+			r = ::inflate(&z, Z_NO_FLUSH);
+			if (r != Z_OK && r != Z_STREAM_END) { ::inflateEnd(&z); return false; }
+			out.append(buf, sizeof buf - z.avail_out);
+			if (out.size() > limit) { ::inflateEnd(&z); return false; }
+		} while (r != Z_STREAM_END && (z.avail_in > 0 || z.avail_out == 0));
+		::inflateEnd(&z);
+		return r == Z_STREAM_END;
+	}
+	if (method == "lzma") {
+		lzma_options_lzma opt;
+		if (lzma_lzma_preset(&opt, 6)) return false;
+		lzma_filter filters[2] = {{LZMA_FILTER_LZMA2, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+		lzma_stream st = LZMA_STREAM_INIT;
+		if (lzma_raw_decoder(&st, filters) != LZMA_OK) return false;
+		st.next_in = reinterpret_cast<const uint8_t *>(data.data());
+		st.avail_in = data.size();
+		uint8_t buf[1 << 16];
+		lzma_ret r;
+		do {
+			st.next_out = buf;
+			st.avail_out = sizeof buf;
+			r = lzma_code(&st, st.avail_in ? LZMA_RUN : LZMA_FINISH);
+			if (r != LZMA_OK && r != LZMA_STREAM_END) { lzma_end(&st); return false; }
+			out.append(reinterpret_cast<char *>(buf), sizeof buf - st.avail_out);
+			if (out.size() > limit) { lzma_end(&st); return false; }
+		} while (r != LZMA_STREAM_END && (st.avail_in > 0 || st.avail_out == 0));
+		lzma_end(&st);
+		return true;   // a raw LZMA2 stream: its end marker gives STREAM_END; input used up is the end too
+	}
+	return false;
+}
+
 struct Outgoing {
 	int op = 0;
 	std::string path, hash;

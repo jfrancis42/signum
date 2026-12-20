@@ -43,17 +43,24 @@ call), compares the two folders, moves only what changed — in both directions 
 - **Do not send what the other side already has.** The stations first exchange a short list of what changed.
   A file whose content the other station already holds — moved, renamed, reverted, restored — is taken from
   its folder or its **sync cache** by hash, with **no transfer**. An edited file goes as the **difference**
-  from the version the other side has. The rest is **compressed** (zlib or LZMA, whichever is smaller) when
-  that helps.
+  from the version the other side has (only the changed bytes: a few-byte edit to a 300 KB file moves about
+  1.5 KB). That needs the version both stations last agreed on, which each keeps in its sync cache at the end
+  of every sync. The rest is **compressed** (zlib or LZMA, whichever is smaller) when that helps.
 - **Content, not timestamps.** A file counts as changed only when its content changed; touching a file sends
   nothing. Sub-folders at any depth, empty ones included.
 - **Exact files.** Every file is checked end to end by its SHA-256 hash before it replaces anything, and
   written atomically (the reader sees the old file or the new one, never half of it).
-- **Links that drop.** A file is either untouched or completely replaced. (Resuming a half-finished transfer
-  across a dropped link is a planned refinement; today a drop restarts that one file next run.)
+- **Links that drop, and resume.** A file is either untouched or completely replaced. What has arrived of a
+  file in transfer is kept on disk (`partial/` in the state folder) as it comes; the next sync tells the other
+  station how much it holds and the transfer **continues from there** instead of starting again. It is matched
+  by content, not by name, so a file moved or renamed in between still resumes. The whole file is checked by
+  its hash at the end as always; a partial that does not match costs a resend, never a bad file. Partials
+  older than 30 days are thrown away.
 
 The sync cache lives beside the folder (`~/.local/state/signum/sync/.hf-sync/<PEER>/`) and holds content by
-hash, so a move, rename, revert or restore never crosses the link again.
+hash, so a move, rename, revert or restore never crosses the link again, and an edit goes as a difference. It
+is a copy-on-write clone where the file system can (btrfs, XFS: no extra disk space until the file changes),
+else a copy; it is limited to 1 GB and 30 days.
 
 **Sync owns the link while it runs.** Do not run it at the same time as Pat (or the Chat tab) on the same
 link. It sets automatic changeover (PDuplex 1) while it runs and puts the setting back after. **No
@@ -62,8 +69,10 @@ the call sign.
 
 ## Interop with hf-sync
 
-The on-air protocol is `hf-sync`'s (same framing, three-way merge, delta, compression and session), verified
-against the real program: a Signum station and an `hf-sync` station sync a folder either way, and the two keep
+The on-air protocol is `hf-sync`'s (same framing, three-way merge, delta, compression, resume and session),
+verified against the real program: a Signum station and an `hf-sync` station sync a folder either way, in
+either role: new files, edits at both ends sent as differences, and a transfer dropped part way, the file moved,
+then resumed (each side resumes the other's); the deltas the two make are byte-identical. The two keep
 the **same per-peer layout** (so a Signum `~/.local/state/signum/sync` and an `hf-sync` `~/hf-sync` tree can
 even be the same directory).
 

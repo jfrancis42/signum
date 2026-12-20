@@ -1527,8 +1527,8 @@ let syncFilesList = [], syncRate = 0;   // the live per-file plan and the curren
 const SYNC_ACT = {receive: ["↓", "download"], send: ["↑", "upload"], "delete": ["✕", "delete"], mkdir: ["▸", "new folder"], rename: ["⇄", "rename"]};
 const SYNC_STAT = {queued: "queued", active: "…", ok: "✓ done", local: "✓ local", skipped: "skipped", failed: "failed"};
 const syncReq = () => send({type: "sync_state"});
-const syncFmtB = b => b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
-const syncFmtT = s => (s < 0 || !isFinite(s)) ? "—" : s < 60 ? Math.round(s) + "s" : Math.floor(s / 60) + "m " + Math.round(s % 60) + "s";
+const syncFmtB = b => b < 1023.5 ? Math.round(b) + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
+const syncFmtT = s => { if (s < 0 || !isFinite(s)) return "—"; s = Math.round(s); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m"; };
 function syncRenderPeers(list) {
   $("#syncpeers").innerHTML = list.map(c => `<div class="cpeer" data-peer="${esc(c.peer)}"><div class="cp-call">${esc(c.peer)}</div><div class="cp-last">${c.files} file${c.files !== 1 ? "s" : ""}, ${syncFmtB(c.bytes)}</div></div>`).join("")
     || `<div class="saved" style="padding:8px">No synced folders yet. Enter a call sign and press Call &amp; sync.</div>`;

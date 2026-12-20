@@ -41,6 +41,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   every ARQ cycle: sending by what the link has acknowledged, receiving by what has arrived (part of a frame
   included). Checked with two sync sessions over an in-memory link at 150, 600 and 5,000 bytes a cycle: both bars
   move every cycle once data flows, never go back, and end at 100 %.
+- **Sync: the rate and times are rounded.** Under 1 KB/s the rate showed every decimal (623.8587225201659 B/s); it
+  now shows 624 B/s. The ETA no longer shows "1m 60s", and runs over an hour show hours and minutes.
 - **GQTor at the M-FSK floor: three turnaround faults, mostly with `GQMIn 1` or 2.** Floor links in a recorded
   corpus delivered almost nothing below -9 dB on a clean channel. Not a regression (2.7.1 to today give the same
   deterministic links); with the default floor (MF3) clean -9 to -12 dB run at 470 characters a minute. The corpus

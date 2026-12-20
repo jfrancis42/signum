@@ -2842,6 +2842,113 @@ clearly on the other levels, so the default since 2026-12-19 (`GQTOR_ARC_WIN=-1`
 20-carrier rows only, as an SL11 bug fix: every other level decodes exactly as with `=0`. `ARC_WIN=1` (clean 25 -3.5 %,
 4 of 15 won) and `CPE_LS=1` (NVIS 25 -8 %, clean 25 -3 %) lost on the 2.8.0 base.
 
+### The LDPC codes against theory, and protograph codes (2026-12-19, simulator; `GQTOR_PROTO`, `GQTOR_LONGCW`, off)
+
+Each level's code alone (the code and its Gray-mapped QAM on complex white noise, the production decoder: normalised
+min-sum, 50 iterations; 400-1000 blocks a point; the block needs all its K codewords) against the finite-length
+normal approximation for the same n, k and K at 90 % of blocks (`wip/snr-results/codes-2026-12-19.md`), Es/N0 dB:
+
+| level (rate, cells) | today | theory | `PROTO` | `LONGCW` | theory, one codeword | `PROTO`+`LONGCW` |
+|---|---|---|---|---|---|---|
+| SL5 (1/4, BPSK, K 2) | -4.58 | -6.16 | **-5.10** | -4.95 | -6.44 | **-5.41** |
+| SL6 (1/2, BPSK, K 2) | -1.36 | -2.33 | -1.42 | -1.62 | -2.54 | -1.74 |
+| SL7 (1/2, QPSK, K 2) | 1.66 | 0.66 | 1.55 | 1.39 | 0.45 | |
+| SL7b (3/4, QPSK, K 2) | 4.56 | 3.79 | | 4.29 | 3.61 | |
+| SL8 (1/2, 16-QAM, K 2) | 7.11 | 5.83 | 7.00 | 6.76 | 5.59 | 6.63 |
+| SL9 (3/4, 16-QAM, K 2) | 10.70 | 9.79 | | 10.42 | 9.58 | |
+| SL10 (2/3, 64-QAM, K 3) | 14.65 | 13.39 | | 14.09 | 12.99 | |
+| SL11 (0.83, 64-QAM, K 3) | 17.77 | 16.73 | | 17.31 | 16.39 | |
+| SL12 (0.85, 64-QAM, K 4) | 18.22 | 17.12 | 18.05 | 17.54 | 16.72 | 17.49 |
+| SL13 (3/4, 256-QAM, K 4) | 21.40 | 20.02 | | 20.66 | 19.50 | |
+| SL14 (0.85, 256-QAM, K 4) | 23.64 | 22.46 | 23.49 | 22.94 | 22.02 | |
+
+The codes sit 0.8-1.6 dB from theory on QAM and 0.8-0.9 dB on BPSK (the same codes' bits alone); rate 1/4 is the
+worst at 1.58 dB. The new rate-1/4 code takes 0.5 dB of that (1.06 dB left) and decodes in fewer iterations (19 against
+22 at its threshold, ~35 % less decoder time on the same machine); with one long codeword it is 0.83 dB from
+today's. The rate-1/2 and rate-0.85 codes gain only 0.06-0.17 dB.
+
+**`GQTOR_PROTO=<mask>`** (off; both ends must agree): 1 = rate 1/4 (SL5, and with it every CALL and ANSWER), 2 = rate
+1/2 (SL6-SL8), 4 = rate 0.85 (SL12, SL14). Each is a protograph code (Thorpe 2003): a small base matrix lifted to the
+block's length by progressive edge growth within each edge type (Hu, Eleftheriou and Arnold 2005), then its variables
+renumbered so that each base column is spread over the whole block and rotated over the QAM bit positions. Every base
+was found by our own search: protograph EXIT analysis (Liva and Chiani 2007) to screen candidates, then the production
+decoder itself on the same noise for every candidate, checked again on fresh noise. Bases optimised for their
+asymptotic threshold (EXIT thresholds 0.2-0.4 dB better, a punctured high-degree column as in AR4JA) decoded *worse*
+than today's codes at this length under min-sum, so the search scores what decodes, not the threshold. The spreading
+matters: without it the rate-1/4 code gained ~0.35 dB with the genie channel estimate but only ~0.1 dB through the
+real receiver (each base column had sat in one stretch of the block's time); spreading today's codes the same way
+changed nothing (measured, dropped).
+
+**`GQTOR_LONGCW=1`** (2026-12-13, off; both ends): a level that carried K codewords a block carries one K times as long
+(the same degree mix). Code alone it is worth 0.25-0.7 dB on every level (more on the K = 3-4 levels).
+
+On the real receiver (block harness, 4-block bursts, 240 blocks a point, the burst decoder; SL5, dB PEP at 90 % of
+blocks, rough to ~0.3 dB at this count):
+
+| SL5 | white noise | clean | residential | NVIS |
+|---|---|---|---|---|
+| today | 0.73 | 0.91 | 7.00 | 8.28 |
+| `PROTO=1` | 0.50 | 1.15 | 6.42 | 7.68 |
+| `LONGCW=1` | 0.12 | 0.86 | 6.89 | 8.13 |
+| both | -0.05 | 0.57 | 5.96 | 7.67 |
+
+The other levels (`PROTO=7`; SL6 and SL8 carry the rate-1/2 code, SL12 the rate-0.85 one):
+
+| level, channel | today | `PROTO=7` | `LONGCW=1` | both |
+|---|---|---|---|---|
+| SL6 white noise / clean | 3.28 / 3.53 | 3.09 / 3.50 | 3.04 / 3.62 | 3.19 / 3.48 |
+| SL6 residential / NVIS | 11.69 / 12.82 | 11.73 / 13.09 | 11.60 / 12.86 | 11.31 / 12.67 |
+| SL8 white noise / clean | 11.77 / 11.94 | 11.66 / 11.92 | 11.25 / 11.83 | 11.14 / 11.76 |
+| SL8 residential / NVIS | 20.38 / 23.73 | 19.60 / 23.89 | 20.10 / 23.86 | 18.69 / 23.53 |
+| SL12 white noise / clean | 26.79 / 27.51 | 26.81 / 27.38 | 25.97 / 26.88 | 25.91 / 26.83 |
+
+On the faded channels the 90 % point sits on a floor of failed blocks that the code does not move (NVIS SL8 hovers
+at 80-93 % from 20 to 27 dB in every arm), so the differences there are mostly noise; on white noise and the clean
+channel `LONGCW` is worth 0.2-0.8 dB (SL12 most) and the rate-1/2 and rate-0.85 codes ~0.1 dB.
+
+Decoder time (same core, SL5 residential 6 dB, 60 bursts, twice): today 137 / 139 ms a burst, `PROTO=1` 141 / 133,
+`LONGCW=1` 173 / 165, both 171 / 162. The long codeword costs ~20 % more a burst (SL8, SL12 white noise ~25 %): it
+needs more iterations (code alone, SL8: 23 against 14), since it stops only when every part of it has converged.
+`GQTOR_LDPC_LAYER=1` takes that back: code alone with `LONGCW` the layered decoder reaches the same threshold (SL8 6.76
+dB either way, SL5 with `PROTO` -5.48 against -5.41) in about half the iterations (SL8 13 against 23, SL5 18
+against 26). On the rate-1/4 protograph code alone the layered decoder gains nothing (-5.09 against -5.10; today's code
+gains 0.17 dB from it).
+
+**Links** (the deterministic simulator, `tools/detlink.py`: the same seed and binary give the same link, so a code
+that changes no decode reads exactly 0; 16 paired seeds, 60,000 characters or 200 s, the same channels as above;
+`PROTO=7` = all three codes):
+
+| 16 paired seeds | base, chars/min | `PROTO=7` | `LONGCW=1` | both |
+|---|---|---|---|---|
+| clean 14 | 40,942 | 0.0 % | 0.0 % | 0.0 % |
+| clean 25 | 73,675 | 0.0 % | +0.1 % (5 / 6) | +0.1 % (5 / 6) |
+| residential 25 | 28,863 | -0.2 % +- 2.7 (6 / 9) | +4.9 % +- 2.3 (10 / 6) | +2.4 % +- 2.4 (9 / 7) |
+| noisy urban 25 | 10,254 | -1.3 % +- 6.1 (7 / 9) | -1.1 % +- 4.8 (9 / 7) | +3.0 % +- 4.3 (10 / 5) |
+| NVIS 10 | 4,430 | +0.4 % +- 6.8 (9 / 7) | +1.6 % +- 9.2 (7 / 9) | +15.1 % +- 11.0 (9 / 7) |
+| NVIS 25 | 27,879 | +2.7 % +- 4.9 (8 / 8) | +6.3 % +- 4.5 (9 / 7) | +6.2 % +- 4.6 (10 / 6) |
+| bench radio, 30 | 47,275 | +0.9 % +- 1.2 (3 / 4) | **+10.7 % +- 3.5 (11 / 5)** | **+13.1 % +- 3.4 (13 / 3)** |
+
+(seeds better / worse). The clean channels run above every threshold, so nothing changes there. `PROTO` alone is
+neutral on links: none of these channels holds a link on SL5 for long, and the CALL decoded the same. `LONGCW` wins
+clearly on the bench radio model (whose links live on the K = 3-4 levels, where its gain is largest) and is ahead
+or level everywhere else; nowhere is there a clear loss. On the faded channels 16 pairs cannot resolve a few tenths
+of a dB even in deterministic mode (a changed decode still reshuffles the rest of the link).
+
+CPU, the same links (both stations, a single-threaded build, one core each, build VM): wall seconds per second of
+audio today 0.70, `PROTO=7` 0.75 (+7 %), `LONGCW=1` 0.95 (+35 %), both 0.97 (+38 %).
+
+With `GQTOR_LDPC_LAYER=1` added to both (the same 16 seeds): clean 14 / 25 0.0 / +0.1 %, residential 25 +2.8 % +- 2.8
+(9 / 7), noisy urban 25 +6.1 % +- 3.8 (12 / 3), NVIS 10 +19.7 % +- 7.9 (11 / 5), NVIS 25 +8.2 % +- 4.7 (10 / 6), bench
++13.7 % +- 3.1 (13 / 3): ahead on every faded channel, the best arm measured. The layered decoder's halved iteration
+count buys less CPU on a link than it suggests: four links side by side on one machine (residential 25, one seed),
+wall seconds per audio second today 0.57, `LONGCW` 0.76, both 0.86, both + `LDPC_LAYER` 0.82. Why the long codeword
+costs a third more on a link while its code-alone decode time per bit is about the same was not traced (a failed or
+retried decode runs every iteration over K times the bits).
+
+Both switches stay off. `GQTOR_PROTO=7 GQTOR_LONGCW=1` (with `GQTOR_LDPC_LAYER=1`) meets the bar (block-level gains, a clear link win on the
+bench model, no clear loss), but every station must change at once (the rate-1/4 code is the CALL's: a station
+with `GQTOR_PROTO` odd cannot call one without), and the long codeword's decode cost has not been measured on a Pi 4.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

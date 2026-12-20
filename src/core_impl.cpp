@@ -106,6 +106,18 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 			log_line("[listen] " + txt + "\n");
 		}
 	if (st().link_up()) { sh_.had_link = true; sh_.last_level = st().link_plevel(); }
+	for (const auto &h : st().take_soundings()) {      // SOUNDRx: decoded soundings (docs/md/sounding.md)
+		char b[400];
+		std::snprintf(b, sizeof b, ",\"snr_db\":%.1f,\"offset_hz\":%.2f,\"drift_hz_min\":%.2f,\"fading_hz\":%.2f,\"s4\":%.2f,\"delay_ms\":%.1f,\"esn0_db\":%.1f,\"iterations\":%d}",
+		              h.snr_db, h.foff_hz, h.drift_hz_min, h.doppler_hz, h.s4, h.delay_ms, h.esn0_db, h.iters);
+		const std::string j = "{\"type\":\"sounding\",\"t\":" + std::to_string((long long)std::time(nullptr)) + ",\"frame\":" + jsonm::quote(h.text) +
+		                      ",\"call\":" + jsonm::quote(h.f.call) + ",\"grid\":" + jsonm::quote(h.f.grid) + ",\"channel\":" + jsonm::quote(h.f.chan) +
+		                      ",\"utc\":\"" + (h.text.size() >= 25 ? h.text.substr(21, 4) : std::string()) + "\"" + b;
+		char s1[32], s2[32];
+		std::snprintf(s1, sizeof s1, "%.1f", h.snr_db); std::snprintf(s2, sizeof s2, "%.1f", h.foff_hz);
+		const std::vector<std::string> args{h.f.call, h.f.grid, h.f.chan, s1, s2};
+		for (auto &f : on_sounding_) f(j, args);
+	}
 	std::string r = st().take_rx();
 	auto si = st().take_si();
 	auto ev = st().take_link_events();

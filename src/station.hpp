@@ -67,6 +67,8 @@ public:
 		pending_.allow_p3 = st_->allow_p3(); pending_.p1_only = st_->p1_only();
 		pending_.allow_gqtor = st_->allow_gqtor(); pending_.gqtor_chat = st_->gqtor_chat();   // a rebuild (MAXErr, ...) must
 		pending_.gqtor_window = st_->gqtor_window(); pending_.gqtor_max = st_->gqtor_max(); pending_.gqtor_min = st_->gqtor_min();   // not drop the GQTor settings
+		pending_.sound_rx = st_->sound_rx(); pending_.sound_hz = st_->sound_hz();   // the sounding settings
+		pending_.sound_grid = st_->sound_grid(); pending_.sound_chan = st_->sound_chan();
 		pending_.compress = st_->compress();
 		pending_.allow_pmc = st_->tx_mode() >= 2;
 		pending_.rt_latency_s = st_->rt_latency(); pending_.reply_adjust_s = st_->reply_adjust();

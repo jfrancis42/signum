@@ -155,6 +155,7 @@ public:
 	void on_link(std::function<void(bool, const std::string &)> f) override { on_link_ = std::move(f); }
 	void on_log(std::function<void(const std::string &)> f) override { on_log_ = std::move(f); }
 	void on_monitor(std::function<void(const std::string &, const std::string &)> f) override { on_monitor_ = std::move(f); }
+	void on_sounding(std::function<void(const std::string &, const std::vector<std::string> &)> f) override { on_sounding_.push_back(std::move(f)); }
 	void on_audio(std::function<void(const int16_t *, const int16_t *, size_t)> f) override { on_audio_ = std::move(f); }
 	std::string settings_json() const override;
 	std::string set(const std::string &key, const std::string &v) override;
@@ -297,6 +298,7 @@ private:
 	std::function<void(bool, const std::string &)> on_link_;
 	std::string last_reason_, last_call_;           // the last link's end and call (link_json)
 	std::function<void(const std::string &, const std::string &)> on_monitor_;
+	std::vector<std::function<void(const std::string &, const std::vector<std::string> &)>> on_sounding_;
 	std::function<void(const int16_t *, const int16_t *, size_t)> on_audio_;
 };
 

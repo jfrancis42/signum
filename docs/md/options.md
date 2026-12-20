@@ -14,6 +14,11 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | `--mylevel 1\|2\|3\|4` | 3 | the highest mode: P1, P2, P3, or 4 = P3 + GQTor (Signum-to-Signum, ALPHA) (MYLevel) |
 | `--gqtor-call off\|known\|always\|only` | known | with GQTor on (MYLevel 4), how a call is placed (GQCall): `known` calls a station remembered as a GQTor Signum with a direct GQTor call, then P1; `always` does so for every call; `only` sends GQTor calls for 90 s and never P1 (for a station that scans frequencies); `off` always calls with P1 ([GQTor](gqtor.md)) |
 | `--gqtor-only` | off | the same as `--mylevel 4 --gqtor-call only` |
+| `--sound-once [CHAN]` | off | send one [sounding](sounding.md) and its CW ID as soon as the station is in standby and the channel is free (up to a minute of trying), then exit; CHAN = the channel id (else `--sound-chan`). An operator's act: nothing repeats it |
+| `--sound-rx` | off | decode other stations' soundings in standby (SOUNDRx): log, station log, WebSocket `monitor` stream, `--on-event`/`--mqtt` event `sounding` |
+| `--sound-hz HZ` | 1500 | the audio centre of soundings, 400-2600 (SOUNDHz) |
+| `--grid LOC` | none | our Maidenhead locator in soundings, 4 or 6 characters (SOUNDGrid) |
+| `--sound-chan ID` | none | the channel id in soundings, up to 4 of A-Z 0-9 . - (SOUNDChan) |
 | `--gqtor-min N` | 3 | the slowest GQTor rung offered and called at (GQMIn): the M-FSK floor rung MF N, 1-5 (MF1 about 7 bit/s, the deepest); 6 = none, the ladder starts at SL5 ([GQTor](gqtor.md#enabling-it)) |
 | `--tones LO,HI` | `1400,1600` | the FSK tone pair (TONES 4) |
 | `--listen [on\|off]` | on | Listen mode at start (Listen): other stations' links decoded and shown while idle, as on the reference unit; `off` saves CPU ([Modes](modes.md#listen-mode-monitoring)); a bare `--listen` is `on` |
@@ -52,7 +57,7 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | Option | Default | What it does |
 |---|---|---|
 | `--station-log [PATH]` | on | a persistent log book: one JSON line per link appended to `PATH` (default `~/.local/state/signum/stationlog.jsonl`, or `$XDG_STATE_HOME/signum/`). Each record has the start and end (UTC), seconds, the other station, caller/callee, whether it connected, the speed-level range, the frequency (with `--rig-freq` or `--ptt rig:`), the SNR range, and the bytes each way. `off` turns it off. Append-only, `fsync`'d, survives restarts; the web GUI's **Links** list shows this run's links live |
-| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`, `mqtt-collision <host> <instance>` (with `--mqtt`). Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
+| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`, `sounding <call> <grid> <channel> <snr> <offset>` (a decoded sounding, `--sound-rx`; grid and channel may be empty), `mqtt-collision <host> <instance>` (with `--mqtt`). Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
 
 ## Icom IC-7300 set-up
 

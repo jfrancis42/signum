@@ -12,6 +12,7 @@
 //   mqtt-collision <host> <instance>   (--mqtt) another Signum publishes under our --mqtt-id
 //   stuck-key                          the radio was found keyed after our unkey (a second keying path)
 //   cpu-starved                        the audio loop or the decodes are running late
+//   sounding <call> <grid> <chan> <snr> <offset>   (SOUNDRx) a sounding was decoded; grid/chan may be empty
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ

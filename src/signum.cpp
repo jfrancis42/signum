@@ -392,6 +392,9 @@ static void usage(FILE *f)
 	    "                         P1 (for a station that scans frequencies); off always calls with P1\n"
 	    "  --gqtor-only           = --mylevel 4 --gqtor-call only\n"
 	    "  --gqtor-min N          slowest GQTor M-FSK floor rung offered and called at: MF N, 1-5 (default 3); 6 = none (GQMin)\n"
+	    "  --sound-once [CHAN]    send one sounding + CW ID (docs/md/sounding.md) once in standby, then exit (SOUND)\n"
+	    "  --sound-rx             decode soundings in standby (SOUNDRx); --sound-hz HZ their audio centre (1500)\n"
+	    "  --grid LOC             Maidenhead locator in soundings, 4 or 6 characters (SOUNDGrid); --sound-chan ID (SOUNDChan)\n"
 	    "  --alc-warn on|off      warn when the radio's ALC acts while we send P2/P3 (ALCwarn): on (default) reads the\n"
 	    "                         ALC meter through rigctld (--ptt rig:, `l ALC`) while keyed on a P2/P3 link and\n"
 	    "                         logs [alc] once per link when the drive is squashing the PSK peaks, with a summary at\n"
@@ -566,6 +569,7 @@ int main(int argc, char **argv)
 	int mylevel = 3;
 	int tune_method = signum::TuneTone::AUTO;
 	int tune_s = 0, tune_hz = signum::TuneTone::kDefHz, tune_db = signum::TuneTone::kDefDb;
+	bool sound_once = false; std::string sound_once_chan;   // --sound-once [CHAN]
 	bool alc_warn = true;                          // --alc-warn (ALCwarn): on by default (owner, 2026-11-23)
 	bool peer_marker = true;                       // --peer-marker (PEERmark): on by default (owner, 2026-11-16)
 	signum::TelnetServer telnet;
@@ -661,6 +665,14 @@ int main(int argc, char **argv)
 		}
 		else if (a == "--gqtor-only") { mylevel = 4; cfg.gqtor_call = 3; }
 		else if (a == "--gqtor-min") cfg.gqtor_min = std::max(1, std::min(6, std::atoi(val())));
+		else if (a == "--sound-once") { sound_once = true; if (i + 1 < argc && argv[i + 1][0] != '-') sound_once_chan = argv[++i]; }
+		else if (a == "--sound-rx") cfg.sound_rx = true;
+		else if (a == "--sound-hz") { const double h = std::atof(val()); if (h < 400 || h > 2600) { std::fprintf(stderr, "bad --sound-hz (400-2600)\n"); return 2; } cfg.sound_hz = h; }
+		else if (a == "--grid" || a == "--sound-chan") {
+			std::string v = val(); for (auto &c : v) c = char(std::toupper(uint8_t(c)));
+			if (a == "--grid" ? !signum::sound::grid_ok(v) : !signum::sound::chan_ok(v)) { std::fprintf(stderr, "bad %s %s\n", a.c_str(), v.c_str()); return 2; }
+			(a == "--grid" ? cfg.sound_grid : cfg.sound_chan) = v;
+		}
 		else if (a == "--listen") { if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) par.listen = !std::strcmp(argv[++i], "on"); else par.listen = 1; }
 		else if (a == "--peer-marker") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --peer-marker %s (on or off)\n", v.c_str()); return 2; } peer_marker = v == "on"; }
 		else if (a == "--alc-warn") { const std::string v = val(); if (v != "on" && v != "off") { std::fprintf(stderr, "bad --alc-warn %s (on or off)\n", v.c_str()); return 2; } alc_warn = v == "on"; }
@@ -1050,7 +1062,7 @@ int main(int argc, char **argv)
 		else std::printf("[gps] --gps %s: not HOST:PORT (ignored)\n", gps_spec.c_str());
 	}
 	signum::EventNotify notifier;                     // --on-event: run a command on key events (src/event_notify.hpp)
-	if (!on_event_cmd.empty()) { notifier.start(on_event_cmd); std::printf("[event] --on-event %s (connected, disconnected, incoming, stuck-key, cpu-starved)\n", on_event_cmd.c_str()); }
+	if (!on_event_cmd.empty()) { notifier.start(on_event_cmd); std::printf("[event] --on-event %s (connected, disconnected, incoming, stuck-key, cpu-starved, sounding)\n", on_event_cmd.c_str()); }
 	int ev_state = -1, ev_cpu = 0; std::string ev_remote; long ev_unkeys = 0;
 	auto emit_ev = [&](const std::string &e, std::vector<std::string> a = {}) { notifier.emit(e, a); mqtt.event(e, a); };   // --on-event and --mqtt say the same things
 	mqtt.on_collision = emit_ev;
@@ -1081,6 +1093,21 @@ int main(int argc, char **argv)
 	const bool slog_on = !slog_path.empty();
 	size_t slog_rx = 0, slog_tx = 0;
 	if (slog_on) std::printf("[log] --station-log: a line per link appended to %s\n", slog_path.c_str());
+	// --sound-once: one sounding as soon as the station is in standby and the channel is free (up to a minute of
+	// trying), then exit once it has gone out. The operator's own act, as SOUND is: nothing repeats it.
+	int sound_once_state = sound_once ? 1 : 0; uint64_t sound_once_t = 0;
+	auto sound_once_tick = [&](uint64_t now) {
+		if (sound_once_state == 1 && now >= 9600 * 2) {
+			const std::string r = core.command("SOUND" + (sound_once_chan.empty() ? std::string() : " " + sound_once_chan));
+			if (r.find("refused") == std::string::npos) { std::printf("[sound] %s", r.c_str()); sound_once_state = 2; sound_once_t = now; }
+			else if (now > 9600 * 62) { std::printf("[sound] --sound-once gave up: %s", r.c_str()); g_stop = SIGTERM; sound_once_state = 3; }
+		} else if (sound_once_state == 2 && now > sound_once_t + uint64_t(9600 * 33)) { std::printf("[sound] sent; exiting (--sound-once)\n"); g_stop = SIGTERM; sound_once_state = 3; }
+	};
+	// Decoded soundings (SOUNDRx): a line each in the station log, and an event for --on-event and --mqtt.
+	core.on_sounding([&](const std::string &j, const std::vector<std::string> &a) {
+		if (slog_on) station_log.note(j);
+		emit_ev("sounding", a);
+	});
 	auto pump_log = [&]() {
 		const auto L = core.link_state();
 		signum::StationLog::Snap sn;
@@ -1133,6 +1160,7 @@ int main(int argc, char **argv)
 			if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                                 // (--gps)
 			if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                              // (--on-event)
 			if (slog_on && n % 960 == 0) pump_log();                                                                        // (--station-log)
+			if (sound_once_state && n % 960 == 0) sound_once_tick(n);   // (--sound-once)
 			period_done();
 			if (pace) {                                // real time: wait for the wall clock
 				const double ahead = double(n) / 9600.0 - (mono_s() - t0);
@@ -1333,6 +1361,7 @@ int main(int argc, char **argv)
 		if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                             // (--gps)
 		if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                          // (--on-event)
 		if (slog_on && n % 960 == 0) pump_log();                                                                    // (--station-log)
+		if (sound_once_state && n % 960 == 0) sound_once_tick(n);   // (--sound-once)
 		if (g_cpu.want(core.st().link_up() || core.st().setting_up()) && cpu_mode == signum::CpuClock::AUTO)
 			g_out.say(g_so, "%8.3f [cpu] CPU clock %s\n", n / 9600.0, g_cpu.high() ? "at its maximum (link)" : "back to the governor's minimum (standby)");
 		hw_out.resize(size_t(kPeriod) * 5);              // (a trim below may have changed its length)

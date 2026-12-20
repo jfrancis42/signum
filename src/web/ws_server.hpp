@@ -166,7 +166,11 @@ public:
 	// through a message; applied on the server thread).
 	void subscribe(int client, const std::vector<std::string> &streams) { post("_subscribe", join(streams), client); }
 	// From the station's loop: bytes as one binary frame to one client.
-	void post_bytes(int client, const std::string &bytes) { pend_.push_back({client, "_bin", bytes}); }
+	void post_bytes(int client, const std::string &bytes, bool lossy = false) { pend_.push_back({client, lossy ? "_binl" : "_bin", bytes}); }
+	// Streams that may be skipped for a client that has fallen behind (the waterfall, the panel, the receive
+	// audio: a newer one follows within a second), so what must arrive (text, chat, sync, results, the settings)
+	// never queues behind seconds of them. Post the waterfall as "_lossy".
+	static constexpr size_t kLossyBacklog = 64u << 10;
 	// From the station's loop: a close frame (code 1008 when policy, else 1000), then drop it.
 	void close_client(int client, bool policy = false) { pend_.push_back({client, policy ? "_close8" : "_close", ""}); }
 
@@ -210,13 +214,15 @@ private:
 						while (a <= m.json.size()) { const size_t b = m.json.find(',', a); const std::string s = m.json.substr(a, b == std::string::npos ? std::string::npos : b - a); if (!s.empty()) c.subs.insert(s); if (b == std::string::npos) break; a = b + 1; }
 						continue;
 					}
-					if (m.stream == "_bin") { frame(c, m.json, 0x2); continue; }
+					const bool lossy = m.stream == "_lossy" || m.stream == "_binl" || m.stream == "panel";
+					if (lossy && c.out.size() > kLossyBacklog) continue;   // behind: skip it, the next one is newer
+					if (m.stream == "_bin" || m.stream == "_binl") { frame(c, m.json, 0x2); continue; }
 					if (m.stream == "_close" || m.stream == "_close8") {
 						frame(c, std::string(m.stream == "_close8" ? "\x03\xf0" : "\x03\xe8", 2), 0x8);
 						c.closing = true;
 						continue;
 					}
-					if (m.client < 0 && !c.subs.count(m.stream)) continue;
+					if (m.client < 0 && !c.subs.count(m.stream)) continue;   // ("_lossy" is posted to one client)
 					frame(c, m.json, 0x1);
 				}
 			}
@@ -259,6 +265,10 @@ private:
 		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
 		int one = 1;
 		setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+		// A bounded kernel send buffer: without it a browser that reads slowly lets the kernel queue megabytes of
+		// waterfall ahead of a chat line, where the skip of lossy streams (kLossyBacklog) cannot see it.
+		int sb = 256 << 10;
+		setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sb, sizeof sb);
 		Client c; c.id = next_id_++; c.fd = fd;
 		cl_.push_back(std::move(c));
 	}

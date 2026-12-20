@@ -430,7 +430,7 @@ private:
 		if (rxaudio_n > 0 && opus.ok())
 			opus.feed(rxs, n, [this](const unsigned char *pkt, size_t len) {
 				const std::string bytes(reinterpret_cast<const char *>(pkt), len);
-				for (auto &kv : cl) if (kv.second.rxaudio) ws.post_bytes(kv.first, bytes);
+				for (auto &kv : cl) if (kv.second.rxaudio) ws.post_bytes(kv.first, bytes, true);   // lossy: skipped for a client that is behind
 			});
 		if (wf_n <= 0) return;
 		// While we transmit, the waterfall shows what we send (owner, 2026-12-14: not the black of a receiver the
@@ -449,7 +449,7 @@ private:
 			std::snprintf(hd, sizeof hd, "{\"type\":\"waterfall\",\"t\":%.2f,\"tx\":%s,\"lo\":%.0f,\"hi\":%.0f,\"afc\":%.1f,\"row\":\"",
 			              now_s(), ptt || txa ? "true" : "false", tone_lo, tone_hi, afc);
 			const std::string j = hd + wfall::Waterfall::base64(wf.row(), wfall::Waterfall::kBins) + "\"}";
-			for (auto &kv : cl) if (kv.second.wf) ws.post("", j, kv.first);
+			for (auto &kv : cl) if (kv.second.wf) ws.post("_lossy", j, kv.first);   // skipped for a client that is behind
 		}
 	}
 

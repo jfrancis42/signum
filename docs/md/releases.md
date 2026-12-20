@@ -35,6 +35,19 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Changed
 
+- **Signum compression on plain links is on by default** (`--plaintext-compression`, was ALPHA and off): two
+  Signums with it on compress an unencrypted P2/P3 link with zstd and the English dictionary; any other station
+  gets PACTOR's compression as before. In builds with encryption (`./configure --enable-encryption`) only.
+- **Plaintext compression no longer holds your text.** A link starts plain (PACTOR's compression) and each
+  direction switches to Signum's compression once the other station's record has arrived, marked by an `FZ`
+  system sequence; a station that sends no record (another modem, a silent unit) costs nothing, where 2.9.0 held
+  the first text up to `--encryption-wait` (60 s). New method id `zen2`: with a 2.9.0 Signum (`zen1`) the link
+  stays plain.
+- **GUI: the compression settings are together** on a new Configure card, **Compression**: PACTOR's (`MOde`,
+  from the Station card) and Signum's on plain and on encrypted links (from the Encryption card).
+- **GUI: the advanced panel is optional and off by default.** The front panel's row of link readouts (Link time,
+  characters in and out, characters a minute, To send, Quality, Offset) shows only when Configure, **Display**,
+  **Advanced panel** is On (kept per browser); the panel is shorter without it.
 - **Chat and sync: Listen is on by default, and Call works on a link that is already up.** "Listen for calls"
   (Chat) and "Listen for sync calls" (Sync) start ticked; `--chat-listen off` / `--sync-listen off` turn them
   off. **Call** (Chat) and **Call & sync** start over a link to the same station that is up already, with no
@@ -50,6 +63,19 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **GUI: typed chat lines showed late, tens of seconds on a busy computer.** The panel comes ~20 times a second
+  and the page drew every one; on a loaded computer the page fell behind and the chat, the received text and the
+  clicks waited (measured on a CPU-slowed Chromium: 21-28 s before, 0.2-0.6 s after). The page now draws the
+  newest panel once per screen frame (none while the tab is hidden), a typed chat line shows at once as
+  "sending…" until the station's record replaces it, and a browser that falls behind is skipped waterfall, panel
+  and receive-audio updates so text, chat and settings are never queued behind them.
+- **Plaintext compression: an encrypting station's call to a Signum with encryption off but compression on**
+  now fails at once on the record (it said why after the 60 s wait before), and the waiting station's Key lamp
+  stays dark: offering compression is not key work. Compression is not offered with the peer marker off
+  (`PEERmark 0`), since its record names the station.
+- **Plaintext compression: a station that handed the turn over for the other's record took it back only when
+  text was held**, so after a fallback to plain its first line could wait for the other operator. (Moot with the
+  2.10.0 switch-over, which never hands the turn over for compression.)
 - **Sync: an interrupted file is resumed, not sent again from the start.** What has arrived of a file is kept on
   disk as it comes (`partial/` in the sync's state folder, as `hf-sync` does); the next sync lists it in its
   greeting and the sender continues from there. Matched by content, so a file moved or renamed in between

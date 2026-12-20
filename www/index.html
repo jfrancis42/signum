@@ -346,6 +346,7 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 .cmsg.out .cx { color: #cfe3ff; }
 .cmsg .cst { font-size: 10px; color: var(--dim); margin-left: 4px; text-transform: uppercase; letter-spacing: .08em; }
 .cmsg.failed .cst { color: #ff6b6b; }
+.cmsg.local { opacity: .75; }
 .cmsg.delivered .cst { color: #5fd38a; }
 .csys { color: var(--dim); font-size: 12px; margin: 6px 0; font-style: italic; }
 .chatin { display: flex; gap: 8px; margin-top: 8px; }
@@ -443,6 +444,10 @@ button.step { cursor: pointer; } button.step:disabled { cursor: not-allowed; opa
 .abl { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--text); line-height: 1.5; }
 /* ---- encryption (docs/md/encryption.md); every part hidden in a build without encryption (hello.crypto false) ---- */
 body:not(.crypto) .crypto-only { display: none !important; }
+body.crypto .nocrypto-only { display: none !important; }
+/* the advanced panel (the readouts row): off unless body.advpanel; the narrow layout keeps its S/N and kHz copies there */
+body:not(.advpanel) .readouts > .ro:not(.ro-narrow) { display: none; }
+@media (min-width: 1101px) { body:not(.advpanel) .readouts { display: none; } }
 .crwarn { padding: 9px 12px; border: 2px solid #ff8a80; border-radius: 8px; background: rgba(255,82,82,.12); color: #ffd6d2; font-size: 12.5px; line-height: 1.45; margin-bottom: 8px; }
 .crwarn b { color: #fff; }
 .crwarn.amber { border-color: rgba(255,190,46,.7); background: rgba(255,190,46,.09); color: #ffe7b0; }
@@ -633,12 +638,27 @@ body:not(.crypto) .crypto-only { display: none !important; }
           <div class="hint">your call sign; default N0CALL</div>
           <div class="k">Highest level (MYLevel)</div><div class="seg" id="c_myl" data-opt="--mylevel MYLevel"><button data-v="1">P1</button><button data-v="2">P2</button><button data-v="3">P3</button><button data-v="4" title="P3 and GQTor (Signum-to-Signum, ALPHA): the same switch as GQTor On">GQTor</button></div>
           <div class="hint">the highest mode offered or accepted; default P3</div>
-          <div class="k">Compression (MOde)</div><div class="seg" id="c_mode" data-opt="MOde"><button data-v="0">ASCII</button><button data-v="1">Huffman</button><button data-v="2">PMC</button></div>
-          <div class="hint">default PMC (Huffman or PMC, whichever is shorter)</div>
           <div class="k">Tones (Hz)</div><div data-opt="--tones TOnes MARk SPAce"><input class="in" id="c_lo" type="number" min="300" max="3000" style="width:90px"> / <input class="in" id="c_hi" type="number" min="300" max="3000" style="width:90px">
             <button class="btn" id="c_t4" style="margin-left:6px">TONES 4</button></div>
           <div class="hint">space / mark, 300-3000; TONES 4 = 1400 / 1600 (the P3 standard, the default)</div>
           <div id="c_station" class="form" style="grid-column:1/-1"></div>
+        </div>
+      </div>
+      <div class="card" id="compcard"><h2>Compression <span>PACTOR's own, and Signum's between two Signums</span></h2>
+        <div class="form">
+          <div class="k">PACTOR compression (MOde)</div><div class="seg" id="c_mode" data-opt="MOde"><button data-v="0">ASCII</button><button data-v="1">Huffman</button><button data-v="2">PMC</button></div>
+          <div class="hint">the compression every PACTOR station understands (SCS included): default PMC (Huffman or PMC, whichever is shorter); at once</div>
+          <div class="k crypto-only">Signum compression, plain links</div><div class="seg crypto-only" id="cr_pcomp" data-opt="--plaintext-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint crypto-only">zstd with an English dictionary on an unencrypted P2/P3 link when both stations are Signums with it on (it replaces the PACTOR compression above on that link); any other station gets the PACTOR compression, unchanged; default on; from the next link</div>
+          <div class="k crypto-only">Signum compression, encrypted links</div><div class="seg crypto-only" id="cr_comp" data-opt="--encryption-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint crypto-only">the same, before encrypting, when both Signums have it on; default on; from the next link</div>
+          <div class="hint nocrypto-only" style="grid-column:1/-1">Signum's own compression (zstd, Signum to Signum) is in builds made with <code>./configure --enable-encryption</code>; this build has PACTOR's only.</div>
+        </div>
+      </div>
+      <div class="card"><h2>Display <span>this browser only</span></h2>
+        <div class="form">
+          <div class="k">Advanced panel</div><div class="seg" id="g_adv"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint">the row of readouts on the front panel (link time, characters in and out, characters a minute, to send, quality, offset); off (default) keeps the panel shorter; kept in this browser</div>
         </div>
       </div>
       <div class="card"><h2>Listen &amp; unproto <span>Listen and repetitions at once</span></h2>
@@ -724,10 +744,6 @@ body:not(.crypto) .crypto-only { display: none !important; }
           <div class="hint">verify only: on adds a 16-byte authentication tag to every record (the data still in clear; a bad tag ends the link; used when either Signum asks for it); off (default): the identity is checked at link start only, and a station taking the link over after the check is NOT detected. No extra effect with encryption on (every record is authenticated anyway); from the next link</div>
           <div class="k">Acknowledgement</div><div style="display:flex;gap:6px;align-items:center;min-width:0"><button class="btn" id="cr_ackoff" data-opt="--encryption-ack" title="removes encryption-ack from the settings file and turns encryption off: the next On asks for NOT-AMATEUR again">Withdraw acknowledgement</button></div>
           <div class="hint">NOT-AMATEUR, given once, is kept in the settings file so that encryption and its options can be turned on and off without typing it again; withdrawing it also turns encryption off · <span class="now" id="n_cr_ack"></span></div>
-          <div class="k">Compression</div><div class="seg" id="cr_comp" data-opt="--encryption-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
-          <div class="hint">compress before encrypting (zstd with an English dictionary), used when both Signums have it on; default on; from the next link</div>
-          <div class="k">Plaintext compression</div><div class="seg" id="cr_pcomp" data-opt="--plaintext-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
-          <div class="hint">ALPHA: compress a plain (unencrypted) Signum-to-Signum link too (zstd with the English dictionary); a station that is not a Signum gets plain text after a short wait; default off; from the next link</div>
           <div class="k" id="cr_pq_k">Post-quantum</div><div class="seg" id="cr_pq" data-opt="--encryption-pq"><button data-v="1">Required</button><button data-v="0">Off</button></div>
           <div class="hint" id="cr_pq_h">require the hybrid post-quantum key exchange (X25519 + ML-KEM-768): both stations must, or the link ends, never a fallback; a longer connect; default off; from the next link. Only in a build made with ./configure --enable-pqc</div>
           <div class="k">Trust (encryption)</div><div class="seg" id="cr_trust" data-opt="--encryption-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
@@ -1295,6 +1311,14 @@ function cpuHealth(st) {
     "CPU " + state + ": " + (c.reason || "") + "." + (ap ? " Applies here: " + ap + "." : "") + " What to do: " + (c.advice || "") + "." + fb;
   tipRefresh(D("cpugrp"));
 }
+// The panel comes up to ~20 times a second; drawing each one on a busy computer backs the page up, and the chat,
+// the received text and the clicks wait behind it. Keep only the newest and draw it once per screen frame
+// (none while the tab is hidden: it is drawn when the tab shows again).
+let panelNext = null, panelRaf = 0;
+function panelQueue(st) {
+  last = st; panelNext = st;
+  if (!panelRaf) panelRaf = requestAnimationFrame(() => { panelRaf = 0; const p = panelNext; panelNext = null; if (p) render(p); });
+}
 function render(st) {
   last = st;
   cpuTemp(st);
@@ -1392,13 +1416,14 @@ function connect() {
   ws.onmessage = ev => {
     if (ev.data instanceof ArrayBuffer) { rxAudio.packet(ev.data); return; }   // an Opus RX-audio packet
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-    if (m.type === "panel" && m.panel) render(m.panel);
+    if (m.type === "panel" && m.panel) panelQueue(m.panel);
     else if (m.type === "rx") addText("", m.text);
     else if (m.type === "monitor") addText("mon", (m.who ? `[listen] ${m.who}> ` : "[listen] *** ") + m.text + "\n");
     else if (m.type === "link") { addText("ev", `\n[${m.up ? "link up" : "link down"}: ${m.call}]\n`); if ($("#linksbox").open) send({type: "links", limit: 100}); }
     else if (m.type === "link_logged") { if ($("#linksbox").open) send({type: "links", limit: 100}); }
     else if (m.type === "result") {
-      if (paramReqs.has(m.id)) { paramAnswer(paramReqs.get(m.id), m.text, m.ok); paramReqs.delete(m.id); }
+      if (paramReqs.get(m.id) === "_chat") { chatResult(m.id, m.ok, m.text); paramReqs.delete(m.id); }
+      else if (paramReqs.has(m.id)) { paramAnswer(paramReqs.get(m.id), m.text, m.ok); paramReqs.delete(m.id); }
       else if (m.text) addText("res", m.text.endsWith("\n") ? m.text : m.text + "\n");
     }
     else if (m.type === "error") addText("ev", `[error: ${m.error}]\n`);
@@ -1479,7 +1504,10 @@ function chatMsgHtml(m) {
 }
 function chatUpsert(peer, m) {
   if (peer !== chatSel) return;
-  const log = $("#chatlog"), ex = log.querySelector(`.cmsg[data-id="${CSS.escape(m.id)}"]`);
+  const log = $("#chatlog");
+  let ex = log.querySelector(`.cmsg[data-id="${CSS.escape(m.id)}"]`);
+  if (!ex && m.dir === "out")                     // our own message: it replaces the "sending" echo typed in this browser
+    ex = [...log.querySelectorAll(".cmsg.local")].find(e => e.dataset.text === m.text) || null;
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   if (ex) ex.outerHTML = chatMsgHtml(m);
   else log.insertAdjacentHTML("beforeend", chatMsgHtml(m));
@@ -1502,12 +1530,27 @@ function chatMsg(m) {
   else if (m.event === "info") chatSys(d.text || "");
   else if (m.event === "ended") chatSys("chat ended" + (d.by ? " (" + d.by + ")" : "") + (d.error ? ": " + d.error : ""));
 }
+// A message typed here shows at once as "sending" (the station's own record, queued / sent / delivered, replaces
+// it when its event arrives), so the operator sees it was taken even while the station is busy.
+const chatLocal = new Map();                       // request id -> the echo element
 function chatDoSend() {
   const inp = $("#chatinput"), text = inp.value.trim();
   const peer = chatSel || $("#chatcall").value.trim().toUpperCase();
   if (!text || !peer) return;
+  if (chatSel !== peer) chatOpen(peer);
+  const id = nextId, log = $("#chatlog");
+  log.insertAdjacentHTML("beforeend", `<div class="cmsg out local"><span class="ct">${hhmm(Date.now() / 1000)}</span><span class="cx">${esc(text)}</span> <span class="cst">sending…</span></div>`);
+  const el = log.lastElementChild; el.dataset.text = text; chatLocal.set(id, el);
+  log.scrollTop = log.scrollHeight;
+  paramReqs.set(id, "_chat");
   send({type: "chat_send", peer, text});
   inp.value = "";
+}
+function chatResult(id, ok, text) {               // the station refused the message: say so on its echo
+  const el = chatLocal.get(id); chatLocal.delete(id);
+  if (!el || ok !== false || !el.isConnected) return;
+  el.classList.remove("local"); el.classList.add("failed");
+  el.querySelector(".cst").textContent = "not sent: " + (text || "refused");
 }
 $("#chatsend").onclick = chatDoSend;
 $("#chatinput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); chatDoSend(); } });
@@ -1873,7 +1916,7 @@ $("#c_keep").onclick = () => {                    // the live settings that have
     "tx-gain": d(+st.tx_gain, 0), "max-key": d(st.max_key, 90), "pduplex": st.pduplex ? "on" : null, "pdtimer": d(st.pdtimer, 12),
     "gqtor-call": st.gqcall === undefined ? null : d(["off", "known", "always", "only"][st.gqcall], "known")};
   if (crBuilt && cr) Object.assign(o, {"encryption-trust": d(cr.trust, "tofu"), "encryption-wait": d(cr.wait_s, 60),
-    "encryption-compression": cr.compress === false ? "off" : null, "encryption-pq": cr.pq ? "on" : null, "plaintext-compression": cr.compress_plain ? "on" : null, "verify-trust": d(cr.verify_trust || "stored", "stored"), "sign": cr.sign ? "on" : null});
+    "encryption-compression": cr.compress === false ? "off" : null, "encryption-pq": cr.pq ? "on" : null, "plaintext-compression": cr.compress_plain === false ? "off" : null, "verify-trust": d(cr.verify_trust || "stored", "stored"), "sign": cr.sign ? "on" : null});
   startSet(o); $("#c_keepmsg").textContent = "kept: the next start begins with these";
   setTimeout(() => $("#c_keepmsg").textContent = "", 4000);
 };
@@ -1883,6 +1926,7 @@ function paramsQuery() {                          // the parameters the station 
 function paramAnswer(k, text, ok) {
   const t = (text || "").trim();
   if (k === "_quiet") return;
+  if (k === "_chat") return;                      // chatResult() takes it (needs the id)
   if (k === "_rig") { if (!ok) { if (rigPower) { rigPower = false; $("#ic73_pw").disabled = false; $("#ic73_pwout").textContent = "Not done: " + t; return; } rigRunning = false; $("#rig_status").textContent = t; rigButtons(); } return; }
   if (k === "_start") { $("#c_serr").textContent = ok ? "" : t; return; }
   if (k === "_set") { $("#c_perr").textContent = !ok || /ERROR|BAD/.test(t) ? t.replace(/\*\*\*\s*/g, "") : ""; return; }
@@ -2252,7 +2296,7 @@ D("crs_replace").onclick = crReplaceDlg;
 function showCrypto(c) {
   cr = c; if (!c) return;
   D("cr_warning").textContent = c.warning || ""; D("cr_notcomp").textContent = c.not_compatible || ""; D("cr_noplain").textContent = c.no_plain || "";
-  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0); segSet("cr_pcomp", c.compress_plain ? 1 : 0);
+  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0); segSet("cr_pcomp", c.compress_plain === false ? 0 : 1);
   for (const id of ["cr_pq_k", "cr_pq", "cr_pq_h"]) { const e = D(id); if (e) e.style.display = c.pq_available ? "" : "none"; } segSet("cr_trust", c.trust);
   segSet("cr_sign", c.sign ? 1 : 0); segSet("cr_vtrust", c.verify_trust || "stored");
   if (document.activeElement !== D("cr_wait")) D("cr_wait").value = c.wait_s;
@@ -2286,6 +2330,9 @@ function crStartup() {                             // the next-start fields: fro
 // next output does not start with one within 400 ms (command mode answers "\r\n...").
 const tty = $("#tty"), ttyEcho = $("#ttyecho");
 let ttyText = "", echoNl = null;
+function advSet(on) { document.body.classList.toggle("advpanel", on); document.querySelectorAll("#g_adv button").forEach(b => b.classList.toggle("on", (b.dataset.v === "1") === on)); }
+try { advSet(localStorage.getItem("signum.advPanel") === "1"); } catch (e) { advSet(false); }
+document.querySelectorAll("#g_adv button").forEach(b => b.onclick = () => { const on = b.dataset.v === "1"; advSet(on); try { localStorage.setItem("signum.advPanel", on ? "1" : "0"); } catch (e) {} });
 try { const v = localStorage.getItem("signum.localEcho"); if (v !== null) ttyEcho.checked = v === "1"; } catch (e) {}
 ttyEcho.onchange = () => { try { localStorage.setItem("signum.localEcho", ttyEcho.checked ? "1" : "0"); } catch (e) {} tty.focus(); };
 function echoFlush() { if (echoNl) { clearTimeout(echoNl); echoNl = null; ttyText += "\n"; ttyRender(); } }

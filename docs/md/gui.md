@@ -110,7 +110,9 @@ standby, on a P1 link (P1 has no room for the marker) and until the other statio
 move between standby and a link, and they take no room of their own (the panel is exactly as tall as
 without them). More: [The peer marker](connections.md#the-peer-marker-is-the-other-station-a-signum).
 
-**Readouts** (seven-segment, dark outside a link):
+**Readouts** (seven-segment, dark outside a link). The row of link readouts (Link time to Offset Hz) is the
+**advanced panel**: hidden unless Configure, **Display**, **Advanced panel** is On (default off, kept per browser).
+S/N dB, Radio kHz and the clocks are always shown.
 
 | Readout | Meaning |
 |---|---|
@@ -307,9 +309,24 @@ Each card says when its settings apply:
 | GQTor fastest rung | `GQMax` | 0 (no cap) or SL5-SL14: the fastest GQTor rung offered, from the next link | 0 |
 | GQTor slowest rung | `GQMIn`, `--gqtor-min` | MF1-MF5, or 6 = none (the ladder starts at SL5): the slowest GQTor rung offered and called at, from the next link | 3 (MF3) |
 | GQTor ARQ window | `GQWindow` | 1-32 (a debug knob); the command takes 0 = automatic, by rung | auto |
-| Compression | `MOde` | ASCII, Huffman, PMC | PMC |
 | Tones (Hz) | `TOnes`, `MARk`, `SPAce`, `--tones` | 300-3000; **TONES 4** = 1400 / 1600 Hz, the standard | 1400 / 1600 |
 | Connect text | `CMsg` | 0-2: the text sent when we are called and the link is P3; 0 = none | 1 |
+
+**Compression** (all three side by side):
+
+| Setting | Command / option | Range | Default |
+|---|---|---|---|
+| PACTOR compression | `MOde` | ASCII, Huffman, PMC: the compression every PACTOR station (SCS included) understands; at once | PMC |
+| Signum compression, plain links | `--plaintext-compression`, `CRYPTO PLAINCOMPRESS` | On / Off: zstd with an English dictionary on an unencrypted P2/P3 link between two Signums with it on (it replaces PACTOR's on that link); from the next link. In a build with encryption only | On |
+| Signum compression, encrypted links | `--encryption-compression`, `CRYPTO COMPRESS` | On / Off: the same, before encrypting; from the next link. In a build with encryption only | On |
+
+In a build without encryption the card says that Signum's own compression needs `./configure --enable-encryption`.
+
+**Display** (this browser only):
+
+| Setting | Range | Default |
+|---|---|---|
+| Advanced panel | On / Off: the front panel's row of readouts (Link time, Chars in and out, Char/min in and out, To send, Quality %, Offset Hz); Off keeps the panel shorter. Kept in the browser (local storage), not in the settings file | Off |
 
 **Listen & unproto:**
 
@@ -452,8 +469,8 @@ reference firmware's own speed rules, and the FSK level follows the PSK level.
 **Encryption** (five cards, only in a build with encryption; [Encryption](encryption.md#in-the-gui)
 describes every control): the legal warning and the statement that it is not compatible with SCS
 modems; encryption now and at next start (the first time each asks for the acknowledgement `NOT-AMATEUR`, which is then stored; Withdraw acknowledgement takes it back),
-the identity check without encryption (Protection Verify, `--encryption verify`), sign every record (`--sign`, default off),
-compression (`--encryption-compression`, default on), plaintext compression (`--plaintext-compression`, ALPHA, default off), post-quantum (`--encryption-pq`, shown in an encryption build unless built `--no-pqc`, default off), trust (`--encryption-trust`, and `--verify-trust` for verify), set-up timeout
+the identity check without encryption (Protection Verify, `--encryption verify`), sign every record (`--sign`, default off) (the two Signum compression switches are on the Configure tab's **Compression** card),
+post-quantum (`--encryption-pq`, shown in an encryption build unless built `--no-pqc`, default off), trust (`--encryption-trust`, and `--verify-trust` for verify), set-up timeout
 (`--encryption-wait`), key directory (`--key-dir`, next start); this station's key pair (generate,
 copy, save, send over the air, export the private key); import of key blocks; known stations
 (verify by fingerprint, replace a changed key, export, delete, add) and keys received over the air (review, accept,

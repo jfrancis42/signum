@@ -257,7 +257,7 @@ The test suite never reads it, and `signum-loopback` gives each of its stations 
 | Option | What it does |
 |---|---|
 | `--audio-in F --audio-out F` | instead of a sound card, a lockstep audio link through files or FIFOs (two instances talk to each other; used by the test suite) |
-| `--pace` | the FIFO link at real time (else as fast as the peer) |
+| `--pace` | the FIFO link at real time (else as fast as the peer). It logs the audio loop's timing: each gap of 50 ms or more between periods and, at the end, the longest gap and the longest front-end pump (any FIFO link logs each front-end pump, web GUI, chat and sync, of 20 ms or more, with its CPU time) |
 | `--duration S` | FIFO link: stop after S seconds of audio |
 | `--det-ctl PREFIX` | FIFO link, deterministic (tests): the terminal is exchanged with a driver every 0.1 s of audio over the FIFOs `PREFIX.out` / `PREFIX.in`, worker tasks run in the station's thread and decodes are collected on the sample clock; no pty, no `--pace` ([Simulators](simulators.md#deterministic-runs---det-2026-12-19)) |
 | `--det-decode-ms MS` | with `--det-ctl`: a GQTor look's result is seen MS ms of audio after it was launched (default 0; the scripts use 250) |

@@ -1015,6 +1015,7 @@ int main(int argc, char **argv)
 		const std::string sn = rec.snapshot();
 		return std::string(b) + (sn.empty() ? "" : "; " + sn);
 	};
+	double fe_pump_max = 0;                           // the front end's longest pump (ms), for the FIFO link's timing line
 	auto period_done = [&]() {
 		if (rec.on()) {
 			rec.push(rxp, txp, kPeriod);
@@ -1028,7 +1029,16 @@ int main(int argc, char **argv)
 		}
 		core.service(n, rxp, txp, kPeriod);
 		pty.fd >= 0 ? pty.pump(core) : void();
-		signum::frontend_pump(core);
+		{   // the front end's pump (web GUI, chat, sync) is timed: it must never hold up the audio loop
+			auto cpu_s = []() { timespec ts{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return double(ts.tv_sec) + ts.tv_nsec / 1e9; };
+			const double f0 = mono_s(), c0 = cpu_s();
+			signum::frontend_pump(core);
+			const double fe_ms = (mono_s() - f0) * 1000.0;
+			fe_pump_max = std::max(fe_pump_max, fe_ms);
+			if (fifo && fe_ms >= 20.0)   // (its CPU time apart: the rest is waiting, on the disk or for the processor)
+				std::printf("%8.3f [rt] the front end's pump (web GUI, chat, sync) took %.1f ms of the audio loop (%.1f ms of CPU)\n",
+				            n / 9600.0, fe_ms, (cpu_s() - c0) * 1000.0);
+		}
 		telnet.pump();
 		vara.pump();
 		ardop.pump();
@@ -1119,6 +1129,7 @@ int main(int argc, char **argv)
 		int peer_wait = 0;
 		uint64_t z = 0x2545F4914F6CDD1Dull;
 		const double t0 = mono_s();
+		double fifo_prev = 0, fifo_gap_max = 0, fifo_gap_at = 0;   // --pace: the longest gap between periods (ms) and when
 		// --det-ctl PREFIX: the deterministic simulator link (docs/md/simulators.md). Before the first sample and
 		// every kDetStep samples after, the host's terminal (client 0) is exchanged with the driver and the loop
 		// waits for it: PREFIX.out (to the driver) "S <sample> <bytes>\n" + the terminal's output since the last
@@ -1225,6 +1236,15 @@ int main(int argc, char **argv)
 			if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                              // (--on-event)
 			if (slog_on && n % 960 == 0) pump_log();                                                                        // (--station-log)
 			period_done();
+			if (pace) {                                // the audio loop's timing on a real-time FIFO link: gaps between periods
+				const double tp = mono_s();
+				if (fifo_prev > 0) {
+					const double gap = (tp - fifo_prev) * 1000.0;
+					if (gap > fifo_gap_max) { fifo_gap_max = gap; fifo_gap_at = n / 9600.0; }
+					if (gap >= 50.0) std::printf("%8.3f [rt] the audio loop's gap between periods: %.1f ms (%.1f expected)\n", n / 9600.0, gap, kPeriod / 9.6);
+				}
+				fifo_prev = tp;
+			}
 			if (det_out >= 0 && n % kDetStep == 0 && !det_step()) break;
 			if (pace) {                                // real time: wait for the wall clock
 				const double ahead = double(n) / 9600.0 - (mono_s() - t0);
@@ -1233,6 +1253,8 @@ int main(int argc, char **argv)
 		}
 		if (g_stop) std::fputs(stop_text(can_key).c_str(), stdout);
 		std::printf("[fifo] done after %.1f s of audio\n", n / 9600.0);
+		if (pace) std::printf("[fifo] the longest gap between periods %.1f ms at %.3f s (%.1f expected); the front end's longest pump %.1f ms\n",
+		                      fifo_gap_max, fifo_gap_at, kPeriod / 9.6, fe_pump_max);
 		signum::frontend_stop();
 		telnet.stop();
 		vara.stop();

@@ -52,15 +52,17 @@ keys, pre-shared keys, trust, SAS) is unchanged.
 
 **Turning it on.**
 
-- **Build it in:** `./configure --enable-pqc` (implies `--enable-encryption`; needs OpenSSL 3.5 or
-  later, which configure checks). A normal build, and a plain `--enable-encryption` build, contain none
-  of it, and their `--encryption-pq on` is refused.
+- **Build it in:** `./configure --enable-encryption` builds it with the rest of encryption; it needs
+  OpenSSL 3.5 or later, which configure checks, and stops when it is older. `--enable-encryption --no-pqc`
+  builds classical encryption only (OpenSSL 3.0 is enough there); such a build, and a build without
+  encryption, contain none of it, and their `--encryption-pq on` is refused. (`--enable-pqc` is the same as
+  `--enable-encryption`, kept for old scripts.)
   OpenSSL 3.5 ships with Debian 13 and Fedora 42 and later; Ubuntu 24.04, Debian 12 and Raspberry Pi
   OS bookworm have OpenSSL 3.0 and cannot build it with their own OpenSSL. There, build OpenSSL 3.5
   into a prefix of its own and point configure at it, for example
   `./Configure --prefix=$HOME/.local/openssl-3.5 --libdir=lib no-docs shared && make && make install_sw`
   in the OpenSSL source, then
-  `CXXFLAGS="-std=c++17 -O2 -g -Wall -Wextra -pthread -I$HOME/.local/openssl-3.5/include" LDFLAGS="-L$HOME/.local/openssl-3.5/lib -Wl,-rpath,$HOME/.local/openssl-3.5/lib" ./configure --enable-pqc`.
+  `CXXFLAGS="-std=c++17 -O2 -g -Wall -Wextra -pthread -I$HOME/.local/openssl-3.5/include" LDFLAGS="-L$HOME/.local/openssl-3.5/lib -Wl,-rpath,$HOME/.local/openssl-3.5/lib" ./configure --enable-encryption`.
 - **Require it:** `--encryption-pq on` with `--encryption on` (settings file `encryption-pq = on`,
   console `CRYPTO PQ ON`). Off by default.
 - **PQC or nothing, no fallback.** When either station requires PQC, both must, or the link ends
@@ -479,7 +481,7 @@ encryption on a station whose key matters.
 | `CRYPTO TRUST VERIFY STORED\|TOFU\|VERIFIED` | verify's: stored (default) / tofu / verified |
 | `CRYPTO COMPRESS ON\|OFF` | compress the records before encrypting (default on; from the next link) |
 | `CRYPTO PLAINCOMPRESS ON\|OFF` | compress a plain (unencrypted) Signum-to-Signum link too (ALPHA; default off; from the next link) |
-| `CRYPTO PQ ON\|OFF` | require post-quantum (hybrid ML-KEM-768) encryption (a `--enable-pqc` build; default off; from the next link) |
+| `CRYPTO PQ ON\|OFF` | require post-quantum (hybrid ML-KEM-768) encryption (an encryption build without `--no-pqc`; default off; from the next link) |
 | `CRYPTO WAIT S` | the capability record and the handshake each at most S s (10-600) |
 | `CRYPTO KEYGEN [FORCE]` | make the key pair (FORCE replaces it) |
 | `CRYPTO MYKEY [PRIVATE]` | the public key block (the private one with PRIVATE) |
@@ -493,7 +495,7 @@ encryption on a station whose key matters.
 
 Command-line options (also settings-file keys without the `--`; [Options](options.md#encryption)):
 `--encryption off|verify|on`, `--encryption-ack NOT-AMATEUR|none`, `--encryption-trust stored|tofu|verified`,
-`--verify-trust stored|tofu|verified`, `--sign on|off`, `--encryption-wait S`, `--encryption-compression on|off`, `--encryption-pq on|off` (a `--enable-pqc` build), `--key-dir DIR`, and the one-shot
+`--verify-trust stored|tofu|verified`, `--sign on|off`, `--encryption-wait S`, `--encryption-compression on|off`, `--encryption-pq on|off` (not in a `--no-pqc` build), `--key-dir DIR`, and the one-shot
 `--keygen`, `--show-key`.
 
 ## In the GUI
@@ -526,7 +528,7 @@ falls back to clear text. The controls:
 - **Compression: On / Off** (`--encryption-compression`), from the next link. Default on.
 - **Plaintext compression: On / Off** (`--plaintext-compression`, ALPHA), from the next link. Default off.
 - **Post-quantum: Required / Off** (`--encryption-pq`), from the next link. Default off. Shown only in a build
-  made with `./configure --enable-pqc`; the link status then reads `Noise IK + ML-KEM-768 (post-quantum)`.
+  made with `./configure --enable-encryption` (not `--no-pqc`); the link status then reads `Noise IK + ML-KEM-768 (post-quantum)`.
 - **Trust (encryption): Stored only / First contact / Verified only** (`--encryption-trust stored|tofu|verified`, default first contact).
 - **Trust (verify): Stored only / First contact / Verified only** (`--verify-trust`, default stored only).
 - **Set-up timeout (s)** (`--encryption-wait`, 10-600, default 60).
@@ -628,7 +630,9 @@ encryption control (the WebSocket `hello` says `"crypto": false`). To build it i
 ./configure --enable-encryption && make
 ```
 
-That build needs OpenSSL 3 (libcrypto) and zstd:
+That build needs OpenSSL 3.5 or later (libcrypto) and zstd; post-quantum encryption comes with it.
+Add `--no-pqc` (`./configure --enable-encryption --no-pqc`) to build classical encryption only, which
+needs only OpenSSL 3.0:
 
 | | Package names |
 |---|---|
@@ -637,6 +641,7 @@ That build needs OpenSSL 3 (libcrypto) and zstd:
 | Arch Linux | `openssl zstd` |
 
 `./configure --enable-encryption` stops with a message naming these packages when they
-are missing (`./configure` alone builds without encryption). OpenSSL 3.0 or later is required (Debian 12, Ubuntu 22.04, Raspberry Pi OS
-bookworm or newer): its Apache-2.0 licence may be combined with Signum's GPL-3.0, OpenSSL
+are missing, and when OpenSSL is older than 3.5 (then: a newer OpenSSL, see "Turning it on" under post-quantum,
+or `--no-pqc`). `./configure` alone builds without encryption. With `--no-pqc`, OpenSSL 3.0 or later (Debian 12, Ubuntu 22.04, Raspberry Pi OS
+bookworm or newer) is enough: its Apache-2.0 licence may be combined with Signum's GPL-3.0, OpenSSL
 1.1.1's may not. Nothing is built from source.

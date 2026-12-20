@@ -94,8 +94,10 @@ cards in the GUI and no key files. Everything else, plain links included,
 is the same. To build it in, also install `libssl-dev libzstd-dev` (Fedora
 `openssl-devel libzstd-devel`, Arch `openssl zstd`) and run
 `./configure --enable-encryption` ([Encryption](encryption.md#building-with-it)).
-Encryption needs OpenSSL 3.0 or later (Debian 12, Ubuntu 22.04, Raspberry Pi OS
-Bookworm and newer have it): OpenSSL 3 is Apache-2.0, which may be combined
+Encryption needs OpenSSL 3.5 or later, because post-quantum encryption comes with it
+(Debian 13, Fedora 42, Arch; Ubuntu 24.04, Debian 12 and Raspberry Pi OS Bookworm have 3.0:
+there, build OpenSSL 3.5 into its own prefix as [Encryption](encryption.md#post-quantum-encryption-pqc)
+shows, or add `--no-pqc` for classical encryption only, which needs OpenSSL 3.0 or later). OpenSSL 3 is Apache-2.0, which may be combined
 with Signum's GPL-3.0; the older OpenSSL 1.1.1 licence may not.
 
 ### Real-time priority and the serial port on other distributions
@@ -169,7 +171,8 @@ reads.
 | `--sysconfdir=DIR` | `PREFIX/etc` (`/etc` when the prefix is `/usr`) |
 | `--mandir=DIR` | `DATADIR/man` |
 | `--host=TRIPLET` | none; for a cross build, `CXX` then defaults to `TRIPLET-g++` |
-| `--enable-encryption` | no encryption at all: no encryption code, options, commands, settings or GUI controls; with this, encryption built in (needs OpenSSL 3 and zstd). `--no-encryption` states the default |
+| `--enable-encryption` | no encryption at all: no encryption code, options, commands, settings or GUI controls; with this, encryption built in, post-quantum included (needs OpenSSL 3.5 or later and zstd). `--no-encryption` states the default |
+| `--no-pqc` | with `--enable-encryption`: leave out post-quantum encryption, so OpenSSL 3.0 is enough. `--enable-pqc` is the same as `--enable-encryption` |
 | `CXX=`, `CXXFLAGS=`, `LDFLAGS=`, `AR=` | `g++`, `-std=c++17 -O2 -g -Wall -Wextra -pthread`, none, `ar` (`TRIPLET-g++` / `TRIPLET-ar` with `--host`); also read from the environment |
 
 `./configure --help` lists them. Cross-compiling for a Raspberry Pi (64-bit)

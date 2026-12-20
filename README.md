@@ -291,8 +291,9 @@ radio](docs/md/radio-other.md).
   information-theoretic confidentiality, with the pad consumed as the
   link runs. Not compatible with any other modem's AES
   ([Encryption](docs/md/encryption.md)).
-- **Post-quantum encryption (PQC):** an optional, off-by-default,
-  build-time mode (`./configure --enable-pqc`, OpenSSL 3.5 or later)
+- **Post-quantum encryption (PQC):** built in with encryption
+  (`./configure --enable-encryption`, OpenSSL 3.5 or later; `--no-pqc`
+  leaves it out) and off until turned on,
   that adds quantum-resistant key exchange (**ML-KEM-768**, the NIST
   standard) alongside today's X25519, so traffic recorded now stays
   private even against a future quantum computer ("harvest now,
@@ -380,8 +381,9 @@ radio](docs/md/radio-other.md).
   zlib1g-dev liblzma-dev` / `alsa-lib-devel opus-devel zlib-devel
   xz-devel`), and, only for an encryption build
   (`./configure --enable-encryption`), OpenSSL 3 and zstd
-  (`libssl-dev libzstd-dev` / `openssl-devel libzstd-devel`; post-quantum
-  encryption, `--enable-pqc`, needs OpenSSL 3.5 or later), and `setcap`
+  (`libssl-dev libzstd-dev` / `openssl-devel libzstd-devel`; OpenSSL 3.5
+  or later, as post-quantum encryption comes with it; `--no-pqc` for
+  classical encryption only, which needs OpenSSL 3.0), and `setcap`
   (`libcap2-bin`) for real-time priority. About 2 GB of memory for the
   compiler.
 - Python 3 for the terminal front panel (standard library only).
@@ -777,7 +779,7 @@ PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 | Opus (libopus) | BSD-3-Clause | the receive-audio stream to the GUI; dynamically linked |
 | zlib | Zlib | GQTor and chat compression; dynamically linked |
 | liblzma (xz) | 0BSD / public domain | file sync compression; dynamically linked |
-| OpenSSL libcrypto 3 (for encryption) | Apache-2.0 | X25519, AES-256-GCM, SHA-256, HMAC, PBKDF2, random numbers, and ML-KEM-768 (OpenSSL 3.5+, only with `--enable-pqc`); dynamically linked; only with `--enable-encryption` or `--enable-pqc` |
+| OpenSSL libcrypto 3 (for encryption) | Apache-2.0 | X25519, AES-256-GCM, SHA-256, HMAC, PBKDF2, random numbers, and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); dynamically linked; only with `--enable-encryption` or `--enable-pqc` |
 | zstd (libzstd, for encryption) | BSD-3-Clause (or GPL-2.0) | compression before encryption; dynamically linked; only with `--enable-encryption` |
 
 The GUI loads nothing from elsewhere: no web fonts, no JavaScript

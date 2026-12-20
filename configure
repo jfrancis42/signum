@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Jeff Francis, N0GQ
 # configure: hand-written (not autotools) for Signum. Checks the C++17
 # compiler and ALSA, writes config.mk, which the Makefile includes.
-prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no hfsim=no hfsim_inc= pqc=no
+prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no hfsim=no hfsim_inc= pqc=default
 for a in "$@"; do
 	case $a in
 		--prefix=*) prefix=${a#*=} ;;
@@ -32,7 +32,9 @@ Usage: ./configure [options] [VAR=value ...]
   --sysconfdir=DIR   sample config (default PREFIX/etc, /etc for prefix /usr)
   --mandir=DIR       man pages (default DATADIR/man)
   --host=TRIPLET     cross build: CXX defaults to TRIPLET-g++
-  --enable-encryption  build with encryption (needs OpenSSL 3 and zstd). Without
+  --enable-encryption  build with encryption, post-quantum (hybrid X25519 + ML-KEM-768)
+                     included: needs OpenSSL 3.5 or later and zstd; add --no-pqc
+                     for classical encryption only (OpenSSL 3.0 is then enough). Without
                      it (the default, or --no-encryption) no OpenSSL or zstd is
                      needed, and the program, its options, commands, settings and
                      the GUI have no encryption features at all (docs/md/encryption.md)
@@ -43,9 +45,8 @@ Usage: ./configure [options] [VAR=value ...]
                      Without it the simulators still build CLEAN (+ --snr white
                      noise) and need nothing extra; this only adds the --preset
                      fading/QRM/QRN conditions (docs/md/simulators.md)
-  --enable-pqc       build with post-quantum (hybrid ML-KEM-768) encryption; implies
-                     --enable-encryption and needs OpenSSL 3.5 or later. The default
-                     (or --no-pqc) builds none of it (wip/pqc-roadmap.md)
+  --enable-pqc       the same as --enable-encryption (kept for old scripts)
+  --no-pqc           with --enable-encryption: leave out post-quantum (OpenSSL 3.0+)
   CXX, CXXFLAGS, LDFLAGS       compiler and flags (environment or VAR=value)
 
 Needs a C++17 compiler and the ALSA and Opus headers and libraries (Debian libasound2-dev
@@ -59,6 +60,9 @@ H
 		*) echo "configure: unknown option $a (see --help)" >&2; exit 1 ;;
 	esac
 done
+# post-quantum comes with encryption unless --no-pqc
+[ "$pqc" = default ] && pqc=$crypto
+[ "$crypto" = no ] && pqc=no
 [ -n "$bindir" ] || bindir=$prefix/bin
 [ -n "$datadir" ] || datadir=$prefix/share
 if [ -z "$sysconfdir" ]; then
@@ -170,7 +174,7 @@ C
 int main() { EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(0, "ML-KEM-768", 0); int ok = c && EVP_PKEY_keygen_init(c) == 1; EVP_PKEY_CTX_free(c); return ok ? 0 : 1; }
 C
 		if $CXX $CXXFLAGS $ocf $LDFLAGS "$t/q.cpp" -o "$t/q" $olibs >/dev/null 2>&1 && "$t/q" >/dev/null 2>&1; then echo yes
-		else echo no; fail "OpenSSL ML-KEM-768 not available (needs OpenSSL 3.5 or later with the default provider), needed for --enable-pqc. Use a newer OpenSSL, or build without --enable-pqc"; fi
+		else echo no; fail "OpenSSL ML-KEM-768 not available (needs OpenSSL 3.5 or later with the default provider), needed for post-quantum encryption. Use OpenSSL 3.5 or later (Debian trixie, Ubuntu 25.04, Fedora 42, Arch; or a local build: CXXFLAGS=-I.../include LDFLAGS=-L.../lib), or add --no-pqc for classical encryption only"; fi
 	fi
 	ccf="$ocf $zcf" clibs="$olibs $zlibs"
 else

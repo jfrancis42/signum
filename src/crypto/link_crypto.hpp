@@ -171,6 +171,12 @@ struct CryptoConfig {
 	bool pq = false;                     // encryption on: REQUIRE the hybrid post-quantum handshake (ML-KEM-768; --enable-pqc builds only). Both stations must, or the link ends (never a fallback to non-PQC)
 	std::string pad_dir;                 // OTP: the pads root (--pad-dir; default ~/.config/signum/pads), per-peer subdir
 	bool active() const { return on || verify || otp; }
+	// Plaintext compression is set up on a link at this level (no encryption, verify or OTP; compression and
+	// plaintext compression on; a P2/P3 link). The capability record is then sent, as with encryption.
+	bool plain_compress(int plevel) const;   // link_crypto.cpp
+	// This layer sends its own capability record on a link at this level: the peer marker must then not be
+	// sent as well (the other station takes the first record it reads as the capability record).
+	bool sends_record(int plevel) const { return active() || plain_compress(plevel); }
 	bool encrypting() const { return on || otp; }   // data hidden (AES or OTP): the "never clear text" rule applies
 	Trust policy() const { return on ? trust : vtrust; }
 	const char *mode_name() const { return on ? "on" : otp ? "otp" : verify ? "verify" : "off"; }

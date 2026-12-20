@@ -7,6 +7,11 @@
 
 namespace signum::crypto {
 
+bool CryptoConfig::plain_compress(int plevel) const
+{
+	return !active() && compress && compress_plain && plevel >= 2 && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS");
+}
+
 void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, double t)
 {
 	guard([&] {
@@ -18,7 +23,7 @@ void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, doubl
 			// record), set up plaintext COMPRESSION: send our caps and wait for the peer's, exactly like the
 			// crypto handshake but with no keys. On a P1 link, with compression off, or a non-Signum/no-zen1 peer
 			// (resolved on the peer's caps), it falls back to a plain passthrough — byte-compatible, nothing lost.
-			if (cfg_.compress && cfg_.compress_plain && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS") && plevel >= 2) {
+			if (cfg_.plain_compress(plevel)) {
 				prot_ = Agreement::COMPRESS;
 				my_caps_ = make_caps(); my_body_ = caps_body(my_caps_);
 				st_ = WAIT_CAPS; t0_ = t;
@@ -326,6 +331,12 @@ void LinkCrypto::record_in(const std::string &body, double t)
 		return;
 	}
 	if (st_ == SECURE && prot_ == Agreement::VERIFY && (body.compare(0, 2, "FT") == 0 || body.compare(0, 2, "FR") == 0)) { clear_si(body); return; }
+	if (st_ != WAIT_CAPS && prot_ == Agreement::COMPRESS && body.compare(0, 2, "FE") == 0) {
+		// Plaintext compression is up and a second record arrives: a 2.9.0 Signum sends its peer marker as well as
+		// its capability record (a bug fixed in 2.10.0). The marker carries nothing for this layer: ignore it.
+		const Caps c = parse_caps(body);
+		if (c.valid && c.enc.empty() && c.ver.empty() && c.otp.empty() && c.comp.empty() && !c.has_static && c.psk_id.empty()) return;
+	}
 	if (st_ != WAIT_CAPS) {
 		if (st_ != FAILED) fail("a second capability record in the middle of the link", true);
 		return;

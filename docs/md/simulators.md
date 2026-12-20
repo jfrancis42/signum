@@ -504,7 +504,8 @@ clean (37 bursts better, 0 worse), NVIS (31/2), residential (18/3) and the bench
 urban (7/3: the corpus has 9 noisy urban links, and they spend their bursts away from the edge). The minimum
 detectable effect is 0.20 dB on clean, 0.25 NVIS, 0.33 residential, 0.36 bench, 1.6 noisy urban; per level
 0.3-0.7 dB where a level has a few hundred blocks. The floor's MF1-MF4 bursts number only 5-60 a level (a floor
-link moves a block every few seconds): too few to judge an M-FSK switch.
+link moves a block every few seconds): too few to judge an M-FSK switch. Those links ran `GQMIn 1`, where three
+turnaround faults kept them slower than the floor allows (fixed 2026-12-20: gqtor.md, "The M-FSK floor's turnaround").
 
 Results on the receive-side switches of 2026-12-19 and the undecided list (blocks decoded against the default, all
 data levels of a channel together; better/worse bursts; sign test; wip/snr-results/replay-2026-12-20.md has the

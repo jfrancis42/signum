@@ -33,6 +33,24 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   Testing only: nothing changes unless `GQTOR_CORPUS` is set. Details: simulators.md "Decoder A/B on recorded
   bursts".
 
+### Fixed
+
+- **GQTor at the M-FSK floor: three turnaround faults, mostly with `GQMIn 1` or 2.** Floor links in a recorded
+  corpus delivered almost nothing below -9 dB on a clean channel. Not a regression (2.7.1 to today give the same
+  deterministic links); with the default floor (MF3) clean -9 to -12 dB run at 470 characters a minute. The corpus
+  links offered MF1 and MF2, and there: (1) a receiver tries 6 M-FSK candidates a look, the short frames crowded out
+  the rung above the peer's, and the controller's probes up were never decoded: a link at MF2 stayed there where MF3
+  decodes every block (`GQTOR_FSK_NEXT`); (2) after a decoded floor block the next look waited for the longest floor
+  block (MF1, 26 s) of new audio, so replies came 13-23 s after a burst instead of ~3 s (`GQTOR_FSK_RELOOK`); (3) the
+  caller's first text went 2.5 s after its empty opening burst, over the answerer's reply, which comes a look later
+  at the floor and cannot be heard there, and the answerer lost that burst (`GQTOR_EARLY_FLOOR`). All three on;
+  `=0` restores each. Deterministic links, 12 seeds, characters a minute over 300 s: clean -12 dB
+  with `GQMIn 1` 1 to 340 (12 of 12 better), NVIS -6 dB `GQMIn 1` 206 to 269 (8 better, 3 worse), NVIS -8 dB 222 to
+  267 (9/3), NVIS -6 dB 389 to 407 (7/5, within noise); clean 25 and NVIS 10/25 dB unchanged link for link.
+  Details: gqtor.md "The M-FSK floor's turnaround".
+- **Simulator: `tools/detlink.py` also reports `chars`**, the characters delivered, next to `frac` (rounded to 0.001,
+  it read 0.0 for the 1-100 characters a floor link moves in 200 s).
+
 ## 2.9.0 (2026-12-19)
 
 ### Added

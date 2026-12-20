@@ -2950,6 +2950,73 @@ compatibility with 2.9.0 and older (the rate-1/4 code is the CALL's: a station w
 without); `GQTOR_PROTO=0` restores the old codes. `GQTOR_LONGCW` stays off: with `PROTO` it meets the bar
 (+13 % on the bench model, no clear loss), but costs ~35 % more link CPU, not yet measured on a Pi 4.
 
+### The M-FSK floor's turnaround: probes, looks and the opening burst (2026-12-20, simulator; three switches on)
+
+A corpus of deterministic links (simulators.md, "Decoder A/B on recorded bursts") reported that floor links below
+about -9 dB on a clean channel delivered almost nothing: 0 characters in 200 s at -11 and -14 dB, 360 in 600 s at
+-12. Reproduced and traced (deterministic links, `wip/snr-results/floor-2026-12-20.md`):
+
+- **Not a regression.** 2.7.1, 2.8.0, 2.9.0 (each with the det-mode commit applied), today's build and today's build
+  with `GQTOR_PROTO=0` give byte-identical results: clean -11 dB with the default floor (`GQMIn` MF3) 470 characters a
+  minute, all at MF3, and 300 characters in 76 s (the 2026-12-17 call-floor test: 8 of 8 within 120 s); clean -9 and
+  -12 dB the same 470 (every MF3 block decodes, so the link is the same link). NVIS -6 and -8 dB deliver too (the
+  table below).
+- **Those links ran with `GQMIn 1`** (MF1 and MF2 offered), and three faults showed only there. The CALL then goes at
+  MF1 (41 s to connect instead of 11), and the first ~100 bytes of a long paste are a deflate block header that
+  prints nothing, which at MF2 (42 bytes a 50 s turn) is two minutes of nothing on the screen.
+
+The faults:
+
+1. **The probe one rung up was never decoded (`GQTOR_FSK_NEXT`).** A receiver tries at most 6 M-FSK candidates a look
+   (`GQTOR_MFSK_MAXIDS`). With `GQMIn 1` there are five floor rungs and five short (ack) frames; the short frames of
+   the rungs near ours came before the data rungs, so the rung above the peer's, where its controller probes, was not
+   among the six. The MF3 probes of a link at MF2 all failed and the link stayed at MF2 (18 bit/s) where MF3 decodes
+   every block. Now the data rungs next to the peer's come right after its own; with the default `GQMIn` the
+   candidates are the same six as before, in another order.
+2. **The look after a decoded floor block waited for the longest floor block (`GQTOR_FSK_RELOOK`).** At a floor rung
+   the receiver looks once the audio past its last decode holds the longest block that may come (the MF1 block,
+   26 s, whenever MF1 is offered) plus a quarter. After a decode at MF2 the rest of the burst is at MF2, but the next
+   look still waited for 33 s of new audio, so the reply to a 30 s, three-block burst came 13-23 s after it ended.
+   Now the look after a decoded data block waits for one more block of that rung plus a quarter; a slower block it
+   cuts short is kept for the next look, as before. Replies came 2.7-3 s after the burst.
+3. **The caller's first data keyed over the answerer's reply (`GQTOR_EARLY_FLOOR`).** Text typed after a direct
+   call's empty opening burst goes 2.5 s after that burst, on the rule that the peer answers an empty burst only when
+   it has data. The answerer of a direct call always answers the first burst, and at the floor its answer comes a
+   look later (2.2 s at MF3, 4.2 s at MF2 with `GQMIn 1`) where carrier sense cannot hear it. At MF2 the caller's
+   30 s data burst went out over the answerer's 6 s ack and the answerer lost it (~55 s lost per link). Now, at a
+   floor rung before the peer has heard us, that text waits for the peer's short frame plus an eighth of the longest
+   floor block. A quarter block plus 3 s (the reply timer's allowance) cost 4.6 s at MF3 for nothing.
+
+Deterministic links, 60,000 characters of GPL-3 offered, characters a minute over 300 s, the same 12 seeds both
+arms (today's build against the three switches on):
+
+| channel | `GQMIn` | n | before | after | difference (± s.e.) | links better / worse / same |
+|---|---|---|---|---|---|---|
+| clean -12 dB | 1 | 12 | 1 | 340 | +339 ± 1 | 12 / 0 / 0 |
+| clean -14 dB | 1 | 12 | 0 | 0 | 0 | 0 / 0 / 12 |
+| NVIS -6 dB | 1 | 12 | 206 | 269 | +63 ± 26 | 8 / 3 / 1 |
+| clean -14 dB | 3 (default) | 12 | 0 | 0 | 0 | 0 / 0 / 12 |
+| NVIS -6 dB | 3 (default) | 12 | 389 | 407 | +18 ± 52 | 7 / 5 / 0 |
+| NVIS -8 dB | 3 (default) | 12 | 222 | 267 | +45 ± 34 | 9 / 3 / 0 |
+
+At clean -14 dB neither MF3 nor (in 300 s, with a 41 s MF1 call and the deflate header) MF1/MF2 delivers a
+character; links up 12 of 12 in every row, both arms.
+
+The non-floor channels are unchanged link for link (the switches act only at floor rungs): clean 25 dB, NVIS 10 dB
+and NVIS 25 dB, 8 seeds each, 200 s, every link the same characters before and after. Clean-channel seeds at the
+floor are nearly one link (every block decodes, so the noise seed changes nothing); the fading channels carry the
+statistics.
+
+With the default `GQMIn` (MF3) only `GQTOR_EARLY_FLOOR` changes a link: `GQTOR_FSK_RELOOK` has nothing to shorten
+(the longest candidate is the MF3 block) and `GQTOR_FSK_NEXT` reorders the same six candidates (an NVIS -6 dB link,
+each switch off in turn: the same characters with either of the two off). On the fading floor channels the opening
+burst's new timing moves every later burst against the fades, so a single link can lose (NVIS -6 dB seed 9200:
+452 to 344), which is why the table counts links better and worse. Each switch `=0` restores the old behaviour.
+
+Seen, not changed: at MF3 with three-block bursts, a middle block lost to a fade ends the receiver's hold (the look
+over that block slot found nothing), so it acks into the sender's third block; the sender loses the ack and resends
+(NVIS -6 dB, seed 9200 at 215 s). Below 0 dB the receiver cannot tell a fade from the burst's end.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

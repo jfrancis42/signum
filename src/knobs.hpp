@@ -203,7 +203,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_PROBEADV", Type::Int, Cat::Tune, "2", "a failed probe burst does not advise below the last advice (2; 0 = old behaviour)"},
 	{"GQTOR_PROBE_NOPROG", Type::Flag, Cat::Tune, "on", "treat a probe that made no progress as failed; =0 turns off"},
 	{"GQTOR_PROF", Type::Flag, Cat::Debug, "off", "per-stage decoder timing profile"},
-	{"GQTOR_PROTO", Type::Int, Cat::Tune, "0 (off)", "[undecided] protograph LDPC codes of 2026-12-19, a mask: 1 = rate 1/4 (SL5), 2 = rate 1/2 (SL6-SL8), 4 = rate 0.85 (SL12, SL14) (both ends; A/B)"},
+	{"GQTOR_PROTO", Type::Int, Cat::Tune, "7 (all three)", "protograph LDPC codes of 2026-12-19, a mask: 1 = rate 1/4 (SL5), 2 = rate 1/2 (SL6-SL8), 4 = rate 0.85 (SL12, SL14); 0 = the old codes (both ends must agree)"},
 	{"GQTOR_QRTACK_DROP", Type::Int, Cat::Test, "0", "test: withhold the QRT acknowledgement (any value >0)"},
 	{"GQTOR_QRT_DROP", Type::Int, Cat::Test, "0", "test: withhold the first N QRT bursts"},
 	{"GQTOR_QRT_SHORT", Type::Flag, Cat::Tune, "on", "short QRT frame at M-FSK rungs; =0 turns off"},

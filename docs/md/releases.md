@@ -7,7 +7,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
-- **GQTor: `GQTOR_PROTO` (off), protograph LDPC codes, and `GQTOR_LONGCW` measured.** Each level's code alone sits
+- **GQTor: protograph LDPC codes (`GQTOR_PROTO`, ON by default), and `GQTOR_LONGCW` measured.** Each level's code alone sits
   0.8-1.6 dB from the finite-length bound (rate 1/4, SL5 and every CALL/ANSWER, the worst at 1.58 dB). New
   protograph codes, found by our own search scored with the production decoder: rate 1/4 0.52 dB better (1.06 dB
   from the bound) in fewer iterations, rate 1/2 and 0.85 0.06-0.17 dB. `GQTOR_PROTO` is a mask (1 = rate 1/4, 2 =
@@ -15,8 +15,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   code alone, 0.83 dB together with the rate-1/4 code. On links (deterministic simulator, 16
   paired seeds) the two together are +13 % on the bench radio model (13 of 16 seeds), level on the clean channels
   and ahead on the faded ones (NVIS 10 dB +15-20 %, 1.4-2.5 standard errors); `PROTO` alone is
-  neutral. The long codeword costs ~35 % more CPU on a link. Both stay off: every station must switch together (the
-  rate-1/4 code is the CALL's). Details: gqtor.md "The LDPC codes against theory,
+  neutral on links but better at block level and needs less decoder CPU, so it is **on by default** (`GQTOR_PROTO=7`).
+  **Incompatible with 2.9.0 and older: the rate-1/4 code is also the CALL's, so stations must upgrade together**
+  (`GQTOR_PROTO=0` talks to older versions). The long codeword costs ~35 % more CPU on a link and stays off for now. Details: gqtor.md "The LDPC codes against theory,
   and protograph codes".
 
 ## 2.9.0 (2026-12-19)

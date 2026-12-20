@@ -2842,7 +2842,7 @@ clearly on the other levels, so the default since 2026-12-19 (`GQTOR_ARC_WIN=-1`
 20-carrier rows only, as an SL11 bug fix: every other level decodes exactly as with `=0`. `ARC_WIN=1` (clean 25 -3.5 %,
 4 of 15 won) and `CPE_LS=1` (NVIS 25 -8 %, clean 25 -3 %) lost on the 2.8.0 base.
 
-### The LDPC codes against theory, and protograph codes (2026-12-19, simulator; `GQTOR_PROTO`, `GQTOR_LONGCW`, off)
+### The LDPC codes against theory, and protograph codes (2026-12-19, simulator; `GQTOR_PROTO` on since 12-20, `GQTOR_LONGCW` off)
 
 Each level's code alone (the code and its Gray-mapped QAM on complex white noise, the production decoder: normalised
 min-sum, 50 iterations; 400-1000 blocks a point; the block needs all its K codewords) against the finite-length
@@ -2867,7 +2867,7 @@ worst at 1.58 dB. The new rate-1/4 code takes 0.5 dB of that (1.06 dB left) and 
 22 at its threshold, ~35 % less decoder time on the same machine); with one long codeword it is 0.83 dB from
 today's. The rate-1/2 and rate-0.85 codes gain only 0.06-0.17 dB.
 
-**`GQTOR_PROTO=<mask>`** (off; both ends must agree): 1 = rate 1/4 (SL5, and with it every CALL and ANSWER), 2 = rate
+**`GQTOR_PROTO=<mask>`** (default 7; both ends must agree): 1 = rate 1/4 (SL5, and with it every CALL and ANSWER), 2 = rate
 1/2 (SL6-SL8), 4 = rate 0.85 (SL12, SL14). Each is a protograph code (Thorpe 2003): a small base matrix lifted to the
 block's length by progressive edge growth within each edge type (Hu, Eleftheriou and Arnold 2005), then its variables
 renumbered so that each base column is spread over the whole block and rotated over the QAM bit positions. Every base
@@ -2945,9 +2945,10 @@ wall seconds per audio second today 0.57, `LONGCW` 0.76, both 0.86, both + `LDPC
 costs a third more on a link while its code-alone decode time per bit is about the same was not traced (a failed or
 retried decode runs every iteration over K times the bits).
 
-Both switches stay off. `GQTOR_PROTO=7 GQTOR_LONGCW=1` (with `GQTOR_LDPC_LAYER=1`) meets the bar (block-level gains, a clear link win on the
-bench model, no clear loss), but every station must change at once (the rate-1/4 code is the CALL's: a station
-with `GQTOR_PROTO` odd cannot call one without), and the long codeword's decode cost has not been measured on a Pi 4.
+**Since 2026-12-20 `GQTOR_PROTO=7` is the default**: block-level gains, link-neutral, less decoder CPU. This breaks
+compatibility with 2.9.0 and older (the rate-1/4 code is the CALL's: a station with `GQTOR_PROTO` odd cannot call one
+without); `GQTOR_PROTO=0` restores the old codes. `GQTOR_LONGCW` stays off: with `PROTO` it meets the bar
+(+13 % on the bench model, no clear loss), but costs ~35 % more link CPU, not yet measured on a Pi 4.
 
 ## How it was developed — the HF channel simulator
 

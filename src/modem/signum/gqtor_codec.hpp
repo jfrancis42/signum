@@ -106,7 +106,7 @@ inline int pilot_override(int p) { static const int o = [] { const char *e = SIG
 inline bool longcw_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCW"); return e && std::atoi(e) != 0; }(); return v; }
 inline int kcw(const ModeDef &m) { return (longcw_on() && m.cws > 1 && !is_fsk(m)) ? 1 : m.cws; }
 
-// GQTOR_PROTO=<mask> (codes, 2026-12-19; both ends; off by default until measured on links): the OFDM rungs whose rate
+// GQTOR_PROTO=<mask> (codes, 2026-12-19; both ends; default 7 since 2026-12-20: block-level gains, link-neutral, less decoder CPU; =0 the old codes): the OFDM rungs whose rate
 // has an entry below, and whose bit is in the mask, use a protograph code (::gqtor::construct_proto) instead of the PEG
 // code built from a variable-degree spec. 1 = rate 1/4 (SL5, and every CALL and ANSWER), 2 = rate 1/2 (SL6-SL8),
 // 4 = rate 0.85 (SL12, SL14); 7 = all of them. Every base matrix was found by our own search
@@ -116,7 +116,7 @@ inline int kcw(const ModeDef &m) { return (longcw_on() && m.cws > 1 && !is_fsk(m
 // threshold-optimised bases, with a punctured high-degree column like AR4JA's, decoded worse here than today's codes
 // under min-sum). Code alone, 90 % of blocks: rate 1/4 0.52 dB better (-5.10 against -4.58 dB Es/N0, the bound -6.16)
 // in fewer iterations; rate 1/2 and 0.85 0.06-0.17 dB. With GQTOR_LONGCW the same base is lifted K times larger.
-inline int proto_mask() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_PROTO"); return e ? std::atoi(e) : 0; }(); return v; }
+inline int proto_mask() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_PROTO"); return e ? std::atoi(e) : 7; }(); return v; }
 struct ProtoCode { double rate; int bit, mb, nb, Z; uint64_t seed; std::vector<int> B; };
 inline const ProtoCode *proto_for(double rate)
 {

@@ -105,9 +105,13 @@ docs/signum.1.txt: dist/signum.1
 HFSIM     ?= no
 HFSIM_INC ?= $(HOME)/Dropbox/build/atmos/include
 HFSIM_DEFS := $(if $(filter yes,$(HFSIM)),-DSIGNUM_HFSIM -I$(HFSIM_INC))
-tools: build/simplex-sim build/gqtor-replay $(if $(filter yes,$(HFSIM)),build/hfsim-bridge)
+tools: build/simplex-sim build/gqtor-replay build/gqtor-corpus $(if $(filter yes,$(HFSIM)),build/hfsim-bridge)
 # gqtor-replay: a station's recording (SIGNUM_REC_AUDIO) through the GQTor receiver, off the air
 build/gqtor-replay: tools/gqtor-replay.cpp $(wildcard src/modem/signum/gqtor_*.hpp) src/gqtor_modes.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(INC) $< -o $@
+# gqtor-corpus: a GQTOR_CORPUS recording's link-receiver decodes replayed under any GQTOR_* environment (A/B)
+build/gqtor-corpus: tools/gqtor-corpus.cpp $(wildcard src/modem/signum/gqtor_*.hpp) src/gqtor_modes.hpp
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(INC) $< -o $@
 # the atmosphere's headers are prerequisites too: a change there must rebuild the simulators (2026-12-06: it did

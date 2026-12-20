@@ -30,6 +30,7 @@ public:
 	explicit P2Monitor(const P2Config &c) : rx_(c), rx3_(c), p1rx_{P1Station(p1cfg(c)), P1Station(p1cfg(c))}
 	{
 		rx_.state_ = rx3_.state_ = P2Station::ST_IDLE; rx3_.p3_ = true;
+		rx_.corpus_never_ = rx3_.corpus_never_ = true;   // GQTOR_CORPUS records the station, not this passive copy
 		for (auto &p : p1rx_) { p.state_ = P1Station::ST_IDLE; p.cfg_.inline_status = false; }
 	}
 

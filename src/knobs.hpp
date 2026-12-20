@@ -91,6 +91,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CNC", Type::Int, Cat::Tune, "0", "[undecided] clipping-noise cancellation in the OFDM receiver (0 off; hiphy A/B)"},
 	{"GQTOR_CNC_GATE", Type::Double, Cat::Tune, "0.35", "only run CNC when the failed-check share is under this"},
 	{"GQTOR_CNC_MINBITS", Type::Int, Cat::Tune, "0", "minimum bits for the cancel-and-retry decode (0 = no minimum)"},
+	{"GQTOR_CORPUS", Type::String, Cat::Debug, "unset", "directory to record a det link's receive audio, link-decoder looks and sent bursts for tools/gqtor-corpus"},
 	{"GQTOR_CPE_LS", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the common-phase slope refined by a straight-line fit over every pilot row (hiSL 2026-12-19)"},
 	{"GQTOR_CPE_MAX", Type::Double, Cat::Tune, "0.0 (off)", "[undecided] only apply a common-phase slope up to this many radians per pilot gap (hiphy A/B)"},
 	{"GQTOR_CPE_SIG", Type::Double, Cat::Tune, "0.0 (off)", "[undecided] common-phase slope applied only above x times the random walk (0 = always; a 3x gate did not help)"},

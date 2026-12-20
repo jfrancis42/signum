@@ -88,6 +88,24 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   unchanged (simulator: 23 links on clean, NVIS, residential and floor channels, the same characters in the same
   seconds). `GQTOR_NOISELESS=0` restores the old behaviour. gqtor.md, "Noiseless channels".
 
+- **Sync no longer stalls the audio loop.** The sync session ran on the station's audio loop, which must never
+  block: its folder scan and hashing, the reads, compression and deltas of the files it sends, and the `fsync`'d
+  writes of what it receives, its state and its cache all ran there. On minime every sync link stalled the
+  capture for 93-125 ms about 27 s in, and the owner's laptop for 113-456 ms right after a sync manifest arrived;
+  a stall feeds the receiver silence, so the burst on the air at that moment was lost. The session now runs on
+  a worker thread of its own (normal priority); the audio loop only passes it the received bytes and takes back
+  the bytes to send and the GUI's events, through queues it never waits on. The Sync tab's folder list is
+  scanned there too. Two stations on a real-time FIFO link synced 400 KB (a 340 KB text file, a one-line edit of
+  it as a delta, a 60 KB file cut part way and resumed): the front end's pump took the audio loop for up to
+  171 ms before (152 and 159 ms of it CPU: compressing the big file and its delta), 1.5 ms after at the sender
+  and 40 ms at the receiver (no CPU: the scheduler, not the sync). Nothing on the air changes: interoperates with
+  `hf-sync` and with 2.9.0 as before, resume and delta included. `--pace` FIFO links now log the audio loop's
+  gaps and slow front-end pumps (options.md).
+- **Chat no longer waits on the disk in the audio loop.** Every chat record (a message, each status change) was
+  appended and `fsync`'d on the audio loop: about 12 ms each on minime, up to 52 ms in one period when several
+  came together (1.4 ms of it CPU). A writer thread of its own now does that, in order; the history read back
+  includes records still waiting to be written. During a 12-message-each-way chat on a FIFO link the front
+  end's longest pump went from 52 ms to 4 ms. The file format is unchanged.
 - **Sync: an interrupted file is resumed, not sent again from the start.** What has arrived of a file is kept on
   disk as it comes (`partial/` in the sync's state folder, as `hf-sync` does); the next sync lists it in its
   greeting and the sender continues from there. Matched by content, so a file moved or renamed in between

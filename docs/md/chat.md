@@ -48,6 +48,8 @@ and acknowledgements, and puts the setting back when the chat ends.
 
 Histories are kept per call sign under `$XDG_STATE_HOME/signum/chat` (else `~/.local/state/signum/chat`), one
 `chat.jsonl` per peer — the **same format `hf-chat` uses**, so the two programs can share a history directory.
+Each record is written and `fsync`'d by a writer thread of its own, in order, so the disk never holds up the
+station's audio loop (the history the GUI shows already includes records still on their way to the disk).
 
 **Chat and sync can share a link;** a host program cannot. A chat and a sync with the same station run on one
 link side by side (each started on the link the other has up), and the link ends when the last of the two

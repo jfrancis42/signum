@@ -5,6 +5,11 @@
 // The on-disk format matches hf-tools/chat (hf_chat/store.py): JSONL of {"e":"msg",...} / {"e":"status",...}
 // / {"e":"read",...} records, so the two programs can share a history directory. Spec: research/chat-interop.md.
 //
+// The store is used from the station's audio loop, which must never wait on the disk: a record is applied in
+// memory at once and appended (with fsync, ~12 ms each on minime) by a writer thread of its own (Writer below),
+// in order. A load reads the file and then the records still waiting to be written (applying a record twice
+// changes nothing), so it always sees every record written before it.
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
@@ -12,17 +17,24 @@
 #include "../util/json_mini.hpp"
 
 #include <fcntl.h>
+#include <pthread.h>
+#include <sched.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace chat {
@@ -49,6 +61,100 @@ inline double now_s()
 	clock_gettime(CLOCK_REALTIME, &ts);
 	return double(ts.tv_sec) + double(ts.tv_nsec) / 1e9;
 }
+
+// The chat files' writer: appends each record to its file, fsync'd, in the order given, on a thread of its own
+// (normal priority). A record stays in the queue until it is on disk, so pending() lists every record not yet
+// readable from the file. Drained at exit.
+class Writer {
+public:
+	static Writer &get() { static Writer w; return w; }
+
+	void append(const std::string &path, const std::string &record)
+	{
+		{
+			std::lock_guard<std::mutex> g(m_);
+			q_.emplace_back(path, record);
+			if (!th_.joinable()) th_ = std::thread([this] { loop(); });
+		}
+		cv_.notify_one();
+	}
+	// the records for `path` not yet written (take this BEFORE reading the file: a record is in one or the other)
+	std::vector<std::string> pending(const std::string &path)
+	{
+		std::vector<std::string> out;
+		std::lock_guard<std::mutex> g(m_);
+		for (const auto &r : q_) if (r.first == path) out.push_back(r.second);
+		return out;
+	}
+	// wait until everything given so far is on disk (tests, shutdown)
+	void drain()
+	{
+		std::unique_lock<std::mutex> g(m_);
+		done_cv_.wait(g, [this] { return q_.empty(); });
+	}
+	~Writer()
+	{
+		{ std::lock_guard<std::mutex> g(m_); stop_ = true; }
+		cv_.notify_one();
+		if (th_.joinable()) th_.join();
+	}
+
+private:
+	std::mutex m_;
+	std::condition_variable cv_, done_cv_;
+	std::deque<std::pair<std::string, std::string>> q_;
+	std::thread th_;
+	bool stop_ = false;
+
+	void loop()
+	{
+		{ sched_param sp{}; pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp); }   // never the audio loop's SCHED_FIFO
+		for (;;) {
+			std::pair<std::string, std::string> r;
+			{
+				std::unique_lock<std::mutex> g(m_);
+				cv_.wait(g, [this] { return !q_.empty() || stop_; });
+				if (q_.empty()) return;  // stopping, and everything is written
+				r = q_.front();
+			}
+			write_now(r.first, r.second);
+			{
+				std::lock_guard<std::mutex> g(m_);
+				q_.pop_front();
+				if (q_.empty()) done_cv_.notify_all();
+			}
+		}
+	}
+
+	static void write_now(const std::string &path, const std::string &record)
+	{
+		mkpath(path.substr(0, path.rfind('/')));
+		FILE *f = std::fopen(path.c_str(), "a+");
+		if (!f) return;
+		// a torn last line (a crash mid-write): end it so this record starts on its own
+		if (std::fseek(f, 0, SEEK_END) == 0 && std::ftell(f) > 0) {
+			std::fseek(f, -1, SEEK_END);
+			if (std::fgetc(f) != '\n') std::fputc('\n', f);
+		}
+		std::fputs(record.c_str(), f);
+		std::fputc('\n', f);
+		std::fflush(f);
+		::fsync(::fileno(f));
+		std::fclose(f);
+	}
+
+public:
+	static void mkpath(const std::string &p)
+	{
+		std::string cur;
+		for (size_t i = 0; i <= p.size(); i++) {
+			if (i == p.size() || p[i] == '/') {
+				if (!cur.empty() && cur != ".") ::mkdir(cur.c_str(), 0755);
+				if (i < p.size()) cur.push_back('/');
+			} else cur.push_back(p[i]);
+		}
+	}
+};
 
 struct Message {
 	std::string id, text;
@@ -89,8 +195,9 @@ public:
 		seen_in_.clear();
 		torn = 0;
 		last_read = 0;
+		const std::vector<std::string> pend = Writer::get().pending(path());   // (before the file: see Writer)
 		FILE *f = std::fopen(path().c_str(), "r");
-		if (!f) return *this;
+		if (!f) { apply_all(pend); return *this; }
 		std::string line;
 		int c;
 		auto flush = [&] {
@@ -108,6 +215,7 @@ public:
 		}
 		flush();
 		std::fclose(f);
+		apply_all(pend);
 		return *this;
 	}
 
@@ -225,37 +333,23 @@ private:
 		}
 	}
 
-	// Append one JSON record (newline-terminated), fsync, then apply it to the in-memory state.
+	// Apply one JSON record to the in-memory state, and hand it to the writer (appended, fsync'd, off this thread).
 	void write(const std::string &record)
 	{
-		mkpath(dir);
-		FILE *f = std::fopen(path().c_str(), "a+");
-		if (f) {
-			// a torn last line (a crash mid-write): end it so this record starts on its own
-			if (std::fseek(f, 0, SEEK_END) == 0 && std::ftell(f) > 0) {
-				std::fseek(f, -1, SEEK_END);
-				if (std::fgetc(f) != '\n') std::fputc('\n', f);
-			}
-			std::fputs(record.c_str(), f);
-			std::fputc('\n', f);
-			std::fflush(f);
-			::fsync(::fileno(f));
-			std::fclose(f);
-		}
+		Writer::get().append(path(), record);
 		jsonm::Value v;
 		if (jsonm::parse(record, v) && v.kind == jsonm::Value::OBJ) apply(v);
 	}
 
-	static void mkpath(const std::string &p)
+	void apply_all(const std::vector<std::string> &records)
 	{
-		std::string cur;
-		for (size_t i = 0; i <= p.size(); i++) {
-			if (i == p.size() || p[i] == '/') {
-				if (!cur.empty() && cur != ".") ::mkdir(cur.c_str(), 0755);
-				if (i < p.size()) cur.push_back('/');
-			} else cur.push_back(p[i]);
+		for (const std::string &r : records) {
+			jsonm::Value v;
+			if (jsonm::parse(r, v) && v.kind == jsonm::Value::OBJ) apply(v);
 		}
 	}
+
+	static void mkpath(const std::string &p) { Writer::mkpath(p); }
 };
 
 }  // namespace chat

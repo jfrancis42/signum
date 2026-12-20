@@ -503,7 +503,7 @@ What it can resolve there (the +0.3 dB re-run, all data levels together): the si
 clean (37 bursts better, 0 worse), NVIS (31/2), residential (18/3) and the bench radio model (11/1), not on noisy
 urban (7/3: the corpus has 9 noisy urban links, and they spend their bursts away from the edge). The minimum
 detectable effect is 0.20 dB on clean, 0.25 NVIS, 0.33 residential, 0.36 bench, 1.6 noisy urban; per level
-0.3-0.7 dB where a level has a few hundred blocks. The floor's MF1-MF4 bursts number only 10-60 a level (a floor
+0.3-0.7 dB where a level has a few hundred blocks. The floor's MF1-MF4 bursts number only 5-60 a level (a floor
 link moves a block every few seconds): too few to judge an M-FSK switch.
 
 Results on the receive-side switches of 2026-12-19 and the undecided list (blocks decoded against the default, all

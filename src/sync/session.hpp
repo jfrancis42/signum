@@ -6,10 +6,10 @@
 // PLANCHK), do the local steps, exchange the files the plan gives (found locally by hash where possible,
 // else FILE/DATA/FEND, verified by hash and written atomically), then the callee BYEs and the caller ends.
 //
-// v1 keeps received files in memory and does not resume a dropped transfer (it advertises no partials, so a
-// drop restarts the file next run — correct, just less efficient); delta and the local-by-hash shortcut are
-// in. Heavy file work runs in tick(): for a radio this is off the critical path, but very large files can
-// briefly stall the audio loop — a worker thread is the later refinement.
+// A received transfer is kept on disk as it arrives (partial.hpp), so a dropped link resumes it next time;
+// delta and the local-by-hash shortcut are in. The session does file work (scans, hashes, compression, fsync'd
+// writes) in link_up(), feed() and tick(): it must never run on the audio loop. sync_iface.hpp runs it on a
+// worker thread of its own.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
@@ -69,7 +69,7 @@ public:
 		                    ",\"date\":" + jsonm::quote(date) + ",\"ignore\":" + strarr(o_.ignore) + ",\"max_size\":" + std::to_string(o_.max_size) +
 		                    ",\"methods\":" + strarr(o_.methods) + ",\"partials\":" + partials_.held_json() + ",\"dry_run\":" + (o_.dry_run ? "true" : "false") +
 		                    ",\"delta\":" + (o_.delta ? "true" : "false") + "}";
-		send_(pad());
+		out(pad());
 		queue(HELLO, hello);
 		queue(MANIFEST, manifest(false));
 		last_rx_ = now;
@@ -100,6 +100,9 @@ public:
 
 	// the link's bytes given and not yet acknowledged (Core::LinkState::tx_pending), for the progress of what we send
 	void set_tx_pending(size_t n) { tx_pending_ = n; since_pending_ = 0; }
+	// the same, from another thread: `handed` is how many of the bytes this session gave send_ had reached the link
+	// when tx_pending was read (the rest are on their way, so they count as not acknowledged either)
+	void set_tx_pending(size_t n, int64_t handed) { tx_pending_ = n; since_pending_ = std::max<int64_t>(0, given_ - handed); }
 
 	void link_down(double now)
 	{
@@ -131,6 +134,7 @@ private:
 	int64_t wire_out_ = 0;
 	size_t tx_pending_ = 0;
 	int64_t since_pending_ = 0;                      // wire bytes handed over since tx_pending_ was read
+	int64_t given_ = 0;                              // every byte given to send_ (the pad too)
 	struct Inflight { int64_t start, end, equiv; };   // a DATA frame in the link: its wire span, its file bytes
 	std::deque<Inflight> inflight_;
 	int64_t sent_done_ = 0;
@@ -179,6 +183,7 @@ private:
 	static std::string strarr(const std::vector<std::string> &v) { std::string j = "["; for (size_t i = 0; i < v.size(); i++) j += (i ? "," : "") + jsonm::quote(v[i]); return j + "]"; }
 	std::string today() const { time_t t = ::time(nullptr); struct tm g; gmtime_r(&t, &g); char b[16]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday); return b; }
 
+	void out(const std::string &b) { given_ += int64_t(b.size()); send_(b); }
 	void queue(uint8_t type, const std::string &json) { ctrl_.push_back({type, pack_json(json)}); }
 	void queue_raw(uint8_t type, const std::string &payload, int64_t equiv = 0) { data_.push_back({type, payload}); data_equiv_.push_back(equiv); }
 
@@ -615,7 +620,7 @@ private:
 
 	void flush()
 	{
-		while (!resend_.empty()) { wire_out_ += int64_t(resend_.front().size()); since_pending_ += int64_t(resend_.front().size()); send_(resend_.front()); resend_.pop_front(); }
+		while (!resend_.empty()) { wire_out_ += int64_t(resend_.front().size()); since_pending_ += int64_t(resend_.front().size()); out(resend_.front()); resend_.pop_front(); }
 		auto emit_frame = [&](uint8_t type, const std::string &pay, int64_t equiv = 0) {
 			std::string raw;
 			if (out_of_band(type)) raw = encode(type, 0, pay);
@@ -623,7 +628,7 @@ private:
 			if (equiv > 0) inflight_.push_back({wire_out_, wire_out_ + int64_t(raw.size()), equiv});
 			wire_out_ += int64_t(raw.size());
 			since_pending_ += int64_t(raw.size());
-			send_(raw);
+			out(raw);
 		};
 		while (!ctrl_.empty()) { emit_frame(ctrl_.front().first, ctrl_.front().second); ctrl_.pop_front(); }     // control goes ahead of data
 		size_t budget = 64;

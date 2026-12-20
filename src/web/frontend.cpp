@@ -254,6 +254,7 @@ public:
 		if (core) for (auto &kv : cl) if (kv.second.core_id > 0) core->detach(kv.second.core_id);
 		cl.clear();
 		ws.stop();
+		sync_.stop();                             // its worker thread (a session's state and cache are saved)
 		temp_stop = true;
 		if (temp_thr.joinable()) temp_thr.join();
 		if (rig_thr.joinable()) rig_thr.join();
@@ -657,6 +658,12 @@ private:
 	}
 	// The settings file: what applies at the next start (src/start_config.hpp).
 	std::string startup_msg() const { return "{\"type\":\"startup\",\"startup\":" + core->startup_json() + "}"; }
+	// the Sync tab's folder list: scanned on the sync's worker thread (never on this loop), sent when it is ready
+	void sync_folders(int client)
+	{
+		sync_.folders([this, client](const std::string &j) { ws.post("", "{\"type\":\"sync\",\"event\":\"folders\",\"data\":" + j + "}", client); });
+	}
+
 	void handle(const wss::Inbound &m)
 	{
 		if (m.event == 2) {
@@ -767,10 +774,10 @@ private:
 		// ---- file sync (the Sync tab) ----
 		if (type == "sync_state") {
 			send("{\"type\":\"sync\",\"event\":\"state\",\"data\":" + sync_.state_json() + "}");
-			send("{\"type\":\"sync\",\"event\":\"folders\",\"data\":" + sync_.folders_json() + "}");
+			sync_folders(m.client);
 			return;
 		}
-		if (type == "sync_list") { send("{\"type\":\"sync\",\"event\":\"folders\",\"data\":" + sync_.folders_json() + "}"); return; }
+		if (type == "sync_list") { sync_folders(m.client); return; }
 		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		if (type == "sync_listen") { sync_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
 		if (type == "sync_stop") { sync_.stop_sync(); result("stopping the sync"); return; }

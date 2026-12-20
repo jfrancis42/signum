@@ -67,6 +67,13 @@ hash, so a move, rename, revert or restore never crosses the link again, and an 
 is a copy-on-write clone where the file system can (btrfs, XFS: no extra disk space until the file changes),
 else a copy; it is limited to 1 GB and 30 days.
 
+**The file work runs off the audio loop.** Scanning and hashing the folder, reading, compressing and
+delta-coding what goes out, and writing (with `fsync`) what comes in, the sync state and the cache all run on
+a worker thread of the sync's own, at normal priority. The station's audio loop only hands it the received
+bytes and takes back the bytes to send and the GUI's events, through queues it never waits on, so a big file
+or a slow disk cannot stall the capture (a stall feeds the receiver silence and loses the burst on the air).
+The Sync tab's folder list is scanned there too.
+
 **Sync owns the link while it runs.** Do not run it at the same time as Pat (or the Chat tab) on the same
 link. It sets automatic changeover (PDuplex 1) while it runs and puts the setting back after. **No
 protection:** files and names go over the air as the modem carries them, not encrypted, authenticated only by

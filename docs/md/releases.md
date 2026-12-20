@@ -3,6 +3,24 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Added
+
+- **Simulator: decoder A/B on recorded bursts (`GQTOR_CORPUS`, `tools/gqtor-corpus`, `tools/gqtor_ab.py`).** A link
+  A/B cannot see a receiver gain of a few tenths of a dB on a fading channel: the first decode a change alters
+  makes the rest of the link a different draw. `GQTOR_CORPUS=DIR` on a det link records each station's receive
+  audio, every link-receiver decode's inputs and result, and every burst it sent with its frames (the peer's
+  ground truth). `gqtor-corpus` (`make tools`) replays every decode through `find_decode_burst_auto` with the
+  station's memories, under any `GQTOR_*` environment, many stations in parallel; on a 139-link corpus (20,621
+  decodes, clean, residential, noisy urban, NVIS, the bench radio model, SL5-SL14 and the M-FSK floor) the
+  baseline replay matched every decode the stations made. `gqtor_ab.py compare` counts blocks decoded against
+  the frames sent per channel and level, with a bootstrap interval over links, a sign test over bursts, and a dB
+  scale and minimum detectable effect from the same corpus re-run through the same channel 0.3 dB stronger
+  (`gqtor_ab.py rechannel`, bit-exact at 0 dB). `--resynth` remakes the sent bursts under a transmit-side switch.
+  Testing only: nothing changes unless `GQTOR_CORPUS` is set. Details: simulators.md "Decoder A/B on recorded
+  bursts".
+
 ## 2.9.0 (2026-12-19)
 
 ### Added

@@ -58,6 +58,7 @@ public:
 		{ std::lock_guard<std::mutex> g(m_); rx.swap(rxbuf_); }
 		if (sess_) {
 			if (!rx.empty()) sess_->feed(rx, now);
+			sess_->set_tx_pending(L.tx_pending);
 			sess_->tick(now);
 			if (sess_->done()) {
 				if (L.state == Core::LinkState::CONNECTED) core_->disconnect();

@@ -35,6 +35,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **Sync: the progress bar never moved.** The receiving station's total counted only its own outgoing files (0
+  when it only receives), and the sending station sent no progress after the plan, counting a file as sent when it
+  was queued. Now there is a bar each way, **sending** and **receiving**, each against its own total, updated on
+  every ARQ cycle: sending by what the link has acknowledged, receiving by what has arrived (part of a frame
+  included). Checked with two sync sessions over an in-memory link at 150, 600 and 5,000 bytes a cycle: both bars
+  move every cycle once data flows, never go back, and end at 100 %.
 - **GQTor at the M-FSK floor: three turnaround faults, mostly with `GQMIn 1` or 2.** Floor links in a recorded
   corpus delivered almost nothing below -9 dB on a clean channel. Not a regression (2.7.1 to today give the same
   deterministic links); with the default floor (MF3) clean -9 to -12 dB run at 470 characters a minute. The corpus

@@ -24,8 +24,11 @@ call), compares the two folders, moves only what changed — in both directions 
   planned.)
 - **Listen for sync calls:** tick it and Signum answers an incoming sync call.
 - **Stop** ends the current sync (a dropped sync is safe: no file is half-written).
-- While a sync runs, a **progress bar**, the **bytes moved and the rate**, an **ETA**, and the counts of files
-  sent / received / found locally are shown live.
+- While a sync runs, two **progress bars**, **sending** and **receiving** (each shown when this station has
+  something to move that way, each against its own total), the **bytes moved and the rate**, an **ETA**, and the
+  counts of files sent / received / found locally are shown live. Both bars move on every ARQ cycle: sending
+  counts what the link has acknowledged (not what was handed to it), receiving counts what has arrived, part of a
+  frame included. They stand still only while the two stations exchange their file lists, before any data moves.
 - Below that is a **live list of every file** in the sync, one row each: a direction arrow (↑ send, ↓ receive;
   also delete, new folder, rename), the file name, its size, a **status** (queued → transferring → done, or
   *local* when a copy was already here, *skipped*, *failed*), and a per-file **ETA** projected from the current

@@ -93,6 +93,7 @@ public:
 		return out;
 	}
 	std::vector<Frame> feed(const char *p, size_t n) { return feed(std::string(p, n)); }
+	size_t buffered() const { return buf_.size(); }   // bytes held toward a frame not complete yet
 
 private:
 	std::string buf_;

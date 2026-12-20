@@ -355,7 +355,12 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 #synccall { width: 120px; text-transform: uppercase; }
 #syncpeers { width: 190px; flex: 0 0 190px; height: 460px; overflow: auto; }
 .syncbar { height: 10px; background: rgba(255,255,255,.07); border-radius: 6px; overflow: hidden; }
-#syncbarfill { height: 100%; width: 0%; background: var(--blue); transition: width .3s linear; }
+.syncfill { height: 100%; width: 0%; background: var(--blue); transition: width .3s linear; }
+#syncrecvfill { background: var(--green, #3fb950); }
+.syncrow { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.syncrow .syncbar { flex: 1; }
+.synclbl { width: 70px; font-size: 12px; opacity: .8; }
+.syncpct { width: 48px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
 .syncinfo { font: 12px var(--mono); color: var(--dim); margin-top: 6px; }
 #syncfiles { margin-top: 12px; display: flex; flex-direction: column; gap: 2px; max-height: 44vh; overflow-y: auto; }
 .sfhdr { font: 12px var(--mono); color: var(--faint); padding: 2px 8px; }
@@ -840,7 +845,8 @@ body:not(.crypto) .crypto-only { display: none !important; }
         <div id="syncprog">
           <div class="saved" style="margin-bottom:8px">A folder kept identical with each station lives in <code id="syncroot">~/.local/state/signum/sync/&lt;CALL&gt;/</code>. Call a station (or Listen) to sync — only what changed moves, both ways.</div>
           <div id="syncbarwrap" style="display:none">
-            <div class="syncbar"><div id="syncbarfill"></div></div>
+            <div id="syncsendrow" class="syncrow" style="display:none"><span class="synclbl">sending</span><div class="syncbar"><div id="syncsendfill" class="syncfill"></div></div><span class="syncpct" id="syncsendpct"></span></div>
+            <div id="syncrecvrow" class="syncrow" style="display:none"><span class="synclbl">receiving</span><div class="syncbar"><div id="syncrecvfill" class="syncfill"></div></div><span class="syncpct" id="syncrecvpct"></span></div>
             <div class="syncinfo" id="syncinfo"></div>
           </div>
           <div id="syncfiles"></div>
@@ -1573,7 +1579,13 @@ function syncMsg(m) {
     const done = (d.bytes_sent || 0) + (d.bytes_recv || 0), total = d.bytes_total || 0;
     const pct = total ? Math.min(100, done * 100 / total) : 0;
     $("#syncbarwrap").style.display = "block";
-    $("#syncbarfill").style.width = pct.toFixed(1) + "%";
+    // one bar each way, moved on every acknowledged (sending) or received (receiving) burst
+    for (const [k, n, t] of [["send", d.bytes_sent || 0, d.send_total || 0], ["recv", d.bytes_recv || 0, d.recv_total || 0]]) {
+      $("#sync" + k + "row").style.display = t > 0 ? "flex" : "none";
+      const p = t > 0 ? Math.min(100, n * 100 / t) : 0;
+      $("#sync" + k + "fill").style.width = p.toFixed(1) + "%";
+      $("#sync" + k + "pct").textContent = t > 0 ? p.toFixed(0) + " %" : "";
+    }
     const el = (Date.now() - (syncStart || Date.now())) / 1000;
     syncRate = el > 0.5 ? done / el : 0;
     const eta = syncRate > 0 ? (total - done) / syncRate : -1;

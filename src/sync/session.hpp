@@ -90,7 +90,14 @@ public:
 			check_complete();
 		}
 		flush();
+		if (planned_) {
+			account_tx();
+			progress();
+		}
 	}
+
+	// the link's bytes given and not yet acknowledged (Core::LinkState::tx_pending), for the progress of what we send
+	void set_tx_pending(size_t n) { tx_pending_ = n; since_pending_ = 0; }
 
 	void link_down(double now)
 	{
@@ -116,6 +123,14 @@ private:
 	Scanner scanner_;
 	uint16_t tx_seq_ = 0, rx_expect_ = 0;
 	std::deque<std::pair<uint8_t, std::string>> ctrl_, data_;
+	std::deque<int64_t> data_equiv_;                 // per data_ frame: the file bytes it carries (DATA), else 0
+	// progress: wire bytes handed to the link, and the DATA frames still in it (wire end, file bytes)
+	int64_t wire_out_ = 0;
+	size_t tx_pending_ = 0;
+	int64_t since_pending_ = 0;                      // wire bytes handed over since tx_pending_ was read
+	struct Inflight { int64_t start, end, equiv; };   // a DATA frame in the link: its wire span, its file bytes
+	std::deque<Inflight> inflight_;
+	int64_t sent_done_ = 0;                          // file bytes of DATA frames the link has fully acknowledged
 	std::deque<std::string> resend_;
 	std::unordered_map<uint16_t, std::string> sent_;
 	std::deque<uint16_t> order_;
@@ -148,6 +163,8 @@ private:
 	double now_ = 0, last_rx_ = 0;
 	long sent_ct_ = 0, recv_ct_ = 0, local_ct_ = 0, failed_ct_ = 0;
 	int64_t bytes_sent_ = 0, bytes_recv_ = 0, bytes_total_ = 0;
+	int64_t recv_total_ = 0, recv_done_ = 0;         // file bytes this side fetches over the link; of them installed
+	std::string last_prog_json_;
 	std::map<std::string, std::string> installed_;
 
 	// ---------- helpers ----------
@@ -157,7 +174,7 @@ private:
 	std::string today() const { time_t t = ::time(nullptr); struct tm g; gmtime_r(&t, &g); char b[16]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday); return b; }
 
 	void queue(uint8_t type, const std::string &json) { ctrl_.push_back({type, pack_json(json)}); }
-	void queue_raw(uint8_t type, const std::string &payload) { data_.push_back({type, payload}); }
+	void queue_raw(uint8_t type, const std::string &payload, int64_t equiv = 0) { data_.push_back({type, payload}); data_equiv_.push_back(equiv); }
 
 	std::string manifest(bool full)
 	{
@@ -213,7 +230,7 @@ private:
 			if (planned_ && peer_planchk_ != plan_.digest()) { error_ = "the two sides computed different plans"; queue(ERROR, "{\"why\":" + jsonm::quote(error_) + "}"); finish("link", error_); }
 			break;
 		}
-		case HAVE: { peer_need_.clear(); if (const jsonm::Value *nd = v.get("need")) for (auto &e : nd->a) peer_need_.insert(int(e.n)); have_need_ = true; break; }
+		case HAVE: { peer_need_.clear(); if (const jsonm::Value *nd = v.get("need")) for (auto &e : nd->a) peer_need_.insert(int(e.n)); have_need_ = true; recount_total(); break; }
 		case BYE: peer_bye_ = true; break;
 		case FILE: on_file(v); break;
 		case FEND: on_fend(int(v.num("op"))); break;
@@ -349,8 +366,9 @@ private:
 		std::sort(dels.begin(), dels.end(), [](const Op &x, const Op &y) { const bool xd = x.expect && *x.expect == DIR_HASH, yd = y.expect && *y.expect == DIR_HASH; if (xd != yd) return !xd; return std::count(x.path.begin(), x.path.end(), '/') > std::count(y.path.begin(), y.path.end(), '/'); });
 		for (const Op &op : dels) do_delete(op);
 		state_.save();
-		bytes_total_ = 0;
-		for (const Op &op : send_ops_) if (peer_need_.count(op.index) || !have_need_) bytes_total_ += op.size;
+		recv_total_ = 0;
+		for (int i : need) recv_total_ += plan_.ops[size_t(i)].size;
+		recount_total();
 		planned_ = true;
 		progress();
 	}
@@ -388,12 +406,15 @@ private:
 		                 ",\"payload\":" + std::to_string(out.payload.size()) + ",\"payload_hash\":" + jsonm::quote(out.payload_hash) +
 		                 ",\"start\":0,\"base\":" + (base ? jsonm::quote(*base) : "null") + "}";
 		queue_raw_json(FILE, fj);
-		for (size_t off = 0; off < out.payload.size(); off += size_t(o_.frame_bytes))
-			queue_raw(DATA, pack_data(uint32_t(op.index), uint32_t(off), out.payload.substr(off, size_t(o_.frame_bytes))));
+		const int64_t pl = int64_t(out.payload.size());
+		for (size_t off = 0; off < out.payload.size(); off += size_t(o_.frame_bytes)) {
+			const int64_t end = std::min<int64_t>(pl, int64_t(off) + o_.frame_bytes);
+			queue_raw(DATA, pack_data(uint32_t(op.index), uint32_t(off), out.payload.substr(off, size_t(o_.frame_bytes))),
+			          share(op.size, int64_t(off), end, pl));
+		}
 		queue_raw_json(FEND, "{\"op\":" + std::to_string(op.index) + "}");
-		bytes_sent_ += out.size;
 	}
-	void queue_raw_json(uint8_t type, const std::string &json) { data_.push_back({type, pack_json(json)}); }
+	void queue_raw_json(uint8_t type, const std::string &json) { data_.push_back({type, pack_json(json)}); data_equiv_.push_back(0); }
 
 	void skip(const Op &op, const std::string &why)
 	{
@@ -424,7 +445,7 @@ private:
 		if (!rx_active_ || rx_op_.index != i) return;
 		if (off != rx_buf_.size()) { rx_active_ = false; nak(rx_op_, true, "bytes out of order"); return; }
 		rx_buf_ += dat;
-		bytes_recv_ += dat.size();
+		bytes_recv_ = recv_done_ + (rx_payload_len_ > 0 ? share(rx_op_.size, 0, int64_t(rx_buf_.size()), rx_payload_len_) : 0);
 	}
 	void on_fend(int i)
 	{
@@ -440,6 +461,8 @@ private:
 			if (!decompress(rx_method_, rx_buf_, 1u << 31, raw) || !delta::apply(old, raw, data)) { nak(op, true, "delta apply failed"); return; }
 		} else if (!decompress(rx_method_, rx_buf_, size_t(op.size), data)) { nak(op, true, "decompress failed"); return; }
 		if (int64_t(data.size()) != op.size || !op.hash || data_hash(data) != *op.hash) { nak(op, true, "file does not match its hash"); return; }
+		recv_done_ += op.size;
+		bytes_recv_ = recv_done_;
 		if (install(op, data, false))
 			for (const Op &dup : dups_[op.index]) install(dup, data, true);
 		dups_.erase(op.index);
@@ -558,26 +581,62 @@ private:
 
 	void flush()
 	{
-		while (!resend_.empty()) { send_(resend_.front()); resend_.pop_front(); }
-		auto emit_frame = [&](uint8_t type, const std::string &pay) {
+		while (!resend_.empty()) { wire_out_ += int64_t(resend_.front().size()); since_pending_ += int64_t(resend_.front().size()); send_(resend_.front()); resend_.pop_front(); }
+		auto emit_frame = [&](uint8_t type, const std::string &pay, int64_t equiv = 0) {
 			std::string raw;
 			if (out_of_band(type)) raw = encode(type, 0, pay);
 			else { const uint16_t seq = tx_seq_; tx_seq_ = uint16_t(tx_seq_ + 1); raw = encode(type, seq, pay); remember(seq, raw); }
+			if (equiv > 0) inflight_.push_back({wire_out_, wire_out_ + int64_t(raw.size()), equiv});
+			wire_out_ += int64_t(raw.size());
+			since_pending_ += int64_t(raw.size());
 			send_(raw);
 		};
 		while (!ctrl_.empty()) { emit_frame(ctrl_.front().first, ctrl_.front().second); ctrl_.pop_front(); }     // control goes ahead of data
 		size_t budget = 64;
-		while (!data_.empty() && budget--) { emit_frame(data_.front().first, data_.front().second); data_.pop_front(); }
+		while (!data_.empty() && budget--) {
+			emit_frame(data_.front().first, data_.front().second, data_equiv_.empty() ? 0 : data_equiv_.front());
+			data_.pop_front();
+			if (!data_equiv_.empty()) data_equiv_.pop_front();
+		}
 		// after sending, if the callee has queued BYE and everything is out, we are done
 		if (ended_by_ == "us" && role_ == "callee" && ctrl_.empty() && data_.empty() && resend_.empty() && !state_done_) finish("us", "");
 	}
 
+	// the file bytes a slice [a, b) of an n-byte payload stands for, of a `size`-byte file (slices add up exactly)
+	static int64_t share(int64_t size, int64_t a, int64_t b, int64_t n) { return n > 0 ? (size * b) / n - (size * a) / n : 0; }
+	void recount_total()
+	{
+		int64_t s = 0;
+		for (const Op &op : send_ops_) if (peer_need_.count(op.index) || !have_need_) s += op.size;
+		bytes_total_ = s + recv_total_;
+	}
+	// what the link has acknowledged moves the sent count (the link's held/unsent/unacked bytes are not sent yet)
+	void account_tx()
+	{
+		const int64_t acked = wire_out_ - std::min<int64_t>(int64_t(tx_pending_) + since_pending_, wire_out_);
+		while (!inflight_.empty() && inflight_.front().end <= acked) { sent_done_ += inflight_.front().equiv; inflight_.pop_front(); }
+		int64_t part = 0;   // the frame the link is part way through: what of it is acknowledged (every ARQ cycle moves it)
+		if (!inflight_.empty() && acked > inflight_.front().start) {
+			const Inflight &f = inflight_.front();
+			part = share(f.equiv, 0, acked - f.start, f.end - f.start);
+		}
+		bytes_sent_ = std::min(sent_done_ + part, bytes_total_ - recv_total_);   // a file sent again (NAK) does not count twice
+		// receiving: the frame being assembled counts as it arrives, not only once complete
+		if (rx_active_ && rx_payload_len_ > 0) {
+			const int64_t got = std::min<int64_t>(rx_payload_len_, int64_t(rx_buf_.size() + scanner_.buffered()));
+			bytes_recv_ = recv_done_ + share(rx_op_.size, 0, got, rx_payload_len_);
+		}
+	}
 	void progress()
 	{
-		emit_("progress", "{\"files_done\":" + std::to_string(recv_ct_ + sent_ct_ + local_ct_) + ",\"sent\":" + std::to_string(sent_ct_) +
+		const std::string j = std::string("{\"files_done\":") + std::to_string(recv_ct_ + sent_ct_ + local_ct_) + ",\"sent\":" + std::to_string(sent_ct_) +
 		                      ",\"received\":" + std::to_string(recv_ct_) + ",\"local\":" + std::to_string(local_ct_) +
 		                      ",\"bytes_sent\":" + std::to_string(bytes_sent_) + ",\"bytes_recv\":" + std::to_string(bytes_recv_) +
-		                      ",\"bytes_total\":" + std::to_string(bytes_total_) + "}");
+		                      ",\"bytes_total\":" + std::to_string(bytes_total_) + ",\"send_total\":" + std::to_string(bytes_total_ - recv_total_) +
+		                      ",\"recv_total\":" + std::to_string(recv_total_) + "}";
+		if (j == last_prog_json_) return;   // sent whenever a count moves: each acknowledged / received burst
+		last_prog_json_ = j;
+		emit_("progress", j);
 	}
 	// one file's status changed (the GUI's per-file list): queued (in "plan") -> active -> ok/local/skipped/failed.
 	void emit_file(int idx, const char *status) { emit_("file", std::string("{\"op\":") + std::to_string(idx) + ",\"status\":\"" + status + "\"}"); }

@@ -167,7 +167,40 @@ from it (data-aided), symbol by symbol:
 
 ## Thresholds (simulator)
 
-TBD
+Single frames, measured with `tests/sounding_sweep.cpp` (the hfsim/atmos
+channel models): 20 frames per point (40 at some), each at a random start,
+phase and radio offset uniform in ±100 Hz. S/N is in 2500 Hz, as everywhere in
+Signum. The MF1 column is GQTor's most sensitive data block on the same
+channels and seeds, for comparison.
+
+| Channel | Sounding 50 % | Sounding 90 % | MF1 block 50 % | MF1 block 90 % |
+|---|---|---|---|---|
+| no fading (AWGN) | -21.5 dB | -21.0 dB | -21.5 dB | -20.7 dB |
+| AWGN, offset fixed at +100 / -100 Hz | -21.4 / -21.4 | -20.4 / -20.4 | | |
+| moderate (0.5 Hz, 1 ms) | -20.0 | -18.4 | -19.7 | -18.3 |
+| poor (1 Hz, 2 ms) | -20.3 | -18.5 | -20.0 | -18.4 |
+| NVIS (0.3 Hz, 3 ms) | -20.7 | -18.5 | -19.3 | -18.3 |
+| flutter (5 Hz, 1 ms) | -17.1 | -16.1 | -16.7 | -14.5 |
+| residential (atmos) | -18.4 | -16.5 | -18.5 | -16.6 |
+| noisy urban (atmos; a carrier at 1500 Hz) | -18.3 | -16.5 | -18.4 | -16.6 |
+| polar flutter (atmos) | -15.3 | about -14 | -15.5 | -14.0 |
+| NVIS with a nearby storm (atmos) | -2.2 | -0.4 | -2.5 | -0.3 |
+
+The narrow fixed group is as sensitive as hopping MF1 at the same rate on
+every channel measured: the 16-ary FSK's own frequency diversity within the
+group and the 28 s frame's time diversity are enough; hopping adds nothing
+measurable at this length.
+
+**False decodes:** none in 3000 noise-only looks (each 35 s of audio, about 29
+hours in all: 500 looks each on plain noise, residential, noisy urban, NVIS with
+a storm, polar flutter and NVIS crashes), and no wrong text in 2,250 soundings
+sent through those channels at every S/N. A false decode has to converge the code and then pass the CRC-16 and
+the field checks.
+
+**CPU:** one look (35 s of audio, every 7 s while `SOUNDRx` is on) takes about
+1 s of one core on a desktop x86 (noise only; ~0.8 s with a sounding), so about
+15 % of a core. Expect several times that on a Raspberry Pi 4; `SOUNDRx` is off
+by default.
 
 ## Why this waveform
 
@@ -177,7 +210,8 @@ TBD
   spacing, symbol and code as MF1, the most sensitive GQTor rung. On a steady
   channel the narrow group decodes exactly where MF1 does (the energy per bit is
   the same). What it gives up is MF1's frequency hopping, which spreads a frame
-  over many fades: see the thresholds.
+  over many fades: on the channels measured that made no difference (see the
+  thresholds).
 - **Robust to offset:** a ±160 Hz search; the measured offset is the radio
   offset between the two stations, which ALE needs anyway.
 - **150 Hz, not 500:** a wider group would carry the same information no
@@ -189,3 +223,14 @@ TBD
   low-frequency hum and the filter skirts.
 
 See also: [GQTor](gqtor.md), [commands](commands.md), [options](options.md).
+
+## Not a data rung
+
+The sounding's waveform was also measured as a GQTor data block, to see whether
+it could serve as a rung below MF1. At its own rate it decodes where MF1 does
+(AWGN 50 % -21.4 dB against -21.5), so it adds nothing to the ladder. Halving
+the rate (twice the symbol length) gains about 3 dB on steady and slowly fading
+channels, but the hopping half-rate block gains as much as the narrow one, and
+every half-rate variant fails under 5 Hz flutter, where MF1 still decodes
+everything. So soundings stay soundings; a slower floor rung would be a separate
+design.

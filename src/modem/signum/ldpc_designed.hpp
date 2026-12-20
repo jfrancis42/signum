@@ -176,6 +176,86 @@ inline void construct_peg_rep(Ldpc &code, int nb, int mb, const DegSpec &spec, i
 	code.build_encoder();
 }
 
+// A protograph code (2026-12-19, GQTOR_PROTO): a small base matrix B (mb x nb, row-major; an entry is the number of
+// parallel edges between base check i and base variable j) lifted Z times. Each base edge is one "edge type", a
+// permutation: every one of the Z copies of check i gets exactly one edge of each type in its row, every copy of
+// variable j one of each type in its column, so the lifted graph keeps the protograph's degrees and its structure
+// (which is what density evolution / protograph EXIT analysis designs; protograph codes: J. Thorpe, JPL IPN report
+// 42-154, 2003; protograph EXIT: G. Liva and M. Chiani, Globecom 2007). The permutations are chosen edge by edge by
+// progressive edge growth (Hu, Eleftheriou & Arnold, above), restricted to the checks of the right block that still
+// lack an edge of that type: columns of low degree first, the copies of a column in a random order. Variable j*Z+t
+// is copy t of base column j; check i*Z+u copy u of base row i. Deterministic for a seed on every platform (its own
+// shuffle and tie-breaking, no std::shuffle, whose order differs between standard libraries): both ends build the
+// same code. Our own implementation.
+inline std::vector<std::vector<int>> lift_proto_peg(const std::vector<int> &B, int mb, int nb, int Z, uint64_t seed)
+{
+	std::mt19937_64 rng(seed);
+	auto shuffle = [&](auto &v) { for (size_t i = v.size(); i > 1; i--) std::swap(v[i - 1], v[size_t(rng() % i)]); };
+	const int n = nb * Z, m = mb * Z;
+	std::vector<std::vector<int>> chk, vch;
+	chk.assign(size_t(m), {}); vch.assign(size_t(n), {});
+	std::vector<std::vector<std::pair<int, int>>> ctypes; ctypes.assign(size_t(nb), {});   // per column: (row, type)
+	int T = 0;
+	for (int j = 0; j < nb; j++) for (int i = 0; i < mb; i++) for (int e = 0; e < B[size_t(i * nb + j)]; e++) ctypes[size_t(j)].push_back({i, T++});
+	std::vector<std::vector<char>> used; used.assign(size_t(T), std::vector<char>(size_t(Z), 0));
+	std::vector<int> cols(static_cast<size_t>(nb)); std::iota(cols.begin(), cols.end(), 0);
+	std::stable_sort(cols.begin(), cols.end(), [&](int a, int b) { return ctypes[size_t(a)].size() < ctypes[size_t(b)].size(); });
+	std::vector<int> depth, vstamp, cstamp; depth.assign(size_t(m), -1); vstamp.assign(size_t(n), 0); cstamp.assign(size_t(m), 0);
+	int stamp = 0;
+	std::vector<int> cur, nxt, cand, c2;
+	for (int j : cols) {
+		std::vector<int> copies(static_cast<size_t>(Z)); std::iota(copies.begin(), copies.end(), 0); shuffle(copies);
+		for (int t : copies) {
+			const int v = j * Z + t;
+			auto ty = ctypes[size_t(j)]; shuffle(ty);
+			for (auto [i, tid] : ty) {
+				// breadth-first from v: the depth of every check it reaches
+				stamp++;
+				cur.clear(); vstamp[size_t(v)] = stamp;
+				for (int c : vch[size_t(v)]) { cstamp[size_t(c)] = stamp; depth[size_t(c)] = 0; cur.push_back(c); }
+				int d = 0;
+				while (!cur.empty()) {
+					nxt.clear(); d++;
+					for (int c : cur) for (int u : chk[size_t(c)]) if (vstamp[size_t(u)] != stamp) { vstamp[size_t(u)] = stamp;
+						for (int cc : vch[size_t(u)]) if (cstamp[size_t(cc)] != stamp) { cstamp[size_t(cc)] = stamp; depth[size_t(cc)] = d; nxt.push_back(cc); } }
+					cur.swap(nxt);
+				}
+				// candidates: copies of check i still lacking this type, not already v's; unreachable (no cycle) best, else deepest
+				int bestd = -2; cand.clear();
+				for (int u = 0; u < Z; u++) {
+					if (used[size_t(tid)][size_t(u)]) continue;
+					const int c = i * Z + u;
+					bool adj = false; for (int x : vch[size_t(v)]) if (x == c) { adj = true; break; }
+					if (adj) continue;
+					const int dd = cstamp[size_t(c)] == stamp ? depth[size_t(c)] : 1 << 20;
+					if (dd > bestd) { bestd = dd; cand.clear(); }
+					if (dd == bestd) cand.push_back(u);
+				}
+				if (cand.empty()) for (int u = 0; u < Z; u++) if (!used[size_t(tid)][size_t(u)]) cand.push_back(u);   // (cannot happen with B <= Z)
+				int mind = 1 << 30; for (int u : cand) mind = std::min(mind, int(chk[size_t(i * Z + u)].size()));
+				c2.clear(); for (int u : cand) if (int(chk[size_t(i * Z + u)].size()) == mind) c2.push_back(u);
+				const int u = c2[size_t(rng() % c2.size())];
+				used[size_t(tid)][size_t(u)] = 1;
+				chk[size_t(i * Z + u)].push_back(v); vch[size_t(v)].push_back(i * Z + u);
+			}
+		}
+	}
+	return chk;
+}
+// The codeword's bit order is the order in time and over the carriers (Phy::encode maps coded bits in order). The lift
+// numbers copy t of base column j as j*Z + t, which would put each base column in one contiguous 1/nb of the block: a
+// fade, a burst of static or the phase drift at a block's end would then hit one kind of variable (e.g. all the
+// degree-1 ones) at once. construct_proto renumbers it t*nb + (j + t) % nb: every base column spread evenly over the
+// block, and (the rotation) over the bit positions of a QAM symbol too.
+inline void construct_proto(Ldpc &code, const std::vector<int> &B, int mb, int nb, int Z, uint64_t seed)
+{
+	code.n = nb * Z; code.m = mb * Z;
+	code.chk = lift_proto_peg(B, mb, nb, Z, seed);
+	for (auto &row : code.chk) for (int &v : row) { const int j = v / Z, t = v % Z; v = t * nb + (j + t) % nb; }
+	code.build_vedge();
+	code.build_encoder();
+}
+
 // Girth helper: returns true iff the Tanner graph has NO 4-cycle (girth > 4). A 4-cycle exists iff two
 // distinct checks share two or more common variable neighbours. O(sum over checks of deg^2) worst case.
 inline bool has_no_4cycle(const Ldpc &code)

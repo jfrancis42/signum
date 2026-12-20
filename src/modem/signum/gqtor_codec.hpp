@@ -106,6 +106,42 @@ inline int pilot_override(int p) { static const int o = [] { const char *e = SIG
 inline bool longcw_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_LONGCW"); return e && std::atoi(e) != 0; }(); return v; }
 inline int kcw(const ModeDef &m) { return (longcw_on() && m.cws > 1 && !is_fsk(m)) ? 1 : m.cws; }
 
+// GQTOR_PROTO=<mask> (codes, 2026-12-19; both ends; off by default until measured on links): the OFDM rungs whose rate
+// has an entry below, and whose bit is in the mask, use a protograph code (::gqtor::construct_proto) instead of the PEG
+// code built from a variable-degree spec. 1 = rate 1/4 (SL5, and every CALL and ANSWER), 2 = rate 1/2 (SL6-SL8),
+// 4 = rate 0.85 (SL12, SL14); 7 = all of them. Every base matrix was found by our own search
+// (wip/snr-results/codes-2026-12-19.md): protograph EXIT analysis (Liva and Chiani 2007) to screen a candidate, then
+// the production decoder itself (normalised min-sum, 50 iterations) on the same noise for every candidate, so the
+// search keeps what decodes best at this length with this decoder, not what has the best asymptotic threshold (the
+// threshold-optimised bases, with a punctured high-degree column like AR4JA's, decoded worse here than today's codes
+// under min-sum). Code alone, 90 % of blocks: rate 1/4 0.52 dB better (-5.10 against -4.58 dB Es/N0, the bound -6.16)
+// in fewer iterations; rate 1/2 and 0.85 0.06-0.17 dB. With GQTOR_LONGCW the same base is lifted K times larger.
+inline int proto_mask() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_PROTO"); return e ? std::atoi(e) : 0; }(); return v; }
+struct ProtoCode { double rate; int bit, mb, nb, Z; uint64_t seed; std::vector<int> B; };
+inline const ProtoCode *proto_for(double rate)
+{
+	static const std::vector<ProtoCode> tbl = {
+		// rate 1/4 (SL5), 6 x 8 base, Z = 135: n = 1080, k = 270
+		{1.0 / 4, 1, 6, 8, 135, 1, {3, 0, 0, 0, 1, 0, 0, 0,
+		                         0, 0, 0, 1, 0, 0, 2, 1,
+		                         3, 1, 0, 1, 0, 0, 0, 0,
+		                         3, 0, 1, 1, 0, 0, 0, 0,
+		                         2, 0, 0, 0, 0, 1, 1, 0,
+		                         2, 0, 0, 1, 0, 0, 1, 2}},
+		// rate 1/2 (SL6, SL7, SL8), 4 x 8 base, Z = 126: n = 1008, k = 504
+		{1.0 / 2, 2, 4, 8, 126, 1, {3, 2, 1, 0, 0, 0, 1, 0,
+		                            3, 1, 0, 0, 0, 1, 1, 1,
+		                            2, 0, 0, 2, 1, 1, 0, 1,
+		                            3, 0, 1, 1, 2, 1, 0, 0}},
+		// rate 0.85 (SL12, SL14), 3 x 20 base, Z = 54: n = 1080, k = 918
+		{0.85, 4, 3, 20, 54, 1, {1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 3, 1, 2, 1,
+		                      1, 2, 2, 1, 2, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3,
+		                      1, 1, 0, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2}},
+	};
+	for (const auto &e : tbl) if (std::fabs(e.rate - rate) < 0.005 && (proto_mask() & e.bit)) return &e;
+	return nullptr;
+}
+
 class Codec {
 public:
 	// Building a rung's code (a PEG construction) takes ~0.1-0.2 s, and every Codec built its own on first use:
@@ -300,6 +336,9 @@ private:
 			::gqtor::construct_peg_rep(c, 288, 192, ::gqtor::DegSpec{{2, 140}, {3, 120}, {6, 14}, {20, 14}}, 2, 7);
 		} else if (m.id == kAckId) {            // the old short ACK: the rate-1/6 design scaled to n = 576 (k = 96)
 			::gqtor::construct_peg(c, 576, 480, ::gqtor::DegSpec{{2, 347}, {3, 203}, {6, 26}}, 7);
+		} else if (proto_for(m.rate)) {   // GQTOR_PROTO: the protograph code (K times larger with GQTOR_LONGCW)
+			const ProtoCode &p = *proto_for(m.rate);
+			::gqtor::construct_proto(c, p.B, p.mb, p.nb, p.Z * (kcw(m) != m.cws ? m.cws : 1), p.seed);
 		} else if (kcw(m) != m.cws && m.cws > 1) {   // GQTOR_LONGCW: one codeword K times the short one
 			const int K = m.cws;
 			if (designed_spec_for(m.rate, dz)) {

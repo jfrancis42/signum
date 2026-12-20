@@ -2254,7 +2254,7 @@ Characters per minute, paired difference against the defaults, seeds better/wors
 
 None is a win without a regression, so none is on by default:
 
-- **`GQTOR_DDROW`** (a decision-directed gain per data row) gains 2–17 % on both radio paths at a good S/N,
+- **`GQTOR_DDROW`** (a decision-directed gain per data row; on by default since 2026-12-20, see "Four receiver switches on by default") gains 2–17 % on both radio paths at a good S/N,
   where it raises SL9–SL10 block decoding (IC-7300 path SL10: 18 → 31 of 120 blocks at 23.5 dB) and reads the
   block SNR ~2 dB higher. It loses at the IC-7300 path's 25 dB: the higher reading sends a third of the bursts at
   SL9 (16-QAM 3/4), which that path cannot carry, against 5–11 % without it. Noisy urban lost in both new-base
@@ -2348,7 +2348,7 @@ No link aborted in either arm; the text counted is the part received correct fro
 
 **Measured, not adopted:**
 
-- **Static found against the block's own decisions (`GQTOR_DDIMP`, off).** The suppressor and `GQTOR_LSQ`
+- **Static found against the block's own decisions (`GQTOR_DDIMP`; on by default since 2026-12-20, see "Four receiver switches on by default").** The suppressor and `GQTOR_LSQ`
   look for static in the received samples, where the signal hides every crash smaller than itself. With the
   true static positions (simulator only) SL7 on NVIS at 25 dB would reach 22 dB SINR, against 16 dB after the
   suppressor and LSQ; with the true DECISIONS (a decoded block), finding the static on the residual and
@@ -2796,7 +2796,7 @@ distortion on the BPSK/QPSK/16-QAM levels, which the lower peak more than repays
 block-to-block spread of average power, ~0.6 dB), the channel and noise estimate 0.1-1 dB, and the burst's sync and
 framing 0.1-1.3 dB more. Four fixes came out of it, each behind a switch:
 
-- **`GQTOR_ARC_WIN=2` / `=1`** (default `-1`: `=2` on SL11 only). The delay profile that places the DFT window (`GQTOR_TCENTER`) and sets the channel
+- **`GQTOR_ARC_WIN=2` / `=1`** (default `2` since 2026-12-20; `-1`, `=2` on SL11 only, from 2026-12-19). The delay profile that places the DFT window (`GQTOR_TCENTER`) and sets the channel
   estimate's smoothing window (`GQTOR_CE`) was a plain sum over the carriers: one path gives a Dirichlet kernel
   whose -13 dB sidelobes counted as paths once the noise was low. On the 22-carrier levels the window read
   2.5-6 ms for a single path from ~20 dB; on SL11's 20 carriers the kernel's zeros fall on the 0.25 ms grid, the
@@ -2806,14 +2806,14 @@ framing 0.1-1.3 dB more. Four fixes came out of it, each behind a switch:
   SL11 reaches 90 % at 25.9 dB PEP (white noise) / 26.7 dB (clean) and stays at 100 % from 28 dB; the other levels
   are within 0.2 dB of off (only a profile whose floor read deeper than that changes). `=1` adds a Hann taper over
   the carriers: SL11 25.8 / 26.2 dB, SL12-SL14 0.1-0.4 dB lower than off, SL8-SL10 unchanged.
-- **`GQTOR_LDPC_LAYER=1`** (off). Layered (row-by-row) min-sum: 25-40 % fewer iterations to the same frame error
+- **`GQTOR_LDPC_LAYER=1`** (on by default since 2026-12-20). Layered (row-by-row) min-sum: 25-40 % fewer iterations to the same frame error
   rate, thresholds 0.05-0.2 dB lower (SL5 most). `GQTOR_LDPC_LAYER_A` sets its normalisation.
 - **`GQTOR_CPE_LS=1`** (off). The common-phase slope (what is left of the radios' offset) was the angle of the
   summed neighbouring pilot-row products, one pilot gap each: near SL5's threshold it read +-0.012 rad a row with
   no offset at all, ~1 rad by the end of a 117-row block. The switch refines it with a straight-line fit over every
   pilot row: single blocks SL5 ~0.7 dB, SL6 ~0.3, SL7 ~0.15 dB better; burst decoder with a 37 Hz radio offset SL5
   clean 32 / 67 -> 54 / 80 % at -1 / 0 dB PEP, NVIS and residential +3-5 points.
-- **`GQTOR_CLIP_LO=<dB>`** (off; both ends must agree). The BPSK/QPSK levels SL5-SL7b clipped at dB instead of
+- **`GQTOR_CLIP_LO=<dB>`** (off; both ends must agree; since 2026-12-20 not the ACK, and still off: "Four receiver switches on by default"). The BPSK/QPSK levels SL5-SL7b clipped at dB instead of
   3.5. At 4.5 dB, single blocks at a fixed peak: SL6 0.6 dB lower, SL5 / SL7 / SL7b 0.15-0.2 dB; burst decoder SL6
   ~0.4-0.6 dB lower on white noise, clean and NVIS, more on residential (60 bursts a point: rough); SL5 ~0.4 dB on white noise, ~0.2 on NVIS; SL7 neutral. The rung
   advice tables were measured at 3.5 dB and were not re-measured.
@@ -2839,7 +2839,7 @@ Clean 25 is the one tight case (standard error 0.4 %). There `LDPC_LAYER` and `C
 ~69,000 characters a minute instead of ~87,000-91,000: 5 and 3 links of 16, against none for the base and for
 `ARC_WIN=2`. The cause was not traced. `ARC_WIN=2` lost nowhere outside the spread and fixes SL11, but did not win
 clearly on the other levels, so the default since 2026-12-19 (`GQTOR_ARC_WIN=-1`) applies its floor rule to the
-20-carrier rows only, as an SL11 bug fix: every other level decodes exactly as with `=0`. `ARC_WIN=1` (clean 25 -3.5 %,
+20-carrier rows only, as an SL11 bug fix (since 2026-12-20 `=2` on every level: "Four receiver switches on by default"): every other level decodes exactly as with `=0`. `ARC_WIN=1` (clean 25 -3.5 %,
 4 of 15 won) and `CPE_LS=1` (NVIS 25 -8 %, clean 25 -3 %) lost on the 2.8.0 base.
 
 ### The LDPC codes against theory, and protograph codes (2026-12-19, simulator; `GQTOR_PROTO` on since 12-20, `GQTOR_LONGCW` off)
@@ -3016,6 +3016,79 @@ burst's new timing moves every later burst against the fades, so a single link c
 Seen, not changed: at MF3 with three-block bursts, a middle block lost to a fade ends the receiver's hold (the look
 over that block slot found nothing), so it acks into the sender's third block; the sender loses the ack and resends
 (NVIS -6 dB, seed 9200 at 215 s). Below 0 dB the receiver cannot tell a fade from the burst's end.
+
+### Four receiver switches on by default (2026-12-20, corpus replay on the new codes)
+
+A decoder A/B on recorded link bursts ([the simulators](simulators.md), "Decoder A/B on recorded bursts") on a
+fresh corpus recorded with the defaults of the day (`GQTOR_PROTO=7`): 184 deterministic links, 25,735 link decodes
+(clean 14/25 dB, residential 25, noisy urban 25 with 30 links, NVIS 10/25, the bench radio model at 30 dB, each at
+−2/0/+2 dB; clean capped at each level SL5-SL14 around its threshold, SL12-SL14 long; residential and NVIS capped at
+SL6-SL8). Every replay at the defaults matched the stations' own decodes (0 mismatches). Blocks decoded against the
+defaults, all data levels of a channel together, bursts better/worse, sign test (≈ dB from the +0.3 dB re-run of the
+same corpus; noisy urban has no usable dB scale, its +0.3 dB re-run moved bursts both ways, 27/24):
+
+| switch | bench model | clean | NVIS | residential | noisy urban |
+|---|---|---|---|---|---|
+| `GQTOR_DDIMP=2` | +8, 7/0 | +3, 3/0 | **+151, 96/0** (≈+1.6 dB) | **+11, 9/0** (≈+0.3) | **+115, 57/0** |
+| `GQTOR_LDPC_LAYER=1` | +7, 7/0 | **+70, 33/2** (≈+0.1) | **+19, 18/0** (≈+0.2) | +5, 5/0 | **+27, 20/0** |
+| `GQTOR_ARC_WIN=2` | +7, 3/1 | +6, 5/1 | 0 | 0 | 0 |
+| `GQTOR_DDROW=1` | **+26, 26/0** (≈+0.9) | 0 | 0 | 0 | 0 |
+| the four, `GQTOR_DDIMP_GATE` 0.35 | **+44, 33/0** | **+97, 38/3** | **+224, 126/0** (≈+2.3) | **+17, 13/0** | **+134, 67/0** |
+| `DDIMP` + `LDPC_LAYER`, gate 0.30 | +14, 12/0 | +78, 35/2 | +218, 123/0 | +17, 13/0 | +134, 67/0 |
+
+Bold: sign test p < 0.01. No arm lost on any channel (the clean "worse" bursts are 1-2 blocks each, at SL11/SL12).
+`ARC_WIN=2` alone is not significant here; on the corpus of the old codes it gained on SL13/SL14 (+29 blocks,
+15/2, p 0.002) and lost nowhere, so it is adopted on both corpora together.
+
+**The layered decoder and `GQTOR_DDIMP` interact.** `DDIMP` re-decodes a failed block whose worst codeword has fewer
+than `GQTOR_DDIMP_GATE` (0.35) of its checks failed. A failed layered decode ends with far fewer failed checks than
+a failed flooding decode, so at 0.35 many more blocks qualified: more gain on NVIS (+224 against +151 + 19), and
+decode time +33-39 % on the corpus against +6-16 % for `DDIMP` alone and +2-5 % for the layered decoder alone. At
+0.30 the gain stays (NVIS +218 against +222 for the same pair at 0.35; noisy urban and residential equal) and decode
+time is +12-13 %; at 0.25 it costs nothing (decode time −2 to +1 %) but NVIS falls back to +159, `DDIMP` alone. The
+default gate is now 0.30 with the layered decoder, 0.35 with flooding (`GQTOR_LDPC_LAYER=0`).
+
+**Defaults since 2026-12-20:** `GQTOR_DDIMP=2`, `GQTOR_LDPC_LAYER=1`, `GQTOR_ARC_WIN=2` (the SL11 fix of `-1`
+everywhere), `GQTOR_DDROW=1`, `GQTOR_DDIMP_GATE` 0.30 with the layered decoder. Each switch's `=0` (and
+`GQTOR_ARC_WIN=-1`) gives the old behaviour. Receiver only: no compatibility change.
+
+CPU: decode time, the whole corpus, `SIGNUM_COMPUTE_THREADS=0`: +12-13 % on both halves of the corpus (one heavy on
+static, one not). Nine links replayed single-threaded on one core each (user CPU, 3 repeats, ±0.5 %): +19-24 %
+(static-heavy links weigh more in that sample); the layered decoder alone −7 %, `DDROW` alone −11 %.
+
+Whole links (deterministic simulator, the corpus's G1 seeds plus four more a channel, the defaults against the
+old, 16 pairs a channel, 30 on noisy urban; chars/min, mean of the per-link change ± se, links better/worse/same):
+
+| channel | old | new | change |
+|---|---|---|---|
+| bench radio model 28-32 dB | 47,151 | 54,388 | **+15.6 % ± 2.3 (15/0/1)** |
+| bench radio model 25 dB (where `DDROW` lost on 2026-12-15) | 40,058 | 39,694 | −0.7 % ± 1.5 (4/5/7) |
+| clean 12-16 dB | 41,181 | 41,379 | +0.4 % ± 0.6 (2/1/13) |
+| clean 23-27 dB | 74,708 | 75,364 | +1.2 % ± 1.1 (2/1/13) |
+| NVIS 8-12 dB | 4,117 | 4,558 | +16 % ± 13 (6/4/6) |
+| NVIS 23-27 dB | 25,437 | 27,590 | **+9.3 % ± 4.8 (12/4/0)** |
+| residential 23-27 dB | 26,124 | 25,837 | −1.2 % ± 2.6 (4/2/10) |
+| noisy urban 23-27 dB | 9,430 | 9,752 | +5.0 % ± 3.4 (11/10/9) |
+
+No connection failed in either arm; one link of the new arm stopped at start-up once ("station gone" after 5.7 s)
+and ran normally when repeated. With the gate at 0.35 the same links read residential +2.4 % ± 1.1, NVIS 25 +12 %,
+noisy urban +7.5 %: the 0.30 links differ from those on 3 residential, 8 NVIS 25, 1 NVIS 10 and 4 noisy urban links only, all
+within the reshuffle a changed decode brings (the replay shows the same blocks).
+
+The defaults as built, replayed: bench model +44 (33/0), clean +98 (39/3), NVIS +196 (120/0), residential +23
+(12/0), noisy urban +130 (64/0). On NVIS that is 22 blocks under the same set without `DDROW` (+218): with the gate
+at 0.30 `DDROW` changes which blocks `DDIMP` re-decodes there (6 bursts better, 11 worse, p 0.33; at 0.35 the same
+pair differed by +2). Not significant and `DDROW` alone changes no NVIS block; it stays on for the bench model's
+gain, and the interaction is open.
+
+**`GQTOR_CLIP_LO=4.5` stays off.** On the replay (transmit side, `--resynth`) it gains on the BPSK/QPSK rungs where
+static is heavy (NVIS SL6 8/0, SL7 23/7, noisy urban SL7 19/4) but moves noisy urban both ways (44 better, 18
+worse); on whole links, against the new defaults, NVIS 10 dB +12 % ± 7 and residential +4.2 % ± 1.9, but the bench
+model −2.1 % ± 1.1 (0 better, 3 worse) and noisy urban +1 % ± 5 (15/14). Mixed, and the rung choice tables were
+measured at 3.5 dB. Since 2026-12-20 the switch no longer clips the ACK (BPSK, rate 1/6), which lost blocks on
+every channel at 4.5 (0 better, 12 worse bursts over two corpora).
+
+Details: `wip/snr-results/replay2-2026-12-20.md`.
 
 ## How it was developed — the HF channel simulator
 

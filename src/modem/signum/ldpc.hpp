@@ -251,14 +251,14 @@ struct Ldpc {
 		res.hard = std::move(hard);
 		return res;
 	}
-	// GQTOR_LDPC_LAYER=1 (hiSL, 2026-12-19; off by default until measured): the same normalised min-sum, but with a
+	// GQTOR_LDPC_LAYER (hiSL, 2026-12-19; ON by default since 2026-12-20, =0 = the flooding schedule): the same normalised min-sum, but with a
 	// layered (row-by-row, "serial") schedule: each check reads the variables' totals as the checks before it in the
 	// same iteration have just left them, instead of as the previous iteration left them (the flooding schedule).
 	// Information crosses the graph about twice as fast, so a block that will decode needs about half the iterations
 	// (less CPU), and a block that needs more than the cap at flooding (the high-rate codes near their threshold)
 	// gets them. The layered schedule is a textbook decoder (e.g. Hocevar 2004, Mansour and Shanbhag 2003); the
 	// implementation is our own. Receiver only. GQTOR_LDPC_LAYER_A=<alpha>: its normalisation (default: the caller's).
-	static bool layered() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_LAYER"); return e && std::atoi(e) != 0; }(); return v; }
+	static bool layered() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_LAYER"); return !e || std::atoi(e) != 0; }(); return v; }
 	static double layer_alpha(double dflt) { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_LAYER_A"); return e ? std::atof(e) : 0.0; }(); return v > 0 ? v : dflt; }
 	DecRes decode_layered(const std::vector<double> &llr, int max_iter, double alpha) const
 	{

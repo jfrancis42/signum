@@ -530,6 +530,11 @@ per-level tables):
 Bold: p < 0.01 and a 95 % interval that excludes 0. Known effects came out as known: `GQTOR_ARC_WIN=0` loses the
 SL11 blocks the default was made to recover, and `GQTOR_DDROW` gains on the bench radio model only.
 
+A second corpus (2026-12-20, 184 links, 25,735 decodes, the codes of `GQTOR_PROTO=7`, 30 noisy urban links) decided
+four receiver switches (`GQTOR_DDIMP`, `GQTOR_LDPC_LAYER`, `GQTOR_ARC_WIN=2`, `GQTOR_DDROW`), now on by default:
+gqtor.md "Four receiver switches on by default". The +0.3 dB re-run there still moves noisy urban both ways (27
+bursts better, 24 worse): that channel gives a sign test but no dB scale.
+
 ### Keying timeline
 
 `signum-simplex` leaves `simplex-sim`'s log in its run directory

@@ -185,6 +185,7 @@ int16_t P2Station::tick_inner(int16_t rx_sample)
 	const bool muted = cfg_.rx_mute_delay > 0 ? (n_ > cfg_.rx_mute_delay && ptt_hist_[size_t((n_ - 1 - cfg_.rx_mute_delay) % kRing)]) : ptt_;
 	const float x = muted ? 0.0f : float(rx_sample);
 	raw_[size_t(i)] = x;
+	gqtor_silence_tick(muted, x);   // (a noiseless channel: GQTOR_NOISELESS)
 	if (ImpulseLimiter::k() > 0) { if (p1raw_.empty()) p1raw_.assign(kRing, 0.0f); p1raw_[size_t(i)] = limiter_(x); }   // P1_CLIP: the P1 tones' copy
 	busy_tick(x);
 	// the front panel's S/N and audio level (rx_meter.hpp): measurement only, read by nothing here

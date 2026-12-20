@@ -2301,12 +2301,18 @@ void P2Station::gqtor_rx_poll()
 			if (gqtor_tx_end_ > 0 && gqtor_floor_turn_ != gqtor_tx_end_ && n_ >= q1 && n_ - q0 < int64_t(kRing) / 2) {
 				gqtor_floor_turn_ = gqtor_tx_end_;
 				std::vector<double> ce;
+				int64_t zall = 0;
 				for (int64_t c = q0; c + 240 <= q1; c += 240) {
 					double e = 0; int zeros = 0;
 					for (int64_t i = c; i < c + 240; i++) { const double v = raw_[size_t(i & (kRing - 1))]; e += v * v; if (v == 0.0f) zeros++; }
 					if (gq_rpow_on()) e = gqtor_pow(c, c + 240) * 240.0;   // GQTOR_RPOW
 					if (zeros < 24) ce.push_back(e / 240.0);
+					zall += zeros;
 				}
+				// GQTOR_NOISELESS: this stretch is the band with nobody on it; not one exact zero in it is noise, so the
+				// channel is not noiseless (whatever silence came before: a simulator is silent until the first burst
+				// in each direction, and a stall's fill is zeros). On a loopback it is digital silence.
+				if (zall == 0 && gqtor_dsil_at_ >= 0) gqtor_dsil_at_ = -1;
 				if (gq_robust_cap() && !gq_rpow_on() && ce.size() >= 2) {   // the median of the 12.5 ms sub-chunks of the unmuted stretch
 					ce.clear();
 					for (int64_t c = q0; c + 120 <= q1; c += 120) {
@@ -2357,6 +2363,11 @@ void P2Station::gqtor_rx_poll()
 				// bound keeps even then a burst 6 dB over the noise from becoming the floor.
 				if (gqtor_floor_ > 0 && v[k] > gqtor_floor_ && v[k] < 3.0 * gqtor_floor_) gqtor_floor_ = v[k];
 			}
+			{ static const bool fdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
+			  if (fdbg && (gqtor_floor_ > 1.5 * gqtor_floor_logged_ || gqtor_floor_ < gqtor_floor_logged_ / 1.5 || (gqtor_floor_ == 0) != (gqtor_floor_logged_ == 0))) {
+				  log("[gqtor] rxdbg: floor " + std::to_string(int64_t(gqtor_floor_logged_)) + " -> " + std::to_string(int64_t(gqtor_floor_)));
+				  gqtor_floor_logged_ = gqtor_floor_;
+			  } }
 		}
 		// No floor yet (2026-12-07): the receiver of a P3 upgrade has sent no GQTor burst, so the per-turn read above
 		// never ran, and with a floor of 0 the burst-end test cannot fire below ~20 dB: the first GQTor bursts were
@@ -2385,6 +2396,17 @@ void P2Station::gqtor_rx_poll()
 				}
 			}
 		}
+		// GQTOR_NOISELESS: on a noiseless channel the band's floor is 0. The reads above leave out chunks with exact
+		// zeros (a muted receiver), and there those are all the quiet ones: what is left is the peer's bursts, so a
+		// floor that ever became non-zero (a reply that began inside the per-turn read, the seed from P3 gaps, or
+		// carrier sense's re-read) climbed to the burst's own level, and the peer's bursts then read "quiet".
+		{ const bool nl = gqtor_noiseless();
+		  if (nl) gqtor_floor_ = 0;
+		  if (nl != gqtor_nl_logged_) {
+			  gqtor_nl_logged_ = nl;
+			  log(nl ? "[gqtor] digital silence between the peer's bursts: a noiseless channel (a loopback?); noise floor 0, carrier sense on the signal alone"
+			         : "[gqtor] no digital silence for 30 s: carrier sense against the noise floor again");
+		  } }
 		const double floor_p = gqtor_floor_;
 		if (n_ - gqtor_rx_fed_ > need && fsk_len == 0) {   // (not at an M-FSK floor rung: it kept the window at `need`, so the
 			                                                 // quarter-block look never came; the acquisition needs no trimmed start)

@@ -76,6 +76,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **Plaintext compression: a station that handed the turn over for the other's record took it back only when
   text was held**, so after a fallback to plain its first line could wait for the other operator. (Moot with the
   2.10.0 switch-over, which never hands the turn over for compression.)
+
+- **GQTor on a loopback (snd-aloop, `signum-netloop`): a two-way link no longer falls to SL5/SL6 (`GQTOR_NOISELESS`,
+  on).** With digital silence between bursts, carrier sense read the peer's bursts as a quiet channel (its floor
+  climbed to the burst level, or its fallback test seeded at the burst), so when both stations had data (file sync)
+  about 40 % of the bursts keyed over the other station's. The controller read the collisions as channel loss and
+  stepped down, and the watchdog reset the link to the M-FSK floor. A station now recognises a noiseless channel
+  (0.1 s of exact zeros after heard audio, not muted) and holds the band floor at 0 with an absolute carrier-sense
+  test. Loopback file sync (17 KB one way, 2 KB back), idle or with the CPU loaded: 140-287 s before, 43 s after,
+  with collisions from about 40 % of bursts to 0-1. A radio never gives exact zeros, so links over the air are
+  unchanged (simulator: 23 links on clean, NVIS, residential and floor channels, the same characters in the same
+  seconds). `GQTOR_NOISELESS=0` restores the old behaviour. gqtor.md, "Noiseless channels".
+
 - **Sync: an interrupted file is resumed, not sent again from the start.** What has arrived of a file is kept on
   disk as it comes (`partial/` in the sync's state folder, as `hf-sync` does); the next sync lists it in its
   greeting and the sender continues from there. Matched by content, so a file moved or renamed in between

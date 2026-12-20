@@ -3090,6 +3090,86 @@ every channel at 4.5 (0 better, 12 worse bursts over two corpora).
 
 Details: `wip/snr-results/replay2-2026-12-20.md`.
 
+### Noiseless channels: carrier sense and the floor (2026-12-20; `GQTOR_NOISELESS` on)
+
+Two stations joined by snd-aloop on one laptop (2.9.0, file sync, 17 KB) spent most of the link at SL5 and SL6:
+the peer's bursts decoded at 38-71 dB and the advice was rung 14, yet the controller saw a reply loss of 0.6-0.7,
+stepped down, and the watchdog reset the link to the M-FSK floor 18 and 27 times. Reproduced on minime's
+snd-aloop (`wip/loopback-sl5/report.md`). **The cause was carrier sense on a channel with no noise [measured].**
+Recordings of both stations (`SIGNUM_REC_AUDIO`) showed 40 % of the bursts keyed while the other station was
+still sending (19 of 50 and 18 of 53 in one link), including runs of collisions in lock step; one-way text on the
+same loopback ran at SL14 throughout, because there every reply is a short ack that fits the reply timer.
+
+Between the peer's bursts a loopback delivers exact zeros. Two things then went wrong:
+
+1. **The band floor climbed to the peer's burst level.** The floor reads leave out 12.5 ms chunks with exact zeros
+   (they are taken as our own muted receiver). On a noiseless channel those are all the quiet chunks, so whatever
+   set the floor non-zero (a reply that began inside the per-turn read, the seed from P3 gaps, carrier sense's
+   12 s re-read) read only signal, and the floor became the burst (logged floors 5-21 M against bursts of 5-55 M).
+   Against that floor a burst is "quiet" at 1.5x.
+2. **With the floor at 0, carrier sense fell back to its older test, which seeds its own floor at its first call.**
+   On digital silence that seed is 0 and resets at every silence; the next call, inside the peer's burst, seeded
+   at the burst and read it quiet ("held 2 s ... 8 of 8 defers the decode alone" in the owner's log: the channel
+   test said quiet throughout a busy channel).
+
+A data burst longer than the reply timer (file sync: both stations send data) then keys over the peer's. The
+collisions cost whole bursts, the controller reads them as channel loss and steps down, and the watchdog's resets
+put the link at the floor, where 27 s M-FSK bursts outlast carrier sense's 10 s budget (the "held 10 s" lines).
+
+Now a station that hears 0.1 s of exact zeros, unmuted, at least 0.3 s after its own transmission and after it has
+heard non-zero audio, treats the channel as noiseless for 30 s: the band floor is held at 0 and carrier sense is
+busy when the median 12 ms chunk of the last 0.1 s is over 150 rms (the old test's absolute gate). It is logged
+("digital silence between the peer's bursts: a noiseless channel"). A radio's receiver never gives 0.1 s of exact
+zeros. Zeros before any audio do not count (a simulator is silent until the first burst in each direction); a
+per-turn floor read with no exact zero ends the state; a capture stall's zero fill is undone by
+`note_audio_slip()`. `GQTOR_NOISELESS=0` restores the old behaviour.
+
+Loopback file sync on minime's snd-aloop (17 KB A to B, 2 KB B to A, both stations on one machine, 3 links idle
+and 3 with three busy loops at nice 10, the arms alternated; "collided" from the recordings: bursts during
+which the other station keyed):
+
+| build | load | seconds to finish (each link) | bursts collided | A's air time at SL13-14 |
+|---|---|---|---|---|
+| 2.9.0 | idle | 233, 226, 283 | 41-46 of 101-119 | 19-25 % |
+| 2.9.0 + this | idle | 35.8, 35.8, 35.8 | 0 of 21 | 91 % |
+| 2.9.0 | loaded | 243, 247, 251 | 35-51 of 96-108 | 28-47 % |
+| 2.9.0 + this | loaded | 35.5, 37.2, 35.7 | 0 of 21-23 | 91 % |
+| today's build | idle | 173, 287, 146 | 21-57 of 67-93 | 40-59 % |
+| today's build + this | idle | 43.2, 43.0, 42.9 | 1 of 25 | 91 % |
+| today's build | loaded | 174, 186, 141 | 29-34 of 60-79 | 42-54 % |
+| today's build + this | loaded | 43.1, 43.2, 43.2 | 0-1 of 25-26 | 91 % |
+
+One watchdog reset in all of them (today's build, before). One-way typed text (17,000 characters) took 20 s on today's build with or without this,
+at SL14: that case was never broken. The one collided burst left with the fix comes at a 93-125 ms capture
+stall that every link of today's build has 27 s in, when the first sync frames arrive (below).
+
+Deterministic links (`tools/detlink.py`, 60,000 characters of GPL-3, 200 s, `GQTOR_RETX_JITTER=0`, decodes seen
+after 250 ms; "two-way" = B types 4,000 characters too), characters a minute, today's build before and after:
+
+| channel | seeds | before | after | links identical |
+|---|---|---|---|---|
+| noiseless, one-way | 2 | 136,882 | 136,882 | 2 of 2 |
+| noiseless, two-way | 2 | 14,984 (49,947 of 60,000 delivered) | 105,882 | 0 of 2 |
+| clean 25 dB, two-way | 4 | 60,991 | 60,991 | 4 of 4 |
+| NVIS 25 dB, two-way | 3 | 26,531 | 26,531 | 3 of 3 |
+| residential 25 dB | 2 | 27,204 | 27,204 | 2 of 2 |
+| clean 14 dB | 4 | 41,276 | 41,276 | 4 of 4 |
+| NVIS 10 dB | 1 | 4,552 | 4,552 | 1 of 1 |
+| clean -11 dB (M-FSK floor) | 3 | 470 | 470 | 3 of 3 |
+
+"Identical" = the same characters in the same seconds. The noiseless two-way link before the fix collided,
+stepped down from rung 13 (reply loss 0.44) and never finished.
+
+**Seen, not changed: the file-sync session runs on the audio loop's thread.** `Frontend::pump()` calls the
+sync session every 2.5 ms period from the audio loop, and the session's file work runs there: the scan,
+hashing, compression, and file writes with fsync. A loopback link stalls the capture 93-125 ms each time the
+first sync frames arrive. The owner's logs show 456 ms (A) and five stalls of 113-206 ms (B), each right after
+a sync manifest arrived. A capture stall feeds zeros, so the burst being received then is lost. The session
+belongs on a thread of its own.
+
+Not changed: carrier sense's fallback test (floor 0, seed at the first call) is still used on a noisy channel
+before the first per-turn floor read; the 10 s defer budget is shorter than an M-FSK floor burst.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

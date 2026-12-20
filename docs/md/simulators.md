@@ -412,8 +412,122 @@ A/B needs about 250 and 80. Use det links:
 - to find the exact seed and moment a change first acts;
 - for clean-channel A/Bs, where the paired sd falls from ~2.3 % to 0.6 %.
 
-For decoder S/N gains on fading channels, compare decoders on the same recorded bursts instead
-(GQTOR_DUMPDIR buffers).
+For decoder S/N gains on fading channels, compare decoders on the same recorded bursts instead: next section.
+
+### Decoder A/B on recorded bursts (`GQTOR_CORPUS`, `tools/gqtor-corpus`, 2026-12-20)
+
+A link A/B cannot see a receiver change of a few tenths of a dB on a fading channel: the first decode the change
+alters makes the rest of the link a different draw. A corpus A/B decodes the same received audio twice instead,
+once per receiver variant, look by look, as the station decoded it, and counts the blocks each variant gets right.
+
+**Recording.** `GQTOR_CORPUS=DIR` on a det link (the two stations of `signum-simplex --det` or `tools/detlink.py`)
+makes each station write, indexed by its own sample clock:
+
+| file | what |
+|---|---|
+| `CALL.rxin` | int16 a sample: the channel's output as the station got it, before its own receive mute |
+| `CALL.mute` | a byte a sample: 1 where the receiver was muted (it heard 0) |
+| `CALL.tx` | int16 a sample: what it transmitted |
+| `CALL.looks` | every link-receiver decode (`gqtor_rx_poll`): window, candidates, maxb, the station's memory generation and flags at launch ("B"), and its result ("E": rung, blocks, every CRC-good block's info bits) |
+| `CALL.txlog` | every GQTor burst it put on the air: first sample, length, rung, layout, each frame's info bits. The peer's ground truth |
+
+It costs nothing when unset, records nothing in real time (the sample clock is only repeatable in det mode), and
+the listen monitor's passive stations do not record. About 4 MB a 120 s link with `zstd -3` (most of it the
+receive audio). The tools read `FILE` or `FILE.zst`.
+
+**Replay.** `build/gqtor-corpus` (`make tools`) replays every look of every station given, in order:
+
+```
+GQTOR_CPE_LS=1 SIGNUM_COMPUTE_THREADS=0 build/gqtor-corpus -j 6 corpus/*/TESTA corpus/*/TESTB > cpels.rep
+build/gqtor-corpus --check -j 6 corpus/*/TESTA corpus/*/TESTB > base.rep     # baseline + fidelity check
+```
+
+Each look decodes the same slice of `rxin` (mute applied) through `find_decode_burst_auto` with the station's
+candidates, maxb, dense/long-CP/OFDM-first hints, rest-of-burst reader and repeated-CALL check, and with the line,
+chase and offset memories the station had: fresh at each link start (the recorded generation), carried from look
+to look within it. So memory ARQ, the impulse suppressor and every receive-side `GQTOR_*` switch act as in the
+station, under whatever environment the replay is given. One station is one task (`-j` stations at once, each in a
+fresh thread so the decoder's thread-local state starts as the station's did). `--check` compares every look with
+the station's own "E" line: rung, samples consumed and every decoded block must match. `--rx SUF` decodes
+`CALL.rxin.SUF` instead (a re-run channel, below), `--limit N` the first N looks.
+
+**Fidelity (measured 2026-12-20).** The baseline replay of the whole corpus below, 20,621 looks, reproduced the
+stations' decodes exactly (0 mismatches), the part replayed on minime (Ubuntu, gcc 13) as well as on the build VM
+(Debian, gcc 14) where the links ran. Two baseline replays are byte-identical, and so is a no-op arm (an
+environment that changes nothing: 2,513 looks, 0 differences).
+
+**Statistics.** `tools/gqtor_ab.py compare CORPUS BASE.rep ARM.rep [--cal CAL.rep] [--min-bursts N] [--by snr]`
+matches each burst the peer sent (its `txlog`, shifted by the channel's 256-sample latency) with the looks that
+covered it, and a decoded block with a sent frame by block index and info bits. Per channel (the link's preset)
+and level, and for all data levels together ("data"): bursts, blocks, bursts found, blocks decoded by each arm,
+the difference with a 95 % interval from a bootstrap over station recordings (a link's looks are not independent:
+memories and the fade tie them together), the bursts where the arm decoded more or fewer blocks with an exact sign
+test, and CRC-good frames the peer never sent (false decodes).
+
+**Turning blocks into dB.** `gqtor_ab.py rechannel CORPUS SUF DB [-j N]` re-runs every link's channel:
+`simplex-sim` on the two recorded transmit streams with the link's preset, seed and options and its `--pep-snr`
+moved by DB, into `CALL.rxin.SUF.zst`. The channel is a function of the two transmit streams, so the same fades and
+the same noise come back, scaled: at DB 0 the re-run equals the recording sample for sample from the first link
+look on (checked on clean, noisy urban, NVIS and the bench radio model). A replay with `--rx r03` of a +0.3 dB
+re-run is the calibration arm: with `--cal`, compare converts an arm's difference into dB (difference / the
+calibration's difference x 0.3; crude: it assumes the block count is linear in S/N over a few tenths of a dB) and
+gives the minimum detectable effect (2.8 x the calibration's bootstrap standard error, in dB: 5 % two-sided at
+80 % power).
+
+**Transmit-side switches.** A switch that changes the waveform (`GQTOR_CLIP_LO`, `GQTOR_CLIP16`, `GQTOR_CLIPHI`,
+`GQTOR_LONGCW`) cannot be judged on the recorded audio. `gqtor-corpus --resynth SUF` makes every burst a station
+sent again from its frames under the replay's environment into `CALL.tx.SUF` (with the station's own environment
+every burst comes out sample for sample as recorded), `gqtor_ab.py rechannel CORPUS SUF 0 --tx SUF` runs the same
+channel on it, and `gqtor-corpus --rx SUF` with the same environment decodes it (most of these must be set at both
+ends). The bursts keep their recorded timing, so the comparison is still paired on the same fades and noise; what
+it cannot show is a link that would have chosen another rung.
+
+**What it measures, and what it does not.** It counts the blocks that real link traffic loses: the bursts sit
+where the link's own rung choice put them, mostly with margin, so a block-level threshold gain (single blocks at
+a fixed S/N) shows up diluted, in proportion to how much of the traffic sits near the edge. It cannot see a change
+to capture, timing, the controller or the reply timers (`GQTOR_ROBUST_CAP`, `GQTOR_FRESH`, `GQTOR_LOOK_STEP`,
+`GQTOR_CTRL_PRIOR`, ...): the look windows are the recorded ones. A memory-ARQ gain (`GQTOR_CHASE_TONES`) shows
+only on the retransmissions the recorded link happened to make. And a change that makes decoding slower or faster
+is invisible, as in det mode.
+
+**The corpus of 2026-12-20** (169 det links, `--mylevel 4 --gqtor-call always`, 23,679 decodes, 0.8 GB, 1.5 GB
+with the +0.3 dB re-run): clean 14/25, residential 25, noisy urban 25, NVIS 10/25 and the bench radio model at
+30 dB, each at −2/0/+2 dB and 3 seeds, 120 s; clean capped at each level SL5-SL14 (`GQMax`) 1 dB under and over
+its burst threshold, and SL12-SL14 again at +0/+2 dB with 400,000 characters; residential and NVIS capped at
+SL6-SL8; the M-FSK floor (`GQMin 1;GQMax 5`) at clean −3 to −16 dB and NVIS −4 to +4 dB, 200-600 s. The recipe
+(`genjobs.py`, `corpjob.sh`, `runner.sh`) is in wip/snr-results/replay-tools/. A replay of the 139 main links takes
+about 25 minutes on 5 cores of the build VM (`GQTOR_LDPC=spa` 2.7 times that); the M-FSK floor costs about 0.8 s
+of CPU a look.
+
+What it can resolve there (the +0.3 dB re-run, all data levels together): the sign test detects +0.3 dB on
+clean (37 bursts better, 0 worse), NVIS (31/2), residential (18/3) and the bench radio model (11/1), not on noisy
+urban (7/3: the corpus has 9 noisy urban links, and they spend their bursts away from the edge). The minimum
+detectable effect is 0.20 dB on clean, 0.25 NVIS, 0.33 residential, 0.36 bench, 1.6 noisy urban; per level
+0.3-0.7 dB where a level has a few hundred blocks. The floor's MF1-MF4 bursts number only 5-60 a level (a floor
+link moves a block every few seconds): too few to judge an M-FSK switch.
+
+Results on the receive-side switches of 2026-12-19 and the undecided list (blocks decoded against the default, all
+data levels of a channel together; better/worse bursts; sign test; wip/snr-results/replay-2026-12-20.md has the
+per-level tables):
+
+| switch | bench | clean | NVIS | residential | noisy urban |
+|---|---|---|---|---|---|
+| `GQTOR_DDIMP=2` | +9, 7/0 | +6, 2/0 | **+114, 88/1, p 3e-25** | **+28, 14/0** | **+22, 11/0** |
+| `GQTOR_LDPC_LAYER=1` | **+19, 13/1** | **+11, 8/0** (SL13 +54, 15/1) | **+11, 13/2** | +13, 12/4 | +3, 3/0 |
+| `GQTOR_DDROW=1` | **+23, 21/0** | −1 | 0 | 0 | 0 |
+| `GQTOR_CLIP_LO=4.5` (both ends) | +2 | −8, 5/7 | **+36, 40/6** | +5 | +21, 16/6 |
+| `GQTOR_ARC_WIN=2` | +5 | +1 (SL13/14: **+29, 15/2**) | 0 | 0 | 0 |
+| `GQTOR_CPE_LS=1` | +6 | +14, 10/2 (p 0.04) | +5 | +6 | −2 |
+| `GQTOR_LOGMAP=1` | +8 | +9 (SL12-14: −40, 4/7) | +3 | +12 | +2 |
+| `GQTOR_ARC_WIN=1` | **−30, 4/34** | −90 | −48 | −4 | −20 |
+| `GQTOR_ARC_WIN=0` | 0 | SL11 **−108 and −86 (two link sets), 2/15, p 0.007** | 0 | 0 | 0 |
+| `GQTOR_CPE_MAX=0.35` | 0 | −7, 0/4 | **−12, 1/13** | −5 | −13, 0/7 |
+| `GQTOR_LDPC=spa` | **−91, 0/54** | −17, 14/37; acks −48 % | −3 | +1; acks −12 % | −13, 4/17 |
+| `GQTOR_MITIGATE=1` | **−72** | **−470, 0/51** | −46 | −59 | +35, 34/23 |
+| `GQTOR_CHASE_TONES` package, `GQTOR_MFSK_ANCHOR`, `GQTOR_MFSK_METRIC=1` | 0 | 0 | MF5 +8 (METRIC) | 0 | 0 |
+
+Bold: p < 0.01 and a 95 % interval that excludes 0. Known effects came out as known: `GQTOR_ARC_WIN=0` loses the
+SL11 blocks the default was made to recover, and `GQTOR_DDROW` gains on the bench radio model only.
 
 ### Keying timeline
 

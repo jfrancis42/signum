@@ -150,6 +150,19 @@ void P2Station::host_status(uint8_t out[4]) const
 
 int16_t P2Station::tick(int16_t rx_sample)
 {
+	// GQTOR_CORPUS (testing): every sample in and out, and whether the receiver was muted (gqtor_corpus.hpp)
+	static const char *corpus_dir = SIGNUM_KNOB("GQTOR_CORPUS");
+	if (corpus_dir && !corpus_never_ && corpus_.on(corpus_dir, cfg_.mycall)) {
+		const int64_t i = n_ % kRing;
+		const int16_t y = tick_timed(rx_sample);
+		corpus_.sample(rx_sample, rx_sample != 0 && raw_[size_t(i)] == 0.0f, y);
+		return y;
+	}
+	return tick_timed(rx_sample);
+}
+
+int16_t P2Station::tick_timed(int16_t rx_sample)
+{
 	if (!cfg_.realtime || slow_tick_ms() <= 0) return tick_inner(rx_sample);
 	slow_evs_.clear();
 	const auto t0 = std::chrono::steady_clock::now();

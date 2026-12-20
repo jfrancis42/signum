@@ -64,6 +64,7 @@
 #include "p3_unproto_rx.hpp"
 #include "p3_papr.hpp"
 #include "p1_station.hpp"
+#include "gqtor_corpus.hpp"   // GQTOR_CORPUS: the link receiver's decodes recorded for an offline A/B
 #include "gqtor_link.hpp"   // GQTor waveform mode (framing + stream sync on top of the rung-aware codec)
 #include "features.hpp"
 #include "busy_detector.hpp"
@@ -745,6 +746,9 @@ public:
 	std::shared_ptr<signum::gqtor::OffsetMemory> gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>();
 	signum::gqtor::BurstContrast gqtor_contrast_;   // the burst-end test's band contrast per 0.1 s chunk (gqtor_rx_poll)
 	std::shared_ptr<signum::gqtor::ChaseMemory> gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>();   // memory ARQ, per link
+	int gqtor_mem_gen_ = 0;                          // GQTOR_CORPUS: the three memories above, counted (a fresh set per link)
+	signum::gqtor::CorpusTap corpus_;                // GQTOR_CORPUS (gqtor_corpus.hpp; testing, det links only)
+	bool corpus_never_ = false;                      // the listen monitor's passive stations (monitor.hpp) never record
 	int gqtor_chased_ = 0;
 	bool gqtor_starve_dense_ = false;         // sending dense pilots because nothing from the peer has decoded lately (logged once)                   // blocks decoded only with an earlier copy, this link
 	double gqtor_cfo_ = 0;                   // the last logged frequency offset of the peer (Hz)               // the line canceller acted on the last burst (logged on change)
@@ -1371,6 +1375,7 @@ public:
 	std::string take_log() { std::string s; s.swap(log_); return s; }
 
 	int16_t tick(int16_t rx_sample);
+	int16_t tick_timed(int16_t rx_sample);   // tick() without the GQTOR_CORPUS recording
 	// Fix 290: in real time a sample whose work took more than SLOW_TICK_MS (default 10 ms; 0 = off) on the audio loop
 	// is logged with the events handled in it ("[slow] ..."): the bench's underruns showed "this period's work 70-80 ms"
 	// with every wake-up on time, and nothing said what the loop had been doing.
@@ -1437,6 +1442,7 @@ private:
 	struct TxBurst {
 		int64_t start; std::vector<float> audio; std::shared_future<std::vector<float>> fut; bool shifted = false; std::shared_ptr<TxTrace> tr;
 		bool gq = false;                                // a GQTor link burst (gqtor_tx_push)
+		std::shared_ptr<signum::gqtor::CorpusTruth> truth;   // GQTOR_CORPUS: its rung and frames, logged as it starts
 		std::shared_ptr<TxProg> prog;                   // made in pieces (audio unused)
 		double df = 0;                                  // prog: its shift (chosen at its start)
 		std::vector<float> sy; long sdone = 0;          // prog with a shift: the shifted samples, made up to sdone
@@ -1479,6 +1485,7 @@ private:
 	{
 		if (infos.empty() || id <= 0 || id >= 128) return 0;
 		const int64_t len = int64_t(gqtor_fr_.pre_len(id)) + int64_t(infos.size()) * int64_t(gqtor_fr_.frame_body(id, pilotP));
+		if (corpus_.active()) { tb.truth = std::make_shared<signum::gqtor::CorpusTruth>(); tb.truth->id = id; tb.truth->pilotP = pilotP; tb.truth->infos = infos; }
 		static const bool async_on = [] { const char *e = SIGNUM_KNOB("GQTOR_TX_ASYNC"); return !e || std::atoi(e) != 0; }();
 		if (!cfg_.realtime || !async_on || len <= 0 || pool_.size() == 0) {
 			tb.audio = gqtor_fr_.make_tx_multi(id, infos, pilotP);

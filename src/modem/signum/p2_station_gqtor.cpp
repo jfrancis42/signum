@@ -2522,7 +2522,11 @@ void P2Station::gqtor_rx_poll()
 			// GQTOR_OFDM_FIRST: the peer's last burst was at an OFDM rung (known, not an M-FSK one): its next is decoded at
 			// the OFDM candidates before any M-FSK acquisition (find_decode_burst_auto)
 			const bool ofirst = [this] { const auto *m = gqtor_peer_rung_ > 0 ? signum::gqtor::mode(gqtor_peer_rung_) : nullptr; return m && !signum::gqtor::is_fsk(*m); }();
-			auto dec = [this, autod, bph, ofirst, brem = gqtor_burst_rem_, wd = gqtor_want_dense_, wl = gqtor_want_long_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+			// GQTOR_CORPUS (testing): this decode's every input but the audio, and below its result (gqtor_corpus.hpp)
+			const long cseq = !corpus_.active() ? -1 : corpus_.look_begin(n_, from, cnt, maxb, gqtor_mem_gen_,
+				unsigned(autod) | unsigned(gqtor_want_dense_) << 1 | unsigned(gqtor_want_long_) << 2 | unsigned(ofirst) << 3
+				| unsigned(gqtor_burst_rem_ && signum::gqtor::rem_miss_on()) << 4 | unsigned(gqtor_direct_) << 5 | unsigned(gq_call_rung()) << 8, cands);
+			auto dec0 = [this, autod, bph, ofirst, brem = gqtor_burst_rem_, wd = gqtor_want_dense_, wl = gqtor_want_long_, lm = gqtor_linemem_, cm = gqtor_chasemem_, om = gqtor_offmem_, base = gqtor_snap_base_](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
 				struct Ph { explicit Ph(long v, bool of, bool lc) { signum::gqtor::blank_phase() = v; signum::gqtor::ofdm_first_hint() = of; signum::gqtor::long_cp_asked() = lc; }
 					~Ph() { signum::gqtor::blank_phase() = 0; signum::gqtor::ofdm_first_hint() = false; signum::gqtor::long_cp_asked() = false; } } ph(bph, ofirst, wl);
 				if (!autod) return signum::gqtor::find_decode_burst_multi(gqtor_rx_fr_, cs, sn, mb);
@@ -2557,6 +2561,15 @@ void P2Station::gqtor_rx_poll()
 				if (om) om->base = long(base);   // (the floor acquisition's due window, FskAnchor, is in stream indices too)
 				if (cm) cm->base = long(base);   // where this buffer lies in the receive stream (tone-level memory ARQ: overlapping looks are one copy)
 				return signum::gqtor::find_decode_burst_auto(gqtor_rx_fr_, cs, sn, mb, valid, wd, lm.get(), cm.get(), om.get());
+			};
+			auto dec = [this, dec0, cseq](const std::vector<int> &cs, const std::vector<float> &sn, int mb) {
+				signum::gqtor::DecodedBurst r = dec0(cs, sn, mb);
+				if (cseq >= 0) {
+					std::vector<signum::gqtor::Corpus::Blk> ok;
+					for (const auto &d : r.blocks) if (d.ok) ok.push_back({d.idx, d.consumed, d.snr_db, d.info});
+					corpus_.look_end(cseq, r.id, r.consumed, r.corr, r.rho, r.blocks.size(), ok);
+				}
+				return r;
 			};
 			if (pool_.size() > 0) {
 				gqtor_dec_n_ = n_;

@@ -1935,6 +1935,7 @@ void P2Station::gqtor_rx_poll()
 		static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 		if (rxdbg) { int ok = 0; for (const auto &d : br.blocks) ok += d.ok; log("[gqtor] rxdbg: decoded snap@" + std::to_string(gqtor_snap_base_) + " (" + std::to_string(double(gqtor_snap_base_) / cfg_.fs) + " s) corr " + std::to_string(br.corr) + " blocks " + std::to_string(ok) + " consumed " + std::to_string(br.consumed) + " id " + std::to_string(br.id) + " lines " + std::to_string(br.lines) + " chirp_at " + (br.chirp_at >= 0 ? std::to_string(double(gqtor_snap_base_ + br.chirp_at) / cfg_.fs) : std::string("-")) + " corr_at " + (br.corr_at >= 0 ? std::to_string(double(gqtor_snap_base_ + br.corr_at) / cfg_.fs) : std::string("-")) + " len " + std::to_string(double(gqtor_snap_len_) / cfg_.fs) + " took " + std::to_string(double(n_ - gqtor_dbg_launch_n_) / cfg_.fs) + " pattern " + [&br] { std::string p; for (const auto &d : br.blocks) { if (d.idx < 0) continue; while (int(p.size()) < d.idx) p += '0'; p += '1'; } return p; }()); }
 		gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
+		gqtor_fsk_note_look(br);
 		// a burst of the answerer's, decoded or not: it is on the link (GQTOR_FIRST_CONTACT bit 4 then waits for the idle timeout)
 		if (gqtor_direct_ && master_ && br.corr >= 0.4 && !gqtor_callee_burst_) {
 			gqtor_callee_burst_ = true;
@@ -2259,6 +2260,14 @@ void P2Station::gqtor_rx_poll()
 				}
 			}
 		}
+		// GQTOR_FSK_RELOOK: just after a look that decoded M-FSK data blocks, the rest of that burst is at the same rung:
+		// the next look needs one more such block, not the longest floor block (MF1, 26 s, on a GQMin 1 link at MF2: the
+		// reply to a 30 s burst came 13-23 s after it ended). A slower block is cut short by this look and kept for the
+		// next (an empty M-FSK look keeps the longest block's audio).
+		if (fsk_len > 0 && gq_fsk_relook() && gqtor_fsk_next_id_ != 0 && gqtor_fsk_next_fed_ == gqtor_rx_fed_) {
+			const int64_t nb = gqtor_fr_.frame_body(gqtor_fsk_next_id_);
+			if (nb > 0 && nb < fsk_len) fsk_len = nb;
+		}
 		const int64_t need = gqtor_fr_.pre_max() + std::max<int64_t>(body, fsk_len);
 		if (gqtor_rx_fed_ > n_) gqtor_rx_fed_ = n_;
 		// Never read older than the ring holds: if the receiver stalled and fell far behind, drop the oldest
@@ -2506,6 +2515,13 @@ void P2Station::gqtor_rx_poll()
 				auto add = [&](int id) { if (id != 0 && std::find(gqtor_agreed_.begin(), gqtor_agreed_.end(), id) != gqtor_agreed_.end() && std::find(cands.begin(), cands.end(), id) == cands.end()) cands.push_back(id); };
 				add(gqtor_peer_rung_); add(gqtor_rx_advice_); add(gqtor_mode_);
 				if (gqtor_peer_rung_ == 0 || n_ - gqtor_last_decode_ > samples(20.0)) add(gqtor_agreed_.front());   // see fsk_len above
+				// GQTOR_FSK_NEXT (2026-12-20, on): the data rungs next to the peer's, before the short frames below. The decoder
+				// tries at most GQTOR_MFSK_MAXIDS (6) M-FSK candidates; with GQMin 1 (five floor rungs, five short frames) the
+				// short frames filled them, and the rung above the peer's, where its controller probes, was never tried: a
+				// link at MF2 never decoded an MF3 probe and stayed at MF2 (clean -12 dB: 34 chars a minute, where MF3 delivers 470).
+				// With the default GQMin (MF3) the candidates are the same set as before, in another order.
+				if (gq_fsk_next()) { const int pr = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_;
+				  if (signum::gqtor::mf_number(pr)) for (int d : {+1, -1}) add(signum::gqtor::next_rung(gqtor_ladder(), pr, d)); }
 				if (gqtor_short_ack_) cands.push_back(signum::gqtor::kAckId);   // the peer's ack, when it had no data
 				// the answerer of a direct call, until the caller's first data: a repeated CALL means it missed our
 				// ANSWER, and must be heard to be re-answered (an M-FSK call rung is a short frame, not in the ladder)
@@ -2578,6 +2594,7 @@ void P2Station::gqtor_rx_poll()
 				const auto br = dec(cands, snap, maxb);   // no workers: inline
 				gqtor_looked_to_ = gqtor_snap_base_ + gqtor_snap_len_;
 				gqtor_rx_fed_ = gqtor_snap_base_ + br.consumed;
+				gqtor_fsk_note_look(br);
 				if (gqtor_conn_) {
 					bool any = false, delivered = false;
 					gqtor_rx_data_seen_ = false;

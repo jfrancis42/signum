@@ -11,7 +11,7 @@
 #   detlink.py SIGNUM_DIR TAG [--preset P] [--snr S] [--sim-args "..."] [--chars N] [--secs T] [--textfile F]
 #              [--cmds "C1;C2"] [--cmds-b "C1"] [--idle S] [--det-decode-ms MS (default 250)] [--logs DIR] [-- station opts]
 #
-# Result: {'tag', 'connect_s', 'delivered', 'frac', 'secs', 'cpm', 'tail_Bps', 'max_level', 'gqtor', 'det': True,
+# Result: {'tag', 'connect_s', 'delivered', 'chars' (how much of the text B had printed when the wait ended), 'frac', 'secs', 'cpm', 'tail_Bps', 'max_level', 'gqtor', 'det': True,
 #          'sim_s' (audio seconds run), 'wall_s' (wall seconds), 'speed' (sim_s / wall_s)}. Logs (A.log, B.log, sim.log,
 # B.rx, A.tx) are kept in DIR/TAG (default: ./simlogs/TAG).
 import os
@@ -192,7 +192,7 @@ def main():
                     lo = m
                 else:
                     hi = m - 1
-            res.update(delivered=got, frac=round(lo / len(text), 3), secs=round(dt, 1), cpm=round(lo / dt * 60) if dt > 0 else 0)
+            res.update(delivered=got, chars=lo, frac=round(lo / len(text), 3), secs=round(dt, 1), cpm=round(lo / dt * 60) if dt > 0 else 0)
             idle = float(opt("--idle", "0"))
             if idle > 0 and got:
                 wait(lambda: False, idle)

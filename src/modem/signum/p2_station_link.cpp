@@ -346,7 +346,21 @@ void P2Station::handle(const Event &e)
 				// (2.5 s: on the bench the answerer keyed 1.1-1.3 s after our burst ended, with its burst made on the
 				// worker and the radio's key-up, so 1.2 s sent our text on top of its reply: 2026-12-10.)
 				static const double react_s = [] { const char *v = SIGNUM_KNOB("GQTOR_EARLY_S"); return v ? std::atof(v) : 2.5; }();
-				const int64_t react = gqtor_tx_end_ + samples(react_s);
+				int64_t react = gqtor_tx_end_ + samples(react_s);
+				// GQTOR_EARLY_FLOOR (2026-12-20): at an M-FSK floor rung the peer DOES reply to an empty burst when it is the
+				// link's first (the answerer of a direct call always answers it), up to a quarter block plus a decode late,
+				// and below 0 dB carrier sense cannot hear that reply: our text went out 2.8 s after our opening burst, over
+				// the answer, and the answerer lost the first data burst (clean -11 dB, GQMin 1: ~55 s lost). Wait for the
+				// answer: the peer's short frame, after a look's typical latency (an eighth of the longest floor block; the
+				// answers measured began 2.2 s (MF3) and 4.2 s (MF2, GQMin 1) after our burst ended).
+				if (gq_early_floor() && !gqtor_peer_estab_) {
+					if (const int64_t fl = gqtor_floor_block()) {
+						const int pr = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_;
+						const int sid = pr + signum::gqtor::kFskAckOff;
+						const int64_t ack = signum::gqtor::is_fsk_ack(sid) && signum::gqtor::mode(sid) ? int64_t(gqtor_fr_.frame_body(sid)) : 0;
+						react += fl / 8 + ack;   // (a quarter block + 3 s more cost 4.6 s a link at MF3 for nothing)
+					}
+				}
 				if (!gqtor_waiting_ && gqtor_tx_end_ > 0 && react < gqtor_busy_until_) {
 					if (n_ >= react && !gqtor_channel_busy()) {
 						if (gqtor_active_ && gqtor_conn_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));

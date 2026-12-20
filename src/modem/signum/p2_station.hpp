@@ -933,6 +933,22 @@ public:
 	int64_t gqtor_mf_hold_cap_ = 0;          // no burst outlasts W_mf blocks from its first decoded one
 	int64_t gqtor_peer_data_at_ = 0;         // when the peer's last data-bearing frame arrived
 	bool gqtor_rx_last_full_ = false;       // the last frame processed was a data frame carrying the rung's full payload
+	// GQTOR_FSK_RELOOK (2026-12-20, on): after a look that decoded M-FSK data blocks, the next look is due once the audio
+	// past them holds one more block of THAT rung (+ a quarter), not the longest floor block a burst may have. The rest
+	// of the peer's burst is at the same rung; a longer block is kept by the short look for the next one.
+	static int gq_fsk_relook() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_FSK_RELOOK"); return e ? std::atoi(e) : 1; }(); return v; }
+	// GQTOR_FSK_NEXT (2026-12-20, on): the M-FSK data rungs next to the peer's are decoded before the short frames
+	static bool gq_fsk_next() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_FSK_NEXT"); return !e || std::atoi(e) != 0; }(); return v; }
+	// GQTOR_EARLY_FLOOR (2026-12-20, on): new text after an empty opening burst at an M-FSK rung waits out the peer's answer
+	static bool gq_early_floor() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_EARLY_FLOOR"); return !e || std::atoi(e) != 0; }(); return v; }
+	int gqtor_fsk_next_id_ = 0;              // the M-FSK data rung the last look decoded (0: none)
+	int64_t gqtor_fsk_next_fed_ = -1;        // gqtor_rx_fed_ right after that look (a later look moved it: stale)
+	void gqtor_fsk_note_look(const signum::gqtor::DecodedBurst &br)
+	{
+		int id = 0;
+		if (signum::gqtor::mf_number(br.id) > 0) for (const auto &d : br.blocks) if (d.ok) { id = br.id; break; }
+		gqtor_fsk_next_id_ = id; gqtor_fsk_next_fed_ = id ? gqtor_rx_fed_ : -1;
+	}
 	bool gqtor_force_reply_ = false;         // a SWITCH arrived: reply (ack) at the new rung so the initiator hears us there
 	bool gqtor_switch_tested_ = false;       // GQTOR_SWITCH_TEST has fired its one-shot switch
 	// A GQTor frame: [0] bit 7: a held-range report follows (ack-only frames), bits 6-0 seq (log only), [1-2] stream

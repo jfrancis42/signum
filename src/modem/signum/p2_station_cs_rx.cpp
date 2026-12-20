@@ -281,7 +281,7 @@ bool P2Station::reply_rx(int64_t exp, int64_t ref, int arg, bool want_bk, int64_
 		const int64_t from = exp - samples(0.04) - int64_t(2 * T_), to = exp + samples(0.30) + int64_t(2 * T_) + 1;
 		rr_fut_ = pool_.submit([this, exp, want_bk, a = afc_, pred, sp = snapshot(from, to)]() { return classify_reply(exp, want_bk, &sp, a, pred); });
 	}
-	if (rr_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+	if (!fut_ready(rr_fut_)) {
 		const int64_t step = samples(0.002);
 		if (n_ + step < deadline) { schedule(n_ + step, EV_REPLY, ref, arg | 8); return false; }
 		rr_fut_ = {};
@@ -313,7 +313,7 @@ bool P2Station::p3_look(int64_t exp, bool want_bk, bool bk_track, int track, int
 			return l;
 		}, true);
 	}
-	if (p3k_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+	if (!fut_ready(p3k_fut_)) {
 		const int64_t step = samples(0.002);
 		if (n_ + step < deadline) { schedule(n_ + step, ev, ref, arg); return false; }
 		load_.look_wait++;

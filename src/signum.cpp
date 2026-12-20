@@ -359,6 +359,10 @@ static void usage(FILE *f)
 	    "  --alsa-mixer \"N=V;...\"  sound-card mixer controls set at every start (on/off, a step count or max)\n"
 	    "  --audio-in F --audio-out F   instead: the lockstep FIFO link (tests, a second instance, the emulator)\n"
 	    "  --pace                 FIFO link at real time (else as fast as the peer)\n"
+	    "  --det-ctl PREFIX       FIFO link, deterministic (tests): the terminal is exchanged with a driver every 0.1 s of\n"
+	    "                         audio over the FIFOs PREFIX.out / PREFIX.in, decodes are collected on the sample clock\n"
+	    "                         (docs/md/simulators.md); no pty, no --pace\n"
+	    "  --det-decode-ms MS     with --det-ctl: a GQTor look is seen MS ms of audio after its launch (default 0)\n"
 	    "  --duration S           FIFO link: stop after S s of audio (default: run until stopped)\n"
 	    "  --rig-freq HOST:PORT   the front panel's radio kHz from Hamlib's rigctld there, for a radio keyed some other\n"
 	    "                         way (RTS); read in standby only, never set (--ptt rig: reads it already)\n"
@@ -560,6 +564,8 @@ int main(int argc, char **argv)
 	radio::PttSpec ptt_spec; bool ptt_given = false;
 	double max_key_s = 90, duration = -1, prime_ms = -1, rx_noise = 0, audio_ppm_cli = 0;
 	bool pace = false, rtl_given = false, quiet = false, ppm_given = false, no_autocal = false;
+	std::string det_ctl;                       // --det-ctl: the deterministic simulator link's driver FIFOs
+	double det_decode_ms = 0;
 	std::string ac_path;
 	double autocal_max_ms = -1;
 	signum::CpuClock::Mode cpu_mode = signum::CpuClock::AUTO;
@@ -645,6 +651,8 @@ int main(int argc, char **argv)
 		else if (a == "--audio-in") ain = val();
 		else if (a == "--audio-out") aout = val();
 		else if (a == "--pace") pace = true;
+		else if (a == "--det-ctl") det_ctl = val();
+		else if (a == "--det-decode-ms") det_decode_ms = std::atof(val());
 		else if (a == "--duration") duration = std::atof(val());
 		else if (a == "--ptt") { if (!ptt_spec.parse(val())) { std::fprintf(stderr, "bad --ptt %s\n", argv[i]); return 2; } ptt_given = true; }
 		else if (a == "--rts") { ptt_spec.parse(std::string("rts:") + val()); ptt_given = true; }
@@ -738,6 +746,13 @@ int main(int argc, char **argv)
 	const bool fifo = !ain.empty() || !aout.empty();
 	if (fifo && (ain.empty() || aout.empty())) { std::fprintf(stderr, "the FIFO link needs --audio-in and --audio-out\n"); return 2; }
 	if (!fifo && alsa.empty()) { std::fprintf(stderr, "need --alsa DEV or --audio-in/--audio-out (--help)\n"); return 2; }
+	if (!det_ctl.empty()) {
+		if (!fifo || ptt_given) { std::fprintf(stderr, "--det-ctl: the FIFO link only, no PTT\n"); return 2; }
+		cfg.det = true; cfg.det_decode_s = std::max(0.0, det_decode_ms) / 1000.0;
+		if (pace) std::printf("[det] --pace ignored: the deterministic link runs as fast as it can\n");
+		pace = false;
+		pty_path = "none";                     // the host's terminal is the driver's (client 0)
+	}
 	for (auto &c : cfg.mycall) c = char(std::toupper(uint8_t(c)));
 	cfg.allow_p3 = mylevel >= 3;
 	cfg.p1_only = mylevel == 1;
@@ -1104,9 +1119,85 @@ int main(int argc, char **argv)
 		int peer_wait = 0;
 		uint64_t z = 0x2545F4914F6CDD1Dull;
 		const double t0 = mono_s();
+		// --det-ctl PREFIX: the deterministic simulator link (docs/md/simulators.md). Before the first sample and
+		// every kDetStep samples after, the host's terminal (client 0) is exchanged with the driver and the loop
+		// waits for it: PREFIX.out (to the driver) "S <sample> <bytes>\n" + the terminal's output since the last
+		// step; PREFIX.in (from it) "G <bytes>\n" + what the host types now, or "Q\n" to stop. Host input then
+		// lands at a fixed sample, whatever the wall clock does.
+		constexpr uint64_t kDetStep = 960;     // 0.1 s
+		int det_out = -1, det_in = -1;
+		if (!det_ctl.empty()) {
+			det_out = ::open((det_ctl + ".out").c_str(), O_WRONLY);
+			det_in = ::open((det_ctl + ".in").c_str(), O_RDONLY);
+			if (det_out < 0 || det_in < 0) { std::perror("--det-ctl"); return 1; }
+			std::printf("[det] deterministic link: the driver on %s.out/.in, every %.1f s of audio; decodes seen %.0f ms after launch\n",
+			            det_ctl.c_str(), kDetStep / 9600.0, det_decode_ms);
+		}
+		auto det_step = [&]() -> bool {       // false: the driver said stop, or is gone
+			const std::string o = core.take_output(0);
+			char h[64];
+			const int hl = std::snprintf(h, sizeof h, "S %llu %zu\n", (unsigned long long)n, o.size());
+			const std::string msg = std::string(h, size_t(hl)) + o;
+			for (size_t put = 0; put < msg.size();) {
+				const ssize_t w = ::write(det_out, msg.data() + put, msg.size() - put);
+				if (w <= 0) return false;
+				put += size_t(w);
+			}
+			std::string line;
+			for (char c; ;) {
+				const ssize_t r = ::read(det_in, &c, 1);
+				if (r <= 0) return false;
+				if (c == '\n') break;
+				line += c;
+			}
+			if (line.empty() || line[0] != 'G') return false;
+			std::string in(size_t(std::max(0L, std::atol(line.c_str() + 1))), '\0');
+			for (size_t got = 0; got < in.size();) {
+				const ssize_t r = ::read(det_in, &in[got], in.size() - got);
+				if (r <= 0) return false;
+				got += size_t(r);
+			}
+			if (!in.empty()) core.input(0, reinterpret_cast<const uint8_t *>(in.data()), in.size());
+			return true;
+		};
+		if (det_out >= 0 && !det_step()) g_stop = 1;
 		const uint64_t total = duration > 0 ? uint64_t(duration * 9600.0) : UINT64_MAX;
 		bool keyed = false;
 		while (!g_stop && n < total) {
+			// --det-ctl: the same samples in the same order, a period at a time (one read and one write a period, not
+			// two system calls a sample). The RX FIFO runs the simulator's latency (128 samples) ahead of our TX, so
+			// the period's 24 samples are there before we send ours.
+			if (det_out >= 0 && !peer_gone) {
+				int16_t rb[kPeriod], tb[kPeriod];
+				size_t got = 0;
+				while (got < sizeof rb) {
+					const ssize_t r = ::read(fin, reinterpret_cast<char *>(rb) + got, sizeof rb - got);
+					if (r == 0 && !peer_seen && peer_wait++ < 10000) { ::usleep(1000); continue; }
+					if (r <= 0) { peer_gone = true; std::printf("[fifo] the peer is gone: silence from here on\n"); break; }
+					peer_seen = true;
+					got += size_t(r);
+				}
+				if (!peer_gone) {
+					for (size_t i = 0; i < kPeriod; i++, n++) {
+						tb[i] = core.tick(rx);
+						rxp[i] = rx; txp[i] = tb[i];
+						rx = rb[i];
+						if (rx_noise > 0) {
+							auto u = [&]() { z ^= z << 13; z ^= z >> 7; z ^= z << 17; return (double(z >> 11) + 0.5) / 9007199254740992.0; };
+							rx = int16_t(std::max(-32767.0, std::min(32767.0, rx + rx_noise * std::sqrt(-2 * std::log(u())) * std::cos(2 * M_PI * u()))));
+						}
+					}
+					for (size_t put = 0; put < sizeof tb;) {
+						const ssize_t w = ::write(fout, reinterpret_cast<const char *>(tb) + put, sizeof tb - put);
+						if (w <= 0) break;
+						put += size_t(w);
+					}
+					period_done();
+					if (n % kDetStep == 0 && !det_step()) break;
+					continue;
+				}
+				rx = 0;
+			}
 			for (size_t i = 0; i < kPeriod; i++, n++) {
 				int16_t tx = core.tick(rx);
 				rxp[i] = rx; txp[i] = tx;
@@ -1134,6 +1225,7 @@ int main(int argc, char **argv)
 			if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                              // (--on-event)
 			if (slog_on && n % 960 == 0) pump_log();                                                                        // (--station-log)
 			period_done();
+			if (det_out >= 0 && n % kDetStep == 0 && !det_step()) break;
 			if (pace) {                                // real time: wait for the wall clock
 				const double ahead = double(n) / 9600.0 - (mono_s() - t0);
 				if (ahead > 0.0005) std::this_thread::sleep_for(std::chrono::microseconds(long(ahead * 1e6)));

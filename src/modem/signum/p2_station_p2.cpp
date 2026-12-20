@@ -593,7 +593,7 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 
 void P2Station::p2_late_poll()
 {
-	if (!cfg_.realtime || !p2_late_.valid() || p2_late_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+	if (!cfg_.realtime || !p2_late_.valid() || !fut_ready(p2_late_)) return;
 	late_ = p2_late_.get();
 	late_slot_ = p2_late_reuse_ && p2_late_slot_ >= p2_decided_ ? p2_late_slot_ : -1;   // for the repeat only while no later slot was answered
 	// Fix 149: a late decode still measured its own packet's timing: it teaches the
@@ -672,7 +672,7 @@ void P2Station::advance_p2_long(int64_t exp)
 	if (!tk.on) return;                              // the acquisition path: several timings, not this one
 	P2Timing tm;
 	if (p2_sync_fut_.valid() && p2_sync_slot_ == exp) {
-		if (p2_sync_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+		if (!fut_ready(p2_sync_fut_)) return;
 		tm = p2_sync_fut_.get();
 	}
 	double c2[2];
@@ -857,7 +857,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 		if (p3_res_slot_ != exp) {             // first look at this packet
 			bool late = false;
 			if (cfg_.realtime && p3_fut_.valid() && p3_fut_slot_ == exp &&
-			    p3_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+			    !fut_ready(p3_fut_)) {
 				if (can_wait) { schedule(n_ + step, EV_PACKET, exp, (waited_long ? 1 : 0) | 2); return; }
 				stale_futs_.push_back(std::move(p3_fut_));
 				late = true;
@@ -906,7 +906,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 		// only taken if ready: no new decode, no wait. P3_LATE_SL1_OLD=1: as before.
 		static const bool late_sl1_old = SIGNUM_KNOB("P3_LATE_SL1_OLD") != nullptr;
 		if (!r.ok && late && !late_sl1_old && cfg_.realtime && sl1_slot_ == exp && sl1_fut_.valid() &&
-		    sl1_fut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+		    fut_ready(sl1_fut_)) {
 			RxPacket q = sl1_fut_.get();
 			if (p3_rx_level_ == 1) q = marq(q, exp);
 			else if (q.ok) marq_clear();
@@ -928,7 +928,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 					sl1_slot_ = exp;
 					sl1_fut_ = submit_sl1(exp);
 				}
-				if (sl1_fut_.valid() && sl1_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+				if (sl1_fut_.valid() && !fut_ready(sl1_fut_)) {
 					if (can_wait) { schedule(n_ + step, EV_PACKET, exp, (waited_long ? 1 : 0) | 2); return; }
 					sl1_fut_ = {};                     // a pool future: dropping it does not block
 					if (cfg_.paced) dstats_.late_sl1++;
@@ -1072,7 +1072,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 			const bool can_wait = n_ + step < cs_deadline(exp, waited_long);
 			if (p2_fut_slot_ != exp || !p2_fut_.valid() || p2_fut_long_ != waited_long) p2_launch(exp, waited_long);
 			(void)have_tm;
-			if (p2_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+			if (!fut_ready(p2_fut_)) {
 				if (can_wait) { schedule(n_ + step, EV_PACKET, exp, (waited_long ? 1 : 0) | 2); return; }
 				p2_late_ = std::move(p2_fut_); p2_late_slot_ = exp;   // kept: it may serve for the repeat (fix 53)
 				p2_late_reuse_ = !late_long_ok;               // not when this slot is answered from the late copy: the next one is a new packet

@@ -704,7 +704,7 @@ void P2Station::fs_submit(int64_t slot, int64_t a, int64_t b, int kind)
 
 void P2Station::fs_poll()
 {
-	if (!fs_fut_.valid() || fs_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+	if (!fs_fut_.valid() || !fut_ready(fs_fut_)) return;
 	const FsResult r = fs_fut_.get();
 	fs_fut_ = {};
 	if (state_ == ST_IDLE || state_ == ST_LISTEN) { fs_prev_ = {}; return; }
@@ -837,7 +837,7 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 	p3_df_seed();
 	reap_stale_decodes();
 	if (p3_fut_.valid()) {
-		if (!cfg_.realtime || p3_fut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) p3_fut_.get();
+		if (!cfg_.realtime || fut_ready(p3_fut_)) p3_fut_.get();
 		else stale_futs_.push_back(std::move(p3_fut_));
 	}
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Launch);

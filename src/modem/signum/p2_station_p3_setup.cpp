@@ -157,7 +157,7 @@ void P2Station::a2_decode(int64_t exp)
 			a2d_slot_ = dx;
 			a2d_fut_ = pool_.submit([this, dx, sp = snapshot_short(dx)]() { return find_packet(dx, true, false, &sp); });
 		}
-		if (a2d_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+		if (!fut_ready(a2d_fut_)) {
 			if (n_ < dx + samples(cyc_s() - 0.10)) { schedule(n_ + samples(0.005), EV_P3, exp, 15); return; }
 			a2d_fut_.wait();                            // (the repeat's answer is still in time)
 		}
@@ -298,7 +298,7 @@ void P2Station::p3_bk_decode(int64_t start, int kind)
 				return find_packet(start, true, false, &sp, cc_ok ? cc : nullptr);
 			});
 		}
-		if (bkd_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+		if (!fut_ready(bkd_fut_)) {
 			const int64_t step = samples(0.002);
 			if (bk_ans_at_ >= 0 && n_ + step < bk_ans_at_ - samples(0.003)) { schedule(n_ + step, EV_BK_DATA, start, kind); return; }
 			if (bk_ans_at_ >= 0) {                 // the answer is due: as configured
@@ -709,15 +709,15 @@ void P2Station::on_p3(int64_t ref, int step)
 		// 2026-10-17: "send CS P at -61 ms", half the signal cut off).
 		if (cfg_.realtime) {
 			const bool sl1 = p3_rx_level_ == 1;
-			const bool ready = sl1 ? (sl1_fut_.valid() && sl1_slot_ == ref && sl1_fut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-			                       : (p3_fut_.valid() && p3_fut_slot_ == ref && p3_fut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+			const bool ready = sl1 ? (sl1_fut_.valid() && sl1_slot_ == ref && fut_ready(sl1_fut_))
+			                       : (p3_fut_.valid() && p3_fut_slot_ == ref && fut_ready(p3_fut_));
 			const int64_t step = samples(0.002);
 			if (!ready && n_ + step < std::max(reply_at(ref, false) - samples(0.003), ref + samples(0.92))) { schedule(n_ + step, EV_P3, ref, 1); return; }
 		}
 		p3::RxPacket r;
 		if (p3_rx_level_ == 1) {                       // SL1 greeting: two-carrier receiver
 			RxPacket q;
-			if (cfg_.realtime && sl1_fut_.valid() && sl1_slot_ == ref && sl1_fut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { q = sl1_fut_.get(); sl1_fut_ = {}; }
+			if (cfg_.realtime && sl1_fut_.valid() && sl1_slot_ == ref && fut_ready(sl1_fut_)) { q = sl1_fut_.get(); sl1_fut_ = {}; }
 			else q = find_packet(ref, false, false);
 			if (q.ok && q.level == 1) {
 				r.ok = true; std::memset(r.r.info, 0x1e, sizeof r.r.info);
@@ -982,7 +982,7 @@ void P2Station::on_p3(int64_t ref, int step)
 		if (a1_async()) {                            // fix 252: decoded on a worker
 			const int64_t dl = b1 - int64_t(std::lround(p2::preroll(cfg_.fs))) - samples(0.003);
 			if (a1d_slot_ != a1 || !a1d_fut_.valid()) { a1d_slot_ = a1; a1d_late_ = false; a1d_fut_ = submit_sl1(a1); }
-			if (a1d_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+			if (!fut_ready(a1d_fut_)) {
 				if (!a1d_late_ && n_ + samples(0.002) >= dl) {
 					a1d_late_ = true;
 					log("P3: A1 decode not done by our B1: if it decodes, B1 answers the caller's next A1 (fix 252)");
@@ -1055,7 +1055,7 @@ void P2Station::on_p3(int64_t ref, int step)
 	}
 	case 16: {                                       // fix 271: the A1 decoded on a worker without a header match (case 13)
 		if (a1n_slot_ != ref || !a1n_fut_.valid()) return;
-		if (a1n_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { schedule(n_ + samples(0.002), EV_P3, ref, 16); return; }
+		if (!fut_ready(a1n_fut_)) { schedule(n_ + samples(0.002), EV_P3, ref, 16); return; }
 		const RxPacket q = a1n_fut_.get(); a1n_fut_ = {}; a1n_slot_ = -1;
 		if (state_ != ST_P3SETUP) return;
 		if (!a1_nomatch_decoded(q, ref)) a1_none(ref);

@@ -667,7 +667,7 @@ void P2Station::on_p3_long(int64_t exp)
 {
 	if (p3l_slot_ != exp || !p3l_fut_.valid()) launch_p3_long(exp);
 	const int64_t long_deadline = std::max(reply_at(exp, true) - samples(0.003), exp + samples(kP3LongIn + 0.03));
-	if (cfg_.realtime && p3l_fut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+	if (cfg_.realtime && !fut_ready(p3l_fut_)) {
 		const int64_t step = samples(0.002);
 		if (n_ + step < long_deadline) { schedule(n_ + step, EV_PACKET, exp, 1 | 2); return; }
 		if (p3_long_adaptive()) { note_late(p3_rx_level_, false); if (p3_rx_level_ - 1 >= p3l_ceil_ || backoff_evidence(1, "long decode late at SL" + std::to_string(p3_rx_level_))) p3_long_lower(p3_rx_level_ - 1, "long decode late at SL" + std::to_string(p3_rx_level_)); }   // fix 241 (264: on evidence)

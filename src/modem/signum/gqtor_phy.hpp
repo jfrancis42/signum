@@ -540,7 +540,7 @@ struct Phy {
 	// prefix. Returns the peak over the floor (how clearly there is a channel at all).
 	// outside (when not null): the share of the profile's power over its floor that no window of win_ms holds, at the
 	// best placement: how much of the channel a prefix that long leaves out (GQTOR_LONGCP; ~0 for paths within it).
-	static int arc_win() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_ARC_WIN"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int arc_win() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_ARC_WIN"); return e ? std::atoi(e) : -1; }(); return v; }
 	static double delay_arc(const std::vector<std::vector<cd>> &zp, double &tc, double &T, double dfac = 6.0, double tmin = 1.0, double tmarg = 0.5,
 	                        double *outside = nullptr, double win_ms = 2.75)
 	{
@@ -555,7 +555,10 @@ struct Phy {
 		// GQTOR_ARC_WIN=2: the floor rule alone, no taper. Only a profile whose floor reads more than 30 dB under its peak
 		// changes: SL11's from ~20 dB S/N, the 22-carrier rungs' only well above their thresholds (SL10 at 40 dB: one
 		// path read 4 ms instead of 6).
-		const bool wn = arc_win() == 1, fclamp = arc_win() != 0;
+		// Default (-1, 2026-12-19): the floor rule (=2) on the 20-carrier rows only (SL11), where the zero floor is a
+		// bug; every other rung unchanged, as =0.
+		const size_t nc0 = zp.empty() ? 0 : zp[0].size();
+		const bool wn = arc_win() == 1, fclamp = arc_win() > 0 || (arc_win() < 0 && nc0 == 20);
 		std::vector<double> E(NG, 0.0);
 		for (int g = 0; g < NG; g++) {
 			const double tau = g * dtau * 1e-3;

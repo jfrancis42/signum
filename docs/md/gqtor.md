@@ -2796,7 +2796,7 @@ distortion on the BPSK/QPSK/16-QAM levels, which the lower peak more than repays
 block-to-block spread of average power, ~0.6 dB), the channel and noise estimate 0.1-1 dB, and the burst's sync and
 framing 0.1-1.3 dB more. Four fixes came out of it, each behind a switch:
 
-- **`GQTOR_ARC_WIN=2` / `=1`** (off). The delay profile that places the DFT window (`GQTOR_TCENTER`) and sets the channel
+- **`GQTOR_ARC_WIN=2` / `=1`** (default `-1`: `=2` on SL11 only). The delay profile that places the DFT window (`GQTOR_TCENTER`) and sets the channel
   estimate's smoothing window (`GQTOR_CE`) was a plain sum over the carriers: one path gives a Dirichlet kernel
   whose -13 dB sidelobes counted as paths once the noise was low. On the 22-carrier levels the window read
   2.5-6 ms for a single path from ~20 dB; on SL11's 20 carriers the kernel's zeros fall on the 0.25 ms grid, the
@@ -2837,8 +2837,9 @@ not a guaranteed throughput gain.
 
 Clean 25 is the one tight case (standard error 0.4 %). There `LDPC_LAYER` and `CLIP_LO` sometimes finish at
 ~69,000 characters a minute instead of ~87,000-91,000: 5 and 3 links of 16, against none for the base and for
-`ARC_WIN=2`. The cause was not traced. `ARC_WIN=2` lost nowhere outside the spread and fixes SL11; it is left off
-only because it did not win clearly, and is the candidate to turn on as a bug fix. `ARC_WIN=1` (clean 25 -3.5 %,
+`ARC_WIN=2`. The cause was not traced. `ARC_WIN=2` lost nowhere outside the spread and fixes SL11, but did not win
+clearly on the other levels, so the default since 2026-12-19 (`GQTOR_ARC_WIN=-1`) applies its floor rule to the
+20-carrier rows only, as an SL11 bug fix: every other level decodes exactly as with `=0`. `ARC_WIN=1` (clean 25 -3.5 %,
 4 of 15 won) and `CPE_LS=1` (NVIS 25 -8 %, clean 25 -3 %) lost on the 2.8.0 base.
 
 ## How it was developed — the HF channel simulator

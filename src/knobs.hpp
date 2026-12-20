@@ -48,7 +48,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_ADLOG", Type::Flag, Cat::Debug, "off", "log [adlog] lines for rung-adaptation oracle analysis"},
 	{"GQTOR_ANCHOR_FW", Type::Double, Cat::Tune, "2.4", "M-FSK anchor filter width (clamped >=0); used only with GQTOR_MFSK_ANCHOR=1"},
 	{"GQTOR_ANS_REPEAT", Type::Int, Cat::Tune, "0", "[undecided] direct call: repeated ANSWERs in the caller's next CALL slots at an M-FSK call rung (0 = none; A/B 2026-12-13)"},
-	{"GQTOR_ARC_WIN", Type::Int, Cat::Tune, "0 (off)", "[undecided] delay profile (GQTOR_TCENTER, the CE window, LONGCP): 2 = its floor kept within 30 dB of the peak (SL11 lost blocks as the S/N rose); 1 = that and Hann-tapered pilots (hiSL 2026-12-19)"},
+	{"GQTOR_ARC_WIN", Type::Int, Cat::Tune, "-1 (SL11 only)", "delay profile (GQTOR_TCENTER, the CE window, LONGCP): 2 = its floor kept within 30 dB of the peak (SL11 lost blocks as the S/N rose); 1 = that and Hann-tapered pilots; -1 (default) = 2 on the 20-carrier rows only (SL11 bug fix), 0 elsewhere; 0 = off everywhere (hiSL 2026-12-19)"},
 	{"GQTOR_BEACON", Type::String, Cat::Test, "unset", "text to beacon with in link-less GQTor bring-up mode (starts GQTor TX)"},
 	{"GQTOR_BLANK", Type::Int, Cat::Tune, "2", "static suppressor: 2 the soft suppressor (default), 3 the old detected hard blanker, 0 none"},
 	{"GQTOR_BLKDBG", Type::Flag, Cat::Debug, "off", "print per-block decode results ([blk] lines) to stderr"},

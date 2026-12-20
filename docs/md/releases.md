@@ -38,8 +38,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
     (white noise, clean, NVIS).
   None won on links (simulator, 16 paired seeds). Most differences stayed inside the run-to-run spread, which a
   no-op arm put at -18 % / +31 % on NVIS 10 dB. On clean 25 dB, `LDPC_LAYER` and `CLIP_LO` lost: 5 and 3 links of
-  16 finished ~20 % slower, against none for the base. `ARC_WIN=2` lost nowhere and is the candidate to turn on as
-  a bug fix.
+  16 finished ~20 % slower, against none for the base. `ARC_WIN=2` lost nowhere; its floor rule is now on by
+  default for SL11 only (see Fixed).
 
 ### Changed
 
@@ -62,6 +62,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   start from `--seed`.
 
 ### Fixed
+- **SL11 decoded less as the S/N rose** (it dropped blocks above about 27 dB on clean channels; white noise: 88 % of
+  blocks at 25.9 dB, none from 30 dB). Its 20 carriers made the delay profile's floor read ~0, so the timing window
+  could move by a whole prefix. The default (`GQTOR_ARC_WIN=-1`) now keeps that floor within 30 dB of the peak on the
+  20-carrier rows only: SL11 reaches 100 % from 28 dB; every other level is unchanged. `GQTOR_ARC_WIN=0` restores
+  the old profile, `=2` applies the floor rule to every level.
 
 - **GQTor: the reply hold never worked at SL5** (`GQTOR_REM_SL5`, on; `=0` restores the bug for A/B). SL5's
   block is 540 info bits, not a whole number of bytes, so the frame check of the hold always failed. Acks were

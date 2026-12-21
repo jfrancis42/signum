@@ -240,6 +240,8 @@ struct P2Config {
 	double sound_hz = 1500;                       // SOUNDHz: the audio centre of our soundings and of the search
 	std::string sound_grid;                       // SOUNDGrid: our Maidenhead locator in soundings (4 or 6 characters, or none)
 	std::string sound_chan;                       // SOUNDChan: the channel id in soundings (up to 4 of A-Z 0-9 . -), or none
+	std::string sound_lat, sound_lon;             // our position in soundings at the sending precision (docs/md/position.md): set = a
+	                                              // version-2 SOUND (decimal degrees as sent, "+39.53"); else version 1 with sound_grid
 	int gqtor_window = 0;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 0 = AUTO (default: derived from the rung — fast rungs get a bulk window, robust rungs stop-and-wait); 1 = forced stop-and-wait; >1 forces that window. Chat mode forces 1.
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
 	bool callee_cs4 = true;                       // fix 180: answer a call whose 200 Bd part we cannot read with CS4 (env P2_CALLEE_CS4)
@@ -467,6 +469,8 @@ public:
 	void set_sound_grid(const std::string &g) { cfg_.sound_grid = g; }
 	const std::string &sound_chan() const { return cfg_.sound_chan; }
 	void set_sound_chan(const std::string &c) { cfg_.sound_chan = c; }
+	void set_sound_pos(const std::string &lat, const std::string &lon) { cfg_.sound_lat = lat; cfg_.sound_lon = lon; }
+	std::string cwid_send(double hz);             // the CW ID alone now (after a scheduled tune): "" when queued, else why not
 	std::vector<signum::sound::Heard> take_soundings() { std::vector<signum::sound::Heard> v; v.swap(sound_heard_); return v; }
 	void set_gqtor_min(int mf) { cfg_.gqtor_min = std::max(1, std::min(signum::gqtor::kGqMinNone, mf)); }   // GQMin N: slowest MF rung advertised   // GQMax N: highest SL advertised (0 = no cap)
 	void set_gqtor_call(int m) { cfg_.gqtor_call = m < 0 ? 0 : (m > 3 ? 3 : m); }   // GQCall OFF|KNOWN|ALWAYS|ONLY

@@ -399,6 +399,9 @@ static void usage(FILE *f)
 	    "  --sound-once [CHAN]    send one sounding + CW ID (docs/md/sounding.md) once in standby, then exit (SOUND)\n"
 	    "  --sound-rx             decode soundings in standby (SOUNDRx); --sound-hz HZ their audio centre (1500)\n"
 	    "  --grid LOC             Maidenhead locator in soundings, 4 or 6 characters (SOUNDGrid); --sound-chan ID (SOUNDChan)\n"
+	    "  --position POS         this station's position: LAT,LON in decimal degrees (south/west negative) or a locator\n"
+	    "                         (docs/md/position.md); --gps with a fix takes precedence\n"
+	    "  --position-precision P what soundings carry of it: none, grid4 (default), grid6, ll2, ll3, ll4, ll5 (exact)\n"
 	    "  --alc-warn on|off      warn when the radio's ALC acts while we send P2/P3 (ALCwarn): on (default) reads the\n"
 	    "                         ALC meter through rigctld (--ptt rig:, `l ALC`) while keyed on a P2/P3 link and\n"
 	    "                         logs [alc] once per link when the drive is squashing the PSK peaks, with a summary at\n"
@@ -562,6 +565,7 @@ int main(int argc, char **argv)
 	cfg.p3_greeting = "\rSignum: P1/P2/P3/GQTor station\r";   // the callee's connect text (CMsg 0: none)
 	signum::HostParams par;
 	radio::RigHold rig_hold;                          // --rig-mode / --rig-power (src/radio/rig_hold.hpp)
+	std::string position_spec, position_prec;          // --position, --position-precision (docs/md/position.md)
 	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, own_rigctld_spec, gps_spec, on_event_cmd, station_log_spec = "on", ain, aout, cal_path = default_cal_path();
 	std::vector<std::string> allow_calls;      // --allow-calls: answer incoming calls only from these stations
 	radio::PttSpec ptt_spec; bool ptt_given = false;
@@ -675,6 +679,8 @@ int main(int argc, char **argv)
 		else if (a == "--gqtor-min") cfg.gqtor_min = std::max(1, std::min(6, std::atoi(val())));
 		else if (a == "--sound-once") { sound_once = true; if (i + 1 < argc && argv[i + 1][0] != '-') sound_once_chan = argv[++i]; }
 		else if (a == "--sound-rx") cfg.sound_rx = true;
+		else if (a == "--position") position_spec = val();
+		else if (a == "--position-precision") position_prec = val();
 		else if (a == "--sound-hz") { const double h = std::atof(val()); if (h < 400 || h > 2600) { std::fprintf(stderr, "bad --sound-hz (400-2600)\n"); return 2; } cfg.sound_hz = h; }
 		else if (a == "--grid" || a == "--sound-chan") {
 			std::string v = val(); for (auto &c : v) c = char(std::toupper(uint8_t(c)));
@@ -834,6 +840,15 @@ int main(int argc, char **argv)
 	std::unique_ptr<radio::RigTune> rig_tune;
 	if (ptt_given && ptt_spec.kind == radio::PttKind::RIG) rig_tune.reset(new radio::RigTune(ptt_spec.rig_host, ptt_spec.rig_port));
 	signum::CoreImpl core(cfg, par, SIGNUM_VERSION);
+	// this station's position (docs/md/position.md): --position, else the GPS (fed below), else --grid alone (shown, not sent)
+	if (!position_spec.empty() && !core.position().set_fixed(position_spec)) { std::fprintf(stderr, "bad --position %s: LAT,LON (decimal degrees) or a locator\n", position_spec.c_str()); return 2; }
+	if (!position_prec.empty()) { signum::pos::Prec pp; if (!signum::pos::parse_prec(position_prec, pp)) { std::fprintf(stderr, "bad --position-precision %s: none, grid4, grid6, ll2, ll3, ll4, ll5 (exact)\n", position_prec.c_str()); return 2; } core.position().prec = pp; }
+	core.position().set_legacy_grid(cfg.sound_grid);
+	// the rigctld the scheduler sets the frequency through: --rig-freq's, else the PTT's (rig:), else --own-rigctld's
+	if (!rig_freq_spec.empty()) core.rig_endpoint_spec = rig_freq_spec;
+	else if (ptt_given && ptt_spec.kind == radio::PttKind::RIG) core.rig_endpoint_spec = (ptt_spec.rig_host.empty() ? std::string("127.0.0.1") : ptt_spec.rig_host) + ":" + std::to_string(ptt_spec.rig_port ? ptt_spec.rig_port : 4532);
+	else if (!own_rigctld_spec.empty()) core.rig_endpoint_spec = "127.0.0.1:4532";
+	core.rig_hold_fn = [&rig_hold](const std::string &m, int pw) { return rig_hold.override_hold(m, pw); };
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	if (const int rc = signum::crypto::crypto_setup(crypto_opt, core.crypto(), cfg.mycall); rc >= 0) return rc;
 #endif
@@ -1083,13 +1098,14 @@ int main(int argc, char **argv)
 	bool gps_on = false;
 	if (!gps_spec.empty() && gps_spec != "off") {
 		const std::string g = gps_spec == "on" ? "127.0.0.1:2947" : gps_spec;
-		if (gps_reader.start(g)) { gps_on = true; std::printf("[gps] the GPS status lamp from gpsd at %s\n", g.c_str()); }
+		if (gps_reader.start(g)) { gps_on = true; core.position().gps_enabled(true); std::printf("[gps] the GPS status lamp and this station's position from gpsd at %s\n", g.c_str()); }
 		else std::printf("[gps] --gps %s: not HOST:PORT (ignored)\n", gps_spec.c_str());
 	}
 	signum::EventNotify notifier;                     // --on-event: run a command on key events (src/event_notify.hpp)
 	if (!on_event_cmd.empty()) { notifier.start(on_event_cmd); std::printf("[event] --on-event %s (connected, disconnected, incoming, stuck-key, cpu-starved, sounding)\n", on_event_cmd.c_str()); }
 	int ev_state = -1, ev_cpu = 0; std::string ev_remote; long ev_unkeys = 0;
 	auto emit_ev = [&](const std::string &e, std::vector<std::string> a = {}) { notifier.emit(e, a); mqtt.event(e, a); };   // --on-event and --mqtt say the same things
+	core.notify_fn = [&emit_ev](const std::string &e, const std::vector<std::string> &a) { emit_ev(e, a); };   // the scheduler's and the position's events
 	mqtt.on_collision = emit_ev;
 	auto check_events = [&]() {                        // watched every ~0.1 s; a transition fires the notifier
 		using LS = decltype(core.link_state());
@@ -1259,7 +1275,8 @@ int main(int argc, char **argv)
 			if (ptt_given && n % 960 == 0) { g_ptt.freq_poll(core.rig_standby()); core.rig_freq(g_ptt.freq_hz(mono_s())); }   // the panel's frequency (rig:)
 			if (n % 960 == 0) rig_hold.standby(core.rig_standby());                                                      // (--rig-mode/--rig-power)
 			if (rig_freq_on && n % 960 == 0) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }        // (--rig-freq)
-			if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                                 // (--gps)
+			if (n % 960 == 0) core.mono_s = mono_s();
+			if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); double la, lo, age; const int m = gps_reader.fix(la, lo, age); core.position().gps_fix(la, lo, m, core.mono_s - age); }   // (--gps)
 			if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                              // (--on-event)
 			if (slog_on && n % 960 == 0) pump_log();                                                                        // (--station-log)
 			if (sound_once_state && n % 960 == 0) sound_once_tick(n);   // (--sound-once)
@@ -1472,7 +1489,8 @@ int main(int argc, char **argv)
 		if (ptt_given) { g_ptt.freq_poll(core.rig_standby()); core.rig_freq(g_ptt.freq_hz(mono_s())); }   // the panel's frequency (rig:)
 		rig_hold.standby(core.rig_standby());                                                                           // (--rig-mode/--rig-power)
 		if (rig_freq_on) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }                     // (--rig-freq)
-		if (gps_on && n % 960 == 0) core.gps_color(gps_reader.color());                                             // (--gps)
+		if (n % 960 == 0) core.mono_s = mono_s();
+		if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); double la, lo, age; const int m = gps_reader.fix(la, lo, age); core.position().gps_fix(la, lo, m, core.mono_s - age); }   // (--gps)
 		if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                          // (--on-event)
 		if (slog_on && n % 960 == 0) pump_log();                                                                    // (--station-log)
 		if (sound_once_state && n % 960 == 0) sound_once_tick(n);   // (--sound-once)

@@ -26,6 +26,7 @@ std::string P2Station::sound_send(const std::string &chan_arg)
 	snd::Frame f;
 	f.call = cfg_.mycall;
 	f.grid = cfg_.sound_grid;
+	if (!cfg_.sound_lat.empty() && !cfg_.sound_lon.empty()) { f.version = 2; f.grid.clear(); f.lat = cfg_.sound_lat; f.lon = cfg_.sound_lon; }   // a position: version 2
 	f.chan = chan_arg.empty() ? cfg_.sound_chan : chan_arg;
 	for (auto &c : f.chan) c = char(std::toupper(uint8_t(c)));
 	const std::time_t t = std::time(nullptr);
@@ -50,6 +51,24 @@ std::string P2Station::sound_send(const std::string &chan_arg)
 	return "";
 }
 
+// The CW ID alone (the scheduler's tune with no transmission of ours after it: 97.119), 20 wpm at hz.
+std::string P2Station::cwid_send(double hz)
+{
+	namespace snd = signum::sound;
+	if (link_up_ || !standby() || gqtor_calling_) return "not in standby (a link or a call is on)";
+	for (const auto &b : tx_) if (n_ < b.start + int64_t(b.len())) return "our transmitter is busy";
+	if (snd::id_call(cfg_.mycall).empty()) return "no call sign";
+	TxBurst tb;
+	tb.start = n_ + samples(0.05);
+	tb.audio = snd::make_cwid(cfg_.mycall, hz, 20);
+	for (auto &v : tb.audio) v *= 7000.0f;
+	tb.shifted = true;
+	sound_tx_end_ = tb.start + int64_t(tb.audio.size());
+	tx_push(std::move(tb));
+	log("[sound] TX CW ID " + snd::id_call(cfg_.mycall) + " at " + std::to_string(int(std::lround(hz))) + " Hz");
+	return "";
+}
+
 void P2Station::sound_poll()
 {
 	namespace snd = signum::sound;
@@ -70,8 +89,8 @@ void P2Station::sound_poll()
 	}
 	if (!cfg_.sound_rx || !standby() || link_up_ || gqtor_calling_ || sound_dec_.valid() || n_ < sound_next_) return;
 	const snd::Params p = sound_params();
-	const int64_t flen = snd::frame_len(p), step = flen / 4;
-	// Looks every quarter frame over a frame and a quarter (and 0.5 s): every whole frame is inside one of them.
+	const int64_t flen = snd::frame_len_max(p), step = snd::frame_len(p) / 4;   // the longest frame size (version 2), looked for every 8 s
+	// Looks every 8 s (a quarter of a version-1 frame) over the longest frame and 8.5 s: every whole frame is inside one.
 	const int64_t cnt = std::min<int64_t>(flen + step + samples(0.5), int64_t(kRing) - 1);
 	if (n_ < cnt) { sound_next_ = cnt; return; }                 // the first look holds the audio from the start
 	sound_next_ = n_ + step;

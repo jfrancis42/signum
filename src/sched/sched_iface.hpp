@@ -1,0 +1,1052 @@
+// sched_iface.hpp: the scheduler, the channel chart and the station positions, as the front end runs them
+// (docs/md/schedule.md, docs/md/position.md). Lives beside SyncIface: pump() on the audio loop's thread (never
+// blocks: the files are read and written on a worker thread, rigctld is asked on SchedRig's), handle() for the
+// WebSocket's sched_* / lqa_* / station_* messages, console() for the SCHED command.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+#pragma once
+
+#include "schedule.hpp"
+#include "rules.hpp"
+#include "lqa.hpp"
+#include "stations.hpp"
+#include "sched_rig.hpp"
+#include "../tnc_core.hpp"
+#include "../sync/sync_iface.hpp"
+#include "../util/json_mini.hpp"
+
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <ctime>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace signum {
+namespace sched {
+
+// ---- small file helpers (the worker's thread) ----
+inline bool read_file(const std::string &p, std::string &out, size_t max = 4 * 1024 * 1024)
+{
+	FILE *f = std::fopen(p.c_str(), "rb");
+	if (!f) return false;
+	out.clear();
+	char b[8192];
+	size_t n;
+	while ((n = std::fread(b, 1, sizeof b, f)) > 0) { out.append(b, n); if (out.size() > max) { std::fclose(f); return false; } }
+	std::fclose(f);
+	return true;
+}
+inline void mkpath(const std::string &p)
+{
+	for (size_t i = 1; i <= p.size(); i++)
+		if (i == p.size() || p[i] == '/') ::mkdir(p.substr(0, i).c_str(), 0700);
+}
+// written whole or not at all; the temporary name is one file sync never carries (.~hf-sync-*)
+inline bool write_file(const std::string &p, const std::string &text)
+{
+	const size_t sl = p.rfind('/');
+	const std::string dir = sl == std::string::npos ? "." : p.substr(0, sl);
+	mkpath(dir);
+	const std::string tmp = dir + "/.~hf-sync-sched-" + std::to_string(::getpid());
+	FILE *f = std::fopen(tmp.c_str(), "wb");
+	if (!f) return false;
+	const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+	if (std::fclose(f) != 0 || !ok) { ::unlink(tmp.c_str()); return false; }
+	return ::rename(tmp.c_str(), p.c_str()) == 0;
+}
+inline std::vector<std::string> list_dir(const std::string &d, bool dirs)
+{
+	std::vector<std::string> r;
+	DIR *dp = ::opendir(d.c_str());
+	if (!dp) return r;
+	while (dirent *e = ::readdir(dp)) {
+		const std::string n = e->d_name;
+		if (n.empty() || n[0] == '.') continue;
+		struct stat st{};
+		if (::stat((d + "/" + n).c_str(), &st) != 0) continue;
+		if (dirs ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode)) r.push_back(n);
+	}
+	::closedir(dp);
+	std::sort(r.begin(), r.end());
+	return r;
+}
+inline bool ends_with(const std::string &s, const std::string &x) { return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0; }
+
+// The worker: jobs run in order on its thread; what they hand back runs on the loop's (take()).
+class IoWorker {
+public:
+	~IoWorker() { stop(); }
+	void start() { run_ = true; th_ = std::thread([this] { loop(); }); }
+	void stop()
+	{
+		{ std::lock_guard<std::mutex> g(m_); if (!run_) return; run_ = false; }
+		cv_.notify_all();
+		if (th_.joinable()) th_.join();
+	}
+	// from the loop: staged, handed over when the lock is free (never waits)
+	void put(std::function<void()> f) { stage_.push_back(std::move(f)); flush(); }
+	void flush()
+	{
+		if (stage_.empty()) return;
+		std::unique_lock<std::mutex> g(m_, std::try_to_lock);
+		if (!g.owns_lock()) return;
+		for (auto &f : stage_) jobs_.push_back(std::move(f));
+		stage_.clear();
+		cv_.notify_all();
+	}
+	// from a job: something to run on the loop
+	void back(std::function<void()> f) { std::lock_guard<std::mutex> g(r_); res_.push_back(std::move(f)); }
+	void take(std::vector<std::function<void()>> &out)
+	{
+		std::unique_lock<std::mutex> g(r_, std::try_to_lock);
+		if (!g.owns_lock()) return;
+		for (auto &f : res_) out.push_back(std::move(f));
+		res_.clear();
+	}
+	// at the end (no loop any more): the jobs still queued, run here
+	void drain()
+	{
+		flush();
+		for (;;) {
+			std::function<void()> f;
+			{ std::lock_guard<std::mutex> g(m_); if (jobs_.empty()) break; f = std::move(jobs_.front()); jobs_.pop_front(); }
+			f();
+		}
+	}
+
+private:
+	std::thread th_;
+	std::mutex m_, r_;
+	std::condition_variable cv_;
+	bool run_ = false;
+	std::deque<std::function<void()>> jobs_;
+	std::vector<std::function<void()>> stage_, res_;
+	void loop()
+	{
+		std::unique_lock<std::mutex> g(m_);
+		for (;;) {
+			while (run_ && jobs_.empty()) cv_.wait(g);
+			if (!run_ && jobs_.empty()) return;
+			if (jobs_.empty()) continue;
+			auto f = std::move(jobs_.front());
+			jobs_.pop_front();
+			g.unlock();
+			f();
+			g.lock();
+		}
+	}
+};
+
+class SchedIface {
+public:
+	// set before start()
+	std::string state_root;               // $XDG_STATE_HOME/signum: schedule/, lqa/, positions.json
+	std::string rig_spec;                 // --sched-rig ("" = the core's rig_endpoint())
+	bool rules_us = true;                 // --rules us|none
+	int presence_min = 10;                // --sched-presence
+	bool start_off = false;               // --sched off
+	std::function<void(const std::string &stream_json)> on_event;   // the "sched" stream
+
+	~SchedIface() { stop(); }
+
+	bool start(Core &core, SyncIface &sync, std::string &err)
+	{
+		(void)err;
+		core_ = &core; sync_ = &sync;
+		mycall_ = upper(core.mycall());
+		sched_dir_ = state_root + "/schedule";
+		lqa_dir_ = state_root + "/lqa";
+		mkpath(sched_dir_); mkpath(lqa_dir_);
+		load_all();
+		if (start_off) on_ = false;
+		const std::string rs = rig_spec.empty() ? core.rig_endpoint() : rig_spec;
+		if (!rs.empty() && !rig_.set_endpoint(rs)) log("--sched-rig " + rs + ": not HOST:PORT; the scheduler cannot change frequency");
+		io_.start();
+		core.on_sounding([this](const std::string &j, const std::vector<std::string> &) { heard_sounding(j); });
+		core.set_sched_cmd([this](const std::string &a) { return console(a); });
+		last_t_ = now();
+		log(std::string("scheduler ") + (on_ ? "on" : "off") + ", active schedule " + (active_.empty() ? "none" : active_) + ", rules " + (rules_us ? "us" : "none") +
+		    ", rigctld " + (rig_.configured() ? rig_.endpoint() : std::string("none (no frequency changes)")));
+		return true;
+	}
+	void stop()
+	{
+		if (!core_) return;
+		save_chart(true);
+		io_.stop();
+		io_.drain();
+		rig_.stop();
+		core_ = nullptr;
+	}
+
+	// a sync event (SyncIface::on_event): after a session, look at what it brought
+	void on_sync_event(const std::string &kind, const std::string &json)
+	{
+		if (kind != "ended") return;
+		sync_ended_ = true;
+		jsonm::Value v;
+		if (jsonm::parse(json, v)) sync_error_ = v.str("error");
+		scan_t_ = 0;   // the received schedules and charts now
+	}
+
+	void pump()
+	{
+		if (!core_) return;
+		std::vector<std::function<void()>> done;
+		io_.take(done);
+		for (auto &f : done) f();
+		io_.flush();
+		SchedRig::Result rr;
+		while (rig_.take(rr)) rig_result(rr);
+		const double t = mono();
+		if (t - tick_t_ < 0.25) return;
+		tick_t_ = t;
+		const int64_t T = now();
+		link_sample(T);
+		tick(T);
+		if (T - scan_t_ >= 300 && !sync_->active()) { scan_t_ = T; scan_sync(); }
+		if (T - chart_save_t_ >= 60) { chart_save_t_ = T; save_chart(false); }
+		if (T - rig_read_t_ >= 60 && run_.phase == IDLE && standby_ok() && rig_.configured()) {   // the radio's frequency now (moved by hand?)
+			rig_read_t_ = T;
+			SchedRig::Job j; j.id = ++rig_id_; read_only_id_ = j.id;
+			rig_.put(j);
+		}
+		const std::string s = state_json();
+		if (s != last_state_) { last_state_ = s; emit("{\"type\":\"sched\",\"event\":\"state\",\"data\":" + s + "}"); }
+	}
+
+	// ---- the WebSocket (src/web/README.md "Schedule"): true if the type is ours; reply: the answer's JSON ----
+	bool handle(const std::string &type, const jsonm::Value &v, std::function<void(const std::string &)> reply, std::function<void(const std::string &, bool)> result)
+	{
+		if (type.compare(0, 6, "sched_") != 0 && type.compare(0, 4, "lqa_") != 0 && type.compare(0, 8, "station_") != 0 && type != "position_set") return false;
+		auto ok_or = [&](const std::string &why, const std::string &okt) { result(why.empty() ? okt : why, why.empty()); };
+		if (type == "sched_state") { reply("{\"type\":\"sched\",\"event\":\"state\",\"data\":" + state_json() + "}"); reply(list_msg()); return true; }
+		if (type == "sched_list") { reply(list_msg()); return true; }
+		if (type == "sched_get") {
+			auto it = mine_.find(v.str("id"));
+			if (it == mine_.end()) { result("no schedule " + v.str("id"), false); return true; }
+			reply("{\"type\":\"sched\",\"event\":\"schedule\",\"data\":{\"id\":" + jsonm::quote(it->first) + ",\"text\":" + jsonm::quote(to_json(it->second)) +
+			      ",\"findings\":" + findings_json(check(it->second, rules_us, params())) + "}}");
+			return true;
+		}
+		if (type == "sched_check") {
+			Schedule s; std::string why;
+			if (!from_json(v.str("text"), s, why)) { result(why, false); return true; }
+			const auto f = check(s, rules_us, params());
+			reply("{\"type\":\"sched\",\"event\":\"check\",\"data\":{\"findings\":" + findings_json(f) + "}}");
+			result(has_error(f) ? "refused: " + findings_text(f, true) : "no errors", !has_error(f));
+			return true;
+		}
+		if (type == "sched_put") { std::string id; const std::string why = put(v.str("text"), id); ok_or(why, "saved " + id); if (why.empty()) reply(list_msg()); return true; }
+		if (type == "sched_import") { std::string id; const std::string why = put(v.str("text"), id, true); ok_or(why, "imported " + id + " (not active)"); if (why.empty()) reply(list_msg()); return true; }
+		if (type == "sched_delete") { ok_or(remove(v.str("id")), "deleted " + v.str("id")); reply(list_msg()); return true; }
+		if (type == "sched_activate") { ok_or(activate(v.str("id")), v.str("id").empty() || v.str("id") == "-" ? "no active schedule" : "active: " + v.str("id")); return true; }
+		if (type == "sched_on") { set_on(bval(v, "on", true)); result(on_ ? "scheduler on" : "scheduler off", true); return true; }
+		if (type == "sched_present") { present(); result("presence confirmed for " + std::to_string(presence_min) + " min", true); return true; }
+		if (type == "sched_absent") { present_until_ = 0; log("presence withdrawn"); result("presence withdrawn", true); return true; }
+		if (type == "sched_enable") { ok_or(enable(v.str("id"), v.str("entry"), bval(v, "on", true)), "done"); reply(list_msg()); return true; }
+		if (type == "sched_run") { ok_or(run_now(v.str("entry")), "running " + v.str("entry")); return true; }
+		if (type == "sched_cancel") { ok_or(cancel(), "cancelled"); return true; }
+		if (type == "sched_export") { ok_or(export_to(v.str("id"), v.str("peer")), "written to " + upper(v.str("peer")) + "'s sync folder: it goes with the next sync"); return true; }
+		if (type == "sched_download") {
+			auto it = mine_.find(v.str("id"));
+			if (it == mine_.end()) { result("no schedule " + v.str("id"), false); return true; }
+			reply("{\"type\":\"sched\",\"event\":\"download\",\"data\":{\"name\":" + jsonm::quote(it->first + ".json") + ",\"text\":" + jsonm::quote(to_json(it->second)) + "}}");
+			return true;
+		}
+		if (type == "sched_received") { scan_t_ = 0; reply(list_msg()); return true; }
+		if (type == "sched_adopt") { ok_or(adopt(v.str("peer"), v.str("id"), true), "adopted " + v.str("id")); reply(list_msg()); return true; }
+		if (type == "sched_trust") {
+			const std::string k = upper(v.str("peer"));
+			if (k.empty()) { result("no peer", false); return true; }
+			if (bval(v, "on", true)) trust_.insert(k); else trust_.erase(k);
+			save_state();
+			result(std::string(bval(v, "on", true) ? "trusting " : "not trusting ") + k, true);
+			reply(list_msg());
+			return true;
+		}
+		if (type == "sched_history") { reply("{\"type\":\"sched\",\"event\":\"history\",\"data\":" + history_json() + "}"); return true; }
+		if (type == "lqa_get") {
+			const std::string st = upper(v.str("station"));
+			const Chart *c = st.empty() || st == mycall_ ? &chart_ : nullptr;
+			if (!c) { auto it = others_.find(st); if (it != others_.end()) c = &it->second; }
+			if (!c) { result("no chart from " + st, false); return true; }
+			reply("{\"type\":\"sched\",\"event\":\"lqa\",\"data\":{\"station\":" + jsonm::quote(c->station) + ",\"stations\":" + chart_list() + ",\"chart\":" + c->json() + "}}");
+			return true;
+		}
+		if (type == "station_list") { reply(stations_msg()); return true; }
+		if (type == "station_set") {
+			const std::string why = st_.set_manual(v.str("call"), v.str("at"), v.str("label"));
+			if (why.empty()) save_positions();
+			ok_or(why, "saved");
+			if (why.empty()) { emit(stations_msg()); core_->notify("station", {upper(v.str("call")), v.str("at"), v.str("label")}); }
+			return true;
+		}
+		if (type == "station_prefer") { st_.prefer_sent = bval(v, "sent", true); save_positions(); result(st_.prefer_sent ? "a station's own position wins" : "the position typed here wins", true); emit(stations_msg()); return true; }
+		if (type == "position_set") {
+			const std::string why = core_->position_set(v.str("key"), v.str("value"));
+			ok_or(why, "done");
+			if (why.empty()) { core_->startup_set(v.str("key") == "precision" ? "position-precision" : "position", v.str("value")); emit(stations_msg()); }
+			return true;
+		}
+		result("unknown " + type, false);
+		return true;
+	}
+
+	// ---- the console's SCHED command ----
+	std::string console(const std::string &arg0)
+	{
+		std::string arg = arg0;
+		while (!arg.empty() && arg.back() == ' ') arg.pop_back();
+		const size_t sp = arg.find(' ');
+		const std::string verb = upper(arg.substr(0, sp)), rest = sp == std::string::npos ? std::string() : arg.substr(sp + 1);
+		auto out = [](const std::string &s) { return "*** SCHED: " + s + "\r\n"; };
+		if (verb.empty()) {
+			int which = -1;
+			const Schedule *a = active();
+			const int64_t nx = a && on_ ? next_due(*a, now(), which) : -1;
+			std::string s = std::string(on_ ? "ON" : "OFF") + ", active " + (active_.empty() ? "none" : active_) + ", rules " + (rules_us ? "us" : "none");
+			if (nx > 0 && which >= 0) s += ", next " + a->entries[size_t(which)].id + " (" + action_name(a->entries[size_t(which)].action) + ") at " + fmt_utc(nx);
+			s += ", presence " + (present_now() ? "until " + fmt_utc(present_until_) : std::string("not confirmed"));
+			if (cur_khz_ > 0) s += ", scheduled " + khz_text(cur_khz_) + " kHz";
+			if (run_.phase != IDLE) s += ", running " + run_.e.id;
+			return out(s);
+		}
+		if (verb == "ON" || verb == "OFF") { set_on(verb == "ON"); return out(on_ ? "ON" : "OFF"); }
+		if (verb == "PRESENT") { present(); return out("presence confirmed until " + fmt_utc(present_until_)); }
+		if (verb == "LIST") {
+			std::string s;
+			for (const auto &kv : mine_) s += "*** SCHED: " + kv.first + " rev " + std::to_string(kv.second.rev) + ", " + std::to_string(kv.second.entries.size()) + " entries" + (kv.first == active_ ? " (active)" : "") + "\r\n";
+			for (const auto &r : recv_) s += "*** SCHED: received from " + r.peer + ": " + r.s.id() + " rev " + std::to_string(r.s.rev) + (has_error(r.f) ? " (refused by the rule check)" : "") + "\r\n";
+			return s.empty() ? out("no schedules") : s;
+		}
+		if (verb == "USE") { const std::string why = activate(rest); return out(why.empty() ? "active: " + (active_.empty() ? std::string("none") : active_) : why); }
+		if (verb == "RUN") { const std::string why = run_now(rest); return out(why.empty() ? "running " + rest : why); }
+		if (verb == "ADOPT") {   // SCHED ADOPT PEER ID
+			const size_t s2 = rest.find(' ');
+			const std::string why = s2 == std::string::npos ? std::string("SCHED ADOPT PEER ID") : adopt(rest.substr(0, s2), rest.substr(s2 + 1), true);
+			return out(why.empty() ? "adopted " + rest.substr(s2 + 1) : why);
+		}
+		if (verb == "EXPORT") {   // SCHED EXPORT ID PEER
+			const size_t s2 = rest.find(' ');
+			const std::string why = s2 == std::string::npos ? std::string("SCHED EXPORT ID PEER") : export_to(rest.substr(0, s2), rest.substr(s2 + 1));
+			return out(why.empty() ? "exported: it goes with the next sync" : why);
+		}
+		return "*** SCHED: SCHED, SCHED ON|OFF, SCHED PRESENT, SCHED LIST, SCHED USE ID|-, SCHED RUN ENTRY, SCHED ADOPT PEER ID, SCHED EXPORT ID PEER\r\n";
+	}
+
+	std::string state_json() const
+	{
+		const Schedule *a = active();
+		int which = -1;
+		const int64_t T = now();
+		const int64_t nx = a && on_ ? next_due(*a, T, which) : -1;
+		std::string j = "{\"on\":" + std::string(on_ ? "true" : "false") + ",\"active\":" + jsonm::quote(active_) + ",\"rules\":\"" + (rules_us ? "us" : "none") +
+		                "\",\"rig\":" + jsonm::quote(rig_.endpoint()) + ",\"present_until\":" + std::to_string((long long)(present_now() ? present_until_ : 0)) +
+		                ",\"presence_min\":" + std::to_string(presence_min) + ",\"mycall\":" + jsonm::quote(mycall_);
+		char b[96];
+		std::snprintf(b, sizeof b, ",\"scheduled_khz\":%.3f,\"radio_khz\":%.3f", cur_khz_, radio_khz_);
+		j += b;
+		if (nx > 0 && which >= 0) {
+			const Entry &e = a->entries[size_t(which)];
+			j += ",\"next\":{\"entry\":" + jsonm::quote(e.id) + ",\"action\":\"" + action_name(e.action) + "\",\"t\":" + std::to_string((long long)nx) + ",\"khz\":" + num_text(e.khz) + "}";
+		} else j += ",\"next\":null";
+		j += ",\"running\":";
+		if (run_.phase == IDLE) j += "null";
+		else j += "{\"entry\":" + jsonm::quote(run_.e.id) + ",\"action\":\"" + action_name(run_.e.action) + "\",\"phase\":\"" + phase_name(run_.phase) + "\",\"by_hand\":" + (run_.by_hand ? "true" : "false") + "}";
+		j += ",\"waiting\":" + std::to_string(pending_.size());
+		return j + "}";
+	}
+
+	// ---- the model (also for the tests) ----
+	const Chart &chart() const { return chart_; }
+	Chart &chart_mut() { return chart_; }
+	StationParams params() const
+	{
+		StationParams p;
+		if (core_) { p.sound_hz = core_->sound_hz(); core_->tune_params(p.tune_hz, p.tune_method); p.answering = core_->answering(); }
+		return p;
+	}
+
+private:
+	enum Phase { IDLE, RIG, TUNE, CWID, ACTION, SOUNDING, SYNCING, RETRY_RIG, RETURN_RIG };
+	static const char *phase_name(Phase p)
+	{
+		static const char *const n[] = {"idle", "frequency", "tune", "cw-id", "action", "sounding", "sync", "frequency (also current)", "frequency (back)"};
+		return n[int(p)];
+	}
+	struct Pending { Entry e; int64_t due = 0; bool by_hand = false; bool waited = false; };
+	struct Run {
+		Phase phase = IDLE;
+		Entry e;
+		bool by_hand = false;
+		int64_t due = 0;
+		double t0 = 0;                    // this phase's start (mono)
+		double target_khz = 0;
+		std::string tx_refused, rule;     // the transmission refused (the frequency still changes)
+		bool excursion = false, retried = false, connected = false, keyed = false, placed = false;
+		double return_khz = 0;
+		long rig_job = 0;
+		std::string result, text;         // set when the action is done (before a return QSY)
+	};
+	struct Received { std::string peer, path; Schedule s; std::vector<Finding> f; };
+
+	Core *core_ = nullptr;
+	SyncIface *sync_ = nullptr;
+	IoWorker io_;
+	SchedRig rig_;
+	std::string mycall_, sched_dir_, lqa_dir_;
+	std::map<std::string, Schedule> mine_;
+	std::vector<Received> recv_;
+	std::set<std::string> trust_;
+	std::string active_;
+	bool on_ = false;
+	int64_t present_until_ = 0;
+	int64_t last_t_ = 0, scan_t_ = 0, chart_save_t_ = 0, rig_read_t_ = 0;
+	double tick_t_ = 0;
+	double cur_khz_ = 0, radio_khz_ = 0;
+	long rig_id_ = 0, read_only_id_ = 0;
+	std::deque<Pending> pending_;
+	Run run_;
+	bool sync_ended_ = false;
+	std::string sync_error_;
+	Chart chart_;
+	std::map<std::string, Chart> others_;   // the other stations' charts (by station)
+	bool chart_dirty_ = false;
+	Stations st_;
+	std::deque<std::string> hist_;
+	std::string last_state_;
+	// a link's S/N (the chart's "link" samples)
+	std::string link_peer_;
+	double link_sum_ = 0;
+	int link_n_ = 0;
+
+	static int64_t now() { return int64_t(std::time(nullptr)); }
+	static double mono() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+	static bool bval(const jsonm::Value &v, const char *k, bool def)
+	{
+		const jsonm::Value *x = v.get(k);
+		if (!x) return def;
+		return x->kind == jsonm::Value::BOOL ? x->b : x->kind == jsonm::Value::NUM ? x->n != 0 : def;
+	}
+	void emit(const std::string &j) { if (on_event) on_event(j); }
+	void log(const std::string &s) { if (core_) core_->log("[sched] " + s + "\n"); }
+	bool present_now() const { return present_until_ > now(); }
+	const Schedule *active() const { auto it = mine_.find(active_); return it == mine_.end() ? nullptr : &it->second; }
+	bool standby_ok() const
+	{
+		const Core::LinkState L = core_->link_state();
+		return L.state == Core::LinkState::STANDBY && !L.transmitting && core_->quiet() && !sync_->active();
+	}
+
+	// ---- the files ----
+	std::string sched_path(const std::string &id) const { return sched_dir_ + "/" + id + ".json"; }
+	void load_all()
+	{
+		for (const auto &n : list_dir(sched_dir_, false)) {
+			if (!ends_with(n, ".json") || n == "state.json") continue;
+			std::string text, why;
+			Schedule s;
+			if (!read_file(sched_dir_ + "/" + n, text) || !from_json(text, s, why)) { log("not loaded: " + n + ": " + why); continue; }
+			mine_[s.id()] = s;
+		}
+		std::string text;
+		jsonm::Value v;
+		if (read_file(sched_dir_ + "/state.json", text) && jsonm::parse(text, v) && v.kind == jsonm::Value::OBJ) {
+			on_ = bval(v, "on", false);
+			const std::string a = v.str("active");
+			if (const jsonm::Value *t = v.get("trust")) if (t->kind == jsonm::Value::ARR) for (const auto &x : t->a) if (x.kind == jsonm::Value::STR) trust_.insert(upper(x.s));
+			cur_khz_ = v.num("scheduled_khz", 0);
+			if (!a.empty() && mine_.count(a)) {
+				const auto f = check(mine_[a], rules_us, params());
+				if (has_error(f)) { log("the saved active schedule " + a + " is refused by the rule check: " + findings_text(f, true)); on_ = false; }
+				else active_ = a;
+			}
+		}
+		for (const auto &n : list_dir(lqa_dir_, false)) {
+			if (!ends_with(n, ".json")) continue;
+			std::string t2, why;
+			Chart c;
+			if (!read_file(lqa_dir_ + "/" + n, t2) || !Chart::from_json(t2, c, why)) continue;
+			if (c.station == mycall_) chart_ = c; else others_[c.station] = c;
+		}
+		chart_.station = mycall_;
+		if (read_file(state_root + "/positions.json", text)) { std::string why; Stations s; if (Stations::from_file(text, s, why)) st_ = s; }
+	}
+	void save_state()
+	{
+		std::string j = "{\"on\":" + std::string(on_ ? "true" : "false") + ",\"active\":" + jsonm::quote(active_) + ",\"scheduled_khz\":" + num_text(cur_khz_) + ",\"trust\":[";
+		bool first = true;
+		for (const auto &t : trust_) { j += std::string(first ? "" : ",") + jsonm::quote(t); first = false; }
+		j += "]}\n";
+		const std::string p = sched_dir_ + "/state.json";
+		io_.put([p, j]() { write_file(p, j); });
+	}
+	void save_schedule(const Schedule &s)
+	{
+		const std::string p = sched_path(s.id()), t = to_json(s);
+		io_.put([p, t]() { write_file(p, t); });
+	}
+	void save_chart(bool now_too)
+	{
+		if (!chart_dirty_) return;
+		chart_dirty_ = false;
+		const std::string p = lqa_dir_ + "/" + mycall_ + ".json", t = chart_.json();
+		if (now_too && !core_) { write_file(p, t); return; }
+		io_.put([p, t]() { write_file(p, t); });
+	}
+	void save_positions()
+	{
+		const std::string p = state_root + "/positions.json", t = st_.file_json();
+		io_.put([p, t]() { write_file(p, t); });
+	}
+
+	// ---- the schedules ----
+	std::string put(const std::string &text, std::string &id, bool import = false)
+	{
+		Schedule s;
+		std::string why;
+		if (!from_json(text, s, why)) return why;
+		s.owner = upper(s.owner);
+		id = s.id();
+		auto it = mine_.find(id);
+		if (it != mine_.end() && !import) s.rev = std::max(s.rev, it->second.rev + 1);
+		if (it != mine_.end() && import && s.rev < it->second.rev) return "an older revision (" + std::to_string(s.rev) + ") than the one held (" + std::to_string(it->second.rev) + ")";
+		s.updated = now();
+		const auto f = check(s, rules_us, params());
+		if (id == active_ && has_error(f)) return "refused (it is the active schedule): " + findings_text(f, true);
+		mine_[id] = s;
+		save_schedule(s);
+		log(std::string(import ? "imported " : "saved ") + id + " rev " + std::to_string(s.rev) + (f.empty() ? "" : ": " + findings_text(f, false)));
+		return "";
+	}
+	std::string remove(const std::string &id)
+	{
+		if (!mine_.count(id)) return "no schedule " + id;
+		if (id == active_) { active_.clear(); save_state(); }
+		mine_.erase(id);
+		const std::string p = sched_path(id);
+		io_.put([p]() { ::unlink(p.c_str()); });
+		log("deleted " + id);
+		return "";
+	}
+	std::string activate(const std::string &id)
+	{
+		if (id.empty() || id == "-") { active_.clear(); pending_.clear(); save_state(); log("no active schedule"); return ""; }
+		auto it = mine_.find(id);
+		if (it == mine_.end()) return "no schedule " + id;
+		const auto f = check(it->second, rules_us, params());
+		if (has_error(f)) return "refused: " + findings_text(f, true);
+		active_ = id;
+		pending_.clear();
+		last_t_ = now();
+		save_state();
+		log("active: " + id + (f.empty() ? "" : " (" + findings_text(f, false) + ")"));
+		return "";
+	}
+	void set_on(bool on)
+	{
+		if (on && !on_) last_t_ = now();   // from now: nothing due while it was off runs late
+		on_ = on;
+		if (!on) pending_.clear();
+		save_state();
+		log(on ? "on" : "off");
+		core_->notify("schedule", {"-", on ? "on" : "off", "0", "ok"});
+	}
+	void present()
+	{
+		present_until_ = now() + int64_t(presence_min) * 60;
+		log("operator presence confirmed until " + fmt_utc(present_until_));
+	}
+	std::string enable(const std::string &id, const std::string &eid, bool on)
+	{
+		auto it = mine_.find(id);
+		if (it == mine_.end()) return "no schedule " + id;
+		Schedule s = it->second;
+		bool found = false;
+		for (auto &e : s.entries) if (e.id == eid) { e.on = on; found = true; }
+		if (!found) return "no entry " + eid;
+		s.rev++;
+		s.updated = now();
+		if (id == active_) { const auto f = check(s, rules_us, params()); if (has_error(f)) return "refused: " + findings_text(f, true); }
+		it->second = s;
+		save_schedule(s);
+		return "";
+	}
+	std::string run_now(const std::string &eid)
+	{
+		const Schedule *a = active();
+		if (!a) return "no active schedule";
+		const Entry *e = a->find(eid);
+		if (!e) return "no entry " + eid + " in " + active_;
+		if (run_.phase != IDLE) return "busy: " + run_.e.id + " is running";
+		Pending p; p.e = *e; p.due = now(); p.by_hand = true;
+		pending_.push_front(p);
+		return "";
+	}
+	std::string cancel()
+	{
+		pending_.clear();
+		if (run_.phase == IDLE) return "";
+		if (run_.phase == SYNCING) sync_->stop_sync();
+		finish("cancelled", "by the operator");
+		return "";
+	}
+	std::string export_to(const std::string &id, const std::string &peer_in)
+	{
+		auto it = mine_.find(id);
+		if (it == mine_.end()) return "no schedule " + id;
+		const std::string peer = upper(peer_in);
+		if (!call_ok(peer)) return "not a call sign: " + peer_in;
+		if (sync_->root.empty()) return "no sync folder";
+		const std::string p = sync_->root + "/" + peer + "/.signum/schedule/" + id + ".json", t = to_json(it->second);
+		io_.put([p, t]() { write_file(p, t); });
+		log("exported " + id + " rev " + std::to_string(it->second.rev) + " to " + peer);
+		return "";
+	}
+	std::string adopt(const std::string &peer_in, const std::string &id, bool by_hand)
+	{
+		const std::string peer = upper(peer_in);
+		for (const auto &r : recv_) {
+			if (r.peer != peer || r.s.id() != id) continue;
+			if (has_error(r.f)) return "refused: " + findings_text(r.f, true);
+			auto it = mine_.find(id);
+			if (it != mine_.end() && it->second.rev > r.s.rev) return "ours is newer (rev " + std::to_string(it->second.rev) + ")";
+			Schedule s = r.s;
+			mine_[id] = s;
+			save_schedule(s);
+			log(std::string(by_hand ? "adopted " : "adopted (trusted) ") + id + " rev " + std::to_string(s.rev) + " from " + peer);
+			core_->notify("schedule", {"-", "adopt", "0", id});
+			if (by_hand || id == active_) return activate(id);
+			return "";
+		}
+		return "no received schedule " + id + " from " + peer;
+	}
+
+	// ---- received schedules and charts (the sync folders) ----
+	void scan_sync()
+	{
+		const std::string root = sync_->root, me = mycall_;
+		if (root.empty()) return;
+		// what we hand the peers: our chart and the newest of every other we hold
+		std::vector<std::pair<std::string, std::string>> charts;
+		charts.push_back({mycall_, chart_.json()});
+		for (const auto &kv : others_) charts.push_back({kv.first, kv.second.json()});
+		IoWorker *io = &io_;
+		io_.put([this, io, root, me, charts]() {
+			struct Found { std::string peer, path, text; };
+			auto out = std::make_shared<std::vector<Found>>();
+			auto lq = std::make_shared<std::vector<std::string>>();
+			for (const auto &peer : list_dir(root, true)) {
+				const std::string sd = root + "/" + peer + "/.signum/schedule";
+				for (const auto &n : list_dir(sd, false)) {
+					if (!ends_with(n, ".json")) continue;
+					std::string t;
+					if (read_file(sd + "/" + n, t, 256 * 1024)) out->push_back({peer, sd + "/" + n, t});
+				}
+				const std::string ld = root + "/" + peer + "/.signum/lqa";
+				std::set<std::string> canon;
+				for (const auto &n : list_dir(ld, false)) {
+					if (!ends_with(n, ".json")) continue;
+					std::string t;
+					if (!read_file(ld + "/" + n, t)) continue;
+					lq->push_back(t);
+					bool c = false;
+					for (const auto &ch : charts) if (n == ch.first + ".json") c = true;
+					if (!c && n.find(" (") != std::string::npos) ::unlink((ld + "/" + n).c_str());   // a conflicted copy: its content is kept (newest wins)
+				}
+				for (const auto &ch : charts) {   // ours and those we hold, where the copy there differs
+					std::string have;
+					const std::string p = ld + "/" + ch.first + ".json";
+					if (read_file(p, have) && have == ch.second) continue;
+					Chart in, mine;
+					std::string why;
+					if (!have.empty() && Chart::from_json(have, in, why) && Chart::from_json(ch.second, mine, why) && in.updated >= mine.updated) continue;
+					write_file(p, ch.second);
+				}
+			}
+			io->back([this, out, lq]() {
+				recv_.clear();
+				for (const auto &f : *out) {
+					Received r;
+					std::string why;
+					r.peer = upper(f.peer); r.path = f.path;
+					if (!from_json(f.text, r.s, why)) { log("received " + f.path + ": " + why); continue; }
+					if (upper(r.s.owner) == mycall_) continue;   // ours, exported
+					r.f = check(r.s, rules_us, params());
+					recv_.push_back(r);
+				}
+				for (const auto &t : *lq) {
+					Chart c;
+					std::string why;
+					if (!Chart::from_json(t, c, why) || c.station == mycall_) continue;
+					auto it = others_.find(c.station);
+					if (it == others_.end() || newer(c, it->second)) {
+						others_[c.station] = c;
+						const std::string p = lqa_dir_ + "/" + c.station + ".json";
+						io_.put([p, t]() { write_file(p, t); });
+					}
+				}
+				trust_pass();
+				emit(list_msg());
+			});
+		});
+	}
+	// trusted peers: a newer revision of their own schedule is adopted (after the rule check)
+	void trust_pass()
+	{
+		for (const auto &r : recv_) {
+			const std::string base = r.peer.substr(0, r.peer.find('-')), owner = upper(r.s.owner), obase = owner.substr(0, owner.find('-'));
+			if (obase != base) continue;   // only the peer's own
+			if (!trust_.count(r.peer) && !trust_.count(r.peer + "/" + r.s.name)) continue;
+			auto it = mine_.find(r.s.id());
+			if (it != mine_.end() && it->second.rev >= r.s.rev) continue;
+			if (has_error(r.f)) { log("trusted " + r.s.id() + " rev " + std::to_string(r.s.rev) + " not adopted: " + findings_text(r.f, true)); continue; }
+			adopt(r.peer, r.s.id(), false);
+		}
+	}
+
+	// ---- the chart ----
+	void heard_sounding(const std::string &j)
+	{
+		jsonm::Value v;
+		if (!jsonm::parse(j, v) || v.kind != jsonm::Value::OBJ) return;
+		const std::string from = upper(v.str("call"));
+		if (!call_ok(from)) return;
+		const int64_t t = int64_t(v.num("t", double(now())));
+		chart_.add(from, radio_khz_, upper(v.str("channel")), t, v.num("snr_db"), v.num("offset_hz"), "sound");
+		chart_dirty_ = true;
+		const bool had = st_.heard.count(from) != 0;
+		const std::string before = had ? Stations::place_json(st_.heard[from].at) : "";
+		st_.heard_sounding(v, t);
+		if (st_.heard.count(from)) {
+			const std::string after = Stations::place_json(st_.heard[from].at);
+			if (after != before) { save_positions(); core_->notify("station", {from, num_text(st_.heard[from].at.lat) + "," + num_text(st_.heard[from].at.lon), st_.heard[from].at.prec}); }
+		}
+		emit("{\"type\":\"sched\",\"event\":\"heard\",\"data\":{\"call\":" + jsonm::quote(from) + ",\"khz\":" + num_text(radio_khz_) + "}}");
+		emit(stations_msg());
+	}
+	void link_sample(int64_t T)
+	{
+		const Core::LinkState L = core_->link_state();
+		if (L.state == Core::LinkState::CONNECTED) {
+			if (!L.remote.empty()) link_peer_ = upper(L.remote);
+			if (L.snr_valid) { link_sum_ += L.snr_db; link_n_++; }
+			return;
+		}
+		if (L.state == Core::LinkState::STANDBY && link_n_ > 0 && call_ok(link_peer_)) {
+			const double m = link_sum_ / link_n_;
+			chart_.add(link_peer_, radio_khz_, run_.phase != IDLE ? run_.e.chan : std::string(), T, m, 0, "link");
+			chart_dirty_ = true;
+			char b[32];
+			std::snprintf(b, sizeof b, "%.1f", m);
+			log("chart: link with " + link_peer_ + " at " + khz_text(radio_khz_) + " kHz, mean S/N " + b + " dB (" + std::to_string(link_n_) + " samples)");
+		}
+		if (L.state == Core::LinkState::STANDBY) { link_sum_ = 0; link_n_ = 0; link_peer_.clear(); }
+	}
+
+	// ---- the timetable ----
+	void tick(int64_t T)
+	{
+		if (T < last_t_) last_t_ = T;   // the clock went back
+		const Schedule *a = active();
+		if (on_ && a && T > last_t_) {
+			std::vector<Pending> add;
+			for (const auto &e : a->entries) {
+				if (!e.on) continue;
+				for (int64_t d : e.due(last_t_, T)) { Pending p; p.e = e; p.due = d; add.push_back(p); }
+			}
+			std::stable_sort(add.begin(), add.end(), [](const Pending &x, const Pending &y) { return x.due < y.due; });
+			for (auto &p : add) pending_.push_back(p);
+		}
+		if (T > last_t_) last_t_ = T;
+		if (run_.phase != IDLE) { advance(T); return; }
+		while (!pending_.empty()) {
+			Pending &p = pending_.front();
+			const int64_t late = T - p.due;
+			if (!p.by_hand && late > int64_t(p.e.grace_min) * 60) {
+				event(p.e, p.e.khz, p.waited ? "skipped" : "missed", p.waited ? "the station stayed busy past the grace (" + std::to_string(p.e.grace_min) + " min)" : "due at " + fmt_utc(p.due) + ", " + std::to_string(late) + " s ago (the computer was off or asleep, or the clock moved)");
+				pending_.pop_front();
+				continue;
+			}
+			if (!standby_ok()) {
+				if (!p.waited) { p.waited = true; event(p.e, p.e.khz, "waiting", "a link, a transmission or a sync is in progress"); }
+				return;
+			}
+			Pending q = p;
+			pending_.pop_front();
+			begin(q, T);
+			return;
+		}
+	}
+	void begin(const Pending &p, int64_t T)
+	{
+		run_ = Run{};
+		run_.e = p.e; run_.by_hand = p.by_hand; run_.due = p.due;
+		const Entry &e = run_.e;
+		run_.excursion = e.action == Action::SYNC && e.khz > 0;
+		run_.return_khz = cur_khz_;
+		run_.target_khz = e.khz > 0 ? e.khz : (cur_khz_ > 0 ? cur_khz_ : radio_khz_);
+		log("running " + e.id + " (" + action_name(e.action) + (e.khz > 0 ? " at " + khz_text(e.khz) + " kHz" : " on the current frequency") + (p.by_hand ? ", by hand" : "") +
+		    (p.due < T - 1 ? ", due " + fmt_utc(p.due) : "") + ")");
+		pre_check(run_.target_khz);
+		if (e.khz > 0) {
+			if (!rig_.configured()) { finish("failed", "no rigctld to change frequency through (--rig-freq, --ptt rig:, --own-rigctld or --sched-rig)"); return; }
+			rig_job(e.khz, RIG);
+			return;
+		}
+		after_rig();
+	}
+	void pre_check(double khz)
+	{
+		std::string rule;
+		const std::string why = check_now(run_.e, khz, rules_us, present_now(), run_.by_hand, params(), rule);
+		if (!why.empty() && run_.tx_refused.empty()) { run_.tx_refused = why; run_.rule = rule; }
+	}
+	void rig_job(double khz, Phase ph)
+	{
+		SchedRig::Job j;
+		j.id = ++rig_id_;
+		j.hz = khz * 1000.0;
+		const Entry &e = run_.e;
+		const bool back = ph == RETURN_RIG;
+		const std::string mode = back ? std::string() : e.mode;
+		const int power = back ? 0 : e.power;
+		if (!core_->rig_hold_override(mode, power)) {   // no --rig-mode/--rig-power hold runs: set them here
+			const size_t c = mode.find(':');
+			j.mode = mode.substr(0, c);
+			j.passband = c == std::string::npos ? 0 : std::atoi(mode.c_str() + c + 1);
+			j.power_pct = power;
+		}
+		run_.rig_job = j.id;
+		run_.phase = ph;
+		run_.t0 = mono();
+		pending_job_ = j;
+		if (!rig_.put(j)) run_.rig_job = -1;   // the lock was busy: tried again by advance()
+	}
+	SchedRig::Job pending_job_;
+	void rig_result(const SchedRig::Result &r)
+	{
+		if (r.id == read_only_id_) {
+			if (r.ok) radio_khz_ = r.hz / 1000.0;
+			return;
+		}
+		if (run_.phase == IDLE || r.id != run_.rig_job) return;
+		if (!r.ok) {
+			const Phase ph = run_.phase;
+			if (ph == RETURN_RIG) { log("the return to " + khz_text(run_.return_khz) + " kHz failed: " + r.text); finish(run_.result, run_.text); return; }
+			finish("failed", "frequency change: " + r.text);
+			return;
+		}
+		radio_khz_ = r.hz / 1000.0;
+		if (!r.text.empty()) log("rigctld: " + r.text);
+		const Phase ph = run_.phase;
+		if (ph == RETURN_RIG) { finish(run_.result, run_.text); return; }
+		if (ph == RIG && !run_.excursion) { cur_khz_ = run_.e.khz; save_state(); }
+		pre_check(radio_khz_);   // against the frequency the radio is actually on
+		if (ph == RETRY_RIG) { start_sync(); return; }
+		after_rig();
+	}
+	void after_rig()
+	{
+		const Entry &e = run_.e;
+		if (e.tune) {
+			if (!run_.tx_refused.empty()) log("tune not sent: " + run_.tx_refused + (run_.rule.empty() ? "" : " [" + run_.rule + "]"));
+			else {
+				const std::string why = core_->tune_now(0);
+				if (why.empty()) { run_.phase = TUNE; run_.t0 = mono(); run_.keyed = false; return; }
+				log("tune not started: " + why);
+			}
+		}
+		action();
+	}
+	void action()
+	{
+		const Entry &e = run_.e;
+		run_.phase = ACTION;
+		run_.t0 = mono();
+		if (e.action == Action::QSY) { finish("ok", "on " + khz_text(radio_khz_) + " kHz"); return; }
+		if (e.action == Action::LISTEN) {
+			core_->set_sound_rx(true);
+			finish("ok", "on " + khz_text(radio_khz_) + " kHz, decoding soundings (SOUNDRx on)");
+			return;
+		}
+		if (!run_.tx_refused.empty()) { finish("refused", run_.tx_refused + (run_.rule.empty() ? "" : " [" + run_.rule + "]")); return; }
+		if (e.action == Action::SOUND) { try_sound(); return; }
+		start_sync();
+	}
+	void try_sound()
+	{
+		const std::string why = core_->sound_now(run_.e.chan);
+		if (why.empty()) { run_.phase = SOUNDING; run_.t0 = mono(); run_.keyed = false; return; }
+		if (why.find("busy") != std::string::npos && mono() - run_.t0 < 60) return;   // tried again (advance)
+		finish("failed", "sounding: " + why);
+	}
+	void start_sync()
+	{
+		run_.phase = SYNCING;
+		run_.t0 = mono();
+		run_.connected = false;
+		sync_ended_ = false;
+		sync_error_.clear();
+		run_.placed = false;
+		scan_sync();   // our chart (and those we hold) into the peer's folder before the call: the call after it
+		IoWorker *io = &io_;
+		const std::string eid = run_.e.id;
+		io_.put([this, io, eid]() {
+			io->back([this, eid]() {
+				if (run_.phase != SYNCING || run_.e.id != eid || run_.placed) return;
+				run_.placed = true;
+				run_.t0 = mono();
+				const std::string why = sync_->call(run_.e.peer);
+				if (!why.empty()) done_sync(false, "sync: " + why);
+			});
+		});
+	}
+	void done_sync(bool ok, const std::string &text)
+	{
+		if (!ok && !run_.connected && run_.e.also_current && run_.excursion && !run_.retried && run_.return_khz > 0) {
+			run_.retried = true;
+			log(run_.e.id + ": no link at " + khz_text(run_.e.khz) + " kHz; calling again on the current scheduled frequency " + khz_text(run_.return_khz) + " kHz");
+			run_.excursion = false;   // already going back
+			run_.tx_refused.clear();
+			pre_check(run_.return_khz);
+			if (!run_.tx_refused.empty()) { finish("refused", run_.tx_refused); return; }
+			rig_job(run_.return_khz, RETRY_RIG);
+			return;
+		}
+		end_with(ok ? "ok" : "failed", text);
+	}
+	// the action's result; back to the current scheduled frequency first after an excursion
+	void end_with(const std::string &result, const std::string &text)
+	{
+		if (run_.excursion && run_.return_khz > 0 && rig_.configured()) {
+			run_.result = result; run_.text = text;
+			rig_job(run_.return_khz, RETURN_RIG);
+			return;
+		}
+		finish(result, text);
+	}
+	void advance(int64_t T)
+	{
+		(void)T;
+		const double el = mono() - run_.t0;
+		const Core::LinkState L = core_->link_state();
+		if (run_.rig_job == -1 && (run_.phase == RIG || run_.phase == RETRY_RIG || run_.phase == RETURN_RIG)) { if (rig_.put(pending_job_)) run_.rig_job = pending_job_.id; return; }
+		switch (run_.phase) {
+		case RIG: case RETRY_RIG: case RETURN_RIG:
+			if (el > 30) { if (run_.phase == RETURN_RIG) finish(run_.result, run_.text + "; no answer from rigctld for the return"); else finish("failed", "no answer from rigctld in 30 s"); }
+			return;
+		case TUNE:
+			if (!core_->quiet()) { run_.keyed = true; if (el > 90) finish("failed", "the tune did not end"); return; }
+			if (!run_.keyed && el < 2) return;
+			// a tune not followed by a transmission of ours: the CW ID (97.119)
+			if (run_.e.action == Action::QSY || run_.e.action == Action::LISTEN || !run_.tx_refused.empty()) {
+				const std::string why = core_->cw_id();
+				if (!why.empty()) log("CW ID after the tune not sent: " + why);
+				else { run_.phase = CWID; run_.t0 = mono(); run_.keyed = false; return; }
+			}
+			action();
+			return;
+		case CWID:
+			if (!core_->quiet() || L.transmitting) { run_.keyed = true; if (el > 60) action(); return; }
+			if (!run_.keyed && el < 2) return;
+			action();
+			return;
+		case ACTION:
+			if (run_.e.action == Action::SOUND) try_sound();
+			return;
+		case SOUNDING:
+			if (L.transmitting || !core_->quiet()) { run_.keyed = true; if (el > 120) finish("failed", "the sounding did not end"); return; }
+			if (!run_.keyed && el < 3) return;
+			end_with("ok", "sounding sent at " + khz_text(radio_khz_) + " kHz" + (run_.e.chan.empty() ? "" : ", channel " + run_.e.chan));
+			return;
+		case SYNCING:
+			if (!run_.placed) { if (el > 30) done_sync(false, "the sync call was not placed (the files did not get ready)"); return; }
+			if (L.state == Core::LinkState::CONNECTED) run_.connected = true;
+			if (sync_->active() || L.state != Core::LinkState::STANDBY) { if (el > 3 * 3600) { sync_->stop_sync(); done_sync(false, "the sync ran 3 hours: stopped"); } return; }
+			if (el < 3) return;
+			if (sync_ended_) done_sync(sync_error_.empty(), sync_error_.empty() ? "synced with " + upper(run_.e.peer) : "sync with " + upper(run_.e.peer) + ": " + sync_error_);
+			else done_sync(false, run_.connected ? "the link ended before the sync" : "the call to " + upper(run_.e.peer) + " did not connect");
+			return;
+		default: return;
+		}
+	}
+	void finish(const std::string &result, const std::string &text)
+	{
+		event(run_.e, radio_khz_ > 0 ? radio_khz_ : run_.e.khz, result, text);
+		run_ = Run{};
+	}
+	void event(const Entry &e, double khz, const std::string &result, const std::string &text)
+	{
+		const int64_t T = now();
+		log(e.id + " " + action_name(e.action) + " " + khz_text(khz) + " kHz: " + result + (text.empty() ? "" : " (" + text + ")"));
+		core_->notify("schedule", {e.id, action_name(e.action), khz_text(khz), result});
+		const std::string j = "{\"t\":" + std::to_string((long long)T) + ",\"entry\":" + jsonm::quote(e.id) + ",\"action\":\"" + action_name(e.action) + "\",\"khz\":" + num_text(khz) +
+		                      ",\"result\":" + jsonm::quote(result) + ",\"text\":" + jsonm::quote(text) + "}";
+		hist_.push_back(j);
+		while (hist_.size() > 200) hist_.pop_front();
+		emit("{\"type\":\"sched\",\"event\":\"run\",\"data\":" + j + "}");
+	}
+	std::string history_json() const
+	{
+		std::string j = "[";
+		for (size_t i = 0; i < hist_.size(); i++) j += (i ? "," : "") + hist_[i];
+		return j + "]";
+	}
+
+	// ---- messages ----
+	std::string list_msg() const
+	{
+		const StationParams p = params();
+		std::string j = "{\"type\":\"sched\",\"event\":\"list\",\"data\":{\"mine\":[";
+		bool first = true;
+		for (const auto &kv : mine_) {
+			const auto f = check(kv.second, rules_us, p);
+			j += std::string(first ? "" : ",") + "{\"id\":" + jsonm::quote(kv.first) + ",\"name\":" + jsonm::quote(kv.second.name) + ",\"owner\":" + jsonm::quote(kv.second.owner) +
+			     ",\"rev\":" + std::to_string(kv.second.rev) + ",\"active\":" + (kv.first == active_ ? "true" : "false") + ",\"findings\":" + findings_json(f) +
+			     ",\"schedule\":" + to_json(kv.second) + "}";
+			first = false;
+		}
+		j += "],\"received\":[";
+		first = true;
+		for (const auto &r : recv_) {
+			auto it = mine_.find(r.s.id());
+			j += std::string(first ? "" : ",") + "{\"peer\":" + jsonm::quote(r.peer) + ",\"id\":" + jsonm::quote(r.s.id()) + ",\"rev\":" + std::to_string(r.s.rev) +
+			     ",\"have_rev\":" + std::to_string(it == mine_.end() ? 0L : it->second.rev) + ",\"entries\":" + std::to_string(r.s.entries.size()) +
+			     ",\"trusted\":" + (trust_.count(r.peer) || trust_.count(r.peer + "/" + r.s.name) ? "true" : "false") + ",\"findings\":" + findings_json(r.f) + ",\"schedule\":" + to_json(r.s) + "}";
+			first = false;
+		}
+		j += "],\"trust\":[";
+		first = true;
+		for (const auto &t : trust_) { j += std::string(first ? "" : ",") + jsonm::quote(t); first = false; }
+		return j + "]}}";
+	}
+	std::string chart_list() const
+	{
+		std::string j = "[" + jsonm::quote(mycall_);
+		for (const auto &kv : others_) j += "," + jsonm::quote(kv.first);
+		return j + "]";
+	}
+	std::string stations_msg() const
+	{
+		return "{\"type\":\"sched\",\"event\":\"stations\",\"data\":{\"mycall\":" + jsonm::quote(mycall_) + ",\"own\":" + core_->position_json() +
+		       ",\"prefer_sent\":" + (st_.prefer_sent ? "true" : "false") + ",\"stations\":" + st_.map_json(chart_, now()) + "}}";
+	}
+};
+
+}  // namespace sched
+}  // namespace signum

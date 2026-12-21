@@ -35,6 +35,7 @@
 #include "ws_server.hpp"
 #include "../chat/chat_iface.hpp"
 #include "../sync/sync_iface.hpp"
+#include "../sched/sched_iface.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #include "../util/opus_tap.hpp"
@@ -59,6 +60,11 @@ struct Options {
 	bool chat_listen = true;           // --chat-listen [on|off]: accept incoming chat calls at start (on by default)
 	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = default state dir)
 	bool sync_listen = true;           // --sync-listen [on|off]: accept incoming sync calls at start (on by default)
+	// the scheduler (docs/md/schedule.md)
+	bool rules_us = true;              // --rules us|none
+	bool sched_off = false;            // --sched off
+	std::string sched_rig;             // --sched-rig HOST:PORT
+	int sched_presence = 10;           // --sched-presence MIN
 } opt;
 
 bool read_cred_file(const std::string &path, std::string &out, std::string &err)
@@ -193,6 +199,7 @@ public:
 	radio::ic7300::power::Drive rig_drive;    // and the live drive (TX gain, PSKAmpl)
 	signum::ChatIface chat_;                  // native keyboard-to-keyboard chat (the Chat tab), over the link
 	signum::SyncIface sync_;                  // Dropbox-like file sync (the Sync tab), over the link
+	signum::sched::SchedIface sched_;         // the scheduler, the channel chart, the stations' positions (the Schedule tab)
 
 	bool start(Core &c, std::string &err)
 	{
@@ -237,6 +244,7 @@ public:
 			sync_.root = opt.sync_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/sync" : h ? std::string(h) + "/.local/state/signum/sync" : "sync") : opt.sync_dir;
 			sync_.on_event = [this](const std::string &kind, const std::string &json) {
 				ws.post("sync", "{\"type\":\"sync\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
+				sched_.on_sync_event(kind, json);
 			};
 			std::string serr;
 			sync_.start(c, serr);
@@ -248,6 +256,18 @@ public:
 		sync_.others_busy = [this]() { return chat_.active(); };
 		chat_.hand_pduplex = [this](int v) { sync_.adopt_pduplex(v); };
 		sync_.hand_pduplex = [this](int v) { chat_.adopt_pduplex(v); };
+		// the scheduler (docs/md/schedule.md): $XDG_STATE_HOME/signum/schedule, lqa/, positions.json
+		{
+			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
+			sched_.state_root = (xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "state";
+			sched_.rules_us = opt.rules_us;
+			sched_.start_off = opt.sched_off;
+			sched_.rig_spec = opt.sched_rig;
+			sched_.presence_min = opt.sched_presence;
+			sched_.on_event = [this](const std::string &j) { ws.post("sched", j); };
+			std::string e2;
+			sched_.start(c, sync_, e2);
+		}
 		return true;
 	}
 
@@ -256,6 +276,7 @@ public:
 		if (core) for (auto &kv : cl) if (kv.second.core_id > 0) core->detach(kv.second.core_id);
 		cl.clear();
 		ws.stop();
+		sched_.stop();                            // its worker and rigctld threads (the chart is saved)
 		sync_.stop();                             // its worker thread (a session's state and cache are saved)
 		temp_stop = true;
 		if (temp_thr.joinable()) temp_thr.join();
@@ -270,6 +291,7 @@ public:
 		for (auto &m : in) handle(m);
 		chat_.pump();                              // native chat: feed/tick the session, drive calls/listen
 		sync_.pump();                              // file sync: feed/tick the session, drive calls/listen
+		sched_.pump();                             // the scheduler: its timetable, the chart, the files
 		// the stream clients' output: raw (shell) or as term messages (the web terminal)
 		for (auto &kv : cl) {
 			Client &c = kv.second;
@@ -783,6 +805,8 @@ private:
 		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		if (type == "sync_listen") { sync_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
 		if (type == "sync_stop") { sync_.stop_sync(); result("stopping the sync"); return; }
+		// ---- the scheduler, the channel chart, the stations (the Schedule and Soundings tabs) ----
+		if (sched_.handle(type, v, send, result)) return;
 		if (type == "disconnect") { core->disconnect(); result("disconnecting"); return; }
 		if (type == "abort") { core->abort(); result("aborted"); return; }
 		if (type == "send") { core->send(utf8_to_latin1(v.str("text"))); result(""); return; }
@@ -986,6 +1010,26 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sync-dir") { arg_value(i, argc, argv, opt.sync_dir); return true; }
+	if (a == "--rules") {
+		std::string v; arg_value(i, argc, argv, v);
+		if (v != "us" && v != "none") { std::fprintf(stderr, "--rules: us or none\n"); std::exit(2); }
+		opt.rules_us = v == "us";
+		return true;
+	}
+	if (a == "--sched") {
+		std::string v; arg_value(i, argc, argv, v);
+		if (v != "on" && v != "off") { std::fprintf(stderr, "--sched: on or off\n"); std::exit(2); }
+		opt.sched_off = v == "off";
+		return true;
+	}
+	if (a == "--sched-rig") { arg_value(i, argc, argv, opt.sched_rig); return true; }
+	if (a == "--sched-presence") {
+		std::string v; arg_value(i, argc, argv, v);
+		const int m = std::atoi(v.c_str());
+		if (m < 1 || m > 120) { std::fprintf(stderr, "--sched-presence: 1-120 minutes\n"); std::exit(2); }
+		opt.sched_presence = m;
+		return true;
+	}
 	if (a == "--sync-listen") {
 		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.sync_listen = !std::strcmp(argv[++i], "on");
 		else opt.sync_listen = true;
@@ -1009,7 +1053,12 @@ void frontend_usage(FILE *f)
 	             "  --chat-listen [on|off]  accept incoming chat calls (default on; the Chat tab toggles it)\n"
 	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default:\n"
 	             "                          $XDG_STATE_HOME/signum/sync, else ~/.local/state/signum/sync)\n"
-	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n");
+	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n"
+	             "  --rules us|none         the scheduler's U.S. amateur rule checks (default us; docs/md/schedule.md)\n"
+	             "  --sched on|off          off: start with the scheduler off whatever was saved\n"
+	             "  --sched-rig HOST:PORT   the rigctld the scheduler changes frequency through (default: --rig-freq's,\n"
+	             "                          else the PTT's rig: or --own-rigctld's)\n"
+	             "  --sched-presence MIN    how long the operator's presence confirmation lasts (default 10)\n");
 }
 
 bool frontend_start(Core &core, std::string &err)

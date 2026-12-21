@@ -6,6 +6,7 @@
 #include "knobs.hpp"
 
 namespace signum {
+static std::string sound_prec(const signum::sound::Frame &f);   // (below)
 
 CoreImpl::CoreImpl(const fmodem::P2Config &cfg, const HostParams &par, const std::string &version)
 	: stn_(cfg), version_(version)
@@ -112,16 +113,19 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		              h.snr_db, h.foff_hz, h.drift_hz_min, h.doppler_hz, h.s4, h.delay_ms, h.esn0_db, h.iters);
 		const std::string j = "{\"type\":\"sounding\",\"t\":" + std::to_string((long long)std::time(nullptr)) + ",\"frame\":" + jsonm::quote(h.text) +
 		                      ",\"call\":" + jsonm::quote(h.f.call) + ",\"grid\":" + jsonm::quote(h.f.grid) + ",\"channel\":" + jsonm::quote(h.f.chan) +
-		                      ",\"utc\":\"" + (h.text.size() >= 25 ? h.text.substr(21, 4) : std::string()) + "\"" + b;
+		                      ",\"version\":" + std::to_string(h.f.version) + ",\"lat\":" + (h.f.lat.empty() ? std::string("null") : std::to_string(std::atof(h.f.lat.c_str()))) +
+		                      ",\"lon\":" + (h.f.lon.empty() ? std::string("null") : std::to_string(std::atof(h.f.lon.c_str()))) +
+		                      ",\"precision\":\"" + sound_prec(h.f) + "\",\"utc\":\"" + signum::sound::text_utc(h.text) + "\"" + b;
 		char s1[32], s2[32];
 		std::snprintf(s1, sizeof s1, "%.1f", h.snr_db); std::snprintf(s2, sizeof s2, "%.1f", h.foff_hz);
-		const std::vector<std::string> args{h.f.call, h.f.grid, h.f.chan, s1, s2};
+		const std::vector<std::string> args{h.f.call, h.f.version == 2 ? h.f.lat + "," + h.f.lon : h.f.grid, h.f.chan, s1, s2};
 		for (auto &f : on_sounding_) f(j, args);
 	}
 	std::string r = st().take_rx();
 	auto si = st().take_si();
 	auto ev = st().take_link_events();
-	{ std::string c; if (sh_.tune.take_aborted(c)) ev.push_back({false, c}); }   // the tuning tone aborted: the call's end
+	{ std::string c; if (sh_.tune.take_aborted(c) && !c.empty()) ev.push_back({false, c}); }   // the tuning tone aborted: the call's end (a scheduled tune has none)
+	if (n % 9600 < len) position_service();
 	if (rx_trace_ && !r.empty()) { std::fwrite(r.data(), 1, r.size(), rx_trace_); std::fflush(rx_trace_); }
 	// Who the other station is (src/peer_id.hpp): from the text and SIs as received, before any decryption.
 	{
@@ -553,8 +557,70 @@ void CoreImpl::tune_service(double t)
 	if (sh_.tune.keyed() != tune_keyed_) { tune_keyed_ = sh_.tune.keyed(); panel_.last.clear(); }
 	std::string c;
 	if (sh_.tune.take_call(c)) {
-		if (stn_.quiet()) st().connect(c);
+		if (c.empty()) log_line("[tune] the scheduled tune is over\n", t);   // tune_now: no call after it
+		else if (stn_.quiet()) st().connect(c);
 		else log_line("[tune] the call to " + c + " not placed: the station is busy\n", t);
+	}
+}
+
+// The precision of the position a sounding carries (docs/md/position.md): none, grid4, grid6, ll2..ll5.
+static std::string sound_prec(const signum::sound::Frame &f)
+{
+	if (f.version == 2 && !f.lat.empty()) { const size_t d = f.lat.find('.'); return "ll" + std::to_string(d == std::string::npos ? 0 : f.lat.size() - d - 1); }
+	return f.grid.size() >= 6 ? "grid6" : f.grid.size() >= 4 ? "grid4" : "none";
+}
+
+// The scheduler's tune (docs/md/schedule.md): TUnetone's method and tone, `secs` seconds, no call after it.
+std::string CoreImpl::tune_now(int secs)
+{
+	if (!quiet()) return "the station is not in standby";
+	if (secs <= 0) secs = sh_.tune.secs > 0 ? sh_.tune.secs : 3;   // TUnetone's seconds, else 3
+	if (secs > TuneTone::kMaxS) return "tune seconds 1-" + std::to_string(TuneTone::kMaxS);
+	const int keep = sh_.tune.secs;
+	sh_.tune.secs = secs;
+	sh_.tune.start("", stn_.config().amplitude, stn_.config().fs);
+	sh_.tune.secs = keep;
+	return "";
+}
+std::string CoreImpl::cw_id() { return st().cwid_send(double(sh_.tune.hz)); }
+
+std::string CoreImpl::position_set(const std::string &key, const std::string &value)
+{
+	if (key == "precision") {
+		pos::Prec p;
+		if (!pos::parse_prec(value, p)) return "precision: none, grid4, grid6, ll2, ll3, ll4 or ll5 (exact)";
+		pos_.prec = p;
+	} else if (key == "fixed") {
+		if (!pos_.set_fixed(value)) return "position: LAT,LON in decimal degrees (south and west negative) or a Maidenhead locator";
+	} else return "unknown position setting " + key;
+	position_service();
+	return "";
+}
+
+// Every second (and on a change): what our soundings carry of our position. Only with a position source (--gps with
+// a fix, --position); otherwise SOUNDGrid stays as the user set it.
+void CoreImpl::position_service()
+{
+	const PositionService::Now n = pos_.now(mono_s);
+	if (!n.have || !n.sends) {
+		if (!pos_sent_.empty()) { pos_sent_.clear(); st().set_sound_pos("", ""); notify("position", {"", "", pos::prec_name(pos_.prec), n.source}); }
+		return;
+	}
+	const pos::Sent s = pos_.sent(n);
+	std::string key = std::string(pos::prec_name(s.prec)) + " " + s.grid + s.lat_s + "," + s.lon_s;
+	if (pos::is_ll(s.prec)) st().set_sound_pos(s.lat_s, s.lon_s);
+	else { st().set_sound_pos("", ""); st().set_sound_grid(s.grid); }
+	if (key != pos_sent_) {
+		pos_sent_ = key;
+		char a[32], b[32];
+		std::snprintf(a, sizeof a, "%.5f", n.lat); std::snprintf(b, sizeof b, "%.5f", n.lon);
+		log_line("[position] " + n.source + " " + a + "," + b + ": soundings carry " +
+		         (s.any() ? (pos::is_ll(s.prec) ? s.lat_s + "," + s.lon_s : s.grid) + " (" + pos::prec_name(s.prec) + ")" : std::string("no position (precision none)")) + "\n", last_t_);
+		if (!s.any()) { st().set_sound_grid(""); notify("position", {"", "", "none", n.source}); }
+		else {
+			std::snprintf(a, sizeof a, "%.5f", s.lat); std::snprintf(b, sizeof b, "%.5f", s.lon);
+			notify("position", {a, b, pos::prec_name(s.prec), n.source});
+		}
 	}
 }
 

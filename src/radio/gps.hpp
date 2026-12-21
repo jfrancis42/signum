@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -45,6 +46,8 @@ public:
 			const int m = int_field(s, "mode", -1);
 			if (m >= 0) mode_ = m;
 			tpv_t_ = now;
+			double la, lo;   // the position (docs/md/position.md), with a 2D/3D fix
+			if (mode_ >= 2 && num_field(s, "lat", la) && num_field(s, "lon", lo) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180) { lat_ = la; lon_ = lo; pos_t_ = now; }
 		} else if (cls == "DEVICES") {
 			const size_t k = s.find("\"devices\"");
 			const size_t b = k == std::string::npos ? std::string::npos : s.find('[', k);
@@ -62,11 +65,24 @@ public:
 		return "yellow";
 	}
 	int mode() const { return mode_; }
+	// The last position with a fix: false if none (or older than max_age_s).
+	bool position(double now, double max_age_s, double &lat, double &lon) const { if (now - pos_t_ > max_age_s) return false; lat = lat_; lon = lon_; return true; }
 
 private:
 	bool connected_ = false, device_ = false;
 	int mode_ = 0;
-	double tpv_t_ = -1e9;
+	double tpv_t_ = -1e9, pos_t_ = -1e9, lat_ = 0, lon_ = 0;
+	static bool num_field(const std::string &s, const char *name, double &v)
+	{
+		const std::string key = std::string("\"") + name + "\"";
+		size_t k = s.find(key);
+		if (k == std::string::npos) return false;
+		k = s.find(':', k + key.size());
+		if (k == std::string::npos) return false;
+		char *e = nullptr;
+		v = std::strtod(s.c_str() + k + 1, &e);
+		return e != s.c_str() + k + 1;
+	}
 
 	static std::string str_field(const std::string &s, const char *name)
 	{
@@ -116,6 +132,13 @@ public:
 
 	// "red" | "yellow" | "green"
 	const char *color() const { const int s = status_.load(); return s == 2 ? "green" : s == 1 ? "yellow" : "red"; }
+	// The last fix's position (the position service, docs/md/position.md): mode 0 = none; age: seconds since it.
+	int fix(double &lat, double &lon, double &age) const
+	{
+		std::lock_guard<std::mutex> g(pm_);
+		lat = plat_; lon = plon_; age = now() - pt_;
+		return pmode_;
+	}
 
 private:
 	std::string host_;
@@ -123,9 +146,20 @@ private:
 	std::atomic<bool> run_{false};
 	std::atomic<int> status_{0};   // 0 red, 1 yellow, 2 green
 	std::thread th_;
+	mutable std::mutex pm_;
+	double plat_ = 0, plon_ = 0, pt_ = -1e9;
+	int pmode_ = 0;
 
 	static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-	void publish(const GpsStatus &g) { const char *c = g.status(now()); status_ = c[0] == 'g' ? 2 : c[0] == 'y' ? 1 : 0; }
+	void publish(const GpsStatus &g)
+	{
+		const char *c = g.status(now());
+		status_ = c[0] == 'g' ? 2 : c[0] == 'y' ? 1 : 0;
+		double la, lo;
+		std::lock_guard<std::mutex> l(pm_);
+		if (status_ == 2 && g.position(now(), 5.0, la, lo)) { plat_ = la; plon_ = lo; pt_ = now(); pmode_ = g.mode(); }
+		else if (status_ != 2) pmode_ = 0;
+	}
 
 	void loop()
 	{

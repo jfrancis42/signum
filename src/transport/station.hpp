@@ -9,6 +9,7 @@
 #include "agw.hpp"
 #include "tcp.hpp"
 #include "transport.hpp"
+#include "vara_modem.hpp"
 #include "../crypto/keys.hpp"
 #include "../util/json_mini.hpp"
 
@@ -40,7 +41,7 @@ public:
 
 private:
 	struct Opts {
-		std::vector<std::string> tcp_listen, agw, bootstrap;
+		std::vector<std::string> tcp_listen, agw, vara_modem, bootstrap;
 		std::string trust = "stored", book, key_dir;
 		bool sign = true;
 	} o_;

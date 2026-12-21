@@ -7,6 +7,7 @@
 //   internet  TCP with a Noise session, encrypted, both ends proving their key for their call sign (tcp.hpp)
 //   rf-ip   TCP over an amateur IP mesh (AREDN, HamWAN): the same handshake in verify mode, data in clear (tcp.hpp)
 //   ax25    AX.25 connected mode through Dire Wolf's AGW port (agw.hpp)
+//   vara-fm, vara-hf  an external VARA FM / VARA HF modem driven through its TCP ports (vara_modem.hpp)
 //
 // The user never picks a transport (owner's rule, 2026-12-20): the Hub picks one from the address book (which
 // transports a peer is reachable by, and where) and from what each has measured on earlier links (rate, failed
@@ -42,7 +43,7 @@ std::string num(double v, int prec = 1);
 
 // What a link is, for the API and the GUI ("via"): never used to make security decisions above this layer.
 struct Info {
-	std::string transport;               // "signum", "internet", "rf-ip", "ax25"
+	std::string transport;               // "signum", "internet", "rf-ip", "ax25", "vara-fm", "vara-hf"
 	std::string detail;                  // "P3", "1200 baud", "host:port"
 	std::string channel;                 // where: host:port, CALL-SSID via host:port
 	bool rf = true;                      // amateur RF (internet: false)
@@ -142,6 +143,7 @@ private:
 
 // The address book: which transports reach a peer, and where. One line per way:  CALL TRANSPORT ADDRESS
 //   N0AAA internet n0aaa.example.org:7300      N0AAA rf-ip 10.54.1.2:7300      N0AAA ax25 N0AAA-7[@host:port]
+//   N0AAA vara-hf [N0AAA][@host:port]   (the call the VARA modem connects to; default: the station's own call)
 // A peer not in it is reached by Signum's radio link, as before.
 struct Address {
 	std::string call, kind, addr;
@@ -156,7 +158,7 @@ public:
 	// the station a far call belongs to (an ax25 CALL-SSID, an rf-ip address's call), "" when none
 	std::string station_for(const std::string &kind, const std::string &far_call) const;
 	std::string json() const;
-	static bool valid_kind(const std::string &k) { return k == "internet" || k == "rf-ip" || k == "ax25" || k == "signum"; }
+	static bool valid_kind(const std::string &k) { return k == "internet" || k == "rf-ip" || k == "ax25" || k == "vara-fm" || k == "vara-hf" || k == "signum"; }
 };
 
 // What each (peer, transport) has done: kept across runs, the cost the Hub ranks by.

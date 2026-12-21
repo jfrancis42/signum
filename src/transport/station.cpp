@@ -4,6 +4,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include "station.hpp"
 #include "knobs.hpp"
+#include "own_vara.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -52,6 +53,14 @@ bool Station::arg(int &i, int argc, char **argv)
 		o_.agw.push_back(v);
 		return true;
 	}
+	if (a == "--vara-modem") {   // Signum as the CLIENT of an external VARA modem (--vara is the opposite: Signum's own server)
+		value(i, argc, argv, v);
+		VaraModemAdapter t;
+		const std::string e = VaraModemAdapter::parse(v, t);
+		if (!e.empty()) { std::fprintf(stderr, "%s\n", e.c_str()); std::exit(2); }
+		o_.vara_modem.push_back(v);
+		return true;
+	}
 	if (a == "--address-book") { value(i, argc, argv, o_.book); return true; }
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 	if (a == "--key-dir") { value(i, argc, argv, o_.key_dir); return true; }   // (an encryption build: the core's option)
@@ -64,7 +73,7 @@ void Station::usage(FILE *f)
 	std::fprintf(f,
 	             "Transports for sync besides Signum's radio link (docs/md/transports.md; the station picks one, never the user):\n"
 	             "  --address-book FILE     which transports reach which station (default $XDG_CONFIG_HOME/signum/address-book):\n"
-	             "                          lines CALL internet HOST:PORT | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n"
+	             "                          lines CALL internet HOST:PORT | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n                          | CALL vara-fm|vara-hf [CALL][@HOST:PORT]\n"
 	             "  --tcp-listen MODE:[ADDR:]PORT  accept TCP links: MODE internet (encrypted) or rf-ip (an amateur IP mesh:\n"
 	             "                          verify, data in clear); repeatable. Calling out needs no listener\n"
 	             "  --tcp-trust stored|verified  a TCP link needs the far station's key stored here (default), or stored and verified\n"
@@ -72,6 +81,10 @@ void Station::usage(FILE *f)
 	             "  --tcp-sign on|off       rf-ip: a tag on every record (default on)\n"
 	             "  --agw [HOST:]PORT[,call=CALL-SSID][,modem=1200|9600][,channel=N][,paclen=N][,window=N]\n"
 	             "                          AX.25 packet through Dire Wolf's AGW port (default 127.0.0.1:8000); repeatable\n"
+	             "  --vara-modem [HOST:]PORT[,modem=fm|hf][,bw=500|2300|2750][,call=CALL][,window=N]\n"
+	             "                          drive an external VARA FM / VARA HF modem (its command port, data port = PORT+1; default\n"
+	             "                          127.0.0.1:8300, modem=hf, bw=2300); repeatable. NOT --vara, which is Signum's own server\n"
+	             "                          for Pat and Winlink Express; address-book kinds vara-fm, vara-hf\n"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 	             "  --key-dir DIR           the station key and known stations (default ~/.config/signum/keys)\n"
 #endif
@@ -93,6 +106,12 @@ std::string Station::start(Core &core, const std::string &state_dir)
 			if (!lk.empty()) say(lk);
 		}
 	}
+	for (const std::string &s : o_.vara_modem) {   // (before anything is opened: a refusal leaves nothing half started)
+		VaraModemAdapter t;
+		VaraModemAdapter::parse(s, t);
+		const std::string e = t.own_server_clash(own_vara_port, own_vara_bind);
+		if (!e.empty()) return e;
+	}
 	auto tcp = std::make_unique<TcpAdapter>();
 	tcp_ = tcp.get();
 	tcp->mycall = [this]() { return core_->mycall(); };
@@ -109,6 +128,14 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	for (const std::string &s : o_.agw) {
 		auto a = std::make_unique<AgwAdapter>();
 		AgwAdapter::parse(s, *a);
+		a->mycall = [this]() { return core_->mycall(); };
+		a->log = [this](const std::string &l) { say(l); };
+		a->book = &hub.book;
+		hub.adapters.push_back(std::move(a));
+	}
+	for (const std::string &s : o_.vara_modem) {
+		auto a = std::make_unique<VaraModemAdapter>();
+		VaraModemAdapter::parse(s, *a);
 		a->mycall = [this]() { return core_->mycall(); };
 		a->log = [this](const std::string &l) { say(l); };
 		a->book = &hub.book;

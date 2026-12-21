@@ -1220,7 +1220,13 @@ bool frontend_start(Core &core, std::string &err)
 {
 	if (!opt.on) return true;
 	g_fe = new Frontend;
-	if (!g_fe->start(core, err)) { delete g_fe; g_fe = nullptr; err = "[ws] " + err; return false; }
+	if (!g_fe->start(core, err)) {
+		g_fe->stop();   // its threads are joined first (a joinable std::thread in the destructor terminates the program)
+		delete g_fe;
+		g_fe = nullptr;
+		err = "[ws] " + err;
+		return false;
+	}
 	return true;
 }
 

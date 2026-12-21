@@ -10,6 +10,7 @@ several, and **Signum picks which one, never the operator**. The Sync tab shows 
 | `internet` | TCP to a host or address on the internet or a LAN | a Noise session: **encrypted**, both ends prove their key |
 | `rf-ip` | TCP over an amateur IP mesh (AREDN, HamWAN): amateur RF | the same handshake in **verify** mode: both ends prove their key, the data is **in clear**, each record carries a tag |
 | `ax25` | connected-mode AX.25 packet through [Dire Wolf](https://github.com/wb2osz/direwolf)'s AGW port, 1200 or 9600 baud | plain AX.25 I-frames; Dire Wolf does the retries, the window and PTT |
+| `vara-fm`, `vara-hf` | an external **VARA FM** or **VARA HF** modem (its own program, licensed by its author), driven through its TCP ports | the modem's own protocol; Signum only sends it the sync stream |
 
 The sync protocol is the same on all of them (wire-compatible with `hf-sync`): a sync interrupted on one
 transport resumes on any other.
@@ -20,7 +21,7 @@ The address book (below) lists the ways each station can be reached. When a sync
 
 - **score = throughput × reliability.** Throughput is the last measured rate with that station over that
   transport (bytes moved / seconds linked); before anything is measured, a prior: TCP 200 kB/s, AX.25 9600
-  700 B/s, 1200 90 B/s, the radio link 150 B/s. Reliability is (calls that connected + 1) / (calls + 2)
+  700 B/s, 1200 90 B/s, VARA FM 800 B/s, VARA HF 300 B/s (the last two are guesses: see [VARA](#vara-fm-and-vara-hf)), the radio link 150 B/s. Reliability is (calls that connected + 1) / (calls + 2)
   × (syncs that ended normally + 1) / (syncs + 2), so a transport that keeps failing sinks below a slower one that
   works, and one failure does not bury a fast one.
 - The radio link is always a candidate. If the address book does not list it for the station, it is tried
@@ -47,12 +48,14 @@ N0XYZ      ax25       N0XYZ-7
 W1ABC      rf-ip      w1abc.local.mesh:7390
 W1ABC      ax25       W1ABC-2@127.0.0.1:8010     # through the Dire Wolf on AGW port 8010
 W1ABC      signum                                # the radio link (listed: ranked by its prior from the start)
+N0XYZ      vara-hf                               # through a VARA HF modem; the modem connects to N0XYZ
+W1ABC      vara-fm    W1ABC-1@127.0.0.1:8310     # VARA FM: the call the modem connects to, and which `--vara-modem`
 ```
 
 The call is the station's call sign (an SSID-less base call matches the station). An `ax25` address is the
 call-SSID its AGW client listens on; `@HOST:PORT` picks one of this station's `--agw` ports (otherwise the
 first). The same table maps an incoming AX.25 call (`N0XYZ-7`) back to the station (`N0XYZ`), so its sync
-folder is the same whichever transport it came by. It is read at start and on `transport_reload`.
+folder is the same whichever transport it came by. For `vara-fm` and `vara-hf` the address is the call the modem is told to connect to (default: the station's own call; VARA calls may carry an SSID) and, after `@`, which of this station's `--vara-modem` ports to use (otherwise the first of that kind). It is read at start and on `transport_reload`.
 
 ## TCP: `internet` and `rf-ip`
 
@@ -132,6 +135,51 @@ The same Signum also synced through Dire Wolf with the Python `hf-sync` (its `ax
 A sync's own frames are up to about 1 kB and the sync protocol has no timers of its own, so the slow,
 half-duplex link needed no change to it: AX.25's own acknowledgements and retries carry it.
 
+## VARA FM and VARA HF
+
+```
+signum --vara-modem 127.0.0.1:8300,modem=hf,bw=2300          # a VARA HF modem on this machine (commands 8300, data 8301)
+signum --vara-modem 192.168.1.30:8300,modem=fm,call=N0XYZ-1  # VARA FM on another machine
+```
+
+`--vara-modem [HOST:]PORT[,modem=fm|hf][,bw=500|2300|2750][,call=CALL][,window=N]`, repeatable (one adapter per
+modem). `PORT` is the modem's command port (data is `PORT + 1`; VARA's default is 8300); `modem` defaults to `hf`;
+`bw` is sent as `BW500` / `BW2300` / `BW2750` to an HF modem and is refused with `modem=fm` (VARA FM has no such
+command); `call` is the call sent as `MYCALL` (default the station's call); `window` is how many bytes may be
+outstanding at the modem (default 4096).
+
+**Signum is the client.** The VARA modem is a separate, closed-source program that the operator runs, licenses and
+connects to the radio and sound card; Signum only drives it through the host interface its author documents for programs
+such as Pat and Winlink Express (nothing of VARA is copied here). Signum sends `MYCALL`, `LISTEN ON` (when listening for
+sync calls), `BW...`, `CONNECT <me> <peer>`, `DISCONNECT` and `ABORT`, and reads `CONNECTED`, `DISCONNECTED`, `PENDING`,
+`CANCELPENDING`, `BUFFER`, `PTT`, `BUSY`, `REGISTERED`, `LINK REGISTERED`/`UNREGISTERED`, `IAMALIVE`, `MISSING SOUNDCARD`
+and `WRONG`; the data port carries the sync stream as raw bytes. One link at a time per modem.
+
+**Do not confuse it with `--vara PORT`**, which is the opposite direction: Signum's own *server* that lets Pat or
+Winlink Express use Signum's P1-P3 modes as if it were a VARA modem ([Connections](connections.md)). `--vara-modem`
+points Signum at somebody else's VARA modem and never at Signum's own `--vara` ports; a station started with a
+`--vara-modem` on its own `--vara` command or data port (the same machine and port) refuses to start and says so.
+(`--vara`'s default port is 8300, the same as a VARA modem's: with no `--vara` given and a VARA modem already on 8300,
+Signum's server stays off and `--vara-modem 127.0.0.1:8300` is accepted; `--vara 0` turns the server off for certain.)
+
+How the link behaves:
+
+- The modem has a buffer of its own and reports it (`BUFFER n`, the bytes it still has to send). Signum keeps no more than
+  `window` bytes outstanding there, so a sync that is stopped does not leave minutes of frames in the modem, and **the
+  orderly end (`DISCONNECT`) is sent only when everything has been given and `BUFFER` has reached 0**. Stopping a sync
+  (or a call still being set up) sends `ABORT`, and the modem is not given a new call until it has said `DISCONNECTED`.
+- An incoming connect (`PENDING`, then `CONNECTED`) is answered when listening for sync calls (`LISTEN ON` is only sent then).
+- If the modem's ports go away (the program was closed), the links end with a reason and Signum tries again every 5 s,
+  sending its set-up (`MYCALL`, `BW`, `LISTEN`) again. The Sync tab's transport state shows the modem's `PTT` and `BUSY`,
+  `BUFFER`, its registration and whether it has a sound card. A modem that reports `MISSING SOUNDCARD` is not called.
+- The throughput priors, **800 B/s for VARA FM and 300 B/s for VARA HF, are guesses** (VARA's own rates run from about
+  100 B/s in the narrow HF modes to well over 1 kB/s on FM and the widest HF mode, and depend on the signal); they only
+  decide the first order of tries and are replaced by the measured rate after the first sync of 4 kB or more.
+
+Tested with a stand-in modem that speaks the host protocol (no VARA program, no radio): first sync, delta, a sync cut at
+a third and resumed, the modem's ports vanishing and coming back, a busy channel with a call stopped, an unanswered call,
+and the refusal of the station's own `--vara` port. It has **not** been tried against a real VARA modem.
+
 ## WebSocket API
 
 Requests (answer `{"type":"transport","event":"reply","id":..,"ok":..,...}`):
@@ -151,5 +199,5 @@ carries `via` (the transport of the running sync: `transport`, `detail`, `channe
 
 ## Not yet
 
-Chat over transports other than the radio link; KISS with Signum's own AX.25; VARA; the bundle layer above
+Chat over transports other than the radio link; KISS with Signum's own AX.25; VARA's own KISS-style broadcast mode; the bundle layer above
 all of them ([the mesh plan](sync.md)).

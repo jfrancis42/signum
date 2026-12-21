@@ -58,6 +58,7 @@
 #include "json_mini.hpp"
 #include "telnet.hpp"
 #include "vara.hpp"
+#include "transport/own_vara.hpp"
 #include "ardop.hpp"
 #include "metrics.hpp"
 #include "mqtt.hpp"
@@ -963,6 +964,9 @@ int main(int argc, char **argv)
 	if (pty_path != "none" && !pty.open_at(pty_path)) return 1;
 	{
 		std::string err;
+		// --vara-modem refuses to be pointed at the server; the default port taken by something else (a VARA modem) is no server
+		signum::own_vara_port = vara.port > 0 && !vara.port_given && !signum::vara_ports_free(vara.bind_addr, vara.port) ? 0 : vara.port;
+		signum::own_vara_bind = vara.bind_addr;
 		if (!signum::frontend_start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!telnet.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!vara.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }

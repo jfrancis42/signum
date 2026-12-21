@@ -419,6 +419,7 @@ private:
 		// internet addresses in the one mail bundle for @INTERNET; each member's status is kept with the sent item
 		std::vector<hfsync::MsgBox::Out::Member> members;
 		std::vector<std::string> to_x;
+		std::set<std::string> from_alias;   // members that came from an alias: blind copies (no member sees the others)
 		for (const std::string &a : to) {
 			if (nodes_ && !a.empty() && a[0] == '@' && nodes_->is_alias(a)) {
 				const hfsync::AliasExpansion x = nodes_->expand(a);
@@ -427,10 +428,11 @@ private:
 					if (m.dst == b->me) continue;   // (the sender itself, when it is on the list)
 					n++;
 					members.push_back(hfsync::MsgBox::Out::Member{m.dst, m.kind, m.via, ""});
-					if (std::find(to_x.begin(), to_x.end(), m.dst) == to_x.end()) to_x.push_back(m.dst);
+					if (std::find(to_x.begin(), to_x.end(), m.dst) == to_x.end()) { to_x.push_back(m.dst); from_alias.insert(m.dst); }
 				}
 				if (!n) errs.push_back(a + ": no member to send to" + (x.notes.empty() ? std::string() : " (" + x.notes[0] + ")"));
 			} else if (std::find(to_x.begin(), to_x.end(), a) == to_x.end()) to_x.push_back(a);
+			else from_alias.erase(a);   // (named in To as well: an open recipient)
 		}
 		for (const std::string &a : to_x) {
 			const std::string k = msg_kind(a);
@@ -445,8 +447,10 @@ private:
 		std::string kind = "msg";
 		if (!inet.empty() || (mail_calls && !calls.empty())) {
 			hfsync::MailMsg m;
-			m.to = inet;
-			if (mail_calls) for (const std::string &c : calls) m.to.push_back(c);
+			// typed recipients in To; an alias's members as Bcc, so its list stays private (the mail goes out "To:" the
+			// typed ones only, each station's copy names only itself)
+			for (const std::string &a : inet) (from_alias.count(a) ? m.bcc : m.to).push_back(a);
+			if (mail_calls) for (const std::string &c : calls) (from_alias.count(c) ? m.bcc : m.to).push_back(c);
 			m.subject = subject;
 			m.body = text;
 			m.in_reply_to = reply_to;

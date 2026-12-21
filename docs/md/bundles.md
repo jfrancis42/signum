@@ -17,7 +17,7 @@ Three ways, all ending as bundles:
 |---|---|
 | **Drop a file in `to/<CALL>/`** in any sync folder, for example `~/.local/state/signum/sync/N0BBB/to/N0CCC/report.pdf` | within a minute (or at the start of the next sync) it becomes a bundle for N0CCC. The file is **moved out** of the synced folder into the store (`.hf-sync/bundles/sent/N0CCC/`), so it is never also sent as a plain file, and a status file **`report.pdf.signum-status`** appears beside where it was: queued, handed on, custody, delivered (with the time), expired or failed, and where the original is kept. Sub-folders keep their names. A file written in the last few seconds waits for the next pass. `to/@HQ/` sends to a label |
 | **A `.signum-dest` file** in a folder | every file in that folder (and its sub-folders, unless one has its own `.signum-dest`) goes to the listed destinations, and again whenever it changes. The files stay where they are (the folder is still an ordinary synced folder with that peer). Status in `.signum-dest.signum-status` beside it |
-| **The Messages list** in the Sync tab, or the WebSocket `bundle_send` | a text message to a call sign or label |
+| **The [Messages tab](gui.md#messages-tab)** (or the Messages list in the Sync tab, or the WebSocket `bundle_send`, `msg_send`) | a text message, mail or a file to a call sign, a label or an internet address; the route and ETA shown before sending, the status after |
 
 `.signum-dest` (one setting per line, `#` comments):
 
@@ -295,6 +295,7 @@ sync as other traffic shares that sync's fixed cost.
 | `bundle_route` | `dst` (a call, `@label` or `*`), `hop` (`""` removes) | a static route |
 | `bundle_labels` | `labels` (a list) | the labels this station holds |
 | `bundle_process` | | a pass now |
+| `bundle_cancel` | `id` | the sender withdraws its own bundle still on its way: failed, "cancelled by the sender" (a copy already handed on may still arrive) |
 
 Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst`, `type`, `prio`, `name`,
 `size`, `chunk`, `role`, `status`, `detail`, `hop`, `custody`, `path`, `route`, `eta`, `hop_eta`, `internet`, `signed`, `sig` and `sig_why` ([signatures](#signatures)), ...), `bundle_message` (a message arrived:

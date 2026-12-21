@@ -156,7 +156,7 @@ private:
 	void poll_maildir();
 	void retry_spool();
 	void bounce(const std::string &call, const MailMsg &m, const std::string &why);
-	std::string deliver_local(const std::string &src, const MailMsg &m, const std::string &id, const std::string &inbox_dir);
+	std::string deliver_local(const std::string &src, const MailMsg &m, const std::string &id, const std::string &inbox_dir, const std::string &sig = "");
 	void load_state();
 	void save_state() const;
 	void ev(const std::string &kind, const std::string &json) { if (emit) emit(kind, json); }

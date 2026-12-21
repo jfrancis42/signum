@@ -7,6 +7,15 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **The Messages tab ([gui.md](gui.md#messages-tab)).** Messages and mail in one place: write to a call sign, an
+  `@label` (suggested from the network map) or an internet address (mail through the nearest gateway), pick
+  routine / priority / emergency / bulk, attach a file; the route and expected delivery (or why it would wait, the
+  airtime, a refusal) show before sending, and no transport is ever chosen. Sent items show their status live
+  (queued, on its way via, held and why, delivered at ... (verified), expired, failed) with Cancel and Send again;
+  the Inbox has messages, mail (also from the internet) and files, unread marks and a tab badge, the signature
+  mark, TRAINING, Reply, Forward and the conversation. Kept by the station (`.hf-sync/bundles/messages.json`), so
+  every open page sees the same; `msg_*` WebSocket requests and `bundle_cancel`.
+
 - **Training mode ([training.md](training.md)).** `--training NAME` (or Configure → Training, confirmed by typing
   `TRAINING`, and back by typing `REAL`; Signum restarts with status 75) makes the station a node of a separate
   training network with no radio at all: the audio loop is never entered and every radio layer refuses by itself.

@@ -506,7 +506,7 @@ void Gateway::save_state() const
 	put_file(dir + "/mail/state.json", j + "}}");
 }
 
-std::string Gateway::deliver_local(const std::string &src, const MailMsg &m, const std::string &id, const std::string &inbox_dir)
+std::string Gateway::deliver_local(const std::string &src, const MailMsg &m, const std::string &id, const std::string &inbox_dir, const std::string &sig)
 {
 	const double t = now();
 	const std::string rel = "mail-" + stamp(m.date > 0 ? double(m.date) : t) + "-" + id.substr(0, 8) + ".eml";
@@ -519,8 +519,8 @@ std::string Gateway::deliver_local(const std::string &src, const MailMsg &m, con
 	for (const std::string &x : m.to) to += (to.empty() ? "" : ", ") + x;
 	const std::string file = inbox_dir.substr(inbox_dir.size() >= root.size() ? root.size() + 1 : 0) + "/" + rel;
 	ev("mail", "{\"event\":\"received\",\"id\":" + q(id) + ",\"src\":" + q(src) + ",\"from\":" + q(m.from.empty() ? src : m.from) + ",\"to\":" + q(to) +
-	               ",\"subject\":" + q(m.subject) + ",\"text\":" + q(m.body.substr(0, 4000)) + ",\"notes\":" + strs_json(m.notes) + ",\"attachments\":" + strs_json(an) +
-	               ",\"file\":" + q(file) + "}");
+	               ",\"subject\":" + q(m.subject) + ",\"text\":" + q(m.body.substr(0, 16384)) + ",\"notes\":" + strs_json(m.notes) + ",\"attachments\":" + strs_json(an) +
+	               ",\"file\":" + q(file) + ",\"sig\":" + q(sig) + ",\"date\":" + std::to_string((long long)(m.date > 0 ? m.date : int64_t(t))) + ",\"cc\":" + strs_json(m.cc) + "}");
 	return "";
 }
 
@@ -530,7 +530,7 @@ std::string Gateway::on_mail(const Bundle &b, const std::string &inbox_dir)
 	std::string err;
 	if (!mail_decode(b.payload, m, err)) return "not a mail: " + err;
 	if (b.h.dest() == std::string("@") + MAIL_INTERNET) return outbound(b, m);
-	return deliver_local(b.h.src, m, b.h.id, inbox_dir);
+	return deliver_local(b.h.src, m, b.h.id, inbox_dir, b.trust);
 }
 
 std::string Gateway::outbound(const Bundle &b, const MailMsg &m)

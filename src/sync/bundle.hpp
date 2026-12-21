@@ -260,6 +260,17 @@ public:
 
 	// the largest payload one bundle may carry toward hop (its limits: airtime at its speed, hard cap)
 	int64_t chunk_limit(const std::string &hop) const;
+	// the speed assumed toward hop (bytes/s): measured with it, else the limits' assumed speed
+	double rate_toward(const std::string &hop) const;
+
+	// Before sending (the Messages tab, docs/md/gui.md): what a bundle of `size` bytes, class `prio`, for `dst` would
+	// do now: the next hop and the router's route and ETA (or why it would wait), the airtime toward the hop, the
+	// chunks, a refusal (the daily budget). JSON, nothing is made.
+	std::string preview_json(const std::string &dst, int64_t size, int prio, bool inet_ok = false) const;
+	// The sender withdraws a bundle of its own still on its way (a group parent: every member's copy too): its queued
+	// copy and the store's are deleted, the status is failed ("cancelled by the sender"). A copy already handed on
+	// cannot be called back; the status says so. "" = done, else why not.
+	std::string cancel(const std::string &id);
 
 	const std::map<std::string, BundleRec> &records() const { return idx_; }
 	const BundleRec *record(const std::string &id) const { auto it = idx_.find(id); return it == idx_.end() ? nullptr : &it->second; }

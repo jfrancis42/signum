@@ -21,6 +21,7 @@
 #include "bundle.hpp"
 #include "forms.hpp"
 #include "gateway.hpp"
+#include "msgbox.hpp"
 #include "route.hpp"
 #include "session.hpp"
 #include "../knobs.hpp"
@@ -33,6 +34,7 @@
 #include <sched.h>
 
 #include <condition_variable>
+#include <ctime>
 #include <deque>
 #include <functional>
 #include <map>
@@ -162,6 +164,7 @@ private:
 	bool done_sent_ = false;
 	std::deque<Out> pend_;               // results not yet in out_ (its lock is taken once a round)
 	double next_check_ = 0;              // the next look at every folder while no session runs
+	std::unique_ptr<hfsync::MsgBox> box_;        // the Messages tab's inbox and sent list (msgbox.hpp; first: destroyed last)
 	std::unique_ptr<hfsync::Bundles> bundles_;   // store-and-forward over the folders (bundle.hpp)
 	std::unique_ptr<hfsync::Nodes> nodes_;       // node records and labels, flooded over the folders (nodes.hpp)
 	std::unique_ptr<hfsync::Forms> forms_;       // forms and their fill-ins, carried as bundles (forms.hpp)
@@ -181,7 +184,14 @@ private:
 			gw_.reset();   // (it holds the old bundle layer)
 			bundles_.reset(new hfsync::Bundles(root, c));
 			bundles_->net = training::net();   // (training: every bundle and record carries the network: training.md)
-			bundles_->emit = [this](const std::string &kind, const std::string &json) { event(kind == "message" ? "bundle_message" : kind, json); };
+			box_.reset(new hfsync::MsgBox(root));
+			box_->net = training::net();
+			bundles_->emit = [this](const std::string &kind, const std::string &json) {
+				event(kind == "message" ? "bundle_message" : kind, json);
+				// the Messages tab's inbox (msgbox.hpp): a message, or a file, delivered here
+				const std::string n = !box_ ? std::string() : kind == "message" ? box_->on_message(json) : kind == "bundle" ? box_->on_bundle(json) : std::string();
+				if (!n.empty()) event("msg_in", n);
+			};
 			nodes_.reset(new hfsync::Nodes(root, c, node_key));
 			nodes_->net = training::net();
 			if (training::on()) {   // the network's clocks at the speed dial too: a new record (a new link) at most every 30 s at fast
@@ -211,7 +221,11 @@ private:
 			forms_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
 			forms_->attach(*bundles_);
 			gw_.reset(new hfsync::Gateway(root, c, gw_opts));
-			gw_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
+			gw_->emit = [this](const std::string &kind, const std::string &json) {
+				event(kind, json);
+				const std::string n = box_ && kind == "mail" ? box_->on_mail(json) : std::string();   // (mail delivered here: the inbox)
+				if (!n.empty()) event("msg_in", n);
+			};
 			gw_->attach(*bundles_, *nodes_);
 		}
 		return bundles_.get();
@@ -236,10 +250,12 @@ private:
 		std::string err, extra;
 		if (!b) err = "no call sign set";
 		else if (!jsonm::parse(req, v) || v.kind != jsonm::Value::OBJ) err = "bad request";
+		else if (v.str("op").compare(0, 4, "msg_") == 0) { msg_cmd(v); return; }
 		else {
 			const std::string op = v.str("op");
 			if (op == "list") {}
 			else if (op == "process") bundle_pass("");
+			else if (op == "cancel") err = b->cancel(v.str("id"));
 			else if (op == "send") {
 				std::string id;
 				err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id, int64_t(v.num("ttl", 0)),
@@ -256,6 +272,244 @@ private:
 		}
 		event("bundle_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + extra + ",\"request\":" + (v.kind == jsonm::Value::OBJ ? req : std::string("null")) + "}");
 		if (b) event("bundles", b->list_json());
+	}
+
+	// The Messages tab (msgbox.hpp, docs/md/gui.md): {"op":"msg_list"|"msg_send"|"msg_preview"|"msg_read"|"msg_delete"|
+	// "msg_resend",...}. Answers: "messages" (the inbox, the sent items with their bundles' records, who can be
+	// written to), "msg_preview", "msg_result" ({ok, error, request, sid, ids}); "msg_in" when something arrives.
+	std::string directory_json()
+	{
+		std::vector<std::string> calls;
+		std::map<std::string, bool> labels;
+		std::vector<std::string> gws;
+		if (nodes_) {
+			for (const std::string &c : nodes_->calls()) {
+				if (c == bundles_->me || !nodes_->routable(c)) continue;
+				calls.push_back(c);
+				if (const hfsync::NodeRecord *r = nodes_->record(c))
+					for (const hfsync::NodeLabel &l : r->body.labels) labels[l.name] = labels[l.name] || l.group;
+			}
+			for (const std::string &h : nodes_->label(hfsync::MAIL_INTERNET).holders) if (h != bundles_->me) gws.push_back(h);
+		}
+		const bool gw_here = bundles_->labels.count(hfsync::MAIL_INTERNET) > 0;
+		std::string j = "{\"calls\":[";
+		for (size_t i = 0; i < calls.size(); i++) j += (i ? "," : "") + jsonm::quote(calls[i]);
+		j += "],\"labels\":[";
+		bool f = true;
+		for (auto &kv : labels) {
+			if (kv.first == hfsync::MAIL_INTERNET) continue;   // (mail goes to an address, never to the label itself)
+			j += std::string(f ? "" : ",") + "{\"name\":" + jsonm::quote(kv.first) + ",\"group\":" + (kv.second ? "true" : "false") + "}";
+			f = false;
+		}
+		j += "],\"mail_gateways\":[";
+		for (size_t i = 0; i < gws.size(); i++) j += (i ? "," : "") + jsonm::quote(gws[i]);
+		return j + "],\"gateway_here\":" + (gw_here ? "true" : "false") + "}";
+	}
+	void msg_list_event()
+	{
+		hfsync::Bundles *b = bundles_.get();
+		const std::string box = box_->json([b](const std::string &id) { const hfsync::BundleRec *r = b->record(id); return r ? r->json() : std::string(); });
+		event("messages", "{\"me\":" + jsonm::quote(b->me) + ",\"net\":" + jsonm::quote(b->net) + ",\"directory\":" + directory_json() + "," + box.substr(1));
+	}
+	// One recipient as written: an internet address (mail through @INTERNET), a call sign or an @label. "" = not one.
+	static std::string msg_kind(const std::string &a)
+	{
+		if (hfsync::mail_is_internet(a)) return "inet";
+		std::string e;
+		const std::string d = hfsync::bundle_norm_dest(a, e);
+		return d.empty() ? std::string() : d[0] == '@' ? "label" : "call";
+	}
+	static std::vector<std::string> msg_recipients(const jsonm::Value &v)
+	{
+		std::vector<std::string> out;
+		auto add = [&](const std::string &s) {
+			for (const std::string &x : hfsync::mail_split_list(s)) {
+				std::string t = x;
+				while (!t.empty() && (t.back() == ' ' || t.back() == ';')) t.pop_back();
+				while (!t.empty() && (t.front() == ' ' || t.front() == ';')) t.erase(0, 1);
+				if (!t.empty() && std::find(out.begin(), out.end(), t) == out.end()) out.push_back(t);
+			}
+		};
+		if (const jsonm::Value *t = v.get("to")) {
+			if (t->kind == jsonm::Value::STR) add(t->s);
+			else if (t->kind == jsonm::Value::ARR) for (auto &x : t->a) if (x.kind == jsonm::Value::STR) add(x.s);
+		}
+		return out;
+	}
+	// Send one item: to calls (a msg bundle each, or mail when there is a subject or an attachment), @labels (msg, and
+	// the attachment as a file bundle) and internet addresses (mail through the nearest gateway). The transport is
+	// never chosen here: the router carries each bundle. sid: the new item's handle.
+	std::string msg_send(const std::vector<std::string> &to, const std::string &subject, const std::string &text, int prio, const std::string &aname,
+	                     const std::string &adata, bool attach, const std::string &reply_to, std::string &sid, std::vector<std::string> &ids)
+	{
+		hfsync::Bundles *b = bundles_.get();
+		if (to.empty()) return "no recipient";
+		if (text.empty() && !attach) return "nothing to send: write a text or attach a file";
+		std::vector<std::string> inet, calls, labels, errs;
+		for (const std::string &a : to) {
+			const std::string k = msg_kind(a);
+			if (k.empty()) return "not a call sign, an @label or an internet address: " + a;
+			(k == "inet" ? inet : k == "call" ? calls : labels).push_back(a);
+		}
+		if (attach && (aname.empty() || aname.find('/') != std::string::npos || aname[0] == '.')) return "the attachment needs a plain file name";
+		std::set<std::string> before;
+		for (auto &kv : b->records()) before.insert(kv.first);
+		const bool mail_calls = !subject.empty() || attach;
+		std::vector<std::string> got;
+		std::string kind = "msg";
+		if (!inet.empty() || (mail_calls && !calls.empty())) {
+			hfsync::MailMsg m;
+			m.to = inet;
+			if (mail_calls) for (const std::string &c : calls) m.to.push_back(c);
+			m.subject = subject;
+			m.body = text;
+			m.in_reply_to = reply_to;
+			if (attach) m.att.push_back(hfsync::MailAttachment{aname, hfsync::msg_mime_type(aname), adata});
+			std::vector<std::string> mi;
+			const std::string e = gw_->mail_send(m, prio, mi);
+			if (!e.empty()) errs.push_back(e);
+			for (const std::string &x : mi) got.push_back(x);
+			kind = "mail";
+		}
+		for (const std::string &c : calls) {
+			if (mail_calls) break;
+			std::string id;
+			const std::string e = b->submit(c, "msg", "", text, prio, "", id);
+			if (!e.empty()) errs.push_back(c + ": " + e);
+			else got.push_back(id);
+		}
+		for (const std::string &l : labels) {
+			std::string id;
+			if (!text.empty() || !attach) {
+				const std::string e = b->submit(l, "msg", "", subject.empty() ? text : "Subject: " + subject + "\n\n" + text, prio, "", id);
+				if (!e.empty()) errs.push_back(l + ": " + e);
+				else got.push_back(id);
+			}
+			if (attach) {
+				const std::string e = b->submit(l, "file", aname, adata, prio, "", id);
+				if (!e.empty()) errs.push_back(l + " (" + aname + "): " + e);
+				else { got.push_back(id); if (kind == "msg" && text.empty()) kind = "file"; }
+			}
+		}
+		// every bundle made (chunks too): what this item's status is made of; mail sent out from this station itself (a
+		// gateway) has no record, its id kept as it is
+		for (const std::string &x : got) if (std::find(ids.begin(), ids.end(), x) == ids.end()) ids.push_back(x);
+		for (auto &kv : b->records())
+			if (!before.count(kv.first) && kv.second.role == "source" && std::find(ids.begin(), ids.end(), kv.first) == ids.end() && !kv.second.h.extra.count("gid"))
+				ids.push_back(kv.first);
+		std::string err;
+		for (const std::string &e : errs) err += (err.empty() ? "" : "; ") + e;
+		if (ids.empty()) return err.empty() ? "nothing was sent" : err;
+		hfsync::MsgBox::Out o;
+		o.sid = sid = ids[0];
+		o.kind = kind;
+		o.to = to;
+		o.subject = subject;
+		o.text = text;
+		o.attach = attach ? aname : "";
+		o.attach_size = attach ? int64_t(adata.size()) : 0;
+		o.in_reply_to = reply_to;
+		o.prio = prio;
+		o.t = double(std::time(nullptr));
+		o.ids = ids;
+		box_->add_sent(o);
+		return err;   // (some recipients refused: said, the others sent)
+	}
+	void msg_cmd(const jsonm::Value &v)
+	{
+		const std::string op = v.str("op");
+		std::string err, extra;
+		bool answer = true;
+		if (!bundles_ || !box_ || !gw_) err = "no call sign set";
+		else if (op == "msg_list") { msg_list_event(); return; }
+		else if (op == "msg_preview") {
+			// what each recipient's bundle would do now: route, ETA, airtime, chunks, a refusal (nothing is made)
+			const int prio = int(v.num("class", 4));
+			const int64_t size = int64_t(std::max(0.0, v.num("size")));
+			const bool attach = v.get("attach") && v.get("attach")->b;
+			const std::string subject = v.str("subject");
+			std::string j = "{\"tag\":" + std::to_string((long long)v.num("tag")) + ",\"to\":[";
+			bool f = true;
+			for (const std::string &a : msg_recipients(v)) {
+				const std::string k = msg_kind(a);
+				std::string p;
+				if (k.empty()) p = "{\"error\":" + jsonm::quote("not a call sign, an @label or an internet address") + "}";
+				else {
+					// the bundle's size: the text, the attachment, and the mail wrapping (headers, addresses)
+					const bool mail = k == "inet" || (k == "call" && (attach || !subject.empty()));
+					const int64_t sz = size + (mail ? 64 + int64_t(subject.size()) : 0);
+					p = bundles_->preview_json(k == "inet" ? std::string("@") + hfsync::MAIL_INTERNET : a, sz, prio);
+					if (k == "inet" && bundles_->labels.count(hfsync::MAIL_INTERNET))
+						p = "{\"dst\":\"@INTERNET\",\"here\":true,\"why\":\"this station is the mail gateway: it goes out by SMTP at once\"}";
+					p = "{\"to\":" + jsonm::quote(a) + ",\"kind\":" + jsonm::quote(mail ? (k == "inet" ? "internet mail" : "mail") : k == "label" && attach ? "message and file" : "message") + "," + p.substr(1);
+				}
+				j += (f ? "" : ",") + p;
+				f = false;
+			}
+			event("msg_preview", j + "]}");
+			return;
+		} else if (op == "msg_send") {
+			std::string sid, adata;
+			std::vector<std::string> ids;
+			const jsonm::Value *at = v.get("attach");
+			const bool attach = at && at->kind == jsonm::Value::OBJ;
+			if (attach && !hfsync::msg_b64_decode(at->str("data"), adata)) err = "the attachment is not base64";
+			else {
+				err = msg_send(msg_recipients(v), v.str("subject"), v.str("text"), int(v.num("class", 4)), attach ? at->str("name") : "", adata, attach,
+				               v.str("in_reply_to"), sid, ids);
+				if (!sid.empty()) {
+					extra = ",\"sid\":" + jsonm::quote(sid) + ",\"ids\":[";
+					for (size_t i = 0; i < ids.size(); i++) extra += (i ? "," : "") + jsonm::quote(ids[i]);
+					extra += "]";
+				}
+			}
+			event("msg_result", "{\"ok\":" + std::string(sid.empty() ? "false" : "true") + ",\"error\":" + hfsync::json_quote_bytes(err) + extra +
+			                        ",\"op\":\"msg_send\",\"tag\":" + std::to_string((long long)v.num("tag")) + "}");
+			msg_list_event();
+			return;
+		} else if (op == "msg_resend") {
+			// the same text to the same recipients, as a new item (an attachment is not kept: attach it again)
+			hfsync::MsgBox::Out *o = box_->sent(v.str("sid"));
+			if (!o) err = "no sent item " + v.str("sid");
+			else if (!o->attach.empty()) err = "it had an attachment, which is not kept here: write it again (Reply/Forward) and attach the file";
+			else {
+				const hfsync::MsgBox::Out was = *o;
+				std::string sid;
+				std::vector<std::string> ids;
+				err = msg_send(was.to, was.subject, was.text, was.prio, "", "", false, was.in_reply_to, sid, ids);
+				if (!sid.empty()) {
+					if (hfsync::MsgBox::Out *p = box_->sent(was.sid)) { p->resent_as = sid; box_->save(); }
+					extra = ",\"sid\":" + jsonm::quote(sid);
+				}
+				else if (err.empty()) err = "nothing was sent";
+			}
+		} else if (op == "msg_cancel") {
+			hfsync::MsgBox::Out *o = box_->sent(v.str("sid"));
+			if (!o) err = "no sent item " + v.str("sid");
+			else {
+				int n = 0;
+				std::string why;
+				for (const std::string &id : o->ids) {
+					const hfsync::BundleRec *r = bundles_->record(id);
+					if (!r || r->final_()) continue;
+					const std::string e = bundles_->cancel(id);
+					if (e.empty()) n++;
+					else why = e;
+				}
+				if (!n) err = why.empty() ? "nothing of it is still on its way" : why;
+			}
+		} else if (op == "msg_read") {
+			std::vector<std::string> ids;
+			if (const jsonm::Value *a = v.get("ids")) for (auto &x : a->a) if (x.kind == jsonm::Value::STR) ids.push_back(x.s);
+			if (ids.empty() && !(v.get("all") && v.get("all")->b)) err = "ids: the items to mark (or all: true)";
+			else err = box_->set_read(ids, !(v.get("read") && v.get("read")->kind == jsonm::Value::BOOL && !v.get("read")->b));
+			if (err.empty()) { event("msg_unread", "{\"unread\":" + std::to_string(box_->unread()) + "}"); return; }   // (the page marks it itself)
+			answer = false;
+		} else if (op == "msg_delete") err = box_->remove(v.str("id"));
+		else err = "unknown message request " + op;
+		if (answer || !err.empty())
+			event("msg_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + hfsync::json_quote_bytes(err) + extra + ",\"op\":" + jsonm::quote(op) + "}");
+		if (bundles_ && box_) msg_list_event();
 	}
 
 	// Node records (nodes.hpp): {"op":"list"|"labels"|"trust"|"grant"|"grant_add"|"services"|"controlled"|"key"|"pos",...}.

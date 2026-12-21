@@ -24,7 +24,7 @@ internet; it works offline.
   ([Logins and security](connections.md#logins-and-security)).
 - `--no-ws` turns the GUI, the WebSocket API and the TUI's connection off.
 
-The tabs can be opened directly: `#status`, `#config`, `#terminal`, `#log`
+The tabs can be opened directly: `#status`, `#config`, `#terminal`, `#log`, `#msgs` (Messages)
 at the end of the address (http://127.0.0.1:8770/#terminal).
 
 ## The title bar
@@ -507,6 +507,47 @@ every [console command](commands.md), `C CALL` to connect, then converse
 Signum's log, the same lines it writes to its terminal or log file (the last
 500 lines are kept). **follow** keeps the newest line in view; **Clear**
 empties the view.
+
+## Messages tab
+
+Messages and mail in one place. You write the message; the network finds the way. Each message is a
+[bundle](bundles.md): it goes from station to station over whatever links exist (radio first; the internet only
+where [routing](routing.md) allows it), and a receipt comes back when it is delivered. You never choose a
+transport or a next hop here.
+
+**New message.**
+
+| Field | |
+|---|---|
+| **To** | a call sign, an `@label`, or an internet address (`Bob <bob@example.org>`). Several: a comma between. As you type, the stations and labels on the network map are suggested (Up/Down, Enter or Tab picks one). An internet address goes as mail through the nearest mail gateway (`@INTERNET`, [gateways.md](gateways.md#mail---gw-mail-file)); the line under the field names the gateways on the map, and warns when there is none (the mail then waits at this station until one appears) |
+| **Subject** | optional for a station. With a subject (or an attachment) a station gets it as mail (a `.eml` file), without one as a plain message (fewer bytes on the air). An `@label` always gets a plain message, the subject as its first line |
+| **Text** | the message |
+| **Priority** | routine (the default), priority, emergency (goes before everything else), bulk (after everything else; the only class that may take the internet as a head start where a radio path exists too). The [classes](bundles.md#how-it-works) 4, 3, 0 and 5 |
+| **Attach** | one file, up to 600 KB (bigger: a sync folder's `to/CALL/`, [bundles.md](bundles.md#sending-something)). To a station or an internet address it travels inside the mail; to an `@label` as a file bundle beside the message |
+| **Route** | the router's answer before you send, per recipient: the way (`via TESTB rf-ip → TESTG rf-ip`) and the expected delivery time; with an attachment the airtime toward the next hop and the parts it is split into; or why it would wait (*held: no route to N0XYZ yet*, *no mail gateway on the map yet*: it is kept and goes as soon as a way exists, until its lifetime ends), or a refusal (more airtime than the daily budget, [sync.md](sync.md#what-is-sent-and-what-is-not)) |
+
+**Sent.** Each message with its status, live: *queued* (goes with the next sync with the next station), *on its
+way via TESTB* (with the expected time), *held* (and why), *delivered at 2026-12-21 14:02Z (verified)* (the
+receipt came back, signed by the destination: [signatures](bundles.md#signatures)), *expired, not delivered*,
+*failed* (and why). A message for several recipients, or a file in several parts, shows each. **Cancel**
+withdraws what is still on its way (a copy already handed to the next station cannot be called back, and may
+still be delivered); **Send again** sends a failed or expired message again as a new one (with an attachment:
+write it again and attach the file, which is not kept here).
+
+**Inbox.** What arrived for this station: messages, mail (from stations, and from the internet through a
+gateway: *from bob@example.org, by TESTG*) and files sent to it. Unread ones are bold, and the tab's badge counts
+them; opening one marks it read. Each shows its signature: **verified** (signed by the sending station's node
+key, and it checks), **not verified** (no key for that station here yet, or not signed), **signature failed**
+(it may not be from that station). Mail from the internet is verified as brought in by the gateway; the internet
+sender itself cannot be checked. In [training mode](training.md) every message of the training network is marked
+TRAINING, and so is the compose form. **Reply** fills in the recipient and `Re:` subject, **Forward** the
+text; **Conversation** under a message lists the others with the same correspondent and subject, both ways.
+**Remove from the list** removes the entry only: the files under `inbox/<CALL>/` stay.
+
+The list is the station's, not the browser's: every page open on the station sees the same, read marks
+included. It is kept in `.hf-sync/bundles/messages.json` under the sync folder; the messages themselves are in
+`inbox/<SENDER>/` (`msg-...txt`, `mail-...eml`, files under their names). WebSocket requests: `msg_list`,
+`msg_send`, `msg_preview`, `msg_read`, `msg_cancel`, `msg_resend`, `msg_delete` ([src/web/README.md](../../src/web/README.md)).
 
 ## Logins
 

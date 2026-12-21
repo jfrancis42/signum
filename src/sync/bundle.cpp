@@ -1078,6 +1078,78 @@ std::string Bundles::refuse(int64_t size, const std::string &hop) const
 	       ". Make it smaller, or raise the daily budget (Sync tab, Limits)";
 }
 
+double Bundles::rate_toward(const std::string &hop) const
+{
+	const Limits l = LimitsStore(root + "/.hf-sync/limits.json").get("signum");
+	double rate = l.assumed_rate;
+	if (!hop.empty() && hop != me) {
+		Checks c(root + "/" + hop, root + "/.hf-sync/" + hop, l);
+		c.load();
+		if (c.peer_rate > 0) rate = c.peer_rate;
+	}
+	return rate;
+}
+
+std::string Bundles::preview_json(const std::string &dst0, int64_t size, int prio, bool inet_ok) const
+{
+	std::string err;
+	const std::string dst = bundle_norm_dest(dst0, err);
+	if (dst.empty()) return "{\"dst\":" + q(dst0) + ",\"error\":" + q(err) + "}";
+	std::string j = "{\"dst\":" + q(dst);
+	const bool group = is_group(dst);
+	if (for_me(dst) && !group) return j + ",\"error\":" + q(dst + " is this station") + "}";
+	if (group) {   // a group: one copy per member, each routed on its own
+		const LabelView lv = label_view ? label_view(dst.substr(1)) : LabelView{};
+		std::vector<std::string> m;
+		for (const std::string &x : lv.holders) if (x != me) m.push_back(x);
+		return j + ",\"group\":true,\"members\":" + strarr(m) + ",\"why\":" +
+		       q(m.empty() ? "no member of " + dst + " known yet: it waits, and members that appear before it expires get a copy"
+		                   : "one copy for each of its " + std::to_string(m.size()) + " member(s), each routed on its own") + "}";
+	}
+	const double t = now();
+	BundleHeader h;
+	h.src = me;
+	h.dst = {dst};
+	h.size = std::max<int64_t>(0, size);
+	h.prio = prio;
+	h.hops = hop_limit;
+	h.path = {me};
+	if (inet_ok) h.extra["inet"] = "true";
+	const HopChoice c = choose(h, h.path);
+	const std::string hop = c.hop == me ? std::string() : c.hop;
+	const double rate = rate_toward(hop);
+	const int64_t lim = chunk_limit(hop);
+	const int64_t chunks = size > lim ? (size + lim - 1) / lim : 1;
+	char b[256];
+	std::snprintf(b, sizeof b, ",\"eta\":%.0f,\"eta_s\":%.0f,\"rate\":%.1f,\"airtime_s\":%.1f,\"chunks\":%lld,\"size\":%lld,\"internet\":%s,\"expires_s\":%lld", c.eta,
+	              c.eta > 0 ? std::max(0.0, c.eta - t) : -1.0, rate, rate > 0 ? double(size + 512) / rate : -1.0, (long long)chunks, (long long)size,
+	              c.internet ? "true" : "false", (long long)bundle_lifetime(prio));
+	return j + ",\"hop\":" + q(hop) + b + ",\"route\":" + strarr(c.route) + ",\"why\":" + q(hop.empty() && c.why.empty() ? "no route to " + dst + " yet" : c.why) + ",\"refused\":" + q(refuse(size, hop)) + "}";
+}
+
+std::string Bundles::cancel(const std::string &id)
+{
+	now_ = now();
+	auto it = idx_.find(id);
+	if (it == idx_.end()) return "no bundle " + id + " here";
+	if (it->second.role != "source") return "only the sender may cancel a bundle (this station passes it on, or it is for this station)";
+	if (it->second.final_()) return "it is " + it->second.status + " already";
+	std::vector<std::string> ids = {id};
+	for (auto &m : it->second.members) ids.push_back(m.second);   // (a group: each member's copy too)
+	for (const std::string &x : ids) {
+		auto jt = idx_.find(x);
+		if (jt == idx_.end() || jt->second.final_()) continue;
+		BundleRec &y = jt->second;
+		const bool out = y.status == "handed" || y.status == "custody";
+		const std::string at = !y.custody.empty() ? y.custody : y.hop;
+		drop_copies(y);
+		set_status(y, "failed", "cancelled by the sender" +
+		                            (out && !at.empty() ? ": the copy " + at + " already has cannot be called back, and may still be delivered" : std::string()));
+	}
+	finish();
+	return "";
+}
+
 void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 {
 	std::vector<std::string> path = r.h.path;

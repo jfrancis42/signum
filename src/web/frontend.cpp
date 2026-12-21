@@ -1020,6 +1020,22 @@ private:
 			result("");
 			return;
 		}
+		if (type == "bundle_cancel") { sync_.bundle("{\"op\":\"cancel\",\"id\":" + jsonm::quote(v.str("id")) + "}"); result(""); return; }
+		// the Messages tab (docs/md/gui.md, msgbox.hpp): answers come as sync events "messages", "msg_preview",
+		// "msg_result", "msg_unread"; "msg_in" when something arrives (the request passed on byte for byte: UTF-8)
+		if (type == "msg_list" || type == "msg_send" || type == "msg_preview" || type == "msg_read" || type == "msg_delete" || type == "msg_resend" ||
+		    type == "msg_cancel") {
+			jsonm::Value w = v;
+			jsonm::Value op;
+			op.kind = jsonm::Value::STR;
+			op.s = type;
+			w.o["op"] = op;
+			w.o.erase("type");
+			w.o.erase("id");
+			sync_.bundle(hfsync::json_value_text(w));
+			result("");
+			return;
+		}
 		if (type == "bundle_route") { sync_.bundle("{\"op\":\"route\",\"dst\":" + hfsync::json_quote_bytes(v.str("dst")) + ",\"hop\":" + hfsync::json_quote_bytes(v.str("hop")) + "}"); result(""); return; }
 		if (type == "bundle_labels") {
 			std::string l = "[";

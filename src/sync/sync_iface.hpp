@@ -20,6 +20,7 @@
 
 #include "session.hpp"
 #include "../tnc_core.hpp"
+#include "../transport/transport.hpp"
 #include "../util/json_mini.hpp"
 
 #include <pthread.h>
@@ -203,7 +204,8 @@ private:
 		}
 		case FEED: if (sess_ && c.gen == gen_) sess_->feed(c.a, now); break;
 		case TXP: if (sess_ && c.gen == gen_) sess_->set_tx_pending(c.pending, c.handed); break;
-		case LINK_DOWN: if (sess_ && c.gen == gen_) sess_->link_down(now); break;
+		// (a tick first: what the last bytes settled, e.g. the peer's BYE that came with the end of the link, counts)
+		case LINK_DOWN: if (sess_ && c.gen == gen_) { sess_->tick(now); sess_->link_down(now); } break;
 		case END: if (c.gen == gen_) end(); break;
 		case MKDIR: hfsync::Folder::mkpath(c.a); break;
 		case FOLDERS: pend_.push_back(Out{REPLY, 0, folders_json(root), "", c.id}); break;
@@ -226,11 +228,17 @@ private:
 	}
 };
 
+
+// The sync's side on the audio loop: the link (through the transport layer, src/transport/), calls, listening.
+// Signum's own radio link (the core's) is the default and always there; a Hub (set by the front end) adds the
+// other transports and picks one per call from the address book and what each has measured. The user never picks
+// a transport; call()'s `pin` (the API's "transport") is for testing.
 class SyncIface {
 public:
 	std::string root;                    // where the per-peer folders live
 	hfsync::SyncOptions opts;
 	std::function<void(const std::string &kind, const std::string &json)> on_event;   // "state","progress","info","ended",...
+	transport::Hub *hub = nullptr;       // the other transports (null: Signum's radio link only)
 
 	~SyncIface() { stop(); }
 
@@ -242,35 +250,56 @@ public:
 		w_.root = root;
 		w_.opts = opts;
 		w_.start();
-		core.on_rx([this](const std::string &t) { if (!t.empty()) { std::lock_guard<std::mutex> g(m_); rxbuf_ += t; } });
+		hf_.reset(new transport::CoreLink(core));      // (registers its on_rx listener, as sync did before)
+		if (hub) hub->set_listen(listen_);
 		return true;
 	}
 
 	void pump()
 	{
 		if (!core_) return;
-		const Core::LinkState L = core_->link_state();
+		const double now = hfsync::now_s();
+		adopt_incoming(now);
+		transport::Link &LK = lk();
+		const transport::Link::View L = LK.view();
 		const int64_t handed_at_L = handed_;   // what of the session's bytes the link had when tx_pending was read
 
 		// the worker's results first: the bytes it has to send, its events, its session's end
 		take_results();
 
-		if (L.state == Core::LinkState::CONNECTED && last_ != Core::LinkState::CONNECTED && !active_) {
-			if (L.caller && !want_call_.empty()) start_session("caller", want_call_);
+		if (L.state == transport::State::CONNECTED && last_ != transport::State::CONNECTED && !active_) {
+			if (L.caller && !want_call_.empty()) {
+				if (hub && route_i_ < routes_.size()) hub->note_call(want_call_, routes_[route_i_], true);
+				start_session("caller", want_call_);
+			}
 			// The answering side starts when the caller's sync HELLO arrives (below), not when the link comes up:
 			// the link may be for a chat or a host interface, or a sync may be started on a link already up.
 		}
-		if (L.state != Core::LinkState::CONNECTED) { probe_ = hfsync::Scanner{}; pre_.clear(); }
-		if (L.state == Core::LinkState::STANDBY && last_ != Core::LinkState::STANDBY) {
-			if (active_) { cmd(SyncWorker::LINK_DOWN); end_session(); }
-			else if (!want_call_.empty()) emit("info", "{\"text\":\"call to " + want_call_ + " did not connect\"}");
+		if (L.state != transport::State::CONNECTED) { probe_ = hfsync::Scanner{}; pre_.clear(); }
+		std::string rx = LK.take_rx();
+		if (cur_) hf_->take_rx();   // (the radio link's text while another transport has the sync: not ours)
+		if (!rx.empty()) sess_rx_ += int64_t(rx.size());
+		bool released = false;
+		if (L.state == transport::State::STANDBY && last_ != transport::State::STANDBY) {
+			if (active_) {
+				// what came with the end of the link goes to the session before it hears of the end
+				if (!rx.empty()) { SyncWorker::Cmd c{SyncWorker::FEED}; c.gen = gen_; c.a = std::move(rx); stage_.push_back(std::move(c)); rx.clear(); }
+				cmd(SyncWorker::LINK_DOWN);
+				end_session(LK.is_core() ? !done_ : (!LK.why().empty() && LK.why() != "aborted"));   // (the radio link gives no reason: lost = ended before the sync did)
+			}
+			else if (!want_call_.empty()) {
+				const std::string why = LK.why();
+				if (hub && route_i_ < routes_.size()) hub->note_call(want_call_, routes_[route_i_], false);
+				if (cur_) { cur_.reset(); released = true; }
+				if (next_route(why.empty() ? std::string("no link") : why)) { last_ = lk().view().state; maybe_post_state(); return; }
+			}
 			want_call_.clear();
+			if (cur_) { cur_.reset(); released = true; }
 		}
-		last_ = L.state;
+		last_ = released ? hf_->view().state : L.state;
+		if (released) { flush(); maybe_post_state(); return; }
 
-		std::string rx;
-		{ std::lock_guard<std::mutex> g(m_); rx.swap(rxbuf_); }
-		if (!active_ && listen_ && L.state == Core::LinkState::CONNECTED && !rx.empty()) {
+		if (!active_ && listen_ && L.state == transport::State::CONNECTED && !rx.empty()) {
 			// a link without a sync: answer when the other station's sync HELLO arrives (a whole, checked frame)
 			pre_ += rx;
 			if (pre_.size() > 65536) pre_.erase(0, pre_.size() - 65536);
@@ -282,6 +311,12 @@ public:
 				pre_.clear();
 				probe_ = hfsync::Scanner{};
 			}
+		}
+		// a link of another transport that came to us and never asked for a sync: end it
+		if (cur_ && !active_ && want_call_.empty() && L.state == transport::State::CONNECTED && now - in_since_ > 120) {
+			emit("info", "{\"text\":" + jsonm::quote("the " + cur_->info().transport + " link from " + L.remote + " asked for no sync in 2 minutes: ended") + "}");
+			cur_->disconnect();
+			in_since_ = now;
 		}
 		if (active_) {
 			if (!rx.empty()) { SyncWorker::Cmd c{SyncWorker::FEED}; c.gen = gen_; c.a = std::move(rx); stage_.push_back(std::move(c)); wake_ = true; }
@@ -295,8 +330,8 @@ public:
 				stage_.push_back(std::move(c));
 			}
 			if (done_) {
-				if (others_busy && others_busy()) end_session();   // a chat shares the link: leave it up
-				else if (L.state == Core::LinkState::CONNECTED) core_->disconnect();
+				if (!cur_ && others_busy && others_busy()) end_session(false);   // a chat shares the link: leave it up
+				else if (L.state == transport::State::CONNECTED && !(cur_ && disc_asked_)) { disc_asked_ = true; LK.disconnect(); }
 			}
 		}
 		if (w_.try_put(stage_, wake_)) wake_ = false;
@@ -307,27 +342,35 @@ public:
 
 	// ---- driven by the GUI / WebSocket ----
 
-	std::string call(const std::string &peer)
+	// pin: only this transport ("signum", "internet", "rf-ip", "ax25"; "" = the Hub chooses). For testing.
+	std::string call(const std::string &peer, const std::string &pin = "")
 	{
 		if (!core_) return "sync not started";
-		const Core::LinkState L = core_->link_state();
+		const transport::Link::View L = hf_->view();
 		if (active_) return "a sync is already running";
-		if (L.state == Core::LinkState::CALLING) return "a link is being set up";
+		if (cur_ || !want_call_.empty()) return "a link is being set up or is up on another transport";
+		if (L.state == transport::State::CALLING) return "a link is being set up";
 		const std::string p = up(peer);
 		if (p.empty()) return "no call sign";
-		if (L.state == Core::LinkState::CONNECTED) {
+		if (L.state == transport::State::CONNECTED && (pin.empty() || pin == "signum")) {
 			// a link is up already (a chat, or a sync that ended): sync over it, no new call
 			const std::string r = up(L.remote);
 			if (!r.empty() && r != p) return "linked with " + r + ": end that link first to sync with " + p;
+			routes_.clear();
+			route_i_ = size_t(-1);
 			start_session("caller", r.empty() ? p : r);   // (makes the peer's folder)
 			emit("info", "{\"text\":\"syncing with " + p + " over the link that is up\"}");
 			flush();
 			return "";
 		}
+		if (hub) routes_ = hub->routes(p, pin);
+		else { routes_.clear(); if (pin.empty() || pin == "signum") { transport::Hub::Route r; r.kind = "signum"; routes_.push_back(r); } }
+		if (routes_.empty()) return pin.empty() ? "no way to reach " + p : "no " + pin + " route to " + p + " (address book, and this station's transports)";
+		route_i_ = size_t(-1);
+		last_route_err_.clear();
 		want_call_ = p;
 		{ SyncWorker::Cmd c{SyncWorker::MKDIR}; c.a = root + "/" + p; stage_.push_back(std::move(c)); wake_ = true; }   // the folder we keep in sync with p — ready for files now
-		core_->connect(p);
-		emit("info", "{\"text\":\"calling " + p + " to sync\"}");
+		if (!next_route("")) { const std::string w = last_route_err_; want_call_.clear(); flush(); maybe_post_state(); return w.empty() ? "cannot call " + p : w; }
 		flush();
 		return "";
 	}
@@ -335,18 +378,23 @@ public:
 	void set_listen(bool on)
 	{
 		listen_ = on;
+		if (hub) hub->set_listen(on);
 		emit("info", on ? "{\"text\":\"listening for sync calls\"}" : "{\"text\":\"not listening for sync calls\"}");
 		if (core_) maybe_post_state();
 	}
 
 	void stop_sync()
 	{
-		if (others_busy && others_busy()) {   // a chat shares the link: end the sync only, keep the link
-			if (active_) { cmd(SyncWorker::LINK_DOWN); end_session(); }
+		if (cur_) {   // another transport: cut at once (an orderly end would first deliver everything queued)
+			if (active_) cmd(SyncWorker::LINK_DOWN);
+			cur_->abort();
+		} else if (others_busy && others_busy()) {   // a chat shares the link: end the sync only, keep the link
+			if (active_) { cmd(SyncWorker::LINK_DOWN); end_session(false); }
 		} else {
 			if (active_) cmd(SyncWorker::LINK_DOWN);
-			if (core_ && core_->link_state().state != Core::LinkState::STANDBY) core_->disconnect();
+			if (core_ && hf_->view().state != transport::State::STANDBY) hf_->disconnect();
 		}
+		routes_.clear();
 		want_call_.clear();
 		flush();
 	}
@@ -365,29 +413,41 @@ public:
 	}
 
 	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
-	// value to restore when this one ends first. Set by the front end.
+	// value to restore when this one ends first. Set by the front end. (Signum's radio link only: a sync on
+	// another transport does not hold the radio link.)
 	std::function<bool()> others_busy;
 	std::function<void(int)> hand_pduplex;
-	bool active() const { return active_; }
+	bool active() const { return active_ && !cur_; }
 	void adopt_pduplex(int v) { saved_pduplex_ = v; }
 
 	std::string state_json() const
 	{
-		const Core::LinkState L = core_ ? core_->link_state() : Core::LinkState{};
+		const transport::Link::View L = hf_ ? (cur_ ? cur_->view() : hf_->view()) : transport::Link::View{};
+		const bool busy = active_ || !want_call_.empty() || cur_;
+		const std::string via = busy && hf_ ? (cur_ ? cur_->info() : hf_->info()).json() : "null";
+		const std::string trying = route_i_ < routes_.size() && !want_call_.empty() ? routes_[route_i_].kind : "";
 		return "{\"syncing\":" + std::string(active_ ? "true" : "false") + ",\"peer\":" + jsonm::quote(active_ ? sess_peer_ : std::string()) +
 		       ",\"listening\":" + (listen_ ? "true" : "false") + ",\"calling\":" + jsonm::quote(want_call_) + ",\"link\":" + std::to_string(int(L.state)) +
-		       ",\"root\":" + jsonm::quote(root) + "}";
+		       ",\"root\":" + jsonm::quote(root) + ",\"via\":" + via + ",\"trying\":" + jsonm::quote(trying) + ",\"last_via\":" + (last_via_.empty() ? "null" : last_via_) + "}";
 	}
 
 private:
 	Core *core_ = nullptr;
+	std::unique_ptr<transport::CoreLink> hf_;   // Signum's radio link
+	std::shared_ptr<transport::Link> cur_;      // another transport's link, while it is called or used (null: the radio link)
+	std::vector<transport::Hub::Route> routes_; // the ways to the peer being called, best first
+	size_t route_i_ = size_t(-1);
+	std::string last_route_err_, last_via_;
+	double in_since_ = 0;
 	SyncWorker w_;
 	std::deque<SyncWorker::Cmd> stage_;  // commands for the worker not yet in its queue
 	bool wake_ = false;                  // (one of them wants the worker now)
 	std::deque<SyncWorker::Out> res_;    // its results, taken
 	unsigned gen_ = 0;                   // the session now (each start_session a new one)
-	bool active_ = false, done_ = false;
+	bool active_ = false, done_ = false, disc_asked_ = false;
 	int64_t handed_ = 0, last_handed_ = -1;   // this session's bytes given to the link
+	int64_t sess_rx_ = 0;
+	double sess_t0_ = 0;
 	size_t last_pending_ = size_t(-1);
 	long req_ = 0;
 	std::map<long, std::function<void(const std::string &)>> replies_;
@@ -396,15 +456,69 @@ private:
 	hfsync::Scanner probe_;              // on a link without a sync: looks for the other station's HELLO
 	std::string pre_;                    // what arrived meanwhile (fed to the session it starts)
 	int saved_pduplex_ = 0;
-	Core::LinkState::State last_ = Core::LinkState::STANDBY;
-	std::mutex m_;
-	std::string rxbuf_;
+	transport::State last_ = transport::State::STANDBY;
 
+	transport::Link &lk() { return cur_ ? *cur_ : *hf_; }
 	static std::string up(const std::string &s) { std::string r = s; for (char &c : r) c = char(std::toupper((unsigned char)c)); return r; }
 	void emit(const std::string &kind, const std::string &json) { if (on_event) on_event(kind, json); }
 	void maybe_post_state() { std::string j = state_json(); if (j != last_state_json_) { last_state_json_ = j; emit("state", j); } }
 	void cmd(SyncWorker::Kind k) { SyncWorker::Cmd c{k}; c.gen = gen_; stage_.push_back(std::move(c)); wake_ = true; }
 	void flush() { if (w_.try_put(stage_, wake_)) wake_ = false; }
+
+	// A call to want_call_ by the next route (after `why` for the one that failed); false: none left.
+	bool next_route(const std::string &why)
+	{
+		if (!why.empty() && route_i_ < routes_.size())
+			emit("info", "{\"text\":" + jsonm::quote("call to " + want_call_ + " over " + routes_[route_i_].kind + " did not connect: " + why) + "}");
+		for (route_i_ = route_i_ == size_t(-1) ? 0 : route_i_ + 1; route_i_ < routes_.size(); route_i_++) {
+			const transport::Hub::Route &r = routes_[route_i_];
+			if (!r.ad) {   // Signum's radio link, exactly as before the transport layer
+				if (hf_->view().state != transport::State::STANDBY) { last_route_err_ = "the radio link is busy"; continue; }
+				hf_->connect(want_call_);
+				emit("info", "{\"text\":\"calling " + want_call_ + " to sync\"}");
+				maybe_post_state();
+				return true;
+			}
+			std::string err;
+			auto l = r.ad->call(want_call_, r.kind, r.addr, err);
+			if (!l) {
+				last_route_err_ = r.kind + " " + r.addr + ": " + err;
+				emit("info", "{\"text\":" + jsonm::quote("cannot call " + want_call_ + " over " + r.kind + ": " + err) + "}");
+				if (hub) hub->note_call(want_call_, r, false);
+				continue;
+			}
+			cur_ = l;
+			emit("info", "{\"text\":" + jsonm::quote("calling " + want_call_ + " to sync over " + r.kind + " (" + r.addr + ")") + "}");
+			maybe_post_state();
+			return true;
+		}
+		if (!why.empty() || routes_.size() > 1)
+			emit("info", "{\"text\":" + jsonm::quote("call to " + want_call_ + " did not connect" + (routes_.size() > 1 ? " on any transport" : "")) + "}");
+		else emit("info", "{\"text\":\"call to " + want_call_ + " did not connect\"}");
+		routes_.clear();
+		return false;
+	}
+
+	// a link that another transport brought in: taken when nothing else is going on, else refused
+	void adopt_incoming(double now)
+	{
+		if (!hub) return;
+		while (auto in = hub->take_incoming()) {
+			const transport::Link::View v = in->view();
+			const transport::Info inf = in->info();
+			if (!listen_ || cur_ || active_ || !want_call_.empty() || hf_->view().state != transport::State::STANDBY) {
+				emit("info", "{\"text\":" + jsonm::quote("a " + inf.transport + " call from " + v.remote + " was not answered (" + (listen_ ? "busy" : "not listening") + ")") + "}");
+				in->abort();
+				continue;
+			}
+			cur_ = in;
+			last_ = transport::State::STANDBY;
+			in_since_ = now;
+			routes_.clear();
+			route_i_ = size_t(-1);
+			emit("info", "{\"text\":" + jsonm::quote("link from " + v.remote + " over " + inf.transport + (inf.channel.empty() ? "" : " (" + inf.channel + ")")) + "}");
+		}
+	}
 
 	void take_results()
 	{
@@ -415,7 +529,7 @@ private:
 			switch (o.kind) {
 			case SyncWorker::SEND:
 				// only the running session's bytes (a session ended or replaced sends nothing more)
-				if (active_ && o.gen == gen_) { handed_ += int64_t(o.a.size()); core_->send(o.a); }
+				if (active_ && o.gen == gen_) { handed_ += int64_t(o.a.size()); lk().send(o.a); }
 				break;
 			case SyncWorker::EVENT: emit(o.a, o.b); break;
 			case SyncWorker::DONE: if (active_ && o.gen == gen_) done_ = true; break;
@@ -433,14 +547,19 @@ private:
 		const std::string p = up(peer);
 		sess_peer_ = p;
 		saved_pduplex_ = 0;
-		{ jsonm::Value v; if (jsonm::parse(core_->settings_json(), v)) saved_pduplex_ = int(v.num("pduplex", 0)); }
-		if (saved_pduplex_ != 1) core_->set("pduplex", "1");
+		if (!cur_) {   // Signum's radio link: automatic changeover while the sync runs
+			{ jsonm::Value v; if (jsonm::parse(core_->settings_json(), v)) saved_pduplex_ = int(v.num("pduplex", 0)); }
+			if (saved_pduplex_ != 1) core_->set("pduplex", "1");
+		} else saved_pduplex_ = 1;   // (nothing to put back)
 		gen_++;
 		active_ = true;
-		done_ = false;
+		done_ = disc_asked_ = false;
 		handed_ = 0;
+		sess_rx_ = 0;
+		sess_t0_ = hfsync::now_s();
 		last_handed_ = -1;
 		last_pending_ = size_t(-1);
+		last_via_ = lk().info().json();
 		SyncWorker::Cmd c{SyncWorker::START};
 		c.gen = gen_;
 		c.a = role;
@@ -449,12 +568,15 @@ private:
 		stage_.push_back(std::move(c));
 		wake_ = true;
 		maybe_post_state();
-		core_->log("[sync] " + role + " session with " + p + "\n");
+		core_->log("[sync] " + role + " session with " + p + " over " + lk().info().transport + "\n");
 	}
 
-	void end_session()
+	void end_session(bool lost)
 	{
 		cmd(SyncWorker::END);
+		// what this link did, for the next choice of transport (calls we placed: their route is known)
+		if (hub && route_i_ < routes_.size())
+			hub->note_link(sess_peer_, routes_[route_i_].kind, routes_[route_i_].addr, handed_ + sess_rx_, hfsync::now_s() - sess_t0_, lost);
 		active_ = done_ = false;
 		if (core_ && saved_pduplex_ != 1) {   // put the changeover setting back (or leave that to a chat still running)
 			if (others_busy && others_busy() && hand_pduplex) hand_pduplex(saved_pduplex_);

@@ -19,6 +19,8 @@
 #include <functional>
 #include <string>
 
+namespace signum::crypto { class KeyStore; }
+
 namespace signum {
 
 class Core {
@@ -132,6 +134,9 @@ public:
 	virtual std::string crypto_request(const std::string &) { return "\"ok\":false,\"text\":\"not built with encryption\""; }
 	// Called (on the loop's thread) whenever the state changed.
 	virtual void on_crypto(std::function<void()>) {}
+	// The station's key store (src/crypto/keys.hpp) when the core holds one (an encryption build: one key
+	// directory, one lock); null otherwise, and the front end opens its own for the TCP transports.
+	virtual crypto::KeyStore *key_store() { return nullptr; }
 };
 
 // ---- what the front ends provide (src/web/frontend.cpp; src/frontend_none.cpp

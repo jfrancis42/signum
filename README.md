@@ -206,7 +206,10 @@ radio](docs/md/radio-other.md).
   folder-synchronisation application (a store-and-forward,
   Dropbox-style sync) that mirrors files across the HF link, resuming
   where it left off and using Signum's compression so only what
-  changed goes over the air ([file sync](docs/md/sync.md)).
+  changed goes over the air ([file sync](docs/md/sync.md)). The same
+  sync also runs over TCP (encrypted on the internet, in every build)
+  and AX.25 packet through Dire Wolf; Signum picks the transport
+  ([transports](docs/md/transports.md)).
 - **Chat** — a built-in keyboard-chat application for live
   Signum-to-Signum conversations over the link
   ([chat](docs/md/chat.md)).
@@ -406,8 +409,8 @@ Ubuntu, Mint: a `.deb`; anything else: a tarball) are on the
 on Debian, Ubuntu, Linux Mint or Raspberry Pi OS ([other distributions](docs/md/install.md#packages-by-distribution)):
 
 ```
-sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libcap2-bin alsa-utils python3   # Debian, Ubuntu, Mint, Raspberry Pi OS
-./configure && make                  # encryption is opt-in: libssl-dev libzstd-dev, then ./configure --enable-encryption
+sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libssl-dev libcap2-bin alsa-utils python3   # Debian, Ubuntu, Mint, Raspberry Pi OS
+./configure && make                  # on-air encryption is opt-in: libzstd-dev, then ./configure --enable-encryption
 sudo make install                                                 # optional: runs from the source tree too
 ```
 
@@ -481,7 +484,7 @@ The [user guide](docs/md/README.md):
   the [Yaesu FT-817 with a Digirig](docs/md/radio-ft817.md) step by step, and [any other radio](docs/md/radio-other.md)
 - [Modes and speed levels](docs/md/modes.md), [GQTor](docs/md/gqtor.md), [Console commands and host mode](docs/md/commands.md)
 - [Encryption](docs/md/encryption.md) (non-amateur use only), [chat](docs/md/chat.md), [file sync](docs/md/sync.md),
-  [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
+  [transports](docs/md/transports.md), [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
 - [Hardware and performance](docs/md/performance.md): real-time priority, CPU clock, CPU health
 - [Running Signum](docs/md/running.md) (systemd service), [Command-line options and the settings file](docs/md/options.md)
 - [Troubleshooting and FAQ](docs/md/troubleshooting.md)

@@ -49,7 +49,7 @@ What Signum needs, for building it on any distribution.
 | Opus (libopus) | building and running (RX-audio monitoring) | `libopus-dev` | `libopus-dev` | `opus-devel` | `opus` |
 | zlib | building and running (the chat framing) | `zlib1g-dev` | `zlib1g-dev` | `zlib-devel` | `zlib` |
 | liblzma (xz) | building and running (file sync compression) | `liblzma-dev` | `liblzma-dev` | `xz-devel` | `xz` |
-| OpenSSL 3 (libcrypto) | encryption: building and running (only with `--enable-encryption`) | `libssl-dev` | `libssl-dev` | `openssl-devel` | `openssl` |
+| OpenSSL 3 (libcrypto) | building and running (the encrypted internet transport; also on-air encryption with `--enable-encryption`) | `libssl-dev` | `libssl-dev` | `openssl-devel` | `openssl` |
 | zstd | encryption: building and running (only with `--enable-encryption`) | `libzstd-dev` | `libzstd-dev` | `libzstd-devel` | `zstd` |
 | `setcap`, `getcap` | real-time priority (recommended) | `libcap2-bin` | `libcap2-bin` | `libcap` | `libcap` |
 | `aplay`, `arecord`, `amixer`, `alsactl` | finding the sound card, checking levels, the mixer (recommended) | `alsa-utils` | `alsa-utils` | `alsa-utils` | `alsa-utils` |
@@ -60,8 +60,8 @@ What Signum needs, for building it on any distribution.
 On Arch the headers come with the libraries; elsewhere the `-dev` / `-devel`
 package pulls in the library itself. On a computer that only **runs** a
 Signum built elsewhere, the libraries are enough (Debian 13:
-`libasound2t64 libopus0 zlib1g liblzma5`; Debian 12 and Ubuntu 22.04: `libasound2 libopus0 zlib1g liblzma5`; for an
-encryption build also `libssl3t64 libzstd1` / `libssl3 libzstd1`), plus `libcap2-bin` and `alsa-utils`.
+`libasound2t64 libopus0 zlib1g liblzma5 libssl3t64`; Debian 12 and Ubuntu 22.04: `libasound2 libopus0 zlib1g liblzma5 libssl3`; for an
+encryption build also `libzstd1`), plus `libcap2-bin` and `alsa-utils`.
 
 ### One command per distribution
 
@@ -69,30 +69,31 @@ encryption build also `libssl3t64 libzstd1` / `libssl3 libzstd1`), plus `libcap2
 later, Linux Mint 21 or later (and LMDE 6):**
 
 ```
-sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libcap2-bin alsa-utils python3
+sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libssl-dev libcap2-bin alsa-utils python3
 sudo apt install libhamlib-utils python3-websocket          # optional
 ```
 
 **Fedora:**
 
 ```
-sudo dnf install gcc-c++ make pkgconf-pkg-config alsa-lib-devel opus-devel zlib-devel xz-devel libcap alsa-utils python3
+sudo dnf install gcc-c++ make pkgconf-pkg-config alsa-lib-devel opus-devel zlib-devel xz-devel openssl-devel libcap alsa-utils python3
 sudo dnf install hamlib python3-websocket-client             # optional
 ```
 
 **Arch Linux** (and derivatives such as Omarchy, Manjaro, EndeavourOS):
 
 ```
-sudo pacman -S --needed gcc make pkgconf alsa-lib opus zlib xz libcap alsa-utils python
+sudo pacman -S --needed gcc make pkgconf alsa-lib opus zlib xz openssl libcap alsa-utils python
 sudo pacman -S --needed hamlib python-websocket-client       # optional
 ```
 
-**Encryption is opt-in.** The commands above build without it: no
-OpenSSL or zstd linked, no `--encryption...` / `--key-dir` / `--keygen` /
+**Encryption on the air is opt-in.** The commands above build without it: no
+zstd linked, no `--encryption...` / `--keygen` /
 `--show-key` options, no `CRYPTO` command or settings keys, no Encryption
 cards in the GUI and no key files. Everything else, plain links included,
-is the same. To build it in, also install `libssl-dev libzstd-dev` (Fedora
-`openssl-devel libzstd-devel`, Arch `openssl zstd`) and run
+is the same. OpenSSL is linked all the same: links over the internet ([Transports](transports.md)) are
+always encrypted, whatever the build. To build on-air encryption in, also install `libzstd-dev` (Fedora
+`libzstd-devel`, Arch `zstd`) and run
 `./configure --enable-encryption` ([Encryption](encryption.md#building-with-it)).
 Encryption needs OpenSSL 3.5 or later, because post-quantum encryption comes with it
 (Debian 13, Fedora 42, Arch; Ubuntu 24.04, Debian 12 and Raspberry Pi OS Bookworm have 3.0:
@@ -135,7 +136,7 @@ so that the same set-up can be repeated:
 | Computer | Installed for Signum |
 |---|---|
 | Raspberry Pi 4, Raspberry Pi OS Trixie | `build-essential git libasound2-dev python3-websocket alsa-utils rsync`, plus `python3-numpy` and `chromium` (not used by Signum or its tests there); `linux-perf` (profiling); `libssl-dev libzstd-dev` (encryption) and `libbrotli-dev zlib1g-dev` (only for a compression comparison, not needed); `libhamlib-utils`; the realtime group, limits file and CPU clock unit |
-| Build computer, Debian 13 | `g++ make pkg-config libasound2-dev libzstd-dev alsa-utils python3-websocket libhamlib-utils`, Pat 1.0.0 (Pat's `.deb`), and for cross builds to the Pi `crossbuild-essential-arm64 libasound2-dev:arm64 libzstd-dev:arm64`. It has no `libssl-dev`, so builds there are without encryption |
+| Build computer, Debian 13 | `g++ make pkg-config libasound2-dev libzstd-dev alsa-utils python3-websocket libhamlib-utils`, Pat 1.0.0 (Pat's `.deb`), and for cross builds to the Pi `crossbuild-essential-arm64 libasound2-dev:arm64 libzstd-dev:arm64`. `libssl-dev` (every build); `direwolf` (the packet transport tests, over `snd-aloop`) |
 | Workstation, Arch (Omarchy) | `gcc make pkgconf alsa-lib alsa-utils openssl zstd libcap python chromium hamlib python-websocket-client`; Pat (AUR `pat-bin`); Playwright 1.62 for Python (`pip install --user`), using the system Chromium |
 
 ### Memory for building

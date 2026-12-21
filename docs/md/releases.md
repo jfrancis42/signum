@@ -7,6 +7,19 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Sync over other transports: TCP and AX.25 packet through Dire Wolf ([Transports](transports.md)).** A sync can
+  now reach a station over TCP (`internet`: a Noise XX session, encrypted and mutually authenticated, **in every
+  build** including those without `--enable-encryption`; `rf-ip` for AREDN/HamWAN: the same handshake in verify
+  mode, data in clear with a tag per record) or connected-mode AX.25 through Dire Wolf's AGW port (1200 and
+  9600), as well as over Signum's own radio link, which is unchanged on the air. **Signum picks the transport**
+  (measured throughput × reliability, per station; a failed call falls back to the next); the Sync tab shows
+  which one carried the sync, and the API can pin one for tests. TCP links need the far station's key stored
+  for its call sign (a changed key is always refused; first contact only through a bootstrap started by hand).
+  New options `--address-book`, `--tcp-listen`, `--tcp-trust`, `--tcp-bootstrap`, `--tcp-sign`, `--agw`; API
+  `transport_*` requests and the `transport` stream; `sync_state` gains `via`/`trying`/`last_via`. **OpenSSL 3
+  (libcrypto) is now needed by every build** (it was only for `--enable-encryption`): the internet transport's
+  encryption uses it; nothing on the air is encrypted in an amateur build.
+
 - **GQTor: protograph LDPC codes (`GQTOR_PROTO`, ON by default), and `GQTOR_LONGCW` measured.** Each level's code alone sits
   0.8-1.6 dB from the finite-length bound (rate 1/4, SL5 and every CALL/ANSWER, the worst at 1.58 dB). New
   protograph codes, found by our own search scored with the production decoder: rate 1/4 0.52 dB better (1.06 dB

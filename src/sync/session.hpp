@@ -6,6 +6,10 @@
 // PLANCHK), do the local steps, exchange the files the plan gives (found locally by hash where possible,
 // else FILE/DATA/FEND, verified by hash and written atomically), then the callee BYEs and the caller ends.
 //
+// Compact mode (compact.hpp): two Signums that both offer "cx" in HELLO send everything after it in PACK frames
+// (binary layouts, several messages per frame). The callee greets only once the caller's HELLO is here, so its
+// whole side is compact; with hf-sync (or compact off) every byte is as before.
+//
 // A received transfer is kept on disk as it arrives (partial.hpp), so a dropped link resumes it next time;
 // delta and the local-by-hash shortcut are in. The session does file work (scans, hashes, compression, fsync'd
 // writes) in link_up(), feed() and tick(): it must never run on the audio loop. sync_iface.hpp runs it on a
@@ -17,6 +21,7 @@
 
 #include "cache.hpp"
 #include "checks.hpp"
+#include "compact.hpp"
 #include "delta.hpp"
 #include "folder.hpp"
 #include "frame.hpp"
@@ -45,6 +50,7 @@ struct SyncOptions {
 	std::string date;                    // "" = today (UTC)
 	double answer_timeout = 90, idle = 600;
 	int answer_tries = 3;
+	bool compact = true;                 // offer the compact encodings (compact.hpp): used when the other side offers them too
 };
 
 using SyncSend = std::function<void(const std::string &)>;
@@ -85,11 +91,16 @@ public:
 		                    ",\"fresh\":" + (state_.session == 0 && state_.base.empty() ? "true" : "false") +
 		                    ",\"date\":" + jsonm::quote(date) + ",\"ignore\":" + strarr(o_.ignore) + ",\"max_size\":" + std::to_string(o_.max_size) +
 		                    ",\"methods\":" + strarr(o_.methods) + ",\"partials\":" + partials_.held_json() + ",\"dry_run\":" + (o_.dry_run ? "true" : "false") +
-		                    ",\"delta\":" + (o_.delta ? "true" : "false") + held_field + "}";
-		out(pad());
-		queue(HELLO, hello);
-		queue(MANIFEST, manifest(false));
+		                    ",\"delta\":" + (o_.delta ? "true" : "false") + held_field + (o_.compact ? ",\"cx\":" + std::to_string(cx::VERSION) : "") + "}";
+		hello_json_ = hello;
 		last_rx_ = now;
+		up_at_ = now;
+		cx_.my_ignore = o_.ignore;
+		// The callee answers the caller's HELLO (a Signum answers in compact form when the caller offers it); the caller
+		// cannot know the other side yet, so its HELLO and MANIFEST are today's JSON. sync_iface starts the callee when
+		// the caller's HELLO has arrived, so waiting for it costs nothing; after answer_timeout it greets anyway.
+		if (role_ == "callee" && o_.compact) greet_wait_ = true;
+		else greet();
 	}
 
 	void feed(const std::string &bytes, double now)
@@ -103,6 +114,7 @@ public:
 	{
 		now_ = now;
 		if (state_done_) { flush(); return; }
+		if (greet_wait_ && now - up_at_ > o_.answer_timeout) greet();   // no HELLO from the caller yet: greet anyway (JSON)
 		if (!planned_ && peer_hello_ok_ && manifest_usable_) make_plan_and_start();
 		if (planned_) {
 			run_sender();
@@ -129,6 +141,7 @@ public:
 	}
 
 	bool done() const { return state_done_; }
+	bool compact() const { return compact_; }       // the compact encodings are in use (both sides offered them)
 	const std::string &ended_by() const { return ended_by_; }
 	const std::string &error() const { return error_; }
 
@@ -147,8 +160,15 @@ private:
 
 	Scanner scanner_;
 	uint16_t tx_seq_ = 0, rx_expect_ = 0;
-	std::deque<std::pair<uint8_t, std::string>> ctrl_, data_;
-	std::deque<int64_t> data_equiv_;                 // per data_ frame: the file bytes it carries (DATA), else 0
+	// a message to send: a frame of its own (`packed` false: the payload as today), or a message for a PACK
+	// (compact mode, compact.hpp: type + length + body); equiv: the file bytes a DATA carries
+	struct Out { uint8_t type; std::string payload; bool packed; int64_t equiv; };
+	std::deque<Out> ctrl_, data_;
+	bool compact_ = false;                           // both sides offered compact (the peer's HELLO had cx >= 1)
+	bool greet_wait_ = false;                        // the callee waits for the caller's HELLO before its own
+	double up_at_ = 0;
+	std::string hello_json_;
+	cx::Ctx cx_;
 	// progress: wire bytes handed to the link, and the DATA frames still in it (wire end, file bytes)
 	int64_t wire_out_ = 0;
 	size_t tx_pending_ = 0;
@@ -203,8 +223,30 @@ private:
 	std::string today() const { time_t t = ::time(nullptr); struct tm g; gmtime_r(&t, &g); char b[16]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday); return b; }
 
 	void out(const std::string &b) { given_ += int64_t(b.size()); send_(b); }
-	void queue(uint8_t type, const std::string &json) { ctrl_.push_back({type, pack_json(json)}); }
-	void queue_raw(uint8_t type, const std::string &payload, int64_t equiv = 0) { data_.push_back({type, payload}); data_equiv_.push_back(equiv); }
+	// a JSON message: in compact mode the compact layout when it can carry it (else the JSON, in the PACK)
+	Out msg(uint8_t type, const std::string &json)
+	{
+		if (!compact_ || out_of_band(type)) return Out{type, pack_json(json), false, 0};
+		jsonm::Value v;
+		std::string body;
+		if (jsonm::parse(json, v) && cx::encode(type, v, cx_, body)) return Out{type, cx::message(type, body, false), true, 0};
+		return Out{type, cx::message(type, pack_json(json), true), true, 0};
+	}
+	void queue(uint8_t type, const std::string &json) { ctrl_.push_back(msg(type, json)); }
+	void queue_raw(uint8_t type, const std::string &payload, int64_t equiv = 0)
+	{
+		cx::W w;
+		if (compact_ && type == DATA && cx::enc_data(payload, w)) data_.push_back(Out{type, cx::message(type, w.b, false), true, equiv});
+		else data_.push_back(Out{type, payload, false, equiv});
+	}
+	// PAD + HELLO + MANIFEST
+	void greet()
+	{
+		greet_wait_ = false;
+		out(pad());
+		queue(HELLO, hello_json_);
+		queue(MANIFEST, manifest(false));
+	}
 
 	std::string manifest(bool full)
 	{
@@ -248,6 +290,26 @@ private:
 	void deliver(const Frame &f)
 	{
 		rx_expect_ = uint16_t(rx_expect_ + 1);
+		if (f.type == PACK) {
+			// compact mode: one frame, several messages, each handled as a frame of its own would be
+			std::vector<cx::Msg> ms;
+			std::string why;
+			if (!cx::unpack(f.payload, ms, why)) { error_ = why; queue(ERROR, "{\"why\":" + jsonm::quote(why) + "}"); finish("link", error_); return; }
+			for (cx::Msg &m : ms) {
+				Frame sf;
+				sf.type = m.type;
+				sf.seq = f.seq;
+				sf.payload.swap(m.body);
+				sf.cx = !m.json;
+				dispatch(sf);
+				if (state_done_) return;
+			}
+			return;
+		}
+		dispatch(f);
+	}
+	void dispatch(const Frame &f)
+	{
 		// everything but HELLO, MANIFEST and NEEDFULL needs the plan: held until it is made, then handled in order
 		// (as hf-sync does). Without this an ACK that came first (the other side planned sooner and answered at
 		// once, e.g. a directory it made) was dropped, and the op it settled was waited for until the link ended.
@@ -258,16 +320,23 @@ private:
 
 	void handle(const Frame &f)
 	{
-		if (f.type == DATA) { uint32_t op, off; std::string dat; if (unpack_data(f.payload, op, off, dat)) on_data(int(op), off, dat); return; }
+		if (f.type == DATA) {
+			std::string legacy;
+			if (f.cx) { cx::R r(f.payload); if (!cx::dec_data(r, legacy)) return; }
+			uint32_t op, off;
+			std::string dat;
+			if (unpack_data(f.cx ? legacy : f.payload, op, off, dat)) on_data(int(op), off, dat);
+			return;
+		}
 		jsonm::Value v;
-		if (!parse(f, v)) return;
+		if (f.cx ? !cx::decode(f.type, f.payload, cx_, v) : !parse(f, v)) return;
 		switch (f.type) {
 		case HELLO: peer_hello_ = v; check_hello(); break;
 		case MANIFEST: peer_manifest_ = v; check_manifest(); break;
 		case NEEDFULL: if (!full_sent_) { full_sent_ = true; queue(MANIFEST, manifest(true)); } break;
 		case PLANCHK: {
 			peer_planchk_ = v.str("digest");
-			if (planned_ && peer_planchk_ != plan_.digest()) { error_ = "the two sides computed different plans"; queue(ERROR, "{\"why\":" + jsonm::quote(error_) + "}"); finish("link", error_); }
+			if (planned_ && !planchk_ok()) { error_ = "the two sides computed different plans"; queue(ERROR, "{\"why\":" + jsonm::quote(error_) + "}"); finish("link", error_); }
 			break;
 		}
 		case HAVE: { peer_need_.clear(); if (const jsonm::Value *nd = v.get("need")) for (auto &e : nd->a) peer_need_.insert(int(e.n)); have_need_ = true; recount_total(); break; }
@@ -281,6 +350,13 @@ private:
 		}
 	}
 
+	// the other side's plan digest is ours (in compact form: its first 16 hex characters)
+	bool planchk_ok() const
+	{
+		const std::string d = plan_.digest();
+		return peer_planchk_ == d || (compact_ && peer_planchk_.size() >= 16 && d.compare(0, peer_planchk_.size(), peer_planchk_) == 0);
+	}
+
 	void check_hello()
 	{
 		const jsonm::Value &v = *peer_hello_;
@@ -288,6 +364,14 @@ private:
 		const std::string their = up(v.str("call"));
 		if (!their.empty() && base_call(their) != base_call(peer_)) { error_ = "the other side is " + their + ", not " + peer_; finish("link", error_); return; }
 		peer_hello_ok_ = true;
+		// compact mode: both offered it (a Signum's HELLO "cx"; hf-sync sends none). From here on what this side sends
+		// is compact; what arrives is read in either form.
+		if (o_.compact && v.num("cx", 0) >= 1 && !compact_) {
+			compact_ = true;
+			cx_.peer_ignore.clear();
+			if (const jsonm::Value *ig = v.get("ignore")) for (auto &e : ig->a) cx_.peer_ignore.push_back(e.s);
+		}
+		if (greet_wait_) greet();
 		// what the other station holds back and why (a Signum's HELLO field; hf-sync sends none): shown here too
 		if (const jsonm::Value *h = v.get("held")) {
 			const int n = int(v.num("held_n", double(h->a.size())));
@@ -496,7 +580,7 @@ private:
 		}
 		queue_raw_json(FEND, "{\"op\":" + std::to_string(op.index) + "}");
 	}
-	void queue_raw_json(uint8_t type, const std::string &json) { data_.push_back({type, pack_json(json)}); data_equiv_.push_back(0); }
+	void queue_raw_json(uint8_t type, const std::string &json) { data_.push_back(msg(type, json)); }
 
 	void skip(const Op &op, const std::string &why)
 	{
@@ -513,10 +597,11 @@ private:
 		const Op &op = plan_.ops[i];
 		if (op.kind != "put" || op.dst != me_) return;
 		if (rx_active_) { rx_active_ = false; partials_.close(); }
-		if (!op.hash || m.str("hash") != *op.hash) { nak(op, true, "the transfer does not match the plan"); return; }
+		// (a compact FILE leaves out the file's hash, and the payload's when it is the same: the plan has it)
+		if (!op.hash || m.str("hash", *op.hash) != *op.hash) { nak(op, true, "the transfer does not match the plan"); return; }
 		rx_buf_.clear();
 		rx_method_ = m.str("method");
-		rx_payload_hash_ = m.str("payload_hash");
+		rx_payload_hash_ = m.str("payload_hash", *op.hash);
 		rx_payload_len_ = int64_t(m.num("payload"));
 		rx_base_.reset();
 		if (m.get("base") && m.get("base")->kind == jsonm::Value::STR) rx_base_ = m.str("base");
@@ -685,12 +770,17 @@ private:
 			since_pending_ += int64_t(raw.size());
 			out(raw);
 		};
-		while (!ctrl_.empty()) { emit_frame(ctrl_.front().first, ctrl_.front().second); ctrl_.pop_front(); }     // control goes ahead of data
-		size_t budget = 64;
-		while (!data_.empty() && budget--) {
-			emit_frame(data_.front().first, data_.front().second, data_equiv_.empty() ? 0 : data_equiv_.front());
-			data_.pop_front();
-			if (!data_equiv_.empty()) data_equiv_.pop_front();
+		// control goes ahead of data; in compact mode, messages next to each other share a PACK frame
+		std::vector<Out> go(std::make_move_iterator(ctrl_.begin()), std::make_move_iterator(ctrl_.end()));
+		ctrl_.clear();
+		for (size_t budget = 64; !data_.empty() && budget; budget--) { go.push_back(std::move(data_.front())); data_.pop_front(); }
+		const size_t cap = size_t(std::max(256, o_.frame_bytes + 128));
+		for (size_t i = 0; i < go.size();) {
+			if (!go[i].packed) { emit_frame(go[i].type, go[i].payload, go[i].equiv); i++; continue; }
+			std::string pay(1, char(cx::VERSION));
+			int64_t eq = 0;
+			do { pay += go[i].payload; eq += go[i].equiv; i++; } while (i < go.size() && go[i].packed && pay.size() + go[i].payload.size() <= cap);
+			emit_frame(PACK, pay, eq);
 		}
 		// after sending, if the callee has queued BYE and everything is out, we are done
 		if (ended_by_ == "us" && role_ == "callee" && ctrl_.empty() && data_.empty() && resend_.empty() && !state_done_) finish("us", "");
@@ -764,7 +854,7 @@ private:
 		const std::string mine = checks_ ? checks_->summary() : std::string();
 		emit_("ended", "{\"by\":" + jsonm::quote(ended_by_) + ",\"error\":" + jsonm::quote(error_) + ",\"sent\":" + std::to_string(sent_ct_) +
 		                   ",\"received\":" + std::to_string(recv_ct_) + ",\"local\":" + std::to_string(local_ct_) + ",\"failed\":" + std::to_string(failed_ct_) +
-		                   ",\"not_sent\":" + jsonm::quote(mine) + ",\"peer_not_sent\":" + jsonm::quote(peer_held_) + "}");
+		                   ",\"not_sent\":" + jsonm::quote(mine) + ",\"peer_not_sent\":" + jsonm::quote(peer_held_) + ",\"compact\":" + (compact_ ? "true" : "false") + "}");
 	}
 };
 

@@ -14,6 +14,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   stations' own Noise session runs end to end through the relay, which sees only ciphertext and admits only
   stations whose key it has stored or a valid record carries. Direct addresses are tried first, so a station
   that gains one is called directly next time.
+- **Compact sync between Signums ([sync.md](sync.md#compact-mode-signum-to-signum)).** Two Signums agree in the
+  greeting (`"cx":1`, which hf-sync ignores) to send the rest of the sync in a binary form: raw hashes, varints,
+  no fields the receiver already has, several messages per frame (new frame type 15, versioned). A sync with
+  nothing to send drops from 957 to 450 bytes, one small file from 1268 to 599, ten from 3958 to 1434, a 35-byte
+  form report end to end from 3880 to 1900. hf-sync and older Signums get today's protocol unchanged;
+  `SIGNUM_SYNC_NO_COMPACT=1` turns it off.
 - **Routing ([routing.md](routing.md)).** Each station picks a bundle's next hop by the earliest expected
   delivery over the node records and its own measured links (contact hours, speed, reliability, freshness, its
   sync schedule): a time-dependent shortest path, no loops (path vector, hop limit), anycast to the soonest

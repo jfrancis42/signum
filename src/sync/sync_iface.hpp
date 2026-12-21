@@ -22,6 +22,7 @@
 #include "forms.hpp"
 #include "route.hpp"
 #include "session.hpp"
+#include "../knobs.hpp"
 #include "../tnc_core.hpp"
 #include "../transport/transport.hpp"
 #include "../util/json_mini.hpp"
@@ -492,6 +493,7 @@ private:
 			sess_peer_ = p;
 			hfsync::SyncOptions o = opts;
 			o.ignore = ignore_for(*checks_);         // the folder's ignore rules: the scan's, and the HELLO's (the peer's plan too)
+			if (SIGNUM_KNOB("SIGNUM_SYNC_NO_COMPACT")) o.compact = false;   // (compact.hpp: offered unless this is set)
 			folder_.reset(new hfsync::Folder(root + "/" + p, o.ignore));
 			fstate_.reset(new hfsync::State(root + "/.hf-sync/" + p, p));
 			if (checks_->eff_policy() == "auto") {   // radio copies first, so this sync offers them

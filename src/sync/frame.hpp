@@ -1,6 +1,7 @@
 // frame.hpp: the sync protocol's framing, wire-compatible with hf-tools/sync (hf_sync/frames.py). Same
 // hftools.framing as chat (reuses chat::crc16/pack_json/unpack_json, byte-verified against Python) with the
 // sync marker and sync frame types; DATA frames carry binary op/offset, not JSON. Spec: research/sync-interop.md.
+// Type 15 (PACK) is Signum's compact mode (compact.hpp), sent only to a station that offered it.
 //
 //   SYNC(4) TYPE(1) SEQ(2 BE) LEN(2 BE) HCRC(2 BE) PAYLOAD(LEN) CRC32(4 BE)      (15 bytes overhead)
 //
@@ -23,9 +24,10 @@ constexpr size_t MARKER_LEN = 4, HEADER_LEN = 5, OVERHEAD = 15;
 
 enum FrameType : uint8_t {
 	HELLO = 1, MANIFEST = 2, NEEDFULL = 3, PLANCHK = 4, FILE = 5, DATA = 6, FEND = 7,
-	ACK = 8, NAK = 9, SKIP = 10, RESEND = 11, BYE = 12, ERROR = 13, HAVE = 14
+	ACK = 8, NAK = 9, SKIP = 10, RESEND = 11, BYE = 12, ERROR = 13, HAVE = 14,
+	PACK = 15          // Signum only, compact mode (compact.hpp): several messages in compact form; hf-sync never gets one
 };
-inline bool known_type(uint8_t t) { return t >= HELLO && t <= HAVE; }
+inline bool known_type(uint8_t t) { return t >= HELLO && t <= PACK; }
 inline bool out_of_band(uint8_t t) { return t == RESEND || t == ERROR; }
 
 using chat::crc16;
@@ -78,6 +80,7 @@ struct Frame {
 	uint8_t type = 0;
 	uint16_t seq = 0;
 	std::string payload;
+	bool cx = false;   // a message out of a PACK whose payload is the compact body (compact.hpp), not JSON
 };
 
 // Scanner: the sync marker; otherwise identical to chat's (resync one byte later after any mismatch).

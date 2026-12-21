@@ -1111,6 +1111,7 @@ int main(int argc, char **argv)
 		mqtt.health = &core.health();
 		mqtt.stuck_keys = metrics.stuck_keys;
 		mqtt.freq_hz = [&core]() { return core.rig_hz(); };
+		mqtt.training = signum::training::net();
 		if (!mqtt.start(core)) return 2;
 	}
 	g_ppid0 = getppid();

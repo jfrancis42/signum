@@ -70,6 +70,9 @@ traffic.
 5. **Marked output.** A delivered training message starts with `TRAINING (network NAME): not real traffic`; a
    form CSV export starts with the same line (and the `form_csv` event says `"training"`); the GUI's banner is
    printed with every page.
+6. **MQTT under its own topic.** A training node with `--mqtt` publishes everything under
+   `training/NAME/` (for example `training/class1/signum/trn1/state`), never under the real station's topics, so
+   dashboards and rules reading the real topics never see training traffic.
 
 ## Links: simulated transports
 

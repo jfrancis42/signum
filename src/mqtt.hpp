@@ -444,6 +444,7 @@ class Telemetry {
 public:
 	Client::Config conn;                    // host, port, user, pass
 	std::string prefix;                     // empty: signum/<id>
+	std::string training;                   // the training network's name ("" = real): topics go under training/<name>/
 	std::string id;                         // --mqtt-id: empty = the call sign
 	std::function<void(const std::string &, const std::vector<std::string> &)> on_collision;   // the program's event path (--on-event + the event topic)
 	std::function<double()> freq_hz;        // the rig's frequency in Hz (0 unknown); may be empty
@@ -464,6 +465,10 @@ public:
 		if (!valid_id(id)) { std::fprintf(stderr, "--mqtt-id: letters, digits, - _ . only (no / + # or spaces), at most 64 characters\n"); return false; }
 		if (prefix.empty()) prefix = default_prefix(id);
 		while (prefix.size() > 1 && prefix.back() == '/') prefix.pop_back();
+		// a training node (training.md) never publishes where the real station does: every topic is under
+		// training/<network>/, so nothing reading the real topics sees training traffic
+		if (!training.empty() && prefix.compare(0, 9 + training.size() + 1, "training/" + training + "/") != 0)
+			prefix = "training/" + training + "/" + prefix;
 		if (prefix.find_first_of("#+") != std::string::npos || prefix.empty()) { std::fprintf(stderr, "--mqtt-topic: no # or + in a topic to publish to\n"); return false; }
 		char hn[256] = "";
 		::gethostname(hn, sizeof hn - 1);

@@ -150,6 +150,13 @@ inline bool parse_action(const std::string &s, Action &a)
 }
 inline bool transmits(Action a) { return a == Action::SOUND || a == Action::SYNC; }
 
+// Transports (docs/md/schedule.md "Transports"): the names a schedule may carry. Only signum-hf runs in this build.
+inline bool transport_known(const std::string &t)
+{
+	return t == "signum-hf" || t == "vara-fm" || t == "ax25-1200" || t == "ax25-9600" || t == "robust-packet" || t == "tcp";
+}
+inline bool transport_here(const std::string &t) { return t == "signum-hf"; }
+
 struct Entry {
 	std::string id;                     // 1-16 of A-Z a-z 0-9 _ -
 	bool on = true;
@@ -164,6 +171,11 @@ struct Entry {
 	Action action = Action::QSY;
 	std::string peer;                   // sync
 	std::string chan;                   // channel id (sounding, chart)
+	// the link's transport (docs/md/schedule.md "Transports"): the model is transport-neutral; this build runs
+	// only "signum-hf" (the built-in PACTOR/GQTor modem, the default). The other names are reserved for links still
+	// to come and are refused at activation until they exist. A sync entry names the station; the system picks
+	// how to reach it.
+	std::string transport = "signum-hf";
 	bool also_current = false;          // sync: try the current scheduled frequency if the call here fails
 	bool attended = true;               // control: attended (presence needed to transmit) or unattended (automatic)
 	int grace_min = 5;                  // how long a due entry may wait for a link to end
@@ -282,7 +294,7 @@ inline std::string entry_json(const Entry &e)
 	                ",\"at\":" + jsonm::quote(fmt_hms(e.at)) + ",\"every\":" + std::to_string(e.every_min) +
 	                ",\"until\":" + jsonm::quote(e.until < 0 ? std::string() : fmt_hms(e.until)) + ",\"khz\":" + num_text(e.khz) +
 	                ",\"mode\":" + jsonm::quote(e.mode) + ",\"power\":" + std::to_string(e.power) + ",\"tune\":" + (e.tune ? "true" : "false") +
-	                ",\"action\":\"" + action_name(e.action) + "\",\"peer\":" + jsonm::quote(e.peer) + ",\"chan\":" + jsonm::quote(e.chan) +
+	                ",\"action\":\"" + action_name(e.action) + "\",\"peer\":" + jsonm::quote(e.peer) + ",\"chan\":" + jsonm::quote(e.chan) + ",\"transport\":" + jsonm::quote(e.transport) +
 	                ",\"also_current\":" + (e.also_current ? "true" : "false") + ",\"control\":\"" + (e.attended ? "attended" : "unattended") +
 	                "\",\"grace\":" + std::to_string(e.grace_min);
 	if (!e.note.empty()) j += ",\"note\":" + jsonm::quote(e.note);
@@ -328,6 +340,9 @@ inline bool entry_from(const jsonm::Value &v, Entry &e, std::string &why)
 	e.peer = upper(v.str("peer"));
 	e.chan = upper(v.str("chan"));
 	if (!chan_ok(e.chan)) { why = pre + "chan \"" + e.chan + "\": up to 4 of A-Z 0-9 . -"; return false; }
+	e.transport = v.str("transport", "signum-hf");
+	if (e.transport.empty()) e.transport = "signum-hf";
+	if (!transport_known(e.transport)) { why = pre + "transport \"" + e.transport + "\": signum-hf, vara-fm, ax25-1200, ax25-9600, robust-packet or tcp"; return false; }
 	e.also_current = b("also_current", false);
 	const std::string ctl = v.str("control", "attended");
 	if (ctl != "attended" && ctl != "unattended") { why = pre + "control: attended or unattended"; return false; }

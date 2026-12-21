@@ -7,8 +7,9 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
-#include "rigctl.hpp"          // tcp_connect
-
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -104,13 +105,37 @@ private:
 		}
 		return {};
 	}
+	// a TCP connection within timeout_ms; -1 if none (its own, so this header needs no other object file)
+	static int connect_to(const std::string &host, int port, int timeout_ms)
+	{
+		addrinfo hints{}, *res = nullptr;
+		hints.ai_socktype = SOCK_STREAM;
+		if (::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return -1;
+		int fd = -1;
+		for (addrinfo *a = res; a && fd < 0; a = a->ai_next) {
+			fd = ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+			if (fd < 0) continue;
+			const int fl = ::fcntl(fd, F_GETFL, 0);
+			::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+			int r = ::connect(fd, a->ai_addr, a->ai_addrlen);
+			if (r != 0) {
+				pollfd p{fd, POLLOUT, 0};
+				int err = 0;
+				socklen_t el = sizeof err;
+				if (::poll(&p, 1, timeout_ms) != 1 || ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err != 0) { ::close(fd); fd = -1; continue; }
+			}
+			::fcntl(fd, F_SETFL, fl);
+		}
+		::freeaddrinfo(res);
+		return fd;
+	}
 	static bool rprt_ok(const std::vector<std::string> &a) { return !a.empty() && a.back() == "RPRT 0"; }
 
 	Result run_job(const Job &j, const std::string &host, int port)
 	{
 		Result r;
 		r.id = j.id;
-		const int fd = radio::tcp_connect(host, port, 2000);
+		const int fd = connect_to(host, port, 2000);
 		if (fd < 0) { r.text = "rigctld at " + host + ":" + std::to_string(port) + " not reachable"; return r; }
 		std::string buf;
 		char b[64];

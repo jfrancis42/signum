@@ -12,6 +12,7 @@
 #include "lqa.hpp"
 #include "stations.hpp"
 #include "sched_rig.hpp"
+#include "tesla.hpp"
 #include "../tnc_core.hpp"
 #include "../sync/sync_iface.hpp"
 #include "../util/json_mini.hpp"
@@ -30,6 +31,8 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <stdexcept>
+#include <algorithm>
 #include <string>
 #include <thread>
 #include <vector>
@@ -158,6 +161,7 @@ public:
 	bool rules_us = true;                 // --rules us|none
 	int presence_min = 10;                // --sched-presence
 	bool start_off = false;               // --sched off
+	bool sign_on = false;                 // --sound-sign on: sign our soundings (docs/md/sounding.md "Signed soundings")
 	std::function<void(const std::string &stream_json)> on_event;   // the "sched" stream
 
 	~SchedIface() { stop(); }
@@ -171,6 +175,7 @@ public:
 		lqa_dir_ = state_root + "/lqa";
 		mkpath(sched_dir_); mkpath(lqa_dir_);
 		load_all();
+		keys_start();
 		if (start_off) on_ = false;
 		const std::string rs = rig_spec.empty() ? core.rig_endpoint() : rig_spec;
 		if (!rs.empty() && !rig_.set_endpoint(rs)) log("--sched-rig " + rs + ": not HOST:PORT; the scheduler cannot change frequency");
@@ -178,6 +183,7 @@ public:
 		core.on_sounding([this](const std::string &j, const std::vector<std::string> &) { heard_sounding(j); });
 		core.set_sched_cmd([this](const std::string &a) { return console(a); });
 		last_t_ = now();
+		rig_read_t_ = last_t_ - 45;   // the first read after 15 s: the core's own poll (if any) comes first
 		log(std::string("scheduler ") + (on_ ? "on" : "off") + ", active schedule " + (active_.empty() ? "none" : active_) + ", rules " + (rules_us ? "us" : "none") +
 		    ", rigctld " + (rig_.configured() ? rig_.endpoint() : std::string("none (no frequency changes)")));
 		return true;
@@ -219,6 +225,8 @@ public:
 		tick(T);
 		if (T - scan_t_ >= 300 && !sync_->active()) { scan_t_ = T; scan_sync(); }
 		if (T - chart_save_t_ >= 60) { chart_save_t_ = T; save_chart(false); }
+		if (sign_on && T - krot_t_ >= 3600) keys_rotate(false);
+		if (run_.phase == IDLE && core_->rig_hz() > 0) { radio_khz_ = core_->rig_hz() / 1000.0; rig_read_t_ = T; }   // the core polls it: no second reader
 		if (T - rig_read_t_ >= 60 && run_.phase == IDLE && standby_ok() && rig_.configured()) {   // the radio's frequency now (moved by hand?)
 			rig_read_t_ = T;
 			SchedRig::Job j; j.id = ++rig_id_; read_only_id_ = j.id;
@@ -231,13 +239,13 @@ public:
 	// ---- the WebSocket (src/web/README.md "Schedule"): true if the type is ours; reply: the answer's JSON ----
 	bool handle(const std::string &type, const jsonm::Value &v, std::function<void(const std::string &)> reply, std::function<void(const std::string &, bool)> result)
 	{
-		if (type.compare(0, 6, "sched_") != 0 && type.compare(0, 4, "lqa_") != 0 && type.compare(0, 8, "station_") != 0 && type != "position_set") return false;
+		if (type.compare(0, 6, "sched_") != 0 && type.compare(0, 4, "lqa_") != 0 && type.compare(0, 8, "station_") != 0 && type.compare(0, 5, "keys_") != 0 && type != "position_set") return false;
 		auto ok_or = [&](const std::string &why, const std::string &okt) { result(why.empty() ? okt : why, why.empty()); };
 		if (type == "sched_state") { reply("{\"type\":\"sched\",\"event\":\"state\",\"data\":" + state_json() + "}"); reply(list_msg()); return true; }
 		if (type == "sched_list") { reply(list_msg()); return true; }
 		if (type == "sched_get") {
-			auto it = mine_.find(v.str("id"));
-			if (it == mine_.end()) { result("no schedule " + v.str("id"), false); return true; }
+			auto it = mine_.find(v.str("sched"));
+			if (it == mine_.end()) { result("no schedule " + v.str("sched"), false); return true; }
 			reply("{\"type\":\"sched\",\"event\":\"schedule\",\"data\":{\"id\":" + jsonm::quote(it->first) + ",\"text\":" + jsonm::quote(to_json(it->second)) +
 			      ",\"findings\":" + findings_json(check(it->second, rules_us, params())) + "}}");
 			return true;
@@ -252,23 +260,23 @@ public:
 		}
 		if (type == "sched_put") { std::string id; const std::string why = put(v.str("text"), id); ok_or(why, "saved " + id); if (why.empty()) reply(list_msg()); return true; }
 		if (type == "sched_import") { std::string id; const std::string why = put(v.str("text"), id, true); ok_or(why, "imported " + id + " (not active)"); if (why.empty()) reply(list_msg()); return true; }
-		if (type == "sched_delete") { ok_or(remove(v.str("id")), "deleted " + v.str("id")); reply(list_msg()); return true; }
-		if (type == "sched_activate") { ok_or(activate(v.str("id")), v.str("id").empty() || v.str("id") == "-" ? "no active schedule" : "active: " + v.str("id")); return true; }
+		if (type == "sched_delete") { ok_or(remove(v.str("sched")), "deleted " + v.str("sched")); reply(list_msg()); return true; }
+		if (type == "sched_activate") { ok_or(activate(v.str("sched")), v.str("sched").empty() || v.str("sched") == "-" ? "no active schedule" : "active: " + v.str("sched")); return true; }
 		if (type == "sched_on") { set_on(bval(v, "on", true)); result(on_ ? "scheduler on" : "scheduler off", true); return true; }
 		if (type == "sched_present") { present(); result("presence confirmed for " + std::to_string(presence_min) + " min", true); return true; }
 		if (type == "sched_absent") { present_until_ = 0; log("presence withdrawn"); result("presence withdrawn", true); return true; }
-		if (type == "sched_enable") { ok_or(enable(v.str("id"), v.str("entry"), bval(v, "on", true)), "done"); reply(list_msg()); return true; }
+		if (type == "sched_enable") { ok_or(enable(v.str("sched"), v.str("entry"), bval(v, "on", true)), "done"); reply(list_msg()); return true; }
 		if (type == "sched_run") { ok_or(run_now(v.str("entry")), "running " + v.str("entry")); return true; }
 		if (type == "sched_cancel") { ok_or(cancel(), "cancelled"); return true; }
-		if (type == "sched_export") { ok_or(export_to(v.str("id"), v.str("peer")), "written to " + upper(v.str("peer")) + "'s sync folder: it goes with the next sync"); return true; }
+		if (type == "sched_export") { ok_or(export_to(v.str("sched"), v.str("peer")), "written to " + upper(v.str("peer")) + "'s sync folder: it goes with the next sync"); return true; }
 		if (type == "sched_download") {
-			auto it = mine_.find(v.str("id"));
-			if (it == mine_.end()) { result("no schedule " + v.str("id"), false); return true; }
+			auto it = mine_.find(v.str("sched"));
+			if (it == mine_.end()) { result("no schedule " + v.str("sched"), false); return true; }
 			reply("{\"type\":\"sched\",\"event\":\"download\",\"data\":{\"name\":" + jsonm::quote(it->first + ".json") + ",\"text\":" + jsonm::quote(to_json(it->second)) + "}}");
 			return true;
 		}
 		if (type == "sched_received") { scan_t_ = 0; reply(list_msg()); return true; }
-		if (type == "sched_adopt") { ok_or(adopt(v.str("peer"), v.str("id"), true), "adopted " + v.str("id")); reply(list_msg()); return true; }
+		if (type == "sched_adopt") { ok_or(adopt(v.str("peer"), v.str("sched"), true), "adopted " + v.str("sched")); reply(list_msg()); return true; }
 		if (type == "sched_trust") {
 			const std::string k = upper(v.str("peer"));
 			if (k.empty()) { result("no peer", false); return true; }
@@ -288,6 +296,25 @@ public:
 			return true;
 		}
 		if (type == "station_list") { reply(stations_msg()); return true; }
+		if (type == "keys_get") { reply(keys_msg()); return true; }
+		if (type == "keys_sign") {
+			sign_on = bval(v, "on", true);
+			keys_rotate(true);
+			core_->set_sound_signer(sign_on ? signer_fn() : nullptr);
+			log(std::string("signed soundings ") + (sign_on ? "on" : "off"));
+			result(std::string("signing ") + (sign_on ? "on" : "off"), true);
+			emit(keys_msg());
+			return true;
+		}
+		if (type == "keys_forget") {   // a station's keys dropped: its next key file is taken on first use again
+			const std::string c = upper(v.str("call"));
+			const bool had = kstore_.peers.erase(c) != 0;
+			io_.put([d = keys_dir_ + "/peers", c]() { for (const auto &n : list_dir(d, false)) if (n.rfind(c + "@", 0) == 0) ::unlink((d + "/" + n).c_str()); });
+			kseen_.clear();
+			result(had ? "forgot " + c + "'s keys" : "no keys held for " + c, had);
+			emit(keys_msg());
+			return true;
+		}
 		if (type == "station_set") {
 			const std::string why = st_.set_manual(v.str("call"), v.str("at"), v.str("label"));
 			if (why.empty()) save_positions();
@@ -637,7 +664,7 @@ private:
 	}
 
 	// ---- received schedules and charts (the sync folders) ----
-	void scan_sync()
+	void scan_sync(const std::string &also_peer = "")   // also_peer: a station about to be synced with (its folder made first)
 	{
 		const std::string root = sync_->root, me = mycall_;
 		if (root.empty()) return;
@@ -646,8 +673,11 @@ private:
 		charts.push_back({mycall_, chart_.json()});
 		for (const auto &kv : others_) charts.push_back({kv.first, kv.second.json()});
 		IoWorker *io = &io_;
-		io_.put([this, io, root, me, charts]() {
+		const std::string kpub = sign_on && !signer_.own.empty() ? signer_.file(now() / tesla::kInterval * tesla::kInterval).json() : std::string();
+		auto kf = std::make_shared<std::vector<std::string>>();
+		io_.put([this, io, root, me, charts, kpub, kf, also_peer]() {
 			struct Found { std::string peer, path, text; };
+			if (!also_peer.empty()) mkpath(root + "/" + also_peer);
 			auto out = std::make_shared<std::vector<Found>>();
 			auto lq = std::make_shared<std::vector<std::string>>();
 			for (const auto &peer : list_dir(root, true)) {
@@ -678,7 +708,23 @@ private:
 					write_file(p, ch.second);
 				}
 			}
-			io->back([this, out, lq]() {
+			if (!kpub.empty()) for (const auto &peer : list_dir(root, true)) {   // our public key file in every peer's folder
+				const std::string kd = root + "/" + peer + "/.signum/keys", p = kd + "/" + me + ".json";
+				std::string have;
+				if (read_file(p, have) && have == kpub) continue;
+				mkpath(kd);
+				write_file(p, kpub);
+			}
+			for (const auto &peer : list_dir(root, true)) {   // the stations' key files
+				const std::string kd = root + "/" + peer + "/.signum/keys";
+				for (const auto &n : list_dir(kd, false)) {
+					if (!ends_with(n, ".json") || n == me + ".json") continue;
+					std::string t;
+					if (read_file(kd + "/" + n, t, 256 * 1024)) kf->push_back(t);
+				}
+			}
+			io->back([this, out, lq, kf]() {
+				keys_feed(*kf);
 				recv_.clear();
 				for (const auto &f : *out) {
 					Received r;
@@ -729,6 +775,7 @@ private:
 		const int64_t t = int64_t(v.num("t", double(now())));
 		chart_.add(from, radio_khz_, upper(v.str("channel")), t, v.num("snr_db"), v.num("offset_hz"), "sound");
 		chart_dirty_ = true;
+		sig_check(v, from, t);
 		const bool had = st_.heard.count(from) != 0;
 		const std::string before = had ? Stations::place_json(st_.heard[from].at) : "";
 		st_.heard_sounding(v, t);
@@ -773,7 +820,20 @@ private:
 			for (auto &p : add) pending_.push_back(p);
 		}
 		if (T > last_t_) last_t_ = T;
-		if (run_.phase != IDLE) { advance(T); return; }
+		if (run_.phase != IDLE) {
+			// entries due while one of ours runs: they wait for it (and are skipped after their grace)
+			for (auto it = pending_.begin(); it != pending_.end();) {
+				if (!it->by_hand && T - it->due > int64_t(it->e.grace_min) * 60) {
+					event(it->e, it->e.khz, "skipped", run_.e.id + " ran past the grace (" + std::to_string(it->e.grace_min) + " min)");
+					it = pending_.erase(it);
+					continue;
+				}
+				if (!it->waited) { it->waited = true; event(it->e, it->e.khz, "waiting", run_.e.id + " (" + action_name(run_.e.action) + ") is running"); }
+				++it;
+			}
+			advance(T);
+			return;
+		}
 		while (!pending_.empty()) {
 			Pending &p = pending_.front();
 			const int64_t late = T - p.due;
@@ -903,7 +963,7 @@ private:
 		sync_ended_ = false;
 		sync_error_.clear();
 		run_.placed = false;
-		scan_sync();   // our chart (and those we hold) into the peer's folder before the call: the call after it
+		scan_sync(run_.e.peer);   // our chart, those we hold, our key file into the peer's folder before the call: the call after it
 		IoWorker *io = &io_;
 		const std::string eid = run_.e.id;
 		io_.put([this, io, eid]() {
@@ -987,7 +1047,7 @@ private:
 	}
 	void finish(const std::string &result, const std::string &text)
 	{
-		event(run_.e, radio_khz_ > 0 ? radio_khz_ : run_.e.khz, result, text);
+		event(run_.e, run_.e.khz > 0 ? run_.e.khz : radio_khz_, result, text);
 		run_ = Run{};
 	}
 	void event(const Entry &e, double khz, const std::string &result, const std::string &text)
@@ -1041,10 +1101,171 @@ private:
 		for (const auto &kv : others_) j += "," + jsonm::quote(kv.first);
 		return j + "]";
 	}
+	// ---- signed soundings (docs/md/sounding.md "Signed soundings"; src/sched/tesla.hpp) ----
+	tesla::Signer signer_;
+	tesla::Store kstore_;
+	std::string keys_dir_;
+	std::set<std::string> kseen_;                                   // key file texts already fed (by hash)
+	std::map<std::string, std::pair<std::string, int64_t>> verdict_;   // station -> (verdict, when heard)
+	struct PendingSig { std::string call; int id = 0; int64_t ts = 0, rx = 0; std::string cov, tag; };
+	std::vector<PendingSig> psig_;
+	int64_t krot_t_ = 0;
+
+	static tesla::Key random_key()
+	{
+		tesla::Key k{};
+		FILE *f = std::fopen("/dev/urandom", "rb");
+		const bool ok = f && std::fread(k.data(), 1, k.size(), f) == k.size();
+		if (f) std::fclose(f);
+		if (!ok) throw std::runtime_error("no /dev/urandom");
+		return k;
+	}
+	std::function<std::string(const std::string &, int64_t)> signer_fn()
+	{
+		return [this](const std::string &base, int64_t t) -> std::string {
+			if (!sign_on) return "";
+			const tesla::OwnChain *c = signer_.at(t);
+			if (!c) return "";
+			const int i = c->pub.index(t);
+			return std::string(1, char(uint8_t(c->pub.id))) + tesla::tag(c->key(i), tesla::sig_covered(base, uint8_t(c->pub.id)));
+		};
+	}
+	void keys_start()
+	{
+		keys_dir_ = state_root + "/keys";
+		mkpath(keys_dir_ + "/peers");
+		std::string t;
+		if (read_file(keys_dir_ + "/secret.json", t) && !tesla::Signer::from_secret(t, signer_)) log("keys/secret.json: not readable; a new chain is made");
+		signer_.call = mycall_;
+		keys_rotate(false);
+		// the stations' key files, in the order they came (name CALL@RX.json)
+		std::vector<std::pair<int64_t, std::string>> fs;
+		for (const auto &n : list_dir(keys_dir_ + "/peers", false)) {
+			const size_t at = n.find('@');
+			std::string x;
+			if (at != std::string::npos && ends_with(n, ".json") && read_file(keys_dir_ + "/peers/" + n, x)) fs.push_back({std::atoll(n.c_str() + at + 1), x});
+		}
+		std::sort(fs.begin(), fs.end());
+		for (const auto &f : fs) {
+			tesla::KeyFile k;
+			std::string why;
+			if (tesla::KeyFile::parse(f.second, k, why)) { kstore_.feed(k, f.first); kseen_.insert(hfsync::data_hash(f.second)); }
+		}
+		core_->set_sound_signer(sign_on ? signer_fn() : nullptr);
+		core_->set_sound_rx_signed(!kstore_.peers.empty());
+		if (sign_on && !signer_.own.empty()) log("signed soundings on: chain " + std::to_string(signer_.own.back().pub.id) + ", fingerprint " + tesla::fingerprint(signer_.own.front().pub));
+		if (!kstore_.peers.empty()) log("keys held for " + std::to_string(kstore_.peers.size()) + " station(s): looking for signed soundings too");
+	}
+	// make the next chain when it is due (only while signing); the secret file is 0600
+	void keys_rotate(bool force_save)
+	{
+		krot_t_ = now();
+		if (!sign_on) return;
+		const bool changed = signer_.rotate(krot_t_, random_key);
+		if (!changed && !force_save) return;
+		const std::string p = keys_dir_ + "/secret.json", text = signer_.secret_json();
+		io_.put([p, text]() { write_file(p, text); ::chmod(p.c_str(), 0600); });
+		if (changed) log("signing chain " + std::to_string(signer_.own.back().pub.id) + " made (starts " + fmt_utc(signer_.own.back().pub.start) + ")");
+	}
+	void keys_feed(const std::vector<std::string> &texts)
+	{
+		const int64_t T = now();
+		bool any = false;
+		for (const auto &t : texts) {
+			const std::string h = hfsync::data_hash(t);
+			if (kseen_.count(h)) continue;
+			kseen_.insert(h);
+			tesla::KeyFile f;
+			std::string why;
+			if (!tesla::KeyFile::parse(t, f, why)) { log("a key file: " + why); continue; }
+			if (f.call == mycall_) continue;
+			for (const auto &l : kstore_.feed(f, T)) log("keys: " + l);
+			io_.put([d = keys_dir_ + "/peers", c = f.call, T, t]() {
+				write_file(d + "/" + c + "@" + std::to_string((long long)T) + ".json", t);
+				std::vector<std::string> mine;   // keep the newest 8 of a station's files
+				for (const auto &n : list_dir(d, false)) if (n.rfind(c + "@", 0) == 0) mine.push_back(n);
+				std::sort(mine.begin(), mine.end(), [](const std::string &a, const std::string &b) { return std::atoll(a.c_str() + a.find('@') + 1) < std::atoll(b.c_str() + b.find('@') + 1); });
+				for (size_t i = 0; i + 8 < mine.size(); i++) ::unlink((d + "/" + mine[i]).c_str());
+			});
+			any = true;
+		}
+		if (!any) return;
+		core_->set_sound_rx_signed(!kstore_.peers.empty());
+		// soundings waiting for a key
+		for (auto it = psig_.begin(); it != psig_.end();) {
+			const tesla::Verdict r = tesla::verify(kstore_.peer(it->call), it->id, it->ts, it->rx, it->cov, it->tag);
+			if (r == tesla::Verdict::PENDING && T - it->rx < 3 * 3600) { ++it; continue; }
+			sig_result(it->call, it->rx, r);
+			it = psig_.erase(it);
+		}
+		emit(keys_msg());
+	}
+	void sig_result(const std::string &call, int64_t rx, tesla::Verdict r)
+	{
+		auto &v = verdict_[call];
+		if (v.second > rx) return;   // a newer sounding of that station already judged
+		v = {tesla::verdict_name(r), rx};
+		log("sounding from " + call + " at " + fmt_utc(rx) + ": " + tesla::verdict_name(r));
+		core_->notify("signed", {call, tesla::verdict_name(r)});
+		emit(stations_msg());
+	}
+	void sig_check(const jsonm::Value &v, const std::string &from, int64_t t)
+	{
+		const std::string th = v.str("tag");
+		if (th.size() != 16) {   // unsigned: worth saying only for a station that has keys
+			verdict_[from] = {kstore_.peer(from) ? "unsigned" : "", t};
+			return;
+		}
+		std::string tg;
+		for (size_t i = 0; i < 16; i += 2) tg += char(std::strtol(th.substr(i, 2).c_str(), nullptr, 16));
+		const int id = int(v.num("key_id"));
+		const std::string utc = v.str("utc");
+		const int64_t ts = utc.size() == 4 ? tesla::sounding_time(std::atoi(utc.substr(0, 2).c_str()), std::atoi(utc.substr(2, 2).c_str()), t) : t;
+		const std::string cov = tesla::sig_covered(v.str("frame"), uint8_t(id));
+		const tesla::Verdict r = tesla::verify(kstore_.peer(from), id, ts, t, cov, tg);
+		if (r == tesla::Verdict::PENDING) { psig_.push_back({from, id, ts, t, cov, tg}); verdict_[from] = {"pending", t}; if (psig_.size() > 200) psig_.erase(psig_.begin()); return; }
+		sig_result(from, t, r);
+	}
+	std::string sig_json() const
+	{
+		std::string j = "{";
+		bool first = true;
+		for (const auto &kv : verdict_) {
+			if (kv.second.first.empty()) continue;
+			j += std::string(first ? "" : ",") + jsonm::quote(kv.first) + ":{\"v\":\"" + kv.second.first + "\",\"t\":" + std::to_string((long long)kv.second.second) + "}";
+			first = false;
+		}
+		return j + "}";
+	}
+	std::string keys_msg() const
+	{
+		std::string j = "{\"type\":\"sched\",\"event\":\"keys\",\"data\":{\"sign\":" + std::string(sign_on ? "true" : "false") + ",\"own\":[";
+		for (size_t n = 0; n < signer_.own.size(); n++) {
+			const auto &c = signer_.own[n].pub;
+			j += std::string(n ? "," : "") + "{\"id\":" + std::to_string(c.id) + ",\"start\":" + std::to_string((long long)c.start) + ",\"end\":" +
+			     std::to_string((long long)(c.start + int64_t(tesla::kChainLen) * tesla::kInterval)) + ",\"fingerprint\":\"" + tesla::fingerprint(c) + "\"}";
+		}
+		j += "],\"peers\":[";
+		bool first = true;
+		for (const auto &kv : kstore_.peers) {
+			j += std::string(first ? "" : ",") + "{\"call\":" + jsonm::quote(kv.first) + ",\"first_on_trust\":" + (kv.second.trusted_first ? "true" : "false") + ",\"chains\":[";
+			first = false;
+			bool f2 = true;
+			for (const auto &c : kv.second.chains) {
+				auto d = kv.second.disclosed.find(c.first);
+				j += std::string(f2 ? "" : ",") + "{\"id\":" + std::to_string(c.first) + ",\"start\":" + std::to_string((long long)c.second.start) + ",\"fingerprint\":\"" +
+				     tesla::fingerprint(c.second) + "\",\"disclosed_to\":" + (d == kv.second.disclosed.end() ? std::string("null") : std::to_string((long long)(c.second.start + int64_t(d->second.first + 1) * tesla::kInterval))) + "}";
+				f2 = false;
+			}
+			j += "]}";
+		}
+		return j + "],\"pending\":" + std::to_string(psig_.size()) + "}}";
+	}
+
 	std::string stations_msg() const
 	{
 		return "{\"type\":\"sched\",\"event\":\"stations\",\"data\":{\"mycall\":" + jsonm::quote(mycall_) + ",\"own\":" + core_->position_json() +
-		       ",\"prefer_sent\":" + (st_.prefer_sent ? "true" : "false") + ",\"stations\":" + st_.map_json(chart_, now()) + "}}";
+		       ",\"prefer_sent\":" + (st_.prefer_sent ? "true" : "false") + ",\"stations\":" + st_.map_json(chart_, now()) + ",\"sig\":" + sig_json() + "}}";
 	}
 };
 

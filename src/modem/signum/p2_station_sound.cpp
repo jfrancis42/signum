@@ -34,8 +34,21 @@ std::string P2Station::sound_send(const std::string &chan_arg)
 	gmtime_r(&t, &g);
 	f.hh = g.tm_hour; f.mm = g.tm_min;
 	std::string why;
-	const std::string text = snd::frame_text(f, &why);
+	std::string text = snd::frame_text(f, &why);
 	if (text.empty()) return why;
+	// signed (docs/md/sounding.md "Signed soundings"): version 1's fields + the trailer; a position goes as its
+	// 6-character locator (the front end keeps sound_grid set for that)
+	if (cfg_.sound_signer && !cfg_.sound_grid.empty()) {
+		snd::Frame s1 = f;
+		s1.version = 1; s1.lat.clear(); s1.lon.clear(); s1.grid = cfg_.sound_grid;
+		const std::string base = snd::frame_text(s1);
+		const std::string sig = base.empty() ? std::string() : cfg_.sound_signer(base, int64_t(t));
+		if (sig.size() == size_t(snd::kSigBytes)) {
+			s1.version = 3; s1.sig = sig;
+			const std::string signed_text = snd::frame_text(s1);
+			if (!signed_text.empty()) { text = signed_text; f = s1; }
+		}
+	}
 	const snd::Params p = sound_params();
 	TxBurst tb;
 	tb.start = n_ + samples(0.05);
@@ -46,7 +59,7 @@ std::string P2Station::sound_send(const std::string &chan_arg)
 	const double secs = double(tb.audio.size()) / cfg_.fs;
 	tx_push(std::move(tb));
 	char m[200];
-	std::snprintf(m, sizeof m, "[sound] TX \"%s\" at %.0f Hz, %.1f s with the CW ID", text.c_str(), p.centre, secs);
+	std::snprintf(m, sizeof m, "[sound] TX \"%s\"%s at %.0f Hz, %.1f s with the CW ID", snd::base_text(text).c_str(), f.version == 3 ? " (signed)" : "", p.centre, secs);
 	log(m);
 	return "";
 }
@@ -99,7 +112,7 @@ void P2Station::sound_poll()
 	const int64_t from = n_ - cnt;
 	for (int64_t i = 0; i < cnt; i++) snap[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
 	sound_base_ = from;
-	auto job = [p, snap = std::move(snap)]() { return snd::scan(snap.data(), long(snap.size()), p); };
+	auto job = [p, sig = cfg_.sound_rx_signed, snap = std::move(snap)]() { return snd::scan(snap.data(), long(snap.size()), p, 3, 1.0, 0, sig); };
 	if (pool_.size() > 0) sound_dec_ = pool_.submit(job).share();
 	else {
 		std::promise<std::vector<snd::Heard>> pr;

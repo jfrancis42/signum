@@ -33,6 +33,7 @@ list of **entries**. Each entry says when, where and what:
 | `action` | `qsy` (change frequency only), `sound` (send one [sounding](sounding.md)), `listen` (change frequency and decode soundings: SOUNDRx on), `sync` (call `peer` and [sync](sync.md) with it) |
 | `peer` | `sync`: the station to call |
 | `chan` | the channel id put in a sounding and in the chart (up to 4 of A-Z 0-9 . -; else `SOUNDChan`) |
+| `transport` | the link the entry uses (below, "Transports"); default and, so far, only `signum-hf` |
 | `also_current` | `sync` at a frequency of its own: if that call does not connect, go back to the current scheduled frequency and call there too |
 | `control` | `attended` (an operator is present; the default) or `unattended` (automatic control) |
 | `grace` | minutes an entry may wait for a link to end before it is skipped (default 5) |
@@ -42,6 +43,24 @@ The **current scheduled frequency** is the frequency of the last `qsy`,
 `listen` or `sound` entry with a frequency of its own. A `sync` with a
 frequency of its own is an excursion: after the sync the radio goes back to the
 current scheduled frequency.
+
+### Transports
+
+The model is transport-neutral. Signum's own HF modem (PACTOR/GQTor,
+`signum-hf`) is one transport; VARA FM, AX.25 1200/9600, SCS robust packet
+and TCP are to come, and the schedule, the chart and the sync action are
+written so they fit without a change of format:
+
+- An entry's channel is a frequency (or none) and a channel id **on a
+  transport**. `transport` defaults to `signum-hf`; the names `vara-fm`,
+  `ax25-1200`, `ax25-9600`, `robust-packet` and `tcp` are reserved. A schedule
+  that uses one this build cannot run is refused at activation ("transport ...
+  is not in this build"), with `--rules none` too.
+- The chart is keyed by station, transport, channel and UTC hour.
+- A `sync` entry says **sync with STATION**. The operator does not pick the
+  link: today it is the entry's frequency (or the current scheduled one) on
+  `signum-hf`; when there are more transports, the system picks from the
+  chart and what the station is reachable on.
 
 ### When an entry runs
 
@@ -154,8 +173,8 @@ Each station records **only what it received**:
 - every sounding decoded (with SOUNDRx on: `listen` entries turn it on), and
 - every link: its mean S/N.
 
-A chart cell is one station heard, on one channel (the frequency in kHz and the
-channel id), in one UTC hour: the mean S/N (aged: a sample's weight halves every
+A chart cell is one station heard, on one channel (the transport, the frequency
+in kHz and the channel id), in one UTC hour: the mean S/N (aged: a sample's weight halves every
 7 days), the number of samples, and the last S/N, time and frequency offset.
 The Schedule tab's **Channels** view shows it as a table, a heat-row of the 24
 hours per station and channel.
@@ -178,7 +197,7 @@ Schedule (`signum-schedule`, version 1):
 ```json
 {"format":"signum-schedule","version":1,"name":"net40","owner":"N0GQ","rev":3,"updated":1766260800,"note":"",
  "entries":[{"id":"e1","on":true,"days":"daily","at":"14:00","every":0,"until":"","khz":7102.0,"mode":"PKTUSB:3000",
-   "power":40,"tune":false,"action":"sound","peer":"","chan":"40A","also_current":false,"control":"unattended","grace":5}]}
+   "power":40,"tune":false,"action":"sound","peer":"","chan":"40A","transport":"signum-hf","also_current":false,"control":"unattended","grace":5}]}
 ```
 
 The name is 1-32 of A-Z a-z 0-9 _ -; the file is `<OWNER>-<name>.json`.
@@ -187,7 +206,7 @@ Chart (`signum-lqa`, version 1):
 
 ```json
 {"format":"signum-lqa","version":1,"station":"N0GQ","updated":1766260800,
- "cells":[{"from":"N0BBB","khz":7102.0,"chan":"40A","hour":14,"w":2.81,"snr":-8.2,"n":3,
+ "cells":[{"from":"N0BBB","transport":"signum-hf","khz":7102.0,"chan":"40A","hour":14,"w":2.81,"snr":-8.2,"n":3,
    "last_t":1766260800,"last_snr":-7.9,"offset":12.3,"src":"sound"}]}
 ```
 
@@ -199,6 +218,7 @@ Chart (`signum-lqa`, version 1):
 | `--sched-rig HOST:PORT` | `--rig-freq`'s, else `127.0.0.1:4532` with `--own-rigctld` or `--ptt rig:` | the rigctld the scheduler changes frequency through |
 | `--sched-presence MIN` | 10 | how long a presence confirmation lasts (1-120 minutes) |
 | `--sched off` | | start with the scheduler off whatever was saved |
+| `--sound-sign on\|off` | `off` | sign our soundings ([soundings](sounding.md), "Signed soundings") |
 
 The schedules, the active one, on/off and the trusted peers are kept in
 `~/.local/state/signum/schedule/` (`$XDG_STATE_HOME/signum/schedule`). The
@@ -214,12 +234,17 @@ scheduler is part of the front end (as sync is): `--no-ws` turns it off.
 | `SCHED LIST` | the schedules held here and the received ones |
 | `SCHED USE ID` | make a schedule active (rule-checked; `-` = none) |
 | `SCHED RUN ENTRY` | run one entry of the active schedule now (the operator's act) |
+| `SCHED ADOPT PEER ID` | adopt a schedule received from PEER (rule-checked, made active) |
+| `SCHED EXPORT ID PEER` | put one of ours in PEER's sync folder (it goes with the next sync) |
 
 ## Events
 
 `--on-event` and `--mqtt` get `schedule <entry> <action> <khz> <result>` for
 each entry run, waited, skipped or refused (result `ok`, `waiting`, `skipped`,
-`failed`, `refused`), beside the `sounding` event. The WebSocket API's `sched`
+`failed`, `refused`), beside the `sounding` event; `signed <call> <verdict>`
+for a signed sounding once judged (`verified`, `failed`, `late`, `unknown`).
+An entry that comes due while another entry of ours runs (a sync, a sounding)
+waits for it as it waits for a link. The WebSocket API's `sched`
 stream carries the same, and the state (src/web/README.md "Schedule").
 
 See also: [soundings](sounding.md), [file sync](sync.md), [options](options.md),

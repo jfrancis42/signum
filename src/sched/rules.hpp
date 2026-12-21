@@ -113,6 +113,9 @@ inline std::vector<double> schedule_freqs(const Schedule &s)
 inline std::vector<Finding> check(const Schedule &s, bool rules_us, const StationParams &p)
 {
 	std::vector<Finding> out;
+	for (const auto &e : s.entries)   // not a rule: what this build can run (with --rules none too)
+		if (e.on && !transport_here(e.transport))
+			out.push_back(Finding{e.id, "error", "transport", "transport " + e.transport + " is not in this build (only signum-hf so far)"});
 	if (!rules_us) return out;
 	const std::vector<double> freqs = schedule_freqs(s);
 	auto add = [&](const std::string &id, const char *lvl, const std::string &rule, const std::string &text) { out.push_back(Finding{id, lvl, rule, text}); };

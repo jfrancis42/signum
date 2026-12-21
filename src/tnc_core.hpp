@@ -132,6 +132,12 @@ public:
 	virtual std::string sound_now(const std::string & /*chan*/) { return "not available"; }
 	virtual bool sound_rx() const { return false; }           // SOUNDRx
 	virtual void set_sound_rx(bool) {}
+	// Signed soundings (docs/md/sounding.md "Signed soundings"): the signer gives a sounding's 9-byte trailer for
+	// (its version-1 text, its unix time), "" = unsigned; with_signed: receivers also look for signed soundings.
+	virtual void set_sound_signer(std::function<std::string(const std::string &, int64_t)>) {}
+	virtual void set_sound_rx_signed(bool) {}
+	// The radio's frequency as the core polls it (--ptt rig: / --rig-freq), Hz; 0 = not polled or unknown.
+	virtual double rig_hz() const { return 0; }
 	// The rigctld the radio's frequency is set through ("HOST:PORT"; "" = none known).
 	virtual std::string rig_endpoint() const { return ""; }
 	// A mode / RF POWER hold for the frequency the scheduler moves to (--rig-mode/--rig-power's machinery). true: a

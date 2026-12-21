@@ -7,6 +7,15 @@
 
 namespace signum {
 static std::string sound_prec(const signum::sound::Frame &f);   // (below)
+// a signed sounding's trailer for the JSON: ,"key_id":N,"tag":"hex" (version 3 only)
+static std::string sig_json(const signum::sound::Heard &h)
+{
+	if (h.f.version != 3 || h.f.sig.size() != size_t(signum::sound::kSigBytes)) return "";
+	static const char *d = "0123456789abcdef";
+	std::string t;
+	for (size_t i = 1; i < h.f.sig.size(); i++) { t += d[uint8_t(h.f.sig[i]) >> 4]; t += d[uint8_t(h.f.sig[i]) & 15]; }
+	return ",\"key_id\":" + std::to_string(int(uint8_t(h.f.sig[0]))) + ",\"tag\":\"" + t + "\"";
+}
 
 CoreImpl::CoreImpl(const fmodem::P2Config &cfg, const HostParams &par, const std::string &version)
 	: stn_(cfg), version_(version)
@@ -111,7 +120,7 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		char b[400];
 		std::snprintf(b, sizeof b, ",\"snr_db\":%.1f,\"offset_hz\":%.2f,\"drift_hz_min\":%.2f,\"fading_hz\":%.2f,\"s4\":%.2f,\"delay_ms\":%.1f,\"esn0_db\":%.1f,\"iterations\":%d}",
 		              h.snr_db, h.foff_hz, h.drift_hz_min, h.doppler_hz, h.s4, h.delay_ms, h.esn0_db, h.iters);
-		const std::string j = "{\"type\":\"sounding\",\"t\":" + std::to_string((long long)std::time(nullptr)) + ",\"frame\":" + jsonm::quote(h.text) +
+		const std::string j = "{\"type\":\"sounding\",\"t\":" + std::to_string((long long)std::time(nullptr)) + ",\"frame\":" + jsonm::quote(signum::sound::base_text(h.text)) + sig_json(h) +
 		                      ",\"call\":" + jsonm::quote(h.f.call) + ",\"grid\":" + jsonm::quote(h.f.grid) + ",\"channel\":" + jsonm::quote(h.f.chan) +
 		                      ",\"version\":" + std::to_string(h.f.version) + ",\"lat\":" + (h.f.lat.empty() ? std::string("null") : std::to_string(std::atof(h.f.lat.c_str()))) +
 		                      ",\"lon\":" + (h.f.lon.empty() ? std::string("null") : std::to_string(std::atof(h.f.lon.c_str()))) +
@@ -608,7 +617,7 @@ void CoreImpl::position_service()
 	}
 	const pos::Sent s = pos_.sent(n);
 	std::string key = std::string(pos::prec_name(s.prec)) + " " + s.grid + s.lat_s + "," + s.lon_s;
-	if (pos::is_ll(s.prec)) st().set_sound_pos(s.lat_s, s.lon_s);
+	if (pos::is_ll(s.prec)) { st().set_sound_pos(s.lat_s, s.lon_s); st().set_sound_grid(pos::to_grid(s.lat, s.lon, 6)); }   // the locator: for a signed sounding (version 3)
 	else { st().set_sound_pos("", ""); st().set_sound_grid(s.grid); }
 	if (key != pos_sent_) {
 		pos_sent_ = key;

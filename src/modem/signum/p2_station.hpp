@@ -240,6 +240,10 @@ struct P2Config {
 	double sound_hz = 1500;                       // SOUNDHz: the audio centre of our soundings and of the search
 	std::string sound_grid;                       // SOUNDGrid: our Maidenhead locator in soundings (4 or 6 characters, or none)
 	std::string sound_chan;                       // SOUNDChan: the channel id in soundings (up to 4 of A-Z 0-9 . -), or none
+	// signed soundings (docs/md/sounding.md "Signed soundings"): the signer gives the 9-byte trailer for (the
+	// version-1 text, its unix time), or "" (send unsigned); set by the front end, called on this thread
+	std::function<std::string(const std::string &, int64_t)> sound_signer;
+	bool sound_rx_signed = false;                 // also look for signed soundings (a station's key is held)
 	std::string sound_lat, sound_lon;             // our position in soundings at the sending precision (docs/md/position.md): set = a
 	                                              // version-2 SOUND (decimal degrees as sent, "+39.53"); else version 1 with sound_grid
 	int gqtor_window = 0;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 0 = AUTO (default: derived from the rung — fast rungs get a bulk window, robust rungs stop-and-wait); 1 = forced stop-and-wait; >1 forces that window. Chat mode forces 1.
@@ -470,6 +474,8 @@ public:
 	const std::string &sound_chan() const { return cfg_.sound_chan; }
 	void set_sound_chan(const std::string &c) { cfg_.sound_chan = c; }
 	void set_sound_pos(const std::string &lat, const std::string &lon) { cfg_.sound_lat = lat; cfg_.sound_lon = lon; }
+	void set_sound_signer(std::function<std::string(const std::string &, int64_t)> f) { cfg_.sound_signer = std::move(f); }
+	void set_sound_rx_signed(bool on) { cfg_.sound_rx_signed = on; }
 	std::string cwid_send(double hz);             // the CW ID alone now (after a scheduled tune): "" when queued, else why not
 	std::vector<signum::sound::Heard> take_soundings() { std::vector<signum::sound::Heard> v; v.swap(sound_heard_); return v; }
 	void set_gqtor_min(int mf) { cfg_.gqtor_min = std::max(1, std::min(signum::gqtor::kGqMinNone, mf)); }   // GQMin N: slowest MF rung advertised   // GQMax N: highest SL advertised (0 = no cap)

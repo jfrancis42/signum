@@ -77,6 +77,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"sched", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"sched-rig", StartOpt::WSADDR, 0, 0, nullptr},
 	    {"sched-presence", StartOpt::INT, 1, 120, nullptr},
+	    {"sound-sign", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"on-event", StartOpt::TEXT, 0, 0, nullptr},
 	    {"station-log", StartOpt::TEXT, 0, 0, nullptr},
 	    {"max-key", StartOpt::NUM, 1, 600, nullptr},

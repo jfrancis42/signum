@@ -1,0 +1,98 @@
+# Positions and the map
+
+Signum knows **this station's position** (from a GPS or set by hand), sends
+as much of it as you choose in [soundings](sounding.md), keeps the **other
+stations' positions** (as they send them, or as you type them in, with a
+label) and draws them on a **line map** in the GUI's **Soundings** tab, each
+coloured by how well we hear it. The map is built in: no internet access is
+needed.
+
+Positions are decimal degrees, south and west negative (`39.5254,-104.7675`),
+or a Maidenhead locator (`DM79`, `DM79om`). Never degrees-minutes-seconds.
+
+## This station's position
+
+In order of preference:
+
+1. **GPS** (`--gps [HOST:PORT]`, gpsd; the same connection as the GPS lamp):
+   its position while it has a 2D or 3D fix no older than 30 s. Signum never
+   opens the GPS's serial port itself.
+2. **Fixed** (`--position LAT,LON` or `--position LOC`, or set in the
+   Soundings tab).
+3. **`--grid` alone**: shown on the map (the square's centre) but not a source
+   for sending: the soundings carry exactly the locator given, as before.
+
+## What soundings carry: the precision
+
+`--position-precision P` (or the Soundings tab), rounded at this station
+before anything is sent:
+
+| P | Sent | About |
+|---|---|---|
+| `none` | nothing | |
+| `grid4` (default) | a 4-character locator, `DM79` | 1° x 2°, ~110 km |
+| `grid6` | a 6-character locator, `DM79OM` | ~5 km |
+| `ll2` | `+39.53,-104.77` | ~1.1 km |
+| `ll3` | `+39.525,-104.768` | ~110 m |
+| `ll4` | 4 decimals | ~11 m |
+| `ll5` (`exact`) | 5 decimals | ~1 m |
+
+The precision is never finer than the source: a position set as `DM79` is sent
+as `DM79` even with `ll3`. The locators fit the sounding frame Signum has
+always sent (version 1, 32 s); lat/lon needs the longer **version 2** frame
+(45.9 s, [soundings](sounding.md#version-2-latitude-and-longitude)), so the
+default stays a 4-character locator.
+
+A change of what is sent is logged (`[position] ...`) and is an event:
+`position <lat> <lon> <precision> <source>` for `--on-event` and `--mqtt`.
+
+## Other stations
+
+- **Sent**: the position in the last sounding heard from a station (a locator
+  is kept as its square).
+- **Typed in**: a position and a label for any call sign (the Soundings tab,
+  or the API's `station_set`), for stations that do not send one. Empty
+  position and label removes it.
+- **Which wins**: by default a station's own sent position wins over the one
+  typed here ("sent position wins", `station_prefer`); the map and the API say
+  which was used (`source`: `sent`, `manual`, `none`).
+
+They are kept in `~/.local/state/signum/positions.json` (`$XDG_STATE_HOME`,
+format `signum-positions` version 1).
+
+## The map
+
+The **Soundings** tab: coastlines, country borders and U.S. state and Canadian
+province borders, drag to pan, wheel or + / − to zoom, **fit** to show every
+station, Maidenhead fields (and squares when zoomed in). Each station is drawn
+with its call sign and label:
+
+| Marker | Meaning |
+|---|---|
+| green | heard in the last hour (a sounding or a link), S/N -12 dB or better |
+| amber | heard in the last hour, weaker |
+| grey-blue | heard, but not in the last hour |
+| hollow | never heard (a position typed in only) |
+| dashed square, hollow dot | the position is a locator: the station is somewhere in that square |
+| blue diamond | this station |
+
+The status comes from the [channel chart](schedule.md#the-channel-chart-lqa).
+Below the map: the station list (click a row to edit its position and label)
+and the chart by UTC hour.
+
+The map data is Natural Earth 1:50m (public domain,
+https://www.naturalearthdata.com/), simplified to 0.02° and stored as
+`www/map-data.js` (283 KB) by `tools/map-data.py`.
+
+## API
+
+Over the WebSocket (src/web/README.md "Schedule"): `station_list` (answered
+by `{"type":"sched","event":"stations","data":{"mycall","own","prefer_sent","stations":[...]}}`),
+`station_set {call, at, label}`, `station_prefer {sent}`, `position_set {key:
+"precision"|"fixed", value}` (also saved in the settings file). `own` is
+`{"have","source","precision","lat","lon","grid","sends","sent":{...}}`;
+each station `{"call","label","source","pos","sent","manual","status","last_t","last_snr","khz","chan"}`
+with `pos` `{"lat","lon","precision","grid","box":[S,W,N,E]}` (`box` for a
+locator).
+
+See also: [soundings](sounding.md), [scheduler](schedule.md).

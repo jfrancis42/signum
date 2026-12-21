@@ -52,7 +52,10 @@ constexpr int kChars2 = 38;                                     // a version-2 S
 constexpr int kPayload = 24, kFrameBytes = kPayload + 4;         // version 1: type, version, payload, CRC-16
 constexpr int kPayload2 = 37, kFrameBytes2 = kPayload2 + 4;      // version 2
 constexpr int kInfoBits = 8 * kFrameBytes, kCodeBits = 4 * kInfoBits;   // 224 / 896: GF(16), rate 1/4
-constexpr uint8_t kSoundType = 'S', kSoundVersion = 1, kSoundVersion2 = 2;
+constexpr int kSigBytes = 9;                                    // a signed SOUND's trailer: key id (1) + tag (8) (docs/md/sounding.md "Signed soundings")
+constexpr int kPayload3 = kPayload + kSigBytes, kFrameBytes3 = kPayload3 + 4;   // version 3: version 1 + the trailer (37 bytes)
+constexpr int kChars3 = kChars + kSigBytes;                     // as text: version 1's 25 characters + the 9 trailer bytes (any values)
+constexpr uint8_t kSoundType = 'S', kSoundVersion = 1, kSoundVersion2 = 2, kSoundVersion3 = 3;
 constexpr uint16_t kCrcXor = 0x5D0D;
 
 // The frame sizes on the air (bytes, type + version + payload + CRC): each is one code length the receiver searches
@@ -62,13 +65,17 @@ inline int payload_len(uint8_t type, uint8_t version)
 {
 	if (type == kSoundType && version == kSoundVersion) return kPayload;
 	if (type == kSoundType && version == kSoundVersion2) return kPayload2;
+	if (type == kSoundType && version == kSoundVersion3) return kPayload3;
 	return -1;
 }
+// The sizes a receiver looks for: the plain ones, and the signed one (version 3) when it holds a station's key.
+inline std::vector<int> rx_sizes(bool with_signed) { std::vector<int> v = frame_sizes(); if (with_signed) v.push_back(kFrameBytes3); return v; }
 
 // ---- the frame ----
 struct Frame {
 	char type = 'S';
-	int version = 1;                // 1: grid locator; 2: decimal latitude and longitude instead
+	int version = 1;                // 1: grid locator; 2: decimal latitude and longitude instead; 3: version 1 signed
+	std::string sig;                // version 3: the trailer, key id + 8-byte tag (any byte values)
 	std::string call, grid, chan;   // grid, chan: may be empty (grid: version 1 only)
 	std::string lat, lon;           // version 2: decimal degrees as sent, sign first, 2-5 decimals ("+39.53", "-104.77")
 	int hh = 0, mm = 0;             // UTC
@@ -140,14 +147,24 @@ inline std::string frame_text(const Frame &f, std::string *why = nullptr)
 		s += pad(chan, 4); s += t; s += pad(f.lat, 9); s += pad(f.lon, 10);
 		return s;
 	}
-	if (f.version != 1) return no("frame version");
+	if (f.version != 1 && f.version != 3) return no("frame version");
 	if (!grid_ok(grid)) return no("locator (4 or 6 characters, e.g. DM79 or DM79LJ)");
 	s += pad(grid, 6); s += pad(chan, 4); s += t;
+	if (f.version == 3) {
+		if (f.sig.size() != size_t(kSigBytes)) return no("signature trailer");
+		s += f.sig;
+	}
 	return s;
 }
 // Parse the characters back (false: not a well-formed frame); the version is the length (25: 1, 38: 2).
 inline bool parse_text(const std::string &s, Frame &f)
 {
+	if (s.size() == size_t(kChars3)) {         // version 3: version 1's characters, then the trailer
+		if (!parse_text(s.substr(0, size_t(kChars)), f)) return false;
+		f.version = 3;
+		f.sig = s.substr(size_t(kChars));
+		return true;
+	}
 	if (s.size() != size_t(kChars) && s.size() != size_t(kChars2)) return false;
 	for (char c : s) if (c < 0x20 || c > 0x7e) return false;
 	auto field = [&](size_t a, size_t n, std::string &out) {   // left-aligned, space padded, no inner spaces
@@ -177,7 +194,9 @@ inline bool parse_text(const std::string &s, Frame &f)
 	return f.hh <= 23 && f.mm <= 59;
 }
 // The UTC HHMM of a frame's text (either version).
-inline std::string text_utc(const std::string &s) { return s.size() == size_t(kChars2) ? s.substr(15, 4) : s.size() == size_t(kChars) ? s.substr(21, 4) : std::string(); }
+inline std::string text_utc(const std::string &s) { return s.size() == size_t(kChars2) ? s.substr(15, 4) : s.size() == size_t(kChars) || s.size() == size_t(kChars3) ? s.substr(21, 4) : std::string(); }
+// The printable part of a frame's text (a signed one without its trailer): what logs and the API show as "frame".
+inline std::string base_text(const std::string &s) { return s.size() == size_t(kChars3) ? s.substr(0, size_t(kChars)) : s; }
 // ---- the frame layer: type, version, payload, CRC (8-bit clean) ----
 struct RawFrame {
 	uint8_t type = kSoundType, version = kSoundVersion;
@@ -219,7 +238,8 @@ inline bool bits_raw(const std::vector<uint8_t> &b, RawFrame &r)
 // A SOUND's text (the type letter and the ASCII payload) -> the info bits (version from the length).
 inline std::vector<uint8_t> text_bits(const std::string &s)
 {
-	RawFrame r; r.type = uint8_t(s.empty() ? 0 : s[0]); r.version = s.size() == size_t(kChars2) ? kSoundVersion2 : kSoundVersion;
+	RawFrame r; r.type = uint8_t(s.empty() ? 0 : s[0]);
+	r.version = s.size() == size_t(kChars2) ? kSoundVersion2 : s.size() == size_t(kChars3) ? kSoundVersion3 : kSoundVersion;
 	r.payload.assign(s.begin() + (s.empty() ? 0 : 1), s.end());
 	return raw_bits(r);
 }
@@ -257,7 +277,7 @@ inline ::gqtor::Mfsk phy(const Params &p)
 }
 // the code's geometry for Mfsk (the GF(16) code itself is Mfsk::nb_code(896, 224): PEG, seed 7, 1 in 6 variables of degree 4)
 inline ::gqtor::Ldpc code_geom(int frame_bytes = kFrameBytes) { ::gqtor::Ldpc l; l.k = 8 * frame_bytes; l.n = 4 * l.k; return l; }
-inline int text_frame_bytes(const std::string &text) { return text.size() == size_t(kChars2) ? kFrameBytes2 : kFrameBytes; }
+inline int text_frame_bytes(const std::string &text) { return text.size() == size_t(kChars2) ? kFrameBytes2 : text.size() == size_t(kChars3) ? kFrameBytes3 : kFrameBytes; }
 inline double group_lo_hz(const Params &p) { const ::gqtor::Mfsk f = phy(p); return double(f.b0() + f.hop(0)) * f.spacing(); }
 inline double group_centre_hz(const Params &p) { const ::gqtor::Mfsk f = phy(p); return group_lo_hz(p) + 7.5 * f.spacing(); }
 inline long frame_len(const Params &p, int frame_bytes = kFrameBytes) { const ::gqtor::Mfsk f = phy(p); return long(f.block_len(32 * frame_bytes)); }
@@ -532,14 +552,14 @@ inline void measure(const float *y, long ny, const Params &p, const std::vector<
 
 // Every sounding in y[0, ny): the acquisition's K best starts (Mfsk::acquire, from the frame's own sync tones), each
 // decoded (timing and offset refined, Mfsk::decode), checked (code, CRC, fields) and measured.
-inline std::vector<Heard> scan(const float *y, long ny, const Params &p, int K = 3, double min_score = 1.0, int only_fb = 0)
+inline std::vector<Heard> scan(const float *y, long ny, const Params &p, int K = 3, double min_score = 1.0, int only_fb = 0, bool with_signed = false)
 {
 	std::vector<Heard> out;
 	const ::gqtor::Mfsk f = phy(p);
 	bool have_grid = false;
 	decltype(f.grid(y, ny, 0, f.fmax)) gr;
 	// every frame size on the air (frame_sizes()): each its own code length, sync pattern and acquisition
-	for (int fb : frame_sizes()) {
+	for (int fb : rx_sizes(with_signed || only_fb == kFrameBytes3)) {
 		if (only_fb && fb != only_fb) continue;
 		const ::gqtor::Ldpc code = code_geom(fb);
 		if (ny < f.block_len(code.n)) continue;
@@ -568,9 +588,9 @@ inline std::string describe(const Heard &h)
 	if (h.doppler_hz < 0) std::snprintf(fd, sizeof fd, "n/a"); else if (h.doppler_hz >= 99) std::snprintf(fd, sizeof fd, ">2.9 Hz"); else std::snprintf(fd, sizeof fd, "%.2f Hz", h.doppler_hz);
 	if (h.s4 < 0) std::snprintf(s4, sizeof s4, "n/a"); else std::snprintf(s4, sizeof s4, "%.2f", h.s4);
 	if (h.delay_ms < 0) std::snprintf(dl, sizeof dl, "n/a"); else std::snprintf(dl, sizeof dl, "%.1f ms", h.delay_ms);
-	std::snprintf(b, sizeof b, "SOUND %s%s%s%s%s at %02d%02dZ: S/N %.1f dB, offset %+.1f Hz, drift %+.2f Hz/min, fading %s, S4 %s, delay %s, %d iterations",
+	std::snprintf(b, sizeof b, "SOUND %s%s%s%s%s at %02d%02dZ: S/N %.1f dB, offset %+.1f Hz, drift %+.2f Hz/min, fading %s, S4 %s, delay %s, %d iterations%s",
 	              h.f.call.c_str(), (h.f.grid.empty() && h.f.lat.empty()) ? "" : " ", (h.f.version == 2 ? h.f.lat + "," + h.f.lon : h.f.grid).c_str(), h.f.chan.empty() ? "" : " ch ", h.f.chan.c_str(), h.f.hh, h.f.mm,
-	              h.snr_db, h.foff_hz, h.drift_hz_min, fd, s4, dl, h.iters);
+	              h.snr_db, h.foff_hz, h.drift_hz_min, fd, s4, dl, h.iters, h.f.version == 3 ? ", signed" : "");
 	return b;
 }
 

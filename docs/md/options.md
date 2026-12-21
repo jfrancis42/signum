@@ -19,6 +19,8 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | `--sound-hz HZ` | 1500 | the audio centre of soundings, 400-2600 (SOUNDHz) |
 | `--grid LOC` | none | our Maidenhead locator in soundings, 4 or 6 characters (SOUNDGrid) |
 | `--sound-chan ID` | none | the channel id in soundings, up to 4 of A-Z 0-9 . - (SOUNDChan) |
+| `--position POS` | none | this station's position: `LAT,LON` in decimal degrees (south and west negative) or a Maidenhead locator ([Positions](position.md)). `--gps` with a fix takes precedence |
+| `--position-precision P` | `grid4` | what soundings carry of it: `none`, `grid4`, `grid6`, `ll2`, `ll3`, `ll4`, `ll5` (`exact`); never finer than the source. Lat/lon needs the longer sounding frame (version 2, 46 s instead of 32 s) |
 | `--gqtor-min N` | 3 | the slowest GQTor rung offered and called at (GQMIn): the M-FSK floor rung MF N, 1-5 (MF1 about 7 bit/s, the deepest); 6 = none, the ladder starts at SL5 ([GQTor](gqtor.md#enabling-it)) |
 | `--tones LO,HI` | `1400,1600` | the FSK tone pair (TONES 4) |
 | `--listen [on\|off]` | on | Listen mode at start (Listen): other stations' links decoded and shown while idle, as on the reference unit; `off` saves CPU ([Modes](modes.md#listen-mode-monitoring)); a bare `--listen` is `on` |
@@ -57,7 +59,7 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | Option | Default | What it does |
 |---|---|---|
 | `--station-log [PATH]` | on | a persistent log book: one JSON line per link appended to `PATH` (default `~/.local/state/signum/stationlog.jsonl`, or `$XDG_STATE_HOME/signum/`). Each record has the start and end (UTC), seconds, the other station, caller/callee, whether it connected, the speed-level range, the frequency (with `--rig-freq` or `--ptt rig:`), the SNR range, and the bytes each way. `off` turns it off. Append-only, `fsync`'d, survives restarts; the web GUI's **Links** list shows this run's links live |
-| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`, `sounding <call> <grid> <channel> <snr> <offset>` (a decoded sounding, `--sound-rx`; grid and channel may be empty), `mqtt-collision <host> <instance>` (with `--mqtt`). Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
+| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`, `sounding <call> <grid> <channel> <snr> <offset>` (a decoded sounding, `--sound-rx`; grid and channel may be empty; a version 2 sounding gives `lat,lon` for grid), `schedule <entry> <action> <khz> <result>` (the [scheduler](schedule.md)), `position <lat> <lon> <precision> <source>` (what our soundings carry changed), `station <call> <position> <precision or label>` (a station's position heard or typed), `signed <call> <verdict>` (a signed sounding judged: `verified`, `failed`, `late`, `unknown`), `mqtt-collision <host> <instance>` (with `--mqtt`). Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
 
 ## Icom IC-7300 set-up
 
@@ -151,6 +153,11 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--gui DIR` | the installed or nearby `www/` | the directory served over HTTP |
 | `--chat-dir DIR`, `--chat-listen [on\|off]` | | where native chat keeps its histories, and whether it accepts incoming chats (default on; [Chat](chat.md)); command line only, not in the settings file |
 | `--sync-dir DIR`, `--sync-listen [on\|off]` | | the same for file sync ([Sync](sync.md)) |
+| `--rules us\|none` | `us` | the [scheduler](schedule.md)'s U.S. amateur rule checks, or none |
+| `--sched on\|off` | | `off`: start with the scheduler off whatever was saved |
+| `--sched-rig HOST:PORT` | `--rig-freq`'s, else the PTT's `rig:`, else `--own-rigctld`'s | the rigctld the scheduler changes frequency through |
+| `--sched-presence MIN` | 10 | how long the operator's presence confirmation lasts (1-120 minutes) |
+| `--sound-sign on\|off` | off | sign our soundings (frame version 3, 41.6 s): keys go to our peers by sync and rotate by themselves ([soundings](sounding.md#signed-soundings)) |
 
 See [Connecting programs](connections.md).
 

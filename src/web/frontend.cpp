@@ -65,6 +65,7 @@ struct Options {
 	bool sched_off = false;            // --sched off
 	std::string sched_rig;             // --sched-rig HOST:PORT
 	int sched_presence = 10;           // --sched-presence MIN
+	bool sound_sign = false;           // --sound-sign on|off (docs/md/sounding.md "Signed soundings")
 } opt;
 
 bool read_cred_file(const std::string &path, std::string &out, std::string &err)
@@ -264,6 +265,7 @@ public:
 			sched_.start_off = opt.sched_off;
 			sched_.rig_spec = opt.sched_rig;
 			sched_.presence_min = opt.sched_presence;
+			sched_.sign_on = opt.sound_sign;
 			sched_.on_event = [this](const std::string &j) { ws.post("sched", j); };
 			std::string e2;
 			sched_.start(c, sync_, e2);
@@ -1023,6 +1025,12 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sched-rig") { arg_value(i, argc, argv, opt.sched_rig); return true; }
+	if (a == "--sound-sign") {
+		std::string v; arg_value(i, argc, argv, v);
+		if (v != "on" && v != "off") { std::fprintf(stderr, "--sound-sign: on or off\n"); std::exit(2); }
+		opt.sound_sign = v == "on";
+		return true;
+	}
 	if (a == "--sched-presence") {
 		std::string v; arg_value(i, argc, argv, v);
 		const int m = std::atoi(v.c_str());
@@ -1058,7 +1066,8 @@ void frontend_usage(FILE *f)
 	             "  --sched on|off          off: start with the scheduler off whatever was saved\n"
 	             "  --sched-rig HOST:PORT   the rigctld the scheduler changes frequency through (default: --rig-freq's,\n"
 	             "                          else the PTT's rig: or --own-rigctld's)\n"
-	             "  --sched-presence MIN    how long the operator's presence confirmation lasts (default 10)\n");
+	             "  --sched-presence MIN    how long the operator's presence confirmation lasts (default 10)\n"
+	             "  --sound-sign on|off     sign our soundings (keys go to peers through sync; default off)\n");
 }
 
 bool frontend_start(Core &core, std::string &err)

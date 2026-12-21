@@ -89,7 +89,7 @@ public:
 	// standby (no call, no link, no tuning tone) and passes it here (Hz; -1: no rig control, 0: not known).
 	bool rig_standby() { return !st().link_up() && !st().setting_up() && !sh_.tune.keyed(); }
 	void rig_freq(double hz) { panel_.rig_hz = hz; }
-	double rig_hz() const { return panel_.rig_hz; }   // the panel's current frequency (0 if unknown)
+	double rig_hz() const override { return panel_.rig_hz; }   // the panel's current frequency (0 if unknown)
 	void gps_color(const std::string &c) { panel_.gps = c; }   // the GPS status lamp (--gps), from gpsd
 	// Log lines (the modem's, the hosts'): to stdout (the program) and the front ends.
 	std::function<void(const std::string &)> log_out;
@@ -193,6 +193,8 @@ public:
 	std::string sound_now(const std::string &chan) override { return st().sound_send(chan); }
 	bool sound_rx() const override { return stn_.st().sound_rx(); }
 	void set_sound_rx(bool on) override { st().set_sound_rx(on); }
+	void set_sound_signer(std::function<std::string(const std::string &, int64_t)> f) override { st().set_sound_signer(std::move(f)); }
+	void set_sound_rx_signed(bool on) override { st().set_sound_rx_signed(on); }
 	std::string rig_endpoint_spec;                         // the program: the rigctld the frequency is set through
 	std::string rig_endpoint() const override { return rig_endpoint_spec; }
 	std::function<bool(const std::string &, int)> rig_hold_fn;   // the program: RigHold::override (false: no hold runs)

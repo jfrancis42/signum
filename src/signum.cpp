@@ -52,6 +52,7 @@
 #include "radio/own_rigctld.hpp"
 #include "radio/gps.hpp"
 #include "event_notify.hpp"
+#include "app_events.hpp"
 #include "util/station_log.hpp"
 #include "util/sd_notify.hpp"
 #include "json_mini.hpp"
@@ -1087,7 +1088,7 @@ int main(int argc, char **argv)
 		else std::printf("[gps] --gps %s: not HOST:PORT (ignored)\n", gps_spec.c_str());
 	}
 	signum::EventNotify notifier;                     // --on-event: run a command on key events (src/event_notify.hpp)
-	if (!on_event_cmd.empty()) { notifier.start(on_event_cmd); std::printf("[event] --on-event %s (connected, disconnected, incoming, stuck-key, cpu-starved, sounding)\n", on_event_cmd.c_str()); }
+	if (!on_event_cmd.empty()) { notifier.start(on_event_cmd); std::printf("[event] --on-event %s (connected, disconnected, incoming, stuck-key, cpu-starved, sounding, sync-held)\n", on_event_cmd.c_str()); }
 	int ev_state = -1, ev_cpu = 0; std::string ev_remote; long ev_unkeys = 0;
 	auto emit_ev = [&](const std::string &e, std::vector<std::string> a = {}) { notifier.emit(e, a); mqtt.event(e, a); };   // --on-event and --mqtt say the same things
 	mqtt.on_collision = emit_ev;
@@ -1133,6 +1134,11 @@ int main(int argc, char **argv)
 		if (slog_on) station_log.note(j);
 		emit_ev("sounding", a);
 	});
+	// A front-end application's events (the sync's "sync-held"): --on-event, --mqtt and the station log, as above.
+	signum::app_event_hook() = [&](const std::string &e, const std::vector<std::string> &a, const std::string &j) {
+		if (!e.empty()) emit_ev(e, a);
+		if (slog_on && !j.empty()) station_log.note(j);
+	};
 	auto pump_log = [&]() {
 		const auto L = core.link_state();
 		signum::StationLog::Snap sn;

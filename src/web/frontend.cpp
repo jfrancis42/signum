@@ -35,6 +35,7 @@
 #include "ws_server.hpp"
 #include "../chat/chat_iface.hpp"
 #include "../sync/sync_iface.hpp"
+#include "../app_events.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #include "../util/opus_tap.hpp"
@@ -237,6 +238,19 @@ public:
 			sync_.root = opt.sync_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/sync" : h ? std::string(h) + "/.local/state/signum/sync" : "sync") : opt.sync_dir;
 			sync_.on_event = [this](const std::string &kind, const std::string &json) {
 				ws.post("sync", "{\"type\":\"sync\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
+				// never silent: a file first held or waiting, and what a sync left out, also go to --on-event / MQTT
+				// and the station log (src/app_events.hpp)
+				const std::string t = std::to_string((long long)std::time(nullptr));
+				if (kind == "held") {
+					jsonm::Value v;
+					if (jsonm::parse(json, v))
+						signum::app_event("sync-held", {v.str("peer"), v.str("path"), std::to_string((long long)v.num("size")), v.str("outcome"), v.str("code")},
+						                  "{\"type\":\"sync_held\",\"t\":" + t + "," + json.substr(1));
+				} else if (kind == "ended") {
+					jsonm::Value v;
+					if (jsonm::parse(json, v) && !v.str("not_sent").empty())
+						signum::app_event("", {}, "{\"type\":\"sync_not_sent\",\"t\":" + t + ",\"peer\":" + jsonm::quote(v.str("peer")) + ",\"text\":" + jsonm::quote(v.str("not_sent")) + "}");
+				}
 			};
 			std::string serr;
 			sync_.start(c, serr);
@@ -783,6 +797,30 @@ private:
 		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		if (type == "sync_listen") { sync_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
 		if (type == "sync_stop") { sync_.stop_sync(); result("stopping the sync"); return; }
+		// the checks before a sync (src/sync/checks.hpp): answers come as sync events "checks", "action", "limits"
+		if (type == "sync_checks") { sync_.checks(v.str("peer")); result(""); return; }
+		if (type == "sync_action") {
+			std::string j = "{\"action\":" + jsonm::quote(v.str("action")) + ",\"path\":" + jsonm::quote(v.str("path")) + ",\"pattern\":" + jsonm::quote(v.str("pattern")) +
+			                ",\"policy\":" + jsonm::quote(v.str("policy")) + ",\"format\":" + jsonm::quote(v.str("format")) +
+			                ",\"class\":" + std::to_string(v.get("class") ? int(v.num("class", -1)) : -1) + ",\"px\":" + std::to_string(int(v.num("px", 0))) +
+			                ",\"quality\":" + std::to_string(int(v.num("quality", 0))) +
+			                ",\"confirm\":" + (v.get("confirm") && (v.get("confirm")->b || v.num("confirm") != 0) ? "true" : "false") + "}";
+			sync_.action(v.str("peer"), j);
+			result("");
+			return;
+		}
+		if (type == "sync_limits") {
+			std::string j;
+			if (const jsonm::Value *s = v.get("set")) {
+				j = "{\"transport\":" + jsonm::quote(s->str("transport", "signum"));
+				for (const char *k : {"airtime_min", "hard_cap", "daily_min", "assumed_bps"})
+					if (const jsonm::Value *x = s->get(k)) { char b[64]; std::snprintf(b, sizeof b, "%.10g", x->kind == jsonm::Value::NUM ? x->n : std::atof(x->s.c_str())); j += ",\"" + std::string(k) + "\":" + b; }
+				j += "}";
+			}
+			sync_.limits(j);
+			result("");
+			return;
+		}
 		if (type == "disconnect") { core->disconnect(); result("disconnecting"); return; }
 		if (type == "abort") { core->abort(); result("aborted"); return; }
 		if (type == "send") { core->send(utf8_to_latin1(v.str("text"))); result(""); return; }

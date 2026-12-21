@@ -115,6 +115,12 @@ several reports (or other traffic) for the same neighbour shares one sync and on
 - **A report to yourself:** HQ filling in its own form for `@HQ` keeps the report here (`local-N`) without
   sending anything.
 
+A readable copy of each definition and report that arrives is also written to **`inbox/forms/<SENDER>/`** under
+the sync root ([Folder layout](sync.md#folder-layout)): a definition as its JSON (`<name>-v<N>.json`), a report as
+JSON with its answers decoded (`<form>-<date>-<id>.json`: the same fields as `form_results` gives; `answers` is
+`null` while the form is missing, and the copy is not rewritten when it arrives: the Forms tab is the record). The
+library and `.hf-sync/forms/fills.json` stay what Signum reads.
+
 Each of these is a `form` event: in the GUI's sync log, on the WebSocket, as the `--on-event` / `--mqtt` event
 `form <event> <source> <form> <version> <detail>`, and as a `{"type":"form",...}` line in the station log. The
 `event` values are `definition`, `definition_sent`, `definition_refused`, `fill`, `fill_sent`, `fill_refused`,

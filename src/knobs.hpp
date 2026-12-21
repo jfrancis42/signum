@@ -509,6 +509,7 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_SIDBG", Type::Flag, Cat::Debug, "no output", "Debug: log every SI message queued (priority, state, queue sizes)"},
 	{"SIGNUM_TCP_LAN_ADDRS", Type::Flag, Cat::Tune, "off: refused", "use loopback, private, link-local and carrier-grade NAT addresses learnt from node records (tests; a mesh that is all one LAN)"},
 	{"SIGNUM_SYNC_NO_COMPACT", Type::Flag, Cat::Tune, "compact sync offered", "file sync: do not offer the compact encodings (today's hf-sync protocol with every station)"},
+	{"SIGNUM_SYNC_NO_LAYOUT", Type::Flag, Cat::Tune, "layout offered", "file sync: do not offer the folder layout (its mandatory folders are synced as ordinary folders with every station)"},
 	{"SIGNUM_TEST_SPACEWX_FETCH_S", Type::Double, Cat::Test, "900", "test: --gw-spacewx fetches SWPC's files at most this often (s)"},
 	{"SIGNUM_TEST_SPACEWX_REPUBLISH_S", Type::Double, Cat::Test, "9000", "test: --gw-spacewx publishes a new bulletin at least this often (s)"},
 	{"SIGNUM_TEST_CPUFREQ_ROOT",Type::String, Cat::Test, "/sys", "test: root of a fake cpufreq tree"},

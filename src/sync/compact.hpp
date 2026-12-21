@@ -18,9 +18,10 @@
 //   else u 1 + the IEEE double, 8 bytes big-endian.
 //
 // Bodies (fields the receiver never reads, or knows from the plan, are left out):
-//   HELLO     flags(1: 0 fresh, 1 dry_run, 2 delta, 3 ignore = the receiver's own list, 4 tail follows)
+//   HELLO     flags(1: 0 fresh, 1 dry_run, 2 delta, 3 ignore = the receiver's own list, 4 tail follows, 5 lay follows)
 //             s call, u session, u max_size, [u n, n x s ignore], u n partials x (H file, H payload, u have),
-//             [s tail: pack_json of every other field (held, held_n, date, ...)]
+//             [u lay: the folder layout version (layout.hpp); only to a peer whose HELLO offered "lay", so an older
+//             Signum never sees bit 5], [s tail: pack_json of every other field (held, held_n, date, ...)]
 //             left out: proto (1), app, peer, role, methods, cx (implied); date unless the sender is the caller
 //   MANIFEST  flags(1: 0 full, 1 gone follows, 2 base follows), H digest, u n files x (P path, H hash, u size, M mtime),
 //             [u n x P gone], [u n base x (P path, H hash or null, u session)]
@@ -197,6 +198,7 @@ inline bool only(const Value &v, std::initializer_list<const char *> keys)
 struct Ctx {
 	std::vector<std::string> peer_ignore;   // encode: the receiver's ignore list (a HELLO can say "the same as yours")
 	std::vector<std::string> my_ignore;     // decode: this side's own list (what "the same as yours" means here)
+	bool peer_lay = false;                  // encode: the receiver offered "lay" (it reads HELLO flag bit 5)
 };
 
 inline std::vector<std::string> strings(const Value *v)
@@ -219,8 +221,10 @@ inline bool enc_hello(const Value &v, const Ctx &c, W &w)
 	Value tail = obj();
 	static const char *known[] = {"proto", "app", "call", "peer", "role", "session", "fresh", "date", "ignore", "max_size",
 	                              "methods", "partials", "dry_run", "delta", "cx"};
+	uint64_t lay = 0;
+	const bool lay_bit = c.peer_lay && v.get("lay") && uint_of(v.get("lay"), lay);
 	for (const auto &kv : v.o) {
-		bool k = false;
+		bool k = lay_bit && kv.first == "lay";
 		for (const char *x : known) if (kv.first == x) { k = true; break; }
 		if (!k || (kv.first == "date" && caller)) tail.o[kv.first] = kv.second;
 	}
@@ -239,6 +243,7 @@ inline bool enc_hello(const Value &v, const Ctx &c, W &w)
 		for (const auto &e : pp->a) {
 			if (!only(e, {"file", "payload", "have"}) || !put_h(body, e.get("file")) || !put_h(body, e.get("payload")) || !put_u(body, e.get("have"))) return false;
 		}
+	if (lay_bit) body.u(lay);
 	std::string tj;
 	if (!tail.o.empty()) {
 		// the rest as JSON (held reasons, the caller's date, fields of later versions)
@@ -262,7 +267,7 @@ inline bool enc_hello(const Value &v, const Ctx &c, W &w)
 		}
 		tj += "}";
 	}
-	w.byte(uint8_t((fresh ? 1 : 0) | (dry ? 2 : 0) | (delta ? 4 : 0) | (same ? 8 : 0) | (tj.empty() ? 0 : 16)));
+	w.byte(uint8_t((fresh ? 1 : 0) | (dry ? 2 : 0) | (delta ? 4 : 0) | (same ? 8 : 0) | (tj.empty() ? 0 : 16) | (lay_bit ? 32 : 0)));
 	w.raw(body.b);
 	if (!tj.empty()) w.s(pack_json(tj));
 	return true;
@@ -271,7 +276,7 @@ inline bool dec_hello(R &r, const Ctx &c, Value &v)
 {
 	v = obj();
 	const uint8_t f = r.byte();
-	if (f & ~31) return false;
+	if (f & ~63) return false;
 	v.o["proto"] = num(1);
 	v.o["cx"] = num(VERSION);
 	v.o["fresh"] = boolean(f & 1);
@@ -294,6 +299,7 @@ inline bool dec_hello(R &r, const Ctx &c, Value &v)
 		pp.a.push_back(e);
 	}
 	v.o["partials"] = pp;
+	if (f & 32) v.o["lay"] = num(double(r.u()));
 	if (f & 16) {
 		std::string j;
 		Value t;

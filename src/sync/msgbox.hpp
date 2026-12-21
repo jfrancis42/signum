@@ -2,7 +2,7 @@
 // files that arrived for this station (with the signature mark, read or not, training), and what was sent from the
 // tab (to whom, the subject and text, the bundles that carry it). The status of a sent item is not kept here: it is
 // the bundle layer's (bundle.hpp), joined at list time by the bundle ids. One small file, ROOT/.hf-sync/bundles/
-// messages.json; the messages themselves stay where the bundle layer and the mail handler wrote them (inbox/<SRC>/).
+// messages.json; the messages themselves stay where the bundle layer and the mail handler wrote them (inbox/<messages|mail|files>/<SRC>/, layout.hpp).
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
@@ -22,7 +22,7 @@ public:
 		std::string kind;                 // msg, mail or file
 		std::string src;                  // the station that sent it (internet mail: the gateway)
 		std::string from;                 // who wrote it: the call, or the internet address
-		std::string to, cc, subject, text, file;   // file: relative to the sync root (inbox/SRC/...)
+		std::string to, cc, subject, text, file;   // file: relative to the sync root (inbox/<kind>/SRC/...)
 		std::string sig, sig_why;         // verified / unknown / unsigned / bad ("" = not checked)
 		std::string net;                  // a training network's name ("" = real traffic)
 		std::vector<std::string> attachments, notes;

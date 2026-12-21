@@ -80,7 +80,7 @@ weather; the bulletin is there for the operator and for scripts (the API and the
 - Text over `max_in` is cut, with a note.
 - Attachments over `in_attach_max` (default 0: all) are held at the gateway under
   `.hf-sync/gateway/mail/held/`, with a note to the receiver.
-- At the receiver, the mail is written as an `.eml` file under `inbox/<GW>/` and raised as a `mail received`
+- At the receiver, the mail is written as an `.eml` file under `inbox/mail/<SOURCE>/` (the station that sent it: the gateway for internet mail; [Folder layout](sync.md#folder-layout)) and raised as a `mail received`
   event.
 - Taken messages move to the Maildir's `cur/`. Refused ones go to `.hf-sync/gateway/mail/refused/` with a `.why`
   file.

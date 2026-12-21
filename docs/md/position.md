@@ -57,15 +57,20 @@ A change of what is sent is logged (`[position] ...`) and is an event:
 
 - **Sent**: the position in the last sounding heard from a station (a locator
   is kept as its square).
+- **From its node record**: the position a station's [node record](nodes.md)
+  carries (at the precision it sends; a record arrives with sync, so a station
+  you only sync with is on the map without a sounding). Of a sounding and a
+  record, the newer counts as the station's own position.
 - **Typed in**: a position and a label for any call sign (the Soundings tab,
   or the API's `station_set`), for stations that do not send one. Empty
   position and label removes it.
 - **Which wins**: by default a station's own sent position wins over the one
   typed here ("sent position wins", `station_prefer`); the map and the API say
-  which was used (`source`: `sent`, `manual`, `none`).
+  which was used (`source`: `sent`, `record`, `manual`, `none`).
 
-They are kept in `~/.local/state/signum/positions.json` (`$XDG_STATE_HOME`,
-format `signum-positions` version 1).
+They are kept in `positions.json` in the state folder (`--state-dir`, default
+`~/.local/state/signum/`; format `signum-positions` version 1). Record
+positions are not saved there: they come from the records held.
 
 ## The map
 

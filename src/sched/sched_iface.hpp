@@ -208,6 +208,7 @@ public:
 		jsonm::Value v;
 		if (jsonm::parse(json, v)) sync_error_ = v.str("error");
 		scan_t_ = 0;   // the received schedules and charts now
+		recpos_t_ = 0;   // and the positions in the node records it brought
 	}
 
 	void pump()
@@ -226,6 +227,7 @@ public:
 		link_sample(T);
 		tick(T);
 		if (T - scan_t_ >= 300 && !sync_->active()) { scan_t_ = T; scan_sync(); }
+		if (T - recpos_t_ >= 60) { recpos_t_ = T; record_positions(); }
 		if (T - chart_save_t_ >= 60) { chart_save_t_ = T; save_chart(false); }
 		if (sign_on && T - krot_t_ >= 3600) keys_rotate(false);
 		if (run_.phase == IDLE && core_->rig_hz() > 0) { radio_khz_ = core_->rig_hz() / 1000.0; rig_read_t_ = T; }   // the core polls it: no second reader
@@ -458,7 +460,7 @@ private:
 	std::string active_;
 	bool on_ = false;
 	int64_t present_until_ = 0;
-	int64_t last_t_ = 0, scan_t_ = 0, chart_save_t_ = 0, rig_read_t_ = 0;
+	int64_t last_t_ = 0, scan_t_ = 0, chart_save_t_ = 0, rig_read_t_ = 0, recpos_t_ = 0;
 	double tick_t_ = 0;
 	double cur_khz_ = 0, radio_khz_ = 0;
 	long rig_id_ = 0, read_only_id_ = 0;
@@ -682,6 +684,28 @@ private:
 	}
 
 	// ---- received schedules and charts (the sync folders) ----
+	// the positions in other stations' node records (they come with sync), for the map
+	void record_positions()
+	{
+		std::map<std::string, HeardAt> m;
+		for (const auto &n : sync_->node_positions()) {
+			HeardAt h;
+			h.call = upper(n.call);
+			if (!call_ok(h.call) || !pos::valid(n.lat, n.lon)) continue;
+			h.at.have = true; h.at.lat = n.lat; h.at.lon = n.lon; h.at.prec = n.prec; h.at.grid = n.grid; h.t = n.t;
+			m[h.call] = h;
+		}
+		auto same = [](const std::map<std::string, HeardAt> &a, const std::map<std::string, HeardAt> &b) {
+			if (a.size() != b.size()) return false;
+			for (auto i = a.begin(), j = b.begin(); i != a.end(); ++i, ++j)
+				if (i->first != j->first || i->second.t != j->second.t || i->second.at.lat != j->second.at.lat || i->second.at.lon != j->second.at.lon) return false;
+			return true;
+		};
+		if (same(m, st_.recorded)) return;
+		st_.recorded = std::move(m);
+		emit(stations_msg());
+	}
+
 	void scan_sync(const std::string &also_peer = "")   // also_peer: a station about to be synced with (its folder made first)
 	{
 		const std::string root = sync_->root, me = mycall_;

@@ -1430,6 +1430,15 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 			if (kv.first != me && routable(kv.first) && !kv.second.rec.body.reach.empty()) m[kv.first] = kv.second.rec.body.reach;
 		on_reach(std::move(m));
 	}
+	if (on_positions) {
+		std::vector<NodePos> v;
+		for (const auto &kv : held_)
+			if (kv.first != me && routable(kv.first) && kv.second.rec.body.has_pos) {
+				const NodeBody &b = kv.second.rec.body;
+				v.push_back({kv.first, b.lat, b.lon, b.prec, b.grid, kv.second.rec.env.iss});
+			}
+		on_positions(std::move(v));
+	}
 }
 
 std::string Nodes::held_json(const std::string &call, const Held &h) const

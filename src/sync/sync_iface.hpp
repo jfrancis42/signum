@@ -52,6 +52,7 @@ namespace signum {
 // through a short-held queue; the audio loop's side (SyncIface) never waits on it.
 class SyncWorker {
 public:
+	std::vector<hfsync::NodePos> positions() { std::lock_guard<std::mutex> g(pos_m_); return pos_; }
 	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE, GW, UPD };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
@@ -151,6 +152,8 @@ public:
 private:
 	std::thread th_;
 	std::mutex in_m_, out_m_;
+	std::mutex pos_m_;
+	std::vector<hfsync::NodePos> pos_;          // the records' positions (on_positions), read by the audio loop
 	std::condition_variable cv_;
 	bool run_ = false;                   // (under in_m_)
 	std::deque<Cmd> in_;
@@ -212,6 +215,7 @@ private:
 				nodes_->own_reach = [this] { return reach->own(); };
 				nodes_->on_reach = [this](std::map<std::string, transport::NodeReach> m) { reach->set_peers(std::move(m)); };
 			}
+			nodes_->on_positions = [this](std::vector<hfsync::NodePos> v) { std::lock_guard<std::mutex> g(pos_m_); pos_ = std::move(v); };
 			// labels resolve on the network map; every next hop is the router's (route.hpp)
 			bundles_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
 			routing_.reset(new hfsync::Routing(*bundles_, *nodes_));
@@ -1081,6 +1085,10 @@ private:
 // a transport; call()'s `pin` (the API's "transport") is for testing.
 class SyncIface {
 public:
+	// The positions other stations' node records carry (nodes.md; the Soundings map, sched/stations.hpp), as of the
+	// sync worker's last pass over the records. Our own record is left out.
+	std::vector<hfsync::NodePos> node_positions() { return w_.positions(); }
+
 	std::string root;                    // where the per-peer folders live
 	std::string node_key;                // the node key's file ("": ROOT/.hf-sync/nodes/node.key)
 	hfsync::SyncOptions opts;

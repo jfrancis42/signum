@@ -129,6 +129,9 @@ struct NodeEnv {
 	bool from_json(const std::string &bytes, std::string &err);
 };
 
+// A position another station's node record carries (for the map: sched/stations.hpp)
+struct NodePos { std::string call; double lat = 0, lon = 0; std::string prec, grid; int64_t t = 0; };
+
 struct NodeRecord {
 	std::string env_bytes, body_bytes;         // as signed / as hashed (kept byte for byte)
 	NodeEnv env;
@@ -248,6 +251,8 @@ public:
 	// every other station's from its valid record (call -> reach), for the transports
 	std::function<signum::transport::NodeReach()> own_reach;
 	std::function<void(std::map<std::string, signum::transport::NodeReach>)> on_reach;
+	// after each pass: the positions every other station's routable record carries
+	std::function<void(std::vector<NodePos>)> on_positions;
 
 	// config.json (the API edits parts of it)
 	double valid_s = 7 * 86400;                // a record's validity

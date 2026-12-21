@@ -45,6 +45,8 @@ class Stations {
 public:
 	std::map<std::string, Manual> manual;   // by call (upper case, with SSID as entered)
 	std::map<std::string, HeardAt> heard;   // by call: the last position a sounding of theirs carried
+	std::map<std::string, HeardAt> recorded;   // by call: the position its node record carries (nodes.md; via sync;
+	                                           // not saved: rebuilt from the records held)
 	bool prefer_sent = true;                // a station's own (sent) position wins over the one typed here
 
 	// "LAT,LON" or a locator (or "" to clear the position but keep the label). "" or why not.
@@ -116,6 +118,7 @@ public:
 		}
 		for (const auto &kv : manual) rows[kv.first].call = kv.first;
 		for (const auto &kv : heard) rows[kv.first].call = kv.first;
+		for (const auto &kv : recorded) rows[kv.first].call = kv.first;
 		std::string j = "[";
 		bool first = true;
 		char b[200];
@@ -124,8 +127,13 @@ public:
 			const auto m = manual.find(r.call);
 			const auto h = heard.find(r.call);
 			const Place *ms = m != manual.end() && m->second.at.have ? &m->second.at : nullptr;
-			const Place *hs = h != heard.end() ? &h->second.at : nullptr;
-			if (hs && (prefer_sent || !ms)) { r.p = hs; r.src = "sent"; }
+			const auto rc = recorded.find(r.call);
+			// the station's own position: the newer of what its soundings and its node record carry
+			const HeardAt *own = h != heard.end() ? &h->second : nullptr;
+			const char *own_src = "sent";
+			if (rc != recorded.end() && (!own || rc->second.t > own->t)) { own = &rc->second; own_src = "record"; }
+			const Place *hs = own ? &own->at : nullptr;
+			if (hs && (prefer_sent || !ms)) { r.p = hs; r.src = own_src; }
 			else if (ms) { r.p = ms; r.src = "manual"; }
 			else r.src = "none";
 			if (m != manual.end()) r.label = m->second.label;

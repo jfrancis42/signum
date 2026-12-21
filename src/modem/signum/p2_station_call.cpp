@@ -199,6 +199,7 @@ int16_t P2Station::tick_inner(int16_t rx_sample)
 	if (gqtor_test && !gqtor_started_) gqtor_start();
 	// In Listen with GQTor allowed: scan for direct GQTor calls (p2_station_gqcall.cpp).
 	if (!gqtor_scan_ && cfg_.allow_gqtor && state_ == ST_LISTEN && (n_ & 1023) == 0) gqtor_scan_start();
+	if ((n_ & 1023) == 512 && (cfg_.sound_rx || sound_dec_.valid())) sound_poll();   // SOUNDRx (p2_station_sound.cpp)
 	while (!events_.empty() && events_.front().at <= n_) {
 		const Event e = events_.front();
 		events_.pop_front();

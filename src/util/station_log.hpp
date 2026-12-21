@@ -68,6 +68,8 @@ public:
 	const std::string &last_line() const { return last_; }
 	bool record_open() const { return open_; }
 
+	// Any other record (a decoded sounding: {"type":"sounding",...}), appended as given, one line.
+	void note(const std::string &json_line) { append(json_line); }
 private:
 	Snap cur_;               // the last snapshot seen (for edge detection)
 	std::string path_, remote_, reason_, last_;

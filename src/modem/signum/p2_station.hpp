@@ -69,6 +69,7 @@
 #include "features.hpp"
 #include "busy_detector.hpp"
 #include "rx_meter.hpp"
+#include "sounding.hpp"     // the narrow sounding (p2_station_sound.cpp, docs/md/sounding.md)
 #include "knobs.hpp"
 
 namespace fmodem {
@@ -233,6 +234,12 @@ struct P2Config {
 	                                              // whole call time, never P1: for a station scanning several frequencies)
 	int gqtor_min = signum::gqtor::kGqMinDefault;  // GQMin N: the slowest M-FSK rung (MF N, 1-5; 6 = none) this station advertises and calls at
 	int gqtor_max = 0;                            // GQMax N: the fastest GQTor rung (SL number) this station advertises, so the agreed ladder never goes above it; 0 = no cap (default). From the next link.
+	// Soundings (docs/md/sounding.md): the narrow ASCII frame + CW ID that says "available on this channel"; sent only
+	// when the operator asks (SOUND), never on a schedule. SOUNDRx decodes others' soundings in standby.
+	bool sound_rx = false;                        // SOUNDRx 1: look for soundings in standby (a decode every ~7 s of audio)
+	double sound_hz = 1500;                       // SOUNDHz: the audio centre of our soundings and of the search
+	std::string sound_grid;                       // SOUNDGrid: our Maidenhead locator in soundings (4 or 6 characters, or none)
+	std::string sound_chan;                       // SOUNDChan: the channel id in soundings (up to 4 of A-Z 0-9 . -), or none
 	int gqtor_window = 0;                         // GQWindow N: GQTor ARQ send window = blocks per chirp (go-back-N). 0 = AUTO (default: derived from the rung — fast rungs get a bulk window, robust rungs stop-and-wait); 1 = forced stop-and-wait; >1 forces that window. Chat mode forces 1.
 	bool p1_only = false;                         // MYLevel 1: P1 links only (calls placed and answered in P1)
 	bool callee_cs4 = true;                       // fix 180: answer a call whose 200 Bd part we cannot read with CS4 (env P2_CALLEE_CS4)
@@ -450,6 +457,17 @@ public:
 	void set_gqtor_window(int n) { cfg_.gqtor_window = n < 0 ? 0 : (n > 32 ? 32 : n); }   // GQWindow N: ARQ window / blocks per chirp (0 = auto, 1..32 forced)
 	int gqtor_window() const { return cfg_.gqtor_window; }
 	void set_gqtor_max(int sl) { cfg_.gqtor_max = sl < 0 ? 0 : sl; }
+	// Soundings (p2_station_sound.cpp, docs/md/sounding.md)
+	std::string sound_send(const std::string &chan);   // one sounding + CW ID now: "" when queued, else why not
+	bool sound_rx() const { return cfg_.sound_rx; }
+	void set_sound_rx(bool on) { cfg_.sound_rx = on; }
+	double sound_hz() const { return cfg_.sound_hz; }
+	void set_sound_hz(double hz) { cfg_.sound_hz = hz; }
+	const std::string &sound_grid() const { return cfg_.sound_grid; }
+	void set_sound_grid(const std::string &g) { cfg_.sound_grid = g; }
+	const std::string &sound_chan() const { return cfg_.sound_chan; }
+	void set_sound_chan(const std::string &c) { cfg_.sound_chan = c; }
+	std::vector<signum::sound::Heard> take_soundings() { std::vector<signum::sound::Heard> v; v.swap(sound_heard_); return v; }
 	void set_gqtor_min(int mf) { cfg_.gqtor_min = std::max(1, std::min(signum::gqtor::kGqMinNone, mf)); }   // GQMin N: slowest MF rung advertised   // GQMax N: highest SL advertised (0 = no cap)
 	void set_gqtor_call(int m) { cfg_.gqtor_call = m < 0 ? 0 : (m > 3 ? 3 : m); }   // GQCall OFF|KNOWN|ALWAYS|ONLY
 	int gqtor_call() const { return cfg_.gqtor_call; }
@@ -878,6 +896,13 @@ public:
 	void gqtor_scan_start();
 	void gqtor_scan_stop();
 	void gqtor_scan_poll();                  // EV_GQTOR_RX while scanning
+	// Soundings (p2_station_sound.cpp)
+	void sound_poll();                       // every 1024 samples: a look for soundings in standby (SOUNDRx)
+	std::shared_future<std::vector<signum::sound::Heard>> sound_dec_;
+	int64_t sound_next_ = 0, sound_base_ = 0, sound_tx_end_ = 0;
+	std::deque<int64_t> sound_seen_;         // the starts (absolute samples) of soundings already reported
+	std::vector<signum::sound::Heard> sound_heard_;   // take_soundings()
+	signum::sound::Params sound_params() const { signum::sound::Params p; p.centre = cfg_.sound_hz; return p; }
 	void gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung = 0);   // 0: gq_call_rung()
 	bool gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db, int rung = 0);   // 0: gq_call_rung()
 	int64_t gqtor_scan_look_ = 0;            // the caller's last look for an ANSWER (it looks every 0.3 s)

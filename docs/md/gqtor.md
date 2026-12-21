@@ -3186,6 +3186,12 @@ a single strong carrier can kill a link unless the receiver cancels it per
 carrier. Both are now core parts of GQTor. The simulator is an independent,
 open project usable by any HF-DSP work.
 
+## Soundings
+
+The narrow sounding mode for ALE uses the M-FSK floor's modulation and code in one fixed 150 Hz
+group (no hopping), so that it fits the 500 Hz limit for unattended data. Its frame, waveform and thresholds are
+in [Soundings](sounding.md).
+
 ## Compatibility and legality
 
 - **Compatibility:** GQTor never goes on the air with a non-Signum station. It is

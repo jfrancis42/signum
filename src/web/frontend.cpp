@@ -217,6 +217,8 @@ public:
 		c.on_monitor([this](const std::string &who, const std::string &text) {
 			ws.post("monitor", "{\"type\":\"monitor\",\"t\":" + num(now_s()) + ",\"who\":" + jsonm::quote(who) + ",\"text\":" + jsonm::quote(text) + "}");
 		});
+		// a decoded sounding (SOUNDRx): on the monitor stream, {"type":"sounding",...} (src/web/README.md)
+		c.on_sounding([this](const std::string &j, const std::vector<std::string> &) { ws.post("monitor", j); });
 		c.on_audio([this](const int16_t *rxs, const int16_t *txs, size_t n) { audio(rxs, txs, n); });
 		// native chat (the Chat tab): histories under $XDG_STATE_HOME/signum/chat (or ~/.local/state/...).
 		{

@@ -198,6 +198,10 @@ radio](docs/md/radio-other.md).
   listeners](docs/md/connections.md#running-a-gateway-or-peer-to-peer-listener-set-pduplex-1)).
 - **Unproto** (broadcast) in every mode, including P3; **Listen mode**
   to follow other stations' QSOs.
+- **Soundings** (`SOUND`, `SOUNDRx 1`): a narrow (150 Hz), publicly
+  documented, plain-ASCII sounding with a CW ID, for the coming ALE work;
+  other stations' soundings are decoded with the path's S/N, offset and
+  fading ([soundings](docs/md/sounding.md)).
 - **File sync between two Signums** — a built-in
   folder-synchronisation application (a store-and-forward,
   Dropbox-style sync) that mirrors files across the HF link, resuming

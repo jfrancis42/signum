@@ -58,6 +58,15 @@ struct Mfsk {
 	int nsync = 16;       // known (sync) symbols per block, spread evenly
 	int Q = 8;            // receiver: frequency search step = spacing / Q
 	double fmax = 150.0;  // receiver: offset search half-range, Hz
+	// The band (2026-12-20, the narrow sounding waveform, sounding.hpp): the slots run from lo to hi. With `hopping`
+	// (every GQTor rung) each symbol's tone group starts at a pseudo-random slot of the band; without it the group
+	// sits fixed in the middle of the band (hop(s) = (slots - M) / 2), and the slots either side of it are only the
+	// receiver's noise reference. Defaults: the GQTor floor's 500-2600 Hz, hopping (unchanged).
+	double lo = kLo, hi = kHi;
+	bool hopping = true;
+	// force_nb: this frame always carries the GF(16) code (never the binary one or GF(256), whatever GQTOR_MFSK_NB /
+	// GQTOR_MFSK_Q say): the sounding frame, whose format is fixed and publicly documented.
+	bool force_nb = false;
 
 	using cd = std::complex<double>;
 
@@ -66,15 +75,15 @@ struct Mfsk {
 	int S() const { return N + G; }
 	int glide() const { return std::max(2, G / 4); }                     // the frequency glide at a symbol's start
 	int w0() const { return (G + glide()) / 2; }                          // the window's start inside the symbol
-	int b0() const { return int(std::ceil(kLo / spacing() - 1e-9)); }    // first slot (bin index)
-	int slots() const { return int(std::floor(kHi / spacing() + 1e-9)) - b0() + 1; }
+	int b0() const { return int(std::ceil(lo / spacing() - 1e-9)); }     // first slot (bin index)
+	int slots() const { return int(std::floor(hi / spacing() + 1e-9)) - b0() + 1; }
 	int hop_range() const { return std::max(1, slots() - M + 1); }
 	int nsym_data(int ncoded) const { return (ncoded + bps() - 1) / bps(); }
 	int nsym(int ncoded) const { return nsym_data(ncoded) + nsync; }
 	int block_len(int ncoded) const { return nsym(ncoded) * S(); }
 
 	static uint32_t mix(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
-	int hop(int s) const { return int(mix(uint32_t(s) * 2654435761U + 12345U) % uint32_t(hop_range())); }
+	int hop(int s) const { return hopping ? int(mix(uint32_t(s) * 2654435761U + 12345U) % uint32_t(hop_range())) : std::max(0, (slots() - M) / 2); }
 	int sync_tone(int i) const { return int(mix(uint32_t(i) * 40503U + 777U) % uint32_t(M)); }
 	// sync positions: evenly spread, the first symbol is one
 	std::vector<char> sync_map(int total) const
@@ -123,6 +132,7 @@ struct Mfsk {
 	// 100 blocks: -20 / -20.5 / -21 10 / 0 / 0 -> 91 / 65 / 21, and with the long window (wx_frac) 98 / 94 / 72.
 	// On by default; GQTOR_MFSK_NB=0 (both ends): the binary code (2.2.0's waveform).
 	static bool nb_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_NB"); return !e || std::atoi(e) != 0; }(); return v; }
+	bool nb_use() const { return force_nb || nb_on(); }
 	bool nb_ok(const Ldpc &code) const { return M == 16 && code.n % 4 == 0 && code.k % 4 == 0 && code.k > 0; }
 	// the GF(16) code for a frame of nbits coded / kbits info bits: PEG graph, fixed coefficients, built once, shared.
 	// Variables of degree 2 except one in 6 of degree 4 (GQTOR_MFSK_NBHI = that degree, GQTOR_MFSK_NBFR = their
@@ -169,7 +179,7 @@ struct Mfsk {
 	// degree-2 graph, untried, is what could make it worth it).
 	static int nb_q() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_Q"); return e && std::atoi(e) == 256 ? 256 : 16; }(); return v; }
 	bool nb8_ok(const Ldpc &code) const { return nb_ok(code) && (code.n / 4) % 2 == 0; }
-	bool use256(const Ldpc &code) const { return nb_q() == 256 && nb8_ok(code); }
+	bool use256(const Ldpc &code) const { return !force_nb && nb_q() == 256 && nb8_ok(code); }
 	static const nb::Code256 &nb_code8(int nbits, int kbits)
 	{
 		static std::mutex mu; static std::map<std::pair<int, int>, nb::Code256> cache;
@@ -266,7 +276,7 @@ struct Mfsk {
 	std::vector<float> encode(const Ldpc &code, const std::vector<uint8_t> &info, double *phase0 = nullptr, double *fprev = nullptr) const
 	{
 		std::vector<uint8_t> in(info); in.resize(size_t(code.k), 0);
-		const std::vector<uint8_t> cw = nb_on() && nb_ok(code) ? nb_encode_bits(code, in) : code.encode(in);
+		const std::vector<uint8_t> cw = nb_use() && nb_ok(code) ? nb_encode_bits(code, in) : code.encode(in);
 		const std::vector<int> t = tones(cw);
 		const int total = int(t.size()), Sl = S(), gl = glide();
 		std::vector<float> y(size_t(total) * size_t(Sl));
@@ -778,7 +788,7 @@ struct Mfsk {
 		for (int s = 0; s < total; s++) {
 			if (sm[size_t(s)]) { const int l = hop(s) + sync_tone(si++); if (l < L) { acc += E[size_t(s)][size_t(l)] / n0s[size_t(s)] - 1.0; c++; } continue; }
 			const int h = hop(s);
-			for (int m = 0; m < M; m++) { const int l = h + m; X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / (n0s[size_t(s)] * sf[size_t(l)]) : (nb_on() ? -1.0 : 0.0)); }
+			for (int m = 0; m < M; m++) { const int l = h + m; X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / (n0s[size_t(s)] * sf[size_t(l)]) : (nb_use() ? -1.0 : 0.0)); }
 			d++;
 		}
 		esn = std::max(c ? acc / c : 0.0, 0.5);
@@ -799,7 +809,7 @@ struct Mfsk {
 			if (tm.empty()) tm = t; else for (size_t i = 0; i < tm.size(); i++) tm[i] += t[i];
 		}
 		if (tm.empty()) return o;
-		if (nb_on() && nb_ok(code)) {
+		if (nb_use() && nb_ok(code)) {
 			std::vector<uint8_t> cwb, inf;
 			o.ok = nb_decode(code, tm, cwb, inf, o.iters);
 			o.info = o.ok ? inf : std::vector<uint8_t>(size_t(code.k), 0);
@@ -1040,14 +1050,14 @@ struct Mfsk {
 				for (int m = 0; m < M; m++) {
 					const int l = h + m;
 					const double nn = n0s[size_t(s)] * (l < L ? sf[size_t(l)] : 1.0);
-					X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / nn : (nb_on() ? -1.0 : 0.0));   // in units of N0; -1: not observed (see tone_metrics)
+					X[size_t(d) * size_t(M) + size_t(m)] = float(l < L ? E[size_t(s)][size_t(l)] / nn : (nb_use() ? -1.0 : 0.0));   // in units of N0; -1: not observed (see tone_metrics)
 				}
 				d++;
 			}
 		}
 		const std::vector<double> tm = tone_metrics(X, esn);
 		std::vector<double> llr = bit_llrs(tm, ncoded);
-		const bool nbp = nb_on() && nb_ok(code);
+		const bool nbp = nb_use() && nb_ok(code);
 		std::vector<uint8_t> nbinfo;
 		std::vector<double> post;
 		Ldpc::DecRes r; r.ok = false; r.iters = 0;

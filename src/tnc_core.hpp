@@ -93,6 +93,9 @@ public:
 	virtual void on_link(std::function<void(bool up, const std::string &call)> f) = 0;
 	virtual void on_log(std::function<void(const std::string &line)> f) = 0;          // the modem's log lines
 	virtual void on_monitor(std::function<void(const std::string &who, const std::string &text)> f) = 0;   // listen mode
+	// A decoded sounding (SOUNDRx, docs/md/sounding.md): its JSON object and the --on-event/MQTT arguments
+	// (call, grid, channel, S/N dB, offset Hz). Adds a listener (the GUI and the main loop both take them).
+	virtual void on_sounding(std::function<void(const std::string &json, const std::vector<std::string> &args)>) {}
 	// Audio as the modem hears it and sends it, 9600 Hz mono, one period at a time (waterfall).
 	virtual void on_audio(std::function<void(const int16_t *rx, const int16_t *tx, size_t n)> f) = 0;
 

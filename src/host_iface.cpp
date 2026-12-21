@@ -158,6 +158,35 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 		if (!arg.empty()) { st().set_allow_gqtor(v == 1); if (v == 1) { st().set_allow_p3(true); st().set_p1_only(false); } }   // = MYLevel 4 (GQTor rides on P3)
 		return std::string("*** GQTOR (Signum-to-Signum, ALPHA): ") + (st().allow_gqtor() ? "ENABLED" : "DISABLED (default)") + "\r\n";
 	}
+	// Soundings (docs/md/sounding.md): SOUND [CHAN] sends one now (the operator's own act; no schedule exists).
+	if (abbrev(verb, "SOUND", 5)) {
+		const std::string why = st().sound_send(arg);
+		if (!why.empty()) return "*** SOUND refused: " + why + "\r\n";
+		return std::string("*** SOUND: sending one sounding (32 s) and the CW ID at ") + std::to_string(int(std::lround(st().sound_hz()))) + " Hz\r\n";
+	}
+	if (abbrev(verb, "SOUNDRX", 6)) {
+		int v = st().sound_rx() ? 1 : 0;
+		if (!num(arg, 0, 1, v)) return bad();
+		if (!arg.empty()) st().set_sound_rx(v == 1);
+		return std::string("*** SOUNDRX (decode soundings in standby): ") + (st().sound_rx() ? "ON" : "OFF (default)") + "\r\n";
+	}
+	if (abbrev(verb, "SOUNDHZ", 6)) {
+		int v = int(std::lround(st().sound_hz()));
+		if (!num(arg, 400, 2600, v)) return bad();
+		if (!arg.empty()) st().set_sound_hz(v);
+		return "*** SOUNDHZ (audio centre of soundings): " + std::to_string(int(std::lround(st().sound_hz()))) + " Hz\r\n";
+	}
+	if (abbrev(verb, "SOUNDGRID", 6) || abbrev(verb, "SOUNDCHAN", 6)) {
+		const bool grid = verb[5] == 'G';
+		if (!arg.empty()) {
+			std::string a = arg == "-" ? std::string() : arg;
+			for (auto &c : a) c = char(std::toupper(uint8_t(c)));
+			if (grid ? !signum::sound::grid_ok(a) : !signum::sound::chan_ok(a)) return bad();
+			if (grid) st().set_sound_grid(a); else st().set_sound_chan(a);
+		}
+		const std::string &v = grid ? st().sound_grid() : st().sound_chan();
+		return std::string("*** ") + (grid ? "SOUNDGRID (locator in soundings): " : "SOUNDCHAN (channel id in soundings): ") + (v.empty() ? "none" : v) + "\r\n";
+	}
 	if (abbrev(verb, "GQCHAT", 3)) {
 		int v = st().gqtor_chat() ? 1 : 0;
 		if (!num(arg, 0, 1, v)) return bad();
@@ -393,7 +422,7 @@ std::string HostIface::help()
 	       "FSKAmpl   GQTor     GQCall    GQChat    GQMax     GQMIn     Help      ICPower   Listen    MARk      MAXDown   MAXError\r\n"
 	       "MAXSum    "
 	       "MAXTry    MAXUp     MOde      MYcall    MYLevel   PDTimer   PDuplex   PEERmark\r\n"
-	       "PSKAmpl   PTChn     Qrt       QRTChr    REMote    RESTart   SPAce     STatus\r\n"
+	       "PSKAmpl   PTChn     Qrt       QRTChr    REMote    RESTart   SOUND     SOUNDRx   SOUNDHz   SOUNDGrid SOUNDChan SPAce     STatus\r\n"
 	       "TIme      TOnes     TUnetone  TXDelay   Unproto   Version   JHOST1    JHOST4\r\n"
 	       "\r\nIn a link: ESC = command, Ctrl-D = QRT, Ctrl-Y = break-in (receiving) / changeover (sending)\r\n";
 }

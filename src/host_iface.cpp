@@ -162,7 +162,7 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 	if (abbrev(verb, "SOUND", 5)) {
 		const std::string why = st().sound_send(arg);
 		if (!why.empty()) return "*** SOUND refused: " + why + "\r\n";
-		return std::string("*** SOUND: sending one sounding (28 s) and the CW ID at ") + std::to_string(int(std::lround(st().sound_hz()))) + " Hz\r\n";
+		return std::string("*** SOUND: sending one sounding (32 s) and the CW ID at ") + std::to_string(int(std::lround(st().sound_hz()))) + " Hz\r\n";
 	}
 	if (abbrev(verb, "SOUNDRX", 6)) {
 		int v = st().sound_rx() ? 1 : 0;

@@ -1101,7 +1101,7 @@ int main(int argc, char **argv)
 			const std::string r = core.command("SOUND" + (sound_once_chan.empty() ? std::string() : " " + sound_once_chan));
 			if (r.find("refused") == std::string::npos) { std::printf("[sound] %s", r.c_str()); sound_once_state = 2; sound_once_t = now; }
 			else if (now > 9600 * 62) { std::printf("[sound] --sound-once gave up: %s", r.c_str()); g_stop = SIGTERM; sound_once_state = 3; }
-		} else if (sound_once_state == 2 && now > sound_once_t + uint64_t(9600 * 33)) { std::printf("[sound] sent; exiting (--sound-once)\n"); g_stop = SIGTERM; sound_once_state = 3; }
+		} else if (sound_once_state == 2 && now > sound_once_t + uint64_t(9600 * 40)) { std::printf("[sound] sent; exiting (--sound-once)\n"); g_stop = SIGTERM; sound_once_state = 3; }
 	};
 	// Decoded soundings (SOUNDRx): a line each in the station log, and an event for --on-event and --mqtt.
 	core.on_sounding([&](const std::string &j, const std::vector<std::string> &a) {

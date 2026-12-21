@@ -8,9 +8,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ### Added
 
 - **Soundings** ([docs](sounding.md)): a narrow sounding mode for the coming ALE work, designed to the U.S. rules
-  for unattended data (publicly documented, plain ASCII, CW ID at 20 wpm, 500 Hz or less). One 27.7 s frame
-  (type, call, locator, channel id, UTC time, CRC-16) in a fixed 150 Hz group of MF1's 16-FSK, then the call in
-  CW on the same centre; 148 Hz occupied bandwidth (99 %). `SOUND` / `--sound-once` sends one (the operator's act;
+  for unattended data (publicly documented, plain ASCII, CW ID at 20 wpm, 500 Hz or less). One 32 s frame
+  (8-bit clean: type and version bytes, 24 payload bytes of ASCII call, locator, channel id and UTC time, CRC-16) in a fixed 150 Hz group of MF1's 16-FSK, then the call in
+  CW on the same centre; 149 Hz occupied bandwidth (99 %). `SOUND` / `--sound-once` sends one (the operator's act;
   no schedule). `SOUNDRx 1` / `--sound-rx` decodes others' soundings in standby and reports the call, locator,
   channel, S/N, offset, drift, fading rate and S4 to the log, the station log, the WebSocket API and
   `--on-event`/`--mqtt` (event `sounding`). New commands `SOUNDHz`, `SOUNDGrid`, `SOUNDChan`; options

@@ -12,20 +12,22 @@
 // M-FSK at MF1's geometry (9.375 Hz tones, 133 ms symbols, the GF(16) LDPC code, sync tones spread through the block),
 // but the tone group never moves: 16 tones = 150 Hz around a fixed centre (1500 Hz by default).
 //
-// One transmission (make_tx): a 10 ms raised-cosine ramp up, the M-FSK frame (208 symbols, 27.7 s), a 10 ms ramp
+// One transmission (make_tx): a 10 ms raised-cosine ramp up, the M-FSK frame (240 symbols, 32.0 s), a 10 ms ramp
 // down, 0.3 s of silence (the transmitter stays keyed), then the station's call sign in CW at the same centre
 // frequency (20 wpm unless slower is asked for, 5 ms raised-cosine keying edges). Constant envelope throughout.
 //
-// The frame (25 characters of 7-bit ASCII, MSB first, then a CRC-16 and one 0 bit: 192 bits), documented for the
-// public in docs/md/sounding.md:
-//   0        frame type: 'S' = SOUND ("available on this channel, call me"); other letters reserved
-//   1-10     call sign, left-aligned, space-padded (A-Z, 0-9, '/', one '-' before an SSID)
-//   11-16    Maidenhead locator: 6 characters (DM79LJ), 4 and two spaces (DM79), or six spaces (none given)
-//   17-20    channel id, left-aligned, space-padded (A-Z, 0-9, '.', '-'); four spaces: none given
-//   21-24    UTC time of the sounding's start, HHMM
-//   CRC      CRC-16/CCITT (reflected, preset 0xFFFF, inverted: crc16.hpp) of the 25 bytes, XOR 0x5D0D, MSB first
-// The receiver accepts a frame only if the code converged, the CRC matches, and every field is well formed (the call
-// sign has a letter and a digit, the locator is a real one, the time is a time): a false decode must pass all three.
+// The frame is 8-bit clean: 28 bytes, each sent MSB first (224 bits), documented for the public in docs/md/sounding.md:
+//   byte 0      frame type ('S' = 0x53: SOUND, "available on this channel, call me"; others reserved)
+//   byte 1      frame version (1)
+//   bytes 2-25  the payload, 24 bytes: any bytes at the frame layer. A SOUND (type 'S', version 1) carries plain ASCII:
+//     2-11      call sign, left-aligned, space-padded (A-Z, 0-9, '/', one '-' before an SSID)
+//     12-17     Maidenhead locator: 6 characters (DM79LJ), 4 and two spaces (DM79), or six spaces (none given)
+//     18-21     channel id, left-aligned, space-padded (A-Z, 0-9, '.', '-'); four spaces: none given
+//     22-25     UTC time of the sounding's start, HHMM
+//   bytes 26-27 CRC-16/CCITT (reflected, preset 0xFFFF, inverted: crc16.hpp) of bytes 0-25, XOR 0x5D0D, high byte first
+// A later frame type (any payload bytes) needs no change to the waveform. The receiver takes a SOUND only if the code
+// converged, the CRC matches, and every field is well formed (the call sign has a letter and a digit, the locator is a
+// real one, the time is a time): a false decode must pass all three. Other types and versions are not reported.
 //
 // No OS calls (the core may run on a small controller).
 #pragma once
@@ -45,7 +47,10 @@
 namespace signum::sound {
 
 constexpr double kFs = 9600.0;
-constexpr int kChars = 25, kInfoBits = 192, kCodeBits = 768;   // 25 x 7 + 16 CRC + 1 pad; GF(16) rate 1/4
+constexpr int kChars = 25;                                      // the SOUND as text: the type letter + the 24 payload bytes
+constexpr int kPayload = 24, kFrameBytes = kPayload + 4;         // type, version, payload, CRC-16
+constexpr int kInfoBits = 8 * kFrameBytes, kCodeBits = 4 * kInfoBits;   // 224 / 896: GF(16), rate 1/4
+constexpr uint8_t kSoundType = 'S', kSoundVersion = 1;
 constexpr uint16_t kCrcXor = 0x5D0D;
 
 // ---- the frame ----
@@ -129,25 +134,56 @@ inline bool parse_text(const std::string &s, Frame &f)
 	f.hh = (s[21] - '0') * 10 + (s[22] - '0'); f.mm = (s[23] - '0') * 10 + (s[24] - '0');
 	return f.hh <= 23 && f.mm <= 59;
 }
-inline uint16_t text_crc(const std::string &s) { return uint16_t(fmodem::crc16_ccitt_reflected(reinterpret_cast<const uint8_t *>(s.data()), s.size()) ^ kCrcXor); }
-// 25 characters -> the 192 info bits (7 bits a character, MSB first; the CRC's 16 bits MSB first; one 0)
-inline std::vector<uint8_t> text_bits(const std::string &s)
+// ---- the frame layer: type, version, 24 payload bytes, CRC (8-bit clean) ----
+struct RawFrame {
+	uint8_t type = kSoundType, version = kSoundVersion;
+	std::vector<uint8_t> payload;   // kPayload bytes (shorter: zero-filled; longer: cut)
+};
+inline uint16_t frame_crc(const uint8_t *b, size_t n) { return uint16_t(fmodem::crc16_ccitt_reflected(b, n) ^ kCrcXor); }
+inline std::vector<uint8_t> raw_bytes(const RawFrame &r)
 {
-	std::vector<uint8_t> b; b.reserve(size_t(kInfoBits));
-	for (char c : s) for (int j = 6; j >= 0; j--) b.push_back(uint8_t((uint8_t(c) >> j) & 1));
-	const uint16_t crc = text_crc(s);
-	for (int j = 15; j >= 0; j--) b.push_back(uint8_t((crc >> j) & 1));
-	b.push_back(0);
+	std::vector<uint8_t> b(size_t(kFrameBytes), 0);
+	b[0] = r.type; b[1] = r.version;
+	for (size_t i = 0; i < r.payload.size() && i < size_t(kPayload); i++) b[2 + i] = r.payload[i];
+	const uint16_t crc = frame_crc(b.data(), size_t(kFrameBytes - 2));
+	b[size_t(kFrameBytes - 2)] = uint8_t(crc >> 8); b[size_t(kFrameBytes - 1)] = uint8_t(crc & 0xff);
 	return b;
 }
-// The info bits back to the text, if the CRC and the pad bit check (the fields are checked by parse_text).
-inline bool bits_text(const std::vector<uint8_t> &b, std::string &s)
+// the 224 info bits, each byte MSB first
+inline std::vector<uint8_t> raw_bits(const RawFrame &r)
+{
+	std::vector<uint8_t> b; b.reserve(size_t(kInfoBits));
+	for (uint8_t c : raw_bytes(r)) for (int j = 7; j >= 0; j--) b.push_back(uint8_t((c >> j) & 1));
+	return b;
+}
+// the info bits back to a frame, if the CRC checks (any type, any bytes)
+inline bool bits_raw(const std::vector<uint8_t> &b, RawFrame &r)
 {
 	if (b.size() < size_t(kInfoBits)) return false;
-	s.clear();
-	for (int i = 0; i < kChars; i++) { int v = 0; for (int j = 0; j < 7; j++) v = (v << 1) | (b[size_t(7 * i + j)] & 1); s += char(v); }
-	uint16_t crc = 0; for (int j = 0; j < 16; j++) crc = uint16_t((crc << 1) | (b[size_t(7 * kChars + j)] & 1));
-	return b[size_t(kInfoBits - 1)] == 0 && crc == text_crc(s);
+	std::vector<uint8_t> by(size_t(kFrameBytes), 0);
+	for (int i = 0; i < kFrameBytes; i++) { int v = 0; for (int j = 0; j < 8; j++) v = (v << 1) | (b[size_t(8 * i + j)] & 1); by[size_t(i)] = uint8_t(v); }
+	const uint16_t crc = uint16_t((by[size_t(kFrameBytes - 2)] << 8) | by[size_t(kFrameBytes - 1)]);
+	if (crc != frame_crc(by.data(), size_t(kFrameBytes - 2))) return false;
+	r.type = by[0]; r.version = by[1];
+	r.payload.assign(by.begin() + 2, by.begin() + 2 + kPayload);
+	return true;
+}
+// A SOUND's text (the type letter and the 24 ASCII payload bytes) -> the info bits (version 1).
+inline std::vector<uint8_t> text_bits(const std::string &s)
+{
+	RawFrame r; r.type = uint8_t(s.empty() ? 0 : s[0]); r.version = kSoundVersion;
+	r.payload.assign(s.begin() + (s.empty() ? 0 : 1), s.end());
+	return raw_bits(r);
+}
+// The info bits back to a SOUND's text, if the CRC checks and it is a SOUND of version 1 (the fields are checked by
+// parse_text).
+inline bool bits_text(const std::vector<uint8_t> &b, std::string &s)
+{
+	RawFrame r;
+	if (!bits_raw(b, r) || r.type != kSoundType || r.version != kSoundVersion) return false;
+	s.assign(1, char(r.type));
+	for (uint8_t c : r.payload) s += char(c);
+	return true;
 }
 
 // ---- the waveform ----
@@ -170,7 +206,7 @@ inline ::gqtor::Mfsk phy(const Params &p)
 	f.lo = double(g0 - p.ref_slots) * sp; f.hi = double(g0 + 15 + p.ref_slots) * sp;
 	return f;
 }
-// the code's geometry for Mfsk (the GF(16) code itself is Mfsk::nb_code(768, 192): PEG, seed 7, 1 in 6 variables of degree 4)
+// the code's geometry for Mfsk (the GF(16) code itself is Mfsk::nb_code(896, 224): PEG, seed 7, 1 in 6 variables of degree 4)
 inline const ::gqtor::Ldpc &code_geom() { static const ::gqtor::Ldpc c = [] { ::gqtor::Ldpc l; l.n = kCodeBits; l.k = kInfoBits; return l; }(); return c; }
 inline double group_lo_hz(const Params &p) { const ::gqtor::Mfsk f = phy(p); return double(f.b0() + f.hop(0)) * f.spacing(); }
 inline double group_centre_hz(const Params &p) { const ::gqtor::Mfsk f = phy(p); return group_lo_hz(p) + 7.5 * f.spacing(); }

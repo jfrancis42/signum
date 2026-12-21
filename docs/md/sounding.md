@@ -38,7 +38,7 @@ The JSON fields: `t` (Unix time of the report), `frame` (the 25 characters as
 received), `call`, `grid`, `channel`, `utc` (HHMM from the frame), `snr_db`
 (S/N in 2500 Hz, as every Signum S/N), `offset_hz` (the sounding's frequency
 against where it should be; positive = received high), `drift_hz_min` (the
-change of that offset over the 28 s frame), `fading_hz` (the fading rate, as a
+change of that offset over the 32 s frame), `fading_hz` (the fading rate, as a
 Doppler spread: `-1` too weak to measure, `99` faster than ~2.9 Hz),
 `s4` (scintillation index: the standard deviation of the received power over the
 frame divided by its mean, noise removed; 0 = steady, ~1 = Rayleigh fading),
@@ -54,10 +54,10 @@ What the measurements mean, and their limits, are under
 | Rule | What it asks | How the sounding meets it |
 |---|---|---|
 | 97.309(a)(4) | a digital code whose technical characteristics are publicly documented | this page and the GPL source |
-| 97.113(a)(4), 97.309(a)(4) | no messages encoded to obscure their meaning | plain 7-bit ASCII; the forward error correction is a published code, not a cipher |
+| 97.113(a)(4), 97.309(a)(4) | no messages encoded to obscure their meaning | plain ASCII text in 8-bit bytes; the forward error correction is a published code, not a cipher |
 | 97.307(f)(3) | no compression that obscures the meaning, no encryption | none of either |
 | 97.119(a), (b)(1) | identify; CW at 20 wpm or slower | every sounding ends with the call sign in CW at 20 wpm on the same audio centre, and the call is in the frame |
-| 97.221(c) | an automatically controlled station answering outside the automatic-control segments: bandwidth 500 Hz or less | 99 % occupied bandwidth 148 Hz, 99.9 % 179 Hz (measured on the generated audio, below) |
+| 97.221(c) | an automatically controlled station answering outside the automatic-control segments: bandwidth 500 Hz or less | 99 % occupied bandwidth 149 Hz, 99.9 % 181 Hz (measured on the generated audio, below) |
 | 97.221(b) | automatic control of RTTY/data in the listed segments | the sounding also fits the narrow ACDS segments (e.g. 7.100-7.105 MHz) |
 
 Nothing here makes an unattended sounding legal by itself: a schedule, the
@@ -72,11 +72,11 @@ In this version every sounding is sent by the operator.
 | Tone spacing | 9.375 Hz (9600 / 1024) |
 | Symbol | 1280 samples at 9600 Hz = 133.3 ms (7.5 baud); the tone is held for the last 1024 samples, the first 256 are a raised-cosine frequency glide from the previous tone (no phase jump, no amplitude change) |
 | Tone group | 16 tones, 150 Hz wide, fixed (no hopping); the lowest tone is bin `round(centre / 9.375 - 7.5)`, so tone *t* is at `(b0 + t) * 9.375` Hz; at the default centre 1500 Hz that is bin 153: tones 1434.4-1575.0 Hz, group centre 1504.7 Hz |
-| Frame | 208 symbols = 27.73 s: 192 data symbols + 16 sync symbols |
+| Frame | 240 symbols = 32.0 s: 224 data symbols + 16 sync symbols |
 | Ramps | 10 ms raised-cosine amplitude ramp at each end of the frame |
 | After the frame | 0.3 s of silence (keyed), then the CW ID |
 | CW ID | the call sign without its SSID, International Morse (A-Z, 0-9, /), 20 wpm (a dot = 60 ms), 5 ms raised-cosine keying edges, at the group's centre (1504.7 Hz at the default) |
-| Whole transmission | about 31 s for a 4-character call |
+| Whole transmission | about 35.6 s for a 4-character call |
 
 ### Occupied bandwidth (measured)
 
@@ -85,8 +85,8 @@ transmission, `tests/sounding_test.cpp`):
 
 | | 99 % power | 99.9 % power | power outside ±250 Hz of the centre |
 |---|---|---|---|
-| Whole transmission (frame + CW ID) | **147.7 Hz** (1430.9-1578.5 Hz) | 179.3 Hz | 0.0001 % |
-| Frame alone | 147.7 Hz | 177.0 Hz | |
+| Whole transmission (frame + CW ID) | **148.8 Hz** (1429.7-1578.5 Hz) | 180.5 Hz | 0.0001 % |
+| Frame alone | 148.8 Hz | 179.3 Hz | |
 | CW ID alone | 82.0 Hz | 225 Hz | |
 
 A real transmitter adds its own distortion; keep the audio level below ALC
@@ -94,46 +94,62 @@ action, as for any data mode.
 
 ### Sync and coding
 
-- **Sync:** 16 of the 208 symbols are sync symbols, at positions
-  `floor(i * 208 / 16)`, i = 0..15 (the first symbol is one). Sync symbol *i*
+- **Sync:** 16 of the 240 symbols are sync symbols, at positions
+  `floor(i * 240 / 16)`, i = 0..15 (the first symbol is one). Sync symbol *i*
   carries tone `mix(i * 40503 + 777) mod 16`, where `mix` is the 32-bit hash
   `x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16`
   (`Mfsk::sync_tone`, `src/modem/signum/gqtor_mfsk.hpp`). The receiver finds a
   sounding from these and the data symbols' energy; there is no preamble.
-- **Information:** 192 bits: the 25 characters, 7 bits each, most significant
-  bit first; then the CRC-16, most significant bit first; then one 0 bit.
+- **Information:** 224 bits: the frame's 28 bytes (below), each byte most
+  significant bit first.
 - **Code:** a rate-1/4 low-density parity-check code over GF(16) (48 information
-  symbols, 192 code symbols). Information symbol *i* is the 4 bits
+  symbols, 224 code symbols). Information symbol *i* is the 4 bits
   `info[4i] + 2 info[4i+1] + 4 info[4i+2] + 8 info[4i+3]`. The parity-check
   matrix is built by progressive edge growth with seed 7, 5 in 6 variable nodes
-  of degree 2 and 1 in 6 of degree 4 (`Mfsk::nb_code(768, 192)` and
+  of degree 2 and 1 in 6 of degree 4 (`Mfsk::nb_code(896, 224)` and
   `nb::Code::build`, `src/modem/signum/gqtor_mfsk.hpp` and `gqtor_nb16.hpp`);
   each code symbol is one data symbol's tone, in the order given by the fixed
   shuffles `Mfsk::nb_perm` and `Mfsk::perm` (same files). This is the same code
-  family and mapping as GQTor's M-FSK floor; the sounding uses it at 768/192
+  family and mapping as GQTor's M-FSK floor; the sounding uses it at 896/224
   coded bits.
 - **CRC:** CRC-16/CCITT, reflected, preset 0xFFFF, output inverted
-  (`crc16_ccitt_reflected`, `src/util/crc16.hpp`), over the 25 bytes, then
+  (`crc16_ccitt_reflected`, `src/util/crc16.hpp`), over the frame's first 26 bytes, then
   XOR 0x5D0D, so a sounding is never taken for any other Signum frame.
 
 ## The frame
 
-25 printable ASCII characters:
+The frame layer is **8-bit clean**: 28 bytes, any values, sent each byte most
+significant bit first.
 
-| Position | Length | Field |
+| Byte | Length | Field |
 |---|---|---|
-| 0 | 1 | frame type: `S` = SOUND ("available on this channel, call me"); other letters are reserved |
-| 1-10 | 10 | call sign, left-aligned, space-padded: A-Z, 0-9, `/`, at most one `-` followed by a 1-2 digit SSID; at least one letter and one digit |
-| 11-16 | 6 | Maidenhead locator: 6 characters (`DM79LJ`), 4 and two spaces (`DM79  `), or six spaces (none given) |
-| 17-20 | 4 | channel id, left-aligned, space-padded: A-Z, 0-9, `.`, `-`; four spaces = none given |
-| 21-24 | 4 | UTC time the sounding was started, `HHMM` |
+| 0 | 1 | frame type: `0x53` (`S`) = SOUND ("available on this channel, call me"); every other value is reserved |
+| 1 | 1 | frame version: `1` for the SOUND described here |
+| 2-25 | 24 | the payload: any bytes at this layer; its meaning is set by the type and version |
+| 26-27 | 2 | CRC-16 (below) of bytes 0-25, high byte first |
 
-Example: `SN0GQ-12   DM79LJ40A 1405` (type S, N0GQ-12, DM79LJ, channel 40A,
-14:05 UTC).
+A receiver acts only on the types and versions it knows; this version knows
+SOUND version 1 and ignores every other frame. A new frame type or version can
+be added later without changing the waveform. Any such type for authenticated
+or encrypted content would be for non-amateur builds only: in amateur use only
+the plain-text SOUND is ever sent.
 
-A receiver accepts a frame only if the code converged, the CRC matches, the pad
-bit is 0 and every field is well formed (a real call sign, a real locator, a
-valid time). A false decode has to pass all four.
+**SOUND (type `S`, version 1):** the payload is 24 printable ASCII characters:
+
+| Bytes | Length | Field |
+|---|---|---|
+| 2-11 | 10 | call sign, left-aligned, space-padded: A-Z, 0-9, `/`, at most one `-` followed by a 1-2 digit SSID; at least one letter and one digit |
+| 12-17 | 6 | Maidenhead locator: 6 characters (`DM79LJ`), 4 and two spaces (`DM79  `), or six spaces (none given) |
+| 18-21 | 4 | channel id, left-aligned, space-padded: A-Z, 0-9, `.`, `-`; four spaces = none given |
+| 22-25 | 4 | UTC time the sounding was started, `HHMM` |
+
+Example: the bytes `53 01` then `N0GQ-12   DM79LJ40A 1405` in ASCII, then the
+CRC (type S, version 1, N0GQ-12, DM79LJ, channel 40A, 14:05 UTC). Signum's log
+and API show a SOUND as its type letter and payload: `SN0GQ-12   DM79LJ40A 1405`.
+
+A receiver accepts a SOUND only if the code converged, the CRC matches, the
+type and version are S and 1, and every field is well formed (a real call sign,
+a real locator, a valid time). A false decode has to pass all of them.
 
 ## Measurements
 
@@ -175,26 +191,27 @@ channels and seeds, for comparison.
 
 | Channel | Sounding 50 % | Sounding 90 % | MF1 block 50 % | MF1 block 90 % |
 |---|---|---|---|---|
-| no fading (AWGN) | -21.5 dB | -21.0 dB | -21.5 dB | -20.7 dB |
-| AWGN, offset fixed at +100 / -100 Hz | -21.4 / -21.4 | -20.4 / -20.4 | | |
-| moderate (0.5 Hz, 1 ms) | -20.0 | -18.4 | -19.7 | -18.3 |
-| poor (1 Hz, 2 ms) | -20.3 | -18.5 | -20.0 | -18.4 |
-| NVIS (0.3 Hz, 3 ms) | -20.7 | -18.5 | -19.3 | -18.3 |
-| flutter (5 Hz, 1 ms) | -17.1 | -16.1 | -16.7 | -14.5 |
-| residential (atmos) | -18.4 | -16.5 | -18.5 | -16.6 |
-| noisy urban (atmos; a carrier at 1500 Hz) | -18.3 | -16.5 | -18.4 | -16.6 |
-| polar flutter (atmos) | -15.3 | about -14 | -15.5 | -14.0 |
-| NVIS with a nearby storm (atmos) | -2.2 | -0.4 | -2.5 | -0.3 |
+| no fading (AWGN) | -21.4 dB | -20.4 dB | -21.5 dB | -20.7 dB |
+| AWGN, offset fixed at +100 / -100 Hz | -21.5 / -21.4 | -21.0 / -20.2 | | |
+| moderate (0.5 Hz, 1 ms) | -19.8 | -18.4 | -19.7 | -18.3 |
+| poor (1 Hz, 2 ms) | -20.0 | -18.2 | -20.0 | -18.4 |
+| NVIS (0.3 Hz, 3 ms) | -20.5 | -18.6 | -19.3 | -18.3 |
+| flutter (5 Hz, 1 ms) | -16.8 | -15.0 | -16.7 | -14.5 |
+| residential (atmos) | -18.7 | -16.4 | -18.5 | -16.6 |
+| noisy urban (atmos; a carrier at 1500 Hz) | -18.5 | -16.6 | -18.4 | -16.6 |
+| polar flutter (atmos) | -15.6 | -13.3 | -15.5 | -14.0 |
+| NVIS with a nearby storm (atmos) | -2.5 | -0.3 | -2.5 | -0.3 |
 
 The narrow fixed group is as sensitive as hopping MF1 at the same rate on
 every channel measured: the 16-ary FSK's own frequency diversity within the
-group and the 28 s frame's time diversity are enough; hopping adds nothing
+group and the 32 s frame's time diversity are enough; hopping adds nothing
 measurable at this length.
 
-**False decodes:** none in 3000 noise-only looks (each 35 s of audio, about 29
-hours in all: 500 looks each on plain noise, residential, noisy urban, NVIS with
-a storm, polar flutter and NVIS crashes), and no wrong text in 2,250 soundings
-sent through those channels at every S/N. A false decode has to converge the code and then pass the CRC-16 and
+**False decodes:** none in 1200 noise-only looks of this frame (each 39 s of
+audio, 13 hours: 200 looks each on plain noise, residential, noisy urban, NVIS
+with a storm, polar flutter and NVIS crashes), none in 3000 looks (29 hours) of
+an earlier 7-bit version of the frame on the same receiver, and no wrong text in
+any of the 3,310 soundings sent through those channels at every S/N. A false decode has to converge the code and then pass the CRC-16 and
 the field checks.
 
 **CPU:** one look (35 s of audio, every 7 s while `SOUNDRx` is on) takes about

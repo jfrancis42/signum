@@ -161,6 +161,7 @@ public:
 	bool rules_us = true;                 // --rules us|none
 	int presence_min = 10;                // --sched-presence
 	bool start_off = false;               // --sched off
+	std::string shared_why;               // another Signum holds the state folder: the scheduler stays off (and writes nothing)
 	bool sign_on = false;                 // --sound-sign on: sign our soundings (docs/md/sounding.md "Signed soundings")
 	std::function<void(const std::string &stream_json)> on_event;   // the "sched" stream
 
@@ -176,7 +177,8 @@ public:
 		mkpath(sched_dir_); mkpath(lqa_dir_);
 		load_all();
 		keys_start();
-		if (start_off) on_ = false;
+		if (start_off || !shared_why.empty()) on_ = false;
+		if (!shared_why.empty()) log("off: " + shared_why);
 		const std::string rs = rig_spec.empty() ? core.rig_endpoint() : rig_spec;
 		if (!rs.empty() && !rig_.set_endpoint(rs)) log("--sched-rig " + rs + ": not HOST:PORT; the scheduler cannot change frequency");
 		io_.start();
@@ -262,6 +264,7 @@ public:
 		if (type == "sched_import") { std::string id; const std::string why = put(v.str("text"), id, true); ok_or(why, "imported " + id + " (not active)"); if (why.empty()) reply(list_msg()); return true; }
 		if (type == "sched_delete") { ok_or(remove(v.str("sched")), "deleted " + v.str("sched")); reply(list_msg()); return true; }
 		if (type == "sched_activate") { ok_or(activate(v.str("sched")), v.str("sched").empty() || v.str("sched") == "-" ? "no active schedule" : "active: " + v.str("sched")); return true; }
+		if (type == "sched_on" && !shared_why.empty()) { result("the scheduler is off: " + shared_why, false); return true; }
 		if (type == "sched_on") { set_on(bval(v, "on", true)); result(on_ ? "scheduler on" : "scheduler off", true); return true; }
 		if (type == "sched_present") { present(); result("presence confirmed for " + std::to_string(presence_min) + " min", true); return true; }
 		if (type == "sched_absent") { present_until_ = 0; log("presence withdrawn"); result("presence withdrawn", true); return true; }
@@ -352,6 +355,7 @@ public:
 			if (run_.phase != IDLE) s += ", running " + run_.e.id;
 			return out(s);
 		}
+		if (verb == "ON" && !shared_why.empty()) return out("the scheduler is off: " + shared_why);
 		if (verb == "ON" || verb == "OFF") { set_on(verb == "ON"); return out(on_ ? "ON" : "OFF"); }
 		if (verb == "PRESENT") { present(); return out("presence confirmed until " + fmt_utc(present_until_)); }
 		if (verb == "LIST") {
@@ -527,6 +531,7 @@ private:
 	}
 	void save_state()
 	{
+		if (!shared_why.empty()) return;   // (the other Signum's state: not ours to write)
 		std::string j = "{\"on\":" + std::string(on_ ? "true" : "false") + ",\"active\":" + jsonm::quote(active_) + ",\"scheduled_khz\":" + num_text(cur_khz_) + ",\"trust\":[";
 		bool first = true;
 		for (const auto &t : trust_) { j += std::string(first ? "" : ",") + jsonm::quote(t); first = false; }
@@ -584,6 +589,7 @@ private:
 	}
 	std::string activate(const std::string &id)
 	{
+		if (!shared_why.empty()) return "the scheduler is off: " + shared_why;
 		if (id.empty() || id == "-") { active_.clear(); pending_.clear(); save_state(); log("no active schedule"); return ""; }
 		auto it = mine_.find(id);
 		if (it == mine_.end()) return "no schedule " + id;

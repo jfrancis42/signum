@@ -221,7 +221,8 @@ Chart (`signum-lqa`, version 1):
 | `--sound-sign on\|off` | `off` | sign our soundings ([soundings](sounding.md), "Signed soundings") |
 
 The schedules, the active one, on/off and the trusted peers are kept in
-`~/.local/state/signum/schedule/` (`$XDG_STATE_HOME/signum/schedule`). The
+`schedule/` in the state folder (`--state-dir`, default `~/.local/state/signum`; two Signums on one
+account need one each: [Running Signum](running.md#two-signums-on-one-machine)). The
 scheduler is part of the front end (as sync is): `--no-ws` turns it off.
 
 ## Console: `SCHED`

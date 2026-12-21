@@ -12,6 +12,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include <dirent.h>
+#include "util/state_dir.hpp"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -255,10 +256,9 @@ public:
 			g_transports.modem_only();
 			std::fprintf(stderr, "[modem-only] Signum is only a modem: no soundings, scheduler, chat or sync listening, network, gateways or updates\n");
 		}
-		// native chat (the Chat tab): histories under $XDG_STATE_HOME/signum/chat (or ~/.local/state/...).
+		// native chat (the Chat tab): histories under STATE/chat (state_root(): --state-dir).
 		{
-			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
-			chat_.root = opt.chat_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/chat" : h ? std::string(h) + "/.local/state/signum/chat" : "chat") : opt.chat_dir;
+			chat_.root = opt.chat_dir.empty() ? state_root() + "/chat" : opt.chat_dir;
 			chat_.on_event = [this](const std::string &kind, const std::string &json) {
 				ws.post("chat", "{\"type\":\"chat\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
 			};
@@ -266,12 +266,11 @@ public:
 			chat_.start(c, cerr);
 			if (opt.chat_listen) chat_.set_listen(true);
 		}
-		// file sync (the Sync tab): folders under $XDG_STATE_HOME/signum/sync (or ~/.local/state/...).
+		// file sync (the Sync tab): folders under STATE/sync.
 		{
-			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
-			sync_.root = opt.sync_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/sync" : h ? std::string(h) + "/.local/state/signum/sync" : "sync") : opt.sync_dir;
+			sync_.root = opt.sync_dir.empty() ? state_root() + "/sync" : opt.sync_dir;
 			// the node key (docs/md/nodes.md) beside the soundings' signing chain: it outlives the sync folders
-			sync_.node_key = ((xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "state") + "/keys/node.key";
+			sync_.node_key = state_root() + "/keys/node.key";
 			sync_.on_event = [this](const std::string &kind, const std::string &json) {
 				ws.post("sync", "{\"type\":\"sync\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
 				// never silent: a file first held or waiting, and what a sync left out, also go to --on-event / MQTT
@@ -341,7 +340,7 @@ public:
 			g_transports.log = [this](const std::string &l) { core->log("[transport] " + l + "\n"); ws.post("sync", "{\"type\":\"sync\",\"event\":\"info\",\"data\":{\"text\":" + jsonm::quote(l) + "}}"); };
 			g_transports.changed = [this](const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":\"state\",\"data\":" + j + "}"); };
 			g_transports.event = [this](const std::string &k, const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":" + jsonm::quote(k) + ",\"data\":" + j + "}"); };
-			const std::string terr = g_transports.start(c, (xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "");
+			const std::string terr = g_transports.start(c, state_root());
 			if (!terr.empty()) { err = terr; return false; }
 			sync_.hub = &g_transports.hub;
 			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
@@ -373,10 +372,10 @@ public:
 		sync_.others_busy = [this]() { return chat_.active(); };
 		chat_.hand_pduplex = [this](int v) { sync_.adopt_pduplex(v); };
 		sync_.hand_pduplex = [this](int v) { chat_.adopt_pduplex(v); };
-		// the scheduler (docs/md/schedule.md): $XDG_STATE_HOME/signum/schedule, lqa/, positions.json
+		// the scheduler (docs/md/schedule.md): STATE/schedule, lqa/, positions.json
 		{
-			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
-			sched_.state_root = (xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "state";
+			sched_.state_root = state_root();
+			sched_.shared_why = state_shared_why();
 			sched_.rules_us = opt.rules_us;
 			sched_.start_off = opt.sched_off || signum::training::on() || opt.modem_only;   // (training: the scheduler drives a radio: off, and cannot be turned on)
 			sched_.rig_spec = signum::training::on() ? std::string() : opt.sched_rig;
@@ -1385,6 +1384,15 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sync-dir") { arg_value(i, argc, argv, opt.sync_dir); return true; }
+	if (a == "--state-dir") {   // this station's state folder (src/util/state_dir.hpp): read by everything that keeps state
+		std::string d;
+		arg_value(i, argc, argv, d);
+		if (d.empty()) { std::fprintf(stderr, "--state-dir needs a folder\n"); std::exit(2); }
+		if (d[0] != '/') { char cwd[4096]; if (::getcwd(cwd, sizeof cwd)) d = std::string(cwd) + "/" + d; }
+		while (d.size() > 1 && d.back() == '/') d.pop_back();
+		setenv("SIGNUM_STATE_DIR", d.c_str(), 1);
+		return true;
+	}
 	if (a == "--modem-only") {
 		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.modem_only = !std::strcmp(argv[++i], "on");
 		else opt.modem_only = true;
@@ -1487,10 +1495,12 @@ void frontend_usage(FILE *f)
 	             "  --web-auth-file F, --ws-auth-file F   the same, from the first non-# line of a file\n"
 	             "  --gui DIR               the directory served over HTTP (default: www/ beside the binary)\n"
 	             "  --chat-dir DIR          where native chat keeps its per-callsign histories (default:\n"
-	             "                          $XDG_STATE_HOME/signum/chat, else ~/.local/state/signum/chat)\n"
+	             "                          STATE/chat; STATE = --state-dir)\n"
 	             "  --chat-listen [on|off]  accept incoming chat calls (default on; the Chat tab toggles it)\n"
 	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default:\n"
-	             "                          $XDG_STATE_HOME/signum/sync, else ~/.local/state/signum/sync)\n"
+	             "                          STATE/sync)\n"
+	             "  --state-dir DIR         this station's state folder: chat, sync, schedules, chart, positions, station log, node key\n"
+	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
 	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n"
 	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"
 	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"

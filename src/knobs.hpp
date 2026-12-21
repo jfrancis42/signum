@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 498 entries, sorted by name.
+// 499 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -508,6 +508,7 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_RX_TRACE", Type::String, Cat::Test, "off", "test: append the link text as received (before decryption) to this file"},
 	{"SIGNUM_SIDBG", Type::Flag, Cat::Debug, "no output", "Debug: log every SI message queued (priority, state, queue sizes)"},
 	{"SIGNUM_TCP_LAN_ADDRS", Type::Flag, Cat::Tune, "off: refused", "use loopback, private, link-local and carrier-grade NAT addresses learnt from node records (tests; a mesh that is all one LAN)"},
+	{"SIGNUM_STATE_DIR", Type::String, Cat::Env, "$XDG_STATE_HOME/signum or ~/.local/state/signum", "this station's state folder (as --state-dir)"},
 	{"SIGNUM_SYNC_NO_COMPACT", Type::Flag, Cat::Tune, "compact sync offered", "file sync: do not offer the compact encodings (today's hf-sync protocol with every station)"},
 	{"SIGNUM_SYNC_NO_LAYOUT", Type::Flag, Cat::Tune, "layout offered", "file sync: do not offer the folder layout (its mandatory folders are synced as ordinary folders with every station)"},
 	{"SIGNUM_TEST_SPACEWX_FETCH_S", Type::Double, Cat::Test, "900", "test: --gw-spacewx fetches SWPC's files at most this often (s)"},

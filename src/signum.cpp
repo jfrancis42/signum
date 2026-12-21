@@ -17,6 +17,7 @@
 // while the modem transmits, released after the queued audio has played;
 // key-down watchdog --max-key.
 #include <alsa/asoundlib.h>
+#include "util/state_dir.hpp"
 #include <fcntl.h>
 #include <poll.h>
 #include <sched.h>
@@ -383,7 +384,7 @@ static void usage(FILE *f)
 	    "                         GPS, yellow a receiver but no lock, green locked\n"
 	    "  --on-event CMD         run CMD on events: `CMD <event> [args]` (connected <call> <plevel>, disconnected\n"
 	    "                         <call>, incoming <call>, stuck-key, cpu-starved); non-blocking, off the audio loop\n"
-	    "  --station-log [P]      append one JSON line per link to P (default ~/.local/state/signum/stationlog.jsonl);\n"
+	    "  --station-log [P]      append one JSON line per link to P (default STATE/stationlog.jsonl, STATE = --state-dir);\n"
 	    "                         `off` to disable (on by default)\n"
 	    "  --ptt SPEC             rts:TTY | dtr:TTY | civ:TTY:ADDR[:BAUD] | rig[:HOST[:PORT]] | vox | none\n"
 	    "                         (civ: ADDR, the radio's CI-V address in hex, is required: IC-7300 94)\n"
@@ -897,6 +898,13 @@ int main(int argc, char **argv)
 		par.listen = 0;
 		if (!dropped.empty()) std::printf("[training] ignored (a training station has no radio): %s\n", dropped.c_str());
 	}
+	// This station's state folder (--state-dir): one Signum per folder (src/util/state_dir.hpp)
+	{
+		std::string why;
+		if (!signum::state_lock(why)) std::printf("[state] WARNING: %s. Until then the scheduler stays off, and chat, sync and the station log share it.\n", why.c_str());
+		else if (!why.empty()) std::printf("[state] %s (not locked)\n", why.c_str());
+		std::printf("[state] state folder %s\n", signum::state_root().c_str());
+	}
 	// Modem-only (docs/md/modem-only.md): no soundings, sent or decoded (the front end turns the rest off).
 	if (signum::frontend_modem_only() && (sound_once || cfg.sound_rx)) {
 		std::printf("[modem-only] ignored: %s\n", sound_once && cfg.sound_rx ? "--sound-once, --sound-rx" : sound_once ? "--sound-once" : "--sound-rx");
@@ -1271,9 +1279,7 @@ int main(int argc, char **argv)
 	};
 	std::string slog_path;                            // --station-log [off|PATH]: one JSON line per link (src/util/station_log.hpp)
 	if (station_log_spec == "on") {
-		const char *x = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
-		if (x && *x) slog_path = std::string(x) + "/signum/stationlog.jsonl";
-		else if (h) slog_path = std::string(h) + "/.local/state/signum/stationlog.jsonl";
+		slog_path = signum::state_root() + "/stationlog.jsonl";
 	} else if (station_log_spec != "off") slog_path = station_log_spec;
 	signum::StationLog station_log(slog_path);
 	const bool slog_on = !slog_path.empty();

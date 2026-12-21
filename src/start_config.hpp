@@ -129,6 +129,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"encryption-pq", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"plaintext-compression", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
+	    {"state-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"pad-dir", StartOpt::PATH, 0, 0, nullptr},
 #endif
 	};

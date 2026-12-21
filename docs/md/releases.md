@@ -7,6 +7,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **A state folder per station (`--state-dir DIR`, `state-dir` in the settings file; [Running Signum](running.md#two-signums-on-one-machine)).**
+  Chat, sync, schedules, the channel chart, positions, the station log, the transports' state and the node key
+  live under one folder per station, so one account can run two Signums at once. Signum holds its folder while it
+  runs; a second one finding it taken logs a warning and keeps its scheduler off instead of running the other
+  station's schedule. `signum-loopback` gives each of its stations its own.
+
 - **Modem only ([Modem only](modem-only.md)):** one switch (`--modem-only`, `modem-only = on`, or the Configure
   tab) that makes Signum nothing but a modem: no soundings, scheduler, chat or sync listening, network, gateways or
   updates; the GUI shows only Status, Configure, Terminal and Log, and the API refuses the rest. Off by default;
@@ -199,6 +205,14 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   one-way chain published in the clear by sync 15 minutes after use, new chains every 7 days linked from the old,
   the first taken on first use (fingerprint shown). Verdicts verified / pending / failed / late / unknown / unsigned
   in the API, the Soundings tab's list, map and key table, and the `signed` event. Nothing negotiated on the air.
+
+### Fixed
+
+- **The scheduler refused call signs without a digit.** A station called TESTA (as sync, chat and
+  `signum-loopback` accept) could not save a schedule ("owner \"TESTA\": a call sign") or name TESTB as a sync
+  peer; the station list refused such calls too. A call needs one letter now; the character set and the -SSID rule
+  are unchanged.
+- **Two `signum-loopback` stations shared one node key and one scheduler folder.** Each now has its own state folder.
 
 ### Changed
 

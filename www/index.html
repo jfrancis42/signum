@@ -616,7 +616,9 @@ table.scht td input[type=checkbox] { width: auto; min-width: 0; }
 #mffields label { margin-right: 8px; font-size: 12px; }
 .mapwrap { position: relative; margin-top: 10px; border: 1px solid var(--card-edge); border-radius: 10px; overflow: hidden; background: #0a0e12; }
 #map { display: block; width: 100%; height: 520px; cursor: grab; touch-action: none; }
-.mapbtns { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+.mapbtns { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.maplv { display: inline-flex; gap: 2px; }
+.maplv .btn.on { background: var(--accent, #4aa8ff); color: #061018; }
 .maplegend { position: absolute; left: 8px; bottom: 6px; display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--dim); background: rgba(10,14,18,.75); padding: 4px 8px; border-radius: 6px; }
 .lg { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
 .lg.good { background: #35f06a; } .lg.weak { background: #ffbe2e; } .lg.stale { background: #6f8fb0; } .lg.never { border: 2px solid #7d8b99; width: 8px; height: 8px; }
@@ -1206,7 +1208,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <div class="mapwrap">
       <canvas id="map" width="1000" height="520"></canvas>
       <div class="mfpop" id="mfpop"></div>
-      <div class="mapbtns"><button class="btn sm" id="mapin">+</button><button class="btn sm" id="mapout">&minus;</button><button class="btn sm" id="mapfit" title="show every station">fit</button></div>
+      <div class="mapbtns"><button class="btn sm" id="mapin" title="zoom in one level (or double-click a place)">+</button><button class="btn sm" id="mapout" title="zoom out one level">&minus;</button><span class="maplv" id="maplv" role="group" aria-label="zoom level"><button class="btn sm" data-lv="0" title="the wide view">World</button><button class="btn sm" data-lv="1" title="about the U.S. or Europe">Continent</button><button class="btn sm" data-lv="2" title="several U.S. states or European countries">Region</button><button class="btn sm" data-lv="3" title="one U.S. state or European country">State</button></span><button class="btn sm" id="mapfit" title="show every station">fit</button></div>
       <div class="maplegend"><span><i class="lg good"></i>heard within the hour, S/N &ge; -12 dB</span><span><i class="lg weak"></i>within the hour, weaker</span><span><i class="lg stale"></i>heard earlier</span><span><i class="lg never"></i>never heard</span><span><i class="lg own"></i>this station</span><span><i class="lg node"></i>node record only (grey: expired)</span><span><i class="lg box"></i>locator square (approximate)</span></div>
     </div>
     <div id="mflegend"></div>
@@ -2699,7 +2701,29 @@ const schedReq = () => { quiet({type: "sched_state"}); quiet({type: "sched_histo
 
 // ---------------------------------------------------------------- Soundings: the map, the stations, the chart
 let sndStations = {stations: [], own: {}}, sndLqa = null;
-const map = {cx: -98, cy: 39, k: 6, lines: null, drag: null};   // centre (degrees) and pixels per degree of latitude
+const map = {cx: -98, cy: 39, k: 6, lines: null, drag: null, lv: 0};   // centre (degrees), pixels per degree of latitude, zoom level
+// The four zoom levels, by the width shown in degrees of longitude: the wide view, about the U.S. or Europe,
+// several states or countries, one state or country (Colorado is 7 degrees wide, Germany 9, France 10).
+const MAP_LEVELS = [210, 62, 24, 9];
+function mapSetLevel(lv, lon, lat, px, py) {   // to level lv; keep (lon, lat) under canvas point (px, py) if given
+  const cv = $("#map"); lv = Math.max(0, Math.min(MAP_LEVELS.length - 1, lv));
+  if (lon !== undefined) { map.cx = lon; map.cy = lat; }
+  map.lv = lv; map.k = cv.width / (MAP_LEVELS[lv] * Math.cos(map.cy * Math.PI / 180));
+  if (px !== undefined) {   // the point under the cursor stays put
+    map.cy = Math.max(-85, Math.min(85, lat + (py - cv.height / 2) / map.k));
+    map.k = cv.width / (MAP_LEVELS[lv] * Math.cos(map.cy * Math.PI / 180));   // (the width is set at the new centre)
+    map.cy = Math.max(-85, Math.min(85, lat + (py - cv.height / 2) / map.k));
+    map.cx = lon - (px - cv.width / 2) / (map.k * Math.cos(map.cy * Math.PI / 180));
+  }
+  if (map.cx > 180) map.cx -= 360; if (map.cx < -180) map.cx += 360;
+  document.querySelectorAll("#maplv .btn").forEach(b => b.classList.toggle("on", +b.dataset.lv === map.lv));
+  sndDraw();
+}
+function mapAt(cv, e) {   // the canvas point and its lon/lat under a mouse event
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const px = (e.clientX - r.left) * dpr, py = (e.clientY - r.top) * dpr, kx = map.k * Math.cos(map.cy * Math.PI / 180);
+  return [px, py, map.cx + (px - cv.width / 2) / kx, map.cy - (py - cv.height / 2) / map.k];
+}
 function mapLines() {
   if (map.lines || !window.SIGNUM_MAP) return map.lines;
   map.lines = {};
@@ -2794,15 +2818,16 @@ function sndDraw() {
     label(x, y, sndStations.mycall || "", "this station", "#4aa8ff");
   }
 }
-function sndFit() {
+function sndFit() {   // the closest of the four levels that shows every station (and this one)
   const pts = (sndStations.stations || []).filter(s => s.pos).map(s => [s.pos.lon, s.pos.lat]);
   const o = sndStations.own || {}; if (o.have) pts.push([o.lon, o.lat]);
-  if (!pts.length) { map.cx = -98; map.cy = 39; map.k = 6; sndDraw(); return; }
+  if (!pts.length) { mapSetLevel(0, -98, 39); return; }
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  map.cx = (Math.min(...xs) + Math.max(...xs)) / 2; map.cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  const cv = $("#map"), w = Math.max(14, (Math.max(...xs) - Math.min(...xs)) * 1.3), h = Math.max(7, (Math.max(...ys) - Math.min(...ys)) * 1.3);   // at least a few states around
-  map.k = Math.max(1, Math.min(200, Math.min(cv.height / h, cv.width / w / Math.cos(map.cy * Math.PI / 180))));
-  sndDraw();
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const cv = $("#map"), w = (Math.max(...xs) - Math.min(...xs)) * 1.2, h = (Math.max(...ys) - Math.min(...ys)) * 1.2;
+  let lv = MAP_LEVELS.length - 1;
+  while (lv > 0 && (MAP_LEVELS[lv] < w || MAP_LEVELS[lv] * Math.cos(cy * Math.PI / 180) * cv.height / cv.width < h)) lv--;
+  mapSetLevel(lv, cx, cy);
 }
 const sndAgo = t => { if (!t) return "never"; const s = Date.now() / 1000 - t; return s < 90 ? Math.round(s) + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 172800 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
 const sndPos = p => p ? (p.grid ? p.grid : (+p.lat).toFixed(Math.max(2, +(String(p.precision).replace(/\D/g, "")) || 4)) + ", " + (+p.lon).toFixed(Math.max(2, +(String(p.precision).replace(/\D/g, "")) || 4))) + ` (${esc(p.precision)})` : "—";
@@ -2847,9 +2872,15 @@ function lqaRender() {
     sndDraw();
   });
   cv.addEventListener("pointerup", () => { map.drag = null; cv.style.cursor = "grab"; });
-  cv.addEventListener("wheel", e => { e.preventDefault(); map.k = Math.max(1, Math.min(400, map.k * (e.deltaY < 0 ? 1.25 : 0.8))); sndDraw(); }, {passive: false});
-  $("#mapin").onclick = () => { map.k = Math.min(400, map.k * 1.5); sndDraw(); };
-  $("#mapout").onclick = () => { map.k = Math.max(1, map.k / 1.5); sndDraw(); };
+  let wheelT = 0;   // one level per wheel gesture (a trackpad sends many small events)
+  cv.addEventListener("wheel", e => {
+    e.preventDefault(); const now = Date.now(); if (now - wheelT < 250) return; wheelT = now;
+    const [px, py, lon, lat] = mapAt(cv, e); mapSetLevel(map.lv + (e.deltaY < 0 ? 1 : -1), lon, lat, px, py);
+  }, {passive: false});
+  cv.addEventListener("dblclick", e => { const [, , lon, lat] = mapAt(cv, e); mapSetLevel(map.lv + 1, lon, lat); });
+  $("#mapin").onclick = () => mapSetLevel(map.lv + 1);
+  $("#mapout").onclick = () => mapSetLevel(map.lv - 1);
+  document.querySelectorAll("#maplv .btn").forEach(b => b.onclick = () => mapSetLevel(+b.dataset.lv));
   $("#mapfit").onclick = sndFit;
   $("#mapgrid").onchange = sndDraw;
   window.addEventListener("resize", sndDraw);

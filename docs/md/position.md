@@ -70,8 +70,19 @@ format `signum-positions` version 1).
 ## The map
 
 The **Soundings** tab: coastlines, country borders and U.S. state and Canadian
-province borders, drag to pan, wheel or + / − to zoom, **fit** to show every
-station, Maidenhead fields (and squares when zoomed in). Each station is drawn
+province borders, drag to pan, Maidenhead fields (and squares when zoomed in).
+It has four zoom levels, each a button:
+
+| Level | Shows about |
+|---|---|
+| **World** | the wide view, 210° of longitude |
+| **Continent** | the U.S. or Europe (62°) |
+| **Region** | several U.S. states or European countries (24°) |
+| **State** | one U.S. state or European country (9°) |
+
+**+** and **−** step one level; the mouse wheel steps one level, keeping the
+place under the cursor where it is; double-click zooms in one level on that
+place. **fit** picks the closest level that shows every station. Each station is drawn
 with its call sign and label:
 
 | Marker | Meaning |

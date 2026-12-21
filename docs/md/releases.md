@@ -7,6 +7,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **The Soundings map has four zoom levels ([Positions](position.md#the-map)):** World, Continent (the U.S. or
+  Europe), Region (several states or countries) and State (one state or country), as buttons; + / − and the wheel
+  step a level (the wheel keeps the place under the cursor), double-click zooms in on a place, fit picks the level.
+
 - **The Messages tab ([gui.md](gui.md#messages-tab)).** Messages and mail in one place: write to a call sign, an
   `@label` (suggested from the network map) or an internet address (mail through the nearest gateway), pick
   routine / priority / emergency / bulk, attach a file; the route and expected delivery (or why it would wait, the

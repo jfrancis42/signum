@@ -238,7 +238,8 @@ inline bool name_ok(const std::string &s, size_t max)
 	for (char c : s) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')) return false;
 	return true;
 }
-inline bool call_ok(const std::string &c)   // a call sign with an optional -SSID: A-Z 0-9 /, one letter and one digit
+inline bool call_ok(const std::string &c)   // a call sign with an optional -SSID: A-Z 0-9 /, at least one letter (no digit
+                                            // needed: tactical and test calls like TESTA are calls everywhere else in Signum)
 {
 	if (c.empty() || c.size() > 12) return false;
 	bool l = false, d = false;
@@ -254,7 +255,8 @@ inline bool call_ok(const std::string &c)   // a call sign with an optional -SSI
 		if (ssid.empty() || ssid.size() > 2) return false;
 		for (char x : ssid) if (x < '0' || x > '9') return false;
 	}
-	return l && d;
+	(void)d;
+	return l;
 }
 inline bool chan_ok(const std::string &c)
 {

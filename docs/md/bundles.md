@@ -116,7 +116,7 @@ must run a version with format 2.
 **Where they live.** Each per-peer folder has `.signum/out/<SENDER>/`: what this station hands to that peer is in
 `.signum/out/<MYCALL>/`, named `<class>-<first 12 hex of the id>.sgb` (sync names every file in its manifest, in
 the transfer and in the deletion that comes back, so the name is short; another bundle queued for the same
-neighbour with the same 48 bits, about n²/2⁴⁹ for n of them, gets the whole id); what the peer handed over
+neighbour with the same 48 bits, about n²/2^49 for n of them, gets the whole id); what the peer handed over
 arrives in `.signum/out/<PEER>/`. The name means nothing to the station that takes the file in: the id comes
 from the contents. They are ordinary files, so sync carries them (and `hf-sync` carries them too, untouched).
 The station's own store is `.hf-sync/bundles/` under the sync root: `store/` (the bundles it holds),
@@ -158,7 +158,7 @@ it). The payload is compact: a byte `1`, the number of entries (varint), then pe
 a status byte (0 delivered, 1 failed, 2 another, then its name as a string; plus 128 when a reason follows), the
 time against the receipt's created (a zigzag varint) and the reason (varint length, then the text): 10-12 bytes
 an id. The source takes an entry for the one bundle of its own whose id starts with those 64 bits: another of
-its n bundles matching too is about n/2⁶⁴ (10⁻¹⁵ for 10,000), and two matches are taken as neither (that bundle
+its n bundles matching too is about n/2^64 (10^-15 for 10,000), and two matches are taken as neither (that bundle
 then ends as expired, never as wrongly delivered by the other). JSON receipts (`{"at","r":[{"id","s","t","why"}]}`,
 from older stations) are still read. A receipt is signed by the station that sends it, and the source shows
 `delivered (verified)` only when it is the destination's ([signatures](#signatures)).

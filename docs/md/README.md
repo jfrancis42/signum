@@ -17,6 +17,7 @@ installing it to working stations and finding faults.
 | [File sync](sync.md) | the built-in file sync (the Sync tab): a per-peer folder kept identical at two stations over the link (three-way merge, deltas, compression, content cache, progress + ETA); wire-compatible with `hf-sync` |
 | [Bundles](bundles.md) | store-and-forward over sync: files and messages to stations you do not sync with (`to/<CALL>/`, `.signum-dest`, the Messages list), with custody, receipts, expiry, chunks and priority |
 | [Forms](forms.md) | forms sent once, compact reports (a few dozen bytes of answers) back to the form's destination; the Forms tab, the HQ results table and CSV, form results coloured on the map |
+| [Gateway services](gateways.md) | stations with internet serving the rest: signed space-weather bulletins (`--gw-spacewx`), mail to and from the internet (`--gw-mail`); how Winlink, web/AI and SMS bridges would fit |
 | [Node records](nodes.md) | the network map: one signed record per station (key, position, labels, links), flooded summary first; pinned keys, rotation and revocation; anycast and group labels, controlled labels with grants |
 | [Transports](transports.md) | how a sync reaches a station: the radio link, TCP (`internet` encrypted in every build, `rf-ip` verify), AX.25 packet through Dire Wolf; Signum picks one by measured throughput and reliability; the address book |
 | [Monitoring with LibreNMS](monitoring.md) | the read-only Prometheus `/metrics` endpoint, scraping it, and a ready-made LibreNMS application (SNMP extend) to watch a Signum station |

@@ -7,6 +7,10 @@ label) and draws them on a **line map** in the GUI's **Soundings** tab, each
 coloured by how well we hear it. The map is built in: no internet access is
 needed.
 
+The tab's top line shows the newest **space-weather bulletin** this station holds (SFI, Kp, A, X-rays, alerts;
+hover for the alerts), with **receive space weather** to join `@SPACEWX` and get them from a gateway on the
+network ([Gateways](gateways.md#space-weather---gw-spacewx)).
+
 Positions are decimal degrees, south and west negative (`39.5254,-104.7675`),
 or a Maidenhead locator (`DM79`, `DM79om`). Never degrees-minutes-seconds.
 

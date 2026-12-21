@@ -7,6 +7,20 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Space-weather gateway ([gateways.md](gateways.md#space-weather---gw-spacewx)).** `--gw-spacewx` on a station
+  with internet fetches NOAA SWPC's public files (solar flux, Kp, A, X-rays and flares, R/S/G, solar wind,
+  alerts; at most every 15 min, cached, backed off) and sends a binary bulletin of about 50 bytes plus a 64-byte
+  signature by its node key to `@SPACEWX` every 2.5 h or on a material change: class 2, 3 h, the newest
+  supersedes the older one in every queue, no receipts. Stations tick **receive space weather** on the
+  Soundings tab, see it on one line there, and get the event `spacewx`; WebSocket `spacewx_get`,
+  `spacewx_subscribe`.
+- **Mail gateway ([gateways.md](gateways.md#mail---gw-mail-file)).** `--gw-mail FILE`: mail to an internet
+  address goes as a bundle to `@INTERNET` (the nearest gateway), which sends it through its smarthost (SMTP,
+  STARTTLS, login from a file) as `CALL@domain`; the receipt says the internet took it, a later failure comes
+  back as a bounce. Mail for `CALL@domain` in the gateway's Maildir comes back over the air as text (attachments
+  held at the gateway, the receiver told). Never an open relay: only stations on the map that the operator
+  allows, inbound only from those they wrote to (or patterns), a daily cap. WebSocket `mail_send`, event `mail`.
+  How Winlink, web/AI queries and SMS/Signal bridges would follow the same pattern is written up there.
 - **Internet links through NAT ([transports.md](transports.md#getting-through-nat-direct-addresses-and-relays)).**
   A station's node record says where it can be called directly (`--tcp-public`, its global IPv6 addresses) and,
   behind NAT, which relay it is registered with; relays (`--relay-offer`) are on the map as `@RELAY`, and a station

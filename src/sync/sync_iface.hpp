@@ -20,6 +20,7 @@
 
 #include "bundle.hpp"
 #include "forms.hpp"
+#include "gateway.hpp"
 #include "route.hpp"
 #include "session.hpp"
 #include "../knobs.hpp"
@@ -46,7 +47,7 @@ namespace signum {
 // through a short-held queue; the audio loop's side (SyncIface) never waits on it.
 class SyncWorker {
 public:
-	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE };
+	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE, GW };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
 		Kind kind;
@@ -60,6 +61,7 @@ public:
 		// FORM: b = the request's JSON (forms: list, get, save, delete, send, fill, results, csv)
 		// CONTACT: a sync ended: a = peer, b = transport, c = "rf" or "", handed = bytes, rate = seconds, pending = lost (route.hpp)
 		// ROUTE: b = the request's JSON (routing: table, partitions, explain, schedule)
+		// GW: b = the request's JSON (gateways, gateway.hpp: spacewx, subscribe, mail_send, status)
 		int64_t handed = 0;              // TXP: of this session's bytes, how many the link had then
 		long id = 0;                     // FOLDERS: the request
 	};
@@ -78,6 +80,7 @@ public:
 	hfsync::LinkSources links;           // the transports' measurements and address book (route.hpp; set before start)
 	transport::Reach *reach = nullptr;   // the internet reach our record says, and everyone else's (transport/reach.hpp)
 	hfsync::SyncOptions opts;
+	hfsync::GatewayOpts gw_opts;         // the gateway services this station offers (gateway.hpp; set before start)
 
 	~SyncWorker() { stop(); }
 
@@ -164,6 +167,7 @@ private:
 	std::string sched_json_;                     // the active schedule's sync entries, as the front end last sent them
 	hfsync::Nodes::Pos node_pos_;                // our position as sent (the front end's), for our record
 	double next_bundles_ = 0;            // the next bundle pass while no session runs
+	std::unique_ptr<hfsync::Gateway> gw_;        // space weather and mail: every station's handlers, a gateway's services
 
 	// The bundle layer: made for this station's call (again if the call changes). Its events go out as sync events.
 	hfsync::Bundles *bundles(const std::string &call)
@@ -172,6 +176,7 @@ private:
 		for (char &x : c) x = char(std::toupper((unsigned char)x));
 		if (c.empty()) return bundles_.get();
 		if (!bundles_ || bundles_->me != c) {
+			gw_.reset();   // (it holds the old bundle layer)
 			bundles_.reset(new hfsync::Bundles(root, c));
 			bundles_->emit = [this](const std::string &kind, const std::string &json) { event(kind == "message" ? "bundle_message" : kind, json); };
 			nodes_.reset(new hfsync::Nodes(root, c, node_key));
@@ -196,6 +201,9 @@ private:
 			forms_->record_of = [this](const std::string &call) { return nodes_ ? nodes_->record(call) : nullptr; };
 			forms_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
 			forms_->attach(*bundles_);
+			gw_.reset(new hfsync::Gateway(root, c, gw_opts));
+			gw_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
+			gw_->attach(*bundles_, *nodes_);
 		}
 		return bundles_.get();
 	}
@@ -207,6 +215,7 @@ private:
 			if (routing_) routing_->rebuild();
 			b->process();
 			if (forms_) forms_->flush();   // what the form handlers queued (a form asked for, a form to send back)
+			if (gw_) gw_->tick();          // a bulletin due, the mail gateway's Maildir and spool
 			if (routing_) routing_->after_pass();                // destinations that became reachable or not: events
 		}
 		next_bundles_ = hfsync::now_s() + 60;
@@ -362,6 +371,19 @@ private:
 		else if (op == "partitions") event("route_partitions", routing_->partitions_json());
 		else if (op == "explain") event("route_explain", routing_->explain_json(v.str("id")));
 		else event("route_result", "{\"ok\":false,\"error\":" + jsonm::quote("unknown route request " + op) + "}");
+	}
+
+	// Gateways (gateway.hpp, docs/md/gateways.md): {"op":"spacewx"|"subscribe"|"mail_send"|"status",...}. Answers: events
+	// "spacewx", "mail_result", "gateway"; what arrives comes as "spacewx" and "mail" events by themselves.
+	void gw_cmd(const std::string &req)
+	{
+		bundles(mycall);
+		if (!gw_) { event("gateway", "{\"ok\":false,\"error\":\"no call sign set\"}"); return; }
+		std::string kind;
+		const std::string j = gw_->request(req, kind);
+		event(kind, j);
+		jsonm::Value v;
+		if (jsonm::parse(req, v) && v.str("op") == "subscribe") bundle_pass("");   // our record says it at once
 	}
 
 	void end()
@@ -566,6 +588,7 @@ private:
 		case NODE: node_cmd(c.b); break;
 		case FORM: form_cmd(c.b); break;
 		case ROUTE: route_cmd(c.b); break;
+		case GW: gw_cmd(c.b); break;
 		case CONTACT:
 			if (good_peer(c.a)) hfsync::note_contact(root, c.a, c.b, c.c == "rf", c.handed, c.rate, c.pending != 0, double(::time(nullptr)));
 			break;
@@ -605,6 +628,7 @@ public:
 	std::string root;                    // where the per-peer folders live
 	std::string node_key;                // the node key's file ("": ROOT/.hf-sync/nodes/node.key)
 	hfsync::SyncOptions opts;
+	hfsync::GatewayOpts gw;              // the gateway services (--gw-spacewx, --gw-mail; gateway.hpp)
 	std::function<void(const std::string &kind, const std::string &json)> on_event;   // "state","progress","info","ended",...
 	transport::Hub *hub = nullptr;       // the other transports (null: Signum's radio link only)
 
@@ -619,6 +643,7 @@ public:
 		w_.node_key = node_key;
 		if (hub) { w_.links.stats_path = hub->stats_path; w_.links.book_path = hub->book.path; w_.reach = &hub->reach; }
 		w_.opts = opts;
+		w_.gw_opts = gw;
 		w_.mycall = core.mycall();
 		w_.start();
 		hf_.reset(new transport::CoreLink(core));      // (registers its on_rx listener, as sync did before)
@@ -801,6 +826,9 @@ public:
 	// Routing (route.hpp): {"op":"table"|"partitions"|"explain"|"schedule",...}. Answers: events "route_table",
 	// "route_partitions", "route_explain"; "route" events when a destination becomes reachable or not.
 	void route(const std::string &json) { SyncWorker::Cmd c{SyncWorker::ROUTE}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
+	// Gateways (gateway.hpp): {"op":"spacewx"|"subscribe"|"mail_send"|"status",...}. Answers: events "spacewx",
+	// "mail_result", "gateway"; bulletins and mail arriving come as "spacewx" and "mail" events by themselves.
+	void gateway(const std::string &json) { SyncWorker::Cmd c{SyncWorker::GW}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
 
 	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
 	// value to restore when this one ends first. Set by the front end. (Signum's radio link only: a sync on

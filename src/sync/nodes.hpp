@@ -159,6 +159,7 @@ public:
 	double min_interval_s = 600;               // at most one record per this long (a change waits), except key events
 	double grace_s = 7 * 86400;                // an expired record is shown this long, then removed
 	std::vector<std::string> services;
+	std::vector<std::string> fixed_services;   // offered by the station's services while they run (gateway.hpp): never saved
 	std::map<std::string, std::vector<std::string>> controlled;   // label -> authorities (calls, whose pinned key counts, or base64 keys)
 	std::vector<NodeGrant> grants;             // grants for labels this station holds
 	bool share_position = true;
@@ -193,6 +194,8 @@ public:
 	std::string rotate_key();
 	std::string revoke(const std::string &why);
 	const ed25519::Pub &pub() const { return pub_; }
+	// The node key, for what the station signs besides its record (the space-weather bulletin): false when there is none
+	bool node_key(ed25519::Seed &seed, ed25519::Pub &pub) const { if (!have_key_) return false; seed = seed_; pub = pub_; return true; }
 	void force_issue() { force_ = true; }      // reissue at the next pass (a change the pass cannot see)
 
 	void load();

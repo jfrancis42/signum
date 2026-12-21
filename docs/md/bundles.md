@@ -242,4 +242,7 @@ Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst
   `*.signum-status`) travel in the sync greeting, which hf-sync honours.
 - **Transport-neutral:** the layer works on the folders only, before and after any sync, whatever link carried it.
 - Not yet: group copies made anywhere but the source, `replicate` and `flood`, signatures (the `sig` slot is empty), daily airtime budgets per class, starting a link
-  for class 0 traffic, re-splitting a chunk for a slower link further on, a handler for mail.
+  for class 0 traffic, re-splitting a chunk for a slower link further on.
+- Handlers built: `form`, `fill`, `formreq` ([forms](forms.md)); `mail` and `wx` ([gateways](gateways.md)). A `wx`
+  bundle asks for no receipt: the next bulletin replaces it. A group bundle with a supersede key replaces the
+  older group bundle too (no new member copies of it are made).

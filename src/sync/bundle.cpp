@@ -682,6 +682,18 @@ std::vector<std::string> Bundles::peers() const
 	return v;
 }
 
+bool Bundles::is_group(const std::string &d) const
+{
+	if (d.empty() || d[0] != '@') return false;
+	return groups.count(d.substr(1)) > 0 || (label_view && label_view(d.substr(1)).group);
+}
+
+void Bundles::add_fixed()
+{
+	for (const std::string &l : fixed_labels) if (!groups.count(l)) labels.insert(l);
+	for (const std::string &g : fixed_groups) { groups.insert(g); labels.erase(g); }
+}
+
 bool Bundles::for_me(const std::string &d) const
 {
 	if (d == me) return true;
@@ -731,6 +743,7 @@ void Bundles::load_config()
 	if (v.num("resend_max_s", 0) > 0) resend_max_s = v.num("resend_max_s");
 	if (v.get("internet_min_class") && v.num("internet_min_class") >= 0 && v.num("internet_min_class") <= 7) internet_min_class = int(v.num("internet_min_class"));
 	if (v.num("hop_limit", 0) >= 1 && v.num("hop_limit", 0) <= 64) hop_limit = int(v.num("hop_limit"));
+	add_fixed();
 }
 
 std::string Bundles::config_json() const
@@ -740,10 +753,10 @@ std::string Bundles::config_json() const
 	for (auto &kv : routes) { j += (f ? "" : ",") + q(kv.first) + ":" + q(kv.second); f = false; }
 	j += "},\"labels\":[";
 	f = true;
-	for (auto &l : labels) { j += (f ? "" : ",") + q(l); f = false; }
+	for (auto &l : labels) if (!fixed_labels.count(l)) { j += (f ? "" : ",") + q(l); f = false; }
 	j += "],\"groups\":[";
 	f = true;
-	for (auto &l : groups) { j += (f ? "" : ",") + q(l); f = false; }
+	for (auto &l : groups) if (!fixed_groups.count(l)) { j += (f ? "" : ",") + q(l); f = false; }
 	char b[200];
 	std::snprintf(b, sizeof b, "],\"expected_s\":%.0f,\"resend_min_s\":%.0f,\"resend_max_s\":%.0f,\"internet_min_class\":%d,\"hop_limit\":%d}", expected_s, resend_min_s,
 	              resend_max_s, internet_min_class, hop_limit);
@@ -792,6 +805,7 @@ std::string Bundles::set_labels(const std::vector<std::string> &l, const std::ve
 		for (const std::string &x : groups) n.erase(x);   // (a label is one or the other)
 	} else for (const std::string &x : n) groups.erase(x);
 	labels = n;
+	add_fixed();
 	return save_config() ? "" : "cannot write " + dir + "/config.json";
 }
 
@@ -1095,6 +1109,10 @@ void Bundles::supersede(const BundleRec &nr)
 		if (o.h.id == nr.h.id || o.h.key != nr.h.key || o.h.src != nr.h.src || o.h.dest() != nr.h.dest()) continue;
 		if (o.h.nonce == nr.h.nonce || o.h.created > nr.h.created) continue;   // (a chunk of the same file; or newer)
 		if (o.role != "source" && o.role != "transit") continue;
+		if (o.group && nr.group && !o.final_()) {   // a group's parent: no copies for members that appear from now on
+			set_status(o, "superseded", "superseded by " + id8(nr.h.id) + ": copies already made go on; new members get the newer one");
+			continue;
+		}
 		if (o.status != "queued" && o.status != "held") continue;   // handed on already: the destination sorts it out
 		drop_copies(o);
 		set_status(o, "superseded", "superseded: a newer version (" + id8(nr.h.id) + ") replaced it before it was sent");
@@ -1107,8 +1125,7 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
                           const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops, int64_t ttl,
                           const std::map<std::string, std::string> *extra)
 {
-	const bool group = !(extra && extra->count("grp")) && !dst.empty() && dst[0] == '@' && label_view && type != "receipt" && type != "custody" &&
-	                   label_view(dst.substr(1)).group;
+	const bool group = !(extra && extra->count("grp")) && type != "receipt" && type != "custody" && is_group(dst);
 	Bundle b;
 	if (extra) b.h.extra = *extra;
 	b.h.src = me;
@@ -1148,6 +1165,7 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 		idx_[b.h.id] = r;
 		seen_[b.h.id] = b.h.expires;
 		dirty_ = true;
+		supersede(idx_[b.h.id]);   // an older parent with the same key stops making copies for new members
 		expand_group(idx_[b.h.id]);
 		id_out = b.h.id;
 		return "";
@@ -1198,39 +1216,42 @@ void Bundles::expand_group(BundleRec &p)
 void Bundles::group_status(BundleRec &p)
 {
 	const std::string g = p.h.dest();
+	// broadcast data with no receipts (bundle_no_receipt): a copy the first hop took custody of counts as handed on
+	const bool nr = bundle_no_receipt(p.h.type);
+	const std::string dw = nr ? "handed on" : "delivered";
 	int n = 0, del = 0, fail = 0, exp = 0;
 	for (auto &kv : p.members) {
 		n++;
 		auto it = idx_.find(kv.second);
 		const std::string st = it == idx_.end() ? std::string("expired") : it->second.status;
-		if (st == "delivered") del++;
+		if (st == "delivered" || (nr && st == "custody")) del++;
 		else if (st == "failed") fail++;
 		else if (st == "expired" || st == "superseded") exp++;
 	}
 	if (p.h.expires <= int64_t(now_)) {
-		if (n > 0 && del == n) set_status(p, "delivered", "delivered to every member of " + g + " (" + std::to_string(n) + ")");
-		else set_status(p, "expired", "expired: delivered to " + std::to_string(del) + " of " + std::to_string(n) + " known member(s) of " + g);
+		if (n > 0 && del == n) set_status(p, "delivered", dw + " to every member of " + g + " (" + std::to_string(n) + ")" + (nr ? ", no receipts for broadcast data" : ""));
+		else set_status(p, "expired", "expired: " + dw + " to " + std::to_string(del) + " of " + std::to_string(n) + " known member(s) of " + g);
 		drop_copies(p);
 		return;
 	}
 	if (n == 0) { set_status(p, "held", "held: no member of " + g + " known yet (waits; members that appear before " + fmt_utc(double(p.h.expires)) + " get a copy)"); return; }
-	set_status(p, "group", g + ": " + std::to_string(n) + " member(s): " + std::to_string(del) + " delivered, " + std::to_string(n - del - fail - exp) + " on the way" +
+	set_status(p, "group", g + ": " + std::to_string(n) + " member(s): " + std::to_string(del) + " " + dw + ", " + std::to_string(n - del - fail - exp) + " on the way" +
 	                           (fail ? ", " + std::to_string(fail) + " failed" : "") + (exp ? ", " + std::to_string(exp) + " expired" : "") +
 	                           " (new members get a copy until " + fmt_utc(double(p.h.expires)) + ")");
 }
 
 std::string Bundles::submit(const std::string &dst0, const std::string &type, const std::string &name, const std::string &payload, int prio,
-                            const std::string &key, std::string &id_out, int64_t ttl, bool inet_ok)
+                            const std::string &key, std::string &id_out, int64_t ttl, bool inet_ok, bool software)
 {
 	now_ = now();
 	load_config();
 	std::string err;
 	const std::string dst = bundle_norm_dest(dst0, err);
 	if (dst.empty()) return err;
-	const bool group = dst[0] == '@' && label_view && label_view(dst.substr(1)).group;
+	const bool group = is_group(dst);
 	if (for_me(dst) && !group) return dst + " is this station";
 	if (type != "msg" && type != "file" && !handlers.count(type)) return "type: msg, file or one with a handler here (" + type + ")";   // (forms: form, fill, formreq)
-	if (prio != 0 && prio != 3 && prio != 4 && prio != 5) return "class: 0, 3, 4 or 5 (the others are set by the software)";
+	if (prio != 0 && prio != 3 && prio != 4 && prio != 5 && !(software && prio >= 1 && prio <= 6)) return "class: 0, 3, 4 or 5 (the others are set by the software)";
 	if (type == "file" && (name.empty() || !safe_relpath(name))) return "a file needs a plain relative name";
 	const std::string r = refuse(int64_t(payload.size()), next_hop(dst, {me}));
 	if (!r.empty()) return r;
@@ -1278,7 +1299,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		gone();
 		auto it = idx_.find(id);
 		// the source sent it again: the receipt it never got goes again
-		if (it != idx_.end() && it->second.role == "dest" && it->second.status == "delivered" && it->second.h.src != me)
+		if (it != idx_.end() && it->second.role == "dest" && it->second.status == "delivered" && it->second.h.src != me && it->second.wants_receipt())
 			receipts_out_[it->second.h.src].push_back(Receipt{id, "delivered", "", int64_t(it->second.done)});
 		return;
 	}
@@ -1308,7 +1329,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 			idx_[id] = r;
 			set_status(idx_[id], "delivered", "a second copy of group bundle " + id8(gid) + ": delivered here already");
 			idx_[id].done = now_;
-			if (b.h.src != me) receipts_out_[b.h.src].push_back(Receipt{id, "delivered", "a copy was delivered already", int64_t(now_)});
+			if (b.h.src != me && !bundle_no_receipt(b.h.type)) receipts_out_[b.h.src].push_back(Receipt{id, "delivered", "a copy was delivered already", int64_t(now_)});
 			return;
 		}
 		if (!gid.empty()) seen_["g:" + gid] = b.h.expires;
@@ -1319,7 +1340,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	// passing through
 	auto fail = [&](const std::string &why) {
 		gone();
-		if (b.h.src != me && b.h.type != "receipt") receipts_out_[b.h.src].push_back(Receipt{id, "failed", why, int64_t(now_)});
+		if (b.h.src != me && b.h.type != "receipt" && !bundle_no_receipt(b.h.type)) receipts_out_[b.h.src].push_back(Receipt{id, "failed", why, int64_t(now_)});
 		if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " (" + b.h.src + " to " + b.h.dest() + ") from " + peer + " not forwarded: " + why) + "}");
 	};
 	if (std::find(b.h.path.begin(), b.h.path.end(), me) != b.h.path.end()) { fail("it came back to " + me + " (a loop)"); return; }
@@ -1438,7 +1459,7 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 		for (const std::string &id : ids) {
 			auto it = idx_.find(id);
 			if (it != idx_.end()) set_status(it->second, st, detail);
-			if (b.h.src != me) receipts_out_[b.h.src].push_back(Receipt{id, rst, why, int64_t(now_)});
+			if (b.h.src != me && !bundle_no_receipt(b.h.type)) receipts_out_[b.h.src].push_back(Receipt{id, rst, why, int64_t(now_)});
 		}
 		dirty_ = true;
 	};
@@ -1449,11 +1470,14 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 		latest_[k] = b.h.created;
 	}
 	const std::string ib = root + "/" + BUNDLE_INBOX + "/" + b.h.src;
-	std::string err, where;
+	std::string err, where, note;
 	auto h = handlers.find(b.h.type);
 	if (h != handlers.end() && h->second) {
+		handler_note.clear();
 		err = h->second(b, ib);
-		where = "handed to the " + b.h.type + " handler";
+		note = handler_note;
+		handler_note.clear();
+		where = "handed to the " + b.h.type + " handler" + (note.empty() ? "" : " (" + note + ")");
 	} else if (b.h.type == "msg") {
 		const std::string rel = "msg-" + stamp(double(b.h.created)) + "-" + id8(b.h.id) + ".txt";
 		if (!Folder(ib).write_atomic(rel, b.payload, std::nullopt)) err = "cannot write " + ib + "/" + rel;
@@ -1476,7 +1500,7 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 		where = BUNDLE_INBOX + std::string("/") + b.h.src + "/" + rel;
 	}
 	if (!err.empty()) { all("failed", "failed here: " + err, "failed", err + " at " + me); return; }
-	all("delivered", "delivered here: " + where, "delivered", "");
+	all("delivered", "delivered here: " + where, "delivered", note);
 	for (const std::string &id : ids) { auto it = idx_.find(id); if (it != idx_.end()) it->second.done = now_; }
 }
 
@@ -1513,7 +1537,7 @@ void Bundles::intake_to(const std::string &peer)
 				if (::stat(f.c_str(), &st) != 0) continue;
 				if (double(st.st_mtime) > now_ - 3) continue;   // still being written, perhaps: the next pass
 				const std::string sf = root + "/" + origin + BUNDLE_STATUS_EXT;
-				if (for_me(dst) && !(dst[0] == '@' && label_view && label_view(dst.substr(1)).group)) {
+				if (for_me(dst) && !is_group(dst)) {
 					const std::string to = root + "/" + BUNDLE_INBOX + "/" + me + "/" + rel;
 					Folder::mkpath(to.substr(0, to.rfind('/')));
 					if (!exists(to) && std::rename(f.c_str(), to.c_str()) == 0) put_file(sf, rel + ": " + dst + " is this station: moved to " + to + "\n");
@@ -1644,7 +1668,7 @@ void Bundles::dest_folder(const std::string &peer, const std::string &rel, const
 			std::string data;
 			bool read = false;
 			for (const std::string &dst : dsts) {
-				if (for_me(dst) && !(dst[0] == '@' && label_view && label_view(dst.substr(1)).group)) continue;
+				if (for_me(dst) && !is_group(dst)) continue;
 				const std::string k = peer + "/" + frel + "|" + dst;
 				auto it = dest_done_.find(k);
 				if (it != dest_done_.end() && it->second == h) continue;

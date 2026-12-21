@@ -908,6 +908,7 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 				    (o.q < 0) == (l.q < 0) && std::fabs(o.q - l.q) < 0.25)
 					l = o;
 	b.services = services;
+	for (const std::string &x : fixed_services) if (std::find(b.services.begin(), b.services.end(), x) == b.services.end()) b.services.push_back(x);
 	struct statvfs sv;
 	if (::statvfs(root.c_str(), &sv) == 0) {
 		const double mb = double(sv.f_bavail) * double(sv.f_frsize) / 1e6;

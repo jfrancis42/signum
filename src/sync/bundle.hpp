@@ -117,6 +117,10 @@ std::string json_value_text(const jsonm::Value &v);   // a parsed value back to 
 // A JSON string that keeps every byte (0x80-0xFF as they are, not \u00XX): the header, the index, requests.
 std::string json_quote_bytes(const std::string &s);
 
+// Types that never ask for a receipt: broadcast data a newer copy replaces (the space-weather bulletin, "wx"). Custody
+// still works hop by hop; the source does not wait for, or resend on, a missing receipt, and no member sends one.
+inline bool bundle_no_receipt(const std::string &type) { return type == "wx"; }
+
 // What this station knows about one bundle.
 struct BundleRec {
 	BundleHeader h;                       // as held here (the path includes this station)
@@ -146,7 +150,7 @@ struct BundleRec {
 
 	bool final_() const { return status == "delivered" || status == "expired" || status == "failed" || status == "superseded" || status == "dropped" ||
 		                         (status == "custody" && !stored); }
-	bool wants_receipt() const { return h.type != "receipt" && h.type != "custody"; }
+	bool wants_receipt() const { return h.type != "receipt" && h.type != "custody" && !bundle_no_receipt(h.type); }
 	std::string json() const;             // for the GUI / API
 };
 
@@ -172,14 +176,20 @@ public:
 	// Pluggable choice among an anycast label's holders: returns the NEXT HOP toward the chosen holder ("" = none now).
 	// Unset: the router picks the holder with the earliest expected delivery (route.hpp).
 	std::function<std::string(const std::string &label, const LabelView &lv, const std::vector<std::string> &path)> anycast_fn;
-	// Delivery hooks per type (mail, forms later). Return "" when delivered, else why not (the bundle fails).
+	// Delivery hooks per type (forms, mail, wx). Return "" when delivered, else why not (the bundle fails). A handler
+	// may set handler_note: it goes with the delivered receipt ("delivered at G ... (sent to the internet ...)").
 	std::map<std::string, std::function<std::string(const Bundle &, const std::string &inbox_dir)>> handlers;
+	std::string handler_note;
 	std::function<double()> clock;        // UTC seconds (tests set it); unset: time(nullptr)
 
 	// config.json: {"routes":{"CALL":"HOP","@label":"HOP","*":"HOP"},"labels":["HQ"],"expected_s":21600,"hop_limit":8}
 	std::map<std::string, std::string> routes;
 	std::set<std::string> labels;         // labels this station holds (upper case, without @): anycast
 	std::set<std::string> groups;         // group labels this station is a member of (every member gets a copy)
+	// Labels this station's services hold (gateway.hpp: @INTERNET, @SPACEWX) while they run: always held, never
+	// written to config.json (a station whose gateway is switched off must not keep the label)
+	std::set<std::string> fixed_labels, fixed_groups;
+	void add_fixed();                     // the fixed ones into labels / groups (load_config does it too)
 	double expected_s = 6 * 3600;         // with no router estimate: no custody / receipt by twice this: send again
 	double resend_min_s = 600;            // with the router's estimate: the wait is twice its expected time, at least this
 	double resend_max_s = 7 * 86400;      // and at most this (doubled again at each resend of the same bundle, up to 16x)
@@ -195,8 +205,9 @@ public:
 
 	// A bundle from the API: a message (type msg) or a file. id_out: the first bundle's id. "" = ok, else why not.
 	// inet_ok: the sender allows the internet even with no RF path (API only; the user never picks a transport)
+	// software: the station's own services may use the classes people may not (1, 2, 6)
 	std::string submit(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
-	                   const std::string &key, std::string &id_out, int64_t ttl = 0, bool inet_ok = false);   // ttl: the lifetime in s (0: by class)
+	                   const std::string &key, std::string &id_out, int64_t ttl = 0, bool inet_ok = false, bool software = false);   // ttl: the lifetime in s (0: by class)
 
 	std::string list_json() const;        // {"bundles":[...],"routes":{...},"labels":[...],"me":..}
 	std::string config_json() const;
@@ -244,6 +255,7 @@ private:
 	std::string new_out_name(const BundleRec &r, const std::string &hop) const;
 	std::string out_path(const BundleRec &r) const { return out_dir(r.hop, me) + "/" + out_name(r); }
 	bool for_me(const std::string &d) const;
+	bool is_group(const std::string &d) const;   // "@X": a group label (this station is a member, or the map says so)
 	void set_status(BundleRec &r, const std::string &st, const std::string &detail);
 
 	void load_config();

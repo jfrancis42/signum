@@ -1047,6 +1047,10 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
   </div>
 
   <div class="pane" id="p-sound">
+    <div class="crow" title="space weather from a station with internet (--gw-spacewx), signed with its node key (docs/md/gateways.md)">
+      <span class="saved" id="wxline">space weather: none received</span>
+      <label class="chk" style="margin-top:0" title="join @SPACEWX: the gateways' bulletins (about 120 bytes, every 2.5 h or on a change) come to this station"><input type="checkbox" id="wxsub"> receive space weather</label>
+    </div>
     <div class="crow">
       <span class="saved" id="mypos">this station: no position</span>
       <label class="saved" title="what our soundings carry of our position">sent precision
@@ -1899,6 +1903,7 @@ function syncMsg(m) {
     if (d.syncing && !syncStart) syncStart = Date.now();
     if (!d.syncing) { syncStart = 0; if (!syncFilesList.length) $("#syncfiles").innerHTML = ""; }
   } else if (m.event === "folders") syncRenderPeers(d);
+  else if (m.event === "spacewx") wxShow(d);
   else if (m.event === "plan") {
     syncFilesList = (d.files || []).map(f => ({...f, status: "queued"}));
     syncRate = 0; syncRenderFiles();
@@ -2363,7 +2368,17 @@ $("#myfixedbtn").onclick = () => schReq({type: "position_set", key: "fixed", val
 $("#myfixedclr").onclick = () => { $("#myfixed").value = ""; schReq({type: "position_set", key: "fixed", value: "none"}); };
 $("#mygpsdbtn").onclick = () => schReq({type: "position_set", key: "gps", value: $("#mygpsd").value.trim() || "off"});
 $("#lqasel").onchange = () => quiet({type: "lqa_get", station: $("#lqasel").value});
-const soundReq = () => { quiet({type: "node_list"}); quiet({type: "station_list"}); quiet({type: "lqa_get", station: $("#lqasel").value || ""}); quiet({type: "keys_get"}); };
+// space weather (docs/md/gateways.md): the newest bulletin this station holds, and whether it receives them
+function wxShow(d) {
+  if (d.subscribed !== undefined) $("#wxsub").checked = !!d.subscribed;
+  const b = d.bulletin;
+  if (!b) { if (d.event === "current") $("#wxline").textContent = "space weather: none received" + (d.gateway ? " (this station publishes it: waiting for SWPC)" : ""); return; }
+  const age = Math.max(0, Math.round((Date.now() / 1000 - b.t) / 60));
+  $("#wxline").textContent = "space weather: " + b.text + " — " + (age < 90 ? age + " min" : Math.round(age / 60) + " h") + " old, from " + (b.src || "?") + (b.verified ? "" : " (signature not checked: " + (b.sig_note || "no node record") + ")");
+  $("#wxline").title = (b.alerts || []).map(a => a.text + " (" + a.age_min + " min ago)").join("\n") || "no alerts in the last 24 h";
+}
+$("#wxsub").onchange = () => send({type: "spacewx_subscribe", on: $("#wxsub").checked});
+const soundReq = () => { quiet({type: "spacewx_get"}); quiet({type: "node_list"}); quiet({type: "station_list"}); quiet({type: "lqa_get", station: $("#lqasel").value || ""}); quiet({type: "keys_get"}); };
 // signed soundings (docs/md/sounding.md "Signed soundings"): our chains, the stations' keys, each station's verdict
 let sndKeys = {};
 const sndSig = call => ((sndStations.sig || {})[call] || {}).v || "";

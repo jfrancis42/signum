@@ -68,6 +68,9 @@ struct Options {
 	std::string sched_rig;             // --sched-rig HOST:PORT
 	int sched_presence = 10;           // --sched-presence MIN
 	bool sound_sign = false;           // --sound-sign on|off (docs/md/sounding.md "Signed soundings")
+	// gateway services (docs/md/gateways.md)
+	std::string gw_spacewx;            // --gw-spacewx on|off|URL: publish SWPC space weather ("" / off: no)
+	std::string gw_mail;               // --gw-mail FILE: the mail gateway's settings ("" = no)
 } opt;
 transport::Station g_transports;   // the transports under sync (its options are read before the front end starts)
 
@@ -287,6 +290,20 @@ public:
 					jsonm::Value v;
 					if (jsonm::parse(json, v))
 						signum::app_event("route", {v.str("event"), v.str("dst"), v.str("detail")}, "{\"type\":\"route\",\"t\":" + t + "," + json.substr(1));
+				} else if (kind == "mail") {
+					// mail (docs/md/gateways.md): received here, sent to the internet, refused, bounced, ...: --on-event / MQTT
+					// `mail <event> <src> <dst> <subject>`, and the station log
+					jsonm::Value v;
+					if (jsonm::parse(json, v))
+						signum::app_event("mail", {v.str("event"), v.str("src"), v.str("dst").empty() ? v.str("to") : v.str("dst"), v.str("subject")},
+						                  "{\"type\":\"mail\",\"t\":" + t + "," + json.substr(1));
+				} else if (kind == "spacewx") {
+					// a space-weather bulletin published or received: --on-event / MQTT `spacewx <event> <source> <text>`
+					jsonm::Value v;
+					if (jsonm::parse(json, v) && v.str("event") != "current" && v.str("event") != "older") {
+						const jsonm::Value *b = v.get("bulletin");
+						signum::app_event("spacewx", {v.str("event"), b ? b->str("src") : "", b ? b->str("text") : ""}, "{\"type\":\"spacewx\",\"t\":" + t + "," + json.substr(1));
+					}
 				} else if (kind == "ended") {
 					jsonm::Value v;
 					if (jsonm::parse(json, v) && !v.str("not_sent").empty())
@@ -301,6 +318,13 @@ public:
 			const std::string terr = g_transports.start(c, (xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "");
 			if (!terr.empty()) { err = terr; return false; }
 			sync_.hub = &g_transports.hub;
+			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
+				sync_.gw.spacewx = true;
+				if (opt.gw_spacewx != "on") sync_.gw.swpc = opt.gw_spacewx;
+				if (const char *fs = SIGNUM_KNOB("SIGNUM_TEST_SPACEWX_FETCH_S"); fs && std::atof(fs) > 0) sync_.gw.fetch_s = std::atof(fs);
+				if (const char *ps = SIGNUM_KNOB("SIGNUM_TEST_SPACEWX_REPUBLISH_S"); ps && std::atof(ps) > 0) { sync_.gw.republish_s = std::atof(ps); sync_.gw.change_s = std::atof(ps); }
+			}
+			sync_.gw.mail = opt.gw_mail;
 			std::string serr;
 			sync_.start(c, serr);
 			if (opt.sync_listen) sync_.set_listen(true);
@@ -925,6 +949,23 @@ private:
 			result("");
 			return;
 		}
+		// gateways (docs/md/gateways.md): answers come as sync events "spacewx", "mail_result", "gateway" (text passed on byte
+		// for byte: UTF-8)
+		if (type == "spacewx_get") { sync_.gateway("{\"op\":\"spacewx\"}"); result(""); return; }
+		if (type == "spacewx_subscribe") { sync_.gateway(std::string("{\"op\":\"subscribe\",\"on\":") + (v.get("on") && v.get("on")->b ? "true" : "false") + "}"); result(""); return; }
+		if (type == "gateway_status") { sync_.gateway("{\"op\":\"status\"}"); result(""); return; }
+		if (type == "mail_send") {
+			jsonm::Value w = v;
+			jsonm::Value op;
+			op.kind = jsonm::Value::STR;
+			op.s = "mail_send";
+			w.o["op"] = op;
+			w.o.erase("type");
+			w.o.erase("id");
+			sync_.gateway(hfsync::json_value_text(w));
+			result("");
+			return;
+		}
 		// routing (docs/md/routing.md): answers come as sync events "route_table", "route_partitions", "route_explain"
 		if (type == "route_table") { sync_.route("{\"op\":\"table\"}"); result(""); return; }
 		if (type == "route_partitions") { sync_.route("{\"op\":\"partitions\"}"); result(""); return; }
@@ -1172,6 +1213,25 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sync-dir") { arg_value(i, argc, argv, opt.sync_dir); return true; }
+	if (a == "--gw-spacewx") {
+		arg_value(i, argc, argv, opt.gw_spacewx);
+		const std::string &g = opt.gw_spacewx;
+		if (g != "on" && g != "off" && g.compare(0, 7, "http://") != 0 && g.compare(0, 8, "https://") != 0) {
+			std::fprintf(stderr, "--gw-spacewx: on, off, or the URL SWPC's files are under (default https://services.swpc.noaa.gov)\n");
+			std::exit(2);
+		}
+		while (opt.gw_spacewx.size() > 8 && opt.gw_spacewx.back() == '/') opt.gw_spacewx.pop_back();
+		return true;
+	}
+	if (a == "--gw-mail") {
+		arg_value(i, argc, argv, opt.gw_mail);
+		if (opt.gw_mail == "off") opt.gw_mail.clear();
+		else {
+			const hfsync::MailGwConfig mc = hfsync::MailGwConfig::load(opt.gw_mail);
+			if (!mc.err.empty()) { std::fprintf(stderr, "--gw-mail: %s\n", mc.err.c_str()); std::exit(2); }
+		}
+		return true;
+	}
 	if (a == "--rules") {
 		std::string v; arg_value(i, argc, argv, v);
 		if (v != "us" && v != "none") { std::fprintf(stderr, "--rules: us or none\n"); std::exit(2); }
@@ -1228,7 +1288,12 @@ void frontend_usage(FILE *f)
 	             "  --sched-rig HOST:PORT   the rigctld the scheduler changes frequency through (default: --rig-freq's,\n"
 	             "                          else the PTT's rig: or --own-rigctld's)\n"
 	             "  --sched-presence MIN    how long the operator's presence confirmation lasts (default 10)\n"
-	             "  --sound-sign on|off     sign our soundings (keys go to peers through sync; default off)\n");
+	             "  --sound-sign on|off     sign our soundings (keys go to peers through sync; default off)\n"
+	             "Gateway services (docs/md/gateways.md; off by default):\n"
+	             "  --gw-spacewx on|off|URL publish NOAA SWPC space weather (solar flux, Kp, A, X-rays, alerts) to @SPACEWX as a\n"
+	             "                          signed bulletin (fetched at most every 15 minutes; URL: a mirror of SWPC's files)\n"
+	             "  --gw-mail FILE|off      be a mail gateway: @INTERNET mail out by SMTP, a Maildir's CALL@domain mail in;\n"
+	             "                          FILE: the settings (JSON: domain, smtp, allow, maildir, ...)\n");
 	transport::Station::usage(f);
 }
 

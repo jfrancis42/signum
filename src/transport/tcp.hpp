@@ -12,7 +12,8 @@
 //   'P' preamble, in clear, each side sends one at once: "SGNT" VERSION(1)=1 MODE(1)='I'|'V' FLAGS(1) [rf-ip: LEN(1) CALL]
 //       (bit 0: this side can do the hybrid post-quantum handshake; bit 1: it asks for signed records (rf-ip);
 //        bit 2: a relay's control channel (relay.hpp): both ends must set it, so a relay port and a station's own
-//        port never answer each other's handshake)
+//        port never answer each other's handshake; bit 3: a training station (docs/md/training.md): the preamble
+//        then ends with LEN(1) NETWORK, and the prologue below has "\ntraining:" NETWORK after its first line)
 //   'H' the Noise XX handshake (Noise_XX_25519_AESGCM_SHA256, or Noise_XXhfs_25519+MLKEM768_... when both ends set
 //       bit 0), prologue "Signum transport v1" + the initiator's preamble body + the responder's: a changed mode,
 //       flag or call sign fails the handshake. internet: message 2's payload is the responder's call sign, message
@@ -100,6 +101,9 @@ private:
 	TrustCfg *trust_;
 	bool sign_want_;
 	bool relay_ctl_;
+	// The training network this end is in ("" = real; training.hpp): sent in the preamble (flag bit 3) and mixed into
+	// the prologue, so a real and a training station, or two training networks, never complete a handshake
+	std::string net_ = training::net();
 	St st_ = PRE;
 	std::string in_, my_pre_;
 	sc::Handshake hs_;

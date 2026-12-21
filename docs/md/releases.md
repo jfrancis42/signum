@@ -7,6 +7,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Training mode ([training.md](training.md)).** `--training NAME` (or Configure → Training, confirmed by typing
+  `TRAINING`, and back by typing `REAL`; Signum restarts with status 75) makes the station a node of a separate
+  training network with no radio at all: the audio loop is never entered and every radio layer refuses by itself.
+  Its keys, folders and settings live apart (the real station is untouched); its TCP handshake, bundles (tag 8,
+  signed) and node records (signed `net`) carry the network, and real stations and other networks refuse them, and
+  the other way round. Links are TCP shown as simulated HF, VHF packet or VARA FM (`sim-*` address-book kinds,
+  `hours=`, `fail=`) shaped to their speed, set-up and latency at a speed dial (`instant`, `fast` 20x, `real`);
+  routing and ETAs see them as RF. A striped TRAINING banner and purple scheme in the GUI, TRAINING on delivered
+  messages, form CSVs and print; the API reports it. Nodes sync by themselves. `signum-training` starts a class
+  network on one computer (topologies or a scenario file with positions, labels, links, forms, messages) and
+  gives the instructor's controls: a node dark, a link down.
+
 - **Signed bundles ([bundles.md](bundles.md#signatures)).** Every bundle is signed by its source's node key
   (Ed25519, 67 bytes: a form report's bundle file 85 -> 152 bytes, one report end to end 555 -> 690 bytes on the
   air) over its unchanging fields and payload, never re-signed in transit. The destination refuses a bad signature

@@ -42,6 +42,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
+#include "../training.hpp"   // (the no-radio guard: never opened in training)
 
 #include "rigctl.hpp"                   // tcp_connect (the rig kind)
 #include "../util/serial_safe.hpp"
@@ -116,6 +117,7 @@ public:
 	~Ptt() { close(); }
 	bool open(const PttSpec &s, double max_key_s)
 	{
+		if (signum::training::no_radio("the PTT")) return false;   // (training.hpp: never in training)
 		spec_ = s; max_key_ = max_key_s;
 		if (s.kind == PttKind::RIG) {                    // rigctld: connect (it may still be starting: retry ~5 s)
 			for (int i = 0; i < 25 && fd_ < 0; i++) { fd_ = tcp_connect(s.rig_host.empty() ? "127.0.0.1" : s.rig_host, s.rig_port ? s.rig_port : 4532, 200); if (fd_ < 0) ::usleep(200000); }

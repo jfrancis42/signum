@@ -25,6 +25,7 @@
 #include "session.hpp"
 #include "../knobs.hpp"
 #include "../tnc_core.hpp"
+#include "../transport/sim.hpp"
 #include "../transport/transport.hpp"
 #include "../util/json_mini.hpp"
 
@@ -35,6 +36,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -178,8 +180,15 @@ private:
 		if (!bundles_ || bundles_->me != c) {
 			gw_.reset();   // (it holds the old bundle layer)
 			bundles_.reset(new hfsync::Bundles(root, c));
+			bundles_->net = training::net();   // (training: every bundle and record carries the network: training.md)
 			bundles_->emit = [this](const std::string &kind, const std::string &json) { event(kind == "message" ? "bundle_message" : kind, json); };
 			nodes_.reset(new hfsync::Nodes(root, c, node_key));
+			nodes_->net = training::net();
+			if (training::on()) {   // the network's clocks at the speed dial too: a new record (a new link) at most every 30 s at fast
+				const double k = training::mode().factor > 0 ? training::mode().factor : 120;
+				nodes_->min_interval_s = std::min(nodes_->min_interval_s, 600 / k);
+				bundles_->resend_min_s = std::min(bundles_->resend_min_s, 600 / k);
+			}
 			nodes_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
 			nodes_->pos = node_pos_;
 			nodes_->stats_path = links.stats_path;
@@ -344,9 +353,13 @@ private:
 			else if (jsonm::parse(j, e) && !e.str("error").empty()) err = e.str("error");
 			else event("form_results", v.str("tag").empty() ? j : "{\"tag\":" + hfsync::json_quote_bytes(v.str("tag")) + "," + j.substr(1));   // (tag: the caller's, echoed)
 		} else if (op == "csv") {
-			const std::string c = forms_->csv(fname);
+			std::string c = forms_->csv(fname);
 			if (c.empty()) err = "no form " + fname + " in the library";
-			else event("form_csv", "{\"form\":" + jsonm::quote(fname) + ",\"text\":" + hfsync::json_quote_bytes(c) + "}");
+			else {
+				// an export from a training network says so on its first line (docs/md/training.md)
+				if (!bundles_->net.empty()) c = "TRAINING (network " + bundles_->net + "): not real traffic\r\n" + c;
+				event("form_csv", "{\"form\":" + jsonm::quote(fname) + ",\"text\":" + hfsync::json_quote_bytes(c) + ",\"training\":" + jsonm::quote(bundles_->net) + "}");
+			}
 		} else err = "unknown form request " + op;
 		if (!query || !err.empty())
 			event("form_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + hfsync::json_quote_bytes(err) + extra + ",\"request\":" + (parsed ? req : std::string("null")) + "}");
@@ -733,9 +746,68 @@ public:
 		}
 		if (w_.try_put(stage_, wake_)) wake_ = false;
 		maybe_post_state();
+		if (training::on()) training_tick(now);
 	}
 
 	void stop() { w_.stop(); }
+
+	// Training mode (docs/md/training.md): the network moves traffic by itself, as a station with a schedule would.
+	// Each neighbour in the address book is called when something is queued for it (within seconds), and otherwise
+	// every poll interval (15 minutes at real speed, divided by the speed dial; 20 s at instant), so what others
+	// hold for this station comes in too. A call that fails waits a little (a random back-off: two stations that
+	// call each other at once both fail, and must not do it again in step).
+	double training_poll_s() const
+	{
+		const double f = training::mode().factor;
+		return f > 0 ? std::max(20.0, 900.0 / f) : 20.0;
+	}
+	std::string training_json() const
+	{
+		std::string j = "[";
+		bool first = true;
+		const double now = hfsync::now_s();
+		for (const auto &kv : tr_next_) { j += (first ? "" : ",") + std::string("{\"peer\":") + jsonm::quote(kv.first) + ",\"next_s\":" + std::to_string(int(std::max(0.0, kv.second - now))) + "}"; first = false; }
+		return j + "]";
+	}
+
+private:
+	std::map<std::string, double> tr_next_;   // peer -> the next poll (now_s)
+	std::map<std::string, double> tr_called_; // peer -> the last automatic call
+	double tr_look_ = 0;
+	unsigned tr_rand_ = 0;
+	void training_tick(double now)
+	{
+		if (!hub || now < tr_look_) return;
+		tr_look_ = now + 2;
+		if (!tr_rand_) tr_rand_ = unsigned(std::hash<std::string>()(core_->mycall())) | 1u;
+		auto jitter = [this](double lo, double hi) { tr_rand_ = tr_rand_ * 1103515245u + 12345u; return lo + (hi - lo) * double((tr_rand_ >> 8) & 0xFFFF) / 65535.0; };
+		std::set<std::string> peers;
+		for (const auto &a : hub->book.entries) peers.insert(a.call);
+		for (const std::string &p : peers) if (!tr_next_.count(p)) tr_next_[p] = now + jitter(3, 3 + training_poll_s() / 2);
+		for (auto it = tr_next_.begin(); it != tr_next_.end();) it = peers.count(it->first) ? std::next(it) : tr_next_.erase(it);
+		if (active_ || cur_ || !want_call_.empty() || !listen_) return;
+		for (auto &a : hub->adapters) if (auto *s = dynamic_cast<transport::SimAdapter *>(a.get())) if (s->dark) return;   // (the instructor's "dark")
+		const std::string me = up(core_->mycall());
+		std::string pick;
+		for (auto &kv : tr_next_) {
+			// queued for it: soon (a short random wait, so the two ends of a busy link do not always call at once)
+			bool queued = false;
+			if (DIR *d = ::opendir((root + "/" + kv.first + "/.signum/out/" + me).c_str())) {
+				for (dirent *e; (e = ::readdir(d));) if (e->d_name[0] != '.') { queued = true; break; }
+				::closedir(d);
+			}
+			const double earliest = tr_called_.count(kv.first) ? tr_called_[kv.first] + std::max(10.0, training_poll_s() / 4) : 0;
+			if (queued && kv.second > now + 8) kv.second = std::max(now + jitter(1, 8), earliest);
+			if (kv.second <= now && (pick.empty() || kv.second < tr_next_[pick])) pick = kv.first;
+		}
+		if (pick.empty()) return;
+		const std::string why = call(pick);
+		tr_called_[pick] = now;
+		tr_next_[pick] = now + (why.empty() ? training_poll_s() * jitter(0.8, 1.2) : jitter(5, 15));
+		if (!why.empty()) emit("info", "{\"text\":" + jsonm::quote("TRAINING: the automatic sync with " + pick + " did not start: " + why) + "}");
+	}
+
+public:
 
 	// ---- driven by the GUI / WebSocket ----
 

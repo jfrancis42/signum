@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+# signum-training: many training nodes on one computer (docs/md/training.md).
+#
+# Starts N Signum training nodes on localhost, each with its own GUI port, its own training directory and keys,
+# the neighbours' keys already stored, connected in a topology (chain, star, ring, mesh) or as a scenario file
+# says, every link a simulated transport (HF, VHF packet, VARA FM) at the speed dial's speed. Nothing here opens a
+# radio: every node runs with --training, which never does.
+#
+#   signum-training start  --dir D [--nodes 4] [--base-port 8800] [--name class] [--speed fast]
+#                          [--topology chain|star|ring|mesh] [--kind sim-hf] [--scenario FILE] [--bin signum]
+#   signum-training status --dir D
+#   signum-training dark   --dir D CALL [on|off]          the instructor: a node goes dark (no calls in or out)
+#   signum-training link   --dir D CALL1 CALL2 [down|up]  the instructor: one link fails, or comes back
+#   signum-training send   --dir D FROM TO TEXT           a message from one node to another (TO: a call or @label)
+#   signum-training stop   --dir D
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+import argparse, base64, json, os, shutil, signal, socket, struct, subprocess, sys, time
+
+KINDS = ("sim-hf", "sim-vhf", "sim-vara-fm")
+
+
+# ---- a minimal WebSocket client (stdlib only) ----
+class WS:
+    def __init__(self, port, timeout=10):
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall((f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            d = self.s.recv(4096)
+            if not d:
+                raise OSError("no WebSocket handshake")
+            buf += d
+        head, self.buf = buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise OSError("WebSocket refused: " + head.split(b"\r\n")[0].decode(errors="replace"))
+        self.id = 0
+
+    def send(self, obj):
+        self.id += 1
+        obj = dict(obj, id=self.id)
+        data = json.dumps(obj).encode()
+        mask = os.urandom(4)
+        n = len(data)
+        hdr = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536 else bytes([0x80 | 127]) + struct.pack(">Q", n))
+        self.s.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+        return self.id
+
+    def _need(self, n):
+        while len(self.buf) < n:
+            d = self.s.recv(65536)
+            if not d:
+                raise OSError("WebSocket closed")
+            self.buf += d
+
+    def recv(self, timeout):
+        """The next JSON message, or None after timeout seconds."""
+        self.s.settimeout(timeout)
+        try:
+            while True:
+                self._need(2)
+                op, n = self.buf[0] & 0x0F, self.buf[1] & 0x7F
+                off = 2
+                if n == 126:
+                    self._need(4); n = struct.unpack(">H", self.buf[2:4])[0]; off = 4
+                elif n == 127:
+                    self._need(10); n = struct.unpack(">Q", self.buf[2:10])[0]; off = 10
+                self._need(off + n)
+                payload, self.buf = self.buf[off:off + n], self.buf[off + n:]
+                if op == 1:
+                    try:
+                        return json.loads(payload)
+                    except ValueError:
+                        continue
+                if op == 8:
+                    raise OSError("WebSocket closed")
+        except socket.timeout:
+            return None
+
+    def ask(self, obj, pred, timeout=15):
+        """Send obj; the first message pred(m) accepts (None on timeout)."""
+        self.send(obj)
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            m = self.recv(max(0.1, timeout - (time.time() - t0)))
+            if m is not None and pred(m):
+                return m
+        return None
+
+    def close(self):
+        try:
+            self.s.close()
+        except OSError:
+            pass
+
+
+def connect(port, wait=30):
+    t0 = time.time()
+    while True:
+        try:
+            return WS(port)
+        except OSError:
+            if time.time() - t0 > wait:
+                raise
+            time.sleep(0.2)
+
+
+# ---- the network ----
+def topology(calls, kind):
+    n = len(calls)
+    t = args.topology
+    pairs = []
+    if t == "chain":
+        pairs = [(calls[i], calls[i + 1]) for i in range(n - 1)]
+    elif t == "ring":
+        pairs = [(calls[i], calls[(i + 1) % n]) for i in range(n)] if n > 2 else [(calls[0], calls[1])] if n == 2 else []
+    elif t == "star":
+        pairs = [(calls[0], c) for c in calls[1:]]
+    elif t == "mesh":
+        pairs = [(calls[i], calls[j]) for i in range(n) for j in range(i + 1, n)]
+    else:
+        sys.exit(f"--topology {t}: chain, star, ring or mesh")
+    return [{"a": a, "b": b, "kind": kind} for a, b in pairs]
+
+
+def state_path(d):
+    return os.path.join(d, "training.json")
+
+
+def load_state(d):
+    try:
+        return json.load(open(state_path(d)))
+    except (OSError, ValueError):
+        sys.exit(f"no training network in {d} (signum-training start --dir {d})")
+
+
+def find_bin(b):
+    if b:
+        return b
+    here = os.path.dirname(os.path.abspath(__file__))
+    for c in (os.path.join(here, "build", "signum"), shutil.which("signum") or ""):
+        if c and os.access(c, os.X_OK):
+            return c
+    sys.exit("no signum binary found: --bin PATH")
+
+
+def start():
+    d = os.path.abspath(args.dir)
+    if os.path.exists(state_path(d)):
+        st = json.load(open(state_path(d)))
+        if any(alive(n["pid"]) for n in st["nodes"]):
+            sys.exit(f"a training network already runs from {d} (signum-training stop --dir {d})")
+    sc = json.load(open(args.scenario)) if args.scenario else {}
+    name = sc.get("name", args.name)
+    speed = sc.get("speed", args.speed)
+    if sc.get("nodes"):
+        nodes = [dict(x) for x in sc["nodes"]]
+    else:
+        nodes = [{"call": f"TRN{i + 1}"} for i in range(args.nodes)]
+        nodes[0]["labels"] = ["HQ"]
+    calls = [x["call"].upper() for x in nodes]
+    for x, c in zip(nodes, calls):
+        x["call"] = c
+    links = sc.get("links") or topology(calls, args.kind)
+    for l in links:
+        l["a"], l["b"] = l["a"].upper(), l["b"].upper()
+        l.setdefault("kind", args.kind)
+        if l["kind"] not in KINDS:
+            sys.exit(f"link {l['a']}-{l['b']}: kind {l['kind']}: one of {', '.join(KINDS)}")
+        if l["a"] not in calls or l["b"] not in calls:
+            sys.exit(f"link {l['a']}-{l['b']}: not a node of the scenario")
+    os.makedirs(d, exist_ok=True)
+    binp = find_bin(args.bin)
+    for i, x in enumerate(nodes):
+        c = x["call"]
+        x["gui"] = args.base_port + i
+        x["tcp"] = args.base_port + 100 + i
+        x["dir"] = os.path.join(d, c)
+        cfg = os.path.join(x["dir"], "config", "signum")
+        sync = os.path.join(x["dir"], "state", "signum", "sync")
+        os.makedirs(cfg, exist_ok=True)
+        os.makedirs(os.path.join(sync, ".hf-sync", "bundles"), exist_ok=True)
+    by = {x["call"]: x for x in nodes}
+    for x in nodes:
+        c = x["call"]
+        lines = ["# written by signum-training: this node's simulated links (CALL KIND ADDR [hours=H-H] [fail=P])"]
+        for l in links:
+            if c not in (l["a"], l["b"]):
+                continue
+            peer = l["b"] if l["a"] == c else l["a"]
+            opts = ""
+            if l.get("hours"):
+                opts += " hours=" + l["hours"]
+            if l.get("fail"):
+                opts += f" fail={float(l['fail']):.2f}"
+            lines.append(f"{peer} {l['kind']} 127.0.0.1:{by[peer]['tcp']}{opts}")
+            os.makedirs(os.path.join(x["dir"], "state", "signum", "sync", peer), exist_ok=True)
+        open(os.path.join(x["dir"], "config", "signum", "address-book"), "w").write("\n".join(lines) + "\n")
+    procs = []
+    for x in nodes:
+        cmd = [binp, "--training", name, "--training-dir", x["dir"], "--training-speed", speed, "--no-config",
+               "--call", x["call"], "--ws", f"127.0.0.1:{x['gui']}", "--tcp-listen", f"internet:127.0.0.1:{x['tcp']}",
+               "--relay-use", "off", "--tcp-public", "none", "--sync-listen", "on", "--chat-listen", "off"] + x.get("args", [])
+        logf = open(os.path.join(x["dir"], "signum.log"), "w")
+        p = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        x["pid"] = p.pid
+        procs.append(p)
+    st = {"name": name, "speed": speed, "dir": d, "bin": binp, "nodes": nodes, "links": links}
+    json.dump(st, open(state_path(d), "w"), indent=1)
+    # the keys: each node's transport key stored at its neighbours (as if exchanged in person)
+    ws, blocks = {}, {}
+    for x in nodes:
+        ws[x["call"]] = connect(x["gui"])
+        m = ws[x["call"]].ask({"type": "transport_key"}, lambda m: m.get("type") == "transport" and "block" in m)
+        if not m:
+            sys.exit(f"{x['call']}: no transport key (see {x['dir']}/signum.log)")
+        blocks[x["call"]] = m["block"]
+    for l in links:
+        for a, b in ((l["a"], l["b"]), (l["b"], l["a"])):
+            ws[a].ask({"type": "transport_import", "text": blocks[b]}, lambda m: m.get("type") == "transport")
+    for x in nodes:
+        w = ws[x["call"]]
+        w.send({"type": "transport_reload"})
+        if x.get("labels"):
+            w.send({"type": "bundle_labels", "labels": x["labels"]})
+        if x.get("pos"):
+            w.send({"type": "position_set", "key": "fixed", "value": x["pos"]})
+            w.send({"type": "position_set", "key": "precision", "value": x.get("precision", "ll2")})
+    time.sleep(1)
+    for f in sc.get("forms", []):
+        w = ws[f["from"].upper()]
+        form = f.get("form") or json.load(open(os.path.join(os.path.dirname(os.path.abspath(args.scenario)), f["file"])))
+        w.send({"type": "subscribe", "streams": ["sync"]})
+        m = w.ask({"type": "form_save", "text": json.dumps(form)}, lambda m: m.get("type") == "sync" and m.get("event") == "form_result")
+        print(f"form {form.get('name')} at {f['from']}: {(m or {}).get('data', {}).get('ok')}")
+        for to in f.get("to", []):
+            m = w.ask({"type": "form_send", "name": form["name"], "dst": to}, lambda m: m.get("type") == "sync" and m.get("event") == "form_result")
+            print(f"  sent to {to}: {(m or {}).get('data', {}).get('ok')}")
+    for msg in sc.get("messages", []):
+        ws[msg["from"].upper()].send({"type": "bundle_send", "dst": msg["to"], "text": msg["text"]})
+        print(f"message {msg['from']} -> {msg['to']} queued")
+    for w in ws.values():
+        w.close()
+    print(f"TRAINING network {name}: {len(nodes)} nodes, speed {speed}, {len(links)} links; state in {state_path(d)}")
+    for x in nodes:
+        nb = [(l["b"] if l["a"] == x["call"] else l["a"]) + "/" + l["kind"] for l in links if x["call"] in (l["a"], l["b"])]
+        print(f"  {x['call']:8} GUI http://127.0.0.1:{x['gui']}/  pid {x['pid']}  links: {', '.join(nb)}")
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def node(st, call):
+    for x in st["nodes"]:
+        if x["call"] == call.upper():
+            return x
+    sys.exit(f"{call}: not a node of this training network")
+
+
+def ask_node(x, obj, pred, timeout=10):
+    w = connect(x["gui"], 5)
+    try:
+        return w.ask(obj, pred, timeout)
+    finally:
+        w.close()
+
+
+def status():
+    st = load_state(args.dir)
+    print(f"TRAINING network {st['name']}, speed {st['speed']}")
+    for x in st["nodes"]:
+        if not alive(x["pid"]):
+            print(f"  {x['call']:8} not running")
+            continue
+        m = ask_node(x, {"type": "training_state"}, lambda m: m.get("type") == "training") or {}
+        t = m.get("training", {})
+        print(f"  {x['call']:8} GUI :{x['gui']}  {'DARK' if t.get('dark') else 'up'}" + (f"  links down: {', '.join(t['down'])}" if t.get("down") else ""))
+
+
+def dark():
+    st = load_state(args.dir)
+    on = args.state != "off"
+    m = ask_node(node(st, args.call), {"type": "training_dark", "on": on}, lambda m: m.get("type") == "transport")
+    print((m or {}).get("text", "no answer"))
+
+
+def link():
+    st = load_state(args.dir)
+    up = args.state == "up"
+    for a, b in ((args.a, args.b), (args.b, args.a)):
+        m = ask_node(node(st, a), {"type": "training_link", "peer": b.upper(), "up": up}, lambda m: m.get("type") == "transport")
+        print(f"{a.upper()}: {(m or {}).get('text', 'no answer')}")
+
+
+def send():
+    st = load_state(args.dir)
+    x = node(st, args.frm)
+    w = connect(x["gui"], 5)
+    w.send({"type": "subscribe", "streams": ["sync"]})
+    m = w.ask({"type": "bundle_send", "dst": args.to, "text": args.text}, lambda m: m.get("type") == "sync" and m.get("event") == "bundle_result")
+    w.close()
+    print(json.dumps((m or {}).get("data", "no answer")))
+
+
+def stop():
+    st = load_state(args.dir)
+    for x in st["nodes"]:
+        if alive(x["pid"]):
+            try:
+                os.killpg(x["pid"], signal.SIGTERM)
+            except OSError:
+                os.kill(x["pid"], signal.SIGTERM)
+    t0 = time.time()
+    while time.time() - t0 < 15 and any(alive(x["pid"]) for x in st["nodes"]):
+        time.sleep(0.2)
+    for x in st["nodes"]:
+        if alive(x["pid"]):
+            os.kill(x["pid"], signal.SIGKILL)
+    print(f"stopped {len(st['nodes'])} training nodes")
+
+
+ap = argparse.ArgumentParser(description="many Signum training nodes on one computer (docs/md/training.md)")
+sub = ap.add_subparsers(dest="cmd", required=True)
+s = sub.add_parser("start")
+s.add_argument("--dir", required=True)
+s.add_argument("--nodes", type=int, default=4)
+s.add_argument("--base-port", type=int, default=8800)
+s.add_argument("--name", default="class")
+s.add_argument("--speed", default="fast")
+s.add_argument("--topology", default="chain")
+s.add_argument("--kind", default="sim-hf", choices=KINDS)
+s.add_argument("--scenario")
+s.add_argument("--bin")
+for c in ("status", "stop"):
+    sub.add_parser(c).add_argument("--dir", required=True)
+s = sub.add_parser("dark")
+s.add_argument("--dir", required=True)
+s.add_argument("call")
+s.add_argument("state", nargs="?", default="on", choices=("on", "off"))
+s = sub.add_parser("link")
+s.add_argument("--dir", required=True)
+s.add_argument("a")
+s.add_argument("b")
+s.add_argument("state", nargs="?", default="down", choices=("down", "up"))
+s = sub.add_parser("send")
+s.add_argument("--dir", required=True)
+s.add_argument("frm")
+s.add_argument("to")
+s.add_argument("text")
+args = ap.parse_args()
+if args.cmd == "start" and not (2 <= args.nodes <= 64):
+    sys.exit("--nodes: 2 to 64")
+{"start": start, "status": status, "dark": dark, "link": link, "send": send, "stop": stop}[args.cmd]()

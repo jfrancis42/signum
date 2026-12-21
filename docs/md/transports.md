@@ -180,6 +180,15 @@ Tested with a stand-in modem that speaks the host protocol (no VARA program, no 
 a third and resumed, the modem's ports vanishing and coming back, a busy channel with a call stopped, an unanswered call,
 and the refusal of the station's own `--vara` port. It has **not** been tried against a real VARA modem.
 
+## Training: simulated transports
+
+A [training node](training.md) links only over TCP, and its address book gives each link a simulated kind,
+`sim-hf`, `sim-vhf` or `sim-vara-fm` (`CALL sim-hf HOST:PORT [hours=H-H] [fail=P]`): the link is shaped to that
+transport's speed, set-up time and latency at the speed dial (`instant`, `fast`, `real`), and the routing and the
+displays treat it as that transport (RF, not the internet). A real station refuses `sim-*` lines; a training node
+refuses every kind but `internet` and `sim-*`, and its TCP handshake refuses real stations and other training
+networks (flag bit 3 of the preamble and the network name, mixed into the prologue).
+
 ## Getting through NAT: direct addresses and relays
 
 Most stations sit behind home NAT, often carrier-grade NAT (Starlink, mobile), where no port can be forwarded.

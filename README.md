@@ -327,6 +327,11 @@ radio](docs/md/radio-other.md).
   (opt-in) sets chrony and gpsd up so the clock comes from the network
   when there is one and from a USB GPS when there is not
   ([details](docs/md/running.md#the-clock-network-first-gps-when-there-is-none)).
+- **Learn it without a radio:** [training mode](docs/md/training.md)
+  (`--training NAME`, or Configure → Training) runs the station on a
+  separate network over the internet with simulated HF/VHF/VARA FM
+  links, never touching a radio; `signum-training` starts a whole class
+  network on one computer.
 - **Try it without a radio:** `signum-loopback` runs two stations
   joined by the ALSA loopback driver for testing, evaluation, and
   development (or just playing around). For work that depends on

@@ -8,6 +8,7 @@
 
 #include "agw.hpp"
 #include "relay.hpp"
+#include "sim.hpp"
 #include "tcp.hpp"
 #include "transport.hpp"
 #include "vara_modem.hpp"
@@ -60,6 +61,7 @@ private:
 	std::unique_ptr<sc::KeyStore> own_ks_;
 	sc::KeyStore *ks_ = nullptr;
 	TcpAdapter *tcp_ = nullptr;
+	SimAdapter *sim_ = nullptr;                  // training mode: the simulated transports over TCP (sim.hpp)
 	std::string last_status_;
 	double last_t_ = 0;
 	void say(const std::string &l) { if (log) log(l); }

@@ -13,6 +13,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
+#include "../training.hpp"   // (the no-radio guard: never opened in training)
 
 #include "rigctl.hpp"          // tcp_connect
 
@@ -131,6 +132,7 @@ public:
 	}
 	bool start(const std::string &spec)
 	{
+		if (signum::training::no_radio("gpsd (--gps)")) return false;
 		std::string host; int port;
 		if (!parse(spec, host, port)) return false;
 		host_ = host; port_ = port;

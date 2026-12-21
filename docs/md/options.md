@@ -168,7 +168,7 @@ Other ways for a sync to reach a station besides the radio link; Signum picks on
 
 | Option | Default | What it does |
 |---|---|---|
-| `--address-book FILE` | `~/.config/signum/address-book` | which transports reach which station: lines `CALL internet HOST:PORT`, `CALL rf-ip HOST:PORT`, `CALL ax25 CALL-SSID[@HOST:PORT]`, `CALL vara-fm [CALL][@HOST:PORT]`, `CALL vara-hf [CALL][@HOST:PORT]`, `CALL signum` |
+| `--address-book FILE` | `~/.config/signum/address-book` | which transports reach which station: lines `CALL internet HOST:PORT`, (training only) `CALL sim-hf\|sim-vhf\|sim-vara-fm HOST:PORT [hours=H-H] [fail=P]`, `CALL rf-ip HOST:PORT`, `CALL ax25 CALL-SSID[@HOST:PORT]`, `CALL vara-fm [CALL][@HOST:PORT]`, `CALL vara-hf [CALL][@HOST:PORT]`, `CALL signum` |
 | `--tcp-listen MODE:[ADDR:]PORT` | off | accept TCP links: `internet` (encrypted, in every build) or `rf-ip` (an amateur IP mesh: identity proved, data in clear); repeatable; calling out needs none |
 | `--tcp-trust stored\|verified` | `stored` | the far station's key must be stored here for its call (default), or stored and verified |
 | `--tcp-bootstrap CALL` | | allow first contact with CALL over TCP for 30 minutes: its key is stored (unverified) |
@@ -181,6 +181,16 @@ Other ways for a sync to reach a station besides the radio link; Signum picks on
 | `--agw [HOST:]PORT[,call=CALL-SSID][,modem=1200\|9600][,channel=N][,paclen=N][,window=N]` | off | AX.25 connected-mode packet through Dire Wolf's AGW port (host default 127.0.0.1); repeatable |
 | `--vara-modem [HOST:]PORT[,modem=fm\|hf][,bw=500\|2300\|2750][,call=CALL][,window=N]` | off | drive an external VARA FM or VARA HF modem as a client (command port PORT, data PORT+1; default `127.0.0.1:8300`, `modem=hf`, `bw=2300`); repeatable. **The opposite of `--vara`** (Signum's own server for Pat and Winlink Express): it refuses to point at its own `--vara` ports |
 | `--key-dir DIR` | `~/.config/signum/keys` | (builds without encryption) the station key and stored keys for TCP links; a build with encryption has it under Encryption |
+
+## Training mode
+
+A separate network for learning the software, with no radio at all: [Training mode](training.md).
+
+| Option | Default | What it does |
+|---|---|---|
+| `--training NAME\|off` | off | start as a node of training network NAME (1-32 letters, digits, `_`, `-`): its own keys, folders and settings under `--training-dir`, never a radio, sound card, PTT, rigctld, CAT or GPS (those options are ignored); links over TCP shown as simulated transports. In the settings file as `training = NAME`, written by the Configure tab's Training switch; `off` overrides the file |
+| `--training-dir DIR` | `~/.local/state/signum-training/NAME` | where the training node keeps everything; must not overlap the real station's directories, and every explicit path option must be inside it |
+| `--training-speed S` | `fast` | the simulated links' speed: `instant` (no delays), `fast` (20 times real), `real`, or a factor 1-100 (also `training-speed` in the settings file) |
 
 ## Encryption
 
@@ -327,6 +337,20 @@ signum-start [--no-tui] [--bin PATH] [signum options...]
 |---|---|
 | `--no-tui` | Signum alone in the foreground, its log on the terminal |
 | `--bin PATH` | the `signum` program to run (default: the build tree's, else the installed one) |
+
+## `signum-training`
+
+```
+signum-training start --dir D [--nodes 4] [--base-port 8800] [--name class] [--speed fast]
+                      [--topology chain|star|ring|mesh] [--kind sim-hf|sim-vhf|sim-vara-fm] [--scenario FILE] [--bin PATH]
+signum-training status|stop --dir D
+signum-training dark --dir D CALL [on|off]
+signum-training link --dir D CALL1 CALL2 [down|up]
+signum-training send --dir D FROM TO TEXT
+```
+
+N training nodes on 127.0.0.1 (GUI on base-port+i, TCP on base-port+100+i), their keys exchanged, linked in the
+topology or as the scenario file says; the instructor's controls. See [Training mode](training.md#many-nodes-on-one-computer-signum-training).
 
 ## `signum-loopback`
 

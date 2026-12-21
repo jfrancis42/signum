@@ -12,6 +12,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
+#include "../training.hpp"   // (the no-radio guard: never opened in training)
 
 #include "rigctl.hpp"          // tcp_connect
 
@@ -67,7 +68,7 @@ public:
 	}
 	bool start(const std::string &host, int port)
 	{
-		if (!wanted()) return false;
+		if (!wanted() || signum::training::no_radio("rigctld (--rig-mode/--rig-power)")) return false;
 		host_ = host; port_ = port; run_ = true;
 		th_ = std::thread([this] { loop(); });
 		return true;

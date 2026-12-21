@@ -38,6 +38,14 @@ body { min-height: 100vh; padding: 18px 20px 28px; }
 .top { display: flex; align-items: center; gap: 14px; margin: 0 auto 14px; max-width: 1180px; }
 .top h1 { font-size: 15px; font-weight: 600; letter-spacing: .06em; margin: 0; color: #c9d4df; text-transform: uppercase; }
 .top h1 .by { text-transform: none; font-weight: 400; letter-spacing: .02em; color: #8fa0b1; }   /* "by N0GQ" as written */
+/* training mode (docs/md/training.md): a banner that never scrolls away, and a purple scheme instead of the blue-grey */
+#trbanner { position: sticky; top: 0; z-index: 1000; margin: -18px -20px 14px; padding: 8px 16px; text-align: center; font: 700 15px var(--sans);
+  letter-spacing: .08em; color: #1a0f00; background: repeating-linear-gradient(135deg, #ffbe2e 0 18px, #ffd36b 18px 36px); border-bottom: 2px solid #b07800; }
+body.training { --bg: #1a1024; --bg2: #22152e; --card: rgba(200,120,255,0.05); --card-edge: rgba(220,150,255,0.22); --blue: #c890ff; }
+html:has(body.training), body.training { background: radial-gradient(1200px 700px at 30% -10%, #3a1f4e 0%, var(--bg) 60%) fixed var(--bg); }
+body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
+@media print { #trbanner { position: static; margin: 0 0 8px; color: #000; background: none; border: 3px solid #000; }
+  body.training::after { content: "TRAINING \2014 not real traffic"; display: block; text-align: center; font: 700 14px sans-serif; border-top: 3px solid #000; margin-top: 10px; } }
 .top .sp { flex: 1; }
 .pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--card-edge); color: var(--dim); background: rgba(255,255,255,0.03); white-space: nowrap; }
 .pill { font-variant-numeric: tabular-nums; }
@@ -563,6 +571,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
 </style>
 </head>
 <body>
+<div id="trbanner" style="display:none">TRAINING</div>
 <div class="top">
   <h1 id="title">Signum <span class="by">by N0GQ</span></h1>
   <span class="pill modem" id="modem">P1/P2/P3/GQTor</span>
@@ -729,6 +738,17 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <span class="saved" id="c_keepmsg"></span>
     </div>
     <div class="grid cfggrid">
+      <div class="card" id="trcard"><h2>Training <span>no radio</span></h2>
+        <div class="form">
+          <div class="k">Mode</div><div id="tr_state">—</div>
+          <div class="hint">a training node has its own keys, folders and settings, never opens the radio, and refuses everything from real stations and other training networks</div>
+          <div class="k" id="tr_namek">Network</div><div id="tr_namerow"><input class="in" id="tr_name" style="width:160px" spellcheck="false" placeholder="NAME">
+            <select class="in" id="tr_speed"><option value="fast">fast (20x)</option><option value="instant">instant</option><option value="real">real speed</option></select></div>
+          <div class="hint"></div>
+          <div class="k"></div><div><button class="btn" id="tr_enter" onclick="trainingSwitch(true)">Enter training…</button><button class="btn" id="tr_leave" style="display:none" onclick="trainingSwitch(false)">Leave training…</button></div>
+          <div class="hint">Signum restarts (a service starts it again; from a terminal, start it again by hand)</div>
+        </div>
+      </div>
       <div class="card"><h2>Station <span>applies at once</span></h2>
         <div class="form">
           <div class="k">Callsign (MYcall)</div><div><input class="in" id="c_call" data-opt="--call MYcall" style="width:160px;text-transform:uppercase" spellcheck="false"></div>
@@ -1344,6 +1364,39 @@ for (let i = 0; i < 15; i++) { const s = document.createElement("i"); s.classNam
 // The top-left title: "SIGNUM by N0GQ", then the station's call once known
 function setTitle(call) { $("#title").innerHTML = `Signum <span class="by">by N0GQ</span> &middot; ${call.replace(/[&<>"]/g, "")}`; }
 let makerText = "Signum";
+// Training mode (docs/md/training.md): a banner on every screen and in print, another colour scheme, and the
+// Configure tab's switch, which asks for a typed word both ways (TRAINING to enter, REAL to leave).
+let trState = {on: false};
+setInterval(() => { if (trState.on) send({type: "training_state"}); }, 10000);   // (dark, links down: the instructor changes them)
+function showTraining(t) {
+  trState = t || {on: false};
+  const on = !!trState.on;
+  document.body.classList.toggle("training", on);
+  const b = D("trbanner");
+  b.style.display = on ? "" : "none";
+  if (on) b.textContent = `TRAINING: ${trState.name} — not real traffic, no radio (speed ${trState.speed}${trState.dark ? "; this station is DARK" : ""}${trState.down && trState.down.length ? "; links down: " + trState.down.join(", ") : ""})`;
+  document.title = on ? `TRAINING: ${trState.name} — Signum` : "Signum";
+  D("tr_state").innerHTML = on
+    ? `<b class="warn-t">TRAINING network ${esc(trState.name)}</b>, speed ${esc(trState.speed)}; everything under ${esc(trState.dir)} (from the ${esc(trState.source)})` +
+      (trState.can_leave ? "" : ". Started with --training: restart Signum without it to leave.")
+    : "this is the real station";
+  D("tr_enter").style.display = on ? "none" : "";
+  D("tr_leave").style.display = on && trState.can_leave ? "" : "none";
+  D("tr_namerow").style.display = D("tr_namek").style.display = on ? "none" : "";
+}
+function trainingSwitch(enter) {
+  if (enter) {
+    const name = D("tr_name").value.trim(), speed = D("tr_speed").value;
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) { alert("A network name: 1-32 letters, digits, _ or -"); return; }
+    const w = prompt(`Restart this station as a node of training network ${name}?\n\nIt will use its own keys and folders, never the radio, and talk only to other ${name} nodes. Your real station's keys, folders and settings are left as they are.\n\nType TRAINING to confirm.`);
+    if (w === null) return;
+    send({type: "training_set", action: "enter", name, speed, confirm: w.trim()});
+  } else {
+    const w = prompt("Leave training and restart as the REAL station (radio and all)?\n\nType REAL to confirm.");
+    if (w === null) return;
+    send({type: "training_set", action: "leave", confirm: w.trim()});
+  }
+}
 function setBrand() { D("brand").innerHTML = `<span class="mk">${makerText.replace(/[&<>"]/g, "")}</span> &nbsp;&middot;&nbsp; <b>HF data modem</b>`; }
 setBrand();
 
@@ -1735,6 +1788,7 @@ function connect() {
     else if (m.type === "crypto") { if (crBuilt) showCrypto(m.crypto); }
     else if (m.type === "crypto_result") { const f = crPend.get(m.id); crPend.delete(m.id); if (f) f(m); }
     else if (m.type === "startup") showStartup(m);
+    else if (m.type === "training") showTraining(m.training);
     else if (m.type === "ic7300") rigMsg(m);
     else if (m.type === "term") termOut(m.data);
     else if (m.type === "waterfall") wfRow(m);

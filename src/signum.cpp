@@ -74,6 +74,7 @@
 #include "signum/clock_skew.hpp"
 #include "signum/autocal.hpp"
 #include "knobs.hpp"
+#include "training.hpp"
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 #include "crypto/crypto_cli.hpp"
 #endif
@@ -334,6 +335,7 @@ static int open_pcm_once(snd_pcm_t **hp, const char *dev, snd_pcm_stream_t dir, 
 // genuinely taken still fails clearly after that, and every other error fails at once.
 static snd_pcm_t *open_pcm(const char *dev, snd_pcm_stream_t dir, snd_pcm_uframes_t buffer)
 {
+	if (signum::training::no_radio("the sound card")) std::abort();   // (training.hpp: structurally unreachable in training)
 	snd_pcm_t *h = nullptr;
 	const int kTries = 6;
 	for (int i = 1;; i++) {
@@ -530,6 +532,12 @@ static void usage(FILE *f)
 	    "                         beside the settings file; auto: the radio plugged in (also radio = ... in the file)\n"
 	    "  --list-knobs           every environment variable Signum reads (src/knobs.hpp): category, default,\n"
 	    "                         the value if set, purpose; then exit\n"
+	    "Training mode (docs/md/training.md): a separate network for learning, no radio at all\n"
+	    "  --training NAME|off    start as a node of training network NAME: its own keys, folders and settings (under\n"
+	    "                         --training-dir), never a radio; links are TCP, shown as simulated transports. Also\n"
+	    "                         training = NAME in the settings file (the Configure tab's Training switch); off: real\n"
+	    "  --training-dir DIR     where the training node keeps everything (default ~/.local/state/signum-training/NAME)\n"
+	    "  --training-speed S     instant | fast (20x, the default) | real | a factor 1-100: how fast the simulated links are\n"
 	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort, signum::kVaraDefaultPort, signum::kArdopDefaultPort);
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	signum::crypto::crypto_usage(f);
@@ -537,10 +545,113 @@ static void usage(FILE *f)
 	signum::frontend_usage(f);
 }
 
+// Training mode (src/training.hpp, docs/md/training.md), decided before anything reads a path: --training NAME on
+// the command line (or off), else `training = NAME` in the real settings file. A training node's state, settings
+// and keys all live under its training directory: XDG_STATE_HOME, XDG_CONFIG_HOME and SIGNUM_KEY_DIR are pointed
+// there now, so every default path in the program is the training one. A path option that points outside it is
+// refused (a training node must not write into a real station's folders or use its keys). 0, or the exit status.
+static int training_setup(int argc, char **argv)
+{
+	namespace tr = signum::training;
+	std::string name, dir, speed, real_cfg = signum::StartConfig::default_path(), src = "command line";
+	bool named = false;
+	for (int i = 1; i < argc; i++) {
+		const std::string a = argv[i];
+		if (a == "--help" || a == "-h" || a == "--version") return 0;
+		if (a == "--no-config") real_cfg.clear();
+		else if (a == "--config" && i + 1 < argc) real_cfg = argv[++i];
+		else if (a == "--training" && i + 1 < argc) { name = argv[++i]; named = true; }
+		else if (a == "--training-dir" && i + 1 < argc) dir = argv[++i];
+		else if (a == "--training-speed" && i + 1 < argc) speed = argv[++i];
+	}
+	if (!named && !real_cfg.empty()) {
+		signum::StartConfig c;
+		c.path = real_cfg;
+		c.load();
+		name = c.get("training");
+		if (speed.empty()) speed = c.get("training-speed");
+		src = "settings file " + real_cfg;
+	}
+	if (name.empty() || name == "off") {
+		if (!dir.empty() || (named && !speed.empty())) { std::fprintf(stderr, "--training-dir and --training-speed need --training NAME\n"); return 2; }
+		return 0;
+	}
+	if (!tr::valid_name(name)) { std::fprintf(stderr, "--training %s: a name of 1-32 letters, digits, _ or -\n", name.c_str()); return 2; }
+	tr::Mode &m = tr::mode();
+	if (speed.empty()) speed = "fast";
+	if (!tr::parse_speed(speed, m.factor)) { std::fprintf(stderr, "--training-speed %s: instant, fast, real, or a factor 1-100\n", speed.c_str()); return 2; }
+	m.speed = speed;
+	auto absolute = [](std::string p) {
+		if (!p.empty() && p[0] != '/') { char b[4096]; if (getcwd(b, sizeof b)) p = std::string(b) + "/" + p; }
+		std::string o;   // "." and ".." taken out, so a prefix check means what it says
+		std::vector<std::string> parts;
+		for (size_t i = 0; i <= p.size();) {
+			size_t j = p.find('/', i);
+			if (j == std::string::npos) j = p.size();
+			const std::string s = p.substr(i, j - i);
+			if (s == "..") { if (!parts.empty()) parts.pop_back(); }
+			else if (!s.empty() && s != ".") parts.push_back(s);
+			i = j + 1;
+		}
+		for (const auto &s : parts) o += "/" + s;
+		return o.empty() ? std::string("/") : o;
+	};
+	if (dir.empty()) {
+		const char *x = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
+		dir = ((x && *x) ? std::string(x) : std::string(h ? h : ".") + "/.local/state") + "/signum-training/" + name;
+	}
+	dir = absolute(dir);
+	// the training directory must not be (or be inside, or hold) the real station's own directories
+	{
+		const char *x = SIGNUM_KNOB("XDG_STATE_HOME"), *c = SIGNUM_KNOB("XDG_CONFIG_HOME"), *h = SIGNUM_KNOB("HOME"), *k = SIGNUM_KNOB("SIGNUM_KEY_DIR");
+		std::vector<std::string> real = {((x && *x) ? std::string(x) : std::string(h ? h : ".") + "/.local/state") + "/signum",
+		                                 ((c && *c) ? std::string(c) : std::string(h ? h : ".") + "/.config") + "/signum"};
+		if (k && *k) real.push_back(k);
+		for (std::string r : real) {
+			r = absolute(r);
+			if (dir == r || dir.compare(0, r.size() + 1, r + "/") == 0 || r.compare(0, dir.size() + 1, dir + "/") == 0) {
+				std::fprintf(stderr, "--training-dir %s: overlaps the real station's %s (a training node keeps everything apart)\n", dir.c_str(), r.c_str());
+				return 2;
+			}
+		}
+	}
+	m.name = name;
+	m.root = dir;
+	m.source = src;
+	m.real_config = real_cfg;
+	for (const char *sub : {"", "/state", "/config", "/config/signum", "/config/signum/keys"}) ::mkdir((dir + sub).c_str(), 0700);
+	setenv("XDG_STATE_HOME", (dir + "/state").c_str(), 1);
+	setenv("XDG_CONFIG_HOME", (dir + "/config").c_str(), 1);
+	setenv("SIGNUM_KEY_DIR", (dir + "/config/signum/keys").c_str(), 1);
+	setenv("SIGNUM_PAD_DIR", (dir + "/config/signum/pads").c_str(), 1);
+	unsetenv("SIGNUM_CONFIG");   // (the training node's settings file is its own: below)
+	// explicit paths: inside the training directory, or refused
+	static const char *path_opts[] = {"--sync-dir", "--chat-dir", "--key-dir", "--pad-dir", "--address-book", "--station-log", "--cal", "--autocal-state", "--mqtt-pass-file"};
+	for (int i = 1; i + 1 < argc; i++) {
+		const std::string a = argv[i];
+		for (const char *o : path_opts) {
+			if (a != o) continue;
+			const std::string v = argv[i + 1];
+			if (a == "--station-log" && (v == "on" || v == "off" || v[0] == '-')) break;
+			if (a == "--mqtt-pass-file") break;   // (read once: a secret, not a place this node writes)
+			const std::string p = absolute(v);
+			if (p.compare(0, dir.size() + 1, dir + "/") != 0) {
+				std::fprintf(stderr, "%s %s: a training node keeps every file under its training directory %s (docs/md/training.md)\n", o, v.c_str(), dir.c_str());
+				return 2;
+			}
+		}
+		if (a == "--gw-mail" && std::string(argv[i + 1]) != "off") { std::fprintf(stderr, "--gw-mail: not in training (it would send real mail; docs/md/training.md)\n"); return 2; }
+	}
+	std::printf("[training] TRAINING network %s (from the %s): everything under %s, speed %s; no radio, sound card, PTT, rigctld, CAT or GPS is opened\n",
+	            name.c_str(), src.c_str(), dir.c_str(), speed.c_str());
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	for (int i = 1; i < argc; i++)   // the environment knobs (src/knobs.hpp, docs/md/development.md), then exit
 		if (!std::strcmp(argv[i], "--list-knobs")) { signum::knobs::list(stdout); return 0; }
+	if (const int rc = training_setup(argc, argv)) return rc;   // (before anything reads a path: training.hpp)
 	{	// the IC-7300 set-up, detection and restore: one action, then exit (src/ic7300_cli.hpp)
 		bool help = false;
 		for (int i = 1; i < argc; i++) help = help || !std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h") || !std::strcmp(argv[i], "--version");
@@ -548,12 +659,15 @@ int main(int argc, char **argv)
 		std::string e;
 		if (!help) {
 			if (!signum::ic7300_args(argc, argv, ia, e)) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
+			if (signum::training::on() && ia.any()) { std::fprintf(stderr, "[training] the IC-7300 set-up is not available in training (no radio)\n"); return 2; }
 			if (ia.any()) return signum::ic7300_main(ia);
 			signum::Ft891Args fa;                      // the FT-891 set-up (src/ft891_cli.hpp)
 			if (!signum::ft891_args(argc, argv, fa, e)) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
+			if (signum::training::on() && fa.any()) { std::fprintf(stderr, "[training] the FT-891 set-up is not available in training (no radio)\n"); return 2; }
 			if (fa.any()) return signum::ft891_main(fa);
 			signum::Ft817Args ga;                      // the FT-817 set-up (src/ft817_cli.hpp)
 			if (!signum::ft817_args(argc, argv, ga, e)) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
+			if (signum::training::on() && ga.any()) { std::fprintf(stderr, "[training] the FT-817 set-up is not available in training (no radio)\n"); return 2; }
 			if (ga.any()) return signum::ft817_main(ga);
 		}
 	}
@@ -595,7 +709,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		const std::string a = argv[i];
 		if (a == "--no-config") scfg.path.clear();
-		else if (a == "--config" && i + 1 < argc) scfg.path = argv[++i];
+		else if (a == "--config" && i + 1 < argc) { ++i; if (!signum::training::on()) scfg.path = argv[i]; }   // (training: its own file, below)
 		else if (a == "--help" || a == "-h" || a == "--version") { scfg.path.clear(); break; }
 	}
 	scfg.load();
@@ -604,6 +718,7 @@ int main(int argc, char **argv)
 	signum::StartConfig rcfg;
 	std::string radio_name = scfg.get("radio"), radio_why;
 	for (int i = 1; i + 1 < argc; i++) if (!std::strcmp(argv[i], "--radio")) radio_name = argv[i + 1];
+	if (signum::training::on()) radio_name = "none";   // (training: no radio is looked for, none of a radio's options used)
 	bool radio_unknown = false;                      // auto found no radio: none of the radio's own options at all
 	if (radio_name == "auto") {
 		radio_name = signum::detect_radio(radio_why);
@@ -646,6 +761,7 @@ int main(int argc, char **argv)
 		if (a == "--no-config") continue;
 		if (a == "--config") { val(); continue; }
 		if (a == "--radio") { const std::string r = val(); if (r != "auto" && r != "ic7300" && r != "ft891" && r != "ft817" && r != "none") { std::fprintf(stderr, "--radio: auto, ic7300, ft891, ft817 or none\n"); return 2; } continue; }
+		if (a == "--training" || a == "--training-dir" || a == "--training-speed") { val(); continue; }   // (training_setup read them)
 		if (a == "--call") cfg.mycall = val();
 		else if (a == "--pty") pty_path = val();
 		else if (a == "--alsa") alsa = val();
@@ -763,9 +879,27 @@ int main(int argc, char **argv)
 		return std::max(0, signum::crypto::crypto_setup(crypto_opt, once, call));
 	}
 #endif
+	// Training (training.hpp, docs/md/training.md): nothing that reaches a radio is used, whatever the settings say.
+	// The sound card, the FIFO link, the PTT, rigctld (own, --rig-freq, --rig-mode/--rig-power), the GPS, the
+	// host-mode interfaces that let a program key the radio (pty, telnet, VARA and ARDOP servers) and the tuning
+	// are dropped here, and the audio loop below is never entered: the modem is not run at all.
+	if (signum::training::on()) {
+		std::string dropped;
+		auto drop = [&](bool given, const char *what) { if (given) dropped += std::string(dropped.empty() ? "" : ", ") + what; };
+		drop(!alsa.empty(), "--alsa"); drop(!alsa_mixer.empty(), "--alsa-mixer"); drop(!ain.empty() || !aout.empty(), "--audio-in/--audio-out");
+		drop(ptt_given, "--ptt"); drop(!rig_freq_spec.empty(), "--rig-freq"); drop(!own_rigctld_spec.empty(), "--own-rigctld");
+		drop(rig_hold.wanted(), "--rig-mode/--rig-power"); drop(!gps_spec.empty() && gps_spec != "off", "--gps"); drop(!det_ctl.empty(), "--det-ctl");
+		drop(sound_once, "--sound-once"); drop(tune_s > 0, "--tune-tone");
+		alsa.clear(); alsa_mixer.clear(); ain.clear(); aout.clear(); det_ctl.clear();
+		ptt_given = false; ptt_spec = radio::PttSpec(); rig_freq_spec.clear(); own_rigctld_spec.clear();
+		gps_spec.clear(); sound_once = false; tune_s = 0;
+		pty_path = "none"; telnet.port = 0; vara.port = 0; ardop.port = 0;
+		par.listen = 0;
+		if (!dropped.empty()) std::printf("[training] ignored (a training station has no radio): %s\n", dropped.c_str());
+	}
 	const bool fifo = !ain.empty() || !aout.empty();
 	if (fifo && (ain.empty() || aout.empty())) { std::fprintf(stderr, "the FIFO link needs --audio-in and --audio-out\n"); return 2; }
-	if (!fifo && alsa.empty()) { std::fprintf(stderr, "need --alsa DEV or --audio-in/--audio-out (--help)\n"); return 2; }
+	if (!signum::training::on() && !fifo && alsa.empty()) { std::fprintf(stderr, "need --alsa DEV or --audio-in/--audio-out (--help)\n"); return 2; }
 	if (!det_ctl.empty()) {
 		if (!fifo || ptt_given) { std::fprintf(stderr, "--det-ctl: the FIFO link only, no PTT\n"); return 2; }
 		cfg.det = true; cfg.det_decode_s = std::max(0.0, det_decode_ms) / 1000.0;
@@ -794,7 +928,7 @@ int main(int argc, char **argv)
 		const std::string tmp = ac_path + ".tmp";
 		if (FILE *f = std::fopen(tmp.c_str(), "w")) { std::fputs(buf, f); std::fclose(f); std::rename(tmp.c_str(), ac_path.c_str()); }
 	};
-	if (!fifo) {
+	if (!fifo && !signum::training::on()) {   // (training: no sound card, no timing to calibrate)
 		const bool in_file = load_cal(cal_path, cfg, !rtl_given);
 		const char *ape = SIGNUM_KNOB("AUDIO_PPM");
 		if (ppm_given) g_audio_ppm = audio_ppm_cli;
@@ -1089,7 +1223,7 @@ int main(int argc, char **argv)
 		if (rig_freq.start(rig_freq_spec)) std::printf("[rig] the front panel's frequency from rigctld at %s (read in standby only)\n", rig_freq_spec.c_str());
 		else std::printf("[rig] --rig-freq %s: not HOST:PORT (ignored)\n", rig_freq_spec.c_str());
 	}
-	if (rig_hold.wanted()) {                          // --rig-mode / --rig-power: through --rig-freq's rigctld, else Signum's own
+	if (rig_hold.wanted() && !signum::training::on()) {   // --rig-mode / --rig-power: through --rig-freq's rigctld, else Signum's own
 		std::string host = "127.0.0.1";
 		int port = 4532;
 		if (!rig_freq_spec.empty()) {
@@ -1172,6 +1306,36 @@ int main(int argc, char **argv)
 			slog_rx = L.rx_bytes; slog_tx = L.tx_bytes;
 		} else { slog_rx = 0; slog_tx = 0; }
 	};
+	// ================= training: no audio loop at all =================
+	// A training station (training.hpp) runs only its front ends: the web GUI and API, sync and the bundle layer over
+	// the simulated transports, MQTT, metrics. The modem is never ticked, so it never makes a sample, never asks for the
+	// PTT, and no sound card, FIFO, serial port or rigctld is ever opened (each of those also refuses by itself).
+	if (signum::training::on()) {
+		std::printf("[training] running without a modem: the GUI on its port, links over TCP only (the audio loop is not started)\n");
+		const double t0 = mono_s();
+		uint64_t k = 0;
+		while (!g_stop) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			k++;
+			n = uint64_t((mono_s() - t0) * 9600.0);
+			core.mono_s = mono_s();
+			signum::frontend_pump(core);
+			metrics.pump();
+			mqtt.pump();
+			if ((notifier.on() || mqtt.on()) && k % 10 == 0) check_events();
+			if (slog_on && k % 10 == 0) pump_log();
+			if (k % 100 == 0) core.training_service(mono_s() - t0);   // (the position, once a second)
+			{ static double wd = 0; const double tw = mono_s(); if (tw - wd > 1.0) { wd = tw; signum::sd_notify("WATCHDOG=1"); } }
+			g_out.commit();
+		}
+		g_out.say_str(g_so, stop_text(false));
+		signum::frontend_stop();
+		metrics.stop();
+		mqtt.stop();
+		g_out.finish();
+		return signum::training::mode().restart_code;
+	}
+	if (signum::training::on()) std::abort();   // (unreachable: the audio loops below are never a training station's)
 	if (fifo) {
 		const int fin = ::open(ain.c_str(), O_RDONLY | O_NONBLOCK);       // (the emulator's open order)
 		const int fout = ::open(aout.c_str(), O_WRONLY);
@@ -1318,7 +1482,7 @@ int main(int argc, char **argv)
 		metrics.stop();
 	mqtt.stop();
 		mqtt.stop();
-		return 0;
+		return signum::training::mode().restart_code;
 	}
 
 	// ================= ALSA (real time) =================
@@ -1632,5 +1796,5 @@ int main(int argc, char **argv)
 	metrics.stop();
 	mqtt.stop();
 	g_out.finish();
-	return 0;
+	return signum::training::mode().restart_code;   // (75 after the Training switch: a service starts it again)
 }

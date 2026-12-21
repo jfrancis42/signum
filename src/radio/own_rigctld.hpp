@@ -23,6 +23,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
+#include "../training.hpp"   // (the no-radio guard: never opened in training)
 
 #include <fcntl.h>
 #include <signal.h>
@@ -73,6 +74,7 @@ public:
 	// has no model. A non-empty why on true is a non-fatal note.
 	bool start(const std::string &spec, int port, std::string &why)
 	{
+		if (signum::training::no_radio("rigctld (--own-rigctld)")) { why = "training: no radio"; return false; }
 		if (!parse(spec, model_, device_, baud_, conf_)) { why = "own-rigctld: no model number in \"" + spec + "\""; return false; }
 		port_ = port > 0 ? port : 4532;
 		// Something already listening there (another rigctld, a second Signum): Linux lets a second rigctld bind the

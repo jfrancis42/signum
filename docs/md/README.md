@@ -38,6 +38,7 @@ installing it to working stations and finding faults.
 | [Soundings](sounding.md) | the narrow sounding mode (`SOUND`, `SOUNDRx`): the publicly documented frame and waveform, the rules it is designed to, what a receiver measures, the decode thresholds |
 | [Scheduler](schedule.md) | the scheduler (the Schedule tab, `SCHED`): a UTC timetable of frequencies with tune, sounding, listen and sync actions, the U.S. rule checks, schedules shared through sync, the channel chart |
 | [Positions](position.md) | this station's position (GPS or set), what soundings carry of it (precision), other stations' positions, the offline map (the Soundings tab) |
+| [Training mode](training.md) | a separate network for learning the software, no radio at all: `--training NAME` or the Configure tab's switch, simulated HF/VHF/VARA FM links over TCP with a speed dial, how real and training traffic are kept apart, `signum-training` for a whole class on one computer, the instructor's controls |
 | [Testing without radios](simulators.md) | the bench simulators that join two stations with no radio: `signum-loopback` (clean), `signum-simplex` (a proper simplex/half-duplex channel for turn-taking work — ARQ, the GQTor upgrade, break-in), and the optional realistic atmosphere (fading, QRM, QRN) behind them |
 | [Troubleshooting and FAQ](troubleshooting.md) | common problems and what to do |
 

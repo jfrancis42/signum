@@ -77,10 +77,14 @@ void SecureChannel::start()
 #endif
 	if (sign_want_ && mode_ == RFIP) flags |= 2;
 	if (relay_ctl_) flags |= 4;
+	if (!net_.empty()) flags |= 8;
 	my_pre_.push_back(char(flags));
 	// rf-ip (amateur RF): the call sign goes here, in clear, not in the encrypted handshake payloads (nothing on an
 	// amateur link is hidden that need not be: the handshake's own keys and tags only)
 	if (mode_ == RFIP) { my_pre_.push_back(char(std::min<size_t>(mycall_.size(), 32))); my_pre_ += mycall_.substr(0, 32); }
+	// training (docs/md/training.md): the network's name, so that each end can say why a link between two networks
+	// is refused (the prologue below makes the refusal cryptographic too, for a version that does not read this)
+	if (!net_.empty()) { my_pre_.push_back(char(std::min<size_t>(net_.size(), 32))); my_pre_ += net_.substr(0, 32); }
 	frame('P', my_pre_);
 }
 
@@ -221,6 +225,23 @@ void SecureChannel::handle(uint8_t type, const std::string &body)
 			if (init_ && base_call(pre_call_) != base_call(target_)) { fail("reached " + pre_call_ + ", not " + target_, true); return; }
 		}
 		const uint8_t fl = uint8_t(body[6]), mf = uint8_t(my_pre_[6]);
+		{   // the training network (flag bit 3): both ends in the same one, or both real (docs/md/training.md)
+			std::string theirs;
+			if (fl & 8) {
+				const size_t at = mode_ == RFIP ? 8 + size_t(uint8_t(body[7])) : 7;
+				const size_t n = body.size() > at ? uint8_t(body[at]) : 0;
+				if (n == 0 || body.size() < at + 1 + n) { fail("a training preamble without its network name", true); return; }
+				theirs = body.substr(at + 1, n);
+			}
+			if (theirs != net_) {
+				std::string w;
+				if (net_.empty()) w = "the other station is a TRAINING station (network " + theirs + "): a real station never links with training";
+				else if (theirs.empty()) w = "TRAINING network " + net_ + ": the other station is a real station, and training never links with real ones";
+				else w = "TRAINING network " + net_ + ": the other station is in training network " + theirs + ", not this one";
+				fail(w, true);
+				return;
+			}
+		}
 		if (bool(fl & 4) != relay_ctl_) {
 			fail(relay_ctl_ ? (init_ ? "that address is a station's own port, not a Signum relay" : "a station's own session reached a relay's port (relays carry only their clients' sessions)")
 			                : (init_ ? "that address is a Signum relay, not the station itself (call through the relay: relay:CALL@HOST:PORT)" : "a relay client reached this station's own port, not a relay"),
@@ -230,6 +251,7 @@ void SecureChannel::handle(uint8_t type, const std::string &body)
 		pq = (fl & 1) && (mf & 1);
 		sign = mode_ == RFIP && ((fl & 2) || (mf & 2));
 		sc::Bytes pro(kPrologue, kPrologue + sizeof kPrologue - 1);
+		if (!net_.empty()) { const std::string t = "\ntraining:" + net_; pro.insert(pro.end(), t.begin(), t.end()); }
 		const std::string &a = init_ ? my_pre_ : body, &b = init_ ? body : my_pre_;
 		pro.insert(pro.end(), a.begin(), a.end());
 		pro.insert(pro.end(), b.begin(), b.end());

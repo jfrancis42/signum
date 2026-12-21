@@ -279,6 +279,10 @@ It also stops a call in progress. With no link and no call it does nothing.
 
 ![Configure tab](../images/gui-config.png)
 
+The first card, **Training**, switches this station into [training mode](training.md) (a separate network,
+no radio) and back; each way asks you to type a word (`TRAINING`, `REAL`) and restarts Signum. In training every
+screen carries a striped **TRAINING: NAME** banner (printed too) and the GUI turns purple.
+
 Every user setting Signum has is on this tab (the command-line options and
 the setting commands; only the test options and the actions such as `C` and
 `D` are not). Each field has its range, its default and a one-line hint.

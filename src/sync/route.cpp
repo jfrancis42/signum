@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include "route.hpp"
+#include "../training.hpp"
 #include "checks.hpp"
 #include "folder.hpp"
 #include "../sched/lqa.hpp"
@@ -79,11 +80,16 @@ bool transport_rf(const std::string &tr)
 {
 	static const char *rf[] = {"signum", "signum-hf", "ax25", "ax25-1200", "ax25-9600", "rf-ip", "vara-fm", "vara-hf", "robust-packet"};
 	for (const char *x : rf) if (tr == x) return true;
+	if (signum::training::sim_kind(tr)) return true;   // training's simulated transports count as RF (training.md)
 	return false;   // internet, tcp, and anything not known here: never part of an RF path
 }
 
 double transport_prior_bps(const std::string &tr)
 {
+	if (const signum::training::Profile *p = signum::training::profile(tr)) {   // at the training speed dial
+		const double f = signum::training::mode().factor;
+		return f > 0 ? p->prior_rf_bps * f : 1e6;
+	}
 	if (tr == "internet" || tr == "tcp" || tr == "rf-ip") return 200000;
 	if (tr == "ax25-9600") return 700;
 	if (tr == "ax25" || tr == "ax25-1200") return 90;
@@ -94,6 +100,10 @@ double transport_prior_bps(const std::string &tr)
 
 double transport_setup_s(const std::string &tr)
 {
+	if (const signum::training::Profile *p = signum::training::profile(tr)) {
+		const double f = signum::training::mode().factor;
+		return f > 0 ? p->setup_s / f : 1;
+	}
 	if (tr == "internet" || tr == "tcp" || tr == "rf-ip") return 5;
 	if (tr.compare(0, 4, "ax25") == 0 || tr == "vara-fm") return 30;
 	return 90;   // an HF call: the call, the link's setup, the sync's greeting and plan

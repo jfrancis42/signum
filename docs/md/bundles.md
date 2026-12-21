@@ -76,7 +76,7 @@ format it came in. Both carry the same fields:
 | `name`, `key`, `nonce` | a file's name; the supersede key; 8 random hex digits |
 | `chunk`, `whole` | `[index, count]`; with more than one chunk, the whole file's `hash` and `size` |
 | `sig` | the source's signature by its node key ([below](#signatures)); empty in a bundle from an older station and in a `wx` bulletin (signed inside its payload) |
-| others | `inet` (the sender allowed the internet), `grp` and `gid` (a group's copy), and keys from newer stations, kept and passed on |
+| others | `inet` (the sender allowed the internet), `grp` and `gid` (a group's copy), `net` (a [training network](training.md); signed), and keys from newer stations, kept and passed on |
 
 **Format 2, byte by byte.** Numbers are big-endian; a *varint* is 7 bits per byte, low first, the top bit set on
 every byte but the last; a *string* is one length byte, then the bytes.
@@ -96,7 +96,7 @@ every byte but the last; a *string* is one length byte, then the bytes.
 | 1, strings | the number of destinations (1), each a string |
 | 1, strings | the path: the number of stations, plus 128 when the first is the source (then it is not written again), then each a string |
 | varint | the chunk count (1: a whole file). More than 1: the chunk's index (varint), the whole file's size (varint) and hash (16 bytes) |
-| tags | to the header's end, each a varint tag, a varint length and the value: 1 name, 2 supersede key, 3 signature (65 bytes: the scheme, 1 = Ed25519, then the 64-byte signature; 67 with the tag and length), 4 another key (a string with its name, then its JSON value), 5 `inet` (no value), 6 `grp` (the label), 7 `gid` (16 bytes). A tag this station does not know is kept and passed on as it is |
+| tags | to the header's end, each a varint tag, a varint length and the value: 1 name, 2 supersede key, 3 signature (65 bytes: the scheme, 1 = Ed25519, then the 64-byte signature; 67 with the tag and length), 4 another key (a string with its name, then its JSON value), 5 `inet` (no value), 6 `grp` (the label), 7 `gid` (16 bytes), 8 `net` (a [training network](training.md)'s name: signed; a station takes in only its own network's bundles, a real one only bundles without it). A tag this station does not know is kept and passed on as it is |
 | the rest | the payload: its size and hash are not sent, they are what arrives |
 
 A bundle whose values format 2 cannot hold exactly (created before 2026, a nonce that is not 8 hex digits, a

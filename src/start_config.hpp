@@ -114,6 +114,8 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"gui", StartOpt::PATH, 0, 0, nullptr},
 	    {"quiet", StartOpt::FLAG, 0, 0, nullptr},
 	    {"radio", StartOpt::CHOICE, 0, 0, "auto|ic7300|ft891|ft817|none"},
+	    {"training", StartOpt::TEXT, 0, 0, nullptr},          // training mode (docs/md/training.md): a network name, or off
+	    {"training-speed", StartOpt::TEXT, 0, 0, nullptr},
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	    // encryption (docs/md/encryption.md); none of these exist in a build without encryption (the default)
 	    {"encryption", StartOpt::CHOICE, 0, 0, "on|verify|off|otp"},

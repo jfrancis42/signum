@@ -79,6 +79,10 @@ When a record arrives, the station acts on it before the bundle pass:
 (greyed on the map). An event `expired` follows. It is not passed on. After 7 more days it is removed (event
 `removed`).
 
+A [training node](training.md)'s record carries `"net"` (its training network) in the envelope and in the body,
+both signed; a station takes in only records of its own network (a real station: those without `net`), and moves
+any other to `bad/` with an event saying why. A real record's bytes are unchanged.
+
 ## Trust: keys are pinned
 
 - **First use.** The first record seen from a call is trusted on first use, and its key is pinned

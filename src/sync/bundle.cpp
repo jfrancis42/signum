@@ -251,7 +251,7 @@ std::string bundle_payload_hash(const std::string &p)
 
 namespace {
 
-enum : uint32_t { TAG_NAME = 1, TAG_KEY = 2, TAG_SIG = 3, TAG_EXTRA = 4, TAG_INET = 5, TAG_GRP = 6, TAG_GID = 7 };
+enum : uint32_t { TAG_NAME = 1, TAG_KEY = 2, TAG_SIG = 3, TAG_EXTRA = 4, TAG_INET = 5, TAG_GRP = 6, TAG_GID = 7, TAG_NET = 8 };
 // type codes (0: the type's name follows as a string)
 const char *const TYPES[] = {"", "file", "msg", "receipt", "custody", "form", "fill", "formreq", "mail"};
 constexpr int NTYPES = int(sizeof TYPES / sizeof TYPES[0]);
@@ -348,6 +348,7 @@ bool encode2(const BundleHeader &h, std::string &o)
 		if (kv.first == "inet" && kv.second == "true") { put_tag(o, TAG_INET, ""); continue; }
 		if (kv.first == "grp" && json_str(kv.second, s)) { put_tag(o, TAG_GRP, s); continue; }
 		if (kv.first == "gid" && json_str(kv.second, s) && !unhex(s, 16).empty()) { put_tag(o, TAG_GID, unhex(s, 16)); continue; }
+		if (kv.first == "net" && json_str(kv.second, s)) { put_tag(o, TAG_NET, s); continue; }   // (a training network: training.md)
 		std::string v;
 		if (!put_s8(v, kv.first)) return false;
 		put_tag(o, TAG_EXTRA, v + kv.second);
@@ -413,6 +414,7 @@ bool decode2(const std::string &b, size_t i, size_t end, BundleHeader &h, std::s
 		case TAG_INET: h.extra["inet"] = "true"; break;
 		case TAG_GRP: h.extra["grp"] = qb(v); break;
 		case TAG_GID: if (v.size() != 16) return bad("the group id"); h.extra["gid"] = qb(tohex(v)); break;
+		case TAG_NET: h.extra["net"] = qb(v); break;
 		case TAG_EXTRA: {
 			size_t j = 0;
 			std::string k;
@@ -475,7 +477,17 @@ std::string bundle_signed_bytes(const BundleHeader &h, const std::string &payloa
 	f(h.inet_ok() ? "1" : "");
 	f(x("grp"));
 	f(x("gid"));
+	// a training network's bundle (docs/md/training.md) signs its network too (a real one's bytes are unchanged)
+	if (!x("net").empty()) f("net:" + x("net"));
 	return o;
+}
+
+std::string bundle_net(const BundleHeader &h)
+{
+	auto it = h.extra.find("net");
+	std::string v;
+	if (it == h.extra.end()) return "";
+	return json_str(it->second, v) ? v : it->second;   // (a value that is not a JSON string: never equal to a name)
 }
 
 void bundle_sign(Bundle &b, const ed25519::Seed &seed, const ed25519::Pub &pub)
@@ -1196,6 +1208,8 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 	const bool group = !(extra && extra->count("grp")) && type != "receipt" && type != "custody" && is_group(dst);
 	Bundle b;
 	if (extra) b.h.extra = *extra;
+	if (!net.empty()) b.h.extra["net"] = qb(net);   // (training: the network, signed; training.md)
+	else b.h.extra.erase("net");
 	b.h.src = me;
 	b.h.dst = {dst};
 	b.h.type = type;
@@ -1357,6 +1371,18 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		const std::string to = dir + "/bad/" + peer + "-" + base_name(file);
 		std::rename(file.c_str(), to.c_str());
 		if (emit) emit("info", "{\"text\":" + q("a bundle from " + peer + " could not be read (" + err + "): moved to " + to) + "}");
+		return;
+	}
+	// training (docs/md/training.md): only bundles of this station's own network, real or training, are taken in
+	if (bundle_net(b.h) != net) {
+		const std::string theirs = bundle_net(b.h);
+		Folder::mkpath(dir + "/bad");
+		const std::string to = dir + "/bad/" + peer + "-" + base_name(file);
+		std::rename(file.c_str(), to.c_str());
+		const std::string why = net.empty() ? "it belongs to TRAINING network " + theirs + " and this is a real station"
+		                        : theirs.empty() ? "it is real traffic and this is TRAINING network " + net
+		                                         : "it belongs to training network " + theirs + ", not to this one (" + net + ")";
+		if (emit) emit("info", "{\"text\":" + q("a bundle from " + peer + " (" + b.h.src + " to " + b.h.dest() + ") was refused: " + why + "; moved to " + to) + "}");
 		return;
 	}
 	const std::string id = b.h.id;
@@ -1677,7 +1703,9 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 		where = "handed to the " + b.h.type + " handler" + (note.empty() ? "" : " (" + note + ")");
 	} else if (b.h.type == "msg") {
 		const std::string rel = "msg-" + stamp(double(b.h.created)) + "-" + id8(b.h.id) + ".txt";
-		if (!Folder(ib).write_atomic(rel, b.payload, std::nullopt)) err = "cannot write " + ib + "/" + rel;
+		// a training network's message is marked so as a file too (it may be printed or passed on: training.md)
+		const std::string text = net.empty() ? b.payload : "TRAINING (network " + net + "): not real traffic\n" + b.payload;
+		if (!Folder(ib).write_atomic(rel, text, std::nullopt)) err = "cannot write " + ib + "/" + rel;
 		where = BUNDLE_INBOX + std::string("/") + b.h.src + "/" + rel;
 		if (err.empty() && emit)
 			emit("message", "{\"id\":" + q(b.h.id) + ",\"src\":" + q(b.h.src) + ",\"dst\":" + q(b.h.dest()) + ",\"created\":" + i64(b.h.created) +

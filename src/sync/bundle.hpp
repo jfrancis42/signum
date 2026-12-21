@@ -110,6 +110,9 @@ void bundle_sign(Bundle &b, const ed25519::Seed &seed, const ed25519::Pub &pub);
 // Against the keys the source may have signed with (Nodes::signer): "verified", "unsigned", "unknown" or "bad";
 // why: the sentence for anything but verified.
 std::string bundle_check(const Bundle &b, const SignerKeys &k, std::string &why);
+// The training network a bundle belongs to ("" = the real network; docs/md/training.md): header key "net" (format 2
+// tag 8), signed with the rest. A station takes in only bundles of its own network.
+std::string bundle_net(const BundleHeader &h);
 // Types signed some other way, so the header carries no signature: the space-weather bulletin ("wx") signs its payload.
 inline bool bundle_signed_inside(const std::string &type) { return type == "wx"; }
 
@@ -184,6 +187,9 @@ struct BundleRec {
 class Bundles {
 public:
 	std::string root, me;                 // the sync root; this station's call (upper case)
+	// The training network this station is in ("" = real; docs/md/training.md): every bundle made here carries it, and
+	// a bundle of another network (or, at a real station, of any training network) is refused, moved to bad/
+	std::string net;
 	std::string dir;                      // ROOT/.hf-sync/bundles
 	// "bundle" (a status change: one record), "message" (a msg bundle delivered here), "info" ({text})
 	std::function<void(const std::string &kind, const std::string &json)> emit;

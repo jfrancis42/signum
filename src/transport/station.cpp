@@ -160,7 +160,12 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	tcp->trust.log = tcp->log;
 	tcp->sign = o_.sign;
 	for (const std::string &b : o_.bootstrap) tcp->trust.bootstrap[base_call(b)] = mono_now() + 1800;
-	for (const std::string &s : o_.tcp_listen) { TcpAdapter::Listener l; std::string e; TcpAdapter::parse_listen(s, l, e); tcp->listeners.push_back(l); }
+	for (const std::string &s : o_.tcp_listen) {
+		TcpAdapter::Listener l; std::string e; TcpAdapter::parse_listen(s, l, e);
+		// training: internet only (rf-ip is an amateur RF mesh: a training node stays off it, docs/md/training.md)
+		if (training::on() && l.mode != SecureChannel::INTERNET) { say("TRAINING: --tcp-listen " + s + " ignored (a training node listens on internet only)"); continue; }
+		tcp->listeners.push_back(l);
+	}
 	const std::string le = tcp->open_listeners();
 	if (!le.empty()) return le;
 	// relays (relay.hpp): their control channels admit a key stored here, or the one a valid node record carries
@@ -199,7 +204,18 @@ std::string Station::start(Core &core, const std::string &state_dir)
 		tcp->relay_srv = relay_.get();
 	}
 	hub.learnt = [this](const std::string &peer) { return learnt(peer); };
-	hub.adapters.push_back(std::move(tcp));
+	if (training::on()) {
+		// training (docs/md/training.md): no radio link, no AX.25 or VARA modem (they key radios); the TCP adapter is
+		// wrapped so that its links can be presented as simulated HF, VHF packet or VARA FM
+		hub.have_core = false;
+		if (!o_.agw.empty() || !o_.vara_modem.empty()) say("TRAINING: --agw and --vara-modem are ignored (they drive radios); links are TCP, presented as simulated transports");
+		o_.agw.clear();
+		o_.vara_modem.clear();
+		auto sim = std::make_unique<SimAdapter>(std::move(tcp), &hub.book);
+		sim->log = [this](const std::string &l) { say(l); };
+		sim_ = sim.get();
+		hub.adapters.push_back(std::move(sim));
+	} else hub.adapters.push_back(std::move(tcp));
 	refresh_reach(mono_now());
 	for (const std::string &s : o_.agw) {
 		auto a = std::make_unique<AgwAdapter>();
@@ -299,10 +315,10 @@ std::vector<Address> Station::learnt(const std::string &peer) const
 	NodeReach r;
 	const std::string b = base_call(peer);
 	if (!ks_ || !ks_->peer(b) || (!hub.reach.peer(upper(peer), r) && !hub.reach.peer(b, r))) return out;
-	for (const std::string &a : r.a) if (learnt_addr_ok(a)) out.push_back(Address{b, "internet", a});
+	for (const std::string &a : r.a) if (learnt_addr_ok(a)) out.push_back(Address{b, "internet", a, ""});
 	for (const std::string &v : r.via) {
 		NodeReach rr;
-		if (hub.reach.peer(v, rr) && !rr.ro.empty() && learnt_addr_ok(rr.ro)) out.push_back(Address{b, "internet", "relay:" + v + "@" + rr.ro});
+		if (hub.reach.peer(v, rr) && !rr.ro.empty() && learnt_addr_ok(rr.ro)) out.push_back(Address{b, "internet", "relay:" + v + "@" + rr.ro, ""});
 	}
 	return out;
 }
@@ -312,6 +328,31 @@ bool Station::request(const std::string &type, const jsonm::Value &v, std::strin
 	auto ok = [&](const std::string &text, const std::string &more = "") { reply = "\"ok\":true,\"text\":" + jsonm::quote(text) + more; };
 	auto bad = [&](const std::string &text) { reply = "\"ok\":false,\"text\":" + jsonm::quote(text); };
 	if (type == "transport_state") { ok("", ",\"transport\":" + status_json()); return true; }
+	// training mode's instructor controls (docs/md/training.md): this station dark, one simulated link down
+	if (type == "training_status") {   // (the fields of the GUI's training state: dark, the links down)
+		if (!sim_) return false;
+		std::string d = "[";
+		for (const std::string &p : sim_->down) d += (d.size() > 1 ? "," : "") + jsonm::quote(p);
+		reply = std::string("\"dark\":") + (sim_->dark ? "true" : "false") + ",\"down\":" + d + "]";
+		return true;
+	}
+	if (type == "training_dark" || type == "training_link") {
+		if (!sim_) { bad("not a training station"); return true; }
+		const bool on = v.get("on") ? v.get("on")->b : true;
+		if (type == "training_dark") {
+			sim_->dark = on;
+			say(std::string("TRAINING: this station is ") + (on ? "dark: no call goes out and none is answered" : "back: calls go out and are answered again"));
+			ok(on ? "dark" : "back");
+			return true;
+		}
+		const std::string p = base_call(v.str("peer"));
+		if (!sc::valid_call(p)) { bad("give the peer's call sign"); return true; }
+		const bool up = v.get("up") ? v.get("up")->b : !on;
+		if (up) sim_->down.erase(p); else sim_->down.insert(p);
+		say("TRAINING: the simulated link to " + p + (up ? " is up again" : " is down"));
+		ok(p + (up ? " up" : " down"));
+		return true;
+	}
 	if (type == "transport_reload") {
 		const std::string e = hub.book.load();
 		ok("address book " + hub.book.path + ": " + std::to_string(hub.book.entries.size()) + " entries" + (e.empty() ? "" : "; " + e), ",\"transport\":" + status_json());

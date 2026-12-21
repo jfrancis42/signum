@@ -85,6 +85,7 @@ public:
 	// ---- the loop's side ---------------------------------------------------------
 	// Once per audio period (n: samples so far at 9600 Hz; rx/tx: this period's audio).
 	void service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t len);
+	void training_service(double t) { last_t_ = t; position_service(); }   // training (docs/md/training.md): no audio, no modem: only this, every second
 	// The front panel's frequency readout (the PTT's rig control, src/radio/ptt.hpp): the program reads it only in
 	// standby (no call, no link, no tuning tone) and passes it here (Hz; -1: no rig control, 0: not known).
 	bool rig_standby() { return !st().link_up() && !st().setting_up() && !sh_.tune.keyed(); }

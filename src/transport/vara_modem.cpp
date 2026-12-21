@@ -217,6 +217,7 @@ bool VaraModemAdapter::reaches(const std::string &k, const std::string &addr) co
 
 static bool connect_one(const std::string &host, const std::string &port, int &fd, bool &connecting, std::string &err)
 {
+	if (signum::training::no_radio("a VARA modem (--vara-modem)")) { err = "training: no radio"; return false; }
 	addrinfo hints{}, *res = nullptr;
 	hints.ai_socktype = SOCK_STREAM;
 	if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) { err = "cannot look up " + host; return false; }

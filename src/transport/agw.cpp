@@ -157,6 +157,7 @@ void AgwAdapter::send_msg(char kind, const std::string &to, const std::string &d
 void AgwAdapter::open_socket(double now)
 {
 	next_try_ = now + 5;
+	if (signum::training::no_radio("Dire Wolf (--agw)")) { err_ = "training: no radio"; return; }
 	addrinfo hints{}, *res = nullptr;
 	hints.ai_socktype = SOCK_STREAM;
 	if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) { err_ = "cannot look up " + host; return; }

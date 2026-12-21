@@ -233,6 +233,7 @@ std::string NodeBody::rotation_covered(const std::string &call, const ed25519::P
 std::string NodeBody::json() const
 {
 	std::string j = "{\"v\":" + std::to_string(v) + ",\"c\":" + qb(call) + ",\"k\":" + qb(key_b64(key));
+	if (!net.empty()) j += ",\"net\":" + qb(net);   // (training only: a real record's bytes are unchanged)
 	if (revoked) return j + ",\"rev\":1" + (why.empty() ? std::string() : ",\"why\":" + qb(why)) + "}";
 	char b[160];
 	if (has_pos) {
@@ -293,6 +294,7 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 	if (!key_from_b64(v.str("k"), key)) { err = "the body has no node key"; return false; }
 	revoked = v.num("rev") != 0;
 	why = v.str("why");
+	net = v.str("net");
 	if (const jsonm::Value *p = v.get("pos")) {
 		if (p->kind == jsonm::Value::OBJ && p->get("lat") && p->get("lon")) {
 			has_pos = true;
@@ -352,7 +354,8 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 
 std::string NodeEnv::json() const
 {
-	return "{\"v\":" + std::to_string(v) + ",\"c\":" + qb(call) + ",\"s\":" + i64(seq) + ",\"i\":" + i64(iss) + ",\"e\":" + i64(exp) + ",\"b\":" + qb(body) + "}";
+	return "{\"v\":" + std::to_string(v) + ",\"c\":" + qb(call) + ",\"s\":" + i64(seq) + ",\"i\":" + i64(iss) + ",\"e\":" + i64(exp) + ",\"b\":" + qb(body) +
+	       (net.empty() ? std::string() : ",\"net\":" + qb(net)) + "}";
 }
 
 bool NodeEnv::from_json(const std::string &bytes, std::string &err)
@@ -365,6 +368,7 @@ bool NodeEnv::from_json(const std::string &bytes, std::string &err)
 	iss = int64_t(v.num("i"));
 	exp = int64_t(v.num("e"));
 	body = v.str("b");
+	net = v.str("net");
 	if (!call_ok(call)) { err = "the envelope's call sign is missing or not valid"; return false; }
 	if (seq < 0 || body.size() != 32) { err = "the envelope has no sequence number or body hash"; return false; }
 	return true;
@@ -860,6 +864,17 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 		put_file(dir + "/bad/" + node_file_name(peer) + "-" + file, bytes);
 		return;
 	}
+	// training (docs/md/training.md): only records of this station's own network, real or training (the envelope and
+	// the body both say it, and both are signed)
+	if (r.env.net != net || (r.has_body && r.body.net != net)) {
+		const std::string theirs = r.env.net != net ? r.env.net : r.body.net;
+		const std::string why = net.empty() ? "it belongs to TRAINING network " + theirs + " and this is a real station"
+		                        : theirs.empty() ? "it is a real station's record and this is TRAINING network " + net
+		                                         : "it belongs to training network " + theirs + ", not to this one (" + net + ")";
+		ev("refused", r.env.call, "the record of " + r.env.call + " from " + peer + " was refused: " + why, ",\"from\":" + q(peer));
+		put_file(dir + "/bad/" + node_file_name(peer) + "-" + file, bytes);
+		return;
+	}
 	const std::string call = r.env.call;
 	auto it = held_.find(call);
 	if (!r.has_body) {   // a renewal: the body we hold, with the new envelope
@@ -943,6 +958,7 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 {
 	NodeBody b;
 	b.call = me;
+	b.net = net;
 	b.key = pub_;
 	if (share_position && pos.have) { b.has_pos = true; b.lat = pos.lat; b.lon = pos.lon; b.prec = pos.prec; b.grid = pos.grid; }
 	std::set<std::string> all;
@@ -1004,6 +1020,7 @@ void Nodes::issue(const NodeBody &b)
 	r.body_bytes = bytes;
 	r.has_body = true;
 	r.env.call = me;
+	r.env.net = net;
 	r.env.seq = std::max<int64_t>(it != held_.end() ? it->second.rec.env.seq + 1 : 1, int64_t(now_));
 	r.env.iss = int64_t(now_);
 	r.env.exp = int64_t(now_ + valid_s);
@@ -1052,9 +1069,11 @@ std::string Nodes::revoke(const std::string &why)
 	r.body.key = pub_;
 	r.body.revoked = true;
 	r.body.why = why.substr(0, 200);
+	r.body.net = net;
 	r.body_bytes = r.body.json();
 	r.has_body = true;
 	r.env.call = me;
+	r.env.net = net;
 	auto it = held_.find(me);
 	r.env.seq = std::max<int64_t>(it != held_.end() ? it->second.rec.env.seq + 1 : 1, int64_t(now_));
 	r.env.iss = int64_t(now_);

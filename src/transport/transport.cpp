@@ -60,12 +60,22 @@ std::string AddressBook::load()
 		}
 		if (w.empty()) continue;
 		const std::string kind = w.size() > 1 ? w[1] : "";
+		if (w.size() >= 2 && training::sim_kind(kind) && !training::on()) {
+			err += path + ":" + std::to_string(ln) + ": " + kind + " is a simulated transport: training mode only (docs/md/training.md); ";
+			continue;
+		}
+		if (w.size() >= 2 && training::on() && kind != "internet" && !training::sim_kind(kind)) {
+			err += path + ":" + std::to_string(ln) + ": " + kind + ": a training station has no radio (only internet and the simulated sim-hf, sim-vhf, sim-vara-fm); ";
+			continue;
+		}
 		if (w.size() < 2 || !valid_kind(kind) || (kind != "signum" && kind.compare(0, 5, "vara-") != 0 && w.size() < 3)) {
 			err += path + ":" + std::to_string(ln) + ": expected CALL internet|rf-ip|ax25|vara-fm|vara-hf|signum ADDRESS; ";
 			continue;
 		}
+		std::string opts;
+		for (size_t k = 3; k < w.size(); k++) opts += (opts.empty() ? "" : " ") + w[k];
 		if (kind.compare(0, 5, "vara-") == 0 && w.size() < 3) w.push_back(upper(w[0]));   // the modem calls the station by its own call
-		entries.push_back(Address{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || kind.compare(0, 5, "vara-") == 0 ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2])});
+		entries.push_back(Address{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || kind.compare(0, 5, "vara-") == 0 ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2]), opts});
 	}
 	std::fclose(f);
 	return err;
@@ -96,7 +106,7 @@ std::string AddressBook::json() const
 	std::string j = "[";
 	for (size_t i = 0; i < entries.size(); i++)
 		j += (i ? "," : "") + std::string("{\"call\":") + jsonm::quote(entries[i].call) + ",\"transport\":" + jsonm::quote(entries[i].kind) +
-		     ",\"address\":" + jsonm::quote(entries[i].addr) + "}";
+		     ",\"address\":" + jsonm::quote(entries[i].addr) + (entries[i].opts.empty() ? "" : ",\"opts\":" + jsonm::quote(entries[i].opts)) + "}";
 	return j + "]";
 }
 

@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
+#include "../training.hpp"   // (the no-radio guard: never opened in training)
 
 #include "rigctl.hpp"          // tcp_connect
 
@@ -30,6 +31,7 @@ public:
 	// "HOST:PORT" or ":PORT" / "PORT" (127.0.0.1); false if it cannot be read
 	bool start(const std::string &spec)
 	{
+		if (signum::training::no_radio("rigctld (--rig-freq)")) return false;
 		std::string host = "127.0.0.1", port = spec;
 		const size_t c = spec.rfind(':');
 		if (c != std::string::npos) { if (c > 0) host = spec.substr(0, c); port = spec.substr(c + 1); }

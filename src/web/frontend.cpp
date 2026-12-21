@@ -21,6 +21,7 @@
 #include <thread>
 #include <chrono>
 #include <climits>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -38,6 +39,7 @@
 #include "../app_events.hpp"
 #include "../sched/sched_iface.hpp"
 #include "../transport/station.hpp"
+#include "../start_config.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #include "../util/opus_tap.hpp"
@@ -340,8 +342,8 @@ public:
 			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
 			sched_.state_root = (xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "state";
 			sched_.rules_us = opt.rules_us;
-			sched_.start_off = opt.sched_off;
-			sched_.rig_spec = opt.sched_rig;
+			sched_.start_off = opt.sched_off || signum::training::on();   // (training: the scheduler drives a radio: off, and cannot be turned on)
+			sched_.rig_spec = signum::training::on() ? std::string() : opt.sched_rig;
 			sched_.presence_min = opt.sched_presence;
 			sched_.sign_on = opt.sound_sign;
 			sched_.on_event = [this](const std::string &j) { ws.post("sched", j); };
@@ -369,6 +371,7 @@ public:
 		std::vector<wss::Inbound> in;
 		ws.take(in);
 		for (auto &m : in) handle(m);
+		if (restart_at_ > 0 && now_s() >= restart_at_) { restart_at_ = 0; std::raise(SIGTERM); }   // (the Training switch: its answer went out first)
 		chat_.pump();                              // native chat: feed/tick the session, drive calls/listen
 		g_transports.pump(now_s());                // the transports under sync (sockets polled, never blocking)
 		sync_.pump();                              // file sync: feed/tick the session, drive calls/listen
@@ -775,7 +778,58 @@ private:
 		settings_last = core->settings_json();
 		send(config_msg(settings_last));
 		send(startup_msg());
+		send("{\"type\":\"training\",\"training\":" + training_json() + "}");   // (the GUI's TRAINING banner)
 		if (cr) send("{\"type\":\"crypto\",\"crypto\":" + core->crypto_status() + "}");
+	}
+	double restart_at_ = 0;   // the Training switch: when to stop (after its answer has gone out)
+	// Training mode, for the GUI's banner and the API (docs/md/training.md)
+	std::string training_json() const
+	{
+		namespace tr = signum::training;
+		const tr::Mode &m = tr::mode();
+		if (!tr::on()) return "{\"on\":false}";
+		std::string j = "{\"on\":true,\"name\":" + jsonm::quote(m.name) + ",\"speed\":" + jsonm::quote(m.speed) + ",\"factor\":" + std::to_string(m.factor) +
+		                ",\"dir\":" + jsonm::quote(m.root) + ",\"source\":" + jsonm::quote(m.source) +
+		                ",\"can_leave\":" + (m.source == "command line" ? "false" : "true") + ",\"polls\":" + sync_.training_json();
+		std::string st;
+		if (g_transports.request("training_status", jsonm::Value(), st)) j += "," + st;
+		return j + "}";
+	}
+	// The Training switch: enter (real -> training NAME) or leave (training -> real), each confirmed by typing a
+	// word, then Signum stops with status 75 so a service (Restart=on-failure) starts it again in the other mode.
+	// The real station's settings file holds the one line `training = NAME`; nothing else of the real station changes.
+	template <class R>
+	void training_set(const jsonm::Value &v, R &result)
+	{
+		namespace tr = signum::training;
+		const std::string action = v.str("action"), confirm = v.str("confirm");
+		std::string cfg = tr::on() ? tr::mode().real_config : signum::StartConfig::default_path();
+		if (action == "enter") {
+			if (tr::on()) { result("already in training (network " + tr::mode().name + ")", false); return; }
+			const std::string name = v.str("name"), speed = v.str("speed").empty() ? "fast" : v.str("speed");
+			if (!tr::valid_name(name)) { result("a network name of 1-32 letters, digits, _ or -", false); return; }
+			double f;
+			if (!tr::parse_speed(speed, f)) { result("speed: instant, fast, real, or a factor 1-100", false); return; }
+			if (confirm != "TRAINING") { result("type TRAINING to confirm: this station restarts as a training node (no radio)", false); return; }
+			std::string why = core->startup_set("training", name);
+			if (why.empty()) why = core->startup_set("training-speed", speed);
+			if (!why.empty()) { result(why, false); return; }
+		} else if (action == "leave") {
+			if (!tr::on()) { result("not in training", false); return; }
+			if (tr::mode().source == "command line") { result("this training node was started with --training: restart Signum without it", false); return; }
+			if (cfg.empty()) { result("no real settings file to change (--no-config)", false); return; }
+			if (confirm != "REAL") { result("type REAL to confirm: this station restarts as the real station, radio and all", false); return; }
+			signum::StartConfig c;
+			c.path = cfg;
+			c.load();
+			auto ok = [](const std::string &) { return true; };
+			std::string why = c.set("training", "", ok);
+			if (why.empty()) why = c.set("training-speed", "", ok);
+			if (!why.empty()) { result(why, false); return; }
+		} else { result("action: enter or leave", false); return; }
+		result(action == "enter" ? "saved: restarting as a training node" : "saved: restarting as the real station");
+		tr::mode().restart_code = tr::kRestartCode;
+		restart_at_ = now_s() + 1;   // then SIGTERM (pump): the main loop ends, status 75 makes a service start it again
 	}
 	// The settings file: what applies at the next start (src/start_config.hpp).
 	std::string startup_msg() const { return "{\"type\":\"startup\",\"startup\":" + core->startup_json() + "}"; }
@@ -845,6 +899,31 @@ private:
 				hello(m.client);
 			} else send("{\"type\":\"error\",\"id\":" + id + ",\"error\":\"auth required\"}");
 			return;
+		}
+		// ---- training mode (docs/md/training.md) ----
+		if (type == "training_state") { send("{\"type\":\"training\",\"id\":" + id + ",\"training\":" + training_json() + "}"); return; }
+		if (type == "training_set") { training_set(v, result); return; }
+		if (type == "training_dark" || type == "training_link") {   // the instructor's controls (docs/md/training.md)
+			std::string r;
+			if (g_transports.request(type, v, r)) send("{\"type\":\"transport\",\"event\":\"reply\",\"id\":" + id + "," + r + "}");
+			return;
+		}
+		if (signum::training::on()) {
+			// what would reach a radio is refused outright (the radio layers are not started either: signum.cpp)
+			if (type.compare(0, 7, "ic7300_") == 0 || type == "connect" || type == "chat_call" || type == "sched_on" || type == "sched_run" ||
+			    type == "sounding" || type == "tune") {
+				result("TRAINING: no radio in training mode (" + type + ")", false);
+				return;
+			}
+			if (type == "sync_call" && (v.str("transport") == "signum" || v.str("transport") == "hf")) { result("TRAINING: no radio in training mode; use a simulated link", false); return; }
+			if (type == "startup_set") {
+				if (const jsonm::Value *o = v.get("options"))
+					for (const auto &kv : o->o) if (kv.first == "training" || kv.first == "training-speed") { result("TRAINING: use the Training switch", false); return; }
+			}
+		}
+		if (type == "startup_set") {
+			if (const jsonm::Value *o = v.get("options"))
+				for (const auto &kv : o->o) if (kv.first == "training" || kv.first == "training-speed") { result("use the Training switch (training_set): it asks to confirm", false); return; }
 		}
 		if (type == "term") {
 			if (c.core_id > 0) { const std::string b = utf8_to_latin1(v.str("data")); core->input(c.core_id, reinterpret_cast<const uint8_t *>(b.data()), b.size()); }

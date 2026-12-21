@@ -141,6 +141,7 @@ install: build/signum
 	  sed 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $$s > $(DESTDIR)$(bindir)/$$s && chmod 755 $(DESTDIR)$(bindir)/$$s; done
 	install -m 755 dist/signum-snmp-extend $(DESTDIR)$(bindir)/signum-snmp-extend
 	install -m 755 dist/signum-pad-watch $(DESTDIR)$(bindir)/signum-pad-watch
+	install -m 755 signum-training $(DESTDIR)$(bindir)/signum-training
 	cp -R www/. $(DESTDIR)$(datadir)/signum/www/
 	install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
 	install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf
@@ -154,7 +155,7 @@ install: build/signum
 	install -m 644 docs/images/*.png $(DESTDIR)$(datadir)/doc/signum/docs/images/
 
 uninstall:
-	rm -f $(DESTDIR)$(bindir)/signum $(DESTDIR)$(bindir)/signum-start $(DESTDIR)$(bindir)/signum-loopback $(DESTDIR)$(bindir)/signum-gps-time-setup $(DESTDIR)$(bindir)/signum-snmp-extend
+	rm -f $(DESTDIR)$(bindir)/signum $(DESTDIR)$(bindir)/signum-start $(DESTDIR)$(bindir)/signum-loopback $(DESTDIR)$(bindir)/signum-gps-time-setup $(DESTDIR)$(bindir)/signum-snmp-extend $(DESTDIR)$(bindir)/signum-training
 	rm -rf $(DESTDIR)$(datadir)/signum $(DESTDIR)$(datadir)/doc/signum
 	rm -f $(DESTDIR)$(sysconfdir)/signum/calibration.conf $(DESTDIR)$(mandir)/man1/signum.1
 	-rmdir $(DESTDIR)$(sysconfdir)/signum $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir) 2>/dev/null

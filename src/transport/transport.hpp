@@ -21,6 +21,7 @@
 #pragma once
 
 #include "reach.hpp"
+#include "../training.hpp"
 #include "../tnc_core.hpp"
 #include "../util/json_mini.hpp"
 
@@ -149,6 +150,7 @@ private:
 // A peer not in it is reached by Signum's radio link, as before.
 struct Address {
 	std::string call, kind, addr;
+	std::string opts;                    // words after the address (training's simulated links: hours=06-18)
 };
 class AddressBook {
 public:
@@ -160,7 +162,8 @@ public:
 	// the station a far call belongs to (an ax25 CALL-SSID, an rf-ip address's call), "" when none
 	std::string station_for(const std::string &kind, const std::string &far_call) const;
 	std::string json() const;
-	static bool valid_kind(const std::string &k) { return k == "internet" || k == "rf-ip" || k == "ax25" || k == "vara-fm" || k == "vara-hf" || k == "signum"; }
+	// (the simulated transports, sim-hf, sim-vhf and sim-vara-fm, only in training mode: docs/md/training.md)
+	static bool valid_kind(const std::string &k) { return k == "internet" || k == "rf-ip" || k == "ax25" || k == "vara-fm" || k == "vara-hf" || k == "signum" || (training::on() && training::sim_kind(k)); }
 };
 
 // What each (peer, transport) has done: kept across runs, the cost the Hub ranks by.

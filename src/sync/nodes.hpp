@@ -102,6 +102,7 @@ struct NodeBody {
 	ed25519::Pub prev{};
 	ed25519::Sig prev_sig{};
 	signum::transport::NodeReach reach;        // how it is reached over the internet ("r": reach.hpp), empty = not said
+	std::string net;                           // a training network ("net"; "" = real: docs/md/training.md)
 
 	std::string json() const;
 	bool from_json(const std::string &bytes, std::string &err);
@@ -113,6 +114,7 @@ struct NodeEnv {
 	std::string call;
 	int64_t seq = 0, iss = 0, exp = 0;
 	std::string body;                          // the body's SHA-256, 32 hex
+	std::string net;                           // a training network ("net", signed; "" = real: docs/md/training.md)
 	std::string json() const;
 	bool from_json(const std::string &bytes, std::string &err);
 };
@@ -154,6 +156,9 @@ struct LabelView {
 class Nodes {
 public:
 	std::string root, me, dir;                 // the sync root; this station; ROOT/.hf-sync/nodes
+	// The training network this station is in ("" = real; docs/md/training.md): its records carry it (envelope and
+	// body, signed), and a record of another network (at a real station: of any training network) is refused
+	std::string net;
 	std::string key_file;                      // the node key (base64 of the 32-byte secret, mode 0600); default dir/node.key
 	// "node": {"event": new|changed|renewed|expired|removed|refused|key_changed|rotated|revoked|trusted|issued, "call", "detail", ...}
 	// "info": {"text"}

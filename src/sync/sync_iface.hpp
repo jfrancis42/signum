@@ -671,7 +671,8 @@ private:
 	{
 		const double now = hfsync::now_s();
 		if (L.state == transport::State::CONNECTED && LK.is_core()) {
-			const long long acked = (long long)LK.tx_bytes() - (long long)L.tx_pending, rx = (long long)LK.rx_bytes();
+			const Core::LinkState CL = core_->link_state();   // the radio link's own counters (CoreLink keeps none)
+			const long long acked = (long long)CL.tx_bytes - (long long)CL.tx_pending, rx = (long long)CL.rx_bytes;
 			if (!meas_.on) { meas_ = Meas{}; meas_.on = true; meas_.peer = up(L.remote); meas_.t = now; meas_.acked = acked; meas_.rx = rx; return; }
 			if (meas_.peer.empty()) meas_.peer = up(L.remote);
 			if (now - meas_.t < 1.0) return;

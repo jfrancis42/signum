@@ -386,6 +386,24 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 @keyframes sfpulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 #synclog { margin-top: 14px; }
 #syncroot { font: 12px var(--mono); color: #cfe3ff; }
+/* the checks before a sync: what is held, waiting or ignored, and why (docs/md/sync.md) */
+.tbadge { display: none; margin-left: 6px; padding: 1px 6px; border-radius: 9px; background: var(--amber); color: #111; font: 700 10.5px var(--sans); letter-spacing: 0; }
+.tbadge.on { display: inline-block; }
+#synccheck { margin: 4px 0 12px; font: 12px var(--mono); }
+#synccheck .sc-head { color: var(--dim); margin-bottom: 4px; }
+#synccheck .sc-warn { color: var(--amber); margin: 4px 0; }
+#synccheck .sc-note { color: var(--faint); }
+.scrow { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 5px 8px; border-radius: 7px; border: 1px solid rgba(255,190,46,.18); margin-bottom: 3px; }
+.scrow.sc-ignored { border-color: transparent; color: var(--faint); }
+.scrow.sc-send { border-color: transparent; }
+.sc-path { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-why { grid-column: 1 / -1; color: var(--dim); font-size: 11.5px; }
+.sc-held .sc-why, .sc-waiting .sc-why { color: var(--amber); }
+.sc-btns { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.sc-btns .btn, .sc-btns select, #synclimits .btn { padding: 3px 7px; font-size: 11.5px; }
+#synclimits { margin-top: 8px; color: var(--dim); }
+#synclimits input { width: 80px; padding: 4px 6px; }
+#synclimits label { margin-right: 10px; white-space: nowrap; }
 /* ---- configuration ---- */
 .cfggrid { grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); }
 .form .form { gap: 12px 14px; }
@@ -557,7 +575,7 @@ body:not(.advpanel) .readouts > .ro:not(.ro-narrow) { display: none; }
     <button class="tab" data-p="terminal">Terminal</button>
     <button class="tab" data-p="log">Log</button>
     <button class="tab" data-p="chat">Chat</button>
-    <button class="tab" data-p="sync">Sync</button>
+    <button class="tab" data-p="sync">Sync<span class="tbadge" id="syncbadge" title="files held back or waiting for a faster link (the Sync tab says why)"></span></button>
   </div>
 
   <div class="pane on" id="p-status">
@@ -860,6 +878,19 @@ body:not(.advpanel) .readouts > .ro:not(.ro-narrow) { display: none; }
       <div class="chatmain">
         <div id="syncprog">
           <div class="saved" style="margin-bottom:8px">A folder kept identical with each station lives in <code id="syncroot">~/.local/state/signum/sync/&lt;CALL&gt;/</code>. Call a station (or Listen) to sync — only what changed moves, both ways.</div>
+          <div id="synccheck"></div>
+          <details id="synclimits"><summary>Limits and folder policy</summary>
+            <div style="margin-top:6px" title="per file: at most this long on the air at the link's speed (waits for a faster link otherwise); never over the hard cap without your decision; a warning when the queue needs more than the daily budget; the speed assumed before any link with the station has been measured">
+              <label>airtime per file <input id="sl_air" type="number" min="0.1" step="0.5"> min</label>
+              <label>hard cap <input id="sl_cap" type="number" min="1" step="1"> kB</label>
+              <label>daily budget <input id="sl_day" type="number" min="1" step="10"> min</label>
+              <label>assumed speed <input id="sl_bps" type="number" min="0.5" step="10"> B/s</label>
+              <button class="btn" id="sl_save">Save</button>
+            </div>
+            <div style="margin-top:6px" title="ask: hold and tell (the default); strict: hold, no conversion offers; auto: make radio-sized copies by itself, still reported">
+              <label>this folder's policy <select id="sl_pol"><option value="">(default: ask)</option><option value="ask">ask</option><option value="strict">strict</option><option value="auto">auto</option></select></label>
+            </div>
+          </details>
           <div id="syncbarwrap" style="display:none">
             <div id="syncsendrow" class="syncrow" style="display:none"><span class="synclbl">sending</span><div class="syncbar"><div id="syncsendfill" class="syncfill"></div></div><span class="syncpct" id="syncsendpct"></span></div>
             <div id="syncrecvrow" class="syncrow" style="display:none"><span class="synclbl">receiving</span><div class="syncbar"><div id="syncrecvfill" class="syncfill"></div></div><span class="syncpct" id="syncrecvpct"></span></div>
@@ -1569,13 +1600,13 @@ let syncSt = {}, syncStart = 0;
 let syncFilesList = [], syncRate = 0;   // the live per-file plan and the current overall byte rate (for ETAs)
 const SYNC_ACT = {receive: ["↓", "download"], send: ["↑", "upload"], "delete": ["✕", "delete"], mkdir: ["▸", "new folder"], rename: ["⇄", "rename"]};
 const SYNC_STAT = {queued: "queued", active: "…", ok: "✓ done", local: "✓ local", skipped: "skipped", failed: "failed"};
-const syncReq = () => send({type: "sync_state"});
+const syncReq = () => { send({type: "sync_state"}); send({type: "sync_checks", peer: ""}); send({type: "sync_limits"}); };   // (checks: every folder, for the badge)
 const syncFmtB = b => b < 1023.5 ? Math.round(b) + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
 const syncFmtT = s => { if (s < 0 || !isFinite(s)) return "—"; s = Math.round(s); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m"; };
 function syncRenderPeers(list) {
   $("#syncpeers").innerHTML = list.map(c => `<div class="cpeer" data-peer="${esc(c.peer)}"><div class="cp-call">${esc(c.peer)}</div><div class="cp-last">${c.files} file${c.files !== 1 ? "s" : ""}, ${syncFmtB(c.bytes)}</div></div>`).join("")
     || `<div class="saved" style="padding:8px">No synced folders yet. Enter a call sign and press Call &amp; sync.</div>`;
-  $("#syncpeers").querySelectorAll(".cpeer").forEach(e => e.onclick = () => { $("#synccall").value = e.dataset.peer; });
+  $("#syncpeers").querySelectorAll(".cpeer").forEach(e => e.onclick = () => { $("#synccall").value = e.dataset.peer; syncSel = e.dataset.peer; syncRenderChecks(); send({type: "sync_checks", peer: syncSel}); });
 }
 function syncLog(text) { const l = $("#synclog"); l.insertAdjacentHTML("beforeend", `<div class="csys">${esc(text)}</div>`); l.scrollTop = l.scrollHeight; }
 function syncRenderFiles() {
@@ -1637,7 +1668,108 @@ function syncMsg(m) {
   } else if (m.event === "info") syncLog(d.text || "");
   else if (m.event === "ended") {
     syncLog("sync ended" + (d.by ? " (" + d.by + ")" : "") + (d.error ? ": " + d.error : "") + ` — sent ${d.sent || 0}, received ${d.received || 0}, local ${d.local || 0}${d.failed ? ", failed " + d.failed : ""}`);
+    if (d.not_sent) syncLog("⚠ " + d.not_sent);
+    if (d.peer_not_sent) syncLog("⚠ " + d.peer_not_sent);
     $("#syncbarwrap").style.display = "none"; syncStart = 0; syncRenderFiles(); send({type: "sync_list"});
+  } else syncCheckMsg(m.event, d);
+}
+// ---- the checks before a sync: held / waiting / ignored files, the decisions, the limits (docs/md/sync.md)
+let syncChecks = {}, syncSel = "";
+const SYNC_CLS = [["", "class: auto"], ["0", "0 emergency"], ["3", "3 priority"], ["4", "4 routine"], ["5", "5 bulk"]];
+const syncCurPeer = () => syncSel || syncSt.peer || Object.keys(syncChecks).sort()[0] || "";
+function syncBadge() {
+  let n = 0;
+  for (const r of Object.values(syncChecks)) n += ((r.counts || {}).held || 0) + ((r.counts || {}).waiting || 0);
+  $("#syncbadge").textContent = n; $("#syncbadge").classList.toggle("on", n > 0);
+}
+function syncCheckRow(f, r) {
+  const ext = (f.path.match(/(\.[^./]+)$/) || [])[1];
+  let b = "";
+  if (f.outcome === "held" || f.outcome === "waiting" || f.outcome === "send") {
+    if (f.outcome !== "send") {
+      b += `<button class="btn" data-a="send_anyway" title="send this version at the next sync; you confirm the airtime">Send anyway</button>`;
+      if (f.outcome === "held" && !f.decided) b += `<button class="btn" data-a="leave_held" title="keep it held and stop reminding">Leave held</button>`;
+    }
+    if (f.decided) b += `<button class="btn" data-a="cancel" title="withdraw your decision">Undo</button>`;
+    if (f.outcome !== "send" && f.image && r.copy_outputs) b += `<button class="btn" data-a="copy_preview" title="a small copy beside it (NAME.radio.jpg), every bit of metadata (GPS!) removed; the original stays here, held">Radio copy…</button>`;
+    if (f.outcome !== "send") {
+      b += `<button class="btn" data-a="ignore_file" title="add it to the folder's .signumignore">Never sync</button>`;
+      if (ext) b += `<button class="btn" data-a="ignore_pattern" data-pat="*${esc(ext)}" title="add *${esc(ext)} to the folder's .signumignore">Never *${esc(ext)}</button>`;
+    }
+    b += `<select data-a="priority" title="the send order: class, then smallest first (0 goes first)">` + SYNC_CLS.map(([v, t]) => `<option value="${v}"${f.marked ? (String(f.class) === v ? " selected" : "") : (v === "" ? " selected" : "")}>${t}${v === "" ? " (" + f.class + ")" : ""}</option>`).join("") + `</select>`;
+  }
+  const meta = f.size < 0 ? "folder" : syncFmtB(f.size) + (f.outcome === "ignored" ? "" : " · about " + syncFmtT(f.airtime) + " on the air");
+  return `<div class="scrow sc-${f.outcome}" data-path="${esc(f.path)}"><span class="sc-path" title="${esc(f.path)}">${esc(f.path)} <span class="sc-note">${esc(meta)}</span></span>`
+    + `<span class="sc-btns">${b}</span>` + (f.reason ? `<span class="sc-why">${esc(f.reason)}</span>` : "") + syncCopyLine(f, r) + `</div>`;
+}
+// a radio copy's preview under its row: the size, the airtime, the choices, Make the copy
+let syncCopy = {};   // path -> {res, px, format, quality}
+function syncCopyLine(f, r) {
+  const c = syncCopy[f.path];
+  if (!c) return "";
+  const sel = (k, opts, v) => `<select data-copy="${k}">` + opts.map(([o, t]) => `<option value="${o}"${String(o) === String(v) ? " selected" : ""}>${t}</option>`).join("") + `</select>`;
+  const s = c.res ? `${esc(c.res.copy)}: ${c.res.w}×${c.res.h} px, ${syncFmtB(c.res.bytes)}, about ${syncFmtT(c.res.airtime)} on the air; no metadata (no GPS position)${c.res.exists === "ours" ? " · replaces the copy made before" : ""}` : "making a preview…";
+  return `<span class="sc-why" style="color:var(--text)">→ ${s} `
+    + sel("px", [[320, "320 px"], [480, "480 px"], [640, "640 px"], [800, "800 px"], [1024, "1024 px"], [1280, "1280 px"]], c.px)
+    + ((r.copy_outputs || "").includes("webp") ? sel("format", [["jpeg", "JPEG"], ["webp", "WebP"]], c.format) : "")
+    + sel("quality", [[40, "quality 40"], [60, "quality 60"], [75, "quality 75"]], c.quality)
+    + ` <button class="btn" data-a="copy_make"${c.res && c.res.exists !== true ? "" : " disabled"}>Make the copy</button> <button class="btn" data-a="copy_cancel">Cancel</button></span>`;
+}
+function syncCopyPreview(path) { const c = syncCopy[path]; c.res = null; syncRenderChecks(); syncAct(path, "radio_copy", {px: +c.px, format: c.format, quality: +c.quality}); }
+function syncRenderChecks() {
+  const p = syncCurPeer(), r = syncChecks[p], box = $("#synccheck");
+  if (!r) { box.innerHTML = ""; return; }
+  $("#sl_pol").value = r.policy_set || "";
+  const c = r.counts || {}, rows = r.files || [];
+  let h = `<div class="sc-head">${esc(p)}: ${c.send || 0} to send · ${c.waiting || 0} waiting · ${c.held || 0} held · ${c.ignored || 0} ignored — speed ${syncFmtB(r.rate || 0)}/s, ${esc(r.rate_src || "")}</div>`;
+  if (r.budget_note) h += `<div class="sc-warn">⚠ ${esc(r.budget_note)}</div>`;
+  for (const n of r.notes || []) h += `<div class="sc-note">${esc(n)}</div>`;
+  const pick = o => rows.filter(f => f.outcome === o);
+  h += pick("held").concat(pick("waiting")).map(f => syncCheckRow(f, r)).join("");
+  const snd = pick("send").sort((a, b) => a.class - b.class || a.size - b.size || (a.path < b.path ? -1 : 1));
+  if (snd.length) h += `<details><summary>${snd.length} to send at the next sync, in order</summary>${snd.map(f => syncCheckRow(f, r)).join("")}</details>`;
+  if (pick("ignored").length) h += `<details><summary>${pick("ignored").length} ignored by rule</summary>${pick("ignored").map(f => syncCheckRow(f, r)).join("")}</details>`;
+  box.innerHTML = h;
+}
+function syncAct(path, a, extra) { send({type: "sync_action", peer: syncCurPeer(), path, action: a, ...(extra || {})}); }
+$("#synccheck").addEventListener("click", e => {
+  const bt = e.target.closest("button[data-a]"); if (!bt) return;
+  const row = bt.closest(".scrow"), path = row.dataset.path, a = bt.dataset.a, r = syncChecks[syncCurPeer()] || {};
+  const f = (r.files || []).find(x => x.path === path) || {};
+  if (a === "send_anyway") {
+    if (confirm(`Send ${path} anyway?\n\n${syncFmtB(f.size || 0)}: about ${syncFmtT(f.airtime || 0)} of airtime at the present speed (${syncFmtB(r.rate || 0)}/s). It goes at the next sync with ${syncCurPeer()}.`)) syncAct(path, a, {confirm: true});
+  } else if (a === "ignore_file") { if (confirm(`Never sync ${path}?\n\nIt is added to the folder's .signumignore (your file is not changed).`)) syncAct(path, a); }
+  else if (a === "ignore_pattern") { if (confirm(`Never sync any ${bt.dataset.pat} file in this folder?\n\nThe rule is added to the folder's .signumignore.`)) syncAct(path, a, {pattern: bt.dataset.pat}); }
+  else if (a === "copy_preview") { syncCopy[path] = {res: null, px: 640, format: "jpeg", quality: 60}; syncCopyPreview(path); }
+  else if (a === "copy_cancel") { delete syncCopy[path]; syncRenderChecks(); }
+  else if (a === "copy_make") { const c = syncCopy[path]; syncAct(path, "radio_copy", {px: +c.px, format: c.format, quality: +c.quality, confirm: true}); }
+  else syncAct(path, a);
+});
+$("#synccheck").addEventListener("change", e => {
+  const cs = e.target.closest("select[data-copy]");
+  if (cs) { const path = cs.closest(".scrow").dataset.path; syncCopy[path][cs.dataset.copy] = cs.value; syncCopyPreview(path); return; }
+  const s = e.target.closest("select[data-a]"); if (!s) return;
+  syncAct(s.closest(".scrow").dataset.path, "priority", {class: s.value === "" ? -1 : +s.value});
+});
+$("#sl_pol").onchange = () => { const p = syncCurPeer(); if (p) send({type: "sync_action", peer: p, action: "policy", policy: $("#sl_pol").value}); };
+$("#sl_save").onclick = () => send({type: "sync_limits", set: {airtime_min: +$("#sl_air").value, hard_cap: Math.round(+$("#sl_cap").value * 1000), daily_min: +$("#sl_day").value, assumed_bps: +$("#sl_bps").value}});
+function syncCheckMsg(ev, d) {
+  if (ev === "checks") { if (d.peer) syncChecks[d.peer] = d; syncBadge(); syncRenderChecks(); }
+  else if (ev === "held") syncLog(`⚠ ${d.peer}: ${d.path} — ${d.reason}`);
+  else if (ev === "action") {
+    if (!d.ok && d.error) syncLog("✕ " + d.error);
+    const res = d.result, rq = d.request || {};
+    if (rq.action === "radio_copy" && syncCopy[rq.path]) {
+      if (res && res.made) { delete syncCopy[rq.path]; syncLog(`made ${res.copy} (${res.w}×${res.h} px, ${syncFmtB(res.bytes)}, no metadata); ${rq.path} stays here, held`); }
+      else if (res) syncCopy[rq.path].res = res;
+      else delete syncCopy[rq.path];
+      syncRenderChecks();
+    }
+  }
+  else if (ev === "limits") {
+    const l = (d.limits || {}).signum || {};
+    $("#sl_air").value = l.airtime_min; $("#sl_cap").value = Math.round((l.hard_cap || 0) / 1000); $("#sl_day").value = l.daily_min; $("#sl_bps").value = l.assumed_bps;
+    if (!d.ok && d.error) syncLog("✕ limits: " + d.error);
   }
 }
 $("#synccallbtn").onclick = () => { const p = $("#synccall").value.trim().toUpperCase(); if (p) send({type: "sync_call", peer: p}); };   // connect on the current frequency when no link is up, like chat

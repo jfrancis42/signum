@@ -785,6 +785,7 @@ PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 | liblzma (xz) | 0BSD / public domain | file sync compression; dynamically linked |
 | OpenSSL libcrypto 3 (for encryption) | Apache-2.0 | X25519, AES-256-GCM, SHA-256, HMAC, PBKDF2, random numbers, and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); dynamically linked; only with `--enable-encryption` or `--enable-pqc` |
 | zstd (libzstd, for encryption) | BSD-3-Clause (or GPL-2.0) | compression before encryption; dynamically linked; only with `--enable-encryption` |
+| libjpeg-turbo, libpng, libwebp, libheif (for radio copies) | IJG/BSD-3-Clause/zlib, libpng, BSD-3-Clause, LGPL-3.0 | the sync's radio-sized photo copies; dynamically linked; only with `--enable-images` (libjpeg needed, the others when found) |
 
 The GUI loads nothing from elsewhere: no web fonts, no JavaScript
 libraries.  Signum's own code (the WebSocket server, SHA-1 and base64

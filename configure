@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Jeff Francis, N0GQ
 # configure: hand-written (not autotools) for Signum. Checks the C++17
 # compiler and ALSA, writes config.mk, which the Makefile includes.
-prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no hfsim=no hfsim_inc= pqc=default
+prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no hfsim=no hfsim_inc= pqc=default images=no
 for a in "$@"; do
 	case $a in
 		--prefix=*) prefix=${a#*=} ;;
@@ -19,6 +19,8 @@ for a in "$@"; do
 		--hfsim-include=*) hfsim_inc=${a#*=}; hfsim=yes ;;
 		--enable-pqc) crypto=yes; pqc=yes ;;
 		--no-pqc|--disable-pqc) pqc=no ;;
+		--enable-images) images=yes ;;
+		--disable-images) images=no ;;
 		CXX=*) CXX=${a#*=} ;;
 		CXXFLAGS=*) CXXFLAGS=${a#*=} ;;
 		LDFLAGS=*) LDFLAGS=${a#*=} ;;
@@ -47,6 +49,11 @@ Usage: ./configure [options] [VAR=value ...]
                      fading/QRM/QRN conditions (docs/md/simulators.md)
   --enable-pqc       the same as --enable-encryption (kept for old scripts)
   --no-pqc           with --enable-encryption: leave out post-quantum (OpenSSL 3.0+)
+  --enable-images    file sync makes radio-sized copies of held photos (docs/md/sync.md):
+                     needs libjpeg (Debian/Ubuntu libjpeg-dev); PNG, WebP and HEIC
+                     too when libpng-dev, libwebp-dev, libheif-dev are found. Off by
+                     default: libjpeg's library name differs between Debian and Ubuntu,
+                     so one package built with it does not install on both
   CXX, CXXFLAGS, LDFLAGS       compiler and flags (environment or VAR=value)
 
 Needs a C++17 compiler and the ALSA and Opus headers and libraries (Debian libasound2-dev
@@ -195,16 +202,49 @@ else
 	echo "atmosphere simulator: not built (./configure --enable-hfsim for the --preset conditions; simulators still build clean)"
 fi
 
+# --enable-images: the sync's radio-sized photo copies (src/sync/radio_copy.cpp). libjpeg is needed; libpng,
+# libwebp and libheif each add a format when found.
+icf= ilibs= iwhat=
+if [ "$images" = yes ]; then
+	printf 'checking for libjpeg (jpeglib.h, -ljpeg)... '
+	cat > "$t/j.cpp" <<'C'
+#include <cstdio>
+#include <jpeglib.h>
+int main() { jpeg_compress_struct c; jpeg_error_mgr e; c.err = jpeg_std_error(&e); jpeg_create_compress(&c); jpeg_destroy_compress(&c); return 0; }
+C
+	jcf= jlibs=-ljpeg
+	if [ -n "$PKG" ] && $PKG --exists libjpeg 2>/dev/null; then jcf=$($PKG --cflags libjpeg); jlibs=$($PKG --libs libjpeg); fi
+	if $CXX $CXXFLAGS $jcf $LDFLAGS "$t/j.cpp" -o "$t/j" $jlibs >/dev/null 2>&1; then echo yes
+	else echo no; fail "libjpeg not found, needed for --enable-images. Install libjpeg-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), libjpeg-turbo-devel (Fedora) or libjpeg-turbo (Arch), or configure without --enable-images"; fi
+	icf="-DSIGNUM_IMAGES $jcf" ilibs=$jlibs iwhat=jpeg
+	for lib in png:libpng:SIGNUM_IMG_PNG:-lpng16 webp:libwebp:SIGNUM_IMG_WEBP:-lwebp heif:libheif:SIGNUM_IMG_HEIF:-lheif; do
+		n=${lib%%:*}; r=${lib#*:}; pc=${r%%:*}; r=${r#*:}; def=${r%%:*}; fl=${r#*:}
+		printf 'checking for %s (optional, %s images)... ' "$pc" "$n"
+		case $n in
+			png) printf '#include <png.h>\nint main() { png_image i{}; i.version = PNG_IMAGE_VERSION; return png_image_begin_read_from_memory(&i, "", 0) ? 1 : 0; }\n' > "$t/i.cpp" ;;
+			webp) printf '#include <webp/decode.h>\n#include <webp/encode.h>\nint main() { int w, h; return WebPGetInfo(nullptr, 0, &w, &h) + (WebPEncodeRGB ? 0 : 1); }\n' > "$t/i.cpp" ;;
+			heif) printf '#include <libheif/heif.h>\nint main() { heif_context *c = heif_context_alloc(); heif_context_free(c); return 0; }\n' > "$t/i.cpp" ;;
+		esac
+		cf= ll=$fl
+		if [ -n "$PKG" ] && $PKG --exists $pc 2>/dev/null; then cf=$($PKG --cflags $pc); ll=$($PKG --libs $pc); fi
+		if $CXX $CXXFLAGS $cf $LDFLAGS "$t/i.cpp" -o "$t/i" $ll >/dev/null 2>&1; then echo yes; icf="$icf -D$def $cf"; ilibs="$ilibs $ll"; iwhat="$iwhat,$n"
+		else echo "no (no $n copies)"; fi
+	done
+else
+	echo "images: not built (./configure --enable-images for the sync's radio-sized photo copies)"
+fi
+
 cat > config.mk <<M
 # written by ./configure; delete it to go back to the Makefile's defaults
 CXX      = $CXX
-CXXFLAGS = $CXXFLAGS $acf $pcf $zlcf $xzcf $ccf
+CXXFLAGS = $CXXFLAGS $acf $pcf $zlcf $xzcf $ccf $icf
 LDFLAGS  = $LDFLAGS
-LIBS     = $alibs $plibs $zllibs $xzlibs $clibs
+LIBS     = $alibs $plibs $zllibs $xzlibs $clibs $ilibs
 CRYPTO   = $crypto
 PQC      = $pqc
 CRYPTO_LIBS = $clibs
 HFSIM    = $hfsim
+IMAGES   = ${iwhat:-no}
 ${hfsim_inc:+HFSIM_INC = $hfsim_inc}
 prefix     = $prefix
 bindir     = $bindir
@@ -212,4 +252,4 @@ datadir    = $datadir
 sysconfdir = $sysconfdir
 mandir     = $mandir
 M
-echo "configure: wrote config.mk (prefix $prefix, encryption $crypto, post-quantum $pqc, atmosphere $hfsim); now: make && make install"
+echo "configure: wrote config.mk (prefix $prefix, encryption $crypto, post-quantum $pqc, atmosphere $hfsim, images ${iwhat:-no}); now: make && make install"

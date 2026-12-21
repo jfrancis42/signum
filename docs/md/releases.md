@@ -7,6 +7,26 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Sync: every file is checked before it uses airtime, and nothing is left out silently.** A changed file is
+  **sent**, **waiting for a faster link** (longer than the airtime limit, 10 min, at the link's speed: it goes by
+  itself when it fits), **held** (over the hard cap, 1 MB on HF, or a video: needs a decision) or **ignored** by a
+  rule (built-in junk such as `.DS_Store`, `*.swp`, partial downloads, and the folder's own `.signumignore`). The
+  speed is the link's measured speed, else the last links with that station, else an assumed 100 bytes/s. Held
+  and waiting files are left out of the file list this station offers, so the other station (Signum or hf-sync)
+  needs nothing new and never loses its copy. Decisions on each file in the Sync tab: Send anyway (confirming the
+  airtime), Leave held, Never sync this file or `*.ext`. Reported on a badge on the Sync tab, a list with the
+  reasons, a line at each sync's start and end, a warning when the queue exceeds the daily budget (2 h), the
+  `--on-event`/`--mqtt` event `sync-held`, and the station log; the other Signum is told why. Limits in the Sync
+  tab (`.hf-sync/limits.json`, per transport). Details: sync.md "What is sent, and what is not".
+- **Sync: priority order.** Files go by class, then smallest first: `.signum/` files first (class 1), classes
+  set per folder and pattern by a `.signum-priority` file, or one file marked in the Sync tab. The send order
+  is the sender's own: nothing changes on the air. Details: sync.md "Priority: what goes first".
+- **Sync: radio copies of held photos (`./configure --enable-images`).** For a held or waiting JPEG, PNG, WebP
+  or HEIC, **Radio copy…** previews and makes `NAME.radio.jpg` beside it: 320-1280 px (640 default), JPEG or
+  WebP, upright, with every piece of metadata (GPS position included) removed; the original stays held, never
+  changed. Folder policy `auto` makes them by itself. Optional at build time (libjpeg; libpng, libwebp, libheif
+  when found); the released packages are built without it. Details: sync.md "Radio copies of photos".
+
 - **GQTor: protograph LDPC codes (`GQTOR_PROTO`, ON by default), and `GQTOR_LONGCW` measured.** Each level's code alone sits
   0.8-1.6 dB from the finite-length bound (rate 1/4, SL5 and every CALL/ANSWER, the worst at 1.58 dB). New
   protograph codes, found by our own search scored with the production decoder: rate 1/4 0.52 dB better (1.06 dB

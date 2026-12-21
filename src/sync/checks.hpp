@@ -25,6 +25,7 @@
 #pragma once
 
 #include "folder.hpp"
+#include "radio_copy.hpp"
 #include "transfer.hpp"
 #include "../util/json_mini.hpp"
 
@@ -271,7 +272,9 @@ public:
 	std::map<std::string, std::string> announced;    // path -> hash: already announced as held / waiting
 	std::map<std::string, int> marks;                // path -> class (the operator's mark)
 	std::map<std::string, int64_t> est_cache;        // hash -> estimated bytes on the air
+	std::map<std::string, std::string> copies;       // radio copy path -> its hash (the ones made here: may be replaced)
 	double peer_rate = 0, peer_rate_at = 0;          // the last links with the peer: bytes/s (smoothed), when
+	std::string last_result;                         // JSON: what the last action produced (a radio copy's preview)
 
 	// the folder's own rule files
 	struct Rule { std::string pattern, src; int line = 0; };
@@ -301,6 +304,7 @@ public:
 		smap("approved", approved);
 		smap("kept", kept);
 		smap("announced", announced);
+		smap("copies", copies);
 		if (const jsonm::Value *o = v.get("marks")) for (auto &kv : o->o) if (kv.second.kind == jsonm::Value::NUM) marks[kv.first] = int(kv.second.n);
 		if (const jsonm::Value *o = v.get("est")) for (auto &kv : o->o) if (kv.second.kind == jsonm::Value::NUM) est_cache[kv.first] = int64_t(kv.second.n);
 		if (const jsonm::Value *o = v.get("rate")) { peer_rate = o->num("bps"); peer_rate_at = o->num("at"); }
@@ -309,7 +313,7 @@ public:
 	{
 		auto smap = [](const std::map<std::string, std::string> &m) { std::string j = "{"; bool f = true; for (auto &kv : m) { j += (f ? "" : ",") + jsonm::quote(kv.first) + ":" + jsonm::quote(kv.second); f = false; } return j + "}"; };
 		std::string j = "{\"format\":1,\"policy\":" + jsonm::quote(policy) + ",\"approved\":" + smap(approved) + ",\"kept\":" + smap(kept) +
-		                ",\"announced\":" + smap(announced) + ",\"marks\":{";
+		                ",\"announced\":" + smap(announced) + ",\"copies\":" + smap(copies) + ",\"marks\":{";
 		bool f = true;
 		for (auto &kv : marks) { j += (f ? "" : ",") + jsonm::quote(kv.first) + ":" + std::to_string(kv.second); f = false; }
 		j += "},\"est\":{";
@@ -450,7 +454,7 @@ public:
 			c.hash = fi.hash;
 			c.size = fi.size;
 			c.klass = klass(p);
-			c.image = is_image(p);
+			c.image = radio_copy_can(p);
 			c.est = fi.size;
 			c.airtime = air(c.est, r);
 			const bool ok_anyway = approved.count(p) && approved.at(p) == fi.hash;
@@ -562,7 +566,7 @@ public:
 		std::snprintf(b, sizeof b, ",\"rate\":%.1f,\"airtime_limit_s\":%.0f,\"hard_cap\":%lld,\"daily_s\":%.0f,\"queue_s\":%.0f,\"queue_bytes\":%lld,\"over_budget\":%s",
 		              rate, lim.airtime_s, (long long)lim.hard_cap, lim.daily_s, queue_s, (long long)queue_bytes, queue_s > lim.daily_s ? "true" : "false");
 		j += b;
-		j += ",\"rate_src\":" + jsonm::quote(rate_src);
+		j += ",\"rate_src\":" + jsonm::quote(rate_src) + ",\"copy_outputs\":" + jsonm::quote(radio_copy_outputs());
 		j += ",\"budget_note\":" + jsonm::quote(queue_s > lim.daily_s ? "about " + fmt_dur(queue_s) + " of airtime queued for this station: more than the day's budget of " + fmt_dur(lim.daily_s) : std::string());
 		j += ",\"counts\":{\"send\":" + std::to_string(count(Outcome::SEND)) + ",\"waiting\":" + std::to_string(count(Outcome::WAITING)) +
 		     ",\"held\":" + std::to_string(count(Outcome::HELD)) + ",\"ignored\":" + std::to_string(count(Outcome::IGNORED)) + "}";
@@ -629,6 +633,19 @@ public:
 			marks[p] = k;
 			return "";
 		}
+		if (a == "radio_copy") {
+			last_result.clear();
+			const FileCheck *c = cur();
+			if (!c || c->hash.empty()) return "no changed file " + p + " in this folder";
+			if (eff_policy() == "strict") return "this folder's policy is strict: no copies are offered";
+			int px = int(v.num("px", 0));
+			if (px <= 0) px = 640;
+			int q = int(v.num("quality", 0));
+			if (q <= 0) q = 60;
+			const std::string fmt = v.str("format").empty() ? "jpeg" : v.str("format");
+			const bool make = v.get("confirm") && v.get("confirm")->b;   // without: a preview (nothing written)
+			return radio_copy(*c, std::clamp(px, 320, 1280), fmt, std::clamp(q, 20, 90), make);
+		}
 		if (a == "policy") {
 			const std::string pol = v.str("policy");
 			if (!pol.empty() && pol != "ask" && pol != "strict" && pol != "auto") return "policy: ask, strict or auto";
@@ -636,6 +653,53 @@ public:
 			return "";
 		}
 		return "unknown action " + a;
+	}
+
+	// A radio-sized copy of a held or waiting photo (radio_copy.hpp) beside it, as NAME.radio.jpg: all metadata
+	// gone, the original untouched and left held (its reminders stop). make false: a preview only (last_result
+	// says the size and airtime). A file of the copy's name that this station did not make is never replaced.
+	std::string radio_copy(const FileCheck &c, int px, const std::string &fmt, int quality, bool make)
+	{
+		if (!radio_copy_can(c.path)) return radio_copy_inputs().empty() ? "this Signum was built without image support (./configure --enable-images)" : "not an image this Signum can copy (" + radio_copy_inputs() + ")";
+		std::string data;
+		if (!LimitsStore::slurp(folder + "/" + c.path, data)) return "cannot read " + c.path;
+		const RadioCopy r = make_radio_copy(data, px, fmt, quality);
+		if (!r.ok) return r.err;
+		const std::string name = radio_copy_name(c.path, r.fmt), full = folder + "/" + name;
+		std::string old;
+		const bool exists = LimitsStore::slurp(full, old);
+		const bool ours = exists && copies.count(name) && copies.at(name) == data_hash(old);
+		char b[400];
+		std::snprintf(b, sizeof b, ",\"bytes\":%zu,\"w\":%d,\"h\":%d,\"src_w\":%d,\"src_h\":%d,\"px\":%d,\"quality\":%d,\"airtime\":%.0f,\"exists\":%s",
+		              r.data.size(), r.w, r.h, r.src_w, r.src_h, px, quality, air(int64_t(r.data.size()), rate > 0 ? rate : lim.assumed_rate),
+		              exists ? (ours ? "\"ours\"" : "true") : "false");
+		auto result = [&](bool made) { last_result = "{\"path\":" + jsonm::quote(c.path) + ",\"copy\":" + jsonm::quote(name) + ",\"format\":" + jsonm::quote(r.fmt) + b + ",\"made\":" + (made ? "true" : "false") + "}"; };
+		result(false);
+		if (!make) return "";
+		if (exists && !ours) return name + " exists already and is not a copy made here: rename or remove it first";
+		if (!LimitsStore::write_file(full, r.data)) return "cannot write " + name;
+		copies[name] = data_hash(r.data);
+		kept[c.path] = c.hash;          // the original stays held; the copy goes in its place
+		approved.erase(c.path);
+		result(true);
+		return "";
+	}
+
+	// The folder policy "auto": a radio copy (640 px JPEG) of every held or waiting photo that has none and no
+	// decision yet, reported in the notes. The number made (the caller scans again when > 0).
+	int auto_copies()
+	{
+		if (eff_policy() != "auto" || radio_copy_inputs().empty()) return 0;
+		int n = 0;
+		const std::vector<FileCheck> fs = files;
+		for (const FileCheck &c : fs) {
+			if ((c.out != Outcome::HELD && c.out != Outcome::WAITING) || !c.image || !c.decided.empty()) continue;
+			if (::access((folder + "/" + radio_copy_name(c.path, "jpeg")).c_str(), F_OK) == 0) continue;
+			const std::string e = radio_copy(c, 640, "jpeg", 60, true);
+			if (e.empty()) { n++; notes.push_back("made a radio copy of " + c.path + ": " + radio_copy_name(c.path, "jpeg") + " (policy auto)"); }
+			else notes.push_back("no radio copy of " + c.path + ": " + e);
+		}
+		return n;
 	}
 
 	static std::vector<std::string> lines(const std::string &s)

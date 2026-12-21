@@ -51,6 +51,8 @@ What Signum needs, for building it on any distribution.
 | liblzma (xz) | building and running (file sync compression) | `liblzma-dev` | `liblzma-dev` | `xz-devel` | `xz` |
 | OpenSSL 3 (libcrypto) | encryption: building and running (only with `--enable-encryption`) | `libssl-dev` | `libssl-dev` | `openssl-devel` | `openssl` |
 | zstd | encryption: building and running (only with `--enable-encryption`) | `libzstd-dev` | `libzstd-dev` | `libzstd-devel` | `zstd` |
+| libjpeg | sync's radio-sized photo copies (only with `--enable-images`) | `libjpeg-dev` | `libjpeg-dev` | `libjpeg-turbo-devel` | `libjpeg-turbo` |
+| libpng, libwebp, libheif | the same, for PNG, WebP and HEIC photos (optional: each is used when found) | `libpng-dev libwebp-dev libheif-dev libheif-plugin-libde265` | the same | `libpng-devel libwebp-devel libheif-devel` | `libpng libwebp libheif` |
 | `setcap`, `getcap` | real-time priority (recommended) | `libcap2-bin` | `libcap2-bin` | `libcap` | `libcap` |
 | `aplay`, `arecord`, `amixer`, `alsactl` | finding the sound card, checking levels, the mixer (recommended) | `alsa-utils` | `alsa-utils` | `alsa-utils` | `alsa-utils` |
 | Python 3 | the terminal front panel, TUI (recommended; standard library only) | `python3` | `python3` | `python3` | `python` |
@@ -172,6 +174,7 @@ reads.
 | `--mandir=DIR` | `DATADIR/man` |
 | `--host=TRIPLET` | none; for a cross build, `CXX` then defaults to `TRIPLET-g++` |
 | `--enable-encryption` | no encryption at all: no encryption code, options, commands, settings or GUI controls; with this, encryption built in, post-quantum included (needs OpenSSL 3.5 or later and zstd). `--no-encryption` states the default |
+| `--enable-images` | the sync makes no radio-sized photo copies; with this, it does ([File sync](sync.md#radio-copies-of-photos)): needs libjpeg, and adds PNG, WebP and HEIC for each of libpng, libwebp and libheif it finds. Off by default, and in the released packages: one package built with it would not install on both Debian and Ubuntu (their libjpeg packages differ) |
 | `--no-pqc` | with `--enable-encryption`: leave out post-quantum encryption, so OpenSSL 3.0 is enough. `--enable-pqc` is the same as `--enable-encryption` |
 | `CXX=`, `CXXFLAGS=`, `LDFLAGS=`, `AR=` | `g++`, `-std=c++17 -O2 -g -Wall -Wextra -pthread`, none, `ar` (`TRIPLET-g++` / `TRIPLET-ar` with `--host`); also read from the environment |
 

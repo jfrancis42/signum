@@ -192,8 +192,9 @@ private:
 		std::unique_ptr<hfsync::Checks> c = make_checks(p, 0);
 		hfsync::State st(root + "/.hf-sync/" + p, p);
 		hfsync::Folder f(root + "/" + p, ignore_for(*c));
-		const auto local = f.scan(&st.scan_cache);
+		auto local = f.scan(&st.scan_cache);
 		c->evaluate(local, st.live_base(), f.skipped);
+		if (c->auto_copies() > 0) { local = f.scan(&st.scan_cache); c->evaluate(local, st.live_base(), f.skipped); }   // (policy auto: the copies are files too)
 		c->save();
 		st.save();
 		event("checks", c->report_json(p));
@@ -267,6 +268,10 @@ private:
 			o.ignore = ignore_for(*checks_);         // the folder's ignore rules: the scan's, and the HELLO's (the peer's plan too)
 			folder_.reset(new hfsync::Folder(root + "/" + p, o.ignore));
 			fstate_.reset(new hfsync::State(root + "/.hf-sync/" + p, p));
+			if (checks_->eff_policy() == "auto") {   // radio copies first, so this sync offers them
+				checks_->evaluate(folder_->scan(&fstate_->scan_cache), fstate_->live_base(), folder_->skipped);
+				checks_->auto_copies();
+			}
 			cache_.reset(new hfsync::Cache(root + "/.hf-sync/" + p + "/cache"));
 			const unsigned gen = gen_;
 			sess_.reset(new hfsync::SyncSession(role, mycall, p, *folder_, *fstate_, *cache_, o,
@@ -293,13 +298,14 @@ private:
 			break;
 		case ACTION: {
 			jsonm::Value v;
-			std::string err;
+			std::string err, res;
 			const bool parsed = jsonm::parse(c.b, v) && v.kind == jsonm::Value::OBJ;
 			if (!good_peer(c.a)) err = "no such folder";
 			else if (!parsed) err = "bad action";
 			else if (sess_ && checks_ && c.a == sess_peer_) {
 				// a sync with this station runs: the decision is kept and applies from the next sync
 				err = checks_->action(v);
+				res = checks_->last_result;
 				if (err.empty()) { checks_->save(); event("info", "{\"peer\":" + jsonm::quote(c.a) + ",\"text\":\"your decision applies from the next sync with " + c.a + "\"}"); }
 			} else {
 				std::unique_ptr<hfsync::Checks> k = make_checks(c.a, 0);
@@ -308,9 +314,10 @@ private:
 				const auto local = f.scan(&st.scan_cache);
 				k->evaluate(local, st.live_base(), f.skipped);   // the files as they are now (a decision is for this version)
 				err = k->action(v);
+				res = k->last_result;
 				if (err.empty()) k->save();
 			}
-			event("action", "{\"peer\":" + jsonm::quote(c.a) + ",\"ok\":" + (err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + ",\"request\":" + (parsed ? c.b : std::string("null")) + "}");
+			event("action", "{\"peer\":" + jsonm::quote(c.a) + ",\"ok\":" + (err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + ",\"request\":" + (parsed ? c.b : std::string("null")) + ",\"result\":" + (res.empty() ? std::string("null") : res) + "}");
 			if (good_peer(c.a)) check_folder(c.a);
 			break;
 		}

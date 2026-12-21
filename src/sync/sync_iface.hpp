@@ -19,6 +19,7 @@
 #pragma once
 
 #include "bundle.hpp"
+#include "forms.hpp"
 #include "session.hpp"
 #include "../tnc_core.hpp"
 #include "../transport/transport.hpp"
@@ -43,7 +44,7 @@ namespace signum {
 // through a short-held queue; the audio loop's side (SyncIface) never waits on it.
 class SyncWorker {
 public:
-	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE };
+	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
 		Kind kind;
@@ -54,6 +55,7 @@ public:
 		// CHECKS: a = peer ("" = every folder); ACTION: a = peer, b = the action's JSON; LIMITS: b = JSON ("" = read)
 		// BUNDLE: b = the request's JSON (bundle layer: list, send, route, labels, process)
 		// NODE: b = the request's JSON (node records: list, labels, trust, grant, grant_add, services, controlled, key, pos)
+		// FORM: b = the request's JSON (forms: list, get, save, delete, send, fill, results, csv)
 		int64_t handed = 0;              // TXP: of this session's bytes, how many the link had then
 		long id = 0;                     // FOLDERS: the request
 	};
@@ -151,6 +153,7 @@ private:
 	double next_check_ = 0;              // the next look at every folder while no session runs
 	std::unique_ptr<hfsync::Bundles> bundles_;   // store-and-forward over the folders (bundle.hpp)
 	std::unique_ptr<hfsync::Nodes> nodes_;       // node records and labels, flooded over the folders (nodes.hpp)
+	std::unique_ptr<hfsync::Forms> forms_;       // forms and their fill-ins, carried as bundles (forms.hpp)
 	hfsync::Nodes::Pos node_pos_;                // our position as sent (the front end's), for our record
 	double next_bundles_ = 0;            // the next bundle pass while no session runs
 
@@ -169,6 +172,12 @@ private:
 			// labels resolve on the network map; a station we do not sync with by a neighbour its record lists
 			bundles_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
 			bundles_->neighbours_of = [this](const std::string &call) { return nodes_ ? nodes_->neighbours(call) : std::vector<std::string>{}; };
+			forms_.reset(new hfsync::Forms(root, c));
+			forms_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
+			forms_->my_pos = [this] { return node_pos_; };
+			forms_->record_of = [this](const std::string &call) { return nodes_ ? nodes_->record(call) : nullptr; };
+			forms_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
+			forms_->attach(*bundles_);
 		}
 		return bundles_.get();
 	}
@@ -178,6 +187,7 @@ private:
 		if (hfsync::Bundles *b = bundles(call.empty() ? mycall : call)) {
 			if (nodes_) nodes_->process(b->labels, b->groups);   // the records first: routing uses what just arrived
 			b->process();
+			if (forms_) forms_->flush();   // what the form handlers queued (a form asked for, a form to send back)
 		}
 		next_bundles_ = hfsync::now_s() + 60;
 	}
@@ -255,6 +265,62 @@ private:
 		} else err = "unknown node request " + op;
 		event("node_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + extra + ",\"request\":" + (parsed ? req : std::string("null")) + "}");
 		if (nodes_) event("nodes", nodes_->list_json());
+	}
+
+	// Forms (forms.hpp, docs/md/forms.md): {"op":"list"|"get"|"save"|"delete"|"send"|"fill"|"results"|"csv",...}.
+	// Answers: "forms" (the library and the fill-ins), "form_def", "form_results", "form_csv", "form_result"
+	// ({ok, error, request, ...}); what arrives comes as "form" events by themselves.
+	void form_cmd(const std::string &req)
+	{
+		jsonm::Value v;
+		hfsync::Bundles *b = bundles(mycall);
+		std::string err, extra;
+		const bool parsed = jsonm::parse(req, v) && v.kind == jsonm::Value::OBJ;
+		const std::string op = parsed ? v.str("op") : "";
+		const std::string fname = parsed ? v.str("form", v.str("name")) : "";
+		const bool query = op == "list" || op == "get" || op == "results" || op == "csv";
+		if (!b || !forms_) err = "no call sign set";
+		else if (!parsed) err = "bad request";
+		else if (op == "list") {}
+		else if (op == "get") {
+			const std::string j = forms_->get_json(fname, int(v.num("version")));
+			if (j.empty()) err = "no form " + fname + " in the library";
+			else event("form_def", j);
+		} else if (op == "save") {
+			std::string name;
+			int ver = 0;
+			err = forms_->save(v.str("text"), "", name, ver);
+			if (err.empty()) extra = ",\"name\":" + jsonm::quote(name) + ",\"version\":" + std::to_string(ver);
+		} else if (op == "delete") err = forms_->remove(fname, int(v.num("version")));
+		else if (op == "send") {
+			std::string id;
+			err = forms_->send_def(fname, int(v.num("version")), v.str("dst"), id);
+			if (err.empty()) extra = ",\"id\":" + jsonm::quote(id);
+		} else if (op == "fill") {
+			std::string id, bytes;
+			const jsonm::Value *a = v.get("answers");
+			jsonm::Value none;
+			none.kind = jsonm::Value::OBJ;
+			err = forms_->fill(fname, int(v.num("version")), a ? *a : none, v.str("dst"), v.get("class") ? int(v.num("class", -1)) : -1, id, bytes);
+			if (err.empty()) extra = ",\"id\":" + jsonm::quote(id) + ",\"bytes\":" + std::to_string(bytes.size());
+		} else if (op == "results") {
+			std::vector<std::string> f;
+			if (const jsonm::Value *a = v.get("fields")) for (auto &x : a->a) if (x.kind == jsonm::Value::STR) f.push_back(x.s);
+			if (!v.str("field").empty()) f.push_back(v.str("field"));
+			const jsonm::Value *lt = v.get("latest");
+			const std::string j = forms_->results_json(fname, f, int64_t(v.num("since")), !(lt && lt->kind == jsonm::Value::BOOL && !lt->b));
+			jsonm::Value e;
+			if (j.empty()) err = "no form " + fname + " in the library";
+			else if (jsonm::parse(j, e) && !e.str("error").empty()) err = e.str("error");
+			else event("form_results", j);
+		} else if (op == "csv") {
+			const std::string c = forms_->csv(fname);
+			if (c.empty()) err = "no form " + fname + " in the library";
+			else event("form_csv", "{\"form\":" + jsonm::quote(fname) + ",\"text\":" + hfsync::json_quote_bytes(c) + "}");
+		} else err = "unknown form request " + op;
+		if (!query || !err.empty())
+			event("form_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + hfsync::json_quote_bytes(err) + extra + ",\"request\":" + (parsed ? req : std::string("null")) + "}");
+		if (forms_ && (op == "list" || !query)) event("forms", forms_->list_json());
 	}
 
 	void end()
@@ -456,6 +522,7 @@ private:
 		}
 		case BUNDLE: bundle_cmd(c.b); break;
 		case NODE: node_cmd(c.b); break;
+		case FORM: form_cmd(c.b); break;
 		case RATE: {
 			if (!good_peer(c.a) || !(c.rate > 0)) break;
 			const double when = double(::time(nullptr));
@@ -681,6 +748,9 @@ public:
 	// Node records (nodes.hpp): {"op":"list"|"labels"|"trust"|"grant"|"grant_add"|"services"|"controlled"|"key"|"pos",...}.
 	// Answers: events "nodes", "node_result"; changes come as "node" events by themselves.
 	void node(const std::string &json) { SyncWorker::Cmd c{SyncWorker::NODE}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
+	// Forms (forms.hpp): {"op":"list"|"get"|"save"|"delete"|"send"|"fill"|"results"|"csv",...}. Answers: events "forms",
+	// "form_def", "form_results", "form_csv", "form_result"; what arrives comes as "form" events by themselves.
+	void form(const std::string &json) { SyncWorker::Cmd c{SyncWorker::FORM}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
 
 	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
 	// value to restore when this one ends first. Set by the front end. (Signum's radio link only: a sync on

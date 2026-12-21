@@ -923,7 +923,7 @@ std::string Bundles::submit(const std::string &dst0, const std::string &type, co
 	if (dst.empty()) return err;
 	const bool group = dst[0] == '@' && label_view && label_view(dst.substr(1)).group;
 	if (for_me(dst) && !group) return dst + " is this station";
-	if (type != "msg" && type != "file") return "type: msg or file";
+	if (type != "msg" && type != "file" && !handlers.count(type)) return "type: msg, file or one with a handler here (" + type + ")";   // (forms: form, fill, formreq)
 	if (prio != 0 && prio != 3 && prio != 4 && prio != 5) return "class: 0, 3, 4 or 5 (the others are set by the software)";
 	if (type == "file" && (name.empty() || !safe_relpath(name))) return "a file needs a plain relative name";
 	const std::string r = refuse(int64_t(payload.size()), next_hop(dst, {me}));

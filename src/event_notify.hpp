@@ -15,6 +15,7 @@
 //   sounding <call> <grid> <chan> <snr> <offset>   (SOUNDRx) a sounding was decoded; grid/chan may be empty
 //   sync-held <peer> <path> <size> <held|waiting> <cap|type|airtime>   a sync file is first held back (docs/md/sync.md)
 //   bundle <id> <status> <src> <dst> <next hop> <name>   a bundle's status changed (docs/md/bundles.md)
+//   form <event> <src> <form> <version> <detail>   a form or a form report arrived, was sent, or waits for its form (docs/md/forms.md)
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ

@@ -273,6 +273,13 @@ public:
 					jsonm::Value v;
 					if (jsonm::parse(json, v) && v.str("event") != "renewed" && v.str("event") != "issued")
 						signum::app_event("node", {v.str("event"), v.str("call"), v.str("detail")}, "{\"type\":\"node\",\"t\":" + t + "," + json.substr(1));
+				} else if (kind == "form") {
+					// forms (docs/md/forms.md): a definition or a report arrived, was sent, or waits for its form:
+					// --on-event / MQTT `form <event> <src> <form> <version> <detail>`, and the station log
+					jsonm::Value v;
+					if (jsonm::parse(json, v))
+						signum::app_event("form", {v.str("event"), v.str("src"), v.str("form"), std::to_string((int)v.num("version")), v.str("detail")},
+						                  "{\"type\":\"form\",\"t\":" + t + "," + json.substr(1));
 				} else if (kind == "ended") {
 					jsonm::Value v;
 					if (jsonm::parse(json, v) && !v.str("not_sent").empty())
@@ -921,6 +928,25 @@ private:
 				w.o.erase("type");
 				w.o.erase("id");
 				sync_.node(hfsync::json_value_text(w));
+				result("");
+				return;
+			}
+		}
+		// forms (docs/md/forms.md): answers come as sync events "forms", "form_def", "form_results", "form_csv" and
+		// "form_result" (the request passed on byte for byte: answers are UTF-8)
+		{
+			static const std::map<std::string, std::string> form_ops = {{"form_list", "list"}, {"form_get", "get"}, {"form_save", "save"}, {"form_delete", "delete"},
+			                                                            {"form_send", "send"}, {"form_fill", "fill"}, {"form_results", "results"}, {"form_csv", "csv"}};
+			auto it = form_ops.find(type);
+			if (it != form_ops.end()) {
+				jsonm::Value w = v;
+				jsonm::Value op;
+				op.kind = jsonm::Value::STR;
+				op.s = it->second;
+				w.o["op"] = op;
+				w.o.erase("type");
+				w.o.erase("id");
+				sync_.form(hfsync::json_value_text(w));
 				result("");
 				return;
 			}

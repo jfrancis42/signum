@@ -1,0 +1,54 @@
+# Modem only
+
+Signum does far more than a modem: chat, file sync, messages and mail, forms,
+soundings and a scheduler, a network of stations, gateways and software updates.
+**Modem only** switches all of that off, so Signum is nothing but a PACTOR and
+GQTor modem for whatever program drives it (Pat, Winlink Express, a terminal).
+
+Turn it on with the **Modem only** card on the Configure tab (it asks you to type
+RESTART, then Signum restarts), with `modem-only = on` in the settings file, or with
+`--modem-only` on the command line. It is off by default.
+
+## What stays
+
+- PACTOR 1, 2 and 3 and GQTor, ARQ, the waterfall, the front panel.
+- Radio control: rigctld, PTT, `--rig-freq`, `--rig-mode`/`--rig-power`, the IC-7300 setup.
+- The host interfaces programs use: the VARA and ARDOP emulation, telnet and the pty, so
+  Winlink through Pat works as before.
+- Link encryption (in a build with it), MQTT and metrics if configured, the station log.
+- The GUI's **Status**, **Configure**, **Terminal** and **Log** tabs.
+- The TUI, which is only ever the front panel and the terminal.
+
+## What is off
+
+| Feature | In modem only |
+|---|---|
+| Soundings | none sent (`--sound-once`) or decoded (`--sound-rx`) |
+| The scheduler | off and cannot be turned on: no automatic frequency changes, no scheduled syncs |
+| Chat and sync | no listening for calls; no calls out |
+| The network | no TCP listener, Direwolf, external VARA modem, relay or bootstrap (`--tcp-listen` and the rest are ignored) |
+| Gateways | `--gw-spacewx` and `--gw-mail` ignored |
+| Software updates | off |
+| Training mode | not available |
+| GUI | the Chat, Messages, Sync, Schedule, Soundings, Network and Forms tabs are hidden, and so are the Training and Software update cards |
+
+The WebSocket API refuses every request for those features with
+`modem-only: <request> is off`.
+
+## Switching back
+
+Every other setting is kept. Turning Modem only off (the same card, or
+`modem-only = off`) restarts Signum with exactly the station it was before.
+
+A restart exits with status 75, which makes a systemd service start Signum again
+(`Restart=on-failure`). Started by hand from a terminal, start it again yourself.
+
+## The API
+
+`{"type":"modem_only"}` answers `on` or `off`. `{"type":"modem_only","on":true,"confirm":"RESTART"}`
+saves the setting and restarts. The `hello` message carries `"modem_only": true|false`.
+
+## Typed commands
+
+Host commands typed in the terminal (`SOUND`, `SOUNDRx` and the rest) still work:
+they are what you asked for by hand. Modem only stops Signum doing anything by itself.

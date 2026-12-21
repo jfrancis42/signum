@@ -152,6 +152,7 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--web-auth-file F`, `--ws-auth-file F` | | the same, read from the first line of F that is not a `#` comment |
 | `--gui DIR` | the installed or nearby `www/` | the directory served over HTTP |
 | `--chat-dir DIR`, `--chat-listen [on\|off]` | | where native chat keeps its histories, and whether it accepts incoming chats (default on; [Chat](chat.md)); command line only, not in the settings file |
+| `--modem-only [on\|off]` | off | only a modem (settings file: `modem-only = on`): soundings, the scheduler, chat and sync listening, the network, gateways and updates off, the GUI shows the modem's tabs only ([Modem only](modem-only.md)) |
 | `--sync-dir DIR`, `--sync-listen [on\|off]` | | the same for file sync ([Sync](sync.md)). The limits on what a sync sends (airtime per file, the hard cap, the daily budget, the speed assumed before a link is measured) are not options: they are the Sync tab's **Limits**, kept in `DIR/.hf-sync/limits.json` ([What is sent, and what is not](sync.md#what-is-sent-and-what-is-not)) |
 | `--rules us\|none` | `us` | the [scheduler](schedule.md)'s U.S. amateur rule checks, or none |
 | `--sched on\|off` | | `off`: start with the scheduler off whatever was saved |

@@ -7,6 +7,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Modem only ([Modem only](modem-only.md)):** one switch (`--modem-only`, `modem-only = on`, or the Configure
+  tab) that makes Signum nothing but a modem: no soundings, scheduler, chat or sync listening, network, gateways or
+  updates; the GUI shows only Status, Configure, Terminal and Log, and the API refuses the rest. Off by default;
+  switching back restores every other setting.
 - **The Soundings map has four zoom levels ([Positions](position.md#the-map)):** World, Continent (the U.S. or
   Europe), Region (several states or countries) and State (one state or country), as buttons; + / − and the wheel
   step a level (the wheel keeps the place under the cursor), double-click zooms in on a place, fit picks the level.

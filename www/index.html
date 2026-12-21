@@ -839,6 +839,13 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <span class="saved" id="c_keepmsg"></span>
     </div>
     <div class="grid cfggrid">
+      <div class="card" id="mocard"><h2>Modem only <span id="mo_state">—</span></h2>
+        <div class="form">
+          <div class="hint" style="grid-column:1/-1">Signum as nothing but a modem: PACTOR and GQTor, the radio, and the host interfaces Pat and others use (VARA, ARDOP, telnet, pty). Soundings, the scheduler, listening for chat and sync calls, the network, gateways and updates are all off, and only the modem's tabs are shown. Your other settings are kept, so switching back restores everything.</div>
+          <div class="k"></div><div><button class="btn" id="mo_btn" onclick="modemOnlySwitch()">Modem only…</button></div>
+          <div class="hint">Signum restarts (a service starts it again; from a terminal, start it again by hand)</div>
+        </div>
+      </div>
       <div class="card" id="trcard"><h2>Training <span>no radio</span></h2>
         <div class="form">
           <div class="k">Mode</div><div id="tr_state">—</div>
@@ -1622,6 +1629,28 @@ function trainingSwitch(enter) {
     send({type: "training_set", action: "leave", confirm: w.trim()});
   }
 }
+// Modem only (docs/md/modem-only.md): hello.modem_only true hides every tab and card beyond the modem's
+let modemOnly = false;
+const MODEM_TABS = ["status", "config", "terminal", "log"];
+function modemOnlyApply(on) {
+  modemOnly = on;
+  document.querySelectorAll(".tabs .tab").forEach(b => { b.style.display = on && !MODEM_TABS.includes(b.dataset.p) ? "none" : ""; });
+  if (on) {
+    const cur = document.querySelector(".tabs .tab.on");
+    if (cur && !MODEM_TABS.includes(cur.dataset.p)) document.querySelector('.tabs .tab[data-p="status"]').click();
+  }
+  ["trcard", "updcard", "updbanner"].forEach(id => { const e = D(id); if (e && on) e.style.display = "none"; });
+  D("mo_state").textContent = on ? "on" : "off";
+  D("mo_btn").textContent = on ? "Every feature…" : "Modem only…";
+}
+function modemOnlySwitch() {
+  const want = !modemOnly;
+  const w = prompt(want
+    ? "Restart Signum as a modem only?\n\nSoundings, the scheduler, chat and sync listening, the network, gateways and updates will be off, and only the Status, Configure, Terminal and Log tabs shown. Your other settings are kept.\n\nType RESTART to confirm."
+    : "Restart Signum with every feature?\n\nYour saved settings for soundings, the scheduler, chat, sync and the network apply again.\n\nType RESTART to confirm.");
+  if (w === null) return;
+  send({type: "modem_only", on: want, confirm: w.trim()});
+}
 function setBrand() { D("brand").innerHTML = `<span class="mk">${makerText.replace(/[&<>"]/g, "")}</span> &nbsp;&middot;&nbsp; <b>HF data modem</b>`; }
 setBrand();
 
@@ -1967,7 +1996,7 @@ function connect() {
   const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/" + location.search;
   ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { online = true; backoff = 500; $("#conn").textContent = "connected"; $("#conn").className = "pill ok"; if (last) render(last); if (crBuilt) crCard(); quiet({type: "updates_get"}); };
+  ws.onopen = () => { online = true; backoff = 500; $("#conn").textContent = "connected"; $("#conn").className = "pill ok"; if (last) render(last); if (crBuilt) crCard(); };
   ws.onclose = () => {
     online = false; $("#conn").textContent = "disconnected · retrying"; $("#conn").className = "pill bad"; rxAudio.stopped();
     if (last) render(last); else drawDots([], false);
@@ -2000,14 +2029,18 @@ function connect() {
     else if (m.type === "hello") {
       if (m.mycall) setTitle(m.mycall);
       crBuiltSet(m.crypto === true);              // false (a build without encryption): no encryption control anywhere
+      modemOnlyApply(m.modem_only === true);
       quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched"].concat(crBuilt ? ["crypto"] : [])});
       quiet({type: "log_get"}); send({type: "about"});
       if (termOpen) send({type: "term_open"});
       wfSent = null; wfSync();
       if ($("#linksbox").open) send({type: "links", limit: 100});
       paramsQuery();
-      syncReq(); chatReq();                         // learn the sync root / chat state now, not only on tab click
-      schedReq(); soundReq(); fmReq(); mgReq();
+      if (!modemOnly) {                             // (modem only: the API refuses these)
+        syncReq(); chatReq();                       // learn the sync root / chat state now, not only on tab click
+        schedReq(); soundReq(); fmReq(); mgReq();
+        quiet({type: "updates_get"});
+      }
     }
     else if (m.type === "config") showConfig(m);
     else if (m.type === "crypto") { if (crBuilt) showCrypto(m.crypto); }

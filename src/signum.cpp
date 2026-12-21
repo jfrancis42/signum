@@ -897,6 +897,11 @@ int main(int argc, char **argv)
 		par.listen = 0;
 		if (!dropped.empty()) std::printf("[training] ignored (a training station has no radio): %s\n", dropped.c_str());
 	}
+	// Modem-only (docs/md/modem-only.md): no soundings, sent or decoded (the front end turns the rest off).
+	if (signum::frontend_modem_only() && (sound_once || cfg.sound_rx)) {
+		std::printf("[modem-only] ignored: %s\n", sound_once && cfg.sound_rx ? "--sound-once, --sound-rx" : sound_once ? "--sound-once" : "--sound-rx");
+		sound_once = false; cfg.sound_rx = false;
+	}
 	const bool fifo = !ain.empty() || !aout.empty();
 	if (fifo && (ain.empty() || aout.empty())) { std::fprintf(stderr, "the FIFO link needs --audio-in and --audio-out\n"); return 2; }
 	if (!signum::training::on() && !fifo && alsa.empty()) { std::fprintf(stderr, "need --alsa DEV or --audio-in/--audio-out (--help)\n"); return 2; }

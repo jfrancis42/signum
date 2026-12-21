@@ -77,6 +77,9 @@ struct Options {
 	std::string updates = "notify";    // --updates off|notify|fetch|install=auto
 	std::string updates_installer;     // --updates-installer "CMD ARGS" (default: sudo -n <datadir>/signum-update-install)
 	std::string updates_pubkey;        // --updates-pubkey FILE: a TEST build only (64 hex)
+	// modem-only (docs/md/modem-only.md): Signum is only a modem. No soundings, scheduler, chat or sync listening,
+	// network, gateways or updates; the API refuses their requests and the GUI shows only the modem's tabs.
+	bool modem_only = false;           // --modem-only [on|off] (settings file: modem-only = on)
 } opt;
 transport::Station g_transports;   // the transports under sync (its options are read before the front end starts)
 
@@ -244,6 +247,14 @@ public:
 		// a decoded sounding (SOUNDRx): on the monitor stream, {"type":"sounding",...} (src/web/README.md)
 		c.on_sounding([this](const std::string &j, const std::vector<std::string> &) { ws.post("monitor", j); });
 		c.on_audio([this](const int16_t *rxs, const int16_t *txs, size_t n) { audio(rxs, txs, n); });
+		if (opt.modem_only) {   // (docs/md/modem-only.md) whatever the settings say: these stay off
+			opt.chat_listen = opt.sync_listen = false;
+			opt.sched_off = true;
+			opt.gw_spacewx.clear(); opt.gw_mail.clear();
+			opt.updates = "off";
+			g_transports.modem_only();
+			std::fprintf(stderr, "[modem-only] Signum is only a modem: no soundings, scheduler, chat or sync listening, network, gateways or updates\n");
+		}
 		// native chat (the Chat tab): histories under $XDG_STATE_HOME/signum/chat (or ~/.local/state/...).
 		{
 			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
@@ -367,7 +378,7 @@ public:
 			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
 			sched_.state_root = (xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "state";
 			sched_.rules_us = opt.rules_us;
-			sched_.start_off = opt.sched_off || signum::training::on();   // (training: the scheduler drives a radio: off, and cannot be turned on)
+			sched_.start_off = opt.sched_off || signum::training::on() || opt.modem_only;   // (training: the scheduler drives a radio: off, and cannot be turned on)
 			sched_.rig_spec = signum::training::on() ? std::string() : opt.sched_rig;
 			sched_.presence_min = opt.sched_presence;
 			sched_.sign_on = opt.sound_sign;
@@ -794,7 +805,7 @@ private:
 		// "crypto": false in a build without encryption (the default): the GUI shows no encryption control at all.
 		const bool cr = core->crypto_built();
 		send("{\"type\":\"hello\",\"proto\":1,\"server\":" + jsonm::quote(core->version()) + ",\"mycall\":" + jsonm::quote(core->mycall()) +
-		     ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
+		     ",\"modem_only\":" + std::string(opt.modem_only ? "true" : "false") + ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
 		     "\"requests\":[\"command\",\"connect\",\"disconnect\",\"abort\",\"send\",\"changeover\",\"link_status\",\"subscribe\",\"get\",\"ping\",\"auth\",\"config_get\",\"config_set\","
 		     "\"startup_get\",\"startup_set\",\"term_open\",\"term\",\"term_close\",\"waterfall\",\"rxaudio\",\"links\",\"log_get\",\"about\",\"ic7300_detect\",\"ic7300_backup\",\"ic7300_setup\",\"ic7300_restore\",\"ic7300_backups\",\"ic7300_power\"" + (cr ? ",\"crypto\"" : "") + "],\"shell\":\"/shell\",\"power\":false,\"crypto\":" + (cr ? "true" : "false") + "}");
 		if (!panel_last.empty() || !core->panel_json().empty())
@@ -855,6 +866,35 @@ private:
 		result(action == "enter" ? "saved: restarting as a training node" : "saved: restarting as the real station");
 		tr::mode().restart_code = tr::kRestartCode;
 		restart_at_ = now_s() + 1;   // then SIGTERM (pump): the main loop ends, status 75 makes a service start it again
+	}
+	// The Modem only switch: {"type":"modem_only"} answers the state; with "on": true|false and "confirm": "RESTART" it
+	// saves modem-only in the settings file and restarts Signum (75: a service starts it again). Nothing else changes:
+	// every other setting is kept, so switching back gives the station it was.
+	template <class R>
+	void modem_only_set(const jsonm::Value &v, R &result)
+	{
+		const jsonm::Value *on = v.get("on");
+		if (!on) { result(opt.modem_only ? "on" : "off"); return; }
+		const bool want = on->kind == jsonm::Value::NUM ? on->n != 0 : on->b;
+		if (want == opt.modem_only) { result(std::string("already ") + (want ? "on" : "off")); return; }
+		if (signum::training::on()) { result("not in training mode", false); return; }
+		if (v.str("confirm") != "RESTART") { result("confirm: RESTART (Signum restarts to apply it)", false); return; }
+		const std::string why = core->startup_set("modem-only", want ? "on" : "off");
+		if (!why.empty()) { result(why, false); return; }
+		result(want ? "saved: restarting as a modem only" : "saved: restarting with every feature");
+		signum::training::mode().restart_code = signum::training::kRestartCode;
+		restart_at_ = now_s() + 1;
+	}
+	// Modem-only: the requests a plain modem answers (the link, the terminal, settings, the waterfall and audio, the
+	// IC-7300 setup, encryption, logs). Everything else (chat, sync, bundles, messages, mail, forms, nodes, routes,
+	// gateways, updates, the scheduler, soundings, transports, training) is refused.
+	static bool modem_request(const std::string &t)
+	{
+		static const char *ok[] = {"command", "connect", "disconnect", "abort", "send", "changeover", "link_status", "subscribe", "get", "ping",
+		                           "auth", "config_get", "config_set", "startup_get", "startup_set", "term_open", "term", "term_close", "waterfall",
+		                           "rxaudio", "links", "log_get", "about", "crypto", "modem_only", "profiles", "tune", "station_log", "cpu", "temp"};
+		for (const char *k : ok) if (t == k) return true;
+		return t.compare(0, 7, "ic7300_") == 0 || t.compare(0, 6, "radio_") == 0 || t.compare(0, 4, "rig_") == 0 || t.compare(0, 7, "crypto_") == 0;
 	}
 	// The settings file: what applies at the next start (src/start_config.hpp).
 	std::string startup_msg() const { return "{\"type\":\"startup\",\"startup\":" + core->startup_json() + "}"; }
@@ -925,6 +965,9 @@ private:
 			} else send("{\"type\":\"error\",\"id\":" + id + ",\"error\":\"auth required\"}");
 			return;
 		}
+		// ---- modem-only (docs/md/modem-only.md) ----
+		if (type == "modem_only") { modem_only_set(v, result); return; }
+		if (opt.modem_only && !modem_request(type)) { result("modem-only: " + type + " is off (Configure: Modem only)", false); return; }
 		// ---- training mode (docs/md/training.md) ----
 		if (type == "training_state") { send("{\"type\":\"training\",\"id\":" + id + ",\"training\":" + training_json() + "}"); return; }
 		if (type == "training_set") { training_set(v, result); return; }
@@ -1342,6 +1385,11 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sync-dir") { arg_value(i, argc, argv, opt.sync_dir); return true; }
+	if (a == "--modem-only") {
+		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.modem_only = !std::strcmp(argv[++i], "on");
+		else opt.modem_only = true;
+		return true;
+	}
 	if (a == "--gw-spacewx") {
 		arg_value(i, argc, argv, opt.gw_spacewx);
 		const std::string &g = opt.gw_spacewx;
@@ -1426,6 +1474,8 @@ bool frontend_arg(int &i, int argc, char **argv)
 	return false;
 }
 
+bool frontend_modem_only() { return opt.modem_only; }
+
 void frontend_usage(FILE *f)
 {
 	std::fprintf(f,
@@ -1442,6 +1492,8 @@ void frontend_usage(FILE *f)
 	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default:\n"
 	             "                          $XDG_STATE_HOME/signum/sync, else ~/.local/state/signum/sync)\n"
 	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n"
+	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"
+	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"
 	             "  --rules us|none         the scheduler's U.S. amateur rule checks (default us; docs/md/schedule.md)\n"
 	             "  --sched on|off          off: start with the scheduler off whatever was saved\n"
 	             "  --sched-rig HOST:PORT   the rigctld the scheduler changes frequency through (default: --rig-freq's,\n"

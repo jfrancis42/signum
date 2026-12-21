@@ -179,6 +179,7 @@ public:
 // The program's argument loop offers each argument to frontend_arg first: it
 // consumes it (and its value: advance i) and returns true, or returns false.
 bool frontend_arg(int &i, int argc, char **argv);
+bool frontend_modem_only();   // --modem-only (docs/md/modem-only.md): read after the arguments
 void frontend_usage(FILE *f);                         // its lines for --help
 bool frontend_start(Core &core, std::string &err);    // after the core is up; false: exit with err
 void frontend_pump(Core &core);                       // every loop period (~2.5 ms), on the loop's thread

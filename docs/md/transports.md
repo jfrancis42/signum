@@ -118,7 +118,19 @@ registered call is answered when listening for sync calls.
 
 The Dire Wolf side needs nothing special: `AGWPORT 8000`, the radio's `ADEVICE`/`PTT`, `MODEM 1200` or `9600`.
 
-Measured (two Dire Wolf 1.7 joined through the ALSA loopback, no radio): see [Releases](releases.md).
+Measured (two Dire Wolf 1.7 joined through the ALSA loopback, no radio, no noise; 2026-12-20), a first sync of
+about 64 kB (a 50 kB random file, four small ones), a delta, a sync cut at 35 % and resumed:
+
+| Modem | First sync | Throughput | Delta | Resume |
+|---|---|---|---|---|
+| 1200 AFSK | 499 s | about 125 B/s | 24 s | resumed where it stopped |
+| 9600 G3RUH | 86 s | about 715 B/s | 7 s | resumed where it stopped |
+
+The same Signum also synced through Dire Wolf with the Python `hf-sync` (its `ax25:` driver) both ways round, at
+1200. Over a real radio, add the transmitter's key-up and the other station's turnaround (`TXDELAY`, `DWAIT`).
+
+A sync's own frames are up to about 1 kB and the sync protocol has no timers of its own, so the slow,
+half-duplex link needed no change to it: AX.25's own acknowledgements and retries carry it.
 
 ## WebSocket API
 

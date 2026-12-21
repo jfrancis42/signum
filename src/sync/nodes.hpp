@@ -76,7 +76,9 @@ struct NodeLink {
 	std::string peer, tr = "signum", ch;       // the neighbour, the transport, a channel (kHz) if known
 	double bps = 0;                            // measured bytes/s (rounded: small changes do not reissue the record)
 	int64_t at = 0;                            // when it was measured (UTC day)
-	uint32_t hours = 0;                        // UTC hours this station has heard the peer (bit h), from the channel chart
+	uint32_t hours = 0;                        // UTC hours with contacts or heard (bit h): contact history, channel chart
+	int64_t last = 0;                          // the last contact (UTC s; in a record, to the day); 0 = not known
+	double q = -1;                             // reliability 0..1 (calls that connected x syncs that ended); -1 = not known
 };
 
 // What a node says about itself. Its bytes are signed (through their hash in the envelope), so the bytes as received
@@ -143,6 +145,7 @@ public:
 	// "info": {"text"}
 	std::function<void(const std::string &kind, const std::string &json)> emit;
 	std::function<double()> clock;             // UTC seconds (tests set it); unset: time(nullptr)
+	std::string stats_path, book_path;         // the transports' measurements and address book (route.hpp own_links)
 
 	// config.json (the API edits parts of it)
 	double valid_s = 7 * 86400;                // a record's validity
@@ -165,6 +168,7 @@ public:
 
 	LabelView label(const std::string &name) const;   // name without the @, upper case
 	std::vector<std::string> neighbours(const std::string &call) const;   // the links its valid record lists
+	std::vector<std::string> calls() const;          // every station a record is held for (ours included)
 	bool routable(const std::string &call) const;    // a valid, unrevoked, trusted record
 	const NodeRecord *record(const std::string &call) const;
 	std::string state(const std::string &call) const;   // valid, expired, revoked, refused, "" (unknown)

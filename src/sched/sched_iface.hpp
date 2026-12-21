@@ -375,6 +375,18 @@ public:
 		return "*** SCHED: SCHED, SCHED ON|OFF, SCHED PRESENT, SCHED LIST, SCHED USE ID|-, SCHED RUN ENTRY, SCHED ADOPT PEER ID, SCHED EXPORT ID PEER\r\n";
 	}
 
+	// The active schedule's sync entries (while the scheduler is on), for the router's contact times (src/sync/route.hpp)
+	std::string sync_entries_json() const
+	{
+		const Schedule *a = on_ ? active() : nullptr;
+		std::string j = "{\"op\":\"schedule\",\"entries\":[";
+		bool first = true;
+		if (a)
+			for (const Entry &e : a->entries)
+				if (e.on && e.action == Action::SYNC) { j += (first ? "" : ",") + entry_json(e); first = false; }
+		return j + "]}";
+	}
+
 	std::string state_json() const
 	{
 		const Schedule *a = active();

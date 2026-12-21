@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include "nodes.hpp"
+#include "route.hpp"
 #include "checks.hpp"
 #include "folder.hpp"
 #include "sha256.hpp"
@@ -124,13 +125,6 @@ bool random_seed(ed25519::Seed &s)
 	}
 	::close(fd);
 	return true;
-}
-// a measured speed, rounded to steps of about a third (so small changes do not reissue the record)
-double round_bps(double b)
-{
-	if (!(b > 0)) return 0;
-	const double r = std::pow(10.0, std::round(std::log10(b) * 8.0) / 8.0);
-	return r >= 100 ? std::round(r / 10) * 10 : std::round(r);
 }
 constexpr double kSkew = 600;                  // a record issued further ahead of our clock than this is refused
 constexpr double kMaxLife = 400 * 86400.0;     // and one valid longer than this
@@ -266,6 +260,8 @@ std::string NodeBody::json() const
 			if (!l.ch.empty()) j += ",\"ch\":" + qb(l.ch);
 			if (l.bps > 0) { std::snprintf(b, sizeof b, ",\"bps\":%.0f,\"at\":%lld", l.bps, (long long)l.at); j += b; }
 			if (l.hours) j += ",\"h\":" + std::to_string(l.hours);
+			if (l.last > 0) j += ",\"ls\":" + std::to_string((long long)l.last);
+			if (l.q >= 0) j += ",\"q\":" + std::to_string(int(std::lround(l.q * 100)));
 			j += "}";
 		}
 		j += "]";
@@ -320,6 +316,8 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 			l.bps = x.num("bps");
 			l.at = int64_t(x.num("at"));
 			l.hours = uint32_t(x.num("h")) & 0xFFFFFFu;
+			l.last = int64_t(x.num("ls"));
+			l.q = x.get("q") ? std::min(1.0, std::max(0.0, x.num("q") / 100.0)) : -1;
 			if (call_ok(l.peer)) links.push_back(l);
 		}
 	}
@@ -632,6 +630,13 @@ std::string Nodes::state(const std::string &call) const
 	return "valid";
 }
 
+std::vector<std::string> Nodes::calls() const
+{
+	std::vector<std::string> v;
+	for (auto &kv : held_) v.push_back(kv.first);
+	return v;
+}
+
 std::vector<std::string> Nodes::neighbours(const std::string &call) const
 {
 	std::vector<std::string> v;
@@ -867,28 +872,22 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 	std::sort(b.labels.begin(), b.labels.end(), [](const NodeLabel &x, const NodeLabel &y) { return x.name < y.name; });
 	const std::string mine = key_b64(pub_);
 	for (const NodeGrant &g : grants) if (all.count(g.label) && g.call == me && g.holder == mine && g.exp > int64_t(now_)) b.grants.push_back(g);
-	const Limits lim = LimitsStore(root + "/.hf-sync/limits.json").get("signum");
-	for (const std::string &p : peers()) {
-		NodeLink l;
-		l.peer = up(p);
-		if (!call_ok(l.peer)) continue;
-		Checks c(root + "/" + p, root + "/.hf-sync/" + p, lim);
-		c.load();
-		if (c.peer_rate > 0) { l.bps = round_bps(c.peer_rate); l.at = int64_t(c.peer_rate_at / 86400) * 86400; }
-		std::string t;
-		signum::sched::Chart ch;
-		std::string why;
-		if (slurp(root + "/" + p + "/.signum/lqa/" + me + ".json", t) && signum::sched::Chart::from_json(t, ch, why)) {
-			double best = 0;
-			for (auto &kv : ch.cells) {
-				const signum::sched::Cell &cell = kv.second;
-				if (cell.from != l.peer || cell.w < 0.1) continue;
-				l.hours |= 1u << cell.hour;
-				if (cell.w > best) { best = cell.w; char kb[32]; std::snprintf(kb, sizeof kb, "%.1f", cell.khz); l.ch = kb; }
-			}
-		}
-		b.links.push_back(l);
-	}
+	// its links: one per (peer, transport) that something proved (route.hpp own_links: contacts, the transports'
+	// measurements, the radio link's speed, the channel chart's heard hours)
+	LinkSources src;
+	src.stats_path = stats_path;
+	src.book_path = book_path;
+	b.links = own_links(root, me, src, now_, true);
+	// a link that changed only a little (the last contact by under 3 days, the reliability by under 0.25, the same
+	// hours and speed) keeps what the record already says: the body stays the same, so the daily renewal is the
+	// envelope alone (175 bytes, not the whole record) and the mesh is not flooded with near-copies
+	auto held = held_.find(me);
+	if (held != held_.end() && held->second.rec.body.key == pub_)
+		for (NodeLink &l : b.links)
+			for (const NodeLink &o : held->second.rec.body.links)
+				if (o.peer == l.peer && o.tr == l.tr && o.hours == l.hours && o.bps == l.bps && o.ch == l.ch && std::llabs(o.last - l.last) < 3 * 86400 &&
+				    (o.q < 0) == (l.q < 0) && std::fabs(o.q - l.q) < 0.25)
+					l = o;
 	b.services = services;
 	struct statvfs sv;
 	if (::statvfs(root.c_str(), &sv) == 0) {
@@ -1251,7 +1250,8 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	j += "],\"links\":[";
 	for (size_t i = 0; i < b.links.size(); i++) {
 		const NodeLink &l = b.links[i];
-		std::snprintf(nb, sizeof nb, ",\"bps\":%.0f,\"at\":%lld,\"hours\":%u}", l.bps, (long long)l.at, l.hours);
+		std::snprintf(nb, sizeof nb, ",\"bps\":%.0f,\"at\":%lld,\"hours\":%u,\"last\":%lld,\"q\":%.2f,\"rf\":%s}", l.bps, (long long)l.at, l.hours, (long long)l.last, l.q,
+		              transport_rf(l.tr) ? "true" : "false");
 		j += (i ? "," : "") + std::string("{\"peer\":") + q(l.peer) + ",\"transport\":" + q(l.tr) + ",\"channel\":" + q(l.ch) + nb;
 	}
 	j += "],\"services\":" + strs_json(b.services, false) + ",\"store\":" + std::to_string(b.store) + ",\"revoked\":" + (b.revoked ? "true" : "false") + "}";

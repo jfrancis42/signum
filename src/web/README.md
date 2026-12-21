@@ -140,6 +140,7 @@ points U+0000-U+00FF to one byte each; send text the same way).
 | `chat_state`, `chat_list`, `chat_history` (`peer`, `limit` 500), `chat_send` (`peer`, `text`), `chat_call` (`peer`), `chat_listen` (`on`), `chat_hangup` | | the native chat (the Chat tab; [chat](../../docs/md/chat.md)) |
 | `sync_state`, `sync_list`, `sync_call` (`peer`, `transport` to pin one for tests), `sync_listen` (`on`), `sync_stop` | | file sync (the Sync tab; [sync](../../docs/md/sync.md)); `sync_state` carries `via`, `trying`, `last_via` |
 | `bundle_list`, `bundle_send` (`dst`, `text`, `class`, `ttl`), `bundle_route` (`dst`, `hop`), `bundle_labels` (`labels`), `bundle_process` | | bundles: messages and files to stations beyond the ones synced with (the Sync tab's Messages and outbox; [bundles](../../docs/md/bundles.md)); answers and status changes as `sync` events `bundles`, `bundle_result`, `bundle`, `bundle_message` |
+| `form_list`, `form_get` (`name`, `version`), `form_save` (`text`), `form_delete` (`name`, `version`), `form_send` (`name`, `version`, `dst`), `form_fill` (`name`, `version`, `answers` by field id, `dst`, `class`), `form_results` (`form`, `fields`, `since`, `latest`, `tag`), `form_csv` (`form`) | | forms: definitions sent once, compact reports back (the Forms tab, and form results on the Soundings map; [forms](../../docs/md/forms.md)); answers as `sync` events `forms`, `form_def`, `form_results`, `form_csv`, `form_result` (`ok`, `error`, `id`, `bytes`); what arrives as `form` (`event`: definition, definition_sent, definition_refused, fill, fill_sent, fill_refused, needs_form, request; `src`, `form`, `version`, `detail`, `fill`) |
 | `node_list`, `node_labels_set` (`labels`, `groups`, `services`, `grants`), `node_trust` (`call`), `node_grant` (`label`, `call`/`key`, `days`, `group`), `node_grant_add` (`grant`), `node_services` (`services`), `node_controlled` (`label`, `authorities`), `node_key` (`action` rotate/revoke, `why`, `confirm: true`) | | signed node records and labels (the Soundings tab's Nodes; [nodes](../../docs/md/nodes.md)); answers as `sync` events `node_result` and `nodes`, changes as `node` (`event`: new, changed, renewed, expired, removed, refused, key_changed, rotated, revoked, trusted) |
 | `sched_*`, `lqa_get`, `station_*`, `position_set`, `keys_*` | | the scheduler, the chart, the stations (see "Schedule" below; a schedule is named by `sched`, never `id`, which is the request's) |
 | `transport_state`, `transport_reload`, `transport_key`, `transport_import` (`text`), `transport_verify` (`call`, `fingerprint`), `transport_bootstrap` (`call`, `minutes`) | `transport` | the transports under sync ([transports](../../docs/md/transports.md)); replies are `{"type":"transport","event":"reply","id":..}` |
@@ -311,6 +312,15 @@ Tabs:
   new line only if the interpreter's answer does not start with one). Esc, Ctrl-D
   and Ctrl-Y buttons.
 - **Log:** the modem's log.
+- **Forms** (docs/md/forms.md): the form library (a **due** badge for a repeating form, and the tab's badge counts
+  due forms and reports waiting for their form), filling in a form (fields drawn from its definition, the last
+  answers filled in, the destination and class from the form, editable; **Send report** is `form_fill`), **Send
+  this form to** (`form_send`), a simple editor (`form_save`; the server's reason for a refusal is shown),
+  **Import…**, **Download**, the **Results** table (latest per station or every report, silent stations, **Export
+  CSV**) and the reports sent and received with their bundle status. **On the map** opens the Soundings tab's
+  *form results* row: a form, its fields and a window; markers coloured by answer (dots for several fields), a
+  legend with counts, fading with age, silent stations greyed, a click shows the report (`form_results` with
+  `tag: "map"`).
 
 `#status`, `#config`, `#terminal`, `#log` on the URL open that tab.
 

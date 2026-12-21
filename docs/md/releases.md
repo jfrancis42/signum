@@ -7,6 +7,14 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Forms ([forms.md](forms.md)).** A versioned JSON form (text with a length limit, pick-one with colours, pick-any,
+  number, position; a default destination such as `@HQ`, a class, a reminder every N hours or "on change",
+  supersede) is sent once as a bundle. A station that fills it in sends only a compact report: the form's name,
+  version and tag, then the answers by field index (35 bytes for three pick-one answers and a position). Reports
+  go to the form's destination unless the operator names another. A report for a form a station lacks is kept and
+  the form fetched from the sender. Every version is kept. New Forms tab (library, fill in, editor, results table,
+  CSV), and form results on the Soundings map (colours, counts, fading, silent stations). WebSocket `form_*`;
+  event `form`.
 - **Node records and labels.** Every station publishes one small signed record (Ed25519 node key; call,
   position at the soundings' precision, labels, links with speed and hours, services, storage), flooded peer to
   peer as plain files under `.signum/nodes/` (summary first, so a quiet link trades two small summaries; a

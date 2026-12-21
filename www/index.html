@@ -520,6 +520,33 @@ table.scht td input[type=checkbox] { width: auto; min-width: 0; }
 #schfind .f { font-size: 12px; margin: 4px 0; } #schfind .f.error { color: #ffb3ad; } #schfind .f.warn { color: var(--amber); } #schfind .f.note { color: var(--dim); }
 #schhist { font: 12px var(--mono); max-height: 220px; overflow: auto; }
 #schhist .r-ok { color: var(--green); } #schhist .r-refused, #schhist .r-failed { color: #ffb3ad; } #schhist .r-waiting, #schhist .r-skipped, #schhist .r-missed { color: var(--amber); }
+/* ---- Forms (docs/md/forms.md) ---- */
+#p-forms .crow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+#p-forms input, #p-forms select, #p-forms textarea { font: 12px var(--mono); color: var(--text); background: rgba(255,255,255,.05); border: 1px solid var(--card-edge); border-radius: 6px; padding: 6px 8px; }
+#p-forms select option { background: var(--bg2); }
+.fmwrap { display: grid; grid-template-columns: 250px 1fr; gap: 14px; margin-top: 10px; }
+@media (max-width: 800px) { .fmwrap { grid-template-columns: 1fr; } }
+#fmlib .fmitem { padding: 7px 9px; border: 1px solid var(--card-edge); border-radius: 8px; margin-bottom: 5px; cursor: pointer; font-size: 12px; }
+#fmlib .fmitem.on { border-color: var(--blue); background: rgba(74,168,255,.08); }
+#fmlib .fmitem .t { font-weight: 600; } #fmlib .fmitem .m { color: var(--dim); font: 11px var(--mono); }
+.fmdue { color: #2b1d00; background: var(--amber); border-radius: 999px; padding: 0 6px; font: 600 10px var(--sans); margin-left: 4px; }
+.fmfield { margin: 8px 0; } .fmfield > .l { font-size: 12.5px; font-weight: 600; margin-bottom: 3px; } .fmfield > .h { font-size: 11px; color: var(--dim); margin-bottom: 3px; }
+.fmfield .opts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; } .fmfield .opts label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.fmfield .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.fmreq { color: var(--amber); }
+#fmfills { font: 12px var(--mono); max-height: 34vh; overflow-y: auto; }
+.fmrow { display: grid; grid-template-columns: 30px 120px 130px 90px 1fr; gap: 6px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+.fmrow .st-delivered, .fmrow .st-ok { color: var(--green); } .fmrow .st-failed, .fmrow .st-expired, .fmrow .st-bad { color: #ffb3ad; } .fmrow .st-held, .fmrow .st-needs { color: var(--amber); }
+#fmedtab td input, #fmedtab td select { width: 100%; min-width: 50px; }
+.fmerr { color: #ffb3ad; font-size: 12px; white-space: pre-wrap; }
+.fmok { color: #9ff5b9; font-size: 12px; }
+#fmtable td.c { font-weight: 600; }
+.mfpop { position: absolute; display: none; z-index: 5; max-width: 300px; background: rgba(14,19,24,.96); border: 1px solid var(--card-edge); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 18px rgba(0,0,0,.5); }
+.mfpop b { font-family: var(--mono); } .mfpop .k { color: var(--dim); }
+#mflegend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--dim); margin-top: 6px; align-items: center; }
+#mflegend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+#mflegend .bar { display: inline-block; width: 110px; height: 9px; border-radius: 4px; background: linear-gradient(90deg, #e5484d, #35c46a); vertical-align: -1px; margin: 0 4px; }
+#mffields label { margin-right: 8px; font-size: 12px; }
 .mapwrap { position: relative; margin-top: 10px; border: 1px solid var(--card-edge); border-radius: 10px; overflow: hidden; background: #0a0e12; }
 #map { display: block; width: 100%; height: 520px; cursor: grab; touch-action: none; }
 .mapbtns { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
@@ -624,6 +651,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <button class="tab" data-p="sync">Sync<span class="tbadge" id="syncbadge" title="files held back or waiting for a faster link (the Sync tab says why)"></span></button>
     <button class="tab" data-p="sched">Schedule</button>
     <button class="tab" data-p="sound">Soundings</button>
+    <button class="tab" data-p="forms">Forms<span class="tbadge" id="formbadge" title="forms due for a report (a repeating form), or reports waiting for their form"></span></button>
   </div>
 
   <div class="pane on" id="p-status">
@@ -1026,11 +1054,21 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <label class="chk" style="margin-top:0"><input type="checkbox" id="mapgrid" checked> grid squares</label>
       <span class="saved" id="sndmsg" style="margin-left:auto"></span>
     </div>
+    <div class="crow" id="mfrow" title="form results on the map (docs/md/forms.md): pick a form, its fields and a time window">
+      <span class="saved">form results</span>
+      <select id="mfform"><option value="">off</option></select>
+      <span id="mffields"></span>
+      <select id="mfwin"><option value="latest">latest per station</option><option value="1">last hour</option><option value="6">last 6 h</option><option value="24">last 24 h</option><option value="168">last 7 days</option><option value="since">since (UTC)…</option></select>
+      <input id="mfsince" placeholder="YYYY-MM-DD HH:MM" style="width:150px;display:none">
+      <span class="saved" id="mfmsg"></span>
+    </div>
     <div class="mapwrap">
       <canvas id="map" width="1000" height="520"></canvas>
+      <div class="mfpop" id="mfpop"></div>
       <div class="mapbtns"><button class="btn sm" id="mapin">+</button><button class="btn sm" id="mapout">&minus;</button><button class="btn sm" id="mapfit" title="show every station">fit</button></div>
       <div class="maplegend"><span><i class="lg good"></i>heard within the hour, S/N &ge; -12 dB</span><span><i class="lg weak"></i>within the hour, weaker</span><span><i class="lg stale"></i>heard earlier</span><span><i class="lg never"></i>never heard</span><span><i class="lg own"></i>this station</span><span><i class="lg node"></i>node record only (grey: expired)</span><span><i class="lg box"></i>locator square (approximate)</span></div>
     </div>
+    <div id="mflegend"></div>
     <div class="crow">
       <input id="stcall" placeholder="call" maxlength="11" style="width:100px;text-transform:uppercase">
       <input id="stat" placeholder="LAT,LON or locator (empty: none)" style="width:230px">
@@ -1045,6 +1083,68 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <div class="schtwrap"><table class="scht" id="ktab"><thead><tr><th>station</th><th>chain</th><th>fingerprint</th><th>from</th><th>keys up to</th><th>first chain</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="schh">Channel chart <select id="lqasel"></select> <span class="saved">mean S/N by UTC hour (each station's chart: what it received)</span></div>
     <div class="schtwrap"><table class="scht lqa" id="lqatab"><thead></thead><tbody></tbody></table></div>
+  </div>
+
+  <div class="pane" id="p-forms">
+    <div class="crow">
+      <span class="saved" title="docs/md/forms.md">A form is sent once; a report carries only the answers (a few dozen bytes) to the form's destination, by whatever links exist.</span>
+      <button class="btn sm" id="fmnew">New form</button>
+      <label class="btn sm" style="cursor:pointer" title="a form definition (.json) from a file">Import… <input type="file" id="fmimport" accept=".json,application/json" style="display:none"></label>
+      <span class="saved" id="fmmsg" style="margin-left:auto"></span>
+    </div>
+    <div class="fmwrap">
+      <div>
+        <div class="schh">Library</div>
+        <div id="fmlib"></div>
+        <div class="rigwarn" id="fmmissing" style="display:none;margin-top:8px"></div>
+      </div>
+      <div>
+        <div id="fmsel" class="saved">Pick a form from the library, or make one (New form).</div>
+        <div id="fmfillbox" style="display:none">
+          <div class="schh"><span id="fmtitle"></span> <span class="saved" id="fmver" style="text-transform:none;letter-spacing:0;font-weight:400"></span></div>
+          <div class="saved" id="fmdesc"></div>
+          <div id="fmfields"></div>
+          <div class="crow">
+            <input id="fmdst" placeholder="to: CALL or @label" maxlength="33" style="width:160px;text-transform:uppercase" title="the form's default destination; change it to send this report elsewhere">
+            <select id="fmcls" title="the class: 0 goes first"><option value="">class: the form's</option><option value="0">0 emergency</option><option value="3">3 priority</option><option value="4">4 routine</option><option value="5">5 bulk</option></select>
+            <button class="btn primary" id="fmsend">Send report</button>
+            <span class="saved" id="fmsendmsg"></span>
+          </div>
+          <div class="crow">
+            <input id="fmto" placeholder="CALL or @label" maxlength="33" style="width:160px;text-transform:uppercase">
+            <button class="btn" id="fmdist" title="send this form's definition to a station or a label: they can then fill it in">Send this form to</button>
+            <button class="btn" id="fmedit" title="open it in the editor as a new version">Edit as new version</button>
+            <button class="btn" id="fmdl">Download</button>
+            <button class="btn danger" id="fmdel">Delete</button>
+          </div>
+          <div class="schh">Results <select id="fmtwin"><option value="latest">latest per station</option><option value="all">every report</option></select> <button class="btn sm" id="fmcsv">Export CSV</button> <button class="btn sm" id="fmmap" title="show these results on the Soundings tab's map">On the map</button></div>
+          <div class="schtwrap"><table class="scht" id="fmtable"><thead></thead><tbody></tbody></table></div>
+        </div>
+        <details id="fmed"><summary class="schh" style="display:list-item">Form editor</summary>
+          <div class="crow">
+            <input id="fe_name" placeholder="name (a-z 0-9 - _)" maxlength="32" style="width:150px">
+            <input id="fe_ver" type="number" min="1" max="65535" value="1" style="width:70px" title="version">
+            <input id="fe_title" placeholder="title" maxlength="80" style="flex:1;min-width:150px">
+          </div>
+          <div class="crow">
+            <input id="fe_dest" placeholder="default destination: CALL or @label" maxlength="33" style="width:230px;text-transform:uppercase">
+            <select id="fe_cls"><option value="4">class 4 routine</option><option value="3">class 3 priority</option><option value="0">class 0 emergency</option><option value="5">class 5 bulk</option></select>
+            <select id="fe_rep"><option value="">no reminder</option><option value="every">remind every N hours</option><option value="change">report when anything changes</option></select>
+            <input id="fe_reph" type="number" min="0.25" max="720" step="0.25" value="6" style="width:70px;display:none" title="hours">
+            <label class="chk" style="margin-top:0" title="a newer report from a station replaces its older one still on the way"><input type="checkbox" id="fe_sup"> latest report replaces older</label>
+          </div>
+          <div class="crow"><input id="fe_desc" placeholder="description (optional)" maxlength="1000" style="flex:1"></div>
+          <div class="schtwrap"><table class="scht" id="fmedtab"><thead><tr><th>id</th><th>kind</th><th>label</th><th title="required">req</th><th title="one/many: choices, comma-separated; text: max bytes; number: min, max, unit, decimals; position: place or station">choices / limits</th><th title="one: colours, comma-separated (#rgb or #rrggbb), optional">colours</th><th></th></tr></thead><tbody></tbody></table></div>
+          <div class="crow">
+            <button class="btn" id="fe_add">Add field</button>
+            <button class="btn primary" id="fe_save">Save to library</button>
+            <span id="fe_msg"></span>
+          </div>
+        </details>
+        <div class="schh">Reports sent and received</div>
+        <div id="fmfills"></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -1621,7 +1721,7 @@ function connect() {
       if ($("#linksbox").open) send({type: "links", limit: 100});
       paramsQuery();
       syncReq(); chatReq();                         // learn the sync root / chat state now, not only on tab click
-      schedReq(); soundReq();
+      schedReq(); soundReq(); fmReq();
     }
     else if (m.type === "config") showConfig(m);
     else if (m.type === "crypto") { if (crBuilt) showCrypto(m.crypto); }
@@ -1658,7 +1758,8 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   if (t.dataset.p === "chat") chatReq();
   if (t.dataset.p === "sync") syncReq();
   if (t.dataset.p === "sched") schedReq();
-  if (t.dataset.p === "sound") { soundReq(); setTimeout(() => { if (!map.fitted) { map.fitted = true; sndFit(); } else sndDraw(); }, 0); }
+  if (t.dataset.p === "forms") { fmReq(); if (fmSel) { quiet({type: "form_get", name: fmSel}); fmResults(); } }
+  if (t.dataset.p === "sound") { soundReq(); if (mfOn()) mfReq(); setTimeout(() => { if (!map.fitted) { map.fitted = true; sndFit(); } else sndDraw(); }, 0); }
   try { localStorage.setItem("tab", t.dataset.p); } catch (e) {}
 });
 
@@ -1824,6 +1925,7 @@ function syncMsg(m) {
     if (d.peer_not_sent) syncLog("⚠ " + d.peer_not_sent);
     $("#syncbarwrap").style.display = "none"; syncStart = 0; syncRenderFiles(); send({type: "sync_list"});
   } else if (String(m.event).startsWith("bundle")) bndMsg(m.event, d);
+  else if (String(m.event).startsWith("form")) fmMsg(m.event, d);
   else if (m.event === "nodes") { sndNodes = d; nodesRender(); }
   else if (m.event === "node_result") { if (!d.ok) syncLog("⚠ " + (d.error || "the node request failed")); }
   else if (m.event === "node") { if (["key_changed", "refused", "revoked"].includes(d.event)) syncLog("⚠ node " + d.call + ": " + d.event + " — " + (d.detail || "")); quiet({type: "node_list"}); }
@@ -2169,6 +2271,7 @@ function sndDraw() {
     g.strokeStyle = c; g.lineWidth = 2 * dpr; g.strokeRect(x - 4 * dpr, y - 4 * dpr, 8 * dpr, 8 * dpr);
     label(x, y, n.call, [(n.labels || []).map(l => "@" + l.name).join(" "), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
   }
+  mfDraw(cv, g, dpr, label);   // form results over the stations (Forms)
   const o = sndStations.own || {};
   if (o.have) {
     const [x, y] = mapXY(cv, o.lon, o.lat);
@@ -3197,6 +3300,281 @@ if ($("#rxlisten")) $("#rxlisten").onclick = () => rxAudio.toggle();
 window.addEventListener("resize", () => wfScale(wfLast));
 window.addEventListener("resize", () => { dmScale = dmSize(); if (last) render(last); });
 drawDots([], false);
+// ---------------------------------------------------------------- Forms (docs/md/forms.md)
+let fmList = {forms: [], fills: [], missing: []}, fmSel = null, fmDef = null, fmRes = null, fmEdit = null;
+const fmReq = () => quiet({type: "form_list"});
+const fmT = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : "—";
+const fmAns = v => v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? (v.grid || (+v.lat).toFixed(4) + ", " + (+v.lon).toFixed(4)) : String(v);
+function fmMsg(ev, d) {
+  if (ev === "forms") { fmList = d; fmRender(); mfOptions(); }
+  else if (ev === "form_def") { fmDef = d; fmRenderFill(); }
+  else if (ev === "form_results") { if (d.tag === "map") { mfRes = d; mfLegend(); sndDraw(); } else { fmRes = d; fmRenderTable(); } }
+  else if (ev === "form_csv") { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([d.text], {type: "text/csv"})); a.download = d.form + ".csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+  else if (ev === "form_result") {
+    const r = d.request || {};
+    if (!d.ok) {
+      if (r.op === "save") { $("#fe_msg").className = "fmerr"; $("#fe_msg").textContent = d.error; }
+      else if (r.op === "fill") { $("#fmsendmsg").className = "fmerr"; $("#fmsendmsg").textContent = d.error; }
+      else { $("#fmmsg").textContent = "⚠ " + d.error; }
+      syncLog("⚠ forms: " + d.error);
+      return;
+    }
+    if (r.op === "save") { $("#fe_msg").className = "fmok"; $("#fe_msg").textContent = `saved: ${d.name} v${d.version}`; fmSel = d.name; quiet({type: "form_get", name: d.name}); }
+    else if (r.op === "fill") { $("#fmsendmsg").className = "fmok"; $("#fmsendmsg").textContent = `sent (${d.bytes} bytes)`; quiet({type: "form_get", name: r.name}); }
+    else if (r.op === "send") $("#fmmsg").textContent = `form ${r.name} sent to ${String(r.dst).toUpperCase()}`;
+    else if (r.op === "delete") { $("#fmmsg").textContent = `deleted ${r.name}`; if (fmSel === r.name) { fmSel = null; fmDef = null; fmRenderFill(); } }
+  }
+  else if (ev === "form") {
+    if (["needs_form", "definition_refused", "fill_refused"].includes(d.event)) syncLog("⚠ forms: " + d.detail);
+    else if (d.detail) syncLog("forms: " + d.detail);
+    fmReq();
+    if (fmSel && $("#p-forms").classList.contains("on")) fmResults();
+    if (mfOn()) mfReq();
+  }
+}
+function fmRender() {
+  const due = (fmList.forms || []).filter(f => f.due).length, miss = (fmList.missing || []).length;
+  $("#formbadge").textContent = due + miss ? String(due + miss) : "";
+  $("#fmlib").innerHTML = (fmList.forms || []).map(f => `<div class="fmitem${f.name === fmSel ? " on" : ""}" data-n="${esc(f.name)}"><div class="t">${esc(f.title)}${f.due ? '<span class="fmdue">due</span>' : ""}</div>`
+    + `<div class="m">${esc(f.name)} v${f.version}${f.versions.length > 1 ? " (" + f.versions.map(v => "v" + v).join(" ") + ")" : ""} · ${f.fields.length} field${f.fields.length !== 1 ? "s" : ""}${f.dest ? " · to " + esc(f.dest) : ""}</div>`
+    + `<div class="m">${f.reports} report${f.reports !== 1 ? "s" : ""} here${f.last_mine ? " · mine " + esc(sndAgo(f.last_mine)) : ""}${f.repeat ? (f.repeat.every_h ? " · every " + f.repeat.every_h + " h" : " · on change") : ""}</div></div>`).join("")
+    || `<div class="saved">no forms yet: make one, import one, or wait for one to arrive</div>`;
+  $("#fmlib").querySelectorAll(".fmitem").forEach(e => e.onclick = () => { fmSel = e.dataset.n; fmRender(); quiet({type: "form_get", name: fmSel}); fmResults(); });
+  $("#fmmissing").style.display = miss ? "block" : "none";
+  $("#fmmissing").textContent = miss ? "Reports are waiting for their form (asked for from the sender): " + fmList.missing.join(", ") : "";
+  $("#fmfills").innerHTML = (fmList.fills || []).map(f => {
+    const st = f.status === "needs form" ? "needs" : f.status, who = f.dir === "out" ? "→ " + f.dst : "← " + f.src;
+    const ans = f.answers ? Object.entries(f.answers).map(([k, v]) => k + ": " + fmAns(v)).join(" · ") : f.detail;
+    return `<div class="fmrow" title="${esc(f.detail || "")}"><span>${f.dir === "out" ? "out" : "in"}</span><span>${esc(who)}</span><span>${esc(fmT(f.t))}</span><span>${esc(f.form)} v${f.version}</span>`
+      + `<span><span class="st-${esc(st)}">${esc(f.status)}</span> ${f.bytes} B · ${esc(ans || "")}</span></div>`;
+  }).join("") || `<div class="saved">no reports yet</div>`;
+}
+const fmLast = () => (fmDef && fmDef.last) || {};
+function fmRenderFill() {
+  const on = !!(fmDef && fmSel && fmDef.summary.name === fmSel);
+  $("#fmfillbox").style.display = on ? "block" : "none";
+  $("#fmsel").style.display = on ? "none" : "block";
+  if (!on) return;
+  const d = fmDef.def, s = fmDef.summary, last = fmLast(), mp = fmDef.my_pos;
+  $("#fmtitle").textContent = s.title;
+  $("#fmver").textContent = `${s.name} v${s.version} · ${s.bytes} B definition${s.publisher ? " · from " + s.publisher : ""}${fmDef.last_t ? " · your last report " + fmT(fmDef.last_t) + " (answers filled in from it)" : ""}`;
+  $("#fmdesc").textContent = d.description || "";
+  if (document.activeElement !== $("#fmdst")) $("#fmdst").value = s.dest || "";
+  $("#fmcls").value = "";
+  $("#fmsendmsg").textContent = "";
+  $("#fmfields").innerHTML = (d.fields || []).map((f, i) => {
+    const k = f.kind === "pick-one" ? "one" : f.kind === "multiple-choice" || f.kind === "multiple" ? "many" : f.kind, lv = last[f.id], nm = "fmf_" + i;
+    let w = "";
+    if (k === "one") w = `<div class="opts">${f.choices.map((c, j) => `<label><input type="radio" name="${nm}" value="${j}"${lv === c ? " checked" : ""}><span class="sw" style="background:${esc((f.colors || [])[j] || "transparent")}"></span>${esc(c)}</label>`).join("")}${f.required ? "" : `<label class="saved"><input type="radio" name="${nm}" value=""${lv === undefined || lv === null ? " checked" : ""}>no answer</label>`}</div>`;
+    else if (k === "many") w = `<div class="opts">${f.choices.map((c, j) => `<label><input type="checkbox" name="${nm}" value="${j}"${Array.isArray(lv) && lv.includes(c) ? " checked" : ""}>${esc(c)}</label>`).join("")}</div>`;
+    else if (k === "text") w = (f.lines || 1) > 1 ? `<textarea name="${nm}" rows="${f.lines}" style="width:100%" ${f.max ? `data-max="${f.max}"` : ""}>${esc(lv || "")}</textarea>` : `<input name="${nm}" style="width:100%" value="${esc(lv || "")}" ${f.max ? `data-max="${f.max}"` : ""}>`;
+    else if (k === "number") w = `<input name="${nm}" type="number" ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.max !== undefined ? `max="${f.max}"` : ""} step="${Math.pow(10, -(f.decimals || 0))}" value="${lv !== undefined && lv !== null ? esc(lv) : ""}" style="width:130px"> ${esc(f.unit || "")}`;
+    else w = `<input name="${nm}" placeholder="${f.about === "station" ? "empty: this station's position (automatic)" : "LAT,LON or a locator"}" value="${esc(lv ? fmAns(lv) : "")}" style="width:240px"> <button class="btn sm" data-here="${nm}"${mp ? "" : " disabled"}>here</button>`;
+    const lim = k === "text" && f.max ? ` <span class="saved" data-cnt="${nm}"></span>` : k === "number" && (f.min !== undefined || f.max !== undefined) ? ` <span class="saved">${f.min !== undefined ? f.min : "…"} to ${f.max !== undefined ? f.max : "…"}</span>` : "";
+    return `<div class="fmfield"><div class="l">${esc(f.label || f.id)}${f.required ? ' <span class="fmreq">*</span>' : ""}${lim}</div>${f.help ? `<div class="h">${esc(f.help)}</div>` : ""}${w}</div>`;
+  }).join("") + `<div class="saved">${mp ? "This station's position goes with the report at its shared precision (" + esc(mp.precision || "exact") + ")" : "This station has no position to send (Soundings tab)"}, unless the form has its own position field.</div>`;
+  $("#fmfields").querySelectorAll("[data-here]").forEach(b => b.onclick = () => { const i = $("#fmfields").querySelector(`[name="${b.dataset.here}"]`); i.value = mp.grid && /^grid/.test(mp.precision) ? mp.grid : (+mp.lat).toFixed(5) + "," + (+mp.lon).toFixed(5); fmCheck(); });
+  const cnt = () => $("#fmfields").querySelectorAll("[data-max]").forEach(i => { const n = new TextEncoder().encode(i.value).length, c = $("#fmfields").querySelector(`[data-cnt="${i.name}"]`); if (c) { c.textContent = `${n} / ${i.dataset.max} bytes`; c.style.color = n > +i.dataset.max ? "#ffb3ad" : ""; } });
+  $("#fmfields").oninput = () => { cnt(); fmCheck(); };
+  $("#fmfields").onchange = fmCheck;
+  cnt(); fmCheck();
+}
+function fmCollect() {
+  const d = fmDef.def, a = {};
+  (d.fields || []).forEach((f, i) => {
+    const k = f.kind === "pick-one" ? "one" : f.kind === "multiple-choice" || f.kind === "multiple" ? "many" : f.kind, nm = "fmf_" + i, box = $("#fmfields");
+    if (k === "one") { const r = box.querySelector(`[name="${nm}"]:checked`); if (r && r.value !== "") a[f.id] = f.choices[+r.value]; }
+    else if (k === "many") { const v = [...box.querySelectorAll(`[name="${nm}"]:checked`)].map(x => f.choices[+x.value]); if (v.length) a[f.id] = v; }
+    else { const v = box.querySelector(`[name="${nm}"]`).value.trim(); if (v !== "") a[f.id] = k === "number" ? +v : v; }
+  });
+  return a;
+}
+// a form that reports "when anything changes": Send only when an answer differs from the last report
+function fmCheck() {
+  if (!fmDef) return;
+  const s = fmDef.summary, same = JSON.stringify(fmCollect()) === JSON.stringify(Object.fromEntries(Object.entries(fmLast()).filter(([, v]) => typeof v !== "object" || Array.isArray(v))));
+  const block = s.repeat && s.repeat.on_change && fmDef.last_t && same;
+  $("#fmsend").disabled = !!block;
+  $("#fmsend").title = block ? "nothing has changed since your last report" : "";
+}
+$("#fmsend").onclick = () => {
+  if (!fmDef) return;
+  const r = {type: "form_fill", name: fmDef.summary.name, version: fmDef.summary.version, answers: fmCollect(), dst: $("#fmdst").value.trim()};
+  if ($("#fmcls").value !== "") r.class = +$("#fmcls").value;
+  $("#fmsendmsg").className = "saved"; $("#fmsendmsg").textContent = "sending…";
+  quiet(r);
+};
+$("#fmdist").onclick = () => { const t = $("#fmto").value.trim(); if (fmSel && t) quiet({type: "form_send", name: fmSel, dst: t}); };
+$("#fmdl").onclick = () => { if (!fmDef) return; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([fmDef.text], {type: "application/json"})); a.download = `${fmDef.summary.name}-v${fmDef.summary.version}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+$("#fmdel").onclick = () => { if (fmSel && confirm(`Delete form ${fmSel} (every version) from the library? Reports for it stay, listed as needing the form.`)) quiet({type: "form_delete", name: fmSel}); };
+$("#fmcsv").onclick = () => { if (fmSel) quiet({type: "form_csv", form: fmSel}); };
+$("#fmtwin").onchange = () => fmResults();
+$("#fmmap").onclick = () => { if (!fmSel) return; $("#mfform").value = fmSel; mfFields(); document.querySelector('.tab[data-p="sound"]').click(); mfReq(); };
+$("#fmimport").onchange = () => { const f = $("#fmimport").files[0]; if (!f) return; f.text().then(t => quiet({type: "form_save", text: t})); $("#fmimport").value = ""; };
+const fmResults = () => { if (fmSel) quiet({type: "form_results", form: fmSel, fields: [], latest: $("#fmtwin").value === "latest", tag: "table"}); };
+function fmRenderTable() {
+  const r = fmRes; if (!r || r.form !== fmSel || !fmDef) return;
+  const fs = fmDef.def.fields || [];
+  $("#fmtable thead").innerHTML = `<tr><th>station</th><th>time (UTC)</th><th>v</th><th>position</th>${fs.map(f => `<th>${esc(f.label || f.id)}</th>`).join("")}</tr>`;
+  const ch = (f, v) => { const i = (f.choices || []).indexOf(v); return i >= 0 && f.colors && f.colors[i] ? f.colors[i] : ""; };
+  $("#fmtable tbody").innerHTML = (r.stations || []).map(s => `<tr><td class="c">${esc(s.call)}</td><td>${esc(fmT(s.t))}</td><td>${s.version}</td><td>${s.pos ? esc(fmAns(s.pos)) + ` <span class="saved">(${esc(s.pos_source)})</span>` : "—"}</td>`
+    + fs.map(f => { const v = s.answers[f.id], c = typeof v === "string" ? ch(f, v) : ""; return `<td${c ? ` style="color:${esc(c)}"` : ""}>${esc(fmAns(v))}</td>`; }).join("") + "</tr>").join("")
+    + (r.silent || []).map(s => `<tr class="saved"><td>${esc(s.call)}</td><td colspan="${3 + fs.length}">no answer (the form was sent to it)</td></tr>`).join("")
+    || `<tr><td colspan="${4 + fs.length}" class="saved">no reports yet</td></tr>`;
+}
+// ---- the editor
+const FE_KINDS = [["one", "pick one"], ["many", "pick any"], ["text", "text"], ["number", "number"], ["position", "position"]];
+function feRow(f) {
+  f = f || {id: "", kind: "one", label: "", choices: []};
+  const k = f.kind === "pick-one" ? "one" : f.kind === "multiple-choice" ? "many" : f.kind;
+  const lim = k === "one" || k === "many" ? (f.choices || []).join(", ") : k === "text" ? (f.max ? "max " + f.max : "") + ((f.lines || 1) > 1 ? " lines " + f.lines : "")
+    : k === "number" ? [f.min !== undefined ? "min " + f.min : "", f.max !== undefined ? "max " + f.max : "", f.unit ? "unit " + f.unit : "", f.decimals ? "decimals " + f.decimals : ""].filter(Boolean).join(" ") : (f.about || "place");
+  return `<tr><td><input class="fe-id" value="${esc(f.id)}" maxlength="16" placeholder="power"></td><td><select class="fe-k">${FE_KINDS.map(([v, t]) => `<option value="${v}"${v === k ? " selected" : ""}>${t}</option>`).join("")}</select></td>`
+    + `<td><input class="fe-l" value="${esc(f.label || "")}" placeholder="Power at the station?"></td><td><input type="checkbox" class="fe-r"${f.required ? " checked" : ""}></td>`
+    + `<td><input class="fe-c" value="${esc(lim)}" placeholder="on, off, generator | max 200 | min 0 max 500 unit people"></td><td><input class="fe-col" value="${esc((f.colors || []).join(", "))}" placeholder="#2a2, #d22"></td>`
+    + `<td><button class="btn sm danger fe-x">×</button></td></tr>`;
+}
+function feRows(fields) { $("#fmedtab tbody").innerHTML = (fields || []).map(feRow).join(""); feBind(); }
+function feBind() { $("#fmedtab tbody").querySelectorAll(".fe-x").forEach(b => b.onclick = () => b.closest("tr").remove()); }
+function feLoad(d, version) {
+  $("#fe_name").value = d.name || ""; $("#fe_ver").value = version || d.version || 1; $("#fe_title").value = d.title || ""; $("#fe_dest").value = d.dest || "";
+  $("#fe_cls").value = String(d.class !== undefined ? d.class : 4); $("#fe_desc").value = d.description || "";
+  $("#fe_rep").value = d.repeat ? (d.repeat.every_h ? "every" : "change") : ""; $("#fe_reph").value = d.repeat && d.repeat.every_h ? d.repeat.every_h : 6;
+  $("#fe_reph").style.display = $("#fe_rep").value === "every" ? "" : "none";
+  $("#fe_sup").checked = !!d.supersede; $("#fe_msg").textContent = "";
+  feRows(d.fields);
+  $("#fmed").open = true;
+}
+// the limits cell: "max 200 lines 3", "min 0 max 500 unit people decimals 1", "station"
+const feKV = s => { const o = {}, t = s.trim().split(/\s+/); for (let i = 0; i + 1 < t.length; i += 2) o[t[i].toLowerCase()] = t[i + 1]; return o; };
+function feCollect() {
+  const d = {signum_form: 1, name: $("#fe_name").value.trim(), version: +$("#fe_ver").value, title: $("#fe_title").value.trim()};
+  if ($("#fe_desc").value.trim()) d.description = $("#fe_desc").value.trim();
+  if ($("#fe_dest").value.trim()) d.dest = $("#fe_dest").value.trim();
+  d.class = +$("#fe_cls").value;
+  if ($("#fe_rep").value === "every") d.repeat = {every_h: +$("#fe_reph").value}; else if ($("#fe_rep").value === "change") d.repeat = {on_change: true};
+  if ($("#fe_sup").checked) d.supersede = true;
+  if (fmList.me) d.publisher = fmList.me;
+  d.fields = [...$("#fmedtab tbody").querySelectorAll("tr")].map(tr => {
+    const f = {id: tr.querySelector(".fe-id").value.trim(), kind: tr.querySelector(".fe-k").value, label: tr.querySelector(".fe-l").value.trim()}, c = tr.querySelector(".fe-c").value;
+    if (!f.label) delete f.label;
+    if (tr.querySelector(".fe-r").checked) f.required = true;
+    if (f.kind === "one" || f.kind === "many") {
+      f.choices = c.split(",").map(x => x.trim()).filter(Boolean);
+      const col = tr.querySelector(".fe-col").value.split(",").map(x => x.trim());
+      if (f.kind === "one" && col.some(Boolean)) f.colors = col.slice(0, f.choices.length);
+    } else if (f.kind === "text") { const o = feKV(c); if (o.max) f.max = +o.max; if (o.lines) f.lines = +o.lines; }
+    else if (f.kind === "number") { const o = feKV(c); for (const k of ["min", "max", "decimals"]) if (o[k] !== undefined) f[k] = +o[k]; if (o.unit) f.unit = o.unit; }
+    else f.about = /station/.test(c) ? "station" : "place";
+    return f;
+  });
+  return JSON.stringify(d, null, 1);
+}
+$("#fmnew").onclick = () => { feLoad({name: "", version: 1, title: "", class: 4, fields: [{id: "power", kind: "one", label: "Power", choices: ["on", "off", "generator"], colors: ["#2a2", "#d22", "#da2"], required: true}]}); $("#fe_name").focus(); };
+$("#fmedit").onclick = () => { if (!fmDef) return; const d = fmDef.def; feLoad(Object.assign({}, d, {class: fmDef.summary.class, dest: fmDef.summary.dest}), Math.max(...(fmDef.versions || [d.version])) + 1); };
+$("#fe_add").onclick = () => { $("#fmedtab tbody").insertAdjacentHTML("beforeend", feRow()); feBind(); };
+$("#fe_rep").onchange = () => { $("#fe_reph").style.display = $("#fe_rep").value === "every" ? "" : "none"; };
+$("#fe_save").onclick = () => { $("#fe_msg").className = "saved"; $("#fe_msg").textContent = "checking…"; quiet({type: "form_save", text: feCollect()}); };
+
+// ---- form results on the Soundings map: markers coloured by answer, legend with counts, fading with age
+let mfRes = null, mfHit = [];
+const mfOn = () => !!$("#mfform").value;
+function mfOptions() {
+  const cur = $("#mfform").value;
+  $("#mfform").innerHTML = `<option value="">off</option>` + (fmList.forms || []).map(f => `<option value="${esc(f.name)}"${f.name === cur ? " selected" : ""}>${esc(f.title)} (${esc(f.name)})</option>`).join("");
+  if (cur && !(fmList.forms || []).some(f => f.name === cur)) { $("#mfform").value = ""; mfRes = null; }
+  mfFields(true);
+}
+function mfFields(keep) {
+  const f = (fmList.forms || []).find(x => x.name === $("#mfform").value);
+  const was = new Set([...$("#mffields").querySelectorAll("input:checked")].map(i => i.value));
+  const usable = f ? f.fields.filter(x => x.kind !== "position") : [];
+  $("#mffields").innerHTML = usable.map((x, i) => `<label><input type="checkbox" value="${esc(x.id)}"${(keep && was.size ? was.has(x.id) : (i === 0 || (x.kind !== "text" && i < 3))) ? " checked" : ""}> ${esc(x.label)}</label>`).join("");
+}
+function mfReq() {
+  if (!mfOn()) { mfRes = null; mfLegend(); sndDraw(); return; }
+  const w = $("#mfwin").value, r = {type: "form_results", form: $("#mfform").value, fields: [...$("#mffields").querySelectorAll("input:checked")].map(i => i.value), tag: "map", latest: true};
+  if (w === "since") { const t = Date.parse($("#mfsince").value.trim().replace(" ", "T") + "Z"); if (!isNaN(t)) r.since = Math.floor(t / 1000); }
+  else if (w !== "latest") r.since = Math.floor(Date.now() / 1000 - +w * 3600);
+  quiet(r);
+}
+$("#mfform").onchange = () => { mfFields(false); mfReq(); };
+$("#mffields").onchange = mfReq;
+$("#mfwin").onchange = () => { $("#mfsince").style.display = $("#mfwin").value === "since" ? "" : "none"; mfReq(); };
+$("#mfsince").onchange = mfReq;
+// a station's place: the report's own position, else the stations list (soundings, typed), else its node record
+function mfWhere(s) {
+  if (s.pos) return [s.pos.lat, s.pos.lon, s.pos_source];
+  const st = (sndStations.stations || []).find(x => x.call === s.call && x.pos); if (st) return [st.pos.lat, st.pos.lon, "map"];
+  const n = (sndNodes.nodes || []).find(x => x.call === s.call && x.pos); if (n) return [n.pos.lat, n.pos.lon, "node"];
+  return null;
+}
+function mfLegend() {
+  const r = mfRes;
+  if (!r || !mfOn()) { $("#mflegend").innerHTML = ""; $("#mfmsg").textContent = ""; return; }
+  const parts = [];
+  for (const f of r.fields) {
+    if (f.choices) parts.push(`<b>${esc(f.label)}</b> ` + f.choices.map(c => `<span><i style="background:${esc(c.color)}"></i>${esc(c.text)} ${c.count}</span>`).join(" ") + ` <span><i style="background:#59606a"></i>no answer ${f.no_answer}</span>`);
+    else if (f.kind === "number") parts.push(`<b>${esc(f.label)}</b> ${esc(f.min)}<span class="bar"></span>${esc(f.max)} ${esc(f.unit || "")} <span class="saved">(${f.no_answer} no answer)</span>`);
+    else parts.push(`<b>${esc(f.label)}</b> <span class="saved">text: click a marker</span>`);
+  }
+  const nopos = (r.stations || []).filter(s => !mfWhere(s)).map(s => s.call);
+  parts.push(`<span>${(r.stations || []).length} station${(r.stations || []).length !== 1 ? "s" : ""} reported${r.silent.length ? `, <span style="color:#9aa4ae">${r.silent.length} silent (grey ring)</span>` : ""}${r.unreadable ? `, ${r.unreadable} waiting for their form` : ""}</span>`);
+  if (nopos.length) parts.push(`<span style="color:var(--amber)">${nopos.length} with no position: ${nopos.map(esc).join(", ")}</span>`);
+  parts.push(`<span class="saved">older reports fade</span>`);
+  $("#mflegend").innerHTML = parts.join(" · ");
+  $("#mfmsg").textContent = r.title + " v" + r.version;
+}
+// drawn by sndDraw over the stations: one disc per station (one field), or a row of dots (several fields)
+function mfDraw(cv, g, dpr, label) {
+  mfHit = [];
+  const r = mfRes; if (!r || !mfOn()) return;
+  for (const s of r.silent || []) {
+    const w = mfWhere(s); if (!w) continue;
+    const [x, y] = mapXY(cv, w[1], w[0]);
+    g.strokeStyle = "#9aa4ae"; g.lineWidth = 2 * dpr; g.setLineDash([3 * dpr, 2 * dpr]); g.beginPath(); g.arc(x, y, 8 * dpr, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]);
+    label(x, y, s.call, "no answer", "#9aa4ae");
+    mfHit.push({x, y, s, silent: true});
+  }
+  const ids = r.fields.map(f => f.id);
+  for (const s of r.stations || []) {
+    const w = mfWhere(s); if (!w) continue;
+    const [x, y] = mapXY(cv, w[1], w[0]);
+    g.globalAlpha = Math.max(0.3, 1 - Math.max(0, s.age_s - 3600) / (24 * 3600) * 0.7);   // fresh for an hour, then fading over a day
+    const cols = ids.map(id => s.colors[id] || null);
+    if (ids.length <= 1) {
+      g.beginPath(); g.arc(x, y, 8 * dpr, 0, 2 * Math.PI);
+      g.fillStyle = cols[0] || "#59606a"; g.fill(); g.strokeStyle = "#0a0e12"; g.lineWidth = 1.5 * dpr; g.stroke();
+    } else {
+      const n = cols.length, rr = 5 * dpr, x0 = x - (n - 1) * rr * 1.1;
+      g.fillStyle = "rgba(10,14,18,.85)"; g.fillRect(x0 - rr * 1.6, y - rr * 1.6, (n - 1) * rr * 2.2 + rr * 3.2, rr * 3.2);
+      cols.forEach((c, i) => { g.beginPath(); g.arc(x0 + i * rr * 2.2, y, rr, 0, 2 * Math.PI); g.fillStyle = c || "#59606a"; g.fill(); });
+    }
+    g.globalAlpha = 1;
+    const txt = ids.map(id => fmAns(s.answers[id])).filter(Boolean).join(" / ");
+    label(x + (ids.length > 1 ? (ids.length - 1) * 5.5 * dpr : 3 * dpr), y, s.call, (txt.length > 40 ? txt.slice(0, 38) + "…" : txt) + (w[2] === "map" || w[2] === "node" ? " (at its " + (w[2] === "node" ? "record" : "listed") + " position)" : ""), "#dfe6ee");
+    mfHit.push({x, y, s});
+  }
+}
+function mfPopup(px, py) {
+  const pop = $("#mfpop"), dpr = window.devicePixelRatio || 1;
+  let best = null, bd = 14 * dpr;
+  for (const h of mfHit) { const d = Math.hypot(h.x - px * dpr, h.y - py * dpr); if (d < bd) { bd = d; best = h; } }
+  if (!best) { pop.style.display = "none"; return false; }
+  const s = best.s, f = (fmList.forms || []).find(x => x.name === mfRes.form);
+  pop.innerHTML = best.silent ? `<b>${esc(s.call)}</b><div class="saved">no answer: the form was sent to it</div>`
+    : `<b>${esc(s.call)}</b> <span class="saved">${esc(fmT(s.t))} (${esc(sndAgo(s.t))}) · v${s.version}${s.reports > 1 ? " · " + s.reports + " reports" : ""}</span>`
+      + (f ? f.fields : Object.keys(s.answers).map(id => ({id, label: id}))).filter(x => s.answers[x.id] !== undefined).map(x => `<div><span class="k">${esc(x.label)}:</span> ${esc(fmAns(s.answers[x.id]))}</div>`).join("")
+      + `<div class="saved">position: ${s.pos ? esc(s.pos_source) : "from the map"}</div>`;
+  pop.style.left = Math.min(px + 12, $("#map").clientWidth - 310) + "px"; pop.style.top = (py + 12) + "px"; pop.style.display = "block";
+  return true;
+}
+(() => {
+  const cv = $("#map");
+  let down = null;
+  cv.addEventListener("pointerdown", e => { down = [e.offsetX, e.offsetY]; });
+  cv.addEventListener("pointerup", e => { if (down && Math.hypot(e.offsetX - down[0], e.offsetY - down[1]) < 4) { if (!mfPopup(e.offsetX, e.offsetY)) $("#mfpop").style.display = "none"; } down = null; });
+})();
 try { const t0 = location.hash.slice(1) || localStorage.getItem("tab"); if (t0) { const b = document.querySelector(`.tab[data-p="${t0}"]`); if (b) b.click(); } } catch (e) {}
 connect();
 </script>

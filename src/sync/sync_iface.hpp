@@ -312,7 +312,7 @@ private:
 			jsonm::Value e;
 			if (j.empty()) err = "no form " + fname + " in the library";
 			else if (jsonm::parse(j, e) && !e.str("error").empty()) err = e.str("error");
-			else event("form_results", j);
+			else event("form_results", v.str("tag").empty() ? j : "{\"tag\":" + hfsync::json_quote_bytes(v.str("tag")) + "," + j.substr(1));   // (tag: the caller's, echoed)
 		} else if (op == "csv") {
 			const std::string c = forms_->csv(fname);
 			if (c.empty()) err = "no form " + fname + " in the library";

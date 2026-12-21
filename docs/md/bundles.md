@@ -68,7 +68,7 @@ header (JSON), then the payload, byte for byte (8-bit clean: any bytes). The hea
 | `v` | the header's schema (1); a newer one is read, and keys this station does not know are kept when it passes the bundle on |
 | `id` | 32 hex: SHA-256 over the source, destination, type, created, expires, nonce, payload hash, chunk, supersede key, whole hash and name. Not over the path (it grows at each hop) or the class (a station may lower it). A station refuses a bundle whose id, size or hash does not match |
 | `src`, `dst` | the source call; the destination, a list of one (a call sign or `@label`; several destinations are several bundles) |
-| `type` | `file`, `msg`, `receipt`, `custody` (others, such as `mail` or forms, are delivered as files until a handler exists) |
+| `type` | `file`, `msg`, `receipt`, `custody`; `form`, `fill` and `formreq` for [forms](forms.md) (others, such as `mail`, are delivered as files until a handler exists; the API's `bundle_send` makes `msg` only, and a station's own code may submit any type it has a handler for) |
 | `prio` | the class, 0-6 (below) |
 | `created`, `expires` | UTC seconds |
 | `hops`, `path` | the hop limit (default 8) and the stations it has passed, the source first |
@@ -168,4 +168,4 @@ Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst
 - **Transport-neutral:** the layer works on the folders only, before and after any sync, whatever link carried it.
 - Not yet: link-state routing over the node map (a direct peer, a static route or one hop beyond a peer today),
   group copies made anywhere but the source, `replicate` and `flood`, signatures (the `sig` slot is empty), daily airtime budgets per class, starting a link
-  for class 0 traffic, re-splitting a chunk for a slower link further on, handlers for mail and forms.
+  for class 0 traffic, re-splitting a chunk for a slower link further on, a handler for mail.

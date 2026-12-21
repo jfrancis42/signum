@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 484 entries, sorted by name.
+// 485 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -507,6 +507,7 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_RX_AUDIO", Type::String, Cat::Debug, "off", "diagnostics: write the received audio (s16le, 9600 Hz) to this file"},
 	{"SIGNUM_RX_TRACE", Type::String, Cat::Test, "off", "test: append the link text as received (before decryption) to this file"},
 	{"SIGNUM_SIDBG", Type::Flag, Cat::Debug, "no output", "Debug: log every SI message queued (priority, state, queue sizes)"},
+	{"SIGNUM_SYNC_NO_COMPACT", Type::Flag, Cat::Tune, "compact sync offered", "file sync: do not offer the compact encodings (today's hf-sync protocol with every station)"},
 	{"SIGNUM_TEST_CPUFREQ_ROOT", Type::String, Cat::Test, "/sys", "test: root of a fake cpufreq tree"},
 	{"SIGNUM_TEST_HW_DELAY_MS", Type::Double, Cat::Test, "none", "test: model a radio hardware delay of N ms on receive"},
 	{"SIGNUM_TEST_IC7300_ROOT", Type::String, Cat::Test, "/", "test: root of a fake /dev and /sys tree for IC-7300 discovery"},

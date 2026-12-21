@@ -229,6 +229,70 @@ The checks above add nothing to the protocol `hf-sync` has to know: held files a
 ignore rules travel in the greeting's ignore list `hf-sync` already honours, and the reasons ride in an extra
 greeting field that `hf-sync` ignores.
 
+### Compact mode (Signum to Signum)
+
+Between two Signums the same protocol goes in a compact binary form, about **half the bytes** of a sync with
+nothing to send, and a half to a third of what each small file costs on top of that. Nothing changes with `hf-sync` or an older Signum: they
+get exactly today's frames.
+
+| Both directions, bytes | hf-sync protocol | compact |
+|---|---|---|
+| a sync with nothing to send | 957 | 450 |
+| one 39-byte file | 1268 | 599 |
+| ten 39-byte files | 3958 | 1434 |
+| first sync of 20 small files | 6388 | 1804 |
+| a one-line edit of a 6 kB file (a delta) | 1281 | 609 |
+| one 35-byte form report end to end (bundle out, receipt back, deletions; 3 syncs) | 3880 | 1900 |
+
+The link's own compression changes these little (GQTor's text stream, or a P2/P3 link's plaintext
+compression): most control frames are already deflated one by one, or too short to shrink, so the link took at
+most 13 % off the old protocol (ten small files) and added a few bytes to a quiet sync; it takes a similar share
+off the compact form. On a plain P2/P3 link (PACTOR Huffman, a byte >= 0x80 costs about two) the compact form
+saves the same half (1601 -> 785 bytes for a quiet sync).
+
+**Negotiation.** A Signum adds `"cx":1` to its greeting (HELLO); `hf-sync` reads every greeting field with a
+default and ignores ones it does not know. The answering station waits for the caller's greeting before it sends
+its own (it is started by that greeting anyway); when the caller offered `cx`, its whole side is compact. The
+caller cannot know whom it reaches, so its greeting and file list are always today's JSON; from the answer on,
+both sides are compact. Off: `SIGNUM_SYNC_NO_COMPACT=1` (today's protocol with everyone). If the caller's
+greeting never arrives, the answering station greets anyway after 90 s, in JSON.
+
+**What goes away.** Fields the receiver never reads (`app`, `role`, `methods`, the answering side's date) or
+already has from the plan (a transfer's path, hash, size and time); hashes as 16 raw bytes instead of 32 hex
+characters in quotes; numbers as varints; paths in a list sharing the previous path's prefix; the plan check
+cut to its first 64 bits; and several messages in one frame (one 15-byte frame header instead of one each).
+The opening padding stays: 12 carriage returns before the first frame that absorb lost leading bytes and a
+connect text on modems that have them (VARA), 12 bytes not worth a stalled sync.
+
+**Frame layout.** Everything after negotiation travels in frames of the new type 15, `PACK` (same marker,
+header and CRCs as every sync frame, one sequence number, so a gap is asked for again as always):
+
+    PACK payload   VERSION(1) = 1, then messages: TYPE(1) LEN(varint) BODY
+    TYPE           bits 0-6 the frame type it stands for; bit 7 set: BODY is the JSON payload as in a frame
+                   of its own (a message the compact layout cannot carry; nothing is lost to the compact form)
+
+Primitives: `u` LEB128 varint; `s` = `u` length + bytes; `H` = one byte L (0 null, 1..127 text of L bytes,
+`0x80|n` n raw bytes standing for a 2n-character lowercase hex string); `P` = a path as `u` bytes shared with
+the previous one + `s` the rest; `M` = an mtime, `u` (ms << 1) when it is a whole number of ms, else `u` 1 and
+the 8-byte double.
+
+| Message | Body |
+|---|---|
+| HELLO | flags (fresh, dry_run, delta, ignore list = the receiver's own, tail follows), `s` call, `u` session, `u` max_size, [`u` n × `s` ignore], `u` n × partial (`H` file, `H` payload, `u` have), [`s` tail: the other fields as JSON, e.g. held files] |
+| MANIFEST | flags (full, gone follows, base follows), `H` digest, `u` n × file (`P`, `H` hash, `u` size, `M`), [`u` n × `P` gone], [`u` n × base (`P`, `H` hash or null, `u` session)] |
+| NEEDFULL | `H` digest |
+| PLANCHK | `H` the digest's first 16 hex characters, `u` ops |
+| FILE | `u` op, flags (method none/zlib/lzma/named, payload hash = file hash, base follows), [`s` method], `u` payload, [`H` payload hash], `u` start, [`H` base] |
+| DATA | `u` op, `u` offset, the bytes |
+| FEND, ACK | `u` op |
+| NAK | `u` op, retry (1), `s` why |
+| SKIP | `u` op, `s` why |
+| BYE | `u` sent, `u` received |
+| HAVE | `u` n, then the op indices as differences |
+
+RESEND and ERROR stay JSON frames of their own. A PACK of another version is refused with ERROR, so a later
+version is a new number offered in `cx`, never a silent change. Code: `src/sync/compact.hpp`.
+
 ## Options
 
 | Option | Effect |

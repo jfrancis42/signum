@@ -75,7 +75,7 @@ format it came in. Both carry the same fields:
 | `size`, `hash` | the payload's length and SHA-256 (32 hex) |
 | `name`, `key`, `nonce` | a file's name; the supersede key; 8 random hex digits |
 | `chunk`, `whole` | `[index, count]`; with more than one chunk, the whole file's `hash` and `size` |
-| `sig` | reserved for a signature (empty so far) |
+| `sig` | the source's signature by its node key ([below](#signatures)); empty in a bundle from an older station and in a `wx` bulletin (signed inside its payload) |
 | others | `inet` (the sender allowed the internet), `grp` and `gid` (a group's copy), and keys from newer stations, kept and passed on |
 
 **Format 2, byte by byte.** Numbers are big-endian; a *varint* is 7 bits per byte, low first, the top bit set on
@@ -96,7 +96,7 @@ every byte but the last; a *string* is one length byte, then the bytes.
 | 1, strings | the number of destinations (1), each a string |
 | 1, strings | the path: the number of stations, plus 128 when the first is the source (then it is not written again), then each a string |
 | varint | the chunk count (1: a whole file). More than 1: the chunk's index (varint), the whole file's size (varint) and hash (16 bytes) |
-| tags | to the header's end, each a varint tag, a varint length and the value: 1 name, 2 supersede key, 3 signature, 4 another key (a string with its name, then its JSON value), 5 `inet` (no value), 6 `grp` (the label), 7 `gid` (16 bytes). A tag this station does not know is kept and passed on as it is |
+| tags | to the header's end, each a varint tag, a varint length and the value: 1 name, 2 supersede key, 3 signature (65 bytes: the scheme, 1 = Ed25519, then the 64-byte signature; 67 with the tag and length), 4 another key (a string with its name, then its JSON value), 5 `inet` (no value), 6 `grp` (the label), 7 `gid` (16 bytes). A tag this station does not know is kept and passed on as it is |
 | the rest | the payload: its size and hash are not sent, they are what arrives |
 
 A bundle whose values format 2 cannot hold exactly (created before 2026, a nonce that is not 8 hex digits, a
@@ -156,7 +156,8 @@ time against the receipt's created (a zigzag varint) and the reason (varint leng
 an id. The source takes an entry for the one bundle of its own whose id starts with those 64 bits: another of
 its n bundles matching too is about n/2⁶⁴ (10⁻¹⁵ for 10,000), and two matches are taken as neither (that bundle
 then ends as expired, never as wrongly delivered by the other). JSON receipts (`{"at","r":[{"id","s","t","why"}]}`,
-from older stations) are still read.
+from older stations) are still read. A receipt is signed by the station that sends it, and the source shows
+`delivered (verified)` only when it is the destination's ([signatures](#signatures)).
 
 **Sent again.** No custody (passing through) or no receipt (at the source) by twice the router's expected time
 (for the hop; at the source, for the delivery and the receipt back), between `resend_min_s` (10 min) and
@@ -191,28 +192,92 @@ route for the label or `"*"`. A **group** label is expanded at the source into o
 `N member(s): delivered, on the way`; a member joining before expiry gets a copy too), and a member takes it
 once. Who may hold a **controlled** label (a signed grant) is in [nodes.md](nodes.md#labels).
 
+## Signatures
+
+Every bundle is signed by its source with the station's **node key** (Ed25519, the key its [node
+record](nodes.md) carries), so a station can prove who sent a bundle: a mail gateway knows the mail is really
+from the call it names, a receipt really comes from the destination, a form report really comes from the station
+on the map. Transit stations never sign; they only pass the signature on.
+
+**What is signed.** `signum-bundle-v1\n`, then each of these as a varint length and its bytes: the source; the
+number of destinations and each one; the type; created; expires; the nonce; the payload's hash (the 32 hex of the
+id); the chunk as `index/count`; the supersede key; the whole file's hash and size; the name; the payload's whole
+SHA-256 (64 hex); `1` when the sender allowed the internet (`inet`), else nothing; the group label (`grp`); the
+group id (`gid`). Not signed: the path and the hop limit (they change at every hop) and the class (a station may
+lower it); unknown keys from newer stations. Each chunk is signed on its own. The signature goes in tag 3 (format 2)
+or `sig` (format 1): one byte for the scheme (1 = Ed25519), then 64 bytes, **67 bytes on the air** with the tag.
+A space-weather bulletin (`wx`) carries no header signature: it is signed inside its payload already
+([gateways.md](gateways.md#space-weather---gw-spacewx)).
+
+**What a station finds** (the record's `sig`, and `delivered here: ... (signed by N0AAA, verified)`):
+
+| | |
+|---|---|
+| `verified` | the signature checks against the key pinned for the source (or a key it rotated away from, within the grace period) |
+| `bad` | it does not, and this station holds a **valid** node record for the source: a forgery, or damage |
+| `unknown` | no key for the source yet (no record, its record expired here, or its key was revoked and the new one waits for a person); or a scheme this version does not know |
+| `unsigned` | no signature: a station from before signatures |
+
+**What happens to it:**
+
+- **At the destination**: `bad` is refused: the bundle fails ("refused: signature failed: ..."), an `info`
+  event says so, and the station it claims to be from gets a receipt with the status `sigfail`, "signature
+  failed at N0CCC" (receipt status code 2 with its name). That station, if it never made the bundle, is told
+  that another station may be sending in its name. If it did make it (and signed it), someone changed or
+  stripped the signature of its genuine bundle (the id does not cover the signature): it is told, and the
+  receipt is **not** taken as a failure; the bundle is sent again as usual. For the same reason a refused id is
+  not remembered as seen, so a genuine copy arriving later is still taken. Everything else is delivered, marked: a message, a file
+  or a form report from an `unknown` or `unsigned` source arrives with "not verified as from N0AAA". Holding such
+  bundles would delay real traffic from a station whose record simply has not arrived yet; the mark is what the
+  person acts on.
+- **Where it must be verified** (`Bundles::must_verify`; today: mail for `@INTERNET` at a mail gateway): `unknown`
+  waits (`held: waiting for N0AAA's node key ...`, checked again every pass until it expires, then `expired`),
+  `unsigned` is refused ("not signed", a `sigfail` receipt), `bad` is refused as above. The source's record normally arrives with the
+  next sync.
+- **In transit**: `bad` is dropped, not forwarded (it would cost every further hop airtime), with an `info` event
+  and no receipt. `unknown` and `unsigned` go on: the destination decides.
+- **Receipts** are signed by the destination like any bundle. The source shows **`delivered (verified) at
+  N0CCC`** when the receipt verifies and is signed by the destination itself (or by a station the map says holds
+  the destination label, such as the gateway for `@INTERNET`); `delivered (unverified: ...)` otherwise. A receipt
+  whose signature is `bad` is ignored (an `info` event): the bundle keeps waiting and is sent again.
+
+**Key rotation** ([nodes.md](nodes.md#trust-keys-are-pinned)). A station that rotates its key keeps signing its
+bundles with the **old** key while its records still carry the rotation statement (the record's validity, 7 days
+by default): a station still holding its old record pins the old key, and one that has the new record accepts the
+old key as rotated. So a bundle never overtakes the record that announces the new key. After that it signs with
+the new key. A station accepts a key rotated away for `key_grace_days` (30 by default, the longest default bundle
+lifetime; keep it at least the records' validity) after it took the rotation, then refuses it. A revoked key
+never verifies. Because the hand-over covers rotations, a signature that fails against a valid record is called
+`bad` at once: a forger cannot hide behind "maybe the key changed".
+
+**Why every bundle, and what it costs.** 67 bytes a bundle: a 35-byte form report's bundle file grows from 85 to
+152 bytes, a receipt for one id from 48 to 115. On the air, end to end (the report, its receipt, every deletion
+sync carries back; below), one form report costs 690 bytes instead of 555 (+135: two signatures), and 2,037
+instead of 1,902 counting the three syncs' own cost (+7 %). Signing only some types does not save much where it
+matters: the small bundles are exactly the form reports and receipts that need the proof, and an unsigned type
+would be the one a forger uses. Ed25519 has no shorter signature, and nothing shorter is invented here. The
+saving that remains is the one below: fewer files.
+
 ## What a small bundle costs on the air
 
 Measured by `tests/bundle_size_test.cpp` (two stations joined by real sync sessions in memory, every byte both
-ways counted), format 1 (JSON header, a custody note per hop) against format 2:
+ways counted), format 1 (JSON header, a custody note per hop) against format 2, unsigned and signed:
 
-| The bundle file | Format 1 | Format 2 |
-|---|---|---|
-| an empty message | 286 | 35 |
-| a 40-byte text message | 325 | 73 |
-| a 35-byte form report | 336 | 85 |
-| a receipt for 1 id / 10 ids | 383 / 1041 | 48 / 147 |
-| a custody note for 1 id / 10 ids | 362 / 678 | not sent |
-| a chunk's header (2 of 5) | 372 | 76 |
+| The bundle file | Format 1 | Format 2 | Format 2, signed |
+|---|---|---|---|
+| an empty message | 286 | 35 | 102 |
+| a 40-byte text message | 325 | 73 | 140 |
+| a 35-byte form report | 336 | 85 | 152 |
+| a receipt for 1 id / 10 ids | 383 / 1041 | 48 / 147 | 115 / 214 |
+| a custody note for 1 id / 10 ids | 362 / 678 | not sent | not sent |
+| a chunk's header (2 of 5) | 372 | 76 | 144 |
 
 **One 35-byte form report, end to end** (to a neighbour: the report, the receipt back, every custody and every
-deletion sync carries back), over what the same syncs cost with nothing to send: **2,924 bytes over 4 syncs
-before, 1,010 bytes over 3 now** (the third sync only carries deletions, 60 bytes). Of the 1,010, the bundle
-files themselves are 133 bytes; the rest is sync's own cost per file (its FILE frame names the file and carries
-two 64-hex hashes, about 180 bytes; the manifest entry, the acknowledgement and the end frame), which is sync's
-wire protocol and the same for hf-sync. Each sync also costs about 960 bytes with nothing to send. So the way
-to make small traffic cheaper still is fewer files, not smaller ones: one receipt answers every bundle delivered
-in a pass, and a report waiting in the same sync as other traffic shares that sync's fixed cost.
+deletion sync carries back), over what the same syncs cost with nothing to send: 2,924 bytes over 4 syncs with
+format 1, **555 bytes over 3 syncs** with format 2 (measured 2026-12-21), **690 signed**. Each
+sync also costs about 450 bytes with nothing to send. So the way to make small traffic cheaper still is fewer
+files, not smaller ones: one receipt answers every bundle delivered in a pass, and a report waiting in the same
+sync as other traffic shares that sync's fixed cost.
 
 ## Settings and API
 
@@ -232,7 +297,7 @@ in a pass, and a report waiting in the same sync as other traffic shares that sy
 | `bundle_process` | | a pass now |
 
 Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst`, `type`, `prio`, `name`,
-`size`, `chunk`, `role`, `status`, `detail`, `hop`, `custody`, `path`, `route`, `eta`, `hop_eta`, `internet`, ...), `bundle_message` (a message arrived:
+`size`, `chunk`, `role`, `status`, `detail`, `hop`, `custody`, `path`, `route`, `eta`, `hop_eta`, `internet`, `signed`, `sig` and `sig_why` ([signatures](#signatures)), ...), `bundle_message` (a message arrived:
 `src`, `text`, `file`), `bundles`, `bundle_result`, and `info` lines.
 
 ## Interop and what is not built yet
@@ -241,7 +306,7 @@ Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst
   station waits there until it expires (the source is told). The ignore rules the bundle layer adds (`to/*`,
   `*.signum-status`) travel in the sync greeting, which hf-sync honours.
 - **Transport-neutral:** the layer works on the folders only, before and after any sync, whatever link carried it.
-- Not yet: group copies made anywhere but the source, `replicate` and `flood`, signatures (the `sig` slot is empty), daily airtime budgets per class, starting a link
+- Not yet: group copies made anywhere but the source, `replicate` and `flood`, daily airtime budgets per class, starting a link
   for class 0 traffic, re-splitting a chunk for a slower link further on.
 - Handlers built: `form`, `fill`, `formreq` ([forms](forms.md)); `mail` and `wx` ([gateways](gateways.md)). A `wx`
   bundle asks for no receipt: the next bulletin replaces it. A group bundle with a supersede key replaces the

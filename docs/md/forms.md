@@ -96,11 +96,11 @@ numbers (±90° and ±180° over ±8388607: about 1 m and 2 m). A locator follow
 
 The example above, with three answers and a position at `ll2`, is **35 bytes**, or 29 without the position.
 **What it really costs on the air.** The bundle around it (format 2, [bundles.md](bundles.md)) adds about 50
-bytes: a 35-byte report is an 85-byte bundle file (it was 336 with the JSON header of format 1), plus 5-7 bytes
-for each station it passes. Sync then adds its own cost per file: one report sent to a neighbour, with its
-receipt back and the deletions sync carries, measured **1,010 bytes** on the air over what the same syncs cost
-with nothing to send (2,924 before format 2 and the end of custody notes); each sync itself costs about 960
-bytes. So a report is cheap next to a free-text message, but it does not cost "35 bytes": a station that has
+bytes, and the source's signature 67 more: a 35-byte report is a 152-byte bundle file (85 unsigned; 336 with the
+JSON header of format 1), plus 5-7 bytes for each station it passes. Sync then adds its own cost per file: one
+report sent to a neighbour, with its signed receipt back and the deletions sync carries, measured **690 bytes**
+on the air over what the same syncs cost with nothing to send (555 unsigned; 2,924 with format 1 and custody
+notes); each sync itself costs about 450 bytes. So a report is cheap next to a free-text message, but it does not cost "35 bytes": a station that has
 several reports (or other traffic) for the same neighbour shares one sync and one receipt between them.
 
 ## What arrives
@@ -149,6 +149,15 @@ station", the last hour to 7 days, or since a UTC time).
 **The table** (Forms tab, *Results*): one row per station (or per report), one column per field, the choices in
 their colours, and the silent stations at the bottom. **Export CSV** writes one row per report.
 
+**Verified or not.** Every report travels in a bundle signed by the station that filled it in
+([signatures](bundles.md#signatures)). HQ shows **verified** beside the station in the table and in the map's
+popup when the signature checks against that station's node key and the report names the same station; otherwise
+**unverified**, with why on hover: not signed (an older version), no node key for the station here yet, or
+another sender named inside the report. `form_results` gives each report `sig` (`verified`, `unsigned`,
+`unknown`, `other sender`; empty when not checked) and `verified` (true or false), and so does each fill-in in
+`form_list` and the `form` event. A report with a bad signature never gets here: it is refused like any forged
+bundle. The signature costs 67 bytes a report (a 152-byte bundle file instead of 85).
+
 ## The API
 
 WebSocket requests (answers come as `sync` events; [src/web/README.md](../../src/web/README.md)):
@@ -169,8 +178,6 @@ A report's status is its bundle's: `queued`, `held`, `handed`, `custody`, `deliv
 
 ## Not yet
 
-- Definitions and reports are not signed. (The bundle `sig` slot is still empty; the plan is for the filler to
-  sign.)
 - Forms go to the destinations you name. They are not yet flooded to every node.
 - Automatic fields from sensors over MQTT, and a station's reachability test, are not built. Position is the only
   automatic field today.

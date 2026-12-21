@@ -583,6 +583,7 @@ Routing::Routing(Bundles &bundles, Nodes &nodes) : b(bundles), n(nodes) {}
 void Routing::install()
 {
 	b.route_fn = [this](const BundleHeader &h, const std::vector<std::string> &path) { return choose(h, path); };
+	bundle_attach_keys(b, n);   // the same map's keys: bundles signed with the node key, checked against the pins
 }
 
 void Routing::rebuild()

@@ -444,6 +444,69 @@ std::string encode1(const BundleHeader &hh, const std::string &payload)
 
 }  // namespace
 
+// ---------------------------------------------------------------- signatures (docs/md/bundles.md "Signatures")
+
+// Each field as a varint length and its bytes (no separator a name could contain), in a fixed order.
+std::string bundle_signed_bytes(const BundleHeader &h, const std::string &payload)
+{
+	std::string o = "signum-bundle-v1\n";
+	auto f = [&o](const std::string &v) { put_var(o, v.size()); o += v; };
+	auto x = [&h](const char *k) {
+		auto it = h.extra.find(k);
+		std::string v;
+		return it != h.extra.end() && json_str(it->second, v) ? v : std::string();
+	};
+	f(h.src);
+	put_var(o, h.dst.size());
+	for (const std::string &d : h.dst) f(d);
+	f(h.type);
+	f(i64(h.created));
+	f(i64(h.expires));
+	f(h.nonce);
+	f(h.hash);
+	f(std::to_string(h.chunk) + "/" + std::to_string(h.chunks));
+	f(h.key);
+	f(h.whole_hash);
+	f(i64(h.whole_size));
+	f(h.name);
+	Sha256 s;
+	s.update(payload);
+	f(s.hex());                         // the payload's whole SHA-256 (the id's hash is its first 128 bits)
+	f(h.inet_ok() ? "1" : "");
+	f(x("grp"));
+	f(x("gid"));
+	return o;
+}
+
+void bundle_sign(Bundle &b, const ed25519::Seed &seed, const ed25519::Pub &pub)
+{
+	const ed25519::Sig g = ed25519::sign(seed, pub, bundle_signed_bytes(b.h, b.payload));
+	b.h.sig = std::string(1, char(BUNDLE_SIG_ED25519)) + std::string(reinterpret_cast<const char *>(g.data()), g.size());
+}
+
+std::string bundle_check(const Bundle &b, const SignerKeys &k, std::string &why)
+{
+	why.clear();
+	const BundleHeader &h = b.h;
+	if (h.sig.empty()) { why = h.src + " did not sign it (an older version)"; return "unsigned"; }
+	if ((unsigned char)h.sig[0] != BUNDLE_SIG_ED25519) { why = "a signature scheme not known here (" + std::to_string((unsigned char)h.sig[0]) + ")"; return "unknown"; }
+	if (h.sig.size() != BUNDLE_SIG_BYTES) { why = "the signature is " + std::to_string(h.sig.size()) + " bytes, not " + std::to_string(BUNDLE_SIG_BYTES); return "bad"; }
+	if (!k.known) { why = k.note.empty() ? "no node key for " + h.src + " here yet" : k.note; return "unknown"; }
+	ed25519::Sig g;
+	std::copy(h.sig.begin() + 1, h.sig.end(), reinterpret_cast<char *>(g.data()));
+	const std::string m = bundle_signed_bytes(h, b.payload);
+	for (const ed25519::Pub &p : k.keys) if (ed25519::verify(p, m, g)) return "verified";
+	if (k.current) { why = "the signature does not match " + h.src + "'s node key"; return "bad"; }
+	why = "the signature does not match the key held for " + h.src + (k.note.empty() ? std::string() : ", and " + k.note);
+	return "unknown";
+}
+
+void bundle_attach_keys(Bundles &b, Nodes &n)
+{
+	b.sign_key = [&n](ed25519::Seed &s, ed25519::Pub &p) { return n.bundle_key(s, p); };
+	b.signer = [&n](const std::string &call) { return n.signer(call); };
+}
+
 std::string bundle_encode(const Bundle &b)
 {
 	if (b.h.fmt != BUNDLE_FORMAT_JSON) {
@@ -661,6 +724,8 @@ std::string BundleRec::json() const
 	}
 	auto gx = h.extra.find("grp");
 	if (gx != h.extra.end()) j += ",\"grp\":" + gx->second;
+	j += ",\"signed\":" + std::string(h.sig.empty() ? "false" : "true");
+	if (!sig.empty()) j += ",\"sig\":" + q(sig) + ",\"sig_why\":" + q(sig_why);
 	std::snprintf(b, sizeof b, ",\"done\":%.0f,\"placed\":%.0f}", done, placed);
 	return j + b;
 }
@@ -848,6 +913,8 @@ void Bundles::load()
 			r.route = get_strs(x.get("route"));
 			r.internet = x.get("internet") && x.get("internet")->b;
 			r.group = x.get("group") && x.get("group")->b;
+			r.sig = x.str("sig");
+			r.sig_why = x.str("sig_why");
 			if (const jsonm::Value *m = x.get("members")) for (auto &mv : m->o) if (mv.second.kind == jsonm::Value::STR) r.members[mv.first] = mv.second.s;
 			idx_[r.h.id] = r;
 		}
@@ -874,6 +941,7 @@ void Bundles::save()
 			std::snprintf(e, sizeof e, ",\"eta\":%.0f,\"hop_eta\":%.0f,\"back_s\":%.0f,\"internet\":%s", r.eta, r.hop_eta, r.back_s, r.internet ? "true" : "false");
 			g = e + std::string(",\"route\":") + strarr(r.route);
 		}
+		if (!r.sig.empty()) g += ",\"sig\":" + qb(r.sig) + ",\"sig_why\":" + qb(r.sig_why);
 		if (r.group) {
 			g += ",\"group\":true,\"members\":{";
 			bool mf = true;
@@ -1171,7 +1239,13 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 		return "";
 	}
 	const std::string hop = choose(b.h, b.h.path).hop;
-	const std::vector<Bundle> parts = bundle_split(b, chunk_limit(hop));
+	std::vector<Bundle> parts = bundle_split(b, chunk_limit(hop));
+	// signed by this station's node key, each chunk on its own (a "wx" bulletin signs its payload instead)
+	ed25519::Seed sk;
+	ed25519::Pub pk;
+	if (!bundle_signed_inside(type) && sign_key && sign_key(sk, pk))
+		for (Bundle &c : parts) bundle_sign(c, sk, pk);
+	sk.fill(0);
 	for (const Bundle &c : parts) {
 		if (!store(c)) return "cannot write the store (" + dir + "/store)";
 		BundleRec r;
@@ -1309,8 +1383,11 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		return;
 	}
 	seen_[id] = b.h.expires;
+	check(b);   // the source's signature against its node key (b.trust)
 	if (b.h.type == "receipt" && for_me(b.h.dest())) {
-		on_receipt(b);
+		if (b.trust == "bad") {
+			if (emit) emit("info", "{\"text\":" + q("a receipt claiming to be from " + b.h.src + " (by " + peer + ") was ignored: " + last_why_) + "}");
+		} else on_receipt(b);
 		gone();
 		return;
 	}
@@ -1320,7 +1397,31 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		r.h.path.push_back(me);
 		r.role = "dest";
 		r.updated = now_;
+		r.sig = b.trust;
+		r.sig_why = last_why_;
 		gone();
+		if (b.trust == "bad") {   // a forgery (or damage): refused, and the station it claims to be from is told
+			idx_[id] = r;
+			refuse_bad(idx_[id], b, peer);
+			return;
+		}
+		if (signer && b.trust != "verified" && needs_verified(b.h)) {
+			idx_[id] = r;
+			BundleRec &x = idx_[id];
+			if (b.trust == "unsigned") {
+				const std::string why = "not signed: a " + b.h.type + " bundle must be signed by its source here (" + b.h.src + " runs an older version?)";
+				set_status(x, "failed", "refused: " + why);
+				seen_.erase(id);   // (a signed copy with the same id may still come: the signature is not in the id)
+				if (b.h.src != me) receipts_out_[b.h.src].push_back(Receipt{id, BUNDLE_SIGFAIL, why + " at " + me, int64_t(now_)});
+				if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " from " + b.h.src + " refused: " + why) + "}");
+				return;
+			}
+			if (!store(b)) { set_status(x, "failed", "failed: cannot write the store (" + dir + "/store)"); return; }
+			x.stored = true;
+			set_status(x, "held", "held: waiting for " + b.h.src + "'s node key to check its signature (" + last_why_ + "); checked again every pass until " +
+			                          fmt_utc(double(b.h.expires)));
+			return;
+		}
 		// a group's copy: one delivery per group bundle (gid), however many copies arrive
 		auto gx = b.h.extra.find("gid");
 		jsonm::Value gv;
@@ -1343,6 +1444,22 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		if (b.h.src != me && b.h.type != "receipt" && !bundle_no_receipt(b.h.type)) receipts_out_[b.h.src].push_back(Receipt{id, "failed", why, int64_t(now_)});
 		if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " (" + b.h.src + " to " + b.h.dest() + ") from " + peer + " not forwarded: " + why) + "}");
 	};
+	if (b.trust == "bad") {
+		// a forgery is not carried further (it costs every hop airtime). No receipt: the station it claims to be from
+		// did not send it, and the destination never sees it
+		gone();
+		seen_.erase(id);   // (a genuine copy with the same id may still come)
+		BundleRec r;
+		r.h = b.h;
+		r.role = "transit";
+		r.updated = now_;
+		r.sig = b.trust;
+		r.sig_why = last_why_;
+		idx_[id] = r;
+		set_status(idx_[id], "failed", "dropped here, not forwarded: " + last_why_ + " (from " + peer + ")");
+		if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " (" + b.h.src + " to " + b.h.dest() + ") from " + peer + " not forwarded: " + last_why_) + "}");
+		return;
+	}
 	if (std::find(b.h.path.begin(), b.h.path.end(), me) != b.h.path.end()) { fail("it came back to " + me + " (a loop)"); return; }
 	if (int(b.h.path.size()) >= b.h.hops) { fail("hop limit " + std::to_string(b.h.hops) + " reached at " + me); return; }
 	b.h.path.push_back(me);
@@ -1356,12 +1473,58 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	r.role = "transit";
 	r.stored = true;
 	r.updated = now_;
+	r.sig = b.trust;
+	r.sig_why = last_why_;
 	r.status = "received";
 	r.detail = "received from " + peer;
 	idx_[id] = r;
 	gone();
 	supersede(idx_[id]);
 	place(idx_[id]);
+}
+
+void Bundles::check(Bundle &b) const
+{
+	last_why_.clear();
+	b.trust.clear();
+	if (!signer || bundle_signed_inside(b.h.type)) return;   // (no network map; or signed in its payload: its handler checks)
+	b.trust = bundle_check(b, signer(b.h.src), last_why_);
+}
+
+bool Bundles::needs_verified(const BundleHeader &h) const
+{
+	auto it = must_verify.find(h.type);
+	return it != must_verify.end() && it->second && it->second(h);
+}
+
+void Bundles::refuse_bad(BundleRec &r, const Bundle &b, const std::string &peer)
+{
+	const std::string why = last_why_.empty() ? std::string("the signature does not match") : last_why_;
+	r.sig = "bad";
+	r.sig_why = why;
+	set_status(r, "failed", "refused: signature failed: " + why + (peer.empty() ? std::string() : " (from " + peer + ")"));
+	// the id leaves the seen list: the signature is not part of the id, so a genuine copy may still come
+	seen_.erase(b.h.id);
+	if (b.h.src != me && b.h.type != "receipt" && !bundle_no_receipt(b.h.type))
+		receipts_out_[b.h.src].push_back(Receipt{b.h.id, BUNDLE_SIGFAIL, "signature failed at " + me, int64_t(now_)});
+	if (emit) emit("info", "{\"text\":" + q("bundle " + id8(b.h.id) + " claiming to be from " + b.h.src + " refused: signature failed: " + why) + "}");
+}
+
+void Bundles::recheck_held(BundleRec &r)
+{
+	Bundle b;
+	if (!load_bundle(r.h.id, b)) { r.stored = false; set_status(r, "failed", "failed: the stored copy is missing or damaged"); return; }
+	check(b);
+	if (b.trust == "unknown" || b.trust.empty()) {
+		if (r.sig_why != last_why_) { r.sig_why = last_why_; dirty_ = true; }
+		return;
+	}
+	::unlink(store_path(r.h.id).c_str());
+	r.stored = false;
+	r.sig = b.trust;
+	r.sig_why = last_why_;
+	if (b.trust != "verified") { refuse_bad(r, b, ""); return; }   // (bad; "unsigned" never waits)
+	deliver(r, b, "the store (its signature checked)");
 }
 
 void Bundles::on_custody(const std::string &peer, const Bundle &b)
@@ -1395,6 +1558,16 @@ void Bundles::on_receipt(const Bundle &b)
 	std::string at;
 	if (!bundle_receipts_decode(b.payload, b.h.created, rs, at)) return;
 	if (at.empty()) at = b.h.src;
+	const std::string rwhy = last_why_;
+	// a receipt is "verified" when its signature checks and it is signed by the destination itself (or, for a label, a
+	// station the map says holds it): anyone else's word that a bundle was delivered is shown as unverified
+	auto from_dest = [&](const BundleRec &r) {
+		const std::string d = r.h.dest();
+		if (b.h.src == d) return true;
+		if (d.empty() || d[0] != '@' || !label_view) return false;
+		const LabelView lv = label_view(d.substr(1));
+		return std::find(lv.holders.begin(), lv.holders.end(), b.h.src) != lv.holders.end();
+	};
 	for (const BundleReceipt &e : rs) {
 		// a receipt names an id by its first 16 hex digits (64 bits): the one bundle made here that starts so. Another
 		// of this station's n bundles sharing them: about n / 2^64 per receipt (1e-15 for 10,000). Two that match:
@@ -1405,16 +1578,34 @@ void Bundles::on_receipt(const Bundle &b)
 		int found = 0;
 		for (; it != idx_.end() && it->first.compare(0, e.id.size(), e.id) == 0; ++it)
 			if (it->second.role == "source") { m = &it->second; found++; }
+		// "sigfail": a station refused a bundle in this station's name whose signature did not check. Not one made
+		// here: someone sends as this station. One made (and signed) here: a copy was damaged or tampered with (its
+		// signature stripped or changed, the id the same); not final: the bundle is sent again as usual
+		if (e.status == BUNDLE_SIGFAIL && (found != 1 || !m->h.sig.empty())) {
+			if (emit)
+				emit("info", "{\"text\":" + q(found == 1 ? at + " refused a copy of " + id8(m->h.id) + " whose signature did not check (" + e.why +
+				                                               "): damaged or tampered with on the way; it is sent again"
+				                                         : at + " refused a bundle claiming to be from " + me + " (" + e.why +
+				                                               "): another station may be sending in this station's name") + "}");
+			continue;
+		}
 		if (found != 1) continue;
 		BundleRec &r = *m;
 		if (r.status == "delivered") continue;
 		drop_copies(r);
 		const std::string &why = e.why;
+		std::string mark;
+		if (!b.trust.empty()) {
+			const bool dest = from_dest(r);
+			r.sig = b.trust == "verified" && (dest || e.status != "delivered") ? "verified" : "unverified";
+			r.sig_why = b.trust != "verified" ? rwhy : dest ? std::string() : "the receipt is signed by " + b.h.src + ", not by " + r.h.dest();
+			mark = r.sig == "verified" ? " (verified)" : " (unverified: " + r.sig_why + ")";
+		}
 		if (e.status == "delivered") {
-			set_status(r, "delivered", "delivered at " + at + " " + fmt_utc(double(e.t)) + (why.empty() ? "" : " (" + why + ")"));
+			set_status(r, "delivered", "delivered" + mark + " at " + at + " " + fmt_utc(double(e.t)) + (why.empty() ? "" : " (" + why + ")"));
 			r.done = e.t > 0 ? double(e.t) : now_;
 		} else {
-			set_status(r, "failed", "failed: " + (why.empty() ? std::string("not delivered") : why) + " (reported by " + at + ")");
+			set_status(r, "failed", "failed: " + (why.empty() ? std::string("not delivered") : why) + " (reported by " + at + mark + ")");
 		}
 	}
 }
@@ -1450,6 +1641,12 @@ void Bundles::deliver(BundleRec &r, const Bundle &b, const std::string &from)
 		return;
 	}
 	rm_tree(cd);
+	// the whole file is as trusted as its least trusted chunk (each was checked as it arrived)
+	whole.trust = b.trust;
+	for (const std::string &id : ids) {
+		auto it = idx_.find(id);
+		if (it == idx_.end() || it->second.sig != "verified") { whole.trust = it == idx_.end() ? std::string() : it->second.sig; break; }
+	}
 	deliver_whole(whole, r, ids);
 }
 
@@ -1484,7 +1681,7 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 		where = BUNDLE_INBOX + std::string("/") + b.h.src + "/" + rel;
 		if (err.empty() && emit)
 			emit("message", "{\"id\":" + q(b.h.id) + ",\"src\":" + q(b.h.src) + ",\"dst\":" + q(b.h.dest()) + ",\"created\":" + i64(b.h.created) +
-			                    ",\"prio\":" + std::to_string(b.h.prio) + ",\"text\":" + q(b.payload) + ",\"file\":" + q(where) + "}");
+			                    ",\"prio\":" + std::to_string(b.h.prio) + ",\"text\":" + q(b.payload) + ",\"file\":" + q(where) + ",\"sig\":" + q(b.trust) + "}");
 	} else {
 		std::string rel = !b.h.name.empty() && safe_relpath(b.h.name) ? b.h.name : "bundle-" + id8(b.h.id);
 		if (b.h.key.empty()) {   // a name taken by something else: a new one beside it (a newer version of the same file replaces it)
@@ -1500,7 +1697,9 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 		where = BUNDLE_INBOX + std::string("/") + b.h.src + "/" + rel;
 	}
 	if (!err.empty()) { all("failed", "failed here: " + err, "failed", err + " at " + me); return; }
-	all("delivered", "delivered here: " + where, "delivered", note);
+	const std::string mark = b.trust.empty() ? std::string() : b.trust == "verified" ? " (signed by " + b.h.src + ", verified)"
+	                                                                                  : " (" + b.trust + ": not verified as from " + b.h.src + ")";
+	all("delivered", "delivered here: " + where + mark, "delivered", note);
 	for (const std::string &id : ids) { auto it = idx_.find(id); if (it != idx_.end()) it->second.done = now_; }
 }
 
@@ -1724,6 +1923,7 @@ void Bundles::housekeeping()
 				set_status(r, "expired", "expired, not delivered: no receipt from " + r.h.dest() + " by " + fmt_utc(double(r.h.expires)) +
 				                             (r.original.empty() ? std::string() : " (the original is kept at " + r.original + ")"));
 			else if (r.role == "transit") set_status(r, "expired", "expired here before " + (r.hop.empty() ? std::string("a next hop") : r.hop) + " took custody: deleted");
+			else if (r.status == "held") set_status(r, "expired", "expired here before " + r.h.src + "'s node key could check its signature: deleted, not delivered");
 			else {
 				if (r.h.chunks > 1) ::unlink((dir + "/chunks/" + r.h.whole_hash + "/" + std::to_string(r.h.chunk) + BUNDLE_EXT).c_str());
 				set_status(r, "expired", "expired before every chunk arrived: deleted");
@@ -1731,6 +1931,7 @@ void Bundles::housekeeping()
 			++it;
 			continue;
 		}
+		if (r.role == "dest" && r.status == "held" && r.stored) { recheck_held(r); ++it; continue; }   // (its source's key may be here now)
 		if (r.role == "dest" || !r.stored) { ++it; continue; }
 		if (r.status == "held" || r.hop.empty() || r.status == "received") { place(r); ++it; continue; }
 		// handed, and the file is gone from the shared folder: the next hop stored it and deleted it, and the sync

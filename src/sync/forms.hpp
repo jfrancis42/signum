@@ -153,6 +153,8 @@ public:
 		std::string bytes;              // the fill-in as it travelled
 		std::string status;             // in: "ok", "needs form", "bad"; out: the bundle's (read live)
 		std::string detail;
+		std::string sig;                // in: the bundle's signature as checked here (Bundle::trust: "verified", "unsigned",
+		                                // "unknown"; "" = not checked)
 	};
 	const std::vector<Fill> &fills() const { return fills_; }
 
@@ -168,7 +170,7 @@ private:
 	double now() const;
 	void load_lib();
 	std::string on_form(const std::string &src, const std::string &payload);
-	std::string on_fill(const std::string &id, const std::string &src, const std::string &payload);
+	std::string on_fill(const std::string &id, const std::string &src, const std::string &payload, const std::string &sig = "");
 	std::string on_request(const std::string &src, const std::string &payload);
 	bool decode(const Fill &f, FillIn &out, const FormDef **def, std::string &why) const;
 	std::string fill_json(const Fill &f) const;

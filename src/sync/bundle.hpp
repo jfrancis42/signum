@@ -75,7 +75,8 @@ struct BundleHeader {
 	int chunk = 0, chunks = 1;            // this chunk's index and the count
 	std::string whole_hash;               // with chunks > 1: the whole file's hash and size
 	int64_t whole_size = 0;
-	std::string sig;                      // reserved: a signature (empty so far)
+	std::string sig;                      // the source's signature (bundle_sign): 1 byte, the scheme (1 = Ed25519 by the
+	                                      // node key), then 64 bytes; "" = unsigned (an older station, a "wx" bulletin)
 	std::map<std::string, std::string> extra;   // other header keys (JSON text): inet, grp, gid, and unknown ones (a newer schema)
 	int fmt = BUNDLE_FORMAT;              // the format it is written in: as read (a station passes a bundle on in the
 	                                      // format it came in), 2 for a new one
@@ -92,7 +93,25 @@ struct BundleHeader {
 struct Bundle {
 	BundleHeader h;
 	std::string payload;
+	// What this station found checking the signature (never sent): "verified", "unsigned", "unknown" (no key for the
+	// source here yet), "bad"; "" = not checked (no network map attached). Handlers read it (the mail gateway
+	// sends only "verified").
+	std::string trust;
 };
+
+// Signatures (docs/md/bundles.md "Signatures"). The source signs, with its node key (Ed25519, nodes.hpp), what never
+// changes on the way: "signum-bundle-v1\n", the id's fields (source, destination, type, created, expires, nonce, the
+// payload's hash, chunk, supersede key, the whole file's hash, name), the payload's full SHA-256, and the sender's
+// own flags (inet, grp, gid). Not the path, the hop limit or the class (stations change them) or unknown keys.
+constexpr int BUNDLE_SIG_ED25519 = 1;         // the signature's first byte: the scheme
+constexpr size_t BUNDLE_SIG_BYTES = 65;       // scheme + 64
+std::string bundle_signed_bytes(const BundleHeader &h, const std::string &payload);
+void bundle_sign(Bundle &b, const ed25519::Seed &seed, const ed25519::Pub &pub);
+// Against the keys the source may have signed with (Nodes::signer): "verified", "unsigned", "unknown" or "bad";
+// why: the sentence for anything but verified.
+std::string bundle_check(const Bundle &b, const SignerKeys &k, std::string &why);
+// Types signed some other way, so the header carries no signature: the space-weather bulletin ("wx") signs its payload.
+inline bool bundle_signed_inside(const std::string &type) { return type == "wx"; }
 
 // In b.h.fmt: format 2, unless a value does not fit it (then format 1, which holds anything); format 1 if asked.
 std::string bundle_encode(const Bundle &b);
@@ -103,6 +122,10 @@ bool bundle_decode(const std::string &bytes, Bundle &b, std::string &err);
 // time, a reason when not delivered); JSON from older stations is read too. Encode: 32-hex ids; decode: 16-hex
 // prefixes (32 hex from JSON). at: the station that delivered (JSON only; "" = the receipt's source).
 struct BundleReceipt { std::string id, status, why; int64_t t = 0; };
+// A receipt status besides delivered and failed: the bundle was refused because its signature did not check (or it
+// had none where one is required). Not final at a source that signed the bundle: the same id with a stripped or
+// changed signature is someone else's copy, so the source sends again (bundles.md "Signatures").
+inline const char *BUNDLE_SIGFAIL = "sigfail";
 std::string bundle_receipts_encode(const std::vector<BundleReceipt> &v, int64_t created);
 bool bundle_receipts_decode(const std::string &payload, int64_t created, std::vector<BundleReceipt> &v, std::string &at);
 std::string bundle_payload_hash(const std::string &p);
@@ -145,6 +168,10 @@ struct BundleRec {
 	double eta = 0, hop_eta = 0, back_s = 0;
 	std::vector<std::string> route;
 	bool internet = false;
+	// The signature: at a destination or a transit station, the bundle's own (Bundle::trust); at the source, the
+	// receipt's: "verified" when the destination (or a holder of its label) signed it. "" = not checked
+	std::string sig;
+	std::string sig_why;                  // why not verified
 	bool group = false;                   // source of a group label: the parent (never sent itself); one child per member
 	std::map<std::string, std::string> members;   // group parent: member -> its child bundle's id
 
@@ -180,6 +207,13 @@ public:
 	// may set handler_note: it goes with the delivered receipt ("delivered at G ... (sent to the internet ...)").
 	std::map<std::string, std::function<std::string(const Bundle &, const std::string &inbox_dir)>> handlers;
 	std::string handler_note;
+	// Signatures (bundle_attach_keys sets both from the network map). sign_key: this station's node key (false = none:
+	// its bundles go unsigned). signer: the keys a source may have signed with (unset: nothing is checked).
+	std::function<bool(ed25519::Seed &, ed25519::Pub &)> sign_key;
+	std::function<SignerKeys(const std::string &call)> signer;
+	// Bundles that must be "verified" before they are delivered here, per type (the mail gateway: outbound mail). An
+	// unknown key waits (held, checked again every pass until it expires); an unsigned one is refused.
+	std::map<std::string, std::function<bool(const BundleHeader &)>> must_verify;
 	std::function<double()> clock;        // UTC seconds (tests set it); unset: time(nullptr)
 
 	// config.json: {"routes":{"CALL":"HOP","@label":"HOP","*":"HOP"},"labels":["HQ"],"expected_s":21600,"hop_limit":8}
@@ -267,6 +301,11 @@ private:
 	void on_custody(const std::string &peer, const Bundle &b);
 	void took_custody(BundleRec &r, const std::string &peer);
 	void on_receipt(const Bundle &b);
+	void check(Bundle &b) const;          // b.trust (and the reason in last_why_)
+	mutable std::string last_why_;
+	bool needs_verified(const BundleHeader &h) const;
+	void refuse_bad(BundleRec &r, const Bundle &b, const std::string &peer);
+	void recheck_held(BundleRec &r);      // a bundle for this station waiting for its source's key
 	void intake_to(const std::string &peer);
 	void intake_dest(const std::string &peer);
 	void walk_dest(const std::string &peer, const std::string &rel, const Checks &ck);
@@ -291,5 +330,9 @@ private:
 	void gc_out();
 	void write_status_files();
 };
+
+// Signs with n's node key and checks against n's pins (Nodes::signer): what the program and the tests attach
+// (Routing::install calls it).
+void bundle_attach_keys(Bundles &b, Nodes &n);
 
 }  // namespace hfsync

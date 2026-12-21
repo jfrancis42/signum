@@ -7,6 +7,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Signed bundles ([bundles.md](bundles.md#signatures)).** Every bundle is signed by its source's node key
+  (Ed25519, 67 bytes: a form report's bundle file 85 -> 152 bytes, one report end to end 555 -> 690 bytes on the
+  air) over its unchanging fields and payload, never re-signed in transit. The destination refuses a bad signature
+  (a "signature failed" receipt to the station it names) and marks unsigned or unknown-key bundles as not
+  verified; transit stations drop forgeries; receipts are signed, so the source shows `delivered (verified)`; the
+  mail gateway sends only verified mail (an unknown key waits for the record); HQ's form results show verified or
+  not per report. After a key rotation the old key signs during a hand-over and verifies for `key_grace_days`.
 - **Space-weather gateway ([gateways.md](gateways.md#space-weather---gw-spacewx)).** `--gw-spacewx` on a station
   with internet fetches NOAA SWPC's public files (solar flux, Kp, A, X-rays and flares, R/S/G, solar wind,
   alerts; at most every 15 min, cached, backed off) and sends a binary bulletin of about 50 bytes plus a 64-byte

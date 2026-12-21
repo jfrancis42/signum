@@ -316,6 +316,9 @@ void Gateway::attach(Bundles &b, Nodes &n)
 	nodes = &n;
 	b.handlers[WX_TYPE] = [this](const Bundle &x, const std::string &) { return on_wx(x); };
 	b.handlers[MAIL_TYPE] = [this](const Bundle &x, const std::string &ib) { return on_mail(x, ib); };
+	// mail for the internet goes out only signed by its source and verified here: an unknown key waits for the
+	// source's node record, an unsigned or forged one is refused (bundles.md "Signatures")
+	b.must_verify[MAIL_TYPE] = [](const BundleHeader &h) { return h.dest() == std::string("@") + MAIL_INTERNET; };
 	if (opts.spacewx) {
 		b.fixed_groups.insert(WX_LABEL);
 		if (std::find(n.fixed_services.begin(), n.fixed_services.end(), "spacewx") == n.fixed_services.end()) n.fixed_services.push_back("spacewx");
@@ -541,6 +544,9 @@ std::string Gateway::outbound(const Bundle &b, const MailMsg &m)
 	if (!mcfg_.err.empty()) return refuse("refused: the mail gateway at " + me + " is not set up (" + mcfg_.err + ")");
 	if (src != me) {
 		if (!nodes || !nodes->routable(src)) return refuse("refused: " + src + " has no valid node record at " + me + " (the gateway sends mail only for stations on the map)");
+		if (b.trust != "verified")
+			return refuse("refused: not verified as sent by " + src + " (" + (b.trust.empty() ? std::string("its signature was not checked") : b.trust) +
+			              "): the gateway sends only mail signed by its source's node key");
 		if (!mcfg_.sender_allowed(src)) return refuse("refused: " + src + " may not send mail through " + me + " (its operator allows only some stations)");
 	}
 	std::vector<std::string> rcpt;

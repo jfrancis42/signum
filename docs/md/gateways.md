@@ -85,10 +85,18 @@ weather; the bulletin is there for the operator and for scripts (the API and the
 - Taken messages move to the Maildir's `cur/`. Refused ones go to `.hf-sync/gateway/mail/refused/` with a `.why`
   file.
 
-**Never an open relay.** The gateway sends for a station only when both of these hold:
+**Never an open relay.** The gateway sends for a station only when all of these hold:
 
 - it has a valid node record for the station (it is on the map);
+- the mail bundle is **signed by that station's node key and verified** here ([signatures](bundles.md#signatures)),
+  so no other station can send mail under an allowed call. Mail from a station whose key is not known yet waits
+  at the gateway for its record (checked every pass until the bundle expires); unsigned mail is refused ("not
+  signed"), and a bad signature is refused ("signature failed"), the station it claims to be from told by a
+  failed receipt;
 - the operator allows it: `allow` (a list of calls) or `allow_any_known: true`.
+
+The sender's bundle shows `delivered (verified)` when the receipt comes back signed by the gateway (a holder of
+`@INTERNET` on the map).
 
 Inbound mail is accepted only from:
 
@@ -161,9 +169,9 @@ and a reply bundle back to the source, with the same allow-list and receipt rule
     needed.
 
 Shared open questions:
-- Bundles are not signed yet (the header's `sig` slot is empty). A gateway checks that a sender is on the map,
-  but cannot prove that a bundle really came from that call. Any station on the mesh could send mail as another
-  allowed call. Bundle signatures by node key would close this, and they matter more for these services than
-  for anything else.
+- Every bundle is signed by its source's node key ([signatures](bundles.md#signatures)), and the mail gateway
+  sends only mail whose signature it verified. New services should do the same (`Bundles::must_verify` for
+  their request type). What a signature cannot prove: that the person at the station is who the call belongs
+  to. A stolen node key signs like the real one until the station revokes it ([nodes.md](nodes.md)).
 - `@SPACEWX` copies are made at the source, one per member. Each member is listed in the gateway's records, so
   this scales to tens of subscribers, not thousands; a true flood is in the bundle plan.

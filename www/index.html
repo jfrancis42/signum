@@ -536,6 +536,7 @@ table.scht td input[type=checkbox] { width: auto; min-width: 0; }
 .fmfield .opts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; } .fmfield .opts label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
 .fmfield .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .fmreq { color: var(--amber); }
+.vfy { color: #7fd17f; font-size: 11px; }
 #fmfills { font: 12px var(--mono); max-height: 34vh; overflow-y: auto; }
 .fmrow { display: grid; grid-template-columns: 30px 120px 130px 90px 1fr; gap: 6px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
 .fmrow .st-delivered, .fmrow .st-ok { color: var(--green); } .fmrow .st-failed, .fmrow .st-expired, .fmrow .st-bad { color: #ffb3ad; } .fmrow .st-held, .fmrow .st-needs { color: var(--amber); }
@@ -1962,7 +1963,7 @@ function bndRender() {
     const ch = b.chunk && b.chunk[1] > 1 ? ` (${b.chunk[0] + 1}/${b.chunk[1]})` : "";
     const t = b.updated ? new Date(b.updated * 1000).toISOString().slice(5, 16).replace("T", " ") : "";
     return `<div class="bndrow bnd-${esc(b.status)}" title="${esc(b.id)} · path ${esc((b.path || []).join(" → "))}"><span>${t}</span><span>${BND_ROLE[b.role] || esc(b.role)}</span>` +
-      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}</span><span class="bd">${esc(b.detail || "")}</span>${bndRoute(b)}</div>`;
+      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}${b.sig === "verified" ? " (verified)" : b.sig ? " (" + (b.sig === "bad" ? "signature failed" : "unverified") + ")" : ""}</span><span class="bd">${esc(b.detail || "")}</span>${bndRoute(b)}</div>`;
   });
   $("#bndlist").innerHTML = rows.length ? rows.join("") : `<div class="saved">No bundles yet.</div>`;
   $("#bndlist").querySelectorAll(".bnr").forEach(e => e.onclick = () => send({type: "route_explain", id: e.dataset.id}));
@@ -3444,12 +3445,15 @@ $("#fmtwin").onchange = () => fmResults();
 $("#fmmap").onclick = () => { if (!fmSel) return; $("#mfform").value = fmSel; mfFields(); document.querySelector('.tab[data-p="sound"]').click(); mfReq(); };
 $("#fmimport").onchange = () => { const f = $("#fmimport").files[0]; if (!f) return; f.text().then(t => quiet({type: "form_save", text: t})); $("#fmimport").value = ""; };
 const fmResults = () => { if (fmSel) quiet({type: "form_results", form: fmSel, fields: [], latest: $("#fmtwin").value === "latest", tag: "table"}); };
+// a report's signature (bundles.md "Signatures"): verified, or why not
+const fmSig = s => s.verified ? ` <span class="vfy" title="signed by ${esc(s.call)}'s node key: verified">verified</span>`
+  : s.sig ? ` <span class="saved" title="${esc(s.sig === "unsigned" ? "not signed (an older version)" : s.sig === "unknown" ? "no node key for this station here yet" : s.sig)}">unverified</span>` : "";
 function fmRenderTable() {
   const r = fmRes; if (!r || r.form !== fmSel || !fmDef) return;
   const fs = fmDef.def.fields || [];
   $("#fmtable thead").innerHTML = `<tr><th>station</th><th>time (UTC)</th><th>v</th><th>position</th>${fs.map(f => `<th>${esc(f.label || f.id)}</th>`).join("")}</tr>`;
   const ch = (f, v) => { const i = (f.choices || []).indexOf(v); return i >= 0 && f.colors && f.colors[i] ? f.colors[i] : ""; };
-  $("#fmtable tbody").innerHTML = (r.stations || []).map(s => `<tr><td class="c">${esc(s.call)}</td><td>${esc(fmT(s.t))}</td><td>${s.version}</td><td>${s.pos ? esc(fmAns(s.pos)) + ` <span class="saved">(${esc(s.pos_source)})</span>` : "—"}</td>`
+  $("#fmtable tbody").innerHTML = (r.stations || []).map(s => `<tr><td class="c">${esc(s.call)}${fmSig(s)}</td><td>${esc(fmT(s.t))}</td><td>${s.version}</td><td>${s.pos ? esc(fmAns(s.pos)) + ` <span class="saved">(${esc(s.pos_source)})</span>` : "—"}</td>`
     + fs.map(f => { const v = s.answers[f.id], c = typeof v === "string" ? ch(f, v) : ""; return `<td${c ? ` style="color:${esc(c)}"` : ""}>${esc(fmAns(v))}</td>`; }).join("") + "</tr>").join("")
     + (r.silent || []).map(s => `<tr class="saved"><td>${esc(s.call)}</td><td colspan="${3 + fs.length}">no answer (the form was sent to it)</td></tr>`).join("")
     || `<tr><td colspan="${4 + fs.length}" class="saved">no reports yet</td></tr>`;
@@ -3595,7 +3599,7 @@ function mfPopup(px, py) {
   if (!best) { pop.style.display = "none"; return false; }
   const s = best.s, f = (fmList.forms || []).find(x => x.name === mfRes.form);
   pop.innerHTML = best.silent ? `<b>${esc(s.call)}</b><div class="saved">no answer: the form was sent to it</div>`
-    : `<b>${esc(s.call)}</b> <span class="saved">${esc(fmT(s.t))} (${esc(sndAgo(s.t))}) · v${s.version}${s.reports > 1 ? " · " + s.reports + " reports" : ""}</span>`
+    : `<b>${esc(s.call)}</b>${fmSig(s)} <span class="saved">${esc(fmT(s.t))} (${esc(sndAgo(s.t))}) · v${s.version}${s.reports > 1 ? " · " + s.reports + " reports" : ""}</span>`
       + (f ? f.fields : Object.keys(s.answers).map(id => ({id, label: id}))).filter(x => s.answers[x.id] !== undefined).map(x => `<div><span class="k">${esc(x.label)}:</span> ${esc(fmAns(s.answers[x.id]))}</div>`).join("")
       + `<div class="saved">position: ${s.pos ? esc(s.pos_source) : "from the map"}</div>`;
   pop.style.left = Math.min(px + 12, $("#map").clientWidth - 310) + "px"; pop.style.top = (py + 12) + "px"; pop.style.display = "block";

@@ -457,15 +457,40 @@ bool Nodes::save_key(const std::string &path, const ed25519::Seed &s) const
 	return true;
 }
 
+static bool key_text(const std::string &t, ed25519::Seed &s)
+{
+	const size_t nl = t.find('\n');
+	std::string b, line = nl == std::string::npos ? "" : t.substr(nl + 1);
+	while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+	if (t.compare(0, std::strlen(kKeyHeader), kKeyHeader) != 0 || !b64_decode(line, b) || b.size() != 32) return false;
+	std::memcpy(s.data(), b.data(), 32);
+	return true;
+}
+
+bool Nodes::bundle_key(ed25519::Seed &seed, ed25519::Pub &pub) const
+{
+	if (!have_key_) return false;
+	// the hand-over after a rotation: while our records still carry the rotation statement, bundles are signed with
+	// the old key, which every station accepts (one with our old record pins it; one with the new record accepts it
+	// as rotated, for key_grace_s), so no bundle overtakes the record that announces the new key
+	std::string t;
+	ed25519::Seed o;
+	if (rot_until_ > now() && !rot_prev_.empty() && slurp(key_file + ".old", t) && key_text(t, o) && key_b64(ed25519::public_key(o)) == rot_prev_) {
+		seed = o;
+		pub = ed25519::public_key(o);
+		o.fill(0);
+		return true;
+	}
+	seed = seed_;
+	pub = pub_;
+	return true;
+}
+
 bool Nodes::load_key()
 {
 	std::string t;
 	if (slurp(key_file, t)) {
-		const size_t nl = t.find('\n');
-		std::string b, line = nl == std::string::npos ? "" : t.substr(nl + 1);
-		while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-		if (t.compare(0, std::strlen(kKeyHeader), kKeyHeader) == 0 && b64_decode(line, b) && b.size() == 32) {
-			std::memcpy(seed_.data(), b.data(), 32);
+		if (key_text(t, seed_)) {
 			pub_ = ed25519::public_key(seed_);
 			have_key_ = true;
 			return true;
@@ -488,6 +513,7 @@ void Nodes::load_config()
 	if (v.num("renew_hours") > 0) renew_s = v.num("renew_hours") * 3600;
 	if (v.has("min_interval_s") && v.num("min_interval_s") >= 0) min_interval_s = v.num("min_interval_s");
 	if (v.num("grace_days") > 0) grace_s = v.num("grace_days") * 86400;
+	if (v.has("key_grace_days") && v.num("key_grace_days") >= 0) key_grace_s = v.num("key_grace_days") * 86400;
 	if (const jsonm::Value *x = v.get("share_position")) share_position = x->kind != jsonm::Value::BOOL || x->b;
 	services = strs(v.get("services"));
 	controlled.clear();
@@ -514,6 +540,8 @@ void Nodes::load()
 			p.since = kv.second.num("since");
 			p.revoked = kv.second.get("revoked") && kv.second.get("revoked")->b;
 			p.old = strs(kv.second.get("old"));
+			if (const jsonm::Value *r = kv.second.get("rotated"))
+				for (auto &e : r->o) if (e.second.kind == jsonm::Value::NUM) p.rotated[e.first] = e.second.n;
 			if (!p.key.empty()) pins_[kv.first] = p;
 		}
 	jsonm::Value ix;
@@ -546,6 +574,7 @@ std::string Nodes::config_json() const
 {
 	std::string j = "{\"valid_days\":" + std::to_string(valid_s / 86400) + ",\"renew_hours\":" + std::to_string(renew_s / 3600) +
 	                ",\"min_interval_s\":" + std::to_string(min_interval_s) + ",\"grace_days\":" + std::to_string(grace_s / 86400) +
+	                ",\"key_grace_days\":" + std::to_string(key_grace_s / 86400) +
 	                ",\"share_position\":" + (share_position ? "true" : "false") + ",\"services\":" + strs_json(services, true) + ",\"controlled\":{";
 	bool f = true;
 	for (auto &kv : controlled) { j += (f ? "" : ",") + qb(kv.first) + ":" + strs_json(kv.second, true); f = false; }
@@ -563,8 +592,14 @@ void Nodes::save()
 		const Pin &p = kv.second;
 		char b[64];
 		std::snprintf(b, sizeof b, "%.0f", p.since);
+		std::string rot;
+		for (auto &r : p.rotated) {
+			char t[64];
+			std::snprintf(t, sizeof t, "%.0f", r.second);
+			rot += (rot.empty() ? "" : ",") + qb(r.first) + ":" + t;
+		}
 		j += (f ? "" : ",") + qb(kv.first) + ":{\"key\":" + qb(p.key) + ",\"how\":" + qb(p.how) + ",\"since\":" + b + ",\"revoked\":" + (p.revoked ? "true" : "false") +
-		     ",\"old\":" + strs_json(p.old, true) + "}";
+		     ",\"old\":" + strs_json(p.old, true) + (rot.empty() ? std::string() : ",\"rotated\":{" + rot + "}") + "}";
 		f = false;
 	}
 	put_file(dir + "/pins.json", j + "}");
@@ -615,6 +650,27 @@ bool Nodes::key_retired(const std::string &call, const std::string &key) const
 	if (it == pins_.end()) return false;
 	if (it->second.key == key && it->second.revoked) return true;
 	return std::find(it->second.old.begin(), it->second.old.end(), key) != it->second.old.end();
+}
+
+SignerKeys Nodes::signer(const std::string &call) const
+{
+	SignerKeys s;
+	auto p = pins_.find(call);
+	if (p == pins_.end()) { s.note = "no node record for " + call + " here yet"; return s; }
+	const Pin &pin = p->second;
+	if (pin.revoked) { s.note = call + "'s node key was revoked; its new key waits for acceptance here"; return s; }
+	ed25519::Pub k;
+	if (!key_from_b64(pin.key, k)) { s.note = "the key pinned for " + call + " cannot be read"; return s; }
+	s.known = true;
+	s.keys.push_back(k);
+	const double t = now();
+	for (auto &r : pin.rotated)   // a key rotated away: still good for key_grace_s (the source signs with it for a while)
+		if (t <= r.second + key_grace_s && key_from_b64(r.first, k)) s.keys.push_back(k);
+	// a valid record with the pinned key: the source signs only with keys listed here, so a failure is a forgery
+	auto h = held_.find(call);
+	s.current = h != held_.end() && double(h->second.rec.env.exp) > t && key_b64(h->second.rec.body.key) == pin.key;
+	if (!s.current) s.note = "the node record held for " + call + " has expired (its key may have changed since)";
+	return s;
 }
 
 bool Nodes::routable(const std::string &call) const
@@ -787,6 +843,7 @@ void Nodes::on_revocation(const NodeRecord &r, const std::string &peer)
 	if (p.key.empty()) { p.key = k; p.how = "revoked"; p.since = now_; p.revoked = true; }
 	else if (p.key == k) { if (!p.revoked) { p.revoked = true; told = true; } }
 	else if (std::find(p.old.begin(), p.old.end(), k) == p.old.end()) p.old.push_back(k);
+	p.rotated.erase(k);   // (a revoked key never verifies a bundle again, grace or not)
 	dirty_ = true;
 	if (told || call == me)
 		ev("revoked", call, call + " withdrew its key " + key_fingerprint(r.body.key) + (r.body.why.empty() ? std::string() : " (" + r.body.why + ")") +
@@ -851,6 +908,9 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 		if (r.body.has_prev && key_b64(r.body.prev) == pin.key && !pin.revoked &&
 		    ed25519::verify(r.body.prev, NodeBody::rotation_covered(call, r.body.key), r.body.prev_sig)) {
 			pin.old.push_back(pin.key);
+			// the old key verifies bundles signed before the rotation (the new record's issue time) for key_grace_s
+			for (auto it = pin.rotated.begin(); it != pin.rotated.end();) it = it->second + key_grace_s < now_ ? pin.rotated.erase(it) : std::next(it);
+			pin.rotated[pin.key] = std::min(now_, double(r.env.iss));
 			pin.key = k;
 			pin.how = "rotated";
 			pin.since = now_;

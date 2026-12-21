@@ -613,7 +613,7 @@ void Forms::attach(Bundles &b)
 {
 	bundles = &b;
 	b.handlers["form"] = [this](const Bundle &x, const std::string &) { return on_form(x.h.src, x.payload); };
-	b.handlers["fill"] = [this](const Bundle &x, const std::string &) { return on_fill(x.h.id, x.h.src, x.payload); };
+	b.handlers["fill"] = [this](const Bundle &x, const std::string &) { return on_fill(x.h.id, x.h.src, x.payload, x.trust); };
 	b.handlers["formreq"] = [this](const Bundle &x, const std::string &) { return on_request(x.h.src, x.payload); };
 }
 
@@ -655,7 +655,7 @@ void Forms::load()
 				Fill f;
 				f.id = x.str("id"); f.dir = x.str("dir"); f.src = x.str("src"); f.dst = x.str("dst");
 				f.t = int64_t(x.num("t")); f.got = int64_t(x.num("got"));
-				f.form = x.str("form"); f.version = int(x.num("v"));
+				f.form = x.str("form"); f.version = int(x.num("v")); f.sig = x.str("sig");
 				if (!unhex(x.str("hex"), f.bytes)) continue;
 				fills_.push_back(f);
 			}
@@ -672,7 +672,8 @@ void Forms::save_state() const
 	for (size_t i = 0; i < fills_.size(); i++) {
 		const Fill &f = fills_[i];
 		o += std::string(i ? ",\n" : "\n") + "{\"id\":" + q(f.id) + ",\"dir\":" + q(f.dir) + ",\"src\":" + q(f.src) + ",\"dst\":" + q(f.dst) + ",\"t\":" + i64(f.t) +
-		     ",\"got\":" + i64(f.got) + ",\"form\":" + q(f.form) + ",\"v\":" + std::to_string(f.version) + ",\"hex\":\"" + hexs(f.bytes) + "\"}";
+		     ",\"got\":" + i64(f.got) + ",\"form\":" + q(f.form) + ",\"v\":" + std::to_string(f.version) + (f.sig.empty() ? std::string() : ",\"sig\":" + q(f.sig)) +
+		     ",\"hex\":\"" + hexs(f.bytes) + "\"}";
 	}
 	o += "],\"sent_to\":{";
 	bool first = true;
@@ -762,7 +763,7 @@ std::string Forms::on_form(const std::string &src, const std::string &payload)
 	return "";
 }
 
-std::string Forms::on_fill(const std::string &id, const std::string &src, const std::string &payload)
+std::string Forms::on_fill(const std::string &id, const std::string &src, const std::string &payload, const std::string &sig)
 {
 	FillIn h;
 	std::string err;
@@ -770,7 +771,7 @@ std::string Forms::on_fill(const std::string &id, const std::string &src, const 
 	for (const Fill &f : fills_) if (f.id == id) return "";   // (taken in already)
 	Fill f;
 	f.id = id; f.dir = "in"; f.src = up(src); f.dst = me; f.t = h.t; f.got = int64_t(now());
-	f.form = h.form; f.version = h.version; f.bytes = payload;
+	f.form = h.form; f.version = h.version; f.bytes = payload; f.sig = sig;
 	fills_.push_back(f);
 	if (fills_.size() > 20000) fills_.erase(fills_.begin(), fills_.begin() + (fills_.size() - 20000));
 	const FormDef *d = get(h.form, h.version);
@@ -859,7 +860,8 @@ std::string Forms::fill_json(const Fill &f) const
 	}
 	return "{\"id\":" + q(f.id) + ",\"dir\":" + q(f.dir) + ",\"src\":" + q(f.src) + ",\"dst\":" + q(f.dst) + ",\"t\":" + i64(f.t) + ",\"got\":" + i64(f.got) +
 	       ",\"form\":" + q(f.form) + ",\"version\":" + std::to_string(f.version) + ",\"bytes\":" + std::to_string(f.bytes.size()) + ",\"status\":" + q(st) +
-	       ",\"detail\":" + q(detail) + ",\"pos\":" + pos_json(x.pos) + ",\"answers\":" + ans + "}";
+	       ",\"detail\":" + q(detail) + ",\"sig\":" + q(f.dir == "in" ? f.sig : std::string()) + ",\"verified\":" + (f.dir == "in" && f.sig == "verified" ? "true" : "false") +
+	       ",\"pos\":" + pos_json(x.pos) + ",\"answers\":" + ans + "}";
 }
 
 std::string Forms::list_json() const
@@ -1018,7 +1020,7 @@ std::string Forms::results_json(const std::string &name, const std::vector<std::
 	std::vector<std::string> fields = want;
 	if (fields.empty()) for (const FormField &f : cur->fields) if (f.kind == "one" || f.kind == "many" || f.kind == "number") fields.push_back(f.id);
 	// each report decoded with its own version's definition, answers matched by field id
-	struct Rep { std::string call, id; int64_t t; int version; FillPos pos; std::string pos_src; std::map<std::string, std::pair<const FormField *, FillAnswer>> a; };
+	struct Rep { std::string call, id, sig; int64_t t; int version; FillPos pos; std::string pos_src; std::map<std::string, std::pair<const FormField *, FillAnswer>> a; };
 	std::vector<Rep> reps;
 	std::map<std::string, int> count;
 	int unreadable = 0;
@@ -1030,6 +1032,8 @@ std::string Forms::results_json(const std::string &name, const std::vector<std::
 		if (!decode(f, x, &d, why)) { unreadable++; continue; }
 		Rep r;
 		r.call = x.sender; r.id = f.id; r.t = x.t; r.version = f.version;
+		// verified: the bundle's signature checked, and the report names the station that signed it
+		r.sig = f.sig == "verified" && up(x.sender) != f.src ? "other sender" : f.sig;
 		for (const auto &kv : x.answers) r.a[d->fields[kv.first].id] = {&d->fields[kv.first], kv.second};
 		for (const auto &kv : x.answers)   // the form's own position (a place, or the station) wins
 			if (d->fields[kv.first].kind == "position" && kv.second.pos.have) { r.pos = kv.second.pos; r.pos_src = "answer:" + d->fields[kv.first].id; break; }
@@ -1132,7 +1136,8 @@ std::string Forms::results_json(const std::string &name, const std::vector<std::
 		}
 		sj += std::string(i ? "," : "") + "{\"call\":" + q(r.call) + ",\"id\":" + q(r.id) + ",\"t\":" + i64(r.t) + ",\"age_s\":" + i64(int64_t(t_now) - r.t) +
 		      ",\"version\":" + std::to_string(r.version) + ",\"reports\":" + std::to_string(count[r.call]) + ",\"pos\":" + pos_json(r.pos) +
-		      ",\"pos_source\":" + q(r.pos_src) + ",\"answers\":" + aj + "},\"colors\":" + cj + "}}";
+		      ",\"pos_source\":" + q(r.pos_src) + ",\"sig\":" + q(r.sig) + ",\"verified\":" + (r.sig == "verified" ? "true" : "false") +
+		      ",\"answers\":" + aj + "},\"colors\":" + cj + "}}";
 	}
 	sj += "]";
 	// stations the form went to that have not answered (in this window): shown greyed

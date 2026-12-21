@@ -89,10 +89,17 @@ When a record arrives, the station acts on it before the bundle pass:
   - A record that claims this station's own call under another key is always refused.
 - **Rotation** (`node_key`, `action: rotate`): the new record carries the old key and the old key's signature
   over the new one. Every station takes it at once.
+  - The node key also signs the station's [bundles](bundles.md#signatures). While its records carry the rotation
+    statement (their validity, 7 days by default), the station goes on signing bundles with the **old** key
+    (kept as `node.key.old`), so no bundle overtakes the record announcing the new key; then it uses the new one.
+  - A station that took the rotation keeps the old key in `pins.json` (`rotated`: key and when) and accepts
+    bundles signed with it for `key_grace_days` (30 by default), then refuses them. Keep `key_grace_days` at
+    least as long as records are valid.
 - **Revocation** (`action: revoke`): the station signs a revocation record with the old key. It is a separate
   file that floods on its own for a year. A new key is made at the same time.
   - Stations that receive the revocation stop trusting the old key: anything signed by it is refused from then
-    on.
+    on, bundles included (no grace period for a revoked key). Until a person accepts the new key, the station's
+    bundles are "unknown key" there: delivered marked, and mail for a gateway waits.
   - The new key is treated as a key change. Each station's operator accepts it by hand, because whoever stole
     the old key could also sign a "revocation".
   - The revoked key is kept as `node.key.revoked` beside the new one.
@@ -131,9 +138,12 @@ lists as a neighbour.
 `.hf-sync/nodes/config.json` under the sync root:
 
 ```json
-{"valid_days": 7, "renew_hours": 24, "min_interval_s": 600, "grace_days": 7, "share_position": true,
+{"valid_days": 7, "renew_hours": 24, "min_interval_s": 600, "grace_days": 7, "key_grace_days": 30, "share_position": true,
  "services": ["relay"], "controlled": {"HQ": ["N0GQ"]}, "grants": ["..."]}
 ```
+
+`grace_days`: how long an expired record is still listed. `key_grace_days`: how long a rotated-away key still
+verifies bundles.
 
 The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `labels` and `groups`).
 `share_position: false` keeps the position out of the record even when soundings carry one.

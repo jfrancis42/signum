@@ -132,6 +132,18 @@ struct NodeRecord {
 	static std::string signed_bytes(const std::string &env_bytes) { return "signum-node-v1\n" + env_bytes; }
 };
 
+// What the bundle layer asks to check a bundle's signature (bundles.md "Signatures"): the keys `call` may sign with.
+// keys: the pinned key, and a key rotated away while the grace period (key_grace_days) lasts. current: a valid
+// (unexpired) record with the pinned key is held, so a signature that fails against these keys is a forgery, not a
+// key this station has not heard of yet (after a rotation the source signs with its old key while its records carry
+// the rotation, Nodes::bundle_key, so its bundles never overtake the record announcing the new key).
+struct SignerKeys {
+	bool known = false;                        // a trusted key is pinned for the call
+	bool current = false;
+	std::vector<ed25519::Pub> keys;
+	std::string note;                          // why not known, or not current
+};
+
 // What the bundle layer asks: who holds a label, and is it a group.
 struct LabelView {
 	std::vector<std::string> holders;          // calls (valid, routable records; a controlled label: granted)
@@ -158,6 +170,8 @@ public:
 	double renew_s = 86400;                    // reissued this often even if nothing changed
 	double min_interval_s = 600;               // at most one record per this long (a change waits), except key events
 	double grace_s = 7 * 86400;                // an expired record is shown this long, then removed
+	double key_grace_s = 30 * 86400;           // a key rotated away still verifies bundles signed before the rotation
+	                                           // this long (key_grace_days; the longest default bundle lifetime)
 	std::vector<std::string> services;
 	std::vector<std::string> fixed_services;   // offered by the station's services while they run (gateway.hpp): never saved
 	std::map<std::string, std::vector<std::string>> controlled;   // label -> authorities (calls, whose pinned key counts, or base64 keys)
@@ -177,6 +191,7 @@ public:
 	std::vector<std::string> neighbours(const std::string &call) const;   // the links its valid record lists
 	std::vector<std::string> calls() const;          // every station a record is held for (ours included)
 	bool routable(const std::string &call) const;    // a valid, unrevoked, trusted record
+	SignerKeys signer(const std::string &call) const;   // the keys to check its bundles against
 	const NodeRecord *record(const std::string &call) const;
 	std::string state(const std::string &call) const;   // valid, expired, revoked, refused, "" (unknown)
 
@@ -196,6 +211,9 @@ public:
 	const ed25519::Pub &pub() const { return pub_; }
 	// The node key, for what the station signs besides its record (the space-weather bulletin): false when there is none
 	bool node_key(ed25519::Seed &seed, ed25519::Pub &pub) const { if (!have_key_) return false; seed = seed_; pub = pub_; return true; }
+	// The key bundles are signed with: the node key, or, for the hand-over after a rotation (while our records carry
+	// the old key's statement), the old one. false when there is none.
+	bool bundle_key(ed25519::Seed &seed, ed25519::Pub &pub) const;
 	void force_issue() { force_ = true; }      // reissue at the next pass (a change the pass cannot see)
 
 	void load();
@@ -215,6 +233,8 @@ private:
 		double since = 0;
 		bool revoked = false;
 		std::vector<std::string> old;          // keys it had before (rotated away or revoked)
+		std::map<std::string, double> rotated; // a key rotated away (the new record signed over by it) -> when: it
+		                                       // still verifies bundles signed before then, for key_grace_s; never revoked
 	};
 	struct Refused { std::string why, key; double t = 0; };
 

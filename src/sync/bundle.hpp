@@ -92,6 +92,8 @@ int64_t bundle_lifetime(int prio);    // default lifetime by class (seconds)
 // A destination as written by a person: CALL (upper case, A-Z 0-9 / -) or @label. "" = not valid (err says why).
 std::string bundle_norm_dest(const std::string &d, std::string &err);
 std::string json_value_text(const jsonm::Value &v);   // a parsed value back to JSON text
+// A JSON string that keeps every byte (0x80-0xFF as they are, not \u00XX): the header, the index, requests.
+std::string json_quote_bytes(const std::string &s);
 
 // What this station knows about one bundle.
 struct BundleRec {
@@ -144,7 +146,7 @@ public:
 
 	// A bundle from the API: a message (type msg) or a file. id_out: the first bundle's id. "" = ok, else why not.
 	std::string submit(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
-	                   const std::string &key, std::string &id_out);
+	                   const std::string &key, std::string &id_out, int64_t ttl = 0);   // ttl: the lifetime in s (0: by class)
 
 	std::string list_json() const;        // {"bundles":[...],"routes":{...},"labels":[...],"me":..}
 	std::string config_json() const;
@@ -200,7 +202,7 @@ private:
 	std::string refuse(int64_t size, const std::string &hop) const;
 	void finish();
 	std::string make(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
-	                 const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops = 0);
+	                 const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops = 0, int64_t ttl = 0);
 	bool store(const Bundle &b);
 	bool load_bundle(const std::string &id, Bundle &b) const;
 	void place(BundleRec &r, const std::vector<std::string> &exclude = {});

@@ -827,19 +827,20 @@ private:
 			result("");
 			return;
 		}
-		// the bundle layer (docs/md/bundles.md): answers come as sync events "bundles" and "bundle_result"
+		// the bundle layer (docs/md/bundles.md): answers come as sync events "bundles" and "bundle_result". (Text goes
+		// on byte for byte: jsonm::quote would turn UTF-8 into other characters on the way.)
 		if (type == "bundle_list") { sync_.bundle("{\"op\":\"list\"}"); result(""); return; }
 		if (type == "bundle_process") { sync_.bundle("{\"op\":\"process\"}"); result(""); return; }
 		if (type == "bundle_send") {
-			sync_.bundle("{\"op\":\"send\",\"dst\":" + jsonm::quote(v.str("dst")) + ",\"text\":" + jsonm::quote(v.str("text")) +
-			             ",\"class\":" + std::to_string(v.get("class") ? int(v.num("class", 4)) : 4) + "}");
+			sync_.bundle("{\"op\":\"send\",\"dst\":" + hfsync::json_quote_bytes(v.str("dst")) + ",\"text\":" + hfsync::json_quote_bytes(v.str("text")) +
+			             ",\"class\":" + std::to_string(v.get("class") ? int(v.num("class", 4)) : 4) + ",\"ttl\":" + std::to_string((long long)v.num("ttl", 0)) + "}");
 			result("");
 			return;
 		}
-		if (type == "bundle_route") { sync_.bundle("{\"op\":\"route\",\"dst\":" + jsonm::quote(v.str("dst")) + ",\"hop\":" + jsonm::quote(v.str("hop")) + "}"); result(""); return; }
+		if (type == "bundle_route") { sync_.bundle("{\"op\":\"route\",\"dst\":" + hfsync::json_quote_bytes(v.str("dst")) + ",\"hop\":" + hfsync::json_quote_bytes(v.str("hop")) + "}"); result(""); return; }
 		if (type == "bundle_labels") {
 			std::string l = "[";
-			if (const jsonm::Value *a = v.get("labels")) for (size_t i = 0; i < a->a.size(); i++) if (a->a[i].kind == jsonm::Value::STR) l += (l.size() > 1 ? "," : "") + jsonm::quote(a->a[i].s);
+			if (const jsonm::Value *a = v.get("labels")) for (size_t i = 0; i < a->a.size(); i++) if (a->a[i].kind == jsonm::Value::STR) l += (l.size() > 1 ? "," : "") + hfsync::json_quote_bytes(a->a[i].s);
 			sync_.bundle("{\"op\":\"labels\",\"labels\":" + l + "]}");
 			result("");
 			return;

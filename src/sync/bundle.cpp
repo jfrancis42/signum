@@ -22,7 +22,26 @@ namespace {
 
 const double KEEP_FINAL_S = 7 * 86400;   // a record with a final status stays listed this long
 
-std::string q(const std::string &s) { return jsonm::quote(s); }
+// A JSON string for the GUI / API: valid UTF-8 as it is, any other byte as \u00XX (always valid text).
+std::string q(const std::string &s)
+{
+	std::string o = "\"";
+	for (size_t i = 0; i < s.size();) {
+		const unsigned char c = (unsigned char)s[i];
+		if (c == '"') { o += "\\\""; i++; continue; }
+		if (c == '\\') { o += "\\\\"; i++; continue; }
+		if (c < 0x80 && c >= 0x20 && c != 0x7F) { o += char(c); i++; continue; }
+		const size_t n = c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+		bool ok = n > 0 && i + n <= s.size();
+		for (size_t k = 1; ok && k < n; k++) ok = ((unsigned char)s[i + k] & 0xC0) == 0x80;
+		if (ok) { o.append(s, i, n); i += n; continue; }
+		char b[8];
+		std::snprintf(b, sizeof b, "\\u%04x", c);
+		o += b;
+		i++;
+	}
+	return o + "\"";
+}
 // The same, byte for byte: bytes 0x80-0xFF go as they are (UTF-8 stays UTF-8, and any other byte comes back from
 // the parser unchanged); only " \ and control characters are escaped. For the header and the index (8-bit clean:
 // jsonm::quote sends 0x80-0xFF as \u00XX, which parses back as a different, 2-byte character). What goes to the
@@ -125,6 +144,8 @@ std::string trim(const std::string &s)
 }
 
 }  // namespace
+
+std::string json_quote_bytes(const std::string &s) { return qb(s); }
 
 // ---------------------------------------------------------------- the format
 
@@ -673,7 +694,7 @@ void Bundles::supersede(const BundleRec &nr)
 // ---------------------------------------------------------------- making bundles
 
 std::string Bundles::make(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
-                          const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops)
+                          const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops, int64_t ttl)
 {
 	Bundle b;
 	b.h.src = me;
@@ -681,7 +702,7 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 	b.h.type = type;
 	b.h.prio = prio;
 	b.h.created = int64_t(now_);
-	b.h.expires = b.h.created + bundle_lifetime(prio);
+	b.h.expires = b.h.created + (ttl > 0 ? ttl : bundle_lifetime(prio));   // (the sender may set it)
 	b.h.hops = hops > 0 ? hops : hop_limit;
 	b.h.path = {me};
 	b.h.size = int64_t(payload.size());
@@ -752,7 +773,7 @@ std::string Bundles::control(const std::string &dst, const std::string &type, co
 }
 
 std::string Bundles::submit(const std::string &dst0, const std::string &type, const std::string &name, const std::string &payload, int prio,
-                            const std::string &key, std::string &id_out)
+                            const std::string &key, std::string &id_out, int64_t ttl)
 {
 	now_ = now();
 	load_config();
@@ -765,7 +786,8 @@ std::string Bundles::submit(const std::string &dst0, const std::string &type, co
 	if (type == "file" && (name.empty() || !safe_relpath(name))) return "a file needs a plain relative name";
 	const std::string r = refuse(int64_t(payload.size()), next_hop(dst, {me}));
 	if (!r.empty()) return r;
-	err = make(dst, type, type == "msg" ? "" : name, payload, prio, key, "api", "", id_out);
+	if (ttl < 0 || (ttl > 0 && ttl < 60) || ttl > 365 * 86400) return "ttl: 60 s to a year (0: by class)";
+	err = make(dst, type, type == "msg" ? "" : name, payload, prio, key, "api", "", id_out, 0, ttl);
 	finish();
 	return err;
 }

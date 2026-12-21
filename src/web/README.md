@@ -138,6 +138,7 @@ points U+0000-U+00FF to one byte each; send text the same way).
 | `rxaudio` | `on` (default true) | starts or stops the received audio (Opus, 48 kHz mono, 20 ms packets in binary frames) for this client |
 | `chat_state`, `chat_list`, `chat_history` (`peer`, `limit` 500), `chat_send` (`peer`, `text`), `chat_call` (`peer`), `chat_listen` (`on`), `chat_hangup` | | the native chat (the Chat tab; [chat](../../docs/md/chat.md)) |
 | `sync_state`, `sync_list`, `sync_call` (`peer`), `sync_listen` (`on`), `sync_stop` | | file sync (the Sync tab; [sync](../../docs/md/sync.md)) |
+| `bundle_list`, `bundle_send` (`dst`, `text`, `class`, `ttl`), `bundle_route` (`dst`, `hop`), `bundle_labels` (`labels`), `bundle_process` | | bundles: messages and files to stations beyond the ones synced with (the Sync tab's Messages and outbox; [bundles](../../docs/md/bundles.md)); answers and status changes as `sync` events `bundles`, `bundle_result`, `bundle`, `bundle_message` |
 | `auth` | `user`, `pass` | logs in (`--ws-auth`) |
 | `ping` | | `pong` |
 | `about` | | the `about` message |

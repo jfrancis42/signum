@@ -3,6 +3,24 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Added
+
+- **Bundles: store-and-forward on top of sync.** Files and messages for a station you do not sync with go
+  station to station and a receipt comes back: drop a file in `to/<CALL>/` in any sync folder (it moves out of
+  the folder into the store, a `NAME.signum-status` file beside it says where it is), give a folder a
+  `.signum-dest` file (`to = CALL, @label`, mode `deliver`; `replicate` and `flood` say "not built yet"), or send
+  a message from the Sync tab's **Messages and outbox**. Each hop picks the next one itself (a station it syncs
+  with, else a static route, else hold); a path vector and a hop limit stop loops; custody notes let a station
+  passing it on delete its copy; one receipt acknowledges many; no receipt in twice the expected time: sent
+  again; expiry (by class, or as the sender sets) deletes every copy and tells the source; a file too big for one
+  transfer toward the next hop goes in chunks, put together and hash-checked at the destination; bundles go out
+  by class, and a newer version replaces one still queued. Arrivals in `inbox/<SOURCE>/`. Status per bundle in the
+  Sync tab, the WebSocket (`bundle_*`), the `--on-event`/`--mqtt` event `bundle`, and the station log. Bundles are
+  plain files in `.signum/out/`, so hf-sync carries them unchanged and the sync protocol is unchanged. Static
+  routes only for now; routing from a network map comes later. Details: [bundles.md](bundles.md).
+
 ## 2.10.0 (2026-12-20)
 
 ### Added

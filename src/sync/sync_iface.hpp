@@ -180,7 +180,7 @@ private:
 			else if (op == "process") b->process();
 			else if (op == "send") {
 				std::string id;
-				err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id);
+				err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id, int64_t(v.num("ttl", 0)));
 				if (err.empty()) extra = ",\"id\":" + jsonm::quote(id);
 			} else if (op == "route") err = b->set_route(v.str("dst"), v.str("hop"));
 			else if (op == "labels") {

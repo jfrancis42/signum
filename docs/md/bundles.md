@@ -145,7 +145,7 @@ who may hold one, come with the network map.
 | WebSocket request | Fields | |
 |---|---|---|
 | `bundle_list` | | a `sync` event `bundles`: `me`, `config`, `bundles` (every bundle known here, newest change first) |
-| `bundle_send` | `dst`, `text`, `class` (0, 3, 4, 5; default 4) | a message; answered by `bundle_result` (`ok`, `error`, `id`) |
+| `bundle_send` | `dst`, `text` (any bytes; UTF-8 shows as text), `class` (0, 3, 4, 5; default 4), `ttl` (its lifetime in seconds, 60 s to a year; default by class) | a message; answered by `bundle_result` (`ok`, `error`, `id`) |
 | `bundle_route` | `dst` (a call, `@label` or `*`), `hop` (`""` removes) | a static route |
 | `bundle_labels` | `labels` (a list) | the labels this station holds |
 | `bundle_process` | | a pass now |

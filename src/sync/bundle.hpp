@@ -24,6 +24,7 @@
 
 #include "checks.hpp"
 #include "folder.hpp"
+#include "nodes.hpp"
 #include "../util/json_mini.hpp"
 
 #include <cstdint>
@@ -112,6 +113,8 @@ struct BundleRec {
 	std::string statusf;                  // source: its status file, relative to the root ("" = none)
 	bool stored = false;                  // store/<id>.sgb exists
 	int resends = 0;
+	bool group = false;                   // source of a group label: the parent (never sent itself); one child per member
+	std::map<std::string, std::string> members;   // group parent: member -> its child bundle's id
 
 	bool final_() const { return status == "delivered" || status == "expired" || status == "failed" || status == "superseded" || status == "dropped" ||
 		                         (status == "custody" && !stored); }
@@ -125,15 +128,23 @@ public:
 	std::string dir;                      // ROOT/.hf-sync/bundles
 	// "bundle" (a status change: one record), "message" (a msg bundle delivered here), "info" ({text})
 	std::function<void(const std::string &kind, const std::string &json)> emit;
-	// Pluggable next hop: "" = hold, me = deliver here. Unset: next_hop_default (direct peer, static route, hold).
+	// Pluggable next hop: "" = hold, me = deliver here. Unset: next_hop_default (direct peer, a label's holder, a
+	// neighbour the destination's node record lists, static route, hold).
 	std::function<std::string(const std::string &dst, const std::vector<std::string> &path)> next_hop_fn;
+	// The network map (nodes.hpp), when there is one: who holds a label (and is it a group), and the neighbours a
+	// station's node record lists. Unset: labels go by static routes only.
+	std::function<LabelView(const std::string &label)> label_view;
+	std::function<std::vector<std::string>(const std::string &call)> neighbours_of;
+	// Pluggable choice among an anycast label's holders ("" = none of them now). Unset: anycast_default.
+	std::function<std::string(const std::string &label, const LabelView &lv, const std::vector<std::string> &path)> anycast_fn;
 	// Delivery hooks per type (mail, forms later). Return "" when delivered, else why not (the bundle fails).
 	std::map<std::string, std::function<std::string(const Bundle &, const std::string &inbox_dir)>> handlers;
 	std::function<double()> clock;        // UTC seconds (tests set it); unset: time(nullptr)
 
 	// config.json: {"routes":{"CALL":"HOP","@label":"HOP","*":"HOP"},"labels":["HQ"],"expected_s":21600,"hop_limit":8}
 	std::map<std::string, std::string> routes;
-	std::set<std::string> labels;         // labels this station holds (upper case, without @)
+	std::set<std::string> labels;         // labels this station holds (upper case, without @): anycast
+	std::set<std::string> groups;         // group labels this station is a member of (every member gets a copy)
 	double expected_s = 6 * 3600;         // the expected delivery time; no receipt by twice this: send again
 	int hop_limit = 8;
 
@@ -151,9 +162,12 @@ public:
 	std::string list_json() const;        // {"bundles":[...],"routes":{...},"labels":[...],"me":..}
 	std::string config_json() const;
 	std::string set_route(const std::string &dst, const std::string &hop);   // hop "" = remove
-	std::string set_labels(const std::vector<std::string> &l);
+	std::string set_labels(const std::vector<std::string> &l, const std::vector<std::string> *groups = nullptr);
 	std::string next_hop(const std::string &dst, const std::vector<std::string> &path) const;
 	std::string next_hop_default(const std::string &dst, const std::vector<std::string> &path) const;
+	// The anycast choice: a holder we sync with (the fastest measured), else a holder with a static route, else a
+	// holder whose record lists a station we sync with as its neighbour, else "" (the label's static route, or hold).
+	std::string anycast_default(const std::string &label, const LabelView &lv, const std::vector<std::string> &path) const;
 
 	// the largest payload one bundle may carry toward hop (its limits: airtime at its speed, hard cap)
 	int64_t chunk_limit(const std::string &hop) const;
@@ -202,7 +216,10 @@ private:
 	std::string refuse(int64_t size, const std::string &hop) const;
 	void finish();
 	std::string make(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
-	                 const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops = 0, int64_t ttl = 0);
+	                 const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops = 0, int64_t ttl = 0,
+	                 const std::map<std::string, std::string> *extra = nullptr);
+	void expand_group(BundleRec &parent);     // a child bundle for every member not yet sent to
+	void group_status(BundleRec &parent);
 	bool store(const Bundle &b);
 	bool load_bundle(const std::string &id, Bundle &b) const;
 	void place(BundleRec &r, const std::vector<std::string> &exclude = {});

@@ -6,8 +6,9 @@ reaches the destination, and a receipt comes back the same way. You name the des
 `@label`), nothing else: which stations and which links carry it is the network's business.
 
 This is the first part of the network design (store-and-forward, custody, receipts, expiry, chunking,
-priority). Routing proper (a network map, labels learnt from node records) comes later: today the next hop is a
-station you sync with, or a static route you set.
+priority), with labels and next hops learnt from the signed [node records](nodes.md). Routing proper (link
+state over the map) comes later: today the next hop is a station you sync with, a static route you set, or a
+peer that the destination's record lists as its neighbour.
 
 ## Sending something
 
@@ -96,7 +97,8 @@ in) and every minute:
 
 **The next hop** (`next_hop`, replaceable by the routing to come): the destination itself if this station syncs
 with it (a per-peer folder exists), else a static route (`"N0CCC": "N0BBB"`, a label, or `"*"` for everything
-else), else hold. Never a station already on the path. Each station decides with its own view when it has the
+else), else a peer the destination's [node record](nodes.md) lists as a neighbour, else hold. An `@label` is
+resolved from the records first ([anycast or group](nodes.md#labels)). Never a station already on the path. Each station decides with its own view when it has the
 bundle; the source does not fix the route.
 
 **Custody.** A station that has stored a bundle from a neighbour sends that neighbour a small `custody` note
@@ -130,9 +132,13 @@ A newer bundle with the same supersede key, source and destination (a `to/` file
 in a `.signum-dest` folder) replaces an older one still queued; one already handed on is left to the
 destination, which delivers only the newest.
 
-**Labels.** A station holds the labels in `labels` (Sync tab, or `bundle_labels`); a bundle for one of them is
-delivered here. Elsewhere a label is routed by a static route for it, or `"*"`. Anycast and group labels, and
-who may hold one, come with the network map.
+**Labels.** A station holds the labels in `labels` (anycast) and `groups` (Sync tab, the Soundings tab's Nodes,
+`bundle_labels` or `node_labels_set`); a bundle for one of them is delivered here, and the station's node record
+says it holds them. Elsewhere an **anycast** label goes to one holder chosen from the records (a direct peer,
+the fastest first; a holder with a static route; a holder one hop beyond a peer), else by a static route for the
+label or `"*"`. A **group** label is expanded at the source into one copy per member (the parent bundle shows
+`N member(s): delivered, on the way`; a member joining before expiry gets a copy too), and a member takes it
+once. Who may hold a **controlled** label (a signed grant) is in [nodes.md](nodes.md#labels).
 
 ## Settings and API
 
@@ -160,6 +166,6 @@ Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst
   station waits there until it expires (the source is told). The ignore rules the bundle layer adds (`to/*`,
   `*.signum-status`) travel in the sync greeting, which hf-sync honours.
 - **Transport-neutral:** the layer works on the folders only, before and after any sync, whatever link carried it.
-- Not yet: routing from a network map (static routes only), anycast/group labels and who may claim them,
-  `replicate` and `flood`, signatures (the `sig` slot is empty), daily airtime budgets per class, starting a link
+- Not yet: link-state routing over the node map (a direct peer, a static route or one hop beyond a peer today),
+  group copies made anywhere but the source, `replicate` and `flood`, signatures (the `sig` slot is empty), daily airtime budgets per class, starting a link
   for class 0 traffic, re-splitting a chunk for a slower link further on, handlers for mail and forms.

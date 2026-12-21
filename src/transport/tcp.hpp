@@ -10,7 +10,9 @@
 //
 // The wire (version 1, 8-bit clean): frames TYPE(1) LEN(2, big-endian) BODY(LEN).
 //   'P' preamble, in clear, each side sends one at once: "SGNT" VERSION(1)=1 MODE(1)='I'|'V' FLAGS(1) [rf-ip: LEN(1) CALL]
-//       (bit 0: this side can do the hybrid post-quantum handshake; bit 1: it asks for signed records (rf-ip))
+//       (bit 0: this side can do the hybrid post-quantum handshake; bit 1: it asks for signed records (rf-ip);
+//        bit 2: a relay's control channel (relay.hpp): both ends must set it, so a relay port and a station's own
+//        port never answer each other's handshake)
 //   'H' the Noise XX handshake (Noise_XX_25519_AESGCM_SHA256, or Noise_XXhfs_25519+MLKEM768_... when both ends set
 //       bit 0), prologue "Signum transport v1" + the initiator's preamble body + the responder's: a changed mode,
 //       flag or call sign fails the handshake. internet: message 2's payload is the responder's call sign, message
@@ -19,6 +21,8 @@
 //       but what Noise itself must: the static keys inside the handshake, as Signum's on-air verify mode does).
 //   'A' the responder accepts (the far key is trusted): internet: the AEAD of nothing; rf-ip: a tag.
 //   'D' data, 'E' an error (why, in ASCII: the link then ends), 'C' the orderly end.
+//   'S' (relay control channels only: preamble flag bit 2) the relay splices: this channel ends here, and every byte
+//       after this record is the far station's own end-to-end session (relay.hpp), which the relay passes untouched.
 //       internet: the body is the AES-256-GCM ciphertext of the data (the frame type as associated data);
 //       rf-ip: the data in clear, followed by a 16-byte tag (the type and the data as associated data) when either
 //       side asked for signed records. Each direction counts its own nonces from Noise's Split().
@@ -28,6 +32,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "reach.hpp"
 #include "transport.hpp"
 #include "../crypto/keys.hpp"
 
@@ -51,6 +56,9 @@ struct TrustCfg {
 	bool need_verified = false;                 // --tcp-trust verified
 	std::map<std::string, double> bootstrap;    // base call -> until (mono_now): first contact allowed (by hand)
 	std::function<void(const std::string &)> log;
+	// Relays only (their control channels, never a data link): a key not stored here is also good when a valid node
+	// record for `call` carries it ("tk", reach.hpp). Null: stored keys only.
+	std::function<bool(const std::string &call, const sc::Key32 &pub)> record_ok;
 	// "" when `call` may use the key `pub` (storing it on a bootstrapped first contact), else why not
 	std::string check(const std::string &call, const sc::Key32 &pub);
 };
@@ -58,17 +66,19 @@ struct TrustCfg {
 class SecureChannel {
 public:
 	enum Mode { INTERNET, RFIP };
-	enum St { PRE, HS, WAIT_ACCEPT, UP, CLOSED, FAILED };   // (CLOSED: unused, kept for the state names)
+	enum St { PRE, HS, WAIT_ACCEPT, UP, CLOSED, FAILED, SPLICED };   // (CLOSED: unused, kept for the state names)
 	static constexpr size_t kRec = 16384;       // data per record at most
 
-	SecureChannel(bool initiator, Mode mode, std::string mycall, std::string target, TrustCfg *trust, bool sign_want)
-	    : init_(initiator), mode_(mode), mycall_(upper(mycall)), target_(upper(target)), trust_(trust), sign_want_(sign_want) {}
+	SecureChannel(bool initiator, Mode mode, std::string mycall, std::string target, TrustCfg *trust, bool sign_want, bool relay_ctl = false)
+	    : init_(initiator), mode_(mode), mycall_(upper(mycall)), target_(upper(target)), trust_(trust), sign_want_(sign_want), relay_ctl_(relay_ctl) {}
 
 	void start();                                // our preamble
 	void feed(const char *p, size_t n);
 	void send(const std::string &data);          // app data (held until the channel is up)
 	void close();                                // orderly: 'C' after everything given
 	void refuse(const std::string &why);         // 'E' and the end
+	void splice();                               // relay control: 'S', then the raw stream (SPLICED)
+	std::string take_rest() { std::string r; r.swap(in_); return r; }   // SPLICED: what came after the 'S'
 	St st() const { return st_; }
 	bool up() const { return st_ == UP; }
 	bool sent_close() const { return sent_close_; }
@@ -89,6 +99,7 @@ private:
 	std::string mycall_, target_;
 	TrustCfg *trust_;
 	bool sign_want_;
+	bool relay_ctl_;
 	St st_ = PRE;
 	std::string in_, my_pre_;
 	sc::Handshake hs_;
@@ -110,9 +121,17 @@ private:
 
 struct ConnJob;   // an outgoing connect on its own thread (tcp.cpp)
 
+bool split_hostport(const std::string &a, std::string &host, std::string &port);   // HOST:PORT, [V6]:PORT
+void tune_socket(int fd);                    // no delay, keepalives (a vanished peer is noticed in ~90 s), non-blocking
+// An address learnt from someone else's node record that this station will connect to: not a loopback, private,
+// link-local or carrier-grade NAT literal (a record must not point a station at its own LAN), unless the knob
+// SIGNUM_TCP_LAN_ADDRS is set (tests; a mesh that is one LAN). Names are taken (they are looked up when called).
+bool learnt_addr_ok(const std::string &a);
+
 class TcpLink : public Link {
 public:
-	TcpLink(bool caller, SecureChannel::Mode mode, const std::string &mycall, const std::string &peer, const std::string &where, TrustCfg *trust, bool sign_want);
+	TcpLink(bool caller, SecureChannel::Mode mode, const std::string &mycall, const std::string &peer, const std::string &where, TrustCfg *trust, bool sign_want,
+	        bool relay_ctl = false);
 	~TcpLink() override;
 	View view() const override;
 	void send(const std::string &b) override { if (st_ == State::CONNECTED) { ch_.send(b); ntx_ += int64_t(b.size()); } }
@@ -123,6 +142,11 @@ public:
 	// the adapter's
 	void adopt(int fd);                          // an accepted socket (responder)
 	void dial(const std::string &host, const std::string &port);   // the connect thread (caller)
+	// Through a relay (relay.hpp): before the link's own session, a control channel to the relay `relay_call` (its key
+	// checked by `rtrust`) sends `cmd` ("CALL X" or "ACC ID") and waits for the splice; then the link's own session
+	// runs end to end over the same socket. Call before dial().
+	void via_relay(const std::string &relay_call, const std::string &cmd, TrustCfg *rtrust, const std::string &mycall);
+	const std::string &relay() const { return relay_; }
 	void pump(double now);
 	bool finished() const { return st_ == State::STANDBY && fd_ < 0 && !job_; }
 	bool ready() const { return st_ == State::CONNECTED; }
@@ -139,9 +163,15 @@ private:
 	double t0_ = 0, close_at_ = 0;
 	bool want_close_ = false, shut_ = false;
 	std::string rx_;
+	std::unique_ptr<SecureChannel> pre_;         // the relay's control channel, until the splice
+	std::string pre_cmd_, relay_;
+	bool pre_sent_ = false;
 	void end(const std::string &why);
+	void start_session();                        // the socket is connected: the relay's channel first, or our own
 	size_t kernel_unacked() const;
 };
+
+class RelayServer;   // relay.hpp
 
 class TcpAdapter : public Adapter {
 public:
@@ -153,8 +183,17 @@ public:
 	std::function<std::string()> mycall;
 	std::function<void(const std::string &)> log;
 	TrustCfg trust;
+	TrustCfg relay_trust;                        // relays and their clients: stored keys, or the key a valid record carries
 	bool sign = true;                            // rf-ip: ask for signed records (default on: 16 bytes per record)
 	std::vector<Listener> listeners;
+	// relays (relay.hpp): "auto" (a relay from the map, when this station listens for internet links and has no public
+	// address), "off", or a call ("CALL" from the map, "CALL@HOST:PORT" given here)
+	std::string relay_use = "auto";
+	Reach *reach = nullptr;                      // the map's reach (reach.hpp): where relays are, who is registered where
+	std::function<bool()> have_public;           // this station advertises an address others can call directly
+	std::function<void(const std::string &)> on_relay_change;   // registered / lost: the record says it (reach "via")
+	std::function<void(const std::string &event, const std::string &json)> event;   // "relay" events for the API
+	RelayServer *relay_srv = nullptr;            // this station is a relay (owned by the Station)
 
 	~TcpAdapter() override;
 	// "" or why not: binds every --tcp-listen
@@ -178,9 +217,23 @@ public:
 		return l;
 	}
 	std::string status_json() const override;
+	// the relay this station is registered with ("" = none)
+	std::string registered() const { return reg_ok_ ? reg_call_ : std::string(); }
+	bool internet_listener() const { for (auto &l : listeners) if (l.mode == SecureChannel::INTERNET && l.fd >= 0) return true; return false; }
 
 private:
 	bool listen_ = false;
+	// the relay client: one control link to the chosen relay
+	std::shared_ptr<TcpLink> reg_;
+	std::string reg_call_, reg_addr_, reg_rx_, reg_why_;
+	bool reg_ok_ = false;
+	double reg_since_ = 0, reg_next_ = 0, reg_backoff_ = 5;
+	std::map<std::string, double> relay_bad_;   // relay call -> until when it is not tried again
+	int relayed_in_ = 0, relayed_out_ = 0;
+	void relay_pump(double now);
+	bool pick_relay(std::string &call, std::string &addr, std::string &why) const;
+	void relay_lost(const std::string &why, double now);
+	std::string relay_json() const;
 	std::vector<std::shared_ptr<TcpLink>> live_;       // every link this adapter pumps
 	std::vector<std::shared_ptr<TcpLink>> answering_;  // accepted, not yet authenticated
 	std::deque<std::shared_ptr<Link>> incoming_;

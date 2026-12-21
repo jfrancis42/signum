@@ -111,7 +111,15 @@ std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &
 {
 	std::vector<Route> r;
 	bool core_listed = false;
-	for (const auto &e : book.for_call(peer)) {
+	std::vector<Address> ways = book.for_call(peer);
+	if (learnt)
+		for (const Address &a : learnt(peer)) {
+			bool dup = false;
+			for (const Address &e : ways) dup = dup || (e.kind == a.kind && e.addr == a.addr);
+			if (!dup) ways.push_back(a);
+		}
+	const double unix_now = double(std::time(nullptr));
+	for (const auto &e : ways) {
 		if (!pin.empty() && e.kind != pin) continue;
 		Route x;
 		x.kind = e.kind;
@@ -125,7 +133,11 @@ std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &
 	for (Route &x : r) {
 		const double prior = x.ad ? x.ad->prior_rate(x.kind) : 150.0;
 		auto it = m_.find(mkey(peer, x.kind, x.addr));
-		x.rate = prior;
+		const bool relayed = x.addr.compare(0, 6, "relay:") == 0;
+		// a direct internet address that failed more than a day ago is tried again as if new (it may have become
+		// reachable: a forwarded port, IPv6): that is the upgrade from a relay back to a direct link
+		if (it != m_.end() && x.kind == "internet" && !relayed && it->second.failed > 0 && unix_now - it->second.last > 86400) it = m_.end();
+		x.rate = relayed ? prior / 2 : prior;   // a relay's extra hop: a direct way first, until measured
 		x.p_ok = 1;
 		if (it != m_.end()) {
 			const Measure &m = it->second;
@@ -206,7 +218,13 @@ std::string Hub::status_json() const
 {
 	std::string j = "{\"adapters\":[";
 	for (size_t i = 0; i < adapters.size(); i++) j += (i ? "," : "") + adapters[i]->status_json();
-	j += "],\"core\":" + std::string(have_core ? "true" : "false") + ",\"address_book\":" + jsonm::quote(book.path) + ",\"peers\":" + book.json() + ",\"measured\":[";
+	const NodeReach me = reach.own();
+	auto strs = [](const std::vector<std::string> &v) { std::string s = "["; for (size_t i = 0; i < v.size(); i++) s += (i ? "," : "") + jsonm::quote(v[i]); return s + "]"; };
+	j += "],\"reach\":{\"direct\":" + strs(me.a) + ",\"relay\":" + jsonm::quote(me.ro) + ",\"via\":" + strs(me.via) + ",\"map_relays\":[";
+	bool fr = true;
+	for (const auto &kv : reach.peers()) if (!kv.second.ro.empty()) { j += (fr ? "" : ",") + std::string("{\"call\":") + jsonm::quote(kv.first) + ",\"address\":" + jsonm::quote(kv.second.ro) + "}"; fr = false; }
+	j += "]";
+	j += "},\"core\":" + std::string(have_core ? "true" : "false") + ",\"address_book\":" + jsonm::quote(book.path) + ",\"peers\":" + book.json() + ",\"measured\":[";
 	bool first = true;
 	for (const auto &kv : m_) {
 		const Measure &m = kv.second;

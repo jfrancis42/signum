@@ -297,6 +297,7 @@ public:
 			// the transports under it (src/transport/): TCP (internet, rf-ip), AX.25 through Dire Wolf
 			g_transports.log = [this](const std::string &l) { core->log("[transport] " + l + "\n"); ws.post("sync", "{\"type\":\"sync\",\"event\":\"info\",\"data\":{\"text\":" + jsonm::quote(l) + "}}"); };
 			g_transports.changed = [this](const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":\"state\",\"data\":" + j + "}"); };
+			g_transports.event = [this](const std::string &k, const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":" + jsonm::quote(k) + ",\"data\":" + j + "}"); };
 			const std::string terr = g_transports.start(c, (xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "");
 			if (!terr.empty()) { err = terr; return false; }
 			sync_.hub = &g_transports.hub;

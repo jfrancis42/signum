@@ -7,6 +7,7 @@
 #pragma once
 
 #include "agw.hpp"
+#include "relay.hpp"
 #include "tcp.hpp"
 #include "transport.hpp"
 #include "vara_modem.hpp"
@@ -26,6 +27,7 @@ public:
 	Hub hub;
 	std::function<void(const std::string &)> log;       // one line ("[transport] " is added)
 	std::function<void(const std::string &)> changed;   // the status JSON, when it changed (at most once a second)
+	std::function<void(const std::string &event, const std::string &json)> event;   // "relay", "relay_client", ... (API events)
 
 	// One command-line argument (and its value): true when it was one of ours. Exits on a bad value.
 	bool arg(int &i, int argc, char **argv);
@@ -44,7 +46,16 @@ private:
 		std::vector<std::string> tcp_listen, agw, vara_modem, bootstrap;
 		std::string trust = "stored", book, key_dir;
 		bool sign = true;
+		std::vector<std::string> pub;            // --tcp-public HOST:PORT (as given)
+		bool pub_auto = true;                    // --tcp-public auto (default) / none: the global IPv6 addresses we listen on
+		std::string relay_offer, relay_use = "auto";
 	} o_;
+	std::unique_ptr<RelayServer> relay_;
+	std::vector<std::string> pub_now_;           // what our record says we are reachable at (configured + found)
+	double pub_t_ = -1e9;
+	bool tk_said_ = false;                       // our record carries our transport key
+	void refresh_reach(double now);
+	std::vector<Address> learnt(const std::string &peer) const;
 	Core *core_ = nullptr;
 	std::unique_ptr<sc::KeyStore> own_ks_;
 	sc::KeyStore *ks_ = nullptr;

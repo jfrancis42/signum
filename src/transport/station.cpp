@@ -5,6 +5,11 @@
 #include "station.hpp"
 #include "knobs.hpp"
 #include "own_vara.hpp"
+#include "../sync/nodes.hpp"
+
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
 
 #include <algorithm>
 #include <cctype>
@@ -44,6 +49,33 @@ bool Station::arg(int &i, int argc, char **argv)
 		o_.sign = v == "on";
 		return true;
 	}
+	if (a == "--tcp-public") {
+		value(i, argc, argv, v);
+		if (v == "auto") o_.pub_auto = true;
+		else if (v == "none") { o_.pub_auto = false; o_.pub.clear(); }
+		else if (reach_addr_ok(v)) o_.pub.push_back(v);
+		else { std::fprintf(stderr, "--tcp-public: HOST:PORT ([V6]:PORT), auto or none\n"); std::exit(2); }
+		return true;
+	}
+	if (a == "--relay-offer") {
+		value(i, argc, argv, v);
+		RelayServer::Opts ro;
+		std::string err;
+		if (!RelayServer::parse(v, ro, err)) { std::fprintf(stderr, "%s\n", err.c_str()); std::exit(2); }
+		o_.relay_offer = v;
+		return true;
+	}
+	if (a == "--relay-use") {
+		value(i, argc, argv, v);
+		const std::string c = v.substr(0, v.find('@'));
+		std::string h, pt;
+		if (!(v == "auto" || v == "off" || (sc::valid_call(c) && (v.find('@') == std::string::npos || split_hostport(v.substr(v.find('@') + 1), h, pt))))) {
+			std::fprintf(stderr, "--relay-use: auto, off, CALL (its address from the map) or CALL@HOST:PORT\n");
+			std::exit(2);
+		}
+		o_.relay_use = v == "auto" || v == "off" ? v : upper(c) + (v.find('@') == std::string::npos ? "" : v.substr(v.find('@')));
+		return true;
+	}
 	if (a == "--tcp-bootstrap") { value(i, argc, argv, v); if (!sc::valid_call(v)) { std::fprintf(stderr, "--tcp-bootstrap: a call sign\n"); std::exit(2); } o_.bootstrap.push_back(upper(v)); return true; }
 	if (a == "--agw") {
 		value(i, argc, argv, v);
@@ -79,6 +111,13 @@ void Station::usage(FILE *f)
 	             "  --tcp-trust stored|verified  a TCP link needs the far station's key stored here (default), or stored and verified\n"
 	             "  --tcp-bootstrap CALL    allow first contact with CALL over TCP for 30 minutes (its key is then stored)\n"
 	             "  --tcp-sign on|off       rf-ip: a tag on every record (default on)\n"
+	             "  --tcp-public HOST:PORT|auto|none  where other stations can call this one directly, said in its node record\n"
+	             "                          (repeatable; auto, the default: the global IPv6 addresses an internet listener on every\n"
+	             "                          address has; none: say nothing)\n"
+	             "  --relay-offer [ADDR:]PORT[,public=HOST:PORT][,clients=N][,pairs=N][,quota=MB]  be a relay for stations\n"
+	             "                          behind NAT (needs a public address; the record says @RELAY and public=)\n"
+	             "  --relay-use auto|off|CALL|CALL@HOST:PORT  be reachable through a relay (auto, the default: one from the map,\n"
+	             "                          when this station listens for internet links and has no public address)\n"
 	             "  --agw [HOST:]PORT[,call=CALL-SSID][,modem=1200|9600][,channel=N][,paclen=N][,window=N]\n"
 	             "                          AX.25 packet through Dire Wolf's AGW port (default 127.0.0.1:8000); repeatable\n"
 	             "  --vara-modem [HOST:]PORT[,modem=fm|hf][,bw=500|2300|2750][,call=CALL][,window=N]\n"
@@ -124,7 +163,44 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	for (const std::string &s : o_.tcp_listen) { TcpAdapter::Listener l; std::string e; TcpAdapter::parse_listen(s, l, e); tcp->listeners.push_back(l); }
 	const std::string le = tcp->open_listeners();
 	if (!le.empty()) return le;
+	// relays (relay.hpp): their control channels admit a key stored here, or the one a valid node record carries
+	tcp->relay_trust.ks = ks_;
+	tcp->relay_trust.log = tcp->log;
+	tcp->relay_trust.record_ok = [this](const std::string &call, const sc::Key32 &pub) {
+		NodeReach r;
+		std::string k;
+		return hub.reach.peer(upper(call), r) && hfsync::b64_decode(r.tk, k) && k.size() == pub.size() && std::memcmp(k.data(), pub.data(), pub.size()) == 0;
+	};
+	tcp->relay_use = o_.relay_use;
+	if (o_.relay_use != "auto" && o_.relay_use != "off") {   // a relay named by hand: registering needs our key
+		const std::string ke = tcp->ensure_key();
+		if (!ke.empty()) return ke;
+	}
+	tcp->reach = &hub.reach;
+	tcp->have_public = [this] { return !pub_now_.empty(); };
+	tcp->on_relay_change = [this](const std::string &) { refresh_reach(mono_now()); };
+	tcp->event = [this](const std::string &k, const std::string &j) { if (event) event(k, j); };
+	if (!o_.relay_offer.empty()) {
+		relay_.reset(new RelayServer);
+		std::string err;
+		RelayServer::parse(o_.relay_offer, relay_->o, err);
+		if (relay_->o.advert.empty() && !o_.pub.empty()) {   // the relay's port at the first public address given
+			std::string h, pt;
+			if (split_hostport(o_.pub.front(), h, pt)) relay_->o.advert = (h.find(':') != std::string::npos ? "[" + h + "]" : h) + ":" + relay_->o.port;
+		}
+		relay_->mycall = [this]() { return core_->mycall(); };
+		relay_->log = [this](const std::string &l) { say(l); };
+		relay_->event = [this](const std::string &k, const std::string &j) { if (event) event(k, j); };
+		relay_->trust = &tcp->relay_trust;
+		const std::string re = relay_->open();
+		if (!re.empty()) return re;
+		const std::string ke = tcp->ensure_key();
+		if (!ke.empty()) return ke;
+		tcp->relay_srv = relay_.get();
+	}
+	hub.learnt = [this](const std::string &peer) { return learnt(peer); };
 	hub.adapters.push_back(std::move(tcp));
+	refresh_reach(mono_now());
 	for (const std::string &s : o_.agw) {
 		auto a = std::make_unique<AgwAdapter>();
 		AgwAdapter::parse(s, *a);
@@ -160,6 +236,8 @@ void Station::pump(double)
 	// (the caller's clock may start at zero with the program: mixing the two kept an AX.25 link "still ending" for ever)
 	const double now = mono_now();
 	hub.pump(now);
+	// (and at once when the station key is made: the first internet call or key request makes it)
+	if (now - pub_t_ >= 600 || (!tk_said_ && now - pub_t_ >= 1 && ks_ && ks_->has_key())) refresh_reach(now);
 	if (changed && now - last_t_ >= 1.0) {
 		last_t_ = now;
 		const std::string s = status_json();
@@ -168,6 +246,66 @@ void Station::pump(double)
 }
 
 std::string Station::status_json() const { return hub.status_json(); }
+
+// The global IPv6 addresses (2000::/3) this machine has: what an internet listener on every address answers at.
+static std::vector<std::string> global_v6()
+{
+	std::vector<std::string> r;
+	ifaddrs *ifa = nullptr;
+	if (::getifaddrs(&ifa) != 0) return r;
+	for (ifaddrs *i = ifa; i; i = i->ifa_next) {
+		if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET6) continue;
+		const in6_addr &a = reinterpret_cast<sockaddr_in6 *>(i->ifa_addr)->sin6_addr;
+		if ((a.s6_addr[0] & 0xE0) != 0x20) continue;
+		char b[INET6_ADDRSTRLEN];
+		if (::inet_ntop(AF_INET6, &a, b, sizeof b) && std::find(r.begin(), r.end(), b) == r.end()) r.push_back(b);
+	}
+	::freeifaddrs(ifa);
+	return r;
+}
+
+void Station::refresh_reach(double now)
+{
+	pub_t_ = now;
+	std::vector<std::string> p = o_.pub;
+	if (o_.pub_auto && tcp_)
+		for (const auto &l : tcp_->listeners) {
+			if (l.mode != SecureChannel::INTERNET || l.fd < 0) continue;
+			const std::string rest = l.spec.substr(l.spec.find(':') + 1);
+			const size_t c = rest.rfind(':');
+			const std::string host = c == std::string::npos ? "" : rest.substr(0, c), port = c == std::string::npos ? rest : rest.substr(c + 1);
+			if (!host.empty() && host != "::" && host != "[::]") continue;   // bound to one address: only what is configured
+			for (const std::string &a : global_v6()) {
+				const std::string x = "[" + a + "]:" + port;
+				if (std::find(p.begin(), p.end(), x) == p.end() && p.size() < 8) p.push_back(x);
+			}
+		}
+	pub_now_ = p;
+	NodeReach r;
+	if (ks_ && ks_->has_key()) { r.tk = hfsync::b64_encode(ks_->me().pub.data(), ks_->me().pub.size()); tk_said_ = true; }
+	r.a = p;
+	if (relay_ && relay_->is_open()) r.ro = relay_->o.advert;
+	if (tcp_ && !tcp_->registered().empty()) r.via.push_back(tcp_->registered());
+	if (hub.reach.set_own(r)) say("this station's node record will say: reachable at " + (r.a.empty() ? std::string("no public address") : r.a.front() + (r.a.size() > 1 ? " (+" + std::to_string(r.a.size() - 1) + ")" : "")) +
+	                              (r.ro.empty() ? "" : "; relay at " + r.ro) + (r.via.empty() ? "" : "; through relay " + r.via.front()));
+}
+
+// The ways to `peer` its node record gives: its direct addresses, then each relay it is registered with (at the
+// address that relay's own record gives). Only for a peer whose transport key is stored here (nothing else can link
+// to it), and never a private address (learnt_addr_ok).
+std::vector<Address> Station::learnt(const std::string &peer) const
+{
+	std::vector<Address> out;
+	NodeReach r;
+	const std::string b = base_call(peer);
+	if (!ks_ || !ks_->peer(b) || (!hub.reach.peer(upper(peer), r) && !hub.reach.peer(b, r))) return out;
+	for (const std::string &a : r.a) if (learnt_addr_ok(a)) out.push_back(Address{b, "internet", a});
+	for (const std::string &v : r.via) {
+		NodeReach rr;
+		if (hub.reach.peer(v, rr) && !rr.ro.empty() && learnt_addr_ok(rr.ro)) out.push_back(Address{b, "internet", "relay:" + v + "@" + rr.ro});
+	}
+	return out;
+}
 
 bool Station::request(const std::string &type, const jsonm::Value &v, std::string &reply)
 {

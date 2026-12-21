@@ -20,12 +20,14 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "reach.hpp"
 #include "../tnc_core.hpp"
 #include "../util/json_mini.hpp"
 
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -174,6 +176,9 @@ public:
 	AddressBook book;
 	std::string stats_path;              // "" = not kept
 	bool have_core = true;               // Signum's radio link is a route of last resort for every peer
+	Reach reach;                         // the internet reach: ours (for our node record) and the map's (reach.hpp)
+	// ways to a peer learnt from its node record (direct addresses, then relay:R@HOST:PORT), after the address book's
+	std::function<std::vector<Address>(const std::string &peer)> learnt;
 
 	struct Route {
 		std::string kind, addr;

@@ -32,6 +32,7 @@
 #pragma once
 
 #include "ed25519.hpp"
+#include "../transport/reach.hpp"
 #include "../util/json_mini.hpp"
 
 #include <cstdint>
@@ -100,6 +101,7 @@ struct NodeBody {
 	bool has_prev = false;                     // a rotation: the previous key and its signature over the new one
 	ed25519::Pub prev{};
 	ed25519::Sig prev_sig{};
+	signum::transport::NodeReach reach;        // how it is reached over the internet ("r": reach.hpp), empty = not said
 
 	std::string json() const;
 	bool from_json(const std::string &bytes, std::string &err);
@@ -146,6 +148,10 @@ public:
 	std::function<void(const std::string &kind, const std::string &json)> emit;
 	std::function<double()> clock;             // UTC seconds (tests set it); unset: time(nullptr)
 	std::string stats_path, book_path;         // the transports' measurements and address book (route.hpp own_links)
+	// The internet reach (reach.hpp): ours, for our record (a relay offered adds the label @RELAY), and, after each pass,
+	// every other station's from its valid record (call -> reach), for the transports
+	std::function<signum::transport::NodeReach()> own_reach;
+	std::function<void(std::map<std::string, signum::transport::NodeReach>)> on_reach;
 
 	// config.json (the API edits parts of it)
 	double valid_s = 7 * 86400;                // a record's validity

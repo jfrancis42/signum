@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include "tcp.hpp"
+#include "relay.hpp"
+#include "knobs.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -17,6 +19,7 @@
 #include <linux/sockios.h>
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <thread>
@@ -37,6 +40,10 @@ std::string TrustCfg::check(const std::string &call, const sc::Key32 &pub)
 			       "): refused. A changed key is never replaced by itself: compare fingerprints, then replace it by hand";
 		if (need_verified && !p->verified) return "the key stored for " + call + " is not verified, and trust is \"verified\"";
 		return "";
+	}
+	if (record_ok) {
+		if (record_ok(call, pub)) return "";
+		return "no key stored here for " + call + " (" + fp + "), and no valid node record of " + call + " carries that key: refused";
 	}
 	const std::string b = base_call(call);
 	auto it = bootstrap.find(b);
@@ -69,6 +76,7 @@ void SecureChannel::start()
 	flags |= 1;
 #endif
 	if (sign_want_ && mode_ == RFIP) flags |= 2;
+	if (relay_ctl_) flags |= 4;
 	my_pre_.push_back(char(flags));
 	// rf-ip (amateur RF): the call sign goes here, in clear, not in the encrypted handshake payloads (nothing on an
 	// amateur link is hidden that need not be: the handshake's own keys and tags only)
@@ -89,6 +97,14 @@ void SecureChannel::fail(const std::string &w, bool tell)
 }
 
 void SecureChannel::refuse(const std::string &w) { fail(w, true); }
+
+void SecureChannel::splice()
+{
+	if (st_ != UP || !relay_ctl_) return;
+	std::string body;
+	if (seal('S', "", body)) frame('S', body);
+	st_ = SPLICED;
+}
 
 bool SecureChannel::seal(uint8_t type, const std::string &data, std::string &body)
 {
@@ -166,7 +182,7 @@ void SecureChannel::close()
 void SecureChannel::feed(const char *p, size_t n)
 {
 	in_.append(p, n);
-	while (st_ != FAILED && in_.size() >= 3) {
+	while (st_ != FAILED && st_ != SPLICED && in_.size() >= 3) {
 		const uint8_t type = uint8_t(in_[0]);
 		const size_t len = (size_t(uint8_t(in_[1])) << 8) | uint8_t(in_[2]);
 		if (in_.size() < 3 + len) break;
@@ -205,6 +221,12 @@ void SecureChannel::handle(uint8_t type, const std::string &body)
 			if (init_ && base_call(pre_call_) != base_call(target_)) { fail("reached " + pre_call_ + ", not " + target_, true); return; }
 		}
 		const uint8_t fl = uint8_t(body[6]), mf = uint8_t(my_pre_[6]);
+		if (bool(fl & 4) != relay_ctl_) {
+			fail(relay_ctl_ ? (init_ ? "that address is a station's own port, not a Signum relay" : "a station's own session reached a relay's port (relays carry only their clients' sessions)")
+			                : (init_ ? "that address is a Signum relay, not the station itself (call through the relay: relay:CALL@HOST:PORT)" : "a relay client reached this station's own port, not a relay"),
+			     true);
+			return;
+		}
 		pq = (fl & 1) && (mf & 1);
 		sign = mode_ == RFIP && ((fl & 2) || (mf & 2));
 		sc::Bytes pro(kPrologue, kPrologue + sizeof kPrologue - 1);
@@ -272,6 +294,7 @@ void SecureChannel::handle(uint8_t type, const std::string &body)
 		std::string d;
 		if (type == 'D') { if (!open('D', body, d)) { fail(mode_ == INTERNET ? "a record failed to decrypt: the link is ended" : "a record's tag did not check: the link is ended", true); return; } app += d; return; }
 		if (type == 'C') { if (!open('C', body, d)) { fail("an end record that did not check", false); return; } peer_closed = true; return; }
+		if (type == 'S' && relay_ctl_ && init_) { if (!open('S', body, d)) { fail("a splice record that did not check", false); return; } st_ = SPLICED; return; }
 		fail("an unexpected frame", true);
 		return;
 	}
@@ -287,7 +310,7 @@ struct ConnJob {
 	std::string err;
 };
 
-static void tune_socket(int fd)
+void tune_socket(int fd)
 {
 	const int one = 1;
 	::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
@@ -335,8 +358,9 @@ static void connect_thread(std::shared_ptr<ConnJob> job, std::string host, std::
 }
 
 // ---- the link ---------------------------------------------------------------------------------------------------
-TcpLink::TcpLink(bool caller, SecureChannel::Mode mode, const std::string &mycall, const std::string &peer, const std::string &where, TrustCfg *trust, bool sign_want)
-    : caller_(caller), ch_(caller, mode, mycall, peer, trust, sign_want), peer_(upper(peer)), where_(where)
+TcpLink::TcpLink(bool caller, SecureChannel::Mode mode, const std::string &mycall, const std::string &peer, const std::string &where, TrustCfg *trust, bool sign_want,
+                 bool relay_ctl)
+    : caller_(caller), ch_(caller, mode, mycall, peer, trust, sign_want, relay_ctl), peer_(upper(peer)), where_(where)
 {
 	t0_ = mono_now();
 }
@@ -351,6 +375,19 @@ void TcpLink::dial(const std::string &host, const std::string &port)
 {
 	job_ = std::make_shared<ConnJob>();
 	std::thread(connect_thread, job_, host, port).detach();
+}
+
+void TcpLink::via_relay(const std::string &relay_call, const std::string &cmd, TrustCfg *rtrust, const std::string &mycall)
+{
+	pre_.reset(new SecureChannel(true, SecureChannel::INTERNET, mycall, relay_call, rtrust, false, true));
+	pre_cmd_ = cmd;
+	relay_ = upper(relay_call);
+}
+
+void TcpLink::start_session()
+{
+	if (pre_) pre_->start();
+	else ch_.start();
 }
 
 void TcpLink::adopt(int fd)
@@ -383,7 +420,7 @@ Info TcpLink::info() const
 {
 	Info i;
 	i.transport = ch_.mode() == SecureChannel::INTERNET ? "internet" : "rf-ip";
-	i.detail = ch_.mode() == SecureChannel::INTERNET ? "TCP, encrypted" : "TCP over amateur RF, verify";
+	i.detail = ch_.mode() == SecureChannel::INTERNET ? (relay_.empty() ? "TCP, encrypted" : "TCP through relay " + relay_ + ", encrypted end to end") : "TCP over amateur RF, verify";
 	i.channel = where_;
 	i.rf = ch_.mode() != SecureChannel::INTERNET;
 	i.encrypted = ch_.mode() == SecureChannel::INTERNET && ch_.up();
@@ -440,14 +477,27 @@ void TcpLink::pump(double now)
 		if (fd < 0) { end(err.empty() ? "cannot connect to " + where_ : err); return; }
 		fd_ = fd;
 		tune_socket(fd_);
-		ch_.start();
+		start_session();
 	}
 	if (fd_ < 0) return;
 	// read what is there
 	char buf[65536];
 	for (int k = 0; k < 8; k++) {
 		const ssize_t n = ::recv(fd_, buf, sizeof buf, 0);
+		if (n > 0 && pre_) {
+			// the relay's control channel: our command once it is up, then the splice, and what follows is our own session
+			pre_->feed(buf, size_t(n));
+			if (pre_->st() == SecureChannel::FAILED) { end("relay " + relay_ + ": " + pre_->why); return; }
+			if (pre_->st() == SecureChannel::SPLICED) {
+				const std::string rest = pre_->take_rest();
+				pre_.reset();
+				ch_.start();
+				if (!rest.empty()) ch_.feed(rest.data(), rest.size());
+			} else if (pre_->up() && !pre_sent_) { pre_->send(pre_cmd_); pre_sent_ = true; }
+			continue;
+		}
 		if (n > 0) { ch_.feed(buf, size_t(n)); continue; }
+		if (n == 0 && pre_) { end("relay " + relay_ + ": " + (pre_->why.empty() ? std::string("the relay closed the connection") : pre_->why)); return; }
 		if (n == 0) {
 			if (ch_.st() == SecureChannel::FAILED) { end(ch_.why); return; }
 			if (ch_.peer_closed) { if (!want_close_) { want_close_ = true; ch_.close(); } end(""); return; }
@@ -465,12 +515,22 @@ void TcpLink::pump(double now)
 		if (log) log((caller_ ? "linked to " : "link from ") + ch_.peer_call + " over " + (ch_.mode() == SecureChannel::INTERNET ? "the internet (encrypted" : "rf-ip (verify") +
 		             (ch_.pq ? ", post-quantum" : "") + (ch_.sign ? ", signed" : "") + "), key " + sc::fingerprint(ch_.peer_pub) + ", SAS " + ch_.sas);
 	}
-	// write what is waiting
-	while (!ch_.out.empty()) {
-		const ssize_t n = ::send(fd_, ch_.out.data(), ch_.out.size(), MSG_NOSIGNAL);
-		if (n > 0) { ch_.out.erase(0, size_t(n)); continue; }
-		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
-		end(std::string("send failed: ") + std::strerror(errno));
+	// write what is waiting (the relay's control channel first: nothing of ours goes before the splice)
+	if (pre_ && pre_->up() && !pre_sent_) { pre_->send(pre_cmd_); pre_sent_ = true; }
+	for (std::string *o : {pre_ ? &pre_->out : nullptr, &ch_.out}) {
+		if (!o) continue;
+		while (!o->empty()) {
+			const ssize_t n = ::send(fd_, o->data(), o->size(), MSG_NOSIGNAL);
+			if (n > 0) { o->erase(0, size_t(n)); continue; }
+			if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
+			end(std::string("send failed: ") + std::strerror(errno));
+			return;
+		}
+		if (!o->empty()) break;
+	}
+	if (pre_) {
+		if (pre_->st() == SecureChannel::FAILED && pre_->out.empty()) { end("relay " + relay_ + ": " + pre_->why); return; }
+		if (st_ == State::CALLING && now - t0_ > 50) end("the relay " + relay_ + " did not connect us in time");
 		return;
 	}
 	if (ch_.st() == SecureChannel::FAILED && ch_.out.empty()) { end(ch_.why); return; }
@@ -478,7 +538,7 @@ void TcpLink::pump(double now)
 	if (want_close_ && ch_.out.empty() && !shut_ && ch_.sent_close()) { ::shutdown(fd_, SHUT_WR); shut_ = true; }
 	if (shut_ && ch_.peer_closed) { end(""); return; }
 	if (want_close_ && now - close_at_ > 60) { end("the far end did not confirm the end"); return; }
-	if (st_ == State::CALLING && now - t0_ > (ch_.pq ? 60 : 30)) end("the handshake did not complete");
+	if (st_ == State::CALLING && now - t0_ > (ch_.pq ? 60 : 30) + (relay_.empty() ? 0 : 30)) end("the handshake did not complete");
 }
 
 // ---- the adapter -----------------------------------------------------------------------------------------------
@@ -542,19 +602,57 @@ std::string TcpAdapter::open_listeners()
 	return listeners.empty() ? "" : ensure_key();
 }
 
+bool learnt_addr_ok(const std::string &a)
+{
+	std::string host, port;
+	if (!split_hostport(a, host, port)) return false;
+	if (SIGNUM_KNOB("SIGNUM_TCP_LAN_ADDRS")) return true;
+	in_addr v4{};
+	in6_addr v6{};
+	if (::inet_pton(AF_INET6, host.c_str(), &v6) == 1) {
+		const uint8_t *b = v6.s6_addr;
+		if (IN6_IS_ADDR_V4MAPPED(&v6)) std::memcpy(&v4, b + 12, 4);
+		else return !(IN6_IS_ADDR_LOOPBACK(&v6) || IN6_IS_ADDR_UNSPECIFIED(&v6) || IN6_IS_ADDR_LINKLOCAL(&v6) || (b[0] & 0xFE) == 0xFC || IN6_IS_ADDR_MULTICAST(&v6));
+	} else if (::inet_pton(AF_INET, host.c_str(), &v4) != 1) {
+		std::string h = upper(host);
+		return h != "LOCALHOST" && !(h.size() > 10 && h.compare(h.size() - 10, 10, ".LOCALHOST") == 0);
+	}
+	const uint32_t x = ntohl(v4.s_addr);
+	const uint8_t o1 = uint8_t(x >> 24), o2 = uint8_t(x >> 16);
+	return !(o1 == 0 || o1 == 10 || o1 == 127 || (o1 == 169 && o2 == 254) || (o1 == 172 && (o2 & 0xF0) == 16) || (o1 == 192 && o2 == 168) ||
+	         (o1 == 100 && (o2 & 0xC0) == 64) || o1 >= 224);
+}
+
+bool split_hostport(const std::string &a, std::string &host, std::string &port)
+{
+	const size_t c = a.rfind(':');
+	if (c == std::string::npos || c == 0 || c + 1 >= a.size()) return false;
+	host = a.substr(0, c);
+	port = a.substr(c + 1);
+	if (host.size() > 1 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+	return !host.empty();
+}
+
 std::shared_ptr<Link> TcpAdapter::call(const std::string &peer, const std::string &kind, const std::string &addr, std::string &err)
 {
 	if (!serves(kind)) { err = "tcp does not carry " + kind; return nullptr; }
 	err = ensure_key();
 	if (!err.empty()) return nullptr;
-	std::string host, port;
-	const size_t c = addr.rfind(':');
-	if (c == std::string::npos || c + 1 >= addr.size()) { err = "address " + addr + ": give HOST:PORT"; return nullptr; }
-	host = addr.substr(0, c);
-	port = addr.substr(c + 1);
-	if (host.size() > 1 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
-	auto l = std::make_shared<TcpLink>(true, kind == "internet" ? SecureChannel::INTERNET : SecureChannel::RFIP, mycall ? mycall() : "", peer, addr, &trust, sign);
+	std::string host, port, relay, where = addr;
+	if (addr.compare(0, 6, "relay:") == 0) {
+		// through a relay: relay:CALL@HOST:PORT (an internet link only: an amateur IP mesh needs no relay)
+		const size_t at = addr.find('@');
+		if (kind != "internet") { err = "a relay carries internet links only"; return nullptr; }
+		if (at == std::string::npos || at <= 6) { err = "address " + addr + ": give relay:CALL@HOST:PORT"; return nullptr; }
+		relay = upper(addr.substr(6, at - 6));
+		if (!sc::valid_call(relay)) { err = "address " + addr + ": not a call sign before the @"; return nullptr; }
+		where = addr.substr(at + 1);
+	}
+	if (!split_hostport(where, host, port)) { err = "address " + addr + ": give HOST:PORT"; return nullptr; }
+	auto l = std::make_shared<TcpLink>(true, kind == "internet" ? SecureChannel::INTERNET : SecureChannel::RFIP, mycall ? mycall() : "", peer,
+	                                   relay.empty() ? addr : relay + "@" + where, &trust, sign);
 	l->log = log;
+	if (!relay.empty()) { l->via_relay(relay, "CALL " + upper(peer) + "\n", &relay_trust, mycall ? mycall() : ""); relayed_out_++; }
 	l->dial(host, port);
 	live_.push_back(l);
 	return l;
@@ -585,6 +683,8 @@ void TcpAdapter::pump(double now)
 			answering_.push_back(l);
 		}
 	}
+	relay_pump(now);
+	if (relay_srv) relay_srv->pump(now);
 	for (auto &l : live_) l->pump(now);
 	for (size_t i = 0; i < answering_.size();) {
 		auto &l = answering_[i];
@@ -621,7 +721,133 @@ std::string TcpAdapter::status_json() const
 	       "false"
 #endif
 	       + ",\"links\":" + std::to_string(live_.size()) + ",\"accepted\":" + std::to_string(accepted_) + ",\"refused\":" + std::to_string(refused_) +
-	       ",\"last_refusal\":" + jsonm::quote(last_refusal_) + "}";
+	       ",\"last_refusal\":" + jsonm::quote(last_refusal_) + ",\"relay\":" + relay_json() + "}";
+}
+
+// ---- the relay client (relay.hpp) ------------------------------------------------------------------------------
+// One control link to one relay, while this station wants to be reachable through one: it registers ("REG"), the
+// relay answers "OK", and then tells it of each caller ("IN ID CALLER"); the station dials the relay again for each
+// ("ACC ID") and answers the caller's own handshake on that socket, exactly as if the caller had reached its port.
+bool TcpAdapter::pick_relay(std::string &call, std::string &addr, std::string &why) const
+{
+	const double now = mono_now();
+	const std::string me = base_call(mycall ? mycall() : "");
+	if (relay_use.find('@') != std::string::npos) {
+		call = upper(relay_use.substr(0, relay_use.find('@')));
+		addr = relay_use.substr(relay_use.find('@') + 1);
+		return true;
+	}
+	if (!reach) { why = "no map"; return false; }
+	if (relay_use != "auto") {
+		NodeReach r;
+		call = upper(relay_use);
+		if (!reach->peer(call, r) || r.ro.empty()) { why = "the map has no relay address for " + call; return false; }
+		if (!learnt_addr_ok(r.ro)) { why = call + "'s relay address " + r.ro + " is a private one"; return false; }
+		addr = r.ro;
+		return true;
+	}
+	// auto: every relay on the map but those that just failed; one whose key is stored here first, then by call
+	std::vector<std::pair<int, std::string>> c;
+	std::map<std::string, std::string> at;
+	for (const auto &kv : reach->peers()) {
+		if (kv.second.ro.empty() || base_call(kv.first) == me || !learnt_addr_ok(kv.second.ro)) continue;
+		auto b = relay_bad_.find(kv.first);
+		if (b != relay_bad_.end() && b->second > now) continue;
+		c.push_back({relay_trust.ks && relay_trust.ks->peer(kv.first) ? 0 : 1, kv.first});
+		at[kv.first] = kv.second.ro;
+	}
+	if (c.empty()) { why = relay_bad_.empty() ? "no relay on the map" : "no relay on the map that has not just failed"; return false; }
+	std::sort(c.begin(), c.end());
+	call = c.front().second;
+	addr = at[call];
+	return true;
+}
+
+void TcpAdapter::relay_lost(const std::string &why, double now)
+{
+	const bool was = reg_ok_;
+	if (!reg_call_.empty()) relay_bad_[reg_call_] = now + (was ? 60 : 600);   // another relay first, if there is one
+	reg_why_ = why;
+	if (log) log(was ? "relay " + reg_call_ + ": lost (" + why + "); registering again" : "relay " + reg_call_ + ": could not register: " + why);
+	if (event) event("relay", "{\"event\":" + jsonm::quote(was ? "lost" : "refused") + ",\"relay\":" + jsonm::quote(reg_call_) + ",\"why\":" + jsonm::quote(why) + "}");
+	reg_.reset();
+	reg_ok_ = false;
+	reg_rx_.clear();
+	reg_next_ = now + reg_backoff_;
+	reg_backoff_ = std::min(300.0, reg_backoff_ * 2);
+	if (was && on_relay_change) on_relay_change("");
+}
+
+void TcpAdapter::relay_pump(double now)
+{
+	const bool want = relay_use != "off" && trust.ks && trust.ks->has_key() &&
+	                  (relay_use != "auto" || (internet_listener() && !(have_public && have_public())));
+	if (!want) {
+		if (reg_) {
+			reg_->disconnect();
+			const bool was = reg_ok_;
+			reg_.reset();
+			reg_ok_ = false;
+			if (was && on_relay_change) on_relay_change("");
+		}
+		return;
+	}
+	if (!reg_) {
+		if (now < reg_next_) return;
+		std::string call, addr, why, host, port;
+		if (!pick_relay(call, addr, why) || !split_hostport(addr, host, port)) {
+			if (why.empty()) why = "bad relay address " + addr;
+			if (why != reg_why_ && log) log("relay: none to register with: " + why);
+			reg_why_ = why;
+			reg_next_ = now + 30;
+			return;
+		}
+		reg_call_ = call;
+		reg_addr_ = addr;
+		reg_ok_ = false;
+		reg_rx_.clear();
+		reg_ = std::make_shared<TcpLink>(true, SecureChannel::INTERNET, mycall ? mycall() : "", call, call + "@" + addr, &relay_trust, false, true);
+		reg_->dial(host, port);
+	}
+	reg_->pump(now);
+	if (reg_->ready() && reg_rx_.empty() && !reg_ok_ && reg_->tx_bytes() == 0) reg_->send("REG\n");
+	reg_rx_ += reg_->take_rx();
+	for (size_t nl; (nl = reg_rx_.find('\n')) != std::string::npos;) {
+		const std::string line = reg_rx_.substr(0, nl);
+		reg_rx_.erase(0, nl + 1);
+		if (line == "OK") {
+			reg_ok_ = true;
+			reg_since_ = now;
+			reg_backoff_ = 5;
+			reg_why_.clear();
+			if (log) log("registered with relay " + reg_call_ + " (" + reg_addr_ + "): reachable through it, end to end encrypted");
+			if (event) event("relay", "{\"event\":\"registered\",\"relay\":" + jsonm::quote(reg_call_) + ",\"address\":" + jsonm::quote(reg_addr_) + "}");
+			if (on_relay_change) on_relay_change(reg_call_);
+		} else if (line.compare(0, 3, "IN ") == 0) {
+			const size_t sp = line.find(' ', 3);
+			const std::string id = line.substr(3, sp == std::string::npos ? std::string::npos : sp - 3), who = sp == std::string::npos ? "" : upper(line.substr(sp + 1));
+			std::string host, port;
+			if (!listen_ || answering_.size() >= 8 || !split_hostport(reg_addr_, host, port)) { reg_->send("BUSY " + id + "\n"); continue; }
+			auto l = std::make_shared<TcpLink>(false, SecureChannel::INTERNET, mycall ? mycall() : "", "", (who.empty() ? std::string("?") : who) + " through relay " + reg_call_, &trust, sign);
+			l->log = log;
+			l->via_relay(reg_call_, "ACC " + id + "\n", &relay_trust, mycall ? mycall() : "");
+			l->dial(host, port);
+			live_.push_back(l);
+			answering_.push_back(l);
+			relayed_in_++;
+		}
+	}
+	if (reg_->finished()) relay_lost(reg_->why().empty() ? "the relay ended the link" : reg_->why(), now);
+}
+
+std::string TcpAdapter::relay_json() const
+{
+	std::string j = "{\"use\":" + jsonm::quote(relay_use) + ",\"registered\":" + jsonm::quote(registered()) + ",\"relay\":" + jsonm::quote(reg_call_) +
+	                ",\"address\":" + jsonm::quote(reg_addr_) + ",\"state\":" + jsonm::quote(reg_ok_ ? "registered" : reg_ ? "connecting" : reg_why_.empty() ? "idle" : "waiting") +
+	                ",\"since\":" + num(reg_ok_ ? mono_now() - reg_since_ : 0, 0) + ",\"why\":" + jsonm::quote(reg_why_) +
+	                ",\"calls_in\":" + std::to_string(relayed_in_) + ",\"calls_out\":" + std::to_string(relayed_out_);
+	if (relay_srv) j += ",\"offer\":" + relay_srv->status_json();
+	return j + "}";
 }
 
 }  // namespace signum::transport

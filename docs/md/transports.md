@@ -180,20 +180,94 @@ Tested with a stand-in modem that speaks the host protocol (no VARA program, no 
 a third and resumed, the modem's ports vanishing and coming back, a busy channel with a call stopped, an unanswered call,
 and the refusal of the station's own `--vara` port. It has **not** been tried against a real VARA modem.
 
+## Getting through NAT: direct addresses and relays
+
+Most stations sit behind home NAT, often carrier-grade NAT (Starlink, mobile), where no port can be forwarded.
+The internet's job here is narrow (a head start for bulk files, never the only link), so the design is simple and
+always works rather than fastest. Ideas from Tailscale's DERP relays and from TURN (RFC 8656); nothing copied.
+
+**1. A direct address, said in the node record.** A station that can be called directly says where in its
+[node record](nodes.md#what-a-record-holds) (field `r`): the addresses given with `--tcp-public HOST:PORT`
+(repeatable, said as given), and by default (`--tcp-public auto`) the global IPv6 addresses it has when an
+`internet` listener is on every address (`--tcp-listen internet:PORT`). `--tcp-public none` says nothing. A
+private address (RFC 1918, loopback, link-local, 100.64/10, fc00::/7) is never found by itself, and one learnt
+from someone else's record is never called: a record must not point a station at its own LAN (the environment
+variable `SIGNUM_TCP_LAN_ADDRS=1` lifts that, for tests and for a mesh that is all one LAN; an address book line
+is always called). Another station calls those addresses first.
+
+**2. A relay.** A station with a public address can be a relay:
+
+```
+signum --relay-offer 7400 --tcp-public relay.example.org:7390     # record: @RELAY, ro relay.example.org:7400
+signum --relay-offer 203.0.113.5:7400                              # the advertised address is the bound one
+```
+
+Its record carries the anycast label `@RELAY` and its address (`ro`), so relays are named destinations on the map,
+and expire with their record like everything else: a relay that goes away drops off the map. A station behind NAT
+that listens for internet links and has no public address (`--relay-use auto`, the default) picks a relay from
+the map (one whose key is stored here first, then by call), keeps **one outbound connection** to it (TCP
+keepalives every 30 s keep the NAT mapping open) and its record says `via` that relay. `--relay-use CALL` names
+the relay (its address from the map), `--relay-use CALL@HOST:PORT` gives it outright, `--relay-use off` never
+registers. A caller reaches it through the relay: the [hub](#which-transport-is-used) adds, for a peer whose key is
+stored here, the record's direct addresses and then `relay:R@HOST:PORT` for each relay it is registered with; an
+address book line can name one too:
+
+```
+N0AAA internet relay:K0RLY@relay.example.org:7400
+```
+
+**The relay is a pipe, never trusted.** The two stations' own Noise session runs **end to end through it**: the
+relay passes bytes and sees only ciphertext (the call signs travel inside the encrypted handshake, as on a
+direct link), and it cannot impersonate either end, because each end checks the other's key against the one
+stored for its call sign exactly as on a direct link (tested: a relay that splices the caller to an impostor
+holding its own key is refused, "not the one stored here").
+
+**What the relay checks is who uses it**, so that it is not an open proxy. Every connection to a relay is a Noise
+session of its own (the *relay control channel*, preamble flag bit 2: a relay's port and a station's own port never
+answer each other's handshake). The client proves the key stored at the relay for its call sign, or the
+transport key (`tk`) its valid node record carries; the client checks the relay's key the same way. Inside it:
+
+| From | Line | Meaning |
+|---|---|---|
+| client | `REG` | register: reachable through this relay while the connection lasts (a second registration of the same call replaces the first) |
+| relay | `OK` | registered |
+| caller | `CALL TARGET` | connect me to TARGET |
+| relay | `IN ID CALLER` | (on the registration) CALLER asks for you |
+| target | `ACC ID` / `BUSY ID` | (a new connection) I take it / (on the registration) not now |
+| relay | `S` record | on the caller's and the target's connections: from here on the relay passes bytes between them |
+
+A refusal is the channel's `E` with the reason ("TESTB is not registered with this relay", "no key stored here
+for ... and no valid node record of ... carries that key"). Limits (`--relay-offer PORT,clients=N,pairs=N,quota=MB`):
+64 registered stations, 32 connected pairs, 16 handshakes at a time, 2000 MB a call a UTC day (both ends of a pair
+count), 25 s for a target to answer. The relay logs call signs, times and byte counts, nothing else.
+
+**Upgrade to direct.** The hub ranks a relayed way at half a direct one's assumed speed, so a direct address is
+always tried first; a direct address that failed more than a day ago is tried again as if new. So when a station
+gains a forwarded port or IPv6 (its record then says so), the next sync goes direct, and the relay stays the
+fallback. Not done, on purpose: moving a live session from the relay onto a direct path, and TCP hole punching
+(simultaneous open). Internet syncs are short sessions, so "next time direct" captures nearly all of the gain;
+hole punching needs both ends' observed addresses and tight timing through the relay, and fails on exactly the
+NATs that need it most (symmetric and carrier-grade), while the relay always works.
+
+**Not yet:** registering with two relays at once (redundancy) and choosing a relay by measured round-trip time;
+UPnP-IGD / NAT-PMP / PCP port mapping.
+
 ## WebSocket API
 
 Requests (answer `{"type":"transport","event":"reply","id":..,"ok":..,...}`):
 
 | Request | What it does |
 |---|---|
-| `transport_state` | adapters (TCP listeners, trust, key fingerprint, links; each AGW port: connected, registered, links), the address book, the measurements |
+| `transport_state` | adapters (TCP listeners, trust, key fingerprint, links, `relay`: `use`, `registered`, `relay`, `address`, `state` registered / connecting / waiting / idle, `why`, `calls_in`, `calls_out`, and on a relay `offer`: `advert`, `clients`, `pairs`, `connected`, `bytes`, `refused`, `last_refusal`, limits; each AGW port: connected, registered, links), `reach` (what our record says: `direct`, `relay`, `via`; `map_relays`), the address book, the measurements |
 | `transport_reload` | read the address book again |
 | `transport_key` | this station's public key block and fingerprint |
 | `transport_import` `{text, call?}` | store public key block(s) |
 | `transport_verify` `{call, fingerprint}` | mark a stored key verified (the fingerprint must match) |
 | `transport_bootstrap` `{call, minutes?}` | allow first contact with `call` (default 30 minutes) |
 
-The `transport` stream (subscribe) posts `{"event":"state",...}` when anything above changes. `sync_state`
+The `transport` stream (subscribe) posts `{"event":"state",...}` when anything above changes, and relay events:
+`relay` (`event` registered / lost / refused, `relay`, `why`), on a relay `relay_client` (registered / gone, `call`),
+`relay_pair` (connected / ended, `calls`, `bytes`) and `relay_refused` (`call`, `from`, `why`). `sync_state`
 carries `via` (the transport of the running sync: `transport`, `detail`, `channel`, `rf`, `encrypted`,
 `authenticated`, `signed`, `pq`, `sas`), `trying` (the transport being called) and `last_via`.
 

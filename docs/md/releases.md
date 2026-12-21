@@ -7,6 +7,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Internet links through NAT ([transports.md](transports.md#getting-through-nat-direct-addresses-and-relays)).**
+  A station's node record says where it can be called directly (`--tcp-public`, its global IPv6 addresses) and,
+  behind NAT, which relay it is registered with; relays (`--relay-offer`) are on the map as `@RELAY`, and a station
+  behind NAT keeps one connection out to one (`--relay-use auto`, re-registering elsewhere when it goes). The
+  stations' own Noise session runs end to end through the relay, which sees only ciphertext and admits only
+  stations whose key it has stored or a valid record carries. Direct addresses are tried first, so a station
+  that gains one is called directly next time.
 - **Routing ([routing.md](routing.md)).** Each station picks a bundle's next hop by the earliest expected
   delivery over the node records and its own measured links (contact hours, speed, reliability, freshness, its
   sync schedule): a time-dependent shortest path, no loops (path vector, hop limit), anycast to the soonest

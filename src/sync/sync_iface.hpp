@@ -75,6 +75,7 @@ public:
 	std::string mycall;                  // this station (the bundle layer's own call; updated at each sync's start)
 	std::string node_key;                // the node key's file (nodes.hpp; "": ROOT/.hf-sync/nodes/node.key)
 	hfsync::LinkSources links;           // the transports' measurements and address book (route.hpp; set before start)
+	transport::Reach *reach = nullptr;   // the internet reach our record says, and everyone else's (transport/reach.hpp)
 	hfsync::SyncOptions opts;
 
 	~SyncWorker() { stop(); }
@@ -177,6 +178,10 @@ private:
 			nodes_->pos = node_pos_;
 			nodes_->stats_path = links.stats_path;
 			nodes_->book_path = links.book_path;
+			if (reach) {
+				nodes_->own_reach = [this] { return reach->own(); };
+				nodes_->on_reach = [this](std::map<std::string, transport::NodeReach> m) { reach->set_peers(std::move(m)); };
+			}
 			// labels resolve on the network map; every next hop is the router's (route.hpp)
 			bundles_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
 			routing_.reset(new hfsync::Routing(*bundles_, *nodes_));
@@ -610,7 +615,7 @@ public:
 		if (!root.empty()) hfsync::Folder::mkpath(root);   // create the sync root so it exists and the user can find it
 		w_.root = root;
 		w_.node_key = node_key;
-		if (hub) { w_.links.stats_path = hub->stats_path; w_.links.book_path = hub->book.path; }
+		if (hub) { w_.links.stats_path = hub->stats_path; w_.links.book_path = hub->book.path; w_.reach = &hub->reach; }
 		w_.opts = opts;
 		w_.mycall = core.mycall();
 		w_.start();

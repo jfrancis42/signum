@@ -269,6 +269,16 @@ std::string NodeBody::json() const
 	if (!services.empty()) j += ",\"svc\":" + strs_json(services, true);
 	if (store >= 0) j += ",\"st\":" + std::to_string(store);
 	if (has_prev) j += ",\"prev\":" + qb(key_b64(prev)) + ",\"psig\":" + qb(sig_b64(prev_sig));
+	if (!reach.empty()) {
+		j += ",\"r\":{";
+		bool f = true;
+		auto add = [&](const char *k, const std::string &v) { j += (f ? "\"" : ",\"") + std::string(k) + "\":" + v; f = false; };
+		if (!reach.tk.empty()) add("tk", qb(reach.tk));
+		if (!reach.a.empty()) add("a", strs_json(reach.a, true));
+		if (!reach.ro.empty()) add("ro", qb(reach.ro));
+		if (!reach.via.empty()) add("via", strs_json(reach.via, true));
+		j += "}";
+	}
 	return j + "}";
 }
 
@@ -327,6 +337,15 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 	if (v.has("prev")) {
 		has_prev = key_from_b64(v.str("prev"), prev) && sig_from_b64(v.str("psig"), prev_sig);
 		if (!has_prev) { err = "a key rotation that cannot be read"; return false; }
+	}
+	if (const jsonm::Value *r = v.get("r"); r && r->kind == jsonm::Value::OBJ) {
+		// what does not check is left out (never the whole record: the rest of it is still good)
+		std::string kb;
+		const std::string tk = r->str("tk");
+		if (b64_decode(tk, kb) && kb.size() == 32) reach.tk = tk;
+		for (const std::string &a : strs(r->get("a"))) if (reach.a.size() < 8 && signum::transport::reach_addr_ok(a)) reach.a.push_back(a);
+		if (signum::transport::reach_addr_ok(r->str("ro"))) reach.ro = r->str("ro");
+		for (const std::string &c : strs(r->get("via"))) if (reach.via.size() < 4 && call_ok(c)) reach.via.push_back(c);
 	}
 	return true;
 }
@@ -895,6 +914,14 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 		b.store = mb >= 1 ? int(std::floor(std::log10(mb))) : 0;
 	}
 	if (rot_until_ > now_ && !rot_prev_.empty()) b.has_prev = key_from_b64(rot_prev_, b.prev) && sig_from_b64(rot_sig_, b.prev_sig);
+	if (own_reach) {
+		b.reach = own_reach();
+		// a relay is a named destination on the map: the anycast label @RELAY, beside its address
+		if (!b.reach.ro.empty() && !all.count("RELAY")) {
+			b.labels.push_back(NodeLabel{"RELAY", false});
+			std::sort(b.labels.begin(), b.labels.end(), [](const NodeLabel &x, const NodeLabel &y) { return x.name < y.name; });
+		}
+	}
 	return b;
 }
 
@@ -1224,6 +1251,12 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 	housekeeping();
 	flood();
 	if (dirty_) save();
+	if (on_reach) {
+		std::map<std::string, signum::transport::NodeReach> m;
+		for (const auto &kv : held_)
+			if (kv.first != me && routable(kv.first) && !kv.second.rec.body.reach.empty()) m[kv.first] = kv.second.rec.body.reach;
+		on_reach(std::move(m));
+	}
 }
 
 std::string Nodes::held_json(const std::string &call, const Held &h) const
@@ -1254,7 +1287,8 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 		              transport_rf(l.tr) ? "true" : "false");
 		j += (i ? "," : "") + std::string("{\"peer\":") + q(l.peer) + ",\"transport\":" + q(l.tr) + ",\"channel\":" + q(l.ch) + nb;
 	}
-	j += "],\"services\":" + strs_json(b.services, false) + ",\"store\":" + std::to_string(b.store) + ",\"revoked\":" + (b.revoked ? "true" : "false") + "}";
+	j += "],\"services\":" + strs_json(b.services, false) + ",\"store\":" + std::to_string(b.store) + ",\"revoked\":" + (b.revoked ? "true" : "false");
+	j += ",\"reach\":{\"tk\":" + q(b.reach.tk) + ",\"direct\":" + strs_json(b.reach.a, false) + ",\"relay\":" + q(b.reach.ro) + ",\"via\":" + strs_json(b.reach.via, false) + "}}";
 	return j;
 }
 

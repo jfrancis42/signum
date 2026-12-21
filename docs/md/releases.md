@@ -7,6 +7,14 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Node records and labels.** Every station publishes one small signed record (Ed25519 node key; call,
+  position at the soundings' precision, labels, links with speed and hours, services, storage), flooded peer to
+  peer as plain files under `.signum/nodes/` (summary first, so a quiet link trades two small summaries; a
+  renewal is a 175-byte envelope; rate-limited; expires in 7 days unless renewed). Keys are pinned on first use;
+  a changed key without the old key's signature is refused and reported until accepted by hand; rotation and
+  revocation records. Bundles now resolve `@label` from the records: anycast to the best holder, group to every
+  member once; controlled labels need a signed grant. Soundings tab: nodes on the map and a Nodes table;
+  WebSocket `node_*`; event `node`. Details: [nodes.md](nodes.md).
 - **Sync over other transports: TCP and AX.25 packet through Dire Wolf ([Transports](transports.md)).** A sync can
   now reach a station over TCP (`internet`: a Noise XX session, encrypted and mutually authenticated, **in every
   build** including those without `--enable-encryption`; `rf-ip` for AREDN/HamWAN: the same handshake in verify

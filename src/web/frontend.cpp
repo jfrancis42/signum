@@ -179,6 +179,8 @@ public:
 	bool temp_sent_once = false;
 	std::string settings_last;
 	double settings_t = 0;
+	double node_pos_t = -1e9;                 // our position for our node record: last looked at, last sent
+	std::string node_pos_last;
 	wfall::Waterfall wf{10};
 	int wf_n = 0;
 	int wf_tx_tail = 0;     // samples of TX rows still to come after our audio ended (audio())
@@ -247,6 +249,8 @@ public:
 		{
 			const char *xs = SIGNUM_KNOB("XDG_STATE_HOME"), *h = SIGNUM_KNOB("HOME");
 			sync_.root = opt.sync_dir.empty() ? ((xs && *xs) ? std::string(xs) + "/signum/sync" : h ? std::string(h) + "/.local/state/signum/sync" : "sync") : opt.sync_dir;
+			// the node key (docs/md/nodes.md) beside the soundings' signing chain: it outlives the sync folders
+			sync_.node_key = ((xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "state") + "/keys/node.key";
 			sync_.on_event = [this](const std::string &kind, const std::string &json) {
 				ws.post("sync", "{\"type\":\"sync\",\"event\":" + jsonm::quote(kind) + ",\"data\":" + json + "}");
 				// never silent: a file first held or waiting, and what a sync left out, also go to --on-event / MQTT
@@ -263,6 +267,12 @@ public:
 					if (jsonm::parse(json, v))
 						signum::app_event("bundle", {v.str("id"), v.str("status"), v.str("src"), v.str("dst"), v.str("hop"), v.str("name")},
 						                  "{\"type\":\"bundle\",\"t\":" + t + "," + json.substr(1));
+				} else if (kind == "node") {
+					// a node record event (docs/md/nodes.md): new, changed, expired, refused, key_changed, revoked, ...:
+					// --on-event / MQTT `node <event> <call> <detail>`, and the station log
+					jsonm::Value v;
+					if (jsonm::parse(json, v) && v.str("event") != "renewed" && v.str("event") != "issued")
+						signum::app_event("node", {v.str("event"), v.str("call"), v.str("detail")}, "{\"type\":\"node\",\"t\":" + t + "," + json.substr(1));
 				} else if (kind == "ended") {
 					jsonm::Value v;
 					if (jsonm::parse(json, v) && !v.str("not_sent").empty())
@@ -344,6 +354,19 @@ public:
 		if (t - settings_t >= 1.0) {
 			settings_t = t;
 			check_settings(false);
+		}
+		// our position as the soundings send it (position.md), for our node record: when it changes (looked at every 30 s)
+		if (t - node_pos_t >= 30.0) {
+			node_pos_t = t;
+			jsonm::Value p;
+			std::string j = "{\"op\":\"pos\",\"have\":false}";
+			if (jsonm::parse(core->position_json(), p))
+				if (const jsonm::Value *s = p.get("sent"); s && s->kind == jsonm::Value::OBJ && s->get("lat")) {
+					char b[96];
+					std::snprintf(b, sizeof b, ",\"lat\":%.5f,\"lon\":%.5f", s->num("lat"), s->num("lon"));
+					j = "{\"op\":\"pos\",\"have\":true" + std::string(b) + ",\"precision\":" + jsonm::quote(s->str("precision")) + ",\"grid\":" + jsonm::quote(s->str("grid")) + "}";
+				}
+			if (j != node_pos_last) { node_pos_last = j; sync_.node(j); }
 		}
 		ws.commit();
 	}
@@ -882,6 +905,25 @@ private:
 			sync_.bundle("{\"op\":\"labels\",\"labels\":" + l + "]}");
 			result("");
 			return;
+		}
+		// node records and labels (docs/md/nodes.md): answers come as sync events "nodes" and "node_result"
+		{
+			static const std::map<std::string, std::string> node_ops = {{"node_list", "list"}, {"node_labels_set", "labels"}, {"node_trust", "trust"},
+			                                                            {"node_grant", "grant"}, {"node_grant_add", "grant_add"}, {"node_services", "services"},
+			                                                            {"node_controlled", "controlled"}, {"node_key", "key"}};
+			auto it = node_ops.find(type);
+			if (it != node_ops.end()) {
+				jsonm::Value w = v;
+				jsonm::Value op;
+				op.kind = jsonm::Value::STR;
+				op.s = it->second;
+				w.o["op"] = op;
+				w.o.erase("type");
+				w.o.erase("id");
+				sync_.node(hfsync::json_value_text(w));
+				result("");
+				return;
+			}
 		}
 		// ---- the scheduler, the channel chart, the stations (the Schedule and Soundings tabs) ----
 		if (sched_.handle(type, v, send, result)) return;

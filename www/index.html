@@ -526,7 +526,8 @@ table.scht td input[type=checkbox] { width: auto; min-width: 0; }
 .maplegend { position: absolute; left: 8px; bottom: 6px; display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--dim); background: rgba(10,14,18,.75); padding: 4px 8px; border-radius: 6px; }
 .lg { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
 .lg.good { background: #35f06a; } .lg.weak { background: #ffbe2e; } .lg.stale { background: #6f8fb0; } .lg.never { border: 2px solid #7d8b99; width: 8px; height: 8px; }
-.lg.own { background: #4aa8ff; border-radius: 2px; transform: rotate(45deg); } .lg.box { border: 1px dashed #7d8b99; border-radius: 0; }
+.lg.own { background: #4aa8ff; border-radius: 2px; transform: rotate(45deg); } .lg.box { border: 1px dashed #7d8b99; border-radius: 0; } .lg.node { border: 2px solid #b78cff; border-radius: 0; background: none; }
+.nd-expired td, .nd-revoked td { color: var(--faint); }
 table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d1014; padding: 2px 0; }
 .st-good { color: var(--green); } .st-weak { color: var(--amber); } .st-stale { color: #6f8fb0; } .st-never { color: var(--faint); } .sig-verified { color: var(--green); } .sig-failed, .sig-late { color: var(--red, #ff5a5a); } .sig-pending, .sig-unknown, .sig-unsigned { color: var(--amber); }
 </style>
@@ -1028,7 +1029,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <div class="mapwrap">
       <canvas id="map" width="1000" height="520"></canvas>
       <div class="mapbtns"><button class="btn sm" id="mapin">+</button><button class="btn sm" id="mapout">&minus;</button><button class="btn sm" id="mapfit" title="show every station">fit</button></div>
-      <div class="maplegend"><span><i class="lg good"></i>heard within the hour, S/N &ge; -12 dB</span><span><i class="lg weak"></i>within the hour, weaker</span><span><i class="lg stale"></i>heard earlier</span><span><i class="lg never"></i>never heard</span><span><i class="lg own"></i>this station</span><span><i class="lg box"></i>locator square (approximate)</span></div>
+      <div class="maplegend"><span><i class="lg good"></i>heard within the hour, S/N &ge; -12 dB</span><span><i class="lg weak"></i>within the hour, weaker</span><span><i class="lg stale"></i>heard earlier</span><span><i class="lg never"></i>never heard</span><span><i class="lg own"></i>this station</span><span><i class="lg node"></i>node record only (grey: expired)</span><span><i class="lg box"></i>locator square (approximate)</span></div>
     </div>
     <div class="crow">
       <input id="stcall" placeholder="call" maxlength="11" style="width:100px;text-transform:uppercase">
@@ -1037,6 +1038,9 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <button class="btn" id="stsave" title="a position for a station that does not send one (or a label)">Save station</button>
     </div>
     <div class="schtwrap"><table class="scht" id="sttab"><thead><tr><th>call</th><th>label</th><th>position</th><th>source</th><th>status</th><th>last heard</th><th>S/N</th><th>kHz</th><th>chan</th><th>signed</th></tr></thead><tbody></tbody></table></div>
+    <div class="schh">Nodes <span class="saved">signed node records from the mesh (docs/md/nodes.md)</span> <input id="ndlabels" placeholder="our labels: HQ, ALL-NM (group)" style="width:260px" title="labels this station offers; a group label ends in (group)"> <button class="btn sm" id="ndlabset">Set labels</button> <span class="saved" id="ndown"></span></div>
+    <div class="rigwarn" id="ndwarn" style="display:none"></div>
+    <div class="schtwrap"><table class="scht" id="ndtab"><thead><tr><th>call</th><th>labels</th><th>last update</th><th>valid until</th><th>links</th><th>trust</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="schh">Signing keys <label class="chk" style="margin-top:0;display:inline-flex" title="sign our soundings: the keys go to our peers through sync (docs/md/sounding.md)"><input type="checkbox" id="ksign"> sign our soundings</label> <span class="saved" id="kown"></span></div>
     <div class="schtwrap"><table class="scht" id="ktab"><thead><tr><th>station</th><th>chain</th><th>fingerprint</th><th>from</th><th>keys up to</th><th>first chain</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="schh">Channel chart <select id="lqasel"></select> <span class="saved">mean S/N by UTC hour (each station's chart: what it received)</span></div>
@@ -1820,6 +1824,9 @@ function syncMsg(m) {
     if (d.peer_not_sent) syncLog("⚠ " + d.peer_not_sent);
     $("#syncbarwrap").style.display = "none"; syncStart = 0; syncRenderFiles(); send({type: "sync_list"});
   } else if (String(m.event).startsWith("bundle")) bndMsg(m.event, d);
+  else if (m.event === "nodes") { sndNodes = d; nodesRender(); }
+  else if (m.event === "node_result") { if (!d.ok) syncLog("⚠ " + (d.error || "the node request failed")); }
+  else if (m.event === "node") { if (["key_changed", "refused", "revoked"].includes(d.event)) syncLog("⚠ node " + d.call + ": " + d.event + " — " + (d.detail || "")); quiet({type: "node_list"}); }
   else syncCheckMsg(m.event, d);
 }
 // ---- bundles: store-and-forward to stations beyond the ones synced with (docs/md/bundles.md)
@@ -2154,6 +2161,14 @@ function sndDraw() {
     const sg = sndSig(s.call);
     label(x, y, s.call, [s.label + (s.source === "manual" ? " (typed)" : ""), sg && sg !== "unsigned" ? "sig " + sg : ""].filter(Boolean).join(" · "), c);
   }
+  const onMap = new Set((sndStations.stations || []).filter(s => s.pos).map(s => s.call));
+  for (const n of sndNodes.nodes || []) {   // stations known only from their node record: a square, grey when expired
+    if (!n.pos || onMap.has(n.call) || n.call === sndNodes.me) continue;
+    const c = n.state === "valid" ? "#b78cff" : "#59606a";
+    const [x, y] = mapXY(cv, n.pos.lon, n.pos.lat);
+    g.strokeStyle = c; g.lineWidth = 2 * dpr; g.strokeRect(x - 4 * dpr, y - 4 * dpr, 8 * dpr, 8 * dpr);
+    label(x, y, n.call, [(n.labels || []).map(l => "@" + l.name).join(" "), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
+  }
   const o = sndStations.own || {};
   if (o.have) {
     const [x, y] = mapXY(cv, o.lon, o.lat);
@@ -2228,7 +2243,7 @@ $("#myfixedbtn").onclick = () => schReq({type: "position_set", key: "fixed", val
 $("#myfixedclr").onclick = () => { $("#myfixed").value = ""; schReq({type: "position_set", key: "fixed", value: "none"}); };
 $("#mygpsdbtn").onclick = () => schReq({type: "position_set", key: "gps", value: $("#mygpsd").value.trim() || "off"});
 $("#lqasel").onchange = () => quiet({type: "lqa_get", station: $("#lqasel").value});
-const soundReq = () => { quiet({type: "station_list"}); quiet({type: "lqa_get", station: $("#lqasel").value || ""}); quiet({type: "keys_get"}); };
+const soundReq = () => { quiet({type: "node_list"}); quiet({type: "station_list"}); quiet({type: "lqa_get", station: $("#lqasel").value || ""}); quiet({type: "keys_get"}); };
 // signed soundings (docs/md/sounding.md "Signed soundings"): our chains, the stations' keys, each station's verdict
 let sndKeys = {};
 const sndSig = call => ((sndStations.sig || {})[call] || {}).v || "";
@@ -2241,6 +2256,28 @@ function keysRender() {
   $("#ktab tbody").innerHTML = rows.join("") || `<tr><td colspan="7" class="saved">no station's keys yet: they come by sync from stations that sign</td></tr>`;
   $("#ktab tbody").querySelectorAll("[data-forget]").forEach(b => b.onclick = () => { if (confirm("Forget " + b.dataset.forget + "'s keys? Its next key file is then taken on first use.")) schReq({type: "keys_forget", call: b.dataset.forget}); });
 }
+// node records (docs/md/nodes.md): the table, the labels we offer, a changed key to accept by hand
+let sndNodes = {};
+const ndDate = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : "—";
+function nodesRender() {
+  const d = sndNodes, mine = (d.nodes || []).find(n => n.call === d.me) || {};
+  if (document.activeElement !== $("#ndlabels")) $("#ndlabels").value = (mine.labels || []).map(l => l.name + (l.group ? " (group)" : "")).join(", ");
+  $("#ndown").textContent = d.key ? "our key " + d.key : "";
+  const ref = d.refused || [];
+  $("#ndwarn").style.display = ref.length ? "" : "none";
+  $("#ndwarn").innerHTML = ref.map(r => `${esc(r.call)}: ${esc(r.why)} (key ${esc(r.key)}, ${ndDate(r.t)}) <button class="btn sm danger" data-ndtrust="${esc(r.call)}">Accept this key</button>`).join("<br>");
+  $("#ndtab tbody").innerHTML = (d.nodes || []).map(n => `<tr class="nd-${esc(n.state)}"><td><b>${esc(n.call)}</b></td><td>${(n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled && !l.proven ? " (no grant)" : "")).join(", ") || "—"}</td>`
+    + `<td>${sndAgo(n.issued)}${n.from ? " via " + esc(n.from) : ""}</td><td>${ndDate(n.expires)}${n.state !== "valid" ? " (" + esc(n.state) + ")" : ""}</td>`
+    + `<td>${(n.links || []).map(l => esc(l.peer) + (l.bps ? " " + Math.round(l.bps) + " bit/s" : "")).join(", ") || "—"}</td><td>${esc(n.trust)} <code>${esc(n.key)}</code></td><td></td></tr>`).join("")
+    || `<tr><td colspan="7" class="saved">no node records yet: they come by sync</td></tr>`;
+  $("#ndwarn").querySelectorAll("[data-ndtrust]").forEach(b => b.onclick = () => { if (confirm("Accept " + b.dataset.ndtrust + "'s new key? Only if you know the station changed its key.")) schReq({type: "node_trust", call: b.dataset.ndtrust}); });
+  sndDraw();
+}
+$("#ndlabset").onclick = () => {
+  const all = $("#ndlabels").value.split(",").map(x => x.trim().replace(/^@/, "")).filter(Boolean);
+  const groups = all.filter(x => /\(group\)$/i.test(x)).map(x => x.replace(/\s*\(group\)$/i, "").toUpperCase());
+  schReq({type: "node_labels_set", labels: all.filter(x => !/\(group\)$/i.test(x)).map(x => x.toUpperCase()), groups});
+};
 $("#ksign").onchange = () => schReq({type: "keys_sign", on: $("#ksign").checked});
 
 // ---------------------------------------------------------------- about, login (--ws-auth)

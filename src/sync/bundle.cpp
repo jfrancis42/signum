@@ -364,6 +364,14 @@ std::string BundleRec::json() const
 	                ",\"chunk\":[" + std::to_string(h.chunk) + "," + std::to_string(h.chunks) + "],\"role\":" + q(role) + ",\"status\":" + q(status) +
 	                ",\"detail\":" + q(detail) + ",\"hop\":" + q(hop) + ",\"custody\":" + q(custody) + ",\"updated\":" + b + ",\"path\":" + strarr(h.path) +
 	                ",\"origin\":" + q(origin) + ",\"original\":" + q(original) + ",\"resends\":" + std::to_string(resends);
+	if (group) {
+		j += ",\"group\":true,\"members\":{";
+		bool f = true;
+		for (auto &m : members) { j += (f ? "" : ",") + q(m.first) + ":" + q(m.second); f = false; }
+		j += "}";
+	}
+	auto gx = h.extra.find("grp");
+	if (gx != h.extra.end()) j += ",\"grp\":" + gx->second;
 	std::snprintf(b, sizeof b, ",\"done\":%.0f,\"placed\":%.0f}", done, placed);
 	return j + b;
 }
@@ -388,7 +396,7 @@ std::vector<std::string> Bundles::peers() const
 bool Bundles::for_me(const std::string &d) const
 {
 	if (d == me) return true;
-	return !d.empty() && d[0] == '@' && labels.count(d.substr(1)) > 0;
+	return !d.empty() && d[0] == '@' && (labels.count(d.substr(1)) > 0 || groups.count(d.substr(1)) > 0);
 }
 
 void Bundles::set_status(BundleRec &r, const std::string &st, const std::string &detail)
@@ -418,10 +426,16 @@ void Bundles::load_config()
 			if (!d.empty() && !h.empty() && h[0] != '@') routes[d] = h;
 		}
 	labels.clear();
+	groups.clear();
 	for (const std::string &l : get_strs(v.get("labels"))) {
 		std::string e;
 		const std::string n = bundle_norm_dest(l[0] == '@' ? l : "@" + l, e);
 		if (!n.empty()) labels.insert(n.substr(1));
+	}
+	for (const std::string &l : get_strs(v.get("groups"))) {
+		std::string e;
+		const std::string n = bundle_norm_dest(l[0] == '@' ? l : "@" + l, e);
+		if (!n.empty()) { groups.insert(n.substr(1)); labels.erase(n.substr(1)); }
 	}
 	if (v.num("expected_s", 0) > 0) expected_s = v.num("expected_s");
 	if (v.num("hop_limit", 0) >= 1 && v.num("hop_limit", 0) <= 64) hop_limit = int(v.num("hop_limit"));
@@ -435,6 +449,9 @@ std::string Bundles::config_json() const
 	j += "},\"labels\":[";
 	f = true;
 	for (auto &l : labels) { j += (f ? "" : ",") + q(l); f = false; }
+	j += "],\"groups\":[";
+	f = true;
+	for (auto &l : groups) { j += (f ? "" : ",") + q(l); f = false; }
 	char b[80];
 	std::snprintf(b, sizeof b, "],\"expected_s\":%.0f,\"hop_limit\":%d}", expected_s, hop_limit);
 	return j + b;
@@ -459,17 +476,28 @@ std::string Bundles::set_route(const std::string &dst, const std::string &hop)
 	return save_config() ? "" : "cannot write " + dir + "/config.json";
 }
 
-std::string Bundles::set_labels(const std::vector<std::string> &l)
+std::string Bundles::set_labels(const std::vector<std::string> &l, const std::vector<std::string> *g)
 {
 	load_config();
-	std::set<std::string> n;
-	for (const std::string &x : l) {
-		if (trim(x).empty()) continue;
-		std::string e;
-		const std::string d = bundle_norm_dest(x[0] == '@' ? x : "@" + trim(x), e);
-		if (d.empty()) return e;
-		n.insert(d.substr(1));
-	}
+	auto norm = [](const std::vector<std::string> &in, std::set<std::string> &out) -> std::string {
+		for (const std::string &x0 : in) {
+			const std::string x = trim(x0);
+			if (x.empty()) continue;
+			std::string e;
+			const std::string d = bundle_norm_dest(x[0] == '@' ? x : "@" + x, e);
+			if (d.empty()) return e;
+			out.insert(d.substr(1));
+		}
+		return "";
+	};
+	std::set<std::string> n, ng;
+	std::string e = norm(l, n);
+	if (e.empty() && g) e = norm(*g, ng);
+	if (!e.empty()) return e;
+	if (g) {
+		groups = ng;
+		for (const std::string &x : groups) n.erase(x);   // (a label is one or the other)
+	} else for (const std::string &x : n) groups.erase(x);
 	labels = n;
 	return save_config() ? "" : "cannot write " + dir + "/config.json";
 }
@@ -505,6 +533,8 @@ void Bundles::load()
 			r.statusf = x.str("statusf");
 			r.stored = x.get("stored") && x.get("stored")->b;
 			r.resends = int(x.num("resends"));
+			r.group = x.get("group") && x.get("group")->b;
+			if (const jsonm::Value *m = x.get("members")) for (auto &mv : m->o) if (mv.second.kind == jsonm::Value::STR) r.members[mv.first] = mv.second.s;
 			idx_[r.h.id] = r;
 		}
 	if (const jsonm::Value *x = v.get("seen")) for (auto &kv : x->o) seen_[kv.first] = int64_t(kv.second.n);
@@ -524,10 +554,17 @@ void Bundles::save()
 	char b[160];
 	for (auto &kv : idx_) {
 		const BundleRec &r = kv.second;
-		std::snprintf(b, sizeof b, ",\"placed\":%.0f,\"done\":%.0f,\"updated\":%.0f,\"stored\":%s,\"resends\":%d}", r.placed, r.done, r.updated, r.stored ? "true" : "false", r.resends);
+		std::snprintf(b, sizeof b, ",\"placed\":%.0f,\"done\":%.0f,\"updated\":%.0f,\"stored\":%s,\"resends\":%d", r.placed, r.done, r.updated, r.stored ? "true" : "false", r.resends);
+		std::string g;
+		if (r.group) {
+			g = ",\"group\":true,\"members\":{";
+			bool mf = true;
+			for (auto &m : r.members) { g += (mf ? "" : ",") + qb(m.first) + ":" + qb(m.second); mf = false; }
+			g += "}";
+		}
 		j += (f ? "" : ",") + qb(kv.first) + ":{\"h\":" + r.h.json() + ",\"role\":" + qb(r.role) + ",\"status\":" + qb(r.status) + ",\"detail\":" + qb(r.detail) +
 		     ",\"hop\":" + qb(r.hop) + ",\"tried\":" + strarr(r.tried) + ",\"custody\":" + qb(r.custody) + ",\"origin\":" + qb(r.origin) +
-		     ",\"original\":" + qb(r.original) + ",\"statusf\":" + qb(r.statusf) + b;
+		     ",\"original\":" + qb(r.original) + ",\"statusf\":" + qb(r.statusf) + b + g + "}";
 		f = false;
 	}
 	j += "},\"seen\":{";
@@ -581,10 +618,47 @@ std::string Bundles::next_hop_default(const std::string &dst, const std::vector<
 	if (for_me(dst)) return me;
 	auto ok = [&](const std::string &h) { return !h.empty() && h != me && std::find(path.begin(), path.end(), h) == path.end(); };
 	if (!dst.empty() && dst[0] != '@' && ok(dst) && is_dir(root + "/" + dst)) return dst;   // a station we sync with
+	if (!dst.empty() && dst[0] == '@' && label_view) {
+		// a label: anycast picks one holder (a group is fanned out at its source; one met here goes by a route)
+		const LabelView lv = label_view(dst.substr(1));
+		if (!lv.group && !lv.holders.empty()) {
+			const std::string h = anycast_fn ? anycast_fn(dst.substr(1), lv, path) : anycast_default(dst.substr(1), lv, path);
+			if (ok(h)) return h;
+		}
+	} else if (!dst.empty() && dst[0] != '@' && neighbours_of) {
+		// a station we do not sync with whose node record lists one we do: by that one (the routing to come does better)
+		for (const std::string &n : neighbours_of(dst)) if (ok(n) && is_dir(root + "/" + n)) return n;
+	}
 	auto it = routes.find(dst);
 	if (it != routes.end() && ok(it->second)) return it->second;
 	it = routes.find("*");
 	if (it != routes.end() && ok(it->second)) return it->second;
+	return "";
+}
+
+std::string Bundles::anycast_default(const std::string &label, const LabelView &lv, const std::vector<std::string> &path) const
+{
+	(void)label;
+	auto ok = [&](const std::string &h) { return !h.empty() && h != me && std::find(path.begin(), path.end(), h) == path.end(); };
+	std::vector<std::string> c;
+	for (const std::string &h : lv.holders) if (ok(h)) c.push_back(h);
+	// 1. a holder this station syncs with: the fastest measured link
+	std::string best;
+	double best_rate = -1;
+	const Limits l = LimitsStore(root + "/.hf-sync/limits.json").get("signum");
+	for (const std::string &h : c) {
+		if (!is_dir(root + "/" + h)) continue;
+		Checks k(root + "/" + h, root + "/.hf-sync/" + h, l);
+		k.load();
+		if (k.peer_rate > best_rate) { best_rate = k.peer_rate; best = h; }
+	}
+	if (!best.empty()) return best;
+	// 2. a holder with a static route
+	for (const std::string &h : c) { auto it = routes.find(h); if (it != routes.end() && ok(it->second)) return it->second; }
+	// 3. a holder whose record lists a station we sync with as its neighbour
+	if (neighbours_of)
+		for (const std::string &h : c)
+			for (const std::string &n : neighbours_of(h)) if (ok(n) && is_dir(root + "/" + n)) return n;
 	return "";
 }
 
@@ -694,9 +768,12 @@ void Bundles::supersede(const BundleRec &nr)
 // ---------------------------------------------------------------- making bundles
 
 std::string Bundles::make(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
-                          const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops, int64_t ttl)
+                          const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops, int64_t ttl,
+                          const std::map<std::string, std::string> *extra)
 {
+	const bool group = !extra && !dst.empty() && dst[0] == '@' && label_view && type != "receipt" && type != "custody" && label_view(dst.substr(1)).group;
 	Bundle b;
+	if (extra) b.h.extra = *extra;
 	b.h.src = me;
 	b.h.dst = {dst};
 	b.h.type = type;
@@ -712,14 +789,34 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 	b.h.nonce = nonce8();
 	b.payload = payload;
 	b.h.id = b.h.compute_id();
-	const std::string hop = next_hop(dst, b.h.path);
-	const std::vector<Bundle> parts = bundle_split(b, chunk_limit(hop));
 	std::string sf;
 	if (key.compare(0, 3, "to:") == 0) sf = origin + BUNDLE_STATUS_EXT;
 	else if (key.compare(0, 5, "dest:") == 0) {
 		const std::string d = key.substr(5);   // "PEER/dir|name"
 		sf = d.substr(0, d.find('|')) + "/.signum-dest" + BUNDLE_STATUS_EXT;
 	}
+	if (group) {
+		// a group label: this bundle stays here as the parent; each member gets a child bundle of its own (own id,
+		// route, receipt), sent again to members that appear later, until it expires
+		if (!store(b)) return "cannot write the store (" + dir + "/store)";
+		BundleRec r;
+		r.h = b.h;
+		r.role = "source";
+		r.group = true;
+		r.origin = origin;
+		r.original = original;
+		r.statusf = sf;
+		r.stored = true;
+		r.updated = now_;
+		idx_[b.h.id] = r;
+		seen_[b.h.id] = b.h.expires;
+		dirty_ = true;
+		expand_group(idx_[b.h.id]);
+		id_out = b.h.id;
+		return "";
+	}
+	const std::string hop = next_hop(dst, b.h.path);
+	const std::vector<Bundle> parts = bundle_split(b, chunk_limit(hop));
 	for (const Bundle &c : parts) {
 		if (!store(c)) return "cannot write the store (" + dir + "/store)";
 		BundleRec r;
@@ -738,6 +835,50 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 	}
 	id_out = parts[0].h.id;
 	return "";
+}
+
+void Bundles::expand_group(BundleRec &p)
+{
+	if (!label_view || p.h.expires <= int64_t(now_)) return;
+	const std::string g = p.h.dest();
+	const LabelView lv = label_view(g.substr(1));
+	Bundle b;
+	bool loaded = false;
+	for (const std::string &m : lv.holders) {
+		if (m == me || p.members.count(m)) continue;
+		if (!loaded && !(loaded = load_bundle(p.h.id, b))) { set_status(p, "failed", "failed: the stored copy is missing or damaged"); return; }
+		const std::map<std::string, std::string> x = {{"grp", qb(g)}, {"gid", qb(p.h.id)}};
+		std::string id;
+		const std::string err = make(m, p.h.type, p.h.name, b.payload, p.h.prio, p.h.key, p.origin, p.original, id, p.h.hops,
+		                             std::max<int64_t>(60, p.h.expires - int64_t(now_)), &x);
+		if (err.empty()) { p.members[m] = id; dirty_ = true; }
+		else if (emit) emit("info", "{\"text\":" + q("the copy of " + id8(p.h.id) + " for " + m + " (" + g + ") was not made: " + err) + "}");
+	}
+	group_status(p);
+}
+
+void Bundles::group_status(BundleRec &p)
+{
+	const std::string g = p.h.dest();
+	int n = 0, del = 0, fail = 0, exp = 0;
+	for (auto &kv : p.members) {
+		n++;
+		auto it = idx_.find(kv.second);
+		const std::string st = it == idx_.end() ? std::string("expired") : it->second.status;
+		if (st == "delivered") del++;
+		else if (st == "failed") fail++;
+		else if (st == "expired" || st == "superseded") exp++;
+	}
+	if (p.h.expires <= int64_t(now_)) {
+		if (n > 0 && del == n) set_status(p, "delivered", "delivered to every member of " + g + " (" + std::to_string(n) + ")");
+		else set_status(p, "expired", "expired: delivered to " + std::to_string(del) + " of " + std::to_string(n) + " known member(s) of " + g);
+		drop_copies(p);
+		return;
+	}
+	if (n == 0) { set_status(p, "held", "held: no member of " + g + " known yet (waits; members that appear before " + fmt_utc(double(p.h.expires)) + " get a copy)"); return; }
+	set_status(p, "group", g + ": " + std::to_string(n) + " member(s): " + std::to_string(del) + " delivered, " + std::to_string(n - del - fail - exp) + " on the way" +
+	                           (fail ? ", " + std::to_string(fail) + " failed" : "") + (exp ? ", " + std::to_string(exp) + " expired" : "") +
+	                           " (new members get a copy until " + fmt_utc(double(p.h.expires)) + ")");
 }
 
 // A hop-local note (custody) straight into that neighbour's out folder: never routed, never stored.
@@ -780,7 +921,8 @@ std::string Bundles::submit(const std::string &dst0, const std::string &type, co
 	std::string err;
 	const std::string dst = bundle_norm_dest(dst0, err);
 	if (dst.empty()) return err;
-	if (for_me(dst)) return dst + " is this station";
+	const bool group = dst[0] == '@' && label_view && label_view(dst.substr(1)).group;
+	if (for_me(dst) && !group) return dst + " is this station";
 	if (type != "msg" && type != "file") return "type: msg or file";
 	if (prio != 0 && prio != 3 && prio != 4 && prio != 5) return "class: 0, 3, 4 or 5 (the others are set by the software)";
 	if (type == "file" && (name.empty() || !safe_relpath(name))) return "a file needs a plain relative name";
@@ -849,8 +991,20 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		r.h.path.push_back(me);
 		r.role = "dest";
 		r.updated = now_;
-		idx_[id] = r;
 		gone();
+		// a group's copy: one delivery per group bundle (gid), however many copies arrive
+		auto gx = b.h.extra.find("gid");
+		jsonm::Value gv;
+		const std::string gid = gx != b.h.extra.end() && jsonm::parse(gx->second, gv) && gv.kind == jsonm::Value::STR ? gv.s : "";
+		if (!gid.empty() && b.h.chunks <= 1 && seen_.count("g:" + gid)) {
+			idx_[id] = r;
+			set_status(idx_[id], "delivered", "a second copy of group bundle " + id8(gid) + ": delivered here already");
+			idx_[id].done = now_;
+			if (b.h.src != me) receipts_out_[b.h.src].push_back(Receipt{id, "delivered", "a copy was delivered already", int64_t(now_)});
+			return;
+		}
+		if (!gid.empty()) seen_["g:" + gid] = b.h.expires;
+		idx_[id] = r;
 		deliver(idx_[id], b, peer);
 		return;
 	}
@@ -1041,7 +1195,7 @@ void Bundles::intake_to(const std::string &peer)
 				if (::stat(f.c_str(), &st) != 0) continue;
 				if (double(st.st_mtime) > now_ - 3) continue;   // still being written, perhaps: the next pass
 				const std::string sf = root + "/" + origin + BUNDLE_STATUS_EXT;
-				if (for_me(dst)) {
+				if (for_me(dst) && !(dst[0] == '@' && label_view && label_view(dst.substr(1)).group)) {
 					const std::string to = root + "/" + BUNDLE_INBOX + "/" + me + "/" + rel;
 					Folder::mkpath(to.substr(0, to.rfind('/')));
 					if (!exists(to) && std::rename(f.c_str(), to.c_str()) == 0) put_file(sf, rel + ": " + dst + " is this station: moved to " + to + "\n");
@@ -1172,7 +1326,7 @@ void Bundles::dest_folder(const std::string &peer, const std::string &rel, const
 			std::string data;
 			bool read = false;
 			for (const std::string &dst : dsts) {
-				if (for_me(dst)) continue;
+				if (for_me(dst) && !(dst[0] == '@' && label_view && label_view(dst.substr(1)).group)) continue;
 				const std::string k = peer + "/" + frel + "|" + dst;
 				auto it = dest_done_.find(k);
 				if (it != dest_done_.end() && it->second == h) continue;
@@ -1208,6 +1362,12 @@ void Bundles::housekeeping()
 			// a custody note: done once the neighbour has it (or has already deleted it)
 			const bool h = handed(r, bc);
 			if (h || !exists(out_path(r)) || r.h.expires <= int64_t(now_)) { if (exists(out_path(r)) && !h) unplace(r); it = idx_.erase(it); dirty_ = true; continue; }
+			++it;
+			continue;
+		}
+		if (r.group && !r.final_()) {   // a group's parent: copies for new members, the members' statuses
+			if (r.h.expires <= int64_t(now_)) group_status(r);
+			else expand_group(r);
 			++it;
 			continue;
 		}

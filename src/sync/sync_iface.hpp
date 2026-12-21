@@ -43,7 +43,7 @@ namespace signum {
 // through a short-held queue; the audio loop's side (SyncIface) never waits on it.
 class SyncWorker {
 public:
-	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE };
+	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
 		Kind kind;
@@ -53,6 +53,7 @@ public:
 		double rate = 0;                 // START: this link's measured bytes/s (0: none yet); RATE: a link's, for peer a
 		// CHECKS: a = peer ("" = every folder); ACTION: a = peer, b = the action's JSON; LIMITS: b = JSON ("" = read)
 		// BUNDLE: b = the request's JSON (bundle layer: list, send, route, labels, process)
+		// NODE: b = the request's JSON (node records: list, labels, trust, grant, grant_add, services, controlled, key, pos)
 		int64_t handed = 0;              // TXP: of this session's bytes, how many the link had then
 		long id = 0;                     // FOLDERS: the request
 	};
@@ -67,6 +68,7 @@ public:
 
 	std::string root;
 	std::string mycall;                  // this station (the bundle layer's own call; updated at each sync's start)
+	std::string node_key;                // the node key's file (nodes.hpp; "": ROOT/.hf-sync/nodes/node.key)
 	hfsync::SyncOptions opts;
 
 	~SyncWorker() { stop(); }
@@ -148,6 +150,8 @@ private:
 	std::deque<Out> pend_;               // results not yet in out_ (its lock is taken once a round)
 	double next_check_ = 0;              // the next look at every folder while no session runs
 	std::unique_ptr<hfsync::Bundles> bundles_;   // store-and-forward over the folders (bundle.hpp)
+	std::unique_ptr<hfsync::Nodes> nodes_;       // node records and labels, flooded over the folders (nodes.hpp)
+	hfsync::Nodes::Pos node_pos_;                // our position as sent (the front end's), for our record
 	double next_bundles_ = 0;            // the next bundle pass while no session runs
 
 	// The bundle layer: made for this station's call (again if the call changes). Its events go out as sync events.
@@ -159,13 +163,22 @@ private:
 		if (!bundles_ || bundles_->me != c) {
 			bundles_.reset(new hfsync::Bundles(root, c));
 			bundles_->emit = [this](const std::string &kind, const std::string &json) { event(kind == "message" ? "bundle_message" : kind, json); };
+			nodes_.reset(new hfsync::Nodes(root, c, node_key));
+			nodes_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
+			nodes_->pos = node_pos_;
+			// labels resolve on the network map; a station we do not sync with by a neighbour its record lists
+			bundles_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
+			bundles_->neighbours_of = [this](const std::string &call) { return nodes_ ? nodes_->neighbours(call) : std::vector<std::string>{}; };
 		}
 		return bundles_.get();
 	}
 	// A pass: before a sync (what is queued goes in it), after one (what arrived is taken in), and every minute.
 	void bundle_pass(const std::string &call)
 	{
-		if (hfsync::Bundles *b = bundles(call.empty() ? mycall : call)) b->process();
+		if (hfsync::Bundles *b = bundles(call.empty() ? mycall : call)) {
+			if (nodes_) nodes_->process(b->labels, b->groups);   // the records first: routing uses what just arrived
+			b->process();
+		}
 		next_bundles_ = hfsync::now_s() + 60;
 	}
 	void bundle_cmd(const std::string &req)
@@ -178,7 +191,7 @@ private:
 		else {
 			const std::string op = v.str("op");
 			if (op == "list") {}
-			else if (op == "process") b->process();
+			else if (op == "process") bundle_pass("");
 			else if (op == "send") {
 				std::string id;
 				err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id, int64_t(v.num("ttl", 0)));
@@ -189,10 +202,59 @@ private:
 				if (const jsonm::Value *a = v.get("labels")) for (auto &x : a->a) if (x.kind == jsonm::Value::STR) l.push_back(x.s);
 				err = b->set_labels(l);
 			} else err = "unknown bundle request " + op;
-			if (err.empty() && (op == "route" || op == "labels")) b->process();   // act on the new routes or labels now
+			if (err.empty() && op == "labels" && nodes_) nodes_->force_issue();   // our record says it at once
+			if (err.empty() && (op == "route" || op == "labels")) bundle_pass("");   // act on the new routes or labels now
 		}
 		event("bundle_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + extra + ",\"request\":" + (v.kind == jsonm::Value::OBJ ? req : std::string("null")) + "}");
 		if (b) event("bundles", b->list_json());
+	}
+
+	// Node records (nodes.hpp): {"op":"list"|"labels"|"trust"|"grant"|"grant_add"|"services"|"controlled"|"key"|"pos",...}.
+	// Answers: "nodes" (the list) and "node_result"; changes come as "node" events by themselves.
+	void node_cmd(const std::string &req)
+	{
+		jsonm::Value v;
+		hfsync::Bundles *b = bundles(mycall);
+		std::string err, extra;
+		const bool parsed = jsonm::parse(req, v) && v.kind == jsonm::Value::OBJ;
+		const std::string op = parsed ? v.str("op") : "";
+		auto strs = [&](const char *k) { std::vector<std::string> l; if (const jsonm::Value *a = v.get(k)) for (auto &x : a->a) if (x.kind == jsonm::Value::STR) l.push_back(x.s); return l; };
+		if (op == "pos") {   // (from the front end, now and then: no answer)
+			node_pos_.have = v.get("have") && v.get("have")->b;
+			node_pos_.lat = v.num("lat");
+			node_pos_.lon = v.num("lon");
+			node_pos_.prec = v.str("precision");
+			node_pos_.grid = v.str("grid");
+			if (nodes_) nodes_->pos = node_pos_;
+			return;
+		}
+		if (!b || !nodes_) err = "no call sign set";
+		else if (!parsed) err = "bad request";
+		else if (op == "list") {}
+		else if (op == "labels") {
+			const std::vector<std::string> l = strs("labels"), g = strs("groups");
+			err = b->set_labels(l, v.get("groups") ? &g : nullptr);
+			if (err.empty() && v.get("services")) err = nodes_->set_services(strs("services"));
+			if (err.empty()) for (const std::string &t : strs("grants")) if (!t.empty() && (err = nodes_->add_grant(t)) != "") break;
+			if (err.empty()) { nodes_->force_issue(); bundle_pass(""); }
+		} else if (op == "trust") { err = nodes_->trust(v.str("call")); if (err.empty()) bundle_pass(""); }
+		else if (op == "grant") {
+			std::string g;
+			err = nodes_->make_grant(v.str("label"), v.str("call"), v.str("key"), v.num("days", 365), v.get("group") && v.get("group")->b, g);
+			if (err.empty()) extra = ",\"grant\":" + jsonm::quote(g);
+		} else if (op == "grant_add") { err = nodes_->add_grant(v.str("grant")); if (err.empty()) bundle_pass(""); }
+		else if (op == "services") { err = nodes_->set_services(strs("services")); if (err.empty()) bundle_pass(""); }
+		else if (op == "controlled") err = nodes_->set_controlled(v.str("label"), strs("authorities"));
+		else if (op == "key") {
+			const std::string a = v.str("action");
+			if (!(v.get("confirm") && v.get("confirm")->b)) err = "a key change needs confirm: true";
+			else if (a == "rotate") err = nodes_->rotate_key();
+			else if (a == "revoke") err = nodes_->revoke(v.str("why"));
+			else err = "action: rotate or revoke";
+			if (err.empty()) bundle_pass("");
+		} else err = "unknown node request " + op;
+		event("node_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + extra + ",\"request\":" + (parsed ? req : std::string("null")) + "}");
+		if (nodes_) event("nodes", nodes_->list_json());
 	}
 
 	void end()
@@ -393,6 +455,7 @@ private:
 			break;
 		}
 		case BUNDLE: bundle_cmd(c.b); break;
+		case NODE: node_cmd(c.b); break;
 		case RATE: {
 			if (!good_peer(c.a) || !(c.rate > 0)) break;
 			const double when = double(::time(nullptr));
@@ -427,6 +490,7 @@ private:
 class SyncIface {
 public:
 	std::string root;                    // where the per-peer folders live
+	std::string node_key;                // the node key's file ("": ROOT/.hf-sync/nodes/node.key)
 	hfsync::SyncOptions opts;
 	std::function<void(const std::string &kind, const std::string &json)> on_event;   // "state","progress","info","ended",...
 	transport::Hub *hub = nullptr;       // the other transports (null: Signum's radio link only)
@@ -439,6 +503,7 @@ public:
 		(void)err;
 		if (!root.empty()) hfsync::Folder::mkpath(root);   // create the sync root so it exists and the user can find it
 		w_.root = root;
+		w_.node_key = node_key;
 		w_.opts = opts;
 		w_.mycall = core.mycall();
 		w_.start();
@@ -613,6 +678,9 @@ public:
 	// The bundle layer (bundle.hpp): {"op":"list"|"send"|"route"|"labels"|"process",...}. Answers: events "bundles",
 	// "bundle_result"; status changes come as "bundle" events by themselves.
 	void bundle(const std::string &json) { SyncWorker::Cmd c{SyncWorker::BUNDLE}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
+	// Node records (nodes.hpp): {"op":"list"|"labels"|"trust"|"grant"|"grant_add"|"services"|"controlled"|"key"|"pos",...}.
+	// Answers: events "nodes", "node_result"; changes come as "node" events by themselves.
+	void node(const std::string &json) { SyncWorker::Cmd c{SyncWorker::NODE}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
 
 	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
 	// value to restore when this one ends first. Set by the front end. (Signum's radio link only: a sync on

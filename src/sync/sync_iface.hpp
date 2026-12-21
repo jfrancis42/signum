@@ -21,6 +21,7 @@
 #include "bundle.hpp"
 #include "forms.hpp"
 #include "gateway.hpp"
+#include "updates.hpp"
 #include "msgbox.hpp"
 #include "route.hpp"
 #include "session.hpp"
@@ -51,7 +52,7 @@ namespace signum {
 // through a short-held queue; the audio loop's side (SyncIface) never waits on it.
 class SyncWorker {
 public:
-	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE, GW };
+	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE, GW, UPD };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
 		Kind kind;
@@ -85,6 +86,8 @@ public:
 	transport::Reach *reach = nullptr;   // the internet reach our record says, and everyone else's (transport/reach.hpp)
 	hfsync::SyncOptions opts;
 	hfsync::GatewayOpts gw_opts;         // the gateway services this station offers (gateway.hpp; set before start)
+	hfsync::UpdatesOpts upd_opts;        // software updates (updates.hpp, --updates; set before start)
+	std::string upd_test_root;           // a TEST build's --updates-pubkey (64 hex); ignored by any other build
 
 	~SyncWorker() { stop(); }
 
@@ -173,6 +176,7 @@ private:
 	hfsync::Nodes::Pos node_pos_;                // our position as sent (the front end's), for our record
 	double next_bundles_ = 0;            // the next bundle pass while no session runs
 	std::unique_ptr<hfsync::Gateway> gw_;        // space weather and mail: every station's handlers, a gateway's services
+	std::unique_ptr<hfsync::Updates> upd_;       // signed software updates (updates.hpp): every station checks what it passes on
 
 	// The bundle layer: made for this station's call (again if the call changes). Its events go out as sync events.
 	hfsync::Bundles *bundles(const std::string &call)
@@ -181,6 +185,7 @@ private:
 		for (char &x : c) x = char(std::toupper((unsigned char)x));
 		if (c.empty()) return bundles_.get();
 		if (!bundles_ || bundles_->me != c) {
+			upd_.reset();  // (it holds the old bundle layer)
 			gw_.reset();   // (it holds the old bundle layer)
 			bundles_.reset(new hfsync::Bundles(root, c));
 			bundles_->net = training::net();   // (training: every bundle and record carries the network: training.md)
@@ -227,8 +232,29 @@ private:
 				if (!n.empty()) event("msg_in", n);
 			};
 			gw_->attach(*bundles_, *nodes_);
+			// software updates (docs/md/updates.md): the trust root is the release key compiled in; only a TEST build
+			// (make UPDATES_TEST=yes) takes --updates-pubkey instead
+			upd_.reset(new hfsync::Updates(root, c, upd_opts));
+#ifdef SIGNUM_UPDATES_TEST
+			if (!upd_test_root.empty()) {
+				hfsync::release::Key k;
+				if (hfsync::release::key_from_hex(upd_test_root, k)) { upd_->trust.roots = {k}; upd_->trust.test = true; }
+			}
+#endif
+			upd_->training = training::on();
+			upd_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
+			upd_->attach(*bundles_, *nodes_);
 		}
 		return bundles_.get();
+	}
+	// Software updates (updates.hpp): {"op":"get"|"fetch"|"install"|"publish",...}: an "updates" event answers
+	void upd_cmd(const std::string &req)
+	{
+		bundles(mycall);
+		if (!upd_) { event("updates", "{\"event\":\"result\",\"ok\":false,\"detail\":\"no call sign set\",\"state\":null}"); return; }
+		event("updates", upd_->request(req));
+		jsonm::Value v;
+		if (jsonm::parse(req, v) && v.str("op") != "get" && !v.str("op").empty()) bundle_pass("");   // what it queued goes at once
 	}
 	// A pass: before a sync (what is queued goes in it), after one (what arrived is taken in), and every minute.
 	void bundle_pass(const std::string &call)
@@ -239,6 +265,7 @@ private:
 			b->process();
 			if (forms_) forms_->flush();   // what the form handlers queued (a form asked for, a form to send back)
 			if (gw_) gw_->tick();          // a bulletin due, the mail gateway's Maildir and spool
+			if (upd_) upd_->tick();        // software updates: requests due, an install finished, install=auto
 			if (routing_) routing_->after_pass();                // destinations that became reachable or not: events
 			// maps/network.json (layout.hpp: built here, read-only for users): the node records this station holds
 			if (nodes_) {
@@ -895,6 +922,7 @@ private:
 			}
 			for (Cmd &c : cmds) run(c);
 			cmds.clear();
+			if (upd_) upd_->collect();   // a software update's install finished: said now, not at the next bundle pass
 			if (sess_) {
 				sess_->tick(hfsync::now_s());
 				if (sess_->done() && !done_sent_) { done_sent_ = true; pend_.push_back(Out{DONE, gen_, "", "", 0}); }
@@ -1012,6 +1040,7 @@ private:
 		case FORM: form_cmd(c.b); break;
 		case ROUTE: route_cmd(c.b); break;
 		case GW: gw_cmd(c.b); break;
+		case UPD: upd_cmd(c.b); break;
 		case CONTACT:
 			if (good_peer(c.a)) hfsync::note_contact(root, c.a, c.b, c.c == "rf", c.handed, c.rate, c.pending != 0, double(::time(nullptr)));
 			break;
@@ -1052,6 +1081,8 @@ public:
 	std::string node_key;                // the node key's file ("": ROOT/.hf-sync/nodes/node.key)
 	hfsync::SyncOptions opts;
 	hfsync::GatewayOpts gw;              // the gateway services (--gw-spacewx, --gw-mail; gateway.hpp)
+	hfsync::UpdatesOpts upd;             // software updates (--updates, --updates-installer; updates.hpp)
+	std::string upd_test_root;           // --updates-pubkey in a TEST build only (64 hex)
 	std::function<void(const std::string &kind, const std::string &json)> on_event;   // "state","progress","info","ended",...
 	transport::Hub *hub = nullptr;       // the other transports (null: Signum's radio link only)
 
@@ -1067,6 +1098,8 @@ public:
 		if (hub) { w_.links.stats_path = hub->stats_path; w_.links.book_path = hub->book.path; w_.reach = &hub->reach; }
 		w_.opts = opts;
 		w_.gw_opts = gw;
+		w_.upd_opts = upd;
+		w_.upd_test_root = upd_test_root;
 		w_.mycall = core.mycall();
 		w_.start();
 		hf_.reset(new transport::CoreLink(core));      // (registers its on_rx listener, as sync did before)
@@ -1311,6 +1344,8 @@ public:
 	// Gateways (gateway.hpp): {"op":"spacewx"|"subscribe"|"mail_send"|"status",...}. Answers: events "spacewx",
 	// "mail_result", "gateway"; bulletins and mail arriving come as "spacewx" and "mail" events by themselves.
 	void gateway(const std::string &json) { SyncWorker::Cmd c{SyncWorker::GW}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
+	// Software updates (updates.hpp): {"op":"get"|"fetch"|"install"|"publish",...}: answered by an "updates" event
+	void updates(const std::string &json) { SyncWorker::Cmd c{SyncWorker::UPD}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
 
 	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
 	// value to restore when this one ends first. Set by the front end. (Signum's radio link only: a sync on

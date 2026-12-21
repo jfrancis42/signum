@@ -34,6 +34,14 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   smaller. Old arrivals move from `inbox/<SENDER>/` and `.hf-sync/bundles/sent/` once at start (logged in
   `.hf-sync/layout.log`); your own files in a peer folder stay where they are. A legend in the Sync tab.
   `SIGNUM_SYNC_NO_LAYOUT=1` turns the negotiation off.
+- **Signed software updates over the network ([updates.md](updates.md)).** A release signed by the project's
+  offline Ed25519 release key (never a node key; public key compiled in, rotation by certificate, revocation in
+  each manifest) travels as a small `@UPDATES` manifest, checked at every station before it is passed on; each
+  station fetches only its own package, in Merkle-checked pieces from the nearest holder (internet hops preferred:
+  on HF a package is days). Never installed by itself unless `--updates install=auto`; install = verify again,
+  then a small root helper (`signum-update-install`, one sudoers line) that verifies once more and runs dpkg. No
+  downgrades, no replays. `signum-release-sign` (keygen, certify, manifest, sign, verify). **Until the owner puts
+  the real release key in `src/sync/release_key.hpp`, nothing verifies and the feature does nothing.**
 - **The Messages tab ([gui.md](gui.md#messages-tab)).** Messages and mail in one place: write to a call sign, an
   `@label` (suggested from the network map) or an internet address (mail through the nearest gateway), pick
   routine / priority / emergency / bulk, attach a file; the route and expected delivery (or why it would wait, the

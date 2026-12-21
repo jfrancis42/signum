@@ -73,6 +73,10 @@ struct Options {
 	// gateway services (docs/md/gateways.md)
 	std::string gw_spacewx;            // --gw-spacewx on|off|URL: publish SWPC space weather ("" / off: no)
 	std::string gw_mail;               // --gw-mail FILE: the mail gateway's settings ("" = no)
+	// software updates (docs/md/updates.md): command line only, never a Configure field or an API setting
+	std::string updates = "notify";    // --updates off|notify|fetch|install=auto
+	std::string updates_installer;     // --updates-installer "CMD ARGS" (default: sudo -n <datadir>/signum-update-install)
+	std::string updates_pubkey;        // --updates-pubkey FILE: a TEST build only (64 hex)
 } opt;
 transport::Station g_transports;   // the transports under sync (its options are read before the front end starts)
 
@@ -306,6 +310,15 @@ public:
 						const jsonm::Value *b = v.get("bulletin");
 						signum::app_event("spacewx", {v.str("event"), b ? b->str("src") : "", b ? b->str("text") : ""}, "{\"type\":\"spacewx\",\"t\":" + t + "," + json.substr(1));
 					}
+				} else if (kind == "updates") {
+					// software updates (docs/md/updates.md): a release verified, fetched, installed, refused, ...: --on-event /
+					// MQTT `update <event> <version> <detail>`, and the station log (not the API's own answers)
+					jsonm::Value v;
+					if (jsonm::parse(json, v) && v.str("event") != "result" && v.str("event") != "progress") {
+						const jsonm::Value *st = v.get("state");
+						const jsonm::Value *rel = st ? st->get("release") : nullptr;
+						signum::app_event("update", {v.str("event"), rel ? rel->str("version") : "", v.str("detail")}, "{\"type\":\"update\",\"t\":" + t + "," + json.substr(1));
+					}
 				} else if (kind == "ended") {
 					jsonm::Value v;
 					if (jsonm::parse(json, v) && !v.str("not_sent").empty())
@@ -327,6 +340,18 @@ public:
 				if (const char *ps = SIGNUM_KNOB("SIGNUM_TEST_SPACEWX_REPUBLISH_S"); ps && std::atof(ps) > 0) { sync_.gw.republish_s = std::atof(ps); sync_.gw.change_s = std::atof(ps); }
 			}
 			sync_.gw.mail = opt.gw_mail;
+			// software updates (docs/md/updates.md)
+			sync_.upd.mode = opt.updates == "install=auto" ? "auto" : opt.updates;
+			for (size_t a = 0, b; a < opt.updates_installer.size(); a = b + 1) {
+				b = opt.updates_installer.find(' ', a);
+				if (b == std::string::npos) b = opt.updates_installer.size();
+				if (b > a) sync_.upd.installer.push_back(opt.updates_installer.substr(a, b - a));
+			}
+			sync_.upd_test_root = opt.updates_pubkey;
+			if (const char *k = SIGNUM_KNOB("SIGNUM_TEST_UPDATES_ARCH"); k && *k) sync_.upd.arch = k;
+			if (const char *k = SIGNUM_KNOB("SIGNUM_TEST_UPDATES_FORMAT"); k && *k) sync_.upd.format = k;
+			if (const char *k = SIGNUM_KNOB("SIGNUM_TEST_UPDATES_RUNNING"); k && *k) sync_.upd.running = k;
+			if (const char *k = SIGNUM_KNOB("SIGNUM_TEST_UPDATES_REREQUEST_S"); k && std::atof(k) > 0) { sync_.upd.rerequest_s = std::atof(k); sync_.upd.resend_s = std::atof(k); }
 			std::string serr;
 			sync_.start(c, serr);
 			if (opt.sync_listen) sync_.set_listen(true);
@@ -1049,6 +1074,12 @@ private:
 		if (type == "spacewx_get") { sync_.gateway("{\"op\":\"spacewx\"}"); result(""); return; }
 		if (type == "spacewx_subscribe") { sync_.gateway(std::string("{\"op\":\"subscribe\",\"on\":") + (v.get("on") && v.get("on")->b ? "true" : "false") + "}"); result(""); return; }
 		if (type == "gateway_status") { sync_.gateway("{\"op\":\"status\"}"); result(""); return; }
+		// software updates (docs/md/updates.md): answered by an "updates" sync event. Nothing here changes the mode,
+		// the installer or the trust root: those are command-line only
+		if (type == "updates_get") { sync_.updates("{\"op\":\"get\"}"); result(""); return; }
+		if (type == "updates_fetch") { sync_.updates("{\"op\":\"fetch\"}"); result(""); return; }
+		if (type == "updates_install") { sync_.updates("{\"op\":\"install\"}"); result(""); return; }
+		if (type == "updates_publish") { sync_.updates("{\"op\":\"publish\",\"dir\":" + hfsync::json_quote_bytes(v.str("dir")) + "}"); result(""); return; }
 		if (type == "mail_send") {
 			jsonm::Value w = v;
 			jsonm::Value op;
@@ -1321,6 +1352,36 @@ bool frontend_arg(int &i, int argc, char **argv)
 		while (opt.gw_spacewx.size() > 8 && opt.gw_spacewx.back() == '/') opt.gw_spacewx.pop_back();
 		return true;
 	}
+	if (a == "--updates") {
+		arg_value(i, argc, argv, opt.updates);
+		if (opt.updates != "off" && opt.updates != "notify" && opt.updates != "fetch" && opt.updates != "install=auto") {
+			std::fprintf(stderr, "--updates: off, notify, fetch or install=auto (docs/md/updates.md)\n");
+			std::exit(2);
+		}
+		return true;
+	}
+	if (a == "--updates-installer") { arg_value(i, argc, argv, opt.updates_installer); return true; }
+	if (a == "--updates-pubkey") {
+		arg_value(i, argc, argv, v);
+#ifdef SIGNUM_UPDATES_TEST
+		{
+			std::string t;
+			std::FILE *f = std::fopen(v.c_str(), "r");
+			char b[256] = {0};
+			if (f) { if (std::fgets(b, sizeof b, f)) t = b; std::fclose(f); }
+			while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ')) t.pop_back();
+			hfsync::release::Key k;
+			if (!hfsync::release::key_from_hex(t, k)) { std::fprintf(stderr, "--updates-pubkey: %s must hold a public key (64 hex)\n", v.c_str()); std::exit(2); }
+			opt.updates_pubkey = t;
+			std::fprintf(stderr, "[updates] TEST TRUST ROOT %s from %s: this is a test build; never use it for a real station\n", hfsync::release::fingerprint(k).c_str(), v.c_str());
+		}
+#else
+		std::fprintf(stderr, "--updates-pubkey: refused: this build verifies software updates only against the release key compiled into it "
+		                     "(a test build takes it: make UPDATES_TEST=yes; docs/md/updates.md)\n");
+		std::exit(2);
+#endif
+		return true;
+	}
 	if (a == "--gw-mail") {
 		arg_value(i, argc, argv, opt.gw_mail);
 		if (opt.gw_mail == "off") opt.gw_mail.clear();
@@ -1391,7 +1452,14 @@ void frontend_usage(FILE *f)
 	             "  --gw-spacewx on|off|URL publish NOAA SWPC space weather (solar flux, Kp, A, X-rays, alerts) to @SPACEWX as a\n"
 	             "                          signed bulletin (fetched at most every 15 minutes; URL: a mirror of SWPC's files)\n"
 	             "  --gw-mail FILE|off      be a mail gateway: @INTERNET mail out by SMTP, a Maildir's CALL@domain mail in;\n"
-	             "                          FILE: the settings (JSON: domain, smtp, allow, maildir, ...)\n");
+	             "                          FILE: the settings (JSON: domain, smtp, allow, maildir, ...)\n"
+	             "Software updates over the network (docs/md/updates.md; only releases signed by the release key):\n"
+	             "  --updates off|notify|fetch|install=auto\n"
+	             "                          notify (default): show a verified release, fetch and install on a click; fetch:\n"
+	             "                          fetch this station's package by itself; install=auto: install it too (unattended)\n"
+	             "  --updates-installer CMD the installer (default: sudo -n <datadir>/signum-update-install), given the\n"
+	             "                          manifest's and the package's paths\n"
+	             "  --updates-pubkey FILE   a TEST trust root: refused unless built with make UPDATES_TEST=yes\n");
 	transport::Station::usage(f);
 }
 

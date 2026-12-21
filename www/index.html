@@ -781,6 +781,17 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <button class="btn" id="crs_replace" disabled title="after a link failed because the other station presented a key other than the one stored for it: shows the old and the new fingerprint and replaces the stored key once you have confirmed the new one with its operator">Replace stored key…</button></div>
       <div class="crmsg" id="crs_msg"></div>
     </div>
+  <div class="card" id="updcard" style="display:none" title="software updates (docs/md/updates.md): a release signed by the project's offline release key, carried over the network; nothing is installed unless you click Install, or the station was started with --updates install=auto"><h2>Software update <span id="upd_mode"></span></h2>
+      <div class="kv">
+        <div class="k">Release</div><div class="v" id="upd_rel">—</div>
+        <div class="k">Package</div><div class="v" id="upd_pkg">—</div>
+        <div class="k">Last install</div><div class="v" id="upd_inst">—</div>
+      </div>
+      <div class="crbtns"><button class="btn" id="upd_fetch" disabled title="ask a station that holds this computer's package for it, piece by piece; each piece is checked against the signed manifest">Fetch</button>
+        <button class="btn" id="upd_install" disabled title="verify the package again and hand it to the installer (signum-update-install through sudo)">Install…</button>
+        <button class="btn" id="upd_publish" title="publish a signed release (a folder with signum-VERSION.sgu and its packages) from this station">Publish a release…</button></div>
+      <div class="crmsg" id="upd_msg"></div>
+    </div>
   </div>
 
   <div class="term">
@@ -820,6 +831,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
   </div>
 
   <div class="pane" id="p-config">
+    <div class="cfgbar" id="updbanner" style="display:none"><span class="lbl">update</span><span class="saved" id="updbtext"></span></div>
     <div class="cfgbar">
       <span class="lbl">settings</span>
       <span class="saved" id="savedmsg">live settings apply at once, as the terminal commands do; next-start settings go into the settings file</span>
@@ -1955,7 +1967,7 @@ function connect() {
   const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/" + location.search;
   ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { online = true; backoff = 500; $("#conn").textContent = "connected"; $("#conn").className = "pill ok"; if (last) render(last); if (crBuilt) crCard(); };
+  ws.onopen = () => { online = true; backoff = 500; $("#conn").textContent = "connected"; $("#conn").className = "pill ok"; if (last) render(last); if (crBuilt) crCard(); quiet({type: "updates_get"}); };
   ws.onclose = () => {
     online = false; $("#conn").textContent = "disconnected · retrying"; $("#conn").className = "pill bad"; rxAudio.stopped();
     if (last) render(last); else drawDots([], false);
@@ -2174,6 +2186,7 @@ function syncMsg(m) {
     if (!d.syncing) { syncStart = 0; if (!syncFilesList.length) $("#syncfiles").innerHTML = ""; }
   } else if (m.event === "folders") syncRenderPeers(d);
   else if (m.event === "spacewx") wxShow(d);
+  else if (m.event === "updates") updShow(d);
   else if (m.event === "plan") {
     syncFilesList = (d.files || []).map(f => ({...f, status: "queued"}));
     syncRate = 0; syncRenderFiles();
@@ -3064,6 +3077,32 @@ function wxShow(d) {
   $("#wxline").title = (b.alerts || []).map(a => a.text + " (" + a.age_min + " min ago)").join("\n") || "no alerts in the last 24 h";
 }
 $("#wxsub").onchange = () => send({type: "spacewx_subscribe", on: $("#wxsub").checked});
+// software updates (docs/md/updates.md): the card shows only once there is something to say
+function updShow(d) {
+  const st = d.state || {};
+  if (!st.mode) return;
+  const r = st.release, p = st.package, inst = st.installed;
+  const show = st.mode !== "off" && (r || inst || st.installing);
+  $("#updcard").style.display = show ? "" : "none";
+  $("#upd_mode").textContent = (st.mode === "auto" ? "installs by itself" : st.mode === "fetch" ? "fetches by itself" : "you install") + (st.training ? " · training: never by itself" : "") + (st.test_root ? " · TEST release key" : "");
+  $("#upd_rel").textContent = r ? "Signum " + r.version + (r.newer ? ", verified (signed " + (r.signer || "") + ")" : ", verified, not newer than " + st.running) + (r.notes ? ": " + r.notes : "") : "none received (running " + (st.running || "?") + ")";
+  const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
+  $("#upd_pkg").textContent = !r ? "—" : !p ? "none for " + st.arch + "/" + st.format : p.name + ", " + mb(p.size) + ": " +
+    (p.state === "ready" ? "verified, ready to install" : p.state === "fetching" ? "fetching, " + p.have + "/" + p.pieces + " pieces" + (p.airtime ? " (" + p.airtime + ")" : "") : p.state === "installing" ? "installing…" :
+     "not fetched" + (p.holders && p.holders.length ? " (held by " + p.holders.join(", ") + ")" : "") + (p.airtime ? "; " + p.airtime : ""));
+  $("#upd_inst").textContent = inst ? "Signum " + inst.version + (inst.ok ? " installed" : " failed (code " + inst.code + ")") + " " + new Date(inst.at * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : st.installing ? "installing…" : "—";
+  $("#upd_inst").title = inst ? inst.output || "" : "";
+  const avail = r && r.newer && !(inst && inst.ok && inst.version === r.version);
+  $("#updbanner").style.display = avail && st.mode !== "off" ? "" : "none";
+  if (avail) $("#updbtext").textContent = "Signum " + r.version + " is available, verified" + (p ? ", " + mb(p.size) + ", " + (p.state === "ready" ? "fetched: Install on the Status tab" : p.state) : "");
+  $("#upd_fetch").disabled = !(r && r.newer && p && p.state === "not fetched");
+  $("#upd_install").disabled = !(r && r.newer && p && p.state === "ready");
+  if (d.event && d.event !== "result" && d.event !== "progress") $("#upd_msg").textContent = d.detail || "";
+  if (d.event === "result" && !d.ok && d.detail) $("#upd_msg").textContent = d.detail;
+}
+$("#upd_fetch").onclick = () => send({type: "updates_fetch"});
+$("#upd_install").onclick = () => { if (confirm("Install the verified Signum update now? It is checked again, then handed to the installer; Signum restarts with it.")) send({type: "updates_install"}); };
+$("#upd_publish").onclick = () => { const dir = prompt("Folder on this station holding signum-VERSION.sgu and its packages:"); if (dir) send({type: "updates_publish", dir}); };
 const soundReq = () => { quiet({type: "spacewx_get"}); quiet({type: "node_list"}); quiet({type: "station_list"}); quiet({type: "lqa_get", station: $("#lqasel").value || ""}); quiet({type: "keys_get"}); };
 // signed soundings (docs/md/sounding.md "Signed soundings"): our chains, the stations' keys, each station's verdict
 let sndKeys = {};

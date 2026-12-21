@@ -149,7 +149,9 @@ std::string json_quote_bytes(const std::string &s);
 
 // Types that never ask for a receipt: broadcast data a newer copy replaces (the space-weather bulletin, "wx"). Custody
 // still works hop by hop; the source does not wait for, or resend on, a missing receipt, and no member sends one.
-inline bool bundle_no_receipt(const std::string &type) { return type == "wx"; }
+// Software updates (updates.hpp: "upd" the manifest, "upp" a package's piece, "upq" a request for pieces) ask for none
+// either: a newer manifest replaces the old one, and a missing piece is asked for again.
+inline bool bundle_no_receipt(const std::string &type) { return type == "wx" || type == "upd" || type == "upp" || type == "upq"; }
 
 // What this station knows about one bundle.
 struct BundleRec {
@@ -227,6 +229,9 @@ public:
 	// Bundles that must be "verified" before they are delivered here, per type (the mail gateway: outbound mail). An
 	// unknown key waits (held, checked again every pass until it expires); an unsigned one is refused.
 	std::map<std::string, std::function<bool(const BundleHeader &)>> must_verify;
+	// Checks a station makes before it PASSES a bundle of this type on (updates.hpp: a software update is never
+	// forwarded unless it verifies here). "" = pass it on; else why not: dropped here, not forwarded, an info event.
+	std::map<std::string, std::function<std::string(const Bundle &)>> transit_check;
 	std::function<double()> clock;        // UTC seconds (tests set it); unset: time(nullptr)
 
 	// config.json: {"routes":{"CALL":"HOP","@label":"HOP","*":"HOP"},"labels":["HQ"],"expected_s":21600,"hop_limit":8}

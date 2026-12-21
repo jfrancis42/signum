@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 485 entries, sorted by name.
+// 498 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -517,6 +517,10 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_TEST_IC7300_ROOT", Type::String, Cat::Test, "/", "test: root of a fake /dev and /sys tree for IC-7300 discovery"},
 	{"SIGNUM_TEST_NO_RT", Type::Flag, Cat::Test, "try SCHED_FIFO", "test: run without real-time priority"},
 	{"SIGNUM_TEST_STALL", Type::String, Cat::Test, "off", "test: stall the audio loop once, T:MS (seconds:ms)"},
+	{"SIGNUM_TEST_UPDATES_ARCH", Type::String, Cat::Test, "this build's (amd64, arm64, ...)", "test: the architecture software updates fetch the package for (docs/md/updates.md)"},
+	{"SIGNUM_TEST_UPDATES_FORMAT", Type::String, Cat::Test, "deb when installed by dpkg, else tar", "test: the package format software updates fetch (deb or tar)"},
+	{"SIGNUM_TEST_UPDATES_REREQUEST_S", Type::Double, Cat::Test, "21600", "test: software updates ask again for missing pieces after this long without one (s)"},
+	{"SIGNUM_TEST_UPDATES_RUNNING", Type::String, Cat::Test, "SIGNUM_VERSION", "test: the version software updates compare a release with (pretend to run an older one)"},
 	{"SIGNUM_TXQDBG", Type::Flag, Cat::Debug, "no output", "Debug: log where a priority SI goes into the transmit queue"},
 	{"SIGNUM_WORKER_PRIO", Type::Int, Cat::Test, "workers at RT priority 20 (below audio)", "Decode worker real-time priority (0 = normal scheduling; default 20, below audio)"},
 	{"SLOW_TICK_MS", Type::Double, Cat::Debug, "10 ms", "fix 290: in real time, log a sample whose work on the audio loop took longer than this, with its events (0 = off)"},

@@ -115,19 +115,42 @@ class GpsReader {
 public:
 	~GpsReader() { stop(); }
 	// "HOST:PORT", ":PORT" or "PORT" (127.0.0.1); false if it cannot be parsed.
+	// HOST may be a name (resolved in the reader's own thread, never on the audio loop).
+	static bool parse(const std::string &spec, std::string &host, int &port)
+	{
+		host = "127.0.0.1";
+		std::string ps = spec;
+		const size_t c = spec.rfind(':');
+		if (c != std::string::npos) { if (c > 0) host = spec.substr(0, c); ps = spec.substr(c + 1); }
+		if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);   // [IPv6]
+		char *e = nullptr;
+		const long p = std::strtol(ps.c_str(), &e, 10);
+		if (ps.empty() || *e || p <= 0 || p > 65535 || host.empty()) return false;
+		port = int(p);
+		return true;
+	}
 	bool start(const std::string &spec)
 	{
-		std::string host = "127.0.0.1", port = spec;
-		const size_t c = spec.rfind(':');
-		if (c != std::string::npos) { if (c > 0) host = spec.substr(0, c); port = spec.substr(c + 1); }
-		char *e = nullptr;
-		const long p = std::strtol(port.c_str(), &e, 10);
-		if (port.empty() || *e || p <= 0 || p > 65535) return false;
-		host_ = host; port_ = int(p);
+		std::string host; int port;
+		if (!parse(spec, host, port)) return false;
+		host_ = host; port_ = port;
 		run_ = true;
 		th_ = std::thread([this] { loop(); });
 		return true;
 	}
+	// Change gpsd at run time ("off" stops reading). Never blocks: the reader thread picks it up within ~1 s.
+	// false if SPEC is neither "off" nor HOST:PORT.
+	bool retarget(const std::string &spec)
+	{
+		if (spec == "off") { std::lock_guard<std::mutex> l(tm_); want_off_ = true; retarget_ = true; return true; }
+		std::string host; int port;
+		if (!parse(spec, host, port)) return false;
+		{ std::lock_guard<std::mutex> l(tm_); want_host_ = host; want_port_ = port; want_off_ = false; retarget_ = true; }
+		if (!run_) { run_ = true; if (th_.joinable()) th_.join(); th_ = std::thread([this] { loop(); }); }
+		return true;
+	}
+	bool running() const { return run_ && !off_; }
+	std::string target() const { std::lock_guard<std::mutex> l(tm_); return off_ ? std::string("off") : host_ + ":" + std::to_string(port_); }
 	void stop() { run_ = false; if (th_.joinable()) th_.join(); }
 
 	// "red" | "yellow" | "green"
@@ -143,6 +166,11 @@ public:
 private:
 	std::string host_;
 	int port_ = 0;
+	mutable std::mutex tm_;                 // the target and a pending change (retarget)
+	std::string want_host_;
+	int want_port_ = 0;
+	bool want_off_ = false;
+	std::atomic<bool> retarget_{false}, off_{false};
 	std::atomic<bool> run_{false};
 	std::atomic<int> status_{0};   // 0 red, 1 yellow, 2 green
 	std::thread th_;
@@ -168,6 +196,19 @@ private:
 		std::string buf;
 		GpsStatus g;
 		while (run_) {
+			if (retarget_) {   // a new gpsd (or off), from the GUI/API: drop the old connection, start again
+				{
+					std::lock_guard<std::mutex> l(tm_);
+					if (want_off_) off_ = true;
+					else { off_ = false; host_ = want_host_; port_ = want_port_; }
+					retarget_ = false;
+				}
+				if (fd >= 0) { ::close(fd); fd = -1; }
+				g = GpsStatus{}; next_try = 0; buf.clear();
+				{ std::lock_guard<std::mutex> l(pm_); pmode_ = 0; }
+				status_ = 0;
+			}
+			if (off_) { std::this_thread::sleep_for(std::chrono::milliseconds(200)); continue; }
 			if (fd < 0) {
 				if (now() < next_try) { std::this_thread::sleep_for(std::chrono::milliseconds(200)); continue; }
 				next_try = now() + 5.0;

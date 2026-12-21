@@ -7,6 +7,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Position and gpsd from the GUI and API.** The Soundings tab sets this station's position (decimal lat/lon or a
+  locator, and **Clear**), what soundings carry of it (`none`, `grid4`, `grid6`, `ll2`..`ll5`), and which gpsd to read
+  (`HOST:PORT` with a name, an address or `[IPv6]`, or off), all while Signum runs; `position_set {key:"gps"}` in the
+  API, saved as `gps` in the settings file ([position.md](position.md)).
 - **Sync: every file is checked before it uses airtime, and nothing is left out silently.** A changed file is
   **sent**, **waiting for a faster link** (longer than the airtime limit, 10 min, at the link's speed: it goes by
   itself when it fits), **held** (over the hard cap, 1 MB on HF, or a video: needs a decision) or **ignored** by a

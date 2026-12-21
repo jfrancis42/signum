@@ -16,9 +16,12 @@ In order of preference:
 
 1. **GPS** (`--gps [HOST:PORT]`, gpsd; the same connection as the GPS lamp):
    its position while it has a 2D or 3D fix no older than 30 s. Signum never
-   opens the GPS's serial port itself.
-2. **Fixed** (`--position LAT,LON` or `--position LOC`, or set in the
-   Soundings tab).
+   opens the GPS's serial port itself. The gpsd can also be set, changed or
+   turned off while Signum runs: the Soundings tab's **gpsd** field (`HOST:PORT`,
+   a name, an address or `[IPv6]`; blank or `off` for none), or `position_set
+   {key:"gps"}`. It is saved in the settings file as `gps`.
+2. **Fixed** (`--position LAT,LON` or `--position LOC`, or typed in the
+   Soundings tab; **Clear** forgets it).
 3. **`--grid` alone**: shown on the map (the square's centre) but not a source
    for sending: the soundings carry exactly the locator given, as before.
 
@@ -88,9 +91,12 @@ https://www.naturalearthdata.com/), simplified to 0.02° and stored as
 
 Over the WebSocket (src/web/README.md "Schedule"): `station_list` (answered
 by `{"type":"sched","event":"stations","data":{"mycall","own","prefer_sent","stations":[...]}}`),
-`station_set {call, at, label}`, `station_prefer {sent}`, `position_set {key:
-"precision"|"fixed", value}` (also saved in the settings file). `own` is
-`{"have","source","precision","lat","lon","grid","sends","sent":{...}}`;
+`station_set {call, at, label}`, `station_prefer {sent}`, `position_set {key,
+value}` (also saved in the settings file): `key` `"precision"` (a value from the
+table above), `"fixed"` (`LAT,LON` or a locator; `"none"` or empty clears it) or
+`"gps"` (`HOST:PORT`, `"on"` for 127.0.0.1:2947, or `"off"`). `own` is
+`{"have","source","precision","gps","gpsd","fixed","lat","lon","grid","sends","sent":{...}}`
+(`gpsd` the gpsd in use or `"off"`, `fixed` the typed position);
 each station `{"call","label","source","pos","sent","manual","status","last_t","last_snr","khz","chan"}`
 with `pos` `{"lat","lon","precision","grid","box":[S,W,N,E]}` (`box` for a
 locator).

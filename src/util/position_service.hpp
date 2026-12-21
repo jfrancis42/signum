@@ -38,6 +38,8 @@ public:
 	// sending: the locator in soundings stays exactly the one given (as before positions existed).
 	void set_legacy_grid(const std::string &g) { legacy_ = g; }
 	void gps_enabled(bool on) { gps_on_ = on; }
+	void gps_target(const std::string &t) { gps_target_ = t; }   // "HOST:PORT" or "off" (shown in the API/GUI)
+	void clear_fixed() { fixed_ = false; fixed_text_.clear(); fixed_grid_.clear(); }
 	// A GPS fix (mode: gpsd's TPV mode, 2 = 2D, 3 = 3D); t: the program's monotonic seconds.
 	void gps_fix(double lat, double lon, int mode, double t)
 	{
@@ -66,7 +68,7 @@ public:
 		const pos::Sent s = sent(n);
 		char b[160];
 		std::string j = "{\"have\":" + std::string(n.have ? "true" : "false") + ",\"source\":" + jsonm::quote(n.source) + ",\"precision\":\"" + pos::prec_name(prec) +
-		                "\",\"gps\":" + (gps_on_ ? "true" : "false") + ",\"gps_mode\":" + std::to_string(gmode_) + ",\"fixed\":" + jsonm::quote(fixed_text_);
+		                "\",\"gps\":" + (gps_on_ ? "true" : "false") + ",\"gpsd\":" + jsonm::quote(gps_target_.empty() ? std::string("off") : gps_target_) + ",\"gps_mode\":" + std::to_string(gmode_) + ",\"fixed\":" + jsonm::quote(fixed_text_);
 		if (n.have) {
 			std::snprintf(b, sizeof b, ",\"lat\":%.6f,\"lon\":%.6f,\"grid\":\"%s\"", n.lat, n.lon, pos::to_grid(n.lat, n.lon, 6).c_str());
 			j += b;
@@ -83,6 +85,7 @@ public:
 
 private:
 	bool fixed_ = false, gps_on_ = false;
+	std::string gps_target_;
 	double flat_ = 0, flon_ = 0;
 	pos::Prec fixed_src_ = pos::Prec::LL5;
 	std::string fixed_text_, fixed_grid_, legacy_;

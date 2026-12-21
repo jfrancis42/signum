@@ -209,6 +209,10 @@ public:
 	PositionService &position() { return pos_; }
 	double mono_s = 0;                                     // the program's monotonic clock (s), for the GPS fix's age
 	std::string position_json() const override { return pos_.json(mono_s); }
+	// a gpsd change from the GUI/API (position_set gps): taken by the main loop, which owns the reader
+	bool take_gps_request(std::string &spec) { std::lock_guard<std::mutex> l(gps_req_m_); if (gps_req_.empty()) return false; spec.swap(gps_req_); gps_req_.clear(); return true; }
+	std::mutex gps_req_m_;
+	std::string gps_req_;
 	std::string position_set(const std::string &key, const std::string &value) override;
 
 private:

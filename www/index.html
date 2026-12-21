@@ -989,7 +989,8 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <span class="saved" id="mypos">this station: no position</span>
       <label class="saved" title="what our soundings carry of our position">sent precision
         <select id="myprec"><option>none</option><option>grid4</option><option>grid6</option><option>ll2</option><option>ll3</option><option>ll4</option><option value="ll5">exact (ll5)</option></select></label>
-      <input id="myfixed" placeholder="our position: LAT,LON or locator" style="width:230px"><button class="btn" id="myfixedbtn">Set</button>
+      <input id="myfixed" placeholder="our position: LAT,LON or locator" style="width:230px" title="decimal degrees (south and west negative), e.g. 39.4021,-104.6250, or a 4/6-character locator such as DM79nj"><button class="btn" id="myfixedbtn">Set</button><button class="btn" id="myfixedclr" title="forget the typed position">Clear</button>
+      <input id="mygpsd" placeholder="gpsd HOST:PORT or off" style="width:170px" title="the gpsd to read our position from: HOST:PORT (a name, an address or [IPv6]; usually 127.0.0.1:2947), or off. A GPS fix wins over the typed position"><button class="btn" id="mygpsdbtn">Use gpsd</button>
       <label class="chk" style="margin-top:0" title="a station's own sent position wins over the one typed here"><input type="checkbox" id="prefsent"> sent position wins</label>
       <label class="chk" style="margin-top:0"><input type="checkbox" id="mapgrid" checked> grid squares</label>
       <span class="saved" id="sndmsg" style="margin-left:auto"></span>
@@ -2106,6 +2107,8 @@ function sndRender() {
   const o = sndStations.own || {};
   $("#mypos").textContent = "this station: " + (o.have ? `${(+o.lat).toFixed(5)}, ${(+o.lon).toFixed(5)} (${o.grid}, ${o.source})` + (o.sent ? (o.sent.precision ? ", soundings carry " + (o.sent.grid || o.sent.lat_s + "," + o.sent.lon_s) : o.sent.legacy_grid ? ", soundings carry " + o.sent.legacy_grid + " (--grid)" : "") : ", soundings carry none") : "no position (--position, --gps or --grid)");
   if (o.precision && document.activeElement !== $("#myprec")) $("#myprec").value = o.precision;
+  if (o.gpsd !== undefined && document.activeElement !== $("#mygpsd")) $("#mygpsd").value = o.gpsd === "off" ? "" : o.gpsd;
+  if (document.activeElement !== $("#myfixed") && o.fixed !== undefined && !$("#myfixed").value) $("#myfixed").value = o.fixed || "";
   $("#prefsent").checked = !!sndStations.prefer_sent;
   $("#sttab tbody").innerHTML = (sndStations.stations || []).map(s => `<tr data-call="${esc(s.call)}"><td><b>${esc(s.call)}</b></td><td>${esc(s.label)}</td><td>${sndPos(s.pos)}</td><td>${esc(s.source)}</td>`
     + `<td class="st-${esc(s.status)}">${esc(s.status)}</td><td>${sndAgo(s.last_t)}</td><td>${s.last_t ? (+s.last_snr).toFixed(1) + " dB" : "—"}</td><td>${s.khz ? schKhz(s.khz) : "—"}</td><td>${esc(s.chan)}</td><td class="sig-${esc(sndSig(s.call))}">${esc(sndSig(s.call) || "—")}</td></tr>`).join("")
@@ -2152,6 +2155,8 @@ $("#stsave").onclick = () => { const c = $("#stcall").value.trim().toUpperCase()
 $("#prefsent").onchange = () => schReq({type: "station_prefer", sent: $("#prefsent").checked});
 $("#myprec").onchange = () => schReq({type: "position_set", key: "precision", value: $("#myprec").value});
 $("#myfixedbtn").onclick = () => schReq({type: "position_set", key: "fixed", value: $("#myfixed").value.trim()});
+$("#myfixedclr").onclick = () => { $("#myfixed").value = ""; schReq({type: "position_set", key: "fixed", value: "none"}); };
+$("#mygpsdbtn").onclick = () => schReq({type: "position_set", key: "gps", value: $("#mygpsd").value.trim() || "off"});
 $("#lqasel").onchange = () => quiet({type: "lqa_get", station: $("#lqasel").value});
 const soundReq = () => { quiet({type: "station_list"}); quiet({type: "lqa_get", station: $("#lqasel").value || ""}); quiet({type: "keys_get"}); };
 // signed soundings (docs/md/sounding.md "Signed soundings"): our chains, the stations' keys, each station's verdict

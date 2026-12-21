@@ -1099,7 +1099,7 @@ int main(int argc, char **argv)
 	bool gps_on = false;
 	if (!gps_spec.empty() && gps_spec != "off") {
 		const std::string g = gps_spec == "on" ? "127.0.0.1:2947" : gps_spec;
-		if (gps_reader.start(g)) { gps_on = true; core.position().gps_enabled(true); std::printf("[gps] the GPS status lamp and this station's position from gpsd at %s\n", g.c_str()); }
+		if (gps_reader.start(g)) { gps_on = true; core.position().gps_enabled(true); core.position().gps_target(g); std::printf("[gps] the GPS status lamp and this station's position from gpsd at %s\n", g.c_str()); }
 		else std::printf("[gps] --gps %s: not HOST:PORT (ignored)\n", gps_spec.c_str());
 	}
 	signum::EventNotify notifier;                     // --on-event: run a command on key events (src/event_notify.hpp)
@@ -1282,6 +1282,7 @@ int main(int argc, char **argv)
 			if (n % 960 == 0) rig_hold.standby(core.rig_standby());                                                      // (--rig-mode/--rig-power)
 			if (rig_freq_on && n % 960 == 0) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }        // (--rig-freq)
 			if (n % 960 == 0) core.mono_s = mono_s();
+			if (n % 960 == 0) { std::string gq; if (core.take_gps_request(gq)) { if (gps_reader.retarget(gq)) { gps_on = gq != "off"; core.position().gps_enabled(gps_on); core.position().gps_target(gq); if (!gps_on) core.gps_color(""); std::printf("[gps] gpsd: %s\n", gq.c_str()); } } }   // (position_set gps)
 			if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); double la, lo, age; const int m = gps_reader.fix(la, lo, age); core.position().gps_fix(la, lo, m, core.mono_s - age); }   // (--gps)
 			if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                              // (--on-event)
 			if (slog_on && n % 960 == 0) pump_log();                                                                        // (--station-log)
@@ -1496,7 +1497,8 @@ int main(int argc, char **argv)
 		rig_hold.standby(core.rig_standby());                                                                           // (--rig-mode/--rig-power)
 		if (rig_freq_on) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }                     // (--rig-freq)
 		if (n % 960 == 0) core.mono_s = mono_s();
-		if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); double la, lo, age; const int m = gps_reader.fix(la, lo, age); core.position().gps_fix(la, lo, m, core.mono_s - age); }   // (--gps)
+		if (n % 960 == 0) { std::string gq; if (core.take_gps_request(gq)) { if (gps_reader.retarget(gq)) { gps_on = gq != "off"; core.position().gps_enabled(gps_on); core.position().gps_target(gq); if (!gps_on) core.gps_color(""); std::printf("[gps] gpsd: %s\n", gq.c_str()); } } }   // (position_set gps)
+			if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); double la, lo, age; const int m = gps_reader.fix(la, lo, age); core.position().gps_fix(la, lo, m, core.mono_s - age); }   // (--gps)
 		if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                          // (--on-event)
 		if (slog_on && n % 960 == 0) pump_log();                                                                    // (--station-log)
 		if (sound_once_state && n % 960 == 0) sound_once_tick(n);   // (--sound-once)

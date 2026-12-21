@@ -600,7 +600,22 @@ std::string CoreImpl::position_set(const std::string &key, const std::string &va
 		if (!pos::parse_prec(value, p)) return "precision: none, grid4, grid6, ll2, ll3, ll4 or ll5 (exact)";
 		pos_.prec = p;
 	} else if (key == "fixed") {
-		if (!pos_.set_fixed(value)) return "position: LAT,LON in decimal degrees (south and west negative) or a Maidenhead locator";
+		if (value.empty() || value == "none") pos_.clear_fixed();
+		else if (!pos_.set_fixed(value)) return "position: LAT,LON in decimal degrees (south and west negative) or a Maidenhead locator";
+	} else if (key == "gps") {
+		// gpsd at run time: "off", or HOST:PORT (HOST a name, an IPv4 address or [IPv6]); applied by the main loop
+		std::string v = value.empty() ? "off" : value;
+		if (v == "on") v = "127.0.0.1:2947";
+		if (v != "off") {
+			const size_t c = v.rfind(':');
+			if (c == std::string::npos || c == 0 || c + 1 >= v.size()) return "gpsd: HOST:PORT (a name, an address or [IPv6]), or off";
+			char *e = nullptr;
+			const long p = std::strtol(v.c_str() + c + 1, &e, 10);
+			if (*e || p <= 0 || p > 65535) return "gpsd: the port must be 1-65535";
+		}
+		std::lock_guard<std::mutex> l(gps_req_m_);
+		gps_req_ = v;
+		return "";
 	} else return "unknown position setting " + key;
 	position_service();
 	return "";

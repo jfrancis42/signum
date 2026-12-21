@@ -586,6 +586,35 @@ table.scht td input[type=checkbox] { width: auto; min-width: 0; }
 #mgprev .err { color: #ffb3ad; } #mgprev .hold { color: var(--amber); } #mgprev .ok { color: var(--text); } #mgprev .note { color: var(--dim); }
 .mgatt { font-size: 12.5px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .mgempty { color: var(--faint); font-size: 12.5px; padding: 12px 4px; }
+/* ---- Network (docs/md/nodes.md) ---- */
+#p-net .crow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+#p-net input, #p-net select, #p-net textarea { font: 12px var(--mono); color: var(--text); background: rgba(255,255,255,.05); border: 1px solid var(--card-edge); border-radius: 6px; padding: 6px 8px; }
+#p-net select option { background: var(--bg2); }
+#p-net label.chk { font-size: 12.5px; color: var(--dim); gap: 5px; align-items: center; }
+.ntwrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 400px); gap: 14px; margin-top: 4px; }
+@media (max-width: 900px) { .ntwrap { grid-template-columns: minmax(0, 1fr); } }
+.ntmain, .ntside { min-width: 0; }
+table.nttab td { white-space: normal; vertical-align: top; } table.nttab td.nw { white-space: nowrap; }
+table.nttab tr.ntrow { cursor: pointer; } table.nttab tr.ntrow:hover td { background: rgba(255,255,255,.03); } table.nttab tr.on td { background: rgba(74,168,255,.1); }
+table.nttab tr.ntgrp td { color: #cfe3ff; font: 600 11px var(--sans); letter-spacing: .06em; padding-top: 8px; border-bottom: 1px solid var(--card-edge); }
+table.nttab tr.nd-expired td, table.nttab tr.nd-revoked td, table.nttab tr.al-expired td, table.nttab tr.al-withdrawn td { color: var(--faint); }
+table.nttab tr.ntsub td:first-child { padding-left: 18px; }
+.ntmem { color: var(--dim); font-size: 11px; }
+#ntdetail .mghead { grid-template-columns: 92px minmax(0, 1fr); }
+pre.ntraw { white-space: pre-wrap; word-break: break-all; font: 11px var(--mono); background: rgba(255,255,255,.03); border: 1px solid var(--card-edge); border-radius: 8px; padding: 8px 10px; max-height: 40vh; overflow: auto; margin: 6px 0; }
+.ntform { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px 10px; align-items: start; }
+.ntform > label { color: var(--dim); font-size: 12.5px; padding-top: 6px; } .ntform > * { min-width: 0; }
+.ntform input:not([type=checkbox]), .ntform select { max-width: 100%; box-sizing: border-box; }
+#almem { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+.alchip { font: 12px var(--mono); border: 1px solid var(--card-edge); border-radius: 999px; padding: 2px 4px 2px 9px; display: inline-flex; gap: 6px; align-items: center; }
+.alchip.inet { border-color: var(--amber); color: var(--amber); } .alchip.label { color: #cfe3ff; }
+.alchip button { background: none; border: none; color: var(--dim); cursor: pointer; font-size: 13px; padding: 0 4px; }
+.alpriv { border: 1px solid var(--amber); color: var(--amber); border-radius: 8px; padding: 6px 9px; font-size: 12px; margin-top: 6px; }
+#alsug { position: absolute; left: 0; right: 0; top: 100%; z-index: 6; display: none; background: rgba(14,19,24,.98); border: 1px solid var(--card-edge); border-radius: 8px; margin-top: 2px; max-height: 240px; overflow-y: auto; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+#alsug .s { padding: 6px 10px; cursor: pointer; font: 12.5px var(--mono); display: flex; gap: 10px; }
+#alsug .s .h { color: var(--dim); font: 11px var(--sans); margin-left: auto; }
+#alsug .s.on, #alsug .s:hover { background: rgba(74,168,255,.16); }
+#mgprev .mem { margin-left: 14px; }
 /* ---- Forms (docs/md/forms.md) ---- */
 #p-forms .crow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 #p-forms input, #p-forms select, #p-forms textarea { font: 12px var(--mono); color: var(--text); background: rgba(255,255,255,.05); border: 1px solid var(--card-edge); border-radius: 6px; padding: 6px 8px; }
@@ -722,6 +751,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <button class="tab" data-p="sync">Sync<span class="tbadge" id="syncbadge" title="files held back or waiting for a faster link (the Sync tab says why)"></span></button>
     <button class="tab" data-p="sched">Schedule</button>
     <button class="tab" data-p="sound">Soundings</button>
+    <button class="tab" data-p="net">Network<span class="tbadge" id="netbadge" title="a changed key or a refused alias waits for you on the Network tab"></span></button>
     <button class="tab" data-p="forms">Forms<span class="tbadge" id="formbadge" title="forms due for a report (a repeating form), or reports waiting for their form"></span></button>
   </div>
 
@@ -1220,13 +1250,66 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <button class="btn" id="stsave" title="a position for a station that does not send one (or a label)">Save station</button>
     </div>
     <div class="schtwrap"><table class="scht" id="sttab"><thead><tr><th>call</th><th>label</th><th>position</th><th>source</th><th>status</th><th>last heard</th><th>S/N</th><th>kHz</th><th>chan</th><th>signed</th></tr></thead><tbody></tbody></table></div>
-    <div class="schh">Nodes <span class="saved">signed node records from the mesh (docs/md/nodes.md)</span> <input id="ndlabels" placeholder="our labels: HQ, ALL-NM (group)" style="width:260px" title="labels this station offers; a group label ends in (group)"> <button class="btn sm" id="ndlabset">Set labels</button> <span class="saved" id="ndown"></span></div>
-    <div class="rigwarn" id="ndwarn" style="display:none"></div>
-    <div class="schtwrap"><table class="scht" id="ndtab"><thead><tr><th>call</th><th>labels</th><th>last update</th><th>valid until</th><th>links</th><th>trust</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="schh">Nodes <span class="saved">every station's signed record, our labels, aliases and keys are on the <a href="#net" id="sndnetlink">Network tab</a></span></div>
     <div class="schh">Signing keys <label class="chk" style="margin-top:0;display:inline-flex" title="sign our soundings: the keys go to our peers through sync (docs/md/sounding.md)"><input type="checkbox" id="ksign"> sign our soundings</label> <span class="saved" id="kown"></span></div>
     <div class="schtwrap"><table class="scht" id="ktab"><thead><tr><th>station</th><th>chain</th><th>fingerprint</th><th>from</th><th>keys up to</th><th>first chain</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="schh">Channel chart <select id="lqasel"></select> <span class="saved">mean S/N by UTC hour (each station's chart: what it received)</span></div>
     <div class="schtwrap"><table class="scht lqa" id="lqatab"><thead></thead><tbody></tbody></table></div>
+  </div>
+
+  <div class="pane" id="p-net">
+    <div class="crow">
+      <span class="saved" id="ntsum" title="docs/md/nodes.md">the network map: every station's signed record and every alias</span>
+      <span class="saved" id="ntmsg" style="margin-left:auto" role="status" aria-live="polite"></span>
+    </div>
+    <div class="rigwarn" id="ndwarn" style="display:none"></div>
+    <div class="crow ntfilt">
+      <input id="ntfind" type="search" placeholder="find: call, label, service, alias, member" aria-label="find on the map" style="width:260px">
+      <select id="ntshow" aria-label="show">
+        <option value="all">every node</option><option value="valid">valid only</option><option value="expired">expired or revoked</option>
+        <option value="multi">calls with several nodes</option><option value="gw">gateways and relays</option><option value="labels">with labels</option><option value="mine">this station's call</option>
+      </select>
+      <label class="chk" style="margin-top:0" title="the records and aliases as signed (read only)"><input type="checkbox" id="ntraw"> raw JSON</label>
+    </div>
+    <div class="ntwrap">
+      <div class="ntmain">
+        <div class="schh">Nodes <span class="saved" id="ntncount"></span></div>
+        <div class="schtwrap"><table class="scht nttab" id="ndtab"><thead><tr><th>node</th><th>labels</th><th>position</th><th>links</th><th>services</th><th>valid until</th><th>trust</th></tr></thead><tbody></tbody></table></div>
+        <div class="schh">Aliases <span class="saved" id="ntacount"></span> <button class="btn sm" id="alnew" title="a distribution list: calls, @labels, @aliases and internet addresses">New alias</button></div>
+        <div class="schtwrap"><table class="scht nttab" id="altab"><thead><tr><th>alias</th><th>owner</th><th>members</th><th>expands to</th><th>valid until</th></tr></thead><tbody></tbody></table></div>
+      </div>
+      <div class="ntside">
+        <div id="ntdetail"><div class="mgempty">Pick a node or an alias to see all it says.</div></div>
+        <div id="aled" style="display:none">
+          <div class="schh" id="aledh">New alias</div>
+          <div class="ntform">
+            <label for="alname">Name</label><input id="alname" maxlength="33" placeholder="@NETS" spellcheck="false" autocomplete="off">
+            <label for="aldesc">About</label><input id="aldesc" maxlength="200" placeholder="(optional) what the list is for">
+            <label for="aladd">Members</label>
+            <div>
+              <div id="almem" aria-live="polite"></div>
+              <div class="mgtowrap"><input id="aladd" placeholder="a call, @label, @alias or name@example.org; Enter adds" spellcheck="false" autocomplete="off" style="width:100%;box-sizing:border-box"><div id="alsug" role="listbox"></div></div>
+              <div class="alpriv" id="alpriv" style="display:none">Internet addresses in an alias travel with the network map: every station on it can read them. Add only addresses whose owners agree to that.</div>
+            </div>
+          </div>
+          <div class="mgbtns"><button class="btn primary" id="alsave">Publish</button><button class="btn" id="alcancel">Close</button><button class="btn danger" id="aldel" style="display:none">Withdraw</button><span class="saved" id="almsg"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="schh">This station <span class="saved" id="ndown"></span></div>
+    <div class="ntmine">
+      <div class="ntform">
+        <label for="ndlabels">Labels</label><div><input id="ndlabels" placeholder="HQ, ALL-NM (group)" style="width:260px" title="labels this station offers; a group label ends in (group)"> <button class="btn sm" id="ndlabset">Set labels</button></div>
+        <label for="ntsvc">Services</label><div><input id="ntsvc" placeholder="relay, winlink" style="width:260px" title="what this station offers, said in its record (free words)"> <button class="btn sm" id="ntsvcset">Set services</button> <span class="saved" id="ntfixed"></span></div>
+        <label>Position</label><div><label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntsharepos"> in our record</label> <span class="saved" id="ntposnote"></span></div>
+        <label>Call key</label><div><span class="saved" id="ntck"></span> <button class="btn sm" id="ntckmake" title="this call will have more than one node: make the key that vouches for each of them">Make call key</button> <button class="btn sm" id="ntckimp">Import…</button> <button class="btn sm" id="ntckexp">Export…</button> <button class="btn sm danger" id="ntckdrop">Forget</button>
+          <div id="ntckbox" style="display:none;margin-top:6px"><textarea id="ntcktext" rows="3" spellcheck="false" style="width:100%;box-sizing:border-box" placeholder="signum-call-key 1 / CALL / key: paste the call key from the call's first node"></textarea><div class="mgbtns" style="margin:4px 0"><button class="btn sm primary" id="ntckok">Use this key</button><button class="btn sm" id="ntckclose">Close</button><span class="saved" id="ntcknote"></span></div></div></div>
+        <label for="nthome">Mail home</label><div><select id="nthome"></select> <button class="btn sm" id="nthomeset">Set</button> <span class="saved" id="nthomenote"></span></div>
+        <label>Grants</label><div><input id="ntglabel" placeholder="label" style="width:90px"> <input id="ntgcall" placeholder="for call" style="width:90px"> <input id="ntgdays" type="number" min="1" max="400" value="365" style="width:64px" title="days"> <label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntggroup"> group</label> <button class="btn sm" id="ntgmake" title="as the label's authority: sign a grant for that station (send it the text)">Make grant</button>
+          <input id="ntgadd" placeholder="paste a grant for one of our labels" style="width:260px"> <button class="btn sm" id="ntgaddb">Add grant</button>
+          <pre class="ntraw" id="ntgout" style="display:none"></pre></div>
+      </div>
+    </div>
   </div>
 
   <div class="pane" id="p-forms">
@@ -1938,6 +2021,7 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   if (t.dataset.p === "sync") syncReq();
   if (t.dataset.p === "sched") schedReq();
   if (t.dataset.p === "forms") { fmReq(); if (fmSel) { quiet({type: "form_get", name: fmSel}); fmResults(); } }
+  if (t.dataset.p === "net") netReq();
   if (t.dataset.p === "sound") { soundReq(); if (mfOn()) mfReq(); setTimeout(() => { if (!map.fitted) { map.fitted = true; sndFit(); } else sndDraw(); }, 0); }
   try { localStorage.setItem("tab", t.dataset.p); } catch (e) {}
 });
@@ -2108,7 +2192,7 @@ function syncMsg(m) {
   else if (String(m.event).startsWith("form")) fmMsg(m.event, d);
   else if (m.event === "messages" || String(m.event).startsWith("msg_")) mgMsg(m.event, d);
   else if (m.event === "nodes") { sndNodes = d; nodesRender(); }
-  else if (m.event === "node_result") { if (!d.ok) syncLog("⚠ " + (d.error || "the node request failed")); }
+  else if (m.event === "node_result") { if (!d.ok) syncLog("⚠ " + (d.error || "the node request failed")); ntResult(d); }
   else if (m.event === "node") { if (["key_changed", "refused", "revoked"].includes(d.event)) syncLog("⚠ node " + d.call + ": " + d.event + " — " + (d.detail || "")); quiet({type: "node_list"}); }
   else if (m.event === "route") { syncLog((d.event === "reachable" ? "" : "⚠ ") + "route: " + d.dst + " " + d.event.replace("_", " ") + (d.detail ? " — " + d.detail : "")); quiet({type: "route_partitions"}); }
   else if (m.event === "route_partitions") { $("#bndnet").textContent = d.note ? "Network: " + d.note : ""; }
@@ -2396,12 +2480,16 @@ function mgOpen(f, id) {
         (r.route && r.route.length && cc !== "delivered" && cc !== "failed" && cc !== "expired" ? `<div class="d">route ${esc(r.route.join(" → "))}${r.internet ? " (an internet head start)" : ""}</div>` : "") +
         (r.path && r.path.length > 1 ? `<div class="d">so far: ${esc(r.path.join(" → "))}</div>` : "") +
         (cc === "delivered" && r.detail ? `<div class="d">${esc(r.detail)}</div>` : "") + `</div>`; }).join("");
+    const mem = (o.members || []).map(m => {
+      const r = (o.recs || []).find(x => x.id === m.id), [cc, ss] = r ? mgRecState(r) : (m.id && m.kind === "inet" ? ["delivered", "sent out by this station (the mail gateway)"] : ["held", "not sent"]);
+      return `<div class="one"><span class="st-${cc}">${esc(m.to)}${m.kind === "inet" ? " (internet, by mail)" : ""}: ${esc(ss)}</span><div class="d">member of ${esc(m.via)}</div></div>`;
+    }).join("");
     v.innerHTML = (o.net ? `<div class="mgtrain">TRAINING (network ${esc(o.net)}): not real traffic</div>` : "") +
       `<div class="mgsubj">${esc(o.subject || (o.kind === "file" ? o.attach : "Message") + " to " + (o.to || []).join(", "))}</div>` +
       `<div class="mghead"><span class="k">To</span><span class="v">${esc((o.to || []).join(", "))}</span><span class="k">Sent</span><span class="v">${mgTT(o.t)}</span>` +
       `<span class="k">Priority</span><span class="v">${esc(MG_CLS[o.prio] || o.prio)}</span>` + (o.attach ? `<span class="k">Attached</span><span class="v">${esc(o.attach)} (${syncFmtB(o.attach_size || 0)})</span>` : "") +
       `<span class="k">Status</span><span class="v st-${c}">${esc(s)}</span></div>` +
-      `<div class="mgst">${lines}</div>` + (o.resent_as ? `<div class="mgsig st-held">Sent again as a new message (${mgTT((mg.sent.find(x => x.sid === o.resent_as) || {}).t)}).</div>` : "") +
+      `<div class="mgst">${mem ? `<div class="schh" style="margin-top:4px">Each member</div>${mem}<div class="schh">Each bundle</div>` : ""}${lines}</div>` + (o.resent_as ? `<div class="mgsig st-held">Sent again as a new message (${mgTT((mg.sent.find(x => x.sid === o.resent_as) || {}).t)}).</div>` : "") +
       `<div class="mgbody">${esc(o.text || "")}</div>` +
       `<div class="mgbtns">${open ? `<button class="btn danger" data-a="cancel" title="withdraw what is still on its way (a copy already handed to the next station cannot be called back)">Cancel</button>` : ""}` +
       (!open && (c === "failed" || c === "expired") && !o.resent_as ? `<button class="btn primary" data-a="resend" title="${o.attach ? "write it again with the file attached" : "the same text to the same recipients, as a new message"}">${o.attach ? "Write again…" : "Send again"}</button>` : "") +
@@ -2461,7 +2549,9 @@ function mgToHint() {
   const d = mg.dir, gws = d.mail_gateways || [], t = mgTokens(), h = [];
   if (d.gateway_here) h.push("This station is a mail gateway: internet mail goes out from here.");
   else if (gws.length) h.push(`Internet mail (name@domain) goes through ${gws.length > 1 ? "the nearest mail gateway (" + gws.join(", ") + ")" : "the mail gateway " + gws[0]}.`);
-  if (t.some(mgIsInet) && !d.gateway_here && !gws.length) h.push("⚠ No mail gateway is on the network map: internet mail waits here until one appears.");
+  const al = t.map(x => (d.aliases || []).find(a => "@" + a.name === x.toUpperCase())).filter(Boolean);
+  if ((t.some(mgIsInet) || al.some(a => a.inet)) && !d.gateway_here && !gws.length) h.push("⚠ No mail gateway is on the network map: internet mail waits here until one appears.");
+  if (al.length) h.push(al.map(a => `@${a.name} is an alias: each of its ${a.stations + a.inet} member(s) gets its own copy and receipt.`).join(" "));
   if (t.some(x => !mgIsInet(x) && !/^@/.test(x)) && ($("#mgsubj").value.trim() || mgAtt)) h.push("With a subject or an attachment, a station gets it as mail.");
   $("#mgtohint").textContent = h.join(" ");
 }
@@ -2470,8 +2560,9 @@ function mgSuggest() {
   const box = $("#mgsug"), v = $("#mgto").value, i = Math.max(v.lastIndexOf(","), v.lastIndexOf(";")), cur = v.slice(i + 1).trim().toUpperCase();
   const d = mg.dir, s = [];
   if (cur && !cur.includes("@", 1)) {
-    for (const c of d.calls || []) if (c.startsWith(cur.replace(/^@/, "")) && !cur.startsWith("@")) s.push([c, "a station on the map"]);
-    for (const l of d.labels || []) if (("@" + l.name).startsWith(cur.startsWith("@") ? cur : "@" + cur)) s.push(["@" + l.name, l.group ? "group: every member gets a copy" : "label: the nearest holder"]);
+    for (const c of d.calls || []) if (c.startsWith(cur.replace(/^@/, "")) && !cur.startsWith("@")) s.push([c, (d.multi || {})[c] ? `a call with ${d.multi[c].nodes.length} nodes: to ${d.multi[c].home || "the nearest"}` : "a station on the map"]);
+    for (const a of d.aliases || []) if (("@" + a.name).startsWith(cur.startsWith("@") ? cur : "@" + cur)) s.push(["@" + a.name, `alias of ${a.owner}: ${a.stations} station(s)${a.inet ? ", " + a.inet + " internet" : ""}`]);
+    for (const l of d.labels || []) if (("@" + l.name).startsWith(cur.startsWith("@") ? cur : "@" + cur) && !(d.aliases || []).some(a => a.name === l.name)) s.push(["@" + l.name, l.group ? "group: every member gets a copy" : "label: the nearest holder"]);
   }
   mgSugI = -1;
   if (!s.length || (s.length === 1 && s[0][0] === cur)) { box.style.display = "none"; box.innerHTML = ""; return; }
@@ -2522,8 +2613,14 @@ function mgPreview() {
 function mgPrevShow(d) {
   if (d.tag !== mgPrevTag) return;   // (an older answer)
   const life = s => s >= 86400 ? Math.round(s / 86400) + " days" : Math.round(s / 3600) + " h";
-  $("#mgprev").innerHTML = (d.to || []).map(p => {
-    const who = `<b>${esc(p.to)}</b>${p.kind && p.kind !== "message" ? ` <span class="note">(${esc(p.kind)})</span>` : ""}: `;
+  const one = p => {
+    const who = `<b>${esc(p.to)}</b>${p.kind && p.kind !== "message" ? ` <span class="note">(${esc(p.kind)})</span>` : ""}${p.via && p.via.includes(">") ? ` <span class="note">via ${esc(p.via)}</span>` : ""}: `;
+    if (p.kind === "alias") {
+      const m = p.members || [], ni = m.filter(x => x.member_kind === "inet").length;
+      return `<div class="p ${m.length ? "ok" : "err"}"><b>${esc(p.to)}</b> <span class="note">(alias of ${esc(p.owner)})</span>: ${m.length ? `expands to ${m.length - ni} station(s)${ni ? ` and ${ni} internet address(es)` : ""}, each with its own receipt` : "no member to send to"}</div>` +
+        m.map(x => `<div class="mem">${one(x)}</div>`).join("") + (p.notes || []).map(x => `<div class="p hold mem">${esc(x)}</div>`).join("");
+    }
+    const multi = p.nodes && p.nodes.length ? ` <span class="note">(${esc(p.to)} has ${p.nodes.length} nodes: to ${esc(p.home || "the nearest of them")})</span>` : "";
     if (p.error) return `<div class="p err">${who}${esc(p.error)}</div>`;
     if (p.here) return `<div class="p ok">${who}${esc(p.why)}</div>`;
     if (p.group) return `<div class="p ${p.members && p.members.length ? "ok" : "hold"}">${who}${esc(p.why)}${p.members && p.members.length ? " (" + esc(p.members.join(", ")) + ")" : ""}</div>`;
@@ -2534,8 +2631,9 @@ function mgPrevShow(d) {
       const why = /no holder of @INTERNET/.test(p.why || "") ? "no mail gateway on the network map yet" : p.why || "no route yet";
       return `<div class="p hold">${who}held: ${esc(why)}. It waits here (up to ${life(p.expires_s)}) and goes as soon as a way exists${air}.</div>`;
     }
-    return `<div class="p ok">${who}via ${esc((p.route || []).join(" → ") || p.hop)}${p.eta_s >= 0 ? " · expected in " + bndDur(p.eta_s) : " · no estimate yet"}${p.internet ? " · the internet as a head start" : ""}${air}</div>`;
-  }).join("") + `<div class="p note">The network picks the way, and the route may change on the way; a receipt comes back when it is delivered.</div>`;
+    return `<div class="p ok">${who}via ${esc((p.route || []).join(" → ") || p.hop)}${p.eta_s >= 0 ? " · expected in " + bndDur(p.eta_s) : " · no estimate yet"}${p.internet ? " · the internet as a head start" : ""}${air}${multi}</div>`;
+  };
+  $("#mgprev").innerHTML = (d.to || []).map(one).join("") + `<div class="p note">The network picks the way, and the route may change on the way; a receipt comes back when it is delivered.</div>`;
 }
 $("#mgsend").onclick = () => {
   const to = mgTokens(), text = $("#mgtext").value;
@@ -2965,28 +3063,234 @@ function keysRender() {
   $("#ktab tbody").innerHTML = rows.join("") || `<tr><td colspan="7" class="saved">no station's keys yet: they come by sync from stations that sign</td></tr>`;
   $("#ktab tbody").querySelectorAll("[data-forget]").forEach(b => b.onclick = () => { if (confirm("Forget " + b.dataset.forget + "'s keys? Its next key file is then taken on first use.")) schReq({type: "keys_forget", call: b.dataset.forget}); });
 }
-// node records (docs/md/nodes.md): the table, the labels we offer, a changed key to accept by hand
-let sndNodes = {};
+// ---------------------------------------------------------------- Network: node records and aliases (docs/md/nodes.md)
+// Every station's signed record and every alias, with filters; editing for what this station owns (its labels,
+// services, position in its record, call key and mail home, grants, its aliases). No raw JSON is ever edited here.
+let sndNodes = {}, ntSel = null, alEdit = null, alSugI = -1;
 const ndDate = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : "—";
+const ntIsInet = x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x);
+const ntPos = n => !n.pos ? "—" : (n.pos.grid && /^grid/.test(n.pos.precision || "") ? n.pos.grid : n.pos.lat.toFixed(2) + ", " + n.pos.lon.toFixed(2)) + (n.pos.precision ? ` <span class="ntmem">(${esc(n.pos.precision)})</span>` : "");
+function ntNodes() {
+  const d = sndNodes, f = $("#ntfind").value.trim().toUpperCase(), show = $("#ntshow").value, calls = d.calls || {};
+  const base = n => n.base || n.call.split("-")[0];
+  return (d.nodes || []).filter(n => {
+    if (show === "valid" && n.state !== "valid") return false;
+    if (show === "expired" && n.state === "valid") return false;
+    if (show === "multi" && !calls[base(n)]) return false;
+    if (show === "gw" && !((n.services || []).some(s => /^(MAIL|SPACEWX|RELAY|INTERNET)$/i.test(s)) || (n.labels || []).some(l => /^(INTERNET|SPACEWX|RELAY)$/.test(l.name)))) return false;
+    if (show === "labels" && !(n.labels || []).length) return false;
+    if (show === "mine" && base(n) !== (d.me || "").split("-")[0]) return false;
+    if (!f) return true;
+    return [n.call, base(n), ...(n.labels || []).map(l => "@" + l.name), ...(n.services || [])].some(x => String(x).toUpperCase().includes(f));
+  }).sort((a, b) => base(a).localeCompare(base(b)) || a.call.localeCompare(b.call));
+}
+function ntAliases() {
+  const f = $("#ntfind").value.trim().toUpperCase(), show = $("#ntshow").value, me = sndNodes.operator || sndNodes.me;
+  return ((sndNodes.aliases || {}).list || []).filter(a => {
+    if (show === "valid" && a.state !== "valid") return false;
+    if (show === "expired" && a.state === "valid") return false;
+    if (show === "mine" && a.owner !== me) return false;
+    if (!f) return true;
+    return ["@" + a.name, a.owner, a.desc, ...(a.members || [])].some(x => String(x).toUpperCase().includes(f));
+  });
+}
 function nodesRender() {
   const d = sndNodes, mine = (d.nodes || []).find(n => n.call === d.me) || {};
   if (document.activeElement !== $("#ndlabels")) $("#ndlabels").value = (mine.labels || []).map(l => l.name + (l.group ? " (group)" : "")).join(", ");
-  $("#ndown").textContent = d.key ? "our key " + d.key : "";
-  const ref = d.refused || [];
-  $("#ndwarn").style.display = ref.length ? "" : "none";
-  $("#ndwarn").innerHTML = ref.map(r => `${esc(r.call)}: ${esc(r.why)} (key ${esc(r.key)}, ${ndDate(r.t)}) <button class="btn sm danger" data-ndtrust="${esc(r.call)}">Accept this key</button>`).join("<br>");
-  $("#ndtab tbody").innerHTML = (d.nodes || []).map(n => `<tr class="nd-${esc(n.state)}"><td><b>${esc(n.call)}</b></td><td>${(n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled && !l.proven ? " (no grant)" : "")).join(", ") || "—"}</td>`
-    + `<td>${sndAgo(n.issued)}${n.from ? " via " + esc(n.from) : ""}</td><td>${ndDate(n.expires)}${n.state !== "valid" ? " (" + esc(n.state) + ")" : ""}</td>`
-    + `<td>${(n.links || []).map(l => esc(l.peer) + (l.bps ? " " + Math.round(l.bps) + " bit/s" : "")).join(", ") || "—"}</td><td>${esc(n.trust)} <code>${esc(n.key)}</code></td><td></td></tr>`).join("")
-    || `<tr><td colspan="7" class="saved">no node records yet: they come by sync</td></tr>`;
-  $("#ndwarn").querySelectorAll("[data-ndtrust]").forEach(b => b.onclick = () => { if (confirm("Accept " + b.dataset.ndtrust + "'s new key? Only if you know the station changed its key.")) schReq({type: "node_trust", call: b.dataset.ndtrust}); });
-  sndDraw();
+  const cfg = d.config || {}, fixed = (mine.services || []).filter(s => !(cfg.services || []).includes(s));
+  if (document.activeElement !== $("#ntsvc")) $("#ntsvc").value = (cfg.services || []).join(", ");
+  $("#ntfixed").textContent = fixed.length ? "offered by running services: " + fixed.join(", ") : "";
+  $("#ntsharepos").checked = cfg.share_position !== false;
+  $("#ntposnote").textContent = mine.pos ? `${mine.pos.grid || ""} at the precision the soundings send (${mine.pos.precision || "?"}; Soundings tab)` : "no position (Soundings tab: a typed position, gpsd, and the precision sent)";
+  $("#ndown").textContent = (d.key ? "our key " + d.key : "") + (d.me ? " · node " + d.me + (d.operator && d.operator !== d.me ? " of " + d.operator : "") : "");
+  // the call key and the mail home (one call, several nodes)
+  const base = (d.me || "").split("-")[0], cv = (d.calls || {})[base];
+  $("#ntck").textContent = d.call_key ? `${base}'s call key ${d.call_key}` + (cv ? ` · ${cv.members.length} node(s): ${cv.members.join(", ")}` : "") : "none (one node for this call)";
+  $("#ntckmake").style.display = d.call_key ? "none" : "";
+  $("#ntckexp").style.display = $("#ntckdrop").style.display = d.call_key ? "" : "none";
+  const opts = [""].concat(cv ? cv.members : (d.call_key ? [d.me] : []));
+  if (document.activeElement !== $("#nthome")) {
+    $("#nthome").innerHTML = opts.map(x => `<option value="${esc(x)}"${x === (d.home || "") ? " selected" : ""}>${x ? esc(x) : "none (the nearest node)"}</option>`).join("");
+    $("#nthome").disabled = $("#nthomeset").disabled = !d.call_key;
+  }
+  $("#nthomenote").textContent = !d.call_key ? "for a call with several nodes (make or import the call key first)" : cv ? `now: ${cv.home || "none"}${cv.note ? " (" + cv.note + ")" : ""}` : "";
+  // what waits for a person: a changed key, a call key not taken, an alias of a new owner
+  const ref = d.refused || [], opr = d.op_refused || [], aref = (d.aliases || {}).refused || [];
+  const warn = ref.map(r => `${esc(r.call)}: ${esc(r.why)} (key ${esc(r.key)}, ${ndDate(r.t)}) <button class="btn sm danger" data-ndtrust="${esc(r.call)}">Accept this key</button>`)
+    .concat(opr.map(r => `${esc(r.node)} says it is a node of ${esc(r.call)} under another call key (${esc(r.key)}) <button class="btn sm danger" data-ndtrust="=${esc(r.call)}">Accept this call key</button>`))
+    .concat(aref.map(r => `@${esc(r.name)}: ${esc(r.why)} (${ndDate(r.t)}) <button class="btn sm danger" data-altrust="${esc(r.name)}">Accept ${esc(r.owner)}'s @${esc(r.name)}</button>`));
+  $("#ndwarn").style.display = warn.length ? "" : "none";
+  $("#ndwarn").innerHTML = warn.join("<br>");
+  $("#netbadge").textContent = warn.length ? String(warn.length) : "";
+  $("#ndwarn").querySelectorAll("[data-ndtrust]").forEach(b => b.onclick = () => { if (confirm("Accept " + b.dataset.ndtrust.replace(/^=/, "") + "'s new key? Only if you know the station changed its key.")) ntReq({type: "node_trust", call: b.dataset.ndtrust}); });
+  $("#ndwarn").querySelectorAll("[data-altrust]").forEach(b => b.onclick = () => { if (confirm("Accept the other owner's @" + b.dataset.altrust + "? Only if you know it changed hands.")) ntReq({type: "node_alias_trust", name: b.dataset.altrust}); });
+  // the nodes, grouped by call where a call has several
+  const ns = ntNodes(), calls = d.calls || {}, rows = [];
+  let last = "";
+  for (const n of ns) {
+    const b = n.base || n.call.split("-")[0], multi = calls[b];
+    if (multi && b !== last) rows.push(`<tr class="ntgrp"><td colspan="7">${esc(b)} · ${multi.members.length} nodes · mail home ${esc(multi.home || "none (the nearest)")}</td></tr>`);
+    last = multi ? b : "";
+    const lab = (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled && !l.proven ? " (no grant)" : "")).join(", ") || "—";
+    const tr = n.call === d.me ? "own" : n.trust;
+    rows.push(`<tr class="ntrow nd-${esc(n.state)}${multi ? " ntsub" : ""}${ntSel && ntSel.k === "n" && ntSel.id === n.call ? " on" : ""}" data-node="${esc(n.call)}"><td class="nw"><b>${esc(n.call)}</b>${n.call === d.me ? ' <span class="ntmem">(this station)</span>' : ""}${n.op_proven ? ` <span class="ntmem" title="its record is signed for by ${esc(n.op_call)}'s call key">✓ ${esc(n.op_call)}</span>` : ""}</td>`
+      + `<td>${lab}</td><td class="nw">${ntPos(n)}</td><td>${(n.links || []).length ? (n.links || []).map(l => esc(l.peer)).join(", ") : "—"}</td><td>${esc((n.services || []).join(", ")) || "—"}</td>`
+      + `<td class="nw">${ndDate(n.expires)}${n.state !== "valid" ? " (" + esc(n.state) + ")" : ""}</td><td class="nw">${esc(tr)} <code>${esc(n.key)}</code></td></tr>`);
+  }
+  $("#ndtab tbody").innerHTML = rows.join("") || `<tr><td colspan="7" class="saved">${(d.nodes || []).length ? "nothing matches" : "no node records yet: they come by sync"}</td></tr>`;
+  $("#ntncount").textContent = (d.nodes || []).length ? `${ns.length} of ${(d.nodes || []).length}` : "";
+  const al = ntAliases(), me = d.operator || d.me;
+  $("#altab tbody").innerHTML = al.map(a => {
+    const ex = a.expanded || [], ni = ex.filter(x => x.kind === "inet").length;
+    return `<tr class="ntrow al-${esc(a.state)}${ntSel && ntSel.k === "a" && ntSel.id === a.name ? " on" : ""}" data-alias="${esc(a.name)}"><td class="nw"><b>@${esc(a.name)}</b>${a.owner === me ? ' <span class="ntmem">(ours)</span>' : ""}${(a.label_holders || []).length ? ' <span class="ntmem" title="also claimed as a label: the alias wins at a source that knows it">⚠ also a label</span>' : ""}</td>`
+      + `<td class="nw">${esc(a.owner)}</td><td>${esc((a.members || []).join(", ")) || "—"}${a.desc ? `<div class="ntmem">${esc(a.desc)}</div>` : ""}</td>`
+      + `<td class="nw">${a.state === "valid" ? `${ex.length - ni} station(s)${ni ? `, ${ni} internet` : ""}` : esc(a.state)}</td><td class="nw">${ndDate(a.expires)}</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="saved">${((d.aliases || {}).list || []).length ? "nothing matches" : "no aliases yet: New alias makes one"}</td></tr>`;
+  $("#ntacount").textContent = ((d.aliases || {}).list || []).length ? `${al.length} of ${((d.aliases || {}).list || []).length}` : "";
+  $("#ntsum").textContent = `${(d.nodes || []).length} node(s), ${(d.nodes || []).filter(n => n.state === "valid").length} valid · ${((d.aliases || {}).list || []).filter(a => a.state === "valid").length} alias(es)` + (d.me ? ` · this station ${d.me}` : "");
+  document.querySelectorAll("#ndtab tr[data-node]").forEach(r => r.onclick = () => { ntSel = {k: "n", id: r.dataset.node}; nodesRender(); });
+  document.querySelectorAll("#altab tr[data-alias]").forEach(r => r.onclick = () => { ntSel = {k: "a", id: r.dataset.alias}; nodesRender(); const a = ((sndNodes.aliases || {}).list || []).find(x => x.name === r.dataset.alias); if (a && a.owner === (sndNodes.operator || sndNodes.me) && a.state !== "withdrawn") alOpen(a); else alClose(); });
+  ntDetail();
+  if ($("#p-sound").classList.contains("on")) sndDraw();
+}
+function ntRaw(env, body) {
+  const pretty = t => { try { return JSON.stringify(JSON.parse(t), null, 1); } catch (e) { return t; } };
+  return $("#ntraw").checked ? `<div class="schh">as signed (read only)</div><pre class="ntraw">envelope ${esc(pretty(env))}\nbody ${esc(pretty(body))}</pre>` : "";
+}
+function ntDetail() {
+  const v = $("#ntdetail"), d = sndNodes;
+  if (alEdit) { v.style.display = "none"; return; }
+  v.style.display = "";
+  if (!ntSel) { v.innerHTML = `<div class="mgempty">Pick a node or an alias to see all it says.</div>`; return; }
+  const kv2 = rows => `<div class="mghead">${rows.filter(r => r).map(([k, x]) => `<span class="k">${k}</span><span class="v">${x}</span>`).join("")}</div>`;
+  if (ntSel.k === "n") {
+    const n = (d.nodes || []).find(x => x.call === ntSel.id);
+    if (!n) { v.innerHTML = `<div class="mgempty">No longer on the map.</div>`; return; }
+    const cv = (d.calls || {})[n.base];
+    v.innerHTML = `<div class="mgsubj">${esc(n.call)}</div>` + kv2([
+      ["State", esc(n.state) + (n.call === d.me ? " (this station)" : "")],
+      cv ? ["Call", `${esc(n.base)}: ${cv.members.map(esc).join(", ")} · mail home ${esc(cv.home || "none")}`] : n.op_call ? ["Call", `${esc(n.op_call)} (its call key does not check here)`] : null,
+      ["Position", ntPos(n)], ["Labels", (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled ? (l.proven ? " (granted)" : " (no grant)") : "")).join(", ") || "—"],
+      ["Services", esc((n.services || []).join(", ")) || "—"], ["Storage", n.store >= 0 ? "about 10^" + n.store + " MB free" : "—"],
+      ["Internet", n.reach && (n.reach.direct.length || n.reach.relay || n.reach.via.length) ? esc([...n.reach.direct, n.reach.relay ? "relay " + n.reach.relay : "", ...(n.reach.via || []).map(x => "via " + x)].filter(x => x).join(", ")) : "—"],
+      ["Issued", ndDate(n.issued) + " (sequence " + n.seq + ")"], ["Valid until", ndDate(n.expires)], ["From", esc(n.from || "—")],
+      ["Key", `${esc(n.trust)} <code>${esc(n.key)}</code>`], ["Size", n.bytes + " bytes"]]) +
+      `<div class="schh">Links</div>` + ((n.links || []).map(l => `<div class="ntmem">${esc(l.peer)} · ${esc(l.transport)}${l.channel ? " " + esc(l.channel) + " kHz" : ""}${l.bps ? " · " + Math.round(l.bps) + " B/s" : ""}${l.q >= 0 ? " · " + Math.round(l.q * 100) + "% reliable" : ""}${l.last ? " · last " + ndDate(l.last).slice(0, 10) : ""}</div>`).join("") || `<div class="ntmem">none</div>`) +
+      ntRaw(n.raw_env, n.raw_body);
+  } else {
+    const a = ((d.aliases || {}).list || []).find(x => x.name === ntSel.id);
+    if (!a) { v.innerHTML = `<div class="mgempty">No longer on the map.</div>`; return; }
+    const ex = a.expanded || [];
+    v.innerHTML = `<div class="mgsubj">@${esc(a.name)}</div>` + kv2([
+      ["State", esc(a.state)], ["Owner", esc(a.owner) + (a.node !== a.owner ? " (signed by " + esc(a.node) + ")" : "")], a.desc ? ["About", esc(a.desc)] : null,
+      ["Members", esc((a.members || []).join(", ")) || "—"], ["Valid until", ndDate(a.expires)], ["Since", ndDate(a.first)], ["Size", a.bytes + " bytes"],
+      (a.label_holders || []).length ? ["Note", "also claimed as a label by " + esc(a.label_holders.join(", ")) + ": the alias wins where it is known"] : null]) +
+      (a.state === "valid" ? `<div class="schh">Expands to ${ex.length}</div>` + ex.map(m => `<div class="ntmem">${esc(m.dst)} · ${m.kind === "inet" ? "internet address (by mail through a gateway)" : m.kind === "label" ? "label" : "station"}${m.via.includes(">") ? " · via " + esc(m.via) : ""}</div>`).join("") +
+        (a.notes || []).map(x => `<div class="ntmem st-held">${esc(x)}</div>`).join("") : "") +
+      `<div class="mgbtns"><button class="btn sm" id="ntalmsg">Write to @${esc(a.name)}</button></div>` + ntRaw(a.raw_env, a.raw_body);
+    $("#ntalmsg").onclick = () => { document.querySelector('.tab[data-p="msgs"]').click(); mgCompose({to: "@" + a.name}); };
+  }
+}
+const ntReq = o => { paramReqs.set(nextId, "_quiet"); send(o); };
+function ntResult(d) {
+  const r = d.request || {};
+  $("#ntmsg").style.color = d.ok ? "" : "#ffb3ad";
+  if (!d.ok) { $("#ntmsg").textContent = "⚠ " + (d.error || "refused"); if (alEdit && /^alias/.test(r.op || "")) $("#almsg").textContent = "⚠ " + (d.error || "refused"); return; }
+  const said = {alias_set: "Published: the alias goes out with the next syncs.", alias_delete: "Withdrawn: every station stops using it as the withdrawal arrives.", alias_trust: "Accepted.", home: "Mail home set.",
+    labels: "Labels set: our record says so at once.", services: "Services set.", position: "Saved.", trust: "Key accepted.", grant_add: "Grant added.", controlled: "Saved."}[r.op] || "";
+  if (r.op === "grant") { $("#ntgout").style.display = ""; $("#ntgout").textContent = d.grant || ""; $("#ntmsg").textContent = "The grant: send this text to its holder (it adds it under Grants)."; return; }
+  if (r.op === "callkey") {
+    if (r.action === "export") { $("#ntckbox").style.display = ""; $("#ntcktext").value = d.call_key || ""; $("#ntcknote").textContent = "A SECRET: copy it to the call's other node by a safe path (not over the air), then Close."; $("#ntckok").style.display = "none"; return; }
+    $("#ntckbox").style.display = "none";
+    $("#ntmsg").textContent = {make: "The call key is made: export it to the call's other nodes.", import: "Call key taken: this node says it is one of the call's nodes.", forget: "Call key forgotten."}[r.action] || "";
+    return;
+  }
+  if (said) $("#ntmsg").textContent = said;
+  if (r.op === "alias_set" || r.op === "alias_delete") { alClose(); ntSel = {k: "a", id: String(r.name || "").replace(/^@/, "").toUpperCase()}; }
 }
 $("#ndlabset").onclick = () => {
   const all = $("#ndlabels").value.split(",").map(x => x.trim().replace(/^@/, "")).filter(Boolean);
   const groups = all.filter(x => /\(group\)$/i.test(x)).map(x => x.replace(/\s*\(group\)$/i, "").toUpperCase());
-  schReq({type: "node_labels_set", labels: all.filter(x => !/\(group\)$/i.test(x)).map(x => x.toUpperCase()), groups});
+  ntReq({type: "node_labels_set", labels: all.filter(x => !/\(group\)$/i.test(x)).map(x => x.toUpperCase()), groups});
 };
+$("#ntsvcset").onclick = () => ntReq({type: "node_services", services: $("#ntsvc").value.split(/[,\s]+/).filter(Boolean)});
+$("#ntsharepos").onchange = () => ntReq({type: "node_position", share: $("#ntsharepos").checked});
+$("#nthomeset").onclick = () => ntReq({type: "node_home", home: $("#nthome").value});
+$("#ntckmake").onclick = () => { if (confirm("Make a call key for " + (sndNodes.me || "").split("-")[0] + "?\n\nDo this on the call's first node only; its other nodes import the same key. Each node needs its own SSID or name (N0GQ-2, N0GQ-HOME).")) ntReq({type: "node_callkey", action: "make"}); };
+$("#ntckimp").onclick = () => { $("#ntckbox").style.display = ""; $("#ntcktext").value = ""; $("#ntckok").style.display = ""; $("#ntcknote").textContent = ""; $("#ntcktext").focus(); };
+$("#ntckok").onclick = () => ntReq({type: "node_callkey", action: "import", key: $("#ntcktext").value});
+$("#ntckclose").onclick = () => { $("#ntckbox").style.display = "none"; $("#ntcktext").value = ""; };
+$("#ntckexp").onclick = () => { if (confirm("Show the call key?\n\nIt is a secret: anyone who has it can make a node that counts as your call. Copy it only to your own nodes, never over the air.")) ntReq({type: "node_callkey", action: "export", confirm: true}); };
+$("#ntckdrop").onclick = () => { if (confirm("Forget the call key on this node? Its next record no longer says it is one of the call's nodes (the file is kept as call.key.old).")) ntReq({type: "node_callkey", action: "forget", confirm: true}); };
+$("#ntgmake").onclick = () => ntReq({type: "node_grant", label: $("#ntglabel").value.trim(), call: $("#ntgcall").value.trim(), days: +$("#ntgdays").value || 365, group: $("#ntggroup").checked});
+$("#ntgaddb").onclick = () => ntReq({type: "node_grant_add", grant: $("#ntgadd").value.trim()});
+for (const id of ["#ntfind", "#ntshow", "#ntraw"]) $(id).addEventListener(id === "#ntfind" ? "input" : "change", nodesRender);
+$("#sndnetlink").onclick = e => { e.preventDefault(); document.querySelector('.tab[data-p="net"]').click(); };
+// ---- the alias editor (our own aliases)
+function alOpen(a) {
+  alEdit = {name: a ? a.name : "", members: a ? [...(a.members || [])] : [], desc: a ? a.desc || "" : "", existing: !!a};
+  $("#aled").style.display = ""; $("#ntdetail").style.display = "none";
+  $("#aledh").textContent = a ? "Alias @" + a.name + " (ours)" : "New alias";
+  $("#alname").value = a ? "@" + a.name : ""; $("#alname").disabled = !!a; $("#aldesc").value = alEdit.desc; $("#aladd").value = ""; $("#almsg").textContent = "";
+  $("#aldel").style.display = a ? "" : "none";
+  alMembers();
+  (a ? $("#aladd") : $("#alname")).focus();
+}
+function alClose() { alEdit = null; $("#aled").style.display = "none"; ntDetail(); }
+function alMembers() {
+  const m = alEdit.members;
+  $("#almem").innerHTML = m.map((x, i) => `<span class="alchip ${ntIsInet(x) ? "inet" : /^@/.test(x) ? "label" : ""}" title="${ntIsInet(x) ? "an internet address: reached by mail through a gateway; visible to every station" : /^@/.test(x) ? "a label or another alias" : "a station"}">${esc(x)}<button data-i="${i}" aria-label="remove ${esc(x)}">✕</button></span>`).join("") || `<span class="ntmem">no members yet</span>`;
+  $("#almem").querySelectorAll("button[data-i]").forEach(b => b.onclick = () => { alEdit.members.splice(+b.dataset.i, 1); alMembers(); });
+  $("#alpriv").style.display = m.some(ntIsInet) ? "" : "none";
+}
+function alAdd(x) {
+  x = x.trim().replace(/[,;]+$/, "");
+  if (!x) return;
+  const v = ntIsInet(x) ? x : x.toUpperCase();
+  if (!ntIsInet(v) && !/^@?[A-Z0-9][A-Z0-9\/_-]*$/.test(v)) { $("#almsg").textContent = x + " is not a call sign, an @label or an internet address"; return; }
+  if (!alEdit.members.includes(v)) alEdit.members.push(v);
+  $("#aladd").value = ""; $("#alsug").style.display = "none"; $("#almsg").textContent = ntIsInet(v) ? "An internet address: it will be visible to every station on the map." : "";
+  alMembers();
+}
+function alSuggest() {
+  const box = $("#alsug"), cur = $("#aladd").value.trim().toUpperCase(), d = sndNodes, s = [];
+  if (cur && !cur.includes("@", 1)) {
+    const c0 = cur.replace(/^@/, "");
+    if (!cur.startsWith("@")) {
+      for (const n of d.nodes || []) if (n.call.startsWith(c0) && n.state === "valid") s.push([n.call, n.call === d.me ? "this station" : "a station on the map"]);
+      for (const b of Object.keys(d.calls || {})) if (b.startsWith(c0) && !(d.nodes || []).some(n => n.call === b)) s.push([b, "a call with several nodes (its mail home)"]);
+    }
+    for (const l of Object.keys(d.labels || {})) if (("@" + l).startsWith("@" + c0) && l !== "INTERNET") s.push(["@" + l, d.labels[l].group ? "group: every member" : "label: the nearest holder"]);
+    for (const a of (d.aliases || {}).list || []) if (a.state === "valid" && ("@" + a.name).startsWith("@" + c0) && (!alEdit || a.name !== alEdit.name)) s.push(["@" + a.name, "alias of " + a.owner]);
+  }
+  alSugI = -1;
+  if (!s.length) { box.style.display = "none"; box.innerHTML = ""; return; }
+  box.innerHTML = s.slice(0, 10).map(([x, h]) => `<div class="s" role="option" data-v="${esc(x)}"><span>${esc(x)}</span><span class="h">${esc(h)}</span></div>`).join("");
+  box.style.display = "block";
+  box.querySelectorAll(".s").forEach(e => e.onmousedown = ev => { ev.preventDefault(); alAdd(e.dataset.v); });
+}
+$("#aladd").addEventListener("input", alSuggest);
+$("#aladd").addEventListener("blur", () => setTimeout(() => { $("#alsug").style.display = "none"; }, 150));
+$("#aladd").addEventListener("keydown", e => {
+  const items = [...$("#alsug").querySelectorAll(".s")], open = items.length && $("#alsug").style.display !== "none";
+  if (open && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); alSugI = (alSugI + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length; items.forEach((x, k) => x.classList.toggle("on", k === alSugI)); }
+  else if (e.key === "Enter" || e.key === "," || e.key === ";") { e.preventDefault(); alAdd(open && alSugI >= 0 ? items[alSugI].dataset.v : $("#aladd").value); }
+  else if (e.key === "Escape") $("#alsug").style.display = "none";
+});
+$("#alnew").onclick = () => { ntSel = null; alOpen(null); nodesRender(); };
+$("#alcancel").onclick = alClose;
+$("#alsave").onclick = () => {
+  if ($("#aladd").value.trim()) alAdd($("#aladd").value);
+  const name = ($("#alname").value || "").trim().replace(/^@/, "").toUpperCase();
+  if (!/^[A-Z0-9_-]{1,32}$/.test(name)) { $("#almsg").textContent = "A name: 1-32 letters, digits, - or _"; $("#alname").focus(); return; }
+  if (!alEdit.members.length) { $("#almsg").textContent = "Add at least one member."; $("#aladd").focus(); return; }
+  const inet = alEdit.members.filter(ntIsInet);
+  if (inet.length && !confirm(`Publish @${name} with ${inet.length} internet address(es)?\n\n${inet.join("\n")}\n\nAliases travel with the network map: every station on it can read these addresses.`)) return;
+  $("#almsg").textContent = "publishing…";
+  ntReq({type: "node_alias_set", name, members: alEdit.members, desc: $("#aldesc").value.trim()});
+};
+$("#aldel").onclick = () => { if (alEdit && confirm("Withdraw @" + alEdit.name + "? Every station stops using it as the withdrawal reaches it; the name is free again after its validity runs out.")) ntReq({type: "node_alias_delete", name: alEdit.name}); };
+const netReq = () => { quiet({type: "node_list"}); };
 $("#ksign").onchange = () => schReq({type: "keys_sign", on: $("#ksign").checked});
 
 // ---------------------------------------------------------------- about, login (--ws-auth)

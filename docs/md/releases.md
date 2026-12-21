@@ -13,6 +13,19 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   Zoomed in, the map shows towns (more the closer you zoom) and, for North America and Europe, major highways
   (`www/map-detail.js`, 196 KB, loaded on first zoom; the **towns** box turns them off).
 
+- **Aliases ([nodes.md](nodes.md#aliases-distribution-lists)).** A distribution list owned by the station that
+  made it: call signs, `@labels`, other `@aliases` and internet addresses. Each alias is its own small signed file
+  that floods with the node records (summary first); only its owner changes it, first claim wins. Mail or a
+  message to `@NETS` is expanded at the source into one bundle per station plus one mail to `@INTERNET` for every
+  internet address, each with its own receipt; the Messages tab shows each member's status, suggests aliases in To
+  and shows what one expands to, with routes, before sending.
+- **One call, several nodes ([nodes.md](nodes.md#one-call-several-nodes)).** `N0GQ`, `N0GQ-2`, `N0GQ-HOME` each with
+  their own node key, proven to be one operator by a call key that signs each node's key. Mail to `N0GQ-2` goes
+  to that node; mail to the bare call to the call's mail home (else the nearest of its nodes); a receipt from
+  any of them counts; gateways treat them as the call.
+- **The Network tab ([gui.md](gui.md#network-tab)).** Every node and alias on the map with filters, details and
+  the signed JSON (read only); edit this station's labels, services, position sharing, call key, mail home,
+  grants and aliases. The Nodes table moved here from the Soundings tab.
 - **The Messages tab ([gui.md](gui.md#messages-tab)).** Messages and mail in one place: write to a call sign, an
   `@label` (suggested from the network map) or an internet address (mail through the nearest gateway), pick
   routine / priority / emergency / bulk, attach a file; the route and expected delivery (or why it would wait, the

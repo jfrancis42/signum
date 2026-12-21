@@ -93,7 +93,9 @@ weather; the bulletin is there for the operator and for scripts (the API and the
   at the gateway for its record (checked every pass until the bundle expires); unsigned mail is refused ("not
   signed"), and a bad signature is refused ("signature failed"), the station it claims to be from told by a
   failed receipt;
-- the operator allows it: `allow` (a list of calls) or `allow_any_known: true`.
+- the operator allows it: `allow` (a list of calls) or `allow_any_known: true`. A node of a call with several
+  nodes ([nodes.md](nodes.md#one-call-several-nodes)) counts as its call when its call key checks: `allow: ["N0GQ"]`
+  covers `N0GQ-2`, and its mail goes out `From:` the call (`N0GQ+signum@...`), so replies reach the call's mail home.
 
 The sender's bundle shows `delivered (verified)` when the receipt comes back signed by the gateway (a holder of
 `@INTERNET` on the map).

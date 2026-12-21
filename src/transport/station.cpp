@@ -383,7 +383,7 @@ bool Station::request(const std::string &type, const jsonm::Value &v, std::strin
 			if (b.kind != "PUBLIC KEY") continue;
 			const std::string call = upper(b.name.empty() ? v.str("call") : b.name);
 			if (!sc::valid_call(call)) { msg += "a key block with no call sign; "; continue; }
-			const sc::Peer *p = ks_->peer(call);
+			const sc::Peer *p = ks_->peer_exact(call);   // (N0GQ-2's own key beside N0GQ's: another node of the call)
 			if (p && p->pub != b.key) { msg += call + ": a different key is stored (" + sc::fingerprint(p->pub) + "): not replaced; "; continue; }
 			if (p) { msg += call + ": already stored; "; continue; }
 			const std::string e = ks_->add_peer(call, b.key, false);

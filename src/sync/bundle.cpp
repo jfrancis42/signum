@@ -517,6 +517,7 @@ void bundle_attach_keys(Bundles &b, Nodes &n)
 {
 	b.sign_key = [&n](ed25519::Seed &s, ed25519::Pub &p) { return n.bundle_key(s, p); };
 	b.signer = [&n](const std::string &call) { return n.signer(call); };
+	b.call_view = [&n](const std::string &call) { return n.call_view(call); };   // (one call, several nodes)
 }
 
 std::string bundle_encode(const Bundle &b)
@@ -773,6 +774,10 @@ void Bundles::add_fixed()
 
 bool Bundles::for_me(const std::string &d) const
 {
+	if (call_view && !d.empty() && d[0] != '@' && d.find('-') == std::string::npos) {
+		const CallView cv = call_view(d);   // the bare call of a call with several nodes: its mail home's, or any of its nodes'
+		if (!cv.members.empty()) return cv.home.empty() ? std::find(cv.members.begin(), cv.members.end(), me) != cv.members.end() : cv.home == me;
+	}
 	if (d == me) return true;
 	return !d.empty() && d[0] == '@' && (labels.count(d.substr(1)) > 0 || groups.count(d.substr(1)) > 0);
 }
@@ -1662,6 +1667,10 @@ void Bundles::on_receipt(const Bundle &b)
 	auto from_dest = [&](const BundleRec &r) {
 		const std::string d = r.h.dest();
 		if (b.h.src == d) return true;
+		if (call_view && !d.empty() && d[0] != '@') {   // a node of the call (one call, several nodes)
+			const CallView cv = call_view(d);
+			if (std::find(cv.members.begin(), cv.members.end(), b.h.src) != cv.members.end()) return true;
+		}
 		if (d.empty() || d[0] != '@' || !label_view) return false;
 		const LabelView lv = label_view(d.substr(1));
 		return std::find(lv.holders.begin(), lv.holders.end(), b.h.src) != lv.holders.end();

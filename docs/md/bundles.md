@@ -184,13 +184,31 @@ A newer bundle with the same supersede key, source and destination (a `to/` file
 in a `.signum-dest` folder) replaces an older one still queued; one already handed on is left to the
 destination, which delivers only the newest.
 
-**Labels.** A station holds the labels in `labels` (anycast) and `groups` (Sync tab, the Soundings tab's Nodes,
+**Labels.** A station holds the labels in `labels` (anycast) and `groups` (Sync tab, the Network tab,
 `bundle_labels` or `node_labels_set`); a bundle for one of them is delivered here, and the station's node record
 says it holds them. Elsewhere an **anycast** label goes to the holder with the earliest expected delivery
 ([routing](routing.md#the-next-hop); `Bundles::anycast_fn` is the hook for another policy), else by a static
 route for the label or `"*"`. A **group** label is expanded at the source into one copy per member (the parent bundle shows
 `N member(s): delivered, on the way`; a member joining before expiry gets a copy too), and a member takes it
 once. Who may hold a **controlled** label (a signed grant) is in [nodes.md](nodes.md#labels).
+
+### Aliases expanded at the source
+
+An [alias](nodes.md#aliases-distribution-lists) (`@NETS`) is expanded by the sending station when the message or
+mail is written (`msg_send`), not on the way: relays never see the list. The expansion, recursive, gives station
+destinations and internet addresses. The station sends:
+
+- **one bundle per station**, addressed to its call. A member that is a call with several nodes goes to that call's
+  mail home ([nodes.md](nodes.md#one-call-several-nodes)); an anycast label member stays one `@label` bundle;
+- **one mail bundle to `@INTERNET`** carrying every internet address of the expansion, not one per address. The
+  body is the big part of a mail and would be repeated per address; a gateway's receipt then covers them all (the
+  gateway hands the one mail to its SMTP server with each address as a recipient).
+
+Each bundle asks for its own receipt. The sent item keeps a `members` list (`to`, `kind`, `via`: the alias path
+that led there, `id`: the bundle) so the Messages tab shows each member delivered, on its way or held. With a
+subject or an attachment the station members get it as mail, otherwise as a message; either way the internet
+members get mail. A member that is the sender is left out. A receipt for a bare call with several nodes is
+accepted from any node of that call.
 
 ## Signatures
 

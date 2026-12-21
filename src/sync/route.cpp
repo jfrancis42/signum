@@ -659,6 +659,12 @@ Bundles::HopChoice Routing::choose(const BundleHeader &h, const std::vector<std:
 		}
 		for (const std::string &x : lv.holders) if (std::find(path.begin(), path.end(), x) == path.end()) targets.push_back(x);
 		if (targets.empty()) { c.why = "no holder of " + dst + " known yet"; return c; }
+	} else if (const CallView cv = n.call_view(dst); !cv.members.empty()) {
+		// a call with several nodes: its mail home, else the nearest of its nodes (docs/md/nodes.md)
+		if (!cv.home.empty()) targets.push_back(cv.home);
+		else for (const std::string &x : cv.members) if (std::find(path.begin(), path.end(), x) == path.end()) targets.push_back(x);
+		if (targets.empty()) { c.why = "no node of " + dst + " to go to"; return c; }
+		label = "";
 	} else {
 		const std::string st = n.state(dst);
 		if (st == "expired" || st == "revoked") { c.why = dst + "'s node record has " + (st == "expired" ? "expired" : "been revoked") + ": off the map"; return c; }

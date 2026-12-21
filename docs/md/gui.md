@@ -519,17 +519,19 @@ transport or a next hop here.
 
 | Field | |
 |---|---|
-| **To** | a call sign, an `@label`, or an internet address (`Bob <bob@example.org>`). Several: a comma between. As you type, the stations and labels on the network map are suggested (Up/Down, Enter or Tab picks one). An internet address goes as mail through the nearest mail gateway (`@INTERNET`, [gateways.md](gateways.md#mail---gw-mail-file)); the line under the field names the gateways on the map, and warns when there is none (the mail then waits at this station until one appears) |
+| **To** | a call sign, an `@label`, or an internet address (`Bob <bob@example.org>`). Several: a comma between. As you type, the stations and labels on the network map are suggested (Up/Down, Enter or Tab picks one). An internet address goes as mail through the nearest mail gateway (`@INTERNET`, [gateways.md](gateways.md#mail---gw-mail-file)); the line under the field names the gateways on the map, and warns when there is none (the mail then waits at this station until one appears). An `@alias` ([nodes.md](nodes.md#aliases-distribution-lists)) is suggested with its owner and how many stations and internet addresses it holds; a call with several nodes with the node its mail goes to |
 | **Subject** | optional for a station. With a subject (or an attachment) a station gets it as mail (a `.eml` file), without one as a plain message (fewer bytes on the air). An `@label` always gets a plain message, the subject as its first line |
 | **Text** | the message |
 | **Priority** | routine (the default), priority, emergency (goes before everything else), bulk (after everything else; the only class that may take the internet as a head start where a radio path exists too). The [classes](bundles.md#how-it-works) 4, 3, 0 and 5 |
 | **Attach** | one file, up to 600 KB (bigger: a sync folder's `to/CALL/`, [bundles.md](bundles.md#sending-something)). To a station or an internet address it travels inside the mail; to an `@label` as a file bundle beside the message |
-| **Route** | the router's answer before you send, per recipient: the way (`via TESTB rf-ip → TESTG rf-ip`) and the expected delivery time; with an attachment the airtime toward the next hop and the parts it is split into; or why it would wait (*held: no route to N0XYZ yet*, *no mail gateway on the map yet*: it is kept and goes as soon as a way exists, until its lifetime ends), or a refusal (more airtime than the daily budget, [sync.md](sync.md#what-is-sent-and-what-is-not)) |
+| **Route** | the router's answer before you send, per recipient: the way (`via TESTB rf-ip → TESTG rf-ip`) and the expected delivery time; with an attachment the airtime toward the next hop and the parts it is split into; or why it would wait (*held: no route to N0XYZ yet*, *no mail gateway on the map yet*: it is kept and goes as soon as a way exists, until its lifetime ends), or a refusal (more airtime than the daily budget, [sync.md](sync.md#what-is-sent-and-what-is-not)). An alias is shown expanded: each member with what it is (station, internet address by mail, through which nested alias) and its own route and expected time, and notes for loops or members dropped |
 
 **Sent.** Each message with its status, live: *queued* (goes with the next sync with the next station), *on its
 way via TESTB* (with the expected time), *held* (and why), *delivered at 2026-12-21 14:02Z (verified)* (the
 receipt came back, signed by the destination: [signatures](bundles.md#signatures)), *expired, not delivered*,
-*failed* (and why). A message for several recipients, or a file in several parts, shows each. **Cancel**
+*failed* (and why). A message for several recipients, or a file in several parts, shows each. Mail to an alias
+lists **each member** with its own status (*TESTC: delivered ... (verified)*, *bob@example.org (internet, by
+mail): on its way*). **Cancel**
 withdraws what is still on its way (a copy already handed to the next station cannot be called back, and may
 still be delivered); **Send again** sends a failed or expired message again as a new one (with an attachment:
 write it again and attach the file, which is not kept here).
@@ -548,6 +550,34 @@ The list is the station's, not the browser's: every page open on the station see
 included. It is kept in `.hf-sync/bundles/messages.json` under the sync folder; the messages themselves are in
 `inbox/<SENDER>/` (`msg-...txt`, `mail-...eml`, files under their names). WebSocket requests: `msg_list`,
 `msg_send`, `msg_preview`, `msg_read`, `msg_cancel`, `msg_resend`, `msg_delete` ([src/web/README.md](../../src/web/README.md)).
+
+## Network tab
+
+The network map as a table: every station's signed [node record](nodes.md) and every
+[alias](nodes.md#aliases-distribution-lists), and the settings for what this station owns. Nothing here is
+edited as JSON. It works with no internet: everything comes from the records that sync brought.
+
+- **Find** filters both tables by call, label, service, alias or member; **show** picks every node, valid only,
+  expired or revoked, calls with several nodes, gateways and relays, nodes with labels, or this station's call.
+- **Nodes**: node name (with *✓ N0GQ* when its call key checks), labels, position (at the precision it was sent),
+  links, services, valid until (and expired or revoked), trust and key fingerprint. A call with several nodes gets
+  a heading line (*N0GQ · 2 nodes · mail home N0GQ-2*) with its nodes under it. A click shows everything the
+  record says, links with speed and reliability included.
+- **Aliases**: name, owner, members, what it expands to (*2 station(s), 1 internet*) and valid until. A click
+  shows the full expansion and any notes, and **Write to @NAME** opens the Messages tab.
+- **raw JSON**: the selected record or alias as signed (envelope and body), read only.
+- **New alias**, or a click on one of ours, opens the editor: the name, what it is for, and the members as chips.
+  The member field suggests calls, `@labels` and `@aliases` from the map; Enter adds what is typed (an internet
+  address too). Adding an internet address shows a warning that every station on the map can read it, and
+  Publish asks again. **Withdraw** retires the alias. Another owner's alias opens read only.
+- **This station**: our **labels** (`HQ, ALL-NM (group)`), **services**, whether our record carries the
+  **position**, the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
+  home** for a call with several nodes, and **grants** (make one as a label's authority; add one we were given).
+- A warning line, with the tab's badge counting it, lists what waits for a person: a changed node key
+  (**Accept this key**), a node under another call key (**Accept this call key**), an alias defined by someone
+  other than the owner pinned here (**Accept**).
+
+At phone width the details and the editor go under the tables.
 
 ## Logins
 

@@ -62,6 +62,12 @@ std::string MsgBox::Out::json(const std::function<std::string(const std::string 
 	std::string j = "{\"sid\":" + q(sid) + ",\"kind\":" + q(kind) + ",\"to\":" + arr(to) + ",\"subject\":" + q(subject) + ",\"text\":" + q(text) +
 	                ",\"attach\":" + q(attach) + ",\"attach_size\":" + std::to_string((long long)attach_size) + ",\"in_reply_to\":" + q(in_reply_to) +
 	                ",\"prio\":" + std::to_string(prio) + ",\"t\":" + num(t) + ",\"ids\":" + arr(ids) + ",\"resent_as\":" + q(resent_as) + ",\"net\":" + q(net);
+	if (!members.empty()) {
+		j += ",\"members\":[";
+		for (size_t i = 0; i < members.size(); i++)
+			j += (i ? "," : "") + std::string("{\"to\":") + q(members[i].to) + ",\"kind\":" + q(members[i].kind) + ",\"via\":" + q(members[i].via) + ",\"id\":" + q(members[i].id) + "}";
+		j += "]";
+	}
 	if (rec) {
 		j += ",\"recs\":[";
 		bool f = true;
@@ -127,6 +133,8 @@ void MsgBox::load()
 			o.ids = strs(x.get("ids"));
 			o.resent_as = x.str("resent_as");
 			o.net = x.str("net");
+			if (const jsonm::Value *m = x.get("members"); m && m->kind == jsonm::Value::ARR)
+				for (const jsonm::Value &e : m->a) o.members.push_back(Out::Member{e.str("to"), e.str("kind"), e.str("via"), e.str("id")});
 			out_.push_back(o);
 		}
 }

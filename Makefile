@@ -24,7 +24,12 @@ sysconfdir ?= $(prefix)/etc
 mandir     ?= $(datadir)/man
 VERSION  := $(shell cat VERSION 2>/dev/null || echo dev)
 INC      := -Isrc -Isrc/modem -Isrc/radio -Isrc/util
-DEFS     := -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO) $(if $(filter yes,$(PQC)),-DSIGNUM_PQC)
+# Software updates (docs/md/updates.md): make UPDATES_TEST=yes builds a TEST build that takes --updates-pubkey (a test
+# trust root). Never for a release: a normal build verifies only against the key compiled in (src/sync/release_key.hpp).
+UPDATES_TEST ?= no
+UPD_DEFS := $(if $(filter yes,$(UPDATES_TEST)),-DSIGNUM_UPDATES_TEST)
+
+DEFS     := -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO) $(if $(filter yes,$(PQC)),-DSIGNUM_PQC) $(UPD_DEFS)
 # The front ends (src/web/, the front-end side's): every .cpp there, else the stub.
 WEB      := $(wildcard src/web/*.cpp)
 FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)
@@ -50,7 +55,12 @@ define setcap
 	else echo "note: for real-time priority run: sudo setcap $(CAPS) $(1)  (or: make rt)"; fi
 endef
 
-all: build/signum caps
+all: build/signum build/signum-release-sign caps
+
+# the release key's tool (docs/md/updates.md): signs releases (offline), verifies them (the root install helper uses it)
+build/signum-release-sign: tools/signum-release-sign.cpp src/sync/release.cpp src/sync/release.hpp src/sync/release_key.hpp src/sync/ed25519.cpp src/sync/ed25519.hpp build/obj/app.flags
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(INC) -DSIGNUM_VERSION='"$(VERSION)"' $(UPD_DEFS) tools/signum-release-sign.cpp src/sync/release.cpp src/sync/ed25519.cpp $(LDFLAGS) -o $@ -lcrypto
 
 # The capabilities, whenever the binary lacks them (a fresh link clears them)
 caps: build/signum
@@ -131,7 +141,7 @@ build/hfsim-bridge: tools/hfsim-bridge.cpp $(HFSIM_HDRS)
 clean:
 	rm -rf build
 
-install: build/signum
+install: build/signum build/signum-release-sign
 	install -d $(DESTDIR)$(bindir) $(DESTDIR)$(datadir)/signum/www $(DESTDIR)$(datadir)/signum/tui \
 	  $(DESTDIR)$(datadir)/signum/examples $(DESTDIR)$(sysconfdir)/signum $(DESTDIR)$(mandir)/man1 \
 	  $(DESTDIR)$(datadir)/doc/signum/docs/md $(DESTDIR)$(datadir)/doc/signum/docs/images
@@ -142,6 +152,9 @@ install: build/signum
 	install -m 755 dist/signum-snmp-extend $(DESTDIR)$(bindir)/signum-snmp-extend
 	install -m 755 dist/signum-pad-watch $(DESTDIR)$(bindir)/signum-pad-watch
 	install -m 755 signum-training $(DESTDIR)$(bindir)/signum-training
+	install -m 755 build/signum-release-sign $(DESTDIR)$(bindir)/signum-release-sign
+	sed 's|@BINDIR@|$(bindir)|' dist/signum-update-install > $(DESTDIR)$(datadir)/signum/signum-update-install && chmod 755 $(DESTDIR)$(datadir)/signum/signum-update-install
+	sed 's|@DATADIR@|$(datadir)/signum|' dist/signum-updates.sudoers > $(DESTDIR)$(datadir)/signum/examples/signum-updates.sudoers
 	cp -R www/. $(DESTDIR)$(datadir)/signum/www/
 	install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
 	install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf
@@ -155,7 +168,7 @@ install: build/signum
 	install -m 644 docs/images/*.png $(DESTDIR)$(datadir)/doc/signum/docs/images/
 
 uninstall:
-	rm -f $(DESTDIR)$(bindir)/signum $(DESTDIR)$(bindir)/signum-start $(DESTDIR)$(bindir)/signum-loopback $(DESTDIR)$(bindir)/signum-gps-time-setup $(DESTDIR)$(bindir)/signum-snmp-extend $(DESTDIR)$(bindir)/signum-training
+	rm -f $(DESTDIR)$(bindir)/signum $(DESTDIR)$(bindir)/signum-start $(DESTDIR)$(bindir)/signum-loopback $(DESTDIR)$(bindir)/signum-gps-time-setup $(DESTDIR)$(bindir)/signum-snmp-extend $(DESTDIR)$(bindir)/signum-training $(DESTDIR)$(bindir)/signum-release-sign
 	rm -rf $(DESTDIR)$(datadir)/signum $(DESTDIR)$(datadir)/doc/signum
 	rm -f $(DESTDIR)$(sysconfdir)/signum/calibration.conf $(DESTDIR)$(mandir)/man1/signum.1
 	-rmdir $(DESTDIR)$(sysconfdir)/signum $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir) 2>/dev/null

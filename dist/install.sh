@@ -13,7 +13,7 @@ prefix=${1:-/usr/local}
 if [ "$prefix" = /usr ]; then etc=/etc; else etc=$prefix/etc; fi
 
 if [ $un = yes ]; then
-	rm -f "$prefix/bin/signum" "$prefix/bin/signum-start" "$prefix/bin/signum-loopback" "$prefix/bin/signum-gps-time-setup" "$prefix/bin/signum-training" "$prefix/share/man/man1/signum.1.gz"
+	rm -f "$prefix/bin/signum" "$prefix/bin/signum-start" "$prefix/bin/signum-loopback" "$prefix/bin/signum-gps-time-setup" "$prefix/bin/signum-training" "$prefix/bin/signum-release-sign" "$prefix/share/man/man1/signum.1.gz"
 	rm -rf "$prefix/share/signum" "$prefix/share/doc/signum"
 	rm -f "$etc/signum/calibration.conf"; rmdir "$etc/signum" 2>/dev/null || true
 	echo "Signum removed from $prefix"
@@ -23,6 +23,7 @@ fi
 mkdir -p "$prefix/bin" "$prefix/share/man/man1" "$prefix/share/doc" "$etc/signum"
 install -m 755 "$here/usr/bin/signum" "$prefix/bin/signum"
 [ -e "$here/usr/bin/signum-training" ] && install -m 755 "$here/usr/bin/signum-training" "$prefix/bin/signum-training"
+[ -e "$here/usr/bin/signum-release-sign" ] && install -m 755 "$here/usr/bin/signum-release-sign" "$prefix/bin/signum-release-sign"
 for s in signum-start signum-loopback signum-gps-time-setup; do
 	sed "s|^datadir=/usr/share/signum|datadir=$prefix/share/signum|" "$here/usr/bin/$s" > "$prefix/bin/$s"
 	chmod 755 "$prefix/bin/$s"
@@ -31,6 +32,10 @@ rm -rf "$prefix/share/signum" "$prefix/share/doc/signum"
 cp -R "$here/usr/share/signum" "$prefix/share/signum"
 cp -R "$here/usr/share/doc/signum" "$prefix/share/doc/signum"
 sed -i "s|/usr/bin/signum|$prefix/bin/signum|; s|/usr/share/signum|$prefix/share/signum|" "$prefix/share/signum/examples/"*.service
+# the software-update helper and its sudoers example (docs/md/updates.md) name this prefix's paths
+for f in "$prefix/share/signum/signum-update-install" "$prefix/share/signum/examples/signum-updates.sudoers"; do
+	if [ -e "$f" ]; then sed -i "s|/usr/bin/signum|$prefix/bin/signum|g; s|/usr/share/signum|$prefix/share/signum|g" "$f"; fi
+done
 install -m 644 "$here/usr/share/man/man1/signum.1.gz" "$prefix/share/man/man1/signum.1.gz"
 [ -e "$etc/signum/calibration.conf" ] || install -m 644 "$here/etc/signum/calibration.conf" "$etc/signum/calibration.conf"
 

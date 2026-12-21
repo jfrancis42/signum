@@ -80,6 +80,11 @@ jobs:
   release:
     needs: install-test
     runs-on: ubuntu-24.04
+    # Signed software updates (docs/md/updates.md): only when the owner has put the release key in the repository's
+    # secrets (not recommended: sign offline and upload the .sgu by hand). Without the secret every step below that
+    # uses it is skipped and the release is exactly as before.
+    env:
+      SIGNUM_RELEASE_KEY: ${{ secrets.SIGNUM_RELEASE_KEY }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -99,3 +104,23 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --title "Signum ${GITHUB_REF_NAME#v}" --notes "Signum ${GITHUB_REF_NAME#v}" \
               $(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
           gh release upload "$GITHUB_REF_NAME" files/* --clobber
+      - uses: actions/checkout@v4
+        if: env.SIGNUM_RELEASE_KEY != ''
+        with:
+          path: src
+      - name: Sign the release for network updates
+        if: env.SIGNUM_RELEASE_KEY != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ make libssl-dev
+          make -C src build/signum-release-sign
+          umask 077
+          printf '%s\n' "$SIGNUM_RELEASE_KEY" > "$RUNNER_TEMP/release.key"
+          v=${GITHUB_REF_NAME#v}
+          src/build/signum-release-sign manifest --version "$v" --notes "Signum $v" files/*.deb files/*.tar.gz > "$RUNNER_TEMP/manifest.json"
+          src/build/signum-release-sign sign "$RUNNER_TEMP/manifest.json" --key "$RUNNER_TEMP/release.key" -o "files/signum-$v.sgu"
+          rm -f "$RUNNER_TEMP/release.key"
+          src/build/signum-release-sign verify "files/signum-$v.sgu" $(for f in files/*.deb files/*.tar.gz; do echo --artifact "$f"; done)
+          gh release upload "$GITHUB_REF_NAME" "files/signum-$v.sgu" --clobber

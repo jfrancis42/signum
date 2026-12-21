@@ -1558,6 +1558,23 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " (" + b.h.src + " to " + b.h.dest() + ") from " + peer + " not forwarded: " + last_why_) + "}");
 		return;
 	}
+	if (auto tc = transit_check.find(b.h.type); tc != transit_check.end() && tc->second) {
+		const std::string why = tc->second(b);
+		if (!why.empty()) {   // (no receipt: these types ask for none)
+			gone();
+			seen_.erase(id);   // (a refused id is not remembered as taken)
+			BundleRec r;
+			r.h = b.h;
+			r.role = "transit";
+			r.updated = now_;
+			r.sig = b.trust;
+			r.sig_why = last_why_;
+			idx_[id] = r;
+			set_status(idx_[id], "failed", "dropped here, not forwarded: " + why + " (from " + peer + ")");
+			if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " (" + b.h.type + ", " + b.h.src + " to " + b.h.dest() + ") from " + peer + " not forwarded: " + why) + "}");
+			return;
+		}
+	}
 	if (std::find(b.h.path.begin(), b.h.path.end(), me) != b.h.path.end()) { fail("it came back to " + me + " (a loop)"); return; }
 	if (int(b.h.path.size()) >= b.h.hops) { fail("hop limit " + std::to_string(b.h.hops) + " reached at " + me); return; }
 	b.h.path.push_back(me);

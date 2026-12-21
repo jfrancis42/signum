@@ -1,0 +1,6 @@
+# Signum software updates (docs/md/updates.md): lets the account Signum runs as (here: signum) install a
+# release that arrived over the network and VERIFIED, through the root helper only. Not active until copied:
+#   sudo visudo -f /etc/sudoers.d/signum-updates     (paste the line below, change the user if needed)
+# The helper verifies the files itself (as root, against the release key compiled into signum-release-sign),
+# so this line lets that account install genuine, newer Signum releases and nothing else.
+signum ALL=(root) NOPASSWD: @DATADIR@/signum-update-install

@@ -547,7 +547,7 @@ std::string Gateway::outbound(const Bundle &b, const MailMsg &m)
 		if (b.trust != "verified")
 			return refuse("refused: not verified as sent by " + src + " (" + (b.trust.empty() ? std::string("its signature was not checked") : b.trust) +
 			              "): the gateway sends only mail signed by its source's node key");
-		if (!mcfg_.sender_allowed(src)) return refuse("refused: " + src + " may not send mail through " + me + " (its operator allows only some stations)");
+		if (!mcfg_.sender_allowed(src) && !mcfg_.sender_allowed(nodes->operator_of(src))) return refuse("refused: " + src + " may not send mail through " + me + " (its operator allows only some stations)");
 	}
 	std::vector<std::string> rcpt;
 	for (const auto *l : {&m.to, &m.cc, &m.bcc})
@@ -560,7 +560,9 @@ std::string Gateway::outbound(const Bundle &b, const MailMsg &m)
 	if (d.first != day) d = {day, 0};
 	if (d.second >= mcfg_.max_per_day) return refuse("refused: " + src + " has sent " + std::to_string(d.second) + " mails through " + me + " today (at most " + std::to_string(mcfg_.max_per_day) + ")");
 	const std::string msgid = b.h.id.substr(0, 16) + "." + lower(src) + "@" + mcfg_.domain;
-	const std::string text = mail_to_rfc5322(m, src, mcfg_.domain, b.h.created, msgid,
+	// From: the call (a node of a call with several nodes writes as the call: replies go to its mail home)
+	const std::string fromcall = nodes ? nodes->operator_of(src) : src;
+	const std::string text = mail_to_rfc5322(m, fromcall, mcfg_.domain, b.h.created, msgid,
 	                                         {"X-Signum-Source: " + src, "X-Signum-Gateway: " + me, "X-Signum-Bundle: " + b.h.id});
 	const std::string from = mcfg_.envelope_from.empty() ? lower(src) + "@" + mcfg_.domain : mcfg_.envelope_from;
 	std::string reply;
@@ -569,7 +571,7 @@ std::string Gateway::outbound(const Bundle &b, const MailMsg &m)
 	for (const std::string &r : rcpt) to += (to.empty() ? "" : ", ") + r;
 	auto remember = [&] {
 		d.second++;
-		for (const std::string &r : rcpt) replies_[src].insert(lower(r));   // they may write back (allow_in_replies)
+		for (const std::string &r : rcpt) { replies_[src].insert(lower(r)); if (fromcall != src) replies_[fromcall].insert(lower(r)); }   // they may write back (allow_in_replies)
 		save_state();
 	};
 	if (rc == 0) {
@@ -695,7 +697,7 @@ std::string Gateway::inbound(const std::string &raw, std::vector<std::string> &i
 			why_all += std::string(why_all.empty() ? "" : "; ") + why;
 			mail_ev("refused_in", from, call, m.subject, why);
 		};
-		if (call != me && (!nodes || !nodes->routable(call))) { no(call + " is not on the map here (no valid node record)"); continue; }
+		if (call != me && (!nodes || (!nodes->routable(call) && nodes->call_view(call).members.empty()))) { no(call + " is not on the map here (no valid node record)"); continue; }
 		if (!sender_in_ok(call, from, hdr)) { no((from.empty() ? std::string("a sender with no address") : from) + " may not mail " + call + " (not on its allow list)"); continue; }
 		MailMsg r = m;
 		r.bcc.clear();

@@ -1069,7 +1069,10 @@ private:
 		{
 			static const std::map<std::string, std::string> node_ops = {{"node_list", "list"}, {"node_labels_set", "labels"}, {"node_trust", "trust"},
 			                                                            {"node_grant", "grant"}, {"node_grant_add", "grant_add"}, {"node_services", "services"},
-			                                                            {"node_controlled", "controlled"}, {"node_key", "key"}};
+			                                                            {"node_controlled", "controlled"}, {"node_key", "key"},
+			                                                            {"node_alias_set", "alias_set"}, {"node_alias_delete", "alias_delete"},
+			                                                            {"node_alias_trust", "alias_trust"}, {"node_home", "home"}, {"node_callkey", "callkey"},
+			                                                            {"node_position", "position"}};
 			auto it = node_ops.find(type);
 			if (it != node_ops.end()) {
 				jsonm::Value w = v;

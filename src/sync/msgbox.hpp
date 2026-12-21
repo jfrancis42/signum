@@ -43,6 +43,10 @@ public:
 		std::vector<std::string> ids;     // every bundle that carries it (chunks, a copy per recipient)
 		std::string resent_as;            // sent again as this item
 		std::string net;
+		// an @alias in `to`, expanded at the source (nodes.hpp): each member, how it was reached and the bundle that
+		// carries it (internet addresses share the one mail bundle to @INTERNET), so each member's status shows
+		struct Member { std::string to, kind, via, id; };
+		std::vector<Member> members;
 		std::string json(const std::function<std::string(const std::string &id)> &rec) const;   // rec: a bundle's record JSON ("" = none)
 	};
 

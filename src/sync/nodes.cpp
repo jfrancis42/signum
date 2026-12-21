@@ -280,7 +280,14 @@ std::string NodeBody::json() const
 		if (!reach.via.empty()) add("via", strs_json(reach.via, true));
 		j += "}";
 	}
+	if (has_op) j += ",\"op\":{\"c\":" + qb(op_call) + ",\"k\":" + qb(key_b64(op_key)) + ",\"s\":" + qb(sig_b64(op_sig)) + "}";
+	if (!home.empty()) j += ",\"home\":" + qb(home) + ",\"hs\":" + i64(home_t);
 	return j + "}";
+}
+
+std::string NodeBody::op_covered(const std::string &node, const ed25519::Pub &node_key)
+{
+	return "signum-node-op-v1\n" + node + "\n" + key_b64(node_key);
 }
 
 bool NodeBody::from_json(const std::string &bytes, std::string &err)
@@ -349,6 +356,15 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 		if (signum::transport::reach_addr_ok(r->str("ro"))) reach.ro = r->str("ro");
 		for (const std::string &c : strs(r->get("via"))) if (reach.via.size() < 4 && call_ok(c)) reach.via.push_back(c);
 	}
+	if (const jsonm::Value *o = v.get("op"); o && o->kind == jsonm::Value::OBJ) {
+		// (one that does not read is left out: the node is then simply not proven to be its call's)
+		op_call = o->str("c");
+		has_op = call_ok(op_call) && key_from_b64(o->str("k"), op_key) && sig_from_b64(o->str("s"), op_sig);
+		if (!has_op) op_call.clear();
+	}
+	home = v.str("home");
+	if (!call_ok(home)) home.clear();
+	home_t = int64_t(v.num("hs"));
 	return true;
 }
 
@@ -435,8 +451,10 @@ bool NodeRecord::verify(std::string &err) const
 Nodes::Nodes(std::string root_, std::string mycall, std::string key_path) : root(std::move(root_)), me(up(mycall)), dir(root + "/.hf-sync/nodes"), key_file(std::move(key_path))
 {
 	if (key_file.empty()) key_file = dir + "/node.key";
+	call_key_file = key_file.substr(0, key_file.rfind('/') + 1) + "call.key";
 	load();
 	load_key();
+	load_call_key();
 }
 
 double Nodes::now() const { return clock ? clock() : double(::time(nullptr)); }
@@ -525,6 +543,9 @@ void Nodes::load_config()
 		for (auto &kv : cc->o) { const std::string l = norm_label(kv.first); if (!l.empty()) controlled[l] = strs(&kv.second); }
 	grants.clear();
 	if (const jsonm::Value *g = v.get("grants"); g && g->kind == jsonm::Value::ARR) for (auto &x : g->a) { NodeGrant n; if (n.from_json(x)) grants.push_back(n); }
+	home = up(v.str("home"));
+	if (!call_ok(home)) home.clear();
+	home_t = v.num("home_t");
 }
 
 void Nodes::load()
@@ -567,6 +588,7 @@ void Nodes::load()
 	};
 	read_dir("records", held_, "held");
 	read_dir("revoked", revs_, "revs");
+	load_aliases();
 	if (have_ix) {
 		if (const jsonm::Value *m = ix.get("refused"))
 			for (auto &kv : m->o) refused_[kv.first] = Refused{kv.second.str("why"), kv.second.str("key"), kv.second.num("t")};
@@ -584,7 +606,9 @@ std::string Nodes::config_json() const
 	for (auto &kv : controlled) { j += (f ? "" : ",") + qb(kv.first) + ":" + strs_json(kv.second, true); f = false; }
 	j += "},\"grants\":[";
 	for (size_t i = 0; i < grants.size(); i++) j += (i ? "," : "") + grants[i].json();
-	return j + "]}";
+	char ht[40];
+	std::snprintf(ht, sizeof ht, "%.0f", home_t);
+	return j + "],\"home\":" + qb(home) + ",\"home_t\":" + ht + "}";
 }
 
 void Nodes::save()
@@ -754,6 +778,19 @@ LabelView Nodes::label(const std::string &name0) const
 	LabelView lv;
 	const std::string name = norm_label(name0);
 	if (name.empty()) return lv;
+	if (alias_valid(name)) {   // an alias: a group of its members, expanded here (at the source)
+		const AliasExpansion x = expand(name);
+		lv.alias = true;
+		lv.group = true;
+		for (const AliasMember &m : x.members) {
+			if (m.kind == "inet") lv.inet.push_back(m.dst);
+			else if (m.dst != me) lv.holders.push_back(m.dst);
+		}
+		for (const std::string &n : x.notes) lv.note += (lv.note.empty() ? "" : "; ") + n;
+		if (!lv.inet.empty())
+			lv.note += (lv.note.empty() ? "" : "; ") + std::to_string(lv.inet.size()) + " internet address(es) of @" + name + " are reached only by mail (the Messages tab)";
+		return lv;
+	}
 	int ng = 0, na = 0;
 	for (auto &kv : held_) {
 		if (kv.first == me || !routable(kv.first)) continue;
@@ -824,6 +861,7 @@ void Nodes::accept(const NodeRecord &r, const std::string &peer, const std::stri
 	h.recv = now_;
 	held_[call] = h;
 	store_rec("records", call, r);
+	op_check(r, peer);
 	const std::string extra = ",\"seq\":" + i64(r.env.seq) + ",\"expires\":" + i64(r.env.exp) + ",\"from\":" + q(peer);
 	if (!how.empty()) return;   // (the caller tells)
 	if (fresh) ev("new", call, "first record from " + call + " (by " + peer + "), key " + key_fingerprint(r.body.key) + " pinned (trusted on first use); valid until " + fmt_utc(double(r.env.exp)), extra);
@@ -894,7 +932,10 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 	if (call == me) {
 		if (k == key_b64(pub_)) return;   // our own, come back
 		if (r.body.revoked && key_retired(me, k)) { on_revocation(r, peer); return; }   // (our own old key's revocation)
-		refuse(r, peer, "refused: a record signed by another key claims to be this station (" + me + ")", false);
+		if (have_ck_ && r.body.has_op && r.body.op_key == ck_pub_ && ed25519::verify(r.body.op_key, NodeBody::op_covered(call, r.body.key), r.body.op_sig))
+			refuse(r, peer, "refused: another node of " + node_base_call(me) + " (it holds the call key) publishes as " + me +
+			                    ", this station's own node id: give each node its own SSID or name (" + node_base_call(me) + "-2, " + node_base_call(me) + "-HOME, ...)", false);
+		else refuse(r, peer, "refused: a record signed by another key claims to be this station (" + me + ")", false);
 		return;
 	}
 	if (double(r.env.exp) <= now_) return;   // expired on the way: not taken in (nothing to route on)
@@ -934,6 +975,16 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 			accept(r, peer, "rotated");
 			ev("rotated", call, call + " changed its key to " + key_fingerprint(r.body.key) + ", signed by the old key: taken (by " + peer + ")", ",\"key\":" + q(key_fingerprint(r.body.key)));
 			return;
+		}
+		{
+			// two machines of one call under one node id: both proven by the same call key, so not a forgery but a set-up
+			// mistake; said as such (the first stays in use)
+			auto cp = pins_.find("=" + node_base_call(call));
+			if (!pin.revoked && r.body.has_op && cp != pins_.end() && cp->second.key == key_b64(r.body.op_key) &&
+			    ed25519::verify(r.body.op_key, NodeBody::op_covered(call, r.body.key), r.body.op_sig)) {
+				refuse(r, peer, "two nodes of " + node_base_call(call) + " publish as " + call + " (each signed for by the call key): give each node its own SSID or name", true);
+				return;
+			}
 		}
 		refuse(r, peer, pin.revoked ? call + "'s key was revoked; this record has a new key" : "the key changed without the old key's signature", true);
 		return;
@@ -991,6 +1042,13 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 		b.store = mb >= 1 ? int(std::floor(std::log10(mb))) : 0;
 	}
 	if (rot_until_ > now_ && !rot_prev_.empty()) b.has_prev = key_from_b64(rot_prev_, b.prev) && sig_from_b64(rot_sig_, b.prev_sig);
+	if (have_ck_) {   // one call, several nodes: the call key vouches for this node id and its key (Ed25519: the same bytes each time)
+		b.has_op = true;
+		b.op_call = node_base_call(me);
+		b.op_key = ck_pub_;
+		b.op_sig = ed25519::sign(ck_seed_, ck_pub_, NodeBody::op_covered(me, pub_));
+		if (!home.empty() && node_base_call(home) == b.op_call) { b.home = home; b.home_t = int64_t(home_t); }
+	}
 	if (own_reach) {
 		b.reach = own_reach();
 		// a relay is a named destination on the map: the anycast label @RELAY, beside its address
@@ -1035,6 +1093,10 @@ void Nodes::issue(const NodeBody &b)
 	store_rec("records", me, r);
 	Pin &p = pins_[me];
 	if (p.key != key_b64(pub_)) { if (!p.key.empty()) p.old.push_back(p.key); p.key = key_b64(pub_); p.how = "own"; p.since = now_; p.revoked = false; }
+	if (have_ck_) {
+		Pin &c = pins_["=" + node_base_call(me)];
+		if (c.key != key_b64(ck_pub_)) { if (!c.key.empty()) c.old.push_back(c.key); c.key = key_b64(ck_pub_); c.how = "own"; c.since = now_; }
+	}
 	force_ = false;
 	ev("issued", me, std::string(same ? "renewed (nothing changed)" : "a new record") + ", sequence " + i64(r.env.seq) + ", valid until " + fmt_utc(double(r.env.exp)),
 	   ",\"seq\":" + i64(r.env.seq) + ",\"expires\":" + i64(r.env.exp) + ",\"bytes\":" + std::to_string(r.encode(true).size()));
@@ -1144,6 +1206,23 @@ void Nodes::housekeeping()
 std::string Nodes::trust(const std::string &call0)
 {
 	const std::string call = up(call0);
+	if (!call.empty() && call[0] == '=') {   // a call key that differs from the one pinned (one call, several nodes)
+		const std::string c = call.substr(1);
+		std::string k;
+		for (auto &kv : op_told_) if (node_base_call(kv.first) == c && !kv.second.empty()) k = kv.second;
+		if (k.empty()) return "no other call key for " + c + " is waiting";
+		Pin &p = pins_[call];
+		if (!p.key.empty() && p.key != k) p.old.push_back(p.key);
+		p.key = k;
+		p.how = "manual";
+		p.since = now();
+		for (auto it = op_told_.begin(); it != op_told_.end();) it = node_base_call(it->first) == c ? op_told_.erase(it) : std::next(it);
+		dirty_ = true;
+		ed25519::Pub pk;
+		ev("trusted", c, c + "'s call key " + (key_from_b64(k, pk) ? key_fingerprint(pk) : std::string("?")) + " accepted by hand: its nodes count as " + c + "'s");
+		save();
+		return "";
+	}
 	auto it = refused_.find(call);
 	if (it == refused_.end()) return "no refused key from " + call;
 	std::string b, err;
@@ -1246,6 +1325,7 @@ std::string Nodes::summary() const
 	std::string s = "signum-nodes 1\n";
 	for (auto &kv : held_) if (forwardable(kv.second)) s += kv.first + " " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
 	for (auto &kv : revs_) if (forwardable(kv.second)) s += kv.first + "! " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
+	for (auto &kv : aliases_) if (double(kv.second.rec.env.exp) > now_) s += "@" + kv.first + " " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
 	return s;
 }
 
@@ -1298,6 +1378,16 @@ void Nodes::flood()
 		};
 		for (auto &kv : held_) consider(kv.first, kv.second, false);
 		for (auto &kv : revs_) consider(kv.first, kv.second, true);
+		// aliases: the same rule (NAME.ali whole, NAME.aln a renewal; "@NAME" in the summaries). A peer that does not act
+		// on records gets them once (with the first records), then none
+		for (auto &kv : aliases_) {
+			const AHeld &h = kv.second;
+			if (double(h.rec.env.exp) <= now_ || h.from == P || (!sp && handed)) continue;
+			auto it = ps.find("@" + kv.first);
+			if (it != ps.end() && it->second.first >= h.rec.env.seq) continue;
+			if (it != ps.end() && it->second.second == h.rec.hash8()) want[kv.first + ".aln"] = h.rec.encode(false);
+			else want[kv.first + ".ali"] = h.rec.encode(true);
+		}
 		const std::string od = nd + node_file_name(me) + "/";
 		for (const std::string &n : ls(root + "/" + peer + "/" + od, false))
 			if (!want.count(n) && n[0] != '.') ::unlink((root + "/" + peer + "/" + od + n).c_str());
@@ -1314,6 +1404,7 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 	now_ = now();
 	load_config();   // (a person may have edited it by hand)
 	for (const std::string &p : peers()) ingest(p);
+	for (const std::string &p : peers()) ingest_aliases(p);   // (after the records: an alias is checked against its owner's)
 	if (have_key_) {
 		const NodeBody b = own_body(labels, groups);
 		for (const NodeLabel &l : b.labels) {
@@ -1329,6 +1420,8 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 		issue(b);
 	}
 	housekeeping();
+	if (have_key_) renew_aliases();
+	alias_housekeeping();
 	flood();
 	if (dirty_) save();
 	if (on_reach) {
@@ -1368,7 +1461,13 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 		j += (i ? "," : "") + std::string("{\"peer\":") + q(l.peer) + ",\"transport\":" + q(l.tr) + ",\"channel\":" + q(l.ch) + nb;
 	}
 	j += "],\"services\":" + strs_json(b.services, false) + ",\"store\":" + std::to_string(b.store) + ",\"revoked\":" + (b.revoked ? "true" : "false");
-	j += ",\"reach\":{\"tk\":" + q(b.reach.tk) + ",\"direct\":" + strs_json(b.reach.a, false) + ",\"relay\":" + q(b.reach.ro) + ",\"via\":" + strs_json(b.reach.via, false) + "}}";
+	j += ",\"reach\":{\"tk\":" + q(b.reach.tk) + ",\"direct\":" + strs_json(b.reach.a, false) + ",\"relay\":" + q(b.reach.ro) + ",\"via\":" + strs_json(b.reach.via, false) + "}";
+	// one call, several nodes: the call it proves it is a node of (op), and its setting of the call's mail home
+	const bool opok = b.has_op && op_proven(r);
+	j += ",\"base\":" + q(node_base_call(call)) + ",\"op_call\":" + q(b.op_call) + ",\"op_proven\":" + (opok ? "true" : "false") +
+	     ",\"op_key\":" + q(b.has_op ? key_fingerprint(b.op_key) : std::string()) + ",\"home\":" + q(b.home) + ",\"home_t\":" + i64(b.home_t);
+	// the record as it travels, for the expert's read-only view (the envelope and the body as signed)
+	j += ",\"raw_env\":" + q(r.env_bytes) + ",\"raw_body\":" + q(r.body_bytes) + "}";
 	return j;
 }
 
@@ -1405,7 +1504,27 @@ std::string Nodes::list_json() const
 		     (controlled.count(n) ? "true" : "false") + ",\"note\":" + q(lv.note) + "}";
 		f = false;
 	}
-	return j + "}}";
+	// calls with more than one node: their proven nodes and mail home
+	j += "},\"calls\":{";
+	std::set<std::string> bases;
+	for (auto &kv : held_) if (kv.second.rec.body.has_op) bases.insert(node_base_call(kv.first));
+	f = true;
+	for (const std::string &c : bases) {
+		const CallView cv = call_view(c);
+		if (cv.members.empty()) continue;
+		j += (f ? "" : ",") + q(c) + ":{\"members\":" + strs_json(cv.members, false) + ",\"home\":" + q(cv.home) + ",\"note\":" + q(cv.note) + "}";
+		f = false;
+	}
+	j += "},\"op_refused\":[";
+	f = true;
+	for (auto &kv : op_told_) {
+		if (kv.second.empty()) continue;
+		ed25519::Pub k;
+		j += (f ? "" : ",") + std::string("{\"node\":") + q(kv.first) + ",\"call\":" + q(node_base_call(kv.first)) + ",\"key\":" + q(key_from_b64(kv.second, k) ? key_fingerprint(k) : std::string()) + "}";
+		f = false;
+	}
+	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"aliases\":" + aliases_json();
+	return j + "}";
 }
 
 }  // namespace hfsync

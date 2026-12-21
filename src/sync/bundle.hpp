@@ -206,6 +206,9 @@ public:
 	std::function<HopChoice(const BundleHeader &h, const std::vector<std::string> &path)> route_fn;
 	// The network map (nodes.hpp), when there is one: who holds a label (and is it a group).
 	std::function<LabelView(const std::string &label)> label_view;
+	// A call with several nodes (nodes.hpp CallView): a bundle for the bare call is delivered at its mail home (or, with
+	// none, at whichever of its nodes it reaches), and a receipt from any of its nodes counts as the call's.
+	std::function<CallView(const std::string &call)> call_view;
 	// Pluggable choice among an anycast label's holders: returns the NEXT HOP toward the chosen holder ("" = none now).
 	// Unset: the router picks the holder with the earliest expected delivery (route.hpp).
 	std::function<std::string(const std::string &label, const LabelView &lv, const std::vector<std::string> &path)> anycast_fn;

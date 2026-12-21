@@ -156,6 +156,13 @@ public:
 		if (it == peers_.end()) { const std::string b = base_call(call); if (b != upper(call)) it = peers_.find(b); }
 		return it == peers_.end() ? nullptr : &it->second;
 	}
+	// Only the key stored under exactly this call (N0GQ-2 is not N0GQ: one call may run several nodes, each with its
+	// own key, docs/md/nodes.md "One call, several nodes").
+	const Peer *peer_exact(const std::string &call) const
+	{
+		auto it = peers_.find(upper(call));
+		return it == peers_.end() ? nullptr : &it->second;
+	}
 	const std::map<std::string, Peer> &peers() const { return peers_; }
 	// Every change below: the lock, then the file read again (what is on disk is the truth), the one
 	// change, the file written (to a new file renamed over the old).

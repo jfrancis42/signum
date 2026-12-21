@@ -291,6 +291,43 @@ private:
 			}
 			for (const std::string &h : nodes_->label(hfsync::MAIL_INTERNET).holders) if (h != bundles_->me) gws.push_back(h);
 		}
+		// calls with several nodes: the bare call is a destination of its own (its mail home)
+		std::string multi = "{";
+		if (nodes_) {
+			std::set<std::string> bases;
+			for (const std::string &c : calls) bases.insert(hfsync::node_base_call(c));
+			bases.insert(hfsync::node_base_call(bundles_->me));
+			bool f1 = true;
+			for (const std::string &bc : bases) {
+				const hfsync::CallView cv = nodes_->call_view(bc);
+				if (cv.members.empty()) continue;
+				if (bc != hfsync::node_base_call(bundles_->me) && std::find(calls.begin(), calls.end(), bc) == calls.end()) calls.push_back(bc);
+				std::string m = "[";
+				for (size_t i = 0; i < cv.members.size(); i++) m += (i ? "," : "") + jsonm::quote(cv.members[i]);
+				multi += std::string(f1 ? "" : ",") + jsonm::quote(bc) + ":{\"nodes\":" + m + "],\"home\":" + jsonm::quote(cv.home) + "}";
+				f1 = false;
+			}
+			std::sort(calls.begin(), calls.end());
+		}
+		multi += "}";
+		// aliases: what each expands to, for the To field's suggestions and the "expands to" line
+		std::string al = "[";
+		if (nodes_) {
+			jsonm::Value av;
+			if (jsonm::parse(nodes_->aliases_json(), av) && av.kind == jsonm::Value::OBJ)
+				if (const jsonm::Value *l = av.get("list")) {
+					bool f2 = true;
+					for (const jsonm::Value &a : l->a) {
+						if (a.str("state") != "valid") continue;
+						int nc = 0, ni = 0;
+						if (const jsonm::Value *e = a.get("expanded")) for (const jsonm::Value &m : e->a) (m.str("kind") == "inet" ? ni : nc)++;
+						al += std::string(f2 ? "" : ",") + "{\"name\":" + jsonm::quote(a.str("name")) + ",\"owner\":" + jsonm::quote(a.str("owner")) + ",\"desc\":" +
+						      jsonm::quote(a.str("desc")) + ",\"stations\":" + std::to_string(nc) + ",\"inet\":" + std::to_string(ni) + "}";
+						f2 = false;
+					}
+				}
+		}
+		al += "]";
 		const bool gw_here = bundles_->labels.count(hfsync::MAIL_INTERNET) > 0;
 		std::string j = "{\"calls\":[";
 		for (size_t i = 0; i < calls.size(); i++) j += (i ? "," : "") + jsonm::quote(calls[i]);
@@ -303,7 +340,7 @@ private:
 		}
 		j += "],\"mail_gateways\":[";
 		for (size_t i = 0; i < gws.size(); i++) j += (i ? "," : "") + jsonm::quote(gws[i]);
-		return j + "],\"gateway_here\":" + (gw_here ? "true" : "false") + "}";
+		return j + "],\"gateway_here\":" + (gw_here ? "true" : "false") + ",\"aliases\":" + al + ",\"multi\":" + multi + "}";
 	}
 	void msg_list_event()
 	{
@@ -346,7 +383,24 @@ private:
 		if (to.empty()) return "no recipient";
 		if (text.empty() && !attach) return "nothing to send: write a text or attach a file";
 		std::vector<std::string> inet, calls, labels, errs;
+		// an @alias is expanded here, at the source (docs/md/bundles.md "Aliases"): one bundle per station it names, and the
+		// internet addresses in the one mail bundle for @INTERNET; each member's status is kept with the sent item
+		std::vector<hfsync::MsgBox::Out::Member> members;
+		std::vector<std::string> to_x;
 		for (const std::string &a : to) {
+			if (nodes_ && !a.empty() && a[0] == '@' && nodes_->is_alias(a)) {
+				const hfsync::AliasExpansion x = nodes_->expand(a);
+				int n = 0;
+				for (const hfsync::AliasMember &m : x.members) {
+					if (m.dst == b->me) continue;   // (the sender itself, when it is on the list)
+					n++;
+					members.push_back(hfsync::MsgBox::Out::Member{m.dst, m.kind, m.via, ""});
+					if (std::find(to_x.begin(), to_x.end(), m.dst) == to_x.end()) to_x.push_back(m.dst);
+				}
+				if (!n) errs.push_back(a + ": no member to send to" + (x.notes.empty() ? std::string() : " (" + x.notes[0] + ")"));
+			} else if (std::find(to_x.begin(), to_x.end(), a) == to_x.end()) to_x.push_back(a);
+		}
+		for (const std::string &a : to_x) {
 			const std::string k = msg_kind(a);
 			if (k.empty()) return "not a call sign, an @label or an internet address: " + a;
 			(k == "inet" ? inet : k == "call" ? calls : labels).push_back(a);
@@ -400,6 +454,16 @@ private:
 		std::string err;
 		for (const std::string &e : errs) err += (err.empty() ? "" : "; ") + e;
 		if (ids.empty()) return err.empty() ? "nothing was sent" : err;
+		// each alias member's bundle: a station's (its destination), an internet address's (the mail bundle for @INTERNET,
+		// or, at a gateway, the mail it sent at once, which has no record)
+		for (hfsync::MsgBox::Out::Member &m : members) {
+			for (const std::string &id : ids) {
+				const hfsync::BundleRec *r = b->record(id);
+				const std::string d = r ? r->h.dest() : std::string("@") + hfsync::MAIL_INTERNET;
+				if (r && r->h.chunk > 0) continue;   // (a file's later chunks: the first stands for it)
+				if (m.kind == "inet" ? d == std::string("@") + hfsync::MAIL_INTERNET : d == m.to) { m.id = id; break; }
+			}
+		}
 		hfsync::MsgBox::Out o;
 		o.sid = sid = ids[0];
 		o.kind = kind;
@@ -412,6 +476,7 @@ private:
 		o.prio = prio;
 		o.t = double(std::time(nullptr));
 		o.ids = ids;
+		o.members = members;
 		box_->add_sent(o);
 		return err;   // (some recipients refused: said, the others sent)
 	}
@@ -430,19 +495,44 @@ private:
 			const std::string subject = v.str("subject");
 			std::string j = "{\"tag\":" + std::to_string((long long)v.num("tag")) + ",\"to\":[";
 			bool f = true;
-			for (const std::string &a : msg_recipients(v)) {
+			auto one = [&](const std::string &a) {
 				const std::string k = msg_kind(a);
-				std::string p;
-				if (k.empty()) p = "{\"error\":" + jsonm::quote("not a call sign, an @label or an internet address") + "}";
-				else {
-					// the bundle's size: the text, the attachment, and the mail wrapping (headers, addresses)
-					const bool mail = k == "inet" || (k == "call" && (attach || !subject.empty()));
-					const int64_t sz = size + (mail ? 64 + int64_t(subject.size()) : 0);
-					p = bundles_->preview_json(k == "inet" ? std::string("@") + hfsync::MAIL_INTERNET : a, sz, prio);
-					if (k == "inet" && bundles_->labels.count(hfsync::MAIL_INTERNET))
-						p = "{\"dst\":\"@INTERNET\",\"here\":true,\"why\":\"this station is the mail gateway: it goes out by SMTP at once\"}";
-					p = "{\"to\":" + jsonm::quote(a) + ",\"kind\":" + jsonm::quote(mail ? (k == "inet" ? "internet mail" : "mail") : k == "label" && attach ? "message and file" : "message") + "," + p.substr(1);
+				if (k.empty()) return "{\"to\":" + jsonm::quote(a) + ",\"error\":" + jsonm::quote("not a call sign, an @label or an internet address") + "}";
+				// the bundle's size: the text, the attachment, and the mail wrapping (headers, addresses)
+				const bool mail = k == "inet" || (k == "call" && (attach || !subject.empty()));
+				const int64_t sz = size + (mail ? 64 + int64_t(subject.size()) : 0);
+				std::string p = bundles_->preview_json(k == "inet" ? std::string("@") + hfsync::MAIL_INTERNET : a, sz, prio);
+				if (k == "inet" && bundles_->labels.count(hfsync::MAIL_INTERNET))
+					p = "{\"dst\":\"@INTERNET\",\"here\":true,\"why\":\"this station is the mail gateway: it goes out by SMTP at once\"}";
+				std::string extra;
+				if (k == "call" && nodes_) {   // a call with several nodes: which node takes it
+					const hfsync::CallView cv = nodes_->call_view(a);
+					if (!cv.members.empty()) {
+						std::string m = "[";
+						for (size_t i = 0; i < cv.members.size(); i++) m += (i ? "," : "") + jsonm::quote(cv.members[i]);
+						extra = ",\"nodes\":" + m + "],\"home\":" + jsonm::quote(cv.home) + ",\"home_note\":" + jsonm::quote(cv.note);
+					}
 				}
+				return "{\"to\":" + jsonm::quote(a) + ",\"kind\":" + jsonm::quote(mail ? (k == "inet" ? "internet mail" : "mail") : k == "label" && attach ? "message and file" : "message") + extra + "," + p.substr(1);
+			};
+			for (const std::string &a : msg_recipients(v)) {
+				std::string p;
+				if (nodes_ && !a.empty() && a[0] == '@' && nodes_->is_alias(a)) {
+					// an alias: who it expands to (stations and internet addresses), each with its own route and ETA
+					const hfsync::AliasExpansion x = nodes_->expand(a);
+					p = "{\"to\":" + jsonm::quote(a) + ",\"kind\":\"alias\",\"owner\":" + jsonm::quote(x.owner) + ",\"notes\":[";
+					for (size_t i = 0; i < x.notes.size(); i++) p += (i ? "," : "") + jsonm::quote(x.notes[i]);
+					p += "],\"members\":[";
+					bool f3 = true;
+					for (const hfsync::AliasMember &m : x.members) {
+						if (m.dst == bundles_->me) continue;
+						std::string o = one(m.dst);
+						o = "{\"via\":" + jsonm::quote(m.via) + ",\"member_kind\":" + jsonm::quote(m.kind) + "," + o.substr(1);
+						p += (f3 ? "" : ",") + o;
+						f3 = false;
+					}
+					p += "]}";
+				} else p = one(a);
 				j += (f ? "" : ",") + p;
 				f = false;
 			}
@@ -548,6 +638,27 @@ private:
 		} else if (op == "grant_add") { err = nodes_->add_grant(v.str("grant")); if (err.empty()) bundle_pass(""); }
 		else if (op == "services") { err = nodes_->set_services(strs("services")); if (err.empty()) bundle_pass(""); }
 		else if (op == "controlled") err = nodes_->set_controlled(v.str("label"), strs("authorities"));
+		// aliases and calls with several nodes (docs/md/nodes.md)
+		else if (op == "alias_set") { err = nodes_->alias_set(v.str("name"), strs("members"), v.str("desc")); if (err.empty()) bundle_pass(""); }
+		else if (op == "alias_delete") { err = nodes_->alias_delete(v.str("name")); if (err.empty()) bundle_pass(""); }
+		else if (op == "alias_trust") { err = nodes_->alias_trust(v.str("name")); if (err.empty()) bundle_pass(""); }
+		else if (op == "home") { err = nodes_->set_home(v.str("home")); if (err.empty()) bundle_pass(""); }
+		else if (op == "callkey") {
+			const std::string a = v.str("action");
+			if (a == "make") err = nodes_->make_call_key();
+			else if (a == "import") err = nodes_->import_call_key(v.str("key"));
+			else if (a == "export") {
+				std::string t;
+				if (!(v.get("confirm") && v.get("confirm")->b)) err = "the call key is a secret: export needs confirm: true";
+				else if ((err = nodes_->export_call_key(t)).empty()) extra = ",\"call_key\":" + jsonm::quote(t);
+			} else if (a == "forget") err = (v.get("confirm") && v.get("confirm")->b) ? nodes_->forget_call_key() : "forget needs confirm: true";
+			else err = "action: make, import, export or forget";
+			if (err.empty() && a != "export") bundle_pass("");
+		} else if (op == "position") {   // what our record says of our position (the precision is the soundings')
+			if (const jsonm::Value *x = v.get("share")) nodes_->share_position = x->kind == jsonm::Value::BOOL && x->b;
+			err = nodes_->save_config();
+			if (err.empty()) { nodes_->force_issue(); bundle_pass(""); }
+		}
 		else if (op == "key") {
 			const std::string a = v.str("action");
 			if (!(v.get("confirm") && v.get("confirm")->b)) err = "a key change needs confirm: true";

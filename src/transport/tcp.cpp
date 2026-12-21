@@ -34,7 +34,12 @@ std::string TrustCfg::check(const std::string &call, const sc::Key32 &pub)
 	if (!ks) return "no key store";
 	if (!sc::valid_call(call)) return "the other side gave no valid call sign";
 	const std::string fp = sc::fingerprint(pub);
-	if (const sc::Peer *p = ks->peer(call)) {
+	const sc::Peer *p = ks->peer(call);
+	// A key stored only for the bare call (N0GQ) and another one presented by N0GQ-2: not a changed key but maybe
+	// another node of the call with its own key (docs/md/nodes.md): checked like an unknown station's.
+	const bool other_node = p && p->pub != pub && !ks->peer_exact(call);
+	if (other_node) p = nullptr;
+	if (p) {
 		if (p->pub != pub)
 			return "the key " + call + " presented (" + fp + ") is not the one stored here for it (" + sc::fingerprint(p->pub) +
 			       "): refused. A changed key is never replaced by itself: compare fingerprints, then replace it by hand";
@@ -48,7 +53,7 @@ std::string TrustCfg::check(const std::string &call, const sc::Key32 &pub)
 	const std::string b = base_call(call);
 	auto it = bootstrap.find(b);
 	if (it != bootstrap.end() && it->second > mono_now()) {
-		const std::string e = ks->add_peer(b, pub, false);
+		const std::string e = ks->add_peer(other_node ? upper(call) : b, pub, false);
 		if (!e.empty()) return "first contact with " + call + ": cannot store its key: " + e;
 		bootstrap.erase(it);   // one first contact per bootstrap
 		if (log) log("first contact with " + b + " (bootstrap started by hand): its key " + fp + " is now stored, not verified");

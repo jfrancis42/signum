@@ -75,6 +75,7 @@ post-quantum support).
 | key stored for the call, and it matches | linked |
 | a **different** key stored for the call | refused, always ("not the one stored here"); a changed key is never replaced by itself |
 | no key stored | refused, unless a **bootstrap** for that call is running (below) |
+| `N0GQ-2` with its own key, and a key stored only for `N0GQ` | treated as no key stored for `N0GQ-2`: another node of the call ([nodes.md](nodes.md#one-call-several-nodes)), not a changed key. `transport_import` of N0GQ-2's block stores it beside N0GQ's. The same key under the SSID still matches the bare call's entry |
 | `--tcp-trust verified` and the stored key not verified | refused |
 
 The refusal is sent to the other end before the link is closed, so both operators see why.

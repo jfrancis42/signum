@@ -88,7 +88,7 @@ any other to `bad/` with an event saying why. A real record's bytes are unchange
 - **First use.** The first record seen from a call is trusted on first use, and its key is pinned
   (`.hf-sync/nodes/pins.json`).
 - **A different key without the old key's signature** is refused. Signum raises a `key_changed` event, shows a
-  warning in the Soundings tab, and lists the record under `refused`. The old record stays in use.
+  warning on the Network tab, and lists the record under `refused`. The old record stays in use.
   - A person can accept the new key with `node_trust` (the **Accept this key** button).
   - A record that claims this station's own call under another key is always refused.
 - **Rotation** (`node_key`, `action: rotate`): the new record carries the old key and the old key's signature
@@ -117,7 +117,8 @@ A label names a role rather than a station. It is either anycast or group:
   a message only once, even if two copies reach it. A station that joins the group before the bundle expires
   also gets a copy. The source shows `@ALL-NM: 3 member(s): 2 delivered, 1 on the way`.
 
-A station sets its own labels in the Soundings tab (**Nodes**, `HQ, ALL-NM (group)`) or with `node_labels_set`.
+A station sets its own labels on the [Network tab](gui.md#network-tab) (**This station → Labels**,
+`HQ, ALL-NM (group)`) or with `node_labels_set`.
 It holds them and delivers bundles addressed to them.
 
 **Controlled labels.** By default anyone may claim any label. A station can make a label **controlled** with
@@ -137,6 +138,87 @@ route, `*`, or hold until the map changes.
 A bundle for a call sign with no route works the same way: it goes through a peer that the destination's record
 lists as a neighbour.
 
+## Aliases (distribution lists)
+
+An alias (`@NETS`) is a list kept by one station and known to all: its members are call signs, `@labels`, other
+`@aliases` and internet addresses. Mail or a message to `@NETS` reaches every member.
+
+- **Who owns it.** The station that publishes it first. Its definition is one small signed file, signed by the
+  owner's node key (or by another node of the owner's call: [one call, several nodes](#one-call-several-nodes)).
+  Only the owner may change or withdraw it. Each station pins the owner the first time it sees the name, like a
+  node key. A definition of the same name by anyone else is refused there with "claimed it first here", listed
+  under the Network tab's warning line, and can be accepted by hand (`node_alias_trust`) when a list has really
+  changed hands. Two stations that first heard different owners may therefore disagree, as they may about an
+  uncontrolled label.
+- **Names.** 1-32 of `A-Z 0-9 - _`. `INTERNET`, `SPACEWX` and `RELAY` are reserved for gateways. A station refuses
+  to make an alias with the name of a label some station holds. If a name is both (the label claimed later), the
+  alias wins wherever it is known and the Network tab marks it "also a label".
+- **Expansion happens at the source**, at the moment of sending, recursively: a member `@X` that is an alias
+  expands in turn; a group label expands to its holders; an anycast label stays one destination (its best holder).
+  Loops are cut (a note says where), depth is at most 6, one definition holds at most 100 members and the
+  expansion at most 200 destinations (the rest is dropped with a note). The sender is left out.
+- **Each member gets its own bundle and receipt** ([bundles.md](bundles.md#aliases-expanded-at-the-source)): one
+  per station, and one mail bundle to `@INTERNET` carrying every internet address of the expansion.
+- **Privacy.** A definition floods to every station, internet addresses included: anyone on the map can read
+  them. The GUI says so when one is added, and asks again before publishing.
+- **Validity.** 30 days, renewed by the owner every 10 days (a renewal is a small `.aln` file, as for records).
+  Withdrawn (`node_alias_delete`): a signed tombstone floods and every station stops using the alias. The name is
+  free again after the old definition would have expired, plus the grace period.
+- **Files.** `NAME.ali` (whole) and `NAME.aln` (renewal) beside the records in `.signum/nodes/<ME>/`, and an
+  `@NAME SEQ HASH8` line in the summary, so aliases ride the same summary-first flood. Each station keeps them in
+  `.hf-sync/nodes/aliases/`. A definition is at most 8 KB; one with 3 members is about 350 bytes whole, 190 bytes
+  as a renewal.
+
+## One call, several nodes
+
+A call may run more than one node (home and portable, two bands, two sites). Each node needs its own **node
+name**: the call with an SSID or a word, `N0GQ`, `N0GQ-2`, `N0GQ-HOME`. Each has its own node key and record, keyed
+by that name; the map groups them under the call.
+
+**What happened before** (read from the code, not run): a second station publishing the same call with another key
+was refused everywhere as a key change, with a warning, and its traffic was "unknown key". Different SSIDs were
+unrelated stations, and nothing was addressed to the bare call.
+
+**Proving they are one operator: the call key.** One more Ed25519 key per call. It is made on the call's first node
+(Network tab → **Make call key**, or `node_callkey` `make`), exported (`export`, confirmed: it is a secret) and
+imported on each other node by a safe path, never over the air. Every node's record then carries `op`: the call
+key and its signature over the node's name and node key. A station checks that signature and pins the call key the
+first time it sees one for that call; a different call key later is refused and listed for a person to accept
+(`node_trust` with `=CALL`). The node keys stay separate, so each node still rotates its own key; it re-signs with
+the call key.
+
+- **Mail to `N0GQ-2`** goes to that node.
+- **Mail to the bare `N0GQ`** goes to the call's **mail home**, set on any of its nodes (Network tab → Mail home,
+  or `node_home`); the newest setting wins. With no home set, it goes to the nearest node by the router's estimate,
+  and any node of the call takes it. A receipt signed by any node of the call counts as the call's.
+- A node named exactly the bare call that does not carry a valid `op` stops the grouping (no "nearest of them"),
+  so a stranger cannot pull a call's mail away by publishing `N0GQ-9`: without the call key that record is just
+  another station.
+- Gateways treat the nodes as their call: the mail allow list may name the call, and mail goes out `From:` the call.
+
+Files: `call.key` in the key directory (mode 0600, text `signum-call-key 1`, the call, the seed). `forget` renames it
+to `call.key.old`.
+
+## Why one file per node, not one file with deltas
+
+Measured with `alias_test` (52 records, one changed): the whole map is 16,439 bytes; one record is about 340 bytes.
+
+| To carry one change between two stations | n files (summary first) | one map file + delta |
+|---|---|---|
+| a changed record | 428 B | 397 B |
+| a renewal | 514 B | 745 B |
+| nothing changed | ~560 B (the summary both ways) | about the same (hashes) |
+
+Over a single link they cost about the same. The n files win on the rest:
+
+- **the summary deduplicates across neighbours**: a station with three peers fetches a record once;
+- a delta needs the receiver to hold exactly the sender's base. A lost or different base means the whole 16 KB
+  file again, which on HF is minutes;
+- each record stays signed by its own node and is checked alone; one bad record cannot spoil the rest;
+- each record expires and is replaced on its own.
+
+So aliases are their own small files too.
+
 ## Settings and API
 
 `.hf-sync/nodes/config.json` under the sync root:
@@ -154,7 +236,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 
 | WebSocket request | Fields | |
 |---|---|---|
-| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`. Each node has `call`, `state` (valid, expired, revoked), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store` and `bytes`. Each label lists its `holders` and whether it is a `group` |
+| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`, `calls` (a call with several nodes: `members`, `home`, `note`), `op_refused`, `operator`, `call_key`, `home`, `aliases` (`list`, `refused`; each alias with `name`, `owner`, `node`, `state`, `members`, `desc`, `expanded`, `notes`, `expires`, `raw_env`, `raw_body`). Each node has `call`, `base`, `op_call`, `op_proven`, `raw_env`, `raw_body`, `state` (valid, expired, revoked), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store` and `bytes`. Each label lists its `holders` and whether it is a `group` |
 | `node_labels_set` | `labels`, `groups` (lists), optionally `services`, `grants` | the labels this station holds; the record is reissued at once |
 | `node_trust` | `call` | accept a refused (changed) key by hand |
 | `node_grant` | `label`, `call` or `key`, `days`, `group` | as an authority: make a grant (answered with `grant`) |
@@ -162,6 +244,12 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 | `node_services` | `services` | |
 | `node_controlled` | `label`, `authorities` (empty: uncontrolled) | |
 | `node_key` | `action` (`rotate`, `revoke`), `why`, `confirm: true` | |
+| `node_position` | `share` | the position in our record or not |
+| `node_alias_set` | `name`, `members` (list), `desc` | make or change one of our aliases; published at once |
+| `node_alias_delete` | `name` | withdraw it (a signed tombstone) |
+| `node_alias_trust` | `name` | accept another owner's definition refused as "claimed it first here" |
+| `node_home` | `home` (one of the call's nodes, or empty) | the call's mail home |
+| `node_callkey` | `action` (`make`, `import` with `key`, `export` and `forget` with `confirm: true`) | the call key; `export` answers with `call_key` |
 
 Each request is answered with `node_result` (`ok`, `error`) and then `nodes`.
 
@@ -169,11 +257,11 @@ Each request is answered with `node_result` (`ok`, `error`) and then `nodes`.
 `renewed` also goes to `--on-event` / `--mqtt` as `node <event> <call> <detail>` and to the station log. The
 events are `new`, `changed`, `expired`, `removed`, `refused`, `key_changed`, `rotated`, `revoked` and `trusted`.
 
-**In the GUI**, the Soundings tab shows:
+Alias events use the call `@NAME`: `new`, `changed`, `renewed`, `deleted`, `expired`, `removed`, `refused`, `trusted`, `issued`. `call_key` when this node
+makes, takes or forgets the call key.
 
-- on the map, stations known only from their record, as purple squares (grey when expired) with their labels;
-- a **Nodes** table: call, labels, last update, valid until, links, trust and key fingerprint;
-- a warning line, with an **Accept this key** button, for each refused key change.
+**In the GUI**: the [Network tab](gui.md#network-tab) shows every node and alias and edits what this station owns.
+The Soundings map still draws stations known only from their record, as purple squares (grey when expired).
 
 ## Not yet
 

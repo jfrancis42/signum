@@ -103,10 +103,20 @@ struct NodeBody {
 	ed25519::Sig prev_sig{};
 	signum::transport::NodeReach reach;        // how it is reached over the internet ("r": reach.hpp), empty = not said
 	std::string net;                           // a training network ("net"; "" = real: docs/md/training.md)
+	// One call, several nodes (docs/md/nodes.md "One call, several nodes"): the call key (one Ed25519 key per call,
+	// the same file on each of the operator's nodes) signs this node's id and node key ("op"). The mail home ("home",
+	// a node id of the same call) with when it was set ("hs"): the newest setting among the call's nodes wins.
+	bool has_op = false;
+	std::string op_call;
+	ed25519::Pub op_key{};
+	ed25519::Sig op_sig{};
+	std::string home;
+	int64_t home_t = 0;
 
 	std::string json() const;
 	bool from_json(const std::string &bytes, std::string &err);
 	static std::string rotation_covered(const std::string &call, const ed25519::Pub &new_key);
+	static std::string op_covered(const std::string &node, const ed25519::Pub &node_key);   // what the call key signs
 };
 
 struct NodeEnv {
@@ -146,12 +156,81 @@ struct SignerKeys {
 	std::string note;                          // why not known, or not current
 };
 
-// What the bundle layer asks: who holds a label, and is it a group.
+// What the bundle layer asks: who holds a label, and is it a group. An alias (a distribution list, below) answers as a
+// group: its holders are its members, expanded (calls and @labels; the internet addresses in `inet`, which only mail
+// reaches).
 struct LabelView {
 	std::vector<std::string> holders;          // calls (valid, routable records; a controlled label: granted)
 	bool group = false;
 	std::string note;                          // a mixed claim, for instance
+	bool alias = false;                        // an alias's expansion
+	std::vector<std::string> inet;             // (an alias) its internet addresses
 };
+
+// A call with more than one node (docs/md/nodes.md "One call, several nodes"): its nodes proven by the call key, and the
+// node that takes the mail for the bare call. Empty `members`: not such a call (the call is a node id as before).
+struct CallView {
+	std::vector<std::string> members;          // node ids (valid records, each signed for by the call key pinned here)
+	std::string home;                          // the mail home ("" = none set or not on the map: any member takes it)
+	std::string note;
+};
+
+// An alias: @NAME, a signed list owned by a call (or a node), flooded beside the node records (one small file per
+// alias, the same summary-first flood). Members: call signs, node ids, @labels and @aliases (expanded at the source,
+// recursively, with loop and size limits) and internet addresses (reached by mail through an @INTERNET gateway).
+// The file: "SGNA", format 1, kind (1 whole, 2 renewal), the envelope (u16 BE length, JSON: v, a name, o owner,
+// n the node that signed, s seq, i issued, e expires, b the body's hash, [net]), [whole: the body (u32 BE length,
+// JSON: v, a, o, n, k the node's key, m members, d description, f first made, [del 1: withdrawn])], the Ed25519
+// signature (64 bytes) over "signum-alias-v1\n" + the envelope.
+inline const char *ALIAS_MAGIC = "SGNA";
+constexpr size_t ALIAS_MAX_BYTES = 8192;
+constexpr size_t ALIAS_MAX_MEMBERS = 100;
+constexpr int ALIAS_MAX_DEPTH = 6;             // aliases inside aliases, at most this deep
+constexpr size_t ALIAS_MAX_EXPANDED = 200;     // destinations one alias may expand to
+struct AliasBody {
+	int v = 1;
+	std::string name, owner, node, desc, net;
+	ed25519::Pub key{};
+	std::vector<std::string> members;
+	int64_t first = 0;
+	bool deleted = false;
+	std::string json() const;
+	bool from_json(const std::string &bytes, std::string &err);
+};
+struct AliasEnv {
+	int v = 1;
+	std::string name, owner, node, net;
+	int64_t seq = 0, iss = 0, exp = 0;
+	std::string body;
+	std::string json() const;
+	bool from_json(const std::string &bytes, std::string &err);
+};
+struct AliasRecord {
+	std::string env_bytes, body_bytes;
+	AliasEnv env;
+	AliasBody body;
+	ed25519::Sig sig{};
+	bool has_body = false;
+	std::string encode(bool whole) const;
+	static bool decode(const std::string &bytes, AliasRecord &r, std::string &err);
+	bool verify(std::string &err) const;       // hash, names, signature by the body's key (not who the key is)
+	std::string hash8() const { return env.body.substr(0, 8); }
+	static std::string signed_bytes(const std::string &env_bytes) { return "signum-alias-v1\n" + env_bytes; }
+};
+// One member as an alias expands: a destination (a call, a node id or an @label) or an internet address.
+struct AliasMember {
+	std::string dst;                           // as sent: CALL, CALL-2, @HQ, name@example.org
+	std::string kind;                          // call, label, inet
+	std::string via;                           // the aliases it came through: "@NETS" or "@NETS > @NM"
+};
+struct AliasExpansion {
+	bool found = false;
+	std::string owner;
+	std::vector<AliasMember> members;
+	std::vector<std::string> notes;            // loops, limits, unknown names
+};
+std::string alias_member_norm(const std::string &m, std::string &err);   // one member as written: normalised, or "" and why
+std::string node_base_call(const std::string &node);                    // "N0GQ-2" -> "N0GQ" (a node id's call)
 
 class Nodes {
 public:
@@ -221,6 +300,32 @@ public:
 	bool bundle_key(ed25519::Seed &seed, ed25519::Pub &pub) const;
 	void force_issue() { force_ = true; }      // reissue at the next pass (a change the pass cannot see)
 
+	// ---- one call, several nodes (docs/md/nodes.md "One call, several nodes")
+	std::string call_key_file;                 // the call key (default: beside the node key, call.key)
+	std::string home;                          // our setting of the call's mail home ("" = none), and when it was set
+	double home_t = 0;
+	CallView call_view(const std::string &call) const;   // a bare call's proven nodes and its mail home
+	std::string operator_of(const std::string &node) const;   // the call a node proves it belongs to, else the node itself
+	bool op_proven(const NodeRecord &r) const;   // the record's call-key statement checks against the call key pinned here
+	bool have_call_key() const { return have_ck_; }
+	std::string call_key_fp() const;
+	std::string make_call_key();               // make this call's key here (the first node of a call)
+	std::string export_call_key(std::string &out) const;   // its text, to copy to the call's other nodes (a secret)
+	std::string import_call_key(const std::string &text);
+	std::string forget_call_key();
+	std::string set_home(const std::string &node);   // "" = no mail home
+	std::string save_config();                 // config.json as it is now ("" = written)
+
+	// ---- aliases (docs/md/nodes.md "Aliases")
+	double alias_valid_s = 30 * 86400;         // an alias's validity, renewed every alias_renew_s while its node runs
+	double alias_renew_s = 10 * 86400;
+	AliasExpansion expand(const std::string &name) const;   // "@NETS" or "NETS": its members, recursively
+	bool is_alias(const std::string &name) const;            // a valid alias of that name is held
+	std::string alias_set(const std::string &name, const std::vector<std::string> &members, const std::string &desc);
+	std::string alias_delete(const std::string &name);
+	std::string alias_trust(const std::string &name);   // a person accepts an alias of a new owner (refused) by hand
+	std::string aliases_json() const;
+
 	void load();
 	void load_config();
 	void save();
@@ -248,6 +353,20 @@ private:
 	std::map<std::string, Pin> pins_;
 	std::map<std::string, Refused> refused_;   // call -> the last refused record (refused/<call>.rec)
 	std::map<std::string, std::string> seen_files_;   // path -> content hash already taken in (this run)
+	struct AHeld {
+		AliasRecord rec;
+		std::string from;
+		double recv = 0;
+		bool told_expired = false;
+	};
+	struct APin { std::string owner; double since = 0; };
+	std::map<std::string, AHeld> aliases_;     // name -> the newest definition held
+	std::map<std::string, APin> apins_;        // name -> its owner (first claim)
+	std::map<std::string, Refused> arefused_;  // name -> a definition by another owner, refused (why, owner in `key`)
+	ed25519::Seed ck_seed_{};
+	ed25519::Pub ck_pub_{};
+	bool have_ck_ = false;
+	std::map<std::string, std::string> op_told_;   // node -> the call key it claimed that was not taken (told once)
 	std::map<std::string, double> drop_told_;  // call -> when a rate-limited record was last reported
 	ed25519::Seed seed_{};
 	ed25519::Pub pub_{};
@@ -279,6 +398,19 @@ private:
 	bool speaks(const std::string &peer, bool &handed_ours) const;
 	bool key_retired(const std::string &call, const std::string &key) const;
 	std::string held_json(const std::string &call, const Held &h) const;
+	// aliases.cpp
+	bool load_call_key();
+	void load_aliases();
+	void save_aliases();
+	void ingest_aliases(const std::string &peer);
+	void take_alias(const std::string &peer, const std::string &bytes, const std::string &file);
+	std::string issue_alias(const std::string &name, const std::vector<std::string> &members, const std::string &desc, bool deleted, bool renewal);
+	void renew_aliases();
+	void alias_housekeeping();
+	bool alias_valid(const std::string &name) const;
+	void expand_into(const std::string &name, std::vector<std::string> &stack, AliasExpansion &x) const;
+	void op_check(const NodeRecord &r, const std::string &peer);   // pin a call key on first use, tell a mismatch once
+	std::string my_operator() const;
 };
 
 }  // namespace hfsync

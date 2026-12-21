@@ -12,6 +12,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   live under one folder per station, so one account can run two Signums at once. Signum holds its folder while it
   runs; a second one finding it taken logs a warning and keeps its scheduler off instead of running the other
   station's schedule. `signum-loopback` gives each of its stations its own.
+- **VARA modem transport tested with a real modem ([Transports](transports.md#vara-fm-and-vara-hf)).** Two XARA
+  modems over the ALSA loopback: first and delta syncs identical, up to 7050 bps with XARA's licensed speeds.
 
 - **Modem only ([Modem only](modem-only.md)):** one switch (`--modem-only`, `modem-only = on`, or the Configure
   tab) that makes Signum nothing but a modem: no soundings, scheduler, chat or sync listening, network, gateways or

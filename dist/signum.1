@@ -56,7 +56,7 @@ to disable): red no GPS, yellow a receiver but no lock, green locked.
 .TP
 .BI \-\-station\-log " [PATH]"
 A persistent log book: one JSON line per link appended to PATH (default
-~/.local/state/signum/stationlog.jsonl). On by default; "off" turns it off.
+stationlog.jsonl in the state folder, \-\-state\-dir). On by default; "off" turns it off.
 .TP
 .BI \-\-on\-event " CMD"
 Run CMD on a link event, as CMD <event> [args]: connected <call> <plevel>,
@@ -464,6 +464,53 @@ Which Digirig (its USB serial number), when more than one is plugged in.
 .TP
 .B \-\-i\-understand\-this\-overwrites\-my\-ft817\-settings
 For scripts: confirm the set-up or restore without typing YES.
+.SS Front end, file sync, the network and the scheduler
+The full list, with defaults, is in the user guide (options).
+.TP
+.BI \-\-ws " [ADDR:]PORT"
+The GUI and WebSocket API (default 127.0.0.1:8770); \fB\-\-no\-ws\fR: none.
+.TP
+.BI \-\-state\-dir " DIR"
+This station's state folder: chat, sync, schedules, the channel chart,
+positions, the station log and the node key (default
+$XDG_STATE_HOME/signum, else ~/.local/state/signum). One running Signum per
+folder: a second one finding it taken keeps its scheduler off.
+.TP
+.BI \-\-chat\-dir " DIR" "\fR, \fP" \-\-sync\-dir " DIR"
+Chat histories and sync folders (default STATE/chat, STATE/sync);
+\fB\-\-chat\-listen\fR, \fB\-\-sync\-listen\fR \fBon\fR|\fBoff\fR (default on).
+.TP
+.BR \-\-modem\-only " [" on | off ]
+Nothing but a modem: no soundings, scheduler, chat or sync listening,
+network, gateways or updates.
+.TP
+.BI \-\-training " NAME"
+A training node on a separate network, never touching a radio.
+.TP
+.BR \-\-sched " " on | off ", " \-\-rules " " us | none
+Start with the scheduler off; the U.S. amateur rule checks (default us).
+.TP
+.BI \-\-address\-book " FILE"
+Which transports reach which station: internet, rf-ip, ax25, vara-fm,
+vara-hf.
+.TP
+.BI \-\-tcp\-listen " MODE:[ADDR:]PORT"
+Accept TCP links (internet: encrypted; rf-ip: verify mode).
+.TP
+.BI \-\-agw " [HOST:]PORT[,...]"
+AX.25 packet through Dire Wolf's AGW port.
+.TP
+.BI \-\-vara\-modem " [HOST:]PORT[,...]"
+Drive an external VARA HF or VARA FM modem (or XARA) as a sync transport.
+.TP
+.BI \-\-relay\-offer " [ADDR:]PORT" "\fR, \fP" \-\-relay\-use " MODE"
+Be a relay for stations behind NAT, or be reached through one.
+.TP
+.BI \-\-gw\-spacewx " on|off|URL" "\fR, \fP" \-\-gw\-mail " FILE|off"
+Gateway services: signed space-weather bulletins, internet mail.
+.TP
+.BR \-\-updates " " off | notify | fetch | install=auto
+Software updates over the network (only releases signed by the release key).
 .SH FILES
 .TP
 .I ~/.config/signum/signum.conf
@@ -483,6 +530,13 @@ options), used with radio = NAME or radio = auto in the settings file.
 .TP
 .I ~/.config/signum/keys/
 Encryption keys: station.key (the private key, 0600), peers, psk, received.
+.TP
+.I ~/.local/state/signum/
+The state folder (\-\-state\-dir): chat/, sync/, schedule/, lqa/,
+positions.json, stationlog.jsonl, keys/node.key, and .lock.
+.TP
+.I ~/.config/signum/address-book
+Which transports reach which station (\-\-address\-book).
 .TP
 .I ~/.config/signum/calibration.conf
 Timing calibration; a commented sample is in the system configuration

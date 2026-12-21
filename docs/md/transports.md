@@ -179,7 +179,21 @@ How the link behaves:
 
 Tested with a stand-in modem that speaks the host protocol (no VARA program, no radio): first sync, delta, a sync cut at
 a third and resumed, the modem's ports vanishing and coming back, a busy channel with a call stopped, an unanswered call,
-and the refusal of the station's own `--vara` port. It has **not** been tried against a real VARA modem.
+and the refusal of the station's own `--vara` port.
+
+**With a real modem: XARA** (2026-12-21), the open-source modem that speaks VARA HF's protocol on the air and on
+its host ports. Two XARA 0.1.2 modems at 2300 Hz on one computer, joined by the ALSA loopback driver (no radio; XARA
+needs `--radio --ptt vox` before it will play into any sound device but its null one, and `--audio-latency-ms 400`
+for the loopback's buffering), each driven by a Signum with `--vara-modem 127.0.0.1:PORT,modem=hf,bw=2300`:
+
+| XARA | First sync (about 62 kB: a 50 kB file and 10 kB of text) | Delta sync | Speed reached |
+|---|---|---|---|
+| `--registered` (licensed speeds) | 252 s, identical at both ends | 74 s, identical | up to 7050 bps (level 16) |
+| unregistered | a 13 kB first sync in 592 s, identical | 198 s, identical | 175 bps (level 4), never higher on a clean channel: XARA's unregistered speeds, as far as can be told |
+
+Signum set the modem up (`MYCALL`, `BW2300`, `LISTEN`), called, and the sync ran over the data port unchanged. Both
+ends must use the same bandwidth: a 500 Hz caller and a 2300 Hz listener never connect. Not yet tried: a real VARA
+program, VARA FM, and either over a radio.
 
 ## Training: simulated transports
 

@@ -221,9 +221,25 @@ radio](docs/md/radio-other.md).
   Dropbox-style sync) that mirrors files across the HF link, resuming
   where it left off and using Signum's compression so only what
   changed goes over the air ([file sync](docs/md/sync.md)). The same
-  sync also runs over TCP (encrypted on the internet, in every build)
-  and AX.25 packet through Dire Wolf; Signum picks the transport
+  sync also runs over TCP (encrypted on the internet, in every build),
+  AX.25 packet through Dire Wolf, and a VARA HF or VARA FM modem
+  (tested with the open-source XARA); Signum picks the transport
   ([transports](docs/md/transports.md)).
+- **A store-and-forward network (alpha, coming in 3.0.0)** built on
+  sync: [messages and mail](docs/md/bundles.md) to a call sign, an
+  internet address or an `@alias` (expanded at the sender, members as
+  blind copies), [forms](docs/md/forms.md) whose short answers travel
+  back to HQ and show on the map, priority classes (routing and
+  emergency traffic first), airtime limits per transfer, and receipts
+  back to the sender. Each station publishes a signed
+  [node record](docs/md/nodes.md) (key, position, labels, links); the
+  [router](docs/md/routing.md) picks the next hop over every link it
+  knows, and nobody picks a transport. Stations with the internet act as
+  [gateways](docs/md/gateways.md) (mail, signed space-weather
+  bulletins) and relays for stations behind NAT; the Network and
+  Messages tabs show and edit it all.
+- **Several Signums on one account:** each with its own state folder
+  (`--state-dir`; [running](docs/md/running.md#two-signums-on-one-machine)).
 - **Chat** — a built-in keyboard-chat application for live
   Signum-to-Signum conversations over the link
   ([chat](docs/md/chat.md)).
@@ -503,7 +519,10 @@ The [user guide](docs/md/README.md):
   the [Yaesu FT-817 with a Digirig](docs/md/radio-ft817.md) step by step, and [any other radio](docs/md/radio-other.md)
 - [Modes and speed levels](docs/md/modes.md), [GQTor](docs/md/gqtor.md), [Console commands and host mode](docs/md/commands.md)
 - [Encryption](docs/md/encryption.md) (non-amateur use only), [chat](docs/md/chat.md), [file sync](docs/md/sync.md),
-  [transports](docs/md/transports.md), [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
+  [transports](docs/md/transports.md), [bundles and messages](docs/md/bundles.md), [forms](docs/md/forms.md),
+  [node records](docs/md/nodes.md), [routing](docs/md/routing.md), [gateways](docs/md/gateways.md),
+  [software updates](docs/md/updates.md), [scheduler](docs/md/schedule.md), [soundings](docs/md/sounding.md),
+  [positions](docs/md/position.md), [modem only](docs/md/modem-only.md), [training](docs/md/training.md), [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
 - [Hardware and performance](docs/md/performance.md): real-time priority, CPU clock, CPU health
 - [Running Signum](docs/md/running.md) (systemd service), [Command-line options and the settings file](docs/md/options.md)
 - [Troubleshooting and FAQ](docs/md/troubleshooting.md)

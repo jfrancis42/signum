@@ -37,6 +37,7 @@ inline double now_s()
 }
 
 bool ignored(const std::string &p, const std::vector<std::string> &patterns);   // folder.cpp
+std::string ignored_by(const std::string &p, const std::vector<std::string> &patterns);   // the pattern that matched
 
 // SHA-256 of a file's contents, first 128 bits (32 hex). "" on error.
 inline std::string file_hash(const std::string &path)
@@ -75,6 +76,10 @@ class Folder {
 public:
 	std::string path;
 	std::vector<std::string> ignore;
+	// What the last scan left out by an ignore pattern (never silently: the sync checks list it). A directory is
+	// one entry (size -1); its contents are not walked. The sync's own temporary files are not listed.
+	struct Skipped { std::string path, rule; int64_t size = 0; };
+	std::vector<Skipped> skipped;
 
 	Folder(std::string p, std::vector<std::string> ig = {}) : path(std::move(p))
 	{
@@ -90,6 +95,7 @@ public:
 	{
 		std::map<std::string, FileInfo> out;
 		std::map<std::string, std::array<std::string, 3>> nc;
+		skipped.clear();
 		walk("", out, cache, nc);
 		if (cache) *cache = nc;
 		return out;
@@ -161,6 +167,13 @@ public:
 	}
 
 private:
+	void note_skip(const std::string &rel, int64_t size)
+	{
+		const std::string r = ignored_by(rel, ignore);
+		if (r == std::string(TMP_PREFIX) + "*") return;   // the sync's own temporary files
+		skipped.push_back(Skipped{rel, r, size});
+	}
+
 	void walk(const std::string &reldir, std::map<std::string, FileInfo> &out,
 	          std::map<std::string, std::array<std::string, 3>> *cache, std::map<std::string, std::array<std::string, 3>> &nc)
 	{
@@ -178,11 +191,13 @@ private:
 			if (::lstat(f.c_str(), &st) != 0) continue;
 			if (S_ISLNK(st.st_mode)) continue;
 			if (S_ISDIR(st.st_mode)) {
-				if (ignored(rel, ignore) || !safe_relpath(rel)) continue;
+				if (ignored(rel, ignore)) { note_skip(rel, -1); continue; }
+				if (!safe_relpath(rel)) continue;
 				out[rel] = FileInfo{DIR_HASH, 0, 0.0};
 				walk(rel, out, cache, nc);
 			} else if (S_ISREG(st.st_mode)) {
-				if (ignored(rel, ignore) || !safe_relpath(rel)) continue;
+				if (ignored(rel, ignore)) { note_skip(rel, int64_t(st.st_size)); continue; }
+				if (!safe_relpath(rel)) continue;
 				const int64_t size = st.st_size;
 				const long long mtns = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 				std::string h;

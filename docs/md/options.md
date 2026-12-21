@@ -57,7 +57,7 @@ GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
 | Option | Default | What it does |
 |---|---|---|
 | `--station-log [PATH]` | on | a persistent log book: one JSON line per link appended to `PATH` (default `~/.local/state/signum/stationlog.jsonl`, or `$XDG_STATE_HOME/signum/`). Each record has the start and end (UTC), seconds, the other station, caller/callee, whether it connected, the speed-level range, the frequency (with `--rig-freq` or `--ptt rig:`), the SNR range, and the bytes each way. `off` turns it off. Append-only, `fsync`'d, survives restarts; the web GUI's **Links** list shows this run's links live |
-| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`, `sounding <call> <grid> <channel> <snr> <offset>` (a decoded sounding, `--sound-rx`; grid and channel may be empty), `mqtt-collision <host> <instance>` (with `--mqtt`). Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
+| `--on-event CMD` | | run `CMD` on a link event, as `CMD <event> [args]`: `connected <call> <plevel>`, `disconnected <call>`, `incoming <call>`, `stuck-key`, `cpu-starved`, `sounding <call> <grid> <channel> <snr> <offset>` (a decoded sounding, `--sound-rx`; grid and channel may be empty), `sync-held <peer> <path> <size> <held|waiting> <cap|type|airtime>` (a file in a sync folder is first held back, [Sync](sync.md#what-is-sent-and-what-is-not)), `mqtt-collision <host> <instance>` (with `--mqtt`). Non-blocking and off the audio loop (a worker thread forks and execs `CMD`, found on `PATH`), so it can drive any notifier — a webhook, Signal, MQTT, a lamp — without that living in Signum. The command's own output is ignored |
 
 ## Icom IC-7300 set-up
 
@@ -150,7 +150,7 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--web-auth-file F`, `--ws-auth-file F` | | the same, read from the first line of F that is not a `#` comment |
 | `--gui DIR` | the installed or nearby `www/` | the directory served over HTTP |
 | `--chat-dir DIR`, `--chat-listen [on\|off]` | | where native chat keeps its histories, and whether it accepts incoming chats (default on; [Chat](chat.md)); command line only, not in the settings file |
-| `--sync-dir DIR`, `--sync-listen [on\|off]` | | the same for file sync ([Sync](sync.md)) |
+| `--sync-dir DIR`, `--sync-listen [on\|off]` | | the same for file sync ([Sync](sync.md)). The limits on what a sync sends (airtime per file, the hard cap, the daily budget, the speed assumed before a link is measured) are not options: they are the Sync tab's **Limits**, kept in `DIR/.hf-sync/limits.json` ([What is sent, and what is not](sync.md#what-is-sent-and-what-is-not)) |
 
 See [Connecting programs](connections.md).
 

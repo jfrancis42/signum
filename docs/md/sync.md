@@ -79,6 +79,128 @@ link. It sets automatic changeover (PDuplex 1) while it runs and puts the settin
 protection:** files and names go over the air as the modem carries them, not encrypted, authenticated only by
 the call sign.
 
+## What is sent, and what is not
+
+One 10 MB phone photo dropped into a sync folder would keep an HF link busy for hours and everything else
+waiting behind it. So every file that changed since the last sync is **checked before anything uses airtime**,
+at every sync, every 10 minutes while no sync runs, and whenever the Sync tab asks. **Nothing is dropped or
+ignored silently, and your file is never changed or deleted.** Each changed file gets one of four outcomes:
+
+| Outcome | When | What happens |
+|---|---|---|
+| **send** | it fits the limits | it goes, in the send order below |
+| **waiting** for a faster link | under the hard cap, but longer than the **airtime limit** (10 min) at the link's speed | not sent now; it goes **by itself** at a later sync when it fits (the link is faster, the limit higher); **Send anyway** sends it now |
+| **held**: needs a decision | over the **hard cap** (1 MB on Signum's HF link), or a **video** (`.mp4`, `.mov`, `.mkv`, ...) | not sent until you decide |
+| **ignored** by rule | it matches an ignore rule | never sent, and listed with the rule that matched |
+
+**The speed** a file's airtime is figured at: the **link's measured speed** when a link with that station is up
+and has carried something (bytes acknowledged out plus bytes in, over the seconds it had something to move: idle
+turns count, so it errs on the slow side); else the speed **measured on the last links with that station** (kept
+per folder); else an **assumed speed** (100 bytes/s, a setting) until a first link is measured. The airtime of a
+file that compresses (text) is figured on its compressed size, as the sync sends it. The hard cap is on the
+file's own size, whatever the speed, because the speed can drop part way.
+
+**Ignore rules:** built in, `.DS_Store`, `Thumbs.db`, `desktop.ini`, `~$*` (Office lock files), `*.swp`, `*~`,
+`*.crdownload` and `*.part` (partial downloads); and the folder's own **`.signumignore`**, one rule a line,
+gitignore style: `*.log`, `drafts/`, `/notes.txt` (`#` comments). The rules are the sync's own patterns
+(hf-sync's: matched against the whole path and against each part of it, `*` crossing `/`), so a few gitignore
+features are not there: `!` (negation) and backslash escapes are refused, with the line named in the Sync
+tab; a trailing `/` also matches a file of that name; a rule anchored with `/` but without another `/` in it
+(`/notes.txt`) matches that name in any sub-folder too. The rules go to the other station in the sync's
+greeting, so **both** stations leave those paths alone: an ignored file is neither sent nor deleted nor
+overwritten, at either end. `.signumignore` is a file in the folder like any other, so it syncs too.
+
+**What the other station sees:** a held or waiting file is simply **not offered** (the other station, Signum or
+`hf-sync`, needs nothing new). A file the two stations had agreed on before and that has since grown past a limit
+is offered **at the agreed version**: the other station sees no change and keeps its copy (it is never deleted or
+overwritten because of a limit here). Its new version goes once it fits or you choose Send anyway. A Signum also
+tells the other Signum why: the reasons ride in the sync's greeting, and the other station's Sync tab shows
+"N0GQ holds back 2 files: IMG_1234.HEIC 9.8 MB held (over its size limit); ..." (`hf-sync` ignores them).
+
+**Where you hear about it:**
+
+- the **Sync tab**: a badge on the tab with the number of held and waiting files; for the folder chosen on the
+  left, a line with the counts and the speed used (and where it came from), then a row per held or waiting file
+  with the reason, the size and the estimated airtime, and the actions; under it, the files to be sent at the next
+  sync **in their send order**, and the files ignored by rule with the rule;
+- a **warning** when the files to send and the waiting ones add up to more airtime than the **daily budget**
+  (2 h): "about 3 h 20 min of airtime queued for this station: more than the day's budget of 2 h 00 min";
+- a line at the **start and the end of every sync** ("2 files not sent: IMG_1234.HEIC 9.8 MB held (over the size
+  limit, about 2 h 10 min); clip.mov 3.1 MB held (video)");
+- an **event** the first time a file (that version of it) is held or waiting: `--on-event` and `--mqtt` event
+  `sync-held <peer> <path> <size> <held|waiting> <cap|type|airtime>`, so a notifier can tell you at once;
+- the **station log**: a `{"type":"sync_held",...}` line for that event, and a `{"type":"sync_not_sent",...}` line
+  at the end of a sync that left files out.
+
+**Your decisions** (buttons on each row; the WebSocket `sync_action`):
+
+- **Send anyway**: sends that version at the next sync, after you confirm the airtime. A new version is checked
+  again. **Undo** takes it back.
+- **Leave held**: keeps it held and stops the reminders for that version (the default is the same, with the
+  reminders).
+- **Never sync this file** / **Never sync `*.ext`**: adds `/path` or `*.ext` to the folder's `.signumignore`.
+- **Radio copy…** (a held or waiting photo: JPEG, PNG, WebP, HEIC; a Signum built with `--enable-images`): a
+  small copy beside it, below.
+- **Priority**: the file's class (below).
+- **Folder policy** (under **Limits and folder policy**): `ask` (the default: hold and tell), `strict` (hold, no
+  conversion offers), `auto` (make a 640 px radio copy of every held or waiting photo by itself, before the sync,
+  reported in the list; the original stays held). A folder may also carry a `.signum-sync` file with `policy = strict`; the Sync tab's
+  choice wins over it.
+
+**The limits** (**Limits and folder policy** on the Sync tab; the WebSocket `sync_limits`): airtime per file
+(10 min), the hard cap (1 MB), the daily budget (120 min) and the assumed speed (100 bytes/s). They are kept per
+transport in `~/.local/state/signum/sync/.hf-sync/limits.json` (today one transport, `signum`, Signum's own HF
+link). A change is applied at once: every folder is checked again.
+
+**Where the decisions live:** `.hf-sync/<PEER>/checks.json` beside the folder (this station's decisions, the
+measured speed of the last links with that station); the folder itself is never written except `.signumignore`
+when you choose Never sync.
+
+### Radio copies of photos
+
+A 10 MB phone photo is hours on HF; a 640 px copy of it is 30-60 kB, a few minutes. **Radio copy…** on a held or
+waiting photo shows a preview first, nothing written: the copy's name, size in pixels, bytes and airtime at the
+present speed. Choose the longest side (320, 480, 640 the default, 800, 1024 or 1280 px), JPEG or WebP (when built
+with libwebp) and the quality (40, 60 the default, 75); **Make the copy** writes it.
+
+- The copy is `NAME.radio.jpg` (or `.webp`) beside the original, and it is synced like any other file.
+- **Every piece of metadata is removed**: the pixels are decoded and encoded again, so no EXIF, GPS position, camera
+  serial, XMP, colour profile, comment or thumbnail reaches the copy. A phone photo carries the exact place it was
+  taken; on an amateur link anyone can read it.
+- The photo is turned upright (its EXIF orientation) before scaling; a transparent PNG is put on white.
+- **The original is never changed or deleted.** It stays held (Leave held, so it no longer reminds); Send anyway
+  still sends it later, on a faster link.
+- Making it again replaces the copy made before. A file of that name that this station did not make is never
+  replaced: the action says so.
+- Folder policy `strict` offers no copies; `auto` makes them itself (640 px JPEG, quality 60).
+
+Inputs: JPEG always; PNG, WebP and HEIC when `configure` found libpng, libwebp and libheif (HEIC, the iPhone's
+format, also needs libheif's HEVC decoder, Debian `libheif-plugin-libde265`). **Built only with
+`./configure --enable-images`** ([Installing](install.md)): the released packages are built without it, so they
+show no Radio copy button. The WebSocket: `sync_action` `radio_copy` with `path`, `px`, `format`, `quality`, and
+`confirm: true` to write (without it: a preview); the `action` event's `result` has `copy`, `bytes`, `w`, `h`,
+`airtime`, `made`.
+
+### Priority: what goes first
+
+The send order is the sending station's own choice, so nothing on the air changes and `hf-sync` needs nothing:
+the files go **by class, then smallest first** (before, smallest first over everything). The classes:
+
+| Class | What | Set by |
+|---|---|---|
+| 0 | emergency | you |
+| 1 | network control: everything under `.signum/` in a folder | the software |
+| 2 | propagation data | the software |
+| 3 | priority | you |
+| 4 | routine (the default) | you |
+| 5 | bulk | you |
+| 6 | background | the software |
+
+A folder may carry a **`.signum-priority`** file: `class = 3` for the whole folder, and `PATTERN = N` lines by
+pattern (the same patterns as `.signumignore`; the last matching line wins), for example `reports/* = 3`,
+`*.zip = 5`. One file can be marked in the Sync tab (its row's class menu). A person may set 0, 3, 4 or 5.
+Only the order is applied today: a sync that has started is not interrupted by a more urgent file.
+
 ## Interop with hf-sync
 
 The on-air protocol is `hf-sync`'s (same framing, three-way merge, delta, compression, resume and session),
@@ -87,6 +209,10 @@ either role: new files, edits at both ends sent as differences, and a transfer d
 then resumed (each side resumes the other's); the deltas the two make are byte-identical. The two keep
 the **same per-peer layout** (so a Signum `~/.local/state/signum/sync` and an `hf-sync` `~/hf-sync` tree can
 even be the same directory).
+
+The checks above add nothing to the protocol `hf-sync` has to know: held files are left out of the file list,
+ignore rules travel in the greeting's ignore list `hf-sync` already honours, and the reasons ride in an extra
+greeting field that `hf-sync` ignores.
 
 ## Options
 

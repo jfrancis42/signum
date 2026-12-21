@@ -41,13 +41,15 @@ namespace signum {
 // through a short-held queue; the audio loop's side (SyncIface) never waits on it.
 class SyncWorker {
 public:
-	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS };
+	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
 		Kind kind;
 		unsigned gen = 0;                // the session it is for (START, FEED, TXP, LINK_DOWN)
 		std::string a, b, c;             // START: role, mycall, peer; FEED: bytes; MKDIR: path
 		size_t pending = 0;              // TXP: the link's unacknowledged bytes
+		double rate = 0;                 // START: this link's measured bytes/s (0: none yet); RATE: a link's, for peer a
+		// CHECKS: a = peer ("" = every folder); ACTION: a = peer, b = the action's JSON; LIMITS: b = JSON ("" = read)
 		int64_t handed = 0;              // TXP: of this session's bytes, how many the link had then
 		long id = 0;                     // FOLDERS: the request
 	};
@@ -135,9 +137,12 @@ private:
 	std::unique_ptr<hfsync::State> fstate_;
 	std::unique_ptr<hfsync::Cache> cache_;
 	std::unique_ptr<hfsync::SyncSession> sess_;
+	std::unique_ptr<hfsync::Checks> checks_;          // the session's folder checks (checks.hpp)
+	std::string sess_peer_;
 	unsigned gen_ = 0;
 	bool done_sent_ = false;
 	std::deque<Out> pend_;               // results not yet in out_ (its lock is taken once a round)
+	double next_check_ = 0;              // the next look at every folder while no session runs
 
 	void end()
 	{
@@ -145,20 +150,85 @@ private:
 		folder_.reset();
 		fstate_.reset();
 		cache_.reset();                  // (saves the cache)
+		checks_.reset();
+		sess_peer_.clear();
 	}
+
+	void event(const std::string &kind, const std::string &json) { pend_.push_back(Out{EVENT, 0, kind, json, 0}); }
+
+	hfsync::Limits limits() const { return hfsync::LimitsStore(root + "/.hf-sync/limits.json").get("signum"); }
+
+	// A folder's checks object, its decisions and rules loaded (the speed: the last links with the peer, or assumed).
+	std::unique_ptr<hfsync::Checks> make_checks(const std::string &p, double link_rate) const
+	{
+		std::unique_ptr<hfsync::Checks> c(new hfsync::Checks(root + "/" + p, root + "/.hf-sync/" + p, limits()));
+		c->methods = opts.methods;
+		c->load();
+		c->load_rules();
+		c->choose_rate(link_rate);
+		return c;
+	}
+	std::vector<std::string> ignore_for(const hfsync::Checks &c) const
+	{
+		std::vector<std::string> v = opts.ignore;
+		for (const std::string &x : c.ignore_patterns()) if (std::find(v.begin(), v.end(), x) == v.end()) v.push_back(x);
+		return v;
+	}
+	// a file held or waiting for the first time (this version): the GUI, --on-event / MQTT and the station log hear of it once
+	void announce(const std::string &p, const hfsync::Checks &c)
+	{
+		for (const hfsync::FileCheck &f : c.files) {
+			if (!f.first) continue;
+			char b[64];
+			std::snprintf(b, sizeof b, ",\"size\":%lld,\"airtime\":%.0f", (long long)f.size, f.airtime);
+			event("held", "{\"peer\":" + jsonm::quote(p) + ",\"path\":" + jsonm::quote(f.path) + ",\"outcome\":\"" + hfsync::outcome_name(f.out) +
+			                  "\",\"code\":" + jsonm::quote(f.code) + b + ",\"reason\":" + jsonm::quote(f.reason) + "}");
+		}
+	}
+	// Look at a folder now (no session for it): scan, check, report. Its scan cache is kept (state.json).
+	void check_folder(const std::string &p)
+	{
+		if (sess_ && checks_ && p == sess_peer_) { event("checks", checks_->report_json(p)); return; }   // as the running sync saw it
+		std::unique_ptr<hfsync::Checks> c = make_checks(p, 0);
+		hfsync::State st(root + "/.hf-sync/" + p, p);
+		hfsync::Folder f(root + "/" + p, ignore_for(*c));
+		auto local = f.scan(&st.scan_cache);
+		c->evaluate(local, st.live_base(), f.skipped);
+		if (c->auto_copies() > 0) { local = f.scan(&st.scan_cache); c->evaluate(local, st.live_base(), f.skipped); }   // (policy auto: the copies are files too)
+		c->save();
+		st.save();
+		event("checks", c->report_json(p));
+		announce(p, *c);
+	}
+	std::vector<std::string> peers() const
+	{
+		std::vector<std::string> v;
+		DIR *d = ::opendir(root.c_str());
+		if (!d) return v;
+		for (dirent *e; (e = ::readdir(d));) {
+			if (e->d_name[0] == '.') continue;
+			struct stat st;
+			if (::stat((root + "/" + e->d_name).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) v.push_back(e->d_name);
+		}
+		::closedir(d);
+		std::sort(v.begin(), v.end());
+		return v;
+	}
+	static bool good_peer(const std::string &p) { return !p.empty() && p.size() <= 16 && p[0] != '.' && p.find('/') == std::string::npos; }
 
 	void loop()
 	{
 		// normal priority, never the audio loop's SCHED_FIFO (inherited when started from a real-time thread)
 		{ sched_param sp{}; pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp); }
 		std::deque<Cmd> cmds;
+		next_check_ = hfsync::now_s() + 20;   // the first look at the folders shortly after the start
 		for (;;) {
 			{
 				std::unique_lock<std::mutex> g(in_m_);
-				// a session ticks every 20 ms (its sender, its progress); with none, wait for a command
+				// a session ticks every 20 ms (its sender, its progress); with none, wait for a command (or the next look)
 				if (in_.empty() && run_) {
 					if (sess_) cv_.wait_for(g, std::chrono::milliseconds(20));
-					else cv_.wait(g, [this] { return !in_.empty() || !run_; });
+					else cv_.wait_for(g, std::chrono::seconds(5), [this] { return !in_.empty() || !run_; });
 				}
 				if (!run_) break;
 				cmds.swap(in_);
@@ -168,6 +238,10 @@ private:
 			if (sess_) {
 				sess_->tick(hfsync::now_s());
 				if (sess_->done() && !done_sent_) { done_sent_ = true; pend_.push_back(Out{DONE, gen_, "", "", 0}); }
+			} else if (hfsync::now_s() >= next_check_) {
+				// every 10 minutes: what is held or waiting in each folder (a photo dropped in is reported before any sync)
+				for (const std::string &p : peers()) check_folder(p);
+				next_check_ = hfsync::now_s() + 600;
 			}
 			if (!pend_.empty()) {
 				std::lock_guard<std::mutex> g(out_m_);
@@ -188,17 +262,28 @@ private:
 			done_sent_ = false;
 			const std::string &role = c.a, &mycall = c.b, &p = c.c;
 			hfsync::Folder::mkpath(root + "/" + p);   // make sure this peer's folder exists (callee side, too)
-			folder_.reset(new hfsync::Folder(root + "/" + p, opts.ignore));
+			checks_ = make_checks(p, c.rate);
+			sess_peer_ = p;
+			hfsync::SyncOptions o = opts;
+			o.ignore = ignore_for(*checks_);         // the folder's ignore rules: the scan's, and the HELLO's (the peer's plan too)
+			folder_.reset(new hfsync::Folder(root + "/" + p, o.ignore));
 			fstate_.reset(new hfsync::State(root + "/.hf-sync/" + p, p));
+			if (checks_->eff_policy() == "auto") {   // radio copies first, so this sync offers them
+				checks_->evaluate(folder_->scan(&fstate_->scan_cache), fstate_->live_base(), folder_->skipped);
+				checks_->auto_copies();
+			}
 			cache_.reset(new hfsync::Cache(root + "/.hf-sync/" + p + "/cache"));
 			const unsigned gen = gen_;
-			sess_.reset(new hfsync::SyncSession(role, mycall, p, *folder_, *fstate_, *cache_, opts,
+			sess_.reset(new hfsync::SyncSession(role, mycall, p, *folder_, *fstate_, *cache_, o,
 			                                    [this, gen](const std::string &b) { pend_.push_back(Out{SEND, gen, b, "", 0}); },
 			                                    [this, gen, p](const std::string &kind, const std::string &json) {
 				                                    const std::string j = json.size() >= 2 && json[0] == '{' ? "{\"peer\":" + jsonm::quote(p) + "," + json.substr(1) : json;
 				                                    pend_.push_back(Out{EVENT, gen, kind, j, 0});
 			                                    }));
+			sess_->set_checks(checks_.get());
 			sess_->link_up(now);
+			checks_->save();
+			announce(p, *checks_);
 			break;
 		}
 		case FEED: if (sess_ && c.gen == gen_) sess_->feed(c.a, now); break;
@@ -207,6 +292,54 @@ private:
 		case END: if (c.gen == gen_) end(); break;
 		case MKDIR: hfsync::Folder::mkpath(c.a); break;
 		case FOLDERS: pend_.push_back(Out{REPLY, 0, folders_json(root), "", c.id}); break;
+		case CHECKS:
+			if (c.a.empty()) { for (const std::string &p : peers()) check_folder(p); }
+			else if (good_peer(c.a)) check_folder(c.a);
+			break;
+		case ACTION: {
+			jsonm::Value v;
+			std::string err, res;
+			const bool parsed = jsonm::parse(c.b, v) && v.kind == jsonm::Value::OBJ;
+			if (!good_peer(c.a)) err = "no such folder";
+			else if (!parsed) err = "bad action";
+			else if (sess_ && checks_ && c.a == sess_peer_) {
+				// a sync with this station runs: the decision is kept and applies from the next sync
+				err = checks_->action(v);
+				res = checks_->last_result;
+				if (err.empty()) { checks_->save(); event("info", "{\"peer\":" + jsonm::quote(c.a) + ",\"text\":\"your decision applies from the next sync with " + c.a + "\"}"); }
+			} else {
+				std::unique_ptr<hfsync::Checks> k = make_checks(c.a, 0);
+				hfsync::State st(root + "/.hf-sync/" + c.a, c.a);
+				hfsync::Folder f(root + "/" + c.a, ignore_for(*k));
+				const auto local = f.scan(&st.scan_cache);
+				k->evaluate(local, st.live_base(), f.skipped);   // the files as they are now (a decision is for this version)
+				err = k->action(v);
+				res = k->last_result;
+				if (err.empty()) k->save();
+			}
+			event("action", "{\"peer\":" + jsonm::quote(c.a) + ",\"ok\":" + (err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + ",\"request\":" + (parsed ? c.b : std::string("null")) + ",\"result\":" + (res.empty() ? std::string("null") : res) + "}");
+			if (good_peer(c.a)) check_folder(c.a);
+			break;
+		}
+		case LIMITS: {
+			hfsync::LimitsStore ls(root + "/.hf-sync/limits.json");
+			std::string err;
+			if (!c.b.empty()) {
+				jsonm::Value v;
+				if (!jsonm::parse(c.b, v) || v.kind != jsonm::Value::OBJ) err = "bad limits";
+				else err = ls.set(v.str("transport", "signum"), v);
+			}
+			event("limits", "{\"limits\":" + ls.json() + ",\"ok\":" + (err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + "}");
+			if (!c.b.empty() && err.empty()) for (const std::string &p : peers()) check_folder(p);   // the new limits, at once
+			break;
+		}
+		case RATE: {
+			if (!good_peer(c.a) || !(c.rate > 0)) break;
+			const double when = double(::time(nullptr));
+			if (sess_ && checks_ && c.a == sess_peer_) { checks_->record_rate(c.rate, when); checks_->save(); }
+			else { std::unique_ptr<hfsync::Checks> k = make_checks(c.a, 0); k->record_rate(c.rate, when); k->save(); }
+			break;
+		}
 		}
 	}
 
@@ -254,6 +387,7 @@ public:
 
 		// the worker's results first: the bytes it has to send, its events, its session's end
 		take_results();
+		measure(L);
 
 		if (L.state == Core::LinkState::CONNECTED && last_ != Core::LinkState::CONNECTED && !active_) {
 			if (L.caller && !want_call_.empty()) start_session("caller", want_call_);
@@ -364,6 +498,12 @@ public:
 		flush();
 	}
 
+	// The checks (checks.hpp): look at a folder now ("" = every folder), the operator's decision on a file, the
+	// limits (json "" = just report them). The answers come as events: "checks", "action", "limits", "held".
+	void checks(const std::string &peer) { SyncWorker::Cmd c{SyncWorker::CHECKS}; c.a = up(peer); stage_.push_back(std::move(c)); wake_ = true; flush(); }
+	void action(const std::string &peer, const std::string &json) { SyncWorker::Cmd c{SyncWorker::ACTION}; c.a = up(peer); c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
+	void limits(const std::string &json) { SyncWorker::Cmd c{SyncWorker::LIMITS}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
+
 	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
 	// value to restore when this one ends first. Set by the front end.
 	std::function<bool()> others_busy;
@@ -399,6 +539,32 @@ private:
 	Core::LinkState::State last_ = Core::LinkState::STANDBY;
 	std::mutex m_;
 	std::string rxbuf_;
+
+	// The link's speed, measured from what it carries (any link: a sync's, a chat's): bytes acknowledged out plus
+	// bytes in, over the seconds it had something to move. Conservative: idle turns and repeats count as time.
+	// At the link's end it is kept for that peer (the checks' speed before the next link, checks.hpp).
+	struct Meas { bool on = false; std::string peer; double t = 0, busy_s = 0; int64_t bytes = 0; long long acked = 0, rx = 0; } meas_;
+	double link_rate() const { return meas_.on && meas_.busy_s >= 15 && meas_.bytes >= 1000 ? double(meas_.bytes) / meas_.busy_s : 0; }
+	void measure(const Core::LinkState &L)
+	{
+		const double now = hfsync::now_s();
+		if (L.state == Core::LinkState::CONNECTED) {
+			const long long acked = (long long)L.tx_bytes - (long long)L.tx_pending, rx = (long long)L.rx_bytes;
+			if (!meas_.on) { meas_ = Meas{}; meas_.on = true; meas_.peer = up(L.remote); meas_.t = now; meas_.acked = acked; meas_.rx = rx; return; }
+			if (meas_.peer.empty()) meas_.peer = up(L.remote);
+			if (now - meas_.t < 1.0) return;
+			const long long d = std::max(0LL, acked - meas_.acked) + std::max(0LL, rx - meas_.rx);
+			if (L.tx_pending > 0 || d > 0) { meas_.busy_s += now - meas_.t; meas_.bytes += d; }
+			meas_.t = now;
+			meas_.acked = std::max(meas_.acked, acked);
+			meas_.rx = std::max(meas_.rx, rx);
+		} else if (meas_.on) {
+			const double r = link_rate();
+			const std::string p = meas_.peer.empty() ? sess_peer_ : meas_.peer;
+			meas_.on = false;
+			if (r > 0 && !p.empty()) { SyncWorker::Cmd c{SyncWorker::RATE}; c.a = p; c.rate = r; stage_.push_back(std::move(c)); }
+		}
+	}
 
 	static std::string up(const std::string &s) { std::string r = s; for (char &c : r) c = char(std::toupper((unsigned char)c)); return r; }
 	void emit(const std::string &kind, const std::string &json) { if (on_event) on_event(kind, json); }
@@ -446,6 +612,7 @@ private:
 		c.a = role;
 		c.b = core_->mycall();
 		c.c = p;
+		c.rate = link_rate();          // a link already up (a chat) may have been measured: the checks use that speed
 		stage_.push_back(std::move(c));
 		wake_ = true;
 		maybe_post_state();

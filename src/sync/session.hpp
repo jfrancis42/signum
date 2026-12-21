@@ -16,6 +16,7 @@
 #pragma once
 
 #include "cache.hpp"
+#include "checks.hpp"
 #include "delta.hpp"
 #include "folder.hpp"
 #include "frame.hpp"
@@ -56,10 +57,26 @@ public:
 	    : role_(std::move(role)), mycall_(up(mycall)), peer_(up(peer)), folder_(folder), state_(state), cache_(cache),
 	      o_(std::move(o)), send_(std::move(send)), emit_(std::move(emit)), me_(role_ == "caller" ? "A" : "B") {}
 
+	// The checks before anything is offered (checks.hpp): held and waiting files are left out of the manifest, the
+	// send order is by class. Optional (none: every file is offered, smallest first, as hf-sync does).
+	void set_checks(Checks *c) { checks_ = c; }
+
 	void link_up(double now)
 	{
 		now_ = now;
 		local_ = folder_.scan(&state_.scan_cache);
+		std::string held_field;
+		if (checks_) {
+			const auto live = state_.live_base();
+			checks_->evaluate(local_, live, folder_.skipped);
+			checks_->apply(local_, live);
+			int n = 0;
+			const std::string h = checks_->hello_held(n);
+			if (n) held_field = ",\"held\":" + h + ",\"held_n\":" + std::to_string(n);
+			emit_("checks", checks_->report_json(""));   // (the session's events get the peer added)
+			const std::string s = checks_->summary();
+			if (!s.empty()) emit_("info", "{\"text\":" + jsonm::quote(s) + "}");
+		}
 		partials_.dir = state_.dir + "/partial";
 		const std::string date = o_.date.empty() ? today() : o_.date;
 		std::string live_count = std::to_string(local_.size());
@@ -68,7 +85,7 @@ public:
 		                    ",\"fresh\":" + (state_.session == 0 && state_.base.empty() ? "true" : "false") +
 		                    ",\"date\":" + jsonm::quote(date) + ",\"ignore\":" + strarr(o_.ignore) + ",\"max_size\":" + std::to_string(o_.max_size) +
 		                    ",\"methods\":" + strarr(o_.methods) + ",\"partials\":" + partials_.held_json() + ",\"dry_run\":" + (o_.dry_run ? "true" : "false") +
-		                    ",\"delta\":" + (o_.delta ? "true" : "false") + "}";
+		                    ",\"delta\":" + (o_.delta ? "true" : "false") + held_field + "}";
 		out(pad());
 		queue(HELLO, hello);
 		queue(MANIFEST, manifest(false));
@@ -124,6 +141,8 @@ private:
 	SyncOptions o_;
 	SyncSend send_;
 	SyncEvent emit_;
+	Checks *checks_ = nullptr;                       // (checks.hpp) none: every file offered
+	std::string peer_held_;                          // what the other station said it holds back
 	std::string me_;
 
 	Scanner scanner_;
@@ -269,6 +288,23 @@ private:
 		const std::string their = up(v.str("call"));
 		if (!their.empty() && base_call(their) != base_call(peer_)) { error_ = "the other side is " + their + ", not " + peer_; finish("link", error_); return; }
 		peer_hello_ok_ = true;
+		// what the other station holds back and why (a Signum's HELLO field; hf-sync sends none): shown here too
+		if (const jsonm::Value *h = v.get("held")) {
+			const int n = int(v.num("held_n", double(h->a.size())));
+			std::string s;
+			int k = 0;
+			for (const auto &e : h->a) {
+				if (e.kind != jsonm::Value::ARR || e.a.size() < 3 || e.a[0].kind != jsonm::Value::STR) continue;
+				const std::string code = e.a[2].kind == jsonm::Value::STR ? e.a[2].s : "";
+				if (k++ < 8) s += (s.empty() ? "" : "; ") + e.a[0].s + " " + fmt_bytes(e.a[1].n) + (code == "airtime" ? " waiting for a faster link" : code == "type" ? " held (video)" : " held (over its size limit)");
+			}
+			const int shown = std::min(k, 8);
+			if (n > shown && shown) s += "; and " + std::to_string(n - shown) + " more";
+			if (n > 0) {
+				peer_held_ = peer_ + " holds back " + std::to_string(n) + (n == 1 ? " file" : " files") + ": " + s;
+				emit_("info", "{\"text\":" + jsonm::quote(peer_held_) + "}");
+			}
+		}
 		peer_partials_.clear();
 		if (const jsonm::Value *pp = v.get("partials"))
 			for (const auto &e : pp->a)
@@ -370,7 +406,12 @@ private:
 			else if (op.kind == "same") state_.set_base(op.path, op.hash, session_);
 			else if (op.kind == "gone") state_.set_base(op.path, std::nullopt, session_);
 		}
-		std::sort(send_ops_.begin(), send_ops_.end(), [](const Op &x, const Op &y) { return x.size != y.size ? x.size < y.size : x.path < y.path; });
+		// the send order is this station's own: by class (checks.hpp; 4 when there are no checks), then smallest first
+		std::sort(send_ops_.begin(), send_ops_.end(), [this](const Op &x, const Op &y) {
+			const int cx = checks_ ? checks_->klass(x.path) : 4, cy = checks_ ? checks_->klass(y.path) : 4;
+			if (cx != cy) return cx < cy;
+			return x.size != y.size ? x.size < y.size : x.path < y.path;
+		});
 		for (const Op &op : renames) do_rename(op);
 		std::sort(mkdirs.begin(), mkdirs.end(), [](const Op &x, const Op &y) { return std::count(x.path.begin(), x.path.end(), '/') < std::count(y.path.begin(), y.path.end(), '/'); });
 		for (const Op &op : mkdirs) do_mkdir(op);
@@ -416,6 +457,7 @@ private:
 	{
 		emit_file(op.index, "active");
 		std::string data;
+		if (checks_) if (const FileCheck *h = checks_->held(op.path)) { skip(op, h->reason); return; }   // (the peer planned it anyway: a fresh state)
 		if (!folder_.read_rel(op.path, data)) { skip(op, "cannot read it"); return; }
 		if (!op.hash || data_hash(data) != *op.hash) { skip(op, "changed here since the sync started"); return; }
 		Outgoing out = Outgoing::make(op.index, op.path, data, op.mtime, o_.methods);
@@ -718,8 +760,11 @@ private:
 		state_.save();
 		partials_.close();
 		if (planned_ && !o_.dry_run) cache_agreed();
+		// what this station held back, and what the other one said it held back: in the end line, never silent
+		const std::string mine = checks_ ? checks_->summary() : std::string();
 		emit_("ended", "{\"by\":" + jsonm::quote(ended_by_) + ",\"error\":" + jsonm::quote(error_) + ",\"sent\":" + std::to_string(sent_ct_) +
-		                   ",\"received\":" + std::to_string(recv_ct_) + ",\"local\":" + std::to_string(local_ct_) + ",\"failed\":" + std::to_string(failed_ct_) + "}");
+		                   ",\"received\":" + std::to_string(recv_ct_) + ",\"local\":" + std::to_string(local_ct_) + ",\"failed\":" + std::to_string(failed_ct_) +
+		                   ",\"not_sent\":" + jsonm::quote(mine) + ",\"peer_not_sent\":" + jsonm::quote(peer_held_) + "}");
 	}
 };
 

@@ -146,9 +146,9 @@ if $CXX $CXXFLAGS $xzcf $LDFLAGS "$t/xz.cpp" -o "$t/xz" $xzlibs >/dev/null 2>&1;
 else echo no; fail "liblzma not found (needed for file sync's compression). Install liblzma-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), xz-devel (Fedora) or xz (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
 
 ccf= clibs=
-if [ "$crypto" = yes ]; then
-	printf 'checking for OpenSSL 3 libcrypto (X25519, AES-256-GCM)... '
-	cat > "$t/c.cpp" <<'C'
+# OpenSSL's libcrypto: always (the TCP transports' internet links are encrypted in every build, docs/md/transports.md)
+printf 'checking for OpenSSL 3 libcrypto (X25519, AES-256-GCM)... '
+cat > "$t/c.cpp" <<'C'
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/opensslv.h>
@@ -157,10 +157,11 @@ if [ "$crypto" = yes ]; then
 #endif
 int main() { unsigned char k[32] = {1}; EVP_PKEY *p = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, 0, k, 32); EVP_PKEY_free(p); return EVP_aes_256_gcm() ? 0 : 1; }
 C
-	ocf= olibs=-lcrypto
-	if [ -n "$PKG" ] && $PKG --exists 'libcrypto >= 3.0.0' 2>/dev/null; then ocf=$($PKG --cflags libcrypto); olibs=$($PKG --libs libcrypto); fi
-	if $CXX $CXXFLAGS $ocf $LDFLAGS "$t/c.cpp" -o "$t/c" $olibs >/dev/null 2>&1; then echo yes
-	else echo no; fail "OpenSSL libcrypto 3.0 or later not found, needed for encryption. Install libssl-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), openssl-devel (Fedora) or openssl (Arch), or build without encryption: ./configure without --enable-encryption"; fi
+ocf= olibs=-lcrypto
+if [ -n "$PKG" ] && $PKG --exists 'libcrypto >= 3.0.0' 2>/dev/null; then ocf=$($PKG --cflags libcrypto); olibs=$($PKG --libs libcrypto); fi
+if $CXX $CXXFLAGS $ocf $LDFLAGS "$t/c.cpp" -o "$t/c" $olibs >/dev/null 2>&1; then echo yes
+else echo no; fail "OpenSSL libcrypto 3.0 or later not found, needed for the encrypted internet links of file sync (every build). Install libssl-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), openssl-devel (Fedora) or openssl (Arch)"; fi
+if [ "$crypto" = yes ]; then
 	printf 'checking for zstd (dictionary streaming)... '
 	cat > "$t/z.cpp" <<'C'
 #include <zstd.h>
@@ -185,7 +186,8 @@ C
 	fi
 	ccf="$ocf $zcf" clibs="$olibs $zlibs"
 else
-	echo "encryption: not built (./configure --enable-encryption to build it)"
+	ccf="$ocf" clibs="$olibs"
+	echo "encryption on the air: not built (./configure --enable-encryption to build it); internet links are encrypted all the same"
 fi
 
 if [ "$hfsim" = yes ]; then

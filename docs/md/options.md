@@ -161,6 +161,21 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 
 See [Connecting programs](connections.md).
 
+## Transports
+
+Other ways for a sync to reach a station besides the radio link; Signum picks one, never the operator. See
+[Transports](transports.md). Command line only, not in the settings file.
+
+| Option | Default | What it does |
+|---|---|---|
+| `--address-book FILE` | `~/.config/signum/address-book` | which transports reach which station: lines `CALL internet HOST:PORT`, `CALL rf-ip HOST:PORT`, `CALL ax25 CALL-SSID[@HOST:PORT]`, `CALL signum` |
+| `--tcp-listen MODE:[ADDR:]PORT` | off | accept TCP links: `internet` (encrypted, in every build) or `rf-ip` (an amateur IP mesh: identity proved, data in clear); repeatable; calling out needs none |
+| `--tcp-trust stored\|verified` | `stored` | the far station's key must be stored here for its call (default), or stored and verified |
+| `--tcp-bootstrap CALL` | | allow first contact with CALL over TCP for 30 minutes: its key is stored (unverified) |
+| `--tcp-sign on\|off` | on | `rf-ip`: a 16-byte tag on every record |
+| `--agw [HOST:]PORT[,call=CALL-SSID][,modem=1200\|9600][,channel=N][,paclen=N][,window=N]` | off | AX.25 connected-mode packet through Dire Wolf's AGW port (host default 127.0.0.1); repeatable |
+| `--key-dir DIR` | `~/.config/signum/keys` | (builds without encryption) the station key and stored keys for TCP links; a build with encryption has it under Encryption |
+
 ## Encryption
 
 Between two Signums only, off by default, **illegal on the amateur bands**; only in a build made

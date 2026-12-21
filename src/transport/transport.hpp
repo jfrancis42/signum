@@ -1,0 +1,207 @@
+// transport.hpp: the transport layer under sync (docs/md/transports.md). Every way of reaching a neighbour is an
+// adapter with one small interface: call a neighbour at an address, accept calls, carry a byte stream both ways,
+// report the link's state, what it has not yet delivered, and its end. Sync (and later chat and the bundle layer)
+// sits above and never knows which transport carried it.
+//
+//   signum  Signum's own radio link (P1-P3, GQTor): the station core's one ARQ link (CoreLink below)
+//   internet  TCP with a Noise session, encrypted, both ends proving their key for their call sign (tcp.hpp)
+//   rf-ip   TCP over an amateur IP mesh (AREDN, HamWAN): the same handshake in verify mode, data in clear (tcp.hpp)
+//   ax25    AX.25 connected mode through Dire Wolf's AGW port (agw.hpp)
+//
+// The user never picks a transport (owner's rule, 2026-12-20): the Hub picks one from the address book (which
+// transports a peer is reachable by, and where) and from what each has measured on earlier links (rate, failed
+// calls), and falls back to the next when a call fails. The API may pin one, for testing only.
+//
+// Threads: everything here runs on the station's audio loop (frontend_pump), so nothing may block: sockets are
+// non-blocking and polled with a zero timeout; name lookups and outgoing TCP connects run on a short-lived thread.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+#pragma once
+
+#include "../tnc_core.hpp"
+#include "../util/json_mini.hpp"
+
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace signum::transport {
+
+enum class State { STANDBY, CALLING, CONNECTED };
+
+double mono_now();                       // seconds, monotonic
+inline std::string upper(std::string s) { for (char &c : s) c = char(std::toupper((unsigned char)c)); return s; }
+inline std::string base_call(const std::string &c) { const std::string u = upper(c); return u.substr(0, u.find('-')); }
+std::string num(double v, int prec = 1);
+
+// What a link is, for the API and the GUI ("via"): never used to make security decisions above this layer.
+struct Info {
+	std::string transport;               // "signum", "internet", "rf-ip", "ax25"
+	std::string detail;                  // "P3", "1200 baud", "host:port"
+	std::string channel;                 // where: host:port, CALL-SSID via host:port
+	bool rf = true;                      // amateur RF (internet: false)
+	bool encrypted = false;
+	bool authenticated = false;          // the far station proved the key stored here for its call sign
+	bool signed_records = false;         // rf-ip: every record carries a tag
+	bool pq = false;                     // the hybrid post-quantum handshake
+	std::string peer_key, sas;           // the far station's key fingerprint, the session's short authentication string
+	std::string json() const;
+};
+
+// One link to one neighbour: a reliable, ordered byte stream both ways.
+class Link {
+public:
+	struct View {
+		State state = State::STANDBY;
+		bool caller = false;
+		std::string remote;              // the far station's call sign (authenticated where the transport proves it)
+		size_t tx_pending = 0;           // bytes given and not yet acknowledged by the far end (or not yet sent)
+	};
+	virtual ~Link() = default;
+	virtual View view() const = 0;
+	virtual void send(const std::string &bytes) = 0;
+	virtual std::string take_rx() = 0;
+	virtual void disconnect() = 0;       // orderly: what was given is delivered first
+	virtual void abort() = 0;            // at once
+	virtual Info info() const = 0;
+	virtual bool is_core() const { return false; }
+	const std::string &why() const { return why_; }   // why it failed or ended ("" = an orderly end)
+	int64_t rx_bytes() const { return nrx_; }
+	int64_t tx_bytes() const { return ntx_; }
+	double up_at() const { return t_up_; }         // when it came up (mono_now), 0 = not yet
+
+protected:
+	std::string why_;
+	int64_t nrx_ = 0, ntx_ = 0;
+	double t_up_ = 0;
+};
+
+// One transport (or one instance of it: two Dire Wolfs are two adapters).
+class Adapter {
+public:
+	virtual ~Adapter() = default;
+	virtual std::string name() const = 0;                         // for the status: "tcp", "ax25 127.0.0.1:8000"
+	virtual bool serves(const std::string &kind) const = 0;       // an address-book transport word it can carry
+	virtual bool rf(const std::string &kind) const = 0;
+	virtual double prior_rate(const std::string &kind) const = 0; // bytes/s assumed before anything is measured
+	// An address-book address this adapter can reach (ax25: "CALL-SSID@host:port" names the Dire Wolf).
+	virtual bool reaches(const std::string &kind, const std::string &addr) const { (void)addr; return serves(kind); }
+	virtual void pump(double now) = 0;
+	// A call to `peer` at `addr`: the link (CALLING), or null and why not.
+	virtual std::shared_ptr<Link> call(const std::string &peer, const std::string &kind, const std::string &addr, std::string &err) = 0;
+	virtual void set_listen(bool on) = 0;
+	virtual std::shared_ptr<Link> take_incoming() = 0;            // a link that came up from a call to us (null: none)
+	virtual std::string status_json() const = 0;
+};
+
+// The station core's radio link as a Link: exactly the calls sync made on the core before the transport layer.
+class CoreLink : public Link {
+public:
+	explicit CoreLink(Core &c) : c_(c)
+	{
+		c.on_rx([this](const std::string &t) { if (!t.empty()) { std::lock_guard<std::mutex> g(m_); rx_ += t; } });
+	}
+	void connect(const std::string &call) { c_.connect(call); }
+	View view() const override
+	{
+		const Core::LinkState L = c_.link_state();
+		View v;
+		v.state = L.state == Core::LinkState::CONNECTED ? State::CONNECTED : L.state == Core::LinkState::CALLING ? State::CALLING : State::STANDBY;
+		v.caller = L.caller;
+		v.remote = L.remote;
+		v.tx_pending = L.tx_pending;
+		return v;
+	}
+	void send(const std::string &b) override { c_.send(b); }
+	std::string take_rx() override { std::string r; std::lock_guard<std::mutex> g(m_); r.swap(rx_); return r; }
+	void disconnect() override { c_.disconnect(); }
+	void abort() override { c_.abort(); }
+	bool is_core() const override { return true; }
+	Info info() const override
+	{
+		const Core::LinkState L = c_.link_state();
+		Info i;
+		i.transport = "signum";
+		i.detail = L.plevel ? "P" + std::to_string(L.plevel) : "";
+		i.rf = true;
+		return i;
+	}
+	Core &core() { return c_; }
+
+private:
+	Core &c_;
+	mutable std::mutex m_;
+	std::string rx_;
+};
+
+// The address book: which transports reach a peer, and where. One line per way:  CALL TRANSPORT ADDRESS
+//   N0AAA internet n0aaa.example.org:7300      N0AAA rf-ip 10.54.1.2:7300      N0AAA ax25 N0AAA-7[@host:port]
+// A peer not in it is reached by Signum's radio link, as before.
+struct Address {
+	std::string call, kind, addr;
+};
+class AddressBook {
+public:
+	std::string path;
+	std::vector<Address> entries;
+	// "" or what was wrong (lines that are wrong are skipped and named; a missing file is an empty book).
+	std::string load();
+	std::vector<Address> for_call(const std::string &call) const;
+	// the station a far call belongs to (an ax25 CALL-SSID, an rf-ip address's call), "" when none
+	std::string station_for(const std::string &kind, const std::string &far_call) const;
+	std::string json() const;
+	static bool valid_kind(const std::string &k) { return k == "internet" || k == "rf-ip" || k == "ax25" || k == "signum"; }
+};
+
+// What each (peer, transport) has done: kept across runs, the cost the Hub ranks by.
+struct Measure {
+	int calls = 0, failed = 0, syncs = 0, lost = 0;
+	double rate = 0;                     // bytes/s on links that moved at least 4 KB (EWMA), 0 = none yet
+	double last = 0;                     // unix time of the last use
+};
+
+class Hub {
+public:
+	std::vector<std::unique_ptr<Adapter>> adapters;
+	AddressBook book;
+	std::string stats_path;              // "" = not kept
+	bool have_core = true;               // Signum's radio link is a route of last resort for every peer
+
+	struct Route {
+		std::string kind, addr;
+		Adapter *ad = nullptr;           // null: Signum's radio link
+		double score = 0, rate = 0, p_ok = 1;
+		std::string key() const { return kind + " " + addr; }
+	};
+	// The ways to reach `peer`, best first. pin: only that transport (testing; the API's "transport").
+	std::vector<Route> routes(const std::string &peer, const std::string &pin) const;
+	Adapter *adapter_for(const std::string &kind, const std::string &addr) const;
+
+	void pump(double now) { for (auto &a : adapters) a->pump(now); }
+	void set_listen(bool on) { for (auto &a : adapters) a->set_listen(on); }
+	std::shared_ptr<Link> take_incoming()
+	{
+		for (auto &a : adapters) if (auto l = a->take_incoming()) return l;
+		return nullptr;
+	}
+
+	// measurements
+	void load_stats();
+	void note_call(const std::string &peer, const Route &r, bool ok);
+	// a link ended: bytes both ways over the seconds it was up; lost = it dropped (not an orderly end)
+	void note_link(const std::string &peer, const std::string &kind, const std::string &addr, int64_t bytes, double secs, bool lost);
+	std::string status_json() const;
+
+private:
+	std::map<std::string, Measure> m_;   // "PEER kind addr"
+	static std::string mkey(const std::string &peer, const std::string &kind, const std::string &addr) { return base_call(peer) + " " + kind + " " + addr; }
+	void save_stats() const;
+};
+
+}  // namespace signum::transport

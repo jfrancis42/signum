@@ -37,6 +37,7 @@
 #include "../sync/sync_iface.hpp"
 #include "../app_events.hpp"
 #include "../sched/sched_iface.hpp"
+#include "../transport/station.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #include "../util/opus_tap.hpp"
@@ -68,6 +69,7 @@ struct Options {
 	int sched_presence = 10;           // --sched-presence MIN
 	bool sound_sign = false;           // --sound-sign on|off (docs/md/sounding.md "Signed soundings")
 } opt;
+transport::Station g_transports;   // the transports under sync (its options are read before the front end starts)
 
 bool read_cred_file(const std::string &path, std::string &out, std::string &err)
 {
@@ -202,6 +204,7 @@ public:
 	signum::ChatIface chat_;                  // native keyboard-to-keyboard chat (the Chat tab), over the link
 	signum::SyncIface sync_;                  // Dropbox-like file sync (the Sync tab), over the link
 	signum::sched::SchedIface sched_;         // the scheduler, the channel chart, the stations' positions (the Schedule tab)
+	// (the transports under sync besides the radio link: TCP, AX.25 through Dire Wolf; docs/md/transports.md)
 
 	bool start(Core &c, std::string &err)
 	{
@@ -267,6 +270,12 @@ public:
 				}
 				sched_.on_sync_event(kind, json);
 			};
+			// the transports under it (src/transport/): TCP (internet, rf-ip), AX.25 through Dire Wolf
+			g_transports.log = [this](const std::string &l) { core->log("[transport] " + l + "\n"); ws.post("sync", "{\"type\":\"sync\",\"event\":\"info\",\"data\":{\"text\":" + jsonm::quote(l) + "}}"); };
+			g_transports.changed = [this](const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":\"state\",\"data\":" + j + "}"); };
+			const std::string terr = g_transports.start(c, (xs && *xs) ? std::string(xs) + "/signum" : h ? std::string(h) + "/.local/state/signum" : "");
+			if (!terr.empty()) { err = terr; return false; }
+			sync_.hub = &g_transports.hub;
 			std::string serr;
 			sync_.start(c, serr);
 			if (opt.sync_listen) sync_.set_listen(true);
@@ -312,6 +321,7 @@ public:
 		ws.take(in);
 		for (auto &m : in) handle(m);
 		chat_.pump();                              // native chat: feed/tick the session, drive calls/listen
+		g_transports.pump(now_s());                // the transports under sync (sockets polled, never blocking)
 		sync_.pump();                              // file sync: feed/tick the session, drive calls/listen
 		sched_.pump();                             // the scheduler: its timetable, the chart, the files
 		// the stream clients' output: raw (shell) or as term messages (the web terminal)
@@ -824,7 +834,11 @@ private:
 			return;
 		}
 		if (type == "sync_list") { sync_folders(m.client); return; }
-		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
+		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer"), v.str("transport")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
+		if (type.compare(0, 10, "transport_") == 0) {    // the transports (docs/md/transports.md): state, keys, bootstrap
+			std::string r;
+			if (g_transports.request(type, v, r)) { send("{\"type\":\"transport\",\"event\":\"reply\",\"id\":" + id + "," + r + "}"); return; }
+		}
 		if (type == "sync_listen") { sync_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
 		if (type == "sync_stop") { sync_.stop_sync(); result("stopping the sync"); return; }
 		// the checks before a sync (src/sync/checks.hpp): answers come as sync events "checks", "action", "limits"
@@ -1100,6 +1114,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		opt.sched_presence = m;
 		return true;
 	}
+	if (g_transports.arg(i, argc, argv)) return true;
 	if (a == "--sync-listen") {
 		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.sync_listen = !std::strcmp(argv[++i], "on");
 		else opt.sync_listen = true;
@@ -1130,6 +1145,7 @@ void frontend_usage(FILE *f)
 	             "                          else the PTT's rig: or --own-rigctld's)\n"
 	             "  --sched-presence MIN    how long the operator's presence confirmation lasts (default 10)\n"
 	             "  --sound-sign on|off     sign our soundings (keys go to peers through sync; default off)\n");
+	transport::Station::usage(f);
 }
 
 bool frontend_start(Core &core, std::string &err)

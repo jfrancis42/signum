@@ -15,6 +15,11 @@ It is **per-peer**: one folder per station you sync with, named by that station'
 Either side may add, change or delete files at any time. A sync calls the other station (or waits for its
 call), compares the two folders, moves only what changed — in both directions — and ends.
 
+The radio link is not the only way any more: a sync can also go over TCP (encrypted on the internet, verify mode
+on an amateur IP mesh) or AX.25 packet through Dire Wolf. **Signum picks the transport** from the address book and
+what it has measured; the Sync tab shows which one carried the sync. See [Transports](transports.md). The folder,
+the protocol and resume are the same on all of them.
+
 ## The Sync tab
 
 - The **folders** you sync with are listed on the left (one per peer), with their file count and size.
@@ -230,6 +235,7 @@ greeting field that `hf-sync` ignores.
 |---|---|
 | `--sync-dir DIR` | where the per-peer folders live (default `$XDG_STATE_HOME/signum/sync`, else `~/.local/state/signum/sync`) |
 | `--sync-listen [on\|off]` | accept incoming syncs (default on; the Sync tab toggles it too) |
+| `--address-book`, `--tcp-listen`, `--agw`, ... | the other transports: [Transports](transports.md) |
 
 Sync is part of the web GUI, so it needs the WebSocket front end (on by default; `--no-ws` turns it, and the
 whole front end, off).

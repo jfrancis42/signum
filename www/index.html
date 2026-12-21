@@ -1784,7 +1784,9 @@ function syncMsg(m) {
     syncSt = d;
     $("#synclisten").checked = !!d.listening;
     if (d.root) $("#syncroot").textContent = d.root.replace(/\/+$/, "") + "/" + (d.peer || d.calling || "<CALL>") + "/";
-    $("#syncstate").textContent = d.syncing ? ("syncing with " + d.peer) : d.calling ? ("calling " + d.calling + "…") : d.listening ? "listening for sync calls" : "not syncing";
+    // which transport carries (or carried) the sync: shown, never chosen here (Signum picks the transport)
+    const via = v => v ? " over " + (v.transport === "signum" ? "the radio link" : v.detail + (v.channel ? " (" + v.channel + ")" : "")) : "";
+    $("#syncstate").textContent = d.syncing ? ("syncing with " + d.peer + via(d.via)) : d.calling ? ("calling " + d.calling + (d.trying ? " over " + d.trying : "") + "…") : (d.listening ? "listening for sync calls" : "not syncing") + (d.last_via ? "; last sync" + via(d.last_via) : "");
     $("#syncbarwrap").style.display = d.syncing ? "block" : "none";
     if (d.syncing && !syncStart) syncStart = Date.now();
     if (!d.syncing) { syncStart = 0; if (!syncFilesList.length) $("#syncfiles").innerHTML = ""; }

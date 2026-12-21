@@ -1,0 +1,219 @@
+// transport.cpp: the address book, the measurements and the Hub's choice of transport (transport.hpp).
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeff Francis, N0GQ
+#include "transport.hpp"
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <ctime>
+
+namespace signum::transport {
+
+double mono_now()
+{
+	return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::string num(double v, int prec)
+{
+	char b[48];
+	std::snprintf(b, sizeof b, "%.*f", prec, v);
+	return b;
+}
+
+std::string Info::json() const
+{
+	return "{\"transport\":" + jsonm::quote(transport) + ",\"detail\":" + jsonm::quote(detail) + ",\"channel\":" + jsonm::quote(channel) +
+	       ",\"rf\":" + (rf ? "true" : "false") + ",\"encrypted\":" + (encrypted ? "true" : "false") +
+	       ",\"authenticated\":" + (authenticated ? "true" : "false") + ",\"signed\":" + (signed_records ? "true" : "false") +
+	       ",\"pq\":" + (pq ? "true" : "false") + ",\"peer_key\":" + jsonm::quote(peer_key) + ",\"sas\":" + jsonm::quote(sas) + "}";
+}
+
+// ---- the address book --------------------------------------------------------------------------------
+std::string AddressBook::load()
+{
+	entries.clear();
+	if (path.empty()) return "";
+	FILE *f = std::fopen(path.c_str(), "r");
+	if (!f) return "";
+	std::string err;
+	char b[1024];
+	int ln = 0;
+	while (std::fgets(b, sizeof b, f)) {
+		ln++;
+		std::string l = b;
+		const size_t h = l.find('#');
+		if (h != std::string::npos) l.erase(h);
+		std::vector<std::string> w;
+		size_t i = 0;
+		while (i < l.size()) {
+			while (i < l.size() && std::isspace((unsigned char)l[i])) i++;
+			size_t j = i;
+			while (j < l.size() && !std::isspace((unsigned char)l[j])) j++;
+			if (j > i) w.push_back(l.substr(i, j - i));
+			i = j;
+		}
+		if (w.empty()) continue;
+		const std::string kind = w.size() > 1 ? w[1] : "";
+		if (w.size() < 2 || !valid_kind(kind) || (kind != "signum" && w.size() < 3)) {
+			err += path + ":" + std::to_string(ln) + ": expected CALL internet|rf-ip|ax25|signum ADDRESS; ";
+			continue;
+		}
+		entries.push_back(Address{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2])});
+	}
+	std::fclose(f);
+	return err;
+}
+
+std::vector<Address> AddressBook::for_call(const std::string &call) const
+{
+	std::vector<Address> r;
+	const std::string u = upper(call), b = base_call(call);
+	for (const auto &e : entries) if (e.call == u) r.push_back(e);
+	if (r.empty() && b != u) for (const auto &e : entries) if (e.call == b) r.push_back(e);
+	return r;
+}
+
+std::string AddressBook::station_for(const std::string &kind, const std::string &far_call) const
+{
+	const std::string u = upper(far_call);
+	for (const auto &e : entries) {
+		if (e.kind != kind) continue;
+		const std::string a = upper(e.addr.substr(0, e.addr.find('@')));
+		if (a == u) return e.call;
+	}
+	return "";
+}
+
+std::string AddressBook::json() const
+{
+	std::string j = "[";
+	for (size_t i = 0; i < entries.size(); i++)
+		j += (i ? "," : "") + std::string("{\"call\":") + jsonm::quote(entries[i].call) + ",\"transport\":" + jsonm::quote(entries[i].kind) +
+		     ",\"address\":" + jsonm::quote(entries[i].addr) + "}";
+	return j + "]";
+}
+
+// ---- the choice ----------------------------------------------------------------------------------------
+Adapter *Hub::adapter_for(const std::string &kind, const std::string &addr) const
+{
+	for (auto &a : adapters) if (a->serves(kind) && a->reaches(kind, addr)) return a.get();
+	return nullptr;
+}
+
+std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &pin) const
+{
+	std::vector<Route> r;
+	bool core_listed = false;
+	for (const auto &e : book.for_call(peer)) {
+		if (!pin.empty() && e.kind != pin) continue;
+		Route x;
+		x.kind = e.kind;
+		x.addr = e.addr;
+		if (e.kind == "signum") { if (!have_core || core_listed) continue; core_listed = true; }
+		else if (!(x.ad = adapter_for(e.kind, e.addr))) continue;   // this station has no such transport
+		r.push_back(x);
+	}
+	const size_t listed = r.size();
+	if (have_core && !core_listed && (pin.empty() || pin == "signum")) { Route x; x.kind = "signum"; r.push_back(x); }
+	for (Route &x : r) {
+		const double prior = x.ad ? x.ad->prior_rate(x.kind) : 150.0;
+		auto it = m_.find(mkey(peer, x.kind, x.addr));
+		x.rate = prior;
+		x.p_ok = 1;
+		if (it != m_.end()) {
+			const Measure &m = it->second;
+			if (m.rate > 0) x.rate = m.rate;
+			// failed calls and lost links, with one success and one failure assumed (Laplace): a transport that keeps
+			// failing sinks below a slower one that works, and a single failure does not bury a fast one
+			x.p_ok = double(m.calls - m.failed + 1) / double(m.calls + 2) * double(m.syncs - m.lost + 1) / double(m.syncs + 2);
+		}
+		x.score = x.rate * x.p_ok;
+		// the radio link nobody listed for this peer, never measured with it: after every transport the address book
+		// names (those are how the operator says the peer is reached; once measured, the numbers decide)
+		if (&x - r.data() >= ptrdiff_t(listed) && it == m_.end()) x.score = 0;
+	}
+	std::stable_sort(r.begin(), r.end(), [](const Route &a, const Route &b) { return a.score > b.score; });
+	return r;
+}
+
+void Hub::note_call(const std::string &peer, const Route &r, bool ok)
+{
+	Measure &m = m_[mkey(peer, r.kind, r.addr)];
+	m.calls++;
+	if (!ok) m.failed++;
+	m.last = double(std::time(nullptr));
+	save_stats();
+}
+
+void Hub::note_link(const std::string &peer, const std::string &kind, const std::string &addr, int64_t bytes, double secs, bool lost)
+{
+	Measure &m = m_[mkey(peer, kind, addr)];
+	m.syncs++;
+	if (lost) m.lost++;
+	if (bytes >= 4096 && secs > 0.5) {
+		const double r = double(bytes) / secs;
+		m.rate = m.rate > 0 ? 0.7 * m.rate + 0.3 * r : r;
+	}
+	m.last = double(std::time(nullptr));
+	save_stats();
+}
+
+void Hub::load_stats()
+{
+	m_.clear();
+	if (stats_path.empty()) return;
+	FILE *f = std::fopen(stats_path.c_str(), "r");
+	if (!f) return;
+	char b[512];
+	while (std::fgets(b, sizeof b, f)) {
+		if (b[0] == '#') continue;
+		char peer[64], kind[16], addr[256];
+		Measure m;
+		if (std::sscanf(b, "%63s %15s %255s %d %d %d %d %lf %lf", peer, kind, addr, &m.calls, &m.failed, &m.syncs, &m.lost, &m.rate, &m.last) == 9)
+			m_[std::string(peer) + " " + kind + " " + (std::strcmp(addr, "-") ? addr : "")] = m;
+	}
+	std::fclose(f);
+}
+
+void Hub::save_stats() const
+{
+	if (stats_path.empty()) return;
+	const std::string tmp = stats_path + ".new";
+	FILE *f = std::fopen(tmp.c_str(), "w");
+	if (!f) return;
+	std::fprintf(f, "# Signum transports: what each (peer, transport, address) has done. PEER KIND ADDR CALLS FAILED LINKS LOST RATE(B/s) LAST(unix)\n");
+	for (const auto &kv : m_) {
+		std::string k = kv.first;
+		std::string p = k.substr(0, k.find(' '));
+		k.erase(0, p.size() + 1);
+		std::string kind = k.substr(0, k.find(' '));
+		std::string addr = k.size() > kind.size() ? k.substr(kind.size() + 1) : "";
+		const Measure &m = kv.second;
+		std::fprintf(f, "%s %s %s %d %d %d %d %.1f %.0f\n", p.c_str(), kind.c_str(), addr.empty() ? "-" : addr.c_str(), m.calls, m.failed, m.syncs, m.lost, m.rate, m.last);
+	}
+	std::fclose(f);
+	::rename(tmp.c_str(), stats_path.c_str());
+}
+
+std::string Hub::status_json() const
+{
+	std::string j = "{\"adapters\":[";
+	for (size_t i = 0; i < adapters.size(); i++) j += (i ? "," : "") + adapters[i]->status_json();
+	j += "],\"core\":" + std::string(have_core ? "true" : "false") + ",\"address_book\":" + jsonm::quote(book.path) + ",\"peers\":" + book.json() + ",\"measured\":[";
+	bool first = true;
+	for (const auto &kv : m_) {
+		const Measure &m = kv.second;
+		j += (first ? "" : ",") + std::string("{\"key\":") + jsonm::quote(kv.first) + ",\"calls\":" + std::to_string(m.calls) + ",\"failed\":" + std::to_string(m.failed) +
+		     ",\"links\":" + std::to_string(m.syncs) + ",\"lost\":" + std::to_string(m.lost) + ",\"rate\":" + num(m.rate) + "}";
+		first = false;
+	}
+	return j + "]}";
+}
+
+}  // namespace signum::transport

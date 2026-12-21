@@ -12,8 +12,11 @@ PQC      ?= no
 # in with SIGNUM_CRYPTO (in DEFS).
 # Post-quantum (hybrid ML-KEM, wip/pqc-roadmap.md), opt-in: ./configure --enable-pqc (PQC = yes, which forces
 # CRYPTO = yes) needs OpenSSL 3.5+; the code is compiled in with SIGNUM_PQC (in DEFS) on top of SIGNUM_CRYPTO.
+# The TCP transports under sync (src/transport/, docs/md/transports.md) are built in EVERY build: an internet link is
+# always encrypted (Noise, src/crypto/noise.cpp + keys.cpp), amateur build or not, so OpenSSL's libcrypto is always
+# linked. What --enable-encryption adds is encryption ON THE AIR (link_crypto, OTP, the CRYPTO command, zstd).
 CRYPTO_LIBS ?= -lcrypto -lzstd
-LIBS     ?= -lasound -lopus -lz -llzma $(if $(filter yes,$(CRYPTO)),$(CRYPTO_LIBS))
+LIBS     ?= -lasound -lopus -lz -llzma $(if $(filter yes,$(CRYPTO)),$(CRYPTO_LIBS),-lcrypto)
 prefix     ?= /usr/local
 bindir     ?= $(prefix)/bin
 datadir    ?= $(prefix)/share
@@ -31,8 +34,9 @@ FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)
 DEP       = -MMD -MP
 MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(wildcard src/modem/signum/*.cpp src/radio/*.cpp))
 CRYPTO_OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/crypto/*.cpp))
-APP_OBJ    := $(patsubst src/%.cpp,build/obj/%.o,$(filter-out src/frontend_none.cpp,$(wildcard src/*.cpp src/chat/*.cpp src/sync/*.cpp)) $(FRONT)) \
-              $(if $(filter yes,$(CRYPTO)),$(CRYPTO_OBJ))
+NOISE_OBJ  := build/obj/crypto/noise.o build/obj/crypto/keys.o
+APP_OBJ    := $(patsubst src/%.cpp,build/obj/%.o,$(filter-out src/frontend_none.cpp,$(wildcard src/*.cpp src/chat/*.cpp src/sync/*.cpp $(if $(WEB),src/transport/*.cpp))) $(FRONT)) \
+              $(if $(filter yes,$(CRYPTO)),$(CRYPTO_OBJ),$(NOISE_OBJ))
 # Real-time priority for whoever runs the binary: the file capabilities CAP_SYS_NICE (SCHED_FIFO for the
 # audio loop and decoders) and CAP_IPC_LOCK (mlockall). Set as root, else through sudo when it needs no
 # password; otherwise one line says how. NO_SETCAP=1 skips it (packaging, or not wanted).

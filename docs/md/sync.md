@@ -201,6 +201,16 @@ pattern (the same patterns as `.signumignore`; the last matching line wins), for
 `*.zip = 5`. One file can be marked in the Sync tab (its row's class menu). A person may set 0, 3, 4 or 5.
 Only the order is applied today: a sync that has started is not interrupted by a more urgent file.
 
+## Beyond the stations you sync with: bundles
+
+A folder can also carry files and messages **through** a station to one you do not sync with: drop a file in
+`to/<CALL>/` in any folder, give a folder a `.signum-dest` file, or send a message from the Sync tab's
+**Messages and outbox**. They travel as bundles, station to station, with custody, a receipt back, expiry and
+chunking: [Bundles](bundles.md). For sync itself this adds three things: files under `to/` are never synced as
+plain files (the rule `to/*`), status files `*.signum-status` stay at this station (both listed under Ignored,
+rule source "bundles"), and the bundle files in `.signum/out/` go by the class in their names (`0-...` first),
+not all as class 1. Arrivals land in `inbox/<SOURCE>/` under the sync root, which is not a peer's folder.
+
 ## Interop with hf-sync
 
 The on-air protocol is `hf-sync`'s (same framing, three-way merge, delta, compression, resume and session),

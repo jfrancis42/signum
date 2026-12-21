@@ -254,6 +254,12 @@ public:
 					if (jsonm::parse(json, v))
 						signum::app_event("sync-held", {v.str("peer"), v.str("path"), std::to_string((long long)v.num("size")), v.str("outcome"), v.str("code")},
 						                  "{\"type\":\"sync_held\",\"t\":" + t + "," + json.substr(1));
+				} else if (kind == "bundle") {
+					// a bundle's status changed (docs/md/bundles.md): --on-event / MQTT `bundle`, and the station log
+					jsonm::Value v;
+					if (jsonm::parse(json, v))
+						signum::app_event("bundle", {v.str("id"), v.str("status"), v.str("src"), v.str("dst"), v.str("hop"), v.str("name")},
+						                  "{\"type\":\"bundle\",\"t\":" + t + "," + json.substr(1));
 				} else if (kind == "ended") {
 					jsonm::Value v;
 					if (jsonm::parse(json, v) && !v.str("not_sent").empty())
@@ -842,6 +848,24 @@ private:
 				j += "}";
 			}
 			sync_.limits(j);
+			result("");
+			return;
+		}
+		// the bundle layer (docs/md/bundles.md): answers come as sync events "bundles" and "bundle_result". (Text goes
+		// on byte for byte: jsonm::quote would turn UTF-8 into other characters on the way.)
+		if (type == "bundle_list") { sync_.bundle("{\"op\":\"list\"}"); result(""); return; }
+		if (type == "bundle_process") { sync_.bundle("{\"op\":\"process\"}"); result(""); return; }
+		if (type == "bundle_send") {
+			sync_.bundle("{\"op\":\"send\",\"dst\":" + hfsync::json_quote_bytes(v.str("dst")) + ",\"text\":" + hfsync::json_quote_bytes(v.str("text")) +
+			             ",\"class\":" + std::to_string(v.get("class") ? int(v.num("class", 4)) : 4) + ",\"ttl\":" + std::to_string((long long)v.num("ttl", 0)) + "}");
+			result("");
+			return;
+		}
+		if (type == "bundle_route") { sync_.bundle("{\"op\":\"route\",\"dst\":" + hfsync::json_quote_bytes(v.str("dst")) + ",\"hop\":" + hfsync::json_quote_bytes(v.str("hop")) + "}"); result(""); return; }
+		if (type == "bundle_labels") {
+			std::string l = "[";
+			if (const jsonm::Value *a = v.get("labels")) for (size_t i = 0; i < a->a.size(); i++) if (a->a[i].kind == jsonm::Value::STR) l += (l.size() > 1 ? "," : "") + hfsync::json_quote_bytes(a->a[i].s);
+			sync_.bundle("{\"op\":\"labels\",\"labels\":" + l + "]}");
 			result("");
 			return;
 		}

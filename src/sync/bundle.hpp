@@ -8,9 +8,12 @@
 //   ROOT/<PEER>/.signum/out/<PEER>/...               what PEER handed to this station (read, stored, deleted)
 //   ROOT/<PEER>/to/<CALL>/...                        files dropped here become bundles for CALL (moved out)
 //   ROOT/<PEER>/.../.signum-dest                     a folder whose files go to the listed destinations
-//   ROOT/inbox/<SOURCE>/...                          what arrived for this station
+//   ROOT/inbox/<KIND>/<SOURCE>/...                   what arrived for this station, KIND by the bundle's type:
+//                                                    messages (msg), mail, forms (form, fill), files (the rest)
+//   ROOT/sent/<DEST>/...                             the originals of to/ files (local, never synced)
 //   ROOT/.hf-sync/bundles/                           this station's store: store/, index.json, config.json,
-//                                                    sent/ (the originals of to/ files), chunks/, bad/
+//                                                    chunks/, bad/
+// (The whole tree, which of it is synced and which is local: layout.hpp, docs/md/sync.md "Folder layout".)
 //
 // Hop by hop: each station picks the next hop from its own view (choose: a static route for the destination, else
 // the router's earliest expected delivery over the network map (route.hpp), else the "*" route, else hold); the path
@@ -27,6 +30,7 @@
 
 #include "checks.hpp"
 #include "folder.hpp"
+#include "layout.hpp"
 #include "nodes.hpp"
 #include "../util/json_mini.hpp"
 
@@ -53,8 +57,8 @@ inline const char *BUNDLE_INBOX = "inbox";
 
 // (The sync ignore rules this layer adds to every folder, bundle_ignore(), are in checks.hpp.)
 
-// A folder under the sync root that is a peer's folder (not the inbox, not a dot-folder).
-inline bool is_peer_dir_name(const std::string &n) { return !n.empty() && n[0] != '.' && n != BUNDLE_INBOX; }
+// A folder under the sync root that is a peer's folder (not inbox/, sent/ or maps/, not a dot-folder).
+inline bool is_peer_dir_name(const std::string &n) { return !n.empty() && n[0] != '.' && !layout::is_local_name(n); }
 
 struct BundleHeader {
 	int v = BUNDLE_HEADER_V;

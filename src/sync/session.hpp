@@ -10,6 +10,13 @@
 // (binary layouts, several messages per frame). The callee greets only once the caller's HELLO is here, so its
 // whole side is compact; with hf-sync (or compact off) every byte is as before.
 //
+// Folder layout (layout.hpp): two Signums that both offer "lay" in HELLO leave the layout's mandatory directories out
+// of the sync entirely: out of the manifest, and out of both sides of the plan (so the two plans are still the same,
+// whatever either manifest held). The caller's manifest goes before it knows, so it is today's; at the end of every
+// plan under the layout both sides put the mandatory directories in the agreed state (the same at both ends), so a
+// later manifest names them only if one is changed. The callee's manifest leaves them out; a digest check accepts
+// a base with or without them. hf-sync sees no change.
+//
 // A received transfer is kept on disk as it arrives (partial.hpp), so a dropped link resumes it next time;
 // delta and the local-by-hash shortcut are in. The session does file work (scans, hashes, compression, fsync'd
 // writes) in link_up(), feed() and tick(): it must never run on the audio loop. sync_iface.hpp runs it on a
@@ -25,6 +32,7 @@
 #include "delta.hpp"
 #include "folder.hpp"
 #include "frame.hpp"
+#include "layout.hpp"
 #include "merge.hpp"
 #include "partial.hpp"
 #include "transfer.hpp"
@@ -51,6 +59,8 @@ struct SyncOptions {
 	double answer_timeout = 90, idle = 600;
 	int answer_tries = 3;
 	bool compact = true;                 // offer the compact encodings (compact.hpp): used when the other side offers them too
+	int layout = layout::VERSION;        // offer the folder layout (layout.hpp): its mandatory directories are left out of
+	                                     // the sync when the other side offers it too (0: not offered)
 };
 
 using SyncSend = std::function<void(const std::string &)>;
@@ -99,7 +109,8 @@ public:
 		// The callee answers the caller's HELLO (a Signum answers in compact form when the caller offers it); the caller
 		// cannot know the other side yet, so its HELLO and MANIFEST are today's JSON. sync_iface starts the callee when
 		// the caller's HELLO has arrived, so waiting for it costs nothing; after answer_timeout it greets anyway.
-		if (role_ == "callee" && o_.compact) greet_wait_ = true;
+		// (the folder layout too: its manifest leaves the mandatory folders out only once it knows the caller offered it)
+		if (role_ == "callee" && (o_.compact || o_.layout > 0)) greet_wait_ = true;
 		else greet();
 	}
 
@@ -142,6 +153,7 @@ public:
 
 	bool done() const { return state_done_; }
 	bool compact() const { return compact_; }       // the compact encodings are in use (both sides offered them)
+	int layout() const { return lay_; }              // the layout version both sides offered (0: none; mandatory dirs synced)
 	const std::string &ended_by() const { return ended_by_; }
 	const std::string &error() const { return error_; }
 
@@ -165,6 +177,7 @@ private:
 	struct Out { uint8_t type; std::string payload; bool packed; int64_t equiv; };
 	std::deque<Out> ctrl_, data_;
 	bool compact_ = false;                           // both sides offered compact (the peer's HELLO had cx >= 1)
+	int lay_ = 0, peer_lay_ = 0;                     // the layout both offered (0: none); the peer's offer
 	bool greet_wait_ = false;                        // the callee waits for the caller's HELLO before its own
 	double up_at_ = 0;
 	std::string hello_json_;
@@ -244,16 +257,23 @@ private:
 	{
 		greet_wait_ = false;
 		out(pad());
-		queue(HELLO, hello_json_);
-		queue(MANIFEST, manifest(false));
+		// "lay": the caller always offers it (it cannot know whom it reaches); the callee says it when the caller offered it
+		// (or before the caller's HELLO is here), so an older Signum never gets a compact HELLO flag it does not know
+		std::string h = hello_json_;
+		if (o_.layout > 0 && (role_ == "caller" || !peer_hello_ || peer_lay_ > 0))
+			h.insert(h.size() - 1, ",\"lay\":" + std::to_string(o_.layout));
+		queue(HELLO, h);
+		queue(MANIFEST, manifest(false, lay_));   // (the caller's: before it knows, 0)
 	}
 
-	std::string manifest(bool full)
+	// lay: leave out the layout's mandatory directories (and its digest is of the base without them)
+	std::string manifest(bool full, int lay)
 	{
-		auto live = state_.live_base();
+		auto live = eff_live(lay);
 		std::string files = "[", base = "[", gone = "[";
 		bool f1 = true;
 		for (auto &kv : local_) {
+			if (layout::is_mandatory(kv.first, lay)) continue;
 			if (!full) { auto it = live.find(kv.first); if (it != live.end() && it->second == kv.second.hash) continue; }
 			char mb[64]; std::snprintf(mb, sizeof mb, "%s", json_float(kv.second.mtime).c_str());
 			files += (f1 ? "" : ",") + std::string("[") + jsonm::quote(kv.first) + "," + jsonm::quote(kv.second.hash) + "," + std::to_string(kv.second.size) + "," + mb + "]";
@@ -262,14 +282,29 @@ private:
 		files += "]";
 		if (full) {
 			bool b1 = true;
-			for (auto &kv : state_.base) { base += (b1 ? "" : ",") + std::string("[") + jsonm::quote(kv.first) + "," + (kv.second.first ? jsonm::quote(*kv.second.first) : "null") + "," + std::to_string(kv.second.second) + "]"; b1 = false; }
+			for (auto &kv : state_.base) { if (layout::is_mandatory(kv.first, lay)) continue; base += (b1 ? "" : ",") + std::string("[") + jsonm::quote(kv.first) + "," + (kv.second.first ? jsonm::quote(*kv.second.first) : "null") + "," + std::to_string(kv.second.second) + "]"; b1 = false; }
 			base += "]";
-			return "{\"full\":true,\"digest\":" + jsonm::quote(state_.digest()) + ",\"files\":" + files + ",\"base\":" + base + "}";
+			return "{\"full\":true,\"digest\":" + jsonm::quote(base_digest(live)) + ",\"files\":" + files + ",\"base\":" + base + "}";
 		}
 		bool g1 = true;
 		for (auto &kv : live) if (!local_.count(kv.first)) { gone += (g1 ? "" : ",") + jsonm::quote(kv.first); g1 = false; }
 		gone += "]";
-		return "{\"full\":false,\"digest\":" + jsonm::quote(state_.digest()) + ",\"files\":" + files + ",\"gone\":" + gone + "}";
+		return "{\"full\":false,\"digest\":" + jsonm::quote(base_digest(live)) + ",\"files\":" + files + ",\"gone\":" + gone + "}";
+	}
+
+	// the agreed state as both sides see it under the layout: without its mandatory directories
+	std::map<std::string, std::string> eff_live(int lay) const
+	{
+		auto live = state_.live_base();
+		if (lay > 0) for (auto it = live.begin(); it != live.end();) it = layout::is_mandatory(it->first, lay) ? live.erase(it) : std::next(it);
+		return live;
+	}
+	// a Side without the layout's mandatory directories (both ends do the same to both sides: the same plan)
+	static void strip(Side &s, int lay)
+	{
+		if (lay <= 0) return;
+		for (auto it = s.cur.begin(); it != s.cur.end();) it = layout::is_mandatory(it->first, lay) ? s.cur.erase(it) : std::next(it);
+		for (auto it = s.base.begin(); it != s.base.end();) it = layout::is_mandatory(it->first, lay) ? s.base.erase(it) : std::next(it);
 	}
 
 	bool parse(const Frame &f, jsonm::Value &v) { std::string j; return unpack_json(f.payload, j) && jsonm::parse(j, v) && v.kind == jsonm::Value::OBJ; }
@@ -333,7 +368,7 @@ private:
 		switch (f.type) {
 		case HELLO: peer_hello_ = v; check_hello(); break;
 		case MANIFEST: peer_manifest_ = v; check_manifest(); break;
-		case NEEDFULL: if (!full_sent_) { full_sent_ = true; queue(MANIFEST, manifest(true)); } break;
+		case NEEDFULL: if (!full_sent_) { full_sent_ = true; queue(MANIFEST, manifest(true, lay_)); } break;
 		case PLANCHK: {
 			peer_planchk_ = v.str("digest");
 			if (planned_ && !planchk_ok()) { error_ = "the two sides computed different plans"; queue(ERROR, "{\"why\":" + jsonm::quote(error_) + "}"); finish("link", error_); }
@@ -371,6 +406,10 @@ private:
 			cx_.peer_ignore.clear();
 			if (const jsonm::Value *ig = v.get("ignore")) for (auto &e : ig->a) cx_.peer_ignore.push_back(e.s);
 		}
+		// the folder layout: both offered it (hf-sync and older Signums send no "lay")
+		peer_lay_ = int(v.num("lay", 0));
+		lay_ = o_.layout > 0 && peer_lay_ > 0 ? std::min(o_.layout, peer_lay_) : 0;
+		if (o_.layout > 0) cx_.peer_lay = peer_lay_ > 0;
 		if (greet_wait_) greet();
 		// what the other station holds back and why (a Signum's HELLO field; hf-sync sends none): shown here too
 		if (const jsonm::Value *h = v.get("held")) {
@@ -399,7 +438,10 @@ private:
 	{
 		const jsonm::Value &m = *peer_manifest_;
 		const bool full = m.get("full") && m.get("full")->b;
-		if (full || m.str("digest") == state_.digest()) { manifest_usable_ = true; return; }
+		// (under the layout the other side's digest may be of its base with or without the mandatory directories: the
+		// plan leaves them out either way)
+		const std::string d = m.str("digest");
+		if (full || d == state_.digest() || (lay_ > 0 && d == base_digest(eff_live(lay_)))) { manifest_usable_ = true; return; }
 		if (!needfull_sent_) { needfull_sent_ = true; queue(NEEDFULL, "{\"digest\":" + jsonm::quote(state_.digest()) + "}"); }
 		peer_manifest_.reset();        // wait for the full manifest
 	}
@@ -451,12 +493,17 @@ private:
 		session_ = std::max(state_.session, int(ph.num("session", 0))) + 1;
 		const std::string date = role_ == "caller" ? (o_.date.empty() ? today() : o_.date) : (ph.get("date") ? ph.str("date") : today());
 		Side mine = my_side(), theirs = peer_side();
+		strip(mine, lay_);
+		strip(theirs, lay_);
 		Side &a = (me_ == "A") ? mine : theirs;
 		Side &b = (me_ == "A") ? theirs : mine;
 		plan_ = plan(a, b, session_, date);
 		queue(PLANCHK, "{\"digest\":" + jsonm::quote(plan_.digest()) + ",\"ops\":" + std::to_string(plan_.ops.size()) + "}");
 		auto side = plan_.ops;   // iterate
 		state_.session = session_;
+		// under the layout both ends hold its directories as agreed (the same entries at both: the digests stay equal), so
+		// the caller's manifest, which goes before it knows whom it reaches, names them only when one has changed
+		if (lay_ > 0) for (const std::string &p : layout::peer_dirs(lay_)) state_.set_base(p, std::string(DIR_HASH), session_);
 
 		// tell the GUI the whole plan up front (one row per file it will act on), all "queued"
 		{
@@ -679,6 +726,15 @@ private:
 	}
 	void do_delete(const Op &op)
 	{
+		// a mandatory directory (layout.hpp) the other side deleted (hf-sync, an older Signum): it stays here, and goes
+		// back to the other side at the next sync. Never turned into a delete at this end.
+		if (o_.layout > 0 && layout::is_mandatory(op.path, o_.layout) && folder_.current_hash(op.path) == DIR_HASH) {
+			state_.set_base(op.path, std::nullopt, session_);
+			queue(ACK, "{\"op\":" + std::to_string(op.index) + "}");
+			emit_file(op.index, "skipped");
+			emit_("info", "{\"text\":" + jsonm::quote(op.path + "/ is a folder of the layout: kept here (it goes back to " + peer_ + " at the next sync)") + "}");
+			return;
+		}
 		const std::string cur = folder_.current_hash(op.path);
 		const std::string exp = op.expect ? *op.expect : "";
 		bool ok = false;
@@ -854,7 +910,7 @@ private:
 		const std::string mine = checks_ ? checks_->summary() : std::string();
 		emit_("ended", "{\"by\":" + jsonm::quote(ended_by_) + ",\"error\":" + jsonm::quote(error_) + ",\"sent\":" + std::to_string(sent_ct_) +
 		                   ",\"received\":" + std::to_string(recv_ct_) + ",\"local\":" + std::to_string(local_ct_) + ",\"failed\":" + std::to_string(failed_ct_) +
-		                   ",\"not_sent\":" + jsonm::quote(mine) + ",\"peer_not_sent\":" + jsonm::quote(peer_held_) + ",\"compact\":" + (compact_ ? "true" : "false") + "}");
+		                   ",\"not_sent\":" + jsonm::quote(mine) + ",\"peer_not_sent\":" + jsonm::quote(peer_held_) + ",\"compact\":" + (compact_ ? "true" : "false") + ",\"layout\":" + std::to_string(lay_) + "}");
 	}
 };
 

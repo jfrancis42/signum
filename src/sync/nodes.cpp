@@ -462,7 +462,7 @@ double Nodes::now() const { return clock ? clock() : double(::time(nullptr)); }
 std::vector<std::string> Nodes::peers() const
 {
 	std::vector<std::string> v;
-	for (const std::string &n : ls(root, true)) if (!n.empty() && n[0] != '.' && n != "inbox") v.push_back(n);
+	for (const std::string &n : ls(root, true)) if (is_peer_dir_name(n)) v.push_back(n);   // (not inbox/, sent/, maps/: layout.hpp)
 	return v;
 }
 

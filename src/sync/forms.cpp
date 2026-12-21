@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -612,8 +613,26 @@ double Forms::now() const { return clock ? clock() : double(::time(nullptr)); }
 void Forms::attach(Bundles &b)
 {
 	bundles = &b;
-	b.handlers["form"] = [this](const Bundle &x, const std::string &) { return on_form(x.h.src, x.payload); };
-	b.handlers["fill"] = [this](const Bundle &x, const std::string &) { return on_fill(x.h.id, x.h.src, x.payload, x.trust); };
+	// a readable copy of what arrived goes in inbox/forms/<SRC>/ too (layout.hpp; the library and fills.json stay the
+	// record): a definition as its JSON, a report as JSON with its answers decoded (null while its form is missing)
+	auto copy_in = [](const std::string &ib, std::string name, const std::string &data) {
+		for (char &c : name) if (!std::isalnum((unsigned char)c) && c != '-' && c != '_' && c != '.') c = '_';
+		if (name.empty() || name[0] == '.') name = "form" + name;
+		Folder(ib).write_atomic(name, data, std::nullopt);
+	};
+	auto stamp_utc = [](double t) { const time_t tt = time_t(t); struct tm g; gmtime_r(&tt, &g); char s[40]; std::strftime(s, sizeof s, "%Y%m%d-%H%M%S", &g); return std::string(s); };
+	b.handlers["form"] = [this, copy_in](const Bundle &x, const std::string &ib) {
+		const std::string e = on_form(x.h.src, x.payload);
+		if (e.empty()) copy_in(ib, x.h.name.empty() ? "form-" + x.h.id.substr(0, 8) + ".json" : x.h.name.substr(x.h.name.rfind('/') + 1), x.payload);
+		return e;
+	};
+	b.handlers["fill"] = [this, copy_in, stamp_utc](const Bundle &x, const std::string &ib) {
+		const std::string e = on_fill(x.h.id, x.h.src, x.payload, x.trust);
+		if (e.empty())
+			for (auto it = fills_.rbegin(); it != fills_.rend(); ++it)
+				if (it->id == x.h.id) { copy_in(ib, it->form + "-" + stamp_utc(double(it->t)) + "-" + x.h.id.substr(0, 8) + ".json", fill_json(*it) + "\n"); break; }
+		return e;
+	};
 	b.handlers["formreq"] = [this](const Bundle &x, const std::string &) { return on_request(x.h.src, x.payload); };
 }
 

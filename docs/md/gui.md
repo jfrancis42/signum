@@ -544,11 +544,11 @@ key, and it checks), **not verified** (no key for that station here yet, or not 
 sender itself cannot be checked. In [training mode](training.md) every message of the training network is marked
 TRAINING, and so is the compose form. **Reply** fills in the recipient and `Re:` subject, **Forward** the
 text; **Conversation** under a message lists the others with the same correspondent and subject, both ways.
-**Remove from the list** removes the entry only: the files under `inbox/<CALL>/` stay.
+**Remove from the list** removes the entry only: the files under `inbox/` stay.
 
 The list is the station's, not the browser's: every page open on the station sees the same, read marks
 included. It is kept in `.hf-sync/bundles/messages.json` under the sync folder; the messages themselves are in
-`inbox/<SENDER>/` (`msg-...txt`, `mail-...eml`, files under their names). WebSocket requests: `msg_list`,
+`inbox/messages/<SENDER>/` (`msg-...txt`), `inbox/mail/<SENDER>/` (`mail-...eml`) and `inbox/files/<SENDER>/` (files under their names; [Folder layout](sync.md#folder-layout)). WebSocket requests: `msg_list`,
 `msg_send`, `msg_preview`, `msg_read`, `msg_cancel`, `msg_resend`, `msg_delete` ([src/web/README.md](../../src/web/README.md)).
 
 ## Network tab

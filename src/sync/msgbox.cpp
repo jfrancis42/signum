@@ -214,7 +214,7 @@ std::string MsgBox::on_bundle(const std::string &json)
 	jsonm::Value v;
 	if (!jsonm::parse(json, v) || v.kind != jsonm::Value::OBJ) return "";
 	if (v.str("role") != "dest" || v.str("type") != "file" || v.str("status") != "delivered") return "";
-	// "delivered here: inbox/SRC/name (signed by ..., verified)": the file as written (a name taken gets " (2)")
+	// "delivered here: inbox/files/SRC/name (signed by ..., verified)": the file as written (a name taken gets " (2)")
 	std::string d = v.str("detail");
 	const std::string pre = "delivered here: ";
 	if (d.compare(0, pre.size(), pre) != 0) return "";

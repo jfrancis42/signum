@@ -240,6 +240,11 @@ private:
 			if (forms_) forms_->flush();   // what the form handlers queued (a form asked for, a form to send back)
 			if (gw_) gw_->tick();          // a bulletin due, the mail gateway's Maildir and spool
 			if (routing_) routing_->after_pass();                // destinations that became reachable or not: events
+			// maps/network.json (layout.hpp: built here, read-only for users): the node records this station holds
+			if (nodes_) {
+				const std::string j = nodes_->list_json();
+				if (j != maps_json_ && hfsync::Folder(root + "/maps").write_atomic("network.json", j + "\n", std::nullopt)) maps_json_ = j;
+			}
 		}
 		next_bundles_ = hfsync::now_s() + 60;
 	}
@@ -836,7 +841,39 @@ private:
 		std::sort(v.begin(), v.end());
 		return v;
 	}
-	static bool good_peer(const std::string &p) { return !p.empty() && p.size() <= 16 && p[0] != '.' && p.find('/') == std::string::npos; }
+	static bool good_peer(const std::string &p) { return !p.empty() && p.size() <= 16 && p[0] != '.' && p.find('/') == std::string::npos && !hfsync::layout::is_local_name(p); }
+
+	// The folder layout (layout.hpp, docs/md/sync.md "Folder layout"): at start, the files of the old places moved to
+	// the new ones (each move logged in ROOT/.hf-sync/layout.log and told the GUI), then every mandatory folder made.
+	void layout_startup()
+	{
+		if (root.empty()) return;
+		hfsync::layout::ensure_root(root);
+		const std::vector<std::string> moved = hfsync::layout::migrate(root);
+		if (!moved.empty()) {
+			std::string s;
+			for (size_t i = 0; i < moved.size() && i < 6; i++) s += (i ? "; " : "") + moved[i];
+			if (moved.size() > 6) s += "; and " + std::to_string(moved.size() - 6) + " more (all in .hf-sync/layout.log)";
+			event("info", "{\"text\":" + jsonm::quote("folder layout " + std::to_string(hfsync::layout::VERSION) + ": " + std::to_string(moved.size()) +
+			                                          (moved.size() == 1 ? " file moved to its new place: " : " files moved to their new places: ") + s) + "}");
+			std::fprintf(stderr, "sync: folder layout: %zu file(s) moved (see %s/.hf-sync/layout.log)\n", moved.size(), root.c_str());
+		}
+		ensure_layout();
+	}
+	// the mandatory folders: the root's, and every peer folder's ("" = all), made again if one is missing
+	void ensure_layout(const std::string &peer = "")
+	{
+		if (root.empty()) return;
+		std::vector<std::string> made, problems;
+		if (peer.empty()) {
+			hfsync::layout::ensure_root(root, &made, &problems);
+			for (const std::string &p : peers()) hfsync::layout::ensure_peer(root, p, &made, &problems);
+		} else if (good_peer(peer)) hfsync::layout::ensure_peer(root, peer, &made, &problems);
+		for (const std::string &x : problems)
+			if (layout_told_.insert(x).second) event("info", "{\"text\":" + jsonm::quote("folder layout: " + x + " (the name is reserved for a folder)") + "}");
+	}
+	std::set<std::string> layout_told_;  // the layout problems already told (once each)
+	std::string maps_json_;              // what maps/network.json holds now
 
 	void loop()
 	{
@@ -844,6 +881,7 @@ private:
 		{ sched_param sp{}; pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp); }
 		std::deque<Cmd> cmds;
 		next_check_ = hfsync::now_s() + 20;   // the first look at the folders shortly after the start
+		layout_startup();
 		for (;;) {
 			{
 				std::unique_lock<std::mutex> g(in_m_);
@@ -863,7 +901,9 @@ private:
 			} else {
 				if (hfsync::now_s() >= next_bundles_) bundle_pass("");   // every minute: files dropped in to/<CALL>/, expiry, resends
 				if (hfsync::now_s() >= next_check_) {
-					// every 10 minutes: what is held or waiting in each folder (a photo dropped in is reported before any sync)
+					// every 10 minutes: the layout's folders made again where one is missing (layout.hpp), and what is held
+					// or waiting in each folder (a photo dropped in is reported before any sync)
+					ensure_layout();
 					for (const std::string &p : peers()) check_folder(p);
 					next_check_ = hfsync::now_s() + 600;
 				}
@@ -887,6 +927,7 @@ private:
 			done_sent_ = false;
 			const std::string &role = c.a, &mycall = c.b, &p = c.c;
 			hfsync::Folder::mkpath(root + "/" + p);   // make sure this peer's folder exists (callee side, too)
+			ensure_layout(p);                        // and its mandatory folders (layout.hpp), before the scan
 			if (!mycall.empty()) this->mycall = mycall;
 			bundle_pass(mycall);                     // bundles queued for this peer go in this sync
 			checks_ = make_checks(p, c.rate);
@@ -894,6 +935,7 @@ private:
 			hfsync::SyncOptions o = opts;
 			o.ignore = ignore_for(*checks_);         // the folder's ignore rules: the scan's, and the HELLO's (the peer's plan too)
 			if (SIGNUM_KNOB("SIGNUM_SYNC_NO_COMPACT")) o.compact = false;   // (compact.hpp: offered unless this is set)
+			if (SIGNUM_KNOB("SIGNUM_SYNC_NO_LAYOUT")) o.layout = 0;         // (layout.hpp: offered unless this is set)
 			folder_.reset(new hfsync::Folder(root + "/" + p, o.ignore));
 			fstate_.reset(new hfsync::State(root + "/.hf-sync/" + p, p));
 			if (checks_->eff_policy() == "auto") {   // radio copies first, so this sync offers them
@@ -919,7 +961,10 @@ private:
 		// (a tick first: what the last bytes settled, e.g. the peer's BYE that came with the end of the link, counts)
 		case LINK_DOWN: if (sess_ && c.gen == gen_) { sess_->tick(now); sess_->link_down(now); } break;
 		case END: if (c.gen == gen_) end(); break;
-		case MKDIR: hfsync::Folder::mkpath(c.a); break;
+		case MKDIR:
+			hfsync::Folder::mkpath(c.a);
+			if (c.a.compare(0, root.size() + 1, root + "/") == 0) ensure_layout(c.a.substr(root.size() + 1));
+			break;
 		case FOLDERS: pend_.push_back(Out{REPLY, 0, folders_json(root), "", c.id}); break;
 		case CHECKS:
 			if (c.a.empty()) { for (const std::string &p : peers()) check_folder(p); }

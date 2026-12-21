@@ -920,6 +920,7 @@ void Bundles::load()
 			r.updated = x.num("updated");
 			r.origin = x.str("origin");
 			r.original = x.str("original");
+			if (r.original.compare(0, dir.size() + 6, dir + "/sent/") == 0) r.original = layout::sent_dir(root) + r.original.substr(dir.size() + 5);   // (layout.hpp: moved to ROOT/sent/)
 			r.statusf = x.str("statusf");
 			r.outn = x.str("out");
 			r.stored = x.get("stored") && x.get("stored")->b;
@@ -1773,7 +1774,8 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 		if (latest_.count(k) && latest_[k] > b.h.created) { all("superseded", "not delivered: a newer version arrived first", "delivered", "superseded by a newer version"); return; }
 		latest_[k] = b.h.created;
 	}
-	const std::string ib = root + "/" + BUNDLE_INBOX + "/" + b.h.src;
+	const std::string ib = layout::inbox_dir(root, b.h.type, b.h.src);   // inbox/<messages|mail|forms|files>/<SRC> (layout.hpp)
+	const std::string ib_rel = layout::inbox_rel(b.h.type, b.h.src);
 	std::string err, where, note;
 	auto h = handlers.find(b.h.type);
 	if (h != handlers.end() && h->second) {
@@ -1787,7 +1789,7 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 		// a training network's message is marked so as a file too (it may be printed or passed on: training.md)
 		const std::string text = net.empty() ? b.payload : "TRAINING (network " + net + "): not real traffic\n" + b.payload;
 		if (!Folder(ib).write_atomic(rel, text, std::nullopt)) err = "cannot write " + ib + "/" + rel;
-		where = BUNDLE_INBOX + std::string("/") + b.h.src + "/" + rel;
+		where = ib_rel + "/" + rel;
 		if (err.empty() && emit)
 			emit("message", "{\"id\":" + q(b.h.id) + ",\"src\":" + q(b.h.src) + ",\"dst\":" + q(b.h.dest()) + ",\"created\":" + i64(b.h.created) +
 			                    ",\"prio\":" + std::to_string(b.h.prio) + ",\"text\":" + q(b.payload) + ",\"file\":" + q(where) + ",\"sig\":" + q(b.trust) + "}");
@@ -1803,7 +1805,7 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 			}
 		}
 		if (!Folder(ib).write_atomic(rel, b.payload, std::nullopt)) err = "cannot write " + ib + "/" + rel;
-		where = BUNDLE_INBOX + std::string("/") + b.h.src + "/" + rel;
+		where = ib_rel + "/" + rel;
 	}
 	if (!err.empty()) { all("failed", "failed here: " + err, "failed", err + " at " + me); return; }
 	const std::string mark = b.trust.empty() ? std::string() : b.trust == "verified" ? " (signed by " + b.h.src + ", verified)"
@@ -1846,7 +1848,7 @@ void Bundles::intake_to(const std::string &peer)
 				if (double(st.st_mtime) > now_ - 3) continue;   // still being written, perhaps: the next pass
 				const std::string sf = root + "/" + origin + BUNDLE_STATUS_EXT;
 				if (for_me(dst) && !is_group(dst)) {
-					const std::string to = root + "/" + BUNDLE_INBOX + "/" + me + "/" + rel;
+					const std::string to = layout::inbox_dir(root, "file", me) + "/" + rel;
 					Folder::mkpath(to.substr(0, to.rfind('/')));
 					if (!exists(to) && std::rename(f.c_str(), to.c_str()) == 0) put_file(sf, rel + ": " + dst + " is this station: moved to " + to + "\n");
 					continue;
@@ -1863,7 +1865,7 @@ void Bundles::intake_to(const std::string &peer)
 				}
 				std::string data;
 				if (!slurp(f, data)) continue;
-				const std::string original = dir + "/sent/" + (dst[0] == '@' ? "at-" + dst.substr(1) : dst) + "/" + stamp(now_) + "-" + base_name(rel);
+				const std::string original = layout::sent_dir(root) + "/" + (dst[0] == '@' ? "at-" + dst.substr(1) : dst) + "/" + stamp(now_) + "-" + base_name(rel);
 				std::string id;
 				const std::string e = make(dst, "file", rel, data, ck.klass("to/" + D + "/" + rel), "to:" + peer + "/to/" + D + "/" + rel, origin, original, id);
 				if (!e.empty()) { put_file(sf, rel + " for " + dst + ": not sent: " + e + "\n"); continue; }

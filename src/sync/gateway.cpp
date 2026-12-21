@@ -607,7 +607,7 @@ void Gateway::bounce(const std::string &call, const MailMsg &m, const std::strin
 	b.body = "Your mail to " + to + " could not be delivered by the mail gateway " + me + ":\n\n  " + why + "\n\nIt began:\n\n" + m.body.substr(0, 400);
 	b.in_reply_to = m.msgid;
 	mail_ev("bounced", call, to, m.subject, why);
-	if (call == me) { deliver_local(me, b, rand_hex(32), root + "/" + BUNDLE_INBOX + "/" + me); return; }
+	if (call == me) { deliver_local(me, b, rand_hex(32), layout::inbox_dir(root, MAIL_TYPE, me)); return; }
 	std::string id;
 	const std::string err = bundles ? bundles->submit(call, MAIL_TYPE, "", mail_encode(b), 4, "", id) : "no bundle layer";
 	if (!err.empty()) ev("info", "{\"text\":" + q("the bounce for " + call + " was not sent: " + err) + "}");
@@ -719,7 +719,7 @@ std::string Gateway::inbound(const std::string &raw, std::vector<std::string> &i
 			r.att.clear();
 		}
 		if (call == me) {
-			deliver_local(me, r, rand_hex(32), root + "/" + BUNDLE_INBOX + "/" + me);
+			deliver_local(me, r, rand_hex(32), layout::inbox_dir(root, MAIL_TYPE, me));
 			ids.push_back("local");
 			continue;
 		}

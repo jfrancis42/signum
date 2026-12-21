@@ -693,6 +693,7 @@ private:
 			auto out = std::make_shared<std::vector<Found>>();
 			auto lq = std::make_shared<std::vector<std::string>>();
 			for (const auto &peer : list_dir(root, true)) {
+				if (!hfsync::is_peer_dir_name(peer)) continue;   // (inbox/, sent/, maps/: not peers, layout.hpp)
 				const std::string sd = root + "/" + peer + "/.signum/schedule";
 				for (const auto &n : list_dir(sd, false)) {
 					if (!ends_with(n, ".json")) continue;
@@ -721,6 +722,7 @@ private:
 				}
 			}
 			if (!kpub.empty()) for (const auto &peer : list_dir(root, true)) {   // our public key file in every peer's folder
+				if (!hfsync::is_peer_dir_name(peer)) continue;
 				const std::string kd = root + "/" + peer + "/.signum/keys", p = kd + "/" + me + ".json";
 				std::string have;
 				if (read_file(p, have) && have == kpub) continue;
@@ -728,6 +730,7 @@ private:
 				write_file(p, kpub);
 			}
 			for (const auto &peer : list_dir(root, true)) {   // the stations' key files
+				if (!hfsync::is_peer_dir_name(peer)) continue;
 				const std::string kd = root + "/" + peer + "/.signum/keys";
 				for (const auto &n : list_dir(kd, false)) {
 					if (!ends_with(n, ".json") || n == me + ".json") continue;

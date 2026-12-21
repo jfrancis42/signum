@@ -15,7 +15,7 @@ Three ways, all ending as bundles:
 
 | How | What happens |
 |---|---|
-| **Drop a file in `to/<CALL>/`** in any sync folder, for example `~/.local/state/signum/sync/N0BBB/to/N0CCC/report.pdf` | within a minute (or at the start of the next sync) it becomes a bundle for N0CCC. The file is **moved out** of the synced folder into the store (`.hf-sync/bundles/sent/N0CCC/`), so it is never also sent as a plain file, and a status file **`report.pdf.signum-status`** appears beside where it was: queued, handed on, custody, delivered (with the time), expired or failed, and where the original is kept. Sub-folders keep their names. A file written in the last few seconds waits for the next pass. `to/@HQ/` sends to a label |
+| **Drop a file in `to/<CALL>/`** in any sync folder, for example `~/.local/state/signum/sync/N0BBB/to/N0CCC/report.pdf` | within a minute (or at the start of the next sync) it becomes a bundle for N0CCC. The file is **moved out** of the synced folder into `sent/N0CCC/` under the sync root, so it is never also sent as a plain file, and a status file **`report.pdf.signum-status`** appears beside where it was: queued, handed on, custody, delivered (with the time), expired or failed, and where the original is kept. Sub-folders keep their names. A file written in the last few seconds waits for the next pass. `to/@HQ/` sends to a label |
 | **A `.signum-dest` file** in a folder | every file in that folder (and its sub-folders, unless one has its own `.signum-dest`) goes to the listed destinations, and again whenever it changes. The files stay where they are (the folder is still an ordinary synced folder with that peer). Status in `.signum-dest.signum-status` beside it |
 | **The [Messages tab](gui.md#messages-tab)** (or the Messages list in the Sync tab, or the WebSocket `bundle_send`, `msg_send`) | a text message, mail or a file to a call sign, a label or an internet address; the route and ETA shown before sending, the status after |
 
@@ -33,9 +33,12 @@ files would go twice: the first station that reads a `.signum-dest` without a `f
 call>`, and every other station leaves the folder alone. **`replicate` and `flood` are not built yet**: such a
 folder sends nothing, and its status file and an info event say so.
 
-Files that arrive for this station land in **`inbox/<SOURCE>/`** under the sync root (messages as
-`msg-<time>-<id>.txt`, and a `bundle_message` event); a newer version of the same file (same `to/` path or
-`.signum-dest` file) replaces the older one, another file with a name already taken gets ` (2)`.
+Files that arrive for this station land under **`inbox/`** in the sync root, by type, the sending station a
+sub-folder ([Folder layout](sync.md#folder-layout)): `inbox/files/<SOURCE>/` (files under their own names),
+`inbox/messages/<SOURCE>/` (messages as `msg-<time>-<id>.txt`, and a `bundle_message` event), `inbox/mail/<SOURCE>/`
+([mail](gateways.md)) and `inbox/forms/<SOURCE>/` ([forms](forms.md)); a newer version of the same file (same `to/`
+path or `.signum-dest` file) replaces the older one, another file with a name already taken gets ` (2)`. A file
+dropped in `to/<THIS STATION>/` is moved to `inbox/files/<THIS STATION>/`.
 
 ## What the user sees: never silent
 
@@ -118,8 +121,9 @@ arrives in `.signum/out/<PEER>/`. The name means nothing to the station that tak
 from the contents. They are ordinary files, so sync carries them (and `hf-sync` carries them too, untouched).
 The station's own store is `.hf-sync/bundles/` under the sync root: `store/` (the bundles it holds),
 `index.json` (what it knows about each, and every id it has taken in, so nothing is forwarded or delivered
-twice), `config.json`, `sent/` (the originals of `to/` files), `chunks/` (partly arrived files) and `bad/`
-(files that were not bundles).
+twice), `config.json`, `chunks/` (partly arrived files) and `bad/` (files that were not bundles). The originals
+of `to/` files are kept in **`sent/<DEST>/`** under the sync root (local, never synced; before layout 1 they were in
+`.hf-sync/bundles/sent/`, and are moved once at start: [Folder layout](sync.md#folder-layout)).
 
 **A pass** runs before each sync starts (so what is queued goes in it), after it ends (so what arrived is taken
 in) and every minute:

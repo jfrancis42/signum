@@ -11,7 +11,7 @@
 //                 CALL@<domain> (or <plus>+CALL@<domain>) from senders CALL allows comes back as a mail bundle to CALL.
 //                 The station holds @INTERNET and says "mail" in its record.
 // Every station: receives "wx" bulletins (keeps the newest, checks the signature against the source's node key) and
-// "mail" bundles (written as an .eml file in inbox/<SOURCE>/, and a "mail" event).
+// "mail" bundles (written as an .eml file in inbox/mail/<SOURCE>/, and a "mail" event).
 //
 //   ROOT/.hf-sync/gateway/spacewx/   the SWPC files as last fetched (cache), published.bin
 //   ROOT/.hf-sync/spacewx/           latest.bin, latest.src: the newest bulletin received (every station)

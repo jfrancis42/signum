@@ -20,6 +20,73 @@ on an amateur IP mesh) or AX.25 packet through Dire Wolf. **Signum picks the tra
 what it has measured; the Sync tab shows which one carried the sync. See [Transports](transports.md). The folder,
 the protocol and resume are the same on all of them.
 
+## Folder layout
+
+The sync root has a designated, versioned layout (layout 1). Signum makes every **mandatory folder** at start-up,
+again before every sync and every 10 minutes, so a folder you delete comes back; a file where a folder belongs is
+left alone and reported once in the Sync tab. The Sync tab shows the same tree as a short legend.
+
+```
+~/.local/state/signum/sync/          the sync root (--sync-dir)
+  N0BBB/                             SYNCED with N0BBB (one folder per neighbour)
+    shared/                            ordinary two-way shared files: the place for new files
+    to/<CALL>/  to/@LABEL/             the outbox: a file dropped here is routed to CALL or the label (bundles.md)
+    .signum/out/                       bundles handed to N0BBB, and from N0BBB (bundles.md)
+    .signum/nodes/                     node records, the network map's source (nodes.md)
+    .signum/lqa/                       sounding charts (sched.md)
+    .signum/schedule/                  schedules offered to N0BBB
+    .signum/keys/                      TESLA key files
+  inbox/                             LOCAL, never synced: what arrived for this station, by type
+    messages/<SENDER>/                 text messages (msg-DATE-ID.txt)
+    mail/<SENDER>/                     mail (mail-DATE-ID.eml; internet mail: the gateway is the sender)
+    files/<SENDER>/                    files, under their own names (sub-folders kept)
+    forms/<SENDER>/                    a readable copy of each form and report that came (forms.md)
+  sent/<DEST>/                       LOCAL: the originals of files sent from to/, with the date in the name
+  maps/                              LOCAL, built by Signum, read-only for you: network.json (the node records held here)
+  .hf-sync/                          LOCAL: internal state (sync state and cache per neighbour, bundle store, forms, ...)
+```
+
+**The sender is a sub-folder** (`inbox/files/N0AAA/report.pdf`), not part of the file name, so a file keeps its
+own name and its sub-folders, and everything from one station is in one place. `inbox/`, `sent/` and `maps/` are
+never peers' folders (a call sign always has a digit), so they are never synced.
+
+**The mandatory folders are not exchanged between two Signums.** Both offer the layout in the sync greeting (HELLO
+`"lay":1`, negotiated like compact mode: `hf-sync` ignores the key); when both did, the folders of the list above
+are left out of the manifest and out of the plan entirely, at both ends. Each side treats them as existing, so a
+deleted one is never turned into a delete at the other end; it is simply made again here. Bytes, both directions:
+
+| Two Signums (one small file each way on the first sync) | compact, layout off | compact, layout on | no compact, layout off | no compact, layout on |
+|---|---|---|---|---|
+| the first sync of two fresh folders | 614 | 515 | 1081 | 932 |
+| a quiet sync | 449 | 453 | 957 | 872 |
+| the first sync after an upgrade (both ends make the 5 new folders) | 579 | 509 | 1069 | 928 |
+
+The folders themselves save about 100 bytes on a first sync and 70 after an upgrade, and nothing on a quiet sync:
+an agreed folder that has not changed was never named in a manifest. There the layout costs 4 bytes (the
+caller's greeting carries `"lay":1`, the callee's compact greeting a flag and the version). The caller's
+greeting goes before it knows whom it reaches, so its first manifest still names the folders; at the end of every
+sync under the layout both ends hold them as agreed, so later manifests name them only if one changed. Without
+compact, the answering station now also waits for the caller's greeting before its own (as it already did in
+compact mode), so a quiet sync's caller sends no plan check and no "have" list: that, not the folders, is the 85
+bytes there.
+
+**With `hf-sync` (or an older Signum)** they go as ordinary folders, exactly as before. A Signum keeps a
+mandatory folder the other side deleted (the plan's delete is acknowledged, the folder stays, the Sync tab says
+so) and it goes back to the other side at the next sync. Off: `SIGNUM_SYNC_NO_LAYOUT=1` (the folders are still
+made, only the negotiation is off).
+
+**From an older Signum (migration).** At the first start the files in the old places are moved, once, and each
+move is a line of `.hf-sync/layout.log` (the Sync tab gets one line with the count):
+
+- `inbox/<SENDER>/msg-*.txt` to `inbox/messages/<SENDER>/`, `inbox/<SENDER>/mail-*.eml` to `inbox/mail/<SENDER>/`,
+  everything else in `inbox/<SENDER>/` to `inbox/files/<SENDER>/` (sub-folders kept; a name already taken gets
+  ` (2)`); the Messages tab's items are pointed at the new paths;
+- `.hf-sync/bundles/sent/` to `sent/` (the bundles' "the original is kept at" follows).
+
+**Your own files in a peer folder stay where they are.** Moving them into `shared/` would look like a rename or a
+delete to the other station (and to `hf-sync`), so loose files at the top of `N0BBB/` keep syncing in place;
+`shared/` is only where new files go. Move them yourself when both ends are ready.
+
 ## The Sync tab
 
 - The **folders** you sync with are listed on the left (one per peer), with their file count and size.
@@ -214,7 +281,7 @@ A folder can also carry files and messages **through** a station to one you do n
 chunking: [Bundles](bundles.md). For sync itself this adds three things: files under `to/` are never synced as
 plain files (the rule `to/*`), status files `*.signum-status` stay at this station (both listed under Ignored,
 rule source "bundles"), and the bundle files in `.signum/out/` go by the class in their names (`0-...` first),
-not all as class 1. Arrivals land in `inbox/<SOURCE>/` under the sync root, which is not a peer's folder.
+not all as class 1. Arrivals land in `inbox/<type>/<SOURCE>/` under the sync root, which is not a peer's folder ([Folder layout](#folder-layout)).
 
 ## Interop with hf-sync
 
@@ -278,7 +345,7 @@ the 8-byte double.
 
 | Message | Body |
 |---|---|
-| HELLO | flags (fresh, dry_run, delta, ignore list = the receiver's own, tail follows), `s` call, `u` session, `u` max_size, [`u` n × `s` ignore], `u` n × partial (`H` file, `H` payload, `u` have), [`s` tail: the other fields as JSON, e.g. held files] |
+| HELLO | flags (fresh, dry_run, delta, ignore list = the receiver's own, tail follows, layout follows), `s` call, `u` session, `u` max_size, [`u` n × `s` ignore], `u` n × partial (`H` file, `H` payload, `u` have), [`u` the layout version: only to a station that offered `lay`], [`s` tail: the other fields as JSON, e.g. held files] |
 | MANIFEST | flags (full, gone follows, base follows), `H` digest, `u` n × file (`P`, `H` hash, `u` size, `M`), [`u` n × `P` gone], [`u` n × base (`P`, `H` hash or null, `u` session)] |
 | NEEDFULL | `H` digest |
 | PLANCHK | `H` the digest's first 16 hex characters, `u` ops |

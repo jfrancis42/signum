@@ -62,16 +62,21 @@ def encode(ls):
     return out
 
 
-out, coast, borders, states = sys.argv[1:5]
-data = {
-    "coast": encode(lines(coast)),
-    "borders": encode(lines(borders)),
-    "states": encode(lines(states, lambda p: (p.get("adm0_a3") or p.get("ADM0_A3")) in ("USA", "CAN"))),
-}
-with open(out, "w") as f:
-    f.write("// map-data.js: the Soundings map's lines (made by tools/map-data.py; do not edit). Natural Earth 1:50m coastlines,\n"
-            "// country borders, U.S. state and Canadian province borders: public domain (https://www.naturalearthdata.com/).\n"
-            "// Each line: [lon0, lat0, dlon, dlat, ...] in 0.01 degree units (deltas after the first point).\n")
-    f.write("window.SIGNUM_MAP = " + json.dumps(data, separators=(",", ":")) + ";\n")
-n = sum(len(v) for v in data.values())
-print(f"{out}: {n} lines, {sum(len(l) for v in data.values() for l in v) // 2} points")
+def main():
+    out, coast, borders, states = sys.argv[1:5]
+    data = {
+        "coast": encode(lines(coast)),
+        "borders": encode(lines(borders)),
+        "states": encode(lines(states, lambda p: (p.get("adm0_a3") or p.get("ADM0_A3")) in ("USA", "CAN"))),
+    }
+    with open(out, "w") as f:
+        f.write("// map-data.js: the Soundings map's lines (made by tools/map-data.py; do not edit). Natural Earth 1:50m coastlines,\n"
+                "// country borders, U.S. state and Canadian province borders: public domain (https://www.naturalearthdata.com/).\n"
+                "// Each line: [lon0, lat0, dlon, dlat, ...] in 0.01 degree units (deltas after the first point).\n")
+        f.write("window.SIGNUM_MAP = " + json.dumps(data, separators=(",", ":")) + ";\n")
+    n = sum(len(v) for v in data.values())
+    print(f"{out}: {n} lines, {sum(len(l) for v in data.values() for l in v) // 2} points")
+
+
+if __name__ == "__main__":
+    main()

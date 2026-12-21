@@ -98,9 +98,18 @@ The status comes from the [channel chart](schedule.md#the-channel-chart-lqa).
 Below the map: the station list (click a row to edit its position and label)
 and the chart by UTC hour.
 
-The map data is Natural Earth 1:50m (public domain,
-https://www.naturalearthdata.com/), simplified to 0.02° and stored as
-`www/map-data.js` (283 KB) by `tools/map-data.py`.
+**Towns and highways** (the **towns** box, on by default): from Continent down,
+towns are drawn with their names, more of them the closer you zoom (the biggest
+cities at Continent, all 7,342 Natural Earth populated places at State; where
+labels would clash the bigger town wins, and stations always win). At Region
+and State, major highways are drawn too, for North America and Europe only.
+
+The map data is Natural Earth (public domain, https://www.naturalearthdata.com/):
+the lines are 1:50m, simplified to 0.02° and stored as `www/map-data.js`
+(283 KB) by `tools/map-data.py`; the towns and highways are 1:10m, the highways
+merged end to end and simplified to 0.04°, stored as `www/map-detail.js`
+(196 KB) by `tools/map-detail.py`, which the page loads only the first time the
+map is zoomed in.
 
 ## API
 

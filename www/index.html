@@ -1195,6 +1195,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <input id="mygpsd" placeholder="gpsd HOST:PORT or off" style="width:170px" title="the gpsd to read our position from: HOST:PORT (a name, an address or [IPv6]; usually 127.0.0.1:2947), or off. A GPS fix wins over the typed position"><button class="btn" id="mygpsdbtn">Use gpsd</button>
       <label class="chk" style="margin-top:0" title="a station's own sent position wins over the one typed here"><input type="checkbox" id="prefsent"> sent position wins</label>
       <label class="chk" style="margin-top:0"><input type="checkbox" id="mapgrid" checked> grid squares</label>
+      <label class="chk" style="margin-top:0" title="towns and highways when zoomed in (Natural Earth; highways in North America and Europe)"><input type="checkbox" id="maptowns" checked> towns</label>
       <span class="saved" id="sndmsg" style="margin-left:auto"></span>
     </div>
     <div class="crow" id="mfrow" title="form results on the map (docs/md/forms.md): pick a form, its fields and a time window">
@@ -2730,6 +2731,25 @@ function mapLines() {
   for (const [name, ls] of Object.entries(window.SIGNUM_MAP)) map.lines[name] = ls.map(l => { const a = new Float32Array(l.length); let x = 0, y = 0; for (let i = 0; i < l.length; i += 2) { x += l[i]; y += l[i + 1]; a[i] = x / 100; a[i + 1] = y / 100; } return a; });
   return map.lines;
 }
+// Towns and highways (www/map-detail.js, ~200 KB): fetched the first time the map is zoomed to Region or State.
+// Towns show by their Natural Earth scale rank: the biggest at Continent, more at Region, all at State.
+const MAP_TOWN_RANK = [-1, 3, 6, 10];
+function mapDetail() {
+  if (map.detail || map.lv < 1) return map.detail;
+  if (window.SIGNUM_MAP_DETAIL) {
+    const D = window.SIGNUM_MAP_DETAIL, names = D.names.split("|"), towns = [];
+    for (let i = 0, x = 0, y = 0; i < D.places.length; i += 3) { x += D.places[i]; y += D.places[i + 1]; towns.push([x / 100, y / 100, D.places[i + 2], names[i / 3]]); }
+    towns.sort((a, b) => a[2] - b[2]);   // big places first: they win a label clash
+    const roads = D.roads.map(l => { const a = new Float32Array(l.length); let x = 0, y = 0; for (let i = 0; i < l.length; i += 2) { x += l[i]; y += l[i + 1]; a[i] = x / 100; a[i + 1] = y / 100; } return a; });
+    map.detail = {towns, roads};
+  } else if (!map.detailLoading) {
+    map.detailLoading = true;
+    const sc = document.createElement("script"); sc.src = "map-detail.js"; sc.onload = () => { mapDetail(); sndDraw(); };
+    sc.onerror = () => { map.detailLoading = false; };
+    document.head.appendChild(sc);
+  }
+  return map.detail;
+}
 function mapXY(cv, lon, lat) {
   const kx = map.k * Math.cos(map.cy * Math.PI / 180);
   let dl = lon - map.cx; if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
@@ -2772,6 +2792,35 @@ function sndDraw() {
       }
     }
     g.stroke();
+  }
+  const det = mapDetail();
+  if (det && map.lv >= 2) {   // highways (North America and Europe), under everything else
+    g.strokeStyle = "rgba(214,160,80,.45)"; g.lineWidth = (map.lv >= 3 ? 1.4 : 1) * dpr; g.beginPath();
+    for (const a of det.roads) {
+      let pen = false;
+      for (let i = 0; i < a.length; i += 2) {
+        if (a[i] < lon0 - 5 || a[i] > lon1 + 5 || a[i + 1] < lat0 - 5 || a[i + 1] > lat1 + 5) { pen = false; continue; }
+        const [x, y] = mapXY(cv, a[i], a[i + 1]);
+        if (pen) g.lineTo(x, y); else g.moveTo(x, y);
+        pen = true;
+      }
+    }
+    g.stroke();
+  }
+  if (det && map.lv >= 1 && $("#maptowns").checked) {   // towns: a dot and the name, skipped where a bigger town's label already is
+    const maxr = MAP_TOWN_RANK[map.lv], tb = [];
+    const pts = (sndStations.stations || []).filter(t => t.pos).map(t => [t.pos.lon, t.pos.lat]).concat((sndNodes.nodes || []).filter(n => n.pos).map(n => [n.pos.lon, n.pos.lat]));
+    const o = sndStations.own || {}; if (o.have) pts.push([o.lon, o.lat]);
+    for (const [lo, la] of pts) { const [x, y] = mapXY(cv, lo, la); tb.push([x - 8 * dpr, y - 14 * dpr, 110 * dpr, 30 * dpr]); }   // stations' marks and labels come first
+    g.font = `${10.5 * dpr}px sans-serif`;
+    for (const [lo, la, rk, nm] of det.towns) {
+      if (rk > maxr || lo < lon0 || lo > lon1 || la < lat0 || la > lat1) continue;
+      const [x, y] = mapXY(cv, lo, la), w = g.measureText(nm).width, h = 11 * dpr, bx = x + 4 * dpr, by = y - 5 * dpr;
+      if (tb.some(b => bx < b[0] + b[2] && b[0] < bx + w && by < b[1] + b[3] && b[1] < by + h)) continue;
+      tb.push([bx, by, w, h]);
+      g.fillStyle = "rgba(200,208,218,.7)"; g.beginPath(); g.arc(x, y, (rk <= 3 ? 2.2 : 1.6) * dpr, 0, 2 * Math.PI); g.fill();
+      g.fillStyle = rk <= 3 ? "rgba(215,222,230,.78)" : "rgba(180,190,200,.62)"; g.fillText(nm, bx, by + 9 * dpr);
+    }
   }
   const col = {good: "#35f06a", weak: "#ffbe2e", stale: "#6f8fb0", never: "#7d8b99"};
   const placed = [];   // label boxes drawn so far: a label that would overlap one moves down below it
@@ -2883,6 +2932,7 @@ function lqaRender() {
   document.querySelectorAll("#maplv .btn").forEach(b => b.onclick = () => mapSetLevel(+b.dataset.lv));
   $("#mapfit").onclick = sndFit;
   $("#mapgrid").onchange = sndDraw;
+  $("#maptowns").onchange = sndDraw;
   window.addEventListener("resize", sndDraw);
 })();
 $("#stsave").onclick = () => { const c = $("#stcall").value.trim().toUpperCase(); if (c) schReq({type: "station_set", call: c, at: $("#stat").value.trim(), label: $("#stlabel").value.trim()}); };

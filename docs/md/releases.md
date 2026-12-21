@@ -10,6 +10,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **The Soundings map has four zoom levels ([Positions](position.md#the-map)):** World, Continent (the U.S. or
   Europe), Region (several states or countries) and State (one state or country), as buttons; + / − and the wheel
   step a level (the wheel keeps the place under the cursor), double-click zooms in on a place, fit picks the level.
+  Zoomed in, the map shows towns (more the closer you zoom) and, for North America and Europe, major highways
+  (`www/map-detail.js`, 196 KB, loaded on first zoom; the **towns** box turns them off).
 
 - **The Messages tab ([gui.md](gui.md#messages-tab)).** Messages and mail in one place: write to a call sign, an
   `@label` (suggested from the network map) or an internet address (mail through the nearest gateway), pick

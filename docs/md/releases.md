@@ -48,7 +48,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   the folder into the store, a `NAME.signum-status` file beside it says where it is), give a folder a
   `.signum-dest` file (`to = CALL, @label`, mode `deliver`; `replicate` and `flood` say "not built yet"), or send
   a message from the Sync tab's **Messages and outbox**. Each hop picks the next one itself (a station it syncs
-  with, else a static route, else hold); a path vector and a hop limit stop loops; custody notes let a station
+  with, else a static route, else hold); a path vector and a hop limit stop loops; custody (the next hop deleting the handed file) lets a station
   passing it on delete its copy; one receipt acknowledges many; no receipt in twice the expected time: sent
   again; expiry (by class, or as the sender sets) deletes every copy and tells the source; a file too big for one
   transfer toward the next hop goes in chunks, put together and hash-checked at the destination; bundles go out
@@ -105,6 +105,15 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   one-way chain published in the clear by sync 15 minutes after use, new chains every 7 days linked from the old,
   the first taken on first use (fingerprint shown). Verdicts verified / pending / failed / late / unknown / unsigned
   in the API, the Soundings tab's list, map and key table, and the `signed` event. Nothing negotiated on the air.
+
+### Changed
+
+- **Small bundles cost a third on the air ([bundles.md](bundles.md#what-a-small-bundle-costs-on-the-air)).** Bundle
+  format 2: a compact binary header (an 85-byte file for a 35-byte form report, was 336; ids unchanged, format 1
+  still read and passed on as it came), compact receipts (8-byte id prefixes), short file names
+  (`<class>-<12 hex>.sgb`), and no custody notes: the next hop deleting the handed file is the custody. One form
+  report to a neighbour, end to end: 1,010 bytes over 3 syncs, was 2,924 over 4. Stations from before this read
+  format 2 as a bad bundle (moved to `bad/`, no crash): upgrade every station.
 
 ## 2.10.0 (2026-12-20)
 

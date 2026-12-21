@@ -95,10 +95,13 @@ the precision (2-5 = `ll2`-`ll5`, 6 `grid4`, 7 `grid6`). Latitude and longitude 
 numbers (±90° and ±180° over ±8388607: about 1 m and 2 m). A locator follows as its length and its characters.
 
 The example above, with three answers and a position at `ll2`, is **35 bytes**, or 29 without the position.
-**The bundle around it is much larger.** A bundle's header is JSON: a 36-byte report measured 349 bytes as a
-bundle file, and the header grows a little at each hop (the path). Over the air, sync adds its own framing to that,
-and compression shrinks it. So a report costs less airtime than a free-text message,
-but it does not cost "35 bytes". Shrinking the bundle header is a bundle-layer change, not a forms change.
+**What it really costs on the air.** The bundle around it (format 2, [bundles.md](bundles.md)) adds about 50
+bytes: a 35-byte report is an 85-byte bundle file (it was 336 with the JSON header of format 1), plus 5-7 bytes
+for each station it passes. Sync then adds its own cost per file: one report sent to a neighbour, with its
+receipt back and the deletions sync carries, measured **1,010 bytes** on the air over what the same syncs cost
+with nothing to send (2,924 before format 2 and the end of custody notes); each sync itself costs about 960
+bytes. So a report is cheap next to a free-text message, but it does not cost "35 bytes": a station that has
+several reports (or other traffic) for the same neighbour shares one sync and one receipt between them.
 
 ## What arrives
 

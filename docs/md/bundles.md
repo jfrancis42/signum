@@ -59,40 +59,78 @@ as the `--on-event` / `--mqtt` event `bundle <id> <status> <source> <destination
 
 ## How it works
 
-**A bundle** is one immutable file: `SGNB`, a format byte (1), the header's length (4 bytes, big-endian), the
-header (JSON), then the payload, byte for byte (8-bit clean: any bytes). The header:
+**A bundle** is one immutable file: `SGNB`, a format byte, a header, then the payload, byte for byte (8-bit
+clean: any bytes). A new bundle is written in **format 2**, a compact binary header (about 35 bytes for a
+message); **format 1**, a JSON header (about 290 bytes), is still read, and a station passes a bundle on in the
+format it came in. Both carry the same fields:
 
-| Key | |
+| Field | |
 |---|---|
-| `v` | the header's schema (1); a newer one is read, and keys this station does not know are kept when it passes the bundle on |
-| `id` | 32 hex: SHA-256 over the source, destination, type, created, expires, nonce, payload hash, chunk, supersede key, whole hash and name. Not over the path (it grows at each hop) or the class (a station may lower it). A station refuses a bundle whose id, size or hash does not match |
+| `id` | 32 hex: SHA-256 over the source, destination, type, created, expires, nonce, payload hash, chunk, supersede key, whole hash and name, the first 16 bytes. Not over the path (it grows at each hop) or the class (a station may lower it). The same bundle has the same id in either format. A station refuses a bundle whose id, size or hash does not match |
 | `src`, `dst` | the source call; the destination, a list of one (a call sign or `@label`; several destinations are several bundles) |
-| `type` | `file`, `msg`, `receipt`, `custody`; `form`, `fill` and `formreq` for [forms](forms.md) (others, such as `mail`, are delivered as files until a handler exists; the API's `bundle_send` makes `msg` only, and a station's own code may submit any type it has a handler for) |
+| `type` | `file`, `msg`, `receipt`, `custody` (from older stations); `form`, `fill` and `formreq` for [forms](forms.md) (others, such as `mail`, are delivered as files until a handler exists; the API's `bundle_send` makes `msg` only, and a station's own code may submit any type it has a handler for) |
 | `prio` | the class, 0-6 (below) |
 | `created`, `expires` | UTC seconds |
 | `hops`, `path` | the hop limit (default 8) and the stations it has passed, the source first |
 | `size`, `hash` | the payload's length and SHA-256 (32 hex) |
 | `name`, `key`, `nonce` | a file's name; the supersede key; 8 random hex digits |
 | `chunk`, `whole` | `[index, count]`; with more than one chunk, the whole file's `hash` and `size` |
-| `sig` | reserved for a signature (empty in format 1) |
+| `sig` | reserved for a signature (empty so far) |
+| others | `inet` (the sender allowed the internet), `grp` and `gid` (a group's copy), and keys from newer stations, kept and passed on |
+
+**Format 2, byte by byte.** Numbers are big-endian; a *varint* is 7 bits per byte, low first, the top bit set on
+every byte but the last; a *string* is one length byte, then the bytes.
+
+| Bytes | |
+|---|---|
+| 4 | `SGNB` |
+| 1 | `2`, the format |
+| varint | the header's length (what follows, up to the payload) |
+| 4 | the first 4 bytes of the id: a check (the id itself is not sent: it is computed again from the header and the payload, and these bytes must match) |
+| 1 | the class (bits 0-2) and the type (bits 3-7): 1 `file`, 2 `msg`, 3 `receipt`, 4 `custody`, 5 `form`, 6 `fill`, 7 `formreq`, 8 `mail`; 0: the type follows as a string |
+| 1 | the hop limit |
+| 4 | created: seconds since 2026-01-01 00:00 UTC (good to 2162) |
+| varint | the lifetime: 0 = the class's default (below), else expires - created + 1 |
+| 4 | the nonce |
+| string | the source |
+| 1, strings | the number of destinations (1), each a string |
+| 1, strings | the path: the number of stations, plus 128 when the first is the source (then it is not written again), then each a string |
+| varint | the chunk count (1: a whole file). More than 1: the chunk's index (varint), the whole file's size (varint) and hash (16 bytes) |
+| tags | to the header's end, each a varint tag, a varint length and the value: 1 name, 2 supersede key, 3 signature, 4 another key (a string with its name, then its JSON value), 5 `inet` (no value), 6 `grp` (the label), 7 `gid` (16 bytes). A tag this station does not know is kept and passed on as it is |
+| the rest | the payload: its size and hash are not sent, they are what arrives |
+
+A bundle whose values format 2 cannot hold exactly (created before 2026, a nonce that is not 8 hex digits, a
+path of more than 127 stations, a string over 255 bytes, ...) is written in format 1; nothing the software makes
+does that. Call signs go as plain ASCII: a packed alphabet (3 characters in 2 bytes) would save about a third
+of each call, 2-6 bytes a bundle, not worth a second encoding.
+
+**Format 1 (legacy)**: `SGNB`, `1`, the header's length (4 bytes, big-endian), the header as one JSON object with
+the keys above (`v`, the schema, is 1; `chunk` is `[index, count]`, `whole` is `{"hash", "size"}`; unknown keys
+are kept), then the payload. A station from before format 2 refuses a format 2 bundle ("bundle format 2 is not
+known here"): it moves it to `bad/` and says so, it does not crash. Such stations are alpha-only: every station
+must run a version with format 2.
 
 **Where they live.** Each per-peer folder has `.signum/out/<SENDER>/`: what this station hands to that peer is in
-`.signum/out/<MYCALL>/`, named `<class>-<id>.sgb`; what the peer handed over arrives in `.signum/out/<PEER>/`.
-They are ordinary files, so sync carries them (and `hf-sync` carries them too, untouched). The station's own
-store is `.hf-sync/bundles/` under the sync root: `store/` (the bundles it holds), `index.json` (what it knows
-about each, and every id it has taken in, so nothing is forwarded or delivered twice), `config.json`, `sent/`
-(the originals of `to/` files), `chunks/` (partly arrived files) and `bad/` (files that were not bundles).
+`.signum/out/<MYCALL>/`, named `<class>-<first 12 hex of the id>.sgb` (sync names every file in its manifest, in
+the transfer and in the deletion that comes back, so the name is short; another bundle queued for the same
+neighbour with the same 48 bits, about n²/2⁴⁹ for n of them, gets the whole id); what the peer handed over
+arrives in `.signum/out/<PEER>/`. The name means nothing to the station that takes the file in: the id comes
+from the contents. They are ordinary files, so sync carries them (and `hf-sync` carries them too, untouched).
+The station's own store is `.hf-sync/bundles/` under the sync root: `store/` (the bundles it holds),
+`index.json` (what it knows about each, and every id it has taken in, so nothing is forwarded or delivered
+twice), `config.json`, `sent/` (the originals of `to/` files), `chunks/` (partly arrived files) and `bad/`
+(files that were not bundles).
 
 **A pass** runs before each sync starts (so what is queued goes in it), after it ends (so what arrived is taken
 in) and every minute:
 
 1. What each neighbour handed over is checked, stored, and deleted from the shared folder (the deletion goes
-   back with the next sync).
+   back with the next sync, and tells the neighbour it has custody).
 2. For this station: delivered. Otherwise the station is added to the path and the bundle is queued for the
    next hop, unless the hop limit is reached or the station is already on the path (a loop): then it is
    refused, and the source gets a failed receipt saying why.
 3. `to/` files and `.signum-dest` folders become bundles.
-4. Expiry, resends, notes to neighbours.
+4. Expiry, custody (handed files the neighbour deleted), resends, receipts.
 
 **The next hop** (`next_hop`): a static route for the destination (`"N0CCC": "N0BBB"` or a label) always wins;
 else the [router](routing.md) (`route_fn`): the first hop of the path with the earliest expected delivery, over the
@@ -101,14 +139,24 @@ path exists; else a `"*"` static route; else hold, with the reason. Never a stat
 station decides with its own view when it has the bundle; the source does not fix the route. With no router
 attached (a test, an embedding), a direct peer, then the anycast hook.
 
-**Custody.** A station that has stored a bundle from a neighbour sends that neighbour a small `custody` note
-(class 1, never routed: one note lists every id taken in that pass). A station passing the bundle on then
-deletes its copy; the source keeps its copy until the receipt.
+**Custody.** A station deletes a file a neighbour handed over only once it has stored it (or refused it for good:
+a duplicate, expired, a loop, not a bundle). Sync carries that deletion back with the next sync, and the
+neighbour takes a handed file that is gone from the shared folder as custody: a station passing the bundle on
+then deletes its copy; the source keeps its copy until the receipt. No note is sent: a separate `custody` bundle
+(what stations before format 2 sent, still understood) cost a whole file on the air, about 750 bytes with sync's
+own share, for what the deletion already says. If a neighbour loses a file some other way (a person deletes it),
+a station passing it on has let it go; the source still has its copy and sends it again when no receipt comes.
 
 **Receipts.** The destination sends one `receipt` bundle (class 1) per source, listing every id it delivered in
 that pass, with the time; receipts are routed back like any bundle, possibly another way. A duplicate (an id
 already taken in) is dropped, and if it was delivered here the receipt goes again (the source evidently missed
-it).
+it). The payload is compact: a byte `1`, the number of entries (varint), then per entry the id's first 8 bytes,
+a status byte (0 delivered, 1 failed, 2 another, then its name as a string; plus 128 when a reason follows), the
+time against the receipt's created (a zigzag varint) and the reason (varint length, then the text): 10-12 bytes
+an id. The source takes an entry for the one bundle of its own whose id starts with those 64 bits: another of
+its n bundles matching too is about n/2⁶⁴ (10⁻¹⁵ for 10,000), and two matches are taken as neither (that bundle
+then ends as expired, never as wrongly delivered by the other). JSON receipts (`{"at","r":[{"id","s","t","why"}]}`,
+from older stations) are still read.
 
 **Sent again.** No custody (passing through) or no receipt (at the source) by twice the router's expected time
 (for the hop; at the source, for the delivery and the receipt back), between `resend_min_s` (10 min) and
@@ -130,7 +178,7 @@ with the numbers in its status file. A station passing on a chunk does not split
 slower, it waits there as any sync file does ([waiting](sync.md#what-is-sent-and-what-is-not)).
 
 **Priority.** A bundle's file name starts with its class, and the sync sends **by class, then smallest**, so a
-class 0 message goes before a class 4 file even in the same folder. Custody notes and receipts are class 1.
+class 0 message goes before a class 4 file even in the same folder. Receipts are class 1.
 A newer bundle with the same supersede key, source and destination (a `to/` file dropped again, a changed file
 in a `.signum-dest` folder) replaces an older one still queued; one already handed on is left to the
 destination, which delivers only the newest.
@@ -142,6 +190,29 @@ says it holds them. Elsewhere an **anycast** label goes to the holder with the e
 route for the label or `"*"`. A **group** label is expanded at the source into one copy per member (the parent bundle shows
 `N member(s): delivered, on the way`; a member joining before expiry gets a copy too), and a member takes it
 once. Who may hold a **controlled** label (a signed grant) is in [nodes.md](nodes.md#labels).
+
+## What a small bundle costs on the air
+
+Measured by `tests/bundle_size_test.cpp` (two stations joined by real sync sessions in memory, every byte both
+ways counted), format 1 (JSON header, a custody note per hop) against format 2:
+
+| The bundle file | Format 1 | Format 2 |
+|---|---|---|
+| an empty message | 286 | 35 |
+| a 40-byte text message | 325 | 73 |
+| a 35-byte form report | 336 | 85 |
+| a receipt for 1 id / 10 ids | 383 / 1041 | 48 / 147 |
+| a custody note for 1 id / 10 ids | 362 / 678 | not sent |
+| a chunk's header (2 of 5) | 372 | 76 |
+
+**One 35-byte form report, end to end** (to a neighbour: the report, the receipt back, every custody and every
+deletion sync carries back), over what the same syncs cost with nothing to send: **2,924 bytes over 4 syncs
+before, 1,010 bytes over 3 now** (the third sync only carries deletions, 60 bytes). Of the 1,010, the bundle
+files themselves are 133 bytes; the rest is sync's own cost per file (its FILE frame names the file and carries
+two 64-hex hashes, about 180 bytes; the manifest entry, the acknowledgement and the end frame), which is sync's
+wire protocol and the same for hf-sync. Each sync also costs about 960 bytes with nothing to send. So the way
+to make small traffic cheaper still is fewer files, not smaller ones: one receipt answers every bundle delivered
+in a pass, and a report waiting in the same sync as other traffic shares that sync's fixed cost.
 
 ## Settings and API
 

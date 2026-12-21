@@ -1,9 +1,9 @@
 // bundle.hpp: store-and-forward on top of sync (docs/md/bundles.md). A bundle is one immutable file: a small
-// versioned header (JSON, 8-bit clean) and the payload. Bundles travel as ordinary files in each peer folder's
+// versioned header (format 2: compact binary; format 1: JSON, still read and passed on as it is) and the payload. Bundles travel as ordinary files in each peer folder's
 // `.signum/out/<SENDER>/`, so sync (and hf-sync, which only carries them) needs nothing new; this layer sits above
 // sync's sessions and never knows which transport carried a hop.
 //
-//   ROOT/<PEER>/.signum/out/<ME>/<class>-<id>.sgb    what this station hands to PEER (the peer's copy of the
+//   ROOT/<PEER>/.signum/out/<ME>/<class>-<id12>.sgb  what this station hands to PEER (the peer's copy of the
 //                                                    folder has it after a sync; PEER deletes it once stored)
 //   ROOT/<PEER>/.signum/out/<PEER>/...               what PEER handed to this station (read, stored, deleted)
 //   ROOT/<PEER>/to/<CALL>/...                        files dropped here become bundles for CALL (moved out)
@@ -14,8 +14,9 @@
 //
 // Hop by hop: each station picks the next hop from its own view (choose: a static route for the destination, else
 // the router's earliest expected delivery over the network map (route.hpp), else the "*" route, else hold); the path
-// vector and the hop limit stop loops. Custody: a station keeps a bundle until the next hop
-// says it has stored it (a small custody bundle back). The source keeps its copy until the destination's receipt
+// vector and the hop limit stop loops. Custody: a station keeps a bundle until the next hop has stored it, which
+// that station says by deleting the handed file (the deletion comes back with the next sync; older stations sent a
+// custody bundle back, still understood). The source keeps its copy until the destination's receipt
 // (one receipt bundle acknowledges many) or expiry. No custody from the next hop (or no receipt, at the source) by
 // twice the router's expected time: sent again, by another next hop if there is one (the destination drops
 // duplicates by id).
@@ -38,9 +39,14 @@
 
 namespace hfsync {
 
-inline const char *BUNDLE_MAGIC = "SGNB";     // 4 bytes, then the format byte, then the header length (u32 BE)
-constexpr int BUNDLE_FORMAT = 1;              // the binary layout; a station refuses any other
+inline const char *BUNDLE_MAGIC = "SGNB";     // 4 bytes, then the format byte
+constexpr int BUNDLE_FORMAT = 2;              // written for new bundles: the compact binary header (docs/md/bundles.md)
+constexpr int BUNDLE_FORMAT_JSON = 1;         // the JSON header: read, and a bundle held in it is passed on in it
 constexpr int BUNDLE_HEADER_V = 1;            // the header's schema ("v"): newer ones are read, unknown keys kept
+constexpr int64_t BUNDLE_EPOCH = 1767225600;  // format 2's created: u32 seconds since 2026-01-01 00:00 UTC
+constexpr size_t BUNDLE_NAME_ID = 12;         // hex digits of the id in a bundle's file name (48 bits; the full id
+                                              // when two queued for one neighbour would share them)
+#define SIGNUM_BUNDLE_FMT2 1
 inline const char *BUNDLE_EXT = ".sgb";
 inline const char *BUNDLE_STATUS_EXT = ".signum-status";
 inline const char *BUNDLE_INBOX = "inbox";
@@ -69,13 +75,16 @@ struct BundleHeader {
 	int chunk = 0, chunks = 1;            // this chunk's index and the count
 	std::string whole_hash;               // with chunks > 1: the whole file's hash and size
 	int64_t whole_size = 0;
-	std::string sig;                      // reserved: a signature (empty in format 1)
-	std::map<std::string, std::string> extra;   // unknown header keys, kept as JSON text (a newer schema)
+	std::string sig;                      // reserved: a signature (empty so far)
+	std::map<std::string, std::string> extra;   // other header keys (JSON text): inet, grp, gid, and unknown ones (a newer schema)
+	int fmt = BUNDLE_FORMAT;              // the format it is written in: as read (a station passes a bundle on in the
+	                                      // format it came in), 2 for a new one
+	std::vector<std::pair<uint32_t, std::string>> tags;   // format 2 tags this station does not know: kept, passed on
 
 	std::string json() const;
 	bool from_json(const jsonm::Value &v, std::string &err);
 	std::string compute_id() const;
-	std::string file_name() const;        // "<class>-<id>.sgb": sync sends by class, then smallest
+	std::string file_name() const;        // "<class>-<id12>.sgb": sync sends by class, then smallest
 	std::string dest() const { return dst.empty() ? std::string() : dst[0]; }
 	bool inet_ok() const { auto it = extra.find("inet"); return it != extra.end() && it->second == "true"; }   // the sender allowed the internet
 };
@@ -85,8 +94,17 @@ struct Bundle {
 	std::string payload;
 };
 
+// In b.h.fmt: format 2, unless a value does not fit it (then format 1, which holds anything); format 1 if asked.
 std::string bundle_encode(const Bundle &b);
+// Format 1 or 2: the id is recomputed from the header and the payload (format 2 carries no id, size or hash: they
+// follow from the rest) and checked.
 bool bundle_decode(const std::string &bytes, Bundle &b, std::string &err);
+// A receipt bundle's payload (type receipt): compact binary (byte 1, then each id's first 8 bytes, the status, the
+// time, a reason when not delivered); JSON from older stations is read too. Encode: 32-hex ids; decode: 16-hex
+// prefixes (32 hex from JSON). at: the station that delivered (JSON only; "" = the receipt's source).
+struct BundleReceipt { std::string id, status, why; int64_t t = 0; };
+std::string bundle_receipts_encode(const std::vector<BundleReceipt> &v, int64_t created);
+bool bundle_receipts_decode(const std::string &payload, int64_t created, std::vector<BundleReceipt> &v, std::string &at);
 std::string bundle_payload_hash(const std::string &p);
 // Split into chunks of at most max_payload bytes (one bundle each: their own ids, chunk i/n, the whole's hash).
 std::vector<Bundle> bundle_split(const Bundle &whole, int64_t max_payload);
@@ -115,6 +133,7 @@ struct BundleRec {
 	std::string origin;                   // source: "PEER/to/CALL/name" or "PEER/dir/name" (.signum-dest) or "api"
 	std::string original;                 // source of a to/ file: where its original is kept now
 	std::string statusf;                  // source: its status file, relative to the root ("" = none)
+	std::string outn;                     // its copy's file name in the next hop's out folder ("" = legacy: class-id.sgb)
 	bool stored = false;                  // store/<id>.sgb exists
 	int resends = 0;
 	// the route when it was placed (route.hpp): expected custody at the next hop and arrival at the destination
@@ -202,8 +221,7 @@ private:
 	std::map<std::string, int64_t> seen_;             // id -> expires: taken in already (duplicates dropped)
 	std::map<std::string, std::string> dest_done_;    // .signum-dest: "PEER/path|DST" -> hash already bundled
 	std::map<std::string, int64_t> latest_;           // supersede key|src -> created of the newest delivered here
-	std::map<std::string, std::vector<std::string>> custody_out_;   // peer -> ids to confirm
-	struct Receipt { std::string id, status, why; int64_t t; };
+	using Receipt = BundleReceipt;
 	std::map<std::string, std::vector<Receipt>> receipts_out_;     // source -> receipts to send
 	std::set<std::string> changed_;                   // ids whose status changed in this pass
 	std::set<std::string> status_files_;              // origins whose status file needs writing
@@ -215,8 +233,15 @@ private:
 	std::vector<std::string> peers() const;
 	std::string store_path(const std::string &id) const { return dir + "/store/" + id + BUNDLE_EXT; }
 	std::string out_dir(const std::string &peer, const std::string &from) const { return root + "/" + peer + "/.signum/out/" + from; }
-	// a copy sent again gets a new name (-rN): an unchanged file would lose to the neighbour's earlier deletion
-	static std::string out_name(const BundleRec &r) { return r.resends ? std::to_string(r.h.prio) + "-" + r.h.id + "-r" + std::to_string(r.resends) + BUNDLE_EXT : r.h.file_name(); }
+	// its copy's name in the next hop's out folder, set by place (new_out_name: a copy sent again gets a new name,
+	// -rN: an unchanged file would lose to the neighbour's earlier deletion). "" (a record from before format 2):
+	// class-id[-rN].sgb with the whole id
+	static std::string out_name(const BundleRec &r)
+	{
+		if (!r.outn.empty()) return r.outn;
+		return std::to_string(r.h.prio) + "-" + r.h.id + (r.resends ? "-r" + std::to_string(r.resends) : std::string()) + BUNDLE_EXT;
+	}
+	std::string new_out_name(const BundleRec &r, const std::string &hop) const;
 	std::string out_path(const BundleRec &r) const { return out_dir(r.hop, me) + "/" + out_name(r); }
 	bool for_me(const std::string &d) const;
 	void set_status(BundleRec &r, const std::string &st, const std::string &detail);
@@ -228,6 +253,7 @@ private:
 	void deliver(BundleRec &r, const Bundle &b, const std::string &from);
 	void deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::string> ids);
 	void on_custody(const std::string &peer, const Bundle &b);
+	void took_custody(BundleRec &r, const std::string &peer);
 	void on_receipt(const Bundle &b);
 	void intake_to(const std::string &peer);
 	void intake_dest(const std::string &peer);
@@ -252,7 +278,6 @@ private:
 	void send_notes();
 	void gc_out();
 	void write_status_files();
-	std::string control(const std::string &dst, const std::string &type, const std::string &payload);
 };
 
 }  // namespace hfsync

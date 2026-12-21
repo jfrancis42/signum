@@ -238,7 +238,7 @@ std::string BundleHeader::compute_id() const
 	return s.hex().substr(0, 32);
 }
 
-std::string BundleHeader::file_name() const { return std::to_string(prio) + "-" + id + BUNDLE_EXT; }
+std::string BundleHeader::file_name() const { return std::to_string(prio) + "-" + id.substr(0, BUNDLE_NAME_ID) + BUNDLE_EXT; }
 
 std::string bundle_payload_hash(const std::string &p)
 {
@@ -247,35 +247,319 @@ std::string bundle_payload_hash(const std::string &p)
 	return s.hex().substr(0, 32);
 }
 
-std::string bundle_encode(const Bundle &b)
+// ---------------------------------------------------------------- format 2 (docs/md/bundles.md, byte by byte)
+
+namespace {
+
+enum : uint32_t { TAG_NAME = 1, TAG_KEY = 2, TAG_SIG = 3, TAG_EXTRA = 4, TAG_INET = 5, TAG_GRP = 6, TAG_GID = 7 };
+// type codes (0: the type's name follows as a string)
+const char *const TYPES[] = {"", "file", "msg", "receipt", "custody", "form", "fill", "formreq", "mail"};
+constexpr int NTYPES = int(sizeof TYPES / sizeof TYPES[0]);
+
+void put_var(std::string &o, uint64_t v) { while (v >= 0x80) { o += char(0x80 | (v & 0x7F)); v >>= 7; } o += char(v); }
+bool get_var(const std::string &b, size_t &i, size_t end, uint64_t &v)
 {
-	const std::string h = b.h.json();
+	v = 0;
+	for (int s = 0; s < 64; s += 7) {
+		if (i >= end) return false;
+		const unsigned char c = (unsigned char)b[i++];
+		v |= uint64_t(c & 0x7F) << s;
+		if (!(c & 0x80)) return true;
+	}
+	return false;
+}
+bool put_s8(std::string &o, const std::string &s) { if (s.size() > 255) return false; o += char(s.size()); o += s; return true; }
+bool get_s8(const std::string &b, size_t &i, size_t end, std::string &s)
+{
+	if (i >= end) return false;
+	const size_t n = (unsigned char)b[i++];
+	if (n > end - i) return false;
+	s.assign(b, i, n);
+	i += n;
+	return true;
+}
+void put_tag(std::string &o, uint32_t tag, const std::string &v) { put_var(o, tag); put_var(o, v.size()); o += v; }
+int hexv(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+// lower-case hex of exactly 2n digits -> n bytes ("" when it is not)
+std::string unhex(const std::string &h, size_t n)
+{
+	if (h.size() != 2 * n) return "";
+	std::string o;
+	for (size_t i = 0; i < n; i++) {
+		const int a = hexv(h[2 * i]), b = hexv(h[2 * i + 1]);
+		if (a < 0 || b < 0) return "";
+		o += char(a * 16 + b);
+	}
+	return o;
+}
+std::string tohex(const std::string &b)
+{
+	static const char *d = "0123456789abcdef";
+	std::string o;
+	for (unsigned char c : b) { o += d[c >> 4]; o += d[c & 15]; }
+	return o;
+}
+// a JSON string value as format 1 keeps it (qb), or false when it is something else
+bool json_str(const std::string &text, std::string &s)
+{
+	jsonm::Value v;
+	if (!jsonm::parse(text, v) || v.kind != jsonm::Value::STR || qb(v.s) != text) return false;
+	s = v.s;
+	return true;
+}
+
+// The header without the magic, the format byte and the length; false when a value does not fit format 2.
+bool encode2(const BundleHeader &h, std::string &o)
+{
+	if (h.v != BUNDLE_HEADER_V || h.prio < 0 || h.prio > 6 || h.hops < 1 || h.hops > 255 || h.dst.empty() || h.dst.size() > 255 || h.path.size() > 127) return false;
+	if (h.created < BUNDLE_EPOCH || h.created - BUNDLE_EPOCH > int64_t(0xFFFFFFFF) || h.expires < h.created) return false;
+	const std::string idb = unhex(h.id, 16), nonce = unhex(h.nonce, 4);
+	if (idb.empty() || nonce.empty() || h.chunks < 1 || h.chunk < 0) return false;
+	o.append(idb, 0, 4);                                            // check: the id's first 4 bytes
+	int code = 0;
+	for (int k = 1; k < NTYPES; k++) if (h.type == TYPES[k]) code = k;
+	o += char(h.prio | (code << 3));
+	if (!code && !put_s8(o, h.type)) return false;
+	o += char(h.hops);
+	const uint32_t c = uint32_t(h.created - BUNDLE_EPOCH);
+	for (int s = 24; s >= 0; s -= 8) o += char((c >> s) & 0xFF);
+	const int64_t life = h.expires - h.created;
+	put_var(o, life == bundle_lifetime(h.prio) ? 0 : uint64_t(life) + 1);
+	o += nonce;
+	if (!put_s8(o, h.src)) return false;
+	o += char(h.dst.size());
+	for (const std::string &d : h.dst) if (!put_s8(o, d)) return false;
+	const bool skip = !h.path.empty() && h.path[0] == h.src;       // the source first: not written twice
+	o += char(h.path.size() | (skip ? 0x80 : 0));
+	for (size_t i = skip ? 1 : 0; i < h.path.size(); i++) if (!put_s8(o, h.path[i])) return false;
+	put_var(o, uint64_t(h.chunks));
+	if (h.chunks > 1) {
+		const std::string wh = unhex(h.whole_hash, 16);
+		if (wh.empty() || h.whole_size < 0) return false;
+		put_var(o, uint64_t(h.chunk));
+		put_var(o, uint64_t(h.whole_size));
+		o += wh;
+	} else if (!h.whole_hash.empty() || h.whole_size) return false;
+	if (!h.name.empty()) put_tag(o, TAG_NAME, h.name);
+	if (!h.key.empty()) put_tag(o, TAG_KEY, h.key);
+	if (!h.sig.empty()) put_tag(o, TAG_SIG, h.sig);
+	for (auto &kv : h.extra) {
+		std::string s;
+		if (kv.first == "inet" && kv.second == "true") { put_tag(o, TAG_INET, ""); continue; }
+		if (kv.first == "grp" && json_str(kv.second, s)) { put_tag(o, TAG_GRP, s); continue; }
+		if (kv.first == "gid" && json_str(kv.second, s) && !unhex(s, 16).empty()) { put_tag(o, TAG_GID, unhex(s, 16)); continue; }
+		std::string v;
+		if (!put_s8(v, kv.first)) return false;
+		put_tag(o, TAG_EXTRA, v + kv.second);
+	}
+	for (auto &t : h.tags) put_tag(o, t.first, t.second);
+	return true;
+}
+
+bool decode2(const std::string &b, size_t i, size_t end, BundleHeader &h, std::string &chk, std::string &err)
+{
+	auto bad = [&](const char *what) { err = std::string("format 2: ") + what; return false; };
+	h = BundleHeader();
+	h.fmt = 2;
+	if (end - i < 4 + 1 + 1 + 4 + 1 + 4) return bad("the header is too short");
+	chk.assign(b, i, 4);
+	i += 4;
+	const int tp = (unsigned char)b[i++];
+	h.prio = tp & 7;
+	const int code = tp >> 3;
+	if (code >= NTYPES) return bad("an unknown type code");
+	if (code) h.type = TYPES[code];
+	else if (!get_s8(b, i, end, h.type)) return bad("the type");
+	if (end - i < 5) return bad("the header is too short");
+	h.hops = (unsigned char)b[i++];
+	uint32_t c = 0;
+	for (int k = 0; k < 4; k++) c = (c << 8) | (unsigned char)b[i++];
+	h.created = BUNDLE_EPOCH + int64_t(c);
+	uint64_t life = 0;
+	if (!get_var(b, i, end, life) || life > (uint64_t(1) << 40)) return bad("the lifetime");
+	h.expires = h.created + (life == 0 ? bundle_lifetime(h.prio) : int64_t(life - 1));
+	if (end - i < 4) return bad("the nonce");
+	h.nonce = tohex(b.substr(i, 4));
+	i += 4;
+	if (!get_s8(b, i, end, h.src)) return bad("the source");
+	if (i >= end) return bad("the destinations");
+	const int nd = (unsigned char)b[i++];
+	for (int k = 0; k < nd; k++) { std::string d; if (!get_s8(b, i, end, d)) return bad("a destination"); h.dst.push_back(d); }
+	if (i >= end) return bad("the path");
+	const int pp = (unsigned char)b[i++];
+	const int np = pp & 0x7F;
+	if (pp & 0x80) { if (np < 1) return bad("the path"); h.path.push_back(h.src); }
+	for (int k = (pp & 0x80) ? 1 : 0; k < np; k++) { std::string p; if (!get_s8(b, i, end, p)) return bad("the path"); h.path.push_back(p); }
+	uint64_t n = 0;
+	if (!get_var(b, i, end, n) || n < 1 || n > 100000) return bad("the chunk count");
+	h.chunks = int(n);
+	if (h.chunks > 1) {
+		uint64_t k = 0, ws = 0;
+		if (!get_var(b, i, end, k) || !get_var(b, i, end, ws) || k >= n || end - i < 16) return bad("the chunk");
+		h.chunk = int(k);
+		h.whole_size = int64_t(ws);
+		h.whole_hash = tohex(b.substr(i, 16));
+		i += 16;
+	}
+	while (i < end) {
+		uint64_t tag = 0, len = 0;
+		if (!get_var(b, i, end, tag) || !get_var(b, i, end, len) || len > end - i || tag > 0xFFFFFFFF) return bad("a tag");
+		const std::string v = b.substr(i, size_t(len));
+		i += size_t(len);
+		switch (tag) {
+		case TAG_NAME: h.name = v; break;
+		case TAG_KEY: h.key = v; break;
+		case TAG_SIG: h.sig = v; break;
+		case TAG_INET: h.extra["inet"] = "true"; break;
+		case TAG_GRP: h.extra["grp"] = qb(v); break;
+		case TAG_GID: if (v.size() != 16) return bad("the group id"); h.extra["gid"] = qb(tohex(v)); break;
+		case TAG_EXTRA: {
+			size_t j = 0;
+			std::string k;
+			jsonm::Value jv;
+			if (!get_s8(v, j, v.size(), k) || !jsonm::parse(v.substr(j), jv)) return bad("an extra key");
+			h.extra[k] = v.substr(j);
+			break;
+		}
+		default: h.tags.emplace_back(uint32_t(tag), v);   // a newer station's: kept and passed on
+		}
+	}
+	return true;
+}
+
+std::string encode1(const BundleHeader &hh, const std::string &payload)
+{
+	const std::string h = hh.json();
 	std::string o = BUNDLE_MAGIC;
-	o += char(BUNDLE_FORMAT);
+	o += char(BUNDLE_FORMAT_JSON);
 	const uint32_t n = uint32_t(h.size());
 	o += char((n >> 24) & 0xFF);
 	o += char((n >> 16) & 0xFF);
 	o += char((n >> 8) & 0xFF);
 	o += char(n & 0xFF);
 	o += h;
-	o += b.payload;
+	o += payload;
 	return o;
+}
+
+}  // namespace
+
+std::string bundle_encode(const Bundle &b)
+{
+	if (b.h.fmt != BUNDLE_FORMAT_JSON) {
+		std::string h;
+		if (encode2(b.h, h)) {
+			std::string o = BUNDLE_MAGIC;
+			o += char(BUNDLE_FORMAT);
+			put_var(o, h.size());
+			o += h;
+			// it must read back as the same header (any value format 2 cannot hold exactly: format 1 instead)
+			BundleHeader d;
+			std::string chk, err;
+			if (decode2(o, o.size() - h.size(), o.size(), d, chk, err)) {
+				d.id = b.h.id;
+				d.size = b.h.size;
+				d.hash = b.h.hash;
+				d.v = b.h.v;
+				if (d.json() == b.h.json() && d.tags == b.h.tags) return o + b.payload;
+			}
+		}
+	}
+	return encode1(b.h, b.payload);
 }
 
 bool bundle_decode(const std::string &bytes, Bundle &b, std::string &err)
 {
-	if (bytes.size() < 9 || bytes.compare(0, 4, BUNDLE_MAGIC) != 0) { err = "not a bundle"; return false; }
+	if (bytes.size() < 6 || bytes.compare(0, 4, BUNDLE_MAGIC) != 0) { err = "not a bundle"; return false; }
 	const int fmt = (unsigned char)bytes[4];
-	if (fmt != BUNDLE_FORMAT) { err = "bundle format " + std::to_string(fmt) + " is not known here (this station reads format " + std::to_string(BUNDLE_FORMAT) + ")"; return false; }
+	if (fmt == BUNDLE_FORMAT) {
+		size_t i = 5;
+		uint64_t n = 0;
+		if (!get_var(bytes, i, bytes.size(), n) || n > 65536 || n > bytes.size() - i) { err = "a bad header length"; return false; }
+		std::string chk;
+		if (!decode2(bytes, i, i + size_t(n), b.h, chk, err)) return false;
+		b.payload = bytes.substr(i + size_t(n));
+		b.h.size = int64_t(b.payload.size());
+		b.h.hash = bundle_payload_hash(b.payload);
+		b.h.id = b.h.compute_id();
+		if (b.h.src.empty() || b.h.dst.size() != 1 || b.h.type.empty()) { err = "the header's source, destination or type is missing (or more than one destination)"; return false; }
+		if (b.h.prio > 6 || b.h.hops < 1 || b.h.hops > 64) { err = "a bad class or hop limit"; return false; }
+		if (unhex(b.h.id, 16).compare(0, 4, chk) != 0) { err = "the id does not match the header (or the payload is damaged)"; return false; }
+		return true;
+	}
+	if (fmt != BUNDLE_FORMAT_JSON) { err = "bundle format " + std::to_string(fmt) + " is not known here (this station reads formats 1 and 2)"; return false; }
+	if (bytes.size() < 9) { err = "not a bundle"; return false; }
 	const uint32_t n = (uint32_t((unsigned char)bytes[5]) << 24) | (uint32_t((unsigned char)bytes[6]) << 16) | (uint32_t((unsigned char)bytes[7]) << 8) | uint32_t((unsigned char)bytes[8]);
 	if (n > 65536 || size_t(n) > bytes.size() - 9) { err = "a bad header length"; return false; }
 	jsonm::Value v;
 	if (!jsonm::parse(bytes.substr(9, n), v)) { err = "the header is not JSON"; return false; }
 	if (!b.h.from_json(v, err)) return false;
+	b.h.fmt = BUNDLE_FORMAT_JSON;
+	b.h.tags.clear();
 	b.payload = bytes.substr(9 + n);
 	if (int64_t(b.payload.size()) != b.h.size) { err = "the payload is " + std::to_string(b.payload.size()) + " bytes, the header says " + i64(b.h.size); return false; }
 	if (bundle_payload_hash(b.payload) != b.h.hash) { err = "the payload's hash does not match"; return false; }
 	if (b.h.compute_id() != b.h.id) { err = "the id does not match the header"; return false; }
+	return true;
+}
+
+// ---------------------------------------------------------------- receipts
+
+std::string bundle_receipts_encode(const std::vector<BundleReceipt> &v, int64_t created)
+{
+	std::string o(1, char(1));
+	put_var(o, v.size());
+	for (const BundleReceipt &r : v) {
+		std::string id = unhex(r.id.substr(0, 16), 8);
+		if (id.size() != 8) id.assign(8, '\0');                   // (never: ids are 32 hex)
+		o += id;
+		const int s = r.status == "delivered" ? 0 : r.status == "failed" ? 1 : 2;
+		o += char(s | (r.why.empty() ? 0 : 0x80));
+		if (s == 2) put_s8(o, r.status.substr(0, 255));
+		const int64_t d = r.t - created;
+		put_var(o, d >= 0 ? uint64_t(d) << 1 : (uint64_t(-d) << 1) - 1);   // zigzag: the time against the receipt's
+		if (!r.why.empty()) { put_var(o, r.why.size()); o += r.why; }
+	}
+	return o;
+}
+
+bool bundle_receipts_decode(const std::string &p, int64_t created, std::vector<BundleReceipt> &v, std::string &at)
+{
+	v.clear();
+	at.clear();
+	if (!p.empty() && p[0] == '{') {   // JSON (an older station)
+		jsonm::Value j;
+		if (!jsonm::parse(p, j)) return false;
+		const jsonm::Value *rs = j.get("r");
+		if (!rs || rs->kind != jsonm::Value::ARR) return false;
+		at = j.str("at");
+		for (const jsonm::Value &e : rs->a) v.push_back(BundleReceipt{e.str("id"), e.str("s"), e.str("why"), int64_t(e.num("t"))});
+		return true;
+	}
+	if (p.empty() || p[0] != 1) return false;
+	size_t i = 1;
+	uint64_t n = 0;
+	if (!get_var(p, i, p.size(), n) || n > p.size()) return false;
+	for (uint64_t k = 0; k < n; k++) {
+		if (p.size() - i < 9) return false;
+		BundleReceipt r;
+		r.id = tohex(p.substr(i, 8));
+		i += 8;
+		const int s = (unsigned char)p[i++];
+		const int code = s & 0x7F;
+		r.status = code == 0 ? "delivered" : code == 1 ? "failed" : "";
+		if (code > 1 && !get_s8(p, i, p.size(), r.status)) return false;
+		uint64_t z = 0;
+		if (!get_var(p, i, p.size(), z)) return false;
+		r.t = created + ((z & 1) ? -int64_t((z + 1) >> 1) : int64_t(z >> 1));
+		if (s & 0x80) {
+			uint64_t l = 0;
+			if (!get_var(p, i, p.size(), l) || l > p.size() - i) return false;
+			r.why = p.substr(i, size_t(l));
+			i += size_t(l);
+		}
+		v.push_back(r);
+	}
 	return true;
 }
 
@@ -541,6 +825,7 @@ void Bundles::load()
 			r.origin = x.str("origin");
 			r.original = x.str("original");
 			r.statusf = x.str("statusf");
+			r.outn = x.str("out");
 			r.stored = x.get("stored") && x.get("stored")->b;
 			r.resends = int(x.num("resends"));
 			r.eta = x.num("eta");
@@ -555,7 +840,6 @@ void Bundles::load()
 	if (const jsonm::Value *x = v.get("seen")) for (auto &kv : x->o) seen_[kv.first] = int64_t(kv.second.n);
 	if (const jsonm::Value *x = v.get("dest")) for (auto &kv : x->o) dest_done_[kv.first] = kv.second.s;
 	if (const jsonm::Value *x = v.get("latest")) for (auto &kv : x->o) latest_[kv.first] = int64_t(kv.second.n);
-	if (const jsonm::Value *x = v.get("custody_out")) for (auto &kv : x->o) custody_out_[kv.first] = get_strs(&kv.second);
 	if (const jsonm::Value *x = v.get("receipts_out"))
 		for (auto &kv : x->o)
 			for (auto &e : kv.second.a)
@@ -584,7 +868,7 @@ void Bundles::save()
 		}
 		j += (f ? "" : ",") + qb(kv.first) + ":{\"h\":" + r.h.json() + ",\"role\":" + qb(r.role) + ",\"status\":" + qb(r.status) + ",\"detail\":" + qb(r.detail) +
 		     ",\"hop\":" + qb(r.hop) + ",\"tried\":" + strarr(r.tried) + ",\"late\":" + strarr(r.late) + ",\"custody\":" + qb(r.custody) + ",\"origin\":" + qb(r.origin) +
-		     ",\"original\":" + qb(r.original) + ",\"statusf\":" + qb(r.statusf) + b + g + "}";
+		     ",\"original\":" + qb(r.original) + ",\"statusf\":" + qb(r.statusf) + ",\"out\":" + qb(r.outn) + b + g + "}";
 		f = false;
 	}
 	j += "},\"seen\":{";
@@ -596,9 +880,6 @@ void Bundles::save()
 	j += "},\"latest\":{";
 	f = true;
 	for (auto &kv : latest_) { j += (f ? "" : ",") + qb(kv.first) + ":" + i64(kv.second); f = false; }
-	j += "},\"custody_out\":{";
-	f = true;
-	for (auto &kv : custody_out_) { j += (f ? "" : ",") + qb(kv.first) + ":" + strarr(kv.second); f = false; }
 	j += "},\"receipts_out\":{";
 	f = true;
 	for (auto &kv : receipts_out_) {
@@ -726,6 +1007,7 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 		return;
 	}
 	if (!r.hop.empty() && r.hop != hop) unplace(r);
+	r.outn = new_out_name(r, hop);
 	b.h.path = r.h.path;
 	Folder f(root + "/" + hop);
 	const std::string rel = ".signum/out/" + me + "/" + out_name(r);
@@ -749,6 +1031,20 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 		if (c.internet) how += " (the internet as a head start: an RF path exists too)";
 	} else if (!c.why.empty()) how = "; " + c.why;
 	set_status(r, "queued", "queued for " + hop + " (goes with the next sync with " + hop + ")" + how);
+}
+
+// "<class>-<first 12 hex of the id>[-rN].sgb": short, because sync names every file in its manifest, its FILE frame
+// and the deletion that comes back. Another bundle queued or handed for the same neighbour with that name (48 bits:
+// about n^2 / 2^49 for n of them): the whole id instead.
+std::string Bundles::new_out_name(const BundleRec &r, const std::string &hop) const
+{
+	const std::string rn = r.resends ? "-r" + std::to_string(r.resends) : std::string();
+	const std::string n = std::to_string(r.h.prio) + "-" + r.h.id.substr(0, BUNDLE_NAME_ID) + rn + BUNDLE_EXT;
+	for (auto &kv : idx_) {
+		const BundleRec &o = kv.second;
+		if (o.h.id != r.h.id && o.hop == hop && !o.final_() && out_name(o) == n) return std::to_string(r.h.prio) + "-" + r.h.id + rn + BUNDLE_EXT;
+	}
+	return n;
 }
 
 // No custody from the next hop (passing through, or queued and never taken) or no receipt (the source) by twice the
@@ -923,38 +1219,6 @@ void Bundles::group_status(BundleRec &p)
 	                           " (new members get a copy until " + fmt_utc(double(p.h.expires)) + ")");
 }
 
-// A hop-local note (custody) straight into that neighbour's out folder: never routed, never stored.
-std::string Bundles::control(const std::string &dst, const std::string &type, const std::string &payload)
-{
-	Bundle b;
-	b.h.src = me;
-	b.h.dst = {dst};
-	b.h.type = type;
-	b.h.prio = 1;
-	b.h.created = int64_t(now_);
-	b.h.expires = b.h.created + bundle_lifetime(1);
-	b.h.hops = 1;
-	b.h.path = {me};
-	b.h.size = int64_t(payload.size());
-	b.h.hash = bundle_payload_hash(payload);
-	b.h.nonce = nonce8();
-	b.payload = payload;
-	b.h.id = b.h.compute_id();
-	Folder f(root + "/" + dst);
-	if (!f.write_atomic(".signum/out/" + me + "/" + b.h.file_name(), bundle_encode(b), std::nullopt)) return "cannot write";
-	BundleRec r;
-	r.h = b.h;
-	r.role = "control";
-	r.hop = dst;
-	r.placed = now_;
-	r.updated = now_;
-	r.status = "queued";
-	r.detail = type + " note for " + dst;
-	idx_[b.h.id] = r;
-	dirty_ = true;
-	return "";
-}
-
 std::string Bundles::submit(const std::string &dst0, const std::string &type, const std::string &name, const std::string &payload, int prio,
                             const std::string &key, std::string &id_out, int64_t ttl, bool inet_ok)
 {
@@ -1007,7 +1271,8 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		gone();
 		return;
 	}
-	custody_out_[peer].push_back(id);                // whatever happens next, it is off the neighbour's hands
+	// whatever happens next, it is off the neighbour's hands: the file is deleted here only once it is stored (or
+	// refused for good), and the neighbour takes that deletion as custody
 	dirty_ = true;
 	if (seen_.count(id)) {
 		gone();
@@ -1062,7 +1327,6 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	b.h.path.push_back(me);
 	if (!store(b)) {
 		seen_.erase(id);
-		custody_out_[peer].pop_back();
 		if (emit) emit("info", "{\"text\":" + q("cannot store bundle " + id8(id) + " from " + peer + ": left where it is") + "}");
 		return;
 	}
@@ -1085,38 +1349,49 @@ void Bundles::on_custody(const std::string &peer, const Bundle &b)
 	if (!jsonm::parse(b.payload, v)) return;
 	for (const std::string &id : get_strs(v.get("ids"))) {
 		auto it = idx_.find(id);
-		if (it == idx_.end()) continue;
-		BundleRec &r = it->second;
-		if (r.role != "source" && r.role != "transit") continue;
-		if (r.status == "delivered" || r.status == "expired" || r.status == "failed") continue;
-		r.custody = peer;
-		if (r.role == "source" && r.wants_receipt()) {
-			unplace(r);   // (the neighbour deleted its copy; ours goes too)
-			set_status(r, "custody", "custody at " + peer + " (waiting for the receipt from " + r.h.dest() + ")");
-		} else {
-			drop_copies(r);
-			set_status(r, "custody", peer + " took custody: deleted here");
-		}
+		if (it != idx_.end()) took_custody(it->second, peer);
+	}
+}
+
+// The next hop has stored it: it deleted the handed file (or, from an older station, a custody note said so).
+void Bundles::took_custody(BundleRec &r, const std::string &peer)
+{
+	if (r.role != "source" && r.role != "transit") return;
+	if (r.status == "delivered" || r.status == "expired" || r.status == "failed") return;
+	r.custody = peer;
+	if (r.role == "source" && r.wants_receipt()) {
+		unplace(r);   // (the neighbour deleted its copy; ours goes too)
+		set_status(r, "custody", "custody at " + peer + " (waiting for the receipt from " + r.h.dest() + ")");
+	} else {
+		drop_copies(r);
+		set_status(r, "custody", peer + " took custody: deleted here");
 	}
 }
 
 void Bundles::on_receipt(const Bundle &b)
 {
-	jsonm::Value v;
-	if (!jsonm::parse(b.payload, v)) return;
-	const jsonm::Value *rs = v.get("r");
-	if (!rs || rs->kind != jsonm::Value::ARR) return;
-	const std::string at = v.str("at", b.h.src);
-	for (const jsonm::Value &e : rs->a) {
-		auto it = idx_.find(e.str("id"));
-		if (it == idx_.end() || it->second.role != "source") continue;
-		BundleRec &r = it->second;
+	std::vector<BundleReceipt> rs;
+	std::string at;
+	if (!bundle_receipts_decode(b.payload, b.h.created, rs, at)) return;
+	if (at.empty()) at = b.h.src;
+	for (const BundleReceipt &e : rs) {
+		// a receipt names an id by its first 16 hex digits (64 bits): the one bundle made here that starts so. Another
+		// of this station's n bundles sharing them: about n / 2^64 per receipt (1e-15 for 10,000). Two that match:
+		// neither is taken (it ends as expired)
+		if (e.id.size() < 16) continue;
+		auto it = idx_.lower_bound(e.id);
+		BundleRec *m = nullptr;
+		int found = 0;
+		for (; it != idx_.end() && it->first.compare(0, e.id.size(), e.id) == 0; ++it)
+			if (it->second.role == "source") { m = &it->second; found++; }
+		if (found != 1) continue;
+		BundleRec &r = *m;
 		if (r.status == "delivered") continue;
 		drop_copies(r);
-		const std::string why = e.str("why");
-		if (e.str("s") == "delivered") {
-			set_status(r, "delivered", "delivered at " + at + " " + fmt_utc(e.num("t")) + (why.empty() ? "" : " (" + why + ")"));
-			r.done = e.num("t") > 0 ? e.num("t") : now_;
+		const std::string &why = e.why;
+		if (e.status == "delivered") {
+			set_status(r, "delivered", "delivered at " + at + " " + fmt_utc(double(e.t)) + (why.empty() ? "" : " (" + why + ")"));
+			r.done = e.t > 0 ? double(e.t) : now_;
 		} else {
 			set_status(r, "failed", "failed: " + (why.empty() ? std::string("not delivered") : why) + " (reported by " + at + ")");
 		}
@@ -1434,6 +1709,10 @@ void Bundles::housekeeping()
 		}
 		if (r.role == "dest" || !r.stored) { ++it; continue; }
 		if (r.status == "held" || r.hop.empty() || r.status == "received") { place(r); ++it; continue; }
+		// handed, and the file is gone from the shared folder: the next hop stored it and deleted it, and the sync
+		// brought the deletion back (custody, with no note: this station never deletes a handed file itself, and a
+		// station takes one in before it deletes it; a source still waits for the receipt and sends again without one)
+		if (r.status == "handed" && !exists(out_path(r))) { took_custody(r, r.hop); ++it; continue; }
 		const bool h = handed(r, bc);
 		if (r.status == "queued") {
 			if (h) set_status(r, "handed", "handed to " + r.hop + " " + fmt_utc(now_) + " (waiting for " + r.hop + " to take custody)");
@@ -1477,22 +1756,11 @@ void Bundles::housekeeping()
 
 void Bundles::send_notes()
 {
-	for (auto &kv : custody_out_) {
-		if (kv.second.empty()) continue;
-		std::string p = "{\"ids\":" + strarr(kv.second) + ",\"at\":" + q(me) + ",\"t\":" + i64(int64_t(now_)) + "}";
-		control(kv.first, "custody", p);
-	}
-	custody_out_.clear();
+	// (custody needs no note: deleting the handed file says it, and the deletion goes back with the next sync)
 	for (auto &kv : receipts_out_) {
 		if (kv.second.empty() || kv.first == me) continue;
-		std::string p = "{\"at\":" + q(me) + ",\"r\":[";
-		for (size_t i = 0; i < kv.second.size(); i++) {
-			const Receipt &r = kv.second[i];
-			p += (i ? "," : "") + std::string("{\"id\":") + q(r.id) + ",\"s\":" + q(r.status) + ",\"t\":" + i64(r.t) + (r.why.empty() ? "" : ",\"why\":" + q(r.why)) + "}";
-		}
-		p += "]}";
 		std::string id;
-		make(kv.first, "receipt", "", p, 1, "", "", "", id);
+		make(kv.first, "receipt", "", bundle_receipts_encode(kv.second, int64_t(now_)), 1, "", "", "", id);   // (make: created = now_)
 	}
 	receipts_out_.clear();
 	dirty_ = true;
@@ -1501,15 +1769,17 @@ void Bundles::send_notes()
 // Out folders: only what is queued or handed for that neighbour stays.
 void Bundles::gc_out()
 {
+	std::map<std::string, std::set<std::string>> want;   // peer -> the names that stay
+	for (auto &kv : idx_) {
+		const BundleRec &r = kv.second;
+		if (!r.hop.empty() && (r.role == "control" || (!r.final_() && (r.status == "queued" || r.status == "handed")))) want[r.hop].insert(out_name(r));
+	}
 	for (const std::string &p : peers()) {
 		const std::string d = out_dir(p, me);
+		const std::set<std::string> &w = want[p];
 		for (const std::string &n : list_dir(d, false)) {
 			if (n[0] == '.' || !ends_with(n, BUNDLE_EXT)) continue;
-			const std::string id = n.size() >= 34 && n[1] == '-' ? n.substr(2, 32) : "";   // "<class>-<id>[-rN].sgb"
-			auto it = idx_.find(id);
-			const bool keep = it != idx_.end() && it->second.hop == p && out_name(it->second) == n &&
-			                  (it->second.role == "control" || (!it->second.final_() && (it->second.status == "queued" || it->second.status == "handed")));
-			if (!keep) ::unlink((d + "/" + n).c_str());
+			if (!w.count(n)) ::unlink((d + "/" + n).c_str());
 		}
 	}
 }

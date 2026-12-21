@@ -416,6 +416,8 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 .bnd-delivered .bst { color: var(--green, #3fb950); }
 .bnd-failed .bst, .bnd-expired .bst { color: var(--red, #f85149); }
 .bnd-held .bst { color: var(--amber); }
+.bndrow .bnr { grid-column: 3 / -1; color: var(--faint); font-size: 90%; cursor: pointer; }
+#bndnet { margin: 4px 0; color: var(--amber); }
 /* ---- configuration ---- */
 .cfggrid { grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); }
 .form .form { gap: 12px 14px; }
@@ -969,13 +971,14 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           </details>
           <details id="bnd"><summary>Messages and outbox <span id="bndcount"></span></summary>
             <div class="saved" style="margin:6px 0" title="docs/md/bundles.md">To a station you do not sync with: it goes from station to station and a receipt comes back. Drop a file in a folder's <code>to/CALL/</code>, or send a message here.</div>
+            <div id="bndnet" title="the RF-only network map (docs/md/routing.md): the internet never joins two parts of the mesh"></div>
             <div class="bndsend">
               <input id="bndto" placeholder="to: CALL or @label" maxlength="33">
               <input id="bndtext" placeholder="message">
               <select id="bndcls" title="the class: 0 goes first"><option value="4">4 routine</option><option value="3">3 priority</option><option value="0">0 emergency</option><option value="5">5 bulk</option></select>
               <button class="btn" id="bndsend">Send</button>
             </div>
-            <div class="bndsend" title="the next hop for a destination that is not a station you sync with (* = everything else); empty hop removes the route. Labels: the @labels this station holds (bundles for them are delivered here)">
+            <div class="bndsend" title="static routes: a fixed next hop for a destination, which wins over the router (* = only where the router finds no way); empty hop removes the route. Labels: the @labels this station holds (bundles for them are delivered here)">
               routes: <span id="bndroutes">—</span>
               <input id="bndrdst" placeholder="CALL, @label or *" style="width:120px">
               <input id="bndrhop" placeholder="next hop" style="width:90px">
@@ -1851,7 +1854,7 @@ let syncSt = {}, syncStart = 0;
 let syncFilesList = [], syncRate = 0;   // the live per-file plan and the current overall byte rate (for ETAs)
 const SYNC_ACT = {receive: ["↓", "download"], send: ["↑", "upload"], "delete": ["✕", "delete"], mkdir: ["▸", "new folder"], rename: ["⇄", "rename"]};
 const SYNC_STAT = {queued: "queued", active: "…", ok: "✓ done", local: "✓ local", skipped: "skipped", failed: "failed"};
-const syncReq = () => { send({type: "sync_state"}); send({type: "sync_checks", peer: ""}); send({type: "sync_limits"}); send({type: "bundle_list"}); };   // (checks: every folder, for the badge)
+const syncReq = () => { send({type: "sync_state"}); send({type: "sync_checks", peer: ""}); send({type: "sync_limits"}); send({type: "bundle_list"}); quiet({type: "route_partitions"}); };   // (checks: every folder, for the badge)
 const syncFmtB = b => b < 1023.5 ? Math.round(b) + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
 const syncFmtT = s => { if (s < 0 || !isFinite(s)) return "—"; s = Math.round(s); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m"; };
 function syncRenderPeers(list) {
@@ -1929,11 +1932,24 @@ function syncMsg(m) {
   else if (m.event === "nodes") { sndNodes = d; nodesRender(); }
   else if (m.event === "node_result") { if (!d.ok) syncLog("⚠ " + (d.error || "the node request failed")); }
   else if (m.event === "node") { if (["key_changed", "refused", "revoked"].includes(d.event)) syncLog("⚠ node " + d.call + ": " + d.event + " — " + (d.detail || "")); quiet({type: "node_list"}); }
+  else if (m.event === "route") { syncLog((d.event === "reachable" ? "" : "⚠ ") + "route: " + d.dst + " " + d.event.replace("_", " ") + (d.detail ? " — " + d.detail : "")); quiet({type: "route_partitions"}); }
+  else if (m.event === "route_partitions") { $("#bndnet").textContent = d.note ? "Network: " + d.note : ""; }
+  else if (m.event === "route_explain") syncLog("route of " + String(d.id || "").slice(0, 8) + ": " + (d.error || ((d.hop ? "next hop " + d.hop : "held") + (d.route && d.route.length ? " · " + d.route.join(" → ") : "") +
+      (d.eta_s > 0 ? " · expected in " + bndDur(d.eta_s) : "") + (d.now && d.now.why ? " · " + d.now.why : "") + (d.now && d.now.hop && d.now.hop !== d.hop ? " · now the router would choose " + d.now.hop : ""))));
+  else if (m.event === "route_table") syncLog("routes: " + (d.routes || []).map(r => r.dst + " → " + (r.hop || r.class.replace("_", " ")) + (r.eta_s > 0 ? " (" + bndDur(r.eta_s) + ")" : "")).join(", "));
   else syncCheckMsg(m.event, d);
 }
 // ---- bundles: store-and-forward to stations beyond the ones synced with (docs/md/bundles.md)
 let bndList = [], bndCfg = {};
 const BND_ROLE = {source: "out", dest: "in", transit: "via"};
+const bndDur = s => s < 90 ? Math.round(s) + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : (s / 86400).toFixed(1) + " days";
+// the router's choice for a bundle still on its way: the path and when it is expected (a click asks why)
+function bndRoute(b) {
+  if (!b.route || !b.route.length || ["delivered", "expired", "failed", "superseded", "dropped"].includes(b.status) || b.role === "dest") return "";
+  const left = b.eta ? b.eta - Date.now() / 1000 : 0;
+  return `<span class="bnr" data-id="${esc(b.id)}" title="the router's choice (docs/md/routing.md); click: why">route ${esc(b.route.join(" → "))}` +
+    (b.eta ? ` · expected ${left > 0 ? "in " + bndDur(left) : "by now (late: it goes again another way if not taken)"}` : "") + (b.internet ? " · internet head start" : "") + `</span>`;
+}
 function bndRender() {
   const list = bndList.filter(b => b.type !== "custody");
   const rows = list.slice(0, 200).map(b => {
@@ -1941,13 +1957,14 @@ function bndRender() {
     const ch = b.chunk && b.chunk[1] > 1 ? ` (${b.chunk[0] + 1}/${b.chunk[1]})` : "";
     const t = b.updated ? new Date(b.updated * 1000).toISOString().slice(5, 16).replace("T", " ") : "";
     return `<div class="bndrow bnd-${esc(b.status)}" title="${esc(b.id)} · path ${esc((b.path || []).join(" → "))}"><span>${t}</span><span>${BND_ROLE[b.role] || esc(b.role)}</span>` +
-      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}</span><span class="bd">${esc(b.detail || "")}</span></div>`;
+      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}</span><span class="bd">${esc(b.detail || "")}</span>${bndRoute(b)}</div>`;
   });
   $("#bndlist").innerHTML = rows.length ? rows.join("") : `<div class="saved">No bundles yet.</div>`;
+  $("#bndlist").querySelectorAll(".bnr").forEach(e => e.onclick = () => send({type: "route_explain", id: e.dataset.id}));
   const open = list.filter(b => b.role === "source" && !["delivered", "expired", "failed", "superseded"].includes(b.status)).length;
   $("#bndcount").textContent = open ? `(${open} on the way)` : "";
   const r = bndCfg.routes || {};
-  $("#bndroutes").textContent = Object.keys(r).length ? Object.entries(r).map(([k, h]) => k + " → " + h).join(", ") : "none (direct peers only)";
+  $("#bndroutes").textContent = Object.keys(r).length ? Object.entries(r).map(([k, h]) => k + " → " + h).join(", ") : "none (the router chooses every next hop)";
   if (document.activeElement !== $("#bndlabels")) $("#bndlabels").value = (bndCfg.labels || []).join(", ");
 }
 function bndMsg(ev, d) {

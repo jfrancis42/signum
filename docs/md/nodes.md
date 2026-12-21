@@ -25,7 +25,7 @@ so an hf-sync peer carries them like any other file, unread.
 | sequence, issued, valid until | the sequence starts at the issue time, so a rebuilt station still counts up; valid 7 days |
 | position | what the soundings carry ([position.md](position.md): `none`, a locator, or lat/lon to the precision set) |
 | labels | each label is anycast or group, and may carry a grant (see below) |
-| links | each station this one syncs with: transport, channel, the last measured speed, and the UTC hours it was heard in (from the channel chart) |
+| links | each station this one has had a contact with, per transport (Signum on HF, AX.25, rf-ip, the internet, ...): channel, the measured speed, the UTC hours contacts happened or it was heard in (the contact history and the channel chart), the day of the last contact (`ls`) and the link's reliability in percent (`q`). Only proved links: a peer folder or an address book entry alone is not listed. What the [router](routing.md) builds its map from |
 | services, storage | what it offers (free text, for example `relay`, `internet`, `winlink`), and free disk space to the nearest power of ten |
 
 The format is `SGNR`, format 1. It has three parts:
@@ -40,7 +40,8 @@ survives an older one. A whole record is about 400 bytes.
 **A renewal is only the envelope** (about 175 bytes): a new sequence number and expiry over the same body hash.
 A station reissues its record:
 
-- when something in it changes (labels, links, position, services);
+- when something in it changes (labels, links, position, services; a link only when it changes noticeably:
+  another hour or speed, reliability by a quarter, the last contact by three days);
 - every day otherwise;
 - at most once in 10 minutes, unless the change is a key event.
 
@@ -116,13 +117,10 @@ base64 public key. A claim to a controlled label then counts only if it carries 
 
 Control is each station's own setting. Two stations may disagree about who holds `@HQ`.
 
-**Choosing an anycast holder** (`Bundles::anycast_fn`, one replaceable function; the routing to come replaces
-it). The order is:
-
-1. a holder this station syncs with directly (the fastest measured link first);
-2. a holder with a static route;
-3. a holder whose record lists one of this station's peers as a neighbour, through that peer;
-4. otherwise the label's own static route, `*`, or hold until the map changes.
+**Choosing an anycast holder**: the [router](routing.md#the-next-hop) takes the holder with the earliest expected
+delivery over the map, not the nearest by hops (a static route for the label still wins). `Bundles::anycast_fn`
+stays as one replaceable function: set, it decides instead. With no holder reachable: the label's own static
+route, `*`, or hold until the map changes.
 
 A bundle for a call sign with no route works the same way: it goes through a peer that the destination's record
 lists as a neighbour.
@@ -141,7 +139,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 
 | WebSocket request | Fields | |
 |---|---|---|
-| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`. Each node has `call`, `state` (valid, expired, revoked), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links`, `services`, `store` and `bytes`. Each label lists its `holders` and whether it is a `group` |
+| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`. Each node has `call`, `state` (valid, expired, revoked), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store` and `bytes`. Each label lists its `holders` and whether it is a `group` |
 | `node_labels_set` | `labels`, `groups` (lists), optionally `services`, `grants` | the labels this station holds; the record is reissued at once |
 | `node_trust` | `call` | accept a refused (changed) key by hand |
 | `node_grant` | `label`, `call` or `key`, `days`, `group` | as an authority: make a grant (answered with `grant`) |
@@ -164,11 +162,8 @@ events are `new`, `changed`, `expired`, `removed`, `refused`, `key_changed`, `ro
 
 ## Not yet
 
-- **Real routing.** Today the choice is a direct peer, a static route, or a holder one hop beyond a peer. The
-  link-state routing in the next step uses the links and hours the records already carry.
 - **Group copies** are made only at the source. A relay passes each copy on like any bundle.
 - **Speed by hour** is not in the record. A link carries the heard-hours mask from the channel chart and one
   measured speed.
-- **Transport.** A link's `transport` is always `signum` until the other transports report their links.
 - **First contact** with a Signum peer sends every record once, before its summary is known.
 - **Regions** and summaries of summaries (for a large mesh) are not built.

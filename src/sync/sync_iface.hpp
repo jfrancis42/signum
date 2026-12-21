@@ -20,6 +20,7 @@
 
 #include "bundle.hpp"
 #include "forms.hpp"
+#include "route.hpp"
 #include "session.hpp"
 #include "../tnc_core.hpp"
 #include "../transport/transport.hpp"
@@ -44,7 +45,7 @@ namespace signum {
 // through a short-held queue; the audio loop's side (SyncIface) never waits on it.
 class SyncWorker {
 public:
-	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM };
+	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
 		Kind kind;
@@ -56,6 +57,8 @@ public:
 		// BUNDLE: b = the request's JSON (bundle layer: list, send, route, labels, process)
 		// NODE: b = the request's JSON (node records: list, labels, trust, grant, grant_add, services, controlled, key, pos)
 		// FORM: b = the request's JSON (forms: list, get, save, delete, send, fill, results, csv)
+		// CONTACT: a sync ended: a = peer, b = transport, c = "rf" or "", handed = bytes, rate = seconds, pending = lost (route.hpp)
+		// ROUTE: b = the request's JSON (routing: table, partitions, explain, schedule)
 		int64_t handed = 0;              // TXP: of this session's bytes, how many the link had then
 		long id = 0;                     // FOLDERS: the request
 	};
@@ -71,6 +74,7 @@ public:
 	std::string root;
 	std::string mycall;                  // this station (the bundle layer's own call; updated at each sync's start)
 	std::string node_key;                // the node key's file (nodes.hpp; "": ROOT/.hf-sync/nodes/node.key)
+	hfsync::LinkSources links;           // the transports' measurements and address book (route.hpp; set before start)
 	hfsync::SyncOptions opts;
 
 	~SyncWorker() { stop(); }
@@ -154,6 +158,8 @@ private:
 	std::unique_ptr<hfsync::Bundles> bundles_;   // store-and-forward over the folders (bundle.hpp)
 	std::unique_ptr<hfsync::Nodes> nodes_;       // node records and labels, flooded over the folders (nodes.hpp)
 	std::unique_ptr<hfsync::Forms> forms_;       // forms and their fill-ins, carried as bundles (forms.hpp)
+	std::unique_ptr<hfsync::Routing> routing_;   // the next hop for each bundle, over the network map (route.hpp)
+	std::string sched_json_;                     // the active schedule's sync entries, as the front end last sent them
 	hfsync::Nodes::Pos node_pos_;                // our position as sent (the front end's), for our record
 	double next_bundles_ = 0;            // the next bundle pass while no session runs
 
@@ -169,9 +175,15 @@ private:
 			nodes_.reset(new hfsync::Nodes(root, c, node_key));
 			nodes_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
 			nodes_->pos = node_pos_;
-			// labels resolve on the network map; a station we do not sync with by a neighbour its record lists
+			nodes_->stats_path = links.stats_path;
+			nodes_->book_path = links.book_path;
+			// labels resolve on the network map; every next hop is the router's (route.hpp)
 			bundles_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
-			bundles_->neighbours_of = [this](const std::string &call) { return nodes_ ? nodes_->neighbours(call) : std::vector<std::string>{}; };
+			routing_.reset(new hfsync::Routing(*bundles_, *nodes_));
+			routing_->src = links;
+			routing_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
+			if (!sched_json_.empty()) routing_->set_schedule(sched_json_);
+			routing_->install();
 			forms_.reset(new hfsync::Forms(root, c));
 			forms_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
 			forms_->my_pos = [this] { return node_pos_; };
@@ -186,8 +198,10 @@ private:
 	{
 		if (hfsync::Bundles *b = bundles(call.empty() ? mycall : call)) {
 			if (nodes_) nodes_->process(b->labels, b->groups);   // the records first: routing uses what just arrived
+			if (routing_) routing_->rebuild();
 			b->process();
 			if (forms_) forms_->flush();   // what the form handlers queued (a form asked for, a form to send back)
+			if (routing_) routing_->after_pass();                // destinations that became reachable or not: events
 		}
 		next_bundles_ = hfsync::now_s() + 60;
 	}
@@ -204,7 +218,8 @@ private:
 			else if (op == "process") bundle_pass("");
 			else if (op == "send") {
 				std::string id;
-				err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id, int64_t(v.num("ttl", 0)));
+				err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id, int64_t(v.num("ttl", 0)),
+				                v.get("internet_ok") && v.get("internet_ok")->b);
 				if (err.empty()) extra = ",\"id\":" + jsonm::quote(id);
 			} else if (op == "route") err = b->set_route(v.str("dst"), v.str("hop"));
 			else if (op == "labels") {
@@ -321,6 +336,26 @@ private:
 		if (!query || !err.empty())
 			event("form_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + hfsync::json_quote_bytes(err) + extra + ",\"request\":" + (parsed ? req : std::string("null")) + "}");
 		if (forms_ && (op == "list" || !query)) event("forms", forms_->list_json());
+	}
+
+	// Routing (route.hpp): {"op":"table"|"partitions"|"explain"|"schedule",...}. Answers: "route_table",
+	// "route_partitions", "route_explain"; reachability changes come as "route" events by themselves.
+	void route_cmd(const std::string &req)
+	{
+		jsonm::Value v;
+		const bool parsed = jsonm::parse(req, v) && v.kind == jsonm::Value::OBJ;
+		const std::string op = parsed ? v.str("op") : "";
+		if (op == "schedule") {   // (from the front end when the active schedule changes: no answer)
+			sched_json_ = req;
+			if (routing_) routing_->set_schedule(req);
+			return;
+		}
+		bundles(mycall);
+		if (!routing_) { event("route_result", "{\"ok\":false,\"error\":\"no call sign set\"}"); return; }
+		if (op == "table") event("route_table", routing_->table_json());
+		else if (op == "partitions") event("route_partitions", routing_->partitions_json());
+		else if (op == "explain") event("route_explain", routing_->explain_json(v.str("id")));
+		else event("route_result", "{\"ok\":false,\"error\":" + jsonm::quote("unknown route request " + op) + "}");
 	}
 
 	void end()
@@ -523,6 +558,10 @@ private:
 		case BUNDLE: bundle_cmd(c.b); break;
 		case NODE: node_cmd(c.b); break;
 		case FORM: form_cmd(c.b); break;
+		case ROUTE: route_cmd(c.b); break;
+		case CONTACT:
+			if (good_peer(c.a)) hfsync::note_contact(root, c.a, c.b, c.c == "rf", c.handed, c.rate, c.pending != 0, double(::time(nullptr)));
+			break;
 		case RATE: {
 			if (!good_peer(c.a) || !(c.rate > 0)) break;
 			const double when = double(::time(nullptr));
@@ -571,6 +610,7 @@ public:
 		if (!root.empty()) hfsync::Folder::mkpath(root);   // create the sync root so it exists and the user can find it
 		w_.root = root;
 		w_.node_key = node_key;
+		if (hub) { w_.links.stats_path = hub->stats_path; w_.links.book_path = hub->book.path; }
 		w_.opts = opts;
 		w_.mycall = core.mycall();
 		w_.start();
@@ -751,6 +791,9 @@ public:
 	// Forms (forms.hpp): {"op":"list"|"get"|"save"|"delete"|"send"|"fill"|"results"|"csv",...}. Answers: events "forms",
 	// "form_def", "form_results", "form_csv", "form_result"; what arrives comes as "form" events by themselves.
 	void form(const std::string &json) { SyncWorker::Cmd c{SyncWorker::FORM}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
+	// Routing (route.hpp): {"op":"table"|"partitions"|"explain"|"schedule",...}. Answers: events "route_table",
+	// "route_partitions", "route_explain"; "route" events when a destination becomes reachable or not.
+	void route(const std::string &json) { SyncWorker::Cmd c{SyncWorker::ROUTE}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
 
 	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
 	// value to restore when this one ends first. Set by the front end. (Signum's radio link only: a sync on
@@ -792,6 +835,7 @@ private:
 	long req_ = 0;
 	std::map<long, std::function<void(const std::string &)>> replies_;
 	std::string want_call_, sess_peer_, last_state_json_;
+	int sess_route_ = -1;   // routes_ index of the call this session came from; -1: an incoming session
 	bool listen_ = false;
 	hfsync::Scanner probe_;              // on a link without a sync: looks for the other station's HELLO
 	std::string pre_;                    // what arrived meanwhile (fed to the session it starts)
@@ -926,6 +970,9 @@ private:
 		handed_ = 0;
 		sess_rx_ = 0;
 		sess_t0_ = hfsync::now_s();
+		// the route of the call this station placed, if this session is that call (an incoming session is not: the
+		// routes are from an earlier call of ours, and its statistics must not go to that route)
+		sess_route_ = role == "caller" && route_i_ < routes_.size() && routes_[route_i_].kind == lk().info().transport ? int(route_i_) : -1;
 		last_handed_ = -1;
 		last_pending_ = size_t(-1);
 		last_via_ = lk().info().json();
@@ -944,9 +991,21 @@ private:
 	void end_session(bool lost)
 	{
 		cmd(SyncWorker::END);
+		{   // a contact with the peer, whoever called and over whatever transport: the routing's history (route.hpp)
+			const auto in = lk().info();
+			SyncWorker::Cmd c{SyncWorker::CONTACT};
+			c.a = sess_peer_;
+			c.b = in.transport;
+			c.c = in.rf ? "rf" : "";
+			c.handed = handed_ + sess_rx_;
+			c.rate = hfsync::now_s() - sess_t0_;
+			c.pending = lost ? 1 : 0;
+			stage_.push_back(std::move(c));
+		}
 		// what this link did, for the next choice of transport (calls we placed: their route is known)
-		if (hub && route_i_ < routes_.size())
-			hub->note_link(sess_peer_, routes_[route_i_].kind, routes_[route_i_].addr, handed_ + sess_rx_, hfsync::now_s() - sess_t0_, lost);
+		if (hub && sess_route_ >= 0 && size_t(sess_route_) < routes_.size())
+			hub->note_link(sess_peer_, routes_[sess_route_].kind, routes_[sess_route_].addr, handed_ + sess_rx_, hfsync::now_s() - sess_t0_, lost);
+		sess_route_ = -1;
 		active_ = done_ = false;
 		if (core_ && saved_pduplex_ != 1) {   // put the changeover setting back (or leave that to a chat still running)
 			if (others_busy && others_busy() && hand_pduplex) hand_pduplex(saved_pduplex_);

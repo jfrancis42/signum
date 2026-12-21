@@ -197,6 +197,12 @@ The `transport` stream (subscribe) posts `{"event":"state",...}` when anything a
 carries `via` (the transport of the running sync: `transport`, `detail`, `channel`, `rf`, `encrypted`,
 `authenticated`, `signed`, `pq`, `sas`), `trying` (the transport being called) and `last_via`.
 
+## Between stations that do not sync
+
+The hub picks how to reach a peer; the [router](routing.md) picks which peer a [bundle](bundles.md) goes to next,
+over every transport, from each sync session's contact history (transport, bytes, seconds, hour, normal end) and
+the hub's statistics. An internet link carries only bulk bundles, and only where an RF path exists too.
+
 ## Not yet
 
 Chat over transports other than the radio link; KISS with Signum's own AX.25; VARA's own KISS-style broadcast mode; the bundle layer above

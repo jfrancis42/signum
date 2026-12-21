@@ -181,6 +181,7 @@ public:
 	double settings_t = 0;
 	double node_pos_t = -1e9;                 // our position for our node record: last looked at, last sent
 	std::string node_pos_last;
+	std::string sched_sync_last;            // the schedule's sync entries last sent to the router
 	wfall::Waterfall wf{10};
 	int wf_n = 0;
 	int wf_tx_tail = 0;     // samples of TX rows still to come after our audio ended (audio())
@@ -280,6 +281,12 @@ public:
 					if (jsonm::parse(json, v))
 						signum::app_event("form", {v.str("event"), v.str("src"), v.str("form"), std::to_string((int)v.num("version")), v.str("detail")},
 						                  "{\"type\":\"form\",\"t\":" + t + "," + json.substr(1));
+				} else if (kind == "route") {
+					// a destination became reachable, reachable only through the internet, or unreachable (docs/md/routing.md):
+					// --on-event / MQTT `route <event> <destination> <detail>`, and the station log
+					jsonm::Value v;
+					if (jsonm::parse(json, v))
+						signum::app_event("route", {v.str("event"), v.str("dst"), v.str("detail")}, "{\"type\":\"route\",\"t\":" + t + "," + json.substr(1));
 				} else if (kind == "ended") {
 					jsonm::Value v;
 					if (jsonm::parse(json, v) && !v.str("not_sent").empty())
@@ -374,6 +381,9 @@ public:
 					j = "{\"op\":\"pos\",\"have\":true" + std::string(b) + ",\"precision\":" + jsonm::quote(s->str("precision")) + ",\"grid\":" + jsonm::quote(s->str("grid")) + "}";
 				}
 			if (j != node_pos_last) { node_pos_last = j; sync_.node(j); }
+			// the active schedule's sync entries: when this station expects to sync with whom (the router's contact times)
+			const std::string se = sched_.sync_entries_json();
+			if (se != sched_sync_last) { sched_sync_last = se; sync_.route(se); }
 		}
 		ws.commit();
 	}
@@ -901,7 +911,8 @@ private:
 		if (type == "bundle_process") { sync_.bundle("{\"op\":\"process\"}"); result(""); return; }
 		if (type == "bundle_send") {
 			sync_.bundle("{\"op\":\"send\",\"dst\":" + hfsync::json_quote_bytes(v.str("dst")) + ",\"text\":" + hfsync::json_quote_bytes(v.str("text")) +
-			             ",\"class\":" + std::to_string(v.get("class") ? int(v.num("class", 4)) : 4) + ",\"ttl\":" + std::to_string((long long)v.num("ttl", 0)) + "}");
+			             ",\"class\":" + std::to_string(v.get("class") ? int(v.num("class", 4)) : 4) + ",\"ttl\":" + std::to_string((long long)v.num("ttl", 0)) +
+			             (v.get("internet_ok") && v.get("internet_ok")->b ? ",\"internet_ok\":true" : "") + "}");
 			result("");
 			return;
 		}
@@ -913,6 +924,10 @@ private:
 			result("");
 			return;
 		}
+		// routing (docs/md/routing.md): answers come as sync events "route_table", "route_partitions", "route_explain"
+		if (type == "route_table") { sync_.route("{\"op\":\"table\"}"); result(""); return; }
+		if (type == "route_partitions") { sync_.route("{\"op\":\"partitions\"}"); result(""); return; }
+		if (type == "route_explain") { sync_.route("{\"op\":\"explain\",\"id\":" + jsonm::quote(v.str("id")) + "}"); result(""); return; }
 		// node records and labels (docs/md/nodes.md): answers come as sync events "nodes" and "node_result"
 		{
 			static const std::map<std::string, std::string> node_ops = {{"node_list", "list"}, {"node_labels_set", "labels"}, {"node_trust", "trust"},

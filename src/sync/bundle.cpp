@@ -364,6 +364,11 @@ std::string BundleRec::json() const
 	                ",\"chunk\":[" + std::to_string(h.chunk) + "," + std::to_string(h.chunks) + "],\"role\":" + q(role) + ",\"status\":" + q(status) +
 	                ",\"detail\":" + q(detail) + ",\"hop\":" + q(hop) + ",\"custody\":" + q(custody) + ",\"updated\":" + b + ",\"path\":" + strarr(h.path) +
 	                ",\"origin\":" + q(origin) + ",\"original\":" + q(original) + ",\"resends\":" + std::to_string(resends);
+	if (!route.empty() || eta > 0) {
+		char e[96];
+		std::snprintf(e, sizeof e, ",\"eta\":%.0f,\"hop_eta\":%.0f,\"internet\":%s", eta, hop_eta, internet ? "true" : "false");
+		j += e + std::string(",\"route\":") + strarr(route);
+	}
 	if (group) {
 		j += ",\"group\":true,\"members\":{";
 		bool f = true;
@@ -438,6 +443,9 @@ void Bundles::load_config()
 		if (!n.empty()) { groups.insert(n.substr(1)); labels.erase(n.substr(1)); }
 	}
 	if (v.num("expected_s", 0) > 0) expected_s = v.num("expected_s");
+	if (v.num("resend_min_s", 0) > 0) resend_min_s = v.num("resend_min_s");
+	if (v.num("resend_max_s", 0) > 0) resend_max_s = v.num("resend_max_s");
+	if (v.get("internet_min_class") && v.num("internet_min_class") >= 0 && v.num("internet_min_class") <= 7) internet_min_class = int(v.num("internet_min_class"));
 	if (v.num("hop_limit", 0) >= 1 && v.num("hop_limit", 0) <= 64) hop_limit = int(v.num("hop_limit"));
 }
 
@@ -452,8 +460,9 @@ std::string Bundles::config_json() const
 	j += "],\"groups\":[";
 	f = true;
 	for (auto &l : groups) { j += (f ? "" : ",") + q(l); f = false; }
-	char b[80];
-	std::snprintf(b, sizeof b, "],\"expected_s\":%.0f,\"hop_limit\":%d}", expected_s, hop_limit);
+	char b[200];
+	std::snprintf(b, sizeof b, "],\"expected_s\":%.0f,\"resend_min_s\":%.0f,\"resend_max_s\":%.0f,\"internet_min_class\":%d,\"hop_limit\":%d}", expected_s, resend_min_s,
+	              resend_max_s, internet_min_class, hop_limit);
 	return j + b;
 }
 
@@ -524,6 +533,7 @@ void Bundles::load()
 			r.detail = x.str("detail");
 			r.hop = x.str("hop");
 			r.tried = get_strs(x.get("tried"));
+			r.late = get_strs(x.get("late"));
 			r.custody = x.str("custody");
 			r.placed = x.num("placed");
 			r.done = x.num("done");
@@ -533,6 +543,11 @@ void Bundles::load()
 			r.statusf = x.str("statusf");
 			r.stored = x.get("stored") && x.get("stored")->b;
 			r.resends = int(x.num("resends"));
+			r.eta = x.num("eta");
+			r.hop_eta = x.num("hop_eta");
+			r.back_s = x.num("back_s");
+			r.route = get_strs(x.get("route"));
+			r.internet = x.get("internet") && x.get("internet")->b;
 			r.group = x.get("group") && x.get("group")->b;
 			if (const jsonm::Value *m = x.get("members")) for (auto &mv : m->o) if (mv.second.kind == jsonm::Value::STR) r.members[mv.first] = mv.second.s;
 			idx_[r.h.id] = r;
@@ -556,14 +571,19 @@ void Bundles::save()
 		const BundleRec &r = kv.second;
 		std::snprintf(b, sizeof b, ",\"placed\":%.0f,\"done\":%.0f,\"updated\":%.0f,\"stored\":%s,\"resends\":%d", r.placed, r.done, r.updated, r.stored ? "true" : "false", r.resends);
 		std::string g;
+		if (r.eta > 0 || !r.route.empty()) {
+			char e[128];
+			std::snprintf(e, sizeof e, ",\"eta\":%.0f,\"hop_eta\":%.0f,\"back_s\":%.0f,\"internet\":%s", r.eta, r.hop_eta, r.back_s, r.internet ? "true" : "false");
+			g = e + std::string(",\"route\":") + strarr(r.route);
+		}
 		if (r.group) {
-			g = ",\"group\":true,\"members\":{";
+			g += ",\"group\":true,\"members\":{";
 			bool mf = true;
 			for (auto &m : r.members) { g += (mf ? "" : ",") + qb(m.first) + ":" + qb(m.second); mf = false; }
 			g += "}";
 		}
 		j += (f ? "" : ",") + qb(kv.first) + ":{\"h\":" + r.h.json() + ",\"role\":" + qb(r.role) + ",\"status\":" + qb(r.status) + ",\"detail\":" + qb(r.detail) +
-		     ",\"hop\":" + qb(r.hop) + ",\"tried\":" + strarr(r.tried) + ",\"custody\":" + qb(r.custody) + ",\"origin\":" + qb(r.origin) +
+		     ",\"hop\":" + qb(r.hop) + ",\"tried\":" + strarr(r.tried) + ",\"late\":" + strarr(r.late) + ",\"custody\":" + qb(r.custody) + ",\"origin\":" + qb(r.origin) +
 		     ",\"original\":" + qb(r.original) + ",\"statusf\":" + qb(r.statusf) + b + g + "}";
 		f = false;
 	}
@@ -610,56 +630,46 @@ bool Bundles::load_bundle(const std::string &id, Bundle &b) const
 
 std::string Bundles::next_hop(const std::string &dst, const std::vector<std::string> &path) const
 {
-	return next_hop_fn ? next_hop_fn(dst, path) : next_hop_default(dst, path);
+	BundleHeader h;
+	h.dst = {dst};
+	h.path = path;
+	h.hops = hop_limit;
+	h.size = 1024;
+	return choose(h, path).hop;
 }
 
-std::string Bundles::next_hop_default(const std::string &dst, const std::vector<std::string> &path) const
+Bundles::HopChoice Bundles::choose(const BundleHeader &h, const std::vector<std::string> &path) const
 {
-	if (for_me(dst)) return me;
-	auto ok = [&](const std::string &h) { return !h.empty() && h != me && std::find(path.begin(), path.end(), h) == path.end(); };
-	if (!dst.empty() && dst[0] != '@' && ok(dst) && is_dir(root + "/" + dst)) return dst;   // a station we sync with
-	if (!dst.empty() && dst[0] == '@' && label_view) {
-		// a label: anycast picks one holder (a group is fanned out at its source; one met here goes by a route)
-		const LabelView lv = label_view(dst.substr(1));
-		if (!lv.group && !lv.holders.empty()) {
-			const std::string h = anycast_fn ? anycast_fn(dst.substr(1), lv, path) : anycast_default(dst.substr(1), lv, path);
-			if (ok(h)) return h;
-		}
-	} else if (!dst.empty() && dst[0] != '@' && neighbours_of) {
-		// a station we do not sync with whose node record lists one we do: by that one (the routing to come does better)
-		for (const std::string &n : neighbours_of(dst)) if (ok(n) && is_dir(root + "/" + n)) return n;
-	}
+	HopChoice c;
+	const std::string dst = h.dest();
+	if (next_hop_fn) { c.hop = next_hop_fn(dst, path); return c; }
+	if (for_me(dst)) { c.hop = me; return c; }
+	auto ok = [&](const std::string &x) { return !x.empty() && x != me && std::find(path.begin(), path.end(), x) == path.end(); };
+	// 1. a static route for this destination: the operator's override wins
 	auto it = routes.find(dst);
-	if (it != routes.end() && ok(it->second)) return it->second;
-	it = routes.find("*");
-	if (it != routes.end() && ok(it->second)) return it->second;
-	return "";
-}
-
-std::string Bundles::anycast_default(const std::string &label, const LabelView &lv, const std::vector<std::string> &path) const
-{
-	(void)label;
-	auto ok = [&](const std::string &h) { return !h.empty() && h != me && std::find(path.begin(), path.end(), h) == path.end(); };
-	std::vector<std::string> c;
-	for (const std::string &h : lv.holders) if (ok(h)) c.push_back(h);
-	// 1. a holder this station syncs with: the fastest measured link
-	std::string best;
-	double best_rate = -1;
-	const Limits l = LimitsStore(root + "/.hf-sync/limits.json").get("signum");
-	for (const std::string &h : c) {
-		if (!is_dir(root + "/" + h)) continue;
-		Checks k(root + "/" + h, root + "/.hf-sync/" + h, l);
-		k.load();
-		if (k.peer_rate > best_rate) { best_rate = k.peer_rate; best = h; }
+	if (it != routes.end() && ok(it->second)) { c.hop = it->second; c.why = "by the static route for " + dst; return c; }
+	if (route_fn) {
+		// 2. the router: the earliest expected delivery over the network map (route.hpp)
+		c = route_fn(h, path);
+		if (ok(c.hop)) return c;
+		c.hop.clear();
+	} else if (!dst.empty() && dst[0] != '@' && ok(dst) && is_dir(root + "/" + dst)) {
+		c.hop = dst;   // (no network map: a station this one syncs with)
+		return c;
+	} else if (!dst.empty() && dst[0] == '@' && label_view && anycast_fn) {
+		const LabelView lv = label_view(dst.substr(1));
+		if (!lv.group && !lv.holders.empty()) { c.hop = anycast_fn(dst.substr(1), lv, path); if (ok(c.hop)) return c; c.hop.clear(); }
 	}
-	if (!best.empty()) return best;
-	// 2. a holder with a static route
-	for (const std::string &h : c) { auto it = routes.find(h); if (it != routes.end() && ok(it->second)) return it->second; }
-	// 3. a holder whose record lists a station we sync with as its neighbour
-	if (neighbours_of)
-		for (const std::string &h : c)
-			for (const std::string &n : neighbours_of(h)) if (ok(n) && is_dir(root + "/" + n)) return n;
-	return "";
+	// 3. the "*" route (everything the map has no way to)
+	it = routes.find("*");
+	if (it != routes.end() && ok(it->second)) {
+		HopChoice d;
+		d.hop = it->second;
+		d.why = "by the * route" + (c.why.empty() ? std::string() : " (" + c.why + ")");
+		return d;
+	}
+	if (c.why.empty()) c.why = "no route to " + dst + " yet";
+	return c;
 }
 
 int64_t Bundles::chunk_limit(const std::string &hop) const
@@ -697,12 +707,16 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 {
 	std::vector<std::string> path = r.h.path;
 	for (const std::string &x : exclude) path.push_back(x);
-	std::string hop = next_hop(r.h.dest(), path);
-	if (hop.empty() && !exclude.empty()) hop = next_hop(r.h.dest(), r.h.path);   // nothing else: the same hop again
+	HopChoice c = choose(r.h, path);
+	if (c.hop.empty() && !exclude.empty()) c = choose(r.h, r.h.path);   // nothing else: the same hop again
+	const std::string hop = c.hop;
 	if (hop.empty() || hop == me) {
 		if (r.status == "queued") unplace(r);   // (not handed yet: the route went away)
 		r.hop.clear();
-		set_status(r, "held", "held: no route to " + r.h.dest() + " yet (waits; expires " + fmt_utc(double(r.h.expires)) + ")");
+		r.route.clear();
+		r.eta = r.hop_eta = r.back_s = 0;
+		r.internet = false;
+		set_status(r, "held", "held: " + (c.why.empty() ? "no route to " + r.h.dest() + " yet" : c.why) + " (waits; expires " + fmt_utc(double(r.h.expires)) + ")");
 		return;
 	}
 	Bundle b;
@@ -722,7 +736,33 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 	r.hop = hop;
 	if (std::find(r.tried.begin(), r.tried.end(), hop) == r.tried.end()) r.tried.push_back(hop);
 	r.placed = now_;
-	set_status(r, "queued", "queued for " + hop + " (goes with the next sync with " + hop + ")");
+	r.eta = c.eta;
+	r.hop_eta = c.hop_eta;
+	r.back_s = c.back_s;
+	r.route = c.route;
+	r.internet = c.internet;
+	std::string how;
+	if (!c.route.empty()) {
+		how = "; route ";
+		for (size_t i = 0; i < c.route.size(); i++) how += (i ? " -> " : "") + c.route[i];
+		if (c.eta > now_) how += ", expected at " + r.h.dest() + " in about " + fmt_dur(c.eta - now_);
+		if (c.internet) how += " (the internet as a head start: an RF path exists too)";
+	} else if (!c.why.empty()) how = "; " + c.why;
+	set_status(r, "queued", "queued for " + hop + " (goes with the next sync with " + hop + ")" + how);
+}
+
+// No custody from the next hop (passing through, or queued and never taken) or no receipt (the source) by twice the
+// router's expected time (at least resend_min_s, at most resend_max_s), doubled at each resend; with no estimate,
+// twice expected_s as before.
+double Bundles::resend_after(const BundleRec &r) const
+{
+	const int k = std::min(r.resends, 4);
+	if (r.hop_eta <= 0 || r.eta <= 0) return 2 * expected_s * double(1 << k);
+	const double fwd = std::max(0.0, r.eta - r.placed);
+	const bool receipt = r.role == "source" && r.status == "custody";
+	double t = receipt ? 2 * (fwd + (r.back_s > 0 ? r.back_s : fwd)) : 2 * std::max(0.0, r.hop_eta - r.placed);
+	t = std::min(resend_max_s, std::max(resend_min_s, t));
+	return t * double(1 << k);
 }
 
 void Bundles::unplace(BundleRec &r)
@@ -771,7 +811,8 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
                           const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops, int64_t ttl,
                           const std::map<std::string, std::string> *extra)
 {
-	const bool group = !extra && !dst.empty() && dst[0] == '@' && label_view && type != "receipt" && type != "custody" && label_view(dst.substr(1)).group;
+	const bool group = !(extra && extra->count("grp")) && !dst.empty() && dst[0] == '@' && label_view && type != "receipt" && type != "custody" &&
+	                   label_view(dst.substr(1)).group;
 	Bundle b;
 	if (extra) b.h.extra = *extra;
 	b.h.src = me;
@@ -815,7 +856,7 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 		id_out = b.h.id;
 		return "";
 	}
-	const std::string hop = next_hop(dst, b.h.path);
+	const std::string hop = choose(b.h, b.h.path).hop;
 	const std::vector<Bundle> parts = bundle_split(b, chunk_limit(hop));
 	for (const Bundle &c : parts) {
 		if (!store(c)) return "cannot write the store (" + dir + "/store)";
@@ -847,7 +888,8 @@ void Bundles::expand_group(BundleRec &p)
 	for (const std::string &m : lv.holders) {
 		if (m == me || p.members.count(m)) continue;
 		if (!loaded && !(loaded = load_bundle(p.h.id, b))) { set_status(p, "failed", "failed: the stored copy is missing or damaged"); return; }
-		const std::map<std::string, std::string> x = {{"grp", qb(g)}, {"gid", qb(p.h.id)}};
+		std::map<std::string, std::string> x = {{"grp", qb(g)}, {"gid", qb(p.h.id)}};
+		if (p.h.inet_ok()) x["inet"] = "true";
 		std::string id;
 		const std::string err = make(m, p.h.type, p.h.name, b.payload, p.h.prio, p.h.key, p.origin, p.original, id, p.h.hops,
 		                             std::max<int64_t>(60, p.h.expires - int64_t(now_)), &x);
@@ -914,7 +956,7 @@ std::string Bundles::control(const std::string &dst, const std::string &type, co
 }
 
 std::string Bundles::submit(const std::string &dst0, const std::string &type, const std::string &name, const std::string &payload, int prio,
-                            const std::string &key, std::string &id_out, int64_t ttl)
+                            const std::string &key, std::string &id_out, int64_t ttl, bool inet_ok)
 {
 	now_ = now();
 	load_config();
@@ -929,7 +971,8 @@ std::string Bundles::submit(const std::string &dst0, const std::string &type, co
 	const std::string r = refuse(int64_t(payload.size()), next_hop(dst, {me}));
 	if (!r.empty()) return r;
 	if (ttl < 0 || (ttl > 0 && ttl < 60) || ttl > 365 * 86400) return "ttl: 60 s to a year (0: by class)";
-	err = make(dst, type, type == "msg" ? "" : name, payload, prio, key, "api", "", id_out, 0, ttl);
+	const std::map<std::string, std::string> x = {{"inet", "true"}};
+	err = make(dst, type, type == "msg" ? "" : name, payload, prio, key, "api", "", id_out, 0, ttl, inet_ok ? &x : nullptr);
 	finish();
 	return err;
 }
@@ -1396,22 +1439,33 @@ void Bundles::housekeeping()
 			if (h) set_status(r, "handed", "handed to " + r.hop + " " + fmt_utc(now_) + " (waiting for " + r.hop + " to take custody)");
 			else if (!exists(out_path(r))) place(r);   // its copy was removed: queued again
 			else {
+				// the route changed before it went: moved (with the router's estimates only when clearly better, so
+				// two nearly equal routes do not take turns)
 				std::vector<std::string> p = r.h.path;
-				const std::string want = next_hop(r.h.dest(), p);
-				if (want != r.hop) place(r);              // the route changed before it went: moved
+				for (const std::string &x : r.late) p.push_back(x);
+				HopChoice c = choose(r.h, p);
+				if (c.hop.empty() && !r.late.empty()) c = choose(r.h, r.h.path);
+				const bool better = r.eta <= 0 || c.eta <= 0 || c.hop.empty() || (c.eta - now_) < 0.8 * std::max(0.0, r.eta - now_);
+				if (c.hop != r.hop && better) place(r);
 			}
 		}
-		// no custody (passing through) or no receipt (the source) after twice the expected time: again, another way
-		const bool waiting = r.status == "handed" || (r.role == "source" && r.status == "custody" && r.wants_receipt());
-		if (waiting && now_ - r.placed > 2 * expected_s) {
+		// no custody (passing through) or no receipt (the source) in time: again, another way. A bundle still queued
+		// for a hop the router expected to meet counts too: that station has not been in touch
+		const bool waiting = r.status == "handed" || (r.status == "queued" && r.hop_eta > 0) || (r.role == "source" && r.status == "custody" && r.wants_receipt());
+		const double after = resend_after(r);
+		if (waiting && now_ - r.placed > after) {
 			const std::string was = r.hop;
+			const bool receipt = r.role == "source" && r.status == "custody";
 			unplace(r);       // (the old copy, if still there)
 			r.resends++;      // (a new file name)
 			r.hop.clear();
-			place(r, {was});
-			if (r.status == "queued")
-				set_status(r, "queued", "sent again via " + r.hop + ": no " + (r.role == "source" ? "receipt" : "custody") + " after " + fmt_dur(2 * expected_s) +
-				                            (r.hop == was ? " (no other next hop)" : " (by " + was + " before)"));
+			if (std::find(r.late.begin(), r.late.end(), was) == r.late.end()) r.late.push_back(was);
+			place(r, r.late);
+			if (r.status == "queued") {
+				const size_t k = r.detail.find("; route ");
+				set_status(r, "queued", "sent again via " + r.hop + ": no " + (receipt ? "receipt" : "custody") + " after " + fmt_dur(after) +
+				                            (r.hop == was ? " (no other next hop)" : " (by " + was + " before)") + (k == std::string::npos ? std::string() : r.detail.substr(k)));
+			}
 		}
 		++it;
 	}

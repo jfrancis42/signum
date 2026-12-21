@@ -7,6 +7,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Routing ([routing.md](routing.md)).** Each station picks a bundle's next hop by the earliest expected
+  delivery over the node records and its own measured links (contact hours, speed, reliability, freshness, its
+  sync schedule): a time-dependent shortest path, no loops (path vector, hop limit), anycast to the soonest
+  holder, static routes still win. The internet only as a head start for bulk files where an RF path exists (or
+  when the sender allows it); stations reachable only through the internet are held and shown. A hop that does
+  not take custody in twice its expected time is replaced. Messages list: route and ETA per bundle; WebSocket
+  `route_table`, `route_partitions`, `route_explain`, event `route`.
 - **Forms ([forms.md](forms.md)).** A versioned JSON form (text with a length limit, pick-one with colours, pick-any,
   number, position; a default destination such as `@HQ`, a class, a reminder every N hours or "on change",
   supersede) is sent once as a bundle. A station that fills it in sends only a compact report: the form's name,

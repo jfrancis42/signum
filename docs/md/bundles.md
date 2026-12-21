@@ -6,9 +6,8 @@ reaches the destination, and a receipt comes back the same way. You name the des
 `@label`), nothing else: which stations and which links carry it is the network's business.
 
 This is the first part of the network design (store-and-forward, custody, receipts, expiry, chunking,
-priority), with labels and next hops learnt from the signed [node records](nodes.md). Routing proper (link
-state over the map) comes later: today the next hop is a station you sync with, a static route you set, or a
-peer that the destination's record lists as its neighbour.
+priority), with labels learnt from the signed [node records](nodes.md) and next hops chosen by the
+[router](routing.md): the earliest expected delivery over the map of every link, RF first.
 
 ## Sending something
 
@@ -95,11 +94,12 @@ in) and every minute:
 3. `to/` files and `.signum-dest` folders become bundles.
 4. Expiry, resends, notes to neighbours.
 
-**The next hop** (`next_hop`, replaceable by the routing to come): the destination itself if this station syncs
-with it (a per-peer folder exists), else a static route (`"N0CCC": "N0BBB"`, a label, or `"*"` for everything
-else), else a peer the destination's [node record](nodes.md) lists as a neighbour, else hold. An `@label` is
-resolved from the records first ([anycast or group](nodes.md#labels)). Never a station already on the path. Each station decides with its own view when it has the
-bundle; the source does not fix the route.
+**The next hop** (`next_hop`): a static route for the destination (`"N0CCC": "N0BBB"` or a label) always wins;
+else the [router](routing.md) (`route_fn`): the first hop of the path with the earliest expected delivery, over the
+node records and this station's measured links, with the internet only as a head start for bulk files where an RF
+path exists; else a `"*"` static route; else hold, with the reason. Never a station already on the path. Each
+station decides with its own view when it has the bundle; the source does not fix the route. With no router
+attached (a test, an embedding), a direct peer, then the anycast hook.
 
 **Custody.** A station that has stored a bundle from a neighbour sends that neighbour a small `custody` note
 (class 1, never routed: one note lists every id taken in that pass). A station passing the bundle on then
@@ -110,9 +110,12 @@ that pass, with the time; receipts are routed back like any bundle, possibly ano
 already taken in) is dropped, and if it was delivered here the receipt goes again (the source evidently missed
 it).
 
-**Sent again.** No custody (passing through) or no receipt (at the source) by twice the expected delivery time
-(`expected_s`, 6 h by default): the bundle goes again, by another next hop if there is one, under a new file
-name (`-r1`, `-r2`, ...: an unchanged file would lose to the neighbour's earlier deletion of it).
+**Sent again.** No custody (passing through) or no receipt (at the source) by twice the router's expected time
+(for the hop; at the source, for the delivery and the receipt back), between `resend_min_s` (10 min) and
+`resend_max_s` (7 days), doubled at each resend (twice `expected_s`, 6 h, with no estimate): the bundle goes
+again, by another next hop if there is one (the late one is avoided for it), under a new file name (`-r1`,
+`-r2`, ...: an unchanged file would lose to the neighbour's earlier deletion of it). A queued bundle also moves
+when the router finds a clearly better next hop (under 0.8 of the remaining expected time).
 
 **Expiry.** Every bundle has a lifetime by class: 7 days for classes 0 and 1, 1 day for class 2, 14 days for
 class 3, 30 days for the rest. When it ends, every copy is deleted wherever it is; the source marks it
@@ -134,9 +137,9 @@ destination, which delivers only the newest.
 
 **Labels.** A station holds the labels in `labels` (anycast) and `groups` (Sync tab, the Soundings tab's Nodes,
 `bundle_labels` or `node_labels_set`); a bundle for one of them is delivered here, and the station's node record
-says it holds them. Elsewhere an **anycast** label goes to one holder chosen from the records (a direct peer,
-the fastest first; a holder with a static route; a holder one hop beyond a peer), else by a static route for the
-label or `"*"`. A **group** label is expanded at the source into one copy per member (the parent bundle shows
+says it holds them. Elsewhere an **anycast** label goes to the holder with the earliest expected delivery
+([routing](routing.md#the-next-hop); `Bundles::anycast_fn` is the hook for another policy), else by a static
+route for the label or `"*"`. A **group** label is expanded at the source into one copy per member (the parent bundle shows
 `N member(s): delivered, on the way`; a member joining before expiry gets a copy too), and a member takes it
 once. Who may hold a **controlled** label (a signed grant) is in [nodes.md](nodes.md#labels).
 
@@ -145,19 +148,20 @@ once. Who may hold a **controlled** label (a signed grant) is in [nodes.md](node
 `.hf-sync/bundles/config.json` under the sync root (the Messages list and the WebSocket edit it):
 
 ```json
-{"routes": {"N0CCC": "N0BBB", "@HQ": "N0BBB", "*": "N0BBB"}, "labels": ["HQ"], "expected_s": 21600, "hop_limit": 8}
+{"routes": {"N0CCC": "N0BBB", "@HQ": "N0BBB", "*": "N0BBB"}, "labels": ["HQ"], "expected_s": 21600, "resend_min_s": 600,
+ "resend_max_s": 604800, "internet_min_class": 5, "hop_limit": 8}
 ```
 
 | WebSocket request | Fields | |
 |---|---|---|
 | `bundle_list` | | a `sync` event `bundles`: `me`, `config`, `bundles` (every bundle known here, newest change first) |
-| `bundle_send` | `dst`, `text` (any bytes; UTF-8 shows as text), `class` (0, 3, 4, 5; default 4), `ttl` (its lifetime in seconds, 60 s to a year; default by class) | a message; answered by `bundle_result` (`ok`, `error`, `id`) |
+| `bundle_send` | `dst`, `text` (any bytes; UTF-8 shows as text), `class` (0, 3, 4, 5; default 4), `ttl` (its lifetime in seconds, 60 s to a year; default by class), `internet_ok` (the sender allows the internet even where no RF path exists) | a message; answered by `bundle_result` (`ok`, `error`, `id`) |
 | `bundle_route` | `dst` (a call, `@label` or `*`), `hop` (`""` removes) | a static route |
 | `bundle_labels` | `labels` (a list) | the labels this station holds |
 | `bundle_process` | | a pass now |
 
 Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst`, `type`, `prio`, `name`,
-`size`, `chunk`, `role`, `status`, `detail`, `hop`, `custody`, `path`, ...), `bundle_message` (a message arrived:
+`size`, `chunk`, `role`, `status`, `detail`, `hop`, `custody`, `path`, `route`, `eta`, `hop_eta`, `internet`, ...), `bundle_message` (a message arrived:
 `src`, `text`, `file`), `bundles`, `bundle_result`, and `info` lines.
 
 ## Interop and what is not built yet
@@ -166,6 +170,5 @@ Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst
   station waits there until it expires (the source is told). The ignore rules the bundle layer adds (`to/*`,
   `*.signum-status`) travel in the sync greeting, which hf-sync honours.
 - **Transport-neutral:** the layer works on the folders only, before and after any sync, whatever link carried it.
-- Not yet: link-state routing over the node map (a direct peer, a static route or one hop beyond a peer today),
-  group copies made anywhere but the source, `replicate` and `flood`, signatures (the `sig` slot is empty), daily airtime budgets per class, starting a link
+- Not yet: group copies made anywhere but the source, `replicate` and `flood`, signatures (the `sig` slot is empty), daily airtime budgets per class, starting a link
   for class 0 traffic, re-splitting a chunk for a slower link further on, a handler for mail.

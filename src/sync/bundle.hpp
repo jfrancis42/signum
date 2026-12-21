@@ -12,11 +12,13 @@
 //   ROOT/.hf-sync/bundles/                           this station's store: store/, index.json, config.json,
 //                                                    sent/ (the originals of to/ files), chunks/, bad/
 //
-// Hop by hop: each station picks the next hop from its own view (next_hop: a direct peer, else a static route,
-// else hold); the path vector and the hop limit stop loops. Custody: a station keeps a bundle until the next hop
+// Hop by hop: each station picks the next hop from its own view (choose: a static route for the destination, else
+// the router's earliest expected delivery over the network map (route.hpp), else the "*" route, else hold); the path
+// vector and the hop limit stop loops. Custody: a station keeps a bundle until the next hop
 // says it has stored it (a small custody bundle back). The source keeps its copy until the destination's receipt
-// (one receipt bundle acknowledges many) or expiry; no receipt by twice the expected delivery time: sent again,
-// by another next hop if there is one (the destination drops duplicates by id).
+// (one receipt bundle acknowledges many) or expiry. No custody from the next hop (or no receipt, at the source) by
+// twice the router's expected time: sent again, by another next hop if there is one (the destination drops
+// duplicates by id).
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
@@ -75,6 +77,7 @@ struct BundleHeader {
 	std::string compute_id() const;
 	std::string file_name() const;        // "<class>-<id>.sgb": sync sends by class, then smallest
 	std::string dest() const { return dst.empty() ? std::string() : dst[0]; }
+	bool inet_ok() const { auto it = extra.find("inet"); return it != extra.end() && it->second == "true"; }   // the sender allowed the internet
 };
 
 struct Bundle {
@@ -106,6 +109,7 @@ struct BundleRec {
 	std::string detail;                   // the human sentence for the status
 	std::string hop;                      // the next hop its copy is queued for / was handed to
 	std::vector<std::string> tried;       // every next hop used
+	std::vector<std::string> late;        // next hops that did not take it in time: avoided for it while another way exists
 	std::string custody;                  // the station that took custody from this one
 	double placed = 0, done = 0, updated = 0;   // queued at hop, reached a final status, last change (UTC s)
 	std::string origin;                   // source: "PEER/to/CALL/name" or "PEER/dir/name" (.signum-dest) or "api"
@@ -113,6 +117,11 @@ struct BundleRec {
 	std::string statusf;                  // source: its status file, relative to the root ("" = none)
 	bool stored = false;                  // store/<id>.sgb exists
 	int resends = 0;
+	// the route when it was placed (route.hpp): expected custody at the next hop and arrival at the destination
+	// (UTC s), the expected time back for the receipt (s), the path ("TESTB rf-ip", ...), why it waits
+	double eta = 0, hop_eta = 0, back_s = 0;
+	std::vector<std::string> route;
+	bool internet = false;
 	bool group = false;                   // source of a group label: the parent (never sent itself); one child per member
 	std::map<std::string, std::string> members;   // group parent: member -> its child bundle's id
 
@@ -128,14 +137,21 @@ public:
 	std::string dir;                      // ROOT/.hf-sync/bundles
 	// "bundle" (a status change: one record), "message" (a msg bundle delivered here), "info" ({text})
 	std::function<void(const std::string &kind, const std::string &json)> emit;
-	// Pluggable next hop: "" = hold, me = deliver here. Unset: next_hop_default (direct peer, a label's holder, a
-	// neighbour the destination's node record lists, static route, hold).
+	// A next-hop choice: hop ("" = hold, me = deliver here), and what the router expects (0 = no estimate).
+	struct HopChoice {
+		std::string hop, why;             // why: the reason when it holds, or how the hop was chosen
+		double eta = 0, hop_eta = 0, back_s = 0;   // arrival at the destination, custody at the hop (UTC s); receipt back (s)
+		std::vector<std::string> route;   // "TESTB rf-ip", "TESTD signum"
+		bool internet = false;
+	};
+	// Pluggable next hop for tests: "" = hold, me = deliver here (wins over everything when set).
 	std::function<std::string(const std::string &dst, const std::vector<std::string> &path)> next_hop_fn;
-	// The network map (nodes.hpp), when there is one: who holds a label (and is it a group), and the neighbours a
-	// station's node record lists. Unset: labels go by static routes only.
+	// The router (route.hpp Routing::choose), when there is a network map. Unset: a direct peer, else the "*" route.
+	std::function<HopChoice(const BundleHeader &h, const std::vector<std::string> &path)> route_fn;
+	// The network map (nodes.hpp), when there is one: who holds a label (and is it a group).
 	std::function<LabelView(const std::string &label)> label_view;
-	std::function<std::vector<std::string>(const std::string &call)> neighbours_of;
-	// Pluggable choice among an anycast label's holders ("" = none of them now). Unset: anycast_default.
+	// Pluggable choice among an anycast label's holders: returns the NEXT HOP toward the chosen holder ("" = none now).
+	// Unset: the router picks the holder with the earliest expected delivery (route.hpp).
 	std::function<std::string(const std::string &label, const LabelView &lv, const std::vector<std::string> &path)> anycast_fn;
 	// Delivery hooks per type (mail, forms later). Return "" when delivered, else why not (the bundle fails).
 	std::map<std::string, std::function<std::string(const Bundle &, const std::string &inbox_dir)>> handlers;
@@ -145,7 +161,10 @@ public:
 	std::map<std::string, std::string> routes;
 	std::set<std::string> labels;         // labels this station holds (upper case, without @): anycast
 	std::set<std::string> groups;         // group labels this station is a member of (every member gets a copy)
-	double expected_s = 6 * 3600;         // the expected delivery time; no receipt by twice this: send again
+	double expected_s = 6 * 3600;         // with no router estimate: no custody / receipt by twice this: send again
+	double resend_min_s = 600;            // with the router's estimate: the wait is twice its expected time, at least this
+	double resend_max_s = 7 * 86400;      // and at most this (doubled again at each resend of the same bundle, up to 16x)
+	int internet_min_class = 5;           // the classes the internet may carry (only where an RF path exists too)
 	int hop_limit = 8;
 
 	Bundles(std::string root_, std::string mycall);
@@ -156,23 +175,24 @@ public:
 	void process();
 
 	// A bundle from the API: a message (type msg) or a file. id_out: the first bundle's id. "" = ok, else why not.
+	// inet_ok: the sender allows the internet even with no RF path (API only; the user never picks a transport)
 	std::string submit(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
-	                   const std::string &key, std::string &id_out, int64_t ttl = 0);   // ttl: the lifetime in s (0: by class)
+	                   const std::string &key, std::string &id_out, int64_t ttl = 0, bool inet_ok = false);   // ttl: the lifetime in s (0: by class)
 
 	std::string list_json() const;        // {"bundles":[...],"routes":{...},"labels":[...],"me":..}
 	std::string config_json() const;
 	std::string set_route(const std::string &dst, const std::string &hop);   // hop "" = remove
 	std::string set_labels(const std::vector<std::string> &l, const std::vector<std::string> *groups = nullptr);
-	std::string next_hop(const std::string &dst, const std::vector<std::string> &path) const;
-	std::string next_hop_default(const std::string &dst, const std::vector<std::string> &path) const;
-	// The anycast choice: a holder we sync with (the fastest measured), else a holder with a static route, else a
-	// holder whose record lists a station we sync with as its neighbour, else "" (the label's static route, or hold).
-	std::string anycast_default(const std::string &label, const LabelView &lv, const std::vector<std::string> &path) const;
+	std::string next_hop(const std::string &dst, const std::vector<std::string> &path) const;   // (a 1 kB class 4 bundle)
+	// The next hop for a bundle: next_hop_fn (tests), here, a static route for the destination (it wins), the router,
+	// the "*" route, hold.
+	HopChoice choose(const BundleHeader &h, const std::vector<std::string> &path) const;
 
 	// the largest payload one bundle may carry toward hop (its limits: airtime at its speed, hard cap)
 	int64_t chunk_limit(const std::string &hop) const;
 
 	const std::map<std::string, BundleRec> &records() const { return idx_; }
+	const BundleRec *record(const std::string &id) const { auto it = idx_.find(id); return it == idx_.end() ? nullptr : &it->second; }
 	bool seen(const std::string &id) const { return seen_.count(id) > 0; }
 	void load();
 	void save();
@@ -223,6 +243,7 @@ private:
 	bool store(const Bundle &b);
 	bool load_bundle(const std::string &id, Bundle &b) const;
 	void place(BundleRec &r, const std::vector<std::string> &exclude = {});
+	double resend_after(const BundleRec &r) const;   // how long without custody / a receipt before it goes again
 	void unplace(BundleRec &r);
 	void drop_copies(BundleRec &r);
 	bool handed(const BundleRec &r, std::map<std::string, std::set<std::string>> &cache) const;

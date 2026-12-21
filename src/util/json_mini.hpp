@@ -152,8 +152,8 @@ private:
 
 inline bool parse(const std::string &text, Value &v) { return Parser(text).parse(v); }
 
-// A JSON string literal (quotes included). Bytes 0x80-0xFF that are not
-// valid UTF-8 (link text is 8-bit) go out as \u00XX, so any byte survives.
+// A JSON string literal (quotes included). Valid UTF-8 goes out as it is; bytes 0x80-0xFF that are not
+// valid UTF-8 (link text is 8-bit) go out as \u00XX (read back as that code point, U+0080-U+00FF).
 inline std::string quote(const std::string &s)
 {
 	std::string o = "\"";
@@ -164,7 +164,20 @@ inline std::string quote(const std::string &s)
 		else if (c == '\n') o += "\\n";
 		else if (c == '\r') o += "\\r";
 		else if (c == '\t') o += "\\t";
-		else if (c < 0x20 || c >= 0x7F) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+		else if (c >= 0x80) {
+			// a whole, valid UTF-8 sequence (no overlongs, no surrogates, <= U+10FFFF) goes out as it is: JSON
+			// allows it, and a reader (ours, Python's json, the browser) gets the same characters back. Any
+			// other byte (8-bit link text that is not UTF-8) goes out as \u00XX.
+			size_t n = c >= 0xF0 && c <= 0xF4 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 && c <= 0xDF ? 2 : 0;
+			if (c >= 0xF5) n = 0;
+			bool ok = n && i + n <= s.size();
+			for (size_t k = 1; ok && k < n; k++) ok = ((unsigned char)s[i + k] & 0xC0) == 0x80;
+			if (ok && n == 3) { const unsigned char d = (unsigned char)s[i + 1]; ok = !(c == 0xE0 && d < 0xA0) && !(c == 0xED && d >= 0xA0); }
+			if (ok && n == 4) { const unsigned char d = (unsigned char)s[i + 1]; ok = !(c == 0xF0 && d < 0x90) && !(c == 0xF4 && d >= 0x90); }
+			if (ok) { o.append(s, i, n); i += n - 1; }
+			else { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+		}
+		else if (c < 0x20 || c == 0x7F) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
 		else o += char(c);
 	}
 	return o + "\"";

@@ -47,16 +47,37 @@
 namespace signum::sound {
 
 constexpr double kFs = 9600.0;
-constexpr int kChars = 25;                                      // the SOUND as text: the type letter + the 24 payload bytes
-constexpr int kPayload = 24, kFrameBytes = kPayload + 4;         // type, version, payload, CRC-16
+constexpr int kChars = 25;                                      // a version-1 SOUND as text: the type letter + the 24 payload bytes
+constexpr int kChars2 = 38;                                     // a version-2 SOUND (with a position): the letter + 37 payload bytes
+constexpr int kPayload = 24, kFrameBytes = kPayload + 4;         // version 1: type, version, payload, CRC-16
+constexpr int kPayload2 = 37, kFrameBytes2 = kPayload2 + 4;      // version 2
 constexpr int kInfoBits = 8 * kFrameBytes, kCodeBits = 4 * kInfoBits;   // 224 / 896: GF(16), rate 1/4
-constexpr uint8_t kSoundType = 'S', kSoundVersion = 1;
+constexpr int kSigBytes = 9;                                    // a signed SOUND's trailer: key id (1) + tag (8) (docs/md/sounding.md "Signed soundings")
+constexpr int kPayload3 = kPayload + kSigBytes, kFrameBytes3 = kPayload3 + 4;   // version 3: version 1 + the trailer (37 bytes)
+constexpr int kChars3 = kChars + kSigBytes;                     // as text: version 1's 25 characters + the 9 trailer bytes (any values)
+constexpr uint8_t kSoundType = 'S', kSoundVersion = 1, kSoundVersion2 = 2, kSoundVersion3 = 3;
 constexpr uint16_t kCrcXor = 0x5D0D;
+
+// The frame sizes on the air (bytes, type + version + payload + CRC): each is one code length the receiver searches
+// for. A (type, version) has one payload length (payload_len); a new one either reuses a size or adds one here.
+inline const std::vector<int> &frame_sizes() { static const std::vector<int> v = {kFrameBytes, kFrameBytes2}; return v; }
+inline int payload_len(uint8_t type, uint8_t version)
+{
+	if (type == kSoundType && version == kSoundVersion) return kPayload;
+	if (type == kSoundType && version == kSoundVersion2) return kPayload2;
+	if (type == kSoundType && version == kSoundVersion3) return kPayload3;
+	return -1;
+}
+// The sizes a receiver looks for: the plain ones, and the signed one (version 3) when it holds a station's key.
+inline std::vector<int> rx_sizes(bool with_signed) { std::vector<int> v = frame_sizes(); if (with_signed) v.push_back(kFrameBytes3); return v; }
 
 // ---- the frame ----
 struct Frame {
 	char type = 'S';
-	std::string call, grid, chan;   // grid, chan: may be empty
+	int version = 1;                // 1: grid locator; 2: decimal latitude and longitude instead; 3: version 1 signed
+	std::string sig;                // version 3: the trailer, key id + 8-byte tag (any byte values)
+	std::string call, grid, chan;   // grid, chan: may be empty (grid: version 1 only)
+	std::string lat, lon;           // version 2: decimal degrees as sent, sign first, 2-5 decimals ("+39.53", "-104.77")
 	int hh = 0, mm = 0;             // UTC
 };
 
@@ -95,28 +116,56 @@ inline bool chan_ok(const std::string &c)
 	for (char x : c) if (!((x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9') || x == '.' || x == '-')) return false;
 	return true;
 }
+// A decimal degree as a version-2 frame carries it: a sign, 1-3 digits, a point, 2-5 decimals, within +-lim.
+inline bool deg_ok(const std::string &s, double lim)
+{
+	if (s.size() < 5 || (s[0] != '+' && s[0] != '-')) return false;
+	const size_t p = s.find('.');
+	if (p == std::string::npos || p < 2 || p > 4) return false;
+	const size_t dec = s.size() - p - 1;
+	if (dec < 2 || dec > 5) return false;
+	for (size_t i = 1; i < s.size(); i++) if (i != p && (s[i] < '0' || s[i] > '9')) return false;
+	return std::fabs(std::atof(s.c_str())) <= lim;
+}
 inline bool type_ok(char t) { return t == 'S'; }
 
 inline std::string pad(const std::string &s, size_t n) { std::string r = s.substr(0, n); r.resize(n, ' '); return r; }
 
-// The frame's 25 characters; empty if a field does not fit (why: which).
+// The frame's characters (25 for version 1, 38 for version 2); empty if a field does not fit (why: which).
 inline std::string frame_text(const Frame &f, std::string *why = nullptr)
 {
 	auto no = [&](const char *w) { if (why) *why = w; return std::string(); };
 	const std::string call = upper(f.call), grid = upper(f.grid), chan = upper(f.chan);
 	if (!type_ok(f.type)) return no("frame type");
 	if (!call_ok(call)) return no("call sign (3-10 of A-Z 0-9 /, an SSID as -N; a letter and a digit)");
-	if (!grid_ok(grid)) return no("locator (4 or 6 characters, e.g. DM79 or DM79LJ)");
 	if (!chan_ok(chan)) return no("channel id (up to 4 of A-Z 0-9 . -)");
 	if (f.hh < 0 || f.hh > 23 || f.mm < 0 || f.mm > 59) return no("time");
 	char t[8]; std::snprintf(t, sizeof t, "%02d%02d", f.hh, f.mm);
-	std::string s; s += f.type; s += pad(call, 10); s += pad(grid, 6); s += pad(chan, 4); s += t;
+	std::string s; s += f.type; s += pad(call, 10);
+	if (f.version == 2) {
+		if (!deg_ok(f.lat, 90) || !deg_ok(f.lon, 180) || f.lat.size() > 9 || f.lon.size() > 10) return no("position (decimal degrees, a sign, 2-5 decimals)");
+		s += pad(chan, 4); s += t; s += pad(f.lat, 9); s += pad(f.lon, 10);
+		return s;
+	}
+	if (f.version != 1 && f.version != 3) return no("frame version");
+	if (!grid_ok(grid)) return no("locator (4 or 6 characters, e.g. DM79 or DM79LJ)");
+	s += pad(grid, 6); s += pad(chan, 4); s += t;
+	if (f.version == 3) {
+		if (f.sig.size() != size_t(kSigBytes)) return no("signature trailer");
+		s += f.sig;
+	}
 	return s;
 }
-// Parse the 25 characters back (false: not a well-formed frame).
+// Parse the characters back (false: not a well-formed frame); the version is the length (25: 1, 38: 2).
 inline bool parse_text(const std::string &s, Frame &f)
 {
-	if (s.size() != size_t(kChars)) return false;
+	if (s.size() == size_t(kChars3)) {         // version 3: version 1's characters, then the trailer
+		if (!parse_text(s.substr(0, size_t(kChars)), f)) return false;
+		f.version = 3;
+		f.sig = s.substr(size_t(kChars));
+		return true;
+	}
+	if (s.size() != size_t(kChars) && s.size() != size_t(kChars2)) return false;
 	for (char c : s) if (c < 0x20 || c > 0x7e) return false;
 	auto field = [&](size_t a, size_t n, std::string &out) {   // left-aligned, space padded, no inner spaces
 		std::string v = s.substr(a, n);
@@ -125,62 +174,82 @@ inline bool parse_text(const std::string &s, Frame &f)
 		if (v.find(' ') != std::string::npos) return false;
 		out = v; return true;
 	};
+	f = Frame{};
 	f.type = s[0];
 	if (!type_ok(f.type)) return false;
 	if (!field(1, 10, f.call) || !call_ok(f.call)) return false;
-	if (!field(11, 6, f.grid) || !grid_ok(f.grid)) return false;
-	if (!field(17, 4, f.chan) || !chan_ok(f.chan)) return false;
-	for (size_t i = 21; i < 25; i++) if (s[i] < '0' || s[i] > '9') return false;
-	f.hh = (s[21] - '0') * 10 + (s[22] - '0'); f.mm = (s[23] - '0') * 10 + (s[24] - '0');
+	size_t t0;
+	if (s.size() == size_t(kChars2)) {
+		f.version = 2;
+		if (!field(11, 4, f.chan) || !chan_ok(f.chan)) return false;
+		t0 = 15;
+		if (!field(19, 9, f.lat) || !deg_ok(f.lat, 90) || !field(28, 10, f.lon) || !deg_ok(f.lon, 180)) return false;
+	} else {
+		if (!field(11, 6, f.grid) || !grid_ok(f.grid)) return false;
+		if (!field(17, 4, f.chan) || !chan_ok(f.chan)) return false;
+		t0 = 21;
+	}
+	for (size_t i = t0; i < t0 + 4; i++) if (s[i] < '0' || s[i] > '9') return false;
+	f.hh = (s[t0] - '0') * 10 + (s[t0 + 1] - '0'); f.mm = (s[t0 + 2] - '0') * 10 + (s[t0 + 3] - '0');
 	return f.hh <= 23 && f.mm <= 59;
 }
-// ---- the frame layer: type, version, 24 payload bytes, CRC (8-bit clean) ----
+// The UTC HHMM of a frame's text (either version).
+inline std::string text_utc(const std::string &s) { return s.size() == size_t(kChars2) ? s.substr(15, 4) : s.size() == size_t(kChars) || s.size() == size_t(kChars3) ? s.substr(21, 4) : std::string(); }
+// The printable part of a frame's text (a signed one without its trailer): what logs and the API show as "frame".
+inline std::string base_text(const std::string &s) { return s.size() == size_t(kChars3) ? s.substr(0, size_t(kChars)) : s; }
+// ---- the frame layer: type, version, payload, CRC (8-bit clean) ----
 struct RawFrame {
 	uint8_t type = kSoundType, version = kSoundVersion;
-	std::vector<uint8_t> payload;   // kPayload bytes (shorter: zero-filled; longer: cut)
+	std::vector<uint8_t> payload;   // payload_len(type, version) bytes (shorter: zero-filled; longer: cut)
 };
 inline uint16_t frame_crc(const uint8_t *b, size_t n) { return uint16_t(fmodem::crc16_ccitt_reflected(b, n) ^ kCrcXor); }
+// The frame's bytes (its size from the type and version; an unknown pair: the version-1 size).
 inline std::vector<uint8_t> raw_bytes(const RawFrame &r)
 {
-	std::vector<uint8_t> b(size_t(kFrameBytes), 0);
+	const int pl = payload_len(r.type, r.version);
+	const int n = (pl < 0 ? kPayload : pl) + 4;
+	std::vector<uint8_t> b(size_t(n), 0);
 	b[0] = r.type; b[1] = r.version;
-	for (size_t i = 0; i < r.payload.size() && i < size_t(kPayload); i++) b[2 + i] = r.payload[i];
-	const uint16_t crc = frame_crc(b.data(), size_t(kFrameBytes - 2));
-	b[size_t(kFrameBytes - 2)] = uint8_t(crc >> 8); b[size_t(kFrameBytes - 1)] = uint8_t(crc & 0xff);
+	for (size_t i = 0; i < r.payload.size() && i < size_t(n - 4); i++) b[2 + i] = r.payload[i];
+	const uint16_t crc = frame_crc(b.data(), size_t(n - 2));
+	b[size_t(n - 2)] = uint8_t(crc >> 8); b[size_t(n - 1)] = uint8_t(crc & 0xff);
 	return b;
 }
-// the 224 info bits, each byte MSB first
+// the info bits, each byte MSB first
 inline std::vector<uint8_t> raw_bits(const RawFrame &r)
 {
-	std::vector<uint8_t> b; b.reserve(size_t(kInfoBits));
+	std::vector<uint8_t> b;
 	for (uint8_t c : raw_bytes(r)) for (int j = 7; j >= 0; j--) b.push_back(uint8_t((c >> j) & 1));
 	return b;
 }
-// the info bits back to a frame, if the CRC checks (any type, any bytes)
+// the info bits (a whole number of bytes: the frame's size) back to a frame, if the CRC checks (any type, any bytes)
 inline bool bits_raw(const std::vector<uint8_t> &b, RawFrame &r)
 {
-	if (b.size() < size_t(kInfoBits)) return false;
-	std::vector<uint8_t> by(size_t(kFrameBytes), 0);
-	for (int i = 0; i < kFrameBytes; i++) { int v = 0; for (int j = 0; j < 8; j++) v = (v << 1) | (b[size_t(8 * i + j)] & 1); by[size_t(i)] = uint8_t(v); }
-	const uint16_t crc = uint16_t((by[size_t(kFrameBytes - 2)] << 8) | by[size_t(kFrameBytes - 1)]);
-	if (crc != frame_crc(by.data(), size_t(kFrameBytes - 2))) return false;
+	const int n = int(b.size() / 8);
+	if (n < 4) return false;
+	std::vector<uint8_t> by(size_t(n), 0);
+	for (int i = 0; i < n; i++) { int v = 0; for (int j = 0; j < 8; j++) v = (v << 1) | (b[size_t(8 * i + j)] & 1); by[size_t(i)] = uint8_t(v); }
+	const uint16_t crc = uint16_t((by[size_t(n - 2)] << 8) | by[size_t(n - 1)]);
+	if (crc != frame_crc(by.data(), size_t(n - 2))) return false;
 	r.type = by[0]; r.version = by[1];
-	r.payload.assign(by.begin() + 2, by.begin() + 2 + kPayload);
+	r.payload.assign(by.begin() + 2, by.end() - 2);
 	return true;
 }
-// A SOUND's text (the type letter and the 24 ASCII payload bytes) -> the info bits (version 1).
+// A SOUND's text (the type letter and the ASCII payload) -> the info bits (version from the length).
 inline std::vector<uint8_t> text_bits(const std::string &s)
 {
-	RawFrame r; r.type = uint8_t(s.empty() ? 0 : s[0]); r.version = kSoundVersion;
+	RawFrame r; r.type = uint8_t(s.empty() ? 0 : s[0]);
+	r.version = s.size() == size_t(kChars2) ? kSoundVersion2 : s.size() == size_t(kChars3) ? kSoundVersion3 : kSoundVersion;
 	r.payload.assign(s.begin() + (s.empty() ? 0 : 1), s.end());
 	return raw_bits(r);
 }
-// The info bits back to a SOUND's text, if the CRC checks and it is a SOUND of version 1 (the fields are checked by
-// parse_text).
+// The info bits back to a SOUND's text, if the CRC checks and it is a SOUND of a version known here whose payload
+// length matches the frame's size (the fields are checked by parse_text).
 inline bool bits_text(const std::vector<uint8_t> &b, std::string &s)
 {
 	RawFrame r;
-	if (!bits_raw(b, r) || r.type != kSoundType || r.version != kSoundVersion) return false;
+	if (!bits_raw(b, r) || r.type != kSoundType) return false;
+	if (payload_len(r.type, r.version) != int(r.payload.size())) return false;
 	s.assign(1, char(r.type));
 	for (uint8_t c : r.payload) s += char(c);
 	return true;
@@ -207,16 +276,18 @@ inline ::gqtor::Mfsk phy(const Params &p)
 	return f;
 }
 // the code's geometry for Mfsk (the GF(16) code itself is Mfsk::nb_code(896, 224): PEG, seed 7, 1 in 6 variables of degree 4)
-inline const ::gqtor::Ldpc &code_geom() { static const ::gqtor::Ldpc c = [] { ::gqtor::Ldpc l; l.n = kCodeBits; l.k = kInfoBits; return l; }(); return c; }
+inline ::gqtor::Ldpc code_geom(int frame_bytes = kFrameBytes) { ::gqtor::Ldpc l; l.k = 8 * frame_bytes; l.n = 4 * l.k; return l; }
+inline int text_frame_bytes(const std::string &text) { return text.size() == size_t(kChars2) ? kFrameBytes2 : text.size() == size_t(kChars3) ? kFrameBytes3 : kFrameBytes; }
 inline double group_lo_hz(const Params &p) { const ::gqtor::Mfsk f = phy(p); return double(f.b0() + f.hop(0)) * f.spacing(); }
 inline double group_centre_hz(const Params &p) { const ::gqtor::Mfsk f = phy(p); return group_lo_hz(p) + 7.5 * f.spacing(); }
-inline long frame_len(const Params &p) { const ::gqtor::Mfsk f = phy(p); return long(f.block_len(kCodeBits)); }
+inline long frame_len(const Params &p, int frame_bytes = kFrameBytes) { const ::gqtor::Mfsk f = phy(p); return long(f.block_len(32 * frame_bytes)); }
+inline long frame_len_max(const Params &p) { long m = 0; for (int b : frame_sizes()) m = std::max(m, frame_len(p, b)); return m; }
 
 // The tones of a frame (one per symbol, 0..15; sync symbols included).
 inline std::vector<int> frame_tones(const std::string &text, const Params &p)
 {
 	const ::gqtor::Mfsk f = phy(p);
-	return f.tones(f.nb_encode_bits(code_geom(), text_bits(text)));
+	return f.tones(f.nb_encode_bits(code_geom(text_frame_bytes(text)), text_bits(text)));
 }
 // Phase-continuous 16-FSK with MF1's raised-cosine frequency glide in each symbol's guard (Mfsk::encode), unit
 // amplitude; foff: shifts every tone (the receiver's model of a found frame). ph: the starting phase.
@@ -481,25 +552,31 @@ inline void measure(const float *y, long ny, const Params &p, const std::vector<
 
 // Every sounding in y[0, ny): the acquisition's K best starts (Mfsk::acquire, from the frame's own sync tones), each
 // decoded (timing and offset refined, Mfsk::decode), checked (code, CRC, fields) and measured.
-inline std::vector<Heard> scan(const float *y, long ny, const Params &p, int K = 3, double min_score = 1.0)
+inline std::vector<Heard> scan(const float *y, long ny, const Params &p, int K = 3, double min_score = 1.0, int only_fb = 0, bool with_signed = false)
 {
 	std::vector<Heard> out;
 	const ::gqtor::Mfsk f = phy(p);
-	const ::gqtor::Ldpc &code = code_geom();
-	if (ny < f.block_len(code.n)) return out;
-	const auto gr = f.grid(y, ny, 0, f.fmax);
-	const auto cs = f.acquire(code.n, gr, K);
-	for (const auto &c : cs) {
-		if (c.score < min_score) continue;
-		bool near = false; for (const auto &h : out) if (std::labs(h.start - c.start) < f.block_len(code.n) / 2) near = true;
-		if (near) continue;
-		const auto o = f.decode(code, y, ny, c.start, f.acq_step() + 2, c.foff, f.spacing() / 4 * 1.5, nullptr, false);
-		if (!o.ok) continue;
-		Heard h;
-		if (!bits_text(o.info, h.text) || !parse_text(h.text, h.f)) continue;
-		h.sync = o.sync; h.iters = o.iters;
-		measure(y, ny, p, frame_tones(h.text, p), o.start, o.foff, h);
-		out.push_back(h);
+	bool have_grid = false;
+	decltype(f.grid(y, ny, 0, f.fmax)) gr;
+	// every frame size on the air (frame_sizes()): each its own code length, sync pattern and acquisition
+	for (int fb : rx_sizes(with_signed || only_fb == kFrameBytes3)) {
+		if (only_fb && fb != only_fb) continue;
+		const ::gqtor::Ldpc code = code_geom(fb);
+		if (ny < f.block_len(code.n)) continue;
+		if (!have_grid) { gr = f.grid(y, ny, 0, f.fmax); have_grid = true; }
+		const auto cs = f.acquire(code.n, gr, K);
+		for (const auto &c : cs) {
+			if (c.score < min_score) continue;
+			bool near = false; for (const auto &h : out) if (std::labs(h.start - c.start) < f.block_len(code.n) / 2) near = true;
+			if (near) continue;
+			const auto o = f.decode(code, y, ny, c.start, f.acq_step() + 2, c.foff, f.spacing() / 4 * 1.5, nullptr, false);
+			if (!o.ok) continue;
+			Heard h;
+			if (!bits_text(o.info, h.text) || !parse_text(h.text, h.f) || text_frame_bytes(h.text) != fb) continue;
+			h.sync = o.sync; h.iters = o.iters;
+			measure(y, ny, p, frame_tones(h.text, p), o.start, o.foff, h);
+			out.push_back(h);
+		}
 	}
 	return out;
 }
@@ -511,9 +588,9 @@ inline std::string describe(const Heard &h)
 	if (h.doppler_hz < 0) std::snprintf(fd, sizeof fd, "n/a"); else if (h.doppler_hz >= 99) std::snprintf(fd, sizeof fd, ">2.9 Hz"); else std::snprintf(fd, sizeof fd, "%.2f Hz", h.doppler_hz);
 	if (h.s4 < 0) std::snprintf(s4, sizeof s4, "n/a"); else std::snprintf(s4, sizeof s4, "%.2f", h.s4);
 	if (h.delay_ms < 0) std::snprintf(dl, sizeof dl, "n/a"); else std::snprintf(dl, sizeof dl, "%.1f ms", h.delay_ms);
-	std::snprintf(b, sizeof b, "SOUND %s%s%s%s%s at %02d%02dZ: S/N %.1f dB, offset %+.1f Hz, drift %+.2f Hz/min, fading %s, S4 %s, delay %s, %d iterations",
-	              h.f.call.c_str(), h.f.grid.empty() ? "" : " ", h.f.grid.c_str(), h.f.chan.empty() ? "" : " ch ", h.f.chan.c_str(), h.f.hh, h.f.mm,
-	              h.snr_db, h.foff_hz, h.drift_hz_min, fd, s4, dl, h.iters);
+	std::snprintf(b, sizeof b, "SOUND %s%s%s%s%s at %02d%02dZ: S/N %.1f dB, offset %+.1f Hz, drift %+.2f Hz/min, fading %s, S4 %s, delay %s, %d iterations%s",
+	              h.f.call.c_str(), (h.f.grid.empty() && h.f.lat.empty()) ? "" : " ", (h.f.version == 2 ? h.f.lat + "," + h.f.lon : h.f.grid).c_str(), h.f.chan.empty() ? "" : " ch ", h.f.chan.c_str(), h.f.hh, h.f.mm,
+	              h.snr_db, h.foff_hz, h.drift_hz_min, fd, s4, dl, h.iters, h.f.version == 3 ? ", signed" : "");
 	return b;
 }
 

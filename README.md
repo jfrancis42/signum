@@ -201,7 +201,21 @@ radio](docs/md/radio-other.md).
 - **Soundings** (`SOUND`, `SOUNDRx 1`): a narrow (150 Hz), publicly
   documented, plain-ASCII sounding with a CW ID, for the coming ALE work;
   other stations' soundings are decoded with the path's S/N, offset and
-  fading ([soundings](docs/md/sounding.md)).
+  fading. Optionally signed (an 8-byte tag, keys exchanged by sync and
+  rotated by themselves, nothing hidden) ([soundings](docs/md/sounding.md)).
+- **Scheduler and channel chart**: move the radio through a UTC timetable
+  of frequencies (rigctld), with an optional tune, a sounding, listening
+  for soundings, or a sync with a named station at each step. Schedules
+  are shared through file sync and adopted by hand. Built-in U.S. rule
+  checks refuse what Part 97 does not allow (unattended operation only
+  inside the 97.221(b) segments). Every sounding heard and every link's
+  S/N goes into a channel chart by station, channel and UTC hour
+  ([scheduler](docs/md/schedule.md)).
+- **Positions and an offline map**: this station's position from GPS or
+  set by hand, sent in soundings at the precision you choose (none,
+  locator, or lat/lon to 2-5 decimals); other stations' positions as
+  sent or typed in, with a label; a line map (no internet needed) of the
+  stations by how well they are heard ([positions](docs/md/position.md)).
 - **File sync between two Signums** — a built-in
   folder-synchronisation application (a store-and-forward,
   Dropbox-style sync) that mirrors files across the HF link, resuming

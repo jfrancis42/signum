@@ -26,6 +26,7 @@
 #include "monitor_thread.hpp"
 #include "cpu_health.hpp"
 #include "json_mini.hpp"
+#include "position_service.hpp"
 #include "ic7300_power.hpp"
 
 #include <atomic>
@@ -88,7 +89,7 @@ public:
 	// standby (no call, no link, no tuning tone) and passes it here (Hz; -1: no rig control, 0: not known).
 	bool rig_standby() { return !st().link_up() && !st().setting_up() && !sh_.tune.keyed(); }
 	void rig_freq(double hz) { panel_.rig_hz = hz; }
-	double rig_hz() const { return panel_.rig_hz; }   // the panel's current frequency (0 if unknown)
+	double rig_hz() const override { return panel_.rig_hz; }   // the panel's current frequency (0 if unknown)
 	void gps_color(const std::string &c) { panel_.gps = c; }   // the GPS status lamp (--gps), from gpsd
 	// Log lines (the modem's, the hosts'): to stdout (the program) and the front ends.
 	std::function<void(const std::string &)> log_out;
@@ -185,6 +186,30 @@ public:
 	bool quiet() const override { return stn_.quiet() && !sh_.tune.active(); }
 	std::function<void(bool)> on_hold_ptt;                 // the program: hold the PTT unkeyed
 	void hold_ptt(bool h) override { if (on_hold_ptt) on_hold_ptt(h); }
+
+	// ---- the scheduler's hooks (src/sched/, docs/md/schedule.md) ----
+	std::string tune_now(int secs) override;
+	std::string cw_id() override;
+	std::string sound_now(const std::string &chan) override { return st().sound_send(chan); }
+	bool sound_rx() const override { return stn_.st().sound_rx(); }
+	void set_sound_rx(bool on) override { st().set_sound_rx(on); }
+	void set_sound_signer(std::function<std::string(const std::string &, int64_t)> f) override { st().set_sound_signer(std::move(f)); }
+	void set_sound_rx_signed(bool on) override { st().set_sound_rx_signed(on); }
+	std::string rig_endpoint_spec;                         // the program: the rigctld the frequency is set through
+	std::string rig_endpoint() const override { return rig_endpoint_spec; }
+	std::function<bool(const std::string &, int)> rig_hold_fn;   // the program: RigHold::override (false: no hold runs)
+	bool rig_hold_override(const std::string &mode, int power) override { return rig_hold_fn && rig_hold_fn(mode, power); }
+	bool answering() const override { return answer_calls_; }
+	double sound_hz() const override { return stn_.st().sound_hz(); }
+	void tune_params(int &hz, int &method) const override { hz = sh_.tune.hz; method = sh_.tune.method; }
+	std::function<void(const std::string &, const std::vector<std::string> &)> notify_fn;   // the program: --on-event and --mqtt
+	void notify(const std::string &e, const std::vector<std::string> &a) override { if (notify_fn) notify_fn(e, a); }
+	void set_sched_cmd(std::function<std::string(const std::string &)> f) override { sh_.sched_cmd = std::move(f); }
+	// ---- this station's position (src/util/position_service.hpp) ----
+	PositionService &position() { return pos_; }
+	double mono_s = 0;                                     // the program's monotonic clock (s), for the GPS fix's age
+	std::string position_json() const override { return pos_.json(mono_s); }
+	std::string position_set(const std::string &key, const std::string &value) override;
 
 private:
 	// ---- ICPower W: the IC-7300's RF POWER for a wanted P2/P3 peak (src/radio/ic7300_power.hpp, the model only) ----
@@ -301,6 +326,9 @@ private:
 	std::function<void(const std::string &, const std::string &)> on_monitor_;
 	std::vector<std::function<void(const std::string &, const std::vector<std::string> &)>> on_sounding_;
 	std::function<void(const int16_t *, const int16_t *, size_t)> on_audio_;
+	PositionService pos_;
+	std::string pos_sent_;                          // what the soundings carry now (a change: the "position" event)
+	void position_service();                        // every second: our position into the soundings
 };
 
 }  // namespace signum

@@ -100,7 +100,7 @@ public:
 			gap_ = long(std::lround(kGapS * fs_));
 			ph_ = WAIT_RADIO;
 			radio->start(secs);
-			notes_.push_back("tune: radio (" + (why.empty() ? std::string("asking rigctld whether the rig supports TUNE") : why) + "), up to " + std::to_string(secs) + " s before calling " + call_ +
+			notes_.push_back("tune: radio (" + (why.empty() ? std::string("asking rigctld whether the rig supports TUNE") : why) + "), up to " + std::to_string(secs) + " s " + for_call() +
 			                 ": the radio transmits at its own RF POWER, this station does not key");
 			return;
 		}
@@ -113,7 +113,7 @@ public:
 		if (ph_ != WAIT_RADIO || !radio) return;
 		std::string t;
 		const int r = radio->poll(t);
-		if (r == 1) { notes_.push_back("tune: radio tune over (" + t + "): calling " + call_ + " in " + "0.3 s"); ph_ = GAP; i_ = 0; }
+		if (r == 1) { notes_.push_back("tune: radio tune over (" + t + ")" + (call_.empty() ? std::string() : ": calling " + call_ + " in 0.3 s")); ph_ = GAP; i_ = 0; }
 		else if (r == 2) { notes_.push_back(method == RADIO ? "tune: radio requested but not possible (" + t + "); using the tone" : "tune: tone (" + t + ")"); begin_tone(); }
 	}
 	// One sample (the tone, or silence in the gap); 0 when idle.
@@ -139,7 +139,8 @@ public:
 		if (phi_ > 2.0 * M_PI) phi_ -= 2.0 * M_PI;
 		if (++i_ >= n_ && abort_i_ < 0) {
 			char b[96];
-			std::snprintf(b, sizeof b, "tuning tone ended after %.2f s: unkeyed, calling %s in %.1f s", double(n_) / fs_, call_.c_str(), kGapS);
+			if (call_.empty()) std::snprintf(b, sizeof b, "tuning tone ended after %.2f s: unkeyed", double(n_) / fs_);
+			else std::snprintf(b, sizeof b, "tuning tone ended after %.2f s: unkeyed, calling %s in %.1f s", double(n_) / fs_, call_.c_str(), kGapS);
 			notes_.push_back(b);
 			ph_ = GAP; i_ = 0;
 		}
@@ -187,7 +188,7 @@ private:
 		dphi_ = 2.0 * M_PI * double(hz) / fs_;
 		phi_ = 0; i_ = 0; abort_i_ = -1; abort_env_ = 0; ready_ = false;
 		ph_ = n_ > 0 ? TONE : GAP;
-		notes_.push_back("tuning tone " + std::to_string(hz) + " Hz, " + db_text() + ", " + std::to_string(secs) + " s before calling " + call_ + ": keyed");
+		notes_.push_back("tuning tone " + std::to_string(hz) + " Hz, " + db_text() + ", " + std::to_string(secs) + " s " + for_call() + ": keyed");
 	}
 	double env_at(long i) const
 	{
@@ -197,6 +198,7 @@ private:
 		return 1.0;
 	}
 	void end_tone() { ph_ = IDLE; i_ = 0; abort_i_ = -1; }
+	std::string for_call() const { return call_.empty() ? std::string("(a scheduled tune: no call after it)") : "before calling " + call_; }
 	Phase ph_ = IDLE;
 	std::string call_;
 	std::deque<std::string> notes_;

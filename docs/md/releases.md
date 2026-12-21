@@ -3,7 +3,7 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## 2.10.0 (2026-12-20)
+## Unreleased
 
 ### Added
 
@@ -26,6 +26,36 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   WebP, upright, with every piece of metadata (GPS position included) removed; the original stays held, never
   changed. Folder policy `auto` makes them by itself. Optional at build time (libjpeg; libpng, libwebp, libheif
   when found); the released packages are built without it. Details: sync.md "Radio copies of photos".
+- **Scheduler, channel chart, positions and map** ([schedule.md](schedule.md), [position.md](position.md)). A
+  schedule is a UTC timetable (daily, weekdays, one date, every N minutes in a window) of frequencies in kHz, each
+  entry with an optional mode/filter/power hold and tune, and an action: `qsy`, `sound`, `listen` (SOUNDRx on) or
+  `sync` with a named station (on its own frequency, then back, or on the current scheduled one). Frequencies change
+  through rigctld (`--sched-rig`, else `--rig-freq`/`--ptt rig:`/`--own-rigctld`), read back to confirm. Nothing
+  runs during a link, a call, a transmission or a sync: an entry waits up to its grace, then is skipped, and the log
+  says which. U.S. rule checks by default (`--rules us`): 97.305(c) data segments, 97.303(h) 60 m, 97.221(b)
+  automatic control (unattended entries only inside its segments; no unattended tune), unattended soundings at most
+  one per channel per 15 minutes, 97.221(c) warning; attended entries transmit only while the operator's presence is
+  confirmed (I am here, `SCHED PRESENT`). Schedules travel through file sync (`.signum/schedule/`), are listed with
+  their rule check and adopted by hand (or from a trusted peer). The channel chart records every sounding heard and
+  every link's mean S/N by station, kHz, channel and UTC hour, and gossips through sync (`.signum/lqa/`). This
+  station's position (`--position`, `--gps`) goes into soundings at `--position-precision` (default `grid4`);
+  lat/lon needs the new **sounding frame version 2** (41 bytes, 45.9 s instead of 32.0 s; version 1 unchanged and
+  still decoded). Other stations' positions as sent or typed in (with a label). The GUI's **Schedule** tab and
+  **Soundings** tab (an offline Natural Earth line map with Maidenhead grid, stations coloured by how they are
+  heard, the station list, the chart by hour); WebSocket `sched_*`, `lqa_get`, `station_*`, `position_set`; the
+  `SCHED` console command; `schedule`, `position` and `station` events for `--on-event` and `--mqtt`. The model is
+  transport-neutral: entries and chart cells carry a `transport` (only `signum-hf` runs so far; VARA FM, AX.25,
+  robust packet and TCP names are reserved), and a scheduled sync names the station, not the link.
+
+- **Signed soundings** (`--sound-sign on`, off by default; [sounding.md](sounding.md#signed-soundings)). TESLA-style
+  delayed key disclosure: an 8-byte tag per sounding (frame version 3, 37 bytes, 41.6 s), keys from a per-station
+  one-way chain published in the clear by sync 15 minutes after use, new chains every 7 days linked from the old,
+  the first taken on first use (fingerprint shown). Verdicts verified / pending / failed / late / unknown / unsigned
+  in the API, the Soundings tab's list, map and key table, and the `signed` event. Nothing negotiated on the air.
+
+## 2.10.0 (2026-12-20)
+
+### Added
 
 - **GQTor: protograph LDPC codes (`GQTOR_PROTO`, ON by default), and `GQTOR_LONGCW` measured.** Each level's code alone sits
   0.8-1.6 dB from the finite-length bound (rate 1/4, SL5 and every CALL/ANSWER, the worst at 1.58 dB). New

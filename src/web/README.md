@@ -107,6 +107,7 @@ points U+0000-U+00FF to one byte each; send text the same way).
 | `rxaudio_info` | `id`, `on`, `codec` (`opus`), `rate` (48000), `channels` (1), `frame_ms` (20); `error` when no Opus encoder is available | per `rxaudio` (and once more when listening starts); the audio itself follows as binary frames, one Opus packet each |
 | `chat` | `event` (`state`, `conversations`, `history` with `peer`), `data` | the native chat: after `chat_state`, `chat_list`, `chat_history`, and whenever it changes ([chat](../../docs/md/chat.md)) |
 | `sync` | `event` (`state`, `folders`), `data` | file sync: after `sync_state`, `sync_list`, and whenever it changes ([sync](../../docs/md/sync.md)) |
+| `sched` | `event`, `data` | the scheduler, the channel chart, the stations (see "Schedule" below) |
 | `links` | `id`, `kept` (true), `links`: [{id, start, end (unix s), open, call, role, modem, plevel, level_max, level_last, rx_bytes, tx_bytes}] | per `links`: this run's links, newest first (not kept across runs) |
 | `about` | `id`, `version`, `built` | per `about` |
 | `link_status` | `id`, `link` (see the request) | per `link_status` |
@@ -138,6 +139,7 @@ points U+0000-U+00FF to one byte each; send text the same way).
 | `rxaudio` | `on` (default true) | starts or stops the received audio (Opus, 48 kHz mono, 20 ms packets in binary frames) for this client |
 | `chat_state`, `chat_list`, `chat_history` (`peer`, `limit` 500), `chat_send` (`peer`, `text`), `chat_call` (`peer`), `chat_listen` (`on`), `chat_hangup` | | the native chat (the Chat tab; [chat](../../docs/md/chat.md)) |
 | `sync_state`, `sync_list`, `sync_call` (`peer`), `sync_listen` (`on`), `sync_stop` | | file sync (the Sync tab; [sync](../../docs/md/sync.md)) |
+| `sched_*`, `lqa_get`, `station_*`, `position_set`, `keys_*` | | the scheduler, the chart, the stations (see "Schedule" below; a schedule is named by `sched`, never `id`, which is the request's) |
 | `auth` | `user`, `pass` | logs in (`--ws-auth`) |
 | `ping` | | `pong` |
 | `about` | | the `about` message |
@@ -157,6 +159,45 @@ points U+0000-U+00FF to one byte each; send text the same way).
 → {"type":"disconnect","id":4}
 ← {"type":"link","up":false,"call":"N0BBB"}
 ```
+
+## Schedule
+
+The scheduler, the channel chart and the stations' positions ([schedule](../../docs/md/schedule.md),
+[positions](../../docs/md/position.md)); the GUI's Schedule and Soundings tabs. Answers come as `result` (ok,
+text) and as `{"type":"sched","event":...,"data":...}` messages, which also go to every client subscribed to the
+`sched` stream when they change.
+
+| Request | Fields | Answer / does |
+|---|---|---|
+| `sched_state` | | `state` {`on`, `active`, `rules`, `rig`, `present_until` (unix s, 0 none), `presence_min`, `mycall`, `scheduled_khz`, `radio_khz`, `next` {`entry`, `action`, `t`, `khz`} or null, `running` {`entry`, `action`, `phase`, `by_hand`} or null, `waiting`} and `list` |
+| `sched_list` | | `list` {`mine`: [{`id`, `name`, `owner`, `rev`, `active`, `findings`, `schedule`}], `received`: [{`peer`, `id`, `rev`, `have_rev`, `entries`, `trusted`, `findings`, `schedule`}], `trust`} |
+| `sched_get` | `sched` (the schedule id, `OWNER-name`) | `schedule` {`id`, `text` (the file), `findings`} |
+| `sched_check` | `text` | `check` {`findings`}: the rule check without saving |
+| `sched_put` | `text` (a `signum-schedule` file) | saves it (rev raised past the one held); refused if it is the active one and fails the check |
+| `sched_import` | `text` | saves a file as it is (not active; an older rev than held is refused) |
+| `sched_delete`, `sched_activate` | `sched` (`-` = no active schedule) | `sched_activate` is refused with every error's rule when the check fails |
+| `sched_on` | `on` | the scheduler on or off |
+| `sched_present`, `sched_absent` | | confirm (for `--sched-presence` minutes) or withdraw the operator's presence |
+| `sched_enable` | `sched`, `entry`, `on` | one entry in use or not |
+| `sched_run`, `sched_cancel` | `entry` | run an entry of the active schedule now (the operator's act), or stop the one running |
+| `sched_export` | `sched`, `peer` | writes it to that peer's sync folder (`.signum/schedule/`) |
+| `sched_download` | `sched` | `download` {`name`, `text`} |
+| `sched_received` | | looks at the sync folders again; `list` |
+| `sched_adopt` | `peer`, `sched` | adopts a received schedule (rule-checked) and makes it active |
+| `sched_trust` | `peer` (or `PEER/name`), `on` | adopt that peer's own newer revisions after each sync |
+| `sched_history` | | `history`: the last 200 `run` records |
+| `lqa_get` | `station` (default: ours) | `lqa` {`station`, `stations` (charts held), `chart` (a `signum-lqa` file)} |
+| `station_list` | | `stations` {`mycall`, `own`, `prefer_sent`, `stations`, `sig` {CALL: {`v` (verdict), `t`}}} ([positions](../../docs/md/position.md#api)) |
+| `keys_get` | | `keys` {`sign`, `own` [{`id`, `start`, `end`, `fingerprint`}], `peers` [{`call`, `first_on_trust`, `chains` [{`id`, `start`, `fingerprint`, `disclosed_to`}]}], `pending`} ([signed soundings](../../docs/md/sounding.md#signed-soundings)) |
+| `keys_sign` | `on` | sign our soundings or not (this run) |
+| `keys_forget` | `call` | drop a station's keys: its next key file is taken on first use again |
+| `station_set` | `call`, `at` (LAT,LON or a locator, "" none), `label` | a position and label typed in for a station |
+| `station_prefer` | `sent` | whether a station's sent position wins over the typed one |
+| `position_set` | `key` (`precision` or `fixed`), `value` | this station's sent precision or fixed position (and the settings file) |
+
+Unprompted: `run` {`t`, `entry`, `action`, `khz`, `result` (`ok`, `waiting`, `skipped`, `missed`, `failed`,
+`refused`, `cancelled`), `text`} for each entry; `heard` {`call`, `khz`} for a sounding put in the chart; `state`
+and `stations` when they change.
 
 ## Encryption
 

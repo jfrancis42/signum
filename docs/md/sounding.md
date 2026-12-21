@@ -128,11 +128,11 @@ significant bit first.
 | 2-25 | 24 | the payload: any bytes at this layer; its meaning is set by the type and version |
 | 26-27 | 2 | CRC-16 (below) of bytes 0-25, high byte first |
 
-A receiver acts only on the types and versions it knows; this version knows
-SOUND version 1 and ignores every other frame. A new frame type or version can
-be added later without changing the waveform. Any such type for authenticated
-or encrypted content would be for non-amateur builds only: in amateur use only
-the plain-text SOUND is ever sent.
+A receiver acts only on the types and versions it knows; this release knows
+SOUND versions 1, 2 and 3 (below) and ignores every other frame. A new frame type or version can
+be added later without changing the waveform. A signed SOUND (version 3, "Signed
+soundings" below) adds a tag and hides nothing; a type for encrypted content
+would be for non-amateur builds only.
 
 **SOUND (type `S`, version 1):** the payload is 24 printable ASCII characters:
 
@@ -150,6 +150,120 @@ and API show a SOUND as its type letter and payload: `SN0GQ-12   DM79LJ40A 1405`
 A receiver accepts a SOUND only if the code converged, the CRC matches, the
 type and version are S and 1, and every field is well formed (a real call sign,
 a real locator, a valid time). A false decode has to pass all of them.
+
+### Version 2: latitude and longitude
+
+A station that sends its position as decimal latitude and longitude
+(`--position-precision ll2`..`ll5`, [positions](position.md)) sends **SOUND
+version 2**. Its frame is 41 bytes (type, version, a 37-byte payload, the
+CRC), coded the same way at its own length: 328 information bits, a rate-1/4
+code of 1312 coded bits (`Mfsk::nb_code(1312, 328)`), 328 data symbols plus
+the same 16 sync symbols spread over 344 (`floor(i * 344 / 16)`). The CRC
+covers bytes 0-38 and is XORed with 0x5D0D as in version 1.
+
+| Bytes | Length | Field |
+|---|---|---|
+| 2-11 | 10 | call sign, as version 1 |
+| 12-15 | 4 | channel id, as version 1 |
+| 16-19 | 4 | UTC time, `HHMM` |
+| 20-28 | 9 | latitude, decimal degrees, sign always given, 2-5 decimals, left-aligned, space-padded: `+39.53   ` |
+| 29-38 | 10 | longitude, the same: `-104.77   ` |
+
+Example: `SN0GQ-12   40A 1405+39.53   -104.77   ` (as the log and API show it).
+There is no locator in version 2: a station that sends a locator (`grid4`,
+`grid6`, the default) sends version 1.
+
+**Airtime** (measured, `tests/sounding_test.cpp`): the frame 45.87 s
+instead of 32.00 s (+13.87 s, 43 %); the whole transmission with the 20 wpm
+CW ID 49.5 s instead of 35.6 s. Occupied bandwidth is the same (the same
+tones).
+
+**Receiving:** every look tries both frame lengths, so a version 1 receiver
+of this release decodes both; an older Signum ignores version 2 (its CRC and
+length do not match). The look window grows from a frame and a quarter of the
+short frame to the long frame plus a quarter of the short one (54.4 s of
+audio, inside the 54.6 s ring). Decoded at -12 dB and +60 Hz in the unit test;
+its thresholds have not been swept separately (a longer code at the same rate:
+expected no worse than version 1's).
+
+**CPU** (build VM, one core, noise only): a look with both lengths takes
+4.7 s every 8 s, against 1.6 s for the version-1-only look before, so
+`SOUNDRx` now costs about 58 % of a core instead of 20 %. Nearly all of it is
+spent decoding the acquisition's three best candidates of each length, which on
+plain noise all pass the score threshold (scores ~2 against a threshold of 1):
+a tighter candidate threshold could cut most of it, but it has to be measured
+against the decode thresholds first and is not done yet. `SOUNDRx` stays off
+by default.
+
+## Signed soundings
+
+Off by default (`--sound-sign on`, or the Soundings tab). A signed sounding
+proves it came from the station whose call it carries; it hides nothing. The
+text stays readable and the tag obscures nothing of its meaning, which is why
+it is offered on amateur frequencies (a reading of 97.113(a)(4), not a ruling).
+
+**The choice: delayed key disclosure (TESLA), not a shared key.** A key sent
+in the clear and shared by everyone who verifies authenticates nothing:
+anyone holding it can sign. Encrypting it in transit is not allowed on amateur
+frequencies. Public-key signatures (Ed25519) would do, but a signature is 64
+bytes: a sounding three times as long. TESLA gives an 8-byte tag with keys
+that can be sent in the clear:
+
+- Each station makes a **chain** of 768 keys, one per 15-minute UTC interval
+  (8 days): a random secret K(767), and K(i-1) = SHA-256(K(i)). K(0), the
+  **anchor**, commits to all of them.
+- A sounding in interval i carries the chain id and an 8-byte tag,
+  HMAC-SHA256 under a key derived from K(i), over the version-1 text and the id.
+- K(i) is published only after interval i **and 15 minutes more** are over,
+  in the station's key file, which goes to its peers by sync (in the clear,
+  `.signum/keys/<CALL>.json`).
+- A receiver keeps the sounding as **pending** until the key arrives, checks
+  the key against the anchor (hashing it down i times), then the tag. A
+  sounding received after its key could be public proves nothing and is
+  **late**. Nothing is negotiated on the air.
+- **Rotation**: a new chain every 7 days, each lasting 8 (a day of overlap).
+  The key file carries a **link**: the new anchor, tagged under a key of the
+  old chain that is not yet disclosed. A receiver takes the new chain once
+  that key arrives and the link checks. Old chains drop out after they end.
+- **The first anchor** of a station is taken on first use, as SSH does. Its
+  fingerprint (16 hex digits) is in the Soundings tab to compare by voice or
+  text; `keys_forget` drops a station's keys after a genuine reset.
+
+Replay protection comes from the time: the tag is bound to the interval of
+the sounding's own UTC `HHMM`, and a copy heard after the key's disclosure is
+late. The receiver's clock has to be right to within a few minutes (it is
+also needed for the schedule).
+
+Known limits, accepted by the owner: the keys are static between rotations and
+distributed automatically; anyone who gets a station's secret file
+(`~/.local/state/signum/keys/secret.json`, mode 0600) can sign as it until the
+chain ends. Verification needs the key file to arrive by sync, so a station
+never synced with shows `unknown`, and a sounding is `verified` only after the
+next sync that carries its key (15 minutes or more later).
+
+**Verdicts** (API, GUI list and map, `--on-event` `signed`): `verified`,
+`pending` (the key has not come yet), `failed` (wrong tag, or a key that does
+not hash to the anchor), `late`, `unknown` (no keys for that station),
+`unsigned` (a station that has keys sent an unsigned sounding).
+
+**Frame: SOUND version 3** = version 1 plus a 9-byte trailer (key id, tag):
+37 bytes, any byte values (8-bit clean). Measured airtime 41.6 s against 32.0 s
+for version 1. A signed sounding carries a 6-character locator (a station set
+to send latitude and longitude sends the locator of that position when
+signing; version 2 plus a trailer would not fit the receive window). A
+receiver looks for version 3 only while it holds some station's keys, so
+the extra decoding costs nothing until then. The other side of that: **a station that holds
+no keys at all does not decode signed soundings**; sync with the signing
+station first. (Looking for all three frame sizes always would cost about
+half a core more on SOUNDRx; see CPU above. A tighter candidate threshold
+would remove most of it, at a cost in sensitivity not yet measured.) Keys go
+with the sync after the one that made the station's folder; a scheduled sync
+carries them at once.
+
+**Commercial builds** (`--enable-encryption`, `--rules none`): the frame
+layer leaves room for a symmetric net key (one shared key per net, sent over
+encrypted sync and rotated the same way) and for an encrypted payload as a new
+frame type that amateur builds never send. Neither is built yet.
 
 ## Measurements
 

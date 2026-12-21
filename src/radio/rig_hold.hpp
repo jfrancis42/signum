@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -77,6 +78,18 @@ public:
 		if (th_.joinable()) th_.join();
 	}
 	void standby(bool on) { standby_ = on; }
+	// The scheduler's hold for the frequency it moved to (docs/md/schedule.md): MODE[:PASSBAND] and RF POWER % in place
+	// of the options' while set ("" / 0 = the option's). false: no hold runs (the caller sets them itself).
+	bool override_hold(const std::string &mode, int power_pct)
+	{
+		if (!run_) return false;
+		std::lock_guard<std::mutex> g(ov_m_);
+		ov_mode_.clear(); ov_pb_ = 0;
+		if (!mode.empty()) { RigHold t; if (t.set_mode(mode)) { ov_mode_ = t.mode_; ov_pb_ = t.passband_; } }
+		ov_power_ = power_pct > 0 && power_pct <= 100 ? power_pct / 100.0 : 0;
+		ov_changed_ = true;
+		return true;
+	}
 
 private:
 	std::string host_, mode_;
@@ -84,6 +97,11 @@ private:
 	double power_ = 0;
 	std::atomic<bool> run_{false}, standby_{false};
 	std::thread th_;
+	std::mutex ov_m_;
+	std::string ov_mode_;
+	int ov_pb_ = 0;
+	double ov_power_ = 0;
+	bool ov_changed_ = false;
 	int fd_ = -1;
 	std::string buf_;
 
@@ -116,6 +134,14 @@ private:
 	}
 	void check(double hz)
 	{
+		std::string mode_ = this->mode_;               // the scheduler's hold, else the options'
+		int passband_ = this->passband_;
+		double power_ = this->power_;
+		{
+			std::lock_guard<std::mutex> g(ov_m_);
+			if (!ov_mode_.empty()) { mode_ = ov_mode_; passband_ = ov_pb_; }
+			if (ov_power_ > 0) power_ = ov_power_;
+		}
 		char khz[32];
 		std::snprintf(khz, sizeof khz, "%.1f kHz", hz / 1000.0);
 		if (!mode_.empty()) {
@@ -165,7 +191,9 @@ private:
 			const auto f = ask("f", 1);
 			if (f.size() != 1 || f[0].empty() || f[0].find_first_not_of("0123456789") != std::string::npos) continue;
 			const double hz = std::atof(f[0].c_str());
-			if (hz != last_hz || t - last_check >= 30.0) {
+			bool ovc = false;
+			{ std::lock_guard<std::mutex> g(ov_m_); ovc = ov_changed_; ov_changed_ = false; }
+			if (hz != last_hz || ovc || t - last_check >= 30.0) {
 				last_hz = hz; last_check = t;
 				check(hz);
 			}

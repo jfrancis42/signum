@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace signum {
 
@@ -121,6 +122,40 @@ public:
 	// While held, the PTT never keys (a call answered meanwhile goes unanswered): the radio's settings are
 	// being changed.
 	virtual void hold_ptt(bool) {}
+
+	// ---- the scheduler's hooks (src/sched/, docs/md/schedule.md) -------------------------------------------
+	// A tune now, with no call after it (TUnetone's method, `secs` seconds): "" when started, else why not.
+	virtual std::string tune_now(int /*secs*/) { return "not available"; }
+	// The CW ID alone now (after a tune with no transmission of ours after it, 97.119): "" when queued, else why not.
+	virtual std::string cw_id() { return "not available"; }
+	// One sounding now on channel `chan` ("" = SOUNDChan): "" when queued, else why not (SOUND's own checks).
+	virtual std::string sound_now(const std::string & /*chan*/) { return "not available"; }
+	virtual bool sound_rx() const { return false; }           // SOUNDRx
+	virtual void set_sound_rx(bool) {}
+	// Signed soundings (docs/md/sounding.md "Signed soundings"): the signer gives a sounding's 9-byte trailer for
+	// (its version-1 text, its unix time), "" = unsigned; with_signed: receivers also look for signed soundings.
+	virtual void set_sound_signer(std::function<std::string(const std::string &, int64_t)>) {}
+	virtual void set_sound_rx_signed(bool) {}
+	// The radio's frequency as the core polls it (--ptt rig: / --rig-freq), Hz; 0 = not polled or unknown.
+	virtual double rig_hz() const { return 0; }
+	// The rigctld the radio's frequency is set through ("HOST:PORT"; "" = none known).
+	virtual std::string rig_endpoint() const { return ""; }
+	// A mode / RF POWER hold for the frequency the scheduler moves to (--rig-mode/--rig-power's machinery). true: a
+	// hold runs and applies them (in standby); false: none runs (the caller sets them itself). Empty / 0 = the
+	// hold's own (or none).
+	virtual bool rig_hold_override(const std::string & /*mode*/, int /*power_pct*/) { return false; }
+	virtual bool answering() const { return true; }          // the station answers calls
+	virtual double sound_hz() const { return 1500; }         // SOUNDHz
+	virtual void tune_params(int &hz, int &method) const { hz = 1500; method = 0; }   // TUnetone's tone and method (0 auto, 1 tone, 2 radio)
+	// An event for --on-event and --mqtt (as the core's own: "schedule", "position", ...).
+	virtual void notify(const std::string & /*event*/, const std::vector<std::string> & /*args*/) {}
+	// The console's SCHED command (answered by the scheduler, which lives in the front end).
+	virtual void set_sched_cmd(std::function<std::string(const std::string &)>) {}
+	// ---- this station's position (docs/md/position.md) ----
+	// {"have":bool,"lat","lon","source":"gps|fixed|grid|none","fix":"...","precision":"grid4",...,"sent":{...}}
+	virtual std::string position_json() const { return "{\"have\":false}"; }
+	// Set "precision" (none/grid4/grid6/ll2/ll3/ll4/ll5) or "fixed" (LAT,LON or a locator; "" clears): "" or why not.
+	virtual std::string position_set(const std::string & /*key*/, const std::string & /*value*/) { return "not available"; }
 
 	// ---- encryption (src/crypto/, docs/md/encryption.md); absent unless built with encryption -------------
 	// false: built without ./configure --enable-encryption (SIGNUM_NO_CRYPTO): no encryption code, options or

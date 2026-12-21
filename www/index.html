@@ -404,6 +404,18 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 #synclimits { margin-top: 8px; color: var(--dim); }
 #synclimits input { width: 80px; padding: 4px 6px; }
 #synclimits label { margin-right: 10px; white-space: nowrap; }
+/* bundles: messages and files to stations beyond the ones synced with (docs/md/bundles.md) */
+#bnd { margin-top: 8px; color: var(--dim); }
+#bnd .bndsend { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+#bnd .bndsend input, #bnd select { padding: 4px 6px; }
+#bndto { width: 110px; text-transform: uppercase; }
+#bndtext { flex: 1; min-width: 160px; }
+#bndlist { max-height: 30vh; overflow-y: auto; font: 12px var(--mono); }
+.bndrow { display: grid; grid-template-columns: 92px 30px 150px 1fr 18px 64px 74px; gap: 6px; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+.bndrow .bd { grid-column: 3 / -1; color: var(--faint); }
+.bnd-delivered .bst { color: var(--green, #3fb950); }
+.bnd-failed .bst, .bnd-expired .bst { color: var(--red, #f85149); }
+.bnd-held .bst { color: var(--amber); }
 /* ---- configuration ---- */
 .cfggrid { grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); }
 .form .form { gap: 12px 14px; }
@@ -890,6 +902,24 @@ body:not(.advpanel) .readouts > .ro:not(.ro-narrow) { display: none; }
             <div style="margin-top:6px" title="ask: hold and tell (the default); strict: hold, no conversion offers; auto: make radio-sized copies by itself, still reported">
               <label>this folder's policy <select id="sl_pol"><option value="">(default: ask)</option><option value="ask">ask</option><option value="strict">strict</option><option value="auto">auto</option></select></label>
             </div>
+          </details>
+          <details id="bnd"><summary>Messages and outbox <span id="bndcount"></span></summary>
+            <div class="saved" style="margin:6px 0" title="docs/md/bundles.md">To a station you do not sync with: it goes from station to station and a receipt comes back. Drop a file in a folder's <code>to/CALL/</code>, or send a message here.</div>
+            <div class="bndsend">
+              <input id="bndto" placeholder="to: CALL or @label" maxlength="33">
+              <input id="bndtext" placeholder="message">
+              <select id="bndcls" title="the class: 0 goes first"><option value="4">4 routine</option><option value="3">3 priority</option><option value="0">0 emergency</option><option value="5">5 bulk</option></select>
+              <button class="btn" id="bndsend">Send</button>
+            </div>
+            <div class="bndsend" title="the next hop for a destination that is not a station you sync with (* = everything else); empty hop removes the route. Labels: the @labels this station holds (bundles for them are delivered here)">
+              routes: <span id="bndroutes">—</span>
+              <input id="bndrdst" placeholder="CALL, @label or *" style="width:120px">
+              <input id="bndrhop" placeholder="next hop" style="width:90px">
+              <button class="btn" id="bndrouteset">Set route</button>
+              labels: <input id="bndlabels" placeholder="HQ, net-control" style="width:140px">
+              <button class="btn" id="bndlabelsave">Save labels</button>
+            </div>
+            <div id="bndlist"></div>
           </details>
           <div id="syncbarwrap" style="display:none">
             <div id="syncsendrow" class="syncrow" style="display:none"><span class="synclbl">sending</span><div class="syncbar"><div id="syncsendfill" class="syncfill"></div></div><span class="syncpct" id="syncsendpct"></span></div>
@@ -1600,7 +1630,7 @@ let syncSt = {}, syncStart = 0;
 let syncFilesList = [], syncRate = 0;   // the live per-file plan and the current overall byte rate (for ETAs)
 const SYNC_ACT = {receive: ["↓", "download"], send: ["↑", "upload"], "delete": ["✕", "delete"], mkdir: ["▸", "new folder"], rename: ["⇄", "rename"]};
 const SYNC_STAT = {queued: "queued", active: "…", ok: "✓ done", local: "✓ local", skipped: "skipped", failed: "failed"};
-const syncReq = () => { send({type: "sync_state"}); send({type: "sync_checks", peer: ""}); send({type: "sync_limits"}); };   // (checks: every folder, for the badge)
+const syncReq = () => { send({type: "sync_state"}); send({type: "sync_checks", peer: ""}); send({type: "sync_limits"}); send({type: "bundle_list"}); };   // (checks: every folder, for the badge)
 const syncFmtB = b => b < 1023.5 ? Math.round(b) + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
 const syncFmtT = s => { if (s < 0 || !isFinite(s)) return "—"; s = Math.round(s); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m"; };
 function syncRenderPeers(list) {
@@ -1671,7 +1701,37 @@ function syncMsg(m) {
     if (d.not_sent) syncLog("⚠ " + d.not_sent);
     if (d.peer_not_sent) syncLog("⚠ " + d.peer_not_sent);
     $("#syncbarwrap").style.display = "none"; syncStart = 0; syncRenderFiles(); send({type: "sync_list"});
-  } else syncCheckMsg(m.event, d);
+  } else if (String(m.event).startsWith("bundle")) bndMsg(m.event, d);
+  else syncCheckMsg(m.event, d);
+}
+// ---- bundles: store-and-forward to stations beyond the ones synced with (docs/md/bundles.md)
+let bndList = [], bndCfg = {};
+const BND_ROLE = {source: "out", dest: "in", transit: "via"};
+function bndRender() {
+  const list = bndList.filter(b => b.type !== "custody");
+  const rows = list.slice(0, 200).map(b => {
+    const what = b.type === "msg" ? "message" : b.type === "receipt" ? "receipt" : esc(b.name || b.type);
+    const ch = b.chunk && b.chunk[1] > 1 ? ` (${b.chunk[0] + 1}/${b.chunk[1]})` : "";
+    const t = b.updated ? new Date(b.updated * 1000).toISOString().slice(5, 16).replace("T", " ") : "";
+    return `<div class="bndrow bnd-${esc(b.status)}" title="${esc(b.id)} · path ${esc((b.path || []).join(" → "))}"><span>${t}</span><span>${BND_ROLE[b.role] || esc(b.role)}</span>` +
+      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}</span><span class="bd">${esc(b.detail || "")}</span></div>`;
+  });
+  $("#bndlist").innerHTML = rows.length ? rows.join("") : `<div class="saved">No bundles yet.</div>`;
+  const open = list.filter(b => b.role === "source" && !["delivered", "expired", "failed", "superseded"].includes(b.status)).length;
+  $("#bndcount").textContent = open ? `(${open} on the way)` : "";
+  const r = bndCfg.routes || {};
+  $("#bndroutes").textContent = Object.keys(r).length ? Object.entries(r).map(([k, h]) => k + " → " + h).join(", ") : "none (direct peers only)";
+  if (document.activeElement !== $("#bndlabels")) $("#bndlabels").value = (bndCfg.labels || []).join(", ");
+}
+function bndMsg(ev, d) {
+  if (ev === "bundles") { bndList = d.bundles || []; bndCfg = d.config || {}; bndRender(); }
+  else if (ev === "bundle") {
+    const i = bndList.findIndex(b => b.id === d.id);
+    if (i >= 0) bndList[i] = d; else bndList.unshift(d);
+    bndList.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    bndRender();
+  } else if (ev === "bundle_result") { if (!d.ok) syncLog("⚠ " + (d.error || "the bundle request failed")); }
+  else if (ev === "bundle_message") syncLog(`message from ${d.src}: ${d.text}`);
 }
 // ---- the checks before a sync: held / waiting / ignored files, the decisions, the limits (docs/md/sync.md)
 let syncChecks = {}, syncSel = "";
@@ -1775,6 +1835,14 @@ function syncCheckMsg(ev, d) {
 $("#synccallbtn").onclick = () => { const p = $("#synccall").value.trim().toUpperCase(); if (p) send({type: "sync_call", peer: p}); };   // connect on the current frequency when no link is up, like chat
 $("#synclisten").onchange = () => send({type: "sync_listen", on: $("#synclisten").checked});
 $("#syncstop").onclick = () => send({type: "sync_stop"});
+$("#bndsend").onclick = () => {
+  const dst = $("#bndto").value.trim(), text = $("#bndtext").value;
+  if (!dst || !text) return;
+  send({type: "bundle_send", dst, text, class: +$("#bndcls").value});
+  $("#bndtext").value = "";
+};
+$("#bndrouteset").onclick = () => send({type: "bundle_route", dst: $("#bndrdst").value.trim(), hop: $("#bndrhop").value.trim()});
+$("#bndlabelsave").onclick = () => send({type: "bundle_labels", labels: $("#bndlabels").value.split(/[,\s]+/).filter(x => x)});
 
 // ---------------------------------------------------------------- about, login (--ws-auth)
 $("#aboutbtn").onclick = () => { $("#about").classList.add("on"); send({type: "about"}); };

@@ -1,0 +1,165 @@
+# Bundles: store-and-forward over sync
+
+[File sync](sync.md) keeps one folder identical with one station. **Bundles** carry a file or a message to a
+station you do **not** sync with: it goes from station to station, each one syncing with the next, until it
+reaches the destination, and a receipt comes back the same way. You name the destination (a call sign or an
+`@label`), nothing else: which stations and which links carry it is the network's business.
+
+This is the first part of the network design (store-and-forward, custody, receipts, expiry, chunking,
+priority). Routing proper (a network map, labels learnt from node records) comes later: today the next hop is a
+station you sync with, or a static route you set.
+
+## Sending something
+
+Three ways, all ending as bundles:
+
+| How | What happens |
+|---|---|
+| **Drop a file in `to/<CALL>/`** in any sync folder, for example `~/.local/state/signum/sync/N0BBB/to/N0CCC/report.pdf` | within a minute (or at the start of the next sync) it becomes a bundle for N0CCC. The file is **moved out** of the synced folder into the store (`.hf-sync/bundles/sent/N0CCC/`), so it is never also sent as a plain file, and a status file **`report.pdf.signum-status`** appears beside where it was: queued, handed on, custody, delivered (with the time), expired or failed, and where the original is kept. Sub-folders keep their names. A file written in the last few seconds waits for the next pass. `to/@HQ/` sends to a label |
+| **A `.signum-dest` file** in a folder | every file in that folder (and its sub-folders, unless one has its own `.signum-dest`) goes to the listed destinations, and again whenever it changes. The files stay where they are (the folder is still an ordinary synced folder with that peer). Status in `.signum-dest.signum-status` beside it |
+| **The Messages list** in the Sync tab, or the WebSocket `bundle_send` | a text message to a call sign or label |
+
+`.signum-dest` (one setting per line, `#` comments):
+
+```
+to = N0CCC, @HQ          destinations (call signs or @labels)
+mode = deliver           deliver (each destination gets a copy in its inbox) | replicate | flood
+class = 3                optional: the class for these files (0, 3, 4 or 5; default: .signum-priority, else 4)
+from = N0GQ              which station acts on this folder (written by the first one that sees it)
+```
+
+The folder is synced, so the other station has the same `.signum-dest`. Only one station must act on it, or the
+files would go twice: the first station that reads a `.signum-dest` without a `from` line adds `from = <its
+call>`, and every other station leaves the folder alone. **`replicate` and `flood` are not built yet**: such a
+folder sends nothing, and its status file and an info event say so.
+
+Files that arrive for this station land in **`inbox/<SOURCE>/`** under the sync root (messages as
+`msg-<time>-<id>.txt`, and a `bundle_message` event); a newer version of the same file (same `to/` path or
+`.signum-dest` file) replaces the older one, another file with a name already taken gets ` (2)`.
+
+## What the user sees: never silent
+
+Every bundle has a status, here and at every station it passes:
+
+| Status | Meaning |
+|---|---|
+| `queued` | in the next hop's out folder; goes with the next sync with that station |
+| `held` | no route to the destination yet: it waits (until it expires) and goes as soon as a route exists |
+| `handed` | the sync carried it to the next hop; waiting for that station to take custody |
+| `custody` | the next hop has stored it. A station passing it on deletes its copy here; the source keeps its copy until the receipt |
+| `delivered` | the destination's receipt came back (with the time it arrived there) |
+| `received` | at the destination: a chunk is here, the others are still on the way |
+| `expired` | its lifetime ended first: every copy is deleted, and the source says "expired, not delivered" |
+| `failed` | refused on the way (hop limit, a loop, a chunk that does not fit back together), with why |
+| `superseded` | a newer version replaced it before it was sent |
+
+The status appears in the Sync tab's **Messages** list, as a WebSocket `sync` event `bundle` on every change,
+as the `--on-event` / `--mqtt` event `bundle <id> <status> <source> <destination> <next hop> <name>`, and as a
+`{"type":"bundle",...}` line in the station log.
+
+## How it works
+
+**A bundle** is one immutable file: `SGNB`, a format byte (1), the header's length (4 bytes, big-endian), the
+header (JSON), then the payload, byte for byte (8-bit clean: any bytes). The header:
+
+| Key | |
+|---|---|
+| `v` | the header's schema (1); a newer one is read, and keys this station does not know are kept when it passes the bundle on |
+| `id` | 32 hex: SHA-256 over the source, destination, type, created, expires, nonce, payload hash, chunk, supersede key, whole hash and name. Not over the path (it grows at each hop) or the class (a station may lower it). A station refuses a bundle whose id, size or hash does not match |
+| `src`, `dst` | the source call; the destination, a list of one (a call sign or `@label`; several destinations are several bundles) |
+| `type` | `file`, `msg`, `receipt`, `custody` (others, such as `mail` or forms, are delivered as files until a handler exists) |
+| `prio` | the class, 0-6 (below) |
+| `created`, `expires` | UTC seconds |
+| `hops`, `path` | the hop limit (default 8) and the stations it has passed, the source first |
+| `size`, `hash` | the payload's length and SHA-256 (32 hex) |
+| `name`, `key`, `nonce` | a file's name; the supersede key; 8 random hex digits |
+| `chunk`, `whole` | `[index, count]`; with more than one chunk, the whole file's `hash` and `size` |
+| `sig` | reserved for a signature (empty in format 1) |
+
+**Where they live.** Each per-peer folder has `.signum/out/<SENDER>/`: what this station hands to that peer is in
+`.signum/out/<MYCALL>/`, named `<class>-<id>.sgb`; what the peer handed over arrives in `.signum/out/<PEER>/`.
+They are ordinary files, so sync carries them (and `hf-sync` carries them too, untouched). The station's own
+store is `.hf-sync/bundles/` under the sync root: `store/` (the bundles it holds), `index.json` (what it knows
+about each, and every id it has taken in, so nothing is forwarded or delivered twice), `config.json`, `sent/`
+(the originals of `to/` files), `chunks/` (partly arrived files) and `bad/` (files that were not bundles).
+
+**A pass** runs before each sync starts (so what is queued goes in it), after it ends (so what arrived is taken
+in) and every minute:
+
+1. What each neighbour handed over is checked, stored, and deleted from the shared folder (the deletion goes
+   back with the next sync).
+2. For this station: delivered. Otherwise the station is added to the path and the bundle is queued for the
+   next hop, unless the hop limit is reached or the station is already on the path (a loop): then it is
+   refused, and the source gets a failed receipt saying why.
+3. `to/` files and `.signum-dest` folders become bundles.
+4. Expiry, resends, notes to neighbours.
+
+**The next hop** (`next_hop`, replaceable by the routing to come): the destination itself if this station syncs
+with it (a per-peer folder exists), else a static route (`"N0CCC": "N0BBB"`, a label, or `"*"` for everything
+else), else hold. Never a station already on the path. Each station decides with its own view when it has the
+bundle; the source does not fix the route.
+
+**Custody.** A station that has stored a bundle from a neighbour sends that neighbour a small `custody` note
+(class 1, never routed: one note lists every id taken in that pass). A station passing the bundle on then
+deletes its copy; the source keeps its copy until the receipt.
+
+**Receipts.** The destination sends one `receipt` bundle (class 1) per source, listing every id it delivered in
+that pass, with the time; receipts are routed back like any bundle, possibly another way. A duplicate (an id
+already taken in) is dropped, and if it was delivered here the receipt goes again (the source evidently missed
+it).
+
+**Sent again.** No custody (passing through) or no receipt (at the source) by twice the expected delivery time
+(`expected_s`, 6 h by default): the bundle goes again, by another next hop if there is one, under a new file
+name (`-r1`, `-r2`, ...: an unchanged file would lose to the neighbour's earlier deletion of it).
+
+**Expiry.** Every bundle has a lifetime by class: 7 days for classes 0 and 1, 1 day for class 2, 14 days for
+class 3, 30 days for the rest. When it ends, every copy is deleted wherever it is; the source marks it
+`expired, not delivered` (the original of a `to/` file stays in `sent/`).
+
+**Chunks.** A file bigger than one transfer toward the next hop may carry (its hard cap, or the airtime limit at
+that station's measured speed: the sync's [limits](sync.md#what-is-sent-and-what-is-not)) is split into chunks,
+each its own bundle (own id, routed, acknowledged and resent separately). The destination keeps them until all
+are there, puts them together, checks the whole file's hash, then delivers and sends the receipt for every chunk.
+A file that would need more airtime toward the next hop than the daily budget is **refused**, left where it was,
+with the numbers in its status file. A station passing on a chunk does not split it again: if the next link is
+slower, it waits there as any sync file does ([waiting](sync.md#what-is-sent-and-what-is-not)).
+
+**Priority.** A bundle's file name starts with its class, and the sync sends **by class, then smallest**, so a
+class 0 message goes before a class 4 file even in the same folder. Custody notes and receipts are class 1.
+A newer bundle with the same supersede key, source and destination (a `to/` file dropped again, a changed file
+in a `.signum-dest` folder) replaces an older one still queued; one already handed on is left to the
+destination, which delivers only the newest.
+
+**Labels.** A station holds the labels in `labels` (Sync tab, or `bundle_labels`); a bundle for one of them is
+delivered here. Elsewhere a label is routed by a static route for it, or `"*"`. Anycast and group labels, and
+who may hold one, come with the network map.
+
+## Settings and API
+
+`.hf-sync/bundles/config.json` under the sync root (the Messages list and the WebSocket edit it):
+
+```json
+{"routes": {"N0CCC": "N0BBB", "@HQ": "N0BBB", "*": "N0BBB"}, "labels": ["HQ"], "expected_s": 21600, "hop_limit": 8}
+```
+
+| WebSocket request | Fields | |
+|---|---|---|
+| `bundle_list` | | a `sync` event `bundles`: `me`, `config`, `bundles` (every bundle known here, newest change first) |
+| `bundle_send` | `dst`, `text`, `class` (0, 3, 4, 5; default 4) | a message; answered by `bundle_result` (`ok`, `error`, `id`) |
+| `bundle_route` | `dst` (a call, `@label` or `*`), `hop` (`""` removes) | a static route |
+| `bundle_labels` | `labels` (a list) | the labels this station holds |
+| `bundle_process` | | a pass now |
+
+Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst`, `type`, `prio`, `name`,
+`size`, `chunk`, `role`, `status`, `detail`, `hop`, `custody`, `path`, ...), `bundle_message` (a message arrived:
+`src`, `text`, `file`), `bundles`, `bundle_result`, and `info` lines.
+
+## Interop and what is not built yet
+
+- **hf-sync** carries bundles as plain files and acts on none of them: a bundle for a station behind an hf-sync
+  station waits there until it expires (the source is told). The ignore rules the bundle layer adds (`to/*`,
+  `*.signum-status`) travel in the sync greeting, which hf-sync honours.
+- **Transport-neutral:** the layer works on the folders only, before and after any sync, whatever link carried it.
+- Not yet: routing from a network map (static routes only), anycast/group labels and who may claim them,
+  `replicate` and `flood`, signatures (the `sig` slot is empty), daily airtime budgets per class, starting a link
+  for class 0 traffic, re-splitting a chunk for a slower link further on, handlers for mail and forms.

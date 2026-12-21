@@ -18,6 +18,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "bundle.hpp"
 #include "session.hpp"
 #include "../tnc_core.hpp"
 #include "../util/json_mini.hpp"
@@ -41,7 +42,7 @@ namespace signum {
 // through a short-held queue; the audio loop's side (SyncIface) never waits on it.
 class SyncWorker {
 public:
-	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE };
+	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
 		Kind kind;
@@ -50,6 +51,7 @@ public:
 		size_t pending = 0;              // TXP: the link's unacknowledged bytes
 		double rate = 0;                 // START: this link's measured bytes/s (0: none yet); RATE: a link's, for peer a
 		// CHECKS: a = peer ("" = every folder); ACTION: a = peer, b = the action's JSON; LIMITS: b = JSON ("" = read)
+		// BUNDLE: b = the request's JSON (bundle layer: list, send, route, labels, process)
 		int64_t handed = 0;              // TXP: of this session's bytes, how many the link had then
 		long id = 0;                     // FOLDERS: the request
 	};
@@ -63,6 +65,7 @@ public:
 	};
 
 	std::string root;
+	std::string mycall;                  // this station (the bundle layer's own call; updated at each sync's start)
 	hfsync::SyncOptions opts;
 
 	~SyncWorker() { stop(); }
@@ -109,7 +112,7 @@ public:
 		DIR *d = ::opendir(root.c_str());
 		if (d) {
 			for (dirent *e; (e = ::readdir(d));) {
-				if (e->d_name[0] == '.') continue;
+				if (!hfsync::is_peer_dir_name(e->d_name)) continue;   // (not the bundle inbox)
 				struct stat st;
 				if (::stat((root + "/" + e->d_name).c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
 				int files = 0;
@@ -143,15 +146,64 @@ private:
 	bool done_sent_ = false;
 	std::deque<Out> pend_;               // results not yet in out_ (its lock is taken once a round)
 	double next_check_ = 0;              // the next look at every folder while no session runs
+	std::unique_ptr<hfsync::Bundles> bundles_;   // store-and-forward over the folders (bundle.hpp)
+	double next_bundles_ = 0;            // the next bundle pass while no session runs
+
+	// The bundle layer: made for this station's call (again if the call changes). Its events go out as sync events.
+	hfsync::Bundles *bundles(const std::string &call)
+	{
+		std::string c = call;
+		for (char &x : c) x = char(std::toupper((unsigned char)x));
+		if (c.empty()) return bundles_.get();
+		if (!bundles_ || bundles_->me != c) {
+			bundles_.reset(new hfsync::Bundles(root, c));
+			bundles_->emit = [this](const std::string &kind, const std::string &json) { event(kind == "message" ? "bundle_message" : kind, json); };
+		}
+		return bundles_.get();
+	}
+	// A pass: before a sync (what is queued goes in it), after one (what arrived is taken in), and every minute.
+	void bundle_pass(const std::string &call)
+	{
+		if (hfsync::Bundles *b = bundles(call.empty() ? mycall : call)) b->process();
+		next_bundles_ = hfsync::now_s() + 60;
+	}
+	void bundle_cmd(const std::string &req)
+	{
+		jsonm::Value v;
+		hfsync::Bundles *b = bundles(mycall);
+		std::string err, extra;
+		if (!b) err = "no call sign set";
+		else if (!jsonm::parse(req, v) || v.kind != jsonm::Value::OBJ) err = "bad request";
+		else {
+			const std::string op = v.str("op");
+			if (op == "list") {}
+			else if (op == "process") b->process();
+			else if (op == "send") {
+				std::string id;
+				err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id);
+				if (err.empty()) extra = ",\"id\":" + jsonm::quote(id);
+			} else if (op == "route") err = b->set_route(v.str("dst"), v.str("hop"));
+			else if (op == "labels") {
+				std::vector<std::string> l;
+				if (const jsonm::Value *a = v.get("labels")) for (auto &x : a->a) if (x.kind == jsonm::Value::STR) l.push_back(x.s);
+				err = b->set_labels(l);
+			} else err = "unknown bundle request " + op;
+			if (err.empty() && (op == "route" || op == "labels")) b->process();   // act on the new routes or labels now
+		}
+		event("bundle_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + extra + ",\"request\":" + (v.kind == jsonm::Value::OBJ ? req : std::string("null")) + "}");
+		if (b) event("bundles", b->list_json());
+	}
 
 	void end()
 	{
+		const bool had = sess_ != nullptr;
 		sess_.reset();
 		folder_.reset();
 		fstate_.reset();
 		cache_.reset();                  // (saves the cache)
 		checks_.reset();
 		sess_peer_.clear();
+		if (had) bundle_pass("");   // what the sync brought: taken in, routed on
 	}
 
 	void event(const std::string &kind, const std::string &json) { pend_.push_back(Out{EVENT, 0, kind, json, 0}); }
@@ -206,7 +258,7 @@ private:
 		DIR *d = ::opendir(root.c_str());
 		if (!d) return v;
 		for (dirent *e; (e = ::readdir(d));) {
-			if (e->d_name[0] == '.') continue;
+			if (!hfsync::is_peer_dir_name(e->d_name)) continue;
 			struct stat st;
 			if (::stat((root + "/" + e->d_name).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) v.push_back(e->d_name);
 		}
@@ -238,10 +290,13 @@ private:
 			if (sess_) {
 				sess_->tick(hfsync::now_s());
 				if (sess_->done() && !done_sent_) { done_sent_ = true; pend_.push_back(Out{DONE, gen_, "", "", 0}); }
-			} else if (hfsync::now_s() >= next_check_) {
-				// every 10 minutes: what is held or waiting in each folder (a photo dropped in is reported before any sync)
-				for (const std::string &p : peers()) check_folder(p);
-				next_check_ = hfsync::now_s() + 600;
+			} else {
+				if (hfsync::now_s() >= next_bundles_) bundle_pass("");   // every minute: files dropped in to/<CALL>/, expiry, resends
+				if (hfsync::now_s() >= next_check_) {
+					// every 10 minutes: what is held or waiting in each folder (a photo dropped in is reported before any sync)
+					for (const std::string &p : peers()) check_folder(p);
+					next_check_ = hfsync::now_s() + 600;
+				}
 			}
 			if (!pend_.empty()) {
 				std::lock_guard<std::mutex> g(out_m_);
@@ -262,6 +317,8 @@ private:
 			done_sent_ = false;
 			const std::string &role = c.a, &mycall = c.b, &p = c.c;
 			hfsync::Folder::mkpath(root + "/" + p);   // make sure this peer's folder exists (callee side, too)
+			if (!mycall.empty()) this->mycall = mycall;
+			bundle_pass(mycall);                     // bundles queued for this peer go in this sync
 			checks_ = make_checks(p, c.rate);
 			sess_peer_ = p;
 			hfsync::SyncOptions o = opts;
@@ -333,6 +390,7 @@ private:
 			if (!c.b.empty() && err.empty()) for (const std::string &p : peers()) check_folder(p);   // the new limits, at once
 			break;
 		}
+		case BUNDLE: bundle_cmd(c.b); break;
 		case RATE: {
 			if (!good_peer(c.a) || !(c.rate > 0)) break;
 			const double when = double(::time(nullptr));
@@ -374,6 +432,7 @@ public:
 		if (!root.empty()) hfsync::Folder::mkpath(root);   // create the sync root so it exists and the user can find it
 		w_.root = root;
 		w_.opts = opts;
+		w_.mycall = core.mycall();
 		w_.start();
 		core.on_rx([this](const std::string &t) { if (!t.empty()) { std::lock_guard<std::mutex> g(m_); rxbuf_ += t; } });
 		return true;
@@ -503,6 +562,9 @@ public:
 	void checks(const std::string &peer) { SyncWorker::Cmd c{SyncWorker::CHECKS}; c.a = up(peer); stage_.push_back(std::move(c)); wake_ = true; flush(); }
 	void action(const std::string &peer, const std::string &json) { SyncWorker::Cmd c{SyncWorker::ACTION}; c.a = up(peer); c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
 	void limits(const std::string &json) { SyncWorker::Cmd c{SyncWorker::LIMITS}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
+	// The bundle layer (bundle.hpp): {"op":"list"|"send"|"route"|"labels"|"process",...}. Answers: events "bundles",
+	// "bundle_result"; status changes come as "bundle" events by themselves.
+	void bundle(const std::string &json) { SyncWorker::Cmd c{SyncWorker::BUNDLE}; c.b = json; stage_.push_back(std::move(c)); wake_ = true; flush(); }
 
 	// The other application on the same link (chat): whether it has a session now, and taking over the PDuplex
 	// value to restore when this one ends first. Set by the front end.

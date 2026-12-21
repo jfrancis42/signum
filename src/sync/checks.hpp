@@ -161,6 +161,14 @@ inline const std::vector<std::string> &builtin_ignore()
 	return v;
 }
 
+// The rules the bundle layer adds (bundle.hpp, docs/md/bundles.md): files under to/<CALL>/ never travel as plain
+// files (they become bundles), and the status files it writes are this station's own.
+inline const std::vector<std::string> &bundle_ignore()
+{
+	static const std::vector<std::string> v = {"to/*", "*.signum-status", "*.signum-status.problems"};
+	return v;
+}
+
 // A name as a pattern that matches only itself: * ? [ in brackets (no backslash: Python's fnmatch, which
 // hf-sync uses, has no backslash escape, glibc's has: brackets mean the same to both).
 inline std::string fn_escape(const std::string &s)
@@ -334,6 +342,7 @@ public:
 		folder_class = -1;
 		file_policy.clear();
 		for (const std::string &p : builtin_ignore()) ignore_rules.push_back(Rule{p, "built-in", 0});
+		for (const std::string &p : bundle_ignore()) ignore_rules.push_back(Rule{p, "bundles", 0});
 		std::string s;
 		if (LimitsStore::slurp(folder + "/.signumignore", s)) {
 			int ln = 0;
@@ -403,6 +412,10 @@ public:
 
 	int klass(const std::string &p) const
 	{
+		if (p.compare(0, 12, ".signum/out/") == 0) {               // a bundle: its class is the first character of its name
+			const size_t k = p.rfind('/');
+			if (k + 2 < p.size() && p[k + 1] >= '0' && p[k + 1] <= '6' && p[k + 2] == '-') return p[k + 1] - '0';
+		}
 		if (p.compare(0, 8, ".signum/") == 0) return 1;            // the network's own control files
 		auto m = marks.find(p);
 		if (m != marks.end()) return m->second;

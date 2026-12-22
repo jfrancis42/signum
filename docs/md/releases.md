@@ -229,6 +229,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Changed
 
+- **GQTor: the precise common-phase slope fit is on by default (`GQTOR_CPE_LS`, [GQTor](gqtor.md)).** The slope of
+  what is left of the radios' offset is fitted over every pilot row instead of read from neighbouring pairs, whose
+  noise turned SL5 blocks by up to a radian at their end. SL5 bursts on a clean channel decode at about 1.2 dB less
+  S/N (90 % at -0.4 dB PEP instead of +0.8), NVIS and residential a little better, nothing worse; NVIS links +2.5 to
+  +4.8 % in the deterministic simulator. Receive side only: no change on the air, works with any GQTor station.
 - **Small bundles cost a third on the air ([bundles.md](bundles.md#what-a-small-bundle-costs-on-the-air)).** Bundle
   format 2: a compact binary header (an 85-byte file for a 35-byte form report, was 336; ids unchanged, format 1
   still read and passed on as it came), compact receipts (8-byte id prefixes), short file names

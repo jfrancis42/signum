@@ -862,7 +862,7 @@ struct Phy {
 				static const double cmax = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_MAX"); return e ? std::atof(e) : 0.0; }();
 				if (std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
 					double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
-					// GQTOR_CPE_LS=1 (hiSL, 2026-12-19; off until proven): refine that slope with a straight-line fit over
+					// GQTOR_CPE_LS (hiSL, 2026-12-19; default on since 2026-12-22, =0 the coarse slope alone): refine that slope with a straight-line fit over
 					// every pilot row. The neighbour products see one pilot gap each, so near a rung's threshold the slope
 					// was off by ~0.01 rad a row (SL5 at -1 dB PEP: +-0.012 where the truth was 0), ~1 rad by the end of a
 					// 117-row block, which the per-carrier average then smeared: with the stage simply off, SL5 on white
@@ -871,7 +871,7 @@ struct Phy {
 					// (each pilot row against the block's mean pilot row) are small and need no unwrapping; their fit over
 					// the whole block is ~10x more precise on SL5's 18 pilot rows. The coarse step still catches an offset
 					// too big for the fit.
-					static const bool ls = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS"); return e && std::atoi(e) != 0; }();
+					static const bool ls = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS"); return !e || std::atoi(e) != 0; }();   // default on since 2026-12-22 (cpe-2026-12-22)
 					if (ls && ppos.size() >= 3) {
 						std::vector<cd> hb(size_t(nc), cd(0, 0));
 						for (int pp : ppos) { const cd r = std::polar(1.0, -slope * double(pp)); for (int k = 0; k < nc; k++) hb[size_t(k)] += z[size_t(pp)][size_t(k)] * r; }

@@ -2808,11 +2808,17 @@ framing 0.1-1.3 dB more. Four fixes came out of it, each behind a switch:
   the carriers: SL11 25.8 / 26.2 dB, SL12-SL14 0.1-0.4 dB lower than off, SL8-SL10 unchanged.
 - **`GQTOR_LDPC_LAYER=1`** (on by default since 2026-12-20). Layered (row-by-row) min-sum: 25-40 % fewer iterations to the same frame error
   rate, thresholds 0.05-0.2 dB lower (SL5 most). `GQTOR_LDPC_LAYER_A` sets its normalisation.
-- **`GQTOR_CPE_LS=1`** (off). The common-phase slope (what is left of the radios' offset) was the angle of the
+- **`GQTOR_CPE_LS`** (on by default since 2026-12-22; `=0` the coarse slope alone). The common-phase slope (what is left of the radios' offset) was the angle of the
   summed neighbouring pilot-row products, one pilot gap each: near SL5's threshold it read +-0.012 rad a row with
   no offset at all, ~1 rad by the end of a 117-row block. The switch refines it with a straight-line fit over every
   pilot row: single blocks SL5 ~0.7 dB, SL6 ~0.3, SL7 ~0.15 dB better; burst decoder with a 37 Hz radio offset SL5
-  clean 32 / 67 -> 54 / 80 % at -1 / 0 dB PEP, NVIS and residential +3-5 points.
+  clean 32 / 67 -> 54 / 80 % at -1 / 0 dB PEP, NVIS and residential +3-5 points. Measured again on 2026-12-22
+  (the protograph codes and layered decoder on): SL5 burst decoder on clean audio 90 % at about -0.4 dB PEP
+  instead of +0.8 (1.2 dB), NVIS and residential +1-5 points, SL6/SL7 single blocks 0.1-0.3 dB; no channel or
+  level worse (flutter equal). Deterministic links (same seeds both ways): NVIS 10 dB +4.8 % (3 better, 0 worse,
+  5 identical), NVIS 25 dB +2.5 % (2/2/4), residential 15 dB +0.4 %, noisy urban 25 dB +5.9 % (3/1/3), bench
+  radios 30 dB +2.0 % (2/0/5), clean 6, 10 and 25 dB identical. The -8 % /
+  -3 % of the 2.8.0 link runs below were run-to-run spread of non-deterministic links.
 - **`GQTOR_CLIP_LO=<dB>`** (off; both ends must agree; since 2026-12-20 not the ACK, and still off: "Four receiver switches on by default"). The BPSK/QPSK levels SL5-SL7b clipped at dB instead of
   3.5. At 4.5 dB, single blocks at a fixed peak: SL6 0.6 dB lower, SL5 / SL7 / SL7b 0.15-0.2 dB; burst decoder SL6
   ~0.4-0.6 dB lower on white noise, clean and NVIS, more on residential (60 bursts a point: rough); SL5 ~0.4 dB on white noise, ~0.2 on NVIS; SL7 neutral. The rung

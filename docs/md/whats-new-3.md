@@ -116,6 +116,13 @@ soundings and every message's lifetime are timed. This is not FT8's sub-second p
 should keep UTC **to within a second or two**: NTP with internet, NTP fed by a GPS (gpsd; `signum-gps-time-setup`)
 without. What needs how much: [Running: why the time matters](running.md#why-the-time-matters-and-how-accurate-it-must-be).
 
+## Coming in 3.0.0
+
+- **Choose when a file expires** (planned for 3.0.0-pre2): per folder or file pattern, or per message, a lifetime,
+  a deadline, or "never"; renewing files whose next copy replaces the last; and an early drop of anything that
+  would arrive too late to matter, so a slow station or link does not build a backlog of useless files
+  ([Bundles: expiry](bundles.md)).
+
 ## Future: a full Winlink client
 
 Becoming a **full Winlink client** is a goal for a later version: sending and receiving Winlink mail directly,

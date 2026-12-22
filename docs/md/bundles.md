@@ -175,6 +175,13 @@ when the router finds a clearly better next hop (under 0.8 of the remaining expe
 class 3, 30 days for the rest. When it ends, every copy is deleted wherever it is; the source marks it
 `expired, not delivered` (the original of a `to/` file stays in `sent/`).
 
+**Coming in 3.0.0 (planned for 3.0.0-pre2): an expiry you choose per file or folder.** Today a dropped file's
+lifetime comes from its class (the API's `bundle_send` already takes a `ttl`). Planned: an `expire` setting in
+`.signum-dest` and on `.signum-priority` lines (a duration, a date/time, or `never`: kept until delivered or
+cancelled), an Expires field in the Messages tab, `renew = 7d` (expires a day before the next copy is due, which
+replaces it), and an early drop when the network estimates a file would arrive after its expiry ("would arrive
+too late"), so a slow station spends no airtime on files nobody needs any more.
+
 **Chunks.** A file bigger than one transfer toward the next hop may carry (its hard cap, or the airtime limit at
 that station's measured speed: the sync's [limits](sync.md#what-is-sent-and-what-is-not)) is split into chunks,
 each its own bundle (own id, routed, acknowledged and resent separately). The destination keeps them until all

@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <random>
 
@@ -251,7 +252,7 @@ std::string bundle_payload_hash(const std::string &p)
 
 namespace {
 
-enum : uint32_t { TAG_NAME = 1, TAG_KEY = 2, TAG_SIG = 3, TAG_EXTRA = 4, TAG_INET = 5, TAG_GRP = 6, TAG_GID = 7, TAG_NET = 8 };
+enum : uint32_t { TAG_NAME = 1, TAG_KEY = 2, TAG_SIG = 3, TAG_EXTRA = 4, TAG_INET = 5, TAG_GRP = 6, TAG_GID = 7, TAG_NET = 8, TAG_PO = 9 };
 // type codes (0: the type's name follows as a string)
 const char *const TYPES[] = {"", "file", "msg", "receipt", "custody", "form", "fill", "formreq", "mail"};
 constexpr int NTYPES = int(sizeof TYPES / sizeof TYPES[0]);
@@ -349,6 +350,10 @@ bool encode2(const BundleHeader &h, std::string &o)
 		if (kv.first == "grp" && json_str(kv.second, s)) { put_tag(o, TAG_GRP, s); continue; }
 		if (kv.first == "gid" && json_str(kv.second, s) && !unhex(s, 16).empty()) { put_tag(o, TAG_GID, unhex(s, 16)); continue; }
 		if (kv.first == "net" && json_str(kv.second, s)) { put_tag(o, TAG_NET, s); continue; }   // (a training network: training.md)
+		if (kv.first == "po") {   // (post offices: postoffice.md; one byte of flags)
+			const long f = std::strtol(kv.second.c_str(), nullptr, 10);
+			if (f > 0 && f < 256) { put_tag(o, TAG_PO, std::string(1, char(f))); continue; }
+		}
 		std::string v;
 		if (!put_s8(v, kv.first)) return false;
 		put_tag(o, TAG_EXTRA, v + kv.second);
@@ -415,6 +420,7 @@ bool decode2(const std::string &b, size_t i, size_t end, BundleHeader &h, std::s
 		case TAG_GRP: h.extra["grp"] = qb(v); break;
 		case TAG_GID: if (v.size() != 16) return bad("the group id"); h.extra["gid"] = qb(tohex(v)); break;
 		case TAG_NET: h.extra["net"] = qb(v); break;
+		case TAG_PO: if (v.size() != 1) return bad("the post office flags"); h.extra["po"] = std::to_string((unsigned char)v[0]); break;
 		case TAG_EXTRA: {
 			size_t j = 0;
 			std::string k;
@@ -482,6 +488,18 @@ std::string bundle_signed_bytes(const BundleHeader &h, const std::string &payloa
 	return o;
 }
 
+int bundle_po_flags(const BundleHeader &h)
+{
+	auto it = h.extra.find("po");
+	return it == h.extra.end() ? 0 : int(std::strtol(it->second.c_str(), nullptr, 10)) & 0xFF;
+}
+
+void bundle_set_po_flags(BundleHeader &h, int flags)
+{
+	if (flags & 0xFF) h.extra["po"] = std::to_string(flags & 0xFF);
+	else h.extra.erase("po");
+}
+
 std::string bundle_net(const BundleHeader &h)
 {
 	auto it = h.extra.find("net");
@@ -518,6 +536,8 @@ void bundle_attach_keys(Bundles &b, Nodes &n)
 	b.sign_key = [&n](ed25519::Seed &s, ed25519::Pub &p) { return n.bundle_key(s, p); };
 	b.signer = [&n](const std::string &call) { return n.signer(call); };
 	b.call_view = [&n](const std::string &call) { return n.call_view(call); };   // (one call, several nodes)
+	b.po_view = [&n](const std::string &dst) { return n.post_office(dst); };       // (post offices: postoffice.md)
+	b.po_offer = [&n] { return n.po_offer; };
 }
 
 std::string bundle_encode(const Bundle &b)
@@ -739,6 +759,11 @@ std::string BundleRec::json() const
 	if (gx != h.extra.end()) j += ",\"grp\":" + gx->second;
 	j += ",\"signed\":" + std::string(h.sig.empty() ? "false" : "true");
 	if (!sig.empty()) j += ",\"sig\":" + q(sig) + ",\"sig_why\":" + q(sig_why);
+	if (!po.empty()) j += ",\"po\":" + q(po);
+	if (!mbox.empty()) {
+		std::snprintf(b, sizeof b, ",\"mbox_t\":%.0f", mbox_t);
+		j += ",\"mbox\":" + q(mbox) + b + ",\"replica\":" + (replica ? "true" : "false") + ",\"rep\":" + q(rep) + ",\"rep_st\":" + q(rep_st);
+	}
 	std::snprintf(b, sizeof b, ",\"done\":%.0f,\"placed\":%.0f}", done, placed);
 	return j + b;
 }
@@ -825,6 +850,9 @@ void Bundles::load_config()
 	if (v.num("resend_max_s", 0) > 0) resend_max_s = v.num("resend_max_s");
 	if (v.get("internet_min_class") && v.num("internet_min_class") >= 0 && v.num("internet_min_class") <= 7) internet_min_class = int(v.num("internet_min_class"));
 	if (v.num("hop_limit", 0) >= 1 && v.num("hop_limit", 0) <= 64) hop_limit = int(v.num("hop_limit"));
+	if (const jsonm::Value *x = v.get("po_smarthost"); x && x->kind == jsonm::Value::BOOL) po_smarthost = x->b;
+	if (const jsonm::Value *x = v.get("po_fallback"); x && x->kind == jsonm::Value::BOOL) po_fallback = x->b;
+	if (v.num("po_fallback_h", 0) > 0) po_fallback_s = v.num("po_fallback_h") * 3600;
 	add_fixed();
 }
 
@@ -839,9 +867,10 @@ std::string Bundles::config_json() const
 	j += "],\"groups\":[";
 	f = true;
 	for (auto &l : groups) if (!fixed_groups.count(l)) { j += (f ? "" : ",") + q(l); f = false; }
-	char b[200];
-	std::snprintf(b, sizeof b, "],\"expected_s\":%.0f,\"resend_min_s\":%.0f,\"resend_max_s\":%.0f,\"internet_min_class\":%d,\"hop_limit\":%d}", expected_s, resend_min_s,
-	              resend_max_s, internet_min_class, hop_limit);
+	char b[320];
+	std::snprintf(b, sizeof b, "],\"expected_s\":%.0f,\"resend_min_s\":%.0f,\"resend_max_s\":%.0f,\"internet_min_class\":%d,\"hop_limit\":%d,"
+	              "\"po_smarthost\":%s,\"po_fallback\":%s,\"po_fallback_h\":%g}", expected_s, resend_min_s, resend_max_s, internet_min_class, hop_limit,
+	              po_smarthost ? "true" : "false", po_fallback ? "true" : "false", po_fallback_s / 3600);
 	return j + b;
 }
 
@@ -933,6 +962,13 @@ void Bundles::load()
 			r.group = x.get("group") && x.get("group")->b;
 			r.sig = x.str("sig");
 			r.sig_why = x.str("sig_why");
+			r.po = x.str("po");
+			r.mbox = x.str("mbox");
+			r.mbox_t = x.num("mbox_t");
+			r.replica = x.get("replica") && x.get("replica")->b;
+			r.rep = x.str("rep");
+			r.rep_st = x.str("rep_st");
+			r.rep_outn = x.str("rep_out");
 			if (const jsonm::Value *m = x.get("members")) for (auto &mv : m->o) if (mv.second.kind == jsonm::Value::STR) r.members[mv.first] = mv.second.s;
 			idx_[r.h.id] = r;
 		}
@@ -960,6 +996,13 @@ void Bundles::save()
 			g = e + std::string(",\"route\":") + strarr(r.route);
 		}
 		if (!r.sig.empty()) g += ",\"sig\":" + qb(r.sig) + ",\"sig_why\":" + qb(r.sig_why);
+		if (!r.po.empty()) g += ",\"po\":" + qb(r.po);
+		if (!r.mbox.empty()) {
+			char mt[64];
+			std::snprintf(mt, sizeof mt, ",\"mbox_t\":%.0f", r.mbox_t);
+			g += ",\"mbox\":" + qb(r.mbox) + mt + ",\"replica\":" + (r.replica ? "true" : "false") + ",\"rep\":" + qb(r.rep) + ",\"rep_st\":" + qb(r.rep_st) +
+			     ",\"rep_out\":" + qb(r.rep_outn);
+		}
 		if (r.group) {
 			g += ",\"group\":true,\"members\":{";
 			bool mf = true;
@@ -1012,6 +1055,7 @@ bool Bundles::load_bundle(const std::string &id, Bundle &b) const
 std::string Bundles::next_hop(const std::string &dst, const std::vector<std::string> &path) const
 {
 	BundleHeader h;
+	h.src = me;   // (made here: this station's post office as its smart host applies)
 	h.dst = {dst};
 	h.path = path;
 	h.hops = hop_limit;
@@ -1029,6 +1073,9 @@ Bundles::HopChoice Bundles::choose(const BundleHeader &h, const std::vector<std:
 	// 1. a static route for this destination: the operator's override wins
 	auto it = routes.find(dst);
 	if (it != routes.end() && ok(it->second)) { c.hop = it->second; c.why = "by the static route for " + dst; return c; }
+	// the destination's post office (a mailbox here, when this station is it), or this station's own as its smart host
+	// (docs/md/postoffice.md)
+	if (po_choose(h, path, c)) return c;
 	if (route_fn) {
 		// 2. the router: the earliest expected delivery over the network map (route.hpp)
 		c = route_fn(h, path);
@@ -1130,7 +1177,7 @@ std::string Bundles::preview_json(const std::string &dst0, int64_t size, int pri
 	std::snprintf(b, sizeof b, ",\"eta\":%.0f,\"eta_s\":%.0f,\"rate\":%.1f,\"airtime_s\":%.1f,\"chunks\":%lld,\"size\":%lld,\"internet\":%s,\"expires_s\":%lld", c.eta,
 	              c.eta > 0 ? std::max(0.0, c.eta - t) : -1.0, rate, rate > 0 ? double(size + 512) / rate : -1.0, (long long)chunks, (long long)size,
 	              c.internet ? "true" : "false", (long long)bundle_lifetime(prio));
-	return j + ",\"hop\":" + q(hop) + b + ",\"route\":" + strarr(c.route) + ",\"why\":" + q(hop.empty() && c.why.empty() ? "no route to " + dst + " yet" : c.why) + ",\"refused\":" + q(refuse(size, hop)) + "}";
+	return j + ",\"hop\":" + q(hop) + b + ",\"po\":" + q(c.po) + ",\"mbox\":" + q(c.mbox) + ",\"route\":" + strarr(c.route) + ",\"why\":" + q(hop.empty() && c.why.empty() ? "no route to " + dst + " yet" : c.why) + ",\"refused\":" + q(refuse(size, hop)) + "}";
 }
 
 std::string Bundles::cancel(const std::string &id)
@@ -1162,6 +1209,10 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 	for (const std::string &x : exclude) path.push_back(x);
 	HopChoice c = choose(r.h, path);
 	if (c.hop.empty() && !exclude.empty()) c = choose(r.h, r.h.path);   // nothing else: the same hop again
+	// post offices (postoffice.md): the office it goes toward; at the user's post office, the user's mailbox
+	r.po = c.po;
+	if (!c.mbox.empty() && r.mbox.empty() && !po_enter(r, c.mbox)) return;
+	if (c.mbox.empty() && !r.mbox.empty()) { r.mbox.clear(); r.mbox_t = 0; dirty_ = true; }   // (the user named another office)
 	const std::string hop = c.hop;
 	if (hop.empty() || hop == me) {
 		if (r.status == "queued") unplace(r);   // (not handed yet: the route went away)
@@ -1202,6 +1253,7 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 		if (c.eta > now_) how += ", expected at " + r.h.dest() + " in about " + fmt_dur(c.eta - now_);
 		if (c.internet) how += " (the internet as a head start: an RF path exists too)";
 	} else if (!c.why.empty()) how = "; " + c.why;
+	if (!c.po.empty() && how.find(c.po) == std::string::npos) how += " (through the post office " + c.po + ")";
 	set_status(r, "queued", "queued for " + hop + " (goes with the next sync with " + hop + ")" + how);
 }
 
@@ -1584,6 +1636,9 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	if (std::find(b.h.path.begin(), b.h.path.end(), me) != b.h.path.end()) { fail("it came back to " + me + " (a loop)"); return; }
 	if (int(b.h.path.size()) >= b.h.hops) { fail("hop limit " + std::to_string(b.h.hops) + " reached at " + me); return; }
 	b.h.path.push_back(me);
+	// a copy the user's other post office made for this one (postoffice.md): no receipt from here, no copy back
+	const int pof = bundle_po_flags(b.h);
+	if (pof & BUNDLE_PO_REPLICA) bundle_set_po_flags(b.h, pof & ~BUNDLE_PO_REPLICA);
 	if (!store(b)) {
 		seen_.erase(id);
 		if (emit) emit("info", "{\"text\":" + q("cannot store bundle " + id8(id) + " from " + peer + ": left where it is") + "}");
@@ -1598,6 +1653,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	r.sig_why = last_why_;
 	r.status = "received";
 	r.detail = "received from " + peer;
+	r.replica = (pof & BUNDLE_PO_REPLICA) != 0;
 	idx_[id] = r;
 	gone();
 	supersede(idx_[id]);
@@ -1664,6 +1720,7 @@ void Bundles::took_custody(BundleRec &r, const std::string &peer)
 	if (r.role != "source" && r.role != "transit") return;
 	if (r.status == "delivered" || r.status == "expired" || r.status == "failed") return;
 	r.custody = peer;
+	if (!r.mbox.empty()) { po_collected(r, peer); return; }   // (a post office: the user took it from its mailbox)
 	if (r.role == "source" && r.wants_receipt()) {
 		unplace(r);   // (the neighbour deleted its copy; ours goes too)
 		set_status(r, "custody", "custody at " + peer + " (waiting for the receipt from " + r.h.dest() + ")");
@@ -1701,8 +1758,11 @@ void Bundles::on_receipt(const Bundle &b)
 		auto it = idx_.lower_bound(e.id);
 		BundleRec *m = nullptr;
 		int found = 0;
+		// (post offices: "collected" names the copy in a mailbox here, every other status a bundle made here)
+		const bool coll = e.status == BUNDLE_COLLECTED;
+		if (coll) seen_["c:" + e.id.substr(0, 16)] = int64_t(now_) + 60 * 86400;   // (a copy still on its way here goes too)
 		for (; it != idx_.end() && it->first.compare(0, e.id.size(), e.id) == 0; ++it)
-			if (it->second.role == "source") { m = &it->second; found++; }
+			if (coll ? !it->second.mbox.empty() : it->second.role == "source") { m = &it->second; found++; }
 		// "sigfail": a station refused a bundle in this station's name whose signature did not check. Not one made
 		// here: someone sends as this station. One made (and signed) here: a copy was damaged or tampered with (its
 		// signature stripped or changed, the id the same); not final: the bundle is sent again as usual
@@ -1717,6 +1777,30 @@ void Bundles::on_receipt(const Bundle &b)
 		if (found != 1) continue;
 		BundleRec &r = *m;
 		if (r.status == "delivered") continue;
+		if (coll) {   // the user collected it from its other post office: this copy goes (postoffice.md)
+			if (r.final_()) continue;
+			if (r.rep_st == "queued") ::unlink((out_dir(r.rep, me) + "/" + r.rep_outn).c_str());
+			r.rep_st = r.rep.empty() ? std::string() : "done";
+			drop_copies(r);
+			set_status(r, "delivered", "collected by " + r.mbox + " at " + at + " " + fmt_utc(double(e.t)) + " (the other post office): this copy deleted");
+			continue;
+		}
+		if (e.status == BUNDLE_HELD) {   // a post office took custody for the destination's mailbox: not final (postoffice.md)
+			if (r.final_() || r.status == "mailbox") continue;
+			const PoView pv = po_view ? po_view(r.h.dest()) : PoView{};
+			const bool po_ok = std::find(pv.offices.begin(), pv.offices.end(), b.h.src) != pv.offices.end();
+			std::string mark;
+			if (!b.trust.empty()) {
+				r.sig = b.trust == "verified" && po_ok ? "verified" : "unverified";
+				r.sig_why = b.trust != "verified" ? rwhy : po_ok ? std::string() : "the receipt is signed by " + b.h.src + ", not a post office of " + r.h.dest() + " here";
+				mark = r.sig == "verified" ? " (verified)" : " (unverified: " + r.sig_why + ")";
+			}
+			if (r.status == "queued") unplace(r);   // (not handed yet: the post office has it already)
+			r.custody = at;
+			set_status(r, "mailbox", "held at " + at + mark + " for " + r.h.dest() + " " + fmt_utc(double(e.t)) + ": delivered when " + r.h.dest() + " collects it" +
+			                             (e.why.empty() ? std::string() : " (" + e.why + ")"));
+			continue;
+		}
 		drop_copies(r);
 		const std::string &why = e.why;
 		std::string mark;
@@ -2059,6 +2143,11 @@ void Bundles::housekeeping()
 			++it;
 			continue;
 		}
+		// post offices (postoffice.md): held at the destination's post office (no resends: it has it); a mailbox here
+		// (retention, the other post office's copy); no word from a post office in time (the fallback)
+		if (r.role == "source" && r.status == "mailbox") { ++it; continue; }
+		if (!r.mbox.empty() && po_keep(r)) { ++it; continue; }
+		if (r.role == "source" && !r.po.empty() && r.stored) po_fallback_check(r);
 		if (r.role == "dest" && r.status == "held" && r.stored) { recheck_held(r); ++it; continue; }   // (its source's key may be here now)
 		if (r.role == "dest" || !r.stored) { ++it; continue; }
 		if (r.status == "held" || r.hop.empty() || r.status == "received") { place(r); ++it; continue; }
@@ -2083,7 +2172,7 @@ void Bundles::housekeeping()
 		}
 		// no custody (passing through) or no receipt (the source) in time: again, another way. A bundle still queued
 		// for a hop the router expected to meet counts too: that station has not been in touch
-		const bool waiting = r.status == "handed" || (r.status == "queued" && r.hop_eta > 0) || (r.role == "source" && r.status == "custody" && r.wants_receipt());
+		const bool waiting = r.mbox.empty() && (r.status == "handed" || (r.status == "queued" && r.hop_eta > 0) || (r.role == "source" && r.status == "custody" && r.wants_receipt()));
 		const double after = resend_after(r);
 		if (waiting && now_ - r.placed > after) {
 			const std::string was = r.hop;
@@ -2126,6 +2215,7 @@ void Bundles::gc_out()
 	for (auto &kv : idx_) {
 		const BundleRec &r = kv.second;
 		if (!r.hop.empty() && (r.role == "control" || (!r.final_() && (r.status == "queued" || r.status == "handed")))) want[r.hop].insert(out_name(r));
+		if (!r.final_() && r.rep_st == "queued" && !r.rep.empty()) want[r.rep].insert(r.rep_outn);   // (a post office's copy for the other one)
 	}
 	for (const std::string &p : peers()) {
 		const std::string d = out_dir(p, me);
@@ -2181,6 +2271,7 @@ void Bundles::process()
 	housekeeping();
 	send_notes();
 	gc_out();
+	po_status_files();
 	finish();
 }
 

@@ -53,6 +53,8 @@ namespace signum {
 class SyncWorker {
 public:
 	std::vector<hfsync::NodePos> positions() { std::lock_guard<std::mutex> g(pos_m_); return pos_; }
+	// this station's post offices (postoffice.md), as of the last pass: po_collect calls the first it can
+	std::vector<std::string> post_offices() { std::lock_guard<std::mutex> g(pos_m_); return po_offices_; }
 	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE, GW, UPD };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
@@ -154,6 +156,7 @@ private:
 	std::mutex in_m_, out_m_;
 	std::mutex pos_m_;
 	std::vector<hfsync::NodePos> pos_;          // the records' positions (on_positions), read by the audio loop
+	std::vector<std::string> po_offices_;       // (under pos_m_) this station's post offices: the valid ones, else the named
 	std::condition_variable cv_;
 	bool run_ = false;                   // (under in_m_)
 	std::deque<Cmd> in_;
@@ -271,6 +274,12 @@ private:
 			if (gw_) gw_->tick();          // a bulletin due, the mail gateway's Maildir and spool
 			if (upd_) upd_->tick();        // software updates: requests due, an install finished, install=auto
 			if (routing_) routing_->after_pass();                // destinations that became reachable or not: events
+			// post offices (postoffice.md): the ones po_collect calls
+			if (nodes_) {
+				const hfsync::PoView pv = nodes_->post_office(b->me);
+				std::lock_guard<std::mutex> g(pos_m_);
+				po_offices_ = pv.offices.empty() ? pv.named : pv.offices;
+			}
 			// maps/network.json (layout.hpp: built here, read-only for users): the node records this station holds
 			if (nodes_) {
 				const std::string j = nodes_->list_json();
@@ -683,6 +692,23 @@ private:
 		else if (op == "alias_delete") { err = nodes_->alias_delete(v.str("name")); if (err.empty()) bundle_pass(""); }
 		else if (op == "alias_trust") { err = nodes_->alias_trust(v.str("name")); if (err.empty()) bundle_pass(""); }
 		else if (op == "home") { err = nodes_->set_home(v.str("home")); if (err.empty()) bundle_pass(""); }
+		// post offices (postoffice.md): what this station names and offers, its mailboxes; answered by "po" too
+		else if (op == "po_status" || op == "po_mailboxes") {}
+		else if (op == "po_set") {
+			if (v.get("offices")) err = nodes_->set_post_offices(strs("offices"));
+			if (err.empty() && (v.get("smarthost") || v.get("fallback") || v.get("fallback_h"))) err = b->set_po(v);
+			if (const jsonm::Value *o = v.get("offer"); err.empty() && o && o->kind == jsonm::Value::OBJ) {
+				hfsync::PoOffer p = nodes_->po_offer;
+				auto flag = [&](const char *k, bool &x) { if (const jsonm::Value *f = o->get(k)) x = f->kind == jsonm::Value::BOOL ? f->b : o->num(k) != 0; };
+				flag("on", p.on);
+				flag("open", p.open);
+				if (const jsonm::Value *u = o->get("users"); u && u->kind == jsonm::Value::ARR) { p.users.clear(); for (auto &x : u->a) if (x.kind == jsonm::Value::STR) p.users.push_back(x.s); }
+				if (o->get("days")) p.days = int(o->num("days"));
+				if (o->get("quota_mb")) p.quota = int64_t(o->num("quota_mb") * 1e6);
+				err = nodes_->set_po_offer(p);
+			}
+			if (err.empty()) bundle_pass("");
+		}
 		else if (op == "callkey") {
 			const std::string a = v.str("action");
 			if (a == "make") err = nodes_->make_call_key();
@@ -708,6 +734,10 @@ private:
 			if (err.empty()) bundle_pass("");
 		} else err = "unknown node request " + op;
 		event("node_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + jsonm::quote(err) + extra + ",\"request\":" + (parsed ? req : std::string("null")) + "}");
+		if (op.compare(0, 3, "po_") == 0 && nodes_ && b) {
+			event("po", "{\"me\":" + jsonm::quote(b->me) + ",\"node\":" + nodes_->po_json() + ",\"mail\":" + b->po_json() + "}");
+			if (op != "po_set") return;
+		}
 		if (nodes_) event("nodes", nodes_->list_json());
 	}
 
@@ -1088,6 +1118,7 @@ public:
 	// The positions other stations' node records carry (nodes.md; the Soundings map, sched/stations.hpp), as of the
 	// sync worker's last pass over the records. Our own record is left out.
 	std::vector<hfsync::NodePos> node_positions() { return w_.positions(); }
+	std::vector<std::string> post_offices() { return w_.post_offices(); }   // (postoffice.md: po_collect)
 
 	std::string root;                    // where the per-peer folders live
 	std::string node_key;                // the node key's file ("": ROOT/.hf-sync/nodes/node.key)

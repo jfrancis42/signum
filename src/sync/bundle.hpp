@@ -151,6 +151,19 @@ std::string json_quote_bytes(const std::string &s);
 // still works hop by hop; the source does not wait for, or resend on, a missing receipt, and no member sends one.
 // Software updates (updates.hpp: "upd" the manifest, "upp" a package's piece, "upq" a request for pieces) ask for none
 // either: a newer manifest replaces the old one, and a missing piece is asked for again.
+// Post offices (docs/md/postoffice.md): a header key "po" (format 2 tag 9, one byte; format 1 "po": the number), not
+// signed (it changes on the way, like the path): DIRECT, the sender's fallback (no post office could be reached in
+// time: every station routes it to the destination itself); REPLICA, a copy one post office hands to the user's
+// other post office (it sends no "held" receipt and makes no copy of its own).
+constexpr int BUNDLE_PO_DIRECT = 1, BUNDLE_PO_REPLICA = 2;
+int bundle_po_flags(const BundleHeader &h);
+void bundle_set_po_flags(BundleHeader &h, int flags);   // 0 removes the key
+// The receipt statuses a post office sends besides delivered and failed (code 2 with the name, so an older station
+// reads them as "another status"): HELD, it took custody for the user's mailbox (to the source: not final);
+// COLLECTED, the user took it from one post office (to the user's other post office: its copy goes).
+inline const char *BUNDLE_HELD = "held";
+inline const char *BUNDLE_COLLECTED = "collected";
+
 inline bool bundle_no_receipt(const std::string &type) { return type == "wx" || type == "upd" || type == "upp" || type == "upq"; }
 
 // What this station knows about one bundle.
@@ -183,6 +196,13 @@ struct BundleRec {
 	std::string sig_why;                  // why not verified
 	bool group = false;                   // source of a group label: the parent (never sent itself); one child per member
 	std::map<std::string, std::string> members;   // group parent: member -> its child bundle's id
+	// Post offices (docs/md/postoffice.md). po: the post office it was sent toward (the destination's, or, at the
+	// source, this station's own as its smart host). At a post office: mbox, the user whose mailbox holds it, and
+	// since when (mbox_t: the retention counts from then); replica, it came as the other post office's copy; rep, the
+	// user's other post office this station copies it to, rep_st "" (not yet), queued, done; rep_outn its file name.
+	std::string po, mbox, rep, rep_st, rep_outn;
+	double mbox_t = 0;
+	bool replica = false;
 
 	bool final_() const { return status == "delivered" || status == "expired" || status == "failed" || status == "superseded" || status == "dropped" ||
 		                         (status == "custody" && !stored); }
@@ -205,6 +225,8 @@ public:
 		double eta = 0, hop_eta = 0, back_s = 0;   // arrival at the destination, custody at the hop (UTC s); receipt back (s)
 		std::vector<std::string> route;   // "TESTB rf-ip", "TESTD signum"
 		bool internet = false;
+		std::string po;                   // sent toward this post office (docs/md/postoffice.md)
+		std::string mbox;                 // this station is the destination's post office: the user's mailbox
 	};
 	// Pluggable next hop for tests: "" = hold, me = deliver here (wins over everything when set).
 	std::function<std::string(const std::string &dst, const std::vector<std::string> &path)> next_hop_fn;
@@ -215,6 +237,10 @@ public:
 	// A call with several nodes (nodes.hpp CallView): a bundle for the bare call is delivered at its mail home (or, with
 	// none, at whichever of its nodes it reaches), and a receipt from any of its nodes counts as the call's.
 	std::function<CallView(const std::string &call)> call_view;
+	// Post offices (nodes.hpp PoView, docs/md/postoffice.md): a destination's post offices (both sides signed), and
+	// what this station offers as one. Unset: no post offices.
+	std::function<PoView(const std::string &dst)> po_view;
+	std::function<PoOffer()> po_offer;
 	// Pluggable choice among an anycast label's holders: returns the NEXT HOP toward the chosen holder ("" = none now).
 	// Unset: the router picks the holder with the earliest expected delivery (route.hpp).
 	std::function<std::string(const std::string &label, const LabelView &lv, const std::vector<std::string> &path)> anycast_fn;
@@ -247,6 +273,14 @@ public:
 	double resend_max_s = 7 * 86400;      // and at most this (doubled again at each resend of the same bundle, up to 16x)
 	int internet_min_class = 5;           // the classes the internet may carry (only where an RF path exists too)
 	int hop_limit = 8;
+	// Post offices (config.json "po_smarthost", "po_fallback", "po_fallback_h"): send everything made here through
+	// this station's own post office; route directly when no word came from the post office in po_fallback_s
+	bool po_smarthost = true;
+	bool po_fallback = true;
+	double po_fallback_s = 24 * 3600;
+	std::string set_po(const jsonm::Value &v);   // {smarthost, fallback, fallback_h} (each optional)
+	// {"smarthost","fallback","fallback_h","mailboxes":[{user,n,bytes,oldest,items}],"via":[...],"held_for_me":[...]}
+	std::string po_json() const;
 
 	Bundles(std::string root_, std::string mycall);
 
@@ -341,6 +375,16 @@ private:
 	void dest_folder(const std::string &peer, const std::string &rel, const Checks &ck);
 	std::string refuse(int64_t size, const std::string &hop) const;
 	void finish();
+	// post offices (postoffice.cpp)
+	bool po_choose(const BundleHeader &h, const std::vector<std::string> &path, HopChoice &out) const;
+	HopChoice po_toward(const BundleHeader &h, const std::vector<std::string> &path, const std::vector<std::string> &targets, const std::string &what) const;
+	bool po_enter(BundleRec &r, const std::string &user);   // false: refused or collected already (final)
+	bool po_keep(BundleRec &r);           // retention and the copy for the other post office; true: it ended
+	void po_collected(BundleRec &r, const std::string &by);
+	void po_fallback_check(BundleRec &r);
+	void po_status_files();
+	std::map<std::string, double> po_fb_next_;   // id -> the next fallback check (not saved)
+	std::string po_files_;                       // (what po_status_files wrote last, to skip unchanged ones)
 	std::string make(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
 	                 const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops = 0, int64_t ttl = 0,
 	                 const std::map<std::string, std::string> *extra = nullptr);

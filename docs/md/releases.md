@@ -254,6 +254,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Fixed
 
+- **The Crypto lamps lit on an unencrypted link.** With encryption and verify off (Armed dark), the link's
+  capability exchange for plaintext compression showed as a blinking amber Key lamp, and other lamps could follow.
+  Key, Secure and Verified now stay dark unless the link really is encrypted or checked (GUI and TUI).
+
 - **Messages tab: Remove from the list did nothing:** the page's request lost its item on the way (the WebSocket
   layer takes `id` for itself); requests now name it `item`.
 

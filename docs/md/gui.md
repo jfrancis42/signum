@@ -68,7 +68,7 @@ in standby.
 | Link | **Send / Chg-over** | green while we hold the sending direction; red during a changeover |
 | Link | **Traffic / Error** | green: a packet with data received or acknowledged; red: nothing decoded |
 | Link | **TX** | the transmitter is keyed |
-| Crypto | **Armed** | green: encryption, or the identity check without encryption (verify), is on for this run (also in standby, so you see it before calling; the tooltip says which); dark: off |
+| Crypto | **Armed** | green: encryption, or the identity check without encryption (verify), is on for this run (also in standby, so you see it before calling; the tooltip says which); dark: off. While Armed is dark, Key, Secure and Verified stay dark too: an unencrypted link's capability exchange (for plaintext compression) and a received key waiting for review are not encryption |
 | Crypto | **Key / Fail** | blinking amber: the encryption set-up is running (capability records, then the handshake); green: session keys agreed (verify: the other station's identity checked); red: the set-up FAILED (the link is ended, nothing was sent in clear or unverified; stays red after the link until the next link starts); steady amber: a public key received over the air waits for review (Configure tab) |
 | Crypto | **Secure** | green: this link's traffic is encrypted; dark: no encrypted session (a verified link with verify is dark too: its data goes in clear) |
 | Crypto | **Verified** | green: the other station's key is verified (you compared the fingerprint or the SAS), or it proved it holds the pre-shared key set for that station alone; amber (labelled Unverified): not verified (first contact, a key accepted unverified, or the shared `*` pre-shared key); dark: no encrypted session |

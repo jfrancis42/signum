@@ -518,6 +518,8 @@ def crypto_lamps(c):
     state = lk.get("state") or "idle"
     otp = c.get("protection") == "otp"
     arm = ("green" if c.get("on") or c.get("protection") in ("verify", "otp") else "off", False)   # verify/otp: armed too
+    if arm[0] == "off" and state not in ("secure", "verified", "failed"):
+        return [arm] + [("off", False)] * 3   # not armed: the compression exchange or a waiting key is not crypto (as the GUI)
     if state == "failed" or (state == "idle" and lk.get("last_failed")):
         key = ("red", False)
     elif state in ("waiting", "handshake"):

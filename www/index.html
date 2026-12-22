@@ -4224,6 +4224,13 @@ function crLampStates(c) {                        // {arm, key, sec, ver}: [colo
     else if (l.psk && l.psk !== "*") ver = ["green", false, `${call} proved it holds the pre-shared key set for it here (no station keys on this link).`];
     else ver = ["yellow", false, `This link uses the "*" pre-shared key, which every station holding it shares: it does not show which station this is. A key pair at both ends, or a pre-shared key for ${call} alone, would.`];
   }
+  // Not armed (encryption and verify off for this run): the link's capability exchange still runs for plaintext
+  // compression (state "waiting"), and received keys may wait for review, but nothing about this link is crypto:
+  // Key, Secure and Verified stay dark unless the link really is encrypted or checked (owner, 2026-12-22).
+  if (arm[0] === "off" && st !== "secure" && st !== "verified" && st !== "failed") {
+    const why = "Encryption and the identity check are off for this run, so this lamp is dark" + (comp && comp.agreed ? ` (the link's plaintext compression ${comp.agreed} is not encryption)` : "") + "." + (waiting ? " " + waiting : "");
+    return {arm, key: ["off", false, why], sec: ["off", false, why], ver: ["off", false, why]};
+  }
   return {arm, key, sec, ver};
 }
 function crPanel(c) {

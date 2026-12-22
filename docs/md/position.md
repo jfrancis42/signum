@@ -30,11 +30,13 @@ In order of preference:
    for sending: the soundings carry exactly the locator given, as before.
 
 **Coming in 3.0.0 (planned for 3.0.0-pre2): GPS position never allowed.** For stations that must never use or
-reveal a GPS position: a lock (`--no-gps-position`, `gps_position = never` in the settings file, a switch in the
-Soundings tab and an API request) under which Signum never connects to gpsd for a position, refuses every attempt
-to set one (the gpsd field, `--gps`, `position_set {key:"gps"}`, the examples' `--api` mode) with the reason, and
-shows the GPS lamp as locked. Turning it off again takes a deliberate action at the station itself, never a
-remote request. A fixed position (or none) still works. The clock is not affected: chrony reading the GPS for the
+reveal a GPS position: the command-line option `--no-gps-position`. It exists **only on the command line**:
+there is no setting in the settings file, the GUI or the API that turns it on or off, so the only way to change it
+is to restart Signum with a different command line. While it is given, Signum never connects to gpsd for a
+position and refuses every attempt to set one (the gpsd field, `--gps`, `position_set {key:"gps"}`, the examples'
+`--api` mode) with the reason. The GUI and the API only **show** it: the GPS lamp and the Soundings tab say
+"GPS position locked off (--no-gps-position)", and the position state in the API carries the same flag. The
+default is to allow the GPS; a station opts out only by giving the option. A fixed position (or none) still works. The clock is not affected: chrony reading the GPS for the
 time (`signum-gps-time-setup`) is separate from Signum and gives no position to it.
 
 ## What soundings carry: the precision

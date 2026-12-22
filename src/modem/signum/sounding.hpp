@@ -26,7 +26,8 @@
 //     22-25     UTC time of the sounding's start, HHMM
 //   bytes 26-27 CRC-16/CCITT (reflected, preset 0xFFFF, inverted: crc16.hpp) of bytes 0-25, XOR 0x5D0D, high byte first
 // A later frame type (any payload bytes) needs no change to the waveform. The receiver takes a SOUND only if the code
-// converged, the CRC matches, and every field is well formed (the call sign has a letter and a digit, the locator is a
+// converged, the CRC matches, and every field is well formed (the call sign has a letter (no digit needed: tactical and
+// test calls like TESTA, as sync and the scheduler accept), the locator is a
 // real one, the time is a time): a false decode must pass all three. Other types and versions are not reported.
 //
 // No OS calls (the core may run on a small controller).
@@ -84,22 +85,22 @@ struct Frame {
 inline std::string upper(std::string s) { for (auto &c : s) c = char(std::toupper(static_cast<unsigned char>(c))); return s; }
 
 // The call sign as it may appear in a frame: 3-10 of A-Z 0-9 '/', at most one '-' (an SSID, 1-2 digits after it),
-// at least one letter and one digit.
+// at least one letter (no digit needed: TESTA).
 inline bool call_ok(const std::string &c)
 {
 	if (c.size() < 3 || c.size() > 10) return false;
-	bool letter = false, digit = false; int dash = -1;
+	bool letter = false; int dash = -1;
 	for (size_t i = 0; i < c.size(); i++) {
 		const char x = c[i];
 		if (x >= 'A' && x <= 'Z') letter = true;
-		else if (x >= '0' && x <= '9') digit = true;
+		else if (x >= '0' && x <= '9') {}
 		else if (x == '/') {}
 		else if (x == '-') { if (dash >= 0 || i == 0) return false; dash = int(i); }
 		else return false;
 	}
 	if (dash >= 0) { const size_t n = c.size() - size_t(dash) - 1; if (n < 1 || n > 2) return false; for (size_t i = size_t(dash) + 1; i < c.size(); i++) if (c[i] < '0' || c[i] > '9') return false; }
 	if (c.front() == '/' || c.back() == '/') return false;
-	return letter && digit;
+	return letter;
 }
 // A Maidenhead locator of 4 or 6 characters (empty: none)
 inline bool grid_ok(const std::string &g)
@@ -137,7 +138,7 @@ inline std::string frame_text(const Frame &f, std::string *why = nullptr)
 	auto no = [&](const char *w) { if (why) *why = w; return std::string(); };
 	const std::string call = upper(f.call), grid = upper(f.grid), chan = upper(f.chan);
 	if (!type_ok(f.type)) return no("frame type");
-	if (!call_ok(call)) return no("call sign (3-10 of A-Z 0-9 /, an SSID as -N; a letter and a digit)");
+	if (!call_ok(call)) return no("call sign (3-10 of A-Z 0-9 /, an SSID as -N; at least one letter)");
 	if (!chan_ok(chan)) return no("channel id (up to 4 of A-Z 0-9 . -)");
 	if (f.hh < 0 || f.hh > 23 || f.mm < 0 || f.mm > 59) return no("time");
 	char t[8]; std::snprintf(t, sizeof t, "%02d%02d", f.hh, f.mm);

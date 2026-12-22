@@ -48,7 +48,8 @@ left alone and reported once in the Sync tab. The Sync tab shows the same tree a
 
 **The sender is a sub-folder** (`inbox/files/N0AAA/report.pdf`), not part of the file name, so a file keeps its
 own name and its sub-folders, and everything from one station is in one place. `inbox/`, `sent/` and `maps/` are
-never peers' folders (a call sign always has a digit), so they are never synced.
+never peers' folders (these names are reserved: a station cannot be called INBOX, SENT or MAPS), so they are never
+synced.
 
 **The mandatory folders are not exchanged between two Signums.** Both offer the layout in the sync greeting (HELLO
 `"lay":1`, negotiated like compact mode: `hf-sync` ignores the key); when both did, the folders of the list above

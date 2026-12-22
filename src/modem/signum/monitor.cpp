@@ -47,8 +47,11 @@ bool P2Monitor::call_at(double t, bool inv, std::string &who) const
 	for (; i < 9 && call_char(bytes[i]); i++) c += char(bytes[i]);
 	for (; i < 9; i++) if (bytes[i] != 0x0f) return false;
 	if (c.size() < 3) return false;
-	// a callsign has a digit and a letter (noise made "RUUUUUUU" once)
-	if (c.find_first_of("0123456789") == std::string::npos || c.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos) return false;
+	// a callsign has a letter; noise made "RUUUUUUU" once, so one with no digit (a tactical or test call: TESTA) must
+	// not repeat a character three times running
+	if (c.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos) return false;
+	if (c.find_first_of("0123456789") == std::string::npos)
+		for (size_t k = 2; k < c.size(); k++) if (c[k] == c[k - 1] && c[k] == c[k - 2]) return false;
 	who = c;
 	return true;
 }

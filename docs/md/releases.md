@@ -213,6 +213,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **The Soundings map showed only stations heard sounding.** A station you sync with but never heard a sounding
   from stayed off the map even with its position set; the map now takes the position in its node record too
   (`source: "record"`; the newer of a sounding and a record wins).
+- **Soundings refused call signs without a digit** ("sounding: call sign ... a letter and a digit"), as the
+  scheduler did; the P2 monitor also ignored such calls. Both now take one letter, so TESTA can sound.
 - **The scheduler refused call signs without a digit.** A station called TESTA (as sync, chat and
   `signum-loopback` accept) could not save a schedule ("owner \"TESTA\": a call sign") or name TESTB as a sync
   peer; the station list refused such calls too. A call needs one letter now; the character set and the -SSID rule

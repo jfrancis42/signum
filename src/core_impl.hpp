@@ -193,6 +193,7 @@ public:
 	std::string tune_now(int secs) override;
 	std::string cw_id() override;
 	std::string sound_now(const std::string &chan) override { return st().sound_send(chan); }
+	std::string ale_now(char type, const std::string &to, const std::string &chan, int snr) override { return st().ale_send(type, to, chan, snr); }
 	bool sound_rx() const override { return stn_.st().sound_rx(); }
 	void set_sound_rx(bool on) override { st().set_sound_rx(on); }
 	void set_sound_signer(std::function<std::string(const std::string &, int64_t)> f) override { st().set_sound_signer(std::move(f)); }

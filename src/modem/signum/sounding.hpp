@@ -42,6 +42,7 @@
 #include <complex>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,9 @@ constexpr int kSigBytes = 9;                                    // a signed SOUN
 constexpr int kPayload3 = kPayload + kSigBytes, kFrameBytes3 = kPayload3 + 4;   // version 3: version 1 + the trailer (37 bytes)
 constexpr int kChars3 = kChars + kSigBytes;                     // as text: version 1's 25 characters + the 9 trailer bytes (any values)
 constexpr uint8_t kSoundType = 'S', kSoundVersion = 1, kSoundVersion2 = 2, kSoundVersion3 = 3;
+// ALE (docs/md/sounding.md "ALE calls"): CALL ("TO, this is FROM, on channel CHAN: answer") and ACK ("TO, this is
+// FROM: heard your call at S/N N dB"), version 1, the same 24-byte payload (so the same code length as a SOUND)
+constexpr uint8_t kCallType = 'C', kAckType = 'A', kProbeType = 'P', kReportType = 'R';   // PROBE: a CALL for an ACK only (no link follows); REPORT: the prober's S/N of the ACK (as an ACK)
 constexpr uint16_t kCrcXor = 0x5D0D;
 
 // The frame sizes on the air (bytes, type + version + payload + CRC): each is one code length the receiver searches
@@ -67,6 +71,7 @@ inline int payload_len(uint8_t type, uint8_t version)
 	if (type == kSoundType && version == kSoundVersion) return kPayload;
 	if (type == kSoundType && version == kSoundVersion2) return kPayload2;
 	if (type == kSoundType && version == kSoundVersion3) return kPayload3;
+	if ((type == kCallType || type == kAckType || type == kProbeType || type == kReportType) && version == 1) return kPayload;
 	return -1;
 }
 // The sizes a receiver looks for: the plain ones, and the signed one (version 3) when it holds a station's key.
@@ -80,6 +85,8 @@ struct Frame {
 	std::string call, grid, chan;   // grid, chan: may be empty (grid: version 1 only)
 	std::string lat, lon;           // version 2: decimal degrees as sent, sign first, 2-5 decimals ("+39.53", "-104.77")
 	int hh = 0, mm = 0;             // UTC
+	std::string to;                 // CALL, ACK: the station called / answered (call is the sender)
+	int snr = 0;                    // ACK: the S/N the CALL was heard at (dB, -99..99)
 };
 
 inline std::string upper(std::string s) { for (auto &c : s) c = char(std::toupper(static_cast<unsigned char>(c))); return s; }
@@ -128,7 +135,9 @@ inline bool deg_ok(const std::string &s, double lim)
 	for (size_t i = 1; i < s.size(); i++) if (i != p && (s[i] < '0' || s[i] > '9')) return false;
 	return std::fabs(std::atof(s.c_str())) <= lim;
 }
-inline bool type_ok(char t) { return t == 'S'; }
+inline bool type_ok(char t) { return t == 'S' || t == 'C' || t == 'A' || t == 'P' || t == 'R'; }
+inline bool ale_type(char t) { return t == 'C' || t == 'A' || t == 'P' || t == 'R'; }
+inline bool snr_type(char t) { return t == 'A' || t == 'R'; }   // the 4th field is an S/N, not a channel id
 
 inline std::string pad(const std::string &s, size_t n) { std::string r = s.substr(0, n); r.resize(n, ' '); return r; }
 
@@ -140,6 +149,16 @@ inline std::string frame_text(const Frame &f, std::string *why = nullptr)
 	if (!type_ok(f.type)) return no("frame type");
 	if (!call_ok(call)) return no("call sign (3-10 of A-Z 0-9 /, an SSID as -N; at least one letter)");
 	if (!chan_ok(chan)) return no("channel id (up to 4 of A-Z 0-9 . -)");
+	if (ale_type(f.type)) {   // ALE: TO (10), FROM (10), then the channel id (CALL) or the S/N (ACK)
+		const std::string to = upper(f.to);
+		if (!call_ok(to)) return no("the station called (a call sign)");
+		std::string s; s += f.type; s += pad(to, 10); s += pad(call, 10);
+		if (!snr_type(f.type)) { s += pad(chan, 4); return s; }
+		if (f.snr < -99 || f.snr > 99) return no("S/N");
+		char b[8]; std::snprintf(b, sizeof b, "%+d", f.snr);
+		s += pad(b, 4);
+		return s;
+	}
 	if (f.hh < 0 || f.hh > 23 || f.mm < 0 || f.mm > 59) return no("time");
 	char t[8]; std::snprintf(t, sizeof t, "%02d%02d", f.hh, f.mm);
 	std::string s; s += f.type; s += pad(call, 10);
@@ -160,7 +179,7 @@ inline std::string frame_text(const Frame &f, std::string *why = nullptr)
 // Parse the characters back (false: not a well-formed frame); the version is the length (25: 1, 38: 2).
 inline bool parse_text(const std::string &s, Frame &f)
 {
-	if (s.size() == size_t(kChars3)) {         // version 3: version 1's characters, then the trailer
+	if (s.size() == size_t(kChars3) && !s.empty() && s[0] == 'S') {   // version 3: version 1's characters, then the trailer
 		if (!parse_text(s.substr(0, size_t(kChars)), f)) return false;
 		f.version = 3;
 		f.sig = s.substr(size_t(kChars));
@@ -178,6 +197,16 @@ inline bool parse_text(const std::string &s, Frame &f)
 	f = Frame{};
 	f.type = s[0];
 	if (!type_ok(f.type)) return false;
+	if (ale_type(f.type)) {
+		if (s.size() != size_t(kChars)) return false;
+		if (!field(1, 10, f.to) || !call_ok(f.to) || !field(11, 10, f.call) || !call_ok(f.call)) return false;
+		if (!snr_type(f.type)) return field(21, 4, f.chan) && chan_ok(f.chan);
+		std::string n;
+		if (!field(21, 4, n) || n.size() < 2 || (n[0] != '+' && n[0] != '-')) return false;
+		for (size_t i = 1; i < n.size(); i++) if (n[i] < '0' || n[i] > '9') return false;
+		f.snr = std::atoi(n.c_str());
+		return f.snr >= -99 && f.snr <= 99;
+	}
 	if (!field(1, 10, f.call) || !call_ok(f.call)) return false;
 	size_t t0;
 	if (s.size() == size_t(kChars2)) {
@@ -195,7 +224,7 @@ inline bool parse_text(const std::string &s, Frame &f)
 	return f.hh <= 23 && f.mm <= 59;
 }
 // The UTC HHMM of a frame's text (either version).
-inline std::string text_utc(const std::string &s) { return s.size() == size_t(kChars2) ? s.substr(15, 4) : s.size() == size_t(kChars) || s.size() == size_t(kChars3) ? s.substr(21, 4) : std::string(); }
+inline std::string text_utc(const std::string &s) { if (s.empty() || s[0] != 'S') return std::string(); return s.size() == size_t(kChars2) ? s.substr(15, 4) : s.size() == size_t(kChars) || s.size() == size_t(kChars3) ? s.substr(21, 4) : std::string(); }
 // The printable part of a frame's text (a signed one without its trailer): what logs and the API show as "frame".
 inline std::string base_text(const std::string &s) { return s.size() == size_t(kChars3) ? s.substr(0, size_t(kChars)) : s; }
 // ---- the frame layer: type, version, payload, CRC (8-bit clean) ----
@@ -249,7 +278,7 @@ inline std::vector<uint8_t> text_bits(const std::string &s)
 inline bool bits_text(const std::vector<uint8_t> &b, std::string &s)
 {
 	RawFrame r;
-	if (!bits_raw(b, r) || r.type != kSoundType) return false;
+	if (!bits_raw(b, r) || (r.type != kSoundType && r.type != kCallType && r.type != kAckType && r.type != kProbeType && r.type != kReportType)) return false;
 	if (payload_len(r.type, r.version) != int(r.payload.size())) return false;
 	s.assign(1, char(r.type));
 	for (uint8_t c : r.payload) s += char(c);
@@ -589,6 +618,11 @@ inline std::string describe(const Heard &h)
 	if (h.doppler_hz < 0) std::snprintf(fd, sizeof fd, "n/a"); else if (h.doppler_hz >= 99) std::snprintf(fd, sizeof fd, ">2.9 Hz"); else std::snprintf(fd, sizeof fd, "%.2f Hz", h.doppler_hz);
 	if (h.s4 < 0) std::snprintf(s4, sizeof s4, "n/a"); else std::snprintf(s4, sizeof s4, "%.2f", h.s4);
 	if (h.delay_ms < 0) std::snprintf(dl, sizeof dl, "n/a"); else std::snprintf(dl, sizeof dl, "%.1f ms", h.delay_ms);
+	if (ale_type(h.f.type)) {
+		std::snprintf(b, sizeof b, "%s %s de %s%s%s: S/N %.1f dB, offset %+.1f Hz, fading %s, %d iterations", h.f.type == 'C' ? "CALL" : h.f.type == 'P' ? "PROBE" : h.f.type == 'R' ? "REPORT" : "ACK", h.f.to.c_str(), h.f.call.c_str(),
+		              !snr_type(h.f.type) ? (h.f.chan.empty() ? "" : " ch ") : " heard at ", !snr_type(h.f.type) ? h.f.chan.c_str() : (std::to_string(h.f.snr) + " dB").c_str(), h.snr_db, h.foff_hz, fd, h.iters);
+		return b;
+	}
 	std::snprintf(b, sizeof b, "SOUND %s%s%s%s%s at %02d%02dZ: S/N %.1f dB, offset %+.1f Hz, drift %+.2f Hz/min, fading %s, S4 %s, delay %s, %d iterations%s",
 	              h.f.call.c_str(), (h.f.grid.empty() && h.f.lat.empty()) ? "" : " ", (h.f.version == 2 ? h.f.lat + "," + h.f.lon : h.f.grid).c_str(), h.f.chan.empty() ? "" : " ch ", h.f.chan.c_str(), h.f.hh, h.f.mm,
 	              h.snr_db, h.foff_hz, h.drift_hz_min, fd, s4, dl, h.iters, h.f.version == 3 ? ", signed" : "");

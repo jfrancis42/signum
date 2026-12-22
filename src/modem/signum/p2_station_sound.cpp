@@ -64,6 +64,38 @@ std::string P2Station::sound_send(const std::string &chan_arg)
 	return "";
 }
 
+// An ALE frame (CALL or ACK) and the CW ID, in the sounding's waveform: the same checks as a sounding (standby, our
+// transmitter free, the channel not busy: an ACK goes out on a channel the caller just left quiet).
+std::string P2Station::ale_send(char type, const std::string &to, const std::string &chan, int snr)
+{
+	namespace snd = signum::sound;
+	if (link_up_ || !standby() || gqtor_calling_) return "not in standby (a link or a call is on)";
+	for (const auto &b : tx_) if (n_ < b.start + int64_t(b.len())) return "our transmitter is busy";
+	if (busy_.busy()) return "the channel is busy";
+	snd::Frame f;
+	f.type = type;
+	f.call = cfg_.mycall;
+	f.to = to;
+	f.chan = chan;
+	f.snr = std::max(-99, std::min(99, snr));
+	std::string why;
+	const std::string text = snd::frame_text(f, &why);
+	if (text.empty()) return why;
+	const snd::Params p = sound_params();
+	TxBurst tb;
+	tb.start = n_ + samples(0.05);
+	tb.audio = snd::make_tx(text, f.call, p);
+	for (auto &v : tb.audio) v *= 7000.0f;
+	tb.shifted = true;
+	sound_tx_end_ = tb.start + int64_t(tb.audio.size());
+	const double secs = double(tb.audio.size()) / cfg_.fs;
+	tx_push(std::move(tb));
+	char m[200];
+	std::snprintf(m, sizeof m, "[ale] TX %s \"%s\" at %.0f Hz, %.1f s with the CW ID", type == 'C' ? "CALL" : type == 'P' ? "PROBE" : type == 'R' ? "REPORT" : "ACK", text.c_str(), p.centre, secs);
+	log(m);
+	return "";
+}
+
 // The CW ID alone (the scheduler's tune with no transmission of ours after it: 97.119), 20 wpm at hz.
 std::string P2Station::cwid_send(double hz)
 {

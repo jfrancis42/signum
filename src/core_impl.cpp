@@ -124,7 +124,9 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		                      ",\"call\":" + jsonm::quote(h.f.call) + ",\"grid\":" + jsonm::quote(h.f.grid) + ",\"channel\":" + jsonm::quote(h.f.chan) +
 		                      ",\"version\":" + std::to_string(h.f.version) + ",\"lat\":" + (h.f.lat.empty() ? std::string("null") : std::to_string(std::atof(h.f.lat.c_str()))) +
 		                      ",\"lon\":" + (h.f.lon.empty() ? std::string("null") : std::to_string(std::atof(h.f.lon.c_str()))) +
-		                      ",\"precision\":\"" + sound_prec(h.f) + "\",\"utc\":\"" + signum::sound::text_utc(h.text) + "\"" + b;
+		                      ",\"precision\":\"" + sound_prec(h.f) + "\",\"utc\":\"" + signum::sound::text_utc(h.text) + "\"" +
+		                      ",\"kind\":\"" + (h.f.type == 'C' ? "call" : h.f.type == 'A' ? "ack" : h.f.type == 'P' ? "probe" : h.f.type == 'R' ? "report" : "sound") + "\",\"to\":" + jsonm::quote(h.f.to) +
+		                      (signum::sound::snr_type(h.f.type) ? ",\"ack_snr\":" + std::to_string(h.f.snr) : std::string()) + b;
 		char s1[32], s2[32];
 		std::snprintf(s1, sizeof s1, "%.1f", h.snr_db); std::snprintf(s2, sizeof s2, "%.1f", h.foff_hz);
 		const std::vector<std::string> args{h.f.call, h.f.version == 2 ? h.f.lat + "," + h.f.lon : h.f.grid, h.f.chan, s1, s2};

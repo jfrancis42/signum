@@ -465,6 +465,8 @@ public:
 	void set_gqtor_max(int sl) { cfg_.gqtor_max = sl < 0 ? 0 : sl; }
 	// Soundings (p2_station_sound.cpp, docs/md/sounding.md)
 	std::string sound_send(const std::string &chan);   // one sounding + CW ID now: "" when queued, else why not
+	// an ALE frame + CW ID now (docs/md/sounding.md "ALE calls"): type 'C' (CALL to, on chan) or 'A' (ACK to, snr)
+	std::string ale_send(char type, const std::string &to, const std::string &chan, int snr);
 	bool sound_rx() const { return cfg_.sound_rx; }
 	void set_sound_rx(bool on) { cfg_.sound_rx = on; }
 	double sound_hz() const { return cfg_.sound_hz; }

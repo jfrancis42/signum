@@ -10,6 +10,7 @@
 #include "schedule.hpp"
 #include "rules.hpp"
 #include "lqa.hpp"
+#include "ale.hpp"
 #include "stations.hpp"
 #include "sched_rig.hpp"
 #include "tesla.hpp"
@@ -273,6 +274,9 @@ public:
 		if (type == "sched_enable") { ok_or(enable(v.str("sched"), v.str("entry"), bval(v, "on", true)), "done"); reply(list_msg()); return true; }
 		if (type == "sched_run") { ok_or(run_now(v.str("entry")), "running " + v.str("entry")); return true; }
 		if (type == "sched_cancel") { ok_or(cancel(), "cancelled"); return true; }
+		if (type == "sched_ale_plan") { reply("{\"type\":\"sched\",\"event\":\"ale_plan\",\"data\":" + ale_plan_json(upper(v.str("peer"))) + "}"); return true; }
+		if (type == "sched_probe") { ok_or(probe_start(v.str("peer"), v.num("khz", 0)), "probe of " + upper(v.str("peer")) + " started"); return true; }
+		if (type == "sched_ale_call") { ok_or(ale_start(v.str("peer")), "ALE call to " + upper(v.str("peer")) + " started"); return true; }
 		if (type == "sched_export") { ok_or(export_to(v.str("sched"), v.str("peer")), "written to " + upper(v.str("peer")) + "'s sync folder: it goes with the next sync"); return true; }
 		if (type == "sched_download") {
 			auto it = mine_.find(v.str("sched"));
@@ -368,6 +372,22 @@ public:
 		}
 		if (verb == "USE") { const std::string why = activate(rest); return out(why.empty() ? "active: " + (active_.empty() ? std::string("none") : active_) : why); }
 		if (verb == "RUN") { const std::string why = run_now(rest); return out(why.empty() ? "running " + rest : why); }
+		if (verb == "PROBE") {   // SCHED PROBE PEER [KHZ]
+			const size_t s2 = rest.find(' ');
+			const std::string why = probe_start(rest.substr(0, s2), s2 == std::string::npos ? 0 : std::atof(rest.c_str() + s2 + 1));
+			return out(why.empty() ? "probe started" : why);
+		}
+		if (verb == "ALE") {   // SCHED ALE PEER: call it by ALE and sync; SCHED ALE PEER ?: the channels it would try
+			const size_t s2 = rest.find(' ');
+			const std::string peer = upper(rest.substr(0, s2));
+			if (s2 != std::string::npos && rest.substr(s2 + 1) == "?") {
+				std::string s;
+				for (const auto &c : ale_plan_for(peer)) { char b[160]; std::snprintf(b, sizeof b, "*** SCHED: ALE %s %s kHz%s%s from %s, %.0f dB\r\n", peer.c_str(), khz_text(c.khz).c_str(), c.chan.empty() ? "" : " ch ", c.chan.c_str(), fmt_utc(c.start).c_str(), c.score); s += b; }
+				return s.empty() ? out("ALE: no channel for " + peer) : s;
+			}
+			const std::string why = ale_start(peer);
+			return out(why.empty() ? "ALE call to " + peer + " started" : why);
+		}
 		if (verb == "ADOPT") {   // SCHED ADOPT PEER ID
 			const size_t s2 = rest.find(' ');
 			const std::string why = s2 == std::string::npos ? std::string("SCHED ADOPT PEER ID") : adopt(rest.substr(0, s2), rest.substr(s2 + 1), true);
@@ -378,7 +398,7 @@ public:
 			const std::string why = s2 == std::string::npos ? std::string("SCHED EXPORT ID PEER") : export_to(rest.substr(0, s2), rest.substr(s2 + 1));
 			return out(why.empty() ? "exported: it goes with the next sync" : why);
 		}
-		return "*** SCHED: SCHED, SCHED ON|OFF, SCHED PRESENT, SCHED LIST, SCHED USE ID|-, SCHED RUN ENTRY, SCHED ADOPT PEER ID, SCHED EXPORT ID PEER\r\n";
+		return "*** SCHED: SCHED, SCHED ON|OFF, SCHED PRESENT, SCHED LIST, SCHED USE ID|-, SCHED RUN ENTRY, SCHED ALE PEER [?], SCHED PROBE PEER [KHZ], SCHED ADOPT PEER ID, SCHED EXPORT ID PEER\r\n";
 	}
 
 	// The active schedule's sync entries (while the scheduler is on), for the router's contact times (src/sync/route.hpp)
@@ -427,10 +447,11 @@ public:
 	}
 
 private:
-	enum Phase { IDLE, RIG, TUNE, CWID, ACTION, SOUNDING, SYNCING, RETRY_RIG, RETURN_RIG };
+	enum Phase { IDLE, RIG, TUNE, CWID, ACTION, SOUNDING, SYNCING, RETRY_RIG, RETURN_RIG, ALE_SLOT, ALE_CALL, ALE_WAIT, ALE_REPORT };
 	static const char *phase_name(Phase p)
 	{
-		static const char *const n[] = {"idle", "frequency", "tune", "cw-id", "action", "sounding", "sync", "frequency (also current)", "frequency (back)"};
+		static const char *const n[] = {"idle", "frequency", "tune", "cw-id", "action", "sounding", "sync", "frequency (also current)", "frequency (back)",
+		                                "ALE: waiting for the station's slot", "ALE: calling", "ALE: waiting for the answer", "ALE: reporting"};
 		return n[int(p)];
 	}
 	struct Pending { Entry e; int64_t due = 0; bool by_hand = false; bool waited = false; };
@@ -446,6 +467,13 @@ private:
 		double return_khz = 0;
 		long rig_job = 0;
 		std::string result, text;         // set when the action is done (before a return QSY)
+		// ALE (docs/md/ale.md): the channels to try, best first, and where we are
+		std::vector<AleCand> ale;
+		size_t ale_i = 0;
+		bool ale_acked = false, rx_was = false, rx_set = false;
+		int ale_ack_snr = 0;
+		double ale_rx_snr = 0;            // the S/N we heard the ACK at
+		std::string ale_tried;            // "7102 (no answer), 10145 (ACK, -12 dB)"
 	};
 	struct Received { std::string peer, path; Schedule s; std::vector<Finding> f; };
 
@@ -470,6 +498,12 @@ private:
 	std::string sync_error_;
 	Chart chart_;
 	std::map<std::string, Chart> others_;   // the other stations' charts (by station)
+	int64_t ale_hold_until_ = 0;            // answered an ALE call: the schedule's frequency changes wait till then
+	std::string ale_hold_for_;
+	struct Answered { std::string first; int64_t second; double snr; };
+	std::deque<Answered> ale_answered_;   // (caller, when, its S/N here): one ACK per call, not one per decode
+	Chart rep_;                             // what the others told us of how they hear us (ACK, REPORT)
+	bool rep_dirty_ = false;
 	bool chart_dirty_ = false;
 	Stations st_;
 	std::deque<std::string> hist_;
@@ -529,6 +563,7 @@ private:
 			if (c.station == mycall_) chart_ = c; else others_[c.station] = c;
 		}
 		chart_.station = mycall_;
+		{ std::string t2, why; Chart c; if (read_file(state_root + "/ale-reported.json", t2) && Chart::from_json(t2, c, why)) rep_ = c; rep_.station = mycall_; }
 		if (read_file(state_root + "/positions.json", text)) { std::string why; Stations s; if (Stations::from_file(text, s, why)) st_ = s; }
 	}
 	void save_state()
@@ -548,6 +583,7 @@ private:
 	}
 	void save_chart(bool now_too)
 	{
+		if (rep_dirty_) { rep_dirty_ = false; const std::string p = state_root + "/ale-reported.json", t = rep_.json(); io_.put([p, t]() { write_file(p, t); }); }
 		if (!chart_dirty_) return;
 		chart_dirty_ = false;
 		const std::string p = lqa_dir_ + "/" + mycall_ + ".json", t = chart_.json();
@@ -821,6 +857,7 @@ private:
 		chart_.add(from, radio_khz_, upper(v.str("channel")), t, v.num("snr_db"), v.num("offset_hz"), "sound");
 		chart_dirty_ = true;
 		sig_check(v, from, t);
+		if (v.str("kind") != "sound" && !v.str("kind").empty()) ale_heard(v, from);   // CALL, PROBE, ACK, REPORT
 		const bool had = st_.heard.count(from) != 0;
 		const std::string before = had ? Stations::place_json(st_.heard[from].at) : "";
 		st_.heard_sounding(v, t);
@@ -846,6 +883,10 @@ private:
 			char b[32];
 			std::snprintf(b, sizeof b, "%.1f", m);
 			log("chart: link with " + link_peer_ + " at " + khz_text(radio_khz_) + " kHz, mean S/N " + b + " dB (" + std::to_string(link_n_) + " samples)");
+		}
+		if (L.state == Core::LinkState::STANDBY && link_n_ > 0 && ale_hold_until_ > T && link_peer_ == ale_hold_for_) {   // the link we stayed for is over
+			log("ALE: the link with " + ale_hold_for_ + " ended: the schedule's frequency changes go on");
+			ale_hold_until_ = 0;
 		}
 		if (L.state == Core::LinkState::STANDBY) { link_sum_ = 0; link_n_ = 0; link_peer_.clear(); }
 	}
@@ -891,6 +932,10 @@ private:
 				if (!p.waited) { p.waited = true; event(p.e, p.e.khz, "waiting", "a link, a transmission or a sync is in progress"); }
 				return;
 			}
+			if (ale_hold_until_ > T && !p.by_hand && p.e.khz > 0) {   // we answered an ALE call here: stay for the link
+				if (!p.waited) { p.waited = true; event(p.e, p.e.khz, "waiting", "answered an ALE call from " + ale_hold_for_ + ": staying on " + khz_text(radio_khz_) + " kHz until " + fmt_utc(ale_hold_until_)); }
+				return;
+			}
 			Pending q = p;
 			pending_.pop_front();
 			begin(q, T);
@@ -902,8 +947,9 @@ private:
 		run_ = Run{};
 		run_.e = p.e; run_.by_hand = p.by_hand; run_.due = p.due;
 		const Entry &e = run_.e;
-		run_.excursion = e.action == Action::SYNC && e.khz > 0;
+		run_.excursion = excursion(e.action) && e.khz > 0;
 		run_.return_khz = cur_khz_;
+		if (e.ale) { ale_begin(); return; }
 		run_.target_khz = e.khz > 0 ? e.khz : (cur_khz_ > 0 ? cur_khz_ : radio_khz_);
 		log("running " + e.id + " (" + action_name(e.action) + (e.khz > 0 ? " at " + khz_text(e.khz) + " kHz" : " on the current frequency") + (p.by_hand ? ", by hand" : "") +
 		    (p.due < T - 1 ? ", due " + fmt_utc(p.due) : "") + ")");
@@ -991,6 +1037,7 @@ private:
 		}
 		if (!run_.tx_refused.empty()) { finish("refused", run_.tx_refused + (run_.rule.empty() ? "" : " [" + run_.rule + "]")); return; }
 		if (e.action == Action::SOUND) { try_sound(); return; }
+		if (e.ale || e.action == Action::PROBE) { if (e.action == Action::PROBE) { run_.rx_set = !core_->sound_rx(); run_.rx_was = false; core_->set_sound_rx(true); } ale_call(); return; }
 		start_sync();
 	}
 	void try_sound()
@@ -1023,6 +1070,12 @@ private:
 	}
 	void done_sync(bool ok, const std::string &text)
 	{
+		if (run_.e.ale) {
+			if (!ok && !run_.connected) { run_.ale_tried += " (ACK, but the link did not come up)"; ale_next(); return; }
+			ale_rx_restore();
+			end_with(ok ? "ok" : "failed", text + "; ALE: " + run_.ale_tried);
+			return;
+		}
 		if (!ok && !run_.connected && run_.e.also_current && run_.excursion && !run_.retried && run_.return_khz > 0) {
 			run_.retried = true;
 			log(run_.e.id + ": no link at " + khz_text(run_.e.khz) + " kHz; calling again on the current scheduled frequency " + khz_text(run_.return_khz) + " kHz");
@@ -1073,6 +1126,39 @@ private:
 			return;
 		case ACTION:
 			if (run_.e.action == Action::SOUND) try_sound();
+			else if (run_.e.ale || run_.e.action == Action::PROBE) ale_call();
+			return;
+		case ALE_REPORT:
+			if (L.transmitting || !core_->quiet()) { run_.keyed = true; if (el > 120) probe_done(); return; }
+			if (!run_.keyed && el < 3) return;
+			probe_done();
+			return;
+		case ALE_SLOT:
+			if (now() >= run_.ale[run_.ale_i].start + kAleSettleS) ale_go();
+			return;
+		case ALE_CALL:
+			if (L.transmitting || !core_->quiet()) { run_.keyed = true; if (el > 120) { ale_rx_restore(); end_with("failed", "the ALE call did not end"); } return; }
+			if (!run_.keyed && el < 3) return;
+			run_.phase = ALE_WAIT;
+			run_.t0 = mono();
+			log(run_.e.id + (run_.e.action == Action::PROBE ? ": PROBE" : ": CALL") + " sent to " + upper(run_.e.peer) + " at " + khz_text(radio_khz_) + " kHz; listening for the ACK (" + std::to_string(kAleWaitS) + " s)");
+			return;
+		case ALE_WAIT:
+			if (run_.ale_acked && run_.e.action == Action::PROBE) {   // tell it how we heard its ACK: both ends then know both ways
+				const std::string why = core_->ale_now('R', upper(run_.e.peer), "", int(std::lround(run_.ale_rx_snr)));
+				if (!why.empty()) { if (why.find("busy") != std::string::npos && el < kAleWaitS + 60) return; log(run_.e.id + ": the REPORT was not sent: " + why); probe_done(); return; }
+				run_.phase = ALE_REPORT; run_.t0 = mono(); run_.keyed = false;
+				return;
+			}
+			if (run_.ale_acked) {
+				char b[48]; std::snprintf(b, sizeof b, " (ACK, heard us at %+d dB)", run_.ale_ack_snr);
+				run_.ale_tried += b;
+				log(run_.e.id + ": " + upper(run_.e.peer) + " answered at " + khz_text(radio_khz_) + " kHz" + b + "; calling it");
+				start_sync();
+				return;
+			}
+			if (el > kAleWaitS && run_.e.action == Action::PROBE) { ale_rx_restore(); end_with("no answer", "no ACK from " + upper(run_.e.peer) + " at " + khz_text(radio_khz_) + " kHz in " + std::to_string(kAleWaitS) + " s"); return; }
+			if (el > kAleWaitS) { run_.ale_tried += " (no answer)"; log(run_.e.id + ": no ACK from " + upper(run_.e.peer) + " at " + khz_text(radio_khz_) + " kHz"); ale_next(); }
 			return;
 		case SOUNDING:
 			if (L.transmitting || !core_->quiet()) { run_.keyed = true; if (el > 120) finish("failed", "the sounding did not end"); return; }
@@ -1090,8 +1176,193 @@ private:
 		default: return;
 		}
 	}
+	// ---- ALE (docs/md/ale.md) ----
+	static constexpr int kAleWaitS = 110;   // after our CALL: their decode (up to ~16 s), their ACK (~40 s with the CW ID), ours
+	static constexpr int kAleHoldS = 300;   // after our ACK: the schedule's frequency changes wait this long for the link
+	static constexpr int kAleSlotWaitS = 1800;
+	static constexpr int kAleSettleS = 5;   // after the station's slot starts: its radio moves, its receiver settles
+	const Schedule *ale_where(const std::string &peer) const   // the peer's own schedule if held (the newest), else ours
+	{
+		const Schedule *best = nullptr;
+		for (const auto &r : recv_) if (upper(r.s.owner) == peer && (!best || r.s.rev > best->rev)) best = &r.s;
+		return best ? best : active();
+	}
+	std::vector<AleCand> ale_plan_for(const std::string &peer) const
+	{
+		auto it = others_.find(peer);
+		const double cur = cur_khz_ > 0 ? cur_khz_ : radio_khz_;
+		// theirs: its chart, and what it told us in ACKs and REPORTs (as cells "from us")
+		Chart th;
+		if (it != others_.end()) th = it->second;
+		bool any = it != others_.end();
+		for (const auto &kv : rep_.cells) if (kv.second.from == peer) { Cell c = kv.second; c.from = mycall_; th.cells[Chart::Key{c.from, c.transport, Chart::kkey(c.khz), c.chan + "~", c.hour}] = c; any = true; }
+		return ale_plan(ale_where(peer), chart_, any ? &th : nullptr, mycall_, peer, now(), cur, kAleSlotWaitS);
+	}
+	std::string ale_plan_json(const std::string &peer) const
+	{
+		const Schedule *w = ale_where(peer);
+		std::string j = "{\"peer\":" + jsonm::quote(peer) + ",\"where\":" + jsonm::quote(w ? w->id() : std::string()) + ",\"their_chart\":" + (others_.count(peer) ? "true" : "false") + ",\"channels\":[";
+		const auto v = ale_plan_for(peer);
+		for (size_t i = 0; i < v.size(); i++) j += (i ? "," : "") + ale_cand_json(v[i]);
+		return j + "]}";
+	}
+	// an ALE call by hand (the API, SCHED ALE): one-off sync entry, channel chosen by ALE
+	std::string ale_start(const std::string &peer_in)
+	{
+		const std::string peer = upper(peer_in);
+		if (!call_ok(peer)) return "not a call sign: " + peer_in;
+		if (peer == mycall_) return "that is this station";
+		if (run_.phase != IDLE) return "busy: " + run_.e.id + " is running";
+		if (!shared_why.empty()) return "the scheduler is off: " + shared_why;
+		Pending p;
+		p.e.id = "ALE-" + peer.substr(0, 12);
+		for (auto &c : p.e.id) if (!(std::isalnum(uint8_t(c)) || c == '-' || c == '_')) c = '_';
+		p.e.action = Action::SYNC; p.e.peer = peer; p.e.ale = true; p.e.attended = true;
+		p.e.days.mask = 0x7F;
+		p.due = now(); p.by_hand = true;
+		pending_.push_front(p);
+		return "";
+	}
+	// a probe by hand: CALL-for-an-ACK only, at khz (0: here), back after
+	std::string probe_start(const std::string &peer_in, double khz)
+	{
+		const std::string peer = upper(peer_in);
+		if (!call_ok(peer)) return "not a call sign: " + peer_in;
+		if (peer == mycall_) return "that is this station";
+		if (run_.phase != IDLE) return "busy: " + run_.e.id + " is running";
+		if (!shared_why.empty()) return "the scheduler is off: " + shared_why;
+		if (khz < 0 || khz > 10000000) return "khz out of range";
+		Pending p;
+		p.e.id = "PROBE-" + peer.substr(0, 10);
+		for (auto &c : p.e.id) if (!(std::isalnum(uint8_t(c)) || c == '-' || c == '_')) c = '_';
+		p.e.action = Action::PROBE; p.e.peer = peer; p.e.khz = khz; p.e.attended = true;
+		p.due = now(); p.by_hand = true;
+		pending_.push_front(p);
+		return "";
+	}
+	void ale_begin()
+	{
+		run_.ale = ale_plan_for(upper(run_.e.peer));
+		run_.ale_i = 0;
+		run_.excursion = true;   // back to the current scheduled frequency after
+		if (run_.ale.empty()) { finish("failed", "ALE: no channel to call " + upper(run_.e.peer) + " on (no schedule says where it listens, and the radio's frequency is not known)"); return; }
+		std::string s;
+		for (const auto &c : run_.ale) { char b[64]; std::snprintf(b, sizeof b, "%s%s kHz (%.0f dB)", s.empty() ? "" : ", ", khz_text(c.khz).c_str(), c.score); s += b; }
+		log(run_.e.id + ": ALE call to " + upper(run_.e.peer) + ", channels " + s);
+		if (!core_->sound_rx()) { run_.rx_was = false; run_.rx_set = true; core_->set_sound_rx(true); }   // to hear the ACK
+		ale_try();
+	}
+	void ale_try()
+	{
+		if (run_.ale_i >= run_.ale.size()) { ale_rx_restore(); end_with("failed", "ALE: no answer from " + upper(run_.e.peer) + ": " + run_.ale_tried); return; }
+		const AleCand &c = run_.ale[run_.ale_i];
+		run_.ale_tried += std::string(run_.ale_tried.empty() ? "" : ", ") + khz_text(c.khz);
+		if (c.start + kAleSettleS > now()) {
+			if (c.start - now() > kAleSlotWaitS) { run_.ale_tried += " (too far ahead)"; ale_next(); return; }
+			log(run_.e.id + ": " + upper(run_.e.peer) + " is on " + khz_text(c.khz) + " kHz from " + fmt_utc(c.start) + ": waiting");
+			run_.phase = ALE_SLOT; run_.t0 = mono();
+			return;
+		}
+		ale_go();
+	}
+	void ale_go()
+	{
+		const AleCand &c = run_.ale[run_.ale_i];
+		run_.ale_acked = false;
+		run_.e.chan = c.chan;
+		run_.tx_refused.clear(); run_.rule.clear();
+		pre_check(c.khz);
+		if (!run_.tx_refused.empty()) { run_.ale_tried += " (refused: " + run_.tx_refused + ")"; ale_next(); return; }
+		if (rig_.configured() && std::fabs(c.khz - radio_khz_) > 0.0005) { rig_job(c.khz, RIG); return; }
+		after_rig();
+	}
+	void ale_next() { run_.ale_i++; ale_try(); }
+	void probe_done()
+	{
+		char b[200];
+		std::snprintf(b, sizeof b, "%s heard us at %+d dB; we heard it at %+.0f dB (%s kHz)", upper(run_.e.peer).c_str(), run_.ale_ack_snr, run_.ale_rx_snr, khz_text(radio_khz_).c_str());
+		log(run_.e.id + ": probe: " + b);
+		emit_ale("probe", upper(run_.e.peer), b);
+		ale_rx_restore();
+		end_with("ok", b);
+	}
+	// what another station told us of how it hears us (an ACK's or a REPORT's S/N): kept as a chart of ours, keyed by
+	// that station, and used for "theirs" where its own chart has nothing yet (docs/md/ale.md)
+	void reported(const std::string &by, int snr, const std::string &chan)
+	{
+		rep_.station = mycall_;
+		rep_.add(by, radio_khz_, chan, now(), double(snr), 0, "ale");
+		rep_dirty_ = true;
+	}
+	void ale_call()
+	{
+		const std::string why = core_->ale_now(run_.e.action == Action::PROBE ? 'P' : 'C', upper(run_.e.peer), run_.e.chan, 0);
+		if (why.empty()) { run_.phase = ALE_CALL; run_.t0 = mono(); run_.keyed = false; return; }
+		if (why.find("busy") != std::string::npos && mono() - run_.t0 < 60) { run_.phase = ACTION; return; }   // tried again (advance)
+		run_.ale_tried += " (not sent: " + why + ")";
+		ale_next();
+	}
+	void ale_rx_restore() { if (run_.rx_set) { core_->set_sound_rx(run_.rx_was); run_.rx_set = false; } }
+	// a CALL or an ACK heard (heard_sounding)
+	void ale_heard(const jsonm::Value &v, const std::string &from)
+	{
+		const std::string kind = v.str("kind"), to = upper(v.str("to"));
+		if (to != mycall_) { log("heard an ALE " + kind + " from " + from + " to " + to); return; }
+		if (kind == "ack") {
+			if (run_.phase == ALE_WAIT && from == upper(run_.e.peer)) { run_.ale_acked = true; run_.ale_ack_snr = int(v.num("ack_snr", 0)); run_.ale_rx_snr = v.num("snr_db", 0); reported(from, run_.ale_ack_snr, run_.e.chan); }
+			else log("an ALE ACK from " + from + " that no call of ours is waiting for");
+			return;
+		}
+		if (kind == "report") {   // the end of a probe we answered: how it heard our ACK
+			const int theirs = int(v.num("ack_snr", 0));
+			double ours = 0;
+			for (const auto &a : ale_answered_) if (a.first == from) ours = a.snr;
+			reported(from, theirs, "");
+			char b[200];
+			std::snprintf(b, sizeof b, "%s heard us at %+d dB; we heard it at %+.0f dB (%s kHz)", from.c_str(), theirs, ours, khz_text(radio_khz_).c_str());
+			log("ALE probe from " + from + ": " + b);
+			emit_ale("report", from, b);
+			return;
+		}
+		if (kind != "call" && kind != "probe") return;
+		const bool probe = kind == "probe";
+		const int64_t T = now();
+		while (!ale_answered_.empty() && T - ale_answered_.front().second > 120) ale_answered_.pop_front();
+		for (const auto &a : ale_answered_) if (a.first == from) return;   // answered already
+		const int snr = int(std::lround(v.num("snr_db", 0)));
+		std::string why;
+		if (run_.phase != IDLE) why = run_.e.id + " is running";
+		else if (!probe && !core_->answering()) why = "this station does not answer calls";
+		else if (rules_us && probe) {   // only the narrow ACK goes out: unattended, inside the 97.221(b) segments
+			std::string rule, text;
+			if (radio_khz_ <= 0) why = "the radio's frequency is not known [97.305(c)]";
+			else if (!check_emission(radio_khz_, false, !present_now(), emission_probe(params()), false, false, rule, text)) why = text + " [" + rule + "]";
+		} else if (rules_us) {
+			// the ACK is narrow (97.221(c) allows an automatic station to answer at 500 Hz or less), but the link after
+			// it is not: unattended, it must be inside the 97.221(b) segments
+			std::string rule, text;
+			if (radio_khz_ <= 0) why = "the radio's frequency is not known [97.305(c)]";
+			else if (!check_emission(radio_khz_, false, !present_now(), emission_link(), false, false, rule, text)) why = text + " [" + rule + "]";
+		}
+		const std::string K = probe ? "PROBE" : "CALL";
+		if (!why.empty()) { log("ALE " + K + " from " + from + " not answered: " + why); emit_ale(kind, from, "not answered: " + why); return; }
+		const std::string r = core_->ale_now('A', from, "", snr);
+		if (!r.empty()) { log("ALE " + K + " from " + from + ": the ACK was not sent: " + r); emit_ale(kind, from, "ACK not sent: " + r); return; }
+		ale_answered_.push_back({from, T, v.num("snr_db", 0)});
+		if (probe) { log("ALE PROBE from " + from + " at " + khz_text(radio_khz_) + " kHz (S/N " + std::to_string(snr) + " dB): ACK sent"); emit_ale(kind, from, "answered"); return; }
+		ale_hold_until_ = T + kAleHoldS;
+		ale_hold_for_ = from;
+		log("ALE CALL from " + from + " at " + khz_text(radio_khz_) + " kHz (S/N " + std::to_string(snr) + " dB): ACK sent; staying here " + std::to_string(kAleHoldS / 60) + " min for the link");
+		emit_ale("call", from, "answered");
+	}
+	void emit_ale(const std::string &what, const std::string &from, const std::string &text)
+	{
+		core_->notify("ale", {what, from, khz_text(radio_khz_), text});
+		emit("{\"type\":\"sched\",\"event\":\"ale\",\"data\":{\"what\":" + jsonm::quote(what) + ",\"from\":" + jsonm::quote(from) + ",\"khz\":" + num_text(radio_khz_) + ",\"text\":" + jsonm::quote(text) + "}}");
+	}
 	void finish(const std::string &result, const std::string &text)
 	{
+		ale_rx_restore();
 		event(run_.e, run_.e.khz > 0 ? run_.e.khz : radio_khz_, result, text);
 		run_ = Run{};
 	}

@@ -132,6 +132,7 @@ public:
 	virtual std::string cw_id() { return "not available"; }
 	// One sounding now on channel `chan` ("" = SOUNDChan): "" when queued, else why not (SOUND's own checks).
 	virtual std::string sound_now(const std::string & /*chan*/) { return "not available"; }
+	virtual std::string ale_now(char /*type*/, const std::string & /*to*/, const std::string & /*chan*/, int /*snr*/) { return "not available"; }
 	virtual bool sound_rx() const { return false; }           // SOUNDRx
 	virtual void set_sound_rx(bool) {}
 	// Signed soundings (docs/md/sounding.md "Signed soundings"): the signer gives a sounding's 9-byte trailer for

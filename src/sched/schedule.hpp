@@ -140,15 +140,17 @@ struct Days {
 	}
 };
 
-enum class Action { QSY, SOUND, LISTEN, SYNC };
-inline const char *action_name(Action a) { return a == Action::QSY ? "qsy" : a == Action::SOUND ? "sound" : a == Action::LISTEN ? "listen" : "sync"; }
+enum class Action { QSY, SOUND, LISTEN, SYNC, PROBE };
+inline const char *action_name(Action a) { return a == Action::QSY ? "qsy" : a == Action::SOUND ? "sound" : a == Action::LISTEN ? "listen" : a == Action::PROBE ? "probe" : "sync"; }
 inline bool parse_action(const std::string &s, Action &a)
 {
-	if (s == "qsy") a = Action::QSY; else if (s == "sound") a = Action::SOUND; else if (s == "listen") a = Action::LISTEN; else if (s == "sync") a = Action::SYNC;
+	if (s == "qsy") a = Action::QSY; else if (s == "sound") a = Action::SOUND; else if (s == "listen") a = Action::LISTEN; else if (s == "sync") a = Action::SYNC; else if (s == "probe") a = Action::PROBE;
 	else return false;
 	return true;
 }
-inline bool transmits(Action a) { return a == Action::SOUND || a == Action::SYNC; }
+inline bool transmits(Action a) { return a == Action::SOUND || a == Action::SYNC || a == Action::PROBE; }
+// an entry with a frequency of its own that goes back after (a sync or a probe there is an excursion)
+inline bool excursion(Action a) { return a == Action::SYNC || a == Action::PROBE; }
 
 // Transports (docs/md/schedule.md "Transports"): the names a schedule may carry. Only signum-hf runs in this build.
 inline bool transport_known(const std::string &t)
@@ -177,6 +179,7 @@ struct Entry {
 	// how to reach it.
 	std::string transport = "signum-hf";
 	bool also_current = false;          // sync: try the current scheduled frequency if the call here fails
+	bool ale = false;                   // sync: choose the channel by ALE (docs/md/ale.md): khz is ignored
 	bool attended = true;               // control: attended (presence needed to transmit) or unattended (automatic)
 	int grace_min = 5;                  // how long a due entry may wait for a link to end
 	std::string note;
@@ -297,7 +300,7 @@ inline std::string entry_json(const Entry &e)
 	                ",\"until\":" + jsonm::quote(e.until < 0 ? std::string() : fmt_hms(e.until)) + ",\"khz\":" + num_text(e.khz) +
 	                ",\"mode\":" + jsonm::quote(e.mode) + ",\"power\":" + std::to_string(e.power) + ",\"tune\":" + (e.tune ? "true" : "false") +
 	                ",\"action\":\"" + action_name(e.action) + "\",\"peer\":" + jsonm::quote(e.peer) + ",\"chan\":" + jsonm::quote(e.chan) + ",\"transport\":" + jsonm::quote(e.transport) +
-	                ",\"also_current\":" + (e.also_current ? "true" : "false") + ",\"control\":\"" + (e.attended ? "attended" : "unattended") +
+	                ",\"also_current\":" + (e.also_current ? "true" : "false") + (e.ale ? ",\"ale\":true" : "") + ",\"control\":\"" + (e.attended ? "attended" : "unattended") +
 	                "\",\"grace\":" + std::to_string(e.grace_min);
 	if (!e.note.empty()) j += ",\"note\":" + jsonm::quote(e.note);
 	return j + "}";
@@ -338,7 +341,7 @@ inline bool entry_from(const jsonm::Value &v, Entry &e, std::string &why)
 	if (p < 0 || p > 100 || p != std::floor(p)) { why = pre + "power: RF POWER %, 1-100 (0 = leave it)"; return false; }
 	e.power = int(p);
 	e.tune = b("tune", false);
-	if (!parse_action(v.str("action", "qsy"), e.action)) { why = pre + "action \"" + v.str("action") + "\": qsy, sound, listen or sync"; return false; }
+	if (!parse_action(v.str("action", "qsy"), e.action)) { why = pre + "action \"" + v.str("action") + "\": qsy, sound, listen, sync or probe"; return false; }
 	e.peer = upper(v.str("peer"));
 	e.chan = upper(v.str("chan"));
 	if (!chan_ok(e.chan)) { why = pre + "chan \"" + e.chan + "\": up to 4 of A-Z 0-9 . -"; return false; }
@@ -346,6 +349,7 @@ inline bool entry_from(const jsonm::Value &v, Entry &e, std::string &why)
 	if (e.transport.empty()) e.transport = "signum-hf";
 	if (!transport_known(e.transport)) { why = pre + "transport \"" + e.transport + "\": signum-hf, vara-fm, ax25-1200, ax25-9600, robust-packet or tcp"; return false; }
 	e.also_current = b("also_current", false);
+	e.ale = b("ale", false);
 	const std::string ctl = v.str("control", "attended");
 	if (ctl != "attended" && ctl != "unattended") { why = pre + "control: attended or unattended"; return false; }
 	e.attended = ctl == "attended";
@@ -356,8 +360,11 @@ inline bool entry_from(const jsonm::Value &v, Entry &e, std::string &why)
 	if (!ascii_ok(e.note, 200)) { why = pre + "note: up to 200 printable ASCII characters"; return false; }
 	if ((e.action == Action::QSY || e.action == Action::LISTEN) && e.khz <= 0) { why = pre + std::string(action_name(e.action)) + " needs a frequency (khz)"; return false; }
 	if (e.action == Action::SYNC && !call_ok(e.peer)) { why = pre + "sync needs the call sign of the station to call (peer)"; return false; }
-	if (e.action != Action::SYNC && !e.peer.empty()) { why = pre + "peer is for sync only"; return false; }
+	if (e.action == Action::PROBE && !call_ok(e.peer)) { why = pre + "probe needs the call sign of the station to probe (peer)"; return false; }
+	if (e.action != Action::SYNC && e.action != Action::PROBE && !e.peer.empty()) { why = pre + "peer is for sync and probe only"; return false; }
 	if (e.also_current && e.action != Action::SYNC) { why = pre + "also_current is for sync only"; return false; }
+	if (e.ale && e.action != Action::SYNC) { why = pre + "ale is for sync only"; return false; }
+	if (e.ale && e.khz > 0) { why = pre + "ale chooses the frequency: leave khz 0"; return false; }
 	if (e.every_min == 0 && e.until >= 0) { why = pre + "until needs every (repeat every N minutes)"; return false; }
 	return true;
 }

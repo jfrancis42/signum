@@ -64,6 +64,7 @@ inline bool any_band(double lo, double hi)   // touches a U.S. amateur allocatio
 // The audio an emission occupies, Hz (lo, hi), and its name.
 struct Emission { std::string what; double alo, ahi; };
 inline Emission emission_sound(const StationParams &p) { return {"the sounding", p.sound_hz - 100, p.sound_hz + 100}; }
+inline Emission emission_probe(const StationParams &p) { return {"the ALE probe", p.sound_hz - 100, p.sound_hz + 100}; }   // narrow, as a sounding
 inline Emission emission_link() { return {"a link (the sync call and the link after it)", 200, 2800}; }
 inline Emission emission_tune(const StationParams &p)
 {
@@ -105,7 +106,7 @@ inline bool check_emission(double khz, bool lsb, bool unattended, const Emission
 inline std::vector<double> schedule_freqs(const Schedule &s)
 {
 	std::set<double> f;
-	for (const auto &e : s.entries) if (e.on && e.khz > 0 && e.action != Action::SYNC) f.insert(e.khz);
+	for (const auto &e : s.entries) if (e.on && e.khz > 0 && !excursion(e.action)) f.insert(e.khz);
 	return std::vector<double>(f.begin(), f.end());
 }
 
@@ -128,6 +129,7 @@ inline std::vector<Finding> check(const Schedule &s, bool rules_us, const Statio
 			if (e.tune && khz > 0 && !check_emission(khz, e.lsb(), un, emission_tune(p), true, false, r, t)) errs.push_back({r, t});
 			if (e.action == Action::SOUND && !check_emission(khz, e.lsb(), un, emission_sound(p), false, true, r, t)) errs.push_back({r, t});
 			if (e.action == Action::SYNC && !check_emission(khz, e.lsb(), un, emission_link(), false, false, r, t)) errs.push_back({r, t});
+			if (e.action == Action::PROBE && !check_emission(khz, e.lsb(), un, emission_probe(p), false, false, r, t)) errs.push_back({r, t});
 			(void)also_fixed;
 		};
 		if (e.khz > 0) {
@@ -215,6 +217,7 @@ inline std::string check_now(const Entry &e, double khz, bool rules_us, bool pre
 	if (e.tune && !check_emission(khz, e.lsb(), un, emission_tune(p), true, false, rule, t)) return t;
 	if (e.action == Action::SOUND && !check_emission(khz, e.lsb(), un, emission_sound(p), false, true, rule, t)) return t;
 	if (e.action == Action::SYNC && !check_emission(khz, e.lsb(), un, emission_link(), false, false, rule, t)) return t;
+	if (e.action == Action::PROBE && !check_emission(khz, e.lsb(), un, emission_probe(p), false, false, rule, t)) return t;
 	if (e.action == Action::SOUND && un && !p.answering) { rule = "97.221(b)"; return "unattended sounding while the station does not answer calls: a sounding invites a call"; }
 	return "";
 }

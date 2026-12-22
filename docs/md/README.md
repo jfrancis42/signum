@@ -7,7 +7,7 @@ installing it to working stations and finding faults.
 | Page | What it covers |
 |---|---|
 | [Release history](releases.md) | what each version added and fixed, newest first |
-| [Installing](install.md) | package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building with or without encryption, `make install`, what goes where, real-time priority set-up |
+| [Installing](install.md) | the two release packages (`signum`, the full suite, and `signum-modem`, the modem with chat and file sync), package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building unsigned, with signing or with encryption, `make install`, what goes where, real-time priority set-up |
 | [Getting started](getting-started.md) | trying it with no radio (`signum-loopback`), `signum-start`, a first link on the air |
 | [The GUI and the TUI](gui.md) | the browser GUI: front panel, every tab, card and setting; the terminal front panel |
 | [The LCD front panel](lcd.md) | the front panel on a 3.5" 480x320 ILI9488 SPI screen on a Raspberry Pi: wiring, set-up, the service, the browser simulator |
@@ -18,7 +18,7 @@ installing it to working stations and finding faults.
 | [Bundles](bundles.md) | store-and-forward over sync: files and messages to stations you do not sync with (`to/<CALL>/`, `.signum-dest`, the Messages list), with custody, receipts, expiry, chunks and priority |
 | [Forms](forms.md) | forms sent once, compact reports (a few dozen bytes of answers) back to the form's destination; the Forms tab, the HQ results table and CSV, form results coloured on the map |
 | [Gateway services](gateways.md) | stations with internet serving the rest: signed space-weather bulletins (`--gw-spacewx`), mail to and from the internet (`--gw-mail`); how Winlink, web/AI and SMS bridges would fit |
-| [Software updates](updates.md) | new releases over the network for stations off the internet: the offline release key, signed manifests and packages checked at every hop, fetch on request, install only on a click (or `--updates install=auto`), the root helper, `signum-release-sign` |
+| [Software updates](updates.md) | **turned off in every build** (the code is kept). Was: new releases over the network for stations off the internet: the offline release key, signed manifests and packages checked at every hop, fetch on request, install only on a click (or `--updates install=auto`), the root helper, `signum-release-sign` |
 | [Node records](nodes.md) | the network map: one signed record per station (key, position, labels, links), flooded summary first; pinned keys, rotation and revocation; anycast and group labels, controlled labels with grants |
 | [Post offices](postoffice.md) | an optional central mail host: a station that holds mail for others until they collect it (both records must agree), "held" and "delivered" receipts, retention, a backup office, sending everything through it, the fallback to a direct route |
 | [Routing](routing.md) | which station a bundle goes to next: the router weighs every link it knows by how soon it is likely to deliver, airtime limits, receipts |
@@ -35,6 +35,7 @@ installing it to working stations and finding faults.
 | [Hardware and performance](performance.md) | minimum hardware (measured), real-time priority, the CPU clock unit, the CPU health lamp, adaptive CPU features |
 | [Running Signum](running.md) | foreground and background, the systemd service, stopping, exit status, files |
 | [Command-line options](options.md) | every option of `signum`, `signum-start` and `signum-loopback` |
+| [Signing](signing.md) | the three build tiers: unsigned (the default and the release packages: nothing signed or encrypted over the air), signing, encryption; internet links always encrypted; the wire format of unsigned records, bundles and bulletins; what a signing build does with unsigned ones (`--unsigned accept\|refuse`) |
 | [Encryption](encryption.md) | encryption between two Signums (off by default, illegal on the amateur bands): keys, pre-shared keys, fingerprints, what you see when it cannot be used |
 | [Encryption keys](encryption-keys.md) | handling the keys: making, backing up, exchanging and verifying them (fingerprint and SAS), trust settings, a changed key, pre-shared keys and rotation, a compromised key, what is and is not protected; a quick recipe and a maximum-assurance recipe |
 | [One-time-pad encryption](otp.md) | OTP: information-theoretic encryption from a shared pad of random bytes (off by default, illegal on the amateur bands): making and exchanging pads, the per-link pad agreement, single-use enforcement, pad exhaustion, and the warnings that make or break it |

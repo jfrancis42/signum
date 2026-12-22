@@ -510,10 +510,17 @@ Drive an external VARA HF or VARA FM modem (or XARA) as a sync transport.
 Be a relay for stations behind NAT, or be reached through one.
 .TP
 .BI \-\-gw\-spacewx " on|off|URL" "\fR, \fP" \-\-gw\-mail " FILE|off"
-Gateway services: signed space-weather bulletins, internet mail.
+Gateway services: space-weather bulletins, internet mail.
+.TP
+.BR \-\-unsigned " " accept | refuse
+In a build made with \fB./configure \-\-enable\-signing\fR (or \-\-enable\-encryption): what to do
+with a node record, alias, bundle, bulletin or rf-ip link that carries no signature: take it marked
+unverified (accept, the default) or refuse it. The default build signs nothing it sends over the air
+and checks no signature (the release packages are built so); internet links are encrypted in every
+build. \fBsignum \-\-version\fR names the build.
 .TP
 .BR \-\-updates " " off | notify | fetch | install=auto
-Software updates over the network (only releases signed by the release key).
+Software updates over the network: turned off in every build; taken and ignored.
 .SH FILES
 .TP
 .I ~/.config/signum/signum.conf

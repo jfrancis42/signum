@@ -95,7 +95,13 @@ data is in clear, and each record carries a 16-byte tag from the session keys (`
 tags). As in Signum's on-air verify mode, only the handshake's own key exchange is not readable. A record whose
 tag does not check ends the link (tested: one flipped bit ends it).
 
-Wire format, version 1: `type(1) length(2, big-endian) body`. `P` preamble (`SGNT`, version, mode, flags
+**`rf-ip` in a build without signing** (the default and the release packages; [Signing](signing.md)) sends
+nothing signed over the radio: its preamble says mode `R`, there is no handshake and no tags, and the far call
+is the one its preamble names (the trust table above does not apply: no key is involved). A signing build takes
+such a link unless it runs `--unsigned refuse`; it says which it does in preamble flag bit 4 (16). Between two
+signing builds `rf-ip` is as described above. `internet` is unchanged in every build.
+
+Wire format, version 1: `type(1) length(2, big-endian) body`. `P` preamble (`SGNT`, version, mode `I`, `V` or `R`, flags
 [rf-ip: call sign]), `H` the three handshake messages, `A` accept, `D` data (at most 16 kB a record), `E` an
 error in words, `C` orderly end. Both preambles are in the handshake prologue: a changed mode, flag or call sign
 fails the handshake. TCP keepalive (30 s, 6 × 10 s) notices a dead peer.

@@ -7,6 +7,22 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Build tiers: nothing signed or encrypted over the air by default ([Signing](signing.md)).** `./configure`
+  alone (`--no-encryption`, the release packages) sends node records, aliases, bundles, mail, receipts, forms,
+  post-office offers, space-weather bulletins and soundings **unsigned**, explicitly marked (record and alias kind
+  bit 7, a bundle signature field of one zero byte, bulletin format 0x81, rf-ip preamble mode `R`), and takes signed
+  and unsigned objects without checking any signature; key rotation, revocation, grants, controlled labels, the
+  call-key proof and signed soundings need a signing build and are refused with a message saying so.
+  `--enable-signing` restores today's signing and checking without encryption; `--enable-encryption` is as before
+  and implies signing. Internet links stay Noise-encrypted and authenticated in every build, so OpenSSL is needed
+  by every build. A signing build takes unsigned objects marked unverified, or refuses them with the new
+  `--unsigned refuse` (`unsigned = refuse`); it never lets an unsigned record replace a key it pinned from a signed
+  one. `signum --version` and the `hello` message (`"build":{...}`) say the tier.
+- **Two packages ([Installing](install.md#two-packages)):** `signum`, the full suite, and `signum-modem`, the modem
+  with chat and direct file sync only (`./configure --disable-network`: no bundles, records, routing, mail, forms,
+  post offices, gateways, transports, scheduler, soundings, ALE or training; their tabs, options and API requests
+  hidden or refused). Both are built unsigned; each `.deb` conflicts with and replaces the other.
+
 - **Post offices ([Post offices](postoffice.md)):** an optional central mail host. A station offers the service in its
   signed record (for anyone who names it, or listed calls and `@labels`; retention, 30 days; a quota per user); a
   user names one or two offices in its own record, and mail is redirected only when both records agree. Mail for
@@ -240,6 +256,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **Two `signum-loopback` stations shared one node key and one scheduler folder.** Each now has its own state folder.
 
 ### Changed
+
+- **Software updates over the network are turned off in every build ([Software updates](updates.md)).** The code
+  is kept (`make UPDATES=yes` for a developer build); update bundles are neither taken, delivered nor passed on,
+  `--updates` is taken and ignored, the GUI's Software update card and the `updates_*` requests are gone, and
+  `make` no longer builds or installs `signum-release-sign` (`make release-tools`). The release workflow no longer
+  signs releases for the network.
 
 - **GQTor: the precise common-phase slope fit is on by default (`GQTOR_CPE_LS`, [GQTor](gqtor.md)).** The slope of
   what is left of the radios' offset is fitted over every pilot row instead of read from neighbouring pairs, whose

@@ -1,5 +1,13 @@
 # Software updates over the network
 
+> **Turned off in every build (2026-12-22).** The owner decided against passing software updates over the
+> network. The code is kept, but no build takes, delivers or passes on an update bundle (manifests, pieces and
+> requests are refused, also in transit), the `--updates` options are taken and ignored, the API's `updates_*`
+> requests answer *"software updates are turned off in this build"*, the GUI shows no Software update card, and
+> `signum-release-sign` and the root helper are neither built by `make` nor installed (`make release-tools`
+> builds the tool). The release workflow no longer signs releases for the network. A developer build with
+> `make UPDATES=yes` brings it all back as described below; nothing released is built that way.
+
 A station cut off from the internet can get a new Signum release over the network, by radio or internet hops,
 like any other [bundle](bundles.md). Nobody can push code through it: a release is installed only if it is
 signed by the **release key**, a key held offline by the project owner that is not any station's node key, and

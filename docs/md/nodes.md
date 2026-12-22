@@ -16,6 +16,14 @@ from every other station. Together they are the network map. [Bundles](bundles.m
 Nothing here changes the sync protocol. Records are plain files under `.signum/nodes/` in the per-peer folder,
 so an hf-sync peer carries them like any other file, unread.
 
+**In a build without signing** (the default and the release packages; [Signing](signing.md)) a record is the
+same file **unsigned**: its kind byte has bit 7 set and it ends without the 64-byte signature. Such a build
+checks no record's signature, keeps the newest record's key (no pinning, nothing refused for a changed key),
+and has no key rotation, revocation, grants, controlled labels or call-key proof; everything else on this page
+(the map, labels, aliases, routing, post offices) works the same. A signing build takes unsigned records marked
+unverified, or refuses them with `--unsigned refuse`, and never lets one replace a key it pinned from a signed
+record. [Signing](signing.md#what-a-signing-build-does-with-unsigned-objects) has the rules.
+
 ## What a record holds
 
 | Field | |
@@ -85,6 +93,8 @@ both signed; a station takes in only records of its own network (a real station:
 any other to `bad/` with an event saying why. A real record's bytes are unchanged.
 
 ## Trust: keys are pinned
+
+(A build with signing. A build without it pins nothing: see the top of this page.)
 
 - **First use.** The first record seen from a call is trusted on first use, and its key is pinned
   (`.hf-sync/nodes/pins.json`).

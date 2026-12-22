@@ -159,7 +159,7 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--sched on\|off` | | `off`: start with the scheduler off whatever was saved |
 | `--sched-rig HOST:PORT` | `--rig-freq`'s, else the PTT's `rig:`, else `--own-rigctld`'s | the rigctld the scheduler changes frequency through |
 | `--sched-presence MIN` | 10 | how long the operator's presence confirmation lasts (1-120 minutes) |
-| `--sound-sign on\|off` | off | sign our soundings (frame version 3, 41.6 s): keys go to our peers by sync and rotate by themselves ([soundings](sounding.md#signed-soundings)) |
+| `--sound-sign on\|off` | off | sign our soundings (frame version 3, 41.6 s): keys go to our peers by sync and rotate by themselves ([soundings](sounding.md#signed-soundings)). A build with signing only: elsewhere `on` is ignored with a warning ([Signing](signing.md)) |
 
 See [Connecting programs](connections.md).
 
@@ -177,9 +177,9 @@ Other ways for a sync to reach a station besides the radio link; Signum picks on
 | `--tcp-sign on\|off` | on | `rf-ip`: a 16-byte tag on every record |
 | `--tcp-public HOST:PORT\|auto\|none` | `auto` | where this station can be called directly, said in its node record; repeatable. `auto`: the global IPv6 addresses it has, when an `internet` listener is on every address; `none`: say nothing ([NAT](transports.md#getting-through-nat-direct-addresses-and-relays)) |
 | `--relay-offer [ADDR:]PORT[,public=HOST:PORT][,clients=N][,pairs=N][,quota=MB]` | off | be a relay for stations behind NAT; the record says `@RELAY` and the address (`public=`, else ADDR:PORT, else the first `--tcp-public` host with PORT). Defaults 64 clients, 32 pairs, 2000 MB a call a day |
-| `--gw-spacewx on\|off\|URL` | off | a space-weather gateway: fetch NOAA SWPC's public files (at most every 15 min; `URL` for another server with the same paths) and send a small signed bulletin to `@SPACEWX` ([Gateways](gateways.md#space-weather---gw-spacewx)) |
-| `--updates off\|notify\|fetch\|install=auto` | notify | signed software updates over the network ([Software updates](updates.md)): `notify` shows a verified release and fetches/installs only on a click; `fetch` also fetches this computer's package by itself; `install=auto` also installs it by itself (never in training mode); `off` wants no releases (it still carries others' update bundles, checked first). Command line only |
-| `--updates-installer "CMD ARGS"` | `sudo -n …/share/signum/signum-update-install` | the privileged installer, called with the manifest and the package as its last two arguments ([Installing](updates.md#installing)) |
+| `--gw-spacewx on\|off\|URL` | off | a space-weather gateway: fetch NOAA SWPC's public files (at most every 15 min; `URL` for another server with the same paths) and send a small bulletin (signed in a build with signing) to `@SPACEWX` ([Gateways](gateways.md#space-weather---gw-spacewx)) |
+| `--updates off\|notify\|fetch\|install=auto` | off | **turned off in every build**: the option is taken and ignored (a value other than `off` logs that it is). What it did in a developer build (`make UPDATES=yes`): signed software updates over the network ([Software updates](updates.md)): `notify` shows a verified release and fetches/installs only on a click; `fetch` also fetches this computer's package by itself; `install=auto` also installs it by itself (never in training mode); `off` wants no releases (it still carries others' update bundles, checked first). Command line only |
+| `--updates-installer "CMD ARGS"` | `sudo -n …/share/signum/signum-update-install` | (updates are turned off) the privileged installer, called with the manifest and the package as its last two arguments ([Installing](updates.md#installing)) |
 | `--updates-pubkey FILE` | — | a TEST release key (64 hex digits) instead of the compiled-in one: refused unless built with `make UPDATES_TEST=yes` ([why](updates.md#the-test-key-and-why---updates-pubkey-is-refused)) |
 | `--gw-mail FILE\|off` | off | a mail gateway: send stations' mail to the internet through the smarthost in `FILE` (JSON: domain, SMTP, allow list, Maildir) and bring mail for `CALL@domain` back; never an open relay ([Gateways](gateways.md#mail---gw-mail-file)) |
 | `--relay-use auto\|off\|CALL\|CALL@HOST:PORT` | `auto` | be reachable through a relay: `auto` picks one from the map when this station has an `internet` listener and no public address |
@@ -196,6 +196,17 @@ A separate network for learning the software, with no radio at all: [Training mo
 | `--training NAME\|off` | off | start as a node of training network NAME (1-32 letters, digits, `_`, `-`): its own keys, folders and settings under `--training-dir`, never a radio, sound card, PTT, rigctld, CAT or GPS (those options are ignored); links over TCP shown as simulated transports. In the settings file as `training = NAME`, written by the Configure tab's Training switch; `off` overrides the file |
 | `--training-dir DIR` | `~/.local/state/signum-training/NAME` | where the training node keeps everything; must not overlap the real station's directories, and every explicit path option must be inside it |
 | `--training-speed S` | `fast` | the simulated links' speed: `instant` (no delays), `fast` (20 times real), `real`, or a factor 1-100 (also `training-speed` in the settings file) |
+
+## Signatures
+
+What a build **with signing** (`./configure --enable-signing` or `--enable-encryption`) does with a node
+record, alias, bundle, space-weather bulletin or rf-ip link that carries no signature. A build without signing
+(the default) signs and checks nothing over the air, and takes the option without effect. See
+[Signing](signing.md).
+
+| Option | Default | What it does |
+|---|---|---|
+| `--unsigned accept\|refuse` | `accept` | `accept`: take it, marked unverified (a key it carries is a claim, never a signing key); `refuse`: refuse it. Also `unsigned = ...` in the settings file |
 
 ## Encryption
 

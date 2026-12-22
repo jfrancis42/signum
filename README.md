@@ -201,8 +201,9 @@ radio](docs/md/radio-other.md).
 - **Soundings** (`SOUND`, `SOUNDRx 1`): a narrow (150 Hz), publicly
   documented, plain-ASCII sounding with a CW ID, for the coming ALE work;
   other stations' soundings are decoded with the path's S/N, offset and
-  fading. Optionally signed (an 8-byte tag, keys exchanged by sync and
-  rotated by themselves, nothing hidden) ([soundings](docs/md/sounding.md)).
+  fading. Optionally signed in a build with signing (an 8-byte tag, keys
+  exchanged by sync and rotated by themselves, nothing hidden)
+  ([soundings](docs/md/sounding.md)).
 - **Scheduler and channel chart**: move the radio through a UTC timetable
   of frequencies (rigctld), with an optional tune, a sounding, listening
   for soundings, or a sync with a named station at each step. Schedules
@@ -236,17 +237,28 @@ radio](docs/md/radio-other.md).
   blind copies), [forms](docs/md/forms.md) whose short answers travel
   back to HQ and show on the map, priority classes (routing and
   emergency traffic first), airtime limits per transfer, and receipts
-  back to the sender. Each station publishes a signed
+  back to the sender. Each station publishes a
   [node record](docs/md/nodes.md) (key, position, labels, links); the
   [router](docs/md/routing.md) picks the next hop over every link it
   knows, and nobody picks a transport. Stations with the internet act as
-  [gateways](docs/md/gateways.md) (mail, signed space-weather
+  [gateways](docs/md/gateways.md) (mail, space-weather
   bulletins) and relays for stations behind NAT. An optional
   [post office](docs/md/postoffice.md) holds mail for stations until
   they collect it (both sides sign up; "held" and "delivered" receipts,
   a backup office, a fallback to a direct route), so a station need
   only ever reach its office. The Network and Messages tabs show and
   edit it all.
+- **Nothing signed or encrypted over the air by default.** The release
+  packages (and `./configure` alone) send records, messages, mail and
+  soundings unsigned and explicitly marked so; `./configure
+  --enable-signing` signs and checks them all (no encryption), and
+  `--enable-encryption` adds link encryption for non-amateur use.
+  Internet links are encrypted in every build ([signing](docs/md/signing.md)).
+- **Two packages:** `signum`, the full suite, and `signum-modem`, the
+  modem with chat and direct file sync only (`./configure
+  --disable-network`); each replaces the other
+  ([installing](docs/md/install.md#two-packages)). Software updates over
+  the network are turned off in every build ([why](docs/md/updates.md)).
 - **Several Signums on one account:** each with its own state folder
   (`--state-dir`; [running](docs/md/running.md#two-signums-on-one-machine)).
 - **Chat** — a built-in keyboard-chat application for live
@@ -430,11 +442,12 @@ radio](docs/md/radio-other.md).
 - To build: a C++17 compiler (g++ 12 or later), GNU make, the ALSA,
   Opus, zlib and liblzma development files (`libasound2-dev libopus-dev
   zlib1g-dev liblzma-dev` / `alsa-lib-devel opus-devel zlib-devel
-  xz-devel`), and, only for an encryption build
-  (`./configure --enable-encryption`), OpenSSL 3 and zstd
-  (`libssl-dev libzstd-dev` / `openssl-devel libzstd-devel`; OpenSSL 3.5
-  or later, as post-quantum encryption comes with it; `--no-pqc` for
-  classical encryption only, which needs OpenSSL 3.0), and `setcap`
+  xz-devel`), OpenSSL 3 (`libssl-dev` / `openssl-devel`: internet
+  links are encrypted in every build), and, only for an encryption
+  build (`./configure --enable-encryption`), zstd and OpenSSL 3.5 or
+  later (`libzstd-dev` / `libzstd-devel`; post-quantum encryption comes
+  with it; `--no-pqc` for classical encryption only, which needs
+  OpenSSL 3.0), and `setcap`
   (`libcap2-bin`) for real-time priority. About 2 GB of memory for the
   compiler.
 - Python 3 for the terminal front panel (standard library only).
@@ -447,14 +460,15 @@ radio](docs/md/radio-other.md).
 ## Quick start
 
 Ready-built packages for 64-bit x86 and ARM (Debian, Raspberry Pi OS,
-Ubuntu, Mint: a `.deb`; anything else: a tarball) are on the
+Ubuntu, Mint: a `.deb`; anything else: a tarball), the full suite
+`signum` and the modem-only `signum-modem`, are on the
 [releases page](https://github.com/jfrancis42/signum/releases)
 ([details](docs/md/install.md#release-packages)). To build it yourself,
 on Debian, Ubuntu, Linux Mint or Raspberry Pi OS ([other distributions](docs/md/install.md#packages-by-distribution)):
 
 ```
 sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libssl-dev libcap2-bin alsa-utils python3   # Debian, Ubuntu, Mint, Raspberry Pi OS
-./configure && make                  # on-air encryption is opt-in: libzstd-dev, then ./configure --enable-encryption
+./configure && make                  # unsigned on the air; --enable-signing, or (libzstd-dev) --enable-encryption
 sudo make install                                                 # optional: runs from the source tree too
 ```
 
@@ -527,10 +541,10 @@ The [user guide](docs/md/README.md):
   the [Icom IC-7300](docs/md/radio-ic7300.md), the [Yaesu FT-891 with a Digirig](docs/md/radio-ft891.md),
   the [Yaesu FT-817 with a Digirig](docs/md/radio-ft817.md) step by step, and [any other radio](docs/md/radio-other.md)
 - [Modes and speed levels](docs/md/modes.md), [GQTor](docs/md/gqtor.md), [Console commands and host mode](docs/md/commands.md)
-- [Encryption](docs/md/encryption.md) (non-amateur use only), [chat](docs/md/chat.md), [file sync](docs/md/sync.md),
+- [Signing and the build tiers](docs/md/signing.md), [Encryption](docs/md/encryption.md) (non-amateur use only), [chat](docs/md/chat.md), [file sync](docs/md/sync.md),
   [transports](docs/md/transports.md), [bundles and messages](docs/md/bundles.md), [forms](docs/md/forms.md),
   [node records](docs/md/nodes.md), [routing](docs/md/routing.md), [gateways](docs/md/gateways.md),
-  [software updates](docs/md/updates.md), [scheduler](docs/md/schedule.md), [ALE](docs/md/ale.md), [soundings](docs/md/sounding.md),
+  [software updates](docs/md/updates.md) (turned off), [scheduler](docs/md/schedule.md), [ALE](docs/md/ale.md), [soundings](docs/md/sounding.md),
   [positions](docs/md/position.md), [modem only](docs/md/modem-only.md), [training](docs/md/training.md), [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
 - [Hardware and performance](docs/md/performance.md): real-time priority, CPU clock, CPU health
 - [Running Signum](docs/md/running.md) (systemd service), [Command-line options and the settings file](docs/md/options.md)
@@ -833,7 +847,7 @@ PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 | Opus (libopus) | BSD-3-Clause | the receive-audio stream to the GUI; dynamically linked |
 | zlib | Zlib | GQTor and chat compression; dynamically linked |
 | liblzma (xz) | 0BSD / public domain | file sync compression; dynamically linked |
-| OpenSSL libcrypto 3 (for encryption) | Apache-2.0 | X25519, AES-256-GCM, SHA-256, HMAC, PBKDF2, random numbers, and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); dynamically linked; only with `--enable-encryption` or `--enable-pqc` |
+| OpenSSL libcrypto 3 | Apache-2.0 | every build: X25519, AES-256-GCM, SHA-256 and Ed25519 for the internet links' encryption and the node key; with `--enable-signing`, Ed25519 signatures on the air; with `--enable-encryption` also HMAC, PBKDF2 and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); dynamically linked |
 | zstd (libzstd, for encryption) | BSD-3-Clause (or GPL-2.0) | compression before encryption; dynamically linked; only with `--enable-encryption` |
 | libjpeg-turbo, libpng, libwebp, libheif (for radio copies) | IJG/BSD-3-Clause/zlib, libpng, BSD-3-Clause, LGPL-3.0 | the sync's radio-sized photo copies; dynamically linked; only with `--enable-images` (libjpeg needed, the others when found) |
 

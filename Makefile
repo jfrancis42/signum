@@ -6,7 +6,19 @@
 CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -g -Wall -Wextra -pthread
 CRYPTO   ?= no
+SIGNING  ?= no
+NETWORK  ?= yes
 PQC      ?= no
+# What goes out over the air (docs/md/signing.md, src/sync/signing.hpp): the default build (SIGNING = no) signs nothing
+# it sends over a radio transport and checks no signature it receives; ./configure --enable-signing (SIGNING = yes)
+# signs and checks (SIGNUM_SIGNING, in DEFS); --enable-encryption (CRYPTO = yes) implies it.
+# The modem-only build (docs/md/install.md "Two packages"): ./configure --disable-network (NETWORK = no) builds a program
+# whose network (node records, routing, messages and mail, forms, gateways, the TCP/Dire Wolf/VARA transports,
+# soundings, the scheduler, training) is never started and hidden everywhere (SIGNUM_NO_NETWORK); chat and direct
+# file sync stay.
+# Software updates over the network (docs/md/updates.md) are turned off in every build: the code is kept, and only
+# `make UPDATES=yes` (a developer's build, never a release) compiles it back in (SIGNUM_UPDATES).
+UPDATES  ?= no
 # Encryption (docs/md/encryption.md), opt-in: ./configure --enable-encryption (CRYPTO = yes) needs OpenSSL's
 # libcrypto and zstd; the default (CRYPTO = no) builds with no encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled
 # in with SIGNUM_CRYPTO (in DEFS).
@@ -27,9 +39,10 @@ INC      := -Isrc -Isrc/modem -Isrc/radio -Isrc/util
 # Software updates (docs/md/updates.md): make UPDATES_TEST=yes builds a TEST build that takes --updates-pubkey (a test
 # trust root). Never for a release: a normal build verifies only against the key compiled in (src/sync/release_key.hpp).
 UPDATES_TEST ?= no
-UPD_DEFS := $(if $(filter yes,$(UPDATES_TEST)),-DSIGNUM_UPDATES_TEST)
+UPD_DEFS := $(if $(filter yes,$(UPDATES_TEST)),-DSIGNUM_UPDATES_TEST -DSIGNUM_UPDATES,$(if $(filter yes,$(UPDATES)),-DSIGNUM_UPDATES))
+TIER_DEFS := $(if $(filter yes,$(SIGNING) $(CRYPTO)),-DSIGNUM_SIGNING) $(if $(filter no,$(NETWORK)),-DSIGNUM_NO_NETWORK)
 
-DEFS     := -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO) $(if $(filter yes,$(PQC)),-DSIGNUM_PQC) $(UPD_DEFS)
+DEFS     := -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO) $(if $(filter yes,$(PQC)),-DSIGNUM_PQC) $(UPD_DEFS) $(TIER_DEFS)
 # The front ends (src/web/, the front-end side's): every .cpp there, else the stub.
 WEB      := $(wildcard src/web/*.cpp)
 FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)
@@ -55,9 +68,11 @@ define setcap
 	else echo "note: for real-time priority run: sudo setcap $(CAPS) $(1)  (or: make rt)"; fi
 endef
 
-all: build/signum build/signum-release-sign caps
+all: build/signum caps
 
-# the release key's tool (docs/md/updates.md): signs releases (offline), verifies them (the root install helper uses it)
+# the release key's tool (docs/md/updates.md): signs releases (offline), verifies them (the root install helper uses it).
+# Software updates are turned off, so it is neither built by `all` nor installed: `make release-tools` builds it.
+release-tools: build/signum-release-sign
 build/signum-release-sign: tools/signum-release-sign.cpp src/sync/release.cpp src/sync/release.hpp src/sync/release_key.hpp src/sync/ed25519.cpp src/sync/ed25519.hpp build/obj/app.flags
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(INC) -DSIGNUM_VERSION='"$(VERSION)"' $(UPD_DEFS) tools/signum-release-sign.cpp src/sync/release.cpp src/sync/ed25519.cpp $(LDFLAGS) -o $@ -lcrypto
@@ -141,7 +156,7 @@ build/hfsim-bridge: tools/hfsim-bridge.cpp $(HFSIM_HDRS)
 clean:
 	rm -rf build
 
-install: build/signum build/signum-release-sign
+install: build/signum $(if $(UPD_DEFS),build/signum-release-sign)
 	install -d $(DESTDIR)$(bindir) $(DESTDIR)$(datadir)/signum/www $(DESTDIR)$(datadir)/signum/tui \
 	  $(DESTDIR)$(datadir)/signum/examples $(DESTDIR)$(sysconfdir)/signum $(DESTDIR)$(mandir)/man1 \
 	  $(DESTDIR)$(datadir)/doc/signum/docs/md $(DESTDIR)$(datadir)/doc/signum/docs/images
@@ -152,9 +167,11 @@ install: build/signum build/signum-release-sign
 	install -m 755 dist/signum-snmp-extend $(DESTDIR)$(bindir)/signum-snmp-extend
 	install -m 755 dist/signum-pad-watch $(DESTDIR)$(bindir)/signum-pad-watch
 	install -m 755 signum-training $(DESTDIR)$(bindir)/signum-training
-	install -m 755 build/signum-release-sign $(DESTDIR)$(bindir)/signum-release-sign
-	sed 's|@BINDIR@|$(bindir)|' dist/signum-update-install > $(DESTDIR)$(datadir)/signum/signum-update-install && chmod 755 $(DESTDIR)$(datadir)/signum/signum-update-install
-	sed 's|@DATADIR@|$(datadir)/signum|' dist/signum-updates.sudoers > $(DESTDIR)$(datadir)/signum/examples/signum-updates.sudoers
+	@# software updates (docs/md/updates.md): their installer and tool only in a developer's build with them (make UPDATES=yes)
+	if [ -n "$(UPD_DEFS)" ]; then \
+	  install -m 755 build/signum-release-sign $(DESTDIR)$(bindir)/signum-release-sign && \
+	  sed 's|@BINDIR@|$(bindir)|' dist/signum-update-install > $(DESTDIR)$(datadir)/signum/signum-update-install && chmod 755 $(DESTDIR)$(datadir)/signum/signum-update-install && \
+	  sed 's|@DATADIR@|$(datadir)/signum|' dist/signum-updates.sudoers > $(DESTDIR)$(datadir)/signum/examples/signum-updates.sudoers; fi
 	cp -R www/. $(DESTDIR)$(datadir)/signum/www/
 	install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
 	install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf
@@ -177,5 +194,5 @@ uninstall:
 distclean: clean
 	rm -f config.mk
 
-.PHONY: all caps setcap-build rt docs tools clean install uninstall distclean FORCE
+.PHONY: all caps setcap-build rt docs tools release-tools clean install uninstall distclean FORCE
 FORCE:

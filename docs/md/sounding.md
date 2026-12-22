@@ -199,6 +199,11 @@ by default.
 
 ## Signed soundings
 
+Only in a build with signing (`./configure --enable-signing` or `--enable-encryption`; [Signing](signing.md)).
+The release packages are built without it: their soundings are always the unsigned version 2 frame, a
+`--sound-sign on` is ignored with a warning, received signatures are not checked, and the Soundings tab shows
+no signing keys.
+
 Off by default (`--sound-sign on`, or the Soundings tab). A signed sounding
 proves it came from the station whose call it carries; it hides nothing. The
 text stays readable and the tag obscures nothing of its meaning, which is why

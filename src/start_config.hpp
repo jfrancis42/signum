@@ -78,6 +78,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"sched-rig", StartOpt::WSADDR, 0, 0, nullptr},
 	    {"sched-presence", StartOpt::INT, 1, 120, nullptr},
 	    {"sound-sign", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"unsigned", StartOpt::CHOICE, 0, 0, "accept|refuse"},   // a signing build's policy for unsigned objects (docs/md/signing.md)
 	    {"on-event", StartOpt::TEXT, 0, 0, nullptr},
 	    {"station-log", StartOpt::TEXT, 0, 0, nullptr},
 	    {"max-key", StartOpt::NUM, 1, 600, nullptr},

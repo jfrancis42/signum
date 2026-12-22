@@ -217,6 +217,12 @@ accepted from any node of that call.
 
 ## Signatures
 
+In a build without signing (the default and the release packages) no bundle is signed: the signature field is
+the single byte 0 (*unsigned by choice*), no signature is checked, every bundle is delivered marked `unsigned`,
+and a mail gateway sends outbound mail checked against its allow list only. A signing build delivers such a
+bundle marked `unsigned` too, unless it runs `--unsigned refuse` ([Signing](signing.md)). The rest of this
+section is a build with signing.
+
 Every bundle is signed by its source with the station's **node key** (Ed25519, the key its [node
 record](nodes.md) carries), so a station can prove who sent a bundle: a mail gateway knows the mail is really
 from the call it names, a receipt really comes from the destination, a form report really comes from the station

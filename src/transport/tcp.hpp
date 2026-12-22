@@ -9,7 +9,11 @@
 // operator has started a bootstrap for that call by hand. A key that changed is refused, never replaced.
 //
 // The wire (version 1, 8-bit clean): frames TYPE(1) LEN(2, big-endian) BODY(LEN).
-//   'P' preamble, in clear, each side sends one at once: "SGNT" VERSION(1)=1 MODE(1)='I'|'V' FLAGS(1) [rf-ip: LEN(1) CALL]
+//   'P' preamble, in clear, each side sends one at once: "SGNT" VERSION(1)=1 MODE(1)='I'|'V'|'R' FLAGS(1) [rf-ip: LEN(1) CALL]
+//       (MODE 'R': rf-ip from a build without signing (docs/md/signing.md): when either end says 'R' there is no
+//        handshake and no tag at all: both ends are up as soon as each has the other's preamble, and 'D', 'E', 'C' carry
+//        the data in clear, nothing added. A 'V' end takes that only with its flag bit 4 set (it does not refuse
+//        unsigned links); an 'R' end always sets it.)
 //       (bit 0: this side can do the hybrid post-quantum handshake; bit 1: it asks for signed records (rf-ip);
 //        bit 2: a relay's control channel (relay.hpp): both ends must set it, so a relay port and a station's own
 //        port never answer each other's handshake; bit 3: a training station (docs/md/training.md): the preamble
@@ -92,6 +96,7 @@ public:
 	std::string sas;
 	bool pq = false, sign = false;
 	Mode mode() const { return mode_; }
+	bool plain() const { return plain_; }        // unsigned rf-ip (MODE 'R'): no handshake, nothing proves the far call
 	size_t held() const { size_t n = 0; for (auto &s : held_) n += s.size(); return n; }
 
 private:
@@ -110,6 +115,7 @@ private:
 	sc::CipherState tx_, rx_;
 	std::deque<std::string> held_;
 	std::string pre_call_;                       // rf-ip: the far station's call, from its preamble
+	bool plain_ = false;                         // unsigned rf-ip (either end 'R')
 	sc::Bytes payload_call() const { return mode_ == INTERNET ? sc::Bytes(mycall_.begin(), mycall_.end()) : sc::Bytes(); }
 	bool closed_sent_ = false;                   // close() asked for before the channel was up
 	bool sent_close_ = false;                    // our 'C' is out

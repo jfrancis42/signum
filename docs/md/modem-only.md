@@ -35,6 +35,32 @@ RESTART, then Signum restarts), with `modem-only = on` in the settings file, or 
 The WebSocket API refuses every request for those features with
 `modem-only: <request> is off`.
 
+## The modem-only package (`--disable-network`)
+
+Modem only is a switch in the full program. The **`signum-modem` package** is a different thing: a build made
+with `./configure --disable-network` ([Two packages](install.md#two-packages)) that has no network to switch on.
+It keeps more than Modem only does: **chat and direct file sync** with another station over the radio link stay.
+
+| | Modem only (switch) | `signum-modem` (`--disable-network`) |
+|---|---|---|
+| The modem, radio control, host interfaces, encryption (if built) | yes | yes |
+| Chat (calls in and out) | off | yes, over the radio link |
+| File sync with one station (the per-call folder) | off | yes, over the radio link; only the files, nothing of the network travels in it |
+| Messages, mail, bundles, receipts, forms, aliases, post offices, node records and the map, routing | off | not in the build |
+| Internet and other transports (TCP, Dire Wolf, VARA modem), relays, bootstrap | off | not in the build |
+| Scheduler, soundings, ALE, the channel chart, training mode, gateways | off | not in the build |
+| Software updates | off | off (off in every build) |
+| GUI | Status, Configure, Terminal, Log | also Chat and Sync (the Sync tab without Messages and outbox) |
+| Can be turned back on | yes, the same switch | no: install the `signum` package |
+
+How "not in the build" is done: the bundle layer and everything above it (node records, routing, messages, mail,
+forms, gateways, post offices) are never created, so nothing of them runs or is read from the sync folders; the
+scheduler, soundings, training and the transports are forced off at start whatever the settings or the command
+line say (each ignored option is logged once with `[network]`); the API refuses their requests with *"not in this
+build"*; and the GUI hides their tabs and cards. The code is compiled in but unreachable, which kept the change
+small; `signum --version` says `modem only (no network)` on its second line and the `hello` message
+`"build":{"network":false,...}`.
+
 ## Switching back
 
 Every other setting is kept. Turning Modem only off (the same card, or

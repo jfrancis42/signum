@@ -17,15 +17,22 @@
 // renewal when the peer already has the same body; once the peer's summary catches up, the file is deleted again,
 // so a quiet folder holds the two summaries and nothing else. Never back to the peer it came from.
 //
-// The file format (8-bit clean, versioned): "SGNR", format 1, kind (1 whole, 2 renewal), the envelope's length (u16
-// BE), the envelope (JSON: v, c call, s seq, i issued, e expires, b the body's SHA-256 as 32 hex), [whole: the body's
-// length (u32 BE), the body (JSON)], the Ed25519 signature (64 bytes) over "signum-node-v1\n" + the envelope's bytes.
-// The body's hash is in the envelope, so a renewal (same body, new envelope) carries the same kind of signature.
+// The file format (8-bit clean, versioned): "SGNR", format 1, kind (1 whole, 2 renewal; bit 7 set: UNSIGNED), the
+// envelope's length (u16 BE), the envelope (JSON: v, c call, s seq, i issued, e expires, b the body's SHA-256 as 32
+// hex), [whole: the body's length (u32 BE), the body (JSON)], then, unless the kind says UNSIGNED, the Ed25519
+// signature (64 bytes) over "signum-node-v1\n" + the envelope's bytes. The body's hash is in the envelope, so a renewal
+// (same body, new envelope) carries the same kind of signature. An unsigned record (kind 0x81 or 0x82: a build without
+// signing, docs/md/signing.md) has no signature at all: never a blank one, so nothing can be mistaken for the other.
 //
-// Trust: the first record from a call is trusted on first use and its key pinned. A different key is taken only with
+// Trust (a build with signing): the first record from a call is trusted on first use and its key pinned. A different key is taken only with
 // the old key's signature over the new one (a rotation, in the body); otherwise it is refused, kept aside and
 // reported, and only `trust()` (a person) accepts it. A revocation record (signed by the key it revokes) flags that
 // key for good. Nothing is dropped silently: every refusal is an event.
+// Unsigned records (signing.hpp): a build without signing sends its records unsigned and checks none it receives; the
+// key a record carries is then only what it claims (pinned as "unsigned", replaced by a newer record's at will), and
+// revocations, rotations and label grants (which are signatures) are not made or acted on. A build with signing takes
+// an unsigned record as unverified (refuses it with --unsigned refuse), never for a call whose key it pinned from a
+// signed record (that needs a person: trust()), and pins a signed record's key over an unsigned pin.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
@@ -48,6 +55,7 @@ inline const char *NODE_MAGIC = "SGNR";
 constexpr int NODE_FORMAT = 1;                 // the binary layout; a station refuses any other
 constexpr int NODE_V = 1;                      // the envelope's and the body's schema ("v"): unknown keys are kept (signed bytes)
 constexpr int NODE_FULL = 1, NODE_RENEWAL = 2;
+constexpr int NODE_UNSIGNED = 0x80;            // the kind's bit 7: no signature follows (signing.hpp)
 constexpr size_t NODE_MAX_BYTES = 16384;       // a record larger than this is refused
 
 std::string b64_encode(const uint8_t *p, size_t n);
@@ -131,7 +139,10 @@ struct NodeBody {
 	// One call, several nodes (docs/md/nodes.md "One call, several nodes"): the call key (one Ed25519 key per call,
 	// the same file on each of the operator's nodes) signs this node's id and node key ("op"). The mail home ("home",
 	// a node id of the same call) with when it was set ("hs"): the newest setting among the call's nodes wins.
+	// (In a build without signing the statement is unsigned: "op" carries the call alone, op_signed false. It claims
+	// the node is one of the call's; nothing proves it.)
 	bool has_op = false;
+	bool op_signed = false;
 	std::string op_call;
 	ed25519::Pub op_key{};
 	ed25519::Sig op_sig{};
@@ -169,10 +180,12 @@ struct NodeRecord {
 	NodeBody body;
 	ed25519::Sig sig{};
 	bool has_body = false;
+	bool is_signed = true;                     // false: an unsigned record (kind bit 7), no signature at all
 
 	std::string encode(bool whole) const;
 	static bool decode(const std::string &bytes, NodeRecord &r, std::string &err);   // parses (verify() checks)
-	// The body's hash, the call in both parts, the signature under the body's key. err: why not.
+	// The body's hash, the call in both parts, and, in a build with signing and a signed record, the signature under
+	// the body's key (an unsigned record, and anything in a build without signing, is not checked). err: why not.
 	bool verify(std::string &err) const;
 	std::string hash8() const { return env.body.substr(0, 8); }
 	static std::string signed_bytes(const std::string &env_bytes) { return "signum-node-v1\n" + env_bytes; }
@@ -215,7 +228,8 @@ struct CallView {
 // The file: "SGNA", format 1, kind (1 whole, 2 renewal), the envelope (u16 BE length, JSON: v, a name, o owner,
 // n the node that signed, s seq, i issued, e expires, b the body's hash, [net]), [whole: the body (u32 BE length,
 // JSON: v, a, o, n, k the node's key, m members, d description, f first made, [del 1: withdrawn])], the Ed25519
-// signature (64 bytes) over "signum-alias-v1\n" + the envelope.
+// signature (64 bytes) over "signum-alias-v1\n" + the envelope; kind bit 7 set (0x81, 0x82): UNSIGNED, no signature
+// (a build without signing, signing.hpp), taken as nodes records are.
 inline const char *ALIAS_MAGIC = "SGNA";
 constexpr size_t ALIAS_MAX_BYTES = 8192;
 constexpr size_t ALIAS_MAX_MEMBERS = 100;
@@ -245,9 +259,10 @@ struct AliasRecord {
 	AliasBody body;
 	ed25519::Sig sig{};
 	bool has_body = false;
+	bool is_signed = true;                     // false: unsigned (kind bit 7)
 	std::string encode(bool whole) const;
 	static bool decode(const std::string &bytes, AliasRecord &r, std::string &err);
-	bool verify(std::string &err) const;       // hash, names, signature by the body's key (not who the key is)
+	bool verify(std::string &err) const;       // hash, names, signature by the body's key (not who the key is; as NodeRecord)
 	std::string hash8() const { return env.body.substr(0, 8); }
 	static std::string signed_bytes(const std::string &env_bytes) { return "signum-alias-v1\n" + env_bytes; }
 };
@@ -387,7 +402,8 @@ private:
 	};
 	struct Pin {
 		std::string key;                       // base64
-		std::string how;                       // tofu, manual, rotated, own
+		std::string how;                       // tofu, manual, rotated, own; unsigned (from an unsigned record, or any
+		                                       // record in a build without signing: a claim, not a proof)
 		double since = 0;
 		bool revoked = false;
 		std::vector<std::string> old;          // keys it had before (rotated away or revoked)

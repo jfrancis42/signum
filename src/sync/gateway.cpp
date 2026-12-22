@@ -6,6 +6,7 @@
 #include "gateway.hpp"
 #include "folder.hpp"
 #include "sha256.hpp"
+#include "signing.hpp"
 #include "../util/json_mini.hpp"
 
 #include <dirent.h>
@@ -317,8 +318,9 @@ void Gateway::attach(Bundles &b, Nodes &n)
 	b.handlers[WX_TYPE] = [this](const Bundle &x, const std::string &) { return on_wx(x); };
 	b.handlers[MAIL_TYPE] = [this](const Bundle &x, const std::string &ib) { return on_mail(x, ib); };
 	// mail for the internet goes out only signed by its source and verified here: an unknown key waits for the
-	// source's node record, an unsigned or forged one is refused (bundles.md "Signatures")
-	b.must_verify[MAIL_TYPE] = [](const BundleHeader &h) { return h.dest() == std::string("@") + MAIL_INTERNET; };
+	// source's node record, an unsigned or forged one is refused (bundles.md "Signatures"). A build without signing
+	// checks nothing (signing.hpp): its gateway sends for the call a mail claims, limited by the allow list only
+	if (signing::built()) b.must_verify[MAIL_TYPE] = [](const BundleHeader &h) { return h.dest() == std::string("@") + MAIL_INTERNET; };
 	if (opts.spacewx) {
 		b.fixed_groups.insert(WX_LABEL);
 		if (std::find(n.fixed_services.begin(), n.fixed_services.end(), "spacewx") == n.fixed_services.end()) n.fixed_services.push_back("spacewx");
@@ -442,10 +444,19 @@ void Gateway::publish(WxBulletin b)
 	if (!bundles || !nodes) return;
 	ed25519::Seed seed;
 	ed25519::Pub pub;
-	if (!nodes->node_key(seed, pub)) { ev("info", "{\"text\":\"space weather: no node key yet, the bulletin waits\"}"); return; }
 	b.src = me;
-	b.verified = true;
-	const std::string payload = wx_encode(b, me, seed, pub);
+	std::string payload;
+	if (signing::built()) {
+		if (!nodes->node_key(seed, pub)) { ev("info", "{\"text\":\"space weather: no node key yet, the bulletin waits\"}"); return; }
+		b.verified = true;
+		payload = wx_encode(b, me, seed, pub);
+		seed.fill(0);
+	} else {   // (a build without signing: the bulletin goes out unsigned, format 0x81: signing.hpp)
+		b.is_signed = false;
+		b.verified = false;
+		b.sig_note = "sent unsigned";
+		payload = wx_encode_unsigned(b);
+	}
 	std::string id;
 	const std::string err = bundles->submit(std::string("@") + WX_LABEL, WX_TYPE, "", payload, WX_CLASS, "wx", id, int64_t(opts.ttl_s), false, true);
 	if (!err.empty()) { ev("info", "{\"text\":" + q("space weather: the bulletin was not sent: " + err) + "}"); return; }
@@ -462,7 +473,14 @@ std::string Gateway::on_wx(const Bundle &x)
 	if (!wx_decode(x.payload, b, err)) return "not a space-weather bulletin: " + err;
 	b.src = x.h.src;
 	const NodeRecord *r = nodes ? nodes->record(x.h.src) : nullptr;
-	if (r && nodes->routable(x.h.src)) {
+	if (!b.is_signed) {   // (unsigned, signing.hpp: taken as unverified, unless a signing build refuses unsigned objects)
+		if (signing::refuse_unsigned()) {
+			ev("info", "{\"text\":" + q("an unsigned space-weather bulletin from " + x.h.src + " was refused: this station refuses unsigned objects (--unsigned refuse)") + "}");
+			return "unsigned: this station refuses unsigned objects";
+		}
+		b.sig_note = "sent unsigned";
+	} else if (!signing::built()) b.sig_note = "not checked: this build checks no signatures";
+	else if (r && nodes->routable(x.h.src)) {
 		if (!wx_verify(x.payload, x.h.src, r->body.key)) {
 			ev("info", "{\"text\":" + q("a space-weather bulletin from " + x.h.src + " was refused: its signature does not match " + x.h.src + "'s node key") + "}");
 			return "the bulletin's signature does not match " + x.h.src + "'s node key";
@@ -544,7 +562,7 @@ std::string Gateway::outbound(const Bundle &b, const MailMsg &m)
 	if (!mcfg_.err.empty()) return refuse("refused: the mail gateway at " + me + " is not set up (" + mcfg_.err + ")");
 	if (src != me) {
 		if (!nodes || !nodes->routable(src)) return refuse("refused: " + src + " has no valid node record at " + me + " (the gateway sends mail only for stations on the map)");
-		if (b.trust != "verified")
+		if (b.trust != "verified" && signing::built())   // (a build without signing checks nothing: the allow list only)
 			return refuse("refused: not verified as sent by " + src + " (" + (b.trust.empty() ? std::string("its signature was not checked") : b.trust) +
 			              "): the gateway sends only mail signed by its source's node key");
 		if (!mcfg_.sender_allowed(src) && !mcfg_.sender_allowed(nodes->operator_of(src))) return refuse("refused: " + src + " may not send mail through " + me + " (its operator allows only some stations)");

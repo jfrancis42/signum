@@ -23,6 +23,9 @@ Probes can go in a schedule (action `probe`), so a station can check its paths
 to other stations on different bands at different times of day, unattended
 where the rules allow it. The results feed the next ALE call's channel choice.
 
+ALE frames carry no signature in any build; in a build with signing, the sounding keys that sign soundings do
+not sign ALE frames either ([Signing](signing.md)).
+
 ## The frames
 
 All four are frames of the [sounding waveform](sounding.md), with the same

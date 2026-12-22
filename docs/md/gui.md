@@ -253,7 +253,8 @@ It also stops a call in progress. With no link and no call it does nothing.
   because the other station presented a key other than the stored one). Every row in
   [Encryption](encryption.md#in-the-gui). On a link made by signum-chat or signum-sync, the protection is the one chosen in that
   program, which overrides the Configure tab's Encryption setting for that link (its tooltip says so).
-- **Software update** card (only once a verified release is known, or something was installed): the newest release
+- **Software update** card: never shown (software updates are turned off in every build; a `make UPDATES=yes`
+  developer build only). It showed, once a verified release was known or something was installed: the newest release
   verified against the project's release key, this computer's package (not fetched, fetching n/m pieces with the
   expected airtime, ready), the last install. Buttons: **Fetch**, **Install…** (asks first) and **Publish a
   release…** (a folder holding `signum-VERSION.sgu` and its packages). The Configure tab shows a one-line banner

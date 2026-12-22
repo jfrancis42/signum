@@ -8,13 +8,14 @@ build it from source (the rest of this page).
 
 Each [release](https://github.com/jfrancis42/signum/releases) has ready-built
 files for 64-bit x86 (`amd64`) and 64-bit ARM (`arm64`, a Raspberry Pi 4 or 5
-with the 64-bit OS), built without encryption:
+with the 64-bit OS), in [two packages](#two-packages), both built with nothing signed
+or encrypted over the air ([Signing](signing.md)):
 
 - **Debian 12 or later, Raspberry Pi OS (64-bit), Ubuntu 22.04 or later,
   Linux Mint 21 or later:** the `.deb`.
 
   ```
-  sudo apt install ./signum_*_arm64.deb                # or _amd64
+  sudo apt install ./signum_*_arm64.deb                # or _amd64; the modem only: ./signum-modem_*_arm64.deb
   ```
 
   It installs `/usr/bin/signum` with real-time priority already set, the
@@ -33,6 +34,20 @@ with the 64-bit OS), built without encryption:
 release workflow. The `.debug` file holds the program's debug symbols, for a
 backtrace from a crash. A 32-bit OS, and anything older than the systems
 above, builds from source.
+
+### Two packages
+
+| Package | Files | What it is |
+|---|---|---|
+| `signum` | `signum_VERSION_ARCH.deb`, `signum-VERSION-linux-ARCH.tar.gz` | the full suite: the modem, chat, file sync, messages and mail, forms, post offices, the network map and routing, internet and other transports, the scheduler, soundings and ALE, gateways, training mode |
+| `signum-modem` | `signum-modem_VERSION_ARCH.deb`, `signum-modem-VERSION-linux-ARCH.tar.gz` | the modem only, plus chat and direct file sync with one station over the radio link (`./configure --disable-network`; [what is left out](modem-only.md#the-modem-only-package---disable-network)) |
+
+Both install `/usr/bin/signum` and the same files, so they cannot be installed together: each `.deb` conflicts
+with and replaces the other (`apt install ./signum_...deb` on a computer with `signum-modem` swaps it, settings
+and sync folders kept). Both are built unsigned ([Signing](signing.md)): nothing they send over the air is signed
+or encrypted, and internet links are encrypted. `signum --version` says which package it is on its second line.
+Software updates over the network are off in both ([Software updates](updates.md)).
+
 
 ## Packages by distribution
 
@@ -174,7 +189,10 @@ reads.
 | `--sysconfdir=DIR` | `PREFIX/etc` (`/etc` when the prefix is `/usr`) |
 | `--mandir=DIR` | `DATADIR/man` |
 | `--host=TRIPLET` | none; for a cross build, `CXX` then defaults to `TRIPLET-g++` |
-| `--enable-encryption` | no encryption at all: no encryption code, options, commands, settings or GUI controls; with this, encryption built in, post-quantum included (needs OpenSSL 3.5 or later and zstd). `--no-encryption` states the default |
+| `--no-encryption` | the default: nothing sent over the air (HF, soundings, packet, VARA, rf-ip) is signed or encrypted, and no signature is checked ([Signing](signing.md)); internet links are encrypted all the same |
+| `--enable-signing` | node records, aliases, bundles, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked over the air; nothing encrypted ([Signing](signing.md)) |
+| `--enable-encryption` | no on-air encryption code, options, commands, settings or GUI controls; with this, encryption built in, post-quantum included (needs OpenSSL 3.5 or later and zstd). Implies `--enable-signing` |
+| `--disable-network` | the full suite; with this, the modem-only package: the modem, chat and direct file sync only ([Two packages](#two-packages), [Modem only](modem-only.md#the-modem-only-package---disable-network)) |
 | `--enable-images` | the sync makes no radio-sized photo copies; with this, it does ([File sync](sync.md#radio-copies-of-photos)): needs libjpeg, and adds PNG, WebP and HEIC for each of libpng, libwebp and libheif it finds. Off by default, and in the released packages: one package built with it would not install on both Debian and Ubuntu (their libjpeg packages differ) |
 | `--no-pqc` | with `--enable-encryption`: leave out post-quantum encryption, so OpenSSL 3.0 is enough. `--enable-pqc` is the same as `--enable-encryption` |
 | `CXX=`, `CXXFLAGS=`, `LDFLAGS=`, `AR=` | `g++`, `-std=c++17 -O2 -g -Wall -Wextra -pthread`, none, `ar` (`TRIPLET-g++` / `TRIPLET-ar` with `--host`); also read from the environment |

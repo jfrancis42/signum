@@ -16,6 +16,7 @@
 #include "tesla.hpp"
 #include "../tnc_core.hpp"
 #include "../sync/sync_iface.hpp"
+#include "../sync/signing.hpp"
 #include "../util/json_mini.hpp"
 
 #include <dirent.h>
@@ -307,6 +308,8 @@ public:
 		if (type == "station_list") { reply(stations_msg()); return true; }
 		if (type == "keys_get") { reply(keys_msg()); return true; }
 		if (type == "keys_sign") {
+			// (signed soundings are signatures: a build without signing has none, docs/md/signing.md)
+			if (bval(v, "on", true) && !hfsync::signing::built()) { result(hfsync::signing::needs_signing("signing soundings"), false); return true; }
 			sign_on = bval(v, "on", true);
 			keys_rotate(true);
 			core_->set_sound_signer(sign_on ? signer_fn() : nullptr);
@@ -805,7 +808,7 @@ private:
 				}
 			}
 			io->back([this, out, lq, kf]() {
-				keys_feed(*kf);
+				if (hfsync::signing::built()) keys_feed(*kf);   // (a build without signing checks no sounding)
 				recv_.clear();
 				for (const auto &f : *out) {
 					Received r;
@@ -856,7 +859,7 @@ private:
 		const int64_t t = int64_t(v.num("t", double(now())));
 		chart_.add(from, radio_khz_, upper(v.str("channel")), t, v.num("snr_db"), v.num("offset_hz"), "sound");
 		chart_dirty_ = true;
-		sig_check(v, from, t);
+		if (hfsync::signing::built()) sig_check(v, from, t);   // (a build without signing checks no sounding's tag)
 		if (v.str("kind") != "sound" && !v.str("kind").empty()) ale_heard(v, from);   // CALL, PROBE, ACK, REPORT
 		const bool had = st_.heard.count(from) != 0;
 		const std::string before = had ? Stations::place_json(st_.heard[from].at) : "";
@@ -1448,6 +1451,14 @@ private:
 	}
 	void keys_start()
 	{
+		if (!hfsync::signing::built()) {   // (no signed soundings in a build without signing: none sent, none checked)
+			keys_dir_ = state_root + "/keys";
+			if (sign_on) log("signed soundings: " + hfsync::signing::needs_signing("signing soundings") + "; soundings go out unsigned");
+			sign_on = false;
+			core_->set_sound_signer(nullptr);
+			core_->set_sound_rx_signed(false);
+			return;
+		}
 		keys_dir_ = state_root + "/keys";
 		mkpath(keys_dir_ + "/peers");
 		std::string t;
@@ -1555,7 +1566,8 @@ private:
 	}
 	std::string keys_msg() const
 	{
-		std::string j = "{\"type\":\"sched\",\"event\":\"keys\",\"data\":{\"sign\":" + std::string(sign_on ? "true" : "false") + ",\"own\":[";
+		std::string j = "{\"type\":\"sched\",\"event\":\"keys\",\"data\":{\"sign\":" + std::string(sign_on ? "true" : "false") +
+		                ",\"signing_built\":" + (hfsync::signing::built() ? "true" : "false") + ",\"own\":[";
 		for (size_t n = 0; n < signer_.own.size(); n++) {
 			const auto &c = signer_.own[n].pub;
 			j += std::string(n ? "," : "") + "{\"id\":" + std::to_string(c.id) + ",\"start\":" + std::to_string((long long)c.start) + ",\"end\":" +

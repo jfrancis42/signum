@@ -4,6 +4,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include "bundle.hpp"
 #include "sha256.hpp"
+#include "signing.hpp"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -519,6 +520,11 @@ std::string bundle_check(const Bundle &b, const SignerKeys &k, std::string &why)
 	why.clear();
 	const BundleHeader &h = b.h;
 	if (h.sig.empty()) { why = h.src + " did not sign it (an older version)"; return "unsigned"; }
+	if ((unsigned char)h.sig[0] == BUNDLE_SIG_NONE) {
+		if (h.sig.size() != 1) { why = "an unsigned bundle's signature field is " + std::to_string(h.sig.size()) + " bytes, not 1"; return "bad"; }
+		why = h.src + " sent it unsigned (it runs without signing)";
+		return "unsigned";
+	}
 	if ((unsigned char)h.sig[0] != BUNDLE_SIG_ED25519) { why = "a signature scheme not known here (" + std::to_string((unsigned char)h.sig[0]) + ")"; return "unknown"; }
 	if (h.sig.size() != BUNDLE_SIG_BYTES) { why = "the signature is " + std::to_string(h.sig.size()) + " bytes, not " + std::to_string(BUNDLE_SIG_BYTES); return "bad"; }
 	if (!k.known) { why = k.note.empty() ? "no node key for " + h.src + " here yet" : k.note; return "unknown"; }
@@ -757,7 +763,7 @@ std::string BundleRec::json() const
 	}
 	auto gx = h.extra.find("grp");
 	if (gx != h.extra.end()) j += ",\"grp\":" + gx->second;
-	j += ",\"signed\":" + std::string(h.sig.empty() ? "false" : "true");
+	j += ",\"signed\":" + std::string(bundle_is_signed(h) ? "true" : "false");
 	if (!sig.empty()) j += ",\"sig\":" + q(sig) + ",\"sig_why\":" + q(sig_why);
 	if (!po.empty()) j += ",\"po\":" + q(po);
 	if (!mbox.empty()) {
@@ -1384,11 +1390,16 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 	}
 	const std::string hop = choose(b.h, b.h.path).hop;
 	std::vector<Bundle> parts = bundle_split(b, chunk_limit(hop));
-	// signed by this station's node key, each chunk on its own (a "wx" bulletin signs its payload instead)
+	// signed by this station's node key, each chunk on its own (a "wx" bulletin signs its payload instead); a build
+	// without signing (signing.hpp), or a station with no node key, marks each chunk unsigned (scheme 0)
 	ed25519::Seed sk;
 	ed25519::Pub pk;
-	if (!bundle_signed_inside(type) && sign_key && sign_key(sk, pk))
-		for (Bundle &c : parts) bundle_sign(c, sk, pk);
+	if (!bundle_signed_inside(type)) {
+		if (signing::built() && sign_key && sign_key(sk, pk))
+			for (Bundle &c : parts) bundle_sign(c, sk, pk);
+		else
+			for (Bundle &c : parts) c.h.sig = std::string(1, char(BUNDLE_SIG_NONE));
+	}
 	sk.fill(0);
 	for (const Bundle &c : parts) {
 		if (!store(c)) return "cannot write the store (" + dir + "/store)";
@@ -1543,6 +1554,8 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	if (b.h.type == "receipt" && for_me(b.h.dest())) {
 		if (b.trust == "bad") {
 			if (emit) emit("info", "{\"text\":" + q("a receipt claiming to be from " + b.h.src + " (by " + peer + ") was ignored: " + last_why_) + "}");
+		} else if (b.trust == "unsigned" && signing::refuse_unsigned()) {
+			if (emit) emit("info", "{\"text\":" + q("an unsigned receipt from " + b.h.src + " (by " + peer + ") was ignored: this station refuses unsigned objects (--unsigned refuse)") + "}");
 		} else on_receipt(b);
 		gone();
 		return;
@@ -1561,11 +1574,14 @@ void Bundles::take(const std::string &peer, const std::string &file)
 			refuse_bad(idx_[id], b, peer);
 			return;
 		}
-		if (signer && b.trust != "verified" && needs_verified(b.h)) {
+		// (a signing build that refuses unsigned objects: --unsigned refuse, signing.hpp)
+		const bool refuse_u = b.trust == "unsigned" && signing::refuse_unsigned();
+		if (signer && b.trust != "verified" && (needs_verified(b.h) || refuse_u)) {
 			idx_[id] = r;
 			BundleRec &x = idx_[id];
 			if (b.trust == "unsigned") {
-				const std::string why = "not signed: a " + b.h.type + " bundle must be signed by its source here (" + b.h.src + " runs an older version?)";
+				const std::string why = refuse_u && !needs_verified(b.h) ? "not signed: this station refuses unsigned objects (--unsigned refuse)"
+				                        : "not signed: a " + b.h.type + " bundle must be signed by its source here (" + b.h.src + " runs without signing, or an older version?)";
 				set_status(x, "failed", "refused: " + why);
 				seen_.erase(id);   // (a signed copy with the same id may still come: the signature is not in the id)
 				if (b.h.src != me) receipts_out_[b.h.src].push_back(Receipt{id, BUNDLE_SIGFAIL, why + " at " + me, int64_t(now_)});
@@ -1665,11 +1681,17 @@ void Bundles::check(Bundle &b) const
 	last_why_.clear();
 	b.trust.clear();
 	if (!signer || bundle_signed_inside(b.h.type)) return;   // (no network map; or signed in its payload: its handler checks)
+	if (!signing::built()) {   // (a build without signing checks nothing: every bundle is taken as unsigned, signing.hpp)
+		last_why_ = bundle_is_signed(b.h) ? "signed, but this build checks no signatures" : b.h.src + " sent it unsigned";
+		b.trust = "unsigned";
+		return;
+	}
 	b.trust = bundle_check(b, signer(b.h.src), last_why_);
 }
 
 bool Bundles::needs_verified(const BundleHeader &h) const
 {
+	if (!signing::built()) return false;   // (a build without signing verifies nothing, so it can require nothing: signing.hpp)
 	auto it = must_verify.find(h.type);
 	return it != must_verify.end() && it->second && it->second(h);
 }
@@ -1766,7 +1788,7 @@ void Bundles::on_receipt(const Bundle &b)
 		// "sigfail": a station refused a bundle in this station's name whose signature did not check. Not one made
 		// here: someone sends as this station. One made (and signed) here: a copy was damaged or tampered with (its
 		// signature stripped or changed, the id the same); not final: the bundle is sent again as usual
-		if (e.status == BUNDLE_SIGFAIL && (found != 1 || !m->h.sig.empty())) {
+		if (e.status == BUNDLE_SIGFAIL && (found != 1 || bundle_is_signed(m->h))) {
 			if (emit)
 				emit("info", "{\"text\":" + q(found == 1 ? at + " refused a copy of " + id8(m->h.id) + " whose signature did not check (" + e.why +
 				                                               "): damaged or tampered with on the way; it is sent again"
@@ -1910,7 +1932,8 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 	}
 	if (!err.empty()) { all("failed", "failed here: " + err, "failed", err + " at " + me); return; }
 	const std::string mark = b.trust.empty() ? std::string() : b.trust == "verified" ? " (signed by " + b.h.src + ", verified)"
-	                                                                                  : " (" + b.trust + ": not verified as from " + b.h.src + ")";
+	                                                                                  : " (" + b.trust + ": not verified as from " + b.h.src +
+	                                                                                        (signing::built() ? ")" : "; this build checks no signatures)");
 	all("delivered", "delivered here: " + where + mark, "delivered", note);
 	for (const std::string &id : ids) { auto it = idx_.find(id); if (it != idx_.end()) it->second.done = now_; }
 }

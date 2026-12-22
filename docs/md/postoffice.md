@@ -4,6 +4,11 @@ A **post office** is a station that holds mail for other stations until they col
 never needs a path to the stations it writes to, or that write to it: it only ever talks to its post office. It is
 optional. A network without post offices routes [bundles](bundles.md) station to station as before.
 
+In a build without signing (the default and the release packages; [Signing](signing.md)) the offer, the
+naming and the mail are all unsigned: the "both sides must say so" rule below still holds, but each side's word
+is its unsigned record, so a post office is as trustworthy as the records it is named in. A signing build
+checks both records' signatures.
+
 It extends the call's [mail home](nodes.md#one-call-several-nodes), which is always one of the call's own nodes, to a
 station run by someone else. Because someone else runs it, **both sides must say so** before any mail is redirected.
 

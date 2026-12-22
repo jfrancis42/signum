@@ -621,8 +621,13 @@ work on its command line.
 
 ## Building with it
 
+Signum builds in three tiers ([Signing](signing.md)): unsigned (the default and the release packages), signing
+(`--enable-signing`: records, bundles and soundings signed on the air, nothing encrypted) and encryption (this
+page, which implies signing). Internet links between Signums are encrypted in all three.
+
 Encryption is opt-in at build time. The default build (`./configure && make`) has no
-encryption code at all: OpenSSL and zstd are not needed or linked, and there are no
+link encryption code at all: zstd is not needed, OpenSSL is linked only for the internet links' encryption
+and the node key, and there are no
 encryption options, `CRYPTO` command, settings keys or WebSocket requests; the GUI hides every
 encryption control (the WebSocket `hello` says `"crypto": false`). To build it in:
 

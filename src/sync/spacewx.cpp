@@ -154,10 +154,10 @@ std::string wx_alert_text(const std::string &c)
 
 // ---------------------------------------------------------------- encoding
 
-std::string wx_body(const WxBulletin &b)
+std::string wx_body(const WxBulletin &b, int format)
 {
 	std::string o;
-	o += char(WX_FORMAT);
+	o += char(format);
 	const uint32_t t = uint32_t(std::max<int64_t>(0, b.t - WX_EPOCH));
 	o += char(t >> 24); o += char(t >> 16); o += char(t >> 8); o += char(t);
 	if (b.sfi >= 0) tag(o, 1, var(uint64_t(b.sfi)));
@@ -182,9 +182,11 @@ std::string wx_encode(const WxBulletin &b, const std::string &src, const ed25519
 	return body + std::string(reinterpret_cast<const char *>(s.data()), s.size());
 }
 
+std::string wx_encode_unsigned(const WxBulletin &b) { return wx_body(b, WX_FORMAT_UNSIGNED); }
+
 bool wx_verify(const std::string &p, const std::string &src, const ed25519::Pub &pub)
 {
-	if (p.size() < 5 + 64) return false;
+	if (p.size() < 5 + 64 || (unsigned char)p[0] != WX_FORMAT) return false;
 	ed25519::Sig s;
 	std::memcpy(s.data(), p.data() + p.size() - 64, 64);
 	return ed25519::verify(pub, WX_SIGN_CTX + src + "\n" + p.substr(0, p.size() - 64), s);
@@ -193,10 +195,12 @@ bool wx_verify(const std::string &p, const std::string &src, const ed25519::Pub 
 bool wx_decode(const std::string &p, WxBulletin &b, std::string &err)
 {
 	b = WxBulletin{};
-	if (p.size() < 5 + 64) { err = "too short for a bulletin"; return false; }
-	if ((unsigned char)p[0] != WX_FORMAT) { err = "bulletin format " + std::to_string((unsigned char)p[0]) + " is not known here"; return false; }
+	if (p.size() < 5) { err = "too short for a bulletin"; return false; }
+	if ((unsigned char)p[0] != WX_FORMAT && (unsigned char)p[0] != WX_FORMAT_UNSIGNED) { err = "bulletin format " + std::to_string((unsigned char)p[0]) + " is not known here"; return false; }
+	b.is_signed = (unsigned char)p[0] == WX_FORMAT;
+	if (b.is_signed && p.size() < 5 + 64) { err = "too short for a bulletin"; return false; }
 	b.t = WX_EPOCH + ((int64_t((unsigned char)p[1]) << 24) | (int64_t((unsigned char)p[2]) << 16) | (int64_t((unsigned char)p[3]) << 8) | int64_t((unsigned char)p[4]));
-	const size_t end = p.size() - 64;
+	const size_t end = p.size() - (b.is_signed ? 64 : 0);
 	size_t i = 5;
 	while (i < end) {
 		uint64_t t, n;
@@ -255,7 +259,7 @@ std::string WxBulletin::text() const
 std::string WxBulletin::json() const
 {
 	char b[96];
-	std::string j = "{\"t\":" + std::to_string((long long)t) + ",\"src\":" + q(src) + ",\"verified\":" + (verified ? "true" : "false") + ",\"sig_note\":" + q(sig_note);
+	std::string j = "{\"t\":" + std::to_string((long long)t) + ",\"src\":" + q(src) + ",\"signed\":" + (is_signed ? "true" : "false") + ",\"verified\":" + (verified ? "true" : "false") + ",\"sig_note\":" + q(sig_note);
 	auto num = [&](const char *k, int v) { j += std::string(",\"") + k + "\":" + (v >= 0 ? std::to_string(v) : std::string("null")); };
 	num("sfi", sfi);
 	if (kp3 >= 0) { std::snprintf(b, sizeof b, ",\"kp\":%.2f,\"kp_age_min\":%d", kp3 / 3.0, kp_age_min); j += b; } else j += ",\"kp\":null";

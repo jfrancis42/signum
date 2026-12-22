@@ -189,6 +189,9 @@ text) and as `{"type":"sched","event":...,"data":...}` messages, which also go t
 | `sched_present`, `sched_absent` | | confirm (for `--sched-presence` minutes) or withdraw the operator's presence |
 | `sched_enable` | `sched`, `entry`, `on` | one entry in use or not |
 | `sched_run`, `sched_cancel` | `entry` | run an entry of the active schedule now (the operator's act), or stop the one running |
+| `sched_ale_plan` | `peer` | `ale_plan` {`peer`, `where` (the schedule it is placed by, "" none), `their_chart`, `channels` [{`khz`, `chan`, `start`, `end` (unix s), `score`, `ours`, `theirs` (dB or null)}]}: the channels an ALE call would try, best first ([ALE](../../docs/md/ale.md)) |
+| `sched_ale_call` | `peer` | an ALE call by hand: the best channel, CALL, ACK, then a sync there; no answer, the next channel |
+| `sched_probe` | `peer`, `khz` (0: here) | PROBE, ACK, REPORT: the path both ways, no link |
 | `sched_export` | `sched`, `peer` | writes it to that peer's sync folder (`.signum/schedule/`) |
 | `sched_download` | `sched` | `download` {`name`, `text`} |
 | `sched_received` | | looks at the sync folders again; `list` |
@@ -205,7 +208,8 @@ text) and as `{"type":"sched","event":...,"data":...}` messages, which also go t
 | `position_set` | `key` (`precision` or `fixed`), `value` | this station's sent precision or fixed position (and the settings file) |
 
 Unprompted: `run` {`t`, `entry`, `action`, `khz`, `result` (`ok`, `waiting`, `skipped`, `missed`, `failed`,
-`refused`, `cancelled`), `text`} for each entry; `heard` {`call`, `khz`} for a sounding put in the chart; `state`
+`refused`, `cancelled`, for a probe also `no answer`), `text`} for each entry; `ale` {`what` (`call`, `probe`,
+`report`), `from`, `khz`, `text`} for an ALE frame to us (answered or why not; a probe's result both ways); `heard` {`call`, `khz`} for a sounding put in the chart; `state`
 and `stations` when they change.
 
 ## Encryption

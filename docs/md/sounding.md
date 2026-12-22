@@ -8,9 +8,10 @@ automatic link establishment (ALE): a station picks the channel to call on from
 the soundings it has heard.
 
 Signum's sounding is its own narrow mode, designed to meet the U.S. amateur
-rules (below) so that a later, unattended ALE phase can use it. **In this
-version a sounding is sent only when the operator asks for one** (`SOUND`, or
-`--sound-once`). There is no schedule and no unattended sounding.
+rules (below). A sounding goes out when the operator asks for one (`SOUND`,
+`--sound-once`) or when a [schedule](schedule.md) entry says so. The same
+waveform carries [ALE](ale.md) frames: CALL, PROBE, ACK and REPORT (type
+letters `C`, `P`, `A`, `R`, the same 24-byte payload), described there.
 
 This page is the public documentation of the format: everything needed to
 build a compatible transmitter or receiver is here or in the named GPL source
@@ -60,9 +61,10 @@ What the measurements mean, and their limits, are under
 | 97.221(c) | an automatically controlled station answering outside the automatic-control segments: bandwidth 500 Hz or less | 99 % occupied bandwidth 149 Hz, 99.9 % 181 Hz (measured on the generated audio, below) |
 | 97.221(b) | automatic control of RTTY/data in the listed segments | the sounding also fits the narrow ACDS segments (e.g. 7.100-7.105 MHz) |
 
-Nothing here makes an unattended sounding legal by itself: a schedule, the
-segment checks and the control-operator rules belong to the later ALE phase.
-In this version every sounding is sent by the operator.
+Nothing here makes an unattended sounding legal by itself: the
+[scheduler](schedule.md#the-us-rule-checks---rules-us-the-default) applies the
+segment checks and the control-operator rules to soundings and
+[ALE](ale.md#the-rules-us---rules-us-the-default) frames.
 
 ## The waveform
 

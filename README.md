@@ -211,6 +211,11 @@ radio](docs/md/radio-other.md).
   inside the 97.221(b) segments). Every sounding heard and every link's
   S/N goes into a channel chart by station, channel and UTC hour
   ([scheduler](docs/md/schedule.md)).
+- **ALE** (alpha, not yet tried on the air): call a station on the best
+  channel its schedule puts it on, ranked by both stations' charts
+  (narrow CALL, its ACK, then a sync there; no answer, the next channel),
+  and probe paths both ways on any band at any time (PROBE, ACK,
+  REPORT), by hand or from a schedule ([ALE](docs/md/ale.md)).
 - **Positions and an offline map**: this station's position from GPS or
   set by hand, sent in soundings at the precision you choose (none,
   locator, or lat/lon to 2-5 decimals); other stations' positions as
@@ -521,7 +526,7 @@ The [user guide](docs/md/README.md):
 - [Encryption](docs/md/encryption.md) (non-amateur use only), [chat](docs/md/chat.md), [file sync](docs/md/sync.md),
   [transports](docs/md/transports.md), [bundles and messages](docs/md/bundles.md), [forms](docs/md/forms.md),
   [node records](docs/md/nodes.md), [routing](docs/md/routing.md), [gateways](docs/md/gateways.md),
-  [software updates](docs/md/updates.md), [scheduler](docs/md/schedule.md), [soundings](docs/md/sounding.md),
+  [software updates](docs/md/updates.md), [scheduler](docs/md/schedule.md), [ALE](docs/md/ale.md), [soundings](docs/md/sounding.md),
   [positions](docs/md/position.md), [modem only](docs/md/modem-only.md), [training](docs/md/training.md), [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
 - [Hardware and performance](docs/md/performance.md): real-time priority, CPU clock, CPU health
 - [Running Signum](docs/md/running.md) (systemd service), [Command-line options and the settings file](docs/md/options.md)

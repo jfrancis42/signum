@@ -9,8 +9,8 @@ decoded and every link's S/N, by station, channel and UTC hour. Both are in the
 web GUI (the **Schedule** tab) and the WebSocket API; the `SCHED` console
 command covers the basics.
 
-This is the "channel plan and scheduler" and "passive chart" part of the ALE
-plan: the chart is what a later version uses to choose the channel to call on.
+The chart is what [ALE](ale.md) uses to choose the channel to call on; ALE
+probes fill it in both directions.
 
 **Off by default.** Nothing moves the radio until you make a schedule active
 and switch the scheduler on. **U.S. rule checks are on by default**
@@ -30,8 +30,9 @@ list of **entries**. Each entry says when, where and what:
 | frequency | `khz`: the dial frequency in kHz (`7102.0`); 0 for `sound` and `sync` = stay on the current scheduled frequency |
 | radio | `mode`: a Hamlib mode and filter to hold there (`PKTUSB:3000`, as `--rig-mode`); `power`: the RF POWER setting in % (as `--rig-power`); both optional |
 | `tune` | run the tuning (`--tune-method`: the radio's own tune cycle or the tone) after the frequency change |
-| `action` | `qsy` (change frequency only), `sound` (send one [sounding](sounding.md)), `listen` (change frequency and decode soundings: SOUNDRx on), `sync` (call `peer` and [sync](sync.md) with it) |
-| `peer` | `sync`: the station to call |
+| `action` | `qsy` (change frequency only), `sound` (send one [sounding](sounding.md)), `listen` (change frequency and decode soundings: SOUNDRx on), `sync` (call `peer` and [sync](sync.md) with it), `probe` (an [ALE probe](ale.md#the-probe) of `peer`: the path both ways, no link) |
+| `peer` | `sync`, `probe`: the station to call |
+| `ale` | `sync` with `khz` 0: choose the channel by [ALE](ale.md) (where the station's schedule puts it, ranked by both charts), CALL there, sync on its ACK |
 | `chan` | the channel id put in a sounding and in the chart (up to 4 of A-Z 0-9 . -; else `SOUNDChan`) |
 | `transport` | the link the entry uses (below, "Transports"); default and, so far, only `signum-hf` |
 | `also_current` | `sync` at a frequency of its own: if that call does not connect, go back to the current scheduled frequency and call there too |
@@ -235,6 +236,8 @@ scheduler is part of the front end (as sync is): `--no-ws` turns it off.
 | `SCHED LIST` | the schedules held here and the received ones |
 | `SCHED USE ID` | make a schedule active (rule-checked; `-` = none) |
 | `SCHED RUN ENTRY` | run one entry of the active schedule now (the operator's act) |
+| `SCHED ALE CALLSIGN` | an [ALE call](ale.md): the best channel the station's schedule puts it on, then a sync there (`SCHED ALE CALLSIGN ?`: the channels, without calling) |
+| `SCHED PROBE CALLSIGN [KHZ]` | an [ALE probe](ale.md#the-probe): the path both ways, at KHZ or here, no link |
 | `SCHED ADOPT PEER ID` | adopt a schedule received from PEER (rule-checked, made active) |
 | `SCHED EXPORT ID PEER` | put one of ours in PEER's sync folder (it goes with the next sync) |
 

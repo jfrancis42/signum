@@ -7,6 +7,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **ALE** ([ALE](ale.md)): an ALE call picks the channel from where the other station's schedule puts it in the
+  next half hour, ranked by both stations' charts, sends a narrow CALL there and, on the ACK, syncs; no answer,
+  the next channel (`SCHED ALE CALLSIGN`, the Schedule tab's ALE card, `sched_ale_call`, a sync entry with
+  `"ale": true`). A probe checks a path both ways without a link: PROBE, ACK (how it heard us), REPORT (how we
+  heard it), and both stations keep both numbers (`SCHED PROBE`, schedule action `probe`, `sched_probe`). Four new
+  frame types in the sounding waveform (CALL, PROBE, ACK, REPORT). Tested over the sound-card loopback only.
 - **A state folder per station (`--state-dir DIR`, `state-dir` in the settings file; [Running Signum](running.md#two-signums-on-one-machine)).**
   Chat, sync, schedules, the channel chart, positions, the station log, the transports' state and the node key
   live under one folder per station, so one account can run two Signums at once. Signum holds its folder while it

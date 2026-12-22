@@ -249,6 +249,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Changed
 
+- **Docs: clocks for schedules.** Stations that sync or change frequency on a schedule need NTP (with internet)
+  or NTP fed by a GPS through gpsd (without); clocks that drift apart make calls near frequency changes fail at
+  random ([Schedule](schedule.md#every-stations-clock-must-be-right)).
+
 - **GQTor: the precise common-phase slope fit is on by default (`GQTOR_CPE_LS`, [GQTor](gqtor.md)).** The slope of
   what is left of the radios' offset is fitted over every pilot row instead of read from neighbouring pairs, whose
   noise turned SL5 blocks by up to a radian at their end. SL5 bursts on a clean channel decode at about 1.2 dB less

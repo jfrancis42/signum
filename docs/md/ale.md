@@ -168,6 +168,8 @@ With `--rules none` the operator answers for every transmission.
 - **Sync only:** an ALE call ends in a sync. A chat or terminal link after an
   ALE call is not offered yet.
 - **Clocks:** slot timing assumes both computers keep UTC to within a few
-  seconds (NTP or GPS, `signum-gps-time-setup`).
+  seconds: NTP with internet, NTP fed by a GPS through gpsd without
+  (`signum-gps-time-setup`). Stations whose clocks drift apart miss each other
+  near channel changes ([Schedule: clocks](schedule.md#every-stations-clock-must-be-right)).
 
 See also: [Soundings](sounding.md), [Scheduler](schedule.md), [File sync](sync.md).

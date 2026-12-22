@@ -210,7 +210,9 @@ radio](docs/md/radio-other.md).
   checks refuse what Part 97 does not allow (unattended operation only
   inside the 97.221(b) segments). Every sounding heard and every link's
   S/N goes into a channel chart by station, channel and UTC hour
-  ([scheduler](docs/md/schedule.md)).
+  ([scheduler](docs/md/schedule.md)). Every station that runs schedules
+  needs an accurate clock: NTP with internet, NTP plus a GPS through gpsd
+  without; drifting clocks make calls near frequency changes fail.
 - **ALE** (alpha, not yet tried on the air): call a station on the best
   channel its schedule puts it on, ranked by both stations' charts
   (narrow CALL, its ACK, then a sync there; no answer, the next channel),

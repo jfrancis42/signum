@@ -149,7 +149,10 @@ in, at boot and when you swap them:
 ## The clock: network first, GPS when there is none
 
 P1/P2/P3 links do not need the computer's clock: their timing comes from the signals. Winlink does: message
-dates, and the gateway's view of them, come from it. A Raspberry Pi has no clock battery, and in the field with no
+dates, and the gateway's view of them, come from it. So do **schedules**: stations that sync or change frequency
+on a schedule must agree on the time, or calls near a frequency change fail at random as their clocks drift
+apart. Run NTP on every such station, and NTP with a GPS (below) wherever it can lose the internet
+([Schedule: clocks](schedule.md#every-stations-clock-must-be-right)). A Raspberry Pi has no clock battery, and in the field with no
 internet it starts with the time it last saw. A USB GPS fixes that, and `signum-gps-time-setup` sets it up (opt-in:
 the package only suggests chrony and gpsd):
 

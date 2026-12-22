@@ -83,6 +83,30 @@ entry's time does not run it late (beyond `grace`): it is logged as missed.
 All times are UTC (the computer's clock: run it from NTP or GPS,
 `signum-gps-time-setup`).
 
+### Every station's clock must be right
+
+A schedule is only as good as the clocks that run it. Each station changes frequency, listens and calls at the
+times its own computer's clock says, and nothing on the air corrects that clock. Computer clocks drift (seconds a
+day is common; a Raspberry Pi with no clock battery starts with whatever time it last saw), so across a fleet of
+stations they drift apart. When they do, one station has already moved to the next channel, or not yet, when the
+other calls: links set up **near an entry's start or end fail at random**, and more often the longer the clocks
+run unattended. The channel-hopping parts (an ALE plan, a scan timetable, probes) suffer most.
+
+So, on **every** station that uses schedules:
+
+- **With internet:** keep the clock synchronised with **NTP** (chrony, or systemd-timesyncd; most distributions do
+  this by default; check with `timedatectl` or `chronyc tracking`).
+- **Without internet** (the field, an outage): **NTP fed by a GPS through gpsd**. `signum-gps-time-setup` sets up
+  chrony and gpsd for a USB GPS ([Running: the clock](running.md#the-clock-network-first-gps-when-there-is-none)).
+  Give it the GPS's own port (`--device /dev/serial/by-id/...`): a gpsd left to probe every serial port can open a
+  radio's CAT port and key the transmitter ([IC-7300](radio-ic7300.md#the-serial-port)).
+- With both, chrony uses whichever is available, so the station keeps the time when the internet goes away.
+
+Keep every station within a second or two of UTC; leaving a few seconds of margin at each entry's edges (a
+`grace`, and not calling in an entry's first or last minute) makes small errors harmless. A station without NTP
+can still run schedules, but expect calls near frequency changes to fail now and then, increasingly as its clock
+drifts.
+
 ## Control: attended and unattended
 
 Anything the scheduler transmits on its own (a sounding, a tune, a sync call)

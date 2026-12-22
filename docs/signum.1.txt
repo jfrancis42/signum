@@ -534,10 +534,13 @@ OPTIONS
 
        --sched on|off, --rules us|none
               Start with the scheduler off; the U.S. amateur rule checks  (de‐
-              fault us).
+              fault us).  The scheduler also runs ALE: calls on the best chan‐
+              nel from the channel chart, and probes (PROBE, ACK, REPORT) that
+              measure  a  path  both  ways  (the console's SCHED ALE and SCHED
+              PROBE).
 
        --address-book FILE
-              Which  transports  reach  which  station: internet, rf-ip, ax25,
+              Which transports reach which  station:  internet,  rf-ip,  ax25,
               vara-fm, vara-hf.
 
        --tcp-listen MODE:[ADDR:]PORT
@@ -547,7 +550,7 @@ OPTIONS
               AX.25 packet through Dire Wolf's AGW port.
 
        --vara-modem [HOST:]PORT[,...]
-              Drive an external VARA HF or VARA FM modem (or XARA) as  a  sync
+              Drive  an  external VARA HF or VARA FM modem (or XARA) as a sync
               transport.
 
        --relay-offer [ADDR:]PORT, --relay-use MODE
@@ -557,7 +560,7 @@ OPTIONS
               Gateway services: signed space-weather bulletins, internet mail.
 
        --updates off|notify|fetch|install=auto
-              Software  updates  over the network (only releases signed by the
+              Software updates over the network (only releases signed  by  the
               release key).
 
 FILES
@@ -565,13 +568,13 @@ FILES
               Settings read at start (see --config); written 0600 by the GUI.
 
        ~/.config/signum/ic7300-backup-SERIAL-TIME.conf
-              An   IC-7300's   settings    saved    by    the    set-up    (or
+              An    IC-7300's    settings    saved    by    the   set-up   (or
               --backup-ic7300-settings); --restore-ic7300-settings writes them
               back.
 
        ~/.config/signum/ft891-backup-SERIAL-TIME.conf
-              An  FT-891's  settings,  all  of  them,  saved by its set-up (or
-              --backup-ft891-settings); --restore-ft891-settings  writes  them
+              An FT-891's settings, all of  them,  saved  by  its  set-up  (or
+              --backup-ft891-settings);  --restore-ft891-settings  writes them
               back.
 
        ~/.config/signum/radio-NAME.conf
@@ -580,11 +583,11 @@ FILES
               in the settings file.
 
        ~/.config/signum/keys/
-              Encryption  keys:  station.key  (the  private key, 0600), peers,
+              Encryption keys: station.key (the  private  key,  0600),  peers,
               psk, received.
 
        ~/.local/state/signum/
-              The state folder (--state-dir): chat/, sync/,  schedule/,  lqa/,
+              The  state  folder (--state-dir): chat/, sync/, schedule/, lqa/,
               positions.json, stationlog.jsonl, keys/node.key, and .lock.
 
        ~/.config/signum/address-book
@@ -598,28 +601,28 @@ FILES
               The GUI and the terminal front panel.
 
 NOTES
-       Real-time  scheduling  needs setcap cap_sys_nice,cap_ipc_lock+ep on the
-       binary; make and make  install  set  it  (cap_sys_nice,cap_ipc_lock+ep)
+       Real-time scheduling needs setcap cap_sys_nice,cap_ipc_lock+ep  on  the
+       binary;  make  and  make  install set it (cap_sys_nice,cap_ipc_lock+ep)
        when run as root or with password-less sudo, make rt otherwise.
 
-       CPU  health. Signum tells when this computer is not keeping up with the
-       audio and the decodes (information only; CPUadapt is the one  control).
-       The  state  is OK, BUSY or STARVED, from playback underruns and capture
-       stalls, late or thin decodes, computer back-off steps, SL1 rescues  and
-       late  transmit  audio in the last minute (start-up hiccups are ignored;
-       it does not flap). It shows as a lamp on the GUI panel (reason  in  its
+       CPU health. Signum tells when this computer is not keeping up with  the
+       audio  and the decodes (information only; CPUadapt is the one control).
+       The state is OK, BUSY or STARVED, from playback underruns  and  capture
+       stalls,  late or thin decodes, computer back-off steps, SL1 rescues and
+       late transmit audio in the last minute (start-up hiccups  are  ignored;
+       it  does  not flap). It shows as a lamp on the GUI panel (reason in its
        tooltip), on the TUI's top line, as the console command CPULoad, as the
-       cpu  field  of  the WebSocket panel message, and as a [cpu] log line on
-       every change that says what is late, which of no real-time priority,  a
+       cpu field of the WebSocket panel message, and as a [cpu]  log  line  on
+       every  change that says what is late, which of no real-time priority, a
        CPU clock that cannot be held up and other load apply here, and what to
        do: stop other programs, make rt, the signum-cpufreq.service unit, or a
        faster computer. Only with --alsa.
 
 COPYRIGHT
-       Copyright  (C)  2026  Jeff Francis, N0GQ.  Signum is licensed under the
-       GNU GPL version 3 or later (GPL-3.0-or-later,  <https://www.gnu.org/li‐
-       censes/gpl-3.0.html>).   This  is free software: you are free to change
-       and redistribute it.  There is NO WARRANTY, to the extent permitted  by
+       Copyright (C) 2026 Jeff Francis, N0GQ.  Signum is  licensed  under  the
+       GNU  GPL version 3 or later (GPL-3.0-or-later, <https://www.gnu.org/li‐
+       censes/gpl-3.0.html>).  This is free software: you are free  to  change
+       and  redistribute it.  There is NO WARRANTY, to the extent permitted by
        law.  It uses ALSA's libasound (LGPL-2.1-or-later), dynamically linked.
 
 SEE ALSO

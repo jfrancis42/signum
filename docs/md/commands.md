@@ -80,7 +80,7 @@ The GQTor rows are described in [GQTor](gqtor.md#enabling-it).
 | `SOUNDHz [400-2600]` | the audio centre of soundings, Hz | 1500 (`--sound-hz`) | |
 | `SOUNDGrid [LOC\|-]` | our Maidenhead locator in soundings (4 or 6 characters; `-` = none) | none (`--grid`) | |
 | `SOUNDChan [ID\|-]` | the channel id in soundings (up to 4 of A-Z 0-9 . -; `-` = none) | none (`--sound-chan`) | |
-| `SCHED [...]` | the [scheduler](schedule.md): `SCHED` (state, next entry, presence), `SCHED ON`/`OFF`, `SCHED PRESENT` (confirm the operator's presence), `SCHED LIST`, `SCHED USE ID` (make a schedule active, rule-checked; `-` = none), `SCHED RUN ENTRY` (run one entry now), `SCHED ADOPT PEER ID`, `SCHED EXPORT ID PEER`. The full word only; answered by the web front end (`--no-ws`: none) | off | [Schedule](schedule.md) |
+| `SCHED [...]` | the [scheduler](schedule.md): `SCHED` (state, next entry, presence), `SCHED ON`/`OFF`, `SCHED PRESENT` (confirm the operator's presence), `SCHED LIST`, `SCHED USE ID` (make a schedule active, rule-checked; `-` = none), `SCHED RUN ENTRY` (run one entry now), `SCHED ADOPT PEER ID`, `SCHED EXPORT ID PEER`, `SCHED ALE CALLSIGN` (an ALE call on the best channel; `SCHED ALE CALLSIGN ?` lists the channels), `SCHED PROBE PEER [KHZ]` (probe the path both ways: PROBE, ACK, REPORT; [ALE](ale.md)). The full word only; answered by the web front end (`--no-ws`: none) | off | [Schedule](schedule.md) |
 | `CMsg [0-2]` | the connect text sent when we are called and the link is P3 (0 = none) | 1 | the text is `Signum: P1/P2/P3/GQTor station` |
 | `PTChn [1-31]` | the host-mode channel of the modem | 4 | Pat sets 31 |
 | `STatus [0-2]` | status byte reporting; 2 = sent by itself on every change | 1 | RS (0x1E) asks for the status byte |

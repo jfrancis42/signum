@@ -489,6 +489,9 @@ A training node on a separate network, never touching a radio.
 .TP
 .BR \-\-sched " " on | off ", " \-\-rules " " us | none
 Start with the scheduler off; the U.S. amateur rule checks (default us).
+The scheduler also runs ALE: calls on the best channel from the channel
+chart, and probes (PROBE, ACK, REPORT) that measure a path both ways
+(the console's SCHED ALE and SCHED PROBE).
 .TP
 .BI \-\-address\-book " FILE"
 Which transports reach which station: internet, rf-ip, ax25, vara-fm,

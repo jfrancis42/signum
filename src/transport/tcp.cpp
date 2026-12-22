@@ -475,7 +475,7 @@ Info TcpLink::info() const
 	i.authenticated = st_ == State::CONNECTED;
 	i.signed_records = ch_.sign;
 	i.pq = ch_.pq;
-	if (st_ == State::CONNECTED) { i.peer_key = sc::fingerprint(ch_.peer_pub); i.sas = ch_.sas; }
+	if (st_ == State::CONNECTED && !ch_.plain()) { i.peer_key = sc::fingerprint(ch_.peer_pub); i.sas = ch_.sas; }
 	return i;
 }
 

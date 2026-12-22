@@ -1046,6 +1046,20 @@ private:
 		}
 		if (type == "sync_list") { sync_folders(m.client); return; }
 		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer"), v.str("transport")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
+		// post offices (docs/md/postoffice.md): collect now = a sync with this station's post office, the first that
+		// can be called (the primary, else the backup), over whatever transport reaches it
+		if (type == "po_collect") {
+			const std::vector<std::string> offs = sync_.post_offices();
+			if (offs.empty()) { result("no post office set (Network tab: Post office)", false); return; }
+			std::string why;
+			for (const std::string &o : offs) {
+				const std::string w = sync_.call(o, "");
+				if (w.empty()) { result("collecting mail: calling " + o); return; }
+				why += (why.empty() ? "" : "; ") + o + ": " + w;
+			}
+			result(why, false);
+			return;
+		}
 		if (type.compare(0, 10, "transport_") == 0) {    // the transports (docs/md/transports.md): state, keys, bootstrap
 			std::string r;
 			if (g_transports.request(type, v, r)) { send("{\"type\":\"transport\",\"event\":\"reply\",\"id\":" + id + "," + r + "}"); return; }
@@ -1145,7 +1159,8 @@ private:
 			                                                            {"node_controlled", "controlled"}, {"node_key", "key"},
 			                                                            {"node_alias_set", "alias_set"}, {"node_alias_delete", "alias_delete"},
 			                                                            {"node_alias_trust", "alias_trust"}, {"node_home", "home"}, {"node_callkey", "callkey"},
-			                                                            {"node_position", "position"}};
+			                                                            {"node_position", "position"}, {"po_status", "po_status"}, {"po_set", "po_set"},
+			                                                            {"po_mailboxes", "po_mailboxes"}};
 			auto it = node_ops.find(type);
 			if (it != node_ops.end()) {
 				jsonm::Value w = v;

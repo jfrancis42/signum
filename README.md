@@ -241,8 +241,12 @@ radio](docs/md/radio-other.md).
   [router](docs/md/routing.md) picks the next hop over every link it
   knows, and nobody picks a transport. Stations with the internet act as
   [gateways](docs/md/gateways.md) (mail, signed space-weather
-  bulletins) and relays for stations behind NAT; the Network and
-  Messages tabs show and edit it all.
+  bulletins) and relays for stations behind NAT. An optional
+  [post office](docs/md/postoffice.md) holds mail for stations until
+  they collect it (both sides sign up; "held" and "delivered" receipts,
+  a backup office, a fallback to a direct route), so a station need
+  only ever reach its office. The Network and Messages tabs show and
+  edit it all.
 - **Several Signums on one account:** each with its own state folder
   (`--state-dir`; [running](docs/md/running.md#two-signums-on-one-machine)).
 - **Chat** — a built-in keyboard-chat application for live

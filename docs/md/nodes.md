@@ -27,6 +27,7 @@ so an hf-sync peer carries them like any other file, unread.
 | labels | each label is anycast or group, and may carry a grant (see below) |
 | links | each station this one has had a contact with, per transport (Signum on HF, AX.25, rf-ip, the internet, ...): channel, the measured speed, the UTC hours contacts happened or it was heard in (the contact history and the channel chart), the day of the last contact (`ls`) and the link's reliability in percent (`q`). Only proved links: a peer folder or an address book entry alone is not listed. What the [router](routing.md) builds its map from |
 | reach (`r`) | how it is reached over the internet ([transports.md](transports.md#getting-through-nat-direct-addresses-and-relays)): `tk` its transport key (X25519, base64: what a relay checks its clients against), `a` the addresses it can be called at directly (at most 8), `ro` the address of the relay it offers (it then also holds `@RELAY`), `via` the relays it is registered with (at most 4). A part that does not check is left out, never the whole record |
+| post offices | `po`: the [post offices](postoffice.md) it names (primary, backup) and when (`pot`); `pof`: at a post office, what it offers (whom it serves, retention, quota; the service `postoffice`). Mail is redirected only when both records agree |
 | services, storage | what it offers (free text, for example `relay`, `internet`, `winlink`; a [gateway](gateways.md) adds `spacewx` and `mail`, with the labels `@SPACEWX` and `@INTERNET`, while its option is on), and free disk space to the nearest power of ten |
 
 The format is `SGNR`, format 1. It has three parts:
@@ -188,6 +189,7 @@ first time it sees one for that call; a different call key later is refused and 
 the call key.
 
 - **Mail to `N0GQ-2`** goes to that node.
+- A station run by someone else can hold a call's mail too: a [post office](postoffice.md), with both records agreeing.
 - **Mail to the bare `N0GQ`** goes to the call's **mail home**, set on any of its nodes (Network tab → Mail home,
   or `node_home`); the newest setting wins. With no home set, it goes to the nearest node by the router's estimate,
   and any node of the call takes it. A receipt signed by any node of the call counts as the call's.
@@ -250,6 +252,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 | `node_alias_trust` | `name` | accept another owner's definition refused as "claimed it first here" |
 | `node_home` | `home` (one of the call's nodes, or empty) | the call's mail home |
 | `node_callkey` | `action` (`make`, `import` with `key`, `export` and `forget` with `confirm: true`) | the call key; `export` answers with `call_key` |
+| `po_status`, `po_set`, `po_mailboxes`, `po_collect` | | [post offices](postoffice.md#settings-and-api): a mail home run by someone else |
 
 Each request is answered with `node_result` (`ok`, `error`) and then `nodes`.
 

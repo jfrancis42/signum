@@ -282,6 +282,8 @@ std::string NodeBody::json() const
 	}
 	if (has_op) j += ",\"op\":{\"c\":" + qb(op_call) + ",\"k\":" + qb(key_b64(op_key)) + ",\"s\":" + qb(sig_b64(op_sig)) + "}";
 	if (!home.empty()) j += ",\"home\":" + qb(home) + ",\"hs\":" + i64(home_t);
+	if (!po.empty()) j += ",\"po\":" + strs_json(po, true) + ",\"pot\":" + i64(po_t);   // (post offices: postoffice.md)
+	if (has_pof) j += ",\"pof\":" + pof.json();
 	return j + "}";
 }
 
@@ -365,6 +367,10 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 	home = v.str("home");
 	if (!call_ok(home)) home.clear();
 	home_t = int64_t(v.num("hs"));
+	// post offices (postoffice.md): a name that does not read is left out, never the record
+	for (const std::string &x : strs(v.get("po"))) if (call_ok(x) && po.size() < size_t(PO_MAX) && std::find(po.begin(), po.end(), x) == po.end()) po.push_back(x);
+	po_t = int64_t(v.num("pot"));
+	if (const jsonm::Value *o = v.get("pof"); o && o->kind == jsonm::Value::OBJ) has_pof = pof.from_json(*o);
 	return true;
 }
 
@@ -546,6 +552,11 @@ void Nodes::load_config()
 	home = up(v.str("home"));
 	if (!call_ok(home)) home.clear();
 	home_t = v.num("home_t");
+	po.clear();
+	for (const std::string &x : strs(v.get("post_offices"))) if (call_ok(up(x)) && po.size() < size_t(PO_MAX)) po.push_back(up(x));
+	po_t = v.num("post_offices_t");
+	po_offer = PoOffer();
+	if (const jsonm::Value *o = v.get("post_office"); o && o->kind == jsonm::Value::OBJ) po_offer.from_json(*o);
 }
 
 void Nodes::load()
@@ -606,9 +617,11 @@ std::string Nodes::config_json() const
 	for (auto &kv : controlled) { j += (f ? "" : ",") + qb(kv.first) + ":" + strs_json(kv.second, true); f = false; }
 	j += "},\"grants\":[";
 	for (size_t i = 0; i < grants.size(); i++) j += (i ? "," : "") + grants[i].json();
-	char ht[40];
+	char ht[40], pt[40];
 	std::snprintf(ht, sizeof ht, "%.0f", home_t);
-	return j + "],\"home\":" + qb(home) + ",\"home_t\":" + ht + "}";
+	std::snprintf(pt, sizeof pt, "%.0f", po_t);
+	return j + "],\"home\":" + qb(home) + ",\"home_t\":" + ht + ",\"post_offices\":" + strs_json(po, true) + ",\"post_offices_t\":" + pt +
+	       ",\"post_office\":" + po_offer.json() + "}";
 }
 
 void Nodes::save()
@@ -1049,6 +1062,13 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 		b.op_sig = ed25519::sign(ck_seed_, ck_pub_, NodeBody::op_covered(me, pub_));
 		if (!home.empty() && node_base_call(home) == b.op_call) { b.home = home; b.home_t = int64_t(home_t); }
 	}
+	// post offices (postoffice.md): the ones we name, and what we offer as one
+	if (!po.empty()) { b.po = po; b.po_t = int64_t(po_t); }
+	if (po_offer.on) {
+		b.has_pof = true;
+		b.pof = po_offer;
+		if (std::find(b.services.begin(), b.services.end(), "postoffice") == b.services.end()) b.services.push_back("postoffice");
+	}
 	if (own_reach) {
 		b.reach = own_reach();
 		// a relay is a named destination on the map: the anycast label @RELAY, beside its address
@@ -1475,6 +1495,12 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	const bool opok = b.has_op && op_proven(r);
 	j += ",\"base\":" + q(node_base_call(call)) + ",\"op_call\":" + q(b.op_call) + ",\"op_proven\":" + (opok ? "true" : "false") +
 	     ",\"op_key\":" + q(b.has_op ? key_fingerprint(b.op_key) : std::string()) + ",\"home\":" + q(b.home) + ",\"home_t\":" + i64(b.home_t);
+	// post offices (postoffice.md): the ones it names, and what it offers
+	j += ",\"po\":" + strs_json(b.po, false) + ",\"pof\":" + (b.has_pof ? b.pof.json() : std::string("null"));
+	if (!b.po.empty()) {
+		const PoView pv = post_office(call);
+		j += ",\"po_ok\":" + strs_json(pv.offices, false) + ",\"po_note\":" + q(pv.note);
+	}
 	// the record as it travels, for the expert's read-only view (the envelope and the body as signed)
 	j += ",\"raw_env\":" + q(r.env_bytes) + ",\"raw_body\":" + q(r.body_bytes) + "}";
 	return j;
@@ -1532,7 +1558,7 @@ std::string Nodes::list_json() const
 		j += (f ? "" : ",") + std::string("{\"node\":") + q(kv.first) + ",\"call\":" + q(node_base_call(kv.first)) + ",\"key\":" + q(key_from_b64(kv.second, k) ? key_fingerprint(k) : std::string()) + "}";
 		f = false;
 	}
-	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"aliases\":" + aliases_json();
+	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"post_office\":" + po_json() + ",\"aliases\":" + aliases_json();
 	return j + "}";
 }
 

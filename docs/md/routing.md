@@ -75,10 +75,13 @@ In this order:
 1. the destination is this station: delivered;
 2. a **static route** for the destination (Messages list, `bundle_route`): it always wins, the operator's
    override;
-3. the router: the first hop of the earliest expected path, never through a station already on the bundle's
+3. a [post office](postoffice.md): the destination's (both records agree), or this station's own as its smart host
+   for what it makes. The router then picks the way to the office (of two, the one it expects first); at the office
+   itself, the user's mailbox. A bundle with the fallback's *direct* flag skips this step;
+4. the router: the first hop of the earliest expected path, never through a station already on the bundle's
    path (no loops) and within its hop limit;
-4. a `"*"` static route, as a last resort;
-5. else held, with the reason, until the map changes or the bundle expires.
+5. a `"*"` static route, as a last resort;
+6. else held, with the reason, until the map changes or the bundle expires.
 
 Every station decides again with its own view when it has the bundle; the source does not fix the route.
 

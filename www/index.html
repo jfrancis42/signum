@@ -1349,6 +1349,20 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <label>Call key</label><div><span class="saved" id="ntck"></span> <button class="btn sm" id="ntckmake" title="this call will have more than one node: make the key that vouches for each of them">Make call key</button> <button class="btn sm" id="ntckimp">Import…</button> <button class="btn sm" id="ntckexp">Export…</button> <button class="btn sm danger" id="ntckdrop">Forget</button>
           <div id="ntckbox" style="display:none;margin-top:6px"><textarea id="ntcktext" rows="3" spellcheck="false" style="width:100%;box-sizing:border-box" placeholder="signum-call-key 1 / CALL / key: paste the call key from the call's first node"></textarea><div class="mgbtns" style="margin:4px 0"><button class="btn sm primary" id="ntckok">Use this key</button><button class="btn sm" id="ntckclose">Close</button><span class="saved" id="ntcknote"></span></div></div></div>
         <label for="nthome">Mail home</label><div><select id="nthome"></select> <button class="btn sm" id="nthomeset">Set</button> <span class="saved" id="nthomenote"></span></div>
+        <label for="ntpo1" title="docs/md/postoffice.md">Post office</label><div>
+          <input id="ntpo1" placeholder="primary" maxlength="16" spellcheck="false" style="width:110px;text-transform:uppercase" title="a station that holds your mail until you collect it (it must list you too)">
+          <input id="ntpo2" placeholder="backup (optional)" maxlength="16" spellcheck="false" style="width:130px;text-transform:uppercase" title="a second post office: the two copy held mail to each other">
+          <button class="btn sm" id="ntposet">Set</button> <button class="btn sm" id="ntpocollect" title="sync with the post office now (the primary, else the backup)">Collect now</button>
+          <div style="margin-top:4px"><label class="chk" style="margin-top:0;display:inline-flex" title="everything this station sends goes through its post office, which routes it"><input type="checkbox" id="ntposmart"> send all mail through it</label>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="when nothing is heard from the post office in this long and a direct route exists"><input type="checkbox" id="ntpofb"> route directly after</label> <input id="ntpofbh" type="number" min="0.1" max="720" step="1" style="width:60px" aria-label="hours"> h with no word from it</div>
+          <div class="saved" id="ntponote"></div></div>
+        <label for="ntpoon" title="docs/md/postoffice.md">Offer one</label><div>
+          <label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntpoon"> this station is a post office</label>
+          <label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntpoopen"> for anyone who names it</label>
+          <div style="margin-top:4px"><input id="ntpousers" placeholder="else for: N0AAA, N0BBB-2, @CREW" spellcheck="false" style="width:260px" title="calls, node ids and @labels it serves">
+          keep <input id="ntpodays" type="number" min="1" max="365" style="width:56px" aria-label="days"> days, <input id="ntpoquota" type="number" min="0" step="1" style="width:64px" aria-label="MB a user"> MB a user (0: no limit)
+          <button class="btn sm" id="ntpooffer">Save</button></div>
+          <div id="ntpobox"></div></div>
         <label>Grants</label><div><input id="ntglabel" placeholder="label" style="width:90px"> <input id="ntgcall" placeholder="for call" style="width:90px"> <input id="ntgdays" type="number" min="1" max="400" value="365" style="width:64px" title="days"> <label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntggroup"> group</label> <button class="btn sm" id="ntgmake" title="as the label's authority: sign a grant for that station (send it the text)">Make grant</button>
           <input id="ntgadd" placeholder="paste a grant for one of our labels" style="width:260px"> <button class="btn sm" id="ntgaddb">Add grant</button>
           <pre class="ntraw" id="ntgout" style="display:none"></pre></div>
@@ -2026,6 +2040,7 @@ function connect() {
     else if (m.type === "result") {
       if (paramReqs.get(m.id) === "_chat") { chatResult(m.id, m.ok, m.text); paramReqs.delete(m.id); }
       else if (paramReqs.get(m.id) === "_sched") { schResult(m); paramReqs.delete(m.id); }
+      else if (paramReqs.get(m.id) === "_po") { $("#ntmsg").style.color = m.ok ? "" : "#ffb3ad"; $("#ntmsg").textContent = (m.ok ? "" : "⚠ ") + m.text; paramReqs.delete(m.id); }
       else if (paramReqs.has(m.id)) { paramAnswer(paramReqs.get(m.id), m.text, m.ok); paramReqs.delete(m.id); }
       else if (m.text) addText("res", m.text.endsWith("\n") ? m.text : m.text + "\n");
     }
@@ -2264,6 +2279,7 @@ function syncMsg(m) {
   else if (m.event === "messages" || String(m.event).startsWith("msg_")) mgMsg(m.event, d);
   else if (m.event === "nodes") { sndNodes = d; nodesRender(); }
   else if (m.event === "node_result") { if (!d.ok) syncLog("⚠ " + (d.error || "the node request failed")); ntResult(d); }
+  else if (m.event === "po") { sndPo = d; poRender(); }
   else if (m.event === "node") { if (["key_changed", "refused", "revoked"].includes(d.event)) syncLog("⚠ node " + d.call + ": " + d.event + " — " + (d.detail || "")); quiet({type: "node_list"}); }
   else if (m.event === "route") { syncLog((d.event === "reachable" ? "" : "⚠ ") + "route: " + d.dst + " " + d.event.replace("_", " ") + (d.detail ? " — " + d.detail : "")); quiet({type: "route_partitions"}); }
   else if (m.event === "route_partitions") { $("#bndnet").textContent = d.note ? "Network: " + d.note : ""; }
@@ -2458,6 +2474,7 @@ function mgRecState(r) {
   if (st === "queued") return ["way", "queued: goes with the next sync with " + (r.hop || "the next hop") + eta];
   if (st === "handed") return ["way", "on its way via " + hop + eta];
   if (st === "custody") return ["way", "on its way: " + hop + " has it" + eta];
+  if (st === "mailbox") return ["way", "held at the post office " + hop + ver + ": delivered when " + r.dst + " collects it"];
   if (st === "group") return ["way", r.detail || "on its way to the group"];
   return ["way", st + (r.detail ? ": " + r.detail : "")];
 }
@@ -3316,7 +3333,7 @@ function ntResult(d) {
   $("#ntmsg").style.color = d.ok ? "" : "#ffb3ad";
   if (!d.ok) { $("#ntmsg").textContent = "⚠ " + (d.error || "refused"); if (alEdit && /^alias/.test(r.op || "")) $("#almsg").textContent = "⚠ " + (d.error || "refused"); return; }
   const said = {alias_set: "Published: the alias goes out with the next syncs.", alias_delete: "Withdrawn: every station stops using it as the withdrawal arrives.", alias_trust: "Accepted.", home: "Mail home set.",
-    labels: "Labels set: our record says so at once.", services: "Services set.", position: "Saved.", trust: "Key accepted.", grant_add: "Grant added.", controlled: "Saved."}[r.op] || "";
+    po_set: "Post office settings saved: our record says so at once.", labels: "Labels set: our record says so at once.", services: "Services set.", position: "Saved.", trust: "Key accepted.", grant_add: "Grant added.", controlled: "Saved."}[r.op] || "";
   if (r.op === "grant") { $("#ntgout").style.display = ""; $("#ntgout").textContent = d.grant || ""; $("#ntmsg").textContent = "The grant: send this text to its holder (it adds it under Grants)."; return; }
   if (r.op === "callkey") {
     if (r.action === "export") { $("#ntckbox").style.display = ""; $("#ntcktext").value = d.call_key || ""; $("#ntcknote").textContent = "A SECRET: copy it to the call's other node by a safe path (not over the air), then Close."; $("#ntckok").style.display = "none"; return; }
@@ -3409,7 +3426,41 @@ $("#alsave").onclick = () => {
   ntReq({type: "node_alias_set", name, members: alEdit.members, desc: $("#aldesc").value.trim()});
 };
 $("#aldel").onclick = () => { if (alEdit && confirm("Withdraw @" + alEdit.name + "? Every station stops using it as the withdrawal reaches it; the name is free again after its validity runs out.")) ntReq({type: "node_alias_delete", name: alEdit.name}); };
-const netReq = () => { quiet({type: "node_list"}); };
+const netReq = () => { quiet({type: "node_list"}); quiet({type: "po_status"}); };
+// ---------------------------------------------------------------- post offices (docs/md/postoffice.md)
+let sndPo = {};
+function poRender() {
+  const d = sndPo, n = d.node || {}, m = d.mail || {}, o = n.offer || {};
+  const act = document.activeElement;
+  if (![$("#ntpo1"), $("#ntpo2")].includes(act)) { $("#ntpo1").value = (n.named || [])[0] || ""; $("#ntpo2").value = (n.named || [])[1] || ""; }
+  if (act !== $("#ntposmart")) $("#ntposmart").checked = m.smarthost !== false;
+  if (act !== $("#ntpofb")) $("#ntpofb").checked = m.fallback !== false;
+  if (act !== $("#ntpofbh")) $("#ntpofbh").value = m.fallback_h || 24;
+  const named = n.named || [], ok = n.offices || [];
+  const held = (m.held_for_me || []).map(h => `${esc(h.po)} holds ${h.n} for you (${fmtB(h.bytes)}${h.n ? ", the oldest since " + ndDate(h.oldest) : ""}) as of the last sync`);
+  const via = (m.via || []).length ? `${m.via.length} sent item(s) on their way through a post office` : "";
+  $("#ntponote").textContent = !named.length ? "none: mail comes to this station by whatever route exists" :
+    (ok.length ? "in use: " + ok.join(", ") : "not in use yet") + (n.note ? " · " + n.note : "") + (held.length ? " · " + held.join(" · ") : "") + (via ? " · " + via : "");
+  $("#ntpocollect").disabled = !named.length;
+  if (![$("#ntpoon"), $("#ntpoopen"), $("#ntpousers"), $("#ntpodays"), $("#ntpoquota")].includes(act)) {
+    $("#ntpoon").checked = !!o.on; $("#ntpoopen").checked = !!o.open; $("#ntpousers").value = (o.users || []).join(", ");
+    $("#ntpodays").value = o.days || 30; $("#ntpoquota").value = o.quota != null ? Math.round(o.quota / 1e6) : 10;
+  }
+  const users = n.users || [], boxes = m.mailboxes || [];
+  if (!o.on && !boxes.length) { $("#ntpobox").innerHTML = ""; return; }
+  const all = [...new Set(users.concat(boxes.map(b => b.user)))].sort();
+  $("#ntpobox").innerHTML = `<div class="schh" style="margin-top:8px">Mailboxes <span class="saved">${users.length} user(s) name this station and are served</span></div>` +
+    (all.length ? `<div class="schtwrap"><table class="scht nttab"><thead><tr><th>user</th><th>held</th><th>bytes</th><th>oldest</th><th>copies</th></tr></thead><tbody>` +
+      all.map(u => { const b = boxes.find(x => x.user === u) || {n: 0, bytes: 0, items: []}, rep = (b.items || []).filter(i => i.replica).length;
+        return `<tr title="${esc((b.items || []).map(i => i.src + " " + i.type + " " + i.size + " B: " + i.detail).join("\n"))}"><td>${esc(u)}${users.includes(u) ? "" : ' <span class="ntmem">(no longer served)</span>'}</td><td>${b.n}</td><td>${fmtB(b.bytes)}</td><td>${b.n ? ndDate(b.oldest) : "—"}</td><td>${rep ? rep + " from the other post office" : "—"}</td></tr>`; }).join("") +
+      `</tbody></table></div>` : `<div class="mgempty">No user has named this station yet (a user names it under Post office on its own Network tab).</div>`);
+}
+const poReq = o => { paramReqs.set(nextId, "_quiet"); send(o); };
+$("#ntposet").onclick = () => poReq({type: "po_set", offices: [$("#ntpo1").value, $("#ntpo2").value].map(x => x.trim().toUpperCase()).filter(Boolean),
+  smarthost: $("#ntposmart").checked, fallback: $("#ntpofb").checked, fallback_h: +$("#ntpofbh").value || 24});
+$("#ntpocollect").onclick = () => { paramReqs.set(nextId, "_po"); send({type: "po_collect"}); };
+$("#ntpooffer").onclick = () => poReq({type: "po_set", offer: {on: $("#ntpoon").checked, open: $("#ntpoopen").checked,
+  users: $("#ntpousers").value.split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean), days: +$("#ntpodays").value || 30, quota_mb: +$("#ntpoquota").value || 0}});
 $("#ksign").onchange = () => schReq({type: "keys_sign", on: $("#ksign").checked});
 
 // ---------------------------------------------------------------- about, login (--ws-auth)

@@ -82,6 +82,31 @@ struct NodeLink {
 	double q = -1;                             // reliability 0..1 (calls that connected x syncs that ended); -1 = not known
 };
 
+// Post offices (docs/md/postoffice.md): a node that holds mail for other stations until they collect it. What it
+// offers, in its record ("pof"): whom it serves (anyone, or listed calls, node ids and @labels), how long it keeps
+// what is not collected, and how much it holds per user. A user names one or two post offices in its own record
+// ("po", primary first). Both sides must say so (the user names the office AND the office serves the user) before
+// any mail is redirected: a stranger cannot pull a station's mail to a node it runs, and an office cannot claim users.
+constexpr size_t PO_MAX_USERS = 200;           // calls, node ids and @labels an office lists
+constexpr int PO_MAX = 2;                      // a user's post offices: a primary and a backup
+struct PoOffer {
+	bool on = false;
+	bool open = false;                         // serves anyone who names it (else only `users`)
+	std::vector<std::string> users;            // CALL, CALL-2 or @LABEL
+	int days = 30;                             // retention: what is not collected in this long is deleted, the sender told
+	int64_t quota = 10 * 1000 * 1000;          // bytes held per user (0: no limit)
+	std::string json() const;                  // {"d":30,"q":10000000,"o":1,"u":[...]} (in the record and the config)
+	bool from_json(const jsonm::Value &v);
+};
+// What a destination's post offices are, as this station sees the map.
+struct PoView {
+	std::string user;                          // the destination as asked (a node id, or a bare call)
+	std::vector<std::string> named;            // what the user's record names (primary first)
+	std::vector<std::string> offices;          // those that serve it too (both sides): where its mail goes
+	int days = 30;                             // the first office's retention
+	std::string note;                          // why a named office is not used
+};
+
 // What a node says about itself. Its bytes are signed (through their hash in the envelope), so the bytes as received
 // are kept and passed on unchanged; this struct is what this station reads from them.
 struct NodeBody {
@@ -112,6 +137,12 @@ struct NodeBody {
 	ed25519::Sig op_sig{};
 	std::string home;
 	int64_t home_t = 0;
+	// Post offices (docs/md/postoffice.md): the ones this node names ("po", primary first, with when it was set:
+	// "pot"), and, at an office, what it offers ("pof")
+	std::vector<std::string> po;
+	int64_t po_t = 0;
+	bool has_pof = false;
+	PoOffer pof;
 
 	std::string json() const;
 	bool from_json(const std::string &bytes, std::string &err);
@@ -321,6 +352,18 @@ public:
 	std::string set_home(const std::string &node);   // "" = no mail home
 	std::string save_config();                 // config.json as it is now ("" = written)
 
+	// ---- post offices (docs/md/postoffice.md; postoffice.cpp)
+	std::vector<std::string> po;               // the post offices this station names (primary, backup), and when set
+	double po_t = 0;
+	PoOffer po_offer;                          // what this station offers as a post office (off by default)
+	std::string set_post_offices(const std::vector<std::string> &offices);   // [] = none
+	std::string set_po_offer(const PoOffer &o);
+	// A destination's post offices: those its record names that serve it too (both signed). Empty offices: its mail
+	// is not redirected. A bare call with several nodes: the setting of its mail home (else the newest of its nodes').
+	PoView post_office(const std::string &dst) const;
+	std::vector<std::string> po_users() const;   // (at an office) the stations that name it and that it serves
+	std::string po_json() const;               // this station's side: what it names, what it offers, its users
+
 	// ---- aliases (docs/md/nodes.md "Aliases")
 	double alias_valid_s = 30 * 86400;         // an alias's validity, renewed every alias_renew_s while its node runs
 	double alias_renew_s = 10 * 86400;
@@ -415,6 +458,8 @@ private:
 	bool alias_valid(const std::string &name) const;
 	void expand_into(const std::string &name, std::vector<std::string> &stack, AliasExpansion &x) const;
 	void op_check(const NodeRecord &r, const std::string &peer);   // pin a call key on first use, tell a mismatch once
+	// postoffice.cpp
+	bool po_serves(const PoOffer &o, const std::string &user, const NodeBody *ub) const;
 	std::string my_operator() const;
 };
 

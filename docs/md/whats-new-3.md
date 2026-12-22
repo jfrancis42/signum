@@ -49,7 +49,9 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
 **More than one kind of link** ([Transports](transports.md))
 : Besides Signum's own HF modes: TCP over the internet (always encrypted) or an amateur IP mesh, AX.25 packet
   through Dire Wolf, and VARA FM / VARA HF modems (tested with XARA, an open-source modem that speaks VARA's
-  protocol; only XARA has been tested, not VARA itself: VARA runs only on Windows and no Windows machine was available to test with; it speaks the same host protocol and is believed to work fine). Relays get stations behind NAT onto the internet. The internet is a way to bring a new station up to
+  protocol). Only XARA has been tested, not VARA
+  itself: VARA runs only on Windows and no Windows machine was available to test with. Since XARA speaks the same
+  host protocol, VARA is believed to work fine. Relays get stations behind NAT onto the internet. The internet is a way to bring a new station up to
   date quickly, never the only thing joining two parts of the network.
 
 **Scheduler, soundings and ALE** ([Scheduler](schedule.md), [Soundings](sounding.md), [ALE](ale.md))

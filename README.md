@@ -245,9 +245,10 @@ radio](docs/md/radio-other.md).
   AX.25 packet through Dire Wolf, and a VARA HF or VARA FM modem
   (tested with the open-source XARA); Signum picks the transport
   ([transports](docs/md/transports.md)).
-- **A store-and-forward network (alpha, coming in 3.0.0)** built on
+- **A store-and-forward network (alpha, new in 3.0.0-pre1)** built on
   sync: [messages and mail](docs/md/bundles.md) to a call sign, an
-  internet address or an `@alias` (expanded at the sender, members as
+  internet address (internet mail is incomplete, untested and still in
+  development) or an `@alias` (expanded at the sender, members as
   blind copies), [forms](docs/md/forms.md) whose short answers travel
   back to HQ and show on the map, priority classes (routing and
   emergency traffic first), airtime limits per transfer, and receipts

@@ -20,7 +20,8 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
 
 **Messages and mail** ([GUI: Messages tab](gui.md#messages-tab), [Bundles](bundles.md))
 : Short messages and full RFC 5322 mail with attachments, to a call sign, an `@ALIAS` (a distribution list) or an
-  internet address through a mail gateway. The Messages tab works like a mail client: Inbox, Sent, Archive and
+  internet address through a mail gateway (internet mail is **incomplete, untested and still in development**:
+  see below). The Messages tab works like a mail client: Inbox, Sent, Archive and
   Trash, attachments to view or save, receipts ("on the way", "delivered", "expired").
 
 **Post offices** ([Post offices](postoffice.md))
@@ -64,7 +65,8 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
 
 **Gateways** ([Gateways](gateways.md))
 : A station with internet can act as a gateway: internet mail in and out, and live space-weather data spread
-  through the network for propagation work.
+  through the network for propagation work. **The mail gateway is incomplete and untested: consider it still in
+  development**, not something to rely on yet.
 
 **Training mode** ([Training](training.md))
 : A whole practice network over the internet, or on one computer, with no radio and no licence needed: every
@@ -112,7 +114,9 @@ history for each version).
   come and go.
 - **Dire Wolf packet** and **VARA** with real radios; VARA itself (closed source) has not been tried, only XARA.
 - **ALE calls and probes on the air**, and channel charts built from real propagation.
-- **Gateways** with real mail servers, and relays across real NAT routers.
+- **Internet mail (the mail gateway) is incomplete and untested** with real mail servers in either direction:
+  treat it as still in development. Mail between Signum stations does not depend on it.
+- Relays across real NAT routers.
 - Training mode with a real class.
 - Large networks: the end-to-end tests use a handful of stations.
 

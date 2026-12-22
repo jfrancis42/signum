@@ -139,7 +139,7 @@ network features only between stations on one computer, not across a real networ
   supersedes the older one in every queue, no receipts. Stations tick **receive space weather** on the
   Soundings tab, see it on one line there, and get the event `spacewx`; WebSocket `spacewx_get`,
   `spacewx_subscribe`.
-- **Mail gateway ([gateways.md](gateways.md#mail---gw-mail-file)).** `--gw-mail FILE`: mail to an internet
+- **Mail gateway ([gateways.md](gateways.md#mail---gw-mail-file); in development: incomplete and untested).** `--gw-mail FILE`: mail to an internet
   address goes as a bundle to `@INTERNET` (the nearest gateway), which sends it through its smarthost (SMTP,
   STARTTLS, login from a file) as `CALL@domain`; the receipt says the internet took it, a later failure comes
   back as a bounce. Mail for `CALL@domain` in the gateway's Maildir comes back over the air as text (attachments

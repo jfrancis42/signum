@@ -8,7 +8,7 @@ built, each off until its option is given:
 | Option | Label | What it does |
 |---|---|---|
 | `--gw-spacewx on\|URL` | `@SPACEWX` (group) | fetches NOAA SWPC space weather and sends a small signed bulletin to every station that subscribes |
-| `--gw-mail FILE` | `@INTERNET` (anycast) | sends stations' mail to the internet by SMTP, and brings mail for `CALL@domain` back over the air |
+| `--gw-mail FILE` | `@INTERNET` (anycast) | **in development: incomplete and untested.** Sends stations' mail to the internet by SMTP, and brings mail for `CALL@domain` back over the air |
 
 Both appear in the gateway's node record (services `spacewx`, `mail`). The labels are not written to the
 station's label settings, so turning the option off removes them.
@@ -58,6 +58,9 @@ The [scheduler](schedule.md) does not use the bulletin yet. Signum has no propag
 weather; the bulletin is there for the operator and for scripts (the API and the event).
 
 ## Mail (`--gw-mail FILE`)
+
+**Still in development: the mail gateway is incomplete and untested** (no real mail server has been used in
+either direction yet). Do not rely on it for real traffic. Mail between Signum stations does not use it.
 
 **Sending.**
 - The Messages API's `mail_send` takes `to`, `cc`, `bcc`, `subject` and `body`.

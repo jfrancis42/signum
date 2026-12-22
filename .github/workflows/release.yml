@@ -1,5 +1,9 @@
 # Release: on a tag vX.Y.Z, build Signum for amd64 and arm64, install each package on the
 # distributions it is meant for, then attach the files to the GitHub release of that tag.
+# Two packages (docs/md/install.md "Two packages"), both built with nothing signed or encrypted on the air
+# (the configure default; internet links are always encrypted): `signum`, the full suite, and `signum-modem`,
+# the modem with chat and file sync only (./configure --disable-network). Both install /usr/bin/signum, so
+# each conflicts with and replaces the other.
 # Built on Ubuntu 22.04 (glibc 2.35) with g++ 12, so the packages run on it and everything newer:
 # Debian 12+, Raspberry Pi OS (64-bit, bookworm)+, Ubuntu 22.04+, Mint 21+.
 name: release
@@ -32,8 +36,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: The tag matches VERSION
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
-      - name: Build and package
-        run: dist/package.sh CXX=g++-12
+      - name: Build and package (the full suite, then the modem only)
+        run: |
+          dist/package.sh --variant=full CXX=g++-12
+          dist/package.sh --variant=modem CXX=g++-12
       - uses: actions/upload-artifact@v4
         with:
           name: signum-${{ matrix.arch }}
@@ -48,6 +54,7 @@ jobs:
       matrix:
         arch: [amd64, arm64]
         image: ['debian:bookworm', 'debian:trixie', 'ubuntu:22.04', 'ubuntu:24.04', 'fedora:latest']
+        pkg: [signum, signum-modem]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     container: ${{ matrix.image }}
     steps:
@@ -58,31 +65,41 @@ jobs:
         if: ${{ !startsWith(matrix.image, 'fedora') }}
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y ./signum_*.deb
-          signum --version | head -1
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./${{ matrix.pkg }}_*.deb
+          signum --version | head -2
           getcap /usr/bin/signum | grep -q cap_sys_nice
           test -f /usr/share/signum/www/index.html
           test -f /usr/lib/systemd/system/signum-panel.service
           grep -qx 'PANEL_OPTS=""' /etc/default/signum-panel
           id signum-panel
           /usr/share/signum/tui/signum-panel --help >/dev/null
+          if [ "${{ matrix.pkg }}" = signum-modem ]; then signum --version | grep -q 'modem only'; else ! signum --version | grep -q 'modem only'; fi
+          signum --version | grep -q 'nothing signed or encrypted'
+      - name: The other package replaces this one
+        if: ${{ !startsWith(matrix.image, 'fedora') }}
+        run: |
+          other=$([ "${{ matrix.pkg }}" = signum ] && echo signum-modem || echo signum)
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./${other}_*.deb
+          dpkg -s "$other" | grep -q '^Status: install ok installed'
+          ! dpkg -s "${{ matrix.pkg }}" 2>/dev/null | grep -q '^Status: install ok installed'
+          test -x /usr/bin/signum
       - name: Install the tarball
         if: ${{ startsWith(matrix.image, 'fedora') }}
         run: |
           dnf install -y alsa-lib libcap opus tar gzip
-          tar xzf signum-*.tar.gz
-          ./signum-*/install.sh
-          signum --version | head -1
+          tar xzf ${{ matrix.pkg }}-[0-9]*.tar.gz
+          ./${{ matrix.pkg }}-[0-9]*/install.sh
+          signum --version | head -2
           getcap /usr/local/bin/signum | grep -q cap_sys_nice
           test -f /usr/local/share/signum/www/index.html
-          ./signum-*/install.sh --uninstall
+          ./${{ matrix.pkg }}-[0-9]*/install.sh --uninstall
 
   release:
     needs: install-test
     runs-on: ubuntu-24.04
-    # Signed software updates (docs/md/updates.md): only when the owner has put the release key in the repository's
-    # secrets (not recommended: sign offline and upload the .sgu by hand). Without the secret every step below that
-    # uses it is skipped and the release is exactly as before.
+    # Signed software updates (docs/md/updates.md): TURNED OFF (2026-12-22, the owner: software updates over the
+    # mesh are disabled in every build). The steps are kept but never run (`if: false`); to bring them back, build
+    # with make UPDATES=yes and restore the conditions `env.SIGNUM_RELEASE_KEY != ''`.
     env:
       SIGNUM_RELEASE_KEY: ${{ secrets.SIGNUM_RELEASE_KEY }}
     steps:
@@ -105,17 +122,17 @@ jobs:
               $(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
           gh release upload "$GITHUB_REF_NAME" files/* --clobber
       - uses: actions/checkout@v4
-        if: env.SIGNUM_RELEASE_KEY != ''
+        if: false   # software updates are turned off (above); was: env.SIGNUM_RELEASE_KEY != ''
         with:
           path: src
       - name: Sign the release for network updates
-        if: env.SIGNUM_RELEASE_KEY != ''
+        if: false   # software updates are turned off (above); was: env.SIGNUM_RELEASE_KEY != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ make libssl-dev
-          make -C src build/signum-release-sign
+          make -C src release-tools
           umask 077
           printf '%s\n' "$SIGNUM_RELEASE_KEY" > "$RUNNER_TEMP/release.key"
           v=${GITHUB_REF_NAME#v}

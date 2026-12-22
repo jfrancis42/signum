@@ -660,6 +660,9 @@ static int training_setup(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+	// Line-buffered stdout before ANY output: setvbuf after a printf is not honoured, and a fully buffered log (to a
+	// file, a pipe, the journal) arrives minutes late (the [state] line printed first did exactly that)
+	std::setvbuf(stdout, nullptr, _IOLBF, 0);
 	for (int i = 1; i < argc; i++)   // the environment knobs (src/knobs.hpp, docs/md/development.md), then exit
 		if (!std::strcmp(argv[i], "--list-knobs")) { signum::knobs::list(stdout); return 0; }
 	if (const int rc = training_setup(argc, argv)) return rc;   // (before anything reads a path: training.hpp)
@@ -949,7 +952,6 @@ int main(int argc, char **argv)
 	cfg.allow_p3 = mylevel >= 3;
 	cfg.p1_only = mylevel == 1;
 	cfg.allow_gqtor = mylevel == 4;
-	std::setvbuf(stdout, nullptr, _IOLBF, 0);
 	std::printf("signum %s: %s, %s\n", SIGNUM_VERSION, cfg.mycall.c_str(), fifo ? "FIFO link" : alsa.c_str());
 
 	// ---- timing calibration (ALSA only: the FIFO link has no audio round trip) ----

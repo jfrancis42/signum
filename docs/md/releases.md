@@ -322,6 +322,10 @@ network features only between stations on one computer, not across a real networ
 
 ### Fixed
 
+- **Signum's log arrived late** (to a file, a pipe or the journal): a line printed at start (the state folder,
+  new in this release) came before stdout was set to line buffering, which made the setting ineffective, so log
+  lines waited in a buffer. Line buffering is now set before any output.
+
 - **P3: a link stuck for good with both ends decoding cleanly (two Signums, a scheduled sync).** A station that
   asked for a higher level (S) and then ended the link with QRT on the very next packet kept that request
   pending into its next link. There, after the caller's first burst was answered T, the first good packet was

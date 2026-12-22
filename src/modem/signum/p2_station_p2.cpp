@@ -388,7 +388,24 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			rx_fails_ = 0; rx_t_state_ = true;
 			p3_rx_level_--;
 			log("P3: asking for a lower level, now expecting " + std::to_string(p3_rx_level_) + (p3_rx_level_ + 1 > p3_cap_ && rx_fails_ == 0 ? " (computer back-off)" : ""));
-		} else cs = rx_t_state_ ? p2arq::CS_T : last_ack_cs_;   // repeat request (T while in the T state)
+		} else {
+			cs = rx_t_state_ ? p2arq::CS_T : last_ack_cs_;   // repeat request (T while in the T state)
+			// Fix 293: fix 170 (P2) in P3. A packet we hold, repeated while we answer it with the same plain
+			// letter: if that letter is not the one the sender takes as the acknowledgement, neither side ever
+			// moves and nobody counts a failure (loopback 2026-12-22: our stale P, read by the sender as "one
+			// level lower" and then as a repeat request, ~350 cycles). After kRepeatProbe such repeats we answer
+			// with the other letter, and keep it: it acknowledges the packet we hold to a sender that waits for
+			// it; to a sender that only missed our answers it costs up to kRepeatProbe more repeats (then the
+			// letter flips back). P3_REP_PROBE_OLD=1: not done.
+			static const bool probe_old = SIGNUM_KNOB("P3_REP_PROBE_OLD") != nullptr;
+			if (!probe_old && ok && !new_info && (cs == p2arq::CS_P || cs == p2arq::CS_Q) && ++rep_same_ >= kRepeatProbe) {
+				rep_same_ = 0;
+				cs = cs == p2arq::CS_P ? p2arq::CS_Q : p2arq::CS_P;
+				ack_phase_ = cs == p2arq::CS_Q ? 1 : 0;
+				log(std::string("P3: the same packet again: answered ") + p2arq::kCsName[cs] + " (fix 293)");
+			}
+		}
+		if (new_info || cs == p2arq::CS_T) rep_same_ = 0;
 		if (cs != p2arq::CS_T) last_ack_cs_ = cs;
 		send_cs(cs, at);
 		schedule_p3_rx(next, ok);

@@ -4161,6 +4161,16 @@ private:
 	int p3_backoff_ = 1;                             // P3 S: request after kP3SpeedUp x this many good packets (fix 65)
 	int rx_good_ = 0, rx_up_fails_ = 0;
 	bool rx_up_pending_ = false;
+	// Fix 293: our receiver's speed-change episode (S pending, T state) belongs to the turn it was asked in. A
+	// QRT break-in right after our S left rx_up_pending_ set into the next link, whose first packet (after the
+	// A2 answered T) was then answered with the letter from before that S: P, which the sender reads as "one
+	// level lower" (fix 48). Cleared at the link's end and wherever a receiving turn starts.
+	void rx_episode_clear() { rx_up_pending_ = false; rx_up_fails_ = 0; rx_t_state_ = false; rx_good_ = 0; rep_same_ = 0; }
+	// Fix 293: the sender's repeat requests in a row (letters read, none an acknowledgement). Every letter read
+	// cleared misses_, so a sender and a receiver that disagree about the acknowledgement letter, both decoding
+	// cleanly, repeated one packet for good (the ALSA loopback, 2026-12-22: 8 minutes, ~350 cycles, no timeout).
+	// Past MAXErr (timeout_cycles) of them the link ends.
+	int tx_rep_run_ = 0;
 	int rx_up_from_ = 1;                            // the receive level to fall back to when a speed-up is not taken (fix 81)
 	int rx_up_cs_ = p2arq::CS_S;                     // the level request pending (S, or our T/S answer to a break-in: fix 46)
 	int rx_pre_s_ = p2arq::CS_P;                         // receiver: we sent T and have had no good packet since

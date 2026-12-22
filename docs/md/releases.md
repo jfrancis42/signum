@@ -295,6 +295,20 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   (`<class>-<12 hex>.sgb`), and no custody notes: the next hop deleting the handed file is the custody. One form
   report to a neighbour, end to end: 1,010 bytes over 3 syncs, was 2,924 over 4. Stations from before this read
   format 2 as a bad bundle (moved to `bad/`, no crash): upgrade every station.
+### Fixed
+
+- **P3: a link stuck for good with both ends decoding cleanly (two Signums, a scheduled sync).** A station that
+  asked for a higher level (S) and then ended the link with QRT on the very next packet kept that request
+  pending into its next link. There, after the caller's first burst was answered T, the first good packet was
+  answered with the letter from before the old S (P) instead of Q; the sender read P as "one level lower",
+  sent the same text at SL4, and every copy was decoded, recognised as a repeat and answered P again, which the
+  sender read as a repeat request. No side counted a failure, so nothing timed out (ALSA loopback, a perfect
+  channel: 8 minutes, ~350 cycles, until the operator aborted). Three changes: a receiver's speed-change state
+  (S pending, T state) is cleared when a link ends and when a receiving turn starts; a P3 receiver that keeps
+  getting a packet it already holds answers it with the other letter after 4 repeats (as P2 has done since
+  fix 170), which acknowledges it to a sender that waits for that letter; and a sender that reads MAXErr
+  repeat requests in a row with nothing acknowledged ends the link ("timeout"), as it already did when it read
+  nothing at all.
 
 ## 2.10.0 (2026-12-20)
 

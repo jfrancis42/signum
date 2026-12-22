@@ -118,6 +118,15 @@ void P2Station::take_setup_a2(int64_t a2)
 	p3_a2_rx_t_ = true;                             // fix 258: that Q plain (no R or S on the first packet)
 	last_rx_counter_ = -1;
 	rx_fails_ = 0; good_run_ = 0;
+	// Fix 293: our receiver starts afresh. A speed-up (S) we asked in an earlier turn or link and never saw
+	// answered (we broke in, e.g. with QRT, on the packet after it) answered this turn's first packet with
+	// the letter from before that S (P) instead of Q; the sender read P as "one level lower" and every P
+	// after it as a repeat request (loopback 2026-12-22, a sync: 8 minutes, nothing moved).
+	// P3_RX_EPISODE_OLD=1: the state kept as before.
+	if (!SIGNUM_KNOB("P3_RX_EPISODE_OLD")) {
+		if (rx_up_pending_ || rx_t_state_) log("P3: receiving: a speed change pending from before dropped (fix 293)");
+		rx_episode_clear();
+	}
 	schedule(a2 + cyc + samples(kP3Launch), EV_P3_LAUNCH, a2 + cyc, 2000);
 	schedule(a2 + cyc + samples(0.88), EV_PACKET, a2 + cyc);
 	log("P3: receiving");
@@ -500,6 +509,7 @@ void P2Station::new_send_turn()
 	mq3_clear();
 	p3_up_fails_ = -1; p3_t_run_ = 0; r_pending_ = false; r_run_ = 0; long_cs_off_ = -1; long_cand_n_ = 0; long_rate_ = 0; p3_ans_cs_ = -1;
 	p3_guess_rep_ = -1;                             // fix 276
+	tx_rep_run_ = 0;                                // fix 293
 	must_break_in_ = false;                         // an "over" heard before this turn is spent (fix 50)
 	bk_req_ = false;                                // decision a: our break-in key is spent once we send
 	// Fix 146: our P2 receiver's speed-up / long request ends with our receiving turn. Left
@@ -770,6 +780,7 @@ void P2Station::on_p3(int64_t ref, int step)
 				state_ = ST_IRS;
 				ack_phase_ = 1; last_ack_cs_ = p2arq::CS_Q;   // Q given: the next new packet P
 				last_rx_counter_ = 3; rx_fails_ = 0; good_run_ = 0; rx_t_state_ = false;
+				if (!SIGNUM_KNOB("P3_RX_EPISODE_OLD")) rx_episode_clear();   // fix 293
 				schedule(s0 + cyc + samples(kP3Launch), EV_P3_LAUNCH, s0 + cyc, 2000);
 				schedule(s0 + cyc + samples(0.88), EV_PACKET, s0 + cyc);
 				return;

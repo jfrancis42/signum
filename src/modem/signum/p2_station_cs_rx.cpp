@@ -577,6 +577,16 @@ void P2Station::on_reply(int64_t ref, int arg)
 		return;
 	}
 	misses_ = 0;
+	// Fix 293: a letter read resets misses_, so a receiver that answers every copy with a repeat request
+	// (both ends decoding cleanly but disagreeing about the acknowledgement letter) kept us repeating for
+	// good. Repeat requests in a row count as MAXErr does: past timeout_cycles of them the link ends.
+	// P3_TX_REP_OLD=1: not counted, as before.
+	static const bool tx_rep_old = SIGNUM_KNOB("P3_TX_REP_OLD") != nullptr;
+	auto repeat_limit = [&]() {
+		if (tx_rep_old || ++tx_rep_run_ <= cfg_.timeout_cycles) return false;
+		disconnect("timeout: " + std::to_string(tx_rep_run_) + " repeat requests in a row, nothing acknowledged (fix 293)");
+		return true;
+	};
 	// The reference unit as receiver follows the same rules for T, S and the
 	// acknowledgements in P2 and P3; so do these.
 	int &lv = p3_ ? p3_level_ : level_;
@@ -616,6 +626,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 				return;
 			}
 			if (p3_ans_rep_ == 1) log(std::string("P3: ") + p2arq::kCsName[cs] + " after the answer " + p2arq::kCsName[ans] + ": a repeat request, level " + std::to_string(lv) + " kept (fix 48/267)");
+			if (repeat_limit()) return;
 			transmit_pending(); return;
 		}
 		p3_ans_cs_ = -1; p3_ans_rep_ = 0;
@@ -638,6 +649,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 		// Dropping on every T ran ahead of it and the link never recovered.
 		p3_up_fails_ = -1; p3_clean_run_ = 0;
 		expect_ack_ = 0; last_rx_cs_ = p2arq::CS_T;  // the next acknowledgement is P
+		if (repeat_limit()) return;                  // fix 293
 		if (lv > 1 && (p3_t_run_ == 0 || p3_t_run_ >= kP3TDown) && !(p3_ && p3_test_skew_step())) {
 			lv--; level_changed();
 			hdr_restart();               // the sender's header toggle restarts (0xAA state)
@@ -663,6 +675,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 	                                                        : (cs == p2arq::CS_P ? 0 : 1) == expect_ack_);
 	if (!ack) {                                    // repeat request
 		p3_clean_run_ = 0;                          // fix 217
+		if (repeat_limit()) return;                 // fix 293
 		led_ir_ = 2; led_te_ = 0; pk_count(2);      // front panel: asked to repeat (only the red shows)
 		far_set(FAR_REPEAT);
 		expect_ack_ = cs == p2arq::CS_P ? 1 : 0; last_rx_cs_ = cs;
@@ -717,6 +730,7 @@ void P2Station::on_reply(int64_t ref, int arg)
 	}
 	p3_t_run_ = 0;
 	p3_up_fails_ = -1;
+	tx_rep_run_ = 0;                                 // fix 293: acknowledged
 	p3_guess_rep_ = -1;                              // fix 276: the guessed level acknowledged
 	p3_clean_run_++;                                 // fix 217
 	led_good_role_ = 1;                            // front panel: an acknowledgement as sender (ends CHO)

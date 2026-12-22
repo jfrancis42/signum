@@ -579,6 +579,16 @@ edited as JSON. It works with no internet: everything comes from the records tha
 - **This station**: our **labels** (`HQ, ALL-NM (group)`), **services**, whether our record carries the
   **position**, the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
   home** for a call with several nodes, and **grants** (make one as a label's authority; add one we were given).
+- **This station → Post office** ([post offices](postoffice.md)): the primary and an optional backup office,
+  **send all mail through it** (the smart host), **route directly after N h with no word from it** (the fallback),
+  **Set**, and **Collect now** (a sync with the office). The line under it says whether the office is in use (both
+  records agree) or why not, and what each office said waits there for us at the last sync.
+- **This station → Offer one**: make this station a post office: for anyone who names it or for listed calls,
+  node ids and `@labels`, the retention in days and the quota in MB a user; **Save**. While it is on, a
+  **Mailboxes** table lists every user served: messages held, bytes, the oldest, and copies from the other office
+  (hover a row for each message).
+- In the Messages tab, a message held at the recipient's post office shows *held at the post office HQ-1:
+  delivered when N0XYZ collects it*.
 - A warning line, with the tab's badge counting it, lists what waits for a person: a changed node key
   (**Accept this key**), a node under another call key (**Accept this call key**), an alias defined by someone
   other than the owner pinned here (**Accept**).

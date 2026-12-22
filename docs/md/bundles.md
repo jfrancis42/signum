@@ -50,6 +50,7 @@ Every bundle has a status, here and at every station it passes:
 | `held` | no route to the destination yet: it waits (until it expires) and goes as soon as a route exists |
 | `handed` | the sync carried it to the next hop; waiting for that station to take custody |
 | `custody` | the next hop has stored it. A station passing it on deletes its copy here; the source keeps its copy until the receipt |
+| `mailbox` | (at the source) the destination's [post office](postoffice.md) holds it: "held at HQ-1"; delivered when the destination collects it, or "undeliverable: not collected" after the office's retention |
 | `delivered` | the destination's receipt came back (with the time it arrived there) |
 | `received` | at the destination: a chunk is here, the others are still on the way |
 | `expired` | its lifetime ended first: every copy is deleted, and the source says "expired, not delivered" |
@@ -79,7 +80,7 @@ format it came in. Both carry the same fields:
 | `name`, `key`, `nonce` | a file's name; the supersede key; 8 random hex digits |
 | `chunk`, `whole` | `[index, count]`; with more than one chunk, the whole file's `hash` and `size` |
 | `sig` | the source's signature by its node key ([below](#signatures)); empty in a bundle from an older station and in a `wx` bulletin (signed inside its payload) |
-| others | `inet` (the sender allowed the internet), `grp` and `gid` (a group's copy), `net` (a [training network](training.md); signed), and keys from newer stations, kept and passed on |
+| others | `inet` (the sender allowed the internet), `grp` and `gid` (a group's copy), `net` (a [training network](training.md); signed), `po` ([post offices](postoffice.md#on-the-wire): 1 direct, 2 a copy between two offices; not signed), and keys from newer stations, kept and passed on |
 
 **Format 2, byte by byte.** Numbers are big-endian; a *varint* is 7 bits per byte, low first, the top bit set on
 every byte but the last; a *string* is one length byte, then the bytes.
@@ -99,7 +100,7 @@ every byte but the last; a *string* is one length byte, then the bytes.
 | 1, strings | the number of destinations (1), each a string |
 | 1, strings | the path: the number of stations, plus 128 when the first is the source (then it is not written again), then each a string |
 | varint | the chunk count (1: a whole file). More than 1: the chunk's index (varint), the whole file's size (varint) and hash (16 bytes) |
-| tags | to the header's end, each a varint tag, a varint length and the value: 1 name, 2 supersede key, 3 signature (65 bytes: the scheme, 1 = Ed25519, then the 64-byte signature; 67 with the tag and length), 4 another key (a string with its name, then its JSON value), 5 `inet` (no value), 6 `grp` (the label), 7 `gid` (16 bytes), 8 `net` (a [training network](training.md)'s name: signed; a station takes in only its own network's bundles, a real one only bundles without it). A tag this station does not know is kept and passed on as it is |
+| tags | to the header's end, each a varint tag, a varint length and the value: 1 name, 2 supersede key, 3 signature (65 bytes: the scheme, 1 = Ed25519, then the 64-byte signature; 67 with the tag and length), 4 another key (a string with its name, then its JSON value), 5 `inet` (no value), 6 `grp` (the label), 7 `gid` (16 bytes), 8 `net` (a [training network](training.md)'s name: signed; a station takes in only its own network's bundles, a real one only bundles without it), 9 `po` (one byte of [post office](postoffice.md#on-the-wire) flags: not signed). A tag this station does not know is kept and passed on as it is |
 | the rest | the payload: its size and hash are not sent, they are what arrives |
 
 A bundle whose values format 2 cannot hold exactly (created before 2026, a nonce that is not 8 hex digits, a
@@ -155,7 +156,7 @@ a station passing it on has let it go; the source still has its copy and sends i
 that pass, with the time; receipts are routed back like any bundle, possibly another way. A duplicate (an id
 already taken in) is dropped, and if it was delivered here the receipt goes again (the source evidently missed
 it). The payload is compact: a byte `1`, the number of entries (varint), then per entry the id's first 8 bytes,
-a status byte (0 delivered, 1 failed, 2 another, then its name as a string; plus 128 when a reason follows), the
+a status byte (0 delivered, 1 failed, 2 another, then its name as a string: `sigfail`, and a [post office](postoffice.md)'s `held` and `collected`; plus 128 when a reason follows), the
 time against the receipt's created (a zigzag varint) and the reason (varint length, then the text): 10-12 bytes
 an id. The source takes an entry for the one bundle of its own whose id starts with those 64 bits: another of
 its n bundles matching too is about n/2^64 (10^-15 for 10,000), and two matches are taken as neither (that bundle
@@ -307,7 +308,7 @@ sync as other traffic shares that sync's fixed cost.
 
 ```json
 {"routes": {"N0CCC": "N0BBB", "@HQ": "N0BBB", "*": "N0BBB"}, "labels": ["HQ"], "expected_s": 21600, "resend_min_s": 600,
- "resend_max_s": 604800, "internet_min_class": 5, "hop_limit": 8}
+ "resend_max_s": 604800, "internet_min_class": 5, "hop_limit": 8, "po_smarthost": true, "po_fallback": true, "po_fallback_h": 24}
 ```
 
 | WebSocket request | Fields | |

@@ -7,6 +7,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Post offices ([Post offices](postoffice.md)):** an optional central mail host. A station offers the service in its
+  signed record (for anyone who names it, or listed calls and `@labels`; retention, 30 days; a quota per user); a
+  user names one or two offices in its own record, and mail is redirected only when both records agree. Mail for
+  the user goes to its office and waits in its mailbox until the user's station syncs with the office, over any link
+  (**Collect now**, or a scheduled sync). The sender sees two receipts, *held at HQ-1* and *delivered*; what is not
+  collected in time is deleted and the sender told *undeliverable: not collected in 30 days*. A backup office gets a
+  copy and the two keep each other current through ordinary sync; a user's station sends everything through its
+  office (the smart host, on by default); with no word from the office in 24 h and a direct route, the sender routes
+  directly (the fallback, on by default). Network tab → Post office and Offer one (with a mailbox view); API
+  `po_status`, `po_set`, `po_mailboxes`, `po_collect`. On the wire: two record keys, two receipt statuses and one
+  unsigned header byte (tag 9). Sealed (end-to-end) mail for commercial use is not built yet.
+
 - **ALE** ([ALE](ale.md)): an ALE call picks the channel from where the other station's schedule puts it in the
   next half hour, ranked by both stations' charts, sends a narrow CALL there and, on the ACK, syncs; no answer,
   the next channel (`SCHED ALE CALLSIGN`, the Schedule tab's ALE card, `sched_ale_call`, a sync entry with

@@ -557,24 +557,33 @@ OPTIONS
               Be a relay for stations behind NAT, or be reached through one.
 
        --gw-spacewx on|off|URL, --gw-mail FILE|off
-              Gateway services: signed space-weather bulletins, internet mail.
+              Gateway services: space-weather bulletins, internet mail.
+
+       --unsigned accept|refuse
+              In a build made  with  ./configure  --enable-signing  (or  --en‐
+              able-encryption):  what to do with a node record, alias, bundle,
+              bulletin or rf-ip link that carries no signature: take it marked
+              unverified (accept, the default) or refuse it. The default build
+              signs nothing it sends over the air and checks no signature (the
+              release packages are built so); internet links are encrypted  in
+              every build. signum --version names the build.
 
        --updates off|notify|fetch|install=auto
-              Software updates over the network (only releases signed  by  the
-              release key).
+              Software  updates  over  the network: turned off in every build;
+              taken and ignored.
 
 FILES
        ~/.config/signum/signum.conf
               Settings read at start (see --config); written 0600 by the GUI.
 
        ~/.config/signum/ic7300-backup-SERIAL-TIME.conf
-              An    IC-7300's    settings    saved    by    the   set-up   (or
+              An   IC-7300's   settings    saved    by    the    set-up    (or
               --backup-ic7300-settings); --restore-ic7300-settings writes them
               back.
 
        ~/.config/signum/ft891-backup-SERIAL-TIME.conf
-              An FT-891's settings, all of  them,  saved  by  its  set-up  (or
-              --backup-ft891-settings);  --restore-ft891-settings  writes them
+              An  FT-891's  settings,  all  of  them,  saved by its set-up (or
+              --backup-ft891-settings); --restore-ft891-settings  writes  them
               back.
 
        ~/.config/signum/radio-NAME.conf
@@ -583,11 +592,11 @@ FILES
               in the settings file.
 
        ~/.config/signum/keys/
-              Encryption keys: station.key (the  private  key,  0600),  peers,
+              Encryption  keys:  station.key  (the  private key, 0600), peers,
               psk, received.
 
        ~/.local/state/signum/
-              The  state  folder (--state-dir): chat/, sync/, schedule/, lqa/,
+              The state folder (--state-dir): chat/, sync/,  schedule/,  lqa/,
               positions.json, stationlog.jsonl, keys/node.key, and .lock.
 
        ~/.config/signum/address-book
@@ -601,28 +610,28 @@ FILES
               The GUI and the terminal front panel.
 
 NOTES
-       Real-time scheduling needs setcap cap_sys_nice,cap_ipc_lock+ep  on  the
-       binary;  make  and  make  install set it (cap_sys_nice,cap_ipc_lock+ep)
+       Real-time  scheduling  needs setcap cap_sys_nice,cap_ipc_lock+ep on the
+       binary; make and make  install  set  it  (cap_sys_nice,cap_ipc_lock+ep)
        when run as root or with password-less sudo, make rt otherwise.
 
-       CPU health. Signum tells when this computer is not keeping up with  the
-       audio  and the decodes (information only; CPUadapt is the one control).
-       The state is OK, BUSY or STARVED, from playback underruns  and  capture
-       stalls,  late or thin decodes, computer back-off steps, SL1 rescues and
-       late transmit audio in the last minute (start-up hiccups  are  ignored;
-       it  does  not flap). It shows as a lamp on the GUI panel (reason in its
+       CPU  health. Signum tells when this computer is not keeping up with the
+       audio and the decodes (information only; CPUadapt is the one  control).
+       The  state  is OK, BUSY or STARVED, from playback underruns and capture
+       stalls, late or thin decodes, computer back-off steps, SL1 rescues  and
+       late  transmit  audio in the last minute (start-up hiccups are ignored;
+       it does not flap). It shows as a lamp on the GUI panel (reason  in  its
        tooltip), on the TUI's top line, as the console command CPULoad, as the
-       cpu field of the WebSocket panel message, and as a [cpu]  log  line  on
-       every  change that says what is late, which of no real-time priority, a
+       cpu  field  of  the WebSocket panel message, and as a [cpu] log line on
+       every change that says what is late, which of no real-time priority,  a
        CPU clock that cannot be held up and other load apply here, and what to
        do: stop other programs, make rt, the signum-cpufreq.service unit, or a
        faster computer. Only with --alsa.
 
 COPYRIGHT
-       Copyright (C) 2026 Jeff Francis, N0GQ.  Signum is  licensed  under  the
-       GNU  GPL version 3 or later (GPL-3.0-or-later, <https://www.gnu.org/li‐
-       censes/gpl-3.0.html>).  This is free software: you are free  to  change
-       and  redistribute it.  There is NO WARRANTY, to the extent permitted by
+       Copyright  (C)  2026  Jeff Francis, N0GQ.  Signum is licensed under the
+       GNU GPL version 3 or later (GPL-3.0-or-later,  <https://www.gnu.org/li‐
+       censes/gpl-3.0.html>).   This  is free software: you are free to change
+       and redistribute it.  There is NO WARRANTY, to the extent permitted  by
        law.  It uses ALSA's libasound (LGPL-2.1-or-later), dynamically linked.
 
 SEE ALSO

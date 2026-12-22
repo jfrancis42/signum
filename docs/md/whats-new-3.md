@@ -113,6 +113,19 @@ soundings and every message's lifetime are timed. This is not FT8's sub-second p
 should keep UTC **to within a second or two**: NTP with internet, NTP fed by a GPS (gpsd; `signum-gps-time-setup`)
 without. What needs how much: [Running: why the time matters](running.md#why-the-time-matters-and-how-accurate-it-must-be).
 
+## Future: a full Winlink client
+
+Becoming a **full Winlink client** is a goal for a later version: sending and receiving Winlink mail directly,
+with no Pat or Winlink Express in between, over Signum's own links to Winlink gateways (RMS stations and the
+CMS). Today Signum is the **modem** for Winlink: Pat or Winlink Express runs the Winlink session over it (P1/P2/P3
+through the serial port, or the VARA-style and ARDOP interfaces), and Signum's forms convert to and from
+Winlink's format for mail that leaves the Signum network.
+
+A caveat: a client program has to be approved ("certified") by the Winlink Development Team before it may connect
+to the Winlink system, and as of December 2026 the team has **paused certifying new Winlink clients** until it
+catches up with its backlog. So even when Signum's client is written, when it can be used on Winlink depends on
+that approval, not only on the code. Until then, Pat (an approved client) over Signum is the way to use Winlink.
+
 ## How far it has been tested
 
 **Tested:** every feature has unit tests and end-to-end tests between stations on one computer (simulated audio

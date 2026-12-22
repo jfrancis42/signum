@@ -62,6 +62,10 @@ weather; the bulletin is there for the operator and for scripts (the API and the
 **Still in development: the mail gateway is incomplete and untested** (no real mail server has been used in
 either direction yet). Do not rely on it for real traffic. Mail between Signum stations does not use it.
 
+This gateway is internet e-mail (SMTP/IMAP), not Winlink. Winlink goes through Pat or Winlink Express over
+Signum's modem; a built-in Winlink client is a future goal, which also needs the Winlink team's approval
+([What's new: a full Winlink client](whats-new-3.md#future-a-full-winlink-client)).
+
 **Sending.**
 - The Messages API's `mail_send` takes `to`, `cc`, `bcc`, `subject` and `body`.
 - An internet address (`name@domain`) makes one bundle of type `mail` to `@INTERNET`. A call sign in the list

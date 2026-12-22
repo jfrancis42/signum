@@ -294,6 +294,10 @@ radio](docs/md/radio-other.md).
   **answer calls** in these modes, which its `pactor` driver cannot: a
   peer-to-peer Winlink listener. Tested with Pat on both ends
   ([details](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301)).
+  Becoming a **full Winlink client** itself (no Pat needed) is a future
+  goal; it also needs the Winlink Development Team's approval, and the
+  team has paused certifying new clients until it clears its backlog
+  ([details](docs/md/whats-new-3.md#future-a-full-winlink-client)).
 - **ARDOP host interface** (TCP ports 8515 and 8516) for programs
   written for an ARDOP TNC: Pat's `ardop` transport and others. ARDOP
   is the *open* connected-mode ARQ host protocol, so this is the open

@@ -44,7 +44,11 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
 **Forms** ([Forms](forms.md))
 : A form (text fields, multiple choice, pick-one) is sent once; afterwards only the filled-in answers travel,
   addressed by default to wherever the form says. Answers that carry a position can be shown on the map, colour-coded
-  per question: "who has power, water, internet" at a glance.
+  per question: "who has power, water, internet" at a glance. **Update Forms** downloads Winlink's Standard Forms
+  (ICS 213, ICS 213RR, Radiograms and the rest) over the station's internet connection and adapts them as Signum
+  forms; on the Signum network only their answers travel, and a report sent to an internet address or
+  `CALL@winlink.org` leaves as Winlink's own message and XML, which Winlink Express and Pat open with their viewer
+  ([Winlink Standard Forms](forms.md#winlink-standard-forms)).
 
 **More than one kind of link** ([Transports](transports.md))
 : Besides Signum's own HF modes: TCP over the internet (always encrypted) or an amateur IP mesh, AX.25 packet

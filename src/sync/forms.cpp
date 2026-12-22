@@ -297,10 +297,12 @@ std::string FormDef::summary_json() const
 		f += std::string(i ? "," : "") + "{\"id\":" + q(x.id) + ",\"kind\":" + q(x.kind) + ",\"label\":" + q(x.label) + "}";
 	}
 	f += "]";
+	const bool wl = origin == WL_ORIGIN;
 	std::string rep = repeat_h > 0 ? "{\"every_h\":" + numtxt(repeat_h, 3) + "}" : on_change ? "{\"on_change\":true}" : "null";
 	return "{\"name\":" + q(name) + ",\"version\":" + std::to_string(version) + ",\"title\":" + q(title) + ",\"publisher\":" + q(publisher) +
 	       ",\"dest\":" + q(dest) + ",\"class\":" + std::to_string(prio) + ",\"repeat\":" + rep + ",\"supersede\":" + (supersede ? "true" : "false") +
-	       ",\"hash\":" + q(hash.substr(0, 16)) + ",\"bytes\":" + std::to_string(text.size()) + ",\"fields\":" + f + "}";
+	       ",\"hash\":" + q(hash.substr(0, 16)) + ",\"bytes\":" + std::to_string(text.size()) + ",\"issued\":" + i64(issued) + ",\"origin\":" + q(origin) +
+	       ",\"winlink\":" + (wl ? "true" : "false") + ",\"fields\":" + f + "}";
 }
 
 std::string form_parse(const std::string &text, FormDef &d)
@@ -325,6 +327,18 @@ std::string form_parse(const std::string &text, FormDef &d)
 	if (d.description.size() > 1000) return "description: at most 1000 bytes";
 	d.publisher = up(v.str("publisher"));
 	if (d.publisher.size() > 16) return "publisher: a call sign";
+	if (const jsonm::Value *is = v.get("issued")) {
+		if (!is_int(is) || is->n < 0 || is->n > 1e11) return "issued: when it was made, in UTC seconds";
+		d.issued = int64_t(is->n);
+	}
+	d.origin = v.str("origin");
+	if (d.origin.size() > 32) return "origin: at most 32 bytes";
+	if (const jsonm::Value *w = v.get("winlink"); w && w->kind == jsonm::Value::OBJ) {   // (an adapted Winlink form: wlforms.hpp)
+		d.wl_folder = w->str("folder");
+		d.wl_display = w->str("display");
+		d.wl_approx = w->get("approx") && w->get("approx")->kind == jsonm::Value::BOOL && w->get("approx")->b;
+		d.wl_template = !w->str("template").empty();
+	}
 	if (!v.str("dest").empty()) {
 		std::string e;
 		d.dest = bundle_norm_dest(v.str("dest"), e);
@@ -605,6 +619,7 @@ std::string answer_json(const FormField &fd, const FillAnswer &a)
 Forms::Forms(std::string root_, std::string mycall) : root(std::move(root_)), me(up(mycall))
 {
 	dir = root + "/.hf-sync/forms";
+	wl_.reset(new WlUpdater(dir + "/winlink"));
 	load();
 }
 
@@ -639,6 +654,7 @@ void Forms::attach(Bundles &b)
 void Forms::load_lib()
 {
 	lib_.clear();
+	alts_.clear();
 	const std::string L = dir + "/lib";
 	DIR *d = ::opendir(L.c_str());
 	if (!d) return;
@@ -653,8 +669,10 @@ void Forms::load_lib()
 			std::string text;
 			FormDef def;
 			if (!LimitsStore::slurp(nd + "/" + n, text) || !form_parse(text, def).empty()) continue;
-			if (def.name != e->d_name || n != "v" + std::to_string(def.version) + ".json") continue;
-			lib_[def.name][def.version] = def;
+			if (def.name != e->d_name) continue;
+			const std::string vn = "v" + std::to_string(def.version);
+			if (n == vn + ".json") lib_[def.name][def.version] = def;
+			else if (n == vn + "~" + def.hash.substr(0, 16) + ".json") alts_[def.name][def.version].push_back(def);   // (another with this name and version)
 		}
 		::closedir(d2);
 	}
@@ -665,6 +683,7 @@ void Forms::load()
 {
 	load_lib();
 	fills_.clear();
+	from_.clear();
 	sent_to_.clear();
 	std::string s;
 	jsonm::Value v;
@@ -681,6 +700,7 @@ void Forms::load()
 		if (const jsonm::Value *a = v.get("sent_to"))
 			for (const auto &kv : a->o) for (const jsonm::Value &x : kv.second.a) if (x.kind == jsonm::Value::STR) sent_to_[kv.first].push_back(x.s);
 		if (const jsonm::Value *a = v.get("asked")) for (const jsonm::Value &x : a->a) if (x.kind == jsonm::Value::STR) asked_.insert(x.s);
+		if (const jsonm::Value *a = v.get("from")) for (const auto &kv : a->o) if (kv.second.kind == jsonm::Value::STR) from_[kv.first] = kv.second.s;
 		local_n_ = int(v.num("local_n"));
 	}
 }
@@ -697,8 +717,23 @@ void Forms::save_state() const
 	o += "],\"sent_to\":{";
 	bool first = true;
 	for (const auto &kv : sent_to_) { o += (first ? "" : ",") + q(kv.first) + ":" + list_strs(kv.second); first = false; }
-	o += "},\"asked\":" + list_strs(std::vector<std::string>(asked_.begin(), asked_.end())) + "}\n";
+	o += "},\"asked\":" + list_strs(std::vector<std::string>(asked_.begin(), asked_.end())) + ",\"from\":{";
+	first = true;
+	for (const auto &kv : from_) { o += (first ? "" : ",") + q(kv.first) + ":" + q(kv.second); first = false; }
+	o += "}}\n";
 	LimitsStore::write_file(dir + "/fills.json", o);
+}
+
+const FormDef *Forms::get_tag(const std::string &name, int version, const std::string &tag) const
+{
+	const FormDef *d = get(name, version);
+	if (d && d->tag() == tag) return d;
+	auto it = alts_.find(name);
+	if (it == alts_.end()) return nullptr;
+	auto jt = it->second.find(version);
+	if (jt == it->second.end()) return nullptr;
+	for (const FormDef &a : jt->second) if (a.tag() == tag) return &a;
+	return nullptr;
 }
 
 const FormDef *Forms::get(const std::string &name, int version) const
@@ -710,20 +745,74 @@ const FormDef *Forms::get(const std::string &name, int version) const
 	return jt == it->second.end() ? nullptr : &jt->second;
 }
 
-std::string Forms::save(const std::string &text, const std::string &from, std::string &name_out, int &version_out)
+std::string Forms::save(const std::string &text0, const std::string &from, std::string &name_out, int &version_out)
 {
 	FormDef d;
-	const std::string err = form_parse(text, d);
+	std::string text = text0;
+	std::string err = form_parse(text, d);
 	if (!err.empty()) return err;
 	name_out = d.name;
 	version_out = d.version;
-	if (const FormDef *old = get(d.name, d.version)) {
-		if (old->hash == d.hash) return "";   // the same definition again
-		return "form " + d.name + " v" + std::to_string(d.version) + " is already in the library with other content" +
-		       (from.empty() ? ": give the changed form a new version (v" + std::to_string(get(d.name)->version + 1) + ")" : " (kept ours, from " + get(d.name, d.version)->publisher + ")");
+	// the issue time (docs/md/forms.md "Versions and the issue time"): a form made here gets one when it has none, and
+	// none may be more than 10 minutes ahead of this station's clock (the rule for node records)
+	const int64_t t = int64_t(now());
+	if (d.issued > t + FORM_AHEAD_S)
+		return "form " + d.name + " v" + std::to_string(d.version) + " says it was issued " + std::to_string((long long)(d.issued - t)) +
+		       " s from now (more than 10 minutes ahead of this station's clock): refused";
+	if (from.empty() && !d.issued) {
+		const size_t b = text.find('{');
+		if (b == std::string::npos) return "not JSON (a form definition is one JSON object)";
+		// the same form saved again without its time (an editor, an import of the file before): the same definition
+		if (const FormDef *old = get(d.name, d.version); old && old->issued) {
+			const std::string key = "\"issued\":" + i64(old->issued) + ",";
+			const size_t k = old->text.find(key);
+			if (k != std::string::npos && old->text.substr(0, k) + old->text.substr(k + key.size()) == text) return "";
+		}
+		const std::string withit = text.substr(0, b + 1) + "\"issued\":" + i64(t) + "," + text.substr(b + 1);
+		err = form_parse(withit, d);
+		if (!err.empty()) return err;
 	}
-	if (!LimitsStore::write_file(dir + "/lib/" + d.name + "/v" + std::to_string(d.version) + ".json", text)) return "cannot write the library (" + dir + "/lib)";
+	bool conflict = false;
+	return save_def(d, from, conflict);
+}
+
+// d checked; from as save(). "" = in the library (perhaps flagged, beside another with the same name and version).
+std::string Forms::save_def(const FormDef &d, const std::string &from, bool &conflict)
+{
+	conflict = false;
+	const std::string base = dir + "/lib/" + d.name + "/v" + std::to_string(d.version);
+	FormDef *cur = nullptr;
+	if (auto it = lib_.find(d.name); it != lib_.end()) if (auto jt = it->second.find(d.version); jt != it->second.end()) cur = &jt->second;
+	if (cur && cur->hash == d.hash) return "";   // the same definition again
+	if (cur) {
+		std::vector<FormDef> &alts = alts_[d.name][d.version];
+		for (const FormDef &a : alts) if (a.hash == d.hash) return "";   // (kept already, flagged)
+		// a change made here needs a new version: old reports name the version they were filled in on
+		if (from.empty())
+			return "form " + d.name + " v" + std::to_string(d.version) + " is already in the library with other content: give the changed form a new version (v" +
+			       std::to_string(get(d.name)->version + 1) + ")";
+		// from elsewhere: both kept and flagged; the later issue time is the one new reports use
+		conflict = true;
+		const bool newer = d.issued > cur->issued;
+		if (newer) {
+			if (!LimitsStore::write_file(base + "~" + cur->hash.substr(0, 16) + ".json", cur->text) || !LimitsStore::write_file(base + ".json", d.text))
+				return "cannot write the library (" + dir + "/lib)";
+			alts.push_back(*cur);
+			*cur = d;
+		} else {
+			if (!LimitsStore::write_file(base + "~" + d.hash.substr(0, 16) + ".json", d.text)) return "cannot write the library (" + dir + "/lib)";
+			alts.push_back(d);
+		}
+		event("definition_conflict", from, d.name, d.version,
+		      "form " + d.name + " v" + std::to_string(d.version) + " from " + from + " has other content than the one here: both kept, " +
+		      (newer ? "and the one that arrived (issued later) is now used for new reports" : "and the one here (issued at the same time or later) is still used for new reports") +
+		      ". Whoever changed it should give it a new version.");
+		return "";
+	}
+	if (!LimitsStore::write_file(base + ".json", d.text)) return "cannot write the library (" + dir + "/lib)";
+	const FormDef *newest = get(d.name);
 	lib_[d.name][d.version] = d;
+	if (!newest || newest->version < d.version) from_[d.name] = from;
 	return "";
 }
 
@@ -734,8 +823,13 @@ std::string Forms::remove(const std::string &name, int version)
 	std::vector<int> vs;
 	for (auto &kv : it->second) if (version <= 0 || kv.first == version) vs.push_back(kv.first);
 	if (vs.empty()) return "no form " + name + " v" + std::to_string(version);
-	for (int v : vs) { ::unlink((dir + "/lib/" + name + "/v" + std::to_string(v) + ".json").c_str()); it->second.erase(v); }
-	if (it->second.empty()) { lib_.erase(it); ::rmdir((dir + "/lib/" + name).c_str()); }
+	for (int v : vs) {
+		::unlink((dir + "/lib/" + name + "/v" + std::to_string(v) + ".json").c_str());
+		for (const FormDef &a : alts_[name][v]) ::unlink((dir + "/lib/" + name + "/v" + std::to_string(v) + "~" + a.hash.substr(0, 16) + ".json").c_str());
+		alts_[name].erase(v);
+		it->second.erase(v);
+	}
+	if (it->second.empty()) { lib_.erase(it); alts_.erase(name); from_.erase(name); ::rmdir((dir + "/lib/" + name).c_str()); save_state(); }
 	return "";
 }
 
@@ -793,7 +887,8 @@ std::string Forms::on_fill(const std::string &id, const std::string &src, const 
 	f.form = h.form; f.version = h.version; f.bytes = payload; f.sig = sig;
 	fills_.push_back(f);
 	if (fills_.size() > 20000) fills_.erase(fills_.begin(), fills_.begin() + (fills_.size() - 20000));
-	const FormDef *d = get(h.form, h.version);
+	const FormDef *d = get_tag(h.form, h.version, h.tag);
+	if (!d) d = get(h.form, h.version);
 	if (d && d->tag() == h.tag) event("fill", src, h.form, h.version, "a " + h.form + " report from " + h.sender, ",\"fill\":" + fill_json(f));
 	else {
 		// kept, listed as waiting for the form, and the form asked for from the station that sent it: never dropped
@@ -816,7 +911,9 @@ std::string Forms::on_request(const std::string &src, const std::string &payload
 	if (!jsonm::parse(payload, v) || v.kind != jsonm::Value::OBJ) return "a form request that is not JSON";
 	const std::string name = v.str("name");
 	const int ver = int(v.num("version"));
-	const FormDef *d = get(name, ver);
+	std::string tag;
+	const FormDef *d = !v.str("tag").empty() && unhex(v.str("tag"), tag) && tag.size() == 4 ? get_tag(name, ver, tag) : nullptr;
+	if (!d) d = get(name, ver);
 	if (!d) {
 		event("request", src, name, ver, up(src) + " asked for form " + name + " v" + std::to_string(ver) + ", which is not in this station's library");
 		return "";
@@ -841,6 +938,11 @@ void Forms::flush()
 bool Forms::decode(const Fill &f, FillIn &out, const FormDef **def, std::string &why) const
 {
 	const FormDef *d = get(f.form, f.version);
+	{   // the definition the report names by its tag (another one with this name and version, when two were made)
+		FillIn h;
+		std::string e;
+		if (fill_decode_head(f.bytes, h, e)) if (const FormDef *t = get_tag(f.form, f.version, h.tag)) d = t;
+	}
 	if (def) *def = d;
 	if (!d) {
 		why = "needs form " + f.form + " v" + std::to_string(f.version);
@@ -903,8 +1005,15 @@ std::string Forms::list_json() const
 		}
 		const bool due = d.repeat_h > 0 && t - double(mine) >= d.repeat_h * 3600;
 		const std::string s = d.summary_json();
+		// where it comes from (the library's groups): Winlink's standard forms, made here, or received from a station
+		auto fr = from_.find(d.name);
+		const std::string src = d.origin == WL_ORIGIN ? "winlink" : fr != from_.end() && !fr->second.empty() && fr->second != "winlink" && fr->second != me ? "received" : "custom";
+		int conflicts = 0;
+		if (auto at = alts_.find(d.name); at != alts_.end()) for (auto &kv2 : at->second) conflicts += int(kv2.second.size());
 		o += std::string(first ? "" : ",") + s.substr(0, s.size() - 1) + ",\"versions\":" + vs + ",\"last_mine\":" + i64(mine) + ",\"due\":" + (due ? "true" : "false") +
-		     ",\"reports\":" + std::to_string(in) + ",\"sent_to\":" + list_strs(sent_to_.count(d.name) ? sent_to_.at(d.name) : std::vector<std::string>{}) + "}";
+		     ",\"reports\":" + std::to_string(in) + ",\"sent_to\":" + list_strs(sent_to_.count(d.name) ? sent_to_.at(d.name) : std::vector<std::string>{}) +
+		     ",\"source\":" + q(src) + ",\"from\":" + q(fr != from_.end() ? fr->second : std::string()) + ",\"folder\":" + q(d.wl_folder) +
+		     ",\"approx\":" + (d.wl_approx ? "true" : "false") + ",\"conflicts\":" + std::to_string(conflicts) + "}";
 		first = false;
 	}
 	// forms we have reports for but no definition: listed so the user sees what is missing
@@ -993,6 +1102,9 @@ std::string Forms::fill(const std::string &name, int version, const jsonm::Value
 		if (d->fields[i].kind == "position" && f.answers.count(int(i))) { f.pos = FillPos{}; break; }   // the form's own position: the station's is not sent twice
 	err = fill_encode(f, *d, bytes_out);
 	if (!err.empty()) return err;
+	// an internet address: the report leaves the Signum network, so it goes as mail the rest of the world can read
+	// (an adapted Winlink form: Winlink's message text and its RMS_Express_Form XML), through the mail gateway
+	if (!dst0.empty() && mail_is_internet(dst0)) return send_as_mail(*d, f, dst0, prio < 0 ? d->prio : prio, id_out, bytes_out);
 	std::string dst = dst0.empty() ? d->dest : dst0;
 	if (dst.empty()) return "no destination: the form names none, so give one (a call sign or @label)";
 	const std::string dn = bundle_norm_dest(dst, err);
@@ -1217,6 +1329,238 @@ std::string Forms::csv(const std::string &name) const
 		o += "\r\n";
 	}
 	return o;
+}
+
+
+// ---------------------------------------------------------------- Winlink Standard Forms (wlforms.hpp)
+
+namespace {
+// a report's answers as Winlink values: by field id, as text
+std::map<std::string, std::string> answer_texts(const FormDef &d, const FillIn &f)
+{
+	std::map<std::string, std::string> m;
+	for (const auto &kv : f.answers) {
+		if (kv.first < 0 || size_t(kv.first) >= d.fields.size() || !kv.second.set) continue;
+		const FormField &fd = d.fields[kv.first];
+		const FillAnswer &a = kv.second;
+		std::string v;
+		if (fd.kind == "one") v = a.choice >= 0 && size_t(a.choice) < fd.choices.size() ? fd.choices[a.choice] : "";
+		else if (fd.kind == "many") { for (size_t k = 0; k < fd.choices.size() && k < 64; k++) if (a.mask >> k & 1) { v = fd.choices[k]; break; } }   // (the first: what a browser posts)
+		else if (fd.kind == "text") v = a.text;
+		else if (fd.kind == "number") v = numtxt(a.num, fd.decimals);
+		else if (a.pos.have) v = a.pos.grid.empty() ? numtxt(a.pos.lat, 5) + "," + numtxt(a.pos.lon, 5) : a.pos.grid;
+		m[fd.id] = v;
+	}
+	return m;
+}
+}  // namespace
+
+std::string Forms::send_as_mail(const FormDef &d, const FillIn &f, const std::string &dst, int prio, std::string &id_out, std::string &bytes_out)
+{
+	if (!send_mail) return "internet mail is not available here";
+	MailMsg m;
+	m.to.push_back(dst);
+	std::string how;
+	if (wl_is_winlink(d)) {
+		WlContext cx;
+		cx.call = f.sender; cx.t = f.t; cx.program = program;
+		const Nodes::Pos p = my_pos ? my_pos() : Nodes::Pos{};
+		if (f.pos.have) { cx.have_pos = true; cx.lat = f.pos.lat; cx.lon = f.pos.lon; cx.grid = f.pos.grid; }
+		else if (p.have && p.prec != "none") { cx.have_pos = true; cx.lat = p.lat; cx.lon = p.lon; cx.grid = p.prec.compare(0, 4, "grid") == 0 ? p.grid : ""; }
+		cx.seq = wl_->next_seq(0);   // (the template's SeqInc: counts it up while it is rendered; the number kept after)
+		WlMessage w;
+		const std::string e = wl_render(d, answer_texts(d, f), cx, w);
+		if (!e.empty()) return e;
+		if (w.seq != cx.seq) wl_->next_seq(int(w.seq - cx.seq));   // (Pat and Winlink Express keep it so: the next message gets the next number)
+		m.subject = w.subject.empty() ? d.title : w.subject;
+		m.body = w.body;
+		for (auto &x : w.extra) m.att.push_back(MailAttachment{x.first, "text/plain", x.second});
+		if (!w.xml.empty()) m.att.push_back(MailAttachment{w.xml_name, "application/xml", w.xml});
+		how = "as a Winlink form (" + std::to_string(m.body.size()) + " bytes of text" + (w.xml.empty() ? "" : " and " + w.xml_name) + ")";
+	} else {
+		// a form of our own: what a person reads, the label and the answer on each line
+		m.subject = d.title;
+		const std::map<std::string, std::string> a = answer_texts(d, f);
+		m.body = d.title + "\n" + std::string(std::min<size_t>(d.title.size(), 60), '=') + "\n\n";
+		for (const FormField &fd : d.fields) {
+			auto it = a.find(fd.id);
+			std::string v = it == a.end() ? "" : it->second;
+			if (fd.kind == "many" && it != a.end()) {   // (every choice made, here: a person reads it)
+				v.clear();
+				const FillAnswer &x = f.answers.at(d.field_index(fd.id));
+				for (size_t k = 0; k < fd.choices.size() && k < 64; k++) if (x.mask >> k & 1) v += (v.empty() ? "" : ", ") + fd.choices[k];
+			}
+			m.body += fd.label + ": " + v + (fd.kind == "number" && !fd.unit.empty() && !v.empty() ? " " + fd.unit : "") + "\n";
+		}
+		const time_t tt = time_t(f.t);
+		struct tm g;
+		gmtime_r(&tt, &g);
+		char ts[40];
+		std::strftime(ts, sizeof ts, "%Y-%m-%d %H:%M UTC", &g);
+		m.body += "\nFilled in by " + f.sender + " at " + ts + " (Signum form " + d.name + " v" + std::to_string(d.version) + ")\n";
+		how = "as mail (" + std::to_string(m.body.size()) + " bytes of text)";
+	}
+	std::vector<std::string> ids;
+	const std::string e = send_mail(m, prio, ids);
+	if (!e.empty()) return e;
+	Fill rec;
+	rec.dir = "out"; rec.src = me; rec.dst = dst; rec.t = f.t; rec.got = f.t; rec.form = d.name; rec.version = d.version; rec.bytes = bytes_out;
+	rec.id = ids.empty() ? "mail-" + std::to_string(++local_n_) : ids[0];
+	id_out = rec.id;
+	fills_.push_back(rec);
+	save_state();
+	event("fill_sent", me, d.name, d.version, d.name + " report sent to " + dst + " " + how + " through the mail gateway", ",\"fill\":" + fill_json(rec));
+	return "";
+}
+
+std::string Forms::winlink_json(const std::string &fill_id, const std::string &name, int version, const jsonm::Value *answers, std::string &err)
+{
+	err.clear();
+	FillIn f;
+	const FormDef *d = nullptr;
+	std::string id;
+	if (!fill_id.empty()) {
+		const Fill *rec = nullptr;
+		for (const Fill &x : fills_) if (x.id == fill_id) rec = &x;
+		if (!rec) { err = "no report " + fill_id; return ""; }
+		if (!decode(*rec, f, &d, err)) return "";
+		id = fill_id;
+	} else {
+		d = get(name, version);
+		if (!d) { err = "no form " + name + " in the library"; return ""; }
+		jsonm::Value none;
+		none.kind = jsonm::Value::OBJ;
+		err = fill_from_json(answers ? *answers : none, *d, f);
+		if (!err.empty()) return "";
+		f.sender = me;
+		f.t = int64_t(now());
+	}
+	if (!wl_is_winlink(*d)) { err = "form " + d->name + " is not an adapted Winlink form"; return ""; }
+	WlContext cx;
+	cx.call = f.sender; cx.t = f.t; cx.program = program;
+	const Nodes::Pos p = my_pos ? my_pos() : Nodes::Pos{};
+	if (f.pos.have) { cx.have_pos = true; cx.lat = f.pos.lat; cx.lon = f.pos.lon; cx.grid = f.pos.grid; }
+	else if (fill_id.empty() && p.have && p.prec != "none") { cx.have_pos = true; cx.lat = p.lat; cx.lon = p.lon; cx.grid = p.prec.compare(0, 4, "grid") == 0 ? p.grid : ""; }
+	cx.seq = wl_->next_seq(0);
+	WlMessage w;
+	err = wl_render(*d, answer_texts(*d, f), cx, w);
+	if (!err.empty()) return "";
+	std::string ex = "[";
+	for (size_t i = 0; i < w.extra.size(); i++) ex += (i ? "," : "") + std::string("{\"name\":") + q(w.extra[i].first) + ",\"text\":" + q(w.extra[i].second) + "}";
+	return "{\"form\":" + q(d->name) + ",\"version\":" + std::to_string(d->version) + ",\"fill\":" + q(id) + ",\"to\":" + q(w.to) + ",\"cc\":" + q(w.cc) +
+	       ",\"subject\":" + q(w.subject) + ",\"body\":" + q(w.body) + ",\"xml_name\":" + q(w.xml_name) + ",\"xml\":" + q(w.xml) + ",\"extra\":" + ex + "]}";
+}
+
+std::string Forms::wl_view_json(const std::string &xml, std::string &err) const
+{
+	err.clear();
+	WlXml x;
+	if (!wl_xml_parse(xml, x, err)) { err = "not a Winlink form's XML: " + err; return ""; }
+	auto lower = [](std::string s) { for (char &c : s) c = char(std::tolower((unsigned char)c)); return s; };
+	auto strip = [](const std::string &n) { const size_t d = n.rfind('.'); return d == std::string::npos ? n : n.substr(0, d); };
+	const std::string disp = lower(x.params.count("display_form") ? x.params.at("display_form") : "");
+	// the adapted form with this display form (the newest version), if this station has it
+	const FormDef *best = nullptr;
+	if (!disp.empty())
+		for (const auto &kv : lib_)
+			for (const auto &vv : kv.second) {
+				const FormDef &d = vv.second;
+				if (d.origin != WL_ORIGIN || d.wl_display.empty()) continue;
+				const std::string dd = lower(d.wl_display);
+				if ((dd == disp || strip(dd) == strip(disp)) && (!best || d.version > best->version)) best = &d;
+			}
+	std::map<std::string, std::string> vars;   // lower-case name -> value
+	for (const auto &kv : x.vars) vars[lower(kv.first)] = kv.second;
+	std::set<std::string> used;
+	std::string fj = "[", aj = "{";
+	if (best) {
+		jsonm::Value v;
+		jsonm::parse(best->text, v);
+		bool first = true;
+		if (const jsonm::Value *fs = v.get("fields"))
+			for (size_t i = 0; i < fs->a.size() && i < best->fields.size(); i++) {
+				const FormField &fd = best->fields[i];
+				const std::string var = lower(fs->a[i].str("var", fd.id));
+				auto it = vars.find(var);
+				const std::string val = it == vars.end() ? "" : it->second;
+				used.insert(var);
+				fj += std::string(i ? "," : "") + "{\"id\":" + q(fd.id) + ",\"label\":" + q(fd.label) + ",\"kind\":" + q(fd.kind) + ",\"var\":" + q(var) + ",\"value\":" + q(val) + "}";
+				// the answers to fill the form in with (a choice only when it is one of the form's)
+				if (val.empty()) continue;
+				std::string a;
+				if (fd.kind == "text") a = q(val);
+				else if (fd.kind == "one") { if (std::find(fd.choices.begin(), fd.choices.end(), val) != fd.choices.end()) a = q(val); }
+				else if (fd.kind == "many") { if (std::find(fd.choices.begin(), fd.choices.end(), val) != fd.choices.end()) a = "[" + q(val) + "]"; }
+				if (!a.empty()) { aj += std::string(first ? "" : ",") + q(fd.id) + ":" + a; first = false; }
+			}
+	}
+	fj += "]";
+	aj += "}";
+	std::string oj = "[";
+	bool first = true;
+	for (const auto &kv : x.vars) {
+		if (used.count(lower(kv.first))) continue;
+		oj += std::string(first ? "" : ",") + "{\"var\":" + q(kv.first) + ",\"value\":" + q(kv.second) + "}";
+		first = false;
+	}
+	oj += "]";
+	std::string pj = "{";
+	first = true;
+	for (const auto &kv : x.params) { pj += std::string(first ? "" : ",") + q(kv.first) + ":" + q(kv.second); first = false; }
+	pj += "}";
+	return "{\"form\":" + q(best ? best->name : "") + ",\"version\":" + std::to_string(best ? best->version : 0) + ",\"title\":" + q(best ? best->title : disp) +
+	       ",\"params\":" + pj + ",\"fields\":" + fj + ",\"other\":" + oj + ",\"answers\":" + aj + "}";
+}
+
+std::string Forms::wl_install(const WlSetResult &r, int &added, int &same)
+{
+	added = same = 0;
+	std::string errs;
+	for (const WlAdapted &a : r.forms) {
+		if (a.status != "full" && a.status != "approximate") continue;
+		FormDef d;
+		std::string e = form_parse(a.text, d);
+		if (e.empty()) {
+			const FormDef *had = get(d.name, d.version);
+			if (had && had->hash == d.hash) { same++; continue; }
+			bool c = false;
+			e = save_def(d, "winlink", c);
+		}
+		if (e.empty()) added++;
+		else if (errs.size() < 400) errs += (errs.empty() ? "" : "; ") + a.rel + ": " + e;
+	}
+	save_state();
+	return errs;
+}
+
+std::string Forms::wl_update(const std::string &url, bool force) { return wl_->start(url, force); }
+std::string Forms::wl_status_json() const { return wl_->status_json(); }
+
+bool Forms::wl_collect()
+{
+	WlSetResult r;
+	std::string st;
+	if (!wl_->collect(r, st)) return false;
+	int added = 0, same = 0;
+	std::string errs;
+	if (!r.forms.empty()) errs = wl_install(r, added, same);
+	if (emit && !st.empty() && st.back() == '}')
+		emit("form_update", st.substr(0, st.size() - 1) + ",\"added\":" + std::to_string(added) + ",\"unchanged\":" + std::to_string(same) + ",\"library_errors\":" + q(errs) + "}");
+	return true;
+}
+
+std::string Forms::wl_readapt()
+{
+	WlSetResult r;
+	const std::string e = wl_->readapt(r);
+	if (!e.empty()) return e;
+	int added = 0, same = 0;
+	const std::string errs = wl_install(r, added, same);
+	if (emit)
+		emit("form_update", "{\"state\":\"readapted\",\"installed\":" + q(r.version) + ",\"issued\":" + i64(r.issued) + ",\"full\":" + std::to_string(r.full) +
+		                    ",\"approximate\":" + std::to_string(r.approx) + ",\"failed\":" + std::to_string(r.failed) + ",\"skipped\":" + std::to_string(r.skipped) +
+		                    ",\"added\":" + std::to_string(added) + ",\"unchanged\":" + std::to_string(same) + ",\"library_errors\":" + q(errs) + "}");
+	return "";
 }
 
 }  // namespace hfsync

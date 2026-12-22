@@ -14,11 +14,14 @@
 #pragma once
 
 #include "../util/json_mini.hpp"
+#include "mail.hpp"
 #include "nodes.hpp"
+#include "wlforms.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -29,8 +32,9 @@ class Bundles;
 
 constexpr int FORM_SCHEMA = 1;          // "signum_form": the definition's schema; a newer one is refused (said why)
 constexpr int FILL_FORMAT = 1;          // the fill-in's first byte
-constexpr size_t FORM_MAX_BYTES = 16384;   // a definition larger than this is refused
-constexpr int FORM_MAX_FIELDS = 64;
+constexpr size_t FORM_MAX_BYTES = 65536;   // a definition larger than this is refused (an adapted Winlink form can be 40 KB)
+constexpr int FORM_MAX_FIELDS = 512;     // (Winlink's largest standard form has 416 fields)
+constexpr int64_t FORM_AHEAD_S = 600;    // an "issued" time more than this ahead of our clock is refused (as node records)
 constexpr int FORM_TEXT_MAX = 4096;     // a text answer's hard limit (bytes), whatever the form says
 
 struct FormField {
@@ -53,6 +57,11 @@ struct FormDef {
 	std::string name;                   // [a-z0-9][a-z0-9_-]{0,31}
 	int version = 0;                    // 1-65535
 	std::string title, publisher, description;
+	int64_t issued = 0;                 // when this definition was made (UTC s; 0: not said, an older form). Equal versions:
+	                                    // the later issue wins (docs/md/forms.md "Versions and the issue time")
+	std::string origin;                 // where it comes from: "winlink-standard" (adapted, wlforms.hpp), "" (made by a station)
+	std::string wl_folder, wl_display;  // an adapted Winlink form: its folder in the set, its display form ("winlink" block)
+	bool wl_approx = false, wl_template = false;
 	std::string dest;                   // the default destination: a call or @label ("" = none, the user names one)
 	int prio = 4;                       // the default class: 0, 3, 4 or 5
 	int64_t ttl = 0;                    // a fill-in's lifetime (0: by class)
@@ -119,13 +128,19 @@ public:
 	std::function<const NodeRecord *(const std::string &call)> record_of;   // node records (positions)
 	std::function<LabelView(const std::string &label)> label_view;          // who holds a label
 	std::function<double()> clock;      // UTC seconds (tests); unset: time(nullptr)
+	// a report for an internet address goes as mail (gateway.hpp mail_send): Winlink's text and XML for an adapted form
+	std::function<std::string(const MailMsg &m, int prio, std::vector<std::string> &ids)> send_mail;
+	std::string program = "Signum";     // ProgramVersion / rms_express_version in a Winlink message
 
 	Forms(std::string root_, std::string mycall);
 	void attach(Bundles &b);            // the handlers for "form", "fill" and "formreq"; after each pass: flush()
 
-	// the library
+	// the library. from: "" (this station: the operator; an "issued" time is added when the text has none), a call
+	// (arrived in a bundle), "winlink" (adapted here by Update Forms). A same-name same-version definition with other
+	// content is kept beside the one we have and flagged; the later "issued" is the one used for new reports.
 	std::string save(const std::string &text, const std::string &from, std::string &name_out, int &version_out);
 	const FormDef *get(const std::string &name, int version = 0) const;   // version 0: the newest
+	const FormDef *get_tag(const std::string &name, int version, const std::string &tag) const;   // the one with this tag
 	std::string remove(const std::string &name, int version);   // version 0: every version
 
 	// the API (answers as JSON objects; err "" = ok)
@@ -138,6 +153,18 @@ public:
 	// latest (one report per station, the newest) or every report
 	std::string results_json(const std::string &name, const std::vector<std::string> &fields, int64_t since, bool latest_only) const;
 	std::string csv(const std::string &name) const;          // every report, one row each
+
+	// Winlink Standard Forms (wlforms.hpp): Update Forms in the background; collect() after each command and pass puts
+	// what it adapted in the library and says so ("form_update" event)
+	std::string wl_update(const std::string &url, bool force);   // "" = started
+	std::string wl_readapt();                                  // adapt the installed files again, now
+	bool wl_collect();                  // true: an update finished (the library may have changed)
+	std::string wl_status_json() const;
+	WlUpdater &wl() { return *wl_; }
+	// a Winlink message for a report (id) or for answers given now: {subject, body, to, xml_name, xml, extra}
+	std::string winlink_json(const std::string &fill_id, const std::string &name, int version, const jsonm::Value *answers, std::string &err);
+	// an RMS_Express_Form XML read back: the form it belongs to and the values by field
+	std::string wl_view_json(const std::string &xml, std::string &err) const;
 
 	void flush();                       // what the handlers queued (form requests, definitions asked for): sent now
 	void load();
@@ -159,7 +186,13 @@ public:
 	const std::vector<Fill> &fills() const { return fills_; }
 
 private:
-	std::map<std::string, std::map<int, FormDef>> lib_;      // name -> version -> definition
+	std::map<std::string, std::map<int, FormDef>> lib_;      // name -> version -> definition (the one used)
+	std::map<std::string, std::map<int, std::vector<FormDef>>> alts_;   // the others with the same name and version (flagged)
+	std::map<std::string, std::string> from_;                // name -> where its newest version came from ("" here)
+	std::unique_ptr<WlUpdater> wl_;
+	std::string save_def(const FormDef &d, const std::string &from, bool &conflict);
+	std::string wl_install(const WlSetResult &r, int &added, int &same);
+	std::string send_as_mail(const FormDef &d, const FillIn &f, const std::string &dst, int prio, std::string &id_out, std::string &bytes_out);
 	std::vector<Fill> fills_;
 	std::map<std::string, std::vector<std::string>> sent_to_;   // form name -> destinations it was sent to
 	std::set<std::string> asked_;       // "SRC|name|version": a definition already asked for

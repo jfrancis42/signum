@@ -555,7 +555,10 @@ text; **Conversation** under a message lists the others with the same correspond
 **Attachments.** A received mail lists its attachments, each with **View** (opens it in a new browser tab:
 pictures, PDF and plain text show there; anything else downloads) and **Save** (downloads it under its own name).
 A received file has the same two buttons. They read the kept `.eml` or file on the station (up to 3 MB through
-the page; a bigger one is named with its path under the sync folder).
+the page; a bigger one is named with its path under the sync folder). A Winlink form's attachment
+(`RMS_Express_Form_*.xml`) also has **Form**: its values shown with the labels of this station's adapted form,
+and **Fill in … with these** to open that form in the Forms tab with them ([Winlink Standard
+Forms](forms.md#arriving-from-outside-the-xml-read-back)); the form's own viewer is never run.
 
 **Folders, as in a mail client.** **Inbox** and **Sent**, plus **Archive** and **Trash**, which hold both
 directions. **Archive** takes an item out of the Inbox or Sent and keeps it (archived items are kept when the
@@ -570,6 +573,26 @@ included. It is kept in `.hf-sync/bundles/messages.json` under the sync folder; 
 `inbox/messages/<SENDER>/` (`msg-...txt`), `inbox/mail/<SENDER>/` (`mail-...eml`) and `inbox/files/<SENDER>/` (files under their names; [Folder layout](sync.md#folder-layout)). WebSocket requests: `msg_list`,
 `msg_send`, `msg_preview`, `msg_read`, `msg_cancel`, `msg_resend`, `msg_delete`, `msg_attachment`, `msg_move`, `msg_purge`,
 `msg_empty_trash` ([src/web/README.md](../../src/web/README.md)).
+
+## Forms tab
+
+The form library, the form to fill in, and the reports ([Forms](forms.md)). Above the library:
+
+| Control | |
+|---|---|
+| **New form**, **Import…** (and **Edit as new version** in a form) | make or load a definition ([The definition](forms.md#the-definition)) |
+| **Update Forms** | download Winlink's current Standard Forms over this station's internet connection and adapt them ([Winlink Standard Forms](forms.md#winlink-standard-forms)); never over the radio. Beside it the status: the step while it runs, then the version installed, when, and how many were adapted fully, approximately or failed (hover: the ones that failed and why), or why it failed |
+| search box | filters the library by title, name or folder |
+
+The library is grouped: **Made here**, **Received**, **Winlink Standard Forms** (folded by Winlink's folders).
+A form adapted only approximately is marked *approx.*; one with a second definition of the same name and
+version from another station is marked (*1 other*; [Versions and the issue time](forms.md#versions-and-the-issue-time)).
+An adapted Winlink form shows where it is from, how well it was adapted and the notes, and has **Winlink copy**:
+the message Winlink Express and Pat expect for the answers in the form (text and `RMS_Express_Form` XML, each
+with a Save button). Each received or sent report of such a form has **Winlink** for the same. The destination
+box takes a call, an `@label` (a group gives every member a copy) or an internet address (`name@domain`,
+`CALL@winlink.org`), which sends the report as mail through a mail gateway, an adapted Winlink form in Winlink's
+format.
 
 ## Network tab
 

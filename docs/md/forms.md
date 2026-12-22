@@ -8,7 +8,9 @@ colours on the map.
 
 Forms ride on [bundles](bundles.md), so you name a destination (a call sign or an `@label` such as `@HQ`) and
 nothing else. Which stations and which links carry a report is the network's job. The idea is the same as
-Winlink's forms (ICS-213 and others; credited, nothing copied).
+Winlink's forms (ICS-213 and others; credited, nothing copied). Winlink's own **Standard Forms** can be downloaded
+and used as Signum forms, and they leave the Signum network in Winlink's format: see
+[Winlink Standard Forms](#winlink-standard-forms).
 
 ## An example: power, water, internet
 
@@ -33,13 +35,16 @@ in the legend ("on 12, off 5, generator 3, no answer 9").
 
 ## The definition
 
-One JSON object, UTF-8, at most 16 KiB. It is stored and sent byte for byte, and its SHA-256 names it exactly.
+One JSON object, UTF-8, at most 64 KiB. It is stored and sent byte for byte, and its SHA-256 names it exactly.
 
 | Key | | |
 |---|---|---|
 | `signum_form` | required | `1`: the schema. A newer schema is refused, with the reason |
 | `name` | required | 1-32 characters: `a-z`, `0-9`, `-` and `_`, starting with a letter or digit |
-| `version` | required | 1-65535. A changed form needs a new version: a second, different definition with the same name and version is refused (old reports name the version they were filled in on) |
+| `version` | required | 1-65535. A changed form needs a new version: a second, different definition with the same name and version made here is refused (old reports name the version they were filled in on); one that arrives from elsewhere is kept and flagged ([Versions and the issue time](#versions-and-the-issue-time)) |
+| `issued` | | when this definition was issued (UTC seconds). A form saved here without one gets the time it was saved; more than 10 minutes ahead of this station's clock is refused |
+| `origin` | | where the form comes from, up to 32 characters (`winlink-standard` for an adapted Winlink form) |
+| `winlink` | | an adapted Winlink form's template and the facts needed to turn its reports back into Winlink's message ([below](#winlink-standard-forms)) |
 | `title`, `description` | | shown to the operator (80 and 1000 bytes at most) |
 | `publisher` | | the call sign that made it (the editor fills it in) |
 | `dest` | | the default destination for reports: a call sign or `@label`. Without one the operator must name one |
@@ -47,7 +52,7 @@ One JSON object, UTF-8, at most 16 KiB. It is stored and sent byte for byte, and
 | `ttl` | | a report's lifetime in seconds (default: by class) |
 | `repeat` | | `{"every_h": 6}`: the Forms tab marks the form **due** when this station's last report is older than that. `{"on_change": true}`: no timer, and **Send report** is only enabled when an answer differs from the last report |
 | `supersede` | | `true`: a newer report from a station replaces its older one still on the way (the older one shows `superseded`) |
-| `fields` | required | 1 to 64 fields, below |
+| `fields` | required | 1 to 512 fields, below (Winlink's largest standard form has 416) |
 
 Each field has an `id` (1-16 characters: `a-z`, `0-9`, `_`). The id is what matches answers across versions, so
 keep its meaning when you change a form. Each field also has a `kind`, an optional `label` and `help`, and
@@ -68,8 +73,29 @@ Every problem is reported plainly, with the field it is in: `field 2 (power): ch
 Forms are kept under the sync root in `.hf-sync/forms/lib/<name>/v<N>.json`. **Every version is kept**: new
 reports use the newest, and older reports stay readable. A form arrives in the library by:
 - the editor or **Import…** in the Forms tab (WebSocket `form_save`),
-- a form bundle from another station (**Send this form to**, WebSocket `form_send`),
-- a **form request**: see below.
+- a form bundle from another station (**Send this form to**, WebSocket `form_send`; to a call sign or to a group
+  label such as `@ALL-NM`, which gives every member a copy),
+- a **form request**: see below,
+- **Update Forms**: Winlink's Standard Forms, adapted ([below](#winlink-standard-forms)).
+
+The Forms tab groups the library by where a form comes from: **Made here**, **Received** (from another
+station), and **Winlink Standard Forms** by Winlink's folders (an adapted Winlink form that arrived from another
+station stays in that group, with "from CALL"), with a search box over titles, names and folders.
+
+## Versions and the issue time
+
+The same rule as for node records ([nodes.md](nodes.md)): every definition carries the time it was **issued**.
+
+- **Every version is kept.** The one used for new reports is the **highest version**.
+- **A higher version always wins**, whatever its issue time.
+- **The same name and version, different content** (two stations edited the same form without giving it a new
+  version): made here, it is refused (give the change a new version). Arrived from elsewhere, it is **kept**
+  beside the other (`v<N>~<hash>.json` in the form's folder) and **flagged** (`conflicts` in `form_list`, the
+  `definition_conflict` event, a mark in the library); the one with the **later issue time** is the one used.
+  Reports name their definition by its tag, so a report filled in on either one is read with the right one.
+- **More than 10 minutes ahead** of this station's clock is refused, as for node records: a station with a wrong
+  clock cannot make its edit win everywhere for days.
+- The same definition again (the same bytes) changes nothing.
 
 ## The report, byte by byte
 
@@ -178,11 +204,135 @@ WebSocket requests (answers come as `sync` events; [src/web/README.md](../../src
 | `form_fill` | `name`, `version`, `answers` (by field id: a choice by text or index, a list for `many`, a number, text, a position as `"LAT,LON"`, a locator or `{"lat","lon"}`), `dst` (default: the form's), `class` (default: the form's) | `form_result` (`id`, `bytes`), or the reason it was refused, before anything is sent |
 | `form_results` | `form`, `fields` (ids; default: the choice and number fields), `since` (UTC s), `latest` (default true), `tag` (echoed) | `form_results` |
 | `form_csv` | `form` | `form_csv` (`text`) |
+| `form_update` | `url` (the "latest" JSON; default Pat's endpoint), `force` (adapt again even when the version is the installed one), `local` (`true`: adapt the installed files again, no download) | `form_update` (the status, below) at once, and again when it ends; then `forms` |
+| `form_update_status` | | `form_update`: `state` (`none`, `running` with `step`, `done`, `current`, `failed`, `readapted`), `installed`, `latest`, `previous`, `url`, `last_update`, `error`, `issued`, `full`, `approximate`, `failed`, `skipped`, `problems` (up to 30 templates not adapted, with why); when an update ends also `added`, `unchanged`, `library_errors` |
+| `form_winlink` | `fill` (a report's id), or `name`, `version`, `answers` (as `form_fill`) | `form_winlink`: `subject`, `body`, `to`, `cc` (the template's), `xml_name`, `xml`, `extra` (text attachments: `name`, `text`) |
+| `form_wl_view` | `xml` (an `RMS_Express_Form` attachment's text), `tag` (echoed) | `form_wl_view`: `form` and `version` (the adapted form it belongs to; `""` when this station has none), `title`, `params` (`form_parameters`), `fields` (`id`, `label`, `kind`, `var`, `value`), `other` (variables no field holds), `answers` (to fill the form in with: by field id) |
+
+`form_fill` with `dst` an internet address (`name@domain`, also `CALL@winlink.org`) sends the report as mail
+through a mail gateway ([gateways.md](gateways.md)) instead of as a report bundle: an adapted Winlink form as
+Winlink's message, a Signum form as its labels and answers in plain text.
 
 A report's status is its bundle's: `queued`, `held`, `handed`, `custody`, `delivered`, `expired`, `failed`,
 `superseded` ([bundles.md](bundles.md)).
 
+## Winlink Standard Forms
+
+Winlink's clients (Winlink Express, Pat) share a set of **Standard Forms**: ICS 213, ICS 213RR, ICS 205 and the rest
+of the ICS forms, Radiograms, damage assessments, state and national forms, about 155 templates in folders. The
+forms are the **Winlink Development Team's**. Signum does not include them, in the source or in any package: **each
+station downloads them itself**, from the same place Pat downloads them
+(`https://api.getpat.io/v1/forms/standard-templates/latest`, which names the current archive). The download does
+not state a license, so Signum never redistributes it; it adapts the copy you downloaded, on your station. What
+Signum knows of Winlink's template format and of the message and XML a client builds from it was learned from
+Pat's documentation and source (MIT, [la5nta/pat](https://github.com/la5nta/pat)); nothing of Pat's code is in
+Signum.
+
+### Update Forms
+
+**Update Forms** in the Forms tab (WebSocket `form_update`) asks for the latest version, and when it is newer than
+the one installed, downloads the archive (about 12 MB, with `curl`; at most 40 MB is accepted), unpacks it into
+`.hf-sync/forms/winlink/files/` (the originals, kept for the round trip; the previous set is kept until the new
+one is in place) and adapts every template. It runs in the background: the station keeps working, the status line
+shows the step, then the version installed, when, and how many forms were adapted **fully**, **approximately** or
+**failed** (hover for why). Asking again with nothing new says *the latest* and downloads nothing. It needs this
+station's internet connection: **nothing of it goes over the radio**.
+
+The archive is data from the internet and is treated as such: only stored and deflated entries are read, every
+name is checked (no `..`, absolute paths, hidden names or control characters), sizes and counts are limited, and
+CRCs are checked. **The forms' HTML and JavaScript are never run**, in the station or in the page: Signum reads
+the HTML as text to learn the fields.
+
+From a script, the same request over the WebSocket, for instance with Python's `websocket-client`:
+
+```
+python3 -c '
+import json, websocket
+w = websocket.create_connection("ws://127.0.0.1:8770/")
+w.send(json.dumps({"type": "subscribe", "streams": ["sync"]}))
+w.send(json.dumps({"type": "form_update"}))
+while True:
+    m = json.loads(w.recv())
+    if m.get("event") == "form_update" and m["data"].get("state") != "running":
+        print(m["data"]); break'
+```
+
+### How a Winlink form becomes a Signum form
+
+A Winlink form is a text **template** (`ICS213 General Message.txt`: `Form:`, `To:`, `Subject:`, `Msg:` and a
+body with `<var Name>` placeholders and insertion tags such as `<MsgSender>` or `<UDateTime>`) and an HTML **input
+form** that a browser fills in. The adapter reads the template and, without running it, the input form:
+
+- every `<var X>` becomes a field (its id from the name, `var` keeps the name as written): a `<select>`, radio
+  buttons or a list of options become **pick-one** (`one`), check boxes **multiple choice** (`many`), a
+  `<textarea>` a text field with several lines, a `maxlength` a length limit; the labels come from the HTML;
+- a hidden input with a fixed value is kept as that value (it goes into the XML as Winlink Express would send it);
+  one whose value is an insertion tag (`{MsgSender}`, `{UDateTime}`) is filled in when the report is sent;
+- Winlink Express's own message variables (`MsgSender`, `MsgTo`, `MsgIsReply`, …) and `Def:` values are never
+  fields;
+- the template itself is kept inside the definition (the `winlink` block), so every station that has the form can
+  turn a report back into Winlink's message.
+
+**Adapted approximately** means some of it could not be read from the HTML alone, so those fields are plain text
+and the form says which (the Forms tab shows the notes): a placeholder the input form does not have, a hidden
+field that the form's **script** fills in (in Winlink Express the script composes it; here you type it), choices
+the script builds. ARRL's **Radiogram** is the clearest case: its whole message (`<var MsgToSend>`) is composed
+by the form's script, so here it is one large text field. Every placeholder still becomes a field: nothing of the
+template is lost. On the 1.1.23.0 set (2026-11-23): 155 templates, **66 adapted fully, 89 approximately, 0
+failed**; 7,097 placeholders: 6,693 fields, 351 fixed hidden values, 16 automatic, 37 Winlink Express's own or
+`Def:` values.
+
+Adapted forms are named `wl-` and the file name (`wl-ics213-general-message`), shortened with a short hash when
+long or when two would collide. Their **version** comes from the set's (`1.1.23.0` → `10231`: the last two parts
+and the adapter's revision), and their **issue time** is the set's date in its change log, not the moment of
+the download, so every station that adapts the same set gets **byte-identical definitions**: a report filled in
+at one is read at every other, even when they downloaded separately. `origin` is `winlink-standard`. A newer set
+gives a higher version (the old one is kept for old reports). An adapted definition is up to about 32 KB (the
+largest, 416 fields), so it is a definition to send on purpose, not by the dozen.
+
+### On the Signum network: only the answers
+
+An adapted form is a Signum form: **Send this form to** gives it to a call or a group label (every member of a
+`@group` gets a copy) and only the compact report travels after that: an ICS 213 with every field answered (short
+test answers) was a 255-byte report, where Winlink's message for it, text and XML, is about 3 KB. The report is
+mostly the answers' own text, so long answers cost what they are. The whole library is never sent:
+each station that has the internet runs Update Forms itself, and a station without it gets the forms it needs one
+at a time, sent to it or to its group, within the usual airtime limits and priorities.
+
+### Leaving the Signum network: Winlink's format
+
+When a report goes to an **internet address** (through a mail gateway: `name@domain`, or `CALL@winlink.org`), it
+leaves as **the message a Winlink client builds**: the subject and body made from the template with the answers
+and the insertion tags (sender, date and time, position, sequence number), and the attachment
+`RMS_Express_Form_<display form>.xml` (`form_parameters` and every variable), so Winlink Express and Pat open it
+with their own viewer. The rendering follows Pat's builder: it was compared **byte for byte** with Pat's own code
+(its forms package, run on the same answers) for all 155 templates of the 1.1.23.0 set: subject, body, to, cc and
+the XML are identical, with one deliberate difference: a template saved in Windows-1252 (one, *BC Resource Request*)
+is turned into UTF-8 here (its dash is a dash), where Pat passes the byte through. Times are the sending station's
+local time for `<Date>`, `<Time>`, `<DateTime>` and UTC for the `U` tags, as in Pat.
+
+**Winlink copy** (in the form, and **Winlink** beside each report; WebSocket `form_winlink`) shows the same
+message for answers or a report already sent, with buttons to save the text and the XML: to paste into Pat or
+Winlink Express by hand.
+
+Mail to `CALL@winlink.org` is delivered by Winlink only when that account accepts internet mail from the gateway's
+address (Winlink's own rules for internet senders; not something Signum controls). A Winlink gateway that speaks
+to the CMS directly is not built ([gateways.md](gateways.md)).
+
+### Arriving from outside: the XML read back
+
+A mail that arrives with an `RMS_Express_Form_*.xml` attachment gets a **Form** button in the Messages tab
+(WebSocket `form_wl_view`): the station finds the adapted form with that display form (Update Forms first, or have
+it sent) and shows the values with the form's labels, and anything the form has no field for by its name. **Fill
+in … with these** opens the form in the Forms tab with those answers, to send on as a Signum report. The XML is
+only read: the form's own viewer is never run. Without the adapted form, the values are shown by their names.
+
 ## Not yet
+
+- Sharing the whole Winlink library station to station (only over an internet transport, never over the radio) is
+  not built: each station runs Update Forms, or is sent the forms it needs.
+- The forms' own HTML (their input and viewer pages) is not shown; the Forms tab draws every form the same way.
+  A form's `ReplyTemplate:` (Winlink's reply form) is kept but not used.
 
 - Forms go to the destinations you name. They are not yet flooded to every node.
 - Automatic fields from sensors over MQTT, and a station's reachability test, are not built. Position is the only

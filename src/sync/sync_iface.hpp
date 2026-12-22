@@ -239,6 +239,11 @@ private:
 			forms_->my_pos = [this] { return node_pos_; };
 			forms_->record_of = [this](const std::string &call) { return nodes_ ? nodes_->record(call) : nullptr; };
 			forms_->label_view = [this](const std::string &l) { return nodes_ ? nodes_->label(l) : hfsync::LabelView{}; };
+#ifdef SIGNUM_VERSION
+			forms_->program = std::string("Signum ") + SIGNUM_VERSION;   // (ProgramVersion in a Winlink message)
+#endif
+			// a report for an internet address leaves as mail through the nearest mail gateway (gateway.hpp)
+			forms_->send_mail = [this](const hfsync::MailMsg &m, int prio, std::vector<std::string> &ids) { return gw_ ? gw_->mail_send(m, prio, ids) : std::string("no mail layer"); };
 			forms_->attach(*bundles_);
 			gw_.reset(new hfsync::Gateway(root, c, gw_opts));
 			gw_->emit = [this](const std::string &kind, const std::string &json) {
@@ -820,7 +825,7 @@ private:
 		const bool parsed = jsonm::parse(req, v) && v.kind == jsonm::Value::OBJ;
 		const std::string op = parsed ? v.str("op") : "";
 		const std::string fname = parsed ? v.str("form", v.str("name")) : "";
-		const bool query = op == "list" || op == "get" || op == "results" || op == "csv";
+		const bool query = op == "list" || op == "get" || op == "results" || op == "csv" || op == "update_status" || op == "winlink" || op == "wl_view";
 		if (!b || !forms_) err = "no call sign set";
 		else if (!parsed) err = "bad request";
 		else if (op == "list") {}
@@ -863,6 +868,22 @@ private:
 				if (!bundles_->net.empty()) c = "TRAINING (network " + bundles_->net + "): not real traffic\r\n" + c;
 				event("form_csv", "{\"form\":" + jsonm::quote(fname) + ",\"text\":" + hfsync::json_quote_bytes(c) + ",\"training\":" + jsonm::quote(bundles_->net) + "}");
 			}
+		} else if (op == "update") {
+			// Update Forms (docs/md/forms.md "Winlink Standard Forms"): the download runs in a thread of its own; the
+			// adapted forms go in the library when it ends (loop(): wl_collect). local: adapt the installed files again
+			const jsonm::Value *fo = v.get("force"), *lo = v.get("local");
+			if (lo && lo->kind == jsonm::Value::BOOL && lo->b) err = forms_->wl_readapt();
+			else err = forms_->wl_update(v.str("url"), fo && fo->kind == jsonm::Value::BOOL && fo->b);
+			event("form_update", forms_->wl_status_json());
+		} else if (op == "update_status") event("form_update", forms_->wl_status_json());
+		else if (op == "winlink") {
+			// the Winlink message for a report (fill: its id) or for answers given now: to copy into Pat or Winlink Express
+			const std::string j = forms_->winlink_json(v.str("fill"), fname, int(v.num("version")), v.get("answers"), err);
+			if (err.empty()) event("form_winlink", j);
+		} else if (op == "wl_view") {
+			// an RMS_Express_Form XML (a Winlink form that arrived as mail): the form it belongs to, its values by field
+			const std::string j = forms_->wl_view_json(v.str("xml"), err);
+			if (err.empty()) event("form_wl_view", v.str("tag").empty() ? j : "{\"tag\":" + hfsync::json_quote_bytes(v.str("tag")) + "," + j.substr(1));
 		} else err = "unknown form request " + op;
 		if (!query || !err.empty())
 			event("form_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + hfsync::json_quote_bytes(err) + extra + ",\"request\":" + (parsed ? req : std::string("null")) + "}");
@@ -1029,6 +1050,7 @@ private:
 			for (Cmd &c : cmds) run(c);
 			cmds.clear();
 			if (upd_) upd_->collect();   // a software update's install finished: said now, not at the next bundle pass
+			if (forms_ && forms_->wl_collect()) event("forms", forms_->list_json());   // Update Forms finished: its forms are in the library
 			if (sess_) {
 				sess_->tick(hfsync::now_s());
 				if (sess_->done() && !done_sent_) { done_sent_ = true; pend_.push_back(Out{DONE, gen_, "", "", 0}); }

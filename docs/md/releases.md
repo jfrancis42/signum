@@ -7,6 +7,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Example: a weather station on periodic syncs ([Example](example-weather-station.md)).**
+  `examples/weather-station/wx-station.py` (installed under `/usr/share/signum/examples/`) writes a small JSON
+  weather reading into a synced folder every few minutes (a stand-in fed from the NWS and Open-Meteo; swap in real
+  sensors), and a schedule entry syncs it to HQ every hour.
+
 - **Messages tab as a mail client:** attachments of received mail (and received files) can be viewed in a new
   tab or saved; **Archive** and **Trash** folders, Delete (to the Trash, which empties itself after 30 days),
   Restore, Delete for good (with the kept file), Empty Trash, and tick boxes for acting on many at once

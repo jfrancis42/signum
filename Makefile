@@ -176,6 +176,8 @@ install: build/signum $(if $(UPD_DEFS),build/signum-release-sign)
 	install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
 	install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf
 	install -m 644 dist/signum.service $(DESTDIR)$(datadir)/signum/examples/signum.service
+	install -d $(DESTDIR)$(datadir)/signum/examples/weather-station
+	install -m 755 examples/weather-station/wx-station.py $(DESTDIR)$(datadir)/signum/examples/weather-station/wx-station.py
 	install -m 644 dist/signum-cpufreq.service $(DESTDIR)$(datadir)/signum/examples/signum-cpufreq.service
 	install -m 644 dist/rigctld-signum.service dist/rigctld-ft891.service dist/pat-signum.service dist/signum-panel.service dist/signum-panel.default $(DESTDIR)$(datadir)/signum/examples/
 	install -m 644 dist/signum.1 $(DESTDIR)$(mandir)/man1/signum.1

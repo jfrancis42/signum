@@ -83,6 +83,9 @@ entry's time does not run it late (beyond `grace`): it is logged as missed.
 All times are UTC (the computer's clock: run it from NTP or GPS,
 `signum-gps-time-setup`).
 
+For a complete use of `sync` entries (a field station reporting weather readings to HQ every hour), see
+[Example: a weather station](example-weather-station.md).
+
 ### Every station's clock must be right
 
 A schedule is only as good as the clocks that run it. Each station changes frequency, listens and calls at the

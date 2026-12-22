@@ -214,6 +214,9 @@ radio](docs/md/radio-other.md).
   ([scheduler](docs/md/schedule.md)). Every station that runs schedules
   needs an accurate clock: NTP with internet, NTP plus a GPS through gpsd
   without; drifting clocks make calls near frequency changes fail.
+  Example: a field weather station that reports to HQ on an hourly
+  scheduled sync ([example](docs/md/example-weather-station.md),
+  `examples/weather-station/wx-station.py`).
 - **ALE** (alpha, not yet tried on the air): call a station on the best
   channel its schedule puts it on, ranked by both stations' charts
   (narrow CALL, its ACK, then a sync there; no answer, the next channel),
@@ -546,7 +549,7 @@ The [user guide](docs/md/README.md):
 - [Signing and the build tiers](docs/md/signing.md), [Encryption](docs/md/encryption.md) (non-amateur use only), [chat](docs/md/chat.md), [file sync](docs/md/sync.md),
   [transports](docs/md/transports.md), [bundles and messages](docs/md/bundles.md), [forms](docs/md/forms.md),
   [node records](docs/md/nodes.md), [routing](docs/md/routing.md), [gateways](docs/md/gateways.md),
-  [software updates](docs/md/updates.md) (turned off), [scheduler](docs/md/schedule.md), [ALE](docs/md/ale.md), [soundings](docs/md/sounding.md),
+  [software updates](docs/md/updates.md) (turned off), [scheduler](docs/md/schedule.md), [example: a weather station](docs/md/example-weather-station.md), [ALE](docs/md/ale.md), [soundings](docs/md/sounding.md),
   [positions](docs/md/position.md), [modem only](docs/md/modem-only.md), [training](docs/md/training.md), [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
 - [Hardware and performance](docs/md/performance.md): real-time priority, CPU clock, CPU health
 - [Running Signum](docs/md/running.md) (systemd service), [Command-line options and the settings file](docs/md/options.md)

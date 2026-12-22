@@ -638,6 +638,13 @@ pre.ntraw { white-space: pre-wrap; word-break: break-all; font: 11px var(--mono)
 .fmrow { display: grid; grid-template-columns: 30px 120px 130px 90px 1fr; gap: 6px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
 .fmrow .st-delivered, .fmrow .st-ok { color: var(--green); } .fmrow .st-failed, .fmrow .st-expired, .fmrow .st-bad { color: #ffb3ad; } .fmrow .st-held, .fmrow .st-needs { color: var(--amber); }
 #fmedtab td input, #fmedtab td select { width: 100%; min-width: 50px; }
+#fmlib .fmgrp { font: 600 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 10px 0 5px; }
+#fmlib details.fmfold > summary { cursor: pointer; font-size: 12px; color: var(--dim); margin: 3px 0; } #fmlib details.fmfold { margin-left: 4px; }
+.fmtag { color: var(--dim); border: 1px solid var(--card-edge); border-radius: 999px; padding: 0 6px; font: 10px var(--sans); margin-left: 4px; }
+.fmtag.warn { color: #2b1d00; background: var(--amber); border-color: var(--amber); }
+#fmwlinfo { font-size: 11.5px; color: var(--dim); margin: 2px 0 6px; } #fmwlinfo ul { margin: 4px 0 0 16px; padding: 0; }
+#fmwlm pre { white-space: pre-wrap; font: 12px var(--mono); background: rgba(255,255,255,.04); border: 1px solid var(--card-edge); border-radius: 8px; padding: 8px; max-height: 46vh; overflow: auto; margin: 0; }
+#fmwlm table { font-size: 12px; border-collapse: collapse; width: 100%; } #fmwlm td { border-bottom: 1px solid rgba(255,255,255,.05); padding: 3px 6px; vertical-align: top; } #fmwlm td:first-child { color: var(--dim); width: 40%; }
 .fmerr { color: #ffb3ad; font-size: 12px; white-space: pre-wrap; }
 .fmok { color: #9ff5b9; font-size: 12px; }
 #fmtable td.c { font-weight: 600; }
@@ -1384,11 +1391,14 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <span class="saved" title="docs/md/forms.md">A form is sent once; a report carries only the answers (a few dozen bytes) to the form's destination, by whatever links exist.</span>
       <button class="btn sm" id="fmnew">New form</button>
       <label class="btn sm" style="cursor:pointer" title="a form definition (.json) from a file">Import… <input type="file" id="fmimport" accept=".json,application/json" style="display:none"></label>
+      <button class="btn sm" id="fmupd" title="download the current Winlink Standard Forms over this station's internet connection (the same source Pat uses) and adapt them as Signum forms: on the Signum network only the answers travel. Nothing goes over the radio.">Update Forms</button>
+      <span class="saved" id="fmupdst" title=""></span>
       <span class="saved" id="fmmsg" style="margin-left:auto"></span>
     </div>
     <div class="fmwrap">
       <div>
         <div class="schh">Library</div>
+        <input id="fmq" placeholder="search the library" style="width:100%;box-sizing:border-box;margin-bottom:4px" title="by title, name or folder">
         <div id="fmlib"></div>
         <div class="rigwarn" id="fmmissing" style="display:none;margin-top:8px"></div>
       </div>
@@ -1397,9 +1407,10 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div id="fmfillbox" style="display:none">
           <div class="schh"><span id="fmtitle"></span> <span class="saved" id="fmver" style="text-transform:none;letter-spacing:0;font-weight:400"></span></div>
           <div class="saved" id="fmdesc"></div>
+          <div id="fmwlinfo" style="display:none"></div>
           <div id="fmfields"></div>
           <div class="crow">
-            <input id="fmdst" placeholder="to: CALL or @label" maxlength="33" style="width:160px;text-transform:uppercase" title="the form's default destination; change it to send this report elsewhere">
+            <input id="fmdst" placeholder="to: CALL or @label" maxlength="120" style="width:200px" title="the form's default destination; change it to send this report elsewhere. An internet address (name@domain, also CALL@winlink.org) sends it as mail through a mail gateway: a Winlink form as Winlink's text and XML">
             <select id="fmcls" title="the class: 0 goes first"><option value="">class: the form's</option><option value="0">0 emergency</option><option value="3">3 priority</option><option value="4">4 routine</option><option value="5">5 bulk</option></select>
             <button class="btn primary" id="fmsend">Send report</button>
             <span class="saved" id="fmsendmsg"></span>
@@ -1409,6 +1420,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
             <button class="btn" id="fmdist" title="send this form's definition to a station or a label: they can then fill it in">Send this form to</button>
             <button class="btn" id="fmedit" title="open it in the editor as a new version">Edit as new version</button>
             <button class="btn" id="fmdl">Download</button>
+            <button class="btn" id="fmwlcopy" style="display:none" title="the message Winlink Express and Pat expect for these answers (the text and the RMS_Express_Form XML), to copy or save">Winlink copy</button>
             <button class="btn danger" id="fmdel">Delete</button>
           </div>
           <div class="schh">Results <select id="fmtwin"><option value="latest">latest per station</option><option value="all">every report</option></select> <button class="btn sm" id="fmcsv">Export CSV</button> <button class="btn sm" id="fmmap" title="show these results on the Soundings tab's map">On the map</button></div>
@@ -1441,6 +1453,12 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     </div>
   </div>
 </div>
+
+<div class="modal" id="fmwlm"><div class="box about">
+  <h3 id="fmwlt">Winlink form</h3>
+  <div id="fmwlb"></div>
+  <div class="crow"><span id="fmwlbtns"></span><button class="btn" id="fmwlclose" style="margin-left:auto">Close</button></div>
+</div></div>
 
 <div class="modal" id="about"><div class="box about">
   <h3>Signum</h3>
@@ -2134,7 +2152,7 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   if (t.dataset.p === "msgs") mgReq();
   if (t.dataset.p === "sync") syncReq();
   if (t.dataset.p === "sched") schedReq();
-  if (t.dataset.p === "forms") { fmReq(); if (fmSel) { quiet({type: "form_get", name: fmSel}); fmResults(); } }
+  if (t.dataset.p === "forms") { fmReq(); quiet({type: "form_update_status"}); if (fmSel) { quiet({type: "form_get", name: fmSel}); fmResults(); } }
   if (t.dataset.p === "net") netReq();
   if (t.dataset.p === "sound") { soundReq(); if (mfOn()) mfReq(); setTimeout(() => { if (!map.fitted) { map.fitted = true; sndFit(); } else sndDraw(); }, 0); }
   try { localStorage.setItem("tab", t.dataset.p); } catch (e) {}
@@ -2650,7 +2668,7 @@ function mgOpen(f, id) {
       `<span class="k">Written</span><span class="v">${mgTT(it.t)}</span><span class="k">Arrived</span><span class="v">${mgTT(it.got)}</span>` +
       `<span class="k">Priority</span><span class="v">${esc(MG_CLS[it.prio] || it.prio)}</span>` +
       (it.file ? `<span class="k">Kept in</span><span class="v">${esc(it.file)}</span>` : "") +
-      (it.attachments && it.attachments.length ? `<span class="k">Attached</span><span class="v">${it.attachments.map((n, i) => `<span class="mgatt">${esc(n)} <button class="btn small" data-a="att-view" data-n="${i}" title="open it in a new tab">View</button><button class="btn small" data-a="att-save" data-n="${i}" title="download it">Save</button></span>`).join(" ")}</span>` : "") + `</div>` + sigLine +
+      (it.attachments && it.attachments.length ? `<span class="k">Attached</span><span class="v">${it.attachments.map((n, i) => `<span class="mgatt">${esc(n)} <button class="btn small" data-a="att-view" data-n="${i}" title="open it in a new tab">View</button><button class="btn small" data-a="att-save" data-n="${i}" title="download it">Save</button>${/^RMS_Express_Form_.*\.xml$/i.test(n) ? `<button class="btn small" data-a="att-form" data-n="${i}" title="a Winlink form: show its values with this station's adapted form (Forms tab, Update Forms); its own viewer is never run">Form</button>` : ""}</span>`).join(" ")}</span>` : "") + `</div>` + sigLine +
       (it.notes && it.notes.length ? `<div class="mgsig st-held">${esc(it.notes.join("; "))}</div>` : "") +
       (it.kind === "file" ? `<div class="mgbody">${esc(it.subject)}${it.text ? " — " + esc(it.text) : ""}\nSaved as ${esc(it.file)} under the sync folder. <button class="btn small" data-a="att-view" data-n="0" title="open it in a new tab">View</button><button class="btn small" data-a="att-save" data-n="0" title="download it">Save</button></div>` : `<div class="mgbody">${esc(it.text || "")}</div>`) +
       `<div class="mgbtns"><button class="btn primary" data-a="reply">Reply</button><button class="btn" data-a="fwd">Forward</button><button class="btn" data-a="unread">Mark unread</button>${mgBoxBtns(it)}</div>` +
@@ -2694,6 +2712,9 @@ $("#mgview").addEventListener("click", e => {
   } else if (a === "fwd") {
     const who = mgSel.f === "inbox" ? (it.from || it.src) : "me";
     mgCompose({subject: it.subject ? "Fwd: " + it.subject.replace(/^(fwd?\s*:\s*)+/i, "") : "", text: `\n\n---- forwarded: from ${who}, ${mgTT(it.t)} ----\n${it.text || ""}`});
+  } else if (a === "att-form") {   // a Winlink form's XML: read back as the adapted form (form_wl_view)
+    mgAttWant = {id: it.id, n: +b.dataset.n, form: true};
+    send({type: "msg_attachment", item: it.id, n: +b.dataset.n});
   } else if (a === "att-view" || a === "att-save") {
     mgAttWant = {id: it.id, n: +b.dataset.n, view: a === "att-view", win: a === "att-view" ? window.open("", "_blank") : null};
     if (mgAttWant.win) mgAttWant.win.document.write("<p style='font-family:sans-serif'>Fetching the attachment…</p>");
@@ -2716,6 +2737,7 @@ function mgAttGot(d) {
   if (!w || w.id !== d.item || w.n !== d.n) return;
   const b = atob(d.data), u = new Uint8Array(b.length);
   for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+  if (w.form) { quiet({type: "form_wl_view", xml: new TextDecoder("utf-8").decode(u)}); return; }
   const safe = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf|text\/plain)/i.test(d.type || "");
   const url = URL.createObjectURL(new Blob([u], {type: w.view && safe ? d.type : "application/octet-stream"}));
   if (w.view && safe && w.win) w.win.location = url;
@@ -4518,12 +4540,16 @@ window.addEventListener("resize", () => { dmScale = dmSize(); if (last) render(l
 drawDots([], false);
 // ---------------------------------------------------------------- Forms (docs/md/forms.md)
 let fmList = {forms: [], fills: [], missing: []}, fmSel = null, fmDef = null, fmRes = null, fmEdit = null;
+let fmUpd = null, fmUpdTimer = 0, fmPrefill = null, fmWlNames = new Set(), fmWlLast = null;
 const fmReq = () => quiet({type: "form_list"});
 const fmT = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : "—";
 const fmAns = v => v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? (v.grid || (+v.lat).toFixed(4) + ", " + (+v.lon).toFixed(4)) : String(v);
 function fmMsg(ev, d) {
   if (ev === "forms") { fmList = d; fmRender(); mfOptions(); }
   else if (ev === "form_def") { fmDef = d; fmRenderFill(); }
+  else if (ev === "form_update") { fmUpd = d; fmUpdRender(); }
+  else if (ev === "form_winlink") fmWlShow(d);
+  else if (ev === "form_wl_view") fmWlView(d);
   else if (ev === "form_results") { if (d.tag === "map") { mfRes = d; mfLegend(); sndDraw(); } else { fmRes = d; fmRenderTable(); } }
   else if (ev === "form_csv") { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([d.text], {type: "text/csv"})); a.download = d.form + ".csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
   else if (ev === "form_result") {
@@ -4531,6 +4557,8 @@ function fmMsg(ev, d) {
     if (!d.ok) {
       if (r.op === "save") { $("#fe_msg").className = "fmerr"; $("#fe_msg").textContent = d.error; }
       else if (r.op === "fill") { $("#fmsendmsg").className = "fmerr"; $("#fmsendmsg").textContent = d.error; }
+      else if (r.op === "wl_view" || r.op === "winlink") alert(d.error);
+      else if (r.op === "update") { fmUpd = Object.assign({}, fmUpd || {}, {state: "failed", error: d.error}); fmUpdRender(); }
       else { $("#fmmsg").textContent = "⚠ " + d.error; }
       syncLog("⚠ forms: " + d.error);
       return;
@@ -4549,23 +4577,35 @@ function fmMsg(ev, d) {
   }
 }
 function fmRender() {
-  const due = (fmList.forms || []).filter(f => f.due).length, miss = (fmList.missing || []).length;
+  fmWlNames = new Set((fmList.forms || []).filter(f => f.winlink).map(f => f.name));
+  const due =(fmList.forms || []).filter(f => f.due).length, miss = (fmList.missing || []).length;
   $("#formbadge").textContent = due + miss ? String(due + miss) : "";
-  $("#fmlib").innerHTML = (fmList.forms || []).map(f => `<div class="fmitem${f.name === fmSel ? " on" : ""}" data-n="${esc(f.name)}"><div class="t">${esc(f.title)}${f.due ? '<span class="fmdue">due</span>' : ""}</div>`
-    + `<div class="m">${esc(f.name)} v${f.version}${f.versions.length > 1 ? " (" + f.versions.map(v => "v" + v).join(" ") + ")" : ""} · ${f.fields.length} field${f.fields.length !== 1 ? "s" : ""}${f.dest ? " · to " + esc(f.dest) : ""}</div>`
-    + `<div class="m">${f.reports} report${f.reports !== 1 ? "s" : ""} here${f.last_mine ? " · mine " + esc(sndAgo(f.last_mine)) : ""}${f.repeat ? (f.repeat.every_h ? " · every " + f.repeat.every_h + " h" : " · on change") : ""}</div></div>`).join("")
-    || `<div class="saved">no forms yet: make one, import one, or wait for one to arrive</div>`;
-  $("#fmlib").querySelectorAll(".fmitem").forEach(e => e.onclick = () => { fmSel = e.dataset.n; fmRender(); quiet({type: "form_get", name: fmSel}); fmResults(); });
+  const item = f => `<div class="fmitem${f.name === fmSel ? " on" : ""}" data-n="${esc(f.name)}"><div class="t">${esc(f.title)}${f.due ? '<span class="fmdue">due</span>' : ""}`
+    + `${f.approx ? '<span class="fmtag" title="adapted approximately: some fields are plain text (see the form)">approx.</span>' : ""}${f.conflicts ? `<span class="fmtag warn" title="another definition with the same name and version arrived: both kept (see the sync log)">${f.conflicts} other</span>` : ""}</div>`
+    + `<div class="m">${esc(f.name)} v${f.version}${f.versions.length > 1 ? " (" + f.versions.map(v => "v" + v).join(" ") + ")" : ""} · ${f.fields.length} field${f.fields.length !== 1 ? "s" : ""}${f.dest ? " · to " + esc(f.dest) : ""}${f.source === "received" && f.from ? " · from " + esc(f.from) : ""}</div>`
+    + `<div class="m">${f.reports} report${f.reports !== 1 ? "s" : ""} here${f.last_mine ? " · mine " + esc(sndAgo(f.last_mine)) : ""}${f.repeat ? (f.repeat.every_h ? " · every " + f.repeat.every_h + " h" : " · on change") : ""}</div></div>`;
+  // grouped by where they come from (made here, received, Winlink's standard forms by folder), and searched
+  const fq = ($("#fmq").value || "").trim().toLowerCase(), all = (fmList.forms || []).filter(f => !fq || (f.title + " " + f.name + " " + (f.folder || "")).toLowerCase().includes(fq));
+  $("#fmlib").innerHTML = [["custom", "Made here"], ["received", "Received"], ["winlink", "Winlink Standard Forms"]].map(([k, t]) => {
+    const g = all.filter(f => (f.source || "custom") === k);
+    if (!g.length) return "";
+    if (k !== "winlink") return `<div class="fmgrp">${t} (${g.length})</div>` + g.map(item).join("");
+    const by = {};
+    g.forEach(f => (by[f.folder || "(top)"] = by[f.folder || "(top)"] || []).push(f));
+    return `<div class="fmgrp">${t} (${g.length})</div>` + Object.keys(by).sort().map(fo => `<details class="fmfold"${fq || by[fo].some(f => f.name === fmSel) ? " open" : ""}><summary>${esc(fo)} (${by[fo].length})</summary>${by[fo].map(item).join("")}</details>`).join("");
+  }).join("") || (fq ? `<div class="saved">nothing matches</div>` : `<div class="saved">no forms yet: make one, import one, Update Forms (Winlink's standard forms), or wait for one to arrive</div>`);
+  $("#fmlib").querySelectorAll(".fmitem").forEach(e => e.onclick = () => { fmSel = e.dataset.n; fmPrefill = null; fmRender(); quiet({type: "form_get", name: fmSel}); fmResults(); });
   $("#fmmissing").style.display = miss ? "block" : "none";
   $("#fmmissing").textContent = miss ? "Reports are waiting for their form (asked for from the sender): " + fmList.missing.join(", ") : "";
   $("#fmfills").innerHTML = (fmList.fills || []).map(f => {
     const st = f.status === "needs form" ? "needs" : f.status, who = f.dir === "out" ? "→ " + f.dst : "← " + f.src;
     const ans = f.answers ? Object.entries(f.answers).map(([k, v]) => k + ": " + fmAns(v)).join(" · ") : f.detail;
     return `<div class="fmrow" title="${esc(f.detail || "")}"><span>${f.dir === "out" ? "out" : "in"}</span><span>${esc(who)}</span><span>${esc(fmT(f.t))}</span><span>${esc(f.form)} v${f.version}</span>`
-      + `<span><span class="st-${esc(st)}">${esc(f.status)}</span> ${f.bytes} B · ${esc(ans || "")}</span></div>`;
+      + `<span><span class="st-${esc(st)}">${esc(f.status)}</span> ${f.bytes} B · ${esc(ans || "")}${f.answers && fmWlNames.has(f.form) ? ` <button class="btn sm" data-wl="${esc(f.id)}" title="this report as the Winlink message (text and XML): to pass on to Pat, Winlink Express or by mail">Winlink</button>` : ""}</span></div>`;
   }).join("") || `<div class="saved">no reports yet</div>`;
+  $("#fmfills").querySelectorAll("[data-wl]").forEach(b => b.onclick = () => quiet({type: "form_winlink", fill: b.dataset.wl}));
 }
-const fmLast = () => (fmDef && fmDef.last) || {};
+const fmLast = () => (fmPrefill && fmDef && fmPrefill.form === fmDef.summary.name ? fmPrefill.answers : fmDef && fmDef.last) || {};
 function fmRenderFill() {
   const on = !!(fmDef && fmSel && fmDef.summary.name === fmSel);
   $("#fmfillbox").style.display = on ? "block" : "none";
@@ -4575,6 +4615,14 @@ function fmRenderFill() {
   $("#fmtitle").textContent = s.title;
   $("#fmver").textContent = `${s.name} v${s.version} · ${s.bytes} B definition${s.publisher ? " · from " + s.publisher : ""}${fmDef.last_t ? " · your last report " + fmT(fmDef.last_t) + " (answers filled in from it)" : ""}`;
   $("#fmdesc").textContent = d.description || "";
+  // an adapted Winlink form: where it is from, how well it was adapted, and the way back to Winlink's format
+  const w = d.winlink && d.origin === "winlink-standard" ? d.winlink : null;
+  $("#fmwlinfo").style.display = w ? "block" : "none";
+  $("#fmwlcopy").style.display = w ? "" : "none";
+  if (w) $("#fmwlinfo").innerHTML = `Winlink Standard Forms ${esc(w.std)} · ${esc(w.file)} · adapted ${w.approx ? "<b>approximately</b>" : "fully"}`
+    + `${w.display ? " · goes out to Winlink as its text and " + esc("RMS_Express_Form_" + w.display.replace(/\.[^.]*$/, "") + ".xml") : ""}${w.to ? " · Winlink's template sends it to " + esc(w.to) : ""}`
+    + ((w.notes || []).length ? `<ul>${w.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : "")
+    + `<div>On the Signum network only the answers travel. To an internet address (or CALL@winlink.org) it goes as Winlink's own message through a mail gateway. Insertion tags (sender, date, time, position) are filled in when it is sent.</div>`;
   if (document.activeElement !== $("#fmdst")) $("#fmdst").value = s.dest || "";
   $("#fmcls").value = "";
   $("#fmsendmsg").textContent = "";
@@ -4583,7 +4631,8 @@ function fmRenderFill() {
     let w = "";
     if (k === "one") w = `<div class="opts">${f.choices.map((c, j) => `<label><input type="radio" name="${nm}" value="${j}"${lv === c ? " checked" : ""}><span class="sw" style="background:${esc((f.colors || [])[j] || "transparent")}"></span>${esc(c)}</label>`).join("")}${f.required ? "" : `<label class="saved"><input type="radio" name="${nm}" value=""${lv === undefined || lv === null ? " checked" : ""}>no answer</label>`}</div>`;
     else if (k === "many") w = `<div class="opts">${f.choices.map((c, j) => `<label><input type="checkbox" name="${nm}" value="${j}"${Array.isArray(lv) && lv.includes(c) ? " checked" : ""}>${esc(c)}</label>`).join("")}</div>`;
-    else if (k === "text") w = (f.lines || 1) > 1 ? `<textarea name="${nm}" rows="${f.lines}" style="width:100%" ${f.max ? `data-max="${f.max}"` : ""}>${esc(lv || "")}</textarea>` : `<input name="${nm}" style="width:100%" value="${esc(lv || "")}" ${f.max ? `data-max="${f.max}"` : ""}>`;
+    else if (k === "text") { const ph = f.auto ? ` placeholder="empty: filled in when sent (${esc(f.auto)})"` : "";
+      w = (f.lines || 1) > 1 ? `<textarea name="${nm}" rows="${f.lines}" style="width:100%"${ph} ${f.max ? `data-max="${f.max}"` : ""}>${esc(lv || "")}</textarea>` : `<input name="${nm}" style="width:100%"${ph} value="${esc(lv || "")}" ${f.max ? `data-max="${f.max}"` : ""}>`; }
     else if (k === "number") w = `<input name="${nm}" type="number" ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.max !== undefined ? `max="${f.max}"` : ""} step="${Math.pow(10, -(f.decimals || 0))}" value="${lv !== undefined && lv !== null ? esc(lv) : ""}" style="width:130px"> ${esc(f.unit || "")}`;
     else w = `<input name="${nm}" placeholder="${f.about === "station" ? "empty: this station's position (automatic)" : "LAT,LON or a locator"}" value="${esc(lv ? fmAns(lv) : "")}" style="width:240px"> <button class="btn sm" data-here="${nm}"${mp ? "" : " disabled"}>here</button>`;
     const lim = k === "text" && f.max ? ` <span class="saved" data-cnt="${nm}"></span>` : k === "number" && (f.min !== undefined || f.max !== undefined) ? ` <span class="saved">${f.min !== undefined ? f.min : "…"} to ${f.max !== undefined ? f.max : "…"}</span>` : "";
@@ -4616,12 +4665,66 @@ function fmCheck() {
 $("#fmsend").onclick = () => {
   if (!fmDef) return;
   const r = {type: "form_fill", name: fmDef.summary.name, version: fmDef.summary.version, answers: fmCollect(), dst: $("#fmdst").value.trim()};
+  fmPrefill = null;   // (answers taken from a Winlink XML: sent now, the next form drawn is the last report)
   if ($("#fmcls").value !== "") r.class = +$("#fmcls").value;
   $("#fmsendmsg").className = "saved"; $("#fmsendmsg").textContent = "sending…";
   quiet(r);
 };
 $("#fmdist").onclick = () => { const t = $("#fmto").value.trim(); if (fmSel && t) quiet({type: "form_send", name: fmSel, dst: t}); };
 $("#fmdl").onclick = () => { if (!fmDef) return; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([fmDef.text], {type: "application/json"})); a.download = `${fmDef.summary.name}-v${fmDef.summary.version}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+// ---- Winlink Standard Forms (docs/md/forms.md "Winlink Standard Forms"): Update Forms, the Winlink copy, an XML read back
+function fmUpdRender() {
+  const s = fmUpd || {}, n = (k) => s[k] !== undefined ? s[k] : 0;
+  let t;
+  if (s.state === "running") t = "Update Forms: " + (s.step || "working") + "…";
+  else if (s.state === "done" || s.state === "readapted") t = `Winlink Standard Forms ${s.installed || ""}${s.last_update ? ", " + fmT(s.last_update) : ""}: ${n("full")} adapted fully, ${n("approximate")} approximately, ${n("failed")} failed${s.added !== undefined ? ` (${s.added} new in the library, ${n("unchanged")} unchanged)` : ""}`;
+  else if (s.state === "current") t = `Winlink Standard Forms ${s.installed}: the latest (checked ${fmT(s.last_update)})`;
+  else if (s.state === "failed") t = `Update Forms failed: ${s.error || "?"}${s.installed ? ` (still ${s.installed})` : ""}`;
+  else t = "Winlink Standard Forms: not downloaded here";
+  $("#fmupdst").textContent = t;
+  $("#fmupdst").title = (s.problems || []).length ? "Not adapted:\n" + s.problems.join("\n") : (s.library_errors || "");
+  $("#fmupd").disabled = s.state === "running";
+  clearTimeout(fmUpdTimer);
+  if (s.state === "running") fmUpdTimer = setTimeout(() => quiet({type: "form_update_status"}), 3000);
+}
+$("#fmupd").onclick = () => { fmUpd = {state: "running", step: "starting"}; fmUpdRender(); quiet({type: "form_update"}); };
+$("#fmq").oninput = () => fmRender();
+const fmDlText = (name, text, type) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type: type || "text/plain"})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+$("#fmwlcopy").onclick = () => { if (fmDef) quiet({type: "form_winlink", name: fmDef.summary.name, version: fmDef.summary.version, answers: fmCollect()}); };
+$("#fmwlclose").onclick = () => $("#fmwlm").classList.remove("on");
+$("#fmwlm").onclick = e => { if (e.target.id === "fmwlm") $("#fmwlm").classList.remove("on"); };
+function fmWlShow(d) {
+  fmWlLast = d;
+  $("#fmwlt").textContent = "Winlink copy: " + d.subject;
+  $("#fmwlb").innerHTML = `<div class="saved">What Winlink Express and Pat expect: the message text${d.xml ? " and the attachment " + esc(d.xml_name) : ""}. Paste the text into a new message (or save it), attach the XML, and their own viewer shows the form.${d.fill ? " From report " + esc(d.fill) + "." : ""}</div>`
+    + `<table><tr><td>To (the template's)</td><td>${esc(d.to || "—")}</td></tr><tr><td>Subject</td><td>${esc(d.subject)}</td></tr></table><pre id="fmwlbody">${esc(d.body)}</pre>`
+    + (d.xml ? `<details><summary class="saved">${esc(d.xml_name)}</summary><pre>${esc(d.xml)}</pre></details>` : "");
+  $("#fmwlbtns").innerHTML = `<button class="btn" data-x="txt">Save the text</button> ${d.xml ? `<button class="btn" data-x="xml">Save ${esc(d.xml_name)}</button>` : ""} ${(d.extra || []).map((x, i) => `<button class="btn" data-x="e${i}">Save ${esc(x.name)}</button>`).join(" ")}`;
+  $("#fmwlbtns").querySelectorAll("[data-x]").forEach(b => b.onclick = () => {
+    const x = b.dataset.x, w = fmWlLast;
+    if (x === "txt") fmDlText((w.form || "winlink") + ".txt", "Subject: " + w.subject + "\n\n" + w.body);
+    else if (x === "xml") fmDlText(w.xml_name, w.xml, "application/xml");
+    else { const e = w.extra[+x.slice(1)]; fmDlText(e.name, e.text); }
+  });
+  $("#fmwlm").classList.add("on");
+}
+function fmWlView(d) {
+  fmWlLast = d;
+  $("#fmwlt").textContent = (d.form ? d.title : "A Winlink form") + (d.params && d.params.senders_callsign ? " from " + d.params.senders_callsign : "");
+  const p = d.params || {};
+  $("#fmwlb").innerHTML = `<div class="saved">${d.form ? `Read as this station's adapted form <b>${esc(d.form)}</b> v${d.version}.` : `This station has no adapted form for ${esc(p.display_form || "it")} (Update Forms), so the values are shown by their names.`}`
+    + ` Sent ${esc(p.submission_datetime || "?")} UTC with ${esc(p.rms_express_version || "?")}${p.grid_square ? ", from " + esc(p.grid_square) : ""}. Shown as text: the form's own viewer is never run here.</div>`
+    + `<table>${(d.fields || []).filter(f => f.value).map(f => `<tr><td>${esc(f.label)}</td><td>${esc(f.value).replace(/\n/g, "<br>")}</td></tr>`).join("")}`
+    + `${(d.other || []).filter(o => o.value).map(o => `<tr><td>${esc(o.var)}</td><td>${esc(o.value).replace(/\n/g, "<br>")}</td></tr>`).join("")}</table>`;
+  $("#fmwlbtns").innerHTML = d.form ? `<button class="btn" data-x="fill" title="open the form in the Forms tab with these answers filled in">Fill in ${esc(d.title)} with these</button>` : "";
+  const fb = $("#fmwlbtns").querySelector("[data-x]");
+  if (fb) fb.onclick = () => {
+    fmPrefill = {form: d.form, answers: d.answers || {}};
+    fmSel = d.form; $("#fmwlm").classList.remove("on");
+    document.querySelector('.tab[data-p="forms"]').click();   // (it asks for the selected form: drawn with these answers)
+  };
+  $("#fmwlm").classList.add("on");
+}
 $("#fmdel").onclick = () => { if (fmSel && confirm(`Delete form ${fmSel} (every version) from the library? Reports for it stay, listed as needing the form.`)) quiet({type: "form_delete", name: fmSel}); };
 $("#fmcsv").onclick = () => { if (fmSel) quiet({type: "form_csv", form: fmSel}); };
 $("#fmtwin").onchange = () => fmResults();

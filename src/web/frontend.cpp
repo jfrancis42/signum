@@ -1226,7 +1226,9 @@ private:
 		// "form_result" (the request passed on byte for byte: answers are UTF-8)
 		{
 			static const std::map<std::string, std::string> form_ops = {{"form_list", "list"}, {"form_get", "get"}, {"form_save", "save"}, {"form_delete", "delete"},
-			                                                            {"form_send", "send"}, {"form_fill", "fill"}, {"form_results", "results"}, {"form_csv", "csv"}};
+			                                                            {"form_send", "send"}, {"form_fill", "fill"}, {"form_results", "results"}, {"form_csv", "csv"},
+			                                                            {"form_update", "update"}, {"form_update_status", "update_status"},
+			                                                            {"form_winlink", "winlink"}, {"form_wl_view", "wl_view"}};
 			auto it = form_ops.find(type);
 			if (it != form_ops.end()) {
 				jsonm::Value w = v;

@@ -211,6 +211,23 @@ network features only between stations on one computer, not across a real networ
   when the sender allows it); stations reachable only through the internet are held and shown. A hop that does
   not take custody in twice its expected time is replaced. Messages list: route and ETA per bundle; WebSocket
   `route_table`, `route_partitions`, `route_explain`, event `route`.
+- **Winlink Standard Forms ([forms.md](forms.md#winlink-standard-forms)).** **Update Forms** (Forms tab;
+  WebSocket `form_update`) downloads Winlink's current Standard Forms over the station's internet connection, from
+  the source Pat uses (never over the radio; the forms are the Winlink Development Team's and are not shipped with
+  Signum), and adapts every template as a Signum form without running the forms' HTML or JavaScript: on the 1.1.23.0
+  set, 155 templates, 66 adapted fully, 89 approximately (fields the form's script fills in become plain text),
+  none failed. Adapted forms are byte-identical at every station that adapts the same set, so only their compact
+  reports travel on the Signum network; one can be sent to a call or a `@group` like any form. A report for an
+  internet address or `CALL@winlink.org` leaves through a mail gateway as Winlink's message: the rendered text and
+  the `RMS_Express_Form_*.xml` attachment, identical byte for byte to what Pat builds (checked against Pat's own
+  code on all 155 templates, one deliberate difference: Windows-1252 text becomes UTF-8). **Winlink copy** gives the
+  same for answers or a report (`form_winlink`); a received mail's `RMS_Express_Form_*.xml` gets a **Form** button
+  that shows its values with the adapted form's labels and can fill the form in (`form_wl_view`). The library is
+  grouped (made here, received, Winlink by folder) and searchable.
+- **Forms: the issue time ([forms.md](forms.md#versions-and-the-issue-time)).** Every definition carries `issued`
+  (added when saved without one; more than 10 minutes ahead refused, as for node records). A higher version wins;
+  a different definition with the same name and version from another station is kept and flagged, and the later
+  issue time is used. A definition may now be 64 KiB with 512 fields (adapted Winlink forms are up to 32 KB).
 - **Forms ([forms.md](forms.md)).** A versioned JSON form (text with a length limit, pick-one with colours, pick-any,
   number, position; a default destination such as `@HQ`, a class, a reminder every N hours or "on change",
   supersede) is sent once as a bundle. A station that fills it in sends only a compact report: the form's name,

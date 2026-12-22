@@ -84,7 +84,8 @@ All times are UTC (the computer's clock: run it from NTP or GPS,
 `signum-gps-time-setup`).
 
 For a complete use of `sync` entries (a field station reporting weather readings to HQ every hour), see
-[Example: a weather station](example-weather-station.md).
+[Example: a weather station](example-weather-station.md). Ready-made schedules to import (an NVIS net, an
+hourly report window, an ALE sounding plan) are in [Example: ready-made schedules](example-schedules.md).
 
 ### Every station's clock must be right
 

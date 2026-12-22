@@ -38,6 +38,23 @@ network features only between stations on one computer, not across a real networ
   weather reading into a synced folder every few minutes (a stand-in fed from the NWS and Open-Meteo; swap in real
   sensors), and a schedule entry syncs it to HQ every hour.
 
+- **Example: a daily bulletin to a group label ([Example](example-bulletins.md)).** `examples/bulletins/bulletin.py`
+  sends the day's bulletin (a text file, a folder of dated files, or NOAA SWPC's public text products) to every
+  member of a group label such as `@ALL-CLUB`, at the bulk class: through the outbox (one file name, so a newer
+  bulletin replaces the older one everywhere) or through the API with a 24 h lifetime.
+
+- **Example: exercise traffic for drills ([Example](example-exercise.md)).** `examples/exercise/exercise.py` plays
+  a scenario file's messages, files, form definitions, form reports and shared status files into the stations
+  step by step (Enter, or `--auto MINUTES`), with real stations or a `signum-training` network started from the
+  same file; `--reset` removes the generated files and each station's sync state and content cache for the others,
+  so a replay really transfers again. Sample: EXERCISE SPRING STORM 27, a three-day blizzard in Elbert and
+  Douglas Counties, Colorado (EOC, shelter, fire station, ARES field team), every item marked EXERCISE.
+
+- **Example schedules ([Example](example-schedules.md)).** `examples/schedules/`: a daily NVIS net (40 m by day,
+  80 m at night, net control and members), an hourly field-report window (the weather station's), and an ALE
+  sounding plan with probes and an ALE sync; every transmitting entry unattended inside the 97.221(b) segments,
+  each file checked with no error by `--rules us`.
+
 - **Messages tab as a mail client:** attachments of received mail (and received files) can be viewed in a new
   tab or saved; **Archive** and **Trash** folders, Delete (to the Trash, which empties itself after 30 days),
   Restore, Delete for good (with the kept file), Empty Trash, and tick boxes for acting on many at once

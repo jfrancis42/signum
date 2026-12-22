@@ -56,7 +56,12 @@ jobs:
         image: ['debian:bookworm', 'debian:trixie', 'ubuntu:22.04', 'ubuntu:24.04', 'fedora:latest']
         pkg: [signum, signum-modem]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    container: ${{ matrix.image }}
+    # The packages give /usr/bin/signum cap_sys_nice and cap_ipc_lock (real-time priority). A container's default
+    # capability bounding set has neither, so the kernel refuses to run the program at all (EPERM): allow them here,
+    # as a real computer does.
+    container:
+      image: ${{ matrix.image }}
+      options: --cap-add=SYS_NICE --cap-add=IPC_LOCK
     steps:
       - uses: actions/download-artifact@v4
         with:

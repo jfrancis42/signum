@@ -206,7 +206,7 @@ text) and as `{"type":"sched","event":...,"data":...}` messages, which also go t
 | `keys_forget` | `call` | drop a station's keys: its next key file is taken on first use again |
 | `station_set` | `call`, `at` (LAT,LON or a locator, "" none), `label` | a position and label typed in for a station |
 | `station_prefer` | `sent` | whether a station's sent position wins over the typed one |
-| `position_set` | `key` (`precision` or `fixed`), `value` | this station's sent precision or fixed position (and the settings file) |
+| `position_set` | `key` (`precision`, `fixed` or `gps`), `value` | this station's sent precision, fixed position or gpsd (and the settings file). Under `--no-gps-position` a `gps` value other than `off` is refused, and `station_list`'s `own` carries `"gps_locked": true` |
 
 Unprompted: `run` {`t`, `entry`, `action`, `khz`, `result` (`ok`, `waiting`, `skipped`, `missed`, `failed`,
 `refused`, `cancelled`, for a probe also `no answer`), `text`} for each entry; `ale` {`what` (`call`, `probe`,

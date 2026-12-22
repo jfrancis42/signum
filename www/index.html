@@ -1942,9 +1942,11 @@ function cpuHealth(st) {
   setLed(D("L_cpu"), state === "ok" ? "green" : state === "busy" ? "yellow" : state === "starved" ? "red" : "off");
   D("L_cpu").classList.toggle("blink", state === "starved");
   // the GPS status lamp (--gps): shown only when the panel carries a gps colour
-  const g = online && st && (st.gps === "red" || st.gps === "yellow" || st.gps === "green") ? st.gps : null;
+  const g = online && st && (st.gps === "red" || st.gps === "yellow" || st.gps === "green" || st.gps === "locked") ? st.gps : null;
   D("gpsgrp").style.display = g ? "" : "none";
-  if (g) setLed(D("L_gps"), g);
+  if (g) setLed(D("L_gps"), g === "locked" ? "off" : g);
+  D("gpsgrp").title = g === "locked" ? "GPS position locked off (--no-gps-position on the command line): no gpsd is read; only a restart without that option allows a GPS"
+                                     : "GPS (from gpsd): red no GPS, yellow a receiver but no lock, green locked";
   const bad = state === "busy" || state === "starved", ap = c && Array.isArray(c.applies) && c.applies.length ? c.applies.join("; ") : "";
   const fb = c && Array.isArray(c.fallbacks) && c.fallbacks.length ? " Fallback (CPUadapt): " + c.fallbacks.join("; ") + "." : "";
   D("cpucap").textContent = bad ? "CPU " + state : "Computer";
@@ -3218,6 +3220,8 @@ function sndRender() {
   $("#mypos").textContent = "this station: " + (o.have ? `${(+o.lat).toFixed(5)}, ${(+o.lon).toFixed(5)} (${o.grid}, ${o.source})` + (o.sent ? (o.sent.precision ? ", soundings carry " + (o.sent.grid || o.sent.lat_s + "," + o.sent.lon_s) : o.sent.legacy_grid ? ", soundings carry " + o.sent.legacy_grid + " (--grid)" : "") : ", soundings carry none") : "no position (--position, --gps or --grid)");
   if (o.precision && document.activeElement !== $("#myprec")) $("#myprec").value = o.precision;
   if (o.gpsd !== undefined && document.activeElement !== $("#mygpsd")) $("#mygpsd").value = o.gpsd === "off" ? "" : o.gpsd;
+  $("#mygpsd").disabled = $("#mygpsdbtn").disabled = !!o.gps_locked;   // --no-gps-position: shown, never changed here
+  if (o.gps_locked) { $("#mygpsd").value = ""; $("#mygpsd").placeholder = "GPS locked off (--no-gps-position)"; $("#mygpsd").title = "--no-gps-position was given on the command line: no GPS position is ever read; only a restart of Signum without it allows one"; }
   if (document.activeElement !== $("#myfixed") && o.fixed !== undefined && !$("#myfixed").value) $("#myfixed").value = o.fixed || "";
   $("#prefsent").checked = !!sndStations.prefer_sent;
   $("#sttab tbody").innerHTML = (sndStations.stations || []).map(s => `<tr data-call="${esc(s.call)}"><td><b>${esc(s.call)}</b></td><td>${esc(s.label)}</td><td>${sndPos(s.pos)}</td><td>${esc(s.source)}</td>`

@@ -54,6 +54,12 @@ Likewise keep the radio's RF POWER setting at PERCENT (1\-100; not watts).
 A GPS status lamp on the front panel, from gpsd (default 127.0.0.1:2947; "off"
 to disable): red no GPS, yellow a receiver but no lock, green locked.
 .TP
+.B \-\-no\-gps\-position
+Never use a GPS position: Signum never connects to gpsd, refuses \-\-gps with it,
+ignores a settings file's gps, and refuses every run-time way of setting one.
+Command line only: the settings file cannot set or clear it; only a restart
+without it allows a GPS. The GUI and API show it as locked.
+.TP
 .BI \-\-station\-log " [PATH]"
 A persistent log book: one JSON line per link appended to PATH (default
 stationlog.jsonl in the state folder, \-\-state\-dir). On by default; "off" turns it off.

@@ -608,6 +608,8 @@ std::string CoreImpl::position_set(const std::string &key, const std::string &va
 		// gpsd at run time: "off", or HOST:PORT (HOST a name, an IPv4 address or [IPv6]); applied by the main loop
 		std::string v = value.empty() ? "off" : value;
 		if (v == "on") v = "127.0.0.1:2947";
+		if (pos_.gps_locked() && v != "off")
+			return "the GPS position is locked off (--no-gps-position on the command line): only a restart of Signum without that option allows a GPS";
 		if (v != "off") {
 			const size_t c = v.rfind(':');
 			if (c == std::string::npos || c == 0 || c + 1 >= v.size()) return "gpsd: HOST:PORT (a name, an address or [IPv6]), or off";

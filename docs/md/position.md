@@ -29,14 +29,24 @@ In order of preference:
 3. **`--grid` alone**: shown on the map (the square's centre) but not a source
    for sending: the soundings carry exactly the locator given, as before.
 
-**Coming in 3.0.0 (planned for 3.0.0-pre2): GPS position never allowed.** For stations that must never use or
-reveal a GPS position: the command-line option `--no-gps-position`. It exists **only on the command line**:
-there is no setting in the settings file, the GUI or the API that turns it on or off, so the only way to change it
-is to restart Signum with a different command line. While it is given, Signum never connects to gpsd for a
-position and refuses every attempt to set one (the gpsd field, `--gps`, `position_set {key:"gps"}`, the examples'
-`--api` mode) with the reason. The GUI and the API only **show** it: the GPS lamp and the Soundings tab say
-"GPS position locked off (--no-gps-position)", and the position state in the API carries the same flag. The
-default is to allow the GPS; a station opts out only by giving the option. A fixed position (or none) still works. The clock is not affected: chrony reading the GPS for the
+**GPS position never allowed: `--no-gps-position`** (new in 3.0.0-pre1). For stations that must never use or
+reveal a GPS position. It exists **only on the command line**: no setting in the settings file, the GUI or the API
+turns it on or off (a `no-gps-position` line in the settings file is reported as an unknown option and ignored), so
+the only way to change it is to restart Signum with a different command line. The default is to allow the GPS; a
+station opts out only by giving the option. While it is given:
+
+- Signum never connects to gpsd for a position (it does not connect to gpsd at all).
+- `--gps` on the same command line is refused at start ("give one or the other"); a settings file's `gps` line is
+  ignored, and the log says so.
+- Every way of setting a gpsd at run time is refused with the reason: the Soundings tab's gpsd field (disabled),
+  `position_set {key:"gps"}` (`off` is accepted: there is nothing to turn off), and the examples' `--api` mode.
+- The GUI and the API only **show** it: the GPS lamp is shown dark with "GPS position locked off
+  (--no-gps-position)", the gpsd field says the same, and the position state in the API (`station_list`'s
+  `own`) carries `"gps_locked": true`.
+- A fixed position, or none, still works.
+
+The clock is not affected: chrony reading the GPS for the time (`signum-gps-time-setup`) is separate from Signum and
+gives it no position.
 time (`signum-gps-time-setup`) is separate from Signum and gives no position to it.
 
 ## What soundings carry: the precision

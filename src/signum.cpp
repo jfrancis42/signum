@@ -383,6 +383,9 @@ static void usage(FILE *f)
 	    "                         IC-7300 the one --ic7300-power W sets and prints)\n"
 	    "  --gps [HOST:PORT]      the GPS status lamp from gpsd (default 127.0.0.1:2947; 'off' to disable): red no\n"
 	    "                         GPS, yellow a receiver but no lock, green locked\n"
+	    "  --no-gps-position      never read a position from a GPS: Signum never connects to gpsd, and refuses every way\n"
+	    "                         of setting one (--gps, the GUI's gpsd field, the API). Command line only (not the\n"
+	    "                         settings file); only a restart without it allows a GPS. The GUI and API show it locked\n"
 	    "  --on-event CMD         run CMD on events: `CMD <event> [args]` (connected <call> <plevel>, disconnected\n"
 	    "                         <call>, incoming <call>, stuck-key, cpu-starved); non-blocking, off the audio loop\n"
 	    "  --station-log [P]      append one JSON line per link to P (default STATE/stationlog.jsonl, STATE = --state-dir);\n"
@@ -779,6 +782,7 @@ int main(int argc, char **argv)
 		else if (a == "--rig-mode") { if (!rig_hold.set_mode(val())) { std::fprintf(stderr, "--rig-mode: MODE[:PASSBAND] (a Hamlib mode, e.g. PKTUSB:3000)\n"); return 2; } }
 		else if (a == "--rig-power") { if (!rig_hold.set_power(val())) { std::fprintf(stderr, "--rig-power: PERCENT, the RF POWER setting (1-100)\n"); return 2; } }
 		else if (a == "--allow-calls") { const std::string v = val(); allow_calls.clear(); for (size_t p = 0; p < v.size();) { size_t c = v.find(',', p); std::string one = v.substr(p, c == std::string::npos ? std::string::npos : c - p); while (!one.empty() && (one.front() == ' ')) one.erase(0, 1); while (!one.empty() && one.back() == ' ') one.pop_back(); if (!one.empty()) allow_calls.push_back(one); if (c == std::string::npos) break; p = c + 1; } }
+		else if (a == "--no-gps-position") {}   // (read from the real command line only, before the settings file: below)
 		else if (a == "--gps") gps_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
 		else if (a == "--on-event") on_event_cmd = val();
 		else if (a == "--station-log") station_log_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
@@ -1270,6 +1274,21 @@ int main(int argc, char **argv)
 	}
 	signum::GpsReader gps_reader;                     // --gps: the GPS status lamp from gpsd (src/radio/gps.hpp)
 	bool gps_on = false;
+	// --no-gps-position (docs/md/position.md): from the real command line only (a settings file cannot set or
+	// clear it). --gps on the command line with it: refuse to start; a settings file's gps: ignored, said so.
+	bool no_gps_position = false, gps_cmdline = false;
+	for (int i = 1 + int(n_file_args); i < argc; i++) {   // (argv is now the settings file's options, then the real command line)
+		if (!std::strcmp(argv[i], "--no-gps-position")) no_gps_position = true;
+		if (!std::strcmp(argv[i], "--gps")) gps_cmdline = !(i + 1 < argc && !std::strcmp(argv[i + 1], "off"));
+	}
+	if (no_gps_position) {
+		if (gps_cmdline) { std::fprintf(stderr, "signum: --gps and --no-gps-position together: give one or the other\n"); return 2; }
+		if (!gps_spec.empty() && gps_spec != "off") std::printf("[gps] the settings file's gps = %s is ignored: --no-gps-position\n", gps_spec.c_str());
+		gps_spec.clear();
+		core.position().gps_lock();
+		core.gps_color("locked");
+		std::printf("[gps] GPS position locked off (--no-gps-position): no gpsd is read, and none can be set until a restart without it\n");
+	}
 	if (!gps_spec.empty() && gps_spec != "off") {
 		const std::string g = gps_spec == "on" ? "127.0.0.1:2947" : gps_spec;
 		if (gps_reader.start(g)) { gps_on = true; core.position().gps_enabled(true); core.position().gps_target(g); std::printf("[gps] the GPS status lamp and this station's position from gpsd at %s\n", g.c_str()); }

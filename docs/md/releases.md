@@ -13,6 +13,12 @@ network features only between stations on one computer, not across a real networ
 
 ### Added
 
+- **`--no-gps-position`: the GPS position locked off** ([Positions](position.md#this-stations-position)). Command
+  line only (no settings-file, GUI or API control; a restart changes it); default allows the GPS. Signum then never
+  connects to gpsd, refuses `--gps` with it at start, ignores a settings file's `gps`, and refuses every run-time
+  gpsd setting with the reason; the GPS lamp and the Soundings tab show it locked, the API carries `gps_locked`.
+  Tested: a fake gpsd that must never see a connection, every route refused, the settings-file key ignored, the GUI.
+
 - **Example: a station status round-up ([Example](example-status-roundup.md)).**
   `examples/status-roundup/status-roundup.py` sends a *Station status* form (`station-status.json`: power,
   water, comms, people OK, a note, with map colours) to a group label or a list of calls, collects the reports as

@@ -63,7 +63,9 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
 **Positions and the map** ([Positions](position.md))
 : A built-in map that needs no internet (coastlines, borders, towns and roads to state level), showing stations
   from soundings and the network map. Your position comes from a locator, latitude/longitude or gpsd, and you
-  choose how precisely it is sent (a 4- or 6-character grid square, two decimals, or not at all).
+  choose how precisely it is sent (a 4- or 6-character grid square, two decimals, or not at all). For stations that
+  must never reveal where they are, `--no-gps-position` (command line only) locks the GPS position off: Signum never
+  reads gpsd, refuses every way of setting it, and the GUI and API only show it locked.
 
 **Gateways** ([Gateways](gateways.md))
 : A station with internet can act as a gateway: internet mail in and out, and live space-weather data spread
@@ -122,10 +124,6 @@ without. What needs how much: [Running: why the time matters](running.md#why-the
   a deadline, or "never"; renewing files whose next copy replaces the last; and an early drop of anything that
   would arrive too late to matter, so a slow station or link does not build a backlog of useless files
   ([Bundles: expiry](bundles.md)).
-- **Never use the GPS position** (planned for 3.0.0-pre2): the command-line option `--no-gps-position`, under
-  which Signum never reads a position from gpsd and refuses every attempt to set one, for stations that must not
-  reveal where they are. Only a restart with a different command line changes it; the GUI and the API only show
-  that it is locked. The default allows the GPS ([Positions](position.md#this-stations-position)).
 
 ## Future: a full Winlink client
 

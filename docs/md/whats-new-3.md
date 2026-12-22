@@ -88,8 +88,13 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
   status reports when the internet and phones are down. A post office at the EOC holds mail for field stations
   that check in on a schedule; a form ("power / water / comms / casualties") goes out once, every station answers,
   and the EOC sees the answers on its map. Priority classes keep emergency traffic ahead of everything else.
+  [Example: a station status round-up](example-status-roundup.md) sends that form and counts the answers ("12 of
+  15 answered, 3 on generator"); [Example: position reports](example-position-reports.md) keeps mobile teams on
+  the EOC's map from their GPS.
 - **Remote data gathering.** A field station writes readings into a synced folder and a schedule carries them to
-  headquarters every hour, unattended. [Example: a weather station](example-weather-station.md) does exactly that.
+  headquarters every hour, unattended. [Example: a weather station](example-weather-station.md) does exactly that,
+  and [Example: a message auto-responder](example-auto-responder.md) lets anyone ask the station for its newest
+  reading (`WX`), the space weather (`PROP`) or a `PING`.
 - **A group's own network.** A club, a family spread over several states, an expedition or a remote site: mail and
   files between members over whatever mix of HF, VHF packet and internet each has, with no central service to
   depend on.

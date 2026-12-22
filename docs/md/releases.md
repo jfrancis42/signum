@@ -13,6 +13,26 @@ network features only between stations on one computer, not across a real networ
 
 ### Added
 
+- **Example: a station status round-up ([Example](example-status-roundup.md)).**
+  `examples/status-roundup/status-roundup.py` sends a *Station status* form (`station-status.json`: power,
+  water, comms, people OK, a note, with map colours) to a group label or a list of calls, collects the reports as
+  they arrive, and writes a CSV and a one-line summary ("12 of 15 answered, 3 on generator"); `collect` only
+  reports.
+
+- **Example: a message auto-responder ([Example](example-auto-responder.md)).**
+  `examples/auto-responder/auto-responder.py` answers messages by keyword (HELP, WX from a weather-station
+  folder, PROP from the station's space-weather bulletin, PING), with per-sender and hourly rate limits, never
+  answering itself, internet mail or an automatic message (no reply loops), and a log line per decision. The
+  page explains the U.S. automatic-control rules (97.221).
+
+- **Example: position reports from a GPS ([Example](example-position-reports.md)).**
+  `examples/position-reports/position-reports.py` reads gpsd every N minutes and publishes the position rounded to
+  grid4, grid6 or ll2-ll5, as a JSON file into a synced folder and/or as the station's own position
+  (`position_set`), which HQ's map shows from the node record; `--fake LAT,LON[,STEP]` without a GPS.
+
+- **Examples installed together:** every `examples/NAME/` directory is installed under
+  `/usr/share/signum/examples/NAME/` (scripts executable).
+
 - **Example: a weather station on periodic syncs ([Example](example-weather-station.md)).**
   `examples/weather-station/wx-station.py` (installed under `/usr/share/signum/examples/`) writes a small JSON
   weather reading into a synced folder every few minutes (a stand-in fed from the NWS and Open-Meteo; swap in real

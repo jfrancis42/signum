@@ -131,7 +131,7 @@ points U+0000-U+00FF to one byte each; send text the same way).
 | `term_open` | | a stream client of the interpreter for this connection (as `/shell`, carried in `term` messages) |
 | `term` | `data` | bytes typed into it |
 | `term_close` | | detaches it (closing the connection does too) |
-| `subscribe` | `streams`: any of `panel`, `rx`, `link`, `log`, `event`, `config`, `monitor` | replaces this client's subscriptions (default: all but `log`) |
+| `subscribe` | `streams`: any of `panel`, `rx`, `link`, `log`, `event`, `config`, `monitor`, `chat`, `sync`, `sched` (and `crypto` in a build with encryption) | replaces this client's subscriptions (default: `panel`, `rx`, `link`, `event`, `config`, `monitor`, and `crypto` with encryption: **not** `chat`, `sync` or `sched`. `chat_state`/`chat_list`/`chat_history`, `sync_state`/`sync_list` and the `sched_*` requests answer the asker directly, but every other answer that is a `sync` event (bundles, messages, forms, nodes, gateways, routing, post offices, `sync_call`'s progress), each chat change, and the scheduler's changes (and `position_set`'s new `stations`) come only on the `sync`, `chat` and `sched` streams: a client that uses them must subscribe to them. The GUI subscribes to all) |
 | `get` | | the current `panel` at once |
 | `log_get` | | the log kept so far (the last 500 lines), as `log` messages |
 | `links` | `limit` (default 50) | the `links` message |

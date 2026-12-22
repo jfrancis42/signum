@@ -1,0 +1,9 @@
+{"signum_form": 1, "name": "station-status", "version": 1, "title": "Station status",
+ "description": "Power, water, communications and people at your station. Answer what you know; send it again when anything changes.",
+ "class": 3, "supersede": true,
+ "fields": [
+  {"id": "power",  "kind": "one", "label": "Power", "choices": ["on", "off", "generator"], "colors": ["#2a2", "#d22", "#da2"], "required": true},
+  {"id": "water",  "kind": "one", "label": "Water", "choices": ["yes", "no", "limited"], "colors": ["#2a2", "#d22", "#da2"]},
+  {"id": "comms",  "kind": "one", "label": "Communications", "choices": ["normal", "limited", "radio only"], "colors": ["#2a2", "#da2", "#d22"]},
+  {"id": "people", "kind": "number", "label": "People OK", "min": 0, "unit": "people"},
+  {"id": "note",   "kind": "text", "label": "Note", "max": 200, "lines": 2}]}

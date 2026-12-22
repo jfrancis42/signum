@@ -79,6 +79,7 @@
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 #include "crypto/crypto_cli.hpp"
 #endif
+#include "sync/signing.hpp"
 
 #ifndef SIGNUM_VERSION
 #define SIGNUM_VERSION "dev"
@@ -577,6 +578,12 @@ static int training_setup(int argc, char **argv)
 		if (!dir.empty() || (named && !speed.empty())) { std::fprintf(stderr, "--training-dir and --training-speed need --training NAME\n"); return 2; }
 		return 0;
 	}
+#ifdef SIGNUM_NO_NETWORK
+	// (training is a simulated network: the modem-only package has none; a settings file's line is only noted)
+	if (named) { std::fprintf(stderr, "--training: not in this build (the modem-only package: ./configure --disable-network)\n"); return 2; }
+	std::printf("[network] training = %s in %s ignored: not in this build (the modem-only package)\n", name.c_str(), src.c_str());
+	return 0;
+#endif
 	if (!tr::valid_name(name)) { std::fprintf(stderr, "--training %s: a name of 1-32 letters, digits, _ or -\n", name.c_str()); return 2; }
 	tr::Mode &m = tr::mode();
 	if (speed.empty()) speed = "fast";
@@ -849,10 +856,17 @@ int main(int argc, char **argv)
 		else if (a == "--metrics") { std::string v = val(); const size_t colon = v.rfind(':'); if (colon != std::string::npos) { metrics.bind_addr = v.substr(0, colon); v = v.substr(colon + 1); } metrics.port = std::atoi(v.c_str()); metrics.port_given = true; if (metrics.port < 0 || metrics.port > 65535) { std::fprintf(stderr, "bad --metrics ([ADDR:]PORT)\n"); return 2; } }
 		else if (a == "--quiet") quiet = true;
 		else if (a == "--version") {
-			std::printf("Signum %s\nCopyright (C) 2026 Jeff Francis, N0GQ\n"
+			// the second line says what this build is (docs/md/signing.md, docs/md/install.md "Two packages")
+#ifdef SIGNUM_NO_NETWORK
+			const char *net = "modem only (no network)";
+#else
+			const char *net = "full suite";
+#endif
+			std::printf("Signum %s\nbuild: %s, %s on the air, internet links encrypted, software updates off\nCopyright (C) 2026 Jeff Francis, N0GQ\n"
 			            "License GPLv3+: GNU GPL version 3 or later <https://www.gnu.org/licenses/gpl-3.0.html>.\n"
 			            "This is free software: you are free to change and redistribute it.\n"
-			            "There is NO WARRANTY, to the extent permitted by law.\n", SIGNUM_VERSION);
+			            "There is NO WARRANTY, to the extent permitted by law.\n", SIGNUM_VERSION, net,
+			            !hfsync::signing::built() ? "nothing signed or encrypted" : std::string(hfsync::signing::tier()) == "encryption" ? "signing and encryption" : "signed, not encrypted");
 			return 0;
 		}
 		else if (a == "--help" || a == "-h") { usage(stdout); return 0; }
@@ -910,6 +924,13 @@ int main(int argc, char **argv)
 		std::printf("[modem-only] ignored: %s\n", sound_once && cfg.sound_rx ? "--sound-once, --sound-rx" : sound_once ? "--sound-once" : "--sound-rx");
 		sound_once = false; cfg.sound_rx = false;
 	}
+#ifdef SIGNUM_NO_NETWORK
+	// The modem-only package (./configure --disable-network): soundings are part of the network it does not have
+	if (sound_once || cfg.sound_rx) {
+		std::printf("[network] not in this build, ignored: %s\n", sound_once && cfg.sound_rx ? "--sound-once, --sound-rx" : sound_once ? "--sound-once" : "--sound-rx");
+		sound_once = false; cfg.sound_rx = false;
+	}
+#endif
 	const bool fifo = !ain.empty() || !aout.empty();
 	if (fifo && (ain.empty() || aout.empty())) { std::fprintf(stderr, "the FIFO link needs --audio-in and --audio-out\n"); return 2; }
 	if (!signum::training::on() && !fifo && alsa.empty()) { std::fprintf(stderr, "need --alsa DEV or --audio-in/--audio-out (--help)\n"); return 2; }

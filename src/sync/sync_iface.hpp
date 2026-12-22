@@ -187,6 +187,12 @@ private:
 	// The bundle layer: made for this station's call (again if the call changes). Its events go out as sync events.
 	hfsync::Bundles *bundles(const std::string &call)
 	{
+#ifdef SIGNUM_NO_NETWORK
+		// the modem-only package (./configure --disable-network): no bundle layer, node records, routing, messages,
+		// mail, forms or gateways are ever made; a sync carries the folder's files and nothing else
+		(void)call;
+		return nullptr;
+#endif
 		std::string c = call;
 		for (char &x : c) x = char(std::toupper((unsigned char)x));
 		if (c.empty()) return bundles_.get();
@@ -239,6 +245,7 @@ private:
 				if (!n.empty()) event("msg_in", n);
 			};
 			gw_->attach(*bundles_, *nodes_);
+#ifdef SIGNUM_UPDATES
 			// software updates (docs/md/updates.md): the trust root is the release key compiled in; only a TEST build
 			// (make UPDATES_TEST=yes) takes --updates-pubkey instead
 			upd_.reset(new hfsync::Updates(root, c, upd_opts));
@@ -251,6 +258,14 @@ private:
 			upd_->training = training::on();
 			upd_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
 			upd_->attach(*bundles_, *nodes_);
+#else
+			// Software updates are turned off in every build (docs/md/updates.md; the code is kept: make UPDATES=yes):
+			// nothing of them is taken in, delivered or passed on
+			for (const char *t : {hfsync::UPD_MANIFEST, hfsync::UPD_PIECE, hfsync::UPD_REQUEST}) {
+				bundles_->transit_check[t] = [](const hfsync::Bundle &) { return std::string("software updates are turned off in this build"); };
+				bundles_->handlers[t] = [](const hfsync::Bundle &, const std::string &) { return std::string("refused: software updates are turned off in this build"); };
+			}
+#endif
 		}
 		return bundles_.get();
 	}
@@ -258,6 +273,10 @@ private:
 	void upd_cmd(const std::string &req)
 	{
 		bundles(mycall);
+#ifndef SIGNUM_UPDATES
+		event("updates", "{\"event\":\"result\",\"ok\":false,\"detail\":\"software updates are turned off in this build\",\"state\":null}");
+		return;
+#endif
 		if (!upd_) { event("updates", "{\"event\":\"result\",\"ok\":false,\"detail\":\"no call sign set\",\"state\":null}"); return; }
 		event("updates", upd_->request(req));
 		jsonm::Value v;

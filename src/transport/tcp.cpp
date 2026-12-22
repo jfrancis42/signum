@@ -5,6 +5,7 @@
 #include "tcp.hpp"
 #include "relay.hpp"
 #include "knobs.hpp"
+#include "../sync/signing.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -75,7 +76,8 @@ void SecureChannel::start()
 {
 	my_pre_ = "SGNT";
 	my_pre_.push_back(char(1));
-	my_pre_.push_back(mode_ == INTERNET ? 'I' : 'V');
+	// rf-ip in a build without signing (docs/md/signing.md): 'R', no handshake at all (nothing on the air is signed)
+	my_pre_.push_back(mode_ == INTERNET ? 'I' : hfsync::signing::built() ? 'V' : 'R');
 	uint8_t flags = 0;
 #ifdef SIGNUM_PQC
 	flags |= 1;
@@ -83,6 +85,7 @@ void SecureChannel::start()
 	if (sign_want_ && mode_ == RFIP) flags |= 2;
 	if (relay_ctl_) flags |= 4;
 	if (!net_.empty()) flags |= 8;
+	if (mode_ == RFIP && !hfsync::signing::refuse_unsigned()) flags |= 16;   // (takes an unsigned rf-ip link: 'R')
 	my_pre_.push_back(char(flags));
 	// rf-ip (amateur RF): the call sign goes here, in clear, not in the encrypted handshake payloads (nothing on an
 	// amateur link is hidden that need not be: the handshake's own keys and tags only)
@@ -125,6 +128,7 @@ bool SecureChannel::seal(uint8_t type, const std::string &data, std::string &bod
 		return true;
 	}
 	body = data;
+	if (plain_) return true;   // (unsigned rf-ip: nothing added)
 	if (type == 'A' || sign) {
 		std::string ad(1, char(type));
 		ad += data;
@@ -143,6 +147,7 @@ bool SecureChannel::open(uint8_t type, const std::string &body, std::string &dat
 		data.assign(o.begin(), o.end());
 		return true;
 	}
+	if (plain_) { data = body; return true; }   // (unsigned rf-ip: nothing to check)
 	if (type == 'A' || sign) {
 		if (body.size() < 16) return false;
 		data = body.substr(0, body.size() - 16);
@@ -217,11 +222,20 @@ void SecureChannel::handle(uint8_t type, const std::string &body)
 		if (type != 'P') { fail("not a Signum transport (no preamble)", false); return; }
 		if (body.size() < 7 || body.compare(0, 4, "SGNT") != 0) { fail("not a Signum transport (bad preamble)", false); return; }
 		if (uint8_t(body[4]) != 1) { fail("the other side speaks transport version " + std::to_string(int(uint8_t(body[4]))) + ", this one 1", true); return; }
-		const char their = body[5], mine = mode_ == INTERNET ? 'I' : 'V';
-		if (their != mine) {
-			fail(std::string("the two ends disagree on the mode: this side is ") + (mode_ == INTERNET ? "internet (encrypted)" : "rf-ip (verify, data in clear)") +
-			     ", the other " + (their == 'I' ? "internet" : their == 'V' ? "rf-ip" : "unknown"), true);
+		const char their = body[5], mine = my_pre_[5];
+		const bool their_rf = their == 'V' || their == 'R';
+		if (mode_ == INTERNET ? their != 'I' : !their_rf) {
+			fail(std::string("the two ends disagree on the mode: this side is ") + (mode_ == INTERNET ? "internet (encrypted)" : "rf-ip (data in clear)") +
+			     ", the other " + (their == 'I' ? "internet" : their_rf ? "rf-ip" : "unknown"), true);
 			return;
+		}
+		// rf-ip with an end that signs nothing ('R': a build without signing): no handshake, no tags, both ends only
+		// say who they are; taken unless the signing end refuses unsigned links (flag bit 4 clear: --unsigned refuse)
+		if (mode_ == RFIP && (their == 'R' || mine == 'R')) {
+			const bool their_ok = their == 'R' || (uint8_t(body[6]) & 16), mine_ok = mine == 'R' || (uint8_t(my_pre_[6]) & 16);
+			if (!mine_ok) { fail("the other station runs without signing (unsigned rf-ip), and this one refuses unsigned links (--unsigned refuse)", true); return; }
+			if (!their_ok) { fail("the other station refuses unsigned links (--unsigned refuse), and this one runs without signing", true); return; }
+			plain_ = true;
 		}
 		if (mode_ == RFIP) {
 			const size_t n = body.size() > 7 ? uint8_t(body[7]) : 0;
@@ -251,6 +265,12 @@ void SecureChannel::handle(uint8_t type, const std::string &body)
 			fail(relay_ctl_ ? (init_ ? "that address is a station's own port, not a Signum relay" : "a station's own session reached a relay's port (relays carry only their clients' sessions)")
 			                : (init_ ? "that address is a Signum relay, not the station itself (call through the relay: relay:CALL@HOST:PORT)" : "a relay client reached this station's own port, not a relay"),
 			     true);
+			return;
+		}
+		if (plain_) {   // unsigned rf-ip: up at once, the call each preamble names (nothing proves it)
+			peer_call = pre_call_;
+			st_ = UP;
+			flush_held();
 			return;
 		}
 		pq = (fl & 1) && (mf & 1);
@@ -447,7 +467,8 @@ Info TcpLink::info() const
 {
 	Info i;
 	i.transport = ch_.mode() == SecureChannel::INTERNET ? "internet" : "rf-ip";
-	i.detail = ch_.mode() == SecureChannel::INTERNET ? (relay_.empty() ? "TCP, encrypted" : "TCP through relay " + relay_ + ", encrypted end to end") : "TCP over amateur RF, verify";
+	i.detail = ch_.mode() == SecureChannel::INTERNET ? (relay_.empty() ? "TCP, encrypted" : "TCP through relay " + relay_ + ", encrypted end to end")
+	                                                 : ch_.plain() ? "TCP over amateur RF, unsigned" : "TCP over amateur RF, verify";
 	i.channel = where_;
 	i.rf = ch_.mode() != SecureChannel::INTERNET;
 	i.encrypted = ch_.mode() == SecureChannel::INTERNET && ch_.up();
@@ -539,7 +560,8 @@ void TcpLink::pump(double now)
 	if (st_ == State::CALLING && ch_.up()) {
 		st_ = State::CONNECTED;
 		t_up_ = now;
-		if (log) log((caller_ ? "linked to " : "link from ") + ch_.peer_call + " over " + (ch_.mode() == SecureChannel::INTERNET ? "the internet (encrypted" : "rf-ip (verify") +
+		if (ch_.plain()) { if (log) log((caller_ ? "linked to " : "link from ") + ch_.peer_call + " over rf-ip (unsigned: nothing proves who it is)"); }
+		else if (log) log((caller_ ? "linked to " : "link from ") + ch_.peer_call + " over " + (ch_.mode() == SecureChannel::INTERNET ? "the internet (encrypted" : "rf-ip (verify") +
 		             (ch_.pq ? ", post-quantum" : "") + (ch_.sign ? ", signed" : "") + "), key " + sc::fingerprint(ch_.peer_pub) + ", SAS " + ch_.sas);
 	}
 	// write what is waiting (the relay's control channel first: nothing of ours goes before the splice)
@@ -624,7 +646,7 @@ std::string TcpAdapter::open_listeners()
 		::freeaddrinfo(res);
 		::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
 		l.fd = fd;
-		if (log) log("listening on " + l.spec + (l.mode == SecureChannel::INTERNET ? " (internet: encrypted)" : " (rf-ip: verify, data in clear)"));
+		if (log) log("listening on " + l.spec + (l.mode == SecureChannel::INTERNET ? " (internet: encrypted)" : hfsync::signing::built() ? " (rf-ip: verify, data in clear)" : " (rf-ip: unsigned, data in clear)"));
 	}
 	return listeners.empty() ? "" : ensure_key();
 }

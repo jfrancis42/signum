@@ -7,6 +7,7 @@
 #include "checks.hpp"
 #include "folder.hpp"
 #include "sha256.hpp"
+#include "signing.hpp"
 #include "../sched/lqa.hpp"
 
 #include <dirent.h>
@@ -280,7 +281,8 @@ std::string NodeBody::json() const
 		if (!reach.via.empty()) add("via", strs_json(reach.via, true));
 		j += "}";
 	}
-	if (has_op) j += ",\"op\":{\"c\":" + qb(op_call) + ",\"k\":" + qb(key_b64(op_key)) + ",\"s\":" + qb(sig_b64(op_sig)) + "}";
+	if (has_op && op_signed) j += ",\"op\":{\"c\":" + qb(op_call) + ",\"k\":" + qb(key_b64(op_key)) + ",\"s\":" + qb(sig_b64(op_sig)) + "}";
+	else if (has_op) j += ",\"op\":{\"c\":" + qb(op_call) + "}";   // (unsigned: the claim alone, signing.hpp)
 	if (!home.empty()) j += ",\"home\":" + qb(home) + ",\"hs\":" + i64(home_t);
 	if (!po.empty()) j += ",\"po\":" + strs_json(po, true) + ",\"pot\":" + i64(po_t);   // (post offices: postoffice.md)
 	if (has_pof) j += ",\"pof\":" + pof.json();
@@ -360,9 +362,11 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 	}
 	if (const jsonm::Value *o = v.get("op"); o && o->kind == jsonm::Value::OBJ) {
 		// (one that does not read is left out: the node is then simply not proven to be its call's)
+		// (an unsigned statement, from a build without signing: the call alone, a claim nothing proves)
 		op_call = o->str("c");
-		has_op = call_ok(op_call) && key_from_b64(o->str("k"), op_key) && sig_from_b64(o->str("s"), op_sig);
-		if (!has_op) op_call.clear();
+		op_signed = o->has("k") || o->has("s");
+		has_op = call_ok(op_call) && (!op_signed || (key_from_b64(o->str("k"), op_key) && sig_from_b64(o->str("s"), op_sig)));
+		if (!has_op) { op_call.clear(); op_signed = false; }
 	}
 	home = v.str("home");
 	if (!call_ok(home)) home.clear();
@@ -400,7 +404,7 @@ std::string NodeRecord::encode(bool whole) const
 {
 	std::string o = NODE_MAGIC;
 	o += char(NODE_FORMAT);
-	o += char(whole ? NODE_FULL : NODE_RENEWAL);
+	o += char((whole ? NODE_FULL : NODE_RENEWAL) | (is_signed ? 0 : NODE_UNSIGNED));
 	o += char((env_bytes.size() >> 8) & 0xFF);
 	o += char(env_bytes.size() & 0xFF);
 	o += env_bytes;
@@ -409,7 +413,7 @@ std::string NodeRecord::encode(bool whole) const
 		o += char((n >> 24) & 0xFF); o += char((n >> 16) & 0xFF); o += char((n >> 8) & 0xFF); o += char(n & 0xFF);
 		o += body_bytes;
 	}
-	o.append(reinterpret_cast<const char *>(sig.data()), sig.size());
+	if (is_signed) o.append(reinterpret_cast<const char *>(sig.data()), sig.size());
 	return o;
 }
 
@@ -417,26 +421,28 @@ bool NodeRecord::decode(const std::string &b, NodeRecord &r, std::string &err)
 {
 	r = NodeRecord();
 	if (b.size() > NODE_MAX_BYTES) { err = "larger than " + std::to_string(NODE_MAX_BYTES) + " bytes"; return false; }
-	if (b.size() < 8 + 64 || b.compare(0, 4, NODE_MAGIC) != 0) { err = "not a node record"; return false; }
+	if (b.size() < 8 || b.compare(0, 4, NODE_MAGIC) != 0) { err = "not a node record"; return false; }
 	if ((unsigned char)b[4] != NODE_FORMAT) { err = "node record format " + std::to_string((unsigned char)b[4]) + " is not known here"; return false; }
-	const int kind = (unsigned char)b[5];
+	const int kind = (unsigned char)b[5] & ~NODE_UNSIGNED;
+	r.is_signed = !((unsigned char)b[5] & NODE_UNSIGNED);
 	if (kind != NODE_FULL && kind != NODE_RENEWAL) { err = "an unknown record kind"; return false; }
+	const size_t sn = r.is_signed ? 64 : 0;   // the signature's bytes (none in an unsigned record)
 	size_t i = 6;
 	const size_t en = (size_t((unsigned char)b[i]) << 8) | size_t((unsigned char)b[i + 1]);
 	i += 2;
-	if (i + en + 64 > b.size()) { err = "a bad envelope length"; return false; }
+	if (i + en + sn > b.size()) { err = "a bad envelope length"; return false; }
 	r.env_bytes = b.substr(i, en);
 	i += en;
 	if (kind == NODE_FULL) {
-		if (i + 4 + 64 > b.size()) { err = "a bad body length"; return false; }
+		if (i + 4 + sn > b.size()) { err = "a bad body length"; return false; }
 		const size_t bn = (size_t((unsigned char)b[i]) << 24) | (size_t((unsigned char)b[i + 1]) << 16) | (size_t((unsigned char)b[i + 2]) << 8) | size_t((unsigned char)b[i + 3]);
 		i += 4;
-		if (i + bn + 64 != b.size()) { err = "a bad body length"; return false; }
+		if (i + bn + sn != b.size()) { err = "a bad body length"; return false; }
 		r.body_bytes = b.substr(i, bn);
 		i += bn;
 		r.has_body = true;
-	} else if (i + 64 != b.size()) { err = "a bad renewal length"; return false; }
-	std::memcpy(r.sig.data(), b.data() + i, 64);
+	} else if (i + sn != b.size()) { err = "a bad renewal length"; return false; }
+	if (sn) std::memcpy(r.sig.data(), b.data() + i, 64);
 	if (!r.env.from_json(r.env_bytes, err)) return false;
 	if (r.has_body && !r.body.from_json(r.body_bytes, err)) return false;
 	return true;
@@ -448,7 +454,8 @@ bool NodeRecord::verify(std::string &err) const
 	if (sha_hex(body_bytes).substr(0, 32) != env.body) { err = "the body does not match its hash"; return false; }
 	if (body.call != env.call) { err = "the body is " + body.call + "'s, the envelope " + env.call + "'s"; return false; }
 	if (env.exp <= env.iss) { err = "it expires before it was issued"; return false; }
-	if (!ed25519::verify(body.key, signed_bytes(env_bytes), sig)) { err = "the signature does not verify"; return false; }
+	// (an unsigned record has nothing to check; a build without signing checks nothing: signing.hpp)
+	if (is_signed && signing::built() && !ed25519::verify(body.key, signed_bytes(env_bytes), sig)) { err = "the signature does not verify"; return false; }
 	return true;
 }
 
@@ -699,6 +706,9 @@ SignerKeys Nodes::signer(const std::string &call) const
 	auto p = pins_.find(call);
 	if (p == pins_.end()) { s.note = "no node record for " + call + " here yet"; return s; }
 	const Pin &pin = p->second;
+	// (a build with signing: a key only an unsigned record claims proves nothing, so nothing is checked against it)
+	if (!signing::built()) { s.note = "this build checks no signatures"; return s; }
+	if (pin.how == "unsigned") { s.note = call + "'s node record is unsigned (it runs without signing): nothing it signs can be checked"; return s; }
 	if (pin.revoked) { s.note = call + "'s node key was revoked; its new key waits for acceptance here"; return s; }
 	ed25519::Pub k;
 	if (!key_from_b64(pin.key, k)) { s.note = "the key pinned for " + call + " cannot be read"; return s; }
@@ -773,8 +783,10 @@ std::string Nodes::authority_key(const std::string &a) const
 
 bool Nodes::label_granted(const NodeRecord &r, const std::string &label, bool &group) const
 {
+	if (!signing::built()) return true;   // (a grant is a signature: a build without signing controls no label)
 	auto c = controlled.find(label);
 	if (c == controlled.end()) return true;
+	if (!r.is_signed) return false;       // (an unsigned record could carry anyone's grant: its key proves nothing)
 	std::set<std::string> auth;
 	for (const std::string &a : c->second) { const std::string k = authority_key(a); if (!k.empty()) auth.insert(k); }
 	const std::string holder = key_b64(r.body.key);
@@ -877,7 +889,10 @@ void Nodes::accept(const NodeRecord &r, const std::string &peer, const std::stri
 	op_check(r, peer);
 	const std::string extra = ",\"seq\":" + i64(r.env.seq) + ",\"expires\":" + i64(r.env.exp) + ",\"from\":" + q(peer);
 	if (!how.empty()) return;   // (the caller tells)
-	if (fresh) ev("new", call, "first record from " + call + " (by " + peer + "), key " + key_fingerprint(r.body.key) + " pinned (trusted on first use); valid until " + fmt_utc(double(r.env.exp)), extra);
+	if (fresh && (!r.is_signed || !signing::built()))
+		ev("new", call, "first record from " + call + " (by " + peer + "), " + (r.is_signed ? "not checked (this build checks no signatures)" : "unsigned") + ": key " +
+		                    key_fingerprint(r.body.key) + " as claimed; valid until " + fmt_utc(double(r.env.exp)), extra);
+	else if (fresh) ev("new", call, "first record from " + call + " (by " + peer + "), key " + key_fingerprint(r.body.key) + " pinned (trusted on first use); valid until " + fmt_utc(double(r.env.exp)), extra);
 	else if (same_body) ev("renewed", call, "renewed (nothing changed), valid until " + fmt_utc(double(r.env.exp)), extra);
 	else ev("changed", call, "a new record (by " + peer + "), valid until " + fmt_utc(double(r.env.exp)), extra);
 }
@@ -941,11 +956,14 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 	if (!r.verify(err)) { refuse(r, peer, "refused: " + err, false); return; }
 	if (double(r.env.iss) > now_ + kSkew) { refuse(r, peer, "refused: issued " + fmt_utc(double(r.env.iss)) + ", ahead of this station's clock", false); return; }
 	if (double(r.env.exp - r.env.iss) > kMaxLife) { refuse(r, peer, "refused: valid for more than 400 days", false); return; }
+	// Unsigned (signing.hpp): an unsigned record, or any record in a build without signing: nothing proves its key
+	const bool unsig = !r.is_signed || !signing::built();
+	if (!r.is_signed && signing::refuse_unsigned()) { refuse(r, peer, "refused: an unsigned record (this station refuses unsigned objects: --unsigned refuse)", false); return; }
 	const std::string k = key_b64(r.body.key);
 	if (call == me) {
 		if (k == key_b64(pub_)) return;   // our own, come back
-		if (r.body.revoked && key_retired(me, k)) { on_revocation(r, peer); return; }   // (our own old key's revocation)
-		if (have_ck_ && r.body.has_op && r.body.op_key == ck_pub_ && ed25519::verify(r.body.op_key, NodeBody::op_covered(call, r.body.key), r.body.op_sig))
+		if (r.body.revoked && key_retired(me, k) && !unsig) { on_revocation(r, peer); return; }   // (our own old key's revocation)
+		if (have_ck_ && r.body.has_op && r.body.op_signed && !unsig && r.body.op_key == ck_pub_ && ed25519::verify(r.body.op_key, NodeBody::op_covered(call, r.body.key), r.body.op_sig))
 			refuse(r, peer, "refused: another node of " + node_base_call(me) + " (it holds the call key) publishes as " + me +
 			                    ", this station's own node id: give each node its own SSID or name (" + node_base_call(me) + "-2, " + node_base_call(me) + "-HOME, ...)", false);
 		else refuse(r, peer, "refused: a record signed by another key claims to be this station (" + me + ")", false);
@@ -953,6 +971,14 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 	}
 	if (double(r.env.exp) <= now_) return;   // expired on the way: not taken in (nothing to route on)
 	if (r.body.revoked) {
+		if (unsig) {   // a revocation is a signature: an unsigned one, or one this build cannot check, means nothing
+			if (!drop_told_.count("!" + call)) {
+				drop_told_["!" + call] = now_;
+				ev("refused", call, std::string("a revocation of ") + call + "'s key (from " + peer + ") is not taken: " +
+				                        (r.is_signed ? "this build checks no signatures, so it cannot tell whether it is genuine" : "it is unsigned, so it proves nothing"));
+			}
+			return;
+		}
 		on_revocation(r, peer);
 		return;
 	}
@@ -961,6 +987,45 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 		return;
 	}
 	auto p = pins_.find(call);
+	if (unsig) {
+		// The key is a claim. A key a signing build pinned from a signed record is never replaced by an unsigned record
+		// (a person may: trust()); otherwise the pin follows the newest record, and the call stays "unsigned".
+		if (signing::built() && p != pins_.end() && p->second.how != "unsigned") {
+			refuse(r, peer, "an unsigned record for " + call + ", whose key is pinned here from a signed record: refused. Accept it by hand only if you know " + call +
+			                    " now runs without signing", true);
+			return;
+		}
+		Pin &pin = pins_[call];
+		if (pin.key != k || pin.how != "unsigned" || pin.revoked) {
+			const bool other = !pin.key.empty() && pin.key != k;
+			pin.key = k;
+			pin.how = "unsigned";
+			pin.since = now_;
+			pin.revoked = false;
+			pin.rotated.clear();
+			refused_.erase(call);
+			dirty_ = true;
+			if (other) {
+				accept(r, peer, "unsigned");
+				ev("changed", call, call + "'s record (by " + peer + ") carries another key, " + key_fingerprint(r.body.key) + ": taken (unsigned: nothing proves either key)",
+				   ",\"seq\":" + i64(r.env.seq) + ",\"expires\":" + i64(r.env.exp) + ",\"from\":" + q(peer));
+				return;
+			}
+		}
+		p = pins_.find(call);
+	} else if (p != pins_.end() && p->second.how == "unsigned") {   // a signing build: the station signs now; its key pinned
+		Pin &pin = p->second;
+		pin.key = k;
+		pin.how = "tofu";
+		pin.since = now_;
+		pin.revoked = false;
+		refused_.erase(call);
+		dirty_ = true;
+		accept(r, peer, "signed");
+		ev("changed", call, call + " signs its record now (by " + peer + "): its key " + key_fingerprint(r.body.key) + " pinned (trusted on first use)",
+		   ",\"seq\":" + i64(r.env.seq) + ",\"expires\":" + i64(r.env.exp) + ",\"from\":" + q(peer));
+		return;
+	}
 	if (p == pins_.end()) {   // first use: pinned
 		Pin n;
 		n.key = k;
@@ -993,7 +1058,7 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 			// two machines of one call under one node id: both proven by the same call key, so not a forgery but a set-up
 			// mistake; said as such (the first stays in use)
 			auto cp = pins_.find("=" + node_base_call(call));
-			if (!pin.revoked && r.body.has_op && cp != pins_.end() && cp->second.key == key_b64(r.body.op_key) &&
+			if (!pin.revoked && r.body.has_op && r.body.op_signed && cp != pins_.end() && cp->second.key == key_b64(r.body.op_key) &&
 			    ed25519::verify(r.body.op_key, NodeBody::op_covered(call, r.body.key), r.body.op_sig)) {
 				refuse(r, peer, "two nodes of " + node_base_call(call) + " publish as " + call + " (each signed for by the call key): give each node its own SSID or name", true);
 				return;
@@ -1054,12 +1119,17 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 		const double mb = double(sv.f_bavail) * double(sv.f_frsize) / 1e6;
 		b.store = mb >= 1 ? int(std::floor(std::log10(mb))) : 0;
 	}
-	if (rot_until_ > now_ && !rot_prev_.empty()) b.has_prev = key_from_b64(rot_prev_, b.prev) && sig_from_b64(rot_sig_, b.prev_sig);
+	if (rot_until_ > now_ && !rot_prev_.empty() && signing::built()) b.has_prev = key_from_b64(rot_prev_, b.prev) && sig_from_b64(rot_sig_, b.prev_sig);
+	if (!signing::built()) b.grants.clear();   // (signatures: a build without signing carries none)
 	if (have_ck_) {   // one call, several nodes: the call key vouches for this node id and its key (Ed25519: the same bytes each time)
 		b.has_op = true;
 		b.op_call = node_base_call(me);
-		b.op_key = ck_pub_;
-		b.op_sig = ed25519::sign(ck_seed_, ck_pub_, NodeBody::op_covered(me, pub_));
+		// (a build without signing: the claim alone, unsigned; the call key file only says this node is one of the call's)
+		b.op_signed = signing::built();
+		if (b.op_signed) {
+			b.op_key = ck_pub_;
+			b.op_sig = ed25519::sign(ck_seed_, ck_pub_, NodeBody::op_covered(me, pub_));
+		}
 		if (!home.empty() && node_base_call(home) == b.op_call) { b.home = home; b.home_t = int64_t(home_t); }
 	}
 	// post offices (postoffice.md): the ones we name, and what we offer as one
@@ -1085,7 +1155,8 @@ void Nodes::issue(const NodeBody &b)
 	const std::string bytes = b.json();
 	const std::string h = sha_hex(bytes).substr(0, 32);
 	auto it = held_.find(me);
-	const bool ours = it != held_.end() && it->second.rec.body.key == pub_;
+	// (ours: also signed as this build signs, so a build that changed tier reissues at once)
+	const bool ours = it != held_.end() && it->second.rec.body.key == pub_ && it->second.rec.is_signed == signing::built();
 	if (ours && !force_) {
 		const NodeEnv &e = it->second.rec.env;
 		const double age = now_ - double(e.iss);
@@ -1104,7 +1175,8 @@ void Nodes::issue(const NodeBody &b)
 	r.env.exp = int64_t(now_ + valid_s);
 	r.env.body = h;
 	r.env_bytes = r.env.json();
-	r.sig = ed25519::sign(seed_, pub_, NodeRecord::signed_bytes(r.env_bytes));
+	r.is_signed = signing::built();   // (a build without signing: an unsigned record, signing.hpp)
+	if (r.is_signed) r.sig = ed25519::sign(seed_, pub_, NodeRecord::signed_bytes(r.env_bytes));
 	const bool same = ours && it->second.rec.env.body == h;
 	Held n;
 	n.rec = r;
@@ -1124,6 +1196,7 @@ void Nodes::issue(const NodeBody &b)
 
 std::string Nodes::rotate_key()
 {
+	if (!signing::built()) return signing::needs_signing("rotating the node key");
 	if (!have_key_) return "no node key";
 	ed25519::Seed ns;
 	if (!random_seed(ns)) return "no random numbers (/dev/urandom)";
@@ -1144,6 +1217,7 @@ std::string Nodes::rotate_key()
 
 std::string Nodes::revoke(const std::string &why)
 {
+	if (!signing::built()) return signing::needs_signing("revoking the node key");
 	if (!have_key_) return "no node key";
 	now_ = now();
 	NodeRecord r;
@@ -1252,7 +1326,7 @@ std::string Nodes::trust(const std::string &call0)
 	Pin &p = pins_[call];
 	if (!p.key.empty() && p.key != key_b64(r.body.key)) p.old.push_back(p.key);
 	p.key = key_b64(r.body.key);
-	p.how = "manual";
+	p.how = r.is_signed && signing::built() ? "manual" : "unsigned";   // (an unsigned record accepted: still only a claim)
 	p.since = now_;
 	p.revoked = false;
 	refused_.erase(it);
@@ -1267,6 +1341,7 @@ std::string Nodes::trust(const std::string &call0)
 
 std::string Nodes::make_grant(const std::string &label0, const std::string &call0, const std::string &holder0, double days, bool group, std::string &out)
 {
+	if (!signing::built()) return signing::needs_signing("a label grant");
 	if (!have_key_) return "no node key";
 	const std::string label = norm_label(label0), call = up(call0);
 	if (label.empty()) return "a label is 1-32 letters, digits, - or _";
@@ -1296,6 +1371,7 @@ std::string Nodes::add_grant(const std::string &text)
 {
 	jsonm::Value v;
 	NodeGrant g;
+	if (!signing::built()) return signing::needs_signing("a label grant");
 	if (!jsonm::parse(text, v) || !g.from_json(v)) return "not a grant";
 	if (g.call != me) return "the grant is for " + g.call + ", not this station";
 	if (g.holder != key_b64(pub_)) return "the grant is for another node key (this station's is " + key_fingerprint(pub_) + ")";
@@ -1324,6 +1400,7 @@ std::string Nodes::set_controlled(const std::string &label0, const std::vector<s
 {
 	const std::string label = norm_label(label0);
 	if (label.empty()) return "a label is 1-32 letters, digits, - or _";
+	if (!auth.empty() && !signing::built()) return signing::needs_signing("a controlled label");
 	if (auth.empty()) controlled.erase(label);
 	else {
 		std::vector<std::string> a;
@@ -1469,7 +1546,8 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	char nb[200];
 	std::snprintf(nb, sizeof nb, ",\"recv\":%.0f,\"age\":%.0f", h.recv, now_ - h.recv);
 	std::string j = "{\"call\":" + q(call) + ",\"state\":" + q(state(call)) + ",\"seq\":" + i64(r.env.seq) + ",\"issued\":" + i64(r.env.iss) + ",\"expires\":" + i64(r.env.exp) +
-	                ",\"from\":" + q(h.from) + nb + ",\"key\":" + q(key_fingerprint(b.key)) + ",\"key_b64\":" + q(key_b64(b.key)) + ",\"verified\":true" +
+	                ",\"from\":" + q(h.from) + nb + ",\"key\":" + q(key_fingerprint(b.key)) + ",\"key_b64\":" + q(key_b64(b.key)) +
+	                ",\"signed\":" + (r.is_signed ? "true" : "false") + ",\"verified\":" + (r.is_signed && signing::built() ? "true" : "false") +
 	                ",\"trust\":" + q(p == pins_.end() ? std::string() : call == me ? std::string("own") : p->second.how) + ",\"bytes\":" + std::to_string(r.encode(true).size());
 	if (b.has_pos) {
 		std::snprintf(nb, sizeof nb, ",\"pos\":{\"lat\":%.5f,\"lon\":%.5f,\"precision\":%s,\"grid\":%s}", b.lat, b.lon, q(b.prec).c_str(), q(b.grid).c_str());
@@ -1494,7 +1572,7 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	// one call, several nodes: the call it proves it is a node of (op), and its setting of the call's mail home
 	const bool opok = b.has_op && op_proven(r);
 	j += ",\"base\":" + q(node_base_call(call)) + ",\"op_call\":" + q(b.op_call) + ",\"op_proven\":" + (opok ? "true" : "false") +
-	     ",\"op_key\":" + q(b.has_op ? key_fingerprint(b.op_key) : std::string()) + ",\"home\":" + q(b.home) + ",\"home_t\":" + i64(b.home_t);
+	     ",\"op_key\":" + q(b.has_op && b.op_signed ? key_fingerprint(b.op_key) : std::string()) + ",\"home\":" + q(b.home) + ",\"home_t\":" + i64(b.home_t);
 	// post offices (postoffice.md): the ones it names, and what it offers
 	j += ",\"po\":" + strs_json(b.po, false) + ",\"pof\":" + (b.has_pof ? b.pof.json() : std::string("null"));
 	if (!b.po.empty()) {

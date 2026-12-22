@@ -1295,8 +1295,9 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     </div>
     <div class="schtwrap"><table class="scht" id="sttab"><thead><tr><th>call</th><th>label</th><th>position</th><th>source</th><th>status</th><th>last heard</th><th>S/N</th><th>kHz</th><th>chan</th><th>signed</th></tr></thead><tbody></tbody></table></div>
     <div class="schh">Nodes <span class="saved">every station's signed record, our labels, aliases and keys are on the <a href="#net" id="sndnetlink">Network tab</a></span></div>
-    <div class="schh">Signing keys <label class="chk" style="margin-top:0;display:inline-flex" title="sign our soundings: the keys go to our peers through sync (docs/md/sounding.md)"><input type="checkbox" id="ksign"> sign our soundings</label> <span class="saved" id="kown"></span></div>
-    <div class="schtwrap"><table class="scht" id="ktab"><thead><tr><th>station</th><th>chain</th><th>fingerprint</th><th>from</th><th>keys up to</th><th>first chain</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="schh" id="ksignh">Signing keys <label class="chk" style="margin-top:0;display:inline-flex" title="sign our soundings: the keys go to our peers through sync (docs/md/sounding.md)"><input type="checkbox" id="ksign"> sign our soundings</label> <span class="saved" id="kown"></span></div>
+    <div class="schh" id="knosign" style="display:none">Signing keys <span class="saved">none in this build: it signs nothing it sends over the air, so soundings go out unsigned and none is checked (docs/md/signing.md)</span></div>
+    <div class="schtwrap" id="ktabwrap"><table class="scht" id="ktab"><thead><tr><th>station</th><th>chain</th><th>fingerprint</th><th>from</th><th>keys up to</th><th>first chain</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="schh">Channel chart <select id="lqasel"></select> <span class="saved">mean S/N by UTC hour (each station's chart: what it received)</span></div>
     <div class="schtwrap"><table class="scht lqa" id="lqatab"><thead></thead><tbody></tbody></table></div>
   </div>
@@ -1306,6 +1307,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <span class="saved" id="ntsum" title="docs/md/nodes.md">the network map: every station's signed record and every alias</span>
       <span class="saved" id="ntmsg" style="margin-left:auto" role="status" aria-live="polite"></span>
     </div>
+    <div class="saved" id="ntunsigned" style="display:none;margin:0 0 8px" title="docs/md/signing.md">This build signs nothing it sends over the air and checks no signature it receives: every record, alias and message on this map is only what it claims. Key changes are taken as they come; key rotation, revocation and label grants are not in this build. Internet links are still encrypted and their keys still checked (Network transports).</div>
     <div class="rigwarn" id="ndwarn" style="display:none"></div>
     <div class="crow ntfilt">
       <input id="ntfind" type="search" placeholder="find: call, label, service, alias, member" aria-label="find on the map" style="width:260px">
@@ -1363,7 +1365,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           keep <input id="ntpodays" type="number" min="1" max="365" style="width:56px" aria-label="days"> days, <input id="ntpoquota" type="number" min="0" step="1" style="width:64px" aria-label="MB a user"> MB a user (0: no limit)
           <button class="btn sm" id="ntpooffer">Save</button></div>
           <div id="ntpobox"></div></div>
-        <label>Grants</label><div><input id="ntglabel" placeholder="label" style="width:90px"> <input id="ntgcall" placeholder="for call" style="width:90px"> <input id="ntgdays" type="number" min="1" max="400" value="365" style="width:64px" title="days"> <label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntggroup"> group</label> <button class="btn sm" id="ntgmake" title="as the label's authority: sign a grant for that station (send it the text)">Make grant</button>
+        <label id="ntglab">Grants</label><div id="ntgdiv"><input id="ntglabel" placeholder="label" style="width:90px"> <input id="ntgcall" placeholder="for call" style="width:90px"> <input id="ntgdays" type="number" min="1" max="400" value="365" style="width:64px" title="days"> <label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntggroup"> group</label> <button class="btn sm" id="ntgmake" title="as the label's authority: sign a grant for that station (send it the text)">Make grant</button>
           <input id="ntgadd" placeholder="paste a grant for one of our labels" style="width:260px"> <button class="btn sm" id="ntgaddb">Add grant</button>
           <pre class="ntraw" id="ntgout" style="display:none"></pre></div>
       </div>
@@ -1675,6 +1677,23 @@ function modemOnlySwitch() {
     : "Restart Signum with every feature?\n\nYour saved settings for soundings, the scheduler, chat, sync and the network apply again.\n\nType RESTART to confirm.");
   if (w === null) return;
   send({type: "modem_only", on: want, confirm: w.trim()});
+}
+// The build (hello.build): signing on the air (docs/md/signing.md), the network (false: the modem-only package,
+// docs/md/install.md "Two packages"), software updates (false: turned off in every build, docs/md/updates.md)
+let build = {signing: true, network: true, updates: true};
+const NET_TABS = ["msgs", "sched", "sound", "net", "forms"];
+function buildApply(b) {
+  build = Object.assign({signing: true, network: true, updates: true}, b || {});
+  if (!build.network) {
+    document.querySelectorAll(".tabs .tab").forEach(t => { if (NET_TABS.includes(t.dataset.p)) t.style.display = "none"; });
+    const cur = document.querySelector(".tabs .tab.on");
+    if (cur && NET_TABS.includes(cur.dataset.p)) document.querySelector('.tabs .tab[data-p="status"]').click();
+    ["trcard", "bnd"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
+  }
+  if (!build.updates) ["updcard", "updbanner"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
+  const s = build.signing;
+  ["ksignh", "ktabwrap", "ntglab", "ntgdiv"].forEach(id => { const e = D(id); if (e) e.style.display = s ? "" : "none"; });
+  ["knosign", "ntunsigned"].forEach(id => { const e = D(id); if (e) e.style.display = s ? "none" : ""; });
 }
 function setBrand() { D("brand").innerHTML = `<span class="mk">${makerText.replace(/[&<>"]/g, "")}</span> &nbsp;&middot;&nbsp; <b>HF data modem</b>`; }
 setBrand();
@@ -2056,6 +2075,7 @@ function connect() {
       if (m.mycall) setTitle(m.mycall);
       crBuiltSet(m.crypto === true);              // false (a build without encryption): no encryption control anywhere
       modemOnlyApply(m.modem_only === true);
+      buildApply(m.build);
       quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched"].concat(crBuilt ? ["crypto"] : [])});
       quiet({type: "log_get"}); send({type: "about"});
       if (termOpen) send({type: "term_open"});
@@ -2064,8 +2084,8 @@ function connect() {
       paramsQuery();
       if (!modemOnly) {                             // (modem only: the API refuses these)
         syncReq(); chatReq();                       // learn the sync root / chat state now, not only on tab click
-        schedReq(); soundReq(); fmReq(); mgReq();
-        quiet({type: "updates_get"});
+        if (build.network) { schedReq(); soundReq(); fmReq(); mgReq(); }   // (the modem-only package has no network)
+        if (build.updates) quiet({type: "updates_get"});
       }
     }
     else if (m.type === "config") showConfig(m);
@@ -2199,7 +2219,7 @@ let syncSt = {}, syncStart = 0;
 let syncFilesList = [], syncRate = 0;   // the live per-file plan and the current overall byte rate (for ETAs)
 const SYNC_ACT = {receive: ["↓", "download"], send: ["↑", "upload"], "delete": ["✕", "delete"], mkdir: ["▸", "new folder"], rename: ["⇄", "rename"]};
 const SYNC_STAT = {queued: "queued", active: "…", ok: "✓ done", local: "✓ local", skipped: "skipped", failed: "failed"};
-const syncReq = () => { send({type: "sync_state"}); send({type: "sync_checks", peer: ""}); send({type: "sync_limits"}); send({type: "bundle_list"}); quiet({type: "route_partitions"}); };   // (checks: every folder, for the badge)
+const syncReq = () => { send({type: "sync_state"}); send({type: "sync_checks", peer: ""}); send({type: "sync_limits"}); if (build.network) { send({type: "bundle_list"}); quiet({type: "route_partitions"}); } };   // (checks: every folder, for the badge)
 const syncFmtB = b => b < 1023.5 ? Math.round(b) + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
 const syncFmtT = s => { if (s < 0 || !isFinite(s)) return "—"; s = Math.round(s); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m"; };
 function syncRenderPeers(list) {

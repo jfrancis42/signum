@@ -41,6 +41,7 @@
 #include "../sched/sched_iface.hpp"
 #include "../transport/station.hpp"
 #include "../start_config.hpp"
+#include "../sync/signing.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #include "../util/opus_tap.hpp"
@@ -75,7 +76,11 @@ struct Options {
 	std::string gw_spacewx;            // --gw-spacewx on|off|URL: publish SWPC space weather ("" / off: no)
 	std::string gw_mail;               // --gw-mail FILE: the mail gateway's settings ("" = no)
 	// software updates (docs/md/updates.md): command line only, never a Configure field or an API setting
+#ifdef SIGNUM_UPDATES
 	std::string updates = "notify";    // --updates off|notify|fetch|install=auto
+#else
+	std::string updates = "off";       // (turned off in every build: docs/md/updates.md)
+#endif
 	std::string updates_installer;     // --updates-installer "CMD ARGS" (default: sudo -n <datadir>/signum-update-install)
 	std::string updates_pubkey;        // --updates-pubkey FILE: a TEST build only (64 hex)
 	// modem-only (docs/md/modem-only.md): Signum is only a modem. No soundings, scheduler, chat or sync listening,
@@ -256,6 +261,16 @@ public:
 			g_transports.modem_only();
 			std::fprintf(stderr, "[modem-only] Signum is only a modem: no soundings, scheduler, chat or sync listening, network, gateways or updates\n");
 		}
+#ifdef SIGNUM_NO_NETWORK
+		{   // the modem-only package (./configure --disable-network, docs/md/install.md "Two packages"): whatever the
+			// settings say, the network is never started; chat and direct file sync over the radio link stay
+			opt.sched_off = true;
+			opt.gw_spacewx.clear(); opt.gw_mail.clear();
+			opt.updates = "off";
+			g_transports.modem_only();
+			std::fprintf(stderr, "[network] not in this build (--disable-network): the modem, chat and direct file sync only\n");
+		}
+#endif
 		// native chat (the Chat tab): histories under STATE/chat (state_root(): --state-dir).
 		{
 			chat_.root = opt.chat_dir.empty() ? state_root() + "/chat" : opt.chat_dir;
@@ -342,7 +357,7 @@ public:
 			g_transports.event = [this](const std::string &k, const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":" + jsonm::quote(k) + ",\"data\":" + j + "}"); };
 			const std::string terr = g_transports.start(c, state_root());
 			if (!terr.empty()) { err = terr; return false; }
-			sync_.hub = &g_transports.hub;
+			if (network_built()) sync_.hub = &g_transports.hub;   // (the modem-only package: a sync goes over Signum's radio link only)
 			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
 				sync_.gw.spacewx = true;
 				if (opt.gw_spacewx != "on") sync_.gw.swpc = opt.gw_spacewx;
@@ -377,7 +392,7 @@ public:
 			sched_.state_root = state_root();
 			sched_.shared_why = state_shared_why();
 			sched_.rules_us = opt.rules_us;
-			sched_.start_off = opt.sched_off || signum::training::on() || opt.modem_only;   // (training: the scheduler drives a radio: off, and cannot be turned on)
+			sched_.start_off = opt.sched_off || signum::training::on() || opt.modem_only || !network_built();   // (training: the scheduler drives a radio: off, and cannot be turned on)
 			sched_.rig_spec = signum::training::on() ? std::string() : opt.sched_rig;
 			sched_.presence_min = opt.sched_presence;
 			sched_.sign_on = opt.sound_sign;
@@ -803,7 +818,12 @@ private:
 		auto send = [&](const std::string &j) { ws.post("", j, id); };
 		// "crypto": false in a build without encryption (the default): the GUI shows no encryption control at all.
 		const bool cr = core->crypto_built();
+		// "build": what this build has (docs/md/signing.md, docs/md/install.md "Two packages"): signing on the air, the
+		// network (false: the modem-only package), software updates (false: turned off in every build)
 		send("{\"type\":\"hello\",\"proto\":1,\"server\":" + jsonm::quote(core->version()) + ",\"mycall\":" + jsonm::quote(core->mycall()) +
+		     ",\"build\":{\"tier\":" + jsonm::quote(hfsync::signing::tier()) + ",\"signing\":" + (hfsync::signing::built() ? "true" : "false") +
+		     ",\"unsigned\":" + jsonm::quote(hfsync::signing::refuse_unsigned() ? "refuse" : "accept") + ",\"network\":" + (network_built() ? "true" : "false") +
+		     ",\"updates\":" + (updates_built() ? "true" : "false") + "}" +
 		     ",\"modem_only\":" + std::string(opt.modem_only ? "true" : "false") + ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
 		     "\"requests\":[\"command\",\"connect\",\"disconnect\",\"abort\",\"send\",\"changeover\",\"link_status\",\"subscribe\",\"get\",\"ping\",\"auth\",\"config_get\",\"config_set\","
 		     "\"startup_get\",\"startup_set\",\"term_open\",\"term\",\"term_close\",\"waterfall\",\"rxaudio\",\"links\",\"log_get\",\"about\",\"ic7300_detect\",\"ic7300_backup\",\"ic7300_setup\",\"ic7300_restore\",\"ic7300_backups\",\"ic7300_power\"" + (cr ? ",\"crypto\"" : "") + "],\"shell\":\"/shell\",\"power\":false,\"crypto\":" + (cr ? "true" : "false") + "}");
@@ -895,6 +915,31 @@ private:
 		for (const char *k : ok) if (t == k) return true;
 		return t.compare(0, 7, "ic7300_") == 0 || t.compare(0, 6, "radio_") == 0 || t.compare(0, 4, "rig_") == 0 || t.compare(0, 7, "crypto_") == 0;
 	}
+	// The modem-only package (./configure --disable-network): the requests of the network it does not have
+	static bool network_built()
+	{
+#ifdef SIGNUM_NO_NETWORK
+		return false;
+#else
+		return true;
+#endif
+	}
+	static bool updates_built()
+	{
+#ifdef SIGNUM_UPDATES
+		return true;
+#else
+		return false;
+#endif
+	}
+	static bool network_request(const std::string &t)
+	{
+		static const char *pre[] = {"bundle_", "msg_", "spacewx_", "gateway_", "updates_", "mail_", "route_", "node_", "po_", "form_", "sched_",
+		                            "keys_", "transport_", "lqa_", "station_", "position_", "training_"};
+		if (t == "training_state") return false;   // (answers: off)
+		for (const char *p : pre) if (t.compare(0, std::strlen(p), p) == 0) return true;
+		return t == "sounding";
+	}
 	// The settings file: what applies at the next start (src/start_config.hpp).
 	std::string startup_msg() const { return "{\"type\":\"startup\",\"startup\":" + core->startup_json() + "}"; }
 	// the Sync tab's folder list: scanned on the sync's worker thread (never on this loop), sent when it is ready
@@ -967,6 +1012,8 @@ private:
 		// ---- modem-only (docs/md/modem-only.md) ----
 		if (type == "modem_only") { modem_only_set(v, result); return; }
 		if (opt.modem_only && !modem_request(type)) { result("modem-only: " + type + " is off (Configure: Modem only)", false); return; }
+		if (!network_built() && network_request(type)) { result("not in this build: " + type + " is part of the network (this is the modem-only package)", false); return; }
+		if (!updates_built() && type.compare(0, 8, "updates_") == 0) { result("software updates are turned off in this build (docs/md/updates.md)", false); return; }
 		// ---- training mode (docs/md/training.md) ----
 		if (type == "training_state") { send("{\"type\":\"training\",\"id\":" + id + ",\"training\":" + training_json() + "}"); return; }
 		if (type == "training_set") { training_set(v, result); return; }
@@ -1429,6 +1476,20 @@ bool frontend_arg(int &i, int argc, char **argv)
 			std::fprintf(stderr, "--updates: off, notify, fetch or install=auto (docs/md/updates.md)\n");
 			std::exit(2);
 		}
+#ifndef SIGNUM_UPDATES
+		// (turned off in every build; an old service file or settings line still starts)
+		if (opt.updates != "off") std::fprintf(stderr, "--updates %s: ignored: software updates are turned off in this build (docs/md/updates.md)\n", opt.updates.c_str());
+		opt.updates = "off";
+#endif
+		return true;
+	}
+	if (a == "--unsigned") {   // a signing build's policy for unsigned objects (docs/md/signing.md)
+		std::string v;
+		arg_value(i, argc, argv, v);
+		if (v != "accept" && v != "refuse") { std::fprintf(stderr, "--unsigned: accept or refuse (docs/md/signing.md)\n"); std::exit(2); }
+		if (!hfsync::signing::built() && v == "refuse")
+			std::fprintf(stderr, "--unsigned refuse: ignored: this build signs nothing and checks nothing, so it refuses nothing for want of a signature (docs/md/signing.md)\n");
+		hfsync::signing::set_refuse_unsigned(v == "refuse");
 		return true;
 	}
 	if (a == "--updates-installer") { arg_value(i, argc, argv, opt.updates_installer); return true; }
@@ -1479,6 +1540,10 @@ bool frontend_arg(int &i, int argc, char **argv)
 		std::string v; arg_value(i, argc, argv, v);
 		if (v != "on" && v != "off") { std::fprintf(stderr, "--sound-sign: on or off\n"); std::exit(2); }
 		opt.sound_sign = v == "on";
+		if (opt.sound_sign && !hfsync::signing::built()) {   // (a settings line from a signing build still starts)
+			std::fprintf(stderr, "--sound-sign on: ignored: %s\n", hfsync::signing::needs_signing("signing soundings").c_str());
+			opt.sound_sign = false;
+		}
 		return true;
 	}
 	if (a == "--sched-presence") {
@@ -1524,19 +1589,19 @@ void frontend_usage(FILE *f)
 	             "  --sched-rig HOST:PORT   the rigctld the scheduler changes frequency through (default: --rig-freq's,\n"
 	             "                          else the PTT's rig: or --own-rigctld's)\n"
 	             "  --sched-presence MIN    how long the operator's presence confirmation lasts (default 10)\n"
-	             "  --sound-sign on|off     sign our soundings (keys go to peers through sync; default off)\n"
+	             "  --sound-sign on|off     sign our soundings (keys go to peers through sync; default off; a build with\n"
+	             "                          signing only)\n"
+	             "Signatures (docs/md/signing.md; this build: %s):\n"
+	             "  --unsigned accept|refuse  a build with signing: what to do with a record, alias, bundle, bulletin or rf-ip link\n"
+	             "                          that carries no signature: accept it marked unverified (default), or refuse it\n"
 	             "Gateway services (docs/md/gateways.md; off by default):\n"
 	             "  --gw-spacewx on|off|URL publish NOAA SWPC space weather (solar flux, Kp, A, X-rays, alerts) to @SPACEWX as a\n"
-	             "                          signed bulletin (fetched at most every 15 minutes; URL: a mirror of SWPC's files)\n"
+	             "                          bulletin (fetched at most every 15 minutes; URL: a mirror of SWPC's files)\n"
 	             "  --gw-mail FILE|off      be a mail gateway: @INTERNET mail out by SMTP, a Maildir's CALL@domain mail in;\n"
 	             "                          FILE: the settings (JSON: domain, smtp, allow, maildir, ...)\n"
-	             "Software updates over the network (docs/md/updates.md; only releases signed by the release key):\n"
-	             "  --updates off|notify|fetch|install=auto\n"
-	             "                          notify (default): show a verified release, fetch and install on a click; fetch:\n"
-	             "                          fetch this station's package by itself; install=auto: install it too (unattended)\n"
-	             "  --updates-installer CMD the installer (default: sudo -n <datadir>/signum-update-install), given the\n"
-	             "                          manifest's and the package's paths\n"
-	             "  --updates-pubkey FILE   a TEST trust root: refused unless built with make UPDATES_TEST=yes\n");
+	             "Software updates over the network (docs/md/updates.md): turned off in every build; --updates and\n"
+	             "  --updates-installer are taken and ignored\n",
+	             hfsync::signing::tier());
 	transport::Station::usage(f);
 }
 

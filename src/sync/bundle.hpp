@@ -80,7 +80,8 @@ struct BundleHeader {
 	std::string whole_hash;               // with chunks > 1: the whole file's hash and size
 	int64_t whole_size = 0;
 	std::string sig;                      // the source's signature (bundle_sign): 1 byte, the scheme (1 = Ed25519 by the
-	                                      // node key), then 64 bytes; "" = unsigned (an older station, a "wx" bulletin)
+	                                      // node key), then 64 bytes; the 1 byte 0 alone: UNSIGNED, said so (a build
+	                                      // without signing, signing.hpp); "" = unsigned (an older station, a "wx" bulletin)
 	std::map<std::string, std::string> extra;   // other header keys (JSON text): inet, grp, gid, and unknown ones (a newer schema)
 	int fmt = BUNDLE_FORMAT;              // the format it is written in: as read (a station passes a bundle on in the
 	                                      // format it came in), 2 for a new one
@@ -97,9 +98,9 @@ struct BundleHeader {
 struct Bundle {
 	BundleHeader h;
 	std::string payload;
-	// What this station found checking the signature (never sent): "verified", "unsigned", "unknown" (no key for the
-	// source here yet), "bad"; "" = not checked (no network map attached). Handlers read it (the mail gateway
-	// sends only "verified").
+	// What this station found checking the signature (never sent): "verified", "unsigned" (none, or, in a build
+	// without signing, any: nothing is checked), "unknown" (no key for the source here yet), "bad"; "" = not checked
+	// (no network map attached). Handlers read it (the mail gateway of a signing build sends only "verified").
 	std::string trust;
 };
 
@@ -107,8 +108,11 @@ struct Bundle {
 // changes on the way: "signum-bundle-v1\n", the id's fields (source, destination, type, created, expires, nonce, the
 // payload's hash, chunk, supersede key, the whole file's hash, name), the payload's full SHA-256, and the sender's
 // own flags (inet, grp, gid). Not the path, the hop limit or the class (stations change them) or unknown keys.
+constexpr int BUNDLE_SIG_NONE = 0;            // the scheme "none": the source signs nothing (a build without signing);
+                                              // the signature field is this one byte (docs/md/signing.md)
 constexpr int BUNDLE_SIG_ED25519 = 1;         // the signature's first byte: the scheme
 constexpr size_t BUNDLE_SIG_BYTES = 65;       // scheme + 64
+inline bool bundle_is_signed(const BundleHeader &h) { return !h.sig.empty() && (unsigned char)h.sig[0] != BUNDLE_SIG_NONE; }
 std::string bundle_signed_bytes(const BundleHeader &h, const std::string &payload);
 void bundle_sign(Bundle &b, const ed25519::Seed &seed, const ed25519::Pub &pub);
 // Against the keys the source may have signed with (Nodes::signer): "verified", "unsigned", "unknown" or "bad";

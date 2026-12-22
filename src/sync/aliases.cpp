@@ -19,6 +19,7 @@
 #include "folder.hpp"
 #include "mail.hpp"
 #include "sha256.hpp"
+#include "signing.hpp"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -247,7 +248,7 @@ std::string AliasRecord::encode(bool whole) const
 {
 	std::string o = ALIAS_MAGIC;
 	o += char(1);
-	o += char(whole ? 1 : 2);
+	o += char((whole ? 1 : 2) | (is_signed ? 0 : NODE_UNSIGNED));
 	o += char((env_bytes.size() >> 8) & 0xFF);
 	o += char(env_bytes.size() & 0xFF);
 	o += env_bytes;
@@ -256,7 +257,7 @@ std::string AliasRecord::encode(bool whole) const
 		o += char((n >> 24) & 0xFF); o += char((n >> 16) & 0xFF); o += char((n >> 8) & 0xFF); o += char(n & 0xFF);
 		o += body_bytes;
 	}
-	o.append(reinterpret_cast<const char *>(sig.data()), sig.size());
+	if (is_signed) o.append(reinterpret_cast<const char *>(sig.data()), sig.size());
 	return o;
 }
 
@@ -264,26 +265,28 @@ bool AliasRecord::decode(const std::string &b, AliasRecord &r, std::string &err)
 {
 	r = AliasRecord();
 	if (b.size() > ALIAS_MAX_BYTES) { err = "larger than " + std::to_string(ALIAS_MAX_BYTES) + " bytes"; return false; }
-	if (b.size() < 8 + 64 || b.compare(0, 4, ALIAS_MAGIC) != 0) { err = "not an alias"; return false; }
+	if (b.size() < 8 || b.compare(0, 4, ALIAS_MAGIC) != 0) { err = "not an alias"; return false; }
 	if ((unsigned char)b[4] != 1) { err = "alias format " + std::to_string((unsigned char)b[4]) + " is not known here"; return false; }
-	const int kind = (unsigned char)b[5];
+	const int kind = (unsigned char)b[5] & ~NODE_UNSIGNED;
+	r.is_signed = !((unsigned char)b[5] & NODE_UNSIGNED);
 	if (kind != 1 && kind != 2) { err = "an unknown alias file kind"; return false; }
+	const size_t sn = r.is_signed ? 64 : 0;   // (an unsigned alias has no signature: signing.hpp)
 	size_t i = 6;
 	const size_t en = (size_t((unsigned char)b[i]) << 8) | size_t((unsigned char)b[i + 1]);
 	i += 2;
-	if (i + en + 64 > b.size()) { err = "a bad envelope length"; return false; }
+	if (i + en + sn > b.size()) { err = "a bad envelope length"; return false; }
 	r.env_bytes = b.substr(i, en);
 	i += en;
 	if (kind == 1) {
-		if (i + 4 + 64 > b.size()) { err = "a bad body length"; return false; }
+		if (i + 4 + sn > b.size()) { err = "a bad body length"; return false; }
 		const size_t bn = (size_t((unsigned char)b[i]) << 24) | (size_t((unsigned char)b[i + 1]) << 16) | (size_t((unsigned char)b[i + 2]) << 8) | size_t((unsigned char)b[i + 3]);
 		i += 4;
-		if (i + bn + 64 != b.size()) { err = "a bad body length"; return false; }
+		if (i + bn + sn != b.size()) { err = "a bad body length"; return false; }
 		r.body_bytes = b.substr(i, bn);
 		i += bn;
 		r.has_body = true;
-	} else if (i + 64 != b.size()) { err = "a bad renewal length"; return false; }
-	std::memcpy(r.sig.data(), b.data() + i, 64);
+	} else if (i + sn != b.size()) { err = "a bad renewal length"; return false; }
+	if (sn) std::memcpy(r.sig.data(), b.data() + i, 64);
 	if (!r.env.from_json(r.env_bytes, err)) return false;
 	if (r.has_body && !r.body.from_json(r.body_bytes, err)) return false;
 	return true;
@@ -295,7 +298,7 @@ bool AliasRecord::verify(std::string &err) const
 	if (sha_hex(body_bytes).substr(0, 32) != env.body) { err = "the body does not match its hash"; return false; }
 	if (body.name != env.name || body.owner != env.owner || body.node != env.node) { err = "the envelope and the body name different aliases or owners"; return false; }
 	if (env.exp <= env.iss) { err = "it expires before it was issued"; return false; }
-	if (!ed25519::verify(body.key, signed_bytes(env_bytes), sig)) { err = "the signature does not verify"; return false; }
+	if (is_signed && signing::built() && !ed25519::verify(body.key, signed_bytes(env_bytes), sig)) { err = "the signature does not verify"; return false; }
 	return true;
 }
 
@@ -405,6 +408,9 @@ bool Nodes::op_proven(const NodeRecord &r) const
 {
 	const NodeBody &b = r.body;
 	if (!b.has_op || b.op_call != node_base_call(r.env.call)) return false;
+	// a build without signing proves nothing: the claim is taken as made (signing.hpp); its own, when it holds the call key
+	if (!signing::built()) return r.env.call == me ? have_ck_ : true;
+	if (!r.is_signed || !b.op_signed) return false;
 	if (!ed25519::verify(b.op_key, NodeBody::op_covered(r.env.call, b.key), b.op_sig)) return false;
 	if (r.env.call == me) return have_ck_ && b.op_key == ck_pub_;
 	auto p = pins_.find("=" + b.op_call);
@@ -416,6 +422,7 @@ void Nodes::op_check(const NodeRecord &r, const std::string &peer)
 	const NodeBody &b = r.body;
 	const std::string node = r.env.call;
 	if (!b.has_op || node == me) return;
+	if (!signing::built() || !r.is_signed || !b.op_signed) return;   // (unsigned: a claim, no call key to pin)
 	if (b.op_call != node_base_call(node) || !ed25519::verify(b.op_key, NodeBody::op_covered(node, b.key), b.op_sig)) {
 		if (op_told_[node] != "bad") {
 			op_told_[node] = "bad";
@@ -608,6 +615,8 @@ void Nodes::take_alias(const std::string &peer, const std::string &bytes, const 
 		r.has_body = true;
 	}
 	if (!r.verify(err)) { bad(at, err); return; }
+	if (!r.is_signed && signing::refuse_unsigned()) { bad(at, "unsigned (this station refuses unsigned objects: --unsigned refuse)"); return; }
+	const bool unsig = !r.is_signed || !signing::built();   // nothing proves who made it (signing.hpp)
 	if (double(r.env.iss) > now_ + kSkew) { bad(at, "issued " + fmt_utc(double(r.env.iss)) + ", ahead of this station's clock"); return; }
 	if (double(r.env.exp - r.env.iss) > kMaxLife) { bad(at, "valid for more than 400 days"); return; }
 	if (reserved(name)) { bad(at, "@" + name + " is a service label (a gateway's), never an alias"); return; }
@@ -619,17 +628,20 @@ void Nodes::take_alias(const std::string &peer, const std::string &bytes, const 
 		bad(at, "signed by another key in the name of this station (" + me + ")");
 		return;
 	}
-	// the node that signed it: its key as pinned here (or rotated away within the grace period), its record known
+	// the node that signed it: its key as pinned here (or rotated away within the grace period), its record known.
+	// Unsigned: only that its record is held, and (a signing build) that the node's key was not pinned from a signed one.
 	const SignerKeys sk = signer(node);
-	if (!sk.known) {
+	auto np = pins_.find(node);
+	if (unsig ? np == pins_.end() : !sk.known) {
 		seen_files_.erase(path);   // (looked at again at the next pass: the node's record is usually on its way)
 		if (drop_told_.find("@?" + name) == drop_told_.end()) {
 			drop_told_["@?" + name] = now_;
-			if (emit) emit("info", "{\"text\":" + q("the alias @" + name + " from " + peer + " waits for " + node + "'s node record (" + sk.note + ")") + "}");
+			if (emit) emit("info", "{\"text\":" + q("the alias @" + name + " from " + peer + " waits for " + node + "'s node record (" + (unsig ? "no node record for " + node + " here yet" : sk.note) + ")") + "}");
 		}
 		return;
 	}
-	if (std::find(sk.keys.begin(), sk.keys.end(), r.body.key) == sk.keys.end()) { bad(at, "not signed by " + node + "'s node key"); return; }
+	if (unsig && signing::built() && np->second.how != "unsigned") { bad(at, "unsigned, in the name of " + node + ", whose key is pinned here from a signed record"); return; }
+	if (!unsig && std::find(sk.keys.begin(), sk.keys.end(), r.body.key) == sk.keys.end()) { bad(at, "not signed by " + node + "'s node key"); return; }
 	if (owner != node && operator_of(node) != owner) { bad(at, node + " is not proven to be one of " + owner + "'s nodes (no call key statement that checks here)"); return; }
 	auto pin = apins_.find(name);
 	if (pin != apins_.end() && pin->second.owner != owner) {
@@ -701,7 +713,8 @@ std::string Nodes::issue_alias(const std::string &name, const std::vector<std::s
 	r.env.exp = int64_t(now_ + alias_valid_s);
 	r.env.body = sha_hex(r.body_bytes).substr(0, 32);
 	r.env_bytes = r.env.json();
-	r.sig = ed25519::sign(seed, pub, AliasRecord::signed_bytes(r.env_bytes));
+	r.is_signed = signing::built();   // (a build without signing: unsigned, signing.hpp)
+	if (r.is_signed) r.sig = ed25519::sign(seed, pub, AliasRecord::signed_bytes(r.env_bytes));
 	seed.fill(0);
 	if (r.encode(true).size() > ALIAS_MAX_BYTES) return "the alias would be larger than " + std::to_string(ALIAS_MAX_BYTES) + " bytes: fewer or shorter members";
 	AHeld h;

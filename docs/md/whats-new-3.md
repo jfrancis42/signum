@@ -49,7 +49,7 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
 **More than one kind of link** ([Transports](transports.md))
 : Besides Signum's own HF modes: TCP over the internet (always encrypted) or an amateur IP mesh, AX.25 packet
   through Dire Wolf, and VARA FM / VARA HF modems (tested with XARA, an open-source modem that speaks VARA's
-  protocol). Relays get stations behind NAT onto the internet. The internet is a way to bring a new station up to
+  protocol; only XARA has been tested, not VARA itself: VARA runs only on Windows and no Windows machine was available to test with; it speaks the same host protocol and is believed to work fine). Relays get stations behind NAT onto the internet. The internet is a way to bring a new station up to
   date quickly, never the only thing joining two parts of the network.
 
 **Scheduler, soundings and ALE** ([Scheduler](schedule.md), [Soundings](sounding.md), [ALE](ale.md))
@@ -112,7 +112,9 @@ history for each version).
   network of stations on the air**: so far they have run between stations on one computer or a local network.
 - Routes with several hops over **mixed transports** on real links, and the behaviour over days when stations
   come and go.
-- **Dire Wolf packet** and **VARA** with real radios; VARA itself (closed source) has not been tried, only XARA.
+- **Dire Wolf packet** and **VARA** with real radios. **VARA itself has not been tested, only XARA:** VARA runs only
+  on Windows and no Windows machine was available. XARA speaks the same host protocol, so VARA is believed to work
+  fine.
 - **ALE calls and probes on the air**, and channel charts built from real propagation.
 - **Internet mail (the mail gateway) is incomplete and untested** with real mail servers in either direction:
   treat it as still in development. Mail between Signum stations does not depend on it.

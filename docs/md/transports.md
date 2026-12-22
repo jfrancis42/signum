@@ -144,6 +144,10 @@ half-duplex link needed no change to it: AX.25's own acknowledgements and retrie
 
 ## VARA FM and VARA HF
 
+**Tested with XARA only, not VARA itself.** VARA runs only on Windows and no Windows machine was available to
+test with. XARA speaks the same host protocol (ports 8300/8301, the same commands), so VARA is believed to work
+fine, but that is not yet confirmed.
+
 ```
 signum --vara-modem 127.0.0.1:8300,modem=hf,bw=2300          # a VARA HF modem on this machine (commands 8300, data 8301)
 signum --vara-modem 192.168.1.30:8300,modem=fm,call=N0XYZ-1  # VARA FM on another machine

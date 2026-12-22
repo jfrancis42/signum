@@ -243,7 +243,8 @@ radio](docs/md/radio-other.md).
   changed goes over the air ([file sync](docs/md/sync.md)). The same
   sync also runs over TCP (encrypted on the internet, in every build),
   AX.25 packet through Dire Wolf, and a VARA HF or VARA FM modem
-  (tested with the open-source XARA); Signum picks the transport
+  (tested with the open-source XARA only, not VARA itself, for want of a
+  Windows machine; believed to work fine); Signum picks the transport
   ([transports](docs/md/transports.md)).
 - **A store-and-forward network (alpha, new in 3.0.0-pre1)** built on
   sync: [messages and mail](docs/md/bundles.md) to a call sign, an

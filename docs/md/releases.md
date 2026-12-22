@@ -64,6 +64,8 @@ network features only between stations on one computer, not across a real networ
   station's schedule. `signum-loopback` gives each of its stations its own.
 - **VARA modem transport tested with a real modem ([Transports](transports.md#vara-fm-and-vara-hf)).** Two XARA
   modems over the ALSA loopback: first and delta syncs identical, up to 7050 bps with XARA's licensed speeds.
+  Only XARA has been tested, not VARA itself (it runs only on Windows, and no Windows machine was available); it
+  is believed to work fine.
 
 - **Modem only ([Modem only](modem-only.md)):** one switch (`--modem-only`, `modem-only = on`, or the Configure
   tab) that makes Signum nothing but a modem: no soundings, scheduler, chat or sync listening, network, gateways or

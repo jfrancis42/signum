@@ -88,6 +88,10 @@ When a record arrives, the station acts on it before the bundle pass:
 (greyed on the map). An event `expired` follows. It is not passed on. After 7 more days it is removed (event
 `removed`).
 
+**Clocks.** Which copy of a record is newer is decided by its timestamp (the sequence number is the issue time),
+so every station's clock must be close to UTC: well under a minute, and never 10 minutes fast. Run NTP, and NTP
+with a GPS off the internet ([Running: why the time matters](running.md#why-the-time-matters-and-how-accurate-it-must-be)).
+
 A [training node](training.md)'s record carries `"net"` (its training network) in the envelope and in the body,
 both signed; a station takes in only records of its own network (a real station: those without `net`), and moves
 any other to `bad/` with an event saying why. A real record's bytes are unchanged.

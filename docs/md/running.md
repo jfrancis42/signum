@@ -148,10 +148,28 @@ in, at boot and when you swap them:
 
 ## The clock: network first, GPS when there is none
 
-P1/P2/P3 links do not need the computer's clock: their timing comes from the signals. Winlink does: message
-dates, and the gateway's view of them, come from it. So do **schedules**: stations that sync or change frequency
-on a schedule must agree on the time, or calls near a frequency change fail at random as their clocks drift
-apart. Run NTP on every such station, and NTP with a GPS (below) wherever it can lose the internet
+### Why the time matters, and how accurate it must be
+
+The modem itself does not need the clock. **Everything built on top of it does.** Signum does not need the
+sub-second accuracy of FT8 or JS8Call, but a clock that is off by minutes breaks things quietly, and nothing on
+the air corrects it. Every station on the network should run NTP, and NTP fed by a GPS wherever it can lose the
+internet (below).
+
+| What | What it uses the clock for | How close to UTC |
+|---|---|---|
+| P1/P2/P3 and GQTor links | nothing: their timing comes from the signals | (any) |
+| Schedules, ALE calls, probes | when to change frequency, listen and call | **a second or two** |
+| The network map ([node records](nodes.md)) | each entry is timestamped: its sequence number is its issue time, and a station keeps the newer of two copies. An entry issued more than **10 minutes ahead** of a station's clock is refused. A slow clock makes a station's new entries look older than the ones it issued before (after a rebuild, say), so the network ignores them until its clock catches up. Entries expire after 7 days | well under a minute; **never 10 minutes fast** |
+| Soundings ([soundings](sounding.md)) | the time in each sounding is checked; signed soundings' keys change every 15 minutes | within a few minutes |
+| Bundles: messages, mail, files ([bundles](bundles.md)) | lifetimes and expiry, receipts' times, a post office's holding time | within a few minutes |
+| Winlink | message dates | within a few minutes |
+
+A wrong clock shows itself as entries refused "ahead of this station's clock" (the Network tab lists every refusal
+and why), soundings that do not decode, and calls near a frequency change that fail at random.
+
+### Setting it up
+
+Run NTP on every station, and NTP with a GPS wherever it can lose the internet
 ([Schedule: clocks](schedule.md#every-stations-clock-must-be-right)). A Raspberry Pi has no clock battery, and in the field with no
 internet it starts with the time it last saw. A USB GPS fixes that, and `signum-gps-time-setup` sets it up (opt-in:
 the package only suggests chrony and gpsd):
@@ -174,7 +192,8 @@ It refuses a `--device` that is a radio's or a Digirig's serial port (an IC-7300
 a C-Media sound card beside it): gpsd opening such a port raises RTS and could key the radio. gpsd's own udev rules
 in Debian leave Silicon Labs CP210x chips alone for the same reason; do not enable those lines.
 
-Pat can read the station's position from the same gpsd (Pat's `"gpsd"` setting). Signum does not use gpsd.
+Pat can read the station's position from the same gpsd (Pat's `"gpsd"` setting), and so can Signum, for its
+position (`--gps`, [Positions](position.md)).
 
 Use your own `pat@.service` instead only if nothing else is attached to it:
 Pat's packaged template runs `pat http` with Pat's default `config.json`.

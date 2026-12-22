@@ -100,6 +100,14 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
 - **Just a modem.** For Winlink through Pat, or any program that talks to a P1/P2/P3 modem, `signum-modem` (or
   `--modem-only`) is exactly that, with nothing else running.
 
+## Accurate time is a requirement
+
+The modem does not need the clock, but the network does: the map keeps the newest entry by its timestamp and
+refuses entries issued more than 10 minutes ahead; schedules, ALE and probes change channel by the clock;
+soundings and every message's lifetime are timed. This is not FT8's sub-second precision, but every station
+should keep UTC **to within a second or two**: NTP with internet, NTP fed by a GPS (gpsd; `signum-gps-time-setup`)
+without. What needs how much: [Running: why the time matters](running.md#why-the-time-matters-and-how-accurate-it-must-be).
+
 ## How far it has been tested
 
 **Tested:** every feature has unit tests and end-to-end tests between stations on one computer (simulated audio

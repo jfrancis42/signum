@@ -222,7 +222,11 @@ radio](docs/md/radio-other.md).
   S/N goes into a channel chart by station, channel and UTC hour
   ([scheduler](docs/md/schedule.md)). Every station that runs schedules
   needs an accurate clock: NTP with internet, NTP plus a GPS through gpsd
-  without; drifting clocks make calls near frequency changes fail.
+  without; drifting clocks make calls near frequency changes fail. The
+  network needs it too: map entries are timestamped (the newer copy wins,
+  one more than 10 minutes ahead is refused), and soundings and message
+  lifetimes are timed
+  ([why the time matters](docs/md/running.md#why-the-time-matters-and-how-accurate-it-must-be)).
   Example: a field weather station that reports to HQ on an hourly
   scheduled sync ([example](docs/md/example-weather-station.md),
   `examples/weather-station/wx-station.py`).

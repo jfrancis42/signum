@@ -295,6 +295,12 @@ network features only between stations on one computer, not across a real networ
 
 ### Changed
 
+- **Docs: accurate time is a requirement for the network, not only for schedules
+  ([Running](running.md#why-the-time-matters-and-how-accurate-it-must-be)).** A table of what uses the clock and how
+  close to UTC it must be: map entries (timestamped; the newer copy wins; one issued more than 10 minutes ahead is
+  refused), schedules and ALE (a second or two), soundings, message lifetimes. A test now covers the map's rules:
+  an older copy arriving late is ignored, an entry 30 minutes ahead is refused, 5 minutes ahead is taken.
+
 - **Docs: clocks for schedules.** Stations that sync or change frequency on a schedule need NTP (with internet)
   or NTP fed by a GPS through gpsd (without); clocks that drift apart make calls near frequency changes fail at
   random ([Schedule](schedule.md#every-stations-clock-must-be-right)).

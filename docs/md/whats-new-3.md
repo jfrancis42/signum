@@ -122,6 +122,9 @@ without. What needs how much: [Running: why the time matters](running.md#why-the
   a deadline, or "never"; renewing files whose next copy replaces the last; and an early drop of anything that
   would arrive too late to matter, so a slow station or link does not build a backlog of useless files
   ([Bundles: expiry](bundles.md)).
+- **Never use the GPS position** (planned for 3.0.0-pre2): a lock in the GUI, the API and the settings file under
+  which Signum never reads a position from gpsd and refuses every attempt to set one, for stations that must not
+  reveal where they are ([Positions](position.md#this-stations-position)).
 
 ## Future: a full Winlink client
 

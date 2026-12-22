@@ -84,15 +84,18 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
   status reports when the internet and phones are down. A post office at the EOC holds mail for field stations
   that check in on a schedule; a form ("power / water / comms / casualties") goes out once, every station answers,
   and the EOC sees the answers on its map. Priority classes keep emergency traffic ahead of everything else.
+  [Example: ready-made schedules](example-schedules.md) has a daily NVIS net to start from.
 - **Remote data gathering.** A field station writes readings into a synced folder and a schedule carries them to
   headquarters every hour, unattended. [Example: a weather station](example-weather-station.md) does exactly that.
 - **A group's own network.** A club, a family spread over several states, an expedition or a remote site: mail and
   files between members over whatever mix of HF, VHF packet and internet each has, with no central service to
-  depend on.
+  depend on. [Example: a daily bulletin](example-bulletins.md) sends the same text to every member of a
+  group label each day.
 - **Bridging regions.** Fast local links (packet, VARA FM, an IP mesh) inside each city; HF between cities. The
   router uses each link where it is best, and users never choose.
 - **Learning and exercises.** Training mode lets a group practise the whole system, or run a drill with an
-  instructor, before anything goes on the air.
+  instructor, before anything goes on the air. [Example: exercise traffic](example-exercise.md) plays a drill's messages,
+  forms and reports into the stations step by step (a sample: a three-day Colorado blizzard).
 - **Just a modem.** For Winlink through Pat, or any program that talks to a P1/P2/P3 modem, `signum-modem` (or
   `--modem-only`) is exactly that, with nothing else running.
 

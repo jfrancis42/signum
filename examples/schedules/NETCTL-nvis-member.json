@@ -1,0 +1,4 @@
+{"format": "signum-schedule", "version": 1, "name": "nvis-member", "owner": "NETCTL", "rev": 1, "updated": 0, "note": "Daily NVIS net, member side: be where net control calls (40 m 14-23 UTC, 80 m 23-14 UTC). Import at every member.","entries":[
+ {"id": "day40", "on": true, "days": "daily", "at": "14:00", "every": 0, "until": "", "khz": 7102.0, "mode": "PKTUSB:3000", "power": 0, "tune": false, "action": "listen", "peer": "", "chan": "40N", "transport": "signum-hf", "also_current": false, "control": "unattended", "grace": 5},
+ {"id": "night80", "on": true, "days": "daily", "at": "23:00", "every": 0, "until": "", "khz": 3590.0, "mode": "PKTUSB:3000", "power": 0, "tune": false, "action": "listen", "peer": "", "chan": "80N", "transport": "signum-hf", "also_current": false, "control": "unattended", "grace": 5}
+]}

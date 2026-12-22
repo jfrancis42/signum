@@ -1,0 +1,457 @@
+{
+ "format": "signum-exercise",
+ "version": 1,
+ "name": "exblizzard",
+ "tag": "EXBZ",
+ "title": "EXERCISE SPRING STORM 27: a spring blizzard on the Palmer Divide (Elbert and Douglas Counties, Colorado)",
+ "incident": "SPRING STORM 27",
+ "note": "EXERCISE ONLY. Fictional events and call signs; real place names are used for realism only.",
+ "speed": "fast",
+ "nodes": [
+  {
+   "call": "EOC1",
+   "role": "Elbert County EOC, Kiowa (exercise role)",
+   "labels": [
+    "EOC"
+   ],
+   "pos": "39.3472,-104.4636"
+  },
+  {
+   "call": "SHLT1",
+   "role": "Shelter manager, Elizabeth High School (exercise role)",
+   "pos": "39.3600,-104.5970"
+  },
+  {
+   "call": "FIRE1",
+   "role": "Fire, Station 1, Elizabeth (exercise role)",
+   "pos": "39.3570,-104.6010"
+  },
+  {
+   "call": "FLD1",
+   "role": "ARES field team, Agate / I-70 (exercise role)",
+   "pos": "39.4622,-103.9433"
+  }
+ ],
+ "links": [
+  {
+   "a": "EOC1",
+   "b": "SHLT1",
+   "kind": "sim-vhf"
+  },
+  {
+   "a": "EOC1",
+   "b": "FIRE1",
+   "kind": "sim-hf"
+  },
+  {
+   "a": "EOC1",
+   "b": "FLD1",
+   "kind": "sim-hf"
+  }
+ ],
+ "steps": [
+  {
+   "title": "Day 1, 2027-03-23 06:00 MDT: Blizzard Warning; the EOC activates",
+   "items": [
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "SHLT1",
+     "when": "2027-03-23 0605 MDT",
+     "subject": "EOC activated; prepare to open the Elizabeth HS shelter",
+     "approved": "EOC Manager (exercise role)",
+     "reply": "yes, by 1000 MDT",
+     "text": "NWS Boulder: Blizzard Warning for the Palmer Divide, 1200 today to\n0600 Thursday. 18-30 in of snow, gusts to 50 mph, near zero visibility.\nThe Elbert County EOC is activated at Level 2 from 0600.\nPrepare to open the shelter at Elizabeth High School by 1400 MDT:\ncapacity 150 cots, pets in the ag building. Report status on the\nexbz-shelter form (sent to you with this message) at every change."
+    },
+    {
+     "kind": "form",
+     "from": "EOC1",
+     "to": [
+      "SHLT1"
+     ],
+     "form": {
+      "signum_form": 1,
+      "name": "exbz-shelter",
+      "version": 1,
+      "title": "EXERCISE - Shelter status (Spring Storm 27)",
+      "description": "EXERCISE ONLY. Send at every change and at least every 6 hours.",
+      "dest": "@EOC",
+      "class": 3,
+      "repeat": {
+       "every_h": 6
+      },
+      "supersede": true,
+      "fields": [
+       {
+        "id": "status",
+        "kind": "one",
+        "label": "Shelter",
+        "choices": [
+         "open",
+         "full",
+         "closed"
+        ],
+        "colors": [
+         "#2a2",
+         "#da2",
+         "#888"
+        ],
+        "required": true
+       },
+       {
+        "id": "occupants",
+        "kind": "number",
+        "label": "Occupants",
+        "min": 0,
+        "unit": "people"
+       },
+       {
+        "id": "cots_free",
+        "kind": "number",
+        "label": "Cots free",
+        "min": 0
+       },
+       {
+        "id": "pets",
+        "kind": "number",
+        "label": "Pets",
+        "min": 0
+       },
+       {
+        "id": "power",
+        "kind": "one",
+        "label": "Power",
+        "choices": [
+         "grid",
+         "generator",
+         "none"
+        ],
+        "colors": [
+         "#2a2",
+         "#da2",
+         "#d22"
+        ]
+       },
+       {
+        "id": "needs",
+        "kind": "text",
+        "label": "Needs (EXERCISE)",
+        "max": 200,
+        "lines": 2
+       }
+      ]
+     }
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "FIRE1",
+     "when": "2027-03-23 0610 MDT",
+     "subject": "EOC activated; staging and stranded-motorist plan",
+     "text": "EOC activated Level 2 for the blizzard (see the warning above).\nExpect closures of SH-86 and I-25. Pre-stage a tracked vehicle at\nStation 1 for stranded-motorist rescues on SH-86 and Elbert Rd.\nReport through the EOC on 40 m or VHF, every 4 hours or at any change."
+    },
+    {
+     "kind": "file",
+     "from": "EOC1",
+     "to": "FLD1",
+     "name": "ics205-comms-plan.txt",
+     "text": "INCIDENT RADIO COMMUNICATIONS PLAN (ICS 205, short form) - EXERCISE\nIncident: SPRING STORM 27        Operational period: 23 0600 - 24 0600 MDT\n\nFunction        Station   Channel / path                     Notes\nEOC net (NCS)   EOC1      40 m NVIS (unattended windows)      HQ, Kiowa\nShelter         SHLT1     VHF packet to EOC1                  Elizabeth HS\nFire            FIRE1     HF to EOC1                          Station 1\nARES field      FLD1      HF to EOC1                          I-70 / Agate\nMessage traffic: Signum sync on the schedule; form reports to @EOC.\nPriority: emergency traffic class 0 only by the EOC Manager's order."
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "FLD1",
+     "when": "2027-03-23 0615 MDT",
+     "subject": "ARES field team: deploy to the I-70 corridor",
+     "text": "Deploy the field team to Agate before the roads close (by 1100).\nTasks: road reports for I-70, US-24, SH-86 and county roads east of\nKiowa; stranded-traveler counts at the Agate exit. Keep the shared\nroad status file current. Comms plan (ICS 205) attached as a file."
+    }
+   ]
+  },
+  {
+   "title": "Day 1, 2027-03-23 14:00 MDT: roads close, the shelter opens",
+   "items": [
+    {
+     "kind": "shared",
+     "from": "FLD1",
+     "with": "EOC1",
+     "name": "road-status.csv",
+     "text": "ROAD STATUS - SPRING STORM 27 (EXERCISE) - as of 2027-03-23 1400 MDT\nKept by the ARES field team (FLD1), rewritten at each report.\n\nroad,segment,status,since,source\nI-25,Castle Rock to Monument (both directions),CLOSED,23 1330,CDOT\nSH-86,Franktown to Kiowa,CLOSED,23 1345,CSP\nSH-83 (Parker Rd),Franktown to SH-105,open: snowpacked,23 1300,FLD1\n"
+    },
+    {
+     "kind": "fill",
+     "from": "SHLT1",
+     "form": "exbz-shelter",
+     "answers": {
+      "status": "open",
+      "occupants": 23,
+      "cots_free": 127,
+      "pets": 4,
+      "power": "grid",
+      "needs": "EXERCISE: none yet. Red Cross volunteers 6 on site."
+     }
+    },
+    {
+     "kind": "shared",
+     "from": "SHLT1",
+     "with": "EOC1",
+     "name": "shelter-log.csv",
+     "text": "SHELTER LOG - Elizabeth High School (EXERCISE)\nKept by SHLT1, one line added at each report.\n\ntime,occupants,cots_free,pets,power,notes\n2027-03-23 1400,23,127,4,grid,opened 1340; first arrivals from SH-86\n"
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "FIRE1",
+     "to": "EOC1",
+     "when": "2027-03-23 1420 MDT",
+     "subject": "Stranded motorists SH-86 east of Elizabeth",
+     "text": "Engine 1 and Brush 2 on SH-86 between Elizabeth and Kiowa: 11 vehicles\nstuck in drifts near Kiowa Creek, 19 people, 2 children. Bringing them to\nthe Elizabeth HS shelter. Visibility under 100 ft. Request CDOT keep a\nplow on SH-86 Elizabeth to County Road 17 for return trips."
+    }
+   ]
+  },
+  {
+   "title": "Day 1, 2027-03-23 22:00 MDT: the power goes out",
+   "items": [
+    {
+     "kind": "shared",
+     "from": "FLD1",
+     "with": "EOC1",
+     "name": "road-status.csv",
+     "text": "ROAD STATUS - SPRING STORM 27 (EXERCISE) - as of 2027-03-23 2200 MDT\nKept by the ARES field team (FLD1), rewritten at each report.\n\nroad,segment,status,since,source\nI-25,Castle Rock to Monument (both directions),CLOSED,23 1330,CDOT\nSH-86,Franktown to Kiowa,CLOSED,23 1345,CSP\nSH-83 (Parker Rd),Franktown to SH-105,open: snowpacked,23 1300,FLD1\nI-70,Denver (Airpark Rd) to Limon,CLOSED,23 2100,CDOT\nUS-24,Limon to Calhan,CLOSED,23 2130,CDOT\nCounty Road 13,Kiowa to Elbert,impassable: drifts 4-6 ft,23 2200,FLD1\n"
+    },
+    {
+     "kind": "fill",
+     "from": "SHLT1",
+     "form": "exbz-shelter",
+     "answers": {
+      "status": "open",
+      "occupants": 72,
+      "cots_free": 78,
+      "pets": 11,
+      "power": "generator",
+      "needs": "EXERCISE: diesel, about 18 h left. Grid power lost 2140."
+     }
+    },
+    {
+     "kind": "shared",
+     "from": "SHLT1",
+     "with": "EOC1",
+     "name": "shelter-log.csv",
+     "text": "SHELTER LOG - Elizabeth High School (EXERCISE)\nKept by SHLT1, one line added at each report.\n\ntime,occupants,cots_free,pets,power,notes\n2027-03-23 1400,23,127,4,grid,opened 1340; first arrivals from SH-86\n2027-03-23 2200,72,78,11,generator,grid lost 2140; generator on 2142\n"
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "SHLT1",
+     "when": "2027-03-23 2215 MDT",
+     "subject": "Power outage: CORE Electric estimate",
+     "text": "CORE Electric reports about 6,800 meters out in Elizabeth, Kiowa and\nElbert since 2130: ice and wind on the lines along SH-86. No restoration\nestimate before Thursday. Plan for 36 h on the generator. Report the\ndiesel on hand and the burn rate at the 0600 report."
+    },
+    {
+     "kind": "file",
+     "from": "FIRE1",
+     "to": "EOC1",
+     "name": "sitrep-fire-d1-2200.txt",
+     "text": "SITUATION REPORT - Fire, 23 MAR 2200 MDT (EXERCISE)\nCalls since 1200: 14 (9 stranded motorists, 3 medical, 1 CO alarm, 1 fire).\nRescued from vehicles: 31 people to the shelter.\nMedical: 1 transport to Parker Adventist (chest pain), 2 treated on scene.\nCO alarm Running Creek area: generator in a garage; 2 evaluated, no transport.\nUnits: Engine 1, Brush 2, Tender 3 in service; Rescue 1 out (stuck, recovered).\nConcerns: crews 16 h on; relief crew needed by 0600."
+    }
+   ]
+  },
+  {
+   "title": "Day 2, 2027-03-24 08:00 MDT: the morning picture",
+   "items": [
+    {
+     "kind": "file",
+     "from": "EOC1",
+     "to": "SHLT1",
+     "name": "sitrep-eoc-d2-0800.txt",
+     "text": "EOC SITUATION REPORT No. 2 (ICS 209, short form) - EXERCISE\n24 MAR 0800 MDT, SPRING STORM 27, Elbert County EOC (Kiowa)\nWeather: 22 in at Elizabeth, 27 in at Kiowa; snow ending 1800; winds 30-45 mph.\nRoads: I-25 closed Castle Rock - Monument; I-70 closed Denver - Limon;\n  SH-86 closed Franktown - Kiowa; US-24 closed; county roads drifted.\nPower: about 6,800 CORE Electric meters out; no estimate before Thursday.\nShelters: Elizabeth HS open, 96 (generator). Agate: 40 travelers at the school.\nInjuries: 3 (none serious). Fatalities: none.\nPriorities: 1. generator fuel; 2. welfare checks on oxygen users;\n  3. stranded travelers at Agate."
+    },
+    {
+     "kind": "file",
+     "from": "EOC1",
+     "to": "FIRE1",
+     "name": "sitrep-eoc-d2-0800.txt",
+     "text": "EOC SITUATION REPORT No. 2 - see the copy sent to SHLT1 (same text). EXERCISE."
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "SHLT1",
+     "to": "EOC1",
+     "when": "2027-03-24 0805 MDT",
+     "subject": "Resource request: diesel, formula, oxygen",
+     "reply": "yes, with ETA",
+     "text": "RESOURCE REQUEST (ICS 213RR summary)\n1. Diesel for the generator: 200 gal. On hand 60 gal, burn 7 gal/h.\n2. Infant formula (powder) for 3 infants, 3 days; diapers sizes 2 and 4.\n3. Oxygen: 2 residents on home concentrators, E cylinders needed by 1600.\nOccupants 96, cots free 54. Volunteers 9, tired: relief by 2000."
+    },
+    {
+     "kind": "fill",
+     "from": "SHLT1",
+     "form": "exbz-shelter",
+     "answers": {
+      "status": "open",
+      "occupants": 96,
+      "cots_free": 54,
+      "pets": 15,
+      "power": "generator",
+      "needs": "EXERCISE: diesel 200 gal; formula; 2 oxygen users. See ICS-213."
+     }
+    },
+    {
+     "kind": "shared",
+     "from": "FLD1",
+     "with": "EOC1",
+     "name": "travelers-agate.txt",
+     "text": "STRANDED TRAVELERS - Agate (I-70 exit 340) - EXERCISE\n24 MAR 0800: 40 people in Agate School gym (heat on, propane), 17 vehicles.\n2 commercial drivers, 1 diabetic (insulin on hand for 2 days), 0 injuries.\nFood for 1 day. Requests: cots 40, blankets; road reopening estimate."
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "FIRE1",
+     "to": "SHLT1",
+     "when": "2027-03-24 0820 MDT",
+     "subject": "Patient coming to the shelter (via EOC relay)",
+     "text": "Bringing one patient to the shelter about 0930: 78-year-old woman from\nRunning Creek, home oxygen, no power at home 12 h, stable. Daughter with\nher. Needs a cot near an outlet on generator power."
+    }
+   ]
+  },
+  {
+   "title": "Day 2, 2027-03-24 18:00 MDT: resources move",
+   "items": [
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "SHLT1",
+     "when": "2027-03-24 1810 MDT",
+     "subject": "RE: Resource request: ETAs",
+     "text": "1. Diesel: county road and bridge fuel truck, 250 gal, ETA 2030 behind\n   the plow on SH-86 from Kiowa.\n2. Formula and diapers: on the same truck (from the Kiowa food bank).\n3. Oxygen: 6 E cylinders delivered by Fire 1600 (confirm received).\nRelief volunteers: 5 Red Cross from Parker at 2000 if SH-83 stays open."
+    },
+    {
+     "kind": "fill",
+     "from": "SHLT1",
+     "form": "exbz-shelter",
+     "answers": {
+      "status": "open",
+      "occupants": 104,
+      "cots_free": 46,
+      "pets": 17,
+      "power": "generator",
+      "needs": "EXERCISE: diesel ETA 2030 confirmed; oxygen received 1610."
+     }
+    },
+    {
+     "kind": "shared",
+     "from": "SHLT1",
+     "with": "EOC1",
+     "name": "shelter-log.csv",
+     "text": "SHELTER LOG - Elizabeth High School (EXERCISE)\nKept by SHLT1, one line added at each report.\n\ntime,occupants,cots_free,pets,power,notes\n2027-03-23 1400,23,127,4,grid,opened 1340; first arrivals from SH-86\n2027-03-23 2200,72,78,11,generator,grid lost 2140; generator on 2142\n2027-03-24 0800,96,54,15,generator,diesel 60 gal; RR sent\n2027-03-24 1800,104,46,17,generator,oxygen received 1610\n"
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "FLD1",
+     "to": "EOC1",
+     "when": "2027-03-24 1815 MDT",
+     "subject": "Welfare checks east of Kiowa: results",
+     "text": "12 addresses on the EOC list checked (County Roads 13, 21, 98):\n10 OK (wood heat or generators), 1 empty (family away), 1 needs help:\nelderly couple on CR 21 north of SH-86, propane low, will not leave.\nRoad and bridge to plow the drive tomorrow; propane company called."
+    }
+   ]
+  },
+  {
+   "title": "Day 3, 2027-03-25 09:00 MDT: roads reopen, power comes back",
+   "items": [
+    {
+     "kind": "shared",
+     "from": "FLD1",
+     "with": "EOC1",
+     "name": "road-status.csv",
+     "text": "ROAD STATUS - SPRING STORM 27 (EXERCISE) - as of 2027-03-25 0900 MDT\nKept by the ARES field team (FLD1), rewritten at each report.\n\nroad,segment,status,since,source\nI-25,Castle Rock to Monument,open: one lane each way,25 0700,CDOT\nSH-86,Franktown to Elizabeth,open: snowpacked,25 0630,CSP\nSH-86,Elizabeth to Kiowa,open,25 0800,CSP\nSH-83 (Parker Rd),Franktown to SH-105,open,24 1500,FLD1\nI-70,Denver (Airpark Rd) to Limon,open,25 0500,CDOT\nUS-24,Limon to Calhan,CLOSED,23 2130,CDOT\nCounty Road 13,Kiowa to Elbert,one lane plowed,25 0900,FLD1\n"
+    },
+    {
+     "kind": "fill",
+     "from": "SHLT1",
+     "form": "exbz-shelter",
+     "answers": {
+      "status": "open",
+      "occupants": 41,
+      "cots_free": 109,
+      "pets": 6,
+      "power": "grid",
+      "needs": "EXERCISE: grid back 0740. Plan to close 1600 if roads stay open."
+     }
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "SHLT1",
+     "when": "2027-03-25 0915 MDT",
+     "subject": "Demobilization: shelter to close 1600",
+     "text": "CORE Electric: 70% restored, Elizabeth town 100%, rest by 2000.\nSH-86 and I-70 open. Plan to close the Elizabeth HS shelter at 1600.\nResidents with no power or heat at home: list them for the Kiowa\nwarming center (Elbert County Fairgrounds, open to 2200).\nFinal shelter report on the form at closing."
+    },
+    {
+     "kind": "file",
+     "from": "FIRE1",
+     "to": "EOC1",
+     "name": "sitrep-fire-d3-0900.txt",
+     "text": "SITUATION REPORT - Fire, 25 MAR 0900 MDT (EXERCISE)\nCalls since 23 1200: 41. Rescued from vehicles: 58. Transports: 4.\nAll units in service; normal staffing from 1200. No firefighter injuries."
+    }
+   ]
+  },
+  {
+   "title": "Day 3, 2027-03-25 16:00 MDT: the shelter closes; ENDEX",
+   "items": [
+    {
+     "kind": "fill",
+     "from": "SHLT1",
+     "form": "exbz-shelter",
+     "answers": {
+      "status": "closed",
+      "occupants": 0,
+      "cots_free": 150,
+      "pets": 0,
+      "power": "grid",
+      "needs": "EXERCISE: closed 1550. 3 residents to the Kiowa warming center."
+     }
+    },
+    {
+     "kind": "shared",
+     "from": "SHLT1",
+     "with": "EOC1",
+     "name": "shelter-log.csv",
+     "text": "SHELTER LOG - Elizabeth High School (EXERCISE)\nKept by SHLT1, one line added at each report.\n\ntime,occupants,cots_free,pets,power,notes\n2027-03-23 1400,23,127,4,grid,opened 1340; first arrivals from SH-86\n2027-03-23 2200,72,78,11,generator,grid lost 2140; generator on 2142\n2027-03-24 0800,96,54,15,generator,diesel 60 gal; RR sent\n2027-03-24 1800,104,46,17,generator,oxygen received 1610\n2027-03-25 0900,41,109,6,grid,grid back 0740\n2027-03-25 1600,0,150,0,grid,closed 1550; peak 104 on D2\n"
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "SHLT1",
+     "when": "2027-03-25 1610 MDT",
+     "subject": "ENDEX",
+     "text": "ENDEX ENDEX ENDEX. The exercise SPRING STORM 27 is over.\nThank you. Hot wash at 1700 MDT on the EOC net; bring your logs."
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "FIRE1",
+     "when": "2027-03-25 1610 MDT",
+     "subject": "ENDEX",
+     "text": "ENDEX ENDEX ENDEX. Hot wash at 1700 MDT on the EOC net."
+    },
+    {
+     "kind": "message",
+     "ics213": true,
+     "from": "EOC1",
+     "to": "FLD1",
+     "when": "2027-03-25 1610 MDT",
+     "subject": "ENDEX",
+     "text": "ENDEX ENDEX ENDEX. Return safely; hot wash at 1700 MDT on the EOC net."
+    }
+   ]
+  }
+ ]
+}

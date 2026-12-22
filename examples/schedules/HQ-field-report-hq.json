@@ -1,0 +1,4 @@
+{"format": "signum-schedule", "version": 1, "name": "field-report-hq", "owner": "HQ", "rev": 1, "updated": 0, "note": "HQ side of field-report: listen where FIELD1 calls (30 m 14-01 UTC, 80 m 01-14 UTC).","entries":[
+ {"id": "day30", "on": true, "days": "daily", "at": "14:00", "every": 0, "until": "", "khz": 10142.0, "mode": "PKTUSB:3000", "power": 0, "tune": false, "action": "listen", "peer": "", "chan": "30F", "transport": "signum-hf", "also_current": false, "control": "unattended", "grace": 5},
+ {"id": "night80", "on": true, "days": "daily", "at": "01:00", "every": 0, "until": "", "khz": 3592.0, "mode": "PKTUSB:3000", "power": 0, "tune": false, "action": "listen", "peer": "", "chan": "80F", "transport": "signum-hf", "also_current": false, "control": "unattended", "grace": 5}
+]}

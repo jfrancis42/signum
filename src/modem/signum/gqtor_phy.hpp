@@ -860,7 +860,28 @@ struct Phy {
 				// the two-pilot interpolation cannot follow: SL7 on flutter at 12 dB PEP decoded 4 of 30 blocks, 22 without
 				// the turn (the same as with the true noise).
 				static const double cmax = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_MAX"); return e ? std::atof(e) : 0.0; }();
-				if (std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
+				// The gaps' agreement (2026-12-22): |sum of the per-gap sums| / the sum of their sizes. A drift (what is left of
+				// the radios' offset, a Doppler shift) turns every pilot gap alike: 0.9-1 on clean, moderate, NVIS and
+				// residential bursts. Fast fading (flutter, polar flutter: 0.1-0.7) turns each gap its own way, and the
+				// slope read from them then turned every row by a random amount: SL5 on flutter decoded 103 of 200 single
+				// blocks at 6 dB PEP with it, 197 without; SL7 61 / 200 at 24 dB, 200 without. GQTOR_CPE_C: the agreement
+				// below which no slope is taken out (0 = always, as before).
+				static const double cmin = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_C"); return e ? std::atof(e) : 0.0; }();
+				double agree = 1;
+				{
+					static const bool cdbg = SIGNUM_KNOB("GQTOR_CPE_DBG") != nullptr;
+					if (cmin > 0 || cdbg) {
+						double sabs = 0; cd sg = 0;
+						for (size_t i = 0; i + 1 < ppos.size(); i++) {
+							if (ppos[i + 1] - ppos[i] != pilotP + 1) continue;
+							cd g = 0; for (int k = 0; k < nc; k++) g += z[size_t(ppos[i + 1])][size_t(k)] * std::conj(z[size_t(ppos[i])][size_t(k)]);
+							sg += g; sabs += std::abs(g);
+						}
+						agree = sabs > 0 ? std::abs(sg) / sabs : 0.0;
+						if (cdbg) std::fprintf(stderr, "[cpe] rho %.3f C %.3f walk %.2f step %.4f\n", rho, agree, std::abs(acc) / (std::sqrt(e2) + 1e-30), std::arg(acc));
+					}
+				}
+				if (agree >= cmin && std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
 					double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
 					// GQTOR_CPE_LS (hiSL, 2026-12-19; default on since 2026-12-22, =0 the coarse slope alone): refine that slope with a straight-line fit over
 					// every pilot row. The neighbour products see one pilot gap each, so near a rung's threshold the slope

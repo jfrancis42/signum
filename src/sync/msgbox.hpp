@@ -30,6 +30,8 @@ public:
 		double got = 0;                   // when it arrived here
 		int prio = 4;
 		bool read = false;
+		std::string box;                  // the folder: "" (Inbox), "archive" or "trash"
+		double moved = 0;                 // when it went there (the Trash empties itself after TRASH_DAYS)
 		std::string json() const;
 	};
 	struct Out {                          // something sent from the Messages tab
@@ -43,6 +45,8 @@ public:
 		std::vector<std::string> ids;     // every bundle that carries it (chunks, a copy per recipient)
 		std::string resent_as;            // sent again as this item
 		std::string net;
+		std::string box;                  // "" (Sent), "archive" or "trash"
+		double moved = 0;
 		// an @alias in `to`, expanded at the source (nodes.hpp): each member, how it was reached and the bundle that
 		// carries it (internet addresses share the one mail bundle to @INTERNET), so each member's status shows
 		struct Member { std::string to, kind, via, id; };
@@ -70,6 +74,13 @@ public:
 	// read marks: ids ("" items: every one); "" = done, else why not
 	std::string set_read(const std::vector<std::string> &ids, bool read);
 	std::string remove(const std::string &id);   // from either list (the files stay)
+	// A mail client's folders (docs/md/gui.md): move received (in) and sent (out) items to "" (back to Inbox/Sent),
+	// "archive" or "trash"; purge deletes them for good, with a received item's kept file (inbox/...); empty_trash
+	// purges the Trash. Trash older than TRASH_DAYS goes by itself (load, add). "" = done, else why not.
+	static constexpr double TRASH_DAYS = 30;
+	std::string move(const std::vector<std::string> &in, const std::vector<std::string> &out, const std::string &to);
+	std::string purge(const std::vector<std::string> &in, const std::vector<std::string> &out);
+	int empty_trash();
 	int unread() const;
 
 	// {"inbox":[...],"sent":[...],"unread":N}: newest first
@@ -82,11 +93,14 @@ private:
 	std::vector<In> in_;                  // oldest first
 	std::vector<Out> out_;
 	bool has(const std::string &kind, const std::string &id) const;
+	void unlink_kept(const In &x) const;
+	void trim();                          // the keep limits (archived items kept first) and the Trash's age
 	std::string add_in(In x);
 };
 
 // An attachment from the GUI: standard base64 (whitespace skipped). false: not base64.
 bool msg_b64_decode(const std::string &in, std::string &out);
+std::string msg_b64_encode(const std::string &in);
 // A MIME type for an attachment's name (the common ones; else application/octet-stream).
 std::string msg_mime_type(const std::string &name);
 

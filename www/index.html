@@ -539,6 +539,9 @@ table.scht td input[type=checkbox] { width: auto; min-width: 0; }
 @media (max-width: 800px) { .mgwrap { grid-template-columns: minmax(0, 1fr); } #mglist { max-height: 42vh; } }
 .mgfolders { display: flex; gap: 6px; margin-bottom: 8px; }
 .mgf { font: 600 12px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); background: none; border: 1px solid var(--card-edge); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+.mgbulk { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; font-size: 12px; color: var(--dim); }
+.mgbulk:empty { display: none; }
+.mgck { margin: 0 6px 0 0; vertical-align: middle; }
 .mgf.on { color: #cfe3ff; border-color: var(--blue); background: rgba(74,168,255,.1); }
 #mgsearch { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
 #mglist { max-height: 64vh; overflow-y: auto; }
@@ -562,6 +565,7 @@ table.scht td input[type=checkbox] { width: auto; min-width: 0; }
 .mgsubj { font: 600 16px var(--sans); margin: 2px 0 8px; word-break: break-word; }
 .mgbody { white-space: pre-wrap; word-break: break-word; font: 13px var(--mono); line-height: 1.45; background: rgba(255,255,255,.03); border: 1px solid var(--card-edge); border-radius: 10px; padding: 12px 14px; max-height: 46vh; overflow: auto; }
 .mgbtns { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.btn.small{padding:1px 7px;font-size:11px;margin-left:4px} .mgatt{white-space:nowrap;margin-right:10px}
 .mgsig { font-size: 12px; margin: 4px 0 8px; }
 .mgtrain { border: 2px dashed #ffbe2e; color: #ffbe2e; border-radius: 8px; padding: 6px 10px; font: 700 12px var(--sans); letter-spacing: .06em; margin-bottom: 8px; }
 .mgst { font-size: 12.5px; margin: 6px 0; }
@@ -1083,8 +1087,11 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="mgfolders" role="tablist">
           <button class="mgf on" data-f="inbox" role="tab">Inbox <span id="mgunread"></span></button>
           <button class="mgf" data-f="sent" role="tab">Sent</button>
+          <button class="mgf" data-f="archive" role="tab">Archive</button>
+          <button class="mgf" data-f="trash" role="tab">Trash</button>
         </div>
         <input id="mgsearch" type="search" placeholder="search" aria-label="search the messages">
+        <div id="mgbulk" class="mgbulk"></div>
         <div id="mglist" role="listbox" aria-label="messages"></div>
       </div>
       <div class="mgmain">
@@ -2500,27 +2507,93 @@ function mgMatches(it) {
   if (!q) return true;
   return [it.from, it.src, it.subject, it.text, (it.to || []).join ? it.to.join(" ") : it.to, it.attach].some(x => String(x || "").toLowerCase().includes(q));
 }
+// The folders, as a mail client (msg_move / msg_purge): Inbox and Sent hold what is in neither Archive nor Trash; Archive
+// and Trash hold both directions. Each item has a tick box; ticked items get the bulk buttons above the list.
+const mgChecked = new Set();   // "inbox:ID" / "sent:SID"
+const mgInBox = (x, b) => (x.box || "") === b;
+function mgItemsOf(f) {
+  if (f === "inbox") return mg.inbox.filter(x => mgInBox(x, "")).map(x => ({f: "inbox", x}));
+  if (f === "sent") return mg.sent.filter(x => mgInBox(x, "")).map(x => ({f: "sent", x}));
+  return mg.inbox.filter(x => mgInBox(x, f)).map(x => ({f: "inbox", x})).concat(mg.sent.filter(x => mgInBox(x, f)).map(x => ({f: "sent", x})))
+    .sort((a, b) => (b.x.t || 0) - (a.x.t || 0));
+}
+const mgKey = (f, id) => f + ":" + id;
+function mgSelSplit(keys) { const r = {in: [], out: []}; for (const k of keys) { const i = k.indexOf(":"); (k.slice(0, i) === "inbox" ? r.in : r.out).push(k.slice(i + 1)); } return r; }
+function mgMove(keys, to) {
+  const r = mgSelSplit(keys); if (!r.in.length && !r.out.length) return;
+  for (const id of r.in) { const x = mg.inbox.find(y => y.id === id); if (x) { x.box = to; if (to === "trash") x.read = true; } }
+  for (const id of r.out) { const x = mg.sent.find(y => y.sid === id); if (x) x.box = to; }
+  send({type: "msg_move", in: r.in, out: r.out, to});
+  for (const k of keys) mgChecked.delete(k);
+  if (mgSel && keys.includes(mgKey(mgSel.f, mgSel.id))) { mgSel = null; $("#mgview").innerHTML = `<div class="mgempty">${to === "archive" ? "Archived." : to === "trash" ? "Moved to the Trash." : "Moved back."}</div>`; }
+  mgBadge(); mgRenderList();
+}
+function mgPurge(keys) {
+  const r = mgSelSplit(keys); if (!r.in.length && !r.out.length) return;
+  if (!confirm(`Delete ${keys.length === 1 ? "it" : keys.length + " items"} for good?\n\nA received message's kept file goes too. This cannot be undone.`)) return;
+  mg.inbox = mg.inbox.filter(x => !r.in.includes(x.id)); mg.sent = mg.sent.filter(x => !r.out.includes(x.sid));
+  send({type: "msg_purge", in: r.in, out: r.out});
+  for (const k of keys) mgChecked.delete(k);
+  if (mgSel && keys.includes(mgKey(mgSel.f, mgSel.id))) { mgSel = null; $("#mgview").innerHTML = `<div class="mgempty">Deleted.</div>`; }
+  mgRenderList();
+}
+function mgBulk() {
+  const b = $("#mgbulk"), vis = mgItemsOf(mgFolder).filter(o => mgMatches(o.x)).map(o => mgKey(o.f, o.f === "inbox" ? o.x.id : o.x.sid));
+  for (const k of [...mgChecked]) if (!vis.includes(k)) mgChecked.delete(k);
+  const n = mgChecked.size, all = vis.length && vis.every(k => mgChecked.has(k));
+  let h = vis.length ? `<label><input type="checkbox" class="mgck" id="mgall"${all ? " checked" : ""}>${n ? n + " ticked" : "all"}</label>` : "";
+  if (n) {
+    if (mgFolder === "inbox" || mgFolder === "sent") h += `<button class="btn small" data-b="archive">Archive</button><button class="btn small danger" data-b="trash">Delete</button>`;
+    if (mgFolder === "inbox") h += `<button class="btn small" data-b="read">Mark read</button><button class="btn small" data-b="unread">Mark unread</button>`;
+    if (mgFolder === "archive") h += `<button class="btn small" data-b="">Move back</button><button class="btn small danger" data-b="trash">Delete</button>`;
+    if (mgFolder === "trash") h += `<button class="btn small" data-b="">Restore</button><button class="btn small danger" data-b="purge">Delete for good</button>`;
+  }
+  if (mgFolder === "trash" && vis.length) h += `<button class="btn small danger" data-b="empty" style="margin-left:auto" title="delete everything in the Trash for good (it also empties itself after 30 days)">Empty Trash</button>`;
+  b.innerHTML = h;
+  const ab = $("#mgall"); if (ab) ab.onchange = () => { if (ab.checked) vis.forEach(k => mgChecked.add(k)); else mgChecked.clear(); mgRenderList(); };
+  b.querySelectorAll("button[data-b]").forEach(x => x.onclick = () => {
+    const a = x.dataset.b, keys = [...mgChecked];
+    if (a === "purge") mgPurge(keys);
+    else if (a === "empty") { if (confirm("Empty the Trash?\n\nEverything in it is deleted for good, with received messages' kept files.")) { mg.inbox = mg.inbox.filter(y => !mgInBox(y, "trash")); mg.sent = mg.sent.filter(y => !mgInBox(y, "trash")); mgChecked.clear(); send({type: "msg_empty_trash"}); mgRenderList(); } }
+    else if (a === "read" || a === "unread") {
+      const r = mgSelSplit(keys);
+      for (const id of r.in) { const y = mg.inbox.find(z => z.id === id); if (y) y.read = a === "read"; }
+      quiet({type: "msg_read", ids: r.in, read: a === "read"}); mg.unread = mg.inbox.filter(z => !z.read && mgInBox(z, "")).length; mgBadge(); mgChecked.clear(); mgRenderList();
+    } else mgMove(keys, a);
+  });
+}
 function mgRenderList() {
   const box = $("#mglist");
-  if (mgFolder === "inbox") {
-    const l = mg.inbox.filter(mgMatches);
+  const ck = (f, id) => `<input type="checkbox" class="mgck" data-k="${esc(mgKey(f, id))}"${mgChecked.has(mgKey(f, id)) ? " checked" : ""} aria-label="tick">`;
+  if (mgFolder === "archive" || mgFolder === "trash") {
+    const l = mgItemsOf(mgFolder).filter(o => mgMatches(o.x));
+    box.innerHTML = l.map(({f, x}) => { const id = f === "inbox" ? x.id : x.sid;
+      return `<div class="mgitem${f === "inbox" && !x.read ? " unread" : ""}${mgSel && mgSel.f === f && mgSel.id === id ? " on" : ""}" role="option" tabindex="0" data-f="${f}" data-id="${esc(id)}">` +
+        `<div class="r1">${ck(f, id)}<span class="who">${f === "inbox" ? esc(x.from || x.src) : "to " + esc((x.to || []).join(", "))}</span>${mgTrainTag(x)}<span class="mgtag k">${f === "inbox" ? "received" : "sent"}</span><span class="tm">${mgT(x.t)}</span></div>` +
+        `<div class="r2">${esc(x.subject || mgFirst(x.text) || x.attach || "(no text)")}</div></div>`; }).join("")
+      || `<div class="mgempty">${$("#mgsearch").value ? "Nothing matches." : mgFolder === "trash" ? "The Trash is empty." : "Nothing archived."}</div>`;
+  } else if (mgFolder === "inbox") {
+    const l = mg.inbox.filter(x => mgInBox(x, "")).filter(mgMatches);
     box.innerHTML = l.map(it => `<div class="mgitem${it.read ? "" : " unread"}${mgSel && mgSel.f === "inbox" && mgSel.id === it.id ? " on" : ""}" role="option" tabindex="0" data-id="${esc(it.id)}">` +
-      `<div class="r1"><span class="who">${esc(it.from || it.src)}</span>${mgTrainTag(it)}${it.kind === "mail" ? `<span class="mgtag k">mail</span>` : it.kind === "file" ? `<span class="mgtag k">file</span>` : ""}${mgSigTag(it.sig, it.src, it.kind)}<span class="tm">${mgT(it.t)}</span></div>` +
+      `<div class="r1">${ck("inbox", it.id)}<span class="who">${esc(it.from || it.src)}</span>${mgTrainTag(it)}${it.kind === "mail" ? `<span class="mgtag k">mail</span>` : it.kind === "file" ? `<span class="mgtag k">file</span>` : ""}${mgSigTag(it.sig, it.src, it.kind)}<span class="tm">${mgT(it.t)}</span></div>` +
       `<div class="r2">${esc(it.subject || mgFirst(it.text) || "(no text)")}</div>` +
       (it.subject && it.kind !== "file" ? `<div class="r3">${esc(mgFirst(it.text))}</div>` : it.kind === "mail" && it.src !== it.from ? `<div class="r3">by ${esc(it.src)}</div>` : "") + `</div>`).join("")
       || `<div class="mgempty">${$("#mgsearch").value ? "Nothing matches." : "Nothing has arrived yet."}</div>`;
   } else {
-    const l = mg.sent.filter(mgMatches);
+    const l = mg.sent.filter(x => mgInBox(x, "")).filter(mgMatches);
     box.innerHTML = l.map(o => { const [c, s] = mgOutState(o);
       return `<div class="mgitem${mgSel && mgSel.f === "sent" && mgSel.id === o.sid ? " on" : ""}" role="option" tabindex="0" data-id="${esc(o.sid)}">` +
-        `<div class="r1"><span class="who">to ${esc((o.to || []).join(", "))}</span>${mgTrainTag(o)}${o.kind === "mail" ? `<span class="mgtag k">mail</span>` : ""}<span class="tm">${mgT(o.t)}</span></div>` +
+        `<div class="r1">${ck("sent", o.sid)}<span class="who">to ${esc((o.to || []).join(", "))}</span>${mgTrainTag(o)}${o.kind === "mail" ? `<span class="mgtag k">mail</span>` : ""}<span class="tm">${mgT(o.t)}</span></div>` +
         `<div class="r2">${esc(o.subject || mgFirst(o.text) || o.attach || "(no text)")}</div><div class="r3 st-${c}">${esc(s)}</div></div>`; }).join("")
       || `<div class="mgempty">${$("#mgsearch").value ? "Nothing matches." : "Nothing sent from here yet."}</div>`;
   }
   box.querySelectorAll(".mgitem").forEach(e => {
-    e.onclick = () => { mgOpen(mgFolder, e.dataset.id); if (window.innerWidth <= 800) $(".mgmain").scrollIntoView({block: "start"}); };
-    e.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); mgOpen(mgFolder, e.dataset.id); } };
+    const f = e.dataset.f || mgFolder;
+    e.onclick = ev => { if (ev.target.classList.contains("mgck")) return; mgOpen(f, e.dataset.id); if (window.innerWidth <= 800) $(".mgmain").scrollIntoView({block: "start"}); };
+    e.onkeydown = ev => { if (ev.target.classList.contains("mgck")) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); mgOpen(f, e.dataset.id); } };
   });
+  box.querySelectorAll(".mgck").forEach(c => c.onchange = () => { if (c.checked) mgChecked.add(c.dataset.k); else mgChecked.delete(c.dataset.k); mgBulk(); });
+  mgBulk();
 }
 // the other messages with the same correspondent and subject (Re:/Fwd: left out), both ways, oldest first
 function mgThread(who, subj, kind) {
@@ -2536,7 +2609,9 @@ function mgThreadHtml(th, cur) {
 }
 function mgOpen(f, id) {
   mgSel = {f, id};
-  if (mgFolder !== f) mgSetFolder(f);
+  const ox = f === "inbox" ? mg.inbox.find(x => x.id === id) : mg.sent.find(x => x.sid === id);
+  const want = ox && ox.box ? ox.box : f;
+  if (mgFolder !== want) mgSetFolder(want);
   $("#mgcompose").style.display = "none"; $("#mgview").style.display = "";
   const v = $("#mgview");
   if (f === "inbox") {
@@ -2553,10 +2628,10 @@ function mgOpen(f, id) {
       `<span class="k">Written</span><span class="v">${mgTT(it.t)}</span><span class="k">Arrived</span><span class="v">${mgTT(it.got)}</span>` +
       `<span class="k">Priority</span><span class="v">${esc(MG_CLS[it.prio] || it.prio)}</span>` +
       (it.file ? `<span class="k">Kept in</span><span class="v">${esc(it.file)}</span>` : "") +
-      (it.attachments && it.attachments.length ? `<span class="k">Attached</span><span class="v">${esc(it.attachments.join(", "))} (in the .eml file above)</span>` : "") + `</div>` + sigLine +
+      (it.attachments && it.attachments.length ? `<span class="k">Attached</span><span class="v">${it.attachments.map((n, i) => `<span class="mgatt">${esc(n)} <button class="btn small" data-a="att-view" data-n="${i}" title="open it in a new tab">View</button><button class="btn small" data-a="att-save" data-n="${i}" title="download it">Save</button></span>`).join(" ")}</span>` : "") + `</div>` + sigLine +
       (it.notes && it.notes.length ? `<div class="mgsig st-held">${esc(it.notes.join("; "))}</div>` : "") +
-      (it.kind === "file" ? `<div class="mgbody">${esc(it.subject)}${it.text ? " — " + esc(it.text) : ""}\nSaved as ${esc(it.file)} under the sync folder.</div>` : `<div class="mgbody">${esc(it.text || "")}</div>`) +
-      `<div class="mgbtns"><button class="btn primary" data-a="reply">Reply</button><button class="btn" data-a="fwd">Forward</button><button class="btn" data-a="unread">Mark unread</button><button class="btn danger" data-a="del">Remove from the list</button></div>` +
+      (it.kind === "file" ? `<div class="mgbody">${esc(it.subject)}${it.text ? " — " + esc(it.text) : ""}\nSaved as ${esc(it.file)} under the sync folder. <button class="btn small" data-a="att-view" data-n="0" title="open it in a new tab">View</button><button class="btn small" data-a="att-save" data-n="0" title="download it">Save</button></div>` : `<div class="mgbody">${esc(it.text || "")}</div>`) +
+      `<div class="mgbtns"><button class="btn primary" data-a="reply">Reply</button><button class="btn" data-a="fwd">Forward</button><button class="btn" data-a="unread">Mark unread</button>${mgBoxBtns(it)}</div>` +
       mgThreadHtml(mgThread(it.from || it.src, it.subject, it.kind), mgSel);
   } else {
     const o = mg.sent.find(x => x.sid === id);
@@ -2581,7 +2656,7 @@ function mgOpen(f, id) {
       `<div class="mgbody">${esc(o.text || "")}</div>` +
       `<div class="mgbtns">${open ? `<button class="btn danger" data-a="cancel" title="withdraw what is still on its way (a copy already handed to the next station cannot be called back)">Cancel</button>` : ""}` +
       (!open && (c === "failed" || c === "expired") && !o.resent_as ? `<button class="btn primary" data-a="resend" title="${o.attach ? "write it again with the file attached" : "the same text to the same recipients, as a new message"}">${o.attach ? "Write again…" : "Send again"}</button>` : "") +
-      `<button class="btn" data-a="fwd">Forward</button><button class="btn danger" data-a="del">Remove from the list</button></div>` +
+      `<button class="btn" data-a="fwd">Forward</button>${mgBoxBtns(o)}</div>` +
       mgThreadHtml(mgThread((o.to || [])[0], o.subject, o.kind), mgSel);
   }
   v.querySelectorAll(".mgthread .t").forEach(e => e.onclick = () => mgOpen(e.dataset.f, e.dataset.id));
@@ -2597,14 +2672,43 @@ $("#mgview").addEventListener("click", e => {
   } else if (a === "fwd") {
     const who = mgSel.f === "inbox" ? (it.from || it.src) : "me";
     mgCompose({subject: it.subject ? "Fwd: " + it.subject.replace(/^(fwd?\s*:\s*)+/i, "") : "", text: `\n\n---- forwarded: from ${who}, ${mgTT(it.t)} ----\n${it.text || ""}`});
+  } else if (a === "att-view" || a === "att-save") {
+    mgAttWant = {id: it.id, n: +b.dataset.n, view: a === "att-view", win: a === "att-view" ? window.open("", "_blank") : null};
+    if (mgAttWant.win) mgAttWant.win.document.write("<p style='font-family:sans-serif'>Fetching the attachment…</p>");
+    send({type: "msg_attachment", item: it.id, n: +b.dataset.n});
   } else if (a === "unread") { it.read = false; mg.unread++; mgBadge(); quiet({type: "msg_read", ids: [it.id], read: false}); mgRenderList(); }
-  else if (a === "del") { if (confirm("Remove it from the list?\n\nOnly the list entry goes; the station's files and the bundle's progress are not touched.")) { send({type: "msg_delete", id: mgSel.f === "inbox" ? it.id : it.sid}); mgSel = null; $("#mgview").innerHTML = `<div class="mgempty">Removed.</div>`; } }
+  else if (a.startsWith("box-")) mgMove([mgKey(mgSel.f, mgSel.id)], a.slice(4));
+  else if (a === "purge") mgPurge([mgKey(mgSel.f, mgSel.id)]);
+  else if (a === "del") { if (confirm("Remove it from the list?\n\nOnly the list entry goes; the station's files and the bundle's progress are not touched.")) { send({type: "msg_delete", item: mgSel.f === "inbox" ? it.id : it.sid}); mgSel = null; $("#mgview").innerHTML = `<div class="mgempty">Removed.</div>`; } }
   else if (a === "cancel") { if (confirm("Cancel this message?\n\nWhat is still here is withdrawn. A copy already handed to the next station cannot be called back and may still be delivered.")) send({type: "msg_cancel", sid: it.sid}); }
   else if (a === "resend") {
     if (it.attach) mgCompose({to: (it.to || []).join(", "), subject: it.subject, text: it.text, note: "Attach " + it.attach + " again: the file is not kept here."});
     else send({type: "msg_resend", sid: it.sid});
   }
 });
+// Attachments (msg_attachment): View opens it in a new tab (images, PDF, text show there; anything else downloads), Save
+// downloads it under its own name. The tab is opened at the click (a later window.open would be blocked as a pop-up).
+let mgAttWant = null;
+function mgAttGot(d) {
+  const w = mgAttWant; mgAttWant = null;
+  if (!w || w.id !== d.item || w.n !== d.n) return;
+  const b = atob(d.data), u = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+  const safe = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf|text\/plain)/i.test(d.type || "");
+  const url = URL.createObjectURL(new Blob([u], {type: w.view && safe ? d.type : "application/octet-stream"}));
+  if (w.view && safe && w.win) w.win.location = url;
+  else {
+    if (w.win) w.win.close();
+    const a = document.createElement("a"); a.href = url; a.download = d.name || "attachment"; document.body.appendChild(a); a.click(); a.remove();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function mgBoxBtns(x) {
+  const b = x.box || "";
+  return (b === "" ? `<button class="btn" data-a="box-archive" title="out of the list, kept in Archive">Archive</button><button class="btn danger" data-a="box-trash" title="to the Trash (it empties itself after 30 days)">Delete</button>` : "") +
+    (b === "archive" ? `<button class="btn" data-a="box-" title="back to ${x.sid ? "Sent" : "the Inbox"}">Move back</button><button class="btn danger" data-a="box-trash">Delete</button>` : "") +
+    (b === "trash" ? `<button class="btn" data-a="box-" title="back to ${x.sid ? "Sent" : "the Inbox"}">Restore</button><button class="btn danger" data-a="purge" title="delete it for good, with its kept file">Delete for good</button>` : "");
+}
 function mgSetFolder(f) {
   mgFolder = f;
   document.querySelectorAll(".mgf").forEach(b => { b.classList.toggle("on", b.dataset.f === f); b.setAttribute("aria-selected", b.dataset.f === f); });
@@ -2758,7 +2862,8 @@ function mgMsg(ev, d) {
     mgBadge(); mgRenderList();
     if ($("#p-msgs").classList.contains("on")) $("#mgmsg").textContent = `New ${d.kind === "mail" ? "mail" : d.kind === "file" ? "file" : "message"} from ${d.from || d.src}.`;
   } else if (ev === "msg_preview") mgPrevShow(d);
-  else if (ev === "msg_result") mgResult(d);
+  else if (ev === "msg_result") { if (d.op === "msg_attachment" && !d.ok && mgAttWant) { if (mgAttWant.win) mgAttWant.win.close(); mgAttWant = null; alert("Cannot fetch it: " + d.error); } else mgResult(d); }
+  else if (ev === "msg_attachment") mgAttGot(d);
   else if (ev === "msg_unread") { mg.unread = d.unread || 0; mgBadge(); }
 }
 // a bundle's status changed: the sent item that holds it shows it at once

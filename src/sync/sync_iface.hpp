@@ -45,6 +45,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <fstream>
+#include <iterator>
 
 namespace signum {
 
@@ -536,6 +538,44 @@ private:
 		bool answer = true;
 		if (!bundles_ || !box_ || !gw_) err = "no call sign set";
 		else if (op == "msg_list") { msg_list_event(); return; }
+		else if (op == "msg_attachment") {
+			// a received item's attachment (mail: index n of its .eml's attachments) or the file a "file" item saved,
+			// as base64 in a "msg_attachment" event; up to 3 MB (the WebSocket's queue)
+			const std::string id = v.str("item");   // ("id" is the WebSocket request's own)
+			const int n = int(v.num("n", 0));
+			const hfsync::MsgBox::In *it = nullptr;
+			for (const auto &x : box_->inbox()) if (x.id == id) it = &x;
+			std::string name, type, data;
+			if (!it) err = "no such received item";
+			else if (it->file.empty() || it->file.find("..") != std::string::npos) err = "it has no file kept here";
+			else {
+				std::string raw;
+				std::ifstream f(root + "/" + it->file, std::ios::binary);
+				if (!f) err = "cannot read " + it->file + " (moved or deleted?)";
+				else {
+					raw.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+					if (it->kind == "mail") {
+						hfsync::MailMsg m;
+						std::vector<std::pair<std::string, std::string>> hdr;
+						std::string e;
+						if (!hfsync::mail_from_rfc5322(raw, m, hdr, e)) err = "cannot read the mail: " + e;
+						else if (n < 0 || size_t(n) >= m.att.size()) err = "no attachment " + std::to_string(n);
+						else { name = m.att[size_t(n)].name; type = m.att[size_t(n)].type; data = m.att[size_t(n)].data; }
+					} else {
+						const size_t sl = it->file.rfind('/');
+						name = sl == std::string::npos ? it->file : it->file.substr(sl + 1);
+						data = raw;
+					}
+					if (err.empty() && type.empty()) type = hfsync::msg_mime_type(name);
+					if (err.empty() && data.size() > (3u << 20)) err = "too big to fetch through the page (" + std::to_string(data.size()) + " bytes): it is in " + it->file;
+				}
+			}
+			if (err.empty()) {
+				event("msg_attachment", "{\"item\":" + jsonm::quote(id) + ",\"n\":" + std::to_string(n) + ",\"name\":" + hfsync::json_quote_bytes(name) +
+				                        ",\"type\":" + jsonm::quote(type) + ",\"size\":" + std::to_string(data.size()) + ",\"data\":\"" + hfsync::msg_b64_encode(data) + "\"}");
+				return;
+			}
+		}
 		else if (op == "msg_preview") {
 			// what each recipient's bundle would do now: route, ETA, airtime, chunks, a refusal (nothing is made)
 			const int prio = int(v.num("class", 4));
@@ -644,7 +684,16 @@ private:
 			else err = box_->set_read(ids, !(v.get("read") && v.get("read")->kind == jsonm::Value::BOOL && !v.get("read")->b));
 			if (err.empty()) { event("msg_unread", "{\"unread\":" + std::to_string(box_->unread()) + "}"); return; }   // (the page marks it itself)
 			answer = false;
-		} else if (op == "msg_delete") err = box_->remove(v.str("id"));
+		} else if (op == "msg_delete") err = box_->remove(v.str("item").empty() ? v.str("id") : v.str("item"));
+		else if (op == "msg_move" || op == "msg_purge") {
+			// the mail client's folders: {"in":[received ids],"out":[sent sids],"to":""|"archive"|"trash"}; purge: for good
+			std::vector<std::string> in, out;
+			if (const jsonm::Value *a = v.get("in")) for (auto &x : a->a) if (x.kind == jsonm::Value::STR) in.push_back(x.s);
+			if (const jsonm::Value *a = v.get("out")) for (auto &x : a->a) if (x.kind == jsonm::Value::STR) out.push_back(x.s);
+			if (in.empty() && out.empty()) err = "in / out: the items";
+			else err = op == "msg_move" ? box_->move(in, out, v.str("to")) : box_->purge(in, out);
+			if (err.empty()) event("msg_unread", "{\"unread\":" + std::to_string(box_->unread()) + "}");
+		} else if (op == "msg_empty_trash") extra = ",\"purged\":" + std::to_string(box_->empty_trash());
 		else err = "unknown message request " + op;
 		if (answer || !err.empty())
 			event("msg_result", "{\"ok\":" + std::string(err.empty() ? "true" : "false") + ",\"error\":" + hfsync::json_quote_bytes(err) + extra + ",\"op\":" + jsonm::quote(op) + "}");

@@ -7,6 +7,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ### Added
 
+- **Messages tab as a mail client:** attachments of received mail (and received files) can be viewed in a new
+  tab or saved; **Archive** and **Trash** folders, Delete (to the Trash, which empties itself after 30 days),
+  Restore, Delete for good (with the kept file), Empty Trash, and tick boxes for acting on many at once
+  ([GUI](gui.md#messages-tab)). API: `msg_attachment`, `msg_move`, `msg_purge`, `msg_empty_trash`.
+
 - **Post offices ([Post offices](postoffice.md)):** an optional central mail host. A station offers the service in its
   signed record (for anyone who names it, or listed calls and `@labels`; retention, 30 days; a quota per user); a
   user names one or two offices in its own record, and mail is redirected only when both records agree. Mail for
@@ -227,6 +232,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   in the API, the Soundings tab's list, map and key table, and the `signed` event. Nothing negotiated on the air.
 
 ### Fixed
+
+- **Messages tab: Remove from the list did nothing:** the page's request lost its item on the way (the WebSocket
+  layer takes `id` for itself); requests now name it `item`.
 
 - **The Soundings map showed only stations heard sounding.** A station you sync with but never heard a sounding
   from stayed off the map even with its position set; the map now takes the position in its node record too

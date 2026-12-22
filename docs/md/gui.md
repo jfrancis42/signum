@@ -550,12 +550,25 @@ key, and it checks), **not verified** (no key for that station here yet, or not 
 sender itself cannot be checked. In [training mode](training.md) every message of the training network is marked
 TRAINING, and so is the compose form. **Reply** fills in the recipient and `Re:` subject, **Forward** the
 text; **Conversation** under a message lists the others with the same correspondent and subject, both ways.
-**Remove from the list** removes the entry only: the files under `inbox/` stay.
+
+**Attachments.** A received mail lists its attachments, each with **View** (opens it in a new browser tab:
+pictures, PDF and plain text show there; anything else downloads) and **Save** (downloads it under its own name).
+A received file has the same two buttons. They read the kept `.eml` or file on the station (up to 3 MB through
+the page; a bigger one is named with its path under the sync folder).
+
+**Folders, as in a mail client.** **Inbox** and **Sent**, plus **Archive** and **Trash**, which hold both
+directions. **Archive** takes an item out of the Inbox or Sent and keeps it (archived items are kept when the
+lists are trimmed to their newest 2,000). **Delete** moves it to the **Trash**; from there **Restore** puts it
+back, and **Delete for good** removes it together with its kept file under `inbox/` (a sent item's record only:
+what was sent stays sent). The Trash empties itself after 30 days, or at once with **Empty Trash**. Every item in
+a list has a tick box; ticked items get the buttons above the list (Archive, Delete, Mark read/unread, Restore,
+Delete for good), and the top box ticks them all. Items in the Trash do not count as unread.
 
 The list is the station's, not the browser's: every page open on the station sees the same, read marks
 included. It is kept in `.hf-sync/bundles/messages.json` under the sync folder; the messages themselves are in
 `inbox/messages/<SENDER>/` (`msg-...txt`), `inbox/mail/<SENDER>/` (`mail-...eml`) and `inbox/files/<SENDER>/` (files under their names; [Folder layout](sync.md#folder-layout)). WebSocket requests: `msg_list`,
-`msg_send`, `msg_preview`, `msg_read`, `msg_cancel`, `msg_resend`, `msg_delete` ([src/web/README.md](../../src/web/README.md)).
+`msg_send`, `msg_preview`, `msg_read`, `msg_cancel`, `msg_resend`, `msg_delete`, `msg_attachment`, `msg_move`, `msg_purge`,
+`msg_empty_trash` ([src/web/README.md](../../src/web/README.md)).
 
 ## Network tab
 

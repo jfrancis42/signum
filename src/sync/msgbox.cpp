@@ -15,6 +15,8 @@
 #include <fstream>
 #include <sstream>
 
+#include <unistd.h>
+
 namespace hfsync {
 
 namespace {
@@ -54,14 +56,14 @@ std::string MsgBox::In::json() const
 	return "{\"id\":" + q(id) + ",\"kind\":" + q(kind) + ",\"src\":" + q(src) + ",\"from\":" + q(from) + ",\"to\":" + q(to) + ",\"cc\":" + q(cc) +
 	       ",\"subject\":" + q(subject) + ",\"text\":" + q(text) + ",\"file\":" + q(file) + ",\"sig\":" + q(sig) + ",\"sig_why\":" + q(sig_why) +
 	       ",\"net\":" + q(net) + ",\"attachments\":" + arr(attachments) + ",\"notes\":" + arr(notes) + ",\"t\":" + num(t) + ",\"got\":" + num(got) +
-	       ",\"prio\":" + std::to_string(prio) + ",\"read\":" + (read ? "true" : "false") + "}";
+	       ",\"prio\":" + std::to_string(prio) + ",\"read\":" + (read ? "true" : "false") + ",\"box\":" + q(box) + ",\"moved\":" + num(moved) + "}";
 }
 
 std::string MsgBox::Out::json(const std::function<std::string(const std::string &id)> &rec) const
 {
 	std::string j = "{\"sid\":" + q(sid) + ",\"kind\":" + q(kind) + ",\"to\":" + arr(to) + ",\"subject\":" + q(subject) + ",\"text\":" + q(text) +
 	                ",\"attach\":" + q(attach) + ",\"attach_size\":" + std::to_string((long long)attach_size) + ",\"in_reply_to\":" + q(in_reply_to) +
-	                ",\"prio\":" + std::to_string(prio) + ",\"t\":" + num(t) + ",\"ids\":" + arr(ids) + ",\"resent_as\":" + q(resent_as) + ",\"net\":" + q(net);
+	                ",\"prio\":" + std::to_string(prio) + ",\"t\":" + num(t) + ",\"ids\":" + arr(ids) + ",\"resent_as\":" + q(resent_as) + ",\"net\":" + q(net) + ",\"box\":" + q(box) + ",\"moved\":" + num(moved);
 	if (!members.empty()) {
 		j += ",\"members\":[";
 		for (size_t i = 0; i < members.size(); i++)
@@ -115,6 +117,8 @@ void MsgBox::load()
 			i.got = x.num("got");
 			i.prio = int(x.num("prio", 4));
 			i.read = x.get("read") && x.get("read")->b;
+			i.box = x.str("box");
+			i.moved = x.num("moved");
 			in_.push_back(i);
 		}
 	if (const jsonm::Value *a = v.get("sent"))
@@ -133,10 +137,70 @@ void MsgBox::load()
 			o.ids = strs(x.get("ids"));
 			o.resent_as = x.str("resent_as");
 			o.net = x.str("net");
+			o.box = x.str("box");
+			o.moved = x.num("moved");
 			if (const jsonm::Value *m = x.get("members"); m && m->kind == jsonm::Value::ARR)
 				for (const jsonm::Value &e : m->a) o.members.push_back(Out::Member{e.str("to"), e.str("kind"), e.str("via"), e.str("id")});
 			out_.push_back(o);
 		}
+	const size_t n = in_.size() + out_.size();
+	trim();
+	if (in_.size() + out_.size() != n) save();
+}
+
+void MsgBox::trim()
+{
+	const double old = double(std::time(nullptr)) - TRASH_DAYS * 86400;
+	for (const In &x : in_) if (x.box == "trash" && x.moved > 0 && x.moved < old) unlink_kept(x);
+	in_.erase(std::remove_if(in_.begin(), in_.end(), [&](const In &x) { return x.box == "trash" && x.moved > 0 && x.moved < old; }), in_.end());
+	out_.erase(std::remove_if(out_.begin(), out_.end(), [&](const Out &x) { return x.box == "trash" && x.moved > 0 && x.moved < old; }), out_.end());
+	// over the keep limit: the oldest not archived go first (an archive is kept)
+	auto cap = [&](auto &v) {
+		size_t over = v.size() > keep ? v.size() - keep : 0;
+		for (auto it = v.begin(); over && it != v.end();) if (it->box != "archive") { it = v.erase(it); over--; } else ++it;
+	};
+	cap(in_);
+	cap(out_);
+}
+
+void MsgBox::unlink_kept(const In &x) const
+{
+	// only a file this station wrote under inbox/ (never anything a path could point elsewhere)
+	if (x.file.empty() || x.file.find("..") != std::string::npos || x.file.compare(0, 6, "inbox/") != 0) return;
+	::unlink((root + "/" + x.file).c_str());
+}
+
+std::string MsgBox::move(const std::vector<std::string> &in, const std::vector<std::string> &out, const std::string &to)
+{
+	if (to != "" && to != "archive" && to != "trash") return "no folder " + to + " (\"\", archive or trash)";
+	const double t = double(std::time(nullptr));
+	int n = 0;
+	for (In &x : in_) if (std::find(in.begin(), in.end(), x.id) != in.end()) { x.box = to; x.moved = t; if (to == "trash") x.read = true; n++; }
+	for (Out &x : out_) if (std::find(out.begin(), out.end(), x.sid) != out.end()) { x.box = to; x.moved = t; n++; }
+	if (!n) return "none of them is in the list";
+	save();
+	return "";
+}
+
+std::string MsgBox::purge(const std::vector<std::string> &in, const std::vector<std::string> &out)
+{
+	const size_t n = in_.size() + out_.size();
+	for (const In &x : in_) if (std::find(in.begin(), in.end(), x.id) != in.end()) unlink_kept(x);
+	in_.erase(std::remove_if(in_.begin(), in_.end(), [&](const In &x) { return std::find(in.begin(), in.end(), x.id) != in.end(); }), in_.end());
+	out_.erase(std::remove_if(out_.begin(), out_.end(), [&](const Out &x) { return std::find(out.begin(), out.end(), x.sid) != out.end(); }), out_.end());
+	if (in_.size() + out_.size() == n) return "none of them is in the list";
+	save();
+	return "";
+}
+
+int MsgBox::empty_trash()
+{
+	std::vector<std::string> in, out;
+	for (const In &x : in_) if (x.box == "trash") in.push_back(x.id);
+	for (const Out &x : out_) if (x.box == "trash") out.push_back(x.sid);
+	if (in.empty() && out.empty()) return 0;
+	purge(in, out);
+	return int(in.size() + out.size());
 }
 
 bool MsgBox::save() const
@@ -163,7 +227,7 @@ std::string MsgBox::add_in(In x)
 	if (x.t <= 0) x.t = x.got;
 	if (x.net.empty()) x.net = net;
 	in_.push_back(x);
-	if (in_.size() > keep) in_.erase(in_.begin(), in_.begin() + long(in_.size() - keep));
+	trim();
 	save();
 	return x.json();
 }
@@ -251,7 +315,7 @@ void MsgBox::add_sent(const Out &o)
 	if (x.text.size() > TEXT_MAX) x.text = x.text.substr(0, TEXT_MAX);
 	if (x.net.empty()) x.net = net;
 	out_.push_back(x);
-	if (out_.size() > keep) out_.erase(out_.begin(), out_.begin() + long(out_.size() - keep));
+	trim();
 	save();
 }
 
@@ -286,7 +350,7 @@ std::string MsgBox::remove(const std::string &id)
 int MsgBox::unread() const
 {
 	int n = 0;
-	for (const In &x : in_) n += x.read ? 0 : 1;
+	for (const In &x : in_) n += (x.read || !x.box.empty()) ? 0 : 1;   // (unread in the Inbox)
 	return n;
 }
 
@@ -301,19 +365,49 @@ std::string MsgBox::json(const std::function<std::string(const std::string &id)>
 	};
 	std::string j = "{\"inbox\":[";
 	size_t k = 0;
-	for (auto it = in_.rbegin(); it != in_.rend() && k < max_in; ++it, ++k) {
+	size_t ki = 0, ka = 0, kt = 0;   // per folder: the newest max_in of each
+	for (auto it = in_.rbegin(); it != in_.rend(); ++it) {
+		size_t &c = it->box.empty() ? ki : it->box == "archive" ? ka : kt;
+		if (c >= max_in) continue;
+		c++;
 		In x = *it;
 		x.text = cut(x.text, x.file);
 		j += (k ? "," : "") + x.json();
+		k++;
 	}
 	j += "],\"sent\":[";
 	k = 0;
-	for (auto it = out_.rbegin(); it != out_.rend() && k < max_out; ++it, ++k) {
+	size_t si = 0, sa = 0, st = 0;
+	for (auto it = out_.rbegin(); it != out_.rend(); ++it) {
+		size_t &c = it->box.empty() ? si : it->box == "archive" ? sa : st;
+		if (c >= max_out) continue;
+		c++;
 		Out x = *it;
 		x.text = cut(x.text, "");
 		j += (k ? "," : "") + x.json(rec);
+		k++;
 	}
 	return j + "],\"unread\":" + std::to_string(unread()) + "}";
+}
+
+std::string msg_b64_encode(const std::string &in)
+{
+	static const char *T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string o;
+	o.reserve((in.size() + 2) / 3 * 4);
+	size_t i = 0;
+	for (; i + 2 < in.size(); i += 3) {
+		const unsigned v = (unsigned((unsigned char)in[i]) << 16) | (unsigned((unsigned char)in[i + 1]) << 8) | unsigned((unsigned char)in[i + 2]);
+		o += T[v >> 18]; o += T[(v >> 12) & 63]; o += T[(v >> 6) & 63]; o += T[v & 63];
+	}
+	if (i < in.size()) {
+		unsigned v = unsigned((unsigned char)in[i]) << 16;
+		if (i + 1 < in.size()) v |= unsigned((unsigned char)in[i + 1]) << 8;
+		o += T[v >> 18]; o += T[(v >> 12) & 63];
+		o += i + 1 < in.size() ? T[(v >> 6) & 63] : '=';
+		o += '=';
+	}
+	return o;
 }
 
 bool msg_b64_decode(const std::string &in, std::string &out)

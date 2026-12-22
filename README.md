@@ -16,10 +16,19 @@ code will start shedding functionality as the CPU starts to overheat
 until it finally just stops responding to incoming transmissions until
 the CPU cools again).
 
+**3.0.0-pre1 (pre-release)** adds a **store-and-forward network** on top
+of the modem: messages and mail (with optional post offices) to any
+station, hop by hop over HF, VHF packet, VARA or the internet with
+receipts back; forms; a scheduler with soundings and ALE; an offline
+map; and a training mode. It is believed to work, but not every feature
+has been tested in every scenario yet: see
+[What's new in 3.0](docs/md/whats-new-3.md). The `signum-modem` package
+is the modem alone, with chat and file sync.
+
 Since **2.0.0** Signum also has **GQTor**, an experimental,
 Signum-to-Signum-only high-performance mode that goes beyond the
-P1/P2/P3 hardware-compatibility envelope. This release (**2.10.0**)
-is the latest of a series of GQTor speed and sensitivity improvements
+P1/P2/P3 hardware-compatibility envelope. The 2.x releases (up to **2.10.0**)
+were a series of GQTor speed and sensitivity improvements
 (see the [release notes](docs/md/releases.md)); optional post-quantum
 encryption came in 2.1.0. GQTor is **alpha quality and
 is disabled by default** in this release (enable it with `GQTor 1` in

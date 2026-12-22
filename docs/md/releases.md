@@ -3,7 +3,13 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased
+## 3.0.0-pre1 (pre-release, 2026-12-22)
+
+**A store-and-forward network on top of the modem: messages, mail, post offices, routing over every transport,
+forms, the scheduler with soundings and ALE, the map, training mode, and two packages.** An overview, the use
+cases and how far each part has been tested are in [What's new in 3.0](whats-new-3.md). **A pre-release:**
+everything below is believed to work, but not every feature has been tested in every scenario yet (most of the
+network features only between stations on one computer, not across a real network on the air).
 
 ### Added
 

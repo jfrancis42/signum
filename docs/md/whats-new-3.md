@@ -1,0 +1,120 @@
+# What's new in 3.0: from a modem to a network
+
+**3.0.0-pre1 is a pre-release.** Everything described here is built, has its own tests and is believed to work,
+but **not every feature has been tested in every scenario yet**: most of the network features have so far run
+on a computer's simulated audio link (the ALSA loopback), in simulations and in unit tests, not across a real
+network of stations on the air. The section [How far it has been tested](#how-far-it-has-been-tested) at the end
+says what has and has not been tried. Please report what you find.
+
+Up to 2.x, Signum was a modem: P1/P2/P3 (and GQTor between Signums) carrying text and files between two
+stations, with chat and file sync on top. 3.0 adds a **store-and-forward network** on top of the modem: messages,
+mail, files and forms travel from any station to any other, hop by hop, over whatever links exist (HF, VHF packet,
+VARA, an IP mesh, or the internet), and the sender gets a receipt when they arrive. Nobody picks a route or a
+transport; each station works that out from what it has measured.
+
+If you only want the modem, nothing changes: the **`signum-modem`** package (or `--modem-only` in the full
+package) is the modem with chat and direct file sync and none of the rest ([Modem only](modem-only.md),
+[Installing](install.md#two-packages)).
+
+## What's new
+
+**Messages and mail** ([GUI: Messages tab](gui.md#messages-tab), [Bundles](bundles.md))
+: Short messages and full RFC 5322 mail with attachments, to a call sign, an `@ALIAS` (a distribution list) or an
+  internet address through a mail gateway. The Messages tab works like a mail client: Inbox, Sent, Archive and
+  Trash, attachments to view or save, receipts ("on the way", "delivered", "expired").
+
+**Post offices** ([Post offices](postoffice.md))
+: An optional central mail host. A station names its post office (and a backup); mail for it is held there until
+  it calls in, so stations do not need to reach each other directly to exchange mail. Two receipts: "held at the
+  post office", then "delivered".
+
+**Store-and-forward and routing** ([Bundles](bundles.md), [Routing](routing.md))
+: Anything addressed to a station that is not a neighbour becomes a **bundle** that moves hop by hop on ordinary
+  syncs. Each hop holds it until the next one acknowledges it (custody), so a station that disappears for hours
+  or days costs time, not data. **Priority classes** send routing data and emergency traffic first; **airtime
+  limits** keep any one file from tying up a slow link; large files are split; everything has an expiry, and the
+  sender is told when something could not be delivered.
+
+**The network map** ([Node records](nodes.md), [GUI: Network tab](gui.md#network-tab))
+: Every station publishes one small record: its call, position (at the precision it chooses), labels such as
+  `@HQ` or `@WINLINK`, services, and links. Records spread through the network, expire if not renewed, and feed the
+  router and the map. Aliases and labels let you write to a role (`@HQ`) instead of a call sign.
+
+**Forms** ([Forms](forms.md))
+: A form (text fields, multiple choice, pick-one) is sent once; afterwards only the filled-in answers travel,
+  addressed by default to wherever the form says. Answers that carry a position can be shown on the map, colour-coded
+  per question: "who has power, water, internet" at a glance.
+
+**More than one kind of link** ([Transports](transports.md))
+: Besides Signum's own HF modes: TCP over the internet (always encrypted) or an amateur IP mesh, AX.25 packet
+  through Dire Wolf, and VARA FM / VARA HF modems (tested with XARA, an open-source modem that speaks VARA's
+  protocol). Relays get stations behind NAT onto the internet. The internet is a way to bring a new station up to
+  date quickly, never the only thing joining two parts of the network.
+
+**Scheduler, soundings and ALE** ([Scheduler](schedule.md), [Soundings](sounding.md), [ALE](ale.md))
+: A UTC timetable that changes frequency (with an optional tune), sends soundings, listens, probes a path and runs
+  syncs, checked against the U.S. rules for unattended operation. Soundings and probes fill a **channel chart** of
+  who was heard where and when, in both directions; an ALE call uses it to pick the best channel for a station.
+  Schedules and charts are shared between stations through sync.
+
+**Positions and the map** ([Positions](position.md))
+: A built-in map that needs no internet (coastlines, borders, towns and roads to state level), showing stations
+  from soundings and the network map. Your position comes from a locator, latitude/longitude or gpsd, and you
+  choose how precisely it is sent (a 4- or 6-character grid square, two decimals, or not at all).
+
+**Gateways** ([Gateways](gateways.md))
+: A station with internet can act as a gateway: internet mail in and out, and live space-weather data spread
+  through the network for propagation work.
+
+**Training mode** ([Training](training.md))
+: A whole practice network over the internet, or on one computer, with no radio and no licence needed: every
+  feature behaves as it would on the air, at instant, fast or real speed, with an instructor console. It cannot be
+  mistaken for the real thing or reach the real network.
+
+**Build options** ([Signing](signing.md))
+: By default nothing sent over the radio is signed or encrypted (internet links are always encrypted).
+  `--enable-signing` signs and checks records, mail and stations without hiding anything;
+  `--enable-encryption` is unchanged, for where encryption is legal. The release packages are built with the
+  default until signing on the U.S. amateur bands has been confirmed as allowed. Software updates over the network
+  exist but are turned off.
+
+## What it is for
+
+- **Emergency and public-service communications.** Served agencies and ARES-style groups pass mail, forms and
+  status reports when the internet and phones are down. A post office at the EOC holds mail for field stations
+  that check in on a schedule; a form ("power / water / comms / casualties") goes out once, every station answers,
+  and the EOC sees the answers on its map. Priority classes keep emergency traffic ahead of everything else.
+- **Remote data gathering.** A field station writes readings into a synced folder and a schedule carries them to
+  headquarters every hour, unattended. [Example: a weather station](example-weather-station.md) does exactly that.
+- **A group's own network.** A club, a family spread over several states, an expedition or a remote site: mail and
+  files between members over whatever mix of HF, VHF packet and internet each has, with no central service to
+  depend on.
+- **Bridging regions.** Fast local links (packet, VARA FM, an IP mesh) inside each city; HF between cities. The
+  router uses each link where it is best, and users never choose.
+- **Learning and exercises.** Training mode lets a group practise the whole system, or run a drill with an
+  instructor, before anything goes on the air.
+- **Just a modem.** For Winlink through Pat, or any program that talks to a P1/P2/P3 modem, `signum-modem` (or
+  `--modem-only`) is exactly that, with nothing else running.
+
+## How far it has been tested
+
+**Tested:** every feature has unit tests and end-to-end tests between stations on one computer (simulated audio
+links, the ALSA loopback, TCP on the local machine). File sync, chat and the scheduler have run for
+many hours on a two-station loopback pair, syncing every five minutes. Sync over XARA was tested with two real XARA modems on one computer
+(loopback audio). P1/P2/P3 and GQTor themselves have been tested on the air between real radios (see the release
+history for each version).
+
+**Not yet tested, or only partly:**
+
+- The network features (bundles, routing, post offices, mail, forms, aliases, gateways, relays) across a **real
+  network of stations on the air**: so far they have run between stations on one computer or a local network.
+- Routes with several hops over **mixed transports** on real links, and the behaviour over days when stations
+  come and go.
+- **Dire Wolf packet** and **VARA** with real radios; VARA itself (closed source) has not been tried, only XARA.
+- **ALE calls and probes on the air**, and channel charts built from real propagation.
+- **Gateways** with real mail servers, and relays across real NAT routers.
+- Training mode with a real class.
+- Large networks: the end-to-end tests use a handful of stations.
+
+GQTor is still **alpha**: its waveform may change between versions, and two different versions are not guaranteed
+to talk GQTor to each other (they fall back to P1/P2/P3).

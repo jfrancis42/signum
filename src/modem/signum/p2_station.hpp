@@ -1745,6 +1745,18 @@ private:
 	// It runs inside the one sample that answers the set-up (and as callee of a P1-only
 	// caller, hands the link over): one by one it was ~8.5 ms of a 35-41 ms tick on the x86 build machine.
 	bool p1_setup_scan(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out) const;
+	// Fix 298 (2026-12-23, receive only): memory ARQ on the P1 set-up packet. The caller repeats the
+	// same packet each cycle (each copy's shift inverted against the one before) until we answer; we
+	// asked again 3 times and then dropped, while the caller went on calling into a callee that no
+	// longer listened ("no answer to set-up" after ~90 s). Simulator, det links: 5 of 32 noisy_urban links
+	// at 20-30 dB dead this way, each copy hit by a crash. Each copy's bit values (scaled by their median,
+	// clipped at +-3: one crash cannot outweigh the other copies) are kept per position and summed
+	// with the copies before (the sign from their correlation); the sum is checked as a copy is
+	// (both polarities, the CRC). P1_SU_MARQ=1: on.
+	static bool p1_su_marq() { static const bool v = [] { const char *e = SIGNUM_KNOB("P1_SU_MARQ"); return e && std::atoi(e) != 0; }(); return v; }
+	std::vector<float> p1su_mq_;
+	int p1su_mq_n_ = 0, p1su_mq_nb_ = 0;
+	bool p1_setup_marq(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out);
 	// Callee: the caller's P1 set-up packet should have started near `exp`.
 	void on_p1_packet(int64_t exp);
 

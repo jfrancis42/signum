@@ -697,9 +697,51 @@ bool P2Station::p1_setup_scan(int64_t exp, int baud, int nb, int nd, int64_t &t_
 	return false;
 }
 
+bool P2Station::p1_setup_marq(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out)
+{
+	if (nb <= 0 || nb > 192 || nd < 0 || nd > 20) return false;
+	const int64_t t0 = exp - samples(0.012), t1 = exp + samples(0.012);
+	const int npos = int((t1 - t0) / 2) + 1;
+	if (p1su_mq_n_ == 0 || p1su_mq_nb_ != nb || p1su_mq_.size() != size_t(npos) * size_t(nb)) { p1su_mq_.assign(size_t(npos) * size_t(nb), 0.0f); p1su_mq_n_ = 0; p1su_mq_nb_ = nb; }
+	const int parts = std::max(1, std::min(par::ways(), npos));
+	std::vector<int> hit(static_cast<size_t>(parts), -1);
+	std::vector<std::array<uint8_t, 24>> hb(static_cast<size_t>(parts));
+	const bool first = p1su_mq_n_ == 0;
+	par::parallel_for(parts, [&](int w) {
+		std::vector<double> s(static_cast<size_t>(nb)), a(static_cast<size_t>(nb));
+		for (int i = npos * w / parts; i < npos * (w + 1) / parts; i++) {
+			const double t = double(t0 + 2 * int64_t(i));
+			for (int k = 0; k < nb; k++) { s[size_t(k)] = bit_soft(t + k * cfg_.fs / baud, baud); a[size_t(k)] = std::fabs(s[size_t(k)]); }
+			std::nth_element(a.begin(), a.begin() + nb / 2, a.end());
+			const double med = a[size_t(nb / 2)];
+			if (!(med > 0)) continue;
+			float *acc = &p1su_mq_[size_t(i) * size_t(nb)];
+			double corr = 0;
+			for (int k = 0; k < nb; k++) { s[size_t(k)] = std::max(-3.0, std::min(3.0, s[size_t(k)] / med)); corr += s[size_t(k)] * acc[k]; }
+			const double sg = corr < 0 ? -1.0 : 1.0;
+			for (int k = 0; k < nb; k++) acc[k] += float(sg * s[size_t(k)]);
+			if (first || hit[size_t(w)] >= 0) continue;     // one copy: the scan has looked at it
+			for (int inv = 0; inv < 2; inv++) {
+				uint8_t by[24] = {};
+				for (int k = 0; k < nb; k++) if ((acc[k] > 0) != (inv != 0)) by[k / 8] |= uint8_t(1u << (k % 8));
+				const uint16_t crc = uint16_t(by[2 + nd] | by[3 + nd] << 8);
+				if (crc16_ccitt_reflected(by + 1, size_t(nd + 1)) != crc) continue;
+				if (p1_slow_ && by[0] != 0x55 && by[0] != 0xAA) continue;
+				hit[size_t(w)] = i; std::memcpy(hb[size_t(w)].data(), by, 24);
+				break;
+			}
+		}
+	});
+	p1su_mq_n_++;
+	for (int w = 0; w < parts; w++)
+		if (hit[size_t(w)] >= 0) { t_out = t0 + 2 * int64_t(hit[size_t(w)]); std::memcpy(bytes_out, hb[size_t(w)].data(), 24); return true; }
+	return false;
+}
+
 void P2Station::on_p1_packet(int64_t exp)
 {
 	if (state_ != ST_SETUP_S) return;
+	if (misses_ == 0) { p1su_mq_.clear(); p1su_mq_n_ = 0; }   // fix 298: a new set-up, nothing stored
 	uint8_t bytes[24];
 	// fix 180: after our CS4 call answer the set-up packet comes at 100 Bd (8 data bytes)
 	const int baud = p1_slow_ ? 100 : 200, nb = p1_slow_ ? 96 : 192, nd = p1_slow_ ? 8 : 20;
@@ -707,7 +749,11 @@ void P2Station::on_p1_packet(int64_t exp)
 	// Fix 227b test hook: P1_TEST_SETUP_MISS=N takes the first N set-up packets as not read.
 	static int test_miss = SIGNUM_KNOB("P1_TEST_SETUP_MISS") ? std::atoi(SIGNUM_KNOB("P1_TEST_SETUP_MISS")) : 0;
 	const bool test_skip = test_miss > 0 && (test_miss--, log("test: set-up packet taken as not read"), true);
-	if (!test_skip && p1_setup_scan(exp, baud, nb, nd, t, bytes)) {
+	bool got = !test_skip && p1_setup_scan(exp, baud, nb, nd, t, bytes);
+	if (!got && p1_su_marq() && p1_setup_marq(exp, baud, nb, nd, t, bytes)) {   // fix 298 (P1_SU_MARQ)
+		if (p1su_mq_n_ >= 2) { got = true; log("set-up packet read from " + std::to_string(p1su_mq_n_) + " copies (memory ARQ, fix 298)"); }
+	}
+	if (got) {
 		bytes[21] = bytes[1 + nd];
 		fsk_afc_add(t + samples(0.01), t + nb * int64_t(cfg_.fs / baud) - samples(0.01), "set-up packet");
 		// fix 180: after our CS4 the reference unit as caller takes our P2 accept (P2

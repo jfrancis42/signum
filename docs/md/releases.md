@@ -12,7 +12,17 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **GQTor with long codewords (`GQTOR_LONGCW`, off by default) skipped no hopeless decodes:** the pilot-coherence
   gate read the wrong codeword count (2.4x the decoding work).
 
+- **P3: duplicated text after a step down** (fix 297), and **a lost packet when a damaged one passed its CRC by
+  chance** (fix 301).
+- **P1 set-up deadlock:** a caller that missed our answer and called again used up our set-up looks, so its set-up
+  packets went unheard for about 90 s (fix 299); also memory ARQ on set-up packets (298), a timing check on the
+  caller's side (300) and a refusal of impossible set-up packets (302). Simulator: links that never connected 14 of
+  144 → 0. P3 set-up greeting combined over repeats (295).
+
 ### Changed
+- **P3 throughput: answers after long packets read at the predicted time** (fix 296): +15-55 % near a level change
+  on fading and noisy channels (simulator). P1-P3 changes are receive side only; see
+  [modes](modes.md), "Receiver fixes for P1, P2 and P3".
 - **GQTor: the first 200 characters of a paste print at once** (`GQTOR_DEFL_FIXED`, 200): 9 s sooner at MF3, 40 s
   at MF2.
 - **GQTor builds each LDPC code once** (`GQTOR_CODE_WAIT`), and the encoder works on 64-bit words: identical codes,

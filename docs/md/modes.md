@@ -105,6 +105,30 @@ nominal rates: real throughput depends on the channel and the text):
 | P3, Signum on a Raspberry Pi 4 sending 12,000 characters to a reference unit | 45-46 s (long SL6) |
 | P3, two Signums on one x86 computer (loopback, no noise) | 8,000 characters in 24 s, at SL6 |
 
+### Receiver fixes for P1, P2 and P3 (2026-12-23, simulator only)
+
+Eight changes to how Signum *receives* and reads the link. What it transmits, and its timing, are unchanged, so it
+stays compatible with SCS modems; two of them change only which answer it sends (an "ask again" answer repeated, and
+"ask again" instead of accepting an impossible packet). Each can be turned off (`=0`). Measured in deterministic
+simulator links, 8-16 paired seeds per point, **not yet on the air or against a real SCS modem**.
+
+- **P3 answers after long packets are read at the predicted time** (fix 296, `P3_LONG_CS_PRED`), as they already
+  were after short packets: before, 11-23 % of them went unread and good packets were sent again. Throughput
+  +15-55 % on fading and noisy channels near a level change; no misread answers.
+- **No duplicated text after a step down** (fix 297, `P3_REPACK_DEDUP`): after a missed acknowledgement and a step
+  down the sender resends the start of the packet at the lower level; P3 now drops what it already has, as P2 does.
+  Before, 7 of 184 simulated links printed a stretch twice.
+- **No lost packet when a damaged one passes its CRC by chance** (fix 301, `P3_CNT_CHECK`): a packet with an
+  impossible counter is counted as failed and asked for again.
+- **P1 set-up** (fixes 298-300, 302): a caller that missed our answer and calls again restarts our set-up instead of
+  using up our looks (`P1_SU_LATE`); repeated set-up packets are combined (memory ARQ, `P1_SU_MARQ`); an answer far
+  from the callee's measured timing is not taken (`P1_SU_TRACK_MS`, 20 ms); a "set-up packet" read in a slot that
+  holds our own call, or whose caller field is no call sign, is refused (`P1_SU_SANITY`). In impulse noise (noisy
+  urban, NVIS 20-30 dB) links that never connected went from 14 of 144 to 0; mean connect time 35 → 9 s.
+- **P3 set-up greeting combined over repeats** (fix 295, `P3_SU_MARQ`): at clean 0 dB, dead links 7 of 8 → 1.
+- All eight together, 192 links: links that delivered almost nothing 21 → 4, links with corrupted text 7 → 0,
+  throughput up on every channel tested (+10 % to +92 %), except NVIS 15 dB (-21 % mean, from one seed, not robust).
+
 ## Listen mode (monitoring)
 
 `Listen 1` (or **Listen mode** in the GUI, or `--listen on` at start) decodes

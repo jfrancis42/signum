@@ -312,6 +312,7 @@ struct Phy {
 	// GQTOR_CPE_FB: the common-phase stage of the next decode1 forced (-1 = as the switches say; 0 = no slope, 1 = the
 	// coarse slope, 2 = coarse + the straight-line fit)
 	static int &cpe_force() { static thread_local int v = -1; return v; }
+	static long &cpe_slopes() { static thread_local long v = 0; return v; }   // decodes that took a slope out (this thread)
 	// CPU-bound decode extras (owner 2026-12-23: extra CPU for better decodes is fine if it backs off on slow
 	// machines). cpu_lean(): set by the station from the host's CPU health (CPUadapt, set_cpu_health): while the
 	// health is not OK, and for kCpuFbHoldS after, the extras are left out (degrade, never fail). Off-line runs
@@ -766,7 +767,9 @@ struct Phy {
 	             const std::vector<const std::vector<double> *> *chase = nullptr, std::vector<double> *llr_out = nullptr,
 	             int *chase_used = nullptr, const float *gw = nullptr, const float *xr = nullptr) const {
 		if (LdpcStats::on()) LdpcStats::get().add("phy.decode");
+		const long slopes0 = cpe_slopes();
 		RxOut o = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out, chase_used, gw, xr, xr, 0);
+		const bool o_sloped = cpe_slopes() != slopes0;
 		// GQTOR_DDIMP (static-x, 2026-12-16): a block that failed but came near is decoded again with the static found
 		// against its own decisions (decode1, the end): the samples weighted by how free of static they are, each row
 		// solved by weighted least squares. Each round may find the static again from the newer decisions.
@@ -790,8 +793,12 @@ struct Phy {
 		// GQTOR_CPE_FB=m (cpe 2026-12-23; 0 = off): a block that failed but came near (o.near) is decoded once more with
 		// the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope at all. The fit that wins on steady
 		// channels can turn a fading block's rows the wrong way; the decoder's syndrome says which estimate was right.
-		if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0 && lean_now()) lean_skips()++;
-		else if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0) {
+		// GQTOR_CPE_FB_SKIP (2026-12-23, on; =0 always): with m = 2, a block whose first decode took no slope out would
+		// decode again exactly as it did (the forced stage changes nothing else), so that decode is not made.
+		static const bool fb_skip = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB_SKIP"); return !e || std::atoi(e) != 0; }();
+		const bool fb_same = fb_skip && cpe_fb() == 2 && !o_sloped;
+		if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0 && !fb_same && lean_now()) lean_skips()++;
+		else if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0 && !fb_same) {
 			std::vector<double> l2; int cu = -1;
 			cpe_force() = cpe_fb() == 1 ? 1 : 0;
 			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, gw, xr, xr, 0);
@@ -802,7 +809,10 @@ struct Phy {
 		}
 		return o;
 	}
-	static int cpe_fb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB"); return e ? std::atoi(e) : 0; }(); return v; }
+	// Default 2 since 2026-12-23 (det links, 8 seeds a fading case; gqtor.md "CPU for the Raspberry Pi 4"): polar
+	// flutter 18/25 dB +6.1/+2.1 %, residential 14 +2.1 %, clean and NVIS the same links; it costs decode CPU, so it is
+	// left out while the CPU health is not OK (lean_now()).
+	static int cpe_fb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB"); return e ? std::atoi(e) : 2; }(); return v; }
 	RxOut decode1(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel, double blank_sigma, int K,
 	              const std::vector<const std::vector<double> *> *chase, std::vector<double> *llr_out,
 	              int *chase_used, const float *gw, const float *xr, const float *ddraw, int ddpass) const {
@@ -943,6 +953,7 @@ struct Phy {
 				static const double ls_rho = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS_RHO"); return e ? std::atof(e) : 0.0; }();
 				const int cforce = cpe_force();
 				if (cforce != 0 && (cforce > 0 || agree >= cmin) && std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
+					cpe_slopes()++;
 					double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
 					// GQTOR_CPE_LS (hiSL, 2026-12-19; default on since 2026-12-22, =0 the coarse slope alone): refine that slope with a straight-line fit over
 					// every pilot row. The neighbour products see one pilot gap each, so near a rung's threshold the slope

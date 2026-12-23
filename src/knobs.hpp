@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 533 entries, sorted by name.
+// 534 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -95,7 +95,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CORPUS", Type::String, Cat::Debug, "unset", "directory to record a det link's receive audio, link-decoder looks and sent bursts for tools/gqtor-corpus"},
 	{"GQTOR_CPE_C", Type::Double, Cat::Tune, "0.7", "common-phase slope taken out only when the pilot gaps agree at least this much (0..1; flutter reads 0.1-0.7, steady channels 0.9-1); default 0.7 since 2026-12-23: polar flutter links +3-5 %, every other channel identical; 0 = always"},
 	{"GQTOR_CPE_DBG", Type::Flag, Cat::Debug, "off", "log each block's common-phase statistics (pilot coherence, gap agreement, random-walk ratio, step)"},
-	{"GQTOR_CPE_FB", Type::Int, Cat::Tune, "0 (off)", "[undecided] a block that failed but came near is decoded again with the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope (cpe 2026-12-23)"},
+	{"GQTOR_CPE_FB", Type::Int, Cat::Tune, "2", "a block that failed but came near is decoded again with the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope, 0 = never; left out while the CPU health is not OK"},
+	{"GQTOR_CPE_FB_SKIP", Type::Flag, Cat::Tune, "on", "GQTOR_CPE_FB=2: no second decode of a block whose first took no slope out (it would decode the same); 0 = always"},
 	{"GQTOR_CPE_LS", Type::Flag, Cat::Tune, "on", "the common-phase slope refined by a straight-line fit over every pilot row (hiSL 2026-12-19; default since 2026-12-22: SL5 ~1.2 dB on clean bursts, never worse; 0 = the coarse slope alone)"},
 	{"GQTOR_CPE_LS_MAXB", Type::Int, Cat::Tune, "0 (every rung)", "[undecided] the straight-line slope fit only on rungs of at most this many bits a symbol (2 = BPSK/QPSK, SL5-SL7b); the coarse slope above (cpe 2026-12-23)"},
 	{"GQTOR_CPE_LS_RHO", Type::Double, Cat::Tune, "0 (off)", "[undecided] the straight-line slope fit only on blocks whose pilot coherence is at least this; the coarse slope below (cpe 2026-12-23)"},

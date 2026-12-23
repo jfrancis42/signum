@@ -19,8 +19,55 @@
 #include <string>
 #include <cstdlib>
 #include <algorithm>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <cstdio>
 
 namespace gqtor {
+
+// GQTOR_LDPC_STATS=1 (longcw-cpu, 2026-12-22; debug only): every LDPC decode counted by code length (calls, converged,
+// iterations, wall time, and how far the failed ones ended: their share of failed checks), plus named counters from
+// the receiver and the code build times; printed to stderr when the process exits. Nothing else changes.
+struct LdpcStats {
+	struct Row { long calls = 0, ok = 0, it_ok = 0, it_fail = 0; double us_ok = 0, us_fail = 0; long fb[4] = {0, 0, 0, 0}; };
+	std::mutex mu;
+	std::map<int, Row> by_n;
+	std::map<std::string, double> ctr;
+	// the failed-check share at iterations 3, 5, 10, 20 of every decode still running there, in 20 bins, by outcome
+	static constexpr int kCk[4] = {3, 5, 10, 20};
+	long hist[2][4][20] = {};
+	static double *traj() { thread_local double t[4]; return t; }
+	static void traj_reset() { double *t = traj(); for (int i = 0; i < 4; i++) t[i] = -1; }
+	static bool on() { static const bool v = SIGNUM_KNOB("GQTOR_LDPC_STATS") != nullptr; return v; }
+	static LdpcStats &get() { static LdpcStats *s = new LdpcStats; static Dumper d; return *s; }
+	void dec(int n, bool ok, int iters, double us, double fshare)
+	{
+		std::lock_guard<std::mutex> lk(mu);
+		Row &r = by_n[n]; r.calls++;
+		const double *t = traj();
+		for (int i = 0; i < 4; i++) if (t[i] >= 0) hist[ok ? 1 : 0][i][std::min(19, int(t[i] * 20))]++;
+		if (ok) { r.ok++; r.it_ok += iters; r.us_ok += us; }
+		else { r.it_fail += iters; r.us_fail += us; r.fb[fshare < 0.02 ? 0 : fshare < 0.1 ? 1 : fshare < 0.3 ? 2 : 3]++; }
+	}
+	void add(const std::string &k, double v = 1) { std::lock_guard<std::mutex> lk(mu); ctr[k] += v; }
+	void dump()
+	{
+		std::lock_guard<std::mutex> lk(mu);
+		for (auto &e : by_n) {
+			const Row &r = e.second; const long f = r.calls - r.ok;
+			std::fprintf(stderr, "[ldpcstats] n %d calls %ld ok %ld it_ok %ld it_fail %ld ms_ok %.1f ms_fail %.1f fail_share<.02 %ld <.1 %ld <.3 %ld >=.3 %ld (fails %ld)\n",
+			             e.first, r.calls, r.ok, r.it_ok, r.it_fail, r.us_ok / 1000, r.us_fail / 1000, r.fb[0], r.fb[1], r.fb[2], r.fb[3], f);
+		}
+		for (int o = 0; o < 2; o++) for (int i = 0; i < 4; i++) {
+			std::fprintf(stderr, "[ldpcstats] traj %s it %d:", o ? "ok" : "fail", kCk[i]);
+			for (int b = 0; b < 20; b++) std::fprintf(stderr, " %ld", hist[o][i][b]);
+			std::fprintf(stderr, "\n");
+		}
+		for (auto &e : ctr) std::fprintf(stderr, "[ldpcstats] ctr %s %.1f\n", e.first.c_str(), e.second);
+	}
+	struct Dumper { ~Dumper() { if (on()) get().dump(); } };
+};
 
 struct Ldpc {
 	int n = 0, m = 0, k = 0;                    // codeword / parity / info bits (k = n - rank(H))
@@ -83,8 +130,49 @@ struct Ldpc {
 	}
 
 	// ---- systematic encoder via GF(2) Gauss-Jordan; handles rank deficiency (k = n - rank) ----
+	// GQTOR_FASTDSP (default on; =0 the byte-wise versions below): the encoder's Gauss-Jordan elimination and encode()'s
+	// parity sums on 64-bit words (longcw-cpu, 2026-12-22). The same pivots, rows and codewords, bit for bit (the
+	// elimination below is the same loop, with its quirk: it stops at the first dependent row); much faster, which
+	// matters for the K-times longer codes of GQTOR_LONGCW (a 4320-bit code's elimination took ~1 s a station).
+	static bool fast_enc() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_FASTDSP"); return !e || std::atoi(e) != 0; }(); return v; }
+	int W = 0;                                  // 64-bit words a row (fast encoder)
+	std::vector<uint64_t> redp;                 // red packed (rank x W)
+	void build_encoder_fast()
+	{
+		W = (n + 63) / 64;
+		std::vector<uint64_t> R(size_t(m) * size_t(W), 0), piv(size_t(W), 0);
+		for (int c = 0; c < m; c++) for (int v : chk[c]) R[size_t(c) * W + size_t(v >> 6)] |= uint64_t(1) << (v & 63);
+		pivot_col.clear();
+		int r = 0;
+		for (int c = 0; c < m; c++) {
+			uint64_t *rowr = &R[size_t(r) * W];
+			int pc = -1;
+			for (int w = 0; w < W; w++) { const uint64_t x = rowr[w] & ~piv[size_t(w)]; if (x) { pc = w * 64 + __builtin_ctzll(x); break; } }
+			if (pc < 0) continue;
+			piv[size_t(pc >> 6)] |= uint64_t(1) << (pc & 63); pivot_col.push_back(pc);
+			const size_t pw = size_t(pc >> 6); const uint64_t pb = uint64_t(1) << (pc & 63);
+			for (int rr = 0; rr < m; rr++) {
+				if (rr == r) continue;
+				uint64_t *row = &R[size_t(rr) * W];
+				if (row[pw] & pb) for (int w = 0; w < W; w++) row[w] ^= rowr[w];
+			}
+			r++;
+			if (r >= m) break;
+		}
+		const int rank = int(pivot_col.size());
+		m_rank = rank; k = n - rank;
+		R.resize(size_t(rank) * size_t(W));
+		red.assign(size_t(rank), std::vector<uint8_t>(size_t(n), 0));
+		for (int rr = 0; rr < rank; rr++) for (int col = 0; col < n; col++) red[size_t(rr)][size_t(col)] = uint8_t((R[size_t(rr) * W + size_t(col >> 6)] >> (col & 63)) & 1);
+		redp = std::move(R);
+		info_pos.clear();
+		for (int col = 0; col < n; col++) if (!((piv[size_t(col >> 6)] >> (col & 63)) & 1)) info_pos.push_back(col);
+		enc_ready = true;
+	}
 	void build_encoder()
 	{
+		if (fast_enc()) { build_encoder_fast(); return; }
+		redp.clear(); W = 0;
 		red.assign(m, std::vector<uint8_t>(n, 0));
 		for (int c = 0; c < m; c++) for (int v : chk[c]) red[c][v] = 1;
 		std::vector<char> is_pivot_col(n, 0);
@@ -119,6 +207,16 @@ struct Ldpc {
 	{
 		std::vector<uint8_t> c(n, 0);
 		for (int i = 0; i < k; i++) c[info_pos[size_t(i)]] = info[size_t(i)] & 1;
+		if (W > 0 && redp.size() == size_t(m_rank) * size_t(W)) {   // the fast encoder: parity = popcount(row & info bits)
+			std::vector<uint64_t> cp(size_t(W), 0);
+			for (int i = 0; i < k; i++) { const int col = info_pos[size_t(i)]; if (c[size_t(col)]) cp[size_t(col >> 6)] |= uint64_t(1) << (col & 63); }
+			for (int r = 0; r < m_rank; r++) {
+				const uint64_t *row = &redp[size_t(r) * W]; uint64_t acc = 0;
+				for (int w = 0; w < W; w++) acc ^= row[w] & cp[size_t(w)];
+				c[size_t(pivot_col[size_t(r)])] = uint8_t(__builtin_popcountll(acc) & 1);
+			}
+			return c;
+		}
 		for (int r = 0; r < m_rank; r++) {
 			uint8_t par = 0;
 			for (int col : info_pos) if (red[size_t(r)][col]) par ^= c[col];
@@ -165,6 +263,18 @@ struct Ldpc {
 	// post (optional): the a-posteriori totals of the last iteration (channel + every check), for iterative
 	// demapping (BICM-ID, gqtor_mfsk.hpp); nothing else changes when it is given.
 	DecRes decode(const std::vector<double> &llr, int max_iter = 50, double alpha = 0.75, std::vector<double> *post = nullptr) const
+	{
+		if (LdpcStats::on()) {
+			const auto t0 = std::chrono::steady_clock::now();
+			LdpcStats::traj_reset();
+			DecRes r = decode0(llr, max_iter, alpha, post);
+			const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+			LdpcStats::get().dec(n, r.ok, r.iters, us, r.ok ? 0.0 : double(failed_checks(r.hard)) / double(std::max(1, m)));
+			return r;
+		}
+		return decode0(llr, max_iter, alpha, post);
+	}
+	DecRes decode0(const std::vector<double> &llr, int max_iter, double alpha, std::vector<double> *post) const
 	{
 		if (ldpc_mode() == 1) return decode_spa(llr, ldpc_iters(max_iter), post);
 		max_iter = ldpc_iters(max_iter);
@@ -260,6 +370,10 @@ struct Ldpc {
 	// implementation is our own. Receiver only. GQTOR_LDPC_LAYER_A=<alpha>: its normalisation (default: the caller's).
 	static bool layered() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_LAYER"); return !e || std::atoi(e) != 0; }(); return v; }
 	static double layer_alpha(double dflt) { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_LAYER_A"); return e ? std::atof(e) : 0.0; }(); return v > 0 ? v : dflt; }
+	// (GQTOR_LDPC_ABORT, 2026-12-22, removed: a layered decode giving up when more than SHARE of its checks were still
+	// failed after IT iterations. In a link ~95 % of decodes are of no codeword at all, but code alone at the 90 % point
+	// they end at the same 0.1-0.45 share as a block that converges late: 5:0.25 lost 0.07 dB on SL5 with LONGCW, 5:0.2
+	// 0.14 dB. wip/snr-results/longcw-cpu-2026-12-22.md.)
 	DecRes decode_layered(const std::vector<double> &llr, int max_iter, double alpha) const
 	{
 		const size_t E = cvar.size();
@@ -292,6 +406,7 @@ struct Ldpc {
 				}
 			}
 			for (int v = 0; v < n; v++) hard[size_t(v)] = Q[size_t(v)] < 0 ? 1 : 0;
+			if (LdpcStats::on()) for (int ci = 0; ci < 4; ci++) if (it + 1 == LdpcStats::kCk[ci]) LdpcStats::traj()[ci] = double(failed_checks(hard)) / double(std::max(1, m));
 			if (syndrome_ok(hard)) { res.ok = true; break; }
 		}
 		res.hard = std::move(hard);

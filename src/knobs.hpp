@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 499 entries, sorted by name.
+// 506 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -151,6 +151,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_LDPC_IT", Type::Int, Cat::Tune, "0 (code default)", "override the LDPC iteration count (>0)"},
 	{"GQTOR_LDPC_LAYER", Type::Int, Cat::Tune, "1 (layered)", "1 = layered (row-by-row) min-sum schedule, the default since 2026-12-20: about half the iterations to converge; 0 = the flooding schedule (hiSL 2026-12-19)"},
 	{"GQTOR_LDPC_LAYER_A", Type::Double, Cat::Tune, "the caller's (0.75)", "[undecided] normalisation of the layered min-sum (GQTOR_LDPC_LAYER)"},
+	{"GQTOR_LDPC_STATS", Type::Flag, Cat::Debug, "off", "count LDPC decodes (calls, iterations, time, per code length) and code build times; printed to stderr at exit"},
 	{"GQTOR_LISTEN", Type::Flag, Cat::Test, "off", "link-less GQTor bring-up: listen only (schedules RX)"},
 	{"GQTOR_LISTENDBG", Type::Flag, Cat::Debug, "off", "log listen-window details ([gqtor] listendbg)"},
 	{"GQTOR_LISTEN_SLOW", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the listen window sized for the slowest agreed rung before the peer is heard (the guess before 2026-12-10)"},

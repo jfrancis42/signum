@@ -13,6 +13,8 @@
 // No OS calls (the core may run on a small controller).
 #pragma once
 #include "knobs.hpp"
+#include <chrono>
+#include <string>
 #include <cstdlib>
 #include <algorithm>
 #include <mutex>
@@ -289,6 +291,7 @@ public:
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		std::vector<double> llr; int used = -1;
 		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, kcw(*m), chase, want_llr ? &llr : nullptr, &used, gw, xr);
+		if (::gqtor::LdpcStats::on()) ::gqtor::LdpcStats::get().add("codec.decode id " + std::to_string(id) + (o.ok ? " ok" : " fail"));
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used, {}, 0.0, {}};
 	}
 
@@ -298,7 +301,10 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m || is_fsk(*m)) return -1;
 		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP); p.cp = cp_of(pilotP);
-		return p.pilot_rho(shared_code(*m).n, m->bits, m->cws, y, ny);
+		// kcw, not m->cws (longcw-cpu, 2026-12-22): with GQTOR_LONGCW the code is already K times as long, and K x K
+		// times the bits made the block look longer than the window, so the gate read -1 and let every candidate rung
+		// through to a full decode (the sender tried 7-12x as many data rungs on the peer's ACKs; +2.4x LDPC bits).
+		return p.pilot_rho(shared_code(*m).n, m->bits, kcw(*m), y, ny);
 	}
 
 	const ModeDef *mode_of(int id) const { return mode(id); }
@@ -323,6 +329,7 @@ private:
 		}
 		::gqtor::Ldpc c;
 		DesignedCode dz;
+		const auto tb0 = std::chrono::steady_clock::now();
 		if (m.code == 't') {                    // M-FSK: rate 1/3, n = 540 (S/N idea 6's short code, unrepeated)
 			::gqtor::construct_peg(c, 540, 360, ::gqtor::DegSpec{{2, 270}, {3, 216}, {6, 27}, {20, 27}}, 7);
 		} else if (m.code == 'h') {             // M-FSK MF2-MF4: rate 1/2, n = 1008 (the code the single-block sweep measured)
@@ -362,6 +369,9 @@ private:
 			if (n < dc * 8) n = dc * 8;
 			c.construct_regular(n, dv, dc, 1);
 		}
+		if (::gqtor::LdpcStats::on())
+			::gqtor::LdpcStats::get().add("build ms id " + std::to_string(m.id) + " n " + std::to_string(c.n),
+			                              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tb0).count());
 		std::lock_guard<std::mutex> lk(*mu);
 		return codes->emplace(m.id, std::move(c)).first->second;   // already there: the other thread's copy
 	}

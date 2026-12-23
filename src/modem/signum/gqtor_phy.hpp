@@ -727,11 +727,13 @@ struct Phy {
 	RxOut decode(const Ldpc &code, const Qam &q, const std::vector<float> &y, bool cw_cancel = true, double blank_sigma = 0, int K = 1,
 	             const std::vector<const std::vector<double> *> *chase = nullptr, std::vector<double> *llr_out = nullptr,
 	             int *chase_used = nullptr, const float *gw = nullptr, const float *xr = nullptr) const {
+		if (LdpcStats::on()) LdpcStats::get().add("phy.decode");
 		RxOut o = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out, chase_used, gw, xr, xr, 0);
 		// GQTOR_DDIMP (static-x, 2026-12-16): a block that failed but came near is decoded again with the static found
 		// against its own decisions (decode1, the end): the samples weighted by how free of static they are, each row
 		// solved by weighted least squares. Each round may find the static again from the newer decisions.
 		for (int round = 1; !o.ok && !o.dd_w.empty() && xr && round <= ddimp_rounds(); round++) {
+			if (LdpcStats::on()) LdpcStats::get().add("phy.ddimp_round");
 			std::vector<float> g = std::move(o.dd_w), yd(y.size());
 			for (size_t i = 0; i < y.size(); i++) yd[i] = xr[i] * g[i];
 			std::vector<double> l2; int cu = -1;
@@ -742,6 +744,7 @@ struct Phy {
 			o.dd_w = std::move(o2.dd_w);
 		}
 		if (!o.ok && o.lsq_rows > 0) {
+			if (LdpcStats::on()) LdpcStats::get().add("phy.lsq_redo");
 			std::vector<double> l2; int cu = -1;
 			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, nullptr, nullptr, nullptr, 0);
 			if (o2.ok) { if (llr_out) *llr_out = std::move(l2); if (chase_used) *chase_used = cu; return o2; }
@@ -1105,6 +1108,7 @@ struct Phy {
 		std::vector<uint8_t> dd_hard; double dd_share = 1e9;
 		auto decode_all = [&](const std::vector<double> &llr) {
 			Multi M; M.hard.assign(size_t(ncoded), 0);
+			if (LdpcStats::on()) LdpcStats::get().add("decode_all");
 			for (int m = 0; m < K; m++) {
 				std::vector<double> l1(size_t(code.n));
 				for (int i = 0; i < code.n; i++) l1[size_t(i)] = llr[slot(i, m, K)];
@@ -1269,6 +1273,7 @@ struct Phy {
 			static const double ce_ir = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_IR"); return e ? std::atof(e) : 2.0; }();
 			if (!r.ok && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
 		} else { l0 = run(hinterp); r = decode_all(l0); }       // interp if enabled (fading + clean)
+		if (LdpcStats::on()) LdpcStats::get().add(std::string("phy.first ") + (r.ok ? "ok" : came_near(r) ? "near" : "far"));
 		if (hinterp && !r.ok && !(G && G->h) && !(ce_tried && (ce_noavg == 1 || (ce_noavg == 2 && !came_near(r)) || (ce_noavg == 3 && !ce_near)))) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average
 		if (dd_on && !r.ok) {                                   // GQTOR_DDROW: the corrected rows did not decode: as before
 			z = z_nodd;

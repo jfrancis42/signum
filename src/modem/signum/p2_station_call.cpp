@@ -697,9 +697,67 @@ bool P2Station::p1_setup_scan(int64_t exp, int baud, int nb, int nd, int64_t &t_
 	return false;
 }
 
+bool P2Station::p1_setup_marq(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out)
+{
+	if (nb <= 0 || nb > 192 || nd < 0 || nd > 20) return false;
+	const int64_t t0 = exp - samples(0.012), t1 = exp + samples(0.012);
+	const int npos = int((t1 - t0) / 2) + 1;
+	if (p1su_mq_n_ == 0 || p1su_mq_nb_ != nb || p1su_mq_.size() != size_t(npos) * size_t(nb)) { p1su_mq_.assign(size_t(npos) * size_t(nb), 0.0f); p1su_mq_n_ = 0; p1su_mq_nb_ = nb; }
+	const int parts = std::max(1, std::min(par::ways(), npos));
+	std::vector<int> hit(static_cast<size_t>(parts), -1);
+	std::vector<std::array<uint8_t, 24>> hb(static_cast<size_t>(parts));
+	const bool first = p1su_mq_n_ == 0;
+	par::parallel_for(parts, [&](int w) {
+		std::vector<double> s(static_cast<size_t>(nb)), a(static_cast<size_t>(nb));
+		for (int i = npos * w / parts; i < npos * (w + 1) / parts; i++) {
+			const double t = double(t0 + 2 * int64_t(i));
+			for (int k = 0; k < nb; k++) { s[size_t(k)] = bit_soft(t + k * cfg_.fs / baud, baud); a[size_t(k)] = std::fabs(s[size_t(k)]); }
+			std::nth_element(a.begin(), a.begin() + nb / 2, a.end());
+			const double med = a[size_t(nb / 2)];
+			if (!(med > 0)) continue;
+			float *acc = &p1su_mq_[size_t(i) * size_t(nb)];
+			double corr = 0;
+			for (int k = 0; k < nb; k++) { s[size_t(k)] = std::max(-3.0, std::min(3.0, s[size_t(k)] / med)); corr += s[size_t(k)] * acc[k]; }
+			const double sg = corr < 0 ? -1.0 : 1.0;
+			for (int k = 0; k < nb; k++) acc[k] += float(sg * s[size_t(k)]);
+			if (first || hit[size_t(w)] >= 0) continue;     // one copy: the scan has looked at it
+			for (int inv = 0; inv < 2; inv++) {
+				uint8_t by[24] = {};
+				for (int k = 0; k < nb; k++) if ((acc[k] > 0) != (inv != 0)) by[k / 8] |= uint8_t(1u << (k % 8));
+				const uint16_t crc = uint16_t(by[2 + nd] | by[3 + nd] << 8);
+				if (crc16_ccitt_reflected(by + 1, size_t(nd + 1)) != crc) continue;
+				if (p1_slow_ && by[0] != 0x55 && by[0] != 0xAA) continue;
+				hit[size_t(w)] = i; std::memcpy(hb[size_t(w)].data(), by, 24);
+				break;
+			}
+		}
+	});
+	p1su_mq_n_++;
+	for (int w = 0; w < parts; w++)
+		if (hit[size_t(w)] >= 0) { t_out = t0 + 2 * int64_t(hit[size_t(w)]); std::memcpy(bytes_out, hb[size_t(w)].data(), 24); return true; }
+	return false;
+}
+
+bool P2Station::p1_call_in_slot(int64_t exp) const
+{
+	uint8_t want[8];
+	std::memset(want, 0x0f, 8);
+	std::memcpy(want, cfg_.mycall.data(), std::min<size_t>(8, cfg_.mycall.size()));
+	for (int64_t t = exp - samples(0.012); t <= exp + samples(0.012); t += 4)
+		for (int inv = 0; inv < 2; inv++) {
+			uint8_t bits[72], by[9];
+			bits_at(double(t), 100, 72, inv, bits);
+			pack(bits, 72, by);
+			if (by[0] != 0x55) continue;
+			if (!std::memcmp(by + 1, want, 8) || (by[1] == uint8_t(~want[0]) && !std::memcmp(by + 2, want + 1, 7))) return true;
+		}
+	return false;
+}
+
 void P2Station::on_p1_packet(int64_t exp)
 {
 	if (state_ != ST_SETUP_S) return;
+	if (misses_ == 0) { p1su_mq_.clear(); p1su_mq_n_ = 0; }   // fix 298: a new set-up, nothing stored
 	uint8_t bytes[24];
 	// fix 180: after our CS4 call answer the set-up packet comes at 100 Bd (8 data bytes)
 	const int baud = p1_slow_ ? 100 : 200, nb = p1_slow_ ? 96 : 192, nd = p1_slow_ ? 8 : 20;
@@ -707,7 +765,30 @@ void P2Station::on_p1_packet(int64_t exp)
 	// Fix 227b test hook: P1_TEST_SETUP_MISS=N takes the first N set-up packets as not read.
 	static int test_miss = SIGNUM_KNOB("P1_TEST_SETUP_MISS") ? std::atoi(SIGNUM_KNOB("P1_TEST_SETUP_MISS")) : 0;
 	const bool test_skip = test_miss > 0 && (test_miss--, log("test: set-up packet taken as not read"), true);
-	if (!test_skip && p1_setup_scan(exp, baud, nb, nd, t, bytes)) {
+	bool got = !test_skip && p1_setup_scan(exp, baud, nb, nd, t, bytes);
+	if (!got && p1_su_marq() && p1_setup_marq(exp, baud, nb, nd, t, bytes)) {   // fix 298 (P1_SU_MARQ)
+		if (p1su_mq_n_ >= 2) { got = true; log("set-up packet read from " + std::to_string(p1su_mq_n_) + " copies (memory ARQ, fix 298)"); }
+	}
+	// Fix 302 (2026-12-23, receive only; default on since the A/B of 2026-12-23, P1_SU_SANITY=0: off): a "set-up packet" read in a slot
+	// that holds our call (the caller missed our answer and calls again), or whose caller field is no call
+	// sign, is a CRC that passed by chance. Simulator, det links: polar flutter seed 101 at 16, 20 and 25 dB
+	// (and one more link with fix 299's longer looks): read with the P1-only flag and a caller of binary
+	// bytes, so we set up a P1 link while the caller, still calling, later read our P1 answer: P1 at 100 Bd
+	// instead of P3, throughput about a tenth.
+	static const bool su_sanity = !SIGNUM_KNOB("P1_SU_SANITY") || std::atoi(SIGNUM_KNOB("P1_SU_SANITY")) != 0;
+	if (got && su_sanity) {
+		const std::string body = text::decode((bytes[1 + nd] >> 2) & 3, bytes + 1, nd);
+		std::string who = body.substr(0, body.find('\r'));
+		if (!who.empty() && std::isdigit(uint8_t(who[0]))) who.erase(0, 1);
+		bool callsign = who.size() >= 3 && who.size() <= 16;   // (VE3/DL1ABC/P: 12)
+		for (char ch : who) if (!(std::isalnum(uint8_t(ch)) || ch == '/' || ch == '-')) callsign = false;
+		const bool call_here = p1_call_in_slot(exp);
+		if (call_here || !callsign) {
+			log(std::string("set-up packet not taken: ") + (call_here ? "the slot holds our call" : "its caller is no call sign") + " (fix 302)");
+			got = false;
+		}
+	}
+	if (got) {
 		bytes[21] = bytes[1 + nd];
 		fsk_afc_add(t + samples(0.01), t + nb * int64_t(cfg_.fs / baud) - samples(0.01), "set-up packet");
 		// fix 180: after our CS4 the reference unit as caller takes our P2 accept (P2
@@ -778,7 +859,24 @@ void P2Station::on_p1_packet(int64_t exp)
 		log("P2 link set up with " + remote_);
 		return;
 	}
-	if (++misses_ > 3) { disconnect("no set-up packet"); return; }
+	// Fix 299 (2026-12-23, receive only; default on since the A/B of 2026-12-23, P1_SU_LATE=0: off). (a) Our call answer lost: the
+	// caller calls again, in the slot its set-up packet would have used. We counted that as a miss and
+	// the caller, reading our next "ask again" (the same CS1/CS4 as the answer) as the answer, started its
+	// set-up packets two or three looks late, after which we dropped: a call in a set-up look now restarts
+	// the looks (the same control signal goes out as before). (b) After the three requests, up to
+	// P1_SU_LATE_LOOKS (8) more looks without sending anything: the caller repeats its set-up packet for
+	// ~90 s, while we, back to listening for calls, could no longer hear it (it names no callee).
+	// Simulator, det links: 5 of 32 noisy_urban and 4 of 32 NVIS links at 20-30 dB never connected so.
+	static const bool su_late = !SIGNUM_KNOB("P1_SU_LATE") || std::atoi(SIGNUM_KNOB("P1_SU_LATE")) != 0;
+	static const int su_late_looks = SIGNUM_KNOB("P1_SU_LATE_LOOKS") ? std::max(0, std::atoi(SIGNUM_KNOB("P1_SU_LATE_LOOKS"))) : 8;
+	if (su_late && p1_call_in_slot(exp)) {
+		log("set-up look: the caller is calling again (our answer lost): looks restart (fix 299)");
+		misses_ = 0; p1su_mq_.clear(); p1su_mq_n_ = 0;
+	} else if (su_late && misses_ >= 3 && misses_ < 3 + su_late_looks) {
+		if (++misses_ == 4) log("no set-up packet after three requests: looking on without asking (fix 299)");
+		schedule(exp + samples(cyc_s()) + samples(0.96 + 0.012), EV_P1_PKT, exp + samples(cyc_s()));
+		return;
+	} else if (++misses_ > (su_late ? 3 + su_late_looks : 3)) { disconnect("no set-up packet"); return; }
 	// ask again: after our CS4 call answer the request is CS4 (the reference unit's own, bb-clean P1-16), else CS1.
 	// Fix 227b: in the reply slot of the packet we missed (its first bit + kP1Reply, as our call answer
 	// and the P1 station's replies). It was queued 0.25 s earlier, before this decision (made at
@@ -829,7 +927,12 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 	// A/B (16 seeds x -100/0/+100 Hz, polar flutter 25 dB): mean connect 33.2 -> 21.8 s, faster on 34/48;
 	// NVIS 25 17.5 -> 6.3 s, noisy urban 25 32.1 -> 21.2 s; clean 14 unchanged (8 seeds each).
 	static const int su_weak = SIGNUM_KNOB("P1_SU_WEAK") ? std::max(1, std::atoi(SIGNUM_KNOB("P1_SU_WEAK"))) : 3;
-	double sc = late_hit ? 1.0 : find_p1_code(ref + samples(0.90), ref + samples(1.35), want, code, at, which == 1 ? su_weak : 1);
+	// P1_CALL_WEAK=N (2026-12-23, test switch, receive only): the call's answer (which 0) on the nominal tones may
+	// have up to N faded bits too (a whole reply read >= 0.95, the tone-SNR rule as before; the offset grid below
+	// keeps 1). Polar flutter, seed 101 (simulator, det links): 23 answers in a row unread at 16, 20 and 25 dB alike
+	// (the fading, not the noise), the callee then took the caller for P1-only and the link ran at P1.
+	static const int call_weak = SIGNUM_KNOB("P1_CALL_WEAK") ? std::max(1, std::atoi(SIGNUM_KNOB("P1_CALL_WEAK"))) : 1;
+	double sc = late_hit ? 1.0 : find_p1_code(ref + samples(0.90), ref + samples(1.35), want, code, at, which == 1 ? su_weak : call_weak);
 	// Fix 185: no answer read on the nominal tones while calling: the offset grid (as acquire_call).
 	if (!late_hit && which == 0 && sc < 0.95 && fsk_afc_w_ == 0 && p1_df_ == 0) {
 		const double mx = p1_acq_max_hz();
@@ -883,6 +986,20 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 		if (std::fabs(dms) > 12.0) {
 			log("p1 reply " + std::to_string(code) + " score " + std::to_string(sc) + " " + std::to_string(int(std::lround(dms))) +
 			    " ms from this callee's clear answers: not taken (fix 283)");
+			code = 0;
+		}
+	}
+	// Fix 300 (2026-12-23, receive only; P1_SU_TRACK_MS=N, default 20 since the A/B of 2026-12-23, 0 = off): in the set-up phase
+	// (which 1) a reply N ms or more from this callee's clear answers is not taken whatever its score.
+	// Fix 287 lets a set-up answer have 3 faded bits, so a control signal read about 5 bits early (its
+	// last 7 bits, then 3-5 near-silent ones whose signs happen to fit) can score 1.00: NVIS 20 and 25 dB,
+	// one seed (simulator, det links): our "ask again" CS4 read as a P3-accept 47 ms before the track, the
+	// caller started P3 alone and the link was dead. Real answers lie within ~6 ms of the track (fix 283).
+	static const double su_trk_ms = SIGNUM_KNOB("P1_SU_TRACK_MS") ? std::atof(SIGNUM_KNOB("P1_SU_TRACK_MS")) : 20.0;
+	if (code && which == 1 && su_trk_ms > 0 && !late_hit && p1_trk_n_ >= 1) {
+		const double dms = 1000.0 * (double(at - ref) - p1_trk_sum_ / p1_trk_n_) / cfg_.fs;
+		if (std::fabs(dms) >= su_trk_ms) {
+			log("p1 reply " + std::to_string(code) + " score " + std::to_string(sc) + " " + std::to_string(int(std::lround(dms))) + " ms from this callee's clear answers: not taken in the set-up (fix 300)");
 			code = 0;
 		}
 	}

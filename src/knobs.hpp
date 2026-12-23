@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 508 entries, sorted by name.
+// 524 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -289,6 +289,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P1_BK_REPLY_S", Type::Double, Cat::Tune, "1.003 s", "P1 slave: seconds from the master break-in to our control signal (fix 211)"},
 	{"P1_CALL_BAD200", Type::Flag, Cat::Test, "normal 200 Bd call part", "Test: send a call whose 200 Bd part grades badly (callee answers CS4)"},
 	{"P1_CALL_DUMP", Type::Flag, Cat::Debug, "no dump", "Debug: log the bytes of each received P1 call frame"},
+	{"P1_CALL_WEAK", Type::Int, Cat::Tune, "1", "[undecided] P1 call: faded bits allowed in the callee's answer to our call (whole reply >= 0.95; A/B 2026-12-23)"},
 	{"P1_CALL_FLIP200", Type::String, Cat::Test, "no flips", "Test: flip bits \"i,j,...\" (0=LSB of byte 0) of our call's 200 Bd part"},
 	{"P1_CALL_SPAN_MIN", Type::Int, Cat::Tune, "30 samples", "Min 100 Bd call span (samples) below which the callee answers CS4 (fix 227; 0 = off)"},
 	{"P1_CLIP", Type::Double, Cat::Tune, "impulse clip at 3x running level", "P1 receive impulse clipper factor (x running mean |x|); 0 turns it off (default 3)"},
@@ -303,6 +304,11 @@ inline constexpr Knob kKnobs[] = {
 	{"P1_SETUP_BAD200", Type::Flag, Cat::Test, "normal set-up packet", "Test: send the 200 Bd P1 set-up packet with a bad CRC"},
 	{"P1_SETUP_TEXT_RAW", Type::Flag, Cat::Test, "set-up first text through rx stream", "Test: deliver the P1 set-up packet's first text raw (no escape/RLE undo)"},
 	{"P1_SLAVE_ADVANCE_MS", Type::Double, Cat::Tune, "2 ms", "P1 slave: replies leave this many ms early (fix 195, default 2)"},
+	{"P1_SU_LATE", Type::Flag, Cat::Tune, "on", "P1 callee: a repeated call restarts the set-up looks; more silent looks after the 3 requests (fix 299; =0 turns off)"},
+	{"P1_SU_LATE_LOOKS", Type::Int, Cat::Tune, "8", "P1 callee: silent set-up looks after the 3 requests with P1_SU_LATE (fix 299)"},
+	{"P1_SU_MARQ", Type::Flag, Cat::Tune, "on", "P1 callee: memory ARQ on the repeated set-up packet (fix 298; =0 turns off)"},
+	{"P1_SU_SANITY", Type::Flag, Cat::Tune, "on", "P1 callee: a set-up packet in a slot holding our call, or with no call sign as caller, is not taken (fix 302; =0 turns off)"},
+	{"P1_SU_TRACK_MS", Type::Double, Cat::Tune, "20", "P1 caller: a set-up answer this many ms off the callee's clear answers is not taken (fix 300; 0 = off)"},
 	{"P1_SU_WEAK", Type::Int, Cat::Tune, "3 faded bits allowed in set-up answers", "Faded bits allowed in a set-up phase P1 answer (fix 287; 1 = old rule)"},
 	{"P1_TEST_BK_NOHEAD", Type::Int, Cat::Test, "0", "test: blank the CS3 head of our first N break-ins"},
 	{"P1_TEST_BK_SPOIL", Type::Int, Cat::Test, "0", "test: spoil the CRC of our first N 200 Bd break-ins"},
@@ -423,6 +429,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_BK_SHIFT_OLD", Type::Flag, Cat::Test, "later break-ins keep the decoded receive shift (fix 265)", "Test: every break-in re-imposes its measured receive shift (pre fix 265)"},
 	{"P3_BK_SPOIL", Type::Int, Cat::Test, "nothing", "Test: spoil the data of our first N changeover break-ins"},
 	{"P3_BLANK", Type::String, Cat::Tune, "off", "P3 receive impulse blanking: 0 off, 1 always, auto when crashes are seen"},
+	{"P3_CNT_CHECK", Type::Flag, Cat::Tune, "on", "P3 receiver: a packet whose counter is neither the last nor the next is a false decode (fix 301; =0 turns off)"},
 	{"P3_CS_SLACK_OLD", Type::Flag, Cat::Test, "fix 265: carrier re-alignment in P3 too", "Old (fix 265 off): control-signal carrier re-alignment in P2 only"},
 	{"P3_DATA_S", Type::Int, Cat::Test, "0", "Experiment hook: answer the first N new P3 packets with S"},
 	{"P3_DATA_SCALE", Type::Double, Cat::Tune, "x1", "Our P3 data transmit level times this factor (default 1)"},
@@ -434,6 +441,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_LATE_SL1_OLD", Type::Flag, Cat::Test, "fix 242 on", "Old (fix 242 off): a late main decode discards a ready SL1 try"},
 	{"P3_LATE_WHOLE", Type::Flag, Cat::Test, "whole only to a Signum peer", "Test: late short PSK bursts sent whole to any peer, not only to a Signum"},
 	{"P3_LOG_DATA", Type::Flag, Cat::Debug, "no log", "Debug: log the data of every decoded P3 packet"},
+	{"P3_LONG_CS_PRED", Type::Flag, Cat::Tune, "on", "P3 sender: the long-cycle answers read at the tracked timing with the soft reading too (fix 296, A/B 2026-12-23; =0 turns off)"},
 	{"P3_LONG_FULL", Type::Flag, Cat::Tune, "off (owner rule: reference unit behaviour)", "[undecided] P3 receiver: a full packet (no fill) also asks for long packets (beyond the firmware)"},
 	{"P3_LONG_MAX_DF", Type::Double, Cat::Tune, "20 Hz", "P3: largest frequency offset (Hz) at which we ask for long packets (20)"},
 	{"P3_LONG_MAX_DF_TX", Type::Double, Cat::Tune, "kP3LongMaxDfTx (5 Hz, fix 217b)", "P3: largest offset (Hz) the peer hears us at for raising the long-packet \"much to send\" flag"},
@@ -450,6 +458,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_MORE_HOLD", Type::Flag, Cat::Tune, "no hold of the more flag", "[undecided] P3 experiment: hold the more flag down unless the last packet went full (unmeasured)"},
 	{"P3_MQ_CAP", Type::Double, Cat::Tune, "off", "P3 memory ARQ: cap each copy at C x its median magnitude (static crashes; 0 = off)"},
 	{"P3_MQ_CLEAR_ON_T", Type::Flag, Cat::Tune, "memory ARQ cleared on a level change only", "[undecided] Memory ARQ: also clear P3 copies in our T state (old rule; R3 candidate)"},
+	{"P3_MQ_MAX", Type::Int, Cat::Tune, "2", "[undecided] P3 memory ARQ (short packets): stored copies (with the newest: n + 1; A/B 2026-12-23)"},
 	{"P3_NOTCH", Type::String, Cat::Tune, "off", "P3 receive CW notch: 0 off, 1 always, auto when the tone is also in the gap"},
 	{"P3_NO_LONG", Type::Flag, Cat::Tune, "long packets possible", "[undecided] Turns off P3 long packets (ablation; R5b under evaluation)"},
 	{"P3_NO_MARQ", Type::Flag, Cat::Tune, "P3 memory ARQ on", "[undecided] Turns off P3 memory ARQ (ablation)"},
@@ -460,6 +469,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_PREMOD_CHECK", Type::Flag, Cat::Test, "off", "Test (simulation): compare premodulation guesses with what is sent, make nothing ahead"},
 	{"P3_PROF", Type::Flag, Cat::Debug, "no output", "Debug: P3 decode and early-sync timings to stderr"},
 	{"P3_PSK_GAIN_DB", Type::Double, Cat::Tune, "+3 dB", "P3 two-carrier PSK bursts level over kP3CsGain, dB (default +3)"},
+	{"P3_REPACK_DEDUP", Type::Flag, Cat::Tune, "on", "P3 receiver: drop text already delivered when the sender re-sends a packet's start at a lower level (fix 297, as P2 fix 172; =0 turns off)"},
 	{"P3_REPLAY", Type::String, Cat::Test, "nothing", "Test: replace each P3 packet by a recording (FILE.raw:SAMPLE, s16 9600 Hz)"},
 	{"P3_REPLAY_B1", Type::String, Cat::Test, "nothing", "Test: send a recorded B1 (FILE.raw:SLOT, s16 9600 Hz) instead of ours"},
 	{"P3_RXSHIFT_261", Type::Flag, Cat::Test, "fix 263 trial", "Test: frequency re-acquire as fix 261 (applied at once)"},
@@ -469,7 +479,9 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_SHIFT_CACHE_OLD", Type::Flag, Cat::Test, "cached incremental audio shift", "Old (equivalence test): P3 audio shift recomputed in full, no cache"},
 	{"P3_SL5_HARD", Type::Flag, Cat::Tune, "soft-decision SL5", "[undecided] Ablation: P3 SL5 hard-decision decoding (measures the soft-decision gain)"},
 	{"P3_SL6_HARD", Type::Flag, Cat::Tune, "soft-decision SL6", "[undecided] Ablation: P3 SL6 hard-decision decoding (measures the soft-decision gain)"},
+	{"P3_SQUAL_SCALE", Type::Double, Cat::Tune, "1", "[undecided] P3 receiver: the S (speed-up) quality limits (fix 229) times this (above 1: asks S on a noisier packet; A/B 2026-12-23)"},
 	{"P3_SU_DIAG", Type::Flag, Cat::Debug, "no output", "Debug: each P3 level decode sync timing and score to stderr"},
+	{"P3_SU_MARQ", Type::Flag, Cat::Tune, "on", "P3 set-up (caller): memory ARQ over the callee's repeated greeting (fix 295, A/B 2026-12-23; =0 turns off)"},
 	{"P3_SU_REALIGN", Type::Flag, Cat::Tune, "B1 realigned timings also scored (fix 286b)", "[undecided] P3 set-up: also score realigned carrier timings for the B1 match (fix 286b); 0 = off"},
 	{"P3_SU_WIDE_ALL", Type::Flag, Cat::Tune, "every other look wide (fix 286c)", "[undecided] P3 set-up: every failed look widened, not every other one (fix 286c comparison)"},
 	{"P3_SYNC_GROUPS", Type::Int, Cat::Tune, "decode workers - 1", "P3 early timing searches split into n groups (default: decode workers - 1)"},

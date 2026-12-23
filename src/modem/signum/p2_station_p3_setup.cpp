@@ -682,6 +682,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			p3_rx_level_ = letter_level(level_letter(cfg_.p3_level));
 			send_cs(level_letter(cfg_.p3_level), reply_at(int64_t(st), false));
 			su_fail_ = 0; su_letter_ = level_letter(cfg_.p3_level);
+			mq3_clear(); p3_su_mq_cnt_ = p3_su_marq() ? 3 : -1;   // fix 295: the greeting's copies (counter 3)
 			schedule(int64_t(st) + cyc + samples(kP3Launch), EV_P3_LAUNCH, int64_t(st) + cyc, 2000);
 			schedule(int64_t(st) + cyc + samples(p3_su_look()), EV_P3, int64_t(st) + cyc, 1);
 		} else if (const int cs = find_psk_cs(ref + samples(kP3CalleeReply), st);
@@ -741,9 +742,12 @@ void P2Station::on_p3(int64_t ref, int step)
 		// Both ends step down unheard during set-up, by different rules, and could settle one level apart for good
 		// (simulator, polar flutter 25 dB: A at SL1 and B at SL2, or A at SL2 and B at SL1 after B took A's
 		// fall-back P as its B1 answer). Receive-only: what we send is unchanged.
+		p3::RxPacket su_mq_src;                          // fix 295: this cycle's failed copy (products) at the combined level
+		if (!r.ok && p3_rx_level_ >= 2) su_mq_src = r;
 		if (!r.ok) {
 			if (p3_rx_level_ == 1) {
 				const p3::RxPacket r2 = find_p3(ref, 2.0);
+				if (!r2.ok) su_mq_src = r2;
 				if (r2.ok) {   // hscore carries the level it decoded at (SL5 was tried too, as before)
 					r = r2; p3_rx_level_ = (r2.hscore >= 2 && r2.hscore <= 6) ? int(r2.hscore) : 2;
 					log("P3: set-up: the packet came at SL" + std::to_string(p3_rx_level_) + ", not SL1: now expecting it (fix 280)");
@@ -765,6 +769,8 @@ void P2Station::on_p3(int64_t ref, int step)
 			    " we expected (our step-down not taken): now expecting it (fix 287)");
 			p3_rx_level_ = int(r.hscore);
 		}
+		if (r.ok && r.marq) log("P3: set-up: memory ARQ: the greeting decoded at SL" + std::to_string(int(r.hscore)) + " from " + std::to_string(r.marq) + " copies (fix 295)");
+		if (r.ok) { mq3_clear(); p3_su_mq_cnt_ = -1; }
 		if (r.ok) {
 			misses_ = 0;
 			deliver(r.r.info, p3::level_data_bytes(p3_rx_level_), r.r.info[p3::kDataBytes]);
@@ -796,6 +802,11 @@ void P2Station::on_p3(int64_t ref, int step)
 			// sent T for ever and kept expecting SL5 while the callee stepped
 			// down (emulator, noise 3000 from the start: 45 T, link lost).
 			++su_fail_;
+			const int su_mq_lv = p3_su_mq_level();
+			if (p3_su_mq_cnt_ >= 0 && su_mq_src.mq_level && su_mq_src.mq_level == su_mq_lv) {   // fix 295
+				mq3_.push_back({su_mq_src.mq_level, su_mq_src.mq_d0, su_mq_src.mq_d1});
+				if (mq3_.size() > mq3_max()) mq3_.erase(mq3_.begin());
+			}
 			if (su_fail_ == 2 && p3_rx_level_ > 1) {
 				p3_rx_level_ = p3_rx_level_ == 5 ? 4 : p3_rx_level_ == 3 ? 2 : p3_rx_level_ - 1;
 				su_letter_ = p2arq::CS_P;
@@ -805,6 +816,7 @@ void P2Station::on_p3(int64_t ref, int step)
 				su_letter_ = p2arq::CS_T;
 				log("P3: set-up: still no packet, T, now expecting level " + std::to_string(p3_rx_level_));
 			}
+			if (p3_su_mq_level() != su_mq_lv) mq3_clear();     // fix 295: a new level, a new greeting
 			send_cs(su_letter_, reply_at(ref, false));          // the same CS = send it again
 			schedule(ref + cyc + samples(kP3Launch), EV_P3_LAUNCH, ref + cyc, p3_su_search_us(su_fail_));   // fix 286
 			schedule(ref + cyc + samples(p3_su_look()), EV_P3, ref + cyc, 1);

@@ -1753,6 +1753,19 @@ private:
 	// It runs inside the one sample that answers the set-up (and as callee of a P1-only
 	// caller, hands the link over): one by one it was ~8.5 ms of a 35-41 ms tick on the x86 build machine.
 	bool p1_setup_scan(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out) const;
+	// Fix 298 (2026-12-23, receive only): memory ARQ on the P1 set-up packet. The caller repeats the
+	// same packet each cycle (each copy's shift inverted against the one before) until we answer; we
+	// asked again 3 times and then dropped, while the caller went on calling into a callee that no
+	// longer listened ("no answer to set-up" after ~90 s). Simulator, det links: 5 of 32 noisy_urban links
+	// at 20-30 dB dead this way, each copy hit by a crash. Each copy's bit values (scaled by their median,
+	// clipped at +-3: one crash cannot outweigh the other copies) are kept per position and summed
+	// with the copies before (the sign from their correlation); the sum is checked as a copy is
+	// (both polarities, the CRC). Default on since the A/B of 2026-12-23 (P1_SU_MARQ=0: off).
+	static bool p1_su_marq() { static const bool v = [] { const char *e = SIGNUM_KNOB("P1_SU_MARQ"); return !e || std::atoi(e) != 0; }(); return v; }
+	std::vector<float> p1su_mq_;
+	int p1su_mq_n_ = 0, p1su_mq_nb_ = 0;
+	bool p1_setup_marq(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out);
+	bool p1_call_in_slot(int64_t exp) const;   // fix 299: our call (100 Bd part) begins in this slot
 	// Callee: the caller's P1 set-up packet should have started near `exp`.
 	void on_p1_packet(int64_t exp);
 
@@ -2836,6 +2849,18 @@ private:
 	struct MqCopy { int level; std::vector<std::complex<double>> d0, d1; };
 	std::vector<MqCopy> mq3_;
 	static constexpr size_t kMq3Max = 2;            // stored copies (with the newest: 3)
+	// P3_MQ_MAX=N (2026-12-23, receive only, test switch): N stored copies instead of kMq3Max.
+	static size_t mq3_max() { static const size_t v = [] { const char *e = SIGNUM_KNOB("P3_MQ_MAX"); const int n = e ? std::atoi(e) : 0; return n > 0 ? size_t(n) : kMq3Max; }(); return v; }
+	// Fix 295 (2026-12-23, receive only): memory ARQ over the callee's repeated first P3 packet (its
+	// greeting) while we, the caller, wait for it in set-up. The callee repeats the same greeting at a level
+	// until our letter moves it, for a minute and more on a weak channel, but no copy was kept: at 0 dB
+	// (simulator, clean channel) 7 of 8 links connected in P1 and never left set-up, the callee's SL2
+	// greetings failing one by one. The greeting is counter 3 (status 0x23/0x63); while waiting at SL1 the
+	// SL2 decode (fix 280) is the one combined, as the callee does not go below SL2 after our T.
+	// default on since the A/B of 2026-12-23 (P3_SU_MARQ=0: off).
+	static bool p3_su_marq() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_SU_MARQ"); return !e || std::atoi(e) != 0; }(); return v; }
+	int p3_su_mq_cnt_ = -1;                         // >= 0: the counter set-up copies are combined for (fix 295)
+	int p3_su_mq_level() const { return p3_rx_level_ == 1 ? 2 : p3_rx_level_; }
 	void mq3_clear() { mq3_.clear(); }
 	void launch_p3(int64_t slot, double search_ms);
 	// Does the 2-carrier burst near `exp` carry words 1..n of `w` (either
@@ -3157,6 +3182,20 @@ private:
 	// prints nothing): the resend starts there, and text beyond what we have (a resend at a higher
 	// level) is delivered.
 	void repack_seen(const uint8_t *info, int nbytes, int status, int lvkey);
+	// Fix 297 (2026-12-23, receive only): P3 too. A sender that missed our acknowledgement and is then
+	// stepped down by our T re-sends that packet's start at the lower level (same counter: p3_fresh calls it
+	// a repeat, right) and goes on from where that smaller packet ends; what we had already taken beyond it
+	// was delivered a second time (simulator, det links: 3 of 105 links at 0-6 dB, text repeated after the
+	// gap). P2 has dropped it since fix 172; P3 never called repack_seen. Default on since the A/B of 2026-12-23 (P3_REPACK_DEDUP=0: off).
+	// Fix 301 (2026-12-23, receive only; default on since the A/B of 2026-12-23, P3_CNT_CHECK=0: off): the sender moves its packet
+	// counter on by one only when it has read our acknowledgement, so after counter c the next packet carries
+	// c (a repeat) or c+1. Anything else is a decode that passed its CRC by chance: simulator, det link,
+	// residential 12 dB: a long SL3 packet read with status 211 (sent 57: QRT bit, counter 3 after 0) was
+	// acknowledged and not delivered, 532 characters lost. P1 has had this check (P1Station); now taken as
+	// a failed packet (asked again).
+	static bool p3_cnt_check() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_CNT_CHECK"); return !e || std::atoi(e) != 0; }(); return v; }
+	bool p3_cnt_plausible(int cnt) const { return !p3_cnt_check() || last_rx_counter_ < 0 || cnt == last_rx_counter_ || cnt == ((last_rx_counter_ + 1) & 3); }
+	static bool p3_repack_dedup() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_REPACK_DEDUP"); return !e || std::atoi(e) != 0; }(); return v; }
 	void deliver(const std::vector<uint8_t> &info, int nbytes, int status = -1) { deliver(info.data(), nbytes, status); }
 	void deliver(const uint8_t *info, int nbytes, int status = -1);
 	// Mean power of the received samples in [a, b) (absolute sample times).

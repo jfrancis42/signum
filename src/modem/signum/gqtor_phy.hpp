@@ -881,8 +881,10 @@ struct Phy {
 				// residential bursts. Fast fading (flutter, polar flutter: 0.1-0.7) turns each gap its own way, and the
 				// slope read from them then turned every row by a random amount: SL5 on flutter decoded 103 of 200 single
 				// blocks at 6 dB PEP with it, 197 without; SL7 61 / 200 at 24 dB, 200 without. GQTOR_CPE_C: the agreement
-				// below which no slope is taken out (0 = always, as before).
-				static const double cmin = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_C"); return e ? std::atof(e) : 0.0; }();
+				// below which no slope is taken out. Default 0.7 since 2026-12-23 (0 = always, as before): deterministic links,
+				// polar flutter 12/18/25 dB +2.8/+5.4/+5.2 % (16 seeds each, 25 better, 13 worse, 10 identical); every other
+				// channel byte-identical (104 links); corpus replay +14 flutter blocks (7 bursts better, 0 worse).
+				static const double cmin = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_C"); return e ? std::atof(e) : 0.7; }();   // 0.7 since 2026-12-23 (cpe-2026-12-23)
 				double agree = 1;
 				{
 					static const bool cdbg = SIGNUM_KNOB("GQTOR_CPE_DBG") != nullptr;

@@ -302,6 +302,19 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		const bool again = gqtor_direct_ && gqtor_active_ && !master_ && remote_ == from && gqtor_rx_off_ == 0;
 		if (!fresh && !again) { log("[gqtor] direct GQTor call from " + from + " while busy; ignored"); return true; }
 		int adv = signum::gqtor::advise_rung(agreed, rung, snr_db, 2.0, false);
+		// GQTOR_FSK_NEED=2: the re-measured M-FSK needs advise up to MF3 from the CALL; above it the old needs decide. One CALL
+		// frame read in a good fade (NVIS -6 dB) advised MF4 with the new needs, and the link never got a frame through.
+		if (signum::gqtor::fsk_need_mode() == 2) {
+			constexpr int kMf3 = signum::gqtor::kMfFirstId + 2;
+			if (signum::gqtor::mf_number(kMf3) && signum::gqtor::rung_index(adv) > signum::gqtor::rung_index(kMf3)) {
+				int old = 0;
+				{ signum::gqtor::FskNeedOldScope o; old = signum::gqtor::advise_rung(agreed, rung, snr_db, 2.0, false); }
+				const bool has3 = std::find(agreed.begin(), agreed.end(), kMf3) != agreed.end();
+				const int capped = signum::gqtor::rung_index(old) >= signum::gqtor::rung_index(kMf3) || !has3 ? old : kMf3;
+				if (capped != adv) log("[gqtor] the CALL's advice above MF3 from the old M-FSK needs: rung " + std::to_string(capped) + ", not " + std::to_string(adv));
+				adv = capped;
+			}
+		}
 		if (signum::gqtor::is_fsk_call(rung)) {   // measured on an M-FSK CALL: no OFDM advice, and no fast OFDM ANSWER, from it
 			const int c = gq_fsk_advice_cap(agreed, adv);
 			if (c != adv) log("[gqtor] the CALL came at an M-FSK rung: advising rung " + std::to_string(c) + ", not " + std::to_string(adv) + ", and answering at the CALL's rung");

@@ -998,6 +998,14 @@ public:
 	int64_t gqtor_mf_hold_until_ = 0;        // the hold's safety deadline (absolute sample)
 	int64_t gqtor_mf_slot_end_ = 0;          // the end of the next block slot: the hold ends once a finished look covered it
 	int64_t gqtor_mf_hold_cap_ = 0;          // no burst outlasts W_mf blocks from its first decoded one
+	int64_t gqtor_mf_fb_ = 0;                // the held burst's block length (samples)
+	// GQTOR_FSK_EARLY (2026-12-22, off until measured): M-FSK looks every quarter of the longest floor block, also before a
+	// whole such block of audio has gathered since rx_fed_ (gqtor_rx_poll)
+	static bool gq_fsk_early() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_FSK_EARLY"); return e && std::atoi(e) != 0; }(); return v; }
+	// GQTOR_MF_FADE_HOLD (2026-12-22, off until measured): an empty block slot inside the peer's W_mf-block burst does not
+	// end the hold; the next slot is waited for too. A middle block lost to a fade ended the hold, and the reply keyed
+	// into the sender's next block (NVIS -6 dB, seed 9202, 213.8 s: 3.1 s both keyed).
+	static bool gq_mf_fade_hold() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_MF_FADE_HOLD"); return e && std::atoi(e) != 0; }(); return v; }
 	int64_t gqtor_peer_data_at_ = 0;         // when the peer's last data-bearing frame arrived
 	bool gqtor_rx_last_full_ = false;       // the last frame processed was a data frame carrying the rung's full payload
 	// GQTOR_FSK_RELOOK (2026-12-20, on): after a look that decoded M-FSK data blocks, the next look is due once the audio

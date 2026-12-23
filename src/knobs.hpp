@@ -214,6 +214,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_MISS", Type::Int, Cat::Tune, "2", "missed blocks tolerated inside a burst before giving up (clamped >=1)"},
 	{"GQTOR_MITIGATE", Type::Flag, Cat::Tune, "off", "[undecided] 1 = receive-side interference notch (rx_mitigate; noise-level benefit, pending a whole-burst A/B)"},
 	{"GQTOR_MODE", Type::Int, Cat::Test, "unset (auto)", "force the GQTor rung id (default: from agreed rungs, 6 for link-less bring-up)"},
+	{"GQTOR_NB_FAST", Type::Flag, Cat::Tune, "on", "M-FSK GF(16) decoder: the shared part of each check's and variable's products kept, not recomputed (bit-identical results, less CPU); =0 the old loops"},
 	{"GQTOR_NOISELESS", Type::Flag, Cat::Tune, "on", "a noiseless channel (digital silence between bursts: snd-aloop, netloop) is detected: the band floor is held at 0 and carrier sense is an absolute test; =0 turns off"},
 	{"GQTOR_NO_AUTODETECT", Type::Flag, Cat::Tune, "off", "[undecided] 1 = no per-burst rung detection: the older SWITCH handshake (removing it means removing that protocol path)"},
 	{"GQTOR_OFDM_FIRST", Type::Flag, Cat::Tune, "on", "try OFDM rungs before M-FSK in the decoder when likely; =0 turns off"},

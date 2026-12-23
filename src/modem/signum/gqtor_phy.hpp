@@ -1512,7 +1512,9 @@ struct Phy {
 			else if (ce_avail) { std::swap(hgrid, hce); use_ce = false; }
 		}
 		// GQTOR_CWFB=2: every attempt failed, but some codewords are known: their bits back into the demapper (see cwfb())
-		if (!r.ok && fbm >= 2 && nkn > 0 && nkn < K && hgrid.size() == size_t(np)) {
+		// ... left out while the host's CPU health is not OK (lean_now(), as GQTOR_CPE_FB's second decode: degrade, never fail; counted in lean_skips())
+		if (!r.ok && fbm >= 2 && nkn > 0 && nkn < K && hgrid.size() == size_t(np) && lean_now()) lean_skips()++;
+		else if (!r.ok && fbm >= 2 && nkn > 0 && nkn < K && hgrid.size() == size_t(np)) {
 			if (LdpcStats::on()) LdpcStats::get().add("cwfb.stage");
 			const auto hsave = hgrid; const bool uce0 = use_ce;
 			if (!hce.empty() && hce.size() == size_t(np)) { hgrid = hce; use_ce = true; }   // the LMMSE estimate when there is one

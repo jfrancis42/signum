@@ -1752,8 +1752,8 @@ private:
 	// at 20-30 dB dead this way, each copy hit by a crash. Each copy's bit values (scaled by their median,
 	// clipped at +-3: one crash cannot outweigh the other copies) are kept per position and summed
 	// with the copies before (the sign from their correlation); the sum is checked as a copy is
-	// (both polarities, the CRC). P1_SU_MARQ=1: on.
-	static bool p1_su_marq() { static const bool v = [] { const char *e = SIGNUM_KNOB("P1_SU_MARQ"); return e && std::atoi(e) != 0; }(); return v; }
+	// (both polarities, the CRC). Default on since the A/B of 2026-12-23 (P1_SU_MARQ=0: off).
+	static bool p1_su_marq() { static const bool v = [] { const char *e = SIGNUM_KNOB("P1_SU_MARQ"); return !e || std::atoi(e) != 0; }(); return v; }
 	std::vector<float> p1su_mq_;
 	int p1su_mq_n_ = 0, p1su_mq_nb_ = 0;
 	bool p1_setup_marq(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out);
@@ -2849,8 +2849,8 @@ private:
 	// (simulator, clean channel) 7 of 8 links connected in P1 and never left set-up, the callee's SL2
 	// greetings failing one by one. The greeting is counter 3 (status 0x23/0x63); while waiting at SL1 the
 	// SL2 decode (fix 280) is the one combined, as the callee does not go below SL2 after our T.
-	// P3_SU_MARQ=1: on (off by default until measured).
-	static bool p3_su_marq() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_SU_MARQ"); return e && std::atoi(e) != 0; }(); return v; }
+	// default on since the A/B of 2026-12-23 (P3_SU_MARQ=0: off).
+	static bool p3_su_marq() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_SU_MARQ"); return !e || std::atoi(e) != 0; }(); return v; }
 	int p3_su_mq_cnt_ = -1;                         // >= 0: the counter set-up copies are combined for (fix 295)
 	int p3_su_mq_level() const { return p3_rx_level_ == 1 ? 2 : p3_rx_level_; }
 	void mq3_clear() { mq3_.clear(); }
@@ -3178,16 +3178,16 @@ private:
 	// stepped down by our T re-sends that packet's start at the lower level (same counter: p3_fresh calls it
 	// a repeat, right) and goes on from where that smaller packet ends; what we had already taken beyond it
 	// was delivered a second time (simulator, det links: 3 of 105 links at 0-6 dB, text repeated after the
-	// gap). P2 has dropped it since fix 172; P3 never called repack_seen. P3_REPACK_DEDUP=1: on.
-	// Fix 301 (2026-12-23, receive only; P3_CNT_CHECK=1, off until measured): the sender moves its packet
+	// gap). P2 has dropped it since fix 172; P3 never called repack_seen. Default on since the A/B of 2026-12-23 (P3_REPACK_DEDUP=0: off).
+	// Fix 301 (2026-12-23, receive only; default on since the A/B of 2026-12-23, P3_CNT_CHECK=0: off): the sender moves its packet
 	// counter on by one only when it has read our acknowledgement, so after counter c the next packet carries
 	// c (a repeat) or c+1. Anything else is a decode that passed its CRC by chance: simulator, det link,
 	// residential 12 dB: a long SL3 packet read with status 211 (sent 57: QRT bit, counter 3 after 0) was
 	// acknowledged and not delivered, 532 characters lost. P1 has had this check (P1Station); now taken as
 	// a failed packet (asked again).
-	static bool p3_cnt_check() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_CNT_CHECK"); return e && std::atoi(e) != 0; }(); return v; }
+	static bool p3_cnt_check() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_CNT_CHECK"); return !e || std::atoi(e) != 0; }(); return v; }
 	bool p3_cnt_plausible(int cnt) const { return !p3_cnt_check() || last_rx_counter_ < 0 || cnt == last_rx_counter_ || cnt == ((last_rx_counter_ + 1) & 3); }
-	static bool p3_repack_dedup() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_REPACK_DEDUP"); return e && std::atoi(e) != 0; }(); return v; }
+	static bool p3_repack_dedup() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_REPACK_DEDUP"); return !e || std::atoi(e) != 0; }(); return v; }
 	void deliver(const std::vector<uint8_t> &info, int nbytes, int status = -1) { deliver(info.data(), nbytes, status); }
 	void deliver(const uint8_t *info, int nbytes, int status = -1);
 	// Mean power of the received samples in [a, b) (absolute sample times).

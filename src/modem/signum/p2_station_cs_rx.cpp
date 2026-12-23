@@ -57,13 +57,13 @@ auto P2Station::cs_pred(int64_t exp, int k) -> CsPred
 	p.trk = k;
 	if (exp != T.last_exp) { T.last_exp = exp; T.calls++; }
 	// long cycles: no prediction (fix 72: better detection, no throughput gain)
-	// Fix 296 (2026-12-23, P3, receive only): P3_LONG_CS_PRED=1, the long-cycle track predicts too. Since fix 209
+	// Fix 296 (2026-12-23, P3, receive only; default on since the A/B of 2026-12-23, P3_LONG_CS_PRED=0: off): the long-cycle track predicts too. Since fix 209
 	// our long packets follow the receiver's 3.75 s grid, so its answers keep their place against ours (the
 	// readings move +-0.4 ms: "long cycle: cs at +3438.9 ms"), and the tracked soft reading the short cycle has
 	// (fix 62) works there too. Without it a long-cycle answer needed a hard reading (score 0.8): simulator, det
 	// links, 8 seeds, 18 % of the answers after our long packets went unread at clean 4 dB (1 % after short ones),
 	// 26-66 % on quiet rural 6-10 dB (0-7 % short): each one a long packet sent again for nothing.
-	static const bool long_pred = [] { const char *e = SIGNUM_KNOB("P3_LONG_CS_PRED"); return e && std::atoi(e) != 0; }();
+	static const bool long_pred = [] { const char *e = SIGNUM_KNOB("P3_LONG_CS_PRED"); return !e || std::atoi(e) != 0; }();
 	if (!T.ok || (k == 1 && !(p3_ && long_pred))) return p;
 	p.ok = true;
 	const double lead = double(exp) + T.dt + T.lead, lag = lead + T.stag;

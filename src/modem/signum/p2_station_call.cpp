@@ -769,13 +769,13 @@ void P2Station::on_p1_packet(int64_t exp)
 	if (!got && p1_su_marq() && p1_setup_marq(exp, baud, nb, nd, t, bytes)) {   // fix 298 (P1_SU_MARQ)
 		if (p1su_mq_n_ >= 2) { got = true; log("set-up packet read from " + std::to_string(p1su_mq_n_) + " copies (memory ARQ, fix 298)"); }
 	}
-	// Fix 302 (2026-12-23, receive only; P1_SU_SANITY=1, off until measured): a "set-up packet" read in a slot
+	// Fix 302 (2026-12-23, receive only; default on since the A/B of 2026-12-23, P1_SU_SANITY=0: off): a "set-up packet" read in a slot
 	// that holds our call (the caller missed our answer and calls again), or whose caller field is no call
 	// sign, is a CRC that passed by chance. Simulator, det links: polar flutter seed 101 at 16, 20 and 25 dB
 	// (and one more link with fix 299's longer looks): read with the P1-only flag and a caller of binary
 	// bytes, so we set up a P1 link while the caller, still calling, later read our P1 answer: P1 at 100 Bd
 	// instead of P3, throughput about a tenth.
-	static const bool su_sanity = SIGNUM_KNOB("P1_SU_SANITY") && std::atoi(SIGNUM_KNOB("P1_SU_SANITY")) != 0;
+	static const bool su_sanity = !SIGNUM_KNOB("P1_SU_SANITY") || std::atoi(SIGNUM_KNOB("P1_SU_SANITY")) != 0;
 	if (got && su_sanity) {
 		const std::string body = text::decode((bytes[1 + nd] >> 2) & 3, bytes + 1, nd);
 		std::string who = body.substr(0, body.find('\r'));
@@ -859,7 +859,7 @@ void P2Station::on_p1_packet(int64_t exp)
 		log("P2 link set up with " + remote_);
 		return;
 	}
-	// Fix 299 (2026-12-23, receive only; P1_SU_LATE=1, off until measured). (a) Our call answer lost: the
+	// Fix 299 (2026-12-23, receive only; default on since the A/B of 2026-12-23, P1_SU_LATE=0: off). (a) Our call answer lost: the
 	// caller calls again, in the slot its set-up packet would have used. We counted that as a miss and
 	// the caller, reading our next "ask again" (the same CS1/CS4 as the answer) as the answer, started its
 	// set-up packets two or three looks late, after which we dropped: a call in a set-up look now restarts
@@ -867,7 +867,7 @@ void P2Station::on_p1_packet(int64_t exp)
 	// P1_SU_LATE_LOOKS (8) more looks without sending anything: the caller repeats its set-up packet for
 	// ~90 s, while we, back to listening for calls, could no longer hear it (it names no callee).
 	// Simulator, det links: 5 of 32 noisy_urban and 4 of 32 NVIS links at 20-30 dB never connected so.
-	static const bool su_late = SIGNUM_KNOB("P1_SU_LATE") && std::atoi(SIGNUM_KNOB("P1_SU_LATE")) != 0;
+	static const bool su_late = !SIGNUM_KNOB("P1_SU_LATE") || std::atoi(SIGNUM_KNOB("P1_SU_LATE")) != 0;
 	static const int su_late_looks = SIGNUM_KNOB("P1_SU_LATE_LOOKS") ? std::max(0, std::atoi(SIGNUM_KNOB("P1_SU_LATE_LOOKS"))) : 8;
 	if (su_late && p1_call_in_slot(exp)) {
 		log("set-up look: the caller is calling again (our answer lost): looks restart (fix 299)");
@@ -989,13 +989,13 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 			code = 0;
 		}
 	}
-	// Fix 300 (2026-12-23, receive only; P1_SU_TRACK_MS=N, 0 = off until measured): in the set-up phase
+	// Fix 300 (2026-12-23, receive only; P1_SU_TRACK_MS=N, default 20 since the A/B of 2026-12-23, 0 = off): in the set-up phase
 	// (which 1) a reply N ms or more from this callee's clear answers is not taken whatever its score.
 	// Fix 287 lets a set-up answer have 3 faded bits, so a control signal read about 5 bits early (its
 	// last 7 bits, then 3-5 near-silent ones whose signs happen to fit) can score 1.00: NVIS 20 and 25 dB,
 	// one seed (simulator, det links): our "ask again" CS4 read as a P3-accept 47 ms before the track, the
 	// caller started P3 alone and the link was dead. Real answers lie within ~6 ms of the track (fix 283).
-	static const double su_trk_ms = SIGNUM_KNOB("P1_SU_TRACK_MS") ? std::atof(SIGNUM_KNOB("P1_SU_TRACK_MS")) : 0.0;
+	static const double su_trk_ms = SIGNUM_KNOB("P1_SU_TRACK_MS") ? std::atof(SIGNUM_KNOB("P1_SU_TRACK_MS")) : 20.0;
 	if (code && which == 1 && su_trk_ms > 0 && !late_hit && p1_trk_n_ >= 1) {
 		const double dms = 1000.0 * (double(at - ref) - p1_trk_sum_ / p1_trk_n_) / cfg_.fs;
 		if (std::fabs(dms) >= su_trk_ms) {

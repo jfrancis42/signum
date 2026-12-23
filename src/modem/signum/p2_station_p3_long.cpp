@@ -741,7 +741,8 @@ void P2Station::on_p3_long(int64_t exp)
 		repack_cand_ = cnt == last_rx_counter_; last_rx_counter_ = cnt; p3_note_rx(10 + r.level, r.data.data(), int(r.data.size()));
 		if ((status & 0x40) && !(status & 0x80)) must_break_in_ = true;   // fix 50
 		if (!(status & 0x80)) deliver(r.data.data(), int(r.data.size()), status);
-	}
+	} else if (p3_repack_dedup() && cnt == last_rx_counter_ && 10 + r.level != p3_last_lv_ && !(status & 0x80))
+		repack_seen(r.data.data(), int(r.data.size()), status, 10 + r.level);   // fix 297 (as P2's fix 172)
 	if (r.level != p3_rx_level_) { p3_rx_level_ = r.level; log("P3: receiving level " + std::to_string(p3_rx_level_) + " (long)"); }
 	p3_q_ = r.marq ? -1 : r.perr; p3_q_lv_ = r.level; p3_q_long_ = true;   // fix 229
 	// Fix 241: the receive shift follows long packets too (as the short ones', fix 70: half the

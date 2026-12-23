@@ -3161,6 +3161,12 @@ private:
 	// prints nothing): the resend starts there, and text beyond what we have (a resend at a higher
 	// level) is delivered.
 	void repack_seen(const uint8_t *info, int nbytes, int status, int lvkey);
+	// Fix 297 (2026-12-23, receive only): P3 too. A sender that missed our acknowledgement and is then
+	// stepped down by our T re-sends that packet's start at the lower level (same counter: p3_fresh calls it
+	// a repeat, right) and goes on from where that smaller packet ends; what we had already taken beyond it
+	// was delivered a second time (simulator, det links: 3 of 105 links at 0-6 dB, text repeated after the
+	// gap). P2 has dropped it since fix 172; P3 never called repack_seen. P3_REPACK_DEDUP=1: on.
+	static bool p3_repack_dedup() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_REPACK_DEDUP"); return e && std::atoi(e) != 0; }(); return v; }
 	void deliver(const std::vector<uint8_t> &info, int nbytes, int status = -1) { deliver(info.data(), nbytes, status); }
 	void deliver(const uint8_t *info, int nbytes, int status = -1);
 	// Mean power of the received samples in [a, b) (absolute sample times).

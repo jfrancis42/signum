@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 509 entries, sorted by name.
+// 510 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -455,6 +455,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_PREMOD_CHECK", Type::Flag, Cat::Test, "off", "Test (simulation): compare premodulation guesses with what is sent, make nothing ahead"},
 	{"P3_PROF", Type::Flag, Cat::Debug, "no output", "Debug: P3 decode and early-sync timings to stderr"},
 	{"P3_PSK_GAIN_DB", Type::Double, Cat::Tune, "+3 dB", "P3 two-carrier PSK bursts level over kP3CsGain, dB (default +3)"},
+	{"P3_REPACK_DEDUP", Type::Flag, Cat::Tune, "off", "[undecided] P3 receiver: drop text already delivered when the sender re-sends a packet's start at a lower level (fix 297, as P2 fix 172)"},
 	{"P3_REPLAY", Type::String, Cat::Test, "nothing", "Test: replace each P3 packet by a recording (FILE.raw:SAMPLE, s16 9600 Hz)"},
 	{"P3_REPLAY_B1", Type::String, Cat::Test, "nothing", "Test: send a recorded B1 (FILE.raw:SLOT, s16 9600 Hz) instead of ours"},
 	{"P3_RXSHIFT_261", Type::Flag, Cat::Test, "fix 263 trial", "Test: frequency re-acquire as fix 261 (applied at once)"},

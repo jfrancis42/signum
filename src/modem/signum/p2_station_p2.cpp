@@ -1011,7 +1011,8 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 					if (!r.lvdata.empty()) deliver(r.lvdata.data(), int(r.lvdata.size()), status);
 					else deliver(r.r.info, p3::level_data_bytes(int(r.hscore)), status);
 				}
-			}
+			} else if (p3_repack_dedup() && cnt == last_rx_counter_ && int(r.hscore) != p3_last_lv_ && !(status & 0x80))
+				repack_seen(pd, pn, status, int(r.hscore));   // fix 297 (as P2's fix 172)
 			if (r.hscore >= 1 && r.hscore <= 6 && int(r.hscore) != p3_rx_level_) { p3_rx_level_ = int(r.hscore); log("P3: receiving level " + std::to_string(p3_rx_level_)); }
 			p3_q_ = r.marq ? -1 : r.resid; p3_q_lv_ = int(r.hscore); p3_q_long_ = false;   // fix 229 (memory ARQ: no reading)
 			// residual after our shift (fix 49; fix 70: every level, not SL5

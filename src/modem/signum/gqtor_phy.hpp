@@ -829,7 +829,6 @@ struct Phy {
 	// (GQTOR_LLR_CLIP, 2026-12-23, removed: each codeword's soft bits limited to 3x their median size. Against the decoded
 	// bits the soft bits' best single scale is 0.25-0.35 under static (the large ones too sure), but the limit changed no
 	// block on polar flutter, residential, noisy urban or NVIS (100 a point) and lost 1-2 of 100 on white-noise 16-QAM.)
-	static bool chase_cal() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE_CAL"); return e && std::atoi(e) != 0; }(); return v; }
 	static int cwfb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CWFB"); return e ? std::atoi(e) : 0; }(); return v; }
 	static int cpe_fb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB"); return e ? std::atoi(e) : 0; }(); return v; }
 	RxOut decode1(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel, double blank_sigma, int K,
@@ -1532,25 +1531,10 @@ struct Phy {
 				const std::vector<double> *pr = (*chase)[ci];
 				if (!pr || pr->size() != l0.size()) continue;
 				std::vector<double> lc(l0);
-				// GQTOR_CHASE_CAL=1 (fable audit, 2026-12-23; off): each copy brought to its true scale before the sum
-				// (Ldpc::llr_scale, per block: the geometric mean over its K codewords). The scale of a copy's soft bits
-				// is off by 2-4x and more under static and flutter (wip/snr-results/fable-audit-2026-12-23.md 2.7), and
-				// a sum of two copies at the wrong weights loses up to the whole second copy. The plain sum is still
-				// tried after it.
-				if (chase_cal()) {
-					auto blk_scale = [&](const std::vector<double> &l) { double a = 0; std::vector<double> l1(size_t(code.n));
-						for (int m = 0; m < K; m++) { for (int i = 0; i < code.n; i++) l1[size_t(i)] = l[slot(i, m, K)];
-							const double c = code.llr_scale(l1); if (c <= 0) return 0.0; a += std::log(c); }
-						return std::exp(a / K); };
-					const double c0 = blk_scale(l0), c1 = blk_scale(*pr);
-					if (LdpcStats::on()) { char bb[64]; std::snprintf(bb, sizeof bb, "chasecal ratio %s", c0 <= 0 || c1 <= 0 ? "none" : std::fabs(std::log(c0 / c1)) < std::log(1.5) ? "<1.5" : std::fabs(std::log(c0 / c1)) < std::log(3.0) ? "<3" : ">=3"); LdpcStats::get().add(bb); }
-					if (c0 > 0 && c1 > 0 && std::fabs(std::log(c0 / c1)) > std::log(1.2)) {
-						std::vector<double> ls(l0.size());
-						for (size_t i = 0; i < ls.size(); i++) ls[i] = c0 * l0[i] + c1 * (*pr)[i];
-						auto rs = decode_all(ls);
-						if (rs.ok) { if (LdpcStats::on()) LdpcStats::get().add("chasecal won"); r = rs; used_interp = hinterp; if (chase_used) *chase_used = int(ci); break; }
-					}
-				}
+				// (GQTOR_CHASE_CAL, 2026-12-23, removed: each copy brought to its true scale, read from the code's checks
+				// (Ldpc::llr_scale), before the sum. Never applied in 8 det links: a copy that failed sits within two
+				// standard deviations of noise by its check count (rate 1/4, 25 % raw errors: 46.9 % of checks fail), so
+				// the scale cannot be read. In those links the plain sum itself won 3 times in ~8000 tries.)
 				for (size_t i = 0; i < lc.size(); i++) lc[i] += (*pr)[i];
 				auto rc = decode_all(lc);
 				if (rc.ok && LdpcStats::on()) LdpcStats::get().add("chase plain won");

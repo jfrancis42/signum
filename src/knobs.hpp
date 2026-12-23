@@ -86,7 +86,6 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CHIRP_MIN", Type::Double, Cat::Tune, "0.35", "minimum chirp correlation to accept a burst start"},
 	{"GQTOR_CLIP", Type::Double, Cat::Tune, "-1 (mode default)", "OFDM clip level dB overriding the rung table; <=0 turns clipping off"},
 	{"GQTOR_CLIP16", Type::Double, Cat::Tune, "0 (the level's own clip)", "[undecided] SL8 transmit clip level in dB (5 = crest-factor reduction A/B; off by default)"},
-	{"GQTOR_CHASE_CAL", Type::Flag, Cat::Tune, "off", "[undecided] 1 = memory ARQ: each copy's soft bits brought to their true scale (read from the code's checks) before they are summed (fable audit)"},
 	{"GQTOR_CWFB", Type::Int, Cat::Tune, "0", "[undecided] a block's codewords help each other: 1 = keep a converged codeword across attempts; 2 = also feed its bits back to the demapper / channel estimate (fable audit)"},
 	{"GQTOR_CLIPHI", Type::Double, Cat::Tune, "0.0", "[undecided] extra clip dB on high rungs SL10..SL14 (both ends must agree; hiphy A/B)"},
 	{"GQTOR_CLIP_BITS", Type::Int, Cat::Tune, "4", "bits for the clipping side information"},

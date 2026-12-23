@@ -398,6 +398,41 @@ struct Ldpc {
 	// failed after IT iterations. In a link ~95 % of decodes are of no codeword at all, but code alone at the 90 % point
 	// they end at the same 0.1-0.45 share as a block that converges late: 5:0.25 lost 0.07 dB on SL5 with LONGCW, 5:0.2
 	// 0.14 dB. wip/snr-results/longcw-cpu-2026-12-22.md.)
+	// The soft syndrome of a set of soft bits, before any decoding: over the checks, sum(+-min|L|) / sum(min|L|), + for
+	// a satisfied check. Near 0 for soft bits that hold no codeword of this code, whatever their scale; a check with
+	// an erased bit weighs nothing. About half an iteration's work. -2 when the code has no flat tables.
+	double soft_syndrome(const std::vector<double> &llr) const
+	{
+		if (int(cofs.size()) != m + 1) return -2.0;
+		double num = 0, den = 0;
+		for (int c = 0; c < m; c++) {
+			const int b = cofs[size_t(c)], e = cofs[size_t(c) + 1];
+			double mn = 1e300; bool neg = false;
+			for (int j = b; j < e; j++) { const double t = llr[size_t(cvar[size_t(j)])]; if (t < 0) neg = !neg; mn = std::min(mn, std::fabs(t)); }
+			if (e > b) { num += neg ? -mn : mn; den += mn; }
+		}
+		return den > 0 ? num / den : 0.0;
+	}
+	// The scale of a set of soft bits read from the code itself, with no known bits (fable audit, 2026-12-23): true
+	// log-likelihood ratios predict how many checks fail, sum over the checks of (1 - prod tanh(|L|/2)) / 2, and the
+	// signs say how many do. Returns the factor c that makes c x L predict what is seen (bisection, 1/64..64), or 0
+	// when the signs are those of noise (within two standard deviations of half the checks failing) or the code has
+	// no flat tables. Sharp for the low-rate codes (few bits per check); weak at rate 5/6.
+	double llr_scale(const std::vector<double> &llr) const
+	{
+		if (int(cofs.size()) != m + 1 || m < 8) return 0.0;
+		int nf = 0;
+		for (int c = 0; c < m; c++) { bool neg = false; for (int j = cofs[size_t(c)]; j < cofs[size_t(c) + 1]; j++) if (llr[size_t(cvar[size_t(j)])] < 0) neg = !neg; nf += neg; }
+		if (double(nf) > 0.5 * m - std::sqrt(double(m))) return 0.0;
+		auto pred = [&](double c) { double a = 0;
+			for (int k = 0; k < m; k++) { double p = 1; for (int j = cofs[size_t(k)]; j < cofs[size_t(k) + 1]; j++) p *= std::tanh(0.5 * c * std::fabs(llr[size_t(cvar[size_t(j)])])); a += 0.5 * (1.0 - p); }
+			return a; };
+		double lo = std::log(1.0 / 64), hi = std::log(64.0);
+		if (pred(std::exp(hi)) > nf) return 64.0;
+		if (pred(std::exp(lo)) < nf) return 1.0 / 64;
+		for (int i = 0; i < 12; i++) { const double mid = 0.5 * (lo + hi); if (pred(std::exp(mid)) > nf) lo = mid; else hi = mid; }
+		return std::exp(0.5 * (lo + hi));
+	}
 	DecRes decode_layered(const std::vector<double> &llr, int max_iter, double alpha) const
 	{
 		const size_t E = cvar.size();

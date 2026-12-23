@@ -809,6 +809,27 @@ struct Phy {
 	// apart instead of 2), and on the BPSK rungs every known cell is a pilot: the channel is estimated again from the
 	// pilot rows and the known cells together (7x the pilots), which is what a fading block lacks. Repeated while it
 	// gains codewords. Receiver only; extra decodes only on a failed block that holds a decoded codeword.
+	// GQTOR_MI_GATE=<g> (fable audit, 2026-12-23; 0 = off): a codeword whose soft bits carry less information than
+	// g x its code rate is not sent to the LDPC decoder (it counts as failed, 50 iterations, the sign of each soft bit
+	// as its decision). The information is read from the soft bits alone: 1 - mean(log2(1 + exp(-|L|))), exact when
+	// they are true log-likelihood ratios. Most decodes in a link are of windows that hold no such block (another
+	// rung, an ack, noise), and each ran every estimate x K codewords x 50 iterations to find that out.
+	static double mi_gate() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_MI_GATE"); return e ? std::atof(e) : 0.0; }(); return v; }
+	// ... and only when their soft syndrome (Ldpc::soft_syndrome, free of the soft bits' scale) is under GQTOR_MI_GATE_SS
+	// (default 0.05) too: under static and flutter the soft bits of a block that decodes can be far too small (the
+	// information read 0.0-0.9 code rates on 87 of 415 decoded codewords of a polar flutter link, and the gate on the
+	// information alone cost that link 39 % of its throughput).
+	static double mi_gate_ss() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_MI_GATE_SS"); return e ? std::atof(e) : 0.05; }(); return v; }
+	static double soft_info(const std::vector<double> &l)
+	{
+		double s = 0;
+		for (double x : l) { const double a = std::fabs(x); s += a > 30 ? 0.0 : std::log2(1.0 + std::exp(-a)); }
+		return l.empty() ? 0.0 : 1.0 - s / double(l.size());
+	}
+	// (GQTOR_LLR_CLIP, 2026-12-23, removed: each codeword's soft bits limited to 3x their median size. Against the decoded
+	// bits the soft bits' best single scale is 0.25-0.35 under static (the large ones too sure), but the limit changed no
+	// block on polar flutter, residential, noisy urban or NVIS (100 a point) and lost 1-2 of 100 on white-noise 16-QAM.)
+	static bool chase_cal() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE_CAL"); return e && std::atoi(e) != 0; }(); return v; }
 	static int cwfb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CWFB"); return e ? std::atoi(e) : 0; }(); return v; }
 	static int cpe_fb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB"); return e ? std::atoi(e) : 0; }(); return v; }
 	RxOut decode1(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel, double blank_sigma, int K,
@@ -1211,7 +1232,27 @@ struct Phy {
 				}
 				std::vector<double> l1(size_t(code.n));
 				for (int i = 0; i < code.n; i++) l1[size_t(i)] = llr[slot(i, m, K)];
-				const auto r1 = code.decode(l1, 50);
+				decltype(code.decode(l1, 50)) r1{}; r1.ok = false; r1.iters = 0;
+				{
+					const double g = mi_gate();
+					const bool st = LdpcStats::on();
+					const double mi = (g > 0 || st) ? soft_info(l1) / (double(code.k) / double(code.n)) : 9.0;   // in code rates
+					if (g > 0 && mi < g && code.soft_syndrome(l1) < mi_gate_ss()) {
+						r1.ok = false; r1.iters = 50; r1.hard.resize(size_t(code.n));
+						for (int i = 0; i < code.n; i++) r1.hard[size_t(i)] = l1[size_t(i)] < 0 ? 1 : 0;
+						if (st) LdpcStats::get().add("mi.gated");
+					} else r1 = code.decode(l1, 50);
+					if (st && r1.ok) {   // the soft bits' scale against the decoded bits: the information at c x the soft bit (largest at the true scale)
+						static const double cs[] = {0.125, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0};
+						for (double c : cs) { double a = 0;
+							for (int i = 0; i < code.n; i++) { const double x = c * l1[size_t(i)] * (r1.hard[size_t(i)] ? -1.0 : 1.0); a += x > 30 ? 0.0 : x < -30 ? -x / std::log(2.0) : std::log2(1.0 + std::exp(-x)); }
+							char b[48]; std::snprintf(b, sizeof b, "llrcal %5.3f", c); LdpcStats::get().add(b, 1.0 - a / double(code.n)); }
+						LdpcStats::get().add("llrcal n");
+						{ const double c = code.llr_scale(l1); if (c > 0) { LdpcStats::get().add("llrcal blind log2 sum", std::log2(c)); LdpcStats::get().add("llrcal blind n"); } else LdpcStats::get().add("llrcal blind none"); }
+					}
+					if (st) { char b[48]; std::snprintf(b, sizeof b, "ss %5.2f %s", std::max(-0.2, std::min(1.0, std::floor(code.soft_syndrome(l1) * 20) / 20)), r1.ok ? "ok" : "fail"); LdpcStats::get().add(b); }
+					if (st) { char b[48]; std::snprintf(b, sizeof b, "mi %4.2f %s", std::min(3.0, std::floor(mi * 10) / 10), r1.ok ? "ok" : "fail"); LdpcStats::get().add(b); }
+				}
 				M.ok = M.ok && r1.ok; M.iters = std::max(M.iters, r1.iters);
 				for (int i = 0; i < code.n && i < int(r1.hard.size()); i++) M.hard[slot(i, m, K)] = r1.hard[size_t(i)];
 				const auto inf = code.extract_info(r1.hard);
@@ -1491,8 +1532,28 @@ struct Phy {
 				const std::vector<double> *pr = (*chase)[ci];
 				if (!pr || pr->size() != l0.size()) continue;
 				std::vector<double> lc(l0);
+				// GQTOR_CHASE_CAL=1 (fable audit, 2026-12-23; off): each copy brought to its true scale before the sum
+				// (Ldpc::llr_scale, per block: the geometric mean over its K codewords). The scale of a copy's soft bits
+				// is off by 2-4x and more under static and flutter (wip/snr-results/fable-audit-2026-12-23.md 2.7), and
+				// a sum of two copies at the wrong weights loses up to the whole second copy. The plain sum is still
+				// tried after it.
+				if (chase_cal()) {
+					auto blk_scale = [&](const std::vector<double> &l) { double a = 0; std::vector<double> l1(size_t(code.n));
+						for (int m = 0; m < K; m++) { for (int i = 0; i < code.n; i++) l1[size_t(i)] = l[slot(i, m, K)];
+							const double c = code.llr_scale(l1); if (c <= 0) return 0.0; a += std::log(c); }
+						return std::exp(a / K); };
+					const double c0 = blk_scale(l0), c1 = blk_scale(*pr);
+					if (LdpcStats::on()) { char bb[64]; std::snprintf(bb, sizeof bb, "chasecal ratio %s", c0 <= 0 || c1 <= 0 ? "none" : std::fabs(std::log(c0 / c1)) < std::log(1.5) ? "<1.5" : std::fabs(std::log(c0 / c1)) < std::log(3.0) ? "<3" : ">=3"); LdpcStats::get().add(bb); }
+					if (c0 > 0 && c1 > 0 && std::fabs(std::log(c0 / c1)) > std::log(1.2)) {
+						std::vector<double> ls(l0.size());
+						for (size_t i = 0; i < ls.size(); i++) ls[i] = c0 * l0[i] + c1 * (*pr)[i];
+						auto rs = decode_all(ls);
+						if (rs.ok) { if (LdpcStats::on()) LdpcStats::get().add("chasecal won"); r = rs; used_interp = hinterp; if (chase_used) *chase_used = int(ci); break; }
+					}
+				}
 				for (size_t i = 0; i < lc.size(); i++) lc[i] += (*pr)[i];
 				auto rc = decode_all(lc);
+				if (rc.ok && LdpcStats::on()) LdpcStats::get().add("chase plain won");
 				if (rc.ok) { r = rc; used_interp = hinterp; if (chase_used) *chase_used = int(ci); break; }
 			}
 		if (llr_out) *llr_out = std::move(l0);

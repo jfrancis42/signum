@@ -2639,6 +2639,7 @@ private:
 	// always while CPUadapt is on (a test: what a fallback costs on a computer that keeps up). Real time only.
 	static constexpr double kCpuFbHoldS = 60.0;
 	int cpu_health_ = 0;
+	bool gqtor_last_ack_ = false;                    // the peer's last decoded burst was a short ACK (GQTOR_ACK_FIRST)
 	int64_t cpu_fb_until_ = -1;                      // fall back until this sample (the health not OK, plus the hold)
 	int64_t fb_at_[1] = {-1};                        // when each fallback last changed something (FB_* bit k)
 	mutable int64_t fb_slot_ = -1;

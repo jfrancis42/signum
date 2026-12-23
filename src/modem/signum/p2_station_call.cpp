@@ -970,6 +970,20 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 			code = 0;
 		}
 	}
+	// Fix 300 (2026-12-23, receive only; P1_SU_TRACK_MS=N, 0 = off until measured): in the set-up phase
+	// (which 1) a reply N ms or more from this callee's clear answers is not taken whatever its score.
+	// Fix 287 lets a set-up answer have 3 faded bits, so a control signal read about 5 bits early (its
+	// last 7 bits, then 3-5 near-silent ones whose signs happen to fit) can score 1.00: NVIS 20 and 25 dB,
+	// one seed (simulator, det links): our "ask again" CS4 read as a P3-accept 47 ms before the track, the
+	// caller started P3 alone and the link was dead. Real answers lie within ~6 ms of the track (fix 283).
+	static const double su_trk_ms = SIGNUM_KNOB("P1_SU_TRACK_MS") ? std::atof(SIGNUM_KNOB("P1_SU_TRACK_MS")) : 0.0;
+	if (code && which == 1 && su_trk_ms > 0 && !late_hit && p1_trk_n_ >= 1) {
+		const double dms = 1000.0 * (double(at - ref) - p1_trk_sum_ / p1_trk_n_) / cfg_.fs;
+		if (std::fabs(dms) >= su_trk_ms) {
+			log("p1 reply " + std::to_string(code) + " score " + std::to_string(sc) + " " + std::to_string(int(std::lround(dms))) + " ms from this callee's clear answers: not taken in the set-up (fix 300)");
+			code = 0;
+		}
+	}
 	if (code) fsk_afc_add(at + samples(0.005), at + 12 * 96 - samples(0.005), "P1 reply");
 	if (code && sc >= 0.95 && !late_hit) { const double d = double(at - ref); p1_trk_n_++; p1_trk_sum_ += d; p1_trk_lo_ = std::min(p1_trk_lo_, d); p1_trk_hi_ = std::max(p1_trk_hi_, d); }   // fix 207
 	// Fix 78: a weak reply (< 0.95) earlier than any callee can answer is

@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 514 entries, sorted by name.
+// 515 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -300,6 +300,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P1_SU_LATE", Type::Flag, Cat::Tune, "off", "[undecided] P1 callee: a repeated call restarts the set-up looks; more silent looks after the 3 requests (fix 299)"},
 	{"P1_SU_LATE_LOOKS", Type::Int, Cat::Tune, "8", "P1 callee: silent set-up looks after the 3 requests with P1_SU_LATE (fix 299)"},
 	{"P1_SU_MARQ", Type::Flag, Cat::Tune, "off", "[undecided] P1 callee: memory ARQ on the repeated set-up packet (fix 298)"},
+	{"P1_SU_TRACK_MS", Type::Double, Cat::Tune, "0 (off)", "[undecided] P1 caller: a set-up answer this many ms off the callee's clear answers is not taken (fix 300)"},
 	{"P1_SU_WEAK", Type::Int, Cat::Tune, "3 faded bits allowed in set-up answers", "Faded bits allowed in a set-up phase P1 answer (fix 287; 1 = old rule)"},
 	{"P1_TEST_BK_NOHEAD", Type::Int, Cat::Test, "0", "test: blank the CS3 head of our first N break-ins"},
 	{"P1_TEST_BK_SPOIL", Type::Int, Cat::Test, "0", "test: spoil the CRC of our first N 200 Bd break-ins"},

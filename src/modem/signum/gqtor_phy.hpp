@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <complex>
+#include <memory>
 #include <vector>
 #include <cmath>
 #include <cstdlib>
@@ -84,6 +85,22 @@ struct Phy {
 		std::vector<std::vector<cd>> w(size_t(nc), std::vector<cd>(size_t(ns), cd(0, 0)));
 		for (int k = 0; k < nc; k++) { double f = kF0 + 100.0 * k + fo; for (int i = 0; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * f * i / kFs); }
 		return w;
+	}
+	// GQTOR_TABLE_CACHE (fable audit, 2026-12-23; 0 = off, as before): the carrier table kept between decodes. Every
+	// decode attempt, every clipped block built and every SNR reading made its own table: nc x samples calls of
+	// sin/cos and, for an SL5 block, 5 MB of fresh memory (309,000 complex values), more than the LDPC decode it
+	// served. The last few tables (by carriers, length and offset) are kept per thread and shared; the values are
+	// the same ones, so every result is bit for bit the same.
+	using Table = std::vector<std::vector<cd>>;
+	static bool table_cache_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_TABLE_CACHE"); return e && std::atoi(e) != 0; }(); return v; }
+	std::shared_ptr<const Table> tcache(int ns, double fo = 0.0) const {
+		if (!table_cache_on()) return std::make_shared<const Table>(table(ns, fo));
+		struct Ent { int nc = 0, ns = 0; double fo = 0; std::shared_ptr<const Table> t; unsigned long stamp = 0; };
+		thread_local Ent ents[4]; thread_local unsigned long clock = 0;
+		Ent *old = &ents[0];
+		for (Ent &e : ents) { if (e.t && e.nc == nc && e.ns == ns && e.fo == fo) { e.stamp = ++clock; return e.t; } if (e.stamp < old->stamp) old = &e; }
+		old->nc = nc; old->ns = ns; old->fo = fo; old->stamp = ++clock; old->t = std::make_shared<const Table>(table(ns, fo));
+		return old->t;
 	}
 	// GQTOR_CFO_RX (2026-12-17): the frequency offset left in the received audio, which the receive side demodulates at
 	// (set per decoding thread by the burst decoder for the decodes of one look; 0 = the audio was turned onto the grid).
@@ -200,11 +217,28 @@ struct Phy {
 		return synth(grid, np, ppos);
 	}
 
+	// Test hook (harnesses; fable audit 2026-12-23): a block from ncoded bits already coded and placed in grid order
+	// (what encode() builds as cw), so a harness can interleave codewords over several blocks of a burst.
+	std::vector<float> encode_stream(const Qam &q, const std::vector<uint8_t> &cw) const {
+		const int ncoded = int(cw.size()), b = q.b;
+		const int nsym = (ncoded + b - 1) / b;
+		int np; std::vector<int> ppos; std::vector<std::pair<int,int>> dmap; layout(nsym, np, ppos, dmap);
+		const bool wh = whiten();
+		std::vector<std::vector<cd>> grid(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
+		for (int pp : ppos) for (int k = 0; k < nc; k++) grid[size_t(pp)][size_t(k)] = pilot(k);
+		std::vector<uint8_t> grp(size_t(b), 0);
+		for (int s = 0; s < nsym; s++) {
+			for (int i = 0; i < b; i++) { int idx = s * b + i; grp[size_t(i)] = uint8_t(((idx < ncoded) ? cw[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
+			grid[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
+		}
+		return synth(grid, np, ppos);
+	}
+
 	// grid -> waveform, with the data rows' crest-factor reduction (deterministic: the receiver repeats it to
 	// know exactly what was sent, see decode's SNR)
 	std::vector<float> synth(const std::vector<std::vector<cd>> &grid, int np, const std::vector<int> &ppos) const
 	{
-		auto w = table(np * stride());
+		const auto wp = tcache(np * stride()); const Table &w = *wp;
 		std::vector<float> y(size_t(np * stride()), 0.f);
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { cd s = grid[size_t(p)][size_t(k)]; const auto &wk = w[size_t(k)];
 			for (int i = 0; i < stride(); i++) { int idx = p * stride() + i; y[size_t(idx)] += float((s * wk[size_t(idx)]).real()); } }
@@ -774,6 +808,36 @@ struct Phy {
 		}
 		return o;
 	}
+	// GQTOR_CWFB (fable audit, 2026-12-23; 0 = off): the K codewords of a block help each other. A block needs all K, and
+	// each is decoded alone, up to three times (LMMSE estimate, interpolation, block average, ...); the block counted
+	// only when all K converged in the SAME attempt. 1 = a codeword that converged in any attempt is kept (its checks
+	// all hold: a reliable positive) and not decoded again, so the block is the union over the attempts. 2 = also,
+	// when every attempt has failed and at least one codeword is known, its bits go back into the demapper: a QAM
+	// axis is sliced only over the levels the known bits allow (a known LSB of 16-QAM puts the MSB's two points 6
+	// apart instead of 2), and on the BPSK rungs every known cell is a pilot: the channel is estimated again from the
+	// pilot rows and the known cells together (7x the pilots), which is what a fading block lacks. Repeated while it
+	// gains codewords. Receiver only; extra decodes only on a failed block that holds a decoded codeword.
+	// GQTOR_MI_GATE=<g> (fable audit, 2026-12-23; 0 = off): a codeword whose soft bits carry less information than
+	// g x its code rate is not sent to the LDPC decoder (it counts as failed, 50 iterations, the sign of each soft bit
+	// as its decision). The information is read from the soft bits alone: 1 - mean(log2(1 + exp(-|L|))), exact when
+	// they are true log-likelihood ratios. Most decodes in a link are of windows that hold no such block (another
+	// rung, an ack, noise), and each ran every estimate x K codewords x 50 iterations to find that out.
+	static double mi_gate() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_MI_GATE"); return e ? std::atof(e) : 0.0; }(); return v; }
+	// ... and only when their soft syndrome (Ldpc::soft_syndrome, free of the soft bits' scale) is under GQTOR_MI_GATE_SS
+	// (default 0.05) too: under static and flutter the soft bits of a block that decodes can be far too small (the
+	// information read 0.0-0.9 code rates on 87 of 415 decoded codewords of a polar flutter link, and the gate on the
+	// information alone cost that link 39 % of its throughput).
+	static double mi_gate_ss() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_MI_GATE_SS"); return e ? std::atof(e) : 0.05; }(); return v; }
+	static double soft_info(const std::vector<double> &l)
+	{
+		double s = 0;
+		for (double x : l) { const double a = std::fabs(x); s += a > 30 ? 0.0 : std::log2(1.0 + std::exp(-a)); }
+		return l.empty() ? 0.0 : 1.0 - s / double(l.size());
+	}
+	// (GQTOR_LLR_CLIP, 2026-12-23, removed: each codeword's soft bits limited to 3x their median size. Against the decoded
+	// bits the soft bits' best single scale is 0.25-0.35 under static (the large ones too sure), but the limit changed no
+	// block on polar flutter, residential, noisy urban or NVIS (100 a point) and lost 1-2 of 100 on white-noise 16-QAM.)
+	static int cwfb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CWFB"); return e ? std::atoi(e) : 0; }(); return v; }
 	static int cpe_fb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB"); return e ? std::atoi(e) : 0; }(); return v; }
 	RxOut decode1(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel, double blank_sigma, int K,
 	              const std::vector<const std::vector<double> *> *chase, std::vector<double> *llr_out,
@@ -789,9 +853,9 @@ struct Phy {
 			for (auto &v : y) if (std::fabs(double(v)) > thr) v = 0.f;
 		}
 		const double fo = genie() ? 0.0 : rx_foff();
-		auto w = table(np * stride(), fo);                    // the carriers as received
-		std::vector<std::vector<cd>> wr_store;              // ... and as sent (to demodulate what the receiver rebuilds of the sent rows)
-		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (wr_store.empty()) wr_store = table(np * stride()); return wr_store; };
+		const auto wp = tcache(np * stride(), fo); const Table &w = *wp;   // the carriers as received
+		std::shared_ptr<const Table> wr_store;              // ... and as sent (to demodulate what the receiver rebuilds of the sent rows)
+		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (!wr_store) wr_store = tcache(np * stride()); return *wr_store; };
 		// demod over the body (skip CP)
 		std::vector<std::vector<cd>> z(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
@@ -1119,6 +1183,24 @@ struct Phy {
 		};
 		const bool wh = whiten();
 		std::vector<double> ill(size_t(q.hi ? q.hi : 1)), qll(size_t(q.hq ? q.hq : 1));
+		// GQTOR_CWFB: the codewords known so far (kn[m]) and their bits in grid order (kbits, at slot(i, m, K))
+		const int fbm = (K > 1 && !G) ? cwfb() : 0;
+		std::vector<char> kn(size_t(K), 0); std::vector<uint8_t> kbits; int nkn = 0;
+		bool pri = false;   // run(): slice each axis only over the levels the known bits allow
+		auto cw_of = [&](int idx) { const int i = idx / K, rr = idx % K; return ((rr - i % K) % K + K) % K; };
+		auto axis_pri = [&](double r, double rel, double *out, int nbits, const std::vector<double> &amp, const std::vector<std::vector<uint8_t>> &gb, int idx0) {
+			const int L = 1 << nbits; int kmask = 0, kval = 0;
+			for (int j = 0; j < nbits; j++) { const int idx = idx0 + j; if (idx < ncoded && kn[size_t(cw_of(idx))]) { kmask |= 1 << j; if (kbits[size_t(idx)] ^ (wh ? pn(idx) : 0)) kval |= 1 << j; } }
+			if (!kmask) { Qam::axis_llr(r, rel, out, nbits, amp, gb); return; }
+			for (int j = 0; j < nbits; j++) { double m1 = 1e18, m0 = 1e18;
+				for (int n = 0; n < L; n++) {
+					bool allow = true;
+					for (int j2 = 0; j2 < nbits && allow; j2++) if ((kmask >> j2) & 1) allow = gb[size_t(n)][size_t(j2)] == ((kval >> j2) & 1);
+					if (!allow) continue;
+					double d = r - amp[size_t(n)]; d *= d;
+					if (gb[size_t(n)][size_t(j)]) { if (d < m1) m1 = d; } else { if (d < m0) m0 = d; } }
+				out[j] = (kmask >> j) & 1 ? (((kval >> j) & 1) ? -1e3 : 1e3) : rel * (m1 - m0); }
+		};
 		auto run = [&](bool use_interp) {
 			std::vector<double> llr(size_t(ncoded), 0.0);
 			const std::vector<double> rf = row_factor(use_interp);
@@ -1128,8 +1210,11 @@ struct Phy {
 				const double nk = (use_interp && (use_ce || ce_noise) ? sig2k_ce[size_t(k)] : sig2k[size_t(k)]) * rf[size_t(p)] * (lsqf.empty() ? 1.0 : lsqf[size_t(p)][size_t(k)])
 				                  + (use_ce && use_interp ? hmse[size_t(p)] : 0.0);
 				cd yk = z[size_t(p)][size_t(k)] * std::conj(h) / (std::norm(h) + 1e-12); double rel = std::norm(h) / nk;
+				if (pri) { axis_pri(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI, s * b); if (q.hq) axis_pri(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ, s * b + q.hi); }
+				else {
 				Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
 				Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);
+				}
 				for (int j = 0; j < q.hi; j++) { int i0 = s * b + j; if (i0 < ncoded) llr[size_t(i0)] = (wh && pn(i0)) ? -ill[size_t(j)] : ill[size_t(j)]; }
 				for (int j = 0; j < q.hq; j++) { int i1 = s * b + q.hi + j; if (i1 < ncoded) llr[size_t(i1)] = (wh && pn(i1)) ? -qll[size_t(j)] : qll[size_t(j)]; }
 			}
@@ -1145,13 +1230,46 @@ struct Phy {
 			Multi M; M.hard.assign(size_t(ncoded), 0);
 			if (LdpcStats::on()) LdpcStats::get().add("decode_all");
 			for (int m = 0; m < K; m++) {
+				if (fbm && kn[size_t(m)]) {                           // GQTOR_CWFB: known from an earlier attempt
+					std::vector<uint8_t> h1(size_t(code.n));
+					for (int i = 0; i < code.n; i++) { h1[size_t(i)] = kbits[slot(i, m, K)]; M.hard[slot(i, m, K)] = h1[size_t(i)]; }
+					const auto inf = code.extract_info(h1);
+					M.info.insert(M.info.end(), inf.begin(), inf.end());
+					continue;
+				}
 				std::vector<double> l1(size_t(code.n));
 				for (int i = 0; i < code.n; i++) l1[size_t(i)] = llr[slot(i, m, K)];
-				const auto r1 = code.decode(l1, 50);
+				decltype(code.decode(l1, 50)) r1{}; r1.ok = false; r1.iters = 0;
+				{
+					const double g = mi_gate();
+					const bool st = LdpcStats::on();
+					const double mi = (g > 0 || st) ? soft_info(l1) / (double(code.k) / double(code.n)) : 9.0;   // in code rates
+					if (g > 0 && mi < g && code.soft_syndrome(l1) < mi_gate_ss()) {
+						r1.ok = false; r1.iters = 50; r1.hard.resize(size_t(code.n));
+						for (int i = 0; i < code.n; i++) r1.hard[size_t(i)] = l1[size_t(i)] < 0 ? 1 : 0;
+						if (st) LdpcStats::get().add("mi.gated");
+					} else r1 = code.decode(l1, 50);
+					if (st && r1.ok) {   // the soft bits' scale against the decoded bits: the information at c x the soft bit (largest at the true scale)
+						static const double cs[] = {0.125, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0};
+						for (double c : cs) { double a = 0;
+							for (int i = 0; i < code.n; i++) { const double x = c * l1[size_t(i)] * (r1.hard[size_t(i)] ? -1.0 : 1.0); a += x > 30 ? 0.0 : x < -30 ? -x / std::log(2.0) : std::log2(1.0 + std::exp(-x)); }
+							char b[48]; std::snprintf(b, sizeof b, "llrcal %5.3f", c); LdpcStats::get().add(b, 1.0 - a / double(code.n)); }
+						LdpcStats::get().add("llrcal n");
+						{ const double c = code.llr_scale(l1); if (c > 0) { LdpcStats::get().add("llrcal blind log2 sum", std::log2(c)); LdpcStats::get().add("llrcal blind n"); } else LdpcStats::get().add("llrcal blind none"); }
+					}
+					if (st) { char b[48]; std::snprintf(b, sizeof b, "ss %5.2f %s", std::max(-0.2, std::min(1.0, std::floor(code.soft_syndrome(l1) * 20) / 20)), r1.ok ? "ok" : "fail"); LdpcStats::get().add(b); }
+					if (st) { char b[48]; std::snprintf(b, sizeof b, "mi %4.2f %s", std::min(3.0, std::floor(mi * 10) / 10), r1.ok ? "ok" : "fail"); LdpcStats::get().add(b); }
+				}
 				M.ok = M.ok && r1.ok; M.iters = std::max(M.iters, r1.iters);
 				for (int i = 0; i < code.n && i < int(r1.hard.size()); i++) M.hard[slot(i, m, K)] = r1.hard[size_t(i)];
 				const auto inf = code.extract_info(r1.hard);
 				M.info.insert(M.info.end(), inf.begin(), inf.end());
+				if (fbm && r1.ok && int(r1.hard.size()) >= code.n) {
+					if (kbits.empty()) kbits.assign(size_t(ncoded), 0);
+					for (int i = 0; i < code.n; i++) kbits[slot(i, m, K)] = r1.hard[size_t(i)];
+					kn[size_t(m)] = 1; nkn++;
+					if (LdpcStats::on()) LdpcStats::get().add("cwfb.codeword_kept");
+				}
 			}
 			if (dd_track && !M.ok) {
 				double sh = 0;
@@ -1370,6 +1488,50 @@ struct Phy {
 			if (won) { r = rc; used_interp = hinterp; }
 			else if (ce_avail) { std::swap(hgrid, hce); use_ce = false; }
 		}
+		// GQTOR_CWFB=2: every attempt failed, but some codewords are known: their bits back into the demapper (see cwfb())
+		if (!r.ok && fbm >= 2 && nkn > 0 && nkn < K && hgrid.size() == size_t(np)) {
+			if (LdpcStats::on()) LdpcStats::get().add("cwfb.stage");
+			const auto hsave = hgrid; const bool uce0 = use_ce;
+			if (!hce.empty() && hce.size() == size_t(np)) { hgrid = hce; use_ce = true; }   // the LMMSE estimate when there is one
+			for (int round = 0; round < K && !r.ok; round++) {
+				const int before = nkn;
+				if (q.b == 1) {
+					// BPSK: every cell of a known codeword is a pilot. Per carrier, the kernel-weighted mean of z / x over the
+					// pilot rows and the known cells, the kernel the Gaussian time correlation the pilots showed (ce_r1 a
+					// pilot spacing apart: a steady channel averages the block, a fast fade its neighbourhood).
+					std::vector<std::vector<cd>> ob(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
+					std::vector<std::vector<char>> has(size_t(np), std::vector<char>(size_t(nc), 0));
+					for (int pp : ppos) for (int k = 0; k < nc; k++) { ob[size_t(pp)][size_t(k)] = z[size_t(pp)][size_t(k)]; has[size_t(pp)][size_t(k)] = 1; }
+					for (int s = 0; s < nsym && s < ncoded; s++) {
+						if (!kn[size_t(cw_of(s))]) continue;
+						const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
+						const uint8_t tb = uint8_t(kbits[size_t(s)] ^ (wh ? pn(s) : 0));
+						const double x = q.map(&tb).real();
+						if (std::fabs(x) < 1e-9) continue;
+						ob[size_t(p)][size_t(k)] = z[size_t(p)][size_t(k)] / x; has[size_t(p)][size_t(k)] = 1;
+					}
+					const double r1c = std::min(0.99999, std::max(0.05, ce_r1));
+					const double lr1 = std::log(r1c), D = double(pilotP + 1);
+					int W = np;
+					for (int d = 1; d < np; d++) { const double x = d / D; if (std::exp(lr1 * x * x) < 0.05) { W = d; break; } }
+					std::vector<double> kw(size_t(W) + 1); for (int d = 0; d <= W; d++) { const double x = d / D; kw[size_t(d)] = std::exp(lr1 * x * x); }
+					for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) {
+						cd a = 0; double ws = 0;
+						for (int p2 = std::max(0, p - W); p2 <= std::min(np - 1, p + W); p2++) if (has[size_t(p2)][size_t(k)]) { const double w2 = kw[size_t(std::abs(p2 - p))]; a += w2 * ob[size_t(p2)][size_t(k)]; ws += w2; }
+						if (ws > 0) hgrid[size_t(p)][size_t(k)] = a / ws;
+					}
+					use_ce = false;
+				}
+				pri = true;
+				auto lf = run(true);
+				pri = false;
+				auto rc = decode_all(lf);
+				if (rc.ok) { r = rc; used_interp = true; if (LdpcStats::on()) LdpcStats::get().add("cwfb.stage_won"); break; }
+				if (nkn == before) break;
+			}
+			if (!r.ok) { hgrid = hsave; use_ce = uce0; }
+			else if (use_ce) { hce = hsave; }   // GQTOR_CE_SNRI reads the interpolation from hce
+		}
 		// Memory ARQ: summed with an earlier failed copy of the same frame (a go-back-N resend is the same bits),
 		// two copies that each fail can decode together — about 3 dB, and a static crash rarely hits both.
 		if (!r.ok && chase)
@@ -1377,8 +1539,13 @@ struct Phy {
 				const std::vector<double> *pr = (*chase)[ci];
 				if (!pr || pr->size() != l0.size()) continue;
 				std::vector<double> lc(l0);
+				// (GQTOR_CHASE_CAL, 2026-12-23, removed: each copy brought to its true scale, read from the code's checks
+				// (Ldpc::llr_scale), before the sum. Never applied in 8 det links: a copy that failed sits within two
+				// standard deviations of noise by its check count (rate 1/4, 25 % raw errors: 46.9 % of checks fail), so
+				// the scale cannot be read. In those links the plain sum itself won 3 times in ~8000 tries.)
 				for (size_t i = 0; i < lc.size(); i++) lc[i] += (*pr)[i];
 				auto rc = decode_all(lc);
+				if (rc.ok && LdpcStats::on()) LdpcStats::get().add("chase plain won");
 				if (rc.ok) { r = rc; used_interp = hinterp; if (chase_used) *chase_used = int(ci); break; }
 			}
 		if (llr_out) *llr_out = std::move(l0);

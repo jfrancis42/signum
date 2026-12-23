@@ -3,6 +3,7 @@
 //
 // The functions of p3_rx.hpp (out of the header, so that they build in parallel).
 #include <algorithm>
+#include <array>
 #include "p3_rx.hpp"
 #include "knobs.hpp"
 
@@ -148,6 +149,54 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 			for (size_t j = 0; j < w.size() && j < st.size(); j++) acc += std::polar(1.0, 2 * M_PI * (st[j] - double(w[j])) / 16.0);
 			out.step_bias = 16.0 * std::arg(acc) / (2 * M_PI);
 			return out;
+		}
+	}
+	// P3_DFDD=<lambda> (fable audit, 2026-12-23; 0 = off): a second decode of a flat-level packet that failed, with
+	// decision-feedback differential detection. The plain detector reads each phase step against ONE pulse, the one
+	// before, so the reference is as noisy as the pulse itself (differential DQPSK costs ~2-3 dB against a known
+	// phase). A tone's channel hardly moves over a few 10 ms pulses, so the earlier pulses, each turned forward by
+	// the steps already decided (nearest of the four the transmitter uses), are the same reference again: ref_p =
+	// z_p + lambda ref_(p-1) e^(-j step_p), and the step into p+1 is read against ref_p. lambda is the memory (0.6:
+	// about 2.5 pulses). Receive side only: nothing on the air changes, and it runs only after the standard decode
+	// has failed. The idea is decision-feedback differential detection (Adachi and Sawahashi; Edbauer); the
+	// implementation is our own.
+	static const double dfdd = [] { const char *e = SIGNUM_KNOB("P3_DFDD"); return e ? std::atof(e) : 0.0; }();
+	if (dfdd > 0 && flat) {
+		for (int odd = 0; odd < 2; odd++) {
+			std::fill(st.begin(), st.end(), 0.0); std::fill(wt.begin(), wt.end(), 0.0);
+			std::array<std::complex<double>, 18> ref; std::array<double, 18> ws; std::array<int, 18> last;
+			for (int k = 0; k < 18; k++) { ref[size_t(k)] = zf[0][size_t(k)]; ws[size_t(k)] = 1.0; last[size_t(k)] = 0; }
+			for (int p = 1; p < L.npulses(); p++)
+				for (int j = 0; j < L.carriers(p); j++) {
+					const int k = L.carrier(p, j, odd);
+					if (last[size_t(k)] != p - 1) { ref[size_t(k)] = zf[size_t(p - 1)][size_t(k)]; ws[size_t(k)] = 1.0; }   // a pulse without a word on this tone: start again
+					const std::complex<double> pr = zf[size_t(p)][size_t(k)] * std::conj(ref[size_t(k)]);
+					double s2 = -std::arg(pr) / (2 * M_PI) * 16; if (s2 < 0) s2 += 16;
+					st[size_t(L.word_index(p, j))] = s2;
+					wt[size_t(L.word_index(p, j))] = std::abs(pr) / ws[size_t(k)];
+					const double sh = 2.0 + 4.0 * double(int(std::floor(s2 / 4.0)) & 3);          // nearest of 2, 6, 10, 14
+					ref[size_t(k)] = zf[size_t(p)][size_t(k)] + dfdd * ref[size_t(k)] * std::polar(1.0, -2 * M_PI * sh / 16.0);
+					ws[size_t(k)] = 1.0 + dfdd * ws[size_t(k)];
+					last[size_t(k)] = p;
+				}
+			norm_wt();
+			const double *w = use_wt ? wt.data() : nullptr;
+			const Lv23Rx r = level == 6 ? sl6_decode(st.data(), w) : level == 4 ? lv4_decode(st.data(), w) : lv23_decode(level, st.data(), -1, w);
+			if (r.ok) {
+				out.ok = true; out.odd = odd; out.data = r.data; out.status = r.status; out.agree = r.agree;
+				// the offset from the plain steps against the words that were sent, as above
+				const auto w2 = encode_level(level, r.data.data(), r.status);
+				std::complex<double> acc = 0;
+				for (int p = 1; p < L.npulses(); p++)
+					for (int j = 0; j < L.carriers(p); j++) {
+						const int k = L.carrier(p, j, odd); const size_t wi = size_t(L.word_index(p, j));
+						if (wi >= w2.size()) continue;
+						const std::complex<double> pr = zf[size_t(p)][size_t(k)] * std::conj(zf[size_t(p - 1)][size_t(k)]);
+						if (std::abs(pr) > 0) acc += (pr / std::abs(pr)) * std::polar(1.0, 2 * M_PI * double(w2[wi]) / 16.0);
+					}
+				out.step_bias = -16.0 * std::arg(acc) / (2 * M_PI);
+				return out;
+			}
 		}
 	}
 	return out;

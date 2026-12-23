@@ -2020,6 +2020,7 @@ void P2Station::gqtor_rx_poll()
 			const int64_t c = gqtor_snap_base_ + int64_t(br.chirp_at);
 			if (gqtor_snap_len_ - int64_t(br.chirp_at) >= need && c > gqtor_dead_chirp_) gqtor_dead_chirp_ = c;
 		}
+		if (any) gqtor_last_ack_ = br.id == signum::gqtor::kAckId;   // GQTOR_ACK_FIRST
 		if (any) { gqtor_last_decode_ = n_; gqtor_decode_fail_ = 0; gqtor_fail_step_at_ = 0; if (br.id != signum::gqtor::kAckId) gqtor_peer_rung_ = signum::gqtor::fsk_rung_of(br.id); else gqtor_ack_rung_fix(); }   // decoded something: not starved, not failing
 		else if (gqtor_auto() && gqtor_estab_ && br.corr >= 0.6 && !gqtor_agreed_.empty() && !call_again   // (a repeated CALL decoded fine)
 		         && ![this] { auto fsk = [](int id) { const auto *m = id ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
@@ -2597,6 +2598,18 @@ void P2Station::gqtor_rx_poll()
 				if (gq_fsk_next()) { const int pr = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_;
 				  if (signum::gqtor::mf_number(pr)) for (int d : {+1, -1}) add(signum::gqtor::next_rung(gqtor_ladder(), pr, d)); }
 				if (gqtor_short_ack_) cands.push_back(signum::gqtor::kAckId);   // the peer's ack, when it had no data
+				// GQTOR_ACK_FIRST=1 (fable audit, 2026-12-23; off): the short ACK tried first while the peer's last decoded
+				// burst was one. A station sending data hears nothing but acks, yet every ack look first decoded its own
+				// data rung on the ack's samples (pilot rows in the same places, so nothing stops it early): two estimates
+				// x K codewords x 50 LDPC iterations of a block that is not there, before the ack's one small codeword.
+				// Only while no burst has failed since that ack: the first candidate is the one that may lose a block and
+				// keeps copies for memory ARQ, and a peer that starts sending data at a marginal rung needs both.
+				// Clean 25 dB det links (2 seeds): CPU of both stations and the simulator -18 %, -17 %; the same cpm.
+				{
+					static const bool ack_first = [] { const char *e = SIGNUM_KNOB("GQTOR_ACK_FIRST"); return e && std::atoi(e) != 0; }();
+					if (ack_first && gqtor_short_ack_ && gqtor_last_ack_ && gqtor_decode_fail_ == 0 && !cands.empty() && cands.back() == signum::gqtor::kAckId && cands.size() > 1)
+						std::rotate(cands.begin(), cands.end() - 1, cands.end());
+				}
 				// the answerer of a direct call, until the caller's first data: a repeated CALL means it missed our
 				// ANSWER, and must be heard to be re-answered (an M-FSK call rung is a short frame, not in the ladder)
 				if (gqtor_direct_ && !master_ && gqtor_rx_off_ == 0 && signum::gqtor::is_fsk_call(gqtor_call_heard_id_)

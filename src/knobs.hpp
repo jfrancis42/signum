@@ -189,6 +189,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_MFSK_ANCHOR", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the M-FSK search also around the known offset, those candidates first (developers; off by default)"},
 	{"GQTOR_MFSK_CLIP", Type::Double, Cat::Tune, "20.0", "clip level for M-FSK tone energies (before combining)"},
 	{"GQTOR_MFSK_DA", Type::Int, Cat::Tune, "0 (off)", "data-aided timing reranking: number of seeds (clamped >=0)"},
+	{"GQTOR_MFSK_FAST", Type::Flag, Cat::Tune, "on", "M-FSK decode: the slot energies and the long window's timing sums in tighter loops (bit-identical results, less CPU); =0 the old loops"},
 	{"GQTOR_MFSK_FMAX", Type::Double, Cat::Tune, "160.0", "M-FSK maximum frequency search offset (Hz)"},
 	{"GQTOR_MFSK_ID", Type::Int, Cat::Tune, "6", "M-FSK iterative demod/decode (BICM-ID) rounds (clamped >=0)"},
 	{"GQTOR_MFSK_MAXIDS", Type::Int, Cat::Tune, "6", "max rung ids tried per M-FSK look (clamped >=1)"},

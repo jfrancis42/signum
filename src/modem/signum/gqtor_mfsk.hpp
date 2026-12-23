@@ -846,6 +846,9 @@ struct Mfsk {
 	// (wip/snr-results/floor-2026-12-13.md): white noise -19.5 / -20 / -20.5 dB 42 / 10 / 0 -> 93 / 55 / 20 of 100
 	// (50 % point -19.4 -> -20.1, +0.65 dB); Watterson moderate -18 dB 62 -> 84, nvis -18 65 -> 86, poor -17 93 -> 99;
 	// f = 0.5 gave less (78 / 40 / 6: its own timing plateau). On by default (f = 1); GQTOR_MFSK_WX=0: off.
+	// GQTOR_MFSK_FAST (2026-12-23, CPU for the Raspberry Pi 4; =0 the old loops): bit-identical rewrites of decode()'s
+	// slot energies and long_timing()'s prefix sums (below)
+	static bool mfsk_fast_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_FAST"); return !e || std::atoi(e) != 0; }(); return v; }
 	static double wx_frac() { static const double f = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WX"); return e ? std::max(0.0, std::min(1.0, std::atof(e))) : 1.0; }(); return f; }
 	static int wf_steps() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WF"); return e ? std::max(0, std::atoi(e)) : 0; }(); return v; }
 	static bool wt_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_WT"); return !e || std::atoi(e) != 0; }(); return v; }
@@ -864,6 +867,14 @@ struct Mfsk {
 		const double a = 2.0;
 		std::vector<double> score(size_t(nh), 0.0);
 		std::vector<cd> P(size_t(Nw + 2 * D + 1));
+		// GQTOR_MFSK_FAST: each tone's phasor sequence (made on first use) and four tones' prefix sums (below)
+		const long np1 = long(P.size());
+		thread_local std::vector<double> twr, twi, pr4, pi4; thread_local std::vector<char> tw_have;
+		if (mfsk_fast_on()) {
+			if (twr.size() < size_t(L) * size_t(np1)) { twr.resize(size_t(L) * size_t(np1)); twi.resize(size_t(L) * size_t(np1)); }
+			if (pr4.size() < 4 * size_t(np1)) { pr4.resize(4 * size_t(np1)); pi4.resize(4 * size_t(np1)); }
+			tw_have.assign(size_t(L), 0);
+		}
 		int si = 0;
 		for (int s = 0; s < total; s++) {
 			const bool sy = sm[size_t(s)] != 0;
@@ -872,15 +883,68 @@ struct Mfsk {
 			// tones of the hop group plus 8 slots either side (noise reference: median over these 32)
 			const int lo = std::max(0, h - 8), hi = std::min(L, h + M + 8);
 			std::vector<std::vector<double>> eh(size_t(nh), std::vector<double>(size_t(hi - lo), 0.0));
+			if (mfsk_fast_on()) {
+				// GQTOR_MFSK_FAST: the same doubles, computed with less waiting. Each tone's rotating phasor w (w = 1 at the
+				// window's first sample, w *= st per sample, renormalised every 64) depends only on the tone and foff, not
+				// on the symbol, so it is made once per tone for the whole call (twr/twi, on first use) with the same
+				// operations (w *= st is (wr sr - wi si, wr si + wi sr), as the complex product when nothing is NaN), and
+				// the symbols' prefix sums (acc += y w, part by part) run four tones side by side: four independent chains
+				// instead of one long one. Samples outside y add nothing, as before (the range is found once).
+				const long nlo = std::max(0L, -w0l), nhi = std::min(np1 - 1, ny - w0l);
+				for (int l0 = lo; l0 < hi; l0 += 4) {
+					const int nt = std::min(4, hi - l0);
+					const double *tr[4], *ti[4];
+					for (int t = 0; t < nt; t++) {
+						const int l = l0 + t;
+						if (!tw_have[size_t(l)]) {
+							const double f = double(b0() + l) * spacing() + foff;
+							const cd st = std::polar(1.0, -2.0 * M_PI * f / kFs);
+							const double sr = st.real(), sj = st.imag();
+							double wr = 1, wi = 0;
+							double *r_ = &twr[size_t(l) * size_t(np1)], *i_ = &twi[size_t(l) * size_t(np1)];
+							for (long n = 0; n < np1 - 1; n++) {
+								r_[n] = wr; i_[n] = wi;
+								const double nr = wr * sr - wi * sj, ni = wr * sj + wi * sr; wr = nr; wi = ni;
+								if ((n & 63) == 63) { const double am = std::abs(cd(wr, wi)); wr /= am; wi /= am; }
+							}
+							tw_have[size_t(l)] = 1;
+						}
+						tr[t] = &twr[size_t(l) * size_t(np1)]; ti[t] = &twi[size_t(l) * size_t(np1)];
+					}
+					double ar[4] = {0, 0, 0, 0}, ai[4] = {0, 0, 0, 0};
+					for (int t = 0; t < 4; t++) { pr4[size_t(t) * size_t(np1)] = 0; pi4[size_t(t) * size_t(np1)] = 0; }
+					for (long n = 0; n < nlo && n < np1 - 1; n++) for (int t = 0; t < 4; t++) { pr4[size_t(t) * size_t(np1) + size_t(n + 1)] = 0; pi4[size_t(t) * size_t(np1) + size_t(n + 1)] = 0; }
+					if (nt == 4) {
+						for (long n = nlo; n < nhi; n++) {
+							const double yv = double(y[w0l + n]);
+							ar[0] += yv * tr[0][n]; ai[0] += yv * ti[0][n]; ar[1] += yv * tr[1][n]; ai[1] += yv * ti[1][n];
+							ar[2] += yv * tr[2][n]; ai[2] += yv * ti[2][n]; ar[3] += yv * tr[3][n]; ai[3] += yv * ti[3][n];
+							for (int t = 0; t < 4; t++) { pr4[size_t(t) * size_t(np1) + size_t(n + 1)] = ar[t]; pi4[size_t(t) * size_t(np1) + size_t(n + 1)] = ai[t]; }
+						}
+					} else {
+						for (long n = nlo; n < nhi; n++) {
+							const double yv = double(y[w0l + n]);
+							for (int t = 0; t < nt; t++) { ar[t] += yv * tr[t][n]; ai[t] += yv * ti[t][n]; pr4[size_t(t) * size_t(np1) + size_t(n + 1)] = ar[t]; pi4[size_t(t) * size_t(np1) + size_t(n + 1)] = ai[t]; }
+						}
+					}
+					for (long n = std::max(nlo, nhi); n < np1 - 1; n++) for (int t = 0; t < 4; t++) { pr4[size_t(t) * size_t(np1) + size_t(n + 1)] = ar[t]; pi4[size_t(t) * size_t(np1) + size_t(n + 1)] = ai[t]; }
+					for (int t = 0; t < nt; t++) {
+						const double *Pr = &pr4[size_t(t) * size_t(np1)], *Pi = &pi4[size_t(t) * size_t(np1)];
+						for (int k = 0; k < nh; k++) { const long o0 = long(k) * step; eh[size_t(k)][size_t(l0 + t - lo)] = std::norm(cd(Pr[o0 + Nw] - Pr[o0], Pi[o0 + Nw] - Pi[o0])); }
+					}
+				}
+			} else
 			for (int l = lo; l < hi; l++) {
 				const double f = double(b0() + l) * spacing() + foff;
 				const cd st = std::polar(1.0, -2.0 * M_PI * f / kFs);
+				{
 				cd w(1, 0), acc(0, 0);
 				P[0] = 0;
 				for (long n = 0; n < long(P.size()) - 1; n++) {
 					const long i = w0l + n;
 					if (i >= 0 && i < ny) acc += double(y[i]) * w;
 					P[size_t(n + 1)] = acc; w *= st; if ((n & 63) == 63) w /= std::abs(w);
+				}
 				}
 				for (int k = 0; k < nh; k++) { const long o0 = long(k) * step; eh[size_t(k)][size_t(l - lo)] = std::norm(P[size_t(o0 + Nw)] - P[size_t(o0)]); }
 			}
@@ -1020,8 +1084,45 @@ struct Mfsk {
 		}
 		std::vector<std::vector<double>> E(size_t(total), std::vector<double>(size_t(L), 0.0));
 		std::vector<double> n0s(size_t(total), 1e-30);
+		// GQTOR_MFSK_FAST (2026-12-23): the same sums, the window's in-range samples found once per symbol instead of
+		// tested per sample, the real and imaginary parts summed apart (what acc += y * t does, part by part), four
+		// slots per pass over the samples: the same doubles in the same order, bit-identical.
+		const bool mfast = mfsk_fast_on();
+		std::vector<double> twr, twi;
+		if (mfast) {
+			twr.resize(size_t(L) * size_t(Nw)); twi.resize(size_t(L) * size_t(Nw));
+			for (int l = 0; l < L; l++) for (int n = 0; n < Nw; n++) { twr[size_t(l) * size_t(Nw) + size_t(n)] = tw[size_t(l)][size_t(n)].real(); twi[size_t(l) * size_t(Nw) + size_t(n)] = tw[size_t(l)][size_t(n)].imag(); }
+		}
 		for (int s = 0; s < total; s++) {
 			const long w = o.start + at(s) + Wst;
+			if (mfast) {
+				const long nlo = std::max(0L, -w), nhi = std::min(long(Nw), ny - w);
+				int l = 0;
+				for (; l + 3 < L; l += 4) {
+					double a0 = 0, b0_ = 0, a1 = 0, b1 = 0, a2 = 0, b2 = 0, a3 = 0, b3 = 0;
+					const size_t o = size_t(l) * size_t(Nw);
+					const double *r0 = &twr[o], *i0 = &twi[o], *r1 = r0 + Nw, *i1 = i0 + Nw, *r2 = r1 + Nw, *i2 = i1 + Nw, *r3 = r2 + Nw, *i3 = i2 + Nw;
+					for (long n = nlo; n < nhi; n++) {
+						const double yv = double(y[w + n]);
+						a0 += yv * r0[n]; b0_ += yv * i0[n]; a1 += yv * r1[n]; b1 += yv * i1[n];
+						a2 += yv * r2[n]; b2 += yv * i2[n]; a3 += yv * r3[n]; b3 += yv * i3[n];
+					}
+					E[size_t(s)][size_t(l)] = std::norm(cd(a0, b0_)); E[size_t(s)][size_t(l + 1)] = std::norm(cd(a1, b1));
+					E[size_t(s)][size_t(l + 2)] = std::norm(cd(a2, b2)); E[size_t(s)][size_t(l + 3)] = std::norm(cd(a3, b3));
+				}
+				for (; l + 1 < L; l += 2) {
+					double ar = 0, ai = 0, br = 0, bi = 0;
+					const double *tr = &twr[size_t(l) * size_t(Nw)], *ti = &twi[size_t(l) * size_t(Nw)], *ur = tr + Nw, *ui = ti + Nw;
+					for (long n = nlo; n < nhi; n++) { const double yv = double(y[w + n]); ar += yv * tr[n]; ai += yv * ti[n]; br += yv * ur[n]; bi += yv * ui[n]; }
+					E[size_t(s)][size_t(l)] = std::norm(cd(ar, ai)); E[size_t(s)][size_t(l + 1)] = std::norm(cd(br, bi));
+				}
+				for (; l < L; l++) {
+					double ar = 0, ai = 0;
+					const double *tr = &twr[size_t(l) * size_t(Nw)], *ti = &twi[size_t(l) * size_t(Nw)];
+					for (long n = nlo; n < nhi; n++) { const double yv = double(y[w + n]); ar += yv * tr[n]; ai += yv * ti[n]; }
+					E[size_t(s)][size_t(l)] = std::norm(cd(ar, ai));
+				}
+			} else
 			for (int l = 0; l < L; l++) {
 				cd acc(0, 0); const cd *t = tw[size_t(l)].data();
 				for (int n = 0; n < Nw; n++) { const long i = w + n; if (i >= 0 && i < ny) acc += double(y[i]) * t[n]; }

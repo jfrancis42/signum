@@ -2953,8 +2953,9 @@ retried decode runs every iteration over K times the bits).
 
 **Since 2026-12-20 `GQTOR_PROTO=7` is the default**: block-level gains, link-neutral, less decoder CPU. This breaks
 compatibility with 2.9.0 and older (the rate-1/4 code is the CALL's: a station with `GQTOR_PROTO` odd cannot call one
-without); `GQTOR_PROTO=0` restores the old codes. `GQTOR_LONGCW` stays off: with `PROTO` it meets the bar
-(+13 % on the bench model, no clear loss), but costs ~35 % more link CPU, not yet measured on a Pi 4.
+without); `GQTOR_PROTO=0` restores the old codes. `GQTOR_LONGCW` stays off: with `PROTO` it met the bar
+(+13 % on the bench model, no clear loss), but cost ~35 % more link CPU; in deterministic links (2026-12-23, below)
+it gives no robust gain.
 
 ### The M-FSK floor's turnaround: probes, looks and the opening burst (2026-12-20, simulator; three switches on)
 
@@ -3175,6 +3176,37 @@ belongs on a thread of its own.
 
 Not changed: carrier sense's fallback test (floor 0, seed at the first call) is still used on a noisy channel
 before the first per-turn floor read; the 10 s defer budget is shorter than an M-FSK floor burst.
+
+### The M-FSK floor, round two, and the long codewords' CPU (2026-12-23, simulator, deterministic links)
+
+Deterministic 300 s links, paired seeds, collisions counted from the simulator's log.
+
+- **A fade inside the sender's burst no longer makes the receiver talk over it** (`GQTOR_MF_FADE_HOLD`, default
+  on; 0 restores the old behaviour). The receiver knows where the burst began (from the stream offset of the first
+  block it decoded) and waits out all 3 block slots before it replies; the sender's reply wait grows to match.
+  Before, an empty middle slot looked like the end of the burst, and the reply keyed on top of the sender's next
+  block. Over 26 paired links (NVIS -6/-8 dB, polar flutter -4, residential -6) collisions went from 18 to 0; NVIS
+  -6 dB 338 → 441 characters a minute (5 better, 3 the same, none worse). The OFDM rungs carry a blocks-remaining
+  count in every block and are not affected (read in the code, not run).
+- **The first characters of a paste print sooner** (`GQTOR_DEFL_FIXED`, default 200, 0 off): the first 200
+  characters of each text record go in a fixed-code deflate block, so the receiver prints them at once instead of
+  after the dynamic block's code tables (about 70 bytes: 9 s sooner at MF3, 40 s at MF2; 6 of 6 pairs). About 0.1 %
+  more on the wire, throughput unchanged; sender only, every receiver reads it.
+- **Not adopted:** a corrected M-FSK S/N table (`GQTOR_FSK_NEED`): the old table is 2.1-2.6 dB high on single
+  white-noise blocks, but that surplus works as fading margin; correcting it won at clean -11 dB and lost at clean -12,
+  NVIS -6 and polar flutter -4, and killed two NVIS links. An earlier decode of the peer's short frame after our own
+  burst (`GQTOR_FSK_EARLY`): mixed (+115 characters a minute on NVIS -6, -57 and -36 on clean -11/-12).
+- **The MF1 CALL's 41.7 s** is two 18.3 s frames plus one listener look: shortening it needs an on-air protocol
+  change (not done).
+- **Long codewords (`GQTOR_LONGCW`, still off).** Worth +0.3-0.55 dB at the block level, but no robust link gain
+  (8-16 paired seeds: clean 0 %, bench +3.7 %, residential +5.7 %, polar flutter -0.3 %, NVIS -6 to -7 %; none
+  beyond 2 standard errors; untested guess for NVIS: one codeword per block makes each block all-or-nothing). Most
+  of its CPU cost had two causes, both fixed: the pilot-coherence gate that skips hopeless decodes never fired with
+  long codewords (a bug: every candidate rung got a full decode, 2.4x the LDPC work), and every code was built
+  twice when two threads needed it (`GQTOR_CODE_WAIT`, on: each code built once). Under `GQTOR_FASTDSP` the GF(2)
+  encoder and its construction work on 64-bit words: identical codes, built in two-thirds of the time, encoding
+  about 90x faster. `GQTOR_LCW_SPLIT=1` (off) makes the receiver's "came near" gates read the worst of the K check
+  groups instead of the long codeword's average: links unchanged, up to 19 % less LDPC work, for use with LONGCW.
 
 ## How it was developed — the HF channel simulator
 

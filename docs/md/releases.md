@@ -3,6 +3,22 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased (since 3.0.0-pre1)
+
+### Fixed
+- **GQTor M-FSK floor: a fade inside the sender's burst made the receiver reply on top of it.** An empty block
+  slot looked like the end of the burst; the receiver now waits out the whole burst (`GQTOR_MF_FADE_HOLD`, on).
+  Simulator: collisions 18 → 0 over 26 paired links; NVIS -6 dB 338 → 441 characters a minute.
+- **GQTor with long codewords (`GQTOR_LONGCW`, off by default) skipped no hopeless decodes:** the pilot-coherence
+  gate read the wrong codeword count (2.4x the decoding work).
+
+### Changed
+- **GQTor: the first 200 characters of a paste print at once** (`GQTOR_DEFL_FIXED`, 200): 9 s sooner at MF3, 40 s
+  at MF2.
+- **GQTor builds each LDPC code once** (`GQTOR_CODE_WAIT`), and the encoder works on 64-bit words: identical codes,
+  faster start and encoding.
+- Details: [GQTor](gqtor.md), "The M-FSK floor, round two" (2026-12-23).
+
 ## 3.0.0-pre1 (pre-release, 2026-12-22)
 
 **A store-and-forward network on top of the modem: messages, mail, post offices, routing over every transport,

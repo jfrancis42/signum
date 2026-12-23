@@ -780,7 +780,7 @@ void P2Station::on_p1_packet(int64_t exp)
 		const std::string body = text::decode((bytes[1 + nd] >> 2) & 3, bytes + 1, nd);
 		std::string who = body.substr(0, body.find('\r'));
 		if (!who.empty() && std::isdigit(uint8_t(who[0]))) who.erase(0, 1);
-		bool callsign = who.size() >= 3 && who.size() <= 10;
+		bool callsign = who.size() >= 3 && who.size() <= 16;   // (VE3/DL1ABC/P: 12)
 		for (char ch : who) if (!(std::isalnum(uint8_t(ch)) || ch == '/' || ch == '-')) callsign = false;
 		const bool call_here = p1_call_in_slot(exp);
 		if (call_here || !callsign) {

@@ -297,6 +297,25 @@ public:
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used, {}, 0.0, {}};
 	}
 
+	// The coded bits of a block in the order of its soft bits (Phy::encode's stream before whitening: coded bit i of
+	// codeword m at Phy::slot(i, m, K)); GQTOR_CHASE2 turns a stored copy to another header with them.
+	std::vector<uint8_t> coded_bits(int id, const std::vector<uint8_t> &info)
+	{
+		const ModeDef *m = mode(id);
+		if (!m || is_fsk(*m)) return {};
+		const ::gqtor::Ldpc &c = code_for(*m);
+		const int K = std::max(1, kcw(*m));
+		std::vector<uint8_t> cw(size_t(c.n) * size_t(K), 0);
+		for (int j = 0; j < K; j++) {
+			std::vector<uint8_t> part(info.begin() + long(std::min(info.size(), size_t(j) * size_t(c.k))),
+			                          info.begin() + long(std::min(info.size(), size_t(j + 1) * size_t(c.k))));
+			part.resize(size_t(c.k), 0);
+			const auto c1 = c.encode(part);
+			for (int i = 0; i < c.n; i++) cw[::gqtor::Phy::slot(i, j, K)] = c1[size_t(i)];
+		}
+		return cw;
+	}
+
 	// The block's pilot coherence without decoding it (Phy::pilot_rho; GQTOR_RHO_GATE). -1: an M-FSK rung or too short.
 	double pilot_rho(int id, int pilotP, const float *y, size_t ny) const
 	{

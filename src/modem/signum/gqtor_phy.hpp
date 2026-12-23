@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <functional>
 #include "ldpc.hpp"
 
 namespace gqtor {
@@ -315,6 +316,13 @@ struct Phy {
 	// true noise per cell instead of the pilot residual. Either set skips the CW cancel, CPE and common gain.
 	struct Genie { const std::vector<std::vector<cd>> *h = nullptr; double sigma2 = 0; };
 	static const Genie *&genie() { static thread_local const Genie *g = nullptr; return g; }
+	// GQTOR_CHASE2 (fable audit 2, 2026-12-23): the link layer's memory ARQ (ChaseMemory::combine, gqtor_link.hpp), set
+	// thread-local around one decode. Given this copy's own soft bits of a block that failed every estimate, and an
+	// attempt number from 0, it returns true with the soft bits to decode instead: this copy plus the stored copies it
+	// found to be the same frame, each turned to this copy's header. chase_used reads kChaseHook when that decoded.
+	using ChaseHook = std::function<bool(const std::vector<double> &, int, std::vector<double> &)>;
+	static ChaseHook &chase_hook() { static thread_local ChaseHook f; return f; }
+	static constexpr int kChaseHook = 1000;
 	// GQTOR_CPE_FB: the common-phase stage of the next decode1 forced (-1 = as the switches say; 0 = no slope, 1 = the
 	// coarse slope, 2 = coarse + the straight-line fit)
 	static int &cpe_force() { static thread_local int v = -1; return v; }
@@ -1548,6 +1556,13 @@ struct Phy {
 				if (rc.ok && LdpcStats::on()) LdpcStats::get().add("chase plain won");
 				if (rc.ok) { r = rc; used_interp = hinterp; if (chase_used) *chase_used = int(ci); break; }
 			}
+		if (!r.ok && !G && chase_hook()) {   // GQTOR_CHASE2: the copies the link layer found to be this frame
+			std::vector<double> lc;
+			for (int att = 0; att < 4 && !r.ok && chase_hook()(l0, att, lc) && lc.size() == l0.size(); att++) {
+				auto rc = decode_all(lc);
+				if (rc.ok) { r = rc; used_interp = hinterp; if (chase_used) *chase_used = kChaseHook; }
+			}
+		}
 		if (llr_out) *llr_out = std::move(l0);
 		// Report the REAL LDPC convergence (syndrome satisfied), not an unconditional success. find_decode_burst
 		// relies on this to stop a multi-block burst at its true end (a non-converged block is noise past the

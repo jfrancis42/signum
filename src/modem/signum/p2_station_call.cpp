@@ -829,7 +829,12 @@ void P2Station::on_p1_cs(int64_t ref, int which)
 	// A/B (16 seeds x -100/0/+100 Hz, polar flutter 25 dB): mean connect 33.2 -> 21.8 s, faster on 34/48;
 	// NVIS 25 17.5 -> 6.3 s, noisy urban 25 32.1 -> 21.2 s; clean 14 unchanged (8 seeds each).
 	static const int su_weak = SIGNUM_KNOB("P1_SU_WEAK") ? std::max(1, std::atoi(SIGNUM_KNOB("P1_SU_WEAK"))) : 3;
-	double sc = late_hit ? 1.0 : find_p1_code(ref + samples(0.90), ref + samples(1.35), want, code, at, which == 1 ? su_weak : 1);
+	// P1_CALL_WEAK=N (2026-12-23, test switch, receive only): the call's answer (which 0) on the nominal tones may
+	// have up to N faded bits too (a whole reply read >= 0.95, the tone-SNR rule as before; the offset grid below
+	// keeps 1). Polar flutter, seed 101 (simulator, det links): 23 answers in a row unread at 16, 20 and 25 dB alike
+	// (the fading, not the noise), the callee then took the caller for P1-only and the link ran at P1.
+	static const int call_weak = SIGNUM_KNOB("P1_CALL_WEAK") ? std::max(1, std::atoi(SIGNUM_KNOB("P1_CALL_WEAK"))) : 1;
+	double sc = late_hit ? 1.0 : find_p1_code(ref + samples(0.90), ref + samples(1.35), want, code, at, which == 1 ? su_weak : call_weak);
 	// Fix 185: no answer read on the nominal tones while calling: the offset grid (as acquire_call).
 	if (!late_hit && which == 0 && sc < 0.95 && fsk_afc_w_ == 0 && p1_df_ == 0) {
 		const double mx = p1_acq_max_hz();

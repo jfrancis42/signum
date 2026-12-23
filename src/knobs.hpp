@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 510 entries, sorted by name.
+// 511 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -282,6 +282,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P1_BK_REPLY_S", Type::Double, Cat::Tune, "1.003 s", "P1 slave: seconds from the master break-in to our control signal (fix 211)"},
 	{"P1_CALL_BAD200", Type::Flag, Cat::Test, "normal 200 Bd call part", "Test: send a call whose 200 Bd part grades badly (callee answers CS4)"},
 	{"P1_CALL_DUMP", Type::Flag, Cat::Debug, "no dump", "Debug: log the bytes of each received P1 call frame"},
+	{"P1_CALL_WEAK", Type::Int, Cat::Tune, "1", "[undecided] P1 call: faded bits allowed in the callee's answer to our call (whole reply >= 0.95; A/B 2026-12-23)"},
 	{"P1_CALL_FLIP200", Type::String, Cat::Test, "no flips", "Test: flip bits \"i,j,...\" (0=LSB of byte 0) of our call's 200 Bd part"},
 	{"P1_CALL_SPAN_MIN", Type::Int, Cat::Tune, "30 samples", "Min 100 Bd call span (samples) below which the callee answers CS4 (fix 227; 0 = off)"},
 	{"P1_CLIP", Type::Double, Cat::Tune, "impulse clip at 3x running level", "P1 receive impulse clipper factor (x running mean |x|); 0 turns it off (default 3)"},

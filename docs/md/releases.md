@@ -31,6 +31,19 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **GQTor builds each LDPC code once** (`GQTOR_CODE_WAIT`), and the encoder works on 64-bit words: identical codes,
   faster start and encoding.
 - Details: [GQTor](gqtor.md), "The M-FSK floor, round two" (2026-12-23).
+- **GQTor decodes with less CPU, with the same results** (aimed at the Raspberry Pi 4): the M-FSK spectrogram's FFT
+  skips its zero padding (`GQTOR_FFT_PAD`), faster M-FSK slot energies and timing sums (`GQTOR_MFSK_FAST`), a
+  faster GF(16) decoder (`GQTOR_NB_FAST`), and the OFDM carrier tables are kept between decodes (`GQTOR_TABCACHE`).
+  Every decision is the same (recorded links replayed: 5,831 looks, none differ). Build VM: M-FSK floor receivers
+  -19 to -35 %, OFDM ones up to -17 %. Pi 4: OFDM receivers -10 to -31 %; two idle stations listening for calls on
+  heavy static 273/216 → 188/171 % of a core. Each switch `=0` restores the old code.
+- **GQTor's near-miss second decode is on** (`GQTOR_CPE_FB=2`): a block that failed but came near is decoded again
+  without the common-phase slope. Simulator: polar flutter +2 to +6 %, residential +2 %, clean and NVIS the same
+  links. It costs 10-18 % decode CPU and is left out while the CPU health is not OK.
+- **arm64 builds use -O3** (`./configure`'s default there; x86-64 stays at -O2): GQTor decode about -5 % on a Pi 4.
+- **A computer short of CPU (CPU health not OK) caps the M-FSK floor's decoder at 40 iterations**
+  (`GQTOR_LEAN_NBIT`; 100 otherwise): about -14 % decode CPU on a floor link, at most ~0.15 dB at the threshold, and
+  only while the computer is falling behind. Details: [performance](performance.md), "GQTor on a Raspberry Pi 4".
 
 ## 3.0.0-pre1 (pre-release, 2026-12-22)
 

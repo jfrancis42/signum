@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 524 entries, sorted by name.
+// 534 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -97,7 +97,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CORPUS", Type::String, Cat::Debug, "unset", "directory to record a det link's receive audio, link-decoder looks and sent bursts for tools/gqtor-corpus"},
 	{"GQTOR_CPE_C", Type::Double, Cat::Tune, "0.7", "common-phase slope taken out only when the pilot gaps agree at least this much (0..1; flutter reads 0.1-0.7, steady channels 0.9-1); default 0.7 since 2026-12-23: polar flutter links +3-5 %, every other channel identical; 0 = always"},
 	{"GQTOR_CPE_DBG", Type::Flag, Cat::Debug, "off", "log each block's common-phase statistics (pilot coherence, gap agreement, random-walk ratio, step)"},
-	{"GQTOR_CPE_FB", Type::Int, Cat::Tune, "0 (off)", "[undecided] a block that failed but came near is decoded again with the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope (cpe 2026-12-23)"},
+	{"GQTOR_CPE_FB", Type::Int, Cat::Tune, "2", "a block that failed but came near is decoded again with the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope, 0 = never; left out while the CPU health is not OK"},
+	{"GQTOR_CPE_FB_SKIP", Type::Flag, Cat::Tune, "on", "GQTOR_CPE_FB=2: no second decode of a block whose first took no slope out (it would decode the same); 0 = always"},
 	{"GQTOR_CPE_LS", Type::Flag, Cat::Tune, "on", "the common-phase slope refined by a straight-line fit over every pilot row (hiSL 2026-12-19; default since 2026-12-22: SL5 ~1.2 dB on clean bursts, never worse; 0 = the coarse slope alone)"},
 	{"GQTOR_CPE_LS_MAXB", Type::Int, Cat::Tune, "0 (every rung)", "[undecided] the straight-line slope fit only on rungs of at most this many bits a symbol (2 = BPSK/QPSK, SL5-SL7b); the coarse slope above (cpe 2026-12-23)"},
 	{"GQTOR_CPE_LS_RHO", Type::Double, Cat::Tune, "0 (off)", "[undecided] the straight-line slope fit only on blocks whose pilot coherence is at least this; the coarse slope below (cpe 2026-12-23)"},
@@ -132,6 +133,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_ENTRY_LEVEL", Type::Int, Cat::Tune, "2", "speed level a new link starts at (clamped 2..6)"},
 	{"GQTOR_FAIL_STEP_ONCE", Type::Flag, Cat::Tune, "on", "one rung step per failed look; =0 steps at every failed look"},
 	{"GQTOR_FASTDSP", Type::Flag, Cat::Tune, "on", "use the flat/fast DSP and LDPC code paths; =0 turns off"},
+	{"GQTOR_FFT_PAD", Type::Flag, Cat::Tune, "on", "GQTor FFTs: per-stage twiddle tables and the M-FSK spectrogram's zero padding skipped (bit-identical results, less CPU); =0 the old loops"},
 	{"GQTOR_FIRST_CONTACT", Type::Int, Cat::Tune, "7", "direct call, until the first frame of the other end is decoded (bits; 0 = none): 1 the caller stays at its first rung if an M-FSK one until a frame of the answerer's is decoded, then off OFDM while the answerer advises nothing above the floor; 2 the answerer waits for the caller's first frame while the caller could still be calling; 4 the caller ends the link once the answerer must have given up"},
 	{"GQTOR_FIRST_REPLY", Type::Flag, Cat::Tune, "on", "special handling of the first reply of a link; =0 turns off"},
 	{"GQTOR_FLOOR_SKIP_MS", Type::Double, Cat::Tune, "120", "ms after our TX end before the floor is measured (0 = at once)"},
@@ -162,6 +164,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_LDPC_LAYER", Type::Int, Cat::Tune, "1 (layered)", "1 = layered (row-by-row) min-sum schedule, the default since 2026-12-20: about half the iterations to converge; 0 = the flooding schedule (hiSL 2026-12-19)"},
 	{"GQTOR_LDPC_LAYER_A", Type::Double, Cat::Tune, "the caller's (0.75)", "[undecided] normalisation of the layered min-sum (GQTOR_LDPC_LAYER)"},
 	{"GQTOR_LDPC_STATS", Type::Flag, Cat::Debug, "off", "count LDPC decodes (calls, iterations, time, per code length) and code build times; printed to stderr at exit"},
+	{"GQTOR_LEAN_FORCE", Type::Flag, Cat::Test, "off (only the CPU health sets it)", "Test: the GQTor decoder's CPU-lean mode always on (to measure it in det links, replays and harnesses)"},
+	{"GQTOR_LEAN_NBIT", Type::Int, Cat::Tune, "40", "CPU-lean mode (CPU health not OK): the M-FSK GF(16) decoder's iteration cap (the normal cap is GQTOR_MFSK_NBIT, 100)"},
 	{"GQTOR_LISTEN", Type::Flag, Cat::Test, "off", "link-less GQTor bring-up: listen only (schedules RX)"},
 	{"GQTOR_LISTENDBG", Type::Flag, Cat::Debug, "off", "log listen-window details ([gqtor] listendbg)"},
 	{"GQTOR_LISTEN_SLOW", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the listen window sized for the slowest agreed rung before the peer is heard (the guess before 2026-12-10)"},
@@ -192,6 +196,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_MFSK_ANCHOR", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the M-FSK search also around the known offset, those candidates first (developers; off by default)"},
 	{"GQTOR_MFSK_CLIP", Type::Double, Cat::Tune, "20.0", "clip level for M-FSK tone energies (before combining)"},
 	{"GQTOR_MFSK_DA", Type::Int, Cat::Tune, "0 (off)", "data-aided timing reranking: number of seeds (clamped >=0)"},
+	{"GQTOR_MFSK_FAST", Type::Flag, Cat::Tune, "on", "M-FSK decode: the slot energies and the long window's timing sums in tighter loops (bit-identical results, less CPU); =0 the old loops"},
 	{"GQTOR_MFSK_FMAX", Type::Double, Cat::Tune, "160.0", "M-FSK maximum frequency search offset (Hz)"},
 	{"GQTOR_MFSK_ID", Type::Int, Cat::Tune, "6", "M-FSK iterative demod/decode (BICM-ID) rounds (clamped >=0)"},
 	{"GQTOR_MFSK_MAXIDS", Type::Int, Cat::Tune, "6", "max rung ids tried per M-FSK look (clamped >=1)"},
@@ -216,6 +221,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_MISS", Type::Int, Cat::Tune, "2", "missed blocks tolerated inside a burst before giving up (clamped >=1)"},
 	{"GQTOR_MITIGATE", Type::Flag, Cat::Tune, "off", "[undecided] 1 = receive-side interference notch (rx_mitigate; noise-level benefit, pending a whole-burst A/B)"},
 	{"GQTOR_MODE", Type::Int, Cat::Test, "unset (auto)", "force the GQTor rung id (default: from agreed rungs, 6 for link-less bring-up)"},
+	{"GQTOR_NB_FAST", Type::Flag, Cat::Tune, "on", "M-FSK GF(16) decoder: the shared part of each check's and variable's products kept, not recomputed (bit-identical results, less CPU); =0 the old loops"},
 	{"GQTOR_NOISELESS", Type::Flag, Cat::Tune, "on", "a noiseless channel (digital silence between bursts: snd-aloop, netloop) is detected: the band floor is held at 0 and carrier sense is an absolute test; =0 turns off"},
 	{"GQTOR_NO_AUTODETECT", Type::Flag, Cat::Tune, "off", "[undecided] 1 = no per-burst rung detection: the older SWITCH handshake (removing it means removing that protocol path)"},
 	{"GQTOR_OFDM_FIRST", Type::Flag, Cat::Tune, "on", "try OFDM rungs before M-FSK in the decoder when likely; =0 turns off"},
@@ -254,7 +260,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_STACK", Type::Flag, Cat::Tune, "off", "[undecided] 1 = a burst may be stacked right behind one of ours still on the air (the behaviour before 2026-12-10)"},
 	{"GQTOR_STATIC_HOLD", Type::Double, Cat::Tune, "4.0 (dB)", "static-loss S/N threshold in dB; \"off\" disables it"},
 	{"GQTOR_SWITCH_TEST", Type::Int, Cat::Test, "unset", "after 12 clean bursts request a switch to this rung id"},
-	{"GQTOR_TABLE_CACHE", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the OFDM carrier table kept between decodes (same values, less CPU and memory traffic; fable audit)"},
+	{"GQTOR_TABCACHE", Type::Flag, Cat::Tune, "on", "OFDM carrier tables kept between decodes (the same values; less CPU, ~48 MB at most); 0 = made at every use"},
 	{"GQTOR_TADV", Type::Int, Cat::Tune, "kCP/2 samples", "timing advance into the cyclic prefix, in samples"},
 	{"GQTOR_TCENTER", Type::Int, Cat::Tune, "1", "centre the DFT window on the delay profile read from the first block's pilot rows; 0 = kCP/2 before the chirp's path"},
 	{"GQTOR_TCENTER_DEAD", Type::Int, Cat::Tune, "4", "GQTOR_TCENTER makes no shift of this many samples or fewer (jitter on a channel without echoes)"},

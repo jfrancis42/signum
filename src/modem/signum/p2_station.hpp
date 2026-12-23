@@ -2661,7 +2661,7 @@ private:
 	void fb_note(int k, long &count)
 	{
 		if (debug_ && (fb_at_[k] < 0 || n_ - fb_at_[k] >= samples(kCpuFbHoldS)))   // the host reports it ([cpu])
-			log(k == 0 ? "CPU fallback: P3 packets tried at the expected level only" : "CPU fallback: GQTor second decodes left out");
+			log(k == 0 ? "CPU fallback: P3 packets tried at the expected level only" : "CPU fallback: GQTor decode extras left out (second decodes, long M-FSK decodes)");
 		fb_at_[k] = n_; count++;
 	}
 	long gqtor_lean_skips_seen_ = 0, gqtor_lean_n_ = 0;

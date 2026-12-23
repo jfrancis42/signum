@@ -3189,7 +3189,8 @@ before the first per-turn floor read; the 10 s defer budget is shorter than an M
   residential 22 dB and loses nowhere on links; the 2.8.0 NVIS loss was real-time spread. Measured and not adopted
   (switches kept, off): `GQTOR_CPE_C=0.95` (NVIS 6 dB -11 %, 1/4), `GQTOR_CPE_LS_MAXB=2` (the fit on BPSK/QPSK rungs
   only: flutter a little better, residential 22 dB -2.1 %, 0/3), `GQTOR_CPE_LS_RHO=0.8` (residential SL6 -7 blocks,
-  0/7), `GQTOR_CPE_FB=2` (a failed block decoded again without the slope: +13 flutter blocks for +17 % decode CPU).
+  0/7), `GQTOR_CPE_FB=2` (a failed block decoded again without the slope: +13 flutter blocks for +17 % decode CPU;
+  on by default since the same day, gated by the CPU health: see "CPU for the Raspberry Pi 4" below).
 
 ### The M-FSK floor, round two, and the long codewords' CPU (2026-12-23, simulator, deterministic links)
 
@@ -3221,6 +3222,42 @@ Deterministic 300 s links, paired seeds, collisions counted from the simulator's
   encoder and its construction work on 64-bit words: identical codes, built in two-thirds of the time, encoding
   about 90x faster. `GQTOR_LCW_SPLIT=1` (off) makes the receiver's "came near" gates read the worst of the K check
   groups instead of the long codeword's average: links unchanged, up to 19 % less LDPC work, for use with LONGCW.
+
+### CPU for the Raspberry Pi 4 (2026-12-23, corpus replay, deterministic links, Pi 4)
+
+Measured by replaying 26 recorded deterministic links (52 stations, 5,831 looks) on the build VM and on a Pi 4,
+one core each; the per-rung table is in [performance](performance.md), "GQTor on a Raspberry Pi 4". Where the time
+went on the Pi before (perf): an M-FSK floor receiver spent 26 % in the GF(16) decoder, 24 % in the acquisition
+spectrogram's FFT and 10 % in the timing sums; a heavy-static OFDM receiver 23 % in the LDPC decoder, 16 % in the
+GF(16) decoder (the floor's acquisition runs in every look) and 9 % in libm's sincos (the carrier tables).
+
+Bit-identical speedups (every look the same on x86-64; `=0` restores the old code):
+
+- `GQTOR_FFT_PAD`: the spectrogram's 4N-point FFT of N samples no longer transforms the 3N zeros (the first two
+  butterfly stages are done on the one value per group, with the same arithmetic) and reads each stage's twiddles
+  contiguously. VM: all stations -21.8 %, floor stations -19 to -35 %.
+- `GQTOR_MFSK_FAST`: the slot energies four slots at a time, the timing sums with each tone's phasor sequence made
+  once and four tones side by side. MF2 receiver -18 %.
+- `GQTOR_NB_FAST`: the GF(16) decoder's check and variable updates from running prefix products, GF(16) products
+  from a table. MF2 receiver -9 %.
+- `GQTOR_TABCACHE`: the OFDM carrier tables kept between decodes (at most about 48 MB, shared by the decoding
+  threads). Pi: OFDM receivers -8 to -31 %. VM: NVIS receiver -13 %, clean sender -17 %.
+- `GQTOR_CPE_FB_SKIP`: no near-miss second decode of a block whose first decode took no slope out (it would decode
+  the same).
+
+Decode gain, CPU-gated: `GQTOR_CPE_FB=2` on (deterministic links: polar flutter 18 / 25 dB +6.1 / +2.1 %,
+residential 14 +2.1 %, clean 12 and NVIS 10 identical; +10-18 % decode CPU). The CPU-lean state (the station's CPU
+health not OK, `Phy::cpu_lean`, now `lean_now()` in `ldpc.hpp`) leaves it out, and caps the M-FSK floor's GF(16)
+decoder at `GQTOR_LEAN_NBIT` (40) iterations instead of 100: successful decodes converge within 6 iterations above
+the threshold and 97.5 % within 40 near it, while the failed ones (mostly candidate starts holding noise) ran all
+100. Lean, same blocks: MF3 white noise 50/156/198 -> 47/153/196 of 200, NVIS 16/61 -> 14/56 of 150 (about 0.02 dB
+on white noise, up to ~0.15 dB on fading, only on a computer already short of CPU).
+
+Pi 4 totals (one core, all 52 stations): -16 % before `GQTOR_CPE_FB=2`; idle listener, two stations on noisy
+urban static, 273 / 216 -> 188 / 171 % of a core. arm64 builds now default to -O3 (about -5 % more on the Pi).
+Measured and left: an LDPC iteration cap for lean mode (not tried: the binary LDPC give-up rules cost decode before,
+longcw-cpu 2026-12-22), the static suppressor's per-sample exponentials and the least-squares row solves (no exact
+saving found), float instead of double (not bit-identical; not measured).
 
 ## How it was developed — the HF channel simulator
 

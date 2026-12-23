@@ -195,7 +195,7 @@ reads.
 | `--disable-network` | the full suite; with this, the modem-only package: the modem, chat and direct file sync only ([Two packages](#two-packages), [Modem only](modem-only.md#the-modem-only-package---disable-network)) |
 | `--enable-images` | the sync makes no radio-sized photo copies; with this, it does ([File sync](sync.md#radio-copies-of-photos)): needs libjpeg, and adds PNG, WebP and HEIC for each of libpng, libwebp and libheif it finds. Off by default, and in the released packages: one package built with it would not install on both Debian and Ubuntu (their libjpeg packages differ) |
 | `--no-pqc` | with `--enable-encryption`: leave out post-quantum encryption, so OpenSSL 3.0 is enough. `--enable-pqc` is the same as `--enable-encryption` |
-| `CXX=`, `CXXFLAGS=`, `LDFLAGS=`, `AR=` | `g++`, `-std=c++17 -O2 -g -Wall -Wextra -pthread`, none, `ar` (`TRIPLET-g++` / `TRIPLET-ar` with `--host`); also read from the environment |
+| `CXX=`, `CXXFLAGS=`, `LDFLAGS=`, `AR=` | `g++`, `-std=c++17 -O2 -g -Wall -Wextra -pthread` (`-O3` when the compiler targets arm64), none, `ar` (`TRIPLET-g++` / `TRIPLET-ar` with `--host`); also read from the environment |
 
 `./configure --help` lists them. Cross-compiling for a Raspberry Pi (64-bit)
 from an x86 machine, for example: `./configure --host=aarch64-linux-gnu`

@@ -17,6 +17,9 @@
 #include <cstdlib>
 #include <cstdio>
 #include <functional>
+#include <cstring>
+#include <memory>
+#include <mutex>
 #include "ldpc.hpp"
 
 namespace gqtor {
@@ -87,21 +90,30 @@ struct Phy {
 		for (int k = 0; k < nc; k++) { double f = kF0 + 100.0 * k + fo; for (int i = 0; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * f * i / kFs); }
 		return w;
 	}
-	// GQTOR_TABLE_CACHE (fable audit, 2026-12-23; 0 = off, as before): the carrier table kept between decodes. Every
-	// decode attempt, every clipped block built and every SNR reading made its own table: nc x samples calls of
-	// sin/cos and, for an SL5 block, 5 MB of fresh memory (309,000 complex values), more than the LDPC decode it
-	// served. The last few tables (by carriers, length and offset) are kept per thread and shared; the values are
-	// the same ones, so every result is bit for bit the same.
+	// The same table, kept (GQTOR_TABCACHE, 2026-12-23, CPU for the Raspberry Pi 4; =0: made at every use): a look
+	// decodes the same rung at the same offset many times (each candidate start, each second decode), and every call
+	// made nc x ns sines and cosines. On a Pi 4, whose libm sincos is slow, that was 9 % of an NVIS receiver's decode
+	// (perf, 2026-12-23). The entries are the same doubles table() makes. Shared by every decoding thread; at most
+	// about 48 MB are kept, the least recently used dropped first.
 	using Table = std::vector<std::vector<cd>>;
-	static bool table_cache_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_TABLE_CACHE"); return e && std::atoi(e) != 0; }(); return v; }
-	std::shared_ptr<const Table> tcache(int ns, double fo = 0.0) const {
-		if (!table_cache_on()) return std::make_shared<const Table>(table(ns, fo));
-		struct Ent { int nc = 0, ns = 0; double fo = 0; std::shared_ptr<const Table> t; unsigned long stamp = 0; };
-		thread_local Ent ents[4]; thread_local unsigned long clock = 0;
-		Ent *old = &ents[0];
-		for (Ent &e : ents) { if (e.t && e.nc == nc && e.ns == ns && e.fo == fo) { e.stamp = ++clock; return e.t; } if (e.stamp < old->stamp) old = &e; }
-		old->nc = nc; old->ns = ns; old->fo = fo; old->stamp = ++clock; old->t = std::make_shared<const Table>(table(ns, fo));
-		return old->t;
+	static bool tabcache_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_TABCACHE"); return !e || std::atoi(e) != 0; }(); return v; }
+	std::shared_ptr<const Table> table_sp(int ns, double fo = 0.0) const {
+		if (!tabcache_on()) return std::make_shared<const Table>(table(ns, fo));
+		struct Ent { int nc, ns; double fo; std::shared_ptr<const Table> t; };
+		static std::mutex mu; static std::vector<Ent> cache;   // most recently used last
+		{
+			std::lock_guard<std::mutex> lk(mu);
+			for (size_t i = cache.size(); i-- > 0;)
+				if (cache[i].nc == nc && cache[i].ns == ns && std::memcmp(&cache[i].fo, &fo, sizeof fo) == 0) {
+					Ent e = cache[i]; cache.erase(cache.begin() + long(i)); cache.push_back(e); return e.t;
+				}
+		}
+		auto t = std::make_shared<const Table>(table(ns, fo));
+		std::lock_guard<std::mutex> lk(mu);
+		cache.push_back(Ent{nc, ns, fo, t});
+		size_t bytes = 0; for (const auto &e : cache) bytes += size_t(e.nc) * size_t(e.ns) * sizeof(cd);
+		while (cache.size() > 1 && bytes > (size_t(48) << 20)) { bytes -= size_t(cache.front().nc) * size_t(cache.front().ns) * sizeof(cd); cache.erase(cache.begin()); }
+		return t;
 	}
 	// GQTOR_CFO_RX (2026-12-17): the frequency offset left in the received audio, which the receive side demodulates at
 	// (set per decoding thread by the burst decoder for the decodes of one look; 0 = the audio was turned onto the grid).
@@ -239,7 +251,7 @@ struct Phy {
 	// know exactly what was sent, see decode's SNR)
 	std::vector<float> synth(const std::vector<std::vector<cd>> &grid, int np, const std::vector<int> &ppos) const
 	{
-		const auto wp = tcache(np * stride()); const Table &w = *wp;
+		const auto wsp = table_sp(np * stride()); const auto &w = *wsp;
 		std::vector<float> y(size_t(np * stride()), 0.f);
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { cd s = grid[size_t(p)][size_t(k)]; const auto &wk = w[size_t(k)];
 			for (int i = 0; i < stride(); i++) { int idx = p * stride() + i; y[size_t(idx)] += float((s * wk[size_t(idx)]).real()); } }
@@ -326,12 +338,13 @@ struct Phy {
 	// GQTOR_CPE_FB: the common-phase stage of the next decode1 forced (-1 = as the switches say; 0 = no slope, 1 = the
 	// coarse slope, 2 = coarse + the straight-line fit)
 	static int &cpe_force() { static thread_local int v = -1; return v; }
+	static long &cpe_slopes() { static thread_local long v = 0; return v; }   // decodes that took a slope out (this thread)
 	// CPU-bound decode extras (owner 2026-12-23: extra CPU for better decodes is fine if it backs off on slow
 	// machines). cpu_lean(): set by the station from the host's CPU health (CPUadapt, set_cpu_health): while the
 	// health is not OK, and for kCpuFbHoldS after, the extras are left out (degrade, never fail). Off-line runs
 	// (simulators, det links, replays) never set it. lean_skips(): extras left out, for the station's report.
-	static std::atomic<bool> &cpu_lean() { static std::atomic<bool> v{false}; return v; }
-	static std::atomic<long> &lean_skips() { static std::atomic<long> v{0}; return v; }
+	static std::atomic<bool> &cpu_lean() { return cpu_lean_flag(); }   // (ldpc.hpp: shared with the M-FSK floor; lean_now())
+	static std::atomic<long> &lean_skips() { return cpu_lean_skips(); }
 	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; int lsq_rows = 0; std::vector<float> dd_w; bool near = false; };   // near: failed, every codeword's share of failed checks under 0.35 (GQTOR_CPE_FB)   // sel_db: frequency selectivity (see below); lsq_rows: rows rebuilt (GQTOR_LSQ); dd_w: GQTOR_DDIMP weights for a second decode
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
@@ -780,7 +793,9 @@ struct Phy {
 	             const std::vector<const std::vector<double> *> *chase = nullptr, std::vector<double> *llr_out = nullptr,
 	             int *chase_used = nullptr, const float *gw = nullptr, const float *xr = nullptr) const {
 		if (LdpcStats::on()) LdpcStats::get().add("phy.decode");
+		const long slopes0 = cpe_slopes();
 		RxOut o = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out, chase_used, gw, xr, xr, 0);
+		const bool o_sloped = cpe_slopes() != slopes0;
 		// GQTOR_DDIMP (static-x, 2026-12-16): a block that failed but came near is decoded again with the static found
 		// against its own decisions (decode1, the end): the samples weighted by how free of static they are, each row
 		// solved by weighted least squares. Each round may find the static again from the newer decisions.
@@ -804,8 +819,12 @@ struct Phy {
 		// GQTOR_CPE_FB=m (cpe 2026-12-23; 0 = off): a block that failed but came near (o.near) is decoded once more with
 		// the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope at all. The fit that wins on steady
 		// channels can turn a fading block's rows the wrong way; the decoder's syndrome says which estimate was right.
-		if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0 && cpu_lean().load(std::memory_order_relaxed)) lean_skips()++;
-		else if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0) {
+		// GQTOR_CPE_FB_SKIP (2026-12-23, on; =0 always): with m = 2, a block whose first decode took no slope out would
+		// decode again exactly as it did (the forced stage changes nothing else), so that decode is not made.
+		static const bool fb_skip = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB_SKIP"); return !e || std::atoi(e) != 0; }();
+		const bool fb_same = fb_skip && cpe_fb() == 2 && !o_sloped;
+		if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0 && !fb_same && lean_now()) lean_skips()++;
+		else if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0 && !fb_same) {
 			std::vector<double> l2; int cu = -1;
 			cpe_force() = cpe_fb() == 1 ? 1 : 0;
 			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, gw, xr, xr, 0);
@@ -846,7 +865,10 @@ struct Phy {
 	// bits the soft bits' best single scale is 0.25-0.35 under static (the large ones too sure), but the limit changed no
 	// block on polar flutter, residential, noisy urban or NVIS (100 a point) and lost 1-2 of 100 on white-noise 16-QAM.)
 	static int cwfb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CWFB"); return e ? std::atoi(e) : 0; }(); return v; }
-	static int cpe_fb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB"); return e ? std::atoi(e) : 0; }(); return v; }
+	// Default 2 since 2026-12-23 (det links, 8 seeds a fading case; gqtor.md "CPU for the Raspberry Pi 4"): polar
+	// flutter 18/25 dB +6.1/+2.1 %, residential 14 +2.1 %, clean and NVIS the same links; it costs decode CPU, so it is
+	// left out while the CPU health is not OK (lean_now()).
+	static int cpe_fb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB"); return e ? std::atoi(e) : 2; }(); return v; }
 	RxOut decode1(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel, double blank_sigma, int K,
 	              const std::vector<const std::vector<double> *> *chase, std::vector<double> *llr_out,
 	              int *chase_used, const float *gw, const float *xr, const float *ddraw, int ddpass) const {
@@ -861,9 +883,9 @@ struct Phy {
 			for (auto &v : y) if (std::fabs(double(v)) > thr) v = 0.f;
 		}
 		const double fo = genie() ? 0.0 : rx_foff();
-		const auto wp = tcache(np * stride(), fo); const Table &w = *wp;   // the carriers as received
+		const auto wsp = table_sp(np * stride(), fo); const auto &w = *wsp;   // the carriers as received
 		std::shared_ptr<const Table> wr_store;              // ... and as sent (to demodulate what the receiver rebuilds of the sent rows)
-		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (!wr_store) wr_store = tcache(np * stride()); return *wr_store; };
+		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (!wr_store) wr_store = table_sp(np * stride()); return *wr_store; };
 		// demod over the body (skip CP)
 		std::vector<std::vector<cd>> z(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;
@@ -987,6 +1009,7 @@ struct Phy {
 				static const double ls_rho = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS_RHO"); return e ? std::atof(e) : 0.0; }();
 				const int cforce = cpe_force();
 				if (cforce != 0 && (cforce > 0 || agree >= cmin) && std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
+					cpe_slopes()++;
 					double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
 					// GQTOR_CPE_LS (hiSL, 2026-12-19; default on since 2026-12-22, =0 the coarse slope alone): refine that slope with a straight-line fit over
 					// every pilot row. The neighbour products see one pilot gap each, so near a rung's threshold the slope

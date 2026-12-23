@@ -913,7 +913,11 @@ struct Phy {
 					// the whole block is ~10x more precise on SL5's 18 pilot rows. The coarse step still catches an offset
 					// too big for the fit.
 					static const bool ls = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS"); return !e || std::atoi(e) != 0; }();   // default on since 2026-12-22 (cpe-2026-12-22)
-					const bool use_ls = cforce >= 0 ? cforce == 2 : (ls && (ls_rho <= 0 || rho >= ls_rho));
+					// GQTOR_CPE_LS_MAXB=b (cpe 2026-12-23; 0 = every rung): the fit only on rungs of at most b bits a symbol.
+					// It gains where the coarse slope's noise matters, near the BPSK/QPSK thresholds (SL5-SL7); on polar
+					// flutter at SL9 the corpus decoded 17 more blocks without it (21 bursts better, 7 worse).
+					static const int ls_maxb = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS_MAXB"); return e ? std::atoi(e) : 0; }();
+					const bool use_ls = cforce >= 0 ? cforce == 2 : (ls && (ls_rho <= 0 || rho >= ls_rho) && (ls_maxb <= 0 || q.b <= ls_maxb));
 					if (use_ls && ppos.size() >= 3) {
 						std::vector<cd> hb(size_t(nc), cd(0, 0));
 						for (int pp : ppos) { const cd r = std::polar(1.0, -slope * double(pp)); for (int k = 0; k < nc; k++) hb[size_t(k)] += z[size_t(pp)][size_t(k)] * r; }

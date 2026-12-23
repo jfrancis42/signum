@@ -96,6 +96,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CPE_DBG", Type::Flag, Cat::Debug, "off", "log each block's common-phase statistics (pilot coherence, gap agreement, random-walk ratio, step)"},
 	{"GQTOR_CPE_FB", Type::Int, Cat::Tune, "0 (off)", "[undecided] a block that failed but came near is decoded again with the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope (cpe 2026-12-23)"},
 	{"GQTOR_CPE_LS", Type::Flag, Cat::Tune, "on", "the common-phase slope refined by a straight-line fit over every pilot row (hiSL 2026-12-19; default since 2026-12-22: SL5 ~1.2 dB on clean bursts, never worse; 0 = the coarse slope alone)"},
+	{"GQTOR_CPE_LS_MAXB", Type::Int, Cat::Tune, "0 (every rung)", "[undecided] the straight-line slope fit only on rungs of at most this many bits a symbol (2 = BPSK/QPSK, SL5-SL7b); the coarse slope above (cpe 2026-12-23)"},
 	{"GQTOR_CPE_LS_RHO", Type::Double, Cat::Tune, "0 (off)", "[undecided] the straight-line slope fit only on blocks whose pilot coherence is at least this; the coarse slope below (cpe 2026-12-23)"},
 	{"GQTOR_CPE_MAX", Type::Double, Cat::Tune, "0.0 (off)", "[undecided] only apply a common-phase slope up to this many radians per pilot gap (hiphy A/B)"},
 	{"GQTOR_CPE_SIG", Type::Double, Cat::Tune, "0.0 (off)", "[undecided] common-phase slope applied only above x times the random walk (0 = always; a 3x gate did not help)"},

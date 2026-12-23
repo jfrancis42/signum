@@ -20,6 +20,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   144 → 0. P3 set-up greeting combined over repeats (295).
 
 ### Changed
+- **GQTor under fast flutter:** the common-phase slope is taken out only on blocks whose pilots agree
+  (`GQTOR_CPE_C=0.7`, receive side only; `=0` as before). Simulator: polar flutter +3 to +5 %, every other channel
+  the same link byte for byte.
 - **P3 throughput: answers after long packets read at the predicted time** (fix 296): +15-55 % near a level change
   on fading and noisy channels (simulator). P1-P3 changes are receive side only; see
   [modes](modes.md), "Receiver fixes for P1, P2 and P3".

@@ -3177,6 +3177,20 @@ belongs on a thread of its own.
 Not changed: carrier sense's fallback test (floor 0, seed at the first call) is still used on a noisy channel
 before the first per-turn floor read; the 10 s defer budget is shorter than an M-FSK floor burst.
 
+### The common-phase slope under flutter (2026-12-23, simulator, deterministic links)
+
+- **`GQTOR_CPE_C`** (0.7 by default since 2026-12-23; `=0` always take the slope out, as before). The common-phase
+  slope is taken out only when the pilot gaps agree (|sum of the per-gap sums| / the sum of their sizes at least
+  0.7). Under fast flutter each gap turns its own way and the "slope" turned the rows by the fade. Deterministic
+  links, 16 seeds each: polar flutter 12 / 18 / 25 dB +2.8 / +5.4 / +5.2 % (25 seeds better, 13 worse); every other
+  channel (clean, bench radios, residential, NVIS; 104 links) the same link byte for byte; recorded-burst replay
+  +14 flutter blocks (7 bursts better, 0 worse). Receive side only. Re-measured the same day on today's code:
+  `GQTOR_CPE_LS` (the fit itself) gains on residential 8 dB (+31 % links, all 8 seeds), NVIS 10/15 dB and
+  residential 22 dB and loses nowhere on links; the 2.8.0 NVIS loss was real-time spread. Measured and not adopted
+  (switches kept, off): `GQTOR_CPE_C=0.95` (NVIS 6 dB -11 %, 1/4), `GQTOR_CPE_LS_MAXB=2` (the fit on BPSK/QPSK rungs
+  only: flutter a little better, residential 22 dB -2.1 %, 0/3), `GQTOR_CPE_LS_RHO=0.8` (residential SL6 -7 blocks,
+  0/7), `GQTOR_CPE_FB=2` (a failed block decoded again without the slope: +13 flutter blocks for +17 % decode CPU).
+
 ### The M-FSK floor, round two, and the long codewords' CPU (2026-12-23, simulator, deterministic links)
 
 Deterministic 300 s links, paired seeds, collisions counted from the simulator's log.

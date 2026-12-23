@@ -15,6 +15,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
+#include <memory>
+#include <mutex>
 #include "ldpc.hpp"
 
 namespace gqtor {
@@ -84,6 +87,31 @@ struct Phy {
 		std::vector<std::vector<cd>> w(size_t(nc), std::vector<cd>(size_t(ns), cd(0, 0)));
 		for (int k = 0; k < nc; k++) { double f = kF0 + 100.0 * k + fo; for (int i = 0; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * f * i / kFs); }
 		return w;
+	}
+	// The same table, kept (GQTOR_TABCACHE, 2026-12-23, CPU for the Raspberry Pi 4; =0: made at every use): a look
+	// decodes the same rung at the same offset many times (each candidate start, each second decode), and every call
+	// made nc x ns sines and cosines. On a Pi 4, whose libm sincos is slow, that was 9 % of an NVIS receiver's decode
+	// (perf, 2026-12-23). The entries are the same doubles table() makes. Shared by every decoding thread; at most
+	// about 48 MB are kept, the least recently used dropped first.
+	using Table = std::vector<std::vector<cd>>;
+	static bool tabcache_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_TABCACHE"); return !e || std::atoi(e) != 0; }(); return v; }
+	std::shared_ptr<const Table> table_sp(int ns, double fo = 0.0) const {
+		if (!tabcache_on()) return std::make_shared<const Table>(table(ns, fo));
+		struct Ent { int nc, ns; double fo; std::shared_ptr<const Table> t; };
+		static std::mutex mu; static std::vector<Ent> cache;   // most recently used last
+		{
+			std::lock_guard<std::mutex> lk(mu);
+			for (size_t i = cache.size(); i-- > 0;)
+				if (cache[i].nc == nc && cache[i].ns == ns && std::memcmp(&cache[i].fo, &fo, sizeof fo) == 0) {
+					Ent e = cache[i]; cache.erase(cache.begin() + long(i)); cache.push_back(e); return e.t;
+				}
+		}
+		auto t = std::make_shared<const Table>(table(ns, fo));
+		std::lock_guard<std::mutex> lk(mu);
+		cache.push_back(Ent{nc, ns, fo, t});
+		size_t bytes = 0; for (const auto &e : cache) bytes += size_t(e.nc) * size_t(e.ns) * sizeof(cd);
+		while (cache.size() > 1 && bytes > (size_t(48) << 20)) { bytes -= size_t(cache.front().nc) * size_t(cache.front().ns) * sizeof(cd); cache.erase(cache.begin()); }
+		return t;
 	}
 	// GQTOR_CFO_RX (2026-12-17): the frequency offset left in the received audio, which the receive side demodulates at
 	// (set per decoding thread by the burst decoder for the decodes of one look; 0 = the audio was turned onto the grid).
@@ -204,7 +232,7 @@ struct Phy {
 	// know exactly what was sent, see decode's SNR)
 	std::vector<float> synth(const std::vector<std::vector<cd>> &grid, int np, const std::vector<int> &ppos) const
 	{
-		auto w = table(np * stride());
+		const auto wsp = table_sp(np * stride()); const auto &w = *wsp;
 		std::vector<float> y(size_t(np * stride()), 0.f);
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { cd s = grid[size_t(p)][size_t(k)]; const auto &wk = w[size_t(k)];
 			for (int i = 0; i < stride(); i++) { int idx = p * stride() + i; y[size_t(idx)] += float((s * wk[size_t(idx)]).real()); } }
@@ -789,9 +817,9 @@ struct Phy {
 			for (auto &v : y) if (std::fabs(double(v)) > thr) v = 0.f;
 		}
 		const double fo = genie() ? 0.0 : rx_foff();
-		auto w = table(np * stride(), fo);                    // the carriers as received
-		std::vector<std::vector<cd>> wr_store;              // ... and as sent (to demodulate what the receiver rebuilds of the sent rows)
-		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (wr_store.empty()) wr_store = table(np * stride()); return wr_store; };
+		const auto wsp = table_sp(np * stride(), fo); const auto &w = *wsp;   // the carriers as received
+		std::shared_ptr<const Table> wr_store;              // ... and as sent (to demodulate what the receiver rebuilds of the sent rows)
+		auto wref = [&]() -> const std::vector<std::vector<cd>> & { if (fo == 0.0) return w; if (!wr_store) wr_store = table_sp(np * stride()); return *wr_store; };
 		// demod over the body (skip CP)
 		std::vector<std::vector<cd>> z(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 		for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = w[size_t(k)]; cd acc = 0;

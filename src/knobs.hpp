@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 524 entries, sorted by name.
+// 533 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -255,6 +255,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_STACK", Type::Flag, Cat::Tune, "off", "[undecided] 1 = a burst may be stacked right behind one of ours still on the air (the behaviour before 2026-12-10)"},
 	{"GQTOR_STATIC_HOLD", Type::Double, Cat::Tune, "4.0 (dB)", "static-loss S/N threshold in dB; \"off\" disables it"},
 	{"GQTOR_SWITCH_TEST", Type::Int, Cat::Test, "unset", "after 12 clean bursts request a switch to this rung id"},
+	{"GQTOR_TABCACHE", Type::Flag, Cat::Tune, "on", "OFDM carrier tables kept between decodes (the same values; less CPU, ~48 MB at most); 0 = made at every use"},
 	{"GQTOR_TADV", Type::Int, Cat::Tune, "kCP/2 samples", "timing advance into the cyclic prefix, in samples"},
 	{"GQTOR_TCENTER", Type::Int, Cat::Tune, "1", "centre the DFT window on the delay profile read from the first block's pilot rows; 0 = kCP/2 before the chirp's path"},
 	{"GQTOR_TCENTER_DEAD", Type::Int, Cat::Tune, "4", "GQTOR_TCENTER makes no shift of this many samples or fewer (jitter on a channel without echoes)"},

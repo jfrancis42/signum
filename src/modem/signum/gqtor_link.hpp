@@ -1201,7 +1201,7 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 	const int nsym = (fr.codec.code_n(id) * std::max(1, fr.codec.cws_of(id)) + m->bits - 1) / m->bits;
 	int np; std::vector<int> ppos; std::vector<std::pair<int, int>> dmap; ph.layout(nsym, np, ppos, dmap);
 	if (w0 + long(np) * ph.stride() > long(buf.size())) return 0;
-	const auto tab = ph.table(np * ph.stride(), ::gqtor::Phy::rx_foff());
+	const auto tabsp = ph.table_sp(np * ph.stride(), ::gqtor::Phy::rx_foff()); const auto &tab = *tabsp;
 	std::vector<std::vector<std::complex<double>>> zp;
 	for (int pp : ppos) {
 		std::vector<std::complex<double>> row(static_cast<size_t>(ph.nc));

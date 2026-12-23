@@ -130,6 +130,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_ENTRY_LEVEL", Type::Int, Cat::Tune, "2", "speed level a new link starts at (clamped 2..6)"},
 	{"GQTOR_FAIL_STEP_ONCE", Type::Flag, Cat::Tune, "on", "one rung step per failed look; =0 steps at every failed look"},
 	{"GQTOR_FASTDSP", Type::Flag, Cat::Tune, "on", "use the flat/fast DSP and LDPC code paths; =0 turns off"},
+	{"GQTOR_FFT_PAD", Type::Flag, Cat::Tune, "on", "GQTor FFTs: per-stage twiddle tables and the M-FSK spectrogram's zero padding skipped (bit-identical results, less CPU); =0 the old loops"},
 	{"GQTOR_FIRST_CONTACT", Type::Int, Cat::Tune, "7", "direct call, until the first frame of the other end is decoded (bits; 0 = none): 1 the caller stays at its first rung if an M-FSK one until a frame of the answerer's is decoded, then off OFDM while the answerer advises nothing above the floor; 2 the answerer waits for the caller's first frame while the caller could still be calling; 4 the caller ends the link once the answerer must have given up"},
 	{"GQTOR_FIRST_REPLY", Type::Flag, Cat::Tune, "on", "special handling of the first reply of a link; =0 turns off"},
 	{"GQTOR_FLOOR_SKIP_MS", Type::Double, Cat::Tune, "120", "ms after our TX end before the floor is measured (0 = at once)"},

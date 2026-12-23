@@ -436,6 +436,8 @@ struct Mfsk {
 			Prev *pv = nullptr;
 			const long ab = abs_base();
 			if (ab == kNoAbs) for (auto &p : prevs) if (p.ab == kNoAbs && p.N == N && p.from == from && p.fsrch == fsrch && p.nb == gr.nb && p.klo == gr.klo) pv = &p;
+			const bool pad4 = signum::gqtor::fft_pad_on() && nf >= 4;
+			std::vector<cd> x4(pad4 ? size_t(N) : 0);
 			std::vector<long> todo; todo.reserve(size_t(gr.R));
 			for (long r = 0; r < gr.R; r++) {
 				const long w = from + r * g + W0;
@@ -450,6 +452,13 @@ struct Mfsk {
 				const long r = todo[t], r2 = t + 1 < todo.size() ? todo[t + 1] : -1;
 				const long wa = from + r * g + W0, wb = from + r2 * g + W0;
 				const bool two = r2 >= 0;
+				if (pad4) {                             // GQTOR_FFT_PAD: the N points only (the rest are zero)
+					for (int n = 0; n < N; n++) {
+						const long ia = wa + n, ib = wb + n;
+						x4[size_t(n)] = cd(ia >= 0 && ia < ny ? double(y[ia]) : 0.0, two && ib >= 0 && ib < ny ? double(y[ib]) : 0.0);
+					}
+					signum::gqtor::fft_two_real_pow(fb, nf, lo, hi, pa.data(), pb.data(), x4.data());
+				} else {
 				for (int n = 0; n < nf; n++) {
 					const long ia = wa + n, ib = wb + n;
 					const double xa = (n < N && ia >= 0 && ia < ny) ? double(y[ia]) : 0.0;
@@ -457,6 +466,7 @@ struct Mfsk {
 					fb[size_t(n)] = cd(xa, xb);
 				}
 				signum::gqtor::fft_two_real_pow(fb, nf, lo, hi, pa.data(), pb.data());
+				}
 				for (int q = 0; q < (two ? 2 : 1); q++) {
 					const double *pw = q == 0 ? pa.data() : pb.data();
 					for (int l = 0; l < L; l++) tmp[size_t(l)] = pw[Qa * (b0() + l) - lo];

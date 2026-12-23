@@ -437,16 +437,19 @@ public:
 	// CPUadapt on, CPU-bound extras are left out (degrade, never fail): P3 decodes only the expected level
 	// while packets decode at it (p3_fb_steady). cpu_fallbacks(): the ones applied in the last kCpuFbHoldS
 	// (FB_* bits), for the host to report.
-	enum { FB_P3_LEVELS = 1 };
+	enum { FB_P3_LEVELS = 1, FB_GQ_EXTRAS = 2 };
 	void set_cpu_health(int s)
 	{
 		cpu_health_ = s;
 		if (s > 0) cpu_fb_until_ = std::max(cpu_fb_until_, n_ + samples(kCpuFbHoldS));
+		// GQTor's decode extras (gqtor::Phy::cpu_lean): left out on the same terms as P3's, but whatever the
+		// P3 long-packet setting; a skip since the last poll is reported like P3's fallback
+		gqtor_lean_set();
 	}
 	int cpu_fallbacks() const
 	{
 		int m = 0;
-		for (int k = 0; k < 1; k++) if (fb_at_[k] >= 0 && n_ - fb_at_[k] < samples(kCpuFbHoldS)) m |= 1 << k;
+		for (int k = 0; k < 2; k++) if (fb_at_[k] >= 0 && n_ - fb_at_[k] < samples(kCpuFbHoldS)) m |= 1 << k;
 		return m;
 	}
 	int p3_long_ceiling() const { return p3l_ceil_; }   // the highest level long packets are asked for in real time (0: none)
@@ -2640,7 +2643,7 @@ private:
 	static constexpr double kCpuFbHoldS = 60.0;
 	int cpu_health_ = 0;
 	int64_t cpu_fb_until_ = -1;                      // fall back until this sample (the health not OK, plus the hold)
-	int64_t fb_at_[1] = {-1};                        // when each fallback last changed something (FB_* bit k)
+	int64_t fb_at_[2] = {-1, -1};                        // when each fallback last changed something (FB_* bit k)
 	mutable int64_t fb_slot_ = -1;
 	mutable bool fb_slot_on_ = false;
 	static int cpu_fb_env() { static const int v = SIGNUM_KNOB("CPU_FALLBACK_OLD") ? 0 : SIGNUM_KNOB("CPU_FALLBACK_FORCE") ? 1 : -1; return v; }
@@ -2657,9 +2660,11 @@ private:
 	void fb_note(int k, long &count)
 	{
 		if (debug_ && (fb_at_[k] < 0 || n_ - fb_at_[k] >= samples(kCpuFbHoldS)))   // the host reports it ([cpu])
-			log("CPU fallback: P3 packets tried at the expected level only");
+			log(k == 0 ? "CPU fallback: P3 packets tried at the expected level only" : "CPU fallback: GQTor second decodes left out");
 		fb_at_[k] = n_; count++;
 	}
+	long gqtor_lean_skips_seen_ = 0, gqtor_lean_n_ = 0;
+	void gqtor_lean_set();
 
 	static std::vector<int> p3_try_levels(int lv, bool up);
 	// One level's timing (SL5: Sync5; SL2-4, SL6: LvSync) and the data-independent part of its demodulation.

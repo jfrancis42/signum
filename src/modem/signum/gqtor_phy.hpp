@@ -9,6 +9,7 @@
 #pragma once
 #include "knobs.hpp"
 #include <algorithm>
+#include <atomic>
 #include <complex>
 #include <vector>
 #include <cmath>
@@ -283,6 +284,12 @@ struct Phy {
 	// GQTOR_CPE_FB: the common-phase stage of the next decode1 forced (-1 = as the switches say; 0 = no slope, 1 = the
 	// coarse slope, 2 = coarse + the straight-line fit)
 	static int &cpe_force() { static thread_local int v = -1; return v; }
+	// CPU-bound decode extras (owner 2026-12-23: extra CPU for better decodes is fine if it backs off on slow
+	// machines). cpu_lean(): set by the station from the host's CPU health (CPUadapt, set_cpu_health): while the
+	// health is not OK, and for kCpuFbHoldS after, the extras are left out (degrade, never fail). Off-line runs
+	// (simulators, det links, replays) never set it. lean_skips(): extras left out, for the station's report.
+	static std::atomic<bool> &cpu_lean() { static std::atomic<bool> v{false}; return v; }
+	static std::atomic<long> &lean_skips() { static std::atomic<long> v{0}; return v; }
 	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; int lsq_rows = 0; std::vector<float> dd_w; bool near = false; };   // near: failed, every codeword's share of failed checks under 0.35 (GQTOR_CPE_FB)   // sel_db: frequency selectivity (see below); lsq_rows: rows rebuilt (GQTOR_LSQ); dd_w: GQTOR_DDIMP weights for a second decode
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
@@ -755,7 +762,8 @@ struct Phy {
 		// GQTOR_CPE_FB=m (cpe 2026-12-23; 0 = off): a block that failed but came near (o.near) is decoded once more with
 		// the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope at all. The fit that wins on steady
 		// channels can turn a fading block's rows the wrong way; the decoder's syndrome says which estimate was right.
-		if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0) {
+		if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0 && cpu_lean().load(std::memory_order_relaxed)) lean_skips()++;
+		else if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0) {
 			std::vector<double> l2; int cu = -1;
 			cpe_force() = cpe_fb() == 1 ? 1 : 0;
 			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, gw, xr, xr, 0);

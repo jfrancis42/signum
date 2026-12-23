@@ -2777,3 +2777,14 @@ void P2Station::gqtor_link_ready()
 }
 
 }  // namespace fmodem
+
+// GQTor's CPU-bound decode extras follow the host's CPU health (set_cpu_health, every poll): left out while it is
+// not OK and for kCpuFbHoldS after, as P3's fallback, on a real-time station only (CPU_FALLBACK_OLD=1: never,
+// CPU_FALLBACK_FORCE=1: always). The decoder counts the extras it left out; a new one is reported (FB_GQ_EXTRAS).
+void fmodem::P2Station::gqtor_lean_set()
+{
+	const bool lean = cfg_.realtime && cpu_fb_env() != 0 && (cpu_fb_env() == 1 || n_ < cpu_fb_until_);
+	::gqtor::Phy::cpu_lean().store(lean, std::memory_order_relaxed);
+	const long k = ::gqtor::Phy::lean_skips().load(std::memory_order_relaxed);
+	if (k != gqtor_lean_skips_seen_) { gqtor_lean_skips_seen_ = k; fb_note(1, gqtor_lean_n_); }
+}

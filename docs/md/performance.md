@@ -26,6 +26,8 @@ ESP32 is not supported.
 | **x86-64 laptop** (Intel Core i7-8550U, 4 cores / 8 threads) | all | all | all, short and long packets, SL6 | Signum's full test suite passes |
 | Raspberry Pi 5, other x86 | not measured | | | expected to have more headroom than a Pi 4 |
 
+GQTor on a Pi 4: every rung decodes; heavy static is the limit (see [GQTor on a Raspberry Pi 4](#gqtor-on-a-raspberry-pi-4)).
+
 Measured 2026-11-15 (after version 0.4.0). On the Pi 4 the whole test suite passes. A computer slower
 than that is handled by the adaptive CPU features (below): if its long decodes come late, Signum asks for
 short packets above the level it can keep up with, and the link still reaches SL6 with short packets.
@@ -350,3 +352,55 @@ slip (as much work as the normal one, by design), the SL1 decode (it is
 what keeps a starved link up, and runs below the other decodes), and
 memory ARQ (it runs only on failed packets, not seen behind any late
 decode). With `CPUadapt 0` none of this is done.
+
+## GQTor on a Raspberry Pi 4
+
+Measured 2026-12-23 by replaying recorded links (26 deterministic links, 52 stations, 5,831 receive looks: the
+M-FSK floor MF1/MF2/MF3/MF5, OFDM clean 2-30 dB, residential 14, polar flutter 18, NVIS 10 and noisy urban
+25 dB) through the GQTor receiver on ONE Pi 4 core (1.8 GHz, three cores busy, about 80 °C). The figure is decode
+CPU over the link's air time on that core: under 1 keeps up on one core. A Pi 4 core decodes GQTor about as fast
+as one core of the build VM under load.
+
+| link | before | now (this release) |
+|---|---|---|
+| M-FSK floor MF1 / MF2 (either end) | 0.28-0.32 | 0.28-0.30 |
+| MF3 | 0.17-0.18 | 0.14-0.15 |
+| MF5 sender / receiver | 0.67 / 0.09 | 0.54 / 0.07 |
+| OFDM clean 2-30 dB | 0.08-0.37 | 0.06-0.31 |
+| polar flutter 18 dB | 0.27-0.34 | 0.23-0.31 |
+| residential 14 dB, receiver | 0.69 (max 0.73) | 0.53 (max 0.58) |
+| noisy urban 25 dB, receiver | 0.70-1.49 | 0.60-1.28 |
+| NVIS 10 dB, receiver | 1.24 (max 1.56) | 0.90 (max 1.14) |
+
+"Now" is without the near-miss second decode (`GQTOR_CPE_FB=2`, below), which adds 10-18 % on OFDM receivers
+while the CPU health is OK. Every look decided the same as before on x86-64; on arm64 one look of the 5,831 moved (see below).
+
+**What a Pi 4 does with GQTor:**
+
+- **Every rung decodes on a Pi 4.** The M-FSK floor (MF1-MF5) and the OFDM rungs on clean, fading and moderate
+  static use under a third of one core.
+- **Heavy static (NVIS crashes, noisy urban) is the limit:** the busiest receiver needs more than one core
+  single-threaded (up to 1.1-1.3). GQTor spreads the candidate rungs of a look over up to three threads
+  (`GQTOR_PAR`), so one station on a four-core Pi keeps up; a look can still take several seconds there.
+- **MF1/MF2 looks take 7-12 s** on a Pi core (looks for a whole 18 s frame); the same on the build VM, so it is
+  the rung, not the Pi.
+- **Idle**, two stations listening for GQTor calls on noisy-urban static: 273 / 216 % of a core before, 188 /
+  171 % now (both stations together; clean channel: about 60 %).
+
+**When the CPU health is not OK** (BUSY or STARVED, and for a minute after), GQTor leaves out its CPU-costly
+extras ("GQTor decode extras left out" in `CPULoad` and the log): the near-miss second decodes, and the M-FSK
+floor's GF(16) decoder stops at 40 iterations instead of 100 (`GQTOR_LEAN_NBIT`; about -14 % CPU on a floor link,
+up to about 0.15 dB at the threshold on fading, 0.02 dB on white noise). The link keeps working; a faster computer
+just decodes a little more. `GQTOR_LEAN_FORCE=1` turns that mode on for tests.
+
+**The near-miss second decode** (`GQTOR_CPE_FB=2`, on by default): a block that failed but came near is decoded
+again without the common-phase slope. Deterministic links: polar flutter 18 / 25 dB +6.1 / +2.1 %, residential
++2.1 %, clean and NVIS the same links. It costs 10-18 % decode CPU on OFDM receivers, none when the CPU health is
+not OK.
+
+**arm64 builds use -O3** (`./configure`'s default there; -O2 on x86-64, where -O3 gained nothing): GQTor decode
+about -5 % CPU on the Pi 4 against -O2. On arm64 the last bits of the floating-point results depend on the build
+(the compiler fuses multiply-adds where its inlining allows, and the Pi's maths library is not the PC's): of the
+5,831 replayed looks, one decided differently between any two arm64 builds (a block decoded in one and not in the
+other), also between two builds of the same code at -O2 and -O3. `-ffp-contract=off` did not make the Pi match
+the PC and cost 4 %, so it is not used. On x86-64 every "same decisions" above is exact.

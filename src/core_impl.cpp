@@ -551,7 +551,7 @@ void CoreImpl::poll_load(double t)
 		const int m = st().cpu_fallbacks();
 		std::vector<std::string> f;
 		if (m & fmodem::P2Station::FB_P3_LEVELS) f.push_back("P3 packets tried at the expected level only");
-		if (m & fmodem::P2Station::FB_GQ_EXTRAS) f.push_back("GQTor second decodes left out");
+		if (m & fmodem::P2Station::FB_GQ_EXTRAS) f.push_back("GQTor decode extras left out");
 		if (health_.set_fallbacks(f)) panel_.last.clear();
 	}
 	if (load_probe && t - load_t_ >= 5.0) {

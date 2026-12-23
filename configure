@@ -106,7 +106,13 @@ fi
 if [ -z "${CXX:-}" ]; then
 	if [ -n "$host" ]; then CXX=$host-g++; else CXX=g++; fi
 fi
-: "${CXXFLAGS:=-std=c++17 -O2 -g -Wall -Wextra -pthread}"
+# The default optimisation: -O3 for arm64 (2026-12-23, Raspberry Pi 4: GQTor decode -6.5 % CPU over -O2 with the
+# same decisions, docs/md/performance.md; no gain on x86-64, which stays at -O2). No -ffast-math: the floating-point
+# results are the same at either level. A CXXFLAGS of your own replaces all of this.
+if [ -z "${CXXFLAGS:-}" ]; then
+	case $($CXX -dumpmachine 2>/dev/null) in aarch64*|arm64*) opt=-O3 ;; *) opt=-O2 ;; esac
+	CXXFLAGS="-std=c++17 $opt -g -Wall -Wextra -pthread"
+fi
 : "${LDFLAGS:=}"
 case $CXXFLAGS in *-std=*) ;; *) CXXFLAGS="-std=c++17 $CXXFLAGS" ;; esac
 case $CXXFLAGS in *-pthread*) ;; *) CXXFLAGS="$CXXFLAGS -pthread" ;; esac

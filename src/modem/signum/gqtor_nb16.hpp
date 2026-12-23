@@ -7,6 +7,7 @@
 // Decoding: belief propagation in the probability domain with the check nodes in the Walsh-Hadamard domain
 // (FFT-BP; Davey and MacKay 1998, Barnault and Declercq 2003): ideas only, our own implementation.
 #pragma once
+#include "knobs.hpp"
 #include "ldpc_designed.hpp"
 #include <array>
 #include <cmath>
@@ -34,6 +35,10 @@ template <size_t Q> inline void wht(std::array<double, Q> &a)
 		for (size_t i = 0; i < Q; i += h << 1)
 			for (size_t j = i; j < i + h; j++) { const double x = a[j], y = a[j + h]; a[j] = x + y; a[j + h] = x - y; }
 }
+
+// GQTOR_NB_FAST (2026-12-23, CPU for the Raspberry Pi 4; =0 the old loops): the decoder below without recomputing
+// the shared part of each "every other edge" product (bit-identical)
+inline bool nb_fast_on() { static const bool v = [] { const char *ev = SIGNUM_KNOB("GQTOR_NB_FAST"); return !ev || std::atoi(ev) != 0; }(); return v; }
 
 template <int P> struct CodeT {
 	static constexpr int q = 1 << P;
@@ -111,9 +116,61 @@ template <int P> struct CodeT {
 		for (int f : fixed0) { pr[size_t(f)].fill(1e-30); pr[size_t(f)][0] = 1.0; }
 		for (size_t i = 0; i < e.size(); i++) qm[i] = pr[size_t(e[i].v)];
 		x.assign(size_t(n), 0);
-		std::vector<PV> W;
+		std::vector<PV> W, Pre;
+		const bool fast = nb_fast_on();
+		// GQTOR_NB_FAST: g.mul(h, a) read from a table (the same values)
+		static const std::vector<std::array<uint8_t, size_t(q)>> mt = [] {
+			std::vector<std::array<uint8_t, size_t(q)>> t(static_cast<size_t>(q)); const GFq<P> &gg = gfq<P>();
+			for (int h = 0; h < q; h++) for (int a = 0; a < q; a++) t[size_t(h)][size_t(a)] = gg.mul(h, a);
+			return t; }();
 		for (int it = 0; it < iters; it++) {
 			// checks
+			if (fast) {
+				// GQTOR_NB_FAST (2026-12-23): the same products in the same order, bit-identical. "Every other edge's
+				// transform" was a left fold from 1.0 over the edges but one; its part before the left-out edge is the
+				// same left fold for every edge after it, so it is kept (Pre) rather than recomputed (1.0 * x = x
+				// exactly). Same for the variables' "every other check".
+				for (int c = 0; c < m; c++) {
+					const auto &E = ce[size_t(c)]; const size_t d = E.size();
+					W.resize(d); Pre.resize(d + 1);
+					for (size_t j = 0; j < d; j++) {
+						const auto &ed = e[size_t(E[j])];
+						const uint8_t *mh = mt[ed.h].data();
+						for (int a = 0; a < q; a++) W[j][mh[a]] = qm[size_t(E[j])][size_t(a)];   // z = h x (a permutation: every cell set)
+						wht(W[j]);
+					}
+					Pre[0].fill(1.0);
+					for (size_t j = 0; j < d; j++) {
+						PV p = Pre[j];                                    // 1.0 * W[0] * ... * W[j-1]
+						if (j + 1 < d) for (int a = 0; a < q; a++) Pre[j + 1][size_t(a)] = Pre[j][size_t(a)] * W[j][size_t(a)];
+						for (size_t jj = j + 1; jj < d; jj++) for (int a = 0; a < q; a++) p[size_t(a)] *= W[jj][size_t(a)];
+						wht(p);   // inverse up to 1/q
+						const auto &ed = e[size_t(E[j])];
+						double s = 0;
+						const uint8_t *mh = mt[ed.h].data();
+						for (int a = 0; a < q; a++) { const double v = std::max(1e-30, p[mh[a]]); r[size_t(E[j])][size_t(a)] = v; s += v; }
+						for (int a = 0; a < q; a++) r[size_t(E[j])][size_t(a)] /= s;
+					}
+				}
+				for (int v = 0; v < n; v++) {
+					const auto &E = ve[size_t(v)]; const size_t d = E.size();
+					Pre.resize(d + 1);
+					Pre[0] = pr[size_t(v)];
+					for (size_t j = 0; j < d; j++) for (int a = 0; a < q; a++) Pre[j + 1][size_t(a)] = Pre[j][size_t(a)] * r[size_t(E[j])][size_t(a)];
+					const PV &post = Pre[d];                              // pr * r[E[0]] * ... (as before)
+					int ba = 0; for (int a = 1; a < q; a++) if (post[size_t(a)] > post[size_t(ba)]) ba = a;
+					x[size_t(v)] = ba;
+					for (size_t j = 0; j < d; j++) {
+						PV o = Pre[j];
+						for (size_t jj = j + 1; jj < d; jj++) for (int a = 0; a < q; a++) o[size_t(a)] *= r[size_t(E[jj])][size_t(a)];
+						double s = 0; for (int a = 0; a < q; a++) { o[size_t(a)] = std::max(1e-30, o[size_t(a)]); s += o[size_t(a)]; }
+						for (int a = 0; a < q; a++) o[size_t(a)] /= s;
+						qm[size_t(E[j])] = o;
+					}
+				}
+				if (syndrome_ok(x)) { if (used) *used = it + 1; return true; }
+				continue;
+			}
 			for (int c = 0; c < m; c++) {
 				const auto &E = ce[size_t(c)]; const size_t d = E.size();
 				W.assign(d, PV{});

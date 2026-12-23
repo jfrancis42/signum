@@ -12,6 +12,7 @@
 // owner says integrate-and-ship. No modem files are modified.
 #pragma once
 #include "knobs.hpp"
+#include <atomic>
 #include <cstdint>
 #include <cmath>
 #include <random>
@@ -25,6 +26,17 @@
 #include <cstdio>
 
 namespace gqtor {
+
+// The CPU-lean state (2026-12-23; Phy::cpu_lean, set by the station from the host's CPU health): here so every GQTor
+// receiver stage (the OFDM Phy, the M-FSK floor) can read it. lean_now(): the flag, or GQTOR_LEAN_FORCE=1 (test hook:
+// the lean decoder in off-line runs, det links and replays, which never set the flag, to measure what it costs).
+inline std::atomic<bool> &cpu_lean_flag() { static std::atomic<bool> v{false}; return v; }
+inline std::atomic<long> &cpu_lean_skips() { static std::atomic<long> v{0}; return v; }
+inline bool lean_now()
+{
+	static const bool force = [] { const char *e = SIGNUM_KNOB("GQTOR_LEAN_FORCE"); return e && std::atoi(e) != 0; }();
+	return force || cpu_lean_flag().load(std::memory_order_relaxed);
+}
 
 // GQTOR_LDPC_STATS=1 (longcw-cpu, 2026-12-22; debug only): every LDPC decode counted by code length (calls, converged,
 // iterations, wall time, and how far the failed ones ended: their share of failed checks), plus named counters from

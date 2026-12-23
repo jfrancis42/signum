@@ -684,7 +684,11 @@ void P2Station::on_p3_long(int64_t exp)
 		reply_as_irs(exp, true, false, false);
 		return;
 	}
-	const P3Long r = p3l_fut_.get();
+	P3Long r = p3l_fut_.get();
+	if (r.ok && !p3_cnt_plausible(r.status & 3)) {   // fix 301
+		log("P3: long packet counter " + std::to_string(r.status & 3) + " after " + std::to_string(last_rx_counter_) + ": a false decode, taken as failed (fix 301)");
+		r.ok = false; r.marq = 0;
+	}
 	p3l_slot_ = -1;
 	if (cfg_.realtime && p3l_done_ && p3l_done_->load()) {
 		if (p3_long_adaptive()) {                     // fix 241

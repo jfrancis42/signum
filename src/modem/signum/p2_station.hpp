@@ -3179,6 +3179,14 @@ private:
 	// a repeat, right) and goes on from where that smaller packet ends; what we had already taken beyond it
 	// was delivered a second time (simulator, det links: 3 of 105 links at 0-6 dB, text repeated after the
 	// gap). P2 has dropped it since fix 172; P3 never called repack_seen. P3_REPACK_DEDUP=1: on.
+	// Fix 301 (2026-12-23, receive only; P3_CNT_CHECK=1, off until measured): the sender moves its packet
+	// counter on by one only when it has read our acknowledgement, so after counter c the next packet carries
+	// c (a repeat) or c+1. Anything else is a decode that passed its CRC by chance: simulator, det link,
+	// residential 12 dB: a long SL3 packet read with status 211 (sent 57: QRT bit, counter 3 after 0) was
+	// acknowledged and not delivered, 532 characters lost. P1 has had this check (P1Station); now taken as
+	// a failed packet (asked again).
+	static bool p3_cnt_check() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_CNT_CHECK"); return e && std::atoi(e) != 0; }(); return v; }
+	bool p3_cnt_plausible(int cnt) const { return !p3_cnt_check() || last_rx_counter_ < 0 || cnt == last_rx_counter_ || cnt == ((last_rx_counter_ + 1) & 3); }
 	static bool p3_repack_dedup() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_REPACK_DEDUP"); return e && std::atoi(e) != 0; }(); return v; }
 	void deliver(const std::vector<uint8_t> &info, int nbytes, int status = -1) { deliver(info.data(), nbytes, status); }
 	void deliver(const uint8_t *info, int nbytes, int status = -1);

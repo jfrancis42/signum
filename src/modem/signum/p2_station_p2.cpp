@@ -967,6 +967,10 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 				r.hscore = 1;
 			}
 		}
+		if (r.ok && !p3_cnt_plausible(r.r.info[p3::kDataBytes] & 3)) {   // fix 301
+			log("P3: packet counter " + std::to_string(r.r.info[p3::kDataBytes] & 3) + " after " + std::to_string(last_rx_counter_) + ": a false decode, taken as failed (fix 301)");
+			r.ok = false;
+		}
 		// Fix 284: our R (to long packets) not read: the sender repeats the short packet we answered with R. That
 		// repeat is answered R again (the acknowledgement it missed), so the switch is still pending: both looks
 		// stay. Taken for "R not taken", we went on expecting short packets while the R we sent again turned the

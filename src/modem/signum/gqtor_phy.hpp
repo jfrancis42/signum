@@ -1123,7 +1123,7 @@ struct Phy {
 				std::vector<uint8_t> cwb(size_t(code.n));
 				for (int m = 0; m < K; m++) {
 					for (int i = 0; i < code.n; i++) cwb[size_t(i)] = M.hard[slot(i, m, K)];
-					sh = std::max(sh, double(code.failed_checks(cwb)) / double(std::max(1, code.m)));
+					sh = std::max(sh, code.fail_share(cwb));
 				}
 				if (sh < dd_share) { dd_share = sh; dd_hard = M.hard; }
 			}
@@ -1243,7 +1243,7 @@ struct Phy {
 			std::vector<uint8_t> cwb(size_t(code.n));
 			for (int m = 0; m < K; m++) {
 				for (int i = 0; i < code.n; i++) cwb[size_t(i)] = mm.hard[slot(i, m, K)];
-				if (code.failed_checks(cwb) > ce_gate * code.m) return false;
+				if (code.fail_over(cwb, ce_gate)) return false;
 			}
 			return true;
 		};
@@ -1296,7 +1296,7 @@ struct Phy {
 			std::vector<uint8_t> cwb(size_t(code.n));
 			for (int m = 0; m < K; m++) {
 				for (int i = 0; i < code.n; i++) cwb[size_t(i)] = mm.hard[slot(i, m, K)];
-				if (code.failed_checks(cwb) > cnc_gate * code.m) return false;
+				if (code.fail_over(cwb, cnc_gate)) return false;
 			}
 			return true;
 		};

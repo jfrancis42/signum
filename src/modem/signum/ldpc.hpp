@@ -259,6 +259,30 @@ struct Ldpc {
 		for (int c = 0; c < m; c++) { int x = 0; for (int v : chk[c]) x ^= hard[size_t(v)]; f += x; }
 		return f;
 	}
+	// GQTOR_LCW_SPLIT=1 (longcw-cpu, 2026-12-22; off by default until measured; receiver only): how far a failed decode
+	// ended, for the receiver's "came near" gates (Phy::decode1: GQTOR_CE_GATE, GQTOR_CNC_GATE, GQTOR_DDIMP_GATE). Those
+	// were set on blocks of K short codewords, where the block's figure is its WORST codeword's share of failed checks.
+	// A GQTOR_LONGCW codeword (split = the K it replaces) gave the whole block's average instead: lower for the same
+	// non-codeword (the max of K draws against one mean), so 40 % more windows with no block in them "came near" and
+	// got the extra decodes (interpolation, block average, static rounds). With the switch its checks are split into K
+	// interleaved groups (check c in group c % K) and the worst group's share is used, the same statistic as before.
+	int split = 1;
+	static bool split_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_LCW_SPLIT"); return e && std::atoi(e) != 0; }(); return v; }
+	double fail_share(const std::vector<uint8_t> &hard) const
+	{
+		if (split <= 1 || !split_on()) return double(failed_checks(hard)) / double(std::max(1, m));
+		std::vector<int> f(size_t(split), 0), t(size_t(split), 0);
+		for (int c = 0; c < m; c++) { int x = 0; for (int v : chk[c]) x ^= hard[size_t(v)]; f[size_t(c % split)] += x; t[size_t(c % split)]++; }
+		double w = 0;
+		for (int g = 0; g < split; g++) if (t[size_t(g)]) w = std::max(w, double(f[size_t(g)]) / double(t[size_t(g)]));
+		return w;
+	}
+	// share of failed checks over g (the gates' test); with split 1 exactly the old integer comparison
+	bool fail_over(const std::vector<uint8_t> &hard, double g) const
+	{
+		if (split <= 1 || !split_on()) return failed_checks(hard) > g * m;
+		return fail_share(hard) > g;
+	}
 	static int ldpc_iters(int dflt) { static const int it = [] { const char *e = SIGNUM_KNOB("GQTOR_LDPC_IT"); return e ? std::atoi(e) : 0; }(); return it > 0 ? it : dflt; }
 	// post (optional): the a-posteriori totals of the last iteration (channel + every check), for iterative
 	// demapping (BICM-ID, gqtor_mfsk.hpp); nothing else changes when it is given.

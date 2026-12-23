@@ -31,6 +31,8 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <condition_variable>
+#include <set>
 
 namespace signum::gqtor {
 
@@ -322,10 +324,25 @@ private:
 		// Never destroyed: the builder thread may still be running when a short program exits
 		static std::mutex *mu = new std::mutex;
 		static std::map<int, ::gqtor::Ldpc> *codes = new std::map<int, ::gqtor::Ldpc>;
+		// GQTOR_CODE_WAIT (longcw-cpu, 2026-12-22; default on, =0 the old way): a thread that needs a code another thread
+		// is building waits for it instead of building a second copy. Without prebuild (the simulator's stations, every
+		// test program), the background builder and the first user built the same code at once, each long code twice:
+		// a GQTOR_LONGCW station spent ~10 s of CPU on codes instead of ~5 (a 13 s link: 34.7 s CPU against 15.0 with
+		// LONGCW off). It waits only for the code it needs, which it would otherwise build itself for as long.
+		static std::set<int> *building = new std::set<int>;
+		static std::condition_variable *built = new std::condition_variable;
+		static const bool wait_on = [] { const char *e = SIGNUM_KNOB("GQTOR_CODE_WAIT"); return !e || std::atoi(e) != 0; }();
 		{
-			std::lock_guard<std::mutex> lk(*mu);
+			std::unique_lock<std::mutex> lk(*mu);
 			auto it = codes->find(m.id);
 			if (it != codes->end()) return it->second;
+			if (wait_on) {
+				if (building->count(m.id)) {
+					built->wait(lk, [&] { return codes->count(m.id) != 0; });
+					return codes->find(m.id)->second;
+				}
+				building->insert(m.id);
+			}
 		}
 		::gqtor::Ldpc c;
 		DesignedCode dz;
@@ -369,11 +386,14 @@ private:
 			if (n < dc * 8) n = dc * 8;
 			c.construct_regular(n, dv, dc, 1);
 		}
+		if (kcw(m) != m.cws && m.cws > 1) c.split = m.cws;   // GQTOR_LONGCW: the K short codewords it replaces (GQTOR_LCW_SPLIT)
 		if (::gqtor::LdpcStats::on())
 			::gqtor::LdpcStats::get().add("build ms id " + std::to_string(m.id) + " n " + std::to_string(c.n),
 			                              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tb0).count());
 		std::lock_guard<std::mutex> lk(*mu);
-		return codes->emplace(m.id, std::move(c)).first->second;   // already there: the other thread's copy
+		const ::gqtor::Ldpc &r = codes->emplace(m.id, std::move(c)).first->second;   // already there: the other thread's copy
+		if (wait_on) { building->erase(m.id); built->notify_all(); }
+		return r;
 	}
 };
 

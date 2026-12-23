@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 506 entries, sorted by name.
+// 508 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -91,6 +91,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CNC", Type::Int, Cat::Tune, "0", "[undecided] clipping-noise cancellation in the OFDM receiver (0 off; hiphy A/B)"},
 	{"GQTOR_CNC_GATE", Type::Double, Cat::Tune, "0.35", "only run CNC when the failed-check share is under this"},
 	{"GQTOR_CNC_MINBITS", Type::Int, Cat::Tune, "0", "minimum bits for the cancel-and-retry decode (0 = no minimum)"},
+	{"GQTOR_CODE_WAIT", Type::Flag, Cat::Tune, "on", "a thread needing a GQTor code another thread is building waits for it instead of building it again; =0 builds its own copy (the old way)"},
 	{"GQTOR_CORPUS", Type::String, Cat::Debug, "unset", "directory to record a det link's receive audio, link-decoder looks and sent bursts for tools/gqtor-corpus"},
 	{"GQTOR_CPE_C", Type::Double, Cat::Tune, "0 (always)", "[undecided] common-phase slope taken out only when the pilot gaps agree at least this much (0..1; flutter reads 0.1-0.7, steady channels 0.9-1)"},
 	{"GQTOR_CPE_DBG", Type::Flag, Cat::Debug, "off", "log each block's common-phase statistics (pilot coherence, gap agreement, random-walk ratio, step)"},
@@ -147,6 +148,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_LATE_NAK", Type::Flag, Cat::Tune, "on", "send a late NAK after repeated failed hearing; =0 turns off"},
 	{"GQTOR_LAZY_CODES", Type::Flag, Cat::Test, "every GQTor code built before the audio starts (real time)", "fix 291 off: each code built when first needed (on the audio loop: stalls), as before"},
 	{"GQTOR_LCDBG", Type::Flag, Cat::Debug, "off", "print line-cancel memory debug line to stderr"},
+	{"GQTOR_LCW_SPLIT", Type::Flag, Cat::Tune, "off", "[undecided] 1 = with GQTOR_LONGCW, the receiver's came-near gates read a long codeword's worst 1/K of checks, as they read the worst of K short codewords (receiver CPU)"},
 	{"GQTOR_LDPC", Type::String, Cat::Tune, "unset (min-sum)", "[undecided] \"spa\" = sum-product LDPC decoding instead of min-sum (~0.1 dB in the burst receiver at 1.5-2.6x CPU; to re-measure on the floor)"},
 	{"GQTOR_LDPC_IT", Type::Int, Cat::Tune, "0 (code default)", "override the LDPC iteration count (>0)"},
 	{"GQTOR_LDPC_LAYER", Type::Int, Cat::Tune, "1 (layered)", "1 = layered (row-by-row) min-sum schedule, the default since 2026-12-20: about half the iterations to converge; 0 = the flooding schedule (hiSL 2026-12-19)"},

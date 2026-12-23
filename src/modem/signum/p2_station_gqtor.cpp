@@ -1282,6 +1282,9 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		// W_mf > 1: after our last full block the peer holds its reply for one more block slot (it cannot tell our
 		// burst ended), so its reply comes up to a block later
 		if (wmf > 1 && fsk(gqtor_mode_) && !gqtor_sent_len_.empty()) listen += fl;   // (only after our own floor data)
+		// GQTOR_MF_FADE_HOLD: a peer that lost a block of a burst shorter than W_mf blocks holds up to W_mf blocks from
+		// the first it decoded: up to W_mf - nf slots after our burst
+		if (gq_mf_fade_hold() && wmf > 1 && fsk(gqtor_mode_) && !gqtor_sent_len_.empty() && wmf - nf > 1) listen += fl * (wmf - nf - 1);
 	  } }
 	{ static const bool ldbg = SIGNUM_KNOB("GQTOR_LISTENDBG") != nullptr;
 	  if (ldbg) log("[gqtor] listendbg: mode " + std::to_string(gqtor_mode_) + " peer_rung " + std::to_string(gqtor_peer_rung_) + " frame " + std::to_string(double(frame) / cfg_.fs) + " s, reply_burst " + std::to_string(double(reply_burst) / cfg_.fs) + " s, listen " + std::to_string(double(listen) / cfg_.fs) + " s"); }
@@ -1972,6 +1975,9 @@ void P2Station::gqtor_rx_poll()
 		bool any = false, delivered = false, heard_failed = false, call_again = false;
 		gqtor_rx_data_seen_ = false;
 		const int64_t acked_before = gqtor_acked_bytes_;
+		const uint32_t rxoff_before = gqtor_rx_off_;   // (GQTOR_MF_FADE_HOLD: where the peer's burst began in its stream,
+		std::vector<std::pair<uint32_t, uint32_t>> ooo_before;   // and what it skips: the frames we hold past a gap)
+		if (gq_mf_fade_hold()) for (const auto &kv : gqtor_ooo_) ooo_before.push_back({kv.first, uint32_t(kv.second.size())});
 		const bool waiting_before = gqtor_waiting_;
 		for (const auto &d : br.blocks) {
 			if (!d.ok) continue;
@@ -2180,7 +2186,33 @@ void P2Station::gqtor_rx_poll()
 			for (const auto &d : br.blocks) if (d.ok) { if (nblk == 0) first_start = gqtor_snap_base_ + int64_t(d.consumed) - fb; nblk++; last_end = gqtor_snap_base_ + int64_t(d.consumed); }
 			const bool mfdata = any && signum::gqtor::mf_number(br.id) > 0 && gqtor_rx_last_full_ && !gqtor_force_reply_;
 			if (mfdata) {
-				if (!gqtor_mf_owe_) { gqtor_mf_held_ = 0; gqtor_mf_hold_cap_ = first_start + fb * gq_mf_window(); }
+				if (!gqtor_mf_owe_) {
+					gqtor_mf_held_ = 0;
+					// GQTOR_MF_FADE_HOLD: the first block decoded need not be the burst's first. A burst begins at what the
+					// sender had unacknowledged, which is what we had delivered (unless our last ack was lost: then it
+					// begins behind it, and this reads 0): a first decoded frame k blocks past it had k blocks before it.
+					int before = 0;
+					if (gq_mf_fade_hold()) {
+						const int capb = gq_frame_bytes(br.id, gqtor_rx_fr_.info_bits(br.id)) - kGqHdr;
+						for (const auto &d : br.blocks) if (d.ok) {
+							const auto fr = gq_unpack(br.id, d.info);
+							if (capb > 0 && fr.size() >= 3) {
+								uint32_t diff = (uint32_t((fr[1] << 8) | fr[2]) - (rxoff_before & 0xffff)) & 0xffff;
+								if (diff < 0x8000) {
+									// the frames we already hold in between were not sent again (selective repeat)
+									const uint32_t d0 = diff;
+									for (const auto &o : ooo_before) if (o.first - rxoff_before < d0) diff -= std::min(diff, o.second);
+									before = std::min(gq_mf_window() - 1, int(diff) / capb);
+								}
+							}
+							break;
+						}
+						if (before > 0) log("[gqtor] the peer's first M-FSK block decoded is " + std::to_string(before) + " block(s) into its burst (stream offset)");
+					}
+					gqtor_mf_held_ = before;
+					gqtor_mf_hold_cap_ = first_start + fb * (gq_mf_window() - before);
+				}
+				gqtor_mf_fb_ = fb;
 				gqtor_mf_held_ += nblk;
 				gqtor_mf_slot_end_ = std::min(last_end + fb, gqtor_mf_hold_cap_);
 				// more may follow: hold, unless W_mf blocks came or this look already held the next slot (nothing there)
@@ -2190,7 +2222,16 @@ void P2Station::gqtor_rx_poll()
 					reply = false;
 				}
 			} else if (gqtor_mf_owe_ && any) reply = true;   // an ack / short frame / other rung after held blocks: reply now
-			else if (gqtor_mf_owe_ && !any && snap_end >= gqtor_mf_slot_end_ + samples(0.2)) reply = true;   // the slot was looked at: empty
+			else if (gqtor_mf_owe_ && !any && snap_end >= gqtor_mf_slot_end_ + samples(0.2)) {   // the slot was looked at: empty
+				// GQTOR_MF_FADE_HOLD: an empty slot short of W_mf blocks from the burst's first may be a block lost to a fade, with
+				// more of the burst after it: hold for the next slot too (the cap: no burst is longer than W_mf blocks)
+				if (gq_mf_fade_hold() && gqtor_mf_fb_ > 0 && gqtor_mf_slot_end_ + gqtor_mf_fb_ / 2 <= gqtor_mf_hold_cap_) {
+					gqtor_mf_slot_end_ = std::min(gqtor_mf_slot_end_ + gqtor_mf_fb_, gqtor_mf_hold_cap_);
+					gqtor_mf_hold_until_ = gqtor_mf_slot_end_ + 2 * gqtor_mf_fb_ + samples(6.0);
+					log("[gqtor] the peer's next M-FSK block slot decoded nothing, short of its " + std::to_string(gq_mf_window()) + "-block burst: holding the reply for the slot after it (to " + std::to_string(double(gqtor_mf_slot_end_) / cfg_.fs).substr(0, 6) + " s)");
+					reply = false;
+				} else reply = true;
+			}
 			else if (gqtor_mf_owe_) reply = false;           // a look that ended before the slot did: keep holding
 			if (reply) gqtor_mf_owe_ = false;
 		}
@@ -2489,7 +2530,18 @@ void P2Station::gqtor_rx_poll()
 		// GQTOR_FSK_INCR on (which make such a look cheap): =0.25 cost NVIS throughput on a Raspberry Pi; left off.
 		static const int64_t look_step = [this] { const char *e = SIGNUM_KNOB("GQTOR_LOOK_STEP"); return e ? samples(std::max(0.0, std::atof(e))) : int64_t(0); }();
 		const bool step_hold = look_step > 0 && gqtor_look_empty_ && gqtor_looked_to_ > 0 && n_ - gqtor_looked_to_ < look_step;
-		if (avail >= need && (burst_done || (cap && n_ >= gqtor_poll_hold_ && !step_hold))) {
+		// GQTOR_FSK_EARLY (2026-12-22, off until measured): at an M-FSK rung a look is due every quarter of the longest floor
+		// block of new audio, also before a whole such block has gathered since rx_fed_ (the start of the link, or of our own
+		// burst): the first look after it waited for the whole window (with GQMin 1 at MF2: MF1's 26 s block + a quarter, the
+		// peer's 6 s MF2 ack decoded 12.7 s after it ended). Never inside our own burst. A short window keeps its audio (an
+		// empty M-FSK look keeps the longest block's), so a longer block is decoded by a later look as before.
+		bool early = false;
+		if (fsk_len > 0 && gq_fsk_early() && !(avail >= need && cap) && avail >= int64_t(gqtor_fr_.pre_max()) + body && n_ >= gqtor_poll_hold_) {
+			const int64_t q = std::max<int64_t>(samples(0.5), fsk_len / 4);
+			early = n_ - std::max({gqtor_looked_to_, gqtor_rx_fed_, gqtor_tx_end_}) >= q;
+			if (early && SIGNUM_KNOB("GQTOR_RXDBG")) log("[gqtor] rxdbg: early M-FSK look (" + std::to_string(double(avail) / cfg_.fs).substr(0, 5) + " s of a " + std::to_string(double(need) / cfg_.fs).substr(0, 5) + " s window)");
+		}
+		if ((avail >= need && (burst_done || (cap && n_ >= gqtor_poll_hold_ && !step_hold))) || early) {
 			const int64_t from = gqtor_rx_fed_, cnt = n_ - from;
 			gqtor_poll_launch_ = !burst_done && fsk_len > 0; gqtor_snap_len_ = cnt;
 			gqtor_look_capped_ = !burst_done && fsk_len == 0;

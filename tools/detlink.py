@@ -11,7 +11,8 @@
 #   detlink.py SIGNUM_DIR TAG [--preset P] [--snr S] [--sim-args "..."] [--chars N] [--secs T] [--textfile F]
 #              [--cmds "C1;C2"] [--cmds-b "C1"] [--idle S] [--det-decode-ms MS (default 250)] [--logs DIR] [-- station opts]
 #
-# Result: {'tag', 'connect_s', 'delivered', 'chars' (how much of the text B had printed when the wait ended), 'frac', 'secs', 'cpm', 'tail_Bps', 'max_level', 'gqtor', 'det': True,
+# Result: {'tag', 'connect_s', 'delivered', 'chars' (how much of the text B had printed when the wait ended), 'frac', 'secs', 'cpm', 'tail_Bps',
+#          'first_s' (when B printed the text's first 8 characters, from the typing), 'max_level', 'gqtor', 'det': True,
 #          'sim_s' (audio seconds run), 'wall_s' (wall seconds), 'speed' (sim_s / wall_s)}. Logs (A.log, B.log, sim.log,
 # B.rx, A.tx) are kept in DIR/TAG (default: ./simlogs/TAG).
 import os
@@ -173,9 +174,12 @@ def main():
             sa.type(text)
             want = text.encode().replace(b"\r", b"\r\n")
             prog = []
+            head = text[:8].encode()
 
             def cond():
                 prog.append((now(), len(sb.buf)))
+                if "first_s" not in res and head in sb.buf:
+                    res["first_s"] = round(now() - t1, 1)   # when B printed the text's first characters
                 return want in sb.buf
             got = wait(cond, secs)
             if prog:

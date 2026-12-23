@@ -331,6 +331,11 @@ inline double hp_hi_off(int i)     // and how much nearer the peak it reads its 
 	static const double d[] = {/*SL10*/ 2.7, /*SL11*/ 2.7, /*SL12*/ 2.7, /*SL13*/ 2.1, /*SL14*/ 2.1};
 	return i >= 10 && i < 15 ? d[i - 10] : 0.0;
 }
+// GQTOR_FSK_NEED: the mode (0 off, 1 the new M-FSK needs everywhere, 2 the new needs except for the ANSWER's advice above
+// MF3; a list of needs counts as 1), and a scope in which rung_snr gives the old M-FSK needs (this thread only).
+inline int fsk_need_mode() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_FSK_NEED"); if (!e) return 0; if (std::strchr(e, ',')) return 1; const int m = std::atoi(e); return m == 1 || m == 2 ? m : 0; }(); return v; }
+inline bool &fsk_need_old() { static thread_local bool v = false; return v; }
+struct FskNeedOldScope { bool was; FskNeedOldScope() : was(fsk_need_old()) { fsk_need_old() = true; } ~FskNeedOldScope() { fsk_need_old() = was; } };
 inline const RungSnr *rung_snr(int id)
 {
 	static const RungSnr t[] = {
@@ -369,8 +374,22 @@ inline const RungSnr *rung_snr(int id)
 	// peak); offset = -10 log10(N / 4): the decoder reports the per-symbol Es/N0 of the decoded tones,
 	// which is the noise-to-peak ratio plus 10 log10(N / 4) on white noise (measured within 0.2 dB).
 	static const RungSnr tf[] = { {-17.5, -24.1}, {-13.5, -21.1}, {-10.0, -18.1}, {-7.0, -15.1}, {-3.0, -12.0} };
+	// GQTOR_FSK_NEED (2026-12-22, off until measured): the needs re-measured through the whole receiver (the GF(16) codes,
+	// the long window, BICM-ID and the whole-block offset of 2026-12-13): single blocks, white noise, find_decode_burst_auto,
+	// the 90 % point in the same units as the reading (snr + offset, which reads ~1.2 dB above --pep-snr on every rung).
+	// The old needs were 2.1-2.6 dB high, so with the 2 dB margin the advice wanted ~4.5 dB to spare: clean -11 dB
+	// advised MF2 where MF3 decodes every block. =1 these values; =a,b,c,d,e the five needs (MF1..MF5) for A/B; =2 these
+	// values, but the ANSWER's advice (one CALL frame's reading) above MF3 still from the old ones (fsk_need_old_scope):
+	// on NVIS -6 dB a CALL read in a good fade advised MF4, and the link never got its first frame through.
+	static const RungSnr *tfn = [] {
+		static RungSnr v[5] = { {-19.5, -24.1}, {-16.0, -21.1}, {-12.0, -18.1}, {-9.5, -15.1}, {-5.5, -12.0} };
+		const char *e = SIGNUM_KNOB("GQTOR_FSK_NEED");
+		if (!e || (std::atoi(e) == 0 && std::strchr(e, ',') == nullptr)) return static_cast<const RungSnr *>(nullptr);
+		if (std::strchr(e, ',')) { const char *p = e; for (int i = 0; i < 5 && p; i++) { v[i].need_db = std::atof(p); p = std::strchr(p, ','); if (p) p++; } }
+		return static_cast<const RungSnr *>(v);
+	}();
 	id = fsk_rung_of(id);                               // a rung's ack/call frame reads its channel like the rung (same tones)
-	if (mf_number(id)) return &tf[mf_number(id) - 1];
+	if (mf_number(id)) return tfn && !fsk_need_old() ? &tfn[mf_number(id) - 1] : &tf[mf_number(id) - 1];
 	const int ri = rung_index(id);
 	int i = ri;
 	if (mfsk_on() && i >= kMfRungs) i -= kMfRungs - 4;  // the tables below keep the four slots of SL1-SL4

@@ -15,8 +15,11 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <zlib.h>
+
+#include "knobs.hpp"
 
 namespace signum::gqtor {
 
@@ -39,12 +42,25 @@ public:
 			std::string body;
 			bool deflated = false;
 			if (ok_ && n >= kMinDeflate) {
-				body.resize(deflateBound(&z_, uLong(n)) + 16);
+				body.resize(deflateBound(&z_, uLong(n)) + 64);
 				z_.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(piece.data()));
 				z_.avail_in = uInt(n);
 				z_.next_out = reinterpret_cast<Bytef *>(&body[0]);
 				z_.avail_out = uInt(body.size());
-				if (deflate(&z_, Z_SYNC_FLUSH) == Z_OK && z_.avail_in == 0) {
+				// GQTOR_DEFL_FIXED=<bytes> (2026-12-22, 200 since measured: the first characters print 9 s sooner at MF3, 40 s at MF2, cpm unchanged; sender only, plain deflate any receiver reads): the
+				// first <bytes> of a record go in a fixed-code block. A dynamic block's code tables (~60-100 bytes) come before
+				// its first character, so nothing printed until they were through: about 2 minutes at MF2, 15 s at MF3.
+				const size_t fx = fixed_first();
+				if (fx > 0 && n > fx + kMinDeflate) {
+					z_.avail_in = 0;                       // (deflateParams flushes pending input first: there is none)
+					bool good = deflateParams(&z_, 9, Z_FIXED) == Z_OK;
+					z_.avail_in = uInt(fx);
+					good = good && deflate(&z_, Z_NO_FLUSH) == Z_OK && z_.avail_in == 0;
+					good = good && deflateParams(&z_, 9, Z_DEFAULT_STRATEGY) == Z_OK;   // (compresses the fixed part, Z_BLOCK)
+					if (!good) ok_ = false;
+					z_.avail_in = uInt(n - fx);
+				}
+				if (ok_ && deflate(&z_, Z_SYNC_FLUSH) == Z_OK && z_.avail_in == 0) {
 					body.resize(body.size() - z_.avail_out);
 					deflated = true;
 				} else {                                // should not happen; never send a broken segment
@@ -61,6 +77,7 @@ public:
 		}
 		return at;
 	}
+	static size_t fixed_first() { static const size_t v = [] { const char *e = SIGNUM_KNOB("GQTOR_DEFL_FIXED"); return !e ? size_t(200) : std::atoi(e) > 0 ? size_t(std::atoi(e)) : size_t(0); }(); return v; }
 	uint64_t plain_in() const { return plain_in_; }
 	uint64_t wire_out() const { return wire_out_; }
 

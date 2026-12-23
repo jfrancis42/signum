@@ -769,6 +769,25 @@ void P2Station::on_p1_packet(int64_t exp)
 	if (!got && p1_su_marq() && p1_setup_marq(exp, baud, nb, nd, t, bytes)) {   // fix 298 (P1_SU_MARQ)
 		if (p1su_mq_n_ >= 2) { got = true; log("set-up packet read from " + std::to_string(p1su_mq_n_) + " copies (memory ARQ, fix 298)"); }
 	}
+	// Fix 302 (2026-12-23, receive only; P1_SU_SANITY=1, off until measured): a "set-up packet" read in a slot
+	// that holds our call (the caller missed our answer and calls again), or whose caller field is no call
+	// sign, is a CRC that passed by chance. Simulator, det links: polar flutter seed 101 at 16, 20 and 25 dB
+	// (and one more link with fix 299's longer looks): read with the P1-only flag and a caller of binary
+	// bytes, so we set up a P1 link while the caller, still calling, later read our P1 answer: P1 at 100 Bd
+	// instead of P3, throughput about a tenth.
+	static const bool su_sanity = SIGNUM_KNOB("P1_SU_SANITY") && std::atoi(SIGNUM_KNOB("P1_SU_SANITY")) != 0;
+	if (got && su_sanity) {
+		const std::string body = text::decode((bytes[1 + nd] >> 2) & 3, bytes + 1, nd);
+		std::string who = body.substr(0, body.find('\r'));
+		if (!who.empty() && std::isdigit(uint8_t(who[0]))) who.erase(0, 1);
+		bool callsign = who.size() >= 3 && who.size() <= 10;
+		for (char ch : who) if (!(std::isalnum(uint8_t(ch)) || ch == '/' || ch == '-')) callsign = false;
+		const bool call_here = p1_call_in_slot(exp);
+		if (call_here || !callsign) {
+			log(std::string("set-up packet not taken: ") + (call_here ? "the slot holds our call" : "its caller is no call sign") + " (fix 302)");
+			got = false;
+		}
+	}
 	if (got) {
 		bytes[21] = bytes[1 + nd];
 		fsk_afc_add(t + samples(0.01), t + nb * int64_t(cfg_.fs / baud) - samples(0.01), "set-up packet");

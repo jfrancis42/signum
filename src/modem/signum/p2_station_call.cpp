@@ -738,6 +738,22 @@ bool P2Station::p1_setup_marq(int64_t exp, int baud, int nb, int nd, int64_t &t_
 	return false;
 }
 
+bool P2Station::p1_call_in_slot(int64_t exp) const
+{
+	uint8_t want[8];
+	std::memset(want, 0x0f, 8);
+	std::memcpy(want, cfg_.mycall.data(), std::min<size_t>(8, cfg_.mycall.size()));
+	for (int64_t t = exp - samples(0.012); t <= exp + samples(0.012); t += 4)
+		for (int inv = 0; inv < 2; inv++) {
+			uint8_t bits[72], by[9];
+			bits_at(double(t), 100, 72, inv, bits);
+			pack(bits, 72, by);
+			if (by[0] != 0x55) continue;
+			if (!std::memcmp(by + 1, want, 8) || (by[1] == uint8_t(~want[0]) && !std::memcmp(by + 2, want + 1, 7))) return true;
+		}
+	return false;
+}
+
 void P2Station::on_p1_packet(int64_t exp)
 {
 	if (state_ != ST_SETUP_S) return;
@@ -824,7 +840,24 @@ void P2Station::on_p1_packet(int64_t exp)
 		log("P2 link set up with " + remote_);
 		return;
 	}
-	if (++misses_ > 3) { disconnect("no set-up packet"); return; }
+	// Fix 299 (2026-12-23, receive only; P1_SU_LATE=1, off until measured). (a) Our call answer lost: the
+	// caller calls again, in the slot its set-up packet would have used. We counted that as a miss and
+	// the caller, reading our next "ask again" (the same CS1/CS4 as the answer) as the answer, started its
+	// set-up packets two or three looks late, after which we dropped: a call in a set-up look now restarts
+	// the looks (the same control signal goes out as before). (b) After the three requests, up to
+	// P1_SU_LATE_LOOKS (8) more looks without sending anything: the caller repeats its set-up packet for
+	// ~90 s, while we, back to listening for calls, could no longer hear it (it names no callee).
+	// Simulator, det links: 5 of 32 noisy_urban and 4 of 32 NVIS links at 20-30 dB never connected so.
+	static const bool su_late = SIGNUM_KNOB("P1_SU_LATE") && std::atoi(SIGNUM_KNOB("P1_SU_LATE")) != 0;
+	static const int su_late_looks = SIGNUM_KNOB("P1_SU_LATE_LOOKS") ? std::max(0, std::atoi(SIGNUM_KNOB("P1_SU_LATE_LOOKS"))) : 8;
+	if (su_late && p1_call_in_slot(exp)) {
+		log("set-up look: the caller is calling again (our answer lost): looks restart (fix 299)");
+		misses_ = 0; p1su_mq_.clear(); p1su_mq_n_ = 0;
+	} else if (su_late && misses_ >= 3 && misses_ < 3 + su_late_looks) {
+		if (++misses_ == 4) log("no set-up packet after three requests: looking on without asking (fix 299)");
+		schedule(exp + samples(cyc_s()) + samples(0.96 + 0.012), EV_P1_PKT, exp + samples(cyc_s()));
+		return;
+	} else if (++misses_ > (su_late ? 3 + su_late_looks : 3)) { disconnect("no set-up packet"); return; }
 	// ask again: after our CS4 call answer the request is CS4 (the reference unit's own, bb-clean P1-16), else CS1.
 	// Fix 227b: in the reply slot of the packet we missed (its first bit + kP1Reply, as our call answer
 	// and the P1 station's replies). It was queued 0.25 s earlier, before this decision (made at

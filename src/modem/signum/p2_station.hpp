@@ -1757,6 +1757,7 @@ private:
 	std::vector<float> p1su_mq_;
 	int p1su_mq_n_ = 0, p1su_mq_nb_ = 0;
 	bool p1_setup_marq(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out);
+	bool p1_call_in_slot(int64_t exp) const;   // fix 299: our call (100 Bd part) begins in this slot
 	// Callee: the caller's P1 set-up packet should have started near `exp`.
 	void on_p1_packet(int64_t exp);
 

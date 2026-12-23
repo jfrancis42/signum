@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 499 entries, sorted by name.
+// 509 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -427,6 +427,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_LATE_SL1_OLD", Type::Flag, Cat::Test, "fix 242 on", "Old (fix 242 off): a late main decode discards a ready SL1 try"},
 	{"P3_LATE_WHOLE", Type::Flag, Cat::Test, "whole only to a Signum peer", "Test: late short PSK bursts sent whole to any peer, not only to a Signum"},
 	{"P3_LOG_DATA", Type::Flag, Cat::Debug, "no log", "Debug: log the data of every decoded P3 packet"},
+	{"P3_LONG_CS_PRED", Type::Flag, Cat::Tune, "off", "[undecided] P3 sender: the long-cycle answers read at the tracked timing with the soft reading too (fix 296; A/B 2026-12-23)"},
 	{"P3_LONG_FULL", Type::Flag, Cat::Tune, "off (owner rule: reference unit behaviour)", "[undecided] P3 receiver: a full packet (no fill) also asks for long packets (beyond the firmware)"},
 	{"P3_LONG_MAX_DF", Type::Double, Cat::Tune, "20 Hz", "P3: largest frequency offset (Hz) at which we ask for long packets (20)"},
 	{"P3_LONG_MAX_DF_TX", Type::Double, Cat::Tune, "kP3LongMaxDfTx (5 Hz, fix 217b)", "P3: largest offset (Hz) the peer hears us at for raising the long-packet \"much to send\" flag"},
@@ -443,6 +444,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_MORE_HOLD", Type::Flag, Cat::Tune, "no hold of the more flag", "[undecided] P3 experiment: hold the more flag down unless the last packet went full (unmeasured)"},
 	{"P3_MQ_CAP", Type::Double, Cat::Tune, "off", "P3 memory ARQ: cap each copy at C x its median magnitude (static crashes; 0 = off)"},
 	{"P3_MQ_CLEAR_ON_T", Type::Flag, Cat::Tune, "memory ARQ cleared on a level change only", "[undecided] Memory ARQ: also clear P3 copies in our T state (old rule; R3 candidate)"},
+	{"P3_MQ_MAX", Type::Int, Cat::Tune, "2", "[undecided] P3 memory ARQ (short packets): stored copies (with the newest: n + 1; A/B 2026-12-23)"},
 	{"P3_NOTCH", Type::String, Cat::Tune, "off", "P3 receive CW notch: 0 off, 1 always, auto when the tone is also in the gap"},
 	{"P3_NO_LONG", Type::Flag, Cat::Tune, "long packets possible", "[undecided] Turns off P3 long packets (ablation; R5b under evaluation)"},
 	{"P3_NO_MARQ", Type::Flag, Cat::Tune, "P3 memory ARQ on", "[undecided] Turns off P3 memory ARQ (ablation)"},
@@ -462,7 +464,9 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_SHIFT_CACHE_OLD", Type::Flag, Cat::Test, "cached incremental audio shift", "Old (equivalence test): P3 audio shift recomputed in full, no cache"},
 	{"P3_SL5_HARD", Type::Flag, Cat::Tune, "soft-decision SL5", "[undecided] Ablation: P3 SL5 hard-decision decoding (measures the soft-decision gain)"},
 	{"P3_SL6_HARD", Type::Flag, Cat::Tune, "soft-decision SL6", "[undecided] Ablation: P3 SL6 hard-decision decoding (measures the soft-decision gain)"},
+	{"P3_SQUAL_SCALE", Type::Double, Cat::Tune, "1", "[undecided] P3 receiver: the S (speed-up) quality limits (fix 229) times this (above 1: asks S on a noisier packet; A/B 2026-12-23)"},
 	{"P3_SU_DIAG", Type::Flag, Cat::Debug, "no output", "Debug: each P3 level decode sync timing and score to stderr"},
+	{"P3_SU_MARQ", Type::Flag, Cat::Tune, "off", "[undecided] P3 set-up (caller): memory ARQ over the callee's repeated greeting (fix 295; A/B 2026-12-23)"},
 	{"P3_SU_REALIGN", Type::Flag, Cat::Tune, "B1 realigned timings also scored (fix 286b)", "[undecided] P3 set-up: also score realigned carrier timings for the B1 match (fix 286b); 0 = off"},
 	{"P3_SU_WIDE_ALL", Type::Flag, Cat::Tune, "every other look wide (fix 286c)", "[undecided] P3 set-up: every failed look widened, not every other one (fix 286c comparison)"},
 	{"P3_SYNC_GROUPS", Type::Int, Cat::Tune, "decode workers - 1", "P3 early timing searches split into n groups (default: decode workers - 1)"},

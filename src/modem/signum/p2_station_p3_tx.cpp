@@ -857,7 +857,9 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 	p3_early_ = P3EarlySync{};
 	const bool es_use = es.slot == slot && (es.lvs == lvs || es.df == p3_rx_df_);
 	const bool dbg = debug_;
-	const int mq_lv = p3_rx_level_, mq_cnt = (last_rx_counter_ + 1) & 3;
+	// fix 295: in the caller's set-up, the greeting's counter, and SL2 while expecting SL1
+	const bool su_mq = p3_su_mq_cnt_ >= 0 && state_ == ST_P3SETUP;
+	const int mq_lv = su_mq ? p3_su_mq_level() : p3_rx_level_, mq_cnt = su_mq ? p3_su_mq_cnt_ : (last_rx_counter_ + 1) & 3;
 	const auto mq_store = std::make_shared<const std::vector<MqCopy>>(mq3_);
 	p3_fut_slot_ = slot;
 	// The SL1 try (P2 L1 + scrambler, 8-40 ms) starts now too, beside the

@@ -295,7 +295,11 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 		bool s_quality;
 		if (p3_rx_level_ < 2) s_quality = true;
 		else if (p3_q_lv_ != p3_rx_level_ || p3_q_ < 0) s_quality = false;            // no reading of this level's packet
-		else s_quality = p3_q_ <= kP3SQual[p3_q_long_ ? 1 : 0][std::min(6, p3_rx_level_)];
+		else {
+			// P3_SQUAL_SCALE=k (2026-12-23, test switch, receive only): the limits times k
+			static const double sq_k = SIGNUM_KNOB("P3_SQUAL_SCALE") ? std::atof(SIGNUM_KNOB("P3_SQUAL_SCALE")) : 1.0;
+			s_quality = p3_q_ <= sq_k * kP3SQual[p3_q_long_ ? 1 : 0][std::min(6, p3_rx_level_)];
+		}
 		// Fix 229: the reference unit asks P3 S only with the sender's "much to send" flag up (the flag
 		// R reads) and after MAXUp - 2 good packets, counted across its own S and R: after S it asks
 		// again on the packet after the one that completes the switch (pair, 9 dB: S on the second
@@ -1036,7 +1040,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 			// memory ARQ: keep this copy (at the expected level) for the repeat
 			if (r.mq_level && r.mq_level == p3_rx_level_) {
 				mq3_.push_back({r.mq_level, r.mq_d0, r.mq_d1});
-				if (mq3_.size() > kMq3Max) mq3_.erase(mq3_.begin());
+				if (mq3_.size() > mq3_max()) mq3_.erase(mq3_.begin());
 			}
 			const int lv_before = p3_rx_level_;
 			reply_as_irs(exp, false, false, false);

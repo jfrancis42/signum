@@ -2828,6 +2828,18 @@ private:
 	struct MqCopy { int level; std::vector<std::complex<double>> d0, d1; };
 	std::vector<MqCopy> mq3_;
 	static constexpr size_t kMq3Max = 2;            // stored copies (with the newest: 3)
+	// P3_MQ_MAX=N (2026-12-23, receive only, test switch): N stored copies instead of kMq3Max.
+	static size_t mq3_max() { static const size_t v = [] { const char *e = SIGNUM_KNOB("P3_MQ_MAX"); const int n = e ? std::atoi(e) : 0; return n > 0 ? size_t(n) : kMq3Max; }(); return v; }
+	// Fix 295 (2026-12-23, receive only): memory ARQ over the callee's repeated first P3 packet (its
+	// greeting) while we, the caller, wait for it in set-up. The callee repeats the same greeting at a level
+	// until our letter moves it, for a minute and more on a weak channel, but no copy was kept: at 0 dB
+	// (simulator, clean channel) 7 of 8 links connected in P1 and never left set-up, the callee's SL2
+	// greetings failing one by one. The greeting is counter 3 (status 0x23/0x63); while waiting at SL1 the
+	// SL2 decode (fix 280) is the one combined, as the callee does not go below SL2 after our T.
+	// P3_SU_MARQ=1: on (off by default until measured).
+	static bool p3_su_marq() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_SU_MARQ"); return e && std::atoi(e) != 0; }(); return v; }
+	int p3_su_mq_cnt_ = -1;                         // >= 0: the counter set-up copies are combined for (fix 295)
+	int p3_su_mq_level() const { return p3_rx_level_ == 1 ? 2 : p3_rx_level_; }
 	void mq3_clear() { mq3_.clear(); }
 	void launch_p3(int64_t slot, double search_ms);
 	// Does the 2-carrier burst near `exp` carry words 1..n of `w` (either

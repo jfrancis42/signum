@@ -280,7 +280,10 @@ struct Phy {
 	// true noise per cell instead of the pilot residual. Either set skips the CW cancel, CPE and common gain.
 	struct Genie { const std::vector<std::vector<cd>> *h = nullptr; double sigma2 = 0; };
 	static const Genie *&genie() { static thread_local const Genie *g = nullptr; return g; }
-	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; int lsq_rows = 0; std::vector<float> dd_w; };   // sel_db: frequency selectivity (see below); lsq_rows: rows rebuilt (GQTOR_LSQ); dd_w: GQTOR_DDIMP weights for a second decode
+	// GQTOR_CPE_FB: the common-phase stage of the next decode1 forced (-1 = as the switches say; 0 = no slope, 1 = the
+	// coarse slope, 2 = coarse + the straight-line fit)
+	static int &cpe_force() { static thread_local int v = -1; return v; }
+	struct RxOut { bool ok = false; int iters = 0; std::vector<uint8_t> info; double snr_db = -99; double snr_rob = -99; double rho = -1; int gap = 0; double sel_db = -1; int lsq_rows = 0; std::vector<float> dd_w; bool near = false; };   // near: failed, every codeword's share of failed checks under 0.35 (GQTOR_CPE_FB)   // sel_db: frequency selectivity (see below); lsq_rows: rows rebuilt (GQTOR_LSQ); dd_w: GQTOR_DDIMP weights for a second decode
 	// decode a received waveform at the given rung.
 	//   cw_cancel   = per-carrier CW cancellation (frequency-domain auto-notch) for narrowband QRM.
 	//   blank_sigma = impulse blanking (time-domain) for QRN: >0 zeroes samples whose |y| exceeds
@@ -746,8 +749,21 @@ struct Phy {
 			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, nullptr, nullptr, nullptr, 0);
 			if (o2.ok) { if (llr_out) *llr_out = std::move(l2); if (chase_used) *chase_used = cu; return o2; }
 		}
+		// GQTOR_CPE_FB=m (cpe 2026-12-23; 0 = off): a block that failed but came near (o.near) is decoded once more with
+		// the common-phase stage forced: 1 = the coarse slope alone, 2 = no slope at all. The fit that wins on steady
+		// channels can turn a fading block's rows the wrong way; the decoder's syndrome says which estimate was right.
+		if (!o.ok && o.near && cpe_fb() > 0 && cpe_force() < 0) {
+			std::vector<double> l2; int cu = -1;
+			cpe_force() = cpe_fb() == 1 ? 1 : 0;
+			RxOut o2 = decode1(code, q, y, cw_cancel, blank_sigma, K, chase, llr_out ? &l2 : nullptr, &cu, gw, xr, xr, 0);
+			cpe_force() = -1;
+			static const bool dbg = SIGNUM_KNOB("GQTOR_CPE_DBG") != nullptr;
+			if (dbg) std::fprintf(stderr, "[cpe] fallback %d -> %s\n", cpe_fb(), o2.ok ? "decoded" : "failed");
+			if (o2.ok) { if (llr_out) *llr_out = std::move(l2); if (chase_used) *chase_used = cu; return o2; }
+		}
 		return o;
 	}
+	static int cpe_fb() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_FB"); return e ? std::atoi(e) : 0; }(); return v; }
 	RxOut decode1(const Ldpc &code, const Qam &q, std::vector<float> y, bool cw_cancel, double blank_sigma, int K,
 	              const std::vector<const std::vector<double> *> *chase, std::vector<double> *llr_out,
 	              int *chase_used, const float *gw, const float *xr, const float *ddraw, int ddpass) const {
@@ -881,7 +897,11 @@ struct Phy {
 						if (cdbg) std::fprintf(stderr, "[cpe] rho %.3f C %.3f walk %.2f step %.4f\n", rho, agree, std::abs(acc) / (std::sqrt(e2) + 1e-30), std::arg(acc));
 					}
 				}
-				if (agree >= cmin && std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
+				// GQTOR_CPE_LS_RHO=x (cpe 2026-12-23; 0 = off): the straight-line fit only on a block whose pilot coherence is at
+				// least x (steady channels read 0.9-1, fast fades less); below it the coarse slope alone.
+				static const double ls_rho = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS_RHO"); return e ? std::atof(e) : 0.0; }();
+				const int cforce = cpe_force();
+				if (cforce != 0 && (cforce > 0 || agree >= cmin) && std::abs(acc) > 0 && std::abs(acc) > sig * std::sqrt(e2) && (cmax <= 0 || std::fabs(std::arg(acc)) <= cmax)) {
 					double slope = std::arg(acc) / double(pilotP + 1);   // radians per row
 					// GQTOR_CPE_LS (hiSL, 2026-12-19; default on since 2026-12-22, =0 the coarse slope alone): refine that slope with a straight-line fit over
 					// every pilot row. The neighbour products see one pilot gap each, so near a rung's threshold the slope
@@ -893,7 +913,8 @@ struct Phy {
 					// the whole block is ~10x more precise on SL5's 18 pilot rows. The coarse step still catches an offset
 					// too big for the fit.
 					static const bool ls = [] { const char *e = SIGNUM_KNOB("GQTOR_CPE_LS"); return !e || std::atoi(e) != 0; }();   // default on since 2026-12-22 (cpe-2026-12-22)
-					if (ls && ppos.size() >= 3) {
+					const bool use_ls = cforce >= 0 ? cforce == 2 : (ls && (ls_rho <= 0 || rho >= ls_rho));
+					if (use_ls && ppos.size() >= 3) {
 						std::vector<cd> hb(size_t(nc), cd(0, 0));
 						for (int pp : ppos) { const cd r = std::polar(1.0, -slope * double(pp)); for (int k = 0; k < nc; k++) hb[size_t(k)] += z[size_t(pp)][size_t(k)] * r; }
 						double tm = 0; for (int pp : ppos) tm += double(pp); tm /= double(ppos.size());
@@ -1348,6 +1369,7 @@ struct Phy {
 		// leaned entirely on the outer CRC. A satisfied syndrome is a reliable positive; the CRC still guards
 		// delivery. extract_info is still returned for the CRC/ARQ layer to judge on its own.
 		RxOut o; o.ok = r.ok; o.iters = r.iters; o.info = r.info; o.rho = rho; o.gap = pilotP + 1; o.lsq_rows = lsq_rows;
+		if (!r.ok && cpe_fb() > 0 && !G) o.near = near(r);
 		{   // Frequency selectivity: how far the carriers' channel gains spread (multipath notches), as the spectral
 			// flatness of |h|^2 from the pilot average, noise bias taken off: 10 log10(arithmetic / geometric mean).
 			// 0 dB = flat; a two-path channel with a notch in the band reads several dB. A fast, high-rate rung

@@ -161,6 +161,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_LDPC_LAYER", Type::Int, Cat::Tune, "1 (layered)", "1 = layered (row-by-row) min-sum schedule, the default since 2026-12-20: about half the iterations to converge; 0 = the flooding schedule (hiSL 2026-12-19)"},
 	{"GQTOR_LDPC_LAYER_A", Type::Double, Cat::Tune, "the caller's (0.75)", "[undecided] normalisation of the layered min-sum (GQTOR_LDPC_LAYER)"},
 	{"GQTOR_LDPC_STATS", Type::Flag, Cat::Debug, "off", "count LDPC decodes (calls, iterations, time, per code length) and code build times; printed to stderr at exit"},
+	{"GQTOR_LEAN_FORCE", Type::Flag, Cat::Test, "off (only the CPU health sets it)", "Test: the GQTor decoder's CPU-lean mode always on (to measure it in det links, replays and harnesses)"},
+	{"GQTOR_LEAN_NBIT", Type::Int, Cat::Tune, "40", "CPU-lean mode (CPU health not OK): the M-FSK GF(16) decoder's iteration cap (the normal cap is GQTOR_MFSK_NBIT, 100)"},
 	{"GQTOR_LISTEN", Type::Flag, Cat::Test, "off", "link-less GQTor bring-up: listen only (schedules RX)"},
 	{"GQTOR_LISTENDBG", Type::Flag, Cat::Debug, "off", "log listen-window details ([gqtor] listendbg)"},
 	{"GQTOR_LISTEN_SLOW", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the listen window sized for the slowest agreed rung before the peer is heard (the guess before 2026-12-10)"},

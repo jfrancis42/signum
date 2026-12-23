@@ -219,6 +219,7 @@ struct Mfsk {
 		return cw;
 	}
 	// tone metrics (nd x 16) -> GF(16) BP; on success the binary-form codeword and the info bits
+	static int lean_nbit() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_LEAN_NBIT"); return e ? std::max(1, std::atoi(e)) : 40; }(); return v; }
 	static int nb_iters() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_MFSK_NBIT"); return e ? std::max(1, std::atoi(e)) : 100; }(); return v; }
 	bool nb_decode(const Ldpc &code, const std::vector<double> &tm, std::vector<uint8_t> &cwb, std::vector<uint8_t> &info, int &iters) const
 	{
@@ -236,7 +237,12 @@ struct Mfsk {
 			for (int a = 0; a < 16; a++) lp[size_t(pi[size_t(d)]) * 16 + size_t(a)] = std::max(-25.0, tm[size_t(d) * 16 + size_t(a)] - mx);
 		}
 		std::vector<int> x; iters = 0;
-		if (!c.decode(lp, x, nb_iters(), &iters)) { iters = nb_iters(); return false; }
+		// CPU-lean (lean_now(), ldpc.hpp: the host's CPU health not OK, a slow computer): at most GQTOR_LEAN_NBIT
+		// iterations. Successful decodes of this code converge within 6 iterations a block above the threshold, and
+		// 97-98 % of those near it within 40 (2026-12-23); the failed ones (most decodes: candidate starts that hold
+		// noise) ran all 100, so the cap halves the decoder's CPU on a busy computer for a small loss at the threshold.
+		const int nit = lean_now() ? std::min(nb_iters(), lean_nbit()) : nb_iters();
+		if (!c.decode(lp, x, nit, &iters)) { if (nit < nb_iters()) cpu_lean_skips()++; iters = nit; return false; }
 		info.assign(size_t(code.k), 0);
 		for (size_t f = 0; f < c.info_pos.size() && int(f) < c.k; f++) for (int j = 0; j < 4; j++) info[f * 4 + size_t(j)] = uint8_t((x[size_t(c.info_pos[f])] >> j) & 1);
 		cwb = nb_bits_of(code.n, x);
@@ -264,7 +270,12 @@ struct Mfsk {
 			for (int a = 0; a < 256; a++) if (a >> nv) lp[size_t(c.info_pos[size_t(f)]) * 256 + size_t(a)] = -200.0;
 		}
 		std::vector<int> x; iters = 0;
-		if (!c.decode(lp, x, nb_iters(), &iters)) { iters = nb_iters(); return false; }
+		// CPU-lean (lean_now(), ldpc.hpp: the host's CPU health not OK, a slow computer): at most GQTOR_LEAN_NBIT
+		// iterations. Successful decodes of this code converge within 6 iterations a block above the threshold, and
+		// 97-98 % of those near it within 40 (2026-12-23); the failed ones (most decodes: candidate starts that hold
+		// noise) ran all 100, so the cap halves the decoder's CPU on a busy computer for a small loss at the threshold.
+		const int nit = lean_now() ? std::min(nb_iters(), lean_nbit()) : nb_iters();
+		if (!c.decode(lp, x, nit, &iters)) { if (nit < nb_iters()) cpu_lean_skips()++; iters = nit; return false; }
 		info.assign(size_t(code.k), 0);
 		for (size_t f = 0; f < c.info_pos.size() && int(f) < c.k; f++) for (int j = 0; j < 8; j++) if (int(f) * 8 + j < code.k) info[f * 8 + size_t(j)] = uint8_t((x[size_t(c.info_pos[f])] >> j) & 1);
 		cwb = nb_bits_of(code.n, x, 8);

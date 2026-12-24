@@ -159,13 +159,15 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 	// neighbours (most of its words are right even when the CRC is not), so for the step into pulse p the pulses
 	// before p-1, turned forward to p-1, and the pulses after p, turned back to p, are more copies of the same two
 	// phasors: B = sum g^i z_(p-1-i) turned, A = sum g^i z_(p+i) turned, and the step is read from A conj(B). The
-	// guess for the step at p itself is not in either sum. g (P3_VFB_G, default 0.7) is the memory: a tone's channel
-	// must hold over a few 10 ms pulses. Each round decodes with the Viterbi decoder again and feeds its output to the
+	// guess for the step at p itself is not in either sum. g (P3_VFB_G, default 0.2) is the memory. It is small on
+	// purpose: about one word in nine of a failed packet's guess is wrong, a wrong neighbour does damage in
+	// proportion to g, and each neighbour is a whole extra look at the step even at a small weight (waterfall,
+	// 2026-12-23: 0.7 recovered nothing, 0.2 about 1 dB at SL3, SL4, SL5 and SL6). Each round decodes with the Viterbi decoder again and feeds its output to the
 	// next. Receive side only; runs only after the standard decode failed. The idea: multiple-symbol differential
 	// detection with decision feedback (Divsalar and Simon 1990; Adachi and Sawahashi 1993), here with the decoder's
 	// decisions and both directions; the implementation is our own.
 	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 0; }();
-	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.3; }();
+	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.2; }();
 	// P3_VFB_C=1: each link of the reference chain is weighted by how well the plain step agrees with the guess there
 	// (cos of the difference, none below 0): where the guess is wrong the plain step mostly says so, and the chain
 	// is cut instead of turned the wrong way.

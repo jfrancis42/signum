@@ -468,11 +468,11 @@ RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vecto
 	// P3_VFB=<rounds> (fable audit 2, 2026-12-23; 0 = off): SL5's form of the second detection in p3_rx.cpp
 	// finish_level (the explanation is there). A failed packet's Viterbi output, re-encoded, says how each pulse of a
 	// tone is turned against its neighbours; the pulses before p-1 turned forward and the pulses after p turned back
-	// are more looks at the two phasors of the step into p, weighted g^distance (P3_VFB_G, 0.3: small, because about
+	// are more looks at the two phasors of the step into p, weighted g^distance (P3_VFB_G, 0.2: small, because about
 	// one word in nine of a failed packet's guess is wrong). The carrier map and the header's parity are known here,
 	// so each round costs one Viterbi decode and one frame check. Receive side only.
 	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 0; }();
-	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.3; }();
+	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.2; }();
 	if (!out.ok && vfb > 0) {
 		constexpr int P0 = kHdrPulses, NP = kDataPulses;
 		RxResult g = out.r;

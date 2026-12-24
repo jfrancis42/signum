@@ -279,7 +279,6 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_SEND", Type::String, Cat::Test, "unset", "text queued as test data on a link-less GQTor bring-up link"},
 	{"GQTOR_SKIPDBG", Type::Flag, Cat::Debug, "off", "log where the dead-audio skip would have gone"},
 	{"GQTOR_SKIP_DEAD", Type::Flag, Cat::Tune, "on", "skip past audio already known dead after a failed look; =0 turns off"},
-	{"GQTOR_SKIP_DEAD_FULL", Type::Int, Cat::Tune, "0 (off)", "[undecided] GQTOR_SKIP_DEAD: a look that found a chirp and decoded nothing counts toward going past the burst only when its window holds at least one whole block after the chirp (behind a slow AGC, looks launched just after the chirp threw whole bursts away)"},
 	{"GQTOR_SKIP_SECOND", Type::Flag, Cat::Tune, "on", "dead-audio skip stops before a second chirp; =0 to window end"},
 	{"GQTOR_STACK", Type::Flag, Cat::Tune, "off", "[undecided] 1 = a burst may be stacked right behind one of ours still on the air (the behaviour before 2026-12-10)"},
 	{"GQTOR_STATIC_HOLD", Type::Double, Cat::Tune, "4.0 (dB)", "static-loss S/N threshold in dB; \"off\" disables it"},

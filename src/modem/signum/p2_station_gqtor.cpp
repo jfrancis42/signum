@@ -2090,18 +2090,7 @@ void P2Station::gqtor_rx_poll()
 					    + (cp >= 0 && cp < gqtor_skipdbg_mark_ ? ": LOST BY SKIP" : ": after the mark"));
 				gqtor_skipdbg_mark_ = 0;
 			}
-			// GQTOR_SKIP_DEAD_FULL (2026-12-24): a look counts toward the skip only when its window holds the chirp AND
-			// at least one whole block after it. "Its end heard" is not always true: behind a slow AGC (decay 0.5 s)
-			// the band noise is pumped by every static crash, a window of noise alone reads as a burst by its power,
-			// and with our own receiver muted behind it (our ack on the air, then its hang) the tail reads quiet: looks
-			// were launched one after another through our own transmission, and the two that came just after the
-			// peer's next chirp, before its first block was in, threw that whole burst away (simulator, urban crashes
-			// 15 dB PEP, 10 links: 43 bursts thrown away behind a slow AGC, 18 with none). Such a look could not have
-			// decoded anything and says nothing about the burst. 0 = every look counts, as before.
-			static const int skip_full = [] { const char *e = SIGNUM_KNOB("GQTOR_SKIP_DEAD_FULL"); return e ? std::atoi(e) : 0; }();
-			const bool look_whole = !skip_full || br.chirp_at < 0 || !m
-			    || gqtor_snap_len_ - int64_t(br.chirp_at) >= int64_t(gqtor_rx_fr_.pre_n) + int64_t(std::max(1, gqtor_rx_fr_.frame_body(br.id))) + samples(0.05);
-			if ((skip_dead || skipdbg) && !any && br.corr >= 0.6 && !gqtor_look_capped_ && !gqtor_poll_launch_ && m && !signum::gqtor::is_fsk(*m) && look_whole) {
+			if ((skip_dead || skipdbg) && !any && br.corr >= 0.6 && !gqtor_look_capped_ && !gqtor_poll_launch_ && m && !signum::gqtor::is_fsk(*m)) {
 				if (gqtor_dead_base_ == gqtor_snap_base_) {
 					if (skip_dead) {
 						// The chirp search stops at the first chirp over the bar, so a second burst whose chirp lies inside

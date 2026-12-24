@@ -48,6 +48,28 @@ offline map; and a training mode.
 This README describes **3.0.0-pre2**, a pre-release. Documentation for
 everything below is in the [user guide](docs/md/README.md).
 
+## New in 3.0.0-pre2
+
+Receiver work since 3.0.0-pre1 (simulator figures, paired links; on-air figures are pending):
+- **P2 and P3 under static.** The receiver now blanks static crashes in every P2 and P3 window, the control
+  signals included. P3 on NVIS static at 12 dB went from 45 to about 2,500 characters a minute, noisy urban static
+  at 12 dB from about 1,000 to 3,000; channels without static are unchanged. Receive side only, so links with a
+  hardware modem are unaffected. A second, Viterbi-fed P3 detection adds a few percent more.
+- **GQTor on fading channels.** A channel estimate fitted to each block (+0.7 to 1.3 dB a block on fading,
+  never worse), decision-aided estimation on a failed block, and memory ARQ that finally combines a resent block
+  with its earlier copies (+2.7 to 4.2 dB on a resend). Simulated links: +3 to 6 % on everyday channels, up to
+  about +30 % under fast polar flutter.
+- **GQTor's speed control** no longer drops two levels after one failed burst at a marginal level.
+- **Less CPU, the same decodes** (aimed at the Raspberry Pi 4): decodes that cannot succeed are skipped, and the
+  M-FSK and OFDM receivers are faster (link CPU -27 % in the simulator).
+- **Compression in every build.** Signum-to-Signum compression no longer needs an encryption build, so both
+  release packages have it.
+- **Per-file expiry** for the network: a file, message or bulletin can carry a deadline (or never expire, or be
+  renewed), so a slow link does not fill up with traffic nobody needs any more. The sender is always told.
+- **Containers:** how to run Signum in Docker or Podman ([install](docs/md/install.md)).
+
+Details: [release history](docs/md/releases.md).
+
 ## Status: what is solid and what is not
 
 | Part | Status |
@@ -68,6 +90,7 @@ you find.
 
 ## Contents
 
+- [New in 3.0.0-pre2](#new-in-300-pre2)
 - [Quick start](#quick-start)
 - [Installing](#installing): [packages](#release-packages), [building](#building-from-source), [build tiers](#what-goes-out-over-the-air-the-build-tiers)
 - [Hardware and radios](#hardware-and-radios)

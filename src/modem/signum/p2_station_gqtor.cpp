@@ -613,6 +613,22 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 	gqtor_rx_snr_db_ = lo;
 	gqtor_rx_snr_at_ = n_;
 	int adv = signum::gqtor::advise_rung(gqtor_ladder(), br.id, lo, 2.0, gqtor_steady_);
+	// GQTOR_ADV_FLOOR=1 (2026-12-24, off until measured; with the rung controller only): a burst never advises lower
+	// than one rung below the rung it came at. The reading is taken from blocks that DECODED at that rung, so the
+	// channel held it while they lasted; the blocks that survive a failing burst are the marginal ones and read low.
+	// Clean 25 dB: a second burst at SL11 (the probe's repeat, 3 of 10 blocks through) read 16 dB and advised SL9,
+	// two rungs down; the controller's prior then put SL9 above SL10, which had carried 22 of 22 blocks, and the
+	// link stayed there for its last 27 s (GQTOR_PROBEADV covers only the first burst of a step up).
+	{
+		static const bool af = [] { const char *e = SIGNUM_KNOB("GQTOR_ADV_FLOOR"); return e && std::atoi(e) != 0; }();
+		if (af && gqtor_ctrl_on() && adv != 0 && !signum::gqtor::mf_number(br.id) && !signum::gqtor::mf_number(adv)) {
+			const int down = signum::gqtor::next_rung(gqtor_ladder(), br.id, -1);
+			if (down != 0 && !signum::gqtor::mf_number(down) && signum::gqtor::rung_index(adv) < signum::gqtor::rung_index(down)) {
+				if (down != gqtor_rx_advice_) log("[gqtor] peer's burst at rung " + std::to_string(br.id) + ": median block SNR " + std::to_string(int(std::lround(lo))) + " dB would advise rung " + std::to_string(adv) + "; its blocks decoded, so no lower than rung " + std::to_string(down));
+				adv = down;
+			}
+		}
+	}
 	// Blocks lost inside the burst: the SNR above is read from the blocks that DECODED, so on a fading channel that
 	// lost half of them it still advised the fast rung it was failing on (flutter 25 dB: SL8/SL9, 52 % of blocks
 	// lost). A quarter or more of the blocks before the last good one missing: advise at most one rung below the
@@ -824,7 +840,7 @@ void P2Station::gqtor_ctrl_reset()
 {
 	gqtor_ctrl_.fill(GqCtrl{});
 	for (int c = 0; c < 2; c++) { gqtor_ctrl_en_[c] = gqtor_ctrl_ef_[c] = 0; gqtor_ctrl_eat_[c] = 0; }
-	gqtor_ctrl_down_ = kCtrlHazard; gqtor_ctrl_failrun_ = 0; gqtor_ctrl_was_probe_ = false; gqtor_ctrl_probe_ = 0; gqtor_ctrl_again_ = 0; gqtor_ctrl_wcap_ = 0; gqtor_ctrl_wd_ = 0;
+	gqtor_ctrl_down_ = kCtrlHazard; gqtor_ctrl_failrun_ = 0; gqtor_ctrl_clean_id_ = 0; gqtor_ctrl_cleanrun_ = 0; gqtor_tx_was_probe_ = false; gqtor_ctrl_was_probe_ = false; gqtor_ctrl_probe_ = 0; gqtor_ctrl_again_ = 0; gqtor_ctrl_wcap_ = 0; gqtor_ctrl_wd_ = 0;
 }
 
 double P2Station::gqtor_ctrl_eloss(int c)
@@ -943,7 +959,16 @@ int P2Station::gqtor_ctrl_pick()
 		const bool adv_ok = gqtor_peer_advice_ != 0 && signum::gqtor::rung_index(gqtor_peer_advice_) >= signum::gqtor::rung_index(u);
 		if (adv_ok && !exitp) g.fails = 0;               // the advice has caught up: an old failure is no longer the question
 		const double every = (exitp ? 30.0 : std::max(30.0, 8.0 * gqtor_ctrl_cycle_[size_t(u)])) * double(1 << std::min(g.fails, 4));
-		const bool due = gqtor_ctrl_again_ == u || g.tried == 0 || n_ - g.tried >= samples(every);
+		// GQTOR_CTRL_RETURN=1 (2026-12-24, off until measured): the way back to a rung that carried. The rung above has a
+		// good record of its own (0.9 of its frames or better over a burst and more, no failed probe since) and the rung
+		// in use has just delivered two whole bursts in a row: the probe goes now, not when the 30 s x 2^fails timer
+		// allows. A link moved down by the advice or by one bad stretch otherwise waited out that timer (48 s at SL10).
+		// It cannot flap: a return that fails counts as a failed probe (the timer doubles, and this rule is off until
+		// the advice catches up), and a rung that loses frames loses the record this rule needs.
+		static const bool ret_on = [] { const char *e = SIGNUM_KNOB("GQTOR_CTRL_RETURN"); return e && std::atoi(e) != 0; }();
+		const bool ret = ret_on && !exitp && g.fails == 0 && g.n >= 1.0 && g.ok >= 0.9 * g.n && ids[best] == gqtor_mode_
+		                 && gqtor_ctrl_clean_id_ == gqtor_mode_ && gqtor_ctrl_cleanrun_ >= 2;
+		const bool due = gqtor_ctrl_again_ == u || g.tried == 0 || n_ - g.tried >= samples(every) || ret;
 		if (ru && ru->need_db < 90 && p[ui] > 0 && due && (exitp ? gqtor_ctrl_[size_t(ids[best])].n >= 1.0 : gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85)) {
 			const int body = gqtor_fr_.frame_body(u, gqtor_tx_layout(gqtor_peer_dense_));
 			if (gqtor_ctrl_again_ != u) g.again = 0;
@@ -1001,6 +1026,8 @@ void P2Station::gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool 
 	} else gqtor_ctrl_failrun_ = 0;
 	g.n += w;
 	if (!fail) g.ok += double(held) / double(sent);
+	if (id != gqtor_ctrl_clean_id_) { gqtor_ctrl_clean_id_ = id; gqtor_ctrl_cleanrun_ = 0; }
+	gqtor_ctrl_cleanrun_ = !fail && held == sent ? gqtor_ctrl_cleanrun_ + 1 : 0;   // whole bursts in a row at this rung (GQTOR_CTRL_RETURN)
 	if (reply && held > 0) gqtor_ctrl_wd_ = 0;
 	const bool probe = gqtor_ctrl_was_probe_;
 	gqtor_ctrl_was_probe_ = false; gqtor_ctrl_last_probe_ = probe;
@@ -1241,6 +1268,7 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		}
 		gqtor_gp_rung_ = txid; gqtor_gp_end_ = at + frame; gqtor_gp_open_ = true;
 		gqtor_ctrl_was_probe_ = gqtor_ctrl_on() && gqtor_ctrl_probe_ == txid;
+		gqtor_tx_was_probe_ = gqtor_ctrl_was_probe_;
 	}
 	gqtor_tx_ack_ = gqtor_rx_off_; gqtor_tx_data_ = !sendf.empty();
 	gqtor_waiting_ = !gqtor_sent_len_.empty();     // waiting for an ack only if we actually have data frames out
@@ -1644,6 +1672,12 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 			} else if (!gqtor_sent_len_.empty()) gqtor_ok_run_ = 0;   // part of the burst lost: not a clean burst
 			if (gqtor_burst_tol() >= 0 && gqtor_ctrl_on()) {}  // GQTOR_BURST_TOL: the burst's outcome sets the length (gqtor_ctrl_outcome)
 			else if (gqtor_sent_len_.empty()) gqtor_burst_clean();   // the whole burst acknowledged: maybe longer bursts
+			// GQTOR_PROBE_BURST=1 (2026-12-24, off until measured): frames lost from the rung controller's probe (or its
+			// repeats) do not shorten the bursts. A failed probe is about its rung, not the burst length: the silent-burst
+			// path has said so since the controller came (p2_station_link.cpp), this one, the usual end of a probe (part of
+			// it acknowledged), did not, so every failed probe on a steady channel cost 2 s of burst length and three
+			// clean bursts to get it back (clean 25 dB: 6 s -> 4 s bursts for 22 s after the SL11 probe).
+			else if (gq_probe_burst() && gqtor_ctrl_on() && gqtor_tx_was_probe_) {}
 			else gqtor_burst_lost();
 			// An acknowledged burst lifts the loss cap: back to the rung that failed, and on the next one away
 			// altogether (the advice then governs). It used to rise one rung per burst, so a single loss low on the

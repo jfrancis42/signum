@@ -851,10 +851,13 @@ public:
 	int64_t gqtor_ctrl_eat_[2] = {0, 0};
 	double gqtor_ctrl_down_ = 0.02;          // P(the OFDM path is down now)
 	int gqtor_ctrl_wd_ = 0;                  // watchdog expiries in a row answered by a resend
+	int gqtor_ctrl_clean_id_ = 0, gqtor_ctrl_cleanrun_ = 0;   // GQTOR_CTRL_RETURN: the rung of the last counted burst, whole bursts in a row there
 	int gqtor_ctrl_failrun_ = 0;             // failed data bursts in a row (no reply, or a reply holding none of it)
 	int gqtor_ctrl_probe_ = 0;               // the rung the burst being sent probes (0: not a probe)
 	bool gqtor_ctrl_was_probe_ = false;      // the data burst whose outcome is open was a probe
 	bool gqtor_ctrl_last_probe_ = false;     // ...and the one whose outcome was counted last
+	bool gqtor_tx_was_probe_ = false;        // our last data burst was a probe (GQTOR_PROBE_BURST)
+	static bool gq_probe_burst() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_PROBE_BURST"); return e && std::atoi(e) != 0; }(); return on; }
 	std::array<double, 64> gqtor_ctrl_cycle_{};   // per rung: one exchange (burst, ack, turnaround) in seconds
 	int gqtor_ctrl_again_ = 0;               // a probe rung that got through: probe it again at once
 	int gqtor_ctrl_wcap_ = 0;                // the window cap of that probe burst

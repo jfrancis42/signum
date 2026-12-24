@@ -4,6 +4,32 @@
 
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
+<table>
+<tr>
+<td width="50%"><img src="docs/images/tui.png" alt="The terminal front panel"></td>
+<td width="50%"><img src="docs/images/lcd.jpg" alt="The LCD front panel on a 3.5-inch screen beside the radio during a P3 link"></td>
+</tr>
+<tr>
+<td align="center">The same panel in a terminal</td>
+<td align="center">On a 3.5" LCD beside the radio (Raspberry Pi)</td>
+</tr>
+</table>
+
+**Why Signum:**
+- **No modem box.** A Linux computer (a Raspberry Pi 4 will do) and the radio's USB sound card replace a hardware
+  HF modem. Pat and other Winlink programs use it exactly as they would the hardware, through a virtual serial
+  port, and VARA-style and ARDOP-style programs through TCP.
+- **Talks to the real thing.** P1, P2 and P3 links interoperate with the classic hardware modems and Winlink
+  gateways on the air.
+- **Faster between two Signums.** GQTor, Signum's own OFDM mode, adapts from a weak-signal M-FSK floor up to
+  256-QAM and is several times faster than P3 on a good channel ([speed table](#the-speed-table)).
+- **A network on top.** New in 3.0.0: messages, mail, files and forms to any station, hop by hop over HF, VHF
+  packet, VARA or the internet, with receipts, an offline map, soundings, a scheduler and a training mode. Or
+  switch it all off and run Signum as nothing but a modem.
+- **Built to be watched.** A browser front panel modelled on the hardware, a terminal and an LCD version of it, a
+  waterfall, and an API for everything.
+- **Free software** (GPL-3), with optional encryption for links where it is legal.
+
 Signum turns a Linux computer with a sound card into an HF data modem for
 P1, P2 and P3 links, the protocol family widely used for e-mail over HF
 radio. Host programs such as Pat (Winlink) use it through a virtual serial
@@ -221,8 +247,6 @@ and IC-7610, as they share similar TX/RX characteristics. A radio with a
 separate interface (Digirig, SignaLink) needs its keying on a hardware line,
 not VOX. Setting up any other radio by hand: [Any other
 radio](docs/md/radio-other.md).
-
-![The LCD front panel on a 3.5" ILI9488 screen during a P3 link](docs/images/lcd.jpg)
 
 On a Raspberry Pi, a cut-down copy of the same panel can run on a 3.5"
 480x320 SPI LCD beside the radio, with no browser needed

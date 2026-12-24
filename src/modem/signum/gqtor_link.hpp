@@ -871,7 +871,7 @@ struct ChaseMemory {
 	std::deque<C> c;
 	struct Basis { int m = 0; std::vector<uint16_t> sig; };
 	std::map<long, Basis> basis;
-	long c2_tries = 0, c2_match = 0, c2_won = 0, c2_hdr = 0, c2_forgot = 0;   // counters (GQTOR_CHASE2_DBG)
+	long c2_tries = 0, c2_match = 0, c2_won = 0, c2_hdr = 0, c2_forgot = 0, c2_settled = 0, c2_refused = 0;   // counters (GQTOR_CHASE2_DBG)
 	static int chase2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2"); return e ? std::atoi(e) : 0; }(); return v; }
 	static double z2_min() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_Z"); return e ? std::atof(e) : 6.5; }(); return v; }
 	static size_t cap2() { static const size_t v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_CAP"); return e ? size_t(std::max(1, std::atoi(e))) : size_t(64); }(); return v; }
@@ -938,7 +938,7 @@ struct ChaseMemory {
 		hyp = int(bi);
 		return ss > 0 ? bk[bi] / std::sqrt(ss) : 0.0;
 	}
-	struct Try { std::vector<size_t> sel; std::vector<int> hyp; std::vector<double> z; bool built = false; };
+	struct Try { std::vector<size_t> sel; std::vector<int> hyp; std::vector<double> z; std::vector<float> own; bool built = false; };
 	// the hook of one decode (Phy::chase_hook): l0 = the failed block's own soft bits; lc (out) = l0 plus its copies
 	bool combine(Codec &codec, int id, long abs, long len, const std::vector<double> &l0, int att, std::vector<double> &lc, Try &t)
 	{
@@ -964,6 +964,7 @@ struct ChaseMemory {
 					if (z > bz) { bz = z; bi = i; bh = h; }
 				}
 				if (dbg2() && round == 0 && bi < c.size()) std::fprintf(stderr, "[chase2] id %d abs %ld: best z %.1f hyp %#x of %zu stored\n", id, abs, bz, bh, c.size());
+				if (round == 0) t.own = a;
 				if (bi >= c.size() || bz < z2_min()) break;
 				t.sel.push_back(bi); t.hyp.push_back(bh); t.z.push_back(bz); at.push_back(c[bi].abs);
 				for (size_t i = 0; i < n; i++) S[i] += (B.m && (__builtin_popcount(unsigned(B.sig[i]) & unsigned(bh)) & 1) ? -1.0 : 1.0) * double(c[bi].llr[i]);
@@ -982,6 +983,50 @@ struct ChaseMemory {
 			for (size_t i = 0; i < n; i++) lc[i] += (B.m && (__builtin_popcount(unsigned(B.sig[i]) & bh) & 1) ? -sc : sc) * double(e.llr[i]);
 		}
 		return true;
+	}
+	// A sum decoded. If a copy's header difference was read wrong, the decoder may have settled on the COPY's frame
+	// or on one that was never sent: the right data under another header (blocks-left count, advice). Only the
+	// block's own soft bits know which header it carries: test the decoded codeword against them under every header
+	// difference and move the frame to the best one (the code and the frame check are linear: the check bytes move
+	// by the same difference, so a frame whose check was wrong stays wrong). The best must beat the runner-up by
+	// GQTOR_CHASE2_SETTLE sigma (default 3; 0 = no test at all) on the bits where the two differ, or the decode is
+	// refused: a block too weak to name its own header is better sent again.
+	// Returns 0 = the header stands, 1 = moved, -1 = refused.
+	static double settle_z() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_SETTLE"); return e ? std::atof(e) : 3.0; }(); return v; }
+	int settle(Codec &codec, int id, std::vector<uint8_t> &info, const Try &t)
+	{
+		if (settle_z() <= 0) return 0;
+		const Basis &B = basis_for(codec, id);
+		const auto cw = codec.coded_bits(id, info);
+		if (B.m == 0 || B.sig.size() != cw.size() || t.own.size() != cw.size()) return 0;
+		std::vector<double> bk(size_t(1) << B.m, 0.0);
+		for (size_t i = 0; i < cw.size(); i++) bk[B.sig[i]] += cw[i] ? -double(t.own[i]) : double(t.own[i]);
+		fwht(bk);
+		size_t bi = 0, b2 = 1;
+		for (size_t h = 1; h < bk.size(); h++) if (bk[h] > bk[bi]) bi = h;
+		if (bi == 1) b2 = 0;
+		for (size_t h = 0; h < bk.size(); h++) if (h != bi && bk[h] > bk[b2]) b2 = h;
+		double ss = 0;
+		for (size_t i = 0; i < cw.size(); i++) if (__builtin_popcount(unsigned(B.sig[i]) & unsigned(bi ^ b2)) & 1) ss += double(t.own[i]) * double(t.own[i]);
+		const double zm = ss > 0 ? (bk[bi] - bk[b2]) / (2 * std::sqrt(ss)) : 0.0;
+		if (zm < settle_z()) {
+			c2_refused++;
+			if (dbg2()) std::fprintf(stderr, "[chase2] id %d: decoded, but its own header is not clear (%.1f sigma, best %#zx): refused\n", id, zm, bi);
+			return -1;
+		}
+		if (bi == 0) return 0;
+		static const int hb[][2] = {{0, 0x10}, {0, 0x20}, {0, 0x40}, {5, 0x80}, {6, 0x01}, {6, 0x02}, {6, 0x04}, {6, 0x08}, {6, 0x10}, {6, 0x20}, {6, 0x40}, {6, 0x80}};
+		const int nb = int(info.size()) / 8;
+		std::vector<uint8_t> f(size_t(nb), 0);
+		for (int i = 0; i < nb * 8; i++) if (info[size_t(i)]) f[size_t(i / 8)] |= uint8_t(1 << (7 - (i % 8)));
+		const uint16_t c0 = fmodem::crc16_ccitt_reflected(f.data(), size_t(nb - 2));
+		for (int j = 0; j < B.m; j++) if (bi >> j & 1) f[size_t(hb[j][0])] ^= uint8_t(hb[j][1]);
+		const uint16_t d = uint16_t(c0 ^ fmodem::crc16_ccitt_reflected(f.data(), size_t(nb - 2)));
+		f[size_t(nb - 2)] ^= uint8_t(d >> 8); f[size_t(nb - 1)] ^= uint8_t(d & 0xff);
+		for (int i = 0; i < nb * 8; i++) info[size_t(i)] = (f[size_t(i / 8)] >> (7 - (i % 8))) & 1;
+		c2_settled++;
+		if (dbg2()) std::fprintf(stderr, "[chase2] id %d: decoded under another header, moved by %#zx (%.1f sigma)\n", id, bi, zm);
+		return 1;
 	}
 	// the sum decoded (and passed the frame check): its copies are used up
 	void won(const Try &t)
@@ -1897,6 +1942,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
 			// (and so must a block decoded only with an earlier copy: that copy may have been another frame)
+			if (c2 && o.ok && o.chase == ::gqtor::Phy::kChaseHook && cm->settle(fr.codec, id, o.info, c2t) < 0) o.ok = false;
 			const bool good = o.ok && ((o.chase < 0 && !(r.blocks.empty() || missed)) || !valid || valid(o.info, id));
 			if (dmem == 2 && good && dseen(id, P, pass)) std::fprintf(stderr, "[dead] a try made before on this chirp decoded: id %d P %d pass %d round %d block %d\n", id, P, pass, round, b);
 			if (c2) {

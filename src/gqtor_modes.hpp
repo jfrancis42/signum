@@ -428,6 +428,11 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 	// Default 0.5 dB on a steady channel (2026-12-08, 6 seeds x 7 channels: +6..+11% on 6 of 7, clean +4 dB -6%
 	// within the spread). GQTOR_UPX_MARGIN=-1 turns it off (full margin everywhere); any other value replaces 0.5.
 	static const double upx = [] { const char *e = SIGNUM_KNOB("GQTOR_UPX_MARGIN"); return e ? std::atof(e) : 0.5; }();
+	// GQTOR_ADV_MARGIN=<dB> (fable audit 2, 2026-12-23; unset = the caller's 2 dB): the margin for every other rung.
+	// With a memory ARQ that works (GQTOR_CHASE2) a block lost by a little is not lost air time: its resend
+	// decodes with it, so the link can run closer to each rung's threshold.
+	static const double advm = [] { const char *e = SIGNUM_KNOB("GQTOR_ADV_MARGIN"); return e ? std::atof(e) : -1.0; }();
+	if (advm >= 0) margin_db = advm;
 	// The same margin both ways for the lowest OFDM rung (the one the floor competes with): with the small margin only
 	// for the step up, a link at clean +2 dB went MF5 -> SL5 -> MF5 every burst or two.
 	int low_ofdm = 0;

@@ -1760,6 +1760,57 @@ struct Phy {
 			if (!r.ok) { hgrid = hsave; use_ce = uce0; }
 			else if (use_ce) { hce = hsave; }   // GQTOR_CE_SNRI reads the interpolation from hce
 		}
+		// GQTOR_TCE=N (fable3, 2026-12-23; 0 = off): decision-aided channel estimate, up to N rounds on a block every attempt
+		// above failed. The failed decode's decisions (codewords GQTOR_CWFB knows: their true bits) are mapped back to
+		// symbols, every data row whose cells are all data becomes a row of channel observations z conj(x) / |x|^2 beside
+		// the pilot rows, and ce_ml fits and filters over all of them (12.5 ms apart instead of a pilot spacing; wrong
+		// decisions read as noise, which the fit measures). Only up to GQTOR_TCE_MAXB bits a symbol (default 2: an inner
+		// QAM point divides the noise by a small |x|^2).
+		{
+			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 0; }();
+			static const int tce_maxb = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_MAXB"); return e ? std::atoi(e) : 2; }();
+			// GQTOR_TCE_GATE=g (default 0.4; 1 = every failed block): only a block whose failed decode came near, its
+			// codewords' mean share of failed checks at most g (a window that holds no such block reads ~0.5).
+			static const double tce_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_GATE"); return e ? std::atof(e) : 0.4; }();
+			bool tgo = !r.ok && tce > 0 && !G && q.b <= tce_maxb && int(r.hard.size()) >= ncoded && hgrid.size() == size_t(np);
+			if (tgo && tce_gate < 1.0) {
+				double sh = 0; std::vector<uint8_t> cwb(size_t(code.n));
+				for (int m = 0; m < K; m++) { for (int i = 0; i < code.n; i++) cwb[size_t(i)] = r.hard[slot(i, m, K)]; sh += code.fail_share(cwb); }
+				sh /= double(K);
+				static const bool tdbg = SIGNUM_KNOB("GQTOR_CE_DBG") != nullptr;
+				if (tdbg) std::fprintf(stderr, "[tce] share %.3f\n", sh);
+				tgo = sh <= tce_gate;
+			}
+			if (tgo) {
+				const auto hsave = hgrid; const auto mse_save = hmse; const bool uce0 = use_ce; const auto s2save = sig2k_ce; const bool cn0 = ce_noise;
+				std::vector<int> cells(size_t(np), 0);
+				for (int s2 = 0; s2 < nsym; s2++) cells[size_t(dmap[size_t(s2)].first)]++;
+				std::vector<int> pall;
+				{ std::vector<char> isp(size_t(np), 0); for (int pp : ppos) isp[size_t(pp)] = 1;
+				  for (int p2 = 0; p2 < np; p2++) if (isp[size_t(p2)] || cells[size_t(p2)] == nc) pall.push_back(p2); }
+				std::vector<uint8_t> hd = r.hard, grp(size_t(b), 0);
+				for (int round = 0; round < tce && !r.ok; round++) {
+					if (LdpcStats::on()) LdpcStats::get().add("tce.round");
+					auto zz = z;
+					for (int s2 = 0; s2 < nsym; s2++) {
+						for (int i = 0; i < b; i++) { const int idx = s2 * b + i; const uint8_t bit = idx < ncoded ? ((!kbits.empty() && kn[size_t(cw_of(idx))]) ? kbits[size_t(idx)] : hd[size_t(idx)]) : 0; grp[size_t(i)] = uint8_t(bit ^ (wh ? pn(idx) : 0)); }
+						const cd x = q.map(grp.data());
+						const int p2 = dmap[size_t(s2)].first, k2 = dmap[size_t(s2)].second;
+						zz[size_t(p2)][size_t(k2)] = z[size_t(p2)][size_t(k2)] * std::conj(x) / std::max(std::norm(x), 1e-6);
+					}
+					std::vector<std::vector<cd>> h2; std::vector<double> mse2, nk2; double s2n2 = 0, r1b = 1;
+					if (!ce_ml(zz, np, pall, h2, mse2, s2n2, &nk2, &r1b)) break;
+					hgrid = h2; hmse = mse2; use_ce = true;
+					if (sig2k_ce.size() != size_t(nc)) { sig2k_ce = sig2k; }
+					auto lt = run(true); auto rc = decode_all(lt);
+					if (rc.ok) { r = rc; l0 = lt; used_interp = true; if (LdpcStats::on()) LdpcStats::get().add("tce.won"); break; }
+					if (int(rc.hard.size()) < ncoded || rc.hard == hd) break;
+					hd = rc.hard;
+				}
+				if (!r.ok) { hgrid = hsave; hmse = mse_save; use_ce = uce0; sig2k_ce = s2save; ce_noise = cn0; }
+				else hce = hsave;
+			}
+		}
 		// Memory ARQ: summed with an earlier failed copy of the same frame (a go-back-N resend is the same bits),
 		// two copies that each fail can decode together — about 3 dB, and a static crash rarely hits both.
 		if (!r.ok && chase)

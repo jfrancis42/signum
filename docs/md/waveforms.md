@@ -3,7 +3,7 @@
 This page describes, at the level of an engineer or programmer, what Signum puts on the air and how its
 receiver reads it: P1, P2 and P3 (the three generations of the protocol family Signum interoperates with;
 the trademark note is in the README's Compatibility section), and GQTor's two waveforms, the OFDM ladder
-and the M-FSK floor. For each it gives the signal, the timing, the framing, the error correction, the ARQ,
+and the M-FSK floor; P4, which Signum does not implement, is described for comparison. For each it gives the signal, the timing, the framing, the error correction, the ARQ,
 the adaptation, and per speed level the bit rates and the S/N it needs.
 
 What it is not: an operating guide ([Modes and speed levels](modes.md), [GQTor](gqtor.md)), or a
@@ -620,6 +620,77 @@ The floor (deterministic links, 60,000 characters offered, 300 s, 12 seeds; 2026
 The floor links run above the uncompressed bytes a minute in the table above because of the deflate
 compression.
 
+## P4 (not implemented in Signum)
+
+Signum does not send or receive P4. This section is for comparison, and is less complete than the others:
+nothing in it has been checked against Signum's code or measured by Signum.
+
+**Source and credit.** This section is adapted from Saul St John's (W9SSJ) protocol descriptions in the
+hfmodem project (`docs/protocols/pactor/pactor4-framing.md`, `pactor4-c2-derivation.md` and
+`docs/viz/pactor4-explained.html`), licensed under
+[Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Those notes in turn rest on
+the manufacturer's published P4 protocol description and on recordings of real stations. Changes: shortened,
+reorganised, and the bit rates below calculated here from their packet sizes and the cycle lengths.
+
+### Signal
+
+Unlike P3's parallel carriers, P4 is a **single-carrier** system. It has three physical layers:
+
+| Layer | Levels | Signal |
+|---|---|---|
+| Chirp | SL1 | two differential-BPSK carriers starting at 550 and 1530 Hz and sweeping upward at 294 Hz/s; 15 ms symbols (66⅔ symbols/s on each carrier), staggered by half a symbol |
+| Robust | SL2-SL4 | a differential symbol spread by a complex sequence of 16 chips (SF16: 112.5 symbols/s) or 8 chips (SF8: 225 symbols/s), at 1800 chips/s |
+| Normal | SL5-SL10 | one carrier centred at 1500 Hz, 1800 symbols/s, BPSK, QPSK, 8-PSK, 16-QAM or 32-QAM (specific 16- and 32-point constellations, not square grids), root-raised-cosine pulse (129 taps); a known 32-symbol training sequence every 208 symbols for the receiver's equaliser |
+
+The normal mode occupies roughly 280-2720 Hz (the −26 dB points of an offline rendering), so it needs the
+radio's full 2.4 kHz passband, like P3.
+
+### Packets, coding and the cycle
+
+- **The net packet** is the source-coded data, one status byte and a CRC-16 (X.25, little-endian), and the
+  whole field is whitened with a 32-bit scrambler reset every packet. The status byte carries the packet
+  counter, the source-coding mode and one of four states: normal, CLOSE, CHANGEOVER (over to the other
+  station) or speed-up.
+- **The code** is a **turbo code**: two eight-state recursive systematic convolutional encoders (transfer
+  function (1 + D + D³) / (1 + D² + D³)), the second fed through an interleaver; rate 1/3, or 1/2 or 5/6 by
+  puncturing. A second permutation places the coded symbols in the packet. P1, P2 and P3 use plain
+  convolutional codes, so this is P4's main gain in coding.
+- **The cycle** is the family's: short packets in a 1.25 s cycle, long packets in a 3.75 s cycle, with the
+  receiving station's short answer in the same cycle. A normal SHORT packet lasts 0.80 s on the air, a normal
+  LONG 3.30 s. The robust layer has its own control words (a [64, 6, 32] Walsh code carrying a six-bit value),
+  used for the link set-up and for acknowledgements on weak links.
+- **Set-up:** a P4 link opens either with robust short packets or from a P1 link, and then switches to P4
+  (hfmodem's `pactor4-entry.md` describes both routes).
+
+### Rates
+
+Net bytes per packet (data + status + CRC), from the hfmodem notes; the bit rates are **calculated** here as
+net bits divided by the cycle, assuming one packet per cycle and every packet acknowledged, so they are
+upper limits before compression (the data field is three bytes smaller than the net packet). Signum has
+measured no P4 throughput and no S/N threshold; the manufacturer publishes its own figures.
+
+| Level | Layer and form | Modulation | Code rate (calculated) | Net bytes | Cycle | Net bit/s (calculated) |
+|---|---|---|---|---|---|---|
+| SL1 | chirp | DBPSK on 2 sweeping carriers | 1/2 (the P2 K = 9 code) | 25 | not stated | not calculated |
+| SL2 | robust LONG, SF16 | spread DPSK | not stated | 43 | 3.75 s | 92 |
+| SL3 | robust LONG, SF16 | spread DPSK | not stated | 72 | 3.75 s | 154 |
+| SL4 | robust LONG, SF8 | spread DPSK | not stated | 144 | 3.75 s | 307 |
+| SL5 | normal LONG | BPSK | 1/3 | 206 | 3.75 s | 439 |
+| SL6 | normal LONG | BPSK | 5/6 | 517 | 3.75 s | 1,103 |
+| SL7 | normal LONG | QPSK | 5/6 | 1,034 | 3.75 s | 2,206 |
+| SL8 | normal LONG | 8-PSK | 5/6 | 1,552 | 3.75 s | 3,311 |
+| SL9 | normal LONG | 16-QAM | 5/6 | 2,069 | 3.75 s | 4,414 |
+| SL10 | normal LONG | 32-QAM | 5/6 | 2,587 | 3.75 s | 5,519 |
+| SL5/6 | normal SHORT | BPSK | 1/3 | 43 | 1.25 s | 275 |
+| SL7 | normal SHORT | QPSK | 1/3 | 87 | 1.25 s | 557 |
+| SL8 | normal SHORT | 8-PSK | 1/3 | 131 | 1.25 s | 838 |
+| SL9/10 | normal SHORT | 16-QAM | 1/3 | 175 | 1.25 s | 1,120 |
+
+The code rates are calculated from the packet sizes: a LONG body is 4,968 symbols and a SHORT body 1,056, so
+for example SL7 LONG carries 1,034 × 8 = 8,272 data bits in 4,968 × 2 = 9,936 coded bits (5/6). At SL10 the
+calculated 5,519 bit/s is about twice P3's top net rate (2,722 bit/s, long SL6) and about 60 % of GQTor's
+SL14 burst rate, in a similar bandwidth.
+
 ## The four side by side
 
 Calculated top rates and measured S/N, from the sections above.
@@ -645,3 +716,4 @@ Calculated top rates and measured S/N, from the sections above.
   project's simulator notes of 2026-12-07 to 2026-12-24 (single-block M-FSK sweeps, per-level OFDM
   thresholds, P1-P3 receive-side link runs, the ladder and blanking runs), which are not published.
 - The simulator and its channels: [Testing without radios](simulators.md).
+- P4: Saul St John's (W9SSJ) protocol descriptions in the hfmodem project, CC BY 4.0 (see [P4](#p4-not-implemented-in-signum)).

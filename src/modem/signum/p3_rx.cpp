@@ -165,11 +165,20 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 	// detection with decision feedback (Divsalar and Simon 1990; Adachi and Sawahashi 1993), here with the decoder's
 	// decisions and both directions; the implementation is our own.
 	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 0; }();
-	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.7; }();
+	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.3; }();
+	// P3_VFB_C=1: each link of the reference chain is weighted by how well the plain step agrees with the guess there
+	// (cos of the difference, none below 0): where the guess is wrong the plain step mostly says so, and the chain
+	// is cut instead of turned the wrong way.
+	// P3_VFB_MAPS=1: only the carrier map whose failed decode agreed better with itself (the other one is noise on
+	// a real packet); 2: both. A level 2/3 guess is decoded again with its own template only. Both keep the number
+	// of extra frame checks, and so of chance passes, small: one per round.
+	static const int vfb_c = [] { const char *e = SIGNUM_KNOB("P3_VFB_C"); return e ? std::atoi(e) : 0; }();
+	static const int vfb_maps = [] { const char *e = SIGNUM_KNOB("P3_VFB_MAPS"); return e ? std::atoi(e) : 1; }();
 	if (vfb > 0 && flat) {
 		const int NP = L.npulses();
 		for (int odd = 0; odd < 2; odd++) {
 			if (!have_guess[odd]) continue;
+			if (vfb_maps < 2 && have_guess[1 - odd] && guess[1 - odd].agree > guess[odd].agree) continue;
 			Lv23Rx g = guess[odd];
 			for (int round = 0; round < vfb; round++) {
 				const auto wg = encode_level(level, g.data.data(), g.status);
@@ -180,18 +189,29 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 					for (int j = 0; j < L.carriers(p); j++) { const int idx = L.word_index(p, j); if (idx < int(wg.size())) wi[size_t(p)][size_t(L.carrier(p, j, odd))] = idx; }
 				std::fill(st.begin(), st.end(), 0.0); std::fill(wt.begin(), wt.end(), 0.0);
 				std::vector<std::complex<double>> F(static_cast<size_t>(NP)), G(static_cast<size_t>(NP));
-				std::vector<double> nf(static_cast<size_t>(NP)), ng(static_cast<size_t>(NP));
+				std::vector<double> nf(static_cast<size_t>(NP)), ng(static_cast<size_t>(NP)), cf(static_cast<size_t>(NP));
 				for (int k = 0; k < 18; k++) {
 					auto turn = [&](int p) { return std::polar(1.0, -2 * M_PI * double(wg[size_t(wi[size_t(p)][size_t(k)])]) / 16.0); };   // z_p against z_(p-1)
+					// the weight of the link into pulse p
+					for (int p = 1; p < NP; p++) {
+						cf[size_t(p)] = 0;
+						if (wi[size_t(p)][size_t(k)] < 0) continue;
+						cf[size_t(p)] = vfb_g;
+						if (vfb_c) {
+							const std::complex<double> pr = zf[size_t(p)][size_t(k)] * std::conj(zf[size_t(p - 1)][size_t(k)]) * std::conj(turn(p));
+							const double a = std::abs(pr);
+							cf[size_t(p)] = a > 0 ? vfb_g * std::max(0.0, pr.real() / a) : 0.0;
+						}
+					}
 					for (int p = 0; p < NP; p++) {
-						const bool link = p > 0 && wi[size_t(p)][size_t(k)] >= 0;
-						F[size_t(p)] = zf[size_t(p)][size_t(k)] + (link ? vfb_g * F[size_t(p - 1)] * turn(p) : std::complex<double>(0, 0));
-						nf[size_t(p)] = 1.0 + (link ? vfb_g * nf[size_t(p - 1)] : 0.0);
+						const double c = p > 0 ? cf[size_t(p)] : 0.0;
+						F[size_t(p)] = zf[size_t(p)][size_t(k)] + (c > 0 ? c * F[size_t(p - 1)] * turn(p) : std::complex<double>(0, 0));
+						nf[size_t(p)] = 1.0 + (c > 0 ? c * nf[size_t(p - 1)] : 0.0);
 					}
 					for (int p = NP - 1; p >= 0; p--) {
-						const bool link = p + 1 < NP && wi[size_t(p + 1)][size_t(k)] >= 0;
-						G[size_t(p)] = zf[size_t(p)][size_t(k)] + (link ? vfb_g * G[size_t(p + 1)] * std::conj(turn(p + 1)) : std::complex<double>(0, 0));
-						ng[size_t(p)] = 1.0 + (link ? vfb_g * ng[size_t(p + 1)] : 0.0);
+						const double c = p + 1 < NP ? cf[size_t(p + 1)] : 0.0;
+						G[size_t(p)] = zf[size_t(p)][size_t(k)] + (c > 0 ? c * G[size_t(p + 1)] * std::conj(turn(p + 1)) : std::complex<double>(0, 0));
+						ng[size_t(p)] = 1.0 + (c > 0 ? c * ng[size_t(p + 1)] : 0.0);
 					}
 					for (int p = 1; p < NP; p++) {
 						const int idx = wi[size_t(p)][size_t(k)];
@@ -203,7 +223,7 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 				}
 				norm_wt();
 				const double *w = use_wt ? wt.data() : nullptr;
-				const Lv23Rx r = level == 6 ? sl6_decode(st.data(), w) : level == 4 ? lv4_decode(st.data(), w) : lv23_decode(level, st.data(), -1, w);
+				const Lv23Rx r = level == 6 ? sl6_decode(st.data(), w) : level == 4 ? lv4_decode(st.data(), w) : lv23_decode(level, st.data(), g.status & 3, w);
 				if (r.ok) {
 					out.ok = true; out.odd = odd; out.data = r.data; out.status = r.status; out.agree = r.agree;
 					// the offset from the plain steps against the words that were sent

@@ -872,7 +872,7 @@ struct ChaseMemory {
 	struct Basis { int m = 0; std::vector<uint16_t> sig; };
 	std::map<long, Basis> basis;
 	long c2_tries = 0, c2_match = 0, c2_won = 0, c2_hdr = 0, c2_forgot = 0, c2_settled = 0, c2_refused = 0;   // counters (GQTOR_CHASE2_DBG)
-	static int chase2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int chase2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2"); return e ? std::atoi(e) : 1; }(); return v; }
 	static double z2_min() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_Z"); return e ? std::atof(e) : 6.5; }(); return v; }
 	static size_t cap2() { static const size_t v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_CAP"); return e ? size_t(std::max(1, std::atoi(e))) : size_t(64); }(); return v; }
 	// GQTOR_CHASE2_AGE: a stored block older than this many seconds of the receive stream is dropped

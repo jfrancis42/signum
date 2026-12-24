@@ -909,6 +909,23 @@ BPSK at SL5 to 256-QAM at SL14; SL1–SL4 are kept in the table for reference on
   level: two copies of a block that were each a little too noisy often decode
   together. Every combined decode must also pass the frame's CRC and the stream-offset
   check, so a wrong pairing cannot deliver text.
+
+  **Copies turned to the new header (2026-12-23, `GQTOR_CHASE2`, on; `=0` the old
+  memory).** The old memory almost never won (3 combined decodes in about 8000
+  tries over 8 simulated links), because a resent block is not the same bits: its
+  blocks-left count and rung advice change, so its frame check and about half the
+  parity of two codewords change too (over 14 links, 595 of 1015 resends had another
+  header, 69 another rung of the same code). Now each stored copy is tested against
+  all 4096 header differences; the copies that match are turned to the new header
+  and summed, also across rungs that share a code. A summed decode must also name
+  its own header from the block's own soft bits (`GQTOR_CHASE2_SETTLE`, 3 sigma) or
+  it is refused. The memory keeps the LMMSE estimate's soft bits
+  (`GQTOR_CHASE2_L=1`). Block level, white noise, one stored copy: +3.0 dB at SL5,
+  +3.3 at SL7, +2.7 at SL8, +3.1 at SL10; two copies at SL8 +4.2 dB. Simulated
+  links, 6 paired seeds on 6 channels (72 links): NVIS 10 dB +6.7 %, noisy urban
+  18 dB +5.9 %, residential 8 dB +2.5 %, quiet rural 10 dB +0.8 %, clean and polar
+  flutter unchanged byte for byte; 24 of 36 pairs identical, 9 better, 3 worse (a
+  changed decode sends a link down another path). Decode CPU +2.4 % in replay.
 - **Dense pilots when nothing is heard.** Under fast flutter a link could come up in
   a fade and stop for good: the receiver decoded nothing at normal pilot spacing, so
   it never sent an ack, so it never asked for dense pilots, and the other station

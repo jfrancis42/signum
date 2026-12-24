@@ -6,6 +6,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (since 3.0.0-pre1)
 
 ### Fixed
+- **Crash at link-up:** the PACTOR-2 monitor could read audio from before the start of its buffer in a link's
+  first seconds (station died in 3 of about 130 simulated links); it now reads silence there.
 - **GQTor M-FSK floor: a fade inside the sender's burst made the receiver reply on top of it.** An empty block
   slot looked like the end of the burst; the receiver now waits out the whole burst (`GQTOR_MF_FADE_HOLD`, on).
   Simulator: collisions 18 → 0 over 26 paired links; NVIS -6 dB 338 → 441 characters a minute.
@@ -20,6 +22,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   144 → 0. P3 set-up greeting combined over repeats (295).
 
 ### Changed
+- **GQTor memory ARQ now works** (`GQTOR_CHASE2`, on): a resent block carries a changed header, so the old memory
+  almost never matched its stored copies; copies are now turned to the new header before they are summed. Block
+  level +2.7 to +4.2 dB on a resend; simulated links NVIS 10 dB +6.7 %, noisy urban 18 dB +5.9 %, residential
+  8 dB +2.5 %, others the same. See [GQTor](gqtor.md), "Memory ARQ".
 - **GQTor under fast flutter:** the common-phase slope is taken out only on blocks whose pilots agree
   (`GQTOR_CPE_C=0.7`, receive side only; `=0` as before). Simulator: polar flutter +3 to +5 %, every other channel
   the same link byte for byte.

@@ -338,7 +338,7 @@ struct Phy {
 	// GQTOR_CHASE2_L: which channel estimate's soft bits of a failed block the memory keeps and sums. 0 = the last
 	// attempt's (the two-pilot interpolation, as the old memory); 1 = the LMMSE estimate's when it was made; 2 = the
 	// block average's.
-	static int chase2_l() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_L"); return e ? std::atoi(e) : 0; }(); return v; }
+	static int chase2_l() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_L"); return e ? std::atoi(e) : 1; }(); return v; }
 	// GQTOR_CPE_FB: the common-phase stage of the next decode1 forced (-1 = as the switches say; 0 = no slope, 1 = the
 	// coarse slope, 2 = coarse + the straight-line fit)
 	static int &cpe_force() { static thread_local int v = -1; return v; }

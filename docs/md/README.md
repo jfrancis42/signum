@@ -54,6 +54,7 @@ installing it to working stations and finding faults.
 | [Modem only](modem-only.md) | one switch that makes Signum nothing but a modem: soundings, the scheduler, chat and sync listening, the network, gateways and updates off, only the modem's tabs shown; `--modem-only` or the Configure tab |
 | [Training mode](training.md) | a separate network for learning the software, no radio at all: `--training NAME` or the Configure tab's switch, simulated HF/VHF/VARA FM links over TCP with a speed dial, how real and training traffic are kept apart, `signum-training` for a whole class on one computer, the instructor's controls |
 | [Testing without radios](simulators.md) | the bench simulators that join two stations with no radio: `signum-loopback` (clean), `signum-simplex` (a proper simplex/half-duplex channel for turn-taking work — ARQ, the GQTor upgrade, break-in), and the optional realistic atmosphere (fading, QRM, QRN) behind them |
+| [Known issues](known-issues.md) | what is known to be wrong, partly fixed or untested, with the measurements behind each item |
 | [Troubleshooting and FAQ](troubleshooting.md) | common problems and what to do |
 
 For developers: the [developer notes](development.md) (the environment knobs

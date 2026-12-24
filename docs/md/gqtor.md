@@ -2072,8 +2072,14 @@ changes on the air; both ends should run it (the receiving end then leaves its a
 - **Probing upward is a priced, bounded cost**: while the level in use delivers (0.85 or better), one burst of at
   most 2 s goes one level up, at most every 30 s, the interval doubling with each probe that fails (to 480 s;
   at the floor levels every 8 exchanges, doubling likewise);
-  one that gets half its frames through is repeated at full length up to three times, and by then the record
-  carries the level or it does not. The first burst at any faster level with no record is short in the same way.
+  one that pays is repeated at full length up to three times, and by then the record
+  carries the level or it does not. "Pays" (since 2026-12-24, `GQTOR_PROBE_STRICT`, on; `=0`: the old "half its
+  frames or more"): the share of its frames held, times the probed level's rate, is at least 1.05 times what the
+  level it left is expected to carry. From SL10 to SL11 the rate rises 1.25 times, so a probe that holds 4 of 5
+  frames shows no gain; under the old rule it was repeated as a 10-frame burst that lost 3-7 of them, whose
+  survivors read low and took the peer's advice down two levels for the rest of a short link (simulator, 36
+  paired links at clean 22/25/28 dB: +2.2 %, at 25 dB +5.9 %, 5 better, none worse; 50 links of 200 s on eight
+  channels: identical). The first burst at any faster level with no record is short in the same way.
   Nothing probes downward: an untried lower level has its prior, and is tried
   when the level in use stops paying.
 
@@ -3276,7 +3282,11 @@ Measured and left: an LDPC iteration cap for lean mode (not tried: the binary LD
 longcw-cpu 2026-12-22), the static suppressor's per-sample exponentials and the least-squares row solves (no exact
 saving found), float instead of double (not bit-identical; not measured).
 
-### The channel estimate fitted to the block, decisions as pilots, non-uniform QAM (2026-12-23/24, simulator; five switches, all off)
+### The channel estimate fitted to the block, decisions as pilots, non-uniform QAM (2026-12-23/24, simulator)
+
+Since 2026-12-24 `GQTOR_CE2=1`, `GQTOR_CE2_SNR` and `GQTOR_TCE=2` are on by default (the owner's decision: the
+measured gains below, no robust loss on any channel); `GQTOR_NUC` and `GQTOR_XRUNGS` stay off (no link gain). Set
+a switch to `0` for the old receiver.
 
 Simulator only; nothing here has been on the air. Blocks are single blocks with the true timing given unless
 "link" is said; S/N is dB below the transmit peak in 3 kHz.
@@ -3288,7 +3298,7 @@ corrected for noise; near a rung's threshold that correction is the difference o
 was 1.0000 ("steady") on 16 of 16 SL5 blocks on CCIR poor at 1 dB, and the estimate then averaged every pilot row
 of a block the channel moved through.
 
-**`GQTOR_CE2=1` (default 0): the model fitted by maximum likelihood (`Phy::ce_ml`).** The pilot cells are taken
+**`GQTOR_CE2=1` (default since 2026-12-24): the model fitted by maximum likelihood (`Phy::ce_ml`).** The pilot cells are taken
 as channel plus noise, the channel's correlation a product of one in frequency (a uniform delay window: 7 widths,
 5 centres) and one in time (two families: Gaussian, coherence 0.99999 to 0.45 a pilot spacing apart, and a flat
 Doppler spectrum 0.35 to 5.6 Hz wide, after the robust estimator of Li, Cimini and Sollenberger, 1998). In the

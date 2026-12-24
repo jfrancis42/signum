@@ -123,8 +123,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --title "Signum ${GITHUB_REF_NAME#v}" --notes "Signum ${GITHUB_REF_NAME#v}" \
-              $(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
+            gh release create "$GITHUB_REF_NAME" --title "Signum ${GITHUB_REF_NAME#v}" --notes "Signum ${GITHUB_REF_NAME#v}" --latest
+          # Every tag becomes GitHub's "Latest", pre-releases such as v3.0.0-pre2 too (owner, 2026-12-24): GitHub never
+          # shows a release marked --prerelease as Latest, so none is marked.
           gh release upload "$GITHUB_REF_NAME" files/* --clobber
       - uses: actions/checkout@v4
         if: false   # software updates are turned off (above); was: env.SIGNUM_RELEASE_KEY != ''

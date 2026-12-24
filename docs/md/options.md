@@ -323,14 +323,30 @@ The test suite never reads it, and `signum-loopback` gives each of its stations 
 | `--det-decode-ms MS` | with `--det-ctl`: a GQTor look's result is seen MS ms of audio after it was launched (default 0; the scripts use 250) |
 | `--rx-noise RMS` | FIFO link: noise added to what we hear |
 
-### P3 receive filters (environment, experimental)
+### P3 receive filters (environment)
 
-Two filters can clean a P3 receive window before it is decoded. Both are **off by default**.
+Two filters can clean a P3 receive window before it is decoded. The impulse blanker is **on by default** (`soft`,
+since 2026-12-24, on PACTOR-2 and PACTOR-3 receive windows and control signals); the carrier notch is off. Set a
+variable to `0` to turn its blanker off. Receive side only: nothing sent on the air changes, so links with a real
+SCS modem are unaffected.
 
 | Variable | Values | What it does |
 |---|---|---|
 | `P3_NOTCH` | `0` (default), `1`, `auto` | removes a steady carrier (a CW signal, a birdie) from the window. `auto` removes a tone only if it is also there in the 50 ms before the other station's packet, where the modem's own carriers are silent; `1` removes any sharp tone, which can also remove a P3 carrier whose data held its phase for a window. |
-| `P3_BLANK` | `0` (default), `1`, `auto` | zeroes impulses (static crashes). `auto` measures them against the local level in 20 ms blocks, so a fade is never taken for a crash. |
+| `P3_BLANK` | `0`, `1`, `auto`, `local`, `soft` (default) | suppresses impulses (static crashes) in the data packets' windows, short and long (before 2026-12-24 the long packet was never cleaned; `P3_BLANK_LONG=0` restores that). `auto` measures them against the local level in 20 ms blocks, so a fade is never taken for a crash, and zeroes 2 guard samples either side; `local` is the same without the guard samples, for dense static; `soft` runs the soft static suppressor GQTor uses (a two-level fit of the samples per 2048, each sample scaled by how likely it is a crash), then `local`. |
+| `P3_CS_BLANK` | as `P3_BLANK` (default `soft`) | the same on the control-signal and break-in looks. Without it the sender misses 4 of 10 control signals under heavy static, and each miss is a repeated packet. |
+| `P2_BLANK` | as `P3_BLANK` (default `soft`) | the same on every PACTOR-2 look (packets and control signals of a PACTOR-2 link). |
+
+Measured 2026-12-24 in the simulator, deterministic links of 200 s, characters a minute, off against `soft`:
+PACTOR-3 with `P3_BLANK=soft P3_CS_BLANK=soft` (55 paired links): NVIS static at 9 / 12 / 15 / 20 / 30 dB PEP
+48 -> 1,133, 45 -> 2,546, 218 -> 3,990, 934 -> 6,246, 6,610 -> 8,010; noisy urban 12 / 18 / 25 dB 977 -> 2,994,
+1,521 -> 4,668, 3,828 -> 5,898; residential 12 / 18 dB +41 % / +26 %; clean 4, 20, 30 dB and quiet rural 12 dB
+identical to the character; 41 pairs better, 2 worse, 12 identical. With 20 Hz between the radios: +62 % over
+16 pairs. `local` gives about a third to a half of that. PACTOR-2 with `P2_BLANK=soft` (16 pairs): NVIS 12 dB
+90 -> 2,240, NVIS 20 dB 245 -> 2,615, noisy urban 18 dB 518 -> 2,260, clean 8 dB identical. Receive side only.
+Cost: about 15 % more modem CPU while there is static (PC; the Raspberry Pi 4 is not measured).
+The older measurements below are of `1` and `auto` on the short packet's windows only.
+
 
 Measured on real links through `signum-simplex` (4000 characters, 15 dB unless noted):
 

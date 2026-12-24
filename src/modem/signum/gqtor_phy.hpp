@@ -829,8 +829,8 @@ struct Phy {
 	// against 2.8 / 12.0 / 21.5). Slower channels report as before.
 	static double ce2_snr_r() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR_R"); return e ? std::atof(e) : 0.8; }(); return v; }
 	static double ce2_snr_off() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR_OFF"); return e ? std::atof(e) : 1.8; }(); return v; }
-	static bool ce2_snr() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR"); return e && std::atoi(e) != 0; }(); return v; }
-	static int ce2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2"); return e ? std::atoi(e) : 0; }(); return v; }
+	static bool ce2_snr() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR"); return !e || std::atoi(e) != 0; }(); return v; }
+	static int ce2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2"); return e ? std::atoi(e) : 1; }(); return v; }
 	// Eigenvectors (columns of U, row-major n x n) and eigenvalues of a real symmetric matrix: cyclic Jacobi.
 	static void sym_eig(std::vector<double> A, int n, std::vector<double> &U, std::vector<double> &lam)
 	{
@@ -1847,7 +1847,7 @@ struct Phy {
 		// decisions read as noise, which the fit measures). Only up to GQTOR_TCE_MAXB bits a symbol (default 8 = every rung; an inner
 		// QAM point divides the noise by a small |x|^2, yet 64- and 256-QAM gained too: SL14 white noise 30 dB PEP 109 of 200 against 98).
 		{
-			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 0; }();
+			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 2; }();
 			static const int tce_maxb = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_MAXB"); return e ? std::atoi(e) : 8; }();
 			// GQTOR_TCE_GATE=g (default 0.4; 1 = every failed block): only a block whose failed decode came near, its
 			// codewords' mean share of failed checks at most g (a window that holds no such block reads ~0.5).

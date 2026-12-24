@@ -619,7 +619,7 @@ std::vector<float> P2Station::p3_window(int64_t a, int64_t b, bool blank) const
 	const bool in_ring = a >= 0 && n_ - a < kRing - 2;
 	if (in_ring)
 		for (int64_t t = a; t < b && t < n_; t++) x[size_t(t - a)] = raw_[size_t(t % kRing)];
-	// P3_BLANK_PRE (1): the impulse blanker runs on the audio as received, BEFORE the receive shift. The shift is a
+	// P3_BLANK_PRE=1 (off: measured, no gain; 16 pairs at 20 Hz, -0.7 %, 7 better 5 worse): the impulse blanker runs on the audio as received, BEFORE the receive shift. The shift is a
 	// Hilbert filter 127 samples long: it turns a crash of one sample into a smear the blanker cannot find (GQTor met
 	// the same, GQTOR_CFO_RX, 2026-12-17). Up to 3 Hz of offset there is no shift and the order makes no difference.
 	if (blank && p3_blank_pre()) p3_blank(x.data(), long(x.size()), p3_blank_mode());

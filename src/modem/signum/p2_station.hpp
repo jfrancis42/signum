@@ -2843,7 +2843,7 @@ private:
 	static bool p3_blank_long() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_BLANK_LONG"); return !e || std::atoi(e) != 0; }(); return v; }
 	void p3_blank(float *x, long n, int mode) const;   // the impulse blanker of P3_BLANK / P3_CS_BLANK (1 always, 2 auto, 3 local)
 	static int p3_blank_mode();
-	static bool p3_blank_pre() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_BLANK_PRE"); return !e || std::atoi(e) != 0; }(); return v; }
+	static bool p3_blank_pre() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_BLANK_PRE"); return e && std::atoi(e) != 0; }(); return v; }
 	void p3_rx_clean(std::vector<float> &w, bool blanked = false) const;          // R6/R7 on a P3 receive window (off / always / auto)
 	// The SL1 try, once an SL1 packet is fully in (slot + 0.83 s; EV_P3_SL1 at
 	// 0.835 s, ~17 ms before the level decodes launch): on the RF bench's 4

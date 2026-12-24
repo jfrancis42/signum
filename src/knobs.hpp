@@ -64,6 +64,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CAP_INCOMPLETE", Type::Flag, Cat::Tune, "on", "keep a begun-but-incomplete burst for the next look; =0 turns off"},
 	{"GQTOR_CE", Type::Int, Cat::Tune, "1", "channel estimator mode: 0 two-pilot interpolation only, 1 LMMSE estimate then interpolation"},
 	{"GQTOR_CE2", Type::Int, Cat::Tune, "0 (off)", "[undecided] channel estimate whose delay window, time coherence and noise are fitted by maximum likelihood on every pilot of the block: 1 = in place of the LMMSE's, 2 = only where the LMMSE reads a steady channel or declines (fable3)"},
+	{"GQTOR_CE2_RMIN", Type::Double, Cat::Tune, "0", "[undecided] time coherence (a pilot spacing apart) under which the GQTOR_CE2 estimate declines and the two-pilot interpolation is used (fable3)"},
+	{"GQTOR_CE2_TM", Type::Int, Cat::Tune, "3", "[undecided] time models the GQTOR_CE2 estimate may choose: 1 = Gaussian, 2 = flat Doppler spectrum, 3 = both (fable3)"},
 	{"GQTOR_CE_DBG", Type::Flag, Cat::Debug, "off", "print channel-estimator parameters ([ce] lines) to stderr"},
 	{"GQTOR_CE_DT", Type::Double, Cat::Tune, "6.0", "LMMSE delay-window threshold over the noise floor"},
 	{"GQTOR_CE_GATE", Type::Double, Cat::Tune, "0.35", "channel estimate: how near a failed decode must come to count as near (CE_NOAVG=2/3)"},

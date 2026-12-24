@@ -352,6 +352,8 @@ struct Phy {
 	// true noise per cell instead of the pilot residual. Either set skips the CW cancel, CPE and common gain.
 	struct Genie { const std::vector<std::vector<cd>> *h = nullptr; double sigma2 = 0; };
 	static const Genie *&genie() { static thread_local const Genie *g = nullptr; return g; }
+	// Set by the burst decoder while it decodes a burst its impulse suppressor found static in (GQTOR_CE2_SKIP).
+	static bool &rx_static() { static thread_local bool v = false; return v; }
 	// GQTOR_CHASE2 (fable audit 2, 2026-12-23): the link layer's memory ARQ (ChaseMemory::combine, gqtor_link.hpp), set
 	// thread-local around one decode. Given this copy's own soft bits of a block that failed every estimate, and an
 	// attempt number from 0, it returns true with the soft bits to decode instead: this copy plus the stored copies it
@@ -1711,7 +1713,22 @@ struct Phy {
 			// against 100 % with it (and without CE). GQTOR_CE_IR=<r> keeps the old CE=1 behaviour (the interpolation
 			// only when the pilot coherence is under r), for A/B.
 			static const double ce_ir = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_IR"); return e ? std::atof(e) : 2.0; }();
-			if (!r.ok && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
+			// GQTOR_CE2_SKIP (2026-12-24): with the fitted estimate (GQTOR_CE2) the interpolation's decode after a failed
+			// block almost never wins (blocks decoded with / without it, fable-radical-2026-12-23.md 2.9: white, CCIR
+			// poor, Jakes flutter, noisy urban, residential the same or one block apart) and costs about half a failed
+			// block's time. It still wins under static (SL8 NVIS 70 -> 60 of 160) and fast Gaussian flutter (111 ->
+			// 106), so it is kept when the burst's impulse suppressor found static (rx_static) or the pilots' coherence
+			// a spacing apart is under GQTOR_CE2_SKIP_R (0.8: failed blocks on CCIR poor read 0.90-0.95, on polar flutter
+			// 0.05-0.45). 0 = always tried, as before. Measured 2026-12-24 (blocks decoded skip off / on; ms a block or
+			// burst, one loaded core): SL7 poor 4 / 6 / 8 dB 38 / 100 / 160 of 200 both, 27.6 / 19.1 / 14.1 -> 18.0 / 13.3 /
+			// 6.5 ms; SL5 poor -2 / 0 / 2 dB 33 / 103 / 179 -> 33 / 105 / 180, 29.7 / 25.7 / 15.9 -> 14.6 / 12.2 / 9.1 ms; SL5
+			// white 23 / 104 / 189 -> 24 / 107 / 189; flutter (both kinds), SL8 NVIS 70 / 127 of 160, SL5 noisy urban,
+			// SL8 residential, SL7 urban crashes: the same counts.
+			static const int ce2_skip = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SKIP"); return e ? std::atoi(e) : 0; }();
+			static const double ce2_skip_r = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SKIP_R"); return e ? std::atof(e) : 0.8; }();
+			const bool skip_ir = ce2_skip && ce2() == 1 && !rx_static() && ce_r1 >= ce2_skip_r;
+			{ static const bool dbg = SIGNUM_KNOB("GQTOR_CE_DBG") != nullptr; if (dbg && !r.ok) std::fprintf(stderr, "[ce] failed first decode: r1 %.3f static %d skip %d\n", ce_r1, int(rx_static()), int(skip_ir)); }
+			if (!r.ok && !skip_ir && (ce_mode == 2 || ce_r1 < ce_ir)) { l0 = run(true); r = decode_all(l0); }
 		} else { l0 = run(hinterp); r = decode_all(l0); }       // interp if enabled (fading + clean)
 		if (LdpcStats::on()) LdpcStats::get().add(std::string("phy.first ") + (r.ok ? "ok" : came_near(r) ? "near" : "far"));
 		if (hinterp && !r.ok && !(G && G->h) && !(ce_tried && (ce_noavg == 1 || (ce_noavg == 2 && !came_near(r)) || (ce_noavg == 3 && !ce_near)))) { auto r2 = decode_all(run(false)); if (r2.ok) { r = r2; used_interp = false; } }   // interp's LDPC did not converge: fall back to the floor-robust average

@@ -1800,6 +1800,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 	if (cfo_at && std::fabs(r.cfo) >= 0.05) { acq_turned = buf; shift_freq(acq_turned, r.cfo, fr.fs); }
 	const std::vector<float> &abuf = acq_turned.empty() ? buf : acq_turned;
 	r.blanked = nblank;
+	// the PHY keeps its interpolation retry on bursts with static in them (GQTOR_CE2_SKIP); cleared on every way out
+	struct StaticHint { StaticHint(bool v) { ::gqtor::Phy::rx_static() = v; } ~StaticHint() { ::gqtor::Phy::rx_static() = false; } } static_hint(nblank > 0);
 	const long pre = fr.pre_n;
 	long minbody = 0;
 	for (int id : ids) { const long b = std::min(fr.frame_body(id), fr.frame_body(id, Codec::kDenseP)); if (b > 0 && (minbody == 0 || b < minbody)) minbody = b; }

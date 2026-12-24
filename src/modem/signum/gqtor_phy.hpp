@@ -783,6 +783,16 @@ struct Phy {
 	// estimate then averages every pilot row of a block the channel moves through. With the true channel given, the
 	// same blocks decode 2-3.5 dB lower (SL5 poor: 143 of 200 at 0 dB against 21; SL7 poor 118 at 6 dB against 54).
 	//   1 = ce_ml in place of ce_lmmse;  2 = ce_ml only where ce_lmmse reads r1 over 0.999 or declines.
+	// GQTOR_CE2_SNR=1 (default 0): a block decoded through the ce_ml estimate ON A FAST FADE (the fitted coherence a pilot
+	// spacing apart under GQTOR_CE2_SNR_R, default 0.8) reports its S/N measured through that estimate, not through the
+	// two-pilot interpolation (GQTOR_CE_SNRI). There the interpolation reads the S/N 15-20 dB low (polar flutter, SL7
+	// at 12 / 20 / 28 dB PEP: 2.7 / 5.0 / 5.8 dB; through ce_ml 7.6 / 13.7 / 17.4), and the rung advice works from that
+	// number. GQTOR_CE2_SNR_OFF (default 1.8 dB) is taken off: on white noise the ce_ml reading is that much above the
+	// interpolation's, which the advice tables were calibrated with (SL7 at 5 / 15 / 25 dB PEP: 3.9 / 13.9 / 23.3
+	// against 2.8 / 12.0 / 21.5). Slower channels report as before.
+	static double ce2_snr_r() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR_R"); return e ? std::atof(e) : 0.8; }(); return v; }
+	static double ce2_snr_off() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR_OFF"); return e ? std::atof(e) : 1.8; }(); return v; }
+	static bool ce2_snr() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR"); return e && std::atoi(e) != 0; }(); return v; }
 	static int ce2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2"); return e ? std::atoi(e) : 0; }(); return v; }
 	// Eigenvectors (columns of U, row-major n x n) and eigenvalues of a real symmetric matrix: cyclic Jacobi.
 	static void sym_eig(std::vector<double> A, int n, std::vector<double> &U, std::vector<double> &lam)
@@ -1876,10 +1886,11 @@ struct Phy {
 			// advice then sent bursts at a 16-QAM 3/4 rung that the corrected decode could not carry. Default 1 (as before).
 			static const int dd_snr = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_SNR"); return e ? std::atoi(e) : 1; }();
 			const std::vector<std::vector<cd>> &zs = (dd_snr == 0 && dd_on && !z_nodd.empty()) ? z_nodd : z;
+			const bool c2s = ce2() && ce2_snr() && use_ce && used_interp && ce_r1 < ce2_snr_r();   // GQTOR_CE2_SNR
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
-				const bool hi = use_ce && ce_snri() && hce.size() == size_t(np);   // GQTOR_CE_SNRI: hce holds the interpolation here
+				const bool hi = use_ce && ce_snri() && !c2s && hce.size() == size_t(np);   // GQTOR_CE_SNRI: hce holds the interpolation here
 				const cd h = used_interp ? (hi ? hce[size_t(p)][size_t(k)] : hgrid[size_t(p)][size_t(k)]) : havg[size_t(k)];
 				const cd x = h * (zref.empty() ? q.map(grp.data()) : zref[size_t(p)][size_t(k)]);
 				ps += std::norm(x); pe += std::norm(zs[size_t(p)][size_t(k)] - x);
@@ -1901,6 +1912,7 @@ struct Phy {
 				const double rob = 10.0 * std::log10((ps / double(es.size()) + 1e-30) / (nmed + 1e-30));
 				if (rob > o.snr_rob) o.snr_rob = rob;
 			}
+			if (c2s) { o.snr_db -= ce2_snr_off(); o.snr_rob -= ce2_snr_off(); }
 		}
 		// GQTOR_DDIMP=<rounds> (static-x, 2026-12-16; 0 = off): the static found against the block's own decisions.
 		// The suppressor and GQTOR_LSQ find static in the received samples, where the signal hides any crash smaller

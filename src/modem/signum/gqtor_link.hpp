@@ -534,6 +534,24 @@ inline double band_contrast_db(const float *x, long n)
 	for (long i = 0; i < m; i++) Z[size_t(i)] = std::complex<double>(double(x[i]) * (0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(m))), 0.0);
 	cwdetail::fft(Z.data(), nf, -1);
 	const double bin = 9600.0 / nf;
+	// GQTOR_BC_MED (2026-12-24): the MEDIAN bin power of each band instead of its sum. A powerline comb and a carrier
+	// are in the burst's band whether a burst is on or not, and the sums then read a quiet band only ~4 dB under a
+	// burst (simulator, urban crashes 15 dB PEP, 0.1 s chunks: quiet 11.6 dB, burst 16.0 dB; the test needs 6 dB and
+	// said "cannot tell"), so behind an AGC the power test alone judged the burst's end, where it means nothing. The
+	// medians do not see lines: quiet 0.8 dB, burst 8.6 dB on the same audio. Guard bands 150-440 and 2680-3200 Hz.
+	static const bool med = [] { const char *e = SIGNUM_KNOB("GQTOR_BC_MED"); return e && std::atoi(e) != 0; }();
+	if (med) {
+		std::vector<double> vi, vo;
+		for (int k = 1; k < nf / 2; k++) {
+			const double f = k * bin, p = std::norm(Z[size_t(k)]);
+			if (f >= 520 && f <= 2580) vi.push_back(p);
+			else if ((f >= 150 && f <= 440) || (f >= 2680 && f < 3200)) vo.push_back(p);
+		}
+		std::nth_element(vi.begin(), vi.begin() + long(vi.size() / 2), vi.end());
+		std::nth_element(vo.begin(), vo.begin() + long(vo.size() / 2), vo.end());
+		const double mi = vi[vi.size() / 2], mo = vo[vo.size() / 2];
+		return 10.0 * std::log10((mi + 1e-30) / (mo + 1e-6 * mi + 1e-30));
+	}
 	double in = 0, out = 0;
 	for (int k = 1; k < nf / 2; k++) {
 		const double f = k * bin, p = std::norm(Z[size_t(k)]);

@@ -7,7 +7,6 @@ installing it to working stations and finding faults.
 | Page | What it covers |
 |---|---|
 | [What's new in 3.0](whats-new-3.md) | the store-and-forward network added in 3.0 (messages, mail, post offices, routing, forms, transports, scheduler and ALE, map, training mode, build options), what it is for, and how far it has been tested |
-| [Release history](releases.md) | what each version added and fixed, newest first |
 | [Installing](install.md) | the two release packages (`signum`, the full suite, and `signum-modem`, the modem with chat and file sync), package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building unsigned, with signing or with encryption, `make install`, what goes where, real-time priority set-up |
 | [Getting started](getting-started.md) | trying it with no radio (`signum-loopback`), `signum-start`, a first link on the air |
 | [The GUI and the TUI](gui.md) | the browser GUI: front panel, every tab, card and setting; the terminal front panel |
@@ -56,6 +55,7 @@ installing it to working stations and finding faults.
 | [Testing without radios](simulators.md) | the bench simulators that join two stations with no radio: `signum-loopback` (clean), `signum-simplex` (a proper simplex/half-duplex channel for turn-taking work — ARQ, the GQTor upgrade, break-in), and the optional realistic atmosphere (fading, QRM, QRN) behind them |
 | [Known issues](known-issues.md) | what is known to be wrong, partly fixed or untested, with the measurements behind each item |
 | [Troubleshooting and FAQ](troubleshooting.md) | common problems and what to do |
+| [Release history](releases.md) | what each version added and fixed, newest first |
 
 For developers: the [developer notes](development.md) (the environment knobs
 and their rules), the WebSocket protocol in

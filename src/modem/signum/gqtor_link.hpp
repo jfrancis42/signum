@@ -1607,6 +1607,13 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				// the power one where there is no AGC, and still works behind one. A stretch passes either test.
 				static const int lc_qshape = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE"); return e ? std::atoi(e) : 1; }();   // on since 2026-12-24
 				static const double lc_qmin = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE_MIN"); return e ? std::atof(e) : 2.5; }();
+				// GQTOR_LC_QSHAPE_PEAK (default 20): and only a stretch whose in-band spectrum is flat-ish, its mean bin power
+				// at most this many times its median. Noise an AGC has turned up is broadband (about 1.4, a comb's lines
+				// add a few); a stretch of an M-FSK burst has its power in a few tones (hundreds to thousands) and its
+				// in-band median is low, so without this the shape test read it as quiet, the memory learned the tones as
+				// lines and cancelled them (gqtor_mfsk_silence_test, MF5 at noise -30 dB re peak: 14 of 15 decoded).
+				static const double lc_qpeak = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE_PEAK"); return e ? std::atof(e) : 20.0; }();
+				double peak_last = 0;                        // the last contrast() call's in-band mean / median
 				auto contrast = [&](long a, long b) {        // <= 0: cannot tell. Up to 4 spectra of 1024 samples, back from b
 					a = std::max(0L, a); b = std::min(b, long(raw0.size()));
 					if (b - a < 480) return 0.0;
@@ -1622,6 +1629,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 						}
 					}
 					if (in.size() < 16 || gd.size() < 16) return 0.0;
+					{ double m = 0; for (double v : in) m += std::exp(v); m /= double(in.size()); std::vector<double> t(in);
+					  std::nth_element(t.begin(), t.begin() + long(t.size() / 2), t.end()); peak_last = m / std::max(1e-300, std::exp(t[t.size() / 2])); }
 					std::nth_element(in.begin(), in.begin() + long(in.size() / 2), in.end());
 					std::nth_element(gd.begin(), gd.begin() + long(gd.size() / 2), gd.end());
 					return std::exp(in[in.size() / 2] - gd[gd.size() / 2]);
@@ -1634,7 +1643,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 					if (!lc_qshape || cb < lc_qmin || !(p > 1e-5 * sp)) return false;
 					const double cq = contrast(a, b);
 					if (SIGNUM_KNOB("GQTOR_LCDBG")) std::fprintf(stderr, "[lcdbg] shape: burst %.1f stretch %.1f\n", cb, cq);
-					return cq > 0.0 && cq < 0.4 * cb;
+					return cq >= 0.5 && cq < 0.4 * cb && peak_last <= lc_qpeak;   // noise reads ~1; under 0.5 is a tone in a guard band
 				};
 				if (quiet(std::max(0L, o0 - 1024), o0)) M.add(raw0.data() + std::max(0L, o0 - 1024), std::min(1024L, o0));
 				const long t0 = std::max(s1, n0 - 1024);

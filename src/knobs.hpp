@@ -213,6 +213,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_LC_QSHAPE", Type::Int, Cat::Tune, "1 (on, 2026-12-24; 0 off)", "line canceller: a stretch also counts as quiet band audio by the SHAPE of its spectrum (in-band over guard-band power against the burst's), which a radio's AGC cannot change; the power test alone never passes behind an AGC"},
 	{"GQTOR_LC_GAIN", Type::Int, Cat::Tune, "1 (on, 2026-12-24; 0 off)", "line canceller: the lines' strength followed through the buffer (a radio's AGC moves it at every burst edge and static crash): one gain for all lines, a straight line in time per stretch, cut where it steps; used only where it takes out clearly more"},
 	{"GQTOR_LC_GAIN_GATE", Type::Double, Cat::Tune, "4", "GQTOR_LC_GAIN: each fitted number must take out this many times the audio's power in one sample, or the plain fit stands"},
+	{"GQTOR_LC_QSHAPE_PEAK", Type::Double, Cat::Tune, "20", "GQTOR_LC_QSHAPE: a stretch counts as quiet by shape only if its in-band mean bin power is at most this many times the median (not an M-FSK burst)"},
 	{"GQTOR_LC_QSHAPE_MIN", Type::Double, Cat::Tune, "2.5", "GQTOR_LC_QSHAPE: the burst must stand this many times over the guard bands (power ratio) for the shape test to be used"},
 	{"GQTOR_LC_MED", Type::Int, Cat::Tune, "1", "line canceller: quiet-audio test on median powers, robust to static (default on since 2026-12-16; 0 = the mean, as before)"},
 	{"GQTOR_LSQ_MINBITS", Type::Int, Cat::Tune, "2", "LSQ only on rungs with at least this many bits per symbol"},

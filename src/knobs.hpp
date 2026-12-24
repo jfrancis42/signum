@@ -230,6 +230,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_NB_FAST", Type::Flag, Cat::Tune, "on", "M-FSK GF(16) decoder: the shared part of each check's and variable's products kept, not recomputed (bit-identical results, less CPU); =0 the old loops"},
 	{"GQTOR_NOISELESS", Type::Flag, Cat::Tune, "on", "a noiseless channel (digital silence between bursts: snd-aloop, netloop) is detected: the band floor is held at 0 and carrier sense is an absolute test; =0 turns off"},
 	{"GQTOR_NO_AUTODETECT", Type::Flag, Cat::Tune, "off", "[undecided] 1 = no per-burst rung detection: the older SWITCH handshake (removing it means removing that protocol path)"},
+	{"GQTOR_NUC", Type::Int, Cat::Tune, "0 (off)", "[undecided] non-uniform 64/256-QAM levels, a set per rung (both ends must agree) (fable3)"},
 	{"GQTOR_OFDM_FIRST", Type::Flag, Cat::Tune, "on", "try OFDM rungs before M-FSK in the decoder when likely; =0 turns off"},
 	{"GQTOR_PAR", Type::Int, Cat::Tune, "3", "parallel decode threads for candidate rungs (capped to CPU count, >=1)"},
 	{"GQTOR_PILOT", Type::Int, Cat::Test, "0 (off)", "force a pilot every n data pulses on every rung"},

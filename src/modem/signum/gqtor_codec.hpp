@@ -213,7 +213,7 @@ public:
 		if (is_fsk(*m)) return fsk_phy(*m).encode(c, info);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP); phy_.cp = cp_of(pilotP);
 		phy_.clip_db = clip_db(*m);
-		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, kcw(*m));
+		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits, ::gqtor::Phy::Qam::nuc_set(m->bits, m->rate)), info, kcw(*m));
 	}
 
 	// Crest-factor reduction per rung (Phy::clip_rows), measured 2026-12-05 as the noise a 90 % decode tolerates
@@ -301,7 +301,7 @@ public:
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP); phy_.cp = cp_of(pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		std::vector<double> llr; int used = -1;
-		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, kcw(*m), chase, want_llr ? &llr : nullptr, &used, gw, xr);
+		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits, ::gqtor::Phy::Qam::nuc_set(m->bits, m->rate)), std::move(y), true, 0, kcw(*m), chase, want_llr ? &llr : nullptr, &used, gw, xr);
 		if (::gqtor::LdpcStats::on()) ::gqtor::LdpcStats::get().add("codec.decode id " + std::to_string(id) + (o.ok ? " ok" : " fail"));
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used, {}, 0.0, {}};
 	}

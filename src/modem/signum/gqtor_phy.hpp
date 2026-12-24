@@ -48,7 +48,7 @@ struct Phy {
 			for (int n = 0; n < L; n++) { amp[size_t(n)] = double(2 * n - (L - 1)) / scale; int g = n ^ (n >> 1);
 				for (int j = 0; j < nbits; j++) gb[size_t(n)][size_t(j)] = (g >> (nbits - 1 - j)) & 1; }
 		}
-		explicit Qam(int M_) : M(M_) {
+		explicit Qam(int M_, int nset = 0) : M(M_) {
 			b = 0; for (int t = M; t > 1; t >>= 1) b++;
 			hi = (b + 1) / 2; hq = b / 2;                      // b=1 -> 1,0 (BPSK); even b -> b/2,b/2 (square)
 			const int Li = 1 << hi, Lq = 1 << hq;
@@ -56,7 +56,30 @@ struct Phy {
 			if (scale <= 0.0) scale = 1.0;                     // (only if both axes 1 level, which b>=1 precludes)
 			build_axis(hi, scale, ampI, gbI);
 			build_axis(hq, scale, ampQ, gbQ);                  // hq may be 0 -> one level at 0 -> imag unused
+			// GQTOR_NUC=1 (fable3, 2026-12-23; 0 = off): non-uniform levels on each axis of 64- and 256-QAM, chosen to
+			// maximise what the max-log soft bits carry (generalised mutual information) at the rung's working S/N:
+			// nset 1 = the lower-rate rung of each order (SL10 at 14.6 dB Es/N0, SL13 at 21.4), 2 = the upper (SL11/12
+			// at 18, SL14 at 23.65); nuc_set() picks by the rung's code rate. Same mean energy, same Gray labels. (Idea:
+			// the non-uniform constellations of DVB-NGH / ATSC 3.0; the levels are our own optimiser's.) BOTH ENDS.
+			// White noise, blocks of 300, true timing, dB PEP, uniform -> non-uniform: SL10 21.0: 144 -> 179, 21.5: 200 ->
+			// 228; SL12 24.5: 115 -> 138, 25.0: 182 -> 205; SL13 28.0: 159 -> 224, 28.5: 214 -> 255; SL14 29.5: 51 -> 99,
+			// 30.0: 121 -> 164 (0.2-0.5 dB, the peak-to-average included).
+			if (const int nuc = nset) {
+				static const double l8[2][4] = {{0.131920, 0.399668, 0.719039, 1.142736}, {0.141002, 0.430787, 0.745646, 1.112903}};
+				static const double l16[2][8] = {{0.065258, 0.195005, 0.330722, 0.472924, 0.629069, 0.804310, 1.007062, 1.252144},
+				                                 {0.068682, 0.207116, 0.348847, 0.496227, 0.651970, 0.819492, 1.004000, 1.216470}};
+				const int set = nuc == 2 ? 1 : 0;
+				auto put = [&](int nbits, std::vector<double> &amp) {
+					const int L = 1 << nbits, h = L / 2;
+					if (nbits != 3 && nbits != 4) return;
+					for (int n = 0; n < h; n++) { const double v = nbits == 3 ? l8[set][n] : l16[set][n]; amp[size_t(h + n)] = v; amp[size_t(h - 1 - n)] = -v; }
+				};
+				if (hi == hq) { put(hi, ampI); put(hq, ampQ); }
+			}
 		}
+		static int nuc_mode() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_NUC"); return e ? std::atoi(e) : 0; }(); return v; }
+		// the level set of a rung of `bits` bits a symbol and code rate `rate` (0 = uniform)
+		static int nuc_set(int bits, double rate) { if (!nuc_mode()) return 0; return bits == 6 ? (rate < 0.75 ? 1 : 2) : bits == 8 ? (rate < 0.8 ? 1 : 2) : 0; }
 		static double demap_axis(const uint8_t *hb, int nbits, const std::vector<double> &amp) {
 			if (nbits == 0) return 0.0; int gv = 0; for (int j = 0; j < nbits; j++) gv = (gv << 1) | hb[j];
 			const int L = 1 << nbits; for (int n = 0; n < L; n++) if ((n ^ (n >> 1)) == gv) return amp[size_t(n)]; return 0.0;

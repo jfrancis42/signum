@@ -271,7 +271,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_TCENTER_DEAD", Type::Int, Cat::Tune, "4", "GQTOR_TCENTER makes no shift of this many samples or fewer (jitter on a channel without echoes)"},
 	{"GQTOR_TCENTER_DBG", Type::Flag, Cat::Debug, "off", "print the delay-centring values to stderr"},
 	{"GQTOR_TCENTER_MIN", Type::Double, Cat::Tune, "20.0", "minimum delay-profile arc quality before window is shifted"},
-	{"GQTOR_TCE_MAXB", Type::Int, Cat::Tune, "2", "[undecided] GQTOR_TCE only on rungs of at most this many bits a symbol (fable3)"},
+	{"GQTOR_TCE_MAXB", Type::Int, Cat::Tune, "8", "[undecided] GQTOR_TCE only on rungs of at most this many bits a symbol (fable3)"},
 	{"GQTOR_TEST_ACKRUNG", Type::Int, Cat::Test, "0", "force the ack rung id on links where we have nothing to send"},
 	{"GQTOR_TEST_ANS_MISS", Type::Int, Cat::Test, "0", "test: the direct caller takes its first n decoded ANSWERs as not heard"},
 	{"GQTOR_TEST_CALL_DEAF", Type::Flag, Cat::Test, "off", "test: the answerer's link never decodes a repeated CALL (as one too weak to decode)"},

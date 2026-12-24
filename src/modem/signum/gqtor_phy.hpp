@@ -1764,11 +1764,11 @@ struct Phy {
 		// above failed. The failed decode's decisions (codewords GQTOR_CWFB knows: their true bits) are mapped back to
 		// symbols, every data row whose cells are all data becomes a row of channel observations z conj(x) / |x|^2 beside
 		// the pilot rows, and ce_ml fits and filters over all of them (12.5 ms apart instead of a pilot spacing; wrong
-		// decisions read as noise, which the fit measures). Only up to GQTOR_TCE_MAXB bits a symbol (default 2: an inner
-		// QAM point divides the noise by a small |x|^2).
+		// decisions read as noise, which the fit measures). Only up to GQTOR_TCE_MAXB bits a symbol (default 8 = every rung; an inner
+		// QAM point divides the noise by a small |x|^2, yet 64- and 256-QAM gained too: SL14 white noise 30 dB PEP 109 of 200 against 98).
 		{
 			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 0; }();
-			static const int tce_maxb = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_MAXB"); return e ? std::atoi(e) : 2; }();
+			static const int tce_maxb = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_MAXB"); return e ? std::atoi(e) : 8; }();
 			// GQTOR_TCE_GATE=g (default 0.4; 1 = every failed block): only a block whose failed decode came near, its
 			// codewords' mean share of failed checks at most g (a window that holds no such block reads ~0.5).
 			static const double tce_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_GATE"); return e ? std::atof(e) : 0.4; }();

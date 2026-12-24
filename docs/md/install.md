@@ -45,7 +45,8 @@ above, builds from source.
 Both install `/usr/bin/signum` and the same files, so they cannot be installed together: each `.deb` conflicts
 with and replaces the other (`apt install ./signum_...deb` on a computer with `signum-modem` swaps it, settings
 and sync folders kept). Both are built unsigned ([Signing](signing.md)): nothing they send over the air is signed
-or encrypted, and internet links are encrypted. `signum --version` says which package it is on its second line.
+or encrypted, and internet links are encrypted. Both have Signum's compression between two Signums (zstd,
+`--plaintext-compression`, on by default; since 3.0.0). `signum --version` says which package it is on its second line.
 Software updates over the network are off in both ([Software updates](updates.md)).
 
 
@@ -65,7 +66,7 @@ What Signum needs, for building it on any distribution.
 | zlib | building and running (the chat framing) | `zlib1g-dev` | `zlib1g-dev` | `zlib-devel` | `zlib` |
 | liblzma (xz) | building and running (file sync compression) | `liblzma-dev` | `liblzma-dev` | `xz-devel` | `xz` |
 | OpenSSL 3 (libcrypto) | building and running (the encrypted internet transport; also on-air encryption with `--enable-encryption`) | `libssl-dev` | `libssl-dev` | `openssl-devel` | `openssl` |
-| zstd | encryption: building and running (only with `--enable-encryption`) | `libzstd-dev` | `libzstd-dev` | `libzstd-devel` | `zstd` |
+| zstd | building and running (Signum's compression between two Signums, every build since 3.0.0) | `libzstd-dev` | `libzstd-dev` | `libzstd-devel` | `zstd` |
 | libjpeg | sync's radio-sized photo copies (only with `--enable-images`) | `libjpeg-dev` | `libjpeg-dev` | `libjpeg-turbo-devel` | `libjpeg-turbo` |
 | libpng, libwebp, libheif | the same, for PNG, WebP and HEIC photos (optional: each is used when found) | `libpng-dev libwebp-dev libheif-dev libheif-plugin-libde265` | the same | `libpng-devel libwebp-devel libheif-devel` | `libpng libwebp libheif` |
 | `setcap`, `getcap` | real-time priority (recommended) | `libcap2-bin` | `libcap2-bin` | `libcap` | `libcap` |
@@ -77,8 +78,8 @@ What Signum needs, for building it on any distribution.
 On Arch the headers come with the libraries; elsewhere the `-dev` / `-devel`
 package pulls in the library itself. On a computer that only **runs** a
 Signum built elsewhere, the libraries are enough (Debian 13:
-`libasound2t64 libopus0 zlib1g liblzma5 libssl3t64`; Debian 12 and Ubuntu 22.04: `libasound2 libopus0 zlib1g liblzma5 libssl3`; for an
-encryption build also `libzstd1`), plus `libcap2-bin` and `alsa-utils`.
+`libasound2t64 libopus0 zlib1g liblzma5 libzstd1 libssl3t64`; Debian 12 and Ubuntu 22.04: `libasound2 libopus0 zlib1g liblzma5 libzstd1 libssl3`),
+plus `libcap2-bin` and `alsa-utils`.
 
 ### One command per distribution
 
@@ -86,31 +87,30 @@ encryption build also `libzstd1`), plus `libcap2-bin` and `alsa-utils`.
 later, Linux Mint 21 or later (and LMDE 6):**
 
 ```
-sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libssl-dev libcap2-bin alsa-utils python3
+sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libzstd-dev libssl-dev libcap2-bin alsa-utils python3
 sudo apt install libhamlib-utils python3-websocket          # optional
 ```
 
 **Fedora:**
 
 ```
-sudo dnf install gcc-c++ make pkgconf-pkg-config alsa-lib-devel opus-devel zlib-devel xz-devel openssl-devel libcap alsa-utils python3
+sudo dnf install gcc-c++ make pkgconf-pkg-config alsa-lib-devel opus-devel zlib-devel xz-devel libzstd-devel openssl-devel libcap alsa-utils python3
 sudo dnf install hamlib python3-websocket-client             # optional
 ```
 
 **Arch Linux** (and derivatives such as Omarchy, Manjaro, EndeavourOS):
 
 ```
-sudo pacman -S --needed gcc make pkgconf alsa-lib opus zlib xz openssl libcap alsa-utils python
+sudo pacman -S --needed gcc make pkgconf alsa-lib opus zlib xz zstd openssl libcap alsa-utils python
 sudo pacman -S --needed hamlib python-websocket-client       # optional
 ```
 
 **Encryption on the air is opt-in.** The commands above build without it: no
-zstd linked, no `--encryption...` / `--keygen` /
-`--show-key` options, no `CRYPTO` command or settings keys, no Encryption
-cards in the GUI and no key files. Everything else, plain links included,
-is the same. OpenSSL is linked all the same: links over the internet ([Transports](transports.md)) are
-always encrypted, whatever the build. To build on-air encryption in, also install `libzstd-dev` (Fedora
-`libzstd-devel`, Arch `zstd`) and run
+`--encryption...` / `--keygen` /
+`--show-key` options, no `CRYPTO` subcommands but `STATUS` and `PLAINCOMPRESS`, no encryption settings keys, no Encryption
+cards in the GUI and no key files. Everything else, plain links and Signum's compression between two Signums
+(zstd, `--plaintext-compression`) included, is the same. OpenSSL is linked all the same: links over the internet ([Transports](transports.md)) are
+always encrypted, whatever the build. To build on-air encryption in, run
 `./configure --enable-encryption` ([Encryption](encryption.md#building-with-it)).
 Encryption needs OpenSSL 3.5 or later, because post-quantum encryption comes with it
 (Debian 13, Fedora 42, Arch; Ubuntu 24.04, Debian 12 and Raspberry Pi OS Bookworm have 3.0:
@@ -152,7 +152,7 @@ so that the same set-up can be repeated:
 
 | Computer | Installed for Signum |
 |---|---|
-| Raspberry Pi 4, Raspberry Pi OS Trixie | `build-essential git libasound2-dev python3-websocket alsa-utils rsync`, plus `python3-numpy` and `chromium` (not used by Signum or its tests there); `linux-perf` (profiling); `libssl-dev libzstd-dev` (encryption) and `libbrotli-dev zlib1g-dev` (only for a compression comparison, not needed); `libhamlib-utils`; the realtime group, limits file and CPU clock unit |
+| Raspberry Pi 4, Raspberry Pi OS Trixie | `build-essential git libasound2-dev python3-websocket alsa-utils rsync`, plus `python3-numpy` and `chromium` (not used by Signum or its tests there); `linux-perf` (profiling); `libssl-dev libzstd-dev` (every build) and `libbrotli-dev zlib1g-dev` (only for a compression comparison, not needed); `libhamlib-utils`; the realtime group, limits file and CPU clock unit |
 | Build computer, Debian 13 | `g++ make pkg-config libasound2-dev libzstd-dev alsa-utils python3-websocket libhamlib-utils`, Pat 1.0.0 (Pat's `.deb`), and for cross builds to the Pi `crossbuild-essential-arm64 libasound2-dev:arm64 libzstd-dev:arm64`. `libssl-dev` (every build); `direwolf` (the packet transport tests, over `snd-aloop`) |
 | Workstation, Arch (Omarchy) | `gcc make pkgconf alsa-lib alsa-utils openssl zstd libcap python chromium hamlib python-websocket-client`; Pat (AUR `pat-bin`); Playwright 1.62 for Python (`pip install --user`), using the system Chromium |
 
@@ -191,7 +191,7 @@ reads.
 | `--host=TRIPLET` | none; for a cross build, `CXX` then defaults to `TRIPLET-g++` |
 | `--no-encryption` | the default: nothing sent over the air (HF, soundings, packet, VARA, rf-ip) is signed or encrypted, and no signature is checked ([Signing](signing.md)); internet links are encrypted all the same |
 | `--enable-signing` | node records, aliases, bundles, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked over the air; nothing encrypted ([Signing](signing.md)) |
-| `--enable-encryption` | no on-air encryption code, options, commands, settings or GUI controls; with this, encryption built in, post-quantum included (needs OpenSSL 3.5 or later and zstd). Implies `--enable-signing` |
+| `--enable-encryption` | no on-air encryption code, options, commands, settings or GUI controls (Signum's compression between two Signums is in every build); with this, encryption built in, post-quantum included (needs OpenSSL 3.5 or later). Implies `--enable-signing` |
 | `--disable-network` | the full suite; with this, the modem-only package: the modem, chat and direct file sync only ([Two packages](#two-packages), [Modem only](modem-only.md#the-modem-only-package---disable-network)) |
 | `--enable-images` | the sync makes no radio-sized photo copies; with this, it does ([File sync](sync.md#radio-copies-of-photos)): needs libjpeg, and adds PNG, WebP and HEIC for each of libpng, libwebp and libheif it finds. Off by default, and in the released packages: one package built with it would not install on both Debian and Ubuntu (their libjpeg packages differ) |
 | `--no-pqc` | with `--enable-encryption`: leave out post-quantum encryption, so OpenSSL 3.0 is enough. `--enable-pqc` is the same as `--enable-encryption` |

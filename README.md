@@ -403,7 +403,8 @@ radio](docs/md/radio-other.md).
   [Testing without radios](docs/md/simulators.md).
 - **Automatic Detection of a Signum Peer** Signum can detect when the
   modem on the other end is another instance of Signum and switch off
-  bug emulation and use more modern compression or other features not
+  bug emulation and use more modern compression (zstd with an English
+  dictionary on a plain link, in every build) or other features not
   implemented by the hardware manufacturer. This is indicated by an
   LED on the virtual front panel.
 - **Improved Performance** All Signum features match hardware
@@ -464,12 +465,12 @@ radio](docs/md/radio-other.md).
   computer; any current x86-64 machine works
   ([measured details](docs/md/performance.md#minimum-hardware)).
 - To build: a C++17 compiler (g++ 12 or later), GNU make, the ALSA,
-  Opus, zlib and liblzma development files (`libasound2-dev libopus-dev
-  zlib1g-dev liblzma-dev` / `alsa-lib-devel opus-devel zlib-devel
-  xz-devel`), OpenSSL 3 (`libssl-dev` / `openssl-devel`: internet
+  Opus, zlib, liblzma and zstd development files (`libasound2-dev libopus-dev
+  zlib1g-dev liblzma-dev libzstd-dev` / `alsa-lib-devel opus-devel zlib-devel
+  xz-devel libzstd-devel`), OpenSSL 3 (`libssl-dev` / `openssl-devel`: internet
   links are encrypted in every build), and, only for an encryption
-  build (`./configure --enable-encryption`), zstd and OpenSSL 3.5 or
-  later (`libzstd-dev` / `libzstd-devel`; post-quantum encryption comes
+  build (`./configure --enable-encryption`), OpenSSL 3.5 or
+  later (post-quantum encryption comes
   with it; `--no-pqc` for classical encryption only, which needs
   OpenSSL 3.0), and `setcap`
   (`libcap2-bin`) for real-time priority. About 2 GB of memory for the
@@ -491,8 +492,8 @@ Ubuntu, Mint: a `.deb`; anything else: a tarball), the full suite
 on Debian, Ubuntu, Linux Mint or Raspberry Pi OS ([other distributions](docs/md/install.md#packages-by-distribution)):
 
 ```
-sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libssl-dev libcap2-bin alsa-utils python3   # Debian, Ubuntu, Mint, Raspberry Pi OS
-./configure && make                  # unsigned on the air; --enable-signing, or (libzstd-dev) --enable-encryption
+sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libzstd-dev libssl-dev libcap2-bin alsa-utils python3   # Debian, Ubuntu, Mint, Raspberry Pi OS
+./configure && make                  # unsigned on the air; --enable-signing, or --enable-encryption
 sudo make install                                                 # optional: runs from the source tree too
 ```
 
@@ -872,7 +873,7 @@ PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 | zlib | Zlib | GQTor and chat compression; dynamically linked |
 | liblzma (xz) | 0BSD / public domain | file sync compression; dynamically linked |
 | OpenSSL libcrypto 3 | Apache-2.0 | every build: X25519, AES-256-GCM, SHA-256 and Ed25519 for the internet links' encryption and the node key; with `--enable-signing`, Ed25519 signatures on the air; with `--enable-encryption` also HMAC, PBKDF2 and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); dynamically linked |
-| zstd (libzstd, for encryption) | BSD-3-Clause (or GPL-2.0) | compression before encryption; dynamically linked; only with `--enable-encryption` |
+| zstd (libzstd) | BSD-3-Clause (or GPL-2.0) | Signum's compression between two Signums, plain or encrypted links; dynamically linked; every build |
 | libjpeg-turbo, libpng, libwebp, libheif (for radio copies) | IJG/BSD-3-Clause/zlib, libpng, BSD-3-Clause, LGPL-3.0 | the sync's radio-sized photo copies; dynamically linked; only with `--enable-images` (libjpeg needed, the others when found) |
 
 The GUI loads nothing from elsewhere: no web fonts, no JavaScript

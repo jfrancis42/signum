@@ -259,8 +259,10 @@ any program's data; and the capability record and handshake, which hold no user 
 **Plaintext compression (on by default since 2.10.0).** The same compression runs on a plain,
 unencrypted link between two Signums: `--plaintext-compression` (default on; `off` to turn it off; console
 `CRYPTO PLAINCOMPRESS ON|OFF`; the GUI's Configure tab, **Compression** card).
-It needs a build with encryption (`./configure --enable-encryption`); the release packages have PACTOR's
-compression only. It works on P2/P3 links (a P1 link stays uncompressed), only with the peer marker on
+It is in **every build** since 3.0.0, the release packages included (until 3.0.0-pre1 only a build made with
+`./configure --enable-encryption` had it). A build without encryption has the compression and none of the
+encryption: its record offers `zen2` only, with no key material, and a build without encryption and one with it
+compress a plain link between them exactly as two of the same. It works on P2/P3 links (a P1 link stays uncompressed), only with the peer marker on
 (`PEERmark 1`, the default: its record names the station as a Signum), and never holds your text:
 
 - every link starts as an ordinary plain link, with PACTOR's compression; each end sends its
@@ -480,7 +482,7 @@ encryption on a station whose key matters.
 | `CRYPTO TRUST [ENCRYPT] STORED\|TOFU\|VERIFIED` | encryption's first-contact policy: tofu (default) / stored keys only / verified keys only |
 | `CRYPTO TRUST VERIFY STORED\|TOFU\|VERIFIED` | verify's: stored (default) / tofu / verified |
 | `CRYPTO COMPRESS ON\|OFF` | compress the records before encrypting (default on; from the next link) |
-| `CRYPTO PLAINCOMPRESS ON\|OFF` | compress a plain (unencrypted) Signum-to-Signum link too (ALPHA; default off; from the next link) |
+| `CRYPTO PLAINCOMPRESS ON\|OFF` | compress a plain (unencrypted) Signum-to-Signum link too (default on; from the next link). In every build: a build without encryption has only this and `CRYPTO STATUS` |
 | `CRYPTO PQ ON\|OFF` | require post-quantum (hybrid ML-KEM-768) encryption (an encryption build without `--no-pqc`; default off; from the next link) |
 | `CRYPTO WAIT S` | the capability record and the handshake each at most S s (10-600) |
 | `CRYPTO KEYGEN [FORCE]` | make the key pair (FORCE replaces it) |
@@ -527,6 +529,7 @@ falls back to clear text. The controls:
   next On asks for the phrase again.
 - **Compression**: both Signum compression switches (`--encryption-compression`, `--plaintext-compression`,
   each default on, from the next link) are on the Configure tab's **Compression** card, beside PACTOR's own (`MOde`).
+  A build without encryption shows the plain-links switch only.
 - **Post-quantum: Required / Off** (`--encryption-pq`), from the next link. Default off. Shown only in a build
   made with `./configure --enable-encryption` (not `--no-pqc`); the link status then reads `Noise IK + ML-KEM-768 (post-quantum)`.
 - **Trust (encryption): Stored only / First contact / Verified only** (`--encryption-trust stored|tofu|verified`, default first contact).
@@ -626,16 +629,18 @@ Signum builds in three tiers ([Signing](signing.md)): unsigned (the default and 
 page, which implies signing). Internet links between Signums are encrypted in all three.
 
 Encryption is opt-in at build time. The default build (`./configure && make`) has no
-link encryption code at all: zstd is not needed, OpenSSL is linked only for the internet links' encryption
+link encryption code at all: OpenSSL is linked only for the internet links' encryption
 and the node key, and there are no
-encryption options, `CRYPTO` command, settings keys or WebSocket requests; the GUI hides every
-encryption control (the WebSocket `hello` says `"crypto": false`). To build it in:
+encryption options, `CRYPTO` subcommands, settings keys or WebSocket request fields; the GUI hides every
+encryption control (the WebSocket `hello` says `"crypto": false`). What it keeps of this page is the
+[plaintext compression](#how-it-works-briefly) (zstd, in every build: `--plaintext-compression`, `CRYPTO STATUS`,
+`CRYPTO PLAINCOMPRESS`, the WebSocket station setting `compress_plain`). To build encryption in:
 
 ```
 ./configure --enable-encryption && make
 ```
 
-That build needs OpenSSL 3.5 or later (libcrypto) and zstd; post-quantum encryption comes with it.
+That build needs OpenSSL 3.5 or later (libcrypto); post-quantum encryption comes with it. zstd is needed by every build.
 Add `--no-pqc` (`./configure --enable-encryption --no-pqc`) to build classical encryption only, which
 needs only OpenSSL 3.0:
 

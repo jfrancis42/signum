@@ -22,6 +22,15 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   144 → 0. P3 set-up greeting combined over repeats (295).
 
 ### Changed
+- **Signum's compression between two Signums is in every build**, the release packages (`signum`,
+  `signum-modem`) included: before, only a build made with `./configure --enable-encryption` had it, so the
+  packages sent PACTOR's compression only. A plain P2/P3 link between two Signums now compresses its text
+  (zstd with an English dictionary, `--plaintext-compression`, default on; the settings key, `CRYPTO STATUS`,
+  `CRYPTO PLAINCOMPRESS ON|OFF`, the GUI's Compression card, the API's station setting `compress_plain`), and any other
+  station still gets plain text. The wire format is unchanged: a build without encryption, an encryption build
+  and 3.0.0-pre1 compress between them. A build without encryption still has no encryption code at all.
+  **zstd (libzstd, 1.4 or later) is now needed by every build** (`libzstd-dev`, Fedora `libzstd-devel`, Arch
+  `zstd`; the packages depend on `libzstd1`).
 - **PACTOR-2 and PACTOR-3 receivers blank static crashes by default** (`P3_BLANK`, `P3_CS_BLANK`, `P2_BLANK`
   = `soft`). Before, the PACTOR-3 data packets were cleaned only when asked for, and the control signals and every
   PACTOR-2 look never. Simulator, 55 paired PACTOR-3 links: NVIS static at 12 dB went from 45 to 2,546 characters a

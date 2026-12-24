@@ -334,6 +334,12 @@ default 60).
 Compress before encrypting (zstd with a dictionary; default on). Used only
 when both Signums have it on; otherwise the records go uncompressed.
 .TP
+.BI \-\-plaintext\-compression " on|off"
+Compress a plain (unencrypted) P2/P3 link between two Signums (zstd with an
+English dictionary; default on; in every build, with or without encryption).
+The link starts plain and switches once both capability records have crossed;
+a station that is not a Signum just gets plain text.
+.TP
 .BI \-\-key\-dir " DIR"
 The encryption keys (default ~/.config/signum/keys; the environment variable SIGNUM_KEY_DIR replaces the default).
 .TP

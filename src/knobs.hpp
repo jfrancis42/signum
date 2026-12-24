@@ -289,7 +289,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_SWITCH_TEST", Type::Int, Cat::Test, "unset", "after 12 clean bursts request a switch to this rung id"},
 	{"GQTOR_TABCACHE", Type::Flag, Cat::Tune, "on", "OFDM carrier tables kept between decodes (the same values; less CPU, ~48 MB at most); 0 = made at every use"},
 	{"GQTOR_TADV", Type::Int, Cat::Tune, "kCP/2 samples", "timing advance into the cyclic prefix, in samples"},
-	{"GQTOR_TCE", Type::Int, Cat::Tune, "2 (on, 2026-12-24; left out under CPU load)", "rounds of decision-aided channel estimation on a block that failed every attempt: the failed decisions as channel observations on every data row (fable3)"},
+	{"GQTOR_TCE", Type::Int, Cat::Tune, "0 (off; on part of 2026-12-24, then off: no link gain, delays a QRT ack)", "rounds of decision-aided channel estimation on a block that failed every attempt: the failed decisions as channel observations on every data row (fable3)"},
 	{"GQTOR_TCE_GATE", Type::Double, Cat::Tune, "0.4", "[undecided] GQTOR_TCE only on a failed block whose codewords fail at most this share of their checks (fable3)"},
 	{"GQTOR_TCENTER", Type::Int, Cat::Tune, "1", "centre the DFT window on the delay profile read from the first block's pilot rows; 0 = kCP/2 before the chirp's path"},
 	{"GQTOR_TCENTER_DEAD", Type::Int, Cat::Tune, "4", "GQTOR_TCENTER makes no shift of this many samples or fewer (jitter on a channel without echoes)"},

@@ -1830,7 +1830,7 @@ struct Phy {
 		// decisions read as noise, which the fit measures). Only up to GQTOR_TCE_MAXB bits a symbol (default 8 = every rung; an inner
 		// QAM point divides the noise by a small |x|^2, yet 64- and 256-QAM gained too: SL14 white noise 30 dB PEP 109 of 200 against 98).
 		{
-			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 2; }();
+			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 0; }();
 			static const int tce_maxb = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_MAXB"); return e ? std::atoi(e) : 8; }();
 			// GQTOR_TCE_GATE=g (default 0.4; 1 = every failed block): only a block whose failed decode came near, its
 			// codewords' mean share of failed checks at most g (a window that holds no such block reads ~0.5).

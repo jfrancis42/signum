@@ -55,8 +55,12 @@ Receiver work since 3.0.0-pre1 (simulator figures, paired links; on-air figures 
   signals included. P3 on NVIS static at 12 dB went from 45 to about 2,500 characters a minute, noisy urban static
   at 12 dB from about 1,000 to 3,000; channels without static are unchanged. Receive side only, so links with a
   hardware modem are unaffected. A second, Viterbi-fed P3 detection adds a few percent more.
+- **GQTor's fast levels at full power.** Since 2026-12-07 SL10-SL14 went out 1.1-1.5 dB below what the
+  transmitter could give (up to 3 dB in an unlucky burst); fixed, +11 % over 85 paired simulated links, +21 to
+  43 % on clean 23-29 dB channels. A link-up collision after a direct call and selective repeat that was silently
+  off on one-way transfers are fixed too: +12.5 % over 73 paired links.
 - **GQTor on fading channels.** A channel estimate fitted to each block (+0.7 to 1.3 dB a block on fading,
-  never worse), decision-aided estimation on a failed block, and memory ARQ that finally combines a resent block
+  never worse), and memory ARQ that finally combines a resent block
   with its earlier copies (+2.7 to 4.2 dB on a resend). Simulated links: +3 to 6 % on everyday channels, up to
   about +30 % under fast polar flutter.
 - **GQTor's speed control** no longer drops two levels after one failed burst at a marginal level.

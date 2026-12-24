@@ -73,8 +73,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   - GQTor channel estimate fitted to the block (`GQTOR_CE2=1`): +0.7 to 1.3 dB a block on CCIR moderate/poor
     fading, never worse; simulated links +3 to 6 % on everyday channels, polar flutter +28 to 34 %. Its S/N report
     under flutter (`GQTOR_CE2_SNR`): flutter 12 dB +10.7 %.
-  - GQTor decision-aided channel estimation on a failed block (`GQTOR_TCE=2`): +0.2 to 0.5 dB a block; left out
-    while the CPU health is not OK.
+  - (GQTor decision-aided channel estimation on a failed block, `GQTOR_TCE=2`, was turned on with these and then
+    off again the same day: +0.2 to 0.5 dB a block, but no gain on links, and the time it spends on windows that
+    hold no block delayed a QRT's acknowledgement past the sender's wait on a clean channel, so the QRT went twice.)
   - PACTOR-3 Viterbi-fed second detection (`P3_VFB=2`): +2.5 % over 32 paired links; receive side only.
     It runs only where the packet's header is there (`P3_VFB_HDR`, 0.4): without that gate it doubled the chance
     frame-check passes on noise alone (counted with the check cut to 8 bits, 6,000 noise windows: 195 → 417; with

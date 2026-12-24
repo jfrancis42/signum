@@ -3284,9 +3284,11 @@ saving found), float instead of double (not bit-identical; not measured).
 
 ### The channel estimate fitted to the block, decisions as pilots, non-uniform QAM (2026-12-23/24, simulator)
 
-Since 2026-12-24 `GQTOR_CE2=1`, `GQTOR_CE2_SNR` and `GQTOR_TCE=2` are on by default (the owner's decision: the
-measured gains below, no robust loss on any channel); `GQTOR_NUC` and `GQTOR_XRUNGS` stay off (no link gain). Set
-a switch to `0` for the old receiver.
+Since 2026-12-24 `GQTOR_CE2=1` and `GQTOR_CE2_SNR` are on by default (the owner's decision: the measured gains
+below, no robust loss on any channel); `GQTOR_NUC` and `GQTOR_XRUNGS` stay off (no link gain). Set a switch to `0`
+for the old receiver. `GQTOR_TCE=2` was on for part of that day and is off again: no gain on links, and on a clean
+channel the time it spends on windows that hold no block delayed a QRT's acknowledgement past the sender's wait
+(the QRT test then needed two tries; with it off, one).
 
 Simulator only; nothing here has been on the air. Blocks are single blocks with the true timing given unless
 "link" is said; S/N is dB below the transmit peak in 3 kHz.

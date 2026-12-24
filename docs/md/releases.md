@@ -3,7 +3,7 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased (since 3.0.0-pre1)
+## 3.0.0-pre2 (pre-release, 2026-12-24)
 
 ### Added
 - **Per-file expiry** ([Bundles: Expiry](bundles.md#expiry)): say when a file or message stops being worth sending.

@@ -334,7 +334,8 @@ Signums can also call each other directly in GQTor. Design priority:
 **This is REALLY important.** While GQTor is crazy fast, it is also crazy
 new. So far it has been tested with an audio loopback, between two radios
 with a big attenuator between them, and on the air between two radios a few
-feet apart on a bench (results below), but not yet over a real HF path.
+feet apart on a bench ([bench results](docs/md/gqtor.md#over-the-air-bench-results); the speed table
+below is the audio loopback), but not yet over a real HF path.
 So why release it? Two reasons. 1. FCC Part 97.113(a)(4) says a modulation
 has to be publicly available before you can use it on the air. I have had
 my ham license since 1979, and I like it and want to keep it. 2. So other
@@ -361,34 +362,40 @@ Pi 5 (I am not willing to pay over $300 for one); I expect it runs fine.
 ### The speed table
 
 <!-- SPEED-TABLE: regenerated for 3.0.0-pre2 -->
-**Over-the-air bench results (2.5.0 development build, 2026-12-15).** These
-are bench tests, not a real path: two radios about 18 inches apart on 6 m
-(50,640 kHz), each on a short wire antenna, an IC-7300 at minimum power and
-an FT-817 at its lowest setting. They are genuinely over the air: real
-transmitters, real receivers, real AGC, no cables or attenuators between
-the stations. Each test sent 200 lines of text over a GQTor link set up by a
-direct call, four runs of each:
+**Loopback results (3.0.0-pre2, 2026-12-24). On-the-air figures are pending.** These were measured with
+two Signum stations on one computer joined by the ALSA loopback card (`signum-loopback`): real-time audio
+through the whole modem, both directions, but **no radio, no noise and no fading**. They are the best case,
+an upper limit for each mode, not what an HF path gives. The over-the-air bench (two radios on 6 m) is packed
+for a move and will be re-run; until then its last results (2.5.0) are in
+[GQTor, over-the-air bench results](docs/md/gqtor.md#over-the-air-bench-results).
 
-| Text | Direction | Characters | Time | Rate | Highest level | 2.1.0, same bench |
-|---|---|---|---|---|---|---|
-| Random characters | IC-7300 → FT-817 | 18,101 | 42–55 s (three of four 42 s) | ≈19,700–25,900 characters/min | SL10 | 71 s, 146 s (≈7,400–15,300) |
-| English (the GPL-3 text) | IC-7300 → FT-817 | 17,477 | 28–31 s | ≈33,800–37,500 characters/min | SL10 | 31 s, 30 s (≈33,800–35,000) |
-| Random characters | FT-817 → IC-7300 | 18,101 | 60–96 s (three of four 60–63 s) | ≈11,300–18,100 characters/min | SL9 | 81 s, 150 s (≈7,200–13,400) |
-| English (the GPL-3 text) | FT-817 → IC-7300 | 17,477 | 39–56 s (three of four 39–40 s) | ≈18,700–26,800 characters/min | SL8–SL9 | 37 s, 38 s (≈27,600–28,300) |
+Each test sent numbered lines of text over a link set up by a call (GQTor by a direct GQTor call, P1-P3 by
+the normal call with the station's level set to that mode), two runs each, one in each direction:
 
-Every line arrived intact in all sixteen runs. English moves faster than
-random text because GQTor compresses it. The 2.1.0 column is that version
-run on the same bench the same day (two runs each). The bench's limit is the
-radios (an amplitude error following the signal's envelope, probably the
-transmitters' ALC at minimum power), not the noise. HF, with fading, noise
-and a real distance between the stations, will be slower. Run-to-run spread,
-the earlier soak runs, the bench's analysis and the simulator figures for
-every channel: [GQTor, over-the-air bench results](docs/md/gqtor.md#over-the-air-bench-results)
-and [GQTor, performance](docs/md/gqtor.md#performance--measured-in-the-simulator-not-yet-on-air).
+| Mode | Text | Lines (characters) | Time, two runs | Rate, characters a minute |
+|---|---|---|---|---|
+| GQTor | Random characters | 200 (17,901) | 23 s, 26 s | ≈41,300-46,700 |
+| GQTor | English (the GPL-3 text) | 200 (17,277) | 22 s, 14 s | ≈47,100-74,000 |
+| P3 | Random characters | 60 (5,280) | 26 s, 26 s | ≈12,200 |
+| P3 | English | 60 (5,095) | 18 s, 18 s | ≈17,000 |
+| P2 | Random characters | 15 (1,320) | 36 s, 36 s | ≈2,200 |
+| P2 | English | 15 (1,279) | 29 s, 29 s | ≈2,650 |
+| P1 | Random characters | 4 (348) | 23 s, 23 s | ≈910 |
+| P1 | English | 4 (340) | 18 s, 18 s | ≈1,130 |
+
+Every line arrived intact in all sixteen runs, and every link closed cleanly. GQTor reached its top level,
+SL14. The rates run from the first line sent to the last line received, timed to the second, so the short
+runs are good to a few percent each. The P1-P3 texts were kept short (P1 at about 900 characters a minute
+needs 20 minutes for GQTor's 18,000), so they include the time each mode takes to step up its speed after the
+link opens, which longer texts would spread out. English moves faster than random text because it compresses;
+between two Signums that is Signum's compression (zstd with an English dictionary, in every build since
+3.0.0-pre2), so these P2/P3 English figures are higher than against a hardware modem, which gets PACTOR's own
+compression. Simulator figures for every channel (fading, static, noise):
+[GQTor, performance](docs/md/gqtor.md#performance--measured-in-the-simulator-not-yet-on-air).
 <!-- /SPEED-TABLE -->
 
 Simulator headline (2026-12-06, same transmit peak power, a 60,000-character
-text): a direct GQTor call moves about 161,000 characters per minute on a
+text, long enough that the start of the link hardly counts, unlike the 18,000 characters above): a direct GQTor call moves about 161,000 characters per minute on a
 clean channel 40 dB below the peak, against P3's about 34,000; at a 14 dB
 channel about 38,500 against about 21,800. Heavy static is still slow
 (a few thousand characters a minute). At the weak end the M-FSK floor moves

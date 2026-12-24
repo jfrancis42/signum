@@ -4,10 +4,35 @@
 // The functions of crypto_cli.hpp (out of the header, so that they build in parallel).
 #include "crypto_cli.hpp"
 
+#ifdef SIGNUM_AIR_CRYPTO
 #include "otp_pad.hpp"
+#endif
 
 namespace signum::crypto {
 
+#ifndef SIGNUM_AIR_CRYPTO
+// A build without encryption: Signum's plaintext compression is the one option of this layer.
+void crypto_usage(FILE *f)
+{
+	std::fprintf(f,
+	    "  --plaintext-compression on|off  compress a plain Signum-to-Signum link (zstd with an English dictionary;\n"
+	    "                         default on); any other station gets plain text. Encryption is not in this build\n");
+}
+
+bool crypto_arg(const std::string &a, const std::function<const char *()> &val, CryptoOptions &o)
+{
+	if (a != "--plaintext-compression") return false;
+	o.compression_plain = val();
+	if (o.compression_plain != "on" && o.compression_plain != "off") { std::fprintf(stderr, "bad %s (on or off)\n", a.c_str()); std::exit(2); }
+	return true;
+}
+
+int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &)
+{
+	c.cfg.compress_plain = o.compression_plain != "off";
+	return -1;
+}
+#else
 void crypto_usage(FILE *f)
 {
 	std::fprintf(f,
@@ -149,5 +174,6 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 	}
 	return -1;
 }
+#endif
 
 }  // namespace signum::crypto

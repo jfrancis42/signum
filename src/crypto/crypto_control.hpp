@@ -3,7 +3,10 @@
 //
 // crypto_control.hpp: the encryption feature's controls, one place for every interface: the command
 // line (crypto_cli.hpp), the console command CRYPTO (docs/md/commands.md), the WebSocket request
-// "crypto" (src/web/README.md) and the status the GUI shows. Built only without SIGNUM_NO_CRYPTO.
+// "crypto" (src/web/README.md) and the status the GUI shows. In every build: a build without encryption
+// (SIGNUM_AIR_CRYPTO undefined, link_crypto.hpp) keeps only the plaintext-compression controls (CRYPTO STATUS,
+// CRYPTO PLAINCOMPRESS ON|OFF; the GUI's through the station setting compress_plain) and refuses the rest; it has
+// no "crypto" WebSocket request or stream.
 #pragma once
 #include <cstdio>
 #include <functional>
@@ -32,6 +35,7 @@ public:
 
 	CryptoControl();
 
+#ifdef SIGNUM_AIR_CRYPTO
 	// ---- turning it on ----
 	// "" or why not. ack must be kAck, unless it is stored in the settings file; a valid ack not yet stored is stored.
 	std::string enable(bool on, const std::string &ack);
@@ -52,22 +56,29 @@ public:
 	// fingerprint, or at least its first 4 digits (the user read it). "" or why not.
 	std::string replace(const std::string &call, const std::string &confirm, bool verified);
 	static std::string norm_fp(const std::string &f) { std::string o; for (char c : f) if (!std::isspace(uint8_t(c))) o += char(std::toupper(uint8_t(c))); return o; }
+#endif
 
 	// ---- the console command: CRYPTO [sub ...] ----
 	// Every console command and API request: afterwards this link's "verified" follows the known stations.
 	std::string command(const std::string &arg_in) { std::string r = command_(arg_in); link.refresh_peer(); return r; }
+#ifdef SIGNUM_AIR_CRYPTO
 	std::string request(const jsonm::Value &v) { std::string r = request_(v); link.refresh_peer(); return r; }
+#endif
 	std::string command_(const std::string &arg_in);
 
+#ifdef SIGNUM_AIR_CRYPTO
 	// Key blocks from text: public keys become known (unverified) stations, a private key this
 	// station's key (only with force when it has one), pre-shared keys are stored. call: the call for a
 	// public block without a Call line.
 	std::string import_text(const std::string &text, const std::string &call, bool force);
+#endif
 
-	// ---- the WebSocket API ----
+#ifdef SIGNUM_AIR_CRYPTO
+	// ---- the WebSocket API (an encryption build only) ----
 	std::string status_json() const;
 	// One request {"type":"crypto","op":...}: the reply's fields after "type"/"id" (ok, text, and per op).
 	std::string request_(const jsonm::Value &v);
+#endif
 };
 
 }  // namespace signum::crypto

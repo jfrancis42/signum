@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 //
 // crypto_cli.hpp: the encryption feature's command-line options (docs/md/options.md "Encryption"), the
-// one-shot key commands, and the check at start. Built only without SIGNUM_NO_CRYPTO.
+// one-shot key commands, and the check at start. In every build; a build without encryption has only
+// --plaintext-compression (crypto_cli.cpp).
 #pragma once
 #include <cstdio>
 #include <cstdlib>

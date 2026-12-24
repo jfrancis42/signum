@@ -49,10 +49,26 @@ public:
 	// the peak, was 2.5), SL5's chirp is no longer its limit (found 30/30 at 4 dB over, was 1/30), and links at
 	// +-100 Hz / 50 ppm are unchanged. Transmit side only: the receiver's correlation is normalised, so it reads
 	// either.
-	static float chirp_amp(const std::vector<float> &frame, double /*frms*/)
+	// GQTOR_TXLVL (2026-12-24, on; 0 = the chirp at the frame's single highest sample): "the frame's peak" is the
+	// level scale_to_peak sends at the transmitter's peak, the 99.9th percentile of |sample| over 0.9, and the few
+	// frame samples above it are limited to it here. With the chirp at the single highest sample, that one sample set
+	// the level of the whole burst again (the chirp is 1-2 % of a burst, so it WAS the 99.9th percentile): the average
+	// power of the data moved with the luck of its highest peak, SL11 on a clean 26 dB channel 11.45 to 12.76 dB under
+	// the peak from burst to burst, the receiver's S/N with it (15.6 to 16.9 dB), and the bursts at the low end lost
+	// blocks (13 of 20) where the others lost none. A frame whose peaks are flat (M-FSK, the heavily clipped rungs:
+	// highest sample under the percentile / 0.9) is sent exactly as before.
+	static bool txlvl() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_TXLVL"); return !e || std::atoi(e) != 0; }(); return v; }
+	static float chirp_amp(std::vector<float> &frame, double /*frms*/)
 	{
 		float m = 0; for (float v : frame) m = std::max(m, std::fabs(v));
-		return m;
+		if (!txlvl() || frame.size() < 1000) return m;
+		std::vector<float> a(frame.size()); for (size_t i = 0; i < frame.size(); i++) a[i] = std::fabs(frame[i]);
+		const size_t k = size_t(0.999 * double(a.size()));
+		std::nth_element(a.begin(), a.begin() + long(k), a.end());
+		const float ref = a[k] / 0.9f;
+		if (ref <= 0 || ref >= m) return m;
+		for (float &v : frame) v = std::max(-ref, std::min(ref, v));
+		return ref;
 	}
 
 	// A TRAIN of R chirps in front of a burst is found by summing the R correlations (noncoherently: no phase kept
@@ -796,6 +812,11 @@ inline void scale_to_peak(std::vector<float> &w, float peak = 7000.0f)
 		std::nth_element(a.begin(), a.begin() + long(k), a.end());
 		if (a[k] > 1e-6f) g = std::max(g, 0.9f * peak / a[k]);
 	}
+	{ static const bool dbg = SIGNUM_KNOB("GQTOR_TXLVL_DBG") != nullptr;
+	  if (dbg && w.size() >= 1000) { std::vector<float> a(w.size()); double e = 0; for (size_t i = 0; i < w.size(); i++) { a[i] = std::fabs(w[i]); e += double(w[i]) * w[i]; }
+	    const size_t k = size_t(0.999 * double(a.size())); std::nth_element(a.begin(), a.begin() + long(k), a.end());
+	    std::fprintf(stderr, "[txlvl] n %zu pk/p999 %.2f dB rms after %.2f dB under peak (old rule %.2f, p999 rule %.2f)\n", w.size(), 20 * std::log10(pk / a[k]),
+	                 -10 * std::log10(e / double(w.size()) * g * g / (double(peak) * peak)), -10 * std::log10(e / double(w.size()) / (double(pk) * pk)), -10 * std::log10(e / double(w.size()) * 0.81 / (double(a[k]) * a[k]))); } }
 	for (float &v : w) { v *= g; if (v > peak) v = peak; else if (v < -peak) v = -peak; }
 }
 

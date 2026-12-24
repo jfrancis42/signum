@@ -32,22 +32,16 @@ CoreImpl::CoreImpl(const fmodem::P2Config &cfg, const HostParams &par, const std
 	sh_.cpu_status = [this]() { return health_.console(last_t_); };
 	sh_.icpower = [this](const std::string &a) { return icpower_cmd(a); };
 	hosts_[0].reset(new HostIface(sh_));       // the pty (client 0)
-	// Host data for the link: the peer marker first when it is due (src/peer_id.hpp), then the encryption
-	// layer when built in (it holds or encrypts), else straight to the modem.
+	// Host data for the link: the peer marker first when it is due (src/peer_id.hpp), then the on-air layer
+	// (plaintext compression in every build; encryption when built in: it holds, compresses or encrypts).
 	sh_.link_send = [this](const std::string &x) {
 		peer_marker(true);
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 		crypto_.link.host_send(x);
-#else
-		st().send_text(x);
-#endif
 	};
 	gq_known_load();
 	if (const char *f = SIGNUM_KNOB("SIGNUM_RX_TRACE")) rx_trace_ = std::fopen(f, "ab");   // tests: the link text as received, before any decryption
 	if (const char *f = SIGNUM_KNOB("SIGNUM_RX_AUDIO")) rx_audio_ = std::fopen(f, "wb");   // diagnostics: the received audio (s16le, 9600 Hz)
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	crypto_init(version);
-#endif
 }
 
 void CoreImpl::gq_known_load()
@@ -180,8 +174,8 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 		}
 	}
 	gqtor_was_on_ = st().allow_gqtor();
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
-	// The encryption layer: a new link first, then the received text (decrypted, or held back), then an end.
+	// The on-air layer (compression; encryption when built in): a new link first, then the received text
+	// (decompressed, decrypted, or held back), then an end.
 	for (const auto &e : ev) if (e.up) { crypto_.cfg.announce = sh_.peer.marker; crypto_.link.link_up(e.call, st().master(), st().link_plevel(), t); }
 	{
 		std::vector<std::pair<size_t, std::string>> s2;
@@ -191,9 +185,6 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 	for (const auto &e : ev) if (!e.up) crypto_.link.link_down(t);
 	crypto_.link.tick(t);
 	if (crypto_dirty_ && on_crypto_) { crypto_dirty_ = false; on_crypto_(); }
-#else
-	(void)si;
-#endif
 	// Robust capability-marker exchange over half-duplex (see peer_id.hpp). The marker is a single SI; on a
 	// half-duplex link our first one is usually emitted while the peer is still synchronising and decodes
 	// nothing yet, and — being sent once — it was then lost for good, so the peer never learned we are a
@@ -329,12 +320,12 @@ std::string CoreImpl::settings_json() const
 	              "{\"mycall\":\"%s\",\"mylevel\":%d,\"tone_lo\":%.0f,\"tone_hi\":%.0f,\"mode\":%d,\"listen\":%d,\"maxerr\":%d,\"txdelay\":%d,"
 	              "\"pska\":%d,\"fska\":%d,\"maxup\":%d,\"maxdown\":%d,\"maxtry\":%d,\"maxsum\":%d,\"hostch\":%d,\"cpu_adaptive\":%d,\"p3_long_ceiling\":%d,"
 	              "\"tune_s\":%d,\"tune_hz\":%d,\"tune_db\":%d,\"tune_method\":\"%s\",\"tx_gain\":%.1f,\"max_key\":%.0f,\"pduplex\":%d,\"pdtimer\":%d,"
-	              "\"alc_warn\":%d,\"peer_marker\":%d,\"gqtor\":%d,\"gqchat\":%d,\"gqwindow\":%d,\"gqmax\":%d,\"gqmin\":%d,\"gqcall\":%d,\"cmsg\":%d,\"status\":%d,\"escchr\":%d,\"qrtchr\":%d,\"bkchr\":%d,\"chochr\":%d,\"urep\":%d,"
+	              "\"alc_warn\":%d,\"peer_marker\":%d,\"compress_plain\":%d,\"gqtor\":%d,\"gqchat\":%d,\"gqwindow\":%d,\"gqmax\":%d,\"gqmin\":%d,\"gqcall\":%d,\"cmsg\":%d,\"status\":%d,\"escchr\":%d,\"qrtchr\":%d,\"bkchr\":%d,\"chochr\":%d,\"urep\":%d,"
 	              "\"alsa\":\"%s\",\"ptt\":\"%s\",\"pty\":\"%s\"}",
 	              s.mycall().c_str(), s.p1_only() ? 1 : !s.allow_p3() ? 2 : s.allow_gqtor() ? 4 : 3, double(s.tone_lo()), double(s.tone_hi()), s.tx_mode(), p.listen,
 	              p.maxerr, p.txdelay, p.pska, p.fska, p.maxup, p.maxdown, p.maxtry, p.maxsum, p.hostch, s.p3_long() ? 1 : 0, s.p3_long_ceiling(),
 	              sh_.tune.secs, sh_.tune.hz, sh_.tune.db, TuneTone::method_name(sh_.tune.method), double(p.tx_gain_db), max_key_s, s.pduplex() ? 1 : 0, s.pdtimer(),
-	              sh_.alc.enabled ? 1 : 0, sh_.peer.marker ? 1 : 0, s.allow_gqtor() ? 1 : 0, s.gqtor_chat() ? 1 : 0, s.gqtor_window(), s.gqtor_max(), s.gqtor_min(), s.gqtor_call(), hosts_.at(0)->cmsg(), p.status, p.escchr, p.qrtchr, p.bkchr, p.chochr, sh_.up_reps,
+	              sh_.alc.enabled ? 1 : 0, sh_.peer.marker ? 1 : 0, crypto_.cfg.compress_plain ? 1 : 0, s.allow_gqtor() ? 1 : 0, s.gqtor_chat() ? 1 : 0, s.gqtor_window(), s.gqtor_max(), s.gqtor_min(), s.gqtor_call(), hosts_.at(0)->cmsg(), p.status, p.escchr, p.qrtchr, p.bkchr, p.chochr, sh_.up_reps,
 	              alsa.c_str(), ptt.c_str(), pty.c_str());
 	return b;
 }
@@ -346,6 +337,12 @@ std::string CoreImpl::set(const std::string &key, const std::string &v)
 	    {"pska", "PSKAmpl"}, {"fska", "FSKAmpl"}, {"maxup", "MAXUp"}, {"maxdown", "MAXDown"}, {"maxtry", "MAXTry"}, {"maxsum", "MAXSum"},
 	    {"hostch", "PTChn"}, {"tone_lo", "SPAce"}, {"tone_hi", "MARk"}, {"cpu_adaptive", "CPUadapt"}, {"pduplex", "PDuplex"}, {"pdtimer", "PDTimer"},
 	    {"cmsg", "CMsg"}, {"peer_marker", "PEERmark"}, {"gqtor", "GQTor"}, {"gqchat", "GQChat"}, {"gqwindow", "GQWindow"}, {"gqmax", "GQMax"}, {"gqmin", "GQMIn"}, {"gqcall", "GQCall"}, {"alc_warn", "ALCwarn"}, {"status", "STatus"}, {"escchr", "ESCchr"}, {"qrtchr", "QRTChr"}, {"bkchr", "BKchr"}, {"chochr", "CHOchr"}};
+	if (key == "compress_plain") {                // Signum's plaintext compression (every build): CRYPTO PLAINCOMPRESS
+		if (v != "0" && v != "1") return "*** BAD ARGUMENT (COMPRESS_PLAIN 0 OR 1)\r\n";
+		const std::string r = crypto_.command(v == "1" ? "PLAINCOMPRESS ON" : "PLAINCOMPRESS OFF");
+		crypto_dirty_ = true;
+		return r;
+	}
 	if (key == "tx_gain" || key == "max_key" || key == "urep") {   // no terminal command of their own (urep: U *n, which is silent during a link)
 		char *e = nullptr;
 		const double d = std::strtod(v.c_str(), &e);
@@ -462,7 +459,6 @@ void CoreImpl::icpower_service()
 	log_line("[ic7300] ICPower: " + icp_state_ + "\n", last_t_);
 }
 
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 void CoreImpl::crypto_init(const std::string &version)
 {
 	crypto_.link.version = version;
@@ -489,7 +485,6 @@ void CoreImpl::crypto_init(const std::string &version)
 	};
 	sh_.crypto_cmd = [this](const std::string &a) { const std::string r = crypto_.command(a); crypto_dirty_ = true; return r; };
 }
-#endif
 
 void CoreImpl::log_line(const std::string &s, double t)
 {

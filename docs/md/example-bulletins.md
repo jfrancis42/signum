@@ -76,9 +76,10 @@ something](bundles.md#sending-something)); `bulletin-club.txt.signum-status` bes
 - **Priority:** a dropped file takes its class from the folder's `.signum-priority` ([Priority](sync.md#priority-what-goes-first)).
   The script adds `to/@ALL-CLUB/* = 5` there if no line names that folder yet, so bulletins go at **class 5,
   bulk**, behind every message, form report and file of the normal class 4.
-- **Expiry:** a file dropped in the outbox gets its class's lifetime, **30 days for bulk**; it cannot carry a
-  lifetime of its own (neither can a `.signum-dest` folder). What keeps a member from getting stale bulletins is
-  the **name**: it is always `bulletin-NAME.txt`, so a newer bulletin **replaces** an older one still queued
+- **Expiry:** the line the script adds carries `--expire` too (`to/@ALL-CLUB/* = 5 expire=1440m`, 24 h by default;
+  [Bundles: Expiry](bundles.md#expiry)): after that every copy still on its way is deleted, and the sender is told. A
+  line already there is left as it is (edit it to change the lifetime; `renew=1d` suits a daily bulletin: each copy
+  expires after 20.6 h and the next replaces it). Also keeping a member from getting stale bulletins is the **name**: it is always `bulletin-NAME.txt`, so a newer bulletin **replaces** an older one still queued
   anywhere, the destination delivers only the newest, and each member's copy in
   `SYNC/inbox/files/CLUBSTN/bulletin-club.txt` is replaced in place (no ` (2)` copies).
 
@@ -88,8 +89,7 @@ Signum's `--ws`, default `127.0.0.1:8770`; `--api-auth USER:PASS` with `--ws-aut
 never delivered late; the header says `valid until`. It arrives in each member's Messages tab and as
 `SYNC/inbox/messages/CLUBSTN/msg-....txt`. Messages are not replaced by the next one: each day's is a new message.
 
-Use the outbox for a "current bulletin" file that members read in place, the API when a bulletin must not be
-delivered after its day.
+Use the outbox for a "current bulletin" file that members read in place, the API for a new message each time.
 
 To keep it running, a systemd user unit (as for the [weather station](example-weather-station.md)):
 

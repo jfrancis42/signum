@@ -4,6 +4,7 @@
 // The functions of p3_modem.hpp (out of the header, so that they build in parallel).
 #include <cstring>
 #include "p3_modem.hpp"
+#include "p3_lv23.hpp"
 #include "knobs.hpp"
 
 namespace fmodem::p3 {
@@ -473,7 +474,9 @@ RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vecto
 	// so each round costs one Viterbi decode and one frame check. Receive side only.
 	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 2; }();
 	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.2; }();
-	if (!out.ok && vfb > 0) {
+	if (!out.ok && vfb > 0 && s.hb.score >= vfb_hdr(5)) {
+		if (vfb_dbg()) std::fprintf(stderr, "[vfb] SL5 guess agree %.4f hdr %.4f\n", out.r.agree, s.hb.score);
+		const double agree0 = out.r.agree;
 		constexpr int P0 = kHdrPulses, NP = kDataPulses;
 		RxResult g = out.r;
 		std::vector<double> st2(st.size()), wt2(st.size());
@@ -500,7 +503,7 @@ RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vecto
 			}
 			if (wm2 > 0) for (auto &v : wt2) v /= wm2 / double(wt2.size());
 			const RxResult r = decode_steps(st2.data(), use_wt && wm2 > 0 ? wt2.data() : nullptr);
-			if (r.ok) { out.r = r; out.ok = true; break; }
+			if (r.ok) { out.r = r; out.ok = true; if (vfb_dbg()) std::fprintf(stderr, "[vfb] SL5 decoded in round %d (guess agree %.4f hdr %.4f)\n", round + 1, agree0, s.hb.score); break; }
 			if (std::memcmp(r.info, g.info, sizeof r.info) == 0) break;   // the same guess again: no further round can differ
 			g = r;
 		}

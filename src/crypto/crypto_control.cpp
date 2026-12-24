@@ -6,6 +6,29 @@
 
 namespace signum::crypto {
 
+// CRYPTO PLAINCOMPRESS's answer (every build)
+static std::string plaincompress_text(bool on)
+{
+	return std::string("plaintext compression ") + (on ? "on (default): a plain Signum-to-Signum link compresses (zstd with an English dictionary, no encryption); any other station gets plain text"
+	                                                   : "off: plain links are not compressed by Signum (PACTOR's own compression, MOde, still applies)") + " (from the next link)";
+}
+
+// The console command's words (the first upper-cased by the caller).
+static std::vector<std::string> words(const std::string &arg)
+{
+	std::vector<std::string> w;
+	size_t i = 0;
+	while (i < arg.size()) {
+		while (i < arg.size() && arg[i] == ' ') i++;
+		size_t j = arg.find(' ', i);
+		if (j == std::string::npos) j = arg.size();
+		if (j > i) w.push_back(arg.substr(i, j - i));
+		i = j;
+	}
+	return w;
+}
+
+#ifdef SIGNUM_AIR_CRYPTO
 CryptoControl::CryptoControl()
 {
 	link.key_received = [this](const std::string &call, const Key32 &pub) {
@@ -117,17 +140,7 @@ std::string CryptoControl::command_(const std::string &arg_in)
 {
 	std::string arg = arg_in;
 	while (!arg.empty() && arg.back() == ' ') arg.pop_back();
-	std::vector<std::string> w;
-	{
-		size_t i = 0;
-		while (i < arg.size()) {
-			while (i < arg.size() && arg[i] == ' ') i++;
-			size_t j = arg.find(' ', i);
-			if (j == std::string::npos) j = arg.size();
-			if (j > i) w.push_back(arg.substr(i, j - i));
-			i = j;
-		}
-	}
+	const std::vector<std::string> w = words(arg);
 	const std::string s0 = w.size() > 0 ? upper(w[0]) : "STATUS", s1 = w.size() > 1 ? upper(w[1]) : "", s2 = w.size() > 2 ? w[2] : "";
 	auto ok = [](const std::string &t) { return "*** CRYPTO: " + t + "\r\n"; };
 	auto err = [](const std::string &t) { return "*** ERROR: CRYPTO: " + t + "\r\n"; };
@@ -193,7 +206,7 @@ std::string CryptoControl::command_(const std::string &arg_in)
 		if (s1 != "ON" && s1 != "OFF") return err("PLAINCOMPRESS ON or PLAINCOMPRESS OFF");
 		cfg.compress_plain = s1 == "ON";
 		if (link.changed) link.changed();
-		return ok(std::string("plaintext compression ") + (cfg.compress_plain ? "ON (ALPHA): a plain Signum-to-Signum link compresses (zstd+dict) with no encryption; a non-Signum peer falls back to uncompressed" : "off (default): plain links are uncompressed") + " (from the next link)");
+		return ok(plaincompress_text(cfg.compress_plain));
 	}
 	if (s0 == "PQ") {
 		if (s1 != "ON" && s1 != "OFF") return err("PQ ON or PQ OFF");
@@ -438,5 +451,29 @@ std::string CryptoControl::request_(const jsonm::Value &v)
 	if (op == "psk_delete") return done(keys.delete_psk(name), name + " deleted");
 	return done("unknown op: " + op, "");
 }
+
+#else   // ---- a build without encryption: Signum's plaintext compression only (no keys, no encryption, verify or OTP)
+
+CryptoControl::CryptoControl() {}   // (no key_received: a key block on a plain link is just text here)
+
+std::string CryptoControl::command_(const std::string &arg_in)
+{
+	const std::vector<std::string> w = words(arg_in);
+	const std::string s0 = w.size() > 0 ? upper(w[0]) : "STATUS", s1 = w.size() > 1 ? upper(w[1]) : "";
+	auto ok = [](const std::string &t) { return "*** CRYPTO: " + t + "\r\n"; };
+	auto err = [](const std::string &t) { return "*** ERROR: CRYPTO: " + t + "\r\n"; };
+	if (s0 == "STATUS")
+		return ok(std::string("encryption not built (./configure --enable-encryption), plaintext-compression ") + (cfg.compress_plain ? "on" : "off")) + ok("link: " + link.status_line());
+	if (s0 == "PLAINCOMPRESS") {
+		if (s1 != "ON" && s1 != "OFF") return err("PLAINCOMPRESS ON or PLAINCOMPRESS OFF");
+		cfg.compress_plain = s1 == "ON";
+		if (link.changed) link.changed();
+		return ok(plaincompress_text(cfg.compress_plain));
+	}
+	if (s0 == "OFF") return ok("encryption off (not built in this build)");
+	return err("STATUS | PLAINCOMPRESS ON|OFF: not built with encryption (./configure --enable-encryption); this build has Signum's plaintext compression only");
+}
+
+#endif
 
 }  // namespace signum::crypto

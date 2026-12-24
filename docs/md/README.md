@@ -7,7 +7,6 @@ installing it to working stations and finding faults.
 | Page | What it covers |
 |---|---|
 | [What's new in 3.0](whats-new-3.md) | the store-and-forward network added in 3.0 (messages, mail, post offices, routing, forms, transports, scheduler and ALE, map, training mode, build options), what it is for, and how far it has been tested |
-| [Release history](releases.md) | what each version added and fixed, newest first |
 | [Installing](install.md) | the two release packages (`signum`, the full suite, and `signum-modem`, the modem with chat and file sync), package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building unsigned, with signing or with encryption, `make install`, what goes where, real-time priority set-up |
 | [Getting started](getting-started.md) | trying it with no radio (`signum-loopback`), `signum-start`, a first link on the air |
 | [The GUI and the TUI](gui.md) | the browser GUI: front panel, every tab, card and setting; the terminal front panel |
@@ -32,6 +31,7 @@ installing it to working stations and finding faults.
 | [Any other radio](radio-other.md) | setting up a radio Signum has no guided set-up for, by hand: the sound-card interface, the data mode, keying (why VOX and CAT/CI-V TX keying are unlikely to work — use an RTS/DTR line), the transmit level, and letting Signum run its own rigctld for the frequency |
 | [Modes and speed levels](modes.md) | P1, P2 and P3 in plain terms, ARQ links, speed levels, Listen mode, unproto |
 | [GQTor (alpha)](gqtor.md) | the new Signum-to-Signum high-performance mode (**ALPHA, off by default**): what it is, enabling it (`GQTor 1` or the GUI toggle), the adaptive speed ladder, projected performance, how it falls back to P1/P2/P3 with hardware modems, and the HF channel simulator used to develop it |
+| [Waveforms and protocols](waveforms.md) | an engineer's and programmer's description of P1, P2, P3 and GQTor's two waveforms (OFDM and the M-FSK floor): signal, timing, framing, FEC, ARQ, adaptation, what the receiver does, and per speed level the bit rates and the S/N it needs, with the source and date of every number |
 | [Console commands and host mode](commands.md) | every command Signum understands, converse-mode keys, host mode, differences from the reference firmware |
 | [Hardware and performance](performance.md) | minimum hardware (measured), real-time priority, the CPU clock unit, the CPU health lamp, adaptive CPU features |
 | [Running Signum](running.md) | foreground and background, the systemd service, stopping, exit status, files |
@@ -54,7 +54,9 @@ installing it to working stations and finding faults.
 | [Modem only](modem-only.md) | one switch that makes Signum nothing but a modem: soundings, the scheduler, chat and sync listening, the network, gateways and updates off, only the modem's tabs shown; `--modem-only` or the Configure tab |
 | [Training mode](training.md) | a separate network for learning the software, no radio at all: `--training NAME` or the Configure tab's switch, simulated HF/VHF/VARA FM links over TCP with a speed dial, how real and training traffic are kept apart, `signum-training` for a whole class on one computer, the instructor's controls |
 | [Testing without radios](simulators.md) | the bench simulators that join two stations with no radio: `signum-loopback` (clean), `signum-simplex` (a proper simplex/half-duplex channel for turn-taking work — ARQ, the GQTor upgrade, break-in), and the optional realistic atmosphere (fading, QRM, QRN) behind them |
+| [Known issues](known-issues.md) | what is known to be wrong, partly fixed or untested, with the measurements behind each item |
 | [Troubleshooting and FAQ](troubleshooting.md) | common problems and what to do |
+| [Release history](releases.md) | what each version added and fixed, newest first |
 
 For developers: the [developer notes](development.md) (the environment knobs
 and their rules), the WebSocket protocol in

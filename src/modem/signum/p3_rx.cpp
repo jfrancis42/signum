@@ -181,6 +181,33 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 		for (int odd = 0; odd < 2; odd++) {
 			if (!have_guess[odd]) continue;
 			if (vfb_maps < 2 && have_guess[1 - odd] && guess[1 - odd].agree > guess[odd].agree) continue;
+			// P3_VFB_HDR: only where this level's header is there. The header words are known (four templates, by the
+			// packet counter); their steps against the nearest template, common rotation removed, score 1 on a clean
+			// packet and about 1/sqrt(words) on noise.
+			double hdr = 0;
+			{
+				static const auto tm = [] { std::array<std::array<std::vector<uint8_t>, 4>, 7> t; const std::vector<uint8_t> z(512, 0);
+				                            for (int lv : {3, 4, 6}) for (int c = 0; c < 4; c++) t[size_t(lv)][size_t(c)] = encode_level(lv, z.data(), uint8_t(c)); return t; }();
+				const int h0 = L.carriers(0), h1 = level == 3 ? lv23::kHdr3 : level == 4 ? lv4::kHdr4 : 162;
+				// (st holds this map's steps only for the map decoded last: read them from zf)
+				for (int c = 0; c < 4; c++) {
+					const auto &w = tm[size_t(level)][size_t(c)];
+					std::complex<double> acc = 0; int nw = 0;
+					for (int p = 1; p < L.npulses(); p++)
+						for (int j = 0; j < L.carriers(p); j++) {
+							const int wi = L.word_index(p, j);
+							if (wi < h0 || wi >= h1) continue;
+							const int k = L.carrier(p, j, odd);
+							const std::complex<double> pr = zf[size_t(p)][size_t(k)] * std::conj(zf[size_t(p - 1)][size_t(k)]);
+							const double a = std::abs(pr);
+							if (a > 0) acc += pr / a * std::polar(1.0, 2 * M_PI * double(w[size_t(wi)]) / 16.0);
+							nw++;
+						}
+					if (nw) hdr = std::max(hdr, std::abs(acc) / nw);
+				}
+			}
+			if (hdr < vfb_hdr(level)) continue;
+			if (vfb_dbg()) std::fprintf(stderr, "[vfb] SL%d guess agree %.4f hdr %.4f\n", level, guess[odd].agree, hdr);
 			Lv23Rx g = guess[odd];
 			for (int round = 0; round < vfb; round++) {
 				const auto wg = encode_level(level, g.data.data(), g.status);
@@ -239,6 +266,7 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 							if (std::abs(pr) > 0) acc += (pr / std::abs(pr)) * std::polar(1.0, 2 * M_PI * double(w2[wx]) / 16.0);
 						}
 					out.step_bias = -16.0 * std::arg(acc) / (2 * M_PI);
+					if (vfb_dbg()) std::fprintf(stderr, "[vfb] SL%d decoded in round %d (guess agree %.4f hdr %.4f)\n", level, round + 1, guess[odd].agree, hdr);
 					return out;
 				}
 				if (last_try().data.empty() || (last_try().data == g.data && last_try().status == g.status)) break;   // the same guess again: no further round can differ

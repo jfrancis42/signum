@@ -209,6 +209,15 @@ record, alias, bundle, space-weather bulletin or rf-ip link that carries no sign
 |---|---|---|
 | `--unsigned accept\|refuse` | `accept` | `accept`: take it, marked unverified (a key it carries is a claim, never a signing key); `refuse`: refuse it. Also `unsigned = ...` in the settings file |
 
+## Signum compression
+
+Between two Signums only, in every build (since 3.0.0; the release packages included). See
+[Encryption](encryption.md#how-it-works-briefly), "Plaintext compression".
+
+| Option | Default | What it does |
+|---|---|---|
+| `--plaintext-compression on\|off` | on | compress a plain (unencrypted) Signum-to-Signum P2/P3 link (zstd + English dictionary); the link starts plain and switches once both records have crossed, so nothing is held; a station that is not a Signum just gets plain text; not offered with the peer marker off. Also `plaintext-compression = ...` in the settings file |
+
 ## Encryption
 
 Between two Signums only, off by default, **illegal on the amateur bands**; only in a build made
@@ -223,7 +232,6 @@ with `./configure --enable-encryption` (not the default). See [Encryption](encry
 | `--sign on\|off` | off | verify: a 16-byte authentication tag on every record (data still in clear; a bad tag ends the link); off: the identity is checked at link start only and a takeover after it is not detected. No extra effect with encryption on |
 | `--encryption-wait S` | 60 | the capability record and the handshake, each at most S s (10-600) |
 | `--encryption-compression on\|off` | on | compress before encrypting (zstd with a dictionary), used when both Signums have it on |
-| `--plaintext-compression on\|off` | on | compress a plain (unencrypted) Signum-to-Signum link too (zstd + English dictionary; a build with encryption); the link starts plain and switches once both records have crossed, so nothing is held; a station that is not a Signum just gets plain text; not offered with the peer marker off |
 | `--encryption-pq on\|off` | off | require post-quantum (hybrid X25519 + ML-KEM-768) key exchange; both stations must, or the link ends. Only in an encryption build (`./configure --enable-encryption`, not with `--no-pqc`) ([Encryption](encryption.md#post-quantum-encryption-pqc)) |
 | `--key-dir DIR` | `~/.config/signum/keys` | the keys (environment `SIGNUM_KEY_DIR` instead of the default: the tests use it so that they never touch yours). One Signum per directory: a second one on the same directory refuses to start with `--encryption on` or `verify`, and otherwise runs with encryption unavailable ([Encryption](encryption.md#files)) |
 | `--pad-dir DIR` | `~/.config/signum/pads` | the one-time pads root for `--encryption otp` (environment `SIGNUM_PAD_DIR` instead of the default); pads for a station live in `DIR/<their callsign>/` (base callsign, no SSID) ([OTP](otp.md)) |
@@ -336,6 +344,8 @@ SCS modem are unaffected.
 | `P3_BLANK` | `0`, `1`, `auto`, `local`, `soft` (default) | suppresses impulses (static crashes) in the data packets' windows, short and long (before 2026-12-24 the long packet was never cleaned; `P3_BLANK_LONG=0` restores that). `auto` measures them against the local level in 20 ms blocks, so a fade is never taken for a crash, and zeroes 2 guard samples either side; `local` is the same without the guard samples, for dense static; `soft` runs the soft static suppressor GQTor uses (a two-level fit of the samples per 2048, each sample scaled by how likely it is a crash), then `local`. |
 | `P3_CS_BLANK` | as `P3_BLANK` (default `soft`) | the same on the control-signal and break-in looks. Without it the sender misses 4 of 10 control signals under heavy static, and each miss is a repeated packet. |
 | `P2_BLANK` | as `P3_BLANK` (default `soft`) | the same on every PACTOR-2 look (packets and control signals of a PACTOR-2 link). |
+| `P3_VFB` | `0`, `1`, `2` (default) | rounds of a second detection of a PACTOR-3 packet (SL3-SL6) that failed its frame check, with the failed decode's own output as the phase reference. Receive side only. |
+| `P3_VFB_HDR` | `0.4` (default); one number, or four for SL3,SL4,SL5,SL6; `0` = no gate | the second detection runs only when the packet's known header is there (its score, 1 = clean). Without the gate every window that holds no packet got one or two more frame checks: counted on 6,000 noise windows with the check cut to 8 bits, chance passes went from 195 to 417 (static: 190 to 430); with it they are 195 again. Noise scores 0.26 at most, packets the second detection rescued 0.42-0.96 on white noise. |
 
 Measured 2026-12-24 in the simulator, deterministic links of 200 s, characters a minute, off against `soft`:
 PACTOR-3 with `P3_BLANK=soft P3_CS_BLANK=soft` (55 paired links): NVIS static at 9 / 12 / 15 / 20 / 30 dB PEP

@@ -25,6 +25,8 @@ Three ways, all ending as bundles:
 to = N0CCC, @HQ          destinations (call signs or @labels)
 mode = deliver           deliver (each destination gets a copy in its inbox) | replicate | flood
 class = 3                optional: the class for these files (0, 3, 4 or 5; default: .signum-priority, else 4)
+expire = 2d              optional: when they expire: a duration, a UTC date/time, or never (Expiry, below)
+renew = 7d               optional: replaced every 7 days: each expires after 6 (Expiry, below)
 from = N0GQ              which station acts on this folder (written by the first one that sees it)
 ```
 
@@ -47,13 +49,13 @@ Every bundle has a status, here and at every station it passes:
 | Status | Meaning |
 |---|---|
 | `queued` | in the next hop's out folder; goes with the next sync with that station |
-| `held` | no route to the destination yet: it waits (until it expires) and goes as soon as a route exists |
+| `held` | no route to the destination yet: it waits (until it expires, or for ever with `never`) and goes as soon as a route exists |
 | `handed` | the sync carried it to the next hop; waiting for that station to take custody |
 | `custody` | the next hop has stored it. A station passing it on deletes its copy here; the source keeps its copy until the receipt |
 | `mailbox` | (at the source) the destination's [post office](postoffice.md) holds it: "held at HQ-1"; delivered when the destination collects it, or "undeliverable: not collected" after the office's retention |
 | `delivered` | the destination's receipt came back (with the time it arrived there) |
 | `received` | at the destination: a chunk is here, the others are still on the way |
-| `expired` | its lifetime ended first: every copy is deleted, and the source says "expired, not delivered" |
+| `expired` | its lifetime ended first: every copy is deleted, and the source says "expired, not delivered"; or the network expected it to arrive after it expires and dropped it early ("expired early: it would arrive too late", [Expiry](#expiry)) |
 | `failed` | refused on the way (hop limit, a loop, a chunk that does not fit back together), with why |
 | `superseded` | a newer version replaced it before it was sent |
 
@@ -74,7 +76,7 @@ format it came in. Both carry the same fields:
 | `src`, `dst` | the source call; the destination, a list of one (a call sign or `@label`; several destinations are several bundles) |
 | `type` | `file`, `msg`, `receipt`, `custody` (from older stations); `form`, `fill` and `formreq` for [forms](forms.md) (others, such as `mail`, are delivered as files until a handler exists; the API's `bundle_send` makes `msg` only, and a station's own code may submit any type it has a handler for) |
 | `prio` | the class, 0-6 (below) |
-| `created`, `expires` | UTC seconds |
+| `created`, `expires` | UTC seconds; `expires` is `created` + 2^40 - 1 for a bundle that never expires ([Expiry](#expiry)) |
 | `hops`, `path` | the hop limit (default 8) and the stations it has passed, the source first |
 | `size`, `hash` | the payload's length and SHA-256 (32 hex) |
 | `name`, `key`, `nonce` | a file's name; the supersede key; 8 random hex digits |
@@ -94,7 +96,7 @@ every byte but the last; a *string* is one length byte, then the bytes.
 | 1 | the class (bits 0-2) and the type (bits 3-7): 1 `file`, 2 `msg`, 3 `receipt`, 4 `custody`, 5 `form`, 6 `fill`, 7 `formreq`, 8 `mail`; 0: the type follows as a string |
 | 1 | the hop limit |
 | 4 | created: seconds since 2026-01-01 00:00 UTC (good to 2162) |
-| varint | the lifetime: 0 = the class's default (below), else expires - created + 1 |
+| varint | the lifetime: 0 = the class's default (below), else expires - created + 1; its largest value, 2^40, is **never** ([Expiry](#expiry)) |
 | 4 | the nonce |
 | string | the source |
 | 1, strings | the number of destinations (1), each a string |
@@ -171,16 +173,10 @@ again, by another next hop if there is one (the late one is avoided for it), und
 `-r2`, ...: an unchanged file would lose to the neighbour's earlier deletion of it). A queued bundle also moves
 when the router finds a clearly better next hop (under 0.8 of the remaining expected time).
 
-**Expiry.** Every bundle has a lifetime by class: 7 days for classes 0 and 1, 1 day for class 2, 14 days for
-class 3, 30 days for the rest. When it ends, every copy is deleted wherever it is; the source marks it
-`expired, not delivered` (the original of a `to/` file stays in `sent/`).
-
-**Coming in 3.0.0 (planned for 3.0.0-pre2): an expiry you choose per file or folder.** Today a dropped file's
-lifetime comes from its class (the API's `bundle_send` already takes a `ttl`). Planned: an `expire` setting in
-`.signum-dest` and on `.signum-priority` lines (a duration, a date/time, or `never`: kept until delivered or
-cancelled), an Expires field in the Messages tab, `renew = 7d` (expires a day before the next copy is due, which
-replaces it), and an early drop when the network estimates a file would arrive after its expiry ("would arrive
-too late"), so a slow station spends no airtime on files nobody needs any more.
+**Expiry.** Every bundle has a lifetime: by default its class's (7 days for classes 0 and 1, 1 day for class 2,
+14 days for class 3, 30 days for the rest), or the one its sender chose ([Expiry](#expiry), below). When it ends,
+every copy is deleted wherever it is; the source marks it `expired, not delivered` (the original of a `to/` file
+stays in `sent/`).
 
 **Chunks.** A file bigger than one transfer toward the next hop may carry (its hard cap, or the airtime limit at
 that station's measured speed: the sync's [limits](sync.md#what-is-sent-and-what-is-not)) is split into chunks,
@@ -203,6 +199,73 @@ says it holds them. Elsewhere an **anycast** label goes to the holder with the e
 route for the label or `"*"`. A **group** label is expanded at the source into one copy per member (the parent bundle shows
 `N member(s): delivered, on the way`; a member joining before expiry gets a copy too), and a member takes it
 once. Who may hold a **controlled** label (a signed grant) is in [nodes.md](nodes.md#labels).
+
+### Expiry
+
+Some files matter only for a while: "if this has not reached the destination by Friday, do not bother". Others must
+stay queued however long it takes. Others are replaced every few days, and an old copy still on its way is worth
+nothing once the new one exists. The network is slow (a route can take days to appear) and stations come and go, so
+the sender says how long each file is worth, and the network stops spending airtime on it after that.
+
+**What you can say**, everywhere the same:
+
+| Value | |
+|---|---|
+| a duration | `90s`, `30m` (or `30min`), `23h`, `7d`, `2w`, or several together, `1d12h`: from when the file is sent. 60 s to a year |
+| a date and time | UTC: `2026-12-31T18:00Z`, `2026-12-31 18:00`, `2026-12-31T18:00:30`, or a date alone, `2026-12-31` (00:00Z: the start of that day). At most a year ahead. A date already past (or under a minute away) is refused: the file is **not sent**, and its status file or the Messages tab says why |
+| `never` | kept until it is delivered or the sender cancels it, however long that takes: through every class lifetime, through stations that hold it for months. It still counts against every limit a station has (a [post office](postoffice.md)'s quota, the airtime limits), and it is listed with its age, so a forgotten one is seen |
+| `renew = N` | the file is **replaced every N** (a daily or weekly bulletin): each copy expires after N less a day (N less N/7 when N is under a week: `renew = 7d` expires after 6 days, `renew = 1d` after 20.6 h), so a copy not received by then is deleted, and the next one, which supersedes it, is what goes. With `expire` too, the earlier of the two. 1 h to a year |
+
+**Where you say it:**
+
+- **A file pattern in `.signum-priority`** ([Priority](sync.md#priority-what-goes-first)): `expire=` and `renew=` after
+  the class, or instead of it. Files dropped in `to/` and in `.signum-dest` folders take it.
+
+  ```
+  to/@ALL-CLUB/bulletin-* = 5 renew=7d       class 5, replaced every week
+  to/HQ-1/sitrep-* = 0 expire=6h              emergency, worthless after 6 hours
+  to/N0CCC/archive/* = expire=never           kept until delivered (the class is the folder's)
+  to/*/net-* = expire=2026-12-31T18:00Z       a deadline (with a space: 2026-12-31 18:00)
+  expire = 10d                                every other file the folder sends (or: class = 4 expire=10d)
+  ```
+
+  The last matching line that sets an expiry wins, as for the class. A bad value is not used, and the Sync tab's
+  checks list the line and why (the class's lifetime applies). With `renew=` on a pattern, **every file the pattern
+  matches replaces the one before**, whatever its name: `bulletin-2026-12-24.txt` supersedes
+  `bulletin-2026-12-17.txt` still waiting anywhere, and the destination delivers only the newer one.
+- **`.signum-dest`**: `expire =` and `renew =` lines; they win over `.signum-priority`. Each file of the folder is
+  its own: a changed file replaces its older version (as always), not the folder's other files.
+- **The Messages tab**: the **Expires** field ([GUI](gui.md#messages-tab)): by priority, after a duration, at a date
+  and time (typed in your local time, sent as UTC), or never.
+- **The API**: `bundle_send` (`ttl` in seconds, -1 for never, or `expire`), `msg_send` and `msg_preview`
+  (`expire`) ([Settings and API](#settings-and-api)).
+
+It is fixed when the bundle is made, as the header's `expires` (an absolute UTC time), and every station on the way
+follows it: **relays need no rules**, and a relay's own `.signum-priority` does not change it. `never` is the
+largest lifetime format 2 carries (2^40 seconds; 6 bytes on the air instead of 1): a station from before 3.0.0-pre2
+has no "never" and reads it as 34,800 years, so it behaves the same. Bundles from 3.0.0-pre1 carry their class's
+lifetime or a `ttl` and are read exactly as before.
+
+**Too late to matter.** Each station that has the bundle asks the [router](routing.md) when it would arrive. When
+that is **after it expires**, the bundle is not sent: no airtime goes to a file nobody needs any more, and the
+sender is told. At the source it ends as `expired`: *expired early, not sent: it would arrive too late: expected at
+N0CCC about 2026-12-24 20:00Z (in about 10 h), after it expires at 2026-12-24 12:00Z*. A station further on that finds
+the same drops its copy ("dropped here, not forwarded") and sends the source a receipt with the status `late` and
+that sentence; the source shows *expired early, not delivered: ... (reported by N0BBB)*. Only with an estimate: a
+bundle with no route yet is `held` and waits (it may get one). Never for `never`, and not at the destination's
+post office (its mailbox holds it). The Messages tab's Route line warns before you send ("would arrive too late").
+`"late_drop": false` in `config.json` turns the early drop off: such a bundle then goes anyway, and expires on the
+way if it is late.
+
+**What the user sees.** The status file beside a `to/` file (and a `.signum-dest` folder's) gives each bundle's
+expiry (`expires 2026-12-31 18:00Z`, `never expires`); the Sync tab's Messages and outbox list shows each bundle
+still on its way with its **age** and when it expires; the Messages tab shows a sent item's Expires and Age. When it
+expires (or is dropped as too late) its status says so, at the source and at every station that held it: never
+silently.
+
+**Plain shared folders** are not bundles and do not expire: a synced file stays until someone deletes it. Their
+counterpart is `prune = 30d` in the folder's `.signum-sync`: files older than that are deleted at both ends
+([Pruning old files](sync.md#pruning-old-files)).
 
 ### Aliases expanded at the source
 
@@ -321,20 +384,24 @@ sync as other traffic shares that sync's fixed cost.
 
 ```json
 {"routes": {"N0CCC": "N0BBB", "@HQ": "N0BBB", "*": "N0BBB"}, "labels": ["HQ"], "expected_s": 21600, "resend_min_s": 600,
- "resend_max_s": 604800, "internet_min_class": 5, "hop_limit": 8, "po_smarthost": true, "po_fallback": true, "po_fallback_h": 24}
+ "resend_max_s": 604800, "internet_min_class": 5, "hop_limit": 8, "po_smarthost": true, "po_fallback": true, "po_fallback_h": 24,
+ "late_drop": true}
 ```
+
+`late_drop` (default true): a bundle the router expects to arrive after it expires is dropped at once and its sender
+told ([Expiry](#expiry)); false: it goes anyway.
 
 | WebSocket request | Fields | |
 |---|---|---|
 | `bundle_list` | | a `sync` event `bundles`: `me`, `config`, `bundles` (every bundle known here, newest change first) |
-| `bundle_send` | `dst`, `text` (any bytes; UTF-8 shows as text), `class` (0, 3, 4, 5; default 4), `ttl` (its lifetime in seconds, 60 s to a year; default by class), `internet_ok` (the sender allows the internet even where no RF path exists) | a message; answered by `bundle_result` (`ok`, `error`, `id`) |
+| `bundle_send` | `dst`, `text` (any bytes; UTF-8 shows as text), `class` (0, 3, 4, 5; default 4), `ttl` (its lifetime in seconds, 60 s to a year; -1 or `"never"`: never; default by class) or `expire` (as [written](#expiry): `"2d"`, `"2026-12-31T18:00Z"`, `"never"`; wins over `ttl`), `internet_ok` (the sender allows the internet even where no RF path exists) | a message; answered by `bundle_result` (`ok`, `error`, `id`) |
 | `bundle_route` | `dst` (a call, `@label` or `*`), `hop` (`""` removes) | a static route |
 | `bundle_labels` | `labels` (a list) | the labels this station holds |
 | `bundle_process` | | a pass now |
 | `bundle_cancel` | `id` | the sender withdraws its own bundle still on its way: failed, "cancelled by the sender" (a copy already handed on may still arrive) |
 
 Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst`, `type`, `prio`, `name`,
-`size`, `chunk`, `role`, `status`, `detail`, `hop`, `custody`, `path`, `route`, `eta`, `hop_eta`, `internet`, `signed`, `sig` and `sig_why` ([signatures](#signatures)), ...), `bundle_message` (a message arrived:
+`size`, `chunk`, `role`, `status`, `detail`, `hop`, `custody`, `path`, `route`, `eta`, `hop_eta`, `internet`, `signed`, `sig` and `sig_why` ([signatures](#signatures)), `created`, `expires`, `never` (true when it never expires), ...), `bundle_message` (a message arrived:
 `src`, `text`, `file`), `bundles`, `bundle_result`, and `info` lines.
 
 ## Interop and what is not built yet

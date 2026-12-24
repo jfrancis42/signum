@@ -24,6 +24,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "expiry.hpp"
 #include "folder.hpp"
 #include "radio_copy.hpp"
 #include "transfer.hpp"
@@ -36,6 +37,7 @@
 #include <cstdio>
 #include <ctime>
 #include <map>
+#include <regex>
 #include <set>
 #include <string>
 #include <vector>
@@ -291,6 +293,15 @@ public:
 	std::vector<std::pair<std::string, int>> prio_rules;   // .signum-priority: pattern -> class (last match wins)
 	int folder_class = -1;
 	std::string file_policy;                         // .signum-sync
+	// Expiry (docs/md/bundles.md "Expiry"): .signum-priority lines' expire= / renew= (the last matching line that sets
+	// either wins), and the folder's own (`expire = X`, `renew = N` lines, or options on the `class` line). Applied to
+	// what becomes a bundle here (to/ files, .signum-dest folders); a plain sync never expires anything.
+	struct ExpRule { std::string pattern; ExpireSpec e; int line = 0; };
+	std::vector<ExpRule> exp_rules;
+	ExpireSpec folder_expire;
+	// .signum-sync `prune = 30d`: files of this folder older than that (by their time) are deleted here, so at both ends
+	// (the other station prunes too, and sync carries the deletion). 0 = never (the default). docs/md/sync.md "Pruning"
+	int64_t prune_s = 0;
 
 	// the last evaluation
 	std::vector<FileCheck> files;                    // every changed file (send, waiting, held) and every ignored one
@@ -341,6 +352,9 @@ public:
 		prio_rules.clear();
 		folder_class = -1;
 		file_policy.clear();
+		exp_rules.clear();
+		folder_expire = ExpireSpec();
+		prune_s = 0;
 		for (const std::string &p : builtin_ignore()) ignore_rules.push_back(Rule{p, "built-in", 0});
 		for (const std::string &p : bundle_ignore()) ignore_rules.push_back(Rule{p, "bundles", 0});
 		std::string s;
@@ -361,16 +375,23 @@ public:
 				ln++;
 				std::string l = trim(line);
 				if (l.empty() || l[0] == '#') continue;
+				const std::string at = ".signum-priority line " + std::to_string(ln) + ": ";
+				// the expiry settings at the end of the line (expire=23h renew=7d), or a line of its own for the folder
+				ExpireSpec ex;
+				std::string why;
+				if (!take_expire_opts(l, ex, why)) { notes.push_back(at + why + ": line not used"); continue; }
+				if (l.empty()) { merge_expire(folder_expire, ex); continue; }   // (`expire = 7d` alone: the whole folder)
 				const size_t eq = l.rfind('=');
-				if (eq == std::string::npos) { notes.push_back(".signum-priority line " + std::to_string(ln) + ": no '= CLASS'"); continue; }
+				if (eq == std::string::npos) { notes.push_back(at + "no '= CLASS'"); continue; }
 				const std::string k = trim(l.substr(0, eq)), val = trim(l.substr(eq + 1));
 				int c = -1;
-				std::string why;
-				if (!parse_class(val, c, why)) { notes.push_back(".signum-priority line " + std::to_string(ln) + ": " + why); continue; }
-				if (k == "class") { folder_class = c; continue; }
+				if (!(val.empty() && ex.set()) && !parse_class(val, c, why)) { notes.push_back(at + why); continue; }
+				if (k == "class") { if (c >= 0) folder_class = c; merge_expire(folder_expire, ex); continue; }
 				std::string pat;
-				if (!gitignore_to_fnmatch(k, pat, why)) { notes.push_back(".signum-priority line " + std::to_string(ln) + ": " + why); continue; }
-				if (!pat.empty()) prio_rules.push_back({pat, c});
+				if (!gitignore_to_fnmatch(k, pat, why)) { notes.push_back(at + why); continue; }
+				if (pat.empty()) continue;
+				if (c >= 0) prio_rules.push_back({pat, c});
+				if (ex.set()) exp_rules.push_back(ExpRule{pat, ex, ln});
 			}
 		}
 		if (LimitsStore::slurp(folder + "/.signum-sync", s)) {
@@ -383,6 +404,14 @@ public:
 					const std::string v = trim(l.substr(eq + 1));
 					if (v == "ask" || v == "strict" || v == "auto") file_policy = v;
 					else notes.push_back(".signum-sync: policy must be ask, strict or auto");
+				} else if (trim(l.substr(0, eq)) == "prune") {
+					const std::string v = trim(l.substr(eq + 1));
+					int64_t n = 0;
+					std::string why;
+					if (expire_lower(v) == "never" || v == "0") prune_s = 0;
+					else if (!parse_duration(v, n, why)) notes.push_back(".signum-sync: prune: " + why + ": not used");
+					else if (n < 3600) notes.push_back(".signum-sync: prune: at least 1 h (" + v + "): not used");
+					else prune_s = n;
 				}
 			}
 		}
@@ -408,6 +437,53 @@ public:
 		if (n == 0 || n == 3 || n == 4 || n == 5) { c = int(n); return true; }
 		why = "class " + v + " is set by the software only (a person sets 0, 3, 4 or 5)";
 		return false;
+	}
+
+	// The expiry settings at the end of a .signum-priority line ("... = 5 expire=23h renew=7d", "expire = 2026-12-31T18:00Z"),
+	// taken off l (what is left: "PATTERN = CLASS", "PATTERN =", or "" for a line of only settings). false: a bad value.
+	static bool take_expire_opts(std::string &l, ExpireSpec &e, std::string &why)
+	{
+		static const std::regex opt(R"(^(.*?)(?:^|\s)(expire|renew)\s*=\s*(\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?[Zz]?|\S+)\s*$)", std::regex::icase);
+		std::vector<std::pair<std::string, std::string>> got;
+		std::smatch m;
+		std::string cur = l;
+		while (std::regex_match(cur, m, opt)) {
+			got.insert(got.begin(), {expire_lower(m[2].str()), m[3].str()});
+			cur = trim(m[1].str());
+		}
+		for (auto &kv : got) {
+			if (kv.first == "expire" && e.kind != ExpireSpec::NONE) { why = "expire is set twice"; return false; }
+			if (!expire_setting(kv.first, kv.second, e, why)) return false;
+		}
+		l = cur;
+		return true;
+	}
+	static void merge_expire(ExpireSpec &into, const ExpireSpec &e)
+	{
+		if (e.kind != ExpireSpec::NONE) { into.kind = e.kind; into.secs = e.secs; into.at = e.at; }
+		if (e.renew > 0) into.renew = e.renew;
+		if (!e.text.empty()) into.text += (into.text.empty() ? "" : " ") + e.text;
+	}
+	// The expiry for a file at path p (relative to the folder): the last .signum-priority line matching it that sets an
+	// expiry, else the folder's. rule: where it is from. false = none (the class's lifetime).
+	bool expiry(const std::string &p, ExpireSpec &e, std::string *rule = nullptr) const
+	{
+		const ExpRule *hit = nullptr;
+		for (const ExpRule &r : exp_rules) if (ignored(p, {r.pattern})) hit = &r;
+		if (hit) {
+			e = hit->e;
+			if (rule) *rule = ".signum-priority line " + std::to_string(hit->line) + " (" + hit->pattern + ")";
+			return true;
+		}
+		if (folder_expire.set()) { e = folder_expire; if (rule) *rule = ".signum-priority (the folder)"; return true; }
+		return false;
+	}
+	// A renew rule's pattern for p ("" = none): every file it matches replaces the one before (bulletin-* renew=7d)
+	std::string renew_pattern(const std::string &p) const
+	{
+		const ExpRule *hit = nullptr;
+		for (const ExpRule &r : exp_rules) if (ignored(p, {r.pattern})) hit = &r;
+		return hit && hit->e.renew > 0 ? hit->pattern : std::string();
 	}
 
 	int klass(const std::string &p) const

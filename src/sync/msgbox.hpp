@@ -41,6 +41,7 @@ public:
 		std::string subject, text, attach, in_reply_to;
 		int64_t attach_size = 0;
 		int prio = 4;
+		std::string expire;               // its expiry as written (expiry.hpp: "2d", "2026-12-31T18:00Z", "never"; "" = by class)
 		double t = 0;
 		std::vector<std::string> ids;     // every bundle that carries it (chunks, a copy per recipient)
 		std::string resent_as;            // sent again as this item

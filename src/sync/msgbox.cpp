@@ -63,7 +63,7 @@ std::string MsgBox::Out::json(const std::function<std::string(const std::string 
 {
 	std::string j = "{\"sid\":" + q(sid) + ",\"kind\":" + q(kind) + ",\"to\":" + arr(to) + ",\"subject\":" + q(subject) + ",\"text\":" + q(text) +
 	                ",\"attach\":" + q(attach) + ",\"attach_size\":" + std::to_string((long long)attach_size) + ",\"in_reply_to\":" + q(in_reply_to) +
-	                ",\"prio\":" + std::to_string(prio) + ",\"t\":" + num(t) + ",\"ids\":" + arr(ids) + ",\"resent_as\":" + q(resent_as) + ",\"net\":" + q(net) + ",\"box\":" + q(box) + ",\"moved\":" + num(moved);
+	                ",\"prio\":" + std::to_string(prio) + ",\"expire\":" + q(expire) + ",\"t\":" + num(t) + ",\"ids\":" + arr(ids) + ",\"resent_as\":" + q(resent_as) + ",\"net\":" + q(net) + ",\"box\":" + q(box) + ",\"moved\":" + num(moved);
 	if (!members.empty()) {
 		j += ",\"members\":[";
 		for (size_t i = 0; i < members.size(); i++)
@@ -133,6 +133,7 @@ void MsgBox::load()
 			o.attach_size = int64_t(x.num("attach_size"));
 			o.in_reply_to = x.str("in_reply_to");
 			o.prio = int(x.num("prio", 4));
+			o.expire = x.str("expire");
 			o.t = x.num("t");
 			o.ids = strs(x.get("ids"));
 			o.resent_as = x.str("resent_as");

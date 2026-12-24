@@ -731,6 +731,10 @@ public:
 	}
 	double gqtor_pow(int64_t a, int64_t b)
 	{
+		// a < 0 (before the stream's start): k below would be negative and index gqtor_rp_ before its start, a read AND a
+		// write. No caller does it today (every cursor starts at 0 and only moves forward; checked 2026-12-24 after the
+		// P2 demod's read before the ring, 4fb29d8); the guard costs one compare.
+		if (a < 0) a = 0;
 		if (b <= a) return 0;
 		const int64_t k0 = (a + kRpSub - 1) / kRpSub, k1 = b / kRpSub;   // the whole sub-chunks inside [a, b)
 		if (k1 <= k0) return gq_rmed(raw_, kRing - 1, a, b);
@@ -746,6 +750,7 @@ public:
 	static bool gq_rpow_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_RPOW"); return e ? std::atoi(e) != 0 : true; }(); return on; }
 	int64_t gqtor_busy_since_ = 0;   // carrier sense: busy without a break since (0: not busy); see gqtor_channel_busy
 	bool gqtor_retx_jittered_ = false;
+	int gqtor_kick_dec_ = 0;               // GQTOR_KICK_DEC: defers of a send kick for a look in flight (p2_station_link.cpp)
 	double gqtor_cs_med_ = 0;
 	double gqtor_cs_thr_ = 1.5;          // carrier sense: the busy threshold it used last (x the floor)            // carrier sense: the last median chunk power it read (for gqtor_cs_note)
 	// A burst held by carrier sense for ~2 s, and again at the cap, is logged with what it read: silences on the air
@@ -782,7 +787,7 @@ public:
 	// (within 2 dB of it); 0: cannot tell (fewer than 20 chunks, bursts in the history not >= 8 dB over the quiet,
 	// e.g. band-limited noise with nothing outside the band, or our muted receiver): the power test decides.
 	// GQTOR_CS_CONTRAST=0: off.
-	int gqtor_cs_contrast()
+	int gqtor_cs_contrast(double med_pow = 0)   // med_pow: the last 0.1 s's median chunk power, as the power test reads it
 	{
 		if (!signum::gqtor::cs_contrast_on() || gqtor_qcon_.size() < 20) return 0;
 		const int64_t w = 960;
@@ -793,14 +798,32 @@ public:
 		if (z >= w / 10) return 0;
 		std::vector<double> v(gqtor_qcon_.begin(), gqtor_qcon_.end());
 		std::sort(v.begin(), v.end());
-		const double lo = v[v.size() / 10], hi = v[v.size() * 9 / 10];
+		double lo = v[v.size() / 10];
+		const double hi = v[v.size() * 9 / 10];
+		// GQTOR_CS_LO (2026-12-24; 0 = off): the quiet level is the lowest tenth only when a tenth of the history IS quiet.
+		// A station that hears mostly bursts has fewer quiet chunks than that: after a direct call the caller's history
+		// is the 5 s M-FSK ANSWER (contrast ~33 dB), the callee's first OFDM burst (~20 dB) and 8 chunks of noise
+		// (~4 dB) of 81, so the tenth fell on the OFDM burst, the burst read "noise only" against itself, and the
+		// caller's reply timer keyed 0.3 s before the callee's burst ended: the callee never heard that burst and the
+		// link's first data went out 9 s late, on every direct call at every S/N (simulator, clean 20-35 dB, traced).
+		// So: three or more chunks within 3 dB of the second lowest, and the tenth 6 dB or more over them: they are
+		// the quiet level. And "noise only" is never said of audio 13 dB over the noise floor (the bench's receiver AGC
+		// moved the noise 7 dB at most): the power test decides there.
+		static const bool lo_on = [] { const char *e = SIGNUM_KNOB("GQTOR_CS_LO"); return !e || std::atoi(e) != 0; }();
+		if (lo_on && v.size() >= 20 && lo > v[1] + 6.0) {
+			size_t c = 1;
+			while (c < v.size() && v[c] <= v[1] + 3.0) c++;
+			if (c >= 3) lo = v[c / 2];
+		}
 		if (hi - lo < 8.0) return 0;
 		const double t = signum::gqtor::band_contrast_db(x.data(), long(w));
+		gqtor_cs_dbg_[0] = lo; gqtor_cs_dbg_[1] = hi; gqtor_cs_dbg_[2] = t; gqtor_cs_dbg_[3] = double(v.size());
 		if (t >= lo + 6.0) return 1;
-		if (t <= lo + 2.0) return -1;
+		if (t <= lo + 2.0) return lo_on && gqtor_floor_ > 0 && med_pow > 20.0 * gqtor_floor_ ? 0 : -1;
 		return 0;
 	}
 	int64_t gqtor_qchunk_at_ = 0;            // where the next 100 ms chunk starts
+	double gqtor_cs_dbg_[4] = {0, 0, 0, 0};   // GQTOR_RXDBG: the contrast test's last quiet level, burst level, reading, history size
 	bool gqtor_lines_ = false;
 	// Steady lines learned from the band's quiet audio over the link (cw_notch.hpp LineMemory); a fresh one per link.
 	// Shared: the decode thread holds its own reference, so a link reset never frees it under a running decode.
@@ -953,16 +976,23 @@ public:
 	static int gq_len(int x) { return x & ~kGqSacked; }
 	std::map<uint32_t, std::string> gqtor_ooo_;   // the peer's frames received beyond a gap: absolute stream offset -> bytes
 	size_t gqtor_ooo_bytes_ = 0;
+	// the ranges held past our ack, [s, e) each, in stream order (touching frames are one range); at most `most`
+	std::vector<std::pair<uint32_t, uint32_t>> gq_sacks(size_t most) const
+	{
+		std::vector<std::pair<uint32_t, uint32_t>> v;
+		for (const auto &kv : gqtor_ooo_) {
+			const uint32_t a = std::max(kv.first, gqtor_rx_off_ + 1), b = kv.first + uint32_t(kv.second.size());
+			if (b <= gqtor_rx_off_ || b <= a) continue;
+			if (!v.empty() && a <= v.back().second) { v.back().second = std::max(v.back().second, b); continue; }
+			if (v.size() >= most) break;
+			v.push_back({a, b});
+		}
+		return v;
+	}
 	void gq_sack(uint32_t &s, uint32_t &e) const     // the first range held past our ack, [s, e); s == e: none
 	{
-		s = e = gqtor_rx_off_;
-		for (const auto &kv : gqtor_ooo_) {
-			const uint32_t a = kv.first, b = kv.first + uint32_t(kv.second.size());
-			if (b <= gqtor_rx_off_) continue;
-			if (s == e) { s = std::max(a, gqtor_rx_off_ + 1); e = b; continue; }
-			if (a > e) break;
-			e = std::max(e, b);
-		}
+		const auto v = gq_sacks(1);
+		if (v.empty()) s = e = gqtor_rx_off_; else { s = v[0].first; e = v[0].second; }
 	}
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
 	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
@@ -1069,12 +1099,26 @@ public:
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
 	void gq_head(std::vector<uint8_t> &p, uint32_t off) const { p[1] = uint8_t(off >> 8); p[2] = uint8_t(off); p[3] = uint8_t(gqtor_rx_off_ >> 8); p[4] = uint8_t(gqtor_rx_off_); }
 	// an ack-only frame of at least kGqSackMin bytes: add the held-range report when there is one
+	// GQTOR_SACK_N=1 (2026-12-24; off: 20 paired links -0.3 %, 3 better / 3 worse / 14 identical): every range, not the first. A burst that loses two
+	// blocks leaves two or three held ranges; with the first alone the sender sent everything after the second gap
+	// again (clean 26 dB, SL11: 7 of 15 blocks decoded, "1 frame not resent"). The further ranges ride in the
+	// ack-only frame's unused data bytes: byte 12 = 0xA0 | count (an older station fills it with 0x20 and reads
+	// nothing there), then count x (start, end), 16 bits each as bytes 8-11; as many as the frame has room for.
+	static bool gq_sack_n() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_SACK_N"); return e && std::atoi(e) != 0; }(); return v; }
+	static constexpr int kGqSackMore = 15;       // further ranges at most (4 bits)
 	void gq_sack_put(std::vector<uint8_t> &p) const
 	{
 		if (int(p.size()) < kGqSackMin + 0) return;
-		uint32_t s, e; gq_sack(s, e);
-		if (s == e) return;
-		p[0] |= 0x80; p[8] = uint8_t(s >> 8); p[9] = uint8_t(s); p[10] = uint8_t(e >> 8); p[11] = uint8_t(e);
+		const int room = gq_sack_n() ? std::min(kGqSackMore, (int(p.size()) - 2 - 13) / 4) : 0;   // (the last 2 bytes are the frame check)
+		const auto v = gq_sacks(size_t(1 + std::max(0, room)));
+		if (v.empty()) return;
+		p[0] |= 0x80; p[8] = uint8_t(v[0].first >> 8); p[9] = uint8_t(v[0].first); p[10] = uint8_t(v[0].second >> 8); p[11] = uint8_t(v[0].second);
+		if (v.size() < 2) return;
+		p[12] = uint8_t(0xA0 | (v.size() - 1));
+		for (size_t i = 1; i < v.size(); i++) {
+			uint8_t *q = &p[13 + 4 * (i - 1)];
+			q[0] = uint8_t(v[i].first >> 8); q[1] = uint8_t(v[i].first); q[2] = uint8_t(v[i].second >> 8); q[3] = uint8_t(v[i].second);
+		}
 	}
 	static uint8_t gq_flags(bool estab, int kind, int len) { return uint8_t((estab ? 0x80 : 0) | ((kind & 3) << 5) | ((len >> 8) & 0x1f)); }
 	static constexpr int kWindowMax = 40;
@@ -1166,7 +1210,7 @@ public:
 				  if (p10 > 0) thr = std::min(3.0, std::max(1.5, 1.25 * p40 / p10));
 			  } }
 			gqtor_cs_thr_ = thr;
-			const int cv = gqtor_cs_contrast();
+			const int cv = gqtor_cs_contrast(med);
 			bool busy = cv != 0 ? cv > 0 : med > thr * gqtor_floor_;
 			gqtor_cs_med_ = med;
 			// A floor read while the receiver's AGC was pulled down (just after a strong burst) is too low once the

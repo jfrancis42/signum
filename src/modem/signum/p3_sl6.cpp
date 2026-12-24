@@ -142,6 +142,8 @@ Lv23Rx sl6_decode(const double *steps, const double *wt)
 		s = vit_old ? prev[size_t(i) * NS + size_t(s)] : vit::vit_prev(cd, s);
 	}
 	Lv23Rx r;
+	// (the agreement as at the other levels; SL6's was left at 1, so P3_AGREE_MIN never judged an SL6 decode and P3_VFB_AGREE had nothing to read)
+	{ double sa = 0; for (double v : soft) sa += std::fabs(v); r.agree = sa > 0 ? -pm[0] / sa : 0; }
 	r.ok = crc16_ccitt_reflected(info, kSl6Data + 1) == uint16_t(info[kSl6Data + 1] | info[kSl6Data + 2] << 8);
 	r.data.assign(info, info + kSl6Data);
 	r.status = info[kSl6Data];

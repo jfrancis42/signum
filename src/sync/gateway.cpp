@@ -803,7 +803,7 @@ void Gateway::tick()
 
 // ---------------------------------------------------------------- from this station, and the API
 
-std::string Gateway::mail_send(MailMsg m, int prio, std::vector<std::string> &ids)
+std::string Gateway::mail_send(MailMsg m, int prio, std::vector<std::string> &ids, int64_t ttl)
 {
 	if (!bundles) return "no call sign set";
 	auto norm = [](std::vector<std::string> &l, std::string &err) {
@@ -837,7 +837,7 @@ std::string Gateway::mail_send(MailMsg m, int prio, std::vector<std::string> &id
 		x.bcc.clear();
 		if (std::find(m.bcc.begin(), m.bcc.end(), c) != m.bcc.end()) x.bcc = {c};
 		std::string id;
-		const std::string e = bundles->submit(c, MAIL_TYPE, "", mail_encode(x), prio, "", id);
+		const std::string e = bundles->submit(c, MAIL_TYPE, "", mail_encode(x), prio, "", id, ttl);
 		if (e.empty()) ids.push_back(id);
 		else why += std::string(why.empty() ? "" : "; ") + c + ": " + e;
 	}
@@ -859,7 +859,7 @@ std::string Gateway::mail_send(MailMsg m, int prio, std::vector<std::string> &id
 			else why += std::string(why.empty() ? "" : "; ") + "the internet: " + e;
 		} else {
 			std::string id;
-			const std::string e = bundles->submit(dst, MAIL_TYPE, "", mail_encode(x), prio, "", id);
+			const std::string e = bundles->submit(dst, MAIL_TYPE, "", mail_encode(x), prio, "", id, ttl);
 			if (e.empty()) ids.push_back(id);
 			else why += std::string(why.empty() ? "" : "; ") + "the internet: " + e;
 		}

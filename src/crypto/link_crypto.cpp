@@ -34,6 +34,7 @@ void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, doubl
 			}
 			st_ = PLAIN; notify(); return;
 		}
+#ifdef SIGNUM_AIR_CRYPTO
 		prot_ = cfg_.on ? Agreement::ENCRYPT : cfg_.otp ? Agreement::OTP : Agreement::VERIFY;
 		if (cfg_.otp) otp_i_am_lower_ = otp::PadStore::i_am_lower(mycall ? mycall() : "", call_);
 		if (plevel < 2) { fail(std::string(cfg_.encrypting() ? "encryption" : "the modem-layer identity check") + " needs a P2 or P3 link (this link is P1, which cannot carry the capability record)", false); return; }
@@ -43,6 +44,9 @@ void LinkCrypto::link_up(const std::string &call, bool caller, int plevel, doubl
 		modem_si(my_body_);
 		say("link up with " + call + ": capability record sent (" + my_body_ + "); waiting for the other station's");
 		notify();
+#else
+		st_ = PLAIN; notify();                        // (never reached: no encryption, verify or OTP in this build)
+#endif
 	});
 }
 
@@ -121,6 +125,9 @@ std::string LinkCrypto::set_mode(const std::string &mode)
 {
 	const bool on = mode == "on", ver = mode == "verify", ot = mode == "otp";
 	if (on == cfg_.on && ver == cfg_.verify && ot == cfg_.otp) return "";
+#ifndef SIGNUM_AIR_CRYPTO
+	if (on || ver || ot) return "not built with encryption (./configure --enable-encryption)";
+#endif
 	if (st_ != IDLE) return "not while a link is up or being set up: end the link first";
 	if ((on || ver || ot) && modem_unsent && modem_unsent() > 0) return "the modem still holds data queued in clear for the next link: send it or restart first";
 	cfg_.on = on; cfg_.verify = ver; cfg_.otp = ot;
@@ -168,10 +175,13 @@ std::string LinkCrypto::status_json() const
 	j += ",\"tx_records\":" + std::to_string(tx_rec_) + ",\"rx_records\":" + std::to_string(rx_rec_) + ",\"tx_bytes\":" + std::to_string(tx_plain_) +
 	     ",\"tx_compressed\":" + std::to_string(tx_comp_) + ",\"tx_chars\":" + std::to_string(tx_chars_) + ",\"rx_bytes\":" + std::to_string(rx_plain_);
 	// OTP: the agreed pad and how much is left (the UIs show a remaining gauge; null when this is not an OTP link)
+#ifdef SIGNUM_AIR_CRYPTO
 	if (prot_ == Agreement::OTP && st_ != IDLE && st_ != PLAIN) {
 		j += ",\"otp\":{\"pad\":" + q(otp_pad_id_) + ",\"tx_remaining\":" + std::to_string(otp_ ? otp_->tx_remaining() : 0) +
 		     ",\"rx_remaining\":" + std::to_string(otp_ ? otp_->rx_remaining() : 0) + ",\"pad_bytes\":" + std::to_string(otp_ ? otp_->pad_total() : 0) + "}";
-	} else j += ",\"otp\":null";
+	} else
+#endif
+		j += ",\"otp\":null";
 	j += "}";
 	return j;
 }
@@ -184,6 +194,8 @@ std::string LinkCrypto::status_line() const
 	case WAIT_CAPS: return "link with " + call_ + ": waiting for its capability record";
 	case HANDSHAKE: return "link with " + call_ + (prot_ == Agreement::OTP ? ": agreeing a one-time pad" : ": handshake (" + pattern_ + ")");
 	case SECURE:
+		if (prot_ == Agreement::COMPRESS) return "link with " + call_ + ": " + agreement_.summary;
+#ifdef SIGNUM_AIR_CRYPTO
 		if (prot_ == Agreement::OTP)
 			return "link with " + call_ + ": OTP ENCRYPTED (one-time pad " + otp_pad_id_ + ", compression " + agreement_.comp + "), " +
 			       (otp_ ? std::to_string(otp_->tx_remaining()) + " pad bytes left to send, " + std::to_string(otp_->rx_remaining()) + " to receive" : "pad closed");
@@ -191,20 +203,27 @@ std::string LinkCrypto::status_line() const
 			return "link with " + call_ + ": IDENTITY VERIFIED, DATA IN CLEAR (" + mode_text_ + ", " + pattern_ + (agreement_.sign ? ", every record signed" : ", checked at link start only") + "), SAS " + sas_ + ", peer key " + (peer_fp_.empty() ? "-" : peer_fp_) +
 			       (peer_fp_.empty() ? " (" + peer_trust_ + ")" : peer_verified_ ? " (verified)" : " (NOT VERIFIED)");
 		return "link with " + call_ + ": ENCRYPTED (" + mode_text_ + ", " + pattern_ + "), SAS " + sas_ + ", peer key " + (peer_fp_.empty() ? "-" : peer_fp_) + (peer_fp_.empty() ? "" : peer_verified_ ? " (verified)" : " (NOT VERIFIED)");
+#endif
+		return "link with " + call_;
 	default: return "link with " + call_ + ": FAILED: " + reason_;
 	}
 }
 
+#ifdef SIGNUM_AIR_CRYPTO
 std::string LinkCrypto::own_key_text() const
 {
 	return "the other station presents this station's own key (" + fingerprint(ks_.me().pub) + "): the two stations share one key pair, probably because they use the same key"
 	       " directory. Give each Signum its own --key-dir and its own key pair (CRYPTO KEYGEN FORCE in the copy), then exchange the public keys again";
 }
+#endif
 
 void LinkCrypto::reset_session()
 {
 	worker_stop();
-	hs_.reset(); zs_.reset(); reader_.reset(); otp_.reset();
+#ifdef SIGNUM_AIR_CRYPTO
+	hs_.reset(); otp_.reset();
+#endif
+	zs_.reset(); reader_.reset();
 	otp_pad_id_.clear(); otp_unused_.clear(); otp_try_ = 0; otp_i_am_lower_ = false;
 	peer_caps_ = Caps(); my_caps_ = Caps(); my_body_.clear(); peer_body_.clear(); agreement_ = Agreement();
 	pattern_.clear(); mode_text_.clear(); sas_.clear(); peer_fp_.clear(); peer_key_note_.clear(); psk_name_.clear(); peer_verified_ = false; reason_.clear(); have_peer_pub_ = false; peer_pub_ = Key32{};
@@ -216,12 +235,16 @@ void LinkCrypto::reset_session()
 Caps LinkCrypto::make_caps() const
 {
 	Caps c;
-	c.product = "Signum"; c.version = version; c.has_static = ks_.has_key();
+	c.product = "Signum"; c.version = version;
+#ifdef SIGNUM_AIR_CRYPTO
+	c.has_static = ks_.has_key();
 	if (cfg_.on) { c.enc = {1}; c.pq = cfg_.pq; }
 	else if (cfg_.otp) c.otp = {1};
 	else if (cfg_.verify) { c.ver = {1}; c.sign = cfg_.sign; }
 	// else: no crypto intent (COMPRESS-only) — advertise just the product and the compression method below
 	if (!cfg_.otp) if (const Key32 *p = ks_.psk(call_)) c.psk_id = psk_id(*p);   // OTP does not use Noise keys/PSK
+#endif
+	// (a build without encryption: no key material at all, as an encryption build's record when it has no keys)
 	if ((cfg_.encrypting() || prot_ == Agreement::COMPRESS) && cfg_.compress && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS"))
 		c.comp = {prot_ == Agreement::COMPRESS ? "zen2" : "zen1"};   // zen2: plaintext, plain until 'FZ' (2.10.0); 2.9.0's zen1 held the text from the start   // tests: the records uncompressed (the measurement without it)
 	if (gqtor_ids) c.gqtor = gqtor_ids();   // GQTor now carries the system sequences these records ride on (2026-12-05)
@@ -294,7 +317,9 @@ void LinkCrypto::segment(const std::string &s, std::string &out)
 		if (prot_ == Agreement::COMPRESS && !rx_framed_) { out += s; break; }   // the other station's text before its 'FZ': plain
 		for (size_t i = 0; i < s.size(); i++) {
 			if (st_ != HANDSHAKE && st_ != SECURE) break;
+#ifdef SIGNUM_AIR_CRYPTO
 			if (rx_clear_) { clear_in(s.substr(i), out); break; }   // verify: after the other station's 'C', its data in clear
+#endif
 			const auto r = reader_->feed(s[i], kMaxFrame);
 			if (r == FrameReader::BAD) { fail("a damaged frame from the other station (not in the air code, or too long)", true); break; }
 			if (r == FrameReader::FRAME) frame_in(reader_->type(), reader_->body(), out);
@@ -314,7 +339,9 @@ void LinkCrypto::record_in(const std::string &body, double t)
 		}
 		return;
 	}
+#ifdef SIGNUM_AIR_CRYPTO
 	if (st_ == SECURE && prot_ == Agreement::VERIFY && (body.compare(0, 2, "FT") == 0 || body.compare(0, 2, "FR") == 0)) { clear_si(body); return; }
+#endif
 	if (body.compare(0, 2, "FZ") == 0 && prot_ == Agreement::COMPRESS) {
 		// plaintext compression: the other station's text is compressed records from this point of the stream on
 		if (prot_ != Agreement::COMPRESS || st_ != SECURE) { fail("the other station started compressing, but no compression was agreed here", false); return; }
@@ -364,8 +391,13 @@ void LinkCrypto::record_in(const std::string &body, double t)
 		say("compression up with " + call_ + ": " + agreement_.summary + "; our text is compressed from here");
 		notify(); pump(); return;
 	}
+#ifdef SIGNUM_AIR_CRYPTO
 	if (agreement_.prot == Agreement::OTP) { otp_start(t); return; }
 	start_handshake(t);
+#else
+	(void)t;
+	fail("the records agree on a protection this build does not have (built without encryption)", false);   // (never: no intent here)
+#endif
 }
 
 std::string LinkCrypto::feature_line() const
@@ -383,6 +415,7 @@ std::string LinkCrypto::feature_line() const
 	return s;
 }
 
+#ifdef SIGNUM_AIR_CRYPTO
 void LinkCrypto::start_handshake(double t)
 {
 	st_ = HANDSHAKE; t0_ = t;
@@ -424,29 +457,37 @@ void LinkCrypto::start_handshake(double t)
 	say("handshake " + protocol_name(p, agreement_.pq) + ": message 1 sent" + (known ? " (the callee's key is known: " + std::string(known->verified ? "verified" : "unverified") + ")" : " (first contact: keys exchanged in the handshake)"));
 	notify();
 }
+#endif
 
 void LinkCrypto::frame_in(uint8_t type, const Bytes &body, std::string &out)
 {
 	if (type == 'E') {
 		std::string r;
 		for (uint8_t c : body) r += (c >= 0x20 && c < 0x7F) ? char(c) : '?';
+#ifdef SIGNUM_AIR_CRYPTO
 		if (st_ == HANDSHAKE && caller_ && (pat_ == Pattern::IK || pat_ == Pattern::IKpsk2) && !hs_->done()) {
 			xx_next_.insert(upper(call_));
 			fail("the other station ended encryption: " + r + ". If its key changed, call it again: Signum then asks for its key (XX) and, if it differs from the stored one, offers to replace it", false);
 			return;
 		}
+#endif
 		fail("the other station ended encryption: " + r, false);
 		return;
 	}
+#ifdef SIGNUM_AIR_CRYPTO
 	if (type == 'H') { handshake_in(body); return; }
 	if (type == 'C' && prot_ == Agreement::VERIFY) { clear_frame_in(body); return; }
 	if (type == 'D' && prot_ == Agreement::ENCRYPT) { record_data(body, out); return; }
+#endif
 	if (type == 'D' && prot_ == Agreement::COMPRESS) { record_data_plain(body, out); return; }
+#ifdef SIGNUM_AIR_CRYPTO
 	if (prot_ == Agreement::OTP && (type == 'P' || type == 'A' || type == 'R')) { otp_frame_in(type, body); return; }
 	if (type == 'D' && prot_ == Agreement::OTP) { record_data_otp(body, out); return; }
+#endif
 	fail("an unknown frame type from the other station", true);
 }
 
+#ifdef SIGNUM_AIR_CRYPTO
 void LinkCrypto::handshake_in(const Bytes &body)
 {
 	if (st_ != HANDSHAKE) { fail("a handshake message after the handshake", true); return; }
@@ -563,6 +604,7 @@ void LinkCrypto::record_data(const Bytes &body, std::string &out)
 	rx_rec_++; rx_plain_ += d.size();
 	out += d;
 }
+#endif
 
 // Plaintext COMPRESS record: the 'D' frame body IS [flag][data] — no decryption. Mirrors record_data's
 // flag/decompress/reset_d handling so the zstd stream stays in sync with the sender's make_record.
@@ -579,6 +621,7 @@ void LinkCrypto::record_data_plain(const Bytes &body, std::string &out)
 
 // ---- OTP (one-time pad) ----
 
+#ifdef SIGNUM_AIR_CRYPTO
 std::unique_ptr<otp::PadStore> LinkCrypto::otp_store()
 {
 	return std::unique_ptr<otp::PadStore>(new otp::PadStore(otp::pads_root(cfg_.pad_dir), KeyStore::base_call(call_)));
@@ -699,6 +742,7 @@ void LinkCrypto::record_data_otp(const Bytes &body, std::string &out)
 	rx_rec_++; rx_plain_ += r.plain.size();
 	out += r.plain;
 }
+#endif
 
 void LinkCrypto::turns(double t)
 {
@@ -718,7 +762,9 @@ void LinkCrypto::turns(double t)
 
 void LinkCrypto::pump()
 {
+#ifdef SIGNUM_AIR_CRYPTO
 	if (prot_ == Agreement::VERIFY) { pump_signed(); return; }
+#endif
 	{   // finished frames to the modem, in order
 		std::deque<Done> d;
 		{ std::lock_guard<std::mutex> l(wm_); d.swap(done_); }
@@ -768,6 +814,7 @@ auto LinkCrypto::make_record(const std::string &in) -> Done
 {
 	Done d;
 	try {
+#ifdef SIGNUM_AIR_CRYPTO
 		if (prot_ == Agreement::OTP) {
 			const auto e = otp_->encrypt(in);              // the worker alone touches otp_'s tx cursor and the compressor
 			if (e.exhausted) { d.exhausted = true; return d; }
@@ -776,6 +823,7 @@ auto LinkCrypto::make_record(const std::string &in) -> Done
 			d.chars = frame_chars(code_, 'D', e.body);
 			return d;
 		}
+#endif
 		if (prot_ == Agreement::COMPRESS) {                // plaintext compression: compress + flag, NO encryption
 			Bytes p(1, 0), cc;
 			if (!zs_->comp(in, cc)) { d.err = "the compressor failed"; return d; }
@@ -786,6 +834,7 @@ auto LinkCrypto::make_record(const std::string &in) -> Done
 			d.chars = frame_chars(code_, 'D', p);          // the 'D' frame body IS [flag][data] — no cipher
 			return d;
 		}
+#ifdef SIGNUM_AIR_CRYPTO
 		Bytes pt(1, 0), c;
 		if (agreement_.comp == "zen1") {
 			if (!zs_->comp(in, c)) { d.err = "the compressor failed"; return d; }
@@ -799,6 +848,9 @@ auto LinkCrypto::make_record(const std::string &in) -> Done
 		wipe(pt.data(), pt.size());
 		if (++tx_n_ % rekey_every_ == 0 && (test_fail_ == "rekey" || !hs_->tx().rekey())) { d.err = "rekeying failed"; return d; }
 		d.chars = frame_chars(code_, 'D', ct);
+#else
+		d.err = "no compression agreed on this link";
+#endif
 	} catch (const std::exception &) { d.err = "out of memory in the encryption layer"; }
 	return d;
 }
@@ -838,6 +890,7 @@ void LinkCrypto::scan_keys(const std::string &text)
 	scan_buf_.clear();
 }
 
+#ifdef SIGNUM_AIR_CRYPTO
 void LinkCrypto::clear_frame_in(const Bytes &body)
 {
 	if (st_ != SECURE || rx_clear_) { fail(st_ != SECURE ? "the other station switched to clear text before the handshake completed" : "a second switch to clear text", true); return; }
@@ -890,5 +943,6 @@ void LinkCrypto::pump_signed()
 		tx_rec_++; tx_plain_ += n; tx_chars_ += n + si.size() + 3;
 	}
 }
+#endif
 
 }  // namespace signum::crypto

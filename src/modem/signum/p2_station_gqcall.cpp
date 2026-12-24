@@ -207,18 +207,24 @@ void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int adv
 		infos.push_back(gq_to_bits(by, k));
 	}
 	if (infos.empty() && nbytes < 24) return;
-	std::vector<uint8_t> p(size_t(nbytes), 0);
-	p[0] = 'G'; p[1] = 'Q'; p[2] = answer ? 'A' : 'C'; p[3] = kGqCallVer; p[4] = uint8_t(advice);
-	const std::vector<int> ids = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
-	size_t i = 5;
-	const size_t nid = std::min(ids.size(), size_t(16));
-	p[i++] = uint8_t(nid);
-	for (size_t j = 0; j < nid; j++) p[i++] = uint8_t(ids[j]);
-	auto put = [&](const std::string &s) { for (char c : s.substr(0, 12)) if (i < size_t(nbytes - 3)) p[i++] = uint8_t(c); if (i < size_t(nbytes - 2)) p[i++] = 0; };
-	put(cfg_.mycall); put(to);
-	const uint16_t crc = uint16_t(crc16_ccitt_reflected(p.data(), size_t(nbytes - 2)) ^ kGqCallCrcXor);
-	p[size_t(nbytes - 2)] = uint8_t(crc >> 8); p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
-	if (infos.empty()) infos.push_back(gq_bytes_to_bits(p, k));
+	// The full-format frame, only when it is the one sent. It was also built, and thrown away, after a compact frame:
+	// into a vector of the compact frame's 16 bytes, where the rung list below ran to byte 21, six bytes past its end,
+	// on every M-FSK CALL and ANSWER (found with a bounds-checked build, 2026-12-24; inside the allocator's rounding on
+	// 64-bit glibc, so it never showed, past it on a 32-bit one).
+	if (infos.empty()) {
+		std::vector<uint8_t> p(size_t(nbytes), 0);
+		p[0] = 'G'; p[1] = 'Q'; p[2] = answer ? 'A' : 'C'; p[3] = kGqCallVer; p[4] = uint8_t(advice);
+		const std::vector<int> ids = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
+		size_t i = 5;
+		const size_t nid = std::min(ids.size(), size_t(16));   // (nbytes >= 24: bytes 5..21 fit)
+		p[i++] = uint8_t(nid);
+		for (size_t j = 0; j < nid; j++) p[i++] = uint8_t(ids[j]);
+		auto put = [&](const std::string &s) { for (char c : s.substr(0, 12)) if (i < size_t(nbytes - 3)) p[i++] = uint8_t(c); if (i < size_t(nbytes - 2)) p[i++] = 0; };
+		put(cfg_.mycall); put(to);
+		const uint16_t crc = uint16_t(crc16_ccitt_reflected(p.data(), size_t(nbytes - 2)) ^ kGqCallCrcXor);
+		p[size_t(nbytes - 2)] = uint8_t(crc >> 8); p[size_t(nbytes - 1)] = uint8_t(crc & 0xff);
+		infos.push_back(gq_bytes_to_bits(p, k));
+	}
 	TxBurst tb; tb.start = n_ + samples(0.05);
 	const int64_t len = gqtor_make_burst(tb, rung, std::move(infos));
 	if (len <= 0) return;

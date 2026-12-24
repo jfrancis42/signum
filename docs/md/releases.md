@@ -5,6 +5,28 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased (since 3.0.0-pre1)
 
+### Added
+- **Per-file expiry** ([Bundles: Expiry](bundles.md#expiry)): say when a file or message stops being worth sending.
+  `expire=` (a duration such as `23h` or `1d12h`, a UTC date/time such as `2026-12-31T18:00Z`, or `never`) and
+  `renew=` (replaced every N: each copy expires after N less a day, and the next one, whatever its name, supersedes
+  it) on `.signum-priority` pattern lines (`to/@ALL-CLUB/bulletin-* = 5 renew=7d`), `expire =` / `renew =` in
+  `.signum-dest`, an **Expires** field in the Messages tab (by priority, after…, at…, never), and `expire` in the API
+  (`bundle_send`, `msg_send`, `msg_preview`; `bundle_send`'s `ttl` takes -1 for never). Stamped into the bundle at
+  the source: relays need no rules. `never` keeps a bundle until it is delivered or cancelled. A date already past
+  is refused, with the reason in the status file or the Messages tab.
+- **Too late to matter: dropped early.** When the router expects a bundle to arrive after it expires, it is not sent
+  (no airtime) and the sender is told "would arrive too late", at the source or by a receipt (status `late`) from the
+  station further on that dropped it; the Messages tab warns before sending. `"late_drop": false` in the bundle
+  `config.json` turns it off.
+- **Expiry and age shown**: each status file names a bundle's expiry; the Sync tab's Messages and outbox list and
+  a sent message show its age and when it expires (or never).
+- **`prune = 30d`** in a folder's `.signum-sync` ([Sync: Pruning old files](sync.md#pruning-old-files)): a plain shared
+  folder's files older than that are deleted at both ends (every 10 minutes and before each sync), each deletion
+  listed in `.signum-prune.signum-status` and told in the Sync tab's log.
+- **Format:** `never` is format 2's largest lifetime value (2^40 s, 6 bytes); a 3.0.0-pre1 station reads it as
+  34,800 years, and pre1's bundles are read as before. No other change on the air.
+- The bulletin example's outbox mode now gives its bulletins `--expire` too (the `.signum-priority` line it adds).
+
 ### Fixed
 - **GQTor behind a radio's AGC under static with powerline lines lost a third to a half of its throughput**
   (simulator). The steady-line canceller learned nothing (its "quiet audio" test was on power, which an AGC
@@ -15,6 +37,22 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   radio's AGC".
 - **Crash at link-up:** the PACTOR-2 monitor could read audio from before the start of its buffer in a link's
   first seconds (station died in 3 of about 130 simulated links); it now reads silence there.
+- **GQTor: a burst's transmit level followed its single highest sample again** (since the chirp was raised to the
+  frame's peak on 2026-12-07). The fast rungs (SL10 to SL14) sent 1.1 to 1.5 dB less average power than they could
+  at the same peak, and up to 3 dB less in an unlucky burst; SL5 and SL6 0.9 dB and up to 3.9 dB. A link at a rung
+  the average level holds lost most of the blocks of its weak bursts. Fixed (`GQTOR_TXLVL`, on; transmit side only,
+  the peak and the chirp's level unchanged). Simulator: 85 paired 150 s links +11.0 % (31 better / 18 worse / 36 identical): clean 23 to 29 dB +21 to +43 %, clean 8 dB +56 %, the fading channels unchanged; noisy urban 18 dB -6.0 % over 20 pairs, not significant, and identical with the rung pinned.
+- **GQTor selective repeat was off for most one-way transfers.** A receiver whose
+  own rung is SL12 to SL14, or slower than the sender's, answered with the short ACK, which has no room for the
+  report: one lost block threw away every block after it. Such a reply is now the full frame (`GQTOR_SACK_FULL`,
+  on). (`GQTOR_SACK_N=1` lists every range held, not the first alone: measured neutral, off.)
+- **GQTor: the caller keyed over the callee's first burst after every direct call.** Carrier sense by band contrast
+  took its quiet level from the lowest tenth of its history; after the 5 s M-FSK ANSWER that tenth was the callee's
+  OFDM burst itself, which then read as noise. The first data went out about 10 s late on every direct-call link
+  (`GQTOR_CS_LO`, on: the quiet level from the quiet chunks). And queued text is no longer keyed while a look at the
+  peer's burst is in flight (`GQTOR_KICK_DEC`, on). Simulator numbers under Changed.
+- **GQTor: a 6-byte write past a buffer in every M-FSK CALL and ANSWER** (the unused full-format frame was built
+  into the compact frame's 16 bytes), found with a bounds-checked build; no effect seen on 64-bit Linux.
 - **GQTor M-FSK floor: a fade inside the sender's burst made the receiver reply on top of it.** An empty block
   slot looked like the end of the burst; the receiver now waits out the whole burst (`GQTOR_MF_FADE_HOLD`, on).
   Simulator: collisions 18 → 0 over 26 paired links; NVIS -6 dB 338 → 441 characters a minute.
@@ -32,16 +70,29 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **GQTor: about a third less CPU on blocks that fail** (`GQTOR_CE2_SKIP`, on): with the fitted channel estimate
   the old interpolation retry is tried only under static or fast flutter. Same blocks decoded; 53 of 54 simulated
   links identical.
+- **Signum's compression between two Signums is in every build**, the release packages (`signum`,
+  `signum-modem`) included: before, only a build made with `./configure --enable-encryption` had it, so the
+  packages sent PACTOR's compression only. A plain P2/P3 link between two Signums now compresses its text
+  (zstd with an English dictionary, `--plaintext-compression`, default on; the settings key, `CRYPTO STATUS`,
+  `CRYPTO PLAINCOMPRESS ON|OFF`, the GUI's Compression card, the API's station setting `compress_plain`), and any other
+  station still gets plain text. The wire format is unchanged: a build without encryption, an encryption build
+  and 3.0.0-pre1 compress between them. A build without encryption still has no encryption code at all.
+  **zstd (libzstd, 1.4 or later) is now needed by every build** (`libzstd-dev`, Fedora `libzstd-devel`, Arch
+  `zstd`; the packages depend on `libzstd1`).
 - **Measured receiver gains turned on by default** (owner, 2026-12-24; each switch `=0` for the old behaviour):
   - GQTor channel estimate fitted to the block (`GQTOR_CE2=1`): +0.7 to 1.3 dB a block on CCIR moderate/poor
     fading, never worse; simulated links +3 to 6 % on everyday channels, polar flutter +28 to 34 %. Its S/N report
     under flutter (`GQTOR_CE2_SNR`): flutter 12 dB +10.7 %.
-  - GQTor decision-aided channel estimation on a failed block (`GQTOR_TCE=2`): +0.2 to 0.5 dB a block; left out
-    while the CPU health is not OK.
+  - (GQTor decision-aided channel estimation on a failed block, `GQTOR_TCE=2`, was turned on with these and then
+    off again the same day: +0.2 to 0.5 dB a block, but no gain on links, and the time it spends on windows that
+    hold no block delayed a QRT's acknowledgement past the sender's wait on a clean channel, so the QRT went twice.)
   - PACTOR-3 Viterbi-fed second detection (`P3_VFB=2`): +2.5 % over 32 paired links; receive side only.
+    It runs only where the packet's header is there (`P3_VFB_HDR`, 0.4): without that gate it doubled the chance
+    frame-check passes on noise alone (counted with the check cut to 8 bits, 6,000 noise windows: 195 → 417; with
+    the gate 195).
   - GQTor burst length: a burst with 75 % of its frames through still counts as clean (`GQTOR_BURST_TOL=0.25`):
     +2 to 3 % with the radio model, neutral elsewhere.
-- **PACTOR-2 and PACTOR-3 receivers blank static crashes by default** (`P3_BLANK`, `P3_CS_BLANK`, `P2_BLANK`
+- **P2 and P3 receivers blank static crashes by default** (`P3_BLANK`, `P3_CS_BLANK`, `P2_BLANK`
   = `soft`). Before, the PACTOR-3 data packets were cleaned only when asked for, and the control signals and every
   PACTOR-2 look never. Simulator, 55 paired PACTOR-3 links: NVIS static at 12 dB went from 45 to 2,546 characters a
   minute, noisy urban 12 dB from 977 to 2,994; channels without static identical. Receive side only; about 15 % more

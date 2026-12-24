@@ -132,6 +132,8 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"state-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"pad-dir", StartOpt::PATH, 0, 0, nullptr},
+#else
+	    {"plaintext-compression", StartOpt::CHOICE, 0, 0, "on|off"},   // Signum's compression on plain links: in every build
 #endif
 	};
 	return t;

@@ -160,11 +160,13 @@ public:
 	// Set "precision" (none/grid4/grid6/ll2/ll3/ll4/ll5) or "fixed" (LAT,LON or a locator; "" clears): "" or why not.
 	virtual std::string position_set(const std::string & /*key*/, const std::string & /*value*/) { return "not available"; }
 
-	// ---- encryption (src/crypto/, docs/md/encryption.md); absent unless built with encryption -------------
+	// ---- the on-air layer (src/crypto/, docs/md/encryption.md): Signum's plaintext compression in every build,
+	// encryption only when built with it ---------------------------------------------------------------------
 	// false: built without ./configure --enable-encryption (SIGNUM_NO_CRYPTO): no encryption code, options or
-	// commands; the front ends hide every encryption control (the WebSocket hello's "crypto": false).
+	// commands; the front ends hide every encryption control (the WebSocket hello's "crypto": false). The status
+	// and requests below still carry the plaintext compression (compress_plain).
 	virtual bool crypto_built() const { return false; }
-	// The whole state as JSON (src/web/README.md "crypto"); "" when not built.
+	// The whole state as JSON (src/web/README.md "crypto"); "" when the core has no such layer.
 	virtual std::string crypto_status() const { return ""; }
 	// One {"type":"crypto","op":...} request (its JSON text): the reply's fields ("ok", "text", ...).
 	virtual std::string crypto_request(const std::string &) { return "\"ok\":false,\"text\":\"not built with encryption\""; }

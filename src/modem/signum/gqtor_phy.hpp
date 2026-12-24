@@ -721,7 +721,7 @@ struct Phy {
 		{ std::vector<std::vector<cd>> zp; for (int pp : ppos) zp.push_back(z[size_t(pp)]); delay_arc(zp, tc, T, dfac, tmin, tmarg); }
 		tc *= 1e-3; const double Ts = T * 1e-3;
 		// frequency correlation r(dk) = exp(-j 2 pi dk df tc) sinc(dk df T)
-		auto rf = [&](int dk) { const double x = 100.0 * dk * Ts; const double sn = std::fabs(x) < 1e-9 ? 1.0 : std::sin(M_PI * x) / (M_PI * x); return std::polar(sn, -2 * M_PI * 100.0 * dk * tc); };
+		auto rf = [&](int dk) { const double x = 100.0 * dk * Ts; const double sn = std::fabs(x) < 1e-9 ? 1.0 : std::sin(M_PI * x) / (M_PI * x); return sn * std::polar(1.0, -2 * M_PI * 100.0 * dk * tc); };   // (not polar(sn, ..): sn goes negative past the sinc's first null, which polar() does not allow; the same value)
 		// pilot power, initial noise: the pilots' residual around their block average (an upper bound under fading)
 		double pz = 0; for (int pp : ppos) for (int k = 0; k < nc; k++) pz += std::norm(z[size_t(pp)][size_t(k)]);
 		pz /= double(npl * nc);
@@ -1848,7 +1848,7 @@ struct Phy {
 		// decisions read as noise, which the fit measures). Only up to GQTOR_TCE_MAXB bits a symbol (default 8 = every rung; an inner
 		// QAM point divides the noise by a small |x|^2, yet 64- and 256-QAM gained too: SL14 white noise 30 dB PEP 109 of 200 against 98).
 		{
-			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 2; }();
+			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 0; }();
 			static const int tce_maxb = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_MAXB"); return e ? std::atoi(e) : 8; }();
 			// GQTOR_TCE_GATE=g (default 0.4; 1 = every failed block): only a block whose failed decode came near, its
 			// codewords' mean share of failed checks at most g (a window that holds no such block reads ~0.5).

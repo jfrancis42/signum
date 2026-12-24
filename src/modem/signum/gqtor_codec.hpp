@@ -213,7 +213,7 @@ public:
 		if (is_fsk(*m)) return fsk_phy(*m).encode(c, info);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP); phy_.cp = cp_of(pilotP);
 		phy_.clip_db = clip_db(*m);
-		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits), info, kcw(*m));
+		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits, ::gqtor::Phy::Qam::nuc_set(m->bits, m->rate)), info, kcw(*m));
 	}
 
 	// Crest-factor reduction per rung (Phy::clip_rows), measured 2026-12-05 as the noise a 90 % decode tolerates
@@ -233,6 +233,15 @@ public:
 		// noise is small against the channel's and the higher mean power wins (corpus replay 2026-12-20: ACKs clipped
 		// at 4.5 lost blocks on every channel, 0 better / 12 worse bursts over two corpora).
 		static const double clo = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIP_LO"); return e ? std::atof(e) : 0.0; }();
+		// GQTOR_XRUNGS: each X rung's own clip level (GQTOR_XCLIP="c1,c2,c3" dB for calibration runs; both ends)
+		if (is_xrung(m.id)) {
+			static double xc[3] = {5.0, 6.0, 6.0};
+			static const bool init = [] { const char *e = SIGNUM_KNOB("GQTOR_XCLIP"); const char *p = e;
+				for (int j = 0; j < 3 && p; j++) { xc[j] = std::atof(p); p = std::strchr(p, ','); if (p) p++; }
+				return true; }();
+			(void)init;
+			return xc[m.id - kX1];
+		}
 		return m.bits <= 2 ? (clo > 0 && m.id != kAckId ? clo : 3.5) : m.bits <= 4 ? (c16 > 0 && m.rate <= 0.5 ? c16 : 6.0) : 8.0;
 	}
 
@@ -292,7 +301,7 @@ public:
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP); phy_.cp = cp_of(pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
 		std::vector<double> llr; int used = -1;
-		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits), std::move(y), true, 0, kcw(*m), chase, want_llr ? &llr : nullptr, &used, gw, xr);
+		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits, ::gqtor::Phy::Qam::nuc_set(m->bits, m->rate)), std::move(y), true, 0, kcw(*m), chase, want_llr ? &llr : nullptr, &used, gw, xr);
 		if (::gqtor::LdpcStats::on()) ::gqtor::LdpcStats::get().add("codec.decode id " + std::to_string(id) + (o.ok ? " ok" : " fail"));
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used, {}, 0.0, {}};
 	}

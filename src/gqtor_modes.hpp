@@ -104,6 +104,21 @@ inline const ModeDef *fsk_short_mode(int id)
 // hour for an email; MF1/MF2 are enabled by hand for emergency traffic. Both ends' ranges intersect (agree).
 constexpr int kGqMinDefault = 3, kGqMinNone = 6;
 
+// GQTOR_XRUNGS=<mask> (fable3, 2026-12-23; both ends; 0 = off, the default): rungs in the holes of the ladder, each
+// from a code the ladder already has. The advice table is a staircase (need, dB below the transmit peak): SL7 6.0,
+// SL8 13.0, SL9 17.5, SL10 23.5, so a channel in the upper part of a hole runs 2-3.5 dB below what it could carry.
+//   1 = X1 (id 32): rectangular 8-QAM (4 levels on I, 2 on Q: Phy::Qam with 3 bits) rate 1/2, between SL7 and SL8,
+//       1.5 bit a symbol with the rate-1/2 code's redundancy (SL7b, QPSK 3/4, is for steady channels only)
+//   2 = X2 (id 33): 16-QAM rate 2/3 (SL10's code), between SL8 and SL9
+//   4 = X3 (id 34): 16-QAM rate 0.85 (SL12's code), between SL9 and SL10
+// An X rung shares the SL number of the rung below it (as SL7b does), so no rung is renumbered. Ids 32-34 are theirs
+// for good (append-only). A compact CALL's ladder mask has no bit for them: a peer that offers the rung below is
+// taken to have them too when this switch is set (alpha, test only: BOTH ends must set the same mask).
+constexpr int kX1 = 32, kX2 = 33, kX3 = 34;
+inline int xrungs_mask() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_XRUNGS"); return e ? std::atoi(e) : 0; }(); return v; }
+inline bool is_xrung(int id) { return id >= kX1 && id <= kX3; }
+inline int xrung_base(int id) { return id == kX1 ? 5 : id == kX2 ? 6 : id == kX3 ? 7 : 0; }   // the rung below it (SL7, SL8, SL9)
+
 // The registry (append-only). Matches the ladder in wip docs' gqtor-phy-design §2.
 inline const std::vector<ModeDef> &registry()
 {
@@ -127,9 +142,12 @@ inline const std::vector<ModeDef> &registry()
 		{3, 22, 100, 1, 1.0 / 4, "general", "SL5", 2},
 		{4, 22, 100, 1, 1.0 / 2, "general", "SL6", 2},
 		{5, 22, 100, 2, 1.0 / 2, "general", "SL7", 2},
+		{kX1, 22, 100, 3, 1.0 / 2, "general", "SL7c 8-QAM 1/2", 2},      // GQTOR_XRUNGS bit 0 (taken out below when off)
 		{15, 22, 100, 2, 3.0 / 4, "general", "SL7b QPSK 3/4", 2},
 		{6, 22, 100, 4, 1.0 / 2, "general", "SL8 ~P3", 2},
+		{kX2, 22, 100, 4, 2.0 / 3, "fast", "SL8b 16-QAM 2/3", 2},        // bit 1
 		{7, 22, 100, 4, 3.0 / 4, "fast", "SL9 ~P4", 2},
+		{kX3, 22, 100, 4, 0.85, "fast", "SL9b 16-QAM 0.85", 2},          // bit 2
 		{8, 22, 100, 6, 2.0 / 3, "fast", "SL10", 3},
 		{9, 20, 100, 6, 0.83, "fast", "SL11", 3},
 		{10, 22, 100, 6, 0.85, "fast", "SL12", 4},
@@ -141,7 +159,7 @@ inline const std::vector<ModeDef> &registry()
 		{13, 22, 100, 8, 3.0 / 4, "fast", "SL13 256-QAM", 4},
 		{14, 22, 100, 8, 0.85, "fast", "SL14 256-QAM top", 4},
 	};
-	v.insert(v.end(), ofdm.begin(), ofdm.end());
+	for (const auto &m : ofdm) if (!is_xrung(m.id) || (xrungs_mask() & (1 << (m.id - kX1)))) v.push_back(m);
 	return v;
 	}();
 	return r;
@@ -200,7 +218,7 @@ inline int sl_number(size_t i)
 	const auto &r = registry();
 	if (i < r.size() && mf_number(r[i].id)) return mf_number(r[i].id);   // a floor rung: its MF number
 	int sl = 0;
-	for (size_t j = 0; j <= i && j < r.size(); j++) if (j == 0 || !steady_only(r[j].id)) sl++;
+	for (size_t j = 0; j <= i && j < r.size(); j++) if (j == 0 || !(steady_only(r[j].id) || is_xrung(r[j].id))) sl++;
 	return mfsk_on() ? sl - (kMfRungs - 4) : sl + 4;   // the OFDM rungs keep their SL numbers (SL5 is SL5 above MF1-MF5)
 }
 // min_mf (GQMin): the slowest M-FSK rung advertised (MF min_mf; 6 = none). Like max_sl, applied to what we advertise.
@@ -391,7 +409,16 @@ inline const RungSnr *rung_snr(int id)
 	id = fsk_rung_of(id);                               // a rung's ack/call frame reads its channel like the rung (same tones)
 	if (mf_number(id)) return tfn && !fsk_need_old() ? &tfn[mf_number(id) - 1] : &tf[mf_number(id) - 1];
 	const int ri = rung_index(id);
+	if (is_xrung(id)) {   // GQTOR_XRUNGS: their own needs (GQTOR_XNEED="n1,o1,n2,o2,n3,o3" for calibration runs)
+		static RungSnr x[3] = { {9.6, 3.5}, {15.9, 5.6}, {20.6, 6.1} };
+		static const bool init = [] { const char *e = SIGNUM_KNOB("GQTOR_XNEED"); const char *p = e;
+			for (int j = 0; j < 6 && p; j++) { (j & 1 ? x[j / 2].offset_db : x[j / 2].need_db) = std::atof(p); p = std::strchr(p, ','); if (p) p++; }
+			return true; }();
+		(void)init;
+		return ri >= 0 ? &x[id - kX1] : nullptr;
+	}
 	int i = ri;
+	for (int j = 0; j < ri; j++) if (is_xrung(registry()[size_t(j)].id)) i--;   // the tables below know nothing of the X rungs
 	if (mfsk_on() && i >= kMfRungs) i -= kMfRungs - 4;  // the tables below keep the four slots of SL1-SL4
 	if (i < 0 || i >= int(sizeof t / sizeof t[0])) return nullptr;
 	const bool clipped = i < int(sizeof tc / sizeof tc[0]) && registry()[size_t(ri)].carriers >= 8 && registry()[size_t(ri)].bits <= clip_top_bits();

@@ -3276,6 +3276,101 @@ Measured and left: an LDPC iteration cap for lean mode (not tried: the binary LD
 longcw-cpu 2026-12-22), the static suppressor's per-sample exponentials and the least-squares row solves (no exact
 saving found), float instead of double (not bit-identical; not measured).
 
+### The channel estimate fitted to the block, decisions as pilots, non-uniform QAM (2026-12-23/24, simulator; five switches, all off)
+
+Simulator only; nothing here has been on the air. Blocks are single blocks with the true timing given unless
+"link" is said; S/N is dB below the transmit peak in 3 kHz.
+
+**What was wrong.** Given the true channel, a block decoded 1-1.5 dB lower than with the receiver's own estimate
+on CCIR poor at SL7-SL10, 3 dB lower at SL5, and 0.7-1 dB lower on CCIR moderate; the noise estimate was not the
+problem. The estimate (`ce_lmmse`) reads how fast the channel changes from how alike neighbouring pilot rows are,
+corrected for noise; near a rung's threshold that correction is the difference of two noisy numbers, the reading
+was 1.0000 ("steady") on 16 of 16 SL5 blocks on CCIR poor at 1 dB, and the estimate then averaged every pilot row
+of a block the channel moved through.
+
+**`GQTOR_CE2=1` (default 0): the model fitted by maximum likelihood (`Phy::ce_ml`).** The pilot cells are taken
+as channel plus noise, the channel's correlation a product of one in frequency (a uniform delay window: 7 widths,
+5 centres) and one in time (two families: Gaussian, coherence 0.99999 to 0.45 a pilot spacing apart, and a flat
+Doppler spectrum 0.35 to 5.6 Hz wide, after the robust estimator of Li, Cimini and Sollenberger, 1998). In the
+eigenvectors of the two correlations the cells are independent, so each candidate's likelihood is one pass over
+the pilots and the Wiener estimate is a per-cell shrink. It no longer hands fast fades to the straight line
+between two pilots (`GQTOR_CE2_RMIN`, default 0). `GQTOR_CE2_TM` picks the families (3 = both).
+
+| blocks decoded, of 200 (flutter: of 150), old -> new | |
+|---|---|
+| SL5 CCIR poor at -2 / 0 / 2 / 4 dB | 3 / 21 / 96 / 175 -> 32 / 101 / 179 / 199 (~2.3 dB) |
+| SL7 CCIR poor at 4 / 6 / 8 / 10 | 15 / 54 / 111 / 173 -> 38 / 100 / 160 / 189 (~1.3 dB) |
+| SL10 CCIR poor at 22 / 24 / 26 / 28 | 34 / 74 / 109 / 142 -> 47 / 92 / 128 / 164 (~1 dB) |
+| SL7 CCIR moderate at 4 / 6 / 8 / 10 | 40 / 94 / 128 / 177 -> 59 / 112 / 149 / 187 (~0.7 dB) |
+| SL7 CCIR good at 4 / 6 / 8 / 10 | 65 / 109 / 150 / 175 -> 64 / 111 / 151 / 180 |
+| SL7 white noise at 3 / 4 | 57 / 185 -> 68 / 185 |
+| SL14 white noise at 30 / 31 | 76 / 166 -> 98 / 180 (~0.2 dB) |
+| SL7 polar flutter at 8 / 12 / 16 | 0 / 66 / 138 -> 71 / 149 / 150 |
+| SL8 polar flutter at 18 / 22 / 26 | 9 / 43 / 67 -> 115 / 136 / 142 |
+
+**The flutter figures flatter the estimator.** The simulator's fader is a sum of sinusoids inside +-5 Hz, which a
+flat-Doppler model fits exactly and the pilot rows (11.4 a second) can just sample. With the same harness and a
+Gaussian Doppler spectrum of the same RMS width (nearer a real ionosphere; part of the fade is then faster than
+the pilots) the flutter gain is ~1.5 dB (SL7 at 12 / 16 dB: 47 / 97 -> 80 / 111 of 150; SL8 at 22: 24 -> 37), while
+the CCIR poor and moderate gains are the same size as above. Nothing was worse with either spectrum.
+
+Links (deterministic, 8 paired seeds a case, 60,000 characters or 200 s): polar flutter 25 dB +34 % and 18 dB
++28 % (8 of 8 seeds each), noisy urban 12 dB +21 %, residential 12 +8 %, NVIS 15 +7 %, quiet rural 8 +4 %, noisy
+urban 20 +3 %, residential 18 +2 %, clean 8 +1.5 %, quiet rural 15 +0.6 %, clean 25 -4.7 %; the ten everyday cases
+together +3.4 % (41 seeds better, 19 worse, 20 identical). Only the flutter cases are beyond doubt one by one. The
+clean 25 dB loss is two seeds of eight, and the logs show why: the new estimate decodes more of a burst at a
+marginal 64-QAM rung, the sender stays there a burst longer, that burst fails and the advice drops two rungs for
+the rest of a 47 s link. With no switch set the links are byte for byte those of the previous build. Fourteen fresh
+seeds a case: noisy urban 12 dB +40 % (11 better, 3 worse), residential 12 +7 %, residential 15 and quiet rural
+10 +0.7 %; the four together +6.0 % (31 better, 11 worse, 14 identical).
+
+CPU: +0.1-0.2 ms on a decoded SL14 block (1.2 -> 1.3 ms on the build desktop); a block near threshold on a fade
+decodes sooner (SL5 CCIR poor at 2 dB: 12.1 -> 8.4 ms), because the retries with the other estimates are needed
+less. With it on, those retries (the two-pilot interpolation, the block average) changed at most 2 blocks of
+160-200 on white noise, CCIR poor, the simulator's flutter, residential and noisy urban, and still won blocks
+under NVIS static (SL8 at 15 dB: 70 of 160 with, 60 without) and on the Gaussian-spectrum flutter (SL7 at 16 /
+20 dB: 111 / 118 of 150 with, 106 / 108 without). Without them a failed block costs about half (SL7 white noise
+at 2 dB: 16.0 -> 7.8 ms). Nothing switched: where they are skipped needs choosing first.
+
+**`GQTOR_TCE=N` (default 0): decisions as pilots.** A block every attempt failed, but whose failed decode came
+near (`GQTOR_TCE_GATE`, the codewords' mean share of failed checks at most 0.4), is estimated again from every
+row: the failed decode's decisions are mapped back to symbols and each data row becomes a row of channel
+observations, 12.5 ms apart instead of a pilot spacing; `ce_ml` fits and filters over all of them (wrong decisions
+read as noise, which the fit measures), and the block is decoded again, up to N rounds. With `GQTOR_CE2=1` in
+both arms, N = 0 -> 2: SL7 CCIR poor at 4 / 6 / 8 dB 38 / 100 / 160 -> 42 / 107 / 169; SL9 CCIR poor at 18 / 20
+90 / 129 -> 102 / 136; SL9 white noise at 14 / 15 16 / 140 -> 21 / 153; SL14 white noise at 30 98 -> 109; and on the
+Gaussian-spectrum flutter, where pilots alone cannot follow, SL7 at 12 / 16 dB 80 / 111 -> 134 / 145 of 150 and SL8
+at 22 dB 37 -> 83 (four rounds: 112). A near-miss block costs 2-3 times its decode time; it is left out while the
+CPU health is not OK. **At link level it is not shown**: over the same ten cases +3.3 % against +3.4 % without it
+(better on noisy urban 12 and residential 12, worse on NVIS 15 and quiet rural 8, all inside the seed spread);
+with 14 seeds on four cases +1.5 % (17 better, 12 worse, 27 identical).
+
+**`GQTOR_CE2_SNR=1` (default 0): the S/N a fast fade reports.** A decoded block reports its S/N measured through
+the two-pilot interpolation (the receiver the advice tables were calibrated with). On polar flutter that read
+2.7 / 5.0 / 5.8 dB at 12 / 20 / 28 dB PEP, and the rung advice works from it. With the switch, a block decoded
+through `ce_ml` whose fitted coherence is under 0.8 (`GQTOR_CE2_SNR_R`) reports through that estimate, less 1.8 dB
+(`GQTOR_CE2_SNR_OFF`: what the two readings differ by on white noise): 5.8 / 11.9 / 15.6 dB. Slower channels report
+as before. Links, polar flutter 12 dB: +10.7 % over the default against +3.5 % without the switch; 18 dB +35 %
+against +30 %.
+
+**`GQTOR_NUC=1` (default 0; BOTH stations): non-uniform 64- and 256-QAM.** The eight or sixteen levels of each
+axis are spaced unevenly, a set per rung, chosen to maximise what the max-log soft bits carry at that rung's
+working S/N (the idea is the non-uniform constellations of DVB-NGH and ATSC 3.0; the levels are from our own
+optimiser). Same mean power, same Gray labels. White noise, blocks of 300, uniform -> non-uniform: SL10 at 21 /
+21.5 dB 144 / 200 -> 179 / 228 (~0.25 dB); SL12 at 24.5 / 25 115 / 182 -> 138 / 205 (~0.2); SL13 at 28 / 28.5 159 / 214
+-> 224 / 255 (~0.5); SL14 at 29.5 / 30 51 / 121 -> 99 / 164 (~0.3), the peak-to-average included. It changes the
+waveform, so it needs a capability bit before it can be on. **In links it is not a gain**: clean 23 / 26 / 30 /
+31 dB, 6 paired seeds each, 400,000 characters or 200 s: -3.1 / -10.8 / -6.2 / +4.4 %, 10 seeds better and 13
+worse, none significant. The reported S/N reads ~0.3 dB lower with these levels while the blocks decode ~0.3 dB
+better, so the rung advice, calibrated on uniform levels, moves against the gain (the probable cause; not
+isolated). The advice table's 64/256-QAM rows would have to be read again with it on.
+
+**`GQTOR_XRUNGS` (default 0): rungs in the ladder's holes.** 16-QAM rate 2/3 (between SL8 and SL9, 90 % of blocks
+at 13.9 dB on white noise) and 16-QAM rate 0.85 (between SL9 and SL10, 17.5 dB) each lead the ladder only in a
+1.6-4 dB window on a steady channel (+36 % and +11 % there) and nowhere on fading, where a rung's waterfall is
+10 dB wide and the neighbours overlap; an 8-QAM rate 1/2 rung never led. Block level only; the link path
+(ladder mask, advice) is untested.
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

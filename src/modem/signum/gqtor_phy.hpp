@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <complex>
+#include <map>
 #include <memory>
 #include <vector>
 #include <cmath>
@@ -48,7 +49,7 @@ struct Phy {
 			for (int n = 0; n < L; n++) { amp[size_t(n)] = double(2 * n - (L - 1)) / scale; int g = n ^ (n >> 1);
 				for (int j = 0; j < nbits; j++) gb[size_t(n)][size_t(j)] = (g >> (nbits - 1 - j)) & 1; }
 		}
-		explicit Qam(int M_) : M(M_) {
+		explicit Qam(int M_, int nset = 0) : M(M_) {
 			b = 0; for (int t = M; t > 1; t >>= 1) b++;
 			hi = (b + 1) / 2; hq = b / 2;                      // b=1 -> 1,0 (BPSK); even b -> b/2,b/2 (square)
 			const int Li = 1 << hi, Lq = 1 << hq;
@@ -56,7 +57,30 @@ struct Phy {
 			if (scale <= 0.0) scale = 1.0;                     // (only if both axes 1 level, which b>=1 precludes)
 			build_axis(hi, scale, ampI, gbI);
 			build_axis(hq, scale, ampQ, gbQ);                  // hq may be 0 -> one level at 0 -> imag unused
+			// GQTOR_NUC=1 (fable3, 2026-12-23; 0 = off): non-uniform levels on each axis of 64- and 256-QAM, chosen to
+			// maximise what the max-log soft bits carry (generalised mutual information) at the rung's working S/N:
+			// nset 1 = the lower-rate rung of each order (SL10 at 14.6 dB Es/N0, SL13 at 21.4), 2 = the upper (SL11/12
+			// at 18, SL14 at 23.65); nuc_set() picks by the rung's code rate. Same mean energy, same Gray labels. (Idea:
+			// the non-uniform constellations of DVB-NGH / ATSC 3.0; the levels are our own optimiser's.) BOTH ENDS.
+			// White noise, blocks of 300, true timing, dB PEP, uniform -> non-uniform: SL10 21.0: 144 -> 179, 21.5: 200 ->
+			// 228; SL12 24.5: 115 -> 138, 25.0: 182 -> 205; SL13 28.0: 159 -> 224, 28.5: 214 -> 255; SL14 29.5: 51 -> 99,
+			// 30.0: 121 -> 164 (0.2-0.5 dB, the peak-to-average included).
+			if (const int nuc = nset) {
+				static const double l8[2][4] = {{0.131920, 0.399668, 0.719039, 1.142736}, {0.141002, 0.430787, 0.745646, 1.112903}};
+				static const double l16[2][8] = {{0.065258, 0.195005, 0.330722, 0.472924, 0.629069, 0.804310, 1.007062, 1.252144},
+				                                 {0.068682, 0.207116, 0.348847, 0.496227, 0.651970, 0.819492, 1.004000, 1.216470}};
+				const int set = nuc == 2 ? 1 : 0;
+				auto put = [&](int nbits, std::vector<double> &amp) {
+					const int L = 1 << nbits, h = L / 2;
+					if (nbits != 3 && nbits != 4) return;
+					for (int n = 0; n < h; n++) { const double v = nbits == 3 ? l8[set][n] : l16[set][n]; amp[size_t(h + n)] = v; amp[size_t(h - 1 - n)] = -v; }
+				};
+				if (hi == hq) { put(hi, ampI); put(hq, ampQ); }
+			}
 		}
+		static int nuc_mode() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_NUC"); return e ? std::atoi(e) : 0; }(); return v; }
+		// the level set of a rung of `bits` bits a symbol and code rate `rate` (0 = uniform)
+		static int nuc_set(int bits, double rate) { if (!nuc_mode()) return 0; return bits == 6 ? (rate < 0.75 ? 1 : 2) : bits == 8 ? (rate < 0.8 ? 1 : 2) : 0; }
 		static double demap_axis(const uint8_t *hb, int nbits, const std::vector<double> &amp) {
 			if (nbits == 0) return 0.0; int gv = 0; for (int j = 0; j < nbits; j++) gv = (gv << 1) | hb[j];
 			const int L = 1 << nbits; for (int n = 0; n < L; n++) if ((n ^ (n >> 1)) == gv) return amp[size_t(n)]; return 0.0;
@@ -787,6 +811,226 @@ struct Phy {
 		return true;
 	}
 
+	// GQTOR_CE2 (fable3, 2026-12-23; 0 = off): the channel estimate with its model fitted by maximum likelihood on
+	// every pilot of the block (ce_ml), in place of ce_lmmse's. ce_lmmse reads the time coherence from neighbouring
+	// pilot rows as r1 = (their correlation) x ps / (ps - noise): near a rung's threshold on a fading channel the
+	// denominator is small and noisy, r1 reads 1.0000 (measured: CCIR poor, SL5 at 1 dB PEP, 16 blocks of 16), and the
+	// estimate then averages every pilot row of a block the channel moves through. With the true channel given, the
+	// same blocks decode 2-3.5 dB lower (SL5 poor: 143 of 200 at 0 dB against 21; SL7 poor 118 at 6 dB against 54).
+	//   1 = ce_ml in place of ce_lmmse;  2 = ce_ml only where ce_lmmse reads r1 over 0.999 or declines.
+	// GQTOR_CE2_SNR=1 (default 0): a block decoded through the ce_ml estimate ON A FAST FADE (the fitted coherence a pilot
+	// spacing apart under GQTOR_CE2_SNR_R, default 0.8) reports its S/N measured through that estimate, not through the
+	// two-pilot interpolation (GQTOR_CE_SNRI). There the interpolation reads the S/N 15-20 dB low (polar flutter, SL7
+	// at 12 / 20 / 28 dB PEP: 2.7 / 5.0 / 5.8 dB; through ce_ml 7.6 / 13.7 / 17.4), and the rung advice works from that
+	// number. GQTOR_CE2_SNR_OFF (default 1.8 dB) is taken off: on white noise the ce_ml reading is that much above the
+	// interpolation's, which the advice tables were calibrated with (SL7 at 5 / 15 / 25 dB PEP: 3.9 / 13.9 / 23.3
+	// against 2.8 / 12.0 / 21.5). Slower channels report as before.
+	static double ce2_snr_r() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR_R"); return e ? std::atof(e) : 0.8; }(); return v; }
+	static double ce2_snr_off() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR_OFF"); return e ? std::atof(e) : 1.8; }(); return v; }
+	static bool ce2_snr() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SNR"); return e && std::atoi(e) != 0; }(); return v; }
+	static int ce2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2"); return e ? std::atoi(e) : 0; }(); return v; }
+	// Eigenvectors (columns of U, row-major n x n) and eigenvalues of a real symmetric matrix: cyclic Jacobi.
+	static void sym_eig(std::vector<double> A, int n, std::vector<double> &U, std::vector<double> &lam)
+	{
+		U.assign(size_t(n) * size_t(n), 0.0); for (int i = 0; i < n; i++) U[size_t(i * n + i)] = 1.0;
+		for (int sweep = 0; sweep < 60; sweep++) {
+			double off = 0, dg = 0;
+			for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { const double v = A[size_t(i * n + j)]; if (i == j) dg += v * v; else off += v * v; }
+			if (off <= 1e-22 * (dg + 1e-300)) break;
+			for (int p = 0; p < n - 1; p++) for (int q2 = p + 1; q2 < n; q2++) {
+				const double apq = A[size_t(p * n + q2)];
+				if (std::fabs(apq) < 1e-300) continue;
+				const double th = (A[size_t(q2 * n + q2)] - A[size_t(p * n + p)]) / (2.0 * apq);
+				const double t = (th >= 0 ? 1.0 : -1.0) / (std::fabs(th) + std::sqrt(th * th + 1.0));
+				const double c = 1.0 / std::sqrt(t * t + 1.0), s = t * c;
+				for (int k = 0; k < n; k++) { const double akp = A[size_t(k * n + p)], akq = A[size_t(k * n + q2)]; A[size_t(k * n + p)] = c * akp - s * akq; A[size_t(k * n + q2)] = s * akp + c * akq; }
+				for (int k = 0; k < n; k++) { const double apk = A[size_t(p * n + k)], aqk = A[size_t(q2 * n + k)]; A[size_t(p * n + k)] = c * apk - s * aqk; A[size_t(q2 * n + k)] = s * apk + c * aqk; }
+				for (int k = 0; k < n; k++) { const double ukp = U[size_t(k * n + p)], ukq = U[size_t(k * n + q2)]; U[size_t(k * n + p)] = c * ukp - s * ukq; U[size_t(k * n + q2)] = s * ukp + c * ukq; }
+			}
+		}
+		lam.assign(size_t(n), 0.0); for (int i = 0; i < n; i++) lam[size_t(i)] = std::max(0.0, A[size_t(i * n + i)]);
+	}
+	struct Eig { std::vector<double> U, lam; };
+	// The model's candidates. Frequency: a uniform delay profile T ms wide (centre tc, a phase ramp taken off first, so
+	// the matrix is real): r(dk) = sinc(0.1 T dk). Time: Gaussian, r(d rows) = r1^((d / D)^2), D = a pilot spacing.
+	static const std::vector<double> &ce2_T() { static const std::vector<double> v = {1.0, 1.5, 2.25, 3.25, 4.5, 6.5, 9.0}; return v; }
+	// Two families in time, and the likelihood picks: Gaussian (v = the coherence a pilot spacing apart), which is
+	// what a Watterson channel's Gaussian Doppler spectrum gives, down to 0.45 only (a lower Gaussian coherence
+	// fitted to a band-limited fade interpolated worse than 0.45: polar flutter SL7 at 12 dB PEP 131 of 150 blocks
+	// against 147); and a flat Doppler spectrum +-v Hz wide (r = sinc(2 v t)), the robust choice for any fade inside
+	// that band (idea: Li, Cimini and Sollenberger 1998, robust channel estimation for OFDM), up to just under the
+	// pilot rows' Nyquist rate (5.7 Hz at 7 rows of 12.5 ms). GQTOR_CE2_TM: 1 = Gaussian only, 2 = flat only, 3 = both.
+	struct TCand { int kind; double v; };
+	static const std::vector<TCand> &ce2_tc()
+	{
+		static const std::vector<TCand> v = {{0, 0.99999}, {0, 0.9995}, {0, 0.998}, {0, 0.993}, {0, 0.98}, {0, 0.95}, {0, 0.9}, {0, 0.8}, {0, 0.65}, {0, 0.45},
+		                                     {1, 0.35}, {1, 0.7}, {1, 1.2}, {1, 2.0}, {1, 3.0}, {1, 4.0}, {1, 5.0}, {1, 5.6}};
+		return v;
+	}
+	static int ce2_tm() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_TM"); return e ? std::atoi(e) : 3; }(); return v; }
+	// the candidate's correlation at a lag of d rows
+	double ce2_corr(int ri, double d) const
+	{
+		const TCand &c = ce2_tc()[size_t(ri)];
+		if (c.kind == 0) { const double x = d / double(pilotP + 1); return std::exp(std::log(c.v) * x * x); }
+		const double x = 2.0 * c.v * d * double(stride()) / kFs;
+		return std::fabs(x) < 1e-9 ? 1.0 : std::sin(M_PI * x) / (M_PI * x);
+	}
+	std::shared_ptr<const Eig> ce2_feig(int ti) const
+	{
+		static std::mutex mu; static std::map<std::pair<int, int>, std::shared_ptr<const Eig>> cache;
+		std::lock_guard<std::mutex> lk(mu);
+		auto &e = cache[{nc, ti}];
+		if (!e) {
+			const double T = ce2_T()[size_t(ti)];
+			std::vector<double> S(size_t(nc) * size_t(nc));
+			for (int i = 0; i < nc; i++) for (int j = 0; j < nc; j++) { const double x = 0.1 * T * double(i - j); S[size_t(i * nc + j)] = std::fabs(x) < 1e-9 ? 1.0 : std::sin(M_PI * x) / (M_PI * x); }
+			auto g = std::make_shared<Eig>(); sym_eig(S, nc, g->U, g->lam); e = g;
+		}
+		return e;
+	}
+	std::shared_ptr<const Eig> ce2_teig(const std::vector<int> &ppos, int ri) const
+	{
+		static std::mutex mu; static std::map<std::vector<int>, std::shared_ptr<const Eig>> cache;
+		std::vector<int> key = ppos; key.push_back(pilotP); key.push_back(stride()); key.push_back(ri);
+		std::lock_guard<std::mutex> lk(mu);
+		auto &e = cache[key];
+		if (!e) {
+			const int n = int(ppos.size());
+			std::vector<double> R(size_t(n) * size_t(n));
+			for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) R[size_t(i * n + j)] = ce2_corr(ri, double(ppos[size_t(i)] - ppos[size_t(j)]));
+			auto g = std::make_shared<Eig>(); sym_eig(R, n, g->U, g->lam);
+			if (cache.size() > 4000) { cache.clear(); return g; }   // (layouts x candidates: a few hundred in practice; e is gone after the clear)
+			e = g;
+		}
+		return e;
+	}
+	// log-likelihood (up to a constant) of independent complex Gaussians pw[i] (their squared sizes) with variances
+	// rho * ev[i] + (1 - rho), maximised over rho on a grid; ev: the model's eigenvalues (mean 1). rho (out): the best.
+	// near >= 0: only the grid points within 4 of that one (the delay stage's answer). gi (out): the best point.
+	static double ce2_ll(const std::vector<double> &pw, const std::vector<double> &ev, double &rho, int near = -1, int *gi_out = nullptr, double mult = 1.0)
+	{
+		// the grid: Ph / s2 from -3.5 to +9 in steps of 0.5 (natural log); every second point first, then the two
+		// beside the best (the likelihood has one peak in rho)
+		static const std::vector<double> grid = [] { std::vector<double> g; for (int i = 0; i <= 25; i++) g.push_back(1.0 / (1.0 + std::exp(-(-3.5 + 0.5 * i)))); return g; }();
+		const size_t n = pw.size();
+		auto at = [&](int gi) {
+			const double r = grid[size_t(gi)], c = 1.0 - r;
+			double ll = 0, prod = 1.0;
+			for (size_t i = 0; i < n; i++) {
+				const double v = r * ev[i] + c;
+				ll -= pw[i] / v; prod *= v;
+				if ((i & 7) == 7) { ll -= mult * std::log(prod); prod = 1.0; }
+			}
+			return ll - mult * std::log(prod);
+		};
+		double best = -1e300; int bi = 0;
+		if (near >= 0) { for (int gi = std::max(0, near - 4); gi <= std::min(25, near + 4); gi++) { const double ll = at(gi); if (ll > best) { best = ll; bi = gi; } } }
+		else {
+			for (int gi = 1; gi <= 25; gi += 2) { const double ll = at(gi); if (ll > best) { best = ll; bi = gi; } }
+			for (int gi : {bi - 1, bi + 1}) if (gi >= 0 && gi <= 25) { const double ll = at(gi); if (ll > best) { best = ll; bi = gi; } }
+		}
+		rho = grid[size_t(bi)];
+		if (gi_out) *gi_out = bi;
+		return best;
+	}
+	// The estimate. Same contract as ce_lmmse (h per row and carrier, mse per row, sig2n the noise per cell, nkv the
+	// per-carrier noise, r1out the time coherence a pilot spacing apart). The pilots Z (npl x nc) are modelled as
+	// Ph Rt (x) Rf + s2 I; in the eigenvectors of Rt and Rf the entries are independent with variances
+	// Ph lt_i lf_j + s2, so the likelihood of a candidate (delay window, coherence, Ph / s2) costs one pass over the
+	// pilots, and the Wiener estimate is a per-entry shrink. Stage 1: the delay window, rows taken as independent in
+	// time (no time model can mislead it); stage 2: the coherence, with that window.
+	bool ce_ml(const std::vector<std::vector<cd>> &z, int np, const std::vector<int> &ppos,
+	           std::vector<std::vector<cd>> &h, std::vector<double> &mse, double &sig2n, std::vector<double> *nkv = nullptr, double *r1out = nullptr) const
+	{
+		const int npl = int(ppos.size());
+		if (npl < 2 || nc < 8) return false;
+		double ptot = 0; for (int pp : ppos) for (int k = 0; k < nc; k++) ptot += std::norm(z[size_t(pp)][size_t(k)]);
+		ptot /= double(npl * nc);
+		if (!(ptot > 0)) return false;
+		double tc0, T0;
+		{ std::vector<std::vector<cd>> zp; for (int pp : ppos) zp.push_back(z[size_t(pp)]); delay_arc(zp, tc0, T0); }
+		// stage 1: (tc, T)
+		const auto &Ts = ce2_T();
+		static const double dtc[] = {0.0, -0.5, 0.5, -1.0, 1.0};
+		double best = -1e300, btc = tc0; int bti = 0, bgi = 12;
+		std::vector<double> pw1(static_cast<size_t>(nc));
+		std::vector<cd> zf(size_t(npl) * size_t(nc)), zbest;
+		std::vector<double> pw(size_t(npl) * size_t(nc)), ev(size_t(npl) * size_t(nc));
+		std::vector<cd> ph(static_cast<size_t>(nc));
+		for (double d : dtc) {
+			const double tc = std::fmod(tc0 + d + 10.0, 10.0) * 1e-3;
+			for (int k = 0; k < nc; k++) ph[size_t(k)] = std::polar(1.0, 2 * M_PI * 100.0 * double(k) * tc);   // conj of the ramp
+			for (int ti = 0; ti < int(Ts.size()); ti++) {
+				const auto fe = ce2_feig(ti);
+				for (int i = 0; i < npl; i++) {
+					const auto &row = z[size_t(ppos[size_t(i)])];
+					for (int j = 0; j < nc; j++) { cd a = 0; for (int k = 0; k < nc; k++) a += row[size_t(k)] * ph[size_t(k)] * fe->U[size_t(k * nc + j)]; zf[size_t(i * nc + j)] = a; }
+				}
+				for (int j = 0; j < nc; j++) { double a = 0; for (int i = 0; i < npl; i++) a += std::norm(zf[size_t(i * nc + j)]); pw1[size_t(j)] = a / ptot; }
+				double rho; int gi = 0; const double ll = ce2_ll(pw1, fe->lam, rho, -1, &gi, double(npl));
+				if (ll > best) { best = ll; btc = tc; bti = ti; bgi = gi; zbest = zf; }
+			}
+		}
+		const auto fe = ce2_feig(bti);
+		// stage 2: r1
+		const auto &Rs = ce2_tc(); const int tm = ce2_tm();
+		double best2 = -1e300, rho2 = 0.5; int bri = 0;
+		std::vector<cd> g(size_t(npl) * size_t(nc)), gbest;
+		for (int ri = 0; ri < int(Rs.size()); ri++) {
+			if (!((tm >> Rs[size_t(ri)].kind) & 1)) continue;
+			const auto te = ce2_teig(ppos, ri);
+			for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++) { cd a = 0; for (int r = 0; r < npl; r++) a += te->U[size_t(r * npl + i)] * zbest[size_t(r * nc + j)]; g[size_t(i * nc + j)] = a; }
+			for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++) { pw[size_t(i * nc + j)] = std::norm(g[size_t(i * nc + j)]) / ptot; ev[size_t(i * nc + j)] = te->lam[size_t(i)] * fe->lam[size_t(j)]; }
+			double rho; const double ll = ce2_ll(pw, ev, rho, bgi);
+			if (ll > best2) { best2 = ll; bri = ri; rho2 = rho; gbest = g; }
+		}
+		const double r1 = std::min(0.99999, std::max(0.05, ce2_corr(bri, double(pilotP + 1))));
+		if (r1out) *r1out = r1;
+		// GQTOR_CE2_RMIN (default 0: never): the coherence under which ce_ml declines (the two-pilot interpolation then, as
+		// ce_lmmse under GQTOR_CE_RMIN 0.6). With the model fitted, the Wiener filter over every pilot row beats the
+		// straight line between two at any coherence: polar flutter, SL7 at 12 dB PEP, 147 of 150 blocks against 62 with
+		// the floor at 0.6 and 66 with ce_lmmse; SL8 at 22 dB 133 against 43.
+		static const double rmin = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_RMIN"); return e ? std::atof(e) : 0.0; }();
+		const double Ph = rho2 * ptot, s2 = std::max((1.0 - rho2) * ptot, 1e-9 * ptot);
+		sig2n = s2;
+		{ static const bool dbg = SIGNUM_KNOB("GQTOR_CE_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[ce2] T %.2f ms tc %.2f ms (arc %.2f / %.2f) %s %.5g r1 %.5f rho %.4f s2 %.4g Ph %.4g\n", Ts[size_t(bti)], btc * 1e3, T0, tc0, Rs[size_t(bri)].kind ? "flat" : "gauss", Rs[size_t(bri)].v, r1, rho2, s2, Ph); }
+		if (r1 < rmin) return false;   // a fast fade: the two-pilot interpolation's job, as with ce_lmmse
+		const auto te = ce2_teig(ppos, bri);
+		// X = (Ph R + s2 I)^-1 Z in the eigenvectors, times Ph and the frequency eigenvalue: y_ij = Ph lf_j g_ij / (Ph lt_i lf_j + s2)
+		std::vector<cd> yv(size_t(npl) * size_t(nc));
+		for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++)
+			yv[size_t(i * nc + j)] = gbest[size_t(i * nc + j)] * (Ph * fe->lam[size_t(j)] / (Ph * te->lam[size_t(i)] * fe->lam[size_t(j)] + s2));
+		for (int k = 0; k < nc; k++) ph[size_t(k)] = std::polar(1.0, -2 * M_PI * 100.0 * double(k) * btc);          // the ramp back on
+		h.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0))); mse.assign(size_t(np), 0.0);
+		std::vector<double> rt(static_cast<size_t>(npl)), a(static_cast<size_t>(npl));
+		std::vector<cd> gj(static_cast<size_t>(nc));
+		for (int p = 0; p < np; p++) {
+			for (int i = 0; i < npl; i++) rt[size_t(i)] = ce2_corr(bri, double(p - ppos[size_t(i)]));
+			for (int i = 0; i < npl; i++) { double s = 0; for (int r = 0; r < npl; r++) s += te->U[size_t(r * npl + i)] * rt[size_t(r)]; a[size_t(i)] = s; }
+			double red = 0;
+			for (int j = 0; j < nc; j++) {
+				cd s = 0; double q2 = 0; const double lf = fe->lam[size_t(j)];
+				for (int i = 0; i < npl; i++) { s += a[size_t(i)] * yv[size_t(i * nc + j)]; q2 += a[size_t(i)] * a[size_t(i)] / (Ph * te->lam[size_t(i)] * lf + s2); }
+				gj[size_t(j)] = s; red += lf * lf * q2;
+			}
+			for (int k = 0; k < nc; k++) { cd s = 0; for (int j = 0; j < nc; j++) s += fe->U[size_t(k * nc + j)] * gj[size_t(j)]; h[size_t(p)][size_t(k)] = s * ph[size_t(k)]; }
+			mse[size_t(p)] = std::max(0.0, Ph - Ph * Ph * red / double(nc));
+		}
+		if (nkv) {   // per-carrier noise: each carrier's pilot residual, scaled so their mean is s2, shrunk toward the median and never under it (as ce_lmmse)
+			std::vector<double> raw(static_cast<size_t>(nc), 0.0); double tot = 0;
+			for (int k = 0; k < nc; k++) { double rr = 0; for (int pp : ppos) rr += std::norm(z[size_t(pp)][size_t(k)] - h[size_t(pp)][size_t(k)]); raw[size_t(k)] = rr; tot += rr; }
+			nkv->assign(size_t(nc), s2);
+			if (tot > 0) {
+				for (double &v : raw) v *= s2 * double(nc) / tot;
+				std::vector<double> srt2 = raw; std::nth_element(srt2.begin(), srt2.begin() + nc / 2, srt2.end());
+				const double med = srt2[size_t(nc / 2)] + 1e-30;
+				for (int k = 0; k < nc; k++) (*nkv)[size_t(k)] = std::max(med, (npl * raw[size_t(k)] + 3.0 * med) / (npl + 3.0));
+			}
+		}
+		return true;
+	}
+
 	// gw (optional, y.size() entries): each sample's probability of being free of static, from the soft impulse
 	// suppressor that already scaled y (soften_impulses' gout). With GQTOR_LSQ=1|2 the rows it touched are
 	// demodulated again from the samples it trusts (reconstruct_rows), and their noise is raised in the soft bits.
@@ -1176,7 +1420,12 @@ struct Phy {
 		auto do_ce = [&] {
 			static const bool cen = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_NOISE"); return !e || std::atoi(e) != 0; }();
 			double s2n = 0; std::vector<double> nkv;
-			const bool ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
+			bool ok;
+			if (ce2() == 1) ok = ce_ml(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);          // GQTOR_CE2: the model fitted on every pilot
+			else {
+				ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
+				if (ce2() == 2 && (!ok || ce_r1 > 0.999)) { hce.clear(); hmse.clear(); nkv.clear(); ok = ce_ml(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1); }
+			}
 			if (cen && nkv.size() == size_t(nc)) { sig2k_ce = nkv; ce_noise = true; }   // also for the interpolation (fast fades)
 			if (!ok && ce_nfb() < 1) ce_noise = false;
 			if (ok) {
@@ -1572,6 +1821,59 @@ struct Phy {
 			if (!r.ok) { hgrid = hsave; use_ce = uce0; }
 			else if (use_ce) { hce = hsave; }   // GQTOR_CE_SNRI reads the interpolation from hce
 		}
+		// (Left out while the CPU health is not OK, lean_now(): a near-miss block costs 2-3x its decode time with N = 2.
+		// Rounds, SL7 CCIR poor at 6 dB PEP, blocks of 200: 0: 100, 1: 102, 2: 107, 4: 113; SL9 white noise 15 dB: 140 / 144 / 153 / 162.)
+		// GQTOR_TCE=N (fable3, 2026-12-23; 0 = off): decision-aided channel estimate, up to N rounds on a block every attempt
+		// above failed. The failed decode's decisions (codewords GQTOR_CWFB knows: their true bits) are mapped back to
+		// symbols, every data row whose cells are all data becomes a row of channel observations z conj(x) / |x|^2 beside
+		// the pilot rows, and ce_ml fits and filters over all of them (12.5 ms apart instead of a pilot spacing; wrong
+		// decisions read as noise, which the fit measures). Only up to GQTOR_TCE_MAXB bits a symbol (default 8 = every rung; an inner
+		// QAM point divides the noise by a small |x|^2, yet 64- and 256-QAM gained too: SL14 white noise 30 dB PEP 109 of 200 against 98).
+		{
+			static const int tce = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE"); return e ? std::atoi(e) : 0; }();
+			static const int tce_maxb = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_MAXB"); return e ? std::atoi(e) : 8; }();
+			// GQTOR_TCE_GATE=g (default 0.4; 1 = every failed block): only a block whose failed decode came near, its
+			// codewords' mean share of failed checks at most g (a window that holds no such block reads ~0.5).
+			static const double tce_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_GATE"); return e ? std::atof(e) : 0.4; }();
+			bool tgo = !r.ok && tce > 0 && !lean_now() && !G && q.b <= tce_maxb && int(r.hard.size()) >= ncoded && hgrid.size() == size_t(np);
+			if (tgo && tce_gate < 1.0) {
+				double sh = 0; std::vector<uint8_t> cwb(size_t(code.n));
+				for (int m = 0; m < K; m++) { for (int i = 0; i < code.n; i++) cwb[size_t(i)] = r.hard[slot(i, m, K)]; sh += code.fail_share(cwb); }
+				sh /= double(K);
+				static const bool tdbg = SIGNUM_KNOB("GQTOR_CE_DBG") != nullptr;
+				if (tdbg) std::fprintf(stderr, "[tce] share %.3f\n", sh);
+				tgo = sh <= tce_gate;
+			}
+			if (tgo) {
+				const auto hsave = hgrid; const auto mse_save = hmse; const bool uce0 = use_ce; const auto s2save = sig2k_ce; const bool cn0 = ce_noise;
+				std::vector<int> cells(size_t(np), 0);
+				for (int s2 = 0; s2 < nsym; s2++) cells[size_t(dmap[size_t(s2)].first)]++;
+				std::vector<int> pall;
+				{ std::vector<char> isp(size_t(np), 0); for (int pp : ppos) isp[size_t(pp)] = 1;
+				  for (int p2 = 0; p2 < np; p2++) if (isp[size_t(p2)] || cells[size_t(p2)] == nc) pall.push_back(p2); }
+				std::vector<uint8_t> hd = r.hard, grp(size_t(b), 0);
+				for (int round = 0; round < tce && !r.ok; round++) {
+					if (LdpcStats::on()) LdpcStats::get().add("tce.round");
+					auto zz = z;
+					for (int s2 = 0; s2 < nsym; s2++) {
+						for (int i = 0; i < b; i++) { const int idx = s2 * b + i; const uint8_t bit = idx < ncoded ? ((!kbits.empty() && kn[size_t(cw_of(idx))]) ? kbits[size_t(idx)] : hd[size_t(idx)]) : 0; grp[size_t(i)] = uint8_t(bit ^ (wh ? pn(idx) : 0)); }
+						const cd x = q.map(grp.data());
+						const int p2 = dmap[size_t(s2)].first, k2 = dmap[size_t(s2)].second;
+						zz[size_t(p2)][size_t(k2)] = z[size_t(p2)][size_t(k2)] * std::conj(x) / std::max(std::norm(x), 1e-6);
+					}
+					std::vector<std::vector<cd>> h2; std::vector<double> mse2, nk2; double s2n2 = 0, r1b = 1;
+					if (!ce_ml(zz, np, pall, h2, mse2, s2n2, &nk2, &r1b)) break;
+					hgrid = h2; hmse = mse2; use_ce = true;
+					if (sig2k_ce.size() != size_t(nc)) { sig2k_ce = sig2k; }
+					auto lt = run(true); auto rc = decode_all(lt);
+					if (rc.ok) { r = rc; l0 = lt; used_interp = true; if (LdpcStats::on()) LdpcStats::get().add("tce.won"); break; }
+					if (int(rc.hard.size()) < ncoded || rc.hard == hd) break;
+					hd = rc.hard;
+				}
+				if (!r.ok) { hgrid = hsave; hmse = mse_save; use_ce = uce0; sig2k_ce = s2save; ce_noise = cn0; }
+				else hce = hsave;
+			}
+		}
 		// Memory ARQ: summed with an earlier failed copy of the same frame (a go-back-N resend is the same bits),
 		// two copies that each fail can decode together — about 3 dB, and a static crash rarely hits both.
 		if (!r.ok && chase)
@@ -1645,10 +1947,11 @@ struct Phy {
 			// advice then sent bursts at a 16-QAM 3/4 rung that the corrected decode could not carry. Default 1 (as before).
 			static const int dd_snr = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_SNR"); return e ? std::atoi(e) : 1; }();
 			const std::vector<std::vector<cd>> &zs = (dd_snr == 0 && dd_on && !z_nodd.empty()) ? z_nodd : z;
+			const bool c2s = ce2() && ce2_snr() && use_ce && used_interp && ce_r1 < ce2_snr_r();   // GQTOR_CE2_SNR
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
-				const bool hi = use_ce && ce_snri() && hce.size() == size_t(np);   // GQTOR_CE_SNRI: hce holds the interpolation here
+				const bool hi = use_ce && ce_snri() && !c2s && hce.size() == size_t(np);   // GQTOR_CE_SNRI: hce holds the interpolation here
 				const cd h = used_interp ? (hi ? hce[size_t(p)][size_t(k)] : hgrid[size_t(p)][size_t(k)]) : havg[size_t(k)];
 				const cd x = h * (zref.empty() ? q.map(grp.data()) : zref[size_t(p)][size_t(k)]);
 				ps += std::norm(x); pe += std::norm(zs[size_t(p)][size_t(k)] - x);
@@ -1670,6 +1973,7 @@ struct Phy {
 				const double rob = 10.0 * std::log10((ps / double(es.size()) + 1e-30) / (nmed + 1e-30));
 				if (rob > o.snr_rob) o.snr_rob = rob;
 			}
+			if (c2s) { o.snr_db -= ce2_snr_off(); o.snr_rob -= ce2_snr_off(); }
 		}
 		// GQTOR_DDIMP=<rounds> (static-x, 2026-12-16; 0 = off): the static found against the block's own decisions.
 		// The suppressor and GQTOR_LSQ find static in the received samples, where the signal hides any crash smaller

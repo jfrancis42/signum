@@ -188,6 +188,7 @@ void P2Station::gqtor_call_fallback(const std::string &why)
 //   [5] n ids, then the ids   then "FROM\0TO\0"   zero padding   [last 2] crc16 ^ kGqCallCrcXor
 void P2Station::gqtor_send_callframe(bool answer, const std::string &to, int advice, int rung)
 {
+	if (signum::gqtor::is_xrung(advice)) advice = signum::gqtor::xrung_base(advice);   // GQTOR_XRUNGS: a CALL frame's advice is an old rung (5 bits in the compact frame)
 	if (rung == 0) rung = gq_call_rung();
 	const int k = gqtor_fr_.info_bits(rung), nbytes = k / 8;
 	std::vector<std::vector<uint8_t>> infos;
@@ -272,6 +273,9 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		from = gq_cc_dec(bits_get(b, at, 42), base); to = gq_cc_dec(bits_get(b, at, 42), base);
 		const uint32_t mask = uint32_t(bits_get(b, at, 20));
 		for (int id = 1; id <= 21; id++) if (gq_cc_bit(id) >= 0 && (mask & (1u << gq_cc_bit(id)))) peer.push_back(id);
+		// GQTOR_XRUNGS (both ends, test): the mask has no bit for an X rung; a peer that offers the rung below has it
+		for (int x = signum::gqtor::kX1; x <= signum::gqtor::kX3; x++)
+			if (signum::gqtor::rung_index(x) >= 0 && std::find(peer.begin(), peer.end(), signum::gqtor::xrung_base(x)) != peer.end()) peer.push_back(x);
 		peer.push_back(signum::gqtor::kAckId);   // not in the mask: always advertised
 	} else {
 		if (by[0] != 'G' || by[1] != 'Q' || (by[2] != 'C' && by[2] != 'A') || by[3] < 1 || by[3] > kGqCallVer) return false;

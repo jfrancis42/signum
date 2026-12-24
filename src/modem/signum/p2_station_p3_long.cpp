@@ -533,7 +533,11 @@ void P2Station::launch_p3_long_sync(int64_t slot)
 	p3_df_seed();
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Sync);
 	const long n_long = long(std::max<int64_t>(slot + samples(kP3LongIn + 0.05) - a, 1));   // launch_p3_long's window
-	const auto x = std::make_shared<const std::vector<float>>(p3_window(a, b));
+	// P3_BLANK reached the short packet's windows only: the long packet's three windows (early sync, the decode as it
+	// arrives, the decode) read the static untouched (found 2026-12-24; P3_BLANK_LONG=0: as before).
+	auto xw = p3_window(a, b);
+	if (p3_blank_long()) p3_rx_clean(xw);
+	const auto x = std::make_shared<const std::vector<float>>(std::move(xw));
 	const double fs = cfg_.fs, base = double(slot) + 0.8 * T_ - double(a);
 	p3l_early_ = P3LEarly{};
 	p3l_early_.slot = slot; p3l_early_.df = p3_rx_df_;
@@ -559,7 +563,11 @@ void P2Station::advance_p3_long(int64_t slot)
 	if (p3_long_pre_off() || p3l_early_.slot != slot || p3l_early_.df != p3_rx_df_ || p3l_early_.prog.empty()) return;
 	const int64_t a = slot - samples(0.06), b = std::min(n_, slot + samples(kP3LongIn + 0.05));
 	if (b - a <= 64) return;
-	const auto x = std::make_shared<const std::vector<float>>(p3_window(a, b));
+	// P3_BLANK reached the short packet's windows only: the long packet's three windows (early sync, the decode as it
+	// arrives, the decode) read the static untouched (found 2026-12-24; P3_BLANK_LONG=0: as before).
+	auto xw = p3_window(a, b);
+	if (p3_blank_long()) p3_rx_clean(xw);
+	const auto x = std::make_shared<const std::vector<float>>(std::move(xw));
 	const long n_avail = long(x->size()) - 64;
 	for (const auto &pg : p3l_early_.prog) {
 		std::shared_future<P3LSync> sf;
@@ -583,7 +591,11 @@ void P2Station::launch_p3_long(int64_t slot)
 	bool trimmed = false;
 	const std::vector<int> lvs = p3_long_levels(slot, &trimmed);
 	if (trimmed) fb_note(0, load_.fb_p3_levels);
-	const auto x = std::make_shared<const std::vector<float>>(p3_window(a, b));
+	// P3_BLANK reached the short packet's windows only: the long packet's three windows (early sync, the decode as it
+	// arrives, the decode) read the static untouched (found 2026-12-24; P3_BLANK_LONG=0: as before).
+	auto xw = p3_window(a, b);
+	if (p3_blank_long()) p3_rx_clean(xw);
+	const auto x = std::make_shared<const std::vector<float>>(std::move(xw));
 	const auto sp = std::make_shared<const Snap>(snapshot(slot - samples(0.04) - int64_t(2 * T_), slot + samples(3.36) + int64_t(2 * T_) + 1));
 	p3l_slot_ = slot;
 	const int mq_lv = p3_rx_level_, mq_cnt = (last_rx_counter_ + 1) & 3;

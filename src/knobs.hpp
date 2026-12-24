@@ -272,6 +272,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_RXDBG", Type::Flag, Cat::Debug, "off", "log receive-side decisions ([gqtor] rxdbg lines)"},
 	{"GQTOR_RX_FOLLOW", Type::Flag, Cat::Tune, "on", "follow the peer's rung family (M-FSK vs OFDM) when it changes; =0 turns off"},
 	{"GQTOR_SACK_FULL", Type::Int, Cat::Tune, "1", "a reply that holds frames past a gap goes as a full frame (with the held-range report), not the short ACK, also where the short ACK is the shorter (own rung SL12-SL14); 0 = off"},
+	{"GQTOR_SACK_N", Type::Flag, Cat::Tune, "on", "selective repeat: a reply reports every range it holds past its ack, not the first alone (0 = the first alone)"},
 	{"GQTOR_SCAN_GATE", Type::Flag, Cat::Tune, "1", "idle listener: presence gate before the expensive call decodes (0 = off)"},
 	{"GQTOR_SCAN_GRID", Type::Flag, Cat::Tune, "1", "idle listener: successive looks reuse shared spectrogram rows (0 = off)"},
 	{"GQTOR_SCAN_REF", Type::Int, Cat::Tune, "64", "idle listener: rows in the noise reference (minimum 24)"},

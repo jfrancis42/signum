@@ -976,16 +976,23 @@ public:
 	static int gq_len(int x) { return x & ~kGqSacked; }
 	std::map<uint32_t, std::string> gqtor_ooo_;   // the peer's frames received beyond a gap: absolute stream offset -> bytes
 	size_t gqtor_ooo_bytes_ = 0;
+	// the ranges held past our ack, [s, e) each, in stream order (touching frames are one range); at most `most`
+	std::vector<std::pair<uint32_t, uint32_t>> gq_sacks(size_t most) const
+	{
+		std::vector<std::pair<uint32_t, uint32_t>> v;
+		for (const auto &kv : gqtor_ooo_) {
+			const uint32_t a = std::max(kv.first, gqtor_rx_off_ + 1), b = kv.first + uint32_t(kv.second.size());
+			if (b <= gqtor_rx_off_ || b <= a) continue;
+			if (!v.empty() && a <= v.back().second) { v.back().second = std::max(v.back().second, b); continue; }
+			if (v.size() >= most) break;
+			v.push_back({a, b});
+		}
+		return v;
+	}
 	void gq_sack(uint32_t &s, uint32_t &e) const     // the first range held past our ack, [s, e); s == e: none
 	{
-		s = e = gqtor_rx_off_;
-		for (const auto &kv : gqtor_ooo_) {
-			const uint32_t a = kv.first, b = kv.first + uint32_t(kv.second.size());
-			if (b <= gqtor_rx_off_) continue;
-			if (s == e) { s = std::max(a, gqtor_rx_off_ + 1); e = b; continue; }
-			if (a > e) break;
-			e = std::max(e, b);
-		}
+		const auto v = gq_sacks(1);
+		if (v.empty()) s = e = gqtor_rx_off_; else { s = v[0].first; e = v[0].second; }
 	}
 	bool gqtor_conn_ = false;                // connected ARQ cadence (vs link-less beacon/listen)
 	int64_t gqtor_tx_at_ = 0;                // when we last sent our ARQ frame
@@ -1092,12 +1099,26 @@ public:
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
 	void gq_head(std::vector<uint8_t> &p, uint32_t off) const { p[1] = uint8_t(off >> 8); p[2] = uint8_t(off); p[3] = uint8_t(gqtor_rx_off_ >> 8); p[4] = uint8_t(gqtor_rx_off_); }
 	// an ack-only frame of at least kGqSackMin bytes: add the held-range report when there is one
+	// GQTOR_SACK_N (2026-12-24, on; 0 = the first range alone): every range, not the first. A burst that loses two
+	// blocks leaves two or three held ranges; with the first alone the sender sent everything after the second gap
+	// again (clean 26 dB, SL11: 7 of 15 blocks decoded, "1 frame not resent"). The further ranges ride in the
+	// ack-only frame's unused data bytes: byte 12 = 0xA0 | count (an older station fills it with 0x20 and reads
+	// nothing there), then count x (start, end), 16 bits each as bytes 8-11; as many as the frame has room for.
+	static bool gq_sack_n() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_SACK_N"); return !e || std::atoi(e) != 0; }(); return v; }
+	static constexpr int kGqSackMore = 15;       // further ranges at most (4 bits)
 	void gq_sack_put(std::vector<uint8_t> &p) const
 	{
 		if (int(p.size()) < kGqSackMin + 0) return;
-		uint32_t s, e; gq_sack(s, e);
-		if (s == e) return;
-		p[0] |= 0x80; p[8] = uint8_t(s >> 8); p[9] = uint8_t(s); p[10] = uint8_t(e >> 8); p[11] = uint8_t(e);
+		const int room = gq_sack_n() ? std::min(kGqSackMore, (int(p.size()) - 2 - 13) / 4) : 0;   // (the last 2 bytes are the frame check)
+		const auto v = gq_sacks(size_t(1 + std::max(0, room)));
+		if (v.empty()) return;
+		p[0] |= 0x80; p[8] = uint8_t(v[0].first >> 8); p[9] = uint8_t(v[0].first); p[10] = uint8_t(v[0].second >> 8); p[11] = uint8_t(v[0].second);
+		if (v.size() < 2) return;
+		p[12] = uint8_t(0xA0 | (v.size() - 1));
+		for (size_t i = 1; i < v.size(); i++) {
+			uint8_t *q = &p[13 + 4 * (i - 1)];
+			q[0] = uint8_t(v[i].first >> 8); q[1] = uint8_t(v[i].first); q[2] = uint8_t(v[i].second >> 8); q[3] = uint8_t(v[i].second);
+		}
 	}
 	static uint8_t gq_flags(bool estab, int kind, int len) { return uint8_t((estab ? 0x80 : 0) | ((kind & 3) << 5) | ((len >> 8) & 0x1f)); }
 	static constexpr int kWindowMax = 40;

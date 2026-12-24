@@ -1749,17 +1749,23 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	// Selective repeat: the range the peer holds past its ack. The frames wholly inside it are not sent again.
 	if (kind == kGqData && lenfield == 0 && (pseq & 0x80) && nbytes >= kGqSackMin) {
 		const uint32_t base = gqtor_tx_off_, held = gqtor_tx_hi_ - gqtor_tx_off_;
-		const uint32_t rs = uint16_t(uint16_t((by[8] << 8) | by[9]) - uint16_t(base));
-		const uint32_t re = uint16_t(uint16_t((by[10] << 8) | by[11]) - uint16_t(base));
-		if (rs > 0 && rs < re && re <= held) {
-			uint32_t o = 0; int marked = 0;
+		// the first range in bytes 8-11, further ones behind byte 12 (GQTOR_SACK_N; see gq_sack_put)
+		int more = 0;
+		if (gq_sack_n() && nbytes >= 13 + 4 + 2 && (by[12] & 0xF0) == 0xA0) more = std::min(int(by[12] & 0x0F), (nbytes - 2 - 13) / 4);
+		uint32_t bytes = 0; int marked = 0;
+		for (int r = 0; r <= more; r++) {
+			const uint8_t *q = r == 0 ? &by[8] : &by[13 + 4 * (r - 1)];
+			const uint32_t rs = uint16_t(uint16_t((q[0] << 8) | q[1]) - uint16_t(base));
+			const uint32_t re = uint16_t(uint16_t((q[2] << 8) | q[3]) - uint16_t(base));
+			if (!(rs > 0 && rs < re && re <= held)) continue;
+			uint32_t o = 0; bytes += re - rs;
 			for (int &x : gqtor_sent_len_) {
 				const uint32_t L = uint32_t(gq_len(x));
 				if (!(x & kGqSacked) && L > 0 && o >= rs && o + L <= re) { x |= kGqSacked; marked++; }
 				o += L;
 			}
-			if (marked) log("[gqtor] peer holds " + std::to_string(re - rs) + " bytes past its ack: " + std::to_string(marked) + " frame(s) not resent");
 		}
+		if (marked) log("[gqtor] peer holds " + std::to_string(bytes) + " bytes past its ack: " + std::to_string(marked) + " frame(s) not resent");
 	}
 	gqtor_waiting_ = !gqtor_sent_len_.empty();
 	// A D waiting for this ack (gqtor_want_qrt_): everything is acknowledged now, so the QRT goes at once rather than

@@ -239,7 +239,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_OFDM_FIRST", Type::Flag, Cat::Tune, "on", "try OFDM rungs before M-FSK in the decoder when likely; =0 turns off"},
 	{"GQTOR_PAR", Type::Int, Cat::Tune, "3", "parallel decode threads for candidate rungs (capped to CPU count, >=1)"},
 	{"GQTOR_PILOT", Type::Int, Cat::Test, "0 (off)", "force a pilot every n data pulses on every rung"},
-	{"GQTOR_PROBE_STRICT", Type::Int, Cat::Tune, "0", "[undecided] GQTor rung controller: a probe is repeated at full length only when what it held beats the rung it left (1; 2: else it counts as failed)"},
+	{"GQTOR_PROBE_STRICT", Type::Int, Cat::Tune, "1", "GQTor rung controller: a probe is repeated at full length only when what it held beats the rung it left (0: when half its blocks were held, as before 2026-12-24; 2: else it counts as failed)"},
 	{"GQTOR_PROBE_BURST", Type::Flag, Cat::Tune, "off", "[undecided] 1 = frames lost from the rung controller's probe do not shorten the bursts (2026-12-24)"},
 	{"GQTOR_PROBEADV", Type::Int, Cat::Tune, "2", "a failed probe burst does not advise below the last advice (2; 0 = old behaviour)"},
 	{"GQTOR_PROBE_NOPROG", Type::Flag, Cat::Tune, "on", "treat a probe that made no progress as failed; =0 turns off"},

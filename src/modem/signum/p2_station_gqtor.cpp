@@ -1051,12 +1051,12 @@ void P2Station::gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool 
 	const bool probe = gqtor_ctrl_was_probe_;
 	gqtor_ctrl_was_probe_ = false; gqtor_ctrl_last_probe_ = probe;
 	if (probe) {                                                // the probe's answer
-		// GQTOR_PROBE_STRICT (2026-12-24, off until measured): the probe earns its repeat at full length only when what it
+		// GQTOR_PROBE_STRICT (2026-12-24; on: 36 short clean links +2.2 %, 5 better 0 worse; 50 long links identical; 0 = off): the probe earns its repeat at full length only when what it
 		// held, at its rung's rate, beats what the rung it came from is expected to carry. "Half or more" let a probe that
 		// showed the rung does NOT pay repeat for three long bursts: clean 25 dB, SL10 -> SL11 (64-QAM 0.67 -> 0.83, 1.25x
 		// the bytes), 4 of 5 held = no gain over SL10 at 22 of 22, then 3-7 of 10 lost in the repeat, 10 s of a 50 s link.
 		// 1: no repeat, the record decides (the timer is not doubled); 2: and it counts as a failed probe.
-		static const int strict = [] { const char *e = SIGNUM_KNOB("GQTOR_PROBE_STRICT"); return e ? std::atoi(e) : 0; }();
+		static const int strict = [] { const char *e = SIGNUM_KNOB("GQTOR_PROBE_STRICT"); return e ? std::atoi(e) : 1; }();
 		bool pays = true;
 		if (strict && reply && sent > 0) {
 			double ru = 0, sf = 0;

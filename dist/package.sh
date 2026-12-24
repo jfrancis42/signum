@@ -14,8 +14,8 @@
 # variant's files in out/ alone, so the two runs fill one out/.
 # Run from the source tree: dist/package.sh [--variant=V] [CXX=g++-12]. Needs dpkg-dev (dpkg-deb, dpkg-shlibdeps) and binutils.
 # Cross build: dist/package.sh --host=aarch64-linux-gnu (a Raspberry Pi package from a PC; needs the
-# cross compiler and binutils and the :arm64 -dev packages of ALSA, Opus, zlib and liblzma; with
-# --enable-encryption also OpenSSL and zstd).
+# cross compiler and binutils and the :arm64 -dev packages of ALSA, Opus, zlib, liblzma, zstd and OpenSSL; with
+# --enable-encryption OpenSSL 3.5 or later).
 # The binary finds its GUI next to itself (<bin>/../share/signum/www), so one build serves both.
 set -eu
 cd "$(dirname "$0")/.."

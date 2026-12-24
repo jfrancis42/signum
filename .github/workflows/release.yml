@@ -32,7 +32,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            g++-12 make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libssl-dev dpkg-dev binutils ca-certificates
+            g++-12 make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libzstd-dev libssl-dev dpkg-dev binutils ca-certificates
       - uses: actions/checkout@v4
       - name: The tag matches VERSION
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
@@ -80,6 +80,7 @@ jobs:
           /usr/share/signum/tui/signum-panel --help >/dev/null
           if [ "${{ matrix.pkg }}" = signum-modem ]; then signum --version | grep -q 'modem only'; else ! signum --version | grep -q 'modem only'; fi
           signum --version | grep -q 'nothing signed or encrypted'
+          signum --help | grep -q -- --plaintext-compression   # Signum's compression is in every build (zstd)
       - name: The other package replaces this one
         if: ${{ !startsWith(matrix.image, 'fedora') }}
         run: |
@@ -91,7 +92,7 @@ jobs:
       - name: Install the tarball
         if: ${{ startsWith(matrix.image, 'fedora') }}
         run: |
-          dnf install -y alsa-lib libcap opus tar gzip
+          dnf install -y alsa-lib libcap opus libzstd tar gzip
           tar xzf ${{ matrix.pkg }}-[0-9]*.tar.gz
           ./${{ matrix.pkg }}-[0-9]*/install.sh
           signum --version | head -2

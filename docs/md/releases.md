@@ -44,6 +44,15 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   144 → 0. P3 set-up greeting combined over repeats (295).
 
 ### Changed
+- **Signum's compression between two Signums is in every build**, the release packages (`signum`,
+  `signum-modem`) included: before, only a build made with `./configure --enable-encryption` had it, so the
+  packages sent PACTOR's compression only. A plain P2/P3 link between two Signums now compresses its text
+  (zstd with an English dictionary, `--plaintext-compression`, default on; the settings key, `CRYPTO STATUS`,
+  `CRYPTO PLAINCOMPRESS ON|OFF`, the GUI's Compression card, the API's station setting `compress_plain`), and any other
+  station still gets plain text. The wire format is unchanged: a build without encryption, an encryption build
+  and 3.0.0-pre1 compress between them. A build without encryption still has no encryption code at all.
+  **zstd (libzstd, 1.4 or later) is now needed by every build** (`libzstd-dev`, Fedora `libzstd-devel`, Arch
+  `zstd`; the packages depend on `libzstd1`).
 - **Measured receiver gains turned on by default** (owner, 2026-12-24; each switch `=0` for the old behaviour):
   - GQTor channel estimate fitted to the block (`GQTOR_CE2=1`): +0.7 to 1.3 dB a block on CCIR moderate/poor
     fading, never worse; simulated links +3 to 6 % on everyday channels, polar flutter +28 to 34 %. Its S/N report

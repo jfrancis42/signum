@@ -76,9 +76,7 @@
 #include "signum/autocal.hpp"
 #include "knobs.hpp"
 #include "training.hpp"
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
-#include "crypto/crypto_cli.hpp"
-#endif
+#include "crypto/crypto_cli.hpp"   // every build (--plaintext-compression); the encryption options only in an encryption build
 #include "sync/signing.hpp"
 
 #ifndef SIGNUM_VERSION
@@ -439,7 +437,9 @@ static void usage(FILE *f)
 	    "                         skips silently, so two Signums know each other (the panel's Signum / Other lamps);\n"
 	    "                         off sends nothing extra. Never on P1\n"
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
-	    "                         (with encryption or verify on, that layer's record is the marker)\n"
+	    "                         (with plaintext compression, encryption or verify on, that layer's record is the marker)\n"
+#else
+	    "                         (with plaintext compression on, its capability record is the marker)\n"
 #endif
 
 	    "  --cal FILE             timing calibration (default ~/.config/signum/calibration.conf)\n"
@@ -544,9 +544,7 @@ static void usage(FILE *f)
 	    "  --training-dir DIR     where the training node keeps everything (default ~/.local/state/signum-training/NAME)\n"
 	    "  --training-speed S     instant | fast (20x, the default) | real | a factor 1-100: how fast the simulated links are\n"
 	    "  --version, --help\n", SIGNUM_VERSION, signum::kTelnetDefaultPort, signum::kVaraDefaultPort, signum::kArdopDefaultPort);
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	signum::crypto::crypto_usage(f);
-#endif
 	signum::frontend_usage(f);
 }
 
@@ -685,9 +683,7 @@ int main(int argc, char **argv)
 			if (ga.any()) return signum::ft817_main(ga);
 		}
 	}
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	signum::crypto::CryptoOptions crypto_opt;
-#endif
 	fmodem::P2Config cfg;
 	cfg.amplitude = 4400.0f;                       // the reference firmware's PSK peak level (PSKAmpl 140)
 	cfg.allow_p3 = true;
@@ -877,9 +873,7 @@ int main(int argc, char **argv)
 			return 0;
 		}
 		else if (a == "--help" || a == "-h") { usage(stdout); return 0; }
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 		else if (signum::crypto::crypto_arg(a, val, crypto_opt)) {}
-#endif
 		else { std::fprintf(stderr, "unknown argument %s (--help)\n", a.c_str()); return 2; }
 	}
 	if (scfg.read) {
@@ -1025,9 +1019,7 @@ int main(int argc, char **argv)
 	else if (ptt_given && ptt_spec.kind == radio::PttKind::RIG) core.rig_endpoint_spec = (ptt_spec.rig_host.empty() ? std::string("127.0.0.1") : ptt_spec.rig_host) + ":" + std::to_string(ptt_spec.rig_port ? ptt_spec.rig_port : 4532);
 	else if (!own_rigctld_spec.empty()) core.rig_endpoint_spec = "127.0.0.1:4532";
 	core.rig_hold_fn = [&rig_hold](const std::string &m, int pw) { return rig_hold.override_hold(m, pw); };
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	if (const int rc = signum::crypto::crypto_setup(crypto_opt, core.crypto(), cfg.mycall); rc >= 0) return rc;
-#endif
 	core.tune().secs = tune_s; core.tune().hz = tune_hz; core.tune().db = tune_db; core.tune().method = tune_method; core.tune().radio = rig_tune.get();
 	if (!allow_calls.empty()) {
 		core.set_allow_calls(allow_calls);

@@ -328,7 +328,7 @@ Each card says when its settings apply:
 | Setting | Command / option | Range | Default |
 |---|---|---|---|
 | PACTOR compression | `MOde` | ASCII, Huffman, PMC: the compression every PACTOR station (SCS included) understands; at once | PMC |
-| Signum compression, plain links | `--plaintext-compression`, `CRYPTO PLAINCOMPRESS` | On / Off: zstd with an English dictionary on an unencrypted P2/P3 link between two Signums with it on (it replaces PACTOR's on that link); from the next link. In a build with encryption only | On |
+| Signum compression, plain links | `--plaintext-compression`, `CRYPTO PLAINCOMPRESS` | On / Off: zstd with an English dictionary on an unencrypted P2/P3 link between two Signums with it on (it replaces PACTOR's on that link); from the next link. In every build | On |
 | Signum compression, encrypted links | `--encryption-compression`, `CRYPTO COMPRESS` | On / Off: the same, before encrypting; from the next link. In a build with encryption only | On |
 
 In a build without encryption the card says that Signum's own compression needs `./configure --enable-encryption`.

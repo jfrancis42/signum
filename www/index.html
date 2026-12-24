@@ -885,11 +885,10 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="form">
           <div class="k">PACTOR compression (MOde)</div><div class="seg" id="c_mode" data-opt="MOde"><button data-v="0">ASCII</button><button data-v="1">Huffman</button><button data-v="2">PMC</button></div>
           <div class="hint">the compression every PACTOR station understands (SCS included): default PMC (Huffman or PMC, whichever is shorter); at once</div>
-          <div class="k crypto-only">Signum compression, plain links</div><div class="seg crypto-only" id="cr_pcomp" data-opt="--plaintext-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
-          <div class="hint crypto-only">zstd with an English dictionary on an unencrypted P2/P3 link when both stations are Signums with it on (it replaces the PACTOR compression above on that link); any other station gets the PACTOR compression, unchanged; default on; from the next link</div>
+          <div class="k">Signum compression, plain links</div><div class="seg" id="c_pcomp" data-opt="--plaintext-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint">zstd with an English dictionary on an unencrypted P2/P3 link when both stations are Signums with it on (it replaces the PACTOR compression above on that link); any other station gets the PACTOR compression, unchanged; default on; from the next link</div>
           <div class="k crypto-only">Signum compression, encrypted links</div><div class="seg crypto-only" id="cr_comp" data-opt="--encryption-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint crypto-only">the same, before encrypting, when both Signums have it on; default on; from the next link</div>
-          <div class="hint nocrypto-only" style="grid-column:1/-1">Signum's own compression (zstd, Signum to Signum) is in builds made with <code>./configure --enable-encryption</code>; this build has PACTOR's only.</div>
         </div>
       </div>
       <div class="card"><h2>Display <span>this browser only</span></h2>
@@ -3937,9 +3936,10 @@ $("#c_keep").onclick = () => {                    // the live settings that have
   const o = {"call": d(st.mycall, "N0CALL"), "mylevel": d(st.mylevel, 3), "tones": d(`${st.tone_lo},${st.tone_hi}`, "1400,1600"), "listen": st.listen ? null : "off",
     "cpu-adaptive": st.cpu_adaptive ? null : "off", "peer-marker": st.peer_marker === 0 ? "off" : null, "alc-warn": st.alc_warn === 0 ? "off" : null, "tune-tone": d(st.tune_s, 0), "tune-method": d(st.tune_method || "auto", "auto"), "tune-hz": d(st.tune_hz, 1500), "tune-db": d(st.tune_db, 0),
     "tx-gain": d(+st.tx_gain, 0), "max-key": d(st.max_key, 90), "pduplex": st.pduplex ? "on" : null, "pdtimer": d(st.pdtimer, 12),
-    "gqtor-call": st.gqcall === undefined ? null : d(["off", "known", "always", "only"][st.gqcall], "known")};
+    "gqtor-call": st.gqcall === undefined ? null : d(["off", "known", "always", "only"][st.gqcall], "known"),
+    "plaintext-compression": st.compress_plain === 0 ? "off" : null};
   if (crBuilt && cr) Object.assign(o, {"encryption-trust": d(cr.trust, "tofu"), "encryption-wait": d(cr.wait_s, 60),
-    "encryption-compression": cr.compress === false ? "off" : null, "encryption-pq": cr.pq ? "on" : null, "plaintext-compression": cr.compress_plain === false ? "off" : null, "verify-trust": d(cr.verify_trust || "stored", "stored"), "sign": cr.sign ? "on" : null});
+    "encryption-compression": cr.compress === false ? "off" : null, "encryption-pq": cr.pq ? "on" : null, "verify-trust": d(cr.verify_trust || "stored", "stored"), "sign": cr.sign ? "on" : null});
   startSet(o); $("#c_keepmsg").textContent = "kept: the next start begins with these";
   setTimeout(() => $("#c_keepmsg").textContent = "", 4000);
 };
@@ -3967,6 +3967,7 @@ function showConfig(m) {
   if (document.activeElement !== $("#c_call")) $("#c_call").value = st.mycall || "";
   segSet("c_cpuad", st.cpu_adaptive);
   if ("peer_marker" in st) segSet("c_peer", st.peer_marker);
+  if ("compress_plain" in st) segSet("c_pcomp", st.compress_plain);   // Signum's plaintext compression (every build)
   if ("gqtor" in st) segSet("c_gqtor", st.gqtor);
   if ("gqchat" in st) segSet("c_gqchat", st.gqchat);
   if ("gqmax" in st && document.activeElement !== $("#c_gqmax")) $("#c_gqmax").value = st.gqmax || 0;
@@ -4115,7 +4116,7 @@ document.querySelectorAll("#s_encryption button").forEach(b => b.onclick = () =>
 document.querySelectorAll("#cr_sign button").forEach(b => b.onclick = () => crReq("set", {sign: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "sign on: in verify mode every record carries a tag (from the next link)" : "sign off: the identity is checked at link start only (from the next link)")));
 document.querySelectorAll("#cr_vtrust button").forEach(b => b.onclick = () => crReq("set", {verify_trust: b.dataset.v}, crAct("cr_msg", "trust (verify): " + {stored: "only stored keys", tofu: "first contact allowed", verified: "only verified keys"}[b.dataset.v])));
 D("cr_ackoff").onclick = () => crReq("ack_withdraw", {}, crAct("cr_msg", "acknowledgement withdrawn, encryption off: turning it on asks for NOT-AMATEUR again"));
-document.querySelectorAll("#cr_pcomp button").forEach(b => b.onclick = () => crReq("set", {compress_plain: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "plaintext compression on (ALPHA; from the next link)" : "plaintext compression off (from the next link)")));
+document.querySelectorAll("#c_pcomp button").forEach(b => b.onclick = () => setStation({compress_plain: +b.dataset.v}));   // (every build: a station setting)
 document.querySelectorAll("#cr_pq button").forEach(b => b.onclick = () => crReq("set", {pq: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "post-quantum required (from the next link)" : "post-quantum off (from the next link)")));
 document.querySelectorAll("#cr_comp button").forEach(b => b.onclick = () => crReq("set", {compress: b.dataset.v === "1"}, crAct("cr_msg", b.dataset.v === "1" ? "compression on (from the next link)" : "compression off (from the next link)")));
 document.querySelectorAll("#cr_trust button").forEach(b => b.onclick = () => crReq("set", {trust: b.dataset.v}, crAct("cr_msg", "trust (encryption): " + {stored: "only stored keys", tofu: "first contact allowed", verified: "only verified keys"}[b.dataset.v])));
@@ -4326,7 +4327,7 @@ D("crs_replace").onclick = crReplaceDlg;
 function showCrypto(c) {
   cr = c; if (!c) return;
   D("cr_warning").textContent = c.warning || ""; D("cr_notcomp").textContent = c.not_compatible || ""; D("cr_noplain").textContent = c.no_plain || "";
-  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0); segSet("cr_pcomp", c.compress_plain === false ? 0 : 1);
+  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0);
   for (const id of ["cr_pq_k", "cr_pq", "cr_pq_h"]) { const e = D(id); if (e) e.style.display = c.pq_available ? "" : "none"; } segSet("cr_trust", c.trust);
   segSet("cr_sign", c.sign ? 1 : 0); segSet("cr_vtrust", c.verify_trust || "stored");
   if (document.activeElement !== D("cr_wait")) D("cr_wait").value = c.wait_s;

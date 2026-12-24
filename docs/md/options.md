@@ -209,6 +209,15 @@ record, alias, bundle, space-weather bulletin or rf-ip link that carries no sign
 |---|---|---|
 | `--unsigned accept\|refuse` | `accept` | `accept`: take it, marked unverified (a key it carries is a claim, never a signing key); `refuse`: refuse it. Also `unsigned = ...` in the settings file |
 
+## Signum compression
+
+Between two Signums only, in every build (since 3.0.0; the release packages included). See
+[Encryption](encryption.md#how-it-works-briefly), "Plaintext compression".
+
+| Option | Default | What it does |
+|---|---|---|
+| `--plaintext-compression on\|off` | on | compress a plain (unencrypted) Signum-to-Signum P2/P3 link (zstd + English dictionary); the link starts plain and switches once both records have crossed, so nothing is held; a station that is not a Signum just gets plain text; not offered with the peer marker off. Also `plaintext-compression = ...` in the settings file |
+
 ## Encryption
 
 Between two Signums only, off by default, **illegal on the amateur bands**; only in a build made
@@ -223,7 +232,6 @@ with `./configure --enable-encryption` (not the default). See [Encryption](encry
 | `--sign on\|off` | off | verify: a 16-byte authentication tag on every record (data still in clear; a bad tag ends the link); off: the identity is checked at link start only and a takeover after it is not detected. No extra effect with encryption on |
 | `--encryption-wait S` | 60 | the capability record and the handshake, each at most S s (10-600) |
 | `--encryption-compression on\|off` | on | compress before encrypting (zstd with a dictionary), used when both Signums have it on |
-| `--plaintext-compression on\|off` | on | compress a plain (unencrypted) Signum-to-Signum link too (zstd + English dictionary; a build with encryption); the link starts plain and switches once both records have crossed, so nothing is held; a station that is not a Signum just gets plain text; not offered with the peer marker off |
 | `--encryption-pq on\|off` | off | require post-quantum (hybrid X25519 + ML-KEM-768) key exchange; both stations must, or the link ends. Only in an encryption build (`./configure --enable-encryption`, not with `--no-pqc`) ([Encryption](encryption.md#post-quantum-encryption-pqc)) |
 | `--key-dir DIR` | `~/.config/signum/keys` | the keys (environment `SIGNUM_KEY_DIR` instead of the default: the tests use it so that they never touch yours). One Signum per directory: a second one on the same directory refuses to start with `--encryption on` or `verify`, and otherwise runs with encryption unavailable ([Encryption](encryption.md#files)) |
 | `--pad-dir DIR` | `~/.config/signum/pads` | the one-time pads root for `--encryption otp` (environment `SIGNUM_PAD_DIR` instead of the default); pads for a station live in `DIR/<their callsign>/` (base callsign, no SSID) ([OTP](otp.md)) |

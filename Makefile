@@ -22,16 +22,18 @@ PQC      ?= no
 # Software updates over the network (docs/md/updates.md) are turned off in every build: the code is kept, and only
 # `make UPDATES=yes` (a developer's build, never a release) compiles it back in (SIGNUM_UPDATES).
 UPDATES  ?= no
-# Encryption (docs/md/encryption.md), opt-in: ./configure --enable-encryption (CRYPTO = yes) needs OpenSSL's
-# libcrypto and zstd; the default (CRYPTO = no) builds with no encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled
-# in with SIGNUM_CRYPTO (in DEFS).
+# Encryption (docs/md/encryption.md), opt-in: ./configure --enable-encryption (CRYPTO = yes); the default (CRYPTO = no)
+# builds with no on-air encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled in with SIGNUM_CRYPTO (in DEFS).
+# Signum's own compression between two Signums (zstd + an English dictionary: src/crypto/link_crypto.cpp, caps.cpp,
+# crypto_control.cpp, crypto_cli.cpp) is in EVERY build since 3.0.0, so libzstd is always linked.
 # Post-quantum (hybrid ML-KEM, wip/pqc-roadmap.md), opt-in: ./configure --enable-pqc (PQC = yes, which forces
 # CRYPTO = yes) needs OpenSSL 3.5+; the code is compiled in with SIGNUM_PQC (in DEFS) on top of SIGNUM_CRYPTO.
 # The TCP transports under sync (src/transport/, docs/md/transports.md) are built in EVERY build: an internet link is
 # always encrypted (Noise, src/crypto/noise.cpp + keys.cpp), amateur build or not, so OpenSSL's libcrypto is always
-# linked. What --enable-encryption adds is encryption ON THE AIR (link_crypto, OTP, the CRYPTO command, zstd).
+# linked. What --enable-encryption adds is encryption ON THE AIR (link_crypto's encryption, verify and OTP, the
+# CRYPTO command's encryption and key subcommands).
 CRYPTO_LIBS ?= -lcrypto -lzstd
-LIBS     ?= -lasound -lopus -lz -llzma $(if $(filter yes,$(CRYPTO)),$(CRYPTO_LIBS),-lcrypto)
+LIBS     ?= -lasound -lopus -lz -llzma $(CRYPTO_LIBS)
 prefix     ?= /usr/local
 bindir     ?= $(prefix)/bin
 datadir    ?= $(prefix)/share
@@ -55,7 +57,10 @@ FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)
 DEP       = -MMD -MP
 MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(wildcard src/modem/signum/*.cpp src/radio/*.cpp))
 CRYPTO_OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/crypto/*.cpp))
-NOISE_OBJ  := build/obj/crypto/noise.o build/obj/crypto/keys.o
+# every build: Noise + keys (the internet links) and the on-air layer for its plaintext compression (compiled
+# without SIGNUM_CRYPTO it has no encryption, verify or OTP code)
+NOISE_OBJ  := build/obj/crypto/noise.o build/obj/crypto/keys.o build/obj/crypto/caps.o build/obj/crypto/link_crypto.o \
+              build/obj/crypto/crypto_control.o build/obj/crypto/crypto_cli.o
 APP_OBJ    := $(patsubst src/%.cpp,build/obj/%.o,$(filter-out src/frontend_none.cpp,$(wildcard src/*.cpp src/chat/*.cpp src/sync/*.cpp $(if $(WEB),src/transport/*.cpp))) $(FRONT)) \
               $(if $(filter yes,$(CRYPTO)),$(CRYPTO_OBJ),$(NOISE_OBJ))
 # Real-time priority for whoever runs the binary: the file capabilities CAP_SYS_NICE (SCHED_FIFO for the

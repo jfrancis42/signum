@@ -233,6 +233,15 @@ public:
 		// noise is small against the channel's and the higher mean power wins (corpus replay 2026-12-20: ACKs clipped
 		// at 4.5 lost blocks on every channel, 0 better / 12 worse bursts over two corpora).
 		static const double clo = [] { const char *e = SIGNUM_KNOB("GQTOR_CLIP_LO"); return e ? std::atof(e) : 0.0; }();
+		// GQTOR_XRUNGS: each X rung's own clip level (GQTOR_XCLIP="c1,c2,c3" dB for calibration runs; both ends)
+		if (is_xrung(m.id)) {
+			static double xc[3] = {5.0, 6.0, 6.0};
+			static const bool init = [] { const char *e = SIGNUM_KNOB("GQTOR_XCLIP"); const char *p = e;
+				for (int j = 0; j < 3 && p; j++) { xc[j] = std::atof(p); p = std::strchr(p, ','); if (p) p++; }
+				return true; }();
+			(void)init;
+			return xc[m.id - kX1];
+		}
 		return m.bits <= 2 ? (clo > 0 && m.id != kAckId ? clo : 3.5) : m.bits <= 4 ? (c16 > 0 && m.rate <= 0.5 ? c16 : 6.0) : 8.0;
 	}
 

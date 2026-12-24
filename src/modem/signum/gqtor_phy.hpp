@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <complex>
+#include <map>
 #include <memory>
 #include <vector>
 #include <cmath>
@@ -775,6 +776,180 @@ struct Phy {
 		return true;
 	}
 
+	// GQTOR_CE2 (fable3, 2026-12-23; 0 = off): the channel estimate with its model fitted by maximum likelihood on
+	// every pilot of the block (ce_ml), in place of ce_lmmse's. ce_lmmse reads the time coherence from neighbouring
+	// pilot rows as r1 = (their correlation) x ps / (ps - noise): near a rung's threshold on a fading channel the
+	// denominator is small and noisy, r1 reads 1.0000 (measured: CCIR poor, SL5 at 1 dB PEP, 16 blocks of 16), and the
+	// estimate then averages every pilot row of a block the channel moves through. With the true channel given, the
+	// same blocks decode 2-3.5 dB lower (SL5 poor: 143 of 200 at 0 dB against 21; SL7 poor 118 at 6 dB against 54).
+	//   1 = ce_ml in place of ce_lmmse;  2 = ce_ml only where ce_lmmse reads r1 over 0.999 or declines.
+	static int ce2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2"); return e ? std::atoi(e) : 0; }(); return v; }
+	// Eigenvectors (columns of U, row-major n x n) and eigenvalues of a real symmetric matrix: cyclic Jacobi.
+	static void sym_eig(std::vector<double> A, int n, std::vector<double> &U, std::vector<double> &lam)
+	{
+		U.assign(size_t(n) * size_t(n), 0.0); for (int i = 0; i < n; i++) U[size_t(i * n + i)] = 1.0;
+		for (int sweep = 0; sweep < 60; sweep++) {
+			double off = 0, dg = 0;
+			for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { const double v = A[size_t(i * n + j)]; if (i == j) dg += v * v; else off += v * v; }
+			if (off <= 1e-22 * (dg + 1e-300)) break;
+			for (int p = 0; p < n - 1; p++) for (int q2 = p + 1; q2 < n; q2++) {
+				const double apq = A[size_t(p * n + q2)];
+				if (std::fabs(apq) < 1e-300) continue;
+				const double th = (A[size_t(q2 * n + q2)] - A[size_t(p * n + p)]) / (2.0 * apq);
+				const double t = (th >= 0 ? 1.0 : -1.0) / (std::fabs(th) + std::sqrt(th * th + 1.0));
+				const double c = 1.0 / std::sqrt(t * t + 1.0), s = t * c;
+				for (int k = 0; k < n; k++) { const double akp = A[size_t(k * n + p)], akq = A[size_t(k * n + q2)]; A[size_t(k * n + p)] = c * akp - s * akq; A[size_t(k * n + q2)] = s * akp + c * akq; }
+				for (int k = 0; k < n; k++) { const double apk = A[size_t(p * n + k)], aqk = A[size_t(q2 * n + k)]; A[size_t(p * n + k)] = c * apk - s * aqk; A[size_t(q2 * n + k)] = s * apk + c * aqk; }
+				for (int k = 0; k < n; k++) { const double ukp = U[size_t(k * n + p)], ukq = U[size_t(k * n + q2)]; U[size_t(k * n + p)] = c * ukp - s * ukq; U[size_t(k * n + q2)] = s * ukp + c * ukq; }
+			}
+		}
+		lam.assign(size_t(n), 0.0); for (int i = 0; i < n; i++) lam[size_t(i)] = std::max(0.0, A[size_t(i * n + i)]);
+	}
+	struct Eig { std::vector<double> U, lam; };
+	// The model's candidates. Frequency: a uniform delay profile T ms wide (centre tc, a phase ramp taken off first, so
+	// the matrix is real): r(dk) = sinc(0.1 T dk). Time: Gaussian, r(d rows) = r1^((d / D)^2), D = a pilot spacing.
+	static const std::vector<double> &ce2_T() { static const std::vector<double> v = {1.0, 1.5, 2.25, 3.25, 4.5, 6.5, 9.0}; return v; }
+	static const std::vector<double> &ce2_r1() { static const std::vector<double> v = {0.99999, 0.9995, 0.998, 0.993, 0.98, 0.95, 0.9, 0.8, 0.65, 0.45}; return v; }
+	std::shared_ptr<const Eig> ce2_feig(int ti) const
+	{
+		static std::mutex mu; static std::map<std::pair<int, int>, std::shared_ptr<const Eig>> cache;
+		std::lock_guard<std::mutex> lk(mu);
+		auto &e = cache[{nc, ti}];
+		if (!e) {
+			const double T = ce2_T()[size_t(ti)];
+			std::vector<double> S(size_t(nc) * size_t(nc));
+			for (int i = 0; i < nc; i++) for (int j = 0; j < nc; j++) { const double x = 0.1 * T * double(i - j); S[size_t(i * nc + j)] = std::fabs(x) < 1e-9 ? 1.0 : std::sin(M_PI * x) / (M_PI * x); }
+			auto g = std::make_shared<Eig>(); sym_eig(S, nc, g->U, g->lam); e = g;
+		}
+		return e;
+	}
+	std::shared_ptr<const Eig> ce2_teig(const std::vector<int> &ppos, int ri) const
+	{
+		static std::mutex mu; static std::map<std::vector<int>, std::shared_ptr<const Eig>> cache;
+		std::vector<int> key = ppos; key.push_back(pilotP); key.push_back(ri);
+		std::lock_guard<std::mutex> lk(mu);
+		auto &e = cache[key];
+		if (!e) {
+			const int n = int(ppos.size()); const double lr = std::log(ce2_r1()[size_t(ri)]), D = double(pilotP + 1);
+			std::vector<double> R(size_t(n) * size_t(n));
+			for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { const double x = double(ppos[size_t(i)] - ppos[size_t(j)]) / D; R[size_t(i * n + j)] = std::exp(lr * x * x); }
+			auto g = std::make_shared<Eig>(); sym_eig(R, n, g->U, g->lam); e = g;
+			if (cache.size() > 4000) cache.clear();   // (layouts x candidates: a few hundred in practice)
+		}
+		return e;
+	}
+	// log-likelihood (up to a constant) of independent complex Gaussians pw[i] (their squared sizes) with variances
+	// rho * ev[i] + (1 - rho), maximised over rho on a grid; ev: the model's eigenvalues (mean 1). rho (out): the best.
+	static double ce2_ll(const std::vector<double> &pw, const std::vector<double> &ev, double &rho)
+	{
+		static const std::vector<double> grid = [] { std::vector<double> g; for (double x = -3.5; x <= 9.01; x += 0.5) g.push_back(1.0 / (1.0 + std::exp(-x))); return g; }();
+		double best = -1e300; rho = grid[0];
+		const size_t n = pw.size();
+		for (double r : grid) {
+			double ll = 0, prod = 1.0; const double c = 1.0 - r;
+			for (size_t i = 0; i < n; i++) {
+				const double v = r * ev[i] + c;
+				ll -= pw[i] / v; prod *= v;
+				if ((i & 7) == 7) { ll -= std::log(prod); prod = 1.0; }
+			}
+			ll -= std::log(prod);
+			if (ll > best) { best = ll; rho = r; }
+		}
+		return best;
+	}
+	// The estimate. Same contract as ce_lmmse (h per row and carrier, mse per row, sig2n the noise per cell, nkv the
+	// per-carrier noise, r1out the time coherence a pilot spacing apart). The pilots Z (npl x nc) are modelled as
+	// Ph Rt (x) Rf + s2 I; in the eigenvectors of Rt and Rf the entries are independent with variances
+	// Ph lt_i lf_j + s2, so the likelihood of a candidate (delay window, coherence, Ph / s2) costs one pass over the
+	// pilots, and the Wiener estimate is a per-entry shrink. Stage 1: the delay window, rows taken as independent in
+	// time (no time model can mislead it); stage 2: the coherence, with that window.
+	bool ce_ml(const std::vector<std::vector<cd>> &z, int np, const std::vector<int> &ppos,
+	           std::vector<std::vector<cd>> &h, std::vector<double> &mse, double &sig2n, std::vector<double> *nkv = nullptr, double *r1out = nullptr) const
+	{
+		const int npl = int(ppos.size());
+		if (npl < 2 || nc < 8) return false;
+		double ptot = 0; for (int pp : ppos) for (int k = 0; k < nc; k++) ptot += std::norm(z[size_t(pp)][size_t(k)]);
+		ptot /= double(npl * nc);
+		if (!(ptot > 0)) return false;
+		double tc0, T0;
+		{ std::vector<std::vector<cd>> zp; for (int pp : ppos) zp.push_back(z[size_t(pp)]); delay_arc(zp, tc0, T0); }
+		// stage 1: (tc, T)
+		const auto &Ts = ce2_T();
+		static const double dtc[] = {0.0, -0.5, 0.5, -1.0, 1.0};
+		double best = -1e300, btc = tc0, brho = 0.5; int bti = 0;
+		std::vector<cd> zf(size_t(npl) * size_t(nc)), zbest;
+		std::vector<double> pw(size_t(npl) * size_t(nc)), ev(size_t(npl) * size_t(nc));
+		std::vector<cd> ph(static_cast<size_t>(nc));
+		for (double d : dtc) {
+			const double tc = std::fmod(tc0 + d + 10.0, 10.0) * 1e-3;
+			for (int k = 0; k < nc; k++) ph[size_t(k)] = std::polar(1.0, 2 * M_PI * 100.0 * double(k) * tc);   // conj of the ramp
+			for (int ti = 0; ti < int(Ts.size()); ti++) {
+				const auto fe = ce2_feig(ti);
+				for (int i = 0; i < npl; i++) {
+					const auto &row = z[size_t(ppos[size_t(i)])];
+					for (int j = 0; j < nc; j++) { cd a = 0; for (int k = 0; k < nc; k++) a += row[size_t(k)] * ph[size_t(k)] * fe->U[size_t(k * nc + j)]; zf[size_t(i * nc + j)] = a; }
+				}
+				for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++) { pw[size_t(i * nc + j)] = std::norm(zf[size_t(i * nc + j)]) / ptot; ev[size_t(i * nc + j)] = fe->lam[size_t(j)]; }
+				double rho; const double ll = ce2_ll(pw, ev, rho);
+				if (ll > best) { best = ll; btc = tc; bti = ti; brho = rho; zbest = zf; }
+			}
+		}
+		(void)brho;
+		const auto fe = ce2_feig(bti);
+		// stage 2: r1
+		const auto &Rs = ce2_r1();
+		double best2 = -1e300, rho2 = 0.5; int bri = 0;
+		std::vector<cd> g(size_t(npl) * size_t(nc)), gbest;
+		for (int ri = 0; ri < int(Rs.size()); ri++) {
+			const auto te = ce2_teig(ppos, ri);
+			for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++) { cd a = 0; for (int r = 0; r < npl; r++) a += te->U[size_t(r * npl + i)] * zbest[size_t(r * nc + j)]; g[size_t(i * nc + j)] = a; }
+			for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++) { pw[size_t(i * nc + j)] = std::norm(g[size_t(i * nc + j)]) / ptot; ev[size_t(i * nc + j)] = te->lam[size_t(i)] * fe->lam[size_t(j)]; }
+			double rho; const double ll = ce2_ll(pw, ev, rho);
+			if (ll > best2) { best2 = ll; bri = ri; rho2 = rho; gbest = g; }
+		}
+		const double r1 = Rs[size_t(bri)];
+		if (r1out) *r1out = r1;
+		static const double rmin = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_RMIN"); return e ? std::atof(e) : 0.6; }();
+		const double Ph = rho2 * ptot, s2 = std::max((1.0 - rho2) * ptot, 1e-9 * ptot);
+		sig2n = s2;
+		{ static const bool dbg = SIGNUM_KNOB("GQTOR_CE_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[ce2] T %.2f ms tc %.2f ms (arc %.2f / %.2f) r1 %.5f rho %.4f s2 %.4g Ph %.4g\n", Ts[size_t(bti)], btc * 1e3, T0, tc0, r1, rho2, s2, Ph); }
+		if (r1 < rmin) return false;   // a fast fade: the two-pilot interpolation's job, as with ce_lmmse
+		const auto te = ce2_teig(ppos, bri);
+		// X = (Ph R + s2 I)^-1 Z in the eigenvectors, times Ph and the frequency eigenvalue: y_ij = Ph lf_j g_ij / (Ph lt_i lf_j + s2)
+		std::vector<cd> yv(size_t(npl) * size_t(nc));
+		for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++)
+			yv[size_t(i * nc + j)] = gbest[size_t(i * nc + j)] * (Ph * fe->lam[size_t(j)] / (Ph * te->lam[size_t(i)] * fe->lam[size_t(j)] + s2));
+		for (int k = 0; k < nc; k++) ph[size_t(k)] = std::polar(1.0, -2 * M_PI * 100.0 * double(k) * btc);          // the ramp back on
+		h.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0))); mse.assign(size_t(np), 0.0);
+		const double lr = std::log(r1), D = double(pilotP + 1);
+		std::vector<double> rt(static_cast<size_t>(npl)), a(static_cast<size_t>(npl));
+		std::vector<cd> gj(static_cast<size_t>(nc));
+		for (int p = 0; p < np; p++) {
+			for (int i = 0; i < npl; i++) { const double x = double(p - ppos[size_t(i)]) / D; rt[size_t(i)] = std::exp(lr * x * x); }
+			for (int i = 0; i < npl; i++) { double s = 0; for (int r = 0; r < npl; r++) s += te->U[size_t(r * npl + i)] * rt[size_t(r)]; a[size_t(i)] = s; }
+			double red = 0;
+			for (int j = 0; j < nc; j++) {
+				cd s = 0; double q2 = 0; const double lf = fe->lam[size_t(j)];
+				for (int i = 0; i < npl; i++) { s += a[size_t(i)] * yv[size_t(i * nc + j)]; q2 += a[size_t(i)] * a[size_t(i)] / (Ph * te->lam[size_t(i)] * lf + s2); }
+				gj[size_t(j)] = s; red += lf * lf * q2;
+			}
+			for (int k = 0; k < nc; k++) { cd s = 0; for (int j = 0; j < nc; j++) s += fe->U[size_t(k * nc + j)] * gj[size_t(j)]; h[size_t(p)][size_t(k)] = s * ph[size_t(k)]; }
+			mse[size_t(p)] = std::max(0.0, Ph - Ph * Ph * red / double(nc));
+		}
+		if (nkv) {   // per-carrier noise: each carrier's pilot residual, scaled so their mean is s2, shrunk toward the median and never under it (as ce_lmmse)
+			std::vector<double> raw(static_cast<size_t>(nc), 0.0); double tot = 0;
+			for (int k = 0; k < nc; k++) { double rr = 0; for (int pp : ppos) rr += std::norm(z[size_t(pp)][size_t(k)] - h[size_t(pp)][size_t(k)]); raw[size_t(k)] = rr; tot += rr; }
+			nkv->assign(size_t(nc), s2);
+			if (tot > 0) {
+				for (double &v : raw) v *= s2 * double(nc) / tot;
+				std::vector<double> srt2 = raw; std::nth_element(srt2.begin(), srt2.begin() + nc / 2, srt2.end());
+				const double med = srt2[size_t(nc / 2)] + 1e-30;
+				for (int k = 0; k < nc; k++) (*nkv)[size_t(k)] = std::max(med, (npl * raw[size_t(k)] + 3.0 * med) / (npl + 3.0));
+			}
+		}
+		return true;
+	}
+
 	// gw (optional, y.size() entries): each sample's probability of being free of static, from the soft impulse
 	// suppressor that already scaled y (soften_impulses' gout). With GQTOR_LSQ=1|2 the rows it touched are
 	// demodulated again from the samples it trusts (reconstruct_rows), and their noise is raised in the soft bits.
@@ -1164,7 +1339,12 @@ struct Phy {
 		auto do_ce = [&] {
 			static const bool cen = [] { const char *e = SIGNUM_KNOB("GQTOR_CE_NOISE"); return !e || std::atoi(e) != 0; }();
 			double s2n = 0; std::vector<double> nkv;
-			const bool ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
+			bool ok;
+			if (ce2() == 1) ok = ce_ml(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);          // GQTOR_CE2: the model fitted on every pilot
+			else {
+				ok = ce_lmmse(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1);
+				if (ce2() == 2 && (!ok || ce_r1 > 0.999)) { hce.clear(); hmse.clear(); nkv.clear(); ok = ce_ml(z, np, ppos, hce, hmse, s2n, &nkv, &ce_r1); }
+			}
 			if (cen && nkv.size() == size_t(nc)) { sig2k_ce = nkv; ce_noise = true; }   // also for the interpolation (fast fades)
 			if (!ok && ce_nfb() < 1) ce_noise = false;
 			if (ok) {

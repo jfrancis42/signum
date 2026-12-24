@@ -118,6 +118,21 @@ there, build OpenSSL 3.5 into its own prefix as [Encryption](encryption.md#post-
 shows, or add `--no-pqc` for classical encryption only, which needs OpenSSL 3.0 or later). OpenSSL 3 is Apache-2.0, which may be combined
 with Signum's GPL-3.0; the older OpenSSL 1.1.1 licence may not.
 
+### Running Signum in a container (Docker, Podman)
+
+The packages give `/usr/bin/signum` two file capabilities, `cap_sys_nice` and `cap_ipc_lock`, for real-time
+priority. A container's default capability set does not include them, and the kernel then refuses to start a
+program that carries them: Signum fails with "Operation not permitted" before it prints anything. Either allow
+the two capabilities when you start the container:
+
+```
+docker run --cap-add=SYS_NICE --cap-add=IPC_LOCK ...     # podman run takes the same options
+```
+
+or remove them from the binary inside the image (`setcap -r /usr/bin/signum`); Signum then runs without
+real-time priority, which is fine for tests but can drop audio on a busy machine. For a radio you also need the
+sound card (`--device /dev/snd`) and the serial port (`--device /dev/ttyUSB0`) passed into the container.
+
 ### Real-time priority and the serial port on other distributions
 
 The script's steps 2 and 3 are Debian-only; elsewhere do them by hand:

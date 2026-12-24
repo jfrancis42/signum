@@ -68,7 +68,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CE", Type::Int, Cat::Tune, "1", "channel estimator mode: 0 two-pilot interpolation only, 1 LMMSE estimate then interpolation"},
 	{"GQTOR_CE2", Type::Int, Cat::Tune, "1 (on, 2026-12-24)", "channel estimate whose delay window, time coherence and noise are fitted by maximum likelihood on every pilot of the block: 1 = in place of the LMMSE's, 2 = only where the LMMSE reads a steady channel or declines (fable3)"},
 	{"GQTOR_CE2_RMIN", Type::Double, Cat::Tune, "0", "[undecided] time coherence (a pilot spacing apart) under which the GQTOR_CE2 estimate declines and the two-pilot interpolation is used (fable3)"},
-	{"GQTOR_CE2_SKIP", Type::Int, Cat::Tune, "0 (off)", "[undecided] with GQTOR_CE2: after a failed first decode, skip the two-pilot interpolation's decode unless the burst had static in it or the pilots' coherence is under GQTOR_CE2_SKIP_R (about half a failed block's CPU)"},
+	{"GQTOR_CE2_SKIP", Type::Int, Cat::Tune, "1 (on, 2026-12-24; 0 off)", "with GQTOR_CE2: after a failed first decode, skip the two-pilot interpolation's decode unless the burst had static in it or the pilots' coherence is under GQTOR_CE2_SKIP_R (about half a failed block's CPU)"},
 	{"GQTOR_CE2_SKIP_R", Type::Double, Cat::Tune, "0.8", "GQTOR_CE2_SKIP: the interpolation retry is kept under this pilot coherence (fast flutter)"},
 	{"GQTOR_CE2_SNR", Type::Flag, Cat::Tune, "on (2026-12-24; 0 off)", "with GQTOR_CE2: a block reports its S/N measured through the estimate that decoded it, not through the two-pilot interpolation (fable3)"},
 	{"GQTOR_CE2_SNR_OFF", Type::Double, Cat::Tune, "1.8", "[undecided] dB taken off a GQTOR_CE2_SNR reading (its excess over the interpolation's on white noise) (fable3)"},

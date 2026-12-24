@@ -3417,6 +3417,17 @@ CPU health is not OK. **At link level it is not shown**: over the same ten cases
 (better on noisy urban 12 and residential 12, worse on NVIS 15 and quiet rural 8, all inside the seed spread);
 with 14 seeds on four cases +1.5 % (17 better, 12 worse, 27 identical).
 
+**`GQTOR_CE2_SKIP` (default 1 since 2026-12-24): the retry the fitted estimate made useless.** A block that fails
+its first decode was decoded again through the straight line between two pilots. With the fitted estimate that
+second decode almost never wins and costs about half a failed block's time, so it is now tried only where it
+still does: when the burst's impulse suppressor found static, or when the pilots' coherence a spacing apart is
+under 0.8 (`GQTOR_CE2_SKIP_R`; failed blocks on CCIR poor read 0.90-0.95, on polar flutter 0.05-0.45). Blocks
+decoded, off -> on: SL7 CCIR poor at 4 / 6 / 8 dB 38 / 100 / 160 of 200 both, 27.6 / 19.1 / 14.1 -> 18.0 / 13.3 / 6.5 ms
+a block; SL5 CCIR poor at -2 / 0 / 2 dB 33 / 103 / 179 -> 33 / 105 / 180, 29.7 / 25.7 / 15.9 -> 14.6 / 12.2 / 9.1 ms; SL5
+white noise 23 / 104 / 189 -> 24 / 107 / 189; flutter, NVIS, noisy urban, residential, urban crashes: the same
+counts (times taken on a loaded machine). Links, 54 paired (five plain presets and four behind the radio model,
+6 seeds each): 53 identical, one better. `GQTOR_CE2_SKIP=0`: always tried.
+
 **`GQTOR_CE2_SNR=1` (default 0): the S/N a fast fade reports.** A decoded block reports its S/N measured through
 the two-pilot interpolation (the receiver the advice tables were calibrated with). On polar flutter that read
 2.7 / 5.0 / 5.8 dB at 12 / 20 / 28 dB PEP, and the rung advice works from it. With the switch, a block decoded

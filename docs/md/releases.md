@@ -29,6 +29,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   144 → 0. P3 set-up greeting combined over repeats (295).
 
 ### Changed
+- **GQTor: about a third less CPU on blocks that fail** (`GQTOR_CE2_SKIP`, on): with the fitted channel estimate
+  the old interpolation retry is tried only under static or fast flutter. Same blocks decoded; 53 of 54 simulated
+  links identical.
 - **Measured receiver gains turned on by default** (owner, 2026-12-24; each switch `=0` for the old behaviour):
   - GQTor channel estimate fitted to the block (`GQTOR_CE2=1`): +0.7 to 1.3 dB a block on CCIR moderate/poor
     fading, never worse; simulated links +3 to 6 % on everyday channels, polar flutter +28 to 34 %. Its S/N report

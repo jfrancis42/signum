@@ -1719,12 +1719,13 @@ struct Phy {
 			// block's time. It still wins under static (SL8 NVIS 70 -> 60 of 160) and fast Gaussian flutter (111 ->
 			// 106), so it is kept when the burst's impulse suppressor found static (rx_static) or the pilots' coherence
 			// a spacing apart is under GQTOR_CE2_SKIP_R (0.8: failed blocks on CCIR poor read 0.90-0.95, on polar flutter
-			// 0.05-0.45). 0 = always tried, as before. Measured 2026-12-24 (blocks decoded skip off / on; ms a block or
+			// 0.05-0.45). 0 = always tried, as before. Links (2026-12-24, 54 paired, plain and
+			// radio model): 53 identical, 1 better. Measured 2026-12-24 (blocks decoded skip off / on; ms a block or
 			// burst, one loaded core): SL7 poor 4 / 6 / 8 dB 38 / 100 / 160 of 200 both, 27.6 / 19.1 / 14.1 -> 18.0 / 13.3 /
 			// 6.5 ms; SL5 poor -2 / 0 / 2 dB 33 / 103 / 179 -> 33 / 105 / 180, 29.7 / 25.7 / 15.9 -> 14.6 / 12.2 / 9.1 ms; SL5
 			// white 23 / 104 / 189 -> 24 / 107 / 189; flutter (both kinds), SL8 NVIS 70 / 127 of 160, SL5 noisy urban,
 			// SL8 residential, SL7 urban crashes: the same counts.
-			static const int ce2_skip = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SKIP"); return e ? std::atoi(e) : 0; }();
+			static const int ce2_skip = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SKIP"); return e ? std::atoi(e) : 1; }();   // on since 2026-12-24
 			static const double ce2_skip_r = [] { const char *e = SIGNUM_KNOB("GQTOR_CE2_SKIP_R"); return e ? std::atof(e) : 0.8; }();
 			const bool skip_ir = ce2_skip && ce2() == 1 && !rx_static() && ce_r1 >= ce2_skip_r;
 			{ static const bool dbg = SIGNUM_KNOB("GQTOR_CE_DBG") != nullptr; if (dbg && !r.ok) std::fprintf(stderr, "[ce] failed first decode: r1 %.3f static %d skip %d\n", ce_r1, int(rx_static()), int(skip_ir)); }

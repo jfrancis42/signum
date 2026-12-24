@@ -200,6 +200,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_LSQ_HARD", Type::Double, Cat::Tune, "0.0 (off)", "LSQ: harden reliabilities above this threshold to 1"},
 	{"GQTOR_LSQ_INIT", Type::Double, Cat::Tune, "8.0", "LSQ initialisation constant (0 turns init off)"},
 	{"GQTOR_LSQ_IT", Type::Int, Cat::Tune, "3", "LSQ iterations (clamped >=1)"},
+	{"GQTOR_LC_QSHAPE", Type::Int, Cat::Tune, "0 (off)", "[undecided] line canceller: a stretch also counts as quiet band audio by the SHAPE of its spectrum (in-band over guard-band power against the burst's), which a radio's AGC cannot change; the power test alone never passes behind an AGC"},
 	{"GQTOR_LC_MED", Type::Int, Cat::Tune, "1", "line canceller: quiet-audio test on median powers, robust to static (default on since 2026-12-16; 0 = the mean, as before)"},
 	{"GQTOR_LSQ_MINBITS", Type::Int, Cat::Tune, "2", "LSQ only on rungs with at least this many bits per symbol"},
 	{"GQTOR_LSQ_Q", Type::Double, Cat::Tune, "0.05", "LSQ stopping threshold on remaining improvement"},

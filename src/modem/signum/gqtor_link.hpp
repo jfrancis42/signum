@@ -1557,10 +1557,42 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 					return p / double(std::max(1L, b - a));
 				};
 				const double sp = pwr(s0, s1);
+				// GQTOR_LC_QSHAPE (2026-12-24): behind a radio's AGC the quiet band is not quieter than the burst: the AGC
+				// turns the noise up to the level it holds the burst at, the power test below never passed, the memory
+				// learned nothing and the comb stayed in (simulator, urban crashes 15 dB PEP behind a slow AGC: one
+				// station learned on 43 of 119 looks and never held more than 2 stretches, against 181 of 215 and 95
+				// with no AGC). What an AGC cannot change is the SHAPE of the spectrum: a burst stands over the noise
+				// between 500 and 2600 Hz and not in the guard bands beside it (330-440 and 2680-2880 Hz), noise does
+				// not. The contrast (median bin power inside over median bin power in the guards; medians, so lines do
+				// not count) of the stretch against the contrast of the burst's first 1024 samples is the same test as
+				// the power one where there is no AGC, and still works behind one. A stretch passes either test.
+				static const int lc_qshape = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE"); return e ? std::atoi(e) : 0; }();
+				auto contrast = [&](long a, long b) {        // <= 0: cannot tell
+					a = std::max(0L, a); b = std::min(b, long(raw0.size()));
+					if (b - a > 1024) a = b - 1024;
+					if (b - a < 480) return 0.0;
+					const std::vector<double> L = linedetail::log_psd(raw0.data() + a, b - a, 1024);
+					const double bin = 9600.0 / 1024.0;
+					std::vector<double> in, gd;
+					for (int i = 0; i < int(L.size()); i++) {
+						const double f = double(i) * bin;
+						if (f >= 520.0 && f <= 2580.0) in.push_back(L[size_t(i)]);
+						else if ((f >= 330.0 && f <= 440.0) || (f >= 2680.0 && f <= 2880.0)) gd.push_back(L[size_t(i)]);
+					}
+					if (in.size() < 16 || gd.size() < 16) return 0.0;
+					std::nth_element(in.begin(), in.begin() + long(in.size() / 2), in.end());
+					std::nth_element(gd.begin(), gd.begin() + long(gd.size() / 2), gd.end());
+					return std::exp(in[in.size() / 2] - gd[gd.size() / 2]);
+				};
+				const double cb = lc_qshape ? contrast(s0, std::min(s1, s0 + 1024)) : 0.0;
 				auto quiet = [&](long a, long b) {           // band audio, not the burst and not our muted receiver
 					if (b - a < 480) return false;
 					const double p = pwr(a, b);
-					return p < 0.4 * sp && p > 1e-5 * sp;
+					if (p < 0.4 * sp && p > 1e-5 * sp) return true;
+					if (!lc_qshape || cb < 4.0 || !(p > 1e-5 * sp)) return false;
+					const double cq = contrast(a, b);
+					if (SIGNUM_KNOB("GQTOR_LCDBG")) std::fprintf(stderr, "[lcdbg] shape: burst %.1f stretch %.1f\n", cb, cq);
+					return cq > 0.0 && cq < 0.4 * cb;
 				};
 				if (quiet(std::max(0L, o0 - 1024), o0)) M.add(raw0.data() + std::max(0L, o0 - 1024), std::min(1024L, o0));
 				const long t0 = std::max(s1, n0 - 1024);

@@ -3377,6 +3377,81 @@ at 13.9 dB on white noise) and 16-QAM rate 0.85 (between SL9 and SL10, 17.5 dB) 
 10 dB wide and the neighbours overlap; an 8-QAM rate 1/2 rung never led. Block level only; the link path
 (ladder mask, advice) is untested.
 
+## Over-the-air bench results
+
+**Over-the-air bench results (2.5.0 development build, 2026-12-15).** These are bench
+tests, not a real path: two radios about 18 inches apart on 6 m (50,640
+kHz), each on a short wire antenna, an IC-7300 at minimum power and
+an FT-817 at its lowest setting. But they are genuinely over the air:
+real transmitters, real receivers, real AGC, no cables or attenuators
+between the stations. Each test sent 200 lines of text over a GQTor
+link set up by a direct call, four runs of each:
+
+| Text | Direction | Characters | Time | Rate | Highest level | 2.1.0, same bench |
+|---|---|---|---|---|---|---|
+| Random characters | IC-7300 → FT-817 | 18,101 | 42–55 s (three of four 42 s) | ≈19,700–25,900 characters/min | SL10 | 71 s, 146 s (≈7,400–15,300) |
+| English (the GPL-3 text) | IC-7300 → FT-817 | 17,477 | 28–31 s | ≈33,800–37,500 characters/min | SL10 | 31 s, 30 s (≈33,800–35,000) |
+| Random characters | FT-817 → IC-7300 | 18,101 | 60–96 s (three of four 60–63 s) | ≈11,300–18,100 characters/min | SL9 | 81 s, 150 s (≈7,200–13,400) |
+| English (the GPL-3 text) | FT-817 → IC-7300 | 17,477 | 39–56 s (three of four 39–40 s) | ≈18,700–26,800 characters/min | SL8–SL9 | 37 s, 38 s (≈27,600–28,300) |
+
+Every line arrived intact in all sixteen runs. English moves faster than
+random text because GQTor compresses it. The rates run from the first
+line sent to the last line received, to the nearest second, so the
+short English runs are only good to about ±5 % each, and run-to-run
+spread on this bench is larger than that (one run in four took up to
+50 % longer). The last column is 2.1.0 run on the same bench the same day (two runs
+each): random text now moves about 1.3–3 times as fast in both directions,
+and English is the same as it was (English was already fast because it
+compresses well). An earlier 2.1.0 bench on 12-11, set up differently,
+gave higher English figures (≈44,200 and ≈31,200 characters a minute, one
+run each); on today's set-up 2.1.0 does not reach them either.
+
+What limits the top speed on this bench is the radios, not the noise:
+an analysis of recorded bench audio found the decoded OFDM blocks
+capped at about 12–15 dB by an amplitude error that follows the
+signal's envelope (probably the transmitters' ALC at minimum power;
+to be confirmed with a dummy load), so the links stay at SL8–SL10.
+Work on tracking that in the receiver is under way.
+
+The 12-11 bench also ran 26 soak runs of 60 lines (about 5,400
+characters) each on 2.1.0: every line arrived in every run, at
+13,000–27,000 characters a minute (most above 21,000) on the strong
+path (SL9), 7,000–13,500 on the weak path (SL8), and 11,000–19,600
+combined with text going both ways at once. HF, with fading, noise and
+a real distance between the stations, will be slower; those tests
+come next.
+
+### Simulator figures quoted in the README up to 3.0.0-pre1
+
+The full tables are under "Performance" above; these are the later single figures.
+
+**Measured in the simulator** (2026-12-06; the on-air bench results are above): at the same transmit peak power, a 60,000-character text runs at
+  ~161,000 characters per minute with a direct GQTor call against P3's ~34,000
+  on a clean channel 40 dB below the peak; ~101,000 at 26 dB; ~38,500 against
+  ~21,800 at 14 dB (~36,800 in 2.1.0); quiet rural 20 dB ~31,500 against ~18,400; polar flutter 25 dB
+  ~20,200 against ~10,400; and the same with the two radios up to 100 Hz apart
+  (the receiver measures and removes the offset, to ±150 Hz). Under heavy static
+  (25 dB, 2026-12-13, 16 paired seeds) GQTor 2.3.0 moves ~4,500 characters per
+  minute on NVIS and ~3,100 on noisy urban, a little over twice what 2.2.0 moved on
+  the same seeds (~2,100 and ~1,400), and ~38,700 on a clean 14 dB channel (+14 %):
+  the receiver decodes an OFDM burst before searching for M-FSK floor frames, tries
+  the fallback rungs in parallel, and the ends no longer stay in floor timing after
+  one lost acknowledgement. 2.4.0 chooses its speed with one model of
+  what each level actually delivers instead of a stack of rules; in the simulator
+  (2026-12-14, 8 paired seeds per point) that moved noisy urban at 25 dB from ~1,000 to
+  ~2,400 characters per minute, NVIS from ~2,400 to ~4,400, residential from ~12,100
+  to ~16,600, polar flutter from ~17,000 to ~23,500 and a clean 14 dB channel from
+  ~36,300 to ~41,700, all on the same seeds and load. In 200 s that is still only part of the text. At the weak end, on the same
+  scale: ~2,400 characters per minute at a clean 0 dB, ~1,300 at −2 dB, ~800 at
+  −6 dB and ~450 at −10 dB, all on the M-FSK floor (simulator). The slowest
+  level, MF1, decodes half of single blocks at about −21.3 dB and 90 % at about
+  −20.6 dB (a code over GF(16) and a longer listening window, new in 2.3.0; −19.4 and
+  about −19.0 dB in 2.2.0). GQTor was
+  developed against a purpose-built HF channel
+  simulator ([atmos](https://github.com/jfrancis42/atmos)) that models
+  impulsive noise, interference, multipath, fading and front-end effects.
+
+
 ## How it was developed — the HF channel simulator
 
 Real HF conditions — impulsive/atmospheric noise, man-made interference,

@@ -851,11 +851,15 @@ public:
 	int64_t gqtor_ctrl_eat_[2] = {0, 0};
 	double gqtor_ctrl_down_ = 0.02;          // P(the OFDM path is down now)
 	int gqtor_ctrl_wd_ = 0;                  // watchdog expiries in a row answered by a resend
+	int gqtor_ctrl_clean_id_ = 0, gqtor_ctrl_cleanrun_ = 0;   // GQTOR_CTRL_RETURN: the rung of the last counted burst, whole bursts in a row there
 	int gqtor_ctrl_failrun_ = 0;             // failed data bursts in a row (no reply, or a reply holding none of it)
 	int gqtor_ctrl_probe_ = 0;               // the rung the burst being sent probes (0: not a probe)
 	bool gqtor_ctrl_was_probe_ = false;      // the data burst whose outcome is open was a probe
 	bool gqtor_ctrl_last_probe_ = false;     // ...and the one whose outcome was counted last
+	bool gqtor_tx_was_probe_ = false;        // our last data burst was a probe (GQTOR_PROBE_BURST)
+	static bool gq_probe_burst() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_PROBE_BURST"); return e && std::atoi(e) != 0; }(); return on; }
 	std::array<double, 64> gqtor_ctrl_cycle_{};   // per rung: one exchange (burst, ack, turnaround) in seconds
+	int gqtor_ctrl_probe_from_ = 0;          // the rung that probe left (GQTOR_PROBE_STRICT)
 	int gqtor_ctrl_again_ = 0;               // a probe rung that got through: probe it again at once
 	int gqtor_ctrl_wcap_ = 0;                // the window cap of that probe burst
 	void gqtor_ctrl_reset();
@@ -2671,7 +2675,7 @@ private:
 	// One level's timing (SL5: Sync5; SL2-4, SL6: LvSync) and the data-independent part of its demodulation.
 	struct P3LvSync { int lv = 0; p3::Sync5 s5; p3::LvSync s; std::shared_ptr<const p3::DemodPlan> plan5; std::shared_ptr<const p3::FlatPlan> plan; };
 	// Audio a..b of the ring, zero where not (yet) received.
-	std::vector<float> p3_window(int64_t a, int64_t b) const;
+	std::vector<float> p3_window(int64_t a, int64_t b, bool blank = false) const;   // blank: P3_BLANK before the receive shift (P3_BLANK_PRE)
 	double p3_rx_df_ = 0;                            // the peer's offset as the P3 decoders see it, Hz (fix 49)
 	// Fix 213b: p3_rx_df_ was set only by a decoded B1/A2/break-in. When none decoded (bench
 	// f216-15: the reference unit called at -18 Hz, its 200 Bd part unread (CS4), A2 not decoded) the P3
@@ -2836,7 +2840,12 @@ private:
 		return std::max(1, std::min(g, int(nlv)));
 	}
 	void launch_p3_sync(int64_t slot, double search_ms);
-	void p3_rx_clean(std::vector<float> &w);          // R6/R7 on a P3 receive window (off / always / auto)
+	static bool p3_blank_long() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_BLANK_LONG"); return !e || std::atoi(e) != 0; }(); return v; }
+	void p3_blank(float *x, long n, int mode) const;   // the impulse blanker of P3_BLANK / P3_CS_BLANK (1 always, 2 auto, 3 local)
+	static int p3_blank_mode();
+	static int blank_mode_of(const char *e);   // off / 1 / auto / local / soft
+	static bool p3_blank_pre() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_BLANK_PRE"); return e && std::atoi(e) != 0; }(); return v; }
+	void p3_rx_clean(std::vector<float> &w, bool blanked = false) const;          // R6/R7 on a P3 receive window (off / always / auto)
 	// The SL1 try, once an SL1 packet is fully in (slot + 0.83 s; EV_P3_SL1 at
 	// 0.835 s, ~17 ms before the level decodes launch): on the RF bench's 4
 	// cores, started with them it was still "not ready" when collected ~28 ms

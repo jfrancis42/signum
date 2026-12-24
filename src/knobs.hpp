@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 534 entries, sorted by name.
+// 564 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -47,6 +47,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_ACK_SNR", Type::Flag, Cat::Tune, "on", "measure/use S/N from received acks for rung advice; =0 turns off"},
 	{"GQTOR_ADAPT", Type::Flag, Cat::Tune, "on", "rung adaptation; =0 keeps the link on its entry level (testing)"},
 	{"GQTOR_ADLOG", Type::Flag, Cat::Debug, "off", "log [adlog] lines for rung-adaptation oracle analysis"},
+	{"GQTOR_ADV_FLOOR", Type::Int, Cat::Tune, "0", "[undecided] 1 = with the rung controller, a decoded burst advises no lower than one rung below its own; 2 = and a whole burst no lower than its own (2026-12-24)"},
 	{"GQTOR_ADV_MARGIN", Type::Double, Cat::Tune, "unset", "[undecided] margin dB for advising a rung (unset = 2 dB); for use with GQTOR_CHASE2 (fable audit 2)"},
 	{"GQTOR_ANCHOR_FW", Type::Double, Cat::Tune, "2.4", "M-FSK anchor filter width (clamped >=0); used only with GQTOR_MFSK_ANCHOR=1"},
 	{"GQTOR_ANS_REPEAT", Type::Int, Cat::Tune, "0", "[undecided] direct call: repeated ANSWERs in the caller's next CALL slots at an M-FSK call rung (0 = none; A/B 2026-12-13)"},
@@ -125,6 +126,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CS_STALE", Type::Flag, Cat::Tune, "on", "re-read the floor when busy lasts too long; =0 turns off"},
 	{"GQTOR_CTRL", Type::Flag, Cat::Tune, "on", "rung controller (change-point detector); =0 turns off"},
 	{"GQTOR_CTRL_PRIOR", Type::Int, Cat::Tune, "0", "[undecided] rung controller: bit 1 = no blind jump to a fast rung when nothing is expected anywhere, bit 4 = a probe repeat ends once the rung carried a burst of its own (bits 2, 8: the learned S/N offset, removed)"},
+	{"GQTOR_CTRL_HYS_DOWN", Type::Double, Cat::Tune, "1.2", "[undecided] GQTor rung controller: how much more a LOWER rung must be expected to carry before the link moves down to it (upward stays 1.2)"},
+	{"GQTOR_CTRL_RETURN", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the rung controller probes back at once to a rung with a good record after two whole bursts below it (2026-12-24)"},
 	{"GQTOR_CTRL_GAP", Type::Double, Cat::Tune, "0", "rung controller: a rung whose need is more than this many dB over the channel the peer's advice measures is neither chosen nor probed; 0 = off"},
 	{"GQTOR_CTRL_HL", Type::Double, Cat::Tune, "180.0", "rung controller half-life (clamped >=5)"},
 	{"GQTOR_DDIMP", Type::Int, Cat::Tune, "2", "decision-directed static: a failed block that came near is decoded again with the static found against its own decisions (rounds; 0 off; on by default since 2026-12-20)"},
@@ -243,6 +246,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_OFDM_FIRST", Type::Flag, Cat::Tune, "on", "try OFDM rungs before M-FSK in the decoder when likely; =0 turns off"},
 	{"GQTOR_PAR", Type::Int, Cat::Tune, "3", "parallel decode threads for candidate rungs (capped to CPU count, >=1)"},
 	{"GQTOR_PILOT", Type::Int, Cat::Test, "0 (off)", "force a pilot every n data pulses on every rung"},
+	{"GQTOR_PROBE_STRICT", Type::Int, Cat::Tune, "1", "GQTor rung controller: a probe is repeated at full length only when what it held beats the rung it left (0: when half its blocks were held, as before 2026-12-24; 2: else it counts as failed)"},
+	{"GQTOR_PROBE_BURST", Type::Flag, Cat::Tune, "off", "[undecided] 1 = frames lost from the rung controller's probe do not shorten the bursts (2026-12-24)"},
 	{"GQTOR_PROBEADV", Type::Int, Cat::Tune, "2", "a failed probe burst does not advise below the last advice (2; 0 = old behaviour)"},
 	{"GQTOR_PROBE_NOPROG", Type::Flag, Cat::Tune, "on", "treat a probe that made no progress as failed; =0 turns off"},
 	{"GQTOR_PROF", Type::Flag, Cat::Debug, "off", "per-stage decoder timing profile"},
@@ -469,8 +474,15 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_BK_RX_SHORT_OLD", Type::Flag, Cat::Test, "receive short after a break-in (fix 274)", "Test: keep the receive long/short state across a break-in (pre fix 274)"},
 	{"P3_BK_SHIFT_OLD", Type::Flag, Cat::Test, "later break-ins keep the decoded receive shift (fix 265)", "Test: every break-in re-imposes its measured receive shift (pre fix 265)"},
 	{"P3_BK_SPOIL", Type::Int, Cat::Test, "nothing", "Test: spoil the data of our first N changeover break-ins"},
-	{"P3_BLANK", Type::String, Cat::Tune, "off", "P3 receive impulse blanking: 0 off, 1 always, auto when crashes are seen"},
+	{"P3_BLANK", Type::String, Cat::Tune, "off", "P3 receive impulse blanking: 0 off, 1 always, auto when crashes are seen, local = against the local level with no guard samples (dense static), soft = the two-Gaussian soft suppressor, then local"},
+	{"P3_BLANK_EDGE", Type::Int, Cat::Tune, "1", "[undecided] P3_BLANK / P3_CS_BLANK = local: 1 = threshold from the largest of three 20 ms block levels (safe at a burst's edge), 0 = the middle one"},
+	{"P3_BLANK_LONG", Type::Int, Cat::Tune, "1", "[undecided] P3_BLANK / P3_NOTCH clean the long packet's windows too (0: the short packet's only, as before 2026-12-24)"},
+	{"P3_BLANK_PRE", Type::Int, Cat::Tune, "0", "[undecided] 1 = P3_BLANK runs before the receive shift, not after (the same up to 3 Hz of offset; no gain at 20 Hz, 16 pairs 2026-12-24)"},
+	{"P2_BLANK", Type::String, Cat::Tune, "off", "[undecided] the impulse blanker on PACTOR-2 looks (packets and control signals, incl. a P3 link's set-up): values as P3_BLANK"},
+	{"P3_BLANK_GUARD", Type::Int, Cat::Tune, "0", "[undecided] P3_BLANK / P3_CS_BLANK = local: samples zeroed either side of an impulse"},
+	{"P3_BLANK_K", Type::Double, Cat::Tune, "6", "[undecided] P3_BLANK / P3_CS_BLANK: the blanking threshold in robust sigmas"},
 	{"P3_CNT_CHECK", Type::Flag, Cat::Tune, "on", "P3 receiver: a packet whose counter is neither the last nor the next is a false decode (fix 301; =0 turns off)"},
+	{"P3_CS_BLANK", Type::String, Cat::Tune, "off", "[undecided] P3 impulse blanking of the control-signal and break-in looks (values as P3_BLANK; receive only)"},
 	{"P3_CS_SLACK_OLD", Type::Flag, Cat::Test, "fix 265: carrier re-alignment in P3 too", "Old (fix 265 off): control-signal carrier re-alignment in P2 only"},
 	{"P3_DATA_S", Type::Int, Cat::Test, "0", "Experiment hook: answer the first N new P3 packets with S"},
 	{"P3_DATA_SCALE", Type::Double, Cat::Tune, "x1", "Our P3 data transmit level times this factor (default 1)"},

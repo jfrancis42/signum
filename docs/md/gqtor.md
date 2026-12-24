@@ -2072,8 +2072,14 @@ changes on the air; both ends should run it (the receiving end then leaves its a
 - **Probing upward is a priced, bounded cost**: while the level in use delivers (0.85 or better), one burst of at
   most 2 s goes one level up, at most every 30 s, the interval doubling with each probe that fails (to 480 s;
   at the floor levels every 8 exchanges, doubling likewise);
-  one that gets half its frames through is repeated at full length up to three times, and by then the record
-  carries the level or it does not. The first burst at any faster level with no record is short in the same way.
+  one that pays is repeated at full length up to three times, and by then the record
+  carries the level or it does not. "Pays" (since 2026-12-24, `GQTOR_PROBE_STRICT`, on; `=0`: the old "half its
+  frames or more"): the share of its frames held, times the probed level's rate, is at least 1.05 times what the
+  level it left is expected to carry. From SL10 to SL11 the rate rises 1.25 times, so a probe that holds 4 of 5
+  frames shows no gain; under the old rule it was repeated as a 10-frame burst that lost 3-7 of them, whose
+  survivors read low and took the peer's advice down two levels for the rest of a short link (simulator, 36
+  paired links at clean 22/25/28 dB: +2.2 %, at 25 dB +5.9 %, 5 better, none worse; 50 links of 200 s on eight
+  channels: identical). The first burst at any faster level with no record is short in the same way.
   Nothing probes downward: an untried lower level has its prior, and is tried
   when the level in use stops paying.
 

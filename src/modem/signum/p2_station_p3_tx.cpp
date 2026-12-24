@@ -16,6 +16,8 @@ namespace {
 int rx_filter_mode(const char *e)
 {
 	if (!e || !*e || std::strcmp(e, "0") == 0 || std::strcmp(e, "off") == 0) return 0;
+	if (std::strcmp(e, "local") == 0 || std::strcmp(e, "3") == 0) return 3;
+	if (std::strcmp(e, "soft") == 0 || std::strcmp(e, "4") == 0) return 4;
 	return std::strcmp(e, "auto") == 0 || std::strcmp(e, "2") == 0 ? 2 : 1;
 }
 }  // namespace
@@ -611,12 +613,16 @@ std::vector<int> P2Station::p3_try_levels(int lv, bool up)
 	return v;
 }
 
-std::vector<float> P2Station::p3_window(int64_t a, int64_t b) const
+std::vector<float> P2Station::p3_window(int64_t a, int64_t b, bool blank) const
 {
 	std::vector<float> x(size_t(std::max<int64_t>(b - a, 1)), 0.0f);
 	const bool in_ring = a >= 0 && n_ - a < kRing - 2;
 	if (in_ring)
 		for (int64_t t = a; t < b && t < n_; t++) x[size_t(t - a)] = raw_[size_t(t % kRing)];
+	// P3_BLANK_PRE=1 (off: measured, no gain; 16 pairs at 20 Hz, -0.7 %, 7 better 5 worse): the impulse blanker runs on the audio as received, BEFORE the receive shift. The shift is a
+	// Hilbert filter 127 samples long: it turns a crash of one sample into a smear the blanker cannot find (GQTor met
+	// the same, GQTOR_CFO_RX, 2026-12-17). Up to 3 Hz of offset there is no shift and the order makes no difference.
+	if (blank && p3_blank_pre()) p3_blank(x.data(), long(x.size()), p3_blank_mode());
 	if (std::fabs(p3_rx_df_) > 3.0) {                // the peer's measured offset (fix 49): its own sign convention
 		if (in_ring) shift_cached(x, p3_rx_df_, cfg_.fs, a, long(std::min(b, n_) - a), p3_shift_cache_);
 		else { shift_audio(x, p3_rx_df_, cfg_.fs); p3_shift_cache_ = ShiftCache{}; }
@@ -764,8 +770,8 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 {
 	p3_df_seed();
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Sync);
-	auto p3win = p3_window(a, b);
-	p3_rx_clean(p3win);   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
+	auto p3win = p3_window(a, b, true);
+	p3_rx_clean(p3win, p3_blank_pre());   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
 	const auto x = std::make_shared<const std::vector<float>>(std::move(p3win));
 	const double base = double(slot) + 0.8 * T_ - double(a);
 	const auto lvs = p3_levels_now(slot);
@@ -841,8 +847,8 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 		else stale_futs_.push_back(std::move(p3_fut_));
 	}
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Launch);
-	auto p3win = p3_window(a, b);
-	p3_rx_clean(p3win);   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
+	auto p3win = p3_window(a, b, true);
+	p3_rx_clean(p3win, p3_blank_pre());   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
 	const auto x = std::make_shared<const std::vector<float>>(std::move(p3win));
 	const double fs = cfg_.fs, base = double(slot) + 0.8 * T_ - double(a);   // word-0 centre in x
 	bool trimmed = false;
@@ -1141,11 +1147,38 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 //          an impulse, and only runs up to 12 ms are blanked (a crash, not a signal peak);
 //   notch: a candidate tone is notched only if it is ALSO there in the first 50 ms of the window, the gap
 //          before the other station's packet, where the modem's own carriers are silent.
-void P2Station::p3_rx_clean(std::vector<float> &w)
+// P3_BLANK=local (2026-12-24): the automatic form's local level (so a fade is safe; the largest of the three block
+// levels, so a burst's edge is safe too) without its guard samples and with any run length up to 12 ms: for dense static (the simulator's NVIS storm: 8 % of all samples, each alone),
+// where auto's 2 guard samples either side zero a third of the window and "1" blanks a fading packet's strong part.
+// P3_BLANK_K (6): the threshold in robust sigmas; P3_BLANK_GUARD (0): guard samples for local.
+void P2Station::p3_blank(float *x, long n, int mode) const
 {
-	static const int blank = rx_filter_mode(SIGNUM_KNOB("P3_BLANK")), notch = rx_filter_mode(SIGNUM_KNOB("P3_NOTCH"));
-	if (blank == 1) signum::blank_impulses(w.data(), long(w.size()), 6.0);
-	else if (blank == 2) signum::blank_impulses_auto(w.data(), long(w.size()), 6.0, long(samples(0.02)), long(samples(0.012)));
+	static const double k = SIGNUM_KNOB("P3_BLANK_K") ? std::atof(SIGNUM_KNOB("P3_BLANK_K")) : 6.0;
+	static const long guard = SIGNUM_KNOB("P3_BLANK_GUARD") ? std::atol(SIGNUM_KNOB("P3_BLANK_GUARD")) : 0;
+	// P3_BLANK_EDGE (1): local's reference is the largest of the three 20 ms block levels, not the middle one. A control
+	// signal is a 0.2 s burst inside its look window; with the middle level the block where it starts (mostly silence)
+	// takes the burst's first samples for a crash on a quiet channel (GQTor's blanker had exactly that, 2026-12-05).
+	static const bool edge = !SIGNUM_KNOB("P3_BLANK_EDGE") || std::atoi(SIGNUM_KNOB("P3_BLANK_EDGE")) != 0;
+	if (mode == 1) signum::blank_impulses(x, n, k);
+	else if (mode == 2) signum::blank_impulses_auto(x, n, k, long(samples(0.02)), long(samples(0.012)));
+	else if (mode == 3) signum::blank_impulses_auto(x, n, k, long(samples(0.02)), long(samples(0.012)), edge, guard);
+	// soft: GQTor's soft suppressor first (a two-Gaussian fit per 2048 samples; it reaches impulses only a few times
+	// the signal, which no threshold can: a threshold at 6 sigma of the signal leaves a third of the simulator's
+	// impulses in, and they cap the S/N after blanking near 5 dB whatever the S/N before), then local for the
+	// stretches it leaves alone (a burst's edges).
+	else if (mode == 4) {
+		signum::soften_impulses(x, n, 2048, 12);
+		signum::blank_impulses_auto(x, n, k, long(samples(0.02)), long(samples(0.012)), edge, guard);
+	}
+}
+
+int P2Station::blank_mode_of(const char *e) { return rx_filter_mode(e); }
+int P2Station::p3_blank_mode() { static const int m = rx_filter_mode(SIGNUM_KNOB("P3_BLANK")); return m; }
+
+void P2Station::p3_rx_clean(std::vector<float> &w, bool blanked) const
+{
+	static const int notch = rx_filter_mode(SIGNUM_KNOB("P3_NOTCH"));
+	if (!blanked) p3_blank(w.data(), long(w.size()), p3_blank_mode());
 	if (notch == 1) signum::blank_cw(w.data(), long(w.size()), cfg_.fs);
 	else if (notch == 2) {
 		const long gap = std::min<long>(long(w.size()), long(samples(0.05)));

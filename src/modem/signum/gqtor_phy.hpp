@@ -1803,6 +1803,8 @@ struct Phy {
 			if (!r.ok) { hgrid = hsave; use_ce = uce0; }
 			else if (use_ce) { hce = hsave; }   // GQTOR_CE_SNRI reads the interpolation from hce
 		}
+		// (Left out while the CPU health is not OK, lean_now(): a near-miss block costs 2-3x its decode time with N = 2.
+		// Rounds, SL7 CCIR poor at 6 dB PEP, blocks of 200: 0: 100, 1: 102, 2: 107, 4: 113; SL9 white noise 15 dB: 140 / 144 / 153 / 162.)
 		// GQTOR_TCE=N (fable3, 2026-12-23; 0 = off): decision-aided channel estimate, up to N rounds on a block every attempt
 		// above failed. The failed decode's decisions (codewords GQTOR_CWFB knows: their true bits) are mapped back to
 		// symbols, every data row whose cells are all data becomes a row of channel observations z conj(x) / |x|^2 beside
@@ -1815,7 +1817,7 @@ struct Phy {
 			// GQTOR_TCE_GATE=g (default 0.4; 1 = every failed block): only a block whose failed decode came near, its
 			// codewords' mean share of failed checks at most g (a window that holds no such block reads ~0.5).
 			static const double tce_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_GATE"); return e ? std::atof(e) : 0.4; }();
-			bool tgo = !r.ok && tce > 0 && !G && q.b <= tce_maxb && int(r.hard.size()) >= ncoded && hgrid.size() == size_t(np);
+			bool tgo = !r.ok && tce > 0 && !lean_now() && !G && q.b <= tce_maxb && int(r.hard.size()) >= ncoded && hgrid.size() == size_t(np);
 			if (tgo && tce_gate < 1.0) {
 				double sh = 0; std::vector<uint8_t> cwb(size_t(code.n));
 				for (int m = 0; m < K; m++) { for (int i = 0; i < code.n; i++) cwb[size_t(i)] = r.hard[slot(i, m, K)]; sh += code.fail_share(cwb); }

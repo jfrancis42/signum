@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 562 entries, sorted by name.
+// 563 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -120,6 +120,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CS_STALE", Type::Flag, Cat::Tune, "on", "re-read the floor when busy lasts too long; =0 turns off"},
 	{"GQTOR_CTRL", Type::Flag, Cat::Tune, "on", "rung controller (change-point detector); =0 turns off"},
 	{"GQTOR_CTRL_PRIOR", Type::Int, Cat::Tune, "0", "[undecided] rung controller: bit 1 = no blind jump to a fast rung when nothing is expected anywhere, bit 4 = a probe repeat ends once the rung carried a burst of its own (bits 2, 8: the learned S/N offset, removed)"},
+	{"GQTOR_CTRL_HYS_DOWN", Type::Double, Cat::Tune, "1.2", "[undecided] GQTor rung controller: how much more a LOWER rung must be expected to carry before the link moves down to it (upward stays 1.2)"},
 	{"GQTOR_CTRL_RETURN", Type::Flag, Cat::Tune, "off", "[undecided] 1 = the rung controller probes back at once to a rung with a good record after two whole bursts below it (2026-12-24)"},
 	{"GQTOR_CTRL_GAP", Type::Double, Cat::Tune, "0", "rung controller: a rung whose need is more than this many dB over the channel the peer's advice measures is neither chosen nor probed; 0 = off"},
 	{"GQTOR_CTRL_HL", Type::Double, Cat::Tune, "180.0", "rung controller half-life (clamped >=5)"},

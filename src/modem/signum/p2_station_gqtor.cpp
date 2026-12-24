@@ -956,7 +956,13 @@ int P2Station::gqtor_ctrl_pick()
 		const bool weak = gqtor_peer_advice_ != 0 && ctrl_fsk(gqtor_peer_advice_);
 		if ((gqtor_ctrl_down_ < 0.9 && !weak) || score[best] <= 1.5 * score[bo]) best = bo;
 	}
-	if (cur < ids.size() && score[best] <= 1.2 * score[cur] && !(robust && p[cur] < p[best])) best = cur;   // hysteresis: a rung change re-cuts the frames, and the estimates are noisy
+	// GQTOR_CTRL_HYS_DOWN=<f> (2026-12-24, unset = 1.2 as upward): the hysteresis for a move DOWN the ladder. Staying on
+	// a rung that loses blocks costs airtime at once; a rung below that delivers costs only the rate step, and the way
+	// back up is the probe. Quiet rural 20 dB: 33 s at SL9 holding 19 of 61 blocks (its record, 0.59-0.65 with two
+	// whole bursts from before, never fell under the 0.51 that 1.2 asks) with SL8 at 0.97 one rung down.
+	static const double hys_dn = [] { const char *e = SIGNUM_KNOB("GQTOR_CTRL_HYS_DOWN"); return e ? std::max(1.0, std::atof(e)) : 1.2; }();
+	const double hys = cur < ids.size() && best < cur ? hys_dn : 1.2;
+	if (cur < ids.size() && score[best] <= hys * score[cur] && !(robust && p[cur] < p[best])) best = cur;   // hysteresis: a rung change re-cuts the frames, and the estimates are noisy
 	// Exploring upward: a short burst one rung up while the rung in use delivers, at most every 30 s x 2^fails
 	// (every 8 of the probed rung's exchanges where those are longer than 30 s: the floor rungs).
 	// From a floor rung while the peer advises an OFDM rung, the probe goes to the lowest OFDM rung, every 30 s x

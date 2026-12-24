@@ -12,7 +12,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   frame's peak on 2026-12-07). The fast rungs (SL10 to SL14) sent 1.1 to 1.5 dB less average power than they could
   at the same peak, and up to 3 dB less in an unlucky burst; SL5 and SL6 0.9 dB and up to 3.9 dB. A link at a rung
   the average level holds lost most of the blocks of its weak bursts. Fixed (`GQTOR_TXLVL`, on; transmit side only,
-  the peak and the chirp's level unchanged). Simulator: LINKS_TXLVL_SHORT
+  the peak and the chirp's level unchanged). Simulator: 85 paired 150 s links +11.0 % (31 better / 18 worse / 36 identical): clean 23 to 29 dB +21 to +43 %, clean 8 dB +56 %, the fading channels unchanged; noisy urban 18 dB -6.0 % over 20 pairs, not significant, and identical with the rung pinned.
 - **GQTor selective repeat was off for most one-way transfers.** A receiver whose
   own rung is SL12 to SL14, or slower than the sender's, answered with the short ACK, which has no room for the
   report: one lost block threw away every block after it. Such a reply is now the full frame (`GQTOR_SACK_FULL`,

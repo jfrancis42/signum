@@ -3411,7 +3411,32 @@ frame with flat peaks (the M-FSK floor, SL8, SL9) is sent exactly as before. Tra
 receives it like any other burst. `GQTOR_TXLVL=0`: the chirp at the single highest sample. `GQTOR_TXLVL_DBG=1`
 logs every burst's level.
 
-LINKS_TXLVL
+Paired 150 s direct calls, `GQTOR_TXLVL=0` against the default, seeds 7931-7950 (characters a minute):
+
+| channel, dB | pairs | old | new | change (better / worse / identical) |
+|---|---|---|---|---|
+| clean 35 | 3 | 153,675 | 159,146 | +3.6 % (1 / 0 / 2) |
+| clean 32 | 5 | 151,193 | 165,308 | +9.3 % (3 / 0 / 2) |
+| clean 29 | 3 | 120,095 | 147,453 | +22.8 % (3 / 0 / 0) |
+| clean 26 | 5 | 95,584 | 115,289 | +20.6 % (5 / 0 / 0) |
+| clean 23 | 3 | 68,703 | 98,070 | +42.7 % (3 / 0 / 0) |
+| clean 20 | 3 | 75,610 | 75,610 | identical |
+| clean 14 | 3 | 49,540 | 49,540 | identical |
+| clean 8 | 3 | 17,829 | 27,849 | +56.2 % (3 / 0 / 0) |
+| NVIS 20 | 3 | 21,841 | 21,841 | identical |
+| quiet rural 20 | 5 | 35,488 | 35,476 | 0.0 % (1 / 1 / 3) |
+| polar flutter 18 | 5 | 27,525 | 27,495 | -0.1 % (0 / 1 / 4) |
+| residential 16 | 5 | 15,818 | 16,724 | +5.7 % (1 / 2 / 2) |
+| quiet rural 12 | 5 | 12,902 | 13,126 | +1.7 % (1 / 1 / 3) |
+| NVIS 12 | 9 | 9,499 | 9,977 | +5.0 % (3 / 2 / 4) |
+| noisy urban 25 | 5 | 8,515 | 9,083 | +6.7 % (2 / 2 / 1) |
+| noisy urban 18 | 20 | 8,992 | 8,449 | -6.0 % (5 / 9 / 6) |
+| **all** | 85 | 41,439 | 45,998 | **+11.0 %** (31 / 18 / 36) |
+
+Noisy urban 18 dB is not settled: 20 pairs, mean -543 cpm with a spread of 1,694 between pairs (t = -1.4, not
+significant), and on that channel with the rung pinned at SL7 the two levels hold the same share of frames
+(12 links each: 1,211 of 2,425 against 1,228 of 2,446). The difference is in which rung the controller sits on
+when a static crash comes, not in the level.
 
 ### The first burst after a direct call, and the reply that reports what is held (2026-12-24, simulator; three switches on)
 

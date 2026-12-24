@@ -38,7 +38,16 @@
 //     ends the link, and the record is never passed on.
 // An error after a direction went clear travels as an 'X' SI "FR" + the reason (spaces as '_').
 // THE RULE for verify: no data goes out before the identity check, and none is passed on unverified.
+//
+// BUILDS (docs/md/encryption.md "Compression"): this layer is in EVERY build since 3.0.0, for its plaintext
+// compression (Signum<->Signum, zstd + en1: the capability record, the 'FZ' switch, 'D' frames with no cipher).
+// Encryption, verify and OTP on the air (the handshake on the air, encrypted and signed records, the pads) are
+// compiled in only with SIGNUM_AIR_CRYPTO (./configure --enable-encryption: SIGNUM_CRYPTO). In a build without
+// it CryptoConfig's on/verify/otp can never be set, and none of that code is in the program.
 #pragma once
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+#define SIGNUM_AIR_CRYPTO 1
+#endif
 #include <zstd.h>
 
 #include <algorithm>
@@ -61,8 +70,10 @@
 #include "keys.hpp"
 #include "legal.hpp"
 #include "noise.hpp"
+#ifdef SIGNUM_AIR_CRYPTO
 #include "otp_pad.hpp"
 #include "otp_session.hpp"
+#endif
 #include "json_mini.hpp"
 #include "knobs.hpp"
 
@@ -271,7 +282,9 @@ private:
 	}
 	void fail_nothrow(const std::string &r) { try { fail(r, st_ == HANDSHAKE || st_ == SECURE); } catch (...) { st_ = FAILED; if (modem_abort) modem_abort(); } }
 	void say(const std::string &s) { if (log) log(s); }
+#ifdef SIGNUM_AIR_CRYPTO
 	std::string own_key_text() const;
+#endif
 	void notify() { if (changed) changed(); }
 	void reset_session();
 	std::string peer_kind_text() const
@@ -287,6 +300,7 @@ private:
 	void segment(const std::string &s, std::string &out);
 	void record_in(const std::string &body, double t);
 	std::string feature_line() const;
+#ifdef SIGNUM_AIR_CRYPTO
 	Bytes prologue() const
 	{
 		const std::string p = std::string(prot_ == Agreement::VERIFY ? "Signum verify v1" : "Signum encryption v1") + '\0' + (caller_ ? my_body_ : peer_body_) + '\0' + (caller_ ? peer_body_ : my_body_);
@@ -297,13 +311,15 @@ private:
 		switch (p) { case Pattern::NNpsk0: return 'N'; case Pattern::IK: return 'I'; case Pattern::IKpsk2: return 'i'; case Pattern::XX: return 'X'; case Pattern::XXpsk3: return 'x'; default: return '?'; }
 	}
 	void start_handshake(double t);
-	void frame_in(uint8_t type, const Bytes &body, std::string &out);
 	void handshake_in(const Bytes &body);
 	// The other station's static key against the stored one. false: failed (the link ends).
 	bool trust(const Key32 &rs);
 	void secure();
 	void record_data(const Bytes &body, std::string &out);
+#endif
+	void frame_in(uint8_t type, const Bytes &body, std::string &out);
 	void record_data_plain(const Bytes &body, std::string &out);   // COMPRESS: [flag][data], no decryption
+#ifdef SIGNUM_AIR_CRYPTO
 
 	// ---- OTP (one-time pad): the pad-ID handshake and the record path (otp_session.hpp, otp_pad.hpp) ----
 	// The handshake replaces Noise: pad possession is the authentication. The caller proposes its lowest unused
@@ -324,6 +340,7 @@ private:
 		if (test_fail_ == "rekey" || !c.rekey()) { fail("rekeying failed", true); return false; }
 		return true;
 	}
+#endif
 
 	// ---- send ----
 	void send_frame(uint8_t type, const Bytes &body)   // the main thread's frames (handshake, error)
@@ -373,6 +390,7 @@ private:
 	// until the user accepts them.
 	void scan_keys(const std::string &text);
 
+#ifdef SIGNUM_AIR_CRYPTO
 	// ---- verify: the other station's 'C', its data in clear, its tags and errors ----
 	Bytes clear_ad() const
 	{
@@ -390,6 +408,7 @@ private:
 	// verify with signing: cut records (a full one at once; a partial one when the modem is about to run
 	// dry and the text ends a line or has waited 1 s, or at the QRT), each the data then its tag SI.
 	void pump_signed();
+#endif
 
 	static constexpr size_t kNoRecordAfter = 64;     // as PeerId::kOtherAfter: characters with no record mean another modem
 	KeyStore &ks_;
@@ -408,10 +427,12 @@ private:
 	Pattern pat_ = Pattern::NN;
 	Caps my_caps_, peer_caps_;
 	Agreement agreement_;
+#ifdef SIGNUM_AIR_CRYPTO
 	std::unique_ptr<Handshake> hs_;
+	std::unique_ptr<otp::OtpSession> otp_;               // OTP: the record engine for this link (tx worker, rx main thread)
+#endif
 	std::unique_ptr<Zstd> zs_;
 	std::unique_ptr<FrameReader> reader_;
-	std::unique_ptr<otp::OtpSession> otp_;               // OTP: the record engine for this link (tx worker, rx main thread)
 	std::string otp_pad_id_;                             // OTP: the agreed pad's id (travels in the clear; just a name)
 	std::vector<std::string> otp_unused_;                // OTP caller: our unused pads, walked in order while proposing
 	size_t otp_try_ = 0;                                 // OTP caller: the next index into otp_unused_ to propose

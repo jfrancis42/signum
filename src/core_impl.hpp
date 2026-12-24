@@ -32,9 +32,7 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
-#include "crypto/crypto_control.hpp"
-#endif
+#include "crypto/crypto_control.hpp"   // every build: Signum's plaintext compression; encryption only with SIGNUM_AIR_CRYPTO
 
 namespace signum {
 
@@ -168,9 +166,13 @@ public:
 	// The settings file (the program provides them: src/start_config.hpp).
 	std::function<std::string()> startup_json_fn;
 	std::function<std::string(const std::string &, const std::string &)> startup_set_fn;
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	// The on-air layer, in every build (its plaintext compression: the station setting compress_plain, CRYPTO
+	// STATUS / PLAINCOMPRESS); encryption, verify and OTP only in an encryption build, which alone has the "crypto"
+	// API and the key store here (a build without it: the TCP transports keep their own).
 	crypto::CryptoControl &crypto() { return crypto_; }
+#ifdef SIGNUM_AIR_CRYPTO
 	bool crypto_built() const override { return true; }
+	crypto::KeyStore *key_store() override { return &crypto_.keys; }
 	std::string crypto_status() const override { return crypto_.status_json(); }
 	std::string crypto_request(const std::string &j) override
 	{
@@ -181,7 +183,6 @@ public:
 		return r;
 	}
 	void on_crypto(std::function<void()> f) override { on_crypto_ = std::move(f); }
-	crypto::KeyStore *key_store() override { return &crypto_.keys; }
 #endif
 	std::string startup_json() const override { return startup_json_fn ? startup_json_fn() : Core::startup_json(); }
 	std::string startup_set(const std::string &k, const std::string &v) override { return startup_set_fn ? startup_set_fn(k, v) : Core::startup_set(k, v); }
@@ -231,12 +232,10 @@ private:
 	bool icp_gain_set_ = false;
 	std::string icpower_cmd(const std::string &arg);
 	void icpower_service();                               // on the loop's thread: the job's end
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	void crypto_init(const std::string &version);
 	crypto::CryptoControl crypto_;
 	bool crypto_dirty_ = false;
 	std::function<void()> on_crypto_;
-#endif
 	FILE *rx_trace_ = nullptr;
 	FILE *rx_audio_ = nullptr;
 	void log_line(const std::string &s, double t = -1);
@@ -255,11 +254,8 @@ private:
 	void peer_begin()
 	{
 		if (sh_.peer.begun() || !st().link_up()) return;
-		bool record = false;
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 		crypto_.cfg.announce = sh_.peer.marker;      // plaintext compression is offered only with the marker on
-		record = crypto_.cfg.sends_record(st().link_plevel());   // encryption, verify, OTP or plaintext compression
-#endif
+		const bool record = crypto_.cfg.sends_record(st().link_plevel());   // encryption, verify, OTP or plaintext compression
 		sh_.peer.begin(st().link_plevel(), record);
 		last_marker_send_t_ = -100;                  // fresh link: let the marker (re)send logic run from scratch
 		marker_tries_ = 0;

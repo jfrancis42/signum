@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 //
 // The functions of p3_modem.hpp (out of the header, so that they build in parallel).
+#include <cstring>
 #include "p3_modem.hpp"
 #include "knobs.hpp"
 
@@ -464,6 +465,46 @@ RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vecto
 	if (wm > 0) for (auto &v : wt) v /= wm / double(wt.size());
 	out.r = decode_steps(st.data(), use_wt && wm > 0 ? wt.data() : nullptr);
 	out.ok = out.r.ok; out.t0 = tb; out.odd = hb.odd; out.parity = hb.parity; out.hscore = h2.score; out.resid = d.resid; out.df = df;
+	// P3_VFB=<rounds> (fable audit 2, 2026-12-23; 0 = off): SL5's form of the second detection in p3_rx.cpp
+	// finish_level (the explanation is there). A failed packet's Viterbi output, re-encoded, says how each pulse of a
+	// tone is turned against its neighbours; the pulses before p-1 turned forward and the pulses after p turned back
+	// are more looks at the two phasors of the step into p, weighted g^distance (P3_VFB_G, 0.3: small, because about
+	// one word in nine of a failed packet's guess is wrong). The carrier map and the header's parity are known here,
+	// so each round costs one Viterbi decode and one frame check. Receive side only.
+	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 0; }();
+	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.3; }();
+	if (!out.ok && vfb > 0) {
+		constexpr int P0 = kHdrPulses, NP = kDataPulses;
+		RxResult g = out.r;
+		std::vector<double> st2(st.size()), wt2(st.size());
+		std::vector<std::complex<double>> z(size_t(NP + 1)), F(size_t(NP + 1)), G(size_t(NP + 1));
+		std::vector<double> nf(size_t(NP + 1)), ng(size_t(NP + 1));
+		for (int round = 0; round < vfb; round++) {
+			const auto wg = encode(g.info, hb.parity, false);
+			double wm2 = 0;
+			for (int j = 0; j < kCarriers; j++) {
+				const int k = slot_carrier(P0, j, hb.odd);
+				// q = 0: the last header pulse; q = i + 1: data pulse P0 + i, whose word is i * kCarriers + j
+				for (int q = 0; q <= NP; q++) z[size_t(q)] = d.at(P0 - 1 + q, k);
+				auto turn = [&](int q) { return std::polar(1.0, -2 * M_PI * (double(wg[size_t(kHdrWords + (q - 1) * kCarriers + j)]) + h2.bias) / 16.0); };   // z_q against z_(q-1)
+				F[0] = z[0]; nf[0] = 1;
+				for (int q = 1; q <= NP; q++) { F[size_t(q)] = z[size_t(q)] + vfb_g * F[size_t(q - 1)] * turn(q); nf[size_t(q)] = 1 + vfb_g * nf[size_t(q - 1)]; }
+				G[size_t(NP)] = z[size_t(NP)]; ng[size_t(NP)] = 1;
+				for (int q = NP - 1; q >= 0; q--) { G[size_t(q)] = z[size_t(q)] + vfb_g * G[size_t(q + 1)] * std::conj(turn(q + 1)); ng[size_t(q)] = 1 + vfb_g * ng[size_t(q + 1)]; }
+				for (int q = 1; q <= NP; q++) {
+					const std::complex<double> pr = (G[size_t(q)] / ng[size_t(q)]) * std::conj(F[size_t(q - 1)] / nf[size_t(q - 1)]);
+					double s2 = -std::arg(pr) / (2 * M_PI) * 16; if (s2 < 0) s2 += 16;
+					const size_t n2 = size_t((q - 1) * kCarriers + j);
+					st2[n2] = s2 - h2.bias; wm2 += wt2[n2] = std::abs(pr);
+				}
+			}
+			if (wm2 > 0) for (auto &v : wt2) v /= wm2 / double(wt2.size());
+			const RxResult r = decode_steps(st2.data(), use_wt && wm2 > 0 ? wt2.data() : nullptr);
+			if (r.ok) { out.r = r; out.ok = true; break; }
+			if (std::memcmp(r.info, g.info, sizeof r.info) == 0) break;   // the same guess again: no further round can differ
+			g = r;
+		}
+	}
 	return out;
 }
 

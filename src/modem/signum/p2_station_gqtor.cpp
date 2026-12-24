@@ -620,11 +620,24 @@ void P2Station::gqtor_note_rx_snr(const signum::gqtor::DecodedBurst &br)
 	// two rungs down; the controller's prior then put SL9 above SL10, which had carried 22 of 22 blocks, and the
 	// link stayed there for its last 27 s (GQTOR_PROBEADV covers only the first burst of a step up).
 	{
-		static const bool af = [] { const char *e = SIGNUM_KNOB("GQTOR_ADV_FLOOR"); return e && std::atoi(e) != 0; }();
+		// =2: and a burst of three or more blocks with none missing (none before its last good one, and that one the
+		// burst's last by its own count) advises no lower than its own
+		// rung (the same link: an SL9 burst with 11 of 11 blocks decoded read 11 dB where its neighbours read 19, and
+		// advised SL8).
+		static const int af = [] { const char *e = SIGNUM_KNOB("GQTOR_ADV_FLOOR"); return e ? std::atoi(e) : 0; }();
 		if (af && gqtor_ctrl_on() && adv != 0 && !signum::gqtor::mf_number(br.id) && !signum::gqtor::mf_number(adv)) {
-			const int down = signum::gqtor::next_rung(gqtor_ladder(), br.id, -1);
+			int last = -1, got = 0, rem = -1;   // rem: the blocks of the burst after its last decoded one, by that block's own count
+			for (const auto &d : br.blocks) if (d.ok && d.idx >= 0) {
+				got++;
+				if (d.idx > last) {
+					last = d.idx; rem = -1;
+					if (gqtor_burst_rem_ && !gq_compact(br.id)) { const auto fr = gq_unpack(br.id, d.info); if (fr.size() >= 8) rem = signum::gqtor::burst_rem_get(fr[0]); }
+				}
+			}
+			const bool whole = af >= 2 && got >= 3 && got == last + 1 && rem == 0;
+			const int down = whole ? br.id : signum::gqtor::next_rung(gqtor_ladder(), br.id, -1);
 			if (down != 0 && !signum::gqtor::mf_number(down) && signum::gqtor::rung_index(adv) < signum::gqtor::rung_index(down)) {
-				if (down != gqtor_rx_advice_) log("[gqtor] peer's burst at rung " + std::to_string(br.id) + ": median block SNR " + std::to_string(int(std::lround(lo))) + " dB would advise rung " + std::to_string(adv) + "; its blocks decoded, so no lower than rung " + std::to_string(down));
+				if (down != gqtor_rx_advice_) log("[gqtor] peer's burst at rung " + std::to_string(br.id) + ": median block SNR " + std::to_string(int(std::lround(lo))) + " dB would advise rung " + std::to_string(adv) + (whole ? "; the whole burst decoded" : "; its blocks decoded") + ", so no lower than rung " + std::to_string(down));
 				adv = down;
 			}
 		}

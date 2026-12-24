@@ -114,7 +114,7 @@ auto P2Station::demod(int64_t from, int64_t to, int npulses, const Snap *sp, con
 	// P3_CS_BLANK (2026-12-24, P3 only, receive only; values as P3_BLANK): the impulse blanker on the control-signal
 	// and break-in looks too. P3_BLANK cleaned the data packets only, so under heavy static the sender read 6 of 10
 	// control signals and every miss was a repeated packet (NVIS 12 dB det link: 77 of 185 not read).
-	static const int cs_blank = [] { const char *b = SIGNUM_KNOB("P3_CS_BLANK"); return !b || !*b || !std::strcmp(b, "0") || !std::strcmp(b, "off") ? 0 : !std::strcmp(b, "local") || !std::strcmp(b, "3") ? 3 : !std::strcmp(b, "auto") || !std::strcmp(b, "2") ? 2 : 1; }();
+	static const int cs_blank = [] { const char *b = SIGNUM_KNOB("P3_CS_BLANK"); return !b || !*b || !std::strcmp(b, "0") || !std::strcmp(b, "off") ? 0 : !std::strcmp(b, "local") || !std::strcmp(b, "3") ? 3 : !std::strcmp(b, "soft") || !std::strcmp(b, "4") ? 4 : !std::strcmp(b, "auto") || !std::strcmp(b, "2") ? 2 : 1; }();
 	if (cs_blank && p3_) p3_blank(x.data(), long(x.size()), cs_blank);
 	const double flo = (p3_ ? p3::kCsLo : cfg_.tone_lo) + fshift, fhi = (p3_ ? p3::kCsHi : cfg_.tone_hi) + fshift;
 	double c_lo = 0, c_hi = 0;

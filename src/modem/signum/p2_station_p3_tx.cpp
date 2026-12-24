@@ -1173,7 +1173,7 @@ void P2Station::p3_blank(float *x, long n, int mode) const
 }
 
 int P2Station::blank_mode_of(const char *e) { return rx_filter_mode(e); }
-int P2Station::p3_blank_mode() { static const int m = rx_filter_mode(SIGNUM_KNOB("P3_BLANK")); return m; }
+int P2Station::p3_blank_mode() { static const int m = [] { const char *e = SIGNUM_KNOB("P3_BLANK"); return rx_filter_mode(e ? e : "soft"); }(); return m; }
 
 void P2Station::p3_rx_clean(std::vector<float> &w, bool blanked) const
 {

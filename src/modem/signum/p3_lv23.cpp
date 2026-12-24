@@ -48,6 +48,7 @@ Lv23Rx lv23_decode(int level, const double *steps, int counter_hint, const doubl
 {
 	const Lv23 &L = lv23_cfg(level);
 	Lv23Rx best;
+	last_try() = Lv23Rx(); double try_agree = -1e300;
 	for (int ctr = 0; ctr < 4; ctr++) {
 		if (counter_hint >= 0 && ctr != counter_hint) continue;
 		const uint8_t *t = L.tmpl[ctr];
@@ -100,6 +101,7 @@ Lv23Rx lv23_decode(int level, const double *steps, int counter_hint, const doubl
 		const uint16_t c = uint16_t(crc16_ccitt_reflected(chk.data(), chk.size()) ^ L.crcx);
 		r.ok = c == uint16_t(blk[size_t(L.ndata + 1)] | blk[size_t(L.ndata + 2)] << 8);
 		r.status = uint8_t(blk[size_t(L.ndata)] ^ L.stx);
+		if (r.agree > try_agree) { try_agree = r.agree; last_try() = r; last_try().status = uint8_t((r.status & ~3) | ctr); }   // (the template this guess was read with)
 		if (r.ok && (r.status & 3) == ctr) return r;
 		if (!best.ok && r.ok) best = r;
 	}
@@ -190,6 +192,7 @@ Lv23Rx lv4_decode(const double *steps, const double *wt)
 	chk.push_back(blk[size_t(kData4)]);
 	r.ok = uint16_t(crc16_ccitt_reflected(chk.data(), chk.size()) ^ kCrcx4) == uint16_t(blk[size_t(kData4 + 1)] | blk[size_t(kData4 + 2)] << 8);
 	r.status = uint8_t(blk[size_t(kData4)] ^ kStx4);
+	last_try() = r;
 	return r;
 }
 

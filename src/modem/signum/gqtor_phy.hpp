@@ -335,6 +335,10 @@ struct Phy {
 	using ChaseHook = std::function<bool(const std::vector<double> &, int, std::vector<double> &)>;
 	static ChaseHook &chase_hook() { static thread_local ChaseHook f; return f; }
 	static constexpr int kChaseHook = 1000;
+	// GQTOR_CHASE2_L: which channel estimate's soft bits of a failed block the memory keeps and sums. 0 = the last
+	// attempt's (the two-pilot interpolation, as the old memory); 1 = the LMMSE estimate's when it was made; 2 = the
+	// block average's.
+	static int chase2_l() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_L"); return e ? std::atoi(e) : 0; }(); return v; }
 	// GQTOR_CPE_FB: the common-phase stage of the next decode1 forced (-1 = as the switches say; 0 = no slope, 1 = the
 	// coarse slope, 2 = coarse + the straight-line fit)
 	static int &cpe_force() { static thread_local int v = -1; return v; }
@@ -1432,6 +1436,7 @@ struct Phy {
 			return true;
 		};
 		bool ce_tried = use_ce, ce_near = false;   // =3: the CE attempt (not the interpolation's) came near
+		std::vector<double> lce;
 		if (ce_late) {
 			l0 = run(true); r = decode_all(l0);
 			if (!r.ok && came_near(r)) {
@@ -1449,6 +1454,7 @@ struct Phy {
 			std::swap(hgrid, hce);
 			l0 = run(true); r = decode_all(l0);
 			ce_near = !r.ok && came_near(r);
+			if (!r.ok && chase_hook() && chase2_l() == 1) lce = l0;   // GQTOR_CHASE2_L: the memory keeps the LMMSE estimate's soft bits
 			if (!r.ok) { std::swap(hgrid, hce); use_ce = false; if (ce_nfb() < 2) ce_noise = false; }
 			// then the interpolation, as before CE, whenever the CE block failed: impulsive static with a comb (noisy
 			// urban) takes the LMMSE off the channel, and SL5 bursts there decoded 20 % of blocks without this step
@@ -1580,6 +1586,7 @@ struct Phy {
 				if (rc.ok) { r = rc; used_interp = hinterp; if (chase_used) *chase_used = int(ci); break; }
 			}
 		if (!r.ok && !G && chase_hook()) {   // GQTOR_CHASE2: the copies the link layer found to be this frame
+			if (chase2_l() == 2) l0 = run(false); else if (!lce.empty()) l0 = std::move(lce);
 			std::vector<double> lc;
 			for (int att = 0; att < 4 && !r.ok && chase_hook()(l0, att, lc) && lc.size() == l0.size(); att++) {
 				auto rc = decode_all(lc);

@@ -38,6 +38,10 @@ std::vector<uint8_t> lv23_encode(int level, const uint8_t *data, uint8_t status)
 
 struct Lv23Rx { bool ok = false; std::vector<uint8_t> data; uint8_t status = 0; int metric = 0; double agree = 1; };   // agree: as p3::RxResult
 
+// The last decode's best guess on this thread, CRC good or not (P3_VFB: a failed packet's Viterbi output is fed back
+// as the phase reference of a second detection, p3_rx.cpp). Set by lv23_decode, lv4_decode and sl6_decode.
+inline Lv23Rx &last_try() { static thread_local Lv23Rx r; return r; }
+
 // steps[j] = received phase step (1/16 turn, real) for every word position.
 // Soft decision per data symbol between its two allowed values.
 Lv23Rx lv23_decode(int level, const double *steps, int counter_hint = -1, const double *wt = nullptr);   // wt: optional per-word reliability

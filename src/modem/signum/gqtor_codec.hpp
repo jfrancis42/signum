@@ -297,6 +297,14 @@ public:
 		return {o.ok, o.iters, o.info, o.snr_db, o.snr_rob, o.rho, o.gap, o.sel_db, std::move(llr), used, {}, 0.0, {}};
 	}
 
+	// Rungs with the same key send the same coded bits for the same frame (the same code and codeword count; only the
+	// constellation differs: SL6, SL7 and SL8 are one code), so their soft bits add (GQTOR_CHASE2). 0: none.
+	long code_key(int id)
+	{
+		const ModeDef *m = mode(id);
+		if (!m || is_fsk(*m)) return 0;
+		return long(reinterpret_cast<uintptr_t>(&code_for(*m)) & 0x0fffffffffffffull) * 8 + std::max(1, kcw(*m));
+	}
 	// The coded bits of a block in the order of its soft bits (Phy::encode's stream before whitening: coded bit i of
 	// codeword m at Phy::slot(i, m, K)); GQTOR_CHASE2 turns a stored copy to another header with them.
 	std::vector<uint8_t> coded_bits(int id, const std::vector<uint8_t> &info)

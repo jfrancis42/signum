@@ -84,6 +84,7 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 		double m = 0; int c = 0; for (double v : wt) if (v > 0) { m += v; c++; } if (c) for (double &v : wt) v /= (m / c);
 	};
 	std::vector<std::array<std::complex<double>, 18>> zf;
+	Lv23Rx guess[2]; bool have_guess[2] = {false, false};   // P3_VFB: each map's failed Viterbi output
 	// a plan made while the packet arrived (fix 152), if it is for this level, timing and offset
 	const bool planned = plan && plan->ok && plan->level == level && plan->t0 == best_t && plan->df == df && plan->fs == fs && plan->p1 < 0 && !plan->lng;
 	if (flat) zf = planned ? demod_flat_run(*plan, x, n) : demod_flat(level, x, n, fs, best_t, df);
@@ -140,6 +141,7 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 		norm_wt();
 		const double *w = use_wt ? wt.data() : nullptr;
 		const Lv23Rx r = level == 6 ? sl6_decode(st.data(), w) : level == 4 ? lv4_decode(st.data(), w) : lv23_decode(level, st.data(), -1, w);
+		if (!r.ok && flat && !last_try().data.empty()) { guess[odd] = last_try(); have_guess[odd] = true; }
 		if (r.ok) {
 			out.ok = true; out.odd = odd; out.data = r.data; out.status = r.status; out.agree = r.agree;
 			// the residual frequency offset, from the steps against the words that
@@ -149,6 +151,77 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 			for (size_t j = 0; j < w.size() && j < st.size(); j++) acc += std::polar(1.0, 2 * M_PI * (st[j] - double(w[j])) / 16.0);
 			out.step_bias = 16.0 * std::arg(acc) / (2 * M_PI);
 			return out;
+		}
+	}
+	// P3_VFB=<rounds> (fable audit 2, 2026-12-23; 0 = off): a flat-level packet that failed is detected again with the
+	// Viterbi decoder's own output as the phase reference. The plain detector reads each step against the one pulse
+	// before it. The failed decode's best guess, re-encoded, says how every pulse of a tone is turned against its
+	// neighbours (most of its words are right even when the CRC is not), so for the step into pulse p the pulses
+	// before p-1, turned forward to p-1, and the pulses after p, turned back to p, are more copies of the same two
+	// phasors: B = sum g^i z_(p-1-i) turned, A = sum g^i z_(p+i) turned, and the step is read from A conj(B). The
+	// guess for the step at p itself is not in either sum. g (P3_VFB_G, default 0.7) is the memory: a tone's channel
+	// must hold over a few 10 ms pulses. Each round decodes with the Viterbi decoder again and feeds its output to the
+	// next. Receive side only; runs only after the standard decode failed. The idea: multiple-symbol differential
+	// detection with decision feedback (Divsalar and Simon 1990; Adachi and Sawahashi 1993), here with the decoder's
+	// decisions and both directions; the implementation is our own.
+	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 0; }();
+	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.7; }();
+	if (vfb > 0 && flat) {
+		const int NP = L.npulses();
+		for (int odd = 0; odd < 2; odd++) {
+			if (!have_guess[odd]) continue;
+			Lv23Rx g = guess[odd];
+			for (int round = 0; round < vfb; round++) {
+				const auto wg = encode_level(level, g.data.data(), g.status);
+				// per tone: the word (if any) that steps into each pulse
+				std::vector<std::array<int, 18>> wi(static_cast<size_t>(NP));
+				for (auto &a : wi) a.fill(-1);
+				for (int p = 1; p < NP; p++)
+					for (int j = 0; j < L.carriers(p); j++) { const int idx = L.word_index(p, j); if (idx < int(wg.size())) wi[size_t(p)][size_t(L.carrier(p, j, odd))] = idx; }
+				std::fill(st.begin(), st.end(), 0.0); std::fill(wt.begin(), wt.end(), 0.0);
+				std::vector<std::complex<double>> F(static_cast<size_t>(NP)), G(static_cast<size_t>(NP));
+				std::vector<double> nf(static_cast<size_t>(NP)), ng(static_cast<size_t>(NP));
+				for (int k = 0; k < 18; k++) {
+					auto turn = [&](int p) { return std::polar(1.0, -2 * M_PI * double(wg[size_t(wi[size_t(p)][size_t(k)])]) / 16.0); };   // z_p against z_(p-1)
+					for (int p = 0; p < NP; p++) {
+						const bool link = p > 0 && wi[size_t(p)][size_t(k)] >= 0;
+						F[size_t(p)] = zf[size_t(p)][size_t(k)] + (link ? vfb_g * F[size_t(p - 1)] * turn(p) : std::complex<double>(0, 0));
+						nf[size_t(p)] = 1.0 + (link ? vfb_g * nf[size_t(p - 1)] : 0.0);
+					}
+					for (int p = NP - 1; p >= 0; p--) {
+						const bool link = p + 1 < NP && wi[size_t(p + 1)][size_t(k)] >= 0;
+						G[size_t(p)] = zf[size_t(p)][size_t(k)] + (link ? vfb_g * G[size_t(p + 1)] * std::conj(turn(p + 1)) : std::complex<double>(0, 0));
+						ng[size_t(p)] = 1.0 + (link ? vfb_g * ng[size_t(p + 1)] : 0.0);
+					}
+					for (int p = 1; p < NP; p++) {
+						const int idx = wi[size_t(p)][size_t(k)];
+						if (idx < 0) continue;
+						const std::complex<double> pr = (G[size_t(p)] / ng[size_t(p)]) * std::conj(F[size_t(p - 1)] / nf[size_t(p - 1)]);
+						double s2 = -std::arg(pr) / (2 * M_PI) * 16; if (s2 < 0) s2 += 16;
+						st[size_t(idx)] = s2; wt[size_t(idx)] = std::abs(pr);
+					}
+				}
+				norm_wt();
+				const double *w = use_wt ? wt.data() : nullptr;
+				const Lv23Rx r = level == 6 ? sl6_decode(st.data(), w) : level == 4 ? lv4_decode(st.data(), w) : lv23_decode(level, st.data(), -1, w);
+				if (r.ok) {
+					out.ok = true; out.odd = odd; out.data = r.data; out.status = r.status; out.agree = r.agree;
+					// the offset from the plain steps against the words that were sent
+					const auto w2 = encode_level(level, r.data.data(), r.status);
+					std::complex<double> acc = 0;
+					for (int p = 1; p < NP; p++)
+						for (int j = 0; j < L.carriers(p); j++) {
+							const int k = L.carrier(p, j, odd); const size_t wx = size_t(L.word_index(p, j));
+							if (wx >= w2.size()) continue;
+							const std::complex<double> pr = zf[size_t(p)][size_t(k)] * std::conj(zf[size_t(p - 1)][size_t(k)]);
+							if (std::abs(pr) > 0) acc += (pr / std::abs(pr)) * std::polar(1.0, 2 * M_PI * double(w2[wx]) / 16.0);
+						}
+					out.step_bias = -16.0 * std::arg(acc) / (2 * M_PI);
+					return out;
+				}
+				if (last_try().data.empty() || (last_try().data == g.data && last_try().status == g.status)) break;   // the same guess again: no further round can differ
+				g = last_try();
+			}
 		}
 	}
 	// P3_DFDD=<lambda> (fable audit, 2026-12-23; 0 = off): a second decode of a flat-level packet that failed, with

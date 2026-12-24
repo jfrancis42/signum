@@ -83,6 +83,7 @@ Lv23Rx sl6_decode_hard(const double *steps)
 	r.ok = crc16_ccitt_reflected(info, kSl6Data + 1) == uint16_t(info[kSl6Data + 1] | info[kSl6Data + 2] << 8);
 	r.data.assign(info, info + kSl6Data);
 	r.status = info[kSl6Data];
+	last_try() = r;
 	return r;
 }
 
@@ -144,6 +145,7 @@ Lv23Rx sl6_decode(const double *steps, const double *wt)
 	r.ok = crc16_ccitt_reflected(info, kSl6Data + 1) == uint16_t(info[kSl6Data + 1] | info[kSl6Data + 2] << 8);
 	r.data.assign(info, info + kSl6Data);
 	r.status = info[kSl6Data];
+	last_try() = r;
 	return r;
 }
 

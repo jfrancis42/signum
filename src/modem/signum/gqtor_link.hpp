@@ -29,6 +29,7 @@
 #include "impulse_blank.hpp"
 #include "cw_notch.hpp"
 #include "gqtor_fastdsp.hpp"
+#include "crc16.hpp"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -848,6 +849,172 @@ struct ChaseMemory {
 	static constexpr size_t kMax = 8;
 	void add(int id, std::vector<double> llr) { e.push_back({id, std::move(llr)}); while (e.size() > kMax) e.pop_front(); }
 
+	// GQTOR_CHASE2 (fable audit 2, 2026-12-23; 0 = off, the memory above): memory ARQ that knows a resent frame is NOT
+	// the same bits. The frame header (p2_station.hpp: gq_head, gq_flags, burst_rem_put) carries fields that belong to
+	// the BURST, not the frame: the count of blocks after this one in its burst (byte 0, bits 6-4), "I have heard you"
+	// (byte 5, bit 7) and the advice byte (byte 6: rung, dense pilots, long prefix). With selective repeat a resent frame
+	// sits at another place in its burst, so its count differs, the frame CRC with it, and about half the parity bits of
+	// the codewords that hold the header and the CRC: the plain sum of two "copies" was a sum of two different
+	// codewords (3 wins in ~8000 tries over 8 links, fable-audit-2026-12-23.md 2.11).
+	// The code and the CRC are linear, so a known header difference d flips a known set of coded bits (the codeword of
+	// d and its CRC difference). Each header bit that may differ gives one such pattern (Basis: sig[i] = which of the m
+	// header bits flip coded bit i). For a failed block and a stored copy the products of their soft bits are summed
+	// by sig value and a Walsh-Hadamard transform gives the correlation under all 2^m header differences at once: the
+	// largest, as z = corr / sqrt(sum of squares), is ~N(0,1) (the maximum of 4096 about 4) for another frame or noise
+	// and several times GQTOR_CHASE2_Z (default 6.5) for a copy of the same frame, even two copies each well under the
+	// rung's threshold. So the memory also knows WHICH stored copies are this frame (all of them are summed, not one at
+	// a time), never sums a look at nothing, and never sums two looks at the same audio (abs: the stream position).
+	// Not covered: a changed ack field (bytes 3-4: the peer received data of ours between the two sendings).
+	// Rungs of one code (Codec::code_key: SL6, SL7 and SL8 differ only in constellation) send the same coded bits for a
+	// frame, so a copy sent at one adds to a resend at another: the sender often steps a rung down for the resend.
+	struct C { long key; int id, P; long abs, len; float med; std::vector<float> llr; };
+	std::deque<C> c;
+	struct Basis { int m = 0; std::vector<uint16_t> sig; };
+	std::map<long, Basis> basis;
+	long c2_tries = 0, c2_match = 0, c2_won = 0, c2_hdr = 0, c2_forgot = 0;   // counters (GQTOR_CHASE2_DBG)
+	static int chase2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2"); return e ? std::atoi(e) : 0; }(); return v; }
+	static double z2_min() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_Z"); return e ? std::atof(e) : 6.5; }(); return v; }
+	static size_t cap2() { static const size_t v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_CAP"); return e ? size_t(std::max(1, std::atoi(e))) : size_t(64); }(); return v; }
+	// GQTOR_CHASE2_AGE: a stored block older than this many seconds of the receive stream is dropped
+	static long age2() { static const long v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_AGE"); return long((e ? std::atof(e) : 120.0) * 9600.0); }(); return v; }
+	// GQTOR_CHASE2_W: how the copies are weighted in the sum. 0 = as they are; 1 = each brought to the same median size
+	// (the soft bits' scale is off by 2-4x either way under static and flutter); 2 = as they are, then the other.
+	static int w2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2_W"); return e ? std::atoi(e) : 0; }(); return v; }
+	static bool dbg2() { static const bool v = SIGNUM_KNOB("GQTOR_CHASE2_DBG") != nullptr; return v; }
+	template <class V> static float med_abs(const V &x)
+	{
+		if (x.empty()) return 1.f;
+		std::vector<float> a(x.size()); for (size_t i = 0; i < x.size(); i++) a[i] = std::fabs(float(x[i]));
+		std::nth_element(a.begin(), a.begin() + long(a.size() / 2), a.end());
+		return std::max(a[a.size() / 2], 1e-9f);
+	}
+	static void fwht(std::vector<double> &a) { for (size_t h = 1; h < a.size(); h <<= 1) for (size_t i = 0; i < a.size(); i += h << 1) for (size_t j = i; j < i + h; j++) { const double x = a[j], y = a[j + h]; a[j] = x + y; a[j + h] = x - y; } }
+	const Basis &basis_for(Codec &codec, int id)
+	{
+		const long key = codec.code_key(id);
+		auto it = basis.find(key);
+		if (it != basis.end()) return it->second;
+		Basis B;
+		const int kb = codec.info_bits(id), nb = kb / 8;
+		const ModeDef *md = mode(id);
+		auto coded = [&](int byte, int mask) {
+			std::vector<uint8_t> f(size_t(nb), 0);
+			if (byte >= 0) f[size_t(byte)] = uint8_t(mask);
+			const uint16_t crc = fmodem::crc16_ccitt_reflected(f.data(), size_t(nb - 2));
+			f[size_t(nb - 2)] = uint8_t(crc >> 8); f[size_t(nb - 1)] = uint8_t(crc & 0xff);
+			std::vector<uint8_t> bits(size_t(kb), 0);
+			for (int i = 0; i < nb * 8; i++) bits[size_t(i)] = (f[size_t(i / 8)] >> (7 - (i % 8))) & 1;
+			return codec.coded_bits(id, bits);
+		};
+		if (md && !is_fsk(*md) && nb >= 10) {
+			static const int hb[][2] = {{0, 0x10}, {0, 0x20}, {0, 0x40}, {5, 0x80}, {6, 0x01}, {6, 0x02}, {6, 0x04}, {6, 0x08}, {6, 0x10}, {6, 0x20}, {6, 0x40}, {6, 0x80}};
+			const auto c0 = coded(-1, 0);
+			B.sig.assign(c0.size(), 0);
+			for (const auto &h : hb) {
+				const auto c1 = coded(h[0], h[1]);
+				for (size_t i = 0; i < c0.size(); i++) if (c0[i] ^ c1[i]) B.sig[i] |= uint16_t(1u << B.m);
+				B.m++;
+			}
+		}
+		return basis.emplace(key, std::move(B)).first->second;
+	}
+	// the best header difference between soft bits a (already divided by their median, limited to +-3) and a stored copy
+	static double match(const Basis &B, const std::vector<float> &a, const C &e, int &hyp)
+	{
+		hyp = 0;
+		const size_t n = a.size();
+		const float inv = 1.f / e.med;
+		double ss = 0;
+		if (B.m == 0 || B.sig.size() != n) {
+			double acc = 0;
+			for (size_t i = 0; i < n; i++) { const double w = double(a[i]) * std::max(-3.f, std::min(3.f, e.llr[i] * inv)); acc += w; ss += w * w; }
+			return ss > 0 ? acc / std::sqrt(ss) : 0.0;
+		}
+		static thread_local std::vector<double> bk;
+		bk.assign(size_t(1) << B.m, 0.0);
+		for (size_t i = 0; i < n; i++) { const double w = double(a[i]) * std::max(-3.f, std::min(3.f, e.llr[i] * inv)); bk[B.sig[i]] += w; ss += w * w; }
+		fwht(bk);
+		size_t bi = 0; for (size_t h = 1; h < bk.size(); h++) if (bk[h] > bk[bi]) bi = h;
+		hyp = int(bi);
+		return ss > 0 ? bk[bi] / std::sqrt(ss) : 0.0;
+	}
+	struct Try { std::vector<size_t> sel; std::vector<int> hyp; std::vector<double> z; bool built = false; };
+	// the hook of one decode (Phy::chase_hook): l0 = the failed block's own soft bits; lc (out) = l0 plus its copies
+	bool combine(Codec &codec, int id, long abs, long len, const std::vector<double> &l0, int att, std::vector<double> &lc, Try &t)
+	{
+		const int wm = w2();
+		if (att >= (wm == 2 ? 2 : 1)) return false;
+		const Basis &B = basis_for(codec, id);
+		const long key = codec.code_key(id);
+		const size_t n = l0.size();
+		if (att == 0) {
+			t = Try(); t.built = true; c2_tries++;
+			std::vector<double> S(l0);
+			std::vector<float> a(n);
+			std::vector<long> at{abs};
+			for (int round = 0; round < 6; round++) {
+				const float ms = med_abs(S), inv = 1.f / ms;
+				for (size_t i = 0; i < n; i++) a[i] = std::max(-3.f, std::min(3.f, float(S[i]) * inv));
+				double bz = -1e300; size_t bi = c.size(); int bh = 0;
+				for (size_t i = 0; i < c.size(); i++) {
+					if (c[i].key != key || c[i].llr.size() != n) continue;
+					bool clash = false; for (long x : at) if (std::labs(c[i].abs - x) < len) { clash = true; break; }
+					if (clash) continue;
+					int h; const double z = match(B, a, c[i], h);
+					if (z > bz) { bz = z; bi = i; bh = h; }
+				}
+				if (dbg2() && round == 0 && bi < c.size()) std::fprintf(stderr, "[chase2] id %d abs %ld: best z %.1f hyp %#x of %zu stored\n", id, abs, bz, bh, c.size());
+				if (bi >= c.size() || bz < z2_min()) break;
+				t.sel.push_back(bi); t.hyp.push_back(bh); t.z.push_back(bz); at.push_back(c[bi].abs);
+				for (size_t i = 0; i < n; i++) S[i] += (B.m && (__builtin_popcount(unsigned(B.sig[i]) & unsigned(bh)) & 1) ? -1.0 : 1.0) * double(c[bi].llr[i]);
+			}
+			if (t.sel.empty()) return false;
+			c2_match++;
+		}
+		if (!t.built || t.sel.empty()) return false;
+		const bool norm = wm == 1 || (wm == 2 && att == 1);
+		const double s0 = norm ? 1.0 / double(med_abs(l0)) : 1.0;
+		lc.resize(n);
+		for (size_t i = 0; i < n; i++) lc[i] = l0[i] * s0;
+		for (size_t j = 0; j < t.sel.size(); j++) {
+			const C &e = c[t.sel[j]]; const unsigned bh = unsigned(t.hyp[j]);
+			const double sc = norm ? 1.0 / double(e.med) : 1.0;
+			for (size_t i = 0; i < n; i++) lc[i] += (B.m && (__builtin_popcount(unsigned(B.sig[i]) & bh) & 1) ? -sc : sc) * double(e.llr[i]);
+		}
+		return true;
+	}
+	// the sum decoded (and passed the frame check): its copies are used up
+	void won(const Try &t)
+	{
+		c2_won++; for (int h : t.hyp) if (h) { c2_hdr++; break; }
+		std::vector<size_t> s(t.sel); std::sort(s.rbegin(), s.rend());
+		for (size_t i : s) if (i < c.size()) c.erase(c.begin() + long(i));
+	}
+	// a block failed (alone and with its copies): kept. A look at the same audio again replaces the earlier one.
+	void store(Codec &codec, int id, int P, long abs, long len, const std::vector<double> &llr)
+	{
+		for (auto it = c.begin(); it != c.end(); ++it) if (it->id == id && it->P == P && std::labs(it->abs - abs) < len / 4) { c.erase(it); break; }
+		for (auto it = c.begin(); it != c.end();) if (abs - it->abs > age2()) it = c.erase(it); else ++it;
+		C e; e.key = codec.code_key(id); e.id = id; e.P = P; e.abs = abs; e.len = len; e.llr.assign(llr.begin(), llr.end()); e.med = med_abs(e.llr);
+		c.push_back(std::move(e));
+		while (c.size() > cap2()) c.pop_front();
+	}
+	// a block was decoded: its stored copies (whatever header they carry) are dropped
+	void forget2(Codec &codec, int id, const std::vector<uint8_t> &info)
+	{
+		const long key = codec.code_key(id);
+		bool any = false; for (const auto &e : c) if (e.key == key) { any = true; break; }
+		if (!any) return;
+		const auto cw = codec.coded_bits(id, info);
+		const Basis &B = basis_for(codec, id);
+		std::vector<float> a(cw.size()); for (size_t i = 0; i < cw.size(); i++) a[i] = cw[i] ? -1.f : 1.f;
+		for (auto it = c.begin(); it != c.end();) {
+			int h;
+			if (it->key == key && it->llr.size() == a.size() && match(B, a, *it, h) >= z2_min()) { it = c.erase(it); c2_forgot++; }
+			else ++it;
+		}
+	}
+
 	// Memory ARQ at the TONE level for the M-FSK rungs (2026-12-12, GQTOR_CHASE_TONES=1; off by default, receiver
 	// only). Each failed look's candidates keep their tone energies (Mfsk::Out::tx) and where they lie in the receive
 	// stream; a block that fails alone is decoded with ALL the stored copies that are copies of it, their tone metrics
@@ -1662,6 +1829,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		int miss = 0; bool missed = false;
 		int last_rem = -1, until = -1;   // GQTOR_REM_MISS: the last decoded block's count, and the burst's last block it gives (-1 unknown)
 		const bool chase = cm && lenient && pass == 0;
+		const bool c2 = cm && pass == 0 && ChaseMemory::chase2() > 0;   // GQTOR_CHASE2: every candidate's failed blocks are kept and matched
 		if (par_n > 1 && ci >= 2 && !have1[ci] && !chase) {
 			// the first candidate past the most likely rung: decode every remaining candidate's first block now
 			std::vector<size_t> todo;
@@ -1680,6 +1848,9 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				auto work = [&] {
 					const ::gqtor::Phy::RxFoff rxw(rxf);   // GQTOR_CFO_RX: the worker threads demodulate at the same offset
 					Codec cx;
+					// GQTOR_CHASE2: the failed first blocks' soft bits are wanted (a hook that sums nothing: Phy keeps the
+					// estimate's soft bits the memory asks for, GQTOR_CHASE2_L)
+					if (c2) ::gqtor::Phy::chase_hook() = [](const std::vector<double> &, int, std::vector<double> &) { return false; };
 					for (size_t k; (k = next.fetch_add(1)) < todo.size(); ) {
 						const size_t cj = todo[k];
 						const int idj = cand[cj].first, Pj = cand[cj].second;
@@ -1688,9 +1859,10 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 						std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + bj);
 						const float *gw = pass == 0 && nblank > 0 && gbuf.size() >= size_t(w0 + bj) ? gbuf.data() + w0 : nullptr;
 						const float *xr = pass == 0 ? raw.data() + w0 : nullptr;
-						pre1[cj] = cx.decode(idj, std::move(win), Pj, nullptr, false, gw, xr);
+						pre1[cj] = cx.decode(idj, std::move(win), Pj, nullptr, c2, gw, xr);
 						have1[cj] = 1;
 					}
+					if (c2) ::gqtor::Phy::chase_hook() = nullptr;
 				};
 				const int nt = std::min(par_n, int(todo.size()));
 				std::vector<std::thread> th;
@@ -1707,22 +1879,39 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			const long w0 = std::max(0L, pos - adv_of(P));
 			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);
 			std::vector<const std::vector<double> *> prior;
-			if (chase) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
+			if (chase && !c2) for (const auto &x : cm->e) if (x.id == id) prior.push_back(&x.llr);
 			const float *gw = pass == 0 && nblank > 0 && gbuf.size() >= size_t(w0 + body) ? gbuf.data() + w0 : nullptr;
 			const float *xr = pass == 0 ? raw.data() + w0 : nullptr;   // the window before the suppressor (GQTOR_LSQ=3)
-			auto o = (b == 0 && have1[ci]) ? std::move(pre1[ci]) : fr.codec.decode(id, std::move(win), P, chase ? &prior : nullptr, chase, gw, xr); tries++;
+			ChaseMemory::Try c2t;
+			if (c2) ::gqtor::Phy::chase_hook() = [&](const std::vector<double> &l0, int att, std::vector<double> &lc) { return cm->combine(fr.codec, id, cm->base + w0, body, l0, att, lc, c2t); };
+			auto o = (b == 0 && have1[ci]) ? std::move(pre1[ci]) : fr.codec.decode(id, std::move(win), P, chase && !c2 ? &prior : nullptr, chase || c2, gw, xr); tries++;
+			if (c2 && b == 0 && have1[ci] && !o.ok && !o.llr.empty()) {   // decoded ahead on a worker: its copies, if the memory holds any
+				std::vector<double> lc;
+				if (cm->combine(fr.codec, id, cm->base + w0, body, o.llr, 0, lc, c2t)) {
+					auto o2 = fr.codec.decode(id, std::vector<float>(buf.begin() + w0, buf.begin() + w0 + body), P, nullptr, true, gw, xr); tries++;
+					if (o2.ok) o = std::move(o2);
+				}
+			}
+			if (c2) ::gqtor::Phy::chase_hook() = nullptr;
 			{ static const bool bd = SIGNUM_KNOB("GQTOR_BLKDBG") != nullptr; if (bd) std::fprintf(stderr, "[blk] id %d P %d b %d ok %d snr %.1f rob %.1f rho %.2f pass %d\n", id, P, b, int(o.ok), o.snr_db, o.snr_rob, o.rho, pass); }
 			if (b == 0 && r.rho < 0) { r.rho = o.rho; r.gap = o.gap; r.pilotP = P; }   // the first try's coherence: the best guess when nothing decodes
 			// the first block decides the rung: it must pass the frame check (and so must any after a lost block)
 			// (and so must a block decoded only with an earlier copy: that copy may have been another frame)
 			const bool good = o.ok && ((o.chase < 0 && !(r.blocks.empty() || missed)) || !valid || valid(o.info, id));
 			if (dmem == 2 && good && dseen(id, P, pass)) std::fprintf(stderr, "[dead] a try made before on this chirp decoded: id %d P %d pass %d round %d block %d\n", id, P, pass, round, b);
+			if (c2) {
+				if (good && o.chase == ::gqtor::Phy::kChaseHook) { cm->won(c2t); r.chased++; }
+				if (ChaseMemory::dbg2() && o.chase == ::gqtor::Phy::kChaseHook) std::fprintf(stderr, "[chase2] id %d b %d: %zu copies (z %.1f hyp %#x) decoded, frame check %s\n", id, b, c2t.sel.size(), c2t.z.empty() ? 0.0 : c2t.z[0], c2t.hyp.empty() ? 0 : c2t.hyp[0], good ? "ok" : "FAILED");
+				else if (ChaseMemory::dbg2() && !c2t.sel.empty()) std::fprintf(stderr, "[chase2] id %d b %d: %zu copies (z %.1f hyp %#x) did not decode\n", id, b, c2t.sel.size(), c2t.z[0], c2t.hyp[0]);
+				if (good) cm->forget2(fr.codec, id, o.info);
+				else if (!o.llr.empty()) cm->store(fr.codec, id, P, cm->base + w0, body, o.llr);
+			} else
 			if (good && o.chase >= 0) {             // decoded with an earlier copy: that copy is used up
 				const std::vector<double> *used = prior[size_t(o.chase)];
 				for (auto it = cm->e.begin(); it != cm->e.end(); ++it) if (&it->llr == used) { cm->e.erase(it); break; }
 				r.chased++;
 			}
-			if (!good && chase && !o.llr.empty()) fails.push_back({id, std::move(o.llr)});
+			if (!good && chase && !c2 && !o.llr.empty()) fails.push_back({id, std::move(o.llr)});
 			if (!good) {
 				// GQTOR_MISS: failed blocks in a row the most likely rung decodes past (default 2). A fade over the
 				// start of a burst (two SL8 blocks are 0.7 s) otherwise threw the whole burst away.

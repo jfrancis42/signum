@@ -374,6 +374,18 @@ void P2Station::handle(const Event &e)
 			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_) && gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) {
 				gqtor_cs_defer_++; gqtor_cs_note(); gqtor_kick_pending_ = true; schedule(n_ + samples(0.3), EV_GQTOR_TX, -2, 0); break;
 			}
+			// GQTOR_KICK_DEC (2026-12-24; 0 = off): ...and not while a look at the peer's burst is in flight: the channel has
+			// just gone quiet because that burst ended, the look holds its frames and the advice, and its result sends the
+			// queued text itself, as the reply. Without it, the text went out up to 0.3 s before the look finished, at the
+			// old rung and acknowledging nothing: after a direct call, a 3 s SL5 burst of 114 bytes with the ANSWER's
+			// "advise SL12" 70 ms away (simulator, clean 26-32 dB, every link; with GQTOR_CS_LO the look is the only thing
+			// left between the peer's burst and that kick). At most 1.5 s of it (under static the looks run back to back).
+			{ static const bool kick_dec = [] { const char *v = SIGNUM_KNOB("GQTOR_KICK_DEC"); return !v || std::atoi(v) != 0; }();
+			  const bool decoding = gqtor_dec_.valid() && !gqtor_poll_launch_ && !fut_ready(gqtor_dec_, gqtor_dec_n_);
+			  if (kick_dec && decoding && gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && gqtor_have_tx() && !gqtor_want_qrt_ && gqtor_kick_dec_ < 5) {
+				  gqtor_kick_dec_++; gqtor_kick_pending_ = true; schedule(n_ + samples(0.3), EV_GQTOR_TX, -2, 0); break;
+			  }
+			  gqtor_kick_dec_ = 0; }
 			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_)) { gqtor_cs_defer_ = 0; gqtor_cs_decn_ = 0; gqtor_arq_tx(n_ + samples(0.05)); }   // (a D on an idle link: the QRT goes now, not with the next keepalive)
 			break;
 		}
@@ -423,7 +435,8 @@ void P2Station::handle(const Event &e)
 				  const bool busy = cs || decoding;
 				  static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " cs " + std::to_string(cs) + " dec " + std::to_string(decoding) + " defers " + std::to_string(gqtor_cs_defer_) + "/" + std::to_string(gqtor_dec_defer_)
-				                   + " floor " + std::to_string(int64_t(gqtor_floor_)) + " med " + std::to_string(int64_t(gqtor_cs_med_)) + " csfloor " + std::to_string(int64_t(gqtor_cs_floor_)));
+				                   + " floor " + std::to_string(int64_t(gqtor_floor_)) + " med " + std::to_string(int64_t(gqtor_cs_med_)) + " csfloor " + std::to_string(int64_t(gqtor_cs_floor_))
+				                   + " contrast lo " + std::to_string(gqtor_cs_dbg_[0]) + " hi " + std::to_string(gqtor_cs_dbg_[1]) + " now " + std::to_string(gqtor_cs_dbg_[2]) + " of " + std::to_string(int(gqtor_cs_dbg_[3])));
 				  // GQTOR_CS_DEC (2026-12-19): the hold for a decode in flight and the hold for a busy channel each have their
 				  // own budget. Under static a look runs 0.5-5 s and the next starts as it ends, so "decoding" stayed true for
 				  // 12 s, the shared budget ran out, and the timer keyed regardless (simulator, static: every 10 s give-up traced

@@ -932,6 +932,12 @@ int P2Station::gqtor_ctrl_pick()
 	gqtor_ctrl_model(ids, p, score);
 	gqtor_ctrl_probe_ = 0; gqtor_ctrl_wcap_ = 0;
 	if (ids.empty()) return gqtor_mode_;
+	// GQTOR_CTRL_PIN=<mode id> (test only, 2026-12-24): every data burst at this rung, whatever the model says: the
+	// fixed-rung goodput the controller is measured against (wip/snr-results/fable-bugs-ctrl-2026-12-24.md).
+	{
+		static const int pin = [] { const char *e = SIGNUM_KNOB("GQTOR_CTRL_PIN"); return e ? std::atoi(e) : 0; }();
+		if (pin > 0 && std::find(ids.begin(), ids.end(), pin) != ids.end()) return pin;
+	}
 	size_t best = 0, cur = ids.size();
 	for (size_t i = 0; i < ids.size(); i++) { if (score[i] > score[best]) best = i; if (ids[i] == gqtor_mode_) cur = i; }
 	// GQTOR_CTRL_PRIOR bit 1: when the model expects almost nothing anywhere (p under 0.05 at the best-scoring rung),
@@ -1257,7 +1263,17 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		}
 	} else if (gqtor_sent_len_.empty() && gqtor_short_ack_ && gqtor_auto() && gqtor_peer_estab_
 	    && gqtor_fr_.frame_body(signum::gqtor::kAckId) < gqtor_fr_.frame_body(gqtor_mode_)) {
-		txid = signum::gqtor::kAckId; tk = gqtor_fr_.info_bits(txid); tnb = tk / 8;
+		// GQTOR_SACK_FULL (2026-12-24; 0 = off): not the short ACK when we hold frames past a gap. The short ACK's 12
+		// bytes have no room for the held-range report (selective repeat), and it goes out whenever it is shorter than
+		// a frame at OUR OWN rung. It was meant for the slow rungs' few-block bursts, but a frame of the 4-codeword
+		// rungs (SL12, SL13, SL14: 0.6 s against 0.51) is longer too, and a station receiving a one-way transfer on a
+		// clean channel sits at such a rung: every reply was a short ACK, no held range was ever reported, and one
+		// lost block threw away every block after it in the burst (clean 32 dB, SL14: 14 of 15 blocks decoded, 4
+		// counted, 11 sent again). With something to report the reply is the full frame, 0.09 s longer.
+		static const bool sack_full = [] { const char *e = SIGNUM_KNOB("GQTOR_SACK_FULL"); return !e || std::atoi(e) != 0; }();
+		uint32_t hs = 0, he = 0;
+		if (sack_full) gq_sack(hs, he);
+		if (hs == he) { txid = signum::gqtor::kAckId; tk = gqtor_fr_.info_bits(txid); tnb = tk / 8; }
 	}
 	std::vector<std::vector<uint8_t>> infos;
 	infos.reserve(size_t(nf));
@@ -1733,17 +1749,23 @@ bool P2Station::gqtor_arq_rx_frame(const std::vector<uint8_t> &by, int id)
 	// Selective repeat: the range the peer holds past its ack. The frames wholly inside it are not sent again.
 	if (kind == kGqData && lenfield == 0 && (pseq & 0x80) && nbytes >= kGqSackMin) {
 		const uint32_t base = gqtor_tx_off_, held = gqtor_tx_hi_ - gqtor_tx_off_;
-		const uint32_t rs = uint16_t(uint16_t((by[8] << 8) | by[9]) - uint16_t(base));
-		const uint32_t re = uint16_t(uint16_t((by[10] << 8) | by[11]) - uint16_t(base));
-		if (rs > 0 && rs < re && re <= held) {
-			uint32_t o = 0; int marked = 0;
+		// the first range in bytes 8-11, further ones behind byte 12 (GQTOR_SACK_N; see gq_sack_put)
+		int more = 0;
+		if (gq_sack_n() && nbytes >= 13 + 4 + 2 && (by[12] & 0xF0) == 0xA0) more = std::min(int(by[12] & 0x0F), (nbytes - 2 - 13) / 4);
+		uint32_t bytes = 0; int marked = 0;
+		for (int r = 0; r <= more; r++) {
+			const uint8_t *q = r == 0 ? &by[8] : &by[13 + 4 * (r - 1)];
+			const uint32_t rs = uint16_t(uint16_t((q[0] << 8) | q[1]) - uint16_t(base));
+			const uint32_t re = uint16_t(uint16_t((q[2] << 8) | q[3]) - uint16_t(base));
+			if (!(rs > 0 && rs < re && re <= held)) continue;
+			uint32_t o = 0; bytes += re - rs;
 			for (int &x : gqtor_sent_len_) {
 				const uint32_t L = uint32_t(gq_len(x));
 				if (!(x & kGqSacked) && L > 0 && o >= rs && o + L <= re) { x |= kGqSacked; marked++; }
 				o += L;
 			}
-			if (marked) log("[gqtor] peer holds " + std::to_string(re - rs) + " bytes past its ack: " + std::to_string(marked) + " frame(s) not resent");
 		}
+		if (marked) log("[gqtor] peer holds " + std::to_string(bytes) + " bytes past its ack: " + std::to_string(marked) + " frame(s) not resent");
 	}
 	gqtor_waiting_ = !gqtor_sent_len_.empty();
 	// A D waiting for this ack (gqtor_want_qrt_): everything is acknowledged now, so the QRT goes at once rather than

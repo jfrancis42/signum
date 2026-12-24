@@ -460,6 +460,16 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 	// decodes with it, so the link can run closer to each rung's threshold.
 	static const double advm = [] { const char *e = SIGNUM_KNOB("GQTOR_ADV_MARGIN"); return e ? std::atof(e) : -1.0; }();
 	if (advm >= 0) margin_db = advm;
+	// GQTOR_ADV_STEADY=<dB> (2026-12-24): taken off the margin of the OFDM rungs while the channel is steady. The
+	// needs in the tables are those of the receivers of 2026-12-05 to 12-14; today's (the channel estimate fitted to
+	// the block, GQTOR_CE2 and GQTOR_TCE) holds every rung SL7 to SL14 at a reading 1.6 to 2.4 dB lower (pinned
+	// links, clean channel, the reading at which 90 % of blocks decode: SL7 1.8 against 3.6, SL8 5.9 / 7.8, SL9
+	// 10.0 / 11.6, SL10 12.8 / 14.7, SL11 16.0 / 18.0, SL12 15.9 / 18.3, SL13 19.5 / 21.4, SL14 21.7 / 24.0), so
+	// with the 2 dB margin the advice asked for about 4 dB to spare: clean 26 dB advised SL9 while SL11 held 95 %,
+	// and the rung controller found the rest with a probe every 30 s x 2^fails. Only on a steady channel: lowering
+	// every need by 1.5 dB on all channels lost on the fading ones (quiet rural 20 dB -16.9 %, 0 of 3 pairs better;
+	// NVIS 20 dB -7.6 %), where the spare margin is what carries a burst through a fade.
+	static const double advs = [] { const char *e = SIGNUM_KNOB("GQTOR_ADV_STEADY"); return e ? std::max(0.0, std::atof(e)) : 0.0; }();
 	// The same margin both ways for the lowest OFDM rung (the one the floor competes with): with the small margin only
 	// for the step up, a link at clean +2 dB went MF5 -> SL5 -> MF5 every burst or two.
 	int low_ofdm = 0;
@@ -470,7 +480,7 @@ inline int advise_rung(const std::vector<int> &ids, int at, double snr_db, doubl
 		const RungSnr *b = rung_snr(id);
 		// only on a steady channel: under polar flutter the small margin put the link on SL5 bursts it then lost
 		// (4 seeds, flutter +4 dB: 1454 -> 989 cpm), so a fading channel keeps the full margin
-		const double m = (upx >= 0 && steady && floor_on && id == low_ofdm) ? upx : margin_db;
+		const double m = (upx >= 0 && steady && floor_on && id == low_ofdm) ? upx : steady && !mf_number(fsk_rung_of(id)) ? std::max(0.0, margin_db - advs) : margin_db;
 		if (!b || b->need_db > 90 || chan < b->need_db + (id == at ? m - advise_hyst() : m)) continue;
 		if (best == 0 || rung_index(id) > rung_index(best)) best = id;
 	}

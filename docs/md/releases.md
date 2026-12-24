@@ -30,6 +30,22 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ### Fixed
 - **Crash at link-up:** the PACTOR-2 monitor could read audio from before the start of its buffer in a link's
   first seconds (station died in 3 of about 130 simulated links); it now reads silence there.
+- **GQTor: a burst's transmit level followed its single highest sample again** (since the chirp was raised to the
+  frame's peak on 2026-12-07). The fast rungs (SL10 to SL14) sent 1.1 to 1.5 dB less average power than they could
+  at the same peak, and up to 3 dB less in an unlucky burst; SL5 and SL6 0.9 dB and up to 3.9 dB. A link at a rung
+  the average level holds lost most of the blocks of its weak bursts. Fixed (`GQTOR_TXLVL`, on; transmit side only,
+  the peak and the chirp's level unchanged). Simulator: 85 paired 150 s links +11.0 % (31 better / 18 worse / 36 identical): clean 23 to 29 dB +21 to +43 %, clean 8 dB +56 %, the fading channels unchanged; noisy urban 18 dB -6.0 % over 20 pairs, not significant, and identical with the rung pinned.
+- **GQTor selective repeat was off for most one-way transfers.** A receiver whose
+  own rung is SL12 to SL14, or slower than the sender's, answered with the short ACK, which has no room for the
+  report: one lost block threw away every block after it. Such a reply is now the full frame (`GQTOR_SACK_FULL`,
+  on). (`GQTOR_SACK_N=1` lists every range held, not the first alone: measured neutral, off.)
+- **GQTor: the caller keyed over the callee's first burst after every direct call.** Carrier sense by band contrast
+  took its quiet level from the lowest tenth of its history; after the 5 s M-FSK ANSWER that tenth was the callee's
+  OFDM burst itself, which then read as noise. The first data went out about 10 s late on every direct-call link
+  (`GQTOR_CS_LO`, on: the quiet level from the quiet chunks). And queued text is no longer keyed while a look at the
+  peer's burst is in flight (`GQTOR_KICK_DEC`, on). Simulator numbers under Changed.
+- **GQTor: a 6-byte write past a buffer in every M-FSK CALL and ANSWER** (the unused full-format frame was built
+  into the compact frame's 16 bytes), found with a bounds-checked build; no effect seen on 64-bit Linux.
 - **GQTor M-FSK floor: a fade inside the sender's burst made the receiver reply on top of it.** An empty block
   slot looked like the end of the burst; the receiver now waits out the whole burst (`GQTOR_MF_FADE_HOLD`, on).
   Simulator: collisions 18 → 0 over 26 paired links; NVIS -6 dB 338 → 441 characters a minute.
@@ -60,6 +76,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   - GQTor decision-aided channel estimation on a failed block (`GQTOR_TCE=2`): +0.2 to 0.5 dB a block; left out
     while the CPU health is not OK.
   - PACTOR-3 Viterbi-fed second detection (`P3_VFB=2`): +2.5 % over 32 paired links; receive side only.
+    It runs only where the packet's header is there (`P3_VFB_HDR`, 0.4): without that gate it doubled the chance
+    frame-check passes on noise alone (counted with the check cut to 8 bits, 6,000 noise windows: 195 → 417; with
+    the gate 195).
   - GQTor burst length: a burst with 75 % of its frames through still counts as clean (`GQTOR_BURST_TOL=0.25`):
     +2 to 3 % with the radio model, neutral elsewhere.
 - **P2 and P3 receivers blank static crashes by default** (`P3_BLANK`, `P3_CS_BLANK`, `P2_BLANK`

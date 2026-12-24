@@ -3381,6 +3381,136 @@ at 13.9 dB on white noise) and 16-QAM rate 0.85 (between SL9 and SL10, 17.5 dB) 
 10 dB wide and the neighbours overlap; an 8-QAM rate 1/2 rung never led. Block level only; the link path
 (ladder mask, advice) is untested.
 
+### The transmit level of a burst (2026-12-24; `GQTOR_TXLVL`, on)
+
+A transmitter is limited by its peak power, so a burst is scaled until its peak sits at the transmitter's peak,
+and what the receiver gets is the burst's average power. Since 2026-12-06 the scale is taken from the 99.9th
+percentile of the burst's samples (the few above are limited, as a rig's ALC would), so that one sample does not
+set the level of a whole burst. On 2026-12-07 the chirp in front of the burst was raised to the frame's single
+highest sample, to be found deeper in the noise. The chirp is 1 to 2 % of a burst: it then *was* the 99.9th
+percentile, and that one sample set the level again. Nobody noticed, because every burst still decoded on
+average; what it cost was a spread:
+
+| data power under the peak, 20 bursts of 10 blocks | before: mean (weakest burst) | `GQTOR_TXLVL`: mean (weakest burst) |
+|---|---|---|
+| SL5, SL6 | 7.3 dB (10.2) | 6.4 dB (6.7) |
+| SL7, SL7b | 5.8 dB (7.1) | 5.8 dB (6.0) |
+| SL8, SL9 (peaks already flat) | 7.9 dB (8.1) | the same |
+| SL10 to SL14 | 12.1 to 12.5 dB (13.2 to 14.2) | 11.0 dB (11.4) |
+
+So the fast rungs sent 1.1 to 1.5 dB less than they could on average and up to 3 dB less in an unlucky burst, and
+a link at a rung that the average holds lost most of the blocks of the weak bursts: on a clean 26 dB channel with
+every burst at SL11, the receiver's S/N was 15.6 to 16.9 dB from burst to burst and 4 bursts of 18 lost blocks;
+with the level steady it is 17.4 to 18.0 dB and none does (100,539 to 117,954 characters a minute in that 90 s
+link). The needs of SL10 to SL14 in the advice table were measured on 2026-12-06 with the steady level, so they
+are right again.
+
+The chirp now goes at the level the scale uses (the frame's 99.9th percentile over 0.9) and the frame's few
+samples above it (0.02 to 0.03 %) are limited to it. The chirp is sent at the transmitter's peak, as before; a
+frame with flat peaks (the M-FSK floor, SL8, SL9) is sent exactly as before. Transmit side only: an older station
+receives it like any other burst. `GQTOR_TXLVL=0`: the chirp at the single highest sample. `GQTOR_TXLVL_DBG=1`
+logs every burst's level.
+
+Paired 150 s direct calls, `GQTOR_TXLVL=0` against the default, seeds 7931-7950 (characters a minute):
+
+| channel, dB | pairs | old | new | change (better / worse / identical) |
+|---|---|---|---|---|
+| clean 35 | 3 | 153,675 | 159,146 | +3.6 % (1 / 0 / 2) |
+| clean 32 | 5 | 151,193 | 165,308 | +9.3 % (3 / 0 / 2) |
+| clean 29 | 3 | 120,095 | 147,453 | +22.8 % (3 / 0 / 0) |
+| clean 26 | 5 | 95,584 | 115,289 | +20.6 % (5 / 0 / 0) |
+| clean 23 | 3 | 68,703 | 98,070 | +42.7 % (3 / 0 / 0) |
+| clean 20 | 3 | 75,610 | 75,610 | identical |
+| clean 14 | 3 | 49,540 | 49,540 | identical |
+| clean 8 | 3 | 17,829 | 27,849 | +56.2 % (3 / 0 / 0) |
+| NVIS 20 | 3 | 21,841 | 21,841 | identical |
+| quiet rural 20 | 5 | 35,488 | 35,476 | 0.0 % (1 / 1 / 3) |
+| polar flutter 18 | 5 | 27,525 | 27,495 | -0.1 % (0 / 1 / 4) |
+| residential 16 | 5 | 15,818 | 16,724 | +5.7 % (1 / 2 / 2) |
+| quiet rural 12 | 5 | 12,902 | 13,126 | +1.7 % (1 / 1 / 3) |
+| NVIS 12 | 9 | 9,499 | 9,977 | +5.0 % (3 / 2 / 4) |
+| noisy urban 25 | 5 | 8,515 | 9,083 | +6.7 % (2 / 2 / 1) |
+| noisy urban 18 | 20 | 8,992 | 8,449 | -6.0 % (5 / 9 / 6) |
+| **all** | 85 | 41,439 | 45,998 | **+11.0 %** (31 / 18 / 36) |
+
+Noisy urban 18 dB is not settled: 20 pairs, mean -543 cpm with a spread of 1,694 between pairs (t = -1.4, not
+significant), and on that channel with the rung pinned at SL7 the two levels hold the same share of frames
+(12 links each: 1,211 of 2,425 against 1,228 of 2,446). The difference is in which rung the controller sits on
+when a static crash comes, not in the level.
+
+### The first burst after a direct call, and the reply that reports what is held (2026-12-24, simulator; three switches on)
+
+Simulator only, deterministic links of 150 s, the peak S/N in 3 kHz given; nothing here has been on the air.
+
+**What was wrong at link-up.** After every direct call the caller keyed its second burst into the callee's first
+one, 0.3 s before it ended. The callee never heard that burst, waited out its own timer, and the link's first
+real data went out about 10 s late, at every S/N. Carrier sense reads the power in the burst's band against the
+bands beside it (`GQTOR_CS_CONTRAST`), and takes "quiet" as the lowest tenth of the last 10 s of it. A station
+that has mostly heard bursts has fewer quiet chunks than a tenth: after the 5 s M-FSK ANSWER (contrast about
+33 dB) and the callee's first OFDM burst (about 20 dB), 8 of the caller's 81 chunks were noise (about 4 dB). The
+tenth fell on the OFDM burst, and the burst, compared with itself, read "noise only".
+
+- **`GQTOR_CS_LO` (on; `0` = off).** When three or more chunks lie within 3 dB of the second lowest and the
+  lowest tenth is 6 dB or more above them, they are the quiet level. And "noise only" is never said of audio
+  13 dB over the noise floor: the power test decides there (a receiver's AGC moved the noise 7 dB at most on the
+  bench, which is what the contrast test is for).
+- **`GQTOR_KICK_DEC` (on; `0` = off).** With the collision gone, queued text was keyed in the 0.3 s between the
+  end of the peer's burst and the result of the look at it: a 3 s SL5 burst of 114 bytes, 70 ms before the
+  ANSWER's "advise SL12" was known. Queued text now waits for a look in flight (at most 1.5 s; the look's result
+  sends it, as the reply).
+
+**What was wrong with selective repeat.** The held-range report (the frames a receiver holds past a lost one)
+rides only in a full-size ack frame; the short ACK (12 bytes) has no room. The short ACK goes out whenever it is
+shorter than a frame at the *receiver's own* rung. That was meant for SL5-SL7b, but it is also true of the
+four-codeword rungs SL12-SL14 (0.60 s against 0.51 s), where a station receiving a one-way transfer on a clean
+channel sits, and of a receiver whose own rung is a slow one while the sender's is fast. There every reply was a
+short ACK, no held range was ever reported, and one lost block threw away every block after it in the burst
+(clean 32 dB, SL14: 14 of 15 blocks decoded, 4 counted, 11 sent again).
+
+- **`GQTOR_SACK_FULL` (on; `0` = off).** A reply that holds frames past a gap goes as the full frame with the
+  report, whatever its length.
+- **`GQTOR_SACK_N=1` (off).** The report holds one range: the first run of frames past the gap. A burst
+  that loses two blocks leaves two or three runs, and everything after the second gap is sent again (clean 26 dB,
+  SL11: 7 of 15 blocks decoded, 1 "not resent"). With the switch the reply lists every run it holds, in the
+  ack-only frame's unused data bytes (byte 12 = `0xA0` + count, then start and end of each, 16 bits); an older
+  station does not read them and sends none. It works (NVIS 20 dB: 84 and 89 frames not sent again in two links,
+  against 50 and 68) and it carries nothing more: 20 paired links -0.3 %, 3 better / 3 worse / 14 identical. A
+  frame not sent again shortens the burst by its length and saves no turnaround. Left off.
+
+Simulator, direct-call links of 150 s with the defaults of 2026-12-24, all three switches off against on,
+seeds 7921 and up (characters a minute; pairs better / worse / identical):
+
+| channel, dB | pairs | off | on | change |
+|---|---|---|---|---|
+| clean 35 | 3 | 151,128 | 157,439 | +4.2 % (2 / 1 / 0) |
+| clean 32 | 5 | 112,300 | 159,299 | +41.9 % (5 / 0 / 0) |
+| clean 29 | 3 | 106,856 | 123,816 | +15.9 % (3 / 0 / 0) |
+| clean 26 | 5 | 92,425 | 96,010 | +3.9 % (3 / 1 / 1) |
+| clean 20 | 5 | 70,510 | 75,610 | +7.2 % (5 / 0 / 0) |
+| clean 14 | 3 | 45,488 | 49,540 | +8.9 % (3 / 0 / 0) |
+| clean 8 | 3 | 23,278 | 26,066 | +12.0 % (3 / 0 / 0) |
+| NVIS 20 | 5 | 23,308 | 26,411 | +13.3 % (4 / 1 / 0) |
+| polar flutter 18 | 3 | 26,099 | 28,781 | +10.3 % (2 / 1 / 0) |
+| noisy urban 18 | 3 | 7,427 | 7,513 | +1.2 % (1 / 1 / 1) |
+| residential 16 | 10 | 13,558 | 14,157 | +4.4 % (5 / 4 / 1) |
+| quiet rural 20 | 9 | 34,455 | 34,894 | +1.3 % (4 / 4 / 1) |
+| NVIS 12 | 8 | 7,994 | 7,627 | -4.6 % (3 / 2 / 3) |
+| quiet rural 12 | 8 | 13,675 | 13,499 | -1.3 % (2 / 3 / 3) |
+| **all** | 73 | 43,734 | 49,189 | **+12.5 %** (45 / 18 / 10) |
+
+The clean channels gain at every level (the first fast burst 10 s sooner; at 32 dB selective repeat as well). The
+four fading channels at the bottom were run with five more seeds each after the first three to five pairs showed
+losses (quiet rural 20 dB -12.7 % on 4 pairs, then +14.2 % on 5; residential -2.4 % then +11.0 %): their links
+differ by 50 % from seed to seed, and none shows a loss that holds. In the pair that lost most (quiet rural 20 dB,
+45,378 against 28,290) the fixed link went to SL9 at its first burst, as advised, and the rung controller then held
+SL9 through seven bursts that drew no reply at all (a fade takes the whole burst; SL8 carried 379 of 404 blocks in
+the other link): the controller's known slowness on that channel, reached by another road.
+
+Also found here with a bounds-checked build (`-D_GLIBCXX_ASSERTIONS`): every M-FSK CALL and ANSWER wrote 6 bytes
+past a 16-byte buffer (the unused full-format frame was built into the compact frame's vector), and the channel
+estimate called `std::polar` with a negative magnitude. Both fixed; 50 links of every kind then ran clean under
+that build.
+
 ## Over-the-air bench results
 
 **Over-the-air bench results (2.5.0 development build, 2026-12-15).** These are bench

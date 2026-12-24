@@ -1099,12 +1099,12 @@ public:
 	// bytes 1-4 of a frame: the stream offset of its data and our ack (bytes delivered from the peer)
 	void gq_head(std::vector<uint8_t> &p, uint32_t off) const { p[1] = uint8_t(off >> 8); p[2] = uint8_t(off); p[3] = uint8_t(gqtor_rx_off_ >> 8); p[4] = uint8_t(gqtor_rx_off_); }
 	// an ack-only frame of at least kGqSackMin bytes: add the held-range report when there is one
-	// GQTOR_SACK_N (2026-12-24, on; 0 = the first range alone): every range, not the first. A burst that loses two
+	// GQTOR_SACK_N=1 (2026-12-24; off: 20 paired links -0.3 %, 3 better / 3 worse / 14 identical): every range, not the first. A burst that loses two
 	// blocks leaves two or three held ranges; with the first alone the sender sent everything after the second gap
 	// again (clean 26 dB, SL11: 7 of 15 blocks decoded, "1 frame not resent"). The further ranges ride in the
 	// ack-only frame's unused data bytes: byte 12 = 0xA0 | count (an older station fills it with 0x20 and reads
 	// nothing there), then count x (start, end), 16 bits each as bytes 8-11; as many as the frame has room for.
-	static bool gq_sack_n() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_SACK_N"); return !e || std::atoi(e) != 0; }(); return v; }
+	static bool gq_sack_n() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_SACK_N"); return e && std::atoi(e) != 0; }(); return v; }
 	static constexpr int kGqSackMore = 15;       // further ranges at most (4 bits)
 	void gq_sack_put(std::vector<uint8_t> &p) const
 	{

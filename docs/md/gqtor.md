@@ -3444,11 +3444,13 @@ short ACK, no held range was ever reported, and one lost block threw away every 
 
 - **`GQTOR_SACK_FULL` (on; `0` = off).** A reply that holds frames past a gap goes as the full frame with the
   report, whatever its length.
-- **`GQTOR_SACK_N` (on; `0` = off).** The report held one range: the first run of frames past the gap. A burst
-  that loses two blocks leaves two or three runs, and everything after the second gap was sent again (clean 26 dB,
-  SL11: 7 of 15 blocks decoded, 1 "not resent"). The reply now lists every run it holds, in the ack-only frame's
-  unused data bytes (byte 12 = `0xA0` + count, then start and end of each, 16 bits); an older station does not
-  read them and sends none.
+- **`GQTOR_SACK_N=1` (off).** The report holds one range: the first run of frames past the gap. A burst
+  that loses two blocks leaves two or three runs, and everything after the second gap is sent again (clean 26 dB,
+  SL11: 7 of 15 blocks decoded, 1 "not resent"). With the switch the reply lists every run it holds, in the
+  ack-only frame's unused data bytes (byte 12 = `0xA0` + count, then start and end of each, 16 bits); an older
+  station does not read them and sends none. It works (NVIS 20 dB: 84 and 89 frames not sent again in two links,
+  against 50 and 68) and it carries nothing more: 20 paired links -0.3 %, 3 better / 3 worse / 14 identical. A
+  frame not sent again shortens the burst by its length and saves no turnaround. Left off.
 
 Simulator, direct-call links of 150 s with the defaults of 2026-12-24, all three switches off against on,
 seeds 7921 and up (characters a minute; pairs better / worse / identical):
@@ -3465,19 +3467,19 @@ seeds 7921 and up (characters a minute; pairs better / worse / identical):
 | NVIS 20 | 5 | 23,308 | 26,411 | +13.3 % (4 / 1 / 0) |
 | polar flutter 18 | 3 | 26,099 | 28,781 | +10.3 % (2 / 1 / 0) |
 | noisy urban 18 | 3 | 7,427 | 7,513 | +1.2 % (1 / 1 / 1) |
-| residential 16 | 5 | 13,353 | 13,030 | -2.4 % (2 / 3 / 0) |
-| quiet rural 20 | 4 | 37,327 | 32,589 | -12.7 % (1 / 3 / 0) |
-| NVIS 12 | 3 | 8,381 | 8,011 | -4.4 % (1 / 1 / 1) |
-| quiet rural 12 | 3 | 14,176 | 13,569 | -4.3 % (0 / 2 / 1) |
-| **all** | 53 | 53,911 | 60,875 | **+12.9 %** (35 / 14 / 4) |
+| residential 16 | 10 | 13,558 | 14,157 | +4.4 % (5 / 4 / 1) |
+| quiet rural 20 | 9 | 34,455 | 34,894 | +1.3 % (4 / 4 / 1) |
+| NVIS 12 | 8 | 7,994 | 7,627 | -4.6 % (3 / 2 / 3) |
+| quiet rural 12 | 8 | 13,675 | 13,499 | -1.3 % (2 / 3 / 3) |
+| **all** | 73 | 43,734 | 49,189 | **+12.5 %** (45 / 18 / 10) |
 
 The clean channels gain at every level (the first fast burst 10 s sooner; at 32 dB selective repeat as well). The
-four fading channels at the bottom are not settled by 3 to 5 pairs: quiet rural 20 dB was +47.5 % in the first
-batch (2 pairs, the defaults of the day before), -12.7 % here, and its links differ by 50 % from seed to seed. In
-the pair that lost most (45,378 against 28,290) the fixed link went to SL9 at its first burst, as advised, and
-the rung controller then held SL9 through seven bursts that drew no reply at all (a fade takes the whole burst;
-SL8 carried 379 of 404 blocks in the other link): the controller's known slowness on that channel, reached by
-another road, not the switches themselves.
+four fading channels at the bottom were run with five more seeds each after the first three to five pairs showed
+losses (quiet rural 20 dB -12.7 % on 4 pairs, then +14.2 % on 5; residential -2.4 % then +11.0 %): their links
+differ by 50 % from seed to seed, and none shows a loss that holds. In the pair that lost most (quiet rural 20 dB,
+45,378 against 28,290) the fixed link went to SL9 at its first burst, as advised, and the rung controller then held
+SL9 through seven bursts that drew no reply at all (a fade takes the whole burst; SL8 carried 379 of 404 blocks in
+the other link): the controller's known slowness on that channel, reached by another road.
 
 Also found here with a bounds-checked build (`-D_GLIBCXX_ASSERTIONS`): every M-FSK CALL and ANSWER wrote 6 bytes
 past a 16-byte buffer (the unused full-format frame was built into the compact frame's vector), and the channel

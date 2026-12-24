@@ -13,10 +13,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   at the same peak, and up to 3 dB less in an unlucky burst; SL5 and SL6 0.9 dB and up to 3.9 dB. A link at a rung
   the average level holds lost most of the blocks of its weak bursts. Fixed (`GQTOR_TXLVL`, on; transmit side only,
   the peak and the chirp's level unchanged). Simulator: LINKS_TXLVL_SHORT
-- **GQTor selective repeat was off for most one-way transfers, and reported one held range only.** A receiver whose
+- **GQTor selective repeat was off for most one-way transfers.** A receiver whose
   own rung is SL12 to SL14, or slower than the sender's, answered with the short ACK, which has no room for the
   report: one lost block threw away every block after it. Such a reply is now the full frame (`GQTOR_SACK_FULL`,
-  on), and it lists every range held, not the first alone (`GQTOR_SACK_N`, on).
+  on). (`GQTOR_SACK_N=1` lists every range held, not the first alone: measured neutral, off.)
 - **GQTor: the caller keyed over the callee's first burst after every direct call.** Carrier sense by band contrast
   took its quiet level from the lowest tenth of its history; after the 5 s M-FSK ANSWER that tenth was the callee's
   OFDM burst itself, which then read as noise. The first data went out about 10 s late on every direct-call link

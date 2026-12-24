@@ -305,6 +305,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_TOPK_MIN", Type::Double, Cat::Tune, "0.15", "lowest chirp correlation the top-K search reports"},
 	{"GQTOR_TRAIN_MIN", Type::Double, Cat::Tune, "0.12", "chirp-train correlation threshold (only with GQTOR_FLOOR_TRAIN > 1)"},
 	{"GQTOR_TURN", Type::Int, Cat::Tune, "0 (off)", "1 = the late NAK keys only inside the peer's reply window (the end of its burst + its shortest reply timer); decided later, it is owed to the window after its next burst"},
+	{"GQTOR_TXLVL", Type::Flag, Cat::Tune, "on", "transmit level of an OFDM burst from the 99.9th percentile of its samples, not its single highest one (steady average power; 0 = as before)"},
+	{"GQTOR_TXLVL_DBG", Type::Flag, Cat::Debug, "off", "log each transmitted burst's level: highest sample over the 99.9th percentile, average power under the peak"},
 	{"GQTOR_TX_ASYNC", Type::Flag, Cat::Tune, "on", "build TX bursts on the worker pool in realtime; =0 turns off"},
 	{"GQTOR_UPX_MARGIN", Type::Double, Cat::Tune, "0.5", "margin dB for stepping up between rungs (-1 = full margin everywhere)"},
 	{"GQTOR_WD_WAIT", Type::Flag, Cat::Tune, "on", "watchdog waits while recent progress was made; =0 turns off"},

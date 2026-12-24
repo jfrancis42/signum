@@ -31,7 +31,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   - PACTOR-3 Viterbi-fed second detection (`P3_VFB=2`): +2.5 % over 32 paired links; receive side only.
   - GQTor burst length: a burst with 75 % of its frames through still counts as clean (`GQTOR_BURST_TOL=0.25`):
     +2 to 3 % with the radio model, neutral elsewhere.
-- **PACTOR-2 and PACTOR-3 receivers blank static crashes by default** (`P3_BLANK`, `P3_CS_BLANK`, `P2_BLANK`
+- **P2 and P3 receivers blank static crashes by default** (`P3_BLANK`, `P3_CS_BLANK`, `P2_BLANK`
   = `soft`). Before, the PACTOR-3 data packets were cleaned only when asked for, and the control signals and every
   PACTOR-2 look never. Simulator, 55 paired PACTOR-3 links: NVIS static at 12 dB went from 45 to 2,546 characters a
   minute, noisy urban 12 dB from 977 to 2,994; channels without static identical. Receive side only; about 15 % more

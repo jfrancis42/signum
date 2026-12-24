@@ -535,8 +535,8 @@ void P2Station::launch_p3_long_sync(int64_t slot)
 	const long n_long = long(std::max<int64_t>(slot + samples(kP3LongIn + 0.05) - a, 1));   // launch_p3_long's window
 	// P3_BLANK reached the short packet's windows only: the long packet's three windows (early sync, the decode as it
 	// arrives, the decode) read the static untouched (found 2026-12-24; P3_BLANK_LONG=0: as before).
-	auto xw = p3_window(a, b);
-	if (p3_blank_long()) p3_rx_clean(xw);
+	auto xw = p3_window(a, b, p3_blank_long());
+	if (p3_blank_long()) p3_rx_clean(xw, p3_blank_pre());
 	const auto x = std::make_shared<const std::vector<float>>(std::move(xw));
 	const double fs = cfg_.fs, base = double(slot) + 0.8 * T_ - double(a);
 	p3l_early_ = P3LEarly{};
@@ -565,8 +565,8 @@ void P2Station::advance_p3_long(int64_t slot)
 	if (b - a <= 64) return;
 	// P3_BLANK reached the short packet's windows only: the long packet's three windows (early sync, the decode as it
 	// arrives, the decode) read the static untouched (found 2026-12-24; P3_BLANK_LONG=0: as before).
-	auto xw = p3_window(a, b);
-	if (p3_blank_long()) p3_rx_clean(xw);
+	auto xw = p3_window(a, b, p3_blank_long());
+	if (p3_blank_long()) p3_rx_clean(xw, p3_blank_pre());
 	const auto x = std::make_shared<const std::vector<float>>(std::move(xw));
 	const long n_avail = long(x->size()) - 64;
 	for (const auto &pg : p3l_early_.prog) {
@@ -593,8 +593,8 @@ void P2Station::launch_p3_long(int64_t slot)
 	if (trimmed) fb_note(0, load_.fb_p3_levels);
 	// P3_BLANK reached the short packet's windows only: the long packet's three windows (early sync, the decode as it
 	// arrives, the decode) read the static untouched (found 2026-12-24; P3_BLANK_LONG=0: as before).
-	auto xw = p3_window(a, b);
-	if (p3_blank_long()) p3_rx_clean(xw);
+	auto xw = p3_window(a, b, p3_blank_long());
+	if (p3_blank_long()) p3_rx_clean(xw, p3_blank_pre());
 	const auto x = std::make_shared<const std::vector<float>>(std::move(xw));
 	const auto sp = std::make_shared<const Snap>(snapshot(slot - samples(0.04) - int64_t(2 * T_), slot + samples(3.36) + int64_t(2 * T_) + 1));
 	p3l_slot_ = slot;

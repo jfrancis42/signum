@@ -613,12 +613,16 @@ std::vector<int> P2Station::p3_try_levels(int lv, bool up)
 	return v;
 }
 
-std::vector<float> P2Station::p3_window(int64_t a, int64_t b) const
+std::vector<float> P2Station::p3_window(int64_t a, int64_t b, bool blank) const
 {
 	std::vector<float> x(size_t(std::max<int64_t>(b - a, 1)), 0.0f);
 	const bool in_ring = a >= 0 && n_ - a < kRing - 2;
 	if (in_ring)
 		for (int64_t t = a; t < b && t < n_; t++) x[size_t(t - a)] = raw_[size_t(t % kRing)];
+	// P3_BLANK_PRE (1): the impulse blanker runs on the audio as received, BEFORE the receive shift. The shift is a
+	// Hilbert filter 127 samples long: it turns a crash of one sample into a smear the blanker cannot find (GQTor met
+	// the same, GQTOR_CFO_RX, 2026-12-17). Up to 3 Hz of offset there is no shift and the order makes no difference.
+	if (blank && p3_blank_pre()) p3_blank(x.data(), long(x.size()), p3_blank_mode());
 	if (std::fabs(p3_rx_df_) > 3.0) {                // the peer's measured offset (fix 49): its own sign convention
 		if (in_ring) shift_cached(x, p3_rx_df_, cfg_.fs, a, long(std::min(b, n_) - a), p3_shift_cache_);
 		else { shift_audio(x, p3_rx_df_, cfg_.fs); p3_shift_cache_ = ShiftCache{}; }
@@ -766,8 +770,8 @@ void P2Station::launch_p3_sync(int64_t slot, double search_ms)
 {
 	p3_df_seed();
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Sync);
-	auto p3win = p3_window(a, b);
-	p3_rx_clean(p3win);   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
+	auto p3win = p3_window(a, b, true);
+	p3_rx_clean(p3win, p3_blank_pre());   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
 	const auto x = std::make_shared<const std::vector<float>>(std::move(p3win));
 	const double base = double(slot) + 0.8 * T_ - double(a);
 	const auto lvs = p3_levels_now(slot);
@@ -843,8 +847,8 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 		else stale_futs_.push_back(std::move(p3_fut_));
 	}
 	const int64_t a = slot - samples(0.06), b = slot + samples(kP3Launch);
-	auto p3win = p3_window(a, b);
-	p3_rx_clean(p3win);   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
+	auto p3win = p3_window(a, b, true);
+	p3_rx_clean(p3win, p3_blank_pre());   // R6/R7 (off by default): the same window for the sync, every decode, SL1 and memory ARQ
 	const auto x = std::make_shared<const std::vector<float>>(std::move(p3win));
 	const double fs = cfg_.fs, base = double(slot) + 0.8 * T_ - double(a);   // word-0 centre in x
 	bool trimmed = false;
@@ -1168,10 +1172,12 @@ void P2Station::p3_blank(float *x, long n, int mode) const
 	}
 }
 
-void P2Station::p3_rx_clean(std::vector<float> &w)
+int P2Station::p3_blank_mode() { static const int m = rx_filter_mode(SIGNUM_KNOB("P3_BLANK")); return m; }
+
+void P2Station::p3_rx_clean(std::vector<float> &w, bool blanked) const
 {
-	static const int blank = rx_filter_mode(SIGNUM_KNOB("P3_BLANK")), notch = rx_filter_mode(SIGNUM_KNOB("P3_NOTCH"));
-	p3_blank(w.data(), long(w.size()), blank);
+	static const int notch = rx_filter_mode(SIGNUM_KNOB("P3_NOTCH"));
+	if (!blanked) p3_blank(w.data(), long(w.size()), p3_blank_mode());
 	if (notch == 1) signum::blank_cw(w.data(), long(w.size()), cfg_.fs);
 	else if (notch == 2) {
 		const long gap = std::min<long>(long(w.size()), long(samples(0.05)));

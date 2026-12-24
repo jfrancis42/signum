@@ -2675,7 +2675,7 @@ private:
 	// One level's timing (SL5: Sync5; SL2-4, SL6: LvSync) and the data-independent part of its demodulation.
 	struct P3LvSync { int lv = 0; p3::Sync5 s5; p3::LvSync s; std::shared_ptr<const p3::DemodPlan> plan5; std::shared_ptr<const p3::FlatPlan> plan; };
 	// Audio a..b of the ring, zero where not (yet) received.
-	std::vector<float> p3_window(int64_t a, int64_t b) const;
+	std::vector<float> p3_window(int64_t a, int64_t b, bool blank = false) const;   // blank: P3_BLANK before the receive shift (P3_BLANK_PRE)
 	double p3_rx_df_ = 0;                            // the peer's offset as the P3 decoders see it, Hz (fix 49)
 	// Fix 213b: p3_rx_df_ was set only by a decoded B1/A2/break-in. When none decoded (bench
 	// f216-15: the reference unit called at -18 Hz, its 200 Bd part unread (CS4), A2 not decoded) the P3
@@ -2842,7 +2842,9 @@ private:
 	void launch_p3_sync(int64_t slot, double search_ms);
 	static bool p3_blank_long() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_BLANK_LONG"); return !e || std::atoi(e) != 0; }(); return v; }
 	void p3_blank(float *x, long n, int mode) const;   // the impulse blanker of P3_BLANK / P3_CS_BLANK (1 always, 2 auto, 3 local)
-	void p3_rx_clean(std::vector<float> &w);          // R6/R7 on a P3 receive window (off / always / auto)
+	static int p3_blank_mode();
+	static bool p3_blank_pre() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_BLANK_PRE"); return !e || std::atoi(e) != 0; }(); return v; }
+	void p3_rx_clean(std::vector<float> &w, bool blanked = false) const;          // R6/R7 on a P3 receive window (off / always / auto)
 	// The SL1 try, once an SL1 packet is fully in (slot + 0.83 s; EV_P3_SL1 at
 	// 0.835 s, ~17 ms before the level decodes launch): on the RF bench's 4
 	// cores, started with them it was still "not ready" when collected ~28 ms

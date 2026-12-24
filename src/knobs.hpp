@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 534 entries, sorted by name.
+// 537 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -456,8 +456,11 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_BK_RX_SHORT_OLD", Type::Flag, Cat::Test, "receive short after a break-in (fix 274)", "Test: keep the receive long/short state across a break-in (pre fix 274)"},
 	{"P3_BK_SHIFT_OLD", Type::Flag, Cat::Test, "later break-ins keep the decoded receive shift (fix 265)", "Test: every break-in re-imposes its measured receive shift (pre fix 265)"},
 	{"P3_BK_SPOIL", Type::Int, Cat::Test, "nothing", "Test: spoil the data of our first N changeover break-ins"},
-	{"P3_BLANK", Type::String, Cat::Tune, "off", "P3 receive impulse blanking: 0 off, 1 always, auto when crashes are seen"},
+	{"P3_BLANK", Type::String, Cat::Tune, "off", "P3 receive impulse blanking: 0 off, 1 always, auto when crashes are seen, local = against the local level with no guard samples (dense static)"},
+	{"P3_BLANK_GUARD", Type::Int, Cat::Tune, "0", "[undecided] P3_BLANK / P3_CS_BLANK = local: samples zeroed either side of an impulse"},
+	{"P3_BLANK_K", Type::Double, Cat::Tune, "6", "[undecided] P3_BLANK / P3_CS_BLANK: the blanking threshold in robust sigmas"},
 	{"P3_CNT_CHECK", Type::Flag, Cat::Tune, "on", "P3 receiver: a packet whose counter is neither the last nor the next is a false decode (fix 301; =0 turns off)"},
+	{"P3_CS_BLANK", Type::String, Cat::Tune, "off", "[undecided] P3 impulse blanking of the control-signal and break-in looks (values as P3_BLANK; receive only)"},
 	{"P3_CS_SLACK_OLD", Type::Flag, Cat::Test, "fix 265: carrier re-alignment in P3 too", "Old (fix 265 off): control-signal carrier re-alignment in P2 only"},
 	{"P3_DATA_S", Type::Int, Cat::Test, "0", "Experiment hook: answer the first N new P3 packets with S"},
 	{"P3_DATA_SCALE", Type::Double, Cat::Tune, "x1", "Our P3 data transmit level times this factor (default 1)"},

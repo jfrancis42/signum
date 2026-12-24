@@ -44,7 +44,9 @@ inline long blank_impulses(float *x, long n, double k = 6.0)
 // the first samples of real signal pass for a crash: on a clean GQTor link it blanked ~100 samples of every burst
 // and broke the short acks (2026-12-05). Against a crash inside a steady signal the largest and the middle level
 // are alike. P3's automatic mode keeps the middle (its tested behaviour).
-inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 192, long max_run = 24, bool edge_safe = false)
+// guard: samples zeroed either side of a run (2: a crash rings in the receiver's filter). 0 for dense single-sample
+// impulses (the simulator's i.i.d. static: at 8 % of samples a guard of 2 zeroes a third of the window).
+inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 192, long max_run = 24, bool edge_safe = false, long guard = 2)
 {
 	if (n < 4 * block || k <= 0) return 0;
 	const long nb = n / block;
@@ -68,7 +70,7 @@ inline long blank_impulses_auto(float *x, long n, double k = 8.0, long block = 1
 		long j = i;
 		while (j < n && double(std::fabs(x[j])) > thr_at(j)) j++;
 		if (j - i <= max_run) {                           // short: an impulse (and a little either side)
-			const long lo = std::max(0L, i - 2), hi = std::min(n, j + 2);
+			const long lo = std::max(0L, i - guard), hi = std::min(n, j + guard);
 			for (long q = lo; q < hi; q++) x[q] = 0.0f;
 			blanked += hi - lo;
 		}

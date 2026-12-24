@@ -16,6 +16,7 @@ namespace {
 int rx_filter_mode(const char *e)
 {
 	if (!e || !*e || std::strcmp(e, "0") == 0 || std::strcmp(e, "off") == 0) return 0;
+	if (std::strcmp(e, "local") == 0 || std::strcmp(e, "3") == 0) return 3;
 	return std::strcmp(e, "auto") == 0 || std::strcmp(e, "2") == 0 ? 2 : 1;
 }
 }  // namespace
@@ -1141,11 +1142,23 @@ bool P2Station::match_words(int64_t exp, const uint8_t *w, int n, double &start,
 //          an impulse, and only runs up to 12 ms are blanked (a crash, not a signal peak);
 //   notch: a candidate tone is notched only if it is ALSO there in the first 50 ms of the window, the gap
 //          before the other station's packet, where the modem's own carriers are silent.
+// P3_BLANK=local (2026-12-24): the automatic form's local level (so a fade is safe) without its guard samples and
+// with any run length up to 12 ms: for dense static (the simulator's NVIS storm: 8 % of all samples, each alone),
+// where auto's 2 guard samples either side zero a third of the window and "1" blanks a fading packet's strong part.
+// P3_BLANK_K (6): the threshold in robust sigmas; P3_BLANK_GUARD (0): guard samples for local.
+void P2Station::p3_blank(float *x, long n, int mode) const
+{
+	static const double k = SIGNUM_KNOB("P3_BLANK_K") ? std::atof(SIGNUM_KNOB("P3_BLANK_K")) : 6.0;
+	static const long guard = SIGNUM_KNOB("P3_BLANK_GUARD") ? std::atol(SIGNUM_KNOB("P3_BLANK_GUARD")) : 0;
+	if (mode == 1) signum::blank_impulses(x, n, k);
+	else if (mode == 2) signum::blank_impulses_auto(x, n, k, long(samples(0.02)), long(samples(0.012)));
+	else if (mode == 3) signum::blank_impulses_auto(x, n, k, long(samples(0.02)), long(samples(0.012)), false, guard);
+}
+
 void P2Station::p3_rx_clean(std::vector<float> &w)
 {
 	static const int blank = rx_filter_mode(SIGNUM_KNOB("P3_BLANK")), notch = rx_filter_mode(SIGNUM_KNOB("P3_NOTCH"));
-	if (blank == 1) signum::blank_impulses(w.data(), long(w.size()), 6.0);
-	else if (blank == 2) signum::blank_impulses_auto(w.data(), long(w.size()), 6.0, long(samples(0.02)), long(samples(0.012)));
+	p3_blank(w.data(), long(w.size()), blank);
 	if (notch == 1) signum::blank_cw(w.data(), long(w.size()), cfg_.fs);
 	else if (notch == 2) {
 		const long gap = std::min<long>(long(w.size()), long(samples(0.05)));

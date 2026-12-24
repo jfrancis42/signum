@@ -148,7 +148,9 @@ With GQTor on, a call can skip P1 and P3 altogether. The calling station sends
 **CALL** bursts at SL5 (BPSK rate 1/4 across the band, one block behind the chirp,
 about 1.6 s) every 5 s. A station in Listen with GQTor on scans for them; when one
 is for its callsign it answers with an **ANSWER** burst and the link is up as a
-GQTor link. The CALL is always SL5, since nothing is known about the channel yet.
+GQTor link. The CALL goes at the slowest rung offered, since nothing is known about the channel yet: with
+the M-FSK floor on (the default, `--gqtor-min 3`) that is the floor rung MF3, not SL5; SL5 only with
+`--gqtor-min 6` (no floor). The SL5 figures in this paragraph are for that case.
 The ANSWER goes at SL8 (0.35 s) when the CALL arrived strong enough for SL10, at SL7
 (0.7 s) when it was good for SL8, and otherwise at SL5 (1.5 s); a CALL repeated
 after an ANSWER (the caller missed it) is answered at SL5. On a clean channel the

@@ -894,21 +894,31 @@ struct Phy {
 	}
 	// log-likelihood (up to a constant) of independent complex Gaussians pw[i] (their squared sizes) with variances
 	// rho * ev[i] + (1 - rho), maximised over rho on a grid; ev: the model's eigenvalues (mean 1). rho (out): the best.
-	static double ce2_ll(const std::vector<double> &pw, const std::vector<double> &ev, double &rho)
+	// near >= 0: only the grid points within 4 of that one (the delay stage's answer). gi (out): the best point.
+	static double ce2_ll(const std::vector<double> &pw, const std::vector<double> &ev, double &rho, int near = -1, int *gi_out = nullptr, double mult = 1.0)
 	{
-		static const std::vector<double> grid = [] { std::vector<double> g; for (double x = -3.5; x <= 9.01; x += 0.5) g.push_back(1.0 / (1.0 + std::exp(-x))); return g; }();
-		double best = -1e300; rho = grid[0];
+		// the grid: Ph / s2 from -3.5 to +9 in steps of 0.5 (natural log); every second point first, then the two
+		// beside the best (the likelihood has one peak in rho)
+		static const std::vector<double> grid = [] { std::vector<double> g; for (int i = 0; i <= 25; i++) g.push_back(1.0 / (1.0 + std::exp(-(-3.5 + 0.5 * i)))); return g; }();
 		const size_t n = pw.size();
-		for (double r : grid) {
-			double ll = 0, prod = 1.0; const double c = 1.0 - r;
+		auto at = [&](int gi) {
+			const double r = grid[size_t(gi)], c = 1.0 - r;
+			double ll = 0, prod = 1.0;
 			for (size_t i = 0; i < n; i++) {
 				const double v = r * ev[i] + c;
 				ll -= pw[i] / v; prod *= v;
-				if ((i & 7) == 7) { ll -= std::log(prod); prod = 1.0; }
+				if ((i & 7) == 7) { ll -= mult * std::log(prod); prod = 1.0; }
 			}
-			ll -= std::log(prod);
-			if (ll > best) { best = ll; rho = r; }
+			return ll - mult * std::log(prod);
+		};
+		double best = -1e300; int bi = 0;
+		if (near >= 0) { for (int gi = std::max(0, near - 4); gi <= std::min(25, near + 4); gi++) { const double ll = at(gi); if (ll > best) { best = ll; bi = gi; } } }
+		else {
+			for (int gi = 1; gi <= 25; gi += 2) { const double ll = at(gi); if (ll > best) { best = ll; bi = gi; } }
+			for (int gi : {bi - 1, bi + 1}) if (gi >= 0 && gi <= 25) { const double ll = at(gi); if (ll > best) { best = ll; bi = gi; } }
 		}
+		rho = grid[size_t(bi)];
+		if (gi_out) *gi_out = bi;
 		return best;
 	}
 	// The estimate. Same contract as ce_lmmse (h per row and carrier, mse per row, sig2n the noise per cell, nkv the
@@ -930,7 +940,8 @@ struct Phy {
 		// stage 1: (tc, T)
 		const auto &Ts = ce2_T();
 		static const double dtc[] = {0.0, -0.5, 0.5, -1.0, 1.0};
-		double best = -1e300, btc = tc0, brho = 0.5; int bti = 0;
+		double best = -1e300, btc = tc0; int bti = 0, bgi = 12;
+		std::vector<double> pw1(static_cast<size_t>(nc));
 		std::vector<cd> zf(size_t(npl) * size_t(nc)), zbest;
 		std::vector<double> pw(size_t(npl) * size_t(nc)), ev(size_t(npl) * size_t(nc));
 		std::vector<cd> ph(static_cast<size_t>(nc));
@@ -943,12 +954,11 @@ struct Phy {
 					const auto &row = z[size_t(ppos[size_t(i)])];
 					for (int j = 0; j < nc; j++) { cd a = 0; for (int k = 0; k < nc; k++) a += row[size_t(k)] * ph[size_t(k)] * fe->U[size_t(k * nc + j)]; zf[size_t(i * nc + j)] = a; }
 				}
-				for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++) { pw[size_t(i * nc + j)] = std::norm(zf[size_t(i * nc + j)]) / ptot; ev[size_t(i * nc + j)] = fe->lam[size_t(j)]; }
-				double rho; const double ll = ce2_ll(pw, ev, rho);
-				if (ll > best) { best = ll; btc = tc; bti = ti; brho = rho; zbest = zf; }
+				for (int j = 0; j < nc; j++) { double a = 0; for (int i = 0; i < npl; i++) a += std::norm(zf[size_t(i * nc + j)]); pw1[size_t(j)] = a / ptot; }
+				double rho; int gi = 0; const double ll = ce2_ll(pw1, fe->lam, rho, -1, &gi, double(npl));
+				if (ll > best) { best = ll; btc = tc; bti = ti; bgi = gi; zbest = zf; }
 			}
 		}
-		(void)brho;
 		const auto fe = ce2_feig(bti);
 		// stage 2: r1
 		const auto &Rs = ce2_tc(); const int tm = ce2_tm();
@@ -959,7 +969,7 @@ struct Phy {
 			const auto te = ce2_teig(ppos, ri);
 			for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++) { cd a = 0; for (int r = 0; r < npl; r++) a += te->U[size_t(r * npl + i)] * zbest[size_t(r * nc + j)]; g[size_t(i * nc + j)] = a; }
 			for (int i = 0; i < npl; i++) for (int j = 0; j < nc; j++) { pw[size_t(i * nc + j)] = std::norm(g[size_t(i * nc + j)]) / ptot; ev[size_t(i * nc + j)] = te->lam[size_t(i)] * fe->lam[size_t(j)]; }
-			double rho; const double ll = ce2_ll(pw, ev, rho);
+			double rho; const double ll = ce2_ll(pw, ev, rho, bgi);
 			if (ll > best2) { best2 = ll; bri = ri; rho2 = rho; gbest = g; }
 		}
 		const double r1 = std::min(0.99999, std::max(0.05, ce2_corr(bri, double(pilotP + 1))));

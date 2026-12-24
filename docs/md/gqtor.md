@@ -3307,9 +3307,11 @@ the rest of a 47 s link. With no switch set the links are byte for byte those of
 
 CPU: +0.1-0.2 ms on a decoded SL14 block (1.2 -> 1.3 ms on the build desktop); a block near threshold on a fade
 decodes sooner (SL5 CCIR poor at 2 dB: 12.1 -> 8.4 ms), because the retries with the other estimates are needed
-less. With it on, those retries (the two-pilot interpolation, the block average) won no block on white noise,
-CCIR poor, flutter, residential or noisy urban and still won some under NVIS static (SL8 at 15 dB: 70 of 160
-with, 60 without): making them only on a burst with static would halve a failed block's cost. Not done.
+less. With it on, those retries (the two-pilot interpolation, the block average) changed at most 2 blocks of
+160-200 on white noise, CCIR poor, the simulator's flutter, residential and noisy urban, and still won blocks
+under NVIS static (SL8 at 15 dB: 70 of 160 with, 60 without) and on the Gaussian-spectrum flutter (SL7 at 16 /
+20 dB: 111 / 118 of 150 with, 106 / 108 without). Without them a failed block costs about half (SL7 white noise
+at 2 dB: 16.0 -> 7.8 ms). Nothing switched: where they are skipped needs choosing first.
 
 **`GQTOR_TCE=N` (default 0): decisions as pilots.** A block every attempt failed, but whose failed decode came
 near (`GQTOR_TCE_GATE`, the codewords' mean share of failed checks at most 0.4), is estimated again from every

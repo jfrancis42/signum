@@ -539,7 +539,7 @@ inline double band_contrast_db(const float *x, long n)
 	// burst (simulator, urban crashes 15 dB PEP, 0.1 s chunks: quiet 11.6 dB, burst 16.0 dB; the test needs 6 dB and
 	// said "cannot tell"), so behind an AGC the power test alone judged the burst's end, where it means nothing. The
 	// medians do not see lines: quiet 0.8 dB, burst 8.6 dB on the same audio. Guard bands 150-440 and 2680-3200 Hz.
-	static const bool med = [] { const char *e = SIGNUM_KNOB("GQTOR_BC_MED"); return e && std::atoi(e) != 0; }();
+	static const bool med = [] { const char *e = SIGNUM_KNOB("GQTOR_BC_MED"); return !e || std::atoi(e) != 0; }();   // on since 2026-12-24
 	if (med) {
 		std::vector<double> vi, vo;
 		for (int k = 1; k < nf / 2; k++) {
@@ -1584,7 +1584,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				// not. The contrast (median bin power inside over median bin power in the guards; medians, so lines do
 				// not count) of the stretch against the contrast of the burst's first 1024 samples is the same test as
 				// the power one where there is no AGC, and still works behind one. A stretch passes either test.
-				static const int lc_qshape = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE"); return e ? std::atoi(e) : 0; }();
+				static const int lc_qshape = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE"); return e ? std::atoi(e) : 1; }();   // on since 2026-12-24
 				static const double lc_qmin = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE_MIN"); return e ? std::atof(e) : 2.5; }();
 				auto contrast = [&](long a, long b) {        // <= 0: cannot tell. Up to 4 spectra of 1024 samples, back from b
 					a = std::max(0L, a); b = std::min(b, long(raw0.size()));
@@ -1623,7 +1623,7 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 			const std::vector<double> fl = M.lines(9600.0);
 			// GQTOR_LC_GAIN (2026-12-24): the lines' strength followed through the buffer (the radio's AGC moves it at
 			// every burst edge and static crash); see cancel_known_lines. 0 = one amplitude a line, as before.
-			static const int lc_gain = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_GAIN"); return e ? std::atoi(e) : 0; }();
+			static const int lc_gain = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_GAIN"); return e ? std::atoi(e) : 1; }();   // on since 2026-12-24
 			static const double lc_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_GAIN_GATE"); return e ? std::atof(e) : 4.0; }();
 			int followed = 0;
 			if (!fl.empty()) r.lines = cancel_known_lines(raw0.data(), n0, fl, 9600.0, 300.0, 2900.0, lc_gain != 0, lc_gate, &followed);

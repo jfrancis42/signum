@@ -2388,6 +2388,68 @@ No link aborted in either arm; the text counted is the part received correct fro
 - **LSQ on BPSK (`GQTOR_LSQ_MINBITS=1`).** +1 to +4 points in the burst decoder (NVIS SL6 15 dB 75 → 79 %);
   not tried on links.
 
+### Static behind a radio's AGC: the line canceller and the burst-end test (2026-12-24, simulator; three switches, on by default)
+
+The link simulator's radio model (`--ssb LO,HI --agc slow|fast --freq-offset --ppm`) showed two things under static.
+
+**One-sample static and the SSB filter (not fixed; a property of two presets).** NVIS 15 dB delivered 13,778 cpm
+plain and 1,466 with `--ssb 300,2700` alone (noisy urban 15 dB: 7,684 -> 974; 3 seeds); the AGC alone cost 3-6 %,
+the offset and clock error nothing. Those two presets' static is one-sample impulses on 8 % of the samples; the
+filter spreads each over its ringing, so nearly every sample carries static and the impulse suppressor (a
+two-Gaussian fit per sample) has nothing to separate. A real radio's static has already been through its filter,
+and the presets with crashes a few ms long (`nvis_crashes`, `urban_crashes`) lose nothing to it (+12.6 %, +4.7 %,
+not significant). Undoing the filter in the receiver was tried three ways and failed (it would need the filter
+to within a few percent). For work with the radio model use the crash presets.
+
+**An AGC and the powerline comb (fixed).** On urban crash static (a comb every 120 Hz and a carrier in the band) an
+AGC alone, no filter, cost a third to a half of the throughput. Three causes:
+
+1. *The steady-line memory learned nothing.* It learns the lines from the quiet audio after the other station's
+   bursts, and "quiet" was power under 0.4 of the burst's. Behind an AGC the gain comes up in the gap and the
+   quiet audio is as loud as the burst. `GQTOR_LC_QSHAPE=1`: a stretch is also quiet when its spectrum is not a
+   burst's: the median log bin power in 520-2580 Hz over that in the guard bands (330-440 and 2680-2880 Hz), four
+   spectra of 1024 samples, read under 0.4 of the burst's own (which must be at least 2.5,
+   `GQTOR_LC_QSHAPE_MIN`). Medians, so the lines themselves do not count.
+2. *One amplitude a line for a buffer whose gain moves.* The canceller fits each line once over the whole buffer;
+   with the gain 10 dB up in the quiet seconds around a burst the fit is wrong inside the burst.
+   `GQTOR_LC_GAIN=1`: after the plain fit, the gain of the fitted lines is followed in 5 ms steps (samples over 6
+   sigma left out), cut where it steps, a straight line fitted per stretch of at most 0.2 s, and used only where
+   it removes more than 4 times what noise alone would (`GQTOR_LC_GAIN_GATE`).
+3. *The burst-end test fired at nothing (slow AGC).* It is power over a noise floor; behind a slow AGC every crash
+   pumps the noise, a window of noise stands over the floor like a burst, and our own muted receiver reads as
+   its quiet tail. Looks were launched through our own acks, the two that fell just after the peer's next chirp
+   decoded nothing, and the burst was passed over ("a burst heard but not decoded on two looks": 43 times in ten
+   links against 18 with no AGC). The contrast test built for AGCs (2026-12-10) could not tell: with the comb in
+   the band its sums read a quiet band 11.6 dB and a burst 16.0 dB. `GQTOR_BC_MED=1`: the contrast from the MEDIAN
+   bin power of the signal band (520-2580 Hz) and of the guards (150-440, 2680-3200 Hz): quiet 0.8 dB, burst 8.6 dB
+   on the same audio, with or without the AGC.
+
+Blocks (SL7, urban crashes, 1.5 s of audio around the burst, 12 / 16 dB PEP): no AGC 80 / 99 %; slow AGC 34 / 72 %;
+with 1: 74 / 99 %; with 1 and 2: 78 / 100 %. Recorded links replayed on identical audio (786 data blocks): no AGC
+386; slow AGC 349 -> 394 (28 bursts better, 2 worse); fast AGC 325 -> 398 (38 / 0); no false decodes.
+
+Whole links, urban crashes 15 / 20 dB PEP, 60,000 characters, 200 s, 10 paired seeds, cpm:
+
+| receiver | no AGC | fast AGC | slow AGC |
+|---|---|---|---|
+| before | 8,864 / 11,084 | 6,189 / 9,597 | 4,825 / 6,254 |
+| 1 + 2 | — | 8,761 / 10,514 | 5,922 / 7,192 |
+| 1 + 2 + 3 | 9,692 / 12,562 (7 of 10 better, both) | 10,877 / 13,486 (10 / 10) | **9,188 / 12,016** (10 / 10, 9 / 10) |
+
+No-harm checks, links, new against old (cpm change; better / worse / same seeds). Plain presets: clean 20 and
+NVIS 15 byte-identical (12 links); clean 10 -0.5 %; quiet rural 12 -1.0 % (6 seeds), +1.6 % (12 new seeds), -8.7 %
+(8 seeds, on the 12-24 defaults); residential 15 -5.2 % (6), +2.8 % (14 new), +1.5 % (8); noisy urban 25 +18 %
+(5/1), +16 % (9/3), -8 % (2/6); NVIS crashes 15 -7.2 % (0/4/2), +1.1 % (8/5/1), -3.4 % (1/4/3), -4.0 % (5/6/1): about
+-2.5 % over 40 seeds, not significant; polar flutter 18 +1.5 %; urban crashes 15 +18 % (7/1). Behind the full
+radio model (`--ssb 300,2700 --agc slow --freq-offset 2 --ppm 15`), 8 seeds on the 12-24 defaults: urban crashes
+15 6,202 -> 9,828 (+58 %, 8/0); noisy urban 25 6,088 -> 8,112 (+33 %, 7/1); residential 15 +3.1 %; NVIS crashes 15
++2.3 %; quiet rural 14 +2.1 %; polar flutter 20 -2.3 % (3/5, ns); clean 22 / 24 / 26 / 28 / 30 +0.5 / +0.8 / -8.2 /
+-2.9 / -0.3 %. **Clean 26 dB behind the radio is the one point that reads worse** (the contrast switch alone: -11 %,
+1 better, 7 worse): a 45 s transfer that sits at a rung edge, where the receiver's first advice came one rung
+higher with the old burst-end timing; with the switch the link takes the same path as with no radio at all. A
+fourth change (a dead-burst skip that waits for a whole block) gained nothing and was removed. `GQTOR_LC_QSHAPE=0`,
+`GQTOR_LC_GAIN=0`, `GQTOR_BC_MED=0`: as before.
+
 ### NVIS: the timing window and the offset under static (2026-12-17, simulator; two switches on by default)
 
 Where NVIS lost its bits, measured with the burst decoder (120 blocks a point) and whole links:

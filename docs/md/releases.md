@@ -6,6 +6,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (since 3.0.0-pre1)
 
 ### Fixed
+- **GQTor behind a radio's AGC under static with powerline lines lost a third to a half of its throughput**
+  (simulator). The steady-line canceller learned nothing (its "quiet audio" test was on power, which an AGC
+  levels), fitted one amplitude to a buffer whose gain moved, and behind a slow AGC the burst-end test fired on
+  pumped noise and whole bursts were passed over. Three changes, on by default (`GQTOR_LC_QSHAPE`, `GQTOR_LC_GAIN`,
+  `GQTOR_BC_MED`; 0 = as before): urban crash static 15 / 20 dB behind a slow AGC 4,825 / 6,254 -> 9,188 / 12,016
+  characters a minute (10 seeds), no AGC 8,864 / 11,084 -> 9,692 / 12,562. docs/md/gqtor.md, "Static behind a
+  radio's AGC".
 - **Crash at link-up:** the PACTOR-2 monitor could read audio from before the start of its buffer in a link's
   first seconds (station died in 3 of about 130 simulated links); it now reads silence there.
 - **GQTor M-FSK floor: a fade inside the sender's burst made the receiver reply on top of it.** An empty block

@@ -3282,7 +3282,11 @@ Measured and left: an LDPC iteration cap for lean mode (not tried: the binary LD
 longcw-cpu 2026-12-22), the static suppressor's per-sample exponentials and the least-squares row solves (no exact
 saving found), float instead of double (not bit-identical; not measured).
 
-### The channel estimate fitted to the block, decisions as pilots, non-uniform QAM (2026-12-23/24, simulator; five switches, all off)
+### The channel estimate fitted to the block, decisions as pilots, non-uniform QAM (2026-12-23/24, simulator)
+
+Since 2026-12-24 `GQTOR_CE2=1`, `GQTOR_CE2_SNR` and `GQTOR_TCE=2` are on by default (the owner's decision: the
+measured gains below, no robust loss on any channel); `GQTOR_NUC` and `GQTOR_XRUNGS` stay off (no link gain). Set
+a switch to `0` for the old receiver.
 
 Simulator only; nothing here has been on the air. Blocks are single blocks with the true timing given unless
 "link" is said; S/N is dB below the transmit peak in 3 kHz.
@@ -3294,7 +3298,7 @@ corrected for noise; near a rung's threshold that correction is the difference o
 was 1.0000 ("steady") on 16 of 16 SL5 blocks on CCIR poor at 1 dB, and the estimate then averaged every pilot row
 of a block the channel moved through.
 
-**`GQTOR_CE2=1` (default 0): the model fitted by maximum likelihood (`Phy::ce_ml`).** The pilot cells are taken
+**`GQTOR_CE2=1` (default since 2026-12-24): the model fitted by maximum likelihood (`Phy::ce_ml`).** The pilot cells are taken
 as channel plus noise, the channel's correlation a product of one in frequency (a uniform delay window: 7 widths,
 5 centres) and one in time (two families: Gaussian, coherence 0.99999 to 0.45 a pilot spacing apart, and a flat
 Doppler spectrum 0.35 to 5.6 Hz wide, after the robust estimator of Li, Cimini and Sollenberger, 1998). In the

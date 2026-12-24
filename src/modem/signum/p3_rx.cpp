@@ -166,7 +166,7 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 	// next. Receive side only; runs only after the standard decode failed. The idea: multiple-symbol differential
 	// detection with decision feedback (Divsalar and Simon 1990; Adachi and Sawahashi 1993), here with the decoder's
 	// decisions and both directions; the implementation is our own.
-	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 0; }();
+	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 2; }();
 	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.2; }();
 	// P3_VFB_C=1: each link of the reference chain is weighted by how well the plain step agrees with the guess there
 	// (cos of the difference, none below 0): where the guess is wrong the plain step mostly says so, and the chain

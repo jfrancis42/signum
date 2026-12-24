@@ -22,6 +22,15 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   144 → 0. P3 set-up greeting combined over repeats (295).
 
 ### Changed
+- **Measured receiver gains turned on by default** (owner, 2026-12-24; each switch `=0` for the old behaviour):
+  - GQTor channel estimate fitted to the block (`GQTOR_CE2=1`): +0.7 to 1.3 dB a block on CCIR moderate/poor
+    fading, never worse; simulated links +3 to 6 % on everyday channels, polar flutter +28 to 34 %. Its S/N report
+    under flutter (`GQTOR_CE2_SNR`): flutter 12 dB +10.7 %.
+  - GQTor decision-aided channel estimation on a failed block (`GQTOR_TCE=2`): +0.2 to 0.5 dB a block; left out
+    while the CPU health is not OK.
+  - PACTOR-3 Viterbi-fed second detection (`P3_VFB=2`): +2.5 % over 32 paired links; receive side only.
+  - GQTor burst length: a burst with 75 % of its frames through still counts as clean (`GQTOR_BURST_TOL=0.25`):
+    +2 to 3 % with the radio model, neutral elsewhere.
 - **PACTOR-2 and PACTOR-3 receivers blank static crashes by default** (`P3_BLANK`, `P3_CS_BLANK`, `P2_BLANK`
   = `soft`). Before, the PACTOR-3 data packets were cleaned only when asked for, and the control signals and every
   PACTOR-2 look never. Simulator, 55 paired PACTOR-3 links: NVIS static at 12 dB went from 45 to 2,546 characters a

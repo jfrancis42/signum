@@ -859,6 +859,7 @@ public:
 	bool gqtor_tx_was_probe_ = false;        // our last data burst was a probe (GQTOR_PROBE_BURST)
 	static bool gq_probe_burst() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_PROBE_BURST"); return e && std::atoi(e) != 0; }(); return on; }
 	std::array<double, 64> gqtor_ctrl_cycle_{};   // per rung: one exchange (burst, ack, turnaround) in seconds
+	int gqtor_ctrl_probe_from_ = 0;          // the rung that probe left (GQTOR_PROBE_STRICT)
 	int gqtor_ctrl_again_ = 0;               // a probe rung that got through: probe it again at once
 	int gqtor_ctrl_wcap_ = 0;                // the window cap of that probe burst
 	void gqtor_ctrl_reset();

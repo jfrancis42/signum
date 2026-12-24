@@ -985,7 +985,7 @@ int P2Station::gqtor_ctrl_pick()
 		if (ru && ru->need_db < 90 && p[ui] > 0 && due && (exitp ? gqtor_ctrl_[size_t(ids[best])].n >= 1.0 : gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85)) {
 			const int body = gqtor_fr_.frame_body(u, gqtor_tx_layout(gqtor_peer_dense_));
 			if (gqtor_ctrl_again_ != u) g.again = 0;
-			gqtor_ctrl_probe_ = u; g.tried = n_;
+			gqtor_ctrl_probe_ = u; g.tried = n_; gqtor_ctrl_probe_from_ = ids[best];
 			gqtor_ctrl_wcap_ = (gqtor_ctrl_again_ == u || ctrl_fsk(u)) ? 0 : std::max(1, int(samples(2.0) / std::max(1, body)));
 			if (u != gqtor_mode_) { char b[200]; std::snprintf(b, sizeof b, "[gqtor] ctrl: rung %d delivers (p %.2f): probing rung %d (p %.2f, %d failed, next in %.0f s)", ids[best], p[best], u, p[ui], g.fails, every); log(b); }
 			return u;
@@ -993,7 +993,7 @@ int P2Station::gqtor_ctrl_pick()
 	}
 	// The first burst at a faster rung with no record of its own is a short one (it is an exploration like a probe).
 	if (cur < ids.size() && best > cur && !ctrl_fsk(ids[best]) && gqtor_ctrl_[size_t(ids[best])].n < 0.5) {
-		gqtor_ctrl_probe_ = ids[best];
+		gqtor_ctrl_probe_ = ids[best]; gqtor_ctrl_probe_from_ = ids[cur];
 		gqtor_ctrl_wcap_ = std::max(1, int(samples(2.0) / std::max(1, gqtor_fr_.frame_body(ids[best], gqtor_tx_layout(gqtor_peer_dense_)))));
 	}
 	if (ids[best] != gqtor_mode_) {
@@ -1045,6 +1045,23 @@ void P2Station::gqtor_ctrl_outcome(int id, int sent, int held, bool reply, bool 
 	const bool probe = gqtor_ctrl_was_probe_;
 	gqtor_ctrl_was_probe_ = false; gqtor_ctrl_last_probe_ = probe;
 	if (probe) {                                                // the probe's answer
+		// GQTOR_PROBE_STRICT (2026-12-24, off until measured): the probe earns its repeat at full length only when what it
+		// held, at its rung's rate, beats what the rung it came from is expected to carry. "Half or more" let a probe that
+		// showed the rung does NOT pay repeat for three long bursts: clean 25 dB, SL10 -> SL11 (64-QAM 0.67 -> 0.83, 1.25x
+		// the bytes), 4 of 5 held = no gain over SL10 at 22 of 22, then 3-7 of 10 lost in the repeat, 10 s of a 50 s link.
+		// 1: no repeat, the record decides (the timer is not doubled); 2: and it counts as a failed probe.
+		static const int strict = [] { const char *e = SIGNUM_KNOB("GQTOR_PROBE_STRICT"); return e ? std::atoi(e) : 0; }();
+		bool pays = true;
+		if (strict && reply && sent > 0) {
+			double ru = 0, sf = 0;
+			for (size_t i = 0; i < ids.size(); i++) {
+				if (ids[i] == id && p[i] > 0) ru = score[i] / p[i];
+				if (ids[i] == gqtor_ctrl_probe_from_) sf = score[i];
+			}
+			if (ru > 0 && sf > 0) pays = double(held) / double(sent) * ru >= 1.05 * sf;
+		}
+		if (reply && 2 * held >= sent && !pays) { gqtor_ctrl_again_ = 0; if (strict >= 2) g.fails = std::min(g.fails + 1, 8); else g.fails = 0; }
+		else
 		if (reply && 2 * held >= sent) { g.fails = 0; gqtor_ctrl_again_ = ++g.again <= 3 ? id : 0; }   // (at most 3 more: then the record decides)
 		else { g.fails = std::min(g.fails + 1, 8); gqtor_ctrl_again_ = 0; }
 	} else if ((fail || (ctrl_prior() & 4)) && gqtor_ctrl_again_ == id) gqtor_ctrl_again_ = 0;

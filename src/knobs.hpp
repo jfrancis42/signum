@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 560 entries, sorted by name.
+// 561 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -238,6 +238,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_OFDM_FIRST", Type::Flag, Cat::Tune, "on", "try OFDM rungs before M-FSK in the decoder when likely; =0 turns off"},
 	{"GQTOR_PAR", Type::Int, Cat::Tune, "3", "parallel decode threads for candidate rungs (capped to CPU count, >=1)"},
 	{"GQTOR_PILOT", Type::Int, Cat::Test, "0 (off)", "force a pilot every n data pulses on every rung"},
+	{"GQTOR_PROBE_STRICT", Type::Int, Cat::Tune, "0", "[undecided] GQTor rung controller: a probe is repeated at full length only when what it held beats the rung it left (1; 2: else it counts as failed)"},
 	{"GQTOR_PROBE_BURST", Type::Flag, Cat::Tune, "off", "[undecided] 1 = frames lost from the rung controller's probe do not shorten the bursts (2026-12-24)"},
 	{"GQTOR_PROBEADV", Type::Int, Cat::Tune, "2", "a failed probe burst does not advise below the last advice (2; 0 = old behaviour)"},
 	{"GQTOR_PROBE_NOPROG", Type::Flag, Cat::Tune, "on", "treat a probe that made no progress as failed; =0 turns off"},

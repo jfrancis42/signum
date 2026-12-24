@@ -887,8 +887,9 @@ struct Phy {
 			const int n = int(ppos.size());
 			std::vector<double> R(size_t(n) * size_t(n));
 			for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) R[size_t(i * n + j)] = ce2_corr(ri, double(ppos[size_t(i)] - ppos[size_t(j)]));
-			auto g = std::make_shared<Eig>(); sym_eig(R, n, g->U, g->lam); e = g;
-			if (cache.size() > 4000) cache.clear();   // (layouts x candidates: a few hundred in practice)
+			auto g = std::make_shared<Eig>(); sym_eig(R, n, g->U, g->lam);
+			if (cache.size() > 4000) { cache.clear(); return g; }   // (layouts x candidates: a few hundred in practice; e is gone after the clear)
+			e = g;
 		}
 		return e;
 	}

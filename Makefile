@@ -5,6 +5,9 @@
 -include config.mk
 CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -g -Wall -Wextra -pthread
+# CXXFLAGS_EXTRA: appended to the flags (e.g. make CXXFLAGS_EXTRA=-g0 for a build without debug info, as on the
+# build VM, whose /build is a small tmpfs)
+CXXFLAGS += $(CXXFLAGS_EXTRA)
 CRYPTO   ?= no
 SIGNING  ?= no
 NETWORK  ?= yes

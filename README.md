@@ -71,7 +71,7 @@ Receiver work since 3.0.0-pre1 (simulator figures, paired links; on-air figures 
 - **Less CPU, the same decodes** (aimed at the Raspberry Pi 4): decodes that cannot succeed are skipped, and the
   M-FSK and OFDM receivers are faster (link CPU -27 % in the simulator).
 - **Compression in every build.** Signum-to-Signum compression no longer needs an encryption build, so both
-  release packages have it.
+  release packages have it. Every build now needs zstd (`libzstd-dev`).
 - **Per-file expiry** for the network: a file, message or bulletin can carry a deadline (or never expire, or be
   renewed), so a slow link does not fill up with traffic nobody needs any more. The sender is always told.
 - **Containers:** how to run Signum in Docker or Podman ([install](docs/md/install.md)).

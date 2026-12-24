@@ -2598,7 +2598,7 @@ void P2Station::gqtor_rx_poll()
 				if (gq_fsk_next()) { const int pr = gqtor_peer_rung_ ? gqtor_peer_rung_ : gqtor_mode_;
 				  if (signum::gqtor::mf_number(pr)) for (int d : {+1, -1}) add(signum::gqtor::next_rung(gqtor_ladder(), pr, d)); }
 				if (gqtor_short_ack_) cands.push_back(signum::gqtor::kAckId);   // the peer's ack, when it had no data
-				// GQTOR_ACK_FIRST=1 (fable audit, 2026-12-23; off): the short ACK tried first while the peer's last decoded
+				// GQTOR_ACK_FIRST (fable audit, 2026-12-23; ON by default since the validation, =0 off): the short ACK tried first while the peer's last decoded
 				// burst was one. A station sending data hears nothing but acks, yet every ack look first decoded its own
 				// data rung on the ack's samples (pilot rows in the same places, so nothing stops it early): two estimates
 				// x K codewords x 50 LDPC iterations of a block that is not there, before the ack's one small codeword.
@@ -2606,7 +2606,7 @@ void P2Station::gqtor_rx_poll()
 				// keeps copies for memory ARQ, and a peer that starts sending data at a marginal rung needs both.
 				// Clean 25 dB det links (2 seeds): CPU of both stations and the simulator -18 %, -17 %; the same cpm.
 				{
-					static const bool ack_first = [] { const char *e = SIGNUM_KNOB("GQTOR_ACK_FIRST"); return e && std::atoi(e) != 0; }();
+					static const bool ack_first = [] { const char *e = SIGNUM_KNOB("GQTOR_ACK_FIRST"); return !e || std::atoi(e) != 0; }();
 					if (ack_first && gqtor_short_ack_ && gqtor_last_ack_ && gqtor_decode_fail_ == 0 && !cands.empty() && cands.back() == signum::gqtor::kAckId && cands.size() > 1)
 						std::rotate(cands.begin(), cands.end() - 1, cands.end());
 				}

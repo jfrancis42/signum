@@ -836,12 +836,12 @@ struct Phy {
 	// apart instead of 2), and on the BPSK rungs every known cell is a pilot: the channel is estimated again from the
 	// pilot rows and the known cells together (7x the pilots), which is what a fading block lacks. Repeated while it
 	// gains codewords. Receiver only; extra decodes only on a failed block that holds a decoded codeword.
-	// GQTOR_MI_GATE=<g> (fable audit, 2026-12-23; 0 = off): a codeword whose soft bits carry less information than
+	// GQTOR_MI_GATE=<g> (fable audit, 2026-12-23; ON at 0.8 by default since the validation, 0 = off): a codeword whose soft bits carry less information than
 	// g x its code rate is not sent to the LDPC decoder (it counts as failed, 50 iterations, the sign of each soft bit
 	// as its decision). The information is read from the soft bits alone: 1 - mean(log2(1 + exp(-|L|))), exact when
 	// they are true log-likelihood ratios. Most decodes in a link are of windows that hold no such block (another
 	// rung, an ack, noise), and each ran every estimate x K codewords x 50 iterations to find that out.
-	static double mi_gate() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_MI_GATE"); return e ? std::atof(e) : 0.0; }(); return v; }
+	static double mi_gate() { static const double v = [] { const char *e = SIGNUM_KNOB("GQTOR_MI_GATE"); return e ? std::atof(e) : 0.8; }(); return v; }
 	// ... and only when their soft syndrome (Ldpc::soft_syndrome, free of the soft bits' scale) is under GQTOR_MI_GATE_SS
 	// (default 0.05) too: under static and flutter the soft bits of a block that decodes can be far too small (the
 	// information read 0.0-0.9 code rates on 87 of 415 decoded codewords of a polar flutter link, and the gate on the
@@ -1208,6 +1208,7 @@ struct Phy {
 		std::vector<double> ill(size_t(q.hi ? q.hi : 1)), qll(size_t(q.hq ? q.hq : 1));
 		// GQTOR_CWFB: the codewords known so far (kn[m]) and their bits in grid order (kbits, at slot(i, m, K))
 		const int fbm = (K > 1 && !G) ? cwfb() : 0;
+		const bool fb_reuse = fbm > 0 && !lean_now();   // a codeword known from an earlier attempt is not decoded again, only while the CPU is healthy (lean: as with GQTOR_CWFB=0)
 		std::vector<char> kn(size_t(K), 0); std::vector<uint8_t> kbits; int nkn = 0;
 		bool pri = false;   // run(): slice each axis only over the levels the known bits allow
 		auto cw_of = [&](int idx) { const int i = idx / K, rr = idx % K; return ((rr - i % K) % K + K) % K; };
@@ -1253,7 +1254,7 @@ struct Phy {
 			Multi M; M.hard.assign(size_t(ncoded), 0);
 			if (LdpcStats::on()) LdpcStats::get().add("decode_all");
 			for (int m = 0; m < K; m++) {
-				if (fbm && kn[size_t(m)]) {                           // GQTOR_CWFB: known from an earlier attempt
+				if (fb_reuse && kn[size_t(m)]) {                           // GQTOR_CWFB: known from an earlier attempt
 					std::vector<uint8_t> h1(size_t(code.n));
 					for (int i = 0; i < code.n; i++) { h1[size_t(i)] = kbits[slot(i, m, K)]; M.hard[slot(i, m, K)] = h1[size_t(i)]; }
 					const auto inf = code.extract_info(h1);

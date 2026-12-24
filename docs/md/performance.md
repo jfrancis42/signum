@@ -398,6 +398,25 @@ again without the common-phase slope. Deterministic links: polar flutter 18 / 25
 +2.1 %, clean and NVIS the same links. It costs 10-18 % decode CPU on OFDM receivers, none when the CPU health is
 not OK.
 
+**Decodes that cannot succeed are skipped** (2026-12-23, `GQTOR_MI_GATE=0.8` and `GQTOR_ACK_FIRST`, both on by default,
+`=0` turns each off). Most of a GQTor link's decodes are of windows that hold no block (another rung, an ack, noise),
+and each used to run every channel estimate x every codeword x 50 LDPC iterations to find that out. A codeword whose
+soft bits hold under 0.8 code rates of information, and whose soft syndrome (scale-free, half an iteration of work)
+is under 0.05, now counts as failed without the decoder; and a station sending data tries the short ACK first while
+its peer's last decoded burst was one and no burst has failed since. The information alone was tried first and cost
+the polar flutter preset 39 % of its throughput (its soft bits are far too small on blocks that decode), hence the
+syndrome. Validated on the simulator: 16 deterministic link cases (clean 2-18 dB, quiet rural, residential, NVIS,
+noisy urban, polar flutter) x 6 paired seeds, 14 on the polar flutter 25 dB and NVIS 15 dB cases. Throughput the same
+link on 94 % of the runs; on polar flutter 25 dB the gate changed 5 of 14 seeds (-5.0 to +6.6 %, mean +0.3 %) and on
+NVIS 15 dB the ack-first change 2 of 14 (+11 %, -14 %, mean -0.2 %): the decoder takes another path, in either
+direction, not a loss on any channel. No corrupted delivery. CPU of the whole link (both stations, simulator and
+driver): gate -22 %, ack first -15 %, both -27 % (-10 % on the M-FSK floor, -45 % at best on polar flutter 25 dB).
+
+**Codeword feedback** (`GQTOR_CWFB=2`, off by default): the codewords of a block that decoded go back into the
+demapper and channel estimate when the others failed; about +0.2 dB at SL8 on white noise, nothing measurable on
+fading. It is left out while the CPU health is not OK (counted with the other second decodes), so a faster computer
+can turn it on without risking a slow one.
+
 **arm64 builds use -O3** (`./configure`'s default there; -O2 on x86-64, where -O3 gained nothing): GQTor decode
 about -5 % CPU on the Pi 4 against -O2. On arm64 the last bits of the floating-point results depend on the build
 (the compiler fuses multiply-adds where its inlining allows, and the Pi's maths library is not the PC's): of the

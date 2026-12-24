@@ -40,6 +40,14 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 - **GQTor's near-miss second decode is on** (`GQTOR_CPE_FB=2`): a block that failed but came near is decoded again
   without the common-phase slope. Simulator: polar flutter +2 to +6 %, residential +2 %, clean and NVIS the same
   links. It costs 10-18 % decode CPU and is left out while the CPU health is not OK.
+- **GQTor skips decodes that cannot succeed** (`GQTOR_MI_GATE=0.8`, `GQTOR_ACK_FIRST`, both on; `=0` turns each off). A
+  codeword whose soft bits hold under 0.8 code rates of information and whose soft syndrome is under 0.05 is not sent
+  to the LDPC decoder, and a station that is sending data tries the short ACK first while the peer's last burst was
+  one. Simulator, 16 deterministic link cases x 6 seeds (plus 14 on the polar flutter and NVIS cases): the same
+  throughput on 94 % of the seed runs, the others +-5 to 13 % in both directions (mean +0.03 %), no corrupted
+  delivery, link CPU -22 % (gate), -15 % (ack first), -27 % (both).
+- **GQTor's codeword feedback** (`GQTOR_CWFB=2`, off by default; +0.2 dB at SL8 on white noise only) is left out
+  while the CPU health is not OK, like the near-miss second decode.
 - **arm64 builds use -O3** (`./configure`'s default there; x86-64 stays at -O2): GQTor decode about -5 % on a Pi 4.
 - **A computer short of CPU (CPU health not OK) caps the M-FSK floor's decoder at 40 iterations**
   (`GQTOR_LEAN_NBIT`; 100 otherwise): about -14 % decode CPU on a floor link, at most ~0.15 dB at the threshold, and

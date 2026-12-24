@@ -530,18 +530,22 @@ transport or a next hop here.
 | **Subject** | optional for a station. With a subject (or an attachment) a station gets it as mail (a `.eml` file), without one as a plain message (fewer bytes on the air). An `@label` always gets a plain message, the subject as its first line |
 | **Text** | the message |
 | **Priority** | routine (the default), priority, emergency (goes before everything else), bulk (after everything else; the only class that may take the internet as a head start where a radio path exists too). The [classes](bundles.md#how-it-works) 4, 3, 0 and 5 |
+| **Expires** | when the network stops trying and deletes every copy: **by priority** (the default: the priority's lifetime, 30 days for routine, 14 for priority, 7 for emergency; shown beside it), **after…** a duration (`12h`, `2d`, `1w`, `1d12h`), **at…** a date and time (in your local time; sent as UTC, shown beside it), or **never** (kept until delivered or cancelled). A date already past is refused at Send. The Route line warns when the network expects it to arrive after that ("would arrive too late": it would be dropped at once, not sent). [Bundles: Expiry](bundles.md#expiry) |
 | **Attach** | one file, up to 600 KB (bigger: a sync folder's `to/CALL/`, [bundles.md](bundles.md#sending-something)). To a station or an internet address it travels inside the mail; to an `@label` as a file bundle beside the message |
 | **Route** | the router's answer before you send, per recipient: the way (`via TESTB rf-ip → TESTG rf-ip`) and the expected delivery time; with an attachment the airtime toward the next hop and the parts it is split into; or why it would wait (*held: no route to N0XYZ yet*, *no mail gateway on the map yet*: it is kept and goes as soon as a way exists, until its lifetime ends), or a refusal (more airtime than the daily budget, [sync.md](sync.md#what-is-sent-and-what-is-not)). An alias is shown expanded: each member with what it is (station, internet address by mail, through which nested alias) and its own route and expected time, and notes for loops or members dropped |
 
 **Sent.** Each message with its status, live: *queued* (goes with the next sync with the next station), *on its
 way via TESTB* (with the expected time), *held* (and why), *delivered at 2026-12-21 14:02Z (verified)* (the
 receipt came back, signed by the destination: [signatures](bundles.md#signatures)), *expired, not delivered*,
-*failed* (and why). A message for several recipients, or a file in several parts, shows each. Mail to an alias
+*failed* (and why), *expired early: it would arrive too late* (the network expected it after its expiry and spent no
+airtime on it). Each shows when it **expires** (or *never*) and its **age**. A message for several recipients, or a file in several parts, shows each. Mail to an alias
 lists **each member** with its own status (*TESTC: delivered ... (verified)*, *bob@example.org (internet, by
 mail): on its way*). **Cancel**
 withdraws what is still on its way (a copy already handed to the next station cannot be called back, and may
 still be delivered); **Send again** sends a failed or expired message again as a new one (with an attachment:
 write it again and attach the file, which is not kept here).
+
+The Sync tab's **Messages and outbox** list shows every bundle still on its way with its age and when it expires.
 
 **Inbox.** What arrived for this station: messages, mail (from stations, and from the internet through a
 gateway: *from bob@example.org, by TESTG*) and files sent to it. Unread ones are bold, and the tab's badge counts

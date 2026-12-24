@@ -5,6 +5,28 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased (since 3.0.0-pre1)
 
+### Added
+- **Per-file expiry** ([Bundles: Expiry](bundles.md#expiry)): say when a file or message stops being worth sending.
+  `expire=` (a duration such as `23h` or `1d12h`, a UTC date/time such as `2026-12-31T18:00Z`, or `never`) and
+  `renew=` (replaced every N: each copy expires after N less a day, and the next one, whatever its name, supersedes
+  it) on `.signum-priority` pattern lines (`to/@ALL-CLUB/bulletin-* = 5 renew=7d`), `expire =` / `renew =` in
+  `.signum-dest`, an **Expires** field in the Messages tab (by priority, after…, at…, never), and `expire` in the API
+  (`bundle_send`, `msg_send`, `msg_preview`; `bundle_send`'s `ttl` takes -1 for never). Stamped into the bundle at
+  the source: relays need no rules. `never` keeps a bundle until it is delivered or cancelled. A date already past
+  is refused, with the reason in the status file or the Messages tab.
+- **Too late to matter: dropped early.** When the router expects a bundle to arrive after it expires, it is not sent
+  (no airtime) and the sender is told "would arrive too late", at the source or by a receipt (status `late`) from the
+  station further on that dropped it; the Messages tab warns before sending. `"late_drop": false` in the bundle
+  `config.json` turns it off.
+- **Expiry and age shown**: each status file names a bundle's expiry; the Sync tab's Messages and outbox list and
+  a sent message show its age and when it expires (or never).
+- **`prune = 30d`** in a folder's `.signum-sync` ([Sync: Pruning old files](sync.md#pruning-old-files)): a plain shared
+  folder's files older than that are deleted at both ends (every 10 minutes and before each sync), each deletion
+  listed in `.signum-prune.signum-status` and told in the Sync tab's log.
+- **Format:** `never` is format 2's largest lifetime value (2^40 s, 6 bytes); a 3.0.0-pre1 station reads it as
+  34,800 years, and pre1's bundles are read as before. No other change on the air.
+- The bulletin example's outbox mode now gives its bulletins `--expire` too (the `.signum-priority` line it adds).
+
 ### Fixed
 - **Crash at link-up:** the PACTOR-2 monitor could read audio from before the start of its buffer in a link's
   first seconds (station died in 3 of about 130 simulated links); it now reads silence there.

@@ -23,6 +23,7 @@
 #include "gateway.hpp"
 #include "updates.hpp"
 #include "msgbox.hpp"
+#include "prune.hpp"
 #include "route.hpp"
 #include "session.hpp"
 #include "../knobs.hpp"
@@ -329,8 +330,11 @@ private:
 			else if (op == "cancel") err = b->cancel(v.str("id"));
 			else if (op == "send") {
 				std::string id;
-				err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id, int64_t(v.num("ttl", 0)),
-				                v.get("internet_ok") && v.get("internet_ok")->b);
+				int64_t ttl = 0;
+				err = msg_ttl(v, ttl);
+				if (err.empty())
+					err = b->submit(v.str("dst"), "msg", "", v.str("text"), int(v.num("class", 4)), "", id, ttl,
+					                v.get("internet_ok") && v.get("internet_ok")->b);
 				if (err.empty()) extra = ",\"id\":" + jsonm::quote(id);
 			} else if (op == "route") err = b->set_route(v.str("dst"), v.str("hop"));
 			else if (op == "labels") {
@@ -419,6 +423,19 @@ private:
 		const std::string box = box_->json([b](const std::string &id) { const hfsync::BundleRec *r = b->record(id); return r ? r->json() : std::string(); });
 		event("messages", "{\"me\":" + jsonm::quote(b->me) + ",\"net\":" + jsonm::quote(b->net) + ",\"directory\":" + directory_json() + "," + box.substr(1));
 	}
+	// A request's lifetime (docs/md/bundles.md "Expiry"): "expire" as a person writes it ("2d", "2026-12-31T18:00Z",
+	// "never"), else "ttl" in seconds (-1 or "never": never), else 0 (the class's). "" = fine, else why not.
+	static std::string msg_ttl(const jsonm::Value &v, int64_t &ttl)
+	{
+		ttl = 0;
+		const std::string ex = v.str("expire");
+		if (!ex.empty()) return hfsync::bundle_expire_ttl(ex, double(std::time(nullptr)), ttl);
+		if (const jsonm::Value *t = v.get("ttl")) {
+			if (t->kind == jsonm::Value::STR) return hfsync::bundle_expire_ttl(t->s, double(std::time(nullptr)), ttl);
+			if (t->kind == jsonm::Value::NUM) ttl = t->n < 0 ? hfsync::BUNDLE_TTL_NEVER : int64_t(t->n);
+		}
+		return "";
+	}
 	// One recipient as written: an internet address (mail through @INTERNET), a call sign or an @label. "" = not one.
 	static std::string msg_kind(const std::string &a)
 	{
@@ -448,11 +465,14 @@ private:
 	// the attachment as a file bundle) and internet addresses (mail through the nearest gateway). The transport is
 	// never chosen here: the router carries each bundle. sid: the new item's handle.
 	std::string msg_send(const std::vector<std::string> &to, const std::string &subject, const std::string &text, int prio, const std::string &aname,
-	                     const std::string &adata, bool attach, const std::string &reply_to, std::string &sid, std::vector<std::string> &ids)
+	                     const std::string &adata, bool attach, const std::string &reply_to, std::string &sid, std::vector<std::string> &ids,
+	                     const std::string &expire = "")
 	{
 		hfsync::Bundles *b = bundles_.get();
 		if (to.empty()) return "no recipient";
 		if (text.empty() && !attach) return "nothing to send: write a text or attach a file";
+		int64_t ttl = 0;   // its expiry (expiry.hpp): "" = by class
+		if (const std::string e = hfsync::bundle_expire_ttl(expire, double(std::time(nullptr)), ttl); !e.empty()) return "expires: " + e;
 		std::vector<std::string> inet, calls, labels, errs;
 		// an @alias is expanded here, at the source (docs/md/bundles.md "Aliases"): one bundle per station it names, and the
 		// internet addresses in the one mail bundle for @INTERNET; each member's status is kept with the sent item
@@ -495,7 +515,7 @@ private:
 			m.in_reply_to = reply_to;
 			if (attach) m.att.push_back(hfsync::MailAttachment{aname, hfsync::msg_mime_type(aname), adata});
 			std::vector<std::string> mi;
-			const std::string e = gw_->mail_send(m, prio, mi);
+			const std::string e = gw_->mail_send(m, prio, mi, ttl);
 			if (!e.empty()) errs.push_back(e);
 			for (const std::string &x : mi) got.push_back(x);
 			kind = "mail";
@@ -503,19 +523,19 @@ private:
 		for (const std::string &c : calls) {
 			if (mail_calls) break;
 			std::string id;
-			const std::string e = b->submit(c, "msg", "", text, prio, "", id);
+			const std::string e = b->submit(c, "msg", "", text, prio, "", id, ttl);
 			if (!e.empty()) errs.push_back(c + ": " + e);
 			else got.push_back(id);
 		}
 		for (const std::string &l : labels) {
 			std::string id;
 			if (!text.empty() || !attach) {
-				const std::string e = b->submit(l, "msg", "", subject.empty() ? text : "Subject: " + subject + "\n\n" + text, prio, "", id);
+				const std::string e = b->submit(l, "msg", "", subject.empty() ? text : "Subject: " + subject + "\n\n" + text, prio, "", id, ttl);
 				if (!e.empty()) errs.push_back(l + ": " + e);
 				else got.push_back(id);
 			}
 			if (attach) {
-				const std::string e = b->submit(l, "file", aname, adata, prio, "", id);
+				const std::string e = b->submit(l, "file", aname, adata, prio, "", id, ttl);
 				if (!e.empty()) errs.push_back(l + " (" + aname + "): " + e);
 				else { got.push_back(id); if (kind == "msg" && text.empty()) kind = "file"; }
 			}
@@ -549,6 +569,7 @@ private:
 		o.attach_size = attach ? int64_t(adata.size()) : 0;
 		o.in_reply_to = reply_to;
 		o.prio = prio;
+		o.expire = expire;
 		o.t = double(std::time(nullptr));
 		o.ids = ids;
 		o.members = members;
@@ -604,6 +625,8 @@ private:
 			// what each recipient's bundle would do now: route, ETA, airtime, chunks, a refusal (nothing is made)
 			const int prio = int(v.num("class", 4));
 			const int64_t size = int64_t(std::max(0.0, v.num("size")));
+			int64_t ttl = 0;
+			const std::string terr = msg_ttl(v, ttl);   // (a bad expiry: each recipient's line says so)
 			const bool attach = v.get("attach") && v.get("attach")->b;
 			const std::string subject = v.str("subject");
 			std::string j = "{\"tag\":" + std::to_string((long long)v.num("tag")) + ",\"to\":[";
@@ -614,7 +637,8 @@ private:
 				// the bundle's size: the text, the attachment, and the mail wrapping (headers, addresses)
 				const bool mail = k == "inet" || (k == "call" && (attach || !subject.empty()));
 				const int64_t sz = size + (mail ? 64 + int64_t(subject.size()) : 0);
-				std::string p = bundles_->preview_json(k == "inet" ? std::string("@") + hfsync::MAIL_INTERNET : a, sz, prio);
+				if (!terr.empty()) return "{\"to\":" + jsonm::quote(a) + ",\"error\":" + jsonm::quote("expires: " + terr) + "}";
+				std::string p = bundles_->preview_json(k == "inet" ? std::string("@") + hfsync::MAIL_INTERNET : a, sz, prio, false, ttl);
 				if (k == "inet" && bundles_->labels.count(hfsync::MAIL_INTERNET))
 					p = "{\"dst\":\"@INTERNET\",\"here\":true,\"why\":\"this station is the mail gateway: it goes out by SMTP at once\"}";
 				std::string extra;
@@ -659,7 +683,7 @@ private:
 			if (attach && !hfsync::msg_b64_decode(at->str("data"), adata)) err = "the attachment is not base64";
 			else {
 				err = msg_send(msg_recipients(v), v.str("subject"), v.str("text"), int(v.num("class", 4)), attach ? at->str("name") : "", adata, attach,
-				               v.str("in_reply_to"), sid, ids);
+				               v.str("in_reply_to"), sid, ids, v.str("expire"));
 				if (!sid.empty()) {
 					extra = ",\"sid\":" + jsonm::quote(sid) + ",\"ids\":[";
 					for (size_t i = 0; i < ids.size(); i++) extra += (i ? "," : "") + jsonm::quote(ids[i]);
@@ -679,7 +703,7 @@ private:
 				const hfsync::MsgBox::Out was = *o;
 				std::string sid;
 				std::vector<std::string> ids;
-				err = msg_send(was.to, was.subject, was.text, was.prio, "", "", false, was.in_reply_to, sid, ids);
+				err = msg_send(was.to, was.subject, was.text, was.prio, "", "", false, was.in_reply_to, sid, ids, was.expire);
 				if (!sid.empty()) {
 					if (hfsync::MsgBox::Out *p = box_->sent(was.sid)) { p->resent_as = sid; box_->save(); }
 					extra = ",\"sid\":" + jsonm::quote(sid);
@@ -966,10 +990,27 @@ private:
 			                  "\",\"code\":" + jsonm::quote(f.code) + b + ",\"reason\":" + jsonm::quote(f.reason) + "}");
 		}
 	}
+	// .signum-sync `prune = N` (prune.hpp, docs/md/sync.md "Pruning old files"): the folder's files older than that are
+	// deleted here; the next sync carries the deletions to the other station. Every one is told (an info event and the
+	// folder's .signum-prune.signum-status). Not while a sync of that folder runs.
+	void prune_peer(const std::string &p, const hfsync::Checks &c)
+	{
+		if (c.prune_s <= 0 || (sess_ && p == sess_peer_)) return;
+		hfsync::State st(root + "/.hf-sync/" + p, p);
+		hfsync::Folder f(root + "/" + p, ignore_for(c));
+		const std::vector<std::string> gone = hfsync::prune_folder(root + "/" + p, c.prune_s, f.scan(&st.scan_cache), double(std::time(nullptr)));   // (wall time: file times are)
+		if (gone.empty()) return;
+		std::string l;
+		for (size_t i = 0; i < gone.size() && i < 20; i++) l += (i ? ", " : "") + gone[i];
+		if (gone.size() > 20) l += ", ... (" + std::to_string(gone.size() - 20) + " more)";
+		event("info", "{\"text\":" + jsonm::quote(p + ": " + std::to_string(gone.size()) + " file(s) older than prune = " + hfsync::fmt_dur(double(c.prune_s)) +
+		                                         " (.signum-sync) deleted here, and at " + p + " with the next sync: " + l + " (listed in " + p + "/" + hfsync::PRUNE_STATUS + ")") + "}");
+	}
 	// Look at a folder now (no session for it): scan, check, report. Its scan cache is kept (state.json).
 	void check_folder(const std::string &p)
 	{
 		if (sess_ && checks_ && p == sess_peer_) { event("checks", checks_->report_json(p)); return; }   // as the running sync saw it
+		if (std::unique_ptr<hfsync::Checks> pc = make_checks(p, 0); pc->prune_s > 0) prune_peer(p, *pc);
 		std::unique_ptr<hfsync::Checks> c = make_checks(p, 0);
 		hfsync::State st(root + "/.hf-sync/" + p, p);
 		hfsync::Folder f(root + "/" + p, ignore_for(*c));
@@ -1087,6 +1128,7 @@ private:
 			if (!mycall.empty()) this->mycall = mycall;
 			bundle_pass(mycall);                     // bundles queued for this peer go in this sync
 			checks_ = make_checks(p, c.rate);
+			prune_peer(p, *checks_);                 // (.signum-sync prune = N: what is too old goes before the scan)
 			sess_peer_ = p;
 			hfsync::SyncOptions o = opts;
 			o.ignore = ignore_for(*checks_);         // the folder's ignore rules: the scan's, and the HELLO's (the peer's plan too)

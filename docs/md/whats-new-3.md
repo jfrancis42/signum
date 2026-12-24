@@ -34,7 +34,11 @@ package) is the modem with chat and direct file sync and none of the rest ([Mode
   syncs. Each hop holds it until the next one acknowledges it (custody), so a station that disappears for hours
   or days costs time, not data. **Priority classes** send routing data and emergency traffic first; **airtime
   limits** keep any one file from tying up a slow link; large files are split; everything has an expiry, and the
-  sender is told when something could not be delivered.
+  sender is told when something could not be delivered. **You choose when a file expires** (since 3.0.0-pre2): per
+  file pattern, folder or message, a lifetime, a deadline or "never"; `renew` for files whose next copy replaces the
+  last; and anything that would arrive too late to matter is dropped early, with the sender told, so a slow link
+  does not carry a backlog of useless files ([Bundles: Expiry](bundles.md#expiry)). Plain shared folders can prune
+  old files at both ends (`prune = 30d`, [Sync](sync.md#pruning-old-files)).
 
 **The network map** ([Node records](nodes.md), [GUI: Network tab](gui.md#network-tab))
 : Every station publishes one small record: its call, position (at the precision it chooses), labels such as
@@ -121,13 +125,6 @@ refuses entries issued more than 10 minutes ahead; schedules, ALE and probes cha
 soundings and every message's lifetime are timed. This is not FT8's sub-second precision, but every station
 should keep UTC **to within a second or two**: NTP with internet, NTP fed by a GPS (gpsd; `signum-gps-time-setup`)
 without. What needs how much: [Running: why the time matters](running.md#why-the-time-matters-and-how-accurate-it-must-be).
-
-## Coming in 3.0.0
-
-- **Choose when a file expires** (planned for 3.0.0-pre2): per folder or file pattern, or per message, a lifetime,
-  a deadline, or "never"; renewing files whose next copy replaces the last; and an early drop of anything that
-  would arrive too late to matter, so a slow station or link does not build a backlog of useless files
-  ([Bundles: expiry](bundles.md)).
 
 ## Future: a full Winlink client
 

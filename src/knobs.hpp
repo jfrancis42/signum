@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 563 entries, sorted by name.
+// 564 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -465,6 +465,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_BLANK_EDGE", Type::Int, Cat::Tune, "1", "[undecided] P3_BLANK / P3_CS_BLANK = local: 1 = threshold from the largest of three 20 ms block levels (safe at a burst's edge), 0 = the middle one"},
 	{"P3_BLANK_LONG", Type::Int, Cat::Tune, "1", "[undecided] P3_BLANK / P3_NOTCH clean the long packet's windows too (0: the short packet's only, as before 2026-12-24)"},
 	{"P3_BLANK_PRE", Type::Int, Cat::Tune, "0", "[undecided] 1 = P3_BLANK runs before the receive shift, not after (the same up to 3 Hz of offset; no gain at 20 Hz, 16 pairs 2026-12-24)"},
+	{"P2_BLANK", Type::String, Cat::Tune, "off", "[undecided] the impulse blanker on PACTOR-2 looks (packets and control signals, incl. a P3 link's set-up): values as P3_BLANK"},
 	{"P3_BLANK_GUARD", Type::Int, Cat::Tune, "0", "[undecided] P3_BLANK / P3_CS_BLANK = local: samples zeroed either side of an impulse"},
 	{"P3_BLANK_K", Type::Double, Cat::Tune, "6", "[undecided] P3_BLANK / P3_CS_BLANK: the blanking threshold in robust sigmas"},
 	{"P3_CNT_CHECK", Type::Flag, Cat::Tune, "on", "P3 receiver: a packet whose counter is neither the last nor the next is a false decode (fix 301; =0 turns off)"},

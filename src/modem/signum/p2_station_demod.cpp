@@ -105,7 +105,10 @@ auto P2Station::demod(int64_t from, int64_t to, int npulses, const Snap *sp, con
 	Demod d;
 	if (to <= from || (!sp && n_ - from >= kRing - 2)) return d;
 	std::vector<float> x(size_t(to - from));
-	for (int64_t t = from; t < to; t++) x[size_t(t - from)] = sp ? sp->at(t) : t < n_ ? raw_[size_t(t % kRing)] : 0.0f;
+	// t < 0: before the stream's start (the monitor's first tries, 3 s into a run, ask for up to 400 samples before
+	// sample 0). raw_[size_t(t % kRing)] was then a read before the ring: garbage, and now and then a crash
+	// (fable audit 2, 2026-12-23: 3 stations of ~130 det links died at link-up, backtrace in P2Monitor::try_join).
+	for (int64_t t = from; t < to; t++) x[size_t(t - from)] = sp ? sp->at(t) : (t >= 0 && t < n_) ? raw_[size_t(t % kRing)] : 0.0f;
 	double e = 0; for (float v : x) e += double(v) * v;
 	if (e / double(x.size()) < 1e2) return d;      // nothing there
 	const double flo = (p3_ ? p3::kCsLo : cfg_.tone_lo) + fshift, fhi = (p3_ ? p3::kCsHi : cfg_.tone_hi) + fshift;

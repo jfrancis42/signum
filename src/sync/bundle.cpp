@@ -713,6 +713,19 @@ bool bundle_join(std::vector<Bundle> parts, Bundle &whole, std::string &err)
 	return true;
 }
 
+std::string bundle_expiry_text(const BundleHeader &h) { return h.never() ? std::string("never") : fmt_utc(double(h.expires)); }
+
+std::string bundle_expire_ttl(const std::string &expire, double now, int64_t &ttl)
+{
+	ttl = 0;
+	std::string v = trim(expire);
+	if (v.empty()) return "";
+	ExpireSpec e;
+	std::string why;
+	if (!parse_expire(v, e, why)) return why;
+	return expire_ttl(e, now, ttl);
+}
+
 int64_t bundle_lifetime(int prio)
 {
 	static const int64_t d = 86400;
@@ -764,6 +777,7 @@ std::string BundleRec::json() const
 	auto gx = h.extra.find("grp");
 	if (gx != h.extra.end()) j += ",\"grp\":" + gx->second;
 	j += ",\"signed\":" + std::string(bundle_is_signed(h) ? "true" : "false");
+	if (h.never()) j += ",\"never\":true";
 	if (!sig.empty()) j += ",\"sig\":" + q(sig) + ",\"sig_why\":" + q(sig_why);
 	if (!po.empty()) j += ",\"po\":" + q(po);
 	if (!mbox.empty()) {
@@ -859,6 +873,7 @@ void Bundles::load_config()
 	if (const jsonm::Value *x = v.get("po_smarthost"); x && x->kind == jsonm::Value::BOOL) po_smarthost = x->b;
 	if (const jsonm::Value *x = v.get("po_fallback"); x && x->kind == jsonm::Value::BOOL) po_fallback = x->b;
 	if (v.num("po_fallback_h", 0) > 0) po_fallback_s = v.num("po_fallback_h") * 3600;
+	if (const jsonm::Value *x = v.get("late_drop"); x && x->kind == jsonm::Value::BOOL) late_drop = x->b;
 	add_fixed();
 }
 
@@ -873,10 +888,10 @@ std::string Bundles::config_json() const
 	j += "],\"groups\":[";
 	f = true;
 	for (auto &l : groups) if (!fixed_groups.count(l)) { j += (f ? "" : ",") + q(l); f = false; }
-	char b[320];
+	char b[360];
 	std::snprintf(b, sizeof b, "],\"expected_s\":%.0f,\"resend_min_s\":%.0f,\"resend_max_s\":%.0f,\"internet_min_class\":%d,\"hop_limit\":%d,"
-	              "\"po_smarthost\":%s,\"po_fallback\":%s,\"po_fallback_h\":%g}", expected_s, resend_min_s, resend_max_s, internet_min_class, hop_limit,
-	              po_smarthost ? "true" : "false", po_fallback ? "true" : "false", po_fallback_s / 3600);
+	              "\"po_smarthost\":%s,\"po_fallback\":%s,\"po_fallback_h\":%g,\"late_drop\":%s}", expected_s, resend_min_s, resend_max_s, internet_min_class, hop_limit,
+	              po_smarthost ? "true" : "false", po_fallback ? "true" : "false", po_fallback_s / 3600, late_drop ? "true" : "false");
 	return j + b;
 }
 
@@ -1149,7 +1164,7 @@ double Bundles::rate_toward(const std::string &hop) const
 	return rate;
 }
 
-std::string Bundles::preview_json(const std::string &dst0, int64_t size, int prio, bool inet_ok) const
+std::string Bundles::preview_json(const std::string &dst0, int64_t size, int prio, bool inet_ok, int64_t ttl) const
 {
 	std::string err;
 	const std::string dst = bundle_norm_dest(dst0, err);
@@ -1179,11 +1194,18 @@ std::string Bundles::preview_json(const std::string &dst0, int64_t size, int pri
 	const double rate = rate_toward(hop);
 	const int64_t lim = chunk_limit(hop);
 	const int64_t chunks = size > lim ? (size + lim - 1) / lim : 1;
-	char b[256];
-	std::snprintf(b, sizeof b, ",\"eta\":%.0f,\"eta_s\":%.0f,\"rate\":%.1f,\"airtime_s\":%.1f,\"chunks\":%lld,\"size\":%lld,\"internet\":%s,\"expires_s\":%lld", c.eta,
+	// its lifetime (expiry.hpp): -1 never; and "would arrive too late" when the router expects it after that
+	const bool never = ttl == BUNDLE_TTL_NEVER;
+	const int64_t life = never ? -1 : ttl > 0 ? ttl : bundle_lifetime(prio);
+	std::string late;
+	if (!never && late_drop && !hop.empty() && c.eta > 0 && c.mbox.empty() && c.eta > t + double(life))
+		late = "would arrive too late: expected in about " + fmt_dur(c.eta - t) + ", and it expires in " + fmt_dur(double(life)) +
+		       ": it would be dropped at once, not sent (a later expiry, or never, lets it go)";
+	char b[320];
+	std::snprintf(b, sizeof b, ",\"eta\":%.0f,\"eta_s\":%.0f,\"rate\":%.1f,\"airtime_s\":%.1f,\"chunks\":%lld,\"size\":%lld,\"internet\":%s,\"expires_s\":%lld,\"never\":%s,\"expires\":%.0f", c.eta,
 	              c.eta > 0 ? std::max(0.0, c.eta - t) : -1.0, rate, rate > 0 ? double(size + 512) / rate : -1.0, (long long)chunks, (long long)size,
-	              c.internet ? "true" : "false", (long long)bundle_lifetime(prio));
-	return j + ",\"hop\":" + q(hop) + b + ",\"po\":" + q(c.po) + ",\"mbox\":" + q(c.mbox) + ",\"route\":" + strarr(c.route) + ",\"why\":" + q(hop.empty() && c.why.empty() ? "no route to " + dst + " yet" : c.why) + ",\"refused\":" + q(refuse(size, hop)) + "}";
+	              c.internet ? "true" : "false", (long long)life, never ? "true" : "false", never ? 0.0 : t + double(life));
+	return j + ",\"hop\":" + q(hop) + b + ",\"po\":" + q(c.po) + ",\"mbox\":" + q(c.mbox) + ",\"route\":" + strarr(c.route) + ",\"why\":" + q(hop.empty() && c.why.empty() ? "no route to " + dst + " yet" : c.why) + ",\"refused\":" + q(refuse(size, hop)) + ",\"late\":" + q(late) + "}";
 }
 
 std::string Bundles::cancel(const std::string &id)
@@ -1220,13 +1242,14 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 	if (!c.mbox.empty() && r.mbox.empty() && !po_enter(r, c.mbox)) return;
 	if (c.mbox.empty() && !r.mbox.empty()) { r.mbox.clear(); r.mbox_t = 0; dirty_ = true; }   // (the user named another office)
 	const std::string hop = c.hop;
+	if (!hop.empty() && hop != me && too_late(r, c)) return;   // (expected after it expires: dropped, the sender told)
 	if (hop.empty() || hop == me) {
 		if (r.status == "queued") unplace(r);   // (not handed yet: the route went away)
 		r.hop.clear();
 		r.route.clear();
 		r.eta = r.hop_eta = r.back_s = 0;
 		r.internet = false;
-		set_status(r, "held", "held: " + (c.why.empty() ? "no route to " + r.h.dest() + " yet" : c.why) + " (waits; expires " + fmt_utc(double(r.h.expires)) + ")");
+		set_status(r, "held", "held: " + (c.why.empty() ? "no route to " + r.h.dest() + " yet" : c.why) + " (waits; " + (r.h.never() ? std::string("it never expires: kept until delivered or cancelled") : "expires " + fmt_utc(double(r.h.expires))) + ")");
 		return;
 	}
 	Bundle b;
@@ -1261,6 +1284,30 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 	} else if (!c.why.empty()) how = "; " + c.why;
 	if (!c.po.empty() && how.find(c.po) == std::string::npos) how += " (through the post office " + c.po + ")";
 	set_status(r, "queued", "queued for " + hop + " (goes with the next sync with " + hop + ")" + how);
+}
+
+// The router expects it at the destination after it expires (docs/md/bundles.md "Expiry"): no airtime is spent on it.
+// At the source it ends as expired ("expired early, not sent: it would arrive too late ..."); passing through, it is
+// dropped here and the source gets a receipt with the status "late" and the same sentence. Not for "never", not with no
+// estimate (held: it waits), not at the destination's post office (its mailbox holds it), not with late_drop off.
+bool Bundles::too_late(BundleRec &r, const HopChoice &c)
+{
+	if (!late_drop || r.h.never() || !(c.eta > 0) || c.eta <= double(r.h.expires) || !c.mbox.empty()) return false;
+	if (r.role != "source" && r.role != "transit") return false;
+	const std::string why = "would arrive too late: expected at " + r.h.dest() + " about " + fmt_utc(c.eta) + " (in about " + fmt_dur(std::max(0.0, c.eta - now_)) +
+	                        "), after it expires at " + fmt_utc(double(r.h.expires));
+	drop_copies(r);
+	r.hop.clear();
+	r.route = c.route;
+	r.eta = c.eta;
+	if (r.role == "source") {
+		set_status(r, "expired", "expired early, not sent: it " + why + (r.original.empty() ? std::string() : " (the original is kept at " + r.original + ")"));
+	} else {
+		set_status(r, "expired", "dropped here, not forwarded: it " + why);
+		if (r.h.src != me && r.wants_receipt()) receipts_out_[r.h.src].push_back(Receipt{r.h.id, BUNDLE_LATE, "it " + why + " (dropped at " + me + ")", int64_t(now_)});
+		if (emit) emit("info", "{\"text\":" + q("bundle " + id8(r.h.id) + " (" + r.h.src + " to " + r.h.dest() + ") dropped here: it " + why) + "}");
+	}
+	return true;
 }
 
 // "<class>-<first 12 hex of the id>[-rN].sgb": short, because sync names every file in its manifest, its FILE frame
@@ -1351,7 +1398,8 @@ std::string Bundles::make(const std::string &dst, const std::string &type, const
 	b.h.type = type;
 	b.h.prio = prio;
 	b.h.created = int64_t(now_);
-	b.h.expires = b.h.created + (ttl > 0 ? ttl : bundle_lifetime(prio));   // (the sender may set it)
+	// (the sender may set it: seconds, or never: expiry.hpp)
+	b.h.expires = b.h.created + (ttl == BUNDLE_TTL_NEVER ? BUNDLE_NEVER_LIFE : ttl > 0 ? ttl : bundle_lifetime(prio));
 	b.h.hops = hops > 0 ? hops : hop_limit;
 	b.h.path = {me};
 	b.h.size = int64_t(payload.size());
@@ -1435,7 +1483,7 @@ void Bundles::expand_group(BundleRec &p)
 		if (p.h.inet_ok()) x["inet"] = "true";
 		std::string id;
 		const std::string err = make(m, p.h.type, p.h.name, b.payload, p.h.prio, p.h.key, p.origin, p.original, id, p.h.hops,
-		                             std::max<int64_t>(60, p.h.expires - int64_t(now_)), &x);
+		                             p.h.never() ? BUNDLE_TTL_NEVER : std::max<int64_t>(60, p.h.expires - int64_t(now_)), &x);
 		if (err.empty()) { p.members[m] = id; dirty_ = true; }
 		else if (emit) emit("info", "{\"text\":" + q("the copy of " + id8(p.h.id) + " for " + m + " (" + g + ") was not made: " + err) + "}");
 	}
@@ -1463,10 +1511,14 @@ void Bundles::group_status(BundleRec &p)
 		drop_copies(p);
 		return;
 	}
-	if (n == 0) { set_status(p, "held", "held: no member of " + g + " known yet (waits; members that appear before " + fmt_utc(double(p.h.expires)) + " get a copy)"); return; }
+	if (n == 0) {
+		set_status(p, "held", "held: no member of " + g + " known yet (waits; members that appear " +
+		                          (p.h.never() ? std::string("get a copy: it never expires") : "before " + fmt_utc(double(p.h.expires)) + " get a copy") + ")");
+		return;
+	}
 	set_status(p, "group", g + ": " + std::to_string(n) + " member(s): " + std::to_string(del) + " " + dw + ", " + std::to_string(n - del - fail - exp) + " on the way" +
 	                           (fail ? ", " + std::to_string(fail) + " failed" : "") + (exp ? ", " + std::to_string(exp) + " expired" : "") +
-	                           " (new members get a copy until " + fmt_utc(double(p.h.expires)) + ")");
+	                           (p.h.never() ? std::string(" (new members get a copy: it never expires)") : " (new members get a copy until " + fmt_utc(double(p.h.expires)) + ")"));
 }
 
 std::string Bundles::submit(const std::string &dst0, const std::string &type, const std::string &name, const std::string &payload, int prio,
@@ -1484,7 +1536,7 @@ std::string Bundles::submit(const std::string &dst0, const std::string &type, co
 	if (type == "file" && (name.empty() || !safe_relpath(name))) return "a file needs a plain relative name";
 	const std::string r = refuse(int64_t(payload.size()), next_hop(dst, {me}));
 	if (!r.empty()) return r;
-	if (ttl < 0 || (ttl > 0 && ttl < 60) || ttl > 365 * 86400) return "ttl: 60 s to a year (0: by class)";
+	if ((ttl < 0 && ttl != BUNDLE_TTL_NEVER) || (ttl > 0 && ttl < EXPIRE_MIN_S) || ttl > EXPIRE_MAX_S) return "ttl: 60 s to a year (0: by class; -1: never)";
 	const std::map<std::string, std::string> x = {{"inet", "true"}};
 	err = make(dst, type, type == "msg" ? "" : name, payload, prio, key, "api", "", id_out, 0, ttl, inet_ok ? &x : nullptr);
 	finish();
@@ -1590,8 +1642,8 @@ void Bundles::take(const std::string &peer, const std::string &file)
 			}
 			if (!store(b)) { set_status(x, "failed", "failed: cannot write the store (" + dir + "/store)"); return; }
 			x.stored = true;
-			set_status(x, "held", "held: waiting for " + b.h.src + "'s node key to check its signature (" + last_why_ + "); checked again every pass until " +
-			                          fmt_utc(double(b.h.expires)));
+			set_status(x, "held", "held: waiting for " + b.h.src + "'s node key to check its signature (" + last_why_ + "); checked again every pass" +
+			                          (b.h.never() ? std::string(" (it never expires)") : " until " + fmt_utc(double(b.h.expires))));
 			return;
 		}
 		// a group's copy: one delivery per group bundle (gid), however many copies arrive
@@ -1835,6 +1887,9 @@ void Bundles::on_receipt(const Bundle &b)
 		if (e.status == "delivered") {
 			set_status(r, "delivered", "delivered" + mark + " at " + at + " " + fmt_utc(double(e.t)) + (why.empty() ? "" : " (" + why + ")"));
 			r.done = e.t > 0 ? double(e.t) : now_;
+		} else if (e.status == BUNDLE_LATE) {   // dropped on the way: the router there expected it after its expiry
+			set_status(r, "expired", "expired early, not delivered: " + (why.empty() ? std::string("it would arrive too late") : why) + " (reported by " + at + mark + ")" +
+			                             (r.original.empty() ? std::string() : " (the original is kept at " + r.original + ")"));
 		} else {
 			set_status(r, "failed", "failed: " + (why.empty() ? std::string("not delivered") : why) + " (reported by " + at + mark + ")");
 		}
@@ -1987,11 +2042,31 @@ void Bundles::intake_to(const std::string &peer)
 					}
 					continue;
 				}
+				// its expiry (expiry.hpp): the folder's .signum-priority (expire=, renew=); a date already passed: not sent, said
+				const std::string rp = "to/" + D + "/" + rel;
+				ExpireSpec ex;
+				std::string rule;
+				int64_t ttl = 0;
+				if (ck.expiry(rp, ex, &rule)) {
+					const std::string ee = expire_ttl(ex, now_, ttl);
+					if (!ee.empty()) {
+						std::string cur;
+						const std::string txt = rel + " for " + dst + ": " + ee + " (" + rule + ": " + ex.text + ").\nThe file stays here (it is not synced as it is either).\n";
+						if (!slurp(sf, cur) || cur != txt) {
+							put_file(sf, txt);
+							if (emit) emit("info", "{\"text\":" + q(origin + ": " + ee) + "}");
+						}
+						continue;
+					}
+				}
+				// renew=N: every file the rule matches supersedes the one before (the next bulletin replaces the last)
+				const std::string rpat = ck.renew_pattern(rp);
+				const std::string key = rpat.empty() ? "to:" + peer + "/to/" + D + "/" + rel : "to:" + peer + "/renew:" + rpat;
 				std::string data;
 				if (!slurp(f, data)) continue;
 				const std::string original = layout::sent_dir(root) + "/" + (dst[0] == '@' ? "at-" + dst.substr(1) : dst) + "/" + stamp(now_) + "-" + base_name(rel);
 				std::string id;
-				const std::string e = make(dst, "file", rel, data, ck.klass("to/" + D + "/" + rel), "to:" + peer + "/to/" + D + "/" + rel, origin, original, id);
+				const std::string e = make(dst, "file", rel, data, ck.klass(rp), key, origin, original, id, 0, ttl);
 				if (!e.empty()) { put_file(sf, rel + " for " + dst + ": not sent: " + e + "\n"); continue; }
 				Folder::mkpath(original.substr(0, original.rfind('/')));
 				if (std::rename(f.c_str(), original.c_str()) != 0) ::unlink(f.c_str());   // (the store has its bytes in any case)
@@ -2030,6 +2105,7 @@ void Bundles::dest_folder(const std::string &peer, const std::string &rel, const
 	std::vector<std::string> dsts, bad;
 	std::string mode = "deliver", from;
 	int klass = -1;
+	ExpireSpec dex;   // expire = / renew = (expiry.hpp): the folder's, over any .signum-priority rule
 	size_t s = 0;
 	for (size_t i = 0; i <= text.size(); i++) {
 		if (i < text.size() && text[i] != '\n') continue;
@@ -2054,7 +2130,11 @@ void Bundles::dest_folder(const std::string &peer, const std::string &rel, const
 		} else if (k == "mode") mode = v;
 		else if (k == "from") from = up(v);
 		else if (k == "class") { std::string why; if (!Checks::parse_class(v, klass, why)) bad.push_back(why); }
-		else bad.push_back("unknown setting " + k);
+		else if (k == "expire" || k == "renew") {
+			std::string why;
+			if (k == "expire" && dex.kind != ExpireSpec::NONE) bad.push_back("expire is set twice: the first is used");
+			else if (!expire_setting(k, v, dex, why)) bad.push_back(why + ": not used");
+		} else bad.push_back("unknown setting " + k);
 	}
 	// It is a synced folder: the other station has this file too. Only one station acts on it: the one named in
 	// `from`; with none, the first one to see it claims it.
@@ -2099,6 +2179,14 @@ void Bundles::dest_folder(const std::string &peer, const std::string &rel, const
 			if (::stat(f.c_str(), &st) != 0 || double(st.st_mtime) > now_ - 3) continue;
 			const std::string h = file_hash(f);
 			if (h.empty()) continue;
+			// its expiry: the .signum-dest's own, else a .signum-priority rule; renew=N from a rule: its files supersede
+			// each other (from .signum-dest: each file its own newer version)
+			ExpireSpec ex = dex;
+			std::string rule = ".signum-dest";
+			if (!ex.set()) ck.expiry(frel, ex, &rule);
+			const std::string rpat = dex.set() ? std::string() : ck.renew_pattern(frel);
+			int64_t ttl = 0;
+			const std::string ee = ex.set() ? expire_ttl(ex, now_, ttl) : std::string();
 			std::string data;
 			bool read = false;
 			for (const std::string &dst : dsts) {
@@ -2108,11 +2196,13 @@ void Bundles::dest_folder(const std::string &peer, const std::string &rel, const
 				if (it != dest_done_.end() && it->second == h) continue;
 				const std::string why = refuse(int64_t(st.st_size), next_hop(dst, {me}));
 				if (!why.empty()) { problems += "  " + name + " for " + dst + ": " + why + "\n"; continue; }
+				if (!ee.empty()) { problems += "  " + name + " for " + dst + ": " + ee + " (" + rule + ": " + ex.text + ")\n"; continue; }
 				if (!read && !slurp(f, data)) break;
 				read = true;
 				std::string id;
 				const std::string base = rel.empty() ? peer : base_name(rel);
-				const std::string e = make(dst, "file", base + "/" + name, data, klass >= 0 ? klass : ck.klass(frel), "dest:" + where + "|" + name, peer + "/" + frel, "", id);
+				const std::string e = make(dst, "file", base + "/" + name, data, klass >= 0 ? klass : ck.klass(frel), "dest:" + where + "|" + (rpat.empty() ? name : "renew:" + rpat),
+				                           peer + "/" + frel, "", id, 0, ttl);
 				if (!e.empty()) { problems += "  " + name + " for " + dst + ": " + e + "\n"; continue; }
 				dest_done_[k] = h;
 				dirty_ = true;
@@ -2265,7 +2355,8 @@ void Bundles::write_status_files()
 			const std::string head = r->h.name + " for " + r->h.dest();
 			if (head != last) {
 				t += head + " (" + fmt_bytes(double(r->h.chunks > 1 ? r->h.whole_size : r->h.size)) + ", class " + std::to_string(r->h.prio) +
-				     (r->h.chunks > 1 ? ", " + std::to_string(r->h.chunks) + " chunks" : "") + ")\n";
+				     (r->h.chunks > 1 ? ", " + std::to_string(r->h.chunks) + " chunks" : "") +
+				     (r->h.never() ? std::string(", never expires") : ", expires " + fmt_utc(double(r->h.expires))) + ")\n";
 				last = head;
 			}
 			t += "  " + (r->h.chunks > 1 ? "chunk " + std::to_string(r->h.chunk + 1) + ": " : std::string()) + r->status + ": " + r->detail + "  [" + id8(r->h.id) + ", " + fmt_utc(r->updated) + "]\n";

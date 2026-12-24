@@ -113,7 +113,7 @@ public:
 
 	// Mail from this station: recipients are call signs or internet addresses; one bundle per call, one to @INTERNET
 	// for every internet address. ids: the bundles made. "" = sent on its way, else why not.
-	std::string mail_send(MailMsg m, int prio, std::vector<std::string> &ids);
+	std::string mail_send(MailMsg m, int prio, std::vector<std::string> &ids, int64_t ttl = 0);   // ttl: as Bundles::submit's
 
 	// What arrives (also for the tests)
 	std::string on_wx(const Bundle &b);

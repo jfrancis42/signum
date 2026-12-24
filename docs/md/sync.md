@@ -218,7 +218,7 @@ tells the other Signum why: the reasons ride in the sync's greeting, and the oth
 - **Folder policy** (under **Limits and folder policy**): `ask` (the default: hold and tell), `strict` (hold, no
   conversion offers), `auto` (make a 640 px radio copy of every held or waiting photo by itself, before the sync,
   reported in the list; the original stays held). A folder may also carry a `.signum-sync` file with `policy = strict`; the Sync tab's
-  choice wins over it.
+  choice wins over it. The same file may say `prune = 30d` ([Pruning old files](#pruning-old-files)).
 
 **The limits** (**Limits and folder policy** on the Sync tab; the WebSocket `sync_limits`): airtime per file
 (10 min), the hard cap (1 MB), the daily budget (120 min) and the assumed speed (100 bytes/s). They are kept per
@@ -273,6 +273,34 @@ A folder may carry a **`.signum-priority`** file: `class = 3` for the whole fold
 pattern (the same patterns as `.signumignore`; the last matching line wins), for example `reports/* = 3`,
 `*.zip = 5`. One file can be marked in the Sync tab (its row's class menu). A person may set 0, 3, 4 or 5.
 Only the order is applied today: a sync that has started is not interrupted by a more urgent file.
+
+The same lines say **when a file sent as a bundle expires** (a file dropped in `to/`, or in a `.signum-dest`
+folder): `expire=` (a duration, a UTC date/time, or `never`) and `renew=` (replaced every N), after the class or
+instead of it, `to/@ALL-CLUB/bulletin-* = 5 renew=7d`, `to/HQ-1/sitrep-* = 0 expire=6h`, `to/N0CCC/archive/* =
+expire=never`; a line `expire = 10d` (or `class = 4 expire=10d`) for the rest of the folder. A plain synced file never
+expires ([below](#pruning-old-files) for its counterpart). The values and what happens: [Bundles:
+Expiry](bundles.md#expiry).
+
+### Pruning old files
+
+A bundle expires; a plain shared folder keeps everything until someone deletes it. For a folder that only ever
+gains files (daily reports, weather charts, logs), **`prune = 30d`** in its `.signum-sync` (a duration: `12h`,
+`30d`, `8w`; at least 1 h; `never` or no line: no pruning) deletes every file in it **older than that**, by the time
+it was last changed:
+
+- at this station, every 10 minutes and before each sync with that peer; the other station has the same
+  `.signum-sync` (it is synced) and prunes its copy too, and the next sync carries each deletion the usual way, so
+  the file goes **at both ends** (an `hf-sync` station, which does not prune, loses it by that deletion). A file's
+  time travels with it, so both stations agree how old it is.
+- **never silently**: each deletion is a line in the folder's **`.signum-prune.signum-status`** (local, never synced;
+  the last 500 kept: when, what, its time) and an `info` event in the Sync tab's log.
+- never pruned: the folder's own files (any name or folder starting with `.`: `.signum/`, `.signum-sync`,
+  `.signum-priority`, `.signum-dest`, `.signumignore`), the outbox `to/` and every `.signum-dest` folder (their files
+  are bundles, with an [expiry](bundles.md#expiry) of their own), status files, ignored files, and
+  directories (an emptied one stays).
+
+A file copied in with an old time of its own (`cp -p`, an unpacked archive) is pruned at the next look: give it the
+present time (`touch`) to keep it.
 
 ## Beyond the stations you sync with: bundles
 

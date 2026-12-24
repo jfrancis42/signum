@@ -23,8 +23,8 @@ Two ways to hand it to Signum (--via):
                         Always the same file name, so a newer bulletin replaces an older one still on its way,
                         and every member's copy (SYNC_ROOT/inbox/files/SENDER/bulletin-NAME.txt) is the newest.
                         The priority comes from the folder's .signum-priority: this script adds the line
-                        `to/@LABEL/* = 5` (bulk) there if no line names that folder yet. The lifetime is the
-                        class's (30 days for bulk): a file dropped in the outbox cannot carry an expiry of its own.
+                        `to/@LABEL/* = 5 expire=1440m` (bulk, --expire hours) there if no line names that folder
+                        yet; after that every copy still on its way is deleted (docs/md/bundles.md "Expiry").
   api                   the bulletin goes as a message through the WebSocket API (bundle_send) with a lifetime
                         of --expire hours (default 24): after that every copy still on its way is deleted, and it
                         is never delivered late. Arrives in each member's Messages tab and inbox/messages/SENDER/.
@@ -108,8 +108,9 @@ def compose(a, title, body, now):
     return "\n".join(head) + "\n" + body.strip("\n") + "\n"
 
 
-def ensure_priority(peer_dir, label, klass):
-    """Make sure the outbox folder's files go at the class asked for: a .signum-priority line if none names it."""
+def ensure_priority(peer_dir, label, klass, expire_h):
+    """Make sure the outbox folder's files go at the class and with the lifetime asked for: a .signum-priority line
+    (`to/@LABEL/* = 5 expire=1440m`, docs/md/bundles.md "Expiry") if none names it. A line already there is left as it is."""
     pf = os.path.join(peer_dir, ".signum-priority")
     want = f"to/{label}/*"
     lines = open(pf, encoding="utf-8").read().splitlines() if os.path.exists(pf) else []
@@ -120,7 +121,8 @@ def ensure_priority(peer_dir, label, klass):
     with open(pf, "a", encoding="utf-8") as f:
         if lines and lines[-1].strip():
             f.write("\n")
-        f.write(f"# added by bulletin.py: bulletins for {label} go at class {klass} (5 = bulk)\n{want} = {klass}\n")
+        f.write(f"# added by bulletin.py: bulletins for {label} go at class {klass} (5 = bulk) and expire after {expire_h:g} h\n"
+                f"{want} = {klass} expire={max(1, round(expire_h * 60))}m\n")
     return True
 
 
@@ -128,8 +130,8 @@ def put_outbox(a, text):
     peer_dir = os.path.join(a.sync_root, a.peer)
     box = os.path.join(peer_dir, "to", a.to)
     os.makedirs(box, exist_ok=True)
-    if ensure_priority(peer_dir, a.to, a.klass):
-        log(f"added 'to/{a.to}/* = {a.klass}' to {os.path.join(peer_dir, '.signum-priority')}")
+    if ensure_priority(peer_dir, a.to, a.klass, a.expire):
+        log(f"added 'to/{a.to}/* = {a.klass} expire={max(1, round(a.expire * 60))}m' to {os.path.join(peer_dir, '.signum-priority')}")
     fn = f"bulletin-{a.name}.txt"
     tmp = os.path.join(box, "." + fn + ".tmp")          # a hidden name first: Signum skips dot files
     with open(tmp, "w", encoding="utf-8") as f:
@@ -307,7 +309,7 @@ def main():
     ap.add_argument("--at", default="13:00", help="UTC times of day to send, comma-separated (default 13:00, 06:00 in Colorado in winter)")
     ap.add_argument("--once", action="store_true", help="send one bulletin now and exit")
     ap.add_argument("--force", action="store_true", help="send even when the text is unchanged since the last bulletin")
-    ap.add_argument("--expire", type=float, default=24, help="hours a bulletin lives (--via api; default 24)")
+    ap.add_argument("--expire", type=float, default=24, help="hours a bulletin lives (default 24; --via outbox: in the .signum-priority line it adds)")
     ap.add_argument("--class", dest="klass", type=int, default=5, choices=(0, 3, 4, 5), help="the priority class (default 5, bulk)")
     ap.add_argument("--name", default="club", help="a short name: the file name bulletin-NAME.txt and the header (default club)")
     ap.add_argument("--sender", default="", help="the sender's name or call in the header (default: --via api the station's call, else none)")

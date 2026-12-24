@@ -92,6 +92,7 @@ struct BundleHeader {
 	std::string compute_id() const;
 	std::string file_name() const;        // "<class>-<id12>.sgb": sync sends by class, then smallest
 	std::string dest() const { return dst.empty() ? std::string() : dst[0]; }
+	bool never() const { return bundle_never(created, expires); }   // kept until delivered or cancelled (expiry.hpp)
 	bool inet_ok() const { auto it = extra.find("inet"); return it != extra.end() && it->second == "true"; }   // the sender allowed the internet
 };
 
@@ -145,6 +146,11 @@ std::vector<Bundle> bundle_split(const Bundle &whole, int64_t max_payload);
 // Put chunks back together (any order); checks the count, the pieces and the whole hash.
 bool bundle_join(std::vector<Bundle> parts, Bundle &whole, std::string &err);
 int64_t bundle_lifetime(int prio);    // default lifetime by class (seconds)
+// When it expires, for people: "2026-12-31 18:00Z", or "never" (expiry.hpp: kept until delivered or cancelled)
+std::string bundle_expiry_text(const BundleHeader &h);
+// An expiry as a person writes it (expiry.hpp: "23h", "2026-12-31T18:00Z", "never") into a ttl for submit (seconds,
+// BUNDLE_TTL_NEVER; "" = the class's lifetime: 0). "" = fine, else why not.
+std::string bundle_expire_ttl(const std::string &expire, double now, int64_t &ttl);
 // A destination as written by a person: CALL (upper case, A-Z 0-9 / -) or @label. "" = not valid (err says why).
 std::string bundle_norm_dest(const std::string &d, std::string &err);
 std::string json_value_text(const jsonm::Value &v);   // a parsed value back to JSON text
@@ -167,6 +173,10 @@ void bundle_set_po_flags(BundleHeader &h, int flags);   // 0 removes the key
 // COLLECTED, the user took it from one post office (to the user's other post office: its copy goes).
 inline const char *BUNDLE_HELD = "held";
 inline const char *BUNDLE_COLLECTED = "collected";
+// The receipt status a station sends when it dropped a bundle because the router expects it to arrive after it expires
+// ("would arrive too late", docs/md/bundles.md "Expiry"): the source marks it expired, with the reason (an older source
+// reads it as another status: failed, with the reason).
+inline const char *BUNDLE_LATE = "late";
 
 inline bool bundle_no_receipt(const std::string &type) { return type == "wx" || type == "upd" || type == "upp" || type == "upq"; }
 
@@ -276,6 +286,9 @@ public:
 	double resend_min_s = 600;            // with the router's estimate: the wait is twice its expected time, at least this
 	double resend_max_s = 7 * 86400;      // and at most this (doubled again at each resend of the same bundle, up to 16x)
 	int internet_min_class = 5;           // the classes the internet may carry (only where an RF path exists too)
+	// config.json "late_drop": a bundle the router expects to arrive after it expires is dropped at once, and its sender
+	// told "would arrive too late" (no airtime on it); false: it waits for a faster way until it expires
+	bool late_drop = true;
 	int hop_limit = 8;
 	// Post offices (config.json "po_smarthost", "po_fallback", "po_fallback_h"): send everything made here through
 	// this station's own post office; route directly when no word came from the post office in po_fallback_s
@@ -297,7 +310,7 @@ public:
 	// inet_ok: the sender allows the internet even with no RF path (API only; the user never picks a transport)
 	// software: the station's own services may use the classes people may not (1, 2, 6)
 	std::string submit(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
-	                   const std::string &key, std::string &id_out, int64_t ttl = 0, bool inet_ok = false, bool software = false);   // ttl: the lifetime in s (0: by class)
+	                   const std::string &key, std::string &id_out, int64_t ttl = 0, bool inet_ok = false, bool software = false);   // ttl: the lifetime in s (0: by class; BUNDLE_TTL_NEVER: never)
 
 	std::string list_json() const;        // {"bundles":[...],"routes":{...},"labels":[...],"me":..}
 	std::string config_json() const;
@@ -316,7 +329,9 @@ public:
 	// Before sending (the Messages tab, docs/md/gui.md): what a bundle of `size` bytes, class `prio`, for `dst` would
 	// do now: the next hop and the router's route and ETA (or why it would wait), the airtime toward the hop, the
 	// chunks, a refusal (the daily budget). JSON, nothing is made.
-	std::string preview_json(const std::string &dst, int64_t size, int prio, bool inet_ok = false) const;
+	// ttl as for submit: the preview says when it would expire, and "would arrive too late" when the router expects it
+	// after that
+	std::string preview_json(const std::string &dst, int64_t size, int prio, bool inet_ok = false, int64_t ttl = 0) const;
 	// The sender withdraws a bundle of its own still on its way (a group parent: every member's copy too): its queued
 	// copy and the store's are deleted, the status is failed ("cancelled by the sender"). A copy already handed on
 	// cannot be called back; the status says so. "" = done, else why not.
@@ -397,6 +412,7 @@ private:
 	bool store(const Bundle &b);
 	bool load_bundle(const std::string &id, Bundle &b) const;
 	void place(BundleRec &r, const std::vector<std::string> &exclude = {});
+	bool too_late(BundleRec &r, const HopChoice &c);   // expected after it expires: dropped, the sender told (true)
 	double resend_after(const BundleRec &r) const;   // how long without custody / a receipt before it goes again
 	void unplace(BundleRec &r);
 	void drop_copies(BundleRec &r);

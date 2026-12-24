@@ -221,8 +221,24 @@ struct LineMemory {
 };
 
 // Pins each line near the given frequencies over x[0..n) and subtracts it. Returns the number removed.
-inline int cancel_known_lines(float *x, long n, const std::vector<double> &freqs, double fs, double f_lo = 300.0, double f_hi = 2900.0)
+//
+// follow_gain (GQTOR_LC_GAIN, 2026-12-24): the lines' strength followed through the buffer. A line is steady on the
+// band, not in the audio: the radio's AGC turns its gain down when the peer's burst arrives, up again in the quiet
+// after it, and down at every static crash, with a recovery of 0.1-0.5 s, and every line goes up and down with it.
+// One amplitude a line over the whole buffer then fits none of it: behind the simulator's AGC the comb of the
+// urban presets stayed in (urban crashes at 15 dB PEP: 52 % of the text delivered without an AGC, 23 % behind a slow
+// one, 31 % behind a fast one; with the comb and carrier taken out of the preset the AGC cost nothing).
+// The gain is common to all lines, so it is read from all of them at once: with m(t) the sum of the lines as fitted
+// (one amplitude each), g = sum y m / sum m^2 over a stretch is the least-squares gain of that stretch. Stretches
+// are cut where the gain steps (the 50 ms before against the 50 ms after, 4 sigma) and are at most 0.2 s long;
+// within each the gain is a straight line in time. What is subtracted is then g(t) m(t) instead of m(t).
+// It is used only when it takes out clearly more than chance would (each fitted number must be worth `gate` times
+// the audio's own power in one sample); otherwise the audio is exactly as the plain canceller left it.
+// *followed (optional): set to the number of stretches when the gain was followed, else 0.
+inline int cancel_known_lines(float *x, long n, const std::vector<double> &freqs, double fs, double f_lo = 300.0, double f_hi = 2900.0,
+                              bool follow_gain = false, double gate = 4.0, int *followed = nullptr)
 {
+	if (followed) *followed = 0;
 	if (n < 4096 || freqs.empty()) return 0;
 	// Sum of x[i] e^{-j 2 pi f i / fs} over [s, s+len), phase referenced to i = 0.
 	auto proj = [&](long s, long len, double f) {
@@ -241,11 +257,13 @@ inline int cancel_known_lines(float *x, long n, const std::vector<double> &freqs
 	long live = 0; for (long i = 0; i < n; i++) live += x[i] != 0.0f;
 	if (live < 4096) return 0;
 	int removed = 0;
+	std::vector<float> orig, m;   // follow_gain: the audio as it came, and the sum of the lines taken out
+	if (follow_gain) { orig.assign(x, x + n); m.assign(static_cast<size_t>(n), 0.0f); }
 	for (double f : freqs) {
 		for (double secs : {0.2, 0.5, 2.0, 1e9}) {         // coarse to fine: unambiguous to fs / (2 L)
-			const long L = std::min(long(secs * fs), n / 2), m = n / 2;
+			const long L = std::min(long(secs * fs), n / 2), m2 = n / 2;
 			if (L < 256) break;
-			const auto z1 = proj(m - L, L, f), z2 = proj(m, L, f);
+			const auto z1 = proj(m2 - L, L, f), z2 = proj(m2, L, f);
 			f += std::arg(z2 * std::conj(z1)) * fs / (2.0 * M_PI * double(L));
 			if (L == n / 2) break;
 		}
@@ -254,12 +272,88 @@ inline int cancel_known_lines(float *x, long n, const std::vector<double> &freqs
 		const double w = 2.0 * M_PI * f / fs;
 		std::complex<double> ph = 1.0, rot = std::polar(1.0, w);
 		for (long i = 0; i < n; i++) {
-			if (x[i] != 0.0f) x[i] -= float((z * ph).real());
+			if (x[i] != 0.0f) { const float v = float((z * ph).real()); x[i] -= v; if (follow_gain) m[size_t(i)] += v; }
 			ph *= rot;
 			if ((i & 4095) == 4095) ph /= std::abs(ph);
 		}
 		removed++;
 	}
+	if (!follow_gain || removed == 0) return removed;
+	// --- the lines' common gain through the buffer
+	const long H = 48, nj = n / H;                          // 5 ms
+	if (nj < 40) return removed;
+	// the audio's own power (median based: static does not count), and static left out of the sums
+	double sig2;
+	{
+		std::vector<float> q; q.reserve(static_cast<size_t>(live));
+		for (long i = 0; i < n; i++) if (orig[size_t(i)] != 0.0f) q.push_back(orig[size_t(i)] * orig[size_t(i)]);
+		std::nth_element(q.begin(), q.begin() + long(q.size() / 2), q.end());
+		sig2 = double(q[q.size() / 2]) / 0.4549;
+	}
+	const double lim2 = 36.0 * sig2;                        // 6 sigma
+	std::vector<double> c(static_cast<size_t>(nj), 0.0), e(static_cast<size_t>(nj), 0.0);
+	for (long j = 0; j < nj; j++) {
+		double cj = 0, ej = 0;
+		for (long i = j * H; i < (j + 1) * H; i++) {
+			const double y = orig[size_t(i)], mm = m[size_t(i)];
+			if (y == 0.0 || y * y > lim2) continue;
+			cj += y * mm; ej += mm * mm;
+		}
+		c[size_t(j)] = cj; e[size_t(j)] = ej;
+	}
+	std::vector<double> C(static_cast<size_t>(nj + 1), 0.0), E(static_cast<size_t>(nj + 1), 0.0);
+	for (long j = 0; j < nj; j++) { C[size_t(j + 1)] = C[size_t(j)] + c[size_t(j)]; E[size_t(j + 1)] = E[size_t(j)] + e[size_t(j)]; }
+	if (E[size_t(nj)] <= 0) return removed;
+	// where the gain steps: the 50 ms before a hop against the 50 ms after it, in sigmas of that difference
+	const long Wn = 10;
+	std::vector<double> t(static_cast<size_t>(nj), 0.0);
+	for (long j = Wn; j + Wn <= nj; j++) {
+		const double el = E[size_t(j)] - E[size_t(j - Wn)], er = E[size_t(j + Wn)] - E[size_t(j)];
+		if (el <= 0 || er <= 0) continue;
+		const double gl = (C[size_t(j)] - C[size_t(j - Wn)]) / el, gr = (C[size_t(j + Wn)] - C[size_t(j)]) / er;
+		t[size_t(j)] = std::fabs(gr - gl) / std::sqrt(sig2 * (1.0 / el + 1.0 / er));
+	}
+	std::vector<long> cut{0};
+	for (long j = Wn; j + Wn <= nj; j++) {
+		if (t[size_t(j)] < 4.0) continue;
+		bool mx = true;
+		for (long k = std::max(Wn, j - Wn / 2); k <= std::min(nj - Wn, j + Wn / 2); k++) if (t[size_t(k)] > t[size_t(j)] || (t[size_t(k)] == t[size_t(j)] && k < j)) mx = false;
+		if (mx) cut.push_back(j);
+	}
+	cut.push_back(nj);
+	// the stretches: between the steps, at most 0.2 s each; a straight line in time on each (weighted least squares)
+	struct Piece { long j0, j1; double a, b; };             // g = a + b (j + 0.5 - jm), jm the middle
+	std::vector<Piece> pc;
+	const long maxlen = 40;
+	for (size_t k = 0; k + 1 < cut.size(); k++) {
+		const long len = cut[k + 1] - cut[k], parts = std::max(1L, (len + maxlen - 1) / maxlen);
+		for (long q = 0; q < parts; q++) pc.push_back({cut[k] + len * q / parts, cut[k] + len * (q + 1) / parts, 1.0, 0.0});
+	}
+	double gainE = 0; int K = 0;
+	for (Piece &P : pc) {
+		const double jm = 0.5 * double(P.j0 + P.j1);
+		double s0 = 0, s1 = 0, s2 = 0, r0 = 0, r1 = 0;
+		for (long j = P.j0; j < P.j1; j++) { const double d = double(j) + 0.5 - jm; s0 += e[size_t(j)]; s1 += e[size_t(j)] * d; s2 += e[size_t(j)] * d * d; r0 += c[size_t(j)]; r1 += c[size_t(j)] * d; }
+		if (s0 <= 0) continue;
+		const double det = s0 * s2 - s1 * s1;
+		if (P.j1 - P.j0 >= 6 && det > 1e-9 * s0 * s2) { P.a = (r0 * s2 - r1 * s1) / det; P.b = (s0 * r1 - s1 * r0) / det; K += 2; }
+		else { P.a = r0 / s0; P.b = 0; K += 1; }
+		for (long j = P.j0; j < P.j1; j++) {              // what following the gain takes out beyond the plain fit
+			const double g = std::max(0.0, std::min(30.0, P.a + P.b * (double(j) + 0.5 - jm)));
+			gainE += 2.0 * c[size_t(j)] * (g - 1.0) - e[size_t(j)] * (g * g - 1.0);
+		}
+	}
+	if (K == 0 || !(gainE > gate * double(K) * sig2)) return removed;
+	for (const Piece &P : pc) {
+		const double jm = 0.5 * double(P.j0 + P.j1);
+		const long i1 = P.j1 == nj ? n : P.j1 * H;
+		for (long i = P.j0 * H; i < i1; i++) {
+			if (orig[size_t(i)] == 0.0f) continue;
+			const double g = std::max(0.0, std::min(30.0, P.a + P.b * ((double(i) + 0.5) / double(H) - jm)));
+			x[i] = float(double(orig[size_t(i)]) - g * double(m[size_t(i)]));
+		}
+	}
+	if (followed) *followed = int(pc.size());
 	return removed;
 }
 

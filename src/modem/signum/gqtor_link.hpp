@@ -1567,29 +1567,32 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				// not count) of the stretch against the contrast of the burst's first 1024 samples is the same test as
 				// the power one where there is no AGC, and still works behind one. A stretch passes either test.
 				static const int lc_qshape = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE"); return e ? std::atoi(e) : 0; }();
-				auto contrast = [&](long a, long b) {        // <= 0: cannot tell
+				static const double lc_qmin = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_QSHAPE_MIN"); return e ? std::atof(e) : 2.5; }();
+				auto contrast = [&](long a, long b) {        // <= 0: cannot tell. Up to 4 spectra of 1024 samples, back from b
 					a = std::max(0L, a); b = std::min(b, long(raw0.size()));
-					if (b - a > 1024) a = b - 1024;
 					if (b - a < 480) return 0.0;
-					const std::vector<double> L = linedetail::log_psd(raw0.data() + a, b - a, 1024);
 					const double bin = 9600.0 / 1024.0;
 					std::vector<double> in, gd;
-					for (int i = 0; i < int(L.size()); i++) {
-						const double f = double(i) * bin;
-						if (f >= 520.0 && f <= 2580.0) in.push_back(L[size_t(i)]);
-						else if ((f >= 330.0 && f <= 440.0) || (f >= 2680.0 && f <= 2880.0)) gd.push_back(L[size_t(i)]);
+					for (int w = 0; w < 4 && b - a >= (w ? 1024 : 480); w++, b -= 1024) {
+						const long a1 = std::max(a, b - 1024);
+						const std::vector<double> L = linedetail::log_psd(raw0.data() + a1, b - a1, 1024);
+						for (int i = 0; i < int(L.size()); i++) {
+							const double f = double(i) * bin;
+							if (f >= 520.0 && f <= 2580.0) in.push_back(L[size_t(i)]);
+							else if ((f >= 330.0 && f <= 440.0) || (f >= 2680.0 && f <= 2880.0)) gd.push_back(L[size_t(i)]);
+						}
 					}
 					if (in.size() < 16 || gd.size() < 16) return 0.0;
 					std::nth_element(in.begin(), in.begin() + long(in.size() / 2), in.end());
 					std::nth_element(gd.begin(), gd.begin() + long(gd.size() / 2), gd.end());
 					return std::exp(in[in.size() / 2] - gd[gd.size() / 2]);
 				};
-				const double cb = lc_qshape ? contrast(s0, std::min(s1, s0 + 1024)) : 0.0;
+				const double cb = lc_qshape ? contrast(s0, std::min(s1, s0 + 4096)) : 0.0;
 				auto quiet = [&](long a, long b) {           // band audio, not the burst and not our muted receiver
 					if (b - a < 480) return false;
 					const double p = pwr(a, b);
 					if (p < 0.4 * sp && p > 1e-5 * sp) return true;
-					if (!lc_qshape || cb < 4.0 || !(p > 1e-5 * sp)) return false;
+					if (!lc_qshape || cb < lc_qmin || !(p > 1e-5 * sp)) return false;
 					const double cq = contrast(a, b);
 					if (SIGNUM_KNOB("GQTOR_LCDBG")) std::fprintf(stderr, "[lcdbg] shape: burst %.1f stretch %.1f\n", cb, cq);
 					return cq > 0.0 && cq < 0.4 * cb;
@@ -1600,7 +1603,13 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 				if (SIGNUM_KNOB("GQTOR_LCDBG")) std::fprintf(stderr, "[lcdbg] n %ld chirp %.2f at %ld, memory %d segs, %zu lines\n", n0, b0, o0, M.segs, M.lines(9600.0).size());
 			}
 			const std::vector<double> fl = M.lines(9600.0);
-			if (!fl.empty()) r.lines = cancel_known_lines(raw0.data(), n0, fl, 9600.0);
+			// GQTOR_LC_GAIN (2026-12-24): the lines' strength followed through the buffer (the radio's AGC moves it at
+			// every burst edge and static crash); see cancel_known_lines. 0 = one amplitude a line, as before.
+			static const int lc_gain = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_GAIN"); return e ? std::atoi(e) : 0; }();
+			static const double lc_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_LC_GAIN_GATE"); return e ? std::atof(e) : 4.0; }();
+			int followed = 0;
+			if (!fl.empty()) r.lines = cancel_known_lines(raw0.data(), n0, fl, 9600.0, 300.0, 2900.0, lc_gain != 0, lc_gate, &followed);
+			if (SIGNUM_KNOB("GQTOR_LCDBG")) std::fprintf(stderr, "[lcdbg] %d lines out, gain followed in %d stretches\n", r.lines, followed);
 		}
 	}
 	const std::vector<float> pre_cfo = om && om->known() ? raw0 : std::vector<float>();

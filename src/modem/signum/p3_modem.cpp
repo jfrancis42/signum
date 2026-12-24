@@ -471,7 +471,7 @@ RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vecto
 	// are more looks at the two phasors of the step into p, weighted g^distance (P3_VFB_G, 0.2: small, because about
 	// one word in nine of a failed packet's guess is wrong). The carrier map and the header's parity are known here,
 	// so each round costs one Viterbi decode and one frame check. Receive side only.
-	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 0; }();
+	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 2; }();
 	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.2; }();
 	if (!out.ok && vfb > 0) {
 		constexpr int P0 = kHdrPulses, NP = kDataPulses;

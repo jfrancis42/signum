@@ -932,6 +932,12 @@ int P2Station::gqtor_ctrl_pick()
 	gqtor_ctrl_model(ids, p, score);
 	gqtor_ctrl_probe_ = 0; gqtor_ctrl_wcap_ = 0;
 	if (ids.empty()) return gqtor_mode_;
+	// GQTOR_CTRL_PIN=<mode id> (test only, 2026-12-24): every data burst at this rung, whatever the model says: the
+	// fixed-rung goodput the controller is measured against (wip/snr-results/fable-bugs-ctrl-2026-12-24.md).
+	{
+		static const int pin = [] { const char *e = SIGNUM_KNOB("GQTOR_CTRL_PIN"); return e ? std::atoi(e) : 0; }();
+		if (pin > 0 && std::find(ids.begin(), ids.end(), pin) != ids.end()) return pin;
+	}
 	size_t best = 0, cur = ids.size();
 	for (size_t i = 0; i < ids.size(); i++) { if (score[i] > score[best]) best = i; if (ids[i] == gqtor_mode_) cur = i; }
 	// GQTOR_CTRL_PRIOR bit 1: when the model expects almost nothing anywhere (p under 0.05 at the best-scoring rung),
@@ -1257,7 +1263,17 @@ void P2Station::gqtor_arq_tx(int64_t at)
 		}
 	} else if (gqtor_sent_len_.empty() && gqtor_short_ack_ && gqtor_auto() && gqtor_peer_estab_
 	    && gqtor_fr_.frame_body(signum::gqtor::kAckId) < gqtor_fr_.frame_body(gqtor_mode_)) {
-		txid = signum::gqtor::kAckId; tk = gqtor_fr_.info_bits(txid); tnb = tk / 8;
+		// GQTOR_SACK_FULL (2026-12-24; 0 = off): not the short ACK when we hold frames past a gap. The short ACK's 12
+		// bytes have no room for the held-range report (selective repeat), and it goes out whenever it is shorter than
+		// a frame at OUR OWN rung. It was meant for the slow rungs' few-block bursts, but a frame of the 4-codeword
+		// rungs (SL12, SL13, SL14: 0.6 s against 0.51) is longer too, and a station receiving a one-way transfer on a
+		// clean channel sits at such a rung: every reply was a short ACK, no held range was ever reported, and one
+		// lost block threw away every block after it in the burst (clean 32 dB, SL14: 14 of 15 blocks decoded, 4
+		// counted, 11 sent again). With something to report the reply is the full frame, 0.09 s longer.
+		static const bool sack_full = [] { const char *e = SIGNUM_KNOB("GQTOR_SACK_FULL"); return !e || std::atoi(e) != 0; }();
+		uint32_t hs = 0, he = 0;
+		if (sack_full) gq_sack(hs, he);
+		if (hs == he) { txid = signum::gqtor::kAckId; tk = gqtor_fr_.info_bits(txid); tnb = tk / 8; }
 	}
 	std::vector<std::vector<uint8_t>> infos;
 	infos.reserve(size_t(nf));

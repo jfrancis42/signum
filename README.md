@@ -59,6 +59,10 @@ Receiver work since 3.0.0-pre1 (simulator figures, paired links; on-air figures 
   transmitter could give (up to 3 dB in an unlucky burst); fixed, +11 % over 85 paired simulated links, +21 to
   43 % on clean 23-29 dB channels. A link-up collision after a direct call and selective repeat that was silently
   off on one-way transfers are fixed too: +12.5 % over 73 paired links.
+- **GQTor under static behind a radio's AGC.** The powerline-comb canceller now learns and follows the comb
+  while an AGC moves the level, and the burst detector no longer mistakes AGC-pumped noise for a burst's end:
+  on urban static with crashes behind a slow AGC, simulated links nearly doubled (4,825 to 9,188 characters a
+  minute at 15 dB, 19 of 20 links better).
 - **GQTor on fading channels.** A channel estimate fitted to each block (+0.7 to 1.3 dB a block on fading,
   never worse), and memory ARQ that finally combines a resent block
   with its earlier copies (+2.7 to 4.2 dB on a resend). Simulated links: +3 to 6 % on everyday channels, up to

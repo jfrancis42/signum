@@ -192,6 +192,8 @@ replaces the other two, and the old package name `signum`):
 | `signum-all` | everything: the modems, chat, file sync and all the 3.0.0 network features (`--profile=all`; was `signum`) |
 | `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet and VARA, with no sound card, no PACTOR, no GQTor, no soundings or ALE (`--profile=comms`) |
 
+**Windows:** `signum-comms-VERSION-windows-x64.zip` is the `signum-comms` package for Windows 10 (1903) and later: **comms only, with no modems.** PACTOR-1/2/3 need audio and turnaround timing that ordinary Windows does not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever to exist; GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future. Built and smoke-tested in the release workflow on a Windows machine (it starts the program and syncs files between two copies); not yet tried by a person on a Windows desktop. Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`; file names Windows cannot hold are translated on the disk only ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)).
+
 Details, checksums and verifying a download: [Installing](docs/md/install.md).
 
 ### Building from source
@@ -753,6 +755,8 @@ emulator surfaced the protocol's unforgiving timing for P1/P2/P3. The
 simulator is its own open-source project, usable by any HF-DSP work.
 
 ## Other Operating Systems
+
+**Update (3.0.0-pre3): there is now a Windows build of `signum-comms`**, the network without the HF modems ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)). The modems are still Linux only, for the reasons below.
 
 I've been asked multiple times when this will be available for
 Windows. That's a fair question, and one I don't have an answer

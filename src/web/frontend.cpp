@@ -61,9 +61,11 @@ struct OpusTap {
 };
 }  // namespace signum
 #endif
+#ifndef SIGNUM_NO_RIG   // (the Windows build has no serial rig set-up: src/os_compat.hpp)
 #include "../radio/ic7300.hpp"
 #include "../radio/ic7300_power.hpp"
 #include "../radio/ptt.hpp"
+#endif
 
 #include <mutex>
 #include "knobs.hpp"
@@ -137,10 +139,9 @@ bool dir_has_index(const std::string &d)
 std::string find_gui()
 {
 	if (!opt.gui.empty()) return opt.gui;
-	char exe[PATH_MAX] = {0};
-	const ssize_t k = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
-	if (k > 0) {
-		std::string d(exe, size_t(k));
+	const std::string exe = os::exe_path();
+	if (!exe.empty()) {
+		std::string d(exe);
 		d = d.substr(0, d.rfind('/'));
 		for (const std::string &c : {d + "/../www", d + "/www", d + "/../share/signum/www"})
 			if (dir_has_index(c)) return c;
@@ -239,7 +240,9 @@ public:
 	double rig_watts = 0;                     // ic7300_power: the wanted P2/P3 peak
 	double rig_gain = 0;                      // and the TX gain it chose (rig_gain_set: to apply)
 	bool rig_gain_set = false;
+#ifndef SIGNUM_NO_RIG
 	radio::ic7300::power::Drive rig_drive;    // and the live drive (TX gain, PSKAmpl)
+#endif
 #ifndef SIGNUM_NO_NETWORK
 	signum::ChatIface chat_;                  // native keyboard-to-keyboard chat (the Chat tab), over the link
 	signum::SyncIface sync_;                  // Dropbox-like file sync (the Sync tab), over the link
@@ -690,6 +693,7 @@ private:
 		return j + "]";
 	}
 
+#ifndef SIGNUM_NO_RIG
 	// ---- the IC-7300 set-up -------------------------------------------------------------------------
 	void rig_post(const std::string &j) { std::lock_guard<std::mutex> g(rig_mu); rig_out.push_back(j); }
 	static std::string rig_plan_json(const radio::ic7300::Plan &p, const std::string &err, const std::vector<std::string> &users)
@@ -828,6 +832,10 @@ private:
 		}
 		return j + "]}";
 	}
+#else
+	// ---- no IC-7300 set-up in this build (the Windows package: no serial rig control) ----
+	void rig_pump() {}
+#endif
 
 	// ---- one message from a client ----
 	void detach_core(Client &c)
@@ -1360,6 +1368,9 @@ private:
 			ws.post("config", startup_msg());
 			return;
 		}
+#ifdef SIGNUM_NO_RIG
+		if (type.compare(0, 7, "ic7300_") == 0) { result("the IC-7300 set-up is not in this build (the Windows package has no serial rig control)", false); return; }
+#else
 		if (type.compare(0, 7, "ic7300_") == 0) {         // the IC-7300 set-up (src/radio/ic7300.hpp)
 			const bool understood = [&] { const jsonm::Value *u = v.get("understood"); return u && u->kind == jsonm::Value::BOOL && u->b; }();
 			const bool b0 = [&] { const jsonm::Value *u = v.get("allow_b0_exit"); return u && u->kind == jsonm::Value::BOOL && u->b; }();
@@ -1390,6 +1401,7 @@ private:
 			result(op == "detect" ? "looking for IC-7300s" : op + " started");
 			return;
 		}
+#endif
 		if (type == "waterfall") {
 			const jsonm::Value *on = v.get("on");
 			const bool want = !(on && on->kind == jsonm::Value::BOOL && !on->b);
@@ -1434,6 +1446,7 @@ private:
 	}
 };
 
+#ifndef SIGNUM_NO_RIG
 std::vector<std::string> Frontend::port_users(const std::string &dev)
 {
 	std::vector<std::string> v;
@@ -1458,6 +1471,7 @@ std::vector<std::string> Frontend::port_users(const std::string &dev)
 	}
 	return v;
 }
+#endif
 
 Frontend *g_fe = nullptr;
 
@@ -1529,7 +1543,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		std::string d;
 		arg_value(i, argc, argv, d);
 		if (d.empty()) { std::fprintf(stderr, "--state-dir needs a folder\n"); std::exit(2); }
-		if (d[0] != '/') { char cwd[4096]; if (::getcwd(cwd, sizeof cwd)) d = std::string(cwd) + "/" + d; }
+		if (!os::is_absolute(d)) { char cwd[4096]; if (::getcwd(cwd, sizeof cwd)) d = std::string(cwd) + "/" + d; }
 		while (d.size() > 1 && d.back() == '/') d.pop_back();
 		setenv("SIGNUM_STATE_DIR", d.c_str(), 1);
 		return true;

@@ -16,6 +16,8 @@ If you only want the modem, nothing changes: the **`signum-modem`** package (or 
 package) is the HF modems with no chat, sync or network ([Modem only](modem-only.md),
 [Installing](install.md#three-packages)).
 
+`signum-comms` also comes as a **Windows zip** (no modems; [Windows](install.md#windows-signum-comms-only)).
+
 ## What's new
 
 **Messages and mail** ([GUI: Messages tab](gui.md#messages-tab), [Bundles](bundles.md))

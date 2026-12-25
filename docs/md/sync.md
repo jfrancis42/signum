@@ -312,6 +312,35 @@ plain files (the rule `to/*`), status files `*.signum-status` stay at this stati
 rule source "bundles"), and the bundle files in `.signum/out/` go by the class in their names (`0-...` first),
 not all as class 1. Arrivals land in `inbox/<type>/<SOURCE>/` under the sync root, which is not a peer's folder ([Folder layout](#folder-layout)).
 
+## Windows file names
+
+The names in a sync are the same everywhere: a station sees a file by its real name, whatever system holds it. Windows
+cannot hold every name a Linux file system can, so **`signum-comms` for Windows translates names at the disk, and only
+there** ([Installing: Windows](install.md#windows-signum-comms-only)). Nothing about it is stored in the sync folder or
+sent to a peer; it is a rule applied when a file is written or the folder is read, and it is reversible:
+
+| Real name | On the Windows disk |
+|---|---|
+| a character from `<` `>` `:` `"` `/` `\` `|` `?` `*`, or a control character | `%XX`, its byte in hex: `a:b?.txt` is `a%3Ab%3F.txt` |
+| `%` | always `%25`: `100%.txt` is `100%25.txt`, so a real `a%3Ab.txt` can never be read as `a:b.txt` |
+| `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with any extension (`con.txt`) | the first letter as `%XX` (`%43ON.txt`) |
+| a name ending in a dot or a space | that last character as `%XX` |
+
+A name already on the Windows disk that is not what this rule would write (a Windows-made `100%.txt`) is taken as it
+stands. A name that looks like an escape of another (a Windows-made `a%3Ab.txt`) is read as the decoded name: the one
+case where the rule is not a perfect round trip, and a rare one.
+
+**Two names that differ only in case** (`Readme.txt` and `readme.TXT`) are one name to Windows. The first to arrive keeps
+its name; the second is kept as `Readme (2).txt` (then `(3)`...), and a small map from that disk name to the real name
+is kept in the **state** folder (`.hf-sync/winnames/` beside the sync folder; never synced, never in the settings), so
+peers still see `Readme.txt`. The map is keyed by the disk path, not by the content hash: a content hash stops
+matching as soon as the file is edited. **Every collision is reported**: a line in the sync log and an `info` event
+for the GUI's sync status, naming both names; nothing is ever dropped without saying so.
+
+**Long paths** (over 260 characters) work: the program uses the `\\?\` form of every path. **A file another program
+has open** cannot be replaced or deleted on Windows; the sync says so (`... is open in another program ...`),
+leaves it, tries again at the next sync, and the sync does not fail because of it.
+
 ## Interop with hf-sync
 
 The on-air protocol is `hf-sync`'s (same framing, three-way merge, delta, compression, resume and session),

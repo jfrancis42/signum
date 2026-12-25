@@ -5,13 +5,13 @@
 // $XDG_STATE_HOME/signum, else ~/.local/state/signum. Two Signums run by one account on one machine need two
 // folders: state_lock() takes the folder for this process and refuses a second one with the reason.
 #pragma once
+#include "os_compat.hpp"
 #include "knobs.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <string>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -48,18 +48,18 @@ inline bool state_lock(std::string &why)
 	const std::string f = dir + "/.lock";
 	const int fd = ::open(f.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	if (fd < 0) { why = f + ": " + std::strerror(errno); return true; }   // (a folder we cannot lock: carry on, as before)
-	if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+	if (!os::lock_exclusive(fd)) {
 		char b[32] = {0};
-		const ssize_t n = ::pread(fd, b, sizeof b - 1, 0);
+		const ssize_t n = os::pread(fd, b, sizeof b - 1, 0);
 		std::string pid = n > 0 ? std::string(b, size_t(n)) : "";
 		while (!pid.empty() && (pid.back() == '\n' || pid.back() == ' ')) pid.pop_back();
-		::close(fd);
+		os::close(fd);
 		why = "another Signum" + (pid.empty() ? std::string() : " (pid " + pid + ")") + " is using the state folder " + dir +
 		      ": give this one its own with --state-dir DIR (docs/md/options.md)";
 		state_shared_why() = why;
 		return false;
 	}
-	if (::ftruncate(fd, 0) == 0) { const std::string p = std::to_string(::getpid()) + "\n"; (void)!::pwrite(fd, p.data(), p.size(), 0); }
+	if (::ftruncate(fd, 0) == 0) { const std::string p = std::to_string(::getpid()) + "\n"; (void)!os::pwrite(fd, p.data(), p.size(), 0); }
 	return true;   // (fd stays open: the lock lasts as long as the process)
 }
 

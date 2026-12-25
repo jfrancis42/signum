@@ -8,10 +8,9 @@
 
 #include <dirent.h>
 #include <fcntl.h>
-#include <poll.h>
+#include "os_compat.hpp"
 #include <signal.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -54,7 +53,7 @@ bool put_file(const std::string &p, const std::string &d)
 	if (!f) return false;
 	const bool ok = std::fwrite(d.data(), 1, d.size(), f) == d.size();
 	if (std::fclose(f) != 0 || !ok) { ::unlink(t.c_str()); return false; }
-	return std::rename(t.c_str(), p.c_str()) == 0;
+	return os::rename(t.c_str(), p.c_str()) == 0;
 }
 
 std::vector<std::string> list_dir(const std::string &d)
@@ -102,46 +101,13 @@ std::string upd_dur(double s)
 	return b;
 }
 
-// fork and exec, no shell; stdout and stderr together; killed after timeout_s
+// the program run directly (no shell); stdout and stderr together; killed after timeout_s
 int run_child(const std::vector<std::string> &argv, std::string &out, double timeout_s)
 {
-	out.clear();
-	if (argv.empty()) return -1;
-	int pfd[2];
-	if (::pipe(pfd) != 0) return -1;
-	const pid_t pid = ::fork();
-	if (pid < 0) { ::close(pfd[0]); ::close(pfd[1]); return -1; }
-	if (pid == 0) {
-		::dup2(pfd[1], 1);
-		::dup2(pfd[1], 2);
-		::close(pfd[0]);
-		::close(pfd[1]);
-		const int nul = ::open("/dev/null", O_RDONLY);
-		if (nul >= 0) { ::dup2(nul, 0); ::close(nul); }
-		std::vector<char *> a;
-		for (const std::string &s : argv) a.push_back(const_cast<char *>(s.c_str()));
-		a.push_back(nullptr);
-		::execvp(a[0], a.data());
-		std::fprintf(stderr, "cannot run %s: %s\n", a[0], std::strerror(errno));
-		::_exit(127);
-	}
-	::close(pfd[1]);
-	const double t0 = double(::time(nullptr));
-	char b[4096];
-	for (;;) {
-		pollfd p{pfd[0], POLLIN, 0};
-		const int r = ::poll(&p, 1, 1000);
-		if (r > 0) {
-			const ssize_t n = ::read(pfd[0], b, sizeof b);
-			if (n <= 0) break;
-			if (out.size() < 65536) out.append(b, size_t(n));
-		}
-		if (double(::time(nullptr)) - t0 > timeout_s) { ::kill(pid, SIGKILL); out += "\n(killed after " + std::to_string(int(timeout_s)) + " s)"; break; }
-	}
-	::close(pfd[0]);
-	int st = 0;
-	while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-	return WIFEXITED(st) ? WEXITSTATUS(st) : -2;
+	std::string err;
+	const int rc = os::run_process(argv, out, err, timeout_s, true, 65536);
+	if (rc == -2) out += "\n(killed after " + std::to_string(int(timeout_s)) + " s)";
+	return rc;
 }
 
 }  // namespace
@@ -177,10 +143,9 @@ std::string Updates::default_arch()
 
 std::string Updates::default_format()
 {
-	char exe[4096] = {0};
-	const ssize_t k = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
+	const std::string exe = os::exe_path();
 	struct stat st{};
-	if (k > 0 && std::string(exe, size_t(k)) == "/usr/bin/signum" && ::stat("/var/lib/dpkg/info/signum.list", &st) == 0) return "deb";
+	if (!exe.empty() && exe == "/usr/bin/signum" && ::stat("/var/lib/dpkg/info/signum.list", &st) == 0) return "deb";
 	return "tar";
 }
 
@@ -608,8 +573,8 @@ std::string Updates::store_piece(const release::Piece &p, const std::string &ver
 	Folder::mkpath(art_dir(h));
 	const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT, 0644);
 	if (fd < 0) return "cannot write " + path;
-	const ssize_t w = ::pwrite(fd, p.data.data(), p.data.size(), off_t(p.start * x.a.leaf));
-	::close(fd);
+	const ssize_t w = os::pwrite(fd, p.data.data(), p.data.size(), int64_t(p.start * x.a.leaf));
+	os::close(fd);
 	if (w != ssize_t(p.data.size())) return "cannot write " + path;
 	if (x.ticket.empty()) { x.ticket = p.ticket; put_file(art_dir(h) + "/ticket.bin", p.ticket); }
 	const int64_t end = std::min<int64_t>(x.a.leaves(), p.start + (int64_t(1) << p.k));
@@ -712,10 +677,9 @@ std::string Updates::install()
 	if (argv.empty()) {
 		// the helper beside this program (<prefix>/bin/signum -> <prefix>/share/signum/), as the sudoers line names it
 		std::string helper = std::string(SIGNUM_DATADIR) + "/signum-update-install";
-		char exe[4096] = {0};
-		const ssize_t k = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
-		if (k > 0) {
-			std::string p(exe, size_t(k));
+		const std::string exe = os::exe_path();
+		if (!exe.empty()) {
+			std::string p(exe);
 			p = p.substr(0, p.rfind('/'));
 			p = p.substr(0, p.rfind('/')) + "/share/signum/signum-update-install";
 			struct stat st{};

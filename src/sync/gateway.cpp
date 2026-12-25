@@ -11,11 +11,9 @@
 
 #include <dirent.h>
 #include <fcntl.h>
-#include <poll.h>
+#include "os_compat.hpp"
 #include <signal.h>
-#include <spawn.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -63,13 +61,13 @@ bool put_file(const std::string &p, const std::string &d, mode_t mode = 0644)
 	if (fd < 0) return false;
 	size_t off = 0;
 	while (off < d.size()) {
-		const ssize_t w = ::write(fd, d.data() + off, d.size() - off);
-		if (w <= 0) { ::close(fd); ::unlink(t.c_str()); return false; }
+		const ssize_t w = os::write(fd, d.data() + off, d.size() - off);
+		if (w <= 0) { os::close(fd); ::unlink(t.c_str()); return false; }
 		off += size_t(w);
 	}
 	::fsync(fd);
-	::close(fd);
-	return std::rename(t.c_str(), p.c_str()) == 0;
+	os::close(fd);
+	return os::rename(t.c_str(), p.c_str()) == 0;
 }
 std::vector<std::string> files_in(const std::string &d)
 {
@@ -144,47 +142,9 @@ const double WX_STALE_S = 3 * 3600;   // SWPC data older than this is not publis
 int run_curl(const std::vector<std::string> &argv, const std::string &in, std::string &out, std::string &err, double timeout_s)
 {
 	(void)in;   // (no stdin: what curl needs goes in files, so a curl that exits early cannot raise SIGPIPE here)
-	out.clear();
-	err.clear();
-	int po[2], pe[2];
-	if (::pipe2(po, O_CLOEXEC) != 0) return -1;
-	if (::pipe2(pe, O_CLOEXEC) != 0) { ::close(po[0]); ::close(po[1]); return -1; }
-	posix_spawn_file_actions_t fa;
-	posix_spawn_file_actions_init(&fa);
-	posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-	posix_spawn_file_actions_adddup2(&fa, po[1], 1);
-	posix_spawn_file_actions_adddup2(&fa, pe[1], 2);
-	std::vector<char *> av;
-	for (const std::string &a : argv) av.push_back(const_cast<char *>(a.c_str()));
-	av.push_back(nullptr);
-	pid_t pid = -1;
-	const int rc = posix_spawnp(&pid, av[0], &fa, nullptr, av.data(), environ);
-	posix_spawn_file_actions_destroy(&fa);
-	::close(po[1]);
-	::close(pe[1]);
-	if (rc != 0) { ::close(po[0]); ::close(pe[0]); err = std::string("cannot run curl: ") + std::strerror(rc); return -1; }
-	const auto t0 = std::chrono::steady_clock::now();
-	bool killed = false;
-	pollfd fds[2] = {{po[0], POLLIN, 0}, {pe[0], POLLIN, 0}};
-	int open_ = 2;
-	while (open_ > 0) {
-		const double left = timeout_s - std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-		if (left <= 0) { ::kill(pid, SIGKILL); killed = true; break; }
-		const int n = ::poll(fds, 2, int(std::min(left, 1.0) * 1000) + 1);
-		if (n < 0 && errno != EINTR) break;
-		for (int k = 0; k < 2; k++) {
-			if (fds[k].fd < 0 || !(fds[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
-			char b[16384];
-			const ssize_t r = ::read(fds[k].fd, b, sizeof b);
-			if (r > 0) { (k ? err : out).append(b, size_t(r)); if (out.size() > (16u << 20)) { ::kill(pid, SIGKILL); killed = true; } }
-			else if (r == 0 || errno != EINTR) { ::close(fds[k].fd); fds[k].fd = -1; open_--; }
-		}
-	}
-	for (auto &f : fds) if (f.fd >= 0) ::close(f.fd);
-	int st = 0;
-	while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-	if (killed) { err += (err.empty() ? "" : "; ") + std::string("curl took longer than ") + std::to_string(int(timeout_s)) + " s: stopped"; return -2; }
-	return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	const int rc = os::run_process(argv, out, err, timeout_s);
+	if (rc == -2) err += (err.empty() ? "" : "; ") + std::string("curl took longer than ") + std::to_string(int(timeout_s)) + " s: stopped";
+	return rc;
 }
 
 // ---------------------------------------------------------------- the mail gateway's settings
@@ -769,11 +729,11 @@ void Gateway::poll_maildir()
 		if (why.empty()) {
 			Folder::mkpath(cd);
 			const std::string to = cd + "/" + (n.find(":2,") == std::string::npos ? n + ":2,S" : n);
-			if (std::rename(p.c_str(), to.c_str()) != 0) ::unlink(p.c_str());
+			if (os::rename(p.c_str(), to.c_str()) != 0) ::unlink(p.c_str());
 		} else {
 			const std::string rd = dir + "/mail/refused";
 			Folder::mkpath(rd);
-			std::rename(p.c_str(), (rd + "/" + n).c_str());
+			os::rename(p.c_str(), (rd + "/" + n).c_str());
 			put_file(rd + "/" + n + ".why", why + "\n");
 			ev("info", "{\"text\":" + q("inbound mail " + n + " not forwarded: " + why + " (kept in " + rd + ")") + "}");
 		}

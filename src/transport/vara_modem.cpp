@@ -5,11 +5,7 @@
 #include "vara_modem.hpp"
 
 #include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
+#include "os_compat.hpp"
 #include <unistd.h>
 
 #include <algorithm>
@@ -131,7 +127,7 @@ VaraModemAdapter::~VaraModemAdapter()
 {
 	if (cmd_.fd >= 0 && link_ && link_->st_ != State::STANDBY) {
 		const std::string c = "ABORT\r";
-		const ssize_t n = ::send(cmd_.fd, c.data(), c.size(), MSG_NOSIGNAL);
+		const ssize_t n = os::send(cmd_.fd, c.data(), c.size(), MSG_NOSIGNAL);
 		(void)n;
 	}
 	close_sockets();
@@ -220,15 +216,15 @@ static bool connect_one(const std::string &host, const std::string &port, int &f
 	if (signum::training::no_radio("a VARA modem (--vara-modem)")) { err = "training: no radio"; return false; }
 	addrinfo hints{}, *res = nullptr;
 	hints.ai_socktype = SOCK_STREAM;
-	if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) { err = "cannot look up " + host; return false; }
-	const int s = ::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
-	if (s < 0) { ::freeaddrinfo(res); err = "no socket"; return false; }
-	::fcntl(s, F_SETFL, ::fcntl(s, F_GETFL) | O_NONBLOCK);
+	if (os::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) { err = "cannot look up " + host; return false; }
+	const int s = os::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
+	if (s < 0) { os::freeaddrinfo(res); err = "no socket"; return false; }
+	os::fcntl(s, F_SETFL, os::fcntl(s, F_GETFL) | O_NONBLOCK);
 	const int one = 1;
-	::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-	const int r = ::connect(s, res->ai_addr, res->ai_addrlen);
-	::freeaddrinfo(res);
-	if (r != 0 && errno != EINPROGRESS) { err = host + ":" + port + ": " + std::strerror(errno); ::close(s); return false; }
+	os::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+	const int r = os::connect(s, res->ai_addr, res->ai_addrlen);
+	os::freeaddrinfo(res);
+	if (r != 0 && errno != EINPROGRESS) { err = host + ":" + port + ": " + std::strerror(errno); os::close(s); return false; }
 	fd = s;
 	connecting = true;
 	return true;
@@ -251,7 +247,7 @@ bool VaraModemAdapter::open_sockets(double now)
 void VaraModemAdapter::close_sockets()
 {
 	for (Sock *s : {&cmd_, &dat_}) {
-		if (s->fd >= 0) ::close(s->fd);
+		if (s->fd >= 0) os::close(s->fd);
 		s->fd = -1;
 		s->connecting = false;
 		s->out.clear();
@@ -288,7 +284,7 @@ void VaraModemAdapter::configure()
 bool VaraModemAdapter::flush(Sock &s)
 {
 	while (!s.out.empty()) {
-		const ssize_t n = ::send(s.fd, s.out.data(), s.out.size(), MSG_NOSIGNAL);
+		const ssize_t n = os::send(s.fd, s.out.data(), s.out.size(), MSG_NOSIGNAL);
 		if (n > 0) { s.out.erase(0, size_t(n)); continue; }
 		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
 		lost(std::string("connection: ") + std::strerror(errno));
@@ -304,10 +300,10 @@ void VaraModemAdapter::pump(double now)
 		for (Sock *s : {&cmd_, &dat_}) {
 			if (!s->connecting) continue;
 			pollfd p{s->fd, POLLOUT, 0};
-			if (::poll(&p, 1, 0) != 1) continue;
+			if (os::poll(&p, 1, 0) != 1) continue;
 			int e = 0;
 			socklen_t el = sizeof e;
-			if (::getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &e, &el) != 0 || e != 0) { lost("cannot connect to the " + kind() + " modem " + where() + ": " + std::strerror(e)); return; }
+			if (os::getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &e, &el) != 0 || e != 0) { lost("cannot connect to the " + kind() + " modem " + where() + ": " + std::strerror(e)); return; }
 			s->connecting = false;
 		}
 		if (cmd_.connecting || dat_.connecting) { if (now - t_conn_ > 10) lost("no answer from the " + kind() + " modem " + where()); return; }
@@ -321,7 +317,7 @@ void VaraModemAdapter::pump(double now)
 	}
 	char buf[16384];
 	for (int k = 0; k < 8; k++) {
-		const ssize_t n = ::recv(cmd_.fd, buf, sizeof buf, 0);
+		const ssize_t n = os::recv(cmd_.fd, buf, sizeof buf, 0);
 		if (n > 0) {
 			for (const std::string &l : split_.feed(buf, size_t(n))) {
 				on_event(VaraEvent::parse(l), now);
@@ -335,7 +331,7 @@ void VaraModemAdapter::pump(double now)
 		return;
 	}
 	for (int k = 0; k < 8; k++) {
-		const ssize_t n = ::recv(dat_.fd, buf, sizeof buf, 0);
+		const ssize_t n = os::recv(dat_.fd, buf, sizeof buf, 0);
 		if (n > 0) {
 			if (link_ && link_->st_ == State::CONNECTED) { link_->rx_.append(buf, size_t(n)); link_->nrx_ += n; }
 			else if (ending_until_ <= now) { early_.append(buf, size_t(n)); early_t_ = now; }   // (before CONNECTED: two sockets, no order between them)

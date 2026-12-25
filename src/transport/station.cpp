@@ -7,9 +7,7 @@
 #include "own_vara.hpp"
 #include "../sync/nodes.hpp"
 
-#include <arpa/inet.h>
-#include <ifaddrs.h>
-#include <netinet/in.h>
+#include "os_compat.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -264,21 +262,7 @@ void Station::pump(double)
 std::string Station::status_json() const { return hub.status_json(); }
 
 // The global IPv6 addresses (2000::/3) this machine has: what an internet listener on every address answers at.
-static std::vector<std::string> global_v6()
-{
-	std::vector<std::string> r;
-	ifaddrs *ifa = nullptr;
-	if (::getifaddrs(&ifa) != 0) return r;
-	for (ifaddrs *i = ifa; i; i = i->ifa_next) {
-		if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET6) continue;
-		const in6_addr &a = reinterpret_cast<sockaddr_in6 *>(i->ifa_addr)->sin6_addr;
-		if ((a.s6_addr[0] & 0xE0) != 0x20) continue;
-		char b[INET6_ADDRSTRLEN];
-		if (::inet_ntop(AF_INET6, &a, b, sizeof b) && std::find(r.begin(), r.end(), b) == r.end()) r.push_back(b);
-	}
-	::freeifaddrs(ifa);
-	return r;
-}
+static std::vector<std::string> global_v6() { return os::global_v6_addresses(); }
 
 void Station::refresh_reach(double now)
 {

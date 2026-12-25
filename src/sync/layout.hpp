@@ -26,6 +26,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "os_compat.hpp"
 #include "folder.hpp"
 
 #include <dirent.h>
@@ -188,7 +189,7 @@ inline std::string move_file(const std::string &from, const std::string &to_dir,
 		rel = ext ? name.substr(0, dot) + " (" + std::to_string(k) + ")" + name.substr(dot) : name + " (" + std::to_string(k) + ")";
 	}
 	if (detail::exists(to_dir + "/" + rel)) return "";
-	if (std::rename(from.c_str(), (to_dir + "/" + rel).c_str()) != 0) return "";
+	if (os::rename(from.c_str(), (to_dir + "/" + rel).c_str()) != 0) return "";
 	return rel;
 }
 

@@ -9,6 +9,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "os_compat.hpp"
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -182,9 +183,9 @@ private:
 		const int fd = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
 		if (fd < 0) return;
 		const std::string out = line + "\n";
-		if (::write(fd, out.data(), out.size()) < 0) { /* best effort */ }
+		if (os::write(fd, out.data(), out.size()) < 0) { /* best effort */ }
 		::fsync(fd);
-		::close(fd);
+		os::close(fd);
 	}
 };
 

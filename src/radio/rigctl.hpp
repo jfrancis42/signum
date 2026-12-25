@@ -24,16 +24,9 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
-#include <arpa/inet.h>
+#include "os_compat.hpp"
 #include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
 #include <signal.h>
-#include <sys/prctl.h>
-#include <sys/socket.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -365,7 +358,7 @@ private:
 	static std::string clean(std::string s) { for (auto &c : s) if (c == '"' || c == '\\' || uint8_t(c) < 32) c = ' '; return s; }
 	void kill_own()
 	{
-		if (own_pid_ > 0) { ::kill(own_pid_, SIGTERM); for (int i = 0; i < 20 && ::waitpid(own_pid_, nullptr, WNOHANG) == 0; i++) ::usleep(50000); ::kill(own_pid_, SIGKILL); for (int i = 0; i < 40 && ::waitpid(own_pid_, nullptr, WNOHANG) == 0; i++) ::usleep(50000); own_pid_ = 0; }   // (reaped: no zombie)
+		if (own_pid_ > 0) { os::stop_child(own_pid_); own_pid_ = 0; }
 	}
 	// The RF power last read is above the cap at hz: queue it down to the cap first (m_ held).
 	// Hamlib truncates a level to the radio's step, so the radio ends at or below the cap.
@@ -398,16 +391,8 @@ private:
 		if (!c.device.empty()) { a.push_back("-r"); a.push_back(c.device); }
 		if (c.baud > 0) { a.push_back("-s"); a.push_back(std::to_string(c.baud)); }
 		if (!c.conf.empty() && !c.device.empty()) a.push_back("--set-conf=" + c.conf);
-		const pid_t pid = ::fork();
-		if (pid < 0) return false;
-		if (pid == 0) {
-			::setpgid(0, 0);
-			::prctl(PR_SET_PDEATHSIG, SIGTERM);          // dies with us (a crashed station leaves no rigctld holding the port)
-			int dn = ::open("/dev/null", O_RDWR); if (dn >= 0) { ::dup2(dn, 0); ::dup2(dn, 1); ::dup2(dn, 2); }
-			std::vector<char *> av; for (auto &s : a) av.push_back(const_cast<char *>(s.c_str())); av.push_back(nullptr);
-			::execvp("rigctld", av.data());
-			::_exit(127);
-		}
+		const int pid = os::spawn_child(a);          // (dies with us: a crashed station leaves no rigctld holding the port)
+		if (pid <= 0) return false;
 		std::lock_guard<std::mutex> g(m_);
 		own_pid_ = pid; st_.own_pid = pid;
 		answered_ = std::chrono::steady_clock::now();
@@ -418,7 +403,7 @@ private:
 	{
 		lines.clear(); rprt = -99;
 		const std::string w = c + "\n";
-		if (::send(fd, w.data(), w.size(), MSG_NOSIGNAL) != ssize_t(w.size())) return false;
+		if (os::send(fd, w.data(), w.size(), MSG_NOSIGNAL) != ssize_t(w.size())) return false;
 		const auto t0 = std::chrono::steady_clock::now();
 		for (;;) {
 			size_t p;
@@ -431,9 +416,9 @@ private:
 			const int left = 3000 - int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
 			if (left <= 0) return false;
 			pollfd pf{fd, POLLIN, 0};
-			if (::poll(&pf, 1, left) != 1) return false;
+			if (os::poll(&pf, 1, left) != 1) return false;
 			char b[1024];
-			const ssize_t n = ::recv(fd, b, sizeof b, 0);
+			const ssize_t n = os::recv(fd, b, sizeof b, 0);
 			if (n <= 0) return false;
 			rbuf_.append(b, size_t(n));
 		}
@@ -534,7 +519,7 @@ private:
 		bool first = true;
 		while (true) {
 			{ std::lock_guard<std::mutex> g(m_); if (stop_) break; c = cfg_; }
-			if (c.control == "own" && own_pid_ > 0 && ::waitpid(own_pid_, nullptr, WNOHANG) == own_pid_) {
+			if (c.control == "own" && own_pid_ > 0 && os::child_exited(own_pid_)) {
 				std::lock_guard<std::mutex> g(m_); own_pid_ = 0; st_.own_pid = 0; st_.error = "own rigctld exited (model, device, baud?)"; ver_++;
 			}
 			if (fd < 0) {
@@ -643,7 +628,7 @@ private:
 				} else if (n.error.rfind("RF power ", 0) == 0) n.error.clear();
 			}
 			if (!ok) {
-				::close(fd); fd = -1;
+				os::close(fd); fd = -1;
 				{ std::lock_guard<std::mutex> g(m_); st_.connected = false; st_.error = "rigctld connection lost"; ver_++; }
 				hung_own(c);
 				continue;
@@ -663,7 +648,7 @@ private:
 				std::lock_guard<std::mutex> g(m_); if (stop_ || !q_.empty()) break;
 			}
 		}
-		if (fd >= 0) ::close(fd);
+		if (fd >= 0) os::close(fd);
 	}
 };
 

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
+#include "os_compat.hpp"
 #include "bundle.hpp"
 #include "sha256.hpp"
 #include "signing.hpp"
@@ -1562,7 +1563,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	if (!bundle_decode(bytes, b, err)) {
 		Folder::mkpath(dir + "/bad");
 		const std::string to = dir + "/bad/" + peer + "-" + base_name(file);
-		std::rename(file.c_str(), to.c_str());
+		os::rename(file.c_str(), to.c_str());
 		if (emit) emit("info", "{\"text\":" + q("a bundle from " + peer + " could not be read (" + err + "): moved to " + to) + "}");
 		return;
 	}
@@ -1571,7 +1572,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 		const std::string theirs = bundle_net(b.h);
 		Folder::mkpath(dir + "/bad");
 		const std::string to = dir + "/bad/" + peer + "-" + base_name(file);
-		std::rename(file.c_str(), to.c_str());
+		os::rename(file.c_str(), to.c_str());
 		const std::string why = net.empty() ? "it belongs to TRAINING network " + theirs + " and this is a real station"
 		                        : theirs.empty() ? "it is real traffic and this is TRAINING network " + net
 		                                         : "it belongs to training network " + theirs + ", not to this one (" + net + ")";
@@ -2029,7 +2030,7 @@ void Bundles::intake_to(const std::string &peer)
 				if (for_me(dst) && !is_group(dst)) {
 					const std::string to = layout::inbox_dir(root, "file", me) + "/" + rel;
 					Folder::mkpath(to.substr(0, to.rfind('/')));
-					if (!exists(to) && std::rename(f.c_str(), to.c_str()) == 0) put_file(sf, rel + ": " + dst + " is this station: moved to " + to + "\n");
+					if (!exists(to) && os::rename(f.c_str(), to.c_str()) == 0) put_file(sf, rel + ": " + dst + " is this station: moved to " + to + "\n");
 					continue;
 				}
 				const std::string why = refuse(int64_t(st.st_size), next_hop(dst, {me}));
@@ -2069,7 +2070,7 @@ void Bundles::intake_to(const std::string &peer)
 				const std::string e = make(dst, "file", rel, data, ck.klass(rp), key, origin, original, id, 0, ttl);
 				if (!e.empty()) { put_file(sf, rel + " for " + dst + ": not sent: " + e + "\n"); continue; }
 				Folder::mkpath(original.substr(0, original.rfind('/')));
-				if (std::rename(f.c_str(), original.c_str()) != 0) ::unlink(f.c_str());   // (the store has its bytes in any case)
+				if (os::rename(f.c_str(), original.c_str()) != 0) ::unlink(f.c_str());   // (the store has its bytes in any case)
 				status_files_.insert(origin + BUNDLE_STATUS_EXT);
 			}
 		}

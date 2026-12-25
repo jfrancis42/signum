@@ -14,6 +14,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
+#include "os_compat.hpp"
 #include "nodes.hpp"
 #include "checks.hpp"
 #include "folder.hpp"
@@ -111,16 +112,7 @@ bool reserved(const std::string &n) { return n == "INTERNET" || n == "SPACEWX" |
 std::string sig_b64(const ed25519::Sig &g) { return b64_encode(g.data(), g.size()); }
 bool random_seed(ed25519::Seed &s)
 {
-	const int fd = ::open("/dev/urandom", O_RDONLY);
-	if (fd < 0) return false;
-	size_t got = 0;
-	while (got < s.size()) {
-		const ssize_t n = ::read(fd, s.data() + got, s.size() - got);
-		if (n <= 0) { ::close(fd); return false; }
-		got += size_t(n);
-	}
-	::close(fd);
-	return true;
+	return os::random_bytes(s.data(), s.size());
 }
 std::string fmt_utc(double t)
 {
@@ -330,9 +322,9 @@ static bool write_secret(const std::string &path, const std::string &text)
 	const std::string tmp = path + ".tmp";
 	const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (fd < 0) return false;
-	const bool ok = ::write(fd, text.data(), text.size()) == ssize_t(text.size()) && ::fsync(fd) == 0;
-	::close(fd);
-	if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
+	const bool ok = os::write(fd, text.data(), text.size()) == ssize_t(text.size()) && ::fsync(fd) == 0;
+	os::close(fd);
+	if (!ok || os::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
 	return true;
 }
 
@@ -379,7 +371,7 @@ std::string Nodes::import_call_key(const std::string &text)
 std::string Nodes::forget_call_key()
 {
 	if (!have_ck_) return "this node has no call key";
-	std::rename(call_key_file.c_str(), (call_key_file + ".old").c_str());
+	os::rename(call_key_file.c_str(), (call_key_file + ".old").c_str());
 	have_ck_ = false;
 	ck_seed_.fill(0);
 	force_ = true;

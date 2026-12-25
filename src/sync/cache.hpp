@@ -12,7 +12,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
-#include <sys/ioctl.h>
+#include "os_compat.hpp"
 #ifdef __linux__
 #include <linux/fs.h>
 #endif
@@ -79,7 +79,7 @@ public:
 		std::fflush(f);
 		::fsync(::fileno(f));
 		std::fclose(f);
-		if (std::rename(tmp.c_str(), dst.c_str()) != 0) ::unlink(tmp.c_str());
+		if (os::rename(tmp.c_str(), dst.c_str()) != 0) ::unlink(tmp.c_str());
 		touch(h);
 	}
 
@@ -99,10 +99,10 @@ public:
 		if (in >= 0) {
 			const int out = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
 			bool ok = false;
-			if (out >= 0) { ok = ::ioctl(out, FICLONE, in) == 0; ::close(out); }
-			::close(in);
+			if (out >= 0) { ok = ::ioctl(out, FICLONE, in) == 0; os::close(out); }
+			os::close(in);
 			std::string back;
-			if (ok && read_file(tmp, back) && data_hash(back) == h && std::rename(tmp.c_str(), dst.c_str()) == 0) { touch(h); return; }
+			if (ok && read_file(tmp, back) && data_hash(back) == h && os::rename(tmp.c_str(), dst.c_str()) == 0) { touch(h); return; }
 			::unlink(tmp.c_str());
 		}
 #endif
@@ -127,7 +127,7 @@ public:
 		if (!f) return;
 		std::fwrite(j.data(), 1, j.size(), f);
 		std::fclose(f);
-		std::rename(tmp.c_str(), meta().c_str());
+		os::rename(tmp.c_str(), meta().c_str());
 		dirty_ = false;
 	}
 
@@ -181,7 +181,7 @@ private:
 
 	static bool read_file(const std::string &p, std::string &out)
 	{
-		FILE *f = std::fopen(p.c_str(), "rb");
+		FILE *f = os::fopen_utf8(p, "rb");
 		if (!f) return false;
 		out.clear();
 		char b[1 << 16];

@@ -7,14 +7,8 @@
 #include "knobs.hpp"
 #include "../sync/signing.hpp"
 
-#include <arpa/inet.h>
+#include "os_compat.hpp"
 #include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/ioctl.h>
-#include <sys/socket.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <linux/sockios.h>
@@ -360,15 +354,15 @@ struct ConnJob {
 void tune_socket(int fd)
 {
 	const int one = 1;
-	::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-	::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
+	os::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+	os::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
 #ifdef TCP_KEEPIDLE
 	const int idle = 30, intvl = 10, cnt = 6;   // a vanished peer is noticed within about 90 s
-	::setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
-	::setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
-	::setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
+	os::setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+	os::setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
+	os::setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
 #endif
-	::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+	os::fcntl(fd, F_SETFL, os::fcntl(fd, F_GETFL) | O_NONBLOCK);
 }
 
 static void connect_thread(std::shared_ptr<ConnJob> job, std::string host, std::string port)
@@ -378,27 +372,27 @@ static void connect_thread(std::shared_ptr<ConnJob> job, std::string host, std::
 	hints.ai_family = AF_UNSPEC;
 	int fd = -1;
 	std::string err;
-	const int g = ::getaddrinfo(host.c_str(), port.c_str(), &hints, &res);
+	const int g = os::getaddrinfo(host.c_str(), port.c_str(), &hints, &res);
 	if (g != 0) err = "cannot look up " + host + ": " + ::gai_strerror(g);
 	for (addrinfo *a = res; a && fd < 0; a = a->ai_next) {
-		int s = ::socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC, a->ai_protocol);
+		int s = os::socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC, a->ai_protocol);
 		if (s < 0) continue;
-		::fcntl(s, F_SETFL, ::fcntl(s, F_GETFL) | O_NONBLOCK);
-		int r = ::connect(s, a->ai_addr, a->ai_addrlen);
+		os::fcntl(s, F_SETFL, os::fcntl(s, F_GETFL) | O_NONBLOCK);
+		int r = os::connect(s, a->ai_addr, a->ai_addrlen);
 		if (r != 0 && errno == EINPROGRESS) {
 			pollfd p{s, POLLOUT, 0};
-			r = ::poll(&p, 1, 15000) == 1 ? 0 : -1;
+			r = os::poll(&p, 1, 15000) == 1 ? 0 : -1;
 			int e = 0;
 			socklen_t el = sizeof e;
-			if (r == 0 && (::getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el) != 0 || e != 0)) { r = -1; errno = e; }
+			if (r == 0 && (os::getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el) != 0 || e != 0)) { r = -1; errno = e; }
 			else if (r != 0) errno = ETIMEDOUT;
 		}
 		if (r == 0) fd = s;
-		else { err = "cannot connect to " + host + " port " + port + ": " + std::strerror(errno); ::close(s); }
+		else { err = "cannot connect to " + host + " port " + port + ": " + std::strerror(errno); os::close(s); }
 	}
-	if (res) ::freeaddrinfo(res);
+	if (res) os::freeaddrinfo(res);
 	std::lock_guard<std::mutex> lg(job->m);
-	if (job->abandoned) { if (fd >= 0) ::close(fd); return; }
+	if (job->abandoned) { if (fd >= 0) os::close(fd); return; }
 	job->fd = fd;
 	job->err = err;
 	job->done = true;
@@ -414,8 +408,8 @@ TcpLink::TcpLink(bool caller, SecureChannel::Mode mode, const std::string &mycal
 
 TcpLink::~TcpLink()
 {
-	if (job_) { std::lock_guard<std::mutex> g(job_->m); job_->abandoned = true; if (job_->done && job_->fd >= 0) ::close(job_->fd); job_->fd = -1; }
-	if (fd_ >= 0) ::close(fd_);
+	if (job_) { std::lock_guard<std::mutex> g(job_->m); job_->abandoned = true; if (job_->done && job_->fd >= 0) os::close(job_->fd); job_->fd = -1; }
+	if (fd_ >= 0) os::close(fd_);
 }
 
 void TcpLink::dial(const std::string &host, const std::string &port)
@@ -487,8 +481,8 @@ void TcpLink::end(const std::string &why)
 	if (!ch_.app.empty()) { nrx_ += int64_t(ch_.app.size()); rx_ += ch_.app; ch_.app.clear(); }   // what came with the end is delivered
 	if (fd_ >= 0) {
 		// an orderly end: our own end record (or a refusal) still waiting goes out first (best effort, never blocking)
-		if (!ch_.out.empty()) { const ssize_t n = ::send(fd_, ch_.out.data(), ch_.out.size(), MSG_NOSIGNAL); (void)n; ch_.out.clear(); }
-		::close(fd_);
+		if (!ch_.out.empty()) { const ssize_t n = os::send(fd_, ch_.out.data(), ch_.out.size(), MSG_NOSIGNAL); (void)n; ch_.out.clear(); }
+		os::close(fd_);
 		fd_ = -1;
 	}
 	const std::string who = !ch_.peer_call.empty() ? ch_.peer_call : !peer_.empty() ? peer_ : std::string("a station not yet identified");
@@ -505,7 +499,7 @@ void TcpLink::disconnect()
 void TcpLink::abort()
 {
 	if (st_ == State::STANDBY) return;
-	if (fd_ >= 0) { linger lg{1, 0}; ::setsockopt(fd_, SOL_SOCKET, SO_LINGER, &lg, sizeof lg); }   // a reset, at once
+	if (fd_ >= 0) { linger lg{1, 0}; os::setsockopt(fd_, SOL_SOCKET, SO_LINGER, &lg, sizeof lg); }   // a reset, at once
 	end("aborted");
 }
 
@@ -531,7 +525,7 @@ void TcpLink::pump(double now)
 	// read what is there
 	char buf[65536];
 	for (int k = 0; k < 8; k++) {
-		const ssize_t n = ::recv(fd_, buf, sizeof buf, 0);
+		const ssize_t n = os::recv(fd_, buf, sizeof buf, 0);
 		if (n > 0 && pre_) {
 			// the relay's control channel: our command once it is up, then the splice, and what follows is our own session
 			pre_->feed(buf, size_t(n));
@@ -569,7 +563,7 @@ void TcpLink::pump(double now)
 	for (std::string *o : {pre_ ? &pre_->out : nullptr, &ch_.out}) {
 		if (!o) continue;
 		while (!o->empty()) {
-			const ssize_t n = ::send(fd_, o->data(), o->size(), MSG_NOSIGNAL);
+			const ssize_t n = os::send(fd_, o->data(), o->size(), MSG_NOSIGNAL);
 			if (n > 0) { o->erase(0, size_t(n)); continue; }
 			if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
 			end(std::string("send failed: ") + std::strerror(errno));
@@ -584,7 +578,7 @@ void TcpLink::pump(double now)
 	}
 	if (ch_.st() == SecureChannel::FAILED && ch_.out.empty()) { end(ch_.why); return; }
 	if (ch_.peer_closed && !want_close_) { want_close_ = true; close_at_ = now; ch_.close(); }   // answer the far end's 'C' with ours
-	if (want_close_ && ch_.out.empty() && !shut_ && ch_.sent_close()) { ::shutdown(fd_, SHUT_WR); shut_ = true; }
+	if (want_close_ && ch_.out.empty() && !shut_ && ch_.sent_close()) { os::shutdown(fd_, SHUT_WR); shut_ = true; }
 	if (shut_ && ch_.peer_closed) { end(""); return; }
 	if (want_close_ && now - close_at_ > 60) { end("the far end did not confirm the end"); return; }
 	if (st_ == State::CALLING && now - t0_ > (ch_.pq ? 60 : 30) + (relay_.empty() ? 0 : 30)) end("the handshake did not complete");
@@ -593,7 +587,7 @@ void TcpLink::pump(double now)
 // ---- the adapter -----------------------------------------------------------------------------------------------
 TcpAdapter::~TcpAdapter()
 {
-	for (auto &l : listeners) if (l.fd >= 0) ::close(l.fd);
+	for (auto &l : listeners) if (l.fd >= 0) os::close(l.fd);
 }
 
 bool TcpAdapter::parse_listen(const std::string &spec, Listener &l, std::string &err)
@@ -630,21 +624,21 @@ std::string TcpAdapter::open_listeners()
 		hints.ai_socktype = SOCK_STREAM;
 		hints.ai_flags = AI_PASSIVE;
 		hints.ai_family = host.empty() ? AF_INET6 : AF_UNSPEC;
-		if (::getaddrinfo(host.empty() ? nullptr : host.c_str(), port.c_str(), &hints, &res) != 0 || !res) return "--tcp-listen " + l.spec + ": bad address";
-		const int fd = ::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
+		if (os::getaddrinfo(host.empty() ? nullptr : host.c_str(), port.c_str(), &hints, &res) != 0 || !res) return "--tcp-listen " + l.spec + ": bad address";
+		const int fd = os::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
 		const int one = 1, zero = 0;
 		if (fd >= 0) {
-			::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-			if (res->ai_family == AF_INET6 && host.empty()) ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);   // both v4 and v6
+			os::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+			if (res->ai_family == AF_INET6 && host.empty()) os::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);   // both v4 and v6
 		}
-		if (fd < 0 || ::bind(fd, res->ai_addr, res->ai_addrlen) != 0 || ::listen(fd, 8) != 0) {
+		if (fd < 0 || os::bind(fd, res->ai_addr, res->ai_addrlen) != 0 || os::listen(fd, 8) != 0) {
 			const std::string e = std::strerror(errno);
-			if (fd >= 0) ::close(fd);
-			::freeaddrinfo(res);
+			if (fd >= 0) os::close(fd);
+			os::freeaddrinfo(res);
 			return "--tcp-listen " + l.spec + ": " + e;
 		}
-		::freeaddrinfo(res);
-		::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+		os::freeaddrinfo(res);
+		os::fcntl(fd, F_SETFL, os::fcntl(fd, F_GETFL) | O_NONBLOCK);
 		l.fd = fd;
 		if (log) log("listening on " + l.spec + (l.mode == SecureChannel::INTERNET ? " (internet: encrypted)" : hfsync::signing::built() ? " (rf-ip: verify, data in clear)" : " (rf-ip: unsigned, data in clear)"));
 	}
@@ -714,7 +708,7 @@ void TcpAdapter::pump(double now)
 		for (int k = 0; k < 4; k++) {
 			sockaddr_storage sa{};
 			socklen_t sl = sizeof sa;
-			const int fd = ::accept4(L.fd, reinterpret_cast<sockaddr *>(&sa), &sl, SOCK_CLOEXEC);
+			const int fd = os::accept4(L.fd, reinterpret_cast<sockaddr *>(&sa), &sl, SOCK_CLOEXEC);
 			if (fd < 0) break;
 			char host[INET6_ADDRSTRLEN + 8] = "?", serv[16] = "";
 			::getnameinfo(reinterpret_cast<sockaddr *>(&sa), sl, host, sizeof host, serv, sizeof serv, NI_NUMERICHOST | NI_NUMERICSERV);
@@ -722,7 +716,7 @@ void TcpAdapter::pump(double now)
 			if (!listen_ || answering_.size() >= 8) {
 				refused_++;
 				last_refusal_ = from + ": " + (listen_ ? "too many connections being answered" : "not listening");
-				::close(fd);
+				os::close(fd);
 				continue;
 			}
 			auto l = std::make_shared<TcpLink>(false, L.mode, mycall ? mycall() : "", "", from, &trust, sign);

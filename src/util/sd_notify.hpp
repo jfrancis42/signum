@@ -8,8 +8,10 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
-#include <sys/socket.h>
+#include "os_compat.hpp"
+#ifndef _WIN32
 #include <sys/un.h>
+#endif
 #include <unistd.h>
 
 #include <cstddef>
@@ -22,20 +24,24 @@ namespace signum {
 // Send a state string ("READY=1", "WATCHDOG=1", "STOPPING=1", ...) to systemd. Safe to call from any thread.
 inline void sd_notify(const char *state)
 {
+#ifdef _WIN32
+	(void)state;                                         // (no systemd)
+#else
 	const char *path = SIGNUM_KNOB("NOTIFY_SOCKET");
 	if (!path || !*path) return;                         // not run under systemd Type=notify
-	const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	const int fd = os::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 	if (fd < 0) return;
 	sockaddr_un a{};
 	a.sun_family = AF_UNIX;
 	const size_t n = std::strlen(path);
-	if (n == 0 || n >= sizeof a.sun_path) { ::close(fd); return; }
+	if (n == 0 || n >= sizeof a.sun_path) { os::close(fd); return; }
 	std::memcpy(a.sun_path, path, n + 1);
 	socklen_t len;
 	if (a.sun_path[0] == '@') { a.sun_path[0] = '\0'; len = socklen_t(offsetof(sockaddr_un, sun_path) + n); }  // abstract socket
 	else len = socklen_t(offsetof(sockaddr_un, sun_path) + n + 1);
-	(void)!::sendto(fd, state, std::strlen(state), MSG_NOSIGNAL, reinterpret_cast<sockaddr *>(&a), len);
-	::close(fd);
+	(void)!os::sendto(fd, state, std::strlen(state), MSG_NOSIGNAL, reinterpret_cast<sockaddr *>(&a), len);
+	os::close(fd);
+#endif
 }
 
 }  // namespace signum

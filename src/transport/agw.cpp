@@ -5,11 +5,7 @@
 #include "agw.hpp"
 
 #include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
+#include "os_compat.hpp"
 #include <unistd.h>
 
 #include <cerrno>
@@ -89,8 +85,8 @@ AgwAdapter::~AgwAdapter()
 	if (fd_ >= 0) {
 		// end our links on the air (Dire Wolf forgets a vanished client's links without a word to the far station)
 		for (auto &kv : links_) if (kv.second->st_ != State::STANDBY) send_msg('d', kv.first, "");
-		if (!out_.empty()) { const ssize_t n = ::send(fd_, out_.data(), out_.size(), MSG_NOSIGNAL); (void)n; }
-		::close(fd_);
+		if (!out_.empty()) { const ssize_t n = os::send(fd_, out_.data(), out_.size(), MSG_NOSIGNAL); (void)n; }
+		os::close(fd_);
 	}
 }
 
@@ -160,15 +156,15 @@ void AgwAdapter::open_socket(double now)
 	if (signum::training::no_radio("Dire Wolf (--agw)")) { err_ = "training: no radio"; return; }
 	addrinfo hints{}, *res = nullptr;
 	hints.ai_socktype = SOCK_STREAM;
-	if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) { err_ = "cannot look up " + host; return; }
-	const int fd = ::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
-	if (fd < 0) { ::freeaddrinfo(res); return; }
-	::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+	if (os::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) { err_ = "cannot look up " + host; return; }
+	const int fd = os::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
+	if (fd < 0) { os::freeaddrinfo(res); return; }
+	os::fcntl(fd, F_SETFL, os::fcntl(fd, F_GETFL) | O_NONBLOCK);
 	const int one = 1;
-	::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-	const int r = ::connect(fd, res->ai_addr, res->ai_addrlen);
-	::freeaddrinfo(res);
-	if (r != 0 && errno != EINPROGRESS) { err_ = std::string("cannot connect to Dire Wolf's AGW port ") + where() + ": " + std::strerror(errno); ::close(fd); return; }
+	os::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+	const int r = os::connect(fd, res->ai_addr, res->ai_addrlen);
+	os::freeaddrinfo(res);
+	if (r != 0 && errno != EINPROGRESS) { err_ = std::string("cannot connect to Dire Wolf's AGW port ") + where() + ": " + std::strerror(errno); os::close(fd); return; }
 	fd_ = fd;
 	connecting_ = true;
 	t_conn_ = now;
@@ -176,7 +172,7 @@ void AgwAdapter::open_socket(double now)
 
 void AgwAdapter::lost(const std::string &why)
 {
-	if (fd_ >= 0) ::close(fd_);
+	if (fd_ >= 0) os::close(fd_);
 	fd_ = -1;
 	connecting_ = false;
 	registered_ = reg_asked_ = false;
@@ -193,10 +189,10 @@ void AgwAdapter::pump(double now)
 	if (fd_ < 0) { if (now >= next_try_) open_socket(now); if (fd_ < 0) return; }
 	if (connecting_) {
 		pollfd p{fd_, POLLOUT, 0};
-		if (::poll(&p, 1, 0) != 1) { if (now - t_conn_ > 10) lost("no answer from Dire Wolf's AGW port " + where()); return; }
+		if (os::poll(&p, 1, 0) != 1) { if (now - t_conn_ > 10) lost("no answer from Dire Wolf's AGW port " + where()); return; }
 		int e = 0;
 		socklen_t el = sizeof e;
-		if (::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &e, &el) != 0 || e != 0) { lost(std::string("cannot connect to Dire Wolf's AGW port ") + where() + ": " + std::strerror(e)); return; }
+		if (os::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &e, &el) != 0 || e != 0) { lost(std::string("cannot connect to Dire Wolf's AGW port ") + where() + ": " + std::strerror(e)); return; }
 		connecting_ = false;
 		err_.clear();
 		send_msg('R', "", "");
@@ -205,7 +201,7 @@ void AgwAdapter::pump(double now)
 	// read
 	char buf[16384];
 	for (int k = 0; k < 8; k++) {
-		const ssize_t n = ::recv(fd_, buf, sizeof buf, 0);
+		const ssize_t n = os::recv(fd_, buf, sizeof buf, 0);
 		if (n > 0) { in_.append(buf, size_t(n)); continue; }
 		if (n == 0) { lost("Dire Wolf closed the AGW connection"); return; }
 		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
@@ -232,7 +228,7 @@ void AgwAdapter::pump(double now)
 	move_data(now);
 	// write
 	while (!out_.empty()) {
-		const ssize_t n = ::send(fd_, out_.data(), out_.size(), MSG_NOSIGNAL);
+		const ssize_t n = os::send(fd_, out_.data(), out_.size(), MSG_NOSIGNAL);
 		if (n > 0) { out_.erase(0, size_t(n)); continue; }
 		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
 		lost(std::string("AGW connection: ") + std::strerror(errno));

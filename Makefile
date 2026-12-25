@@ -20,6 +20,19 @@ SIGNING  ?= no
 #         signum-comms
 PROFILE  ?= all
 PQC      ?= no
+# Windows (docs/md/install.md "Windows (signum-comms only)"): ./configure with a MinGW-w64 compiler (an MSYS2 UCRT64
+# shell, or a cross compiler) sets WINDOWS = yes. Only the comms profile builds there: no HF modem, no sound card, no
+# serial rig set-up (SIGNUM_NO_RIG), and the operating system's calls go through src/os_compat.hpp (forced in with -include).
+WINDOWS  ?= no
+ifeq ($(WINDOWS),yes)
+ifneq ($(PROFILE),comms)
+$(error the Windows build is signum-comms only: ./configure --profile=comms)
+endif
+EXE      := .exe
+WIN_DEFS := -DSIGNUM_NO_RIG -DNOMINMAX -D_WIN32_WINNT=0x0A00 -include src/os_compat.hpp
+WINDRES  ?= $(if $(findstring -g++,$(CXX)),$(subst -g++,-windres,$(CXX)),windres)
+WIN_RES  := build/obj/signum-comms.res.o
+endif
 # What goes out over the air (docs/md/signing.md, src/sync/signing.hpp): the default build (SIGNING = no) signs nothing
 # it sends over a radio transport and checks no signature it receives; ./configure --enable-signing (SIGNING = yes)
 # signs and checks (SIGNUM_SIGNING, in DEFS); --enable-encryption (CRYPTO = yes) implies it.
@@ -55,7 +68,7 @@ endif
 PROFILE_DEFS := -DSIGNUM_PROFILE='"$(PROFILE)"' $(if $(filter modem,$(PROFILE)),-DSIGNUM_NO_NETWORK) $(if $(filter comms,$(PROFILE)),-DSIGNUM_NO_MODEM)
 TIER_DEFS := $(if $(filter yes,$(SIGNING) $(CRYPTO)),-DSIGNUM_SIGNING) $(PROFILE_DEFS)
 
-DEFS     := -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO) $(if $(filter yes,$(PQC)),-DSIGNUM_PQC) $(UPD_DEFS) $(TIER_DEFS)
+DEFS     := $(WIN_DEFS) -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO) $(if $(filter yes,$(PQC)),-DSIGNUM_PQC) $(UPD_DEFS) $(TIER_DEFS)
 # The front ends (src/web/, the front-end side's): every .cpp there, else the stub.
 WEB      := $(wildcard src/web/*.cpp)
 FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)
@@ -64,7 +77,7 @@ FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)
 # only what includes it; a change of compiler, flags or DEFS rebuilds everything (the .flags files).
 DEP       = -MMD -MP
 # the modem's DSP (every profile but comms) and the radio's own code (rig control: every profile)
-MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(if $(filter comms,$(PROFILE)),,$(wildcard src/modem/signum/*.cpp)) $(wildcard src/radio/*.cpp))
+MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(if $(filter comms,$(PROFILE)),,$(wildcard src/modem/signum/*.cpp)) $(if $(filter yes,$(WINDOWS)),src/radio/rigctl.cpp,$(wildcard src/radio/*.cpp)))
 CRYPTO_OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/crypto/*.cpp))
 # Noise + keys (the internet links) and the on-air layer for the modem's plaintext compression (compiled
 # without SIGNUM_CRYPTO it has no encryption, verify or OTP code). The on-air layer is the modem's: not in comms
@@ -91,7 +104,7 @@ define setcap
 	else echo "note: for real-time priority run: sudo setcap $(CAPS) $(1)  (or: make rt)"; fi
 endef
 
-all: build/signum caps
+all: build/signum$(EXE) $(if $(filter yes,$(WINDOWS)),,caps)
 
 # the release key's tool (docs/md/updates.md): signs releases (offline), verifies them (the root install helper uses it).
 # Software updates are turned off, so it is neither built by `all` nor installed: `make release-tools` builds it.
@@ -106,8 +119,30 @@ caps: build/signum
 setcap-build:
 	$(call setcap,build/signum)
 
-build/signum: $(APP_OBJ) $(MODEM_OBJ)
-	$(CXX) $(CXXFLAGS) $(APP_OBJ) $(MODEM_OBJ) $(LDFLAGS) -o $@ $(LIBS)
+build/signum$(EXE): $(APP_OBJ) $(MODEM_OBJ) $(WIN_RES)
+	$(CXX) $(CXXFLAGS) $(APP_OBJ) $(MODEM_OBJ) $(WIN_RES) $(LDFLAGS) -o $@ $(LIBS)
+
+# Windows: the manifest (UTF-8 code page, long paths) and the version, as a resource linked into signum-comms.exe
+RC_VERSION := $(shell echo '$(VERSION)' | sed 's/[^0-9.].*//' | awk -F. '{printf "%d,%d,%d,0", $$1, $$2, $$3}')
+$(WIN_RES): dist/windows/signum-comms.rc dist/windows/signum-comms.manifest VERSION
+	@mkdir -p $(@D)
+	sed -e 's|@VERSION@|$(VERSION)|' -e 's|@RC_VERSION@|$(RC_VERSION)|' -e 's|@MANIFEST@|dist/windows/signum-comms.manifest|' dist/windows/signum-comms.rc > build/obj/signum-comms.rc
+	$(WINDRES) -I. -O coff build/obj/signum-comms.rc -o $@
+
+# The Windows package (make windows-zip): signum-comms.exe (statically linked: no DLLs), the GUI, the guide, a start
+# script and a Windows README, in out/signum-comms-VERSION-windows-x64.zip
+WIN_DIR := signum-comms-$(VERSION)-windows-x64
+windows-zip: build/signum$(EXE)
+	rm -rf out/$(WIN_DIR) && mkdir -p out/$(WIN_DIR)/docs
+	cp build/signum$(EXE) out/$(WIN_DIR)/signum-comms.exe
+	-$(STRIP) out/$(WIN_DIR)/signum-comms.exe
+	cp -R www out/$(WIN_DIR)/www
+	cp dist/windows/start-signum-comms.bat dist/windows/README-windows.txt COPYING out/$(WIN_DIR)/
+	cp -R docs/md out/$(WIN_DIR)/docs/md && cp -R docs/images out/$(WIN_DIR)/docs/images
+	cp docs/signum-user-guide.pdf out/$(WIN_DIR)/docs/ 2>/dev/null || true
+	cd out && rm -f $(WIN_DIR).zip && zip -qr $(WIN_DIR).zip $(WIN_DIR)
+	@echo "wrote out/$(WIN_DIR).zip"
+STRIP ?= $(if $(findstring -g++,$(CXX)),$(subst -g++,-strip,$(CXX)),strip)
 
 build/obj/modem/%.o: src/%.cpp build/obj/modem.flags
 	@mkdir -p $(@D)
@@ -226,5 +261,5 @@ uninstall:
 distclean: clean
 	rm -f config.mk
 
-.PHONY: all caps setcap-build rt docs tools release-tools clean install uninstall distclean FORCE
+.PHONY: windows-zip all caps setcap-build rt docs tools release-tools clean install uninstall distclean FORCE
 FORCE:

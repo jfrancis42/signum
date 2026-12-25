@@ -4,6 +4,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
+#include "os_compat.hpp"
 #include "wlforms.hpp"
 
 #include "checks.hpp"
@@ -1377,8 +1378,8 @@ std::string WlUpdater::start(const std::string &url0, bool force)
 			}
 			if (e.empty()) {
 				rm_tree(d + "/files.old");
-				std::rename((d + "/files").c_str(), (d + "/files.old").c_str());
-				if (std::rename(nd.c_str(), (d + "/files").c_str()) != 0) { e = "cannot install " + nd; std::rename((d + "/files.old").c_str(), (d + "/files").c_str()); }
+				os::rename((d + "/files").c_str(), (d + "/files.old").c_str());
+				if (os::rename(nd.c_str(), (d + "/files").c_str()) != 0) { e = "cannot install " + nd; os::rename((d + "/files.old").c_str(), (d + "/files").c_str()); }
 				rm_tree(d + "/files.old");
 			}
 		}

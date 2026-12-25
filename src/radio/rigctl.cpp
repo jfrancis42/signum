@@ -10,19 +10,19 @@ int tcp_connect(const std::string &host, int port, int timeout_ms)
 {
 	addrinfo hints{}, *res = nullptr;
 	hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
-	if (::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return -1;
+	if (os::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return -1;
 	int fd = -1;
 	for (addrinfo *a = res; a && fd < 0; a = a->ai_next) {
-		fd = ::socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC, 0);
+		fd = os::socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC, 0);
 		if (fd < 0) continue;
-		::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-		if (::connect(fd, a->ai_addr, a->ai_addrlen) != 0 && errno != EINPROGRESS) { ::close(fd); fd = -1; continue; }
+		os::fcntl(fd, F_SETFL, os::fcntl(fd, F_GETFL) | O_NONBLOCK);
+		if (os::connect(fd, a->ai_addr, a->ai_addrlen) != 0 && errno != EINPROGRESS) { os::close(fd); fd = -1; continue; }
 		pollfd p{fd, POLLOUT, 0};
 		int err = 0; socklen_t el = sizeof err;
-		if (::poll(&p, 1, timeout_ms) != 1 || ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err) { ::close(fd); fd = -1; }
+		if (os::poll(&p, 1, timeout_ms) != 1 || os::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err) { os::close(fd); fd = -1; }
 	}
-	::freeaddrinfo(res);
-	if (fd >= 0) { int one = 1; ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one); }
+	os::freeaddrinfo(res);
+	if (fd >= 0) { int one = 1; os::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one); }
 	return fd;
 }
 

@@ -10,10 +10,8 @@
 #include "sha256.hpp"
 #include "../util/json_mini.hpp"
 
-#include <dirent.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include "../os_compat.hpp"
+#include "winnames.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -42,7 +40,7 @@ std::string ignored_by(const std::string &p, const std::vector<std::string> &pat
 // SHA-256 of a file's contents, first 128 bits (32 hex). "" on error.
 inline std::string file_hash(const std::string &path)
 {
-	FILE *f = std::fopen(path.c_str(), "rb");
+	FILE *f = os::fopen_utf8(path, "rb");
 	if (!f) return "";
 	Sha256 s;
 	char b[1 << 20];
@@ -80,14 +78,22 @@ public:
 	// one entry (size -1); its contents are not walked. The sync's own temporary files are not listed.
 	struct Skipped { std::string path, rule; int64_t size = 0; };
 	std::vector<Skipped> skipped;
+	// Why the last write or delete failed ("" = it did not): a file another program holds open (Windows), or not
+	std::string why;
 
 	Folder(std::string p, std::vector<std::string> ig = {}) : path(std::move(p))
 	{
 		ignore.push_back(std::string(TMP_PREFIX) + "*");
 		for (auto &x : ig) ignore.push_back(x);
+		if (os::is_windows) setup_names();
 	}
 
-	std::string full(const std::string &rel) const { return path + "/" + rel; }
+	// The path of a file of this folder on the disk. On Windows its name is the translated one (winnames.hpp).
+	std::string full(const std::string &rel) const
+	{
+		if (!os::is_windows) return path + "/" + rel;
+		return path + "/" + const_cast<Folder *>(this)->names_.to_disk(rel, false);
+	}
 
 	// Every regular file and directory, any depth (symlinks/special left out). cache: rel -> [size, mtime_ns,
 	// hash] to skip rehashing unchanged files (updated in place).
@@ -96,58 +102,81 @@ public:
 		std::map<std::string, FileInfo> out;
 		std::map<std::string, std::array<std::string, 3>> nc;
 		skipped.clear();
-		walk("", out, cache, nc);
+		walk("", "", out, cache, nc);
 		if (cache) *cache = nc;
+		if (os::is_windows && !names_.map.m.empty()) {   // a collision name whose file is gone is forgotten
+			names_.map.prune([this](const std::string &disk) { return os::path_exists(path + "/" + disk); });
+			names_.map.save();
+		}
 		return out;
 	}
 
 	// The file's hash on disk now; "" = no such file; "dir" = a directory.
 	std::string current_hash(const std::string &rel) const
 	{
-		struct stat st;
-		if (::lstat(full(rel).c_str(), &st) != 0) return "";
-		if (S_ISDIR(st.st_mode)) return DIR_HASH;
-		if (!S_ISREG(st.st_mode)) return "not-a-file";
+		const os::FileStat st = os::stat_file(full(rel));
+		if (!st.exists) return "";
+		if (st.is_dir) return DIR_HASH;
+		if (!st.is_file) return "not-a-file";
 		return file_hash(full(rel));
 	}
 
-	void mkdir_rel(const std::string &rel) const { mkpath(full(rel)); }
-	bool rmdir_rel(const std::string &rel) const { return ::rmdir(full(rel).c_str()) == 0; }
+	void mkdir_rel(const std::string &rel) { mkpath(full_create(rel)); }
+	bool rmdir_rel(const std::string &rel) const { return os::remove_dir(full(rel)); }
+
+	// The file deleted. false only when it is still there and cannot be removed now (Windows: another program has it
+	// open: the sync tries again at its next run, and says so); a file that was not there is deleted.
+	bool remove_rel(const std::string &rel)
+	{
+		why.clear();
+		bool busy = false;
+		if (os::remove_file(full(rel), &busy) || !busy) return true;
+		why = rel + " is open in another program: it is deleted at a later sync, once that program lets go";
+		winnames::notice(why);
+		return false;
+	}
 
 	// Write through a temp file in the same directory, fsync, rename over the old one (atomic).
-	bool write_atomic(const std::string &rel, const std::string &data, std::optional<double> mtime) const
+	bool write_atomic(const std::string &rel, const std::string &data, std::optional<double> mtime)
 	{
-		const std::string f = full(rel);
+		why.clear();
+		const std::string f = full_create(rel);
 		const std::string d = f.substr(0, f.rfind('/'));
 		mkpath(d);
 		const std::string tmp = d + "/" + TMP_PREFIX + std::to_string(::getpid()) + "-" + std::to_string(::time(nullptr));
-		FILE *fp = std::fopen(tmp.c_str(), "wb");
-		if (!fp) return false;
+		FILE *fp = os::fopen_utf8(tmp, "wb");
+		if (!fp) { why = "cannot write " + rel + " (" + std::strerror(errno) + ")"; return false; }
 		std::fwrite(data.data(), 1, data.size(), fp);
 		std::fflush(fp);
 		::fsync(::fileno(fp));
 		std::fclose(fp);
 		if (mtime) {
-			struct timespec ts[2];
-			ts[0].tv_sec = ::time(nullptr); ts[0].tv_nsec = 0;
-			ts[1].tv_sec = time_t(*mtime); ts[1].tv_nsec = long((*mtime - double(time_t(*mtime))) * 1e9);
-			::utimensat(AT_FDCWD, tmp.c_str(), ts, 0);
+			const double sec = std::floor(*mtime);
+			os::set_mtime(tmp, int64_t(sec) * 1000000000LL + int64_t((*mtime - sec) * 1e9));
 		}
-		if (std::rename(tmp.c_str(), f.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
+		bool busy = false;
+		if (!os::replace_file(tmp, f, &busy)) {
+			os::remove_file(tmp);
+			if (busy) {
+				why = rel + " is open in another program and cannot be replaced now: it is tried again at the next sync";
+				winnames::notice(why);
+			} else why = "cannot replace " + rel + " (" + std::strerror(errno) + ")";
+			return false;
+		}
 		return true;
 	}
 
-	bool rename_rel(const std::string &rel, const std::string &new_rel) const
+	bool rename_rel(const std::string &rel, const std::string &new_rel)
 	{
-		const std::string dst = full(new_rel);
+		const std::string dst = full_create(new_rel);
 		mkpath(dst.substr(0, dst.rfind('/')));
-		if (::access(dst.c_str(), F_OK) == 0) return false;
-		return std::rename(full(rel).c_str(), dst.c_str()) == 0;
+		if (os::path_exists(dst)) return false;
+		return os::replace_file(full(rel), dst);
 	}
 
 	bool read_rel(const std::string &rel, std::string &out) const
 	{
-		FILE *f = std::fopen(full(rel).c_str(), "rb");
+		FILE *f = os::fopen_utf8(full(rel), "rb");
 		if (!f) return false;
 		out.clear();
 		char b[1 << 16];
@@ -161,12 +190,36 @@ public:
 	{
 		std::string cur;
 		for (size_t i = 0; i <= p.size(); i++) {
-			if (i == p.size() || p[i] == '/') { if (!cur.empty() && cur != ".") ::mkdir(cur.c_str(), 0755); if (i < p.size()) cur.push_back('/'); }
+			if (i == p.size() || p[i] == '/') {
+				if (!cur.empty() && cur != "." && !(cur.size() == 2 && cur[1] == ':')) os::make_dir(cur);
+				if (i < p.size()) cur.push_back('/');
+			}
 			else cur.push_back(p[i]);
 		}
 	}
 
 private:
+	winnames::Mapper names_;
+
+	// the disk path of a file about to be made (a name that collides is settled here)
+	std::string full_create(const std::string &rel)
+	{
+		if (!os::is_windows) return path + "/" + rel;
+		return path + "/" + names_.to_disk(rel, true);
+	}
+
+	void setup_names()
+	{
+		winnames::fold_hook() = os::fold_case;
+		const size_t sl = path.rfind('/');
+		const std::string root = sl == std::string::npos ? std::string(".") : path.substr(0, sl);
+		const std::string base = sl == std::string::npos ? path : path.substr(sl + 1);
+		names_.map.file = root + "/" + STATE_DIR + "/winnames/" + (base.empty() ? "root" : base) + ".json";
+		names_.map.mkdirs = [](const std::string &d) { mkpath(d); };
+		names_.map.load();
+		names_.list = [this](const std::string &dir, std::vector<std::string> &v) { return os::list_dir(dir.empty() ? path : path + "/" + dir, v); };
+	}
+
 	void note_skip(const std::string &rel, int64_t size)
 	{
 		const std::string r = ignored_by(rel, ignore);
@@ -174,37 +227,41 @@ private:
 		skipped.push_back(Skipped{rel, r, size});
 	}
 
-	void walk(const std::string &reldir, std::map<std::string, FileInfo> &out,
+	// reldir: the real name of the folder walked, diskdir: where it is on the disk (the same, but on Windows)
+	void walk(const std::string &reldir, const std::string &diskdir, std::map<std::string, FileInfo> &out,
 	          std::map<std::string, std::array<std::string, 3>> *cache, std::map<std::string, std::array<std::string, 3>> &nc)
 	{
-		const std::string dirpath = reldir.empty() ? path : path + "/" + reldir;
-		DIR *d = ::opendir(dirpath.c_str());
-		if (!d) return;
-		std::vector<std::string> names;
-		for (dirent *e; (e = ::readdir(d));) { if (std::string(e->d_name) != "." && std::string(e->d_name) != "..") names.push_back(e->d_name); }
-		::closedir(d);
-		std::sort(names.begin(), names.end());
-		for (const std::string &nm : names) {
+		const std::string dirpath = diskdir.empty() ? path : path + "/" + diskdir;
+		std::vector<std::pair<std::string, std::string>> ents;   // (disk name, real name)
+		if (os::is_windows) names_.entries(diskdir, ents);
+		else {
+			std::vector<std::string> names;
+			if (!os::list_dir(dirpath, names)) return;
+			for (std::string &n : names) ents.emplace_back(n, n);
+		}
+		std::sort(ents.begin(), ents.end(), [](const std::pair<std::string, std::string> &a, const std::pair<std::string, std::string> &b) { return a.second < b.second; });
+		for (const auto &en : ents) {
+			const std::string &nm = en.second;
 			const std::string rel = reldir.empty() ? nm : reldir + "/" + nm;
-			const std::string f = dirpath + "/" + nm;
-			struct stat st;
-			if (::lstat(f.c_str(), &st) != 0) continue;
-			if (S_ISLNK(st.st_mode)) continue;
-			if (S_ISDIR(st.st_mode)) {
+			const std::string dnm = diskdir.empty() ? en.first : diskdir + "/" + en.first;
+			const std::string f = dirpath + "/" + en.first;
+			const os::FileStat st = os::stat_file(f);
+			if (!st.exists || st.is_link) continue;
+			if (st.is_dir) {
 				if (ignored(rel, ignore)) { note_skip(rel, -1); continue; }
 				if (!safe_relpath(rel)) continue;
 				out[rel] = FileInfo{DIR_HASH, 0, 0.0};
-				walk(rel, out, cache, nc);
-			} else if (S_ISREG(st.st_mode)) {
-				if (ignored(rel, ignore)) { note_skip(rel, int64_t(st.st_size)); continue; }
+				walk(rel, dnm, out, cache, nc);
+			} else if (st.is_file) {
+				if (ignored(rel, ignore)) { note_skip(rel, st.size); continue; }
 				if (!safe_relpath(rel)) continue;
-				const int64_t size = st.st_size;
-				const long long mtns = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+				const int64_t size = st.size;
+				const long long mtns = (long long)st.mtime_ns;
 				std::string h;
 				if (cache) { auto it = cache->find(rel); if (it != cache->end() && it->second[0] == std::to_string(size) && it->second[1] == std::to_string(mtns)) h = it->second[2]; }
 				if (h.empty()) { h = file_hash(f); if (h.empty()) continue; }
 				nc[rel] = {std::to_string(size), std::to_string(mtns), h};
-				double mt = double(st.st_mtim.tv_sec) + double(st.st_mtim.tv_nsec) / 1e9;
+				double mt = double(st.mtime_ns / 1000000000LL) + double(st.mtime_ns % 1000000000LL) / 1e9;
 				mt = std::round(mt * 1000.0) / 1000.0;      // round to 3 decimals (as the manifest carries it)
 				out[rel] = FileInfo{h, size, mt};
 			}
@@ -269,7 +326,7 @@ public:
 		std::fflush(f);
 		::fsync(::fileno(f));
 		std::fclose(f);
-		std::rename(tmp.c_str(), file().c_str());
+		os::rename(tmp.c_str(), file().c_str());
 	}
 
 	std::optional<std::string> base_hash(const std::string &p) const

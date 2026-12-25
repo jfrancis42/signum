@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
+#include "os_compat.hpp"
 #include "transport.hpp"
 
 #include <sys/stat.h>
@@ -221,7 +222,7 @@ void Hub::save_stats() const
 		std::fprintf(f, "%s %s %s %d %d %d %d %.1f %.0f\n", p.c_str(), kind.c_str(), addr.empty() ? "-" : addr.c_str(), m.calls, m.failed, m.syncs, m.lost, m.rate, m.last);
 	}
 	std::fclose(f);
-	::rename(tmp.c_str(), stats_path.c_str());
+	os::rename(tmp.c_str(), stats_path.c_str());
 }
 
 std::string Hub::status_json() const

@@ -5,9 +5,7 @@
 #include "relay.hpp"
 
 #include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
+#include "os_compat.hpp"
 #include <unistd.h>
 
 #include <cerrno>
@@ -23,8 +21,8 @@ static constexpr int kMaxWaiting = 4;              // calls one station has wait
 
 RelayServer::~RelayServer()
 {
-	for (auto &c : conns_) if (c->fd >= 0) ::close(c->fd);
-	if (fd_ >= 0) ::close(fd_);
+	for (auto &c : conns_) if (c->fd >= 0) os::close(c->fd);
+	if (fd_ >= 0) os::close(fd_);
 }
 
 bool RelayServer::parse(const std::string &spec, Opts &o, std::string &err)
@@ -66,21 +64,21 @@ std::string RelayServer::open()
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_PASSIVE;
 	hints.ai_family = o.host.empty() ? AF_INET6 : AF_UNSPEC;
-	if (::getaddrinfo(o.host.empty() ? nullptr : o.host.c_str(), o.port.c_str(), &hints, &res) != 0 || !res) return "--relay-offer " + o.spec + ": bad address";
-	const int fd = ::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
+	if (os::getaddrinfo(o.host.empty() ? nullptr : o.host.c_str(), o.port.c_str(), &hints, &res) != 0 || !res) return "--relay-offer " + o.spec + ": bad address";
+	const int fd = os::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
 	const int one = 1, zero = 0;
 	if (fd >= 0) {
-		::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-		if (res->ai_family == AF_INET6 && o.host.empty()) ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);
+		os::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+		if (res->ai_family == AF_INET6 && o.host.empty()) os::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);
 	}
-	if (fd < 0 || ::bind(fd, res->ai_addr, res->ai_addrlen) != 0 || ::listen(fd, 16) != 0) {
+	if (fd < 0 || os::bind(fd, res->ai_addr, res->ai_addrlen) != 0 || os::listen(fd, 16) != 0) {
 		const std::string e = std::strerror(errno);
-		if (fd >= 0) ::close(fd);
-		::freeaddrinfo(res);
+		if (fd >= 0) os::close(fd);
+		os::freeaddrinfo(res);
 		return "--relay-offer " + o.spec + ": " + e;
 	}
-	::freeaddrinfo(res);
-	::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+	os::freeaddrinfo(res);
+	os::fcntl(fd, F_SETFL, os::fcntl(fd, F_GETFL) | O_NONBLOCK);
 	fd_ = fd;
 	say("offered on " + o.spec + (o.advert.empty() ? " (no public address given: the node record cannot name it)" : ", advertised as " + o.advert));
 	return "";
@@ -114,7 +112,7 @@ void RelayServer::accept_new(double now)
 	for (int k = 0; k < 8; k++) {
 		sockaddr_storage sa{};
 		socklen_t sl = sizeof sa;
-		const int fd = ::accept4(fd_, reinterpret_cast<sockaddr *>(&sa), &sl, SOCK_CLOEXEC);
+		const int fd = os::accept4(fd_, reinterpret_cast<sockaddr *>(&sa), &sl, SOCK_CLOEXEC);
 		if (fd < 0) return;
 		char host[INET6_ADDRSTRLEN + 8] = "?", serv[16] = "";
 		::getnameinfo(reinterpret_cast<sockaddr *>(&sa), sl, host, sizeof host, serv, sizeof serv, NI_NUMERICHOST | NI_NUMERICSERV);
@@ -123,7 +121,7 @@ void RelayServer::accept_new(double now)
 		if (hs >= kMaxHandshakes || int(conns_.size()) >= o.clients + 2 * o.pairs + 2 * kMaxHandshakes) {
 			refused_++;
 			last_refusal_ = std::string(host) + (hs >= kMaxHandshakes ? ": too many handshakes at once" : ": too many connections");
-			::close(fd);
+			os::close(fd);
 			continue;
 		}
 		auto c = std::make_shared<Conn>();
@@ -145,7 +143,7 @@ void RelayServer::refuse(const std::shared_ptr<Conn> &c, const std::string &why)
 	if (event) event("relay_refused", "{\"call\":" + jsonm::quote(c->call) + ",\"from\":" + jsonm::quote(c->from) + ",\"why\":" + jsonm::quote(why) + "}");
 	if (c->ch) {
 		c->ch->refuse(why);
-		if (!c->ch->out.empty()) { const ssize_t n = ::send(c->fd, c->ch->out.data(), c->ch->out.size(), MSG_NOSIGNAL); (void)n; }
+		if (!c->ch->out.empty()) { const ssize_t n = os::send(c->fd, c->ch->out.data(), c->ch->out.size(), MSG_NOSIGNAL); (void)n; }
 	}
 	kill(c, "");
 }
@@ -163,7 +161,7 @@ void RelayServer::kill(const std::shared_ptr<Conn> &c, const std::string &why)
 	}
 	if (c->st == Conn::WAIT) pend_.erase(c->id);
 	c->st = Conn::DEAD;
-	if (c->fd >= 0) { ::close(c->fd); c->fd = -1; }
+	if (c->fd >= 0) { os::close(c->fd); c->fd = -1; }
 	if (auto o = c->other.lock()) {
 		c->other.reset();
 		if (o->st == Conn::PIPE) {
@@ -264,7 +262,7 @@ void RelayServer::io(const std::shared_ptr<Conn> &c, double now)
 		auto o = c->other.lock();
 		// read only while the other side keeps up
 		for (int k = 0; k < 8 && !c->rd_eof && o && o->out.size() < kPipeBuf; k++) {
-			const ssize_t n = ::recv(c->fd, buf, sizeof buf, 0);
+			const ssize_t n = os::recv(c->fd, buf, sizeof buf, 0);
 			if (n > 0) {
 				o->out.append(buf, size_t(n));
 				c->bytes += n;
@@ -279,21 +277,21 @@ void RelayServer::io(const std::shared_ptr<Conn> &c, double now)
 			return;
 		}
 		while (!c->out.empty()) {
-			const ssize_t n = ::send(c->fd, c->out.data(), c->out.size(), MSG_NOSIGNAL);
+			const ssize_t n = os::send(c->fd, c->out.data(), c->out.size(), MSG_NOSIGNAL);
 			if (n > 0) { c->out.erase(0, size_t(n)); continue; }
 			if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
 			kill(c, std::string("send failed: ") + std::strerror(errno));
 			return;
 		}
 		// one side finished sending: pass its end on once its bytes are out
-		if (o && c->rd_eof && o->out.empty() && !o->wr_shut && o->fd >= 0) { ::shutdown(o->fd, SHUT_WR); o->wr_shut = true; }
+		if (o && c->rd_eof && o->out.empty() && !o->wr_shut && o->fd >= 0) { os::shutdown(o->fd, SHUT_WR); o->wr_shut = true; }
 		if (!o && c->out.empty()) { kill(c, ""); return; }
 		if (o && c->rd_eof && o->rd_eof && c->out.empty() && o->out.empty()) { kill(c, ""); return; }
 		if (over_quota(c->call) || (o && over_quota(o->call))) kill(c, "the day's quota is used up");
 		return;
 	}
 	for (int k = 0; k < 4; k++) {
-		const ssize_t n = ::recv(c->fd, buf, sizeof buf, 0);
+		const ssize_t n = os::recv(c->fd, buf, sizeof buf, 0);
 		if (n > 0) { c->ch->feed(buf, size_t(n)); if (c->line.size() + c->ch->app.size() > 4096) { refuse(c, "a control line too long"); return; } continue; }
 		if (n == 0) { kill(c, c->ch->st() == SecureChannel::FAILED ? c->ch->why : "closed"); return; }
 		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
@@ -312,7 +310,7 @@ void RelayServer::io(const std::shared_ptr<Conn> &c, double now)
 			say("refused a connection from " + c->from + ": " + c->ch->why);
 			if (event) event("relay_refused", "{\"call\":" + jsonm::quote(c->ch->peer_call) + ",\"from\":" + jsonm::quote(c->from) + ",\"why\":" + jsonm::quote(c->ch->why) + "}");
 		}
-		if (!c->ch->out.empty()) { const ssize_t n = ::send(c->fd, c->ch->out.data(), c->ch->out.size(), MSG_NOSIGNAL); (void)n; }
+		if (!c->ch->out.empty()) { const ssize_t n = os::send(c->fd, c->ch->out.data(), c->ch->out.size(), MSG_NOSIGNAL); (void)n; }
 		kill(c, c->ch->why);
 		return;
 	}
@@ -325,7 +323,7 @@ void RelayServer::io(const std::shared_ptr<Conn> &c, double now)
 	}
 	if (c->st == Conn::DEAD || c->st == Conn::PIPE) return;   // (PIPE: written by the next pass)
 	while (!c->ch->out.empty()) {
-		const ssize_t n = ::send(c->fd, c->ch->out.data(), c->ch->out.size(), MSG_NOSIGNAL);
+		const ssize_t n = os::send(c->fd, c->ch->out.data(), c->ch->out.size(), MSG_NOSIGNAL);
 		if (n > 0) { c->ch->out.erase(0, size_t(n)); continue; }
 		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
 		kill(c, std::string("send failed: ") + std::strerror(errno));

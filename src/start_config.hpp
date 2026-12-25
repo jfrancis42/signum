@@ -10,6 +10,7 @@
 // a changed option's line is replaced in place, comments and other lines are kept, the
 // file is written 0600 (it may hold logins). docs/md/options.md "The settings file".
 #pragma once
+#include "os_compat.hpp"
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -312,11 +313,11 @@ public:
 		const std::string tmp = path + ".tmp";
 		const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
 		FILE *f = fd < 0 ? nullptr : ::fdopen(fd, "w");
-		if (!f) { if (fd >= 0) ::close(fd); return std::string("cannot write ") + tmp + ": " + std::strerror(errno); }
+		if (!f) { if (fd >= 0) os::close(fd); return std::string("cannot write ") + tmp + ": " + std::strerror(errno); }
 		for (const auto &l : out) { std::fputs(l.c_str(), f); std::fputc('\n', f); }
 		const bool ok = std::fflush(f) == 0 && ::fsync(fd) == 0;
 		std::fclose(f);
-		if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return "cannot write " + path; }
+		if (!ok || os::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return "cannot write " + path; }
 		if (v.empty()) erase(k); else put(k, v);
 		return "";
 	}

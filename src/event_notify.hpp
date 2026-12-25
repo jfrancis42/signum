@@ -23,7 +23,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
-#include <sys/wait.h>
+#include "os_compat.hpp"
 #include <unistd.h>
 
 #include <condition_variable>
@@ -83,23 +83,16 @@ private:
 				q_.pop_front();
 			}
 			run_one(ev);
-			while (::waitpid(-1, nullptr, WNOHANG) > 0) {}   // reap finished notifiers
+			os::reap_children();                             // reap finished notifiers
 		}
-		while (::waitpid(-1, nullptr, WNOHANG) > 0) {}
+		os::reap_children();
 	}
 	void run_one(const std::vector<std::string> &ev)
 	{
-		const pid_t p = ::fork();
-		if (p < 0) return;
-		if (p == 0) {
-			std::vector<char *> av;
-			av.push_back(const_cast<char *>(cmd_.c_str()));
-			for (const auto &a : ev) av.push_back(const_cast<char *>(a.c_str()));
-			av.push_back(nullptr);
-			::execvp(cmd_.c_str(), av.data());
-			std::_Exit(127);                                 // exec failed
-		}
-		// parent: do not wait (reaped above / next time)
+		std::vector<std::string> av;
+		av.push_back(cmd_);
+		for (const auto &a : ev) av.push_back(a);
+		os::spawn_detached(av);                              // (does not wait: reaped above / next time)
 	}
 };
 

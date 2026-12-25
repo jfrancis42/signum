@@ -44,7 +44,7 @@ Pick the one that matches what the computer is for:
 |---|---|---|
 | `signum-modem` | `signum-modem_VERSION_ARCH.deb`, `signum-modem-VERSION-linux-ARCH.tar.gz` | **the HF modems and nothing else:** PACTOR-1/2/3 and GQTor, the browser GUI, the terminal front panel (TUI) and the LCD panel, rig control (PTT, the IC-7300/FT-891/FT-817 set-up, rigctld), and the host interfaces (the SCS pty, telnet, VARA and ARDOP servers for Pat and Winlink Express). No chat, no file sync, no network |
 | `signum-all` | `signum-all_VERSION_ARCH.deb`, `signum-all-VERSION-linux-ARCH.tar.gz` | **everything**, as the `signum` package was: the modems, chat, file sync, messages and mail, forms, post offices, the network map and routing, internet and other transports, the scheduler, soundings and ALE, gateways, training mode |
-| `signum-comms` | `signum-comms_VERSION_ARCH.deb`, `signum-comms-VERSION-linux-ARCH.tar.gz` | **everything except the HF modems:** chat, file sync, messages and mail, bundles, forms, post offices, node records and the map, routing, gateways, the scheduler and training mode, over the transports that need no modem of ours: the internet (TCP, encrypted), AX.25 packet through Dire Wolf, and an external VARA FM/HF modem |
+| `signum-comms` | `signum-comms_VERSION_ARCH.deb`, `signum-comms-VERSION-linux-ARCH.tar.gz`, and for Windows (this package only) `signum-comms-VERSION-windows-x64.zip` ([Windows](#windows-signum-comms-only)) | **everything except the HF modems:** chat, file sync, messages and mail, bundles, forms, post offices, node records and the map, routing, gateways, the scheduler and training mode, over the transports that need no modem of ours: the internet (TCP, encrypted), AX.25 packet through Dire Wolf, and an external VARA FM/HF modem |
 
 What `signum-comms` leaves out, because each of these needs the HF modems or the sound card: PACTOR and GQTor
 (and so the Status tab, the Terminal tab, the command interpreter and its `pty`, telnet, VARA and ARDOP servers),
@@ -69,6 +69,52 @@ send over the air is signed or encrypted, and internet links (`signum-all`, `sig
 `signum --version` says on its second line which package it is (`build: signum-modem ...`, `signum-all`,
 `signum-comms`), and the GUI's `hello` message carries `"build":{"profile":"modem|all|comms","modem":bool,"network":bool,...}`;
 the GUI hides what the build does not have. Software updates over the network are off in all three ([Software updates](updates.md)).
+
+### Windows (signum-comms only)
+
+A Windows build exists for **`signum-comms` only** (3.0.0-pre3 on): `signum-comms-VERSION-windows-x64.zip` on the
+[releases page](https://github.com/jfrancis42/signum/releases). Unzip it anywhere, edit your call sign into
+`start-signum-comms.bat`, double-click it, and the browser opens the GUI at `http://127.0.0.1:8770/`. It needs 64-bit
+Windows 10 version 1903 or later. `signum-comms.exe` is one statically linked program (no DLLs to install).
+
+**It has no modems, and that is on purpose.** No PACTOR, no GQTor, no soundings or ALE, no sound card, no rig set-up
+pages and no serial PTT. PACTOR-1/2/3 run a fixed ARQ cycle whose timing and audio turnaround ordinary Windows does
+not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever
+to exist. GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future; nothing of it
+is started. What the Windows package does is everything `signum-comms` does on Linux over the transports that need no
+modem of ours: chat, file sync, messages and mail, bundles, forms, post offices, the map and routing, gateways, the
+scheduler's frequency-and-sync entries, over the internet (encrypted TCP), rf-ip, AX.25 packet through Dire Wolf, an
+external VARA FM/HF modem, and the external SCS modem transport (a COM port; see its documentation).
+
+**How it was tested.** It is built with MinGW-w64 (UCRT) in MSYS2 by the release workflow on a GitHub Windows machine,
+and the same job **starts it there**: `dist/windows/smoke-test.py` checks `--version`, the GUI page, the WebSocket
+hello (`build.profile` `comms`) and syncs files between two copies over TCP on 127.0.0.1, including names Windows
+cannot hold. No person has run it on a Windows desktop yet; please report what you find. The build was developed
+against Wine on Linux, which is not Windows.
+
+| What | Where on Windows |
+|---|---|
+| settings (`signum.conf`), keys, address book | `%APPDATA%\signum` (the program sets `XDG_CONFIG_HOME` to it, and `HOME` to `%USERPROFILE%`, when they are not set) |
+| state: chat, sync bookkeeping, schedules, positions, the node key | `%LOCALAPPDATA%\signum` (`XDG_STATE_HOME`) |
+| the synced folders | `--sync-dir` (the `.bat` uses `%USERPROFILE%\Signum-sync`) |
+
+**File names in the sync.** Other stations see the real names; Windows cannot hold some of them. On the disk of a
+Windows station, and only there, the name is translated and translated back on reading ([File sync: Windows file
+names](sync.md#windows-file-names)): `< > : " / \ | ? *` and control characters become `%XX` (and `%` itself `%25`),
+`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9` (with any extension) and names ending in a dot or space are written
+the same way, two names that differ only in case get a second disk name `name (2).ext`, and every such case is reported
+in the sync log and the GUI. Paths longer than 260 characters work, and a file another program has open is retried at
+the next sync and reported, never a failed sync.
+
+**Left out.** HF modems and everything in the list above; `--enable-images` (no photo re-sizing); software updates
+(off in every build); the IC-7300 set-up; serial PTT; a rigctld, if you want one, you run yourself
+(`--sched-rig HOST:PORT`). Signing: the release is built unsigned like the Linux packages; `./configure --enable-signing`
+works for a Windows build (checked: it builds and starts under Wine); `--enable-encryption` is refused for `comms`.
+
+**Building it yourself** (MSYS2 UCRT64 shell: `pacman -S make zip mingw-w64-ucrt-x86_64-{gcc,pkgconf,openssl,zlib,xz,zstd}`):
+`./configure --profile=comms && make windows-zip` writes `out/signum-comms-VERSION-windows-x64.zip`. `./configure`
+notices the MinGW compiler by itself. A cross build from Linux works the same with `CXX=x86_64-w64-mingw32-g++` and the
+MinGW builds of the libraries.
 
 ## Packages by distribution
 

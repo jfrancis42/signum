@@ -26,14 +26,9 @@
 // messages from what the GUI and the metrics endpoint already use (Core::link_json(), Core::link_state(),
 // the CPU-health object). The packet encoders are free functions so that a test can check them byte for byte.
 #pragma once
-#include <arpa/inet.h>
+#include "os_compat.hpp"
 #include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
 #include <signal.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -274,7 +269,7 @@ private:
 		const std::string inst = json_field(payload, "instance");
 		if (inst.empty() || inst == cfg_.own_instance) return;                // our own birth coming back
 		const long pid = std::atol(json_field(payload, "pid").c_str());
-		if (json_field(payload, "host") == cfg_.own_host && pid > 0 && ::kill(pid_t(pid), 0) != 0 && errno == ESRCH) return;   // a dead process's stale retained message
+		if (json_field(payload, "host") == cfg_.own_host && pid > 0 && !os::process_exists(pid)) return;   // a dead process's stale retained message
 		std::lock_guard<std::mutex> g(m_);
 		collision_ = payload;
 	}
@@ -288,36 +283,36 @@ private:
 	{
 		addrinfo hints{}, *res = nullptr;
 		hints.ai_socktype = SOCK_STREAM;
-		if (::getaddrinfo(cfg_.host.c_str(), std::to_string(cfg_.port).c_str(), &hints, &res) != 0 || !res) return -1;
+		if (os::getaddrinfo(cfg_.host.c_str(), std::to_string(cfg_.port).c_str(), &hints, &res) != 0 || !res) return -1;
 		int fd = -1;
 		for (addrinfo *a = res; a && run_; a = a->ai_next) {
-			fd = ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+			fd = os::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
 			if (fd < 0) continue;
-			::fcntl(fd, F_SETFL, O_NONBLOCK);
-			bool ok = ::connect(fd, a->ai_addr, a->ai_addrlen) == 0;
+			os::fcntl(fd, F_SETFL, O_NONBLOCK);
+			bool ok = os::connect(fd, a->ai_addr, a->ai_addrlen) == 0;
 			if (!ok && errno == EINPROGRESS) {                    // wait up to 5 s, then see how it went
 				pollfd p{fd, POLLOUT, 0};
 				int err = 0;
 				socklen_t l = sizeof err;
-				ok = ::poll(&p, 1, 5000) == 1 && ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &l) == 0 && err == 0;
+				ok = os::poll(&p, 1, 5000) == 1 && os::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &l) == 0 && err == 0;
 			}
 			if (ok) break;
-			::close(fd);
+			os::close(fd);
 			fd = -1;
 		}
-		::freeaddrinfo(res);
+		os::freeaddrinfo(res);
 		if (fd < 0) return -1;
-		::fcntl(fd, F_SETFL, 0);                                  // blocking from here, with a send timeout
+		os::fcntl(fd, F_SETFL, 0);                                  // blocking from here, with a send timeout
 		timeval tv{5, 0};
-		::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+		os::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
 		int one = 1;
-		::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+		os::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
 		return fd;
 	}
 	static bool send_all(int fd, const std::string &s)
 	{
 		for (size_t off = 0; off < s.size();) {
-			const ssize_t w = ::send(fd, s.data() + off, s.size() - off, MSG_NOSIGNAL);
+			const ssize_t w = os::send(fd, s.data() + off, s.size() - off, MSG_NOSIGNAL);
 			if (w < 0 && errno == EINTR) continue;
 			if (w <= 0) return false;
 			off += size_t(w);
@@ -342,11 +337,11 @@ private:
 		double last_tx = now_s(), last_rx = now_s(), ping_at = 0;
 		while (run_) {
 			pollfd p{fd, POLLIN, 0};
-			const int pr = ::poll(&p, 1, 100);
+			const int pr = os::poll(&p, 1, 100);
 			if (pr < 0 && errno != EINTR) break;
 			if (pr > 0) {                                         // whatever the broker sends is framed and discarded
 				char b[1024];
-				const ssize_t r = ::recv(fd, b, sizeof b, 0);
+				const ssize_t r = os::recv(fd, b, sizeof b, 0);
 				if (r <= 0) break;
 				in.append(b, size_t(r));
 				last_rx = now_s();
@@ -420,8 +415,8 @@ private:
 			bool acked = false;
 			if (fd >= 0) {
 				acked = session(fd);
-				::shutdown(fd, SHUT_RDWR);
-				::close(fd);
+				os::shutdown(fd, SHUT_RDWR);
+				os::close(fd);
 			}
 			if (acked) {
 				if (run_) std::printf("[mqtt] connection to %s:%d lost; reconnecting\n", cfg_.host.c_str(), cfg_.port);

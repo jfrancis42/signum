@@ -5,6 +5,22 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased (3.0.0-pre3)
 
+### Added
+- **A Windows build of `signum-comms`** (a `.zip`, no modems; [Installing: Windows](install.md#windows-signum-comms-only)).
+  Native MinGW-w64, one static `signum-comms.exe`, built and smoke-tested (it is started, answers its WebSocket hello
+  and syncs files between two copies) by the release workflow on a Windows machine; not yet tried by a person on a
+  Windows desktop. The operating system's calls (sockets, files, processes, signals) go through one layer,
+  `src/os_compat.hpp`, which is a set of `using` lines on Linux, so the Linux builds are unchanged.
+  - **Windows file names in the sync** ([File sync](sync.md#windows-file-names)): names Windows cannot hold are
+    translated on the disk only and back on reading (`%XX` for `< > : " / \ | ? *` and control characters, `%25` for `%`,
+    reserved device names and trailing dots or spaces escaped); two names that differ only in case get a second disk
+    name `name (2).ext`, recorded in the state folder and reported every time; long paths work; a file another
+    program holds open is retried at the next sync and reported.
+  - Why no modems: PACTOR-1/2/3's fixed ARQ cycle needs audio and turnaround timing that ordinary Windows does not
+    guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever
+    to exist. GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future.
+  - Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`.
+
 ### Changed
 - **GQTor: each window-timing shift is checked before it is made** (`GQTOR_TC_VERIFY`, on;
   [GQTor](gqtor.md)). The delay-profile estimate misread high-S/N single paths (sidelobes read as a 4-6 ms spread)

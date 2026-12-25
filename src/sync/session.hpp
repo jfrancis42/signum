@@ -701,7 +701,8 @@ private:
 		const std::string exp = op.expect ? *op.expect : "";
 		if (now != exp) { failed_ct_++; nak(op, false, "changed here during the sync"); final_[op.index] = "failed"; return false; }
 		if (!now.empty() && now != DIR_HASH) cache_.add_file(folder_.full(op.path), now);
-		if (!folder_.write_atomic(op.path, data, op.mtime)) { failed_ct_++; nak(op, false, "cannot write it"); final_[op.index] = "failed"; return false; }
+		if (!folder_.write_atomic(op.path, data, op.mtime)) { failed_ct_++; if (!folder_.why.empty()) winnames::notice(folder_.why); nak(op, false, folder_.why.empty() ? "cannot write it" : "cannot write it: " + folder_.why); final_[op.index] = "failed"; flush_notices(); return false; }
+		flush_notices();
 		state_.set_base(op.path, op.hash, session_);
 		installed_[op.path] = op.hash ? *op.hash : "";
 		final_[op.index] = "ok";
@@ -714,12 +715,13 @@ private:
 
 	void nak(const Op &op, bool retry, const std::string &why) { queue(NAK, "{\"op\":" + std::to_string(op.index) + ",\"retry\":" + (retry ? "true" : "false") + ",\"why\":" + jsonm::quote(why) + "}"); if (!retry) { final_[op.index] = "failed"; emit_file(op.index, "failed"); } }
 
-	void do_rename(const Op &op) { folder_.rename_rel(op.path, op.new_); emit_file(op.index, "ok"); }
+	void do_rename(const Op &op) { folder_.rename_rel(op.path, op.new_); emit_file(op.index, "ok"); flush_notices(); }
 	void do_mkdir(const Op &op)
 	{
 		const std::string cur = folder_.current_hash(op.path);
 		if (!cur.empty() && cur != DIR_HASH) { nak(op, false, "a file is in the way"); return; }
 		folder_.mkdir_rel(op.path);
+		flush_notices();
 		state_.set_base(op.path, std::string(DIR_HASH), session_);
 		queue(ACK, "{\"op\":" + std::to_string(op.index) + "}");
 		emit_file(op.index, "ok");
@@ -741,10 +743,15 @@ private:
 		if (cur.empty()) ok = true;
 		else if (cur != exp) { nak(op, false, "changed here during the sync"); return; }
 		else if (cur == DIR_HASH) ok = folder_.rmdir_rel(op.path);
-		else { cache_.add_file(folder_.full(op.path), cur); ::unlink(folder_.full(op.path).c_str()); state_.scan_cache.erase(op.path); ok = true; }
+		else { cache_.add_file(folder_.full(op.path), cur); ok = folder_.remove_rel(op.path); if (ok) state_.scan_cache.erase(op.path); }
 		if (ok) { state_.set_base(op.path, std::nullopt, session_); queue(ACK, "{\"op\":" + std::to_string(op.index) + "}"); emit_file(op.index, "ok"); }
-		else nak(op, false, "cannot delete");
+		else nak(op, false, folder_.why.empty() ? "cannot delete" : "cannot delete: " + folder_.why);
+		flush_notices();
 	}
+
+	// what the folder had to tell the user (a file name Windows cannot hold as it is, a file another program has open):
+	// into the sync's event stream, so the GUI shows it, and the log
+	void flush_notices() { for (const std::string &n : winnames::take_notices()) emit_("info", "{\"text\":" + jsonm::quote(n) + "}"); }
 
 	// peer's ACK/NAK/SKIP for ops I own (sends, await_local)
 	void on_answer(uint8_t t, const jsonm::Value &m)

@@ -17,8 +17,7 @@
 
 #include "rigctl.hpp"          // tcp_connect
 
-#include <poll.h>
-#include <sys/socket.h>
+#include "os_compat.hpp"
 #include <unistd.h>
 
 #include <atomic>
@@ -205,7 +204,7 @@ private:
 					else { off_ = false; host_ = want_host_; port_ = want_port_; }
 					retarget_ = false;
 				}
-				if (fd >= 0) { ::close(fd); fd = -1; }
+				if (fd >= 0) { os::close(fd); fd = -1; }
 				g = GpsStatus{}; next_try = 0; buf.clear();
 				{ std::lock_guard<std::mutex> l(pm_); pmode_ = 0; }
 				status_ = 0;
@@ -217,24 +216,24 @@ private:
 				fd = radio::tcp_connect(host_, port_, 1000);
 				if (fd < 0) { g.on_disconnect(); publish(g); continue; }
 				const char *watch = "?WATCH={\"enable\":true,\"json\":true}\n";
-				if (::send(fd, watch, std::strlen(watch), MSG_NOSIGNAL) < 0) { ::close(fd); fd = -1; continue; }
+				if (os::send(fd, watch, std::strlen(watch), MSG_NOSIGNAL) < 0) { os::close(fd); fd = -1; continue; }
 				g.on_connect(); publish(g); buf.clear();
 			}
 			pollfd pf{fd, POLLIN, 0};
-			const int r = ::poll(&pf, 1, 1000);   // 1 s: also recompute status for staleness
+			const int r = os::poll(&pf, 1, 1000);   // 1 s: also recompute status for staleness
 			if (r > 0 && (pf.revents & POLLIN)) {
 				char d[1024];
-				const ssize_t n = ::recv(fd, d, sizeof d, MSG_DONTWAIT);
-				if (n <= 0) { if (n == 0) { ::close(fd); fd = -1; g.on_disconnect(); } }
+				const ssize_t n = os::recv(fd, d, sizeof d, MSG_DONTWAIT);
+				if (n <= 0) { if (n == 0) { os::close(fd); fd = -1; g.on_disconnect(); } }
 				else {
 					buf.append(d, size_t(n));
 					size_t k;
 					while ((k = buf.find('\n')) != std::string::npos) { g.on_json(buf.substr(0, k), now()); buf.erase(0, k + 1); }
 				}
-			} else if (r < 0) { ::close(fd); fd = -1; g.on_disconnect(); }
+			} else if (r < 0) { os::close(fd); fd = -1; g.on_disconnect(); }
 			publish(g);
 		}
-		if (fd >= 0) ::close(fd);
+		if (fd >= 0) os::close(fd);
 	}
 };
 

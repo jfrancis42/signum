@@ -21,6 +21,8 @@
 
 #include <unistd.h>
 
+#include "os_compat.hpp"
+
 #include "app_events.hpp"
 #include "comms_core.hpp"
 #include "event_notify.hpp"
@@ -124,7 +126,8 @@ static bool modem_key(const std::string &k)
 
 int main(int argc, char **argv)
 {
-	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	os::init_environment();
+	os::line_buffered_stdout();
 	for (int i = 1; i < argc; i++)
 		if (!std::strcmp(argv[i], "--list-knobs")) { signum::knobs::list(stdout); return 0; }
 	if (const int rc = training_setup(argc, argv)) return rc;   // (before anything reads a path: training.hpp)
@@ -270,8 +273,7 @@ int main(int argc, char **argv)
 		mqtt.training = signum::training::net();
 		if (!mqtt.start(core)) return 2;
 	}
-	for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, on_stop_signal);
-	std::signal(SIGPIPE, SIG_IGN);
+	os::install_stop_signals(on_stop_signal);
 
 	signum::GpsReader gps_reader;                     // --gps: this station's position from gpsd (src/radio/gps.hpp)
 	bool gps_on = false;

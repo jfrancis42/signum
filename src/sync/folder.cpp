@@ -4,7 +4,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include "merge.hpp"
 
-#include <fnmatch.h>
+#include "../os_compat.hpp"
 
 #include <string>
 #include <vector>
@@ -21,8 +21,8 @@ std::string ignored_by(const std::string &p, const std::vector<std::string> &pat
 	for (size_t i = 0; i <= p.size(); i++)
 		if (i == p.size() || p[i] == '/') { parts.push_back(p.substr(s, i - s)); s = i + 1; }
 	for (const std::string &pat : patterns) {
-		if (::fnmatch(pat.c_str(), p.c_str(), 0) == 0) return pat;
-		for (const std::string &x : parts) if (::fnmatch(pat.c_str(), x.c_str(), 0) == 0) return pat;
+		if (os::fnmatch(pat, p)) return pat;
+		for (const std::string &x : parts) if (os::fnmatch(pat, x)) return pat;
 	}
 	return "";
 }

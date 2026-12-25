@@ -24,7 +24,7 @@
 
 #include <fcntl.h>
 #include <stdlib.h>
-#include <sys/ioctl.h>
+#include "os_compat.hpp"
 #include <termios.h>
 #include <unistd.h>
 
@@ -36,12 +36,12 @@ namespace util {
 struct SerialSys {
 	virtual ~SerialSys() = default;
 	virtual int open(const char *path, int flags) { return ::open(path, flags); }
-	virtual int close(int fd) { return ::close(fd); }
+	virtual int close(int fd) { return os::close(fd); }
 	virtual int modem(int fd, unsigned long req, int bits) { return ::ioctl(fd, req, &bits); }   // TIOCMBIS / TIOCMBIC
 	virtual int get(int fd, termios &t) { return ::tcgetattr(fd, &t); }
 	virtual int set(int fd, const termios &t) { return ::tcsetattr(fd, TCSANOW, &t); }
-	virtual ssize_t read(int fd, void *b, size_t n) { return ::read(fd, b, n); }
-	virtual ssize_t write(int fd, const void *b, size_t n) { return ::write(fd, b, n); }
+	virtual ssize_t read(int fd, void *b, size_t n) { return os::read(fd, b, n); }
+	virtual ssize_t write(int fd, const void *b, size_t n) { return os::write(fd, b, n); }
 	// A USB serial port (the chip keeps its rate at B0): /sys/class/tty/NAME/device lies under a USB device.
 	virtual bool usb(const std::string &path)
 	{

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Jeff Francis, N0GQ
 # configure: hand-written (not autotools) for Signum. Checks the C++17
 # compiler and ALSA, writes config.mk, which the Makefile includes.
-prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no signing=default hfsim=no hfsim_inc= pqc=default images=no profile=all
+windows=no prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no signing=default hfsim=no hfsim_inc= pqc=default images=no profile=all
 for a in "$@"; do
 	case $a in
 		--prefix=*) prefix=${a#*=} ;;
@@ -88,6 +88,11 @@ Which program this builds (docs/md/install.md "Three packages"): one code base, 
                      so one package built with it does not install on both
   CXX, CXXFLAGS, LDFLAGS       compiler and flags (environment or VAR=value)
 
+Windows: with a MinGW-w64 compiler (CXX=x86_64-w64-mingw32-g++, or an MSYS2 UCRT64 shell) the
+configure is for the signum-comms package only, linked statically; ALSA and Opus are not needed.
+OpenSSL, zstd, zlib and xz are (MSYS2: mingw-w64-ucrt-x86_64-openssl, -zstd, -zlib, -xz).
+Then: make windows-zip
+
 Needs a C++17 compiler; the ALSA, Opus, zlib, liblzma and zstd (1.4 or later: Signum's
 compression between two Signums) headers and libraries; and OpenSSL's libcrypto 3.0 or
 later in every build (the encrypted internet links). Debian, Ubuntu, Raspberry Pi OS:
@@ -120,6 +125,17 @@ fi
 # The default optimisation: -O3 for arm64 (2026-12-23, Raspberry Pi 4: GQTor decode -6.5 % CPU over -O2 with the
 # same decisions, docs/md/performance.md; no gain on x86-64, which stays at -O2). No -ffast-math: the floating-point
 # results are the same at either level. A CXXFLAGS of your own replaces all of this.
+# A MinGW-w64 compiler (an MSYS2 shell, or a cross compiler) builds the Windows package: signum-comms only, linked
+# statically, with GNU extensions on (the POSIX names the compatibility layer relies on).
+case $($CXX -dumpmachine 2>/dev/null) in *mingw*|*windows*) windows=yes ;; esac
+winlibs=
+if [ "$windows" = yes ]; then
+	[ "$profile" = all ] && profile=comms        # (the default profile is the only one it can mean)
+	[ "$profile" = comms ] || { echo "configure: the Windows build is signum-comms only: --profile=comms" >&2; exit 1; }
+	[ -n "${LDFLAGS:-}" ] || LDFLAGS=-static
+	winlibs="-lws2_32 -liphlpapi -lbcrypt -lcrypt32 -lgdi32 -luser32 -ladvapi32"
+	[ -n "${CXXFLAGS:-}" ] || CXXFLAGS="-std=gnu++17 -O2 -g0 -Wall -Wextra -pthread -DNOMINMAX -D_WIN32_WINNT=0x0A00"
+fi
 if [ -z "${CXXFLAGS:-}" ]; then
 	case $($CXX -dumpmachine 2>/dev/null) in aarch64*|arm64*) opt=-O3 ;; *) opt=-O2 ;; esac
 	CXXFLAGS="-std=c++17 $opt -g -Wall -Wextra -pthread"
@@ -145,8 +161,9 @@ else echo no; fail "$CXX does not build C++17 programs (needs g++ 8 or later; se
 printf 'checking for pkg-config... '
 if command -v ${host:+$host-}pkg-config >/dev/null 2>&1; then PKG=${host:+$host-}pkg-config; echo yes
 elif command -v pkg-config >/dev/null 2>&1; then PKG=pkg-config; echo yes
-else PKG=; echo "no (optional)"; fi
+else PKG=;  echo "no (optional)"; fi
 
+[ "$windows" = yes ] && pkgstatic=--static || pkgstatic=
 case $profile in all|modem|comms) ;; *) fail "--profile=modem, all or comms (see --help)" ;; esac
 acf= alibs= pcf= plibs=
 if [ "$profile" = comms ]; then
@@ -159,7 +176,7 @@ int main() { snd_pcm_t *h = 0; return snd_pcm_close(h) ? 1 : 0; }
 C
 acf= alibs=-lasound
 if [ -n "$PKG" ] && $PKG --exists alsa 2>/dev/null; then
-	acf=$($PKG --cflags alsa); alibs=$($PKG --libs alsa)
+	acf=$($PKG --cflags alsa); alibs=$($PKG $pkgstatic --libs alsa)
 fi
 if $CXX $CXXFLAGS $acf $LDFLAGS "$t/b.cpp" -o "$t/b" $alibs >/dev/null 2>&1; then echo yes
 else echo no; fail "ALSA headers or library not found. Install libasound2-dev (Debian/Ubuntu) or alsa-lib-devel (Fedora/RHEL), or give CXXFLAGS/LDFLAGS for it"; fi
@@ -170,7 +187,7 @@ cat > "$t/o.cpp" <<'C'
 int main() { int e = 0; OpusEncoder *enc = opus_encoder_create(48000, 1, OPUS_APPLICATION_AUDIO, &e); opus_encoder_destroy(enc); return e; }
 C
 pcf= plibs=-lopus
-if [ -n "$PKG" ] && $PKG --exists opus 2>/dev/null; then pcf=$($PKG --cflags opus); plibs=$($PKG --libs opus); fi
+if [ -n "$PKG" ] && $PKG --exists opus 2>/dev/null; then pcf=$($PKG --cflags opus); plibs=$($PKG $pkgstatic --libs opus); fi
 if $CXX $CXXFLAGS $pcf $LDFLAGS "$t/o.cpp" -o "$t/o" $plibs >/dev/null 2>&1; then echo yes
 else echo no; fail "Opus headers or library not found (needed for RX-audio monitoring). Install libopus-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), opus-devel (Fedora) or opus (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
 fi
@@ -181,7 +198,7 @@ cat > "$t/zl.cpp" <<'C'
 int main() { unsigned char b[4] = {1, 2, 3, 4}; uLongf n = 16; unsigned char o[16]; return (compress2(o, &n, b, 4, 9) == Z_OK && crc32(0L, b, 4)) ? 0 : 1; }
 C
 zlcf= zllibs=-lz
-if [ -n "$PKG" ] && $PKG --exists zlib 2>/dev/null; then zlcf=$($PKG --cflags zlib); zllibs=$($PKG --libs zlib); fi
+if [ -n "$PKG" ] && $PKG --exists zlib 2>/dev/null; then zlcf=$($PKG --cflags zlib); zllibs=$($PKG $pkgstatic --libs zlib); fi
 if $CXX $CXXFLAGS $zlcf $LDFLAGS "$t/zl.cpp" -o "$t/zl" $zllibs >/dev/null 2>&1; then echo yes
 else echo no; fail "zlib not found (needed for native chat's framing). Install zlib1g-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), zlib-devel (Fedora) or zlib (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
 
@@ -191,7 +208,7 @@ cat > "$t/xz.cpp" <<'C'
 int main() { lzma_options_lzma o; return lzma_lzma_preset(&o, 6) ? 1 : 0; }
 C
 xzcf= xzlibs=-llzma
-if [ -n "$PKG" ] && $PKG --exists liblzma 2>/dev/null; then xzcf=$($PKG --cflags liblzma); xzlibs=$($PKG --libs liblzma); fi
+if [ -n "$PKG" ] && $PKG --exists liblzma 2>/dev/null; then xzcf=$($PKG --cflags liblzma); xzlibs=$($PKG $pkgstatic --libs liblzma); fi
 if $CXX $CXXFLAGS $xzcf $LDFLAGS "$t/xz.cpp" -o "$t/xz" $xzlibs >/dev/null 2>&1; then echo yes
 else echo no; fail "liblzma not found (needed for file sync's compression). Install liblzma-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), xz-devel (Fedora) or xz (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
 
@@ -207,8 +224,8 @@ cat > "$t/c.cpp" <<'C'
 #endif
 int main() { unsigned char k[32] = {1}; EVP_PKEY *p = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, 0, k, 32); EVP_PKEY_free(p); return EVP_aes_256_gcm() ? 0 : 1; }
 C
-ocf= olibs=-lcrypto
-if [ -n "$PKG" ] && $PKG --exists 'libcrypto >= 3.0.0' 2>/dev/null; then ocf=$($PKG --cflags libcrypto); olibs=$($PKG --libs libcrypto); fi
+ocf= olibs="-lcrypto $winlibs"
+if [ -n "$PKG" ] && $PKG --exists 'libcrypto >= 3.0.0' 2>/dev/null; then ocf=$($PKG --cflags libcrypto); olibs=$($PKG $pkgstatic --libs libcrypto); fi
 if $CXX $CXXFLAGS $ocf $LDFLAGS "$t/c.cpp" -o "$t/c" $olibs >/dev/null 2>&1; then echo yes
 else echo no; fail "OpenSSL libcrypto 3.0 or later not found, needed for the encrypted internet links of file sync (every build). Install libssl-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), openssl-devel (Fedora) or openssl (Arch)"; fi
 # zstd: always (Signum's compression between two Signums, plain or encrypted links: docs/md/encryption.md "Compression")
@@ -218,7 +235,7 @@ cat > "$t/z.cpp" <<'C'
 int main() { ZSTD_CCtx *c = ZSTD_createCCtx(); ZSTD_CCtx_setParameter(c, ZSTD_c_compressionLevel, 19); ZSTD_freeCCtx(c); return ZSTD_versionNumber() >= 10400 ? 0 : 1; }
 C
 zcf= zlibs=-lzstd
-if [ -n "$PKG" ] && $PKG --exists 'libzstd >= 1.4.0' 2>/dev/null; then zcf=$($PKG --cflags libzstd); zlibs=$($PKG --libs libzstd); fi
+if [ -n "$PKG" ] && $PKG --exists 'libzstd >= 1.4.0' 2>/dev/null; then zcf=$($PKG --cflags libzstd); zlibs=$($PKG $pkgstatic --libs libzstd); fi
 if $CXX $CXXFLAGS $zcf $LDFLAGS "$t/z.cpp" -o "$t/z" $zlibs >/dev/null 2>&1; then echo yes
 else echo no; fail "zstd (1.4 or later) not found, needed for Signum's compression between two Signums (every build). Install libzstd-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), libzstd-devel (Fedora) or zstd (Arch)"; fi
 if [ "$crypto" = yes ]; then
@@ -274,7 +291,7 @@ if [ "$images" = yes ]; then
 int main() { jpeg_compress_struct c; jpeg_error_mgr e; c.err = jpeg_std_error(&e); jpeg_create_compress(&c); jpeg_destroy_compress(&c); return 0; }
 C
 	jcf= jlibs=-ljpeg
-	if [ -n "$PKG" ] && $PKG --exists libjpeg 2>/dev/null; then jcf=$($PKG --cflags libjpeg); jlibs=$($PKG --libs libjpeg); fi
+	if [ -n "$PKG" ] && $PKG --exists libjpeg 2>/dev/null; then jcf=$($PKG --cflags libjpeg); jlibs=$($PKG $pkgstatic --libs libjpeg); fi
 	if $CXX $CXXFLAGS $jcf $LDFLAGS "$t/j.cpp" -o "$t/j" $jlibs >/dev/null 2>&1; then echo yes
 	else echo no; fail "libjpeg not found, needed for --enable-images. Install libjpeg-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), libjpeg-turbo-devel (Fedora) or libjpeg-turbo (Arch), or configure without --enable-images"; fi
 	icf="-DSIGNUM_IMAGES $jcf" ilibs=$jlibs iwhat=jpeg
@@ -287,7 +304,7 @@ C
 			heif) printf '#include <libheif/heif.h>\nint main() { heif_context *c = heif_context_alloc(); heif_context_free(c); return 0; }\n' > "$t/i.cpp" ;;
 		esac
 		cf= ll=$fl
-		if [ -n "$PKG" ] && $PKG --exists $pc 2>/dev/null; then cf=$($PKG --cflags $pc); ll=$($PKG --libs $pc); fi
+		if [ -n "$PKG" ] && $PKG --exists $pc 2>/dev/null; then cf=$($PKG --cflags $pc); ll=$($PKG $pkgstatic --libs $pc); fi
 		if $CXX $CXXFLAGS $cf $LDFLAGS "$t/i.cpp" -o "$t/i" $ll >/dev/null 2>&1; then echo yes; icf="$icf -D$def $cf"; ilibs="$ilibs $ll"; iwhat="$iwhat,$n"
 		else echo "no (no $n copies)"; fi
 	done
@@ -300,10 +317,11 @@ cat > config.mk <<M
 CXX      = $CXX
 CXXFLAGS = $CXXFLAGS $acf $pcf $zlcf $xzcf $ccf $icf
 LDFLAGS  = $LDFLAGS
-LIBS     = $alibs $plibs $zllibs $xzlibs $clibs $ilibs
+LIBS     = $alibs $plibs $zllibs $xzlibs $clibs $ilibs $winlibs
 CRYPTO   = $crypto
 SIGNING  = $signing
 PROFILE  = $profile
+WINDOWS  = $windows
 PQC      = $pqc
 CRYPTO_LIBS = $clibs
 HFSIM    = $hfsim

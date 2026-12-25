@@ -14,6 +14,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "os_compat.hpp"
 #include "../util/json_mini.hpp"
 
 #include <fcntl.h>
@@ -49,7 +50,7 @@ inline std::string new_id()
 	clock_gettime(CLOCK_REALTIME, &ts);
 	const uint64_t ms = uint64_t(ts.tv_sec) * 1000 + uint64_t(ts.tv_nsec / 1000000);
 	unsigned char r[3] = {0, 0, 0};
-	if (int fd = ::open("/dev/urandom", O_RDONLY); fd >= 0) { (void)!::read(fd, r, 3); ::close(fd); }
+	(void)os::random_bytes(r, 3);
 	char b[32];
 	std::snprintf(b, sizeof b, "%011llx%02x%02x%02x", (unsigned long long)ms, r[0], r[1], r[2]);
 	return b;

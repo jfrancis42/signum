@@ -19,6 +19,7 @@
 //   Check: <the first 4 bytes of SHA-256("Signum key check v1" | kind | key), hex>
 //   -----END SIGNUM PUBLIC KEY-----
 #pragma once
+#include "os_compat.hpp"
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -127,7 +128,7 @@ public:
 	KeyStore() = default;
 	KeyStore(const KeyStore &) = delete;
 	KeyStore &operator=(const KeyStore &) = delete;
-	~KeyStore() { if (lock_fd_ >= 0) ::close(lock_fd_); }
+	~KeyStore() { if (lock_fd_ >= 0) os::close(lock_fd_); }
 	// The directory's lock: one Signum per key directory (two sharing one would share the station key
 	// and overwrite each other's files). Taken for the whole run (released when the process ends).
 	// "" or why not (another Signum holds it: the message names its pid and --key-dir). create: make

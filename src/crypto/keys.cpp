@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 //
 // KeyStore member functions (out of keys.hpp, so that they build in parallel).
+#include "os_compat.hpp"
 #include "keys.hpp"
 #include "knobs.hpp"
 
@@ -24,18 +25,18 @@ std::string KeyStore::lock(bool create)
 	if (!e.empty()) return lock_err_ = e;
 	const int fd = ::open(path("lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	if (fd < 0) return lock_err_ = "cannot open " + path("lock") + ": " + std::strerror(errno);
-	if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+	if (!os::lock_exclusive(fd)) {
 		char b[32] = {0};
-		const ssize_t n = ::pread(fd, b, sizeof b - 1, 0);
+		const ssize_t n = os::pread(fd, b, sizeof b - 1, 0);
 		std::string pid = n > 0 ? std::string(b, size_t(n)) : "";
 		while (!pid.empty() && !std::isdigit(uint8_t(pid.back()))) pid.pop_back();
-		::close(fd);
+		os::close(fd);
 		return lock_err_ = "the key directory " + dir_ + " is in use by another Signum" + (pid.empty() ? "" : " (process " + pid + ")") +
 		                   ": two Signums must not share one key directory (they would share the station key and overwrite each other's"
 		                   " known stations); give this one its own with --key-dir DIR";
 	}
 	const std::string me = std::to_string(long(::getpid())) + "\n";
-	if (::ftruncate(fd, 0) == 0 && ::pwrite(fd, me.data(), me.size(), 0) < 0) {}
+	if (::ftruncate(fd, 0) == 0 && os::pwrite(fd, me.data(), me.size(), 0) < 0) {}
 	lock_fd_ = fd;
 	lock_err_.clear();
 	return "";
@@ -171,12 +172,12 @@ std::string KeyStore::write_file(const char *f, const std::string &t, bool secre
 	const std::string tmp = path(f) + ".new";
 	const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (fd < 0) return "cannot write " + tmp + ": " + std::strerror(errno);
-	::fchmod(fd, 0600);
+	os::fchmod(fd, 0600);
 	size_t o = 0;
-	while (o < t.size()) { const ssize_t k = ::write(fd, t.data() + o, t.size() - o); if (k <= 0) { ::close(fd); return "cannot write " + tmp; } o += size_t(k); }
+	while (o < t.size()) { const ssize_t k = os::write(fd, t.data() + o, t.size() - o); if (k <= 0) { os::close(fd); return "cannot write " + tmp; } o += size_t(k); }
 	::fsync(fd);
-	::close(fd);
-	if (::rename(tmp.c_str(), path(f).c_str()) != 0) return "cannot replace " + path(f) + ": " + std::strerror(errno);
+	os::close(fd);
+	if (os::rename(tmp.c_str(), path(f).c_str()) != 0) return "cannot replace " + path(f) + ": " + std::strerror(errno);
 	return "";
 }
 

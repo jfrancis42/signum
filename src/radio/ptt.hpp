@@ -48,12 +48,10 @@
 #include "../util/serial_safe.hpp"
 
 #include <fcntl.h>
-#include <sys/ioctl.h>
+#include "os_compat.hpp"
 #include <termios.h>
 #include <unistd.h>
 
-#include <netinet/in.h>
-#include <sys/socket.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -141,7 +139,7 @@ public:
 	}
 	void close()
 	{
-		if (spec_.kind == PttKind::RIG) { if (fd_ >= 0) { raw_key(false); ::close(fd_); fd_ = -1; } }
+		if (spec_.kind == PttKind::RIG) { if (fd_ >= 0) { raw_key(false); os::close(fd_); fd_ = -1; } }
 		else if (port_.fd() >= 0) { raw_key(false); port_.close(); }   // lines low, port at B0
 		keyed_ = false;
 	}
@@ -231,7 +229,7 @@ private:
 	{
 		char d[256];
 		ssize_t n;
-		while ((n = ::recv(fd_, d, sizeof d, MSG_DONTWAIT)) > 0)
+		while ((n = os::recv(fd_, d, sizeof d, MSG_DONTWAIT)) > 0)
 			for (ssize_t i = 0; i < n; i++) {
 				if (d[i] != '\n') { if (line_n_ < int(sizeof line_) - 1) line_[line_n_++] = d[i]; continue; }
 				line_[line_n_] = 0;
@@ -252,7 +250,7 @@ private:
 		if (ext_tx_ || now - t_unkey_ < 0.3) { rig_stuck_ = false; return; }
 		if (rig_stuck_) {
 			rig_stuck_ = false;
-			(void)!::send(fd_, "T 0\n", 4, MSG_DONTWAIT | MSG_NOSIGNAL);
+			(void)!os::send(fd_, "T 0\n", 4, MSG_DONTWAIT | MSG_NOSIGNAL);
 			if (rig_unkeys_++ % 20 == 0)
 				std::fprintf(stderr, "[ptt] the radio was still keyed after our unkey: \"T 0\" again (%ld time(s); a second keying path, e.g. the interface's VOX PTT, holds it)\n", rig_unkeys_);
 		}
@@ -263,8 +261,8 @@ private:
 			if (freq_wait_ > 0 && now - freq_ask_ > 5.0) freq_wait_ = 0;
 			if (freq_on_ && now - t_unkey_ >= 2.0 && now - freq_ask_ >= 2.0 && freq_wait_ == 0) {
 				freq_ask_ = now; freq_wait_ = 1;
-				(void)!::send(fd_, "f\n", 2, MSG_DONTWAIT | MSG_NOSIGNAL);
-			} else (void)!::send(fd_, "t\n", 2, MSG_DONTWAIT | MSG_NOSIGNAL);
+				(void)!os::send(fd_, "f\n", 2, MSG_DONTWAIT | MSG_NOSIGNAL);
+			} else (void)!os::send(fd_, "t\n", 2, MSG_DONTWAIT | MSG_NOSIGNAL);
 		}
 	}
 	double last_now_ = 0;
@@ -317,7 +315,7 @@ private:
 		case PttKind::CIV: civ_drain(); rig_stuck_ = false; civ_tx(on); return;
 		case PttKind::RIG: {                             // non-blocking; rigctld's answers are drained first
 			rig_drain(); rig_stuck_ = false;
-			(void)!::send(fd_, on ? "T 1\n" : "T 0\n", 4, MSG_DONTWAIT | MSG_NOSIGNAL);
+			(void)!os::send(fd_, on ? "T 1\n" : "T 0\n", 4, MSG_DONTWAIT | MSG_NOSIGNAL);
 			return;
 		}
 		default: return;

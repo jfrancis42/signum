@@ -13,7 +13,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
+#include "os_compat.hpp"
 #include <unistd.h>
 
 #include <algorithm>
@@ -114,19 +114,7 @@ bool sig_from_b64(const std::string &s, ed25519::Sig &g)
 	return true;
 }
 std::string sig_b64(const ed25519::Sig &g) { return b64_encode(g.data(), g.size()); }
-bool random_seed(ed25519::Seed &s)
-{
-	const int fd = ::open("/dev/urandom", O_RDONLY);
-	if (fd < 0) return false;
-	size_t got = 0;
-	while (got < s.size()) {
-		const ssize_t n = ::read(fd, s.data() + got, s.size() - got);
-		if (n <= 0) { ::close(fd); return false; }
-		got += size_t(n);
-	}
-	::close(fd);
-	return true;
-}
+bool random_seed(ed25519::Seed &s) { return os::random_bytes(s.data(), s.size()); }
 constexpr double kSkew = 600;                  // a record issued further ahead of our clock than this is refused
 constexpr double kMaxLife = 400 * 86400.0;     // and one valid longer than this
 constexpr double kRevokeLife = 365 * 86400.0;  // a revocation floods this long
@@ -486,9 +474,9 @@ bool Nodes::save_key(const std::string &path, const ed25519::Seed &s) const
 	const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (fd < 0) return false;
 	const std::string t = std::string(kKeyHeader) + "\n" + b64_encode(s.data(), s.size()) + "\n";
-	const bool ok = ::write(fd, t.data(), t.size()) == ssize_t(t.size()) && ::fsync(fd) == 0;
-	::close(fd);
-	if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
+	const bool ok = os::write(fd, t.data(), t.size()) == ssize_t(t.size()) && ::fsync(fd) == 0;
+	os::close(fd);
+	if (!ok || os::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
 	return true;
 }
 
@@ -1114,9 +1102,9 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 					l = o;
 	b.services = services;
 	for (const std::string &x : fixed_services) if (std::find(b.services.begin(), b.services.end(), x) == b.services.end()) b.services.push_back(x);
-	struct statvfs sv;
-	if (::statvfs(root.c_str(), &sv) == 0) {
-		const double mb = double(sv.f_bavail) * double(sv.f_frsize) / 1e6;
+	const double free_b = os::free_bytes(root);
+	if (free_b >= 0) {
+		const double mb = free_b / 1e6;
 		b.store = mb >= 1 ? int(std::floor(std::log10(mb))) : 0;
 	}
 	if (rot_until_ > now_ && !rot_prev_.empty() && signing::built()) b.has_prev = key_from_b64(rot_prev_, b.prev) && sig_from_b64(rot_sig_, b.prev_sig);

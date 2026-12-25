@@ -6,6 +6,7 @@
 // no training.
 #pragma once
 
+#include "os_compat.hpp"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -61,7 +62,7 @@ inline int training_setup(int argc, char **argv)
 	if (!tr::parse_speed(speed, m.factor)) { std::fprintf(stderr, "--training-speed %s: instant, fast, real, or a factor 1-100\n", speed.c_str()); return 2; }
 	m.speed = speed;
 	auto absolute = [](std::string p) {
-		if (!p.empty() && p[0] != '/') { char b[4096]; if (getcwd(b, sizeof b)) p = std::string(b) + "/" + p; }
+		if (!p.empty() && !os::is_absolute(p)) { char b[4096]; if (getcwd(b, sizeof b)) p = std::string(b) + "/" + p; }
 		std::string o;   // "." and ".." taken out, so a prefix check means what it says
 		std::vector<std::string> parts;
 		for (size_t i = 0; i <= p.size();) {

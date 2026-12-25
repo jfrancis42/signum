@@ -7,6 +7,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "os_compat.hpp"
 #include "schedule.hpp"
 #include "rules.hpp"
 #include "lqa.hpp"
@@ -70,7 +71,7 @@ inline bool write_file(const std::string &p, const std::string &text)
 	if (!f) return false;
 	const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
 	if (std::fclose(f) != 0 || !ok) { ::unlink(tmp.c_str()); return false; }
-	return ::rename(tmp.c_str(), p.c_str()) == 0;
+	return os::rename(tmp.c_str(), p.c_str()) == 0;
 }
 inline std::vector<std::string> list_dir(const std::string &d, bool dirs)
 {
@@ -1433,10 +1434,7 @@ private:
 	static tesla::Key random_key()
 	{
 		tesla::Key k{};
-		FILE *f = std::fopen("/dev/urandom", "rb");
-		const bool ok = f && std::fread(k.data(), 1, k.size(), f) == k.size();
-		if (f) std::fclose(f);
-		if (!ok) throw std::runtime_error("no /dev/urandom");
+		if (!os::random_bytes(k.data(), k.size())) throw std::runtime_error("no system random numbers (/dev/urandom)");
 		return k;
 	}
 	std::function<std::string(const std::string &, int64_t)> signer_fn()

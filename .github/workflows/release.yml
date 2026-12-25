@@ -7,6 +7,7 @@
 # each conflicts with and replaces the other two and the old package name `signum`.
 # Built on Ubuntu 22.04 (glibc 2.35) with g++ 12, so the packages run on it and everything newer:
 # Debian 12+, Raspberry Pi OS (64-bit, bookworm)+, Ubuntu 22.04+, Mint 21+.
+# Plus a Windows zip of signum-comms only (job `windows`, MSYS2/MinGW-w64).
 name: release
 on:
   push:
@@ -139,8 +140,55 @@ jobs:
           test -f /usr/local/share/signum/www/index.html
           ./${{ matrix.pkg }}-[0-9]*/install.sh --uninstall
 
+  # Windows (docs/md/install.md "Windows (signum-comms only)"): signum-comms.exe built with MinGW-w64 (UCRT) in MSYS2 on a
+  # real Windows machine, linked statically, then STARTED there: dist/windows/smoke-test.py checks --version, the GUI page and
+  # the WebSocket hello (build.profile "comms") and syncs files between two copies over TCP on 127.0.0.1, including names
+  # Windows cannot hold. The zip is attached to the release with the Linux packages. Not run by hand before the first tag.
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-xz
+            mingw-w64-ucrt-x86_64-zstd
+            mingw-w64-ucrt-x86_64-python
+      - name: The tag matches VERSION
+        run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
+      - name: Build signum-comms.exe and the zip
+        run: |
+          ./configure --profile=comms
+          make -j4 windows-zip
+      - name: The program says it is the comms build
+        run: |
+          build/signum.exe --version | head -2
+          build/signum.exe --version | grep -q "build: signum-comms "
+      - name: Smoke test (start it, hello over the WebSocket, sync two copies over TCP)
+        run: python dist/windows/smoke-test.py --bin build/signum.exe --www www
+      - name: Smoke test the zip's own copy
+        run: |
+          d=$(mktemp -d)
+          unzip -q out/signum-comms-*-windows-x64.zip -d "$d"
+          python dist/windows/smoke-test.py --bin "$d"/signum-comms-*/signum-comms.exe --www "$d"/signum-comms-*/www
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signum-windows
+          path: out/signum-comms-*-windows-x64.zip
+          if-no-files-found: error
+
   release:
-    needs: install-test
+    needs: [install-test, windows]
     runs-on: ubuntu-24.04
     # Signed software updates (docs/md/updates.md): TURNED OFF (2026-12-22, the owner: software updates over the
     # mesh are disabled in every build). The steps are kept but never run (`if: false`); to bring them back, build

@@ -23,13 +23,10 @@
 #pragma once
 
 #include <fcntl.h>
-#include <poll.h>
+#include "os_compat.hpp"
 #include <signal.h>
-#include <sys/ioctl.h>
 #include <sys/prctl.h>
-#include <sys/socket.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -65,7 +62,7 @@ inline void unkey(int fd, uint8_t addr)
 {
 	const uint8_t f[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x00, 0x00, 0xFD};
 	for (int k = 0; k < 3; k++) {
-		if (::write(fd, f, sizeof f) < 0) {}
+		if (os::write(fd, f, sizeof f) < 0) {}
 		timespec ts{0, 30 * 1000 * 1000};
 		::nanosleep(&ts, nullptr);
 	}
@@ -89,11 +86,11 @@ inline void unkey(int fd, uint8_t addr)
 	std::string in;
 	for (;;) {
 		pollfd p{sock, POLLIN, 0};
-		const int r = ::poll(&p, 1, 20);
+		const int r = os::poll(&p, 1, 20);
 		bool eof = gone() || ::getppid() != parent;
 		if (!eof && r > 0) {
 			char b[64];
-			const ssize_t n = ::read(sock, b, sizeof b);
+			const ssize_t n = os::read(sock, b, sizeof b);
 			if (n <= 0 && !(n < 0 && (errno == EINTR || errno == EAGAIN))) eof = true;
 			else if (n > 0) in.append(b, size_t(n));
 		}
@@ -104,10 +101,10 @@ inline void unkey(int fd, uint8_t addr)
 			if (m.rfind("ARM ", 0) == 0) {
 				deadline = now_s() + std::atof(m.c_str() + 4);
 				armed = true;
-				if (::send(sock, "OK\n", 3, MSG_NOSIGNAL) < 0) eof = true;
+				if (os::send(sock, "OK\n", 3, MSG_NOSIGNAL) < 0) eof = true;
 			} else if (m == "DIS") {
 				armed = false;
-				if (::send(sock, "OK\n", 3, MSG_NOSIGNAL) < 0) eof = true;
+				if (os::send(sock, "OK\n", 3, MSG_NOSIGNAL) < 0) eof = true;
 			} else if (m == "BYE") {
 				if (armed) unkey(fd, addr);
 				::_exit(0);
@@ -117,7 +114,7 @@ inline void unkey(int fd, uint8_t addr)
 		if (armed && now_s() > deadline) {
 			unkey(fd, addr);
 			armed = false;
-			if (::send(sock, "TRIP\n", 5, MSG_NOSIGNAL) < 0) { ::_exit(0); }
+			if (os::send(sock, "TRIP\n", 5, MSG_NOSIGNAL) < 0) { ::_exit(0); }
 		}
 	}
 }
@@ -135,9 +132,9 @@ public:
 		const pid_t parent = ::getpid();
 		std::fflush(nullptr);
 		const pid_t c = ::fork();
-		if (c < 0) { why = std::string("fork: ") + std::strerror(errno); ::close(sv[0]); ::close(sv[1]); return false; }
-		if (c == 0) { ::close(sv[0]); guard_detail::run(fd, sv[1], addr, parent); }
-		::close(sv[1]);
+		if (c < 0) { why = std::string("fork: ") + std::strerror(errno); os::close(sv[0]); os::close(sv[1]); return false; }
+		if (c == 0) { os::close(sv[0]); guard_detail::run(fd, sv[1], addr, parent); }
+		os::close(sv[1]);
 		sock_ = sv[0]; pid_ = c;
 		std::string e;
 		if (!ask("DIS", e)) { why = "the key-down watchdog did not answer: " + e; stop(); return false; }
@@ -157,7 +154,7 @@ public:
 	}
 	void stop() override
 	{
-		if (sock_ >= 0) { if (::send(sock_, "BYE\n", 4, MSG_NOSIGNAL) < 0) {} ::close(sock_); sock_ = -1; }
+		if (sock_ >= 0) { if (os::send(sock_, "BYE\n", 4, MSG_NOSIGNAL) < 0) {} os::close(sock_); sock_ = -1; }
 		if (pid_ > 0) {
 			for (int k = 0; k < 100; k++) {             // it exits at once (BYE) or within 20 ms (EOF)
 				if (::waitpid(pid_, nullptr, WNOHANG) == pid_) { pid_ = -1; break; }
@@ -178,7 +175,7 @@ private:
 	{
 		if (sock_ < 0) { why = "not running"; return false; }
 		const std::string s = m + "\n";
-		if (::send(sock_, s.data(), s.size(), MSG_NOSIGNAL) != ssize_t(s.size())) { why = "gone (" + std::string(std::strerror(errno)) + ")"; return false; }
+		if (os::send(sock_, s.data(), s.size(), MSG_NOSIGNAL) != ssize_t(s.size())) { why = "gone (" + std::string(std::strerror(errno)) + ")"; return false; }
 		const double end = guard_detail::now_s() + 1.0;
 		bool trip = false;
 		for (;;) {
@@ -195,11 +192,11 @@ private:
 			const double left = end - guard_detail::now_s();
 			if (left <= 0) { why = "no answer"; return false; }
 			pollfd p{sock_, POLLIN, 0};
-			const int r = ::poll(&p, 1, int(left * 1000) + 1);
+			const int r = os::poll(&p, 1, int(left * 1000) + 1);
 			if (r < 0 && errno == EINTR) continue;
 			if (r <= 0) continue;
 			char b[64];
-			const ssize_t n = ::read(sock_, b, sizeof b);
+			const ssize_t n = os::read(sock_, b, sizeof b);
 			if (n == 0) { why = "gone"; return false; }
 			if (n < 0) { if (errno == EINTR || errno == EAGAIN) continue; why = std::strerror(errno); return false; }
 			in_.append(b, size_t(n));

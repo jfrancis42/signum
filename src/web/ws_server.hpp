@@ -27,12 +27,8 @@
 // WebSocket stays open unless ws_auth is given.
 // POSIX sockets only (lwIP on the ESP32 has the same calls).
 #pragma once
-#include <arpa/inet.h>
+#include "os_compat.hpp"
 #include <fcntl.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -112,18 +108,18 @@ public:
 	bool start(const std::string &addr, int port, const std::string &web_auth, const std::string &ws_auth, const std::string &docroot, std::string &err)
 	{
 		web_auth_ = web_auth; ws_auth_ = ws_auth; docroot_ = docroot;
-		lfd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+		lfd_ = os::socket(AF_INET, SOCK_STREAM, 0);
 		if (lfd_ < 0) { err = "socket"; return false; }
 		int one = 1;
-		setsockopt(lfd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+		os::setsockopt(lfd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 		sockaddr_in sa{};
 		sa.sin_family = AF_INET; sa.sin_port = htons(uint16_t(port));
-		if (inet_pton(AF_INET, addr.c_str(), &sa.sin_addr) != 1) { err = "bad address " + addr; ::close(lfd_); lfd_ = -1; return false; }
-		if (::bind(lfd_, reinterpret_cast<sockaddr *>(&sa), sizeof sa) < 0 || ::listen(lfd_, 8) < 0) {
+		if (inet_pton(AF_INET, addr.c_str(), &sa.sin_addr) != 1) { err = "bad address " + addr; os::close(lfd_); lfd_ = -1; return false; }
+		if (os::bind(lfd_, reinterpret_cast<sockaddr *>(&sa), sizeof sa) < 0 || os::listen(lfd_, 8) < 0) {
 			err = std::string("bind ") + addr + ":" + std::to_string(port) + ": " + std::strerror(errno);
-			::close(lfd_); lfd_ = -1; return false;
+			os::close(lfd_); lfd_ = -1; return false;
 		}
-		fcntl(lfd_, F_SETFL, fcntl(lfd_, F_GETFL) | O_NONBLOCK);
+		os::fcntl(lfd_, F_SETFL, os::fcntl(lfd_, F_GETFL) | O_NONBLOCK);
 		run_ = true;
 		th_ = std::thread([this] { loop(); });
 		return true;
@@ -133,9 +129,9 @@ public:
 		if (!run_) return;
 		run_ = false;
 		if (th_.joinable()) th_.join();
-		for (auto &c : cl_) ::close(c.fd);
+		for (auto &c : cl_) os::close(c.fd);
 		cl_.clear();
-		if (lfd_ >= 0) ::close(lfd_);
+		if (lfd_ >= 0) os::close(lfd_);
 		lfd_ = -1;
 	}
 	bool running() const { return run_; }
@@ -229,19 +225,19 @@ private:
 			std::vector<pollfd> pf;
 			pf.push_back({lfd_, POLLIN, 0});
 			for (auto &c : cl_) pf.push_back({c.fd, short(POLLIN | (c.out.empty() ? 0 : POLLOUT)), 0});
-			::poll(pf.data(), pf.size(), 15);
+			os::poll(pf.data(), pf.size(), 15);
 			if (pf[0].revents & POLLIN) accept_one();
 			for (size_t i = 0; i < cl_.size(); i++) {
 				Client &c = cl_[i];
 				const short re = pf.size() > i + 1 ? pf[i + 1].revents : 0;
 				if (re & (POLLIN | POLLHUP | POLLERR)) {
 					char b[4096];
-					const ssize_t k = ::recv(c.fd, b, sizeof b, 0);
+					const ssize_t k = os::recv(c.fd, b, sizeof b, 0);
 					if (k <= 0) c.closing = c.dead = true;
 					else { c.in.append(b, size_t(k)); if (c.in.size() > (c.ws ? (2u << 20) : (5u << 20))) c.closing = true; else handle(c); }   // HTTP: bodies up to 4 MB (a forms zip)
 				}
 				if (!c.out.empty()) {
-					const ssize_t k = ::send(c.fd, c.out.data(), c.out.size(), MSG_NOSIGNAL);
+					const ssize_t k = os::send(c.fd, c.out.data(), c.out.size(), MSG_NOSIGNAL);
 					if (k > 0) c.out.erase(0, size_t(k));
 					else if (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK) c.closing = c.dead = true;
 					if (c.out.size() > (4u << 20)) c.closing = c.dead = true;   // a client that does not read
@@ -250,7 +246,7 @@ private:
 			for (size_t i = 0; i < cl_.size();) {
 				if (cl_[i].closing && (cl_[i].out.empty() || cl_[i].dead)) {   // the whole reply sent first (a page cut off over the LAN, 2026-10-23)
 					if (cl_[i].ws) push_in({cl_[i].id, "", 2, "", false});
-					::close(cl_[i].fd); cl_.erase(cl_.begin() + long(i));
+					os::close(cl_[i].fd); cl_.erase(cl_.begin() + long(i));
 				} else i++;
 			}
 			nclients_ = int(cl_.size());
@@ -259,16 +255,16 @@ private:
 	void accept_one()
 	{
 		sockaddr_in sa{}; socklen_t sl = sizeof sa;
-		const int fd = ::accept(lfd_, reinterpret_cast<sockaddr *>(&sa), &sl);
+		const int fd = os::accept(lfd_, reinterpret_cast<sockaddr *>(&sa), &sl);
 		if (fd < 0) return;
-		if (cl_.size() >= 16) { ::close(fd); return; }
-		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+		if (cl_.size() >= 16) { os::close(fd); return; }
+		os::fcntl(fd, F_SETFL, os::fcntl(fd, F_GETFL) | O_NONBLOCK);
 		int one = 1;
-		setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+		os::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
 		// A bounded kernel send buffer: without it a browser that reads slowly lets the kernel queue megabytes of
 		// waterfall ahead of a chat line, where the skip of lossy streams (kLossyBacklog) cannot see it.
 		int sb = 256 << 10;
-		setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sb, sizeof sb);
+		os::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sb, sizeof sb);
 		Client c; c.id = next_id_++; c.fd = fd;
 		cl_.push_back(std::move(c));
 	}

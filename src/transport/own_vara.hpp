@@ -5,9 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
+#include "os_compat.hpp"
 #include <unistd.h>
 
 #include <string>
@@ -21,15 +19,15 @@ inline std::string own_vara_bind = "127.0.0.1";      // its bind address
 inline bool vara_ports_free(const std::string &bind, int port)
 {
 	for (int p : {port, port + 1}) {
-		const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+		const int fd = os::socket(AF_INET, SOCK_STREAM, 0);
 		if (fd < 0) return true;
 		int one = 1;
-		::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+		os::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 		sockaddr_in a{};
 		a.sin_family = AF_INET;
 		a.sin_port = htons(uint16_t(p));
-		const bool ok = ::inet_pton(AF_INET, bind.c_str(), &a.sin_addr) == 1 && ::bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0;
-		::close(fd);
+		const bool ok = ::inet_pton(AF_INET, bind.c_str(), &a.sin_addr) == 1 && os::bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0;
+		os::close(fd);
 		if (!ok) return false;
 	}
 	return true;

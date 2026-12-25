@@ -8,9 +8,7 @@
 #pragma once
 
 #include <fcntl.h>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
+#include "os_compat.hpp"
 #include <unistd.h>
 
 #include <atomic>
@@ -88,7 +86,7 @@ private:
 	{
 		std::vector<std::string> out;
 		const std::string c = cmd + "\n";
-		if (::send(fd, c.data(), c.size(), MSG_NOSIGNAL) != ssize_t(c.size())) return out;
+		if (os::send(fd, c.data(), c.size(), MSG_NOSIGNAL) != ssize_t(c.size())) return out;
 		const double end = now() + 5.0;
 		while (now() < end) {
 			size_t k;
@@ -98,7 +96,7 @@ private:
 				if (out.back().compare(0, 5, "RPRT ") == 0 || out.size() >= want) return out;
 			}
 			char d[256];
-			const ssize_t n = ::recv(fd, d, sizeof d, MSG_DONTWAIT);
+			const ssize_t n = os::recv(fd, d, sizeof d, MSG_DONTWAIT);
 			if (n == 0) return {};
 			if (n < 0) { std::this_thread::sleep_for(std::chrono::milliseconds(15)); continue; }
 			buf.append(d, size_t(n));
@@ -110,23 +108,23 @@ private:
 	{
 		addrinfo hints{}, *res = nullptr;
 		hints.ai_socktype = SOCK_STREAM;
-		if (::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return -1;
+		if (os::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return -1;
 		int fd = -1;
 		for (addrinfo *a = res; a && fd < 0; a = a->ai_next) {
-			fd = ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+			fd = os::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
 			if (fd < 0) continue;
-			const int fl = ::fcntl(fd, F_GETFL, 0);
-			::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-			int r = ::connect(fd, a->ai_addr, a->ai_addrlen);
+			const int fl = os::fcntl(fd, F_GETFL, 0);
+			os::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+			int r = os::connect(fd, a->ai_addr, a->ai_addrlen);
 			if (r != 0) {
 				pollfd p{fd, POLLOUT, 0};
 				int err = 0;
 				socklen_t el = sizeof err;
-				if (::poll(&p, 1, timeout_ms) != 1 || ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err != 0) { ::close(fd); fd = -1; continue; }
+				if (os::poll(&p, 1, timeout_ms) != 1 || os::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err != 0) { os::close(fd); fd = -1; continue; }
 			}
-			::fcntl(fd, F_SETFL, fl);
+			os::fcntl(fd, F_SETFL, fl);
 		}
-		::freeaddrinfo(res);
+		os::freeaddrinfo(res);
 		return fd;
 	}
 	static bool rprt_ok(const std::vector<std::string> &a) { return !a.empty() && a.back() == "RPRT 0"; }
@@ -141,7 +139,7 @@ private:
 		char b[64];
 		if (j.hz > 0) {
 			std::snprintf(b, sizeof b, "F %.0f", j.hz);
-			if (!rprt_ok(ask(fd, buf, b, 1))) { r.text = std::string("rigctld refused ") + b; ::close(fd); return r; }
+			if (!rprt_ok(ask(fd, buf, b, 1))) { r.text = std::string("rigctld refused ") + b; os::close(fd); return r; }
 		}
 		if (!j.mode.empty()) {
 			std::snprintf(b, sizeof b, "M %s %d", j.mode.c_str(), j.passband);
@@ -152,7 +150,7 @@ private:
 			if (!rprt_ok(ask(fd, buf, b, 1))) r.text += std::string(r.text.empty() ? "" : "; ") + "rigctld refused " + b;
 		}
 		const auto f = ask(fd, buf, "f", 1);
-		::close(fd);
+		os::close(fd);
 		if (f.empty() || f[0].compare(0, 5, "RPRT ") == 0) { r.text = "no frequency read back" + (r.text.empty() ? std::string() : "; " + r.text); return r; }
 		r.hz = std::atof(f[0].c_str());
 		r.ok = r.hz > 0;

@@ -14,11 +14,8 @@
 // Plain POSIX sockets, non-blocking, pumped from the core's loop thread (never blocks). Transient clients:
 // a scraper connects, we answer the request and close. Modelled on src/vara.hpp / src/ardop.hpp.
 #pragma once
-#include <arpa/inet.h>
+#include "os_compat.hpp"
 #include <fcntl.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -68,18 +65,18 @@ public:
 	{
 		core_ = &core;
 		if (port <= 0) return true;
-		lfd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+		lfd_ = os::socket(AF_INET, SOCK_STREAM, 0);
 		int one = 1;
-		::setsockopt(lfd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+		os::setsockopt(lfd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 		sockaddr_in a{};
 		a.sin_family = AF_INET;
 		a.sin_port = htons(uint16_t(port));
 		if (::inet_pton(AF_INET, bind_addr.c_str(), &a.sin_addr) != 1) { err = "--metrics: not an IPv4 address: " + bind_addr; return fail(err); }
-		if (::bind(lfd_, reinterpret_cast<sockaddr *>(&a), sizeof a) < 0 || ::listen(lfd_, 8) < 0) {
+		if (os::bind(lfd_, reinterpret_cast<sockaddr *>(&a), sizeof a) < 0 || os::listen(lfd_, 8) < 0) {
 			err = "metrics: cannot listen on " + bind_addr + ":" + std::to_string(port) + ": " + std::strerror(errno);
 			return fail(err);
 		}
-		::fcntl(lfd_, F_SETFL, O_NONBLOCK);
+		os::fcntl(lfd_, F_SETFL, O_NONBLOCK);
 		std::fprintf(stderr, "[metrics] Prometheus metrics on http://%s:%d/metrics\n", bind_addr.c_str(), port);
 		return true;
 	}
@@ -89,25 +86,25 @@ public:
 		if (lfd_ < 0) return;
 		accumulate();
 		for (;;) {
-			const int c = ::accept(lfd_, nullptr, nullptr);
+			const int c = os::accept(lfd_, nullptr, nullptr);
 			if (c < 0) break;
-			::fcntl(c, F_SETFL, O_NONBLOCK);
+			os::fcntl(c, F_SETFL, O_NONBLOCK);
 			int one = 1;
-			::setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-			if (clients_.size() >= 16) { ::close(c); continue; }   // a flood: drop the newcomer
+			os::setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+			if (clients_.size() >= 16) { os::close(c); continue; }   // a flood: drop the newcomer
 			clients_.push_back({c, "", "", false});
 		}
 		for (size_t i = 0; i < clients_.size();) {
-			if (service(clients_[i])) { ::close(clients_[i].fd); clients_.erase(clients_.begin() + i); }
+			if (service(clients_[i])) { os::close(clients_[i].fd); clients_.erase(clients_.begin() + i); }
 			else i++;
 		}
 	}
 
 	void stop()
 	{
-		for (auto &c : clients_) ::close(c.fd);
+		for (auto &c : clients_) os::close(c.fd);
 		clients_.clear();
-		if (lfd_ >= 0) { ::close(lfd_); lfd_ = -1; }
+		if (lfd_ >= 0) { os::close(lfd_); lfd_ = -1; }
 	}
 
 private:
@@ -115,7 +112,7 @@ private:
 
 	bool fail(const std::string &err)
 	{
-		if (lfd_ >= 0) { ::close(lfd_); lfd_ = -1; }
+		if (lfd_ >= 0) { os::close(lfd_); lfd_ = -1; }
 		if (port_given) return false;
 		std::fprintf(stderr, "[metrics] %s: metrics off\n", err.c_str());
 		return true;
@@ -128,7 +125,7 @@ private:
 	{
 		char buf[2048];
 		for (;;) {
-			const ssize_t r = ::recv(cl.fd, buf, sizeof buf, 0);
+			const ssize_t r = os::recv(cl.fd, buf, sizeof buf, 0);
 			if (r == 0) { if (!cl.responded) return true; break; }
 			if (r < 0) { if (errno == EAGAIN || errno == EWOULDBLOCK) break; if (errno == EINTR) continue; return true; }
 			cl.in.append(buf, size_t(r));
@@ -141,7 +138,7 @@ private:
 		}
 		if (cl.responded) {
 			while (!cl.out.empty()) {
-				const ssize_t w = ::send(cl.fd, cl.out.data(), cl.out.size(), MSG_NOSIGNAL);
+				const ssize_t w = os::send(cl.fd, cl.out.data(), cl.out.size(), MSG_NOSIGNAL);
 				if (w < 0) { if (errno == EAGAIN || errno == EWOULDBLOCK) break; if (errno == EINTR) continue; return true; }
 				cl.out.erase(0, size_t(w));
 			}

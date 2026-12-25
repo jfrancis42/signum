@@ -24,6 +24,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "os_compat.hpp"
 #include "expiry.hpp"
 #include "folder.hpp"
 #include "radio_copy.hpp"
@@ -125,7 +126,7 @@ public:
 		std::fflush(f);
 		::fsync(::fileno(f));
 		std::fclose(f);
-		return std::rename(tmp.c_str(), p.c_str()) == 0;
+		return os::rename(tmp.c_str(), p.c_str()) == 0;
 	}
 
 private:

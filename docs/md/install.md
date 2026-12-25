@@ -24,7 +24,8 @@ or encrypted over the air ([Signing](signing.md)):
 - **Any other distribution** (Fedora, Arch, ...): the `.tar.gz`. It needs
   OpenSSL 3, zstd, zlib and liblzma, plus ALSA's library, Opus and, for real-time priority, `setcap`
   (`signum-comms` needs none of the last three: it has no sound card or modem). On Fedora:
-  `sudo dnf install openssl-libs libzstd zlib xz-libs alsa-lib opus libcap`.
+  `sudo dnf install openssl3-libs libzstd zlib xz-libs alsa-lib opus libcap` (Fedora 45 and later ship
+  OpenSSL 4, so OpenSSL 3 comes as `openssl3-libs`; on older Fedora it is `openssl-libs`).
 
   ```
   tar xzf signum-*-linux-amd64.tar.gz

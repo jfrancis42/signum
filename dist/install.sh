@@ -6,7 +6,7 @@
 #   sudo ./install.sh --uninstall [PREFIX]
 # Needs, for signum-all and signum-modem, ALSA's library (alsa-lib / libasound2), Opus (libopus0 / opus) for RX-audio
 # monitoring and setcap (libcap) for real-time priority; for every package zlib, liblzma, zstd (libzstd1 / libzstd: Signum's
-# compression) and OpenSSL 3 (libssl3 / openssl-libs). signum-comms (no HF modem) needs neither ALSA, Opus nor setcap.
+# compression) and OpenSSL 3 (libssl3 / openssl-libs, on Fedora 45+ openssl3-libs). signum-comms (no HF modem) needs neither ALSA, Opus nor setcap.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 un=no

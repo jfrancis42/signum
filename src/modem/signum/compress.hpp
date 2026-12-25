@@ -76,6 +76,18 @@ std::string decode(int type, const uint8_t *data, int nbytes, bool p2 = false, i
 //   transfer: e.g. the idle byte 0x1E travels as 1C 7E]; every other byte
 //   travels unchanged.
 // Stateful: a sequence may span packets.
+// The reference unit's RECEIVER reads it exactly as RleExpander below, a count below 0x20 (outside the spec's
+// coded range) included: Signum sending raw 1D 95 13 came out of the emulated unit's host port as 19 x 0x95,
+// raw 1D 1D 13 as 19 x 0x1D, and raw 1D 1C 7E as thirty 0x1C, which then started SIs that swallowed the text
+// up to the next space [bb-emu: tests/emu_binary_rx_test.py --probe, P2_TX_RAW, 2026-12-25]. Not negotiated:
+// nothing in the set-up says whether the stream is coded so. The reference unit's SENDER codes the host's bytes
+// by the link's level when it takes them into its queue: those it took while its status block still said level 1
+// (CONNECTED comes at the P1 set-up of a P2/P3 link, before the switch) go with the P1 coding, the 0x1C escapes
+// only (P1Station::escape), a literal 0x1D and no runs, though they travel in P3 packets, and every P2/P3
+// receiver garbles a 1D in them: a second emulated unit as receiver delivered the same bytes as Signum, byte for
+// byte (12 CRs, then 1D 95 13 as 19 x 0x95; 9,317 bytes for the 9,305 given) [bb-emu, same test, --emu-pair,
+// 2026-12-25]. Data given once the status block says level 2 or more arrives intact. The receive side is right
+// as it is; the host must not hand an SCS modem binary data before the switch (transport/scs_modem.cpp, data_hold).
 inline bool must_escape_1c(uint8_t b)
 {
 	return b == 0x0E || b == 0x0F || b == 0x10 || (b >= 0x14 && b <= 0x17) || b == 0x1C || b == 0x1E || b == 0x1F;

@@ -119,10 +119,14 @@ simulator links, 8-16 paired seeds per point, **not yet on the air or against a 
   down the sender resends the start of the packet at the lower level; P3 now drops what it already has, as P2 does.
   Before, 7 of 184 simulated links printed a stretch twice.
 - **No lost packet when a damaged one passes its CRC by chance** (fix 301, `P3_CNT_CHECK`): a packet with an
-  impossible counter is counted as failed and asked for again.
+  impossible counter is counted as failed and asked for again. Not while a switch of packet length we asked for is
+  pending (fix 303): an SCS modem's first long packet after short ones carries another counter (short 2, then long
+  1, 2, 3, ...), and taken as a false decode every long packet from it failed, on a clean channel.
 - **P1 set-up** (fixes 298-300, 302): a caller that missed our answer and calls again restarts our set-up instead of
   using up our looks (`P1_SU_LATE`); repeated set-up packets are combined (memory ARQ, `P1_SU_MARQ`); an answer far
-  from the callee's measured timing is not taken (`P1_SU_TRACK_MS`, 20 ms); a "set-up packet" read in a slot that
+  from the callee's measured timing is not taken (`P1_SU_TRACK_MS`, 20 ms); a 100 Bd set-up packet (after our CS4)
+  is timed from the centre of its CRC-good span, not its first good position, so our P3-accept falls in the
+  caller's window (fix 304, `P1_SU_CENTRE`); a "set-up packet" read in a slot that
   holds our own call, or whose caller field is no call sign, is refused (`P1_SU_SANITY`). In impulse noise (noisy
   urban, NVIS 20-30 dB) links that never connected went from 14 of 144 to 0; mean connect time 35 → 9 s.
 - **P3 set-up greeting combined over repeats** (fix 295, `P3_SU_MARQ`): at clean 0 dB, dead links 7 of 8 → 1.

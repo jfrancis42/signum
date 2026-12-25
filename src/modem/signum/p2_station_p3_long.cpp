@@ -59,6 +59,11 @@ void P2Station::deliver(const uint8_t *info, int nbytes, int status)
 	// rest padded) as holding idle.
 	if (!dec.empty()) led_rx_data_ = true;
 	if (dec.empty() || (type == 0 ? std::memchr(info, 0x1e, size_t(nbytes)) != nullptr : status >= 0 && !(status & 0x20))) led_rx_idle_ = true;
+	if (debug_ && !dec.empty()) {                       // the byte stream before the run-length expander and the SI layer
+		std::string h;
+		for (char c : dec) { char b[4]; std::snprintf(b, sizeof b, "%02x", uint8_t(c)); h += b; }
+		log("rx stream " + h);
+	}
 	{
 		const size_t base = rx_.size();
 		rx_ += rle_.feed(dec);

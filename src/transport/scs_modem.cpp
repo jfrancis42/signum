@@ -394,6 +394,23 @@ void ScsModemAdapter::send_req(const Req &r, double now)
 	tries_ = 0;
 }
 
+// An SCS modem codes the host's bytes by the link's level at the moment it takes them into its send queue
+// [bb-emu: the emulated reference unit, tests/emu_binary_rx_test.py, 2026-12-25]. CONNECTED comes at the P1
+// set-up, before the switch to P2/P3: the bytes given then (1,024 in that run, while the status block said
+// level 1) went out with only the 0x1C escapes, a literal 0x1D unescaped and no run-length coding, though they
+// travelled in P3 packets; the bytes given once it said level 3 were run-length coded, 0x1D as 1D 1D 61. A P3
+// receiver reads every 1D x n as a run, the reference unit's own too (Signum's raw 1D 95 13 came out of the
+// unit's host port as 19 x 0x95), so those early bytes were garbled: a sync of zlib data over the modem lost its
+// first 256-byte frame (1D 95 13 read as 19 x 0x95). Held here until the status block shows level 2 or more; a
+// link still at level 1 after kLevel1Hold seconds is a P1 link (the far end offered no more) and gets its data
+// then. MYLevel 1 (level=1): no hold. No status block (a modem that refuses G3 on channel 254): no hold.
+bool ScsModemAdapter::data_hold(double now) const
+{
+	if (!link_ || level == 1 || !status_ok_) return false;
+	if (link_->level_ >= 2) return false;
+	return link_->t_up_ > 0 && now - link_->t_up_ < kLevel1Hold;
+}
+
 bool ScsModemAdapter::next_req(double now)
 {
 	Req r;
@@ -402,7 +419,7 @@ bool ScsModemAdapter::next_req(double now)
 	else if (fetch_) { r.kind = R_FETCH; r.payload = "G"; }
 	else if (status_want_ && status_ok_) { r.kind = R_STATUS; r.ch = 254; r.payload = "G3"; status_want_ = false; }
 	else if (need_l_) { r.kind = R_L; r.payload = "L"; need_l_ = false; }
-	else if (link_ && link_->st_ == State::CONNECTED && !link_->waiting_.empty() && !link_->d_sent_ &&
+	else if (link_ && link_->st_ == State::CONNECTED && !link_->waiting_.empty() && !link_->d_sent_ && !data_hold(now) &&
 	         (outstanding() == 0 || outstanding() + std::min<size_t>(256, link_->waiting_.size()) <= window)) {
 		const size_t c = std::min<size_t>(256, link_->waiting_.size());
 		r.kind = R_DATA;

@@ -156,7 +156,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
-            make zip
+            make zip unzip
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-openssl

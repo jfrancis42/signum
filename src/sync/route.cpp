@@ -78,7 +78,7 @@ std::string strarr(const std::vector<std::string> &v)
 
 bool transport_rf(const std::string &tr)
 {
-	static const char *rf[] = {"signum", "signum-hf", "ax25", "ax25-1200", "ax25-9600", "rf-ip", "vara-fm", "vara-hf", "robust-packet"};
+	static const char *rf[] = {"signum", "signum-hf", "ax25", "ax25-1200", "ax25-9600", "rf-ip", "vara-fm", "vara-hf", "pactor", "robust-packet"};
 	for (const char *x : rf) if (tr == x) return true;
 	if (signum::training::sim_kind(tr)) return true;   // training's simulated transports count as RF (training.md)
 	return false;   // internet, tcp, and anything not known here: never part of an RF path
@@ -95,6 +95,7 @@ double transport_prior_bps(const std::string &tr)
 	if (tr == "ax25" || tr == "ax25-1200") return 90;
 	if (tr == "vara-fm") return 1000;
 	if (tr == "vara-hf") return 150;
+	if (tr == "pactor") return 150;   // an external SCS modem: a guess until measured (P3 a few hundred B/s at best)
 	return 150;   // Signum's radio link, and anything else
 }
 

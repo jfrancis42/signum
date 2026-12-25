@@ -3875,6 +3875,7 @@ const START = [
   ["ardop", "ARDOP port", "num", [0, 65534], "8515", "ARDOP host interface: commands here, data on the next port; 0 = off", "c_net"],
   ["ardop-bind", "ARDOP address", "text", null, "127.0.0.1", "0.0.0.0 for every interface (no password: trusted networks only)", "c_net"],
   ["ardop-ptt", "ARDOP PTT messages", "choice", ["off", "on"], "off", "send PTT TRUE/FALSE to the ARDOP client (Signum keys the radio itself)", "c_net"],
+  ["scs-modem", "External SCS modem (PACTOR)", "text", null, "none", "an SCS modem (PTC-II/IIex/IIusb/IIIusb, P4dragon) on a serial port that sync, mail and bundles may use: PORT[,SPEED][,FRAME][,FLOW][,call=CALL][,level=N][,init=FILE], e.g. /dev/ttyUSB0,115200,8N1,rtscts or COM3,57600,8N1; address-book kind pactor. Not the pty above, which is Signum's own emulated modem", "c_net"],
   ["metrics", "Metrics endpoint", "text", null, "", "Prometheus /metrics (read-only HTTP): [ADDR:]PORT, e.g. 0.0.0.0:9839; empty = off", "c_net"],
   ["mqtt", "MQTT broker", "text", null, "", "publish state, events and stats to an MQTT broker (publish-only; no TLS): HOST[:PORT], port 1883; empty = off", "c_net"],
   ["mqtt-id", "MQTT station name", "text", null, "the call sign", "this station's name on the broker: letters, digits, - _ . (unique per station sharing a broker, even with one call sign on two radios)", "c_net"],

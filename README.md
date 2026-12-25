@@ -24,7 +24,7 @@
 - **Faster between two Signums.** GQTor, Signum's own OFDM mode, adapts from a weak-signal M-FSK floor up to
   256-QAM and is several times faster than P3 on a good channel ([speed table](#the-speed-table)).
 - **A network on top.** New in 3.0.0: messages, mail, files and forms to any station, hop by hop over HF, VHF
-  packet, VARA or the internet, with receipts, an offline map, soundings, a scheduler and a training mode. Or
+  packet, VARA, an external SCS PACTOR modem or the internet, with receipts, an offline map, soundings, a scheduler and a training mode. Or
   switch it all off and run Signum as nothing but a modem.
 - **Built to be watched.** A browser front panel modelled on the hardware, a terminal and an LCD version of it, a
   waterfall, and an API for everything.
@@ -90,6 +90,7 @@ Details: [release history](docs/md/releases.md).
 | **ALE** | Alpha. Not yet tried on the air. |
 | **VARA** (as a transport) | **Untested.** Only XARA, an open-source modem that speaks VARA's host protocol, has been tested, not VARA itself (VARA runs only on Windows, and no Windows machine was available). Believed to work. |
 | **Dire Wolf packet** | Tested through a loopback only, not with real radios yet. |
+| **An external SCS modem** (PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb, P4dragon on a serial port, as a transport for sync, messages and mail; Linux and Windows) | **New, untested with real SCS hardware.** Tested over ptys against Signum's own emulation of the modem (passes) and against the emulated reference firmware (it answers a call and syncs; when it calls a Signum modem the data arrives changed, an open problem between the two modems). The Windows serial code compiles but has not been run. See [Transports](docs/md/transports.md#an-external-scs-modem-pactor). |
 | **Winlink** | Signum is the *modem* for Winlink (Pat or Winlink Express runs the session over it). Becoming a full Winlink client is a future goal; it needs the Winlink Development Team's approval, and the team has paused certifying new clients. See [What's new in 3.0](docs/md/whats-new-3.md#future-a-full-winlink-client). |
 
 What has and has not been tried is spelled out in [What's new in

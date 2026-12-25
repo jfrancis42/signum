@@ -101,6 +101,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"ardop", StartOpt::INT, 0, 65534, nullptr},
 	    {"ardop-bind", StartOpt::TEXT, 0, 0, nullptr},
 	    {"ardop-ptt", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"scs-modem", StartOpt::TEXT, 0, 0, nullptr},          // an external SCS PACTOR modem (docs/md/transports.md)
 	    {"metrics", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt-id", StartOpt::TEXT, 0, 0, nullptr},

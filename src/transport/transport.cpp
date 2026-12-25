@@ -68,14 +68,16 @@ std::string AddressBook::load()
 			err += path + ":" + std::to_string(ln) + ": " + kind + ": a training station has no radio (only internet and the simulated sim-hf, sim-vhf, sim-vara-fm); ";
 			continue;
 		}
-		if (w.size() < 2 || !valid_kind(kind) || (kind != "signum" && kind.compare(0, 5, "vara-") != 0 && w.size() < 3)) {
-			err += path + ":" + std::to_string(ln) + ": expected CALL internet|rf-ip|ax25|vara-fm|vara-hf|signum ADDRESS; ";
+		if (w.size() < 2 || !valid_kind(kind) || (kind != "signum" && kind.compare(0, 5, "vara-") != 0 && kind != "pactor" && w.size() < 3)) {
+			err += path + ":" + std::to_string(ln) + ": expected CALL internet|rf-ip|ax25|vara-fm|vara-hf|pactor|signum ADDRESS; ";
 			continue;
 		}
 		std::string opts;
 		for (size_t k = 3; k < w.size(); k++) opts += (opts.empty() ? "" : " ") + w[k];
-		if (kind.compare(0, 5, "vara-") == 0 && w.size() < 3) w.push_back(upper(w[0]));   // the modem calls the station by its own call
-		entries.push_back(Address{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || kind.compare(0, 5, "vara-") == 0 ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2]), opts});
+		const bool modem_call = kind.compare(0, 5, "vara-") == 0 || kind == "pactor";   // (an external modem's: CALL[@WHICH])
+		if (modem_call && w.size() < 3) w.push_back(upper(w[0]));   // the modem calls the station by its own call
+		if (modem_call && w[2][0] == '@') w[2] = upper(w[0]) + w[2];
+		entries.push_back(Address{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || modem_call ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2]), opts});
 	}
 	std::fclose(f);
 	return err;

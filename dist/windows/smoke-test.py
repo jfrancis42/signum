@@ -177,7 +177,17 @@ def tail(st):
 def longpath(base, *parts):
     """A path the operating system takes however long it is (Windows: the \\\\?\\ form, which is also what lets a test make CON.txt)."""
     p = os.path.abspath(os.path.join(base, *parts))
-    return ("\\\\?\\" + p) if WIN else p
+    # MSYS2's Python spells D:/a/b with forward slashes; the \\?\ form takes backslashes only
+    return ("\\\\?\\" + p.replace("/", "\\")) if WIN else p
+
+
+def make_parents(base, rel):
+    r"""Make the folders of rel under base (which exists) one level at a time: os.makedirs on a \\?\ path walks up to
+    \\?\D: and fails there."""
+    parts = rel.split("/")[:-1]
+    for i in range(1, len(parts) + 1):
+        d = longpath(base, *parts[:i])
+        if not os.path.isdir(d): os.mkdir(d)
 
 
 # ---- 1. --version
@@ -224,7 +234,7 @@ try:
         files["CON.txt"] = b"a name Windows reserves\n"                          # made with the \\?\ prefix: Windows lets a program do that
     for rel, data in files.items():
         p = longpath(adir, *rel.split("/"))
-        os.makedirs(os.path.dirname(p), exist_ok=True)
+        make_parents(adir, rel)
         with open(p, "wb") as f: f.write(data)
     # the case collision: B has readme.TXT already, A makes Readme.txt (a different name on every system but Windows)
     with open(longpath(adir, "Readme.txt"), "wb") as f: f.write(b"A's readme\n")

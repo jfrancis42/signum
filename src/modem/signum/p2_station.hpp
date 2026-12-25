@@ -509,7 +509,6 @@ public:
 		for (int id : ids) {
 			if (id == signum::gqtor::kAckId) gqtor_short_ack_ = true;
 			else if (id == signum::gqtor::kBurstRemCap) gqtor_burst_rem_ = signum::gqtor::burst_rem_on();
-			else if (id == signum::gqtor::kDftsCap) continue;   // (a capability, taken out by agree(); never a rung)
 			else gqtor_agreed_.push_back(id);
 		}
 	}

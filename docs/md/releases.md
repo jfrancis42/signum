@@ -13,9 +13,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   block length and codes. Simulator: single blocks at equal peak power need 0.35-1.1 dB less on SL5-SL7 and
   1.8-2.65 dB less on SL7b, white noise and fading alike; whole links +29 % at clean 8 dB PEP, +95 % at 4 dB,
   +7 to +20 % on residential, NVIS, rural 12 dB and flutter 8 dB, +21 % through the bench radio model; nothing
-  robustly slower. Not used on the QAM rungs (they lose under fading). **A waveform change:** it is advertised as
-  a capability, and a pair where only one end has it (a 3.0.0-pre2 peer) links without those rungs (MF3-MF5, then
-  SL8 up); `GQTOR_DFTS=0` restores plain OFDM, identical to 3.0.0-pre2. Not yet on the air.
+  robustly slower. Not used on the QAM rungs (they lose under fading). **A waveform change, not negotiated:**
+  GQTor is alpha, so SL5-SL7b and the short ACK of a 3.0.0-pre2 station and a later one no longer interoperate
+  (the M-FSK floor and SL8 up still do); upgrade both ends. `GQTOR_DFTS=0` (both ends) restores plain OFDM,
+  identical to 3.0.0-pre2. Not yet on the air.
 
 ## 3.0.0-pre2 (pre-release, 2026-12-24)
 

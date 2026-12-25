@@ -301,7 +301,7 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		return true;
 	}
 	const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
-	const std::vector<int> agreed = signum::gqtor::agree(mine, peer);   // (also drops the rungs a one-sided kDftsCap changes)
+	const std::vector<int> agreed = signum::gqtor::agree(mine, peer);
 	if (agreed.empty()) { log("[gqtor] direct GQTor call from " + from + ": no shared GQTor ladder; ignored"); return true; }
 	if (!answer) {
 		if (!cfg_.allow_gqtor) { log("[gqtor] direct GQTor call from " + from + ": GQTor is off here; ignored"); return true; }

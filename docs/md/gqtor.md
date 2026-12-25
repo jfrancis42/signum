@@ -3663,12 +3663,10 @@ there, a link that takes one more turn reads 4 % slower, and that happened in 9 
 climb from SL5 to SL11 in their first four bursts, and the controller took one step a burst earlier. With a
 transfer four times as long the same channel reads +3.8 % (13 of 16) and clean 35 dB +14.9 % (16 of 16).
 
-**Both ends.** It is a different waveform on the same rung ids, so it is advertised as a capability (id 11 in the
-ladder, like the burst count on id 12). When only one end has it, the rungs it changes (SL5, SL6, SL7, SL7b and
-the short ACK) are left out of the agreed ladder: such a pair links on MF3-MF5 and SL8 up, and neither sends the
-other a block it cannot read. A 3.0.0-pre2 station is such a peer; `GQTOR_DFTS=0` on the new end gives the pair
-the old rungs back. With the M-FSK floor off (`GQTOR_MFSK=0`, a test hook) the CALL itself goes at SL5 and a
-mismatched pair does not hear each other at all.
+**Both ends.** It is a different waveform on the same rung ids and it is NOT negotiated (owner, 2026-12-25: GQTor
+is alpha, no backwards compatibility). A 3.0.0-pre2 station and a later one agree on SL5, SL6, SL7, SL7b and the
+short ACK but cannot read each other's blocks there; the M-FSK floor and SL8 up still interoperate. Upgrade both
+ends. `GQTOR_DFTS=0` (both ends, a test switch) is plain OFDM, identical to 3.0.0-pre2.
 
 The rung advice needs less for these rungs (SL5 0.5 dB, SL6 and SL7 1.0, SL7b 1.8); the S/N a block reads is
 within 0.6 dB of the plain rung's from the working point up. The receiver's per-row gain (`GQTOR_DDROW`) and
@@ -3780,9 +3778,9 @@ in [Soundings](sounding.md).
 - **Compatibility:** GQTor never goes on the air with a non-Signum station. It is
   negotiated only between GQTor-capable Signums and otherwise falls back to
   P1/P2/P3. Different Signum versions interoperate on the speed levels they share.
-  A 3.0.0-pre2 station and a later one share MF3-MF5 and SL8 up, not SL5-SL7b: those
-  rungs are DFT-spread since (see [DFT-spread OFDM](#dft-spread-ofdm-on-the-bpsk-and-qpsk-rungs-2026-12-2425-simulator-gqtor_dfts-on);
-  `GQTOR_DFTS=0` on the later one restores them).
+  GQTor is alpha and keeps no backwards compatibility: a 3.0.0-pre2 station and a later
+  one do not interoperate on SL5-SL7b, which are DFT-spread since (see [DFT-spread OFDM](#dft-spread-ofdm-on-the-bpsk-and-qpsk-rungs-2026-12-2425-simulator-gqtor_dfts-on));
+  upgrade both ends.
 - **Legality:** GQTor's data waveform stays within a standard SSB bandwidth
   (≤ 2.8 kHz), within the current U.S. HF data-emission bandwidth limit. As with
   any mode, operate within your licence and local regulations. Encryption, where

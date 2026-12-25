@@ -193,12 +193,10 @@ constexpr int kAckId = 16;
 // timer (simulator, 48 links NVIS + noisy urban: 233 of 312 collisions came right after the replier had decoded
 // blocks of that burst). GQTOR_BURST_REM=0: neither advertised nor used.
 constexpr int kBurstRemCap = 12;
-// kDftsCap (2026-12-24): DFT-spread OFDM (GQTOR_DFTS, Phy::dfts_rows) on the OFDM rungs of at most dfts_bits() bits a
-// symbol (SL5-SL7b and the short ACK). A different waveform on the same rung ids, so it is advertised like
-// kBurstRemCap, on id 11 (the retired SL3 rung's, never advertised by a default build either: its bit in the compact
-// CALL's mask is free). agree() drops those rungs when only one end has it: a mismatched pair links on the M-FSK
-// floor and SL8 up, and never sends each other blocks the other cannot read.
-constexpr int kDftsCap = 11;
+// GQTOR_DFTS (2026-12-24, on since 2026-12-25): DFT-spread OFDM (Phy::dfts_rows) on the OFDM rungs of at most
+// dfts_bits() bits a symbol (SL5-SL7b and the short ACK). It is part of those rungs' waveform: not advertised and not
+// negotiated (GQTor is alpha, so a peer without it is simply incompatible on those rungs; owner, 2026-12-25). Both
+// ends must run the same setting; =0 is for tests only.
 inline int dfts_mode() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DFTS"); return e ? std::atoi(e) : 1; }(); return v; }   // on since 2026-12-25
 inline int dfts_bits() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DFTS_BITS"); return e ? std::atoi(e) : 2; }(); return v; }
 inline bool burst_rem_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_REM"); return !e || std::atoi(e) != 0; }(); return on; }
@@ -239,7 +237,6 @@ inline std::vector<int> supported_ids(int max_sl = 0, int min_mf = kGqMinDefault
 		    && !(mf_number(r[i].id) && mf_number(r[i].id) < min_mf)) v.push_back(r[i].id);
 	v.push_back(kAckId);
 	if (burst_rem_on()) v.push_back(kBurstRemCap);
-	if (dfts_mode() > 0) v.push_back(kDftsCap);
 	return v;
 }
 
@@ -266,10 +263,6 @@ inline std::vector<int> agree(const std::vector<int> &a, const std::vector<int> 
 	std::sort(x.begin(), x.end());
 	std::sort(y.begin(), y.end());
 	std::set_intersection(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(out));
-	// kDftsCap: not a rung (never in the result); only one end has it -> the rungs it changes are not shared
-	const bool da = std::binary_search(x.begin(), x.end(), kDftsCap), db = std::binary_search(y.begin(), y.end(), kDftsCap);
-	out.erase(std::remove(out.begin(), out.end(), kDftsCap), out.end());
-	if (da != db) out.erase(std::remove_if(out.begin(), out.end(), [](int id) { const ModeDef *m = mode(id); return m && dfts_rung(*m); }), out.end());
 	const auto &r = registry();
 	auto rank = [&r](int id) { for (size_t i = 0; i < r.size(); i++) if (r[i].id == id) return int(i); return 1 << 20; };
 	std::stable_sort(out.begin(), out.end(), [&rank](int p, int q) { return rank(p) < rank(q); });

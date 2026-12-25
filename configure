@@ -69,7 +69,9 @@ Which program this builds (docs/md/install.md "Three packages"): one code base, 
   --profile=comms    everything except the HF modems: chat, file sync and the whole network over
                      the transports that need no modem of ours (internet TCP, AX.25 through Dire
                      Wolf, an external VARA modem). No PACTOR, no GQTor, no sound card, soundings,
-                     ALE or tune tone, no host interfaces. The package signum-comms
+                     ALE or tune tone, no host interfaces, no terminal or LCD front panel and
+                     no virtual front panel in the GUI. --enable-signing yes, --enable-encryption
+                     no (encryption on the air is a modem function). The package signum-comms
                      (--disable-network is the old spelling of --profile=modem,
                      --enable-network of --profile=all)
   --enable-hfsim     build the audio-channel simulators (make tools: simplex-sim,
@@ -165,6 +167,9 @@ else PKG=;  echo "no (optional)"; fi
 
 [ "$windows" = yes ] && pkgstatic=--static || pkgstatic=
 case $profile in all|modem|comms) ;; *) fail "--profile=modem, all or comms (see --help)" ;; esac
+# encryption on the air is the HF modem's (it rides inside PACTOR / GQTor links): signum-comms may sign
+# (--enable-signing), not encrypt. Its internet links are encrypted in every build regardless.
+[ "$profile" = comms ] && [ "$crypto" = yes ] && fail "--enable-encryption is a modem function: --profile=comms can be built with --enable-signing, not with encryption (its internet links are always encrypted)"
 acf= alibs= pcf= plibs=
 if [ "$profile" = comms ]; then
 	echo "ALSA and Opus: not needed (--profile=comms has no HF modem and no sound card)"

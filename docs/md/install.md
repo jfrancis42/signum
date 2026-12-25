@@ -66,6 +66,10 @@ conflicts with and replaces the other two, and all three replace the old package
 suite: `signum-all` is its successor, and also *provides* `signum`). `apt install ./signum-comms_...deb` on a computer
 with `signum-all` swaps it, settings and sync folders kept. All three are built unsigned ([Signing](signing.md)): nothing they
 send over the air is signed or encrypted, and internet links (`signum-all`, `signum-comms`) are encrypted.
+Building `signum-comms` yourself: `--profile=comms --enable-signing` signs messages, records and receipts;
+`--enable-encryption` is refused for that profile, because encryption on the air rides inside the HF modem's own links
+(PACTOR, GQTor) and comms has none. Its internet links are encrypted regardless. `signum-comms` also has no virtual
+front panel in the GUI and no terminal or LCD front panel.
 `signum --version` says on its second line which package it is (`build: signum-modem ...`, `signum-all`,
 `signum-comms`), and the GUI's `hello` message carries `"build":{"profile":"modem|all|comms","modem":bool,"network":bool,...}`;
 the GUI hides what the build does not have. Software updates over the network are off in all three ([Software updates](updates.md)).

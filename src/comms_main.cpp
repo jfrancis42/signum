@@ -4,7 +4,7 @@
 // comms_main.cpp: the program of the signum-comms package (./configure --profile=comms, docs/md/install.md "Three
 // packages"): Signum without its HF modems. The same front end as the full program (src/web/frontend.cpp: the GUI
 // and API, chat, file sync, bundles, mail, forms, the scheduler) over the transports that need no modem of ours
-// (internet TCP, AX.25 through Dire Wolf, an external VARA modem), on a CommsCore (src/comms_core.hpp) instead of the
+// (internet TCP, AX.25 through Dire Wolf, an external VARA modem, an external SCS PACTOR modem on a serial port), on a CommsCore (src/comms_core.hpp) instead of the
 // modem's station core. There is no sound card, no PTT, no pty, no command interpreter and no audio loop: the main
 // loop below is the one a training station runs (src/signum.cpp), ten times a second more often than it needs.
 //
@@ -313,7 +313,7 @@ int main(int argc, char **argv)
 		if (slog_on && !j.empty()) station_log.note(j);
 	};
 
-	std::printf("[comms] running without a modem: the GUI on its port, the network over TCP, Dire Wolf and VARA modems\n");
+	std::printf("[comms] running without a modem: the GUI on its port, the network over TCP, Dire Wolf, VARA modems and SCS modems\n");
 	const double t0 = mono_s();
 	uint64_t k = 0;
 	while (!g_stop) {

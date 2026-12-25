@@ -1028,6 +1028,7 @@ int main(int argc, char **argv)
 	};
 	Pty pty;
 	if (pty_path != "none" && !pty.open_at(pty_path)) return 1;
+	if (pty_path != "none") signum::own_host_pty = pty_path;   // (--scs-modem refuses to drive our own emulated modem)
 	{
 		std::string err;
 		// --vara-modem refuses to be pointed at the server; the default port taken by something else (a VARA modem) is no server

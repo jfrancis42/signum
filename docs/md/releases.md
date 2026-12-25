@@ -20,6 +20,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
     guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever
     to exist. GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future.
   - Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`.
+- **Sync over an external SCS PACTOR modem** ([Transports](transports.md#an-external-scs-modem-pactor)), in the
+  `all` and `comms` packages: `--scs-modem PORT[,SPEED][,FRAME][,FLOW][,call=..][,level=..][,init=FILE]` (also
+  `scs-modem` in the settings file and the Configure tab) drives a PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb or P4dragon
+  on a real serial port, Linux (`/dev/ttyUSB0`, `/dev/serial/by-id/...`, termios) or Windows (`COM3`, `\\.\COM10`,
+  the Win32 comm API), with the speed, data bits, parity, stop bits, flow control and DTR/RTS given. Signum is the
+  modem's host, as Pat is: terminal-mode set-up (`MYcall`, `PTCH`, `CMsg 0`, `MYLevel`, an init file), then CRC host
+  mode (`JHOST4`) with calls, incoming calls, break-in (`%I`) when the reply waits in our modem, back-pressure from the modem's `L` answer, an orderly end only after the
+  last frame was acknowledged, the PACTOR level from the status block, and every error in the transport state. Address
+  book kind `pactor`. Tested over ptys: between two Signum modems, both ways; with the emulated reference firmware
+  answering a call. **Open**: when the emulated firmware calls a Signum modem, the link data arrives changed (at P2 and
+  P3; between the two modems, not in the transport). **Not yet with real SCS hardware, a radio, or on Windows** (the
+  Windows serial code compiles). `SIGNUM_SCS_TRACE=1` logs the host-mode exchange.
 
 ### Changed
 - **GQTor: each window-timing shift is checked before it is made** (`GQTOR_TC_VERIFY`, on;

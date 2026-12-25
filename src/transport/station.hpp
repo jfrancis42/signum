@@ -8,6 +8,7 @@
 
 #include "agw.hpp"
 #include "relay.hpp"
+#include "scs_modem.hpp"
 #include "sim.hpp"
 #include "tcp.hpp"
 #include "transport.hpp"
@@ -37,8 +38,8 @@ public:
 	// After the core is up. state_dir: where the measurements are kept. "" or why the station cannot start.
 	std::string start(Core &core, const std::string &state_dir);
 	// Modem-only (docs/md/modem-only.md): before start, forget every network transport (no TCP listener, no
-	// Direwolf, no external VARA modem, no relay, no bootstrap): nothing is opened, nothing listens.
-	void modem_only() { o_.tcp_listen.clear(); o_.agw.clear(); o_.vara_modem.clear(); o_.bootstrap.clear(); o_.pub.clear(); o_.pub_auto = false; o_.relay_offer.clear(); o_.relay_use = "off"; }
+	// Direwolf, no external VARA or SCS modem, no relay, no bootstrap): nothing is opened, nothing listens.
+	void modem_only() { o_.tcp_listen.clear(); o_.agw.clear(); o_.vara_modem.clear(); o_.scs_modem.clear(); o_.bootstrap.clear(); o_.pub.clear(); o_.pub_auto = false; o_.relay_offer.clear(); o_.relay_use = "off"; }
 	void pump(double now);
 
 	// A WebSocket request of ours ("transport_..."): true when it was one, `reply` the fields after "type"/"id".
@@ -47,7 +48,7 @@ public:
 
 private:
 	struct Opts {
-		std::vector<std::string> tcp_listen, agw, vara_modem, bootstrap;
+		std::vector<std::string> tcp_listen, agw, vara_modem, scs_modem, bootstrap;
 		std::string trust = "stored", book, key_dir;
 		bool sign = true;
 		std::vector<std::string> pub;            // --tcp-public HOST:PORT (as given)

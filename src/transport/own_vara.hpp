@@ -13,6 +13,9 @@
 namespace signum {
 inline int own_vara_port = 0;                        // the server's command port (data: port + 1)
 inline std::string own_vara_bind = "127.0.0.1";      // its bind address
+// The same for the host interface on a pty (--pty: Signum EMULATING an SCS modem), so that --scs-modem (Signum driving
+// an external SCS modem, scs_modem.hpp) can refuse to be pointed at it. "" = no pty.
+inline std::string own_host_pty;
 
 // Could the server listen on `port` and `port + 1` at `bind`? (The default --vara port, 8300, soft-fails when a VARA
 // modem already has it: then there is no server there for --vara-modem to clash with.)

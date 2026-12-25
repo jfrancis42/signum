@@ -11,6 +11,7 @@ several, and **Signum picks which one, never the operator**. The Sync tab shows 
 | `rf-ip` | TCP over an amateur IP mesh (AREDN, HamWAN): amateur RF | the same handshake in **verify** mode: both ends prove their key, the data is **in clear**, each record carries a tag |
 | `ax25` | connected-mode AX.25 packet through [Dire Wolf](https://github.com/wb2osz/direwolf)'s AGW port, 1200 or 9600 baud | plain AX.25 I-frames; Dire Wolf does the retries, the window and PTT |
 | `vara-fm`, `vara-hf` | an external **VARA FM** or **VARA HF** modem (its own program, licensed by its author), driven through its TCP ports | the modem's own protocol; Signum only sends it the sync stream |
+| `pactor` | an external **SCS PACTOR modem** (PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb, P4dragon DR-7400/DR-7800) on a serial port, driven in CRC host mode | the modem's own PACTOR ARQ link; Signum only sends it the sync stream |
 
 The sync protocol is the same on all of them (wire-compatible with `hf-sync`): a sync interrupted on one
 transport resumes on any other.
@@ -50,12 +51,14 @@ W1ABC      ax25       W1ABC-2@127.0.0.1:8010     # through the Dire Wolf on AGW 
 W1ABC      signum                                # the radio link (listed: ranked by its prior from the start)
 N0XYZ      vara-hf                               # through a VARA HF modem; the modem connects to N0XYZ
 W1ABC      vara-fm    W1ABC-1@127.0.0.1:8310     # VARA FM: the call the modem connects to, and which `--vara-modem`
+N0XYZ      pactor                                # through an SCS PACTOR modem; it connects to N0XYZ
+W1ABC      pactor     W1ABC-2@/dev/ttyUSB1       # the call to connect to, and which `--scs-modem` (its serial port)
 ```
 
 The call is the station's call sign (an SSID-less base call matches the station). An `ax25` address is the
 call-SSID its AGW client listens on; `@HOST:PORT` picks one of this station's `--agw` ports (otherwise the
 first). The same table maps an incoming AX.25 call (`N0XYZ-7`) back to the station (`N0XYZ`), so its sync
-folder is the same whichever transport it came by. For `vara-fm` and `vara-hf` the address is the call the modem is told to connect to (default: the station's own call; VARA calls may carry an SSID) and, after `@`, which of this station's `--vara-modem` ports to use (otherwise the first of that kind). It is read at start and on `transport_reload`.
+folder is the same whichever transport it came by. For `vara-fm` and `vara-hf` the address is the call the modem is told to connect to (default: the station's own call; VARA calls may carry an SSID) and, after `@`, which of this station's `--vara-modem` ports to use (otherwise the first of that kind). For `pactor` it is the same: the call the SCS modem connects to (default the station's own call) and, after `@`, which `--scs-modem` (its serial port as given, e.g. `@/dev/ttyUSB1` or `@COM3`; otherwise the first). It is read at start and on `transport_reload`.
 
 ## TCP: `internet` and `rf-ip`
 
@@ -205,6 +208,133 @@ Signum set the modem up (`MYCALL`, `BW2300`, `LISTEN`), called, and the sync ran
 ends must use the same bandwidth: a 500 Hz caller and a 2300 Hz listener never connect. Not yet tried: a real VARA
 program, VARA FM, and either over a radio.
 
+## An external SCS modem (PACTOR)
+
+**Tested against emulations only, not yet against real SCS hardware.** No PTC or P4dragon was connected to
+anything for this; see [what was tested](#what-was-tested-with-an-scs-modem) below.
+
+```
+signum --scs-modem /dev/ttyUSB0,115200,8N1,rtscts                  # a PTC-IIusb on Linux, hardware flow control
+signum --scs-modem /dev/serial/by-id/usb-SCS_PTC-IIusb-if00-port0  # the same, by a name that survives re-plugging
+signum --scs-modem COM3,57600,8N1                                  # Windows (COM10 and above: COM10, or \\.\COM10)
+signum --scs-modem /dev/ttyS0,115200,8N1,call=N0XYZ-2,level=3,init=/etc/signum/ptc-init.txt
+```
+
+`--scs-modem [scs:]PORT[,SPEED][,FRAME][,FLOW][,dtr=on|off][,rts=on|off][,call=CALL][,channel=N][,level=N][,init=FILE][,window=N]`,
+repeatable (one adapter per modem), also `scs-modem = ...` in the [settings file](options.md#the-settings-file) and on
+the Configure tab's network card (one modem there). The `scs:` in front is optional. After the port, in any order:
+
+| Word | Meaning | Default |
+|---|---|---|
+| `SPEED` | 300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800 or 921600 | 115200 |
+| `FRAME` | data bits, parity, stop bits: `8N1`, `8E1`, `8O1`, `8N2`, ... (parity N, E, O, M mark, S space). The modem's host mode is binary, so **8 data bits** are required; `7E1` and the like are refused with a reason | `8N1` |
+| `FLOW` | `none`, `rtscts` (hardware) or `xonxoff` (software; risky in binary host mode, where 0x11 and 0x13 are data: only if the modem is set up for it) | `none` |
+| `dtr=`, `rts=` | the lines' state after opening (`rts=` is refused with `rtscts`, which drives RTS itself) | on, on |
+| `call=` | the call sent as `MYcall` (up to 9 characters) | the station's call |
+| `channel=` | the PACTOR channel in host mode (`PTCH`), 1-31 | 31, as Pat uses |
+| `level=` | sent as `MYLevel N`: the highest PACTOR level the modem may use (on a Signum modem, 4 is GQTor) | the modem's own setting |
+| `init=` | a file of terminal-mode commands sent after Signum's own and before host mode, one per line, `#` comments (for example `TONES 4`, `MAXErr 35`); `JHOST` lines are skipped | none |
+| `window=` | how many bytes may be in the modem and not yet sent (256-16384) | 1024 |
+
+Linux: any device path works (`/dev/ttyUSB0`, `/dev/ttyACM0`, `/dev/serial/by-id/...`); the user needs to be in the
+`dialout` group (the error says so). The port is opened exclusively (`TIOCEXCL`), so Pat or a terminal program cannot
+open it at the same time by accident. Windows: `COM1` to `COM256` (opened as `\\.\COMn`, so `COM10` and above work),
+through the Win32 comm API (`DCB`, `COMMTIMEOUTS`); that code compiles (MinGW-w64) but has not been run on Windows yet.
+
+**Signum is the modem's host here**, as Pat, Airmail or paclink are: the modem does PACTOR, its ARQ, the radio's PTT
+and its own audio; Signum only sends it the sync stream. **Do not confuse it with `--pty`**, the opposite direction:
+Signum *emulating* an SCS modem so that Pat and other host programs can use Signum's own PACTOR ([Connections](connections.md)).
+A station started with `--scs-modem` on its own `--pty` (the same device, symbolic links followed) refuses to start and says so.
+
+What Signum sends the modem (the commands Pat's PTC driver uses; the answers were checked against Signum's own emulation
+of the reference firmware, itself checked answer by answer against the emulated V.4.1r firmware, and against that
+emulated firmware directly):
+
+1. **Out of any host mode a program left behind**: the CRC host-mode frame `JHOST0` (what Pat sends), then CR until the
+   `cmd:` prompt; if none comes, the plain host-mode `JHOST0` and CR again. A modem that does not answer is tried again
+   every 5 s (it may be off, or still starting).
+2. **Terminal mode**: `MYcall CALL`, `PTCH 31`, `CMsg 0` (a connect text would arrive at the far station inside the sync
+   stream), `MYLevel N` (with `level=` only), the `init=` file, `VERsion` (shown in the transport state). A refusal of
+   `MYcall` or `PTCH` stops the set-up (it is retried, the reason shown); any other refusal is logged and the set-up goes on.
+3. **`JHOST4`: CRC host mode** (WA8DED host mode with SCS's CRC: each frame `AA AA`, the channel, a command/data byte with
+   the toggle bit, the length, the bytes, a CRC-16/X.25; `AA` inside a frame sent as `AA 00`; `AA AA AA 55` asks for the
+   last frame again, either way). One request is outstanding at a time; an answer that does not come in 3 s is asked for
+   again with the same toggle, and after 5 tries the modem is taken as gone (the link ends and the set-up starts again).
+4. **In host mode**: `G` on channel 255 every 0.1 s while a link is up (0.5 s idle): which channels have something to
+   fetch; then `L` on the PACTOR channel (frames not yet sent, frames not yet acknowledged, the link state); `G` on the
+   channel to fetch link texts (`(31) CONNECTED to CALL`, `(31) DISCONNECTED fm CALL`) and link data; `G3` on channel 254
+   (the status block: the status byte, and in its second byte the **PACTOR level** of the link, shown as `P1` to `P4`)
+   when channel 255 says it changed and every few seconds; `C CALL` to call; `D` to end in order, `DD` at once; `%I`
+   to break in (below); link data in frames of up to 256 bytes.
+5. When the program ends: `DD` if a link is up, then `JHOST0`, so the modem is left in terminal mode for the next program.
+
+How the link behaves:
+
+- **Calling**: `C CALL`. The link is up on `CONNECTED to`; a call that the modem reports as ended (`DISCONNECTED`,
+  `LINK FAILURE`, `BUSY`), or whose state goes back to disconnected after its set-up, fails with that reason; 180 s
+  without an answer gives up (`DD`).
+- **Incoming calls**: the modem answers calls to its `MYcall` by itself in standby; no host-mode command that keeps it
+  from answering could be confirmed here. Signum takes the link when it is listening for sync calls, and ends it at
+  once (`DD`) when it is not, or while the last link is still ending.
+- **Turns**: PACTOR is half duplex, and a modem in host mode does not hand the link over by itself (the reference
+  firmware with `PDuplex` off): the station that is sending keeps the link, idling, while the other's reply waits in its
+  modem, and the sync stalls. So Signum **breaks in** (`%I`, at most once every 4 s) when the status byte says this
+  station is receiving (its bit 3, "sending", clear), bytes Signum gave the modem (not a frame the modem queued itself)
+  or more of them are waiting, and the other side has nothing more: the status byte's low bits say IDLE (3), as the
+  emulated reference firmware reports it, or no link data has come for 4 s (for a modem that does not report IDLE,
+  such as Signum's own emulation). The station that has
+  finished sending does nothing: the other breaks in when it has something to say. (`%I` is the break-in Signum's own
+  emulation of the modem accepts; that real firmware takes it the same way in host mode could not be confirmed here.
+  `breakins` in the transport state counts them.)
+- **Back-pressure**: no more than `window` bytes are given to the modem before its `L` answer says they were sent (each
+  unsent frame counted as 256 bytes). The orderly end (`D`) is sent only when everything was given, sent and
+  acknowledged (`L`: no frame unsent, none unacknowledged): a sync must not end before its last frame arrived. After 60 s
+  without the end, `DD`; after 90 s the link is taken as ended. Stopping a sync sends `DD`.
+- **Errors** go to the transport's status (`transport_state`: `phase` closed / starting / setting up / host mode,
+  `serial`, `identity`, `call`, `channel`, `mylevel`, `level`, `listening`, `busy`, `status_byte`, `unsent`, `links`,
+  `calls`, `incoming`, `resends`, `breakins`, `error`) and to the log: a port that cannot be opened (no such device, no permission,
+  in use), no prompt, a refused command, a modem that stops answering, a pulled USB cable (the port reads an error: the
+  link ends with that reason and Signum opens the port again every 5 s).
+- **To see what a modem says**: `SIGNUM_SCS_TRACE=1` in the environment puts every host-mode request and answer
+  in the log (polls with nothing to report left out; link data shortened to 80 bytes). Useful with real hardware.
+- The throughput prior, **150 B/s, is a guess** (PACTOR runs from tens of bytes per second at P1 to a few hundred at P3,
+  more at P4); it is replaced by the measured rate after the first sync of 4 kB or more.
+
+Facts that could not be confirmed without real hardware, so Signum does not depend on them: whether every firmware
+accepts `CMsg 0` (a refusal is only logged); what the status block's bytes mean on a P4dragon (the level byte is shown
+as reported, 1 to 4; the busy flag is read from the status byte's mode bits as Signum's emulation sets them); the exact
+link-status texts of every firmware (Signum also follows the `L` state, so a link is seen up and down without them);
+the plain host-mode `JHOST0` fallback (only for a modem another program left in `JHOST1`); `%I` as the host-mode break-in
+and the status byte (bit 3 "this station is sending", low bits 3 "idle"), which match Signum's emulation and the
+emulated PTC-II firmware (status bytes 0xAA/0xAC while sending, 0xA2 while receiving were seen from it) but not
+checked against a P4dragon.
+
+### What was tested with an SCS modem
+
+All without a radio and without real SCS hardware (`tests/scs_transport_test.py` and `tests/scs_modem_test.cpp`):
+
+- **Two Signum modems as the SCS modems**: two Signum programs, each with its host interface (its emulated PTC) on a pty,
+  joined by audio over FIFOs in real time, carrying a PACTOR link. A station of the `all` build and one of the `comms`
+  build each drove one of them through `--scs-modem PTY,115200,8N1`: a sync each way (each side called once, so each
+  modem also answered an incoming call), files both ways, a delta, and a text message each way in each sync.
+- **The emulated reference unit as one SCS modem**: the PTC-II firmware running in the emulator (`$GATES_EMU`,
+  `ptc2run --pty-link`, its terminal serial port on a pty), joined by audio to a Signum modem; two `comms` stations drove
+  the emulated unit and the Signum modem, with the same syncs and messages both ways. The emulated firmware took
+  Signum's whole set-up (it answers `VERsion` with `PTC-II ... PACTOR - Level-III`), CRC host mode, the call, the
+  `CONNECTED` text, the `L` and status answers, `MYLevel 2`, and answered an incoming call. **The sync in which the
+  emulated unit answered a call from the Signum modem passed** (folders identical, a message each way; at P3 twice, at P2 once).
+  **The sync in which the emulated unit called failed, in every run (P3 twice, P2 once): the link data arrived at the
+  far Signum modem changed** — the bytes Signum gave the emulated unit (seen in the trace) came out of the Signum modem
+  at the far end with some bytes replaced by long runs of one repeated byte, after the PACTOR CRC. That is between the
+  emulated firmware's PACTOR transmitter and Signum's PACTOR receiver, not in this transport (which hands over the
+  bytes the modem gives it), and is open; until it is understood, this pairing (a real SCS modem calling a Signum
+  modem) cannot be called working.
+- The serial settings, the framing (CRC, stuffing, answers cut anywhere in the serial reads, noise, a damaged answer,
+  the resend request), the options, the refusal of the station's own `--pty`, the address book's `pactor` lines.
+
+Not yet: a real PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb or P4dragon; any of them over a radio; PACTOR-4; a real RS-232
+port or USB serial adapter (the tests used ptys, which have no modem lines, speed or flow control); Windows.
+
 ## Training: simulated transports
 
 A [training node](training.md) links only over TCP, and its address book gives each link a simulated kind,
@@ -292,7 +422,7 @@ Requests (answer `{"type":"transport","event":"reply","id":..,"ok":..,...}`):
 
 | Request | What it does |
 |---|---|
-| `transport_state` | adapters (TCP listeners, trust, key fingerprint, links, `relay`: `use`, `registered`, `relay`, `address`, `state` registered / connecting / waiting / idle, `why`, `calls_in`, `calls_out`, and on a relay `offer`: `advert`, `clients`, `pairs`, `connected`, `bytes`, `refused`, `last_refusal`, limits; each AGW port: connected, registered, links), `reach` (what our record says: `direct`, `relay`, `via`; `map_relays`), the address book, the measurements |
+| `transport_state` | adapters (TCP listeners, trust, key fingerprint, links, `relay`: `use`, `registered`, `relay`, `address`, `state` registered / connecting / waiting / idle, `why`, `calls_in`, `calls_out`, and on a relay `offer`: `advert`, `clients`, `pairs`, `connected`, `bytes`, `refused`, `last_refusal`, limits; each AGW port: connected, registered, links; each SCS modem: `phase`, `serial`, `identity`, `level`, `busy`, `links`, `error`), `reach` (what our record says: `direct`, `relay`, `via`; `map_relays`), the address book, the measurements |
 | `transport_reload` | read the address book again |
 | `transport_key` | this station's public key block and fingerprint |
 | `transport_import` `{text, call?}` | store public key block(s) |
@@ -313,5 +443,5 @@ the hub's statistics. An internet link carries only bulk bundles, and only where
 
 ## Not yet
 
-Chat over transports other than the radio link; KISS with Signum's own AX.25; VARA's own KISS-style broadcast mode; the bundle layer above
+Chat over transports other than the radio link (an SCS modem included: its links carry sync, and with it messages, mail and bundles); KISS with Signum's own AX.25; VARA's own KISS-style broadcast mode; the bundle layer above
 all of them ([the mesh plan](sync.md)).

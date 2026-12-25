@@ -1494,7 +1494,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		// options are taken and ignored, so a settings file written for another package still starts it.
 		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
-		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem",
+		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--scs-modem",
 		                               "--address-book"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"
@@ -1676,7 +1676,7 @@ void frontend_usage(FILE *f)
 	             "  --state-dir DIR         this station's state folder: station log, calibration state\n"
 	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
 	             "This is the signum-modem package (--profile=modem): no chat, file sync, scheduler, soundings, gateways or\n"
-	             "network transports. Their options (--chat-*, --sync-*, --sched*, --tcp-*, --agw, --vara-modem, ...) are taken\n"
+	             "network transports. Their options (--chat-*, --sync-*, --sched*, --tcp-*, --agw, --vara-modem, --scs-modem, ...) are taken\n"
 	             "and ignored, so a settings file written for signum-all still starts.\n");
 	return;
 #endif

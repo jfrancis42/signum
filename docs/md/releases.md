@@ -3,14 +3,9 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased (3.0.0-pre3)
+## 3.0.0-pre3 (pre-release, 2026-12-25)
 
 ### Added
-- **The Key, Secure and Verified lamps lit again on unencrypted links** (fixed once on 12-22). Since pre2 turns
-  plaintext compression on between two Signums, a link with only compression agreed reported its state as `secure`,
-  so the GUI and TUI showed it as encrypted. With encryption, verify and the one-time pad all off, a link is now always
-  reported `plain` (compression still shows as agreed), and a failed compression exchange no longer marks the Key lamp
-  red. A test now checks it.
 - **A Windows build of `signum-comms`** (a `.zip`, no modems; [Installing: Windows](install.md#windows-signum-comms-only)).
   Native MinGW-w64, one static `signum-comms.exe`, built and smoke-tested (it is started, answers its WebSocket hello
   and syncs files between two copies) by the release workflow on a Windows machine; not yet tried by a person on a
@@ -42,6 +37,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   Windows serial code compiles). `SIGNUM_SCS_TRACE=1` logs the host-mode exchange.
 
 ### Fixed
+- **The Key, Secure and Verified lamps lit again on unencrypted links** (fixed once on 12-22). Since pre2 turns
+  plaintext compression on between two Signums, a link with only compression agreed reported its state as `secure`,
+  so the GUI and TUI showed it as encrypted. With encryption, verify and the one-time pad all off, a link is now always
+  reported `plain` (compression still shows as agreed), and a failed compression exchange no longer marks the Key lamp
+  red. A test now checks it.
 - **P3: every long packet from an SCS modem was refused after the switch from short packets** (fix 303; a
   regression of fix 301 in 3.0.0-pre2). The first long packet after our R carries a counter that is neither the last
   nor the next (short 2, then long 1, 2, 3, ...), which fix 301 took for a false decode: on a clean channel the

@@ -48,6 +48,27 @@ offline map; and a training mode.
 This README describes **3.0.0-pre2**, a pre-release. Documentation for
 everything below is in the [user guide](docs/md/README.md).
 
+## New in 3.0.0-pre3
+
+Since 3.0.0-pre2 (simulator figures; on-air figures are pending):
+- **Three packages:** `signum-modem` (the HF modems and front panels only), `signum-all` (everything, the old
+  `signum`) and the new `signum-comms` (chat, sync, mail and the network over the internet, packet and VARA, with no
+  HF modems). See [Installing](docs/md/install.md#three-packages).
+- **Windows: `signum-comms` as a `.zip`.** It's comms only. PACTOR-1/2/3 need audio and turnaround timing that
+  ordinary Windows doesn't guarantee, so a Windows P1/P2/P3 modem is very unlikely ever to exist; a Windows GQTor
+  modem is plausible later. File names Windows can't hold are translated on disk. Built and smoke-tested by the
+  release workflow; not yet tried by a person on a Windows desktop.
+- **Sync, chat and mail through an external SCS PACTOR modem** on a serial port (Linux or Windows), with the port,
+  speed, data bits, parity, stop bits and flow control you give. Tested against emulated SCS firmware, **not yet with
+  real SCS hardware**.
+- **GQTor: DFT-spread OFDM** on SL5-SL7b and the short ACK. Lower peaks, so the same peak power carries more:
+  0.35-2.65 dB less S/N needed per block, whole links +7 to +95 % depending on the channel. **A waveform change:**
+  SL5-SL7b no longer talk to a 3.0.0-pre2 station; upgrade both ends.
+- **GQTor: each receive-window shift is checked first.** +1.6 % over 96 paired links, +4.4 % on clean channels.
+- **P3 with real SCS modems:** two interop fixes. Long packets after the switch from short ones were all refused (a
+  pre2 regression), and our answer to a 100 Bd set-up came ~2.5 ms early, costing 6-19 s per call.
+- **The Key, Secure and Verified lamps** no longer light on unencrypted links.
+
 ## New in 3.0.0-pre2
 
 Receiver work since 3.0.0-pre1 (simulator figures, paired links; on-air figures are pending):

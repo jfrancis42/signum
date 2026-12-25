@@ -56,7 +56,8 @@ void LinkCrypto::link_down(double)
 	if (!pend_.empty()) say(std::to_string(pend_.size()) + (prot_ == Agreement::VERIFY ? " bytes held for the link were discarded (never sent unverified)" : " bytes held for the link were discarded (never sent in clear)"));
 	if (!rxbuf_.empty()) say(std::to_string(rxbuf_.size()) + " bytes received without their tag were discarded (never passed on)");
 	if (st_ == SECURE) say("link ended; the session keys are gone (a new link makes new ones)");
-	if (st_ == FAILED) { last_fail_call_ = call_; last_fail_reason_ = reason_; }   // shown (the panel's Key lamp red) until the next link
+	// shown (the panel's Key lamp red) until the next link; a compression-only failure is not a crypto failure: no red lamp
+	if (st_ == FAILED && (cfg_.on || cfg_.verify || cfg_.otp)) { last_fail_call_ = call_; last_fail_reason_ = reason_; }
 	reset_session();
 	pend_.clear();
 	st_ = IDLE;
@@ -157,7 +158,12 @@ std::string LinkCrypto::status_json() const
 	auto q = [](const std::string &s) { return jsonm::quote(s); };
 	// "secure": encrypted; "verified": the identity check passed, the data in clear (never "secure")
 	// plaintext compression offered, no answer yet: the link is plain, nothing held, no key work: "plain"
-	const std::string sn = st_ == SECURE && prot_ == Agreement::VERIFY ? "verified" : prot_ == Agreement::COMPRESS && st_ == WAIT_CAPS ? "plain" : names[st_];
+	// Plaintext compression alone (agreed, offered or refused) is not crypto: with encryption, verify and the one-time
+	// pad all off for this run, a live link is always "plain", so the GUI's and TUI's Key, Secure and Verified lamps
+	// stay dark. It came back once already: an agreed compression-only link reported "secure" (owner, 2026-12-25).
+	const bool armed = cfg_.on || cfg_.verify || cfg_.otp;
+	const std::string sn = !armed && st_ != IDLE ? "plain"
+	                     : st_ == SECURE && prot_ == Agreement::VERIFY ? "verified" : prot_ == Agreement::COMPRESS && (st_ == WAIT_CAPS || st_ == SECURE) ? "plain" : names[st_];
 	std::string j = "{\"state\":" + q(sn) + ",\"reason\":" + q(reason_) + ",\"call\":" + q(call_) +
 	                ",\"role\":" + q(st_ == IDLE ? "" : caller_ ? "caller" : "callee") + ",\"held\":" + std::to_string(pend_.size());
 	j += ",\"protection\":" + q(st_ == IDLE || st_ == PLAIN ? "" : prot_ == Agreement::VERIFY ? "verify" : prot_ == Agreement::OTP ? "otp" : prot_ == Agreement::COMPRESS ? "compress" : "encrypt") + ",\"signed\":" + std::string(st_ == SECURE && prot_ == Agreement::VERIFY && agreement_.sign ? "true" : "false") +

@@ -6,6 +6,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (3.0.0-pre3)
 
 ### Added
+- **The Key, Secure and Verified lamps lit again on unencrypted links** (fixed once on 12-22). Since pre2 turns
+  plaintext compression on between two Signums, a link with only compression agreed reported its state as `secure`,
+  so the GUI and TUI showed it as encrypted. With encryption, verify and the one-time pad all off, a link is now always
+  reported `plain` (compression still shows as agreed), and a failed compression exchange no longer marks the Key lamp
+  red. A test now checks it.
 - **A Windows build of `signum-comms`** (a `.zip`, no modems; [Installing: Windows](install.md#windows-signum-comms-only)).
   Native MinGW-w64, one static `signum-comms.exe`, built and smoke-tested (it is started, answers its WebSocket hello
   and syncs files between two copies) by the release workflow on a Windows machine; not yet tried by a person on a

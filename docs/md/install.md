@@ -22,7 +22,9 @@ or encrypted over the air ([Signing](signing.md)):
   GUI, the man page, this documentation in `/usr/share/doc/signum`, and the
   example systemd units in `/usr/share/signum/examples` (not enabled).
 - **Any other distribution** (Fedora, Arch, ...): the `.tar.gz`. It needs
-  ALSA's library and, for real-time priority, `setcap` (`signum-comms` needs neither: it has no sound card or modem).
+  OpenSSL 3, zstd, zlib and liblzma, plus ALSA's library, Opus and, for real-time priority, `setcap`
+  (`signum-comms` needs none of the last three: it has no sound card or modem). On Fedora:
+  `sudo dnf install openssl-libs libzstd zlib xz-libs alsa-lib opus libcap`.
 
   ```
   tar xzf signum-*-linux-amd64.tar.gz

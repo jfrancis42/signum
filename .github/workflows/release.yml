@@ -131,7 +131,7 @@ jobs:
       - name: Install the tarball
         if: ${{ startsWith(matrix.image, 'fedora') }}
         run: |
-          dnf install -y alsa-lib libcap opus libzstd tar gzip   # (signum-comms needs neither alsa-lib, opus nor libcap)
+          dnf install -y alsa-lib libcap opus libzstd openssl-libs zlib xz-libs tar gzip   # (signum-comms needs neither alsa-lib, opus nor libcap)
           tar xzf ${{ matrix.pkg }}-[0-9]*.tar.gz
           ./${{ matrix.pkg }}-[0-9]*/install.sh
           signum --version | head -2

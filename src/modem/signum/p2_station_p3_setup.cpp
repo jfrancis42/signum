@@ -1033,6 +1033,21 @@ void P2Station::on_p3(int64_t ref, int step)
 		uint8_t bytes[24];
 		int64_t t1 = 0;
 		if (p1_setup_at(exp, t1, bytes) && (bytes[21] & 0x20) && cfg_.allow_p3) {
+			if (debug_) {                              // where its CRC passes (t1: the first such position)
+				const int baud = p1_slow_ ? 100 : 200, nb = p1_slow_ ? 96 : 192, nd = p1_slow_ ? 8 : 20;
+				int64_t last = t1;
+				uint8_t bits[192], by[24];
+				for (int64_t u = t1; u <= exp + samples(0.012); u += 2) {
+					bool ok = false;
+					for (int inv = 0; inv < 2 && !ok; inv++) {
+						bits_at(double(u), baud, nb, inv, bits);
+						pack(bits, nb, by);
+						ok = crc16_ccitt_reflected(by + 1, size_t(nd + 1)) == uint16_t(by[2 + nd] | by[3 + nd] << 8);
+					}
+					if (ok) last = u;
+				}
+				log("P3: set-up packet again at " + std::to_string(baud) + " Bd, read at " + std::to_string(t1 - exp) + " samples from the slot, its CRC good to " + std::to_string(last - exp));
+			}
 			log("P3: the caller sent its set-up packet again: P3-accept again");
 			events_.clear();
 			queue_accept(t1 + samples(kP1Reply - cfg_.rt_latency_s + test_call_answer_s()), p3::kP3Accept);

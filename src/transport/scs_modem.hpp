@@ -146,6 +146,10 @@ public:
 	std::string wire_call() const;
 	size_t outstanding() const { return modem_unsent_ + unconf_; }
 	bool host_up() const { return phase_ == HOST; }
+	// Data is held back while the link is still at level 1 shortly after it came up (the P1 set-up of a P2/P3
+	// link): see data_hold in scs_modem.cpp.
+	static constexpr double kLevel1Hold = 10;   // s after the link came up; a real P1 link then gets its data
+	bool data_hold(double now) const;
 
 private:
 	enum Phase { CLOSED, BOOT, TERM, HOST };

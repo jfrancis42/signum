@@ -83,7 +83,8 @@ void P2Station::send_text(const std::string &t)
 	// Fix 207: our MYLevel 1 call not yet handed over: the P1 station gets this queue as it is
 	// (adopt_master), so it is kept in its form (P1 transparency), not P2's.
 	if (cfg_.p1_only && master_ && (state_ == ST_CALLING || state_ == ST_SETUP_M)) { txq_ += P1Station::escape(t); return; }
-	txq_ += rle_tx_.feed(t);
+	static const bool tx_raw = SIGNUM_KNOB("P2_TX_RAW") != nullptr;   // test: the far end's reader probed with raw streams
+	txq_ += tx_raw ? t : rle_tx_.feed(t);
 	// The next new packet changed (Pat's data comes in bursts): its audio made ahead is
 	// made again, once, on the next tick. Not here: the terminal hands typed text over a
 	// byte at a time, and a 2,000-character paste remade it 2,000 times in one audio
@@ -654,6 +655,25 @@ void P2Station::acquire_call_at()
 	}
 }
 
+int64_t P2Station::p1_setup_time(int64_t first, int baud, int nb, int nd) const
+{
+	static const bool on = !SIGNUM_KNOB("P1_SU_CENTRE") || std::atoi(SIGNUM_KNOB("P1_SU_CENTRE")) != 0;
+	if (!on || baud != 100) return first;
+	int64_t last = first;
+	uint8_t bits[192], by[24];
+	for (int64_t u = first + 2; u <= first + samples(0.015); u += 2) {   // (the span: about one 100 Bd bit, 10 ms)
+		bool ok = false;
+		for (int inv = 0; inv < 2 && !ok; inv++) {
+			bits_at(double(u), baud, nb, inv, bits);
+			pack(bits, nb, by);
+			ok = crc16_ccitt_reflected(by + 1, size_t(nd + 1)) == uint16_t(by[2 + nd] | by[3 + nd] << 8);
+		}
+		if (!ok) break;
+		last = u;
+	}
+	return (first + last) / 2 - int64_t(std::llround(cfg_.fs / 400.0));   // half a 200 Bd bit before the centre
+}
+
 bool P2Station::p1_setup_at(int64_t exp, int64_t &t_out, uint8_t *bytes) const
 {
 	const int baud = p1_slow_ ? 100 : 200, nb = p1_slow_ ? 96 : 192, nd = p1_slow_ ? 8 : 20;
@@ -663,7 +683,7 @@ bool P2Station::p1_setup_at(int64_t exp, int64_t &t_out, uint8_t *bytes) const
 			bits_at(double(t), baud, nb, inv, bits);
 			pack(bits, nb, bytes);
 			const uint16_t crc = uint16_t(bytes[2 + nd] | bytes[3 + nd] << 8);
-			if (crc16_ccitt_reflected(bytes + 1, size_t(nd + 1)) == crc) { bytes[21] = bytes[1 + nd]; t_out = t; return true; }
+			if (crc16_ccitt_reflected(bytes + 1, size_t(nd + 1)) == crc) { bytes[21] = bytes[1 + nd]; t_out = p1_setup_time(t, baud, nb, nd); return true; }
 		}
 	return false;
 }
@@ -693,7 +713,7 @@ bool P2Station::p1_setup_scan(int64_t exp, int baud, int nb, int nd, int64_t &t_
 		}
 	});
 	for (const Hit &h : hit)
-		if (h.idx >= 0) { t_out = t0 + 2 * int64_t(h.idx / 2); std::memcpy(bytes_out, h.bytes, 24); return true; }
+		if (h.idx >= 0) { t_out = p1_setup_time(t0 + 2 * int64_t(h.idx / 2), baud, nb, nd); std::memcpy(bytes_out, h.bytes, 24); return true; }
 	return false;
 }
 
@@ -788,6 +808,20 @@ void P2Station::on_p1_packet(int64_t exp)
 			got = false;
 		}
 	}
+	if (got && debug_) {                               // where the packet's CRC passes: t is the first such position
+		int64_t last = t;
+		uint8_t bits[192], by[24];
+		for (int64_t u = t; u <= exp + samples(0.012); u += 2) {
+			bool ok = false;
+			for (int inv = 0; inv < 2 && !ok; inv++) {
+				bits_at(double(u), baud, nb, inv, bits);
+				pack(bits, nb, by);
+				ok = crc16_ccitt_reflected(by + 1, size_t(nd + 1)) == uint16_t(by[2 + nd] | by[3 + nd] << 8);
+			}
+			if (ok) last = u;
+		}
+		log("set-up packet at " + std::to_string(baud) + " Bd read at " + std::to_string(t - exp) + " samples from the slot, its CRC good to " + std::to_string(last - exp));
+	}
 	if (got) {
 		bytes[21] = bytes[1 + nd];
 		fsk_afc_add(t + samples(0.01), t + nb * int64_t(cfg_.fs / baud) - samples(0.01), "set-up packet");
@@ -833,6 +867,11 @@ void P2Station::on_p1_packet(int64_t exp)
 		auto deliver_first = [&]() {
 			static const bool raw = SIGNUM_KNOB("P1_SETUP_TEXT_RAW") != nullptr;
 			if (raw) { rx_ += first; return; }
+			if (debug_ && !first.empty()) {
+				std::string h;
+				for (char c : first) { char b[4]; std::snprintf(b, sizeof b, "%02x", uint8_t(c)); h += b; }
+				log("rx stream (set-up packet) " + h);
+			}
 			const size_t base = rx_.size();
 			rx_ += rle_.feed(first);
 			for (auto &e : rle_.si.ext_done) if (si_rx_.size() < 16) si_rx_.push_back({base + e.pos, std::move(e.body)});

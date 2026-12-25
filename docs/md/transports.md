@@ -290,6 +290,14 @@ How the link behaves:
   unsent frame counted as 256 bytes). The orderly end (`D`) is sent only when everything was given, sent and
   acknowledged (`L`: no frame unsent, none unacknowledged): a sync must not end before its last frame arrived. After 60 s
   without the end, `DD`; after 90 s the link is taken as ended. Stopping a sync sends `DD`.
+- **No link data during the P1 set-up**: for the first 10 s of a link, while the status block still says level 1,
+  Signum gives the modem nothing. `CONNECTED` comes at the P1 set-up of a P2/P3 link, before the switch, and an SCS
+  modem codes the bytes it takes then the P1 way (only the `0x1C` escapes: a literal `0x1D`, no run-length coding)
+  though it sends them in P2/P3 packets, where every receiver, an SCS modem's own included, reads `1D x n` as a run of
+  `n` copies of `x`: binary data given that early arrives garbled. Seen with the emulated reference firmware
+  (calling a Signum modem, and calling a second emulated firmware: the same garbled bytes at both); data given once the
+  status block says level 2 or more arrived intact. A link still at level 1 after 10 s is a P1 link and gets its
+  data then; with `level=1`, or a modem that gives no status block, there is no wait.
 - **Errors** go to the transport's status (`transport_state`: `phase` closed / starting / setting up / host mode,
   `serial`, `identity`, `call`, `channel`, `mylevel`, `level`, `listening`, `busy`, `status_byte`, `unsent`, `links`,
   `calls`, `incoming`, `resends`, `breakins`, `error`) and to the log: a port that cannot be opened (no such device, no permission,
@@ -323,12 +331,9 @@ All without a radio and without real SCS hardware (`tests/scs_transport_test.py`
   Signum's whole set-up (it answers `VERsion` with `PTC-II ... PACTOR - Level-III`), CRC host mode, the call, the
   `CONNECTED` text, the `L` and status answers, `MYLevel 2`, and answered an incoming call. **The sync in which the
   emulated unit answered a call from the Signum modem passed** (folders identical, a message each way; at P3 twice, at P2 once).
-  **The sync in which the emulated unit called failed, in every run (P3 twice, P2 once): the link data arrived at the
-  far Signum modem changed** — the bytes Signum gave the emulated unit (seen in the trace) came out of the Signum modem
-  at the far end with some bytes replaced by long runs of one repeated byte, after the PACTOR CRC. That is between the
-  emulated firmware's PACTOR transmitter and Signum's PACTOR receiver, not in this transport (which hands over the
-  bytes the modem gives it), and is open; until it is understood, this pairing (a real SCS modem calling a Signum
-  modem) cannot be called working.
+  The sync in which the emulated unit called failed in every run until Signum waited for the end of the P1 set-up
+  before giving the modem data (above): the bytes given at once came out of the far Signum modem with a `1D 95 13`
+  read as nineteen `0x95`, exactly as a second emulated unit delivers them (`tests/emu_binary_rx_test.py`).
 - The serial settings, the framing (CRC, stuffing, answers cut anywhere in the serial reads, noise, a damaged answer,
   the resend request), the options, the refusal of the station's own `--pty`, the address book's `pactor` lines.
 

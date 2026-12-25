@@ -29,9 +29,23 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
   mode (`JHOST4`) with calls, incoming calls, break-in (`%I`) when the reply waits in our modem, back-pressure from the modem's `L` answer, an orderly end only after the
   last frame was acknowledged, the PACTOR level from the status block, and every error in the transport state. Address
   book kind `pactor`. Tested over ptys: between two Signum modems, both ways; with the emulated reference firmware
-  answering a call. **Open**: when the emulated firmware calls a Signum modem, the link data arrives changed (at P2 and
-  P3; between the two modems, not in the transport). **Not yet with real SCS hardware, a radio, or on Windows** (the
+  answering a call and calling one. Signum gives the modem no link data while its status block still says level 1
+  in the first 10 s of a link (the P1 set-up of a P2/P3 link): an SCS modem codes the bytes it takes then the P1 way
+  (a literal 0x1D, no run-length coding) but sends them in P2/P3 packets, where every receiver, an SCS modem's own
+  included, reads a 1D as the start of a run, so binary data was garbled (the emulated firmware calling a Signum
+  modem, and calling a second emulated firmware, alike). **Not yet with real SCS hardware, a radio, or on Windows** (the
   Windows serial code compiles). `SIGNUM_SCS_TRACE=1` logs the host-mode exchange.
+
+### Fixed
+- **P3: every long packet from an SCS modem was refused after the switch from short packets** (fix 303; a
+  regression of fix 301 in 3.0.0-pre2). The first long packet after our R carries a counter that is neither the last
+  nor the next (short 2, then long 1, 2, 3, ...), which fix 301 took for a false decode: on a clean channel the
+  emulated firmware's long packets all failed, the link stepped down from SL6 and delivered nothing more. The counter
+  check now waits while a switch of packet length is pending.
+- **P3 callee after a CS4 (100 Bd) set-up: the caller sent its set-up packet 5 to 15 times before it took our
+  P3-accept** (fix 304, `P1_SU_CENTRE`). We timed the reply from the first position whose CRC passed; over a
+  100 Bd packet that is ~2.5 ms earlier than over a 200 Bd one, outside an SCS modem's window (emulated firmware:
+  6-19 s lost per call). A 100 Bd set-up packet is now timed from the centre of its CRC-good span, as a 200 Bd one.
 
 ### Changed
 - **GQTor: each window-timing shift is checked before it is made** (`GQTOR_TC_VERIFY`, on;

@@ -1804,6 +1804,16 @@ private:
 	// It runs inside the one sample that answers the set-up (and as callee of a P1-only
 	// caller, hands the link over): one by one it was ~8.5 ms of a 35-41 ms tick on the x86 build machine.
 	bool p1_setup_scan(int64_t exp, int baud, int nb, int nd, int64_t &t_out, uint8_t *bytes_out) const;
+	// Fix 304 (2026-12-25, P1_SU_CENTRE=0: off): the 100 Bd set-up packet's time, from `first` (the first position
+	// whose CRC passes). Every reply is timed from that position, and the passing positions span about a bit: at
+	// 200 Bd the first lies about half a 200 Bd bit (24 samples) before the centre of the span, which the reply
+	// timing was set with; at 100 Bd a 100 Bd bit's span puts it about twice that far ahead (the emulated reference
+	// unit after our CS4: read at -41 samples from the slot, CRC good to +51; its repeats at -1, good to +85..+91),
+	// so our P3-accept went ~2.5 ms earlier than after a 200 Bd set-up, outside the unit's window, and it sent its
+	// set-up packet again 5 to 15 times (6-19 s) before it took one [bb-emu: tests/emu_binary_rx_test.py with
+	// P2_CALLEE_FORCE_CS4=1, and tests/scs_transport_test.py --scenario emu, whose call came in at CS4,
+	// 2026-12-25]. Now at 100 Bd: the centre of the span less half a 200 Bd bit, as at 200 Bd. 200 Bd: unchanged.
+	int64_t p1_setup_time(int64_t first, int baud, int nb, int nd) const;
 	// Fix 298 (2026-12-23, receive only): memory ARQ on the P1 set-up packet. The caller repeats the
 	// same packet each cycle (each copy's shift inverted against the one before) until we answer; we
 	// asked again 3 times and then dropped, while the caller went on calling into a callee that no
@@ -3252,8 +3262,13 @@ private:
 	// residential 12 dB: a long SL3 packet read with status 211 (sent 57: QRT bit, counter 3 after 0) was
 	// acknowledged and not delivered, 532 characters lost. P1 has had this check (P1Station); now taken as
 	// a failed packet (asked again).
+	// Fix 303 (2026-12-25, receive only): not while a switch of packet length we asked for (R) is pending. The
+	// reference unit's first packet of the other length does not carry c or c+1: short counter 2, our R, then its
+	// long packets 1, 2, 3, 0, 1, the first one the continuation of the short one's text [bb-emu: the emulated
+	// unit calling us with 9 KB queued, tests/emu_binary_rx_test.py, 2026-12-25]. Fix 301 took every one of those
+	// long packets for a false decode: on a clean channel the link stepped down from SL6 and never delivered again.
 	static bool p3_cnt_check() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_CNT_CHECK"); return !e || std::atoi(e) != 0; }(); return v; }
-	bool p3_cnt_plausible(int cnt) const { return !p3_cnt_check() || last_rx_counter_ < 0 || cnt == last_rx_counter_ || cnt == ((last_rx_counter_ + 1) & 3); }
+	bool p3_cnt_plausible(int cnt) const { return !p3_cnt_check() || last_rx_counter_ < 0 || p3_r_pending_ || cnt == last_rx_counter_ || cnt == ((last_rx_counter_ + 1) & 3); }
 	static bool p3_repack_dedup() { static const bool v = [] { const char *e = SIGNUM_KNOB("P3_REPACK_DEDUP"); return !e || std::atoi(e) != 0; }(); return v; }
 	void deliver(const std::vector<uint8_t> &info, int nbytes, int status = -1) { deliver(info.data(), nbytes, status); }
 	void deliver(const uint8_t *info, int nbytes, int status = -1);

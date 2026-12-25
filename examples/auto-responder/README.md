@@ -2,7 +2,7 @@
 
 Answers messages by keyword: HELP, WX (the newest weather reading), PROP (space weather) and PING. It never answers itself, internet addresses or other automatic messages, and limits how often it answers each sender, so two responders cannot loop. Read the guide page's notes on automatic control before running it unattended on the air.
 
-Python 3.7 or later, standard library only. It needs the full suite (the `signum` package; `signum-modem` has no network features).
+Python 3.7 or later, standard library only. It needs the full suite (`signum-all` or `signum-comms`; `signum-modem` has no network features).
 
 **Files**
 

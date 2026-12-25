@@ -7,7 +7,7 @@ installing it to working stations and finding faults.
 | Page | What it covers |
 |---|---|
 | [What's new in 3.0](whats-new-3.md) | the store-and-forward network added in 3.0 (messages, mail, post offices, routing, forms, transports, scheduler and ALE, map, training mode, build options), what it is for, and how far it has been tested |
-| [Installing](install.md) | the two release packages (`signum`, the full suite, and `signum-modem`, the modem with chat and file sync), package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building unsigned, with signing or with encryption, `make install`, what goes where, real-time priority set-up |
+| [Installing](install.md) | the three release packages (`signum-modem`, the modems only; `signum-all`, everything; `signum-comms`, everything but the modems), package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building unsigned, with signing or with encryption, `make install`, what goes where, real-time priority set-up |
 | [Getting started](getting-started.md) | trying it with no radio (`signum-loopback`), `signum-start`, a first link on the air |
 | [The GUI and the TUI](gui.md) | the browser GUI: front panel, every tab, card and setting; the terminal front panel |
 | [The LCD front panel](lcd.md) | the front panel on a 3.5" 480x320 ILI9488 SPI screen on a Raspberry Pi: wiring, set-up, the service, the browser simulator |

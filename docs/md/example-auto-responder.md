@@ -7,7 +7,7 @@ unattended relay or a remote site, and as a starting point for any "ask the stat
 `examples/auto-responder/auto-responder.py` (installed as
 `/usr/share/signum/examples/auto-responder/auto-responder.py`) connects to a station's WebSocket API, watches its
 Messages inbox, and answers by keyword. Python 3.7 or later, standard library only (the script carries a small
-WebSocket client of its own). It needs the full suite: the `signum` package, not `signum-modem`, which has no
+WebSocket client of its own). It needs the full suite: `signum-all` or `signum-comms`, not `signum-modem`, which has no
 messages.
 
 ## The keywords

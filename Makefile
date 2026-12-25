@@ -10,15 +10,19 @@ CXXFLAGS ?= -std=c++17 -O2 -g -Wall -Wextra -pthread
 CXXFLAGS += $(CXXFLAGS_EXTRA)
 CRYPTO   ?= no
 SIGNING  ?= no
-NETWORK  ?= yes
+# The profile (./configure --profile=, docs/md/install.md "Three packages"): one code base, three programs.
+#   all   (default) the HF modems and the whole network: the package signum-all
+#   modem the HF modems with their front ends and host interfaces, and no chat, no file sync, no network
+#         (SIGNUM_NO_NETWORK: src/sync, src/transport are not built, the front end has no chat, sync or scheduler):
+#         the package signum-modem
+#   comms everything but the HF modems (SIGNUM_NO_MODEM: src/modem/signum/*.cpp, the modem's station core and its
+#         host interfaces are not built; src/comms_main.cpp and src/comms_core.hpp stand in for them): the package
+#         signum-comms
+PROFILE  ?= all
 PQC      ?= no
 # What goes out over the air (docs/md/signing.md, src/sync/signing.hpp): the default build (SIGNING = no) signs nothing
 # it sends over a radio transport and checks no signature it receives; ./configure --enable-signing (SIGNING = yes)
 # signs and checks (SIGNUM_SIGNING, in DEFS); --enable-encryption (CRYPTO = yes) implies it.
-# The modem-only build (docs/md/install.md "Two packages"): ./configure --disable-network (NETWORK = no) builds a program
-# whose network (node records, routing, messages and mail, forms, gateways, the TCP/Dire Wolf/VARA transports,
-# soundings, the scheduler, training) is never started and hidden everywhere (SIGNUM_NO_NETWORK); chat and direct
-# file sync stay.
 # Software updates over the network (docs/md/updates.md) are turned off in every build: the code is kept, and only
 # `make UPDATES=yes` (a developer's build, never a release) compiles it back in (SIGNUM_UPDATES).
 UPDATES  ?= no
@@ -45,7 +49,11 @@ INC      := -Isrc -Isrc/modem -Isrc/radio -Isrc/util
 # trust root). Never for a release: a normal build verifies only against the key compiled in (src/sync/release_key.hpp).
 UPDATES_TEST ?= no
 UPD_DEFS := $(if $(filter yes,$(UPDATES_TEST)),-DSIGNUM_UPDATES_TEST -DSIGNUM_UPDATES,$(if $(filter yes,$(UPDATES)),-DSIGNUM_UPDATES))
-TIER_DEFS := $(if $(filter yes,$(SIGNING) $(CRYPTO)),-DSIGNUM_SIGNING) $(if $(filter no,$(NETWORK)),-DSIGNUM_NO_NETWORK)
+ifeq ($(filter all modem comms,$(PROFILE)),)
+$(error PROFILE must be all, modem or comms (./configure --profile=...))
+endif
+PROFILE_DEFS := -DSIGNUM_PROFILE='"$(PROFILE)"' $(if $(filter modem,$(PROFILE)),-DSIGNUM_NO_NETWORK) $(if $(filter comms,$(PROFILE)),-DSIGNUM_NO_MODEM)
+TIER_DEFS := $(if $(filter yes,$(SIGNING) $(CRYPTO)),-DSIGNUM_SIGNING) $(PROFILE_DEFS)
 
 DEFS     := -DSIGNUM_VERSION='"$(VERSION)"' -DSIGNUM_DATADIR='"$(datadir)/signum"' $(if $(filter yes,$(CRYPTO)),-DSIGNUM_CRYPTO,-DSIGNUM_NO_CRYPTO) $(if $(filter yes,$(PQC)),-DSIGNUM_PQC) $(UPD_DEFS) $(TIER_DEFS)
 # The front ends (src/web/, the front-end side's): every .cpp there, else the stub.
@@ -55,14 +63,21 @@ FRONT    := $(if $(WEB),$(WEB),src/frontend_none.cpp)
 # does not rebuild them), and the program's (with DEFS). Each object records the headers it read (-MMD -MP: build/**/*.d), so a header change rebuilds
 # only what includes it; a change of compiler, flags or DEFS rebuilds everything (the .flags files).
 DEP       = -MMD -MP
-MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(wildcard src/modem/signum/*.cpp src/radio/*.cpp))
+# the modem's DSP (every profile but comms) and the radio's own code (rig control: every profile)
+MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(if $(filter comms,$(PROFILE)),,$(wildcard src/modem/signum/*.cpp)) $(wildcard src/radio/*.cpp))
 CRYPTO_OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/crypto/*.cpp))
-# every build: Noise + keys (the internet links) and the on-air layer for its plaintext compression (compiled
-# without SIGNUM_CRYPTO it has no encryption, verify or OTP code)
-NOISE_OBJ  := build/obj/crypto/noise.o build/obj/crypto/keys.o build/obj/crypto/caps.o build/obj/crypto/link_crypto.o \
-              build/obj/crypto/crypto_control.o build/obj/crypto/crypto_cli.o
-APP_OBJ    := $(patsubst src/%.cpp,build/obj/%.o,$(filter-out src/frontend_none.cpp,$(wildcard src/*.cpp src/chat/*.cpp src/sync/*.cpp $(if $(WEB),src/transport/*.cpp))) $(FRONT)) \
-              $(if $(filter yes,$(CRYPTO)),$(CRYPTO_OBJ),$(NOISE_OBJ))
+# Noise + keys (the internet links) and the on-air layer for the modem's plaintext compression (compiled
+# without SIGNUM_CRYPTO it has no encryption, verify or OTP code). The on-air layer is the modem's: not in comms
+NET_CRYPTO := build/obj/crypto/noise.o build/obj/crypto/keys.o
+AIR_CRYPTO := build/obj/crypto/caps.o build/obj/crypto/link_crypto.o build/obj/crypto/crypto_control.o build/obj/crypto/crypto_cli.o
+NOISE_OBJ  := $(NET_CRYPTO) $(AIR_CRYPTO)
+# what each profile leaves out of src/*.cpp, src/sync, src/transport
+MODEM_SRC  := src/signum.cpp src/core_impl.cpp src/host_iface.cpp src/peer_caps.cpp src/ic7300_cli.cpp src/ft891_cli.cpp src/ft817_cli.cpp
+COMMS_SRC  := src/comms_main.cpp
+TOP_SRC    := $(filter-out src/frontend_none.cpp $(if $(filter comms,$(PROFILE)),$(MODEM_SRC),$(COMMS_SRC)),$(wildcard src/*.cpp))
+NET_SRC    := $(if $(filter modem,$(PROFILE)),src/sync/signing.cpp,$(wildcard src/sync/*.cpp) $(if $(WEB),$(wildcard src/transport/*.cpp)))   # (signing.cpp: the build's tier, --version and hello)
+APP_OBJ    := $(patsubst src/%.cpp,build/obj/%.o,$(TOP_SRC) $(NET_SRC) $(FRONT)) \
+              $(if $(filter comms,$(PROFILE)),$(NET_CRYPTO),$(if $(filter yes,$(CRYPTO)),$(CRYPTO_OBJ),$(NOISE_OBJ)))
 # Real-time priority for whoever runs the binary: the file capabilities CAP_SYS_NICE (SCHED_FIFO for the
 # audio loop and decoders) and CAP_IPC_LOCK (mlockall). Set as root, else through sudo when it needs no
 # password; otherwise one line says how. NO_SETCAP=1 skips it (packaging, or not wanted).
@@ -164,32 +179,37 @@ build/hfsim-bridge: tools/hfsim-bridge.cpp $(HFSIM_HDRS)
 clean:
 	rm -rf build
 
+# What `make install` puts in for each profile (docs/md/install.md "Three packages"): the comms profile has no HF modem,
+# so none of the modem's front panels, calibration, radio helper units or loopback script; the modem profile has no
+# network, so no training launcher
+HAS_MODEM := $(if $(filter comms,$(PROFILE)),,yes)
+HAS_NET   := $(if $(filter modem,$(PROFILE)),,yes)
 install: build/signum $(if $(UPD_DEFS),build/signum-release-sign)
-	install -d $(DESTDIR)$(bindir) $(DESTDIR)$(datadir)/signum/www $(DESTDIR)$(datadir)/signum/tui \
-	  $(DESTDIR)$(datadir)/signum/examples $(DESTDIR)$(sysconfdir)/signum $(DESTDIR)$(mandir)/man1 \
-	  $(DESTDIR)$(datadir)/doc/signum/docs/md $(DESTDIR)$(datadir)/doc/signum/docs/images
+	install -d $(DESTDIR)$(bindir) $(DESTDIR)$(datadir)/signum/www $(DESTDIR)$(datadir)/signum/examples $(DESTDIR)$(mandir)/man1 \
+	  $(DESTDIR)$(datadir)/doc/signum/docs/md $(DESTDIR)$(datadir)/doc/signum/docs/images \
+	  $(if $(HAS_MODEM),$(DESTDIR)$(datadir)/signum/tui $(DESTDIR)$(sysconfdir)/signum)
 	install -m 755 build/signum $(DESTDIR)$(bindir)/signum
 	$(if $(DESTDIR),@echo "note: DESTDIR set: the package should run setcap $(CAPS) on $(bindir)/signum",$(call setcap,$(DESTDIR)$(bindir)/signum))
-	for s in signum-start signum-loopback signum-gps-time-setup; do \
+	for s in $(if $(HAS_MODEM),signum-start signum-loopback) signum-gps-time-setup; do \
 	  sed 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $$s > $(DESTDIR)$(bindir)/$$s && chmod 755 $(DESTDIR)$(bindir)/$$s; done
 	install -m 755 dist/signum-snmp-extend $(DESTDIR)$(bindir)/signum-snmp-extend
 	install -m 755 dist/signum-pad-watch $(DESTDIR)$(bindir)/signum-pad-watch
-	install -m 755 signum-training $(DESTDIR)$(bindir)/signum-training
+	$(if $(HAS_NET),install -m 755 signum-training $(DESTDIR)$(bindir)/signum-training)
 	@# software updates (docs/md/updates.md): their installer and tool only in a developer's build with them (make UPDATES=yes)
 	if [ -n "$(UPD_DEFS)" ]; then \
 	  install -m 755 build/signum-release-sign $(DESTDIR)$(bindir)/signum-release-sign && \
 	  sed 's|@BINDIR@|$(bindir)|' dist/signum-update-install > $(DESTDIR)$(datadir)/signum/signum-update-install && chmod 755 $(DESTDIR)$(datadir)/signum/signum-update-install && \
 	  sed 's|@DATADIR@|$(datadir)/signum|' dist/signum-updates.sudoers > $(DESTDIR)$(datadir)/signum/examples/signum-updates.sudoers; fi
 	cp -R www/. $(DESTDIR)$(datadir)/signum/www/
-	install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/
-	install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf
-	install -m 644 dist/signum.service $(DESTDIR)$(datadir)/signum/examples/signum.service
+	$(if $(HAS_MODEM),install -m 755 tui/signum-tui tui/signum-panel tui/ws-shell-example.py $(DESTDIR)$(datadir)/signum/tui/)
+	$(if $(HAS_MODEM),install -m 644 dist/calibration.conf $(DESTDIR)$(sysconfdir)/signum/calibration.conf)
+	install -m 644 dist/$(if $(HAS_MODEM),signum.service,signum-comms.service) $(DESTDIR)$(datadir)/signum/examples/signum.service
 	@# every example (examples/NAME/: docs/md/example-NAME.md) under examples/NAME/; its scripts stay executable
 	for d in examples/*/; do n=$$(basename "$$d"); install -d $(DESTDIR)$(datadir)/signum/examples/$$n && \
 	  for f in "$$d"*; do [ -f "$$f" ] || continue; if [ -x "$$f" ]; then m=755; else m=644; fi; \
 	    install -m $$m "$$f" $(DESTDIR)$(datadir)/signum/examples/$$n/ || exit 1; done; done
-	install -m 644 dist/signum-cpufreq.service $(DESTDIR)$(datadir)/signum/examples/signum-cpufreq.service
-	install -m 644 dist/rigctld-signum.service dist/rigctld-ft891.service dist/pat-signum.service dist/signum-panel.service dist/signum-panel.default $(DESTDIR)$(datadir)/signum/examples/
+	$(if $(HAS_MODEM),install -m 644 dist/signum-cpufreq.service $(DESTDIR)$(datadir)/signum/examples/signum-cpufreq.service)
+	$(if $(HAS_MODEM),install -m 644 dist/rigctld-signum.service dist/rigctld-ft891.service dist/pat-signum.service dist/signum-panel.service dist/signum-panel.default $(DESTDIR)$(datadir)/signum/examples/)
 	install -m 644 dist/signum.1 $(DESTDIR)$(mandir)/man1/signum.1
 	install -m 644 COPYING README.md $(DESTDIR)$(datadir)/doc/signum/
 	install -m 644 docs/*.pdf docs/signum.1.txt $(DESTDIR)$(datadir)/doc/signum/docs/

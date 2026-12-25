@@ -4,8 +4,9 @@
 # install.sh: install Signum from this release tarball (for a distribution without the .deb).
 #   sudo ./install.sh [PREFIX]        install under PREFIX (default /usr/local)
 #   sudo ./install.sh --uninstall [PREFIX]
-# Needs ALSA's library (alsa-lib / libasound2), Opus (libopus0 / opus) for RX-audio monitoring, zlib, liblzma, zstd (libzstd1 /
-# libzstd: Signum's compression) and OpenSSL 3 (libssl3 / openssl-libs), and setcap (libcap) for real-time priority.
+# Needs, for signum-all and signum-modem, ALSA's library (alsa-lib / libasound2), Opus (libopus0 / opus) for RX-audio
+# monitoring and setcap (libcap) for real-time priority; for every package zlib, liblzma, zstd (libzstd1 / libzstd: Signum's
+# compression) and OpenSSL 3 (libssl3 / openssl-libs). signum-comms (no HF modem) needs neither ALSA, Opus nor setcap.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 un=no
@@ -26,6 +27,7 @@ install -m 755 "$here/usr/bin/signum" "$prefix/bin/signum"
 [ -e "$here/usr/bin/signum-training" ] && install -m 755 "$here/usr/bin/signum-training" "$prefix/bin/signum-training"
 [ -e "$here/usr/bin/signum-release-sign" ] && install -m 755 "$here/usr/bin/signum-release-sign" "$prefix/bin/signum-release-sign"
 for s in signum-start signum-loopback signum-gps-time-setup; do
+	[ -e "$here/usr/bin/$s" ] || continue          # (signum-comms has no modem to start or loop back)
 	sed "s|^datadir=/usr/share/signum|datadir=$prefix/share/signum|" "$here/usr/bin/$s" > "$prefix/bin/$s"
 	chmod 755 "$prefix/bin/$s"
 done
@@ -38,7 +40,13 @@ for f in "$prefix/share/signum/signum-update-install" "$prefix/share/signum/exam
 	if [ -e "$f" ]; then sed -i "s|/usr/bin/signum|$prefix/bin/signum|g; s|/usr/share/signum|$prefix/share/signum|g" "$f"; fi
 done
 install -m 644 "$here/usr/share/man/man1/signum.1.gz" "$prefix/share/man/man1/signum.1.gz"
-[ -e "$etc/signum/calibration.conf" ] || install -m 644 "$here/etc/signum/calibration.conf" "$etc/signum/calibration.conf"
+if [ -e "$here/etc/signum/calibration.conf" ]; then          # (the packages with a modem: signum-comms has no sound card to calibrate)
+	[ -e "$etc/signum/calibration.conf" ] || install -m 644 "$here/etc/signum/calibration.conf" "$etc/signum/calibration.conf"
+else
+	"$prefix/bin/signum" --version | head -1
+	echo "Signum installed in $prefix (no HF modem in this package: no real-time priority needed)"
+	exit 0
+fi
 
 if PATH="$PATH:/usr/sbin:/sbin" setcap cap_sys_nice,cap_ipc_lock+ep "$prefix/bin/signum" 2>/dev/null; then
 	echo "Signum installed in $prefix, with real-time priority"

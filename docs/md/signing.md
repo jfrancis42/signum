@@ -94,4 +94,4 @@ format or rf-ip mode, and refuses it as before); everything it signs is read by 
 ```
 
 `./configure --help` lists them; [Installing](install.md#configure-options) has the full table, and
-[Two packages](install.md#two-packages) the modem-only build.
+[Three packages](install.md#three-packages) the three builds.

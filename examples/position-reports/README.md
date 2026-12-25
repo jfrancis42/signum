@@ -2,7 +2,7 @@
 
 Reads gpsd every few minutes and publishes the position at a chosen precision (grid4, grid6, or lat/lon to 2-5 decimals): as a file in a synced folder, or as the station's own position on the network map, or both.
 
-Python 3.7 or later, standard library only. It needs the full suite (the `signum` package; `signum-modem` has no network features).
+Python 3.7 or later, standard library only. It needs the full suite (`signum-all` or `signum-comms`; `signum-modem` has no network features).
 
 **Files**
 

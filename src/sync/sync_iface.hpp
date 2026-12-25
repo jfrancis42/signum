@@ -190,12 +190,6 @@ private:
 	// The bundle layer: made for this station's call (again if the call changes). Its events go out as sync events.
 	hfsync::Bundles *bundles(const std::string &call)
 	{
-#ifdef SIGNUM_NO_NETWORK
-		// the modem-only package (./configure --disable-network): no bundle layer, node records, routing, messages,
-		// mail, forms or gateways are ever made; a sync carries the folder's files and nothing else
-		(void)call;
-		return nullptr;
-#endif
 		std::string c = call;
 		for (char &x : c) x = char(std::toupper((unsigned char)x));
 		if (c.empty()) return bundles_.get();

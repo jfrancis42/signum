@@ -9,7 +9,7 @@ EOC and its field stations the way they would in a real incident, at a pace the 
 exercise can be run again from the start, and everything really travels again.
 
 It works with [training mode](training.md) (a whole exercise network on one computer, no radio) as well as with
-real stations. Python 3.7 or later, standard library only; the full suite (`signum`, not `signum-modem`).
+real stations. Python 3.7 or later, standard library only; the full suite (`signum-all` or `signum-comms`, not `signum-modem`).
 
 **The sample scenario**, `examples/exercise/spring-storm.json`, is EXERCISE SPRING STORM 27: a late-March blizzard
 on the Palmer Divide closes I-25 over Monument Hill, SH-86 between Franktown and Kiowa and I-70 east of Denver,

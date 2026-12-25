@@ -182,13 +182,15 @@ radio itself.
 ### Release packages
 
 Each release has a `.deb` (Debian, Raspberry Pi OS, Ubuntu, Mint; 64-bit x86
-and ARM) and a `.tar.gz` for anything else, in two packages. Both install
-`/usr/bin/signum` and each replaces the other:
+and ARM) and a `.tar.gz` for anything else, in three packages built from one code
+base. All install `/usr/bin/signum`, so only one can be installed at a time (each
+replaces the other two, and the old package name `signum`):
 
 | Package | What it is |
 |---|---|
-| `signum` | the full suite: the modem, chat, file sync and everything in the 3.0.0 network features |
-| `signum-modem` | the modem only, plus chat and direct file sync between two stations (`./configure --disable-network`; [what is left out](docs/md/modem-only.md#the-modem-only-package---disable-network)) |
+| `signum-modem` | the HF modems only: PACTOR-1/2/3 and GQTor, the browser GUI, the terminal and LCD front panels, rig control and the host (SCS/Pat) interface. No chat, no sync, no network (`./configure --profile=modem`) |
+| `signum-all` | everything: the modems, chat, file sync and all the 3.0.0 network features (`--profile=all`; was `signum`) |
+| `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet and VARA, with no sound card, no PACTOR, no GQTor, no soundings or ALE (`--profile=comms`) |
 
 Details, checksums and verifying a download: [Installing](docs/md/install.md).
 
@@ -227,8 +229,8 @@ tier decides whether anything sent **over the air** is signed or encrypted:
 
 **Internet links are encrypted in every build.** The packages are unsigned
 because it has not been settled whether a signature on amateur-band traffic
-is allowed in the U.S. Other switches: `--disable-network` (the
-`signum-modem` build), `--enable-images` (radio-sized copies of photos in
+is allowed in the U.S. Other switches: `--profile=modem|all|comms` (the
+three packages), `--enable-images` (radio-sized copies of photos in
 file sync), `--enable-hfsim` (the audio-channel simulators with the
 realistic atmosphere). Software updates over the network are turned off in
 every build ([why](docs/md/updates.md)).
@@ -448,7 +450,7 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
   simulated HF, VHF and VARA FM links, never touching a radio; `signum-training`
   starts a whole class on one computer ([training](docs/md/training.md)).
 - **Chat** and **file sync** between two Signums (the base of all of the
-  above, also in the `signum-modem` package): resuming where it left off,
+  above, also in `signum-modem` and `signum-all`): resuming where it left off,
   compressed, so only what changed goes over the air ([chat](docs/md/chat.md),
   [file sync](docs/md/sync.md)).
 - **Modem only:** one switch (`--modem-only`, or the Configure tab) turns all

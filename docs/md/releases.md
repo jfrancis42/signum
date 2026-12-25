@@ -3,6 +3,20 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+### Changed
+- **GQTor: DFT-spread OFDM on SL5, SL6, SL7, SL7b and the short ACK** (`GQTOR_DFTS`, on;
+  [GQTor](gqtor.md#dft-spread-ofdm-on-the-bpsk-and-qpsk-rungs-2026-12-2425-simulator-gqtor_dfts-on)). Each data
+  row's values are DFT-precoded onto its carriers, so the row has far lower peaks and the clipping that keeps the
+  average power up costs far less distortion; the receiver equalises per carrier and transforms back. Same band,
+  block length and codes. Simulator: single blocks at equal peak power need 0.35-1.1 dB less on SL5-SL7 and
+  1.8-2.65 dB less on SL7b, white noise and fading alike; whole links +29 % at clean 8 dB PEP, +95 % at 4 dB,
+  +7 to +20 % on residential, NVIS, rural 12 dB and flutter 8 dB, +21 % through the bench radio model; nothing
+  robustly slower. Not used on the QAM rungs (they lose under fading). **A waveform change:** it is advertised as
+  a capability, and a pair where only one end has it (a 3.0.0-pre2 peer) links without those rungs (MF3-MF5, then
+  SL8 up); `GQTOR_DFTS=0` restores plain OFDM, identical to 3.0.0-pre2. Not yet on the air.
+
 ## 3.0.0-pre2 (pre-release, 2026-12-24)
 
 ### Added

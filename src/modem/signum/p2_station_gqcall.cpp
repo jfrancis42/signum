@@ -301,8 +301,7 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 		return true;
 	}
 	const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
-	std::vector<int> agreed;
-	for (int id : mine) if (std::find(peer.begin(), peer.end(), id) != peer.end()) agreed.push_back(id);
+	const std::vector<int> agreed = signum::gqtor::agree(mine, peer);   // (also drops the rungs a one-sided kDftsCap changes)
 	if (agreed.empty()) { log("[gqtor] direct GQTor call from " + from + ": no shared GQTor ladder; ignored"); return true; }
 	if (!answer) {
 		if (!cfg_.allow_gqtor) { log("[gqtor] direct GQTor call from " + from + ": GQTor is off here; ignored"); return true; }
@@ -383,8 +382,7 @@ void P2Station::gqtor_direct_up(const std::vector<int> &peer_ids, bool caller, i
 	gqtor_calling_ = false;
 	gqtor_scan_stop();
 	const std::vector<int> mine = signum::gqtor::supported_ids(cfg_.gqtor_max, cfg_.gqtor_min);
-	std::vector<int> agreed;
-	for (int id : mine) if (std::find(peer_ids.begin(), peer_ids.end(), id) != peer_ids.end()) agreed.push_back(id);
+	const std::vector<int> agreed = signum::gqtor::agree(mine, peer_ids);
 	gqtor_take_agreed(agreed);
 	gqtor_direct_ = true;
 	gqtor_known_add(remote_);

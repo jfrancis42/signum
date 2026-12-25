@@ -3588,6 +3588,96 @@ past a 16-byte buffer (the unused full-format frame was built into the compact f
 estimate called `std::polar` with a negative magnitude. Both fixed; 50 links of every kind then ran clean under
 that build.
 
+### DFT-spread OFDM on the BPSK and QPSK rungs (2026-12-24/25, simulator; `GQTOR_DFTS`, on)
+
+A transmitter is limited by its peak power, and a row of 22 independent carriers peaks about 10 dB over its
+average. GQTor already clips the data rows of SL5-SL7b at 3.5 dB over their RMS, which put the average 2.3-3.1 dB
+under the peak, at the price of the clipping's own distortion on every carrier. DFT-spread OFDM (the idea is
+SC-FDMA's, the LTE uplink; the implementation is our own) removes most of that price: the 22 values of a data row
+are sent as their 22-point DFT on the row's carriers, so the row is a single-carrier signal of 22 symbols inside
+the same body, prefix and band, and its peaks are far lower before any clipping. Pilot rows, the codes, the block
+length and the clip level are unchanged. The receiver equalises each carrier with the channel estimate it already
+has (MMSE, each carrier weighted by its own noise), transforms back and gives every value of the row the one S/N
+left after the equaliser.
+
+What it gains is not more average power (at the same clip level the average is the same within 0.2 dB): it is the
+same power with far less clipping distortion, and on a fading channel the equaliser spreads a faded carrier over
+the whole row, which a high-rate code cannot ride over by itself.
+
+**Single blocks at equal peak power** (the transmitter's own scaling and limiting, plain OFDM clipped as before;
+200 blocks a point on white noise in 0.5 dB steps, 300 on the fading channels in 1 dB steps, true timing; the dB
+PEP at which 90 % of blocks decode, plain → DFT-spread):
+
+| Rung | White noise | CCIR moderate | CCIR poor | Flutter |
+|---|---|---|---|---|
+| SL5 | −2.08 → −2.85 (−0.5 against the best plain clip) | 1.83 → 1.00 | 1.90 → 1.55 | 1.27 → 0.77 |
+| SL6 | 1.91 → 0.92 | 6.79 → 5.89 | 6.77 → 5.88 | 6.10 → 5.52 |
+| SL7 | 3.95 → 2.88 | 9.37 → 8.78 | 8.97 → 8.15 | 8.58 → 7.62 |
+| SL7b | 7.80 → 5.96 | 15.69 → 13.53 | 16.25 → 13.60 | 15.86 → 13.67 |
+| short ACK | −3.50 → −3.87 | | | |
+
+On the full presets (150 blocks a point, 2 dB steps) SL5/SL6/SL7 moved by: quiet rural −0.3 / −1.0 / −1.0 dB,
+residential −0.5 / −1.5 / −1.5, noisy urban −1.4 / −1.5 / (50 % point −3.3; neither reaches 90 %), NVIS −0.6 /
+−1.05 / −0.5, polar flutter −0.3 / −1.0 / −0.9. No channel was worse on these rungs.
+
+**Not on the QAM rungs.** SL8 gained 1.1 dB on white noise and lost 1.4 dB under flutter and 0.75 dB on CCIR
+moderate. SL9-SL14, which are not clipped, did gain the 1.5 dB of average power the lower peaks give (white noise
+−1.4 to −1.6 dB on every one), but lost under fading: SL9 flutter about 10 % fewer blocks at every level, SL10,
+SL13 and SL14 on CCIR moderate +1.7 to +2.1 dB. One S/N for a whole row throws away what the soft bits knew about
+each carrier, and a dense constellation needs that more than it needs the power. `GQTOR_DFTS_BITS` (2) is the
+largest constellation it is used on.
+
+**Not the tapered form.** `GQTOR_DFTS=2` gives 4 edge carriers up to a root-raised-cosine taper (18 values a row):
+another 0.8 dB at SL5 and 1.1-1.2 dB at SL6/SL7, for 18 % longer blocks. The ladder already trades rate for S/N
+at a better price (SL5 to SL6 is twice the rate for 4 dB), so it is a wash at best. Kept as a study switch.
+
+**Whole links** (deterministic simulator, direct GQTor call, 60,000 characters in at most 200 s, paired seeds,
+`GQTOR_DFTS=0` against 1; characters a minute):
+
+| Channel, dB PEP | Seeds | Plain | DFT-spread | Change | Better / worse |
+|---|---|---|---|---|---|
+| Clean 0 | 8 | 2,241 | 2,226 | −0.7 % (the floor rung; 3 cpm) | 0 / 8 |
+| Clean 4 | 8 | 7,677 | 14,973 | +95 % | 8 / 0 |
+| Clean 8 | 8 | 23,373 | 30,228 | +29 % | 8 / 0 |
+| Clean 12 | 8 | 36,306 | 37,796 | +4 % | 6 / 2 |
+| Clean 18 | 16 | 57,971 | 57,971 | identical | 0 / 0 |
+| Clean 25 | 24 | 83,400 | 81,530 | −2.2 % (see below) | 4 / 9 |
+| Clean 25, 240,000 characters | 16 | 105,558 | 109,584 | +3.8 % | 13 / 3 |
+| Clean 35, 240,000 characters | 16 | 139,836 | 160,692 | +14.9 % | 16 / 0 |
+| Quiet rural 6 | 8 | 5,978 | 6,150 | +3 % | 4 / 4 |
+| Quiet rural 12 | 8 | 13,931 | 15,545 | +12 % | 7 / 1 |
+| Residential 8 | 8 | 5,434 | 6,528 | +20 % | 7 / 1 |
+| Residential 14 | 8 | 11,603 | 12,449 | +7 % | 5 / 3 |
+| Noisy urban 12 | 8 | 5,739 | 6,261 | +9 % | 5 / 3 |
+| Noisy urban 20 | 24 | 10,312 | 10,236 | −0.7 % | 12 / 12 |
+| NVIS 10 | 8 | 6,362 | 7,146 | +12 % | 5 / 3 |
+| NVIS 20 | 8 | 24,032 | 25,390 | +6 % | 6 / 2 |
+| Polar flutter 8 | 8 | 3,968 | 4,706 | +19 % | 7 / 1 |
+| Polar flutter 14 | 24 | 12,898 | 12,928 | +0.2 % | 14 / 10 |
+| Bench radio model, clean 6 | 8 | 2,254 | 2,257 | the same | |
+| Bench radio model, clean 12 | 8 | 9,779 | 11,840 | +21 % | 7 / 1 |
+| Bench radio model, residential 12 | 8 | 1,177 | 2,038 | +73 % | 7 / 1 |
+
+The one minus sign with a pattern is the short transfer on clean 25 dB: 60,000 characters go through in 43 s
+there, a link that takes one more turn reads 4 % slower, and that happened in 9 of 24 links against 4. Those links
+climb from SL5 to SL11 in their first four bursts, and the controller took one step a burst earlier. With a
+transfer four times as long the same channel reads +3.8 % (13 of 16) and clean 35 dB +14.9 % (16 of 16).
+
+**Both ends.** It is a different waveform on the same rung ids, so it is advertised as a capability (id 11 in the
+ladder, like the burst count on id 12). When only one end has it, the rungs it changes (SL5, SL6, SL7, SL7b and
+the short ACK) are left out of the agreed ladder: such a pair links on MF3-MF5 and SL8 up, and neither sends the
+other a block it cannot read. A 3.0.0-pre2 station is such a peer; `GQTOR_DFTS=0` on the new end gives the pair
+the old rungs back. With the M-FSK floor off (`GQTOR_MFSK=0`, a test hook) the CALL itself goes at SL5 and a
+mismatched pair does not hear each other at all.
+
+The rung advice needs less for these rungs (SL5 0.5 dB, SL6 and SL7 1.0, SL7b 1.8); the S/N a block reads is
+within 0.6 dB of the plain rung's from the working point up. The receiver's per-row gain (`GQTOR_DDROW`) and
+per-row noise work on the despread values; the stages that use single cells as decisions (`GQTOR_CNC`,
+`GQTOR_TCE`, `GQTOR_CWFB`, `GQTOR_DNOISE`) are skipped on a DFT-spread rung. With `GQTOR_DFTS=0` every result is
+identical to 3.0.0-pre2 (the block harness against the unchanged source; `gqtor_fastdsp_test` 0 of 19,038 lines
+differ). Not measured: on the air, the CPU on a Pi 4 (a row costs two 22-point transforms more), SL7b's
+steady-only rule (it now holds under fading in single blocks, 2.2-2.65 dB better, and may no longer need it).
+
 ## Over-the-air bench results
 
 **Over-the-air bench results (2.5.0 development build, 2026-12-15).** These are bench
@@ -3690,6 +3780,9 @@ in [Soundings](sounding.md).
 - **Compatibility:** GQTor never goes on the air with a non-Signum station. It is
   negotiated only between GQTor-capable Signums and otherwise falls back to
   P1/P2/P3. Different Signum versions interoperate on the speed levels they share.
+  A 3.0.0-pre2 station and a later one share MF3-MF5 and SL8 up, not SL5-SL7b: those
+  rungs are DFT-spread since (see [DFT-spread OFDM](#dft-spread-ofdm-on-the-bpsk-and-qpsk-rungs-2026-12-2425-simulator-gqtor_dfts-on);
+  `GQTOR_DFTS=0` on the later one restores them).
 - **Legality:** GQTor's data waveform stays within a standard SSB bandwidth
   (≤ 2.8 kHz), within the current U.S. HF data-emission bandwidth limit. As with
   any mode, operate within your licence and local regulations. Encryption, where

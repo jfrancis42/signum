@@ -35,6 +35,11 @@ struct Phy {
 	// (GQTOR_LONGCP, Codec::kLongCP). A row is cp + kBody samples; the carriers stay 100 Hz apart.
 	int cp = kCP;
 	int stride() const { return cp + kBody; }
+	// DFT-spread OFDM (GQTOR_DFTS, pre3 study 2026-12-24; see dfts_rows): 0 = plain OFDM, 1 = every data row's values
+	// DFT-precoded onto the row's carriers, 2 = the same with dfts_e() edge carriers a spectral taper (fewer values a row).
+	int dfts = 0;
+	static int dfts_e() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DFTS_E"); int x = e ? std::atoi(e) : 4; x &= ~1; return x < 2 ? 2 : x; }(); return v; }
+	int nd() const { return dfts == 2 && nc >= 8 + dfts_e() ? nc - dfts_e() : nc; }   // data values a data row carries
 	double clip_db = 0;   // crest-factor reduction of the data rows: clip level above their RMS, dB (0 = off); see clip_rows
 
 	// --- square M-QAM (M=4/16/64), Gray per-axis ---
@@ -194,9 +199,10 @@ struct Phy {
 	void layout(int nsym, int &np, std::vector<int> &ppos, std::vector<std::pair<int,int>> &dmap) const {
 		ppos.clear(); dmap.clear(); int p = 0, di = 0;
 		ppos.push_back(p++);                                   // lead pilot
-		int dpulses = (nsym + nc - 1) / nc;
+		const int nv = nd();                                   // (nc without DFT-spread's taper)
+		int dpulses = (nsym + nv - 1) / nv;
 		for (int dp = 0; dp < dpulses; dp++) {
-			for (int k = 0; k < nc && di < nsym; k++) { dmap.push_back({p, k}); di++; }
+			for (int k = 0; k < nv && di < nsym; k++) { dmap.push_back({p, k}); di++; }
 			p++;
 			if ((dp + 1) % pilotP == 0) ppos.push_back(p++);
 		}
@@ -251,6 +257,7 @@ struct Phy {
 			for (int i = 0; i < b; i++) { int idx = s * b + i; grp[size_t(i)] = uint8_t(((idx < ncoded) ? cw[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 			grid[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
 		}
+		dfts_rows(grid, np, ppos);
 		return synth(grid, np, ppos);
 	}
 
@@ -268,9 +275,34 @@ struct Phy {
 			for (int i = 0; i < b; i++) { int idx = s * b + i; grp[size_t(i)] = uint8_t(((idx < ncoded) ? cw[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 			grid[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
 		}
+		dfts_rows(grid, np, ppos);
 		return synth(grid, np, ppos);
 	}
 
+	// DFT-spread OFDM (GQTOR_DFTS; the idea is SC-FDMA's, LTE's uplink; our own implementation). A data row's M = nd()
+	// values (dmap's second index is then the value's place in the row, not a carrier) are sent as their M-point DFT on
+	// the row's carriers: the row is a single-carrier signal of M symbols in the body, with a far lower peak than nc
+	// independent carriers. dfts 2: the M bins are extended cyclically by E/2 carriers at each band edge and the 2 x E
+	// outermost carriers weighted by a root-raised-cosine taper (sin / cos pairs, so each bin's two copies sum to unit
+	// energy): a smoother pulse, lower peaks still, for E fewer values a row. Pilot rows are not touched. A short last
+	// row is the DFT of its values and zeros. The receiver equalises per carrier (dfts_eq in decode1).
+	double dfts_taper(int c) const { const int E = nc - nd(); const int i = c < E ? c : (c >= nc - E ? nc - 1 - c : -1); return (i < 0 ? 1.0 : std::sin(0.5 * M_PI * (double(i) + 0.5) / double(E))) * std::sqrt(double(nc) / double(nd())); }   // (a tapered row keeps a plain row's power)
+	int dfts_bin(int c) const { const int M = nd(), E = nc - M; return ((c - E / 2) % M + M) % M; }
+	void dfts_rows(std::vector<std::vector<cd>> &g, int np, const std::vector<int> &ppos) const
+	{
+		if (!dfts) return;
+		const int M = nd();
+		std::vector<char> isp(size_t(np), 0); for (int pp : ppos) if (pp >= 0 && pp < np) isp[size_t(pp)] = 1;
+		std::vector<cd> tw(static_cast<size_t>(M)), D(static_cast<size_t>(M));
+		for (int n = 0; n < M; n++) tw[size_t(n)] = std::polar(1.0, -2 * M_PI * n / double(M));
+		const double sc = 1.0 / std::sqrt(double(M));
+		for (int p = 0; p < np; p++) {
+			if (isp[size_t(p)]) continue;
+			auto &row = g[size_t(p)];
+			for (int j = 0; j < M; j++) { cd a = 0; for (int n = 0; n < M; n++) a += row[size_t(n)] * tw[size_t((j * n) % M)]; D[size_t(j)] = a * sc; }
+			for (int c = 0; c < nc; c++) row[size_t(c)] = D[size_t(dfts_bin(c))] * dfts_taper(c);
+		}
+	}
 	// grid -> waveform, with the data rows' crest-factor reduction (deterministic: the receiver repeats it to
 	// know exactly what was sent, see decode's SNR)
 	std::vector<float> synth(const std::vector<std::vector<cd>> &grid, int np, const std::vector<int> &ppos) const
@@ -1446,10 +1478,42 @@ struct Phy {
 			for (double a : amp) if (std::fabs(r - a) < std::fabs(r - best)) best = a;
 			return best;
 		};
+		// GQTOR_DFTS: one data row equalised and despread. Per carrier c the cell is z = h t D + noise (t: the taper, D: the
+		// DFT bin it carries); a bin's copies are combined by their S/N, weighted MMSE (gamma / (1 + gamma)), and the M
+		// bins inverse-transformed. xo: the M values, unbiased (divided by mu, the mean MMSE gain); rel = mu / (1 - mu),
+		// the S/N every value of the row then has (what |h|^2 / noise is to a plain cell).
+		auto dfts_eq = [&](int p, bool use_interp, double rfp, std::vector<cd> &xo, double &rel) {
+			const int M = nd();
+			std::vector<cd> A(static_cast<size_t>(M), cd(0, 0)); std::vector<double> gam(static_cast<size_t>(M), 0.0);
+			for (int c = 0; c < nc; c++) {
+				const cd h = (use_interp ? hgrid[size_t(p)][size_t(c)] : havg[size_t(c)]) * dfts_taper(c);
+				const double nk = (use_interp && (use_ce || ce_noise) ? sig2k_ce[size_t(c)] : sig2k[size_t(c)]) * rfp * (lsqf.empty() ? 1.0 : lsqf[size_t(p)][size_t(c)])
+				                  + (use_ce && use_interp ? hmse[size_t(p)] : 0.0) + 1e-30;
+				const int j = dfts_bin(c);
+				A[size_t(j)] += std::conj(h) * z[size_t(p)][size_t(c)] / nk; gam[size_t(j)] += std::norm(h) / nk;
+			}
+			double mu = 0;
+			for (int j = 0; j < M; j++) { A[size_t(j)] /= 1.0 + gam[size_t(j)]; mu += gam[size_t(j)] / (1.0 + gam[size_t(j)]); }
+			mu = std::min(1.0 - 1e-9, std::max(1e-9, mu / double(M)));
+			rel = mu / (1.0 - mu);
+			xo.assign(size_t(M), cd(0, 0));
+			const double sc = 1.0 / (std::sqrt(double(M)) * mu);
+			for (int n = 0; n < M; n++) { cd a = 0; for (int j = 0; j < M; j++) a += A[size_t(j)] * std::polar(1.0, 2 * M_PI * double((j * n) % M) / double(M)); xo[size_t(n)] = a * sc; }
+		};
 		auto row_factor = [&](bool use_interp) {
 			std::vector<double> f(size_t(np), 1.0);
 			if (G && G->sigma2 > 0) return f;
 			std::vector<double> res(size_t(np), 0.0); std::vector<int> cnt(size_t(np), 0);
+			if (dfts) {   // the same residual on the despread values (one S/N a row)
+				std::vector<cd> xo; double rel = 0; int cur = -1;
+				for (int s = 0; s < nsym; s++) {
+					const int p = dmap[size_t(s)].first, n = dmap[size_t(s)].second;
+					if (p != cur) { dfts_eq(p, use_interp, 1.0, xo, rel); cur = p; }
+					const cd yk = xo[size_t(n)];
+					const cd d(yk.real() - slice(yk.real(), q.ampI), q.hq ? yk.imag() - slice(yk.imag(), q.ampQ) : yk.imag());
+					res[size_t(p)] += std::norm(d) * rel; cnt[size_t(p)]++;
+				}
+			} else
 			for (int s = 0; s < nsym; s++) {
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				const cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
@@ -1470,7 +1534,7 @@ struct Phy {
 		const bool wh = whiten();
 		std::vector<double> ill(size_t(q.hi ? q.hi : 1)), qll(size_t(q.hq ? q.hq : 1));
 		// GQTOR_CWFB: the codewords known so far (kn[m]) and their bits in grid order (kbits, at slot(i, m, K))
-		const int fbm = (K > 1 && !G) ? cwfb() : 0;
+		const int fbm = (K > 1 && !G && !dfts) ? cwfb() : 0;   // (per-cell feedback: not with DFT-spread)
 		const bool fb_reuse = fbm > 0 && !lean_now();   // a codeword known from an earlier attempt is not decoded again, only while the CPU is healthy (lean: as with GQTOR_CWFB=0)
 		std::vector<char> kn(size_t(K), 0); std::vector<uint8_t> kbits; int nkn = 0;
 		bool pri = false;   // run(): slice each axis only over the levels the known bits allow
@@ -1491,6 +1555,19 @@ struct Phy {
 		auto run = [&](bool use_interp) {
 			std::vector<double> llr(size_t(ncoded), 0.0);
 			const std::vector<double> rf = row_factor(use_interp);
+			if (dfts) {
+				std::vector<cd> xo; double rel = 0; int cur = -1;
+				for (int s = 0; s < nsym; s++) {
+					const int p = dmap[size_t(s)].first, n = dmap[size_t(s)].second;
+					if (p != cur) { dfts_eq(p, use_interp, rf[size_t(p)], xo, rel); cur = p; }
+					const cd yk = xo[size_t(n)];
+					Qam::axis_llr(yk.real(), rel, ill.data(), q.hi, q.ampI, q.gbI);
+					Qam::axis_llr(yk.imag(), rel, qll.data(), q.hq, q.ampQ, q.gbQ);
+					for (int j = 0; j < q.hi; j++) { int i0 = s * b + j; if (i0 < ncoded) llr[size_t(i0)] = (wh && pn(i0)) ? -ill[size_t(j)] : ill[size_t(j)]; }
+					for (int j = 0; j < q.hq; j++) { int i1 = s * b + q.hi + j; if (i1 < ncoded) llr[size_t(i1)] = (wh && pn(i1)) ? -qll[size_t(j)] : qll[size_t(j)]; }
+				}
+				return llr;
+			}
 			for (int s = 0; s < nsym; s++) {
 				int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				cd h = use_interp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
@@ -1595,6 +1672,16 @@ struct Phy {
 			}
 			std::vector<char> isp(size_t(np), 0); for (int pp : ppos) isp[size_t(pp)] = 1;
 			std::vector<cd> num(size_t(np), cd(0, 0)); std::vector<double> den(size_t(np), 0.0), nv(size_t(np), 0.0);
+			if (dfts) {   // the same gain from the row's despread values (a common gain passes through the equaliser)
+				std::vector<cd> xo; double rel = 0; int cur = -1;
+				for (int s = 0; s < nsym; s++) {
+					const int p = dmap[size_t(s)].first, n = dmap[size_t(s)].second;
+					if (p != cur) { dfts_eq(p, hinterp, 1.0, xo, rel); cur = p; }
+					const cd yk = xo[size_t(n)];
+					const cd xh(slice(yk.real(), q.ampI), q.hq ? slice(yk.imag(), q.ampQ) : 0.0);
+					num[size_t(p)] += yk * std::conj(xh); den[size_t(p)] += std::norm(xh); nv[size_t(p)] += std::norm(xh) / std::max(rel, 1e-9);
+				}
+			} else
 			for (int s = 0; s < nsym; s++) {
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
 				const cd h = hinterp ? hgrid[size_t(p)][size_t(k)] : havg[size_t(k)];
@@ -1634,7 +1721,7 @@ struct Phy {
 		// carriers. Only where the hard decisions are reliable (the DDROW gate); shrunk toward the median carrier.
 		static const int dnoise = [] { const char *e = SIGNUM_KNOB("GQTOR_DNOISE"); return e ? std::atoi(e) : 0; }();
 		std::vector<double> sig2k_nodn;
-		if (dnoise && !G && nc >= 8 && (!hinterp || hgrid.size() == size_t(np))) {
+		if (dnoise && !G && !dfts && nc >= 8 && (!hinterp || hgrid.size() == size_t(np))) {
 			double hp = 0; for (int k = 0; k < nc; k++) hp += std::norm(havg[size_t(k)]); hp /= double(nc);
 			static const double base = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_MIN"); return e ? std::atof(e) : 8.0; }();
 			static const double step = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_STEP"); return e ? std::atof(e) : 3.0; }();
@@ -1761,7 +1848,7 @@ struct Phy {
 		// GQTOR_CNC_MINBITS=b (hiphy2, 2026-12-14; default 0 = every clipped rung): only rungs of at least b bits a
 		// symbol (6 = the 64/256-QAM rungs that GQTOR_CLIPHI clips), so the high-rung package leaves SL5-SL9 alone.
 		static const int cnc_minb = [] { const char *e = SIGNUM_KNOB("GQTOR_CNC_MINBITS"); return e ? std::atoi(e) : 0; }();
-		if (!r.ok && cnc > 0 && q.b >= cnc_minb && clip_level() > 0 && !G && near(r)) {
+		if (!r.ok && cnc > 0 && !dfts && q.b >= cnc_minb && clip_level() > 0 && !G && near(r)) {
 			const bool ce_avail = !hce.empty();
 			if (ce_avail) { std::swap(hgrid, hce); use_ce = true; }   // the CE estimate when there is one, else the interpolation
 			const auto z0 = z;
@@ -1853,7 +1940,7 @@ struct Phy {
 			// GQTOR_TCE_GATE=g (default 0.4; 1 = every failed block): only a block whose failed decode came near, its
 			// codewords' mean share of failed checks at most g (a window that holds no such block reads ~0.5).
 			static const double tce_gate = [] { const char *e = SIGNUM_KNOB("GQTOR_TCE_GATE"); return e ? std::atof(e) : 0.4; }();
-			bool tgo = !r.ok && tce > 0 && !lean_now() && !G && q.b <= tce_maxb && int(r.hard.size()) >= ncoded && hgrid.size() == size_t(np);
+			bool tgo = !r.ok && tce > 0 && !dfts && !lean_now() && !G && q.b <= tce_maxb && int(r.hard.size()) >= ncoded && hgrid.size() == size_t(np);
 			if (tgo && tce_gate < 1.0) {
 				double sh = 0; std::vector<uint8_t> cwb(size_t(code.n));
 				for (int m = 0; m < K; m++) { for (int i = 0; i < code.n; i++) cwb[size_t(i)] = r.hard[slot(i, m, K)]; sh += code.fail_share(cwb); }
@@ -1946,13 +2033,14 @@ struct Phy {
 			// counted the transmitter's own clipping as channel noise (a clipped rung read 9-15 dB on a 40 dB
 			// channel and the link climbed one rung per burst); a fixed allowance for it read fading as clipping.
 			std::vector<std::vector<cd>> zref;
-			if (clip_level() > 0) {
+			if (clip_level() > 0 || dfts) {
 				std::vector<std::vector<cd>> g(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 				for (int pp : ppos) for (int k = 0; k < nc; k++) g[size_t(pp)][size_t(k)] = pilot(k);
 				for (int s = 0; s < nsym; s++) {
 					for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 					g[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
 				}
+				dfts_rows(g, np, ppos);
 				const std::vector<float> yt = synth(g, np, ppos);
 				zref.assign(size_t(np), std::vector<cd>(size_t(nc), cd(0, 0)));
 				for (int p = 0; p < np; p++) for (int k = 0; k < nc; k++) { const auto &wk = wref()[size_t(k)]; cd acc = 0;
@@ -1966,6 +2054,16 @@ struct Phy {
 			static const int dd_snr = [] { const char *e = SIGNUM_KNOB("GQTOR_DDROW_SNR"); return e ? std::atoi(e) : 1; }();
 			const std::vector<std::vector<cd>> &zs = (dd_snr == 0 && dd_on && !z_nodd.empty()) ? z_nodd : z;
 			const bool c2s = ce2() && ce2_snr() && use_ce && used_interp && ce_r1 < ce2_snr_r();   // GQTOR_CE2_SNR
+			if (dfts) {   // every carrier of every data row carries the row (zref: the rows as sent)
+				std::vector<char> isp(size_t(np), 0); for (int pp : ppos) isp[size_t(pp)] = 1;
+				const bool hi = use_ce && ce_snri() && !c2s && hce.size() == size_t(np);
+				for (int p = 0; p < np; p++) { if (isp[size_t(p)]) continue;
+					for (int k = 0; k < nc; k++) {
+						const cd h = used_interp ? (hi ? hce[size_t(p)][size_t(k)] : hgrid[size_t(p)][size_t(k)]) : havg[size_t(k)];
+						const cd x = h * zref[size_t(p)][size_t(k)];
+						ps += std::norm(x); pe += std::norm(zs[size_t(p)][size_t(k)] - x); es.push_back(std::norm(zs[size_t(p)][size_t(k)] - x));
+					} }
+			} else
 			for (int s = 0; s < nsym; s++) {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? r.hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				const int p = dmap[size_t(s)].first, k = dmap[size_t(s)].second;
@@ -2013,6 +2111,7 @@ struct Phy {
 				for (int i = 0; i < b; i++) { const int idx = s * b + i; grp[size_t(i)] = uint8_t((idx < ncoded ? dd_hard[size_t(idx)] : 0) ^ (wh ? pn(idx) : 0)); }
 				g[size_t(dmap[size_t(s)].first)][size_t(dmap[size_t(s)].second)] = q.map(grp.data());
 			}
+			dfts_rows(g, np, ppos);
 			std::vector<std::vector<cd>> zr = g;
 			if (clip_level() > 0) {   // the rows as the transmitter clipped them, in band
 				const std::vector<float> yt = synth(g, np, ppos);

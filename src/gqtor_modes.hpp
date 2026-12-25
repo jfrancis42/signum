@@ -193,6 +193,14 @@ constexpr int kAckId = 16;
 // timer (simulator, 48 links NVIS + noisy urban: 233 of 312 collisions came right after the replier had decoded
 // blocks of that burst). GQTOR_BURST_REM=0: neither advertised nor used.
 constexpr int kBurstRemCap = 12;
+// kDftsCap (2026-12-24): DFT-spread OFDM (GQTOR_DFTS, Phy::dfts_rows) on the OFDM rungs of at most dfts_bits() bits a
+// symbol (SL5-SL7b and the short ACK). A different waveform on the same rung ids, so it is advertised like
+// kBurstRemCap, on id 11 (the retired SL3 rung's, never advertised by a default build either: its bit in the compact
+// CALL's mask is free). agree() drops those rungs when only one end has it: a mismatched pair links on the M-FSK
+// floor and SL8 up, and never sends each other blocks the other cannot read.
+constexpr int kDftsCap = 11;
+inline int dfts_mode() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DFTS"); return e ? std::atoi(e) : 1; }(); return v; }   // on since 2026-12-25
+inline int dfts_bits() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_DFTS_BITS"); return e ? std::atoi(e) : 2; }(); return v; }
 inline bool burst_rem_on() { static const bool on = [] { const char *e = SIGNUM_KNOB("GQTOR_BURST_REM"); return !e || std::atoi(e) != 0; }(); return on; }
 // GQTOR_REM_WIDE (2026-12-19): the count in bits 6-4 saturated at 7, so on an 11-block burst a receiver that decoded
 // only its first blocks ended its hold 3-4 blocks early and the ack keyed over the burst's tail (simulator, noisy
@@ -231,6 +239,7 @@ inline std::vector<int> supported_ids(int max_sl = 0, int min_mf = kGqMinDefault
 		    && !(mf_number(r[i].id) && mf_number(r[i].id) < min_mf)) v.push_back(r[i].id);
 	v.push_back(kAckId);
 	if (burst_rem_on()) v.push_back(kBurstRemCap);
+	if (dfts_mode() > 0) v.push_back(kDftsCap);
 	return v;
 }
 
@@ -244,6 +253,9 @@ inline int min_max_sl()
 	return sl_number(r.size() - 1);
 }
 
+inline const ModeDef *mode(int id);
+// The rungs GQTOR_DFTS changes (when it is on): OFDM, whole band, at most dfts_bits() bits a symbol; the short ACK too.
+inline bool dfts_rung(const ModeDef &m) { return !is_fsk(m) && m.carriers >= 8 && m.bits <= dfts_bits(); }
 // Highest-common-denominator: the intersection of two advertised id sets, in THROUGHPUT order (registry order,
 // slowest first), not id order: ids are append-only, so a rung added later between two others has a high id
 // (SL7b, id 15), and code that walks the ladder as slowest-to-fastest (the receiver's "fastest first" trial
@@ -254,6 +266,10 @@ inline std::vector<int> agree(const std::vector<int> &a, const std::vector<int> 
 	std::sort(x.begin(), x.end());
 	std::sort(y.begin(), y.end());
 	std::set_intersection(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(out));
+	// kDftsCap: not a rung (never in the result); only one end has it -> the rungs it changes are not shared
+	const bool da = std::binary_search(x.begin(), x.end(), kDftsCap), db = std::binary_search(y.begin(), y.end(), kDftsCap);
+	out.erase(std::remove(out.begin(), out.end(), kDftsCap), out.end());
+	if (da != db) out.erase(std::remove_if(out.begin(), out.end(), [](int id) { const ModeDef *m = mode(id); return m && dfts_rung(*m); }), out.end());
 	const auto &r = registry();
 	auto rank = [&r](int id) { for (size_t i = 0; i < r.size(); i++) if (r[i].id == id) return int(i); return 1 << 20; };
 	std::stable_sort(out.begin(), out.end(), [&rank](int p, int q) { return rank(p) < rank(q); });
@@ -354,7 +370,20 @@ inline double hp_hi_off(int i)     // and how much nearer the peak it reads its 
 inline int fsk_need_mode() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_FSK_NEED"); if (!e) return 0; if (std::strchr(e, ',')) return 1; const int m = std::atoi(e); return m == 1 || m == 2 ? m : 0; }(); return v; }
 inline bool &fsk_need_old() { static thread_local bool v = false; return v; }
 struct FskNeedOldScope { bool was; FskNeedOldScope() : was(fsk_need_old()) { fsk_need_old() = true; } ~FskNeedOldScope() { fsk_need_old() = was; } };
+inline const RungSnr *rung_snr0(int id);
+// GQTOR_DFTS: a DFT-spread rung needs less (single blocks at equal peak, white noise, 90 % points, 2026-12-24: SL5
+// 0.5 dB, SL6 and SL7 1.0, SL7b 1.8); its S/N reading against the peak is the same (within 0.1 dB at the working point).
 inline const RungSnr *rung_snr(int id)
+{
+	const RungSnr *p = rung_snr0(id);
+	const ModeDef *m = p && dfts_mode() > 0 && !is_xrung(id) ? mode(id) : nullptr;
+	if (!m || !dfts_rung(*m) || m->bits > 2) return p;
+	static thread_local RungSnr v[64];   // one slot a rung id: a caller may hold two rungs' entries at once
+	RungSnr &o = v[size_t(id) & 63];
+	o = *p; o.need_db -= m->bits == 1 ? (m->rate < 0.3 ? 0.5 : 1.0) : (m->rate > 0.6 ? 1.8 : 1.0);
+	return &o;
+}
+inline const RungSnr *rung_snr0(int id)
 {
 	static const RungSnr t[] = {
 		{99, 0}, {99, 0}, {99, 0}, {99, 0},            // SL1-4: not in the data ladder

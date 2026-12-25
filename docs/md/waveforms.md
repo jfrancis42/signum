@@ -358,6 +358,7 @@ M-FSK frames use a compact 6-byte header with the same fields (no sequence numbe
 | Modulation | Gray-mapped BPSK, QPSK, 16-, 64- and 256-QAM, unit mean energy |
 | Interleaving | the K codewords of a block are bit-interleaved over the whole grid, rotated so each codeword gets every bit position of the QAM symbol equally |
 | Whitening | every coded bit XORed with a PN15 sequence (x^15 + x^14 + 1), so a padded block does not put the same point on every carrier |
+| DFT-spread rows | on the BPSK and QPSK rungs (SL5, SL6, SL7, SL7b, the short ACK) since 2026-12-25: the 22 values of a data row are sent as their 22-point DFT (unitary) on the row's carriers, so the row is a single-carrier signal of 22 symbols in the body; pilot rows unchanged; a short last row is the DFT of its values and zeros. `GQTOR_DFTS`, a capability both ends must have (ladder id 11), else those rungs are not used |
 | Crest-factor reduction | the data rows of BPSK/QPSK rungs clipped at 3.5 dB over their RMS and 16-QAM at 6 dB, then filtered back into the band (up to ten passes); 64- and 256-QAM not clipped |
 | Transmit level | the 99.9th percentile of the burst at 90 % of the peak; at most 0.1 % of samples limited |
 
@@ -369,8 +370,9 @@ impulses with a two-Gaussian fit per 2048 samples and rebuilds the hit samples o
 cancels steady carriers and power-line combs learned from the quiet audio between bursts; estimates the
 channel from the pilots (since 2026-12-24 by a model fitted to the block by maximum likelihood, `GQTOR_CE2`;
 before, an LMMSE estimate); takes out the common phase slope and a common gain (an AGC) when the pilots
-show them; weights each carrier's soft bits by its own measured noise; and runs a layered normalised
-min-sum LDPC decoder. A block that fails but came near is decoded again with decisions as pilots
+show them; weights each carrier's soft bits by its own measured noise (on a DFT-spread rung: equalises each
+carrier by MMSE with that noise, transforms the row back and gives its 22 values the one S/N left after the
+equaliser); and runs a layered normalised min-sum LDPC decoder. A block that fails but came near is decoded again with decisions as pilots
 (`GQTOR_TCE`, since 2026-12-24) and is kept for memory ARQ. Each decoded block also yields its S/N,
 measured from the decoded codeword, which drives the rung advice.
 
@@ -427,7 +429,11 @@ impulse suppressor; 60 bursts of 4 blocks a point, 1 dB steps), measured 2026-12
 threshold notes; [GQTor](gqtor.md#each-levels-threshold-against-theory-2026-12-19-simulator-five-switches-all-off)).
 "Theory" is the BICM capacity with the finite-length normal approximation for the rung's K codewords, all
 decoding (Es/N0 per data cell); "code" is the rung's code and constellation alone on white noise. Add
-0.79 dB for PEP in 2.5 kHz.
+0.79 dB for PEP in 2.5 kHz. The table is plain OFDM on every rung, as measured then. With the DFT-spread rows
+(2026-12-25) single blocks at true timing need less at the 90 % point: SL5 0.8 dB, SL6 1.0, SL7 1.1, SL7b 1.8 on
+white noise, and 0.35-0.95 dB (SL5-SL7) or 2.2-2.65 dB (SL7b) on CCIR moderate, CCIR poor and flutter
+([GQTor](gqtor.md#dft-spread-ofdm-on-the-bpsk-and-qpsk-rungs-2026-12-2425-simulator-gqtor_dfts-on)); the table
+has not been re-measured through the burst decoder.
 
 | SL | Theory, Es/N0 | Code alone, Es/N0 | White noise | Clean | Residential (CCIR moderate + comb + impulses) | NVIS |
 |---|---|---|---|---|---|---|

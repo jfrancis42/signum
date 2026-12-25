@@ -212,7 +212,7 @@ public:
 		const ::gqtor::Ldpc &c = code_for(*m);
 		if (is_fsk(*m)) return fsk_phy(*m).encode(c, info);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP); phy_.cp = cp_of(pilotP);
-		phy_.clip_db = clip_db(*m);
+		phy_.clip_db = clip_db(*m); phy_.dfts = dfts_of(*m);
 		return phy_.encode(c, ::gqtor::Phy::Qam(1 << m->bits, ::gqtor::Phy::Qam::nuc_set(m->bits, m->rate)), info, kcw(*m));
 	}
 
@@ -221,6 +221,12 @@ public:
 	// 7 -> 2, SL7 12 -> 6 dB below peak), 16-QAM at 6 dB 3 dB (SL9 20 -> 17); 64-QAM (8 dB: 1-2 dB in single
 	// bursts, nothing end to end) and 256-QAM are not clipped (clip_top_bits). The receiver decodes as ever;
 	// its SNR measurement rebuilds the clipped block (Phy::decode). GQTOR_CLIP=<dB> sets every rung (both ends).
+	// GQTOR_DFTS (on since 2026-12-25, 1; 2 = the tapered form, study only; 0 = plain OFDM): DFT-spread OFDM on the OFDM rungs of at most
+	// GQTOR_DFTS_BITS bits a symbol (default 2: BPSK and QPSK, SL5-SL7b and the short ACK); see Phy::dfts_rows.
+	static int dfts_of(const ModeDef &m)
+	{
+		return dfts_mode() > 0 && dfts_rung(m) ? dfts_mode() : 0;
+	}
 	static double clip_db(const ModeDef &m)
 	{
 		if (m.carriers >= 8 && m.bits >= 6 && cliphi_db() > 0 && clip_top_bits() > 0) return m.bits >= 8 ? cliphi_db() + 1.0 : cliphi_db();   // GQTOR_CLIPHI (256-QAM 1 dB higher)
@@ -251,7 +257,7 @@ public:
 		const ModeDef *m = mode(id);
 		if (!m) return 0;
 		if (is_fsk(*m)) return fsk_phy(*m).block_len(code_for(*m).n);
-		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP); p.cp = cp_of(pilotP);
+		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP); p.cp = cp_of(pilotP); p.dfts = dfts_of(*m);
 		return p.block_len(code_for(*m).n, m->bits, kcw(*m));
 	}
 	// The M-FSK PHY of a floor rung (gqtor_mfsk.hpp).
@@ -300,6 +306,7 @@ public:
 		const ::gqtor::Ldpc &c = code_for(*m);
 		phy_.nc = m->carriers; phy_.pilotP = spacing(id, pilotP); phy_.cp = cp_of(pilotP);
 		phy_.clip_db = clip_db(*m);   // the SNR measurement rebuilds the clipped block (Phy::decode)
+		phy_.dfts = dfts_of(*m);
 		std::vector<double> llr; int used = -1;
 		const auto o = phy_.decode(c, ::gqtor::Phy::Qam(1 << m->bits, ::gqtor::Phy::Qam::nuc_set(m->bits, m->rate)), std::move(y), true, 0, kcw(*m), chase, want_llr ? &llr : nullptr, &used, gw, xr);
 		if (::gqtor::LdpcStats::on()) ::gqtor::LdpcStats::get().add("codec.decode id " + std::to_string(id) + (o.ok ? " ok" : " fail"));
@@ -338,7 +345,7 @@ public:
 	{
 		const ModeDef *m = mode(id);
 		if (!m || is_fsk(*m)) return -1;
-		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP); p.cp = cp_of(pilotP);
+		::gqtor::Phy p = phy_; p.nc = m->carriers; p.pilotP = spacing(id, pilotP); p.cp = cp_of(pilotP); p.dfts = dfts_of(*m);
 		// kcw, not m->cws (longcw-cpu, 2026-12-22): with GQTOR_LONGCW the code is already K times as long, and K x K
 		// times the bits made the block look longer than the window, so the gate read -1 and let every candidate rung
 		// through to a full decode (the sender tried 7-12x as many data rungs on the peer's ACKs; +2.4x LDPC bits).

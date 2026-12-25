@@ -1448,7 +1448,7 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 {
 	const ModeDef *m = mode(id);
 	if (!tcenter_on() || !m || is_fsk(*m) || m->carriers < 8 || w0 < 0) return 0;
-	::gqtor::Phy ph; ph.nc = m->carriers; ph.pilotP = fr.codec.spacing(id, P); ph.cp = Codec::cp_of(P);
+	::gqtor::Phy ph; ph.nc = m->carriers; ph.pilotP = fr.codec.spacing(id, P); ph.cp = Codec::cp_of(P); ph.dfts = Codec::dfts_of(*m);
 	const int nsym = (fr.codec.code_n(id) * std::max(1, fr.codec.cws_of(id)) + m->bits - 1) / m->bits;
 	int np; std::vector<int> ppos; std::vector<std::pair<int, int>> dmap; ph.layout(nsym, np, ppos, dmap);
 	if (w0 + long(np) * ph.stride() > long(buf.size())) return 0;

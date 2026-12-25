@@ -1453,15 +1453,19 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 	int np; std::vector<int> ppos; std::vector<std::pair<int, int>> dmap; ph.layout(nsym, np, ppos, dmap);
 	if (w0 + long(np) * ph.stride() > long(buf.size())) return 0;
 	const auto tabsp = ph.table_sp(np * ph.stride(), ::gqtor::Phy::rx_foff()); const auto &tab = *tabsp;
-	std::vector<std::vector<std::complex<double>>> zp;
-	for (int pp : ppos) {
-		std::vector<std::complex<double>> row(static_cast<size_t>(ph.nc));
-		for (int k = 0; k < ph.nc; k++) { std::complex<double> a = 0;
-			for (int i = 0; i < ::gqtor::Phy::kBody; i++) { const int idx = pp * ph.stride() + ph.cp + i; a += double(buf[size_t(w0 + idx)]) * std::conj(tab[size_t(k)][size_t(idx)]); }
-			row[size_t(k)] = a; }
-		for (int k = 0; k < ph.nc; k++) row[size_t(k)] *= std::conj(ph.pilot(k));
-		zp.push_back(std::move(row));
-	}
+	auto rows_at = [&](long w) {
+		std::vector<std::vector<std::complex<double>>> z;
+		for (int pp : ppos) {
+			std::vector<std::complex<double>> row(static_cast<size_t>(ph.nc));
+			for (int k = 0; k < ph.nc; k++) { std::complex<double> a = 0;
+				for (int i = 0; i < ::gqtor::Phy::kBody; i++) { const int idx = pp * ph.stride() + ph.cp + i; a += double(buf[size_t(w + idx)]) * std::conj(tab[size_t(k)][size_t(idx)]); }
+				row[size_t(k)] = a; }
+			for (int k = 0; k < ph.nc; k++) row[size_t(k)] *= std::conj(ph.pilot(k));
+			z.push_back(std::move(row));
+		}
+		return z;
+	};
+	const auto zp = rows_at(w0);
 	double tc = 0, T = 0;
 	static const double kmin = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER_MIN"); return e ? std::atof(e) : 20.0; }();
 	double outside = 0;
@@ -1477,7 +1481,28 @@ inline long tcenter_shift(Framer &fr, int id, int P, const std::vector<float> &b
 	// within the spread, 40 seeds).
 	static const long dead = [] { const char *e = SIGNUM_KNOB("GQTOR_TCENTER_DEAD"); return e ? std::atol(e) : 4L; }();
 	if (std::labs(sh) <= dead) return 0;
-	return std::max(-long(ph.cp), std::min(long(ph.cp), sh));
+	const long shc = std::max(-long(ph.cp), std::min(long(ph.cp), sh));
+	// GQTOR_TC_VERIFY (2026-12-25; 0 = off): the shift is refused if the pilot rows at the moved window are explained
+	// clearly worse by their paths (Phy::delay_paths: the share of the rows' power its peak removal takes out) than at the
+	// window as found. A window off the channel puts part of each symbol into its neighbour, power no path explains,
+	// so the share is highest where the window holds the channel, for one path or several. The arc above misreads at
+	// high S/N: one path's Dirichlet sidelobes read as a 4-6 ms spread, and rows that are not all alike as equal
+	// "paths" 2.5 ms apart; on a clean 35 dB channel it moved the window -14 and +20 samples (simulator: the first
+	// SL13 burst read 19-25 dB where the rest read 26-27 and the advice dropped the link three rungs; a later SL13
+	// burst moved 20 samples was lost whole).
+	static const bool verify = [] { const char *e = SIGNUM_KNOB("GQTOR_TC_VERIFY"); return !e || std::atoi(e) != 0; }();
+	if (verify && w0 + shc >= 0 && w0 + shc + long(np) * ph.stride() <= long(buf.size())) {
+		double q0 = 0, q1 = 0, ta = 0, tb = 0;
+		::gqtor::Phy::delay_paths(zp, ta, tb, 1.0, 0.5, &q0);
+		::gqtor::Phy::delay_paths(rows_at(w0 + shc), ta, tb, 1.0, 0.5, &q1);
+		// GQTOR_TC_VERIFY_TOL (default 0.03): the shift is refused only when it CLEARLY explains less. On NVIS the arc's
+		// shifts are mostly right and the share moves a little either way (refused by 0.007-0.02, a link 28 % slower
+		// from three such refusals); the misreads on a clean channel lost 0.04-0.33.
+		static const double tol = [] { const char *e = SIGNUM_KNOB("GQTOR_TC_VERIFY_TOL"); return e ? std::max(0.0, std::atof(e)) : 0.03; }();
+		{ static const bool dbg = SIGNUM_KNOB("GQTOR_TCENTER_DBG") != nullptr; if (dbg) std::fprintf(stderr, "[tc] verify shift %ld: explained %.4f -> %.4f%s\n", shc, q0, q1, q1 >= q0 - tol ? "" : " (not made)"); }
+		if (q1 < q0 - tol) return 0;
+	}
+	return shc;
 }
 
 inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &ids, const std::vector<float> &buf_in, int maxblocks,

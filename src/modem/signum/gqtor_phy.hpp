@@ -721,6 +721,53 @@ struct Phy {
 		return srt[NG - 1] / fl;
 	}
 
+	// The channel's paths from pilot rows zp, by iterative peak removal (2026-12-25, for GQTOR_TC_VERIFY): the delay with the
+	// most power over all rows (0.05 ms grid over the 10 ms period), each row's gain there, that path's exact response
+	// taken out of every row, again, until what is left is under 6 x the residual's median or 30 dB under the first
+	// path (at most 6 paths). tc / T: the smallest circular arc holding the paths found, widened by tmarg ms each side,
+	// at least tmin ms. expl (when not null): the share of the rows' power the paths found take out. Returns the number
+	// of paths (0: nothing stood out; tc / T untouched).
+	// Why: delay_arc's profile of ONE path is the carriers' Dirichlet kernel, whose sidelobes (-13, -18, -21 dB on 16
+	// carriers) stand over its threshold once the S/N is high. One path then read as a 4-6 ms spread whose centre fell
+	// wherever the borderline sidelobes did, and GQTOR_TCENTER moved the window by -14 / +20 samples on a clean channel
+	// (simulator, clean 35 dB: the first SL13 burst read 19-25 dB where the rest read 26-27, so the advice dropped the
+	// link 3 rungs; a later SL13 burst moved 20 samples was lost whole).
+	static int delay_paths(const std::vector<std::vector<cd>> &zp, double &tc, double &T, double tmin = 1.0, double tmarg = 0.5, double *expl = nullptr)
+	{
+		if (zp.empty() || zp[0].empty()) return 0;
+		constexpr int NG = 200; const double dtau = 10.0 / NG;   // ms
+		const size_t nc0 = zp[0].size();
+		std::vector<std::vector<cd>> st(NG, std::vector<cd>(nc0));
+		for (int g = 0; g < NG; g++) for (size_t k = 0; k < nc0; k++) st[size_t(g)][k] = std::polar(1.0, 2 * M_PI * 100.0 * double(k) * (g * dtau * 1e-3));
+		std::vector<std::vector<cd>> r = zp;
+		auto profile = [&](std::vector<double> &P) {
+			P.assign(NG, 0.0);
+			for (int g = 0; g < NG; g++) for (const auto &row : r) { cd a = 0; const size_t n = std::min(row.size(), nc0); for (size_t k = 0; k < n; k++) a += row[k] * st[size_t(g)][k]; P[size_t(g)] += std::norm(a); }
+		};
+		std::vector<double> P; std::vector<int> paths; double p0 = 0;
+		for (int it = 0; it < 6; it++) {
+			profile(P);
+			const int gm = int(std::max_element(P.begin(), P.end()) - P.begin());
+			std::vector<double> srt = P; std::nth_element(srt.begin(), srt.begin() + NG / 2, srt.end());
+			const double med = std::max(srt[NG / 2], 1e-30);
+			if (it == 0) p0 = P[size_t(gm)];
+			if (P[size_t(gm)] < 6.0 * med || P[size_t(gm)] < 1e-3 * p0) break;
+			paths.push_back(gm);
+			for (auto &row : r) { cd a = 0; const size_t n = std::min(row.size(), nc0); for (size_t k = 0; k < n; k++) a += row[k] * st[size_t(gm)][k];
+				const cd h = a / double(n); for (size_t k = 0; k < n; k++) row[k] -= h * std::conj(st[size_t(gm)][k]); }
+		}
+		if (expl) { double tot = 0, res = 0; for (const auto &row : zp) for (const cd &v : row) tot += std::norm(v); for (const auto &row : r) for (const cd &v : row) res += std::norm(v); *expl = tot > 0 ? 1.0 - res / tot : 0.0; }
+		if (paths.empty()) return 0;
+		std::sort(paths.begin(), paths.end()); paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+		const int nm = int(paths.size());
+		int best_gap = -1, best_i = 0;
+		for (int i = 0; i < nm; i++) { const int gap = nm == 1 ? NG : (paths[size_t((i + 1) % nm)] - paths[size_t(i)] + NG) % NG; if (gap > best_gap) { best_gap = gap; best_i = i; } }
+		const int start = paths[size_t((best_i + 1) % nm)], end = paths[size_t(best_i)];
+		const double len = nm == 1 ? 0.0 : double((end - start + NG) % NG) * dtau;
+		T = std::min(9.0, std::max(tmin, len + 2 * tmarg)); tc = std::fmod(start * dtau + len / 2, 10.0);
+		return nm;
+	}
+
 	// GQTOR_CE_NFB (hiphy2, 2026-12-14): where CE's per-carrier noise (GQTOR_CE_NOISE) is used besides the CE decode
 	// itself. 2 = also in the two-pilot interpolation decode after a failed CE block and when CE declined (a fast
 	// fade), as of 63f50d2; 1 = only when CE declined; 0 = only in the CE decode.

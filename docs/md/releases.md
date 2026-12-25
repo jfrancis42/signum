@@ -6,6 +6,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (3.0.0-pre3)
 
 ### Changed
+- **GQTor: each window-timing shift is checked before it is made** (`GQTOR_TC_VERIFY`, on;
+  [GQTor](gqtor.md)). The delay-profile estimate misread high-S/N single paths (sidelobes read as a 4-6 ms spread)
+  and moved the receive window by up to 20 samples on a clean channel, which lowered the S/N reading, dropped the
+  link several rungs, or lost a burst. A shift is now refused when the moved window clearly explains less of the pilot
+  power. Simulator, 96 paired links: +1.6 % overall (9 better, 1 worse), clean 25 dB +4.4 %; nothing slower on NVIS,
+  noisy urban, residential or flutter. Receiver only.
 - **Three packages instead of two** ([Installing: Three packages](install.md#three-packages)), one code base, chosen at
   configure time with `--profile=modem|all|comms` (`--disable-network` is the old spelling of `--profile=modem`):
   - **`signum-modem`**: the HF modems only (PACTOR-1/2/3, GQTor), the browser GUI, terminal and LCD front panels, rig

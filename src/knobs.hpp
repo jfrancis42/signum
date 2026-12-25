@@ -303,6 +303,8 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_TCE", Type::Int, Cat::Tune, "0 (off; on part of 2026-12-24, then off: no link gain, delays a QRT ack)", "rounds of decision-aided channel estimation on a block that failed every attempt: the failed decisions as channel observations on every data row (fable3)"},
 	{"GQTOR_TCE_GATE", Type::Double, Cat::Tune, "0.4", "[undecided] GQTOR_TCE only on a failed block whose codewords fail at most this share of their checks (fable3)"},
 	{"GQTOR_TCENTER", Type::Int, Cat::Tune, "1", "centre the DFT window on the delay profile read from the first block's pilot rows; 0 = kCP/2 before the chirp's path"},
+	{"GQTOR_TC_VERIFY", Type::Int, Cat::Tune, "1 (on, 2026-12-25; 0 off)", "GQTOR_TCENTER: a window shift is refused if the pilot rows at the moved window are explained clearly worse by their paths (iterative peak removal) than at the window found; the delay-profile arc misreads at high S/N (one path's sidelobes as a 4-6 ms spread) and moved the window up to 20 samples on a clean channel"},
+	{"GQTOR_TC_VERIFY_TOL", Type::Double, Cat::Tune, "0.03", "GQTOR_TC_VERIFY: a shift is refused only when the moved window's explained share is this much lower"},
 	{"GQTOR_TCENTER_DEAD", Type::Int, Cat::Tune, "4", "GQTOR_TCENTER makes no shift of this many samples or fewer (jitter on a channel without echoes)"},
 	{"GQTOR_TCENTER_DBG", Type::Flag, Cat::Debug, "off", "print the delay-centring values to stderr"},
 	{"GQTOR_TCENTER_MIN", Type::Double, Cat::Tune, "20.0", "minimum delay-profile arc quality before window is shifted"},

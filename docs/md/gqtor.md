@@ -2515,6 +2515,23 @@ it, clean 25 dB +3.2 % (± 1.5 %, 16 / 4); NVIS 25 dB −9 % (± 8 %, 10 / 10) a
 batches of 20 seeds, residential −4 % and +5 %, all within the spread. The tables above were measured without the
 dead band.
 
+**Each shift checked before it is made** (`GQTOR_TC_VERIFY`, on since 2026-12-25; `GQTOR_TC_VERIFY_TOL`, 0.03). The
+delay profile misreads at high S/N: one path's profile is the carriers' Dirichlet kernel, whose sidelobes (−13, −18,
+−21 dB on 16 carriers) stand over the arc's threshold, so a single path read as a 4–6 ms spread and the arc's centre
+fell wherever the borderline sidelobes did; pilot rows that were not alike read as equal "paths" 2.5 ms apart. On a
+clean 35 dB channel (simulator, plain OFDM) that moved the window −14 and +20 samples: the first SL13 burst read
+19–25 dB where the rest read 26–27, the advice dropped the link three rungs, and a later SL13 burst moved 20 samples
+was lost whole (121k characters a minute against 160k with the shift off). Now the pilot rows are demodulated at the
+window as found and at the moved one, the channel's paths are taken out of each by iterative peak removal
+(`Phy::delay_paths`, 0.05 ms grid, at most 6 paths), and the shift is refused when the moved window leaves clearly
+more of the pilot power unexplained (a window off the channel puts part of each symbol into the next, which no path
+explains). On the clean 35 dB link the three bad shifts lost 0.04–0.33 of the share and were refused; NVIS's shifts
+are kept. Simulator, 96 paired links (current defaults): +1.6 % overall, 9 better / 1 worse; clean 25 dB long
+transfers +4.4 % (5 / 0), clean 30 +1.3 %, NVIS 20 / 28 +1.2 / +1.0 %, noisy urban 20 +1.9 %; NVIS 10, noisy urban 28,
+residential 14 / 24, polar flutter 14 / 25 and clean 12 identical. With no margin (refused whenever the share fell at
+all) it refused NVIS's close calls (by 0.007–0.02) and one NVIS 20 dB link lost 28 %. Receiver only; CPU: two pilot
+demodulations and peak removals a burst when a shift is proposed.
+
 **Measured, not adopted:**
 
 - **Static found from the slicer's decisions before the first decode** (decision-directed weights from the

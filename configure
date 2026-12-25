@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Jeff Francis, N0GQ
 # configure: hand-written (not autotools) for Signum. Checks the C++17
 # compiler and ALSA, writes config.mk, which the Makefile includes.
-prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no signing=default hfsim=no hfsim_inc= pqc=default images=no network=yes
+prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no signing=default hfsim=no hfsim_inc= pqc=default images=no profile=all
 for a in "$@"; do
 	case $a in
 		--prefix=*) prefix=${a#*=} ;;
@@ -16,8 +16,9 @@ for a in "$@"; do
 		--no-encryption|--disable-encryption) crypto=no ;;
 		--enable-signing) signing=yes ;;
 		--disable-signing|--no-signing) signing=no ;;
-		--enable-network) network=yes ;;
-		--disable-network|--no-network) network=no ;;
+		--profile=*) profile=${a#*=} ;;
+		--enable-network) profile=all ;;                 # (old spellings: --enable-network is --profile=all, --disable-network --profile=modem)
+		--disable-network|--no-network) profile=modem ;;
 		--enable-hfsim) hfsim=yes ;;
 		--disable-hfsim) hfsim=no ;;
 		--hfsim-include=*) hfsim_inc=${a#*=}; hfsim=yes ;;
@@ -55,12 +56,22 @@ internet mode) are encrypted in EVERY build; these choose only what radio carrie
                      (OpenSSL 3.0 is then enough). Without it the program, its options,
                      commands, settings and the GUI have no encryption features at all
 Software updates over the network (docs/md/updates.md) are turned off in every build.
-What the program does beyond a modem (docs/md/install.md "Two packages"):
-  --disable-network  the modem-only build: PACTOR and GQTor, chat and direct file sync
-                     between two stations, and nothing of the network (node records and
-                     the map, routing, messages and mail, post offices, forms, aliases,
-                     gateways, relays and the TCP, Dire Wolf and VARA transports,
-                     soundings, the scheduler, training). --enable-network: the default
+Which program this builds (docs/md/install.md "Three packages"): one code base, three profiles
+('signum --version' says which):
+  --profile=all      (the default) everything: the HF modems (PACTOR-1/2/3 and GQTor) and the
+                     whole network. The package signum-all
+  --profile=modem    the HF modems with the GUI, terminal front panel, LCD panel, rig control and
+                     the host (SCS, Pat, VARA, ARDOP, telnet) interfaces, and nothing else: no
+                     chat, no file sync, no network (node records and the map, routing, messages
+                     and mail, post offices, forms, aliases, gateways, relays, the TCP, Dire Wolf
+                     and VARA transports, soundings, the scheduler, training). The package
+                     signum-modem
+  --profile=comms    everything except the HF modems: chat, file sync and the whole network over
+                     the transports that need no modem of ours (internet TCP, AX.25 through Dire
+                     Wolf, an external VARA modem). No PACTOR, no GQTor, no sound card, soundings,
+                     ALE or tune tone, no host interfaces. The package signum-comms
+                     (--disable-network is the old spelling of --profile=modem,
+                     --enable-network of --profile=all)
   --enable-hfsim     build the audio-channel simulators (make tools: simplex-sim,
                      hfsim-bridge) with the realistic atmosphere. Needs the
                      atmos headers; give their path with
@@ -136,6 +147,11 @@ if command -v ${host:+$host-}pkg-config >/dev/null 2>&1; then PKG=${host:+$host-
 elif command -v pkg-config >/dev/null 2>&1; then PKG=pkg-config; echo yes
 else PKG=; echo "no (optional)"; fi
 
+case $profile in all|modem|comms) ;; *) fail "--profile=modem, all or comms (see --help)" ;; esac
+acf= alibs= pcf= plibs=
+if [ "$profile" = comms ]; then
+	echo "ALSA and Opus: not needed (--profile=comms has no HF modem and no sound card)"
+else
 printf 'checking for ALSA (alsa/asoundlib.h, -lasound)... '
 cat > "$t/b.cpp" <<'C'
 #include <alsa/asoundlib.h>
@@ -157,6 +173,7 @@ pcf= plibs=-lopus
 if [ -n "$PKG" ] && $PKG --exists opus 2>/dev/null; then pcf=$($PKG --cflags opus); plibs=$($PKG --libs opus); fi
 if $CXX $CXXFLAGS $pcf $LDFLAGS "$t/o.cpp" -o "$t/o" $plibs >/dev/null 2>&1; then echo yes
 else echo no; fail "Opus headers or library not found (needed for RX-audio monitoring). Install libopus-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), opus-devel (Fedora) or opus (Arch), or give CXXFLAGS/LDFLAGS for it"; fi
+fi
 
 printf 'checking for zlib (zlib.h, -lz)... '
 cat > "$t/zl.cpp" <<'C'
@@ -225,7 +242,11 @@ else
 fi
 if [ "$signing" = yes ]; then echo "signing on the air: built (records, aliases, bundles, bulletins, soundings signed and checked)"
 else echo "signing on the air: not built (./configure --enable-signing): what goes out over radio is unsigned"; fi
-[ "$network" = no ] && echo "network: not built (--disable-network): modem, chat and direct file sync only"
+case $profile in
+	all) echo "profile: all (the HF modems and the network)" ;;
+	modem) echo "profile: modem (the HF modems only: no chat, no file sync, no network)" ;;
+	comms) echo "profile: comms (the network and chat, no HF modems)" ;;
+esac
 
 
 if [ "$hfsim" = yes ]; then
@@ -282,7 +303,7 @@ LDFLAGS  = $LDFLAGS
 LIBS     = $alibs $plibs $zllibs $xzlibs $clibs $ilibs
 CRYPTO   = $crypto
 SIGNING  = $signing
-NETWORK  = $network
+PROFILE  = $profile
 PQC      = $pqc
 CRYPTO_LIBS = $clibs
 HFSIM    = $hfsim
@@ -294,4 +315,4 @@ datadir    = $datadir
 sysconfdir = $sysconfdir
 mandir     = $mandir
 M
-echo "configure: wrote config.mk (prefix $prefix, signing $signing, encryption $crypto, post-quantum $pqc, network $network, atmosphere $hfsim, images ${iwhat:-no}); now: make && make install"
+echo "configure: wrote config.mk (prefix $prefix, signing $signing, encryption $crypto, post-quantum $pqc, profile $profile, atmosphere $hfsim, images ${iwhat:-no}); now: make && make install"

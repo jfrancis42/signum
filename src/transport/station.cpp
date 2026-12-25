@@ -94,7 +94,7 @@ bool Station::arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--address-book") { value(i, argc, argv, o_.book); return true; }
-#if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
+#if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)) || defined(SIGNUM_NO_MODEM)
 	if (a == "--key-dir") { value(i, argc, argv, o_.key_dir); return true; }   // (an encryption build: the core's option)
 #endif
 	return false;
@@ -124,7 +124,7 @@ void Station::usage(FILE *f)
 	             "                          drive an external VARA FM / VARA HF modem (its command port, data port = PORT+1; default\n"
 	             "                          127.0.0.1:8300, modem=hf, bw=2300); repeatable. NOT --vara, which is Signum's own server\n"
 	             "                          for Pat and Winlink Express; address-book kinds vara-fm, vara-hf\n"
-#if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
+#if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)) || defined(SIGNUM_NO_MODEM)
 	             "  --key-dir DIR           the station key and known stations (default ~/.config/signum/keys)\n"
 #endif
 	);

@@ -12,7 +12,7 @@ answered, 3 on generator"**.
 (a summary line for each), and writes a CSV file at the end. `collect` mode skips the sending and summarises the
 reports already received. The form itself is `station-status.json` in the same directory. Python 3.7 or later,
 standard library only (the script carries a small WebSocket client of its own). It needs the full suite: the
-`signum` package, not `signum-modem`, which has no forms.
+`signum-all` or `signum-comms`, not `signum-modem`, which has no forms.
 
 The same thing can be done by hand in the GUI's Forms tab (**Import…**, **Send this form to**, **Results**,
 **Export CSV**; [GUI](gui.md)). The script is for an HQ that runs the same round-up every time something

@@ -35,16 +35,32 @@
 
 #include "../tnc_core.hpp"
 #include "ws_server.hpp"
+#ifndef SIGNUM_NO_NETWORK   // (the modem profile has no chat, sync, scheduler or network transports: docs/md/install.md "Three packages")
 #include "../chat/chat_iface.hpp"
 #include "../sync/sync_iface.hpp"
+#endif
 #include "../app_events.hpp"
+#ifndef SIGNUM_NO_NETWORK
 #include "../sched/sched_iface.hpp"
 #include "../transport/station.hpp"
+#endif
 #include "../start_config.hpp"
 #include "../sync/signing.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
+#ifndef SIGNUM_NO_MODEM
 #include "../util/opus_tap.hpp"
+#else
+namespace signum {
+// the signum-comms package hears no audio (and links no Opus): the RX-audio stream is never available
+struct OpusTap {
+	bool ok() const { return false; }
+	bool init() { return false; }
+	template <class F> void feed(const int16_t *, size_t, F) {}
+	static std::string hello_json() { return "{}"; }
+};
+}  // namespace signum
+#endif
 #include "../radio/ic7300.hpp"
 #include "../radio/ic7300_power.hpp"
 #include "../radio/ptt.hpp"
@@ -87,7 +103,9 @@ struct Options {
 	// network, gateways or updates; the API refuses their requests and the GUI shows only the modem's tabs.
 	bool modem_only = false;           // --modem-only [on|off] (settings file: modem-only = on)
 } opt;
+#ifndef SIGNUM_NO_NETWORK
 transport::Station g_transports;   // the transports under sync (its options are read before the front end starts)
+#endif
 
 bool read_cred_file(const std::string &path, std::string &out, std::string &err)
 {
@@ -222,9 +240,11 @@ public:
 	double rig_gain = 0;                      // and the TX gain it chose (rig_gain_set: to apply)
 	bool rig_gain_set = false;
 	radio::ic7300::power::Drive rig_drive;    // and the live drive (TX gain, PSKAmpl)
+#ifndef SIGNUM_NO_NETWORK
 	signum::ChatIface chat_;                  // native keyboard-to-keyboard chat (the Chat tab), over the link
 	signum::SyncIface sync_;                  // Dropbox-like file sync (the Sync tab), over the link
 	signum::sched::SchedIface sched_;         // the scheduler, the channel chart, the stations' positions (the Schedule tab)
+#endif
 	// (the transports under sync besides the radio link: TCP, AX.25 through Dire Wolf; docs/md/transports.md)
 
 	bool start(Core &c, std::string &err)
@@ -258,19 +278,14 @@ public:
 			opt.sched_off = true;
 			opt.gw_spacewx.clear(); opt.gw_mail.clear();
 			opt.updates = "off";
+#ifndef SIGNUM_NO_NETWORK
 			g_transports.modem_only();
+#endif
 			std::fprintf(stderr, "[modem-only] Signum is only a modem: no soundings, scheduler, chat or sync listening, network, gateways or updates\n");
 		}
 #ifdef SIGNUM_NO_NETWORK
-		{   // the modem-only package (./configure --disable-network, docs/md/install.md "Two packages"): whatever the
-			// settings say, the network is never started; chat and direct file sync over the radio link stay
-			opt.sched_off = true;
-			opt.gw_spacewx.clear(); opt.gw_mail.clear();
-			opt.updates = "off";
-			g_transports.modem_only();
-			std::fprintf(stderr, "[network] not in this build (--disable-network): the modem, chat and direct file sync only\n");
-		}
-#endif
+		std::fprintf(stderr, "[network] not in this build (the signum-modem package: --profile=modem): the HF modems only, no chat, no file sync, no network\n");
+#else
 		// native chat (the Chat tab): histories under STATE/chat (state_root(): --state-dir).
 		{
 			chat_.root = opt.chat_dir.empty() ? state_root() + "/chat" : opt.chat_dir;
@@ -400,6 +415,7 @@ public:
 			std::string e2;
 			sched_.start(c, sync_, e2);
 		}
+#endif   // SIGNUM_NO_NETWORK
 		return true;
 	}
 
@@ -408,8 +424,10 @@ public:
 		if (core) for (auto &kv : cl) if (kv.second.core_id > 0) core->detach(kv.second.core_id);
 		cl.clear();
 		ws.stop();
+#ifndef SIGNUM_NO_NETWORK
 		sched_.stop();                            // its worker and rigctld threads (the chart is saved)
 		sync_.stop();                             // its worker thread (a session's state and cache are saved)
+#endif
 		temp_stop = true;
 		if (temp_thr.joinable()) temp_thr.join();
 		if (rig_thr.joinable()) rig_thr.join();
@@ -422,10 +440,12 @@ public:
 		ws.take(in);
 		for (auto &m : in) handle(m);
 		if (restart_at_ > 0 && now_s() >= restart_at_) { restart_at_ = 0; std::raise(SIGTERM); }   // (the Training switch: its answer went out first)
+#ifndef SIGNUM_NO_NETWORK
 		chat_.pump();                              // native chat: feed/tick the session, drive calls/listen
 		g_transports.pump(now_s());                // the transports under sync (sockets polled, never blocking)
 		sync_.pump();                              // file sync: feed/tick the session, drive calls/listen
 		sched_.pump();                             // the scheduler: its timetable, the chart, the files
+#endif
 		// the stream clients' output: raw (shell) or as term messages (the web terminal)
 		for (auto &kv : cl) {
 			Client &c = kv.second;
@@ -447,6 +467,7 @@ public:
 			settings_t = t;
 			check_settings(false);
 		}
+#ifndef SIGNUM_NO_NETWORK
 		// our position as the soundings send it (position.md), for our node record: when it changes (looked at every 30 s)
 		if (t - node_pos_t >= 30.0) {
 			node_pos_t = t;
@@ -463,6 +484,7 @@ public:
 			const std::string se = sched_.sync_entries_json();
 			if (se != sched_sync_last) { sched_sync_last = se; sync_.route(se); }
 		}
+#endif
 		ws.commit();
 	}
 
@@ -823,6 +845,7 @@ private:
 		send("{\"type\":\"hello\",\"proto\":1,\"server\":" + jsonm::quote(core->version()) + ",\"mycall\":" + jsonm::quote(core->mycall()) +
 		     ",\"build\":{\"tier\":" + jsonm::quote(hfsync::signing::tier()) + ",\"signing\":" + (hfsync::signing::built() ? "true" : "false") +
 		     ",\"unsigned\":" + jsonm::quote(hfsync::signing::refuse_unsigned() ? "refuse" : "accept") + ",\"network\":" + (network_built() ? "true" : "false") +
+		     ",\"modem\":" + (modem_built() ? "true" : "false") + ",\"profile\":" + jsonm::quote(profile_name()) +
 		     ",\"updates\":" + (updates_built() ? "true" : "false") + "}" +
 		     ",\"modem_only\":" + std::string(opt.modem_only ? "true" : "false") + ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
 		     "\"requests\":[\"command\",\"connect\",\"disconnect\",\"abort\",\"send\",\"changeover\",\"link_status\",\"subscribe\",\"get\",\"ping\",\"auth\",\"config_get\",\"config_set\","
@@ -841,14 +864,18 @@ private:
 	std::string training_json() const
 	{
 		namespace tr = signum::training;
-		const tr::Mode &m = tr::mode();
 		if (!tr::on()) return "{\"on\":false}";
+#ifdef SIGNUM_NO_NETWORK
+		return "{\"on\":false}";   // (no training in the modem package: it is a simulated network)
+#else
+		const tr::Mode &m = tr::mode();
 		std::string j = "{\"on\":true,\"name\":" + jsonm::quote(m.name) + ",\"speed\":" + jsonm::quote(m.speed) + ",\"factor\":" + std::to_string(m.factor) +
 		                ",\"dir\":" + jsonm::quote(m.root) + ",\"source\":" + jsonm::quote(m.source) +
 		                ",\"can_leave\":" + (m.source == "command line" ? "false" : "true") + ",\"polls\":" + sync_.training_json();
 		std::string st;
 		if (g_transports.request("training_status", jsonm::Value(), st)) j += "," + st;
 		return j + "}";
+#endif
 	}
 	// The Training switch: enter (real -> training NAME) or leave (training -> real), each confirmed by typing a
 	// word, then Signum stops with status 75 so a service (Restart=on-failure) starts it again in the other mode.
@@ -915,13 +942,31 @@ private:
 		for (const char *k : ok) if (t == k) return true;
 		return t.compare(0, 7, "ic7300_") == 0 || t.compare(0, 6, "radio_") == 0 || t.compare(0, 4, "rig_") == 0 || t.compare(0, 7, "crypto_") == 0;
 	}
-	// The modem-only package (./configure --disable-network): the requests of the network it does not have
+	// What this build has (./configure --profile=, docs/md/install.md "Three packages"): the network (chat, file sync,
+	// bundles, messages, mail, forms, the scheduler, the transports: not in the modem profile) and the HF modems
+	// (PACTOR, GQTor, the sound card: not in the comms profile)
 	static bool network_built()
 	{
 #ifdef SIGNUM_NO_NETWORK
 		return false;
 #else
 		return true;
+#endif
+	}
+	static bool modem_built()
+	{
+#ifdef SIGNUM_NO_MODEM
+		return false;
+#else
+		return true;
+#endif
+	}
+	static const char *profile_name()
+	{
+#ifdef SIGNUM_PROFILE
+		return SIGNUM_PROFILE;
+#else
+		return "all";
 #endif
 	}
 	static bool updates_built()
@@ -934,7 +979,7 @@ private:
 	}
 	static bool network_request(const std::string &t)
 	{
-		static const char *pre[] = {"bundle_", "msg_", "spacewx_", "gateway_", "updates_", "mail_", "route_", "node_", "po_", "form_", "sched_",
+		static const char *pre[] = {"chat_", "sync_", "bundle_", "msg_", "spacewx_", "gateway_", "updates_", "mail_", "route_", "node_", "po_", "form_", "sched_",
 		                            "keys_", "transport_", "lqa_", "station_", "position_", "training_"};
 		if (t == "training_state") return false;   // (answers: off)
 		for (const char *p : pre) if (t.compare(0, std::strlen(p), p) == 0) return true;
@@ -943,10 +988,12 @@ private:
 	// The settings file: what applies at the next start (src/start_config.hpp).
 	std::string startup_msg() const { return "{\"type\":\"startup\",\"startup\":" + core->startup_json() + "}"; }
 	// the Sync tab's folder list: scanned on the sync's worker thread (never on this loop), sent when it is ready
+#ifndef SIGNUM_NO_NETWORK
 	void sync_folders(int client)
 	{
 		sync_.folders([this, client](const std::string &j) { ws.post("", "{\"type\":\"sync\",\"event\":\"folders\",\"data\":" + j + "}", client); });
 	}
+#endif
 
 	void handle(const wss::Inbound &m)
 	{
@@ -1012,16 +1059,18 @@ private:
 		// ---- modem-only (docs/md/modem-only.md) ----
 		if (type == "modem_only") { modem_only_set(v, result); return; }
 		if (opt.modem_only && !modem_request(type)) { result("modem-only: " + type + " is off (Configure: Modem only)", false); return; }
-		if (!network_built() && network_request(type)) { result("not in this build: " + type + " is part of the network (this is the modem-only package)", false); return; }
+		if (!network_built() && network_request(type)) { result("not in this build: " + type + " is part of chat, sync and the network (this is the signum-modem package)", false); return; }
 		if (!updates_built() && type.compare(0, 8, "updates_") == 0) { result("software updates are turned off in this build (docs/md/updates.md)", false); return; }
 		// ---- training mode (docs/md/training.md) ----
 		if (type == "training_state") { send("{\"type\":\"training\",\"id\":" + id + ",\"training\":" + training_json() + "}"); return; }
 		if (type == "training_set") { training_set(v, result); return; }
+#ifndef SIGNUM_NO_NETWORK
 		if (type == "training_dark" || type == "training_link") {   // the instructor's controls (docs/md/training.md)
 			std::string r;
 			if (g_transports.request(type, v, r)) send("{\"type\":\"transport\",\"event\":\"reply\",\"id\":" + id + "," + r + "}");
 			return;
 		}
+#endif
 		if (signum::training::on()) {
 			// what would reach a radio is refused outright (the radio layers are not started either: signum.cpp)
 			if (type.compare(0, 7, "ic7300_") == 0 || type == "connect" || type == "chat_call" || type == "sched_on" || type == "sched_run" ||
@@ -1065,6 +1114,7 @@ private:
 			result("calling " + call);
 			return;
 		}
+#ifndef SIGNUM_NO_NETWORK
 		// ---- native chat (the Chat tab) ----
 		if (type == "chat_state") {
 			send("{\"type\":\"chat\",\"event\":\"state\",\"data\":" + chat_.state_json() + "}");
@@ -1245,6 +1295,7 @@ private:
 		}
 		// ---- the scheduler, the channel chart, the stations (the Schedule and Soundings tabs) ----
 		if (sched_.handle(type, v, send, result)) return;
+#endif   // SIGNUM_NO_NETWORK
 		if (type == "disconnect") { core->disconnect(); result("disconnecting"); return; }
 		if (type == "abort") { core->abort(); result("aborted"); return; }
 		if (type == "send") { core->send(utf8_to_latin1(v.str("text"))); result(""); return; }
@@ -1424,6 +1475,32 @@ bool frontend_arg(int &i, int argc, char **argv)
 {
 	const std::string a = argv[i];
 	std::string v, err;
+#ifdef SIGNUM_NO_NETWORK
+	{   // The signum-modem package has no chat, sync, scheduler or transports (docs/md/install.md "Three packages"). Their
+		// options are taken and ignored, so a settings file written for another package still starts it.
+		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
+		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
+		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem",
+		                               "--address-book"
+#if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
+		                               , "--key-dir"
+#endif
+		};
+		for (const char *o : valued)
+			if (a == o) {
+				if (i + 1 >= argc) { std::fprintf(stderr, "%s needs a value\n", o); std::exit(2); }
+				std::fprintf(stderr, "[network] %s %s: ignored, not in this build (the signum-modem package has no chat, sync or network)\n", o, argv[i + 1]);
+				i++;
+				return true;
+			}
+		for (const char *o : {"--chat-listen", "--sync-listen"})
+			if (a == o) {
+				if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) i++;
+				std::fprintf(stderr, "[network] %s: ignored, not in this build (the signum-modem package has no chat or sync)\n", o);
+				return true;
+			}
+	}
+#endif
 	if (a == "--no-ws") { opt.on = false; return true; }
 	if (a == "--ws") {
 		arg_value(i, argc, argv, v);
@@ -1516,6 +1593,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 #endif
 		return true;
 	}
+#ifndef SIGNUM_NO_NETWORK
 	if (a == "--gw-mail") {
 		arg_value(i, argc, argv, opt.gw_mail);
 		if (opt.gw_mail == "off") opt.gw_mail.clear();
@@ -1525,6 +1603,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		}
 		return true;
 	}
+#endif
 	if (a == "--rules") {
 		std::string v; arg_value(i, argc, argv, v);
 		if (v != "us" && v != "none") { std::fprintf(stderr, "--rules: us or none\n"); std::exit(2); }
@@ -1555,7 +1634,9 @@ bool frontend_arg(int &i, int argc, char **argv)
 		opt.sched_presence = m;
 		return true;
 	}
+#ifndef SIGNUM_NO_NETWORK
 	if (g_transports.arg(i, argc, argv)) return true;
+#endif
 	if (a == "--sync-listen") {
 		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.sync_listen = !std::strcmp(argv[++i], "on");
 		else opt.sync_listen = true;
@@ -1568,6 +1649,23 @@ bool frontend_modem_only() { return opt.modem_only; }
 
 void frontend_usage(FILE *f)
 {
+#ifdef SIGNUM_NO_NETWORK
+	// the signum-modem package: the GUI and API, with no chat, sync, scheduler, gateways or transports
+	std::fprintf(f,
+	             "Front ends (web GUI, WebSocket API, command shell on a WebSocket; src/web/README.md):\n"
+	             "  --ws [ADDR:]PORT        listen there (default 127.0.0.1:8770; 0.0.0.0 for every interface)\n"
+	             "  --no-ws                 no GUI, no WebSocket\n"
+	             "  --web-auth USER:PASS    a login for the GUI pages (HTTP Basic); default open\n"
+	             "  --ws-auth USER:PASS     a login for the WebSocket API and /shell; default open\n"
+	             "  --web-auth-file F, --ws-auth-file F   the same, from the first non-# line of a file\n"
+	             "  --gui DIR               the directory served over HTTP (default: www/ beside the binary)\n"
+	             "  --state-dir DIR         this station's state folder: station log, calibration state\n"
+	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
+	             "This is the signum-modem package (--profile=modem): no chat, file sync, scheduler, soundings, gateways or\n"
+	             "network transports. Their options (--chat-*, --sync-*, --sched*, --tcp-*, --agw, --vara-modem, ...) are taken\n"
+	             "and ignored, so a settings file written for signum-all still starts.\n");
+	return;
+#endif
 	std::fprintf(f,
 	             "Front ends (web GUI, WebSocket API, command shell on a WebSocket; src/web/README.md):\n"
 	             "  --ws [ADDR:]PORT        listen there (default 127.0.0.1:8770; 0.0.0.0 for every interface)\n"
@@ -1604,7 +1702,9 @@ void frontend_usage(FILE *f)
 	             "Software updates over the network (docs/md/updates.md): turned off in every build; --updates and\n"
 	             "  --updates-installer are taken and ignored\n",
 	             hfsync::signing::tier());
+#ifndef SIGNUM_NO_NETWORK
 	transport::Station::usage(f);
+#endif
 }
 
 bool frontend_start(Core &core, std::string &err)

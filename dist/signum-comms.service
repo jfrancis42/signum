@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+# Example only: not installed into systemd, not enabled. The signum-comms package (no HF modem: no sound card, no radio).
+# Copy to /etc/systemd/system/signum.service, adjust, then
+#   systemctl daemon-reload && systemctl enable --now signum
+[Unit]
+Description=Signum network (chat, file sync, messages, mail, forms; no HF modem)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=signum
+ExecStart=/usr/local/bin/signum --call N0CALL --ws 127.0.0.1:8770 --quiet
+Restart=on-failure
+RestartSec=2
+# Self-healing watchdog: Signum heartbeats from its main loop (sd_notify WATCHDOG=1); if the loop stalls the heartbeats
+# stop and systemd restarts it. docs/md/running.md.
+Type=notify
+WatchdogSec=15
+
+[Install]
+WantedBy=multi-user.target

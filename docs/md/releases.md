@@ -3,9 +3,25 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased
+## Unreleased (3.0.0-pre3)
 
 ### Changed
+- **Three packages instead of two** ([Installing: Three packages](install.md#three-packages)), one code base, chosen at
+  configure time with `--profile=modem|all|comms` (`--disable-network` is the old spelling of `--profile=modem`):
+  - **`signum-modem`**: the HF modems only (PACTOR-1/2/3, GQTor), the browser GUI, terminal and LCD front panels, rig
+    control and the host interfaces. No chat and no file sync any more (the old `signum-modem` kept them), no network.
+  - **`signum-all`**: everything, exactly what the package `signum` was. `signum-all` provides `signum`.
+  - **`signum-comms`** (new): everything except the HF modems: chat, file sync, messages, mail, forms, post offices,
+    routing, gateways, the scheduler and training mode over the internet, Dire Wolf packet and an external VARA modem.
+    No PACTOR, no GQTor, no soundings or ALE, no sound card (it links neither ALSA nor Opus), no real-time priority,
+    no front panels. Its own program entry (`src/comms_main.cpp`, `src/comms_core.hpp`) runs the same front ends with
+    no audio loop.
+- Each `.deb` conflicts with and replaces the other two and the old `signum`, so an upgrade from `signum` works and only
+  one of the three is ever installed. All three are built unsigned, as before. `signum --version` names the profile;
+  the GUI's `hello.build` gained `modem` and `profile`, and the GUI hides what the build lacks (a comms build hides the
+  Status, Terminal and Soundings tabs and the modem's Configure cards; a modem build hides Chat and Sync too).
+- The release workflow builds and smoke-tests all three per architecture, including swapping between them and an upgrade
+  from the old package name.
 - **GQTor: DFT-spread OFDM on SL5, SL6, SL7, SL7b and the short ACK** (`GQTOR_DFTS`, on;
   [GQTor](gqtor.md#dft-spread-ofdm-on-the-bpsk-and-qpsk-rungs-2026-12-2425-simulator-gqtor_dfts-on)). Each data
   row's values are DFT-precoded onto its carriers, so the row has far lower peaks and the clipping that keeps the
@@ -225,7 +241,7 @@ network features only between stations on one computer, not across a real networ
   by every build. A signing build takes unsigned objects marked unverified, or refuses them with the new
   `--unsigned refuse` (`unsigned = refuse`); it never lets an unsigned record replace a key it pinned from a signed
   one. `signum --version` and the `hello` message (`"build":{...}`) say the tier.
-- **Two packages ([Installing](install.md#two-packages)):** `signum`, the full suite, and `signum-modem`, the modem
+- **Two packages ([Installing](install.md#three-packages)):** `signum`, the full suite, and `signum-modem`, the modem
   with chat and direct file sync only (`./configure --disable-network`: no bundles, records, routing, mail, forms,
   post offices, gateways, transports, scheduler, soundings, ALE or training; their tabs, options and API requests
   hidden or refused). Both are built unsigned; each `.deb` conflicts with and replaces the other.

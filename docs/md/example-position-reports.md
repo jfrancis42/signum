@@ -16,7 +16,7 @@ rounds it, and publishes it in one or both of two ways:
   draws it on the map ([Positions](position.md)).
 
 `--fake LAT,LON[,STEP]` stands in for a GPS. Python 3.7 or later, standard library only. The full suite is
-needed for `--api` and for sync (the `signum` package, not `signum-modem`).
+needed for `--api` and for sync (`signum-all` or `signum-comms`, not `signum-modem`).
 
 **First, check you need it.** If gpsd runs on the same computer as Signum and you only want the station's position on
 HQ's map, Signum does that itself: `--gps` (or the Soundings tab's **gpsd** field) and `--position-precision`

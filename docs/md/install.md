@@ -8,21 +8,21 @@ build it from source (the rest of this page).
 
 Each [release](https://github.com/jfrancis42/signum/releases) has ready-built
 files for 64-bit x86 (`amd64`) and 64-bit ARM (`arm64`, a Raspberry Pi 4 or 5
-with the 64-bit OS), in [two packages](#two-packages), both built with nothing signed
+with the 64-bit OS), in [three packages](#three-packages), all built with nothing signed
 or encrypted over the air ([Signing](signing.md)):
 
 - **Debian 12 or later, Raspberry Pi OS (64-bit), Ubuntu 22.04 or later,
   Linux Mint 21 or later:** the `.deb`.
 
   ```
-  sudo apt install ./signum_*_arm64.deb                # or _amd64; the modem only: ./signum-modem_*_arm64.deb
+  sudo apt install ./signum-all_*_arm64.deb            # or _amd64; the modems only: ./signum-modem_*_arm64.deb; the network only: ./signum-comms_*_arm64.deb
   ```
 
   It installs `/usr/bin/signum` with real-time priority already set, the
   GUI, the man page, this documentation in `/usr/share/doc/signum`, and the
   example systemd units in `/usr/share/signum/examples` (not enabled).
 - **Any other distribution** (Fedora, Arch, ...): the `.tar.gz`. It needs
-  ALSA's library and, for real-time priority, `setcap`.
+  ALSA's library and, for real-time priority, `setcap` (`signum-comms` needs neither: it has no sound card or modem).
 
   ```
   tar xzf signum-*-linux-amd64.tar.gz
@@ -35,20 +35,40 @@ release workflow. The `.debug` file holds the program's debug symbols, for a
 backtrace from a crash. A 32-bit OS, and anything older than the systems
 above, builds from source.
 
-### Two packages
+### Three packages
+
+One code base, three programs, chosen when it is built (`./configure --profile=modem|all|comms`, [below](#configure-options)).
+Pick the one that matches what the computer is for:
 
 | Package | Files | What it is |
 |---|---|---|
-| `signum` | `signum_VERSION_ARCH.deb`, `signum-VERSION-linux-ARCH.tar.gz` | the full suite: the modem, chat, file sync, messages and mail, forms, post offices, the network map and routing, internet and other transports, the scheduler, soundings and ALE, gateways, training mode |
-| `signum-modem` | `signum-modem_VERSION_ARCH.deb`, `signum-modem-VERSION-linux-ARCH.tar.gz` | the modem only, plus chat and direct file sync with one station over the radio link (`./configure --disable-network`; [what is left out](modem-only.md#the-modem-only-package---disable-network)) |
+| `signum-modem` | `signum-modem_VERSION_ARCH.deb`, `signum-modem-VERSION-linux-ARCH.tar.gz` | **the HF modems and nothing else:** PACTOR-1/2/3 and GQTor, the browser GUI, the terminal front panel (TUI) and the LCD panel, rig control (PTT, the IC-7300/FT-891/FT-817 set-up, rigctld), and the host interfaces (the SCS pty, telnet, VARA and ARDOP servers for Pat and Winlink Express). No chat, no file sync, no network |
+| `signum-all` | `signum-all_VERSION_ARCH.deb`, `signum-all-VERSION-linux-ARCH.tar.gz` | **everything**, as the `signum` package was: the modems, chat, file sync, messages and mail, forms, post offices, the network map and routing, internet and other transports, the scheduler, soundings and ALE, gateways, training mode |
+| `signum-comms` | `signum-comms_VERSION_ARCH.deb`, `signum-comms-VERSION-linux-ARCH.tar.gz` | **everything except the HF modems:** chat, file sync, messages and mail, bundles, forms, post offices, node records and the map, routing, gateways, the scheduler and training mode, over the transports that need no modem of ours: the internet (TCP, encrypted), AX.25 packet through Dire Wolf, and an external VARA FM/HF modem |
 
-Both install `/usr/bin/signum` and the same files, so they cannot be installed together: each `.deb` conflicts
-with and replaces the other (`apt install ./signum_...deb` on a computer with `signum-modem` swaps it, settings
-and sync folders kept). Both are built unsigned ([Signing](signing.md)): nothing they send over the air is signed
-or encrypted, and internet links are encrypted. Both have Signum's compression between two Signums (zstd,
-`--plaintext-compression`, on by default; since 3.0.0). `signum --version` says which package it is on its second line.
-Software updates over the network are off in both ([Software updates](updates.md)).
+What `signum-comms` leaves out, because each of these needs the HF modems or the sound card: PACTOR and GQTor
+(and so the Status tab, the Terminal tab, the command interpreter and its `pty`, telnet, VARA and ARDOP servers),
+soundings and ALE, the tuning tone, the rig set-up for the IC-7300, FT-891 and FT-817, the terminal and LCD front
+panels, the audio calibration, and everything that reads or writes audio. It links neither ALSA nor Opus, needs no
+real-time priority and installs no `setcap`. The scheduler stays, but only its frequency-and-sync entries work: an
+entry that would sound, tune or call over ALE is refused ("not available"). The Schedule tab hides its ALE card.
+Options of the modems (`--alsa`, `--ptt`, `--mylevel`, `--telnet`, `--vara`, ...) are taken and ignored with a line
+saying so, so a settings file written for `signum-all` still starts it.
 
+What `signum-modem` leaves out: chat, file sync, bundles, messages, mail, forms, aliases, post offices, node records and
+the map, routing, gateways, relays, the TCP, Dire Wolf and VARA-modem transports, soundings and ALE, the scheduler, and
+training mode. Their options (`--chat-*`, `--sync-*`, `--sched*`, `--tcp-*`, `--agw`, `--vara-modem`, ...) are taken
+and ignored; the API refuses their requests with "not in this build"; the GUI shows only Status, Configure,
+Terminal and Log.
+
+The three install `/usr/bin/signum` and the same documentation, so **only one can be installed at a time**: each `.deb`
+conflicts with and replaces the other two, and all three replace the old package name **`signum`** (it was the full
+suite: `signum-all` is its successor, and also *provides* `signum`). `apt install ./signum-comms_...deb` on a computer
+with `signum-all` swaps it, settings and sync folders kept. All three are built unsigned ([Signing](signing.md)): nothing they
+send over the air is signed or encrypted, and internet links (`signum-all`, `signum-comms`) are encrypted.
+`signum --version` says on its second line which package it is (`build: signum-modem ...`, `signum-all`,
+`signum-comms`), and the GUI's `hello` message carries `"build":{"profile":"modem|all|comms","modem":bool,"network":bool,...}`;
+the GUI hides what the build does not have. Software updates over the network are off in all three ([Software updates](updates.md)).
 
 ## Packages by distribution
 
@@ -61,8 +81,8 @@ What Signum needs, for building it on any distribution.
 | C++17 compiler (g++ 12 or later recommended; `configure` accepts g++ 8+) | building | `g++` | `g++` | `gcc-c++` | `gcc` |
 | GNU make | building | `make` | `make` | `make` | `make` |
 | pkg-config | building (optional: `configure` finds the libraries without it too) | `pkg-config` | `pkg-config` | `pkgconf-pkg-config` | `pkgconf` |
-| ALSA headers and library | building and running (sound) | `libasound2-dev` | `libasound2-dev` | `alsa-lib-devel` | `alsa-lib` |
-| Opus (libopus) | building and running (RX-audio monitoring) | `libopus-dev` | `libopus-dev` | `opus-devel` | `opus` |
+| ALSA headers and library | building and running (sound; not for `--profile=comms`) | `libasound2-dev` | `libasound2-dev` | `alsa-lib-devel` | `alsa-lib` |
+| Opus (libopus) | building and running (RX-audio monitoring; not for `--profile=comms`) | `libopus-dev` | `libopus-dev` | `opus-devel` | `opus` |
 | zlib | building and running (the chat framing) | `zlib1g-dev` | `zlib1g-dev` | `zlib-devel` | `zlib` |
 | liblzma (xz) | building and running (file sync compression) | `liblzma-dev` | `liblzma-dev` | `xz-devel` | `xz` |
 | OpenSSL 3 (libcrypto) | building and running (the encrypted internet transport; also on-air encryption with `--enable-encryption`) | `libssl-dev` | `libssl-dev` | `openssl-devel` | `openssl` |
@@ -207,7 +227,7 @@ reads.
 | `--no-encryption` | the default: nothing sent over the air (HF, soundings, packet, VARA, rf-ip) is signed or encrypted, and no signature is checked ([Signing](signing.md)); internet links are encrypted all the same |
 | `--enable-signing` | node records, aliases, bundles, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked over the air; nothing encrypted ([Signing](signing.md)) |
 | `--enable-encryption` | no on-air encryption code, options, commands, settings or GUI controls (Signum's compression between two Signums is in every build); with this, encryption built in, post-quantum included (needs OpenSSL 3.5 or later). Implies `--enable-signing` |
-| `--disable-network` | the full suite; with this, the modem-only package: the modem, chat and direct file sync only ([Two packages](#two-packages), [Modem only](modem-only.md#the-modem-only-package---disable-network)) |
+| `--profile=all\|modem\|comms` | `all`: everything (the package `signum-all`). `modem`: the HF modems and their front ends only, no chat, sync or network (`signum-modem`). `comms`: everything except the HF modems, no ALSA or Opus needed (`signum-comms`). [Three packages](#three-packages). `--disable-network` is the old spelling of `--profile=modem`, `--enable-network` of `--profile=all` |
 | `--enable-images` | the sync makes no radio-sized photo copies; with this, it does ([File sync](sync.md#radio-copies-of-photos)): needs libjpeg, and adds PNG, WebP and HEIC for each of libpng, libwebp and libheif it finds. Off by default, and in the released packages: one package built with it would not install on both Debian and Ubuntu (their libjpeg packages differ) |
 | `--no-pqc` | with `--enable-encryption`: leave out post-quantum encryption, so OpenSSL 3.0 is enough. `--enable-pqc` is the same as `--enable-encryption` |
 | `CXX=`, `CXXFLAGS=`, `LDFLAGS=`, `AR=` | `g++`, `-std=c++17 -O2 -g -Wall -Wextra -pthread` (`-O3` when the compiler targets arm64), none, `ar` (`TRIPLET-g++` / `TRIPLET-ar` with `--host`); also read from the environment |

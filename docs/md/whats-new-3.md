@@ -13,8 +13,8 @@ VARA, an IP mesh, or the internet), and the sender gets a receipt when they arri
 transport; each station works that out from what it has measured.
 
 If you only want the modem, nothing changes: the **`signum-modem`** package (or `--modem-only` in the full
-package) is the modem with chat and direct file sync and none of the rest ([Modem only](modem-only.md),
-[Installing](install.md#two-packages)).
+package) is the HF modems with no chat, sync or network ([Modem only](modem-only.md),
+[Installing](install.md#three-packages)).
 
 ## What's new
 

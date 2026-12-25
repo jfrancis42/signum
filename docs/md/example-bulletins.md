@@ -9,7 +9,7 @@ replaces the older one everywhere.
 `examples/bulletins/bulletin.py` (installed as `/usr/share/signum/examples/bulletins/bulletin.py`) does the
 sending end: on its own timer (or `--once`) it takes the day's text from a file, a folder of dated files, or NOAA's
 public space-weather text products, puts a short header on it and hands it to Signum. Python 3.7 or later,
-standard library only. It needs the full suite (the `signum` package, not `signum-modem`, which has no network).
+standard library only. It needs the full suite (`signum-all` or `signum-comms`, not `signum-modem`, which has no network).
 
 ## The parts
 

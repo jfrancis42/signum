@@ -486,6 +486,9 @@ button.step { cursor: pointer; } button.step:disabled { cursor: not-allowed; opa
 /* ---- encryption (docs/md/encryption.md); every part hidden in a build without encryption (hello.crypto false) ---- */
 body:not(.crypto) .crypto-only { display: none !important; }
 body.crypto .nocrypto-only { display: none !important; }
+/* what belongs to the HF modems (signum-comms, hello.build.modem false, has none of it): .mdm wraps it without changing the grid */
+.mdm { display: contents; }
+body.nomodem .mdm, body.nomodem .mdm-card, body.nomodem #panel { display: none !important; }
 /* the advanced panel (the readouts row): off unless body.advpanel; the narrow layout keeps its S/N and kHz copies there */
 body:not(.advpanel) .readouts > .ro:not(.ro-narrow) { display: none; }
 @media (min-width: 1101px) { body:not(.advpanel) .readouts { display: none; } }
@@ -873,11 +876,11 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="form">
           <div class="k">Callsign (MYcall)</div><div><input class="in" id="c_call" data-opt="--call MYcall" style="width:160px;text-transform:uppercase" spellcheck="false"></div>
           <div class="hint">your call sign; default N0CALL</div>
-          <div class="k">Highest level (MYLevel)</div><div class="seg" id="c_myl" data-opt="--mylevel MYLevel"><button data-v="1">P1</button><button data-v="2">P2</button><button data-v="3">P3</button><button data-v="4" title="P3 and GQTor (Signum-to-Signum, ALPHA): the same switch as GQTor On">GQTor</button></div>
+          <div class="mdm"><div class="k">Highest level (MYLevel)</div><div class="seg" id="c_myl" data-opt="--mylevel MYLevel"><button data-v="1">P1</button><button data-v="2">P2</button><button data-v="3">P3</button><button data-v="4" title="P3 and GQTor (Signum-to-Signum, ALPHA): the same switch as GQTor On">GQTor</button></div>
           <div class="hint">the highest mode offered or accepted; default P3</div>
           <div class="k">Tones (Hz)</div><div data-opt="--tones TOnes MARk SPAce"><input class="in" id="c_lo" type="number" min="300" max="3000" style="width:90px"> / <input class="in" id="c_hi" type="number" min="300" max="3000" style="width:90px">
             <button class="btn" id="c_t4" style="margin-left:6px">TONES 4</button></div>
-          <div class="hint">space / mark, 300-3000; TONES 4 = 1400 / 1600 (the P3 standard, the default)</div>
+          <div class="hint">space / mark, 300-3000; TONES 4 = 1400 / 1600 (the P3 standard, the default)</div></div>
           <div id="c_station" class="form" style="grid-column:1/-1"></div>
         </div>
       </div>
@@ -897,14 +900,14 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <div class="hint">the row of readouts on the front panel (link time, characters in and out, characters a minute, to send, quality, offset); off (default) keeps the panel shorter; kept in this browser</div>
         </div>
       </div>
-      <div class="card"><h2>Listen &amp; unproto <span>Listen and repetitions at once</span></h2>
+      <div class="card mdm-card"><h2>Listen &amp; unproto <span>Listen and repetitions at once</span></h2>
         <div class="form">
           <div class="k">Listen mode (Listen)</div><div class="seg" id="c_listen" data-opt="--listen Listen"><button data-v="0">Off</button><button data-v="1">On</button></div>
           <div class="hint">while idle, other stations' QSOs are decoded and shown (purple) in Status; default on (the reference unit's); off saves ~20 % of one Raspberry Pi 4 core while idle</div>
           <div id="c_listenp" class="form" style="grid-column:1/-1"></div>
         </div>
       </div>
-      <div class="card"><h2>Peer marker <span>from the next link</span></h2>
+      <div class="card mdm-card"><h2>Peer marker <span>from the next link</span></h2>
         <div class="form">
           <div class="k">Signum peer marker (PEERmark)</div><div class="seg" id="c_peer" data-opt="--peer-marker PEERmark" title="On: Signum sends a short system sequence on each P2/P3 link (never on P1). The reference unit skips it silently: it shows nothing and changes nothing. Another Signum reads it, so both front panels light Signum. Off: nothing extra is sent; the Other lamp stays dark, and a Signum shows only on encrypted links or by its own marker."><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">on (default; the reference unit has no such marker): two Signums recognise each other on P2/P3 links, shown by the front panel's Peer lamps (Signum / Other); off: nothing extra is sent. Never sent on P1</div>
@@ -921,30 +924,30 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <div class="hint">temporary knob (removed for 2.0.0, where it is automatic): 1 = stop-and-wait; higher packs more blocks per chirp (throughput ↑, latency ↑). Chat mode forces 1</div>
         </div>
       </div>
-      <div class="card"><h2>ALC warning <span>at once; warns only</span></h2>
+      <div class="card mdm-card"><h2>ALC warning <span>at once; warns only</span></h2>
         <div class="form">
           <div class="k">Warn when the radio's ALC acts (ALCwarn)</div><div class="seg" id="c_alc" data-opt="--alc-warn ALCwarn" title="On: while we send on a P2/P3 link, Signum reads the radio's ALC meter through rigctld (the PTT must be rig:HOST:PORT; the radio must give an ALC reading) and, when the ALC acts on most bursts, writes one warning in the log and shows it on the Status tab's Drive (ALC) card. It never changes the TX gain or the radio's power. Off: the meter is not read."><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">on (default): a drive that makes the radio's ALC squash the PSK peaks is reported (Status tab, Drive (ALC) card, and the log); nothing is changed. Needs --ptt rig: (rigctld)</div>
         </div>
       </div>
-      <div class="card"><h2>Link parameters <span>applies at once, or after the link</span></h2>
+      <div class="card mdm-card"><h2>Link parameters <span>applies at once, or after the link</span></h2>
         <div class="form" id="c_params"></div>
         <div class="ms-note" id="c_perr"></div>
       </div>
-      <div class="card"><h2>Tuning tone <span>before each new call we place</span></h2>
+      <div class="card mdm-card"><h2>Tuning tone <span>before each new call we place</span></h2>
         <div class="form" id="c_tune"></div>
       </div>
-      <div class="card"><h2>CPU &amp; performance</h2>
+      <div class="card mdm-card"><h2>CPU &amp; performance</h2>
         <div class="form">
           <div class="k">Adaptive CPU features (CPUadapt)</div><div class="seg" id="c_cpuad" data-opt="--cpu-adaptive CPUadapt" title="Adaptive: features that need more computing (for now: long packets as P3 receiver) are used and switched off level by level when this computer's decodes come late. Off: never used (no retries on a slow computer)."><button data-v="1">Adaptive</button><button data-v="0">Off</button></div>
           <div class="hint" id="c_cpuad_h">adaptive: long packets as P3 receiver, dropped by level if this computer cannot decode them in time; off: never asked for</div>
           <div id="c_cpu" class="form" style="grid-column:1/-1"></div>
         </div>
       </div>
-      <div class="card"><h2>Host interface <span>applies at once</span></h2>
+      <div class="card mdm-card"><h2>Host interface <span>applies at once</span></h2>
         <div class="form" id="c_host"></div>
       </div>
-      <div class="card"><h2>Radio &amp; audio <span>applies at next start</span></h2>
+      <div class="card mdm-card"><h2>Radio &amp; audio <span>applies at next start</span></h2>
         <div class="form" id="c_radio"></div>
         <div class="form" id="c_rig">
           <div class="k">Icom IC-7300</div>
@@ -958,13 +961,13 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <div class="hint" id="ic73_pwout">TX gain and RF POWER for a wanted P2/P3 peak (the ALC never touching the peaks); also tells you what P1 calls will read. Never transmits</div>
         </div>
       </div>
-      <div class="card"><h2>Timing calibration <span>applies at next start</span></h2>
+      <div class="card mdm-card"><h2>Timing calibration <span>applies at next start</span></h2>
         <div class="form" id="c_cal"></div>
       </div>
       <div class="card"><h2>Connections &amp; logins <span>applies at next start</span></h2>
         <div class="form" id="c_net"></div>
       </div>
-      <div class="card"><h2>Kept for compatibility <span>no effect in Signum</span></h2>
+      <div class="card mdm-card"><h2>Kept for compatibility <span>no effect in Signum</span></h2>
         <div class="form" id="c_compat"></div>
       </div>
       <div class="card crypto-only" id="cr_main" style="grid-column:1/-1" title="signum-chat and signum-sync override this setting for their own links: the protection chosen in chat or sync (off, verify, verify and sign, encrypt) replaces what is set here for that link, up or down; off in chat or sync means plain text even when encryption is on here. This setting comes back when their link ends and applies to every other link (docs/md/encryption.md)"><h2>Encryption and identity check <span>Signum to Signum only · off by default</span></h2>
@@ -1229,7 +1232,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <span class="saved" id="schmsg" style="margin-left:auto"></span>
     </div>
     <div class="card" style="margin-top:12px"><div id="schstate"></div></div>
-    <div class="card" style="margin-top:12px" title="ALE (docs/md/ale.md): call a station on the best channel its schedule puts it on, or probe the path both ways">
+    <div class="card mdm-card" style="margin-top:12px" title="ALE (docs/md/ale.md): call a station on the best channel its schedule puts it on, or probe the path both ways">
       <div class="crow" style="margin-top:0">
         <b>ALE</b>
         <input id="alepeer" placeholder="call" maxlength="11" style="width:100px;text-transform:uppercase">
@@ -1712,17 +1715,27 @@ function modemOnlySwitch() {
   if (w === null) return;
   send({type: "modem_only", on: want, confirm: w.trim()});
 }
-// The build (hello.build): signing on the air (docs/md/signing.md), the network (false: the modem-only package,
-// docs/md/install.md "Two packages"), software updates (false: turned off in every build, docs/md/updates.md)
-let build = {signing: true, network: true, updates: true};
-const NET_TABS = ["msgs", "sched", "sound", "net", "forms"];
+// The build (hello.build): signing on the air (docs/md/signing.md), the network (false: the signum-modem package, which
+// has no chat, sync or network either), the HF modems (false: the signum-comms package), software updates (false:
+// turned off in every build, docs/md/updates.md); docs/md/install.md "Three packages"
+let build = {signing: true, network: true, modem: true, updates: true, profile: "all"};
+const NET_TABS = ["chat", "msgs", "sync", "sched", "sound", "net", "forms"];   // (without the network: no chat or sync either)
+const NOMODEM_TABS = ["status", "terminal", "sound"];                           // (without the HF modems)
 function buildApply(b) {
-  build = Object.assign({signing: true, network: true, updates: true}, b || {});
-  if (!build.network) {
-    document.querySelectorAll(".tabs .tab").forEach(t => { if (NET_TABS.includes(t.dataset.p)) t.style.display = "none"; });
+  build = Object.assign({signing: true, network: true, modem: true, updates: true, profile: "all"}, b || {});
+  const hide = tabs => document.querySelectorAll(".tabs .tab").forEach(t => { if (tabs.includes(t.dataset.p)) t.style.display = "none"; });
+  const leave = tabs => {
     const cur = document.querySelector(".tabs .tab.on");
-    if (cur && NET_TABS.includes(cur.dataset.p)) document.querySelector('.tabs .tab[data-p="status"]').click();
-    ["trcard", "bnd"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
+    if (cur && tabs.includes(cur.dataset.p)) document.querySelector(tabs === NET_TABS ? '.tabs .tab[data-p="status"]' : '.tabs .tab[data-p="chat"]').click();
+  };
+  if (!build.network) {
+    hide(NET_TABS); leave(NET_TABS);
+    ["trcard", "bnd", "mocard"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
+  }
+  if (!build.modem) {
+    document.body.classList.add("nomodem");
+    hide(NOMODEM_TABS); leave(NOMODEM_TABS);
+    ["mocard", "compcard"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
   }
   if (!build.updates) ["updcard", "updbanner"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
   const s = build.signing;
@@ -2118,9 +2131,9 @@ function connect() {
       wfSent = null; wfSync();
       if ($("#linksbox").open) send({type: "links", limit: 100});
       paramsQuery();
-      if (!modemOnly) {                             // (modem only: the API refuses these)
+      if (!modemOnly && build.network) {            // (modem only: the API refuses these; the signum-modem package has none of them)
         syncReq(); chatReq();                       // learn the sync root / chat state now, not only on tab click
-        if (build.network) { schedReq(); soundReq(); fmReq(); mgReq(); }   // (the modem-only package has no network)
+        schedReq(); if (build.modem) soundReq(); fmReq(); mgReq();   // (the signum-comms package has no soundings)
         if (build.updates) quiet({type: "updates_get"});
       }
     }

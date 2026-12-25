@@ -163,7 +163,7 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 	// Soundings (docs/md/sounding.md): SOUND [CHAN] sends one now (the operator's own act; no schedule exists).
 	if (abbrev(verb, "SOUND", 5)) {
 #ifdef SIGNUM_NO_NETWORK
-		return "*** SOUND: not in this build (the modem-only package has no soundings)\r\n";
+		return "*** SOUND: not in this build (the signum-modem package has no soundings)\r\n";
 #endif
 		const std::string why = st().sound_send(arg);
 		if (!why.empty()) return "*** SOUND refused: " + why + "\r\n";
@@ -171,7 +171,7 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 	}
 	if (abbrev(verb, "SOUNDRX", 6)) {
 #ifdef SIGNUM_NO_NETWORK
-		return "*** SOUNDRX: not in this build (the modem-only package has no soundings)\r\n";
+		return "*** SOUNDRX: not in this build (the signum-modem package has no soundings)\r\n";
 #endif
 		int v = st().sound_rx() ? 1 : 0;
 		if (!num(arg, 0, 1, v)) return bad();

@@ -2,7 +2,7 @@
 
 HQ sends a *Station status* form (power, water, communications, people, a note) to a group label, then collects the answers as they come back: one summary line per report ("12 of 15 answered, 3 on generator") and a CSV file at the end. `collect` only summarises what has already arrived.
 
-Python 3.7 or later, standard library only. It needs the full suite (the `signum` package; `signum-modem` has no network features).
+Python 3.7 or later, standard library only. It needs the full suite (`signum-all` or `signum-comms`; `signum-modem` has no network features).
 
 **Files**
 

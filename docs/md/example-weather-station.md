@@ -11,7 +11,7 @@ periodic report.
 has no sensors: it fetches the current weather from the web (the US National Weather Service's observations, then
 Open-Meteo for anything missing; no API keys) and writes one JSON file per sample. Replace its `sample()` function
 with real sensor reads and it is a real station. Python 3.7 or later, standard library only. The schedule needs the full
-suite (the `signum` package, not `signum-modem`, which has no scheduler).
+suite (`signum-all` or `signum-comms`, not `signum-modem`, which has no scheduler).
 
 ## The parts
 

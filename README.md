@@ -64,7 +64,7 @@ replaces the other two, and the old package name `signum`):
 |---|---|
 | `signum-modem` | the HF modems only: PACTOR-1/2/3 and GQTor, the browser GUI, the terminal and LCD front panels, rig control and the host (SCS/Pat) interface. No chat, no sync, no network (`./configure --profile=modem`) |
 | `signum-all` | everything: the modems, chat, file sync and all the 3.0.0 network features (`--profile=all`; was `signum`) |
-| `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet and VARA, with no sound card, no PACTOR, no GQTor, no soundings or ALE (`--profile=comms`) |
+| `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet, an SCS PACTOR modem and external soundcard modems (VARA, XARA, ARDOP, Mercury, Data2G and [others](#modems-it-works-with)), with no sound card and no modem of its own: no P1/P2/P3, no GQTor, no soundings or ALE (`--profile=comms`) |
 
 **Windows:** `signum-comms-VERSION-windows-x64.zip` is the `signum-comms` package for Windows 10 (1903) and later: **comms only, with no modems.** PACTOR-1/2/3 need audio and turnaround timing that ordinary Windows does not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever to exist; GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future. Built and smoke-tested in the release workflow on a Windows machine (it starts the program and syncs files between two copies); not yet tried by a person on a Windows desktop. Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`; file names Windows cannot hold are translated on the disk only ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)).
 
@@ -84,7 +84,7 @@ Details, checksums and verifying a download: [Installing](docs/md/install.md).
 | **The 3.0.0 network features** (messages, mail, post offices, routing, forms, gateways, scheduler, soundings, positions and map, training) | **New, believed to work.** Every feature has its own tests, but most have only run between stations on one computer or a local network, not across a real network on the air. Not every feature has been tested in every scenario. |
 | **Internet mail** (the mail gateway) | **Incomplete, untested with real mail servers, still in development.** Mail between Signum stations does not depend on it. |
 | **ALE** | Alpha. Not yet tried on the air. |
-| **VARA** (as a transport) | **Untested.** Only XARA, an open-source modem that speaks VARA's host protocol, has been tested, not VARA itself (VARA runs only on Windows, and no Windows machine was available). Believed to work. |
+| **External soundcard modems** (XARA, Mercury, Data2G, Aether, Ion HF, VardeFM, ARDOP, Dire Wolf) as transports | **Tested over a loopback, not yet over a radio** ([the list](#modems-it-works-with)). VARA itself is untested (Windows only); believed to work, since the others answer its host protocol the same way. |
 | **Dire Wolf packet** | Tested through a loopback only, not with real radios yet. |
 | **An external SCS modem** (PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb, P4dragon on a serial port, as a transport for sync, messages and mail; Linux and Windows) | **New, untested with real SCS hardware.** Tested over ptys against Signum's own emulation of the modem (passes) and against the emulated reference firmware (it answers a call and syncs; when it calls a Signum modem the data arrives changed, an open problem between the two modems). The Windows serial code compiles but has not been run. See [Transports](docs/md/transports.md#an-external-scs-modem-pactor). |
 | **Winlink** | Signum is the *modem* for Winlink (Pat or Winlink Express runs the session over it). Becoming a full Winlink client is a future goal; it needs the Winlink Development Team's approval, and the team has paused certifying new clients. See [What's new in 3.0](docs/md/whats-new-3.md#future-a-full-winlink-client). |
@@ -368,6 +368,43 @@ message; nobody picks a transport by hand.
 ### Modems it works with
 
 <!-- EXT-MODEMS-TABLE -->
+Every modem below is somebody else's program, run beside Signum and driven through the host interface its author
+documents (nothing of theirs is copied into Signum). Each was **tested over a loopback**: two copies of the modem on one
+computer joined by the ALSA loopback sound card (real-time audio through the whole modem, but **no radio, no noise and
+no fading**), a Signum station driving each, and a first sync of about 62 kB (a 50 kB random file and 12 kB of text),
+then a delta sync, with the two trees compared byte for byte afterwards. All passed with identical trees. The times
+are the best case: an HF path is slower, often much slower. None has been tried over a radio with Signum yet.
+
+| Modem | Version tested | Signum option | First sync, about 62 kB | Delta |
+|---|---|---|---|---|
+| [XARA](https://github.com/NR5P/xara) HF (licensed speeds) | 0.1.2 | `--vara-modem` | 258 s | 73 s |
+| XARA FM | 0.1.2 | `--vara-modem` | 152 s | 48 s |
+| [Mercury](https://github.com/Rhizomatica/mercury) (HERMES) | 1.9.29 (git `138b2e06`) | `--vara-modem` | 276 s | 43 s |
+| [Data2G](https://github.com/arodland/Data2G) HF | 1.0.0 | `--vara-modem` | 110 s | 21 s |
+| Data2G FM | 1.0.0 | `--vara-modem ...,modem=fm` | 614 s | 42 s |
+| [Aether HF](https://github.com/KK4ODA/aether-hf) | 0.3.0-beta.30 | `--vara-modem` | 861 s | 46 s |
+| Aether FM | 0.3.0-beta.30 | `--vara-modem` | 406 s (a smaller, 16 kB sync) | 136 s |
+| [Ion HF](https://github.com/jesseforkum/ion-hf) | 0.1.0-beta.1 | `--vara-modem` | 113-124 s | 51 s |
+| [VardeFM](https://github.com/notepid/vardeFM) | 0.3.3 | `--vara-modem` | 85 s | 12 s |
+| [ardopcf](https://github.com/pflarue/ardop) (ARDOP) | 1.0.4.1.3 | `--ardop-modem` | 401-445 s (61.5 kB) | 73 s |
+| [Dire Wolf](https://github.com/wb2osz/direwolf) (AX.25 packet, 1200 AFSK) | 1.7 | `--agw` | 499 s (64 kB) | 24 s |
+<!-- KISS-ROWS -->
+
+- **One option for every VARA-protocol modem.** `--vara-modem` asks the modem who it is (`VERSION`) and applies what
+  is known about it (HF or FM, whether it takes bandwidth commands); `modem=hf|fm` overrides. Data2G's FM program
+  answers exactly like its HF one, so it needs `modem=fm`.
+- **VARA HF and VARA FM themselves are untested.** VARA runs only on Windows and no Windows machine was available.
+  XARA, Mercury and the others answer VARA's host protocol the same way, so VARA is believed to work.
+- **Aether** was slow on the loopback because the loopback starves its capture (about 25 ms holes), not because of
+  the modem; its FM test was cut to a 16 kB sync for that reason.
+- **Also:** Signum's own P1/P2/P3 and GQTor (in `signum-all`), an external SCS PACTOR modem on a serial port
+  (`--scs-modem`, tested against emulations only), and TCP over the internet or an amateur IP network.
+- **Looked at and not usable:** ProjectUltra 0.6.4.5 connects but delivered no bulk data (on two machines, at its
+  release tag too); FreeDATA's socket interface changes the bytes, so Signum recognises it and refuses it by name;
+  Hush, RadioPost, hermes-net, packet.net and PC-ALE are not modems with a byte-stream link
+  ([details](docs/md/transports.md#other-modems-looked-at)).
+
+Set-up for each modem (the flags each needs on the loopback, and its quirks): [Transports](docs/md/transports.md).
 <!-- /EXT-MODEMS-TABLE -->
 
 ### The network features
@@ -395,8 +432,8 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
   the map. Winlink's Standard Forms can be downloaded and adapted ([forms](docs/md/forms.md)).
 - **Transports** ([transports](docs/md/transports.md)): Signum's own HF
   modes, TCP (encrypted on the internet; an amateur IP mesh), AX.25 packet
-  through Dire Wolf, and VARA HF / VARA FM modems (see Status for what is
-  tested). Signum picks the transport; relays get stations behind NAT onto
+  through Dire Wolf, an SCS PACTOR modem, and the external soundcard modems
+  [above](#modems-it-works-with). Signum picks the transport; relays get stations behind NAT onto
   the internet.
 - **Gateways:** a station with internet can serve the rest: mail in and out,
   and live space-weather bulletins ([gateways](docs/md/gateways.md)).

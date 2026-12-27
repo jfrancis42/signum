@@ -265,6 +265,7 @@ int main(int argc, char **argv)
 	}
 	{
 		std::string err;
+		signum::own_ardop_port = 0;
 		signum::own_vara_port = 0;   // (no VARA-style server of ours: --vara-modem may use any port)
 		if (!signum::frontend_start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		metrics.health = &core.health();

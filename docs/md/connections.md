@@ -340,6 +340,9 @@ so this is the open counterpart of the VARA-style interface above. Signum
 offers an ARDOP TNC's two ports: a command channel on **8515**
 (CR-terminated ASCII) and the link's data on **8516** (framed).
 
+(This section is Signum as the ARDOP *server*. The opposite direction, Signum as a *client* of a real ARDOP modem
+(ardopcf) for file sync, mail and bundles, is `--ardop-modem`: [Transports](transports.md#ardop-ardopcf).)
+
 **What it is and what it is not.** This is ARDOP's *host interface*, not
 ARDOP's radio protocol. Over the air nothing changes: Signum still makes
 P1, P2 and P3 links, so the station at the other end must be a P1/P2/P3

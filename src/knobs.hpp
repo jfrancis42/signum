@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 564 entries, sorted by name.
+// 565 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -602,6 +602,7 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_FSTEP_OLD", Type::Flag, Cat::Test, "frequency step re-acquire on", "Test: no frequency-step re-acquire (the old behaviour)"},
 	{"SIGNUM_HW_GUESS_OLD", Type::Flag, Cat::Test, "20 ms hardware delay guess", "test: old 5 ms hardware-delay guess"},
 	{"SIGNUM_KEY_DIR", Type::String, Cat::Env, "$XDG_CONFIG_HOME/signum/keys or ~/.config/signum/keys", "key directory (default ~/.config/signum/keys)"},
+	{"SIGNUM_KISS_TRACE", Type::Flag, Cat::Debug, "quiet", "debug: every packet of a --kiss-modem link (and its timeouts) in the transport log"},
 	{"SIGNUM_PAD_DIR", Type::String, Cat::Env, "~/.config/signum/pads", "one-time pads root (as --pad-dir)"},
 	{"SIGNUM_PEERDBG", Type::Flag, Cat::Debug, "quiet", "debug: received text and SI records logged"},
 	{"SIGNUM_PLAY_TRIM", Type::Flag, Cat::Test, "playback drift trim on", "playback drift trim (0: off; test proves the drift without it)"},

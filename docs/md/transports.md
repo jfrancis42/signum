@@ -11,6 +11,7 @@ several, and **Signum picks which one, never the operator**. The Sync tab shows 
 | `rf-ip` | TCP over an amateur IP mesh (AREDN, HamWAN): amateur RF | the same handshake in **verify** mode: both ends prove their key, the data is **in clear**, each record carries a tag |
 | `ax25` | connected-mode AX.25 packet through [Dire Wolf](https://github.com/wb2osz/direwolf)'s AGW port, 1200 or 9600 baud | plain AX.25 I-frames; Dire Wolf does the retries, the window and PTT |
 | `vara-fm`, `vara-hf` | an external **VARA FM** or **VARA HF** modem (its own program, licensed by its author), driven through its TCP ports | the modem's own protocol; Signum only sends it the sync stream |
+| `ardop` | an external **ARDOP** modem, [ardopcf](https://github.com/pflarue/ardop), driven through its TCP ports | the modem's own ARDOP ARQ; Signum only sends it the sync stream |
 | `pactor` | an external **SCS PACTOR modem** (PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb, P4dragon DR-7400/DR-7800) on a serial port, driven in CRC host mode | the modem's own PACTOR ARQ link; Signum only sends it the sync stream |
 
 The sync protocol is the same on all of them (wire-compatible with `hf-sync`): a sync interrupted on one
@@ -22,7 +23,7 @@ The address book (below) lists the ways each station can be reached. When a sync
 
 - **score = throughput × reliability.** Throughput is the last measured rate with that station over that
   transport (bytes moved / seconds linked); before anything is measured, a prior: TCP 200 kB/s, AX.25 9600
-  700 B/s, 1200 90 B/s, VARA FM 800 B/s, VARA HF 300 B/s (the last two are guesses: see [VARA](#vara-fm-and-vara-hf)), the radio link 150 B/s. Reliability is (calls that connected + 1) / (calls + 2)
+  700 B/s, 1200 90 B/s, VARA FM 800 B/s, VARA HF 300 B/s, ARDOP 15-130 B/s by bandwidth (the last three are guesses: see [VARA](#vara-fm-and-vara-hf), [ARDOP](#ardop-ardopcf)), the radio link 150 B/s. Reliability is (calls that connected + 1) / (calls + 2)
   × (syncs that ended normally + 1) / (syncs + 2), so a transport that keeps failing sinks below a slower one that
   works, and one failure does not bury a fast one.
 - The radio link is always a candidate. If the address book does not list it for the station, it is tried
@@ -51,6 +52,8 @@ W1ABC      ax25       W1ABC-2@127.0.0.1:8010     # through the Dire Wolf on AGW 
 W1ABC      signum                                # the radio link (listed: ranked by its prior from the start)
 N0XYZ      vara-hf                               # through a VARA HF modem; the modem connects to N0XYZ
 W1ABC      vara-fm    W1ABC-1@127.0.0.1:8310     # VARA FM: the call the modem connects to, and which `--vara-modem`
+N0XYZ      ardop                                 # through an ardopcf modem; it connects to N0XYZ
+W1ABC      ardop      W1ABC-1@127.0.0.1:8610     # ARDOP: the call to connect to, and which `--ardop-modem`
 N0XYZ      pactor                                # through an SCS PACTOR modem; it connects to N0XYZ
 W1ABC      pactor     W1ABC-2@/dev/ttyUSB1       # the call to connect to, and which `--scs-modem` (its serial port)
 ```
@@ -207,6 +210,63 @@ for the loopback's buffering), each driven by a Signum with `--vara-modem 127.0.
 Signum set the modem up (`MYCALL`, `BW2300`, `LISTEN`), called, and the sync ran over the data port unchanged. Both
 ends must use the same bandwidth: a 500 Hz caller and a 2300 Hz listener never connect. Not yet tried: a real VARA
 program, VARA FM, and either over a radio.
+
+## ARDOP (ardopcf)
+
+**Tested with ardopcf 1.0.4.1.3** (the open ARDOP modem by Rick Muething KN6KB, John Wiseman GM8BPQ, Peter LaRue and the ardopcf
+authors, [github.com/pflarue/ardop](https://github.com/pflarue/ardop); discontinued by its maintainer, still the ARDOP modem in
+use). The release tag and its 8-commit-newer HEAD (e27af04) both identify as `ardopcf_1.0.4.1.3` and both carried a sync.
+
+```
+ardopcf 8515 hw:Loopback,1,0 hw:Loopback,0,0          # the modem: command port 8515, data port 8516, capture and playback devices
+signum --ardop-modem 127.0.0.1:8515,bw=2000,call=N0XYZ  # Signum drives it
+```
+
+`--ardop-modem [HOST:]PORT[,bw=200|500|1000|2000][,call=CALL][,window=N]`, repeatable. `PORT` is ardopcf's command port (data is
+`PORT + 1`; its default is 8515); `bw` is sent as `ARQBW <n>MAX` (default 500: **both stations must allow a common bandwidth**,
+a 500 Hz station and a 2000 Hz one connect at 500; `REJECTEDBW` ends the call with that reason); `call` is the call sent as
+`MYCALL` (default the station's call: ARDOP wants 3 to 7 letters and digits and an optional `-SSID`); `window` is how many bytes
+may be outstanding at the modem (default 2048). Address-book kind `ardop`: `W1ABC ardop [W1ABC-1][@127.0.0.1:8515]`.
+
+**Signum is the client** and speaks only ardopcf's documented host interface (its `Host_Interface_Commands.md`): it sends
+`VERSION` first, then `PROTOCOLMODE ARQ`, `MYCALL`, `ARQBW`, `LISTEN TRUE|FALSE` (only while listening for sync calls),
+`ARQCALL <peer> 10`, `DISCONNECT`, `ABORT` and `BUFFER`; it reads `CONNECTED <call> <bw>`, `DISCONNECTED`, `BUFFER`, `NEWSTATE`,
+`PENDING`, `TARGET`, `BUSY`, `PTT`, `STATUS`, `FAULT`, `REJECTEDBW` and `REJECTEDBUSY`. The data port carries the sync stream:
+host to modem `[u16 big-endian length][bytes]`, modem to host `[u16 length][3-byte tag][bytes]`, of which only the `ARQ` tag is
+the link's (`FEC`, `ERR` and `IDF` frames are dropped). Over the air the modem is a real ARDOP modem, so the far station must be
+ARDOP too. One link at a time per modem.
+
+**Detection.** The first thing sent is `VERSION`, and nothing else until the answer is `VERSION ardopcf_...`. A program that
+answers anything else is refused by name and left alone (tried again every 30 s): a VARA modem (`WRONG`) is told to use
+`--vara-modem`; Signum's own `--ardop` server (`VERSION <signum version>`) and other TNCs are named as "not ardopcf"; a port
+that says nothing for 6 s "does not answer VERSION". The Sync tab's transport state shows the modem's version, state
+(`NEWSTATE`), PTT, BUSY and BUFFER.
+
+**Do not confuse it with `--ardop PORT`** ([Connections](connections.md#the-ardop-interface-ports-8515-and-8516)), the
+opposite direction: Signum's own *server* that lets Pat use Signum's P1-P3 modes as if it were an ARDOP TNC. `--ardop-modem`
+points Signum at somebody else's ARDOP modem and never at Signum's own `--ardop` ports; a station started with an
+`--ardop-modem` on its own `--ardop` command or data port (the same machine and port) refuses to start and says so.
+
+How the link behaves is as for [VARA](#vara-fm-and-vara-hf): no more than `window` bytes outstanding at the modem
+(`BUFFER n` is ardopcf's count, which falls as frames are acknowledged; Signum also polls `BUFFER` every 2 s), **`DISCONNECT`
+only once everything has been given and `BUFFER` has reached 0**, `ABORT` when a sync or a call is stopped (no new call until the
+modem has answered), an incoming connect answered only while listening, and the ports reconnected every 5 s, with the set-up
+sent again, when ardopcf goes away. The throughput prior is a guess by bandwidth (15, 40, 80, 130 B/s for 200, 500, 1000, 2000 Hz),
+replaced by the measured rate after the first sync of 4 kB or more.
+
+**Tested with two real ardopcf modems** (2026-12-27, no radio: both on one computer joined by the ALSA loopback card, ardopcf's
+`-m` unused, PTT never keyed), each driven by a Signum comms build with `--ardop-modem 127.0.0.1:PORT,bw=2000`
+(`tests/ardop_transport_test.py`): a first sync of 61.5 kB (a 50 kB random file, 10 kB of text, 1.5 kB at the other end, and a
+message each way) took 445 s with the 1.0.4.1.3 release (about **138 B/s**; 401 s, 153 B/s, with the newer HEAD) at 2000 Hz, no noise, and was identical at both ends; a delta sync
+(one edit, one 800-byte file, a message each way) called the other way, an incoming connect at the first station's modem, took
+73 s (both builds), identical. Both over `ardop` (rf). A stand-in ardopcf (`tests/ardop_modem_test.cpp`) covers the parser, the framing at every
+cut point, the window and the orderly end, aborts, refused calls, the modem vanishing and returning, and the refusals above.
+
+Known limits: **ardopcf does not bind its ports to loopback** (it listens on every address and has no option to change that):
+firewall it, or run it only on a trusted machine. Building ardopcf with GCC 14 (Debian 13) fails in `lib/rawhid/rawhid.c`
+(an int-conversion error that GCC 14 made fatal): `make CFLAGS="-g -MMD -Wno-int-conversion"` builds it, and the code is for
+CM108 PTT only. 500 Hz links moved about a third of the 2000 Hz rate (about 40 B/s). An ardopcf with `-p`/`-c` (PTT, CAT) keys a real radio:
+Signum never sends it anything about the radio.
 
 ## An external SCS modem (PACTOR)
 
@@ -427,7 +487,7 @@ Requests (answer `{"type":"transport","event":"reply","id":..,"ok":..,...}`):
 
 | Request | What it does |
 |---|---|
-| `transport_state` | adapters (TCP listeners, trust, key fingerprint, links, `relay`: `use`, `registered`, `relay`, `address`, `state` registered / connecting / waiting / idle, `why`, `calls_in`, `calls_out`, and on a relay `offer`: `advert`, `clients`, `pairs`, `connected`, `bytes`, `refused`, `last_refusal`, limits; each AGW port: connected, registered, links; each SCS modem: `phase`, `serial`, `identity`, `level`, `busy`, `links`, `error`), `reach` (what our record says: `direct`, `relay`, `via`; `map_relays`), the address book, the measurements |
+| `transport_state` | adapters (TCP listeners, trust, key fingerprint, links, `relay`: `use`, `registered`, `relay`, `address`, `state` registered / connecting / waiting / idle, `why`, `calls_in`, `calls_out`, and on a relay `offer`: `advert`, `clients`, `pairs`, `connected`, `bytes`, `refused`, `last_refusal`, limits; each AGW port: connected, registered, links; each SCS modem: `phase`, `serial`, `identity`, `level`, `busy`, `links`, `error`; each ardopcf: `connected`, `identity`, `state`, `bw`, `listening`, `busy`, `ptt`, `buffer`, `links`, `error`), `reach` (what our record says: `direct`, `relay`, `via`; `map_relays`), the address book, the measurements |
 | `transport_reload` | read the address book again |
 | `transport_key` | this station's public key block and fingerprint |
 | `transport_import` `{text, call?}` | store public key block(s) |

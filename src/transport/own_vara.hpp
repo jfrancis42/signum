@@ -13,6 +13,9 @@
 namespace signum {
 inline int own_vara_port = 0;                        // the server's command port (data: port + 1)
 inline std::string own_vara_bind = "127.0.0.1";      // its bind address
+// The same for the ARDOP-style server (--ardop, src/ardop.hpp) and --ardop-modem (ardop_modem.hpp). 0 = no server.
+inline int own_ardop_port = 0;
+inline std::string own_ardop_bind = "127.0.0.1";
 // The same for the host interface on a pty (--pty: Signum EMULATING an SCS modem), so that --scs-modem (Signum driving
 // an external SCS modem, scs_modem.hpp) can refuse to be pointed at it. "" = no pty.
 inline std::string own_host_pty;

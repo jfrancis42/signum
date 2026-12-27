@@ -567,6 +567,9 @@ OPTIONS
               Drive an external VARA HF or VARA FM modem (or XARA) as  a  sync
               transport.
 
+       --ardop-modem [HOST:]PORT[,...]
+              Drive an external ARDOP modem (ardopcf) as a sync transport.
+
        --relay-offer [ADDR:]PORT, --relay-use MODE
               Be a relay for stations behind NAT, or be reached through one.
 

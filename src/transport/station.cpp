@@ -91,6 +91,14 @@ bool Station::arg(int &i, int argc, char **argv)
 		o_.vara_modem.push_back(v);
 		return true;
 	}
+	if (a == "--ardop-modem") {  // Signum as the CLIENT of an external ARDOP modem, ardopcf (--ardop is the opposite: Signum's own server)
+		value(i, argc, argv, v);
+		ArdopModemAdapter t;
+		const std::string e = ArdopModemAdapter::parse(v, t);
+		if (!e.empty()) { std::fprintf(stderr, "%s\n", e.c_str()); std::exit(2); }
+		o_.ardop_modem.push_back(v);
+		return true;
+	}
 	if (a == "--scs-modem") {    // Signum as the HOST of an external SCS PACTOR modem on a serial port (--pty is the opposite)
 		value(i, argc, argv, v);
 		ScsModemAdapter t;
@@ -111,7 +119,7 @@ void Station::usage(FILE *f)
 	std::fprintf(f,
 	             "Transports for sync besides Signum's radio link (docs/md/transports.md; the station picks one, never the user):\n"
 	             "  --address-book FILE     which transports reach which station (default $XDG_CONFIG_HOME/signum/address-book):\n"
-	             "                          lines CALL internet HOST:PORT | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n                          | CALL vara-fm|vara-hf [CALL][@HOST:PORT] | CALL pactor [CALL][@PORT]\n"
+	             "                          lines CALL internet HOST:PORT | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n                          | CALL vara-fm|vara-hf [CALL][@HOST:PORT] | CALL ardop [CALL][@HOST:PORT] | CALL pactor [CALL][@PORT]\n"
 	             "  --tcp-listen MODE:[ADDR:]PORT  accept TCP links: MODE internet (encrypted) or rf-ip (an amateur IP mesh:\n"
 	             "                          verify, data in clear); repeatable. Calling out needs no listener\n"
 	             "  --tcp-trust stored|verified  a TCP link needs the far station's key stored here (default), or stored and verified\n"
@@ -130,6 +138,10 @@ void Station::usage(FILE *f)
 	             "                          drive an external VARA FM / VARA HF modem (its command port, data port = PORT+1; default\n"
 	             "                          127.0.0.1:8300, modem=hf, bw=2300); repeatable. NOT --vara, which is Signum's own server\n"
 	             "                          for Pat and Winlink Express; address-book kinds vara-fm, vara-hf\n"
+	             "  --ardop-modem [HOST:]PORT[,bw=200|500|1000|2000][,call=CALL][,window=N]\n"
+	             "                          drive an external ARDOP modem, ardopcf (its command port, data port = PORT+1; default\n"
+	             "                          127.0.0.1:8515, bw=500); repeatable. NOT --ardop, which is Signum's own server for Pat;\n"
+	             "                          address-book kind ardop\n"
 	             "  --scs-modem [scs:]PORT[,SPEED][,FRAME][,none|rtscts|xonxoff][,dtr=on|off][,rts=on|off][,call=CALL]\n"
 	             "              [,channel=N][,level=1-4][,init=FILE][,window=N]\n"
 	             "                          drive an external SCS PACTOR modem (PTC-II/IIex/IIusb/IIIusb, P4dragon) on a serial port,\n"
@@ -160,6 +172,12 @@ std::string Station::start(Core &core, const std::string &state_dir)
 		VaraModemAdapter t;
 		VaraModemAdapter::parse(s, t);
 		const std::string e = t.own_server_clash(own_vara_port, own_vara_bind);
+		if (!e.empty()) return e;
+	}
+	for (const std::string &s : o_.ardop_modem) {
+		ArdopModemAdapter t;
+		ArdopModemAdapter::parse(s, t);
+		const std::string e = t.own_server_clash(own_ardop_port, own_ardop_bind);
 		if (!e.empty()) return e;
 	}
 	for (const std::string &s : o_.scs_modem) {
@@ -225,9 +243,10 @@ std::string Station::start(Core &core, const std::string &state_dir)
 		// training (docs/md/training.md): no radio link, no AX.25 or VARA modem (they key radios); the TCP adapter is
 		// wrapped so that its links can be presented as simulated HF, VHF packet or VARA FM
 		hub.have_core = false;
-		if (!o_.agw.empty() || !o_.vara_modem.empty() || !o_.scs_modem.empty()) say("TRAINING: --agw, --vara-modem and --scs-modem are ignored (they drive radios); links are TCP, presented as simulated transports");
+		if (!o_.agw.empty() || !o_.vara_modem.empty() || !o_.ardop_modem.empty() || !o_.scs_modem.empty()) say("TRAINING: --agw, --vara-modem, --ardop-modem and --scs-modem are ignored (they drive radios); links are TCP, presented as simulated transports");
 		o_.agw.clear();
 		o_.vara_modem.clear();
+		o_.ardop_modem.clear();
 		o_.scs_modem.clear();
 		auto sim = std::make_unique<SimAdapter>(std::move(tcp), &hub.book);
 		sim->log = [this](const std::string &l) { say(l); };
@@ -246,6 +265,14 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	for (const std::string &s : o_.vara_modem) {
 		auto a = std::make_unique<VaraModemAdapter>();
 		VaraModemAdapter::parse(s, *a);
+		a->mycall = [this]() { return core_->mycall(); };
+		a->log = [this](const std::string &l) { say(l); };
+		a->book = &hub.book;
+		hub.adapters.push_back(std::move(a));
+	}
+	for (const std::string &s : o_.ardop_modem) {
+		auto a = std::make_unique<ArdopModemAdapter>();
+		ArdopModemAdapter::parse(s, *a);
 		a->mycall = [this]() { return core_->mycall(); };
 		a->log = [this](const std::string &l) { say(l); };
 		a->book = &hub.book;

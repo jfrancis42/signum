@@ -1034,6 +1034,8 @@ int main(int argc, char **argv)
 		// --vara-modem refuses to be pointed at the server; the default port taken by something else (a VARA modem) is no server
 		signum::own_vara_port = vara.port > 0 && !vara.port_given && !signum::vara_ports_free(vara.bind_addr, vara.port) ? 0 : vara.port;
 		signum::own_vara_bind = vara.bind_addr;
+		signum::own_ardop_port = ardop.port > 0 && !ardop.port_given && !signum::vara_ports_free(ardop.bind_addr, ardop.port) ? 0 : ardop.port;
+		signum::own_ardop_bind = ardop.bind_addr;
 		if (!signum::frontend_start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!telnet.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 		if (!vara.start(core, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }

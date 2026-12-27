@@ -352,6 +352,7 @@ void Station::pump(double)
 		const std::string s = status_json();
 		if (s != last_status_) { last_status_ = s; changed(s); }
 	}
+	panel_pump(now);   // the modems' front panels (station_panel.cpp)
 }
 
 std::string Station::status_json() const { return hub.status_json(); }

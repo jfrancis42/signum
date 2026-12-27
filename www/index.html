@@ -489,6 +489,15 @@ body.crypto .nocrypto-only { display: none !important; }
 /* what belongs to the HF modems (signum-comms, hello.build.modem false, has none of it): .mdm wraps it without changing the grid */
 .mdm { display: contents; }
 body.nomodem .mdm, body.nomodem .mdm-card, body.nomodem #panel { display: none !important; }
+/* the panel for other modems (#xpanel, built from each modem's layout): the same plate, lamps and windows; its
+   readouts always shown (every modem's throughput); the selector sits on whichever panel is shown */
+.xreadouts { justify-content: flex-start; gap: 14px 12px; align-items: flex-start; }
+.xpanel .lampblk { justify-content: flex-start; }
+.xnote { grid-column: 1 / -1; font-size: 10px; letter-spacing: .12em; color: rgba(220,228,236,.45); text-transform: uppercase; margin-top: -6px; }
+.xnote:empty { display: none; }
+.xpanel .ro[data-tip] { cursor: help; }
+.psel { position: absolute; top: 6px; right: 30px; z-index: 2; font-size: 11px; padding: 2px 4px; background: #1d2228; color: rgba(225,232,240,.85);
+  border: 1px solid rgba(255,255,255,.15); border-radius: 4px; max-width: 46%; }
 /* the advanced panel (the readouts row): off unless body.advpanel; the narrow layout keeps its S/N and kHz copies there */
 body:not(.advpanel) .readouts > .ro:not(.ro-narrow) { display: none; }
 @media (min-width: 1101px) { body:not(.advpanel) .readouts { display: none; } }
@@ -755,6 +764,19 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     </div>
     <div class="brand" id="brand"><b>HF data modem</b></div>
   </div>
+  <!-- the panel for other modems (docs/md/gui.md "The panel for other modems"): built from the modem's layout -->
+  <div class="panel xpanel" id="xpanel" style="display:none">
+    <i class="screw tl"></i><i class="screw tr"></i><i class="screw bl"></i><i class="screw br"></i>
+    <div id="xdispcol">
+      <div class="display"><canvas id="xdm" width="1" height="1"></canvas></div>
+      <div class="cap" id="xdispcap">Display</div>
+    </div>
+    <div class="lampblk" id="xlamps"></div>
+    <div class="prow xreadouts" id="xro"></div>
+    <div class="xnote" id="xnote"></div>
+    <div class="brand" id="xbrand"></div>
+  </div>
+  <select id="psel" class="psel" title="Which modem the front panel shows when no link is up (during a link: the modem carrying it). Kept in this browser." style="display:none"></select>
 
   <div class="tabs">
     <button class="tab on" data-p="status">Status</button>
@@ -1557,10 +1579,11 @@ function dmSize() {
   return s;
 }
 let dmScale = dmSize();
-function drawDots(lines, on) {                   // lines[line][char][row][col] booleans
-  const x = dmc.getContext("2d"), s = dmScale * 2;
+function drawDots(lines, on, cv) {               // lines[line][char][row][col] booleans; cv: the canvas (default the display)
+  const c = cv || dmc, x = c.getContext("2d"), s = dmScale * 2;
+  if (c !== dmc && (c.width !== dmc.width || c.height !== dmc.height)) { c.width = dmc.width; c.height = dmc.height; c.style.maxWidth = dmc.style.maxWidth; }
   x.setTransform(s, 0, 0, s, 0, 0);
-  x.clearRect(0, 0, dmc.width, dmc.height);
+  x.clearRect(0, 0, c.width, c.height);
   for (let l = 0; l < DM.lines; l++)
   for (let c = 0; c < DM.chars; c++)
     for (let r = 0; r < DM.rows; r++)
@@ -2051,6 +2074,7 @@ function render(st) {
   rxPanel(st, d, linked);
   $("#cards_rt").innerHTML = cpuCard(st) + decodeCard(d) + alcCard(st);
   if (crBuilt && cr) crSendKey();
+  xpShow();                                       // (a link on Signum's own modem shows its panel; the panel for other modems otherwise)
 }
 
 // The Peer lamps (TODO t; docs/md/gui.md "The front panel"): Signum (green) = the other station sent Signum's
@@ -2081,6 +2105,105 @@ function peerPanel(p) {
   }
 }
 
+// ---------------------------------------------------------------- the panel for other modems
+// (owner, 2026-12-27; docs/md/gui.md "The panel for other modems", src/web/README.md "modem_panel"): every external
+// modem's own lamps and readouts, as its adapter describes them. The layout comes once per modem (a key per layout):
+// the panel is rebuilt only when the shown modem's key changes; otherwise only lamps and windows change. Which modem:
+// the one carrying the link; with no link, the one picked here (kept in this browser), by default Signum's own modem
+// where the build has one, else the first radio modem configured.
+const XP = {lay: {}, st: {}, order: [], active: "", built: "", choice: "", asked: 0, pick: (() => { try { return localStorage.getItem("signum.panel.modem") || ""; } catch (e) { return ""; } })()};
+const xpWanted = () => build.network && !modemOnly;
+function xpReq() { if (xpWanted() && Date.now() - XP.asked > 2000) { XP.asked = Date.now(); quiet({type: "modem_panel"}); } }
+function xpMsg(m) {
+  const d = m.data || {}, mods = d.modems || [];
+  if (m.event === "layout" || m.event === "reply") { XP.lay = {}; XP.order = []; }
+  for (const x of mods) {
+    if (x.layout) { XP.lay[x.id] = {key: x.key, L: x.layout}; if (!XP.order.includes(x.id)) XP.order.push(x.id); }
+    if (x.state) XP.st[x.id] = {key: x.key, S: x.state};
+  }
+  if (m.event === "state" && mods.some(x => !XP.lay[x.id] || XP.lay[x.id].key !== x.key)) xpReq();   // a layout missed
+  XP.active = d.active || "";
+  xpSelector(); xpShow();
+}
+function xpRadio() { return XP.order.filter(id => XP.lay[id].L.radio); }
+function xpChoose() {
+  const own = build.modem && !!last && last.detail && (last.detail.state === "connected" || last.detail.state === "calling");
+  if (own) return "own";
+  if (XP.active && XP.lay[XP.active]) return XP.active;
+  if (XP.pick === "own" && build.modem) return "own";
+  if (XP.pick && XP.lay[XP.pick]) return XP.pick;
+  if (build.modem) return "own";
+  return xpRadio()[0] || "none";
+}
+function xpSelector() {
+  const sel = D("psel"), opts = (build.modem ? [["own", "Signum modem"]] : []).concat(XP.order.map(id => [id, XP.lay[id].L.title + (XP.lay[id].L.where ? " · " + XP.lay[id].L.where : "")]));
+  const sig = JSON.stringify(opts);
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+  }
+  sel.style.display = opts.length > 1 && xpWanted() ? "" : "none";
+}
+D("psel").onchange = () => { XP.pick = D("psel").value; try { localStorage.setItem("signum.panel.modem", XP.pick); } catch (e) {} xpShow(); };
+const xsafe = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
+function xpBuild(id) {
+  const L = id === "none" ? {title: "No modem", where: "", note: "", groups: [], readouts: []} : XP.lay[id].L;
+  const lab = l => l.map(([c, t]) => `<span class="${c}">${esc(t)}</span>`).join("");
+  D("xlamps").innerHTML = (L.groups || []).map(g => `<div class="lgrp" data-slot="${esc(g.slot || "")}"><div class="lamps">` +
+    g.lamps.map(l => `<div class="lc" id="XC_${xsafe(l.id)}" data-tip tabindex="0"><i class="led" id="XL_${xsafe(l.id)}"></i><span class="lt">${lab(l.labels)}</span></div>`).join("") +
+    `</div><div class="cap">${esc(g.label)}</div></div>`).join("");
+  const ros = id === "none" ? [["time", "Link time", 5], ["in", "Chars in", 7], ["out", "Chars out", 7], ["rin", "Char/min in", 5], ["rout", "Char/min out", 5], ["queue", "To send", 6]]
+    .map(([i, label, cells]) => ({id: i, label, cells, fmt: i === "time" ? "time" : "int", tip: "No modem: nothing to count."})) : (L.readouts || []);
+  D("xro").innerHTML = ros.map(r => `<div class="ro" id="XRO_${xsafe(r.id)}" data-tip tabindex="0"><div class="segwin" id="XR_${xsafe(r.id)}"></div><div class="cap">${esc(r.label)}</div></div>`).join("");
+  XP.tips = {}; XP.ros = ros; XP.last = {};
+  for (const g of L.groups || []) for (const l of g.lamps) XP.tips[l.id] = l.tip;
+  for (const r of ros) XP.tips["ro:" + r.id] = r.tip;
+  D("xnote").textContent = id === "none" ? "No external modem is set up: start Signum with --vara-modem, --ardop-modem, --kiss-modem, --agw or --scs-modem (docs/md/transports.md)" : (L.note || "");
+  D("xbrand").innerHTML = `<b>${esc(L.title)}</b>` + (L.where ? ` &nbsp;&middot;&nbsp; <span class="mk">${esc(L.where)}</span>` : "");
+  XP.built = id + "|" + (id === "none" ? "" : XP.lay[id].key);
+}
+function xpFmt(r, v) {
+  const top = Math.pow(10, r.cells) - 1;
+  if (r.fmt === "time") { const s = Math.round(v), h = Math.min(9, (s / 3600) | 0); return `${h}:${String(((s % 3600) / 60) | 0).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; }
+  if (r.fmt === "dec1") { const lim = Math.pow(10, r.cells - 1) - 1, x = Math.max(-lim / 10, Math.min(lim, v)); return x.toFixed(1); }
+  return String(Math.max(-Math.pow(10, r.cells - 1) + 1, Math.min(top, Math.round(v))));
+}
+function xpRender(id) {
+  const S = id === "none" ? {link: "", lines: ["NO MODEM SET UP", "SEE TRANSPORTS"], lamps: {}, values: {}, now: {}} : ((XP.st[id] || {}).S || {link: "", lines: ["", ""], lamps: {}, values: {}, now: {}});
+  drawDots((S.lines || []).map(textDots), online, D("xdm"));
+  for (const k in XP.tips) {
+    if (k.startsWith("ro:")) continue;
+    const led = D("XL_" + xsafe(k)), box = D("XC_" + xsafe(k));
+    if (!led) continue;
+    setLed(led, online ? (S.lamps[k] || "off") : "off");
+    const now = !online ? "Now: not connected to Signum." : S.now && S.now[k] ? "Now: " + S.now[k] + "." : "";
+    const t = (now ? now + "\n" : "") + XP.tips[k];
+    if (box.title !== t) { box.title = t; tipRefresh(box); }
+  }
+  const live = online && S.link === "connected";
+  for (const r of XP.ros || []) {
+    const has = live && S.values && typeof S.values[r.id] === "number";
+    const txt = !live ? (r.fmt === "time" ? " :  :  " : "") : has ? xpFmt(r, S.values[r.id]) : (r.fmt === "time" ? "-:--:--" : "-".repeat(Math.min(r.cells, 3)));
+    if (XP.last[r.id] !== txt) { XP.last[r.id] = txt; D("XR_" + xsafe(r.id)).innerHTML = seg7(txt, r.cells); }
+    const box = D("XRO_" + xsafe(r.id)), now = !online ? "Now: not connected to Signum." : !live ? "Now: no link (dark outside a link)." : !has ? "Now: no value on this link (dashes)." : S.now && S.now[r.id] ? "Now: " + S.now[r.id] + "." : "";
+    const t = (now ? now + "\n" : "") + XP.tips["ro:" + r.id];
+    if (box.title !== t) { box.title = t; tipRefresh(box); }
+  }
+}
+function xpShow() {
+  if (!xpWanted() && build.modem) { D("xpanel").style.display = "none"; return; }
+  const c = xpWanted() ? xpChoose() : "none";
+  const ownShown = c === "own";
+  D("panel").style.display = ownShown ? "" : "none";
+  D("xpanel").style.display = ownShown ? "none" : "";
+  const host = ownShown ? D("panel") : D("xpanel"), sel = D("psel");
+  if (sel.parentNode !== host) host.appendChild(sel);
+  if (sel.value !== c && [...sel.options].some(o => o.value === c)) sel.value = c;
+  if (ownShown) return;
+  if (XP.built !== c + "|" + (c === "none" ? "" : XP.lay[c].key)) xpBuild(c);
+  xpRender(c);
+}
+
 // ---------------------------------------------------------------- WebSocket
 let ws = null, nextId = 1, backoff = 500, termOpen = false;
 const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(Object.assign({id: nextId++}, o))); };
@@ -2090,10 +2213,11 @@ function connect() {
   const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/" + location.search;
   ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { online = true; backoff = 500; $("#conn").textContent = "connected"; $("#conn").className = "pill ok"; if (last) render(last); if (crBuilt) crCard(); };
+  ws.onopen = () => { online = true; backoff = 500; $("#conn").textContent = "connected"; $("#conn").className = "pill ok"; if (last) render(last); xpShow(); if (crBuilt) crCard(); };
   ws.onclose = () => {
     online = false; $("#conn").textContent = "disconnected · retrying"; $("#conn").className = "pill bad"; rxAudio.stopped();
     if (last) render(last); else drawDots([], false);
+    xpShow();
     if (crBuilt) crCard();
     wfSent = null;
     setTimeout(connect, backoff); backoff = Math.min(8000, backoff * 2);
@@ -2102,6 +2226,7 @@ function connect() {
     if (ev.data instanceof ArrayBuffer) { rxAudio.packet(ev.data); return; }   // an Opus RX-audio packet
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.type === "panel" && m.panel) panelQueue(m.panel);
+    else if (m.type === "modem_panel") xpMsg(m);
     else if (m.type === "rx") addText("", m.text);
     else if (m.type === "monitor") addText("mon", (m.who ? `[listen] ${m.who}> ` : "[listen] *** ") + m.text + "\n");
     else if (m.type === "link") { addText("ev", `\n[${m.up ? "link up" : "link down"}: ${m.call}]\n`); if ($("#linksbox").open) send({type: "links", limit: 100}); }
@@ -2126,7 +2251,8 @@ function connect() {
       crBuiltSet(m.crypto === true);              // false (a build without encryption): no encryption control anywhere
       modemOnlyApply(m.modem_only === true);
       buildApply(m.build);
-      quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched", "transport"].concat(crBuilt ? ["crypto"] : [])});
+      quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched", "transport"].concat(crBuilt ? ["crypto"] : [], xpWanted() ? ["modem_panel"] : [])});
+      XP.asked = 0; xpReq(); xpSelector(); xpShow();
       quiet({type: "log_get"}); send({type: "about"});
       if (termOpen) send({type: "term_open"});
       wfSent = null; wfSync();

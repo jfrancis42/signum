@@ -18,7 +18,9 @@
 #include "../crypto/keys.hpp"
 #include "../util/json_mini.hpp"
 
+#include <array>
 #include <cstdio>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -32,6 +34,11 @@ public:
 	std::function<void(const std::string &)> log;       // one line ("[transport] " is added)
 	std::function<void(const std::string &)> changed;   // the status JSON, when it changed (at most once a second)
 	std::function<void(const std::string &event, const std::string &json)> event;   // "relay", "relay_client", ... (API events)
+	// The modems' front panels (modem_panel.hpp): a whole "modem_panel" message, "layout" when a modem's layout changed,
+	// "state" when what it shows did (4 times a second while a link is up or being called, once a second otherwise)
+	std::function<void(const std::string &json)> panel_changed;
+	// The request's answer (src/web/README.md "modem_panel"): every modem's layout and state, the fields after "type"/"id"
+	std::string modem_panel_reply();
 
 	// One command-line argument (and its value): true when it was one of ours. Exits on a bad value.
 	bool arg(int &i, int argc, char **argv);
@@ -73,6 +80,19 @@ private:
 	SimAdapter *sim_ = nullptr;                  // training mode: the simulated transports over TCP (sim.hpp)
 	std::string last_status_;
 	double last_t_ = 0;
+	// the panels: per adapter, the link the readouts count (its samples, for the char/min over the last minute)
+	struct Meter {
+		const Link *l = nullptr;
+		std::deque<std::array<double, 3>> s;   // (t, chars in, chars out)
+		int64_t rx = -1, out = -1;
+		double t_in = 0, t_out = 0;            // when chars in / out last grew (the In and Out lamps)
+	};
+	std::vector<Meter> meters_;
+	std::string panel_layout_, panel_state_;
+	double panel_t_ = 0;
+	std::vector<ModemPanel> panels(double now);
+	void panel_pump(double now);
+	static std::string panels_json(const std::vector<ModemPanel> &v, bool layout, bool state, const std::string &active);
 	void say(const std::string &l) { if (log) log(l); }
 };
 

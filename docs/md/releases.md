@@ -6,6 +6,12 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (3.0.0-pre4)
 
 Added:
+- **The front panel for other modems** (owner, 2026-12-27): with an external modem (VARA protocol, ardopcf, KISS,
+  Dire Wolf AGW, SCS PACTOR, the internet) the GUI's panel is rebuilt once per modem with the lamps that modem honestly
+  reports, plus the seven-segment throughput windows every modem gets from Signum's own link counters. It shows the
+  modem carrying the link (`signum-all` switches to it and back), else the one picked on the panel. `signum-comms`
+  shows its panel again (dark, with a hint, when no modem is set up). New WebSocket stream and request `modem_panel`
+  (src/web/README.md). [The panel for other modems](gui.md#the-panel-for-other-modems).
 - **External modems as transports for the comms software**, each tested over an ALSA audio loopback (no radio):
   XARA 0.1.2 HF and FM, Mercury 1.9.29, Data2G 1.0.0 HF and FM, Aether HF and FM 0.3.0-beta.30, Ion HF
   0.1.0-beta.1, VardeFM 0.3.3 (all through `--vara-modem`), ardopcf 1.0.4.1.3 (`--ardop-modem`), modem73 2.5.0 and

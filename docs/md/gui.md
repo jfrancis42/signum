@@ -226,6 +226,80 @@ sends what is queued, then ends the link. Its lamp is lit while that
 disconnect is in progress; a second press then drops the link at once (`DD`).
 It also stops a call in progress. With no link and no call it does nothing.
 
+### The panel for other modems
+
+When Signum talks to a modem other than its own (`--vara-modem`, `--ardop-modem`, `--kiss-modem`, `--agw`,
+`--scs-modem`, and the internet), the front panel shows that modem instead, with whatever lamps it can honestly
+light. This panel is the one exception to modelling a physical panel: its layout is the modem's, and it is built once
+for each modem the station connects to (again only if the modem turns out to be a different one, for instance when
+the modem behind a `--vara-modem` port answers `VERSION` as something else). After that only lamps and windows
+change. Every lamp and window has a tooltip: what it means, where the information comes from, and, as its first line
+("Now: ..."), what it shows at the moment or why a window shows dashes.
+
+**Which modem it shows:** the one carrying the current link, so `signum-all` switches to the external modem's panel
+during a link over it and back to its own panel afterwards. With no link, the one picked in the small selector at the
+top right of the panel (kept in the browser); by default Signum's own modem where the build has one, else the first
+radio modem configured. The comms build (`signum-comms`) has no modem of its own: it always shows this panel, and with
+no external modem set up the panel is dark and its display says `NO MODEM SET UP`, with a note on how to set one up
+([Transports](transports.md)). The modem build is unchanged.
+
+**The display** shows `STBY` and the modem's name with our call below it, `CALL N0BBB` while calling, `LINK N0BBB`
+(ardopcf: its state, `ISS N0BBB`; PACTOR: `P3 N0BBB`) with `OUTGOING` or `INCOMING` during a link, and `NO MODEM` on
+the second line while Signum is not connected to it.
+
+**The windows every modem has**, from Signum's own count of the link (never from the modem), dark outside a link:
+Link time, Chars in, Chars out (characters the transport counts as delivered: given to the modem and no longer in its
+buffer, or acknowledged by Signum's own ARQ; each modem's tooltip says which), Char/min in and Char/min out (over the
+last minute of the link, from its start while it is shorter, as on Signum's own panel) and To send (given and not yet
+delivered). The **Data** lamps In and Out flash when those counts grow.
+
+A window with no number for this link shows dashes; the lamps a modem cannot report are not on its panel at all.
+
+**VARA-protocol modems** (XARA, VARA, Mercury, Data2G, Aether, Ion HF, VardeFM, wrol-xara; from the modem's command
+port):
+
+| Lamp / window | Meaning | Source |
+|---|---|---|
+| Modem / Ident / Lost | connected and identified / waiting for `VERSION` / not connected (reason in the tooltip) | the ports, `VERSION` |
+| Alive | an `IAMALIVE` line in the last 3 minutes | `IAMALIVE` (XARA, Data2G, Aether, Ion HF, VardeFM send it) |
+| Registered | the modem said `REGISTERED` | `REGISTERED` |
+| Listen | Signum told it to answer calls | `LISTEN ON` sent |
+| Free / Busy | the modem's busy detector; dark until its first report | `BUSY ON` / `BUSY OFF` |
+| Connect / Call | link up / call in progress | `CONNECTED` / `DISCONNECTED` |
+| Pending | a call is being heard (10 s at most) | `PENDING` / `CANCELPENDING` |
+| TX | the modem keys the transmitter | `PTT ON` / `PTT OFF` |
+| Key, Secure, Verified (wrol-xara only) | its own encryption: set-up running (amber), agreed (green) or failed (red); link encrypted; peer key verified (green) or not (amber); the SAS and the peer's key in the Verified tooltip; dark when the link is not encrypted | `CRYPTO STATUS` and its `CRYPTO` lines |
+| S/N dB | the modem's own S/N | `SN` lines (XARA, VARA, Data2G, Aether send them; Mercury and Ion HF are asked every 5 s during a link; VardeFM reports none) |
+| Level | speed level (Mercury: its mode code) | `BITRATE (n)` (none from VardeFM or Ion HF) |
+| Bit/s TX, Bit/s RX | the bit rate of the last frames sent / received | `BITRATE ... TX/RX` (Mercury writes no direction: the PTT at that moment is taken as the direction, an inference) |
+| Bandw. Hz | the link's bandwidth | the `CONNECTED` line (VARA FM's `NARROW`/`WIDE` in the tooltip) |
+| Modem buf | bytes the modem still has to send | `BUFFER` |
+
+**ardopcf** (`--ardop-modem`; it reports no S/N, speed level or repeats during a link): Modem / Ident / Lost, Listen,
+Free / Busy (its `BUSY TRUE/FALSE`, only outside a link), Connect / Call, Send (`NEWSTATE ISS`) / Chg-over
+(`IRStoISS`), Receive (`IRS`), Idle (`IDLE`), Pending, TX (`PTT TRUE`); windows Bandw. Hz (from `CONNECTED`), Modem buf
+(`BUFFER`) and Turns (how often the sending side changed).
+
+**KISS modems** (`--kiss-modem`: modem73, Dire Wolf, TNCs; KISS reports nothing back, so there is no TX, S/N or busy
+lamp, and the link is Signum's own ARQ): Modem / Opening / Lost (the port), Listen, Heard (any decoded frame, a flash),
+Connect / Call, Frame out (a frame handed to the modem: not the transmitter), Frame in (a frame of our link), Waiting
+(a POLL out, waiting for the answer), Resent and Timeout (3 s each); windows Rate B/s and Latency s (Signum's fit of
+the round trips; dashes until measured), In flight, Frames out, Resent and Timeouts.
+
+**Dire Wolf through AGW** (`--agw`; no TX, S/N or audio level over AGW): Modem / Lost, Listen (our call registered),
+Heard (any frame Dire Wolf decodes on the channel), Connect / Call, Frame in (an I frame from the other station),
+Unacked (Dire Wolf's `Y` count above 0), Reject (REJ or SREJ, 3 s), Not ready (RNR until RR), Poll (a P=1 frame from
+the other station, 3 s); windows Unacked (`Y`), To air (`y`: frames waiting for the transmitter), Frames in, Repeats in
+(an N(S) seen again) and Rejects. The frame lamps come from Dire Wolf's monitoring (`m`), which Signum turns on.
+
+**SCS PACTOR modems** (`--scs-modem`; no TX and no S/N in host mode): Modem / Starting / Lost, Listen, Free / Busy (the
+status byte in standby), Connect / Call, Send (ISS) / Chg-over (OVER), Traffic / Error / Request (the status byte's
+state), Break-in (4 s after Signum asks for one), P1 to P4 (the PACTOR level); windows Level and Speed lvl (the status
+block), Unsent, Unacked and Tries (its `L` answer) and Break-ins.
+
+**The internet** (no radio): Listen (a `--tcp-listen` socket), Relay (registered with a relay), Connect / Call, and
+Key, Secure and Verified from the link's own session (internet: always encrypted; rf-ip: signed, in clear).
+
 ## Status tab
 
 ![Status tab](../images/gui-status-idle.png)

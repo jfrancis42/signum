@@ -284,6 +284,27 @@ The console command `CRYPTO ...` does the same on every stream client (docs/md/e
 ← {"type":"crypto","crypto":{"available":true,"on":true,...,"link":{"state":"idle",...}}}
 ```
 
+## Modem panels (`modem_panel`)
+
+The front panel of every external modem (docs/md/gui.md "The panel for other modems"), in builds with the network
+(`signum-all`, `signum-comms`; not in modem-only mode). Subscribe to the stream `modem_panel`; ask
+`{"type":"modem_panel","id":N}` for everything at once (answer `{"type":"modem_panel","event":"reply","id":N,"data":...}`
+with layout and state). The stream sends `event` `"layout"` (each modem's `id`, `key` and `layout`) when a modem's
+layout changes, then `"state"` (each modem's `id`, `key` and `state`) when anything shown changes: at most 4 times a
+second while a link is up or being called, else once a second. A `key` that differs from the layout's is a layout
+not yet seen: ask again. `data.active` is the modem carrying the link ("" for none).
+
+- `layout`: `modem` (`vara`, `ardop`, `kiss`, `ax25`, `pactor`, `internet`, `sim`, `other`), `radio`, `title`,
+  `where`, `note` (what it cannot report), `groups` (`id`, `label`, `slot` (`"crypto"` for the encryption group),
+  `lamps`: `id`, `labels` (`[colour, text]` pairs, colour `g` `r` `y`), `tip`), `readouts` (`id`, `label`, `cells`,
+  `fmt` `int` `dec1` `time`, `tip`).
+- `state`: `link` (`""`, `"calling"`, `"connected"`), `lines` (the display's two lines), `lamps` (lit lamp id ->
+  `green` `red` `yellow`; absent = dark), `values` (readout id -> number; absent during a link = no value, dashes),
+  `now` (lamp or readout id -> a text on what it shows now, for the tooltip).
+
+Every modem has the readouts `time`, `in`, `out`, `rin`, `rout`, `queue` (Signum's own link counters) and the lamps
+`din`, `dout`; the rest are the modem's own (the tables in docs/md/gui.md).
+
 ## The GUI
 
 `http://HOST:PORT/`, any browser, no external files. The CPU temperature is

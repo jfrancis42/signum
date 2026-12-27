@@ -373,6 +373,7 @@ public:
 			g_transports.log = [this](const std::string &l) { core->log("[transport] " + l + "\n"); ws.post("sync", "{\"type\":\"sync\",\"event\":\"info\",\"data\":{\"text\":" + jsonm::quote(l) + "}}"); };
 			g_transports.changed = [this](const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":\"state\",\"data\":" + j + "}"); };
 			g_transports.event = [this](const std::string &k, const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":" + jsonm::quote(k) + ",\"data\":" + j + "}"); };
+			g_transports.panel_changed = [this](const std::string &j) { ws.post("modem_panel", j); };   // the modems' front panels (src/web/README.md "modem_panel")
 			const std::string terr = g_transports.start(c, state_root());
 			if (!terr.empty()) { err = terr; return false; }
 			if (network_built()) sync_.hub = &g_transports.hub;   // (the modem-only package: a sync goes over Signum's radio link only)
@@ -1165,6 +1166,7 @@ private:
 			result(why, false);
 			return;
 		}
+		if (type == "modem_panel") { send("{\"type\":\"modem_panel\",\"event\":\"reply\",\"id\":" + id + "," + g_transports.modem_panel_reply() + "}"); return; }   // the modems' front panels
 		if (type.compare(0, 10, "transport_") == 0) {    // the transports (docs/md/transports.md): state, keys, bootstrap
 			std::string r;
 			if (g_transports.request(type, v, r)) { send("{\"type\":\"transport\",\"event\":\"reply\",\"id\":" + id + "," + r + "}"); return; }

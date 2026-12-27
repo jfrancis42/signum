@@ -82,6 +82,9 @@ Since 3.0.0-pre3 (loopback figures, no radio):
 - **`--kiss-modem`:** any KISS modem or TNC, over TCP or a serial port (modem73, Dire Wolf, Kantronics TNCs), with
   Signum's own reliable link on top. Kantronics hardware itself is untested.
 - **The README** is reorganised: the three packages first, then the modems, then the comms software.
+- **The front panel shows other modems too:** for every external modem, in all three builds that talk to one, the
+  panel lights what that modem reports (levels, TX, busy, errors, S/N and speed where it says them) and always the
+  seven-segment throughput windows; it follows the modem carrying the link.
 <!-- PRE4-WROL -->
 
 ## Status: what is solid and what is not

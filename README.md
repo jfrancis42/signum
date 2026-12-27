@@ -72,7 +72,17 @@ Details, checksums and verifying a download: [Installing](docs/md/install.md).
 
 ## New in 3.0.0-pre4
 
-<!-- PRE4 -->
+Since 3.0.0-pre3 (loopback figures, no radio):
+- **The comms software works with other people's modems.** Tested over an audio loopback: XARA (HF and FM), Mercury,
+  Data2G (HF and FM), Aether HF and FM, Ion HF, VardeFM, ardopcf (ARDOP), modem73 and Dire Wolf. Full table:
+  [modems it works with](#modems-it-works-with).
+- **`--vara-modem` identifies the modem** behind the port by its `VERSION` reply and applies what is known about
+  it (HF or FM, bandwidth commands); FreeDATA, whose socket interface changes the bytes, is recognised and refused.
+- **`--ardop-modem`:** Signum drives an ARDOP modem (ardopcf). Until now it could only *be* one, for Pat.
+- **`--kiss-modem`:** any KISS modem or TNC, over TCP or a serial port (modem73, Dire Wolf, Kantronics TNCs), with
+  Signum's own reliable link on top. Kantronics hardware itself is untested.
+- **The README** is reorganised: the three packages first, then the modems, then the comms software.
+<!-- PRE4-WROL -->
 
 ## Status: what is solid and what is not
 
@@ -84,7 +94,7 @@ Details, checksums and verifying a download: [Installing](docs/md/install.md).
 | **The 3.0.0 network features** (messages, mail, post offices, routing, forms, gateways, scheduler, soundings, positions and map, training) | **New, believed to work.** Every feature has its own tests, but most have only run between stations on one computer or a local network, not across a real network on the air. Not every feature has been tested in every scenario. |
 | **Internet mail** (the mail gateway) | **Incomplete, untested with real mail servers, still in development.** Mail between Signum stations does not depend on it. |
 | **ALE** | Alpha. Not yet tried on the air. |
-| **External soundcard modems** (XARA, Mercury, Data2G, Aether, Ion HF, VardeFM, ARDOP, Dire Wolf) as transports | **Tested over a loopback, not yet over a radio** ([the list](#modems-it-works-with)). VARA itself is untested (Windows only); believed to work, since the others answer its host protocol the same way. |
+| **External soundcard modems and TNCs** (XARA, Mercury, Data2G, Aether, Ion HF, VardeFM, ARDOP, modem73, Dire Wolf, KISS TNCs) as transports | **Tested over a loopback, not yet over a radio** ([the list](#modems-it-works-with)). VARA itself is untested (Windows only); believed to work, since the others answer its host protocol the same way. |
 | **Dire Wolf packet** | Tested through a loopback only, not with real radios yet. |
 | **An external SCS modem** (PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb, P4dragon on a serial port, as a transport for sync, messages and mail; Linux and Windows) | **New, untested with real SCS hardware.** Tested over ptys against Signum's own emulation of the modem (passes) and against the emulated reference firmware (it answers a call and syncs; when it calls a Signum modem the data arrives changed, an open problem between the two modems). The Windows serial code compiles but has not been run. See [Transports](docs/md/transports.md#an-external-scs-modem-pactor). |
 | **Winlink** | Signum is the *modem* for Winlink (Pat or Winlink Express runs the session over it). Becoming a full Winlink client is a future goal; it needs the Winlink Development Team's approval, and the team has paused certifying new clients. See [What's new in 3.0](docs/md/whats-new-3.md#future-a-full-winlink-client). |
@@ -386,15 +396,22 @@ are the best case: an HF path is slower, often much slower. None has been tried 
 | Aether FM | 0.3.0-beta.30 | `--vara-modem` | 406 s (a smaller, 16 kB sync) | 136 s |
 | [Ion HF](https://github.com/jesseforkum/ion-hf) | 0.1.0-beta.1 | `--vara-modem` | 113-124 s | 51 s |
 | [VardeFM](https://github.com/notepid/vardeFM) | 0.3.3 | `--vara-modem` | 85 s | 12 s |
-| [ardopcf](https://github.com/pflarue/ardop) (ARDOP) | 1.0.4.1.3 | `--ardop-modem` | 401-445 s (61.5 kB) | 73 s |
+| [ardopcf](https://github.com/pflarue/ardop) (ARDOP, 2000 Hz) | 1.0.4.1.3 | `--ardop-modem` | 445 s (61.5 kB) | 73 s |
 | [Dire Wolf](https://github.com/wb2osz/direwolf) (AX.25 packet, 1200 AFSK) | 1.7 | `--agw` | 499 s (64 kB) | 24 s |
-<!-- KISS-ROWS -->
+| [modem73](https://github.com/RFnexus/modem73) (OFDM, KISS) | 2.5.0-8 (git `af5babb`) | `--kiss-modem ...,mtu=510` | 773 s (64.5 kB; 630 s with its `--csma-burst 4`) | 87 s |
+| Dire Wolf 9600 bd, as a KISS TNC on a serial port (a pseudo-terminal) | 1.7 | `--kiss-modem` | 95 s (64.5 kB) | 22 s |
 
 - **One option for every VARA-protocol modem.** `--vara-modem` asks the modem who it is (`VERSION`) and applies what
   is known about it (HF or FM, whether it takes bandwidth commands); `modem=hf|fm` overrides. Data2G's FM program
   answers exactly like its HF one, so it needs `modem=fm`.
 - **VARA HF and VARA FM themselves are untested.** VARA runs only on Windows and no Windows machine was available.
   XARA, Mercury and the others answer VARA's host protocol the same way, so VARA is believed to work.
+- **KISS modems and TNCs** (`--kiss-modem`, over TCP or a serial port) only move single frames, with no retries, so
+  Signum runs its own reliable link over them (selective repeat in AX.25 UI frames, documented in
+  [Transports](docs/md/transports.md)); **both ends must be Signum**. That covers modem73 (which has no connected mode
+  of its own), Dire Wolf's KISS ports and hardware KISS TNCs. **Kantronics** TNCs (KPC-3, KAM) are put into KISS and
+  back by Signum (`enter=kantronics`): the byte sequence is tested on a pseudo-terminal, **real Kantronics hardware is
+  untested**. Never on an APRS frequency: the frames look like malformed APRS to an iGate.
 - **Aether** was slow on the loopback because the loopback starves its capture (about 25 ms holes), not because of
   the modem; its FM test was cut to a 16 kB sync for that reason.
 - **Also:** Signum's own P1/P2/P3 and GQTor (in `signum-all`), an external SCS PACTOR modem on a serial port

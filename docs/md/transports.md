@@ -385,7 +385,7 @@ replaced by the measured rate after the first sync of 4 kB or more.
 **Tested with two real ardopcf modems** (2026-12-27, no radio: both on one computer joined by the ALSA loopback card, ardopcf's
 `-m` unused, PTT never keyed), each driven by a Signum comms build with `--ardop-modem 127.0.0.1:PORT,bw=2000`
 (`tests/ardop_transport_test.py`): a first sync of 61.5 kB (a 50 kB random file, 10 kB of text, 1.5 kB at the other end, and a
-message each way) took 445 s with the 1.0.4.1.3 release (about **138 B/s**; 401 s, 153 B/s, with the newer HEAD) at 2000 Hz, no noise, and was identical at both ends; a delta sync
+message each way) took 445 s with the 1.0.4.1.3 release (about **138 B/s**; 401 s, 153 B/s, with the newer HEAD, though another test's script briefly sent commands to those two stations during that run, so take its figure loosely) at 2000 Hz, no noise, and was identical at both ends; a delta sync
 (one edit, one 800-byte file, a message each way) called the other way, an incoming connect at the first station's modem, took
 73 s (both builds), identical. Both over `ardop` (rf). A stand-in ardopcf (`tests/ardop_modem_test.cpp`) covers the parser, the framing at every
 cut point, the window and the orderly end, aborts, refused calls, the modem vanishing and returning, and the refusals above.

@@ -22,6 +22,14 @@ Added:
 - `--kiss-modem [HOST:]PORT|SERIAL[,...]`: any KISS modem or TNC, with Signum's own selective-repeat link (protocol SK
   version 1, AX.25 UI frames; both ends Signum); `enter=kantronics|kantronics-old` puts a Kantronics TNC into KISS and
   back (untested with real hardware). Address-book kind `kiss`.
+- **wrol-xara's own encryption, driven through its host port** (in every package): Signum recognises wrol-xara
+  (`WROL`), sets its mode (`crypto=off|aes|pqc` on `--vara-modem` or per station in the address book), holds a link
+  until the modem reports it encrypted, and with `require_crypto` ends a link the modem has not encrypted before any
+  sync data. State, SAS and fingerprints in the transport status, the sync's `via`, the GUI's Sync tab and Crypto
+  lamps, the log, `--on-event` and MQTT (`modem-crypto`); the `transport_modem_crypto` request verifies a key or
+  accepts a changed one. Turning it on needs `--modem-encryption-ack NOT-AMATEUR`. Tested on the loopback (AES and
+  PQC on HF, AES on FM, a changed key, plain XARA unaffected). Known: on HF, AES makes the first sync about 70 %
+  slower (432 s against 253 s).
 
 Changed:
 - README reorganised: the three packages, then the modems, then the comms software and the modems it works with.

@@ -59,6 +59,13 @@ VaraEvent VaraEvent::parse(const std::string &line)
 		else e.kind = OTHER;
 	}
 	else if (k == "BUFFER") { if (w.size() >= 2 && std::isdigit((unsigned char)w[1][0])) { e.kind = BUFFER; e.n = std::atol(w[1].c_str()); } else e.kind = OTHER; }
+	else if (k == "BITRATE") {
+		// BITRATE (9)  922 bps TX | RX (wrol-xara and XARA say the direction; a modem that does not is taken for TX)
+		long bps = -1;
+		for (size_t q = 1; q + 1 < w.size() && bps < 0; q++) if (upper(w[q + 1]) == "BPS" && std::isdigit((unsigned char)w[q][0])) bps = std::atol(w[q].c_str());
+		if (bps >= 0) { e.kind = VaraEvent::BITRATE; e.n = bps; e.on = upper(w.back()) != "RX"; }
+		else e.kind = OTHER;
+	}
 	else if (k == "PTT") e.kind = onoff(e.on) ? PTT : OTHER;
 	else if (k == "BUSY") e.kind = onoff(e.on) ? BUSY : OTHER;
 	else if (k == "REGISTERED") { e.kind = REGISTERED; e.text = w.size() > 1 ? w[1] : ""; }
@@ -130,10 +137,10 @@ static const VaraQuirk kVaraQuirks[] = {
 	{"data2g",      "DATA2G",      -1, true,   0,        VQ_NONE},
 	// wrol-xara says VARA's words to VERSION (for Pat); it is told from XARA and VARA by its answer to WROL, which they
 	// refuse (WRONG): the identity is then "VERSION VARA HF v4.9.0 | WROL 1 wrol-xara 0.1.2 crypto"
-	{"wrol-xara-fm", "WROL-XARA&VARA FM", 0, false, 0,       VQ_WROL},
-	{"wrol-xara-hf", "WROL-XARA&VARA HF", 1, true,  0,       VQ_WROL},
-	{"vara-fm",     "VARA FM",      0, false,  0,        VQ_ASK_WROL},
-	{"vara-hf",     "VARA HF",      1, true,   0,        VQ_ASK_WROL},
+	{"wrol-xara-fm", "WROL-XARA&VARA FM", 0, false, 0,       VQ_WROL | VQ_RATE_WINDOW},
+	{"wrol-xara-hf", "WROL-XARA&VARA HF", 1, true,  0,       VQ_WROL | VQ_RATE_WINDOW},
+	{"vara-fm",     "VARA FM",      0, false,  0,        VQ_ASK_WROL | VQ_RATE_WINDOW},
+	{"vara-hf",     "VARA HF",      1, true,   0,        VQ_ASK_WROL | VQ_RATE_WINDOW},
 };
 
 const VaraQuirk *vara_identify(const std::string &text)
@@ -211,6 +218,7 @@ void VaraLink::abort()
 		a_->ending_until_ = mono_now() + 10;   // the modem confirms with DISCONNECTED; until then it takes no new call
 		a_->buffer_ = 0;
 		a_->unconf_ = 0;
+		a_->tx_bps_ = 0;
 		a_->dat_.out.clear();
 	}
 	ended(calling ? "the call was stopped" : "aborted");
@@ -278,6 +286,7 @@ std::string VaraModemAdapter::parse(const std::string &spec, VaraModemAdapter &a
 		}
 		else if (key == "window") {
 			a.window = size_t(std::atoi(v.c_str()));
+			a.window_given = true;
 			if (a.window < 256 || a.window > 65536) return "--vara-modem: window is 256-65536 bytes";
 		}
 		else return "--vara-modem: unknown setting " + key + " (modem, bw, call, window, crypto, require_crypto)";
@@ -368,6 +377,7 @@ void VaraModemAdapter::lost(const std::string &why)
 	early_.clear();
 	buffer_ = 0;
 	unconf_ = 0;
+	tx_bps_ = 0;
 	ending_until_ = 0;
 	ident_done_ = false;
 	wrol_asked_ = false;
@@ -492,6 +502,7 @@ void VaraModemAdapter::on_event(const VaraEvent &e, double now)
 		last_report_ = now;
 		if (now - last_write_ >= 0.3 && dat_.out.empty()) unconf_ = 0;   // reported well after our last write: it counts all of it
 		return;
+	case VaraEvent::BITRATE: if (e.on) tx_bps_ = double(e.n); return;
 	case VaraEvent::BUSY: busy_ = e.on; return;
 	case VaraEvent::PTT: ptt_ = e.on; return;
 	case VaraEvent::IAMALIVE: t_alive_ = now; return;
@@ -599,6 +610,7 @@ void VaraModemAdapter::on_event(const VaraEvent &e, double now)
 		ending_until_ = 0;
 		buffer_ = 0;
 		unconf_ = 0;
+		tx_bps_ = 0;
 		early_.clear();
 		if (!link_) return;   // the confirmation of an end already reported
 		auto l = link_;
@@ -640,7 +652,7 @@ void VaraModemAdapter::move_data(double now)
 	if (l.st_ != State::CONNECTED) return;
 	while (!l.waiting_.empty()) {
 		const size_t c = std::min<size_t>(1024, l.waiting_.size());
-		if (outstanding() > 0 && outstanding() + c > window) break;
+		if (outstanding() > 0 && outstanding() + c > window_now()) break;
 		dat_.out += l.waiting_.substr(0, c);
 		l.waiting_.erase(0, c);
 		unconf_ += c;

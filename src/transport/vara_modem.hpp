@@ -35,6 +35,7 @@ namespace signum::transport {
 struct VaraEvent {
 	enum Kind { NONE, OK, WRONG, PENDING, CANCELPENDING, CONNECTED, DISCONNECTED, BUFFER, PTT, BUSY, REGISTERED, LINK_REGISTERED,
 	            LINK_UNREGISTERED, IAMALIVE, MISSING_SOUNDCARD, VERSION, ENCRYPTED_LINK, UNENCRYPTED_LINK,
+	            BITRATE,                 // "BITRATE (9)  922 bps TX": n = bps, on = false for an RX line (a modem that says no direction: TX)
 	            WROL,                    // wrol-xara's answer to the opt-in: "WROL 1 wrol-xara 0.1.2 crypto"
 	            CRYPTO,                  // wrol-xara's "CRYPTO <sub> key=value ... [why=...]" (docs/md/transports.md "wrol-xara")
 	            OTHER } kind = NONE;
@@ -76,6 +77,7 @@ enum : unsigned {
 	VQ_UNUSABLE = 1u << 0,               // known not to carry a byte stream intact: never called, and the log says why
 	VQ_ASK_WROL = 1u << 1,               // says VARA's own words: it may be wrol-xara, so `WROL` is asked (a plain one says WRONG)
 	VQ_WROL     = 1u << 2,               // wrol-xara: the host port's encryption extension (CRYPTO ...), its own encryption
+	VQ_RATE_WINDOW = 1u << 3,            // XARA's ARQ (and VARA's words): the window follows the modem's TX bit rate (window_now)
 };
 // nullptr: not a modem in the table. A needle with '&' needs every one of its parts ("WROL-XARA&VARA HF").
 const VaraQuirk *vara_identify(const std::string &version_text);
@@ -139,7 +141,8 @@ public:
 	bool band_given = false;             // modem=hf|fm was written: it overrides what the modem says
 	int bw = 2300;                       // HF only: 500, 2300 or 2750
 	std::string vara_call;               // MYCALL (default: the station's call)
-	size_t window = 4096;                // bytes outstanding at the modem
+	size_t window = 4096;                // bytes outstanding at the modem (the least: it grows with the modem's TX bit rate, see window_now)
+	bool window_given = false;           // window=N was written: exactly that
 	// wrol-xara's encryption (docs/md/transports.md "wrol-xara"): crypto=off|aes|pqc sets the modem's mode ("" = leave it as
 	// the modem has it); require_crypto = a link through this modem must be encrypted by it before sync data moves. aes, pqc
 	// and require_crypto need the NOT-AMATEUR acknowledgement (crypto_ack; Station checks it at start).
@@ -184,6 +187,17 @@ public:
 	std::shared_ptr<Link> panel_link() const override { return link_; }
 
 	std::string wire_call() const;
+	// The bytes that may be outstanding at the modem: `window` (4096), or, for a modem that has VQ_RATE_WINDOW (XARA, wrol-xara,
+	// and the modems that say VARA's words) and reports its transmit bit rate (BITRATE ... TX), the bytes it sends in 15 s at
+	// that rate if that is more, at most 32768. A fixed 4096 is under two frames at the top
+	// HF levels: the modem's queue ran dry mid-turn, it handed the turn over, and XARA's restart then lost a frame and sat at
+	// the lowest level for a minute (wrol-xara's loopback, docs/md/transports.md). `window=N` in the option is exactly N.
+	size_t window_now() const
+	{
+		if (window_given || !quirk_ || !(quirk_->flags & VQ_RATE_WINDOW)) return window;
+		const size_t by_rate = size_t(tx_bps_ / 8.0 * 15.0);
+		return std::min<size_t>(std::max(window, by_rate), 32768);
+	}
 	size_t outstanding() const { return size_t(buffer_ < 0 ? 0 : buffer_) + unconf_; }
 	const ModemCrypto &modem_crypto() const { return mc_; }
 	// The API's requests for wrol-xara's keys and settings, relayed to the modem (its answer shows in the status and the log):
@@ -206,6 +220,7 @@ private:
 	bool want_listen_ = false, busy_ = false, ptt_ = false, licensed_ = false, have_license_ = false;
 	long buffer_ = 0;
 	size_t unconf_ = 0;
+	double tx_bps_ = 0;                  // the modem's last BITRATE ... TX (0 = none yet on this link)
 	VaraLineSplitter split_;
 	std::string early_;                  // data that came before the CONNECTED line (two sockets: no order between them)
 	double early_t_ = 0;

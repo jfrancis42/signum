@@ -58,6 +58,10 @@ struct Info {
 	bool signed_records = false;         // rf-ip: every record carries a tag
 	bool pq = false;                     // the hybrid post-quantum handshake
 	std::string peer_key, sas;           // the far station's key fingerprint, the session's short authentication string
+	// An external modem's own encryption (wrol-xara, docs/md/transports.md "wrol-xara"): its mode (aes, pqc; "" = none,
+	// the fields above are then Signum's or the transport's), the far key verified there, and the set-up state
+	std::string modem_crypto, crypto_state;
+	bool verified = false;
 	std::string json() const;
 };
 

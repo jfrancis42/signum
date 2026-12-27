@@ -30,10 +30,47 @@ Encryption card.
 How to handle the keys (making, backing up, exchanging, verifying, replacing, rotating), with a
 quick recipe and a maximum-assurance recipe: [Encryption keys](encryption-keys.md).
 
+Separate from all of this, and in every build, Signum can drive an **external modem's own encryption** (wrol-xara):
+[An external modem's encryption](#an-external-modems-encryption-wrol-xara).
+
 Signum also offers **one-time-pad encryption (OTP)** — information-theoretic security from a shared
 file of random bytes instead of the AES/key-exchange scheme described here. It has the same
 `NOT-AMATEUR` acknowledgement and the same never-clear-text rule, but a different setup (you exchange
 pads out of band instead of keys). It is a separate chapter: [One-time-pad encryption](otp.md).
+
+## An external modem's encryption (wrol-xara)
+
+**wrol-xara**, a fork of XARA, can encrypt the link between two wrol-xara modems inside the modem. Signum can drive
+that encryption through the modem's host port: turn it on or off, show its state, and pass on key decisions. It is
+**not Signum's encryption**:
+
+| | Signum's encryption (this chapter) | A wrol-xara modem's encryption |
+|---|---|---|
+| Who encrypts | Signum, end to end between two Signums, on its own radio link | the modem, between two wrol-xara modems, over the VARA-protocol transport (`--vara-modem`) |
+| In which builds | only `./configure --enable-encryption` | **every build**, the comms and release packages included (`--no-encryption`): Signum itself encrypts nothing there |
+| Keys | Signum's key store (`--key-dir`) | the modem's key directory: Signum never sees a private key or a pre-shared key |
+| Turning it on | `--encryption on` with `--encryption-ack NOT-AMATEUR` | `--vara-modem ...,crypto=aes\|pqc` or an address-book `crypto=` with **`--modem-encryption-ack NOT-AMATEUR`** (or `"ack":"NOT-AMATEUR"` in the API's `transport_modem_crypto`) |
+| Never in clear | Signum ends a link it cannot encrypt | the modem ends a link it cannot encrypt; with `require_crypto` Signum also ends a link the modem has not encrypted, before any sync data |
+
+> **WARNING: encryption is illegal on the amateur radio bands**, whoever does it, Signum or the modem. In the USA, 47
+> CFR 97.113(a)(4) forbids messages encoded for the purpose of obscuring their meaning, and most other countries have
+> the same rule. Use a modem's encryption only where the law and your licence allow it, never on amateur frequencies.
+
+The acknowledgement is separate from Signum's own. `--modem-encryption-ack NOT-AMATEUR` (setting
+`modem-encryption-ack`) exists in every build. It is the only acknowledgement in a build without Signum's encryption,
+and it is needed in a build with it too: the stored `encryption-ack` does not count. Without it:
+
+- a `--vara-modem` with `crypto=aes|pqc` or `require_crypto` stops Signum at start, with the reason;
+- an address-book line with them refuses the call;
+- the API's `mode` action needs `"ack":"NOT-AMATEUR"` each time (it then holds for this run).
+
+Turning the modem's encryption off needs no acknowledgement. The modem asks for the word again itself: Signum sends
+`CRYPTO MODE AES NOT-AMATEUR`.
+
+The status is shown wherever Signum shows link security. The front panel's Crypto lamps follow the modem's
+encryption while the sync runs over a wrol-xara link. In a build without encryption the lamp group appears only while
+a wrol-xara modem is connected, and the lamps stay dark on any link the modem does not encrypt. The setup, status and
+API are in [Transports](transports.md#wrol-xara-the-modems-own-encryption).
 
 ## Post-quantum encryption (PQC)
 

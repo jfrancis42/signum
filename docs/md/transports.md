@@ -159,8 +159,9 @@ signum --vara-modem 192.168.1.30:8300,call=N0XYZ-1           # on another machin
 signum --vara-modem 127.0.0.1:8300,modem=fm                  # say it, for a modem that does not (Data2G FM)
 ```
 
-`--vara-modem [HOST:]PORT[,modem=auto|fm|hf][,bw=500|2300|2750][,call=CALL][,window=N]`, repeatable (one adapter per
-modem). `PORT` is the modem's command port (data is `PORT + 1`; VARA's default is 8300). `modem=auto`, the default, asks
+`--vara-modem [HOST:]PORT[,modem=auto|fm|hf][,bw=500|2300|2750][,call=CALL][,window=N][,crypto=off|aes|pqc][,require_crypto]`,
+repeatable (one adapter per modem; `crypto` and `require_crypto` are wrol-xara's, [below](#wrol-xara-the-modems-own-encryption)).
+ `PORT` is the modem's command port (data is `PORT + 1`; VARA's default is 8300). `modem=auto`, the default, asks
 the modem `VERSION` as soon as the ports are open and goes by the answer (below); `modem=hf` or `modem=fm` overrides the
 band it says. `bw` is sent as `BW500` / `BW2300` / `BW2750` to an HF modem and is refused with `modem=fm`; `call` is the
 call sent as `MYCALL` (default the station's call); `window` is how many bytes may be outstanding at the modem (default
@@ -190,7 +191,8 @@ the reply, whether it is HF or FM, whether it takes the `BW` commands, a through
 | Modem | What `VERSION` says | Taken as |
 |---|---|---|
 | Mercury | `VARA version 4.9.0 registered`, then `VERSION MERCURY HF v4.9.0 (Mercury ...)` | `mercury`, HF |
-| XARA, VARA | `VERSION VARA HF v4.9.0` / `VERSION VARA FM v4.4.0` (the same words as VARA's own) | `vara-hf`, HF / `vara-fm`, FM |
+| XARA, VARA | `VERSION VARA HF v4.9.0` / `VERSION VARA FM v4.4.0` (the same words as VARA's own), then `WRONG` to `WROL` | `vara-hf`, HF / `vara-fm`, FM |
+| wrol-xara | VARA's words, then `WROL 1 wrol-xara 0.1.2 crypto` to `WROL` | `wrol-xara-hf` / `wrol-xara-fm`: its encryption ([below](#wrol-xara-the-modems-own-encryption)) |
 | Aether | `VERSION Aether HF 0.3.0-beta.30` / `VERSION Aether FM ...` | `aether-hf`, HF / `aether-fm`, FM (no `BW`: `WRONG`) |
 | Data2G | `VERSION Data2G 1.0.0` (the HF and the FM program say the same) | `data2g`, band not told: HF unless `modem=fm` |
 | Ion HF | `VERSION IonHF 0.1.0-beta.1` | `ion-hf`, HF |
@@ -225,6 +227,69 @@ delta, a sync cut at a third and resumed, the modem's ports vanishing and coming
 stopped, an unanswered call, the refusal of the station's own `--vara` port, and the identification of each modem's
 `VERSION` reply above), and against real modems:
 
+### wrol-xara: the modem's own encryption
+
+**wrol-xara** is a fork of XARA that can encrypt the link between two wrol-xara modems. It uses Noise X25519
+(`aes`), or hybrid X25519 + ML-KEM-768 (`pqc`), with AES-256-GCM. It never falls back to clear: a link that cannot be
+encrypted is ended. Its host port has an opt-in extension for this, documented in wrol-xara's docs/encryption.md
+"Host port". Signum uses that extension in every build, the comms and release packages included, because the
+encryption is the **modem's**, not Signum's ([Encryption](encryption.md) "An external modem's encryption").
+
+**ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS** (47 CFR 97.113(a)(4) in the USA, the same in most countries).
+Turning it on needs `--modem-encryption-ack NOT-AMATEUR`; use it only where the law and your licence allow it.
+
+```
+signum --vara-modem 127.0.0.1:8300,crypto=aes,require_crypto --modem-encryption-ack NOT-AMATEUR
+# address book: per station
+N1XYZ   vara-hf  crypto=pqc require_crypto
+W1ABC   vara-hf  W1ABC-2 crypto=off
+```
+
+- **Identification.** wrol-xara answers `VERSION` with VARA's own words, so Pat and Winlink Express still accept it.
+  Signum therefore asks every modem that answers like that `WROL`. XARA and VARA answer `WRONG`, and Signum sends
+  them nothing more of the extension. wrol-xara answers `WROL 1 wrol-xara 0.1.2 crypto`. Signum then records the
+  identity as `VERSION VARA HF v4.9.0 | WROL 1 wrol-xara 0.1.2 crypto` and takes the modem as `wrol-xara-hf` /
+  `wrol-xara-fm`, a `kVaraQuirks` line with the flag `VQ_WROL`. It then sends `CRYPTO STATUS` to read the modem's
+  mode, trust, wait, this station's key, and the last link.
+- **`crypto=off|aes|pqc`** on `--vara-modem` is the modem's mode for incoming calls. Signum sets it between links
+  (`CRYPTO MODE AES NOT-AMATEUR`). On an address-book line, it is the mode for calls to that station: it is set just
+  before the `CONNECT`. Left out, the modem keeps the mode it was started with. `aes`/`pqc` need the acknowledgement.
+  A modem that is not wrol-xara refuses the call with the reason.
+- **`require_crypto`**, on `--vara-modem` or on a station's line, is Signum's own never-fall-back rule, on top of the
+  modem's. A link through that modem, or to that station, must be encrypted by the modem before any sync data
+  moves. Otherwise Signum ends it with the reason: the modem's encryption is off, or the modem is not wrol-xara. An
+  incoming call that needs it and is not encrypted is turned away (`ABORT`).
+- **The gate.** With the modem's encryption on, a link stays "calling" for the sync, with no data either way, from
+  `CONNECTED` until the modem says `ENCRYPTED LINK`. An incoming call is handed to sync only then. If the modem
+  reports `CRYPTO FAILED` (a plain peer, another mode, a changed or unknown key, a timeout), the link ends with the
+  modem's reason. Nothing was sent. If the modem neither says `ENCRYPTED LINK` nor ends the link within its handshake
+  wait plus 30 s (at least 210 s with `pqc`), Signum ends it.
+- **Status.** The status shows, everywhere:
+  - in the transport state, each wrol-xara modem's `crypto` object (below);
+  - in the sync's `via`, `modem_crypto`, `crypto_state`, `encrypted`, `verified`, `pq`, `sas` and `peer_key`;
+  - on the Sync tab, the mode, this station's key, and the last link's state, SAS, the other key and whether it is
+    verified;
+  - in the front panel's Crypto lamps: Armed = the modem's encryption on; Key = setting up (blinking), agreed, or
+    failed; Secure = this link encrypted by the modem; Verified = the other key verified (green) or not (amber).
+  - in the log;
+  - in the station log and `--on-event` / MQTT: `modem-crypto encrypted|failed|key-changed PEER DETAIL`, as a
+    `{"type":"modem_crypto",...}` line.
+
+  The lamps stay **dark** on a link the modem does not encrypt. In a build without encryption, the Crypto lamp group
+  appears only while a wrol-xara modem is connected.
+- **Keys.** The keys are the modem's, in its key directory. Signum never sees a private key or a pre-shared key. It
+  relays the operator's decisions:
+  - verify the other station's key after comparing the SAS or the fingerprint (Sync tab "Verify their key", API
+    `transport_modem_crypto` `verify`);
+  - accept a changed key, only by typing the new key's fingerprint (`replace`).
+
+  A changed key is shown with both fingerprints and a warning, and the link is ended by the modem. The modem allows
+  these changes only from a host on its own machine (127.0.0.1) unless it runs with `--encryption-host-remote on`.
+- **What the modem is told is for this connection.** When Signum disconnects from the modem, wrol-xara goes back to
+  its own configured settings. Signum sets them again when it reconnects.
+
+The real loopback runs are in [Loopback tests with real modems](#loopback-tests-with-real-modems-2026-12-21-and-2026-12-27).
+
 ### Loopback tests with real modems (2026-12-21 and 2026-12-27)
 
 Method, the same for each: two instances of the modem on one computer (the Linux build VM), joined by the ALSA loopback
@@ -244,6 +309,27 @@ allows, not what a radio will give.
 | Data2G 1.0.0 (`086bab1a`) | HF 2300 | 110 s, identical | 21 s, identical | 7805 bps (level 48) |
 | Data2G 1.0.0, FM profile | FM | 614 s, identical | 42 s, identical | 17270 bps (raw); the sync ran in the narrow 16-QAM mode |
 | Aether FM 0.3.0-beta.30 (beta) | FM | 406 s for a smaller set (about 16 kB: the file was 3 kB, not 50), identical | 136 s, identical | 9545 bps (raw); the sync ran at about 10 B/s |
+| wrol-xara (`host-crypto`, XARA 0.1.2 + encryption), encryption off | HF 2300 | 253 s, identical | 74 s, identical | 7050 bps (level 16): XARA's own figures |
+| wrol-xara, `crypto=aes,require_crypto` set by Signum | HF 2300 | 432 s, identical | 86 s, identical | handshake 15-23 s per link |
+| wrol-xara, `crypto=pqc,require_crypto` | HF 2300 | 442 s, identical | 98 s, identical | handshake 33-35 s per link |
+| wrol-xara, `crypto=aes,require_crypto` | FM narrow | 162 s, identical | 54 s, identical | handshake 11-12 s per link |
+
+The wrol-xara runs (2026-12-27, `tests/wrolxara_link.sh`) also checked the following.
+
+- The modem was identified by `WROL`, and Signum set its mode.
+- Every link was encrypted before any sync data moved: `via` showed `modem_crypto`, `encrypted`, the SAS and the
+  other station's key.
+- A wrong fingerprint was refused, and the right one, given through Signum, marked the key verified (the next link
+  showed `verified`).
+- B's modem was restarted with a new key. The first call failed (IK), the second showed the change with both
+  fingerprints, and nothing was synced. Signum accepted the new key only with its own fingerprint; the old one was
+  refused. The sync then ran.
+- Unmodified XARA 0.1.2 on the same day gave 252 s / 74 s. It answered `WRONG` to `WROL`, was sent nothing more of
+  the extension, and showed `crypto: null`: plain modems are driven as before.
+
+On HF, AES makes the first sync about 70% slower than wrol-xara with encryption off (432 s against 253 s). On FM the
+difference is small (162 s against 152 s). Where the time goes is not found yet. Handshakes account for under 25 s of
+it.
 
 How each was started (the command lines are for a loopback; with a radio the sound card and PTT options are the modem's
 own):
@@ -807,12 +893,21 @@ Requests (answer `{"type":"transport","event":"reply","id":..,"ok":..,...}`):
 | `transport_import` `{text, call?}` | store public key block(s) |
 | `transport_verify` `{call, fingerprint}` | mark a stored key verified (the fingerprint must match) |
 | `transport_bootstrap` `{call, minutes?}` | allow first contact with `call` (default 30 minutes) |
+| `transport_modem_crypto` `{modem?, action, call?, fingerprint?, verified?, mode?, ack?}` | a wrol-xara modem's encryption, relayed to it: `action` `status`, `peers`, `peer` (`call`), `verify` (`call`, `fingerprint`), `unverify` (`call`), `replace` (`call`, the NEW key's `fingerprint`, `verified`), `mode` (`off`\|`aes`\|`pqc`; on needs `"ack":"NOT-AMATEUR"`). `modem`: the adapter's name, needed when there are several. The reply carries the modem's `crypto` object; the modem's answer follows in the transport state (`last_command`, `last_reply`) |
 
 The `transport` stream (subscribe) posts `{"event":"state",...}` when anything above changes, and relay events:
 `relay` (`event` registered / lost / refused, `relay`, `why`), on a relay `relay_client` (registered / gone, `call`),
 `relay_pair` (connected / ended, `calls`, `bytes`) and `relay_refused` (`call`, `from`, `why`). `sync_state`
 carries `via` (the transport of the running sync: `transport`, `detail`, `channel`, `rf`, `encrypted`,
-`authenticated`, `signed`, `pq`, `sas`), `trying` (the transport being called) and `last_via`.
+`authenticated`, `signed`, `pq`, `sas`; over a wrol-xara modem that encrypts also `modem_crypto` aes\|pqc, `crypto_state`
+none\|handshake\|secure\|failed and `verified`, with `peer_key` and `sas` the modem's), `trying` (the transport being called)
+and `last_via`.
+
+A VARA-protocol modem's entry in `transport_state` also has `crypto_setting` and `require_crypto` (its options) and
+`crypto`: `null`, or for wrol-xara `{software, version, mode, trust, wait_s, can_change, fingerprint, state, peer,
+method, protocol, sas, peer_fingerprint, peer_verified, reason, changed_key: null | {call, stored, presented},
+last_command, last_reply, handshake_s, peers: {CALL: {call, fp, verified, changed, psk, psk_id}}}`. Fingerprints and
+the SAS are in groups of four.
 
 ## Between stations that do not sync
 

@@ -1162,6 +1162,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <button class="btn danger" id="syncstop">Stop</button>
       <span class="saved" id="syncstate" style="align-self:center">not syncing</span>
     </div>
+    <div id="syncmc" style="display:none;margin:4px 0 8px" title="docs/md/transports.md &quot;wrol-xara&quot;"></div>
     <div class="chatwrap">
       <div id="syncpeers"></div>
       <div class="chatmain">
@@ -2125,7 +2126,7 @@ function connect() {
       crBuiltSet(m.crypto === true);              // false (a build without encryption): no encryption control anywhere
       modemOnlyApply(m.modem_only === true);
       buildApply(m.build);
-      quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched"].concat(crBuilt ? ["crypto"] : [])});
+      quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched", "transport"].concat(crBuilt ? ["crypto"] : [])});
       quiet({type: "log_get"}); send({type: "about"});
       if (termOpen) send({type: "term_open"});
       wfSent = null; wfSync();
@@ -2139,6 +2140,8 @@ function connect() {
     }
     else if (m.type === "config") showConfig(m);
     else if (m.type === "crypto") { if (crBuilt) showCrypto(m.crypto); }
+    else if (m.type === "transport" && m.event === "state") mcState(m.data);
+    else if (m.type === "transport" && m.event === "reply" && mcPend.has(m.id)) { const f = mcPend.get(m.id); mcPend.delete(m.id); f(m); }
     else if (m.type === "crypto_result") { const f = crPend.get(m.id); crPend.delete(m.id); if (f) f(m); }
     else if (m.type === "startup") showStartup(m);
     else if (m.type === "training") showTraining(m.training);
@@ -2307,11 +2310,14 @@ function syncMsg(m) {
     $("#synclisten").checked = !!d.listening;
     if (d.root) $("#syncroot").textContent = d.root.replace(/\/+$/, "") + "/" + (d.peer || d.calling || "<CALL>") + "/";
     // which transport carries (or carried) the sync: shown, never chosen here (Signum picks the transport)
-    const via = v => v ? " over " + (v.transport === "signum" ? "the radio link" : v.detail + (v.channel ? " (" + v.channel + ")" : "")) : "";
+    const via = v => v ? " over " + (v.transport === "signum" ? "the radio link" : v.detail + (v.channel ? " (" + v.channel + ")" : "")) +
+      (v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto}${v.verified ? ", key verified" : ", key NOT verified"})` : ", NOT encrypted") : "") : "";
     $("#syncstate").textContent = d.syncing ? ("syncing with " + d.peer + via(d.via)) : d.calling ? ("calling " + d.calling + (d.trying ? " over " + d.trying : "") + "…") : (d.listening ? "listening for sync calls" : "not syncing") + (d.last_via ? "; last sync" + via(d.last_via) : "");
     $("#syncbarwrap").style.display = d.syncing ? "block" : "none";
     if (d.syncing && !syncStart) syncStart = Date.now();
     if (!d.syncing) { syncStart = 0; if (!syncFilesList.length) $("#syncfiles").innerHTML = ""; }
+    mcRender();
+    crPanel(cr);
   } else if (m.event === "folders") syncRenderPeers(d);
   else if (m.event === "spacewx") wxShow(d);
   else if (m.event === "updates") updShow(d);
@@ -4038,7 +4044,7 @@ function crBuiltSet(on) {
   crBuilt = !!on;
   document.body.classList.toggle("crypto", crBuilt);
   if (!crBuilt) cr = null;
-  crGroup(crBuilt);
+  crGroup(crBuilt || mcAds.length > 0);
 }
 // The front panel's Crypto lamp group exists only once hello says the TNC has encryption (owner): it is not in
 // the page's markup, so a build without encryption never has it, not even for a moment before hello, and its
@@ -4271,6 +4277,84 @@ function crCard() {
   D("crs_replace").disabled = !(c && l.changed_key);
   crPanel(c);
 }
+// ---- an external modem's own encryption (wrol-xara, docs/md/transports.md "wrol-xara"). In EVERY build: Signum only
+// shows it, sets the modem's mode (with the NOT-AMATEUR acknowledgement) and relays key decisions to the modem. The
+// encryption is between the two modems, never Signum's. Its lamps are the Crypto group's, shown while a wrol-xara
+// modem is connected (a build without encryption has the group only then); dark on any link the modem does not encrypt.
+let mcAds = [];                                   // the wrol-xara modems: the transport state's adapters with "crypto"
+const mcPend = new Map();
+function mcReq(f, msg) {
+  const id = nextId; mcPend.set(id, r => { const el = D("syncmcmsg"); if (el) { el.classList.toggle("bad", !r.ok); el.textContent = (r.ok ? "" : "refused: ") + (r.text || ""); } });
+  send(Object.assign({type: "transport_modem_crypto"}, f));
+  if (msg) { const el = D("syncmcmsg"); if (el) { el.classList.remove("bad"); el.textContent = msg; } }
+}
+function mcState(t) {
+  const had = mcAds.length;
+  mcAds = ((t && t.adapters) || []).filter(a => a.crypto);
+  if (!!had !== !!mcAds.length) crGroup(crBuilt || mcAds.length > 0);
+  mcRender();
+  crPanel(cr);
+}
+function mcCurrent() {                            // {ad, via}: the wrol-xara modem whose link is the sync's, or being set up
+  const v = syncSt && syncSt.syncing ? syncSt.via : null;
+  if (v && v.modem_crypto) { const ad = mcAds.find(a => (v.channel || "").endsWith(" via " + a.tnc)); if (ad) return {ad, via: v}; }
+  const ad = mcAds.find(a => a.links > 0 || a.crypto.state === "handshake");
+  return ad ? {ad, via: null} : null;
+}
+function mcLampStates() {
+  const cur = mcCurrent(), ad = cur ? cur.ad : (!crBuilt && mcAds.length === 1 ? mcAds[0] : null);
+  if (!ad) return null;
+  const c = ad.crypto, on = c.mode === "aes" || c.mode === "pqc", who = `the wrol-xara modem at ${ad.tnc}`, peer = c.peer || "the other station";
+  const how = c.mode === "pqc" ? "hybrid X25519 + ML-KEM-768, post-quantum; AES-256-GCM" : "X25519; AES-256-GCM";
+  const arm = on ? ["green", false, `The modem's own encryption is ON (${c.mode}): ${who} encrypts every link with another wrol-xara, or ends it (never clear). Trust: ${c.trust}. This is the MODEM's encryption, not Signum's.`]
+                 : ["off", false, `The modem's encryption is off (${who}): its links are in clear.`];
+  const v = cur && cur.via, up = ad.links > 0;
+  const secure = c.state === "secure" && (up || (v && v.encrypted));
+  const key = c.state === "handshake" && (up || cur) ? ["yellow", true, `${who} is setting up its encryption with ${peer} (${how}).`]
+    : secure ? ["green", false, `${who} agreed session keys with ${peer} (${c.protocol || how}).`]
+    : c.state === "failed" ? ["red", false, `${who}: the encryption with ${peer} FAILED: ${c.reason || "?"}. The modem ended the link; nothing was sent in clear.`]
+    : ["off", false, "No key negotiation on the modem's link."];
+  const sec = secure ? ["green", false, `This link with ${peer} is encrypted by the modem (${c.mode}). SAS ${c.sas || "?"}.`] : ["off", false, up ? "This link is NOT encrypted (the modem's encryption is off)." : "No encrypted link."];
+  const ver = !secure ? ["off", false, "No encrypted link."]
+    : c.peer_verified ? ["green", false, `${peer}'s key ${c.peer_fingerprint} is verified at the modem.`]
+    : c.peer_fingerprint ? ["yellow", false, `${peer}'s key ${c.peer_fingerprint} is NOT verified. Compare the SAS ${c.sas} with the other operator by voice on another channel, then "Verify their key" on the Sync tab.`]
+    : ["yellow", false, `${peer} proved a pre-shared key (${c.method}); no station key to verify.`];
+  if (!on && !secure && c.state !== "failed") { const why = "The modem does not encrypt this link: dark."; return {arm, key: ["off", false, why], sec: ["off", false, why], ver: ["off", false, why]}; }
+  return {arm, key, sec, ver};
+}
+function mcRender() {
+  const box = D("syncmc"); if (!box) return;
+  if (!mcAds.length) { box.style.display = "none"; box.innerHTML = ""; return; }
+  box.style.display = "block";
+  const keep = D("syncmcmsg") ? D("syncmcmsg").outerHTML : `<div class="saved" id="syncmcmsg"></div>`;
+  box.innerHTML = mcAds.map((a, i) => {
+    const c = a.crypto, on = c.mode === "aes" || c.mode === "pqc", ch = c.changed_key;
+    const st = c.state === "secure" ? `<span class="ok-t">encrypted</span> with ${esc(c.peer)} · SAS <span class="fp">${esc(c.sas)}</span> · their key <span class="fp" style="font-size:12px">${esc(c.peer_fingerprint || "(a pre-shared key)")}</span> ` + (c.peer_verified ? '<span class="ok-t">verified</span>' : '<span class="warn-t">NOT verified</span>') +
+               (c.handshake_s != null ? ` · set up in ${c.handshake_s} s` : "")
+             : c.state === "handshake" ? `<span class="warn-t">setting up</span> with ${esc(c.peer)}`
+             : c.state === "failed" ? `<span class="bad-t">FAILED</span> with ${esc(c.peer)}: ${esc(c.reason)}` : "no encrypted link yet";
+    return `<div class="saved"><b>Modem encryption</b> (${esc(c.software)} at ${esc(a.tnc)}): ` +
+      `<select data-mc="mode" data-i="${i}"${c.can_change ? "" : " disabled"}>${["off", "aes", "pqc"].map(m => `<option${m === c.mode ? " selected" : ""}>${m}</option>`).join("")}</select> ` +
+      `trust ${esc(c.trust)} · this station's key <span class="fp" style="font-size:12px">${esc(c.fingerprint || "none")}</span>` +
+      (a.require_crypto ? " · <b>require_crypto</b>" : "") + `<br>last link: ${st}` +
+      (c.state === "secure" && c.peer_fingerprint && !c.peer_verified ? ` <button class="btn" data-mc="verify" data-i="${i}">Verify their key…</button>` : "") +
+      (ch ? `<br><span class="bad-t">${esc(ch.call)} presented ANOTHER key: ${esc(ch.presented)} (stored ${esc(ch.stored)}). It may be someone posing as ${esc(ch.call)}.</span> <button class="btn danger" data-mc="replace" data-i="${i}">Accept the new key…</button>` : "") +
+      (on ? `<br><span class="warn-t">The modem's encryption is on: ILLEGAL on the amateur radio bands.</span>` : "") + `</div>`;
+  }).join("") + keep;
+  box.querySelectorAll("[data-mc]").forEach(e => {
+    const a = mcAds[+e.dataset.i], c = a.crypto, modem = a.name;
+    if (e.dataset.mc === "mode") e.onchange = () => {
+      const m = e.value;
+      if (m === "off") { mcReq({modem, action: "mode", mode: "off"}, "setting the modem's encryption off…"); return; }
+      crDialog("Turn the modem's encryption on", `<div class="crwarn">WARNING: ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS (in the USA 47 CFR 97.113(a)(4); most countries have the same rule). Use it only where the law and your licence allow it. This turns on the MODEM's encryption (${esc(m)}) between two wrol-xara modems, from the next link.</div><p>Type <b>NOT-AMATEUR</b> to acknowledge:</p><input id="mcack" autocomplete="off">`,
+        [{label: "Turn on", cls: "danger", fn: () => { const k = (D("mcack").value || "").trim(); if (k !== "NOT-AMATEUR") { mcRender(); D("syncmcmsg").textContent = "not turned on: the acknowledgement was not typed"; return; } mcReq({modem, action: "mode", mode: m, ack: k}, "turning the modem's encryption on…"); }}]);
+    };
+    if (e.dataset.mc === "verify") e.onclick = () => crDialog(`Verify ${c.peer}'s key`, `<p>Compare with ${esc(c.peer)}'s operator, by voice on another channel: the SAS <b class="fp">${esc(c.sas)}</b>, or their key's fingerprint <b class="fp">${esc(c.peer_fingerprint)}</b>. Mark it verified only if they match.</p>`,
+      [{label: "They match: mark verified", cls: "primary", fn: () => mcReq({modem, action: "verify", call: c.peer, fingerprint: c.peer_fingerprint}, "sent to the modem…")}]);
+    if (e.dataset.mc === "replace") { const ch = c.changed_key; e.onclick = () => crDialog(`Accept ${ch.call}'s NEW key`, `<div class="crwarn">Accept it only if ${esc(ch.call)}'s operator told you, by another channel, that the station has a new key, and the fingerprint matches.</div><p>New key: <b class="fp">${esc(ch.presented)}</b><br>Stored: <span class="fp">${esc(ch.stored)}</span></p><p>Type the new key's fingerprint as the operator read it to you:</p><input id="mcfp" autocomplete="off"><label class="chk"><input type="checkbox" id="mcver"> and mark it verified</label>`,
+      [{label: "Accept the new key", cls: "danger", fn: () => mcReq({modem, action: "replace", call: ch.call, fingerprint: D("mcfp").value || "", verified: D("mcver").checked}, "sent to the modem…")}]); }
+  });
+}
 // ---- the front panel's Crypto lamps (docs/md/gui.md "The front panel"): Armed, Key / Fail, Secure, Verified.
 // Only lamps light or go dark; the detail is in each lamp's tooltip. c: the crypto status (null: not connected).
 const CRLEGEND = {
@@ -4329,7 +4413,7 @@ function crLampStates(c) {                        // {arm, key, sec, ver}: [colo
 }
 function crPanel(c) {
   if (!D("crgrp")) return;
-  const s = crLampStates(online ? c : null);
+  const s = (online && mcLampStates()) || crLampStates(online && crBuilt ? c : null);
   for (const k of ["arm", "key", "sec", "ver"]) {
     const [col, blink, text] = s[k], el = D("L_c" + k), box = D("LC_" + k);
     setLed(el, col); el.classList.toggle("blink", blink);

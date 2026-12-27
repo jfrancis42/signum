@@ -290,6 +290,18 @@ sync (binary frames) cannot survive that, and a sync started over it stalled aft
 file is in the release v0.17.8 and in 0.18.2 (the owner's tree), so there is no release to fall back to; Signum
 cannot work around it (the chunk boundaries are not visible on a TCP stream). Not carried.
 
+## hfmodem (not carried yet: its station needs a rig and a self-heard output)
+
+hfmodem 0.10.1 (`pip install --pre hfmodem`; Saul St John, W9SSJ) is a station framework whose `kestrel` modem has a
+VARA host port (`VERSION 4.9.0.KestrelOpen`, from its documentation) and whose `shrike` modem has a PACTOR host on a pty that emulates an
+SCS PTC (`host = "ptc"`), so both could be driven by `--vara-modem` and `--scs-modem`. It was **not** brought to a
+sync. The station refuses to start without a rig it can key (`[rig] cat = "none"` needs `transmit = false`; a
+dummy `rigctld -m 1` and `backend = "vox"` satisfy the loader) and runs a preflight that, besides a capture-only check
+(which needs a live, non-silent input and a normal-priority process: under `nice` the capture overflowed), measures
+its own output heard on its own input (the "ADC to DAC" offset). Two stations joined output-to-peer-input by the
+loopback never hear themselves, and the preflight ended with `own exceeded its 40 s admission budget`. A loopback
+that returns each station's own audio and also carries the peer's would be needed; not attempted.
+
 ## An external SCS modem (PACTOR)
 
 **Tested against emulations only, not yet against real SCS hardware.** No PTC or P4dragon was connected to

@@ -82,7 +82,10 @@ Since 3.0.0-pre3 (loopback figures, no radio):
 - **`--kiss-modem`:** any KISS modem or TNC, over TCP or a serial port (modem73, Dire Wolf, Kantronics TNCs), with
   Signum's own reliable link on top. Kantronics hardware itself is untested.
 - **The README** is reorganised: the three packages first, then the modems, then the comms software.
-<!-- PRE4-WROL -->
+- **wrol-xara's encryption, driven by Signum** (in every package, comms included): `--vara-modem ...,crypto=aes|pqc`
+  turns on the modem's own encryption, `require_crypto` refuses any link the modem has not encrypted, and the GUI and
+  API show its state, SAS and keys and can verify or accept a changed key. **Illegal on the amateur bands**; it needs
+  `--modem-encryption-ack NOT-AMATEUR`. See [the modems table](#modems-it-works-with).
 
 ## Status: what is solid and what is not
 
@@ -400,6 +403,10 @@ are the best case: an HF path is slower, often much slower. None has been tried 
 | [Dire Wolf](https://github.com/wb2osz/direwolf) (AX.25 packet, 1200 AFSK) | 1.7 | `--agw` | 499 s (64 kB) | 24 s |
 | [modem73](https://github.com/RFnexus/modem73) (OFDM, KISS) | 2.5.0-8 (git `af5babb`) | `--kiss-modem ...,mtu=510` | 773 s (64.5 kB; 630 s with its `--csma-burst 4`) | 87 s |
 | Dire Wolf 9600 bd, as a KISS TNC on a serial port (a pseudo-terminal) | 1.7 | `--kiss-modem` | 95 s (64.5 kB) | 22 s |
+| [wrol-xara](https://github.com/jfrancis42/wrol-xara) HF, encryption off | 0.1.2 + host-port extension | `--vara-modem` | 253 s | 74 s |
+| wrol-xara HF, AES | same | `--vara-modem ...,crypto=aes` | 432 s (handshake 15-23 s a link) | 86 s |
+| wrol-xara HF, PQC | same | `--vara-modem ...,crypto=pqc` | 442 s (handshake 33-35 s a link) | 98 s |
+| wrol-xara FM narrow, AES | same | `--vara-modem ...,crypto=aes` | 162 s (handshake 11-12 s a link) | 54 s |
 
 - **One option for every VARA-protocol modem.** `--vara-modem` asks the modem who it is (`VERSION`) and applies what
   is known about it (HF or FM, whether it takes bandwidth commands); `modem=hf|fm` overrides. Data2G's FM program
@@ -412,6 +419,16 @@ are the best case: an HF path is slower, often much slower. None has been tried 
   of its own), Dire Wolf's KISS ports and hardware KISS TNCs. **Kantronics** TNCs (KPC-3, KAM) are put into KISS and
   back by Signum (`enter=kantronics`): the byte sequence is tested on a pseudo-terminal, **real Kantronics hardware is
   untested**. Never on an APRS frequency: the frames look like malformed APRS to an iGate.
+- **wrol-xara** is XARA with encryption (AES, or post-quantum PQC) inside the modem, between two wrol-xara
+  stations. Signum recognises it (it answers `WROL`; plain XARA and VARA do not), sets the modem's encryption,
+  holds every link until the modem reports it encrypted, and with `require_crypto` ends any link it has not
+  encrypted before a byte of sync data moves. The SAS and both stations' key fingerprints show in the GUI and the
+  API, where you can also verify a key or accept a changed one (by typing its fingerprint). Private keys never leave
+  the modem. Tested on the loopback: AES and PQC on HF, AES on FM, a changed key refused and then accepted, and
+  plain XARA unaffected. **Encryption is illegal on the amateur bands**: turning it on needs
+  `--modem-encryption-ack NOT-AMATEUR`, in every package. On HF, AES currently makes the first sync about 70 %
+  slower than with encryption off; the handshakes explain under 25 s of that, and the rest is being looked at. The
+  host-port extension Signum needs is on wrol-xara's `host-crypto` branch, not yet published.
 - **Aether** was slow on the loopback because the loopback starves its capture (about 25 ms holes), not because of
   the modem; its FM test was cut to a 16 kB sync for that reason.
 - **Also:** Signum's own P1/P2/P3 and GQTor (in `signum-all`), an external SCS PACTOR modem on a serial port
@@ -584,6 +601,8 @@ matters](docs/md/running.md#why-the-time-matters-and-how-accurate-it-must-be)).
 - **Encryption on the amateur bands is illegal.** It is built in only with
   `--enable-encryption`, off until turned on, and its first use needs the
   `NOT-AMATEUR` acknowledgement.
+- **An external modem's own encryption** (wrol-xara) is a separate switch, in every package, since the modem
+  encrypts and Signum does not: `--modem-encryption-ack NOT-AMATEUR`. It is just as illegal on the amateur bands.
 - The IC-7300 keys on RTS when USB SEND = RTS: any program that opens the
   radio's serial port (gpsd, a second rigctld, a USB re-plug) can key the
   transmitter. Keep other programs off the port

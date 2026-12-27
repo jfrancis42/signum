@@ -306,6 +306,27 @@ allows, not what a radio will give.
 | Data2G 1.0.0 (`086bab1a`) | HF 2300 | 110 s, identical | 21 s, identical | 7805 bps (level 48) |
 | Data2G 1.0.0, FM profile | FM | 614 s, identical | 42 s, identical | 17270 bps (raw); the sync ran in the narrow 16-QAM mode |
 | Aether FM 0.3.0-beta.30 (beta) | FM | 406 s for a smaller set (about 16 kB: the file was 3 kB, not 50), identical | 136 s, identical | 9545 bps (raw); the sync ran at about 10 B/s |
+| wrol-xara (`host-crypto`, XARA 0.1.2 + encryption), encryption off | HF 2300 | 253 s, identical | 74 s, identical | 7050 bps (level 16): XARA's own figures |
+| wrol-xara, `crypto=aes,require_crypto` set by Signum | HF 2300 | 432 s, identical | 86 s, identical | handshake 15-23 s per link |
+| wrol-xara, `crypto=pqc,require_crypto` | HF 2300 | 442 s, identical | 98 s, identical | handshake 33-35 s per link |
+| wrol-xara, `crypto=aes,require_crypto` | FM narrow | 162 s, identical | 54 s, identical | handshake 11-12 s per link |
+
+The wrol-xara runs (2026-12-27, `tests/wrolxara_link.sh`) also checked the following.
+
+- The modem was identified by `WROL`, and Signum set its mode.
+- Every link was encrypted before any sync data moved: `via` showed `modem_crypto`, `encrypted`, the SAS and the
+  other station's key.
+- A wrong fingerprint was refused, and the right one, given through Signum, marked the key verified (the next link
+  showed `verified`).
+- B's modem was restarted with a new key. The first call failed (IK), the second showed the change with both
+  fingerprints, and nothing was synced. Signum accepted the new key only with its own fingerprint; the old one was
+  refused. The sync then ran.
+- Unmodified XARA 0.1.2 on the same day gave 252 s / 74 s. It answered `WRONG` to `WROL`, was sent nothing more of
+  the extension, and showed `crypto: null`: plain modems are driven as before.
+
+On HF, AES makes the first sync about 70% slower than wrol-xara with encryption off (432 s against 253 s). On FM the
+difference is small (162 s against 152 s). Where the time goes is not found yet. Handshakes account for under 25 s of
+it.
 
 How each was started (the command lines are for a loopback; with a radio the sound card and PTT options are the modem's
 own):

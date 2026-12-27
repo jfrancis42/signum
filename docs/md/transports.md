@@ -334,8 +334,17 @@ happens: `ultra_tnc`'s main thread runs at 100 % of a core in the tone-burst ACK
 (`ToneBurstDetector`, `gridPrefixSums`, 93 % of its CPU in `perf`), the receive FIFO overruns ("Consumer can't keep
 up", dropped audio), the TX stall guard drops the transmit queue ("TX audio stalled: 374080 samples queued, none
 played for 1000 ms") and the link retries. The build computer's CPU is a 2.7 GHz Xeon E5-2680 (Sandy Bridge, no
-AVX2) and the modem was the only load on its cores; **whether a faster machine passes is not known** — the project
-documents an open real-time overrun bug (`BUG-GUI-RX-CONSUMER-STALL-OVERRUN`) and calls itself pre-alpha. Start line
+AVX2) and the modem was the only load on its cores.
+
+**Retest on a faster machine (2026-12-27, i7-9700, 3.0 GHz, AVX2, 8 cores; release tag `v0.6.4.5-pre-alpha`, release build, two
+`ultra_tnc` on cores 4-7 joined by the ALSA loopback): it still fails, so the CPU is not the whole cause.** Each modem
+ran at 15-40 % of one core, not 100 %. The host link connected (`CONNECTED TESTA TESTB 2300`, mode OFDM-CHIRP QPSK
+R1/2), but **0 of 20000 bytes written to A's data port reached B in 200 s**. Warnings seen: `searchForSync: CURSOR
+AHEAD OF LIVE ... Impossible state; re-anchoring` (listener, at start), `LOAD-SHED 636624 samples (13.3 s)` (search fell
+behind live, with the CPU not busy), `OFDMChirpWaveform: Unsupported modulation 2, using QPSK`, and in an earlier
+attempt with the first audio wiring (a mis-routed loopback, since fixed) `ChirpSync: Rejecting detection: CFO=-764 Hz`.
+A tone test through the same ALSA wiring showed a clean 1000 Hz tone at the far end. HEAD was not rebuilt.
+The project documents an open real-time overrun bug (`BUG-GUI-RX-CONSUMER-STALL-OVERRUN`) and calls itself pre-alpha. Not carried. Start line
 used (ALSA default device mapped to the loopback pair by an `asound.conf`, the SDL names are not selectable):
 `ultra_tnc --audio-output Default --audio-input Default --callsign N0ABC --port 8300`.
 

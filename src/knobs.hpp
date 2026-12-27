@@ -603,6 +603,7 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_HW_GUESS_OLD", Type::Flag, Cat::Test, "20 ms hardware delay guess", "test: old 5 ms hardware-delay guess"},
 	{"SIGNUM_KEY_DIR", Type::String, Cat::Env, "$XDG_CONFIG_HOME/signum/keys or ~/.config/signum/keys", "key directory (default ~/.config/signum/keys)"},
 	{"SIGNUM_KISS_TRACE", Type::Flag, Cat::Debug, "quiet", "debug: every packet of a --kiss-modem link (and its timeouts) in the transport log"},
+	{"SIGNUM_SCS_TRACE", Type::Flag, Cat::Debug, "quiet", "debug: every host-mode request and answer of an --scs-modem link in the log (empty polls left out)"},
 	{"SIGNUM_PAD_DIR", Type::String, Cat::Env, "~/.config/signum/pads", "one-time pads root (as --pad-dir)"},
 	{"SIGNUM_PEERDBG", Type::Flag, Cat::Debug, "quiet", "debug: received text and SI records logged"},
 	{"SIGNUM_PLAY_TRIM", Type::Flag, Cat::Test, "playback drift trim on", "playback drift trim (0: off; test proves the drift without it)"},

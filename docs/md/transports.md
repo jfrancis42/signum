@@ -13,6 +13,7 @@ several, and **Signum picks which one, never the operator**. The Sync tab shows 
 | `vara-fm`, `vara-hf` | an external **VARA FM** or **VARA HF** modem (its own program, licensed by its author), driven through its TCP ports | the modem's own protocol; Signum only sends it the sync stream |
 | `ardop` | an external **ARDOP** modem, [ardopcf](https://github.com/pflarue/ardop), driven through its TCP ports | the modem's own ARDOP ARQ; Signum only sends it the sync stream |
 | `pactor` | an external **SCS PACTOR modem** (PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb, P4dragon DR-7400/DR-7800) on a serial port, driven in CRC host mode | the modem's own PACTOR ARQ link; Signum only sends it the sync stream |
+| `kiss` | a **KISS modem**: [modem73](#kiss-modems-modem73-dire-wolf-kiss-tncs), Dire Wolf's KISS port, a hardware KISS TNC (Kantronics, ...), over TCP or a serial port | AX.25 UI frames carrying **Signum's own ARQ link** (the modem moves single frames, with no connection and no retries); both ends must be Signum |
 
 The sync protocol is the same on all of them (wire-compatible with `hf-sync`): a sync interrupted on one
 transport resumes on any other.
@@ -23,7 +24,7 @@ The address book (below) lists the ways each station can be reached. When a sync
 
 - **score = throughput × reliability.** Throughput is the last measured rate with that station over that
   transport (bytes moved / seconds linked); before anything is measured, a prior: TCP 200 kB/s, AX.25 9600
-  700 B/s, 1200 90 B/s, VARA FM 800 B/s, VARA HF 300 B/s, ARDOP 15-130 B/s by bandwidth (the last three are guesses: see [VARA](#vara-protocol-modems), [ARDOP](#ardop-ardopcf)), the radio link 150 B/s. Reliability is (calls that connected + 1) / (calls + 2)
+  700 B/s, 1200 90 B/s, VARA FM 800 B/s, VARA HF 300 B/s, ARDOP 15-130 B/s by bandwidth (the last three are guesses: see [VARA](#vara-protocol-modems), [ARDOP](#ardop-ardopcf)), a KISS modem its `rate=` (150 B/s unless given), the radio link 150 B/s. Reliability is (calls that connected + 1) / (calls + 2)
   × (syncs that ended normally + 1) / (syncs + 2), so a transport that keeps failing sinks below a slower one that
   works, and one failure does not bury a fast one.
 - The radio link is always a candidate. If the address book does not list it for the station, it is tried
@@ -56,6 +57,8 @@ N0XYZ      ardop                                 # through an ardopcf modem; it 
 W1ABC      ardop      W1ABC-1@127.0.0.1:8610     # ARDOP: the call to connect to, and which `--ardop-modem`
 N0XYZ      pactor                                # through an SCS PACTOR modem; it connects to N0XYZ
 W1ABC      pactor     W1ABC-2@/dev/ttyUSB1       # the call to connect to, and which `--scs-modem` (its serial port)
+N0XYZ      kiss                                  # through a KISS modem; the link is addressed to N0XYZ (AX.25)
+W1ABC      kiss       W1ABC-5@/dev/ttyUSB2       # the far station's AX.25 call, and which `--kiss-modem` (HOST:PORT or serial port)
 ```
 
 The call is the station's call sign (an SSID-less base call matches the station). An `ax25` address is the
@@ -580,6 +583,137 @@ All without a radio and without real SCS hardware (`tests/scs_transport_test.py`
 Not yet: a real PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb or P4dragon; any of them over a radio; PACTOR-4; a real RS-232
 port or USB serial adapter (the tests used ptys, which have no modem lines, speed or flow control); Windows.
 
+## KISS modems (modem73, Dire Wolf, KISS TNCs)
+
+```
+signum --kiss-modem 127.0.0.1:8001,mtu=510                         # modem73 on this machine (its default KISS port; 512-byte OFDM frames)
+signum --kiss-modem 127.0.0.1:8001,call=N0XYZ-5                    # Dire Wolf's KISS-over-TCP port (KISSPORT 8001)
+signum --kiss-modem /dev/ttyUSB0,9600,enter=kantronics,txdelay=30  # a Kantronics KPC-3+ in terminal mode: into KISS, and back out at the end
+signum --kiss-modem /dev/pts/7                                     # Dire Wolf's KISS pseudo-terminal (direwolf -p), or a TNC already in KISS
+```
+
+`--kiss-modem [HOST:]PORT[,KEY=VALUE...]` (KISS over TCP) or `--kiss-modem SERIAL[,SPEED][,FRAME][,FLOW][,dtr=on|off][,rts=on|off][,KEY=VALUE...]`
+(a serial port: a device path, `COMn`, `\\.\COMn`, or `serial:NAME`; the serial words are those of
+[`--scs-modem`](#an-external-scs-modem-pactor), here with a default of **9600**, 8N1, no flow control). Repeatable (one
+adapter per modem); address-book kind `kiss`.
+
+| Key | Meaning | Default |
+|---|---|---|
+| `call=` | this end's AX.25 call (1-6 letters and digits, SSID 0-15): what the far end addresses, and the source of every frame sent | the station's call |
+| `mtu=` | the largest KISS frame payload (the whole AX.25 frame) to send, 64-8192. **modem73: its `payload_size` minus 2** (510 in its default OFDM modes, 170 in the short RDM modes); modem73 cuts a longer frame short, which the link would never get through. The two ends use the smaller of the two | 256 |
+| `window=` | frames in flight before an acknowledgement, 1-32 | 8 |
+| `rate=` | bytes/s assumed before anything is measured (the first timeouts, and the transport's prior for the Hub) | 150 |
+| `kport=` | the TNC's KISS port (the high nibble of the type byte), 0-15 | 0 |
+| `txdelay=`, `persist=`, `slottime=`, `txtail=` | KISS parameters sent once when the modem is reached, 0-255 in KISS units (10 ms; persist = p × 256 - 1). Not sent unless given (modem73 ignores them: its own settings rule) | not sent |
+| `enter=` | serial only: `kantronics` sends `INTFACE KISS` and `RESET` to a TNC in its terminal mode (`kantronics-old`: `KISS ON` and `RESET`, for older firmware), waits 4 s for the reset, then speaks KISS. **When Signum ends it sends `C0 FF C0`**, which takes a Kantronics back to its terminal mode, but only if Signum put it into KISS: a TNC that was in KISS before is left in KISS | `none` |
+
+**Why Signum's own link.** modem73 (by RFnexus; OFDM modes built on Ahmet Inan's aicodix modem, plus its own ROBUST
+and MFSK modes) has **no connected or ARQ mode**: its KISS port (8001) moves single data frames, unconnected, with no
+retries, and its control port (8073, JSON) only reports and configures. Its `fragmentation` option splits a long frame
+but resends nothing, and its changelog names an "integrated ARQ system" as future work. Dire Wolf's KISS port and
+KISS TNCs are the same: frames, no link. So Signum runs a small selective-repeat ARQ of its own inside the frames
+(`src/transport/kiss_arq.hpp`), and **the far station must be Signum**: an AX.25 connected-mode program (a BBS, a
+packet terminal) does not understand it. For AX.25 connected mode through Dire Wolf use [`--agw`](#ax25-packet-through-dire-wolf).
+Nothing of modem73, Dire Wolf or any other code base is copied: they are driven through KISS only.
+
+**Real Kantronics hardware is untested.** No KPC-3, KPC-3+ or KAM was reachable. The `enter=` sequence, the KISS
+parameters and the closing `C0 FF C0` were checked byte for byte on a pseudo-terminal, and the serial path carried real
+syncs through Dire Wolf's KISS pseudo-terminal (below), but no real TNC, serial line or radio was involved.
+
+### The frame format (version 1)
+
+Each packet is one KISS data frame (`C0`, the type byte `port << 4`, the frame with `C0` and `DB` escaped, `C0`) holding
+one **AX.25 UI frame**: destination and source address (6 shifted characters and an SSID each, the C bit set in the
+destination), control `03`, PID `F0`, then the info field below. AX.25 so that Dire Wolf and KISS TNCs take it as any
+other packet, and so that the source call identifies the station on the air. The info field is 8-bit clean and big-endian:
+
+| Bytes | Field |
+|---|---|
+| 0-1 | `S` `K`: the magic (anything else is not this protocol and is ignored) |
+| 2 | version: 1 (a CONN of another version is answered REJECT 3) |
+| 3 | type: 1 CONN, 2 ACCEPT, 3 DATA, 4 ACK, 5 DISC, 6 DISC_ACK, 7 REJECT |
+| 4 | flags: bit 0 POLL (answer at once) |
+| 5-6 | session id, chosen at random by the caller (a frame of another session is never taken for this one) |
+| CONN, ACCEPT: 7; 8-9 | window (frames, 1-32); mtu (the largest KISS frame payload this end takes) |
+| DATA: 7-8; 9-10; 11-14; 15- | seq; ack; sack bitmap; the bytes |
+| ACK: 7-8; 9-12 | ack; sack bitmap |
+| DISC, DISC_ACK, REJECT: 7 | reason (REJECT: 1 busy, 2 not listening, 3 another version; DISC: 0 orderly, 1 aborted, 2 no such link) |
+
+`ack` is the next sequence number expected (everything before it has arrived); bit *i* of the bitmap says `ack + 1 + i`
+has arrived too. Sequence numbers are 16 bits and wrap. A DATA frame costs 31 bytes of header (16 AX.25, 15 Signum).
+
+### How the link behaves
+
+- **The call**: the caller sends CONN (POLL), again on its timeout (each time half as long again, 8 tries, 180 s in all).
+  The called station answers ACCEPT with the smaller window and mtu of the two ends and is up; the caller is up on the
+  ACCEPT (or on the first DATA of the session). A station not listening for sync calls answers REJECT 2, one with a link
+  up REJECT 1, so the call fails at once and the Hub tries the next transport. One link at a time per modem.
+- **Data**: up to `window` frames in flight, POLL on the frame that fills the window, and then no new frame until the
+  far end acknowledges something of that burst. An older answer, delayed in the modem queues, does not count; a window
+  refilled frame by frame would make the far end answer every frame or two, and on a half-duplex channel it misses the
+  next frame while it transmits. The receiver answers a POLL at once and otherwise acknowledges when the frames stop
+  coming (1.5 × the longest recent gap between them: modem73 sends two frames, then listens), one ACK for the whole
+  burst; a DATA frame going the other way carries the acknowledgement as well. Its own new frames wait while the far
+  end is in the middle of a burst, and go when the burst ends, with the acknowledgement. A frame the bitmap shows
+  missing behind a later one that arrived is sent again at once (selective repeat), and so is the POLL frame when the
+  rest of its burst is acknowledged without it. When nothing comes back in time, the oldest unacknowledged frame is
+  sent again with POLL, the timeout doubled (once), and after 8 such timeouts in a row the link is given up.
+- **The timeout** is fitted to the link: a latency plus the bytes that may still wait in the modem over a rate, by least
+  squares over the recent round trips (POLL frames sent once, no timeout since), plus four times the fit's error, 2-90 s.
+  Before anything is measured: 6 s and `rate=`, or what the last link through the same modem measured. On half-duplex
+  HF a timeout too short costs air time, so it errs long. Of a frame sent twice, which copy arrived is not known, so
+  it is taken for the first (the frames sent in between are not resent on its account).
+- Writes close together (0.5 s) go in one frame; frames are filled up to `mtu`.
+- **An idle link** is probed (an ACK with POLL) after 60 s with nothing heard, and given up after 8 unanswered probes.
+- **The end**: DISC once everything given has been acknowledged, answered by DISC_ACK (4 tries). A frame for a session
+  this end does not have is answered DISC (reason 2), so a far end that restarted is noticed at once; stopping a sync
+  sends DISC (reason 1). If the KISS port or the serial port goes away, the link ends with a reason and Signum tries
+  the modem again every 5 s.
+- The transport's status (Sync tab, `transport_state`) shows the frames in and out, the last station heard, and on a
+  link the fitted rate and latency, frames sent, sent again and timeouts.
+
+### What was tested with KISS modems
+
+No radio and no air: two Signum stations, each with its own modem, the modems joined by an ALSA loopback
+(`tests/kisslink.py`: keys exchanged, then a first sync of 64.5 kB of files, 60.5 kB A to B of which 50 kB random, 4 kB
+B to A; a delta, one line edited and a 2 kB file new; a 50 kB file cut off part way and resumed). Trees compared file
+by file after each sync.
+
+| Modem | Settings | First sync | Delta | Resumed (50 kB, cut at ~18 kB) | Trees |
+|---|---|---|---|---|---|
+| modem73 v2.5.0-8-gaf5babb (KISS over TCP) | `--frame-auto`, OFDM QPSK 1/2 normal frames (512 B), CSMA defaults; `mtu=510` | 773 s (83 B/s) | 87 s | 361 s | identical |
+| the same | modem73 `--csma-burst 4` | 630 s (102 B/s) | 79 s | not run | identical |
+| Dire Wolf 1.7, 9600 bd G3RUH, KISS pseudo-terminal (`-p`: the serial path) | defaults (`mtu` 256) | 95 s (679 B/s) | 22 s | 45 s | identical |
+
+With modem73 the time is mostly modem73's own: each 512-byte frame is 2.6 s on the air, and by default it sends two
+frames per turn and then listens for some 6-7 s (`--csma-burst 4` halves those pauses). No frame was lost on the
+loopback; of 129 frames 6 were sent twice and there were no timeouts.
+
+`tests/kiss_arq_test.cpp` (268 checks) runs the link over a simulated half-duplex channel (600 B/s, 0.4 s per frame
+of turn-round) with losses, copies and reordering, and always ends with both streams identical:
+
+| Channel | Rate |
+|---|---|
+| clean (window 8, 256 B frames) | 242 B/s |
+| clean, window 16, 510 B frames | 308 B/s |
+| 10 % of frames lost | 143 B/s |
+| 30 % of frames lost | 24 B/s |
+| 10 % duplicated | 242 B/s |
+| 20 % reordered (up to 4 s late) | 205 B/s |
+| all three, window 4 | 128 B/s |
+| window 1 (stop and wait) | 117 B/s |
+
+It also checks: an unanswered call ends (254 s), a far end gone in the middle of a transfer (down after 8 timeouts)
+or while idle (after 8 probes), refusals (not listening, busy, a bad call), a lost ACCEPT, the KISS port lost and
+reconnected, and, on a pseudo-terminal, the `enter=kantronics` / `kantronics-old` byte sequence, the KISS parameter
+frames and the closing `C0 FF C0` (sent only when Signum entered KISS).
+
+**Limits.** Both ends must be Signum. Chat is not carried (chat runs over the radio link only; sync carries messages,
+mail and bundles). One link at a time per modem. A KISS modem gives no channel-busy or queue information over KISS, so
+the timeout is learned per link (and carried to the next link through the same modem). Dire Wolf tries to decode
+every UI frame as APRS and logs that this one is not: harmless, but **do not use an APRS frequency** (an iGate could
+pass the frames on). Real Kantronics hardware, Windows serial ports and any real radio channel are untested.
+
 ## Training: simulated transports
 
 A [training node](training.md) links only over TCP, and its address book gives each link a simulated kind,
@@ -688,5 +822,5 @@ the hub's statistics. An internet link carries only bulk bundles, and only where
 
 ## Not yet
 
-Chat over transports other than the radio link (an SCS modem included: its links carry sync, and with it messages, mail and bundles); KISS with Signum's own AX.25; VARA's own KISS-style broadcast mode; the bundle layer above
+Chat over transports other than the radio link (an SCS modem and a KISS modem included: their links carry sync, and with it messages, mail and bundles); VARA's own KISS-style broadcast mode; the bundle layer above
 all of them ([the mesh plan](sync.md)).

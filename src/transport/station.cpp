@@ -107,6 +107,14 @@ bool Station::arg(int &i, int argc, char **argv)
 		o_.scs_modem.push_back(v);
 		return true;
 	}
+	if (a == "--kiss-modem") {   // a KISS modem (modem73, Dire Wolf's KISS port, a KISS TNC) with Signum's own link on top
+		value(i, argc, argv, v);
+		KissModemAdapter t;
+		const std::string e = KissModemAdapter::parse(v, t);
+		if (!e.empty()) { std::fprintf(stderr, "%s\n", e.c_str()); std::exit(2); }
+		o_.kiss_modem.push_back(v);
+		return true;
+	}
 	if (a == "--address-book") { value(i, argc, argv, o_.book); return true; }
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)) || defined(SIGNUM_NO_MODEM)
 	if (a == "--key-dir") { value(i, argc, argv, o_.key_dir); return true; }   // (an encryption build: the core's option)
@@ -119,7 +127,7 @@ void Station::usage(FILE *f)
 	std::fprintf(f,
 	             "Transports for sync besides Signum's radio link (docs/md/transports.md; the station picks one, never the user):\n"
 	             "  --address-book FILE     which transports reach which station (default $XDG_CONFIG_HOME/signum/address-book):\n"
-	             "                          lines CALL internet HOST:PORT | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n                          | CALL vara-fm|vara-hf [CALL][@HOST:PORT] | CALL ardop [CALL][@HOST:PORT] | CALL pactor [CALL][@PORT]\n"
+	             "                          lines CALL internet HOST:PORT | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n                          | CALL vara-fm|vara-hf [CALL][@HOST:PORT] | CALL ardop [CALL][@HOST:PORT] | CALL pactor [CALL][@PORT]\n                          | CALL kiss [CALL-SSID][@HOST:PORT|@SERIAL]\n"
 	             "  --tcp-listen MODE:[ADDR:]PORT  accept TCP links: MODE internet (encrypted) or rf-ip (an amateur IP mesh:\n"
 	             "                          verify, data in clear); repeatable. Calling out needs no listener\n"
 	             "  --tcp-trust stored|verified  a TCP link needs the far station's key stored here (default), or stored and verified\n"
@@ -147,6 +155,10 @@ void Station::usage(FILE *f)
 	             "                          drive an external SCS PACTOR modem (PTC-II/IIex/IIusb/IIIusb, P4dragon) on a serial port,\n"
 	             "                          e.g. /dev/ttyUSB0,115200,8N1,rtscts or COM3,57600 (default 115200,8N1,none; channel 31);\n"
 	             "                          repeatable; address-book kind pactor. NOT --pty, which is Signum's own emulated modem\n"
+	             "  --kiss-modem [HOST:]PORT|SERIAL[,SPEED][,FRAME][,FLOW][,call=CALL-SSID][,mtu=N][,window=N][,rate=N][,kport=N]\n"
+	             "              [,txdelay=N][,persist=N][,slottime=N][,txtail=N][,enter=none|kantronics|kantronics-old]\n"
+	             "                          a KISS modem (modem73, Dire Wolf's KISS port, a KISS TNC) over TCP or a serial port, with\n"
+	             "                          Signum's own ARQ link on top (the far end must be Signum); repeatable; address-book kind kiss\n"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)) || defined(SIGNUM_NO_MODEM)
 	             "  --key-dir DIR           the station key and known stations (default ~/.config/signum/keys)\n"
 #endif
@@ -243,11 +255,12 @@ std::string Station::start(Core &core, const std::string &state_dir)
 		// training (docs/md/training.md): no radio link, no AX.25 or VARA modem (they key radios); the TCP adapter is
 		// wrapped so that its links can be presented as simulated HF, VHF packet or VARA FM
 		hub.have_core = false;
-		if (!o_.agw.empty() || !o_.vara_modem.empty() || !o_.ardop_modem.empty() || !o_.scs_modem.empty()) say("TRAINING: --agw, --vara-modem, --ardop-modem and --scs-modem are ignored (they drive radios); links are TCP, presented as simulated transports");
+		if (!o_.agw.empty() || !o_.vara_modem.empty() || !o_.ardop_modem.empty() || !o_.scs_modem.empty() || !o_.kiss_modem.empty()) say("TRAINING: --agw, --vara-modem, --ardop-modem, --scs-modem and --kiss-modem are ignored (they drive radios); links are TCP, presented as simulated transports");
 		o_.agw.clear();
 		o_.vara_modem.clear();
 		o_.ardop_modem.clear();
 		o_.scs_modem.clear();
+		o_.kiss_modem.clear();
 		auto sim = std::make_unique<SimAdapter>(std::move(tcp), &hub.book);
 		sim->log = [this](const std::string &l) { say(l); };
 		sim_ = sim.get();
@@ -281,6 +294,14 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	for (const std::string &s : o_.scs_modem) {
 		auto a = std::make_unique<ScsModemAdapter>();
 		ScsModemAdapter::parse(s, *a);
+		a->mycall = [this]() { return core_->mycall(); };
+		a->log = [this](const std::string &l) { say(l); };
+		a->book = &hub.book;
+		hub.adapters.push_back(std::move(a));
+	}
+	for (const std::string &s : o_.kiss_modem) {
+		auto a = std::make_unique<KissModemAdapter>();
+		KissModemAdapter::parse(s, *a);
 		a->mycall = [this]() { return core_->mycall(); };
 		a->log = [this](const std::string &l) { say(l); };
 		a->book = &hub.book;

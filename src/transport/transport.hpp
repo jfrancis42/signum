@@ -10,6 +10,7 @@
 //   vara-fm, vara-hf  an external VARA FM / VARA HF modem driven through its TCP ports (vara_modem.hpp)
 //   ardop   an external ARDOP modem (ardopcf) driven through its TCP ports (ardop_modem.hpp)
 //   pactor  an external SCS PACTOR modem (PTC-II ... P4dragon) driven through a serial port (scs_modem.hpp)
+//   kiss    a KISS modem (modem73, Dire Wolf's KISS port, a KISS TNC) with Signum's own ARQ link on top (kiss_modem.hpp)
 //
 // The user never picks a transport (owner's rule, 2026-12-20): the Hub picks one from the address book (which
 // transports a peer is reachable by, and where) and from what each has measured on earlier links (rate, failed
@@ -48,7 +49,7 @@ std::string num(double v, int prec = 1);
 
 // What a link is, for the API and the GUI ("via"): never used to make security decisions above this layer.
 struct Info {
-	std::string transport;               // "signum", "internet", "rf-ip", "ax25", "vara-fm", "vara-hf", "pactor"
+	std::string transport;               // "signum", "internet", "rf-ip", "ax25", "vara-fm", "vara-hf", "pactor", "kiss"
 	std::string detail;                  // "P3", "1200 baud", "host:port"
 	std::string channel;                 // where: host:port, CALL-SSID via host:port
 	bool rf = true;                      // amateur RF (internet: false)
@@ -151,6 +152,7 @@ private:
 //   N0AAA vara-hf [N0AAA][@host:port]   (the call the VARA modem connects to; default: the station's own call)
 //   N0AAA ardop [N0AAA][@host:port]      (the call the ARDOP modem connects to; default: the station's own call)
 //   N0AAA pactor [N0AAA][@PORT]          (the call an external SCS modem connects to; @PORT: which --scs-modem)
+//   N0AAA kiss [N0AAA-7][@WHICH]         (the far station's AX.25 call; @HOST:PORT or @SERIAL: which --kiss-modem)
 // A peer not in it is reached by Signum's radio link, as before.
 struct Address {
 	std::string call, kind, addr;
@@ -167,7 +169,7 @@ public:
 	std::string station_for(const std::string &kind, const std::string &far_call) const;
 	std::string json() const;
 	// (the simulated transports, sim-hf, sim-vhf and sim-vara-fm, only in training mode: docs/md/training.md)
-	static bool valid_kind(const std::string &k) { return k == "internet" || k == "rf-ip" || k == "ax25" || k == "vara-fm" || k == "vara-hf" || k == "ardop" || k == "pactor" || k == "signum" || (training::on() && training::sim_kind(k)); }
+	static bool valid_kind(const std::string &k) { return k == "internet" || k == "rf-ip" || k == "ax25" || k == "vara-fm" || k == "vara-hf" || k == "ardop" || k == "pactor" || k == "kiss" || k == "signum" || (training::on() && training::sim_kind(k)); }
 };
 
 // What each (peer, transport) has done: kept across runs, the cost the Hub ranks by.

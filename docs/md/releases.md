@@ -3,6 +3,26 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased (3.0.0-pre4)
+
+Added:
+- **External modems as transports for the comms software**, each tested over an ALSA audio loopback (no radio):
+  XARA 0.1.2 HF and FM, Mercury 1.9.29, Data2G 1.0.0 HF and FM, Aether HF and FM 0.3.0-beta.30, Ion HF
+  0.1.0-beta.1, VardeFM 0.3.3 (all through `--vara-modem`), ardopcf 1.0.4.1.3 (`--ardop-modem`), modem73 2.5.0 and
+  Dire Wolf 1.7 as a KISS TNC (`--kiss-modem`). Numbers and set-up: [Transports](transports.md).
+- `--vara-modem` identifies the modem by its `VERSION` reply (`modem=auto`, the new default) and applies its quirks
+  from a table; the status gains `known_as`. FreeDATA is recognised and never called.
+- `--ardop-modem [HOST:]PORT[,bw=][,call=][,window=]`: Signum as a client of ardopcf (address-book kind `ardop`).
+- `--kiss-modem [HOST:]PORT|SERIAL[,...]`: any KISS modem or TNC, with Signum's own selective-repeat link (protocol SK
+  version 1, AX.25 UI frames; both ends Signum); `enter=kantronics|kantronics-old` puts a Kantronics TNC into KISS and
+  back (untested with real hardware). Address-book kind `kiss`.
+
+Changed:
+- README reorganised: the three packages, then the modems, then the comms software and the modems it works with.
+
+Fixed:
+- `SIGNUM_SCS_TRACE` registered in the knob list.
+
 ## 3.0.0-pre3 (pre-release, 2026-12-25)
 
 ### Added

@@ -72,7 +72,8 @@ std::vector<ModemPanel> Station::panels(double now)
 		if (!up) { m = Meter(); out.push_back(std::move(p)); continue; }
 		if (m.l != l.get()) { m = Meter(); m.l = l.get(); }
 		const Link::View lv = l->view();
-		const int64_t rx = l->rx_bytes(), sent = std::max<int64_t>(0, l->tx_bytes() - int64_t(lv.tx_pending));
+		// (sent never goes back: new data counted before the transport's pending count catches up must not lower it)
+		const int64_t rx = l->rx_bytes(), sent = std::max<int64_t>(std::max<int64_t>(0, m.out), l->tx_bytes() - int64_t(lv.tx_pending));
 		if (m.rx >= 0 && rx > m.rx) m.t_in = now;
 		if (m.out >= 0 && sent > m.out) m.t_out = now;
 		m.rx = rx;

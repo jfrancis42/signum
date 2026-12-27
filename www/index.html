@@ -2136,7 +2136,7 @@ function xpChoose() {
   return xpRadio()[0] || "none";
 }
 function xpSelector() {
-  const sel = D("psel"), opts = (build.modem ? [["own", "Signum modem"]] : []).concat(XP.order.map(id => [id, XP.lay[id].L.title + (XP.lay[id].L.where ? " · " + XP.lay[id].L.where : "")]));
+  const sel = D("psel"), opts = (build.modem ? [["own", "Signum modem"]] : []).concat(XP.order.map(id => { const L = XP.lay[id].L, t = L.title.length > 34 ? L.title.slice(0, 33) + "…" : L.title; return [id, t + (L.where ? " · " + L.where : "")]; }));
   const sig = JSON.stringify(opts);
   if (sel.dataset.sig !== sig) {
     sel.dataset.sig = sig;

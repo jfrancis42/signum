@@ -266,7 +266,7 @@ void VaraModemAdapter::panel(ModemPanel &p, double now) const
 	if (t.find(" | ") != std::string::npos) t = t.substr(t.rfind(" | ") + 3);
 	if (upper(t).compare(0, 8, "VERSION ") == 0) t = t.substr(8);
 	const bool wrol = quirk_ && (quirk_->flags & VQ_WROL) && mc_.ext;
-	if (wrol && !mc_.software.empty()) t = mc_.software + " (" + t + ")";
+	if (wrol && !mc_.software.empty()) t = mc_.software;   // (its VERSION answer is in the Modem lamp's tooltip)
 	p.title = !t.empty() ? t : std::string(hf ? "VARA HF" : "VARA FM") + " protocol modem";
 	const std::string from = "From the modem's command port (" + where() + ").";
 	p.group("modem", "Modem");
@@ -303,7 +303,8 @@ void VaraModemAdapter::panel(ModemPanel &p, double now) const
 	// ---- state
 	p.set("mdm", !up_ ? "red" : ident_done_ ? "green" : "yellow");
 	p.now["mdm"] = !up_ ? (err_.empty() ? "not connected yet" : err_) : !ident_done_ ? "waiting for VERSION" :
-	               std::string(quirk_ ? std::string("known as ") + quirk_->id : "not in the table of known modems") + ", " + (hf ? "HF" : "FM");
+	               std::string(quirk_ ? std::string("known as ") + quirk_->id : "not in the table of known modems") + ", " + (hf ? "HF" : "FM") +
+	               (identity_.empty() ? "" : "; it said " + identity_);
 	if (up_ && t_alive_ > 0 && now - t_alive_ < 180) p.set("alive", "green");
 	if (t_alive_ > 0) p.now["alive"] = "last IAMALIVE " + num(now - t_alive_, 0) + " s ago";
 	if (up_ && pi_.registered) p.set("reg", "green");
@@ -311,7 +312,13 @@ void VaraModemAdapter::panel(ModemPanel &p, double now) const
 	if (up_ && pi_.seen_busy) p.set("busy", busy_ ? "red" : "green");
 	if (up_ && pi_.t_pending > 0 && now - pi_.t_pending < 10) p.set("pend", "yellow");
 	if (up_ && ptt_) p.set("tx", "red");
-	common_link(p, link_, "STBY " + std::string(quirk_ ? quirk_->id : hf ? "vara-hf" : "vara-fm"), wire_call());
+	// the standby line: the modem's short name, its band when that fits in the display's 16 characters
+	std::string nm = quirk_ ? quirk_->id : "vara";
+	for (const char *sfx : {"-hf", "-fm"})
+		if (nm.size() > 3 && nm.compare(nm.size() - 3, 3, sfx) == 0) nm.resize(nm.size() - 3);
+	std::string word = "STBY " + nm;
+	if (word.size() + 3 <= 16) word += hf ? " HF" : " FM";
+	common_link(p, link_, word, wire_call());
 	if (!up_) p.line2 = "NO MODEM";
 	if (wrol && link_) {
 		const std::string &s = mc_.state;
@@ -399,7 +406,7 @@ void KissModemAdapter::panel(ModemPanel &p, double now) const
 {
 	p.modem = "kiss";
 	p.where = where();
-	p.title = std::string("KISS modem ") + (serial ? "on " : "at ") + where();
+	p.title = serial ? "KISS modem (serial)" : "KISS modem (TCP)";
 	p.note = "KISS reports nothing back: no TX, S/N or busy channel; the link is Signum's own ARQ";
 	p.group("modem", "Modem");
 	p.add_lamp("modem", "mdm", {{'g', "Modem"}, {'r', "Lost"}, {'y', "Opening"}},
@@ -504,7 +511,7 @@ void AgwAdapter::panel(ModemPanel &p, double now) const
 {
 	p.modem = "ax25";
 	p.where = where();
-	p.title = "Dire Wolf" + (identity_.compare(0, 4, "AGW ") == 0 ? " " + identity_.substr(4) : std::string()) + ", AX.25 " + std::to_string(modem) + " Bd";
+	p.title = "Dire Wolf (AGW), AX.25";   // (its AGW version answer is AGWPE's, not its own: in the Modem lamp's tooltip)
 	p.note = "Dire Wolf reports no TX, S/N or audio level over AGW";
 	const std::string mon = "From Dire Wolf's monitoring of the channel (the frames it decodes).";
 	p.group("modem", "Modem");
@@ -529,7 +536,7 @@ void AgwAdapter::panel(ModemPanel &p, double now) const
 	p.queue_tip = "Characters not yet acknowledged: waiting in Signum plus those Dire Wolf holds unacknowledged.";
 	const bool up = fd_ >= 0 && !connecting_;
 	p.set("mdm", up ? "green" : "red");
-	p.now["mdm"] = up ? (identity_.empty() ? "connected" : identity_) : err_.empty() ? "not connected yet" : err_;
+	p.now["mdm"] = up ? (identity_.empty() ? std::string("connected") : "connected; its AGW version answer: " + identity_.substr(identity_.compare(0, 4, "AGW ") == 0 ? 4 : 0) + " (the AGWPE version it emulates)") : err_.empty() ? "not connected yet" : err_;
 	if (up && registered_) p.set("listen", "green");
 	if (up && mon_.t_heard > 0 && now - mon_.t_heard < 0.5) p.set("heard", "green");
 	const std::shared_ptr<Link> l = panel_link();

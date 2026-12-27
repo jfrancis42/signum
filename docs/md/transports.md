@@ -268,6 +268,100 @@ firewall it, or run it only on a trusted machine. Building ardopcf with GCC 14 (
 CM108 PTT only. 500 Hz links moved about a third of the 2000 Hz rate (about 40 B/s). An ardopcf with `-p`/`-c` (PTT, CAT) keys a real radio:
 Signum never sends it anything about the radio.
 
+## Ion HF (VARA HF's protocol on the host port)
+
+Ion HF is an open-source HF modem (Rust, `jesseforkum/ion-hf`) that offers a VARA-style host interface on `127.0.0.1`
+(command port 8300, data port 8301) and answers `VERSION` with `VERSION IonHF 0.1.0-beta.1`. It needs no setting in
+Signum beyond the VARA HF adapter described above; no change to `--vara-modem` was needed:
+
+```
+ionhf --headless TCPIP 127.0.0.1 8300                         # the modem, no window (call, sound card and PTT from ionhf.toml)
+signum --vara-modem 127.0.0.1:8300,modem=hf,bw=2300          # and in the address book:  N0XYZ  vara-hf
+```
+
+`ionhf.toml` for a sound card with no radio control: `call = "N0ABC"`, `answer = true`, `host_enabled = true`,
+`host_port = 8300`, `[radio] backend = "none"`, `ptt = "vox"` (Ion keys nothing itself; use `cat`/`rts`/`dtr` with a
+real radio), `audio_in` and `audio_out` (the sound card's names as `ionhf` lists them in Setup). **The input and the
+output must be two different device names.** Ion opens the input first and then asks its audio library (cpal 0.15)
+for the output devices, which probes both directions of every name; a single duplex name (a `plug` PCM on one
+loopback subdevice) is then found busy and the output is reported "not found". Two names that reach the two
+directions separately work.
+
+**Tested** (2026-12-27): Ion HF 0.1.0-beta.1 (the owner's tree; built with Rust 1.101, the crate needs 1.95), two
+instances on one computer joined by the ALSA loopback driver (A plays on loopback 0/sub 2 and hears 0/sub 3; B plays
+on 1/sub 3 and hears 1/sub 2), each driven by a Signum with `--vara-modem 127.0.0.1:PORT,modem=hf,bw=2300`, CW ID off
+at the modems. The sync was a 50 kB random file and 11 kB of text (62.4 kB):
+
+| Ion HF | First sync | Delta sync (200 bytes changed in the big file, one new 880-byte file each way) | Speed reached |
+|---|---|---|---|
+| 0.1.0-beta.1, 2300 Hz | 113, 117, 124 s in three runs (the same files), identical at both ends; 485 B/s measured by the transport | 51 s, identical | level 16 (the top of Ion's ladder) most of the time |
+
+Signum set the modem up (`MYCALL`, `BW2300`, `LISTEN ON`), called, and the sync ran over the data port unchanged;
+the `BUFFER` counts and `PTT`/`BUSY` lines needed nothing special. Ion keeps a quiet link alive with an
+idle check-in every 10 s on the air; the orderly `DISCONNECT` after the sync still ends the link within seconds.
+Not tried: a real radio, 500 Hz (`BW500`), Ion's broadcast groups and nets (not part of a link).
+
+## VardeFM (VARA FM's protocol)
+
+VardeFM (Rust, `notepid/vardeFM`) is an open-source data modem for FM radios that speaks VARA FM's host protocol
+on 127.0.0.1:8300/8301 (`VERSION VardeFM 0.3.3`). It is a **VARA FM** adapter for Signum (`modem=fm`, no `bw=`);
+no change to `--vara-modem` was needed. Both stations must run VardeFM, in the same `--mode` (it does not talk to the
+original VARA FM on the air).
+
+```
+vardefm modem --audio-in "USB" --audio-out "USB" --ptt cm108     # narrow mode (a radio's mic/speaker): about 420-2670 Hz
+signum --vara-modem 127.0.0.1:8300,modem=fm                      # address book:  N0XYZ  vara-fm
+```
+
+**Tested** (2026-12-27): VardeFM 0.3.3 (the owner's tree, built with Rust 1.101), narrow mode, two instances on the
+loopback as for Ion (`--audio-in h2ai --audio-out h2ao --ptt none` and the other pair, `--port 18320` / `18330`), a
+Signum on each with `modem=fm`. Same files as above (62.4 kB):
+
+| VardeFM | First sync | Delta sync | Speed reached |
+|---|---|---|---|
+| 0.3.3, narrow | 85 s, identical at both ends; 664 B/s measured by the transport | 12 s, identical | 64QAM 5/6 (the top level) |
+
+Not tried: wide mode (needs a 9600 data port), digipeaters (`--digi`), a real radio.
+
+## ProjectUltra (not working in the loopback test)
+
+ProjectUltra (C++, `secup/ProjectUltra`, `ultra_tnc` on TCP 8300/8301, `VERSION 0.6.4.5`) speaks VARA's commands
+and **connects and moves a few bytes** with Signum's adapter and with a plain host client (a 65-byte message
+arrived intact), but **no sync completed**, and bulk data (6 and 20 kB written straight to the data port, no Signum
+involved) was not delivered in 80 s and 300 s. Tried: the owner's tree (0.6.4.5, `-O3`), the release tag
+`v0.6.4.5-pre-alpha` (`7c80eba9`), and the tree rebuilt with `-march=native`; the same result each time. What
+happens: `ultra_tnc`'s main thread runs at 100 % of a core in the tone-burst ACK detector
+(`ToneBurstDetector`, `gridPrefixSums`, 93 % of its CPU in `perf`), the receive FIFO overruns ("Consumer can't keep
+up", dropped audio), the TX stall guard drops the transmit queue ("TX audio stalled: 374080 samples queued, none
+played for 1000 ms") and the link retries. The build computer's CPU is a 2.7 GHz Xeon E5-2680 (Sandy Bridge, no
+AVX2) and the modem was the only load on its cores; **whether a faster machine passes is not known** — the project
+documents an open real-time overrun bug (`BUG-GUI-RX-CONSUMER-STALL-OVERRUN`) and calls itself pre-alpha. Start line
+used (ALSA default device mapped to the loopback pair by an `asound.conf`, the SDL names are not selectable):
+`ultra_tnc --audio-output Default --audio-input Default --callsign N0ABC --port 8300`.
+
+## FreeDATA (not usable: its socket interface changes the data)
+
+FreeDATA (`DJ2LS/FreeDATA`, Python server, `VERSION FREEDATA`) has a VARA-style "socket interface" (`[SOCKET_INTERFACE]
+enable = True`, `cmd_port`, `data_port` = the next one; **marked "WORK IN PROGRESS" in its source**). It connects
+(`CONNECTED` on both ends, over the loopback) and carries text, but **its data port is not a byte stream**:
+`socket_interface_data.py` appends a `\r` to every chunk it hands to the client (`sendall(data + b"\r")`), and the
+receive path strips trailing whitespace, so 65 bytes sent (`hello from A\n` x 5) arrive as 64 bytes plus `\r`. A Signum
+sync (binary frames) cannot survive that, and a sync started over it stalled after the first frames. The same
+file is in the release v0.17.8 and in 0.18.2 (the owner's tree), so there is no release to fall back to; Signum
+cannot work around it (the chunk boundaries are not visible on a TCP stream). Not carried.
+
+## hfmodem (not carried yet: its station needs a rig and a self-heard output)
+
+hfmodem 0.10.1 (`pip install --pre hfmodem`; Saul St John, W9SSJ) is a station framework whose `kestrel` modem has a
+VARA host port (`VERSION 4.9.0.KestrelOpen`, from its documentation) and whose `shrike` modem has a PACTOR host on a pty that emulates an
+SCS PTC (`host = "ptc"`), so both could be driven by `--vara-modem` and `--scs-modem`. It was **not** brought to a
+sync. The station refuses to start without a rig it can key (`[rig] cat = "none"` needs `transmit = false`; a
+dummy `rigctld -m 1` and `backend = "vox"` satisfy the loader) and runs a preflight that, besides a capture-only check
+(which needs a live, non-silent input and a normal-priority process: under `nice` the capture overflowed), measures
+its own output heard on its own input (the "ADC to DAC" offset). Two stations joined output-to-peer-input by the
+loopback never hear themselves, and the preflight ended with `own exceeded its 40 s admission budget`. A loopback
+that returns each station's own audio and also carries the peer's would be needed; not attempted.
+
 ## An external SCS modem (PACTOR)
 
 **Tested against emulations only, not yet against real SCS hardware.** No PTC or P4dragon was connected to

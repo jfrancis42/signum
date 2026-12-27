@@ -366,6 +366,7 @@ void VaraModemAdapter::pump(double now)
 		const ssize_t n = os::recv(cmd_.fd, buf, sizeof buf, 0);
 		if (n > 0) {
 			for (const std::string &l : split_.feed(buf, size_t(n))) {
+				if (panel_line(l, now)) continue;   // (the front panel's own SN question answered: modem_panel.cpp)
 				on_event(VaraEvent::parse(l), now);
 				if (!up_) return;
 			}
@@ -391,6 +392,7 @@ void VaraModemAdapter::pump(double now)
 	}
 	if (!early_.empty() && now - early_t_ > 5) early_.clear();
 	if (!ident_done_ && now - t_ident_ > 2) finish_ident(now);   // a modem that does not answer VERSION: taken as set
+	panel_pump(now);   // (the front panel: an SN question to a modem that reports it only when asked, modem_panel.cpp)
 	configure();
 	move_data(now);
 	if (!flush(cmd_)) return;

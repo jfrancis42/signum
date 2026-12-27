@@ -136,6 +136,8 @@ public:
 		return l;
 	}
 	std::string status_json() const override;
+	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
+	std::shared_ptr<Link> panel_link() const override { return link_; }
 
 	std::string wire_call() const;
 	size_t outstanding() const { return size_t(buffer_ < 0 ? 0 : buffer_) + unconf_; }
@@ -160,6 +162,22 @@ private:
 	std::deque<std::shared_ptr<Link>> incoming_;
 	long calls_ = 0, incoming_n_ = 0;
 
+	// The front panel (modem_panel.cpp): what the modem says beyond what the link needs (SN, BITRATE, PENDING, ...).
+	struct PanelInfo {
+		double snr = 0, t_snr = 0;           // the last SN line (t_snr 0: none on this link)
+		bool snr_nonzero = false;            // (Mercury answers SN 0.0 before it has measured anything)
+		int level = 0;                       // the last BITRATE (level), 0: none on this link
+		long bps_tx = -1, bps_rx = -1;       // the last BITRATE's bit/s each way (-1: none on this link)
+		std::string bw_word;                 // CONNECTED's bandwidth word as written (2300, NARROW, WIDE)
+		bool seen_busy = false;              // a BUSY line came (before it: the channel lamp stays dark)
+		double t_pending = 0;                // PENDING heard (0: none, or CANCELPENDING / CONNECTED since)
+		double t_poll = 0;                   // the last SN asked (Mercury, Ion HF: they answer only when asked)
+		bool poll_wait = false;              // an SN asked and not answered yet
+		bool registered = false;             // the modem said REGISTERED
+		bool crypto = false;                 // the modem encrypts the link itself: the panel has a Crypto group (the slot)
+	} pi_;
+	bool panel_line(const std::string &line, double now);   // true: the answer to the panel's own SN question
+	void panel_pump(double now);
 	bool open_sockets(double now);
 	void close_sockets();
 	void lost(const std::string &why);

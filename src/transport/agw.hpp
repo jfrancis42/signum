@@ -92,6 +92,8 @@ public:
 		return l;
 	}
 	std::string status_json() const override;
+	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
+	std::shared_ptr<Link> panel_link() const override;
 
 	// for AgwLink
 	void send_msg(char kind, const std::string &to, const std::string &data, int pid = 0);
@@ -111,6 +113,17 @@ private:
 	std::map<std::string, double> zombies_;                    // far calls whose late reports are swallowed, until when
 	double last_poll_ = 0;
 	long calls_ = 0, incoming_n_ = 0;
+	// the front panel (modem_panel.cpp), from Dire Wolf's monitoring ('m': the frames it decodes on the channel, in its
+	// monitor format) and its frame counts ('Y' for our link, 'y' for the radio port)
+	struct Mon {
+		double t_heard = 0, t_iin = 0, t_rej = 0, t_rnr = 0, t_poll = 0;   // a frame on the channel; from the far station: I, REJ/SREJ, RNR, a poll
+		long iin = 0, repeats = 0, rejects = 0;     // this link: I frames from the far station, of them again (an N(S) seen), REJ/SREJ
+		int last_ns = -1;                           // the far station's last N(S)
+		long y_link = -1, y_port = -1;              // the last 'Y' (our link's unacknowledged frames) and 'y' (frames waiting for the transmitter)
+		double t_yport = 0;
+		std::string far;                            // the far call these counts are for
+	} mon_;
+	void panel_mon(char kind, int port, const std::string &frm, const std::string &to, const std::string &data);
 
 	void open_socket(double now);
 	void lost(const std::string &why);

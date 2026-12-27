@@ -535,7 +535,7 @@ void ScsModemAdapter::link_text(const std::string &t0, double now)
 	if (u.compare(0, 13, "CONNECTED TO ") == 0) {
 		const std::string call = word_after(13);
 		if (link_ && link_->st_ == State::CALLING && link_->caller_) {
-			link_->st_ = State::CONNECTED; t_last_rx_ = now; ours_in_modem_ = false;
+			link_->st_ = State::CONNECTED; t_last_rx_ = now; ours_in_modem_ = false; breakins_at_up_ = breakins_;
 			link_->t_up_ = mono_now();
 			if (!early_.empty()) { link_->rx_ += early_; link_->nrx_ += int64_t(early_.size()); early_.clear(); }
 			status_want_ = true;
@@ -566,7 +566,7 @@ void ScsModemAdapter::on_state(double now)
 		if (connected_state(f)) {
 			fetch_ = true;                             // the CONNECTED text is waiting: it brings the link up (link_text)
 			if (now - link_->t_call_ > 5 && link_->seen_setup_) {   // (none came: up all the same)
-				link_->st_ = State::CONNECTED; t_last_rx_ = now; ours_in_modem_ = false;
+				link_->st_ = State::CONNECTED; t_last_rx_ = now; ours_in_modem_ = false; breakins_at_up_ = breakins_;
 				link_->t_up_ = mono_now();
 				status_want_ = true;
 				say("PACTOR link to " + link_->far_ + " up (by its state, no CONNECTED text)");
@@ -623,7 +623,7 @@ void ScsModemAdapter::incoming(const std::string &call, double now)
 		return;
 	}
 	auto l = std::make_shared<ScsLink>(*this, call, false);
-	l->st_ = State::CONNECTED; t_last_rx_ = now; ours_in_modem_ = false;
+	l->st_ = State::CONNECTED; t_last_rx_ = now; ours_in_modem_ = false; breakins_at_up_ = breakins_;
 	l->t_up_ = mono_now();
 	l->station_ = book ? book->station_for(kind(), call) : "";
 	if (l->station_.empty()) l->station_ = base_call(call);

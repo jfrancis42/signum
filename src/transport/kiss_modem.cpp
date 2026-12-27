@@ -251,6 +251,7 @@ void KissModemAdapter::write_frame(const std::string &ax25)
 	if (phase_ != READY) return;
 	out_ += kiss::encode_data(ax25, kport);
 	frames_out_++;
+	t_out_ = mono_now();
 }
 
 void KissModemAdapter::reply(const std::string &to, const kiss::Pkt &p)
@@ -294,12 +295,17 @@ void KissModemAdapter::pump(double now)
 		for (const kiss::Decoder::Frame &f : dec_.feed(buf, size_t(n))) {
 			if ((f.type & 0x0F) != kiss::DATA || (f.type >> 4) != kport) continue;
 			frames_in_++;
+			t_heard_ = now;
 			on_frame(f.data, now);
 			if (phase_ == CLOSED) return;
 		}
 	}
 	if (phase_ == READY && link_) {
 		link_->arq.pump(now);
+		if (link_->arq.resent_frames() > seen_resent_) t_resent_ = now;   // (the front panel's Resent and Timeout lamps)
+		if (link_->arq.timeouts() > seen_tmo_) t_tmo_ = now;
+		seen_resent_ = link_->arq.resent_frames();
+		seen_tmo_ = link_->arq.timeouts();
 		if (link_->t_up_ == 0 && link_->arq.up_at() > 0) { link_->t_up_ = now; say("KISS link to " + link_->arq.far + " up (" + where() + ")"); }
 		if (link_->arq.state() == kiss::Arq::DOWN) {
 			auto l = link_;
@@ -322,6 +328,7 @@ void KissModemAdapter::on_frame(const std::string &ax25, double now)
 	kiss::Pkt p;
 	if (dst != wire_call() || !kiss::Pkt::parse(info, p)) return;   // (another station's packet, or not this protocol)
 	ours_in_++;
+	t_ours_ = now;
 	if (link_ && link_->arq.sid == p.sid && link_->arq.far == src) {
 		if (p.version == kiss::VERSION) link_->arq.on_pkt(p, now);
 		return;
@@ -345,6 +352,7 @@ void KissModemAdapter::on_frame(const std::string &ax25, double now)
 			l->arq.accept(p, now);
 			l->t_up_ = now;
 			link_ = l;
+			seen_resent_ = seen_tmo_ = 0;
 			incoming_.push_back(l);
 			incoming_n_++;
 			say("KISS call from " + src + " (" + where() + ")");
@@ -382,6 +390,7 @@ std::shared_ptr<Link> KissModemAdapter::call(const std::string &peer, const std:
 	const double now = mono_now();
 	l->arq.call(now);
 	link_ = l;
+	seen_resent_ = seen_tmo_ = 0;
 	calls_++;
 	say("calling " + far + " through the KISS modem " + where());
 	l->arq.pump(now);

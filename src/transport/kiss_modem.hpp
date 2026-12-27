@@ -90,6 +90,8 @@ public:
 		return l;
 	}
 	std::string status_json() const override;
+	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
+	std::shared_ptr<Link> panel_link() const override { return link_; }
 
 	void write_frame(const std::string &ax25);   // one AX.25 frame to the modem, in KISS
 
@@ -109,6 +111,10 @@ private:
 	std::deque<std::shared_ptr<Link>> incoming_;
 	long calls_ = 0, incoming_n_ = 0, frames_in_ = 0, frames_out_ = 0, ours_in_ = 0;
 	std::string last_heard_;
+	// the front panel (modem_panel.cpp): when a frame last came from the modem (any station's), one of this protocol for
+	// us, a frame went to the modem; when the link last sent a frame again or timed out (and its counts then)
+	double t_heard_ = 0, t_ours_ = 0, t_out_ = 0, t_resent_ = 0, t_tmo_ = 0;
+	long seen_resent_ = 0, seen_tmo_ = 0;
 
 	void open(double now);
 	void close_io();

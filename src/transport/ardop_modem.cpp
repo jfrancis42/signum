@@ -400,16 +400,20 @@ void ArdopModemAdapter::on_event(const ArdopEvent &e, double now)
 		last_report_ = now;
 		if (now - last_write_ >= 0.3 && dat_.out.empty()) unconf_ = 0;   // reported well after our last write: it counts all of it
 		return;
-	case ArdopEvent::BUSY: busy_ = e.on; return;
+	case ArdopEvent::BUSY: busy_ = e.on; seen_busy_ = true; return;
 	case ArdopEvent::PTT: ptt_ = e.on; return;
-	case ArdopEvent::NEWSTATE:
+	case ArdopEvent::NEWSTATE: {
 		state_ = e.a;
+		const int side = e.a == "ISS" || e.a == "IRSTOISS" ? 1 : e.a == "IRS" ? -1 : 0;   // (the front panel's Turns)
+		if (side && side_ && side != side_) turns_++;
+		if (side) side_ = side;
 		if (e.a == "DISC" && link_ && link_->st_ == State::CALLING && now - link_->t_call_ > 2) {   // the call ended unanswered
 			auto l = link_;
 			link_.reset();
 			l->ended("no answer from " + l->far_ + " (or it refused the call)");
 		}
 		return;
+	}
 	case ArdopEvent::REJECTED:
 		if (link_ && link_->st_ == State::CALLING) {
 			auto l = link_;
@@ -426,10 +430,15 @@ void ArdopModemAdapter::on_event(const ArdopEvent &e, double now)
 		return;
 	case ArdopEvent::FAULT: if (log) log("ardop modem " + where() + " refused a command: " + e.text); return;
 	case ArdopEvent::ABORTED: if (!link_) ending_until_ = 0; return;
-	case ArdopEvent::VERSION: case ArdopEvent::WRONG: case ArdopEvent::PENDING: case ArdopEvent::CANCELPENDING: case ArdopEvent::TARGET:
+	case ArdopEvent::PENDING: t_pending_ = now; return;
+	case ArdopEvent::CANCELPENDING: t_pending_ = 0; return;
+	case ArdopEvent::VERSION: case ArdopEvent::WRONG: case ArdopEvent::TARGET:
 	case ArdopEvent::OTHER: case ArdopEvent::NONE: return;
 	case ArdopEvent::CONNECTED: {
 		const std::string &remote = e.a;
+		t_pending_ = 0;
+		turns_ = 0;
+		side_ = 0;
 		if (link_ && link_->st_ == State::CALLING && link_->caller_) {
 			link_->st_ = State::CONNECTED;
 			link_->t_up_ = mono_now();

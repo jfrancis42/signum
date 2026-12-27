@@ -196,6 +196,8 @@ void AgwAdapter::pump(double now)
 		connecting_ = false;
 		err_.clear();
 		send_msg('R', "", "");
+		send_msg('m', "", "");   // monitoring on (a toggle, off on every new connection): the front panel's frame lamps
+		mon_ = Mon();
 		if (log) log("connected to Dire Wolf's AGW port " + where() + " as " + wire_call() + " (channel " + std::to_string(channel) + ", " + std::to_string(modem) + " baud)");
 	}
 	// read
@@ -258,6 +260,7 @@ void AgwAdapter::move_data(double now)
 				if (!l.y_asked_.empty() && now - l.y_asked_.back().second >= 5.0) l.y_asked_.clear();   // an answer lost: ask again
 				if (l.y_asked_.empty()) { l.y_asked_.push_back({l.sent_n_, now}); send_msg('Y', l.far_, ""); }
 			}
+			if (poll_due && now - mon_.t_yport >= 1.0) { send_msg('y', "", ""); mon_.t_yport = now; }   // (the front panel's To air)
 			if (l.want_close_ && !l.d_sent_ && ((l.waiting_.empty() && l.held_ == 0) || now - l.t_close_ > 300)) {
 				send_msg('d', l.far_, "");
 				l.d_sent_ = true;
@@ -282,6 +285,7 @@ void AgwAdapter::move_data(double now)
 void AgwAdapter::on_msg(char kind, int prt, const std::string &frm, const std::string &to, const std::string &data)
 {
 	auto text = [&]() { std::string t = data.substr(0, data.find('\0')); std::string o; for (char c : t) o += (c == '\r' || c == '\n') ? ' ' : c; return o; };
+	panel_mon(kind, prt, frm, to, data);   // (the front panel: modem_panel.cpp)
 	switch (kind) {
 	case 'R':
 		if (data.size() >= 8) identity_ = "AGW " + std::to_string(uint8_t(data[0]) | (uint8_t(data[1]) << 8)) + "." + std::to_string(uint8_t(data[4]) | (uint8_t(data[5]) << 8));

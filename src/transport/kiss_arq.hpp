@@ -141,6 +141,8 @@ public:
 	long resent_frames() const { return n_resent_; }
 	long timeouts() const { return n_timeouts_; }
 	size_t payload() const { return cfg.mtu > AX25_HDR + DATA_HDR ? cfg.mtu - AX25_HDR - DATA_HDR : 1; }
+	size_t frames_in_flight() const { return fly_.size(); }   // sent, not yet acknowledged (the front panel)
+	bool awaiting_answer() const { return answer_due_; }      // a POLL is out: no new frame until the far end answers
 	double rto(size_t queued) const;                     // the timeout for a frame with `queued` bytes ahead of it (and its own)
 
 private:

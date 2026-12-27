@@ -227,6 +227,8 @@ public:
 		return l;
 	}
 	std::string status_json() const override;
+	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
+	std::shared_ptr<Link> panel_link() const override;
 	// the relay this station is registered with ("" = none)
 	std::string registered() const { return reg_ok_ ? reg_call_ : std::string(); }
 	bool internet_listener() const { for (auto &l : listeners) if (l.mode == SecureChannel::INTERNET && l.fd >= 0) return true; return false; }

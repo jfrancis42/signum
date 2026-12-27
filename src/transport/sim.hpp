@@ -186,6 +186,12 @@ public:
 		       ",\"tcp\":" + tcp_->status_json() + "}";
 	}
 	Adapter *tcp() { return tcp_.get(); }
+	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
+	std::shared_ptr<Link> panel_link() const override
+	{
+		for (auto &l : live_) if (!l->finished()) return l;
+		return tcp_->panel_link();
+	}
 
 private:
 	std::unique_ptr<Adapter> tcp_;

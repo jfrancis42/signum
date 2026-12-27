@@ -142,6 +142,8 @@ public:
 		return l;
 	}
 	std::string status_json() const override;
+	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
+	std::shared_ptr<Link> panel_link() const override { return link_; }
 
 	std::string wire_call() const;
 	size_t outstanding() const { return modem_unsent_ + unconf_; }
@@ -176,6 +178,7 @@ private:
 	double next_poll_ = 0, next_status_ = 0, t_incoming_seen_ = 0;
 	double t_irs_data_ = 0, t_bk_ = 0;          // (break-in) since when we receive with data to send; the last %I
 	long breakins_ = 0;
+	long breakins_at_up_ = 0;                   // (the front panel: break-ins on this link)
 	double t_last_rx_ = 0;                      // link data last fetched (or the link came up)
 	bool ours_in_modem_ = false;                // link data we gave the modem that its L does not yet show sent
 	ScsChannelState L_;

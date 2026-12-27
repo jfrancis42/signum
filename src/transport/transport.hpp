@@ -23,6 +23,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "modem_panel.hpp"
 #include "reach.hpp"
 #include "../training.hpp"
 #include "../tnc_core.hpp"
@@ -105,6 +106,11 @@ public:
 	virtual void set_listen(bool on) = 0;
 	virtual std::shared_ptr<Link> take_incoming() = 0;            // a link that came up from a call to us (null: none)
 	virtual std::string status_json() const = 0;
+	// The front panel (modem_panel.hpp, docs/md/gui.md "The panel for other modems"): this modem's lamps, readouts and
+	// display lines. The Station adds the readouts every modem has (from panel_link()'s counters). Default: Connect/Call.
+	virtual void panel(ModemPanel &p, double now) const;
+	// The link this adapter carries now (calling or up), for the panel; null when none.
+	virtual std::shared_ptr<Link> panel_link() const { return nullptr; }
 };
 
 // The station core's radio link as a Link: exactly the calls sync made on the core before the transport layer.

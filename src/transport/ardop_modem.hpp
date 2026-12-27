@@ -117,6 +117,8 @@ public:
 		return l;
 	}
 	std::string status_json() const override;
+	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
+	std::shared_ptr<Link> panel_link() const override { return link_; }
 
 	std::string wire_call() const;
 	size_t outstanding() const { return size_t(buffer_ < 0 ? 0 : buffer_) + unconf_; }
@@ -138,6 +140,12 @@ private:
 	std::shared_ptr<ArdopLink> link_;
 	std::deque<std::shared_ptr<Link>> incoming_;
 	long calls_ = 0, incoming_n_ = 0;
+	// the front panel (modem_panel.cpp): PENDING heard (0: none since, or CANCELPENDING / CONNECTED), a BUSY line came,
+	// the turns of this link (the sending side changed: NEWSTATE between ISS and IRS)
+	double t_pending_ = 0;
+	bool seen_busy_ = false;
+	long turns_ = 0;
+	int side_ = 0;                       // 1: we send (ISS, IRStoISS), -1: we receive (IRS), 0: neither yet
 
 	bool open_sockets(double now);
 	void close_sockets();

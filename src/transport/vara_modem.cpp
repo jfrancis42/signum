@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include "vara_modem.hpp"
+#include "../app_events.hpp"
+#include <ctime>
 
 #include <fcntl.h>
 #include "os_compat.hpp"
@@ -64,8 +66,50 @@ VaraEvent VaraEvent::parse(const std::string &line)
 	else if (k == "LINK" && w.size() > 1 && upper(w[1]) == "UNREGISTERED") e.kind = LINK_UNREGISTERED;
 	else if (k == "MISSING" && w.size() > 1 && upper(w[1]) == "SOUNDCARD") e.kind = MISSING_SOUNDCARD;
 	else if (k == "VARA" || k == "VERSION") e.kind = VERSION;
+	else if ((k == "ENCRYPTED" || k == "UNENCRYPTED") && w.size() > 1 && upper(w[1]) == "LINK") e.kind = k == "ENCRYPTED" ? ENCRYPTED_LINK : UNENCRYPTED_LINK;
+	else if (k == "WROL" && w.size() >= 2) { e.kind = WROL; e.words.assign(w.begin() + 1, w.end()); }
+	else if (k == "CRYPTO" && w.size() >= 2) {
+		// wrol-xara: CRYPTO SUB [WORD ...] [key=value ...] [why=the rest of the line]
+		e.kind = CRYPTO;
+		e.sub = upper(w[1]);
+		std::string rest = line;
+		const size_t wy = rest.find(" why=");
+		if (wy != std::string::npos) { e.kv["why"] = rest.substr(wy + 5); rest.erase(wy); }
+		size_t n = 0;
+		for (size_t p = 0, q; p <= rest.size(); p = q + 1) {
+			q = rest.find(' ', p);
+			if (q == std::string::npos) q = rest.size();
+			const std::string t = rest.substr(p, q - p);
+			if (t.empty()) continue;
+			if (n++ < 2) continue;                               // CRYPTO, SUB
+			const size_t eq = t.find('=');
+			if (eq != std::string::npos && eq > 0) e.kv[t.substr(0, eq)] = t.substr(eq + 1) == "-" ? "" : t.substr(eq + 1);
+			else e.words.push_back(t);
+		}
+	}
 	else e.kind = OTHER;
 	return e;
+}
+
+std::string group4(const std::string &hex)
+{
+	std::string o;
+	for (size_t i = 0; i < hex.size(); i++) { if (i && i % 4 == 0) o += ' '; o += hex[i]; }
+	return o;
+}
+
+std::string ModemCrypto::json() const
+{
+	auto q = [](const std::string &v) { return jsonm::quote(v); };
+	std::string pj;
+	for (const auto &kv : peers) pj += (pj.empty() ? "" : ",") + q(kv.first) + ":" + kv.second;
+	return "{\"software\":" + q(software) + ",\"version\":" + std::to_string(version) + ",\"mode\":" + q(mode) + ",\"trust\":" + q(trust) +
+	       ",\"wait_s\":" + std::to_string(wait) + ",\"can_change\":" + (can_change ? "true" : "false") + ",\"fingerprint\":" + q(group4(fp)) +
+	       ",\"state\":" + q(state) + ",\"peer\":" + q(peer) + ",\"method\":" + q(method) + ",\"protocol\":" + q(protocol) +
+	       ",\"sas\":" + q(group4(sas)) + ",\"peer_fingerprint\":" + q(group4(peer_fp)) + ",\"peer_verified\":" + (verified ? "true" : "false") +
+	       ",\"reason\":" + q(why) + ",\"changed_key\":" + (changed_peer.empty() ? std::string("null") : "{\"call\":" + q(changed_peer) + ",\"stored\":" + q(group4(changed_stored)) +
+	       ",\"presented\":" + q(group4(changed_presented)) + "}") + ",\"last_command\":" + q(last_cmd) + ",\"last_reply\":" + q(last_reply) +
+	       ",\"handshake_s\":" + (t_hs > 0 && t_secure >= t_hs ? num(t_secure - t_hs, 1) : std::string("null")) + ",\"peers\":{" + pj + "}}";
 }
 
 // ---- the modems we know ----------------------------------------------------------------------------------------
@@ -84,14 +128,27 @@ static const VaraQuirk kVaraQuirks[] = {
 	{"aether-fm",   "AETHER FM",    0, false,  0,        VQ_NONE},
 	{"aether-hf",   "AETHER HF",    1, true,   0,        VQ_NONE},
 	{"data2g",      "DATA2G",      -1, true,   0,        VQ_NONE},
-	{"vara-fm",     "VARA FM",      0, false,  0,        VQ_NONE},
-	{"vara-hf",     "VARA HF",      1, true,   0,        VQ_NONE},
+	// wrol-xara says VARA's words to VERSION (for Pat); it is told from XARA and VARA by its answer to WROL, which they
+	// refuse (WRONG): the identity is then "VERSION VARA HF v4.9.0 | WROL 1 wrol-xara 0.1.2 crypto"
+	{"wrol-xara-fm", "WROL-XARA&VARA FM", 0, false, 0,       VQ_WROL},
+	{"wrol-xara-hf", "WROL-XARA&VARA HF", 1, true,  0,       VQ_WROL},
+	{"vara-fm",     "VARA FM",      0, false,  0,        VQ_ASK_WROL},
+	{"vara-hf",     "VARA HF",      1, true,   0,        VQ_ASK_WROL},
 };
 
 const VaraQuirk *vara_identify(const std::string &text)
 {
 	const std::string t = upper(text);
-	for (const VaraQuirk &q : kVaraQuirks) if (t.find(q.needle) != std::string::npos) return &q;
+	for (const VaraQuirk &q : kVaraQuirks) {
+		const std::string n = q.needle;
+		bool all = true;
+		for (size_t p = 0, a; p <= n.size() && all; p = a + 1) {
+			a = n.find('&', p);
+			if (a == std::string::npos) a = n.size();
+			if (t.find(n.substr(p, a - p)) == std::string::npos) all = false;
+		}
+		if (all) return &q;
+	}
 	return nullptr;
 }
 
@@ -114,6 +171,16 @@ Info VaraLink::info() const
 	else i.detail = "FM";
 	i.channel = far_ + " via " + (a_ ? a_->where() : std::string("?"));
 	i.rf = true;
+	if (!mode_.empty()) {   // wrol-xara's own encryption, between the two modems (never Signum's)
+		i.modem_crypto = mode_;
+		i.encrypted = secure_;
+		i.authenticated = secure_;           // the Noise handshake proved the far modem's station key (verified or not: `verified`)
+		i.verified = secure_ && verified_;
+		i.pq = secure_ && pq_;
+		i.peer_key = group4(peer_fp_);
+		i.sas = group4(sas_);
+		i.crypto_state = secure_ ? "secure" : gated_ ? "handshake" : st_ == State::STANDBY && !why_.empty() ? "failed" : "none";
+	}
 	return i;
 }
 
@@ -200,11 +267,20 @@ std::string VaraModemAdapter::parse(const std::string &spec, VaraModemAdapter &a
 			if (!ok) return "--vara-modem: call=" + v + " is not a call sign";
 			a.vara_call = upper(v);
 		}
+		else if (key == "crypto") {
+			if (v != "off" && v != "aes" && v != "pqc") return "--vara-modem: crypto=off, aes or pqc (wrol-xara's encryption, set in the modem), not \"" + v + "\"";
+			a.crypto = v;
+		}
+		else if (key == "require_crypto") {
+			if (v.empty() || v == "on" || v == "yes") a.require_crypto = true;
+			else if (v == "off" || v == "no") a.require_crypto = false;
+			else return "--vara-modem: require_crypto or require_crypto=on|off, not \"" + v + "\"";
+		}
 		else if (key == "window") {
 			a.window = size_t(std::atoi(v.c_str()));
 			if (a.window < 256 || a.window > 65536) return "--vara-modem: window is 256-65536 bytes";
 		}
-		else return "--vara-modem: unknown setting " + key + " (modem, bw, call, window)";
+		else return "--vara-modem: unknown setting " + key + " (modem, bw, call, window, crypto, require_crypto)";
 	}
 	if (bw_given && a.band_given && !a.hf) return "--vara-modem: bw= is for modem=hf (VARA FM has no bandwidth command)";
 	const int pn = std::atoi(a.port.c_str());
@@ -294,6 +370,9 @@ void VaraModemAdapter::lost(const std::string &why)
 	unconf_ = 0;
 	ending_until_ = 0;
 	ident_done_ = false;
+	wrol_asked_ = false;
+	mc_ = ModemCrypto();   // (wrol-xara drops a host's settings when the host goes: they are set again on the next connection)
+	mode_sent_.clear();
 	busy_ = ptt_ = false;
 	if (link_) { auto l = link_; link_.reset(); l->ended("the connection to the VARA modem was lost"); }
 	for (auto &in : incoming_) if (in->view().state != State::STANDBY) static_cast<VaraLink *>(in.get())->ended("the connection to the VARA modem was lost");
@@ -307,6 +386,7 @@ void VaraModemAdapter::finish_ident(double now)
 	quirk_ = vara_identify(identity_);
 	if (quirk_ && !band_given && quirk_->band >= 0) hf = quirk_->band == 1;
 	(void)now;
+	if (quirk_ && (quirk_->flags & VQ_WROL) && mc_.ext) send_cmd("CRYPTO STATUS");   // its encryption: mode, this station's key, the last link
 	if (log) log(std::string("the modem at ") + where() + (identity_.empty() ? " did not answer VERSION" : " says \"" + identity_ + "\"") +
 	             (quirk_ ? std::string(": known as ") + quirk_->id : std::string(": not in the table of known modems, taken as ") + (hf ? "an HF" : "an FM") + " VARA modem") +
 	             ", " + (hf ? "HF" : "FM") + (band_given ? " (as set)" : "") +
@@ -318,6 +398,8 @@ void VaraModemAdapter::configure()
 	if (!up_ || !ident_done_) return;
 	const std::string wc = wire_call();
 	if (!wc.empty() && wc != mycall_sent_ && !link_) { send_cmd("MYCALL " + wc); mycall_sent_ = wc; }
+	// wrol-xara: the mode for incoming calls (crypto=), set between links; a call with its own mode sets it in call()
+	if (mc_.ext && !link_ && !mc_.mode.empty() && !crypto.empty() && crypto != mc_.mode && crypto != mode_sent_) set_mode(crypto);
 	if (hf && (!quirk_ || quirk_->bw) && bw_sent_ != bw && !link_) { send_cmd("BW" + std::to_string(bw)); bw_sent_ = bw; }
 	const int want = want_listen_ && !mycall_sent_.empty() ? 1 : 0;
 	if (want != listen_sent_ && !mycall_sent_.empty()) { send_cmd(want ? "LISTEN ON" : "LISTEN OFF"); listen_sent_ = want; }
@@ -357,6 +439,9 @@ void VaraModemAdapter::pump(double now)
 		identity_.clear();
 		quirk_ = nullptr;
 		ident_done_ = false;
+		wrol_asked_ = false;
+		mc_ = ModemCrypto();
+		mode_sent_.clear();
 		t_ident_ = now;
 		send_cmd("VERSION");   // every modem of the table answers it; the answer decides what is sent next (finish_ident)
 		if (log) log("connected to the " + kind() + " modem " + where() + " as " + wire_call() + (hf ? " (BW" + std::to_string(bw) + ")" : ""));
@@ -391,7 +476,7 @@ void VaraModemAdapter::pump(double now)
 		return;
 	}
 	if (!early_.empty() && now - early_t_ > 5) early_.clear();
-	if (!ident_done_ && now - t_ident_ > 2) finish_ident(now);   // a modem that does not answer VERSION: taken as set
+	if (!ident_done_ && now - t_ident_ > 2) finish_ident(now);   // a modem that does not answer VERSION (or WROL): taken as set
 	panel_pump(now);   // (the front panel: an SN question to a modem that reports it only when asked, modem_panel.cpp)
 	configure();
 	move_data(now);
@@ -417,21 +502,57 @@ void VaraModemAdapter::on_event(const VaraEvent &e, double now)
 		if (err_ != "the modem has no sound card") { err_ = "the modem has no sound card"; if (log) log(kind() + " modem " + where() + ": MISSING SOUNDCARD (its sound card is not set up)"); }
 		return;
 	case VaraEvent::VERSION:
-		if (!ident_done_) {
+		if (!ident_done_ && !wrol_asked_) {
 			identity_ += (identity_.empty() ? "" : " | ") + e.text;
-			if (upper(e.text).compare(0, 8, "VERSION ") == 0) finish_ident(now);   // the answer proper (Mercury sends a VARA line before it)
+			if (upper(e.text).compare(0, 8, "VERSION ") == 0) {   // the answer proper (Mercury sends a VARA line before it)
+				const VaraQuirk *q = vara_identify(identity_);
+				// It says VARA's words: XARA, VARA, or wrol-xara, which alone answers WROL (the others: WRONG)
+				if (q && (q->flags & VQ_ASK_WROL)) { wrol_asked_ = true; t_ident_ = now; send_cmd("WROL"); return; }
+				finish_ident(now);
+			}
+		}
+		return;
+	case VaraEvent::WROL:
+		if (!ident_done_ && wrol_asked_) {
+			identity_ += " | " + e.text;
+			mc_.ext = true;
+			mc_.version = e.words.empty() ? 0 : std::atoi(e.words[0].c_str());
+			for (size_t k = 1; k < e.words.size() && k < 3; k++) mc_.software += (k > 1 ? " " : "") + e.words[k];
+			finish_ident(now);
 		}
 		return;
 	case VaraEvent::WRONG:
-		if (!ident_done_) { finish_ident(now); return; }   // VERSION refused
+		if (!ident_done_) { finish_ident(now); return; }   // VERSION (or WROL: not wrol-xara) refused
 		if (log) { log(kind() + " modem " + where() + " refused a command (WRONG)"); }
 		return;
-	case VaraEvent::PENDING: case VaraEvent::CANCELPENDING: case VaraEvent::OK: case VaraEvent::OTHER: case VaraEvent::NONE: return;
+	case VaraEvent::OK: return;
+	case VaraEvent::CRYPTO: on_crypto(e, now); return;
+	case VaraEvent::ENCRYPTED_LINK:
+		if (link_ && link_->gated_) ungate(*link_, now);
+		return;
+	case VaraEvent::UNENCRYPTED_LINK: return;
+	case VaraEvent::PENDING: case VaraEvent::CANCELPENDING: case VaraEvent::OTHER: case VaraEvent::NONE: return;
 	case VaraEvent::CONNECTED: {
 		const std::string me = wire_call();
 		auto mine = [&](const std::string &c) { return base_call(c) == base_call(me); };
 		const std::string remote = mine(e.b) ? e.a : mine(e.a) ? e.b : e.a;
-		if (link_ && link_->st_ == State::CALLING && link_->caller_) {
+		if (link_ && link_->st_ == State::CALLING && link_->caller_ && !link_->gated_) {
+			link_->bw_ = e.bw;
+			if (link_->require_ && !encrypting()) {   // Signum's own rule on top of the modem's: never sync data in clear here
+				auto k = link_;
+				link_.reset();
+				send_cmd("ABORT");
+				ending_until_ = now + 10;
+				k->ended("require_crypto: the link to " + k->far_ + " is not encrypted by the modem (" + (mc_.ext ? "its encryption is " + (mc_.mode.empty() ? std::string("unknown") : mc_.mode) : std::string("it is not wrol-xara")) + "): ended before any sync data");
+				return;
+			}
+			if (encrypting()) {   // wrol-xara encrypts it: no data either way until it says ENCRYPTED LINK
+				link_->gated_ = true;
+				link_->t_gate_ = now;
+				link_->mode_ = mc_.mode;
+				if (log) log(std::string(hf ? "VARA HF" : "VARA FM") + " link to " + link_->far_ + " up (" + where() + (e.bw ? ", " + std::to_string(e.bw) + " Hz" : "") + "): the modem sets up its encryption (" + mc_.mode + ")");
+				return;
+			}
 			link_->st_ = State::CONNECTED;
 			link_->t_up_ = mono_now();
 			link_->bw_ = e.bw;
@@ -445,13 +566,30 @@ void VaraModemAdapter::on_event(const VaraEvent &e, double now)
 			return;
 		}
 		auto l = std::make_shared<VaraLink>(*this, remote, false);
-		l->st_ = State::CONNECTED;
-		l->t_up_ = mono_now();
 		l->bw_ = e.bw;
 		l->station_ = book ? book->station_for(kind(), remote) : "";
 		if (l->station_.empty()) l->station_ = base_call(remote);
-		if (!early_.empty()) { l->rx_ += early_; l->nrx_ += int64_t(early_.size()); early_.clear(); }
+		bool require = require_crypto;
+		if (book) for (const Address &ad : book->for_call(l->station_)) if (ad.kind == kind()) { std::string m; bool r = false; crypto_opts(ad.opts, m, r); require = require || r; }
+		if (require && !encrypting()) {
+			send_cmd("ABORT");
+			ending_until_ = now + 10;
+			if (log) log(std::string(hf ? "VARA HF" : "VARA FM") + " call from " + remote + " (" + where() + ") turned away: require_crypto, and the modem does not encrypt it (" +
+			             (mc_.ext ? "its encryption is " + (mc_.mode.empty() ? std::string("unknown") : mc_.mode) : std::string("it is not wrol-xara")) + ")");
+			return;
+		}
+		l->require_ = require;
 		link_ = l;
+		if (encrypting()) {   // not handed to sync until the modem has encrypted it
+			l->gated_ = true;
+			l->t_gate_ = now;
+			l->mode_ = mc_.mode;
+			if (log) log(std::string(hf ? "VARA HF" : "VARA FM") + " call from " + remote + " (" + where() + "): the modem sets up its encryption (" + mc_.mode + ")");
+			return;
+		}
+		l->st_ = State::CONNECTED;
+		l->t_up_ = mono_now();
+		if (!early_.empty()) { l->rx_ += early_; l->nrx_ += int64_t(early_.size()); early_.clear(); }
 		incoming_.push_back(l);
 		incoming_n_++;
 		if (log) log(std::string(hf ? "VARA HF" : "VARA FM") + " call from " + remote + " (" + where() + ")");
@@ -465,7 +603,8 @@ void VaraModemAdapter::on_event(const VaraEvent &e, double now)
 		if (!link_) return;   // the confirmation of an end already reported
 		auto l = link_;
 		link_.reset();
-		if (l->st_ == State::CALLING) l->ended("no answer from " + l->far_ + " (or it refused the call)");
+		if (l->gated_) l->ended("the modem ended the link before it was encrypted" + (mc_.state == "failed" && !mc_.why.empty() ? ": " + mc_.why : std::string(": nothing was sent in clear")));
+		else if (l->st_ == State::CALLING) l->ended("no answer from " + l->far_ + " (or it refused the call)");
 		else if (l->st_ == State::CONNECTED) l->ended(l->want_close_ ? "" : l->far_ + " ended the link, or it was lost");
 		return;
 	}
@@ -479,6 +618,17 @@ void VaraModemAdapter::move_data(double now)
 		return;
 	}
 	VaraLink &l = *link_;
+	if (l.gated_) {
+		const double w = std::max(mc_.wait > 0 ? double(mc_.wait) : 60.0, l.mode_ == "pqc" ? 180.0 : 0.0) + 30;
+		if (now - l.t_gate_ > w) {
+			send_cmd("ABORT");
+			auto k = link_;
+			link_.reset();
+			ending_until_ = now + 10;
+			k->ended("the modem did not report the link encrypted within " + num(w, 0) + " s: ended, nothing sent");
+		}
+		return;
+	}
 	if (l.st_ == State::CALLING && now - l.t_call_ > 180) {
 		send_cmd("ABORT");
 		auto k = link_;
@@ -533,9 +683,33 @@ std::shared_ptr<Link> VaraModemAdapter::call(const std::string &peer, const std:
 	if (now < ending_until_) { err = "the " + kind() + " modem is still ending the last link: try again in a few seconds"; return nullptr; }
 	if (err_ == "the modem has no sound card") { err = "the " + kind() + " modem " + where() + " has no sound card (MISSING SOUNDCARD)"; return nullptr; }
 	if (quirk_ && (quirk_->flags & VQ_UNUSABLE)) { err = std::string("the modem at ") + where() + " is " + quirk_->id + ", which does not carry a byte stream intact (see the transports guide)"; return nullptr; }
+	// wrol-xara's encryption for this call: the address book line's crypto= / require_crypto, else this modem's
+	std::string want = crypto;
+	bool require = require_crypto;
+	if (book) for (const Address &ad : book->for_call(upper(peer))) {
+		if (ad.kind != k || upper(ad.addr) != upper(addr)) continue;
+		std::string m;
+		bool r = false;
+		const std::string oe = crypto_opts(ad.opts, m, r);
+		if (!oe.empty()) { err = oe; return nullptr; }
+		if (!m.empty()) want = m;
+		require = require || r;
+	}
+	if ((require || want == "aes" || want == "pqc") && !mc_.ext) {
+		err = std::string(require ? "require_crypto" : "crypto=" + want) + ": the modem at " + where() + " is not wrol-xara (it did not answer WROL), so it cannot encrypt the link";
+		return nullptr;
+	}
+	if (require && want == "off") { err = "require_crypto with crypto=off: a link that must be encrypted cannot be placed with the modem's encryption off"; return nullptr; }
+	if ((want == "aes" || want == "pqc" || require) && !(crypto_ack && crypto_ack())) {
+		err = "the modem's encryption needs the NOT-AMATEUR acknowledgement (--modem-encryption-ack NOT-AMATEUR): ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS";
+		return nullptr;
+	}
 	configure();
+	if (mc_.ext && !want.empty() && want != mc_.mode && !set_mode(want)) { err = "the modem's encryption could not be set to " + want; return nullptr; }
 	auto l = std::make_shared<VaraLink>(*this, far, true);
 	l->station_ = upper(peer);
+	l->want_mode_ = want;
+	l->require_ = require;
 	link_ = l;
 	early_.clear();
 	send_cmd("CONNECT " + me + " " + far);
@@ -553,7 +727,212 @@ std::string VaraModemAdapter::status_json() const
 	       ",\"busy\":" + (busy_ ? "true" : "false") + ",\"ptt\":" + (ptt_ ? "true" : "false") + ",\"buffer\":" + std::to_string(buffer_) +
 	       ",\"registered\":" + (have_license_ ? (licensed_ ? "true" : "false") : "null") + ",\"alive_s\":" + (t_alive_ > 0 ? num(now - t_alive_, 0) : "null") +
 	       ",\"links\":" + std::to_string(link_ && link_->st_ == State::CONNECTED ? 1 : 0) + ",\"calls\":" + std::to_string(calls_) +
-	       ",\"incoming\":" + std::to_string(incoming_n_) + ",\"error\":" + jsonm::quote(err_) + "}";
+	       ",\"incoming\":" + std::to_string(incoming_n_) + ",\"error\":" + jsonm::quote(err_) +
+	       ",\"crypto_setting\":" + jsonm::quote(crypto) + ",\"require_crypto\":" + (require_crypto ? "true" : "false") +
+	       ",\"crypto\":" + (mc_.ext ? mc_.json() : std::string("null")) + "}";
+}
+
+// ---- wrol-xara's encryption ----------------------------------------------------------------------------------------
+// An event of the modem's encryption to --on-event / MQTT (`modem-crypto <what> <peer> <detail>`) and the station log
+// ({"type":"modem_crypto", ...}): what the station did is on record, as for Signum's own links.
+static void mc_event(const std::string &what, const std::string &modem, const std::string &peer, const std::string &detail, const std::string &more)
+{
+	const std::string t = std::to_string((long long)std::time(nullptr));
+	signum::app_event("modem-crypto", {what, peer, detail},
+	                  "{\"type\":\"modem_crypto\",\"t\":" + t + ",\"event\":" + jsonm::quote(what) + ",\"modem\":" + jsonm::quote(modem) +
+	                  ",\"peer\":" + jsonm::quote(peer) + ",\"detail\":" + jsonm::quote(detail) + more + "}");
+}
+
+bool VaraModemAdapter::set_mode(const std::string &m)
+{
+	if (!mc_.ext) return false;
+	if (m != "off" && !(crypto_ack && crypto_ack())) {
+		if (log && mode_sent_ != m) log("the wrol-xara modem at " + where() + ": crypto=" + m + " not set: it needs the NOT-AMATEUR acknowledgement (--modem-encryption-ack NOT-AMATEUR)");
+		mode_sent_ = m;
+		return false;
+	}
+	send_cmd("CRYPTO MODE " + upper(m) + (m == "off" ? "" : " NOT-AMATEUR"));
+	mode_sent_ = m;
+	return true;
+}
+
+void VaraModemAdapter::ungate(VaraLink &l, double now)
+{
+	l.gated_ = false;
+	l.st_ = State::CONNECTED;
+	l.t_up_ = mono_now();
+	if (!l.secure_) {   // (CRYPTO SECURE came first and filled these in; without it the modem's word alone)
+		l.secure_ = true;
+		l.sas_ = mc_.sas;
+		l.peer_fp_ = mc_.peer_fp;
+		l.verified_ = mc_.verified;
+		l.pq_ = l.mode_ == "pqc";
+	}
+	if (!early_.empty()) { l.rx_ += early_; l.nrx_ += int64_t(early_.size()); early_.clear(); }
+	if (!l.caller_) { incoming_.push_back(link_); incoming_n_++; }
+	mc_event("encrypted", name(), l.far_, l.mode_ + (l.verified_ ? " verified" : " not-verified"),
+	         ",\"mode\":" + jsonm::quote(l.mode_) + ",\"protocol\":" + jsonm::quote(l.protocol_) + ",\"sas\":" + jsonm::quote(group4(l.sas_)) +
+	         ",\"peer_fingerprint\":" + jsonm::quote(group4(l.peer_fp_)) + ",\"verified\":" + (l.verified_ ? "true" : "false") + ",\"handshake_s\":" + num(now - l.t_gate_, 1));
+	if (log) log(std::string(hf ? "VARA HF" : "VARA FM") + " link " + (l.caller_ ? "to " : "from ") + l.far_ + " ENCRYPTED by the wrol-xara modem (" + l.mode_ +
+	             (l.protocol_.empty() ? "" : ", " + l.protocol_) + ") after " + num(now - l.t_gate_, 1) + " s; SAS " + group4(l.sas_) +
+	             "; their key " + (l.peer_fp_.empty() ? std::string("(none: a pre-shared key)") : group4(l.peer_fp_)) + (l.verified_ ? " (verified)" : " (NOT verified)"));
+}
+
+void VaraModemAdapter::on_crypto(const VaraEvent &e, double now)
+{
+	const std::string &s = e.sub;
+	auto who = [&]() { return "the wrol-xara modem at " + where() + ": "; };
+	if (s == "STATUS") {
+		mc_.mode = e.get("mode");
+		mc_.trust = e.get("trust");
+		mc_.wait = std::atoi(e.get("wait").c_str());
+		mc_.can_change = e.get("change") == "yes";
+		mc_.fp = e.get("fp");
+		mc_.state = e.get("state").empty() ? "none" : e.get("state");
+		mc_.peer = e.get("peer");
+		mc_.method = e.get("method");
+		mc_.protocol = e.get("protocol");
+		mc_.sas = e.get("sas");
+		mc_.peer_fp = e.get("peer_fp");
+		mc_.verified = e.get("verified") == "yes";
+		mc_.why = e.get("why");
+		return;
+	}
+	if (s == "MODE" || s == "TRUST" || s == "WAIT") {
+		const std::string v = e.words.empty() ? "" : e.words[0];
+		if (s == "MODE") {
+			if (log && !mc_.mode.empty() && v != mc_.mode) log(who() + "encryption " + v + " from the next link");
+			mc_.mode = v;
+		}
+		else if (s == "TRUST") mc_.trust = v; else mc_.wait = std::atoi(v.c_str());
+		if (mc_.last_cmd.compare(0, 8 + s.size(), "CRYPTO " + s + " ") == 0) mc_.last_reply = e.text;
+		return;
+	}
+	if (s == "KEY") { mc_.last_reply = e.text; mc_.fp = e.get("fp"); return; }
+	if (s == "PEERS" || s == "PEER") {
+		mc_.last_reply = e.text;
+		if (s == "PEER" && !e.get("call").empty()) {
+			std::string j;
+			for (const auto &kv : e.kv) j += (j.empty() ? "" : ",") + jsonm::quote(kv.first) + ":" + jsonm::quote(kv.first == "fp" || kv.first == "changed" ? group4(kv.second) : kv.second);
+			mc_.peers[e.get("call")] = "{" + j + "}";
+		}
+		return;
+	}
+	if (s == "REFUSED") {
+		const std::string c = e.get("cmd");
+		mc_.last_reply = "refused: " + e.get("why");
+		if (log) log(who() + "refused CRYPTO " + c + ": " + e.get("why"));
+		if (c == "MODE" && link_ && link_->st_ == State::CALLING && !link_->gated_ && !link_->want_mode_.empty() && link_->want_mode_ != "off") {
+			// the call's encryption could not be set: never let the call go on in clear
+			send_cmd("ABORT");
+			auto k = link_;
+			link_.reset();
+			ending_until_ = now + 10;
+			k->ended("the modem refused to set its encryption to " + k->want_mode_ + " (" + e.get("why") + "): the call was stopped, nothing sent");
+		}
+		return;
+	}
+	// asynchronous: the link's encryption
+	if (s == "HANDSHAKE") {
+		mc_.state = "handshake";
+		mc_.peer = e.get("peer");
+		mc_.why.clear();
+		mc_.sas.clear();
+		mc_.peer_fp.clear();
+		mc_.verified = false;
+		mc_.t_hs = now;
+		mc_.t_secure = 0;
+		if (!e.get("mode").empty()) mc_.mode = e.get("mode");
+		if (log) log(who() + "encryption handshake (" + e.get("mode") + ") with " + e.get("peer") + " started, as the " + e.get("role"));
+		return;
+	}
+	if (s == "SECURE") {
+		mc_.state = "secure";
+		mc_.peer = e.get("peer");
+		mc_.method = e.get("method");
+		mc_.protocol = e.get("protocol");
+		mc_.sas = e.get("sas");
+		mc_.peer_fp = e.get("peer_fp");
+		mc_.verified = e.get("verified") == "yes";
+		mc_.t_secure = now;
+		if (link_) {
+			VaraLink &l = *link_;
+			l.secure_ = true;
+			l.sas_ = mc_.sas;
+			l.peer_fp_ = mc_.peer_fp;
+			l.verified_ = mc_.verified;
+			l.method_ = mc_.method;
+			l.protocol_ = mc_.protocol;
+			if (l.mode_.empty()) l.mode_ = e.get("mode");
+			l.pq_ = e.get("mode") == "pqc";
+		}
+		return;
+	}
+	if (s == "FAILED") {
+		mc_.state = "failed";
+		mc_.why = e.get("why");
+		if (!e.get("peer").empty()) mc_.peer = e.get("peer");
+		mc_event("failed", name(), mc_.peer, mc_.why, "");
+		if (log) log(who() + "ENCRYPTION FAILED with " + mc_.peer + ": " + mc_.why + " (the modem ends the link; nothing was sent in clear)");
+		return;
+	}
+	if (s == "KEYCHANGED") {
+		mc_.changed_peer = e.get("peer");
+		mc_.changed_stored = e.get("stored");
+		mc_.changed_presented = e.get("presented");
+		mc_event("key-changed", name(), mc_.changed_peer, group4(mc_.changed_presented),
+		         ",\"stored\":" + jsonm::quote(group4(mc_.changed_stored)) + ",\"presented\":" + jsonm::quote(group4(mc_.changed_presented)));
+		if (log) log(who() + "WARNING: " + mc_.changed_peer + " presented ANOTHER key (stored " + group4(mc_.changed_stored) + ", presented " + group4(mc_.changed_presented) +
+		             "): the link was ended. It may be someone posing as " + mc_.changed_peer + ". Check the new fingerprint with its operator by another channel, then accept it (Sync tab, or transport_modem_crypto replace)");
+		return;
+	}
+}
+
+std::string VaraModemAdapter::crypto_opts(const std::string &opts, std::string &mode, bool &require) const
+{
+	for (size_t p = 0, q; p <= opts.size(); p = q + 1) {
+		q = opts.find(' ', p);
+		if (q == std::string::npos) q = opts.size();
+		const std::string w = opts.substr(p, q - p);
+		if (w.compare(0, 7, "crypto=") == 0) mode = w.substr(7);
+		else if (w == "require_crypto" || w == "require_crypto=on" || w == "require_crypto=yes") require = true;
+	}
+	if (!mode.empty() && mode != "off" && mode != "aes" && mode != "pqc") return "address book: crypto=" + mode + ": off, aes or pqc";
+	if ((mode == "aes" || mode == "pqc" || require) && !(crypto_ack && crypto_ack()))
+		return "the modem's encryption (address book: crypto=" + mode + (require ? " require_crypto" : "") + ") needs the NOT-AMATEUR acknowledgement (--modem-encryption-ack NOT-AMATEUR): ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS";
+	return "";
+}
+
+std::string VaraModemAdapter::crypto_request(const std::string &action, const std::string &call, const std::string &fp, bool verified, const std::string &mode, bool ack)
+{
+	if (!up_) return "the modem at " + where() + " is not connected";
+	if (!mc_.ext) return "the modem at " + where() + " is not wrol-xara (it did not answer WROL): it has no encryption to drive";
+	const std::string c = upper(call);
+	for (char ch : c) if (!std::isalnum((unsigned char)ch) && ch != '-' && ch != '/') return "not a call sign: " + call;
+	std::string f;
+	for (char ch : fp) { if (std::isxdigit((unsigned char)ch)) f += char(std::toupper((unsigned char)ch)); else if (ch != ' ' && ch != '-' && ch != ':') return "a fingerprint is hex digits"; }
+	std::string cmd;
+	if (action == "status") cmd = "CRYPTO STATUS";
+	else if (action == "peers") cmd = "CRYPTO PEERS";
+	else if (action == "peer" && !c.empty()) cmd = "CRYPTO PEER " + c;
+	else if (action == "verify" && !c.empty()) { if (f.size() < 4) return "give the fingerprint you compared (at least its first 4 digits)"; cmd = "CRYPTO VERIFY " + c + " " + f; }
+	else if (action == "unverify" && !c.empty()) cmd = "CRYPTO UNVERIFY " + c;
+	else if (action == "replace" && !c.empty()) { if (f.size() < 4) return "give the NEW key's fingerprint (at least its first 4 digits), checked with its operator"; cmd = "CRYPTO REPLACE " + c + " " + f + (verified ? " VERIFIED" : ""); }
+	else if (action == "mode") {
+		if (mode != "off" && mode != "aes" && mode != "pqc") return "mode off, aes or pqc";
+		if (mode != "off" && !(ack && crypto_ack && crypto_ack()))
+			return "turning the modem's encryption on needs the NOT-AMATEUR acknowledgement (\"ack\":\"NOT-AMATEUR\" here, and --modem-encryption-ack NOT-AMATEUR at start): ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS";
+		if (link_) return "a link is up: the modem's encryption changes between links";
+		crypto = mode;   // (this modem's setting from now on: configure() keeps the modem at it between links)
+		if (!set_mode(mode)) return "not set";
+		return "";
+	}
+	else return "action status, peers, peer, verify, unverify, replace or mode (with call, fingerprint as needed)";
+	send_cmd(cmd);
+	mc_.last_cmd = cmd;
+	mc_.last_reply = "sent";
+	if (action == "verify" || action == "unverify" || action == "replace") send_cmd("CRYPTO STATUS");   // (the link's verified= follows)
+	return "";
 }
 
 }  // namespace signum::transport

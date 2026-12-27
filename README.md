@@ -1,6 +1,6 @@
 # Signum
 
-**An HF data modem in software, for Linux: P1/P2/P3 compatible with the real hardware, a faster mode of its own (GQTor), and a store-and-forward network on top.**
+**Two things in one code base: an HF data modem in software for Linux (P1/P2/P3 compatible with the real hardware, plus a faster mode of its own, GQTor), and store-and-forward comms software (chat, sync, mail, forms, routing) that runs over Signum's modems or over other people's: VARA, XARA, ARDOP, Mercury, Data2G, packet and more.**
 
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
@@ -24,8 +24,12 @@
 - **Faster between two Signums.** GQTor, Signum's own OFDM mode, adapts from a weak-signal M-FSK floor up to
   256-QAM and is several times faster than P3 on a good channel ([speed table](#the-speed-table)).
 - **A network on top.** New in 3.0.0: messages, mail, files and forms to any station, hop by hop over HF, VHF
-  packet, VARA, an external SCS PACTOR modem or the internet, with receipts, an offline map, soundings, a scheduler and a training mode. Or
-  switch it all off and run Signum as nothing but a modem.
+  packet, an external SCS PACTOR modem or the internet, with receipts, an offline map, soundings, a scheduler and a
+  training mode. Or switch it all off and run Signum as nothing but a modem.
+- **Works with the modem you already have.** The comms software is not tied to Signum's modems: it drives VARA
+  and XARA, ARDOP, Mercury, Data2G and other soundcard modems, Dire Wolf and KISS TNCs, and SCS PACTOR modems
+  ([modems it works with](#modems-it-works-with)). `signum-comms` has no modem of its own at all, and runs on
+  Windows too.
 - **Built to be watched.** A browser front panel modelled on the hardware, a terminal and an LCD version of it, a
   waterfall, and an API for everything.
 - **Free software** (GPL-3), with optional encryption for links where it is legal.
@@ -41,63 +45,34 @@ hardware front panel, a terminal front panel, telnet or a WebSocket.
 
 On top of the modem, Signum has its own mode for two Signum stations
 (**GQTor**) and, new in 3.0.0, a **store-and-forward network**: messages
-and mail to any station, hop by hop over HF, VHF packet, VARA or the
+and mail to any station, hop by hop over HF, VHF packet, other modems or the
 internet, with receipts back; forms; a scheduler with soundings and ALE; an
-offline map; and a training mode.
+offline map; and a training mode. The two halves ship separately or together
+([the three packages](#the-three-packages)).
 
-This README describes **3.0.0-pre2**, a pre-release. Documentation for
+This README describes **3.0.0-pre4**, a pre-release. Documentation for
 everything below is in the [user guide](docs/md/README.md).
 
-## New in 3.0.0-pre3
+## The three packages
 
-Since 3.0.0-pre2 (simulator figures; on-air figures are pending):
-- **Three packages:** `signum-modem` (the HF modems and front panels only), `signum-all` (everything, the old
-  `signum`) and the new `signum-comms` (chat, sync, mail and the network over the internet, packet and VARA, with no
-  HF modems). See [Installing](docs/md/install.md#three-packages).
-- **Windows: `signum-comms` as a `.zip`.** It's comms only. PACTOR-1/2/3 need audio and turnaround timing that
-  ordinary Windows doesn't guarantee, so a Windows P1/P2/P3 modem is very unlikely ever to exist; a Windows GQTor
-  modem is plausible later. File names Windows can't hold are translated on disk. Built and smoke-tested by the
-  release workflow; not yet tried by a person on a Windows desktop.
-- **Sync, chat and mail through an external SCS PACTOR modem** on a serial port (Linux or Windows), with the port,
-  speed, data bits, parity, stop bits and flow control you give. Tested against emulated SCS firmware, **not yet with
-  real SCS hardware**.
-- **GQTor: DFT-spread OFDM** on SL5-SL7b and the short ACK. Lower peaks, so the same peak power carries more:
-  0.35-2.65 dB less S/N needed per block, whole links +7 to +95 % depending on the channel. **A waveform change:**
-  SL5-SL7b no longer talk to a 3.0.0-pre2 station; upgrade both ends.
-- **GQTor: each receive-window shift is checked first.** +1.6 % over 96 paired links, +4.4 % on clean channels.
-- **P3 with real SCS modems:** two interop fixes. Long packets after the switch from short ones were all refused (a
-  pre2 regression), and our answer to a 100 Bd set-up came ~2.5 ms early, costing 6-19 s per call.
-- **The Key, Secure and Verified lamps** no longer light on unencrypted links.
+Each release has a `.deb` (Debian, Raspberry Pi OS, Ubuntu, Mint; 64-bit x86
+and ARM) and a `.tar.gz` for anything else, in three packages built from one code
+base. All install `/usr/bin/signum`, so only one can be installed at a time (each
+replaces the other two, and the old package name `signum`):
 
-## New in 3.0.0-pre2
+| Package | What it is |
+|---|---|
+| `signum-modem` | the HF modems only: PACTOR-1/2/3 and GQTor, the browser GUI, the terminal and LCD front panels, rig control and the host (SCS/Pat) interface. No chat, no sync, no network (`./configure --profile=modem`) |
+| `signum-all` | everything: the modems, chat, file sync and all the 3.0.0 network features (`--profile=all`; was `signum`) |
+| `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet and VARA, with no sound card, no PACTOR, no GQTor, no soundings or ALE (`--profile=comms`) |
 
-Receiver work since 3.0.0-pre1 (simulator figures, paired links; on-air figures are pending):
-- **P2 and P3 under static.** The receiver now blanks static crashes in every P2 and P3 window, the control
-  signals included. P3 on NVIS static at 12 dB went from 45 to about 2,500 characters a minute, noisy urban static
-  at 12 dB from about 1,000 to 3,000; channels without static are unchanged. Receive side only, so links with a
-  hardware modem are unaffected. A second, Viterbi-fed P3 detection adds a few percent more.
-- **GQTor's fast levels at full power.** Since 2026-12-07 SL10-SL14 went out 1.1-1.5 dB below what the
-  transmitter could give (up to 3 dB in an unlucky burst); fixed, +11 % over 85 paired simulated links, +21 to
-  43 % on clean 23-29 dB channels. A link-up collision after a direct call and selective repeat that was silently
-  off on one-way transfers are fixed too: +12.5 % over 73 paired links.
-- **GQTor under static behind a radio's AGC.** The powerline-comb canceller now learns and follows the comb
-  while an AGC moves the level, and the burst detector no longer mistakes AGC-pumped noise for a burst's end:
-  on urban static with crashes behind a slow AGC, simulated links nearly doubled (4,825 to 9,188 characters a
-  minute at 15 dB, 19 of 20 links better).
-- **GQTor on fading channels.** A channel estimate fitted to each block (+0.7 to 1.3 dB a block on fading,
-  never worse), and memory ARQ that finally combines a resent block
-  with its earlier copies (+2.7 to 4.2 dB on a resend). Simulated links: +3 to 6 % on everyday channels, up to
-  about +30 % under fast polar flutter.
-- **GQTor's speed control** no longer drops two levels after one failed burst at a marginal level.
-- **Less CPU, the same decodes** (aimed at the Raspberry Pi 4): decodes that cannot succeed are skipped, and the
-  M-FSK and OFDM receivers are faster (link CPU -27 % in the simulator).
-- **Compression in every build.** Signum-to-Signum compression no longer needs an encryption build, so both
-  release packages have it. Every build now needs zstd (`libzstd-dev`).
-- **Per-file expiry** for the network: a file, message or bulletin can carry a deadline (or never expire, or be
-  renewed), so a slow link does not fill up with traffic nobody needs any more. The sender is always told.
-- **Containers:** how to run Signum in Docker or Podman ([install](docs/md/install.md)).
+**Windows:** `signum-comms-VERSION-windows-x64.zip` is the `signum-comms` package for Windows 10 (1903) and later: **comms only, with no modems.** PACTOR-1/2/3 need audio and turnaround timing that ordinary Windows does not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever to exist; GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future. Built and smoke-tested in the release workflow on a Windows machine (it starts the program and syncs files between two copies); not yet tried by a person on a Windows desktop. Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`; file names Windows cannot hold are translated on the disk only ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)).
 
-Details: [release history](docs/md/releases.md).
+Details, checksums and verifying a download: [Installing](docs/md/install.md).
+
+## New in 3.0.0-pre4
+
+<!-- PRE4 -->
 
 ## Status: what is solid and what is not
 
@@ -120,18 +95,12 @@ you find.
 
 ## Contents
 
-- [New in 3.0.0-pre2](#new-in-300-pre2)
-- [Quick start](#quick-start)
-- [Installing](#installing): [packages](#release-packages), [building](#building-from-source), [build tiers](#what-goes-out-over-the-air-the-build-tiers)
-- [Hardware and radios](#hardware-and-radios)
-- [Modes and performance](#modes-and-performance): [P1/P2/P3](#p1-p2-and-p3), [GQTor](#gqtor-alpha), [the speed table](#the-speed-table)
-- [The 3.0.0 network features](#the-300-network-features)
-- [Interfaces](#interfaces)
-- [Other features](#other-features)
-- [Accurate time](#accurate-time)
-- [Security notes](#security-notes)
-- [Compatibility and trademarks](#compatibility-and-trademarks) and [VARA](#vara)
-- [Known issues](#known-issues)
+- [The three packages](#the-three-packages) · [New in 3.0.0-pre4](#new-in-300-pre4) · [Status](#status-what-is-solid-and-what-is-not) · [Quick start](#quick-start)
+- [The modems](#the-modems): [hardware and radios](#hardware-and-radios), [P1/P2/P3](#p1-p2-and-p3), [GQTor](#gqtor-alpha), [the speed table](#the-speed-table), [programs that use the modem](#programs-that-use-the-modem)
+- [The comms software](#the-comms-software): [modems it works with](#modems-it-works-with), [the network features](#the-network-features)
+- [Installing](#installing): [building](#building-from-source), [build tiers](#what-goes-out-over-the-air-the-build-tiers)
+- [Interfaces](#interfaces), [other features](#other-features), [accurate time](#accurate-time), [security notes](#security-notes)
+- [Compatibility and trademarks](#compatibility-and-trademarks) and [VARA](#vara), [known issues](#known-issues), [earlier pre-releases](#earlier-pre-releases)
 - [Documentation](#documentation), [examples](#examples)
 - [The name](#the-name), [development](#development), [other operating systems](#other-operating-systems), [licence](#licence), [third-party software](#third-party-software)
 
@@ -199,67 +168,14 @@ modem). Or through the VARA-style interface, which also lets Pat answer calls
 and `pat connect varahf:///CALL`. Keep `ptt_ctrl` false: Signum keys the
 radio itself.
 
-## Installing
+## The modems
 
-### Release packages
+Signum's first half is a **software HF modem**: P1, P2 and P3, compatible with the hardware modems and Winlink
+gateways on the air, and GQTor, Signum's own faster mode between two Signums. It is in `signum-modem` and
+`signum-all`. Host programs (Pat, Winlink Express, anything written for a hardware P1/P2/P3 modem, a VARA HF
+modem or an ARDOP TNC) drive it as they would those.
 
-Each release has a `.deb` (Debian, Raspberry Pi OS, Ubuntu, Mint; 64-bit x86
-and ARM) and a `.tar.gz` for anything else, in three packages built from one code
-base. All install `/usr/bin/signum`, so only one can be installed at a time (each
-replaces the other two, and the old package name `signum`):
-
-| Package | What it is |
-|---|---|
-| `signum-modem` | the HF modems only: PACTOR-1/2/3 and GQTor, the browser GUI, the terminal and LCD front panels, rig control and the host (SCS/Pat) interface. No chat, no sync, no network (`./configure --profile=modem`) |
-| `signum-all` | everything: the modems, chat, file sync and all the 3.0.0 network features (`--profile=all`; was `signum`) |
-| `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet and VARA, with no sound card, no PACTOR, no GQTor, no soundings or ALE (`--profile=comms`) |
-
-**Windows:** `signum-comms-VERSION-windows-x64.zip` is the `signum-comms` package for Windows 10 (1903) and later: **comms only, with no modems.** PACTOR-1/2/3 need audio and turnaround timing that ordinary Windows does not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever to exist; GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future. Built and smoke-tested in the release workflow on a Windows machine (it starts the program and syncs files between two copies); not yet tried by a person on a Windows desktop. Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`; file names Windows cannot hold are translated on the disk only ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)).
-
-Details, checksums and verifying a download: [Installing](docs/md/install.md).
-
-### Building from source
-
-Needs Linux with ALSA, a C++17 compiler (g++ 12 or later recommended), GNU
-make, and these development libraries, **all needed by every build**:
-
-- ALSA, Opus, zlib, liblzma: `libasound2-dev libopus-dev zlib1g-dev liblzma-dev`
-- OpenSSL 3 (`libssl-dev`): internet links are encrypted in every build
-- **zstd (`libzstd-dev`)**: needed by every build from 3.0.0-pre2, because Signum's compression no longer lives in the encryption code. (Before it, only an encryption build needed it.)
-- `libcap2-bin` (`setcap`, for real-time priority) and `alsa-utils`; Python 3 for the terminal front panel (standard library only)
-- About 2 GB of memory for the compiler.
-
-Package lists for Raspberry Pi OS, Debian, Ubuntu, Linux Mint, Fedora and
-Arch, and the optional extras (Hamlib's `rigctld`, Pat):
-[Installing](docs/md/install.md#packages-by-distribution). `./configure
---help` lists every option; the table is in
-[Installing](docs/md/install.md#configure-options).
-
-**Do not build on a low-RAM Pi 4.** Compiling is a substantial task: either
-cross-compile from a big x86-64 system or build on a bigger Pi. You could
-grow old waiting for it on a Pi with 2 GB of RAM. Running needs very little
-memory.
-
-### What goes out over the air: the build tiers
-
-Signum is built in one of three tiers ([Signing](docs/md/signing.md)). The
-tier decides whether anything sent **over the air** is signed or encrypted:
-
-| `./configure` | Over the air |
-|---|---|
-| nothing, or `--no-encryption` (**the default, and what the release packages use**) | nothing signed, nothing encrypted; node records, mail, messages, forms and soundings are sent unsigned and marked so |
-| `--enable-signing` | records, aliases, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked; nothing encrypted |
-| `--enable-encryption` | signing, plus encryption between two Signums, **for non-amateur use only** (illegal on the amateur bands). Post-quantum included; needs OpenSSL 3.5 or later (`--no-pqc` for classical only, OpenSSL 3.0) |
-
-**Internet links are encrypted in every build.** The packages are unsigned
-because it has not been settled whether a signature on amateur-band traffic
-is allowed in the U.S. Other switches: `--profile=modem|all|comms` (the
-three packages), `--enable-images` (radio-sized copies of photos in
-file sync), `--enable-hfsim` (the audio-channel simulators with the
-realistic atmosphere). Software updates over the network are turned off in
-every build ([why](docs/md/updates.md)).
-
-## Hardware and radios
+### Hardware and radios
 
 - A Linux computer with ALSA. **A Raspberry Pi 4 (64-bit OS) is the slowest
   supported computer**; any current x86-64 machine works ([measured
@@ -308,8 +224,6 @@ radio](docs/md/radio-other.md).
 On a Raspberry Pi, a cut-down copy of the same panel can run on a 3.5"
 480x320 SPI LCD beside the radio, with no browser needed
 ([The LCD front panel](docs/md/lcd.md), [wiring](docs/md/display.md)).
-
-## Modes and performance
 
 ### P1, P2 and P3
 
@@ -429,7 +343,34 @@ about 2,400 characters a minute at a clean 0 dB and about 450 at -10 dB, and
 its slowest level decodes half of single blocks at about -21 dB. These are
 simulator figures, not on-air results.
 
-## The 3.0.0 network features
+### Programs that use the modem
+
+- **Host-mode serial port** (a pty, `/tmp/ttysignum0`) for Pat and other host
+  programs: terminal mode with the classic command set, WA8DED host mode
+  with and without CRC ([commands](docs/md/commands.md)).
+- **VARA-style interface** (TCP 8300 and 8301) for programs written for VARA
+  HF (Pat's `varahf`, Winlink Express and others). Over the air the links are
+  still P1/P2/P3. It also lets Pat **answer calls**, which its `pactor`
+  driver cannot ([details](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301)).
+- **ARDOP interface** (TCP 8515 and 8516) for programs written for an ARDOP
+  TNC, the open counterpart of the VARA-style interface
+  ([details](docs/md/connections.md#the-ardop-interface-ports-8515-and-8516)).
+
+## The comms software
+
+Signum's second half is **communications software**: chat, file sync, messages and mail, forms, a network map
+with routing, post offices, a scheduler and a training mode. It is in `signum-comms` (with no modems at all, and
+on Windows too) and `signum-all`. **It does not need Signum's modems.** It runs over the internet, over AX.25
+packet, over an external SCS PACTOR modem, and over **other people's soundcard modems**: VARA and XARA, ARDOP,
+Mercury, Data2G and the others below. Each station measures the links it has and picks the best one for each
+message; nobody picks a transport by hand.
+
+### Modems it works with
+
+<!-- EXT-MODEMS-TABLE -->
+<!-- /EXT-MODEMS-TABLE -->
+
+### The network features
 
 Up to 2.x, Signum was a modem. 3.0 adds a store-and-forward network on top,
 built on file sync: anything addressed to a station that is not a neighbour
@@ -482,6 +423,52 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
 - **Several Signums on one account:** each with its own state folder
   (`--state-dir`; [running](docs/md/running.md#two-signums-on-one-machine)).
 
+## Installing
+
+
+The three packages (`signum-modem`, `signum-all`, `signum-comms`) and the Windows zip: [The three packages](#the-three-packages).
+
+### Building from source
+
+Needs Linux with ALSA, a C++17 compiler (g++ 12 or later recommended), GNU
+make, and these development libraries, **all needed by every build**:
+
+- ALSA, Opus, zlib, liblzma: `libasound2-dev libopus-dev zlib1g-dev liblzma-dev`
+- OpenSSL 3 (`libssl-dev`): internet links are encrypted in every build
+- **zstd (`libzstd-dev`)**: needed by every build from 3.0.0-pre2, because Signum's compression no longer lives in the encryption code. (Before it, only an encryption build needed it.)
+- `libcap2-bin` (`setcap`, for real-time priority) and `alsa-utils`; Python 3 for the terminal front panel (standard library only)
+- About 2 GB of memory for the compiler.
+
+Package lists for Raspberry Pi OS, Debian, Ubuntu, Linux Mint, Fedora and
+Arch, and the optional extras (Hamlib's `rigctld`, Pat):
+[Installing](docs/md/install.md#packages-by-distribution). `./configure
+--help` lists every option; the table is in
+[Installing](docs/md/install.md#configure-options).
+
+**Do not build on a low-RAM Pi 4.** Compiling is a substantial task: either
+cross-compile from a big x86-64 system or build on a bigger Pi. You could
+grow old waiting for it on a Pi with 2 GB of RAM. Running needs very little
+memory.
+
+### What goes out over the air: the build tiers
+
+Signum is built in one of three tiers ([Signing](docs/md/signing.md)). The
+tier decides whether anything sent **over the air** is signed or encrypted:
+
+| `./configure` | Over the air |
+|---|---|
+| nothing, or `--no-encryption` (**the default, and what the release packages use**) | nothing signed, nothing encrypted; node records, mail, messages, forms and soundings are sent unsigned and marked so |
+| `--enable-signing` | records, aliases, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked; nothing encrypted |
+| `--enable-encryption` | signing, plus encryption between two Signums, **for non-amateur use only** (illegal on the amateur bands). Post-quantum included; needs OpenSSL 3.5 or later (`--no-pqc` for classical only, OpenSSL 3.0) |
+
+**Internet links are encrypted in every build.** The packages are unsigned
+because it has not been settled whether a signature on amateur-band traffic
+is allowed in the U.S. Other switches: `--profile=modem|all|comms` (the
+three packages), `--enable-images` (radio-sized copies of photos in
+file sync), `--enable-hfsim` (the audio-channel simulators with the
+realistic atmosphere). Software updates over the network are turned off in
+every build ([why](docs/md/updates.md)).
+
 ## Interfaces
 
 - **Browser GUI** (http://127.0.0.1:8770/): a hardware-style front panel
@@ -493,16 +480,6 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
   WebSocket API** (port 8770) for your own programs.
 - **LCD front panel** (`signum-panel`) for a 3.5" 480x320 SPI screen on a
   Raspberry Pi ([LCD](docs/md/lcd.md)).
-- **Host-mode serial port** (a pty, `/tmp/ttysignum0`) for Pat and other host
-  programs: terminal mode with the classic command set, WA8DED host mode
-  with and without CRC ([commands](docs/md/commands.md)).
-- **VARA-style interface** (TCP 8300 and 8301) for programs written for VARA
-  HF (Pat's `varahf`, Winlink Express and others). Over the air the links are
-  still P1/P2/P3. It also lets Pat **answer calls**, which its `pactor`
-  driver cannot ([details](docs/md/connections.md#the-vara-style-interface-ports-8300-and-8301)).
-- **ARDOP interface** (TCP 8515 and 8516) for programs written for an ARDOP
-  TNC, the open counterpart of the VARA-style interface
-  ([details](docs/md/connections.md#the-ardop-interface-ports-8515-and-8516)).
 - **Prometheus metrics** (`--metrics [ADDR:]PORT`) and **MQTT telemetry**
   (`--mqtt HOST[:PORT]`), both off by default ([monitoring](docs/md/monitoring.md),
   [MQTT](docs/md/connections.md#mqtt-telemetry---mqtt-hostport)).
@@ -626,6 +603,59 @@ The full list, with the measurements, is in [Known issues](docs/md/known-issues.
   keying avoids it but lost receive in 5 of 7 bench links.
 - **Internet mail, VARA, Dire Wolf with real radios and ALE on the air** are
   not finished or not tested (see Status).
+
+## Earlier pre-releases
+
+### New in 3.0.0-pre3
+
+Since 3.0.0-pre2 (simulator figures; on-air figures are pending):
+- **Three packages:** `signum-modem` (the HF modems and front panels only), `signum-all` (everything, the old
+  `signum`) and the new `signum-comms` (chat, sync, mail and the network over the internet, packet and VARA, with no
+  HF modems). See [Installing](docs/md/install.md#three-packages).
+- **Windows: `signum-comms` as a `.zip`.** It's comms only. PACTOR-1/2/3 need audio and turnaround timing that
+  ordinary Windows doesn't guarantee, so a Windows P1/P2/P3 modem is very unlikely ever to exist; a Windows GQTor
+  modem is plausible later. File names Windows can't hold are translated on disk. Built and smoke-tested by the
+  release workflow; not yet tried by a person on a Windows desktop.
+- **Sync, chat and mail through an external SCS PACTOR modem** on a serial port (Linux or Windows), with the port,
+  speed, data bits, parity, stop bits and flow control you give. Tested against emulated SCS firmware, **not yet with
+  real SCS hardware**.
+- **GQTor: DFT-spread OFDM** on SL5-SL7b and the short ACK. Lower peaks, so the same peak power carries more:
+  0.35-2.65 dB less S/N needed per block, whole links +7 to +95 % depending on the channel. **A waveform change:**
+  SL5-SL7b no longer talk to a 3.0.0-pre2 station; upgrade both ends.
+- **GQTor: each receive-window shift is checked first.** +1.6 % over 96 paired links, +4.4 % on clean channels.
+- **P3 with real SCS modems:** two interop fixes. Long packets after the switch from short ones were all refused (a
+  pre2 regression), and our answer to a 100 Bd set-up came ~2.5 ms early, costing 6-19 s per call.
+- **The Key, Secure and Verified lamps** no longer light on unencrypted links.
+
+### New in 3.0.0-pre2
+
+Receiver work since 3.0.0-pre1 (simulator figures, paired links; on-air figures are pending):
+- **P2 and P3 under static.** The receiver now blanks static crashes in every P2 and P3 window, the control
+  signals included. P3 on NVIS static at 12 dB went from 45 to about 2,500 characters a minute, noisy urban static
+  at 12 dB from about 1,000 to 3,000; channels without static are unchanged. Receive side only, so links with a
+  hardware modem are unaffected. A second, Viterbi-fed P3 detection adds a few percent more.
+- **GQTor's fast levels at full power.** Since 2026-12-07 SL10-SL14 went out 1.1-1.5 dB below what the
+  transmitter could give (up to 3 dB in an unlucky burst); fixed, +11 % over 85 paired simulated links, +21 to
+  43 % on clean 23-29 dB channels. A link-up collision after a direct call and selective repeat that was silently
+  off on one-way transfers are fixed too: +12.5 % over 73 paired links.
+- **GQTor under static behind a radio's AGC.** The powerline-comb canceller now learns and follows the comb
+  while an AGC moves the level, and the burst detector no longer mistakes AGC-pumped noise for a burst's end:
+  on urban static with crashes behind a slow AGC, simulated links nearly doubled (4,825 to 9,188 characters a
+  minute at 15 dB, 19 of 20 links better).
+- **GQTor on fading channels.** A channel estimate fitted to each block (+0.7 to 1.3 dB a block on fading,
+  never worse), and memory ARQ that finally combines a resent block
+  with its earlier copies (+2.7 to 4.2 dB on a resend). Simulated links: +3 to 6 % on everyday channels, up to
+  about +30 % under fast polar flutter.
+- **GQTor's speed control** no longer drops two levels after one failed burst at a marginal level.
+- **Less CPU, the same decodes** (aimed at the Raspberry Pi 4): decodes that cannot succeed are skipped, and the
+  M-FSK and OFDM receivers are faster (link CPU -27 % in the simulator).
+- **Compression in every build.** Signum-to-Signum compression no longer needs an encryption build, so both
+  release packages have it. Every build now needs zstd (`libzstd-dev`).
+- **Per-file expiry** for the network: a file, message or bulletin can carry a deadline (or never expire, or be
+  renewed), so a slow link does not fill up with traffic nobody needs any more. The sender is always told.
+- **Containers:** how to run Signum in Docker or Podman ([install](docs/md/install.md)).
+
+Details: [release history](docs/md/releases.md).
 
 ## Documentation
 

@@ -32,7 +32,9 @@ std::string Info::json() const
 	return "{\"transport\":" + jsonm::quote(transport) + ",\"detail\":" + jsonm::quote(detail) + ",\"channel\":" + jsonm::quote(channel) +
 	       ",\"rf\":" + (rf ? "true" : "false") + ",\"encrypted\":" + (encrypted ? "true" : "false") +
 	       ",\"authenticated\":" + (authenticated ? "true" : "false") + ",\"signed\":" + (signed_records ? "true" : "false") +
-	       ",\"pq\":" + (pq ? "true" : "false") + ",\"peer_key\":" + jsonm::quote(peer_key) + ",\"sas\":" + jsonm::quote(sas) + "}";
+	       ",\"pq\":" + (pq ? "true" : "false") + ",\"peer_key\":" + jsonm::quote(peer_key) + ",\"sas\":" + jsonm::quote(sas) +
+	       (modem_crypto.empty() ? std::string() : ",\"modem_crypto\":" + jsonm::quote(modem_crypto) + ",\"crypto_state\":" + jsonm::quote(crypto_state) +
+	                                                ",\"verified\":" + (verified ? "true" : "false")) + "}";
 }
 
 // ---- the address book --------------------------------------------------------------------------------
@@ -73,9 +75,10 @@ std::string AddressBook::load()
 			err += path + ":" + std::to_string(ln) + ": expected CALL internet|rf-ip|ax25|vara-fm|vara-hf|ardop|pactor|signum ADDRESS; ";
 			continue;
 		}
+		const bool modem_call = kind.compare(0, 5, "vara-") == 0 || kind == "ardop" || kind == "pactor";   // (an external modem's: CALL[@WHICH])
+		if (modem_call && w.size() >= 3 && w[2].find('=') != std::string::npos) w.insert(w.begin() + 2, upper(w[0]));   // options, no address: its own call
 		std::string opts;
 		for (size_t k = 3; k < w.size(); k++) opts += (opts.empty() ? "" : " ") + w[k];
-		const bool modem_call = kind.compare(0, 5, "vara-") == 0 || kind == "ardop" || kind == "pactor";   // (an external modem's: CALL[@WHICH])
 		if (modem_call && w.size() < 3) w.push_back(upper(w[0]));   // the modem calls the station by its own call
 		if (modem_call && w[2][0] == '@') w[2] = upper(w[0]) + w[2];
 		entries.push_back(Address{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || modem_call ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2]), opts});

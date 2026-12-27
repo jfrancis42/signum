@@ -24,6 +24,7 @@
 
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,12 +34,19 @@ namespace signum::transport {
 // One line from the modem's command port, understood.
 struct VaraEvent {
 	enum Kind { NONE, OK, WRONG, PENDING, CANCELPENDING, CONNECTED, DISCONNECTED, BUFFER, PTT, BUSY, REGISTERED, LINK_REGISTERED,
-	            LINK_UNREGISTERED, IAMALIVE, MISSING_SOUNDCARD, VERSION, OTHER } kind = NONE;
+	            LINK_UNREGISTERED, IAMALIVE, MISSING_SOUNDCARD, VERSION, ENCRYPTED_LINK, UNENCRYPTED_LINK,
+	            WROL,                    // wrol-xara's answer to the opt-in: "WROL 1 wrol-xara 0.1.2 crypto"
+	            CRYPTO,                  // wrol-xara's "CRYPTO <sub> key=value ... [why=...]" (docs/md/transports.md "wrol-xara")
+	            OTHER } kind = NONE;
 	std::string a, b;                    // CONNECTED: the two calls as written
 	int bw = 0;                          // CONNECTED: the bandwidth word, if there was one
 	long n = 0;                          // BUFFER
 	bool on = false;                     // PTT, BUSY
 	std::string text;                    // the line (WRONG, OTHER, VERSION), REGISTERED's call
+	std::string sub;                     // CRYPTO: the second word (STATUS, MODE, SECURE, FAILED, REFUSED, ...)
+	std::map<std::string, std::string> kv;   // CRYPTO: its key=value words; why= is the rest of the line
+	std::vector<std::string> words;      // CRYPTO: the words after sub that are not key=value (PEERS' calls); WROL: all after WROL
+	std::string get(const std::string &k) const { auto i = kv.find(k); return i == kv.end() ? std::string() : i->second; }
 	static VaraEvent parse(const std::string &line);
 };
 
@@ -66,8 +74,32 @@ struct VaraQuirk {
 enum : unsigned {
 	VQ_NONE = 0,                         // (flags for the oddities a modem shows in testing are added here, one bit each)
 	VQ_UNUSABLE = 1u << 0,               // known not to carry a byte stream intact: never called, and the log says why
+	VQ_ASK_WROL = 1u << 1,               // says VARA's own words: it may be wrol-xara, so `WROL` is asked (a plain one says WRONG)
+	VQ_WROL     = 1u << 2,               // wrol-xara: the host port's encryption extension (CRYPTO ...), its own encryption
 };
-const VaraQuirk *vara_identify(const std::string &version_text);   // nullptr: not a modem in the table
+// nullptr: not a modem in the table. A needle with '&' needs every one of its parts ("WROL-XARA&VARA HF").
+const VaraQuirk *vara_identify(const std::string &version_text);
+
+// wrol-xara's encryption as its host port reports it (CRYPTO STATUS and the asynchronous CRYPTO lines). The
+// encryption is the MODEM's, between two wrol-xara modems: Signum only sets it, reads it and relays key decisions.
+struct ModemCrypto {
+	bool ext = false;                    // the modem answered WROL: it is wrol-xara and the extension is on for us
+	int version = 0;                     // the extension's version it speaks
+	std::string software;                // "wrol-xara 0.1.2"
+	std::string mode, trust;             // its settings for the next link (off|aes|pqc; tofu|stored|verified)
+	int wait = 0;                        // its handshake wait, s
+	bool can_change = false;             // it lets this host change settings and keys (a host on its machine)
+	std::string fp;                      // this station's key at the modem (hex, no spaces), "" = none
+	std::string state = "none";          // none | handshake | secure | failed (the current or last link)
+	std::string peer, method, protocol, sas, peer_fp, why;
+	bool verified = false;
+	std::string changed_peer, changed_stored, changed_presented;   // the last CRYPTO KEYCHANGED
+	std::string last_cmd, last_reply;    // the last key or setting command relayed, and what the modem answered
+	std::map<std::string, std::string> peers;   // CRYPTO PEER replies, by call: the line's key=value part as JSON
+	double t_hs = 0, t_secure = 0;       // the handshake started, the link encrypted (mono_now)
+	std::string json() const;
+};
+std::string group4(const std::string &hex);   // "3F2A91C0..." -> "3F2A 91C0 ...": how keys and SAS are shown
 
 class VaraModemAdapter;
 
@@ -91,6 +123,12 @@ private:
 	bool want_close_ = false, d_sent_ = false, abort_sent_ = false;
 	double t_call_ = 0, t_close_ = 0, t_d_ = 0;
 	int bw_ = 0;                         // what the modem said the link is (CONNECTED ... 2300), 0 = unknown
+	// wrol-xara's encryption on this link: the link stays CALLING (no data either way) from CONNECTED until the modem
+	// says ENCRYPTED LINK (gated_); require_ = Signum ends a link that is not encrypted before any sync data moves.
+	std::string want_mode_;              // the mode set at the modem for this call ("" = left as it is)
+	bool require_ = false, gated_ = false, secure_ = false, verified_ = false, pq_ = false;
+	double t_gate_ = 0;
+	std::string sas_, peer_fp_, method_, protocol_, mode_;
 	void ended(const std::string &why);
 };
 
@@ -102,6 +140,12 @@ public:
 	int bw = 2300;                       // HF only: 500, 2300 or 2750
 	std::string vara_call;               // MYCALL (default: the station's call)
 	size_t window = 4096;                // bytes outstanding at the modem
+	// wrol-xara's encryption (docs/md/transports.md "wrol-xara"): crypto=off|aes|pqc sets the modem's mode ("" = leave it as
+	// the modem has it); require_crypto = a link through this modem must be encrypted by it before sync data moves. aes, pqc
+	// and require_crypto need the NOT-AMATEUR acknowledgement (crypto_ack; Station checks it at start).
+	std::string crypto;
+	bool require_crypto = false;
+	std::function<bool()> crypto_ack;
 	std::function<std::string()> mycall;
 	std::function<void(const std::string &)> log;
 	const AddressBook *book = nullptr;
@@ -139,6 +183,13 @@ public:
 
 	std::string wire_call() const;
 	size_t outstanding() const { return size_t(buffer_ < 0 ? 0 : buffer_) + unconf_; }
+	const ModemCrypto &modem_crypto() const { return mc_; }
+	// The API's requests for wrol-xara's keys and settings, relayed to the modem (its answer shows in the status and the log):
+	// action status | peer CALL | verify CALL FP | unverify CALL | replace CALL FP [verified] | mode off|aes|pqc (aes, pqc
+	// need ack). "" or why it was not sent.
+	std::string crypto_request(const std::string &action, const std::string &call, const std::string &fp, bool verified, const std::string &mode, bool ack);
+	// "" or why a link to `peer` (address-book options `opts`) may not use this modem's encryption settings
+	std::string crypto_opts(const std::string &opts, std::string &mode, bool &require) const;
 
 private:
 	struct Sock { int fd = -1; bool connecting = false; std::string out; };
@@ -158,12 +209,19 @@ private:
 	double early_t_ = 0;
 	std::shared_ptr<VaraLink> link_;
 	std::deque<std::shared_ptr<Link>> incoming_;
+	ModemCrypto mc_;
+	bool wrol_asked_ = false;            // WROL sent during identification (VQ_ASK_WROL), its answer not yet in
+	std::string mode_sent_;              // the mode last set at the modem by this adapter
 	long calls_ = 0, incoming_n_ = 0;
 
 	bool open_sockets(double now);
 	void close_sockets();
 	void lost(const std::string &why);
 	void send_cmd(const std::string &c) { cmd_.out += c + "\r"; }
+	void on_crypto(const VaraEvent &e, double now);   // (every CRYPTO command is answered by a CRYPTO line, never a bare OK)
+	bool encrypting() const { return mc_.ext && (mc_.mode == "aes" || mc_.mode == "pqc"); }
+	void ungate(VaraLink &l, double now);
+	bool set_mode(const std::string &m);
 	void on_event(const VaraEvent &e, double now);
 	void configure();
 	void finish_ident(double now);

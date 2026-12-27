@@ -55,7 +55,10 @@ private:
 		std::vector<std::string> pub;            // --tcp-public HOST:PORT (as given)
 		bool pub_auto = true;                    // --tcp-public auto (default) / none: the global IPv6 addresses we listen on
 		std::string relay_offer, relay_use = "auto";
+		bool modem_ack = false;                  // --modem-encryption-ack NOT-AMATEUR: an external modem's encryption (wrol-xara) may be on
 	} o_;
+	bool modem_ack_rt_ = false;                  // given through the API this run (transport_modem_crypto "ack":"NOT-AMATEUR")
+	bool modem_acked() const { return o_.modem_ack || modem_ack_rt_; }
 	std::unique_ptr<RelayServer> relay_;
 	std::vector<std::string> pub_now_;           // what our record says we are reachable at (configured + found)
 	double pub_t_ = -1e9;

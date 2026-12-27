@@ -6,6 +6,7 @@
 #include "knobs.hpp"
 #include "own_vara.hpp"
 #include "../sync/nodes.hpp"
+#include "../crypto/legal.hpp"   // (header only, in every build: the acknowledgement word and the warning)
 
 #include "os_compat.hpp"
 
@@ -15,6 +16,8 @@
 #include <cstring>
 
 namespace signum::transport {
+
+static std::string crypto_ack_word() { return signum::crypto::kAck; }
 
 static bool value(int &i, int argc, char **argv, std::string &v)
 {
@@ -107,6 +110,13 @@ bool Station::arg(int &i, int argc, char **argv)
 		o_.scs_modem.push_back(v);
 		return true;
 	}
+	if (a == "--modem-encryption-ack") {   // in every build: an external modem's own encryption (wrol-xara), never Signum's
+		value(i, argc, argv, v);
+		if (v == crypto_ack_word()) o_.modem_ack = true;
+		else if (v == "none") o_.modem_ack = false;
+		else { std::fprintf(stderr, "--modem-encryption-ack: NOT-AMATEUR (encryption is illegal on the amateur radio bands), or none\n"); std::exit(2); }
+		return true;
+	}
 	if (a == "--address-book") { value(i, argc, argv, o_.book); return true; }
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)) || defined(SIGNUM_NO_MODEM)
 	if (a == "--key-dir") { value(i, argc, argv, o_.key_dir); return true; }   // (an encryption build: the core's option)
@@ -138,6 +148,11 @@ void Station::usage(FILE *f)
 	             "                          drive an external VARA-protocol modem (VARA, XARA, Mercury, Aether, Data2G; identified by VERSION) (its command port, data port = PORT+1; default\n"
 	             "                          127.0.0.1:8300, modem=auto, bw=2300); repeatable. NOT --vara, which is Signum's own server\n"
 	             "                          for Pat and Winlink Express; address-book kinds vara-fm, vara-hf\n"
+	             "                          wrol-xara only: ,crypto=off|aes|pqc sets the MODEM's own encryption between two wrol-xara\n"
+	             "                          modems, ,require_crypto ends a link it has not encrypted before any sync data (both also\n"
+	             "                          per station in the address book). aes, pqc, require_crypto need --modem-encryption-ack\n"
+	             "  --modem-encryption-ack NOT-AMATEUR|none  allow an external modem's encryption (wrol-xara crypto=aes|pqc).\n"
+	             "                          ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS: only where it is lawful (docs/md/encryption.md)\n"
 	             "  --ardop-modem [HOST:]PORT[,bw=200|500|1000|2000][,call=CALL][,window=N]\n"
 	             "                          drive an external ARDOP modem, ardopcf (its command port, data port = PORT+1; default\n"
 	             "                          127.0.0.1:8515, bw=500); repeatable. NOT --ardop, which is Signum's own server for Pat;\n"
@@ -173,6 +188,9 @@ std::string Station::start(Core &core, const std::string &state_dir)
 		VaraModemAdapter::parse(s, t);
 		const std::string e = t.own_server_clash(own_vara_port, own_vara_bind);
 		if (!e.empty()) return e;
+		if ((t.crypto == "aes" || t.crypto == "pqc" || t.require_crypto) && !o_.modem_ack)
+			return "--vara-modem " + s + ": the modem's encryption (crypto=" + t.crypto + (t.require_crypto ? ", require_crypto" : "") +
+			       ") needs --modem-encryption-ack NOT-AMATEUR. ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS: only where it is lawful (docs/md/encryption.md \"An external modem's encryption\")";
 	}
 	for (const std::string &s : o_.ardop_modem) {
 		ArdopModemAdapter t;
@@ -265,6 +283,7 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	for (const std::string &s : o_.vara_modem) {
 		auto a = std::make_unique<VaraModemAdapter>();
 		VaraModemAdapter::parse(s, *a);
+		a->crypto_ack = [this]() { return modem_acked(); };
 		a->mycall = [this]() { return core_->mycall(); };
 		a->log = [this](const std::string &l) { say(l); };
 		a->book = &hub.book;
@@ -432,6 +451,31 @@ bool Station::request(const std::string &type, const jsonm::Value &v, std::strin
 		}
 		if (bl.empty()) { bad(err.empty() ? "no key block found" : err); return true; }
 		ok(msg, ",\"stored\":" + std::to_string(n));
+		return true;
+	}
+	if (type == "transport_modem_crypto") {   // wrol-xara's encryption: status, keys, mode, relayed to the modem
+		VaraModemAdapter *m = nullptr;
+		int n = 0;
+		const std::string want = v.str("modem");
+		for (auto &ad : hub.adapters) {
+			auto *x = dynamic_cast<VaraModemAdapter *>(ad.get());
+			if (!x) continue;
+			if (!want.empty() ? x->name() == want || x->where() == want : x->modem_crypto().ext) { if (!m) m = x; n++; }
+		}
+		if (!m) { bad(want.empty() ? "no wrol-xara modem (one that answers WROL) is connected" : "no VARA-protocol modem " + want); return true; }
+		if (n > 1 && want.empty()) { bad("more than one wrol-xara modem: give \"modem\" (its name, e.g. vara-hf 127.0.0.1:8300)"); return true; }
+		const std::string action = v.str("action", "status");
+		const bool ack = v.str("ack") == crypto_ack_word();
+		if (action == "mode" && v.str("mode") != "off") {
+			if (!ack) { bad("turning the modem's encryption on needs \"ack\":\"NOT-AMATEUR\". ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS: only where it is lawful"); return true; }
+			if (!modem_ack_rt_ && !o_.modem_ack) say("the NOT-AMATEUR acknowledgement for an external modem's encryption was given through the API (this run)");
+			modem_ack_rt_ = true;
+		}
+		const bool verified = v.get("verified") ? v.get("verified")->b : false;
+		const std::string e = m->crypto_request(action, v.str("call"), v.str("fingerprint"), verified, v.str("mode"), ack);
+		if (!e.empty()) { bad(e); return true; }
+		if (action != "status" && action != "peers" && action != "peer") say("relayed to the wrol-xara modem at " + m->where() + ": " + m->modem_crypto().last_cmd);
+		ok("sent to the modem: " + m->modem_crypto().last_cmd + " (its answer follows in the transport state)", ",\"modem\":" + jsonm::quote(m->name()) + ",\"crypto\":" + m->modem_crypto().json());
 		return true;
 	}
 	if (type == "transport_verify") {

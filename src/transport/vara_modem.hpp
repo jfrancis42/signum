@@ -52,6 +52,22 @@ private:
 	std::string buf_;
 };
 
+// What is known about each modem that speaks this host protocol, found from its VERSION reply (kVaraQuirks in
+// vara_modem.cpp, a table: one line per modem, so adding a modem is adding a line). `needle` is searched, in upper case,
+// in everything the modem said to VERSION; the first line that matches wins, so specific names come before general ones.
+struct VaraQuirk {
+	const char *id;                      // what the log and the status call it
+	const char *needle;                  // upper case, in the VERSION reply
+	int band;                            // 1 = an HF modem, 0 = an FM modem, -1 = not told by the name (the setting decides)
+	bool bw;                             // takes BW500 / BW2300 / BW2750 (an HF modem)
+	double prior;                        // bytes/s expected before a sync is measured, 0 = the band's default (300 HF, 800 FM)
+	unsigned flags;                      // VQ_*
+};
+enum : unsigned {
+	VQ_NONE = 0,                         // (flags for the oddities a modem shows in testing are added here, one bit each)
+};
+const VaraQuirk *vara_identify(const std::string &version_text);   // nullptr: not a modem in the table
+
 class VaraModemAdapter;
 
 class VaraLink : public Link {
@@ -80,7 +96,8 @@ private:
 class VaraModemAdapter : public Adapter {
 public:
 	std::string host = "127.0.0.1", port = "8300";
-	bool hf = true;                      // modem=hf (default) or fm
+	bool hf = true;                      // modem=hf or fm; with modem=auto (the default) what the modem says it is (HF until it does)
+	bool band_given = false;             // modem=hf|fm was written: it overrides what the modem says
 	int bw = 2300;                       // HF only: 500, 2300 or 2750
 	std::string vara_call;               // MYCALL (default: the station's call)
 	size_t window = 4096;                // bytes outstanding at the modem
@@ -89,18 +106,23 @@ public:
 	const AddressBook *book = nullptr;
 
 	~VaraModemAdapter() override;
-	// --vara-modem [HOST:]PORT[,modem=fm|hf][,bw=500|2300|2750][,call=CALL][,window=N]: "" or why not
+	// --vara-modem [HOST:]PORT[,modem=auto|fm|hf][,bw=500|2300|2750][,call=CALL][,window=N]: "" or why not
 	static std::string parse(const std::string &spec, VaraModemAdapter &a);
 	// "" or why this modem is this station's own --vara server (its command port or its data port, on this machine)
 	std::string own_server_clash(int own_port, const std::string &own_bind) const;
 	std::string where() const { return host + ":" + port; }
 	std::string kind() const { return hf ? "vara-hf" : "vara-fm"; }
+	// until the modem has said what it is, a modem that was not told its band carries both kinds
+	bool kind_ok(const std::string &k) const { return k == kind() || (!band_given && !ident_done_ && (k == "vara-hf" || k == "vara-fm")); }
+	const VaraQuirk *quirk() const { return quirk_; }
+	bool identified() const { return ident_done_; }
 
 	std::string name() const override { return kind() + " " + where(); }
-	bool serves(const std::string &k) const override { return k == kind(); }
+	bool serves(const std::string &k) const override { return kind_ok(k); }
 	bool rf(const std::string &) const override { return true; }
-	// GUESSES until a sync is measured (VARA FM roughly 1.5 kB/s at best, VARA HF 100-2000 B/s by bandwidth): kept low
-	double prior_rate(const std::string &) const override { return hf ? 300.0 : 800.0; }
+	// GUESSES until a sync is measured (VARA FM roughly 1.5 kB/s at best, VARA HF 100-2000 B/s by bandwidth), unless the
+	// modem's table line says better: kept low
+	double prior_rate(const std::string &) const override { return quirk_ && quirk_->prior > 0 ? quirk_->prior : hf ? 300.0 : 800.0; }
 	bool reaches(const std::string &k, const std::string &addr) const override;
 	void pump(double now) override;
 	std::shared_ptr<Link> call(const std::string &peer, const std::string &k, const std::string &addr, std::string &err) override;
@@ -123,6 +145,9 @@ private:
 	bool up_ = false;
 	double next_try_ = 0, t_conn_ = 0, t_alive_ = 0, last_write_ = 0, last_report_ = 0, ending_until_ = 0;
 	std::string err_, identity_, mycall_sent_;
+	const VaraQuirk *quirk_ = nullptr;   // the modem's table line, once it has said what it is
+	bool ident_done_ = false;            // VERSION answered (or given up on): until then nothing is configured and no call is placed
+	double t_ident_ = 0;
 	int listen_sent_ = -1, bw_sent_ = 0;
 	bool want_listen_ = false, busy_ = false, ptt_ = false, licensed_ = false, have_license_ = false;
 	long buffer_ = 0;
@@ -140,6 +165,7 @@ private:
 	void send_cmd(const std::string &c) { cmd_.out += c + "\r"; }
 	void on_event(const VaraEvent &e, double now);
 	void configure();
+	void finish_ident(double now);
 	void move_data(double now);
 	bool flush(Sock &s);
 	friend class VaraLink;

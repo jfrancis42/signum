@@ -22,7 +22,7 @@ The address book (below) lists the ways each station can be reached. When a sync
 
 - **score = throughput × reliability.** Throughput is the last measured rate with that station over that
   transport (bytes moved / seconds linked); before anything is measured, a prior: TCP 200 kB/s, AX.25 9600
-  700 B/s, 1200 90 B/s, VARA FM 800 B/s, VARA HF 300 B/s (the last two are guesses: see [VARA](#vara-fm-and-vara-hf)), the radio link 150 B/s. Reliability is (calls that connected + 1) / (calls + 2)
+  700 B/s, 1200 90 B/s, VARA FM 800 B/s, VARA HF 300 B/s (the last two are guesses: see [VARA](#vara-protocol-modems)), the radio link 150 B/s. Reliability is (calls that connected + 1) / (calls + 2)
   × (syncs that ended normally + 1) / (syncs + 2), so a transport that keeps failing sinks below a slower one that
   works, and one failure does not bury a fast one.
 - The radio link is always a candidate. If the address book does not list it for the station, it is tried
@@ -145,36 +145,55 @@ The same Signum also synced through Dire Wolf with the Python `hf-sync` (its `ax
 A sync's own frames are up to about 1 kB and the sync protocol has no timers of its own, so the slow,
 half-duplex link needed no change to it: AX.25's own acknowledgements and retries carry it.
 
-## VARA FM and VARA HF
-
-**Tested with XARA only, not VARA itself.** VARA runs only on Windows and no Windows machine was available to
-test with. XARA speaks the same host protocol (ports 8300/8301, the same commands), so VARA is believed to work
-fine, but that is not yet confirmed.
+## VARA-protocol modems
 
 ```
-signum --vara-modem 127.0.0.1:8300,modem=hf,bw=2300          # a VARA HF modem on this machine (commands 8300, data 8301)
-signum --vara-modem 192.168.1.30:8300,modem=fm,call=N0XYZ-1  # VARA FM on another machine
+signum --vara-modem 127.0.0.1:8300,bw=2300                  # any VARA-protocol modem on this machine (commands 8300, data 8301)
+signum --vara-modem 192.168.1.30:8300,call=N0XYZ-1           # on another machine; HF or FM is found from its VERSION reply
+signum --vara-modem 127.0.0.1:8300,modem=fm                  # say it, for a modem that does not (Data2G FM)
 ```
 
-`--vara-modem [HOST:]PORT[,modem=fm|hf][,bw=500|2300|2750][,call=CALL][,window=N]`, repeatable (one adapter per
-modem). `PORT` is the modem's command port (data is `PORT + 1`; VARA's default is 8300); `modem` defaults to `hf`;
-`bw` is sent as `BW500` / `BW2300` / `BW2750` to an HF modem and is refused with `modem=fm` (VARA FM has no such
-command); `call` is the call sent as `MYCALL` (default the station's call); `window` is how many bytes may be
-outstanding at the modem (default 4096).
+`--vara-modem [HOST:]PORT[,modem=auto|fm|hf][,bw=500|2300|2750][,call=CALL][,window=N]`, repeatable (one adapter per
+modem). `PORT` is the modem's command port (data is `PORT + 1`; VARA's default is 8300). `modem=auto`, the default, asks
+the modem `VERSION` as soon as the ports are open and goes by the answer (below); `modem=hf` or `modem=fm` overrides the
+band it says. `bw` is sent as `BW500` / `BW2300` / `BW2750` to an HF modem and is refused with `modem=fm`; `call` is the
+call sent as `MYCALL` (default the station's call); `window` is how many bytes may be outstanding at the modem (default
+4096).
 
-**Signum is the client.** The VARA modem is a separate, closed-source program that the operator runs, licenses and
-connects to the radio and sound card; Signum only drives it through the host interface its author documents for programs
-such as Pat and Winlink Express (nothing of VARA is copied here). Signum sends `MYCALL`, `LISTEN ON` (when listening for
-sync calls), `BW...`, `CONNECT <me> <peer>`, `DISCONNECT` and `ABORT`, and reads `CONNECTED`, `DISCONNECTED`, `PENDING`,
-`CANCELPENDING`, `BUFFER`, `PTT`, `BUSY`, `REGISTERED`, `LINK REGISTERED`/`UNREGISTERED`, `IAMALIVE`, `MISSING SOUNDCARD`
-and `WRONG`; the data port carries the sync stream as raw bytes. One link at a time per modem.
+**Signum is the client.** The modem is a separate program that the operator runs and connects to the radio and sound
+card; Signum only drives it through the host interface its author documents for programs such as Pat and Winlink
+Express (nothing of any modem is copied here). Signum sends `VERSION`, `MYCALL`, `LISTEN ON` (when listening for sync
+calls), `BW...`, `CONNECT <me> <peer>`, `DISCONNECT` and `ABORT`, and reads `CONNECTED`, `DISCONNECTED`, `PENDING`,
+`CANCELPENDING`, `BUFFER`, `PTT`, `BUSY`, `REGISTERED`, `LINK REGISTERED`/`UNREGISTERED`, `IAMALIVE`,
+`MISSING SOUNDCARD` and `WRONG`; the data port carries the sync stream as raw bytes. One link at a time per modem.
 
 **Do not confuse it with `--vara PORT`**, which is the opposite direction: Signum's own *server* that lets Pat or
 Winlink Express use Signum's P1-P3 modes as if it were a VARA modem ([Connections](connections.md)). `--vara-modem`
-points Signum at somebody else's VARA modem and never at Signum's own `--vara` ports; a station started with a
+points Signum at somebody else's modem and never at Signum's own `--vara` ports; a station started with a
 `--vara-modem` on its own `--vara` command or data port (the same machine and port) refuses to start and says so.
 (`--vara`'s default port is 8300, the same as a VARA modem's: with no `--vara` given and a VARA modem already on 8300,
 Signum's server stays off and `--vara-modem 127.0.0.1:8300` is accepted; `--vara 0` turns the server off for certain.)
+
+### Which modem it is: identification
+
+Right after the two ports are open Signum sends `VERSION` and reads what comes back (up to 2 s; a modem that answers
+`WRONG` or nothing is taken as the settings say). Nothing else is sent, and no call is placed, until that is settled. The
+answer is looked up in a small table in `src/transport/vara_modem.cpp` (`kVaraQuirks`, one line per modem: its name in
+the reply, whether it is HF or FM, whether it takes the `BW` commands, a throughput prior and a flag word for oddities):
+
+| Modem | What `VERSION` says | Taken as |
+|---|---|---|
+| Mercury | `VARA version 4.9.0 registered`, then `VERSION MERCURY HF v4.9.0 (Mercury ...)` | `mercury`, HF |
+| XARA, VARA | `VERSION VARA HF v4.9.0` / `VERSION VARA FM v4.4.0` (the same words as VARA's own) | `vara-hf`, HF / `vara-fm`, FM |
+| Aether | `VERSION Aether HF 0.3.0-beta.30` / `VERSION Aether FM ...` | `aether-hf`, HF / `aether-fm`, FM (no `BW`: `WRONG`) |
+| Data2G | `VERSION Data2G 1.0.0` (the HF and the FM program say the same) | `data2g`, band not told: HF unless `modem=fm` |
+
+Identified HF modems get `BW`; an FM modem never does. An address-book line of kind `vara-hf` or `vara-fm` reaches a
+modem that has not been identified yet either way; once it has, only its own kind. A modem that is not in the table is
+taken as the settings say (HF unless `modem=fm`) and is driven exactly as before. The sync tab's transport state shows
+what it said (`identity`) and what it was taken for (`known_as`); the station log has one line for it.
+To add a modem, add its line to `kVaraQuirks` (and, if it needs something that is not a table value, a bit in
+`VaraQuirk::flags`).
 
 How the link behaves:
 
@@ -184,29 +203,77 @@ How the link behaves:
   (or a call still being set up) sends `ABORT`, and the modem is not given a new call until it has said `DISCONNECTED`.
 - An incoming connect (`PENDING`, then `CONNECTED`) is answered when listening for sync calls (`LISTEN ON` is only sent then).
 - If the modem's ports go away (the program was closed), the links end with a reason and Signum tries again every 5 s,
-  sending its set-up (`MYCALL`, `BW`, `LISTEN`) again. The Sync tab's transport state shows the modem's `PTT` and `BUSY`,
-  `BUFFER`, its registration and whether it has a sound card. A modem that reports `MISSING SOUNDCARD` is not called.
-- The throughput priors, **800 B/s for VARA FM and 300 B/s for VARA HF, are guesses** (VARA's own rates run from about
-  100 B/s in the narrow HF modes to well over 1 kB/s on FM and the widest HF mode, and depend on the signal); they only
-  decide the first order of tries and are replaced by the measured rate after the first sync of 4 kB or more.
+  sending its set-up (`VERSION`, `MYCALL`, `BW`, `LISTEN`) again. The Sync tab's transport state shows the modem's `PTT`
+  and `BUSY`, `BUFFER`, its registration and whether it has a sound card. A modem that reports `MISSING SOUNDCARD` is not
+  called.
+- The throughput priors, **800 B/s for an FM modem and 300 B/s for an HF modem, are guesses** (the modems' own rates run
+  from about 40 B/s in the narrow HF modes to well over 1 kB/s on FM and the widest HF mode, and depend on the signal);
+  they only decide the first order of tries and are replaced by the measured rate after the first sync of 4 kB or more.
+  A table line can carry a better prior for its modem.
 
-Tested with a stand-in modem that speaks the host protocol (no VARA program, no radio): first sync, delta, a sync cut at
-a third and resumed, the modem's ports vanishing and coming back, a busy channel with a call stopped, an unanswered call,
-and the refusal of the station's own `--vara` port.
+Tested with a stand-in modem that speaks the host protocol (`tests/vara_modem_test.cpp`, `tests/varalink.py`: first sync,
+delta, a sync cut at a third and resumed, the modem's ports vanishing and coming back, a busy channel with a call
+stopped, an unanswered call, the refusal of the station's own `--vara` port, and the identification of each modem's
+`VERSION` reply above), and against real modems:
 
-**With a real modem: XARA** (2026-12-21), the open-source modem that speaks VARA HF's protocol on the air and on
-its host ports. Two XARA 0.1.2 modems at 2300 Hz on one computer, joined by the ALSA loopback driver (no radio; XARA
-needs `--radio --ptt vox` before it will play into any sound device but its null one, and `--audio-latency-ms 400`
-for the loopback's buffering), each driven by a Signum with `--vara-modem 127.0.0.1:PORT,modem=hf,bw=2300`:
+### Loopback tests with real modems (2026-12-21 and 2026-12-27)
 
-| XARA | First sync (about 62 kB: a 50 kB file and 10 kB of text) | Delta sync | Speed reached |
-|---|---|---|---|
-| `--registered` (licensed speeds) | 252 s, identical at both ends | 74 s, identical | up to 7050 bps (level 16) |
-| unregistered | a 13 kB first sync in 592 s, identical | 198 s, identical | 175 bps (level 4), never higher on a clean channel: XARA's unregistered speeds, as far as can be told |
+Method, the same for each: two instances of the modem on one computer (the Linux build VM), joined by the ALSA loopback
+driver (`snd-aloop`, no radio, nothing on the air), each driven by a Signum
+(`--vara-modem 127.0.0.1:PORT,bw=2300`, `modem=` left out so the modem is identified), `tests/varalink.py --real --auto`:
+a first sync of about 62 kB (a 50 kB random file, three small ones and 10 kB of text) from A to B and 4 kB the other way,
+then a delta sync (one line edited at A, a new file at B). Both ends must hold identical trees. The channel is a digital
+cable: no noise, no fading, so the speeds are what each modem reaches on a perfect channel and the loopback's timing
+allows, not what a radio will give.
 
-Signum set the modem up (`MYCALL`, `BW2300`, `LISTEN`), called, and the sync ran over the data port unchanged. Both
-ends must use the same bandwidth: a 500 Hz caller and a 2300 Hz listener never connect. Not yet tried: a real VARA
-program, VARA FM, and either over a radio.
+| Modem (version) | Band | First sync | Delta sync | Fastest rate the modem showed |
+|---|---|---|---|---|
+| XARA 0.1.2 (`d4c1ef7`), `--registered` | HF 2300 | 258 s, identical | 73 s, identical | 7050 bps (level 16) |
+| XARA 0.1.2, `--registered` | FM narrow | 152 s, identical | 48 s, identical | 7087 bps (level 7) |
+| Mercury 1.9.29 + 99 commits (`138b2e06`, `master`) | HF 2300 | 276 s, identical | 43 s, identical | 3703 bps (level 25) |
+| Aether HF 0.3.0-beta.30 (`c92003de`) | HF 2300 | 861 s, identical | 46 s, identical | 9928 bps (raw), the sync ran at about 70 B/s |
+| Data2G 1.0.0 (`086bab1a`) | HF 2300 | 110 s, identical | 21 s, identical | 7805 bps (level 48) |
+| Data2G 1.0.0, FM profile | FM | 614 s, identical | 42 s, identical | 17270 bps (raw); the sync ran in the narrow 16-QAM mode |
+| Aether FM 0.3.0-beta.30 (beta) | FM | 406 s for a smaller set (about 16 kB: the file was 3 kB, not 50), identical | 136 s, identical | 9545 bps (raw); the sync ran at about 10 B/s |
+
+How each was started (the command lines are for a loopback; with a radio the sound card and PTT options are the modem's
+own):
+
+- **XARA** (open source, the VARA-compatible modem: <https://github.com/x0rro/xara>), `cargo build --release`:
+  `xara --call CALL --audio alsa --capture plughw:Loopback,1,1 --playback plughw:Loopback,0,0 --hf 2300 --radio --ptt vox
+  --audio-latency-ms 400 --registered --port 28300 --kiss-port off` for HF; for FM `--fm narrow` and **no**
+  `--audio-latency-ms`. XARA needs `--radio --ptt vox` before it will play into any sound device but its null one. With
+  `--audio-latency-ms 400` the FM pair connected and then lost the link within 20 s without moving a byte, twice: that
+  flag is for HF's long frames and is wrong for FM's short exchanges (the loopback's real latency is a few ms).
+  `--registered` gives XARA's licensed speeds: unregistered it stays at 175 bps. Both ends must use the same HF
+  bandwidth.
+- **Mercury** (Rhizomatica HERMES, C: <https://github.com/Rhizomatica/mercury>), `make HAVE_HAMLIB=0`:
+  `mercury -x alsa -i plughw:Loopback,1,1 -o plughw:Loopback,0,0 -p 28300 -b 28100 -P none -C /dev/null` (`-p` is the
+  command port, data is the next one; `-b`, the broadcast port, must differ between two instances on one machine).
+  Mercury takes one client per port, which Signum is.
+- **Aether HF** (Rust, <https://github.com/KK4ODA/aether-hf>, needs a Rust newer than 1.85: it uses `let` chains),
+  `cargo build --release -p aetherd` in `core/`: a `station.toml` per station with `callsign`, `[audio]` input and output,
+  `[ptt] kind = "host"`, `[radio] air = "hf"`, `bandwidth = 2300`, `call_tries = 6`, `[host] enabled = true`, `bind =
+  "127.0.0.1:28300"`, and `aetherd --config station.toml`. Quirks found: it asks the sound devices by name and gives up
+  for a second if the capture device cannot open yet; on the ALSA loopback a capture stream opens only after the other
+  end's playback does, so two Aether stations on one loopback each wait for the other until one is restarted. Its
+  debug recordings (a `recordings/` folder beside where it runs, 70 MB of WAV per 12 minutes) fill a disk quickly. It must not be run at `nice`:
+  its capture thread then misses audio and the rate falls. Its link is slower than the others on the same cable
+  because the loopback gives it ~25 ms holes in the capture (it logs them as "capture skipped"), each costing frames.
+- **Data2G** (<https://github.com/arodland/Data2G>, C++/Qt6 `data2g-host`; the FM program is the same code built with
+  `-DDATA2G_PROFILE=fm`): `data2g-host --mycall CALL --input-device "d2g A in" --output-device "d2g A out"
+  --command-port 28300 --kiss-port 28100 --ptt-method vox --no-rig --sample-rate 8000 --output-volume -6` (FM:
+  `data2g-host-fm ... --sample-rate 16000`), with the loopback subdevices named in an ALSA configuration. The
+  first attempts, at its default 48 kHz through ALSA's own converter and with digital silence between the bursts, never
+  connected (it measures a noise floor); the passing runs had a faint noise source mixed into the cable, its own
+  sample rate set to the cable's (8000 HF, 16000 FM: no conversion) and `--output-volume -6`. Which of these three
+  mattered was not separated. **Data2G FM answers `VERSION Data2G 1.0.0` like the HF program, so it must be given
+  `modem=fm`.** It reports `BUFFER` less the next burst's capacity (`--buffer-credit`, default -1) so Pat keeps a burst
+  queued; Signum waits for `BUFFER 0` before `DISCONNECT` and lost nothing with it.
+
+**Not tested:** VARA itself (Windows only), anything over a radio, chat (the transports carry sync, and with it
+messages, mail and bundles, not chat), and XARA unregistered since the 2026-12-21 run (13 kB first sync in 592 s at
+175 bps).
 
 ## An external SCS modem (PACTOR)
 

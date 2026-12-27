@@ -322,7 +322,7 @@ network features only between stations on one computer, not across a real networ
   live under one folder per station, so one account can run two Signums at once. Signum holds its folder while it
   runs; a second one finding it taken logs a warning and keeps its scheduler off instead of running the other
   station's schedule. `signum-loopback` gives each of its stations its own.
-- **VARA modem transport tested with a real modem ([Transports](transports.md#vara-fm-and-vara-hf)).** Two XARA
+- **VARA modem transport tested with a real modem ([Transports](transports.md#vara-protocol-modems)).** Two XARA
   modems over the ALSA loopback: first and delta syncs identical, up to 7050 bps with XARA's licensed speeds.
   Only XARA has been tested, not VARA itself (it runs only on Windows, and no Windows machine was available); it
   is believed to work fine.
@@ -473,7 +473,7 @@ network features only between stations on one computer, not across a real networ
   `transport_*` requests and the `transport` stream; `sync_state` gains `via`/`trying`/`last_via`. **OpenSSL 3
   (libcrypto) is now needed by every build** (it was only for `--enable-encryption`): the internet transport's
   encryption uses it; nothing on the air is encrypted in an amateur build.
-- **Sync over VARA FM and VARA HF modems ([Transports](transports.md#vara-fm-and-vara-hf)).** `--vara-modem HOST:PORT[,modem=fm|hf,bw=...]` drives an external VARA modem through its TCP command and data ports as a client (not `--vara`, Signum's own server for Pat and Winlink Express, which a `--vara-modem` refuses to point at); address-book kinds `vara-fm` and `vara-hf`; the orderly end waits for the modem's buffer to empty; throughput priors (800 and 300 B/s) are guesses until a sync is measured. Tested against a stand-in modem only.
+- **Sync over VARA FM and VARA HF modems ([Transports](transports.md#vara-protocol-modems)).** `--vara-modem HOST:PORT[,modem=fm|hf,bw=...]` drives an external VARA modem through its TCP command and data ports as a client (not `--vara`, Signum's own server for Pat and Winlink Express, which a `--vara-modem` refuses to point at); address-book kinds `vara-fm` and `vara-hf`; the orderly end waits for the modem's buffer to empty; throughput priors (800 and 300 B/s) are guesses until a sync is measured. Tested against a stand-in modem only.
 - **Bundles: store-and-forward on top of sync.** Files and messages for a station you do not sync with go
   station to station and a receipt comes back: drop a file in `to/<CALL>/` in any sync folder (it moves out of
   the folder into the store, a `NAME.signum-status` file beside it says where it is), give a folder a

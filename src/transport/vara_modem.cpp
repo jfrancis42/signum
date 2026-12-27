@@ -63,9 +63,33 @@ VaraEvent VaraEvent::parse(const std::string &line)
 	else if (k == "LINK" && w.size() > 1 && upper(w[1]) == "REGISTERED") e.kind = LINK_REGISTERED;
 	else if (k == "LINK" && w.size() > 1 && upper(w[1]) == "UNREGISTERED") e.kind = LINK_UNREGISTERED;
 	else if (k == "MISSING" && w.size() > 1 && upper(w[1]) == "SOUNDCARD") e.kind = MISSING_SOUNDCARD;
-	else if (k == "VARA") e.kind = VERSION;
+	else if (k == "VARA" || k == "VERSION") e.kind = VERSION;
 	else e.kind = OTHER;
 	return e;
+}
+
+// ---- the modems we know ----------------------------------------------------------------------------------------
+// One line per modem; the first line whose needle is in the VERSION reply (upper case) wins, so specific names come first.
+// What each says to VERSION (checked against the sources and on the loopback, docs/md/transports.md):
+//   Mercury   "VARA version 4.9.0 registered" then "VERSION MERCURY HF v4.9.0 (Mercury ...)"
+//   XARA      "VERSION VARA HF v4.9.0" or "VERSION VARA FM v4.4.0"      (the same words as VARA's own)
+//   Aether    "VERSION Aether HF 0.3.0-beta.30" / "VERSION Aether FM ..."  (no BW commands on FM)
+//   Data2G    "VERSION Data2G 1.0.0"
+static const VaraQuirk kVaraQuirks[] = {
+	// id           needle        band bw     prior B/s  flags
+	{"mercury",     "MERCURY",      1, true,   0,        VQ_NONE},
+	{"aether-fm",   "AETHER FM",    0, false,  0,        VQ_NONE},
+	{"aether-hf",   "AETHER HF",    1, true,   0,        VQ_NONE},
+	{"data2g",      "DATA2G",      -1, true,   0,        VQ_NONE},
+	{"vara-fm",     "VARA FM",      0, false,  0,        VQ_NONE},
+	{"vara-hf",     "VARA HF",      1, true,   0,        VQ_NONE},
+};
+
+const VaraQuirk *vara_identify(const std::string &text)
+{
+	const std::string t = upper(text);
+	for (const VaraQuirk &q : kVaraQuirks) if (t.find(q.needle) != std::string::npos) return &q;
+	return nullptr;
 }
 
 // ---- the link -------------------------------------------------------------------------------------------------
@@ -157,9 +181,10 @@ std::string VaraModemAdapter::parse(const std::string &spec, VaraModemAdapter &a
 		const size_t e = p.find('=');
 		const std::string key = p.substr(0, e), v = e == std::string::npos ? "" : p.substr(e + 1);
 		if (key == "modem") {
-			if (v == "hf") a.hf = true;
-			else if (v == "fm") a.hf = false;
-			else return "--vara-modem: modem=fm or modem=hf (VARA FM or VARA HF), not \"" + v + "\"";
+			if (v == "hf") { a.hf = true; a.band_given = true; }
+			else if (v == "fm") { a.hf = false; a.band_given = true; }
+			else if (v == "auto") a.band_given = false;
+			else return "--vara-modem: modem=auto, modem=fm or modem=hf (the modem says which; VARA FM or VARA HF), not \"" + v + "\"";
 		}
 		else if (key == "bw") {
 			a.bw = std::atoi(v.c_str());
@@ -178,7 +203,7 @@ std::string VaraModemAdapter::parse(const std::string &spec, VaraModemAdapter &a
 		}
 		else return "--vara-modem: unknown setting " + key + " (modem, bw, call, window)";
 	}
-	if (bw_given && !a.hf) return "--vara-modem: bw= is for modem=hf (VARA FM has no bandwidth command)";
+	if (bw_given && a.band_given && !a.hf) return "--vara-modem: bw= is for modem=hf (VARA FM has no bandwidth command)";
 	const int pn = std::atoi(a.port.c_str());
 	if (a.port.find_first_not_of("0123456789") != std::string::npos || pn <= 0 || pn > 65534) return "--vara-modem " + spec + ": the command port is 1-65534 (the data port is the next one)";
 	return "";
@@ -204,7 +229,7 @@ std::string VaraModemAdapter::wire_call() const { return upper(vara_call.empty()
 
 bool VaraModemAdapter::reaches(const std::string &k, const std::string &addr) const
 {
-	if (k != kind()) return false;
+	if (!kind_ok(k)) return false;
 	const size_t at = addr.find('@');
 	if (at == std::string::npos) return true;
 	const std::string w = addr.substr(at + 1);
@@ -265,18 +290,31 @@ void VaraModemAdapter::lost(const std::string &why)
 	buffer_ = 0;
 	unconf_ = 0;
 	ending_until_ = 0;
+	ident_done_ = false;
 	busy_ = ptt_ = false;
 	if (link_) { auto l = link_; link_.reset(); l->ended("the connection to the VARA modem was lost"); }
 	for (auto &in : incoming_) if (in->view().state != State::STANDBY) static_cast<VaraLink *>(in.get())->ended("the connection to the VARA modem was lost");
 	incoming_.clear();
 }
 
+void VaraModemAdapter::finish_ident(double now)
+{
+	if (ident_done_) return;
+	ident_done_ = true;
+	quirk_ = vara_identify(identity_);
+	if (quirk_ && !band_given && quirk_->band >= 0) hf = quirk_->band == 1;
+	(void)now;
+	if (log) log(std::string("the modem at ") + where() + (identity_.empty() ? " did not answer VERSION" : " says \"" + identity_ + "\"") +
+	             (quirk_ ? std::string(": known as ") + quirk_->id : std::string(": not in the table of known modems, taken as ") + (hf ? "an HF" : "an FM") + " VARA modem") +
+	             ", " + (hf ? "HF" : "FM") + (band_given ? " (as set)" : ""));
+}
+
 void VaraModemAdapter::configure()
 {
-	if (!up_) return;
+	if (!up_ || !ident_done_) return;
 	const std::string wc = wire_call();
 	if (!wc.empty() && wc != mycall_sent_ && !link_) { send_cmd("MYCALL " + wc); mycall_sent_ = wc; }
-	if (hf && bw_sent_ != bw && !link_) { send_cmd("BW" + std::to_string(bw)); bw_sent_ = bw; }
+	if (hf && (!quirk_ || quirk_->bw) && bw_sent_ != bw && !link_) { send_cmd("BW" + std::to_string(bw)); bw_sent_ = bw; }
 	const int want = want_listen_ && !mycall_sent_.empty() ? 1 : 0;
 	if (want != listen_sent_ && !mycall_sent_.empty()) { send_cmd(want ? "LISTEN ON" : "LISTEN OFF"); listen_sent_ = want; }
 }
@@ -313,6 +351,10 @@ void VaraModemAdapter::pump(double now)
 		listen_sent_ = -1;
 		bw_sent_ = 0;
 		identity_.clear();
+		quirk_ = nullptr;
+		ident_done_ = false;
+		t_ident_ = now;
+		send_cmd("VERSION");   // every modem of the table answers it; the answer decides what is sent next (finish_ident)
 		if (log) log("connected to the " + kind() + " modem " + where() + " as " + wire_call() + (hf ? " (BW" + std::to_string(bw) + ")" : ""));
 	}
 	char buf[16384];
@@ -344,6 +386,7 @@ void VaraModemAdapter::pump(double now)
 		return;
 	}
 	if (!early_.empty() && now - early_t_ > 5) early_.clear();
+	if (!ident_done_ && now - t_ident_ > 2) finish_ident(now);   // a modem that does not answer VERSION: taken as set
 	configure();
 	move_data(now);
 	if (!flush(cmd_)) return;
@@ -367,8 +410,16 @@ void VaraModemAdapter::on_event(const VaraEvent &e, double now)
 	case VaraEvent::MISSING_SOUNDCARD:
 		if (err_ != "the modem has no sound card") { err_ = "the modem has no sound card"; if (log) log(kind() + " modem " + where() + ": MISSING SOUNDCARD (its sound card is not set up)"); }
 		return;
-	case VaraEvent::VERSION: identity_ = e.text; return;
-	case VaraEvent::WRONG: if (log) log(kind() + " modem " + where() + " refused a command (WRONG)"); return;
+	case VaraEvent::VERSION:
+		if (!ident_done_) {
+			identity_ += (identity_.empty() ? "" : " | ") + e.text;
+			if (upper(e.text).compare(0, 8, "VERSION ") == 0) finish_ident(now);   // the answer proper (Mercury sends a VARA line before it)
+		}
+		return;
+	case VaraEvent::WRONG:
+		if (!ident_done_) { finish_ident(now); return; }   // VERSION refused
+		if (log) { log(kind() + " modem " + where() + " refused a command (WRONG)"); }
+		return;
 	case VaraEvent::PENDING: case VaraEvent::CANCELPENDING: case VaraEvent::OK: case VaraEvent::OTHER: case VaraEvent::NONE: return;
 	case VaraEvent::CONNECTED: {
 		const std::string me = wire_call();
@@ -463,7 +514,8 @@ void VaraModemAdapter::move_data(double now)
 
 std::shared_ptr<Link> VaraModemAdapter::call(const std::string &peer, const std::string &k, const std::string &addr, std::string &err)
 {
-	if (k != kind()) { err = kind() + " does not carry " + k; return nullptr; }
+	if (!kind_ok(k)) { err = kind() + " does not carry " + k; return nullptr; }
+	if (up_ && !ident_done_) { err = "the " + kind() + " modem " + where() + " has not said what it is yet (VERSION): try again in a moment"; return nullptr; }
 	if (!up_) { err = "the " + kind() + " modem " + where() + " is not connected" + (err_.empty() ? "" : ": " + err_); return nullptr; }
 	std::string far = upper(addr.substr(0, addr.find('@')));
 	if (far.empty()) far = upper(peer);
@@ -489,7 +541,7 @@ std::string VaraModemAdapter::status_json() const
 {
 	const double now = mono_now();
 	return "{\"name\":" + jsonm::quote(name()) + ",\"serves\":[" + jsonm::quote(kind()) + "],\"modem\":" + jsonm::quote(hf ? "hf" : "fm") +
-	       ",\"tnc\":" + jsonm::quote(where()) + ",\"connected\":" + (up_ ? "true" : "false") + ",\"identity\":" + jsonm::quote(identity_) +
+	       ",\"tnc\":" + jsonm::quote(where()) + ",\"connected\":" + (up_ ? "true" : "false") + ",\"identity\":" + jsonm::quote(identity_) + ",\"known_as\":" + jsonm::quote(quirk_ ? quirk_->id : "") +
 	       ",\"call\":" + jsonm::quote(wire_call()) + ",\"bw\":" + std::to_string(hf ? bw : 0) + ",\"listening\":" + (up_ && listen_sent_ == 1 ? "true" : "false") +
 	       ",\"busy\":" + (busy_ ? "true" : "false") + ",\"ptt\":" + (ptt_ ? "true" : "false") + ",\"buffer\":" + std::to_string(buffer_) +
 	       ",\"registered\":" + (have_license_ ? (licensed_ ? "true" : "false") : "null") + ",\"alive_s\":" + (t_alive_ > 0 ? num(now - t_alive_, 0) : "null") +

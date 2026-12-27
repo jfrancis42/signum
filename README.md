@@ -403,10 +403,11 @@ are the best case: an HF path is slower, often much slower. None has been tried 
 | [Dire Wolf](https://github.com/wb2osz/direwolf) (AX.25 packet, 1200 AFSK) | 1.7 | `--agw` | 499 s (64 kB) | 24 s |
 | [modem73](https://github.com/RFnexus/modem73) (OFDM, KISS) | 2.5.0-8 (git `af5babb`) | `--kiss-modem ...,mtu=510` | 773 s (64.5 kB; 630 s with its `--csma-burst 4`) | 87 s |
 | Dire Wolf 9600 bd, as a KISS TNC on a serial port (a pseudo-terminal) | 1.7 | `--kiss-modem` | 95 s (64.5 kB) | 22 s |
-| [wrol-xara](https://github.com/jfrancis42/wrol-xara) HF, encryption off | 0.1.2 + host-port extension | `--vara-modem` | 253 s | 74 s |
-| wrol-xara HF, AES | same | `--vara-modem ...,crypto=aes` | 432 s (handshake 15-23 s a link) | 86 s |
-| wrol-xara HF, PQC | same | `--vara-modem ...,crypto=pqc` | 442 s (handshake 33-35 s a link) | 98 s |
-| wrol-xara FM narrow, AES | same | `--vara-modem ...,crypto=aes` | 162 s (handshake 11-12 s a link) | 54 s |
+| [wrol-xara](https://github.com/jfrancis42/wrol-xara) HF, encryption off | 0.1.2 + host-port extension | `--vara-modem` | 181 s | 74 s |
+| wrol-xara HF, AES | same | `--vara-modem ...,crypto=aes` | 193 s (handshake 16-23 s a link) | 87 s |
+| wrol-xara HF, PQC | same | `--vara-modem ...,crypto=pqc` | 203 s (handshake 19-41 s a link) | 97 s |
+| wrol-xara FM narrow, encryption off | same | `--vara-modem` | 101 s | 48 s |
+| wrol-xara FM narrow, AES | same | `--vara-modem ...,crypto=aes` | 106 s (handshake 11-12 s a link) | 54 s |
 
 - **One option for every VARA-protocol modem.** `--vara-modem` asks the modem who it is (`VERSION`) and applies what
   is known about it (HF or FM, whether it takes bandwidth commands); `modem=hf|fm` overrides. Data2G's FM program
@@ -426,8 +427,9 @@ are the best case: an HF path is slower, often much slower. None has been tried 
   API, where you can also verify a key or accept a changed one (by typing its fingerprint). Private keys never leave
   the modem. Tested on the loopback: AES and PQC on HF, AES on FM, a changed key refused and then accepted, and
   plain XARA unaffected. **Encryption is illegal on the amateur bands**: turning it on needs
-  `--modem-encryption-ack NOT-AMATEUR`, in every package. On HF, AES currently makes the first sync about 70 %
-  slower than with encryption off; the handshakes explain under 25 s of that, and the rest is being looked at. The
+  `--modem-encryption-ack NOT-AMATEUR`, in every package. On HF, AES costs the handshake (16-23 s a link) and
+  nothing else: 193 s against 181 s for the first sync. (It looked 70 % slower until the window to the modem followed the
+  modem's bit rate: a fixed 4096 bytes let XARA's queue run dry, and it then lost a minute at level 1.) The
   host-port extension Signum needs is on wrol-xara's `host-crypto` branch, not yet published.
 - **Aether** was slow on the loopback because the loopback starves its capture (about 25 ms holes), not because of
   the modem; its FM test was cut to a 16 kB sync for that reason.

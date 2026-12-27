@@ -165,7 +165,9 @@ repeatable (one adapter per modem; `crypto` and `require_crypto` are wrol-xara's
 the modem `VERSION` as soon as the ports are open and goes by the answer (below); `modem=hf` or `modem=fm` overrides the
 band it says. `bw` is sent as `BW500` / `BW2300` / `BW2750` to an HF modem and is refused with `modem=fm`; `call` is the
 call sent as `MYCALL` (default the station's call); `window` is how many bytes may be outstanding at the modem (default
-4096).
+4096; with `window=N` written, exactly N). For XARA, wrol-xara and the modems that say VARA's words the window is 4096 at
+least and grows with the modem's transmit rate (its `BITRATE (n) <bps> bps TX` lines): 15 s of that rate, at most 32768
+(11 kB at level 15 of XARA HF). A fixed 4096 let the modem's queue run dry mid-turn (below).
 
 **Signum is the client.** The modem is a separate program that the operator runs and connects to the radio and sound
 card; Signum only drives it through the host interface its author documents for programs such as Pat and Winlink
@@ -309,10 +311,11 @@ allows, not what a radio will give.
 | Data2G 1.0.0 (`086bab1a`) | HF 2300 | 110 s, identical | 21 s, identical | 7805 bps (level 48) |
 | Data2G 1.0.0, FM profile | FM | 614 s, identical | 42 s, identical | 17270 bps (raw); the sync ran in the narrow 16-QAM mode |
 | Aether FM 0.3.0-beta.30 (beta) | FM | 406 s for a smaller set (about 16 kB: the file was 3 kB, not 50), identical | 136 s, identical | 9545 bps (raw); the sync ran at about 10 B/s |
-| wrol-xara (`host-crypto`, XARA 0.1.2 + encryption), encryption off | HF 2300 | 253 s, identical | 74 s, identical | 7050 bps (level 16): XARA's own figures |
-| wrol-xara, `crypto=aes,require_crypto` set by Signum | HF 2300 | 432 s, identical | 86 s, identical | handshake 15-23 s per link |
-| wrol-xara, `crypto=pqc,require_crypto` | HF 2300 | 442 s, identical | 98 s, identical | handshake 33-35 s per link |
-| wrol-xara, `crypto=aes,require_crypto` | FM narrow | 162 s, identical | 54 s, identical | handshake 11-12 s per link |
+| wrol-xara (`host-crypto`, XARA 0.1.2 + encryption), encryption off | HF 2300 | 181 s, identical | 74 s, identical | 7050 bps (level 16): XARA's own figures |
+| wrol-xara, `crypto=aes,require_crypto` set by Signum | HF 2300 | 193 s, identical | 87 s, identical | handshake 16-23 s per link |
+| wrol-xara, `crypto=pqc,require_crypto` | HF 2300 | 203 s, identical | 97 s, identical | handshake 19-41 s per link |
+| wrol-xara, encryption off | FM narrow | 101 s, identical | 48 s, identical | |
+| wrol-xara, `crypto=aes,require_crypto` | FM narrow | 106 s, identical | 54 s, identical | handshake 11-12 s per link |
 
 The wrol-xara runs (2026-12-27, `tests/wrolxara_link.sh`) also checked the following.
 
@@ -327,9 +330,18 @@ The wrol-xara runs (2026-12-27, `tests/wrolxara_link.sh`) also checked the follo
 - Unmodified XARA 0.1.2 on the same day gave 252 s / 74 s. It answered `WRONG` to `WROL`, was sent nothing more of
   the extension, and showed `crypto: null`: plain modems are driven as before.
 
-On HF, AES makes the first sync about 70% slower than wrol-xara with encryption off (432 s against 253 s). On FM the
-difference is small (162 s against 152 s). Where the time goes is not found yet. Handshakes account for under 25 s of
-it.
+With the window of 4096 bytes Signum used before 2026-12-27 the same runs gave 253 / 74 s (encryption off), 432 / 86 s
+(AES), 442 / 98 s (PQC) on HF and 152 / 48 s (off), 162 / 54 s (AES) on FM. The AES gap was not the encryption. It was a
+stall that plain XARA 0.1.2 has too: Signum kept 4096 bytes in the modem, a level-15 frame carries about 2.7 kB, and the
+modem's queue ran dry in the middle of a turn. XARA then handed the turn over, Signum's next write came about a second
+later, and the next turn started at level 5 while the other station still listened for level 15. That frame was lost, and
+the link crawled at level 1 (a few bytes a frame, 18 bps) for about 55-60 s before it recovered. The AES first sync had
+three such stalls (same data), the encryption-off one had one, plain XARA 0.1.2 one: two stalls and one handshake are the
+179 s between 432 s and 253 s. The modem's log showed it (`tx L1` frames, Signum's writes of 2 to 3 kB
+every 5 s into a modem that was not sending them), and a run with `window=16384` had none (205 s). Now the window follows
+the modem's transmit rate, and no run had a stall. What is left of the encryption's cost on HF is the handshake (16-23 s
+AES, 19-41 s PQC, once a link): 193 s against 181 s for the first sync, 87 s against 74 s for the delta. The numbers move
+by up to 15 s from run to run on the loopback (181 s and 167 s for the same encryption-off run).
 
 How each was started (the command lines are for a loopback; with a radio the sound card and PTT options are the modem's
 own):

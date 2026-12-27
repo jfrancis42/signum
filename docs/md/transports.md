@@ -304,8 +304,8 @@ allows, not what a radio will give.
 
 | Modem (version) | Band | First sync | Delta sync | Fastest rate the modem showed |
 |---|---|---|---|---|
-| XARA 0.1.2 (`d4c1ef7`), `--registered` | HF 2300 | 258 s, identical | 73 s, identical | 7050 bps (level 16) |
-| XARA 0.1.2, `--registered` | FM narrow | 152 s, identical | 48 s, identical | 7087 bps (level 7) |
+| XARA 0.1.2 (`d4c1ef7`), `--registered` | HF 2300 | 179 s, identical (258 s with the old fixed 4096-byte window) | 75 s, identical | 7050 bps (level 16) |
+| XARA 0.1.2, `--registered` | FM narrow | 99 s, identical (152 s with the old window) | 47 s, identical | 7087 bps (level 7) |
 | Mercury 1.9.29 + 99 commits (`138b2e06`, `master`) | HF 2300 | 276 s, identical | 43 s, identical | 3703 bps (level 25) |
 | Aether HF 0.3.0-beta.30 (`c92003de`) | HF 2300 | 861 s, identical | 46 s, identical | 9928 bps (raw), the sync ran at about 70 B/s |
 | Data2G 1.0.0 (`086bab1a`) | HF 2300 | 110 s, identical | 21 s, identical | 7805 bps (level 48) |

@@ -30,10 +30,14 @@ Added:
   sync data. State, SAS and fingerprints in the transport status, the sync's `via`, the GUI's Sync tab and Crypto
   lamps, the log, `--on-event` and MQTT (`modem-crypto`); the `transport_modem_crypto` request verifies a key or
   accepts a changed one. Turning it on needs `--modem-encryption-ack NOT-AMATEUR`. Tested on the loopback (AES and
-  PQC on HF, AES on FM, a changed key, plain XARA unaffected). Known: on HF, AES makes the first sync about 70 %
-  slower (432 s against 253 s).
+  PQC on HF, AES on FM, a changed key, plain XARA unaffected). AES costs only its handshake (16-23 s a link):
+  first sync on HF 193 s against 181 s with it off.
 
 Changed:
+- `--vara-modem`: the window of bytes handed to the modem ahead of the far end's acknowledgement grows with the
+  modem's reported transmit rate (15 s of it, 4096 to 32768 bytes) on XARA, wrol-xara and modems answering in VARA's
+  words; a fixed 4096 bytes let the modem's queue run dry mid-turn, after which XARA lost about a minute at level 1.
+  XARA on the loopback: HF first sync 179 s (was 258 s), FM 99 s (was 152 s). `window=N` still sets it exactly.
 - README reorganised: the three packages, then the modems, then the comms software and the modems it works with.
 
 Fixed:

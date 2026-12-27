@@ -381,6 +381,21 @@ packet, over an external SCS PACTOR modem, and over **other people's soundcard m
 Mercury, Data2G and the others below. Each station measures the links it has and picks the best one for each
 message; nobody picks a transport by hand.
 
+The front panel follows the modem in use: it rebuilds itself once for each external modem, with the lamps that
+modem really reports and the seven-segment throughput windows every modem gets (all four below are during a sync on
+the loopback test bench, no radio):
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/panel-wrolxara-aes.png" alt="The panel for wrol-xara with its AES encryption on"><br><sub><b>wrol-xara (FM narrow) with its AES encryption on</b>, driven by signum-comms: the modem's Key and Secure lamps lit, the key not yet verified (amber); S/N, speed level, bit/s each way and the modem's buffer as the modem reports them.</sub></td>
+<td width="50%"><img src="docs/images/panel-ardopcf.png" alt="The panel for ardopcf"><br><sub><b>ardopcf (ARDOP, 2000 Hz)</b>: sending (ISS), TX on, the bandwidth, the modem's buffer and the turns so far. ardopcf reports no S/N or speed level during a link, and the panel says so.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/panel-kiss-direwolf.png" alt="The panel for a KISS TNC"><br><sub><b>Dire Wolf at 9600 bd as a KISS TNC on a serial port</b>: KISS reports nothing back, so the lamps and windows come from Signum's own link over it: frames out and in, frames in flight, resends, rate and round-trip latency.</sub></td>
+<td width="50%"><img src="docs/images/panel-xara-fm.png" alt="The panel for XARA FM"><br><sub><b>XARA FM</b> (it introduces itself in VARA FM's words, which is how Pat sees it too): S/N, speed level 7, bit/s each way, TX and the busy channel.</sub></td>
+</tr>
+</table>
+
 ### Modems it works with
 
 <!-- EXT-MODEMS-TABLE -->
@@ -393,8 +408,8 @@ are the best case: an HF path is slower, often much slower. None has been tried 
 
 | Modem | Version tested | Signum option | First sync, about 62 kB | Delta |
 |---|---|---|---|---|
-| [XARA](https://github.com/NR5P/xara) HF (licensed speeds) | 0.1.2 | `--vara-modem` | 258 s | 73 s |
-| XARA FM | 0.1.2 | `--vara-modem` | 152 s | 48 s |
+| [XARA](https://github.com/NR5P/xara) HF (licensed speeds) | 0.1.2 | `--vara-modem` | 179 s (258 s before pre4's window change) | 75 s |
+| XARA FM | 0.1.2 | `--vara-modem` | 99 s (152 s before) | 47 s |
 | [Mercury](https://github.com/Rhizomatica/mercury) (HERMES) | 1.9.29 (git `138b2e06`) | `--vara-modem` | 276 s | 43 s |
 | [Data2G](https://github.com/arodland/Data2G) HF | 1.0.0 | `--vara-modem` | 110 s | 21 s |
 | Data2G FM | 1.0.0 | `--vara-modem ...,modem=fm` | 614 s | 42 s |

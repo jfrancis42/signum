@@ -11,7 +11,9 @@ Added:
   reports, plus the seven-segment throughput windows every modem gets from Signum's own link counters. It shows the
   modem carrying the link (`signum-all` switches to it and back), else the one picked on the panel. `signum-comms`
   shows its panel again (dark, with a hint, when no modem is set up). New WebSocket stream and request `modem_panel`
-  (src/web/README.md). [The panel for other modems](gui.md#the-panel-for-other-modems).
+  (src/web/README.md). [The panel for other modems](gui.md#the-panel-for-other-modems). Checked live during syncs on
+  the loopback over XARA HF and FM, wrol-xara with AES, ardopcf, Dire Wolf as a KISS TNC, Dire Wolf through AGW and
+  SCS host mode (Signum's own SCS emulation).
 - **External modems as transports for the comms software**, each tested over an ALSA audio loopback (no radio):
   XARA 0.1.2 HF and FM, Mercury 1.9.29, Data2G 1.0.0 HF and FM, Aether HF and FM 0.3.0-beta.30, Ion HF
   0.1.0-beta.1, VardeFM 0.3.3 (all through `--vara-modem`), ardopcf 1.0.4.1.3 (`--ardop-modem`), modem73 2.5.0 and

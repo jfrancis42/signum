@@ -34,6 +34,8 @@ Added:
   first sync on HF 193 s against 181 s with it off.
 
 Changed:
+- The GUI's tuning bar is gone (owner: it never visibly did anything); the Offset Hz readout shows the offset, and
+  the Peer lamps take its place. The TUI keeps its tuning row.
 - `--vara-modem`: the window of bytes handed to the modem ahead of the far end's acknowledgement grows with the
   modem's reported transmit rate (15 s of it, 4096 to 32768 bytes) on XARA, wrol-xara and modems answering in VARA's
   words; a fixed 4096 bytes let the modem's queue run dry mid-turn, after which XARA lost about a minute at level 1.

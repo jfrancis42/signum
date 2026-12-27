@@ -100,15 +100,14 @@ red). OK lights with Faster and with Long/short (those answers also take the pac
 Signum reads the same answers as the reference unit (P2 and P3 use one set of five control signals, P1 its own
 four); which signal means what depends on the one before it (two take turns as "received": the same one twice
 asks for a repeat), so the panel shows the meaning Signum took, not the signal. In the two-column panel (wider
-than 1100 px) they are one row over the Tuning display; in the one-column panel a box in the lamp block.
+than 1100 px) they are one row over the Peer lamps; in the one-column panel a box in the lamp block.
 
 The **RX audio** lamps are a small box in the lamp block: left of the Mode group, or beside the Link group,
 depending on the width.
 
-The **Peer** lamps sit just above the Tuning display, below the Link time row of readouts, in every build. Both are dark in
+The **Peer** lamps sit in the third row, left of the S/N window, in every build. Both are dark in
 standby, on a P1 link (P1 has no room for the marker) and until the other station is known; they never
-move between standby and a link, and they take no room of their own (the panel is exactly as tall as
-without them). More: [The peer marker](connections.md#the-peer-marker-is-the-other-station-a-signum).
+move between standby and a link. More: [The peer marker](connections.md#the-peer-marker-is-the-other-station-a-signum).
 
 **Readouts** (seven-segment, dark outside a link). The row of link readouts (Link time to Offset Hz) is the
 **advanced panel**: hidden unless Configure, **Display**, **Advanced panel** is On (default off, kept per browser).
@@ -127,7 +126,7 @@ S/N dB, Radio kHz and the clocks are always shown.
 | **S/N dB** | the received signal-to-noise ratio, in a 3 kHz bandwidth, over the last 10 s; `--` when not measurable (standby, nothing from the other station in the last 10 s, below about -5 dB, or, while we send, no noise reference yet or one older than 15 minutes); `99` when the gaps between its bursts are digital silence (a test link: no noise to measure). Lit in standby too (as `--`). Below, [Received S/N](#received-sn) |
 | **Radio kHz** | the radio's frequency, from the rig control the PTT uses (`--ptt rig:HOST:PORT`, rigctld): read every 2 s in standby, never during a call or a link (the last reading stays); `------` with no rig control, or when it does not answer. Read only: Signum never sets anything on the radio. 2 decimals below 10 MHz, 1 below 100 MHz |
 
-The S/N and Radio kHz windows sit beside the Tuning display in the two-column panel and at the end of the readouts
+The S/N and Radio kHz windows sit beside the Peer lamps in the two-column panel and at the end of the readouts
 row in the one-column panel. Nothing moves between standby and a link: every window keeps its width (the Link time
 keeps its colons dark).
 
@@ -210,11 +209,11 @@ held for 2 s, against full scale (32768, 0 dBFS; a sine at full scale has an RMS
 
 A good setting: band noise around -40 to -30 dBFS (RMS) with the radio's AGC on; a strong P3 signal then still
 peaks under -3 dBFS.
-**Tuning row:** 15 LEDs, 5 Hz each, the middle one for no offset; it turns
-red past 10 Hz. A small offset is normal and followed automatically. After a
-sudden jump of the other station's frequency during a link (a retune), Signum
-measures the new offset and follows it within about two failed packets, up
-to about ±70 Hz on P3 data and ±90-100 Hz on P2.
+The GUI has no tuning bar (removed in 3.0.0-pre4: it never visibly did anything): the **Offset Hz** readout
+shows the other station's frequency offset during a link. A small offset is normal and followed automatically.
+After a sudden jump of the other station's frequency during a link (a retune), Signum measures the new offset and
+follows it within about two failed packets, up to about ±70 Hz on P3 data and ±90-100 Hz on P2. (The TUI keeps its
+tuning row.)
 
 **Clocks:** **UTC** and **Local** time, 24-hour, from the browser's own
 clock (they run even while the connection is down). "Local" is the

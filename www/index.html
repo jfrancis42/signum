@@ -144,11 +144,10 @@ body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
 /* a phone (single column): tighter gaps so the four lamps and the caption stay one row down to 360 px
    (the Verified lamp's amber label reads UNVERIFIED in full) */
 @media (max-width: 460px) { #crgrp { gap: 6px; } #crgrp > .lamps { gap: 6px 7px; flex-wrap: nowrap; } #crgrp .lt { letter-spacing: .02em; } }
-/* the Peer lamps (Signum / Other, TODO t) sit between the Link time row and the Tuning display, just above the
-   tuning bar (owner, 2026-11-16; the panel must not get taller at any width): positioned in the free space over the
-   tuning column, so they take no space of their own and the panel's layout is the same with or without them */
-#tunecol { position: relative; }
-#peergrp { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+/* the Peer lamps (Signum / Other, TODO t) in the third row, left of the S/N window (where the tuning bar was until
+   the owner had it removed, 2026-12-27: it never visibly did anything; the Offset Hz readout shows the same number) */
+#tunecol { display: flex; align-items: flex-end; min-height: 32px; }
+#peergrp { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
 #peergrp .pcap { font-size: 9px; letter-spacing: .24em; text-transform: uppercase; color: rgba(220,228,236,.5); text-shadow: 0 -1px 0 rgba(0,0,0,.6); }
 #peergrp .lc { gap: 6px; } #peergrp .led { width: 12px; height: 12px; }
 #peergrp .lc[data-tip]:focus-visible { outline-offset: 2px; }
@@ -160,7 +159,7 @@ body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
 #aulamps { padding: 6px 9px 5px; flex-direction: column; align-items: flex-start; gap: 2px; flex-wrap: nowrap; }
 #aulamps .lc { gap: 6px; } #aulamps .lt { font-size: 9px; line-height: 13px; letter-spacing: .04em; }
 #aulamps .lt .g, #aulamps .lt .r, #aulamps .lt .y { display: inline; }
-/* the third row (owner, 2026-11-22): the far-end lamps over the tuning bar, the S/N and the radio's frequency beside
+/* the third row (owner, 2026-11-22): the far-end lamps over the Peer lamps, the S/N and the radio's frequency beside
    it, all in the height the Disconnect button already gave the row */
 #row3 { align-items: flex-end; }
 #infocol { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -173,8 +172,8 @@ body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
 .farbox .lt { font-size: 9.5px; letter-spacing: .04em; }
 #inforow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 22px 16px; }
 #row3 .clocks { margin-left: auto; }
-/* the S/N and the frequency: beside the tuning bar in the two-column panel; in the readouts row in the one-column
-   panel (1100 px and under), where that row has room and the tuning row does not (one copy shown, both kept live) */
+/* the S/N and the frequency: beside the Peer lamps in the two-column panel; in the readouts row in the one-column
+   panel (1100 px and under), where that row has room and the third row does not (one copy shown, both kept live) */
 .ro-narrow { display: none; }
 .mgrp { display: flex; align-items: flex-end; gap: 6px; }
 .mcol { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 15px; }
@@ -194,14 +193,6 @@ body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
 #modegrp { grid-column: 1 / -1; align-items: flex-start; margin-top: -6px; }
 #mlamps { flex-wrap: nowrap; }
 @media (min-width: 1640px) { .top, .wrap { max-width: 1560px !important; } #dispcol { grid-row: 1 / span 2; } #modegrp { grid-column: 2; align-items: flex-end; margin-top: 0; } }
-/* tuning row */
-.tuning { display: flex; gap: 4px; align-items: center; height: 17px; }
-.tuning .seg { width: 15px; height: 9px; border-radius: 2px; background: #2a1312;
-  box-shadow: 0 0 0 1px #0b0d0f, inset 0 1px 0 rgba(255,255,255,.06); }
-.tuning .seg.mid { background: #10261a; }
-.tuning .seg.on { background: linear-gradient(180deg, #ff8a80, #ff3b30 60%, #c2271f); box-shadow: 0 0 0 1px #0b0d0f, 0 0 9px 1px rgba(255,59,48,.6); }
-.tuning .seg.on.g { background: linear-gradient(180deg, #a6ffbf, #35f06a 60%, #1fa64a); box-shadow: 0 0 0 1px #0b0d0f, 0 0 9px 1px rgba(53,240,106,.6); }
-.tlabel { font-size: 9px; letter-spacing: .25em; color: rgba(220,228,236,.5); text-transform: uppercase; display: flex; justify-content: space-between; margin-top: 7px; }
 /* the CPU temperature, at the top: two readouts with engraved units and a lamp (amber 70 °C, red 80 °C) */
 .cputemp { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px;
   background: linear-gradient(180deg, #232a31, #1a1f25); box-shadow: 0 0 0 1px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.07); }
@@ -239,7 +230,7 @@ body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
 .pb .led:not(.yellow) { --c: #3a3520; }
 
 /* a two-column panel under 1640 px: a smaller display, so Channel, Link and RX audio stay one row beside it; under
-   1260 px the tuning row is tightened to stay one line */
+   1260 px the third row is tightened to stay one line */
 /* ... and the mode row in the lamp block's column, under it (its two lines may wrap there), so the Crypto lamps under
    the display never make the panel taller */
 @media (min-width: 1101px) and (max-width: 1639px) { #dm { max-width: 420px !important; } #dispcol { grid-row: 1 / span 2; } #modegrp { grid-column: 2; margin-top: 0; } #mlamps { flex-wrap: wrap; row-gap: 6px; } }
@@ -249,7 +240,7 @@ body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
 @media (max-width: 560px) { body { padding: 12px 16px 24px; } .panel { padding: 22px 14px 34px; gap: 16px; } .prow { gap: 14px 14px; }
   .clocks { gap: 10px 14px; } .clocks .segwin svg { height: 22px; }
   .readouts { gap: 10px 10px; } .segwin svg { height: 22px; } .segwin { padding: 5px 6px; }
-  .lt { font-size: 9px; } .lc { gap: 7px; } .led { width: 14px; height: 14px; } .mgrp { gap: 6px; } .tuning .seg { width: 12px; }
+  .lt { font-size: 9px; } .lc { gap: 7px; } .led { width: 14px; height: 14px; } .mgrp { gap: 6px; }
   .lgrp > .lamps { padding: 8px 10px 6px; gap: 10px 14px; } .top h1 { font-size: 13px; }
   .top { flex-wrap: wrap; gap: 8px 10px; } .tabs { flex-wrap: wrap; } .tab { padding: 10px 10px; } #mlamps { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 8px; } .mline { display: flex; align-items: flex-end; gap: 10px; } .msep { display: none; } .mlab2 { display: flex; } .lgrp { align-items: stretch; } #mlamps { flex-wrap: nowrap; } .mgrp.sl { gap: 2px; } .mgrp.sl .mcol { min-width: 12px; } .mgrp.sl .led.sm { width: 11px; height: 11px; }
   #tunecol { order: 2; } .lgrp > .farbox { width: auto; } #farlg2 { order: 4; } }
@@ -746,8 +737,6 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <div id="inforow">
       <div id="tunecol">
         <span id="peergrp"><span class="pcap">Peer</span><span class="lc" id="LC_pfer" data-tip tabindex="0"><i class="led sm" id="L_pfer"></i><span class="lt"><span class="g">Signum</span></span></span><span class="lc" id="LC_poth" data-tip tabindex="0"><i class="led sm" id="L_poth"></i><span class="lt"><span class="y">Other</span></span></span></span>
-        <div class="tuning" id="tuning"></div>
-        <div class="tlabel"><span>&minus;</span><span>Tuning</span><span>+</span></div>
       </div>
       <div class="ro" id="snr_ro" data-tip tabindex="0"><div class="segwin" id="ro_snr"></div><div class="cap">S/N dB</div></div>
       <div class="ro" id="khz_ro" data-tip tabindex="0"><div class="segwin" id="ro_khz"></div><div class="cap">Radio kHz</div></div>
@@ -1676,11 +1665,6 @@ document.addEventListener("keydown", e => {
   if ((e.key === "Enter" || e.key === " ") && el && el.matches && el.matches("[data-tip]")) { e.preventDefault(); if (tipFor === el) tipHide(); else tipShow(el); }
 });
 window.addEventListener("scroll", tipHide, {passive: true}); window.addEventListener("resize", tipHide);
-// The tuning row: 15 LEDs. The reference unit lights one LED per step of its tuning error, red
-// while the offset exceeds 10 Hz (seen on the reference unit). The TNC sends the LED (tune_led, 5 Hz
-// per LED: its choice, the reference unit's step is not known) and the colour (freq_led).
-const tun = D("tuning"), segs = [];
-for (let i = 0; i < 15; i++) { const s = document.createElement("i"); s.className = "seg" + (i === 7 ? " mid" : ""); tun.appendChild(s); segs.push(s); }
 // The top-left title: "SIGNUM by N0GQ", then the station's call once known
 function setTitle(call) { $("#title").innerHTML = `Signum <span class="by">by N0GQ</span> &middot; ${call.replace(/[&<>"]/g, "")}`; }
 let makerText = "Signum";
@@ -1843,7 +1827,7 @@ const SNRTIP = "Received S/N in dB, in a 3 kHz bandwidth: the other station's si
   "measured against a noise reference kept from standby or from this link's gaps (the radio's AGC changes the noise, so that is an estimate, and it reads low when it comes from standby).";
 const KHZTIP = "The radio's frequency in kHz, read from the rig control used for the PTT (--ptt rig:HOST:PORT, rigctld): every 2 s in standby, never during a call or a link " +
   "(the last value stays). Read only: nothing is ever set on the radio. ------: no rig control, or no answer from it.";
-// the far-end lamps, twice (one shown): over the tuning bar (two-column panel), and in the readouts row (one column)
+// the far-end lamps, twice (one shown): in the third row (two-column panel), and in the readouts row (one column)
 const FARL = [["ok", "fok", "g", "OK"], ["repeat", "frep", "r", "Repeat"], ["faster", "ffast", "g", "Faster"], ["slower", "fslow", "y", "Slower"], ["length", "flen", "y", "Long/short"]];
 for (const sfx of ["", "2"]) {
   D("fargrp" + sfx).innerHTML = (sfx ? "" : `<span class="pcap" id="farcap" data-tip tabindex="0">Far end</span>`) +
@@ -1972,18 +1956,6 @@ function alcCard(st) {
 
 // ---------------------------------------------------------------- render
 let last = null, online = false;
-function tuningRow(st, d) {
-  // the TNC's own indicator: tune_led (0..14, 7 = no offset, -1 = none) and freq_led ("red" past 10 Hz)
-  if (typeof st.tune_led === "number") {
-    const k = online ? st.tune_led : -1, green = st.freq_led !== "red";
-    segs.forEach((s, i) => { s.classList.toggle("on", i === k); s.classList.toggle("g", i === k && green); });
-    return;
-  }
-  const af = d.afc_hz, on = online && d.state && d.state !== "standby" && typeof af === "number";
-  const k = on ? Math.max(0, Math.min(14, Math.round(7 + af / 5))) : -1;
-  const green = on && Math.abs(af) <= 10;
-  segs.forEach((s, i) => { s.classList.toggle("on", i === k); s.classList.toggle("g", i === k && green); });
-}
 // The display's two lines: the TNC's text ("---STBY---", "CALL N0BBB", "P3 N0BBB"), and who
 // called: "OUTGOING" (we called) / "INCOMING" (they called), our own call in standby.
 function displayLines(st, d) {
@@ -2069,7 +2041,6 @@ function render(st) {
     setLed(D(`SLR_${i}`), on(m.gqtor && m.gq_rx === i ? "yellow" : "off"));
   }
   peerPanel(online ? st.peer : null);
-  tuningRow(st, d);
   readouts(d, online && linked);
   rxPanel(st, d, linked);
   $("#cards_rt").innerHTML = cpuCard(st) + decodeCard(d) + alcCard(st);

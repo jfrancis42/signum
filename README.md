@@ -4,16 +4,9 @@
 
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
-<table>
-<tr>
-<td width="50%"><img src="docs/images/tui.png" alt="The terminal front panel"></td>
-<td width="50%"><img src="docs/images/lcd.jpg" alt="The LCD front panel on a 3.5-inch screen beside the radio during a P3 link"></td>
-</tr>
-<tr>
-<td align="center">The same panel in a terminal</td>
-<td align="center">On a 3.5" LCD beside the radio (Raspberry Pi)</td>
-</tr>
-</table>
+| ![The terminal front panel](docs/images/tui.png) | ![The LCD front panel on a 3.5-inch screen beside the radio during a P3 link](docs/images/lcd.jpg) |
+|:---:|:---:|
+| The same panel in a terminal | On a 3.5" LCD beside the radio (Raspberry Pi) |
 
 **Why Signum:**
 - **No modem box.** A Linux computer (a Raspberry Pi 4 will do) and the radio's USB sound card replace a hardware
@@ -385,16 +378,13 @@ The front panel follows the modem in use: it rebuilds itself once for each exter
 modem really reports and the seven-segment throughput windows every modem gets (all four below are during a sync on
 the loopback test bench, no radio):
 
-<table>
-<tr>
-<td width="50%"><img src="docs/images/panel-wrolxara-aes.png" alt="The panel for wrol-xara with its AES encryption on"><br><sub><b>wrol-xara (FM narrow) with its AES encryption on</b>, driven by signum-comms: the modem's Key and Secure lamps lit, the key not yet verified (amber); S/N, speed level, bit/s each way and the modem's buffer as the modem reports them.</sub></td>
-<td width="50%"><img src="docs/images/panel-ardopcf.png" alt="The panel for ardopcf"><br><sub><b>ardopcf (ARDOP, 2000 Hz)</b>: sending (ISS), TX on, the bandwidth, the modem's buffer and the turns so far. ardopcf reports no S/N or speed level during a link, and the panel says so.</sub></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/images/panel-kiss-direwolf.png" alt="The panel for a KISS TNC"><br><sub><b>Dire Wolf at 9600 bd as a KISS TNC on a serial port</b>: KISS reports nothing back, so the lamps and windows come from Signum's own link over it: frames out and in, frames in flight, resends, rate and round-trip latency.</sub></td>
-<td width="50%"><img src="docs/images/panel-xara-fm.png" alt="The panel for XARA FM"><br><sub><b>XARA FM</b> (it introduces itself in VARA FM's words, which is how Pat sees it too): S/N, speed level 7, bit/s each way, TX and the busy channel.</sub></td>
-</tr>
-</table>
+| ![The panel for wrol-xara with its AES encryption on](docs/images/panel-wrolxara-aes.png) | ![The panel for ardopcf](docs/images/panel-ardopcf.png) |
+|:---:|:---:|
+| **wrol-xara (FM narrow) with its AES encryption on**, driven by signum-comms: the modem's Key and Secure lamps lit, the key not yet verified (amber); S/N, speed level, bit/s each way and the modem's buffer as the modem reports them. | **ardopcf (ARDOP, 2000 Hz)**: sending (ISS), TX on, the bandwidth, the modem's buffer and the turns so far. ardopcf reports no S/N or speed level during a link, and the panel says so. |
+
+| ![The panel for a KISS TNC](docs/images/panel-kiss-direwolf.png) | ![The panel for XARA FM](docs/images/panel-xara-fm.png) |
+|:---:|:---:|
+| **Dire Wolf at 9600 bd as a KISS TNC on a serial port**: KISS reports nothing back, so the lamps and windows come from Signum's own link over it: frames out and in, frames in flight, resends, rate and round-trip latency. | **XARA FM** (it introduces itself in VARA FM's words, which is how Pat sees it too): S/N, speed level 7, bit/s each way, TX and the busy channel. |
 
 ### Modems it works with
 

@@ -94,6 +94,7 @@ public:
 	hfsync::GatewayOpts gw_opts;         // the gateway services this station offers (gateway.hpp; set before start)
 	hfsync::UpdatesOpts upd_opts;        // software updates (updates.hpp, --updates; set before start)
 	std::string upd_test_root;           // a TEST build's --updates-pubkey (64 hex); ignored by any other build
+	std::vector<hfsync::NodeWatch> watch_fixed;   // --watch: the declared watch plan, for our node record (nodes.hpp)
 
 	~SyncWorker() { stop(); }
 
@@ -183,6 +184,7 @@ private:
 	std::unique_ptr<hfsync::Routing> routing_;   // the next hop for each bundle, over the network map (route.hpp)
 	std::string sched_json_;                     // the active schedule's sync entries, as the front end last sent them
 	hfsync::Nodes::Pos node_pos_;                // our position as sent (the front end's), for our record
+	std::string watch_auto_;                     // the schedule's and the modems' watch plan (the front end's), for our record
 	double next_bundles_ = 0;            // the next bundle pass while no session runs
 	std::unique_ptr<hfsync::Gateway> gw_;        // space weather and mail: every station's handlers, a gateway's services
 	std::unique_ptr<hfsync::Updates> upd_;       // signed software updates (updates.hpp): every station checks what it passes on
@@ -215,6 +217,8 @@ private:
 			}
 			nodes_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
 			nodes_->pos = node_pos_;
+			nodes_->fixed_watch = watch_fixed;
+			if (!watch_auto_.empty()) nodes_->set_auto_watch(watch_auto_);
 			nodes_->stats_path = links.stats_path;
 			nodes_->book_path = links.book_path;
 			if (reach) {
@@ -761,6 +765,12 @@ private:
 			if (nodes_) nodes_->pos = node_pos_;
 			return;
 		}
+		if (op == "watch_auto") {   // (from the front end when the schedule's or the modems' part changes: no answer;
+			                        // the record follows at the next pass, at most once in min_interval_s)
+			watch_auto_ = req;
+			if (nodes_) nodes_->set_auto_watch(req);
+			return;
+		}
 		if (!b || !nodes_) err = "no call sign set";
 		else if (!parsed) err = "bad request";
 		else if (op == "list") {}
@@ -783,6 +793,8 @@ private:
 		else if (op == "alias_delete") { err = nodes_->alias_delete(v.str("name")); if (err.empty()) bundle_pass(""); }
 		else if (op == "alias_trust") { err = nodes_->alias_trust(v.str("name")); if (err.empty()) bundle_pass(""); }
 		else if (op == "home") { err = nodes_->set_home(v.str("home")); if (err.empty()) bundle_pass(""); }
+		// the declared watch plan (nodes.md "The watch plan"): lines as --watch takes them; [] = none
+		else if (op == "watch") { err = nodes_->set_watch(strs("watch")); if (err.empty()) { nodes_->force_issue(); bundle_pass(""); } }
 		// post offices (postoffice.md): what this station names and offers, its mailboxes; answered by "po" too
 		else if (op == "po_status" || op == "po_mailboxes") {}
 		else if (op == "po_set") {
@@ -1254,8 +1266,10 @@ public:
 	std::string upd_test_root;           // --updates-pubkey in a TEST build only (64 hex)
 	std::function<void(const std::string &kind, const std::string &json)> on_event;   // "state","progress","info","ended",...
 	transport::Hub *hub = nullptr;       // the other transports (null: Signum's radio link only)
+	std::vector<hfsync::NodeWatch> watch;   // --watch: the declared watch plan (nodes.md "The watch plan"; set before start)
 
 	~SyncIface() { stop(); }
+	bool listening() const { return listen_; }   // sync calls are answered (--sync-listen, the Sync tab)
 
 	bool start(Core &core, std::string &err)
 	{
@@ -1269,6 +1283,7 @@ public:
 		w_.gw_opts = gw;
 		w_.upd_opts = upd;
 		w_.upd_test_root = upd_test_root;
+		w_.watch_fixed = watch;
 		w_.mycall = core.mycall();
 		w_.start();
 		hf_.reset(new transport::CoreLink(core));      // (registers its on_rx listener, as sync did before)

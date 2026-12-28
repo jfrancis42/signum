@@ -45,6 +45,19 @@ The **current scheduled frequency** is the frequency of the last `qsy`,
 frequency of its own is an excursion: after the sync the radio goes back to the
 current scheduled frequency.
 
+### It feeds the network map
+
+While the scheduler is on, the active schedule is part of this station's
+[watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day): its
+node record says where the station sits at each UTC time of day. Each `qsy`,
+`listen` or `sound` entry with a frequency counts from its time until the next
+such entry, with its transport and mode (`PKTUSB:3000` becomes the mode PKTUSB
+and 3000 Hz). A `sync` or `probe` excursion does not count. The plan covers the
+7 UTC days from today: an entry on some weekdays gives those weekdays, a one-off
+(a date) gives that date while it is in the week. A span that runs past
+midnight is one entry (`22:00-06:00`). Switching the scheduler off or making
+another schedule active changes the record (at most once in 10 minutes).
+
 ### Transports
 
 The model is transport-neutral. Signum's own HF modem (PACTOR/GQTor,

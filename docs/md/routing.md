@@ -23,6 +23,11 @@ router adds this station's own links, measured here:
 - the address book (a way the operator says a station is reached, with nothing proved yet);
 - this station's [schedule](schedule.md) of syncs with each peer.
 
+Records also carry each station's [watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)
+(which transports and frequencies it listens on, and when). **The router does not use it yet**: it is data for
+operators and the map. Using it to prefer a transport or frequency that is open at the time is left for later,
+because a link that has been proved (above) says more than a station's own plan.
+
 A record lists only links that had a contact, a measured speed or a sounding: a station never advertises an RF
 link it has not had. Records change only when a link changes noticeably (another hour, another speed, reliability
 by a quarter, the last contact by three days), so the daily renewal stays the 175-byte envelope.

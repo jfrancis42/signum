@@ -37,6 +37,7 @@ record. [Signing](signing.md#what-a-signing-build-does-with-unsigned-objects) ha
 | reach (`r`) | how it is reached over the internet ([transports.md](transports.md#getting-through-nat-direct-addresses-and-relays)): `tk` its transport key (X25519, base64: what a relay checks its clients against), `a` the addresses it can be called at directly (at most 8), `ro` the address of the relay it offers (it then also holds `@RELAY`), `via` the relays it is registered with (at most 4). A part that does not check is left out, never the whole record |
 | post offices | `po`: the [post offices](postoffice.md) it names (primary, backup) and when (`pot`); `pof`: at a post office, what it offers (whom it serves, retention, quota; the service `postoffice`). Mail is redirected only when both records agree |
 | services, storage | what it offers (free text, for example `relay`, `internet`, `winlink`; a [gateway](gateways.md) adds `spacewx` and `mail`, with the labels `@SPACEWX` and `@INTERNET`, while its option is on), and free disk space to the nearest power of ten |
+| watch plan (`w`) | which modems or transports and frequencies the station sits on at what UTC times of day, and whether it answers calls there: from its active schedule, its external modems and what its operator declares ([The watch plan](#the-watch-plan-modems-and-frequencies-by-time-of-day)). At most 32 entries |
 
 The format is `SGNR`, format 1. It has three parts:
 
@@ -50,7 +51,7 @@ survives an older one. A whole record is about 400 bytes.
 **A renewal is only the envelope** (about 175 bytes): a new sequence number and expiry over the same body hash.
 A station reissues its record:
 
-- when something in it changes (labels, links, position, services; a link only when it changes noticeably:
+- when something in it changes (labels, links, position, services, the watch plan; a link only when it changes noticeably:
   another hour or speed, reliability by a quarter, the last contact by three days);
 - every day otherwise;
 - at most once in 10 minutes, unless the change is a key event.
@@ -215,6 +216,88 @@ the call key.
 Files: `call.key` in the key directory (mode 0600, text `signum-call-key 1`, the call, the seed). `forget` renames it
 to `call.key.old`.
 
+## The watch plan: modems and frequencies by time of day
+
+A record can say where its station listens and when: on which modem or transport, on which frequency, at what
+UTC times of day, on which days, and whether it answers calls there. Other operators see it on the
+[Network tab](gui.md#network-tab) and on the map, so they know where to find the station without asking.
+
+The plan is built from three sources, in this order:
+
+1. **What the operator declares.** These are things Signum cannot know, such as a VARA FM modem on its own radio
+   on 145,050 kHz all day. They are set on the Network tab (**This station → Watch**, one entry per line), or
+   with `node_watch`, or with `--watch` (repeatable; `;` separates entries, so the
+   [settings file](options.md#the-settings-file)'s one `watch = ...` line can hold several). A line from `--watch` or the settings file is fixed for the
+   run and is not saved; a line set on the tab or through the API is kept in `config.json`.
+2. **The external modems** on a radio (`--vara-modem`, `--ardop-modem`, `--scs-modem`, `--kiss-modem`, `--agw`).
+   Each is listed all day under its address-book word (`vara-hf`, `vara-fm`, `ardop`, `pactor`, `kiss`, `ax25`),
+   with its bandwidth when the modem reports one. The frequency is **0**: it belongs to the modem's own radio, and
+   Signum does not know it and does not guess it. To give the frequency, declare the entry yourself.
+3. **The active schedule** (only while the scheduler is on). Each `qsy`, `listen` or `sound` entry with a frequency
+   counts from its time until the next such entry, with its transport and mode
+   ([Schedule](schedule.md#it-feeds-the-network-map)). A `sync` or `probe` with a frequency of its own is an
+   excursion and does not count. The plan covers the 7 UTC days from today, so a one-off entry (a date) appears
+   only in the week it falls in.
+
+The same entry from two sources is carried once, and the first source wins (yours, before the program's). An
+entry from the modems or the schedule says it answers calls only while the station listens for sync calls
+(`--sync-listen`, the Sync tab).
+
+**Size.** A record carries at most **32** entries. If the merged plan has more, the last are left out: the
+schedule's first, then the modems'. Signum says so once in the log (`the watch plan has N entries; ... are left
+out`), and the tab shows how many. Each entry takes about 30 to 70 bytes, so a full plan adds about 2 KB to the
+whole record. A renewal is still only the envelope.
+
+**When it changes.** A change reissues the record under the usual rules: at most once in 10 minutes
+(`min_interval_s`). A plan set on the tab or with `node_watch` reissues it at once, as labels do.
+
+The text form, as `--watch`, the tab and `node_watch` take it:
+
+```
+TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE[:BW]] [bw=HZ] [listen|nolisten]
+
+vara-fm 145050 00:00-24:00 daily
+signum-hf 7102 14:00-16:00 sat,sun mode=PKTUSB:3000
+ardop 3585 22:00-06:00 weekdays nolisten
+vara-hf 0
+```
+
+- `TRANSPORT`: one of the schedule's names (`signum-hf`, `vara-hf`, `vara-fm`, `ardop`, `ax25-1200`,
+  `ax25-9600`, `robust-packet`, `tcp`) or an address-book word. Any plain word is taken, so a newer transport
+  needs no change of format.
+- `KHZ`: the dial frequency in kHz, or 0 for none or not known.
+- The times are UTC. The default is `00:00-24:00`. An end before the start runs past midnight and belongs to the
+  day it starts.
+- `DAYS`: `daily` (the default), weekdays (`mon,wed,fri`, `weekdays`, `weekends`) or one date (`2026-12-24`), as in a
+  schedule.
+- `mode=`: a Hamlib mode, optionally with the passband in Hz. `bw=` gives the bandwidth on its own.
+- `nolisten`: the station is there but does not answer calls (`listen`, the default, says it does).
+
+**In the record** the plan is the body key `w`, a list of objects with short keys. A key at its default value is
+left out.
+
+| Key | | Default |
+|---|---|---|
+| `t` | transport | (required) |
+| `f` | frequency, kHz | 0: none, or not known |
+| `m` | mode | none |
+| `bw` | bandwidth or passband, Hz | none |
+| `s`, `e` | start and end, minutes of the UTC day (`e` < `s`: past midnight) | 0, 1440 |
+| `d` | days: a number is the weekdays (bit 0 = Sunday, so 62 = Monday to Friday); `"YYYY-MM-DD"` is that date only | daily |
+| `l` | `0`: does not answer calls there | answers |
+| `o` | where it came from: `m` declared, `x` an external modem, `s` the schedule | |
+
+For example: `"w":[{"t":"vara-fm","f":145050,"o":"m"},{"t":"signum-hf","f":7102,"m":"PKTUSB","bw":3000,"s":840,"e":960,"d":65,"o":"m"}]`.
+
+The plan is ordinary body JSON. It is covered by the body's hash, and so by the signature over the envelope, like
+every other field. An older Signum reads a record with `w`, verifies it, and passes it on unchanged, because
+unknown keys are kept. A newer station's entry that this build cannot read (a form of `d` it does not know, for
+example) is skipped, but the record is kept, and so are unknown keys inside an entry. A record without a plan has
+no `w` key, so its bytes are as before.
+
+**The router does not use the plan yet.** It is data for operators and for the map. Using it to prefer a
+transport or frequency that is open at the time is left for later ([Routing](routing.md)).
+
 ## Why one file per node, not one file with deltas
 
 Measured with `alias_test` (52 records, one changed): the whole map is 16,439 bytes; one record is about 340 bytes.
@@ -241,8 +324,12 @@ So aliases are their own small files too.
 
 ```json
 {"valid_days": 7, "renew_hours": 24, "min_interval_s": 600, "grace_days": 7, "key_grace_days": 30, "share_position": true,
- "services": ["relay"], "controlled": {"HQ": ["N0GQ"]}, "grants": ["..."]}
+ "services": ["relay"], "controlled": {"HQ": ["N0GQ"]}, "grants": ["..."], "watch": ["vara-fm 145050 00:00-24:00 daily"]}
 ```
+
+`watch`: the declared [watch plan](#the-watch-plan-modems-and-frequencies-by-time-of-day), one entry per line, as
+the tab and `node_watch` set it (a line edited by hand that does not read is left out of the record and kept in
+the file).
 
 `grace_days`: how long an expired record is still listed. `key_grace_days`: how long a rotated-away key still
 verifies bundles.
@@ -252,7 +339,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 
 | WebSocket request | Fields | |
 |---|---|---|
-| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`, `calls` (a call with several nodes: `members`, `home`, `note`), `op_refused`, `operator`, `call_key`, `home`, `aliases` (`list`, `refused`; each alias with `name`, `owner`, `node`, `state`, `members`, `desc`, `expanded`, `notes`, `expires`, `raw_env`, `raw_body`). Each node has `call`, `base`, `op_call`, `op_proven`, `raw_env`, `raw_body`, `state` (valid, expired, revoked), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store` and `bytes`. Each label lists its `holders` and whether it is a `group` |
+| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`, `calls` (a call with several nodes: `members`, `home`, `note`), `op_refused`, `operator`, `call_key`, `home`, `watch` (this station's plan by source: `declared`, `fixed` (from `--watch`), `modems`, `schedule`, then `carried` (what the record says), `dropped`, `max`), `aliases` (`list`, `refused`; each alias with `name`, `owner`, `node`, `state`, `members`, `desc`, `expanded`, `notes`, `expires`, `raw_env`, `raw_body`). Each node has `call`, `base`, `op_call`, `op_proven`, `raw_env`, `raw_body`, `state` (valid, expired, revoked), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store`, `watch` (each entry with `transport`, `khz`, `mode`, `bw`, `from`, `to` (UTC `HH:MM`), `days`, `listen`, `now` (it holds at the time of the list), `source` (`declared`, `modem`, `schedule`) and `text`) and `bytes`. Each label lists its `holders` and whether it is a `group` |
 | `node_labels_set` | `labels`, `groups` (lists), optionally `services`, `grants` | the labels this station holds; the record is reissued at once |
 | `node_trust` | `call` | accept a refused (changed) key by hand |
 | `node_grant` | `label`, `call` or `key`, `days`, `group` | as an authority: make a grant (answered with `grant`) |
@@ -261,6 +348,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 | `node_controlled` | `label`, `authorities` (empty: uncontrolled) | |
 | `node_key` | `action` (`rotate`, `revoke`), `why`, `confirm: true` | |
 | `node_position` | `share` | the position in our record or not |
+| `node_watch` | `watch` (a list of lines, as `--watch` takes them; `[]` = none) | the declared watch plan; a line that does not read refuses the whole request, naming it; the record is reissued at once |
 | `node_alias_set` | `name`, `members` (list), `desc` | make or change one of our aliases; published at once |
 | `node_alias_delete` | `name` | withdraw it (a signed tombstone) |
 | `node_alias_trust` | `name` | accept another owner's definition refused as "claimed it first here" |

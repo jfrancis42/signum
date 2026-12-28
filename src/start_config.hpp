@@ -104,6 +104,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"ardop-ptt", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"scs-modem", StartOpt::TEXT, 0, 0, nullptr},          // an external SCS PACTOR modem (docs/md/transports.md)
 	    {"modem-encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR|none"},   // an external modem's own encryption (wrol-xara), every build
+	    {"watch", StartOpt::TEXT, 0, 0, nullptr},              // the declared watch plan (docs/md/nodes.md): entries split by ;
 	    {"metrics", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt-id", StartOpt::TEXT, 0, 0, nullptr},

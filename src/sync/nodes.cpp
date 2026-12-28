@@ -9,6 +9,7 @@
 #include "sha256.hpp"
 #include "signing.hpp"
 #include "../sched/lqa.hpp"
+#include "../sched/schedule.hpp"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -212,6 +213,158 @@ bool NodeGrant::valid(int64_t now) const
 	return key_from_b64(by, k) && sig_from_b64(sig, g) && ed25519::verify(k, covered(), g);
 }
 
+// ---------------------------------------------------------------- the watch plan (nodes.md "The watch plan")
+
+namespace {
+std::string khz_text(double k) { char b[32]; std::snprintf(b, sizeof b, "%.10g", k); return b; }
+std::string hhmm(int m) { char b[16]; std::snprintf(b, sizeof b, "%02d:%02d", m / 60, m % 60); return b; }
+bool watch_word_ok(const std::string &s, size_t max)   // a transport or mode as typed: plain, no spaces
+{
+	if (s.empty() || s.size() > max) return false;
+	for (unsigned char c : s) if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) return false;
+	return true;
+}
+}  // namespace
+
+std::string NodeWatch::days_text() const
+{
+	signum::sched::Days d;
+	if (date >= 0) { d.kind = signum::sched::Days::DATE; d.date = date; }
+	else if ((mask & 0x7F) != 0x7F) { d.kind = signum::sched::Days::WEEKDAYS; d.mask = mask & 0x7F; }
+	return d.text();
+}
+
+std::string NodeWatch::json() const
+{
+	std::string j = "{\"t\":" + qb(tr);
+	if (khz > 0) j += ",\"f\":" + khz_text(khz);
+	if (!mode.empty()) j += ",\"m\":" + qb(mode);
+	if (bw > 0) j += ",\"bw\":" + std::to_string(bw);
+	if (from) j += ",\"s\":" + std::to_string(from);
+	if (to != 1440) j += ",\"e\":" + std::to_string(to);
+	if (date >= 0) j += ",\"d\":" + qb(days_text());
+	else if ((mask & 0x7F) != 0x7F) j += ",\"d\":" + std::to_string(mask & 0x7F);
+	if (!listen) j += ",\"l\":0";
+	if (src) j += ",\"o\":\"" + std::string(1, src) + "\"";
+	return j + "}";
+}
+
+bool NodeWatch::from_json(const jsonm::Value &v)
+{
+	*this = NodeWatch();
+	if (v.kind != jsonm::Value::OBJ) return false;
+	tr = v.str("t");
+	if (tr.empty() || tr.size() > 32) return false;
+	khz = v.num("f");
+	if (!(khz >= 0 && khz < 1e9)) return false;
+	mode = v.str("m");
+	if (mode.size() > 32) return false;
+	const double b = v.num("bw");
+	if (!(b >= 0 && b <= 1e6)) return false;
+	bw = int(b);
+	const double s = v.has("s") ? v.num("s") : 0, e = v.has("e") ? v.num("e") : 1440;
+	if (!(s >= 0 && s < 1440 && e > 0 && e <= 1440) || s == e) return false;
+	from = int(s);
+	to = int(e);
+	if (const jsonm::Value *d = v.get("d")) {
+		if (d->kind == jsonm::Value::NUM) {
+			if (!(d->n >= 1 && d->n <= 127)) return false;
+			mask = unsigned(d->n);
+		} else if (d->kind == jsonm::Value::STR) {
+			signum::sched::Days x;
+			if (!signum::sched::Days::parse(d->s, x) || x.kind != signum::sched::Days::DATE) return false;
+			date = x.date;
+		} else return false;   // (a form of days this build does not know: the entry is skipped, the record kept)
+	}
+	if (const jsonm::Value *l = v.get("l")) listen = l->kind == jsonm::Value::BOOL ? l->b : l->n != 0;
+	const std::string o = v.str("o");
+	if (o == "s" || o == "x" || o == "m") src = o[0];
+	return true;
+}
+
+std::string NodeWatch::text() const
+{
+	std::string t = tr + " " + khz_text(khz) + " " + hhmm(from) + "-" + hhmm(to) + " " + days_text();
+	if (!mode.empty()) t += " mode=" + mode;
+	if (bw > 0) t += " bw=" + std::to_string(bw);
+	if (!listen) t += " nolisten";
+	return t;
+}
+
+std::string NodeWatch::key() const { NodeWatch w = *this; w.src = 0; return w.json(); }
+
+bool NodeWatch::active_at(int64_t t) const
+{
+	const int64_t day = signum::sched::floor_div(t, 86400);
+	const int m = int((t - day * 86400) / 60);
+	auto on = [&](int64_t d) { return date >= 0 ? d == date : ((mask >> signum::sched::weekday(d)) & 1u) != 0; };
+	if (from < to) return on(day) && m >= from && m < to;
+	return (on(day) && m >= from) || (on(day - 1) && m < to);   // past midnight: it began the day before
+}
+
+std::string watch_parse(const std::string &line, NodeWatch &w)
+{
+	w = NodeWatch();
+	w.src = 'm';
+	std::vector<std::string> t;
+	for (size_t a = 0; a < line.size();) {
+		while (a < line.size() && std::isspace((unsigned char)line[a])) a++;
+		size_t b = a;
+		while (b < line.size() && !std::isspace((unsigned char)line[b])) b++;
+		if (b > a) t.push_back(line.substr(a, b - a));
+		a = b;
+	}
+	if (t.size() < 2) return "\"" + line + "\": TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]";
+	for (char &c : t[0]) c = char(std::tolower((unsigned char)c));
+	if (!watch_word_ok(t[0], 24)) return "\"" + t[0] + "\" is not a transport name (signum-hf, vara-hf, vara-fm, ardop, ax25-1200, ...)";
+	w.tr = t[0];
+	char *end = nullptr;
+	w.khz = std::strtod(t[1].c_str(), &end);
+	if (end == t[1].c_str() || *end || !(w.khz >= 0 && w.khz < 1e9)) return "\"" + t[1] + "\" is not a frequency in kHz (0: none, or not known)";
+	bool have_t = false, have_d = false, have_l = false;
+	for (size_t i = 2; i < t.size(); i++) {
+		const std::string &x = t[i];
+		std::string lx = x;
+		for (char &c : lx) c = char(std::tolower((unsigned char)c));
+		const size_t dash = x.find('-');
+		if (lx == "listen" || lx == "nolisten") {
+			if (have_l) return "listen or nolisten twice";
+			have_l = true;
+			w.listen = lx == "listen";
+		} else if (lx.compare(0, 5, "mode=") == 0) {
+			std::string m = x.substr(5);
+			const size_t c = m.find(':');
+			if (c != std::string::npos) {
+				const std::string p = m.substr(c + 1);
+				m = m.substr(0, c);
+				w.bw = std::atoi(p.c_str());
+				if (p.empty() || p.find_first_not_of("0123456789") != std::string::npos || w.bw <= 0 || w.bw > 200000) return "\"" + x + "\": the passband after : is in Hz";
+			}
+			if (!watch_word_ok(m, 16)) return "\"" + x + "\": mode=MODE, a Hamlib mode (PKTUSB, FM, USB)";
+			w.mode = signum::sched::upper(m);
+		} else if (lx.compare(0, 3, "bw=") == 0) {
+			const std::string p = x.substr(3);
+			w.bw = std::atoi(p.c_str());
+			if (p.empty() || p.find_first_not_of("0123456789") != std::string::npos || w.bw <= 0 || w.bw > 200000) return "\"" + x + "\": bw=HZ (1-200000)";
+		} else if (dash != std::string::npos && x.find(':') != std::string::npos && x.find(':') < dash) {
+			if (have_t) return "two times of day";
+			have_t = true;
+			const int a = signum::sched::parse_hms(x.substr(0, dash)), b = signum::sched::parse_hms(x.substr(dash + 1), true);
+			if (a < 0 || b < 0 || a % 60 || b % 60) return "\"" + x + "\": HH:MM-HH:MM, UTC (24:00 = the end of the day; the end before the start: past midnight)";
+			if (a == b) return "\"" + x + "\": the start and the end are the same (00:00-24:00 is all day)";
+			w.from = a / 60;
+			w.to = b / 60;
+		} else {
+			signum::sched::Days d;
+			if (have_d || !signum::sched::Days::parse(lx, d)) return "\"" + x + "\": not a time (HH:MM-HH:MM), days (daily, mon,wed, weekdays, YYYY-MM-DD), mode=, bw= or listen/nolisten";
+			have_d = true;
+			if (d.kind == signum::sched::Days::DATE) w.date = d.date;
+			else if (d.kind == signum::sched::Days::WEEKDAYS) w.mask = d.mask;
+		}
+	}
+	return "";
+}
+
 // ---------------------------------------------------------------- the body and the envelope
 
 std::string NodeBody::rotation_covered(const std::string &call, const ed25519::Pub &new_key)
@@ -274,6 +427,11 @@ std::string NodeBody::json() const
 	if (!home.empty()) j += ",\"home\":" + qb(home) + ",\"hs\":" + i64(home_t);
 	if (!po.empty()) j += ",\"po\":" + strs_json(po, true) + ",\"pot\":" + i64(po_t);   // (post offices: postoffice.md)
 	if (has_pof) j += ",\"pof\":" + pof.json();
+	if (!watch.empty()) {   // (the watch plan: left out when empty, so a record without one is byte for byte as before)
+		j += ",\"w\":[";
+		for (size_t i = 0; i < watch.size() && i < NODE_WATCH_MAX; i++) j += (i ? "," : "") + watch[i].json();
+		j += "]";
+	}
 	return j + "}";
 }
 
@@ -363,6 +521,14 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 	for (const std::string &x : strs(v.get("po"))) if (call_ok(x) && po.size() < size_t(PO_MAX) && std::find(po.begin(), po.end(), x) == po.end()) po.push_back(x);
 	po_t = int64_t(v.num("pot"));
 	if (const jsonm::Value *o = v.get("pof"); o && o->kind == jsonm::Value::OBJ) has_pof = pof.from_json(*o);
+	// the watch plan: an entry that does not read is skipped, and what is past NODE_WATCH_MAX is not read; never the
+	// record (its bytes, every entry and unknown key in them, are kept and passed on as they came)
+	if (const jsonm::Value *a = v.get("w"); a && a->kind == jsonm::Value::ARR)
+		for (const auto &x : a->a) {
+			if (watch.size() >= NODE_WATCH_MAX) break;
+			NodeWatch w;
+			if (w.from_json(x)) watch.push_back(w);
+		}
 	return true;
 }
 
@@ -552,6 +718,8 @@ void Nodes::load_config()
 	po_t = v.num("post_offices_t");
 	po_offer = PoOffer();
 	if (const jsonm::Value *o = v.get("post_office"); o && o->kind == jsonm::Value::OBJ) po_offer.from_json(*o);
+	watch_lines.clear();   // (a line edited by hand that does not read is left out of the record, and kept in the file)
+	for (const std::string &x : strs(v.get("watch"))) watch_lines.push_back(x);
 }
 
 void Nodes::load()
@@ -616,7 +784,7 @@ std::string Nodes::config_json() const
 	std::snprintf(ht, sizeof ht, "%.0f", home_t);
 	std::snprintf(pt, sizeof pt, "%.0f", po_t);
 	return j + "],\"home\":" + qb(home) + ",\"home_t\":" + ht + ",\"post_offices\":" + strs_json(po, true) + ",\"post_offices_t\":" + pt +
-	       ",\"post_office\":" + po_offer.json() + "}";
+	       ",\"post_office\":" + po_offer.json() + ",\"watch\":" + strs_json(watch_lines, true) + "}";
 }
 
 void Nodes::save()
@@ -1127,6 +1295,8 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 		b.pof = po_offer;
 		if (std::find(b.services.begin(), b.services.end(), "postoffice") == b.services.end()) b.services.push_back("postoffice");
 	}
+	size_t dropped = 0;
+	b.watch = own_watch(dropped);   // the watch plan (nodes.md "The watch plan")
 	if (own_reach) {
 		b.reach = own_reach();
 		// a relay is a named destination on the map: the anycast label @RELAY, beside its address
@@ -1502,6 +1672,14 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 				if (emit) emit("info", "{\"text\":" + q("this station offers @" + l.name + ", a controlled label, with no grant: other stations ignore the claim until a grant from its authority is added") + "}");
 			}
 		}
+		size_t dropped = 0;
+		own_watch(dropped);
+		if (dropped != watch_told_) {   // (said once per change: the record carries the first NODE_WATCH_MAX)
+			watch_told_ = dropped;
+			if (dropped && emit)
+				emit("info", "{\"text\":" + q("the watch plan has " + std::to_string(NODE_WATCH_MAX + dropped) + " entries; our node record carries " + std::to_string(NODE_WATCH_MAX) +
+				                               ": the last " + std::to_string(dropped) + " (the schedule's first, then the modems') are left out") + "}");
+		}
 		issue(b);
 	}
 	housekeeping();
@@ -1524,6 +1702,71 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 			}
 		on_positions(std::move(v));
 	}
+}
+
+// ---------------------------------------------------------------- our watch plan
+
+std::string Nodes::set_watch(const std::vector<std::string> &lines)
+{
+	std::vector<std::string> keep;
+	for (const std::string &l : lines) {
+		if (l.find_first_not_of(" \t\r\n") == std::string::npos) continue;   // (a blank line)
+		NodeWatch w;
+		const std::string e = watch_parse(l, w);
+		if (!e.empty()) return "watch: " + e;
+		keep.push_back(w.text());
+	}
+	if (keep.size() > NODE_WATCH_MAX) return "watch: at most " + std::to_string(NODE_WATCH_MAX) + " entries";
+	watch_lines = keep;
+	return save_config();
+}
+
+std::string Nodes::set_auto_watch(const std::string &json)
+{
+	jsonm::Value v;
+	if (!jsonm::parse(json, v) || v.kind != jsonm::Value::OBJ) return "bad watch";
+	const jsonm::Value *l = v.get("listen");
+	const bool listen = !l || (l->kind == jsonm::Value::BOOL ? l->b : l->n != 0);
+	std::vector<NodeWatch> a;
+	for (const char *k : {"modems", "sched"})   // (the order they are carried in: the modems before the schedule)
+		if (const jsonm::Value *x = v.get(k); x && x->kind == jsonm::Value::ARR)
+			for (const auto &e : x->a) {
+				NodeWatch w;
+				if (!w.from_json(e)) continue;
+				w.src = k[0] == 'm' ? 'x' : 's';
+				w.listen = w.listen && listen;   // (nothing is answered while sync does not listen)
+				a.push_back(w);
+			}
+	auto_watch = a;
+	return "";
+}
+
+std::vector<NodeWatch> Nodes::own_watch(size_t &dropped) const
+{
+	std::vector<NodeWatch> out;
+	std::set<std::string> seen;
+	dropped = 0;
+	auto add = [&](const NodeWatch &w) {
+		if (!seen.insert(w.key()).second) return;   // (the same entry from two sources: the first, the person's, wins)
+		if (out.size() >= NODE_WATCH_MAX) { dropped++; return; }
+		out.push_back(w);
+	};
+	for (const std::string &l : watch_lines) { NodeWatch w; if (watch_parse(l, w).empty()) add(w); }
+	for (const NodeWatch &w : fixed_watch) add(w);
+	for (const NodeWatch &w : auto_watch) add(w);
+	return out;
+}
+
+std::string Nodes::watch_json() const
+{
+	size_t dropped = 0;
+	const std::vector<NodeWatch> c = own_watch(dropped);
+	auto texts = [](const std::vector<NodeWatch> &v) { std::vector<std::string> t; for (const NodeWatch &w : v) t.push_back(w.text()); return t; };
+	std::vector<NodeWatch> x, s;
+	for (const NodeWatch &w : auto_watch) (w.src == 'x' ? x : s).push_back(w);
+	return "{\"declared\":" + strs_json(watch_lines, false) + ",\"fixed\":" + strs_json(texts(fixed_watch), false) + ",\"modems\":" + strs_json(texts(x), false) +
+	       ",\"schedule\":" + strs_json(texts(s), false) + ",\"carried\":" + strs_json(texts(c), false) + ",\"dropped\":" + std::to_string(dropped) +
+	       ",\"max\":" + std::to_string(NODE_WATCH_MAX) + "}";
 }
 
 std::string Nodes::held_json(const std::string &call, const Held &h) const
@@ -1567,6 +1810,16 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 		const PoView pv = post_office(call);
 		j += ",\"po_ok\":" + strs_json(pv.offices, false) + ",\"po_note\":" + q(pv.note);
 	}
+	// the watch plan (nodes.md "The watch plan"): which transports and frequencies, at what UTC times of day
+	j += ",\"watch\":[";
+	for (size_t i = 0; i < b.watch.size(); i++) {
+		const NodeWatch &w = b.watch[i];
+		std::snprintf(nb, sizeof nb, ",\"khz\":%s,\"bw\":%d,\"from\":\"%02d:%02d\",\"to\":\"%02d:%02d\",\"listen\":%s,\"now\":%s", khz_text(w.khz).c_str(), w.bw,
+		              w.from / 60, w.from % 60, w.to / 60, w.to % 60, w.listen ? "true" : "false", w.active_at(int64_t(now_)) ? "true" : "false");
+		j += (i ? "," : "") + std::string("{\"transport\":") + q(w.tr) + nb + ",\"mode\":" + q(w.mode) + ",\"days\":" + q(w.days_text()) +
+		     ",\"source\":" + q(w.src == 's' ? "schedule" : w.src == 'x' ? "modem" : w.src == 'm' ? "declared" : "") + ",\"text\":" + q(w.text()) + "}";
+	}
+	j += "]";
 	// the record as it travels, for the expert's read-only view (the envelope and the body as signed)
 	j += ",\"raw_env\":" + q(r.env_bytes) + ",\"raw_body\":" + q(r.body_bytes) + "}";
 	return j;
@@ -1624,7 +1877,7 @@ std::string Nodes::list_json() const
 		j += (f ? "" : ",") + std::string("{\"node\":") + q(kv.first) + ",\"call\":" + q(node_base_call(kv.first)) + ",\"key\":" + q(key_from_b64(kv.second, k) ? key_fingerprint(k) : std::string()) + "}";
 		f = false;
 	}
-	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"post_office\":" + po_json() + ",\"aliases\":" + aliases_json();
+	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"post_office\":" + po_json() + ",\"aliases\":" + aliases_json() + ",\"watch\":" + watch_json();
 	return j + "}";
 }
 

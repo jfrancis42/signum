@@ -300,6 +300,14 @@ OPTIONS
               --chat-listen and --sync-listen [on|off] accept incoming chat or
               sync calls from the start.
 
+       --watch "TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [lis‐
+       ten|nolisten]"
+              Say  in  this  station's  node  record where it listens and when
+              (UTC), for  what  Signum  cannot  know,  e.g.   "vara-fm  145050
+              00:00-24:00  daily";  KHZ 0 = none or not known. Repeatable, and
+              ";" separates entries (at most 32). The active schedule and  the
+              external modems are added by themselves.
+
        --config FILE
               The  settings  file  (default  ~/.config/signum/signum.conf,  or
               SIGNUM_CONFIG in the environment): "option = value"  lines,  the

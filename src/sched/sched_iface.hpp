@@ -417,6 +417,33 @@ public:
 		return j + "]}";
 	}
 
+	// Where the active schedule keeps the station (while the scheduler is on), for this station's node record (the
+	// watch plan, docs/md/nodes.md): [{"t":transport,"f":kHz,"m":mode,"bw":Hz,"s":min,"e":min,"d":days,"o":"s"}],
+	// the record's own keys (sync/nodes.hpp NodeWatch). From sched::sit_spans: 7 days from today, UTC.
+	std::string watch_json() const
+	{
+		const Schedule *a = on_ ? active() : nullptr;
+		std::string j = "[";
+		if (!a) return j + "]";
+		bool first = true;
+		for (const Span &sp : sit_spans(*a, now())) {
+			const Entry &e = a->entries[sp.entry];
+			const int s = sp.from / 60, en = sp.to / 60;
+			if (s == en) continue;   // (under a minute)
+			const size_t c = e.mode.find(':');
+			j += (first ? "{" : ",{") + std::string("\"t\":") + jsonm::quote(e.transport) + ",\"f\":" + num_text(e.khz);
+			if (!e.mode.empty()) j += ",\"m\":" + jsonm::quote(e.mode.substr(0, c));
+			if (c != std::string::npos) j += ",\"bw\":" + std::to_string(std::atoi(e.mode.c_str() + c + 1));
+			if (s) j += ",\"s\":" + std::to_string(s);
+			if (en != 1440) j += ",\"e\":" + std::to_string(en);
+			if (sp.days.kind == Days::DATE) j += ",\"d\":" + jsonm::quote(sp.days.text());
+			else if (sp.days.kind == Days::WEEKDAYS) j += ",\"d\":" + std::to_string(sp.days.mask);
+			j += ",\"o\":\"s\"}";
+			first = false;
+		}
+		return j + "]";
+	}
+
 	std::string state_json() const
 	{
 		const Schedule *a = active();

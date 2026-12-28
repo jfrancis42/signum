@@ -14,6 +14,17 @@ Added:
   installed, and keeps its files in its own folder. All 16 were run with a small sync on the build VM.
   [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode).
 
+- **The watch plan in node records** (owner, 2026-12-27): a station's record (the map entry) says which modems or
+  transports and frequencies it uses at what UTC times of day, and whether it answers calls there (body key `w`, at
+  most 32 entries, about 2 KB when full). It is built from the active schedule (where the station sits, from each
+  qsy/listen/sound entry until the next), the external modems on a radio (frequency 0: Signum does not know the
+  modem radio's frequency) and what the operator declares: `--watch "vara-fm 145050 00:00-24:00 daily"`
+  (repeatable, settings file too), the Network tab's **This station → Watch**, or the new request `node_watch`.
+  Shown in each station's details on the Network tab, beside a station's labels on the map (what it listens on
+  now), and in `node_list` (`watch` per node and for this station). Older stations keep and pass the field on
+  unchanged; the router does not use it yet.
+  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day).
+
 Changed:
 - `signum-loopback` is now `signum-loopback-default` (behaviour unchanged); `signum-loopback` stays as another name for it.
 - `--front-panel own|external|auto` (new): which front panel the GUI opens on when none is picked. The

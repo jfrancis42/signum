@@ -84,6 +84,7 @@ struct Options {
 	bool chat_listen = true;           // --chat-listen [on|off]: accept incoming chat calls at start (on by default)
 	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = default state dir)
 	bool sync_listen = true;           // --sync-listen [on|off]: accept incoming sync calls at start (on by default)
+	std::vector<std::string> watch;    // --watch LINE (repeatable): the declared watch plan in our node record (nodes.md)
 	// the scheduler (docs/md/schedule.md)
 	bool rules_us = true;              // --rules us|none
 	bool sched_off = false;            // --sched off
@@ -220,6 +221,7 @@ public:
 	double node_pos_t = -1e9;                 // our position for our node record: last looked at, last sent
 	std::string node_pos_last;
 	std::string sched_sync_last;            // the schedule's sync entries last sent to the router
+	std::string watch_auto_last;            // the schedule's and the modems' watch plan last sent for our node record
 	wfall::Waterfall wf{10};
 	int wf_n = 0;
 	int wf_tx_tail = 0;     // samples of TX rows still to come after our audio ended (audio())
@@ -378,6 +380,7 @@ public:
 			const std::string terr = g_transports.start(c, state_root());
 			if (!terr.empty()) { err = terr; return false; }
 			if (network_built()) sync_.hub = &g_transports.hub;   // (the modem-only package: a sync goes over Signum's radio link only)
+			for (const std::string &l : opt.watch) { hfsync::NodeWatch w; if (hfsync::watch_parse(l, w).empty()) sync_.watch.push_back(w); }   // (checked at start)
 			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
 				sync_.gw.spacewx = true;
 				if (opt.gw_spacewx != "on") sync_.gw.swpc = opt.gw_spacewx;
@@ -488,6 +491,21 @@ public:
 			// the active schedule's sync entries: when this station expects to sync with whom (the router's contact times)
 			const std::string se = sched_.sync_entries_json();
 			if (se != sched_sync_last) { sched_sync_last = se; sync_.route(se); }
+			// the watch plan in our node record (nodes.md "The watch plan"): where the active schedule keeps the station,
+			// and the external modems on a radio (their frequency is the modem's radio's: not known here, so 0)
+			std::string wm = "[";
+			if (network_built())
+				for (const auto &ad : g_transports.hub.adapters) {
+					jsonm::Value st;
+					if (!jsonm::parse(ad->status_json(), st)) continue;
+					const jsonm::Value *sv = st.get("serves");
+					const std::string kind = sv && sv->kind == jsonm::Value::ARR && !sv->a.empty() ? sv->a[0].s : std::string();
+					if (kind.empty() || !ad->rf(kind)) continue;
+					const int bw = int(st.num("bw"));
+					wm += (wm.size() > 1 ? "," : "") + std::string("{\"t\":") + jsonm::quote(kind) + (bw > 0 ? ",\"bw\":" + std::to_string(bw) : std::string()) + "}";
+				}
+			const std::string wa = "{\"op\":\"watch_auto\",\"listen\":" + std::string(sync_.listening() ? "true" : "false") + ",\"modems\":" + wm + "],\"sched\":" + sched_.watch_json() + "}";
+			if (wa != watch_auto_last) { watch_auto_last = wa; sync_.node(wa); }
 		}
 #endif
 		ws.commit();
@@ -1267,7 +1285,7 @@ private:
 			                                                            {"node_controlled", "controlled"}, {"node_key", "key"},
 			                                                            {"node_alias_set", "alias_set"}, {"node_alias_delete", "alias_delete"},
 			                                                            {"node_alias_trust", "alias_trust"}, {"node_home", "home"}, {"node_callkey", "callkey"},
-			                                                            {"node_position", "position"}, {"po_status", "po_status"}, {"po_set", "po_set"},
+			                                                            {"node_position", "position"}, {"node_watch", "watch"}, {"po_status", "po_status"}, {"po_set", "po_set"},
 			                                                            {"po_mailboxes", "po_mailboxes"}};
 			auto it = node_ops.find(type);
 			if (it != node_ops.end()) {
@@ -1498,7 +1516,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
 		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack",
-		                               "--address-book"
+		                               "--address-book", "--watch"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"
 #endif
@@ -1542,6 +1560,23 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sync-dir") { arg_value(i, argc, argv, opt.sync_dir); return true; }
+#ifndef SIGNUM_NO_NETWORK   // (the modem profile takes and ignores it, above)
+	if (a == "--watch") {   // the declared watch plan (docs/md/nodes.md "The watch plan"): repeatable, and entries split by ';'
+		arg_value(i, argc, argv, v);   // (the settings file holds one line per option: watch = A; B)
+		for (size_t s = 0, e; s <= v.size(); s = e + 1) {
+			e = v.find(';', s);
+			if (e == std::string::npos) e = v.size();
+			const std::string one = v.substr(s, e - s);
+			if (one.find_first_not_of(" \t") == std::string::npos) continue;
+			hfsync::NodeWatch w;
+			const std::string why = hfsync::watch_parse(one, w);
+			if (!why.empty()) { std::fprintf(stderr, "--watch: %s\n", why.c_str()); std::exit(2); }
+			if (opt.watch.size() >= hfsync::NODE_WATCH_MAX) { std::fprintf(stderr, "--watch: at most %zu entries\n", hfsync::NODE_WATCH_MAX); std::exit(2); }
+			opt.watch.push_back(one);
+		}
+		return true;
+	}
+#endif
 	if (a == "--state-dir") {   // this station's state folder (src/util/state_dir.hpp): read by everything that keeps state
 		std::string d;
 		arg_value(i, argc, argv, d);
@@ -1707,6 +1742,9 @@ void frontend_usage(FILE *f)
 	             "  --state-dir DIR         this station's state folder: chat, sync, schedules, chart, positions, station log, node key\n"
 	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
 	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n"
+	             "  --watch \"TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]\"   say in our node\n"
+	             "                          record where the station listens and when (UTC; repeatable, ; between entries;\n"
+	             "                          KHZ 0 = none or not known): e.g. \"vara-fm 145050 00:00-24:00 daily\" (docs/md/nodes.md)\n"
 	             "  --front-panel own|external|auto   the GUI's front panel when none is picked in the browser: Signum's own\n"
 	             "                          modem, the external modem, or auto (own if this build has a modem; default)\n"
 	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"

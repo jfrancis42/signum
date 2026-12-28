@@ -1386,6 +1386,8 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <label for="ndlabels">Labels</label><div><input id="ndlabels" placeholder="HQ, ALL-NM (group)" style="width:260px" title="labels this station offers; a group label ends in (group)"> <button class="btn sm" id="ndlabset">Set labels</button></div>
         <label for="ntsvc">Services</label><div><input id="ntsvc" placeholder="relay, winlink" style="width:260px" title="what this station offers, said in its record (free words)"> <button class="btn sm" id="ntsvcset">Set services</button> <span class="saved" id="ntfixed"></span></div>
         <label>Position</label><div><label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntsharepos"> in our record</label> <span class="saved" id="ntposnote"></span></div>
+        <label for="ntwatch" title="docs/md/nodes.md, The watch plan">Watch</label><div><textarea id="ntwatch" rows="2" spellcheck="false" style="width:420px;max-width:100%;box-sizing:border-box;vertical-align:top" placeholder="vara-fm 145050 00:00-24:00 daily&#10;signum-hf 7102 14:00-16:00 sat,sun mode=PKTUSB" title="where this station listens and when, beyond what the schedule and the modems say: one per line, TRANSPORT KHZ [HH:MM-HH:MM UTC] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]; KHZ 0 = none or not known"></textarea> <button class="btn sm" id="ntwatchset">Set watch</button>
+          <div class="saved" id="ntwatchnote"></div></div>
         <label>Call key</label><div><span class="saved" id="ntck"></span> <button class="btn sm" id="ntckmake" title="this call will have more than one node: make the key that vouches for each of them">Make call key</button> <button class="btn sm" id="ntckimp">Import…</button> <button class="btn sm" id="ntckexp">Export…</button> <button class="btn sm danger" id="ntckdrop">Forget</button>
           <div id="ntckbox" style="display:none;margin-top:6px"><textarea id="ntcktext" rows="3" spellcheck="false" style="width:100%;box-sizing:border-box" placeholder="signum-call-key 1 / CALL / key: paste the call key from the call's first node"></textarea><div class="mgbtns" style="margin:4px 0"><button class="btn sm primary" id="ntckok">Use this key</button><button class="btn sm" id="ntckclose">Close</button><span class="saved" id="ntcknote"></span></div></div></div>
         <label for="nthome">Mail home</label><div><select id="nthome"></select> <button class="btn sm" id="nthomeset">Set</button> <span class="saved" id="nthomenote"></span></div>
@@ -3389,7 +3391,7 @@ function sndDraw() {
     const c = n.state === "valid" ? "#b78cff" : "#59606a";
     const [x, y] = mapXY(cv, n.pos.lon, n.pos.lat);
     g.strokeStyle = c; g.lineWidth = 2 * dpr; g.strokeRect(x - 4 * dpr, y - 4 * dpr, 8 * dpr, 8 * dpr);
-    label(x, y, n.call, [(n.labels || []).map(l => "@" + l.name).join(" "), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
+    label(x, y, n.call, [(n.labels || []).map(l => "@" + l.name).join(" "), ntWatchNow(n), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
   }
   mfDraw(cv, g, dpr, label);   // form results over the stations (Forms)
   const o = sndStations.own || {};
@@ -3543,7 +3545,7 @@ function ntNodes() {
     if (show === "labels" && !(n.labels || []).length) return false;
     if (show === "mine" && base(n) !== (d.me || "").split("-")[0]) return false;
     if (!f) return true;
-    return [n.call, base(n), ...(n.labels || []).map(l => "@" + l.name), ...(n.services || [])].some(x => String(x).toUpperCase().includes(f));
+    return [n.call, base(n), ...(n.labels || []).map(l => "@" + l.name), ...(n.services || []), ...(n.watch || []).map(w => w.transport + " " + w.khz)].some(x => String(x).toUpperCase().includes(f));
   }).sort((a, b) => base(a).localeCompare(base(b)) || a.call.localeCompare(b.call));
 }
 function ntAliases() {
@@ -3563,6 +3565,12 @@ function nodesRender() {
   if (document.activeElement !== $("#ntsvc")) $("#ntsvc").value = (cfg.services || []).join(", ");
   $("#ntfixed").textContent = fixed.length ? "offered by running services: " + fixed.join(", ") : "";
   $("#ntsharepos").checked = cfg.share_position !== false;
+  // the watch plan: what a person declared (editable), and what the record also carries from elsewhere
+  const wp = d.watch || {};
+  if (document.activeElement !== $("#ntwatch")) $("#ntwatch").value = (wp.declared || []).join("\n");
+  $("#ntwatchnote").innerHTML = [(wp.fixed || []).length ? "from --watch: " + wp.fixed.map(esc).join("; ") : "",
+    (wp.modems || []).length ? "the modems: " + wp.modems.map(esc).join("; ") : "", (wp.schedule || []).length ? "the active schedule: " + wp.schedule.map(esc).join("; ") : "",
+    wp.dropped ? `⚠ ${wp.dropped} left out (the record carries ${wp.max})` : ""].filter(Boolean).join("<br>") || "nothing from the schedule or the modems (the scheduler is off, or no external modem on a radio)";
   $("#ntposnote").textContent = mine.pos ? `${mine.pos.grid || ""} at the precision the soundings send (${mine.pos.precision || "?"}; Soundings tab)` : "no position (Soundings tab: a typed position, gpsd, and the precision sent)";
   $("#ndown").textContent = (d.key ? "our key " + d.key : "") + (d.me ? " · node " + d.me + (d.operator && d.operator !== d.me ? " of " + d.operator : "") : "");
   // the call key and the mail home (one call, several nodes)
@@ -3615,6 +3623,14 @@ function nodesRender() {
   ntDetail();
   if ($("#p-sound").classList.contains("on")) sndDraw();
 }
+// a station's watch plan (nodes.md "The watch plan"): each transport and frequency, when, and whether it answers there
+function ntWatchOne(w) {
+  return `${esc(w.transport)}${w.khz ? " " + esc(String(w.khz)) + " kHz" : " (no frequency said)"}${w.mode ? " " + esc(w.mode) : ""}${w.bw ? " " + w.bw + " Hz" : ""}`;
+}
+function ntWatchRows(n) {
+  return (n.watch || []).map(w => `<div class="ntmem${w.now && w.listen ? " st-delivered" : ""}">${ntWatchOne(w)} · ${esc(w.from)}-${esc(w.to)} ${esc(w.days)}${w.listen ? "" : " · does not answer calls"}${w.now ? " · now" : ""}${w.source ? " · " + esc(w.source) : ""}</div>`).join("");
+}
+function ntWatchNow(n) { return (n.watch || []).filter(w => w.now && w.listen).map(w => w.transport + (w.khz ? " " + w.khz : "")).join(", "); }
 function ntRaw(env, body) {
   const pretty = t => { try { return JSON.stringify(JSON.parse(t), null, 1); } catch (e) { return t; } };
   return $("#ntraw").checked ? `<div class="schh">as signed (read only)</div><pre class="ntraw">envelope ${esc(pretty(env))}\nbody ${esc(pretty(body))}</pre>` : "";
@@ -3637,6 +3653,7 @@ function ntDetail() {
       ["Internet", n.reach && (n.reach.direct.length || n.reach.relay || n.reach.via.length) ? esc([...n.reach.direct, n.reach.relay ? "relay " + n.reach.relay : "", ...(n.reach.via || []).map(x => "via " + x)].filter(x => x).join(", ")) : "—"],
       ["Issued", ndDate(n.issued) + " (sequence " + n.seq + ")"], ["Valid until", ndDate(n.expires)], ["From", esc(n.from || "—")],
       ["Key", `${esc(n.trust)} <code>${esc(n.key)}</code>`], ["Size", n.bytes + " bytes"]]) +
+      `<div class="schh">Watch (UTC)</div>` + (ntWatchRows(n) || `<div class="ntmem">nothing said</div>`) +
       `<div class="schh">Links</div>` + ((n.links || []).map(l => `<div class="ntmem">${esc(l.peer)} · ${esc(l.transport)}${l.channel ? " " + esc(l.channel) + " kHz" : ""}${l.bps ? " · " + Math.round(l.bps) + " B/s" : ""}${l.q >= 0 ? " · " + Math.round(l.q * 100) + "% reliable" : ""}${l.last ? " · last " + ndDate(l.last).slice(0, 10) : ""}</div>`).join("") || `<div class="ntmem">none</div>`) +
       ntRaw(n.raw_env, n.raw_body);
   } else {
@@ -3659,7 +3676,7 @@ function ntResult(d) {
   $("#ntmsg").style.color = d.ok ? "" : "#ffb3ad";
   if (!d.ok) { $("#ntmsg").textContent = "⚠ " + (d.error || "refused"); if (alEdit && /^alias/.test(r.op || "")) $("#almsg").textContent = "⚠ " + (d.error || "refused"); return; }
   const said = {alias_set: "Published: the alias goes out with the next syncs.", alias_delete: "Withdrawn: every station stops using it as the withdrawal arrives.", alias_trust: "Accepted.", home: "Mail home set.",
-    po_set: "Post office settings saved: our record says so at once.", labels: "Labels set: our record says so at once.", services: "Services set.", position: "Saved.", trust: "Key accepted.", grant_add: "Grant added.", controlled: "Saved."}[r.op] || "";
+    po_set: "Post office settings saved: our record says so at once.", labels: "Labels set: our record says so at once.", services: "Services set.", position: "Saved.", watch: "Watch plan set: our record says so at once.", trust: "Key accepted.", grant_add: "Grant added.", controlled: "Saved."}[r.op] || "";
   if (r.op === "grant") { $("#ntgout").style.display = ""; $("#ntgout").textContent = d.grant || ""; $("#ntmsg").textContent = "The grant: send this text to its holder (it adds it under Grants)."; return; }
   if (r.op === "callkey") {
     if (r.action === "export") { $("#ntckbox").style.display = ""; $("#ntcktext").value = d.call_key || ""; $("#ntcknote").textContent = "A SECRET: copy it to the call's other node by a safe path (not over the air), then Close."; $("#ntckok").style.display = "none"; return; }
@@ -3677,6 +3694,7 @@ $("#ndlabset").onclick = () => {
 };
 $("#ntsvcset").onclick = () => ntReq({type: "node_services", services: $("#ntsvc").value.split(/[,\s]+/).filter(Boolean)});
 $("#ntsharepos").onchange = () => ntReq({type: "node_position", share: $("#ntsharepos").checked});
+$("#ntwatchset").onclick = () => ntReq({type: "node_watch", watch: $("#ntwatch").value.split("\n").map(x => x.trim()).filter(Boolean)});
 $("#nthomeset").onclick = () => ntReq({type: "node_home", home: $("#nthome").value});
 $("#ntckmake").onclick = () => { if (confirm("Make a call key for " + (sndNodes.me || "").split("-")[0] + "?\n\nDo this on the call's first node only; its other nodes import the same key. Each node needs its own SSID or name (N0GQ-2, N0GQ-HOME).")) ntReq({type: "node_callkey", action: "make"}); };
 $("#ntckimp").onclick = () => { $("#ntckbox").style.display = ""; $("#ntcktext").value = ""; $("#ntckok").style.display = ""; $("#ntcknote").textContent = ""; $("#ntcktext").focus(); };

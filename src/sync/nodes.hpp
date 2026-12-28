@@ -90,6 +90,35 @@ struct NodeLink {
 	double q = -1;                             // reliability 0..1 (calls that connected x syncs that ended); -1 = not known
 };
 
+// The watch plan (docs/md/nodes.md "The watch plan"): which transports and frequencies the station sits on at what UTC
+// times of day, and whether it answers calls there. In the record as "w": a list (at most NODE_WATCH_MAX), each
+// {"t" transport, "f" kHz (0 or absent: no frequency, or not known), "m" mode, "bw" bandwidth Hz, "s" start and "e"
+// end (minutes of the UTC day; absent: 0 and 1440; e < s: past midnight), "d" days (absent: daily; a number: the
+// weekdays, bit 0 = Sunday; "YYYY-MM-DD": that date only), "l" 0 (does not answer calls there; absent: it does),
+// "o" where it came from (s the schedule, x an external modem, m declared)}. An entry this build cannot read is
+// skipped, never the record; unknown keys inside an entry are kept with the body's bytes, as any.
+constexpr size_t NODE_WATCH_MAX = 32;
+struct NodeWatch {
+	std::string tr;                            // the schedule's transport names (signum-hf, vara-fm, ...) or the address book's
+	double khz = 0;                            // 0: no frequency, or not known (never a guess)
+	std::string mode;                          // a Hamlib mode (PKTUSB, FM), "" = not said
+	int bw = 0;                                // bandwidth or passband, Hz (0 = not said)
+	int from = 0, to = 1440;                   // minutes of the UTC day; to < from: past midnight
+	unsigned mask = 0x7F;                      // the weekdays (bit 0 = Sunday); 0x7F = daily
+	int64_t date = -1;                         // a one-off: that UTC day (days since 1970-01-01); -1 = by weekday
+	bool listen = true;                        // it answers calls there
+	char src = 0;                              // 's' the schedule, 'x' an external modem, 'm' declared, 0 = not said
+	std::string json() const;                  // the record's form (short keys, defaults left out)
+	bool from_json(const jsonm::Value &v);
+	std::string text() const;                  // "vara-fm 145050 00:00-24:00 daily mode=FM" (what --watch takes)
+	std::string days_text() const;             // daily, mon,wed,fri, 2026-12-24
+	std::string key() const;                   // everything but where it came from (duplicates merge)
+	bool active_at(int64_t t) const;           // it holds at UTC time t
+};
+// One line as --watch, the settings file and the API take it: "TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE[:BW]]
+// [bw=HZ] [listen|nolisten]" (defaults 00:00-24:00, daily, listen). "" = read, else why not.
+std::string watch_parse(const std::string &line, NodeWatch &w);
+
 // Post offices (docs/md/postoffice.md): a node that holds mail for other stations until they collect it. What it
 // offers, in its record ("pof"): whom it serves (anyone, or listed calls, node ids and @labels), how long it keeps
 // what is not collected, and how much it holds per user. A user names one or two post offices in its own record
@@ -154,6 +183,7 @@ struct NodeBody {
 	int64_t po_t = 0;
 	bool has_pof = false;
 	PoOffer pof;
+	std::vector<NodeWatch> watch;              // the watch plan ("w"): transports and frequencies by UTC time of day
 
 	std::string json() const;
 	bool from_json(const std::string &bytes, std::string &err);
@@ -379,6 +409,17 @@ public:
 	std::vector<std::string> po_users() const;   // (at an office) the stations that name it and that it serves
 	std::string po_json() const;               // this station's side: what it names, what it offers, its users
 
+	// ---- the watch plan (docs/md/nodes.md "The watch plan"): what our record's "w" says, merged in this order (the
+	// first of duplicates kept, at most NODE_WATCH_MAX: what is past that is dropped, the schedule's first, and said)
+	std::vector<std::string> watch_lines;      // declared by a person (config.json "watch": the GUI, node_watch)
+	std::vector<NodeWatch> fixed_watch;        // declared by --watch / the settings file: never saved
+	std::vector<NodeWatch> auto_watch;         // the program's: the external modems (x), then the active schedule (s)
+	std::string set_watch(const std::vector<std::string> &lines);   // "" = taken and saved, else the first line that does not read
+	// {"listen":bool,"modems":[entries],"sched":[entries]} (the front end, now and then): "" = taken
+	std::string set_auto_watch(const std::string &json);
+	std::vector<NodeWatch> own_watch(size_t &dropped) const;
+	std::string watch_json() const;            // the list's "watch": declared, fixed, auto, carried, dropped
+
 	// ---- aliases (docs/md/nodes.md "Aliases")
 	double alias_valid_s = 30 * 86400;         // an alias's validity, renewed every alias_renew_s while its node runs
 	double alias_renew_s = 10 * 86400;
@@ -432,6 +473,7 @@ private:
 	bool have_ck_ = false;
 	std::map<std::string, std::string> op_told_;   // node -> the call key it claimed that was not taken (told once)
 	std::map<std::string, double> drop_told_;  // call -> when a rate-limited record was last reported
+	size_t watch_told_ = 0;                    // the watch entries dropped, as last said
 	ed25519::Seed seed_{};
 	ed25519::Pub pub_{};
 	bool have_key_ = false;

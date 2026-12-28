@@ -684,7 +684,10 @@ edited as JSON. It works with no internet: everything comes from the records tha
 - **Nodes**: node name (with *✓ N0GQ* when its call key checks), labels, position (at the precision it was sent),
   links, services, valid until (and expired or revoked), trust and key fingerprint. A call with several nodes gets
   a heading line (*N0GQ · 2 nodes · mail home N0GQ-2*) with its nodes under it. A click shows everything the
-  record says, links with speed and reliability included.
+  record says, links with speed and reliability included, and its **watch plan** (UTC): each transport and
+  frequency, the times and days, whether it answers calls there, where the entry came from, and *now* on the ones
+  that hold at the moment. Find also matches a transport or a frequency in a plan. On the Soundings map, a station
+  known only from its record shows the transports and frequencies it is listening on now beside its labels.
 - **Aliases**: name, owner, members, what it expands to (*2 station(s), 1 internet*) and valid until. A click
   shows the full expansion and any notes, and **Write to @NAME** opens the Messages tab.
 - **raw JSON**: the selected record or alias as signed (envelope and body), read only.
@@ -693,7 +696,10 @@ edited as JSON. It works with no internet: everything comes from the records tha
   address too). Adding an internet address shows a warning that every station on the map can read it, and
   Publish asks again. **Withdraw** retires the alias. Another owner's alias opens read only.
 - **This station**: our **labels** (`HQ, ALL-NM (group)`), **services**, whether our record carries the
-  **position**, the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
+  **position**, the **watch** plan we declare (one entry per line, as `--watch` takes it:
+  `vara-fm 145050 00:00-24:00 daily`; **Set watch**; the line under it lists what the record also carries from
+  `--watch`, the external modems and the active schedule, and anything left out over the limit of 32;
+  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)), the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
   home** for a call with several nodes, and **grants** (make one as a label's authority; add one we were given).
 - **This station → Post office** ([post offices](postoffice.md)): the primary and an optional backup office,
   **send all mail through it** (the smart host), **route directly after N h with no word from it** (the fallback),

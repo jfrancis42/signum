@@ -155,6 +155,10 @@ history](docs/md/releases.md):
   ([nodes.md](docs/md/nodes.md#emergency-power)).
 - **Fixed, portable, mobile** in the map entries (`--station-kind`, the Network tab's Operation checkboxes), shown
   as F / P / M tags ([Node records](docs/md/nodes.md#fixed-portable-mobile)).
+- **Beacons on 2 m and 70 cm** (packet through a KISS modem or Dire Wolf, VARA FM / XARA FM through the modem's KISS
+  port): one connectionless frame every 15-60 min (+/- 0-3 min, never while a link is up), off by default; every
+  station heard is listed with its metadata, a 24 h chart, and on the Soundings map from its map entry
+  ([Beacons](docs/md/beacons.md)).
 - **Probes over external modems and TCP:** connect / PROBE / ACK, recorded in the channel chart
   ([Soundings](docs/md/sounding.md#probes-over-external-modems-and-ip)).
 - **One `signum-loopback`, the modem a parameter:** `signum-loopback [MODEM] [start|stop|status|reset]` with Signum's

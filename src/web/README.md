@@ -262,6 +262,32 @@ Unprompted: `run` {`t`, `entry`, `action`, `khz`, `result` (`ok`, `waiting`, `sk
 `report`), `from`, `khz`, `text`} for an ALE frame to us (answered or why not; a probe's result both ways); `heard` {`call`, `khz`} for a sounding put in the chart; `probe` {`peer`, `transport` (the link's kind), `via`, `ok`, `inbound` (we answered it), `reason` (a fail), `t`, `connect_s`, `rtt_s`, `snr`, `peer_snr` (how it heard us, from the ACK), `level`, `bps`, `retries`; absent data is null or 0} for each connectivity probe made or answered, with the `lqa` cell's probe keys (`pn` probes, `pk` answered, `rtt`, `ct`, `bps`, `rt`, `lvl`, `pt`, `pok`, `psnr`, `why`) and `stations` rows' `transport`, `probe` (true, false or -1), `probes`, `probes_ok`; a chart cell has `transport`; the chart file is `signum-lqa` version 2 once it holds a probe; `state`
 and `stations` when they change.
 
+## Beacons
+
+Beacons on packet and VARA FM / XARA FM ([beacons](../../docs/md/beacons.md)); the GUI's Beacons tab and card.
+Replies are `{"type":"beacon","event":"reply","id":ID,"ok":BOOL,"text":"...","beacon":STATE}`; subscribe to the
+`beacon` stream for `{"type":"beacon","event":E,"data":...}` with E `heard` (one station's entry, at each frame
+listed), `sent` ({`modem`, `medium`, `t`, `payload`, `waited_s`, `next_in_s`}) and `state` (STATE, after a change).
+Refused in modem only and absent from `signum-modem`.
+
+| Request | Fields | Answer / does |
+|---|---|---|
+| `beacon_state` | | STATE |
+| `beacon_set` | any of `on` (bool), `interval_min` (integer 15-60), `expire_days` (1-3650), `map_hours` (0.1 or more) | all checked first, then applied at once (not saved: the GUI also sends `startup_set`) |
+| `beacon_forget` | `call`, or `all: true` | removes it from the heard list (saved at once) |
+
+STATE: {`on`, `interval_min`, `dither_min` (3), `interval_s`, `dither_s`, `test_interval` (true under
+`SIGNUM_TEST_BEACON_INTERVAL_S`), `expire_days`, `map_hours`, `flags` (the map entry's letters sent as `fl`),
+`payload` (what the next beacon says), `now` (unix s), `senders` [{`modem`, `medium` (`kiss`, `ax25`, `vara-fm`),
+`call` (the AX.25 source), `khz` (or null), `sent`, `last_sent` (unix s or null), `next_in_s` (null when off),
+`dither_s` (the current draw), `waiting` (why a due beacon waits, or null), `waiting_s`}], `stations` [ENTRY, the
+last heard first]}.
+
+ENTRY: {`call`, `signum` (false: a foreign frame to BEACON/ID/CQ), `version`, `first`, `last` (unix s), `age_s`,
+`count`, `dst`, `medium`, `via` (the modem), `khz` (or null), `snr` (null: no modem gives one), `flags` (the `fl`
+field), `fields` [[key, value], ...] (every field of the latest beacon, unknown keys too, in order), `text` (the info
+field as received, printable: other bytes as `\xHH`), `times` [unix s heard in the last 24 h]}.
+
 ## Encryption
 
 Between two Signums only, off by default; **illegal on the amateur bands** (docs/md/encryption.md).

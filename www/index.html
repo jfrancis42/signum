@@ -676,6 +676,8 @@ pre.ntraw { white-space: pre-wrap; word-break: break-all; font: 11px var(--mono)
 .maplegend { position: absolute; left: 8px; bottom: 6px; display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--dim); background: rgba(10,14,18,.75); padding: 4px 8px; border-radius: 6px; }
 .lg { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
 .lg.good { background: #35f06a; } .lg.weak { background: #ffbe2e; } .lg.stale { background: #6f8fb0; } .lg.never { border: 2px solid #7d8b99; width: 8px; height: 8px; }
+.lg.bcn { width: 0; height: 0; border-radius: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid #ff9f43; }
+#bcnchart { width: 100%; display: block; background: #0a0e12; border-radius: 6px; }
 .lg.own { background: #4aa8ff; border-radius: 2px; transform: rotate(45deg); } .lg.box { border: 1px dashed #7d8b99; border-radius: 0; } .lg.node { border: 2px solid #b78cff; border-radius: 0; background: none; }
 .nd-expired td, .nd-revoked td { color: var(--faint); }
 table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d1014; padding: 2px 0; }
@@ -793,6 +795,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <button class="tab" data-p="sync">Sync<span class="tbadge" id="syncbadge" title="files held back or waiting for a faster link (the Sync tab says why)"></span></button>
     <button class="tab" data-p="sched">Schedule</button>
     <button class="tab" data-p="sound">Soundings</button>
+    <button class="tab" data-p="bcn">Beacons</button>
     <button class="tab" data-p="net">Network<span class="tbadge" id="netbadge" title="a changed key, a refused alias or a station on another network flavor waits for you on the Network tab"></span></button>
     <button class="tab" data-p="forms">Forms<span class="tbadge" id="formbadge" title="forms due for a report (a repeating form), or reports waiting for their form"></span></button>
   </div>
@@ -990,6 +993,14 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       </div>
       <div class="card mdm-card"><h2>Timing calibration <span>applies at next start</span></h2>
         <div class="form" id="c_cal"></div>
+      </div>
+      <div class="card" id="bcncard"><h2>Beacons <span>applies at once and at every start</span></h2>
+        <div class="form">
+          <div class="k">Send beacons</div><div><label class="chk" style="margin-top:0"><input type="checkbox" class="bcnon"> on</label></div><div class="hint">one connectionless frame (call, software, the map entry's letters), never while a link is up or the channel is busy; packet and VARA FM / XARA FM only (docs/md/beacons.md); default off · --beacon</div>
+          <div class="k">Interval</div><div><select class="in bcniv"></select> min</div><div class="hint">15 to 60, each one +/- a random 0-3 min, counted from the last beacon sent; default 30 · --beacon-interval</div>
+          <div class="k">Forget after</div><div><input class="in" type="number" min="1" max="3650" id="bcnexpin" style="width:100px"> days</div><div class="hint">a station not heard for this long leaves the list; default 30 · --beacon-expire</div>
+          <div class="k">Map</div><div><input class="in" type="number" min="0.1" step="0.5" id="bcnmapin" style="width:100px"> h</div><div class="hint">the Soundings map drops a beacon station not heard for this long; default 3 · --beacon-map-hours</div>
+        </div>
       </div>
       <div class="card"><h2>Connections &amp; logins <span>applies at next start</span></h2>
         <div class="form" id="c_net"></div>
@@ -1381,7 +1392,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <canvas id="map" width="1000" height="520"></canvas>
       <div class="mfpop" id="mfpop"></div>
       <div class="mapbtns"><button class="btn sm" id="mapin" title="zoom in one level (or double-click a place)">+</button><button class="btn sm" id="mapout" title="zoom out one level">&minus;</button><span class="maplv" id="maplv" role="group" aria-label="zoom level"><button class="btn sm" data-lv="0" title="the wide view">World</button><button class="btn sm" data-lv="1" title="about the U.S. or Europe">Continent</button><button class="btn sm" data-lv="2" title="several U.S. states or European countries">Region</button><button class="btn sm" data-lv="3" title="one U.S. state or European country">State</button></span><button class="btn sm" id="mapfit" title="show every station">fit</button></div>
-      <div class="maplegend"><span><i class="lg good"></i>heard within the hour, S/N &ge; -12 dB</span><span><i class="lg weak"></i>within the hour, weaker</span><span><i class="lg stale"></i>heard earlier</span><span><i class="lg never"></i>never heard</span><span><i class="lg own"></i>this station</span><span><i class="lg node"></i>node record only (grey: expired)</span><span><i class="lg box"></i>locator square (approximate)</span></div>
+      <div class="maplegend"><span><i class="lg good"></i>heard within the hour, S/N &ge; -12 dB</span><span><i class="lg weak"></i>within the hour, weaker</span><span><i class="lg stale"></i>heard earlier</span><span><i class="lg never"></i>never heard</span><span><i class="lg own"></i>this station</span><span><i class="lg node"></i>node record only (grey: expired)</span><span class="bcnlg"><i class="lg bcn"></i>beacon heard (position from its map entry; dropped after <b id="bcnmaph">3</b> h)</span><span><i class="lg box"></i>locator square (approximate)</span></div>
     </div>
     <div id="mflegend"></div>
     <div class="crow">
@@ -1397,6 +1408,18 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <div class="schtwrap" id="ktabwrap"><table class="scht" id="ktab"><thead><tr><th>station</th><th>chain</th><th>fingerprint</th><th>from</th><th>keys up to</th><th>first chain</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="schh">Channel chart <select id="lqasel"></select> <span class="saved">mean S/N by UTC hour (each station's chart: what it received)</span></div>
     <div class="schtwrap"><table class="scht lqa" id="lqatab"><thead></thead><tbody></tbody></table></div>
+  </div>
+  <div class="pane" id="p-bcn">
+    <div class="crow" title="beacons (docs/md/beacons.md): one connectionless frame every 15 to 60 minutes (+/- a random 0-3 min), never while a link is up or the channel busy; packet (--kiss-modem, --agw) and VARA FM / XARA FM (kiss= on --vara-modem), not HF">
+      <label class="chk" style="margin-top:0"><input type="checkbox" class="bcnon"> send beacons</label>
+      <label class="saved">every <select class="bcniv"></select> min &plusmn; 3</label>
+      <span class="saved" id="bcnst"></span>
+      <span class="saved" id="bcnmsg" style="margin-left:auto"></span>
+    </div>
+    <div class="schh">Heard in the last 24 h <span class="saved">one row per station, a mark at each time it was heard (UTC hours; grey: not a Signum beacon)</span></div>
+    <canvas id="bcnchart" width="1000" height="60"></canvas>
+    <div class="schh">Stations heard <span class="saved">kept <span id="bcnexp">30</span> days after they were last heard; position on the Soundings map from a station's map entry</span></div>
+    <div class="schtwrap"><table class="scht" id="bcntab"><thead><tr><th>call</th><th>last heard</th><th>count</th><th>flags</th><th>metadata</th><th>heard on</th><th>kHz</th><th>S/N</th><th>first heard</th><th></th></tr></thead><tbody></tbody></table></div>
   </div>
 
   <div class="pane" id="p-net">
@@ -1785,7 +1808,7 @@ function modemOnlyApply(on) {
     const cur = document.querySelector(".tabs .tab.on");
     if (cur && !MODEM_TABS.includes(cur.dataset.p)) document.querySelector('.tabs .tab[data-p="status"]').click();
   }
-  ["trcard", "updcard", "updbanner"].forEach(id => { const e = D(id); if (e && on) e.style.display = "none"; });
+  ["trcard", "updcard", "updbanner", "bcncard"].forEach(id => { const e = D(id); if (e && on) e.style.display = "none"; });
   D("mo_state").textContent = on ? "on" : "off";
   D("mo_btn").textContent = on ? "Every feature…" : "Modem only…";
 }
@@ -1801,7 +1824,7 @@ function modemOnlySwitch() {
 // has no chat, sync or network either), the HF modems (false: the signum-comms package), software updates (false:
 // turned off in every build, docs/md/updates.md); docs/md/install.md "Three packages"
 let build = {signing: true, network: true, modem: true, updates: true, profile: "all"};
-const NET_TABS = ["chat", "msgs", "sync", "sched", "sound", "net", "forms"];   // (without the network: no chat or sync either)
+const NET_TABS = ["chat", "msgs", "sync", "sched", "sound", "bcn", "net", "forms"];   // (without the network: no chat or sync either)
 const NOMODEM_TABS = ["status", "terminal", "sound"];                           // (without the HF modems)
 function buildApply(b) {
   build = Object.assign({signing: true, network: true, modem: true, updates: true, profile: "all"}, b || {});
@@ -1812,7 +1835,7 @@ function buildApply(b) {
   };
   if (!build.network) {
     hide(NET_TABS); leave(NET_TABS);
-    ["trcard", "bnd", "mocard"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
+    ["trcard", "bnd", "mocard", "bcncard"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
   }
   if (!build.modem) {
     document.body.classList.add("nomodem");
@@ -2331,6 +2354,7 @@ function connect() {
     else if (m.type === "chat") chatMsg(m);
     else if (m.type === "sync") syncMsg(m);
     else if (m.type === "sched") schedMsg(m);
+    else if (m.type === "beacon") bcnMsg(m);
     else if (m.type === "dest") { if (paramReqs.has(m.id)) paramReqs.delete(m.id); destMsg(m); }
     else if (m.type === "hello" && m.auth === "required") askLogin();
     else if (m.type === "hello") {
@@ -2338,7 +2362,7 @@ function connect() {
       crBuiltSet(m.crypto === true);              // false (a build without encryption): no encryption control anywhere
       modemOnlyApply(m.modem_only === true);
       buildApply(m.build);
-      quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched", "transport"].concat(crBuilt ? ["crypto"] : [], xpWanted() ? ["modem_panel"] : [])});
+      quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched", "transport", "beacon"].concat(crBuilt ? ["crypto"] : [], xpWanted() ? ["modem_panel"] : [])});
       XP.asked = 0; xpReq(); xpSelector(); xpShow();
       quiet({type: "log_get"}); send({type: "about"});
       if (termOpen) send({type: "term_open"});
@@ -2392,7 +2416,8 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   if (t.dataset.p === "sched") schedReq();
   if (t.dataset.p === "forms") { fmReq(); quiet({type: "form_update_status"}); if (fmSel) { quiet({type: "form_get", name: fmSel}); fmResults(); } }
   if (t.dataset.p === "net") netReq();
-  if (t.dataset.p === "sound") { soundReq(); if (mfOn()) mfReq(); setTimeout(() => { if (!map.fitted) { map.fitted = true; sndFit(); } else sndDraw(); }, 0); }
+  if (t.dataset.p === "bcn") { bcnReq(); setTimeout(bcnChart, 0); }
+  if (t.dataset.p === "sound") { soundReq(); bcnReq(); if (mfOn()) mfReq(); setTimeout(() => { if (!map.fitted) { map.fitted = true; sndFit(); } else sndDraw(); }, 0); }
   try { localStorage.setItem("tab", t.dataset.p); } catch (e) {}
 });
 
@@ -3605,12 +3630,104 @@ function sndDraw() {
     g.strokeStyle = c; g.lineWidth = 2 * dpr; g.strokeRect(x - 4 * dpr, y - 4 * dpr, 8 * dpr, 8 * dpr);
     label(x, y, n.call + (ntKindTag(n.kind) ? " " + ntKindTag(n.kind) : ""), [(n.labels || []).map(l => "@" + l.name).join(" "), ntWatchNow(n), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
   }
+  bcnDraw(cv, g, dpr, label);  // stations heard by beacon whose map entry has a position (Beacons)
   mfDraw(cv, g, dpr, label);   // form results over the stations (Forms)
   const o = sndStations.own || {};
   if (o.have) {
     const [x, y] = mapXY(cv, o.lon, o.lat);
     g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillStyle = "#4aa8ff"; g.fillRect(-5 * dpr, -5 * dpr, 10 * dpr, 10 * dpr); g.restore();
     label(x, y, (sndStations.mycall || "") + (ntKindTag(ntKindOf(sndNodes.me)) ? " " + ntKindTag(ntKindOf(sndNodes.me)) : ""), "this station", "#4aa8ff");
+  }
+}
+// ---------------------------------------------------------------- Beacons (docs/md/beacons.md)
+let bcn = {stations: [], senders: [], map_hours: 3, expire_days: 30, on: false, interval_min: 30};
+const bcnReq = () => send({type: "beacon_state"});
+for (const el of document.querySelectorAll(".bcniv")) { for (let m = 15; m <= 60; m += 5) el.insertAdjacentHTML("beforeend", `<option value="${m}">${m}</option>`); }
+function bcnSet(o, start) {   // at once (beacon_set) and for the next start (the settings file)
+  send(Object.assign({type: "beacon_set"}, o));
+  if (start) startSet(start);
+}
+document.querySelectorAll(".bcnon").forEach(el => el.onchange = () => bcnSet({on: el.checked}, {beacon: el.checked ? "on" : null}));
+document.querySelectorAll(".bcniv").forEach(el => el.onchange = () => { const v = +el.value; bcnSet({interval_min: v}, {"beacon-interval": v === 30 ? null : String(v)}); });
+$("#bcnexpin").onchange = e => { const v = +e.target.value; if (v >= 1) bcnSet({expire_days: v}, {"beacon-expire": v === 30 ? null : String(v)}); };
+$("#bcnmapin").onchange = e => { const v = +e.target.value; if (v >= 0.1) bcnSet({map_hours: v}, {"beacon-map-hours": v === 3 ? null : String(v)}); };
+function bcnMsg(m) {
+  if (m.event === "reply") { if (m.beacon) bcnApply(m.beacon); $("#bcnmsg").textContent = m.ok === false ? m.text : ""; return; }
+  if (m.event === "state") { bcnApply(m.data); return; }
+  if (m.event === "heard" && m.data) {
+    bcn.stations = (bcn.stations || []).filter(s => s.call !== m.data.call); bcn.stations.unshift(m.data);
+    bcnRender(); if ($("#p-sound").classList.contains("on")) sndDraw();
+    return;
+  }
+  if (m.event === "sent") bcnReq();
+}
+function bcnApply(d) { bcn = d || bcn; bcnRender(); if ($("#p-sound").classList.contains("on")) sndDraw(); }
+const bcnBase = c => (c || "").split("-")[0];
+function bcnNode(call) {   // the map entry (node record) of a station heard: the same call, else one of its bare call
+  const ns = (sndNodes.nodes || []).filter(n => n.pos);
+  return ns.find(n => n.call === call) || ns.find(n => bcnBase(n.call) === bcnBase(call)) || null;
+}
+function bcnMeta(s) {
+  if (!s.signum) return "(not Signum, to " + s.dst + ") " + (s.text || "");
+  return (s.fields || []).filter(([k]) => k !== "call" && k !== "fl").map(([k, v]) => k + "=" + v).join(" ");
+}
+function bcnRender() {
+  const d = bcn;
+  document.querySelectorAll(".bcnon").forEach(el => el.checked = !!d.on);
+  document.querySelectorAll(".bcniv").forEach(el => el.value = String(d.interval_min || 30));
+  if (document.activeElement !== D("bcnexpin")) $("#bcnexpin").value = d.expire_days || 30;
+  if (document.activeElement !== D("bcnmapin")) $("#bcnmapin").value = d.map_hours || 3;
+  $("#bcnexp").textContent = d.expire_days || 30;
+  $("#bcnmaph").textContent = d.map_hours || 3;
+  const sd = d.senders || [];
+  $("#bcnst").textContent = !sd.length ? "no modem here can send a beacon (packet: --kiss-modem or --agw; VARA FM / XARA FM: kiss= on --vara-modem)"
+    : sd.map(x => `${x.modem}: ${x.sent} sent` + (d.on && x.next_in_s != null ? `, next in ${x.next_in_s < 90 ? x.next_in_s + " s" : Math.round(x.next_in_s / 60) + " min"}` : "") + (x.waiting ? ` (waits: ${x.waiting})` : "")).join(" · ") +
+      (d.test_interval ? ` · TEST interval ${d.interval_s} s` : "") + (d.payload ? ` · ${d.payload}` : "");
+  const st = d.stations || [];
+  $("#bcntab tbody").innerHTML = st.length ? st.map(s => `<tr><td class="nw"><b>${esc(s.call)}</b></td><td class="nw">${esc(sndAgo(s.last))}</td><td>${s.count}</td>` +
+    `<td class="nw" title="${esc(ntKindWords(s.flags))}">${s.signum ? esc(ntKindTag(s.flags)) || "—" : '<span class="ntmem">not Signum</span>'}</td><td>${esc(bcnMeta(s))}</td>` +
+    `<td class="nw" title="${esc(s.via)}">${esc(s.medium)}</td><td>${s.khz != null ? esc(String(s.khz)) : "—"}</td><td>${s.snr != null ? esc(String(s.snr)) : "—"}</td>` +
+    `<td class="nw">${esc(new Date(s.first * 1000).toISOString().slice(0, 16).replace("T", " "))}</td><td><button class="btn sm" data-bforget="${esc(s.call)}" title="remove from the list">Forget</button></td></tr>`).join("")
+    : `<tr><td colspan="10" class="muted">no beacon heard yet</td></tr>`;
+  $("#bcntab tbody").querySelectorAll("[data-bforget]").forEach(b => b.onclick = () => send({type: "beacon_forget", call: b.dataset.bforget}));
+  bcnChart();
+}
+function bcnChart() {   // one row per station heard in the last 24 h, a mark at each time heard
+  const cv = D("bcnchart"); if (!cv || !$("#p-bcn").classList.contains("on")) return;
+  const now = Date.now() / 1000, t0 = now - 86400, dpr = window.devicePixelRatio || 1;
+  const rows = (bcn.stations || []).filter(s => (s.times || []).some(t => t >= t0)).slice(0, 60);
+  const rh = 18, top = 6, bot = 20, lw = 120, H = top + Math.max(1, rows.length) * rh + bot;
+  cv.style.height = H + "px";
+  const r = cv.getBoundingClientRect();
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = "#0a0e12"; g.fillRect(0, 0, r.width, H);
+  const W = r.width - lw - 10, X = t => lw + (t - t0) / 86400 * W;
+  g.font = "10px monospace"; g.textAlign = "center";
+  for (let h = Math.ceil(t0 / 10800) * 10800; h <= now; h += 10800) {   // a line every 3 h, UTC
+    const x = X(h); g.strokeStyle = "rgba(140,155,170,.18)"; g.beginPath(); g.moveTo(x, top); g.lineTo(x, H - bot); g.stroke();
+    g.fillStyle = "rgba(180,190,200,.7)"; g.fillText(String(new Date(h * 1000).getUTCHours()).padStart(2, "0") + "Z", x, H - 6);
+  }
+  g.textAlign = "left";
+  if (!rows.length) { g.fillStyle = "rgba(180,190,200,.6)"; g.fillText("no beacon heard in the last 24 h", lw, top + 12); return; }
+  rows.forEach((s, i) => {
+    const y = top + i * rh + rh / 2;
+    g.fillStyle = "rgba(223,230,238,.85)"; g.font = "600 11px monospace"; g.fillText(s.call, 6, y + 4);
+    g.strokeStyle = "rgba(140,155,170,.12)"; g.beginPath(); g.moveTo(lw, y); g.lineTo(lw + W, y); g.stroke();
+    g.fillStyle = s.signum ? "#ff9f43" : "#7d8b99";
+    for (const t of s.times || []) if (t >= t0) g.fillRect(X(t) - 1.5, y - 6, 3, 12);
+  });
+}
+window.addEventListener("resize", () => bcnChart());
+function bcnDraw(cv, g, dpr, label) {   // on the Soundings map: heard within map_hours, a position in its map entry
+  const now = Date.now() / 1000, keep = (bcn.map_hours || 3) * 3600;
+  for (const s of bcn.stations || []) {
+    if (now - s.last > keep) continue;
+    const n = bcnNode(s.call); if (!n) continue;
+    const [x, y] = mapXY(cv, n.pos.lon, n.pos.lat), c = "#ff9f43";
+    g.fillStyle = c; g.beginPath(); g.moveTo(x, y - 7 * dpr); g.lineTo(x + 6 * dpr, y + 4 * dpr); g.lineTo(x - 6 * dpr, y + 4 * dpr); g.closePath(); g.fill();
+    const k = ntKindTag(s.signum ? s.flags : n.kind);
+    label(x, y, s.call + (k ? " " + k : ""), "beacon " + sndAgo(s.last), c);
   }
 }
 function sndFit() {   // the closest of the four levels that shows every station (and this one)

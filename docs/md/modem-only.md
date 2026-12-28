@@ -28,9 +28,10 @@ RESTART, then Signum restarts), with `modem-only = on` in the settings file, or 
 | Chat and sync | no listening for calls; no calls out |
 | The network | no TCP listener, Direwolf, external VARA modem, relay or bootstrap (`--tcp-listen` and the rest are ignored) |
 | Gateways | `--gw-spacewx` and `--gw-mail` ignored |
+| Beacons | none sent or listed (`--beacon` and the rest ignored); the `BEACON` command answers that they are off |
 | Software updates | off |
 | Training mode | not available |
-| GUI | the Chat, Messages, Sync, Schedule, Soundings, Network and Forms tabs are hidden, and so are the Training and Software update cards |
+| GUI | the Chat, Messages, Sync, Schedule, Soundings, Beacons, Network and Forms tabs are hidden, and so are the Training, Software update and Beacons cards |
 
 The WebSocket API refuses every request for those features with
 `modem-only: <request> is off`.

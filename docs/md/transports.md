@@ -1060,6 +1060,9 @@ port or USB serial adapter (the tests used ptys, which have no modem lines, spee
 
 ## KISS modems (modem73, Dire Wolf, KISS TNCs)
 
+Beacons go through a KISS modem, Dire Wolf's AGW port and a VARA FM / XARA FM modem's KISS port (`kiss=8100` on
+`--vara-modem`), never HF: [Beacons](beacons.md). `freq=KHZ` on any of the three says where its radio is.
+
 ```
 signum --kiss-modem 127.0.0.1:8001,mtu=510                         # modem73 on this machine (its default KISS port; 512-byte OFDM frames)
 signum --kiss-modem 127.0.0.1:8001,call=N0XYZ-5                    # Dire Wolf's KISS-over-TCP port (KISSPORT 8001)
@@ -1308,5 +1311,6 @@ too.
 
 - Chat and the keyboard link over an SCS PACTOR modem are built (the same link as a sync's) but untested (no modem
   here).
-- VARA's own KISS-style broadcast mode.
+- VARA's own KISS-style broadcast mode for anything but beacons (`kiss=` on `--vara-modem` carries beacons only:
+  [Beacons](beacons.md)); beacons through it are not yet tested against a real VARA FM or XARA FM.
 - Every external modem over a real radio: so far all were tested on the ALSA loopback only.

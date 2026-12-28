@@ -26,7 +26,8 @@ default, one switch ([Signing](signing.md#the-switch)); keys before the bad day
 ([Transports](transports.md#signum-instances-over-a-lan-wan-or-vpn)); areas and the backbone
 ([Routing](routing.md#areas-and-the-backbone), [Node records](nodes.md#areas-and-the-active-list)); the watch plan
 ([Node records](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)); fixed, portable, mobile
-([Node records](nodes.md#fixed-portable-mobile)); probes over external modems
+([Node records](nodes.md#fixed-portable-mobile)); beacons on packet and VARA FM / XARA FM, the heard list and its chart
+([Beacons](beacons.md)); probes over external modems
 ([Soundings](sounding.md#probes-over-external-modems-and-ip)); one `signum-loopback` with the modem as a parameter, `--crypto` for every modem
 ([Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)); format versions and the
 network flavor ([Compatibility](compatibility.md)). The full list: [Release history](releases.md).
@@ -69,6 +70,7 @@ network flavor ([Compatibility](compatibility.md)). The full list: [Release hist
 | [Encryption](encryption.md) | encryption between two Signums (off by default, illegal on the amateur bands), over every modem: Signum's link encryption, the modem's own (wrol-xara), Signum's payload encryption over the other external modems; post-quantum; verify; keys, pre-shared keys, fingerprints, what you see when it cannot be used |
 | [Encryption keys](encryption-keys.md) | handling the keys: making, backing up, exchanging and verifying them (fingerprint and SAS), trust settings, a changed key, pre-shared keys and rotation, a compromised key, what is and is not protected; before the bad day: pre-approved keys, rosters signed by an HQ key, the readiness check; a quick recipe and a maximum-assurance recipe |
 | [One-time-pad encryption](otp.md) | OTP: information-theoretic encryption from a shared pad of random bytes (off by default, illegal on the amateur bands): making and exchanging pads, the per-link pad agreement, single-use enforcement, pad exhaustion, and the warnings that make or break it |
+| [Beacons](beacons.md) | beacons on 2 m / 70 cm packet and VARA FM / XARA FM: one connectionless frame every 15-60 min, the format (`SGNB1\|key=value`, the reserved future fields), when one goes out, the heard list, the 24 h chart, the map marker |
 | [Soundings](sounding.md) | the narrow sounding mode (`SOUND`, `SOUNDRx`): the publicly documented frame and waveform, the rules it is designed to, what a receiver measures, the decode thresholds; probes (connect / PROBE / ACK) over external modems and TCP |
 | [ALE](ale.md) | automatic link establishment: an ALE call on the best channel the other station's schedule puts it on (CALL, ACK, then a sync), probes of a path both ways (PROBE, ACK, REPORT), the frames, the rules |
 | [Scheduler](schedule.md) | the scheduler (the Schedule tab, `SCHED`): a UTC timetable of frequencies with tune, sounding, listen and sync actions, the U.S. rule checks, schedules shared through sync, the channel chart |

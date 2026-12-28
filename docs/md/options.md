@@ -206,7 +206,24 @@ Other ways for a sync to reach a station besides the radio link; Signum picks on
 | `--ardop-modem [HOST:]PORT[,bw=200\|500\|1000\|2000][,call=CALL][,window=N]` | off | drive an external ARDOP modem, **ardopcf**, as a client (command port PORT, data PORT+1; default `127.0.0.1:8515`, `bw=500`); repeatable; address-book kind `ardop`. **The opposite of `--ardop`** (Signum's own server for Pat): it refuses to point at its own `--ardop` ports, and refuses a program that does not answer `VERSION` as ardopcf. See [Transports](transports.md#ardop-ardopcf) |
 | `--scs-modem [scs:]PORT[,SPEED][,FRAME][,none\|rtscts\|xonxoff][,dtr=on\|off][,rts=on\|off][,call=CALL][,channel=N][,level=N][,init=FILE][,window=N]` | off | drive an external SCS PACTOR modem (PTC-II/IIex/IIusb/IIIusb, P4dragon) on a serial port as a transport for sync (address-book kind `pactor`): e.g. `/dev/ttyUSB0,115200,8N1,rtscts`, `COM3,57600,8N1`; defaults 115200, 8N1, no flow control, DTR and RTS on, channel 31; 8 data bits required (host mode is binary); repeatable; `scs-modem` in the settings file (one). **The opposite of `--pty`** (Signum's own emulated modem): it refuses to point at its own pty ([Transports](transports.md#an-external-scs-modem-pactor)) |
 | `--kiss-modem [HOST:]PORT\|SERIAL[,SPEED][,FRAME][,FLOW][,call=CALL-SSID][,mtu=N][,window=N][,rate=N][,kport=N][,txdelay=N][,persist=N][,slottime=N][,txtail=N][,enter=none\|kantronics\|kantronics-old]` | off | a KISS modem (modem73, Dire Wolf's KISS port, a KISS TNC such as a Kantronics) over TCP or a serial port (default 9600, 8N1) as a transport for sync (address-book kind `kiss`), with **Signum's own ARQ link** in AX.25 UI frames on top, so the far end must be Signum too; `mtu` 256 by default (modem73: its payload size minus 2, e.g. 510), `window` 8 frames; `enter=kantronics` puts a TNC in terminal mode into KISS and takes it back out (`C0 FF C0`) at the end; repeatable ([Transports](transports.md#kiss-modems-modem73-dire-wolf-kiss-tncs)) |
+| `freq=KHZ`, `beacon=on\|off` on `--kiss-modem` and `--agw`; `freq=KHZ`, `kiss=[HOST:]PORT` on `--vara-modem` | | the modem's frequency (shown with what it hears); `beacon=off`: no beacons sent or heard through it (a modem on HF); `kiss=`: the VARA FM / XARA FM KISS port (8100) beacons go through, refused on an HF modem ([Beacons](beacons.md)) |
 | `--key-dir DIR` | `~/.config/signum/keys` | (builds without encryption) the station key and stored keys for TCP links; a build with encryption has it under Encryption |
+
+## Beacons
+
+One connectionless frame on 2 m / 70 cm packet or VARA FM / XARA FM ([Beacons](beacons.md)); also in the settings
+file (the same names without `--`) and the Configure tab's Beacons card. Not in the `signum-modem` package or in
+modem only (taken and ignored).
+
+| Option | Default | What it does |
+|---|---|---|
+| `--beacon on\|off` | off | send a beacon through every modem that can (`--kiss-modem`, `--agw`, `--vara-modem ...,kiss=`): the first 5-30 s after start, then every interval; beacons heard are listed either way |
+| `--beacon-interval MIN` | 30 | 15 to 60 (anything else is refused); each interval +/- a random 0-3 min, counted from the last beacon sent |
+| `--beacon-expire DAYS` | 30 | a station not heard for this long leaves the heard list (1 to 3650) |
+| `--beacon-map-hours H` | 3 | the Soundings map drops a beacon station not heard for this long (it stays in the list) |
+
+The beacon's `fl` field is the map entry's letters (`--station-kind`, `--emergency-power`). For tests only:
+`SIGNUM_TEST_BEACON_INTERVAL_S=N` in the environment, beacons every N s ([For tests and development](#for-tests-and-development)).
 
 ## Training mode
 
@@ -354,6 +371,7 @@ The test suite never reads it, and `signum-loopback` gives each of its stations 
 | `--det-ctl PREFIX` | FIFO link, deterministic (tests): the terminal is exchanged with a driver every 0.1 s of audio over the FIFOs `PREFIX.out` / `PREFIX.in`, worker tasks run in the station's thread and decodes are collected on the sample clock; no pty, no `--pace` ([Simulators](simulators.md#deterministic-runs---det-2026-12-19)) |
 | `--det-decode-ms MS` | with `--det-ctl`: a GQTor look's result is seen MS ms of audio after it was launched (default 0; the scripts use 250) |
 | `--rx-noise RMS` | FIFO link: noise added to what we hear |
+| `SIGNUM_TEST_BEACON_INTERVAL_S=N` (environment) | beacons every N s instead of the configured minutes (dither N/10 s, the first 1-3 s after start); read at start, no rebuild; for tests, not for a station left running ([Beacons](beacons.md)) |
 
 ### P3 receive filters (environment)
 

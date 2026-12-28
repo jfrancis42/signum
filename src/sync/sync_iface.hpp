@@ -59,6 +59,8 @@ public:
 	std::vector<hfsync::NodePos> positions() { std::lock_guard<std::mutex> g(pos_m_); return pos_; }
 	// this station's post offices (postoffice.md), as of the last pass: po_collect calls the first it can
 	std::vector<std::string> post_offices() { std::lock_guard<std::mutex> g(pos_m_); return po_offices_; }
+	// this station's map-entry letters (f p m, e: nodes.md), as of the last pass: the beacon's fl field (beacon.hpp)
+	std::string kd() { std::lock_guard<std::mutex> g(pos_m_); return kd_; }
 	// the watch plan of a station's valid record, as of the last pass (SyncIface::watch_of)
 	std::vector<hfsync::NodeWatch> watch_of(const std::string &call, std::string &node)
 	{
@@ -173,13 +175,12 @@ public:
 		}
 		return j + "]";
 	}
-	// the letters of this station's map entry (f p m, e = emergency power: nodes.md): the beacon's fl field (beacon.hpp)
-	std::string node_kd() const { return nodes_ ? nodes_->record_kd() : std::string(); }
 
 private:
 	std::thread th_;
 	std::mutex in_m_, out_m_;
 	std::mutex pos_m_;
+	std::string kd_;   // (pos_m_)
 	std::vector<hfsync::NodePos> pos_;          // the records' positions (on_positions), read by the audio loop
 	std::vector<std::string> po_offices_;       // (under pos_m_) this station's post offices: the valid ones, else the named
 	std::map<std::string, std::vector<hfsync::NodeWatch>> watch_;   // (under pos_m_) every other valid record's watch plan
@@ -244,6 +245,7 @@ private:
 			nodes_->fixed_backbone = backbone_fixed;
 			nodes_->fixed_kind = kind_fixed;   // (fixed / portable / mobile: nodes.md)
 			nodes_->fixed_power = power_fixed;   // (emergency power: nodes.md)
+			{ const std::string kd = nodes_->record_kd(); std::lock_guard<std::mutex> g(pos_m_); kd_ = kd; }
 			if (!watch_auto_.empty()) nodes_->set_auto_watch(watch_auto_);
 			nodes_->stats_path = links.stats_path;
 			nodes_->book_path = links.book_path;
@@ -332,8 +334,10 @@ private:
 				for (const std::string &c : nodes_->calls())
 					if (c != b->me && nodes_->state(c) == "valid")
 						if (const hfsync::NodeRecord *r = nodes_->record(c)) wp[c] = r->body.watch;
+				const std::string kd = nodes_->record_kd();
 				std::lock_guard<std::mutex> g(pos_m_);
 				po_offices_ = pv.offices.empty() ? pv.named : pv.offices;
+				kd_ = kd;
 				watch_.swap(wp);
 			}
 			// maps/network.json (layout.hpp: built here, read-only for users): the node records this station holds
@@ -1492,6 +1496,9 @@ public:
 		for (const auto &kv : tr_next_) { j += (first ? "" : ",") + std::string("{\"peer\":") + jsonm::quote(kv.first) + ",\"next_s\":" + std::to_string(int(std::max(0.0, kv.second - now))) + "}"; first = false; }
 		return j + "]";
 	}
+
+	// the letters of this station's map entry (f p m, e = emergency power: nodes.md): the beacon's fl field (beacon.hpp)
+	std::string node_kd() { return w_.kd(); }
 
 private:
 	// LAN links (docs/md/transports.md "Signum instances over a LAN, WAN or VPN", Hub::lan_sync): a station whose best

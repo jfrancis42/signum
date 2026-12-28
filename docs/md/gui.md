@@ -789,6 +789,16 @@ Each has its own page; what is new in 3.0.0-pre5 is listed here.
 - **Soundings** ([Soundings](sounding.md), [Positions](position.md)): the channel chart, with probe rows marked by
   transport, and the offline map; a station known only from its record shows beside its labels the transports and
   frequencies its watch plan says it listens on now.
+- **Beacons** ([Beacons](beacons.md)): **send beacons** and the interval (15-60 min) apply at once and are kept for
+  the next start; the line beside them says, per modem, how many were sent, when the next is due or what it waits
+  for, and the payload. **Heard in the last 24 h**: one row per station, a mark at each time it was heard (orange: a
+  Signum beacon, grey: another program's ID or beacon). **Stations heard**: call, last heard, count, the map entry's
+  letters (F P M, the lightning mark for emergency power; "not Signum" for a foreign frame), every other field the
+  beacon carried (unknown ones too), the medium and modem, kHz, S/N (none of today's modems gives one), first heard,
+  **Forget**. The Configure tab's **Beacons** card has the same switch and interval plus the expiry and the map
+  hours. On the **Soundings** map a station heard within the map hours whose map entry has a position is an orange
+  triangle labelled "beacon N min ago". Hidden in modem only and in `signum-modem`; `signum-comms` has the tab but no
+  map.
 
 ## Link probe (Schedule tab)
 

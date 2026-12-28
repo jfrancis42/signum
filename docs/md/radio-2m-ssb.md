@@ -41,10 +41,25 @@ The frequency was **144,950 kHz USB**. That spot falls inside 144,900–145,100 
 | Control | SSB value | Packet value (FM, Dire Wolf) |
 |---|---|---|
 | Speaker Playback Volume | **119** of 151 (−6 dB) | 24 of 151 |
-| Mic Capture Volume | **0** | 16 of 16 |
+| Mic Capture Volume | **0** | 5 of 16 (+7.4 dB) |
 | Auto Gain Control | off | off |
 
-The capture gain matters. At 16 (+24 dB), the strong IC-9700 clipped the Digirig's input, and the FT-817 station could not decode its answers. The playback level of 24, which was right for FM packet, left SSB with almost no drive.
+The packet values were set with Dire Wolf's level readings (below). The capture gain matters. At 16 (+24 dB), the strong IC-9700 clipped the Digirig's input, and the FT-817 station could not decode its answers. The playback level of 24, which was right for FM packet, left SSB with almost no drive.
+
+**Dire Wolf 1200 baud FM packet** on 145,070 kHz (the FT-817 dialled at 145,069.68 kHz, PKT mode, **menu 25 = 50** for packet (24 on SSB); the IC-9700 FM-D, USB SEND off, Dire Wolf keying it over CAT). Levels set from Dire Wolf's "audio level" readings, aiming at about 50:
+
+| Direction | Setting | Dire Wolf reads |
+|---|---|---|
+| IC-9700 → FT-817 | Digirig capture 16 of 16 | 198 (too high: Dire Wolf warns of distortion) |
+| | capture 8 | 74 |
+| | capture 6 | 52 at 1 % IC-9700 power, 92–103 at 20 % (mark/space 14/12 at both) |
+| | **capture 5** | **44–49** at 20 % (mark/space 12–14/10–12) |
+| FT-817 → IC-9700 | Digirig playback 24 or 39, IC-9700 USB AF output 50 % | 36–37 either way: the FT-817's deviation no longer follows its drive above 24 |
+| | **playback 24, IC-9700 USB AF output 70 %** (178 of 255) | **56** (mark/space 13/6) |
+
+The FT-817's packet signal arrives with its mark tone about twice its space tone (about 7 dB), at both IC-9700 output levels; Dire Wolf decodes it regardless. The IC-9700's USB MOD level stayed at 50 %.
+
+**Dire Wolf keys the IC-9700 over CAT, so stopping Dire Wolf while it transmits leaves the radio keyed.** It happened on this bench. The `direwolf-9700` service now unkeys the radio over CI-V (`1C 00 00`) whenever it stops and before it starts.
 
 **Signum on the FT-817 station:**
 

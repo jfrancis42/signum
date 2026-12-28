@@ -72,8 +72,10 @@ signum-loopback-modem --list               # which modems this computer has
 
 Station A is on http://127.0.0.1:8771/ and station B on http://127.0.0.1:8772/, as before. To sync: put a file in
 `~/.local/state/signum/loopback-MODE/A/sync/TESTB/`, open A's GUI, **Sync** tab, call `TESTB` (each station's address
-book already says which transport reaches the other). Both stations listen for sync calls. The modems use ports from
-28000 on, never 8300-8303.
+book already says which transport reaches the other). To chat: A's **Chat** tab, Call & chat `TESTB`; the status line
+says "via" the modem. Both stations listen for sync and chat calls, and both are started with `--use-modem` for their
+modem ([Forcing a modem](transports.md#forcing-a-modem-use-modem)), so neither ever calls on Signum's own modem, even
+in `signum-all`; the front panel shows that modem. The modems use ports from 28000 on, never 8300-8303.
 
 | Command | Modem | Tested on the loopback (2026-12-27): one sync A to B of about 3 kB, trees identical |
 |---|---|---|

@@ -2085,9 +2085,9 @@ function peerPanel(p) {
 // the one carrying the link; with no link, the one picked here (kept in this browser), by default Signum's own modem
 // where the build has one, else the first radio modem configured.
 // pick: the modem chosen on the selector, kept per set of modems this Signum has (a pick made with another set, e.g. on
-// another loopback on the same port, does not carry over); front: the panel the station starts with when none is picked
-// (--front-panel own|external|auto, from hello)
-const XP = {lay: {}, st: {}, order: [], active: "", built: "", choice: "", asked: 0, pick: "", pickKey: "", front: "auto"};
+// another loopback on the same port, does not carry over); forced: the modem --use-modem names (the Configure tab's
+// Modem: a panel id, "own", "" = auto), shown while no link is up, ahead of the pick (the selector is hidden then)
+const XP = {lay: {}, st: {}, order: [], active: "", built: "", choice: "", asked: 0, pick: "", pickKey: "", forced: ""};
 const xpWanted = () => build.network && !modemOnly;
 function xpReq() { if (xpWanted() && Date.now() - XP.asked > 2000) { XP.asked = Date.now(); quiet({type: "modem_panel"}); } }
 function xpMsg(m) {
@@ -2099,16 +2099,19 @@ function xpMsg(m) {
   }
   if (m.event === "state" && mods.some(x => !XP.lay[x.id] || XP.lay[x.id].key !== x.key)) xpReq();   // a layout missed
   XP.active = d.active || "";
-  xpSelector(); xpShow();
+  XP.forced = d.forced || "";
+  if (d.use_modem) { UM.now = d.use_modem; UM.why = d.use_modem_why || ""; }
+  xpSelector(); xpShow(); umField();
 }
 function xpRadio() { return XP.order.filter(id => XP.lay[id].L.radio); }
 function xpChoose() {
   const own = build.modem && !!last && last.detail && (last.detail.state === "connected" || last.detail.state === "calling");
   if (own) return "own";
   if (XP.active && XP.lay[XP.active]) return XP.active;
+  if (XP.forced === "own" && build.modem) return "own";
+  if (XP.forced && XP.lay[XP.forced]) return XP.forced;
   if (XP.pick === "own" && build.modem) return "own";
   if (XP.pick && XP.lay[XP.pick]) return XP.pick;
-  if (XP.front === "external" && XP.order.length) return xpRadio()[0] || XP.order[0];
   if (build.modem) return "own";
   return xpRadio()[0] || "none";
 }
@@ -2121,7 +2124,7 @@ function xpSelector() {
     sel.dataset.sig = sig;
     sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
   }
-  sel.style.display = opts.length > 1 && xpWanted() ? "" : "none";
+  sel.style.display = opts.length > 1 && xpWanted() && !XP.forced ? "" : "none";
 }
 D("psel").onchange = () => { XP.pick = D("psel").value; try { localStorage.setItem(XP.pickKey, XP.pick); } catch (e) {} xpShow(); };
 const xsafe = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
@@ -2208,7 +2211,7 @@ function connect() {
     else if (m.type === "modem_panel") xpMsg(m);
     else if (m.type === "rx") addText("", m.text);
     else if (m.type === "monitor") addText("mon", (m.who ? `[listen] ${m.who}> ` : "[listen] *** ") + m.text + "\n");
-    else if (m.type === "link") { addText("ev", `\n[${m.up ? "link up" : "link down"}: ${m.call}]\n`); if ($("#linksbox").open) send({type: "links", limit: 100}); }
+    else if (m.type === "link") { addText("ev", `\n[${m.up ? "link up" : "link down"}: ${m.call}${m.via && m.via.transport ? " over " + m.via.transport : ""}]\n`); if ($("#linksbox").open) send({type: "links", limit: 100}); }
     else if (m.type === "link_logged") { if ($("#linksbox").open) send({type: "links", limit: 100}); }
     else if (m.type === "result") {
       if (paramReqs.get(m.id) === "_chat") { chatResult(m.id, m.ok, m.text); paramReqs.delete(m.id); }
@@ -2230,7 +2233,6 @@ function connect() {
       crBuiltSet(m.crypto === true);              // false (a build without encryption): no encryption control anywhere
       modemOnlyApply(m.modem_only === true);
       buildApply(m.build);
-      XP.front = m.front_panel || "auto";
       quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched", "transport"].concat(crBuilt ? ["crypto"] : [], xpWanted() ? ["modem_panel"] : [])});
       XP.asked = 0; xpReq(); xpSelector(); xpShow();
       quiet({type: "log_get"}); send({type: "about"});
@@ -2329,7 +2331,10 @@ function chatMsg(m) {
   if (m.event === "state") {
     chatSt = d;
     $("#chatlisten").checked = !!d.listening;
-    $("#chatstate").textContent = d.linked ? ("linked with " + d.peer) : d.calling ? ("calling " + d.calling + "…") : d.listening ? "listening for calls" : "not linked";
+    // which modem carries (or carried) the chat, as the Sync tab says it: shown, never chosen here (Signum picks it)
+    const via = v => v ? " via " + (v.transport === "signum" ? "Signum's own modem" + (v.detail ? " (" + v.detail + ")" : "") : (v.detail || v.transport) + (v.channel ? " (" + v.channel + ")" : "")) +
+      (v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto})` : ", NOT encrypted") : "") : "";
+    $("#chatstate").textContent = d.linked ? ("linked with " + d.peer + via(d.via)) : d.calling ? ("calling " + d.calling + "…") : (d.listening ? "listening for calls" : "not linked") + (d.last_via ? "; last chat" + via(d.last_via) : "");
     if (d.linked && d.peer && chatSel !== d.peer) chatOpen(d.peer);
   } else if (m.event === "conversations") { chatConvs = d; chatRenderPeers(); }
   else if (m.event === "history") chatRenderHistory(m.peer, d);
@@ -4051,6 +4056,38 @@ const srow = ([o, l, kind, x, def, h]) => {
 };
 for (const card of new Set(START.map(r => r[6]))) $("#" + card).insertAdjacentHTML("beforeend", START.filter(r => r[6] === card).map(srow).join(""));
 const startSet = o => { $("#c_serr").textContent = ""; const id = nextId; paramReqs.set(id, "_start"); send({type: "startup_set", options: o}); };
+// Modem (--use-modem, docs/md/transports.md "Forcing a modem"): which modem every outgoing chat and sync link uses.
+// Only what this station has: auto, Signum's own (a build with a modem), each kind of external modem set up, and each
+// one of a kind when there are several. Applies at once (transport_use_modem) and is kept in the settings file.
+$("#c_net").insertAdjacentHTML("afterbegin", `<div class="k um-row">Modem for chat and sync</div><div class="um-row"><select class="in" id="s_use_modem" data-opt="--use-modem" style="max-width:260px"></select></div>` +
+  `<div class="hint um-row">auto (default): the station picks the way to each station (address book, measured links); own: Signum's own modem only; an external modem: that one only, for every chat and sync this station calls (Link Control calls stay on Signum's own modem: refused while an external one is set here). Calls are answered on every modem. Applies at once and at every start · <span class="now" id="n_s_use_modem"></span></div>`);
+const UM = {now: "auto", why: ""};
+function umField() {
+  const el = D("s_use_modem");
+  if (!el) return;
+  document.querySelectorAll(".um-row").forEach(e => e.style.display = build.network && !modemOnly ? "" : "none");
+  const fam = id => { const w = id.split(" ")[0]; return w === "ax25" ? "agw" : w.startsWith("vara-") ? "vara" : w === "training" ? "tcp" : w; };
+  const names = {vara: "VARA-protocol modem", ardop: "ARDOP modem", kiss: "KISS modem", agw: "Dire Wolf (AGW)", scs: "SCS PACTOR modem", tcp: "TCP (internet, rf-ip)"};
+  const opts = [["auto", "auto (the station picks)"]].concat(build.modem ? [["own", "Signum's own modem"]] : []);
+  const ids = XP.order.slice(), seen = {};
+  for (const id of ids) { const f = fam(id); (seen[f] = seen[f] || []).push(id); }
+  for (const f of Object.keys(seen)) {
+    if (!names[f]) continue;
+    opts.push([f, names[f] + (seen[f].length > 1 ? " (the first)" : "")]);
+    if (seen[f].length > 1) for (const id of seen[f]) { const w = id.slice(id.indexOf(" ") + 1); opts.push([f + ":" + w, names[f] + " " + w]); }
+  }
+  const want = ((startup.values || {})["use-modem"]) || UM.now || "auto";
+  if (!opts.some(o => o[0] === want)) opts.push([want, want + " (not set up here)"]);
+  const sig = JSON.stringify(opts);
+  if (el.dataset.sig !== sig) { el.dataset.sig = sig; el.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(""); }
+  if (document.activeElement !== el) el.value = UM.now || want;
+  D("n_s_use_modem").textContent = "now: " + (UM.now || "auto") + (UM.why ? " — " + UM.why : "");
+}
+D("s_use_modem").addEventListener("change", e => {
+  const v = e.target.value;
+  startSet({"use-modem": v === "auto" ? null : v});
+  quiet({type: "transport_use_modem", modem: v});
+});
 for (const [o, , kind] of START) {
   const el = $("#s_" + o.replace(/-/g, "_"));
   if (kind === "flag" || kind === "choice") el.querySelectorAll("button").forEach(b => b.onclick = () => startSet({[o]: b.dataset.v || null}));
@@ -4071,6 +4108,7 @@ function showStartup(m) {
     $("#n_" + id).textContent = "now: " + (o in run ? run[o] : (o === "alsa" && station.alsa ? station.alsa : o === "ptt" && station.ptt ? station.ptt : o === "pty" && station.pty ? station.pty : "default"));
   }
   $("#c_keep").disabled = none;
+  umField();
   if (crBuilt) crStartup();
   $("#c_file").innerHTML = [["File", startup.file || "none this run (--no-config or SIGNUM_CONFIG=none)"],
     ["At this start", startup.file ? (startup.read ? "read" : "not there yet (written on the first change)") : "—"],
@@ -4414,6 +4452,7 @@ function mcReq(f, msg) {
   if (msg) { const el = D("syncmcmsg"); if (el) { el.classList.remove("bad"); el.textContent = msg; } }
 }
 function mcState(t) {
+  if (t && t.use_modem) { UM.now = t.use_modem; UM.why = t.use_modem_why || ""; umField(); }
   const had = mcAds.length;
   mcAds = ((t && t.adapters) || []).filter(a => a.crypto);
   if (!!had !== !!mcAds.length) crGroup(crBuilt || mcAds.length > 0);

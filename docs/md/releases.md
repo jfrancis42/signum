@@ -13,6 +13,25 @@ Added:
   `signum-loopback-modem`; the name picks the modem), says what is missing and where to get it if the modem is not
   installed, and keeps its files in its own folder. All 16 were run with a small sync on the build VM.
   [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode).
+- **Chat over every transport** (owner, 2026-12-27: Call & chat on `signum-loopback-1200-direwolf` went out on Signum's
+  own modem): a chat call is chosen exactly as a sync's (address book, measured links, fallback), so it goes over the
+  external modem (VARA-protocol modems, ardopcf, KISS, Dire Wolf AGW, SCS PACTOR) or TCP when that is the way to the
+  station, and over Signum's own modem only when that is (unchanged on the air). Incoming chats are answered on every
+  transport (`--chat-listen`). A chat and a sync share one link of any transport. The Chat tab says which way the chat
+  went ("via ..."; the chat state gains `via` and `last_via`). Tested on the loopback over Dire Wolf (KISS and AGW),
+  ardopcf, XARA and TCP. [Transports](transports.md#which-transport-is-used), [Chat](chat.md).
+- **`--use-modem auto|own|vara|ardop|kiss|agw|scs|tcp[:WHERE]`** (owner, 2026-12-27): forces the modem every outgoing
+  chat and sync link uses (settings file `use-modem`; the Configure tab's **Modem for chat and sync**, applied at once;
+  WebSocket `transport_use_modem`). Answering is not restricted. The front panel shows the forced modem while no link is up (`modem_panel`
+  gains `forced`, `use_modem`, `use_modem_why`). The `signum-loopback-MODE` commands set it for their modem, so a
+  signum-all station on a loopback never calls on its own modem. [Forcing a modem](transports.md#forcing-a-modem-use-modem).
+
+- **The keyboard link over every transport**: Link Control's Connect (and the GUI terminal's `C CALL`, the WebSocket
+  `connect`) goes the way a chat or a sync would, so on a loopback or with an external modem the two operators type to
+  each other over that modem; Signum's own `C` is unchanged when the way is its own modem. Signum to Signum (a marker
+  at the start of the stream, versioned for a later encryption layer). The `link` event gains `via`.
+  [The keyboard link over the transports](transports.md#the-keyboard-link-over-the-transports), with a list of what
+  does not work over an external modem yet (soundings and probes, link encryption on a modem that has none).
 
 - **The watch plan in node records** (owner, 2026-12-27): a station's record (the map entry) says which modems or
   transports and frequencies it uses at what UTC times of day, and whether it answers calls there (body key `w`, at
@@ -42,10 +61,10 @@ Added:
 
 Changed:
 - `signum-loopback` is now `signum-loopback-default` (behaviour unchanged); `signum-loopback` stays as another name for it.
-- `--front-panel own|external|auto` (new): which front panel the GUI opens on when none is picked. The
-  `signum-loopback-MODE` commands set `external`, so their GUIs open on that modem's panel (owner: `-1200-direwolf` showed
-  Signum's own panel). The panel picked on the selector is now kept per set of modems, so a pick made on one loopback no
-  longer follows the browser to another on the same port.
+- The loopback GUIs open on their modem's panel (owner: `-1200-direwolf` showed Signum's own panel), through
+  `--use-modem` (above); `--front-panel`, added for this earlier in this release, is gone. The panel picked on the
+  selector is now kept per set of modems, so a pick made on one loopback no longer follows the browser to another on the
+  same port.
 
 ## 3.0.0-pre4 (pre-release, 2026-12-27)
 

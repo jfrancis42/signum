@@ -206,7 +206,21 @@ public:
 		std::string key() const { return kind + " " + addr; }
 	};
 	// The ways to reach `peer`, best first. pin: only that transport (testing; the API's "transport").
+	// With a modem forced (use_modem below): only that modem's routes (Signum's radio link only for "own").
 	std::vector<Route> routes(const std::string &peer, const std::string &pin) const;
+
+	// --use-modem (docs/md/transports.md "Forcing a modem"): which modem every outgoing link (chat, sync) goes over.
+	// "auto" (default): the choice above; "own": Signum's own radio link only; vara|ardop|kiss|agw|scs|tcp: that
+	// external modem only (the first of that kind configured, or the one named: "vara:127.0.0.1:8300", "kiss:8001").
+	// Answering calls is never restricted. The GUI's front panel follows it while no link is up.
+	std::string use_modem = "auto";
+	static bool use_modem_ok(const std::string &v);              // the syntax (auto, own, FAMILY, FAMILY:WHERE)
+	static std::string family_of(const Adapter &a);              // "vara", "ardop", "kiss", "agw", "scs", "tcp" ("": none)
+	std::string use_family() const { return use_modem.substr(0, use_modem.find(':')); }
+	bool forced_external() const { const std::string f = use_family(); return f != "auto" && f != "own"; }
+	Adapter *forced_adapter() const;     // the external modem use_modem names (null: auto, own, or none such set up)
+	std::string forced_why() const;      // "" or why the forced modem cannot carry a link (none of that kind set up)
+	std::string forced_panel() const;    // the front panel use_modem names: an adapter's name(), "own", "" (auto)
 	Adapter *adapter_for(const std::string &kind, const std::string &addr) const;
 
 	void pump(double now) { for (auto &a : adapters) a->pump(now); }

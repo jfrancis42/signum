@@ -442,6 +442,9 @@ are the best case: an HF path is slower, often much slower. None has been tried 
 | wrol-xara FM narrow, encryption off | same | `--vara-modem` | 101 s | 48 s |
 | wrol-xara FM narrow, AES | same | `--vara-modem ...,crypto=aes` | 106 s (handshake 11-12 s a link) | 54 s |
 
+- **Chat and the keyboard link go over them too** (the Chat tab's Call & chat, Link Control's Connect), chosen the same way as a sync; `--use-modem` (the
+  Configure tab's Modem for chat and sync) forces one modem for every outgoing link
+  ([Forcing a modem](docs/md/transports.md#forcing-a-modem-use-modem)). The times above are syncs.
 - **One option for every VARA-protocol modem.** `--vara-modem` asks the modem who it is (`VERSION`) and applies what
   is known about it (HF or FM, whether it takes bandwidth commands); `modem=hf|fm` overrides. Data2G's FM program
   answers exactly like its HF one, so it needs `modem=fm`.

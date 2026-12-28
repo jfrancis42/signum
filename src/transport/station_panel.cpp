@@ -31,7 +31,8 @@ void Station::panel_pump(double now)
 	panel_t_ = now;
 	const std::vector<ModemPanel> v = panels(now);
 	const std::string active = active_of(v);
-	const std::string lay = panels_json(v, true, false, active), st = panels_json(v, false, true, active);
+	const std::string forced = forced_json();
+	const std::string lay = panels_json(v, true, false, active, forced), st = panels_json(v, false, true, active, forced);
 	if (lay != panel_layout_) {
 		panel_layout_ = lay;
 		panel_changed("{\"type\":\"modem_panel\",\"event\":\"layout\",\"data\":" + lay + "}");
@@ -99,9 +100,16 @@ std::vector<ModemPanel> Station::panels(double now)
 	return out;
 }
 
-std::string Station::panels_json(const std::vector<ModemPanel> &v, bool layout, bool state, const std::string &active)
+// The panel --use-modem names (an adapter's name, "own", "" = auto), the setting, and why it cannot be used ("" = it can)
+std::string Station::forced_json() const
 {
-	std::string j = "{\"active\":" + jsonm::quote(active) + ",\"modems\":[";
+	return "\"forced\":" + jsonm::quote(hub.forced_panel()) + ",\"use_modem\":" + jsonm::quote(hub.use_modem) + ",\"use_modem_why\":" + jsonm::quote(hub.forced_why());
+}
+
+std::string Station::panels_json(const std::vector<ModemPanel> &v, bool layout, bool state, const std::string &active, const std::string &forced)
+{
+	// forced: forced_json(), the modem --use-modem names (the GUI shows it while no link is up)
+	std::string j = "{\"active\":" + jsonm::quote(active) + "," + forced + ",\"modems\":[";
 	for (size_t i = 0; i < v.size(); i++) {
 		j += (i ? "," : "") + std::string("{\"id\":") + jsonm::quote(v[i].id) + ",\"key\":" + jsonm::quote(v[i].key());
 		if (layout) j += ",\"layout\":" + v[i].layout_json();
@@ -114,7 +122,7 @@ std::string Station::panels_json(const std::vector<ModemPanel> &v, bool layout, 
 std::string Station::modem_panel_reply()
 {
 	const std::vector<ModemPanel> v = panels(mono_now());
-	return "\"data\":" + panels_json(v, true, true, active_of(v));
+	return "\"data\":" + panels_json(v, true, true, active_of(v), forced_json());
 }
 
 }  // namespace signum::transport

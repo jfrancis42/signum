@@ -123,9 +123,97 @@ Adapter *Hub::adapter_for(const std::string &kind, const std::string &addr) cons
 	return nullptr;
 }
 
+// ---- --use-modem ---------------------------------------------------------------------------------------
+static const char *const kFamilies[] = {"vara", "ardop", "kiss", "agw", "scs", "tcp"};
+
+bool Hub::use_modem_ok(const std::string &v)
+{
+	if (v == "auto" || v == "own") return true;
+	const std::string f = v.substr(0, v.find(':'));
+	bool fam = false;
+	for (const char *x : kFamilies) fam = fam || f == x;
+	return fam && (v.find(':') == std::string::npos || v.size() > f.size() + 1);
+}
+
+std::string Hub::family_of(const Adapter &a)
+{
+	const std::string n = a.name(), w = n.substr(0, n.find(' '));
+	if (w == "vara-fm" || w == "vara-hf") return "vara";
+	if (w == "ax25") return "agw";
+	if (w == "tcp" || w == "training") return "tcp";
+	if (w == "ardop" || w == "kiss" || w == "scs") return w;
+	return "";
+}
+
+Adapter *Hub::forced_adapter() const
+{
+	if (!forced_external()) return nullptr;
+	const std::string f = use_family();
+	const size_t c = use_modem.find(':');
+	const std::string inst = c == std::string::npos ? "" : use_modem.substr(c + 1);
+	for (auto &a : adapters) {
+		if (family_of(*a) != f) continue;
+		if (inst.empty()) return a.get();
+		const std::string n = a->name(), where = n.find(' ') == std::string::npos ? "" : n.substr(n.find(' ') + 1);
+		// the whole place (127.0.0.1:8300, /dev/ttyUSB0), or only its port (8300)
+		if (where == inst) return a.get();
+		if (where.size() > inst.size() && where.compare(where.size() - inst.size(), inst.size(), inst) == 0 && where[where.size() - inst.size() - 1] == ':') return a.get();
+	}
+	return nullptr;
+}
+
+std::string Hub::forced_why() const
+{
+	if (use_modem == "own") return have_core ? "" : "--use-modem own: this build has no modem of its own (signum-comms)";
+	if (!forced_external() || forced_adapter()) return "";
+	static const std::map<std::string, std::string> opt = {{"vara", "--vara-modem"}, {"ardop", "--ardop-modem"}, {"kiss", "--kiss-modem"},
+	                                                        {"agw", "--agw"}, {"scs", "--scs-modem"}, {"tcp", "the TCP transport"}};
+	const auto it = opt.find(use_family());
+	return "--use-modem " + use_modem + ": no such modem is set up" + (it != opt.end() ? " (" + it->second + ")" : std::string()) +
+	       ", so nothing is called (Modem on the Configure tab: auto, or set that modem up)";
+}
+
+std::string Hub::forced_panel() const
+{
+	if (use_modem == "own") return have_core ? "own" : "";
+	if (Adapter *a = forced_adapter()) return a->name();
+	return "";
+}
+
 std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &pin) const
 {
 	std::vector<Route> r;
+	if (use_modem == "own") {   // Signum's radio link only
+		if (have_core && (pin.empty() || pin == "signum")) { Route x; x.kind = "signum"; r.push_back(x); }
+		return r;
+	}
+	if (forced_external()) {
+		// that modem only: the ways to the peer it can carry (address book, node records), else one of its own kind
+		Adapter *F = forced_adapter();
+		if (!F) return r;
+		std::vector<Address> ways = book.for_call(peer);
+		if (learnt) for (const Address &a : learnt(peer)) ways.push_back(a);
+		auto add = [&](const std::string &kind, const std::string &addr) {
+			if (!pin.empty() && kind != pin) return;
+			for (const Route &e : r) if (e.kind == kind && e.addr == addr) return;
+			Route x;
+			x.kind = kind;
+			x.addr = addr;
+			x.ad = F;
+			x.rate = F->prior_rate(kind);
+			x.score = x.rate;
+			r.push_back(x);
+		};
+		for (const Address &e : ways) {
+			if (e.kind == "signum" || !F->serves(e.kind)) continue;
+			if (F->reaches(e.kind, e.addr)) add(e.kind, e.addr);
+			else if (e.addr.find('@') != std::string::npos && e.addr[0] != '@') add(e.kind, e.addr.substr(0, e.addr.find('@')));   // (another instance named: the call, through this one)
+		}
+		if (r.empty())   // nothing listed that this modem carries: call the peer by its own call through it
+			for (const char *k : {"vara-hf", "vara-fm", "ardop", "pactor", "kiss", "ax25"})
+				if (F->serves(k)) { add(k, std::string(k) == "ax25" ? upper(peer) : std::string()); break; }
+		return r;
+	}
 	bool core_listed = false;
 	std::vector<Address> ways = book.for_call(peer);
 	if (learnt)
@@ -240,7 +328,8 @@ std::string Hub::status_json() const
 	bool fr = true;
 	for (const auto &kv : reach.peers()) if (!kv.second.ro.empty()) { j += (fr ? "" : ",") + std::string("{\"call\":") + jsonm::quote(kv.first) + ",\"address\":" + jsonm::quote(kv.second.ro) + "}"; fr = false; }
 	j += "]";
-	j += "},\"core\":" + std::string(have_core ? "true" : "false") + ",\"address_book\":" + jsonm::quote(book.path) + ",\"peers\":" + book.json() + ",\"measured\":[";
+	j += "},\"use_modem\":" + jsonm::quote(use_modem) + ",\"use_modem_panel\":" + jsonm::quote(forced_panel()) + ",\"use_modem_why\":" + jsonm::quote(forced_why()) +
+	     ",\"core\":" + std::string(have_core ? "true" : "false") + ",\"address_book\":" + jsonm::quote(book.path) + ",\"peers\":" + book.json() + ",\"measured\":[";
 	bool first = true;
 	for (const auto &kv : m_) {
 		const Measure &m = kv.second;

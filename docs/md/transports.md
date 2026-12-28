@@ -1,8 +1,10 @@
-# Transports: how a sync reaches the other station
+# Transports: how a sync or a chat reaches the other station
 
-File sync ([Sync](sync.md)) used to have one way to reach a station: Signum's own radio link. It now has
-several, and **Signum picks which one, never the operator**. The Sync tab shows which transport carried a sync
-("syncing with N0XYZ over TCP, encrypted (host:7390)"); there is no transport chooser.
+File sync ([Sync](sync.md)) and chat ([Chat](chat.md)) used to have one way to reach a station: Signum's own radio
+link. They now have several, and **Signum picks which one, never the operator**. The Sync tab shows which transport
+carried a sync ("syncing with N0XYZ over TCP, encrypted (host:7390)"), the Chat tab which one carries a chat
+("linked with N0XYZ via window 8, 256 B frames (N0XYZ via 127.0.0.1:28100)"); there is no transport chooser. One
+setting overrides the choice for every outgoing link: [Forcing a modem](#forcing-a-modem-use-modem).
 
 | Transport | What it is | On the wire |
 |---|---|---|
@@ -16,7 +18,8 @@ several, and **Signum picks which one, never the operator**. The Sync tab shows 
 | `kiss` | a **KISS modem**: [modem73](#kiss-modems-modem73-dire-wolf-kiss-tncs), Dire Wolf's KISS port, a hardware KISS TNC (Kantronics, ...), over TCP or a serial port | AX.25 UI frames carrying **Signum's own ARQ link** (the modem moves single frames, with no connection and no retries); both ends must be Signum |
 
 The sync protocol is the same on all of them (wire-compatible with `hf-sync`): a sync interrupted on one
-transport resumes on any other.
+transport resumes on any other. The chat protocol is the same on all of them too (wire-compatible with
+`hf-tools/chat`, [Chat](chat.md)): a chat and a sync can share one link of any transport, as they share the radio link.
 
 ## Which transport is used
 
@@ -34,11 +37,117 @@ The address book (below) lists the ways each station can be reached. When a sync
   key) falls back too and is reported in the Sync log, so the reason is seen.
 - The measurements are kept in `~/.local/state/signum/transport-stats` across restarts.
 
-An incoming sync on any transport is answered the same way as one on the radio link (Listen for sync calls on),
+An incoming sync on any transport is answered the same way as one on the radio link (Listen for sync calls on; for a chat, Listen for chat calls),
 one sync at a time: a call that comes in while a sync is running, on any transport, is not answered.
 
-For tests, the WebSocket API can pin one: `{"type":"sync_call","peer":"N0XYZ","transport":"ax25"}`. That is
-the only place a transport is named by hand.
+A **chat** call (the Chat tab's Call & chat) is chosen exactly the same way, by the same ranking, with the same
+fallback: when the best way to the station is another transport, the chat goes over it; when it is Signum's radio
+link, the chat calls on the radio link as it always did (nothing about P1-P3 or GQTor changes). An incoming chat on
+any transport is answered when Listen for chat calls is on (`--chat-listen`, default on), as on the radio link. The
+other transports carry one link at a time, shared by the chat and the sync: a chat started while a sync's link is
+up (or a sync while a chat's is) goes over that link, and the link ends when neither has a session on it. A link that
+comes in and carries neither a sync nor a chat for 2 minutes is ended.
+
+For tests, the WebSocket API can pin one for a sync: `{"type":"sync_call","peer":"N0XYZ","transport":"ax25"}`. That
+is the only place a transport is named by hand, apart from the setting below.
+
+## Forcing a modem: `--use-modem`
+
+`--use-modem auto|own|vara|ardop|kiss|agw|scs|tcp` (settings file `use-modem = ...`, the Configure tab's **Modem for
+chat and sync** in Connections & logins) overrides the choice above for **every outgoing chat and sync link**:
+
+| Value | Outgoing chat and sync links go over |
+|---|---|
+| `auto` (default) | the station's choice (the ranking above) |
+| `own` | Signum's own modem only (P1-P3, GQTor). Not in signum-comms, which has no modem of its own |
+| `vara` | the external VARA-protocol modem (`--vara-modem`: VARA, XARA, wrol-xara, Mercury, Data2G, Aether, Ion HF, VardeFM) |
+| `ardop` | the external ARDOP modem (`--ardop-modem`) |
+| `kiss` | the KISS modem (`--kiss-modem`: Dire Wolf's KISS port, modem73, a KISS TNC) |
+| `agw` | Dire Wolf's AGW port (`--agw`, AX.25 connected mode) |
+| `scs` | the external SCS PACTOR modem (`--scs-modem`) |
+| `tcp` | the TCP transport (`internet`, `rf-ip`; the address book must give the station's address) |
+
+With more than one modem of a kind, the first one configured is used, or the one named: `vara:127.0.0.1:8300`,
+`kiss:28100` (its port is enough), `scs:/dev/ttyUSB1`. With a forced external modem, the address book's ways to the
+station that this modem carries are used (another instance of the same kind named in the book: the call, through this
+one); when it lists none, the modem calls the station by its own call (`ax25`: its call without an SSID). There is no
+fallback: if the forced modem is not set up, or cannot reach the station, nothing is called and the Chat or Sync tab
+says why (and the Configure field's "now:" says it is not set up).
+
+- **Answering is not restricted**: calls are answered on every modem whatever is forced (it is the simpler and the
+  safer rule: a station you set to KISS still hears a station calling it on its own modem).
+- **Link Control** (the Status tab's Connect, the GUI terminal's `C CALL`, the WebSocket `connect`) goes the same
+  way: over the forced modem ([The keyboard link over the transports](#the-keyboard-link-over-the-transports)). Pat's
+  host interfaces (`--vara`, `--ardop`, the pty) and the telnet terminal drive Signum's own modem as before: they are
+  that modem's interfaces.
+- **The front panel** (the Status tab) shows the forced modem's panel while no link is up (Signum's own for `own`),
+  ahead of a pick on the panel's selector, which is hidden while a modem is forced; during a link it shows the modem
+  carrying it, as before. This replaces `--front-panel` (3.0.0-pre5 work, removed).
+- It applies at once when changed on the Configure tab (the WebSocket `transport_use_modem`) and is kept in the
+  settings file for the next start; the command line wins over the file, as for every option.
+- The `signum-loopback-MODE` commands give both stations `--use-modem` for their modem (`kiss` for the Dire Wolf
+  1200/9600 and modem73 variants, `agw` for agw-direwolf, `ardop` for ardop, `vara` for the others), so even a
+  signum-all station on a loopback never calls on its own modem.
+
+## The keyboard link over the transports
+
+Link Control's **Connect** (the Status tab; the GUI terminal's `C CALL` in command mode; the WebSocket `connect`) is
+chosen the same way as a chat or a sync: when the way to the station is another transport (the address book, the
+measurements, `--use-modem`), the call goes over it, and what is typed goes to the other station's terminal and back,
+as on Signum's own link. Otherwise it is Signum's own `C CALL`, exactly as before (nothing changes on the air).
+
+- The terminal says `*** CONNECTED to N0XYZ over kiss (N0XYZ via 127.0.0.1:28100)` and, at the end,
+  `*** DISCONNECTED from N0XYZ`; the `link` event carries `via` (the same object as a sync's). **Disconnect** (and
+  `D`, `DD` typed in command mode) ends it.
+- The other station needs nothing set: an incoming link that starts with the keyboard marker (below) is shown in its
+  terminal, `*** CONNECTED to N0AAA over ...`, and what its operator types goes back. It listens when it listens for
+  sync or chat calls.
+- **Signum to Signum only.** The caller sends the marker `ESC SIGNUM-KBD/1 CR` first; after it the stream is the text,
+  Latin-1 with lines ending in CR, as on Signum's own link. A station that is not Signum (a VARA or ARDOP BBS, Winlink)
+  sees the marker as a line of text: a keyboard link to a BBS is best made with that program, or over Signum's own
+  modem. The `/1` is a version: a later stream (an encryption layer wrapped around it) changes the marker, so an older
+  station never takes protected bytes for text.
+- One link at a time over the other transports (they have one between them): a keyboard link while a sync or a chat
+  has one up, or the other way round, is refused with the reason. A keyboard link that is idle is not ended after 2
+  minutes, as an idle sync link is; the operator ends it.
+- A `C` with digipeaters (`C N0XYZ WIDE1-1`) is the modem's own command, on Signum's own modem as before; while an
+  external modem is forced it is refused with the reason.
+- Not over the transports: the reference unit's changeover (Ctrl-Y; the external modem turns the link around by
+  itself), the P-level and PACTOR-specific commands, Pat's host interfaces, the telnet terminal's `C`.
+
+## What works over every modem, and what does not yet
+
+Every feature that runs over a sync (file sync, messages and mail, forms, bundles and their routing, receipts, node
+records and aliases, the bulletins, the scheduler's scheduled syncs, the gateways) uses the transport the sync
+picks, so it works over every modem in the table above. Chat and the keyboard link do too (above). Not yet:
+
+| Feature | Why | What it needs |
+|---|---|---|
+| Soundings, the scheduler's probes (`sched_probe`, PROBE entries), ALE, the channel chart's measurements | they are Signum's own waveform (a broadcast frame, a CALL answered by an ACK at the PHY) | a connect-and-ACK probe over the external modem (follow-on) |
+| Signum's link encryption and authentication on a modem that has none | the internet transport has its own (Noise); a VARA, ARDOP, KISS, AGW or SCS link carries the stream in clear (wrol-xara: its own encryption) | a crypto layer wrapping the transport stream (follow-on; the stream is one byte stream per link, so it can) |
+| Pat and the other host programs over an external modem | `--vara`, `--ardop`, the pty and the SCS host interface are Signum's own modem's interfaces | nothing to build: point the host program at the external modem itself |
+| The telnet terminal's `C CALL` | it is the TNC command interpreter of Signum's own modem | the same routing as the GUI terminal (not done) |
+| Signum's own modem's knobs (P-levels, GQTor rungs, changeover, CMsg, the tuning, the throughput ladder) | they are that modem's | nothing: an external modem has its own |
+
+### Chat and the keyboard link over the transports: what was tested
+
+2026-12-27, signum-all on the build VM, no radio. Chat: Call & chat from A, a line each way (delivered, i.e.
+acknowledged), hang-up and the link's end, then a sync called over the same modem. Keyboard link: Connect from A
+(and the terminal's `C TESTB` / `D` on KISS), a line each way, idle 5 s, Disconnect, both terminals showing the
+link's start and end; on AGW also a sync and a chat refused while it is up. The logs show no call on Signum's own
+modem (`[pt2] calling`), and the front panel's active modem is the external one during the link.
+
+| Transport | How | Result |
+|---|---|---|
+| `kiss` | `signum-loopback-1200-direwolf` (Dire Wolf 1200 AFSK), `--use-modem kiss`; chat again with `auto` (the address book), and B calling A | chat, keyboard, terminal C/D, sync: all passed |
+| `ax25` | `signum-loopback-agw-direwolf`, `--use-modem agw` | chat, keyboard, the refusals, sync: all passed |
+| `ardop` | `signum-loopback-ardop` (ardopcf, 2000 Hz) | chat, keyboard, sync: all passed |
+| `vara-hf` | `signum-loopback-xara-licensed` (XARA) | chat, keyboard, sync: all passed |
+| `internet` | two stations, TCP on 127.0.0.1 with keys exchanged, `auto` | chat, keyboard, sync: all passed |
+| `signum` | the same two stations with no address book (the FIFO audio link): the chat and the Connect on P3, as before | passed (the keyboard link is Signum's own `C`: one call, P3, the text arrives) |
+
+Not tested: `pactor` (no SCS modem here; the same link as a sync's), `rf-ip`, `vara-fm`, wrol-xara and the other
+VARA-protocol modems (the adapter is XARA's), modem73, anything over a radio.
 
 ## The address book
 
@@ -133,7 +242,7 @@ Dire Wolf does connected mode itself: SABM(E), retries, the window, acknowledgem
 sync stream in `paclen` chunks and follows how much is still unsent (AGW `Y`), so a sync's 1 kB frames are
 never piled up in Dire Wolf faster than the radio sends them, and a sync is not ended before the last frame
 is acknowledged (Dire Wolf throws away unsent data when a link is disconnected). An incoming connect to the
-registered call is answered when listening for sync calls.
+registered call is answered when listening for sync or chat calls.
 
 The Dire Wolf side needs nothing special: `AGWPORT 8000`, the radio's `ADEVICE`/`PTT`, `MODEM 1200` or `9600`.
 
@@ -214,7 +323,7 @@ How the link behaves:
   `window` bytes outstanding there, so a sync that is stopped does not leave minutes of frames in the modem, and **the
   orderly end (`DISCONNECT`) is sent only when everything has been given and `BUFFER` has reached 0**. Stopping a sync
   (or a call still being set up) sends `ABORT`, and the modem is not given a new call until it has said `DISCONNECTED`.
-- An incoming connect (`PENDING`, then `CONNECTED`) is answered when listening for sync calls (`LISTEN ON` is only sent then).
+- An incoming connect (`PENDING`, then `CONNECTED`) is answered when listening for sync or chat calls (`LISTEN ON` is only sent then).
 - If the modem's ports go away (the program was closed), the links end with a reason and Signum tries again every 5 s,
   sending its set-up (`VERSION`, `MYCALL`, `BW`, `LISTEN`) again. The Sync tab's transport state shows the modem's `PTT`
   and `BUSY`, `BUFFER`, its registration and whether it has a sound card. A modem that reports `MISSING SOUNDCARD` is not
@@ -378,8 +487,11 @@ own):
   `modem=fm`.** It reports `BUFFER` less the next burst's capacity (`--buffer-credit`, default -1) so Pat keeps a burst
   queued; Signum waits for `BUFFER 0` before `DISCONNECT` and lost nothing with it.
 
-**Not tested:** VARA itself (Windows only), anything over a radio, chat (the transports carry sync, and with it
-messages, mail and bundles, not chat), and XARA unregistered since the 2026-12-21 run (13 kB first sync in 592 s at
+**Chat** (2026-12-27, signum-all, `--use-modem vara`): Call & chat on XARA licensed, text both ways, delivered and
+acknowledged, hang-up and the link's end, then a sync over the same modem; Signum's own modem never called.
+
+**Not tested:** VARA itself (Windows only), anything over a radio, chat over wrol-xara and the other VARA-protocol
+modems (the same adapter as XARA), and XARA unregistered since the 2026-12-21 run (13 kB first sync in 592 s at
 175 bps).
 
 ### The loopback commands: one per modem
@@ -474,7 +586,7 @@ a 500 Hz station and a 2000 Hz one connect at 500; `REJECTEDBW` ends the call wi
 may be outstanding at the modem (default 2048). Address-book kind `ardop`: `W1ABC ardop [W1ABC-1][@127.0.0.1:8515]`.
 
 **Signum is the client** and speaks only ardopcf's documented host interface (its `Host_Interface_Commands.md`): it sends
-`VERSION` first, then `PROTOCOLMODE ARQ`, `MYCALL`, `ARQBW`, `LISTEN TRUE|FALSE` (only while listening for sync calls),
+`VERSION` first, then `PROTOCOLMODE ARQ`, `MYCALL`, `ARQBW`, `LISTEN TRUE|FALSE` (only while listening for sync or chat calls),
 `ARQCALL <peer> 10`, `DISCONNECT`, `ABORT` and `BUFFER`; it reads `CONNECTED <call> <bw>`, `DISCONNECTED`, `BUFFER`, `NEWSTATE`,
 `PENDING`, `TARGET`, `BUSY`, `PTT`, `STATUS`, `FAULT`, `REJECTEDBW` and `REJECTEDBUSY`. The data port carries the sync stream:
 host to modem `[u16 big-endian length][bytes]`, modem to host `[u16 length][3-byte tag][bytes]`, of which only the `ARQ` tag is
@@ -634,7 +746,7 @@ How the link behaves:
   `LINK FAILURE`, `BUSY`), or whose state goes back to disconnected after its set-up, fails with that reason; 180 s
   without an answer gives up (`DD`).
 - **Incoming calls**: the modem answers calls to its `MYcall` by itself in standby; no host-mode command that keeps it
-  from answering could be confirmed here. Signum takes the link when it is listening for sync calls, and ends it at
+  from answering could be confirmed here. Signum takes the link when it is listening for sync or chat calls, and ends it at
   once (`DD`) when it is not, or while the last link is still ending.
 - **Turns**: PACTOR is half duplex, and a modem in host mode does not hand the link over by itself (the reference
   firmware with `PDuplex` off): the station that is sending keeps the link, idling, while the other's reply waits in its
@@ -763,7 +875,7 @@ has arrived too. Sequence numbers are 16 bits and wrap. A DATA frame costs 31 by
 
 - **The call**: the caller sends CONN (POLL), again on its timeout (each time half as long again, 8 tries, 180 s in all).
   The called station answers ACCEPT with the smaller window and mtu of the two ends and is up; the caller is up on the
-  ACCEPT (or on the first DATA of the session). A station not listening for sync calls answers REJECT 2, one with a link
+  ACCEPT (or on the first DATA of the session). A station not listening for sync or chat calls answers REJECT 2, one with a link
   up REJECT 1, so the call fails at once and the Hub tries the next transport. One link at a time per modem.
 - **Data**: up to `window` frames in flight, POLL on the frame that fills the window, and then no new frame until the
   far end acknowledges something of that burst. An older answer, delayed in the modem queues, does not count; a window
@@ -825,8 +937,7 @@ or while idle (after 8 probes), refusals (not listening, busy, a bad call), a lo
 reconnected, and, on a pseudo-terminal, the `enter=kantronics` / `kantronics-old` byte sequence, the KISS parameter
 frames and the closing `C0 FF C0` (sent only when Signum entered KISS).
 
-**Limits.** Both ends must be Signum. Chat is not carried (chat runs over the radio link only; sync carries messages,
-mail and bundles). One link at a time per modem. A KISS modem gives no channel-busy or queue information over KISS, so
+**Limits.** Both ends must be Signum. One link at a time per modem (a chat and a sync share it). A KISS modem gives no channel-busy or queue information over KISS, so
 the timeout is learned per link (and carried to the next link through the same modem). Dire Wolf tries to decode
 every UI frame as APRS and logs that this one is not: harmless, but **do not use an APRS frequency** (an iGate could
 pass the frames on). Real Kantronics hardware, Windows serial ports and any real radio channel are untested.
@@ -948,5 +1059,5 @@ the hub's statistics. An internet link carries only bulk bundles, and only where
 
 ## Not yet
 
-Chat over transports other than the radio link (an SCS modem and a KISS modem included: their links carry sync, and with it messages, mail and bundles); VARA's own KISS-style broadcast mode; the bundle layer above
+Chat over an SCS PACTOR modem is built (the same link as a sync's) but untested (no modem here); VARA's own KISS-style broadcast mode; the bundle layer above
 all of them ([the mesh plan](sync.md)).

@@ -238,9 +238,10 @@ change. Every lamp and window has a tooltip: what it means, where the informatio
 **Which modem it shows:** the one carrying the current link, so `signum-all` switches to the external modem's panel
 during a link over it and back to its own panel afterwards. With no link, the one picked in the small selector at the
 top right of the panel (kept in the browser, separately for each set of modems, so a pick made on one loopback does
-not follow you to another on the same port); with nothing picked, the one `--front-panel` names (`external`: the
-first external modem, which every `signum-loopback-MODE` command sets; `own`), else by default Signum's own modem
-where the build has one, else the first radio modem configured. The comms build (`signum-comms`) has no modem of its own: it always shows this panel, and with
+not follow you to another on the same port), unless a modem is forced: then the forced one (the Configure tab's
+**Modem for chat and sync**, `--use-modem`, which every `signum-loopback-MODE` command sets; the selector is hidden
+while it is). With nothing picked or forced, Signum's own modem where the build has one, else the first radio modem
+configured. The comms build (`signum-comms`) has no modem of its own: it always shows this panel, and with
 no external modem set up the panel is dark and its display says `NO MODEM SET UP`, with a note on how to set one up
 ([Transports](transports.md)). The modem build is unchanged.
 
@@ -306,7 +307,9 @@ Key, Secure and Verified from the link's own session (internet: always encrypted
 ![Status tab](../images/gui-status-idle.png)
 
 - **Link control:** type a call sign and press **Connect** (the same as
-  `C CALL`). Disconnecting is the front panel's button.
+  `C CALL`). Disconnecting is the front panel's button. The call goes the way a chat or a sync would: over an external
+  modem or TCP when that is the way to the station (or the Configure tab's **Modem for chat and sync** forces one),
+  else on Signum's own modem as before ([The keyboard link over the transports](transports.md#the-keyboard-link-over-the-transports)).
 - **Computer** card (CPU health): **State**, **Why** (what was late in the
   last minute), **Here** (standing causes on this computer: no real-time
   priority, a CPU clock that cannot be held up or that Signum is told not to hold (`--cpu-clock off`), other load), **What to do**,

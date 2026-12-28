@@ -7,8 +7,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 Changed:
 - **One `signum-loopback`, the modem a parameter** (owner, 2026-12-28): `signum-loopback [MODEM] [start|stop|status|reset]`
-  replaces `signum-loopback-default`, `signum-loopback-modem` and the sixteen `signum-loopback-MODE` commands (gone, no aliases):
-  no MODEM is Signum's own modem, otherwise one of the external modems by the names in use (`1200-direwolf`, `xara-licensed`,
+  replaces the separate per-modem commands of the earlier pre5 work (gone, no aliases): no MODEM is Signum's own modem, otherwise one of the external modems by the names in use (`1200-direwolf`, `xara-licensed`,
   ..., `unlicensed` for `xara-unlicensed`). `--help` lists every option and every modem, and whether this computer has it;
   `--list` keeps the list alone. It is installed in all three packages (the signum-comms package offers only the external
   modems, the signum-modem package only its own). The test stations' sync folders are `~/signum-loopback/MODEM/A` and `/B`.
@@ -73,11 +72,11 @@ Added:
 - **A loopback for every external modem** (owner, 2026-12-27): `signum-loopback MODEM` with MODEM one of
   `xara-licensed`, `xara-unlicensed` (also `unlicensed`), `xara-fm`, `wrol-xara`, `mercury`, `data2g-hf`, `data2g-fm`,
   `aether-hf`, `aether-fm`, `ionhf`, `vardefm`, `ardop`, `modem73`, `1200-direwolf`, `9600-direwolf`, `agw-direwolf`
-  (first built as sixteen `signum-loopback-MODE` commands, made one command on 2026-12-28, above). Each starts two
+  (one command, `signum-loopback MODEM`, above). Each starts two
   copies of that modem joined by the ALSA loopback and two Signum stations on them, says what is missing and where to
   get it if the modem is not installed, and keeps its files in its own folder. All 16 were run with a small sync on
   the build VM. [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).
-- **Chat over every transport** (owner, 2026-12-27: Call & chat on `signum-loopback-1200-direwolf` went out on Signum's
+- **Chat over every transport** (owner, 2026-12-27: Call & chat on the Dire Wolf 1200 loopback went out on Signum's
   own modem): a chat call is chosen exactly as a sync's (address book, measured links, fallback), so it goes over the
   external modem (VARA-protocol modems, ardopcf, KISS, Dire Wolf AGW, SCS PACTOR) or TCP when that is the way to the
   station, and over Signum's own modem only when that is (unchanged on the air). Incoming chats are answered on every

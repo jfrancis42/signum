@@ -151,7 +151,6 @@ history](docs/md/releases.md):
   ([Soundings](docs/md/sounding.md#probes-over-external-modems-and-ip)).
 - **One `signum-loopback`, the modem a parameter:** `signum-loopback [MODEM] [start|stop|status|reset]` with Signum's
   own modem or any of 16 external ones, `--list`, `--help`, and `--crypto aes|pqc|verify|signing` with every modem.
-  The `signum-loopback-*` commands are gone
   ([Getting started](docs/md/getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)).
 - **The sync folders are in `~/signum`** (Windows `%USERPROFILE%\signum`), moved there once from
   `~/.local/state/signum/sync`; keys, chat, schedules and logs stay in the state folder

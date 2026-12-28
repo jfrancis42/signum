@@ -2,9 +2,12 @@
 
 Signum can encrypt an ARQ link between **two Signum stations that both have it on**.
 It can also, without encrypting anything, **check that the other station is who it claims to be**
-([Verify](#verify-identity-check-without-encryption)). Both are off by default, and neither is in
-the program unless it was built with `./configure --enable-encryption`
-([Building with it](#building-with-it)).
+([Verify](#verify-identity-check-without-encryption)). Both are **off by default**. They are built into the
+release packages since 3.0.0-pre5 (a build of your own: `./configure --enable-encryption`,
+[Building with it](#building-with-it)) and do nothing until switched on: `--encryption verify|on|otp`, the
+Configure tab's Encryption card, console `CRYPTO VERIFY` / `CRYPTO ON` ([the switch](signing.md#the-switch); every
+value but `off` also signs records, bundles and bulletins). Get the keys ready before you need them:
+[Before the bad day](encryption-keys.md#before-the-bad-day).
 
 > **WARNING: encryption is illegal on the amateur radio bands.** In the USA, 47 CFR
 > 97.113(a)(4) forbids messages encoded for the purpose of obscuring their meaning, and most
@@ -47,7 +50,7 @@ that encryption through the modem's host port: turn it on or off, show its state
 | | Signum's encryption (this chapter) | A wrol-xara modem's encryption |
 |---|---|---|
 | Who encrypts | Signum, end to end between two Signums, on its own radio link | the modem, between two wrol-xara modems, over the VARA-protocol transport (`--vara-modem`) |
-| In which builds | only `./configure --enable-encryption` | **every build**, the comms and release packages included (`--no-encryption`): Signum itself encrypts nothing there |
+| In which builds | `./configure --enable-encryption`: the release packages since 3.0.0-pre5 (off until switched on) | **every build**, the comms and release packages included (`--no-encryption`): Signum itself encrypts nothing there |
 | Keys | Signum's key store (`--key-dir`) | the modem's key directory: Signum never sees a private key or a pre-shared key |
 | Turning it on | `--encryption on` with `--encryption-ack NOT-AMATEUR` | `--vara-modem ...,crypto=aes\|pqc` or an address-book `crypto=` with **`--modem-encryption-ack NOT-AMATEUR`** (or `"ack":"NOT-AMATEUR"` in the API's `transport_modem_crypto`) |
 | Never in clear | Signum ends a link it cannot encrypt | the modem ends a link it cannot encrypt; with `require_crypto` Signum also ends a link the modem has not encrypted, before any sync data |
@@ -338,7 +341,8 @@ signum ... --encryption on --encryption-ack NOT-AMATEUR
 Without `--encryption-ack NOT-AMATEUR` Signum prints the warning and does not start, unless the
 acknowledgement is already stored. At the console (terminal, telnet, the GUI's Terminal tab):
 `CRYPTO ON` shows the warning (or, with the acknowledgement stored, turns it on);
-`CRYPTO ON NOT-AMATEUR` turns it on; `CRYPTO OFF` turns it off. Not while a link is up.
+`CRYPTO ON NOT-AMATEUR` turns it on; `CRYPTO OFF` turns it off (signing too: off is off for everything); `CRYPTO
+SIGNING` leaves only signing on. Not while a link is up.
 
 #### The acknowledgement is stored
 
@@ -512,7 +516,9 @@ encryption on a station whose key matters.
 | Console | What |
 |---|---|
 | `CRYPTO` / `CRYPTO STATUS` | on/off, this link's state, the station's fingerprint, counts |
-| `CRYPTO ON NOT-AMATEUR` / `CRYPTO OFF` | turn it on (with the acknowledgement, the first time: it is then stored) / off; not during a link. `CRYPTO ON` alone works once it is stored |
+| `CRYPTO ON NOT-AMATEUR` / `CRYPTO OFF` | turn it on (with the acknowledgement, the first time: it is then stored) / off (everything, signing included: [the switch](signing.md#the-switch)); not during a link. `CRYPTO ON` alone works once it is stored |
+| `CRYPTO SIGNING` | signing alone: records, bundles, bulletins and soundings signed and checked, links neither checked nor encrypted; no acknowledgement. In every build that can sign (signum-comms: the switch's only other value) |
+| `CRYPTO CHECK` | the readiness check: green / amber / red per item and per known station, with what to do ([Before the bad day](encryption-keys.md#before-the-bad-day)); also `signum --crypto-check` |
 | `CRYPTO VERIFY` | the identity check without encryption (verify); no acknowledgement; not during a link. `CRYPTO OFF` turns it off, `CRYPTO ON` switches to encryption |
 | `CRYPTO SIGN ON\|OFF` | verify: an authentication tag on every record (default off; from the next link) |
 | `CRYPTO ACK` / `CRYPTO ACK OFF` | whether the acknowledgement is stored / withdraw it and turn encryption off (verify is not affected) |
@@ -529,19 +535,25 @@ encryption on a station whose key matters.
 | `CRYPTO PEER ADD CALL KEY [VERIFIED]`, `PEER VERIFY\|UNVERIFY\|DELETE\|SHOW CALL` | manage them |
 | `CRYPTO PEER REPLACE CALL NEWFP [VERIFIED]` | after a link failed on a changed key: store the key CALL presented (NEWFP: its fingerprint, at least the first 4 digits) |
 | `CRYPTO RECEIVED`, `ACCEPT CALL [VERIFIED]`, `REJECT CALL` | keys received over the air |
-| `CRYPTO IMPORT FILE PATH` | every key block in a file |
+| `CRYPTO IMPORT FILE PATH [VERIFIED [FP]] [FORCE]` | every key block in a file; VERIFIED: pre-approve (you compared the fingerprint with its owner by another channel; FP, as shown, in groups, is then checked against the one public key in the file); a different key already stored is never replaced this way |
+| `CRYPTO ROSTER [LIST]`, `ROSTER IMPORT FILE PATH [VERIFIED FP]`, `ROSTER EXPORT [NAME] [SIGN] [ALL]`, `ROSTER SHOW\|DELETE NAME` | rosters: many stations' keys in one file ([Rosters](encryption-keys.md#rosters)) |
+| `CRYPTO SIGNER [SHOW]\|KEYGEN\|LIST`, `SIGNER TRUST FILE PATH FP`, `SIGNER DELETE NAME` | this station's roster-signing key; the signers whose rosters are pre-approved |
+| `CRYPTO BACKUP [DONE]` | when the keys were last backed up (`CRYPTO MYKEY PRIVATE` records one); DONE: record one now |
 | `CRYPTO PSK`, `PSK GEN\|SHOW\|DELETE NAME`, `PSK SET NAME KEY`, `PSK PHRASE NAME words...` | pre-shared keys |
 
 Command-line options (also settings-file keys without the `--`; [Options](options.md#encryption)):
-`--encryption off|verify|on`, `--encryption-ack NOT-AMATEUR|none`, `--encryption-trust stored|tofu|verified`,
+`--encryption off|signing|verify|on|otp`, `--encryption-ack NOT-AMATEUR|none`, `--encryption-trust stored|tofu|verified`,
 `--verify-trust stored|tofu|verified`, `--sign on|off`, `--encryption-wait S`, `--encryption-compression on|off`, `--encryption-pq on|off` (not in a `--no-pqc` build), `--key-dir DIR`, and the one-shot
-`--keygen`, `--show-key`.
+`--keygen`, `--show-key`, `--crypto-check`.
 
 ## In the GUI
 
 Everything above can be done in the browser GUI too (through the WebSocket API's `crypto`
 request: [src/web/README.md](../../src/web/README.md#encryption)). A build made without
-`./configure --enable-encryption` (the default) shows none of it, in the GUI or the TUI.
+`./configure --enable-encryption` (the configure default; not the release packages) shows none of it, in the GUI or the TUI.
+With the switch off the card says **"Available, but OFF"** and the line under it; the front panel's Crypto lamps stay
+dark (they light only on a protected link). signum-comms shows the switch (Off / Signing), the keys, rosters and the
+readiness check, and none of the link-protection controls (no modem of its own).
 
 **Chat and sync override the Encryption card** for their own links (above): what is set here applies to every
 other link, and comes back when theirs ends.
@@ -550,14 +562,15 @@ other link, and comes back when theirs ends.
 the statement that this encryption is not compatible with SCS modems; then the rule that it never
 falls back to clear text. The controls:
 
-- **Protection (now): Off / Verify / On…** turns it off, to the identity check without encryption
+- **Protection (now): Off / Signing / Verify / On… / OTP…** (the switch). Signing: records signed and checked,
+  links neither checked nor encrypted, no dialog. The other buttons turn it off, to the identity check without encryption
   ([Verify](#verify-identity-check-without-encryption), as `CRYPTO VERIFY`, at once, no dialog) or
   to encryption for this run (as `CRYPTO ON` / `CRYPTO OFF`).
   The first **On…** opens a dialog with the warning and the compatibility statement again, and a
   field where you type `NOT-AMATEUR`; its button stays disabled until you have. Cancel leaves it
   off. The acknowledgement is then stored in the settings file and On acts at once from then on.
   Refused while a link is up (the reason is shown under the card).
-- **Protection at next start: Off / Verify / On…** writes `encryption = verify` or `encryption = on`
+- **Protection at next start: Off / Signing / Verify / On… / OTP…** writes `encryption = signing`, `verify` or `on`
   to the settings file (On the first time with `encryption-ack = NOT-AMATEUR`, after the same dialog);
   Off removes the line. "now:" shows this run's state.
 - **Sign every record: On / Off** (`--sign`, default off): verify only; from the next link.
@@ -661,11 +674,12 @@ work on its command line.
 
 ## Building with it
 
-Signum builds in three tiers ([Signing](signing.md)): unsigned (the default and the release packages), signing
-(`--enable-signing`: records, bundles and soundings signed on the air, nothing encrypted) and encryption (this
-page, which implies signing). Internet links between Signums are encrypted in all three.
+Signum builds in three tiers ([Signing](signing.md)): unsigned (the configure default), signing
+(`--enable-signing`: records, bundles and soundings can be signed on the air, nothing encrypted) and encryption (this
+page, which implies signing; the release packages since 3.0.0-pre5). In every tier the switch is off until turned on.
+Internet links between Signums are encrypted in all three.
 
-Encryption is opt-in at build time. The default build (`./configure && make`) has no
+Encryption is opt-in at build time (the release packages opt in). The configure default build (`./configure && make`) has no
 link encryption code at all: OpenSSL is linked only for the internet links' encryption
 and the node key, and there are no
 encryption options, `CRYPTO` subcommands, settings keys or WebSocket request fields; the GUI hides every
@@ -689,6 +703,8 @@ needs only OpenSSL 3.0:
 
 `./configure --enable-encryption` stops with a message naming these packages when they
 are missing, and when OpenSSL is older than 3.5 (then: a newer OpenSSL, see "Turning it on" under post-quantum,
-or `--no-pqc`). `./configure` alone builds without encryption. With `--no-pqc`, OpenSSL 3.0 or later (Debian 12, Ubuntu 22.04, Raspberry Pi OS
+or `--no-pqc`). `./configure` alone builds without encryption. `--with-openssl=DIR` links an OpenSSL of your own
+(`DIR/lib/libcrypto.a`, built with `no-shared`) in statically, as the release packages do: post-quantum then works on
+a distribution whose OpenSSL is 3.0 ([configure options](install.md#configure-options)). With `--no-pqc`, OpenSSL 3.0 or later (Debian 12, Ubuntu 22.04, Raspberry Pi OS
 bookworm or newer) is enough: its Apache-2.0 licence may be combined with Signum's GPL-3.0, OpenSSL
 1.1.1's may not. Nothing is built from source.

@@ -3,8 +3,11 @@
 //
 // CryptoControl member functions (out of crypto_control.hpp, so that they build in parallel).
 #include "crypto_control.hpp"
+#include "../sync/signing.hpp"
 
 namespace signum::crypto {
+
+namespace sg = hfsync::signing;
 
 // CRYPTO PLAINCOMPRESS's answer (every build)
 static std::string plaincompress_text(bool on)
@@ -31,6 +34,13 @@ static std::vector<std::string> words(const std::string &arg)
 #ifdef SIGNUM_AIR_CRYPTO
 CryptoControl::CryptoControl()
 {
+	desk.mycall = [this]() { return mycall ? mycall() : std::string(); };
+	desk.log = [this](const std::string &s) { if (link.log) link.log(s); };
+	desk.policy = [this]() {
+		KeyDesk::Policy p;
+		p.level = sg::level(); p.trust = trust_name(cfg.trust); p.vtrust = trust_name(cfg.vtrust); p.pq = cfg.pq; p.acked = acked(); p.air = true;
+		return p;
+	};
 	link.key_received = [this](const std::string &call, const Key32 &pub) {
 		if (mycall && upper(call) == upper(mycall())) return;      // our own block echoed
 		const Peer *p = keys.peer(call);
@@ -49,6 +59,7 @@ std::string CryptoControl::enable(bool on, const std::string &ack)
 	const bool was_verify = cfg.verify;
 	const std::string e = link.set_on(on);
 	if (!e.empty()) return e;
+	sg::set_level(on ? "on" : "off");   // the switch (signing.hpp): on signs too; off is off for everything
 	if (link.log) link.log(on ? std::string("encryption ON. ") + kLegalWarning + " " + kNotCompatible : std::string(was_verify ? "identity check (verify) off" : "encryption off"));
 	if (on && given && store_ack && !acked()) {
 		const std::string se = store_ack(true);
@@ -63,6 +74,7 @@ std::string CryptoControl::enable_verify()
 	{ const std::string le = keys.ensure_lock(); if (!le.empty()) return "refused: " + le; }
 	const std::string e = link.set_mode("verify");
 	if (!e.empty()) return e;
+	sg::set_level("verify");
 	if (link.log) link.log(std::string("identity check ON (verify): links to other Signums check the other station's key at link start, then carry the data in clear") +
 	                       (cfg.sign ? " with a tag on every record" : "") + "; a link where the check cannot be made is ended");
 	return "";
@@ -76,6 +88,7 @@ std::string CryptoControl::enable_otp(const std::string &ack)
 	{ const std::string le = keys.ensure_lock(); if (!le.empty()) return "refused: " + le; }
 	const std::string e = link.set_mode("otp");
 	if (!e.empty()) return e;
+	sg::set_level("otp");
 	if (given && store_ack && !acked()) {
 		const std::string se = store_ack(true);
 		if (!se.empty() && link.log) link.log("the acknowledgement was not stored (" + se + "): it will be asked again next time");
@@ -147,7 +160,8 @@ std::string CryptoControl::command_(const std::string &arg_in)
 	auto res = [&](const std::string &e, const std::string &good) { return e.empty() ? ok(good) : err(e); };
 	auto crlf = [](std::string t) { std::string o; for (char c : t) { if (c == '\n') o += "\r\n"; else o += c; } return o; };
 	if (s0 == "STATUS") {
-		std::string t = ok(std::string("encryption ") + (cfg.on ? "ON" : cfg.otp ? "off, OTP (one-time pad) ON" : cfg.verify ? "off, identity check (verify) ON" : "off") + ", sign " + (cfg.sign ? "on" : "off") + ", trust " + trust_name(cfg.trust) + " (encryption) / " + trust_name(cfg.vtrust) + " (verify), wait " + std::to_string(int(cfg.wait_s)) + " s, compression " + (cfg.compress ? "on" : "off") + ", plaintext-compression " + (cfg.compress_plain ? "on" : "off") +
+		std::string t = ok("switch " + sg::level() + ": " + sg::level_text());
+		t += ok(std::string("encryption ") + (cfg.on ? "ON" : cfg.otp ? "off, OTP (one-time pad) ON" : cfg.verify ? "off, identity check (verify) ON" : "off") + ", sign " + (cfg.sign ? "on" : "off") + ", trust " + trust_name(cfg.trust) + " (encryption) / " + trust_name(cfg.vtrust) + " (verify), wait " + std::to_string(int(cfg.wait_s)) + " s, compression " + (cfg.compress ? "on" : "off") + ", plaintext-compression " + (cfg.compress_plain ? "on" : "off") +
 #ifdef SIGNUM_PQC
 		                             ", post-quantum " + (cfg.pq ? "REQUIRED" : "off") +
 #endif
@@ -164,7 +178,17 @@ std::string CryptoControl::command_(const std::string &arg_in)
 		const std::string e = enable(true, s1);
 		return e.empty() ? ok(std::string("encryption ON. ") + kLegalWarning) + ok(kNotCompatible) : err(e);
 	}
-	if (s0 == "OFF") { const char *what = cfg.verify ? "identity check (verify) off" : cfg.otp ? "OTP encryption off" : "encryption off"; return res(enable(false, ""), what); }
+	if (s0 == "OFF") {
+		const char *what = cfg.verify ? "identity check (verify) off" : cfg.otp ? "OTP encryption off" : cfg.on ? "encryption off" : "signing off";
+		const std::string e = cfg.active() ? enable(false, "") : "";
+		if (e.empty()) sg::set_level("off");
+		return res(e, std::string(what) + ": " + sg::level_text());
+	}
+	if (s0 == "SIGNING") {   // signing alone (signing.hpp): records signed and checked, links neither checked nor encrypted
+		const std::string e = cfg.active() ? enable(false, "") : "";
+		if (e.empty()) { sg::set_level("signing"); if (link.log) link.log(sg::level_text()); if (link.changed) link.changed(); }
+		return res(e, sg::level_text());
+	}
 	if (s0 == "OTP") {
 		if (s1 != kAck && !acked()) return ok(std::string(kLegalWarning)) + ok(kNotCompatible) + ok(kNoPlainFallback) + ok(std::string("to turn OTP encryption on, type: CRYPTO OTP ") + kAck);
 		const std::string e = enable_otp(s1);
@@ -229,7 +253,7 @@ std::string CryptoControl::command_(const std::string &arg_in)
 	}
 	if (s0 == "MYKEY") {
 		if (!keys.has_key()) return err("no key pair (CRYPTO KEYGEN)");
-		if (s1 == "PRIVATE") return ok("SECRET: anyone with this block can pose as this station") + crlf(keys.private_block());
+		if (s1 == "PRIVATE") { desk.note_backup(); return ok("SECRET: anyone with this block can pose as this station") + crlf(keys.private_block()); }
 		return crlf(keys.public_block(mycall ? mycall() : ""));
 	}
 	if (s0 == "SENDKEY") {
@@ -273,17 +297,9 @@ std::string CryptoControl::command_(const std::string &arg_in)
 	}
 	if (s0 == "ACCEPT") return res(keys.accept_received(s1, w.size() > 2 && upper(w[2]) == "VERIFIED"), s1 + "'s received key accepted" + (w.size() > 2 && upper(w[2]) == "VERIFIED" ? " and verified" : ", NOT verified"));
 	if (s0 == "REJECT") return res(keys.reject_received(s1), s1 + "'s received key dropped");
-	if (s0 == "IMPORT") {
-		if (s1 != "FILE" || w.size() < 3) return err("IMPORT FILE PATH [FORCE] (a file holding key blocks)");
-		std::string t;
-		FILE *f = std::fopen(arg.substr(arg.find(w[2])).c_str(), "r");
-		if (!f) return err("cannot read " + w[2]);
-		char b[4096]; size_t n;
-		while ((n = std::fread(b, 1, sizeof b, f)) > 0 && t.size() < (1u << 20)) t.append(b, n);
-		std::fclose(f);
-		const std::string r = import_text(t, "", false);
-		wipe(&t[0], t.size());
-		return r.compare(0, 5, "ERROR") == 0 ? err(r.substr(7)) : ok(r);
+	{   // IMPORT [VERIFIED], ROSTER, SIGNER, CHECK, BACKUP (keydesk.hpp)
+		std::string out;
+		if (desk.command(arg, out)) { if (link.changed) link.changed(); return out; }
 	}
 	if (s0 == "PSK") {
 		const std::string name = upper(s2);
@@ -319,37 +335,19 @@ std::string CryptoControl::command_(const std::string &arg_in)
 		}
 		return err("PSK [LIST] | GEN NAME | SET NAME KEY | PHRASE NAME words... | SHOW NAME | DELETE NAME (NAME: a call sign, or * for every station)");
 	}
-	return err("STATUS | ON " + std::string(kAck) + " | VERIFY | OFF | SIGN ON|OFF | ACK OFF | TRUST [ENCRYPT|VERIFY] STORED|TOFU|VERIFIED | COMPRESS ON|OFF | PQ ON|OFF | WAIT S | KEYGEN [FORCE] | MYKEY [PRIVATE] | SENDKEY | PEERS | PEER ... (ADD, VERIFY, UNVERIFY, DELETE, SHOW, REPLACE) | RECEIVED | ACCEPT CALL [VERIFIED] | REJECT CALL | IMPORT FILE PATH | PSK ...");
+	return err("STATUS | ON " + std::string(kAck) + " | VERIFY | SIGNING | OFF | CHECK | SIGN ON|OFF | ACK OFF | TRUST [ENCRYPT|VERIFY] STORED|TOFU|VERIFIED | COMPRESS ON|OFF | PQ ON|OFF | WAIT S | KEYGEN [FORCE] | MYKEY [PRIVATE] | SENDKEY | PEERS | PEER ... (ADD, VERIFY, UNVERIFY, DELETE, SHOW, REPLACE) | RECEIVED | ACCEPT CALL [VERIFIED] | REJECT CALL | IMPORT FILE PATH [VERIFIED [FP]] | ROSTER ... | SIGNER ... | BACKUP [DONE] | PSK ...");
 }
 
 std::string CryptoControl::import_text(const std::string &text, const std::string &call, bool force)
 {
-	std::string perr;
-	const auto bl = parse_blocks(text, &perr);
-	if (bl.empty()) return "ERROR: " + (perr.empty() ? std::string("no SIGNUM key block found") : perr);
-	std::string r;
-	for (const auto &b : bl) {
-		std::string e;
-		if (b.kind == "PUBLIC KEY") {
-			const std::string c = b.name.empty() ? upper(call) : b.name;
-			if (c.empty()) e = "a public key block without a Call line (give the call)";
-			else { e = keys.add_peer(c, b.key, false); if (e.empty()) r += "public key of " + c + " (" + fingerprint(b.key) + ", NOT verified); "; }
-		} else if (b.kind == "PRIVATE KEY") {
-			if (keys.has_key() && !force) e = "this station already has a key pair (import the private key with force to replace it)";
-			else { e = keys.set_private(b.key); if (e.empty()) r += "this station's key pair (" + fingerprint(keys.me().pub) + "); "; }
-		} else {
-			if (b.name.empty()) e = "a pre-shared key block without a Name line";
-			else { e = keys.set_psk(b.name, b.key); if (e.empty()) r += "pre-shared key " + b.name + " (id " + psk_id(b.key) + "); "; }
-		}
-		if (!e.empty()) return "ERROR: " + e + (r.empty() ? "" : " (already imported: " + r + ")");
-	}
-	return "imported: " + r;
+	return desk.import_text(text, call, force);
 }
 
 std::string CryptoControl::status_json() const
 {
 	auto q = [](const std::string &s) { return jsonm::quote(s); };
-	std::string j = "{\"available\":true,\"on\":" + std::string(cfg.on ? "true" : "false") + ",\"protection\":" + q(cfg.mode_name()) + ",\"sign\":" + (cfg.sign ? "true" : "false") +
+	std::string j = "{\"available\":true,\"air\":true,\"level\":" + q(sg::level()) + ",\"levels\":" + q(sg::levels()) + ",\"signing\":" + (sg::built() ? "true" : "false") +
+	                ",\"level_text\":" + q(sg::level_text()) + ",\"openssl\":" + q(sg::openssl_version()) + ",\"on\":" + std::string(cfg.on ? "true" : "false") + ",\"protection\":" + q(cfg.mode_name()) + ",\"sign\":" + (cfg.sign ? "true" : "false") +
 	                ",\"verify_trust\":" + q(trust_name(cfg.vtrust)) + ",\"ack\":" + q(kAck) + ",\"ack_stored\":" + (acked() ? "true" : "false") + ",\"warning\":" + q(kLegalWarning) +
 	                ",\"not_compatible\":" + q(kNotCompatible) + ",\"no_plain\":" + q(kNoPlainFallback) +
 	                ",\"trust\":" + q(trust_name(cfg.trust)) + ",\"compress\":" + (cfg.compress ? "true" : "false") + ",\"compress_plain\":" + (cfg.compress_plain ? "true" : "false") +
@@ -370,7 +368,7 @@ std::string CryptoControl::status_json() const
 	j += "],\"psks\":[";
 	first = true;
 	for (auto &p : keys.psks()) { j += (first ? "" : ",") + std::string("{\"name\":") + q(p.first) + ",\"id\":" + q(psk_id(p.second)) + "}"; first = false; }
-	j += "],\"link\":" + link.status_json() + "}";
+	j += "]" + desk.extra_json() + ",\"link\":" + link.status_json() + "}";
 	return j;
 }
 
@@ -392,8 +390,9 @@ std::string CryptoControl::request_(const jsonm::Value &v)
 			if (m == "on") { if (!cfg.on) e = enable(true, v.str("ack")); }
 			else if (m == "verify") e = enable_verify();
 			else if (m == "otp") { if (!cfg.otp) e = enable_otp(v.str("ack")); }
-			else if (m == "off") { if (cfg.active()) e = enable(false, ""); }
-			else e = "protection: off, verify, on or otp";
+			else if (m == "off") { if (cfg.active()) e = enable(false, ""); if (e.empty()) sg::set_level("off"); }
+			else if (m == "signing") { if (cfg.active()) e = enable(false, ""); if (e.empty()) sg::set_level("signing"); }
+			else e = "protection: off, signing, verify, on or otp";
 		}
 		if (e.empty() && v.has("sign")) { const jsonm::Value *x = v.get("sign"); if (x && x->kind == jsonm::Value::BOOL) cfg.sign = x->b; else e = "sign: true or false"; }
 		if (e.empty() && v.has("trust")) { Trust t; if (parse_trust(v.str("trust"), t)) cfg.trust = t; else e = "trust: stored, tofu or verified"; }
@@ -420,12 +419,12 @@ std::string CryptoControl::request_(const jsonm::Value &v)
 	if (op == "export") {
 		const std::string what = v.str("what", "public");
 		if (what == "public") return keys.has_key() ? done("", "", ",\"block\":" + q(keys.public_block(mycall ? mycall() : ""))) : done("no key pair", "");
-		if (what == "private") return keys.has_key() ? done("", "", ",\"block\":" + q(keys.private_block())) : done("no key pair", "");
+		if (what == "private") { if (!keys.has_key()) return done("no key pair", ""); desk.note_backup(); return done("", "", ",\"block\":" + q(keys.private_block())); }
 		if (what == "peer") { const Peer *p = keys.peer(call); return p ? done("", "", ",\"block\":" + q(make_block({"PUBLIC KEY", call, p->pub}))) : done("no known key for " + call, ""); }
 		if (what == "psk") { for (auto &p : keys.psks()) if (p.first == name) return done("", "", ",\"block\":" + q(make_block({"PRE-SHARED KEY", name, p.second}))); return done("no pre-shared key named " + name, ""); }
 		return done("what: public, private, peer or psk", "");
 	}
-	if (op == "import") { const std::string r = import_text(v.str("text"), call, flag("force")); return r.compare(0, 5, "ERROR") == 0 ? done(r.substr(7), "") : done("", r); }
+	if (op == "import") { const std::string r = desk.import_text(v.str("text"), call, flag("force"), flag("verified"), v.str("fingerprint")); return r.compare(0, 5, "ERROR") == 0 ? done(r.substr(7), "") : done("", r); }
 	if (op == "peer_add") {
 		Key32 k;
 		if (!unb64_32(v.str("key"), k)) return done("key: 44 base64 characters", "");
@@ -449,6 +448,7 @@ std::string CryptoControl::request_(const jsonm::Value &v)
 		return done(e, "pre-shared key " + name, e.empty() ? ",\"psk_id\":" + q(psk_id(k)) : "");   // (not "id": that is the request's, echoed)
 	}
 	if (op == "psk_delete") return done(keys.delete_psk(name), name + " deleted");
+	{ std::string r; if (desk.request(v, false, r)) return r; }   // rosters, signers, the readiness check (keydesk.hpp)
 	return done("unknown op: " + op, "");
 }
 
@@ -463,15 +463,24 @@ std::string CryptoControl::command_(const std::string &arg_in)
 	auto ok = [](const std::string &t) { return "*** CRYPTO: " + t + "\r\n"; };
 	auto err = [](const std::string &t) { return "*** ERROR: CRYPTO: " + t + "\r\n"; };
 	if (s0 == "STATUS")
-		return ok(std::string("encryption not built (./configure --enable-encryption), plaintext-compression ") + (cfg.compress_plain ? "on" : "off")) + ok("link: " + link.status_line());
+		return ok("switch " + sg::level() + ": " + sg::level_text()) +
+		       ok(std::string("encryption not built (./configure --enable-encryption), plaintext-compression ") + (cfg.compress_plain ? "on" : "off")) + ok("link: " + link.status_line());
+	if (s0 == "SIGNING" || s0 == "OFF") {
+		const std::string e = sg::level_refusal(s0 == "SIGNING" ? "signing" : "off");
+		if (!e.empty()) return err(e);
+		sg::set_level(s0 == "SIGNING" ? "signing" : "off");
+		return ok(sg::level_text());
+	}
+	if (s0 == "CHECK")
+		return ok("readiness: RED") + ok(std::string("RED  this build: CANNOT ENCRYPT (") + (sg::capable() ? "built with signing only" : "built with ./configure --no-encryption") +
+		                                 ") -> install a release package (3.0.0-pre5 or later: signing and encryption built in, off until switched on) or ./configure --enable-encryption");
 	if (s0 == "PLAINCOMPRESS") {
 		if (s1 != "ON" && s1 != "OFF") return err("PLAINCOMPRESS ON or PLAINCOMPRESS OFF");
 		cfg.compress_plain = s1 == "ON";
 		if (link.changed) link.changed();
 		return ok(plaincompress_text(cfg.compress_plain));
 	}
-	if (s0 == "OFF") return ok("encryption off (not built in this build)");
-	return err("STATUS | PLAINCOMPRESS ON|OFF: not built with encryption (./configure --enable-encryption); this build has Signum's plaintext compression only");
+	return err("STATUS | SIGNING | OFF | CHECK | PLAINCOMPRESS ON|OFF: not built with encryption (./configure --enable-encryption); this build has Signum's plaintext compression only");
 }
 
 #endif

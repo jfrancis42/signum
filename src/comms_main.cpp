@@ -65,6 +65,10 @@ static void usage(FILE *f)
 	    "                         --mqtt-pass, --mqtt-pass-file\n"
 	    "  --quiet                no log lines on the console\n"
 	    "  --list-knobs           every environment variable Signum reads (src/knobs.hpp), then exit\n"
+	    "  --encryption off|signing  THE SWITCH (docs/md/signing.md): off (default) signs nothing on the air and checks no\n"
+	    "                         signature; signing signs node records, aliases, bundles and bulletins and checks what\n"
+	    "                         arrives. (Encryption on the air is the HF modem's: signum-all, signum-modem)\n"
+	    "  --crypto-check         the readiness check (keys, backup, rosters, every known station), print it, exit\n"
 #ifndef SIGNUM_NO_NETWORK
 	    "Training mode (docs/md/training.md): a separate network for learning, no radio at all\n"
 	    "  --training NAME|off    start as a node of training network NAME: its own keys, folders and settings (under\n"
@@ -132,7 +136,8 @@ int main(int argc, char **argv)
 		if (!std::strcmp(argv[i], "--list-knobs")) { signum::knobs::list(stdout); return 0; }
 	if (const int rc = training_setup(argc, argv)) return rc;   // (before anything reads a path: training.hpp)
 	std::string position_spec, position_prec, grid, gps_spec, on_event_cmd, station_log_spec = "on", call = "N0CALL";
-	bool quiet = false;
+	std::string key_dir, level = "off";   // --key-dir, --encryption (the switch: off or signing here; docs/md/signing.md)
+	bool quiet = false, crypto_check = false;
 	signum::MetricsServer metrics;
 	signum::mqtt::Telemetry mqtt;
 	// The settings file first (src/start_config.hpp), then the command line, which wins.
@@ -156,8 +161,16 @@ int main(int argc, char **argv)
 	argv = av.data();
 	for (int i = 1; i < argc; i++) {
 		const std::string a = argv[i];
-		if (signum::frontend_arg(i, argc, argv)) continue;
 		auto val = [&]() -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "%s needs a value\n", a.c_str()); std::exit(2); } return argv[++i]; };
+		if (a == "--key-dir") { key_dir = val(); continue; }   // (this package's key store, shared with the transports: comms_core.hpp)
+		if (a == "--encryption") {
+			level = val();
+			const std::string e = hfsync::signing::level_refusal(level);
+			if (!e.empty()) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
+			continue;
+		}
+		if (a == "--crypto-check") { crypto_check = true; continue; }
+		if (signum::frontend_arg(i, argc, argv)) continue;
 		if (a == "--no-config") continue;
 		if (a == "--config") { val(); continue; }
 		if (a == "--training" || a == "--training-dir" || a == "--training-speed") { val(); continue; }   // (training_setup read them)
@@ -186,12 +199,15 @@ int main(int argc, char **argv)
 		else if (a == "--quiet") quiet = true;
 		else if (a == "--version") {
 			// the second line says what this build is (docs/md/signing.md, docs/md/install.md "Three packages")
-			std::printf("Signum %s\nbuild: signum-comms (comms profile: the network and chat, no HF modems), %s on the air, internet links encrypted, software updates off\n"
+			namespace sg = hfsync::signing;
+			std::printf("Signum %s\nbuild: signum-comms (comms profile: the network and chat, no HF modems), %s, internet links encrypted, software updates off\n"
+			            "crypto: %s, post-quantum %s\n"
 			            "Copyright (C) 2026 Jeff Francis, N0GQ\n"
 			            "License GPLv3+: GNU GPL version 3 or later <https://www.gnu.org/licenses/gpl-3.0.html>.\n"
 			            "This is free software: you are free to change and redistribute it.\n"
 			            "There is NO WARRANTY, to the extent permitted by law.\n", SIGNUM_VERSION,
-			            !hfsync::signing::built() ? "nothing signed or encrypted" : std::string(hfsync::signing::tier()) == "encryption" ? "signing and encryption" : "signed, not encrypted");
+			            !sg::capable() ? "nothing signed or encrypted on the air" : sg::can_encrypt() ? "signing, keys and rosters built in (off until switched on: --encryption signing)" : "signing built in (off until switched on: --encryption signing)",
+			            sg::openssl_version().c_str(), sg::pqc_built() ? (sg::pqc_works() ? "X25519+ML-KEM-768 (internet links)" : "built, but this libcrypto has no ML-KEM-768") : "not built");
 			return 0;
 		}
 		else if (a == "--help" || a == "-h") { usage(stdout); return 0; }
@@ -219,10 +235,17 @@ int main(int argc, char **argv)
 
 	signum::CommsCore core(SIGNUM_VERSION);
 	core.set_mycall(call);
+	core.log_out = [&](const std::string &s) { if (!quiet) std::fputs(s.c_str(), stdout); };
+	hfsync::signing::set_level(level);
+	if (hfsync::signing::capable()) std::printf("[crypto] %s\n", hfsync::signing::level_text().c_str());
+	core.keys_start(key_dir);
+	if (crypto_check) {   // the readiness check (keydesk.hpp): print, exit
+		std::fputs(core.desk().check_text(false).c_str(), stdout);
+		return 0;
+	}
 	if (!position_spec.empty() && !core.position().set_fixed(position_spec)) { std::fprintf(stderr, "bad --position %s: LAT,LON (decimal degrees) or a locator\n", position_spec.c_str()); return 2; }
 	if (!position_prec.empty()) { signum::pos::Prec pp; if (!signum::pos::parse_prec(position_prec, pp)) { std::fprintf(stderr, "bad --position-precision %s: none, grid4, grid6, ll2, ll3, ll4, ll5 (exact)\n", position_prec.c_str()); return 2; } core.position().prec = pp; }
 	if (!grid.empty()) core.position().set_legacy_grid(grid);
-	core.log_out = [&](const std::string &s) { if (!quiet) std::fputs(s.c_str(), stdout); };
 	{
 		// What this run was started with (the settings file's and the command line's options, the last of each), for
 		// the Configure tab's "now" beside each next-start setting.

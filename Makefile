@@ -39,8 +39,10 @@ endif
 # Software updates over the network (docs/md/updates.md) are turned off in every build: the code is kept, and only
 # `make UPDATES=yes` (a developer's build, never a release) compiles it back in (SIGNUM_UPDATES).
 UPDATES  ?= no
-# Encryption (docs/md/encryption.md), opt-in: ./configure --enable-encryption (CRYPTO = yes); the default (CRYPTO = no)
-# builds with no on-air encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled in with SIGNUM_CRYPTO (in DEFS).
+# Encryption (docs/md/encryption.md): ./configure --enable-encryption (CRYPTO = yes; the release packages since
+# 3.0.0-pre5, with the run-time switch --encryption off by default: src/sync/signing.hpp); a plain ./configure
+# (CRYPTO = no) builds with no on-air encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled in with
+# SIGNUM_CRYPTO (in DEFS). ./configure --with-openssl=DIR links libcrypto.a statically (SIGNUM_OPENSSL_STATIC).
 # Signum's own compression between two Signums (zstd + an English dictionary: src/crypto/link_crypto.cpp, caps.cpp,
 # crypto_control.cpp, crypto_cli.cpp) is in EVERY build since 3.0.0, so libzstd is always linked.
 # Post-quantum (hybrid ML-KEM, wip/pqc-roadmap.md), opt-in: ./configure --enable-pqc (PQC = yes, which forces
@@ -81,7 +83,9 @@ MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(if $(filter comms,$(PRO
 CRYPTO_OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/crypto/*.cpp))
 # Noise + keys (the internet links) and the on-air layer for the modem's plaintext compression (compiled
 # without SIGNUM_CRYPTO it has no encryption, verify or OTP code). The on-air layer is the modem's: not in comms
-NET_CRYPTO := build/obj/crypto/noise.o build/obj/crypto/keys.o
+# (keydesk: pre-approve at import, rosters, signers, the readiness check, in every profile; ml_kem: the post-quantum
+# internet links of a comms build with encryption)
+NET_CRYPTO := build/obj/crypto/noise.o build/obj/crypto/keys.o build/obj/crypto/keydesk.o $(if $(filter yes,$(PQC)),build/obj/crypto/ml_kem.o)
 AIR_CRYPTO := build/obj/crypto/caps.o build/obj/crypto/link_crypto.o build/obj/crypto/crypto_control.o build/obj/crypto/crypto_cli.o
 NOISE_OBJ  := $(NET_CRYPTO) $(AIR_CRYPTO)
 # what each profile leaves out of src/*.cpp, src/sync, src/transport

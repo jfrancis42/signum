@@ -760,16 +760,19 @@ int main(int argc, char **argv)
 #else
 			const char *net = "signum-all (everything: the HF modems and the network)";
 #endif
-			std::printf("Signum %s\nbuild: %s, %s on the air, %s, software updates off\nCopyright (C) 2026 Jeff Francis, N0GQ\n"
+			// (the third: the libcrypto it runs with and post-quantum, docs/md/install.md; a release rebuilds on OpenSSL fixes)
+			namespace sg = hfsync::signing;
+			std::printf("Signum %s\nbuild: %s, %s, %s, software updates off\ncrypto: %s, post-quantum %s\nCopyright (C) 2026 Jeff Francis, N0GQ\n"
 			            "License GPLv3+: GNU GPL version 3 or later <https://www.gnu.org/licenses/gpl-3.0.html>.\n"
 			            "This is free software: you are free to change and redistribute it.\n"
 			            "There is NO WARRANTY, to the extent permitted by law.\n", SIGNUM_VERSION, net,
-			            !hfsync::signing::built() ? "nothing signed or encrypted" : std::string(hfsync::signing::tier()) == "encryption" ? "signing and encryption" : "signed, not encrypted",
+			            !sg::capable() ? "nothing signed or encrypted on the air" : sg::can_encrypt() ? "signing and encryption built in (off until switched on: --encryption)" : "signing built in (off until switched on: --encryption signing)",
 #ifdef SIGNUM_NO_NETWORK
-			            "no internet links");
+			            "no internet links",
 #else
-			            "internet links encrypted");
+			            "internet links encrypted",
 #endif
+			            sg::openssl_version().c_str(), sg::pqc_built() ? (sg::pqc_works() ? "X25519+ML-KEM-768" : "built, but this libcrypto has no ML-KEM-768") : "not built");
 			return 0;
 		}
 		else if (a == "--help" || a == "-h") { usage(stdout); return 0; }
@@ -787,7 +790,7 @@ int main(int argc, char **argv)
 	}
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	if (crypto_opt.ack_none && (crypto_opt.encryption == "on" || crypto_opt.encryption == "otp")) crypto_opt.encryption = "off";   // --encryption-ack none wins over encryption on/otp from the file (verify needs none)
-	if (crypto_opt.keygen || crypto_opt.show_key || !crypto_opt.make_pad.empty() ||
+	if (crypto_opt.keygen || crypto_opt.show_key || crypto_opt.check || !crypto_opt.make_pad.empty() ||
 	    ((crypto_opt.encryption == "on" || crypto_opt.encryption == "otp") && signum::crypto::upper(crypto_opt.ack) != signum::crypto::kAck)) {
 		signum::crypto::CryptoControl once;            // the one-shot key commands, or the refusal, before any audio
 		std::string call = cfg.mycall;

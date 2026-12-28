@@ -88,7 +88,7 @@ points U+0000-U+00FF to one byte each; send text the same way).
 
 | type | fields | when |
 |---|---|---|
-| `hello` | `proto` (1), `server` (the version), `mycall`, `streams`, `subscribed`, `requests`, `shell` (`"/shell"`), `crypto` (true when built with encryption: see Encryption below), `build` {`tier` (`unsigned` / `signing` / `encryption`), `signing` (records, bundles and soundings signed and checked on the air), `unsigned` (a signing build's policy for unsigned objects: `accept` / `refuse`), `network` (false: the modem-only package, `./configure --disable-network`), `updates` (false: software updates turned off, every build)} (docs/md/signing.md), `modem_only`; or only `"auth": "required"` | on connect |
+| `hello` | `proto` (1), `server` (the version), `mycall`, `streams`, `subscribed`, `requests`, `shell` (`"/shell"`), `crypto` (true when built with encryption: see Encryption below), `build` {`tier` (`unsigned` / `signing` / `encryption`: what the build can do), `signing` (records, bundles and soundings signed and checked on the air NOW: the switch, docs/md/signing.md "The switch"; at `hello` time, then `crypto.signing`), `can_sign` (the build can sign), `level` (the switch at `hello`: `off`, `signing`, `verify`, `on`, `otp`), `openssl` (the libcrypto version, "(statically linked)" in the release packages), `pqc` (post-quantum works with it), `unsigned` (a signing build's policy for unsigned objects: `accept` / `refuse`), `network` (false: the modem-only package, `./configure --disable-network`), `updates` (false: software updates turned off, every build)} (docs/md/signing.md), `modem_only`; or only `"auth": "required"` | on connect |
 | `panel` | `panel`: the front panel: `text` (the TNC's display text), `leds` {name: off/green/red/yellow}: the reference unit's nine LEDs, all still sent although the GUI and TUI draw only Traffic/Error, Send/CHO and Connected/Mail (as Connect/Call); Send/CHO is green on a P1 link too while we send, `busy` (the channel busy detector: `busy` / `free` in standby, Listen mode too; `-` while a link is up or being set up. The reference unit's own indication is Traffic/Error green in standby with Listen off, and status 0xF7 on channel 254; green = free, red = busy is the intended lamp), `mode` {plevel 0-3 (P1/P2/P3), level (the TX level, kept for older front ends), levels, `tx` / `rx` (the speed level each way: this station's sending level, the other station's; P1: 1 = 100 Bd, 2 = 200 Bd; 0 none; P2 has one level, so its `tx` is the level last sent at or now expected), `tx_long` / `rx_long` (long packets that way; false in standby and on P1)}, `audio` (the receive audio level, standby too: {`state`: `low` (RMS under -60 dBFS) / `ok` / `high` (a peak above -3 dBFS) / `clip` (a sample at 32000 or more in the last 2 s) / `none` (not measured yet), `peak_dbfs` (the peak of the last 2 s), `rms_dbfs` (the RMS of the last second); full scale 32768 = 0 dBFS; samples while we transmit not counted; src/modem/signum/rx_meter.hpp, docs/md/gui.md "Receive audio level"}), `freq_khz` (the radio's frequency in kHz from the PTT's rig control, `--ptt rig:`: read every 2 s in standby, never during a call or a link, the last reading kept then; null with no rig control or no answer for 10 s), `tune_led` (0-14, 7 = no offset, -1 none), `freq_led` (`red` past 10 Hz), `bar`, `detail` {mycall, remote, role, state (standby/calling/connected), afc_hz, unsent, unacked, rx_bytes, tx_text, link_s, plevel, speed, ptt, `qrt` (true while a `D`/`disconnect` is in progress: the link or call not yet ended), `pk_ok` / `pk_err` / `pk_rep` (this link's packet checks on P2/P3: good, nothing decoded, a repeat), `quality` (% good among the last 16 checks; -1 none yet, and on P1), cs_*, margin_*, `snr_db` (the received S/N in dB in 3 kHz over the last 10 s of a link, -9 to 99: 99 when the gaps are digital silence; null when not measurable, and in standby; docs/md/gui.md "Received S/N"), `snr_src` (where the S/N reading comes from: `gaps` = the window's own gaps, `ref` = the held noise reference, used while we send; null with no reading), `snr_ref_s` (the age in seconds of the held noise reference; null when there is none; used up to 900 s) and `snr_ref_kind` (`idle` = measured idle in standby, `gaps` = in this link's gaps; null with none; docs/md/gui.md "Received S/N"), `far` (how the far end hears us: the meaning of the other station's last control signal while we send, a list of `ok`, `repeat`, `faster`, `slower`, `length` (switch long/short packets); empty while we receive, in standby, when no answer was heard or the last is older than two long cycles (P1: 1 s)), `rx_cpm` / `tx_cpm` (characters a minute received / sent and acknowledged, over the last 60 s of the link, from its start while shorter; 0 in standby)}, `cpu` (CPU health, information only: {`state`: `ok` / `busy` / `starved`, `level` 0-2, `reason` (what was late in the last minute, empty when ok), `applies` (list: the standing causes here: no real-time priority, a CPU clock that cannot be held up, a load average above the core count), `advice` (empty when ok), `counts` {underrun, stall, late, thin, backoff, sl1, tx_late: events in the last minute}}; sent whenever the state changes and, while not ok, when the reason changes (at most once a second); always `ok` without real-time audio (FIFO link); the same text is in the log as `[cpu] ...` lines and the `CPULoad` command; see docs/md/performance.md "CPU health"), `cpu_temp_c` (the CPU temperature in °C, from the system's thermal zone (the CPU package / SoC zone, else the first): a multi-core package sensor (the hottest core) sampled every 0.5 s and averaged over the last 10 s, a single SoC sensor (a Pi) as read; published every 2 s; null when not available; a new panel message when it changes by 0.1), `peer` (the Peer lamps, src/peer_id.hpp: {`lamp`: `signum` (the other station sent Signum's peer marker or encryption record on this link) / `other` (the marker on here, and 64 characters from the other station with no marker: an inference) / `off`, `version` (the other Signum's, from its record; empty otherwise), `marker` (1/0: the switch now, `PEERmark`), `link` (0 standby, 1 P1, 2 P2, 3 P3)}), `alc` (the ALC warning, src/alc_warn.hpp: {`state` `off` / `n/a` (no rigctld PTT, or the radio gives no ALC reading) / `ok` / `warn`, `max` (highest ALC of this link's bursts, 0-1), `bursts`, `over` (bursts at or above `limit`, 0.50), `on_link`, and for `warn` the `mode` (2/3), `level` and `gain` (TX gain, dB) it was given at}; not drawn on the front panel, the Status tab's Drive (ALC) card shows it), `t` | on every change (at most 20 a second), and after `hello` |
 | `rx` | `text`: received link text; `backlog: true` on the first after `hello` (the last 4 KB) | as it arrives |
 | `link` | `up`, `call`, `link` (the link's details, as `link_status` gives them: `role` caller/callee, `plevel`, and on the end `reason`, e.g. `QRT received`, `QRT acknowledged`, `timeout`) | link up / down |
@@ -217,12 +217,15 @@ and `stations` when they change.
 ## Encryption
 
 Between two Signums only, off by default; **illegal on the amateur bands** (docs/md/encryption.md).
-A build made without `./configure --enable-encryption` (the default) has no encryption: `hello` carries `"crypto": false`,
+A build made without `./configure --enable-encryption` (the configure default; the release packages have it since
+3.0.0-pre5, off until switched on) has no encryption: `hello` carries `"crypto": false`,
 and the GUI must show no encryption control at all. Since 3.0.0 every build has Signum's plaintext compression
 (`--plaintext-compression`, docs/md/encryption.md "How it works, briefly"); it is set through the `config`
 message's station setting `compress_plain` in every build. A build without encryption has no `crypto` stream or
 request (a `crypto` request is answered with an `error`). An encryption build: `"crypto": true`, the stream
-`crypto` (subscribed by default) and the request `crypto` (its `compress_plain` is the same setting).
+`crypto` (subscribed by default) and the request `crypto` (its `compress_plain` is the same setting). signum-comms
+built with encryption has them too, with `"air": false`: the switch (`off` / `signing`), the key store, rosters,
+signers and the readiness check, no link protection (no modem of its own; `link.state` is always `idle`).
 
 **From the TNC:** `{"type":"crypto","crypto":STATUS}` after `hello` and whenever anything changes
 (a key added, a link's state, a setting; at most once per audio period). `STATUS`:
@@ -230,6 +233,14 @@ request (a `crypto` request is answered with an `error`). An encryption build: `
 | Field | What |
 |---|---|
 | `available` | true |
+| `air` | true: encryption on the air can be switched on here (a build with an HF modem); false: signum-comms |
+| `level`, `levels`, `level_text` | the switch now (`off`, `signing`, `verify`, `on`, `otp`), what this build takes (`"off\|signing\|verify\|on\|otp"`, signum-comms `"off\|signing"`), and a sentence saying what it means |
+| `signing` | records, bundles, bulletins and soundings are signed and checked now (the switch is not `off`) |
+| `openssl` | the libcrypto this program runs with |
+| `rosters` | `[{name, serial, issued, stations, signed, signer (its fingerprint), trusted_by (the trusted signer's name, or empty), fingerprint}]` |
+| `signers` | `[{name, fingerprint, since}]`: trusted roster signers |
+| `signer_key` | this station's roster-signing key's fingerprint (empty: none yet) |
+| `backup` | when the keys were last backed up (unix s; 0: never recorded) |
 | `on` | encryption on (applies to the next link; refused while one is up) |
 | `ack` | the acknowledgement string the user must type to turn it on: `"NOT-AMATEUR"` |
 | `ack_stored` | the acknowledgement is stored in the settings file: `set` with `on` then needs no `ack` |
@@ -237,7 +248,7 @@ request (a `crypto` request is answered with an `error`). An encryption build: `
 | `not_compatible` | the text saying it is not compatible with the AES of SCS modems |
 | `no_plain` | the text saying it never falls back to clear text |
 | `trust` | encryption's first-contact policy: `"tofu"` (default), `"stored"` or `"verified"` |
-| `protection` | `"off"`, `"verify"` (identity check, data in clear) or `"on"` (encryption) |
+| `protection` | `"off"`, `"verify"` (identity check, data in clear) or `"on"` (encryption); `"off"` with `level` `signing` is signing alone |
 | `sign` | verify: a tag on every record asked for (default false) |
 | `verify_trust` | verify's first-contact policy: `"stored"` (default), `"tofu"` or `"verified"` |
 | `compress` | compression before encryption offered (default true; `--encryption-compression`) |
@@ -259,11 +270,19 @@ request (a `crypto` request is answered with an `error`). An encryption build: `
 | op | fields | reply extras / effect |
 |---|---|---|
 | `status` | | `crypto`: STATUS |
-| `set` | `on` (bool) with `ack` (must be `"NOT-AMATEUR"` to turn on), `protection` (`off`/`verify`/`on`; `on` with `ack` as `on`), `sign` (bool), `trust`, `verify_trust` (`stored`/`tofu`/`verified`), `wait_s` (10-600), `compress` (bool), `compress_plain` (bool), `pq` (bool; refused as true in a build without post-quantum) | `on` refused while a link is up (`ack` not needed once `ack_stored`; a valid `ack` is stored in the settings file); this run only (the settings file: `startup_set` with `encryption` (`on`/`verify`), `encryption-ack`, `encryption-trust`, `verify-trust`, `sign`, `encryption-wait`, `encryption-compression`, `plaintext-compression`, `encryption-pq`, `key-dir`, `pad-dir`) |
+| `set` | `on` (bool) with `ack` (must be `"NOT-AMATEUR"` to turn on), `protection` (the switch: `off`/`signing`/`verify`/`on`/`otp`; `on` and `otp` with `ack` as `on`; signum-comms `off`/`signing`), `sign` (bool), `trust`, `verify_trust` (`stored`/`tofu`/`verified`), `wait_s` (10-600), `compress` (bool), `compress_plain` (bool), `pq` (bool; refused as true in a build without post-quantum) | `on` refused while a link is up (`ack` not needed once `ack_stored`; a valid `ack` is stored in the settings file); this run only (the settings file: `startup_set` with `encryption` (`signing`/`verify`/`on`/`otp`), `encryption-ack`, `encryption-trust`, `verify-trust`, `sign`, `encryption-wait`, `encryption-compression`, `plaintext-compression`, `encryption-pq`, `key-dir`, `pad-dir`) |
 | `ack_withdraw` | | removes `encryption-ack` and `encryption` from the settings file and turns encryption off (refused while a link is up) |
 | `keygen` | `force` (replace an existing pair) | `fingerprint` |
-| `export` | `what`: `public`, `private`, `peer` (+`call`), `psk` (+`name`) | `block`: the text block (show `private`/`psk` only after a warning: they are secret) |
-| `import` | `text` (one or more blocks, pasted), `call` (for a public block without a Call line), `force` (replace this station's key with an imported private key) | public keys become known stations (unverified), a private key this station's key, PSK blocks pre-shared keys |
+| `export` | `what`: `public`, `private`, `peer` (+`call`), `psk` (+`name`) | `block`: the text block (show `private`/`psk` only after a warning: they are secret); `private` also records a backup |
+| `import` | `text` (one or more blocks, pasted), `call` (for a public block without a Call line), `force` (replace this station's key with an imported private key), `verified` (pre-approve: the user compared the fingerprint with the owner out of band), `fingerprint` (optional, with `verified`: must match the one public key in `text`) | public keys become known stations (unverified; verified with `verified`, never replacing a different stored key), a private key this station's key, PSK blocks pre-shared keys |
+| `check` | | `check`: the readiness check {`overall` (`green`/`amber`/`red`), `level`, `trust`, `items` [{`id` (`build`, `pqc`, `switch`, `ack`, `key`, `perms`, `lock`, `backup`, `rosters`, `stations`), `state`, `what`, `text`, `todo`}], `stations` [{`call`, `sources` (`known`, `received`, `psk`, `roster NAME`, `address book`, `map`), `fingerprint`, `verified`, `received`, `psk`, `roster` (`same`/`differs`/`only in roster`), `map` (`same`/`differs`/`only on the map`), `would` (`work`/`ask`/`refused`, if encryption were switched on now), `why`, `state`}]} (docs/md/encryption-keys.md "The readiness check") |
+| `backup_done` | | records that the keys were backed up now |
+| `roster_import` | `text` (a roster block), `verified` + `fingerprint` (the roster's, at least 8 characters, compared with its issuer) | its stations become known stations: verified when signed by a trusted signer or confirmed so, else not; never replacing a different stored key (reported in `text`) |
+| `roster_export` | `name`, `sign` (with this station's signer key, made on demand), `all` (unverified stations too), `serial` (default: one more than the last) | `roster`: the block |
+| `roster_show`, `roster_delete` | `name` | `roster`: the block |
+| `signer_keygen`, `signer_show` | | `fingerprint`, `block` (this station's signer public key, to give to the members) |
+| `signer_trust` | `text` (a signer key block), `fingerprint` (at least 8 characters, required) | the signer's rosters are pre-approved from now on |
+| `signer_delete` | `name` | |
 | `peer_add` | `call`, `key` (44 base64 characters), `verified` | |
 | `peer_verify` | `call`, `verified` (default true), `fingerprint` (optional: mark verified only if the stored key has this fingerprint; the GUI always sends the one it showed) | after the user compared the fingerprint or the SAS by another channel; refused (nothing marked) when the stored key is another one |
 | `peer_replace` | `call`, `fingerprint` (the new key's, or at least its first 4 digits), `verified` | only after a link failed because `call` presented a key other than the stored one (`link.changed_key`): the stored key becomes the presented one |
@@ -331,8 +350,12 @@ Tabs:
 - **Encryption** (only when `hello.crypto` is true; docs/md/encryption.md "In the GUI"): the
   Status tab's Encryption card (this link: state, method, SAS, the other key, the failure reason) and
   the Configure tab's Encryption cards (on/off now and at next start, both behind the warning dialog
-  and the typed `NOT-AMATEUR`; compression, trust, timeout, key directory; key pair, import, known
-  stations, received keys, pre-shared keys). The GUI subscribes to `crypto` and uses `crypto`
+  and the typed `NOT-AMATEUR`, Signing without; compression, trust, timeout, key directory; key pair, import with
+  the pre-approve tick, known stations, received keys, pre-shared keys, Readiness (`op` `check`, asked for at the
+  first status and on **Check again**), Rosters and trusted signers). With the switch off the card says "Available,
+  but OFF". `crypto.air` false (signum-comms) sets the body class `cr-noair`, which hides every `.air-only` element
+  (the link-protection controls, the Status tab's Encryption card); `crypto.signing` re-applies the signing fields
+  (`signingShow`) when the switch changes. The GUI subscribes to `crypto` and uses `crypto`
   requests; a failed link is only shown, never continued in clear. The front panel's **Crypto** lamps
   (Armed, Key / Fail, Secure, Verified; docs/md/gui.md "The front panel") are drawn from the same status
   (`crLampStates`); each lamp's tooltip has the detail, and a tap, click or Enter shows it in a box

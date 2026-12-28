@@ -496,6 +496,9 @@ body:not(.advpanel) .readouts > .ro:not(.ro-narrow) { display: none; }
 .crwarn b { color: #fff; }
 .crwarn.amber { border-color: rgba(255,190,46,.7); background: rgba(255,190,46,.09); color: #ffe7b0; }
 .crnote { font-size: 12px; color: var(--dim); line-height: 1.45; margin: 0 0 8px; }
+.rdy { display: inline-block; min-width: 52px; padding: 1px 6px; border-radius: 4px; font: 600 10px var(--sans); letter-spacing: .08em; text-align: center; }
+.rdy.green { background: rgba(46,204,113,.22); color: #9ff5b9; } .rdy.amber { background: rgba(255,190,46,.2); color: #ffe7b0; } .rdy.red { background: rgba(255,82,82,.25); color: #ffd6d2; }
+body.cr-noair .air-only { display: none !important; }
 .crbtns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .crbtns .btn, .crrow .btn, table.pk .btn { padding: 5px 9px; font-size: 12px; }
 .btn:disabled { opacity: .4; cursor: not-allowed; }
@@ -792,7 +795,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     </div>
   </div>
   <div class="grid" id="cards"><div id="cards_rt" style="display:contents"></div>
-    <div class="card crypto-only" id="crcard" title="this link's protection (docs/md/encryption.md): encryption, or the identity check without encryption (verify); Signum to Signum only; a link where the protection asked for cannot be had is ended, never continued with less; on a link made by signum-chat or signum-sync, the protection is the one chosen in that program, not the Configure tab's"><h2>Encryption <span>this link</span></h2>
+    <div class="card crypto-only air-only" id="crcard" title="this link's protection (docs/md/encryption.md): encryption, or the identity check without encryption (verify); Signum to Signum only; a link where the protection asked for cannot be had is ended, never continued with less; on a link made by signum-chat or signum-sync, the protection is the one chosen in that program, not the Configure tab's"><h2>Encryption <span>this link</span></h2>
       <div class="kv">
         <div class="k">State</div><div class="v" id="crs_state">—</div>
         <div class="k">Station</div><div class="v" id="crs_call">—</div>
@@ -901,7 +904,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <div class="hint">the compression every PACTOR station understands (SCS included): default PMC (Huffman or PMC, whichever is shorter); at once</div>
           <div class="k">Signum compression, plain links</div><div class="seg" id="c_pcomp" data-opt="--plaintext-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">zstd with an English dictionary on an unencrypted P2/P3 link when both stations are Signums with it on (it replaces the PACTOR compression above on that link); any other station gets the PACTOR compression, unchanged; default on; from the next link</div>
-          <div class="k crypto-only">Signum compression, encrypted links</div><div class="seg crypto-only" id="cr_comp" data-opt="--encryption-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="k crypto-only air-only">Signum compression, encrypted links</div><div class="seg crypto-only air-only" id="cr_comp" data-opt="--encryption-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint crypto-only">the same, before encrypting, when both Signums have it on; default on; from the next link</div>
         </div>
       </div>
@@ -982,26 +985,27 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="form" id="c_compat"></div>
       </div>
       <div class="card crypto-only" id="cr_main" style="grid-column:1/-1" title="signum-chat and signum-sync override this setting for their own links: the protection chosen in chat or sync (off, verify, verify and sign, encrypt) replaces what is set here for that link, up or down; off in chat or sync means plain text even when encryption is on here. This setting comes back when their link ends and applies to every other link (docs/md/encryption.md)"><h2>Encryption and identity check <span>Signum to Signum only · off by default</span></h2>
-        <div class="crwarn" id="cr_warnbox"><span id="cr_warning"></span></div>
-        <div class="crwarn amber"><b>NOT compatible with SCS.</b> <span id="cr_notcomp"></span></div>
+        <div class="crnote" id="cr_level" style="font-size:13px"></div>
+        <div class="crwarn air-only" id="cr_warnbox"><span id="cr_warning"></span></div>
+        <div class="crwarn amber air-only"><b>NOT compatible with SCS.</b> <span id="cr_notcomp"></span></div>
         <div class="crnote" id="cr_noplain"></div>
         <div class="form">
-          <div class="k">Protection (now)</div><div class="seg" id="cr_on" data-opt="--encryption --encryption-ack"><button data-v="0">Off</button><button data-v="v">Verify</button><button data-v="1">On…</button><button data-v="otp" title="one-time-pad encryption: each link agrees an unused pad (from --pad-dir) and is encrypted with it, or ended; never clear text. Make and exchange pads out of band (signum --make-pad). Needs the NOT-AMATEUR acknowledgement">OTP…</button></div>
-          <div class="hint">verify: every P2/P3 link to another Signum checks the other station's key at link start (the same keys and handshake as encryption), then the data goes in clear; no acknowledgement; a link where the check cannot be made (the reference unit, an older Signum, an untrusted key) is ended. On: every link is encrypted, or ended with the reason, never sent in clear; the first On asks for the acknowledgement NOT-AMATEUR; once given it is stored in the settings file and On (and Off) act at once. Not while a link is up; this run</div>
-          <div class="k">Protection at next start</div><div class="seg" id="s_encryption" data-opt="--encryption --encryption-ack"><button data-v="">Off</button><button data-v="verify">Verify</button><button data-v="on">On…</button><button data-v="otp" title="one-time-pad encryption at next start (writes encryption = otp); pads in --pad-dir (default ~/.config/signum/pads), made and exchanged out of band">OTP…</button></div>
-          <div class="hint">writes encryption = verify or encryption = on to the settings file (On: and encryption-ack = NOT-AMATEUR, after the acknowledgement, when it is not stored yet); Off removes the line; default off · <span class="now" id="n_s_encryption"></span></div>
-          <div class="k">Sign every record</div><div class="seg" id="cr_sign" data-opt="--sign"><button data-v="1">On</button><button data-v="0">Off</button></div>
-          <div class="hint">verify only: on adds a 16-byte authentication tag to every record (the data still in clear; a bad tag ends the link; used when either Signum asks for it); off (default): the identity is checked at link start only, and a station taking the link over after the check is NOT detected. No extra effect with encryption on (every record is authenticated anyway); from the next link</div>
-          <div class="k">Acknowledgement</div><div style="display:flex;gap:6px;align-items:center;min-width:0"><button class="btn" id="cr_ackoff" data-opt="--encryption-ack" title="removes encryption-ack from the settings file and turns encryption off: the next On asks for NOT-AMATEUR again">Withdraw acknowledgement</button></div>
-          <div class="hint">NOT-AMATEUR, given once, is kept in the settings file so that encryption and its options can be turned on and off without typing it again; withdrawing it also turns encryption off · <span class="now" id="n_cr_ack"></span></div>
-          <div class="k" id="cr_pq_k">Post-quantum</div><div class="seg" id="cr_pq" data-opt="--encryption-pq"><button data-v="1">Required</button><button data-v="0">Off</button></div>
-          <div class="hint" id="cr_pq_h">require the hybrid post-quantum key exchange (X25519 + ML-KEM-768): both stations must, or the link ends, never a fallback; a longer connect; default off; from the next link. Only in a build made with ./configure --enable-pqc</div>
-          <div class="k">Trust (encryption)</div><div class="seg" id="cr_trust" data-opt="--encryption-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
-          <div class="hint">first contact (default): a new station's key is stored, not verified, at the first link (compare the SAS); stored only: only stations whose key is already stored here; verified only: links only with stations whose key you marked verified</div>
-          <div class="k">Trust (verify)</div><div class="seg" id="cr_vtrust" data-opt="--verify-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
-          <div class="hint">the identity check's policy: stored only (default): only a key already stored here passes; first contact: a new station's key is stored, not verified, and the link goes on; verified only: only keys you marked verified. A "*" pre-shared key alone passes only with first contact (it does not show which station this is)</div>
-          <div class="k">Set-up timeout (s)</div><div><input class="in" type="number" min="10" max="600" id="cr_wait" data-opt="--encryption-wait" style="width:100px"></div>
-          <div class="hint">the other station's capability record and the handshake, each at most this long, 10-600; default 60; then the link is ended</div>
+          <div class="k">Protection (now)</div><div class="seg" id="cr_on" data-opt="--encryption --encryption-ack"><button data-v="0">Off</button><button data-v="s" title="signing alone: node records, aliases, bundles, bulletins and soundings signed and checked; links neither checked nor encrypted; no acknowledgement">Signing</button><button data-v="v" class="air-only">Verify</button><button data-v="1" class="air-only">On…</button><button data-v="otp" class="air-only" title="one-time-pad encryption: each link agrees an unused pad (from --pad-dir) and is encrypted with it, or ended; never clear text. Make and exchange pads out of band (signum --make-pad). Needs the NOT-AMATEUR acknowledgement">OTP…</button></div>
+          <div class="hint">THE SWITCH, off by default: off: nothing on the air is signed or encrypted, nothing arriving is checked for a signature (as a build without them). Signing: records, aliases, bundles, bulletins and soundings are signed and checked; links as with off. Every other value signs too. <span class="air-only">verify: every P2/P3 link to another Signum checks the other station's key at link start (the same keys and handshake as encryption), then the data goes in clear; no acknowledgement; a link where the check cannot be made (the reference unit, an older Signum, an untrusted key) is ended. On: every link is encrypted, or ended with the reason, never sent in clear; the first On asks for the acknowledgement NOT-AMATEUR; once given it is stored in the settings file and On (and Off) act at once. Not while a link is up;</span> this run</div>
+          <div class="k">Protection at next start</div><div class="seg" id="s_encryption" data-opt="--encryption --encryption-ack"><button data-v="">Off</button><button data-v="signing">Signing</button><button data-v="verify" class="air-only">Verify</button><button data-v="on" class="air-only">On…</button><button data-v="otp" class="air-only" title="one-time-pad encryption at next start (writes encryption = otp); pads in --pad-dir (default ~/.config/signum/pads), made and exchanged out of band">OTP…</button></div>
+          <div class="hint">writes encryption = signing, verify or on to the settings file (On: and encryption-ack = NOT-AMATEUR, after the acknowledgement, when it is not stored yet); Off removes the line; default off · <span class="now" id="n_s_encryption"></span></div>
+          <div class="k air-only">Sign every record</div><div class="seg air-only" id="cr_sign" data-opt="--sign"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint air-only">verify only: on adds a 16-byte authentication tag to every record (the data still in clear; a bad tag ends the link; used when either Signum asks for it); off (default): the identity is checked at link start only, and a station taking the link over after the check is NOT detected. No extra effect with encryption on (every record is authenticated anyway); from the next link</div>
+          <div class="k air-only">Acknowledgement</div><div class="air-only" style="display:flex;gap:6px;align-items:center;min-width:0"><button class="btn" id="cr_ackoff" data-opt="--encryption-ack" title="removes encryption-ack from the settings file and turns encryption off: the next On asks for NOT-AMATEUR again">Withdraw acknowledgement</button></div>
+          <div class="hint air-only">NOT-AMATEUR, given once, is kept in the settings file so that encryption and its options can be turned on and off without typing it again; withdrawing it also turns encryption off · <span class="now" id="n_cr_ack"></span></div>
+          <div class="k air-only" id="cr_pq_k">Post-quantum</div><div class="seg air-only" id="cr_pq" data-opt="--encryption-pq"><button data-v="1">Required</button><button data-v="0">Off</button></div>
+          <div class="hint air-only" id="cr_pq_h">require the hybrid post-quantum key exchange (X25519 + ML-KEM-768): both stations must, or the link ends, never a fallback; a longer connect; default off; from the next link. Only in a build made with ./configure --enable-pqc</div>
+          <div class="k air-only">Trust (encryption)</div><div class="seg air-only" id="cr_trust" data-opt="--encryption-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
+          <div class="hint air-only">first contact (default): a new station's key is stored, not verified, at the first link (compare the SAS); stored only: only stations whose key is already stored here; verified only: links only with stations whose key you marked verified</div>
+          <div class="k air-only">Trust (verify)</div><div class="seg air-only" id="cr_vtrust" data-opt="--verify-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
+          <div class="hint air-only">the identity check's policy: stored only (default): only a key already stored here passes; first contact: a new station's key is stored, not verified, and the link goes on; verified only: only keys you marked verified. A "*" pre-shared key alone passes only with first contact (it does not show which station this is)</div>
+          <div class="k air-only">Set-up timeout (s)</div><div class="air-only"><input class="in" type="number" min="10" max="600" id="cr_wait" data-opt="--encryption-wait" style="width:100px"></div>
+          <div class="hint air-only">the other station's capability record and the handshake, each at most this long, 10-600; default 60; then the link is ended</div>
           <div class="k">Key directory</div><div style="display:flex;gap:6px;align-items:center;min-width:0"><input class="in" id="s_key_dir" data-opt="--key-dir" spellcheck="false" style="width:100%;max-width:300px"></div>
           <div class="hint">where the keys are kept (mode 0700); applies at next start; default ~/.config/signum/keys · <span class="now" id="n_s_key_dir"></span></div>
         </div>
@@ -1014,7 +1018,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <button class="btn" id="cr_keygen" data-opt="--keygen">Generate key pair</button>
           <button class="btn" id="cr_copy" data-opt="--show-key">Copy public key</button>
           <button class="btn" id="cr_save">Save public key…</button>
-          <button class="btn" id="cr_sendkey" title="sends this station's public key block as text on the current link (in clear on a plain link: a public key is not secret)">Send over the air</button>
+          <button class="btn air-only" id="cr_sendkey" title="sends this station's public key block as text on the current link (in clear on a plain link: a public key is not secret)">Send over the air</button>
           <button class="btn danger" id="cr_priv">Export private key…</button>
         </div>
         <textarea class="ta" id="cr_pub" readonly spellcheck="false" placeholder="no key pair yet: Generate key pair"></textarea>
@@ -1027,8 +1031,10 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="crrow"><input class="in" id="cri_call" placeholder="call (block without a Call line)" spellcheck="false" style="text-transform:uppercase;width:230px">
           <label class="saved" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="cri_force"> replace this station's key pair</label>
           <button class="btn primary" id="cri_go">Import</button></div>
+        <div class="crrow"><label class="saved" style="display:flex;gap:6px;align-items:center" title="pre-approve: the key is stored as verified at once. Only when you compared its fingerprint with its owner by a channel you trust (in person, by telephone). Never replaces a different stored key"><input type="checkbox" id="cri_ver"> I compared the fingerprint with its owner: store it VERIFIED</label>
+          <input class="in" id="cri_fp" placeholder="fingerprint you were given (optional: checked)" spellcheck="false" style="flex:1;min-width:180px"></div>
         <div class="crmsg" id="cri_msg"></div>
-        <div class="crnote">Imported public keys are stored as NOT verified: verify each one under Known stations after comparing the fingerprint.</div>
+        <div class="crnote">Imported public keys are stored as NOT verified unless you tick the box: verify each one under Known stations after comparing the fingerprint, or pre-approve it here (docs/md/encryption-keys.md "Before the bad day").</div>
       </div>
       <div class="card crypto-only" id="cr_peers" style="grid-column:1/-1"><h2>Known stations <span>public keys</span></h2>
         <div class="crtw"><table class="pk" id="cr_peer_t"><tr><td class="muted">—</td></tr></table></div>
@@ -1048,6 +1054,29 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="crrow"><input class="in" id="crp_phrase" type="password" autocomplete="off" placeholder="passphrase, at least 20 characters" style="flex:1;min-width:200px"><button class="btn" id="crp_ph">From passphrase</button></div>
         <div class="crmsg" id="cr_psk_msg"></div>
         <div class="crnote">A random key is stronger than a passphrase. The 4-character id is the same at both ends when the keys are the same. Export shows the block to give to the other operator (in person, encrypted mail; never over the air).</div>
+      </div>
+      <div class="card crypto-only" id="cr_ready" style="grid-column:1/-1"><h2>Readiness <span>if encryption were switched on now</span></h2>
+        <div class="crrow"><span class="rdy" id="crr_all">—</span><span class="saved" id="crr_sum"></span><button class="btn" id="crr_go">Check again</button><button class="btn" id="crr_bak" title="say that the private key (and the key directory) is backed up now; Export private key… records it too">I backed up the keys</button></div>
+        <div class="crtw"><table class="pk" id="crr_items"><tr><td class="muted">—</td></tr></table></div>
+        <div class="crtw"><table class="pk" id="crr_st"><tr><td class="muted">—</td></tr></table></div>
+        <div class="crmsg" id="crr_msg"></div>
+        <div class="crnote">Nothing here switches anything on. It says what a link to each station known here (stored keys, rosters, the address book, the map) would do if encryption were on, and what to do before the day. Console: CRYPTO CHECK; command line: signum --crypto-check.</div>
+      </div>
+      <div class="card crypto-only" id="cr_rost" style="grid-column:1/-1"><h2>Rosters <span>many stations' keys in one file</span></h2>
+        <div class="crtw"><table class="pk" id="crro_t"><tr><td class="muted">—</td></tr></table></div>
+        <textarea class="ta" id="crro_text" spellcheck="false" placeholder="paste a -----BEGIN SIGNUM ROSTER----- block (or a SIGNER KEY block to trust), or open a file"></textarea>
+        <div class="crrow"><input type="file" id="crro_file" accept=".txt,.roster,text/plain" style="max-width:100%;font-size:12px;color:var(--dim)"></div>
+        <div class="crrow"><input class="in" id="crro_fp" placeholder="its fingerprint, as given by its issuer (at least 8 characters)" spellcheck="false" style="flex:1;min-width:200px">
+          <label class="saved" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="crro_ver"> I compared it: stations VERIFIED</label>
+          <button class="btn primary" id="crro_imp">Import roster</button><button class="btn" id="crro_trust">Trust signer key</button></div>
+        <div class="crrow"><input class="in" id="crro_name" placeholder="roster name (e.g. GROUP-A)" spellcheck="false" style="text-transform:uppercase;width:200px">
+          <label class="saved" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="crro_sign" checked> sign it</label>
+          <label class="saved" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="crro_all"> unverified stations too</label>
+          <button class="btn" id="crro_exp">Export my roster…</button><button class="btn" id="crro_sk">My signer key…</button></div>
+        <h2 style="margin-top:10px">Trusted signers <span>a roster signed by one is pre-approved</span></h2>
+        <div class="crtw"><table class="pk" id="crro_sg"><tr><td class="muted">—</td></tr></table></div>
+        <div class="crmsg" id="crro_msg"></div>
+        <div class="crnote">A roster from a signer you trust (an HQ key, compared once out of band) pre-approves every station in it. An unsigned roster, or one from an unknown signer, is imported NOT verified unless you compare its fingerprint and tick the box. A roster never replaces a key already stored for a station; a disagreement is shown in Readiness.</div>
       </div>
       <div class="card"><h2>Settings file <span>read at start</span></h2>
         <div id="c_file" class="kv"></div>
@@ -1746,9 +1775,17 @@ function buildApply(b) {
     ["mocard", "compcard"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
   }
   if (!build.updates) ["updcard", "updbanner"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
-  const s = build.signing;
+  signingShow(build.signing);
+}
+// Signing now (the run-time switch, docs/md/signing.md): the signing fields, or the line saying why there are none
+function signingShow(s) {
+  build.signing = !!s;
   ["ksignh", "ktabwrap", "ntglab", "ntgdiv"].forEach(id => { const e = D(id); if (e) e.style.display = s ? "" : "none"; });
   ["knosign", "ntunsigned"].forEach(id => { const e = D(id); if (e) e.style.display = s ? "none" : ""; });
+  if (build.can_sign && !s) {   // a build that can sign, with the switch off
+    D("knosign").innerHTML = `Signing keys <span class="saved">signing is OFF (the switch: Configure, Encryption): soundings go out unsigned and none is checked (docs/md/signing.md)</span>`;
+    D("ntunsigned").textContent = "Signing is off (the switch on the Configure tab; built in, off by default): nothing sent over the air is signed and no signature received is checked, so every record, alias and message on this map is only what it claims. Internet links are still encrypted and their keys still checked (Network transports).";
+  }
 }
 function setBrand() { D("brand").innerHTML = `<span class="mk">${makerText.replace(/[&<>"]/g, "")}</span> &nbsp;&middot;&nbsp; <b>HF data modem</b>`; }
 setBrand();
@@ -4227,10 +4264,11 @@ D("crack_go").onclick = () => {
   });
 };
 document.querySelectorAll("#cr_on button").forEach(b => b.onclick = () => {
-  if (b.dataset.v === "1") { if (!cr || !cr.on) { if (crAcked()) crReq("set", {on: true}, crAct("cr_msg", "encryption ON: links to other Signums are encrypted or ended, never in clear")); else crAsk("now"); } }
+  if (b.dataset.v === "s") { if (!cr || cr.level !== "signing") crReq("set", {protection: "signing"}, crAct("cr_msg", "signing ON: records, aliases, bundles, bulletins and soundings are signed and checked; links are not encrypted")); }
+  else if (b.dataset.v === "1") { if (!cr || !cr.on) { if (crAcked()) crReq("set", {on: true}, crAct("cr_msg", "encryption ON: links to other Signums are encrypted or ended, never in clear")); else crAsk("now"); } }
   else if (b.dataset.v === "otp") { if (!cr || cr.protection !== "otp") { if (crAcked()) crReq("set", {protection: "otp"}, crAct("cr_msg", "OTP encryption ON: each link agrees a one-time pad or is ended, never in clear")); else crAsk("otp-now"); } }
   else if (b.dataset.v === "v") { if (!cr || cr.protection !== "verify") crReq("set", {protection: "verify"}, crAct("cr_msg", "identity check ON (verify): the other Signum's key is checked at link start, then the data goes in clear; a link where the check cannot be made is ended")); }
-  else if (cr && (cr.on || cr.protection === "verify" || cr.protection === "otp")) crReq("set", {protection: "off"}, crAct("cr_msg", cr.on ? "encryption off: the next links are not encrypted" : cr.protection === "otp" ? "OTP off: the next links are not encrypted" : "identity check off: the next links are not checked"));
+  else if (cr && cr.level !== "off") crReq("set", {protection: "off"}, crAct("cr_msg", "everything off: nothing on the air is signed or encrypted"));
 });
 document.querySelectorAll("#s_encryption button").forEach(b => b.onclick = () => {
   if (b.dataset.v === "on") { if (crAcked()) startSet({"encryption": "on"}); else crAsk("start"); }
@@ -4264,9 +4302,9 @@ D("cri_file").addEventListener("change", e => { const f = e.target.files[0]; if 
 D("cri_go").onclick = () => {
   const text = D("cri_text").value;
   if (!text.trim()) return crSay("cri_msg", {ok: false, text: "paste a key block or open a file first"});
-  crReq("import", {text, call: D("cri_call").value.trim().toUpperCase(), force: D("cri_force").checked}, r => {
-    crSay("cri_msg", r, r.text + (/public key of/.test(r.text) ? " Verify each public key's fingerprint (Known stations)." : ""));
-    if (r.ok) { D("cri_text").value = ""; D("cri_file").value = ""; D("cri_force").checked = false; }
+  crReq("import", {text, call: D("cri_call").value.trim().toUpperCase(), force: D("cri_force").checked, verified: D("cri_ver").checked, fingerprint: D("cri_fp").value.trim()}, r => {
+    crSay("cri_msg", r, r.text + (/NOT verified/.test(r.text) ? " Verify each public key's fingerprint (Known stations)." : ""));
+    if (r.ok) { D("cri_text").value = ""; D("cri_file").value = ""; D("cri_force").checked = false; D("cri_ver").checked = false; D("cri_fp").value = ""; crCheck(); }
   });
 };
 // ---- known stations, received keys, pre-shared keys (the tables are redrawn only when their contents change)
@@ -4529,7 +4567,10 @@ D("crs_replace").onclick = crReplaceDlg;
 function showCrypto(c) {
   cr = c; if (!c) return;
   D("cr_warning").textContent = c.warning || ""; D("cr_notcomp").textContent = c.not_compatible || ""; D("cr_noplain").textContent = c.no_plain || "";
-  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0);
+  document.body.classList.toggle("cr-noair", c.air === false);
+  if (c.signing !== undefined && c.signing !== build.signing) signingShow(c.signing);   // signum-comms: no encryption on the air, the switch stops at signing
+  D("cr_level").innerHTML = `<b>${c.level === "off" ? "Available, but OFF" : "Switched on: " + esc(c.level)}.</b> ` + esc(c.level_text || "");
+  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : c.level === "signing" ? "s" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0);
   for (const id of ["cr_pq_k", "cr_pq", "cr_pq_h"]) { const e = D(id); if (e) e.style.display = c.pq_available ? "" : "none"; } segSet("cr_trust", c.trust);
   segSet("cr_sign", c.sign ? 1 : 0); segSet("cr_vtrust", c.verify_trust || "stored");
   if (document.activeElement !== D("cr_wait")) D("cr_wait").value = c.wait_s;
@@ -4539,16 +4580,56 @@ function showCrypto(c) {
   D("cr_copy").disabled = D("cr_save").disabled = D("cr_priv").disabled = !c.have_key;
   crSendKey();
   crTables(c);
+  crRosters(c);
   crCard();
   crStartup();
+  if (!crChecked) crCheck();
 }
+// ---- readiness (keydesk.hpp): asked for on the first status and on request, not on every change
+let crChecked = false;
+function crCheck() {
+  crChecked = true;
+  crReq("check", {}, r => {
+    if (!r.ok || !r.check) return crSay("crr_msg", r);
+    const k = r.check, up = s => String(s).toUpperCase();
+    D("crr_all").className = "rdy " + k.overall; D("crr_all").textContent = up(k.overall);
+    D("crr_sum").textContent = `switch ${k.level}, trust ${k.trust}`;
+    D("crr_items").innerHTML = k.items.map(i => `<tr><td><span class="rdy ${esc(i.state)}">${up(esc(i.state))}</span></td><td>${esc(i.what)}</td><td>${esc(i.text)}${i.todo ? `<br><span class="muted">→ ${esc(i.todo)}</span>` : ""}</td></tr>`).join("");
+    D("crr_st").innerHTML = !k.stations.length ? `<tr><td class="muted">no station known yet</td></tr>` :
+      `<tr><th></th><th>station</th><th>a link would</th><th>key</th><th>roster</th><th>map</th><th>why</th></tr>` +
+      k.stations.map(s => `<tr><td><span class="rdy ${esc(s.state)}">${up(esc(s.state))}</span></td><td>${esc(s.call)}</td><td>${esc(s.would)}</td><td>${s.fingerprint ? esc(s.fingerprint) + (s.verified ? " ✓" : " (not verified)") : "—"}</td><td>${esc(s.roster || "—")}</td><td>${esc(s.map || "—")}</td><td style="white-space:normal">${esc(s.why)}</td></tr>`).join("");
+  });
+}
+D("crr_go").onclick = crCheck;
+D("crr_bak").onclick = () => crReq("backup_done", {}, r => { crSay("crr_msg", r, "backup recorded"); crCheck(); });
+function crRosters(c) {
+  const rs = c.rosters || [], sg = c.signers || [];
+  D("crro_t").innerHTML = !rs.length ? `<tr><td class="muted">no rosters</td></tr>` :
+    `<tr><th>roster</th><th>serial</th><th>issued</th><th>stations</th><th>signed</th><th>fingerprint</th><th></th></tr>` +
+    rs.map(r => `<tr><td>${esc(r.name)}</td><td>${r.serial}</td><td>${esc(r.issued)}</td><td>${r.stations}</td><td>${r.signed ? (r.trusted_by ? "by " + esc(r.trusted_by) : "unknown signer " + esc(r.signer)) : "no"}</td><td>${esc(r.fingerprint)}</td>` +
+      `<td><button class="btn" data-rs="${esc(r.name)}">Show</button> <button class="btn danger" data-rd="${esc(r.name)}">Delete</button></td></tr>`).join("");
+  D("crro_sg").innerHTML = !sg.length ? `<tr><td class="muted">no trusted signers</td></tr>` :
+    sg.map(s => `<tr><td>${esc(s.name)}</td><td>${esc(s.fingerprint)}</td><td>${crWhen(s.since)}</td><td><button class="btn danger" data-sd="${esc(s.name)}">Do not trust</button></td></tr>`).join("");
+  D("crro_sk").textContent = c.signer_key ? "My signer key…" : "Make my signer key…";
+}
+D("crro_file").addEventListener("change", e => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { D("crro_text").value = String(rd.result).slice(0, 1 << 20); }; rd.readAsText(f); });
+D("crro_imp").onclick = () => crReq("roster_import", {text: D("crro_text").value, verified: D("crro_ver").checked, fingerprint: D("crro_fp").value.trim()}, r => { crSay("crro_msg", r); if (r.ok) { D("crro_text").value = ""; D("crro_fp").value = ""; D("crro_ver").checked = false; crCheck(); } });
+D("crro_trust").onclick = () => crReq("signer_trust", {text: D("crro_text").value, fingerprint: D("crro_fp").value.trim()}, r => { crSay("crro_msg", r); if (r.ok) { D("crro_text").value = ""; D("crro_fp").value = ""; } });
+D("crro_exp").onclick = () => crReq("roster_export", {name: D("crro_name").value.trim().toUpperCase(), sign: D("crro_sign").checked, all: D("crro_all").checked}, r => r.ok ? crShowBlock("Roster", "", r.roster, (D("crro_name").value.trim() || "roster").replace(/[^A-Za-z0-9-]/g, "_") + ".roster") : crSay("crro_msg", r));
+D("crro_sk").onclick = () => crReq(cr && cr.signer_key ? "signer_show" : "signer_keygen", {}, r => r.ok ? crShowBlock("Signer key " + r.fingerprint, "", r.block, "signer-key.txt") : crSay("crro_msg", r));
+D("cr_rost").addEventListener("click", e => {
+  const d = e.target.dataset || {};
+  if (d.rs) crReq("roster_show", {name: d.rs}, r => r.ok ? crShowBlock("Roster " + d.rs, "", r.roster, d.rs + ".roster") : crSay("crro_msg", r));
+  else if (d.rd) crReq("roster_delete", {name: d.rd}, r => { crSay("crro_msg", r); crCheck(); });
+  else if (d.sd) crReq("signer_delete", {name: d.sd}, crAct("crro_msg"));
+});
 function crSendKey() { const d = (last && last.detail) || {}; D("cr_sendkey").disabled = !(online && cr && cr.have_key && d.state === "connected"); }
 function crStartup() {                             // the next-start fields: from the settings file
   const v = startup.values || {}, run = startup.running || {}, none = !startup.file;
-  segSet("s_encryption", /^on$/i.test(v.encryption || "") && v["encryption-ack"] ? "on" : /^otp$/i.test(v.encryption || "") && v["encryption-ack"] ? "otp" : /^verify$/i.test(v.encryption || "") ? "verify" : "");
+  segSet("s_encryption", /^on$/i.test(v.encryption || "") && v["encryption-ack"] ? "on" : /^otp$/i.test(v.encryption || "") && v["encryption-ack"] ? "otp" : /^verify$/i.test(v.encryption || "") ? "verify" : /^signing$/i.test(v.encryption || "") ? "signing" : "");
   D("cr_ackoff").disabled = none || !crAcked();
   D("n_cr_ack").textContent = none ? "no settings file this run" : crAcked() ? "stored" : "not given yet";
-  D("n_s_encryption").textContent = "now: " + (cr && cr.on ? "on" : cr && cr.protection === "otp" ? "otp" : cr && cr.protection === "verify" ? "verify" : "off") + (none ? " (no settings file this run)" : "");
+  D("n_s_encryption").textContent = "now: " + (cr ? cr.level || "off" : "off") + (none ? " (no settings file this run)" : "");
   document.querySelectorAll("#s_encryption button").forEach(b => b.disabled = none);
   const kd = D("s_key_dir");
   if (document.activeElement !== kd) { kd.value = v["key-dir"] || ""; kd.placeholder = "~/.config/signum/keys"; }

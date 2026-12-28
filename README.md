@@ -122,7 +122,7 @@ distributions](docs/md/install.md#packages-by-distribution)):
 
 ```
 sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libzstd-dev libssl-dev libcap2-bin alsa-utils python3
-./configure && make                  # nothing signed or encrypted on the air; see "Build tiers" below
+./configure && make                  # no signing or encryption built in; see "Build tiers" below
 sudo make install                    # optional: it runs from the source tree too
 ```
 
@@ -559,17 +559,27 @@ memory.
 ### What goes out over the air: the build tiers
 
 Signum is built in one of three tiers ([Signing](docs/md/signing.md)). The
-tier decides whether anything sent **over the air** is signed or encrypted:
+tier decides what the program **can** do over the air; **the switch**,
+`--encryption off|signing|verify|on|otp`, decides what it **does**, and it is
+**off by default** in every build:
 
-| `./configure` | Over the air |
+| `./configure` | Can, over the air |
 |---|---|
-| nothing, or `--no-encryption` (**the default, and what the release packages use**) | nothing signed, nothing encrypted; node records, mail, messages, forms and soundings are sent unsigned and marked so |
-| `--enable-signing` | records, aliases, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked; nothing encrypted |
-| `--enable-encryption` | signing, plus encryption between two Signums, **for non-amateur use only** (illegal on the amateur bands). Post-quantum included; needs OpenSSL 3.5 or later (`--no-pqc` for classical only, OpenSSL 3.0) |
+| nothing, or `--no-encryption` (the configure default) | nothing: node records, mail, messages, forms and soundings always go out unsigned and marked so |
+| `--enable-signing` | signing, once switched on (`--encryption signing`): records, aliases, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked; nothing encrypted |
+| `--enable-encryption` (**what the release packages use, since 3.0.0-pre5**) | signing, plus encryption between two Signums, **for non-amateur use only** (illegal on the amateur bands), plus the keys, rosters and readiness check for the day it is needed. Post-quantum included; needs OpenSSL 3.5 or later (`--no-pqc` for classical only, OpenSSL 3.0) |
 
-**Internet links are encrypted in every build.** The packages are unsigned
-because it has not been settled whether a signature on amateur-band traffic
-is allowed in the U.S. Other switches: `--profile=modem|all|comms` (the
+**A package does nothing new until you switch it on:** with the switch off
+(the default) nothing on the air is signed or encrypted and nothing that
+arrives is checked for a signature, exactly as the unsigned packages before
+it. One switch turns it on (the Configure tab's Encryption card,
+`--encryption`, the `encryption` settings-file line, console `CRYPTO
+SIGNING` / `CRYPTO ON`); encryption still asks for the `NOT-AMATEUR`
+acknowledgement. The release packages carry OpenSSL 3.5's libcrypto linked
+in, so post-quantum works on every distribution (`signum --version` names
+the OpenSSL; a release is rebuilt when OpenSSL publishes a security fix).
+**Internet links are encrypted in every build**, whatever the switch says.
+Other switches: `--profile=modem|all|comms` (the
 three packages), `--enable-images` (radio-sized copies of photos in
 file sync), `--enable-hfsim` (the audio-channel simulators with the
 realistic atmosphere). Software updates over the network are turned off in
@@ -610,11 +620,18 @@ every build ([why](docs/md/updates.md)).
   sets chrony and gpsd up so the clock comes from the network when there is
   one and from a USB GPS when there is not.
 - **Optional encryption between two Signums, for non-amateur use only**
-  (illegal on the amateur bands), only in a `--enable-encryption` build:
+  (illegal on the amateur bands), built into the release packages and off
+  until switched on (`--enable-encryption` when building it yourself):
   pre-shared keys or station key pairs (Noise, AES-256-GCM, fresh keys every
   link), post-quantum key exchange (ML-KEM-768), a **Verify** mode, and a
   one-time-pad mode; never a fallback to clear text. Not compatible with any
   other modem's encryption ([Encryption](docs/md/encryption.md)).
+- **Keys ready before the bad day** ([recipe](docs/md/encryption-keys.md#before-the-bad-day)):
+  pre-approve a key whose fingerprint you compared at import, rosters
+  (many stations' keys in one printable file, optionally signed by an HQ key
+  so that trusting one key approves them all), and a readiness check
+  (Configure tab, `CRYPTO CHECK`, `signum --crypto-check`) that says, per
+  station, whether a link would work if encryption were switched on now.
 
 ## Accurate time
 
@@ -629,13 +646,18 @@ matters](docs/md/running.md#why-the-time-matters-and-how-accurate-it-must-be)).
 
 ## Security notes
 
-- Nothing sent over the air is signed or encrypted by default (see the build
-  tiers). Anyone can read it, and an unsigned record, message or mail is
-  taken on trust. Build with `--enable-signing` where signing is allowed.
+- Nothing sent over the air is signed or encrypted by default: the switch
+  is off in every build (see the build tiers). Anyone can read it, and an
+  unsigned record, message or mail is taken on trust. Switch signing on
+  (`--encryption signing`) where signing is allowed.
 - Internet links are encrypted and authenticated in every build.
-- **Encryption on the amateur bands is illegal.** It is built in only with
-  `--enable-encryption`, off until turned on, and its first use needs the
+- **Encryption on the amateur bands is illegal.** The release packages have
+  it built in, off until turned on, and its first use needs the
   `NOT-AMATEUR` acknowledgement.
+- **OpenSSL is linked into the release packages** (3.5, statically), so a
+  distribution's OpenSSL update does not reach them: a Signum release is
+  rebuilt when OpenSSL publishes a security fix. `signum --version` says
+  which OpenSSL it carries.
 - **An external modem's own encryption** (wrol-xara) is a separate switch, in every package, since the modem
   encrypts and Signum does not: `--modem-encryption-ack NOT-AMATEUR`. It is just as illegal on the amateur bands.
 - The IC-7300 keys on RTS when USB SEND = RTS: any program that opens the
@@ -968,7 +990,7 @@ PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 | Opus (libopus) | BSD-3-Clause | the receive-audio stream to the GUI; dynamically linked |
 | zlib | Zlib | GQTor and chat compression; dynamically linked |
 | liblzma (xz) | 0BSD / public domain | file sync compression; dynamically linked |
-| OpenSSL libcrypto 3 | Apache-2.0 | every build: X25519, AES-256-GCM, SHA-256 and Ed25519 for the internet links' encryption and the node key; with `--enable-signing`, Ed25519 signatures on the air; with `--enable-encryption` also HMAC, PBKDF2 and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); dynamically linked |
+| OpenSSL libcrypto 3 | Apache-2.0 | every build: X25519, AES-256-GCM, SHA-256 and Ed25519 for the internet links' encryption and the node key; with `--enable-signing`, Ed25519 signatures on the air; with `--enable-encryption` also HMAC, PBKDF2 and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); the release packages link OpenSSL 3.5 statically (`--with-openssl`), a build of your own dynamically |
 | zstd (libzstd) | BSD-3-Clause (or GPL-2.0) | Signum's compression (every build from 3.0.0-pre2; before that only with `--enable-encryption`); dynamically linked |
 | libjpeg-turbo, libpng, libwebp, libheif (for radio copies) | IJG/BSD-3-Clause/zlib, libpng, BSD-3-Clause, LGPL-3.0 | the sync's radio-sized photo copies; dynamically linked; only with `--enable-images` (libjpeg needed, the others when found) |
 

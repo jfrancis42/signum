@@ -13,8 +13,34 @@ Added:
   `signum-loopback-modem`; the name picks the modem), says what is missing and where to get it if the modem is not
   installed, and keeps its files in its own folder. All 16 were run with a small sync on the build VM.
   [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode).
+- **Signing and encryption in every release package, OFF until switched on** (owner, 2026-12-27): all three packages
+  (and the Windows zip) are now built `--enable-encryption`, and do nothing new out of the box: with the switch off
+  nothing on the air is signed or encrypted and nothing arriving is checked for a signature, exactly as the unsigned
+  packages before. **One switch** turns it on: `--encryption off|signing|verify|on|otp` (settings file `encryption`,
+  console `CRYPTO OFF|SIGNING|VERIFY|ON|OTP`, the Configure tab's Encryption card, which says "Available, but OFF");
+  `signing` is its own level (records, bundles, bulletins and soundings signed and checked, links untouched); encryption
+  still asks for `NOT-AMATEUR`. signum-comms takes `off|signing` and carries the keys, rosters and readiness check.
+  [Signing](signing.md#the-switch).
+- **OpenSSL 3.5 linked into the release packages** (statically, built in the release workflow from the pinned
+  tarball): post-quantum (X25519 + ML-KEM-768) works on every distribution, Debian 12 and Ubuntu 22.04 included, and
+  no package depends on the system's libssl. `signum --version` has a third line naming the OpenSSL and post-quantum,
+  and the GUI's About and `hello` carry them. A release is rebuilt when OpenSSL publishes a security fix.
+  `./configure --with-openssl=DIR` does the same for a build of your own. [Installing](install.md#release-packages).
+- **Keys before the bad day** ([recipe](encryption-keys.md#before-the-bad-day)): pre-approve a key whose fingerprint
+  you compared, at import (`CRYPTO IMPORT FILE PATH VERIFIED [FP]`, the Import card's tick, the API's `verified`);
+  **rosters**: many stations' keys in one versioned, printable file, optionally signed by an HQ signer key, so that
+  trusting one key pre-approves the whole roster (`CRYPTO ROSTER ...`, `CRYPTO SIGNER ...`, the Rosters card;
+  export of this station's verified stations as a roster); the **readiness check** (`CRYPTO CHECK`, `signum
+  --crypto-check`, the Readiness card, API op `check`): green / amber / red for the build, post-quantum, the switch,
+  the keys, their permissions, the backup, the rosters and every known station (stored keys, rosters, the address
+  book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
 
 Changed:
+- **An encryption build of your own with `encryption = off` (or no line) no longer signs.** Before 3.0.0-pre5 such a
+  build signed everything whatever the setting; now off is off for everything. Write `encryption = signing` to keep
+  signing without link protection. `--unsigned refuse` and `--sound-sign on` are kept with the switch off and act once
+  signing is on. A mail gateway's verified-sender rule and an rf-ip listener's preamble follow the switch at the next
+  start; everything else at once.
 - `signum-loopback` is now `signum-loopback-default` (behaviour unchanged); `signum-loopback` stays as another name for it.
 - `--front-panel own|external|auto` (new): which front panel the GUI opens on when none is picked. The
   `signum-loopback-MODE` commands set `external`, so their GUIs open on that modem's panel (owner: `-1200-direwolf` showed

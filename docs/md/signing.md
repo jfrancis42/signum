@@ -1,20 +1,41 @@
 # Signing and what goes out over the air
 
-Signum is built in one of three tiers. The tier decides whether anything Signum sends **over the air** is signed
-or encrypted. Internet links are encrypted in every tier.
+Two things decide what Signum sends **over the air**: the **build tier** (what the program *can* do, fixed when it
+is built) and **the switch** (what it *does*, at run time, **off by default** in every build). Internet links are
+encrypted in every tier, whatever the switch says.
 
-| Tier | `./configure` | Over the air | Internet links |
+| Tier | `./configure` | Can, over the air | Internet links |
 |---|---|---|---|
-| **Unsigned** (the default; the release packages) | `--no-encryption` (or nothing) | nothing signed, nothing encrypted, no signature checked | encrypted and authenticated (Noise, node keys) |
+| **Unsigned** | `--no-encryption` (or nothing: the configure default) | nothing: nothing signed, nothing encrypted, no signature checked, ever | encrypted and authenticated (Noise, node keys) |
 | **Signing** | `--enable-signing` | records, aliases, bundles, mail, receipts, forms, post-office grants, bulletins and soundings **signed** and checked; nothing encrypted | the same |
-| **Encryption** | `--enable-encryption` | as signing, and the link itself can be encrypted ([Encryption](encryption.md), non-amateur use only) | the same |
+| **Encryption** (the release packages since 3.0.0-pre5) | `--enable-encryption` | as signing, and the link itself can be encrypted ([Encryption](encryption.md), non-amateur use only); the keys, rosters and readiness check ([Before the bad day](encryption-keys.md#before-the-bad-day)) | the same |
 
-`--enable-encryption` implies `--enable-signing`. `signum --version` says the tier on its second line, and the
-GUI's `hello` message carries it (`"build":{"tier":"unsigned","signing":false,...}`).
+`--enable-encryption` implies `--enable-signing`. `signum --version` says the tier and the switch's default on its
+second line and the OpenSSL it runs with (and post-quantum) on its third; the GUI's `hello` message carries them
+(`"build":{"tier":"encryption","signing":false,"can_sign":true,"level":"off","openssl":"...","pqc":true,...}`).
 
-**Why unsigned is the default.** A signature is not encryption: anyone can read a signed message. Whether a
+## The switch
+
+| `--encryption` (settings file `encryption`, console `CRYPTO`, the Configure tab's Encryption card) | Over the air |
+|---|---|
+| `off` (**the default**) | nothing signed or encrypted, no signature checked: **exactly what an unsigned build does** (the next section) |
+| `signing` | records, aliases, bundles, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked (as a signing build always did); links neither checked nor encrypted |
+| `verify`, `on`, `otp` (an encryption build with an HF modem) | signing, and the link protection of [Encryption](encryption.md): the identity check, encryption, one-time-pad encryption. `on` and `otp` need the `NOT-AMATEUR` acknowledgement as before |
+
+What a build takes: an unsigned build `off` only (`--encryption signing` is refused, saying why); a signing build
+`off|signing`; signum-comms built with encryption `off|signing` (encryption on the air is the HF modem's); an
+encryption build with a modem all five. The switch acts at once (`CRYPTO SIGNING`, `CRYPTO OFF`, the GUI): this
+station's node record is re-signed (or sent unsigned) at its next send, and records, bundles and bulletins are
+signed and checked from then on. Two things follow it only at the next start: a mail gateway's "verified sender"
+rule and an rf-ip listener's preamble (`V` or `R`), both set when they start.
+
+**Upgrading an encryption build of your own:** before 3.0.0-pre5 such a build signed everything whatever
+`encryption` said; now `encryption = off` (or no line) means **unsigned**. To keep signing, write
+`encryption = signing` (or `verify` / `on`).
+
+**Why off is the default.** A signature is not encryption: anyone can read a signed message. Whether a
 digital signature on amateur-band traffic is allowed in the U.S. has not been settled for this project, so the
-packages are built without one until it is. "Over the air" means every RF transport: Signum's own HF link
+packages sign nothing until the operator switches signing on. "Over the air" means every RF transport: Signum's own HF link
 (PACTOR and GQTor), soundings and ALE frames, packet through Dire Wolf, VARA/XARA, and the rf-ip (VARA FM) data
 link.
 
@@ -23,7 +44,7 @@ a Noise XX session authenticated with the node keys, as before; a station that w
 OpenSSL's libcrypto is therefore needed by every build. The node key still exists in an unsigned build: it is
 the station's internet-link identity, and its fingerprint is what the address book pins.
 
-## What an unsigned build does
+## What an unsigned build (or the switch off) does
 
 - **Sends** every node record, alias, bundle (messages, mail, files, receipts, forms, post-office traffic),
   space-weather bulletin and sounding **unsigned and marked unsigned** (the formats below), so a receiving
@@ -37,7 +58,8 @@ the station's internet-link identity, and its fingerprint is what the address bo
   noted once, because an unsigned one proves nothing and this build cannot check a signed one), label grants and
   controlled labels (every label is open), the call key that vouches for a call's several nodes (`op` is sent as an
   unsigned claim `{"c":CALL}`), signed soundings (`--sound-sign on` is ignored with a warning). The API answers
-  these requests with *"needs a build with signing (./configure --enable-signing)"*.
+  these requests with *"needs a build with signing (./configure --enable-signing)"*, or, in a build that can sign,
+  *"needs signing switched on (--encryption signing, ...)"*.
 - **Mail gateways** send outbound mail limited by their allow list only (a signing build also requires a verified
   sender), and inbound mail is delivered marked unsigned.
 - **The GUI** hides the Network tab's Grants row and the Soundings tab's signing keys, and says on the Network tab
@@ -46,7 +68,8 @@ the station's internet-link identity, and its fingerprint is what the address bo
 
 ## What a signing build does with unsigned objects
 
-A signing build meets unsigned objects from stations running the default packages. The policy is
+(Here and below, "a signing build" is a build that can sign, with the switch at `signing` or more.) A signing build
+meets unsigned objects from stations running the default packages. The policy is
 `--unsigned accept|refuse` (settings file `unsigned = accept|refuse`; default `accept`):
 
 | | `accept` (default) | `refuse` |
@@ -88,9 +111,10 @@ format or rf-ip mode, and refuses it as before); everything it signs is read by 
 ## Building
 
 ```
-./configure                      # unsigned (the default; the release packages)
-./configure --enable-signing     # signed, not encrypted
-./configure --enable-encryption  # signed, and encryption for non-amateur use
+./configure                      # unsigned (the configure default)
+./configure --enable-signing     # can sign, not encrypt (the switch: off|signing)
+./configure --enable-encryption  # can sign and encrypt for non-amateur use (the release packages)
+./configure --enable-encryption --with-openssl=DIR   # as the release: OpenSSL 3.5's libcrypto.a linked in
 ```
 
 `./configure --help` lists them; [Installing](install.md#configure-options) has the full table, and

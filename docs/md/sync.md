@@ -354,6 +354,12 @@ The checks above add nothing to the protocol `hf-sync` has to know: held files a
 ignore rules travel in the greeting's ignore list `hf-sync` already honours, and the reasons ride in an extra
 greeting field that `hf-sync` ignores.
 
+The greeting also carries Signum's **network flavor** (`"fl":"alpha-1"`, since 3.0.0-pre5). A Signum of
+another flavor ends the sync and says why ("network flavor: N0XYZ runs alpha-2, this station alpha-1: update
+this station"). A greeting without it (`hf-sync`, an older Signum) is judged by the protocol number alone, so
+hf-sync is never refused for it. [Compatibility](compatibility.md) has every format's version and the rules for
+changing one.
+
 ### Compact mode (Signum to Signum)
 
 Between two Signums the same protocol goes in a compact binary form, about **half the bytes** of a sync with

@@ -376,6 +376,7 @@ std::string NodeBody::json() const
 {
 	std::string j = "{\"v\":" + std::to_string(v) + ",\"c\":" + qb(call) + ",\"k\":" + qb(key_b64(key));
 	if (!net.empty()) j += ",\"net\":" + qb(net);   // (training only: a real record's bytes are unchanged)
+	if (!fl_json.empty()) j += ",\"fl\":" + fl_json;   // (the network flavor: compatibility.md)
 	if (revoked) return j + ",\"rev\":1" + (why.empty() ? std::string() : ",\"why\":" + qb(why)) + "}";
 	char b[160];
 	if (has_pos) {
@@ -452,6 +453,9 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 	revoked = v.num("rev") != 0;
 	why = v.str("why");
 	net = v.str("net");
+	// the network flavor (compatibility.md): absent = the baseline (a build before it was carried). Only read here;
+	// Nodes::take() judges it (a record of another flavor is refused there, and listed). The bytes are kept as they came.
+	flavor = signum::flavor::parse(v.get("fl"));
 	if (const jsonm::Value *p = v.get("pos")) {
 		if (p->kind == jsonm::Value::OBJ && p->get("lat") && p->get("lon")) {
 			has_pos = true;
@@ -576,7 +580,7 @@ bool NodeRecord::decode(const std::string &b, NodeRecord &r, std::string &err)
 	r = NodeRecord();
 	if (b.size() > NODE_MAX_BYTES) { err = "larger than " + std::to_string(NODE_MAX_BYTES) + " bytes"; return false; }
 	if (b.size() < 8 || b.compare(0, 4, NODE_MAGIC) != 0) { err = "not a node record"; return false; }
-	if ((unsigned char)b[4] != NODE_FORMAT) { err = "node record format " + std::to_string((unsigned char)b[4]) + " is not known here"; return false; }
+	if (const std::string w = signum::flavor::check(signum::flavor::Fmt::NodeFile, (unsigned char)b[4]); !w.empty()) { err = w; return false; }
 	const int kind = (unsigned char)b[5] & ~NODE_UNSIGNED;
 	r.is_signed = !((unsigned char)b[5] & NODE_UNSIGNED);
 	if (kind != NODE_FULL && kind != NODE_RENEWAL) { err = "an unknown record kind"; return false; }
@@ -886,6 +890,8 @@ bool Nodes::routable(const std::string &call) const
 	if (it == held_.end()) return false;
 	const NodeRecord &r = it->second.rec;
 	if (double(r.env.exp) <= now_ || r.body.revoked) return false;
+	// a newer record of it was refused for its flavor: it runs another release now (compatibility.md), not routed to
+	if (auto o = other_.find(call); o != other_.end() && o->second.seq > r.env.seq) return false;
 	auto p = pins_.find(call);
 	return p != pins_.end() && !p->second.revoked && p->second.key == key_b64(r.body.key);
 }
@@ -906,8 +912,9 @@ const NodeRecord *Nodes::record(const std::string &call) const
 std::string Nodes::state(const std::string &call) const
 {
 	auto it = held_.find(call);
-	if (it == held_.end()) return refused_.count(call) ? "refused" : "";
+	if (it == held_.end()) return refused_.count(call) ? "refused" : other_.count(call) ? "other_flavor" : "";
 	if (key_retired(call, key_b64(it->second.rec.body.key))) return "revoked";
+	if (auto o = other_.find(call); o != other_.end() && o->second.seq > it->second.rec.env.seq) return "other_flavor";
 	if (double(it->second.rec.env.exp) <= now_) return "expired";
 	return "valid";
 }
@@ -1109,6 +1116,23 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 		r.body = it->second.rec.body;
 		r.has_body = true;
 	}
+	// the network flavor (docs/md/compatibility.md): alpha builds of different flavors refuse each other's records
+	// (force update), with the reason shown on the Network tab (other_flavor) and as an event once per change (after a
+	// renewal took its body: a renewal of a body held here is of our flavor, and clears the mark). Not a
+	// revocation: a withdrawn key is honoured whatever the flavor. Not our own call (that is refused below anyway).
+	if (r.has_body && !r.body.revoked && call != me) {
+		const std::string why = signum::flavor::judge(r.body.flavor, call);
+		if (!why.empty()) {
+			Other &o = other_[call];
+			const bool again = o.flavor == r.body.flavor.flavor && o.why == why;
+			if (r.env.seq >= o.seq) { o.flavor = r.body.flavor.flavor; o.why = why; o.from = peer; o.seq = r.env.seq; o.t = now_; }
+			if (!again)
+				ev("refused", call, "the record of " + call + " from " + peer + " was refused: " + why,
+				   ",\"from\":" + q(peer) + ",\"flavor\":" + q(r.body.flavor.flavor) + ",\"reason\":\"flavor\"");
+			return;
+		}
+		if (auto o = other_.find(call); o != other_.end() && r.env.seq > o->second.seq) other_.erase(o);   // (it speaks ours again)
+	}
 	if (!r.verify(err)) { refuse(r, peer, "refused: " + err, false); return; }
 	if (double(r.env.iss) > now_ + kSkew) { refuse(r, peer, "refused: issued " + fmt_utc(double(r.env.iss)) + ", ahead of this station's clock", false); return; }
 	if (double(r.env.exp - r.env.iss) > kMaxLife) { refuse(r, peer, "refused: valid for more than 400 days", false); return; }
@@ -1244,6 +1268,7 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 	NodeBody b;
 	b.call = me;
 	b.net = net;
+	b.fl_json = signum::flavor::advert_json();   // (the network flavor: compatibility.md)
 	b.key = pub_;
 	if (share_position && pos.have) { b.has_pos = true; b.lat = pos.lat; b.lon = pos.lon; b.prec = pos.prec; b.grid = pos.grid; }
 	std::set<std::string> all;
@@ -1780,6 +1805,10 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	                ",\"from\":" + q(h.from) + nb + ",\"key\":" + q(key_fingerprint(b.key)) + ",\"key_b64\":" + q(key_b64(b.key)) +
 	                ",\"signed\":" + (r.is_signed ? "true" : "false") + ",\"verified\":" + (r.is_signed && signing::built() ? "true" : "false") +
 	                ",\"trust\":" + q(p == pins_.end() ? std::string() : call == me ? std::string("own") : p->second.how) + ",\"bytes\":" + std::to_string(r.encode(true).size());
+	// the flavor its record names (compatibility.md), and why a newer record of it was refused, if one was
+	auto o = other_.find(call);
+	j += ",\"flavor\":" + q(b.flavor.flavor) + ",\"flavor_said\":" + (b.flavor.said ? "true" : "false") +
+	     ",\"flavor_note\":" + q(o != other_.end() && o->second.seq > r.env.seq ? o->second.why : std::string());
 	if (b.has_pos) {
 		std::snprintf(nb, sizeof nb, ",\"pos\":{\"lat\":%.5f,\"lon\":%.5f,\"precision\":%s,\"grid\":%s}", b.lat, b.lon, q(b.prec).c_str(), q(b.grid).c_str());
 		j += nb;
@@ -1878,7 +1907,23 @@ std::string Nodes::list_json() const
 		f = false;
 	}
 	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"post_office\":" + po_json() + ",\"aliases\":" + aliases_json() + ",\"watch\":" + watch_json();
+	// the network flavor (compatibility.md): ours with every format's version, and the stations on another one
+	j += ",\"compat\":" + signum::flavor::status_json() + ",\"other_flavor\":" + other_flavor_json();
 	return j + "}";
+}
+
+std::string Nodes::other_flavor_json() const
+{
+	std::string j = "[";
+	bool f = true;
+	for (auto &kv : other_) {
+		char b[64];
+		std::snprintf(b, sizeof b, "%.0f", kv.second.t);
+		j += (f ? "" : ",") + std::string("{\"call\":") + q(kv.first) + ",\"flavor\":" + q(kv.second.flavor) + ",\"mine\":" + q(signum::flavor::mine()) +
+		     ",\"why\":" + q(kv.second.why) + ",\"from\":" + q(kv.second.from) + ",\"seq\":" + i64(kv.second.seq) + ",\"t\":" + b + "}";
+		f = false;
+	}
+	return j + "]";
 }
 
 }  // namespace hfsync

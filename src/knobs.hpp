@@ -617,6 +617,8 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_SYNC_NO_LAYOUT", Type::Flag, Cat::Tune, "layout offered", "file sync: do not offer the folder layout (its mandatory folders are synced as ordinary folders with every station)"},
 	{"SIGNUM_TEST_SPACEWX_FETCH_S", Type::Double, Cat::Test, "900", "test: --gw-spacewx fetches SWPC's files at most this often (s)"},
 	{"SIGNUM_TEST_SPACEWX_REPUBLISH_S", Type::Double, Cat::Test, "9000", "test: --gw-spacewx publishes a new bulletin at least this often (s)"},
+	{"SIGNUM_TEST_FLAVOR", Type::String, Cat::Test, "the build's network flavor (src/util/flavors.hpp kNetwork)", "test: pretend to speak another network flavor (alpha-2): node records, sync HELLO and the API carry it (docs/md/compatibility.md)"},
+	{"SIGNUM_TEST_FORMATS", Type::String, Cat::Test, "every format at this build's version", "test: pretend to write other format versions, NAME=N[,NAME=N] (bundle=3): advertised in the node record (docs/md/compatibility.md)"},
 	{"SIGNUM_TEST_CPUFREQ_ROOT", Type::String, Cat::Test, "/sys", "test: root of a fake cpufreq tree"},
 	{"SIGNUM_TEST_HW_DELAY_MS", Type::Double, Cat::Test, "none", "test: model a radio hardware delay of N ms on receive"},
 	{"SIGNUM_TEST_IC7300_ROOT", Type::String, Cat::Test, "/", "test: root of a fake /dev and /sys tree for IC-7300 discovery"},

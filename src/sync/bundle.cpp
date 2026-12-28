@@ -6,6 +6,7 @@
 #include "bundle.hpp"
 #include "sha256.hpp"
 #include "signing.hpp"
+#include "../util/flavors.hpp"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -590,7 +591,11 @@ bool bundle_decode(const std::string &bytes, Bundle &b, std::string &err)
 		if (unhex(b.h.id, 16).compare(0, 4, chk) != 0) { err = "the id does not match the header (or the payload is damaged)"; return false; }
 		return true;
 	}
-	if (fmt != BUNDLE_FORMAT_JSON) { err = "bundle format " + std::to_string(fmt) + " is not known here (this station reads formats 1 and 2)"; return false; }
+	if (fmt != BUNDLE_FORMAT_JSON) {   // (the reason names the side to update: docs/md/compatibility.md)
+		err = signum::flavor::check(signum::flavor::Fmt::Bundle, fmt);
+		if (err.empty()) err = "bundle format " + std::to_string(fmt) + " is not known here (this station reads formats 1 and 2)";
+		return false;
+	}
 	if (bytes.size() < 9) { err = "not a bundle"; return false; }
 	const uint32_t n = (uint32_t((unsigned char)bytes[5]) << 24) | (uint32_t((unsigned char)bytes[6]) << 16) | (uint32_t((unsigned char)bytes[7]) << 8) | uint32_t((unsigned char)bytes[8]);
 	if (n > 65536 || size_t(n) > bytes.size() - 9) { err = "a bad header length"; return false; }

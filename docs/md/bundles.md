@@ -410,6 +410,10 @@ Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst
   station waits there until it expires (the source is told). The ignore rules the bundle layer adds (`to/*`,
   `*.signum-status`) travel in the sync greeting, which hf-sync honours.
 - **Transport-neutral:** the layer works on the folders only, before and after any sync, whatever link carried it.
+- **Versions:** a bundle reads formats 1 (JSON header) and 2 (compact) and passes each on in the format it came
+  in; a newer format is refused with a reason that names the side to update, and unknown header keys and tags
+  are kept and passed on. Every format's version, and the network flavor that stations of different releases
+  compare: [Compatibility](compatibility.md).
 - Not yet: group copies made anywhere but the source, `replicate` and `flood`, daily airtime budgets per class, starting a link
   for class 0 traffic, re-splitting a chunk for a slower link further on.
 - Handlers built: `form`, `fill`, `formreq` ([forms](forms.md)); `mail` and `wx` ([gateways](gateways.md)). A `wx`

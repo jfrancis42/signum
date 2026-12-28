@@ -40,6 +40,7 @@
 
 #include "ed25519.hpp"
 #include "../transport/reach.hpp"
+#include "../util/flavors.hpp"
 #include "../util/json_mini.hpp"
 
 #include <cstdint>
@@ -57,6 +58,7 @@ constexpr int NODE_V = 1;                      // the envelope's and the body's 
 constexpr int NODE_FULL = 1, NODE_RENEWAL = 2;
 constexpr int NODE_UNSIGNED = 0x80;            // the kind's bit 7: no signature follows (signing.hpp)
 constexpr size_t NODE_MAX_BYTES = 16384;       // a record larger than this is refused
+// (every format's version is also in src/util/flavors.hpp: src/sync/flavors_check.cpp fails the build if they differ)
 
 std::string b64_encode(const uint8_t *p, size_t n);
 bool b64_decode(const std::string &s, std::string &out);
@@ -184,6 +186,11 @@ struct NodeBody {
 	bool has_pof = false;
 	PoOffer pof;
 	std::vector<NodeWatch> watch;              // the watch plan ("w"): transports and frequencies by UTC time of day
+	// The network flavor and format versions it speaks ("fl", docs/md/compatibility.md): {"n":"alpha-1"} and, only
+	// for a format not at its flavor's version, "f":{"bundle":3}. Absent (a build before it was carried): the
+	// baseline flavor. A record of another flavor is refused (alpha: force update) and listed (other_flavor_json).
+	signum::flavor::Peer flavor;
+	std::string fl_json;                       // json(): the "fl" value to write ("" = none; own records: advert_json())
 
 	std::string json() const;
 	bool from_json(const std::string &bytes, std::string &err);
@@ -261,6 +268,7 @@ struct CallView {
 // signature (64 bytes) over "signum-alias-v1\n" + the envelope; kind bit 7 set (0x81, 0x82): UNSIGNED, no signature
 // (a build without signing, signing.hpp), taken as nodes records are.
 inline const char *ALIAS_MAGIC = "SGNA";
+constexpr int ALIAS_FORMAT = 1;                // the byte after the magic; a station refuses any other
 constexpr size_t ALIAS_MAX_BYTES = 8192;
 constexpr size_t ALIAS_MAX_MEMBERS = 100;
 constexpr int ALIAS_MAX_DEPTH = 6;             // aliases inside aliases, at most this deep
@@ -361,6 +369,7 @@ public:
 	std::string state(const std::string &call) const;   // valid, expired, revoked, refused, "" (unknown)
 
 	std::string list_json() const;
+	std::string other_flavor_json() const;     // stations whose records were refused for their flavor (compatibility.md)
 	std::string config_json() const;
 	// A person accepts the key a refused record carries (a key change without the old key's signature). "" = done.
 	std::string trust(const std::string &call);
@@ -457,6 +466,8 @@ private:
 	std::map<std::string, Held> revs_;         // call -> a revocation (flooded beside the record, until it expires)
 	std::map<std::string, Pin> pins_;
 	std::map<std::string, Refused> refused_;   // call -> the last refused record (refused/<call>.rec)
+	struct Other { std::string flavor, why, from; int64_t seq = 0; double t = 0; };
+	std::map<std::string, Other> other_;       // call -> its newest record refused for its flavor (not routed to)
 	std::map<std::string, std::string> seen_files_;   // path -> content hash already taken in (this run)
 	struct AHeld {
 		AliasRecord rec;

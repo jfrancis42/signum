@@ -497,6 +497,10 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
 - **The network map and routing:** each station publishes a [node
   record](docs/md/nodes.md) (key, position, labels, links); the
   [router](docs/md/routing.md) picks the next hop over every link it knows.
+- **Mixed releases:** every format on the air and in sync is versioned in one
+  registry, and stations compare a network flavor (`alpha-1`). During the
+  alpha, stations of different flavors refuse each other and say which one
+  to update ([compatibility](docs/md/compatibility.md)).
 - **Forms:** sent once; only the short answers travel back to HQ and show on
   the map. Winlink's Standard Forms can be downloaded and adapted ([forms](docs/md/forms.md)).
 - **Transports** ([transports](docs/md/transports.md)): Signum's own HF

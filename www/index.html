@@ -777,7 +777,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <button class="tab" data-p="sync">Sync<span class="tbadge" id="syncbadge" title="files held back or waiting for a faster link (the Sync tab says why)"></span></button>
     <button class="tab" data-p="sched">Schedule</button>
     <button class="tab" data-p="sound">Soundings</button>
-    <button class="tab" data-p="net">Network<span class="tbadge" id="netbadge" title="a changed key or a refused alias waits for you on the Network tab"></span></button>
+    <button class="tab" data-p="net">Network<span class="tbadge" id="netbadge" title="a changed key, a refused alias or a station on another network flavor waits for you on the Network tab"></span></button>
     <button class="tab" data-p="forms">Forms<span class="tbadge" id="formbadge" title="forms due for a report (a repeating form), or reports waiting for their form"></span></button>
   </div>
 
@@ -3588,7 +3588,9 @@ function nodesRender() {
   const ref = d.refused || [], opr = d.op_refused || [], aref = (d.aliases || {}).refused || [];
   const warn = ref.map(r => `${esc(r.call)}: ${esc(r.why)} (key ${esc(r.key)}, ${ndDate(r.t)}) <button class="btn sm danger" data-ndtrust="${esc(r.call)}">Accept this key</button>`)
     .concat(opr.map(r => `${esc(r.node)} says it is a node of ${esc(r.call)} under another call key (${esc(r.key)}) <button class="btn sm danger" data-ndtrust="=${esc(r.call)}">Accept this call key</button>`))
-    .concat(aref.map(r => `@${esc(r.name)}: ${esc(r.why)} (${ndDate(r.t)}) <button class="btn sm danger" data-altrust="${esc(r.name)}">Accept ${esc(r.owner)}'s @${esc(r.name)}</button>`));
+    .concat(aref.map(r => `@${esc(r.name)}: ${esc(r.why)} (${ndDate(r.t)}) <button class="btn sm danger" data-altrust="${esc(r.name)}">Accept ${esc(r.owner)}'s @${esc(r.name)}</button>`))
+    // another network flavor (compatibility.md): its records are refused until one side updates; nothing to accept
+    .concat((d.other_flavor || []).map(r => `${esc(r.why)} (its record by ${esc(r.from)}, ${ndDate(r.t)}; not routed to)`));
   $("#ndwarn").style.display = warn.length ? "" : "none";
   $("#ndwarn").innerHTML = warn.join("<br>");
   $("#netbadge").textContent = warn.length ? String(warn.length) : "";
@@ -3652,7 +3654,8 @@ function ntDetail() {
       ["Services", esc((n.services || []).join(", ")) || "—"], ["Storage", n.store >= 0 ? "about 10^" + n.store + " MB free" : "—"],
       ["Internet", n.reach && (n.reach.direct.length || n.reach.relay || n.reach.via.length) ? esc([...n.reach.direct, n.reach.relay ? "relay " + n.reach.relay : "", ...(n.reach.via || []).map(x => "via " + x)].filter(x => x).join(", ")) : "—"],
       ["Issued", ndDate(n.issued) + " (sequence " + n.seq + ")"], ["Valid until", ndDate(n.expires)], ["From", esc(n.from || "—")],
-      ["Key", `${esc(n.trust)} <code>${esc(n.key)}</code>`], ["Size", n.bytes + " bytes"]]) +
+      ["Key", `${esc(n.trust)} <code>${esc(n.key)}</code>`], ["Size", n.bytes + " bytes"],
+      ["Flavor", esc(n.flavor || "?") + (n.flavor_said ? "" : " (not said: an older build)") + (n.flavor_note ? ` <span class="bad-t">⚠ ${esc(n.flavor_note)}</span>` : "")]]) +
       `<div class="schh">Watch (UTC)</div>` + (ntWatchRows(n) || `<div class="ntmem">nothing said</div>`) +
       `<div class="schh">Links</div>` + ((n.links || []).map(l => `<div class="ntmem">${esc(l.peer)} · ${esc(l.transport)}${l.channel ? " " + esc(l.channel) + " kHz" : ""}${l.bps ? " · " + Math.round(l.bps) + " B/s" : ""}${l.q >= 0 ? " · " + Math.round(l.q * 100) + "% reliable" : ""}${l.last ? " · last " + ndDate(l.last).slice(0, 10) : ""}</div>`).join("") || `<div class="ntmem">none</div>`) +
       ntRaw(n.raw_env, n.raw_body);

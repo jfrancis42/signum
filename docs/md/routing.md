@@ -12,7 +12,8 @@ internet be what holds the mesh together.
 ## What the router knows
 
 **The map.** Every valid, unexpired [node record](nodes.md) it holds (pinned or first-use trusted; never an
-expired, revoked or refused one) lists that station's links: the neighbour, the transport, the measured speed,
+expired, revoked or refused one, and never a station whose newer record was refused for its network flavor:
+[Compatibility](compatibility.md)) lists that station's links: the neighbour, the transport, the measured speed,
 the UTC hours contacts happened in, the day of the last contact and how reliable the link has been. To that the
 router adds this station's own links, measured here:
 

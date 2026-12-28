@@ -46,6 +46,7 @@
 #endif
 #include "../start_config.hpp"
 #include "../sync/signing.hpp"
+#include "../util/flavors.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #ifndef SIGNUM_NO_MODEM
@@ -870,7 +871,9 @@ private:
 		const bool cr = core->crypto_built();
 		// "build": what this build has (docs/md/signing.md, docs/md/install.md "Two packages"): signing on the air, the
 		// network (false: the modem-only package), software updates (false: turned off in every build)
+		// "flavor": the network flavor this station speaks, "compat": every format's version (docs/md/compatibility.md)
 		send("{\"type\":\"hello\",\"proto\":1,\"server\":" + jsonm::quote(core->version()) + ",\"mycall\":" + jsonm::quote(core->mycall()) +
+		     ",\"flavor\":" + jsonm::quote(signum::flavor::mine()) + ",\"compat\":" + signum::flavor::status_json() +
 		     ",\"build\":{\"tier\":" + jsonm::quote(hfsync::signing::tier()) + ",\"signing\":" + (hfsync::signing::built() ? "true" : "false") +
 		     ",\"unsigned\":" + jsonm::quote(hfsync::signing::refuse_unsigned() ? "refuse" : "accept") + ",\"network\":" + (network_built() ? "true" : "false") +
 		     ",\"modem\":" + (modem_built() ? "true" : "false") + ",\"profile\":" + jsonm::quote(profile_name()) +

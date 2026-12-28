@@ -3641,6 +3641,12 @@ function sndDraw() {
 }
 // ---------------------------------------------------------------- Beacons (docs/md/beacons.md)
 let bcn = {stations: [], senders: [], map_hours: 3, expire_days: 30, on: false, interval_min: 30};
+// The station's clock, not this browser's: every entry carries last and age_s (the station's now - last), so the offset
+// between the two clocks is known at each arrival. A browser whose clock is hours off still shows the right ages.
+let bcnSkew = 0;
+const bcnClock = st => { for (const s of st || []) if (s.last && s.age_s != null) { bcnSkew = s.last + s.age_s - Date.now() / 1000; return; } };
+const bcnNow = () => Date.now() / 1000 + bcnSkew;
+const bcnAgo = t => { if (!t) return "never"; const s = Math.max(0, bcnNow() - t); return s < 90 ? Math.round(s) + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 172800 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
 const bcnReq = () => send({type: "beacon_state"});
 for (const el of document.querySelectorAll(".bcniv")) { for (let m = 15; m <= 60; m += 5) el.insertAdjacentHTML("beforeend", `<option value="${m}">${m}</option>`); }
 function bcnSet(o, start) {   // at once (beacon_set) and for the next start (the settings file)
@@ -3655,13 +3661,13 @@ function bcnMsg(m) {
   if (m.event === "reply") { if (m.beacon) bcnApply(m.beacon); $("#bcnmsg").textContent = m.ok === false ? m.text : ""; return; }
   if (m.event === "state") { bcnApply(m.data); return; }
   if (m.event === "heard" && m.data) {
-    bcn.stations = (bcn.stations || []).filter(s => s.call !== m.data.call); bcn.stations.unshift(m.data);
+    bcn.stations = (bcn.stations || []).filter(s => s.call !== m.data.call); bcn.stations.unshift(m.data); bcnClock([m.data]);
     bcnRender(); if ($("#p-sound").classList.contains("on")) sndDraw();
     return;
   }
   if (m.event === "sent") bcnReq();
 }
-function bcnApply(d) { bcn = d || bcn; bcnRender(); if ($("#p-sound").classList.contains("on")) sndDraw(); }
+function bcnApply(d) { bcn = d || bcn; bcnClock(bcn.stations); bcnRender(); if ($("#p-sound").classList.contains("on")) sndDraw(); }
 const bcnBase = c => (c || "").split("-")[0];
 function bcnNode(call) {   // the map entry (node record) of a station heard: the same call, else one of its bare call
   const ns = (sndNodes.nodes || []).filter(n => n.pos);
@@ -3684,7 +3690,7 @@ function bcnRender() {
     : sd.map(x => `${x.modem}: ${x.sent} sent` + (d.on && x.next_in_s != null ? `, next in ${x.next_in_s < 90 ? x.next_in_s + " s" : Math.round(x.next_in_s / 60) + " min"}` : "") + (x.waiting ? ` (waits: ${x.waiting})` : "")).join(" · ") +
       (d.test_interval ? ` · TEST interval ${d.interval_s} s` : "") + (d.payload ? ` · ${d.payload}` : "");
   const st = d.stations || [];
-  $("#bcntab tbody").innerHTML = st.length ? st.map(s => `<tr><td class="nw"><b>${esc(s.call)}</b></td><td class="nw">${esc(sndAgo(s.last))}</td><td>${s.count}</td>` +
+  $("#bcntab tbody").innerHTML = st.length ? st.map(s => `<tr><td class="nw"><b>${esc(s.call)}</b></td><td class="nw">${esc(bcnAgo(s.last))}</td><td>${s.count}</td>` +
     `<td class="nw" title="${esc(ntKindWords(s.flags))}">${s.signum ? esc(ntKindTag(s.flags)) || "—" : '<span class="ntmem">not Signum</span>'}</td><td>${esc(bcnMeta(s))}</td>` +
     `<td class="nw" title="${esc(s.via)}">${esc(s.medium)}</td><td>${s.khz != null ? esc(String(s.khz)) : "—"}</td><td>${s.snr != null ? esc(String(s.snr)) : "—"}</td>` +
     `<td class="nw">${esc(new Date(s.first * 1000).toISOString().slice(0, 16).replace("T", " "))}</td><td><button class="btn sm" data-bforget="${esc(s.call)}" title="remove from the list">Forget</button></td></tr>`).join("")
@@ -3694,7 +3700,7 @@ function bcnRender() {
 }
 function bcnChart() {   // one row per station heard in the last 24 h, a mark at each time heard
   const cv = D("bcnchart"); if (!cv || !$("#p-bcn").classList.contains("on")) return;
-  const now = Date.now() / 1000, t0 = now - 86400, dpr = window.devicePixelRatio || 1;
+  const now = bcnNow(), t0 = now - 86400, dpr = window.devicePixelRatio || 1;
   const rows = (bcn.stations || []).filter(s => (s.times || []).some(t => t >= t0)).slice(0, 60);
   const rh = 18, top = 6, bot = 20, lw = 120, H = top + Math.max(1, rows.length) * rh + bot;
   cv.style.height = H + "px";
@@ -3720,14 +3726,14 @@ function bcnChart() {   // one row per station heard in the last 24 h, a mark at
 }
 window.addEventListener("resize", () => bcnChart());
 function bcnDraw(cv, g, dpr, label) {   // on the Soundings map: heard within map_hours, a position in its map entry
-  const now = Date.now() / 1000, keep = (bcn.map_hours || 3) * 3600;
+  const now = bcnNow(), keep = (bcn.map_hours || 3) * 3600;
   for (const s of bcn.stations || []) {
     if (now - s.last > keep) continue;
     const n = bcnNode(s.call); if (!n) continue;
     const [x, y] = mapXY(cv, n.pos.lon, n.pos.lat), c = "#ff9f43";
     g.fillStyle = c; g.beginPath(); g.moveTo(x, y - 7 * dpr); g.lineTo(x + 6 * dpr, y + 4 * dpr); g.lineTo(x - 6 * dpr, y + 4 * dpr); g.closePath(); g.fill();
     const k = ntKindTag(s.signum ? s.flags : n.kind);
-    label(x, y, s.call + (k ? " " + k : ""), "beacon " + sndAgo(s.last), c);
+    label(x, y, s.call + (k ? " " + k : ""), "beacon " + bcnAgo(s.last), c);
   }
 }
 function sndFit() {   // the closest of the four levels that shows every station (and this one)

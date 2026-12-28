@@ -2082,7 +2082,10 @@ function peerPanel(p) {
 // the panel is rebuilt only when the shown modem's key changes; otherwise only lamps and windows change. Which modem:
 // the one carrying the link; with no link, the one picked here (kept in this browser), by default Signum's own modem
 // where the build has one, else the first radio modem configured.
-const XP = {lay: {}, st: {}, order: [], active: "", built: "", choice: "", asked: 0, pick: (() => { try { return localStorage.getItem("signum.panel.modem") || ""; } catch (e) { return ""; } })()};
+// pick: the modem chosen on the selector, kept per set of modems this Signum has (a pick made with another set, e.g. on
+// another loopback on the same port, does not carry over); front: the panel the station starts with when none is picked
+// (--front-panel own|external|auto, from hello)
+const XP = {lay: {}, st: {}, order: [], active: "", built: "", choice: "", asked: 0, pick: "", pickKey: "", front: "auto"};
 const xpWanted = () => build.network && !modemOnly;
 function xpReq() { if (xpWanted() && Date.now() - XP.asked > 2000) { XP.asked = Date.now(); quiet({type: "modem_panel"}); } }
 function xpMsg(m) {
@@ -2103,19 +2106,22 @@ function xpChoose() {
   if (XP.active && XP.lay[XP.active]) return XP.active;
   if (XP.pick === "own" && build.modem) return "own";
   if (XP.pick && XP.lay[XP.pick]) return XP.pick;
+  if (XP.front === "external" && XP.order.length) return xpRadio()[0] || XP.order[0];
   if (build.modem) return "own";
   return xpRadio()[0] || "none";
 }
 function xpSelector() {
   const sel = D("psel"), opts = (build.modem ? [["own", "Signum modem"]] : []).concat(XP.order.map(id => { const L = XP.lay[id].L, t = L.title.length > 34 ? L.title.slice(0, 33) + "…" : L.title; return [id, t + (L.where ? " · " + L.where : "")]; }));
   const sig = JSON.stringify(opts);
+  const key = "signum.panel.modem:" + opts.map(o => o[0]).join(",");
+  if (XP.pickKey !== key) { XP.pickKey = key; try { XP.pick = localStorage.getItem(key) || ""; } catch (e) { XP.pick = ""; } }
   if (sel.dataset.sig !== sig) {
     sel.dataset.sig = sig;
     sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
   }
   sel.style.display = opts.length > 1 && xpWanted() ? "" : "none";
 }
-D("psel").onchange = () => { XP.pick = D("psel").value; try { localStorage.setItem("signum.panel.modem", XP.pick); } catch (e) {} xpShow(); };
+D("psel").onchange = () => { XP.pick = D("psel").value; try { localStorage.setItem(XP.pickKey, XP.pick); } catch (e) {} xpShow(); };
 const xsafe = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
 function xpBuild(id) {
   const L = id === "none" ? {title: "No modem", where: "", note: "", groups: [], readouts: []} : XP.lay[id].L;
@@ -2222,6 +2228,7 @@ function connect() {
       crBuiltSet(m.crypto === true);              // false (a build without encryption): no encryption control anywhere
       modemOnlyApply(m.modem_only === true);
       buildApply(m.build);
+      XP.front = m.front_panel || "auto";
       quiet({type: "subscribe", streams: ["panel", "rx", "link", "event", "config", "monitor", "log", "chat", "sync", "sched", "transport"].concat(crBuilt ? ["crypto"] : [], xpWanted() ? ["modem_panel"] : [])});
       XP.asked = 0; xpReq(); xpSelector(); xpShow();
       quiet({type: "log_get"}); send({type: "about"});

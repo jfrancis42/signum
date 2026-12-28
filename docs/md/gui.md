@@ -237,8 +237,10 @@ change. Every lamp and window has a tooltip: what it means, where the informatio
 
 **Which modem it shows:** the one carrying the current link, so `signum-all` switches to the external modem's panel
 during a link over it and back to its own panel afterwards. With no link, the one picked in the small selector at the
-top right of the panel (kept in the browser); by default Signum's own modem where the build has one, else the first
-radio modem configured. The comms build (`signum-comms`) has no modem of its own: it always shows this panel, and with
+top right of the panel (kept in the browser, separately for each set of modems, so a pick made on one loopback does
+not follow you to another on the same port); with nothing picked, the one `--front-panel` names (`external`: the
+first external modem, which every `signum-loopback-MODE` command sets; `own`), else by default Signum's own modem
+where the build has one, else the first radio modem configured. The comms build (`signum-comms`) has no modem of its own: it always shows this panel, and with
 no external modem set up the panel is dark and its display says `NO MODEM SET UP`, with a note on how to set one up
 ([Transports](transports.md)). The modem build is unchanged.
 

@@ -104,6 +104,7 @@ struct Options {
 	// modem-only (docs/md/modem-only.md): Signum is only a modem. No soundings, scheduler, chat or sync listening,
 	// network, gateways or updates; the API refuses their requests and the GUI shows only the modem's tabs.
 	bool modem_only = false;           // --modem-only [on|off] (settings file: modem-only = on)
+	std::string front_panel = "auto";  // --front-panel own|external|auto: the GUI's panel when none is picked (docs/md/gui.md)
 } opt;
 #ifndef SIGNUM_NO_NETWORK
 transport::Station g_transports;   // the transports under sync (its options are read before the front end starts)
@@ -856,7 +857,7 @@ private:
 		     ",\"unsigned\":" + jsonm::quote(hfsync::signing::refuse_unsigned() ? "refuse" : "accept") + ",\"network\":" + (network_built() ? "true" : "false") +
 		     ",\"modem\":" + (modem_built() ? "true" : "false") + ",\"profile\":" + jsonm::quote(profile_name()) +
 		     ",\"updates\":" + (updates_built() ? "true" : "false") + "}" +
-		     ",\"modem_only\":" + std::string(opt.modem_only ? "true" : "false") + ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
+		     ",\"modem_only\":" + std::string(opt.modem_only ? "true" : "false") + ",\"front_panel\":" + jsonm::quote(opt.front_panel) + ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
 		     "\"requests\":[\"command\",\"connect\",\"disconnect\",\"abort\",\"send\",\"changeover\",\"link_status\",\"subscribe\",\"get\",\"ping\",\"auth\",\"config_get\",\"config_set\","
 		     "\"startup_get\",\"startup_set\",\"term_open\",\"term\",\"term_close\",\"waterfall\",\"rxaudio\",\"links\",\"log_get\",\"about\",\"ic7300_detect\",\"ic7300_backup\",\"ic7300_setup\",\"ic7300_restore\",\"ic7300_backups\",\"ic7300_power\"" + (cr ? ",\"crypto\"" : "") + "],\"shell\":\"/shell\",\"power\":false,\"crypto\":" + (cr ? "true" : "false") + "}");
 		if (!panel_last.empty() || !core->panel_json().empty())
@@ -1550,6 +1551,14 @@ bool frontend_arg(int &i, int argc, char **argv)
 		setenv("SIGNUM_STATE_DIR", d.c_str(), 1);
 		return true;
 	}
+	if (a == "--front-panel") {
+		arg_value(i, argc, argv, opt.front_panel);
+		if (opt.front_panel != "own" && opt.front_panel != "external" && opt.front_panel != "auto") {
+			std::fprintf(stderr, "--front-panel: own, external or auto, not %s\n", opt.front_panel.c_str());
+			std::exit(2);
+		}
+		return true;
+	}
 	if (a == "--modem-only") {
 		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.modem_only = !std::strcmp(argv[++i], "on");
 		else opt.modem_only = true;
@@ -1698,6 +1707,8 @@ void frontend_usage(FILE *f)
 	             "  --state-dir DIR         this station's state folder: chat, sync, schedules, chart, positions, station log, node key\n"
 	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
 	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n"
+	             "  --front-panel own|external|auto   the GUI's front panel when none is picked in the browser: Signum's own\n"
+	             "                          modem, the external modem, or auto (own if this build has a modem; default)\n"
 	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"
 	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"
 	             "  --rules us|none         the scheduler's U.S. amateur rule checks (default us; docs/md/schedule.md)\n"

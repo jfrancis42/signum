@@ -16,6 +16,10 @@ Added:
 
 Changed:
 - `signum-loopback` is now `signum-loopback-default` (behaviour unchanged); `signum-loopback` stays as another name for it.
+- `--front-panel own|external|auto` (new): which front panel the GUI opens on when none is picked. The
+  `signum-loopback-MODE` commands set `external`, so their GUIs open on that modem's panel (owner: `-1200-direwolf` showed
+  Signum's own panel). The panel picked on the selector is now kept per set of modems, so a pick made on one loopback no
+  longer follows the browser to another on the same port.
 
 ## 3.0.0-pre4 (pre-release, 2026-12-27)
 

@@ -455,6 +455,8 @@ start() {
 		hasopt '--vara PORT' && own2+=(--vara 0)
 		hasopt '--ardop PORT' && own2+=(--ardop 0)
 		hasopt '--pty' && own2+=(--pty none)
+		# the GUI opens on this modem's panel, not Signum's own (a pick on the panel's selector still wins)
+		hasopt '--front-panel' && own2+=(--front-panel external)
 		# shellcheck disable=SC2086
 		nohup setsid "$bin" --config "$sd/signum.conf" "${keys[@]}" "${chat[@]}" "${syncd[@]}" "${stated[@]}" \
 			--call "$call" "${own[@]}" --ws "127.0.0.1:$ws" "${own2[@]}" --address-book "$sd/address-book" --sync-listen on \

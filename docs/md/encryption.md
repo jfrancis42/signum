@@ -473,7 +473,7 @@ store it like a password. Import it on the new computer with `CRYPTO IMPORT FILE
 ## Files
 
 `~/.config/signum/keys/` (`$XDG_CONFIG_HOME/signum/keys`, or `--key-dir DIR`), mode 0700. **Two Signums on one
-computer each need their own key directory** (`--key-dir`; `signum-loopback` does this): sharing one would give
+computer each need their own key directory** (`--key-dir`; `signum-loopback-default` does this): sharing one would give
 both the same station key and they would overwrite each other's list of known stations.
 
 **One key store for everything.** The key directory is shared by the modem, the Python SDK and the programs

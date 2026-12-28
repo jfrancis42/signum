@@ -123,7 +123,7 @@ report** (it goes to the form's `dest`, HQ). A station with a script of its own 
 
 ## Trying it without radios
 
-`signum-loopback` runs two stations on one computer ([Two Signums on one
+`signum-loopback-default` runs two stations on one computer ([Two Signums on one
 machine](running.md#two-signums-on-one-machine)). Give station B a group label (`node_labels_set` with
 `"groups":["ALL-TEST"]`), sync once so A learns it, then at A:
 

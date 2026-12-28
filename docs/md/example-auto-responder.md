@@ -117,7 +117,7 @@ line: every byte goes over the air.
 
 ## Trying it without radios
 
-`signum-loopback` runs two stations on one computer ([Two Signums on one
+`signum-loopback-default` runs two stations on one computer ([Two Signums on one
 machine](running.md#two-signums-on-one-machine)). Start the responder against station A
 (`--url ws://127.0.0.1:8771/`), and in B's Messages tab write to TESTA: `PING`, `wx`, `hello`. After a sync
 (Sync tab, or the API's `sync_call`) A's log shows what it answered and why not; after the next sync the answers

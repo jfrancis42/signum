@@ -25,7 +25,7 @@
 # Station B: telnet 127.0.0.1:3322, pty /tmp/ttysimplexB, GUI http://127.0.0.1:8792/
 # In A's terminal (telnet/pty): C TESTB, then type. For GQTor, enable it on BOTH (GQTor 1) before you call.
 #
-# Contrast: signum-loopback (snd-aloop) is a CLEAN FULL-DUPLEX cross-connect with no keying model;
+# Contrast: signum-loopback-default (snd-aloop) is a CLEAN FULL-DUPLEX cross-connect with no keying model;
 # tools/hfsim-bridge is the older always-on two-channel full-duplex path. Only this one is simplex.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later

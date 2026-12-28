@@ -134,7 +134,7 @@ WantedBy=default.target
 
 ## Trying it without radios
 
-`signum-loopback` runs two stations on one computer ([Two Signums on one
+`signum-loopback-default` runs two stations on one computer ([Two Signums on one
 machine](running.md#two-signums-on-one-machine)). Point the script at station B with a fake fix:
 
 ```

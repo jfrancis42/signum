@@ -110,7 +110,7 @@ works without it, but on a radio links are less reliable.
   priority" under **Here**.
 - `chrt -p $(pidof signum)` shows `SCHED_FIFO` and priority 80.
 
-Not needed on the loopback (`signum-loopback`), where there is no radio's
+Not needed on the loopback (`signum-loopback-default`), where there is no radio's
 turnaround to meet.
 
 **Measured (2026-12-16, two stations on the ALSA loopback sharing three

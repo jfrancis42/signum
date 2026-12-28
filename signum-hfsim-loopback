@@ -1,6 +1,6 @@
 #!/bin/bash
 # signum-hfsim-loopback: two Signum stations joined through a SIMULATED HF CHANNEL (atmos),
-# instead of the clean snd-aloop verbatim path of signum-loopback. For simulated on-air testing without a
+# instead of the clean snd-aloop verbatim path of signum-loopback-default. For simulated on-air testing without a
 # radio (fading, noise, QRM); the real radio replaces the simulator tomorrow. Audio runs over the FIFO
 # lockstep link and passes through tools/hfsim-bridge (two non-reciprocal channel instances).
 #

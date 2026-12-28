@@ -127,5 +127,5 @@ bulletin.py --to @ALL-CLUB --swpc wwv --via api --api 127.0.0.1:8800 --name swpc
 ```
 
 Both appear at TRN2 and TRN3 within a minute (`inbox/files/TRN1/bulletin-club.txt`,
-`inbox/messages/TRN1/`), TRN3's through TRN2. Over a real modem link the same works on `signum-loopback`
+`inbox/messages/TRN1/`), TRN3's through TRN2. Over a real modem link the same works on `signum-loopback-default`
 ([Running](running.md#two-signums-on-one-machine)): the bulletin goes with the next sync between the two.

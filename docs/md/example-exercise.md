@@ -86,7 +86,7 @@ exercise.py spring-storm.json --station EOC1=~/.local/state/signum/sync@127.0.0.
 ```
 
 The calls in the scenario must be the stations' calls (edit the file: in the sample they are placeholders), and
-the script must reach each station's files and API, so this suits stations on one computer (`signum-loopback`,
+the script must reach each station's files and API, so this suits stations on one computer (`signum-loopback-default`,
 [Running](running.md#two-signums-on-one-machine)) or a lab network. A real exercise on the air also needs the
 stations' [schedules](example-schedules.md). Everything stays marked EXERCISE.
 

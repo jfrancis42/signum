@@ -1078,7 +1078,7 @@ int main(int argc, char **argv)
 		}
 		std::atexit(unkey_exit);
 		// a station that can key dies with its parent (no orphan holding a radio); with
-		// --ptt none nothing can key, so it may outlive its launcher (signum-loopback)
+		// --ptt none nothing can key, so it may outlive its launcher (signum-loopback-default)
 		if (ptt_spec.kind != radio::PttKind::NONE) {
 			prctl(PR_SET_PDEATHSIG, SIGTERM);
 			if (getppid() != g_ppid0) raise(SIGTERM);      // it exited already, before the request

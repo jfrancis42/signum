@@ -16,7 +16,7 @@
 //
 // This is the tool to use instead of radios for anything that depends on turn-taking: ARQ cadence, the
 // GQTor connect-time upgrade, break-in, busy detection. For a clean cross-connect with no keying model,
-// signum-loopback (snd-aloop) is simpler; for the old always-on two-channel full-duplex path, hfsim-bridge.
+// signum-loopback-default (snd-aloop) is simpler; for the old always-on two-channel full-duplex path, hfsim-bridge.
 //
 // ATMOSPHERE (optional). Built plain, the channel is clean apart from an optional white-noise floor set by
 // --snr (S/N in a 3 kHz band, decode_equiv convention). Built with -DSIGNUM_HFSIM against atmos

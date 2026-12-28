@@ -31,7 +31,7 @@ nohup setsid bash -c 'signum --call N0CALL --alsa plughw:CARD=CODEC --ptt rts:/d
 ```
 
 (stopping that shell stops Signum), or run it as a systemd service (below).
-`signum-loopback` stations (`--ptt none`) are not affected.
+`signum-loopback-default` stations (`--ptt none`) are not affected.
 
 ## As a systemd service
 
@@ -216,7 +216,7 @@ puts the CPU clock back.
 
 ## Two Signums on one machine
 
-One account can run two Signums at once (two radios, or a test pair like `signum-loopback`). Each needs:
+One account can run two Signums at once (two radios, or a test pair like `signum-loopback-default`). Each needs:
 
 - its own **settings file** (`--config`), **ports** (`--ws`, `--telnet`, `--vara`, `--ardop`, `--pty`) and **sound card**;
 - its own **encryption keys** (`--key-dir`), if the build has encryption;
@@ -226,7 +226,7 @@ One account can run two Signums at once (two radios, or a test pair like `signum
 Signum takes its state folder for itself while it runs. A second Signum that finds it taken starts anyway, but
 logs `[state] WARNING: another Signum (pid N) is using the state folder ...`, keeps its scheduler off (it would
 otherwise run the other station's schedule) and writes no scheduler state; its chat, sync and station log still
-share the folder until it is given its own. `signum-loopback` gives each of its stations `STATE/loopback/A/state`
+share the folder until it is given its own. `signum-loopback-default` gives each of its stations `STATE/loopback/A/state`
 and `.../B/state`.
 
 ```
@@ -243,9 +243,9 @@ signum --config ~/.config/signum/radio2.conf --key-dir ~/.config/signum/radio2-k
 | `~/.config/signum/calibration.conf` | your timing calibration, if any (`--cal`) |
 | `~/.config/signum/autocal-DEV.conf` | what self-calibration measured, one per sound card (`--autocal-state`) |
 | `~/.local/state/signum/tnc.log` | the log while `signum-start` runs the TUI |
-| `~/.local/state/signum/loopback-A.log`, `-B.log` | `signum-loopback`'s logs |
+| `~/.local/state/signum/loopback-A.log`, `-B.log` | `signum-loopback-default`'s logs |
 | `~/.local/state/signum/` | the state folder (`--state-dir`): `chat/`, `sync/`, `schedule/`, `lqa/`, `positions.json`, `stationlog.jsonl`, `keys/node.key`, and `.lock`, held by the Signum using it |
-| `~/.local/state/signum/loopback/A/`, `.../B/` | each `signum-loopback` station's own settings file (`signum.conf`), encryption keys (`keys/`), chat, sync and state folder (`state/`) |
+| `~/.local/state/signum/loopback/A/`, `.../B/` | each `signum-loopback-default` station's own settings file (`signum.conf`), encryption keys (`keys/`), chat, sync and state folder (`state/`) |
 
 `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` replace `~/.config` and
 `~/.local/state` when set. Station settings changed with commands are not

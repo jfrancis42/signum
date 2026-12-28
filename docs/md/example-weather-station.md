@@ -110,7 +110,7 @@ busy only with new readings.
 
 ## Trying it without radios
 
-`signum-loopback` runs two stations on one computer joined by a simulated audio link
+`signum-loopback-default` runs two stations on one computer joined by a simulated audio link
 ([Running: two Signums on one machine](running.md#two-signums-on-one-machine)): point `--dir` at station A's
 folder shared with B (`STATE/loopback/A/sync/TESTB/shared/weather/nyc`), give A a schedule entry that syncs with
 TESTB every few minutes, and watch the files appear in B's `TESTA/shared/weather/nyc`.

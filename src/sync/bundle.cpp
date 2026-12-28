@@ -147,6 +147,33 @@ std::string trim(const std::string &s)
 	return s.substr(a, b - a);
 }
 
+// any bytes as lower-case hex, and back ("" when it is not hex: odd length, another character)
+std::string hx(const std::string &b)
+{
+	static const char *d = "0123456789abcdef";
+	std::string o;
+	for (unsigned char c : b) { o += d[c >> 4]; o += d[c & 15]; }
+	return o;
+}
+std::string unhx(const std::string &h)
+{
+	auto v = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+	if (h.size() % 2) return "";
+	std::string o;
+	for (size_t i = 0; i < h.size(); i += 2) {
+		const int a = v(h[i]), b = v(h[i + 1]);
+		if (a < 0 || b < 0) return "";
+		o += char(a * 16 + b);
+	}
+	return o;
+}
+std::string join(const std::vector<std::string> &v, const char *sep = ", ")
+{
+	std::string o;
+	for (size_t i = 0; i < v.size(); i++) o += (i ? sep : "") + v[i];
+	return o;
+}
+
 }  // namespace
 
 std::string json_quote_bytes(const std::string &s) { return qb(s); }
@@ -188,6 +215,9 @@ std::string BundleHeader::json() const
 	                ",\"nonce\":" + qb(nonce) + ",\"chunk\":[" + std::to_string(chunk) + "," + std::to_string(chunks) + "]";
 	if (chunks > 1) j += ",\"whole\":{\"hash\":" + qb(whole_hash) + ",\"size\":" + i64(whole_size) + "}";
 	j += ",\"sig\":" + qb(sig);
+	if (!dmask.empty()) j += ",\"dm\":" + qb(hx(dmask));            // (a copy of a destination set: which it carries)
+	if (!stage_at.empty()) j += ",\"sa\":" + qb(stage_at);          // (staging: routing.md "Portable and mobile destinations")
+	if (!stage_set.empty()) j += ",\"ss\":" + strarr(stage_set);
 	for (auto &kv : extra) j += "," + qb(kv.first) + ":" + kv.second;
 	return j + "}";
 }
@@ -196,7 +226,7 @@ bool BundleHeader::from_json(const jsonm::Value &v, std::string &err)
 {
 	if (v.kind != jsonm::Value::OBJ) { err = "the header is not an object"; return false; }
 	static const std::set<std::string> known = {"v", "id", "src", "dst", "type", "prio", "created", "expires", "hops", "path", "size", "hash",
-	                                            "name", "key", "nonce", "chunk", "whole", "sig"};
+	                                            "name", "key", "nonce", "chunk", "whole", "sig", "dm", "sa", "ss"};
 	for (const char *k : {"id", "src", "dst", "type", "prio", "created", "expires", "hops", "path", "size", "hash"})
 		if (!v.has(k)) { err = std::string("the header has no ") + k; return false; }
 	this->v = int(v.num("v", 1));
@@ -215,6 +245,9 @@ bool BundleHeader::from_json(const jsonm::Value &v, std::string &err)
 	key = v.str("key");
 	nonce = v.str("nonce");
 	sig = v.str("sig");
+	dmask = unhx(v.str("dm"));
+	stage_at = v.str("sa");
+	stage_set = get_strs(v.get("ss"));
 	chunk = 0;
 	chunks = 1;
 	if (const jsonm::Value *c = v.get("chunk"))
@@ -223,7 +256,8 @@ bool BundleHeader::from_json(const jsonm::Value &v, std::string &err)
 	extra.clear();
 	for (auto &kv : v.o) if (!known.count(kv.first)) extra[kv.first] = json_value_text(kv.second);
 	if (id.size() != 32 || src.empty() || dst.empty() || type.empty()) { err = "the header's id, source, destination or type is missing"; return false; }
-	if (dst.size() != 1) { err = "more than one destination (format 1 has one per bundle)"; return false; }
+	if (dst.size() > 255) { err = "more than 255 destinations"; return false; }
+	if (carried().empty()) { err = "a copy that carries none of its destinations"; return false; }
 	if (prio < 0 || prio > 6) { err = "class " + std::to_string(prio) + " is not 0-6"; return false; }
 	if (chunks < 1 || chunk < 0 || chunk >= chunks || chunks > 100000) { err = "a bad chunk index"; return false; }
 	if (hops < 1 || hops > 64) { err = "a bad hop limit"; return false; }
@@ -244,6 +278,51 @@ std::string BundleHeader::compute_id() const
 
 std::string BundleHeader::file_name() const { return std::to_string(prio) + "-" + id.substr(0, BUNDLE_NAME_ID) + BUNDLE_EXT; }
 
+// ---------------------------------------------------------------- destination sets (bundles.md "One bundle for many destinations")
+
+namespace {
+bool mask_bit(const std::string &m, size_t i) { return i / 8 < m.size() && (((unsigned char)m[i / 8] >> (i % 8)) & 1); }
+}  // namespace
+
+std::string BundleHeader::dest() const
+{
+	if (dst.empty()) return std::string();
+	if (!dmask.empty())
+		for (size_t i = 0; i < dst.size(); i++) if (mask_bit(dmask, i)) return dst[i];
+	return dst[0];
+}
+
+std::vector<std::string> BundleHeader::carried() const
+{
+	if (dmask.empty()) return dst;
+	std::vector<std::string> v;
+	for (size_t i = 0; i < dst.size(); i++) if (mask_bit(dmask, i)) v.push_back(dst[i]);
+	return v;
+}
+
+bool BundleHeader::carries(const std::string &d) const
+{
+	for (size_t i = 0; i < dst.size(); i++) if (dst[i] == d) return dmask.empty() || mask_bit(dmask, i);
+	return false;
+}
+
+void BundleHeader::carry(const std::vector<std::string> &d)
+{
+	std::string m((dst.size() + 7) / 8, '\0');
+	size_t n = 0;
+	for (size_t i = 0; i < dst.size(); i++)
+		if (std::find(d.begin(), d.end(), dst[i]) != d.end()) { m[i / 8] = char((unsigned char)m[i / 8] | (1u << (i % 8))); n++; }
+	dmask = n == dst.size() ? std::string() : m;
+}
+
+std::string BundleHeader::dest_text() const
+{
+	const std::vector<std::string> v = carried();
+	if (v.size() <= 1) return dest();
+	if (v.size() == 2) return v[0] + ", " + v[1];
+	return v[0] + ", " + v[1] + " and " + std::to_string(v.size() - 2) + " more";
+}
+
 std::string bundle_payload_hash(const std::string &p)
 {
 	Sha256 s;
@@ -255,7 +334,8 @@ std::string bundle_payload_hash(const std::string &p)
 
 namespace {
 
-enum : uint32_t { TAG_NAME = 1, TAG_KEY = 2, TAG_SIG = 3, TAG_EXTRA = 4, TAG_INET = 5, TAG_GRP = 6, TAG_GID = 7, TAG_NET = 8, TAG_PO = 9 };
+enum : uint32_t { TAG_NAME = 1, TAG_KEY = 2, TAG_SIG = 3, TAG_EXTRA = 4, TAG_INET = 5, TAG_GRP = 6, TAG_GID = 7, TAG_NET = 8, TAG_PO = 9,
+                  TAG_DMASK = 10, TAG_STAGE_AT = 11, TAG_STAGE_SET = 12 };
 // type codes (0: the type's name follows as a string)
 const char *const TYPES[] = {"", "file", "msg", "receipt", "custody", "form", "fill", "formreq", "mail"};
 constexpr int NTYPES = int(sizeof TYPES / sizeof TYPES[0]);
@@ -361,6 +441,15 @@ bool encode2(const BundleHeader &h, std::string &o)
 		if (!put_s8(v, kv.first)) return false;
 		put_tag(o, TAG_EXTRA, v + kv.second);
 	}
+	// a copy of a destination set: which destinations it carries (format 3 only); staging (any format)
+	if (!h.dmask.empty()) { if (h.dst.size() < 2) return false; put_tag(o, TAG_DMASK, h.dmask); }
+	if (!h.stage_at.empty()) put_tag(o, TAG_STAGE_AT, h.stage_at);
+	if (!h.stage_set.empty()) {
+		std::string v;
+		put_var(v, h.stage_set.size());
+		for (const std::string &s : h.stage_set) if (!put_s8(v, s)) return false;
+		put_tag(o, TAG_STAGE_SET, v);
+	}
 	for (auto &t : h.tags) put_tag(o, t.first, t.second);
 	return true;
 }
@@ -424,6 +513,15 @@ bool decode2(const std::string &b, size_t i, size_t end, BundleHeader &h, std::s
 		case TAG_GID: if (v.size() != 16) return bad("the group id"); h.extra["gid"] = qb(tohex(v)); break;
 		case TAG_NET: h.extra["net"] = qb(v); break;
 		case TAG_PO: if (v.size() != 1) return bad("the post office flags"); h.extra["po"] = std::to_string((unsigned char)v[0]); break;
+		case TAG_DMASK: if (v.empty() || v.size() > 32) return bad("the destination mask"); h.dmask = v; break;
+		case TAG_STAGE_AT: h.stage_at = v; break;
+		case TAG_STAGE_SET: {
+			size_t j = 0;
+			uint64_t n = 0;
+			if (!get_var(v, j, v.size(), n) || n > 64) return bad("the staging stations");
+			for (uint64_t k = 0; k < n; k++) { std::string s; if (!get_s8(v, j, v.size(), s)) return bad("the staging stations"); h.stage_set.push_back(s); }
+			break;
+		}
 		case TAG_EXTRA: {
 			size_t j = 0;
 			std::string k;
@@ -545,6 +643,7 @@ void bundle_attach_keys(Bundles &b, Nodes &n)
 	b.signer = [&n](const std::string &call) { return n.signer(call); };
 	b.call_view = [&n](const std::string &call) { return n.call_view(call); };   // (one call, several nodes)
 	b.po_view = [&n](const std::string &dst) { return n.post_office(dst); };       // (post offices: postoffice.md)
+	b.stage_view = [&n](const std::string &call) { return n.stage_view(call); };   // (portable/mobile destinations: routing.md)
 	b.po_offer = [&n] { return n.po_offer; };
 }
 
@@ -554,7 +653,7 @@ std::string bundle_encode(const Bundle &b)
 		std::string h;
 		if (encode2(b.h, h)) {
 			std::string o = BUNDLE_MAGIC;
-			o += char(BUNDLE_FORMAT);
+			o += char(b.h.multi() ? BUNDLE_FORMAT : BUNDLE_FORMAT_ONE);   // (3 only for a destination set: everything else stays 2)
 			put_var(o, h.size());
 			o += h;
 			// it must read back as the same header (any value format 2 cannot hold exactly: format 1 instead)
@@ -565,6 +664,7 @@ std::string bundle_encode(const Bundle &b)
 				d.size = b.h.size;
 				d.hash = b.h.hash;
 				d.v = b.h.v;
+				d.fmt = b.h.fmt;
 				if (d.json() == b.h.json() && d.tags == b.h.tags) return o + b.payload;
 			}
 		}
@@ -576,24 +676,28 @@ bool bundle_decode(const std::string &bytes, Bundle &b, std::string &err)
 {
 	if (bytes.size() < 6 || bytes.compare(0, 4, BUNDLE_MAGIC) != 0) { err = "not a bundle"; return false; }
 	const int fmt = (unsigned char)bytes[4];
-	if (fmt == BUNDLE_FORMAT) {
+	if (fmt == BUNDLE_FORMAT_ONE || fmt == BUNDLE_FORMAT) {   // (2: one destination; 3: a destination set, the same layout)
 		size_t i = 5;
 		uint64_t n = 0;
 		if (!get_var(bytes, i, bytes.size(), n) || n > 65536 || n > bytes.size() - i) { err = "a bad header length"; return false; }
 		std::string chk;
 		if (!decode2(bytes, i, i + size_t(n), b.h, chk, err)) return false;
+		b.h.fmt = fmt;
+		if (fmt == BUNDLE_FORMAT_ONE && (b.h.dst.size() != 1 || !b.h.dmask.empty())) { err = "format 2 carries one destination (a set is format 3)"; return false; }
+		if (fmt == BUNDLE_FORMAT && b.h.dst.size() < 2) { err = "format 3 carries a destination set (one destination is format 2)"; return false; }
+		if (b.h.dmask.size() > (b.h.dst.size() + 7) / 8 || b.h.carried().empty()) { err = "the destination mask does not fit the destinations"; return false; }
 		b.payload = bytes.substr(i + size_t(n));
 		b.h.size = int64_t(b.payload.size());
 		b.h.hash = bundle_payload_hash(b.payload);
 		b.h.id = b.h.compute_id();
-		if (b.h.src.empty() || b.h.dst.size() != 1 || b.h.type.empty()) { err = "the header's source, destination or type is missing (or more than one destination)"; return false; }
+		if (b.h.src.empty() || b.h.dst.empty() || b.h.type.empty()) { err = "the header's source, destination or type is missing"; return false; }
 		if (b.h.prio > 6 || b.h.hops < 1 || b.h.hops > 64) { err = "a bad class or hop limit"; return false; }
 		if (unhex(b.h.id, 16).compare(0, 4, chk) != 0) { err = "the id does not match the header (or the payload is damaged)"; return false; }
 		return true;
 	}
 	if (fmt != BUNDLE_FORMAT_JSON) {   // (the reason names the side to update: docs/md/compatibility.md)
 		err = signum::flavor::check(signum::flavor::Fmt::Bundle, fmt);
-		if (err.empty()) err = "bundle format " + std::to_string(fmt) + " is not known here (this station reads formats 1 and 2)";
+		if (err.empty()) err = "bundle format " + std::to_string(fmt) + " is not known here (this station reads formats 1 to 3)";
 		return false;
 	}
 	if (bytes.size() < 9) { err = "not a bundle"; return false; }
@@ -602,6 +706,7 @@ bool bundle_decode(const std::string &bytes, Bundle &b, std::string &err)
 	jsonm::Value v;
 	if (!jsonm::parse(bytes.substr(9, n), v)) { err = "the header is not JSON"; return false; }
 	if (!b.h.from_json(v, err)) return false;
+	if (b.h.dst.size() != 1 || !b.h.dmask.empty()) { err = "more than one destination (format 1 has one per bundle)"; return false; }
 	b.h.fmt = BUNDLE_FORMAT_JSON;
 	b.h.tags.clear();
 	b.payload = bytes.substr(9 + n);
@@ -615,15 +720,22 @@ bool bundle_decode(const std::string &bytes, Bundle &b, std::string &err)
 
 std::string bundle_receipts_encode(const std::vector<BundleReceipt> &v, int64_t created)
 {
-	std::string o(1, char(1));
+	// format 2 only when an entry names members (a destination set): every other receipt is byte for byte format 1
+	bool mem = false;
+	for (const BundleReceipt &r : v) mem |= !r.m.empty();
+	std::string o(1, char(mem ? BUNDLE_RECEIPT_FORMAT : 1));
 	put_var(o, v.size());
 	for (const BundleReceipt &r : v) {
 		std::string id = unhex(r.id.substr(0, 16), 8);
 		if (id.size() != 8) id.assign(8, '\0');                   // (never: ids are 32 hex)
 		o += id;
 		const int s = r.status == "delivered" ? 0 : r.status == "failed" ? 1 : 2;
-		o += char(s | (r.why.empty() ? 0 : 0x80));
+		o += char(s | (r.why.empty() ? 0 : 0x80) | (r.m.empty() ? 0 : 0x40));
 		if (s == 2) put_s8(o, r.status.substr(0, 255));
+		if (!r.m.empty()) {   // (format 2) the members it is about: a count, then each a string
+			put_var(o, std::min<size_t>(r.m.size(), 255));
+			for (size_t k = 0; k < r.m.size() && k < 255; k++) put_s8(o, r.m[k].substr(0, 255));
+		}
 		const int64_t d = r.t - created;
 		put_var(o, d >= 0 ? uint64_t(d) << 1 : (uint64_t(-d) << 1) - 1);   // zigzag: the time against the receipt's
 		if (!r.why.empty()) { put_var(o, r.why.size()); o += r.why; }
@@ -641,10 +753,11 @@ bool bundle_receipts_decode(const std::string &p, int64_t created, std::vector<B
 		const jsonm::Value *rs = j.get("r");
 		if (!rs || rs->kind != jsonm::Value::ARR) return false;
 		at = j.str("at");
-		for (const jsonm::Value &e : rs->a) v.push_back(BundleReceipt{e.str("id"), e.str("s"), e.str("why"), int64_t(e.num("t"))});
+		for (const jsonm::Value &e : rs->a) v.push_back(BundleReceipt{e.str("id"), e.str("s"), e.str("why"), int64_t(e.num("t")), {}});
 		return true;
 	}
-	if (p.empty() || p[0] != 1) return false;
+	if (p.empty() || (p[0] != 1 && p[0] != BUNDLE_RECEIPT_FORMAT)) return false;   // (a newer form: not read, the source resends)
+	const bool v2 = p[0] == BUNDLE_RECEIPT_FORMAT;
 	size_t i = 1;
 	uint64_t n = 0;
 	if (!get_var(p, i, p.size(), n) || n > p.size()) return false;
@@ -654,9 +767,14 @@ bool bundle_receipts_decode(const std::string &p, int64_t created, std::vector<B
 		r.id = tohex(p.substr(i, 8));
 		i += 8;
 		const int s = (unsigned char)p[i++];
-		const int code = s & 0x7F;
+		const int code = s & (v2 ? 0x3F : 0x7F);
 		r.status = code == 0 ? "delivered" : code == 1 ? "failed" : "";
 		if (code > 1 && !get_s8(p, i, p.size(), r.status)) return false;
+		if (v2 && (s & 0x40)) {
+			uint64_t nm = 0;
+			if (!get_var(p, i, p.size(), nm) || nm > 255) return false;
+			for (uint64_t k = 0; k < nm; k++) { std::string x; if (!get_s8(p, i, p.size(), x)) return false; r.m.push_back(x); }
+		}
 		uint64_t z = 0;
 		if (!get_var(p, i, p.size(), z)) return false;
 		r.t = created + ((z & 1) ? -int64_t((z + 1) >> 1) : int64_t(z >> 1));
@@ -764,7 +882,7 @@ std::string BundleRec::json() const
 {
 	char b[64];
 	std::snprintf(b, sizeof b, "%.0f", updated);
-	std::string j = "{\"id\":" + q(h.id) + ",\"src\":" + q(h.src) + ",\"dst\":" + q(h.dest()) + ",\"type\":" + q(h.type) + ",\"prio\":" + std::to_string(h.prio) +
+	std::string j = "{\"id\":" + q(h.id) + ",\"key\":" + q(key.empty() ? h.id : key) + ",\"src\":" + q(h.src) + ",\"dst\":" + q(h.dest_text()) + ",\"type\":" + q(h.type) + ",\"prio\":" + std::to_string(h.prio) +
 	                ",\"name\":" + q(h.name) + ",\"size\":" + i64(h.size) + ",\"created\":" + i64(h.created) + ",\"expires\":" + i64(h.expires) +
 	                ",\"chunk\":[" + std::to_string(h.chunk) + "," + std::to_string(h.chunks) + "],\"role\":" + q(role) + ",\"status\":" + q(status) +
 	                ",\"detail\":" + q(detail) + ",\"hop\":" + q(hop) + ",\"custody\":" + q(custody) + ",\"updated\":" + b + ",\"path\":" + strarr(h.path) +
@@ -779,6 +897,18 @@ std::string BundleRec::json() const
 		bool f = true;
 		for (auto &m : members) { j += (f ? "" : ",") + q(m.first) + ":" + q(m.second); f = false; }
 		j += "}";
+	}
+	if (h.multi()) {   // a destination set (bundles.md "One bundle for many destinations"): all of it, this copy's share, each member
+		auto arr = [](const std::vector<std::string> &v) { std::string a = "["; for (size_t i = 0; i < v.size(); i++) a += (i ? "," : "") + q(v[i]); return a + "]"; };
+		j += ",\"dsts\":" + arr(h.dst) + ",\"carry\":" + arr(h.carried()) + ",\"split\":" + q(split) + ",\"mstat\":{";
+		bool f = true;
+		for (auto &m : mstat) { j += (f ? "" : ",") + q(m.first) + ":{\"s\":" + q(m.second.first) + ",\"d\":" + q(m.second.second) + "}"; f = false; }
+		j += "}";
+	}
+	if (!h.stage_at.empty() || !h.stage_set.empty()) {
+		j += ",\"stage_at\":" + q(h.stage_at) + ",\"stage_set\":[";
+		for (size_t i = 0; i < h.stage_set.size(); i++) j += (i ? "," : "") + q(h.stage_set[i]);
+		j += "]";
 	}
 	auto gx = h.extra.find("grp");
 	if (gx != h.extra.end()) j += ",\"grp\":" + gx->second;
@@ -840,7 +970,7 @@ void Bundles::set_status(BundleRec &r, const std::string &st, const std::string 
 	r.detail = detail;
 	r.updated = now_;
 	if (r.final_() && !(r.done > 0)) r.done = now_;
-	changed_.insert(r.h.id);
+	changed_.insert(r.key.empty() ? r.h.id : r.key);
 	dirty_ = true;
 	if (!r.statusf.empty()) status_files_.insert(r.statusf);
 }
@@ -880,6 +1010,7 @@ void Bundles::load_config()
 	if (const jsonm::Value *x = v.get("po_fallback"); x && x->kind == jsonm::Value::BOOL) po_fallback = x->b;
 	if (v.num("po_fallback_h", 0) > 0) po_fallback_s = v.num("po_fallback_h") * 3600;
 	if (const jsonm::Value *x = v.get("late_drop"); x && x->kind == jsonm::Value::BOOL) late_drop = x->b;
+	if (const jsonm::Value *x = v.get("stage_kb"); x && x->kind == jsonm::Value::NUM && x->n >= 0) stage_max = int64_t(x->n * 1024);
 	add_fixed();
 }
 
@@ -894,10 +1025,10 @@ std::string Bundles::config_json() const
 	j += "],\"groups\":[";
 	f = true;
 	for (auto &l : groups) if (!fixed_groups.count(l)) { j += (f ? "" : ",") + q(l); f = false; }
-	char b[360];
+	char b[400];
 	std::snprintf(b, sizeof b, "],\"expected_s\":%.0f,\"resend_min_s\":%.0f,\"resend_max_s\":%.0f,\"internet_min_class\":%d,\"hop_limit\":%d,"
-	              "\"po_smarthost\":%s,\"po_fallback\":%s,\"po_fallback_h\":%g,\"late_drop\":%s}", expected_s, resend_min_s, resend_max_s, internet_min_class, hop_limit,
-	              po_smarthost ? "true" : "false", po_fallback ? "true" : "false", po_fallback_s / 3600, late_drop ? "true" : "false");
+	              "\"po_smarthost\":%s,\"po_fallback\":%s,\"po_fallback_h\":%g,\"late_drop\":%s,\"stage_kb\":%g}", expected_s, resend_min_s, resend_max_s, internet_min_class, hop_limit,
+	              po_smarthost ? "true" : "false", po_fallback ? "true" : "false", po_fallback_s / 3600, late_drop ? "true" : "false", double(stage_max) / 1024);
 	return j + b;
 }
 
@@ -953,6 +1084,7 @@ void Bundles::load()
 	seen_.clear();
 	dest_done_.clear();
 	latest_.clear();
+	taken_.clear();
 	std::string s;
 	if (!slurp(dir + "/index.json", s)) return;
 	jsonm::Value v;
@@ -997,15 +1129,20 @@ void Bundles::load()
 			r.rep_st = x.str("rep_st");
 			r.rep_outn = x.str("rep_out");
 			if (const jsonm::Value *m = x.get("members")) for (auto &mv : m->o) if (mv.second.kind == jsonm::Value::STR) r.members[mv.first] = mv.second.s;
-			idx_[r.h.id] = r;
+			if (const jsonm::Value *m = x.get("mstat")) for (auto &mv : m->o) r.mstat[mv.first] = {mv.second.str("s"), mv.second.str("d")};
+			r.split = x.str("split");
+			r.key = kv.first;
+			idx_[kv.first] = r;
 		}
+	if (const jsonm::Value *x = v.get("taken")) for (auto &kv : x->o) for (const std::string &d : get_strs(&kv.second)) taken_[kv.first].insert(d);
 	if (const jsonm::Value *x = v.get("seen")) for (auto &kv : x->o) seen_[kv.first] = int64_t(kv.second.n);
 	if (const jsonm::Value *x = v.get("dest")) for (auto &kv : x->o) dest_done_[kv.first] = kv.second.s;
 	if (const jsonm::Value *x = v.get("latest")) for (auto &kv : x->o) latest_[kv.first] = int64_t(kv.second.n);
 	if (const jsonm::Value *x = v.get("receipts_out"))
 		for (auto &kv : x->o)
 			for (auto &e : kv.second.a)
-				if (e.kind == jsonm::Value::ARR && e.a.size() == 4) receipts_out_[kv.first].push_back(Receipt{e.a[0].s, e.a[1].s, e.a[2].s, int64_t(e.a[3].n)});
+				if (e.kind == jsonm::Value::ARR && e.a.size() >= 4)
+					receipts_out_[kv.first].push_back(Receipt{e.a[0].s, e.a[1].s, e.a[2].s, int64_t(e.a[3].n), e.a.size() > 4 ? get_strs(&e.a[4]) : std::vector<std::string>()});
 }
 
 void Bundles::save()
@@ -1036,6 +1173,13 @@ void Bundles::save()
 			for (auto &m : r.members) { g += (mf ? "" : ",") + qb(m.first) + ":" + qb(m.second); mf = false; }
 			g += "}";
 		}
+		if (!r.mstat.empty()) {
+			g += ",\"mstat\":{";
+			bool mf = true;
+			for (auto &m : r.mstat) { g += (mf ? "" : ",") + qb(m.first) + ":{\"s\":" + qb(m.second.first) + ",\"d\":" + qb(m.second.second) + "}"; mf = false; }
+			g += "}";
+		}
+		if (!r.split.empty()) g += ",\"split\":" + qb(r.split);
 		j += (f ? "" : ",") + qb(kv.first) + ":{\"h\":" + r.h.json() + ",\"role\":" + qb(r.role) + ",\"status\":" + qb(r.status) + ",\"detail\":" + qb(r.detail) +
 		     ",\"hop\":" + qb(r.hop) + ",\"tried\":" + strarr(r.tried) + ",\"late\":" + strarr(r.late) + ",\"custody\":" + qb(r.custody) + ",\"origin\":" + qb(r.origin) +
 		     ",\"original\":" + qb(r.original) + ",\"statusf\":" + qb(r.statusf) + ",\"out\":" + qb(r.outn) + b + g + "}";
@@ -1050,12 +1194,19 @@ void Bundles::save()
 	j += "},\"latest\":{";
 	f = true;
 	for (auto &kv : latest_) { j += (f ? "" : ",") + qb(kv.first) + ":" + i64(kv.second); f = false; }
+	j += "},\"taken\":{";
+	f = true;
+	for (auto &kv : taken_) {
+		j += (f ? "" : ",") + qb(kv.first) + ":" + strarr(std::vector<std::string>(kv.second.begin(), kv.second.end()));
+		f = false;
+	}
 	j += "},\"receipts_out\":{";
 	f = true;
 	for (auto &kv : receipts_out_) {
 		j += (f ? "" : ",") + qb(kv.first) + ":[";
 		for (size_t i = 0; i < kv.second.size(); i++)
-			j += (i ? "," : "") + std::string("[") + qb(kv.second[i].id) + "," + qb(kv.second[i].status) + "," + qb(kv.second[i].why) + "," + i64(kv.second[i].t) + "]";
+			j += (i ? "," : "") + std::string("[") + qb(kv.second[i].id) + "," + qb(kv.second[i].status) + "," + qb(kv.second[i].why) + "," + i64(kv.second[i].t) +
+			     (kv.second[i].m.empty() ? std::string() : "," + strarr(kv.second[i].m)) + "]";
 		j += "]";
 		f = false;
 	}
@@ -1094,9 +1245,29 @@ Bundles::HopChoice Bundles::choose(const BundleHeader &h, const std::vector<std:
 {
 	HopChoice c;
 	const std::string dst = h.dest();
+	auto ok = [&](const std::string &x) { return !x.empty() && x != me && std::find(path.begin(), path.end(), x) == path.end(); };
+	// a portable or mobile destination (routing.md "Portable and mobile destinations"): what is not staged for it (too
+	// big, or no area) goes toward the node it was last seen at, unless it is a station this one syncs with
+	if (stage_view && !for_me(dst) && !routes.count(dst) && !dst.empty() && dst[0] != '@' && h.stage_at.empty() && h.type != "receipt" && h.type != "custody" && !is_dir(root + "/" + dst)) {
+		const StageView sv = stage_view(dst);
+		const bool small = h.chunks <= 1 && stage_max > 0 && h.size <= stage_max && !bundle_no_receipt(h.type);
+		if (sv.roams && !sv.seen_at.empty() && sv.seen_at != dst && (sv.area.empty() || !small) && ok(sv.seen_at)) {
+			BundleHeader t = h;
+			t.dst = {sv.seen_at};
+			t.dmask.clear();
+			t.stage_at = sv.seen_at;   // (no following in the recursion)
+			HopChoice x = choose(t, path);
+			if (ok(x.hop)) {
+				x.why = "following " + dst + " (" + sv.kind + "): last seen at " + sv.seen_at + " " + fmt_utc(double(sv.seen_t)) + (x.why.empty() ? std::string() : "; " + x.why);
+				x.po.clear();
+				x.mbox.clear();
+				if (x.route.empty()) x.route = {x.hop};
+				return x;
+			}
+		}
+	}
 	if (next_hop_fn) { c.hop = next_hop_fn(dst, path); return c; }
 	if (for_me(dst)) { c.hop = me; return c; }
-	auto ok = [&](const std::string &x) { return !x.empty() && x != me && std::find(path.begin(), path.end(), x) == path.end(); };
 	// 1. a static route for this destination: the operator's override wins
 	auto it = routes.find(dst);
 	if (it != routes.end() && ok(it->second)) { c.hop = it->second; c.why = "by the static route for " + dst; return c; }
@@ -1221,12 +1392,11 @@ std::string Bundles::cancel(const std::string &id)
 	if (it == idx_.end()) return "no bundle " + id + " here";
 	if (it->second.role != "source") return "only the sender may cancel a bundle (this station passes it on, or it is for this station)";
 	if (it->second.final_()) return "it is " + it->second.status + " already";
-	std::vector<std::string> ids = {id};
-	for (auto &m : it->second.members) ids.push_back(m.second);   // (a group: each member's copy too)
-	for (const std::string &x : ids) {
-		auto jt = idx_.find(x);
-		if (jt == idx_.end() || jt->second.final_()) continue;
-		BundleRec &y = jt->second;
+	std::set<std::string> ids = {it->second.h.id};
+	for (auto &m : it->second.members) ids.insert(m.second);   // (a group: each member's copy too)
+	for (auto &kv : idx_) {   // (every copy of each: a destination set split here is several records)
+		if (!ids.count(kv.second.h.id) || kv.second.role != "source" || kv.second.final_()) continue;
+		BundleRec &y = kv.second;
 		const bool out = y.status == "handed" || y.status == "custody";
 		const std::string at = !y.custody.empty() ? y.custody : y.hop;
 		drop_copies(y);
@@ -1239,10 +1409,44 @@ std::string Bundles::cancel(const std::string &id)
 
 void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 {
+	// a small bundle for a portable or mobile station, at a backbone node of its area: staged (routing.md "Portable and
+	// mobile destinations")
+	if (r.h.stage_at.empty() && r.role != "dest" && r.wants_receipt() && !r.h.multi()) {
+		std::vector<std::string> set;
+		std::string why;
+		if (stage_here(r.h, r.h.dest(), set, why)) { stage(r, set, why); return; }
+	}
+	// a destination set: one copy per next hop (bundles.md "One bundle for many destinations")
+	if (r.h.multi() && r.h.stage_at.empty()) { place_multi(r, exclude); return; }
+	// staged here: it waits for its destination to sync with this station
+	if (r.h.stage_at == me) {
+		const std::string d = r.h.dest();
+		if (is_peer_dir_name(d) && is_dir(root + "/" + d)) {
+			HopChoice c;
+			c.hop = d;
+			place_with(r, c, "staged here for " + d);
+			return;
+		}
+		if (r.status == "queued") unplace(r);
+		r.hop.clear();
+		std::vector<std::string> others;
+		for (const std::string &x : r.h.stage_set) if (x != me) others.push_back(x);
+		set_status(r, "held", "staged here for " + d + " (a portable/mobile destination): handed over when " + d + " syncs with " + me +
+		                          (others.empty() ? std::string() : "; also staged at " + join(others)) +
+		                          (r.h.never() ? std::string(" (it never expires)") : " (expires " + fmt_utc(double(r.h.expires)) + ")"));
+		return;
+	}
 	std::vector<std::string> path = r.h.path;
 	for (const std::string &x : exclude) path.push_back(x);
-	HopChoice c = choose(r.h, path);
-	if (c.hop.empty() && !exclude.empty()) c = choose(r.h, r.h.path);   // nothing else: the same hop again
+	const bool to_stage = !r.h.stage_at.empty();   // (a staged copy on its way to its staging station)
+	HopChoice c = to_stage ? choose_for(r.h, r.h.stage_at, path) : choose(r.h, path);
+	if (c.hop.empty() && !exclude.empty()) c = to_stage ? choose_for(r.h, r.h.stage_at, r.h.path) : choose(r.h, r.h.path);   // nothing else: the same hop again
+	if (to_stage) { c.po.clear(); c.mbox.clear(); }
+	place_with(r, c, to_stage ? "staged copy on its way to " + r.h.stage_at : std::string());
+}
+
+void Bundles::place_with(BundleRec &r, HopChoice c, const std::string &note)
+{
 	// post offices (postoffice.md): the office it goes toward; at the user's post office, the user's mailbox
 	r.po = c.po;
 	if (!c.mbox.empty() && r.mbox.empty() && !po_enter(r, c.mbox)) return;
@@ -1255,7 +1459,7 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 		r.route.clear();
 		r.eta = r.hop_eta = r.back_s = 0;
 		r.internet = false;
-		set_status(r, "held", "held: " + (c.why.empty() ? "no route to " + r.h.dest() + " yet" : c.why) + " (waits; " + (r.h.never() ? std::string("it never expires: kept until delivered or cancelled") : "expires " + fmt_utc(double(r.h.expires))) + ")");
+		set_status(r, "held", "held: " + (c.why.empty() ? "no route to " + r.h.dest_text() + " yet" : c.why) + " (waits; " + (r.h.never() ? std::string("it never expires: kept until delivered or cancelled") : "expires " + fmt_utc(double(r.h.expires))) + ")");
 		return;
 	}
 	Bundle b;
@@ -1267,6 +1471,9 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 	if (!r.hop.empty() && r.hop != hop) unplace(r);
 	r.outn = new_out_name(r, hop);
 	b.h.path = r.h.path;
+	b.h.dmask = r.h.dmask;            // (this copy's share of a destination set, and its staging)
+	b.h.stage_at = r.h.stage_at;
+	b.h.stage_set = r.h.stage_set;
 	Folder f(root + "/" + hop);
 	const std::string rel = ".signum/out/" + me + "/" + out_name(r);
 	if (!f.write_atomic(rel, bundle_encode(b), std::nullopt)) {
@@ -1285,12 +1492,12 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 	if (!c.route.empty()) {
 		how = "; route ";
 		for (size_t i = 0; i < c.route.size(); i++) how += (i ? " -> " : "") + c.route[i];
-		if (c.eta > now_) how += ", expected at " + r.h.dest() + " in about " + fmt_dur(c.eta - now_);
+		if (c.eta > now_) how += ", expected at " + r.h.dest_text() + " in about " + fmt_dur(c.eta - now_);
 		else if (!c.why.empty()) how += " (" + c.why + ")";   // (no estimate to the end: another area, routing.md)
 		if (c.internet) how += " (the internet as a head start: an RF path exists too)";
 	} else if (!c.why.empty()) how = "; " + c.why;
 	if (!c.po.empty() && how.find(c.po) == std::string::npos) how += " (through the post office " + c.po + ")";
-	set_status(r, "queued", "queued for " + hop + " (goes with the next sync with " + hop + ")" + how);
+	set_status(r, "queued", (note.empty() ? std::string() : note + " via " + hop + ": ") + "queued for " + hop + " (goes with the next sync with " + hop + ")" + how);
 }
 
 // The router expects it at the destination after it expires (docs/md/bundles.md "Expiry"): no airtime is spent on it.
@@ -1311,7 +1518,7 @@ bool Bundles::too_late(BundleRec &r, const HopChoice &c)
 		set_status(r, "expired", "expired early, not sent: it " + why + (r.original.empty() ? std::string() : " (the original is kept at " + r.original + ")"));
 	} else {
 		set_status(r, "expired", "dropped here, not forwarded: it " + why);
-		if (r.h.src != me && r.wants_receipt()) receipts_out_[r.h.src].push_back(Receipt{r.h.id, BUNDLE_LATE, "it " + why + " (dropped at " + me + ")", int64_t(now_)});
+		if (r.wants_receipt()) rcpt(r.h, r.h.src, BUNDLE_LATE, "it " + why + " (dropped at " + me + ")");
 		if (emit) emit("info", "{\"text\":" + q("bundle " + id8(r.h.id) + " (" + r.h.src + " to " + r.h.dest() + ") dropped here: it " + why) + "}");
 	}
 	return true;
@@ -1322,7 +1529,9 @@ bool Bundles::too_late(BundleRec &r, const HopChoice &c)
 // about n^2 / 2^49 for n of them): the whole id instead.
 std::string Bundles::new_out_name(const BundleRec &r, const std::string &hop) const
 {
-	const std::string rn = r.resends ? "-r" + std::to_string(r.resends) : std::string();
+	// (a second copy of the same bundle here, "<id>.<n>": -cN, so two copies for one neighbour never share a name)
+	const std::string rn = (r.key.size() > r.h.id.size() + 1 ? "-c" + r.key.substr(r.h.id.size() + 1) : std::string()) +
+	                       (r.resends ? "-r" + std::to_string(r.resends) : std::string());
 	const std::string n = std::to_string(r.h.prio) + "-" + r.h.id.substr(0, BUNDLE_NAME_ID) + rn + BUNDLE_EXT;
 	for (auto &kv : idx_) {
 		const BundleRec &o = kv.second;
@@ -1353,8 +1562,7 @@ void Bundles::unplace(BundleRec &r)
 void Bundles::drop_copies(BundleRec &r)
 {
 	unplace(r);
-	if (r.stored) ::unlink(store_path(r.h.id).c_str());
-	r.stored = false;
+	release_store(r);
 }
 
 bool Bundles::handed(const BundleRec &r, std::map<std::string, std::set<std::string>> &cache) const
@@ -1376,7 +1584,7 @@ void Bundles::supersede(const BundleRec &nr)
 	if (nr.h.key.empty()) return;
 	for (auto &kv : idx_) {
 		BundleRec &o = kv.second;
-		if (o.h.id == nr.h.id || o.h.key != nr.h.key || o.h.src != nr.h.src || o.h.dest() != nr.h.dest()) continue;
+		if (o.h.id == nr.h.id || o.h.key != nr.h.key || o.h.src != nr.h.src || o.h.dst != nr.h.dst) continue;
 		if (o.h.nonce == nr.h.nonce || o.h.created > nr.h.created) continue;   // (a chunk of the same file; or newer)
 		if (o.role != "source" && o.role != "transit") continue;
 		if (o.group && nr.group && !o.final_()) {   // a group's parent: no copies for members that appear from now on
@@ -1387,6 +1595,362 @@ void Bundles::supersede(const BundleRec &nr)
 		drop_copies(o);
 		set_status(o, "superseded", "superseded: a newer version (" + id8(nr.h.id) + ") replaced it before it was sent");
 	}
+}
+
+// ---------------------------------------------------------------- destination sets (bundles.md "One bundle for many destinations")
+
+std::string Bundles::new_key(const std::string &id) const
+{
+	if (!idx_.count(id)) return id;
+	for (int n = 1;; n++) {
+		const std::string k = id + "." + std::to_string(n);
+		if (!idx_.count(k)) return k;
+	}
+}
+
+BundleRec &Bundles::add_rec(const BundleRec &r)
+{
+	const std::string k = new_key(r.h.id);
+	BundleRec &x = idx_[k] = r;
+	x.key = k;
+	dirty_ = true;
+	return x;
+}
+
+void Bundles::rcpt(const BundleHeader &h, const std::string &to, const std::string &st, const std::string &why, const std::vector<std::string> *m)
+{
+	if (to.empty() || to == me) return;
+	Receipt e{h.id, st, why, int64_t(now_), {}};
+	if (m) e.m = *m;
+	else if (h.multi()) e.m = h.carried();
+	receipts_out_[to].push_back(e);
+}
+
+void Bundles::release_store(BundleRec &r)
+{
+	if (!r.stored) return;
+	r.stored = false;
+	for (auto it = idx_.lower_bound(r.h.id); it != idx_.end() && it->first.compare(0, r.h.id.size(), r.h.id) == 0; ++it)
+		if (&it->second != &r && it->second.stored && it->second.h.id == r.h.id) return;   // (another copy here still needs it)
+	::unlink(store_path(r.h.id).c_str());
+}
+
+Bundles::HopChoice Bundles::choose_for(const BundleHeader &h, const std::string &d, const std::vector<std::string> &path) const
+{
+	BundleHeader t = h;
+	t.dst = {d};
+	t.dmask.clear();
+	return choose(t, path);
+}
+
+bool Bundles::stage_here(const BundleHeader &h, const std::string &d, std::vector<std::string> &set, std::string &why) const
+{
+	set.clear();
+	if (!stage_view || stage_max <= 0 || !h.stage_at.empty() || d.empty() || d[0] == '@' || for_me(d)) return false;
+	if (h.chunks > 1 || h.size > stage_max || h.type == "receipt" || h.type == "custody" || bundle_no_receipt(h.type)) return false;
+	const StageView sv = stage_view(d);
+	if (!sv.roams || sv.area.empty()) return false;   // (no area: no staging; the follow rule only, routing.md)
+	if (std::find(sv.backbone.begin(), sv.backbone.end(), me) == sv.backbone.end()) return false;   // (staged by a backbone node of its area)
+	for (const std::string &s : sv.backbone) if (s != d && std::find(set.begin(), set.end(), s) == set.end()) set.push_back(s);
+	if (!sv.home.empty() && sv.home != d && std::find(set.begin(), set.end(), sv.home) == set.end()) set.push_back(sv.home);
+	if (set.size() < 2) { set.clear(); return false; }   // (only here: routed as usual)
+	why = sv.kind.empty() ? "portable/mobile" : sv.kind;
+	return true;
+}
+
+// A copy of r for each staging station (r itself is the first): each routed to its station, where it waits for d.
+void Bundles::stage(BundleRec &r, const std::vector<std::string> &set, const std::string &why)
+{
+	const std::string d = r.h.dest();
+	const std::string note = "staged at " + join(set) + " (" + why + " destination " + d + ")";
+	if (r.h.multi()) r.h.carry({d});
+	if (r.status == "queued") unplace(r);
+	r.hop.clear();
+	std::vector<BundleRec *> copies = {&r};
+	for (size_t i = 1; i < set.size(); i++) {
+		BundleRec c = r;
+		c.key.clear();
+		c.hop.clear();
+		c.outn.clear();
+		c.tried.clear();
+		c.late.clear();
+		c.resends = 0;
+		copies.push_back(&add_rec(c));
+	}
+	for (size_t i = 0; i < set.size(); i++) {
+		BundleRec &x = *copies[i];
+		x.h.stage_at = set[i];
+		x.h.stage_set = set;
+		x.split = note;
+		place(x);
+	}
+	const std::vector<std::string> m = {d};
+	if (r.role == "source") {
+		for (BundleRec *x : copies) x->mstat[d] = {BUNDLE_STAGED, note};
+	} else if (r.h.src != me) rcpt(r.h, r.h.src, BUNDLE_STAGED, note + " by " + me, &m);
+	if (emit) emit("info", "{\"text\":" + q("bundle " + id8(r.h.id) + " for " + d + ": " + note) + "}");
+}
+
+void Bundles::on_taken(BundleRec &r, const std::string &by, const std::string &why)
+{
+	if (r.final_()) return;
+	drop_copies(r);
+	r.hop.clear();
+	set_status(r, "withdrawn", "withdrawn: " + r.h.dest() + " took another staged copy (" + (why.empty() ? "reported by " + by : why) + "): this staged copy deleted");
+}
+
+bool Bundles::multi_moved(const BundleRec &r, const std::vector<std::string> &path) const
+{
+	for (const std::string &d : r.h.carried()) {
+		const HopChoice c = choose_for(r.h, d, path);
+		if (c.hop != r.hop || !c.mbox.empty() || !c.po.empty()) return true;
+		std::vector<std::string> set;
+		std::string why;
+		if (r.wants_receipt() && stage_here(r.h, d, set, why)) return true;
+	}
+	return false;
+}
+
+namespace {
+bool member_answer_final(const std::string &s) { return s == "delivered" || s == "failed" || s == "expired"; }
+}  // namespace
+
+std::vector<std::string> Bundles::open_members(const BundleRec &r) const
+{
+	std::vector<std::string> v;
+	for (const std::string &d : r.h.carried()) {
+		auto it = r.mstat.find(d);
+		if (it == r.mstat.end() || !(member_answer_final(it->second.first) || it->second.first == BUNDLE_HELD || it->second.first == BUNDLE_STAGED)) v.push_back(d);
+	}
+	return v;
+}
+
+void Bundles::member_final(BundleRec &r)
+{
+	const std::vector<std::string> cs = r.h.carried();
+	int del = 0, fail = 0, exp = 0, pend = 0, staged = 0, mbox = 0;
+	std::string bad;
+	for (const std::string &d : cs) {
+		auto it = r.mstat.find(d);
+		const std::string st = it == r.mstat.end() ? std::string() : it->second.first;
+		if (st == "delivered") del++;
+		else if (st == "failed" || st == "expired") { (st == "failed" ? fail : exp)++; bad += (bad.empty() ? "" : "; ") + d + ": " + it->second.second; }
+		else { pend++; if (st == BUNDLE_STAGED) staged++; if (st == BUNDLE_HELD) mbox++; }
+	}
+	const int n = int(cs.size());
+	if (pend == 0) {
+		drop_copies(r);
+		r.done = now_;
+		if (n == 1) { set_status(r, r.mstat[cs[0]].first, r.mstat[cs[0]].second); return; }
+		if (del == n) set_status(r, "delivered", "delivered to all " + std::to_string(n) + " destinations (" + join(cs) + ")");
+		else set_status(r, fail ? "failed" : "expired", "delivered to " + std::to_string(del) + " of " + std::to_string(n) + ": " + bad);
+		return;
+	}
+	if (n == 1 && staged + mbox == 1) {
+		auto &m = r.mstat[cs[0]];
+		set_status(r, m.first == BUNDLE_HELD ? "mailbox" : BUNDLE_STAGED, m.second);
+		return;
+	}
+	std::string d = std::to_string(del) + " of " + std::to_string(n) + " delivered";
+	if (staged) d += ", " + std::to_string(staged) + " staged for a portable/mobile destination";
+	if (mbox) d += ", " + std::to_string(mbox) + " in a post office mailbox";
+	if (fail + exp) d += ", " + std::to_string(fail + exp) + " not (" + bad + ")";
+	const int open = pend - staged - mbox;
+	if (open) d += ", " + std::to_string(open) + " waiting for a receipt";
+	set_status(r, r.status, d);
+}
+
+std::string Bundles::member_state(const std::string &id, const std::string &member) const
+{
+	std::string st;
+	for (auto it = idx_.lower_bound(id); it != idx_.end() && it->first.compare(0, id.size(), id) == 0; ++it) {
+		const BundleRec &x = it->second;
+		if (x.h.id != id || x.role != "source" || !x.h.carries(member)) continue;
+		auto m = x.mstat.find(member);
+		const std::string s = m != x.mstat.end() ? m->second.first : x.status;
+		if (s == "delivered" || st.empty() || (member_answer_final(st) && !member_answer_final(s))) st = s;   // (any copy delivered: delivered)
+	}
+	return st.empty() ? std::string("expired") : st;
+}
+
+// Each carried destination's next hop; the destinations that share one go as one copy, every other hop gets a copy of
+// its own (a sibling record with the same id). Held destinations stay together in one held copy, each with its reason.
+void Bundles::place_multi(BundleRec &r, const std::vector<std::string> &exclude)
+{
+	std::vector<std::string> path = r.h.path;
+	for (const std::string &x : exclude) path.push_back(x);
+	struct Group { std::string k; HopChoice c; std::vector<std::string> m; std::vector<std::string> stage; std::string why; };
+	std::vector<Group> gs;
+	auto group = [&](const std::string &k) -> Group & {
+		for (Group &g : gs) if (g.k == k) return g;
+		gs.push_back(Group{k, {}, {}, {}, {}});
+		return gs.back();
+	};
+	std::string held_why;
+	for (const std::string &d : r.h.carried()) {
+		std::vector<std::string> set;
+		std::string why;
+		if (r.wants_receipt() && stage_here(r.h, d, set, why)) {
+			Group &g = group("stage:" + d);
+			g.m = {d};
+			g.stage = set;
+			g.why = why;
+			continue;
+		}
+		HopChoice c = choose_for(r.h, d, path);
+		if (c.hop.empty() && !exclude.empty()) c = choose_for(r.h, d, r.h.path);
+		std::string k;
+		if (c.hop.empty() || c.hop == me) {
+			k = "hold";
+			held_why += (held_why.empty() ? "" : "; ") + d + ": " + (c.why.empty() ? "no route to " + d + " yet" : c.why);
+			c.hop.clear();
+		} else if (!c.mbox.empty() || !c.po.empty()) k = "po:" + d;   // (a post office: one copy per user, postoffice.md)
+		else k = "hop:" + c.hop;
+		Group &g = group(k);
+		if (g.m.empty()) g.c = c;
+		g.m.push_back(d);
+	}
+	for (Group &g : gs) if (g.k == "hold") g.c.why = held_why;
+	if (gs.empty()) return;
+	std::string split;
+	if (gs.size() > 1) {
+		split = "split here: ";
+		for (size_t i = 0; i < gs.size(); i++) {
+			const Group &g = gs[i];
+			split += (i ? ", " : "") + std::to_string(g.m.size()) + " " + (g.k == "hold" ? std::string("held") : !g.stage.empty() ? "staged (" + g.m[0] + ")" : "via " + g.c.hop);
+		}
+	}
+	// the first group keeps r (its queued copy, if the hop is the same); the others are new copies
+	std::vector<BundleRec *> recs = {&r};
+	for (size_t i = 1; i < gs.size(); i++) {
+		BundleRec c = r;
+		c.key.clear();
+		c.hop.clear();
+		c.outn.clear();
+		c.tried.clear();
+		c.resends = 0;
+		c.status = "received";
+		std::map<std::string, std::pair<std::string, std::string>> ms;
+		for (const std::string &d : gs[i].m) if (r.mstat.count(d)) ms[d] = r.mstat.at(d);
+		c.mstat = ms;
+		recs.push_back(&add_rec(c));
+	}
+	for (size_t i = 0; i < gs.size(); i++) {
+		BundleRec &x = *recs[i];
+		x.h.carry(gs[i].m);
+		if (!split.empty()) { x.split = split; dirty_ = true; }
+		if (!gs[i].stage.empty()) { stage(x, gs[i].stage, gs[i].why); continue; }
+		place_with(x, gs[i].c, gs[i].m.size() > 1 ? "one copy for " + std::to_string(gs[i].m.size()) + " destinations" : std::string());
+	}
+	if (gs.size() > 1 && emit) emit("info", "{\"text\":" + q("bundle " + id8(r.h.id) + " (" + r.h.src + "): " + split) + "}");
+}
+
+std::string Bundles::record_json(const std::string &key) const
+{
+	auto it = idx_.find(key);
+	if (it == idx_.end()) return "";
+	std::string j = it->second.json();
+	j.pop_back();   // (the closing brace)
+	j += ",\"copies\":[";
+	bool f = true;
+	const std::string &id = it->second.h.id;
+	for (auto c = idx_.lower_bound(id); c != idx_.end() && c->first.compare(0, id.size(), id) == 0; ++c) {
+		if (c->first == key || c->second.h.id != id) continue;
+		j += (f ? "" : ",") + c->second.json();
+		f = false;
+	}
+	return j + "]}";
+}
+
+std::string Bundles::submit_multi(const std::vector<std::string> &dsts, const std::string &type, const std::string &name, const std::string &payload, int prio,
+                                  const std::string &key, std::string &id_out, int64_t ttl, bool inet_ok, bool software)
+{
+	now_ = now();
+	load_config();
+	std::vector<std::string> ds;
+	std::string err;
+	for (const std::string &d0 : dsts) {
+		const std::string d = bundle_norm_dest(d0, err);
+		if (d.empty()) return err;
+		std::vector<std::string> add = {d};
+		if (is_group(d) && label_view) add = label_view(d.substr(1)).holders;   // (a group among several: its members now)
+		for (const std::string &x : add)
+			if (!(for_me(x) && !is_group(x)) && std::find(ds.begin(), ds.end(), x) == ds.end()) ds.push_back(x);
+	}
+	if (ds.empty()) return "no destination (only this station)";
+	if (ds.size() == 1) return submit(ds[0], type, name, payload, prio, key, id_out, ttl, inet_ok, software);
+	if (ds.size() > 255) return "more than 255 destinations";
+	if (type != "msg" && type != "file" && !handlers.count(type)) return "type: msg, file or one with a handler here (" + type + ")";
+	if (prio != 0 && prio != 3 && prio != 4 && prio != 5 && !(software && prio >= 1 && prio <= 6)) return "class: 0, 3, 4 or 5 (the others are set by the software)";
+	if (type == "file" && (name.empty() || !safe_relpath(name))) return "a file needs a plain relative name";
+	const std::string r = refuse(int64_t(payload.size()), next_hop(ds[0], {me}));
+	if (!r.empty()) return r;
+	if ((ttl < 0 && ttl != BUNDLE_TTL_NEVER) || (ttl > 0 && ttl < EXPIRE_MIN_S) || ttl > EXPIRE_MAX_S) return "ttl: 60 s to a year (0: by class; -1: never)";
+	const std::map<std::string, std::string> x = {{"inet", "true"}};
+	err = make_multi(ds, type, type == "msg" ? "" : name, payload, prio, key, "api", "", id_out, 0, ttl, inet_ok ? &x : nullptr);
+	finish();
+	return err;
+}
+
+std::string Bundles::make_multi(const std::vector<std::string> &dsts, const std::string &type, const std::string &name, const std::string &payload, int prio,
+                                const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops, int64_t ttl,
+                                const std::map<std::string, std::string> *extra)
+{
+	if (dsts.size() == 1) return make(dsts[0], type, name, payload, prio, key, origin, original, id_out, hops, ttl, extra);
+	Bundle b;
+	if (extra) b.h.extra = *extra;
+	if (!net.empty()) b.h.extra["net"] = qb(net);
+	else b.h.extra.erase("net");
+	b.h.src = me;
+	b.h.dst = dsts;
+	b.h.type = type;
+	b.h.prio = prio;
+	b.h.created = int64_t(now_);
+	b.h.expires = b.h.created + (ttl == BUNDLE_TTL_NEVER ? BUNDLE_NEVER_LIFE : ttl > 0 ? ttl : bundle_lifetime(prio));
+	b.h.hops = hops > 0 ? hops : hop_limit;
+	b.h.path = {me};
+	b.h.size = int64_t(payload.size());
+	b.h.hash = bundle_payload_hash(payload);
+	b.h.name = name;
+	b.h.key = key;
+	b.h.nonce = nonce8();
+	b.h.fmt = BUNDLE_FORMAT;
+	b.payload = payload;
+	b.h.id = b.h.compute_id();
+	std::string sf;
+	if (key.compare(0, 3, "to:") == 0) sf = origin + BUNDLE_STATUS_EXT;
+	else if (key.compare(0, 5, "dest:") == 0) {
+		const std::string d = key.substr(5);
+		sf = d.substr(0, d.find('|')) + "/.signum-dest" + BUNDLE_STATUS_EXT;
+	}
+	const std::string hop = choose_for(b.h, dsts[0], b.h.path).hop;
+	std::vector<Bundle> parts = bundle_split(b, chunk_limit(hop));
+	ed25519::Seed sk;
+	ed25519::Pub pk;
+	if (!bundle_signed_inside(type)) {
+		if (signing::built() && sign_key && sign_key(sk, pk))
+			for (Bundle &c : parts) bundle_sign(c, sk, pk);
+		else
+			for (Bundle &c : parts) c.h.sig = std::string(1, char(BUNDLE_SIG_NONE));
+	}
+	sk.fill(0);
+	for (const Bundle &c : parts) {
+		if (!store(c)) return "cannot write the store (" + dir + "/store)";
+		BundleRec r;
+		r.h = c.h;
+		r.role = "source";
+		r.origin = origin;
+		r.original = original;
+		r.statusf = sf;
+		r.stored = true;
+		r.updated = now_;
+		BundleRec &x = add_rec(r);
+		seen_[c.h.id] = c.h.expires;
+		supersede(x);
+		place(x);
+	}
+	id_out = parts[0].h.id;
+	return "";
 }
 
 // ---------------------------------------------------------------- making bundles
@@ -1482,17 +2046,19 @@ void Bundles::expand_group(BundleRec &p)
 	const std::string g = p.h.dest();
 	const LabelView lv = label_view(g.substr(1));
 	Bundle b;
-	bool loaded = false;
-	for (const std::string &m : lv.holders) {
-		if (m == me || p.members.count(m)) continue;
-		if (!loaded && !(loaded = load_bundle(p.h.id, b))) { set_status(p, "failed", "failed: the stored copy is missing or damaged"); return; }
+	// the members not yet sent to: ONE copy for all of them (a destination set: bundles.md "One bundle for many
+	// destinations"), another for members that appear later
+	std::vector<std::string> nm;
+	for (const std::string &m : lv.holders) if (m != me && !p.members.count(m) && nm.size() < 255) nm.push_back(m);
+	if (!nm.empty()) {
+		if (!load_bundle(p.h.id, b)) { set_status(p, "failed", "failed: the stored copy is missing or damaged"); return; }
 		std::map<std::string, std::string> x = {{"grp", qb(g)}, {"gid", qb(p.h.id)}};
 		if (p.h.inet_ok()) x["inet"] = "true";
 		std::string id;
-		const std::string err = make(m, p.h.type, p.h.name, b.payload, p.h.prio, p.h.key, p.origin, p.original, id, p.h.hops,
-		                             p.h.never() ? BUNDLE_TTL_NEVER : std::max<int64_t>(60, p.h.expires - int64_t(now_)), &x);
-		if (err.empty()) { p.members[m] = id; dirty_ = true; }
-		else if (emit) emit("info", "{\"text\":" + q("the copy of " + id8(p.h.id) + " for " + m + " (" + g + ") was not made: " + err) + "}");
+		const std::string err = make_multi(nm, p.h.type, p.h.name, b.payload, p.h.prio, p.h.key, p.origin, p.original, id, p.h.hops,
+		                                   p.h.never() ? BUNDLE_TTL_NEVER : std::max<int64_t>(60, p.h.expires - int64_t(now_)), &x);
+		if (err.empty()) { for (const std::string &m : nm) p.members[m] = id; dirty_ = true; }
+		else if (emit) emit("info", "{\"text\":" + q("the copy of " + id8(p.h.id) + " for " + join(nm) + " (" + g + ") was not made: " + err) + "}");
 	}
 	group_status(p);
 }
@@ -1506,8 +2072,7 @@ void Bundles::group_status(BundleRec &p)
 	int n = 0, del = 0, fail = 0, exp = 0;
 	for (auto &kv : p.members) {
 		n++;
-		auto it = idx_.find(kv.second);
-		const std::string st = it == idx_.end() ? std::string("expired") : it->second.status;
+		const std::string st = member_state(kv.second, kv.first);
 		if (st == "delivered" || (nr && st == "custody")) del++;
 		else if (st == "failed") fail++;
 		else if (st == "expired" || st == "superseded") exp++;
@@ -1595,12 +2160,15 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	// whatever happens next, it is off the neighbour's hands: the file is deleted here only once it is stored (or
 	// refused for good), and the neighbour takes that deletion as custody
 	dirty_ = true;
+	if (b.h.multi()) { take_multi(peer, b, gone); return; }   // (a destination set: by destination, not by id)
+	// a staged copy whose destination took another one already (routing.md "Portable and mobile destinations")
+	if (b.h.stage_at == me && seen_.count("t:" + id.substr(0, 16))) { gone(); seen_[id] = b.h.expires; return; }
 	if (seen_.count(id)) {
 		gone();
 		auto it = idx_.find(id);
 		// the source sent it again: the receipt it never got goes again
 		if (it != idx_.end() && it->second.role == "dest" && it->second.status == "delivered" && it->second.h.src != me && it->second.wants_receipt())
-			receipts_out_[it->second.h.src].push_back(Receipt{id, "delivered", "", int64_t(it->second.done)});
+			receipts_out_[it->second.h.src].push_back(Receipt{id, "delivered", "", int64_t(it->second.done), {}});
 		return;
 	}
 	if (b.h.expires <= int64_t(now_)) {
@@ -1643,7 +2211,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 				                        : "not signed: a " + b.h.type + " bundle must be signed by its source here (" + b.h.src + " runs without signing, or an older version?)";
 				set_status(x, "failed", "refused: " + why);
 				seen_.erase(id);   // (a signed copy with the same id may still come: the signature is not in the id)
-				if (b.h.src != me) receipts_out_[b.h.src].push_back(Receipt{id, BUNDLE_SIGFAIL, why + " at " + me, int64_t(now_)});
+				rcpt(r.h, b.h.src, BUNDLE_SIGFAIL, why + " at " + me);
 				if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " from " + b.h.src + " refused: " + why) + "}");
 				return;
 			}
@@ -1661,7 +2229,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 			idx_[id] = r;
 			set_status(idx_[id], "delivered", "a second copy of group bundle " + id8(gid) + ": delivered here already");
 			idx_[id].done = now_;
-			if (b.h.src != me && !bundle_no_receipt(b.h.type)) receipts_out_[b.h.src].push_back(Receipt{id, "delivered", "a copy was delivered already", int64_t(now_)});
+			if (!bundle_no_receipt(b.h.type)) rcpt(r.h, b.h.src, "delivered", "a copy was delivered already");
 			return;
 		}
 		if (!gid.empty()) seen_["g:" + gid] = b.h.expires;
@@ -1672,7 +2240,7 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	// passing through
 	auto fail = [&](const std::string &why) {
 		gone();
-		if (b.h.src != me && b.h.type != "receipt" && !bundle_no_receipt(b.h.type)) receipts_out_[b.h.src].push_back(Receipt{id, "failed", why, int64_t(now_)});
+		if (b.h.type != "receipt" && !bundle_no_receipt(b.h.type)) rcpt(b.h, b.h.src, "failed", why);
 		if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " (" + b.h.src + " to " + b.h.dest() + ") from " + peer + " not forwarded: " + why) + "}");
 	};
 	if (b.trust == "bad") {
@@ -1735,6 +2303,109 @@ void Bundles::take(const std::string &peer, const std::string &file)
 	place(idx_[id]);
 }
 
+// A copy of a destination set (bundles.md "One bundle for many destinations"): a station takes each destination once,
+// whichever copy brings it. The ones for this station are delivered here (one record), the others go on as one transit
+// copy (split again in place if their routes diverge here).
+void Bundles::take_multi(const std::string &peer, Bundle &b, const std::function<void()> &gone)
+{
+	const std::string id = b.h.id;
+	std::set<std::string> &tk = taken_[id];
+	std::vector<std::string> nw, loc, tr;
+	for (const std::string &d : b.h.carried()) if (!tk.count(d)) nw.push_back(d);
+	if (nw.empty()) {
+		gone();
+		// the source sent it again: the receipts it never got go again
+		for (auto it = idx_.lower_bound(id); it != idx_.end() && it->first.compare(0, id.size(), id) == 0; ++it) {
+			const BundleRec &x = it->second;
+			if (x.h.id != id || x.role != "dest" || x.status != "delivered" || !x.wants_receipt() || x.h.src == me) continue;
+			std::vector<std::string> m;
+			for (const std::string &d : x.h.carried()) if (b.h.carries(d)) m.push_back(d);
+			if (!m.empty()) receipts_out_[x.h.src].push_back(Receipt{id, "delivered", "", int64_t(x.done), m});
+		}
+		return;
+	}
+	if (b.h.expires <= int64_t(now_)) {
+		gone();
+		if (emit) emit("info", "{\"text\":" + q("an expired bundle (" + id8(id) + ", " + b.h.src + " to " + b.h.dest_text() + ") from " + peer + " was deleted") + "}");
+		return;
+	}
+	if (b.h.stage_at == me && seen_.count("t:" + id.substr(0, 16))) { gone(); return; }   // (its destination took another staged copy)
+	seen_[id] = b.h.expires;
+	check(b);
+	if (b.trust == "bad") {   // a forgery is not carried further, nor delivered; a genuine copy may still come
+		gone();
+		if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " (" + b.h.src + " to " + b.h.dest_text() + ") from " + peer + " dropped: " + last_why_) + "}");
+		return;
+	}
+	const std::string why0 = last_why_;
+	for (const std::string &d : nw) (for_me(d) ? loc : tr).push_back(d);
+	std::string tfail;
+	if (!tr.empty()) {
+		if (std::find(b.h.path.begin(), b.h.path.end(), me) != b.h.path.end()) tfail = "it came back to " + me + " (a loop)";
+		else if (int(b.h.path.size()) >= b.h.hops) tfail = "hop limit " + std::to_string(b.h.hops) + " reached at " + me;
+	}
+	Bundle t = b;
+	t.h.path.push_back(me);
+	if (!tr.empty() && tfail.empty() && !store(t)) {
+		seen_.erase(id);
+		if (emit) emit("info", "{\"text\":" + q("cannot store bundle " + id8(id) + " from " + peer + ": left where it is") + "}");
+		return;
+	}
+	for (const std::string &d : nw) tk.insert(d);
+	dirty_ = true;
+	if (!loc.empty()) {
+		BundleRec r;
+		r.h = b.h;
+		r.h.carry(loc);
+		r.h.path.push_back(me);
+		r.role = "dest";
+		r.updated = now_;
+		r.sig = b.trust;
+		r.sig_why = why0;
+		const bool refuse_u = b.trust == "unsigned" && signing::refuse_unsigned();
+		BundleRec &x = add_rec(r);
+		if (signer && b.trust != "verified" && (needs_verified(b.h) || refuse_u)) {
+			if (b.trust == "unsigned") {
+				const std::string why = refuse_u && !needs_verified(b.h) ? "not signed: this station refuses unsigned objects (--unsigned refuse)"
+				                        : "not signed: a " + b.h.type + " bundle must be signed by its source here";
+				set_status(x, "failed", "refused: " + why);
+				for (const std::string &d : loc) tk.erase(d);   // (a signed copy may still come)
+				rcpt(x.h, b.h.src, BUNDLE_SIGFAIL, why + " at " + me);
+			} else if (!store(b)) set_status(x, "failed", "failed: cannot write the store (" + dir + "/store)");
+			else {
+				x.stored = true;
+				set_status(x, "held", "held: waiting for " + b.h.src + "'s node key to check its signature (" + why0 + "); checked again every pass");
+			}
+		} else {
+			Bundle bd = b;
+			bd.h.carry(loc);
+			deliver(x, bd, peer);
+		}
+	}
+	if (!tr.empty()) {
+		BundleHeader fh = b.h;
+		fh.carry(tr);
+		if (!tfail.empty()) {
+			if (fh.type != "receipt" && !bundle_no_receipt(fh.type)) rcpt(fh, b.h.src, "failed", tfail);
+			if (emit) emit("info", "{\"text\":" + q("bundle " + id8(id) + " (" + b.h.src + " to " + fh.dest_text() + ") from " + peer + " not forwarded: " + tfail) + "}");
+		} else {
+			BundleRec r;
+			r.h = t.h;
+			r.h.carry(tr);
+			r.role = "transit";
+			r.stored = true;
+			r.updated = now_;
+			r.sig = b.trust;
+			r.sig_why = why0;
+			r.status = "received";
+			r.detail = "received from " + peer;
+			BundleRec &x = add_rec(r);
+			place(x);
+		}
+	}
+	gone();
+}
+
 void Bundles::check(Bundle &b) const
 {
 	last_why_.clear();
@@ -1764,7 +2435,7 @@ void Bundles::refuse_bad(BundleRec &r, const Bundle &b, const std::string &peer)
 	// the id leaves the seen list: the signature is not part of the id, so a genuine copy may still come
 	seen_.erase(b.h.id);
 	if (b.h.src != me && b.h.type != "receipt" && !bundle_no_receipt(b.h.type))
-		receipts_out_[b.h.src].push_back(Receipt{b.h.id, BUNDLE_SIGFAIL, "signature failed at " + me, int64_t(now_)});
+		rcpt(r.h, b.h.src, BUNDLE_SIGFAIL, "signature failed at " + me);
 	if (emit) emit("info", "{\"text\":" + q("bundle " + id8(b.h.id) + " claiming to be from " + b.h.src + " refused: signature failed: " + why) + "}");
 }
 
@@ -1777,8 +2448,8 @@ void Bundles::recheck_held(BundleRec &r)
 		if (r.sig_why != last_why_) { r.sig_why = last_why_; dirty_ = true; }
 		return;
 	}
-	::unlink(store_path(r.h.id).c_str());
-	r.stored = false;
+	release_store(r);
+	b.h.dmask = r.h.dmask;   // (a destination set: the share delivered here)
 	r.sig = b.trust;
 	r.sig_why = last_why_;
 	if (b.trust != "verified") { refuse_bad(r, b, ""); return; }   // (bad; "unsigned" never waits)
@@ -1789,10 +2460,9 @@ void Bundles::on_custody(const std::string &peer, const Bundle &b)
 {
 	jsonm::Value v;
 	if (!jsonm::parse(b.payload, v)) return;
-	for (const std::string &id : get_strs(v.get("ids"))) {
-		auto it = idx_.find(id);
-		if (it != idx_.end()) took_custody(it->second, peer);
-	}
+	for (const std::string &id : get_strs(v.get("ids")))
+		for (auto it = idx_.lower_bound(id); it != idx_.end() && it->first.compare(0, id.size(), id) == 0; ++it)
+			if (it->second.h.id == id && (it->second.hop == peer || it->first == id)) took_custody(it->second, peer);
 }
 
 // The next hop has stored it: it deleted the handed file (or, from an older station, a custody note said so).
@@ -1804,7 +2474,8 @@ void Bundles::took_custody(BundleRec &r, const std::string &peer)
 	if (!r.mbox.empty()) { po_collected(r, peer); return; }   // (a post office: the user took it from its mailbox)
 	if (r.role == "source" && r.wants_receipt()) {
 		unplace(r);   // (the neighbour deleted its copy; ours goes too)
-		set_status(r, "custody", "custody at " + peer + " (waiting for the receipt from " + r.h.dest() + ")");
+		set_status(r, "custody", "custody at " + peer + " (waiting for the receipt" + (r.h.carried().size() > 1 ? "s" : "") + " from " + r.h.dest_text() + ")");
+		if (r.h.multi() && !r.mstat.empty()) member_final(r);   // (answers that came before the custody: kept, said)
 	} else {
 		drop_copies(r);
 		set_status(r, "custody", peer + " took custody: deleted here");
@@ -1832,18 +2503,68 @@ void Bundles::on_receipt(const Bundle &b)
 		return std::find(lv.holders.begin(), lv.holders.end(), b.h.src) != lv.holders.end();
 	};
 	for (const BundleReceipt &e : rs) {
+		if (e.id.size() < 16) continue;
+		// a staging station: the destination took another staged copy, this one goes (routing.md "Portable and mobile")
+		if (e.status == BUNDLE_TAKEN) {
+			seen_["t:" + e.id.substr(0, 16)] = int64_t(now_) + 60 * 86400;   // (a copy still on its way here goes too)
+			for (auto it = idx_.lower_bound(e.id.substr(0, 16)); it != idx_.end() && it->first.compare(0, 16, e.id.substr(0, 16)) == 0; ++it)
+				if (it->second.h.stage_at == me && it->second.role != "dest") on_taken(it->second, at, e.why);
+			continue;
+		}
+		// a destination set made here: each member's answer, on the copies that carry it
+		{
+			std::vector<BundleRec *> mine;
+			for (auto it = idx_.lower_bound(e.id.substr(0, 16)); it != idx_.end() && it->first.compare(0, 16, e.id.substr(0, 16)) == 0; ++it)
+				if (it->second.role == "source" && it->second.h.multi()) mine.push_back(&it->second);
+			if (!mine.empty() && e.status != BUNDLE_SIGFAIL && e.status != BUNDLE_COLLECTED) {
+				std::set<std::string> ids;
+				for (BundleRec *x : mine) ids.insert(x->h.id);
+				if (ids.size() != 1) continue;   // (two of this station's bundles share 64 bits: neither is taken)
+				std::vector<std::string> mem = e.m;
+				if (mem.empty()) mem = {b.h.src};   // (a receipt that names no member: the station that signed it)
+				const bool dest_signed = std::find(mem.begin(), mem.end(), b.h.src) != mem.end();
+				std::string mark;
+				if (!b.trust.empty()) mark = b.trust == "verified" && (dest_signed || e.status != "delivered") ? " (verified)" : " (unverified: " + (b.trust != "verified" ? rwhy : "signed by " + b.h.src) + ")";
+				std::string st, d;
+				const std::string wh = e.why.empty() ? std::string() : " (" + e.why + ")";
+				if (e.status == "delivered") { st = "delivered"; d = "delivered" + mark + " at " + at + " " + fmt_utc(double(e.t)) + wh; }
+				else if (e.status == BUNDLE_LATE) { st = "expired"; d = "expired early, not delivered: " + (e.why.empty() ? std::string("it would arrive too late") : e.why) + " (reported by " + at + mark + ")"; }
+				else if (e.status == BUNDLE_HELD) { st = BUNDLE_HELD; d = "held at " + at + mark + " for the destination's mailbox " + fmt_utc(double(e.t)) + wh; }
+				else if (e.status == BUNDLE_STAGED) { st = BUNDLE_STAGED; d = e.why.empty() ? "staged by " + at : e.why; }
+				else { st = "failed"; d = "failed: " + (e.why.empty() ? std::string("not delivered") : e.why) + " (reported by " + at + mark + ")"; }
+				for (BundleRec *x : mine) {
+					bool touched = false;
+					for (const std::string &m : mem) {
+						if (!x->h.carries(m) && !x->mstat.count(m)) continue;   // (a record it moved off still shows its answer)
+						auto cur = x->mstat.find(m);
+						if (cur != x->mstat.end() && cur->second.first == "delivered") continue;   // (delivered stays delivered)
+						x->mstat[m] = {st, d};
+						touched = true;
+					}
+					if (!touched) continue;
+					if (dest_signed && e.status == "delivered" && !b.trust.empty() && x->h.carried().size() == 1) { x->sig = b.trust == "verified" ? "verified" : "unverified"; x->sig_why = b.trust == "verified" ? std::string() : rwhy; }
+					if (!x->final_()) member_final(*x);
+					else dirty_ = true;
+				}
+				continue;
+			}
+		}
 		// a receipt names an id by its first 16 hex digits (64 bits): the one bundle made here that starts so. Another
 		// of this station's n bundles sharing them: about n / 2^64 per receipt (1e-15 for 10,000). Two that match:
 		// neither is taken (it ends as expired)
-		if (e.id.size() < 16) continue;
 		auto it = idx_.lower_bound(e.id);
 		BundleRec *m = nullptr;
 		int found = 0;
 		// (post offices: "collected" names the copy in a mailbox here, every other status a bundle made here)
 		const bool coll = e.status == BUNDLE_COLLECTED;
 		if (coll) seen_["c:" + e.id.substr(0, 16)] = int64_t(now_) + 60 * 86400;   // (a copy still on its way here goes too)
+		// (several records of ONE id: the copies of a bundle staged here, routing.md "Portable and mobile destinations")
+		std::vector<BundleRec *> ms;
+		std::set<std::string> mids;
 		for (; it != idx_.end() && it->first.compare(0, e.id.size(), e.id) == 0; ++it)
-			if (coll ? !it->second.mbox.empty() : it->second.role == "source") { m = &it->second; found++; }
+			if (coll ? !it->second.mbox.empty() : it->second.role == "source") { ms.push_back(&it->second); mids.insert(it->second.h.id); }
+		found = int(mids.size());
+		if (!ms.empty()) m = ms[0];
 		// "sigfail": a station refused a bundle in this station's name whose signature did not check. Not one made
 		// here: someone sends as this station. One made (and signed) here: a copy was damaged or tampered with (its
 		// signature stripped or changed, the id the same); not final: the bundle is sent again as usual
@@ -1856,50 +2577,58 @@ void Bundles::on_receipt(const Bundle &b)
 			continue;
 		}
 		if (found != 1) continue;
-		BundleRec &r = *m;
-		if (r.status == "delivered") continue;
-		if (coll) {   // the user collected it from its other post office: this copy goes (postoffice.md)
-			if (r.final_()) continue;
-			if (r.rep_st == "queued") ::unlink((out_dir(r.rep, me) + "/" + r.rep_outn).c_str());
-			r.rep_st = r.rep.empty() ? std::string() : "done";
+		for (BundleRec *mp : ms) {
+			BundleRec &r = *mp;
+			if (r.status == "delivered") continue;
+			if (e.status == BUNDLE_STAGED) {   // staged for a portable or mobile destination: not final
+				if (r.final_()) continue;
+				if (r.status == "queued") unplace(r);
+				set_status(r, BUNDLE_STAGED, e.why.empty() ? "staged by " + at : e.why);
+				continue;
+			}
+			if (coll) {   // the user collected it from its other post office: this copy goes (postoffice.md)
+				if (r.final_()) continue;
+				if (r.rep_st == "queued") ::unlink((out_dir(r.rep, me) + "/" + r.rep_outn).c_str());
+				r.rep_st = r.rep.empty() ? std::string() : "done";
+				drop_copies(r);
+				set_status(r, "delivered", "collected by " + r.mbox + " at " + at + " " + fmt_utc(double(e.t)) + " (the other post office): this copy deleted");
+				continue;
+			}
+			if (e.status == BUNDLE_HELD) {   // a post office took custody for the destination's mailbox: not final (postoffice.md)
+				if (r.final_() || r.status == "mailbox") continue;
+				const PoView pv = po_view ? po_view(r.h.dest()) : PoView{};
+				const bool po_ok = std::find(pv.offices.begin(), pv.offices.end(), b.h.src) != pv.offices.end();
+				std::string mark;
+				if (!b.trust.empty()) {
+					r.sig = b.trust == "verified" && po_ok ? "verified" : "unverified";
+					r.sig_why = b.trust != "verified" ? rwhy : po_ok ? std::string() : "the receipt is signed by " + b.h.src + ", not a post office of " + r.h.dest() + " here";
+					mark = r.sig == "verified" ? " (verified)" : " (unverified: " + r.sig_why + ")";
+				}
+				if (r.status == "queued") unplace(r);   // (not handed yet: the post office has it already)
+				r.custody = at;
+				set_status(r, "mailbox", "held at " + at + mark + " for " + r.h.dest() + " " + fmt_utc(double(e.t)) + ": delivered when " + r.h.dest() + " collects it" +
+				                             (e.why.empty() ? std::string() : " (" + e.why + ")"));
+				continue;
+			}
 			drop_copies(r);
-			set_status(r, "delivered", "collected by " + r.mbox + " at " + at + " " + fmt_utc(double(e.t)) + " (the other post office): this copy deleted");
-			continue;
-		}
-		if (e.status == BUNDLE_HELD) {   // a post office took custody for the destination's mailbox: not final (postoffice.md)
-			if (r.final_() || r.status == "mailbox") continue;
-			const PoView pv = po_view ? po_view(r.h.dest()) : PoView{};
-			const bool po_ok = std::find(pv.offices.begin(), pv.offices.end(), b.h.src) != pv.offices.end();
+			const std::string &why = e.why;
 			std::string mark;
 			if (!b.trust.empty()) {
-				r.sig = b.trust == "verified" && po_ok ? "verified" : "unverified";
-				r.sig_why = b.trust != "verified" ? rwhy : po_ok ? std::string() : "the receipt is signed by " + b.h.src + ", not a post office of " + r.h.dest() + " here";
+				const bool dest = from_dest(r);
+				r.sig = b.trust == "verified" && (dest || e.status != "delivered") ? "verified" : "unverified";
+				r.sig_why = b.trust != "verified" ? rwhy : dest ? std::string() : "the receipt is signed by " + b.h.src + ", not by " + r.h.dest();
 				mark = r.sig == "verified" ? " (verified)" : " (unverified: " + r.sig_why + ")";
 			}
-			if (r.status == "queued") unplace(r);   // (not handed yet: the post office has it already)
-			r.custody = at;
-			set_status(r, "mailbox", "held at " + at + mark + " for " + r.h.dest() + " " + fmt_utc(double(e.t)) + ": delivered when " + r.h.dest() + " collects it" +
-			                             (e.why.empty() ? std::string() : " (" + e.why + ")"));
-			continue;
-		}
-		drop_copies(r);
-		const std::string &why = e.why;
-		std::string mark;
-		if (!b.trust.empty()) {
-			const bool dest = from_dest(r);
-			r.sig = b.trust == "verified" && (dest || e.status != "delivered") ? "verified" : "unverified";
-			r.sig_why = b.trust != "verified" ? rwhy : dest ? std::string() : "the receipt is signed by " + b.h.src + ", not by " + r.h.dest();
-			mark = r.sig == "verified" ? " (verified)" : " (unverified: " + r.sig_why + ")";
-		}
-		if (e.status == "delivered") {
-			set_status(r, "delivered", "delivered" + mark + " at " + at + " " + fmt_utc(double(e.t)) + (why.empty() ? "" : " (" + why + ")"));
-			r.done = e.t > 0 ? double(e.t) : now_;
-		} else if (e.status == BUNDLE_LATE) {   // dropped on the way: the router there expected it after its expiry
-			set_status(r, "expired", "expired early, not delivered: " + (why.empty() ? std::string("it would arrive too late") : why) + " (reported by " + at + mark + ")" +
-			                             (r.original.empty() ? std::string() : " (the original is kept at " + r.original + ")"));
-		} else {
-			set_status(r, "failed", "failed: " + (why.empty() ? std::string("not delivered") : why) + " (reported by " + at + mark + ")");
-		}
+			if (e.status == "delivered") {
+				set_status(r, "delivered", "delivered" + mark + " at " + at + " " + fmt_utc(double(e.t)) + (why.empty() ? "" : " (" + why + ")"));
+				r.done = e.t > 0 ? double(e.t) : now_;
+			} else if (e.status == BUNDLE_LATE) {   // dropped on the way: the router there expected it after its expiry
+				set_status(r, "expired", "expired early, not delivered: " + (why.empty() ? std::string("it would arrive too late") : why) + " (reported by " + at + mark + ")" +
+				                             (r.original.empty() ? std::string() : " (the original is kept at " + r.original + ")"));
+			} else {
+				set_status(r, "failed", "failed: " + (why.empty() ? std::string("not delivered") : why) + " (reported by " + at + mark + ")");
+			}
+		}   // (each copy)
 	}
 }
 
@@ -1928,7 +2657,7 @@ void Bundles::deliver(BundleRec &r, const Bundle &b, const std::string &from)
 		for (const std::string &id : ids) {
 			auto it = idx_.find(id);
 			if (it != idx_.end()) set_status(it->second, "failed", "failed: " + err);
-			receipts_out_[b.h.src].push_back(Receipt{id, "failed", err + " at " + me, int64_t(now_)});
+			rcpt(it != idx_.end() ? it->second.h : b.h, b.h.src, "failed", err + " at " + me);
 		}
 		rm_tree(cd);
 		return;
@@ -1945,15 +2674,26 @@ void Bundles::deliver(BundleRec &r, const Bundle &b, const std::string &from)
 
 void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::string> ids)
 {
+	// (the record of each chunk: r for this one; a destination set may have a transit copy here with the same id)
+	auto rec_of = [&](const std::string &id) -> BundleRec * {
+		if (id == r.h.id) return &r;
+		BundleRec *f = nullptr;
+		for (auto it = idx_.lower_bound(id); it != idx_.end() && it->first.compare(0, id.size(), id) == 0; ++it)
+			if (it->second.h.id == id && (!f || it->second.role == "dest")) f = &it->second;
+		return f;
+	};
 	auto all = [&](const std::string &st, const std::string &detail, const std::string &rst, const std::string &why) {
 		for (const std::string &id : ids) {
-			auto it = idx_.find(id);
-			if (it != idx_.end()) set_status(it->second, st, detail);
-			if (b.h.src != me && !bundle_no_receipt(b.h.type)) receipts_out_[b.h.src].push_back(Receipt{id, rst, why, int64_t(now_)});
+			BundleRec *x = rec_of(id);
+			if (x) set_status(*x, st, detail);
+			if (!bundle_no_receipt(b.h.type)) {
+				BundleHeader h = x ? x->h : r.h;
+				h.id = id;
+				rcpt(h, b.h.src, rst, why);
+			}
 		}
 		dirty_ = true;
 	};
-	(void)r;
 	if (!b.h.key.empty()) {
 		const std::string k = b.h.key + "|" + b.h.src;
 		if (latest_.count(k) && latest_[k] > b.h.created) { all("superseded", "not delivered: a newer version arrived first", "delivered", "superseded by a newer version"); return; }
@@ -1996,8 +2736,17 @@ void Bundles::deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::stri
 	const std::string mark = b.trust.empty() ? std::string() : b.trust == "verified" ? " (signed by " + b.h.src + ", verified)"
 	                                                                                  : " (" + b.trust + ": not verified as from " + b.h.src +
 	                                                                                        (signing::built() ? ")" : "; this build checks no signatures)");
+	// a staged copy (routing.md "Portable and mobile destinations"): the other staging stations are told to withdraw theirs
+	if (!r.h.stage_set.empty()) {
+		std::vector<std::string> others;
+		for (const std::string &s : r.h.stage_set) if (s != r.h.stage_at && s != me) others.push_back(s);
+		const std::string why = "taken at " + (r.h.stage_at.empty() ? std::string("?") : r.h.stage_at) + " by " + me;
+		for (const std::string &s : others) rcpt(r.h, s, BUNDLE_TAKEN, why);
+		const std::string w = "delivered at " + r.h.stage_at + (others.empty() ? std::string() : "; staged copies at " + join(others) + " withdrawn");
+		note = note.empty() ? w : note + "; " + w;
+	}
 	all("delivered", "delivered here: " + where + mark, "delivered", note);
-	for (const std::string &id : ids) { auto it = idx_.find(id); if (it != idx_.end()) it->second.done = now_; }
+	for (const std::string &id : ids) { BundleRec *x = rec_of(id); if (x) x->done = now_; }
 }
 
 // ---------------------------------------------------------------- to/<CALL>/ and .signum-dest
@@ -2251,7 +3000,11 @@ void Bundles::housekeeping()
 		}
 		if (r.h.expires <= int64_t(now_)) {
 			drop_copies(r);
-			if (r.role == "source")
+			if (r.role == "source" && r.h.multi()) {
+				for (const std::string &d : open_members(r)) r.mstat[d] = {"expired", "expired, not delivered: no receipt from " + d + " by " + fmt_utc(double(r.h.expires))};
+				for (auto &m : r.mstat) if (m.second.first == BUNDLE_STAGED || m.second.first == BUNDLE_HELD) m.second = {"expired", "expired, not delivered (" + m.second.second + ")"};
+				member_final(r);
+			} else if (r.role == "source")
 				set_status(r, "expired", "expired, not delivered: no receipt from " + r.h.dest() + " by " + fmt_utc(double(r.h.expires)) +
 				                             (r.original.empty() ? std::string() : " (the original is kept at " + r.original + ")"));
 			else if (r.role == "transit") set_status(r, "expired", "expired here before " + (r.hop.empty() ? std::string("a next hop") : r.hop) + " took custody: deleted");
@@ -2284,19 +3037,43 @@ void Bundles::housekeeping()
 				// two nearly equal routes do not take turns)
 				std::vector<std::string> p = r.h.path;
 				for (const std::string &x : r.late) p.push_back(x);
-				HopChoice c = choose(r.h, p);
-				if (c.hop.empty() && !r.late.empty()) c = choose(r.h, r.h.path);
-				const bool better = r.eta <= 0 || c.eta <= 0 || c.hop.empty() || (c.eta - now_) < 0.8 * std::max(0.0, r.eta - now_);
-				if (c.hop != r.hop && better) place(r);
+				if (r.h.multi() && r.h.stage_at.empty()) {   // (a destination set: its members now go different ways)
+					if (multi_moved(r, p)) place(r, r.late);
+				} else {
+					HopChoice c = r.h.stage_at.empty() || r.h.stage_at == me ? choose(r.h, p) : choose_for(r.h, r.h.stage_at, p);
+					if (c.hop.empty() && !r.late.empty()) c = r.h.stage_at.empty() || r.h.stage_at == me ? choose(r.h, r.h.path) : choose_for(r.h, r.h.stage_at, r.h.path);
+					const bool better = r.eta <= 0 || c.eta <= 0 || c.hop.empty() || (c.eta - now_) < 0.8 * std::max(0.0, r.eta - now_);
+					if (c.hop != r.hop && better && r.h.stage_at != me) place(r);
+				}
 			}
 		}
 		// no custody (passing through) or no receipt (the source) in time: again, another way. A bundle still queued
 		// for a hop the router expected to meet counts too: that station has not been in touch
 		const bool waiting = r.mbox.empty() && (r.status == "handed" || (r.status == "queued" && r.hop_eta > 0) || (r.role == "source" && r.status == "custody" && r.wants_receipt()));
 		const double after = resend_after(r);
+		// (a destination set at its source: only the members with no answer go again; none: it waits for them)
+		std::vector<std::string> open;
+		if (waiting && r.role == "source" && r.h.multi() && r.status == "custody") {
+			open = open_members(r);
+			if (open.empty()) { ++it; continue; }
+		}
 		if (waiting && now_ - r.placed > after) {
 			const std::string was = r.hop;
 			const bool receipt = r.role == "source" && r.status == "custody";
+			if (!open.empty() && open.size() < r.h.carried().size()) {
+				// the answered members stay on a record of their own (no copy: their answers, the final receipts)
+				std::vector<std::string> rest;
+				for (const std::string &d : r.h.carried()) if (std::find(open.begin(), open.end(), d) == open.end()) rest.push_back(d);
+				BundleRec s = r;
+				s.key.clear();
+				s.hop.clear();
+				s.outn.clear();
+				s.stored = false;
+				s.status = BUNDLE_STAGED;
+				s.h.carry(rest);
+				member_final(add_rec(s));
+				r.h.carry(open);
+			}
 			unplace(r);       // (the old copy, if still there)
 			r.resends++;      // (a new file name)
 			r.hop.clear();

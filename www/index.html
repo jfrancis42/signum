@@ -2546,6 +2546,17 @@ function bndExp(b) {
   const ex = b.never ? "never expires (kept until delivered or cancelled)" : b.expires ? `expires ${b.expires > now ? "in " + bndDur(b.expires - now) : "now"} (${new Date(b.expires * 1000).toISOString().slice(0, 16).replace("T", " ")}Z)` : "";
   return `<span class="bex">${esc([age, ex].filter(x => x).join(" · "))}</span>`;
 }
+// a destination set's copy and staging (docs/md/bundles.md "One bundle for many destinations", routing.md "Portable and
+// mobile destinations"): "one copy for 5 destinations via X", "split here: 2 via A, 3 via B", "staged at HB1, HB2 (...)"
+function bndMulti(b) {
+  const p = [];
+  if (b.carry && b.carry.length > 1) p.push(`one copy for ${b.carry.length} destinations${b.hop ? " via " + b.hop : ""} (${b.carry.join(", ")})`);
+  else if (b.carry && b.dsts) p.push(`the copy for ${b.carry.join(", ")} (of ${b.dsts.length} destinations)`);
+  if (b.split) p.push(b.split);
+  if (b.stage_at && !b.split) p.push(`staged copy for ${b.stage_at}` + (b.stage_set ? ` (staged at ${b.stage_set.join(", ")})` : ""));
+  if (b.mstat) { const done = Object.entries(b.mstat).filter(([, a]) => a.s === "delivered").length; if (b.dsts) p.push(`${done} of ${(b.carry || b.dsts).length} answered as delivered`); }
+  return p.join(" · ");
+}
 function bndRender() {
   const list = bndList.filter(b => b.type !== "custody");
   const rows = list.slice(0, 200).map(b => {
@@ -2553,7 +2564,7 @@ function bndRender() {
     const ch = b.chunk && b.chunk[1] > 1 ? ` (${b.chunk[0] + 1}/${b.chunk[1]})` : "";
     const t = b.updated ? new Date(b.updated * 1000).toISOString().slice(5, 16).replace("T", " ") : "";
     return `<div class="bndrow bnd-${esc(b.status)}" title="${esc(b.id)} · path ${esc((b.path || []).join(" → "))}"><span>${t}</span><span>${BND_ROLE[b.role] || esc(b.role)}</span>` +
-      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}${b.sig === "verified" ? " (verified)" : b.sig ? " (" + (b.sig === "bad" ? "signature failed" : "unverified") + ")" : ""}</span><span class="bd">${esc(b.detail || "")}</span>${bndExp(b)}${bndRoute(b)}</div>`;
+      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}${b.sig === "verified" ? " (verified)" : b.sig ? " (" + (b.sig === "bad" ? "signature failed" : "unverified") + ")" : ""}</span><span class="bd">${esc(b.detail || "")}</span>${bndExp(b)}${bndRoute(b)}${b.dsts || b.split || b.stage_at ? `<span class="bex">${esc(bndMulti(b))}</span>` : ""}</div>`;
   });
   $("#bndlist").innerHTML = rows.length ? rows.join("") : `<div class="saved">No bundles yet.</div>`;
   $("#bndlist").querySelectorAll(".bnr").forEach(e => e.onclick = () => send({type: "route_explain", id: e.dataset.id}));
@@ -2723,7 +2734,24 @@ function mgRecState(r) {
   if (st === "custody") return ["way", "on its way: " + hop + " has it" + eta];
   if (st === "mailbox") return ["way", "held at the post office " + hop + ver + ": delivered when " + r.dst + " collects it"];
   if (st === "group") return ["way", r.detail || "on its way to the group"];
+  if (st === "staged") return ["way", r.detail || "staged for a portable/mobile destination"];
+  if (st === "withdrawn") return ["delivered", r.detail || "delivered elsewhere; this staged copy withdrawn"];
   return ["way", st + (r.detail ? ": " + r.detail : "")];
+}
+// one member of a destination set (bundles.md "One bundle for many destinations"): its own answer, else its copy's state
+function mgMemState(r, to) {
+  const a = r && r.mstat && r.mstat[to];
+  if (!a) return mgRecState(r);
+  if (a.s === "delivered" || a.s === "failed" || a.s === "expired") return [a.s, a.d];
+  return ["way", a.d || a.s];
+}
+// a copy's split and staging lines ("one copy for N destinations via X", "split here: ...", "staged at ...")
+function mgCopyLines(r) {
+  let h = "";
+  if (r.carry && r.carry.length > 1) h += `<div class="d">one copy for ${r.carry.length} destinations${r.hop ? " via " + esc(r.hop) : ""}</div>`;
+  if (r.split) h += `<div class="d">${esc(r.split)}</div>`;
+  if (r.carry) h += r.carry.map(m => { const [cc, ss] = mgMemState(r, m); return `<div class="d"><span class="st-${cc}">${esc(m)}: ${esc(ss)}</span></div>`; }).join("");
+  return h;
 }
 // a sent item's overall status, from its bundles' records (chunks and copies per recipient)
 function mgOutState(o) {
@@ -2882,9 +2910,10 @@ function mgOpen(f, id) {
       return `<div class="one"><span class="st-${cc}">${esc(r.dst)}${r.chunk && r.chunk[1] > 1 ? ` (part ${r.chunk[0] + 1} of ${r.chunk[1]})` : ""}${r.type === "file" ? " · " + esc(r.name) : ""}: ${esc(ss)}</span>` +
         (r.route && r.route.length && cc !== "delivered" && cc !== "failed" && cc !== "expired" ? `<div class="d">route ${esc(r.route.join(" → "))}${r.internet ? " (an internet head start)" : ""}</div>` : "") +
         (r.path && r.path.length > 1 ? `<div class="d">so far: ${esc(r.path.join(" → "))}</div>` : "") +
-        (cc === "delivered" && r.detail ? `<div class="d">${esc(r.detail)}</div>` : "") + `</div>`; }).join("");
+        (cc === "delivered" && r.detail ? `<div class="d">${esc(r.detail)}</div>` : "") + mgCopyLines(r) + `</div>`; }).join("");
     const mem = (o.members || []).map(m => {
-      const r = (o.recs || []).find(x => x.id === m.id), [cc, ss] = r ? mgRecState(r) : (m.id && m.kind === "inet" ? ["delivered", "sent out by this station (the mail gateway)"] : ["held", "not sent"]);
+      const r = (o.recs || []).find(x => x.id === m.id && (!x.carry || x.carry.includes(m.to) || (x.mstat && x.mstat[m.to]))) || (o.recs || []).find(x => x.id === m.id),
+        [cc, ss] = r ? mgMemState(r, m.to) : (m.id && m.kind === "inet" ? ["delivered", "sent out by this station (the mail gateway)"] : ["held", "not sent"]);
       return `<div class="one"><span class="st-${cc}">${esc(m.to)}${m.kind === "inet" ? " (internet, by mail)" : ""}: ${esc(ss)}</span><div class="d">member of ${esc(m.via)}</div></div>`;
     }).join("");
     v.innerHTML = (o.net ? `<div class="mgtrain">TRAINING (network ${esc(o.net)}): not real traffic</div>` : "") +

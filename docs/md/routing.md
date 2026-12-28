@@ -40,7 +40,7 @@ area 0, so that most stations need to know only their own area and the way to th
 | **Link-state advertisement (LSA)**, refreshed every 30 min, aged out after 60 | The [node record](nodes.md) (the map entry): key, position, labels, services, links with their hours, speed, reliability and last contact; signed when signing is on. Valid 7 days, renewed daily by a 175-byte envelope; reissued only when a link changes noticeably | a whole record costs real airtime on a slow link; the renewal must stay tiny |
 | **Reliable flooding** with database descriptions and acknowledgements, in seconds | Records ride on the syncs that happen anyway, **summary first**: the two stations swap a one-line-per-record summary and send only what the other lacks. A change crosses the mesh one sync per hop: hours to days | there is no separate control channel; flooding uses the same contacts as traffic |
 | **Shortest path first** (Dijkstra) over fixed costs | A hop-bounded **earliest-arrival** search (time-dependent Bellman-Ford) over *expected contact times*: for each link, when the next contact is more likely than not, given the hours it has met in, its reliability and its freshness; then the transfer time at its measured speed | the cost of a link depends on the time of day the bundle reaches it: a link that meets at 03 UTC is worth nothing to a bundle that arrives at 04 |
-| **Areas and area 0**; area border routers summarise their areas into the backbone | **Areas and the backbone** (`--area`, `--backbone`): records flood inside their area, backbone nodes' records among the backbone too; each backbone node publishes a small **area summary** (call, last seen, labels), and all of them together are the **active list** every station holds | the same reason as OSPF's: a leaf need not hold every other leaf's record ([below](#areas-and-the-backbone)) |
+| **Areas and area 0**; area border routers summarise their areas into the backbone | **Areas and the backbone** (`--area`, `--backbone`): records flood inside their area, backbone nodes' records to every station; each backbone node publishes a small **area summary** (call, last seen, labels), and all of them together are the **active list** every station holds | the same reason as OSPF's: a leaf need not hold every other leaf's record ([below](#areas-and-the-backbone)) |
 | **Designated router** on a broadcast segment | not used: every link is between two stations, even on a shared packet channel | a sync is a two-station session |
 | **Packets forwarded** at once; a lost packet is the sender's problem | **Store-and-forward with custody**: each hop keeps the bundle on disk until the next one has taken it, and the source keeps its copy until the destination's **receipt** comes back (routed back like any bundle) | a hop may wait days for its next contact; nothing may be lost meanwhile |
 | A consistent database prevents loops | Each bundle carries its path and a hop limit (8 by default): it never visits a station twice, and each station holds one copy | maps on two stations can differ for days |
@@ -288,8 +288,9 @@ above. Small meshes need nothing.
 **What floods where.**
 
 - **A record with an area** (all of its detail: links, watch plan, position, labels, post offices) goes only to
-  neighbours of the same area. A backbone node's record also goes to the other backbone nodes. A leaf therefore
-  never holds the records of another area's stations, not even those of its backbone nodes.
+  neighbours of the same area. **A backbone node's record goes to every station**, whatever its area (owner,
+  2026-12-28: every leaf knows every hub, so it has another to try when its own fail). A leaf therefore holds its
+  own area's records and every backbone node's, never the records of another area's leaves.
   - The exception is a direct neighbour: every station hands its own record to every neighbour, because that is
     how the neighbour learns its area.
   - A neighbour whose own record has not arrived yet gets only records without an area, plus ours. The rest
@@ -360,9 +361,9 @@ entries, about 30 KB, where the flat mesh costs 500 records, about 200 KB and mo
 
 **Not covered (yet).**
 
-- The backbone must be **connected by itself**, as OSPF's area 0 must. Backbone records cross only between backbone
-  nodes, or inside the area of the node that issued them. Two backbone nodes joined only through another area's
-  leaves do not learn of each other.
+- The backbone must be **connected by itself**, as OSPF's area 0 must. Backbone records reach every station, but
+  the routes between areas run over backbone links only: two backbone nodes joined only through another area's
+  leaves know of each other and still carry nothing between them.
 - **Post offices** and **mail homes** (a call with several nodes) are decided where the destination's record is
   held: in its own area. A bundle for a station in another area goes there first.
 - With **signing switched on**, a bundle from another area arrives as "unknown key" (delivered, marked), because the
@@ -372,6 +373,50 @@ entries, about 30 KB, where the flat mesh costs 500 records, about 200 KB and mo
   areas' stations are joined to one another, not only through stations with no area.
 - An older Signum (before areas) treats a record with an area as any record and floods it everywhere. It does not
   read area summaries, and none are sent to it.
+
+## One bundle for many destinations
+
+A bundle for a set of destinations is routed destination by destination at every station: the router picks each
+one's next hop as for a bundle to it alone, and the destinations that share a next hop go as one copy. It is split
+only where the routes diverge, so a message for 20 stations behind one backbone link crosses that link once
+([bundles.md](bundles.md#one-bundle-for-many-destinations)). Routing itself is unchanged: the split is the router's
+answer, asked once per destination.
+
+**Files go toward their destinations' usual nodes, never to every backbone node.** The router chooses one next hop
+per destination, as it does for every bundle (this has always been so; it is stated here because the staging rule
+below is the only exception). What floods is the map: node records, aliases and area summaries.
+
+## Portable and mobile destinations
+
+A station whose record says it is portable or mobile (`kd` contains `p` or `m`: [nodes.md](nodes.md#fixed-portable-mobile))
+may turn up at any node of its area, not at the one it usually syncs with. Two rules follow.
+
+- **Small bundles are staged.** A bundle for such a station of at most `stage_kb` (config.json of the bundle layer,
+  default 32 kB; 0: never), one chunk, that asks for a receipt, is staged by the first backbone node of the
+  destination's area it reaches (the last on the way in from another area, or the first of a station inside it). It
+  makes one copy for every backbone node of that area and one for the destination's home (its mail home, else its
+  first post office): each copy is routed to its staging station and waits there ("staged here for N0MOB ...: handed
+  over when N0MOB syncs with N0HB2"). The first one the station syncs with hands it over; the destination's receipt
+  goes to the source ("delivered at N0HB2; staged copies at N0HB1, N0HOME withdrawn"), and a **taken** notice (a
+  receipt entry with the status `taken`) goes to every other staging station, which deletes its copy ("withdrawn").
+  A copy still on its way when the notice arrives is dropped on arrival. Staged copies expire with the bundle. The
+  source is told where it is staged (a receipt entry `staged`, not final: "staged at N0HB1, N0HB2, N0HOME (mobile
+  destination N0MOB)"). Staging costs one copy per staging station, which is why it is only for small bundles.
+- **Large bundles follow the station.** A bigger bundle, or any bundle for a portable or mobile station with no area,
+  goes toward the node the station was **last seen at**, when this station does not sync with it directly. The last
+  sighting is the newest of: this station's own contact with it, the links of the records held here (each to the
+  day), and the active list, where each backbone node's summary says where each member and each visitor (a station of
+  another area that one of its stations had a contact with) was last seen. The route says it: "following N0MOB
+  (mobile): last seen at N0HB2 ...". At that node the bundle is routed as usual; there the station is usually a
+  direct neighbour.
+- **No area: no staging.** In a mesh without areas there is no area to stage in, so only the follow rule applies,
+  when a sighting is known. Everything else is unchanged.
+
+Not covered: the follow rule takes a large bundle away from a post office that holds a mailbox for a mobile station
+(the bundle goes toward its last-seen node instead of waiting to be collected); a station that has never been seen
+anywhere is routed as before. A staged copy is handed over when the station has a folder at the staging node
+(it synced there once); a station that syncs with a node for the very first time gets it at the second sync there
+if the staging pass ran before its folder existed.
 
 ## When a hop does not take it
 

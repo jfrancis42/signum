@@ -6,6 +6,22 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (3.0.0-pre5)
 
 Changed:
+- **One bundle for many destinations** (pre5 item 14): a message for several stations (typed, or an alias's members, or
+  anycast labels) goes as ONE bundle carrying the destination set, split at each station only where the routes diverge
+  ("one copy for 20 destinations via N0HUB", "split here: 2 via A, 3 via B"); held destinations stay in one held copy
+  with their reasons; custody per copy; a receipt from each destination, the sent item tracking each member. A group
+  label's copies for the members known at once are one set too. New bundle format 3 (written only for a set: a single
+  destination is format 2 as before) and receipt format 2 (only when it names members): an older station refuses a
+  format 3 bundle with the reason and does not read a format 2 receipt. The network flavor stays `alpha-1` (an open
+  decision: [compatibility](compatibility.md)). Mail to stations is still one bundle per station (Bcc stays blind).
+  [bundles](bundles.md#one-bundle-for-many-destinations)
+- **Portable and mobile destinations**: a small bundle (`stage_kb`, default 32 kB) for a station whose record says
+  portable or mobile is staged by the first backbone node of its area at every backbone node of that area and its home;
+  the first it syncs with hands it over, its receipt goes to the source and a `taken` notice withdraws the other
+  copies. A larger one (or any, with no area) follows the node it was last seen at; area summaries now carry where
+  each member and each visitor was last seen, and how it is operated. [routing](routing.md#portable-and-mobile-destinations)
+- **Backbone node records go to every station**, whatever its area (they went only among the backbone nodes): every
+  leaf knows every hub. [routing](routing.md#areas-and-the-backbone)
 - **One `signum-loopback`, the modem a parameter** (owner, 2026-12-28): `signum-loopback [MODEM] [start|stop|status|reset]`
   replaces `signum-loopback-default`, `signum-loopback-modem` and the sixteen `signum-loopback-MODE` commands (gone, no aliases):
   no MODEM is Signum's own modem, otherwise one of the external modems by the names in use (`1200-direwolf`, `xara-licensed`,
@@ -148,6 +164,9 @@ Added:
   book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
 
 Fixed:
+- **A sync call over TCP refused at once no longer wedges the station** (found by the multi-destination live test): a
+  call to a station that was gone (connection refused on the spot) could end before the station looked, the end went
+  unnoticed and the station then refused every later call and every incoming link as busy, until restarted.
 - **A chat refused at its start now says why at both ends** (found while testing the network flavor): the refusing end
   logs the reason and sends it to the other side (an ERROR frame), and the caller reads what arrived with the link's end
   instead of dropping it, so a chat to a station on another flavor, an older protocol or the wrong call ends with the

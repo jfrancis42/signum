@@ -261,6 +261,20 @@ struct LabelView {
 	std::vector<std::string> inet;             // (an alias) its internet addresses
 };
 
+// What the bundle layer asks of a destination for staging and following it (docs/md/routing.md "Portable and mobile
+// destinations"): whether it roams (its record, or the active list, says portable or mobile), its area and that area's
+// backbone nodes on this station's map, its home (the mail home of a call with several nodes, else its post office),
+// and where it was last seen (the station it last had a contact with, from the records and the active list).
+struct StageView {
+	bool roams = false;
+	std::string kind;                          // "portable" or "mobile" (from the record's kd)
+	std::string area;
+	std::vector<std::string> backbone;         // the area's routable backbone nodes (this station too, when it is one)
+	std::string home;                          // "" = none known
+	std::string seen_at;                       // "" = not known
+	int64_t seen_t = 0;                        // UTC s (to the hour, or the day from a record's link)
+};
+
 // A call with more than one node (docs/md/nodes.md "One call, several nodes"): its nodes proven by the call key, and the
 // node that takes the mail for the bare call. Empty `members`: not such a call (the call is a node id as before).
 struct CallView {
@@ -336,6 +350,12 @@ struct AreaMember {
 	std::string call;
 	int64_t seen = 0;                          // UTC s (carried to the hour)
 	std::vector<NodeLabel> labels;
+	// Where it was last seen (docs/md/routing.md "Portable and mobile destinations"): the station of this area it last had
+	// a contact with, and when (to the hour); its operation letters (f p m). The member's 4th to 6th elements, or, for a
+	// station of another area seen here (a visitor, "x"), [call, at, hours, kd]. "" / 0 = not said.
+	std::string at;
+	int64_t at_t = 0;
+	std::string kd;
 };
 struct AreaSum {
 	std::string doc;                           // as signed (kept byte for byte)
@@ -345,6 +365,7 @@ struct AreaSum {
 	ed25519::Pub key{};
 	signum::flavor::Peer flavor;
 	std::vector<AreaMember> members;
+	std::vector<AreaMember> visitors;          // ("x") stations of other areas this area's stations had a contact with
 	ed25519::Sig sig{};
 	bool is_signed = true;
 	std::string encode() const;
@@ -360,6 +381,8 @@ struct ActiveEntry {
 	int64_t seen = 0;
 	std::vector<NodeLabel> labels;
 	std::vector<std::string> by;               // the backbone nodes whose summaries list it
+	std::string at, kd;                        // last seen at (the newest sighting in any summary) and its operation letters
+	int64_t at_t = 0;
 };
 
 // One member as an alias expands: a destination (a call, a node id or an @label) or an internet address.
@@ -512,6 +535,10 @@ public:
 	// way to it is (no backbone node of it held).
 	std::vector<std::string> area_gateways(const std::string &dst_area, std::string &why) const;
 	std::vector<std::string> backbone_nodes(const std::string &area) const;   // routable records: backbone and of that area
+	// Where `call` was last seen: the station with the newest contact with it, from the links of the records held here
+	// (both ends), this station's own contacts and the active list (members and visitors). false: not known.
+	bool last_seen(const std::string &call, std::string &at, int64_t &t) const;
+	StageView stage_view(const std::string &call) const;   // (docs/md/routing.md "Portable and mobile destinations")
 	std::string areas_json() const;            // node_list "areas": ours, the backbone, the summaries, the active list
 
 	// ---- aliases (docs/md/nodes.md "Aliases")

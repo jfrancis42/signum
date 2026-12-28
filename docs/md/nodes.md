@@ -38,7 +38,7 @@ record. [Signing](signing.md#what-a-signing-build-does-with-unsigned-objects) ha
 | post offices | `po`: the [post offices](postoffice.md) it names (primary, backup) and when (`pot`); `pof`: at a post office, what it offers (whom it serves, retention, quota; the service `postoffice`). Mail is redirected only when both records agree |
 | services, storage | what it offers (free text, for example `relay`, `internet`, `winlink`; a [gateway](gateways.md) adds `spacewx` and `mail`, with the labels `@SPACEWX` and `@INTERNET`, while its option is on), and free disk space to the nearest power of ten |
 | flavor (`fl`) | the network flavor the station speaks (`{"n":"alpha-1"}`), and any format it writes at another version than its flavor's. A record of another flavor is refused, said why and listed (`other_flavor`); the station is not routed to until one side updates ([Compatibility](compatibility.md)). A record without `fl` (before 3.0.0-pre5) speaks `alpha-1` |
-| area (`ar`, `bb`) | the station's [area](routing.md#areas-and-the-backbone) (`"ar":"ROCKY"`), and `"bb":1` on a backbone node. Both keys are left out when no area is set, so such a record is byte for byte as before. A record with an area floods only within its area, and a backbone node's record among the backbone nodes too ([Areas and the active list](#areas-and-the-active-list)) |
+| area (`ar`, `bb`) | the station's [area](routing.md#areas-and-the-backbone) (`"ar":"ROCKY"`), and `"bb":1` on a backbone node. Both keys are left out when no area is set, so such a record is byte for byte as before. A record with an area floods only within its area; a backbone node's record goes to every station ([Areas and the active list](#areas-and-the-active-list)) |
 | watch plan (`w`) | which modems or transports and frequencies the station sits on at what UTC times of day, and whether it answers calls there: from its active schedule, its external modems and what its operator declares ([The watch plan](#the-watch-plan-modems-and-frequencies-by-time-of-day)). At most 32 entries |
 | operation (`kd`) | how the station is operated: letters, any combination of `f` fixed, `p` portable, `m` mobile (`"kd":"fp"`). Left out when not said, so such a record is byte for byte as before; a letter this build does not know is kept and passed on ([below](#fixed-portable-mobile)) |
 
@@ -179,8 +179,10 @@ An alias (`@NETS`) is a list kept by one station and known to all: its members a
   expands in turn; a group label expands to its holders; an anycast label stays one destination (its best holder).
   Loops are cut (a note says where), depth is at most 6, one definition holds at most 100 members and the
   expansion at most 200 destinations (the rest is dropped with a note). The sender is left out.
-- **Each member gets its own bundle and receipt** ([bundles.md](bundles.md#aliases-expanded-at-the-source)): one
-  per station, and one mail bundle to `@INTERNET` carrying every internet address of the expansion.
+- **One bundle for the members, a receipt from each** ([bundles.md](bundles.md#one-bundle-for-many-destinations)):
+  a message goes as ONE bundle carrying the members' calls (split only where their routes diverge), mail as one
+  bundle per station (a Bcc stays blind), and one mail bundle to `@INTERNET` carries every internet address of the
+  expansion.
 - **Privacy.** A definition floods to every station, internet addresses included: anyone on the map can read
   them. The GUI says so when one is added, and asks again before publishing.
 - **Validity.** 30 days, renewed by the owner every 10 days (a renewal is a small `.aln` file, as for records).
@@ -239,8 +241,10 @@ and the default: nothing is assumed from a missing word.
 - **Shown** in the Network tab (a small `F`, `P`, `M` tag after the call in the node list, the words in Details), on the
   Soundings map next to the station's call, and in the API: `node_list` gives each node `kind` (the letters) and
   `kind_words`; `kind` at the top (`saved`, `run`, `fixed` when `--station-kind` set it) is this station's own.
-- **Use:** information for the person reading the map. A mobile or portable station's position is more likely to be old
-  (the position's age is shown as before). Routing does not use it today.
+- **Use:** information for the person reading the map (a mobile or portable station's position is more likely to be
+  old), and **routing**: a small bundle for a portable or mobile station of an area is staged at every backbone node of
+  that area and its home, and a large one follows the node it was last seen at
+  ([routing.md](routing.md#portable-and-mobile-destinations)).
 
 ## The watch plan: modems and frequencies by time of day
 
@@ -327,10 +331,11 @@ transport or frequency that is open at the time is left for later ([Routing](rou
 ## Areas and the active list
 
 With an [area](routing.md#areas-and-the-backbone) set (`--area`, the Network tab, `node_area`), a record no longer
-floods everywhere. It goes only to neighbours of the same area, and a backbone node's record to the other backbone
-nodes too. Every station still hands its own record to each neighbour. A neighbour whose record has not arrived yet
-(so its area is not known) gets only records without an area until it has. Revocations and aliases flood everywhere,
-as before.
+floods everywhere. It goes only to neighbours of the same area. A **backbone node's record goes to every station**,
+whatever its area (since 3.0.0-pre5): every leaf knows every hub, so it has another to try when its own fail. Every
+station still hands its own record to each neighbour. A neighbour whose record has not arrived yet (so its area is
+not known) gets only records without an area, and backbone nodes' records, until it has. Revocations and aliases
+flood everywhere, as before.
 
 **The active list.** It is the one list that crosses every area. Each backbone node issues an **area summary** of
 its area: one signed file listing, for each station whose valid record it holds (itself included), the call, when it
@@ -351,7 +356,14 @@ checks there). Nothing more: no links, frequencies, positions or plans.
   `signum-area-v1\n` + the document. A build without signing writes it unsigned.
   - The document holds `v`, `c` (the backbone node), `a` (its area), `s`, `i`, `e` (sequence, issued, expires),
     `k` (its node key), `fl` (its flavor), `net` in training, and `m`, the members: `["N0RRR",491234,"HQ +ALL-NM"]`.
-    The number is hours since 1970, and a group label is marked `+`.
+    The number is hours since 1970, and a group label is marked `+`. When known, a member goes on with where it was
+    last seen and how it is operated: `["N0RRR",491234,"","N0HUB",491230,"pm"]` (the node, its hour, the `kd`
+    letters; an older build reads the first three).
+  - `x`, the **visitors**: stations of another area (or none) that a station of this area had a contact with in the
+    last `active_hours`, where: `["N0MOB","N0HB2",491233,"m"]`. Backbone nodes are left out (their records are on
+    every station). The active list takes from both the newest last-seen node per station (`at`, `at_t` in
+    `areas_json`), which the follow rule for large bundles uses
+    ([routing.md](routing.md#portable-and-mobile-destinations)).
   - Unknown keys are kept in the signed bytes. A summary of 2 stations is about 230 bytes, and each further station
     adds about 20.
 - **Taking one in**: the same checks as a record (format, training network, flavor, signature, clock, expiry,

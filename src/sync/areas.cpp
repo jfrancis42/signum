@@ -162,9 +162,25 @@ bool AreaSum::decode(const std::string &b, AreaSum &s, std::string &err)
 			if (!call_ok(e.call)) continue;
 			e.seen = int64_t(x.a[1].n) * 3600;
 			if (x.a.size() > 2 && x.a[2].kind == jsonm::Value::STR) e.labels = labels_from(x.a[2].s);
+			// (where it was last seen and how it is operated: routing.md "Portable and mobile destinations")
+			if (x.a.size() > 4 && x.a[3].kind == jsonm::Value::STR && x.a[4].kind == jsonm::Value::NUM && call_ok(x.a[3].s)) { e.at = x.a[3].s; e.at_t = int64_t(x.a[4].n) * 3600; }
+			if (x.a.size() > 5 && x.a[5].kind == jsonm::Value::STR) e.kd = x.a[5].s.substr(0, 8);
 			s.members.push_back(e);
 		}
 	}
+	// stations of other areas this area's stations had a contact with: [call, at, hours, kd]
+	if (const jsonm::Value *m = v.get("x"); m && m->kind == jsonm::Value::ARR)
+		for (const jsonm::Value &x : m->a) {
+			if (s.visitors.size() >= AREA_MAX_MEMBERS) break;
+			if (x.kind != jsonm::Value::ARR || x.a.size() < 3 || x.a[0].kind != jsonm::Value::STR || x.a[1].kind != jsonm::Value::STR || x.a[2].kind != jsonm::Value::NUM) continue;
+			AreaMember e;
+			e.call = x.a[0].s;
+			e.at = x.a[1].s;
+			if (!call_ok(e.call) || !call_ok(e.at)) continue;
+			e.at_t = int64_t(x.a[2].n) * 3600;
+			if (x.a.size() > 3 && x.a[3].kind == jsonm::Value::STR) e.kd = x.a[3].s.substr(0, 8);
+			s.visitors.push_back(e);
+		}
 	return true;
 }
 
@@ -180,7 +196,8 @@ std::string AreaSum::hash8() const { return sha_hex(doc).substr(0, 8); }
 std::string AreaSum::member_key() const
 {
 	std::string k = area + "\n";
-	for (const AreaMember &m : members) k += m.call + " " + labels_text(m.labels) + "\n";
+	for (const AreaMember &m : members) k += m.call + " " + labels_text(m.labels) + " " + m.at + " " + m.kd + "\n";   // (a new last-seen node is a change)
+	for (const AreaMember &m : visitors) k += "x " + m.call + " " + m.at + " " + m.kd + "\n";
 	return k;
 }
 
@@ -251,11 +268,12 @@ std::string Nodes::set_area(const std::string &a, bool bb)
 bool Nodes::in_scope(const NodeBody &b, const std::string &call, const std::string &peer) const
 {
 	if (b.area.empty() || call == me) return true;   // no area: everywhere, as before; ours: to every neighbour
+	// a backbone node's record goes to every station, whatever its area (owner, 2026-12-28): every leaf knows every hub
+	// to try when its own fail
+	if (b.bb) return true;
 	auto it = held_.find(peer);
 	if (it == held_.end()) return false;   // (a peer whose record is not here yet: its area is not known; next pass)
-	const NodeBody &pb = it->second.rec.body;
-	if (pb.area == b.area) return true;
-	return b.bb && pb.bb;                  // a backbone node's record: among the backbone nodes
+	return it->second.rec.body.area == b.area;
 }
 
 std::map<std::string, ActiveEntry> Nodes::active() const
@@ -267,10 +285,88 @@ std::map<std::string, ActiveEntry> Nodes::active() const
 		for (const AreaMember &x : s.members) {
 			ActiveEntry &e = m[x.call];
 			if (e.call.empty() || x.seen > e.seen) { e.call = x.call; e.seen = x.seen; e.area = s.area; e.labels = x.labels; }   // (the newest sighting)
+			if (!x.at.empty() && x.at_t > e.at_t) { e.at = x.at; e.at_t = x.at_t; }
+			if (!x.kd.empty()) e.kd = x.kd;
 			e.by.push_back(s.call);
 		}
 	}
+	// visitors: a station of another area seen at a station of this one (it moves: routing.md "Portable and mobile
+	// destinations"). Only where it was seen, and only for a station some area lists as a member
+	for (const auto &kv : sums_) {
+		const AreaSum &s = kv.second.s;
+		if (double(s.exp) <= now_) continue;
+		for (const AreaMember &x : s.visitors) {
+			auto it = m.find(x.call);
+			if (it == m.end()) continue;
+			if (x.at_t > it->second.at_t) { it->second.at = x.at; it->second.at_t = x.at_t; }
+			if (it->second.kd.empty() && !x.kd.empty()) it->second.kd = x.kd;
+		}
+	}
 	return m;
+}
+
+namespace {
+// this station's own last contact with a peer (any transport): its contact history (route.cpp note_contact)
+int64_t own_contact(const std::string &root, const std::string &peer)
+{
+	std::string s;
+	jsonm::Value v;
+	if (!slurp(root + "/.hf-sync/" + peer + "/contacts.json", s) || !jsonm::parse(s, v)) return 0;
+	double last = 0;
+	if (const jsonm::Value *t = v.get("tr"))
+		for (auto &kv : t->o) last = std::max(last, kv.second.num("last"));
+	return int64_t(last);
+}
+}  // namespace
+
+// Sightings are compared to the day: a record carries each link's last contact to the day, so two sightings on the same
+// day are a tie, and the tie goes to this station, then to the one listed first (routing.md "Portable and mobile").
+bool Nodes::last_seen(const std::string &call, std::string &at, int64_t &t) const
+{
+	at.clear();
+	t = 0;
+	int64_t best_day = -1;
+	auto offer = [&](const std::string &who, int64_t when) {
+		if (who.empty() || who == call || when <= 0) return;
+		const int64_t day = when / 86400;
+		if (day > best_day || (day == best_day && who == me && at != me)) { best_day = day; at = who; t = when; }
+	};
+	offer(me, own_contact(root, call));
+	for (const auto &kv : held_) {
+		if (!routable(kv.first) && kv.first != me) continue;
+		const NodeBody &b = kv.second.rec.body;
+		for (const NodeLink &l : b.links) {
+			if (kv.first == call) offer(l.peer, l.last);
+			else if (l.peer == call) offer(kv.first, l.last);
+		}
+	}
+	const auto al = active();
+	if (auto e = al.find(call); e != al.end()) offer(e->second.at, e->second.at_t);
+	return !at.empty();
+}
+
+StageView Nodes::stage_view(const std::string &call) const
+{
+	StageView v;
+	std::string kd;
+	if (auto it = held_.find(call); it != held_.end() && double(it->second.rec.env.exp) > now_) kd = it->second.rec.body.kd;
+	else {
+		const auto al = active();
+		if (auto e = al.find(call); e != al.end()) kd = e->second.kd;
+	}
+	v.roams = kd.find('p') != std::string::npos || kd.find('m') != std::string::npos;
+	v.kind = kd.find('m') != std::string::npos ? "mobile" : v.roams ? "portable" : "";
+	v.area = area_of(call);
+	v.backbone = backbone_nodes(v.area);
+	if (!v.area.empty() && my_backbone() && my_area() == v.area) v.backbone.insert(v.backbone.begin(), me);
+	const CallView cv = call_view(call);
+	if (!cv.home.empty()) v.home = cv.home;
+	else {
+		const PoView pv = post_office(call);
+		if (!pv.offices.empty()) v.home = pv.offices[0];
+	}
+	last_seen(call, v.seen_at, v.seen_t);
+	return v;
 }
 
 std::string Nodes::area_of(const std::string &call) const
@@ -406,11 +502,31 @@ void Nodes::issue_area()
 	s.net = net;
 	s.key = pub_;
 	const int64_t hour = int64_t(now_) / 3600 * 3600;
+	// where each station was last seen (from the records' links and this station's own contacts, not from other
+	// summaries), to the hour: routing.md "Portable and mobile destinations"
+	auto sighting = [&](const std::string &call, AreaMember &m) {
+		int64_t best = 0;
+		auto offer = [&](const std::string &who, int64_t when) {
+			if (who.empty() || who == call || when <= best) return;
+			best = when;
+			m.at = who;
+		};
+		offer(me, own_contact(root, call));
+		for (const auto &kv : held_) {
+			if (kv.first != me && !routable(kv.first)) continue;
+			for (const NodeLink &l : kv.second.rec.body.links) {
+				if (kv.first == call) offer(l.peer, l.last);
+				else if (l.peer == call) offer(kv.first, l.last);
+			}
+		}
+		m.at_t = best / 3600 * 3600;
+		if (m.at.empty()) m.at_t = 0;
+	};
 	{
 		AreaMember m;
 		m.call = me;
 		m.seen = hour;
-		if (auto o = held_.find(me); o != held_.end()) m.labels = o->second.rec.body.labels;
+		if (auto o = held_.find(me); o != held_.end()) { m.labels = o->second.rec.body.labels; m.kd = o->second.rec.body.kd; }
 		s.members.push_back(m);
 	}
 	for (const auto &kv : held_) {
@@ -422,8 +538,30 @@ void Nodes::issue_area()
 			bool g = l.group;
 			if (label_granted(kv.second.rec, l.name, g)) m.labels.push_back(NodeLabel{l.name, g});
 		}
+		m.kd = kv.second.rec.body.kd;
+		sighting(kv.first, m);
 		s.members.push_back(m);
 		if (s.members.size() >= AREA_MAX_MEMBERS) break;
+	}
+	// visitors: a station of no area here or of another (not a backbone node: those are on every map) that a station
+	// of this area had a contact with within active_s, where it was seen
+	std::set<std::string> in;
+	for (const AreaMember &m : s.members) in.insert(m.call);
+	std::set<std::string> cand;
+	for (const auto &kv : held_) {
+		if (kv.first != me && (kv.second.rec.body.area != a || !routable(kv.first))) continue;
+		for (const NodeLink &l : kv.second.rec.body.links) if (!in.count(l.peer)) cand.insert(l.peer);
+	}
+	for (const std::string &c : cand) {
+		if (s.visitors.size() >= AREA_MAX_MEMBERS) break;
+		auto r = held_.find(c);
+		if (r != held_.end() && r->second.rec.body.bb) continue;
+		AreaMember m;
+		m.call = c;
+		sighting(c, m);
+		if (m.at.empty() || now_ - double(m.at_t) > active_s + 86400) continue;
+		if (r != held_.end()) m.kd = r->second.rec.body.kd;
+		s.visitors.push_back(m);
 	}
 	if (held != sums_.end() && !force_) {
 		const AreaSum &o = held->second.s;
@@ -439,10 +577,19 @@ void Nodes::issue_area()
 	for (size_t i = 0; i < s.members.size(); i++) {
 		const AreaMember &x = s.members[i];
 		const std::string lt = labels_text(x.labels);
-		m += (i ? "," : "") + std::string("[") + q(x.call) + "," + i64(x.seen / 3600) + (lt.empty() ? std::string() : "," + q(lt)) + "]";
+		// [call, hours, labels] as before; then, when known, [.., at, its hours, kd] (an older build reads the first three)
+		std::string tail;
+		if (!x.at.empty() || !x.kd.empty()) tail = "," + q(x.at) + "," + i64(x.at_t / 3600) + (x.kd.empty() ? std::string() : "," + q(x.kd));
+		m += (i ? "," : "") + std::string("[") + q(x.call) + "," + i64(x.seen / 3600) + (lt.empty() && tail.empty() ? std::string() : "," + q(lt)) + tail + "]";
+	}
+	std::string xv;
+	for (size_t i = 0; i < s.visitors.size(); i++) {
+		const AreaMember &x = s.visitors[i];
+		xv += (i ? "," : "") + std::string("[") + q(x.call) + "," + q(x.at) + "," + i64(x.at_t / 3600) + (x.kd.empty() ? std::string() : "," + q(x.kd)) + "]";
 	}
 	s.doc = "{\"v\":" + std::to_string(AREA_V) + ",\"c\":" + q(s.call) + ",\"a\":" + q(s.area) + ",\"s\":" + i64(s.seq) + ",\"i\":" + i64(s.iss) + ",\"e\":" + i64(s.exp) +
-	        ",\"k\":" + q(key_b64(s.key)) + ",\"fl\":" + signum::flavor::advert_json() + (net.empty() ? std::string() : ",\"net\":" + q(net)) + ",\"m\":[" + m + "]}";
+	        ",\"k\":" + q(key_b64(s.key)) + ",\"fl\":" + signum::flavor::advert_json() + (net.empty() ? std::string() : ",\"net\":" + q(net)) + ",\"m\":[" + m + "]" +
+	        (xv.empty() ? std::string() : ",\"x\":[" + xv + "]") + "}";
 	s.is_signed = signing::built();
 	if (s.is_signed) s.sig = ed25519::sign(seed_, pub_, AreaSum::signed_bytes(s.doc));
 	SHeld h;
@@ -494,7 +641,7 @@ std::string Nodes::areas_json() const
 		for (const NodeLabel &l : e.labels) ls.push_back((l.group ? "+" : "") + l.name);
 		j += (f ? "" : ",") + std::string("{\"call\":") + q(e.call) + ",\"area\":" + q(e.area) + ",\"seen\":" + i64(e.seen) +
 		     ",\"active\":" + (now_ - double(e.seen) <= active_s ? "true" : "false") + ",\"labels\":" + strs_json(ls) + ",\"by\":" + strs_json(e.by) +
-		     ",\"record\":" + (held_.count(e.call) ? "true" : "false") + "}";
+		     ",\"record\":" + (held_.count(e.call) ? "true" : "false") + ",\"at\":" + q(e.at) + ",\"at_t\":" + i64(e.at_t) + ",\"kind\":" + q(e.kd) + "}";
 		f = false;
 	}
 	return j + "]}";

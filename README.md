@@ -143,6 +143,11 @@ history](docs/md/releases.md):
 - **Signum instances over a LAN, WAN or VPN**, LAN links counted as part of the mesh (port 7390, `--lan-sync`)
   ([Transports](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn)).
 - **Areas and the backbone** (OSPF's area 0) and the active list ([Routing](docs/md/routing.md#areas-and-the-backbone)).
+- **One bundle for many destinations:** a message to @group crosses the backbone once and splits only where its
+  destinations' paths part, near the stations they normally sync with; files never flood every backbone node. A small
+  bundle for a portable or mobile station is staged at the backbone nodes of its area so it can collect it wherever it
+  turns up; a large one follows the node it was last seen at. Every backbone node's map entry reaches every station
+  ([Bundles](docs/md/bundles.md#one-bundle-for-many-destinations)).
 - **The watch plan** in node records: which modems and frequencies a station listens on, and when
   ([Node records](docs/md/nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)).
 - **Fixed, portable, mobile** in the map entries (`--station-kind`, the Network tab's Operation checkboxes), shown

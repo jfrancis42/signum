@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #include "agw.hpp"
+#include "kiss_arq.hpp"   // (ax25_parse: the raw frames of beacons heard)
 
 #include <fcntl.h>
 #include "os_compat.hpp"
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 
 namespace signum::transport {
@@ -115,7 +117,9 @@ std::string AgwAdapter::parse(const std::string &spec, AgwAdapter &a)
 		else if (key == "channel") a.channel = std::atoi(v.c_str());
 		else if (key == "paclen") a.paclen = size_t(std::atoi(v.c_str()));
 		else if (key == "window") a.window = size_t(std::atoi(v.c_str()));
-		else return "--agw: unknown setting " + key + " (call, modem, channel, paclen, window)";
+		else if (key == "freq") { a.freq_khz = std::atof(v.c_str()); if (!(a.freq_khz > 0 && a.freq_khz < 1e8)) return "--agw: freq is the radio's frequency in kHz (e.g. 145010)"; }
+		else if (key == "beacon") { if (v != "on" && v != "off") return "--agw: beacon=on or beacon=off"; a.beacon_on = v == "on"; }
+		else return "--agw: unknown setting " + key + " (call, modem, channel, paclen, window, freq, beacon)";
 	}
 	if (a.port.empty() || std::atoi(a.port.c_str()) <= 0) return "--agw " + spec + ": no port";
 	if (a.paclen < 16 || a.paclen > 2048) return "--agw: paclen is 16-2048 (keep it at most Dire Wolf's PACLEN, 256 by default)";
@@ -197,6 +201,7 @@ void AgwAdapter::pump(double now)
 		err_.clear();
 		send_msg('R', "", "");
 		send_msg('m', "", "");   // monitoring on (a toggle, off on every new connection): the front panel's frame lamps
+		if (beacon_on) send_msg('k', "", "");   // raw frames on (a toggle too): the beacons heard (beacon.hpp)
 		mon_ = Mon();
 		if (log) log("connected to Dire Wolf's AGW port " + where() + " as " + wire_call() + " (channel " + std::to_string(channel) + ", " + std::to_string(modem) + " baud)");
 	}
@@ -310,6 +315,12 @@ void AgwAdapter::on_msg(char kind, int prt, const std::string &frm, const std::s
 		while (l.acked_n_ < now_acked && !l.unacked_.empty()) { l.held_ -= l.unacked_.front(); l.unacked_.pop_front(); l.acked_n_++; }
 		return;
 	}
+	case 'K':   // a raw frame Dire Wolf decoded: one byte (the KISS port and command), then the AX.25 frame, no FCS
+		if (prt == channel && data.size() > 1 && on_ui) {
+			UiFrame u;
+			if (kiss::ax25_parse(data.substr(1), u.dst, u.src, u.info)) on_ui(u);
+		}
+		return;
 	default: break;
 	}
 	if (prt != channel) return;
@@ -356,6 +367,28 @@ void AgwAdapter::on_msg(char kind, int prt, const std::string &frm, const std::s
 		links_.erase(it);
 		return;
 	}
+}
+
+bool AgwAdapter::beacon_idle(double now, std::string &why) const
+{
+	if (fd_ < 0 || connecting_) { why = "Dire Wolf's AGW port " + where() + " is not connected"; return false; }
+	if (!links_.empty()) { why = "an AX.25 link is up through Dire Wolf"; return false; }
+	if (!zombies_.empty()) { why = "an AX.25 link is still ending"; return false; }
+	if (!out_.empty()) { why = "messages are still going to Dire Wolf"; return false; }
+	if (mon_.t_heard > 0 && now - mon_.t_heard < 3) { why = "the channel is busy (a frame heard less than 3 s ago)"; return false; }
+	if (t_beacon_ > 0 && now - t_beacon_ < 3) { why = "our own frame went out less than 3 s ago"; return false; }
+	return true;
+}
+
+bool AgwAdapter::send_beacon(const std::string &dst, const std::string &info, std::string &err)
+{
+	if (fd_ < 0 || connecting_) { err = "Dire Wolf's AGW port " + where() + " is not connected"; return false; }
+	if (wire_call().empty()) { err = "this station's call is not an AX.25 call: give --agw ...,call=CALL-SSID"; return false; }
+	const std::string d = ax25_call(dst);
+	if (d.empty()) { err = "not an AX.25 destination: " + dst; return false; }
+	send_msg('M', d, info, kPidNoL3);   // unproto: one UI frame, PID F0, from the registered call
+	t_beacon_ = mono_now();
+	return true;
 }
 
 std::shared_ptr<Link> AgwAdapter::call(const std::string &peer, const std::string &kind, const std::string &addr, std::string &err)

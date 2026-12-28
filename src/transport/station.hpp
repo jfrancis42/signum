@@ -7,6 +7,7 @@
 #pragma once
 
 #include "agw.hpp"
+#include "beacon.hpp"
 #include "kiss_modem.hpp"
 #include "relay.hpp"
 #include "scs_modem.hpp"
@@ -37,6 +38,12 @@ public:
 	// The modems' front panels (modem_panel.hpp): a whole "modem_panel" message, "layout" when a modem's layout changed,
 	// "state" when what it shows did (4 times a second while a link is up or being called, once a second otherwise)
 	std::function<void(const std::string &json)> panel_changed;
+	// Beacons (beacon.hpp, docs/md/beacons.md): the service, and its events ("heard", "sent", "state") for the API
+	beacon::Service beacons;
+	std::function<void(const std::string &event, const std::string &json)> beacon_event;
+	bool beacon_request(const std::string &type, const jsonm::Value &v, std::string &reply) { return beacons.request(type, v, reply, mono_now()); }
+	std::string beacon_console(const std::string &arg) { return beacons.console(arg, mono_now()); }
+	void stop() { beacons.stop(); }   // (the heard list's last save)
 	// The request's answer (src/web/README.md "modem_panel"): every modem's layout and state, the fields after "type"/"id"
 	std::string modem_panel_reply();
 
@@ -48,7 +55,7 @@ public:
 	std::string start(Core &core, const std::string &state_dir);
 	// Modem-only (docs/md/modem-only.md): before start, forget every network transport (no TCP listener, no
 	// Direwolf, no external VARA, ARDOP, SCS or KISS modem, no relay, no bootstrap): nothing is opened, nothing listens.
-	void modem_only() { o_.tcp_listen.clear(); o_.agw.clear(); o_.vara_modem.clear(); o_.ardop_modem.clear(); o_.scs_modem.clear(); o_.kiss_modem.clear(); o_.bootstrap.clear(); o_.pub.clear(); o_.pub_auto = false; o_.relay_offer.clear(); o_.relay_use = "off"; }
+	void modem_only() { beacons.enabled = false; o_.tcp_listen.clear(); o_.agw.clear(); o_.vara_modem.clear(); o_.ardop_modem.clear(); o_.scs_modem.clear(); o_.kiss_modem.clear(); o_.bootstrap.clear(); o_.pub.clear(); o_.pub_auto = false; o_.relay_offer.clear(); o_.relay_use = "off"; }
 	void pump(double now);
 
 	// A WebSocket request of ours ("transport_..."): true when it was one, `reply` the fields after "type"/"id".

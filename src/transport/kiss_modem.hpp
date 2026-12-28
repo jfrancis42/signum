@@ -10,6 +10,8 @@
 //        default 256: modem73 takes its payload_size - 2), window=N (frames in flight, 1-32, default 8),
 //        rate=N (bytes/s assumed before measured, default 150), kport=N (the TNC's port, 0-15),
 //        txdelay=N, persist=N, slottime=N, txtail=N (KISS parameters, sent once at start, 0-255; not sent unless given),
+//        freq=KHZ (where the modem's radio is: shown with the beacons it hears), beacon=on|off (default on: beacons, when
+//        they are switched on, go out and are heard through this modem; off for a modem on HF),
 //        enter=none|kantronics|kantronics-old (put a TNC in terminal mode into KISS: INTFACE KISS + RESET, or KISS ON +
 //        RESET; on exit C0 FF C0 takes it back, sent only if this put it into KISS. Serial only. Default none)
 //
@@ -58,6 +60,7 @@ public:
 	std::string kiss_call;               // the AX.25 call (default: the station's)
 	kiss::Cfg cfg;
 	int kport = 0;
+	bool beacon_on = true;               // beacon=off: no beacons sent or heard through this modem (one on HF: beacons are VHF/UHF only)
 	int txdelay = -1, persist = -1, slottime = -1, txtail = -1;
 	enum Enter { ENTER_NONE, ENTER_KANTRONICS, ENTER_KANTRONICS_OLD } enter = ENTER_NONE;
 	std::function<std::string()> mycall;
@@ -94,6 +97,13 @@ public:
 	std::shared_ptr<Link> panel_link() const override { return link_; }
 
 	void write_frame(const std::string &ax25);   // one AX.25 frame to the modem, in KISS
+
+	// beacons (beacon.hpp): a UI frame to BEACON, sent while no link is up and nothing was heard or sent for 3 s (a KISS
+	// modem says nothing about the channel; the TNC's own CSMA, persist and slottime, does the rest)
+	std::string beacon_medium() const override { return beacon_on ? "kiss" : ""; }
+	bool beacon_idle(double now, std::string &why) const override;
+	bool send_beacon(const std::string &dst, const std::string &info, std::string &err) override;
+	std::string beacon_call() const override { return wire_call(); }
 
 private:
 	double seen_rate_ = 0, seen_lat_ = 0; // fitted on the last link that measured anything: the next one starts there

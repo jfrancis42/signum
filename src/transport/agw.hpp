@@ -72,7 +72,7 @@ public:
 	const AddressBook *book = nullptr;
 
 	~AgwAdapter() override;
-	// --agw [HOST:]PORT[,call=CALL-SSID][,modem=9600][,channel=N][,paclen=N][,window=N]: "" or why not
+	// --agw [HOST:]PORT[,call=CALL-SSID][,modem=9600][,channel=N][,paclen=N][,window=N][,freq=KHZ][,beacon=on|off]: "" or why not
 	static std::string parse(const std::string &spec, AgwAdapter &a);
 	std::string where() const { return host + ":" + port; }
 
@@ -100,6 +100,15 @@ public:
 	std::string wire_call() const;
 	size_t win() const { return window ? window : (modem >= 2400 ? 4096 : 2048); }
 
+	// beacons (beacon.hpp): a UI frame to BEACON through AGW 'M' (unproto, PID F0); heard through Dire Wolf's raw monitoring
+	// ('k': every frame it decodes, 8-bit clean). Sent while no link is up or ending and the channel was quiet 3 s (Dire
+	// Wolf's own DCD and persist then decide the moment). beacon=off: none, sent or heard (a Dire Wolf on HF)
+	bool beacon_on = true;
+	std::string beacon_medium() const override { return beacon_on ? "ax25" : ""; }
+	bool beacon_idle(double now, std::string &why) const override;
+	bool send_beacon(const std::string &dst, const std::string &info, std::string &err) override;
+	std::string beacon_call() const override { return wire_call(); }
+
 private:
 	int fd_ = -1;
 	bool connecting_ = false;
@@ -112,6 +121,7 @@ private:
 	std::deque<std::shared_ptr<Link>> incoming_;
 	std::map<std::string, double> zombies_;                    // far calls whose late reports are swallowed, until when
 	double last_poll_ = 0;
+	double t_beacon_ = 0;                // our last beacon handed to Dire Wolf (mono_now)
 	long calls_ = 0, incoming_n_ = 0;
 	// the front panel (modem_panel.cpp), from Dire Wolf's monitoring ('m': the frames it decodes on the channel, in its
 	// monitor format) and its frame counts ('Y' for our link, 'y' for the radio port)

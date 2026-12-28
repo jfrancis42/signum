@@ -126,6 +126,40 @@ bool Station::arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--address-book") { value(i, argc, argv, o_.book); return true; }
+	// beacons (docs/md/beacons.md)
+	if (a == "--beacon") {
+		value(i, argc, argv, v);
+		if (v != "on" && v != "off") { std::fprintf(stderr, "--beacon: on or off (default off)\n"); std::exit(2); }
+		beacons.enabled = v == "on";
+		return true;
+	}
+	if (a == "--beacon-interval") {
+		value(i, argc, argv, v);
+		const int m = std::atoi(v.c_str());
+		if (v.find_first_not_of("0123456789") != std::string::npos || !beacon::interval_ok(m)) { std::fprintf(stderr, "--beacon-interval: 15 to 60 minutes (default 30)\n"); std::exit(2); }
+		beacons.interval_min = m;
+		return true;
+	}
+	if (a == "--beacon-expire") {
+		value(i, argc, argv, v);
+		const double d = std::atof(v.c_str());
+		if (!(d >= 1 && d <= 3650)) { std::fprintf(stderr, "--beacon-expire: 1 to 3650 days (default 30)\n"); std::exit(2); }
+		beacons.heard.expire_days = d;
+		return true;
+	}
+	if (a == "--beacon-map-hours") {
+		value(i, argc, argv, v);
+		const double h = std::atof(v.c_str());
+		if (!(h >= 0.1 && h <= 87600)) { std::fprintf(stderr, "--beacon-map-hours: 0.1 or more hours (default 3)\n"); std::exit(2); }
+		beacons.map_hours = h;
+		return true;
+	}
+	if (a == "--beacon-station") {
+		value(i, argc, argv, v);
+		if (v != "fixed" && v != "portable" && v != "mobile" && v != "none") { std::fprintf(stderr, "--beacon-station: fixed, portable, mobile or none (default none)\n"); std::exit(2); }
+		beacons.station = v == "none" ? "" : v;
+		return true;
+	}
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)) || defined(SIGNUM_NO_MODEM)
 	if (a == "--key-dir") { value(i, argc, argv, o_.key_dir); return true; }   // (an encryption build: the core's option)
 #endif
@@ -174,6 +208,15 @@ void Station::usage(FILE *f)
 	             "              [,txdelay=N][,persist=N][,slottime=N][,txtail=N][,enter=none|kantronics|kantronics-old]\n"
 	             "                          a KISS modem (modem73, Dire Wolf's KISS port, a KISS TNC) over TCP or a serial port, with\n"
 	             "                          Signum's own ARQ link on top (the far end must be Signum); repeatable; address-book kind kiss\n"
+	             "                          ,freq=KHZ: where the modem's radio is (shown with what it hears); ,beacon=off: no beacons\n"
+	             "                          through it (also on --agw; for a modem on HF)\n"
+	             "Beacons (docs/md/beacons.md; packet through --kiss-modem / --agw, VARA FM / XARA FM through the modem's KISS port,\n"
+	             "  --vara-modem ...,kiss=8100; one connectionless frame, never a link; not on HF):\n"
+	             "  --beacon on|off         send a beacon every --beacon-interval minutes (default off); beacons heard are listed always\n"
+	             "  --beacon-interval MIN   15 to 60 (default 30); each interval +/- a random 0-3 min, from the last beacon sent\n"
+	             "  --beacon-station fixed|portable|mobile|none  what the beacon says the station is (default none: not said)\n"
+	             "  --beacon-expire DAYS    forget a station not heard for this long (default 30)\n"
+	             "  --beacon-map-hours H    the Soundings map drops a beacon station not heard for this long (default 3)\n"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)) || defined(SIGNUM_NO_MODEM)
 	             "  --key-dir DIR           the station key and known stations (default ~/.config/signum/keys)\n"
 #endif
@@ -336,6 +379,15 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	if (!hub.book.entries.empty()) say("address book " + hub.book.path + ": " + std::to_string(hub.book.entries.size()) + " way(s) to other stations");
 	hub.stats_path = state_dir.empty() ? "" : state_dir + "/transport-stats";
 	hub.load_stats();
+	// beacons (beacon.hpp): the heard list in STATE/beacons.json, a scheduler for every modem that can beacon
+	beacons.path = state_dir.empty() ? "" : state_dir + "/beacons.json";
+	beacons.mycall = [this]() { return core_->mycall(); };
+	beacons.log = [this](const std::string &l) { say(l); };
+	beacons.emit = [this](const std::string &e, const std::string &j) { if (beacon_event) beacon_event(e, j); };
+	beacons.sw = std::string("signum ") + SIGNUM_VERSION;
+	beacons.load();
+	beacons.attach(hub.adapters, mono_now());
+	if (beacons.enabled) say("beacons on: every " + std::to_string(beacons.interval_min) + " min through " + std::to_string(std::count_if(hub.adapters.begin(), hub.adapters.end(), [](const std::unique_ptr<Adapter> &a) { return !a->beacon_medium().empty(); })) + " modem(s)");
 	return "";
 }
 
@@ -345,6 +397,7 @@ void Station::pump(double)
 	// (the caller's clock may start at zero with the program: mixing the two kept an AX.25 link "still ending" for ever)
 	const double now = mono_now();
 	hub.pump(now);
+	beacons.pump(now);   // (after the modems: a beacon due goes out when its modem is idle)
 	// (and at once when the station key is made: the first internet call or key request makes it)
 	if (now - pub_t_ >= 600 || (!tk_said_ && now - pub_t_ >= 1 && ks_ && ks_->has_key())) refresh_reach(now);
 	if (changed && now - last_t_ >= 1.0) {

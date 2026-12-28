@@ -103,7 +103,12 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"ardop-bind", StartOpt::TEXT, 0, 0, nullptr},
 	    {"ardop-ptt", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"scs-modem", StartOpt::TEXT, 0, 0, nullptr},          // an external SCS PACTOR modem (docs/md/transports.md)
-	    {"modem-encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR|none"},   // an external modem's own encryption (wrol-xara), every build
+	    {"modem-encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR|none"},
+	    {"beacon", StartOpt::CHOICE, 0, 0, "on|off"},                 // beacons (docs/md/beacons.md)
+	    {"beacon-interval", StartOpt::INT, 15, 60, nullptr},
+	    {"beacon-station", StartOpt::CHOICE, 0, 0, "fixed|portable|mobile|none"},
+	    {"beacon-expire", StartOpt::NUM, 1, 3650, nullptr},
+	    {"beacon-map-hours", StartOpt::NUM, 0.1, 87600, nullptr},   // an external modem's own encryption (wrol-xara), every build
 	    {"metrics", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt-id", StartOpt::TEXT, 0, 0, nullptr},

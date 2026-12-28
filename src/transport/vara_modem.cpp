@@ -233,6 +233,7 @@ VaraModemAdapter::~VaraModemAdapter()
 		(void)n;
 	}
 	close_sockets();
+	if (k_.fd >= 0) os::close(k_.fd);
 }
 
 std::string VaraModemAdapter::parse(const std::string &spec, VaraModemAdapter &a)
@@ -289,8 +290,21 @@ std::string VaraModemAdapter::parse(const std::string &spec, VaraModemAdapter &a
 			a.window_given = true;
 			if (a.window < 256 || a.window > 65536) return "--vara-modem: window is 256-65536 bytes";
 		}
-		else return "--vara-modem: unknown setting " + key + " (modem, bw, call, window, crypto, require_crypto)";
+		else if (key == "kiss") {   // the modem's KISS port (beacons): PORT, or HOST:PORT
+			const size_t c = v.rfind(':');
+			a.kiss_host = c == std::string::npos ? std::string() : v.substr(0, c);
+			a.kiss_port = c == std::string::npos ? v : v.substr(c + 1);
+			const int kp = std::atoi(a.kiss_port.c_str());
+			if (a.kiss_port.empty() || a.kiss_port.find_first_not_of("0123456789") != std::string::npos || kp <= 0 || kp > 65535)
+				return "--vara-modem: kiss=PORT or kiss=HOST:PORT, the modem's KISS port (VARA FM, XARA: 8100)";
+		}
+		else if (key == "freq") {
+			a.freq_khz = std::atof(v.c_str());
+			if (!(a.freq_khz > 0 && a.freq_khz < 1e8)) return "--vara-modem: freq is the radio's frequency in kHz (e.g. 145050)";
+		}
+		else return "--vara-modem: unknown setting " + key + " (modem, bw, call, window, crypto, require_crypto, kiss, freq)";
 	}
+	if (!a.kiss_port.empty() && a.band_given && a.hf) return "--vara-modem: kiss= (beacons) is for an FM modem: beacons are VHF/UHF only, not HF";
 	if (bw_given && a.band_given && !a.hf) return "--vara-modem: bw= is for modem=hf (VARA FM has no bandwidth command)";
 	const int pn = std::atoi(a.port.c_str());
 	if (a.port.find_first_not_of("0123456789") != std::string::npos || pn <= 0 || pn > 65534) return "--vara-modem " + spec + ": the command port is 1-65534 (the data port is the next one)";
@@ -427,8 +441,96 @@ bool VaraModemAdapter::flush(Sock &s)
 	return true;
 }
 
+// ---- the KISS port (beacons) ------------------------------------------------------------------------------------------
+void VaraModemAdapter::kiss_lost(const std::string &why, double now)
+{
+	if (k_.fd >= 0) os::close(k_.fd);
+	k_.fd = -1;
+	k_.connecting = false;
+	k_.out.clear();
+	k_dec_.reset();
+	k_next_ = now + 5;
+	if (k_err_ != why && log) log(kind() + " modem " + where() + ", KISS port: " + why);
+	k_err_ = why;
+}
+
+void VaraModemAdapter::kiss_pump(double now)
+{
+	if (kiss_port.empty()) return;
+	const std::string kh = kiss_host.empty() ? host : kiss_host;
+	if (k_.fd < 0) {
+		if (now < k_next_) return;
+		k_next_ = now + 5;
+		std::string e;
+		if (!connect_one(kh, kiss_port, k_.fd, k_.connecting, e)) { if (k_err_ != e && log) log(kind() + " modem " + where() + ", KISS port: " + e); k_err_ = e; return; }
+		k_t_conn_ = now;
+	}
+	if (k_.connecting) {
+		pollfd p{k_.fd, POLLOUT, 0};
+		if (os::poll(&p, 1, 0) != 1) { if (now - k_t_conn_ > 10) kiss_lost("no answer from " + kh + ":" + kiss_port, now); return; }
+		int e = 0;
+		socklen_t el = sizeof e;
+		if (os::getsockopt(k_.fd, SOL_SOCKET, SO_ERROR, &e, &el) != 0 || e != 0) { kiss_lost("cannot connect to " + kh + ":" + kiss_port + ": " + std::strerror(e), now); return; }
+		k_.connecting = false;
+		k_err_.clear();
+		if (log) log("connected to the KISS port " + kh + ":" + kiss_port + " of the modem " + where() + " (beacons)");
+	}
+	char buf[8192];
+	for (int k = 0; k < 8; k++) {
+		const ssize_t n = os::recv(k_.fd, buf, sizeof buf, 0);
+		if (n > 0) {
+			for (const kiss::Decoder::Frame &f : k_dec_.feed(buf, size_t(n))) {
+				if ((f.type & 0x0F) != kiss::DATA) continue;
+				k_in_++;
+				k_heard_ = now;
+				UiFrame u;
+				if (on_ui && kiss::ax25_parse(f.data, u.dst, u.src, u.info)) on_ui(u);
+			}
+			continue;
+		}
+		if (n == 0) { kiss_lost("the modem closed its KISS port", now); return; }
+		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
+		kiss_lost(std::string("KISS port: ") + std::strerror(errno), now);
+		return;
+	}
+	while (!k_.out.empty()) {
+		const ssize_t n = os::send(k_.fd, k_.out.data(), k_.out.size(), MSG_NOSIGNAL);
+		if (n > 0) { k_.out.erase(0, size_t(n)); continue; }
+		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
+		kiss_lost(std::string("KISS port: ") + std::strerror(errno), now);
+		return;
+	}
+}
+
+bool VaraModemAdapter::beacon_idle(double now, std::string &why) const
+{
+	if (kiss_port.empty()) { why = "no KISS port (kiss= on --vara-modem)"; return false; }
+	if (!up_ || !ident_done_) { why = "the modem " + where() + " is not connected"; return false; }
+	if (hf) { why = "an HF modem: beacons are VHF/UHF only (VARA FM, XARA FM)"; return false; }
+	if (k_.fd < 0 || k_.connecting) { why = "the modem's KISS port is not connected" + (k_err_.empty() ? std::string() : ": " + k_err_); return false; }
+	if (link_) { why = "a link is up through the modem"; return false; }
+	if (busy_) { why = "the modem says the channel is busy"; return false; }
+	if (ptt_) { why = "the modem is transmitting"; return false; }
+	if (buffer_ > 0 || !k_.out.empty()) { why = "the modem still has data to send"; return false; }
+	if (k_heard_ > 0 && now - k_heard_ < 3) { why = "a frame was heard less than 3 s ago"; return false; }
+	if (k_sent_ > 0 && now - k_sent_ < 3) { why = "our own frame went out less than 3 s ago"; return false; }
+	return true;
+}
+
+bool VaraModemAdapter::send_beacon(const std::string &dst, const std::string &info, std::string &err)
+{
+	if (k_.fd < 0 || k_.connecting) { err = "the modem's KISS port is not connected"; return false; }
+	const std::string f = kiss::ax25_ui(dst, beacon_call(), info);
+	if (f.empty()) { err = "the modem's call " + wire_call() + " is not an AX.25 call (1-6 letters and digits, an SSID 0-15)"; return false; }
+	k_.out += kiss::encode_data(f);
+	k_out_++;
+	k_sent_ = mono_now();
+	return true;
+}
+
 void VaraModemAdapter::pump(double now)
 {
+	kiss_pump(now);   // (the KISS port, when kiss= is given: beacons)
 	if (cmd_.fd < 0) { if (now < next_try_) return; if (!open_sockets(now)) return; }
 	if (!up_) {
 		for (Sock *s : {&cmd_, &dat_}) {
@@ -741,7 +843,10 @@ std::string VaraModemAdapter::status_json() const
 	       ",\"links\":" + std::to_string(link_ && link_->st_ == State::CONNECTED ? 1 : 0) + ",\"calls\":" + std::to_string(calls_) +
 	       ",\"incoming\":" + std::to_string(incoming_n_) + ",\"error\":" + jsonm::quote(err_) +
 	       ",\"crypto_setting\":" + jsonm::quote(crypto) + ",\"require_crypto\":" + (require_crypto ? "true" : "false") +
-	       ",\"crypto\":" + (mc_.ext ? mc_.json() : std::string("null")) + "}";
+	       ",\"crypto\":" + (mc_.ext ? mc_.json() : std::string("null")) +
+	       (kiss_port.empty() ? std::string() : ",\"kiss\":{\"port\":" + jsonm::quote((kiss_host.empty() ? host : kiss_host) + ":" + kiss_port) +
+	                                             ",\"connected\":" + (k_.fd >= 0 && !k_.connecting ? "true" : "false") + ",\"frames_in\":" + std::to_string(k_in_) +
+	                                             ",\"frames_out\":" + std::to_string(k_out_) + ",\"error\":" + jsonm::quote(k_err_) + "}") + "}";
 }
 
 // ---- wrol-xara's encryption ----------------------------------------------------------------------------------------

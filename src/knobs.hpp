@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 565 entries, sorted by name.
+// 566 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -615,6 +615,7 @@ inline constexpr Knob kKnobs[] = {
 	{"SIGNUM_STATE_DIR", Type::String, Cat::Env, "$XDG_STATE_HOME/signum or ~/.local/state/signum", "this station's state folder (as --state-dir)"},
 	{"SIGNUM_SYNC_NO_COMPACT", Type::Flag, Cat::Tune, "compact sync offered", "file sync: do not offer the compact encodings (today's hf-sync protocol with every station)"},
 	{"SIGNUM_SYNC_NO_LAYOUT", Type::Flag, Cat::Tune, "layout offered", "file sync: do not offer the folder layout (its mandatory folders are synced as ordinary folders with every station)"},
+	{"SIGNUM_TEST_BEACON_INTERVAL_S", Type::Double, Cat::Test, "the configured interval (15-60 min)", "test: beacons every N s (dither N/10, the first 1-3 s after start) instead of the configured minutes (docs/md/beacons.md)"},
 	{"SIGNUM_TEST_SPACEWX_FETCH_S", Type::Double, Cat::Test, "900", "test: --gw-spacewx fetches SWPC's files at most this often (s)"},
 	{"SIGNUM_TEST_SPACEWX_REPUBLISH_S", Type::Double, Cat::Test, "9000", "test: --gw-spacewx publishes a new bulletin at least this often (s)"},
 	{"SIGNUM_TEST_CPUFREQ_ROOT", Type::String, Cat::Test, "/sys", "test: root of a fake cpufreq tree"},

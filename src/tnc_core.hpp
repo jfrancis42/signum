@@ -154,6 +154,8 @@ public:
 	virtual void notify(const std::string & /*event*/, const std::vector<std::string> & /*args*/) {}
 	// The console's SCHED command (answered by the scheduler, which lives in the front end).
 	virtual void set_sched_cmd(std::function<std::string(const std::string &)>) {}
+	// The console's BEACON command (answered by the beacon service, src/transport/beacon.hpp, in the front end).
+	virtual void set_beacon_cmd(std::function<std::string(const std::string &)>) {}
 	// ---- this station's position (docs/md/position.md) ----
 	// {"have":bool,"lat","lon","source":"gps|fixed|grid|none","fix":"...","precision":"grid4",...,"sent":{...}}
 	virtual std::string position_json() const { return "{\"have\":false}"; }

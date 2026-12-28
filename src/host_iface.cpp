@@ -135,6 +135,8 @@ std::string HostIface::general(const std::string &verb, const std::string &arg)
 	if (verb == "CRYPTO" && sh_.crypto_cmd) return sh_.crypto_cmd(arg);   // Signum's own (docs/md/commands.md); only the full word
 	if (verb == "SCHED")                                                      // the scheduler (docs/md/schedule.md); only the full word
 		return sh_.sched_cmd ? sh_.sched_cmd(arg) : std::string("*** SCHED: the scheduler is part of the web front end, which is off (--no-ws)\r\n");
+	if (verb == "BEACON")                                                     // beacons (docs/md/beacons.md); only the full word
+		return sh_.beacon_cmd ? sh_.beacon_cmd(arg) : std::string("*** BEACON: beacons are part of the network in the web front end, which is off (--no-ws, --modem-only, or the signum-modem package)\r\n");
 	auto param = [&](int &val, int lo, int hi, const std::string &label, bool rebuild = false) -> std::string {
 		int v = val;
 		if (!num(arg, lo, hi, v)) return bad();
@@ -431,7 +433,7 @@ std::string HostIface::help()
 	       "MAXSum    "
 	       "MAXTry    MAXUp     MOde      MYcall    MYLevel   PDTimer   PDuplex   PEERmark\r\n"
 	       "PSKAmpl   PTChn     Qrt       QRTChr    REMote    RESTart   SOUND     SOUNDRx   SOUNDHz   SOUNDGrid SOUNDChan SPAce     STatus\r\n"
-	       "SCHED     TIme      TOnes     TUnetone  TXDelay   Unproto   Version   JHOST1    JHOST4\r\n"
+	       "SCHED     BEACON    TIme      TOnes     TUnetone  TXDelay   Unproto   Version   JHOST1    JHOST4\r\n"
 	       "\r\nIn a link: ESC = command, Ctrl-D = QRT, Ctrl-Y = break-in (receiving) / changeover (sending)\r\n";
 }
 

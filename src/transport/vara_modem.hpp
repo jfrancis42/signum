@@ -20,6 +20,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 #pragma once
 
+#include "kiss_arq.hpp"   // (the KISS framing of the modem's KISS port: beacons)
 #include "transport.hpp"
 
 #include <deque>
@@ -104,6 +105,7 @@ struct ModemCrypto {
 std::string group4(const std::string &hex);   // "3F2A91C0..." -> "3F2A 91C0 ...": how keys and SAS are shown
 
 class VaraModemAdapter;
+std::string ax25_call(const std::string &c);   // (agw.cpp)
 
 class VaraLink : public Link {
 public:
@@ -148,6 +150,10 @@ public:
 	// and require_crypto need the NOT-AMATEUR acknowledgement (crypto_ack; Station checks it at start).
 	std::string crypto;
 	bool require_crypto = false;
+	// Beacons (beacon.hpp, docs/md/beacons.md): kiss=[HOST:]PORT is the modem's KISS port (VARA FM's and XARA's: 8100), a
+	// connectionless broadcast of AX.25 UI frames that only VARA-protocol modems decode. Beacons go out there and are
+	// heard there, FM only (an HF modem refuses: beacons are VHF/UHF, owner 2026-12-28). "" = no KISS port, no beacons.
+	std::string kiss_host, kiss_port;
 	std::function<bool()> crypto_ack;
 	std::function<std::string()> mycall;
 	std::function<void(const std::string &)> log;
@@ -185,6 +191,12 @@ public:
 	std::string status_json() const override;
 	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
 	std::shared_ptr<Link> panel_link() const override { return link_; }
+
+	// beacons through the KISS port (kiss=): while the command port says no link, no BUSY, no PTT and an empty buffer
+	std::string beacon_medium() const override { return kiss_port.empty() ? "" : "vara-fm"; }
+	bool beacon_idle(double now, std::string &why) const override;
+	bool send_beacon(const std::string &dst, const std::string &info, std::string &err) override;
+	std::string beacon_call() const override { return ax25_call(wire_call()); }
 
 	std::string wire_call() const;
 	// The bytes that may be outstanding at the modem: `window` (4096), or, for a modem that has VQ_RATE_WINDOW (XARA, wrol-xara,
@@ -259,6 +271,14 @@ private:
 	void finish_ident(double now);
 	void move_data(double now);
 	bool flush(Sock &s);
+	// the KISS port (beacons): its own socket, connected and retried apart from the command and data ports
+	Sock k_;
+	double k_next_ = 0, k_t_conn_ = 0, k_heard_ = 0, k_sent_ = 0;
+	long k_in_ = 0, k_out_ = 0;
+	std::string k_err_;
+	kiss::Decoder k_dec_{9000};
+	void kiss_pump(double now);
+	void kiss_lost(const std::string &why, double now);
 	friend class VaraLink;
 };
 

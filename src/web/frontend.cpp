@@ -374,6 +374,9 @@ public:
 			g_transports.changed = [this](const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":\"state\",\"data\":" + j + "}"); };
 			g_transports.event = [this](const std::string &k, const std::string &j) { ws.post("transport", "{\"type\":\"transport\",\"event\":" + jsonm::quote(k) + ",\"data\":" + j + "}"); };
 			g_transports.panel_changed = [this](const std::string &j) { ws.post("modem_panel", j); };   // the modems' front panels (src/web/README.md "modem_panel")
+			// beacons (docs/md/beacons.md): the "beacon" stream, the console's BEACON command; never in modem-only (no modems then)
+			g_transports.beacon_event = [this](const std::string &e, const std::string &j) { ws.post("beacon", "{\"type\":\"beacon\",\"event\":" + jsonm::quote(e) + ",\"data\":" + j + "}"); };
+			if (!opt.modem_only) c.set_beacon_cmd([](const std::string &a) { return g_transports.beacon_console(a); });
 			const std::string terr = g_transports.start(c, state_root());
 			if (!terr.empty()) { err = terr; return false; }
 			if (network_built()) sync_.hub = &g_transports.hub;   // (the modem-only package: a sync goes over Signum's radio link only)
@@ -430,6 +433,7 @@ public:
 		ws.stop();
 #ifndef SIGNUM_NO_NETWORK
 		sched_.stop();                            // its worker and rigctld threads (the chart is saved)
+		g_transports.stop();                      // the beacon list's last save
 		sync_.stop();                             // its worker thread (a session's state and cache are saved)
 #endif
 		temp_stop = true;
@@ -989,7 +993,7 @@ private:
 	static bool network_request(const std::string &t)
 	{
 		static const char *pre[] = {"chat_", "sync_", "bundle_", "msg_", "spacewx_", "gateway_", "updates_", "mail_", "route_", "node_", "po_", "form_", "sched_",
-		                            "keys_", "transport_", "lqa_", "station_", "position_", "training_"};
+		                            "keys_", "transport_", "beacon_", "lqa_", "station_", "position_", "training_"};
 		if (t == "training_state") return false;   // (answers: off)
 		for (const char *p : pre) if (t.compare(0, std::strlen(p), p) == 0) return true;
 		return t == "sounding";
@@ -1167,6 +1171,10 @@ private:
 			return;
 		}
 		if (type == "modem_panel") { send("{\"type\":\"modem_panel\",\"event\":\"reply\",\"id\":" + id + "," + g_transports.modem_panel_reply() + "}"); return; }   // the modems' front panels
+		if (type.compare(0, 7, "beacon_") == 0) {         // beacons (docs/md/beacons.md): beacon_state, beacon_set, beacon_forget
+			std::string r;
+			if (g_transports.beacon_request(type, v, r)) { send("{\"type\":\"beacon\",\"event\":\"reply\",\"id\":" + id + "," + r + "}"); return; }
+		}
 		if (type.compare(0, 10, "transport_") == 0) {    // the transports (docs/md/transports.md): state, keys, bootstrap
 			std::string r;
 			if (g_transports.request(type, v, r)) { send("{\"type\":\"transport\",\"event\":\"reply\",\"id\":" + id + "," + r + "}"); return; }
@@ -1497,7 +1505,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
 		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack",
-		                               "--address-book"
+		                               "--address-book", "--beacon", "--beacon-interval", "--beacon-expire", "--beacon-map-hours", "--beacon-station"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"
 #endif
@@ -1678,7 +1686,7 @@ void frontend_usage(FILE *f)
 	             "  --state-dir DIR         this station's state folder: station log, calibration state\n"
 	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
 	             "This is the signum-modem package (--profile=modem): no chat, file sync, scheduler, soundings, gateways or\n"
-	             "network transports. Their options (--chat-*, --sync-*, --sched*, --tcp-*, --agw, --vara-modem, --ardop-modem, --scs-modem, --kiss-modem, ...) are taken\n"
+	             "network transports or beacons. Their options (--chat-*, --sync-*, --sched*, --tcp-*, --agw, --vara-modem, --ardop-modem, --scs-modem, --kiss-modem, --beacon*, ...) are taken\n"
 	             "and ignored, so a settings file written for signum-all still starts.\n");
 	return;
 #endif

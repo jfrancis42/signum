@@ -96,6 +96,7 @@ struct HostShared {
 	std::function<std::string()> unproto_refused;          // non-empty: why Unproto is refused (the answer)
 	std::function<std::string(const std::string &)> crypto_cmd;   // the CRYPTO command
 	std::function<std::string(const std::string &)> sched_cmd;    // the SCHED command (the scheduler, src/sched/)
+	std::function<std::string(const std::string &)> beacon_cmd;   // the BEACON command (beacons, src/transport/beacon.hpp)
 	// A new outgoing call: with the tuning on (secs > 0), the radio's tune or the tone first (src/tune_tone.hpp), the call after it.
 	void place_call(const std::string &c)
 	{

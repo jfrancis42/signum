@@ -121,13 +121,20 @@ std::string KissModemAdapter::parse(const std::string &spec0, KissModemAdapter &
 		} else if (key == "txdelay" || key == "persist" || key == "slottime" || key == "txtail") {
 			if (!number(v, 0, 255, n)) return E + key + " is 0-255 (KISS units: 10 ms, or p*256-1 for persist)";
 			(key == "txdelay" ? a.txdelay : key == "persist" ? a.persist : key == "slottime" ? a.slottime : a.txtail) = int(n);
+		} else if (key == "freq") {
+			const double f = std::atof(v.c_str());
+			if (!(f > 0 && f < 1e8)) return E + "freq is the radio's frequency in kHz (e.g. 145010)";
+			a.freq_khz = f;
+		} else if (key == "beacon") {
+			if (v != "on" && v != "off") return E + "beacon=on or beacon=off";
+			a.beacon_on = v == "on";
 		} else if (key == "enter") {
 			if (v == "none") a.enter = ENTER_NONE;
 			else if (v == "kantronics") a.enter = ENTER_KANTRONICS;
 			else if (v == "kantronics-old") a.enter = ENTER_KANTRONICS_OLD;
 			else return E + "enter=none, kantronics (INTFACE KISS) or kantronics-old (KISS ON)";
 		} else {
-			return E + "unknown setting " + key + " (call, mtu, window, rate, kport, txdelay, persist, slottime, txtail, enter" +
+			return E + "unknown setting " + key + " (call, mtu, window, rate, kport, txdelay, persist, slottime, txtail, freq, beacon, enter" +
 			       (a.serial ? "; the port's: speed, frame, flow, dtr, rts)" : ")");
 		}
 	}
@@ -320,13 +327,34 @@ void KissModemAdapter::pump(double now)
 	flush();
 }
 
+bool KissModemAdapter::beacon_idle(double now, std::string &why) const
+{
+	if (phase_ != READY) { why = "the KISS modem " + where() + " is not connected"; return false; }
+	if (link_) { why = "a link is up through the KISS modem"; return false; }
+	if (!out_.empty()) { why = "frames are still going to the modem"; return false; }
+	if (t_heard_ > 0 && now - t_heard_ < 3) { why = "the channel is busy (a frame heard less than 3 s ago)"; return false; }
+	if (t_out_ > 0 && now - t_out_ < 3) { why = "our own frame went out less than 3 s ago"; return false; }
+	return true;
+}
+
+bool KissModemAdapter::send_beacon(const std::string &dst, const std::string &info, std::string &err)
+{
+	if (phase_ != READY) { err = "the KISS modem " + where() + " is not connected"; return false; }
+	const std::string f = kiss::ax25_ui(dst, wire_call(), info);
+	if (f.empty()) { err = "this station's call is not an AX.25 call: give --kiss-modem ...,call=CALL-SSID"; return false; }
+	write_frame(f);
+	return flush();
+}
+
 void KissModemAdapter::on_frame(const std::string &ax25, double now)
 {
 	std::string dst, src, info;
 	if (!kiss::ax25_parse(ax25, dst, src, info)) return;
 	last_heard_ = src;
 	kiss::Pkt p;
-	if (dst != wire_call() || !kiss::Pkt::parse(info, p)) return;   // (another station's packet, or not this protocol)
+	const bool ours = kiss::Pkt::parse(info, p);
+	if (!ours && on_ui) { UiFrame u; u.dst = dst; u.src = src; u.info = info; on_ui(u); }   // (a beacon, another UI frame: beacon.hpp decides)
+	if (dst != wire_call() || !ours) return;   // (another station's packet, or not this protocol)
 	ours_in_++;
 	t_ours_ = now;
 	if (link_ && link_->arq.sid == p.sid && link_->arq.far == src) {

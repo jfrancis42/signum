@@ -115,6 +115,26 @@ public:
 	virtual void panel(ModemPanel &p, double now) const;
 	// The link this adapter carries now (calling or up), for the panel; null when none.
 	virtual std::shared_ptr<Link> panel_link() const { return nullptr; }
+
+	// ---- beacons (beacon.hpp, docs/md/beacons.md): one connectionless broadcast frame, never a link ----------------------
+	// The small interface the beacon service drives. An adapter that cannot send a broadcast frame keeps the defaults (no
+	// beacons). Today: packet (KISS, AGW) and VARA FM / XARA FM through the modem's KISS port. An HF sender (a native
+	// broadcast, ARDOP or VARA HF) would implement the same four calls; none does, on purpose (owner, 2026-12-28).
+	struct UiFrame {
+		std::string dst, src, info;      // AX.25 calls as canonical (CALL or CALL-SSID), the info field as received
+		bool has_snr = false;            // the modem said a S/N or a level for this frame (none of today's do: see beacons.md)
+		double snr = 0;
+	};
+	// "" = this adapter cannot beacon; else the medium as the heard list names it ("ax25", "kiss", "vara-fm")
+	virtual std::string beacon_medium() const { return ""; }
+	// true when a beacon may go out now: the modem is connected, no link (calling or up) through it, its transmitter idle
+	// and the channel not busy as far as the modem says. false: why not, in words.
+	virtual bool beacon_idle(double now, std::string &why) const { (void)now; why = "this modem cannot send a beacon"; return false; }
+	// One frame dst <- beacon_call() with `info`. false: why not.
+	virtual bool send_beacon(const std::string &dst, const std::string &info, std::string &err) { (void)dst; (void)info; err = "this modem cannot send a beacon"; return false; }
+	virtual std::string beacon_call() const { return ""; }   // the source call a beacon goes out as (the station's legal ID)
+	std::function<void(const UiFrame &)> on_ui;                // a connectionless frame heard (set by the beacon service)
+	double freq_khz = 0;                                       // freq=KHZ in the modem's option: where its radio is (informational)
 };
 
 // The station core's radio link as a Link: exactly the calls sync made on the core before the transport layer.

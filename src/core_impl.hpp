@@ -209,6 +209,7 @@ public:
 	std::function<void(const std::string &, const std::vector<std::string> &)> notify_fn;   // the program: --on-event and --mqtt
 	void notify(const std::string &e, const std::vector<std::string> &a) override { if (notify_fn) notify_fn(e, a); }
 	void set_sched_cmd(std::function<std::string(const std::string &)> f) override { sh_.sched_cmd = std::move(f); }
+	void set_beacon_cmd(std::function<std::string(const std::string &)> f) override { sh_.beacon_cmd = std::move(f); }
 	// ---- this station's position (src/util/position_service.hpp) ----
 	PositionService &position() { return pos_; }
 	double mono_s = 0;                                     // the program's monotonic clock (s), for the GPS fix's age

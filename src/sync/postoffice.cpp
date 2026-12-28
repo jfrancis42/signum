@@ -340,7 +340,7 @@ bool Bundles::po_enter(BundleRec &r, const std::string &user)
 			drop_copies(r);
 			const std::string why = "undeliverable: " + user + "'s mailbox at " + me + " is full (" + fmt_bytes(double(sum)) + " held, " + fmt_bytes(double(o.quota)) + " allowed)";
 			set_status(r, "failed", "refused: " + why);
-			if (!r.replica && r.h.src != me && r.wants_receipt()) receipts_out_[r.h.src].push_back(Receipt{r.h.id, "failed", why, int64_t(now_)});
+			if (!r.replica && r.h.src != me && r.wants_receipt()) rcpt(r.h, r.h.src, "failed", why);
 			if (emit) emit("info", "{\"text\":" + q("bundle " + r.h.id.substr(0, 8) + " from " + r.h.src + " refused: " + why) + "}");
 			return false;
 		}
@@ -349,7 +349,7 @@ bool Bundles::po_enter(BundleRec &r, const std::string &user)
 	r.mbox_t = now_;
 	dirty_ = true;
 	if (!r.replica && r.h.src != me && r.wants_receipt())
-		receipts_out_[r.h.src].push_back(Receipt{r.h.id, BUNDLE_HELD, "kept " + days_s(o.days), int64_t(now_)});
+		rcpt(r.h, r.h.src, BUNDLE_HELD, "kept " + days_s(o.days));
 	if (!r.replica && po_view) {   // the user's other post office gets a copy
 		const PoView pv = po_view(user);
 		for (const std::string &x : pv.offices)
@@ -369,7 +369,7 @@ bool Bundles::po_keep(BundleRec &r)
 		drop_copies(r);
 		const std::string why = "undeliverable: not collected in " + days_s(o.days) + " (held at " + me + " for " + r.mbox + ")";
 		set_status(r, "expired", why + ": deleted");
-		if (!r.replica && r.h.src != me && r.wants_receipt()) receipts_out_[r.h.src].push_back(Receipt{r.h.id, "failed", why, int64_t(now_)});
+		if (!r.replica && r.h.src != me && r.wants_receipt()) rcpt(r.h, r.h.src, "failed", why);
 		return true;
 	}
 	if (r.rep.empty() || !r.stored) return false;
@@ -409,7 +409,7 @@ void Bundles::po_collected(BundleRec &r, const std::string &by)
 		const std::string from = r.h.path[r.h.path.size() - 2];
 		if (from != me && !has(tell, from)) tell.push_back(from);
 	}
-	for (const std::string &o : tell) receipts_out_[o].push_back(Receipt{r.h.id, BUNDLE_COLLECTED, "by " + by, int64_t(now_)});
+	for (const std::string &o : tell) rcpt(r.h, o, BUNDLE_COLLECTED, "by " + by);
 	drop_copies(r);
 	set_status(r, "delivered", "collected by " + by + " from its mailbox here " + fmt_utc(now_) + (tell.empty() ? std::string() : "; " + join(tell) + " told to delete its copy"));
 }

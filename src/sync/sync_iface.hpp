@@ -545,6 +545,24 @@ private:
 			for (const std::string &x : mi) got.push_back(x);
 			kind = "mail";
 		}
+		// a message for several stations (calls, anycast labels): ONE bundle with the destination set, split only where
+		// the routes to them diverge (docs/md/bundles.md "One bundle for many destinations"). A group label keeps its own
+		// bundle (its members are resolved along the way, new members get it later)
+		std::vector<std::string> set;
+		if (!mail_calls) {
+			set = calls;
+			for (const std::string &l : labels) if (!(b->label_view && b->label_view(l.substr(1)).group)) set.push_back(l);
+		}
+		if (set.size() > 1) {
+			std::string id;
+			const std::string e = b->submit_multi(set, "msg", "", text, prio, "", id, ttl);
+			if (!e.empty()) errs.push_back(e);
+			else got.push_back(id);
+			calls.clear();
+			std::vector<std::string> rest;
+			for (const std::string &l : labels) if (std::find(set.begin(), set.end(), l) == set.end()) rest.push_back(l);
+			labels = rest;
+		}
 		for (const std::string &c : calls) {
 			if (mail_calls) break;
 			std::string id;
@@ -581,7 +599,8 @@ private:
 				const hfsync::BundleRec *r = b->record(id);
 				const std::string d = r ? r->h.dest() : std::string("@") + hfsync::MAIL_INTERNET;
 				if (r && r->h.chunk > 0) continue;   // (a file's later chunks: the first stands for it)
-				if (m.kind == "inet" ? d == std::string("@") + hfsync::MAIL_INTERNET : d == m.to) { m.id = id; break; }
+				// (a destination set: the copy that carries the member; its answer is the record's mstat)
+				if (m.kind == "inet" ? d == std::string("@") + hfsync::MAIL_INTERNET : (r && r->h.multi() ? r->h.carries(m.to) : d == m.to)) { m.id = id; break; }
 			}
 		}
 		hfsync::MsgBox::Out o;
@@ -2128,6 +2147,9 @@ private:
 				continue;
 			}
 			cur_ = l;
+			// (calling from now on: a connect refused at once, before the next tick looks, still ends the call; else the
+			// end is missed, want_call_ stays set and every later call and incoming link is refused as busy)
+			last_ = transport::State::CALLING;
 			emit("info", "{\"text\":" + jsonm::quote("calling " + want_call_ + " to " + what() + " over " + r.kind + " (" + (r.addr.empty() ? r.ad->name() : r.addr) + ")") + "}");
 			maybe_post_state();
 			return true;

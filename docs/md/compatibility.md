@@ -71,9 +71,9 @@ know.
 | Alias schema (`alias_v`) | 1 | 1 | `nodes.hpp` `AliasBody::v` | envelope and body `"v"` | read | kept when relayed; lost when the owner reissues |
 | Area summary (`area`) | 1 | 1 | `nodes.hpp` `AREA_FORMAT` | `SGNS`, then this byte | refused, said why, kept in `bad/` | — |
 | Area summary schema (`area_v`) | 1 | 1 | `nodes.hpp` `AREA_V` | document `"v"` | read (additive only) | kept: the signed bytes pass on as they came |
-| Bundle (`bundle`) | 2 | 1 | `src/sync/bundle.hpp` `BUNDLE_FORMAT` | `SGNB`, then this byte (1 JSON header, 2 compact) | refused, said why | — (passed on in the format it came in) |
+| Bundle (`bundle`) | 3 | 1 | `src/sync/bundle.hpp` `BUNDLE_FORMAT` | `SGNB`, then this byte (1 JSON header, 2 compact, 3 compact with a destination set: written only for one, since pre5; [bundles.md](bundles.md#one-bundle-for-many-destinations)) | refused, said why ("bundle format 3 is not known here") | — (passed on in the format it came in; a single-destination bundle is still format 2, byte for byte) |
 | Bundle header (`bundle_v`) | 1 | 1 | `bundle.hpp` `BUNDLE_HEADER_V` | header `"v"` | read (not compared) | kept and passed on (format 1: re-serialised; format 2: unknown tags kept) |
-| Receipt (`receipt`) | 1 | 1 | `src/sync/bundle.cpp` `bundle_receipts_encode` | first byte (`{`: the older JSON form) | not read | ignored |
+| Receipt (`receipt`) | 2 | 1 | `bundle.hpp` `BUNDLE_RECEIPT_FORMAT` | first byte: 1, or 2 when an entry names the destinations of a set it is about (since pre5); `{`: the older JSON form | not read (the source sends again) | ignored |
 | Custody (`custody`) | 1 | 1 | `bundle.cpp` (type `custody`) | none: JSON `{"ids":[...]}` | — | ignored |
 | Form definition (`form`) | 1 | 1 | `src/sync/forms.hpp` `FORM_SCHEMA` | `"signum_form"` | refused, said why | kept: the definition's bytes as they came |
 | Form fill-in (`fill`) | 1 | 1 | `forms.hpp` `FILL_FORMAT` | first byte | refused, said why | — |
@@ -153,7 +153,7 @@ list every format it writes (`advert_json()`), at a cost of about 300 bytes per 
      the deprecation path above).
 2. Change the constant in the format's own code and its line in `flavors.hpp` in the same commit. The build
    fails otherwise (`src/sync/flavors_check.cpp`; formats whose constant lives in a `.cpp` or modem header,
-   such as `gqcall`, `sounding`, `tcp`, `chat`, `receipt` and `ws`, are checked by hand).
+   such as `gqcall`, `sounding`, `tcp`, `chat` and `ws`, are checked by hand).
 3. Make the reader refuse a version it cannot read with `signum::flavor::check()`, which words the reason and
    names the side to update. Never drop one silently.
 4. Keep unknown keys: pass received bytes on as they came, and do not re-serialise them.

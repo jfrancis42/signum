@@ -44,7 +44,10 @@
 namespace hfsync {
 
 inline const char *BUNDLE_MAGIC = "SGNB";     // 4 bytes, then the format byte
-constexpr int BUNDLE_FORMAT = 2;              // written for new bundles: the compact binary header (docs/md/bundles.md)
+constexpr int BUNDLE_FORMAT = 3;              // the newest format: the compact header with a destination SET (docs/md/bundles.md
+                                              // "One bundle for many destinations"); written only for a bundle with more
+                                              // than one destination, so every other bundle stays byte for byte format 2
+constexpr int BUNDLE_FORMAT_ONE = 2;          // the compact binary header, one destination: what most bundles are written in
 constexpr int BUNDLE_FORMAT_JSON = 1;         // the JSON header: read, and a bundle held in it is passed on in it
 constexpr int BUNDLE_HEADER_V = 1;            // the header's schema ("v"): newer ones are read, unknown keys kept
 constexpr int64_t BUNDLE_EPOCH = 1767225600;  // format 2's created: u32 seconds since 2026-01-01 00:00 UTC
@@ -64,7 +67,17 @@ struct BundleHeader {
 	int v = BUNDLE_HEADER_V;
 	std::string id;                       // 32 hex: SHA-256 over the fields that never change (bundle_id)
 	std::string src;                      // the source call
-	std::vector<std::string> dst;         // destinations: call signs or @labels (format 1: exactly one)
+	std::vector<std::string> dst;         // destinations: call signs or @labels (formats 1 and 2: exactly one; format 3:
+	                                      // the whole destination set, 2-255, in the id and the signature as it was made)
+	// Format 3: which of dst THIS copy carries (bit i of byte i/8: dst[i]); "" = all. Not in the id or the signature: a
+	// station splits a bundle where the routes to its destinations diverge, one copy per next hop, each copy with the
+	// destinations that lie that way (docs/md/bundles.md "One bundle for many destinations"). Tag 10.
+	std::string dmask;
+	// Staging for a portable or mobile destination (docs/md/routing.md "Portable and mobile destinations"): the station
+	// this copy is staged at (it waits there until the destination syncs with it: tag 11) and every staging station
+	// (tag 12: the destination withdraws the other copies when it takes one). Not in the id or the signature. "" = none.
+	std::string stage_at;
+	std::vector<std::string> stage_set;
 	std::string type = "file";            // file, msg, mail, receipt, custody, ... (unknown types: delivered as files)
 	int prio = 4;                         // class 0-6 (checks.hpp, docs/md/sync.md "Priority")
 	int64_t created = 0, expires = 0;     // UTC seconds
@@ -91,7 +104,14 @@ struct BundleHeader {
 	bool from_json(const jsonm::Value &v, std::string &err);
 	std::string compute_id() const;
 	std::string file_name() const;        // "<class>-<id12>.sgb": sync sends by class, then smallest
-	std::string dest() const { return dst.empty() ? std::string() : dst[0]; }
+	// The destination this copy is for: its first carried one (a copy that carries one destination of a set behaves as a
+	// bundle for that one destination everywhere: routing, post offices, receipts, the inbox)
+	std::string dest() const;
+	bool multi() const { return dst.size() > 1; }              // a destination set (format 3)
+	std::vector<std::string> carried() const;                  // the destinations this copy carries (dmask over dst)
+	void carry(const std::vector<std::string> &d);             // set dmask: these of dst ("" when all)
+	bool carries(const std::string &d) const;
+	std::string dest_text() const;                             // "N0CCC", "N0CCC, N0DDD", "N0CCC and 4 more"
 	bool never() const { return bundle_never(created, expires); }   // kept until delivered or cancelled (expiry.hpp)
 	bool inet_ok() const { auto it = extra.find("inet"); return it != extra.end() && it->second == "true"; }   // the sender allowed the internet
 };
@@ -133,7 +153,10 @@ bool bundle_decode(const std::string &bytes, Bundle &b, std::string &err);
 // A receipt bundle's payload (type receipt): compact binary (byte 1, then each id's first 8 bytes, the status, the
 // time, a reason when not delivered); JSON from older stations is read too. Encode: 32-hex ids; decode: 16-hex
 // prefixes (32 hex from JSON). at: the station that delivered (JSON only; "" = the receipt's source).
-struct BundleReceipt { std::string id, status, why; int64_t t = 0; };
+// m: for a bundle with a destination set, the destinations the entry is about (receipt format 2: the members follow the
+// status; a member's own receipt names itself, a relay's failure names the copy's members). Empty: the whole bundle.
+struct BundleReceipt { std::string id, status, why; int64_t t = 0; std::vector<std::string> m; };
+constexpr int BUNDLE_RECEIPT_FORMAT = 2;      // the first byte of a receipt's payload when an entry names members (1 otherwise)
 // A receipt status besides delivered and failed: the bundle was refused because its signature did not check (or it
 // had none where one is required). Not final at a source that signed the bundle: the same id with a stripped or
 // changed signature is someone else's copy, so the source sends again (bundles.md "Signatures").
@@ -177,6 +200,11 @@ inline const char *BUNDLE_COLLECTED = "collected";
 // ("would arrive too late", docs/md/bundles.md "Expiry"): the source marks it expired, with the reason (an older source
 // reads it as another status: failed, with the reason).
 inline const char *BUNDLE_LATE = "late";
+// The receipt statuses of staging (docs/md/routing.md "Portable and mobile destinations"): STAGED, a backbone node of the
+// destination's area staged copies (to the source: not final; why names the staging stations); TAKEN, the destination
+// took a staged copy at another station (to each other staging station: its copy goes).
+inline const char *BUNDLE_STAGED = "staged";
+inline const char *BUNDLE_TAKEN = "taken";
 
 inline bool bundle_no_receipt(const std::string &type) { return type == "wx" || type == "upd" || type == "upp" || type == "upq"; }
 
@@ -208,8 +236,16 @@ struct BundleRec {
 	// receipt's: "verified" when the destination (or a holder of its label) signed it. "" = not checked
 	std::string sig;
 	std::string sig_why;                  // why not verified
-	bool group = false;                   // source of a group label: the parent (never sent itself); one child per member
-	std::map<std::string, std::string> members;   // group parent: member -> its child bundle's id
+	bool group = false;                   // source of a group label: the parent (never sent itself); its copies carry the members
+	std::map<std::string, std::string> members;   // group parent: member -> the copy's bundle id (one copy, a destination set, for
+	                                              // the members known at once; another for members that appear later)
+	// A destination set (format 3, docs/md/bundles.md "One bundle for many destinations"). key: this record's key in the
+	// index (the id; a second copy of the same bundle here: "<id>.<n>"). mstat: at the source, each carried member's
+	// status and the sentence (delivered, failed, expired, staged ...; absent: on its way). split: how this station split
+	// it ("split here: 2 via A, 3 via B").
+	std::string key;
+	std::map<std::string, std::pair<std::string, std::string>> mstat;
+	std::string split;
 	// Post offices (docs/md/postoffice.md). po: the post office it was sent toward (the destination's, or, at the
 	// source, this station's own as its smart host). At a post office: mbox, the user whose mailbox holds it, and
 	// since when (mbox_t: the retention counts from then); replica, it came as the other post office's copy; rep, the
@@ -219,7 +255,7 @@ struct BundleRec {
 	bool replica = false;
 
 	bool final_() const { return status == "delivered" || status == "expired" || status == "failed" || status == "superseded" || status == "dropped" ||
-		                         (status == "custody" && !stored); }
+		                         status == "withdrawn" || status == "merged" || (status == "custody" && !stored); }
 	bool wants_receipt() const { return h.type != "receipt" && h.type != "custody" && !bundle_no_receipt(h.type); }
 	std::string json() const;             // for the GUI / API
 };
@@ -311,6 +347,19 @@ public:
 	// software: the station's own services may use the classes people may not (1, 2, 6)
 	std::string submit(const std::string &dst, const std::string &type, const std::string &name, const std::string &payload, int prio,
 	                   const std::string &key, std::string &id_out, int64_t ttl = 0, bool inet_ok = false, bool software = false);   // ttl: the lifetime in s (0: by class; BUNDLE_TTL_NEVER: never)
+	// ONE bundle for several destinations (calls, anycast @labels; a group label among them stands for its members): it
+	// carries the destination set and is split only where the routes to them diverge (docs/md/bundles.md "One bundle for
+	// many destinations"). One destination left: as submit. This station and repeats are left out.
+	std::string submit_multi(const std::vector<std::string> &dsts, const std::string &type, const std::string &name, const std::string &payload, int prio,
+	                         const std::string &key, std::string &id_out, int64_t ttl = 0, bool inet_ok = false, bool software = false);
+	// Staging (docs/md/routing.md "Portable and mobile destinations"): a bundle for a portable or mobile station at most this
+	// big is staged at every backbone node of its area and its home ("stage_kb" in config.json, default 32 kB; 0: never)
+	int64_t stage_max = 32 * 1024;
+	// The network map's view of a destination for staging and following it (nodes.hpp StageView; unset: neither)
+	std::function<StageView(const std::string &call)> stage_view;
+	// A record as the GUI and the API see it: BundleRec::json() and, for a destination set, every copy here, each
+	// member's status, the split and the staging ("" = no such record)
+	std::string record_json(const std::string &key) const;
 
 	std::string list_json() const;        // {"bundles":[...],"routes":{...},"labels":[...],"me":..}
 	std::string config_json() const;
@@ -353,6 +402,9 @@ private:
 	std::set<std::string> changed_;                   // ids whose status changed in this pass
 	std::set<std::string> status_files_;              // origins whose status file needs writing
 	std::set<std::string> stub_told_;                 // .signum-dest folders told "not yet" (once per run)
+	// destination sets: id -> the destinations taken in here already (a later copy is taken for the others, dropped as a
+	// duplicate for these)
+	std::map<std::string, std::set<std::string>> taken_;
 	bool dirty_ = false;
 	double now_ = 0;
 
@@ -373,11 +425,28 @@ private:
 	bool for_me(const std::string &d) const;
 	bool is_group(const std::string &d) const;   // "@X": a group label (this station is a member, or the map says so)
 	void set_status(BundleRec &r, const std::string &st, const std::string &detail);
-
+	// destination sets (bundle.cpp "destination sets")
+	std::string new_key(const std::string &id) const;                 // "<id>" or "<id>.<n>": a record key not yet used
+	BundleRec &add_rec(const BundleRec &r);                           // into the index under a new key
+	// a receipt entry to `to` about h (a copy of a destination set: about the destinations it carries, or *m)
+	void rcpt(const BundleHeader &h, const std::string &to, const std::string &st, const std::string &why, const std::vector<std::string> *m = nullptr);
+	void release_store(BundleRec &r);                                 // r's stored copy: deleted when no other record of its id needs it
+	void place_multi(BundleRec &r, const std::vector<std::string> &exclude);
+	void place_with(BundleRec &r, HopChoice c, const std::string &note);
+	HopChoice choose_for(const BundleHeader &h, const std::string &d, const std::vector<std::string> &path) const;
+	bool multi_moved(const BundleRec &r, const std::vector<std::string> &path) const;   // a queued copy whose members now go different ways
+	void member_final(BundleRec &r);                                  // a source copy whose members all have their answer
+	std::string member_state(const std::string &id, const std::string &member) const;
+	std::vector<std::string> open_members(const BundleRec &r) const;  // at the source: the carried members with no answer yet
+	// staging (docs/md/routing.md "Portable and mobile destinations")
+	bool stage_here(const BundleHeader &h, const std::string &d, std::vector<std::string> &set, std::string &why) const;
+	void stage(BundleRec &r, const std::vector<std::string> &set, const std::string &why);
+	void on_taken(BundleRec &r, const std::string &by, const std::string &why);
 	void load_config();
 	bool save_config() const;
 	void ingest(const std::string &peer);
 	void take(const std::string &peer, const std::string &file);
+	void take_multi(const std::string &peer, Bundle &b, const std::function<void()> &gone);
 	void deliver(BundleRec &r, const Bundle &b, const std::string &from);
 	void deliver_whole(const Bundle &b, BundleRec &r, std::vector<std::string> ids);
 	void on_custody(const std::string &peer, const Bundle &b);
@@ -412,6 +481,9 @@ private:
 	bool store(const Bundle &b);
 	bool load_bundle(const std::string &id, Bundle &b) const;
 	void place(BundleRec &r, const std::vector<std::string> &exclude = {});
+	std::string make_multi(const std::vector<std::string> &dsts, const std::string &type, const std::string &name, const std::string &payload, int prio,
+	                       const std::string &key, const std::string &origin, const std::string &original, std::string &id_out, int hops = 0, int64_t ttl = 0,
+	                       const std::map<std::string, std::string> *extra = nullptr);
 	bool too_late(BundleRec &r, const HopChoice &c);   // expected after it expires: dropped, the sender told (true)
 	double resend_after(const BundleRec &r) const;   // how long without custody / a receipt before it goes again
 	void unplace(BundleRec &r);

@@ -33,6 +33,7 @@ SAME(AreaSchema, hfsync::AREA_V);
 SAME(Bundle, hfsync::BUNDLE_FORMAT);
 static_assert(oldest(F::Bundle) == hfsync::BUNDLE_FORMAT_JSON, "src/util/flavors.hpp: the oldest bundle format read is BUNDLE_FORMAT_JSON");
 SAME(BundleHeader, hfsync::BUNDLE_HEADER_V);
+SAME(Receipt, hfsync::BUNDLE_RECEIPT_FORMAT);
 SAME(FormDef, hfsync::FORM_SCHEMA);
 SAME(FormFill, hfsync::FILL_FORMAT);
 SAME(Mail, hfsync::MAIL_FORMAT);

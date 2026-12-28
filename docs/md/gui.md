@@ -650,7 +650,12 @@ receipt came back, signed by the destination: [signatures](bundles.md#signatures
 *failed* (and why), *expired early: it would arrive too late* (the network expected it after its expiry and spent no
 airtime on it). Each shows when it **expires** (or *never*) and its **age**. A message for several recipients, or a file in several parts, shows each. Mail to an alias
 lists **each member** with its own status (*TESTC: delivered ... (verified)*, *bob@example.org (internet, by
-mail): on its way*). **Cancel**
+mail): on its way*). A message for several stations goes as ONE bundle ([bundles.md](bundles.md#one-bundle-for-many-destinations)):
+its line says *one copy for 4 destinations via TESTHA*, then each destination with its own answer; where a station
+on the way split it, *split here: 2 via TESTA, 3 via TESTB*; for a portable or mobile member, *staged at TESTHB1,
+TESTHB2 (mobile destination TESTB2)* and, once it took a copy, *delivered at TESTHB2; staged copies at TESTHB1
+withdrawn* ([routing.md](routing.md#portable-and-mobile-destinations)). The Sync tab's bundle list says the same per
+copy, and a staging station's copy ends as *withdrawn*. **Cancel**
 withdraws what is still on its way (a copy already handed to the next station cannot be called back, and may
 still be delivered); **Send again** sends a failed or expired message again as a new one (with an attachment:
 write it again and attach the file, which is not kept here).

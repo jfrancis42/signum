@@ -91,7 +91,7 @@ Added:
 
 - **Format versions and the network flavor** (owner, 2026-12-27): groundwork for stations of different releases
   to work together. Every on-the-wire and synced format (node records, aliases, bundles, receipts, forms, mail,
-  bulletins, schedules, channel charts, the sync, chat, KISS and TCP handshakes, soundings, the web API, area summaries; 34 in
+  bulletins, schedules, channel charts, the sync, chat, KISS and TCP handshakes, soundings, connectivity probes, payload encryption, area summaries, the web API; 35 in
   all) is in one registry (`src/util/flavors.hpp`) with the version this build writes and the oldest it reads;
   the build fails if a format's constant and the registry differ. Stations carry a **network flavor**, `alpha-1`:
   in their node record (`fl`), the sync and chat HELLO and the API's hello (`flavor`, `compat`). During the alpha,

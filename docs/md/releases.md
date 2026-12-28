@@ -12,8 +12,9 @@ Changed:
   with their reasons; custody per copy; a receipt from each destination, the sent item tracking each member. A group
   label's copies for the members known at once are one set too. New bundle format 3 (written only for a set: a single
   destination is format 2 as before) and receipt format 2 (only when it names members): an older station refuses a
-  format 3 bundle with the reason and does not read a format 2 receipt. The network flavor stays `alpha-1` (an open
-  decision: [compatibility](compatibility.md)). Mail to stations is still one bundle per station (Bcc stays blind).
+  format 3 bundle with the reason and does not read a format 2 receipt. The network flavor stays `alpha-1`: the flavor
+  itself is new in pre5 and has never been released, so its first release includes bundle format 3
+  ([compatibility](compatibility.md)). Mail to stations is still one bundle per station (Bcc stays blind).
   [bundles](bundles.md#one-bundle-for-many-destinations)
 - **Portable and mobile destinations**: a small bundle (`stage_kb`, default 32 kB) for a station whose record says
   portable or mobile is staged by the first backbone node of its area at every backbone node of that area and its home;

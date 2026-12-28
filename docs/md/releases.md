@@ -148,6 +148,8 @@ Added:
   book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
 
 Fixed:
+- **A Disconnect button on the panel of every external modem** (owner: "there's no way to shut down the link"): one press
+  ends the link in order, a second press while its lamp is lit cuts it at once, as on Signum's own panel. API `link_end`.
 - **A chat refused at its start now says why at both ends** (found while testing the network flavor): the refusing end
   logs the reason and sends it to the other side (an ERROR frame), and the caller reads what arrived with the link's end
   instead of dropping it, so a chat to a station on another flavor, an older protocol or the wrong call ends with the

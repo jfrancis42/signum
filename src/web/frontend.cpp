@@ -1413,6 +1413,16 @@ private:
 		if (sched_.handle(type, v, send, result)) return;
 #endif   // SIGNUM_NO_NETWORK
 #ifndef SIGNUM_NO_NETWORK
+		if (type == "link_end") {   // the Disconnect on the panel of another modem: whatever that modem's link carries
+			const jsonm::Value *h = v.get("hard");
+			const bool hard = h && h->kind == jsonm::Value::BOOL && h->b;
+			bool any = false;
+			if (kbd_.busy()) { if (hard) kbd_.abort(); else kbd_.disconnect(); any = true; }
+			if (sync_.ext_link()) { sync_.stop_sync(hard); any = true; }
+			if (chat_.end_ext(hard)) any = true;
+			result(any ? (hard ? "link cut" : "ending the link") : "no link is up on another modem", any);
+			return;
+		}
 		if (kbd_.busy() && (type == "disconnect" || type == "abort" || type == "send")) {   // the keyboard link over another transport
 			if (type == "disconnect") { kbd_.disconnect(); result("disconnecting"); }
 			else if (type == "abort") { kbd_.abort(); result("aborted"); }

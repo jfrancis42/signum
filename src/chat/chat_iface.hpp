@@ -218,6 +218,19 @@ public:
 		via_hub_ = false;
 	}
 
+	// The panel's Disconnect for another modem's link (owner, 2026-12-28): orderly = the chat's own end, then the link;
+	// hard = cut the link at once. false: chat has no link on another transport.
+	bool end_ext(bool hard)
+	{
+		if (!xl_) return false;
+		if (hard) xl_->abort();
+		else if (sess_ && sess_ext_) sess_->request_end("us", chat::now_s());
+		else xl_->disconnect();
+		want_call_.clear();
+		via_hub_ = false;
+		return true;
+	}
+
 	// ---- for the GUI ----
 
 	// The peers with a history, each with its last message time, unread count and status summary.

@@ -261,6 +261,11 @@ buffer, or acknowledged by Signum's own ARQ; each modem's tooltip says which), C
 last minute of the link, from its start while it is shorter, as on Signum's own panel) and To send (given and not yet
 delivered). The **Data** lamps In and Out flash when those counts grow.
 
+**The Disconnect button** works as on Signum's own panel: one press ends the link in order (the chat and the sync each
+finish their own end, then the modem disconnects), its lamp lit yellow until the link is down; a second press while the
+lamp is lit (or within 2 s) cuts the link at once. It ends whatever that modem's link carries (a chat, a sync, the
+keyboard link). With no link on that modem it does nothing. API: `link_end` (`hard`).
+
 A window with no number for this link shows dashes; the lamps a modem cannot report are not on its panel at all.
 
 **VARA-protocol modems** (XARA, VARA, Mercury, Data2G, Aether, Ion HF, VardeFM, wrol-xara; from the modem's command

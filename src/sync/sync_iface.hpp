@@ -1698,13 +1698,15 @@ public:
 		if (core_) maybe_post_state();
 	}
 
-	void stop_sync()
+	// hard: on another transport, cut the link at once; else the modem's own orderly disconnect (the panel's Disconnect,
+	// first press). The Sync tab's Stop cuts at once, as before (an orderly end would first deliver everything queued).
+	void stop_sync(bool hard = true)
 	{
 		if (others_busy && others_busy()) {   // a chat shares the link (radio or another transport): end the sync only, keep the link
 			if (active_) { cmd(SyncWorker::LINK_DOWN); end_session(false); }
-		} else if (cur_) {   // another transport: cut at once (an orderly end would first deliver everything queued)
+		} else if (cur_) {   // another transport
 			if (active_) cmd(SyncWorker::LINK_DOWN);
-			cur_->abort();
+			if (hard) cur_->abort(); else cur_->disconnect();
 		} else {
 			if (active_) cmd(SyncWorker::LINK_DOWN);
 			if (core_ && hf_->view().state != transport::State::STANDBY) hf_->disconnect();

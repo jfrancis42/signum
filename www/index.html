@@ -765,6 +765,10 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     </div>
     <div class="lampblk" id="xlamps"></div>
     <div class="prow xreadouts" id="xro"></div>
+    <div class="pbwrap" id="xpbwrap">
+      <div class="pbbezel"><button class="pb" id="xpbdisc" type="button" aria-label="Disconnect this modem's link; press again while its lamp is lit to cut it at once"><i class="led" id="XL_end"></i>Disconnect</button></div>
+      <div class="cap">Twice: at once</div>
+    </div>
     <div class="xnote" id="xnote"></div>
     <div class="brand" id="xbrand"></div>
   </div>
@@ -2226,7 +2230,30 @@ function xpRender(id) {
     if (box.title !== t) { box.title = t; tipRefresh(box); }
   }
 }
+// The Disconnect on this panel (owner, 2026-12-28: "it should work like the native one. one click acts nicely. two
+// clicks forces it"): the first press ends the link in order (link_end: the chat's and the sync's own ends, then the
+// modem's disconnect), its lamp lit until the link is down; a second press while lit (or within 2 s) cuts it at once
+// (link_end hard). With no link on this modem it does nothing.
+const xd = {at: 0, ending: false};
+(() => {
+  const b = D("xpbdisc"), up = () => b.classList.remove("down");
+  b.addEventListener("pointerdown", e => { b.classList.add("down"); try { b.setPointerCapture(e.pointerId); } catch (x) {} });
+  ["pointerup", "pointercancel", "lostpointercapture", "blur"].forEach(ev => b.addEventListener(ev, up));
+  b.addEventListener("click", () => {
+    if (!online || !XP.active) return;
+    if (xd.ending || Date.now() - xd.at < 2000) { send({type: "link_end", hard: true}); xd.at = 0; }
+    else { send({type: "link_end"}); xd.at = Date.now(); xd.ending = true; }
+    xdLamp();
+  });
+})();
+function xdLamp() {
+  if (!XP.active) xd.ending = false;
+  const l = D("XL_end");
+  if (l) setLed(l, xd.ending ? "yellow" : "off");
+  D("xpbdisc").disabled = !XP.active;
+}
 function xpShow() {
+  xdLamp();
   if (!xpWanted() && build.modem) { D("xpanel").style.display = "none"; return; }
   const c = xpWanted() ? xpChoose() : "none";
   const ownShown = c === "own";

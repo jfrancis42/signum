@@ -3611,14 +3611,14 @@ function sndDraw() {
   };
   for (const s of sndStations.stations || []) {
     const p = s.pos; if (!p) continue;
-    const c = col[s.status] || col.never;
+    const c = col[sndStatus(s)] || col.never;
     const [x, y] = mapXY(cv, p.lon, p.lat);
     if (p.box) {   // a locator square: approximate, drawn as the square, dashed
       const [x0, y0] = mapXY(cv, p.box[1], p.box[2]), [x1, y1] = mapXY(cv, p.box[3], p.box[0]);
       g.setLineDash([4 * dpr, 3 * dpr]); g.strokeStyle = c; g.lineWidth = dpr; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.setLineDash([]);
     }
     g.beginPath(); g.arc(x, y, 5 * dpr, 0, 2 * Math.PI);
-    if (s.status === "never" || p.box) { g.strokeStyle = c; g.lineWidth = 2 * dpr; g.stroke(); } else { g.fillStyle = c; g.fill(); }
+    if (sndStatus(s) === "never" || p.box) { g.strokeStyle = c; g.lineWidth = 2 * dpr; g.stroke(); } else { g.fillStyle = c; g.fill(); }
     const sg = sndSig(s.call);
     label(x, y, s.call + (ntKindTag(ntKindOf(s.call)) ? " " + ntKindTag(ntKindOf(s.call)) : ""), [s.label + (s.source === "manual" ? " (typed)" : ""), sg && sg !== "unsigned" ? "sig " + sg : ""].filter(Boolean).join(" · "), c);
   }
@@ -3662,12 +3662,12 @@ function bcnMsg(m) {
   if (m.event === "state") { bcnApply(m.data); return; }
   if (m.event === "heard" && m.data) {
     bcn.stations = (bcn.stations || []).filter(s => s.call !== m.data.call); bcn.stations.unshift(m.data); bcnClock([m.data]);
-    bcnRender(); if ($("#p-sound").classList.contains("on")) sndDraw();
+    bcnRender(); if ($("#p-sound").classList.contains("on")) sndRender();
     return;
   }
   if (m.event === "sent") bcnReq();
 }
-function bcnApply(d) { bcn = d || bcn; bcnClock(bcn.stations); bcnRender(); if ($("#p-sound").classList.contains("on")) sndDraw(); }
+function bcnApply(d) { bcn = d || bcn; bcnClock(bcn.stations); bcnRender(); if ($("#p-sound").classList.contains("on")) sndRender(); }
 const bcnBase = c => (c || "").split("-")[0];
 function bcnNode(call) {   // the map entry (node record) of a station heard: the same call, else one of its bare call
   const ns = (sndNodes.nodes || []).filter(n => n.pos);
@@ -3747,6 +3747,10 @@ function sndFit() {   // the closest of the four levels that shows every station
   while (lv > 0 && (MAP_LEVELS[lv] < w || MAP_LEVELS[lv] * Math.cos(cy * Math.PI / 180) * cv.height / cv.width < h)) lv--;
   mapSetLevel(lv, cx, cy);
 }
+// A beacon heard from a station counts as hearing it (docs/md/beacons.md): when it is newer than the soundings, links
+// and probes in the chart, the station's row and map marker show it (good while under an hour old, like a sounding)
+const sndBcn = s => { const b = (bcn.stations || []).find(x => x.call === s.call); return b && b.last > (s.last_t || 0) ? b : null; };   // (both on the station's clock)
+const sndStatus = s => { const b = sndBcn(s); return b ? (bcnNow() - b.last <= 3600 ? "good" : "stale") : s.status; };
 const sndAgo = t => { if (!t) return "never"; const s = Date.now() / 1000 - t; return s < 90 ? Math.round(s) + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 172800 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
 const sndPos = p => p ? (p.grid ? p.grid : (+p.lat).toFixed(Math.max(2, +(String(p.precision).replace(/\D/g, "")) || 4)) + ", " + (+p.lon).toFixed(Math.max(2, +(String(p.precision).replace(/\D/g, "")) || 4))) + ` (${esc(p.precision)})` : "—";
 function sndRender() {
@@ -3759,7 +3763,7 @@ function sndRender() {
   if (document.activeElement !== $("#myfixed") && o.fixed !== undefined && !$("#myfixed").value) $("#myfixed").value = o.fixed || "";
   $("#prefsent").checked = !!sndStations.prefer_sent;
   $("#sttab tbody").innerHTML = (sndStations.stations || []).map(s => `<tr data-call="${esc(s.call)}"><td><b>${esc(s.call)}</b></td><td>${esc(s.label)}</td><td>${sndPos(s.pos)}</td><td>${esc(s.source)}</td>`
-    + `<td class="st-${esc(s.status)}">${esc(s.status)}</td><td>${sndAgo(s.last_t)}</td><td>${s.probe === true || s.probe === false ? `<span title="the last evidence is a connectivity probe over ${esc(s.transport)}: ${s.probes_ok} of ${s.probes} answered">probe ${s.probe ? "ACK" : "no ACK"} (${esc(s.transport)})</span>` : s.last_t ? (+s.last_snr).toFixed(1) + " dB" : "—"}</td><td>${s.khz ? schKhz(s.khz) : "—"}</td><td>${esc(s.chan)}</td><td class="sig-${esc(sndSig(s.call))}">${esc(sndSig(s.call) || "—")}</td></tr>`).join("")
+    + `<td class="st-${esc(sndStatus(s))}">${esc(sndStatus(s))}</td><td>${sndBcn(s) ? `<span title="its beacon (${esc(sndBcn(s).medium)})">${bcnAgo(sndBcn(s).last)} (beacon)</span>` : sndAgo(s.last_t)}</td><td>${s.probe === true || s.probe === false ? `<span title="the last evidence is a connectivity probe over ${esc(s.transport)}: ${s.probes_ok} of ${s.probes} answered">probe ${s.probe ? "ACK" : "no ACK"} (${esc(s.transport)})</span>` : s.last_t ? (+s.last_snr).toFixed(1) + " dB" : "—"}</td><td>${s.khz ? schKhz(s.khz) : "—"}</td><td>${esc(s.chan)}</td><td class="sig-${esc(sndSig(s.call))}">${esc(sndSig(s.call) || "—")}</td></tr>`).join("")
     || `<tr><td colspan="10" class="saved">no stations yet: soundings heard (SOUNDRx), links, or a position typed here</td></tr>`;
   $("#sttab tbody").querySelectorAll("tr[data-call]").forEach(tr => tr.onclick = () => {
     const s = sndStations.stations.find(x => x.call === tr.dataset.call); if (!s) return;

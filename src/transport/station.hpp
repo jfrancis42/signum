@@ -7,6 +7,7 @@
 #pragma once
 
 #include "agw.hpp"
+#include "crypto_link.hpp"
 #include "kiss_modem.hpp"
 #include "relay.hpp"
 #include "scs_modem.hpp"
@@ -97,6 +98,7 @@ private:
 	double panel_t_ = 0;
 	std::vector<ModemPanel> panels(double now);
 	void panel_pump(double now);
+	void payload_lamps(ModemPanel &p, const Adapter &a, const Link *l) const;   // Signum's payload encryption on a modem (station_panel.cpp)
 	static std::string panels_json(const std::vector<ModemPanel> &v, bool layout, bool state, const std::string &active, const std::string &forced);
 	std::string forced_json() const;
 	void say(const std::string &l) { if (log) log(l); }

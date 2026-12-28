@@ -539,7 +539,7 @@ static void readiness(const KeyStore &ks, const KeyDesk &desk, const KeyDesk::Po
 	const bool air = signing::air_encryption(), cap = signing::capable(), enc = signing::can_encrypt();
 	// the build
 	if (air) items.push_back({"build", "green", "this build", std::string("can sign and encrypt (") + signing::tier() + " tier, " + signing::openssl_version() + ")", ""});
-	else if (enc) items.push_back({"build", "amber", "this build", "signum-comms: signs, and holds the keys, rosters and this check; Signum's encryption on the air is the HF modem's (signum-all, signum-modem). Its internet links are always encrypted", "for encryption on the air between two Signums, run signum-all or signum-modem"});
+	else if (enc) items.push_back({"build", "green", "this build", "signum-comms: signs, and encrypts its links over the external modems (Signum's payload encryption, or the modem's own on wrol-xara: --encryption on) or checks the other Signum's key (verify). Its internet links are always encrypted", ""});
 	else if (cap) items.push_back({"build", "red", "this build", "CANNOT ENCRYPT: built with signing only (./configure --enable-signing)", "install a release package (3.0.0-pre5 or later: encryption built in, off until switched on) or ./configure --enable-encryption"});
 	else items.push_back({"build", "red", "this build", "CANNOT SIGN OR ENCRYPT: built with ./configure --no-encryption", "install a release package (3.0.0-pre5 or later: signing and encryption built in, off until switched on) or ./configure --enable-encryption"});
 	// post-quantum
@@ -550,6 +550,13 @@ static void readiness(const KeyStore &ks, const KeyDesk &desk, const KeyDesk::Po
 	const std::string lv = pol.level;
 	if (lv == "off") items.push_back({"switch", "amber", "the switch", cap ? "OFF (the default): nothing is signed or encrypted on the air; everything below is what switching on would find" : "this build has no switch", cap ? std::string("on the day: --encryption ") + (air ? "on (or signing, verify)" : "signing") + ", console CRYPTO " + (air ? "ON" : "SIGNING") + ", or the GUI's Encryption card" : ""});
 	else items.push_back({"switch", "green", "the switch", signing::level_text(), ""});
+	// the links over the external modems (VARA, ARDOP, KISS, AGW, SCS: docs/md/encryption.md "Over every modem")
+	if (enc) {
+		if (lv == "on" || lv == "verify")
+			items.push_back({"extmodem", "green", "external modems", lv == "on" ? "every link over an external modem is encrypted: the modem's own encryption on wrol-xara, Signum's payload encryption on the others (both stations need it on); never in clear" : "every link over an external modem checks the other Signum's key (Signum's payload identity check); the data goes in clear", ""});
+		else if (lv == "otp")
+			items.push_back({"extmodem", "amber", "external modems", "no link over an external modem is made: the one-time pad runs on Signum's own HF link only", "for links over VARA, ARDOP or packet modems: --encryption on (Signum's payload encryption there)"});
+	}
 	if (air && !pol.acked) items.push_back({"ack", "amber", "acknowledgement", "the NOT-AMATEUR acknowledgement is not stored: switching encryption on asks for it once", "give it when you switch on (only where encryption is lawful: never on the amateur bands)"});
 	else if (air) items.push_back({"ack", "green", "acknowledgement", "NOT-AMATEUR is stored: encryption switches on at once", ""});
 	// own keys

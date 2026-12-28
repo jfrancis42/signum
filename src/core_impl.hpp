@@ -184,6 +184,14 @@ public:
 	}
 	void on_crypto(std::function<void()> f) override { on_crypto_ = std::move(f); }
 #endif
+	std::string link_protection() const override
+	{
+		if (crypto_.link.state() != crypto::LinkCrypto::SECURE) return "";
+		if (crypto_.link.verifying()) return "link-verify";
+		if (crypto_.cfg.otp) return "link-otp";
+		return crypto_.cfg.on ? "link" : "";   // (plaintext compression only: no protection)
+	}
+	bool payload_policy(crypto::PayloadPolicy &p) const override;   // core_impl.cpp
 	std::string startup_json() const override { return startup_json_fn ? startup_json_fn() : Core::startup_json(); }
 	std::string startup_set(const std::string &k, const std::string &v) override { return startup_set_fn ? startup_set_fn(k, v) : Core::startup_set(k, v); }
 	bool quiet() const override { return stn_.quiet() && !sh_.tune.active(); }

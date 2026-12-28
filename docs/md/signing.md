@@ -20,11 +20,12 @@ second line and the OpenSSL it runs with (and post-quantum) on its third; the GU
 |---|---|
 | `off` (**the default**) | nothing signed or encrypted, no signature checked: **exactly what an unsigned build does** (the next section) |
 | `signing` | records, aliases, bundles, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked (as a signing build always did); links neither checked nor encrypted |
-| `verify`, `on`, `otp` (an encryption build with an HF modem) | signing, and the link protection of [Encryption](encryption.md): the identity check, encryption, one-time-pad encryption. `on` and `otp` need the `NOT-AMATEUR` acknowledgement as before |
+| `verify`, `on`, `otp` (an encryption build) | signing, and the link protection of [Encryption](encryption.md): the identity check, encryption, one-time-pad encryption, on Signum's own link and (since 3.0.0-pre5) on every link over an external modem ([Over every modem](encryption.md#over-every-modem-native-or-payload): the modem's own encryption on wrol-xara, Signum's payload encryption elsewhere; `otp` refuses those links). `on` and `otp` need the `NOT-AMATEUR` acknowledgement as before |
 
 What a build takes: an unsigned build `off` only (`--encryption signing` is refused, saying why); a signing build
-`off|signing`; signum-comms built with encryption `off|signing` (encryption on the air is the HF modem's); an
-encryption build with a modem all five. The switch acts at once (`CRYPTO SIGNING`, `CRYPTO OFF`, the GUI): this
+`off|signing`; signum-comms built with encryption `off|signing|verify|on` (verify and on protect its links over the external
+modems; `otp` is Signum's own link's); an encryption build with a modem all five. Signing itself signs the records,
+not the link, so it is the same over every transport. The switch acts at once (`CRYPTO SIGNING`, `CRYPTO OFF`, the GUI): this
 station's node record is re-signed (or sent unsigned) at its next send, and records, bundles and bulletins are
 signed and checked from then on. Two things follow it only at the next start: a mail gateway's "verified sender"
 rule and an rf-ip listener's preamble (`V` or `R`), both set when they start.

@@ -18,6 +18,7 @@
 #include "../sched/tesla.hpp"
 #include "../transport/kiss_arq.hpp"
 #include "../transport/probe.hpp"
+#include "../crypto/payload_channel.hpp"
 
 namespace {
 using signum::flavor::cur;
@@ -44,5 +45,6 @@ SAME(SyncCompact, hfsync::cx::VERSION);
 SAME(SyncLayout, hfsync::layout::VERSION);
 SAME(KissArq, signum::transport::kiss::VERSION);
 SAME(Probe, signum::transport::probe::kVersion);
+SAME(PayloadCrypto, signum::crypto::kPayloadVersion);
 #undef SAME
 }  // namespace

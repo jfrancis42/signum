@@ -105,8 +105,9 @@ as on Signum's own link. Otherwise it is Signum's own `C CALL`, exactly as befor
 - **Signum to Signum only.** The caller sends the marker `ESC SIGNUM-KBD/1 CR` first; after it the stream is the text,
   Latin-1 with lines ending in CR, as on Signum's own link. A station that is not Signum (a VARA or ARDOP BBS, Winlink)
   sees the marker as a line of text: a keyboard link to a BBS is best made with that program, or over Signum's own
-  modem. The `/1` is a version: a later stream (an encryption layer wrapped around it) changes the marker, so an older
-  station never takes protected bytes for text.
+  modem. The `/1` is a version. With the switch on or verify, the keyboard link (like the sync and chat) runs inside
+  Signum's payload encryption: the stream opens with `ESC SIGNUM-SEC/1 CR` instead, and the keyboard marker travels
+  encrypted inside it ([Over every modem](encryption.md#over-every-modem-native-or-payload)).
 - One link at a time over the other transports (they have one between them): a keyboard link while a sync or a chat
   has one up, or the other way round, is refused with the reason. A keyboard link that is idle is not ended after 2
   minutes, as an idle sync link is; the operator ends it.
@@ -119,12 +120,15 @@ as on Signum's own link. Otherwise it is Signum's own `C CALL`, exactly as befor
 
 Every feature that runs over a sync (file sync, messages and mail, forms, bundles and their routing, receipts, node
 records and aliases, the bulletins, the scheduler's scheduled syncs, the gateways) uses the transport the sync
-picks, so it works over every modem in the table above. Chat and the keyboard link do too (above). Not yet:
+picks, so it works over every modem in the table above. Chat and the keyboard link do too (above). So does the
+switch (since 3.0.0-pre5): `--encryption on` encrypts every link over an external modem (the modem's own encryption
+on wrol-xara, Signum's payload encryption on the others, never clear text), `--encryption verify` checks the other
+Signum's key, `otp` refuses them: [Over every modem](encryption.md#over-every-modem-native-or-payload). Signing
+(`--encryption signing`) signs the records themselves, so it is the same over every transport. Not yet:
 
 | Feature | Why | What it needs |
 |---|---|---|
 | Soundings as a broadcast frame, ALE, the chart's HF measurements (offset, fading, delay spread) | they are Signum's own waveform (a broadcast frame, a CALL answered by an ACK at the PHY) | nothing: an external modem has its own |
-| Signum's link encryption and authentication on a modem that has none | the internet transport has its own (Noise); a VARA, ARDOP, KISS, AGW or SCS link carries the stream in clear (wrol-xara: its own encryption) | a crypto layer wrapping the transport stream (follow-on; the stream is one byte stream per link, so it can) |
 | Pat and the other host programs over an external modem | `--vara`, `--ardop`, the pty and the SCS host interface are Signum's own modem's interfaces | nothing to build: point the host program at the external modem itself |
 | The telnet terminal's `C CALL` | it is the TNC command interpreter of Signum's own modem | the same routing as the GUI terminal (not done) |
 | Signum's own modem's knobs (P-levels, GQTor rungs, changeover, CMsg, the tuning, the throughput ladder) | they are that modem's | nothing: an external modem has its own |

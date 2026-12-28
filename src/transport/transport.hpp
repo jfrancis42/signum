@@ -31,16 +31,22 @@
 #include "../util/json_mini.hpp"
 
 #include <cctype>
+#include <deque>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
+namespace signum::crypto { struct PayloadPolicy; }
+
 namespace signum::transport {
+
+class WrapLink;
 
 enum class State { STANDBY, CALLING, CONNECTED };
 
@@ -65,6 +71,13 @@ struct Info {
 	// the fields above are then Signum's or the transport's), the far key verified there, and the set-up state
 	std::string modem_crypto, crypto_state;
 	bool verified = false;
+	// How the link is protected (docs/md/encryption.md "Over every modem: native or payload"): "payload" (Signum's
+	// payload encryption over a modem without its own), "payload-verify" (its identity check, data in clear), "native"
+	// (the modem's own: wrol-xara), "link" / "link-verify" / "link-otp" (Signum's own HF link), "internet" (TCP, Noise),
+	// "rf-ip" (TCP over an amateur mesh: verified, in clear), "none". "" = worked out from the fields above.
+	std::string protection;
+	std::string protection_word() const;
+	std::string protection_text() const;   // the same in words, for the GUI and the log
 	std::string json() const;
 };
 
@@ -117,6 +130,13 @@ public:
 	virtual void panel(ModemPanel &p, double now) const;
 	// The link this adapter carries now (calling or up), for the panel; null when none.
 	virtual std::shared_ptr<Link> panel_link() const { return nullptr; }
+	// Encryption the modem does itself, between two such modems (wrol-xara): its name, "" = none. When the switch
+	// requires protection (Hub::payload), a modem that has it encrypts every link itself and Signum's payload encryption
+	// is NOT stacked on top; a modem without it carries Signum's payload encryption (crypto_link.hpp).
+	virtual std::string native_crypto() const { return ""; }
+	// The switch requires protection now (on, or verify), and post-quantum: an adapter with native_crypto() then
+	// encrypts every link and refuses one it cannot encrypt. Called every loop period; the others ignore it.
+	virtual void require_native(bool on, bool pq) { (void)on; (void)pq; }
 };
 
 // The station core's radio link as a Link: exactly the calls sync made on the core before the transport layer.
@@ -149,6 +169,8 @@ public:
 		i.transport = "signum";
 		i.detail = L.plevel ? "P" + std::to_string(L.plevel) : "";
 		i.rf = true;
+		i.protection = c_.link_protection();   // Signum's own link encryption ("none" when this link has none)
+		i.encrypted = i.protection == "link" || i.protection == "link-otp";
 		return i;
 	}
 	Core &core() { return c_; }
@@ -233,13 +255,22 @@ public:
 	std::string forced_panel() const;    // the front panel use_modem names: an adapter's name(), "own", "" (auto)
 	Adapter *adapter_for(const std::string &kind, const std::string &addr) const;
 
-	void pump(double now) { for (auto &a : adapters) a->pump(now); }
+	// Every loop period: the adapters, and the wrappers around external modems' links (crypto_link.cpp)
+	void pump(double now);
 	void set_listen(bool on) { for (auto &a : adapters) a->set_listen(on); }
-	std::shared_ptr<Link> take_incoming()
-	{
-		for (auto &a : adapters) if (auto l = a->take_incoming()) return l;
-		return nullptr;
-	}
+	// A link that came up from a call to us (null: none). Over an external modem it is wrapped as the switch says
+	// (crypto_link.hpp): a protected one is handed on only once its handshake is done.
+	std::shared_ptr<Link> take_incoming();
+	// A call over a route (r.ad set): the adapter's call, wrapped as the switch says. Null and why not.
+	std::shared_ptr<Link> call(const Route &r, const std::string &peer, std::string &err);
+
+	// ---- protection over the external modems (docs/md/encryption.md "Over every modem: native or payload") ----
+	// What the switch asks for on a link over an external modem (false, or null: nothing, links in clear and guarded).
+	std::function<bool(crypto::PayloadPolicy &)> payload;
+	std::function<std::string()> mycall;                 // this station's call (the payload preamble)
+	std::function<void(const std::string &)> log;        // one line for the transport log
+	bool policy(crypto::PayloadPolicy &p) const;         // payload() now (false: none)
+	std::shared_ptr<WrapLink> wrap_of(const Link *inner) const;   // the wrapper around an adapter's link (the panel)
 
 	// measurements
 	void load_stats();
@@ -253,6 +284,11 @@ private:
 	// (per node: N0BBB-1 and N0BBB-2 are two stations with their own links; a line written before this was per call
 	// and is read for the bare call)
 	static std::string mkey(const std::string &peer, const std::string &kind, const std::string &addr) { return upper(peer) + " " + kind + " " + addr; }
+	std::vector<std::weak_ptr<WrapLink>> wraps_;          // every wrapper made (pumped while alive)
+	std::vector<std::shared_ptr<WrapLink>> pending_in_;   // incoming protected links, until secure
+	std::deque<std::shared_ptr<Link>> ready_in_;          // incoming links ready for take_incoming
+	std::set<std::string> xx_next_;                       // stations that refused our last IK call (payload: XX next)
+	std::shared_ptr<Link> wrap(const std::shared_ptr<Link> &l, Adapter &ad, bool caller, const std::string &peer, std::string &err);
 	void save_stats() const;
 };
 

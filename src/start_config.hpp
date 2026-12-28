@@ -139,7 +139,20 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"state-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"pad-dir", StartOpt::PATH, 0, 0, nullptr},
 #elif defined(SIGNUM_NO_MODEM)
-	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing"},   // the switch (signum-comms: signing; docs/md/signing.md)
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	    // signum-comms with encryption: the switch protects its links over the external modems (docs/md/encryption.md
+	    // "Over every modem"): Signum's payload encryption, or the modem's own
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing|verify|on"},
+	    {"encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR"},
+	    {"encryption-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
+	    {"verify-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
+	    {"sign", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"encryption-wait", StartOpt::NUM, 10, 600, nullptr},
+	    {"encryption-compression", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"encryption-pq", StartOpt::CHOICE, 0, 0, "on|off"},
+#else
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing"},   // the switch (signum-comms without encryption: signing; docs/md/signing.md)
+#endif
 	    {"plaintext-compression", StartOpt::CHOICE, 0, 0, "on|off"},   // (a modem option: taken and ignored here)
 #if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
 	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},

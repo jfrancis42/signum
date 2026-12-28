@@ -665,6 +665,10 @@ matters](docs/md/running.md#why-the-time-matters-and-how-accurate-it-must-be)).
   distribution's OpenSSL update does not reach them: a Signum release is
   rebuilt when OpenSSL publishes a security fix. `signum --version` says
   which OpenSSL it carries.
+- **Links over external modems** (VARA, ARDOP, KISS, AGW, SCS) are protected by the same switch since 3.0.0-pre5:
+  `--encryption on` uses the modem's own encryption on wrol-xara and Signum's payload encryption on the others
+  (Signum to Signum, never clear text); it hides the data, not the call signs, timing or sizes
+  ([Over every modem](docs/md/encryption.md#over-every-modem-native-or-payload)).
 - **An external modem's own encryption** (wrol-xara) is a separate switch, in every package, since the modem
   encrypts and Signum does not: `--modem-encryption-ack NOT-AMATEUR`. It is just as illegal on the amateur bands.
 - The IC-7300 keys on RTS when USB SEND = RTS: any program that opens the

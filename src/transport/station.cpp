@@ -388,6 +388,20 @@ std::string Station::start(Core &core, const std::string &state_dir)
 		const std::string w = hub.forced_why();
 		say(w.empty() ? "--use-modem " + hub.use_modem + ": every outgoing chat and sync link goes over " + (hub.use_modem == "own" ? std::string("Signum's own modem") : hub.forced_adapter()->name()) : w);
 	}
+	// the switch over the external modems (docs/md/encryption.md "Over every modem: native or payload"): the core says
+	// what it asks for, at each link (it can change at run time); crypto_link.hpp does the rest
+	hub.mycall = [this]() { return core_->mycall(); };
+	hub.log = [this](const std::string &l) { say(l); };
+	hub.payload = [this](sc::PayloadPolicy &p) { return core_->payload_policy(p); };
+	{
+		sc::PayloadPolicy p;
+		bool ext = false;
+		for (auto &a : hub.adapters) ext = ext || external_modem(*a);
+		if (ext && hub.policy(p) && p.need != sc::PayloadPolicy::NONE)
+			say(p.need == sc::PayloadPolicy::REFUSE ? p.refuse_why
+			    : std::string("links over the external modems: ") + (p.need == sc::PayloadPolicy::ENCRYPT ? "ENCRYPTED" : "identity checked (data in clear)") +
+			          " by the modem itself where it can (wrol-xara), else by Signum's payload encryption; never in clear");
+	}
 	return "";
 }
 

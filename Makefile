@@ -84,8 +84,9 @@ CRYPTO_OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/crypto/*.cpp))
 # Noise + keys (the internet links) and the on-air layer for the modem's plaintext compression (compiled
 # without SIGNUM_CRYPTO it has no encryption, verify or OTP code). The on-air layer is the modem's: not in comms
 # (keydesk: pre-approve at import, rosters, signers, the readiness check, in every profile; ml_kem: the post-quantum
-# internet links of a comms build with encryption)
-NET_CRYPTO := build/obj/crypto/noise.o build/obj/crypto/keys.o build/obj/crypto/keydesk.o $(if $(filter yes,$(PQC)),build/obj/crypto/ml_kem.o)
+# internet links of a comms build with encryption; payload_channel: the payload encryption over the external modems,
+# empty without SIGNUM_CRYPTO)
+NET_CRYPTO := build/obj/crypto/noise.o build/obj/crypto/keys.o build/obj/crypto/keydesk.o build/obj/crypto/payload_channel.o $(if $(filter yes,$(PQC)),build/obj/crypto/ml_kem.o)
 AIR_CRYPTO := build/obj/crypto/caps.o build/obj/crypto/link_crypto.o build/obj/crypto/crypto_control.o build/obj/crypto/crypto_cli.o
 NOISE_OBJ  := $(NET_CRYPTO) $(AIR_CRYPTO)
 # what each profile leaves out of src/*.cpp, src/sync, src/transport

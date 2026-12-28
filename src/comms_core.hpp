@@ -24,6 +24,7 @@
 #include "cpu_health.hpp"
 #include "crypto/keydesk.hpp"
 #include "crypto/legal.hpp"
+#include "crypto/payload_channel.hpp"
 #include "sync/signing.hpp"
 #include "util/json_mini.hpp"
 #include "util/position_service.hpp"
@@ -49,6 +50,19 @@ public:
 		if (!lk.empty()) log("[crypto] " + lk + ". Keys cannot be changed in this run.\n");
 	}
 	crypto::KeyDesk &desk() { return desk_; }
+	// The switch's settings for links over the external modems (docs/md/encryption.md "Over every modem"): --encryption on
+	// = Signum's payload encryption (or the modem's own, wrol-xara), verify = its identity check. ack: NOT-AMATEUR given.
+	crypto::PayloadPolicy payload_opts;
+	bool payload_ack = false;
+	bool payload_policy(crypto::PayloadPolicy &p) const override
+	{
+		const std::string l = hfsync::signing::level();
+		if (!hfsync::signing::can_encrypt() || (l != "on" && l != "verify")) return false;
+		p = payload_opts;
+		p.need = l == "on" ? crypto::PayloadPolicy::ENCRYPT : crypto::PayloadPolicy::VERIFY;
+		p.ks = const_cast<crypto::KeyStore *>(&keys_);
+		return true;
+	}
 
 	// ---- the program's side ----
 	CpuHealth &health() { return health_; }
@@ -149,7 +163,11 @@ public:
 		std::string r;
 		if (op == "status" || op.empty()) r = "\"ok\":true,\"text\":\"\",\"crypto\":" + crypto_status();
 		else if (op == "set" && v.has("protection")) {
-			const std::string m = v.str("protection"), e = sg::level_refusal(m);
+			const std::string m = v.str("protection");
+			std::string e = sg::level_refusal(m);
+			if (e.empty() && m == "on" && !payload_ack)
+				e = std::string("encryption on needs the NOT-AMATEUR acknowledgement (start with --encryption-ack ") + crypto::kAck + ", or encryption-ack = " + crypto::kAck +
+				    " in the settings file). ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS";
 			if (e.empty()) { sg::set_level(m); log("[crypto] " + sg::level_text() + "\n"); }
 			r = "\"ok\":" + std::string(e.empty() ? "true" : "false") + ",\"text\":" + jsonm::quote(e.empty() ? sg::level_text() : e);
 		} else if (!desk_.request(v, true, r)) r = "\"ok\":false,\"text\":" + jsonm::quote("unknown op: " + op);

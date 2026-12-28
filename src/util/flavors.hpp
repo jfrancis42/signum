@@ -49,7 +49,7 @@ enum class Fmt : int {
 	NodeFile, NodeSchema, AliasFile, AliasSchema, Bundle, BundleHeader, Receipt, Custody, FormDef, FormFill, Mail, SpaceWx,
 	Schedule, Lqa, TeslaKeys, ReleaseBlob, ReleaseCert, ReleasePiece, ReleaseRequest,
 	// protocols and handshakes
-	SyncProto, SyncCompact, SyncLayout, ChatProto, KissArq, Tcp, Relay, Caps, LinkCrypto, GqCall, Sounding, Probe, WebApi,
+	SyncProto, SyncCompact, SyncLayout, ChatProto, KissArq, Tcp, Relay, Caps, LinkCrypto, PayloadCrypto, GqCall, Sounding, Probe, WebApi,
 	COUNT
 };
 
@@ -93,6 +93,7 @@ inline constexpr Format kFormats[] = {
 	{Fmt::Relay, "relay", 1, 1, "src/transport/relay.cpp", "none: inside a tcp channel (flag 4); ASCII verbs", "unknown verb refused, said why"},
 	{Fmt::Caps, "caps", 1, 1, "src/peer_caps.cpp caps_body (FE1)", "\"FE\" + digit; protocol versions inside tags (e1 a1 o1)", "newer digit read; unknown tags skipped"},
 	{Fmt::LinkCrypto, "link_crypto", 1, 1, "src/crypto/link_crypto.hpp", "prologue \"Signum encryption v1\" / \"verify v1\"; caps e/a/o", "no common version: link ended, said why"},
+	{Fmt::PayloadCrypto, "payload", 1, 1, "src/crypto/payload_channel.hpp kPayloadVersion", "marker ESC SIGNUM-SEC/1 CR, 'P' preamble's first byte; prologue \"Signum payload v1\"", "link ended, both ends told why"},
 	{Fmt::GqCall, "gqcall", 2, 1, "src/modem/signum/p2_station_gqcall.cpp kGqCallVer", "GQC/GQA, then this byte; compact call 2 bits", "a newer call frame ignored (not decoded)"},
 	{Fmt::Sounding, "sounding", 3, 1, "src/modem/signum/sounding.hpp kSoundVersion3", "byte 1 of the frame", "not reported (dropped)"},
 	{Fmt::Probe, "probe", 1, 1, "src/transport/probe.hpp kVersion", "byte 5 of the frame, after the 4-byte magic A5 3C 50 52", "no ACK: the caller records a failed probe (\"no PROBE-ACK\")"},

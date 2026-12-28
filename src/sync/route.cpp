@@ -678,6 +678,20 @@ Bundles::HopChoice Routing::choose(const BundleHeader &h, const std::vector<std:
 	const std::string dst = h.dest();
 	std::vector<std::string> targets;
 	std::string label;
+	// areas (routing.md "Areas and the backbone"): a destination in another area goes to backbone nodes (`fallback`:
+	// tried when no holder on this station's map is reachable; for a call, the only targets), told in `via_area`
+	std::vector<std::string> fallback;
+	std::string via_area, area_why;
+	auto on_path = [&](const std::string &x) { return std::find(path.begin(), path.end(), x) != path.end(); };
+	auto gateways = [&](const std::string &who) {   // the backbone nodes that take a bundle for `who` on, if it is elsewhere
+		const std::string da = n.area_of(who);
+		std::string aw;
+		const std::vector<std::string> g = n.area_gateways(da, aw);
+		if (!aw.empty() && area_why.empty()) area_why = who + " is in area " + da + ": " + aw;
+		for (const std::string &x : g)
+			if (!on_path(x) && std::find(fallback.begin(), fallback.end(), x) == fallback.end()) { fallback.push_back(x); if (via_area.empty()) via_area = da; }
+		return !g.empty() || !aw.empty();
+	};
 	if (!dst.empty() && dst[0] == '@') {
 		label = dst.substr(1);
 		const LabelView lv = n.label(label);
@@ -687,8 +701,12 @@ Bundles::HopChoice Routing::choose(const BundleHeader &h, const std::vector<std:
 			c.why = "the anycast choice for " + dst;
 			return c;
 		}
-		for (const std::string &x : lv.holders) if (std::find(path.begin(), path.end(), x) == path.end()) targets.push_back(x);
-		if (targets.empty()) { c.why = "no holder of " + dst + " known yet"; return c; }
+		for (const std::string &x : lv.holders) {
+			if (on_path(x)) continue;
+			if (!n.record(x) && gateways(x)) continue;   // (a holder in another area, from the active list)
+			targets.push_back(x);
+		}
+		if (targets.empty() && fallback.empty()) { c.why = area_why.empty() ? "no holder of " + dst + " known yet" : area_why; return c; }
 	} else if (const CallView cv = n.call_view(dst); !cv.members.empty()) {
 		// a call with several nodes: its mail home, else the nearest of its nodes (docs/md/nodes.md)
 		if (!cv.home.empty()) targets.push_back(cv.home);
@@ -698,18 +716,36 @@ Bundles::HopChoice Routing::choose(const BundleHeader &h, const std::vector<std:
 	} else {
 		const std::string st = n.state(dst);
 		if (st == "expired" || st == "revoked") { c.why = dst + "'s node record has " + (st == "expired" ? "expired" : "been revoked") + ": off the map"; return c; }
-		targets.push_back(dst);
+		// not on this station's map: a station of another area (the active list) goes through the backbone
+		if (st.empty() && gateways(dst)) {
+			if (fallback.empty()) { c.why = !area_why.empty() ? area_why : dst + " is in another area, and every backbone node toward it is already on the bundle's path"; return c; }
+		} else targets.push_back(dst);
 	}
 	const Router::Query qq = query(h, path);
 	std::string why;
-	const RoutePath p = r.route(qq, targets, why);
+	RoutePath p;
+	if (!targets.empty()) p = r.route(qq, targets, why);
+	bool by_area = false;
+	if (!p.ok && !fallback.empty()) {
+		std::string w2;
+		p = r.route(qq, fallback, w2);
+		by_area = p.ok;
+		if (!p.ok) why = (label.empty() ? dst : "@" + label) + " is in area " + via_area + ": " + (n.my_backbone() ? "no way to its backbone node(s) " : "no way to a backbone node ") + "yet: " + w2;
+	}
 	if (!p.ok) { c.why = why; return c; }
 	c.hop = p.hop();
 	c.eta = p.eta;
 	c.hop_eta = p.hops.empty() ? p.eta : p.hops[0].arrive;
 	c.internet = p.internet;
 	for (const RouteHop &x : p.hops) c.route.push_back(x.to + " " + x.tr);
-	if (!label.empty()) c.why = "the nearest holder of @" + label + ": " + p.target;
+	if (by_area) {
+		c.why = (label.empty() ? dst : "@" + label) + " is in area " + via_area + ": " +
+		        (n.my_backbone() ? "over the backbone to area " + via_area + "'s backbone node " + p.target : "through backbone node " + p.target + " of area " + n.my_area()) +
+		        (p.eta > now ? " (there in about " + fmt_dur(p.eta - now) + ")" : std::string());
+		// the delivery itself is not known here (the rest of the way is in the other area's records): no estimate, so the
+		// source waits for the receipt as with no router (twice expected_s), not twice the way to the backbone node
+		c.eta = 0;
+	} else if (!label.empty()) c.why = "the nearest holder of @" + label + ": " + p.target;
 	// the receipt's way back (class 1, RF only): for how long the source waits for it
 	Router::Query bq;
 	bq.src = p.target;
@@ -721,7 +757,7 @@ Bundles::HopChoice Routing::choose(const BundleHeader &h, const std::vector<std:
 	return c;
 }
 
-std::vector<std::string> Routing::destinations() const
+std::vector<std::string> Routing::destinations(bool remote) const
 {
 	std::vector<std::string> v;
 	for (const std::string &k : r.known()) if (k != r.me && !r.dead(k)) v.push_back(k);
@@ -731,6 +767,14 @@ std::vector<std::string> Routing::destinations() const
 		if (const NodeRecord *rec = n.record(c))
 			for (const NodeLabel &l : rec->body.labels) if (!l.group) labels.insert("@" + l.name);
 	}
+	// areas: the stations of other areas on the active list, and their labels (the route table; not the reachability
+	// events, which stay about this station's own map)
+	if (remote && !n.my_area().empty())
+		for (const auto &kv : n.active()) {
+			if (kv.first == r.me || n.record(kv.first) || r.known().count(kv.first)) continue;
+			v.push_back(kv.first);
+			for (const NodeLabel &l : kv.second.labels) if (!l.group) labels.insert("@" + l.name);
+		}
 	for (const std::string &l : labels) v.push_back(l);
 	return v;
 }
@@ -841,7 +885,7 @@ void Routing::after_pass()
 	const bool baseline = state_.empty() && ::stat(state_file().c_str(), &st) != 0;
 	std::map<std::string, std::string> now_state;
 	bool changed = false;
-	for (const std::string &d : destinations()) {
+	for (const std::string &d : destinations(false)) {
 		std::string detail;
 		const std::string cls = reach_class(d, detail);
 		now_state[d] = cls;

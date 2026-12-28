@@ -434,6 +434,8 @@ std::string NodeBody::json() const
 		for (size_t i = 0; i < watch.size() && i < NODE_WATCH_MAX; i++) j += (i ? "," : "") + watch[i].json();
 		j += "]";
 	}
+	// areas (routing.md "Areas and the backbone"): left out when none, so a record without an area is as before
+	if (!area.empty()) j += ",\"ar\":" + qb(area) + (bb ? ",\"bb\":1" : "");
 	return j + "}";
 }
 
@@ -536,6 +538,9 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 			NodeWatch w;
 			if (w.from_json(x)) watch.push_back(w);
 		}
+	// areas: a name that does not read is no area (the record is kept, and floods as a record without one would)
+	area = area_norm(v.str("ar"));
+	bb = !area.empty() && v.num("bb") != 0;
 	return true;
 }
 
@@ -727,6 +732,10 @@ void Nodes::load_config()
 	if (const jsonm::Value *o = v.get("post_office"); o && o->kind == jsonm::Value::OBJ) po_offer.from_json(*o);
 	watch_lines.clear();   // (a line edited by hand that does not read is left out of the record, and kept in the file)
 	for (const std::string &x : strs(v.get("watch"))) watch_lines.push_back(x);
+	area = area_norm(v.str("area"));   // (areas: routing.md "Areas and the backbone"; a name that does not read is none)
+	backbone = v.get("backbone") && v.get("backbone")->kind == jsonm::Value::BOOL && v.get("backbone")->b;
+	if (v.num("active_hours") > 0) active_s = v.num("active_hours") * 3600;
+	if (v.num("area_valid_days") > 0) area_valid_s = v.num("area_valid_days") * 86400;
 }
 
 void Nodes::load()
@@ -770,6 +779,7 @@ void Nodes::load()
 	read_dir("records", held_, "held");
 	read_dir("revoked", revs_, "revs");
 	load_aliases();
+	load_areas();
 	if (have_ix) {
 		if (const jsonm::Value *m = ix.get("refused"))
 			for (auto &kv : m->o) refused_[kv.first] = Refused{kv.second.str("why"), kv.second.str("key"), kv.second.num("t")};
@@ -791,7 +801,8 @@ std::string Nodes::config_json() const
 	std::snprintf(ht, sizeof ht, "%.0f", home_t);
 	std::snprintf(pt, sizeof pt, "%.0f", po_t);
 	return j + "],\"home\":" + qb(home) + ",\"home_t\":" + ht + ",\"post_offices\":" + strs_json(po, true) + ",\"post_offices_t\":" + pt +
-	       ",\"post_office\":" + po_offer.json() + ",\"watch\":" + strs_json(watch_lines, true) + "}";
+	       ",\"post_office\":" + po_offer.json() + ",\"watch\":" + strs_json(watch_lines, true) + ",\"area\":" + qb(area) + ",\"backbone\":" + (backbone ? "true" : "false") +
+	       ",\"active_hours\":" + std::to_string(active_s / 3600) + ",\"area_valid_days\":" + std::to_string(area_valid_s / 86400) + "}";
 }
 
 void Nodes::save()
@@ -994,6 +1005,14 @@ LabelView Nodes::label(const std::string &name0) const
 			break;
 		}
 	}
+	// areas (routing.md "Areas and the backbone"): holders in other areas, from the active list (the backbone node that
+	// summarised each one checked its grant, under its own settings); routed through the backbone
+	if (!my_area().empty())
+		for (const auto &kv : active()) {
+			if (kv.first == me || held_.count(kv.first)) continue;   // (a record held here: judged above)
+			for (const NodeLabel &l : kv.second.labels)
+				if (l.name == name) { lv.holders.push_back(kv.first); (l.group ? ng : na)++; break; }
+		}
 	lv.group = ng > 0 && ng >= na;
 	if (ng && na) lv.note = "@" + name + " is claimed as a group by " + std::to_string(ng) + " and as anycast by " + std::to_string(na) + ": treated as " + (lv.group ? "a group" : "anycast");
 	return lv;
@@ -1325,6 +1344,8 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 	}
 	size_t dropped = 0;
 	b.watch = own_watch(dropped);   // the watch plan (nodes.md "The watch plan")
+	b.area = my_area();             // areas (routing.md "Areas and the backbone")
+	b.bb = !b.area.empty() && my_backbone();
 	if (own_reach) {
 		b.reach = own_reach();
 		// a relay is a named destination on the map: the anycast label @RELAY, beside its address
@@ -1609,6 +1630,13 @@ std::string Nodes::summary() const
 	for (auto &kv : held_) if (forwardable(kv.second)) s += kv.first + " " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
 	for (auto &kv : revs_) if (forwardable(kv.second)) s += kv.first + "! " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
 	for (auto &kv : aliases_) if (double(kv.second.rec.env.exp) > now_) s += "@" + kv.first + " " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
+	// areas (routing.md "Areas and the backbone"): "+areas" says this station takes area summaries (a line of one word,
+	// which a build before areas does not read), then one line per summary held. A station that uses no area writes
+	// neither, so its summary is as before
+	if (areas_on()) {
+		s += "+areas\n";
+		for (auto &kv : sums_) if (double(kv.second.s.exp) > now_) s += "%" + kv.first + " " + i64(kv.second.s.seq) + " " + kv.second.s.hash8() + "\n";
+	}
 	return s;
 }
 
@@ -1634,6 +1662,7 @@ void Nodes::flood()
 		// the peer's summary: what it holds
 		std::map<std::string, std::pair<int64_t, std::string>> ps;
 		std::string t;
+		bool p_areas = false;   // the peer takes area summaries ("+areas" in its summary)
 		if (f.read_rel(nd + node_file_name(peer) + ".sum", t)) {
 			size_t a = 0;
 			while (a < t.size()) {
@@ -1641,7 +1670,8 @@ void Nodes::flood()
 				if (e == std::string::npos) e = t.size();
 				char c[64] = {0}, h[16] = {0};
 				long long s = 0;
-				if (std::sscanf(t.substr(a, e - a).c_str(), "%40s %lld %9s", c, &s, h) == 3) ps[c] = {int64_t(s), h};
+				if (t.compare(a, e - a, "+areas") == 0) p_areas = true;
+				else if (std::sscanf(t.substr(a, e - a).c_str(), "%40s %lld %9s", c, &s, h) == 3) ps[c] = {int64_t(s), h};
 				a = e + 1;
 			}
 		}
@@ -1651,6 +1681,7 @@ void Nodes::flood()
 		auto consider = [&](const std::string &call, const Held &h, bool rev) {
 			if (!forwardable(h) || call == P || h.from == P) return;
 			if (!sp && handed && call != me) return;   // the peer does not act on records (hf-sync, an older Signum): ours only
+			if (!rev && !in_scope(h.rec.body, call, P)) return;   // (areas: another area's record stays in its area)
 			const std::string key = rev ? call + "!" : call;
 			auto it = ps.find(key);
 			const std::string base = node_file_name(call);
@@ -1671,6 +1702,16 @@ void Nodes::flood()
 			if (it != ps.end() && it->second.second == h.rec.hash8()) want[kv.first + ".aln"] = h.rec.encode(false);
 			else want[kv.first + ".ali"] = h.rec.encode(true);
 		}
+		// area summaries (routing.md "Areas and the backbone"): to every peer that takes them, whatever its area (the
+		// active list floods everywhere areas are used); never back to the peer that sent one
+		if (p_areas && areas_on())
+			for (auto &kv : sums_) {
+				const SHeld &h = kv.second;
+				if (double(h.s.exp) <= now_ || h.from == P || kv.first == P) continue;
+				auto it = ps.find("%" + kv.first);
+				if (it != ps.end() && it->second.first >= h.s.seq) continue;
+				want[node_file_name(kv.first) + ".ars"] = h.s.encode();
+			}
 		const std::string od = nd + node_file_name(me) + "/";
 		for (const std::string &n : ls(root + "/" + peer + "/" + od, false))
 			if (!want.count(n) && n[0] != '.') ::unlink((root + "/" + peer + "/" + od + n).c_str());
@@ -1688,6 +1729,7 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 	load_config();   // (a person may have edited it by hand)
 	for (const std::string &p : peers()) ingest(p);
 	for (const std::string &p : peers()) ingest_aliases(p);   // (after the records: an alias is checked against its owner's)
+	for (const std::string &p : peers()) ingest_areas(p);     // (after the records: a summary's key against its origin's)
 	if (have_key_) {
 		const NodeBody b = own_body(labels, groups);
 		for (const NodeLabel &l : b.labels) {
@@ -1711,6 +1753,8 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 		issue(b);
 	}
 	housekeeping();
+	area_housekeeping();
+	if (have_key_) issue_area();   // (a backbone node: the summary of its area, from the records just taken in)
 	if (have_key_) renew_aliases();
 	alias_housekeeping();
 	flood();
@@ -1810,6 +1854,7 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	                ",\"trust\":" + q(p == pins_.end() ? std::string() : call == me ? std::string("own") : p->second.how) + ",\"bytes\":" + std::to_string(r.encode(true).size());
 	// the flavor its record names (compatibility.md), and why a newer record of it was refused, if one was
 	auto o = other_.find(call);
+	j += ",\"area\":" + q(b.area) + ",\"backbone\":" + (b.bb ? "true" : "false");   // (areas: routing.md)
 	j += ",\"flavor\":" + q(b.flavor.flavor) + ",\"flavor_said\":" + (b.flavor.said ? "true" : "false") +
 	     ",\"flavor_note\":" + q(o != other_.end() && o->second.seq > r.env.seq ? o->second.why : std::string());
 	if (b.has_pos) {
@@ -1912,6 +1957,7 @@ std::string Nodes::list_json() const
 	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"post_office\":" + po_json() + ",\"aliases\":" + aliases_json() + ",\"watch\":" + watch_json();
 	// the network flavor (compatibility.md): ours with every format's version, and the stations on another one
 	j += ",\"compat\":" + signum::flavor::status_json() + ",\"other_flavor\":" + other_flavor_json();
+	j += ",\"areas\":" + areas_json();   // (areas: routing.md "Areas and the backbone")
 	return j + "}";
 }
 

@@ -38,6 +38,7 @@ record. [Signing](signing.md#what-a-signing-build-does-with-unsigned-objects) ha
 | post offices | `po`: the [post offices](postoffice.md) it names (primary, backup) and when (`pot`); `pof`: at a post office, what it offers (whom it serves, retention, quota; the service `postoffice`). Mail is redirected only when both records agree |
 | services, storage | what it offers (free text, for example `relay`, `internet`, `winlink`; a [gateway](gateways.md) adds `spacewx` and `mail`, with the labels `@SPACEWX` and `@INTERNET`, while its option is on), and free disk space to the nearest power of ten |
 | flavor (`fl`) | the network flavor the station speaks (`{"n":"alpha-1"}`), and any format it writes at another version than its flavor's. A record of another flavor is refused, said why and listed (`other_flavor`); the station is not routed to until one side updates ([Compatibility](compatibility.md)). A record without `fl` (before 3.0.0-pre5) speaks `alpha-1` |
+| area (`ar`, `bb`) | the station's [area](routing.md#areas-and-the-backbone) (`"ar":"ROCKY"`), and `"bb":1` on a backbone node. Both keys are left out when no area is set, so such a record is byte for byte as before. A record with an area floods only within its area, and a backbone node's record among the backbone nodes too ([Areas and the active list](#areas-and-the-active-list)) |
 | watch plan (`w`) | which modems or transports and frequencies the station sits on at what UTC times of day, and whether it answers calls there: from its active schedule, its external modems and what its operator declares ([The watch plan](#the-watch-plan-modems-and-frequencies-by-time-of-day)). At most 32 entries |
 
 The format is `SGNR`, format 1. It has three parts:
@@ -69,6 +70,9 @@ There are two kinds of file in each per-peer folder:
 Before each sync, a station compares the peer's summary with what it holds. It writes only the records the peer
 lacks or holds an older copy of. It never writes one the peer itself sent. Once the peer's summary shows it has
 them, the station deletes those files.
+
+A station that uses [areas](#areas-and-the-active-list) adds a line `+areas` to its summary, then one line
+`%HUB SEQ HASH8` for each area summary it holds. A station with no area writes neither, so its summary is as before.
 
 A quiet pair of stations therefore trades two small summaries, which sync sends as deltas. After a renewal they
 trade one envelope each.
@@ -299,6 +303,42 @@ no `w` key, so its bytes are as before.
 **The router does not use the plan yet.** It is data for operators and for the map. Using it to prefer a
 transport or frequency that is open at the time is left for later ([Routing](routing.md)).
 
+## Areas and the active list
+
+With an [area](routing.md#areas-and-the-backbone) set (`--area`, the Network tab, `node_area`), a record no longer
+floods everywhere. It goes only to neighbours of the same area, and a backbone node's record to the other backbone
+nodes too. Every station still hands its own record to each neighbour. A neighbour whose record has not arrived yet
+(so its area is not known) gets only records without an area until it has. Revocations and aliases flood everywhere,
+as before.
+
+**The active list.** It is the one list that crosses every area. Each backbone node issues an **area summary** of
+its area: one signed file listing, for each station whose valid record it holds (itself included), the call, when it
+was last seen (the record's issue time, to the hour) and its labels (a controlled label only with a grant that
+checks there). Nothing more: no links, frequencies, positions or plans.
+
+- Summaries flood to every station whose summary says `+areas`, whatever its area, by the same summary-first
+  rule: `<HUB>.ars` beside the records in the peer folder, never back to the peer that sent it. Each station keeps
+  the newest summary from each backbone node in `.hf-sync/nodes/areas/`.
+- The union of the valid summaries is the active list: per station, its call, its area, when it was last seen and
+  which backbone nodes list it. A station seen within `active_hours` (48) is **active**; older entries are shown as
+  quiet.
+- A summary is reissued when a member or a label changes (at most once in `min_interval_s`) and every day
+  otherwise. It is valid `area_valid_days` (3). When it expires its area drops off the list (aged out), with no
+  event.
+- **The file** (`area` format 1 in the [format registry](compatibility.md)): `SGNS`, the format byte, the kind (1;
+  bit 7 set: unsigned), the document's length (u32), the document (JSON), then the Ed25519 signature over
+  `signum-area-v1\n` + the document. A build without signing writes it unsigned.
+  - The document holds `v`, `c` (the backbone node), `a` (its area), `s`, `i`, `e` (sequence, issued, expires),
+    `k` (its node key), `fl` (its flavor), `net` in training, and `m`, the members: `["N0RRR",491234,"HQ +ALL-NM"]`.
+    The number is hours since 1970, and a group label is marked `+`.
+  - Unknown keys are kept in the signed bytes. A summary of 2 stations is about 230 bytes, and each further station
+    adds about 20.
+- **Taking one in**: the same checks as a record (format, training network, flavor, signature, clock, expiry,
+  `--unsigned refuse`). The key must be the one pinned for that backbone node when its record was ever held here.
+  Otherwise it must be the key of its earlier summaries (trusted on first use). Where the node's record is held, the
+  record must say the same area and that it is a backbone node. A refused summary is an event `refused` with
+  `"reason":"area"`, said once per reason and kept in `bad/`. A backbone node's first summary is an `info` line.
+
 ## Why one file per node, not one file with deltas
 
 Measured with `alias_test` (52 records, one changed): the whole map is 16,439 bytes; one record is about 340 bytes.
@@ -332,6 +372,11 @@ So aliases are their own small files too.
 the tab and `node_watch` set it (a line edited by hand that does not read is left out of the record and kept in
 the file).
 
+`area`, `backbone`: this station's [area](routing.md#areas-and-the-backbone) and whether it is a backbone node (as
+the Network tab and `node_area` set them; `--area` and `--backbone` win for the run). `active_hours` (48): seen
+within this long counts as active on the active list. `area_valid_days` (3): how long this station's area summary is
+valid, at a backbone node.
+
 `grace_days`: how long an expired record is still listed. `key_grace_days`: how long a rotated-away key still
 verifies bundles.
 
@@ -340,7 +385,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 
 | WebSocket request | Fields | |
 |---|---|---|
-| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`, `calls` (a call with several nodes: `members`, `home`, `note`), `op_refused`, `operator`, `call_key`, `home`, `watch` (this station's plan by source: `declared`, `fixed` (from `--watch`), `modems`, `schedule`, then `carried` (what the record says), `dropped`, `max`), `aliases` (`list`, `refused`; each alias with `name`, `owner`, `node`, `state`, `members`, `desc`, `expanded`, `notes`, `expires`, `raw_env`, `raw_body`), `compat` (this station's network flavor, policy and every format's version) and `other_flavor` (stations whose records were refused for their flavor: `call`, `flavor`, `mine`, `why`, `from`, `seq`, `t`; [compatibility](compatibility.md)). Each node has `call`, `base`, `op_call`, `op_proven`, `raw_env`, `raw_body`, `state` (valid, expired, revoked, other_flavor), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store`, `watch` (each entry with `transport`, `khz`, `mode`, `bw`, `from`, `to` (UTC `HH:MM`), `days`, `listen`, `now` (it holds at the time of the list), `source` (`declared`, `modem`, `schedule`) and `text`), `bytes`, `flavor` (what its record names), `flavor_said` (false: it names none, an older build) and `flavor_note` (why a newer record of it was refused). Each label lists its `holders` and whether it is a `group` |
+| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`, `calls` (a call with several nodes: `members`, `home`, `note`), `op_refused`, `operator`, `call_key`, `home`, `watch` (this station's plan by source: `declared`, `fixed` (from `--watch`), `modems`, `schedule`, then `carried` (what the record says), `dropped`, `max`), `aliases` (`list`, `refused`; each alias with `name`, `owner`, `node`, `state`, `members`, `desc`, `expanded`, `notes`, `expires`, `raw_env`, `raw_body`), `areas` (this station's `area`, `backbone`, `saved_area`, `saved_backbone`, `fixed` (from `--area`/`--backbone`), `backbone_nodes` (of its area, on the map), `note` (one backbone node or none: information only), `active_hours`, `summaries` (each `by`, `area`, `seq`, `issued`, `expires`, `members`, `bytes`, `from`, `valid`) and `active` (the active list: each `call`, `area`, `seen`, `active`, `labels` (a group marked `+`), `by`, `record` (its record is held here too))), `compat` (this station's network flavor, policy and every format's version) and `other_flavor` (stations whose records were refused for their flavor: `call`, `flavor`, `mine`, `why`, `from`, `seq`, `t`; [compatibility](compatibility.md)). Each node has `call`, `base`, `op_call`, `op_proven`, `raw_env`, `raw_body`, `state` (valid, expired, revoked, other_flavor), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store`, `watch` (each entry with `transport`, `khz`, `mode`, `bw`, `from`, `to` (UTC `HH:MM`), `days`, `listen`, `now` (it holds at the time of the list), `source` (`declared`, `modem`, `schedule`) and `text`), `bytes`, `area` and `backbone` (what its record says), `flavor` (what its record names), `flavor_said` (false: it names none, an older build) and `flavor_note` (why a newer record of it was refused). Each label lists its `holders` and whether it is a `group` |
 | `node_labels_set` | `labels`, `groups` (lists), optionally `services`, `grants` | the labels this station holds; the record is reissued at once |
 | `node_trust` | `call` | accept a refused (changed) key by hand |
 | `node_grant` | `label`, `call` or `key`, `days`, `group` | as an authority: make a grant (answered with `grant`) |
@@ -350,6 +395,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 | `node_key` | `action` (`rotate`, `revoke`), `why`, `confirm: true` | |
 | `node_position` | `share` | the position in our record or not |
 | `node_watch` | `watch` (a list of lines, as `--watch` takes them; `[]` = none) | the declared watch plan; a line that does not read refuses the whole request, naming it; the record is reissued at once |
+| `node_area` | `area` (a name, or empty / `none`), `backbone` (bool) | this station's [area](routing.md#areas-and-the-backbone) and whether it is a backbone node; saved, the record is reissued at once (`--area` / `--backbone` still win for the run) |
 | `node_alias_set` | `name`, `members` (list), `desc` | make or change one of our aliases; published at once |
 | `node_alias_delete` | `name` | withdraw it (a signed tombstone) |
 | `node_alias_trust` | `name` | accept another owner's definition refused as "claimed it first here" |
@@ -375,4 +421,5 @@ The Soundings map still draws stations known only from their record, as purple s
 - **Speed by hour** is not in the record. A link carries the heard-hours mask from the channel chart and one
   measured speed.
 - **First contact** with a Signum peer sends every record once, before its summary is known.
-- **Regions** and summaries of summaries (for a large mesh) are not built.
+- **Areas** are one level deep: areas and a backbone ([Areas and the backbone](routing.md#areas-and-the-backbone)),
+  with no summaries of summaries.

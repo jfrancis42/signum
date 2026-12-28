@@ -1286,6 +1286,7 @@ void Bundles::place(BundleRec &r, const std::vector<std::string> &exclude)
 		how = "; route ";
 		for (size_t i = 0; i < c.route.size(); i++) how += (i ? " -> " : "") + c.route[i];
 		if (c.eta > now_) how += ", expected at " + r.h.dest() + " in about " + fmt_dur(c.eta - now_);
+		else if (!c.why.empty()) how += " (" + c.why + ")";   // (no estimate to the end: another area, routing.md)
 		if (c.internet) how += " (the internet as a head start: an RF path exists too)";
 	} else if (!c.why.empty()) how = "; " + c.why;
 	if (!c.po.empty() && how.find(c.po) == std::string::npos) how += " (through the post office " + c.po + ")";

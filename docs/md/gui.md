@@ -702,6 +702,11 @@ edited as JSON. It works with no internet: everything comes from the records tha
   frequency, the times and days, whether it answers calls there, where the entry came from, and *now* on the ones
   that hold at the moment. Find also matches a transport or a frequency in a plan. On the Soundings map, a station
   known only from its record shows the transports and frequencies it is listening on now beside its labels.
+- A node's area shows beside its name (*area B · backbone*).
+- **Active list** (shown when this station has an area or holds the list): every station of every area that a
+  backbone node's summary lists: call, area, when it was last seen, its labels and which backbone nodes list it.
+  A station not seen within 48 hours is greyed (*quiet*); *record held* marks one this station also holds the
+  record of. The heading counts the stations and how many are active.
 - **Aliases**: name, owner, members, what it expands to (*2 station(s), 1 internet*) and valid until. A click
   shows the full expansion and any notes, and **Write to @NAME** opens the Messages tab.
 - **raw JSON**: the selected record or alias as signed (envelope and body), read only.
@@ -713,7 +718,10 @@ edited as JSON. It works with no internet: everything comes from the records tha
   **position**, the **watch** plan we declare (one entry per line, as `--watch` takes it:
   `vara-fm 145050 00:00-24:00 daily`; **Set watch**; the line under it lists what the record also carries from
   `--watch`, the external modems and the active schedule, and anything left out over the limit of 32;
-  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)), the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
+  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)), the **area** and whether this
+  station is a **backbone node** (**Set area**; empty = none, the flat mesh; the line beside it says what is in force
+  for the run when `--area` / `--backbone` set it, this area's backbone nodes on the map, and, as information only,
+  when there is one or none; [Areas and the backbone](routing.md#areas-and-the-backbone)), the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
   home** for a call with several nodes, and **grants** (make one as a label's authority; add one we were given).
 - **This station → Post office** ([post offices](postoffice.md)): the primary and an optional backup office,
   **send all mail through it** (the smart host), **route directly after N h with no word from it** (the fallback),

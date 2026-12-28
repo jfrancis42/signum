@@ -27,6 +27,8 @@ using F = signum::flavor::Fmt;
 SAME(NodeFile, hfsync::NODE_FORMAT);
 SAME(NodeSchema, hfsync::NODE_V);
 SAME(AliasFile, hfsync::ALIAS_FORMAT);
+SAME(AreaFile, hfsync::AREA_FORMAT);
+SAME(AreaSchema, hfsync::AREA_V);
 SAME(Bundle, hfsync::BUNDLE_FORMAT);
 static_assert(oldest(F::Bundle) == hfsync::BUNDLE_FORMAT_JSON, "src/util/flavors.hpp: the oldest bundle format read is BUNDLE_FORMAT_JSON");
 SAME(BundleHeader, hfsync::BUNDLE_HEADER_V);

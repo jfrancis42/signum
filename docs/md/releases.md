@@ -52,6 +52,22 @@ Added:
   [The keyboard link over the transports](transports.md#the-keyboard-link-over-the-transports), with a list of what
   does not work over an external modem yet (soundings and probes, link encryption on a modem that has none).
 
+- **Areas and the backbone** (OSPF's area 0 idea; owner, 2026-12-27): a station may name an area (`--area ROCKY`,
+  settings file `area`, the Network tab's **Area**, `node_area`) and be a backbone node (`--backbone on`, typically an
+  HF hub). A record with an area (`ar`, and `bb` on a backbone node) floods only within its area, and a backbone node's
+  among the backbone nodes too, so a leaf holds no detailed records of other areas. The one list that crosses every
+  area is the **active list**: each backbone node publishes a small signed area summary (call, last seen, labels;
+  about 20 bytes a station; the new registered format `area`, file `SGNS`), flooded to every station that uses areas
+  and aged out 3 days after its backbone node goes quiet. A leaf routes a bundle for another area to the nearest
+  reachable backbone node of its own area, the backbone routes it on backbone records to the destination area's
+  backbone node, and that area's records take it on; the receipt returns the same way. One backbone node per area
+  works fully (two or more are only recommended, an informational note says when there is one). Labels held in
+  other areas (`@HQ`) are carried in the active list and stay findable everywhere. LAN links count as mesh at every
+  level; the internet stays an accelerator. With no area set nothing changes (records and summaries byte for byte
+  as before). The Network tab shows each node's area, this station's area and backbone setting, and the active
+  list; `node_list` gains `areas`. Additive: no flavor change. [Areas and the backbone](routing.md#areas-and-the-backbone),
+  [Areas and the active list](nodes.md#areas-and-the-active-list).
+
 - **The watch plan in node records** (owner, 2026-12-27): a station's record (the map entry) says which modems or
   transports and frequencies it uses at what UTC times of day, and whether it answers calls there (body key `w`, at
   most 32 entries, about 2 KB when full). It is built from the active schedule (where the station sits, from each
@@ -65,7 +81,7 @@ Added:
 
 - **Format versions and the network flavor** (owner, 2026-12-27): groundwork for stations of different releases
   to work together. Every on-the-wire and synced format (node records, aliases, bundles, receipts, forms, mail,
-  bulletins, schedules, channel charts, the sync, chat, KISS and TCP handshakes, soundings, the web API; 31 in
+  bulletins, schedules, channel charts, the sync, chat, KISS and TCP handshakes, soundings, the web API, area summaries; 34 in
   all) is in one registry (`src/util/flavors.hpp`) with the version this build writes and the oldest it reads;
   the build fails if a format's constant and the registry differ. Stations carry a **network flavor**, `alpha-1`:
   in their node record (`fl`), the sync and chat HELLO and the API's hello (`flavor`, `compat`). During the alpha,

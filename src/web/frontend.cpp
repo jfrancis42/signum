@@ -88,6 +88,8 @@ struct Options {
 	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = default state dir)
 	bool sync_listen = true;           // --sync-listen [on|off]: accept incoming sync calls at start (on by default)
 	std::vector<std::string> watch;    // --watch LINE (repeatable): the declared watch plan in our node record (nodes.md)
+	std::string area;                  // --area NAME|none: this station's area for the run (routing.md "Areas and the backbone"; "" = the saved one)
+	int backbone = -1;                 // --backbone on|off: a backbone node for the run (-1: the saved setting)
 	// the scheduler (docs/md/schedule.md)
 	bool rules_us = true;              // --rules us|none
 	bool sched_off = false;            // --sched off
@@ -391,6 +393,8 @@ public:
 			});
 			if (network_built()) sync_.hub = &g_transports.hub;   // (the modem-only package: a sync goes over Signum's radio link only)
 			for (const std::string &l : opt.watch) { hfsync::NodeWatch w; if (hfsync::watch_parse(l, w).empty()) sync_.watch.push_back(w); }   // (checked at start)
+			sync_.area = opt.area;           // (areas: routing.md "Areas and the backbone")
+			sync_.backbone = opt.backbone;
 			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
 				sync_.gw.spacewx = true;
 				if (opt.gw_spacewx != "on") sync_.gw.swpc = opt.gw_spacewx;
@@ -1365,7 +1369,7 @@ private:
 			                                                            {"node_controlled", "controlled"}, {"node_key", "key"},
 			                                                            {"node_alias_set", "alias_set"}, {"node_alias_delete", "alias_delete"},
 			                                                            {"node_alias_trust", "alias_trust"}, {"node_home", "home"}, {"node_callkey", "callkey"},
-			                                                            {"node_position", "position"}, {"node_watch", "watch"}, {"po_status", "po_status"}, {"po_set", "po_set"},
+			                                                            {"node_position", "position"}, {"node_watch", "watch"}, {"node_area", "area"}, {"po_status", "po_status"}, {"po_set", "po_set"},
 			                                                            {"po_mailboxes", "po_mailboxes"}};
 			auto it = node_ops.find(type);
 			if (it != node_ops.end()) {
@@ -1606,7 +1610,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
 		                               "--tcp-sign", "--tcp-public", "--tcp-port", "--tcp-lan", "--lan-sync", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack", "--use-modem",
-		                               "--address-book", "--watch"
+		                               "--address-book", "--watch", "--area", "--backbone"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"
 #endif
@@ -1664,6 +1668,20 @@ bool frontend_arg(int &i, int argc, char **argv)
 			if (opt.watch.size() >= hfsync::NODE_WATCH_MAX) { std::fprintf(stderr, "--watch: at most %zu entries\n", hfsync::NODE_WATCH_MAX); std::exit(2); }
 			opt.watch.push_back(one);
 		}
+		return true;
+	}
+#endif
+#ifndef SIGNUM_NO_NETWORK   // (the modem profile takes and ignores them, above)
+	if (a == "--area") {   // this station's area (docs/md/routing.md "Areas and the backbone"): fixed for the run
+		arg_value(i, argc, argv, v);
+		const std::string n = hfsync::area_norm(v);
+		if (n.empty() && v != "none" && v != "NONE" && v != "-") { std::fprintf(stderr, "--area: 1-16 letters, digits, - or _, or none\n"); std::exit(2); }
+		opt.area = n.empty() ? "-" : n;
+		return true;
+	}
+	if (a == "--backbone") {
+		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.backbone = !std::strcmp(argv[++i], "on");
+		else opt.backbone = 1;
 		return true;
 	}
 #endif
@@ -1827,6 +1845,10 @@ void frontend_usage(FILE *f)
 	             "  --watch \"TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]\"   say in our node\n"
 	             "                          record where the station listens and when (UTC; repeatable, ; between entries;\n"
 	             "                          KHZ 0 = none or not known): e.g. \"vara-fm 145050 00:00-24:00 daily\" (docs/md/nodes.md)\n"
+	             "  --area NAME|none        this station's area: records stay in their area, other areas are reached\n"
+	             "                          through the backbone (docs/md/routing.md \"Areas and the backbone\"; default: the\n"
+	             "                          Network tab's, none = the flat mesh)\n"
+	             "  --backbone [on|off]     this station is a backbone node of its area (an HF hub; needs an area)\n"
 	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"
 	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"
 	             "  --rules us|none         the scheduler's U.S. amateur rule checks (default us; docs/md/schedule.md)\n"

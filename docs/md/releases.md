@@ -10,7 +10,7 @@ Added:
   (VARA, ARDOP, KISS and AX.25, SCS PACTOR, TCP), recorded in the channel chart (pass or fail with the reason, connect time,
   round trip, and the S/N, speed level, bit rate and retries the modem gives), feeding routing's contact history and the
   Soundings map. Run by the scheduler's `sound` and `probe` entries over a `transport` (a station, a list, `@LABEL` or
-  `*`), by the Soundings tab's **Link probe**, `SCHED PROBE PEER [KHZ] [TRANSPORT]` and `sched_probe`. The far Signum
+  `*`), by the Schedule tab's **Link probe**, `SCHED PROBE PEER [KHZ] [TRANSPORT]` and `sched_probe`. The far Signum
   answers while listening. The `signum-lqa` chart is version 2 once it holds a probe (an older build refuses it until
   updated); `probe` is a new registered format. [Probes over external modems and IP](sounding.md#probes-over-external-modems-and-ip).
 - **Signum instances over a LAN, WAN or VPN, as part of the mesh** (owner, 2026-12-27): a TCP link is of class `lan`
@@ -53,14 +53,14 @@ Added:
   chat and sync link uses (settings file `use-modem`; the Configure tab's **Modem for chat and sync**, applied at once;
   WebSocket `transport_use_modem`). Answering is not restricted. The front panel shows the forced modem while no link is up (`modem_panel`
   gains `forced`, `use_modem`, `use_modem_why`). The `signum-loopback-MODE` commands set it for their modem, so a
-  signum-all station on a loopback never calls on its own modem. [Forcing a modem](transports.md#forcing-a-modem-use-modem).
+  signum-all station on a loopback never calls on its own modem. [Forcing a modem](transports.md#forcing-a-modem---use-modem).
 
 - **The keyboard link over every transport**: Link Control's Connect (and the GUI terminal's `C CALL`, the WebSocket
   `connect`) goes the way a chat or a sync would, so on a loopback or with an external modem the two operators type to
   each other over that modem; Signum's own `C` is unchanged when the way is its own modem. Signum to Signum (a marker
   at the start of the stream, versioned for a later encryption layer). The `link` event gains `via`.
   [The keyboard link over the transports](transports.md#the-keyboard-link-over-the-transports), with a list of what
-  does not work over an external modem yet (soundings and probes, link encryption on a modem that has none).
+  does not work over an external modem yet (probes and payload encryption, then missing, came later in this release).
 
 - **Areas and the backbone** (OSPF's area 0 idea; owner, 2026-12-27): a station may name an area (`--area ROCKY`,
   settings file `area`, the Network tab's **Area**, `node_area`) and be a backbone node (`--backbone on`, typically an

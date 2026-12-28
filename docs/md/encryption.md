@@ -147,7 +147,7 @@ What was tested (2026-12-27, the build VM, two loopback stations each, no radio)
 | wrol-xara, `signum-loopback-wrol-xara` (no `--crypto`) | `on` at both | **native** (the modem's AES, switched on by the switch), Signum's layer not stacked: chat and sync passed |
 | Dire Wolf 1200, signum-comms at both ends | `on` at both | payload: all passed |
 
-The readiness check (`--crypto-check`, the Keys tab) says which kind each modem will get. The wire format is in
+The readiness check (`--crypto-check`, the Configure tab's Readiness card) says which kind each modem will get. The wire format is in
 `src/crypto/payload_channel.hpp` and the [compatibility table](compatibility.md) (format `payload`, version 1; another
 version is refused with the reason).
 

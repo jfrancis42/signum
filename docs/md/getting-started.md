@@ -3,6 +3,16 @@
 This page takes you from a fresh build to a first link: first two stations
 on one computer with no radio, then a real radio.
 
+**Which modem you use is up to you.** Signum's comms side (chat, file sync,
+messages, mail, forms, routing, encryption) works the same over Signum's own
+modem, over somebody else's (a VARA-protocol modem such as XARA, ardopcf, Dire
+Wolf, a KISS TNC, an SCS PACTOR modem) and over TCP: the goal is that the modem
+is invisible, so you pick the one that suits your radio, location and
+conditions, change it later, and lose nothing, as long as you have a peer to
+connect to. Section 1 tries Signum's own modem, section 1b the same with another
+modem; nothing else changes between them
+([Transports](transports.md)).
+
 ## 1. Try it without a radio: `signum-loopback-default`
 
 `signum-loopback-default` starts two Signum stations on this computer, joined by
@@ -56,7 +66,7 @@ stations run without it. The stations run with self-calibration off
 
 ## 1b. The same with another modem: `signum-loopback-MODE`
 
-Signum's comms layer (file sync, messages, mail) can run over other people's modems ([Transports](transports.md)).
+Signum's comms layer (file sync, chat, the keyboard link, messages, mail, encryption) runs over other people's modems ([Transports](transports.md)).
 Each supported modem has a command that does what `signum-loopback-default` does, but with two copies of THAT modem
 between the stations: two modem processes joined by the ALSA loopback, two Signum stations driving them. Nothing is keyed.
 You need the modem installed (found in `PATH`, or named by the environment variable `signum-loopback-modem --list` shows);
@@ -74,7 +84,7 @@ Station A is on http://127.0.0.1:8771/ and station B on http://127.0.0.1:8772/, 
 `~/.local/state/signum/loopback-MODE/A/sync/TESTB/`, open A's GUI, **Sync** tab, call `TESTB` (each station's address
 book already says which transport reaches the other). To chat: A's **Chat** tab, Call & chat `TESTB`; the status line
 says "via" the modem. Both stations listen for sync and chat calls, and both are started with `--use-modem` for their
-modem ([Forcing a modem](transports.md#forcing-a-modem-use-modem)), so neither ever calls on Signum's own modem, even
+modem ([Forcing a modem](transports.md#forcing-a-modem---use-modem)), so neither ever calls on Signum's own modem, even
 in `signum-all`; the front panel shows that modem. The modems use ports from 28000 on, never 8300-8303.
 
 | Command | Modem | Tested on the loopback (2026-12-27): one sync A to B of about 3 kB, trees identical |
@@ -187,3 +197,21 @@ Mail with Pat: see [Connecting programs](connections.md#pat-winlink).
 - [The GUI and the TUI](gui.md)
 - [Radio set-up](radio-setup.md)
 - [Running Signum as a service](running.md)
+
+Into the network (the comms packages, `signum-all` and `signum-comms`):
+
+- **Reach stations over other modems or a LAN:** the address book and how Signum picks the way
+  ([Transports](transports.md#which-transport-is-used)), forcing one modem (`--use-modem`,
+  [Forcing a modem](transports.md#forcing-a-modem---use-modem)), two of your own Signums on one LAN or VPN
+  ([LAN, WAN, VPN](transports.md#signum-instances-over-a-lan-wan-or-vpn)).
+- **Send to stations you never link with:** drop a file in `to/<CALL>/` or write a message; the network carries it
+  hop by hop and brings a receipt back ([Bundles](bundles.md), [Routing](routing.md)). Larger meshes: an area per
+  region and HF hubs as backbone nodes ([Areas and the backbone](routing.md#areas-and-the-backbone)).
+- **Say where you listen:** the watch plan in your node record (`--watch`,
+  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)).
+- **Check a link without traffic:** a sounding on Signum's own modem, a probe over the others
+  ([Soundings](sounding.md#probes-over-external-modems-and-ip)).
+- **Signing and encryption** (built in, off until you switch them on; encryption is illegal on the amateur bands):
+  [Signing](signing.md#the-switch), [Encryption](encryption.md), and keys ready before you need them
+  ([Before the bad day](encryption-keys.md#before-the-bad-day)).
+- **Stations of different releases:** [Compatibility](compatibility.md).

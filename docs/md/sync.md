@@ -16,8 +16,10 @@ Either side may add, change or delete files at any time. A sync calls the other 
 call), compares the two folders, moves only what changed — in both directions — and ends.
 
 The radio link is not the only way any more: a sync can also go over TCP (encrypted on the internet, verify mode
-on an amateur IP mesh) or AX.25 packet through Dire Wolf. **Signum picks the transport** from the address book and
-what it has measured; the Sync tab shows which one carried the sync. See [Transports](transports.md). The folder,
+on an amateur IP mesh, a LAN link between your own Signums), AX.25 packet through Dire Wolf, a KISS modem or TNC, an
+external VARA-protocol modem (XARA, Mercury, Data2G, ...), ardopcf or an SCS PACTOR modem. **Signum picks the
+transport** from the address book and what it has measured (`--use-modem` forces one); the Sync tab shows which one
+carried the sync. See [Transports](transports.md). The folder,
 the protocol and resume are the same on all of them.
 
 ## Folder layout

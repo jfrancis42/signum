@@ -1,10 +1,16 @@
 # Command-line options
 
-`signum --help` prints the same list; `man signum` has it too.
+`signum --help` prints the same list; `man signum` has a summary.
 `signum-start` passes every option except its own (`--no-tui`, `--bin PATH`)
-to `signum`. Every option here except the test ones can also be set on the
-GUI's Configure tab ([The GUI](gui.md#configure-tab)), which keeps it in the
-[settings file](#the-settings-file).
+to `signum`. Every option except the test ones and the one-shot actions can
+also be written in the [settings file](#the-settings-file) (the option without
+its `--`). The modem's, the radio's, the connections' and the encryption options
+can also be set on the GUI's Configure tab ([The GUI](gui.md#configure-tab)),
+which writes them to the settings file; the area, the backbone setting and the
+watch plan on the Network tab. The transports (`--tcp-listen`, `--agw`,
+`--vara-modem`, `--kiss-modem` and the others in [Transports](#transports)) are
+set on the command line or in the settings file; of them, the Configure tab has
+only `--use-modem` and `--scs-modem`.
 
 ## Station
 
@@ -153,7 +159,7 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--web-auth-file F`, `--ws-auth-file F` | | the same, read from the first line of F that is not a `#` comment |
 | `--gui DIR` | the installed or nearby `www/` | the directory served over HTTP |
 | `--chat-dir DIR`, `--chat-listen [on\|off]` | | where native chat keeps its histories, and whether it accepts incoming chats (default on; [Chat](chat.md)); command line only, not in the settings file |
-| `--use-modem auto\|own\|vara\|ardop\|kiss\|agw\|scs\|tcp[:WHERE]` | auto | the modem every outgoing **chat and sync** link goes over: `auto`, the station's choice (address book, measured links); `own`, Signum's own modem only (not in signum-comms); a kind, that external modem only, the first configured or the one at WHERE (`vara:127.0.0.1:8300`, `kiss:28100`), with no fallback. Answering is not restricted; Link Control's Connect goes the same way. The GUI's front panel shows the forced modem while no link is up. Settings file `use-modem`, the Configure tab's **Modem for chat and sync** (applies at once); the `signum-loopback-MODE` commands set it ([Forcing a modem](transports.md#forcing-a-modem-use-modem)) |
+| `--use-modem auto\|own\|vara\|ardop\|kiss\|agw\|scs\|tcp[:WHERE]` | auto | the modem every outgoing **chat and sync** link goes over: `auto`, the station's choice (address book, measured links); `own`, Signum's own modem only (not in signum-comms); a kind, that external modem only, the first configured or the one at WHERE (`vara:127.0.0.1:8300`, `kiss:28100`), with no fallback. Answering is not restricted; Link Control's Connect goes the same way. The GUI's front panel shows the forced modem while no link is up. Settings file `use-modem`, the Configure tab's **Modem for chat and sync** (applies at once); the `signum-loopback-MODE` commands set it ([Forcing a modem](transports.md#forcing-a-modem---use-modem)) |
 | `--modem-only [on\|off]` | off | only a modem (settings file: `modem-only = on`): soundings, the scheduler, chat and sync listening, the network, gateways and updates off, the GUI shows the modem's tabs only ([Modem only](modem-only.md)) |
 | `--sync-dir DIR`, `--sync-listen [on\|off]` | | the same for file sync ([Sync](sync.md)). The limits on what a sync sends (airtime per file, the hard cap, the daily budget, the speed assumed before a link is measured) are not options: they are the Sync tab's **Limits**, kept in `DIR/.hf-sync/limits.json` ([What is sent, and what is not](sync.md#what-is-sent-and-what-is-not)) |
 | `--watch "TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE[:BW]] [bw=HZ] [listen\|nolisten]"` | none | say in this station's node record where it listens and when (UTC), for what Signum cannot know (a VARA FM modem on its own radio: `vara-fm 145050 00:00-24:00 daily`); KHZ 0 = none or not known; repeatable, and `;` separates entries in one value (the settings file holds one line per option: `watch = vara-fm 145050; ardop 3585 06:00-08:00`); the settings file's and the command line's add up; at most 32. Fixed for the run; the Network tab's **Watch** and `node_watch` set the saved part. The schedule and the external modems are added by themselves ([The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)) |

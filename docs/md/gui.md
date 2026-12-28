@@ -24,8 +24,9 @@ internet; it works offline.
   ([Logins and security](connections.md#logins-and-security)).
 - `--no-ws` turns the GUI, the WebSocket API and the TUI's connection off.
 
-The tabs can be opened directly: `#status`, `#config`, `#terminal`, `#log`, `#msgs` (Messages)
-at the end of the address (http://127.0.0.1:8770/#terminal).
+Every tab can be opened directly by its name at the end of the address: `#status`, `#config`, `#terminal`,
+`#log`, `#chat`, `#msgs` (Messages), `#sync`, `#sched` (Schedule), `#sound` (Soundings), `#net` (Network),
+`#forms` (http://127.0.0.1:8770/#terminal). The comms tabs are hidden in `signum-modem` and in modem-only mode.
 
 ## The title bar
 
@@ -549,11 +550,23 @@ advanced), playback buffer (`--prime-ms`, 5-500 ms, default 40, advanced).
 serial port (`--pty`, an absolute path or `none`), telnet port (`--telnet`,
 0 = off) and address (`--telnet-bind`), telnet password (`--telnet-auth`),
 VARA port (`--vara`, 0 = off), address (`--vara-bind`) and PTT messages
-(`--vara-ptt`),
+(`--vara-ptt`), the same for the ARDOP interface (`--ardop`, `--ardop-bind`,
+`--ardop-ptt`), an external SCS modem (`--scs-modem`), Prometheus metrics
+(`--metrics`), MQTT (`--mqtt`, `--mqtt-id`, `--mqtt-topic`, `--mqtt-user`,
+`--mqtt-pass`),
 GUI / WebSocket address (`--ws`), no GUI / WebSocket (`--no-ws`), GUI login
 (`--web-auth`), WebSocket login (`--ws-auth`), GUI directory (`--gui`), quiet
 (`--quiet`). Passwords are never shown again: the field says "set (hidden)"
-or "open", and **Clear** removes it.
+or "open", and **Clear** removes it. At the top of the card, in the comms
+packages, **Modem for chat and sync** (`--use-modem`: auto, Signum's own modem, or
+one of the external modems and TCP this station has) applies **at once**, not at
+the next start ([Forcing a modem](transports.md#forcing-a-modem---use-modem)).
+
+The other transports (`--tcp-listen`, `--tcp-port`, `--tcp-lan`, `--lan-sync`,
+`--address-book`, `--agw`, `--vara-modem`, `--ardop-modem`, `--kiss-modem`) are
+set on the command line or in the settings file, not on this tab
+([Command-line options](options.md#transports)); the area, the backbone setting
+and the watch plan are on the [Network tab](#network-tab).
 
 **Kept for compatibility** (no effect in Signum): `MAXUp` 2-30 (4), `MAXDown`
 2-30 (5), `MAXTry` 1-9 (2), `MAXSum` 5-60 (30), `FSKAmpl` 10-1000 mV (60).
@@ -745,6 +758,21 @@ edited as JSON. It works with no internet: everything comes from the records tha
   show the flavor its record names under **Flavor**.
 
 At phone width the details and the editor go under the tables.
+
+## Chat, Sync, Schedule and Soundings tabs
+
+Each has its own page; what is new in 3.0.0-pre5 is listed here.
+
+- **Chat** ([Chat](chat.md)): Call & chat goes over whichever transport reaches the station, as a sync does; the
+  status line says which ("linked with N0XYZ via ...", then "last chat via ..."). With the switch on, the line also
+  says how the link is protected.
+- **Sync** ([File sync](sync.md)): the status says which transport carried the sync, and the **Messages and
+  outbox** list shows each bundle on its way with its route and expected time ([Routing](routing.md#what-you-see)).
+- **Schedule** ([Scheduler](schedule.md)): the editor's **transport** column (with an external transport, `sound`
+  and `probe` entries are a connectivity probe), the ALE box, and **Link probe** (below).
+- **Soundings** ([Soundings](sounding.md), [Positions](position.md)): the channel chart, with probe rows marked by
+  transport, and the offline map; a station known only from its record shows beside its labels the transports and
+  frequencies its watch plan says it listens on now.
 
 ## Link probe (Schedule tab)
 

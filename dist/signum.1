@@ -2,7 +2,7 @@
 .\" Copyright (C) 2026 Jeff Francis, N0GQ
 .TH SIGNUM 1 "2026" "Signum" "User Commands"
 .SH NAME
-signum \- P1/P2/P3 HF data modem with the classic host-mode interface
+signum \- P1/P2/P3 HF data modem and store-and-forward comms over any modem
 .SH SYNOPSIS
 .B signum
 [\fIoptions\fR]
@@ -22,6 +22,14 @@ a command interpreter on raw TCP (telnet), and VARA-style and ARDOP TCP host
 interfaces for programs written for VARA HF or an ARDOP TNC. \fBsignum-start\fR runs it
 together with the terminal front panel; \fBsignum-loopback-default\fR runs two
 stations joined by the ALSA loopback for trying it without a radio. \fBsignum-loopback-\fIMODE\fR (one per supported external modem: xara-licensed, 1200-direwolf, mercury, ...) does the same with two copies of that modem between the stations.
+.PP
+In the signum-all and signum-comms packages it is also store-and-forward
+communications software: chat, file sync, messages, mail, forms and routing
+across a mesh of stations, over Signum's own modem, over external modems (VARA
+protocol, ARDOP, KISS, Dire Wolf's AGW port, SCS PACTOR) or over TCP, with the same
+features over every one. Routing works out the path from node records that flood
+between stations, for links that meet only now and then; areas joined by a
+backbone keep a large mesh's map small. signum-comms has no modem of its own.
 .SH OPTIONS
 .TP
 .BI \-\-call " CALL"
@@ -521,17 +529,60 @@ chart, and probes (PROBE, ACK, REPORT) that measure a path both ways
 (the console's SCHED ALE and SCHED PROBE).
 .TP
 .BI \-\-address\-book " FILE"
-Which transports reach which station: internet, rf-ip, ax25, vara-fm,
-vara-hf.
+Which transports reach which station: internet, lan, rf-ip, ax25, vara-fm,
+vara-hf, ardop, kiss, pactor.
 .TP
-.BI \-\-tcp\-listen " MODE:[ADDR:]PORT"
-Accept TCP links (internet: encrypted; rf-ip: verify mode).
+.BI \-\-use\-modem " auto|own|vara|ardop|kiss|agw|scs|tcp[:WHERE]"
+The modem every outgoing chat, sync and keyboard link uses (auto, the default:
+the station's choice from the address book and what it has measured). Answering
+is not restricted. Also on the Configure tab, applied at once.
+.TP
+.BI \-\-tcp\-listen " MODE[:[ADDR:]PORT][,class=lan|internet|auto]"
+Accept TCP links: internet (encrypted, in every build), lan (the same wire; the
+links count as part of the mesh) or rf-ip (an amateur IP mesh: identity proved,
+data in clear). Without a port, the designated port.
+.TP
+.BI \-\-tcp\-port " N"
+The designated port of a \-\-tcp\-listen given without one (default 7390; the
+next free one when another Signum on the machine has it).
+.TP
+.BI \-\-tcp\-lan " HOST:PORT|auto|none"
+The LAN addresses this station's node record gives (default auto: those its
+listeners answer at on a LAN). For NAT and VPNs.
+.TP
+.BR \-\-lan\-sync " " on | off | \fIMIN\fR
+Sync by itself with each neighbour whose best way is a LAN link: at once when
+something is queued for it, otherwise every MIN minutes (default on, 5).
 .TP
 .BI \-\-agw " [HOST:]PORT[,...]"
 AX.25 packet through Dire Wolf's AGW port.
 .TP
 .BI \-\-vara\-modem " [HOST:]PORT[,...]"
-Drive an external VARA HF or VARA FM modem (or XARA) as a sync transport.
+Drive an external modem that speaks VARA's host protocol (VARA HF or FM, XARA,
+wrol-xara, Mercury, Data2G, Aether, Ion HF, VardeFM) as a transport.
+.TP
+.BI \-\-ardop\-modem " [HOST:]PORT[,...]"
+Drive an external ARDOP modem (ardopcf) as a transport.
+.TP
+.BI \-\-kiss\-modem " [HOST:]PORT|SERIAL[,...]"
+A KISS modem or TNC (modem73, Dire Wolf's KISS port, Kantronics) over TCP or a
+serial port, with Signum's own reliable link on top; both ends must be Signum.
+.TP
+.BI \-\-scs\-modem " [scs:]PORT[,SPEED][,...]"
+An external SCS PACTOR modem on a serial port, in CRC host mode, as a transport.
+.TP
+.B \-\-modem\-encryption\-ack NOT-AMATEUR|none
+Allow an external modem's own encryption (wrol-xara crypto=aes|pqc). Illegal on
+the amateur bands.
+.TP
+.BI \-\-area " NAME|none"
+This station's area: its node record then floods only within the area, and
+traffic for another area goes through the backbone (default: the Network tab's
+setting, none).
+.TP
+.BR \-\-backbone " [" on | off ]
+This station is a backbone node of its area (typically an HF hub): its record
+also goes to the other backbone nodes and it publishes its area's summary.
 .TP
 .BI \-\-relay\-offer " [ADDR:]PORT" "\fR, \fP" \-\-relay\-use " MODE"
 Be a relay for stations behind NAT, or be reached through one.

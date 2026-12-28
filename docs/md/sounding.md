@@ -384,7 +384,7 @@ a contact over that transport at that hour; one that connected and got no ACK is
   one after the other. The result of the entry is "3 of 4 answered over vara-fm" with each station's line. An entry can
   repeat (`every`) down to every 5 minutes. A `qsy` entry on the transport moves the rig (the shared-radio case);
   `sync` and `listen` do not exist over an external transport.
-- **By hand**: the Soundings tab's **Link probe** (transport, the station in the call box, **Probe link**), the console's
+- **By hand**: the Schedule tab's **Link probe** (transport, the station in the call box, **Probe link**; the result shows in the Soundings tab's chart), the console's
   `SCHED PROBE PEER [KHZ] [TRANSPORT]`, and the WebSocket's `sched_probe` with a `transport`. Without a transport it is the
   ALE probe on Signum's own modem, as before.
 - **Answering**: nothing to switch on beyond listening. Each probe answered is logged (`[probe]`), put in the chart, and

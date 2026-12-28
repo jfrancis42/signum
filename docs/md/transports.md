@@ -1,18 +1,26 @@
 # Transports: how a sync or a chat reaches the other station
 
+**The modem is invisible.** The goal (owner, 2026-12-27): all modes, all encryption and all features work over
+every modem, so an operator can swap modems for his preference, or for whatever works best with his equipment,
+location and circumstances, with **no change in what he can do**, provided he has one or more peers to connect to.
+The modem is a property of a link, chosen per link by the station, not a feature limit. Signum's own P1-P3 and
+GQTor, a VARA-protocol modem, ardopcf, a KISS TNC, Dire Wolf, an SCS PACTOR modem and TCP all carry the same sync,
+chat, keyboard link, messages, mail, forms, routing and encryption; [What works over every modem, and what does
+not yet](#what-works-over-every-modem-and-what-does-not-yet) lists the few exceptions and why.
+
 File sync ([Sync](sync.md)) and chat ([Chat](chat.md)) used to have one way to reach a station: Signum's own radio
 link. They now have several, and **Signum picks which one, never the operator**. The Sync tab shows which transport
 carried a sync ("syncing with N0XYZ over TCP, encrypted (host:7390)"), the Chat tab which one carries a chat
 ("linked with N0XYZ via window 8, 256 B frames (N0XYZ via 127.0.0.1:28100)"); there is no transport chooser. One
-setting overrides the choice for every outgoing link: [Forcing a modem](#forcing-a-modem-use-modem).
+setting overrides the choice for every outgoing link: [Forcing a modem](#forcing-a-modem---use-modem).
 
 | Transport | What it is | On the wire |
 |---|---|---|
 | `signum` | Signum's own HF link (PACTOR / GQTor), as before | unchanged: the same frames, the same timing |
-| `internet` | TCP to a host or address on the internet or a LAN | a Noise session: **encrypted**, both ends prove their key |
+| `internet` | TCP to a host or address on the internet or a LAN (a link of class `lan` is part of the mesh: [Signum instances over a LAN, WAN or VPN](#signum-instances-over-a-lan-wan-or-vpn)) | a Noise session: **encrypted**, both ends prove their key |
 | `rf-ip` | TCP over an amateur IP mesh (AREDN, HamWAN): amateur RF | the same handshake in **verify** mode: both ends prove their key, the data is **in clear**, each record carries a tag |
 | `ax25` | connected-mode AX.25 packet through [Dire Wolf](https://github.com/wb2osz/direwolf)'s AGW port, 1200 or 9600 baud | plain AX.25 I-frames; Dire Wolf does the retries, the window and PTT |
-| `vara-fm`, `vara-hf` | an external **VARA FM** or **VARA HF** modem (its own program, licensed by its author), driven through its TCP ports | the modem's own protocol; Signum only sends it the sync stream |
+| `vara-fm`, `vara-hf` | an external modem that speaks VARA's host protocol: **VARA FM** or **VARA HF** (its own program, licensed by its author), or XARA, wrol-xara, Mercury, Data2G, Aether, Ion HF, VardeFM ([VARA-protocol modems](#vara-protocol-modems)), driven through its TCP ports | the modem's own protocol; Signum only sends it the sync stream |
 | `ardop` | an external **ARDOP** modem, [ardopcf](https://github.com/pflarue/ardop), driven through its TCP ports | the modem's own ARDOP ARQ; Signum only sends it the sync stream |
 | `pactor` | an external **SCS PACTOR modem** (PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb, P4dragon DR-7400/DR-7800) on a serial port, driven in CRC host mode | the modem's own PACTOR ARQ link; Signum only sends it the sync stream |
 | `kiss` | a **KISS modem**: [modem73](#kiss-modems-modem73-dire-wolf-kiss-tncs), Dire Wolf's KISS port, a hardware KISS TNC (Kantronics, ...), over TCP or a serial port | AX.25 UI frames carrying **Signum's own ARQ link** (the modem moves single frames, with no connection and no retries); both ends must be Signum |
@@ -82,7 +90,7 @@ says why (and the Configure field's "now:" says it is not set up).
   that modem's interfaces.
 - **The front panel** (the Status tab) shows the forced modem's panel while no link is up (Signum's own for `own`),
   ahead of a pick on the panel's selector, which is hidden while a modem is forced; during a link it shows the modem
-  carrying it, as before. This replaces `--front-panel` (3.0.0-pre5 work, removed).
+  carrying it, as before.
 - It applies at once when changed on the Configure tab (the WebSocket `transport_use_modem`) and is kept in the
   settings file for the next start; the command line wins over the file, as for every option.
 - The `signum-loopback-MODE` commands give both stations `--use-modem` for their modem (`kiss` for the Dire Wolf
@@ -138,7 +146,7 @@ Signum's key, `otp` refuses them: [Over every modem](encryption.md#over-every-mo
 The equivalent of a sounding over an external modem or TCP is a **connectivity probe**: connect to the station, exchange
 a tiny PROBE and PROBE-ACK, disconnect, and record pass or fail (with the connect time, the round trip and whatever
 S/N, speed level, bit rate and retries the modem reports) in the channel chart. It runs from the scheduler's `sound` and
-`probe` entries with a `transport` and by hand (Soundings tab, `SCHED PROBE`, `sched_probe`), and the far Signum
+`probe` entries with a `transport` and by hand (the Schedule tab's Link probe, `SCHED PROBE`, `sched_probe`), and the far Signum
 answers while it listens. [Probes over external modems and IP](sounding.md#probes-over-external-modems-and-ip).
 
 ### Chat and the keyboard link over the transports: what was tested
@@ -214,7 +222,7 @@ post-quantum support).
 
 The refusal is sent to the other end before the link is closed, so both operators see why.
 
-**First contact.** Exchange public keys (`transport_key` / `transport_import` in the API; in a build with encryption also the Keys tab) and
+**First contact.** Exchange public keys (`transport_key` / `transport_import` in the API; in a build with encryption also the Configure tab's Import keys card) and
 compare fingerprints, or start a **bootstrap**: `--tcp-bootstrap N0XYZ` (or `transport_bootstrap`) lets the next
 link with N0XYZ store its key (unverified) within 30 minutes. It is used once, and only ever started by hand. Then
 compare the SAS both ends show ("SAS 1370 5974") by voice or another channel and mark the key verified.
@@ -312,7 +320,7 @@ nothing. A listener with `class=internet` adds none. The record floods the mesh 
 learns these addresses: say none if the LAN's addressing is private information.
 
 **A station that reads it connects without an address-book line**, under the TCP trust rules, which do not change:
-the far station's transport key must be **stored here** for its call (`transport_import`, the Keys tab; or a
+the far station's transport key must be **stored here** for its call (`transport_import`, the Configure tab's Import keys card; or a
 bootstrap running for that call, `--tcp-bootstrap` / `transport_bootstrap`, which stores it on the first link). A
 record never makes a key trusted for data. So the one step between two of an operator's own nodes is the key
 exchange (once); after it, either reaches the other at the address its record gives, and the router uses the link.
@@ -1209,9 +1217,12 @@ the SAS are in groups of four.
 
 The hub picks how to reach a peer; the [router](routing.md) picks which peer a [bundle](bundles.md) goes to next,
 over every transport, from each sync session's contact history (transport, bytes, seconds, hour, normal end) and
-the hub's statistics. An internet link carries only bulk bundles, and only where an RF path exists too.
+the hub's statistics. An internet link carries only bulk bundles, and only where a mesh path (RF or LAN) exists
+too.
 
 ## Not yet
 
-Chat over an SCS PACTOR modem is built (the same link as a sync's) but untested (no modem here); VARA's own KISS-style broadcast mode; the bundle layer above
-all of them ([the mesh plan](sync.md)).
+- Chat and the keyboard link over an SCS PACTOR modem are built (the same link as a sync's) but untested (no modem
+  here).
+- VARA's own KISS-style broadcast mode.
+- Every external modem over a real radio: so far all were tested on the ALSA loopback only.

@@ -9,6 +9,123 @@ off for a week, news of a change takes days to cross the mesh. So the router doe
 but for the **earliest expected delivery**, it never relies on a route being current, and it never lets the
 internet be what holds the mesh together.
 
+The user's side of this is one line: N0AAA-1 addresses a file to N0QQQ and gets a receipt when it arrives. He
+does not know, and never says, that it went over 2 m packet to a hub, over 80 m to another hub and over packet
+again, or that the second night it went the long way round because 80 m was closed. The stations work that out,
+again at every hop, from what each has measured.
+
+![Signum mesh: three HF hubs over a USA map, each with VHF/UHF packet leaf nodes](../images/mesh-usa.png)
+
+*Three HF hubs (backbone nodes), each with VHF/UHF packet leaves; N0BBB-1 and N0BBB-2 are one operator's two
+nodes on a LAN. The orange path is the example below: N0AAA-1 to N0QQQ. Fictional calls and sites.*
+
+## The idea: OSPF, adapted for links that come and go
+
+The design borrows its shape from OSPF, the link-state routing protocol of IP networks, and changes nearly every
+number and several mechanisms, because OSPF assumes links that are up all the time and answer in milliseconds,
+and an HF mesh has links that exist for an hour a night and answer in minutes.
+
+What is the same: every station describes its own links in one record; the records flood to every station that
+needs them; each station holds the same map and computes its own routes from it; each station decides the next
+hop for itself, with nothing fixed by the source; and a large network is split into areas joined by a backbone,
+area 0, so that most stations need to know only their own area and the way to the backbone.
+
+| OSPF | Signum | Why it differs |
+|---|---|---|
+| **Hello packets** every 10 s; a neighbour is dead after 40 s of silence | No hellos. A neighbour is known from real contacts: every sync session on any transport notes the transport, bytes, seconds, UTC hour and whether it ended well (the contact history), and every call that failed counts against the link. A link's weight halves every 3 days of silence and the link is gone after 21 days | a link that meets once a night is healthy, not dead; airtime is too dear to spend on keep-alives |
+| **Link-state advertisement (LSA)**, refreshed every 30 min, aged out after 60 | The [node record](nodes.md) (the map entry): key, position, labels, services, links with their hours, speed, reliability and last contact; signed when signing is on. Valid 7 days, renewed daily by a 175-byte envelope; reissued only when a link changes noticeably | a whole record costs real airtime on a slow link; the renewal must stay tiny |
+| **Reliable flooding** with database descriptions and acknowledgements, in seconds | Records ride on the syncs that happen anyway, **summary first**: the two stations swap a one-line-per-record summary and send only what the other lacks. A change crosses the mesh one sync per hop: hours to days | there is no separate control channel; flooding uses the same contacts as traffic |
+| **Shortest path first** (Dijkstra) over fixed costs | A hop-bounded **earliest-arrival** search (time-dependent Bellman-Ford) over *expected contact times*: for each link, when the next contact is more likely than not, given the hours it has met in, its reliability and its freshness; then the transfer time at its measured speed | the cost of a link depends on the time of day the bundle reaches it: a link that meets at 03 UTC is worth nothing to a bundle that arrives at 04 |
+| **Areas and area 0**; area border routers summarise their areas into the backbone | **Areas and the backbone** (`--area`, `--backbone`): records flood inside their area, backbone nodes' records among the backbone too; each backbone node publishes a small **area summary** (call, last seen, labels), and all of them together are the **active list** every station holds | the same reason as OSPF's: a leaf need not hold every other leaf's record ([below](#areas-and-the-backbone)) |
+| **Designated router** on a broadcast segment | not used: every link is between two stations, even on a shared packet channel | a sync is a two-station session |
+| **Packets forwarded** at once; a lost packet is the sender's problem | **Store-and-forward with custody**: each hop keeps the bundle on disk until the next one has taken it, and the source keeps its copy until the destination's **receipt** comes back (routed back like any bundle) | a hop may wait days for its next contact; nothing may be lost meanwhile |
+| A consistent database prevents loops | Each bundle carries its path and a hop limit (8 by default): it never visits a station twice, and each station holds one copy | maps on two stations can differ for days |
+| (no counterpart) | **The internet is only an accelerator**: it may speed up a bulk file where a radio or LAN path exists too, and never joins two parts of the mesh alone ([below](#the-internet-an-accelerator-never-the-only-link)) | the mesh must work on the day the internet does not |
+
+So "the network" is not a fixed set of paths. It is each station's current estimate of which contacts will happen
+when, rebuilt every time it learns something: a contact that worked or failed, a record from another station, a
+station that went quiet.
+
+## A worked example over time
+
+This walks the diagram's example path. **The calls, the hours and the times are an illustration, not a
+measurement**; the rules each step follows are the ones described on this page, with the section named.
+
+**The set-up.** Three areas, one per hub: `COLO` (hub N0AAA, leaves N0AAA-1, N0ADA, N0AEB, N0AFC), `MIDW` (hub
+N0BBB, leaves N0BEF, N0BDE, and N0BBB-1 / N0BBB-2 on one LAN) and `SE` (hub N0CCC, leaves N0QQQ, N0CDG, N0CFJ,
+N0CEH). Each hub runs `--area NAME --backbone on`, each leaf `--area NAME`. The leaves sync with their hub over
+packet every 30 minutes by [schedule](schedule.md). The hubs' HF contacts, as their records show them:
+
+| Link | Band | UTC hours it has had contacts in |
+|---|---|---|
+| N0AAA - N0CCC | 80 m | 02-05 |
+| N0AAA - N0BBB | 40 m | 15-17 |
+| N0BBB - N0CCC | 80 m | 04-06 |
+
+**Monday 14:10, the message is written.** N0AAA-1 drops `report.txt` in `to/N0QQQ/`. N0AAA-1 holds no record of
+N0QQQ (it is in another area), but the active list says N0QQQ is in `SE`, seen 5 hours ago. So the leaf sends it to
+the nearest reachable backbone node of its own area, N0AAA; the Messages list says *N0QQQ is in area SE: through
+backbone node N0AAA of area COLO (there in about 20 min)* ([Routing with areas](#areas-and-the-backbone)).
+
+**Monday 14:30, the first hop.** The scheduled packet sync carries the bundle to N0AAA, which stores it and takes
+custody; N0AAA-1's copy waits for the receipt ([When a hop does not take it](#when-a-hop-does-not-take-it)).
+
+**At N0AAA, the backbone decision.** N0AAA holds the backbone records of N0BBB and N0CCC and the `SE` summary,
+and searches for the earliest arrival at N0CCC, `SE`'s backbone node:
+
+- direct: wait for the 80 m window, contact likely by 02 UTC Tuesday, then the transfer (90 s setup on HF plus
+  the bytes at the link's speed): **about 02:05 Tuesday**;
+- through N0BBB: 40 m at 15 UTC Monday, then N0BBB's 80 m window at 04 UTC: **about 04:05 Tuesday**.
+
+The direct path wins. The bundle's status: *queued for N0CCC (goes with the next sync with N0CCC); route N0CCC
+signum, expected at N0CCC in about 12 h* ([The cost](#the-cost-expected-delivery-time)).
+
+**Tuesday 02:00, the band is closed.** A geomagnetic storm: N0AAA's scheduled 80 m calls to N0CCC fail all night.
+Nothing is lost: the bundle stays at N0AAA. Each failed call counts in N0AAA's transport statistics, and the
+link's reliability (counted against four successes and one failure) starts to fall.
+
+**Tuesday about 13:30, the resend timer.** The hop has had twice its expected time (about 23 hours) without N0CCC
+taking the bundle, so N0AAA avoids N0CCC as the next hop *for this bundle* while another way exists. The search now
+finds the way through N0BBB: 40 m at 15 UTC, then 80 m to N0CCC at 04 UTC.
+
+**Tuesday 15:20, the reroute.** The 40 m sync carries the bundle to N0BBB, which takes custody and makes its own
+decision: N0BBB holds N0CCC's backbone record and its own measured 80 m link, and queues the bundle for 04 UTC.
+
+**Wednesday 04:10 and 04:40, delivered.** N0BBB passes it to N0CCC on 80 m; N0CCC holds N0QQQ's record (same
+area) and routes it as without areas; the next packet sync delivers it. N0QQQ sends a receipt, routed back like any
+bundle (here N0QQQ - N0CCC - N0AAA in the 02-05 window of the next night, if 80 m is open again; otherwise
+through N0BBB). When it reaches N0AAA-1, the status says *delivered* with the time it arrived, and N0AAA-1 drops
+its copy.
+
+**A link appears.** On Wednesday, N0BBB and N0CCC add a 20 m schedule at 18 UTC. After its first contacts N0BBB's
+record changes (a new hour on a link is a noticeable change) and goes out at N0BBB's next syncs: to N0AAA, a
+backbone neighbour, at the 15 UTC contact on Thursday. From then N0AAA's search has a third choice, through N0BBB
+the same evening, and takes it whenever it arrives earlier. Nobody configured a route.
+
+**A station goes away.** On Friday N0CCC loses power for ten days. Bundles already on their way stay in custody
+where they are (at N0AAA or N0BBB), resent on a doubling timer of at most 7 days, until they reach N0CCC or expire,
+and the source is told either way. Meanwhile the map forgets N0CCC step by step:
+
+- its links to N0AAA and N0BBB lose half their weight every 3 days of silence (after the first day);
+- its own record, no longer renewed, expires 7 days after its last renewal and is dropped from routing;
+- its `SE` area summary, valid 3 days, lapses, and `SE`'s stations drop off the active list everywhere. A new
+  message from N0AAA-1 to N0QQQ is then **held** at N0AAA-1 ("not on the network map") rather than sent over HF
+  toward a hub that is not there.
+
+Had `SE` a second backbone node (say N0CFJ, also on HF), its summary would keep `SE` on the active list and the
+router would simply take the backbone node it expects to deliver first. One backbone node per area works; two give
+an alternate ([One backbone node is enough](#areas-and-the-backbone)).
+
+**N0CCC comes back.** Its first syncs renew its record (a new sequence number) and reissue `SE`'s summary; its
+neighbours' contact histories show the links working again. The records flood out one sync per hop, so within a
+day or so (the next 40 m and 80 m windows) every hub routes to `SE` again, and the bundles held in custody move on
+with the next contacts. Held messages at the leaves move once the active list shows `SE` again.
+
+**What N0AAA-1 saw** through all of this: *queued*, *custody* (taken by N0AAA), and *delivered* with a time, or an
+expiry notice if the deadline passed first. The route, the reroute and the outage were the network's business;
+the Messages list showed the route and the expected time at each moment for anyone who looked
+([What you see](#what-you-see)).
+
 ## What the router knows
 
 **The map.** Every valid, unexpired [node record](nodes.md) it holds (pinned or first-use trusted; never an
@@ -101,7 +218,19 @@ nearest by hops: a holder one hop away that is heard only at night loses to one 
 every hour. `Bundles::anycast_fn` stays as the hook for another policy. Group labels are copied at the source,
 then each copy is routed like any bundle.
 
-## LAN links are part of the mesh
+## Which links make the mesh
+
+Three kinds of link, three rules, the same at every level (inside an area, on the way to the backbone, between
+backbone nodes):
+
+- **RF links** (Signum's own modem, AX.25, KISS, VARA-protocol modems, ARDOP, PACTOR, `rf-ip`) are the mesh.
+- **LAN links** (TCP inside the operator's own network or VPN) are part of the mesh too, and may join two parts of
+  it (one operator's packet box and HF box on one LAN, say).
+- **The public internet** is never part of the mesh. It may speed up a bulk file along a path the mesh could
+  carry, and carries nothing else unless the sender explicitly allows it, so the mesh still works on the day the
+  internet does not.
+
+### LAN links are part of the mesh
 
 The **mesh** is every RF link (Signum's own modem, AX.25, KISS, VARA, ARDOP, PACTOR, `rf-ip`) **and every LAN link**
 (owner, 2026-12-27): a TCP link of class `lan`, the operator's own network or a VPN he counts as his
@@ -118,7 +247,21 @@ signum`, of class rf (the mesh), with no address book entry for N0CCC anywhere; 
 the receipt returns the same way. N0BBB-1 passes a bundle for N0BBB-2 on within seconds by itself (the LAN sync);
 the RF hops go with their next sync.
 
+### The internet: an accelerator, never the only link
+
+- A bundle of class 0 to 4 never goes over the internet: small and urgent traffic stays on the mesh (RF or LAN),
+  which works when the internet does not.
+- A **bulk** bundle (class 5 or more; `internet_min_class` in the bundle config) may use an internet link as a
+  head start, but **only if a mesh path (RF or LAN) to the same destination exists**. The internet speeds
+  up what the mesh could carry; it never joins two parts of the mesh by itself.
+- A destination reached only through the internet is **held** ("reachable only through the internet") and shown
+  as such, unless the sender explicitly allowed it: `bundle_send` with `"internet_ok": true` (the header carries
+  `"inet":true` along the whole path).
+
 ## Areas and the backbone
+
+Areas change which records a station holds, not which links count: the rules above apply unchanged inside every
+area and on the backbone.
 
 The idea is OSPF's area 0 (owner, 2026-12-27). A leaf only needs to know the way to the backbone. The backbone
 carries a bundle to the nearest backbone node of the destination's area, and that area's own records take it the
@@ -218,24 +361,13 @@ entries, about 30 KB, where the flat mesh costs 500 records, about 200 KB and mo
   leaves do not learn of each other.
 - **Post offices** and **mail homes** (a call with several nodes) are decided where the destination's record is
   held: in its own area. A bundle for a station in another area goes there first.
-- In a build that **signs**, a bundle from another area arrives as "unknown key" (delivered, marked), because the
-  destination holds no record of the source. The release packages do not sign by default. Carrying each station's
+- With **signing switched on**, a bundle from another area arrives as "unknown key" (delivered, marked), because the
+  destination holds no record of the source. Signing is off by default in every build. Carrying each station's
   key in the active list (44 bytes each) is a possible addition.
 - A station without an area neither uses nor carries the active list. A mixed mesh therefore works only where the
   areas' stations are joined to one another, not only through stations with no area.
 - An older Signum (before areas) treats a record with an area as any record and floods it everywhere. It does not
   read area summaries, and none are sent to it.
-
-## The internet: an accelerator, never the only link
-
-- A bundle of class 0 to 4 never goes over the internet: small and urgent traffic stays on RF, which works when
-  the internet does not.
-- A **bulk** bundle (class 5 or more; `internet_min_class` in the bundle config) may use an internet link as a
-  head start, but **only if a mesh path (RF or LAN) to the same destination exists**. The internet speeds
-  up what the mesh could carry; it never joins two parts of the mesh by itself.
-- A destination reached only through the internet is **held** ("reachable only through the internet") and shown
-  as such, unless the sender explicitly allowed it: `bundle_send` with `"internet_ok": true` (the header carries
-  `"inet":true` along the whole path).
 
 ## When a hop does not take it
 

@@ -17,7 +17,7 @@ in the queue and goes at the next connect; you never have to be linked to write.
   to read it.
 - **Call a station:** type its call sign — **or click a conversation in the list** — and press **Call**. If no
   link is up, Signum calls it the way a sync would: when the address book names another transport for that
-  station (or `--use-modem` forces one, [Forcing a modem](transports.md#forcing-a-modem-use-modem)), the call goes
+  station (or `--use-modem` forces one, [Forcing a modem](transports.md#forcing-a-modem---use-modem)), the call goes
   over that modem; otherwise Signum connects on the **radio's current frequency** with its own modem (a
   `C <callsign>`), as it always did. Once the link is up, the two stations exchange whatever each has queued. The
   status line says which way the chat went: "linked with N0XYZ via 2300 Hz (N0XYZ via 127.0.0.1:8300)" (a VARA

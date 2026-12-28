@@ -596,6 +596,14 @@ OPTIONS
               and  what it has measured). Answering is not restricted. Also on
               the Configure tab, applied at once.
 
+       --dest-tune all|own|off
+              Picking a station in the Chat or Sync tab selects the modem from
+              its map entry and tunes  the  radio  to  the  entry's  frequency
+              through  --sched-rig's rigctld: for every modem on a radio (all,
+              the default; an external modem is taken to  share  that  radio),
+              for  Signum's  own modem only (own), or never (off; the modem is
+              still chosen).
+
        --tcp-listen MODE[:[ADDR:]PORT][,class=lan|internet|auto]
               Accept TCP links: internet (encrypted, in every build), lan (the
               same wire; the links count as part of the mesh) or rf-ip (an am‐
@@ -645,9 +653,14 @@ OPTIONS
               area, and traffic for another area  goes  through  the  backbone
               (default: the Network tab's setting, none).
 
+       --station-kind LIST
+              How  this  station  is operated, shown on the map: any of fixed,
+              portable, mobile, comma separated (none = not said). In the node
+              record; routing does not use it.
+
        --backbone [on|off]
-              This  station  is  a  backbone node of its area (typically an HF
-              hub): its record also goes to the other backbone  nodes  and  it
+              This station is a backbone node of its  area  (typically  an  HF
+              hub):  its  record  also goes to the other backbone nodes and it
               publishes its area's summary.
 
        --relay-offer [ADDR:]PORT, --relay-use MODE
@@ -658,16 +671,16 @@ OPTIONS
 
        --unsigned accept|refuse
               In a build that can sign, with signing switched on (--encryption
-              signing  or more): what to do with a node record, alias, bundle,
+              signing or more): what to do with a node record, alias,  bundle,
               bulletin or rf-ip link that carries no signature: take it marked
-              unverified (accept, the default) or refuse it. With  the  switch
-              off  (the  default)  nothing  sent over the air is signed and no
-              signature is checked; internet  links  are  encrypted  in  every
-              build.  signum --version names the build, the OpenSSL it carries
+              unverified  (accept,  the default) or refuse it. With the switch
+              off (the default) nothing sent over the air  is  signed  and  no
+              signature  is  checked;  internet  links  are encrypted in every
+              build. signum --version names the build, the OpenSSL it  carries
               and post-quantum.
 
        --updates off|notify|fetch|install=auto
-              Software updates over the network: turned off  in  every  build;
+              Software  updates  over  the network: turned off in every build;
               taken and ignored.
 
 FILES
@@ -675,13 +688,13 @@ FILES
               Settings read at start (see --config); written 0600 by the GUI.
 
        ~/.config/signum/ic7300-backup-SERIAL-TIME.conf
-              An    IC-7300's    settings    saved    by    the   set-up   (or
+              An   IC-7300's   settings    saved    by    the    set-up    (or
               --backup-ic7300-settings); --restore-ic7300-settings writes them
               back.
 
        ~/.config/signum/ft891-backup-SERIAL-TIME.conf
-              An FT-891's settings, all of  them,  saved  by  its  set-up  (or
-              --backup-ft891-settings);  --restore-ft891-settings  writes them
+              An  FT-891's  settings,  all  of  them,  saved by its set-up (or
+              --backup-ft891-settings); --restore-ft891-settings  writes  them
               back.
 
        ~/.config/signum/radio-NAME.conf
@@ -690,12 +703,12 @@ FILES
               in the settings file.
 
        ~/.config/signum/keys/
-              Encryption keys: station.key (the  private  key,  0600),  peers,
-              psk,  received; signer.key, signers, rosters/ (rosters), roster-
+              Encryption  keys:  station.key  (the  private key, 0600), peers,
+              psk, received; signer.key, signers, rosters/ (rosters),  roster-
               serials, backup.
 
        ~/.local/state/signum/
-              The state folder (--state-dir): chat/,  schedule/,  lqa/,  posi‐
+              The  state  folder  (--state-dir): chat/, schedule/, lqa/, posi‐
               tions.json, stationlog.jsonl, keys/node.key, and .lock.
 
        ~/.config/signum/address-book
@@ -709,28 +722,28 @@ FILES
               The GUI and the terminal front panel.
 
 NOTES
-       Real-time  scheduling  needs setcap cap_sys_nice,cap_ipc_lock+ep on the
-       binary; make and make  install  set  it  (cap_sys_nice,cap_ipc_lock+ep)
+       Real-time scheduling needs setcap cap_sys_nice,cap_ipc_lock+ep  on  the
+       binary;  make  and  make  install set it (cap_sys_nice,cap_ipc_lock+ep)
        when run as root or with password-less sudo, make rt otherwise.
 
-       CPU  health. Signum tells when this computer is not keeping up with the
-       audio and the decodes (information only; CPUadapt is the one  control).
-       The  state  is OK, BUSY or STARVED, from playback underruns and capture
-       stalls, late or thin decodes, computer back-off steps, SL1 rescues  and
-       late  transmit  audio in the last minute (start-up hiccups are ignored;
-       it does not flap). It shows as a lamp on the GUI panel (reason  in  its
+       CPU health. Signum tells when this computer is not keeping up with  the
+       audio  and the decodes (information only; CPUadapt is the one control).
+       The state is OK, BUSY or STARVED, from playback underruns  and  capture
+       stalls,  late or thin decodes, computer back-off steps, SL1 rescues and
+       late transmit audio in the last minute (start-up hiccups  are  ignored;
+       it  does  not flap). It shows as a lamp on the GUI panel (reason in its
        tooltip), on the TUI's top line, as the console command CPULoad, as the
-       cpu  field  of  the WebSocket panel message, and as a [cpu] log line on
-       every change that says what is late, which of no real-time priority,  a
+       cpu field of the WebSocket panel message, and as a [cpu]  log  line  on
+       every  change that says what is late, which of no real-time priority, a
        CPU clock that cannot be held up and other load apply here, and what to
        do: stop other programs, make rt, the signum-cpufreq.service unit, or a
        faster computer. Only with --alsa.
 
 COPYRIGHT
-       Copyright  (C)  2026  Jeff Francis, N0GQ.  Signum is licensed under the
-       GNU GPL version 3 or later (GPL-3.0-or-later,  <https://www.gnu.org/li‐
-       censes/gpl-3.0.html>).   This  is free software: you are free to change
-       and redistribute it.  There is NO WARRANTY, to the extent permitted  by
+       Copyright (C) 2026 Jeff Francis, N0GQ.  Signum is  licensed  under  the
+       GNU  GPL version 3 or later (GPL-3.0-or-later, <https://www.gnu.org/li‐
+       censes/gpl-3.0.html>).  This is free software: you are free  to  change
+       and  redistribute it.  There is NO WARRANTY, to the extent permitted by
        law.  It uses ALSA's libasound (LGPL-2.1-or-later), dynamically linked.
 
 SEE ALSO

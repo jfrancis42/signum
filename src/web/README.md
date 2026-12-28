@@ -383,7 +383,7 @@ tooltip and the Status tab's Computer card). Two seven-segment clocks (UTC and t
 HH:MM:SS, 24-hour, drawn from the browser's clock, not from the WebSocket)
 sit beside the Disconnect button. The front panel stays at the top: a fixed hardware-style
 panel (docs/md/gui.md "The front panel") with the two-line display, the seven-segment
-readouts, the lamps at fixed places, the tuning row and the Disconnect button
+readouts, the lamps at fixed places and the Disconnect button
 (`disconnect`; pressed again while `detail.qrt` is true or within 2 s, `abort`).
 Tabs:
 

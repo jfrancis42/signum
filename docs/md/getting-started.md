@@ -42,6 +42,7 @@ for your password. `stop` tries to unload it again if the script loaded it.
 | sound device | `plughw:CARD=Loopback,DEV=0,SUBDEV=0` | `plughw:CARD=Loopback,DEV=1,SUBDEV=0` |
 | log | `~/.local/state/signum/loopback-A.log` | `~/.local/state/signum/loopback-B.log` |
 | settings and keys | `~/.local/state/signum/loopback/A/` | `~/.local/state/signum/loopback/B/` |
+| sync folders (what is shared) | `~/signum-loopback/default/A/` | `~/signum-loopback/default/B/` |
 
 Each station has its own settings file (what its Configure tab saves) and its own
 encryption keys, so the two behave like two separate computers, and your own
@@ -82,7 +83,7 @@ signum-loopback --list                     # every modem, what it is, and whethe
 ```
 
 Station A is on http://127.0.0.1:8771/ and station B on http://127.0.0.1:8772/, as before. To sync: put a file in
-`~/signum-loopback/MODE/A/TESTB/`, open A's GUI, **Sync** tab, call `TESTB` (each station's address
+`~/signum-loopback/MODEM/A/TESTB/`, open A's GUI, **Sync** tab, call `TESTB` (each station's address
 book already says which transport reaches the other). To chat: A's **Chat** tab, Call & chat `TESTB`; the status line
 says "via" the modem. Both stations listen for sync and chat calls, and both are started with `--use-modem` for their
 modem ([Forcing a modem](transports.md#forcing-a-modem---use-modem)), so neither ever calls on Signum's own modem, even
@@ -110,6 +111,9 @@ in `signum-all`; the front panel shows that modem. The modems use ports from 280
 `unlicensed` is a second name of `xara-unlicensed`. `signum-loopback wrol-xara --crypto aes`
 (or `pqc`) turns on the modem's own encryption and gives `--modem-encryption-ack NOT-AMATEUR` for you: **encryption is
 illegal on the amateur radio bands**; use it only where the law and your licence allow it.
+`--crypto aes|pqc|verify|signing` works with every MODEM: on wrol-xara `aes` and `pqc` are the modem's own encryption,
+on every other external modem Signum's payload encryption, on Signum's own modem its link encryption
+([Encryption over every modem](encryption.md#over-every-modem-native-or-payload)).
 
 ## 2. Start Signum for a radio: `signum-start`
 
@@ -208,8 +212,16 @@ Into the network (the comms packages, `signum-all` and `signum-comms`):
 - **Send to stations you never link with:** drop a file in `to/<CALL>/` or write a message; the network carries it
   hop by hop and brings a receipt back ([Bundles](bundles.md), [Routing](routing.md)). Larger meshes: an area per
   region and HF hubs as backbone nodes ([Areas and the backbone](routing.md#areas-and-the-backbone)).
+- **Where your files are:** one sync folder per station in `~/signum` (Windows `%USERPROFILE%\signum`), with
+  `inbox/`, `sent/` and `maps/`; keys, chat and schedules stay in `~/.local/state/signum`
+  ([Where the sync folders are](sync.md#where-the-sync-folders-are)).
+- **Chat** is for two stations linked to each other directly (it is not carried over store-and-forward paths; send a
+  message for that) ([Chat](chat.md)).
 - **Say where you listen:** the watch plan in your node record (`--watch`,
-  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)).
+  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)); how
+  the station is operated: `--station-kind fixed,portable` ([Fixed, portable, mobile](nodes.md#fixed-portable-mobile)).
+  Picking a station in the Chat or Sync tab then takes the modem and frequency from its map entry and tunes the radio
+  (`--dest-tune`, [Picking a station](transports.md#picking-a-station-its-map-entry)).
 - **Check a link without traffic:** a sounding on Signum's own modem, a probe over the others
   ([Soundings](sounding.md#probes-over-external-modems-and-ip)).
 - **Signing and encryption** (built in, off until you switch them on; encryption is illegal on the amateur bands):

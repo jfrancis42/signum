@@ -16,14 +16,18 @@ meets, from installing it to working stations and finding faults.
 path ([Routing](routing.md)).*
 
 New in 3.0.0-pre5, and where each is described: chat and the keyboard link over every modem, `--use-modem`
-([Transports](transports.md#forcing-a-modem---use-modem)); encryption over every modem
+([Transports](transports.md#forcing-a-modem---use-modem)); chat for directly linked stations only
+([Chat](chat.md)); picking a station in Chat or Sync selects its modem and tunes the radio, `--dest-tune`
+([Transports](transports.md#picking-a-station-its-map-entry)); a Disconnect button on every modem's panel
+([The GUI](gui.md#the-panel-for-other-modems)); the sync folders in `~/signum` ([File sync](sync.md#where-the-sync-folders-are)); encryption over every modem
 ([Encryption](encryption.md#over-every-modem-native-or-payload)); signing and encryption in every package, off by
 default, one switch ([Signing](signing.md#the-switch)); keys before the bad day
 ([Encryption keys](encryption-keys.md#before-the-bad-day)); Signum instances over a LAN, WAN or VPN
 ([Transports](transports.md#signum-instances-over-a-lan-wan-or-vpn)); areas and the backbone
 ([Routing](routing.md#areas-and-the-backbone), [Node records](nodes.md#areas-and-the-active-list)); the watch plan
-([Node records](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)); probes over external modems
-([Soundings](sounding.md#probes-over-external-modems-and-ip)); a loopback command per modem
+([Node records](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)); fixed, portable, mobile
+([Node records](nodes.md#fixed-portable-mobile)); probes over external modems
+([Soundings](sounding.md#probes-over-external-modems-and-ip)); one `signum-loopback` with the modem as a parameter, `--crypto` for every modem
 ([Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)); format versions and the
 network flavor ([Compatibility](compatibility.md)). The full list: [Release history](releases.md).
 
@@ -31,13 +35,13 @@ network flavor ([Compatibility](compatibility.md)). The full list: [Release hist
 |---|---|
 | [What's new in 3.0](whats-new-3.md) | the store-and-forward network added in 3.0 (messages, mail, post offices, routing, forms, transports, scheduler and ALE, map, training mode, build options), what it is for, and how far it has been tested |
 | [Installing](install.md) | the three release packages (`signum-modem`, the modems only; `signum-all`, everything; `signum-comms`, everything but the modems), package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building unsigned, with signing or with encryption, `make install`, what goes where, real-time priority set-up |
-| [Getting started](getting-started.md) | trying it with no radio (`signum-loopback`), the same over somebody else's modem (`signum-loopback xara-licensed`, `1200-direwolf` and 14 more), `signum-start`, a first link on the air, where to go next for the network |
+| [Getting started](getting-started.md) | trying it with no radio (`signum-loopback`), the same over somebody else's modem (`signum-loopback MODEM`: `xara-licensed`, `1200-direwolf` and 14 more), `signum-start`, a first link on the air, where to go next for the network |
 | [The GUI and the TUI](gui.md) | the browser GUI: front panel, every tab, card and setting; the terminal front panel |
 | [The LCD front panel](lcd.md) | the front panel on a 3.5" 480x320 ILI9488 SPI screen on a Raspberry Pi: wiring, set-up, the service, the browser simulator |
 | [The LCD: wiring and first start](display.md) | connecting the ILI9488 screen to the Pi: pins, checks before powering it, pins kept for touch, the first start and what to do if the picture is wrong |
 | [Connecting programs](connections.md) | the host-mode serial port and Pat, running a gateway or peer-to-peer listener (`PDuplex 1`), telnet (port 3000), the VARA-style interface for programs written for VARA (ports 8300/8301), the ARDOP interface for programs written for an ARDOP TNC (ports 8515/8516), the Prometheus `/metrics` endpoint, the WebSocket shell and API (port 8770), logins and security |
-| [Chat](chat.md) | the built-in keyboard-to-keyboard chat (the Chat tab): one-to-one text messages over whichever transport reaches the station (Signum's modem, an external modem, TCP), queued until a connect, delivered/failed receipts, per-call-sign histories; wire-compatible with `hf-chat` |
-| [File sync](sync.md) | the built-in file sync (the Sync tab): a per-peer folder kept identical at two stations over the link (three-way merge, deltas, compression, content cache, progress + ETA); wire-compatible with `hf-sync` |
+| [Chat](chat.md) | the built-in keyboard-to-keyboard chat (the Chat tab): one-to-one text messages between two directly linked stations (not carried over store-and-forward paths), over whichever transport reaches the station (Signum's modem, an external modem, TCP), queued until a connect, delivered/failed receipts, per-call-sign histories; wire-compatible with `hf-chat` |
+| [File sync](sync.md) | the built-in file sync (the Sync tab): a per-peer folder (in `~/signum`) kept identical at two stations over the link (three-way merge, deltas, compression, content cache, progress + ETA); wire-compatible with `hf-sync` |
 | [Bundles](bundles.md) | store-and-forward over sync: files and messages to stations you do not sync with (`to/<CALL>/`, `.signum-dest`, the Messages list), with custody, receipts, expiry, chunks and priority |
 | [Forms](forms.md) | forms sent once, compact reports (a few dozen bytes of answers) back to the form's destination; the Forms tab, the HQ results table and CSV, form results coloured on the map |
 | [Gateway services](gateways.md) | stations with internet serving the rest: signed space-weather bulletins (`--gw-spacewx`), mail to and from the internet (`--gw-mail`); how Winlink, web/AI and SMS bridges would fit |

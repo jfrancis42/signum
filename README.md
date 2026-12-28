@@ -63,7 +63,12 @@ between them.
 In practice nobody picks a transport. Each station keeps an address book of the ways it can reach its neighbours,
 measures every link it uses (speed, reliability, the hours it works), and for each sync, chat or keyboard link
 picks the best way at that moment, falling back to the next one when a call fails. `--use-modem` forces one modem
-when the operator wants that. Details: [Transports](docs/md/transports.md).
+when the operator wants that. Picking a station in the Chat or Sync tab looks up its map entry (the modems and
+frequencies it says it listens on, and when), selects that modem for the call and tunes the radio to the entry's
+frequency (`--dest-tune all|own|off`; nothing is keyed, a link already up is never retuned); **Use my own modem and
+frequency** overrides it for that station. Every external modem's panel has a **Disconnect** button, as Signum's own
+does (one press ends the link in order, a second cuts it). Details: [Transports](docs/md/transports.md),
+[Picking a station](docs/md/transports.md#picking-a-station-its-map-entry).
 
 What works over every modem today (Signum's own P1-P3 and GQTor; the external modems: VARA-protocol modems such as
 XARA, Mercury and Data2G, ardopcf, KISS modems and TNCs, Dire Wolf's AGW port, SCS PACTOR modems; and TCP):
@@ -121,7 +126,12 @@ VPN](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn).
 Since 3.0.0-pre4 (tested on the loopback and the build VM, no radio). Each in full in the [release
 history](docs/md/releases.md):
 - **Chat and the keyboard link over every modem**, chosen like a sync; `--use-modem` forces one modem for every
-  outgoing link ([Transports](docs/md/transports.md#forcing-a-modem---use-modem)).
+  outgoing link ([Transports](docs/md/transports.md#forcing-a-modem---use-modem)). Chat is for directly linked
+  stations; it is not carried over store-and-forward paths (that may be considered later).
+- **Picking a station selects its modem and tunes the radio:** in the Chat or Sync tab, from the station's map
+  entry for the current time; `--dest-tune all|own|off`, or set your own modem and frequency
+  ([Picking a station](docs/md/transports.md#picking-a-station-its-map-entry)).
+- **A Disconnect button on every external modem's panel** (bottom right, as on Signum's own).
 - **Encryption over every modem:** the one switch protects links over the external modems too (the modem's own
   encryption on wrol-xara, Signum's payload encryption on the others), never clear text
   ([Encryption](docs/md/encryption.md#over-every-modem-native-or-payload)).
@@ -135,14 +145,22 @@ history](docs/md/releases.md):
 - **Areas and the backbone** (OSPF's area 0) and the active list ([Routing](docs/md/routing.md#areas-and-the-backbone)).
 - **The watch plan** in node records: which modems and frequencies a station listens on, and when
   ([Node records](docs/md/nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)).
+- **Fixed, portable, mobile** in the map entries (`--station-kind`, the Network tab's Operation checkboxes), shown
+  as F / P / M tags ([Node records](docs/md/nodes.md#fixed-portable-mobile)).
 - **Probes over external modems and TCP:** connect / PROBE / ACK, recorded in the channel chart
   ([Soundings](docs/md/sounding.md#probes-over-external-modems-and-ip)).
-- **`signum-loopback MODEM`: the loopback with any external modem** (`signum-loopback xara-licensed`, `1200-direwolf` and 14 more)
+- **One `signum-loopback`, the modem a parameter:** `signum-loopback [MODEM] [start|stop|status|reset]` with Signum's
+  own modem or any of 16 external ones, `--list`, `--help`, and `--crypto aes|pqc|verify|signing` with every modem.
+  The `signum-loopback-*` commands are gone
   ([Getting started](docs/md/getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)).
+- **The sync folders are in `~/signum`** (Windows `%USERPROFILE%\signum`), moved there once from
+  `~/.local/state/signum/sync`; keys, chat, schedules and logs stay in the state folder
+  ([Where the sync folders are](docs/md/sync.md#where-the-sync-folders-are)).
 - **Format versions and the network flavor:** every format in one registry (35); stations of different flavors
   refuse each other and say which to update ([Compatibility](docs/md/compatibility.md)).
-- Fixed: a chat refused at its start now says why at both ends. Changed: an encryption build of your own
-  with the switch off no longer signs.
+- Fixed: a chat refused at its start now says why at both ends; switching encryption on at a station with no key
+  pair makes one instead of refusing every link; the Registered lamp shows only for VARA and XARA. Changed: an
+  encryption build of your own with the switch off no longer signs.
 
 ## Status: what is solid and what is not
 
@@ -459,8 +477,9 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
   stations until they collect it ("held" and "delivered" receipts, a backup
   office, a fallback to a direct route) ([post offices](docs/md/postoffice.md)).
 - **The network map and routing:** each station publishes a [node
-  record](docs/md/nodes.md) (key, position, labels, links, and the modems and
-  frequencies it watches at what times); the [router](docs/md/routing.md) picks
+  record](docs/md/nodes.md) (key, position, labels, links, the modems and
+  frequencies it watches at what times, and whether it is fixed, portable or
+  mobile); the [router](docs/md/routing.md) picks
   the next hop over every link it knows, by earliest expected delivery
   ([above](#routing-like-ospf-for-links-that-come-and-go)). Large meshes split
   into **areas** joined by a backbone of HF hubs.
@@ -496,7 +515,8 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
   starts a whole class on one computer ([training](docs/md/training.md)).
 - **Chat** and **file sync** between two Signums (the base of all of the
   above): resuming where it left off, compressed, so only what changed goes over
-  the air; over every transport ([chat](docs/md/chat.md),
+  the air; over every transport. The sync folders are in `~/signum`, one per
+  station. Chat is between two stations linked directly ([chat](docs/md/chat.md),
   [file sync](docs/md/sync.md)).
 - **Modem only:** one switch (`--modem-only`, or the Configure tab) turns all
   of the above off in the full package ([modem only](docs/md/modem-only.md)).
@@ -516,7 +536,7 @@ replaces the other two, and the old package name `signum`):
 | `signum-all` | everything: the modems, chat, file sync and all the 3.0.0 network features (`--profile=all`; was `signum`) |
 | `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet, an SCS PACTOR modem and external soundcard modems (VARA, XARA, ARDOP, Mercury, Data2G and [others](#modems-it-works-with)), with no sound card and no modem of its own: no P1/P2/P3, no GQTor, no soundings or ALE (`--profile=comms`) |
 
-**Windows:** `signum-comms-VERSION-windows-x64.zip` is the `signum-comms` package for Windows 10 (1903) and later: **comms only, with no modems.** PACTOR-1/2/3 need audio and turnaround timing that ordinary Windows does not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever to exist; GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future. Built and smoke-tested in the release workflow on a Windows machine (it starts the program and syncs files between two copies); not yet tried by a person on a Windows desktop. Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`; file names Windows cannot hold are translated on the disk only ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)).
+**Windows:** `signum-comms-VERSION-windows-x64.zip` is the `signum-comms` package for Windows 10 (1903) and later: **comms only, with no modems.** PACTOR-1/2/3 need audio and turnaround timing that ordinary Windows does not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever to exist; GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future. Built and smoke-tested in the release workflow on a Windows machine (it starts the program and syncs files between two copies); not yet tried by a person on a Windows desktop. Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`, the sync folders in `%USERPROFILE%\signum`; file names Windows cannot hold are translated on the disk only ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)).
 
 All three, and the Windows zip, have signing and encryption built in since 3.0.0-pre5, off until switched on
 ([Encryption and signing](#encryption-and-signing)). Details, checksums and verifying a download:
@@ -585,12 +605,14 @@ signum-loopback                  # station A: http://127.0.0.1:8771/  station B:
 ```
 
 Open station A's GUI, connect to `TESTB`, type. `signum-loopback stop` ends
-it. (`signum-loopback`, its name before 3.0.0-pre5, still works.) (More: [Getting started](docs/md/getting-started.md), [Testing without
+it; `signum-loopback --help` lists every option and modem. The files the two stations sync are in
+`~/signum-loopback/default/A` and `/B`. (More: [Getting started](docs/md/getting-started.md), [Testing without
 radios](docs/md/simulators.md).)
 
-The same with somebody else's modem between the stations (two copies of the modem joined by the ALSA loopback, a
-Signum on each; the comms packages; the modem must be installed, and the command says where to get it if not).
-`signum-loopback --list` shows which are found. Each was run on 2026-12-27 with one small sync A to B (about 3 kB,
+The same with somebody else's modem between the stations: `signum-loopback MODEM` (two copies of the modem joined by
+the ALSA loopback, a Signum on each; the comms packages; the modem must be installed, and the command says where to
+get it if not). `signum-loopback --list` shows which are found; `--crypto aes|pqc|verify|signing` works with every
+one. Each was run on 2026-12-27 with one small sync A to B (about 3 kB,
 trees identical):
 
 - `1200-direwolf`: Dire Wolf 1.7 as a KISS TNC, 1200 baud AFSK; passed, 60 s.
@@ -610,7 +632,7 @@ trees identical):
 - `ardop`: ardopcf 1.0.4.1.3, 2000 Hz; passed, 102 s.
 - `modem73`: modem73 (build of 2026-12-27), OFDM QPSK 1/2, KISS over TCP; passed, 96 s.
 
-(`unlicensed` is the same as `xara-unlicensed`. `wrol-xara --crypto aes` is illegal on amateur bands.
+(`unlicensed` is the same as `xara-unlicensed`. `--crypto aes` and `pqc` are illegal on the amateur bands.
 Details: [Getting started](docs/md/getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).)
 
 With a radio:

@@ -536,6 +536,13 @@ The modem every outgoing chat, sync and keyboard link uses (auto, the default:
 the station's choice from the address book and what it has measured). Answering
 is not restricted. Also on the Configure tab, applied at once.
 .TP
+.BR \-\-dest\-tune " " all | own | off
+Picking a station in the Chat or Sync tab selects the modem from its map entry
+and tunes the radio to the entry's frequency through \-\-sched\-rig's rigctld:
+for every modem on a radio (all, the default; an external modem is taken to
+share that radio), for Signum's own modem only (own), or never (off; the modem
+is still chosen).
+.TP
 .BI \-\-tcp\-listen " MODE[:[ADDR:]PORT][,class=lan|internet|auto]"
 Accept TCP links: internet (encrypted, in every build), lan (the same wire; the
 links count as part of the mesh) or rf-ip (an amateur IP mesh: identity proved,
@@ -578,6 +585,10 @@ the amateur bands.
 This station's area: its node record then floods only within the area, and
 traffic for another area goes through the backbone (default: the Network tab's
 setting, none).
+.TP
+.BI \-\-station\-kind " LIST"
+How this station is operated, shown on the map: any of fixed, portable, mobile,
+comma separated (none = not said). In the node record; routing does not use it.
 .TP
 .BR \-\-backbone " [" on | off ]
 This station is a backbone node of its area (typically an HF hub): its record

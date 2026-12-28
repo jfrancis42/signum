@@ -18,7 +18,7 @@ Changed:
   keys, schedules and logs stay in the state folder. An existing `STATE/sync` is moved there once (a rename, a link left
   behind; nothing is copied, nothing moves while another Signum holds the state folder, and a `~/signum` that is something
   else is not adopted). `--sync-dir` still names another; a named `--state-dir` keeps its sync folders inside it. The
-  `signum-loopback-*` stations use `~/signum-loopback/MODE/A` and `/B`. [Where the sync folders are](sync.md#where-the-sync-folders-are).
+  `signum-loopback` stations use `~/signum-loopback/MODEM/A` and `/B`. [Where the sync folders are](sync.md#where-the-sync-folders-are).
 
 Added:
 - **Picking a station in Chat or Sync selects its modem and frequency** (owner, 2026-12-28): Signum looks up the station's
@@ -70,13 +70,13 @@ Added:
   The status says which kind (`protection`: `payload`, `native`, `link`, `internet`, ...), and so do the panels, the
   Crypto lamps and the readiness check. With the switch off the stream is unchanged. New wire format `payload` v1.
   [Over every modem](encryption.md#over-every-modem-native-or-payload).
-- **A loopback command for every external modem** (owner, 2026-12-27): `signum-loopback-xara-licensed`, `-xara-unlicensed`
-  (also `signum-loopback-unlicensed`), `-xara-fm`, `-wrol-xara` (`--crypto aes|pqc`), `-mercury`, `-data2g-hf`, `-data2g-fm`,
-  `-aether-hf`, `-aether-fm`, `-ionhf`, `-vardefm`, `-ardop`, `-modem73`, `-1200-direwolf`, `-9600-direwolf`, `-agw-direwolf`.
-  Each starts two copies of that modem joined by the ALSA loopback and two Signum stations on them (one script,
-  `signum-loopback-modem`; the name picks the modem), says what is missing and where to get it if the modem is not
-  installed, and keeps its files in its own folder. All 16 were run with a small sync on the build VM.
-  [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).
+- **A loopback for every external modem** (owner, 2026-12-27): `signum-loopback MODEM` with MODEM one of
+  `xara-licensed`, `xara-unlicensed` (also `unlicensed`), `xara-fm`, `wrol-xara`, `mercury`, `data2g-hf`, `data2g-fm`,
+  `aether-hf`, `aether-fm`, `ionhf`, `vardefm`, `ardop`, `modem73`, `1200-direwolf`, `9600-direwolf`, `agw-direwolf`
+  (first built as sixteen `signum-loopback-MODE` commands, made one command on 2026-12-28, above). Each starts two
+  copies of that modem joined by the ALSA loopback and two Signum stations on them, says what is missing and where to
+  get it if the modem is not installed, and keeps its files in its own folder. All 16 were run with a small sync on
+  the build VM. [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).
 - **Chat over every transport** (owner, 2026-12-27: Call & chat on `signum-loopback-1200-direwolf` went out on Signum's
   own modem): a chat call is chosen exactly as a sync's (address book, measured links, fallback), so it goes over the
   external modem (VARA-protocol modems, ardopcf, KISS, Dire Wolf AGW, SCS PACTOR) or TCP when that is the way to the
@@ -87,7 +87,7 @@ Added:
 - **`--use-modem auto|own|vara|ardop|kiss|agw|scs|tcp[:WHERE]`** (owner, 2026-12-27): forces the modem every outgoing
   chat and sync link uses (settings file `use-modem`; the Configure tab's **Modem for chat and sync**, applied at once;
   WebSocket `transport_use_modem`). Answering is not restricted. The front panel shows the forced modem while no link is up (`modem_panel`
-  gains `forced`, `use_modem`, `use_modem_why`). The `signum-loopback-MODE` commands set it for their modem, so a
+  gains `forced`, `use_modem`, `use_modem_why`). `signum-loopback MODEM` sets it for that modem, so a
   signum-all station on a loopback never calls on its own modem. [Forcing a modem](transports.md#forcing-a-modem---use-modem).
 
 - **The keyboard link over every transport**: Link Control's Connect (and the GUI terminal's `C CALL`, the WebSocket
@@ -189,7 +189,6 @@ Changed:
   signing without link protection. `--unsigned refuse` and `--sound-sign on` are kept with the switch off and act once
   signing is on. A mail gateway's verified-sender rule and an rf-ip listener's preamble follow the switch at the next
   start; everything else at once.
-- `signum-loopback` is now `signum-loopback-default` (behaviour unchanged); `signum-loopback` stays as another name for it.
 - The loopback GUIs open on their modem's panel (owner: `-1200-direwolf` showed Signum's own panel), through
   `--use-modem` (above); `--front-panel`, added for this earlier in this release, is gone. The panel picked on the
   selector is now kept per set of modems, so a pick made on one loopback no longer follows the browser to another on the

@@ -125,6 +125,15 @@ bool Station::arg(int &i, int argc, char **argv)
 		else { std::fprintf(stderr, "--modem-encryption-ack: NOT-AMATEUR (encryption is illegal on the amateur radio bands), or none\n"); std::exit(2); }
 		return true;
 	}
+	if (a == "--use-modem") {    // which modem every outgoing chat and sync link goes over (Hub::use_modem)
+		value(i, argc, argv, v);
+		if (!Hub::use_modem_ok(v)) { std::fprintf(stderr, "--use-modem: auto, own, vara, ardop, kiss, agw, scs or tcp (one of several: KIND:WHERE, e.g. vara:127.0.0.1:8300)\n"); std::exit(2); }
+#ifdef SIGNUM_NO_MODEM
+		if (v == "own") { std::fprintf(stderr, "--use-modem own: signum-comms has no modem of its own (auto or an external modem)\n"); std::exit(2); }
+#endif
+		o_.use_modem = v;
+		return true;
+	}
 	if (a == "--address-book") { value(i, argc, argv, o_.book); return true; }
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)) || defined(SIGNUM_NO_MODEM)
 	if (a == "--key-dir") { value(i, argc, argv, o_.key_dir); return true; }   // (an encryption build: the core's option)
@@ -138,6 +147,10 @@ void Station::usage(FILE *f)
 	             "Transports for sync besides Signum's radio link (docs/md/transports.md; the station picks one, never the user):\n"
 	             "  --address-book FILE     which transports reach which station (default $XDG_CONFIG_HOME/signum/address-book):\n"
 	             "                          lines CALL internet HOST:PORT | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n                          | CALL vara-fm|vara-hf [CALL][@HOST:PORT] | CALL ardop [CALL][@HOST:PORT] | CALL pactor [CALL][@PORT]\n                          | CALL kiss [CALL-SSID][@HOST:PORT|@SERIAL]\n"
+	             "  --use-modem auto|own|vara|ardop|kiss|agw|scs|tcp[:WHERE]  the modem every outgoing chat and sync link uses:\n"
+	             "                          auto (default) = the station's choice (address book, measurements); own = Signum's\n"
+	             "                          own radio link only; a kind = that external modem only (the first configured, or the\n"
+	             "                          one at WHERE, e.g. vara:127.0.0.1:8300). Calls are answered on every modem either way\n"
 	             "  --tcp-listen MODE:[ADDR:]PORT  accept TCP links: MODE internet (encrypted) or rf-ip (an amateur IP mesh:\n"
 	             "                          verify, data in clear); repeatable. Calling out needs no listener\n"
 	             "  --tcp-trust stored|verified  a TCP link needs the far station's key stored here (default), or stored and verified\n"
@@ -336,6 +349,11 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	if (!hub.book.entries.empty()) say("address book " + hub.book.path + ": " + std::to_string(hub.book.entries.size()) + " way(s) to other stations");
 	hub.stats_path = state_dir.empty() ? "" : state_dir + "/transport-stats";
 	hub.load_stats();
+	hub.use_modem = o_.use_modem;
+	if (hub.use_modem != "auto") {
+		const std::string w = hub.forced_why();
+		say(w.empty() ? "--use-modem " + hub.use_modem + ": every outgoing chat and sync link goes over " + (hub.use_modem == "own" ? std::string("Signum's own modem") : hub.forced_adapter()->name()) : w);
+	}
 	return "";
 }
 
@@ -431,6 +449,22 @@ bool Station::request(const std::string &type, const jsonm::Value &v, std::strin
 		if (up) sim_->down.erase(p); else sim_->down.insert(p);
 		say("TRAINING: the simulated link to " + p + (up ? " is up again" : " is down"));
 		ok(p + (up ? " up" : " down"));
+		return true;
+	}
+	if (type == "transport_use_modem") {   // {"modem": "auto"|"own"|KIND[:WHERE]}: at once, this run (the settings file is startup_set's)
+		const std::string m = v.str("modem");
+		if (!Hub::use_modem_ok(m)) { bad("modem: auto, own, vara, ardop, kiss, agw, scs or tcp (KIND:WHERE for one of several)"); return true; }
+		if (m == "own" && !hub.have_core) { bad("this station has no modem of its own"); return true; }
+#ifdef SIGNUM_NO_MODEM
+		if (m == "own") { bad("signum-comms has no modem of its own"); return true; }
+#endif
+		hub.use_modem = m;
+		const std::string w = hub.forced_why();
+		say("modem for outgoing links: " + m + (w.empty() ? "" : " (" + w + ")"));
+		panel_layout_.clear();   // (the panel's "forced" now differs: sent again at once)
+		panel_t_ = 0;
+		ok(w.empty() ? "outgoing links go over " + (m == "auto" ? std::string("the modem the station picks") : m == "own" ? std::string("Signum's own modem") : hub.forced_adapter()->name()) : w,
+		   ",\"transport\":" + status_json());
 		return true;
 	}
 	if (type == "transport_reload") {

@@ -48,7 +48,7 @@ public:
 	std::string start(Core &core, const std::string &state_dir);
 	// Modem-only (docs/md/modem-only.md): before start, forget every network transport (no TCP listener, no
 	// Direwolf, no external VARA, ARDOP, SCS or KISS modem, no relay, no bootstrap): nothing is opened, nothing listens.
-	void modem_only() { o_.tcp_listen.clear(); o_.agw.clear(); o_.vara_modem.clear(); o_.ardop_modem.clear(); o_.scs_modem.clear(); o_.kiss_modem.clear(); o_.bootstrap.clear(); o_.pub.clear(); o_.pub_auto = false; o_.relay_offer.clear(); o_.relay_use = "off"; }
+	void modem_only() { o_.tcp_listen.clear(); o_.agw.clear(); o_.vara_modem.clear(); o_.ardop_modem.clear(); o_.scs_modem.clear(); o_.kiss_modem.clear(); o_.bootstrap.clear(); o_.pub.clear(); o_.pub_auto = false; o_.relay_offer.clear(); o_.relay_use = "off"; o_.use_modem = "auto"; }
 	void pump(double now);
 
 	// A WebSocket request of ours ("transport_..."): true when it was one, `reply` the fields after "type"/"id".
@@ -64,6 +64,7 @@ private:
 		bool pub_auto = true;                    // --tcp-public auto (default) / none: the global IPv6 addresses we listen on
 		std::string relay_offer, relay_use = "auto";
 		bool modem_ack = false;                  // --modem-encryption-ack NOT-AMATEUR: an external modem's encryption (wrol-xara) may be on
+		std::string use_modem = "auto";          // --use-modem (Hub::use_modem)
 	} o_;
 	bool modem_ack_rt_ = false;                  // given through the API this run (transport_modem_crypto "ack":"NOT-AMATEUR")
 	bool modem_acked() const { return o_.modem_ack || modem_ack_rt_; }
@@ -92,7 +93,8 @@ private:
 	double panel_t_ = 0;
 	std::vector<ModemPanel> panels(double now);
 	void panel_pump(double now);
-	static std::string panels_json(const std::vector<ModemPanel> &v, bool layout, bool state, const std::string &active);
+	static std::string panels_json(const std::vector<ModemPanel> &v, bool layout, bool state, const std::string &active, const std::string &forced);
+	std::string forced_json() const;
 	void say(const std::string &l) { if (log) log(l); }
 };
 

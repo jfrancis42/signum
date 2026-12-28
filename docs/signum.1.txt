@@ -558,6 +558,10 @@ OPTIONS
               Which  transports  reach  which  station: internet, rf-ip, ax25,
               vara-fm, vara-hf.
 
+       --use-modem auto|own|vara|ardop|kiss|agw|scs|tcp[:WHERE]
+              The modem every outgoing chat and sync link uses (auto: the
+              station's choice).
+
        --tcp-listen MODE:[ADDR:]PORT
               Accept TCP links (internet: encrypted; rf-ip: verify mode).
 

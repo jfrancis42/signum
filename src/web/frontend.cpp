@@ -43,6 +43,7 @@
 #ifndef SIGNUM_NO_NETWORK
 #include "../sched/sched_iface.hpp"
 #include "../transport/station.hpp"
+#include "../transport/kbd_link.hpp"
 #endif
 #include "../start_config.hpp"
 #include "../sync/signing.hpp"
@@ -104,7 +105,6 @@ struct Options {
 	// modem-only (docs/md/modem-only.md): Signum is only a modem. No soundings, scheduler, chat or sync listening,
 	// network, gateways or updates; the API refuses their requests and the GUI shows only the modem's tabs.
 	bool modem_only = false;           // --modem-only [on|off] (settings file: modem-only = on)
-	std::string front_panel = "auto";  // --front-panel own|external|auto: the GUI's panel when none is picked (docs/md/gui.md)
 } opt;
 #ifndef SIGNUM_NO_NETWORK
 transport::Station g_transports;   // the transports under sync (its options are read before the front end starts)
@@ -247,6 +247,7 @@ public:
 #ifndef SIGNUM_NO_NETWORK
 	signum::ChatIface chat_;                  // native keyboard-to-keyboard chat (the Chat tab), over the link
 	signum::SyncIface sync_;                  // Dropbox-like file sync (the Sync tab), over the link
+	signum::transport::KbdLink kbd_;          // Link Control's keyboard link over another transport (kbd_link.hpp)
 	signum::sched::SchedIface sched_;         // the scheduler, the channel chart, the stations' positions (the Schedule tab)
 #endif
 	// (the transports under sync besides the radio link: TCP, AX.25 through Dire Wolf; docs/md/transports.md)
@@ -403,10 +404,31 @@ public:
 		}
 		// chat and sync can share one link (either started on a link the other has up): each ends only its
 		// own session while the other runs, and hands over the PDuplex setting to restore at the end.
-		chat_.others_busy = [this]() { return sync_.active(); };
-		sync_.others_busy = [this]() { return chat_.active(); };
+		// "busy" = a session on the same link: Signum's radio link, or the other transports' one link (the sync's).
+		chat_.others_busy = [this]() { return sync_.active_on(chat_.on_ext()); };
+		sync_.others_busy = [this]() { return (chat_.active() && chat_.on_ext() == sync_.on_ext()) || (sync_.on_ext() && kbd_.on(sync_.ext_link().get())); };
 		chat_.hand_pduplex = [this](int v) { sync_.adopt_pduplex(v); };
 		sync_.hand_pduplex = [this](int v) { chat_.adopt_pduplex(v); };
+		// the chat over the other transports (chat_iface.hpp): the sync owns their link; calls are chosen as a sync's
+		chat_.ext_link = [this]() { return sync_.ext_link(); };
+		chat_.ext_call = [this](const std::string &p, bool &radio) { return sync_.call_for_chat(p, radio); };
+		chat_.ext_calling = [this]() { return sync_.chat_calling(); };
+		chat_.ext_cancel = [this]() { sync_.cancel_chat_call(); };
+		chat_.on_listen = [this](bool on) { sync_.set_chat_listen(on); };
+		sync_.on_link_rx = [this](const signum::transport::Link *l, const std::string &b) { chat_.ext_rx(l, b); kbd_.ext_rx(l, b); };
+		sync_.set_chat_listen(chat_.listening());
+		// the keyboard link (Link Control's Connect) over the other transports, chosen as a chat's or a sync's
+		kbd_.ext_link = [this]() { return sync_.ext_link(); };
+		sync_.link_taken = [this](const signum::transport::Link *l) { return kbd_.on(l) || (kbd_.busy() && !kbd_.up()); };
+		kbd_.ext_call = [this](const std::string &p, bool &radio) { return sync_.call_link(p, "keyboard", radio); };
+		kbd_.ext_calling = [this]() { return sync_.calling_for("keyboard"); };
+		kbd_.ext_cancel = [this]() { sync_.cancel_link_call("keyboard"); };
+		kbd_.radio_busy = [this]() { return core->link_state().state != Core::LinkState::STANDBY; };
+		kbd_.on_rx = [this](const std::string &t) { rx(t); };
+		kbd_.log = [this](const std::string &l) { core->log(l); };
+		kbd_.on_link = [this](bool up, const std::string &call, const std::string &via) {
+			ws.post("link", "{\"type\":\"link\",\"up\":" + std::string(up ? "true" : "false") + ",\"call\":" + jsonm::quote(call) + ",\"via\":" + via + "}");
+		};
 		// the scheduler (docs/md/schedule.md): STATE/schedule, lqa/, positions.json
 		{
 			sched_.state_root = state_root();
@@ -449,6 +471,7 @@ public:
 		chat_.pump();                              // native chat: feed/tick the session, drive calls/listen
 		g_transports.pump(now_s());                // the transports under sync (sockets polled, never blocking)
 		sync_.pump();                              // file sync: feed/tick the session, drive calls/listen
+		kbd_.pump();                               // the keyboard link over another transport
 		sched_.pump();                             // the scheduler: its timetable, the chart, the files
 #endif
 		// the stream clients' output: raw (shell) or as term messages (the web terminal)
@@ -857,7 +880,7 @@ private:
 		     ",\"unsigned\":" + jsonm::quote(hfsync::signing::refuse_unsigned() ? "refuse" : "accept") + ",\"network\":" + (network_built() ? "true" : "false") +
 		     ",\"modem\":" + (modem_built() ? "true" : "false") + ",\"profile\":" + jsonm::quote(profile_name()) +
 		     ",\"updates\":" + (updates_built() ? "true" : "false") + "}" +
-		     ",\"modem_only\":" + std::string(opt.modem_only ? "true" : "false") + ",\"front_panel\":" + jsonm::quote(opt.front_panel) + ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
+		     ",\"modem_only\":" + std::string(opt.modem_only ? "true" : "false") + ",\"streams\":[\"panel\",\"rx\",\"link\",\"log\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],\"subscribed\":[\"panel\",\"rx\",\"link\",\"event\",\"config\",\"monitor\"" + (cr ? ",\"crypto\"" : "") + "],"
 		     "\"requests\":[\"command\",\"connect\",\"disconnect\",\"abort\",\"send\",\"changeover\",\"link_status\",\"subscribe\",\"get\",\"ping\",\"auth\",\"config_get\",\"config_set\","
 		     "\"startup_get\",\"startup_set\",\"term_open\",\"term\",\"term_close\",\"waterfall\",\"rxaudio\",\"links\",\"log_get\",\"about\",\"ic7300_detect\",\"ic7300_backup\",\"ic7300_setup\",\"ic7300_restore\",\"ic7300_backups\",\"ic7300_power\"" + (cr ? ",\"crypto\"" : "") + "],\"shell\":\"/shell\",\"power\":false,\"crypto\":" + (cr ? "true" : "false") + "}");
 		if (!panel_last.empty() || !core->panel_json().empty())
@@ -1112,6 +1135,39 @@ private:
 		if (type == "term_close") { detach_core(c); result(""); return; }
 		if (type == "command") {
 			const std::string line = v.str("line");
+#ifndef SIGNUM_NO_NETWORK
+			{   // the terminal's C CALL and D over another transport, as the Connect button (kbd_link.hpp); anything
+			    // else, and a C with digipeaters, is the modem's command as before
+				std::string w[3];
+				int n = 0;
+				for (size_t i = 0; i < line.size() && n < 3;) {
+					while (i < line.size() && line[i] == ' ') ++i;
+					size_t j = i;
+					while (j < line.size() && line[j] != ' ') ++j;
+					if (j > i) w[n++] = line.substr(i, j - i);
+					i = j;
+				}
+				std::string c0 = w[0];
+				for (char &ch : c0) ch = char(std::toupper((unsigned char)ch));
+				if (kbd_.busy() && n == 1 && (c0 == "D" || c0 == "DD")) {
+					if (c0 == "D") kbd_.disconnect(); else kbd_.abort();
+					result("disconnecting");
+					return;
+				}
+				if (n == 2 && (c0 == "C" || c0 == "CONNECT") && network_built() && !opt.modem_only && !signum::training::on()) {
+					bool radio = true;
+					const std::string why = kbd_.call(w[1], radio);
+					if (!why.empty()) { core->log("[link] " + w[1] + ": " + why + "\n"); result(why, false); return; }
+					if (!radio) { result("calling " + w[1] + " over the station's way to it"); return; }
+				}
+				if (n >= 3 && (c0 == "C" || c0 == "CONNECT") && g_transports.hub.forced_external()) {   // (a C via digipeaters: never on our own modem while another is forced)
+					const std::string why = "not called: a C with digipeaters goes over Signum's own modem only, and Modem (--use-modem) is " + g_transports.hub.use_modem;
+					core->log("[link] " + why + "\n");
+					result(why, false);
+					return;
+				}
+			}
+#endif
 			const std::string r = core->command(line);
 			result(r, r.find("ERROR") == std::string::npos);   // ok: false on an ERROR answer
 			check_settings(false);
@@ -1120,6 +1176,16 @@ private:
 		if (type == "connect") {
 			const std::string call = v.str("call");
 			if (call.empty()) { result("no call", false); return; }
+#ifndef SIGNUM_NO_NETWORK
+			if (network_built() && !opt.modem_only && !signum::training::on()) {
+				// the way to the station, as for a chat or a sync: another transport's keyboard link (kbd_link.hpp), or
+				// Signum's own modem exactly as before
+				bool radio = true;
+				const std::string why = kbd_.call(call, radio);
+				if (!why.empty()) { core->log("[link] " + call + ": " + why + "\n"); result(why, false); return; }
+				if (!radio) { result("calling " + call + " over the station's way to it"); return; }
+			}
+#endif
 			core->connect(call);
 			result("calling " + call);
 			return;
@@ -1142,6 +1208,7 @@ private:
 			result(why.empty() ? "" : why, why.empty());
 			return;
 		}
+		if ((type == "chat_call" || type == "sync_call") && kbd_.busy()) { result("a keyboard link (Link Control) is up or being called over another transport: end it first", false); return; }
 		if (type == "chat_call") { const std::string why = chat_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		if (type == "chat_listen") { chat_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
 		if (type == "chat_hangup") { chat_.hangup(); result("ending the chat"); return; }
@@ -1307,6 +1374,14 @@ private:
 		// ---- the scheduler, the channel chart, the stations (the Schedule and Soundings tabs) ----
 		if (sched_.handle(type, v, send, result)) return;
 #endif   // SIGNUM_NO_NETWORK
+#ifndef SIGNUM_NO_NETWORK
+		if (kbd_.busy() && (type == "disconnect" || type == "abort" || type == "send")) {   // the keyboard link over another transport
+			if (type == "disconnect") { kbd_.disconnect(); result("disconnecting"); }
+			else if (type == "abort") { kbd_.abort(); result("aborted"); }
+			else { kbd_.send(utf8_to_latin1(v.str("text"))); result(""); }
+			return;
+		}
+#endif
 		if (type == "disconnect") { core->disconnect(); result("disconnecting"); return; }
 		if (type == "abort") { core->abort(); result("aborted"); return; }
 		if (type == "send") { core->send(utf8_to_latin1(v.str("text"))); result(""); return; }
@@ -1497,7 +1572,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		// options are taken and ignored, so a settings file written for another package still starts it.
 		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
-		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack",
+		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack", "--use-modem",
 		                               "--address-book"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"
@@ -1549,14 +1624,6 @@ bool frontend_arg(int &i, int argc, char **argv)
 		if (!os::is_absolute(d)) { char cwd[4096]; if (::getcwd(cwd, sizeof cwd)) d = std::string(cwd) + "/" + d; }
 		while (d.size() > 1 && d.back() == '/') d.pop_back();
 		setenv("SIGNUM_STATE_DIR", d.c_str(), 1);
-		return true;
-	}
-	if (a == "--front-panel") {
-		arg_value(i, argc, argv, opt.front_panel);
-		if (opt.front_panel != "own" && opt.front_panel != "external" && opt.front_panel != "auto") {
-			std::fprintf(stderr, "--front-panel: own, external or auto, not %s\n", opt.front_panel.c_str());
-			std::exit(2);
-		}
 		return true;
 	}
 	if (a == "--modem-only") {
@@ -1707,8 +1774,6 @@ void frontend_usage(FILE *f)
 	             "  --state-dir DIR         this station's state folder: chat, sync, schedules, chart, positions, station log, node key\n"
 	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
 	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n"
-	             "  --front-panel own|external|auto   the GUI's front panel when none is picked in the browser: Signum's own\n"
-	             "                          modem, the external modem, or auto (own if this build has a modem; default)\n"
 	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"
 	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"
 	             "  --rules us|none         the scheduler's U.S. amateur rule checks (default us; docs/md/schedule.md)\n"

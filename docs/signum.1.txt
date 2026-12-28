@@ -6,7 +6,8 @@ NAME
 SYNOPSIS
        signum [options]
        signum-start [--no-tui] [--bin PATH] [signum options]
-       signum-loopback start|stop|status
+       signum-loopback-default start|stop|status
+       signum-loopback-MODE start|stop|status|reset
 
 DESCRIPTION
        Signum is an HF data modem (P1, P2 and P3) behind the classic host-mode
@@ -14,7 +15,7 @@ DESCRIPTION
        shell, a command interpreter on raw TCP (telnet),  and  VARA-style  and
        ARDOP  TCP host interfaces for programs written for VARA HF or an ARDOP
        TNC. signum-start runs it  together  with  the  terminal  front  panel;
-       signum-loopback  runs two stations joined by the ALSA loopback for try‐
+       signum-loopback-default  runs two stations joined by the ALSA loopback for try‐
        ing it without a radio.
 
 OPTIONS

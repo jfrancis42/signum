@@ -3,6 +3,20 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased (3.0.0-pre5)
+
+Added:
+- **A loopback command for every external modem** (owner, 2026-12-27): `signum-loopback-xara-licensed`, `-xara-unlicensed`
+  (also `signum-loopback-unlicensed`), `-xara-fm`, `-wrol-xara` (`--crypto aes|pqc`), `-mercury`, `-data2g-hf`, `-data2g-fm`,
+  `-aether-hf`, `-aether-fm`, `-ionhf`, `-vardefm`, `-ardop`, `-modem73`, `-1200-direwolf`, `-9600-direwolf`, `-agw-direwolf`.
+  Each starts two copies of that modem joined by the ALSA loopback and two Signum stations on them (one script,
+  `signum-loopback-modem`; the name picks the modem), says what is missing and where to get it if the modem is not
+  installed, and keeps its files in its own folder. All 16 were run with a small sync on the build VM.
+  [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode).
+
+Changed:
+- `signum-loopback` is now `signum-loopback-default` (behaviour unchanged); `signum-loopback` stays as another name for it.
+
 ## 3.0.0-pre4 (pre-release, 2026-12-27)
 
 Added:

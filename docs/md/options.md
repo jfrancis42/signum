@@ -322,7 +322,7 @@ line uses that for every radio: put them in the radio files instead.
 
 A flag set in the file cannot be turned off on the command line; start with
 `--no-config` (or another `--config FILE`) to ignore the file.
-The test suite never reads it, and `signum-loopback` gives each of its stations a settings file of its own (below).
+The test suite never reads it, and `signum-loopback-default` gives each of its stations a settings file of its own (below).
 
 ## For tests and development
 
@@ -399,17 +399,35 @@ signum-training send --dir D FROM TO TEXT
 N training nodes on 127.0.0.1 (GUI on base-port+i, TCP on base-port+100+i), their keys exchanged, linked in the
 topology or as the scenario file says; the instructor's controls. See [Training mode](training.md#many-nodes-on-one-computer-signum-training).
 
-## `signum-loopback`
+## `signum-loopback-default`
 
 ```
-signum-loopback [start] [--bin PATH] [--calls A B] [-- signum options...]
-signum-loopback stop
-signum-loopback status
-signum-loopback reset
+signum-loopback-default [start] [--bin PATH] [--calls A B] [-- signum options...]
+signum-loopback-default stop
+signum-loopback-default status
+signum-loopback-default reset
 ```
 
 Each station keeps its own settings file and encryption keys in
 `~/.local/state/signum/loopback/A/` and `.../B/` (`signum.conf` and `keys/`), never your
 `~/.config/signum`. `reset` deletes both stations' files (stop them first).
 
-See [Getting started](getting-started.md#1-try-it-without-a-radio-signum-loopback).
+See [Getting started](getting-started.md#1-try-it-without-a-radio-signum-loopback-default).
+
+## `signum-loopback-MODE` (the same two stations on somebody else's modem)
+
+```
+signum-loopback-xara-licensed [start] [--bin PATH] [--calls A B] [--sub N] [-- signum options...]
+signum-loopback-xara-licensed stop | status | reset
+signum-loopback-wrol-xara --crypto aes|pqc          # the modem's own encryption (NOT for amateur bands)
+signum-loopback-modem --list                        # every mode, its modem, and whether the modem was found
+```
+
+One command per supported external modem, each a link to the one script `signum-loopback-modem` (the name picks the
+modem), in the packages with the comms layer (`signum-all`, `signum-comms`). Each starts two copies of the modem joined by
+the ALSA loopback and two Signum stations on them, and refuses to start if a port is in use (one loopback at a time) or
+the modem is missing (it says what and where to get it). The commands, their modems and what was tested are listed in
+[Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode). `--sub N` moves the two loopback
+subdevices the modems use (N and N+1, default 1; 7 is the stations' own). A station's files are under
+`~/.local/state/signum/loopback-MODE/A/` and `.../B/` (settings, keys, chat, `sync/`, address book), the modems' folders in
+`.../loopback-MODE/modem/`, the logs in `.../loopback-MODE/log/`; `reset` deletes the whole folder.

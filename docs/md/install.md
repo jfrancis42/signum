@@ -259,7 +259,7 @@ make
 ```
 
 `make` builds `build/signum`. You can run everything straight from the
-source tree (`./signum-start`, `./signum-loopback`); installing is optional.
+source tree (`./signum-start`, `./signum-loopback-default`); installing is optional.
 
 Plain `make` works without `./configure` too, with the defaults below.
 
@@ -299,7 +299,8 @@ What goes where (with the default prefix `/usr/local`):
 
 | What | Where |
 |---|---|
-| `signum`, `signum-start`, `signum-loopback`, `signum-gps-time-setup` | `/usr/local/bin` |
+| `signum`, `signum-start`, `signum-loopback-default`, `signum-gps-time-setup` | `/usr/local/bin` |
+| `signum-loopback-modem` and one link per modem (`signum-loopback-xara-licensed`, `-1200-direwolf`, ...; packages with the comms layer) | `/usr/local/bin` |
 | the browser GUI | `/usr/local/share/signum/www` |
 | the TUI `signum-tui`, the LCD front panel `signum-panel` and the example client `ws-shell-example.py` | `/usr/local/share/signum/tui` |
 | example systemd units `signum.service`, `signum-cpufreq.service`, `signum-panel.service` and others (not enabled) | `/usr/local/share/signum/examples` |

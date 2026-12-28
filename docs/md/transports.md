@@ -382,6 +382,25 @@ own):
 messages, mail and bundles, not chat), and XARA unregistered since the 2026-12-21 run (13 kB first sync in 592 s at
 175 bps).
 
+### The loopback commands: one per modem
+
+The method above is packaged as commands (2026-12-27): `signum-loopback-xara-licensed`, `-xara-unlicensed`, `-xara-fm`,
+`-wrol-xara`, `-mercury`, `-data2g-hf`, `-data2g-fm`, `-aether-hf`, `-aether-fm`, `-ionhf`, `-vardefm`, `-ardop`, `-modem73`,
+`-1200-direwolf`, `-9600-direwolf` and `-agw-direwolf` (one script, `signum-loopback-modem`; the command's name picks the
+modem; [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode)). Each starts the two
+modems with the command lines of this section (the quirks too: XARA HF with `--audio-latency-ms 400` and FM without it;
+`--radio --ptt vox`; Mercury's `-b` different per instance; Ion and VardeFM and Aether given two named ALSA PCMs from a
+configuration of the variant's own, through `ALSA_CONFIG_PATH`; Aether not niced, its `recordings/` in the modem's folder
+of the variant; the Dire Wolf `ADEVICE` by a short name and no PTT line; ardopcf with its `--logdir` in the variant's folder)
+and two Signum stations (`--vara-modem`, `--ardop-modem`, `--kiss-modem` or `--agw`, `modem=fm` for Data2G FM and VardeFM,
+`bw=2300` for HF, `mtu=510` for modem73). **Data2G is joined by its own `--audio-io pipe:` (raw float32 FIFOs), not by
+the sound card**: it needs no noise source and no sample-rate setting that way. A checked run of every command (one sync
+of about 3 kB, A to B, trees identical; seconds from the call to the end): Dire Wolf 1.7 1200 60 s, 9600 27 s, AGW 46 s;
+XARA 0.1.2 HF registered 77 s, unregistered 182 s (1 kB), FM 47 s; wrol-xara 0.1.2 77 s, with `--crypto aes` 91 s; Mercury
+(`138b2e06`) 50 s; Data2G 1.0.0 HF 23 s, FM 18 s; Aether 0.3.0-beta.30 HF 126 s, FM 88 s; Ion HF 0.1.0-beta.1 55 s;
+VardeFM 0.3.3 16 s; ardopcf 1.0.4.1.3 102 s; modem73 96 s. They are quick checks of the commands, not speed
+measurements (the tables above are).
+
 ### Ion HF (VARA HF's protocol on the host port)
 
 Ion HF is an open-source HF modem (Rust, `jesseforkum/ion-hf`) that offers a VARA-style host interface on `127.0.0.1`

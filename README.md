@@ -129,12 +129,37 @@ sudo make install                    # optional: it runs from the source tree to
 Try it with no radio: two stations on this computer.
 
 ```
-signum-loopback                  # station A: http://127.0.0.1:8771/  station B: http://127.0.0.1:8772/
+signum-loopback-default                  # station A: http://127.0.0.1:8771/  station B: http://127.0.0.1:8772/
 ```
 
-Open station A's GUI, connect to `TESTB`, type. `signum-loopback stop` ends
-it. (More: [Getting started](docs/md/getting-started.md), [Testing without
+Open station A's GUI, connect to `TESTB`, type. `signum-loopback-default stop` ends
+it. (`signum-loopback`, its name before 3.0.0-pre5, still works.) (More: [Getting started](docs/md/getting-started.md), [Testing without
 radios](docs/md/simulators.md).)
+
+The same with somebody else's modem between the stations (two copies of the modem joined by the ALSA loopback, a
+Signum on each; the comms packages; the modem must be installed, and the command says where to get it if not).
+`signum-loopback-modem --list` shows which are found. Each was run on 2026-12-27 with one small sync A to B (about 3 kB,
+trees identical):
+
+- `signum-loopback-1200-direwolf`: Dire Wolf 1.7 as a KISS TNC, 1200 baud AFSK; passed, 60 s.
+- `signum-loopback-9600-direwolf`: Dire Wolf 1.7 as a KISS TNC, 9600 baud G3RUH; passed, 27 s.
+- `signum-loopback-agw-direwolf`: Dire Wolf 1.7, AX.25 connected mode through its AGW port (1200); passed, 46 s.
+- `signum-loopback-xara-licensed`: XARA 0.1.2 HF 2300 Hz, `--registered`; passed, 77 s.
+- `signum-loopback-xara-unlicensed` (also `signum-loopback-unlicensed)`: XARA 0.1.2 HF 2300 Hz, not registered (175 bps); passed, 182 s (1 kB).
+- `signum-loopback-xara-fm`: XARA 0.1.2 FM narrow, `--registered`; passed, 47 s.
+- `signum-loopback-wrol-xara`: wrol-xara 0.1.2 HF; `--crypto aes|pqc` for the modem's own encryption; passed, 77 s; with `--crypto aes` 91 s (pqc not run).
+- `signum-loopback-mercury`: Mercury (Rhizomatica) 1.9.29 + 99 commits, `138b2e06`, HF 2300; passed, 50 s.
+- `signum-loopback-data2g-hf`: Data2G 1.0.0 HF (joined by its own audio pipes); passed, 23 s.
+- `signum-loopback-data2g-fm`: Data2G 1.0.0 FM (joined by its own audio pipes); passed, 18 s.
+- `signum-loopback-aether-hf`: Aether HF 0.3.0-beta.30; passed, 126 s.
+- `signum-loopback-aether-fm`: Aether FM 0.3.0-beta.30; passed, 88 s.
+- `signum-loopback-ionhf`: Ion HF 0.1.0-beta.1; passed, 55 s.
+- `signum-loopback-vardefm`: VardeFM 0.3.3, narrow; passed, 16 s.
+- `signum-loopback-ardop`: ardopcf 1.0.4.1.3, 2000 Hz; passed, 102 s.
+- `signum-loopback-modem73`: modem73 (build of 2026-12-27), OFDM QPSK 1/2, KISS over TCP; passed, 96 s.
+
+(`signum-loopback-unlicensed` is the same as `-xara-unlicensed`. `-wrol-xara --crypto aes` is illegal on amateur bands.
+Details: [Getting started](docs/md/getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode).)
 
 With a radio:
 
@@ -312,7 +337,7 @@ Pi 5 (I am not willing to pay over $300 for one); I expect it runs fine.
 
 <!-- SPEED-TABLE: regenerated for 3.0.0-pre2 -->
 **Loopback results (3.0.0-pre2, 2026-12-24). On-the-air figures are pending.** These were measured with
-two Signum stations on one computer joined by the ALSA loopback card (`signum-loopback`): real-time audio
+two Signum stations on one computer joined by the ALSA loopback card (`signum-loopback-default`): real-time audio
 through the whole modem, both directions, but **no radio, no noise and no fading**. They are the best case,
 an upper limit for each mode, not what an HF path gives. The over-the-air bench (two radios on 6 m) is packed
 for a move and will be re-run; until then its last results (2.5.0) are in
@@ -577,7 +602,7 @@ every build ([why](docs/md/updates.md)).
   during links, a **CPU health** lamp (OK / BUSY / STARVED), and adaptive CPU
   features that drop expensive options on a slow computer
   ([performance](docs/md/performance.md)).
-- **Learn it without a radio:** `signum-loopback` (two stations over the
+- **Learn it without a radio:** `signum-loopback-default` (two stations over the
   ALSA loopback), `signum-simplex` (a proper half-duplex channel, optionally
   with a realistic HF atmosphere) and [training mode](docs/md/training.md)
   ([testing without radios](docs/md/simulators.md)).

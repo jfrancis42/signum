@@ -233,7 +233,8 @@ public:
 		std::string key() const { return kind + " " + addr; }
 	};
 	// The ways to reach `peer`, best first. pin: only that transport (testing; the API's "transport").
-	// With a modem forced (use_modem below): only that modem's routes (Signum's radio link only for "own").
+	// With a modem forced (use_modem below, or the station's pick: modem_for): only that modem's routes (Signum's
+	// radio link only for "own").
 	std::vector<Route> routes(const std::string &peer, const std::string &pin) const;
 
 	// --use-modem (docs/md/transports.md "Forcing a modem"): which modem every outgoing link (chat, sync) goes over.
@@ -250,7 +251,17 @@ public:
 	static std::string family_of(const Adapter &a);              // "vara", "ardop", "kiss", "agw", "scs", "tcp" ("": none)
 	std::string use_family() const { return use_modem.substr(0, use_modem.find(':')); }
 	bool forced_external() const { const std::string f = use_family(); return f != "auto" && f != "own"; }
-	Adapter *forced_adapter() const;     // the external modem use_modem names (null: auto, own, or none such set up)
+	Adapter *forced_adapter() const { return adapter_named(use_modem); }   // the external modem use_modem names (null: auto, own, or none such set up)
+	Adapter *adapter_named(const std::string &modem) const;     // the external modem a setting (as use_modem) names
+	static std::string modem_of(const Adapter &a);              // the setting that names this adapter: FAMILY[:WHERE]
+	// A destination's own choice (docs/md/transports.md "Which transport is used", the map entry step; the front end's
+	// dest_select / dest_manual set it): the modem the calls to that station go over, as use_modem takes it ("own",
+	// FAMILY[:WHERE]). manual: the operator's, which wins over use_modem; else the map entry's, which use_modem wins
+	// over, held until `until` (UTC s, the end of the entry's span).
+	struct Pick { std::string modem; bool manual = false; int64_t until = 0; };
+	std::map<std::string, Pick> picks;   // by the station's call as called (upper case)
+	// The modem a call to `peer` goes over now ("auto": the ranking), and why (from: manual, use-modem, map, auto)
+	std::string modem_for(const std::string &peer, std::string *from = nullptr) const;
 	std::string forced_why() const;      // "" or why the forced modem cannot carry a link (none of that kind set up)
 	std::string forced_panel() const;    // the front panel use_modem names: an adapter's name(), "own", "" (auto)
 	Adapter *adapter_for(const std::string &kind, const std::string &addr) const;

@@ -224,6 +224,7 @@ public:
 		io_.take(done);
 		for (auto &f : done) f();
 		io_.flush();
+		if (user_id_ && !user_put_) user_put_ = rig_.put(user_job_);   // (the lock was busy)
 		SchedRig::Result rr;
 		while (rig_.take(rr)) rig_result(rr);
 		const double t = mono();
@@ -482,6 +483,39 @@ public:
 		else j += "{\"entry\":" + jsonm::quote(run_.e.id) + ",\"action\":\"" + action_name(run_.e.action) + "\",\"phase\":\"" + phase_name(run_.phase) + "\",\"by_hand\":" + (run_.by_hand ? "true" : "false") + "}";
 		j += ",\"waiting\":" + std::to_string(pending_.size());
 		return j + "}";
+	}
+
+	// ---- a frequency change the operator asked for (picking a station in the Chat or Sync tab: its map entry, or
+	// the operator's own frequency; src/web/dest_iface.hpp, docs/md/transports.md "Which transport is used") ----
+	// The same rigctld path the entries use (SchedRig: F, M when given, f read back), never keying anything. ""
+	// = queued (the answer comes to on_user_tune), else why not. Refused while an entry of ours runs, while a
+	// link, a transmission or a sync is in progress, and with no rigctld. The scheduler is not paused: its next
+	// entry moves the radio as planned.
+	std::function<void(bool ok, double khz, const std::string &text)> on_user_tune;
+	bool rig_configured() const { return rig_.configured(); }
+	std::string rig_endpoint() const { return rig_.endpoint(); }
+	bool entry_running() const { return run_.phase != IDLE; }
+	bool standby() const { return core_ && standby_ok(); }
+	double radio_khz() const { return radio_khz_; }
+	// the scheduler is on with an active schedule: when its next entry is due (UTC s; 0 = none, or off)
+	int64_t next_entry_t() const { int w = -1; const Schedule *a = on_ ? active() : nullptr; const int64_t t = a ? next_due(*a, now(), w) : -1; return t > 0 ? t : 0; }
+	bool user_tuning() const { return user_id_ != 0; }
+	std::string user_tune(double khz, const std::string &mode, int passband)
+	{
+		if (!core_) return "the scheduler is not started";
+		if (!rig_.configured()) return "no rigctld (--rig-freq, --ptt rig:, --own-rigctld or --sched-rig)";
+		if (run_.phase != IDLE) return "the scheduler is running entry " + run_.e.id;
+		if (!standby_ok()) return "a link, a transmission or a sync is in progress";
+		if (user_id_) return "a frequency change is already under way";
+		SchedRig::Job j;
+		j.id = ++rig_id_;
+		j.hz = khz * 1000.0;
+		if (!core_->rig_hold_override(mode, 0)) { j.mode = mode; j.passband = passband; }   // (a --rig-mode hold runs: it sets the mode)
+		user_id_ = j.id;
+		user_job_ = j;
+		user_put_ = rig_.put(j);
+		log("frequency change asked by the operator: " + khz_text(khz) + " kHz" + (mode.empty() ? "" : " " + mode));
+		return "";
 	}
 
 	// ---- the model (also for the tests) ----
@@ -993,6 +1027,8 @@ private:
 				if (!p.waited) { p.waited = true; event(p.e, p.e.khz, "waiting", "a link, a transmission or a sync is in progress"); }
 				return;
 			}
+			if (user_id_) return;   // the operator's frequency change is under way (a second or two): then this entry
+
 			if (ale_hold_until_ > T && !p.by_hand && p.e.khz > 0) {   // we answered an ALE call here: stay for the link
 				if (!p.waited) { p.waited = true; event(p.e, p.e.khz, "waiting", "answered an ALE call from " + ale_hold_for_ + ": staying on " + khz_text(radio_khz_) + " kHz until " + fmt_utc(ale_hold_until_)); }
 				return;
@@ -1051,10 +1087,20 @@ private:
 		if (!rig_.put(j)) run_.rig_job = -1;   // the lock was busy: tried again by advance()
 	}
 	SchedRig::Job pending_job_;
+	long user_id_ = 0;                       // the operator's frequency change under way (user_tune), 0 = none
+	SchedRig::Job user_job_;
+	bool user_put_ = true;                   // handed to the rig thread (else tried again by pump)
 	void rig_result(const SchedRig::Result &r)
 	{
 		if (r.id == read_only_id_) {
 			if (r.ok) radio_khz_ = r.hz / 1000.0;
+			return;
+		}
+		if (user_id_ && r.id == user_id_) {
+			user_id_ = 0;
+			if (r.ok) radio_khz_ = r.hz / 1000.0;
+			log(r.ok ? "the operator's frequency change: on " + khz_text(r.hz / 1000.0) + " kHz" + (r.text.empty() ? "" : " (" + r.text + ")") : "the operator's frequency change failed: " + r.text);
+			if (on_user_tune) on_user_tune(r.ok, r.hz / 1000.0, r.text);
 			return;
 		}
 		if (run_.phase == IDLE || r.id != run_.rig_job) return;

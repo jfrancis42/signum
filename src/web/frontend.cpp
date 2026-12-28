@@ -44,6 +44,7 @@
 #include "../sched/sched_iface.hpp"
 #include "../transport/station.hpp"
 #include "../transport/kbd_link.hpp"
+#include "dest_iface.hpp"
 #endif
 #include "../start_config.hpp"
 #include "../sync/signing.hpp"
@@ -95,6 +96,7 @@ struct Options {
 	bool rules_us = true;              // --rules us|none
 	bool sched_off = false;            // --sched off
 	std::string sched_rig;             // --sched-rig HOST:PORT
+	std::string dest_tune = "all";     // --dest-tune all|own|off: picking a station in Chat or Sync tunes the radio (dest_iface.hpp)
 	int sched_presence = 10;           // --sched-presence MIN
 	bool sound_sign = false;           // --sound-sign on|off (docs/md/sounding.md "Signed soundings")
 	// gateway services (docs/md/gateways.md)
@@ -256,6 +258,7 @@ public:
 	signum::SyncIface sync_;                  // Dropbox-like file sync (the Sync tab), over the link
 	signum::transport::KbdLink kbd_;          // Link Control's keyboard link over another transport (kbd_link.hpp)
 	signum::sched::SchedIface sched_;         // the scheduler, the channel chart, the stations' positions (the Schedule tab)
+	signum::DestIface dest_;                  // the station picked in Chat or Sync: its map entry's modem and frequency (dest_iface.hpp)
 #endif
 	// (the transports under sync besides the radio link: TCP, AX.25 through Dire Wolf; docs/md/transports.md)
 
@@ -461,6 +464,19 @@ public:
 			std::string e2;
 			sched_.start(c, sync_, e2);
 		}
+		// the destination picked in Chat or Sync: its map entry's modem and frequency, or the operator's own
+		// (dest_iface.hpp, docs/md/transports.md "Which transport is used")
+		if (network_built()) dest_.hub = &g_transports.hub;
+		dest_.sync = &sync_;
+		dest_.sched = &sched_;
+		dest_.tune_policy = opt.dest_tune;
+		dest_.post = [this](const std::string &j) { ws.post("transport", j); };
+		dest_.log = [this](const std::string &l) { core->log(l + "\n"); };
+		dest_.do_call = [this](const std::string &kind, const std::string &peer) {
+			if (kbd_.busy()) return std::string("a keyboard link (Link Control) is up or being called over another transport: end it first");
+			return kind == "sync" ? sync_.call(peer, "") : chat_.call(peer);
+		};
+		dest_.start();
 #endif   // SIGNUM_NO_NETWORK
 		return true;
 	}
@@ -492,6 +508,7 @@ public:
 		sync_.pump();                              // file sync: feed/tick the session, drive calls/listen
 		kbd_.pump();                               // the keyboard link over another transport
 		sched_.pump();                             // the scheduler: its timetable, the chart, the files
+		dest_.pump(now_s());                       // a frequency change for a picked station that does not answer
 #endif
 		// the stream clients' output: raw (shell) or as term messages (the web terminal)
 		for (auto &kv : cl) {
@@ -1050,7 +1067,7 @@ private:
 	}
 	static bool network_request(const std::string &t)
 	{
-		static const char *pre[] = {"chat_", "sync_", "bundle_", "msg_", "spacewx_", "gateway_", "updates_", "mail_", "route_", "node_", "po_", "form_", "sched_",
+		static const char *pre[] = {"chat_", "sync_", "dest_", "bundle_", "msg_", "spacewx_", "gateway_", "updates_", "mail_", "route_", "node_", "po_", "form_", "sched_",
 		                            "keys_", "transport_", "lqa_", "station_", "position_", "training_"};
 		if (t == "training_state") return false;   // (answers: off)
 		for (const char *p : pre) if (t.compare(0, std::strlen(p), p) == 0) return true;
@@ -1247,6 +1264,20 @@ private:
 			return;
 		}
 		if ((type == "chat_call" || type == "sync_call") && kbd_.busy()) { result("a keyboard link (Link Control) is up or being called over another transport: end it first", false); return; }
+		// ---- the destination picked in Chat or Sync: its map entry's modem and frequency (dest_iface.hpp) ----
+		if (type == "dest_select" || type == "dest_manual" || type == "dest_state") {
+			std::string err, j;
+			if (type == "dest_state") j = dest_.state_json();
+			else j = type == "dest_select" ? dest_.select(v.str("peer"), v.str("tab"), err) : dest_.manual(v, err);
+			if (!err.empty()) { result(err, false); return; }
+			send("{\"type\":\"dest\",\"event\":\"reply\",\"id\":" + id + ",\"ok\":true,\"data\":" + j + "}");
+			return;
+		}
+		if (type == "chat_call" || type == "sync_call") {   // (a map entry's frequency change still under way: the call waits for it)
+			const std::string w = dest_.before_call(type == "chat_call" ? "chat" : "sync", v.str("peer"));
+			if (w == "wait") { result("calling " + v.str("peer") + " once the radio is tuned for it"); return; }
+			if (!w.empty()) { result(w, false); return; }
+		}
 		if (type == "chat_call") { const std::string why = chat_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		if (type == "chat_listen") { chat_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
 		if (type == "chat_hangup") { chat_.hangup(); result("ending the chat"); return; }
@@ -1620,7 +1651,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 #ifdef SIGNUM_NO_NETWORK
 	{   // The signum-modem package has no chat, sync, scheduler or transports (docs/md/install.md "Three packages"). Their
 		// options are taken and ignored, so a settings file written for another package still starts it.
-		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
+		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--dest-tune", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
 		                               "--tcp-sign", "--tcp-public", "--tcp-port", "--tcp-lan", "--lan-sync", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack", "--use-modem",
 		                               "--address-book", "--watch", "--area", "--backbone", "--station-kind"
@@ -1798,6 +1829,11 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sched-rig") { arg_value(i, argc, argv, opt.sched_rig); return true; }
+	if (a == "--dest-tune") {   // picking a station in Chat or Sync: whose radio is tuned to its map entry (dest_iface.hpp)
+		arg_value(i, argc, argv, opt.dest_tune);
+		if (opt.dest_tune != "all" && opt.dest_tune != "own" && opt.dest_tune != "off") { std::fprintf(stderr, "--dest-tune: all, own or off\n"); std::exit(2); }
+		return true;
+	}
 	if (a == "--sound-sign") {
 		std::string v; arg_value(i, argc, argv, v);
 		if (v != "on" && v != "off") { std::fprintf(stderr, "--sound-sign: on or off\n"); std::exit(2); }
@@ -1876,6 +1912,10 @@ void frontend_usage(FILE *f)
 	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"
 	             "  --rules us|none         the scheduler's U.S. amateur rule checks (default us; docs/md/schedule.md)\n"
 	             "  --sched on|off          off: start with the scheduler off whatever was saved\n"
+	             "  --dest-tune all|own|off picking a station in Chat or Sync tunes the radio to its map entry's frequency\n"
+	             "                          through --sched-rig's rigctld: for every modem on a radio (all, the default; an\n"
+	             "                          external modem is taken to share that radio), only Signum's own modem (own), or\n"
+	             "                          never (off; the modem is still chosen). docs/md/transports.md\n"
 	             "  --sched-rig HOST:PORT   the rigctld the scheduler changes frequency through (default: --rig-freq's,\n"
 	             "                          else the PTT's rig: or --own-rigctld's)\n"
 	             "  --sched-presence MIN    how long the operator's presence confirmation lasts (default 10)\n"

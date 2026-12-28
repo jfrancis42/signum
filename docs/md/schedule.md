@@ -276,7 +276,7 @@ Chart (`signum-lqa`, version 1):
 | Option | Default | What |
 |---|---|---|
 | `--rules us\|none` | `us` | the U.S. amateur rule checks above, or none |
-| `--sched-rig HOST:PORT` | `--rig-freq`'s, else `127.0.0.1:4532` with `--own-rigctld` or `--ptt rig:` | the rigctld the scheduler changes frequency through |
+| `--sched-rig HOST:PORT` | `--rig-freq`'s, else `127.0.0.1:4532` with `--own-rigctld` or `--ptt rig:` | the rigctld the scheduler changes frequency through (also when you pick a station in the Chat or Sync tab: [its map entry](transports.md#picking-a-station-its-map-entry)) |
 | `--sched-presence MIN` | 10 | how long a presence confirmation lasts (1-120 minutes) |
 | `--sched off` | | start with the scheduler off whatever was saved |
 | `--sound-sign on\|off` | `off` | sign our soundings ([soundings](sounding.md), "Signed soundings") |

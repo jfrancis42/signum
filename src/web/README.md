@@ -139,6 +139,7 @@ points U+0000-U+00FF to one byte each; send text the same way).
 | `rxaudio` | `on` (default true) | starts or stops the received audio (Opus, 48 kHz mono, 20 ms packets in binary frames) for this client |
 | `chat_state`, `chat_list`, `chat_history` (`peer`, `limit` 500), `chat_send` (`peer`, `text`), `chat_call` (`peer`), `chat_listen` (`on`), `chat_hangup` | | the native chat (the Chat tab; [chat](../../docs/md/chat.md)). `chat_call` goes the way a sync would (the address book, the measurements, `--use-modem`): another transport or Signum's radio link. The `state` event's `via` is the link the chat runs on (the same object as the sync's `via`: `transport`, `detail`, `channel`, ...; null while none) and `last_via` the last one; `link` is that link's state (0 standby, 1 calling, 2 connected) |
 | `sync_state`, `sync_list`, `sync_call` (`peer`, `transport` to pin one for tests), `sync_listen` (`on`), `sync_stop` | | file sync (the Sync tab; [sync](../../docs/md/sync.md)); `sync_state` carries `via`, `trying`, `last_via` |
+| `dest_select` (`peer`, `tab`), `dest_manual` (`peer`, `modem`, `khz`, `mode`, `tab`; or `peer`, `clear: true`), `dest_state` | `dest`, `transport` | the station picked in the Chat or Sync tab: the modem and frequency from its map entry, or the operator's own (see "Destination: modem and frequency" below) |
 | `bundle_list`, `bundle_send` (`dst`, `text`, `class`, `ttl` (seconds; -1 or `"never"`: never), `expire` (`"2d"`, `"2026-12-31T18:00Z"`, `"never"`: wins over `ttl`; [expiry](../../docs/md/bundles.md#expiry)), `internet_ok`), `bundle_route` (`dst`, `hop`: a static route, wins over the router), `bundle_labels` (`labels`), `bundle_process` | | bundles: messages and files to stations beyond the ones synced with (the Sync tab's Messages and outbox; [bundles](../../docs/md/bundles.md)); answers and status changes as `sync` events `bundles`, `bundle_result`, `bundle` (with `route`, `eta`, `hop_eta`, `internet`, `created`, `expires`, `never` (true when it never expires), `sig`: verified, unsigned, unknown, bad, or at the source the receipt's verified / unverified), `bundle_message` (`sig`) |
 | `form_list`, `form_get` (`name`, `version`), `form_save` (`text`), `form_delete` (`name`, `version`), `form_send` (`name`, `version`, `dst`), `form_fill` (`name`, `version`, `answers` by field id, `dst`, `class`), `form_results` (`form`, `fields`, `since`, `latest`, `tag`), `form_csv` (`form`), `form_update` (`url`, `force`, `local`), `form_update_status`, `form_winlink` (`fill`, or `name`, `version`, `answers`), `form_wl_view` (`xml`, `tag`) | | forms: definitions sent once, compact reports back (the Forms tab, and form results on the Soundings map; [forms](../../docs/md/forms.md)); answers as `sync` events `forms`, `form_def`, `form_results`, `form_csv`, `form_result` (`ok`, `error`, `id`, `bytes`); Winlink Standard Forms ([forms](../../docs/md/forms.md#winlink-standard-forms)): `form_update` (Update Forms' status: `state`, `installed`, `latest`, `last_update`, counts `full`/`approximate`/`failed`, `problems`, `error`; at the start and when it ends, then `forms`), `form_winlink` (`subject`, `body`, `xml_name`, `xml`, `extra`: the Winlink message for a report), `form_wl_view` (an `RMS_Express_Form` XML read back: `form`, `fields` with labels and values, `answers`); a `form_fill` to an internet address goes as mail (Winlink's text and XML for an adapted form); what arrives as `form` (`event`: definition, definition_sent, definition_refused, definition_conflict, fill, fill_sent, fill_refused, needs_form, request; `src`, `form`, `version`, `detail`, `fill`) |
 | `spacewx_get`, `spacewx_subscribe` (`on`), `mail_send` (`to`, `cc`, `bcc`: lists; `subject`, `body`, `class`), `gateway_status` | | gateway services ([gateways](../../docs/md/gateways.md)): the newest space-weather bulletin and whether this station receives them (`sync` event `spacewx`, `event` current); mail to stations and the internet (`mail_result`: `ok`, `error`, `ids`); what this station offers as a gateway (`gateway`). What arrives by itself: `spacewx` (`event` published, received; `bulletin`), `mail` (`event` received, sent, spooled, refused, refused_in, inbound, bounced) |
@@ -172,6 +173,43 @@ points U+0000-U+00FF to one byte each; send text the same way).
 → {"type":"send","id":3,"text":"HELLO\r"}
 → {"type":"disconnect","id":4}
 ← {"type":"link","up":false,"call":"N0BBB"}
+```
+
+## Destination: modem and frequency
+
+Picking a station in the Chat or Sync tab ([transports](../../docs/md/transports.md#which-transport-is-used), the map
+entry step) chooses the modem the calls to it go over and tunes the radio to the frequency its map entry (its node
+record's watch plan) gives for the current UTC time, or to the operator's own choice. Rig control only: nothing is
+keyed. The choice holds for every call to that station (`chat_call`, `sync_call`, `connect`, a scheduled sync): an
+automatic one until the map entry's span ends, the operator's own until it is cleared or Signum restarts.
+
+| Request | Fields | Answer |
+|---|---|---|
+| `dest_select` | `peer`, `tab` (`chat` or `sync`, echoed) | the map entry's choice for now: `{"type":"dest","event":"reply","id":..,"ok":true,"data":STATION}`. With an operator's own choice in place for that station, that choice is applied again instead |
+| `dest_manual` | `peer`, `modem` (`own` or one of `dest_state`'s `modems`, as `--use-modem` names them: `kiss:127.0.0.1:8001`), `khz` (0: leave the radio where it is), `mode` (optional, a Hamlib mode, `PKTUSB` or `USB:2400`), `tab` | the operator's own choice for that station, this run: answered as `dest_select` |
+| `dest_manual` | `peer`, `clear: true` | back to the map entry (a `dest_select` follows by itself) |
+| `dest_state` | | `data`: `modems` (each `modem`, `text`), `tune_policy` (`--dest-tune`), `use_modem`, `rig` (the rigctld it tunes through, "" = none) and `stations` (each a STATION) |
+
+STATION: `peer`, `tab`, `choice` (`auto` or `manual`), `node` (the record used, "" = none held), `record`, `plan`
+(entries in it), `entry` (the entry chosen: `transport`, `khz`, `mode`, `bw`, `utc` `HH:MM-HH:MM`, `days`, `text`; null:
+none), `modem` (what the next call goes over: `own`, `FAMILY:WHERE`, `auto` = the usual route, or the forced
+`--use-modem`), `from` (`map`, `manual`, `use-modem`, `auto`), `khz`, `mode`, `bw`, `until` (UTC s; 0 = no end),
+`tune` (`tuning`, `tuned`, `not_controlled`, `busy`, `failed`, `none`), `text` (what the GUI shows: "TESTB listens now
+on KISS, 145050 kHz (map entry, 00:00-24:00 UTC): radio tuned (rigctld reads 145050 kHz)") and `manual` (`modem`,
+`khz`, `mode`: the operator's own choice, empty when none).
+
+On the `transport` stream: `{"type":"dest","event":"choice","data":STATION}` after each request (to every client),
+`{"type":"dest","event":"tuned","data":STATION}` when rigctld has answered (`tune` `tuned` or `failed`), and
+`{"type":"dest","event":"call","data":{"peer","kind","ok","text"}}` for a call that waited for the radio. A
+`chat_call` or `sync_call` that arrives while the radio is being tuned for that station waits for it (answered
+"calling N0XYZ once the radio is tuned for it"), and is not placed if the tuning fails; while it is tuned for
+another station the call is refused (call again in a moment).
+
+```
+→ {"type":"dest_select","id":5,"peer":"TESTB","tab":"chat"}
+← {"type":"dest","event":"reply","id":5,"ok":true,"data":{"peer":"TESTB","choice":"auto","modem":"kiss:127.0.0.1:8001","from":"map","khz":145050,"tune":"tuning",...}}
+← {"type":"dest","event":"tuned","data":{"peer":"TESTB","tune":"tuned","text":"TESTB listens now on KISS, 145050 kHz (map entry, 00:00-24:00 UTC): radio tuned (rigctld reads 145050 kHz)",...}}
+→ {"type":"dest_manual","id":6,"peer":"TESTB","modem":"tcp","khz":0}
 ```
 
 ## Schedule

@@ -156,12 +156,12 @@ std::string Hub::family_of(const Adapter &a)
 	return "";
 }
 
-Adapter *Hub::forced_adapter() const
+Adapter *Hub::adapter_named(const std::string &modem) const
 {
-	if (!forced_external()) return nullptr;
-	const std::string f = use_family();
-	const size_t c = use_modem.find(':');
-	const std::string inst = c == std::string::npos ? "" : use_modem.substr(c + 1);
+	const std::string f = modem.substr(0, modem.find(':'));
+	if (f == "auto" || f == "own") return nullptr;
+	const size_t c = modem.find(':');
+	const std::string inst = c == std::string::npos ? "" : modem.substr(c + 1);
 	for (auto &a : adapters) {
 		if (family_of(*a) != f) continue;
 		if (inst.empty()) return a.get();
@@ -171,6 +171,24 @@ Adapter *Hub::forced_adapter() const
 		if (where.size() > inst.size() && where.compare(where.size() - inst.size(), inst.size(), inst) == 0 && where[where.size() - inst.size() - 1] == ':') return a.get();
 	}
 	return nullptr;
+}
+
+std::string Hub::modem_of(const Adapter &a)
+{
+	const std::string n = a.name(), f = family_of(a);
+	const size_t sp = n.find(' ');
+	return sp == std::string::npos || f.empty() ? f : f + ":" + n.substr(sp + 1);
+}
+
+std::string Hub::modem_for(const std::string &peer, std::string *from) const
+{
+	auto say = [&](const char *w) { if (from) *from = w; };
+	const auto it = picks.find(upper(peer));
+	if (it != picks.end() && it->second.manual && !it->second.modem.empty()) { say("manual"); return it->second.modem; }
+	if (use_modem != "auto") { say("use-modem"); return use_modem; }
+	if (it != picks.end() && !it->second.modem.empty() && (it->second.until <= 0 || it->second.until > int64_t(std::time(nullptr)))) { say("map"); return it->second.modem; }
+	say("auto");
+	return "auto";
 }
 
 std::string Hub::forced_why() const
@@ -194,13 +212,14 @@ std::string Hub::forced_panel() const
 std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &pin) const
 {
 	std::vector<Route> r;
-	if (use_modem == "own") {   // Signum's radio link only
+	const std::string um = modem_for(peer);   // --use-modem, or this station's pick for the peer (its map entry, the operator's)
+	if (um == "own") {   // Signum's radio link only
 		if (have_core && (pin.empty() || pin == "signum")) { Route x; x.kind = "signum"; r.push_back(x); }
 		return r;
 	}
-	if (forced_external()) {
+	if (um != "auto") {
 		// that modem only: the ways to the peer it can carry (address book, node records), else one of its own kind
-		Adapter *F = forced_adapter();
+		Adapter *F = adapter_named(um);
 		if (!F) return r;
 		std::vector<Address> ways = book.for_call(peer);
 		if (learnt) for (const Address &a : learnt(peer)) ways.push_back(a);

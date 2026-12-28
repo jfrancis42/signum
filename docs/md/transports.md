@@ -9,10 +9,12 @@ chat, keyboard link, messages, mail, forms, routing and encryption; [What works 
 not yet](#what-works-over-every-modem-and-what-does-not-yet) lists the few exceptions and why.
 
 File sync ([Sync](sync.md)) and chat ([Chat](chat.md)) used to have one way to reach a station: Signum's own radio
-link. They now have several, and **Signum picks which one, never the operator**. The Sync tab shows which transport
+link. They now have several, and **Signum picks which one**: from the station's map entry for the time of day when you
+pick it in the Chat or Sync tab, else from the ways it is known to be reached. The Sync tab shows which transport
 carried a sync ("syncing with N0XYZ over TCP, encrypted (host:7390)"), the Chat tab which one carries a chat
-("linked with N0XYZ via window 8, 256 B frames (N0XYZ via 127.0.0.1:28100)"); there is no transport chooser. One
-setting overrides the choice for every outgoing link: [Forcing a modem](#forcing-a-modem---use-modem).
+("linked with N0XYZ via window 8, 256 B frames (N0XYZ via 127.0.0.1:28100)"). One setting overrides the choice for
+every outgoing link ([Forcing a modem](#forcing-a-modem---use-modem)), and for one station you can name the modem and
+frequency yourself ([Picking a station](#picking-a-station-its-map-entry)).
 
 | Transport | What it is | On the wire |
 |---|---|---|
@@ -30,6 +32,76 @@ transport resumes on any other. The chat protocol is the same on all of them too
 `hf-tools/chat`, [Chat](chat.md)): a chat and a sync can share one link of any transport, as they share the radio link.
 
 ## Which transport is used
+
+The choice is made in this order, for each station:
+
+1. **Your own modem and frequency** for that station, when you set one (the Chat or Sync tab's **Use my own modem and
+   frequency**, below). It wins over everything else.
+2. **`--use-modem`**, when it forces a modem ([Forcing a modem](#forcing-a-modem---use-modem)).
+3. **The station's map entry** for now, when you picked it in the Chat or Sync tab (below).
+4. **The ranking** of the ways to it (the address book and the measurements, below).
+
+### Picking a station: its map entry
+
+When you pick a destination in the **Chat** tab or the **Sync** tab (type its call, or click a conversation or a
+folder), Signum looks up that station's [watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)
+in its node record (its map entry) for the current UTC time and day. It keeps the entries where the station answers
+calls whose transport this station has a modem for (Signum's own modem, a VARA-protocol modem, ardopcf, a KISS modem,
+Dire Wolf's AGW port, an SCS modem, TCP), and takes the best one: the one the ranking below puts first for that
+station, else the first in the plan. Then, at once:
+
+- **That modem is chosen for the calls to that station** (Call, Call & sync, Link Control's Connect, a scheduled sync):
+  only that modem, as `--use-modem` would, but for this station only, and only until the entry's time span ends. The
+  global `--use-modem` setting is not changed. When the span has ended, the next Call looks at the plan again.
+- **The radio is tuned to the entry's frequency** (and its mode, when the entry gives one) through the scheduler's
+  rigctld (`--sched-rig`, by default `--rig-freq`'s: [Schedule](schedule.md#options)), the same path a schedule's
+  frequency changes take. This is rig control only: nothing is keyed and nothing goes on the air until you press Call.
+  The radio is tuned only when it is under Signum's rig control, no link is up or being set up, nothing is being sent,
+  no sync runs and no schedule entry runs. **A link already up is never retuned.** An entry without a frequency, or on
+  TCP, leaves the radio where it is.
+- **The tab says what was done**, next to the station:
+
+  | | |
+  |---|---|
+  | `TESTB listens now on VARA FM, 145050 kHz (map entry, 14:00-22:00 UTC): radio tuned (rigctld reads 145050 kHz)` | chosen and tuned |
+  | `...: the modem's radio is not under Signum's control (...), tune it to 145050 kHz yourself` | no rigctld, or `--dest-tune` says not this modem |
+  | `...: a link, a transmission or a sync is in progress: the radio is not retuned` | busy |
+  | `TESTB's map entry lists nothing for now: Signum will use the usual route` | the plan has no entry for now (or none where it answers calls) |
+  | `TESTB listens now on ARDOP, 7102 kHz (...): this station has no ARDOP modem, so Signum will use the usual route` | no modem here for it |
+  | `no map entry for TESTB: Signum will use the usual route` | no record of the station is held |
+
+  With nothing chosen, everything is as before.
+
+**Which radio is tuned.** Signum has one rigctld for frequency changes. For its own modem that is its radio. An external
+modem is taken to be on that same radio (the shared-radio case the scheduler uses too) when a rigctld is set: Signum
+cannot tell whether a VARA FM or a Dire Wolf sits on the same radio or on one of its own. When an external modem has a
+radio of its own, start with **`--dest-tune own`** (only Signum's own modem's radio is tuned; for the others the tab says
+"tune it yourself") or **`--dest-tune off`** (the modem is still chosen, the radio is never tuned). The default is `all`.
+
+**`--use-modem` wins over the map entry.** With a modem forced, the map entry's choice is made only among the entries on
+that modem; when there is none, the tab says so ("Modem (--use-modem kiss, Configure tab) wins over the map entry: the
+call goes over KISS ... and the radio is not tuned").
+
+**The scheduler.** A tune from picking a station is your own act: it is done even while the scheduler is on (not while one
+of its entries runs), and the scheduler is not paused. The tab says when the scheduler moves the radio again ("the
+scheduler is on: it moves the radio again at its next entry (16:00 UTC)"). An entry due while the radio is being tuned
+waits the second or two it takes.
+
+**A Call right after a pick** (typing a call and pressing Call at once) waits for the radio to be tuned, then is placed
+("calling TESTB once the radio is tuned for it"); if the tuning fails, it is not placed, and the tab says why.
+
+**Use my own modem and frequency.** The toggle next to the station opens a modem list (Signum's own modem and each
+modem this station has, by name: `KISS 127.0.0.1:8001`), a kHz field and an optional mode (`PKTUSB`, `FM`,
+`USB:2400`). **Use** applies it: the calls to that station go over that modem, and the radio is tuned to that
+frequency (as above; kHz empty or 0 leaves it where it is). It wins over the map entry and over `--use-modem`, for that
+station only. It holds for this run (Signum does not save it) until you untick the toggle, which goes back to the map
+entry. Picking the station again tunes to your own frequency again. To chat on a frequency and modem the map entry does
+not list, this is the way.
+
+The WebSocket API's `dest_select`, `dest_manual` and `dest_state` are the same (src/web/README.md "Destination: modem and
+frequency").
+
+### The ranking
 
 The address book (below) lists the ways each station can be reached. When a sync is called, Signum ranks them:
 
@@ -62,7 +134,8 @@ is the only place a transport is named by hand, apart from the setting below.
 ## Forcing a modem: `--use-modem`
 
 `--use-modem auto|own|vara|ardop|kiss|agw|scs|tcp` (settings file `use-modem = ...`, the Configure tab's **Modem for
-chat and sync** in Connections & logins) overrides the choice above for **every outgoing chat and sync link**:
+chat and sync** in Connections & logins) overrides the choice above for **every outgoing chat and sync link** (and a
+station's map entry; only your own modem and frequency for one station wins over it):
 
 | Value | Outgoing chat and sync links go over |
 |---|---|

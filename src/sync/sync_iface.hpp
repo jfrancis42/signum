@@ -59,6 +59,20 @@ public:
 	std::vector<hfsync::NodePos> positions() { std::lock_guard<std::mutex> g(pos_m_); return pos_; }
 	// this station's post offices (postoffice.md), as of the last pass: po_collect calls the first it can
 	std::vector<std::string> post_offices() { std::lock_guard<std::mutex> g(pos_m_); return po_offices_; }
+	// the watch plan of a station's valid record, as of the last pass (SyncIface::watch_of)
+	std::vector<hfsync::NodeWatch> watch_of(const std::string &call, std::string &node)
+	{
+		std::string c = call;
+		for (char &x : c) x = char(std::toupper((unsigned char)x));
+		std::lock_guard<std::mutex> g(pos_m_);
+		node.clear();
+		auto it = watch_.find(c);
+		if (it == watch_.end() && c.find('-') == std::string::npos)   // a bare call: the first of its nodes
+			for (auto i = watch_.begin(); i != watch_.end(); ++i) if (i->first.substr(0, i->first.find('-')) == c) { it = i; break; }
+		if (it == watch_.end()) return {};
+		node = it->first;
+		return it->second;
+	}
 	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE, GW, UPD };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
@@ -165,6 +179,7 @@ private:
 	std::mutex pos_m_;
 	std::vector<hfsync::NodePos> pos_;          // the records' positions (on_positions), read by the audio loop
 	std::vector<std::string> po_offices_;       // (under pos_m_) this station's post offices: the valid ones, else the named
+	std::map<std::string, std::vector<hfsync::NodeWatch>> watch_;   // (under pos_m_) every other valid record's watch plan
 	std::condition_variable cv_;
 	bool run_ = false;                   // (under in_m_)
 	std::deque<Cmd> in_;
@@ -309,8 +324,13 @@ private:
 			// post offices (postoffice.md): the ones po_collect calls
 			if (nodes_) {
 				const hfsync::PoView pv = nodes_->post_office(b->me);
+				std::map<std::string, std::vector<hfsync::NodeWatch>> wp;   // the watch plans (the Chat and Sync tabs' map entry choice)
+				for (const std::string &c : nodes_->calls())
+					if (c != b->me && nodes_->state(c) == "valid")
+						if (const hfsync::NodeRecord *r = nodes_->record(c)) wp[c] = r->body.watch;
 				std::lock_guard<std::mutex> g(pos_m_);
 				po_offices_ = pv.offices.empty() ? pv.named : pv.offices;
+				watch_.swap(wp);
 			}
 			// maps/network.json (layout.hpp: built here, read-only for users): the node records this station holds
 			if (nodes_) {
@@ -1277,6 +1297,9 @@ public:
 	// sync worker's last pass over the records. Our own record is left out.
 	std::vector<hfsync::NodePos> node_positions() { return w_.positions(); }
 	std::vector<std::string> post_offices() { return w_.post_offices(); }   // (postoffice.md: po_collect)
+	// A station's watch plan as its valid record says it (nodes.md "The watch plan"; the Chat and Sync tabs' map
+	// entry choice). node: the record it came from ("" = none held: the call exactly, else a node of that bare call).
+	std::vector<hfsync::NodeWatch> watch_of(const std::string &call, std::string &node) { return w_.watch_of(call, node); }
 
 	std::string root;                    // where the per-peer folders live
 	std::string node_key;                // the node key's file ("": ROOT/.hf-sync/nodes/node.key)
@@ -1989,6 +2012,11 @@ private:
 	std::string what() const { return link_for_.empty() ? std::string("sync") : link_for_ == "keyboard" ? std::string("connect") : link_for_; }
 	std::string no_route(const std::string &p, const std::string &pin) const
 	{
+		std::string from;
+		const std::string um = hub ? hub->modem_for(p, &from) : std::string("auto");
+		if (from == "manual" || from == "map")   // (this station's pick for p: the Chat or Sync tab, docs/md/transports.md)
+			return "the modem chosen for " + p + " (" + (from == "manual" ? "your own choice" : "its map entry") + ": " + um + ") " +
+			       (um != "own" && !hub->adapter_named(um) ? "is not set up here" : "has no way to reach it" + (pin.empty() ? std::string() : " by " + pin));
 		if (hub && hub->use_modem != "auto") {
 			const std::string w = hub->forced_why();
 			return !w.empty() ? w : "the modem this station is set to use (--use-modem " + hub->use_modem + ") has no way to reach " + p + (pin.empty() ? "" : " by " + pin);

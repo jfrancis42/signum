@@ -319,7 +319,12 @@ private:
 		}
 		if (L.state != transport::State::CONNECTED) { xprobe_ = chat::Scanner{}; xpre_.clear(); }
 		if (L.state == transport::State::STANDBY && xlast_ != transport::State::STANDBY) {
-			if (sess_) { sess_->link_down(now); end_session(); }
+			if (sess_) {
+				// what arrived with the link's end (a refusal's ERROR frame, the last lines) is read before the session ends
+				if (!rx.empty()) { sess_->feed(rx, now); rx.clear(); sess_->tick(now); }
+				sess_->link_down(now);
+				end_session();
+			}
 			if (!via_hub_) want_call_.clear();   // (a call through the transports: the sync may try the next way)
 		}
 		xlast_ = L.state;
@@ -381,6 +386,10 @@ private:
 		                              [this, link](const std::string &b) { if (link) link->send(b); else if (core_) core_->send(b); },
 		                              [this, p](const std::string &kind, const std::string &json) {
 			                              // tag every event with the peer so the GUI can route it
+			                              if (kind == "ended" && core_) {   // a chat that ended on an error says so in the log too
+				                              jsonm::Value v;
+				                              if (jsonm::parse(json, v) && !v.str("error").empty()) core_->log("[chat] " + p + ": ended: " + v.str("error") + "\n");
+			                              }
 			                              if (json.size() >= 2 && json[0] == '{')
 				                              emit(kind, "{\"peer\":" + jsonm::quote(p) + "," + json.substr(1));
 			                              else emit(kind, json);

@@ -315,6 +315,13 @@ private:
 		if (!ahead_.empty()) ask_gap(now);
 	}
 
+	// A HELLO refused: say why to the other side too (an ERROR frame), so neither end is left with a bare hang-up
+	void refuse_hello(const std::string &why)
+	{
+		error_ = why;
+		queue(ERROR, "{\"why\":" + jsonm::quote(why) + "}");
+	}
+
 	void deliver(const Frame &f, double now)
 	{
 		rx_expect_ = uint16_t(rx_expect_ + 1);
@@ -322,14 +329,14 @@ private:
 		jsonm::Value v;
 		if (!parse(f, v)) { error_ = "a damaged frame"; finish("link", now); return; }
 		if (f.type == HELLO) {
-			if (int(v.num("proto", -1)) != o_.proto) { error_ = "protocol mismatch: update both"; return; }
+			if (int(v.num("proto", -1)) != o_.proto) { refuse_hello("protocol mismatch: update both"); return; }
 			// the network flavor (docs/md/compatibility.md; none said: hf-chat or an older Signum, judged by proto alone)
 			if (const jsonm::Value *fl = v.get("fl"))
-				if (const std::string w = signum::flavor::judge(signum::flavor::parse(fl), peer_); !w.empty()) { error_ = "network flavor: " + w; return; }
+				if (const std::string w = signum::flavor::judge(signum::flavor::parse(fl), peer_); !w.empty()) { refuse_hello("network flavor: " + w); return; }
 			const std::string their = up(v.str("call"));
-			if (!their.empty() && base(their) != base(peer_)) { error_ = "the other side says it is " + their + ", not " + peer_; return; }
+			if (!their.empty() && base(their) != base(peer_)) { refuse_hello("the other side says it is " + their + ", not " + peer_); return; }
 			const std::string theirpeer = up(v.str("peer"));
-			if (!theirpeer.empty() && base(theirpeer) != base(mycall_)) { error_ = "the other side expected " + theirpeer; return; }
+			if (!theirpeer.empty() && base(theirpeer) != base(mycall_)) { refuse_hello("the other side expected " + theirpeer); return; }
 			peer_announced_ = int(v.num("pending", 0));
 			peer_hello_valid_ = true;
 			emit_("hello", "{\"peer\":" + jsonm::quote(peer_) + ",\"pending\":" + std::to_string(peer_announced_) + "}");

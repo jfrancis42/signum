@@ -59,6 +59,12 @@ Added:
   `SIGNUM_TEST_FORMATS`. The policy after the first release (accept N-1, translate, degrade) is a documented stub.
   [Compatibility](compatibility.md).
 
+Fixed:
+- **A chat refused at its start now says why at both ends** (found while testing the network flavor): the refusing end
+  logs the reason and sends it to the other side (an ERROR frame), and the caller reads what arrived with the link's end
+  instead of dropping it, so a chat to a station on another flavor, an older protocol or the wrong call ends with the
+  reason in both logs and on the Chat tab instead of a bare hang-up.
+
 Changed:
 - `signum-loopback` is now `signum-loopback-default` (behaviour unchanged); `signum-loopback` stays as another name for it.
 - The loopback GUIs open on their modem's panel (owner: `-1200-direwolf` showed Signum's own panel), through

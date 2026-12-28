@@ -340,6 +340,7 @@ bool PayloadChannel::trust(const Key32 &rs)
 	if (pol_.trust != Trust::TOFU) { fail("the other station's key (" + peer_fp_ + ") is not known here, and trust is \"" + std::string(trust_name(pol_.trust)) + "\"", true); return false; }
 	const std::string e = ks.add_peer(peer_call_, rs, false);
 	key_note_ = std::string("new: stored, NOT verified (trust on first use)") + (e.empty() ? "" : "; not saved: " + e);
+	if (pol_.changed) pol_.changed();
 	return true;
 }
 

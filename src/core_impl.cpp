@@ -673,7 +673,9 @@ bool CoreImpl::payload_policy(crypto::PayloadPolicy &p) const
 	p.ks = &self->crypto_.keys;
 	p.changed_key = [self](const std::string &call, const std::string &stored_as, const crypto::Key32 &o, const crypto::Key32 &n) {
 		self->crypto_.link.note_changed_key(call, stored_as, o, n);
+		self->crypto_dirty_ = true;
 	};
+	p.changed = [self]() { self->crypto_dirty_ = true; };   // (a key stored: the GUI's crypto status is sent again)
 	return true;
 #else
 	(void)p;

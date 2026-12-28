@@ -80,6 +80,7 @@ struct PayloadPolicy {
 	KeyStore *ks = nullptr;
 	// a station presented another key than the one stored for it (the link fails): for the GUI's Replace stored key
 	std::function<void(const std::string &call, const std::string &stored_as, const Key32 &old_pub, const Key32 &new_pub)> changed_key;
+	std::function<void()> changed;   // the key store changed (a key stored at first contact): the GUI's Known stations refresh
 	std::set<std::string> *xx_next = nullptr;   // stations whose last IK call they refused: XX next time (the Hub keeps it)
 	double wait() const { return need == ENCRYPT && pq ? (wait_s > 180 ? wait_s : 180.0) : wait_s; }
 	bool protects() const { return need == VERIFY || need == ENCRYPT; }

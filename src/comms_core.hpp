@@ -61,6 +61,7 @@ public:
 		p = payload_opts;
 		p.need = l == "on" ? crypto::PayloadPolicy::ENCRYPT : crypto::PayloadPolicy::VERIFY;
 		p.ks = const_cast<crypto::KeyStore *>(&keys_);
+		p.changed = [this]() { if (on_crypto_) on_crypto_(); };   // (a key stored: the GUI's Known stations refresh)
 		return true;
 	}
 

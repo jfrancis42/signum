@@ -420,7 +420,7 @@ topology or as the scenario file says; the instructor's controls. See [Training 
 ## `signum-loopback` (two stations on one computer, over Signum's own modem or somebody else's)
 
 ```
-signum-loopback [MODEM] [start] [--bin PATH] [--calls A B] [--sub N] [--crypto aes|pqc] [-- signum options...]
+signum-loopback [MODEM] [start] [--bin PATH] [--calls A B] [--sub N] [--crypto aes|pqc|verify|signing] [-- signum options...]
 signum-loopback [MODEM] stop | status | reset
 signum-loopback --list         # every MODEM, what it is, and whether this computer has the program
 signum-loopback --help         # all of it, with that list
@@ -431,7 +431,12 @@ No MODEM is Signum's own modem (`default`; not in the signum-comms package). Wit
 `data2g-fm`, `aether-hf`, `aether-fm`, `ionhf`, `vardefm`, `ardop`, `modem73` (the packages with the comms layer), each
 station drives its own copy of that modem, and the two modems are joined by the ALSA loopback. It refuses to start if a port
 is in use (one loopback at a time) or the modem is missing (it says what and where to get it). `--sub N` moves the two loopback
-subdevices the modems use (N and N+1, default 1; 7 is the stations' own); `--crypto` is wrol-xara's (NOT for amateur bands).
+subdevices the modems use (N and N+1, default 1; 7 is the stations' own). `--crypto` works with every MODEM (the binary must
+have encryption built in, as the release packages do): `aes` encrypts every link between the two stations (Signum's own link
+encryption on its modem, its payload encryption over an external modem, the modem's own on wrol-xara), `pqc` the same with the
+post-quantum key exchange required, `verify` checks the other station's key and sends in clear, `signing` signs records,
+messages and soundings. `aes` and `pqc` give `--encryption-ack NOT-AMATEUR` for you: NOT for amateur bands (the loopback never
+goes on the air). `aes`, `pqc` and `verify` make each station's key pair first (`signum --keygen`; kept if it has one).
 Each station keeps its own settings file and encryption keys in `~/.local/state/signum/loopback/A/` and `.../B/` (default;
 `loopback-MODEM/A/` and `/B/` with a modem, with the chat, address book, the modems' folders in `.../loopback-MODEM/modem/` and the
 logs in `.../loopback-MODEM/log/`), never your `~/.config/signum`; its sync folders are `~/signum-loopback/MODEM/A/` and `.../B/`

@@ -24,6 +24,7 @@ the other hears. Nothing is keyed (`--ptt none`).
 ./signum-loopback status     # what runs, with the addresses
 ./signum-loopback stop       # stop both
 ./signum-loopback reset      # delete both stations' settings and keys
+./signum-loopback start --crypto aes   # the same, every link encrypted (pqc: post-quantum; verify; signing)
 ```
 
 (Installed, the command is `signum-loopback`, without `./`; `signum-loopback --help` lists every command, option and modem.)

@@ -148,6 +148,9 @@ Added:
   book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
 
 Fixed:
+- **A key stored over an external modem now shows in Known stations at once** (owner: "the key is not there for me to
+  verify"): the payload encryption stored the other station's key but did not tell the GUI, so the Configure tab kept
+  the old list until the page was reloaded.
 - **A Disconnect button on the panel of every external modem** (owner: "there's no way to shut down the link"): one press
   ends the link in order, a second press while its lamp is lit cuts it at once, as on Signum's own panel. API `link_end`.
 - **A chat refused at its start now says why at both ends** (found while testing the network flavor): the refusing end
@@ -156,6 +159,9 @@ Fixed:
   reason in both logs and on the Chat tab instead of a bare hang-up.
 
 Changed:
+- `signum-loopback --crypto aes|pqc|verify|signing` now works with every modem (it was wrol-xara's only): it switches
+  on Signum's encryption at both stations (`--encryption on` and the NOT-AMATEUR acknowledgement for aes and pqc, plus
+  `--encryption-pq on` for pqc), and refuses with the reason when the binary has no encryption built in.
 - **An encryption build of your own with `encryption = off` (or no line) no longer signs.** Before 3.0.0-pre5 such a
   build signed everything whatever the setting; now off is off for everything. Write `encryption = signing` to keep
   signing without link protection. `--unsigned refuse` and `--sound-sign on` are kept with the switch off and act once

@@ -3,7 +3,7 @@
 # radios: what one plays, the other hears. For trying Signum out (the GUI, the terminal, host software, chat, sync,
 # messages and mail) without a radio. Nothing is keyed (every PTT is off), nothing is on the air.
 #
-#   signum-loopback [MODEM] [start] [--bin PATH] [--calls A B] [--sub N] [--crypto aes|pqc] [-- signum options...]
+#   signum-loopback [MODEM] [start] [--bin PATH] [--calls A B] [--sub N] [--crypto aes|pqc|verify|signing] [-- signum options...]
 #   signum-loopback [MODEM] stop      stop both stations (and the modems, by their PIDs); unload snd-aloop if this script loaded it
 #   signum-loopback [MODEM] status    what is running, with the URLs
 #   signum-loopback [MODEM] reset     delete both stations' settings, keys, sync folders (and the modems' own files); stopped first
@@ -14,14 +14,21 @@
 # the modem of somebody else's that each station drives (its OWN copy of it, joined to the other's by the loopback):
 #   default                                              Signum's own modem (no other program needed)
 #   1200-direwolf  9600-direwolf  agw-direwolf           Dire Wolf as a KISS TNC (1200 AFSK, 9600 G3RUH) / its AGW port
-#   xara-licensed  xara-unlicensed  xara-fm  wrol-xara   XARA HF with --registered / without / XARA FM / wrol-xara (--crypto aes|pqc)
+#   xara-licensed  xara-unlicensed  xara-fm  wrol-xara   XARA HF with --registered / without / XARA FM / wrol-xara (its own AES or PQC)
 #   mercury  data2g-hf  data2g-fm  aether-hf  aether-fm  ionhf  vardefm  ardop  modem73
 #   (`unlicensed` is a second name of xara-unlicensed)
 #
 # Options: --bin PATH the signum binary; --calls A B the two calls (TESTA and TESTB); --sub N loopback subdevices N and N+1 for
-# the modems (default 1; not default); --crypto aes|pqc (wrol-xara only: the modem's own encryption. ENCRYPTION IS ILLEGAL ON THE
-# AMATEUR RADIO BANDS: this adds crypto=MODE,require_crypto and --modem-encryption-ack NOT-AMATEUR; use it only where the law and
-# your licence allow it); after -- the rest goes to both Signum stations (signum --help lists them).
+# the modems (default 1; not default); after -- the rest goes to both Signum stations (signum --help lists them).
+#
+# Encryption, any MODEM (docs/md/encryption.md): --crypto aes encrypts every link between the two stations (Signum's own link
+# encryption on its modem, Signum's payload encryption over an external modem, the modem's own on wrol-xara); --crypto pqc the
+# same with the post-quantum (X25519 + ML-KEM-768) key exchange required; --crypto verify checks the other station's key and sends
+# in clear; --crypto signing signs records, messages and soundings. The signum binary must have it built in (the release
+# packages do). Both stations trust each other's key at first contact. aes and pqc give --encryption-ack NOT-AMATEUR for you:
+# ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS; the loopback never goes on the air.
+#   signum-loopback start --crypto aes            Signum's own modem, encrypted
+#   signum-loopback 1200-direwolf --crypto pqc    Dire Wolf, Signum's payload encryption with post-quantum
 #
 # Station A: GUI http://127.0.0.1:8771/, terminal (telnet) 127.0.0.1:3001; station B: 8772 and 3002. Calls TESTA and TESTB. In A's
 # terminal: C TESTB, then type. Only one loopback at a time (the ports are the same; the modems' are 28000 and up, never 8300-8303,
@@ -50,6 +57,32 @@ self=signum-loopback
 MODES="1200-direwolf 9600-direwolf agw-direwolf xara-licensed xara-unlicensed xara-fm wrol-xara mercury data2g-hf data2g-fm aether-hf aether-fm ionhf vardefm ardop modem73"
 
 die() { echo "$self: $*" >&2; exit 1; }
+# --crypto MODE for every modem: the Signum options both stations get (docs/md/encryption.md). aes and pqc encrypt (Signum's own
+# link encryption on its own modem, its payload encryption over an external modem, the modem's own on wrol-xara); verify checks
+# the other station's key and sends in clear; signing signs records, messages and soundings. The binary must have it built in.
+crypto_opts() {   # $1 mode, $2 the signum binary; prints the options, or dies with why
+	local v; v=$("$2" --version 2> /dev/null)
+	case $1 in
+		aes|pqc|verify) echo "$v" | grep -q "signing and encryption built in" || die "--crypto $1: $2 has no encryption built in (a release package, or ./configure --enable-encryption)" ;;
+		signing) echo "$v" | grep -q "built in" || die "--crypto signing: $2 has no signing built in" ;;
+		*) die "--crypto aes, pqc, verify or signing (--help)" ;;
+	esac
+	case $1 in
+		aes) echo "--encryption on --encryption-ack NOT-AMATEUR" ;;
+		pqc) echo "$v" | grep -q "post-quantum X25519+ML-KEM-768" || die "--crypto pqc: $2 has no post-quantum key exchange (OpenSSL 3.5 or later)"
+		     echo "--encryption on --encryption-ack NOT-AMATEUR --encryption-pq on" ;;
+		verify) echo "--encryption verify" ;;
+		signing) echo "--encryption signing" ;;
+	esac
+}
+# --crypto aes, pqc and verify need a key pair at each station: made once (kept), before the station starts
+crypto_keys() {   # $1 mode, $2 binary, $3 key dir, $4 call
+	case $1 in aes|pqc|verify) ;; *) return 0 ;; esac
+	"$2" --key-dir "$3" --call "$4" --keygen > "$3/keygen.log" 2>&1 || die "--crypto $1: making $4's key pair failed ($3/keygen.log)"
+}
+crypto_note() {
+	case $1 in aes|pqc) echo "NOTE: --crypto $1 encrypts the link. ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS (47 CFR 97.113(a)(4) in the USA, the same in most countries); the loopback never goes on the air. Both stations trust each other's key at first contact (--encryption-trust tofu)." ;; esac
+}
 
 # ---- the mode table: what each modem is, how to find it, how Signum reaches it ----------------------------------------
 # sets M_ENV (environment variable that names the program), M_EXES (names looked for in PATH, then in the places a build
@@ -130,6 +163,7 @@ loopback_default() {
 	callA=TESTA callB=TESTB
 	cmd=start
 	extra=()
+	crypto=
 	run=${XDG_RUNTIME_DIR:-/tmp}/signum-loopback-$(id -u)
 	logdir=${XDG_STATE_HOME:-$HOME/.local/state}/signum
 	statedir=$logdir/loopback   # per station: A/signum.conf, A/keys, B/...
@@ -147,12 +181,17 @@ loopback_default() {
 		case $1 in
 			--bin) bin=$2; shift ;;
 			--calls) callA=$2; callB=$3; shift 2 ;;
+			--crypto) crypto=$2; shift ;;
 			--) shift; extra=("$@"); break ;;
 			-h|--help) usage; exit 0 ;;
 			*) echo "signum-loopback: unknown option $1 (--help)"; exit 2 ;;
 		esac
 		shift
 	done
+	if [ -n "$crypto" ] && [ "$cmd" = start ]; then
+		co=$(crypto_opts "$crypto" "$bin") || exit 1
+		read -r -a cx <<< "$co"; extra=("${cx[@]}" "${extra[@]}"); crypto_note "$crypto"
+	fi
 
 	alive() { [ -f "$run/$1.pid" ] && kill -0 "$(cat "$run/$1.pid")" 2> /dev/null; }
 
@@ -217,6 +256,7 @@ loopback_default() {
 			pty=/tmp/ttysignum$s
 			sd=$statedir/$s
 			mkdir -p "$sd/keys" "$syncroot/$s" && chmod 700 "$sd" "$sd/keys" "$syncroot" "$syncroot/$s"
+			[ -n "$crypto" ] && crypto_keys "$crypto" "$bin" "$sd/keys" "$call"
 			nohup setsid "$bin" --config "$sd/signum.conf" "${keys[@]}" "${chat[@]}" "${syncd[@]}" "${stated[@]}" \
 				--call "$call" --alsa "plughw:CARD=Loopback,DEV=$dev,SUBDEV=0" --ptt none --no-autocal \
 				--ws "127.0.0.1:$ws" --telnet "$tn" --vara "$vp" --pty "$pty" "${extra[@]}" \
@@ -292,9 +332,9 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-if [ -n "$crypto" ]; then
-	[ "$mode" = wrol-xara ] || die "--crypto is wrol-xara's (signum-loopback wrol-xara)"
-	case $crypto in aes|pqc) ;; *) die "--crypto aes or pqc" ;; esac
+if [ -n "$crypto" ] && [ "$cmd" = start ]; then
+	co=$(crypto_opts "$crypto" "$bin") || exit 1
+	read -r -a cx <<< "$co"; extra=("${cx[@]}" "${extra[@]}")
 fi
 case $sub in [0-6]) ;; *) die "--sub N: 0 to 6 (the modems use subdevices N and N+1; 7 is the Signum stations' own)" ;; esac
 
@@ -491,7 +531,7 @@ signum_transport() {
 	xara-fm|aether-fm) echo "--vara-modem 127.0.0.1:$cport" ;;
 	vardefm|data2g-fm) echo "--vara-modem 127.0.0.1:$cport,modem=fm" ;;
 	wrol-xara)
-		if [ -n "$crypto" ]; then echo "--vara-modem 127.0.0.1:$cport,bw=2300,crypto=$crypto,require_crypto --modem-encryption-ack NOT-AMATEUR"
+		if [ "$crypto" = aes ] || [ "$crypto" = pqc ]; then echo "--vara-modem 127.0.0.1:$cport,bw=2300,crypto=$crypto,require_crypto --modem-encryption-ack NOT-AMATEUR"
 		else echo "--vara-modem 127.0.0.1:$cport,bw=2300"; fi ;;
 	*) echo "--vara-modem 127.0.0.1:$cport,bw=2300" ;;
 	esac
@@ -559,10 +599,7 @@ start() {
 	fi
 	write_asoundrc
 	[ -n "$M_NOTE" ] && echo "note: $M_NOTE"
-	if [ -n "$crypto" ]; then
-		echo "NOTE: the modem's encryption ($crypto) is ILLEGAL ON THE AMATEUR RADIO BANDS (47 CFR 97.113(a)(4) in the USA, the same in most countries)."
-		echo "      --modem-encryption-ack NOT-AMATEUR is given for you: use this only where the law and your licence allow it. Nothing here is on the air."
-	fi
+	[ -n "$crypto" ] && crypto_note "$crypto"
 	case $mode in data2g-*) rm -f "$run/a2b" "$run/b2a"; mkfifo "$run/a2b" "$run/b2a" ;; esac
 	# the modems, one at a time (two programs opening the two ends of one loopback cable at once can make ALSA refuse one),
 	# except the pipes, where each open waits for the other end
@@ -592,6 +629,7 @@ start() {
 		hasopt '--sync-dir' && syncd=(--sync-dir "$syncroot/$s")
 		hasopt '--state-dir' && stated=(--state-dir "$sd/state")
 		mkdir -p "$sd/keys" "$syncroot/$s" && chmod 700 "$sd" "$sd/keys" "$syncroot" "$syncroot/$s"
+		[ -n "$crypto" ] && crypto_keys "$crypto" "$bin" "$sd/keys" "$call"
 		# this station reaches the other one through this modem
 		printf '# written by %s\n%s %s%s\n' "$name" "$other" "$M_BOOK" "$([ "$M_KIND" = agw ] && echo " $other-1")" > "$sd/address-book"
 		trans=$(signum_transport)

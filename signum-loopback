@@ -1,1 +1,633 @@
-signum-loopback-default
+#!/bin/bash
+# signum-loopback: two Signum stations on one computer, joined by the ALSA loopback driver (snd-aloop) as if by two
+# radios: what one plays, the other hears. For trying Signum out (the GUI, the terminal, host software, chat, sync,
+# messages and mail) without a radio. Nothing is keyed (every PTT is off), nothing is on the air.
+#
+#   signum-loopback [MODEM] [start] [--bin PATH] [--calls A B] [--sub N] [--crypto aes|pqc] [-- signum options...]
+#   signum-loopback [MODEM] stop      stop both stations (and the modems, by their PIDs); unload snd-aloop if this script loaded it
+#   signum-loopback [MODEM] status    what is running, with the URLs
+#   signum-loopback [MODEM] reset     delete both stations' settings, keys, sync folders (and the modems' own files); stopped first
+#   signum-loopback --list            every MODEM, what it needs and whether it was found on this machine
+#   signum-loopback --help            this text, with that list
+#
+# MODEM is the first word: none (or `default`) is Signum's own modem (PACTOR and GQTor), the two stations as before; else
+# the modem of somebody else's that each station drives (its OWN copy of it, joined to the other's by the loopback):
+#   default                                              Signum's own modem (no other program needed)
+#   1200-direwolf  9600-direwolf  agw-direwolf           Dire Wolf as a KISS TNC (1200 AFSK, 9600 G3RUH) / its AGW port
+#   xara-licensed  xara-unlicensed  xara-fm  wrol-xara   XARA HF with --registered / without / XARA FM / wrol-xara (--crypto aes|pqc)
+#   mercury  data2g-hf  data2g-fm  aether-hf  aether-fm  ionhf  vardefm  ardop  modem73
+#   (`unlicensed` is a second name of xara-unlicensed)
+#
+# Options: --bin PATH the signum binary; --calls A B the two calls (TESTA and TESTB); --sub N loopback subdevices N and N+1 for
+# the modems (default 1; not default); --crypto aes|pqc (wrol-xara only: the modem's own encryption. ENCRYPTION IS ILLEGAL ON THE
+# AMATEUR RADIO BANDS: this adds crypto=MODE,require_crypto and --modem-encryption-ack NOT-AMATEUR; use it only where the law and
+# your licence allow it); after -- the rest goes to both Signum stations (signum --help lists them).
+#
+# Station A: GUI http://127.0.0.1:8771/, terminal (telnet) 127.0.0.1:3001; station B: 8772 and 3002. Calls TESTA and TESTB. In A's
+# terminal: C TESTB, then type. Only one loopback at a time (the ports are the same; the modems' are 28000 and up, never 8300-8303,
+# which the default's VARA ports and a live Signum use): it refuses to start if one is busy. Both stations listen for sync calls.
+#
+# Files: each station's settings (signum.conf), keys, chat, address book and the modem's own folder (modem/, with its settings
+# and logs) are in ~/.local/state/signum/loopback (default) or loopback-MODEM/A and /B ($XDG_STATE_HOME/signum), the logs in
+# loopback-A.log and -B.log there (loopback-MODEM/log/). The sync folders are ~/signum-loopback/MODEM/A and /B (A/TESTB is what is
+# sent to B; to sync, put a file there and in A's GUI, Sync tab, call TESTB). Two stations must never share a key directory, and
+# the variants never share one with each other. Your own ~/.config/signum and ~/.asoundrc are not touched (a modem that needs ALSA
+# names reads a configuration of its own, through ALSA_CONFIG_PATH).
+#
+# Loading snd-aloop needs root once (sudo modprobe snd-aloop); the script asks sudo for it. The modem programs are not part of
+# Signum: each is found in PATH or by the environment variable named in the list, and when it is missing the command says what is
+# missing and where to get it, and starts nothing.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jeff Francis, N0GQ
+set -u
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+datadir=@DATADIR@   # filled in by make install
+DEFAULT_OK=yes      # make install: no in the signum-comms package (it has no HF modem of its own)
+self=signum-loopback
+
+# the external modems; make install: none in the signum-modem package (it has no network)
+MODES="1200-direwolf 9600-direwolf agw-direwolf xara-licensed xara-unlicensed xara-fm wrol-xara mercury data2g-hf data2g-fm aether-hf aether-fm ionhf vardefm ardop modem73"
+
+die() { echo "$self: $*" >&2; exit 1; }
+
+# ---- the mode table: what each modem is, how to find it, how Signum reaches it ----------------------------------------
+# sets M_ENV (environment variable that names the program), M_EXES (names looked for in PATH, then in the places a build
+# leaves them), M_URL, M_KIND (vara|ardop|kiss|agw), M_BOOK (address-book kind), M_TITLE, M_NOTE
+mode_table() {
+	M_ENV="" M_EXES="" M_URL="" M_KIND=vara M_BOOK=vara-hf M_TITLE="" M_NOTE=""
+	case $1 in
+	1200-direwolf)   M_TITLE="Dire Wolf 1200 baud AFSK, as a KISS TNC"; M_ENV=DIREWOLF; M_EXES=direwolf; M_KIND=kiss; M_BOOK=kiss
+		M_URL=https://github.com/wb2osz/direwolf ;;
+	9600-direwolf)   M_TITLE="Dire Wolf 9600 baud G3RUH, as a KISS TNC"; M_ENV=DIREWOLF; M_EXES=direwolf; M_KIND=kiss; M_BOOK=kiss
+		M_URL=https://github.com/wb2osz/direwolf ;;
+	agw-direwolf)    M_TITLE="Dire Wolf 1200 baud AFSK, AX.25 connected mode through its AGW port"; M_ENV=DIREWOLF; M_EXES=direwolf; M_KIND=agw; M_BOOK=ax25
+		M_URL=https://github.com/wb2osz/direwolf ;;
+	xara-licensed)   M_TITLE="XARA HF 2300 Hz, --registered (XARA's licensed speeds)"; M_ENV=XARA; M_EXES=xara; M_URL=https://github.com/x0rro/xara ;;
+	xara-unlicensed) M_TITLE="XARA HF 2300 Hz, not registered (XARA stays at 175 bps)"; M_ENV=XARA; M_EXES=xara; M_URL=https://github.com/x0rro/xara ;;
+	xara-fm)         M_TITLE="XARA FM, narrow, --registered"; M_ENV=XARA; M_EXES=xara; M_BOOK=vara-fm; M_URL=https://github.com/x0rro/xara ;;
+	wrol-xara)       M_TITLE="wrol-xara HF 2300 Hz (XARA with the modem's own encryption, off unless --crypto)"; M_ENV=WROL_XARA; M_EXES=wrol-xara
+		M_URL="wrol-xara, the encryption fork of XARA (docs/md/transports.md, 'wrol-xara: the modem's own encryption'); XARA itself is https://github.com/x0rro/xara" ;;
+	mercury)         M_TITLE="Mercury HF 2300 Hz (Rhizomatica HERMES)"; M_ENV=MERCURY; M_EXES=mercury; M_URL=https://github.com/Rhizomatica/mercury ;;
+	data2g-hf)       M_TITLE="Data2G HF"; M_ENV=DATA2G_HOST; M_EXES=data2g-host; M_URL=https://github.com/arodland/Data2G
+		M_NOTE="Data2G is joined by its own audio pipes (--audio-io pipe:), not snd-aloop: through a sound card it needs a noise source mixed in" ;;
+	data2g-fm)       M_TITLE="Data2G FM"; M_ENV=DATA2G_HOST_FM; M_EXES=data2g-host-fm; M_BOOK=vara-fm; M_URL=https://github.com/arodland/Data2G
+		M_NOTE="Data2G FM is the same code built with -DDATA2G_PROFILE=fm; it answers VERSION like the HF program, so Signum is told modem=fm" ;;
+	aether-hf)       M_TITLE="Aether HF 2300 Hz"; M_ENV=AETHERD; M_EXES=aetherd; M_URL=https://github.com/KK4ODA/aether-hf
+		M_NOTE="aetherd writes debug recordings (recordings/ in the modem's folder, 70 MB of WAV per 12 minutes): reset or stop-and-delete them" ;;
+	aether-fm)       M_TITLE="Aether FM"; M_ENV=AETHERD; M_EXES=aetherd; M_BOOK=vara-fm; M_URL=https://github.com/KK4ODA/aether-hf
+		M_NOTE="aetherd writes debug recordings (recordings/ in the modem's folder, 70 MB of WAV per 12 minutes)" ;;
+	ionhf)           M_TITLE="Ion HF 2300 Hz (VARA HF's protocol)"; M_ENV=IONHF; M_EXES=ionhf; M_URL=https://github.com/jesseforkum/ion-hf ;;
+	vardefm)         M_TITLE="VardeFM, narrow mode (VARA FM's protocol)"; M_ENV=VARDEFM; M_EXES=vardefm; M_BOOK=vara-fm; M_URL=https://github.com/notepid/vardeFM ;;
+	ardop)           M_TITLE="ardopcf (ARDOP)"; M_ENV=ARDOPCF; M_EXES=ardopcf; M_KIND=ardop; M_BOOK=ardop; M_URL=https://github.com/pflarue/ardop
+		M_NOTE="ardopcf listens on every address, not only 127.0.0.1 (it has no option for that): run it only on a trusted machine or behind a firewall" ;;
+	modem73)         M_TITLE="modem73 (OFDM, KISS over TCP)"; M_ENV=MODEM73; M_EXES=modem73; M_KIND=kiss; M_BOOK=kiss; M_URL=https://github.com/RFnexus/modem73 ;;
+	*) return 1 ;;
+	esac
+}
+
+# the program for the mode: $ENV, else PATH, else where a build tree of the modem would leave it next to this script
+find_modem() {
+	local v=${!M_ENV:-} e
+	if [ -n "$v" ]; then [ -x "$v" ] && { echo "$v"; return 0; }; return 1; fi
+	for e in $M_EXES; do command -v "$e" && return 0; done
+	return 1
+}
+need_modem() {
+	modem_exe=$(find_modem) && return 0
+	echo "$self: $M_TITLE needs $M_EXES, and it was not found" >&2
+	if [ -n "${!M_ENV:-}" ]; then echo "  \$$M_ENV is set to '${!M_ENV}', which is not an executable" >&2
+	else echo "  not in PATH; or set $M_ENV=/path/to/$M_EXES" >&2; fi
+	echo "  get it from: $M_URL" >&2
+	echo "  (the build and the command line used are in docs/md/transports.md)" >&2
+	exit 1
+}
+
+
+# every modem: its name, what it is, and whether it was found here
+list_modems() {
+	local m p s
+	if [ -x "$here/build/signum" ] || [ -x "$here/signum" ] || command -v signum > /dev/null 2>&1; then s="found: signum"; else s="NOT FOUND (build Signum: make)"; fi
+	[ "$DEFAULT_OK" = yes ] && printf '%-18s %-62s %s\n' default "Signum's own modem (PACTOR, GQTor): no other program" "$s"
+	for m in $MODES; do
+		mode_table "$m"
+		if p=$(find_modem); then s="found: $p"; else s="NOT FOUND (set $M_ENV, or get it from $M_URL)"; fi
+		printf '%-18s %-62s %s\n' "$m" "$M_TITLE" "$s"
+	done
+}
+usage() {
+	sed -n '2,/^# SPDX/p' "$0" | sed '$d'
+	echo
+	echo "Modems on this machine:"
+	list_modems | sed 's/^/  /'
+}
+
+# ---- the default: the two stations with Signum's own modem ----------------------------------------------------------
+loopback_default() {
+	bin=$here/build/signum
+	[ -x "$bin" ] || bin=$here/signum
+	[ -x "$bin" ] || bin=$(command -v signum || echo "$here/build/signum")
+	callA=TESTA callB=TESTB
+	cmd=start
+	extra=()
+	run=${XDG_RUNTIME_DIR:-/tmp}/signum-loopback-$(id -u)
+	logdir=${XDG_STATE_HOME:-$HOME/.local/state}/signum
+	statedir=$logdir/loopback   # per station: A/signum.conf, A/keys, B/...
+	# The stations' sync folders (what is shared with the other station) are in ~/signum-loopback/default/A and /B (3.0.0-pre5; before, in
+	# the state folder's A/sync and B/sync, which a first start moves here and leaves a link behind). Not inside ~/signum: a folder
+	# there would look like a peer folder of the real station.
+	syncroot=$HOME/signum-loopback/default
+	for s in A B; do
+		if [ -d "$statedir/$s/sync" ] && [ ! -L "$statedir/$s/sync" ] && [ ! -e "$syncroot/$s" ]; then
+			mkdir -p "$syncroot" && chmod 700 "$syncroot" && mv "$statedir/$s/sync" "$syncroot/$s" && ln -s "$syncroot/$s" "$statedir/$s/sync"
+		fi
+	done
+	case ${1:-} in start|stop|status|reset) cmd=$1; shift ;; esac
+	while [ $# -gt 0 ]; do
+		case $1 in
+			--bin) bin=$2; shift ;;
+			--calls) callA=$2; callB=$3; shift 2 ;;
+			--) shift; extra=("$@"); break ;;
+			-h|--help) usage; exit 0 ;;
+			*) echo "signum-loopback: unknown option $1 (--help)"; exit 2 ;;
+		esac
+		shift
+	done
+
+	alive() { [ -f "$run/$1.pid" ] && kill -0 "$(cat "$run/$1.pid")" 2> /dev/null; }
+
+	status() {
+		local s any=0
+		for s in A B; do
+			if alive $s; then
+				any=1
+				echo "station $s: running (pid $(cat "$run/$s.pid")), $(cat "$run/$s.info")"
+			else
+				echo "station $s: not running"
+			fi
+		done
+		grep -q '\[Loopback' /proc/asound/cards 2> /dev/null && echo "snd-aloop: loaded" || echo "snd-aloop: not loaded"
+		[ $any = 1 ]
+	}
+
+	stop() {
+		local s p
+		for s in A B; do
+			if alive $s; then
+				p=$(cat "$run/$s.pid")
+				kill "$p"
+				for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$p" 2> /dev/null || break; sleep 0.3; done
+				kill -0 "$p" 2> /dev/null && kill -9 "$p"
+				echo "station $s stopped"
+			fi
+			rm -f "$run/$s.pid" "$run/$s.info"
+		done
+		if [ -f "$run/loaded-aloop" ]; then
+			if sudo modprobe -r snd-aloop 2> /dev/null; then echo "snd-aloop unloaded"
+			else echo "snd-aloop left loaded (the sound server holds the card; harmless, gone at reboot)"; fi
+			rm -f "$run/loaded-aloop"
+		fi
+	}
+
+	start() {
+		[ -x "$bin" ] || { echo "signum-loopback: $bin not built (make)"; exit 1; }
+		if alive A || alive B; then echo "signum-loopback: already running (signum-loopback stop first)"; status; exit 1; fi
+		mkdir -p "$run" "$logdir"
+		if ! grep -q '^ *[0-9]* \[Loopback' /proc/asound/cards 2> /dev/null; then
+			echo "loading snd-aloop (sudo modprobe snd-aloop)"
+			sudo modprobe snd-aloop || { echo "signum-loopback: could not load snd-aloop"; exit 1; }
+			touch "$run/loaded-aloop"
+			for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '\[Loopback' /proc/asound/cards && break; sleep 0.3; done
+		fi
+		local s call dev ws tn vp pty port busy sd
+		for port in 8771 8772 3001 3002 8300 8301 8302 8303; do
+			busy=$( (ss -ltn 2> /dev/null || true) | awk -v p=":$port" '$4 ~ p"$"' )
+			[ -z "$busy" ] || { echo "signum-loopback: port $port is in use"; exit 1; }
+		done
+		# --key-dir exists only in a build with encryption (./configure --enable-encryption)
+		local keys=() chat=() syncd=() stated=()
+		for s in A B; do
+			keys=() chat=() syncd=() stated=()
+			"$bin" --help 2>&1 | grep -q -- '--key-dir' && keys=(--key-dir "$statedir/$s/keys")
+			"$bin" --help 2>&1 | grep -q -- '--chat-dir' && chat=(--chat-dir "$statedir/$s/chat")
+			"$bin" --help 2>&1 | grep -q -- '--sync-dir' && syncd=(--sync-dir "$syncroot/$s")
+			# each station its own state folder (schedules, chart, positions, node key, station log): two Signums, one account
+			"$bin" --help 2>&1 | grep -q -- '--state-dir' && stated=(--state-dir "$statedir/$s/state")
+			if [ $s = A ]; then call=$callA dev=0 ws=8771 tn=3001 vp=8300; else call=$callB dev=1 ws=8772 tn=3002 vp=8302; fi
+			pty=/tmp/ttysignum$s
+			sd=$statedir/$s
+			mkdir -p "$sd/keys" "$syncroot/$s" && chmod 700 "$sd" "$sd/keys" "$syncroot" "$syncroot/$s"
+			nohup setsid "$bin" --config "$sd/signum.conf" "${keys[@]}" "${chat[@]}" "${syncd[@]}" "${stated[@]}" \
+				--call "$call" --alsa "plughw:CARD=Loopback,DEV=$dev,SUBDEV=0" --ptt none --no-autocal \
+				--ws "127.0.0.1:$ws" --telnet "$tn" --vara "$vp" --pty "$pty" "${extra[@]}" \
+				> "$logdir/loopback-$s.log" 2>&1 < /dev/null &
+			echo $! > "$run/$s.pid"
+			echo "$call, GUI http://127.0.0.1:$ws/, telnet 127.0.0.1:$tn, VARA 127.0.0.1:$vp/$((vp + 1)), pty $pty, log $logdir/loopback-$s.log, files $sd" > "$run/$s.info"
+		done
+		sleep 2
+		for s in A B; do
+			alive $s || { echo "signum-loopback: station $s did not start:"; tail -n 5 "$logdir/loopback-$s.log"; stop; exit 1; }
+		done
+		status
+		# Real-time priority: not needed on the loopback (no radio's turnaround to meet; a stall of the
+		# audio loop keeps the link's timing), but say when the stations run without it.
+		for s in A B; do
+			if grep -q 'no real-time priority' "$logdir/loopback-$s.log" 2> /dev/null; then
+				echo "station $s: no real-time priority (fine on the loopback; for a radio give the binary cap_sys_nice,cap_ipc_lock (make does) on a filesystem mounted without nosuid, or an rtprio limit)"
+			fi
+		done
+		echo "In A's terminal: C $callB, then type. Stop with: signum-loopback stop"
+	}
+
+	reset() {
+		if alive A || alive B; then echo "signum-loopback: stop the stations first (signum-loopback stop)"; exit 1; fi
+		rm -rf "$statedir/A" "$statedir/B" "$syncroot"
+		echo "deleted both stations' settings, keys and sync folders ($statedir, $syncroot)"
+	}
+
+	case $cmd in
+		start) start ;;
+		reset) reset ;;
+		stop) stop ;;
+		status) status ;;
+	esac
+}
+
+# ---- which modem, which command ----------------------------------------------------------------------------------------
+mode=default
+case ${1:-} in
+	--list|list) list_modems; exit 0 ;;
+	-h|--help) usage; exit 0 ;;
+	start|stop|status|reset|"") ;;
+	-*) ;;
+	*) mode=$1; shift ;;
+esac
+[ "$mode" = unlicensed ] && mode=xara-unlicensed
+if [ "$mode" = default ]; then
+	[ "$DEFAULT_OK" = yes ] || die "this package has no HF modem of its own: name an external modem (signum-loopback --list)"
+	loopback_default "$@"; exit $?
+fi
+case " $MODES " in *" $mode "*) ;; *) die "unknown modem or command '$mode' (signum-loopback --list)" ;; esac
+mode_table "$mode"
+name="signum-loopback $mode"
+
+bin=$here/build/signum
+[ -x "$bin" ] || bin=$here/signum
+[ -x "$bin" ] || bin=$(command -v signum || echo "$here/build/signum")
+callA=TESTA callB=TESTB
+cmd=start
+extra=()
+sub=1
+crypto=
+case ${1:-} in start|stop|status|reset) cmd=$1; shift ;; esac
+while [ $# -gt 0 ]; do
+	case $1 in
+		--bin) bin=$2; shift ;;
+		--calls) callA=$2; callB=$3; shift 2 ;;
+		--sub) sub=$2; shift ;;
+		--crypto) crypto=$2; shift ;;
+		--) shift; extra=("$@"); break ;;
+		-h|--help) usage; echo; echo "This modem: $M_TITLE"; echo "  program: \$$M_ENV or $M_EXES in PATH; from $M_URL"; [ -n "$M_NOTE" ] && echo "  note: $M_NOTE"; exit 0 ;;
+		*) die "unknown option $1 (--help)" ;;
+	esac
+	shift
+done
+if [ -n "$crypto" ]; then
+	[ "$mode" = wrol-xara ] || die "--crypto is wrol-xara's (signum-loopback wrol-xara)"
+	case $crypto in aes|pqc) ;; *) die "--crypto aes or pqc" ;; esac
+fi
+case $sub in [0-6]) ;; *) die "--sub N: 0 to 6 (the modems use subdevices N and N+1; 7 is the Signum stations' own)" ;; esac
+
+run=${XDG_RUNTIME_DIR:-/tmp}/signum-loopback-modem-$(id -u)/$mode
+logroot=${XDG_STATE_HOME:-$HOME/.local/state}/signum
+statedir=$logroot/loopback-$mode   # per station: A/signum.conf, A/keys, ..., modem/A; log/ the logs
+# The stations' sync folders (what is shared with the other station) are in ~/signum-loopback/$mode/A and /B (3.0.0-pre5; before, in
+# the state folder's A/sync and B/sync, which a first start moves here and leaves a link behind). Not inside ~/signum: a folder
+# there would look like a peer folder of the real station.
+syncroot=$HOME/signum-loopback/$mode
+for s in A B; do
+	if [ -d "$statedir/$s/sync" ] && [ ! -L "$statedir/$s/sync" ] && [ ! -e "$syncroot/$s" ]; then
+		mkdir -p "$syncroot" && chmod 700 "$syncroot" && mv "$statedir/$s/sync" "$syncroot/$s" && ln -s "$syncroot/$s" "$statedir/$s/sync"
+	fi
+done
+logd=$statedir/log
+asoundrc=$statedir/asound.conf
+
+# ---- per-station values ------------------------------------------------------------------------------------------------
+# A: GUI 8771, telnet 3001, modem 28300; B: 8772, 3002, 28310. The loopback card's duplex pairing: A plays on dev 0 sub N
+# and listens on dev 0 sub N+1; B plays on dev 1 sub N+1 and listens on dev 1 sub N (what one plays the other hears).
+st() {
+	S=$1
+	if [ "$S" = A ]; then
+		call=$callA other=$callB ws=8771 tn=3001 cport=28300 kport=28100 agwp=28000 xport=28515 dev=0
+		pl=$sub cp=$((sub + 1))
+	else
+		call=$callB other=$callA ws=8772 tn=3002 cport=28310 kport=28101 agwp=28001 xport=28525 dev=1
+		pl=$((sub + 1)) cp=$sub
+	fi
+	sd=$statedir/$S
+	md=$statedir/modem/$S
+	play="plughw:Loopback,$dev,$pl"      # what the modem plays into / listens on, as ALSA names
+	cap="plughw:Loopback,$dev,$cp"
+	nplay=sg${S}_out ncap=sg${S}_in          # the same two, as named PCMs (asoundrc below), for the modems that want a name
+	spipe_in=$run/$([ "$S" = A ] && echo b2a || echo a2b) spipe_out=$run/$([ "$S" = A ] && echo a2b || echo b2a)
+}
+
+alive() { [ -f "$run/$1.pid" ] && kill -0 "$(cat "$run/$1.pid")" 2> /dev/null; }
+listening() { (ss -ltn 2> /dev/null || true) | awk -v p=":$1" '$4 ~ p"$"' | grep -q .; }
+
+write_asoundrc() {
+	mkdir -p "$statedir"
+	cat > "$asoundrc" << EOF
+# written by $name: the ALSA names of the two loopback pairs, for modems that take a device NAME (Aether, Ion HF, VardeFM).
+# Read through ALSA_CONFIG_PATH by those modems only; your own ~/.asoundrc is not touched.
+</usr/share/alsa/alsa.conf>
+pcm.sgA_out { type plug; slave.pcm "hw:Loopback,0,$sub"; hint { show on; description "Signum loopback A out" } }
+pcm.sgA_in  { type plug; slave.pcm "hw:Loopback,0,$((sub + 1))"; hint { show on; description "Signum loopback A in" } }
+pcm.sgB_out { type plug; slave.pcm "hw:Loopback,1,$((sub + 1))"; hint { show on; description "Signum loopback B out" } }
+pcm.sgB_in  { type plug; slave.pcm "hw:Loopback,1,$sub"; hint { show on; description "Signum loopback B in" } }
+EOF
+}
+
+# ---- the modems --------------------------------------------------------------------------------------------------------
+# spawn NAME CWD ENV... -- COMMAND...: a child of this run in its own session, its output in the log folder, its PID in $run
+spawn() {
+	local n=$1 wd=$2; shift 2
+	local envs=()
+	while [ "$1" != -- ]; do envs+=("$1"); shift; done
+	shift
+	mkdir -p "$wd"
+	# (cd first, in its own statement: "cd && cmd &" would background the whole list and $! would be a subshell, not the modem)
+	( cd "$wd" || exit 1; nohup setsid env "${envs[@]}" "$@" > "$logd/$n.log" 2>&1 < /dev/null & echo $! > "$run/$n.pid" )
+}
+
+# start_modem S: the modem for station S
+start_modem() {
+	st "$1"
+	mkdir -p "$md"
+	local home=$md/home e=("HOME=$md/home" "XDG_CONFIG_HOME=$md/home/.config" "XDG_STATE_HOME=$md/home/.local/state" "XDG_DATA_HOME=$md/home/.local/share")
+	mkdir -p "$md/home"
+	local n=m$S
+	case $mode in
+	1200-direwolf|9600-direwolf|agw-direwolf)
+		local rate=1200
+		[ "$mode" = 9600-direwolf ] && rate=9600
+		# the configuration by a short relative name (Dire Wolf cuts a long -c path); no PTT line: nothing is keyed; no
+		# DIGIPEAT, beacons or IGate; no DNS-SD announcement; Dire Wolf keeps only 29 characters of a device name
+		cat > "$md/dw.conf" << EOF
+# written by $name: a loopback station, no radio
+ADEVICE $cap $play
+ARATE 48000
+ACHANNELS 1
+CHANNEL 0
+MYCALL $call
+MODEM $rate
+AGWPORT $agwp
+KISSPORT 0
+KISSPORT $kport
+DNSSD 0
+EOF
+		spawn $n "$md" "${e[@]}" -- "$modem_exe" -c dw.conf -t 0 -a 0 ;;
+	xara-licensed|xara-unlicensed|xara-fm|wrol-xara)
+		# --radio --ptt vox: XARA plays into no sound device but its null one without them (nothing is keyed). HF: the long
+		# frames need --audio-latency-ms 400; FM: NOT (it lost the link in 20 s with it)
+		local band=(--hf 2300 --audio-latency-ms 400) reg=(--registered) extra_m=()
+		[ "$mode" = xara-fm ] && band=(--fm narrow)
+		[ "$mode" = xara-unlicensed ] && reg=()
+		if [ "$mode" = wrol-xara ]; then
+			extra_m=(--key-dir "$md/keys")
+			if ! ls "$md/keys"/* > /dev/null 2>&1; then
+				mkdir -p "$md/keys"
+				"$modem_exe" keys --key-dir "$md/keys" keygen --call "$call" > "$logd/keygen-$S.log" 2>&1 || die "wrol-xara keygen failed ($logd/keygen-$S.log)"
+			fi
+		fi
+		spawn $n "$md" "${e[@]}" -- "$modem_exe" --call "$call" --audio alsa --capture "$cap" --playback "$play" "${band[@]}" --radio --ptt vox \
+			"${reg[@]}" --addr 127.0.0.1 --port "$cport" --kiss-port off "${extra_m[@]}" ;;
+	mercury)
+		# -b (the broadcast port) must differ between two instances on one machine; -C /dev/null: no configuration file
+		spawn $n "$md" "${e[@]}" -- "$modem_exe" -x alsa -i "$cap" -o "$play" -p "$cport" -b "$kport" -P none -C /dev/null ;;
+	data2g-hf|data2g-fm)
+		# Data2G's own raw audio pipes (float32, mono, paced at real time, silence while not keyed): through a sound card
+		# it measures a noise floor and never connected on digital silence. Its settings file is an empty one of ours.
+		: > "$md/data2g.conf"
+		spawn $n "$md" "${e[@]}" -- "$modem_exe" --config "$md/data2g.conf" --mycall "$call" --command-port "$cport" --kiss-port "$kport" \
+			--listen 127.0.0.1 --audio-io "pipe:$spipe_in,$spipe_out" --ptt-method vox --no-rig --no-record --no-tci ;;
+	aether-hf|aether-fm)
+		# a station.toml per station; aetherd keeps its recordings/ and debug files in its working directory. Not niced
+		# (its capture thread then misses audio and the rate falls)
+		local air=hf
+		[ "$mode" = aether-fm ] && air=fm
+		cat > "$md/station.toml" << EOF
+schema_version = 23
+callsign = "$call"
+[audio]
+input = "$ncap"
+output = "$nplay"
+sample_rate = 48000
+tx_level = 0.25
+[ptt]
+kind = "host"
+[radio]
+air = "$air"
+bandwidth = 2300
+wait_for_clear = false
+call_tries = 6
+[control]
+enabled = true
+bind = "127.0.0.1:$xport"
+[host]
+enabled = true
+bind = "127.0.0.1:$cport"
+[kiss]
+enabled = false
+EOF
+		spawn $n "$md" "${e[@]}" "ALSA_CONFIG_PATH=$asoundrc" -- "$modem_exe" --config "$md/station.toml" ;;
+	ionhf)
+		# ionhf.toml in its config folder; the input and the output MUST be two different device names
+		mkdir -p "$md/home/.config/ionhf"
+		cat > "$md/home/.config/ionhf/ionhf.toml" << EOF
+call = "$call"
+answer = true
+record = false
+cw_id = false
+waterfall = false
+host_enabled = true
+host_port = $cport
+[radio]
+backend = "none"
+ptt = "vox"
+audio_in = "$ncap"
+audio_out = "$nplay"
+tx_level = 0.5
+EOF
+		spawn $n "$md" "${e[@]}" "ALSA_CONFIG_PATH=$asoundrc" -- "$modem_exe" --headless TCPIP 127.0.0.1 "$cport" ;;
+	vardefm)
+		spawn $n "$md" "${e[@]}" "ALSA_CONFIG_PATH=$asoundrc" -- "$modem_exe" modem --audio-in "$ncap" --audio-out "$nplay" --ptt none --port "$cport" ;;
+	ardop)
+		spawn $n "$md" "${e[@]}" -- "$modem_exe" "$cport" "$cap" "$play" --logdir "$md" ;;
+	modem73)
+		# OFDM, QPSK 1/2, frames picked by size (512-byte frames: mtu=510 in Signum); its own HOME: it writes ~/.config/modem73
+		spawn $n "$md" "${e[@]}" -- "$modem_exe" --headless --audio-backend alsa --input-device "$cap" --output-device "$play" -c "$call" \
+			--bind 127.0.0.1 -p "$kport" --control-bind 127.0.0.1 --control-port "$xport" --frame-auto ;;
+	esac
+}
+
+# the port that says the modem is up
+modem_port() {
+	case $mode in
+		*-direwolf) [ "$mode" = agw-direwolf ] && echo "$agwp" || echo "$kport" ;;
+		modem73) echo "$kport" ;;
+		*) echo "$cport" ;;
+	esac
+}
+
+# the Signum transport option for station S, and the address-book kind
+signum_transport() {
+	case $mode in
+	1200-direwolf|9600-direwolf) echo "--kiss-modem 127.0.0.1:$kport" ;;
+	agw-direwolf) echo "--agw 127.0.0.1:$agwp,call=$call-1,modem=1200" ;;
+	modem73) echo "--kiss-modem 127.0.0.1:$kport,mtu=510" ;;
+	ardop) echo "--ardop-modem 127.0.0.1:$cport,bw=2000" ;;
+	xara-fm|aether-fm) echo "--vara-modem 127.0.0.1:$cport" ;;
+	vardefm|data2g-fm) echo "--vara-modem 127.0.0.1:$cport,modem=fm" ;;
+	wrol-xara)
+		if [ -n "$crypto" ]; then echo "--vara-modem 127.0.0.1:$cport,bw=2300,crypto=$crypto,require_crypto --modem-encryption-ack NOT-AMATEUR"
+		else echo "--vara-modem 127.0.0.1:$cport,bw=2300"; fi ;;
+	*) echo "--vara-modem 127.0.0.1:$cport,bw=2300" ;;
+	esac
+}
+
+# ---- verbs -------------------------------------------------------------------------------------------------------------
+status() {
+	local s any=0
+	for s in A B; do
+		st $s
+		if alive $s; then
+			any=1
+			echo "station $s: running (pid $(cat "$run/$s.pid")), $(cat "$run/$s.info")"
+		else
+			echo "station $s: not running"
+		fi
+		if alive m$s; then any=1; echo "  modem $s: running (pid $(cat "$run/m$s.pid")), $M_TITLE, port $(modem_port), log $logd/m$s.log"
+		else echo "  modem $s: not running"; fi
+	done
+	grep -q '\[Loopback' /proc/asound/cards 2> /dev/null && echo "snd-aloop: loaded" || echo "snd-aloop: not loaded"
+	[ $any = 1 ]
+}
+
+killpid() {   # by the PID in the file only
+	local n=$1 p
+	if alive "$n"; then
+		p=$(cat "$run/$n.pid")
+		kill "$p" 2> /dev/null
+		for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$p" 2> /dev/null || break; sleep 0.3; done
+		kill -0 "$p" 2> /dev/null && kill -9 "$p" 2> /dev/null
+		echo "$n stopped"
+	fi
+	rm -f "$run/$n.pid" "$run/$n.info"
+}
+
+stop() {
+	local s
+	for s in A B; do killpid $s; done
+	for s in A B; do killpid m$s; done
+	rm -f "$run/a2b" "$run/b2a"
+	if [ -f "$run/loaded-aloop" ]; then
+		if sudo modprobe -r snd-aloop 2> /dev/null; then echo "snd-aloop unloaded"
+		else echo "snd-aloop left loaded (the sound server holds the card; harmless, gone at reboot)"; fi
+		rm -f "$run/loaded-aloop"
+	fi
+}
+
+start() {
+	[ -x "$bin" ] || die "$bin not built (make)"
+	need_modem
+	if alive A || alive B || alive mA || alive mB; then echo "$self: already running ($self stop first)"; status; exit 1; fi
+	mkdir -p "$run" "$logd"
+	local port busy
+	for port in 8771 8772 3001 3002 28300 28301 28310 28311 28100 28101 28000 28001 28515 28525; do
+		listening "$port" && die "port $port is in use (another loopback running? stop it first)"
+	done
+	local help; help=$("$bin" --help 2>&1)
+	hasopt() { printf '%s\n' "$help" | grep -q -- "$1"; }
+	hasopt '--vara-modem' || die "$bin has no --vara-modem: the external-modem variants need a build with the comms layer (profile all or comms)"
+	if ! grep -q '^ *[0-9]* \[Loopback' /proc/asound/cards 2> /dev/null; then
+		echo "loading snd-aloop (sudo modprobe snd-aloop)"
+		sudo modprobe snd-aloop || die "could not load snd-aloop"
+		touch "$run/loaded-aloop"
+		for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '\[Loopback' /proc/asound/cards && break; sleep 0.3; done
+	fi
+	write_asoundrc
+	[ -n "$M_NOTE" ] && echo "note: $M_NOTE"
+	if [ -n "$crypto" ]; then
+		echo "NOTE: the modem's encryption ($crypto) is ILLEGAL ON THE AMATEUR RADIO BANDS (47 CFR 97.113(a)(4) in the USA, the same in most countries)."
+		echo "      --modem-encryption-ack NOT-AMATEUR is given for you: use this only where the law and your licence allow it. Nothing here is on the air."
+	fi
+	case $mode in data2g-*) rm -f "$run/a2b" "$run/b2a"; mkfifo "$run/a2b" "$run/b2a" ;; esac
+	# the modems, one at a time (two programs opening the two ends of one loopback cable at once can make ALSA refuse one),
+	# except the pipes, where each open waits for the other end
+	local s
+	for s in A B; do
+		st $s
+		start_modem $s
+		case $mode in data2g-*) ;; *) sleep 1 ;; esac
+	done
+	local t=0 ready
+	for s in A B; do
+		st $s
+		for t in $(seq 1 100); do
+			listening "$(modem_port)" && break
+			alive m$s || break
+			sleep 0.4
+		done
+		listening "$(modem_port)" && alive m$s || { echo "$self: the modem for station $s did not come up:"; tail -n 8 "$logd/m$s.log"; stop; exit 1; }
+	done
+	# the Signum stations
+	local keys chat syncd stated vp tport trans
+	for s in A B; do
+		st $s
+		keys=() chat=() syncd=() stated=() vp=()
+		hasopt '--key-dir' && keys=(--key-dir "$sd/keys")
+		hasopt '--chat-dir' && chat=(--chat-dir "$sd/chat")
+		hasopt '--sync-dir' && syncd=(--sync-dir "$syncroot/$s")
+		hasopt '--state-dir' && stated=(--state-dir "$sd/state")
+		mkdir -p "$sd/keys" "$syncroot/$s" && chmod 700 "$sd" "$sd/keys" "$syncroot" "$syncroot/$s"
+		# this station reaches the other one through this modem
+		printf '# written by %s\n%s %s%s\n' "$name" "$other" "$M_BOOK" "$([ "$M_KIND" = agw ] && echo " $other-1")" > "$sd/address-book"
+		trans=$(signum_transport)
+		local own=() own2=()
+		hasopt '--alsa' && own=(--alsa "plughw:CARD=Loopback,DEV=$dev,SUBDEV=7" --ptt none --no-autocal)
+		hasopt '--telnet' && own2+=(--telnet "$tn")
+		hasopt '--vara PORT' && own2+=(--vara 0)
+		hasopt '--ardop PORT' && own2+=(--ardop 0)
+		hasopt '--pty' && own2+=(--pty none)
+		# every chat and sync this station calls goes over this modem, never Signum's own (also in signum-all), and
+		# the GUI's front panel shows this modem while no link is up
+		hasopt '--use-modem' && own2+=(--use-modem "$M_KIND")
+		# shellcheck disable=SC2086
+		nohup setsid "$bin" --config "$sd/signum.conf" "${keys[@]}" "${chat[@]}" "${syncd[@]}" "${stated[@]}" \
+			--call "$call" "${own[@]}" --ws "127.0.0.1:$ws" "${own2[@]}" --address-book "$sd/address-book" --sync-listen on \
+			$trans "${extra[@]}" > "$logd/$s.log" 2>&1 < /dev/null &
+		echo $! > "$run/$s.pid"
+		echo "$call, GUI http://127.0.0.1:$ws/, terminal telnet 127.0.0.1:$tn, modem $M_TITLE on 127.0.0.1:$(modem_port), sync folder $syncroot/$s/$other, log $logd/$s.log" > "$run/$s.info"
+	done
+	sleep 2
+	for s in A B; do
+		alive $s || { echo "$self: station $s did not start:"; tail -n 5 "$logd/$s.log"; stop; exit 1; }
+	done
+	status
+	echo "To sync A to B: put files in $syncroot/A/$callB/, then in A's GUI (http://127.0.0.1:8771/, Sync tab) call $callB. Stop with: $self stop"
+}
+
+reset() {
+	if alive A || alive B || alive mA || alive mB; then die "stop the stations first ($self stop)"; fi
+	rm -rf "$statedir" "$syncroot"
+	echo "deleted both stations' settings, keys, sync folders, the modems' folders and the logs ($statedir)"
+}
+
+case $cmd in
+	start) start ;;
+	reset) reset ;;
+	stop) stop ;;
+	status) status ;;
+esac

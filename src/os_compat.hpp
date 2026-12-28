@@ -152,6 +152,7 @@ ssize_t read(int fd, void *b, size_t n);
 ssize_t write(int fd, const void *b, size_t n);
 int rename(const char *from, const char *to);       // over an existing file, as POSIX does (Windows' own rename refuses)
 inline int fchmod(int, int) { return 0; }             // (a Windows file's access is its folder's)
+inline int symlink(const char *, const char *) { return -1; }   // (no links here: a moved folder leaves none behind)
 int getaddrinfo(const char *host, const char *port, const addrinfo *hints, addrinfo **res);
 inline void freeaddrinfo(addrinfo *r) { ::freeaddrinfo(r); }
 #else
@@ -171,6 +172,7 @@ using ::fchmod;
 using ::read;
 using ::recv;
 using ::rename;
+using ::symlink;
 using ::send;
 using ::sendto;
 using ::setsockopt;

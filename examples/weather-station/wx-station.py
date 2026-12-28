@@ -25,8 +25,8 @@ Usage:
 
 DIR is where the files go. To have them reach station PEER, put them in a folder this station shares with it:
   SYNC_ROOT/PEER/shared/weather/NAME
-for example ~/.local/state/signum/sync/N0HQ/shared/weather/nyc (SYNC_ROOT is --sync-dir, by default
-~/.local/state/signum/sync). The defaults report New York City's Central Park (KNYC, then LaGuardia KLGA).
+for example ~/signum/N0HQ/shared/weather/nyc (SYNC_ROOT is --sync-dir, by default
+~/signum). The defaults report New York City's Central Park (KNYC, then LaGuardia KLGA).
 Standard library only (Python 3.7 or later).
 """
 import argparse
@@ -135,7 +135,7 @@ def write(dirpath, name, t, rec):
 def main():
     ap = argparse.ArgumentParser(
         description="A stand-in weather station: one small JSON file per sample into a Signum sync folder.",
-        epilog="Suggested DIR: SYNC_ROOT/PEER/shared/weather/NAME, e.g. ~/.local/state/signum/sync/N0HQ/shared/weather/nyc "
+        epilog="Suggested DIR: SYNC_ROOT/PEER/shared/weather/NAME, e.g. ~/signum/N0HQ/shared/weather/nyc "
                "(SYNC_ROOT is Signum's --sync-dir; PEER the station the readings go to).")
     ap.add_argument("--dir", required=True, help="where the files go (see below)")
     ap.add_argument("--interval", type=float, default=300, help="seconds between samples (default 300; at least 10)")

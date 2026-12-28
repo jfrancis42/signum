@@ -13,20 +13,20 @@ connect to. Section 1 tries Signum's own modem, section 1b the same with another
 modem; nothing else changes between them
 ([Transports](transports.md)).
 
-## 1. Try it without a radio: `signum-loopback-default`
+## 1. Try it without a radio: `signum-loopback`
 
-`signum-loopback-default` starts two Signum stations on this computer, joined by
+`signum-loopback` starts two Signum stations on this computer, joined by
 the ALSA loopback driver (`snd-aloop`) as if by two radios: what one plays,
 the other hears. Nothing is keyed (`--ptt none`).
 
 ```
-./signum-loopback-default            # start stations TESTA and TESTB
-./signum-loopback-default status     # what runs, with the addresses
-./signum-loopback-default stop       # stop both
-./signum-loopback-default reset      # delete both stations' settings and keys
+./signum-loopback            # start stations TESTA and TESTB
+./signum-loopback status     # what runs, with the addresses
+./signum-loopback stop       # stop both
+./signum-loopback reset      # delete both stations' settings and keys
 ```
 
-(Installed, the commands are `signum-loopback-default`, without `./`.) `signum-loopback`, the name before 3.0.0-pre5, still works: it is a link to `signum-loopback-default`.
+(Installed, the command is `signum-loopback`, without `./`; `signum-loopback --help` lists every command, option and modem.)
 
 The first start loads `snd-aloop` with `sudo modprobe snd-aloop` and asks
 for your password. `stop` tries to unload it again if the script loaded it.
@@ -57,56 +57,56 @@ Options:
 
 - `--calls A B` uses other call signs.
 - Options after `--` go to both stations, e.g.
-  `./signum-loopback-default -- --mylevel 2` for a P2 link.
+  `./signum-loopback -- --mylevel 2` for a P2 link.
 - `--bin PATH` runs another `signum` binary.
 
 Real-time priority is not needed on the loopback; the script says when the
 stations run without it. The stations run with self-calibration off
 (`--no-autocal`), because there is no radio to measure.
 
-## 1b. The same with another modem: `signum-loopback-MODE`
+## 1b. The same with another modem: `signum-loopback MODEM`
 
 Signum's comms layer (file sync, chat, the keyboard link, messages, mail, encryption) runs over other people's modems ([Transports](transports.md)).
-Each supported modem has a command that does what `signum-loopback-default` does, but with two copies of THAT modem
-between the stations: two modem processes joined by the ALSA loopback, two Signum stations driving them. Nothing is keyed.
-You need the modem installed (found in `PATH`, or named by the environment variable `signum-loopback-modem --list` shows);
-a command whose modem is missing says what and where to get it, and starts nothing. They need a Signum with the comms
+`signum-loopback` does the same with any supported modem, named as its first word: `signum-loopback MODEM [start|stop|status|reset]`
+(none is Signum's own modem, above), with two copies of THAT modem between the stations: two modem processes joined by the ALSA loopback, two Signum stations driving them. Nothing is keyed.
+You need the modem installed (found in `PATH`, or named by the environment variable `signum-loopback --list` shows);
+a modem that is missing is said, with where to get it, and nothing starts. They need a Signum with the comms
 layer (`signum-all` or `signum-comms`), and `snd-aloop` as above. Only one loopback runs at a time.
 
 ```
-signum-loopback-xara-licensed              # start; the station URLs are printed
-signum-loopback-xara-licensed status
-signum-loopback-xara-licensed stop         # both stations AND both modems, by PID
-signum-loopback-modem --list               # which modems this computer has
+signum-loopback xara-licensed              # start; the station URLs are printed
+signum-loopback xara-licensed status
+signum-loopback xara-licensed stop         # both stations AND both modems, by PID
+signum-loopback --list                     # every modem, what it is, and whether this computer has it (--help has it too)
 ```
 
 Station A is on http://127.0.0.1:8771/ and station B on http://127.0.0.1:8772/, as before. To sync: put a file in
-`~/.local/state/signum/loopback-MODE/A/sync/TESTB/`, open A's GUI, **Sync** tab, call `TESTB` (each station's address
+`~/signum-loopback/MODE/A/TESTB/`, open A's GUI, **Sync** tab, call `TESTB` (each station's address
 book already says which transport reaches the other). To chat: A's **Chat** tab, Call & chat `TESTB`; the status line
 says "via" the modem. Both stations listen for sync and chat calls, and both are started with `--use-modem` for their
 modem ([Forcing a modem](transports.md#forcing-a-modem---use-modem)), so neither ever calls on Signum's own modem, even
 in `signum-all`; the front panel shows that modem. The modems use ports from 28000 on, never 8300-8303.
 
-| Command | Modem | Tested on the loopback (2026-12-27): one sync A to B of about 3 kB, trees identical |
+| `signum-loopback` MODEM | Modem | Tested on the loopback (2026-12-27): one sync A to B of about 3 kB, trees identical |
 |---|---|---|
-| `signum-loopback-1200-direwolf` | Dire Wolf 1.7 as a KISS TNC, 1200 baud AFSK | passed, 60 s |
-| `signum-loopback-9600-direwolf` | Dire Wolf 1.7 as a KISS TNC, 9600 baud G3RUH | passed, 27 s |
-| `signum-loopback-agw-direwolf` | Dire Wolf 1.7, AX.25 connected mode through its AGW port (1200) | passed, 46 s |
-| `signum-loopback-xara-licensed` | XARA 0.1.2 HF 2300 Hz, `--registered` | passed, 77 s |
-| `signum-loopback-xara-unlicensed` (also `signum-loopback-unlicensed)` | XARA 0.1.2 HF 2300 Hz, not registered (175 bps) | passed, 182 s (1 kB) |
-| `signum-loopback-xara-fm` | XARA 0.1.2 FM narrow, `--registered` | passed, 47 s |
-| `signum-loopback-wrol-xara` | wrol-xara 0.1.2 HF; `--crypto aes|pqc` for the modem's own encryption | passed, 77 s; with `--crypto aes` 91 s (pqc not run) |
-| `signum-loopback-mercury` | Mercury (Rhizomatica) 1.9.29 + 99 commits, `138b2e06`, HF 2300 | passed, 50 s |
-| `signum-loopback-data2g-hf` | Data2G 1.0.0 HF (joined by its own audio pipes) | passed, 23 s |
-| `signum-loopback-data2g-fm` | Data2G 1.0.0 FM (joined by its own audio pipes) | passed, 18 s |
-| `signum-loopback-aether-hf` | Aether HF 0.3.0-beta.30 | passed, 126 s |
-| `signum-loopback-aether-fm` | Aether FM 0.3.0-beta.30 | passed, 88 s |
-| `signum-loopback-ionhf` | Ion HF 0.1.0-beta.1 | passed, 55 s |
-| `signum-loopback-vardefm` | VardeFM 0.3.3, narrow | passed, 16 s |
-| `signum-loopback-ardop` | ardopcf 1.0.4.1.3, 2000 Hz | passed, 102 s |
-| `signum-loopback-modem73` | modem73 (build of 2026-12-27), OFDM QPSK 1/2, KISS over TCP | passed, 96 s |
+| `1200-direwolf` | Dire Wolf 1.7 as a KISS TNC, 1200 baud AFSK | passed, 60 s |
+| `9600-direwolf` | Dire Wolf 1.7 as a KISS TNC, 9600 baud G3RUH | passed, 27 s |
+| `agw-direwolf` | Dire Wolf 1.7, AX.25 connected mode through its AGW port (1200) | passed, 46 s |
+| `xara-licensed` | XARA 0.1.2 HF 2300 Hz, `--registered` | passed, 77 s |
+| `xara-unlicensed` (also `unlicensed`) | XARA 0.1.2 HF 2300 Hz, not registered (175 bps) | passed, 182 s (1 kB) |
+| `xara-fm` | XARA 0.1.2 FM narrow, `--registered` | passed, 47 s |
+| `wrol-xara` | wrol-xara 0.1.2 HF; `--crypto aes|pqc` for the modem's own encryption | passed, 77 s; with `--crypto aes` 91 s (pqc not run) |
+| `mercury` | Mercury (Rhizomatica) 1.9.29 + 99 commits, `138b2e06`, HF 2300 | passed, 50 s |
+| `data2g-hf` | Data2G 1.0.0 HF (joined by its own audio pipes) | passed, 23 s |
+| `data2g-fm` | Data2G 1.0.0 FM (joined by its own audio pipes) | passed, 18 s |
+| `aether-hf` | Aether HF 0.3.0-beta.30 | passed, 126 s |
+| `aether-fm` | Aether FM 0.3.0-beta.30 | passed, 88 s |
+| `ionhf` | Ion HF 0.1.0-beta.1 | passed, 55 s |
+| `vardefm` | VardeFM 0.3.3, narrow | passed, 16 s |
+| `ardop` | ardopcf 1.0.4.1.3, 2000 Hz | passed, 102 s |
+| `modem73` | modem73 (build of 2026-12-27), OFDM QPSK 1/2, KISS over TCP | passed, 96 s |
 
-`signum-loopback-unlicensed` is a second name of `signum-loopback-xara-unlicensed`. `signum-loopback-wrol-xara --crypto aes`
+`unlicensed` is a second name of `xara-unlicensed`. `signum-loopback wrol-xara --crypto aes`
 (or `pqc`) turns on the modem's own encryption and gives `--modem-encryption-ack NOT-AMATEUR` for you: **encryption is
 illegal on the amateur radio bands**; use it only where the law and your licence allow it.
 

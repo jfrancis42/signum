@@ -245,7 +245,7 @@ change. Every lamp and window has a tooltip: what it means, where the informatio
 during a link over it and back to its own panel afterwards. With no link, the one picked in the small selector at the
 top right of the panel (kept in the browser, separately for each set of modems, so a pick made on one loopback does
 not follow you to another on the same port), unless a modem is forced: then the forced one (the Configure tab's
-**Modem for chat and sync**, `--use-modem`, which every `signum-loopback-MODE` command sets; the selector is hidden
+**Modem for chat and sync**, `--use-modem`, which `signum-loopback MODEM` sets; the selector is hidden
 while it is). With nothing picked or forced, Signum's own modem where the build has one, else the first radio modem
 configured. The comms build (`signum-comms`) has no modem of its own: it always shows this panel, and with
 no external modem set up the panel is dark and its display says `NO MODEM SET UP`, with a note on how to set one up
@@ -738,7 +738,7 @@ edited as JSON. It works with no internet: everything comes from the records tha
   [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)), the **area** and whether this
   station is a **backbone node** (**Set area**; empty = none, the flat mesh; the line beside it says what is in force
   for the run when `--area` / `--backbone` set it, this area's backbone nodes on the map, and, as information only,
-  when there is one or none; [Areas and the backbone](routing.md#areas-and-the-backbone)), the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
+  when there is one or none; [Areas and the backbone](routing.md#areas-and-the-backbone)), **Operation** (checkboxes fixed, portable, mobile, any combination or none; **Set**; shown as F / P / M tags after the call in the node list and on the Soundings map, in full in Details; [Fixed, portable, mobile](nodes.md#fixed-portable-mobile)), the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
   home** for a call with several nodes, and **grants** (make one as a label's authority; add one we were given).
 - **This station → Post office** ([post offices](postoffice.md)): the primary and an optional backup office,
   **send all mail through it** (the smart host), **route directly after N h with no word from it** (the fallback),

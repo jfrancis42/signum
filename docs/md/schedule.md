@@ -205,7 +205,7 @@ Schedules ride on [file sync](sync.md) in a folder Signum reserves inside each
 peer's sync folder:
 
 ```
-~/.local/state/signum/sync/N0BBB/.signum/schedule/N0GQ-net40.json
+~/signum/N0BBB/.signum/schedule/N0GQ-net40.json
 ```
 
 `.signum/` is an ordinary folder to the sync (hf-sync carries it unchanged:

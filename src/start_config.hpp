@@ -108,6 +108,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"watch", StartOpt::TEXT, 0, 0, nullptr},              // the declared watch plan (docs/md/nodes.md): entries split by ;
 	    {"area", StartOpt::TEXT, 0, 0, nullptr},               // this station's area (docs/md/routing.md "Areas and the backbone"), or none
 	    {"backbone", StartOpt::CHOICE, 0, 0, "on|off"},        // a backbone node of its area
+	    {"station-kind", StartOpt::TEXT, 0, 0, nullptr},       // how this station is operated: fixed, portable, mobile (any of them; docs/md/nodes.md), or none
 	    {"metrics", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt-id", StartOpt::TEXT, 0, 0, nullptr},

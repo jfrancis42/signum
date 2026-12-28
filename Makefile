@@ -224,21 +224,18 @@ clean:
 # network, so no training launcher
 HAS_MODEM := $(if $(filter comms,$(PROFILE)),,yes)
 HAS_NET   := $(if $(filter modem,$(PROFILE)),,yes)
-# one engine, one command per external modem (signum-loopback-modem; the command's name picks the modem) in the profiles with the
-# comms layer; signum-loopback-unlicensed is the owner's name for signum-loopback-xara-unlicensed
-LOOPBACK_MODES := 1200-direwolf 9600-direwolf agw-direwolf xara-licensed xara-unlicensed xara-fm wrol-xara mercury data2g-hf data2g-fm aether-hf aether-fm ionhf vardefm ardop modem73 unlicensed
+# one command, signum-loopback [MODEM]: Signum's own modem by default (not in the comms package, which has none), the external
+# modems only with the comms layer (not in the signum-modem package, which has no network): the installed copy has those two
+# facts filled in
 install: build/signum $(if $(UPD_DEFS),build/signum-release-sign)
 	install -d $(DESTDIR)$(bindir) $(DESTDIR)$(datadir)/signum/www $(DESTDIR)$(datadir)/signum/examples $(DESTDIR)$(mandir)/man1 \
 	  $(DESTDIR)$(datadir)/doc/signum/docs/md $(DESTDIR)$(datadir)/doc/signum/docs/images \
 	  $(if $(HAS_MODEM),$(DESTDIR)$(datadir)/signum/tui $(DESTDIR)$(sysconfdir)/signum)
 	install -m 755 build/signum $(DESTDIR)$(bindir)/signum
 	$(if $(DESTDIR),@echo "note: DESTDIR set: the package should run setcap $(CAPS) on $(bindir)/signum",$(call setcap,$(DESTDIR)$(bindir)/signum))
-	for s in $(if $(HAS_MODEM),signum-start signum-loopback-default) signum-gps-time-setup; do \
+	for s in $(if $(HAS_MODEM),signum-start) signum-gps-time-setup; do \
 	  sed 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $$s > $(DESTDIR)$(bindir)/$$s && chmod 755 $(DESTDIR)$(bindir)/$$s; done
-	$(if $(HAS_MODEM),ln -sf signum-loopback-default $(DESTDIR)$(bindir)/signum-loopback)
-	if [ -n "$(HAS_NET)" ]; then \
-	  sed 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' signum-loopback-modem > $(DESTDIR)$(bindir)/signum-loopback-modem && chmod 755 $(DESTDIR)$(bindir)/signum-loopback-modem && \
-	  for m in $(LOOPBACK_MODES); do ln -sf signum-loopback-modem $(DESTDIR)$(bindir)/signum-loopback-$$m; done; fi
+	sed -e 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $(if $(HAS_MODEM),,-e 's|^DEFAULT_OK=yes|DEFAULT_OK=no|') $(if $(HAS_NET),,-e 's|^MODES=.*|MODES=""|') signum-loopback > $(DESTDIR)$(bindir)/signum-loopback && chmod 755 $(DESTDIR)$(bindir)/signum-loopback
 	install -m 755 dist/signum-snmp-extend $(DESTDIR)$(bindir)/signum-snmp-extend
 	install -m 755 dist/signum-pad-watch $(DESTDIR)$(bindir)/signum-pad-watch
 	$(if $(HAS_NET),install -m 755 signum-training $(DESTDIR)$(bindir)/signum-training)
@@ -264,7 +261,7 @@ install: build/signum $(if $(UPD_DEFS),build/signum-release-sign)
 	install -m 644 docs/images/*.png $(DESTDIR)$(datadir)/doc/signum/docs/images/
 
 uninstall:
-	rm -f $(DESTDIR)$(bindir)/signum $(DESTDIR)$(bindir)/signum-start $(DESTDIR)$(bindir)/signum-loopback $(DESTDIR)$(bindir)/signum-loopback-default $(DESTDIR)$(bindir)/signum-loopback-modem $(foreach m,$(LOOPBACK_MODES),$(DESTDIR)$(bindir)/signum-loopback-$(m)) $(DESTDIR)$(bindir)/signum-gps-time-setup $(DESTDIR)$(bindir)/signum-snmp-extend $(DESTDIR)$(bindir)/signum-training $(DESTDIR)$(bindir)/signum-release-sign
+	rm -f $(DESTDIR)$(bindir)/signum $(DESTDIR)$(bindir)/signum-start $(DESTDIR)$(bindir)/signum-loopback $(DESTDIR)$(bindir)/signum-gps-time-setup $(DESTDIR)$(bindir)/signum-snmp-extend $(DESTDIR)$(bindir)/signum-training $(DESTDIR)$(bindir)/signum-release-sign
 	rm -rf $(DESTDIR)$(datadir)/signum $(DESTDIR)$(datadir)/doc/signum
 	rm -f $(DESTDIR)$(sysconfdir)/signum/calibration.conf $(DESTDIR)$(mandir)/man1/signum.1
 	-rmdir $(DESTDIR)$(sysconfdir)/signum $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir) 2>/dev/null

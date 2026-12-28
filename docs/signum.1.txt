@@ -7,8 +7,7 @@ NAME
 SYNOPSIS
        signum [options]
        signum-start [--no-tui] [--bin PATH] [signum options]
-       signum-loopback-default start|stop|status
-       signum-loopback-MODE start|stop|status|reset
+       signum-loopback [MODEM] [start|stop|status|reset] [--list] [--help]
 
 DESCRIPTION
        Signum is an HF data modem (P1, P2 and P3) behind the classic host-mode
@@ -16,18 +15,18 @@ DESCRIPTION
        shell,  a  command  interpreter on raw TCP (telnet), and VARA-style and
        ARDOP TCP host interfaces for programs written for VARA HF or an  ARDOP
        TNC.  signum-start  runs  it  together  with  the terminal front panel;
-       signum-loopback-default runs two stations joined by the  ALSA  loopback
-       for  trying it without a radio. signum-loopback-MODE (one per supported
-       external modem: xara-licensed, 1200-direwolf, mercury,  ...)  does  the
-       same with two copies of that modem between the stations.
+       signum-loopback runs two stations joined by the ALSA loopback for  try‐
+       ing  it without a radio; with a MODEM as its first word (xara-licensed,
+       1200-direwolf, mercury, ...; signum-loopback --list shows them) it does
+       the same with two copies of that external modem between the stations.
 
-       In  the  signum-all and signum-comms packages it is also store-and-for‐
-       ward communications software: chat, file sync,  messages,  mail,  forms
-       and  routing  across  a mesh of stations, over Signum's own modem, over
-       external modems (VARA protocol, ARDOP, KISS, Dire Wolf's AGW port,  SCS
-       PACTOR)  or  over  TCP,  with the same features over every one. Routing
-       works out the path from node records that flood between  stations,  for
-       links  that  meet  only now and then; areas joined by a backbone keep a
+       In the signum-all and signum-comms packages it is  also  store-and-for‐
+       ward  communications  software:  chat, file sync, messages, mail, forms
+       and routing across a mesh of stations, over Signum's  own  modem,  over
+       external  modems (VARA protocol, ARDOP, KISS, Dire Wolf's AGW port, SCS
+       PACTOR) or over TCP, with the same features  over  every  one.  Routing
+       works  out  the path from node records that flood between stations, for
+       links that meet only now and then; areas joined by a  backbone  keep  a
        large mesh's map small. signum-comms has no modem of its own.
 
 OPTIONS
@@ -35,63 +34,63 @@ OPTIONS
               Own call sign (default N0CALL).
 
        --pty PATH
-              Host-mode serial interface (default  /tmp/ttysignum0;  none:  no
+              Host-mode  serial  interface  (default /tmp/ttysignum0; none: no
               pty).
 
        --alsa DEV
               Sound card (for example plughw:CARD=CODEC), 48 kHz mono.
 
        --alsa-mixer NAME=VALUE;...
-              Mixer  controls of that sound card set at every start (on/off, a
-              number or max), for an interface  that  forgets  them  when  un‐
+              Mixer controls of that sound card set at every start (on/off,  a
+              number  or  max),  for  an  interface that forgets them when un‐
               plugged (a Digirig).
 
        --rig-freq HOST:PORT
-              The  front  panel's radio frequency from Hamlib's rigctld there,
-              for a radio keyed some other way (RTS); read  in  standby  only,
+              The front panel's radio frequency from Hamlib's  rigctld  there,
+              for  a  radio  keyed some other way (RTS); read in standby only,
               never set.
 
        --own-rigctld MODEL[:DEVICE[:BAUD[:CONF]]]
-              Signum  runs and supervises its own Hamlib rigctld for the radio
-              (on 127.0.0.1:4532), so Pat's QSY and the panel  frequency  need
-              no  separate  rigctld  service. MODEL is from rigctl -l; CONF is
+              Signum runs and supervises its own Hamlib rigctld for the  radio
+              (on  127.0.0.1:4532),  so Pat's QSY and the panel frequency need
+              no separate rigctld service. MODEL is from rigctl  -l;  CONF  is
               Hamlib's --set-conf string.
 
        --rig-mode MODE[:PASSBAND]
               Keep the radio in this Hamlib mode (PKTUSB: the IC-7300's USB-D)
-              and filter, whatever band it is moved to;  through  rigctld,  in
+              and  filter,  whatever  band it is moved to; through rigctld, in
               standby only, when the frequency changes and every 30 s.
 
        --rig-power PERCENT
-              Likewise  keep  the  radio's RF POWER setting at PERCENT (1-100;
+              Likewise keep the radio's RF POWER setting  at  PERCENT  (1-100;
               not watts).
 
        --gps [HOST:PORT]
-              A GPS status  lamp  on  the  front  panel,  from  gpsd  (default
+              A  GPS  status  lamp  on  the  front  panel,  from gpsd (default
               127.0.0.1:2947; "off" to disable): red no GPS, yellow a receiver
               but no lock, green locked.
 
        --no-gps-position
               Never use a GPS position: Signum never connects to gpsd, refuses
-              --gps  with it, ignores a settings file's gps, and refuses every
-              run-time way of setting one.  Command line  only:  the  settings
-              file  cannot set or clear it; only a restart without it allows a
+              --gps with it, ignores a settings file's gps, and refuses  every
+              run-time  way  of  setting one.  Command line only: the settings
+              file cannot set or clear it; only a restart without it allows  a
               GPS. The GUI and API show it as locked.
 
        --station-log [PATH]
-              A persistent log book: one JSON line per link appended  to  PATH
-              (default  stationlog.jsonl in the state folder, --state-dir). On
+              A  persistent  log book: one JSON line per link appended to PATH
+              (default stationlog.jsonl in the state folder, --state-dir).  On
               by default; "off" turns it off.
 
        --on-event CMD
               Run CMD on a link event, as CMD <event> [args]: connected <call>
-              <plevel>,  disconnected  <call>,  incoming  <call>,   stuck-key,
-              cpu-starved.  Non-blocking, off the audio loop; drives any noti‐
+              <plevel>,   disconnected  <call>,  incoming  <call>,  stuck-key,
+              cpu-starved. Non-blocking, off the audio loop; drives any  noti‐
               fier (webhook, Signal, MQTT, a lamp).
 
        --radio auto|ic7300|ft891|ft817|none
-              Whose own options to use: those in  radio-NAME.conf  beside  the
-              settings  file; auto: the radio plugged in, told by its USB ser‐
+              Whose  own  options  to use: those in radio-NAME.conf beside the
+              settings file; auto: the radio plugged in, told by its USB  ser‐
               ial chip.
 
        --audio-in F --audio-out F
@@ -101,10 +100,10 @@ OPTIONS
               rts:TTY, dtr:TTY, civ:TTY:ADDR[:BAUD], rig[:HOST[:PORT]], vox or
               none.  civ: needs the radio's CI-V address in hex (IC-7300: 94);
               BAUD defaults to 19200.  rig: talks to Hamlib's rigctld, default
-              127.0.0.1:4532; it also reads  the  radio's  frequency  for  the
-              front  panel (f, read only, every 2 s in standby, never during a
-              call or a link).  Do not use vox: the far station answers  about
-              0.14  s after our packet, inside a VOX hang time, so its answers
+              127.0.0.1:4532;  it  also  reads  the  radio's frequency for the
+              front panel (f, read only, every 2 s in standby, never during  a
+              call  or a link).  Do not use vox: the far station answers about
+              0.14 s after our packet, inside a VOX hang time, so its  answers
               are lost (a warning at start).
 
        --max-key S
@@ -117,65 +116,65 @@ OPTIONS
               Tone pair (default 1400,1600).
 
        --mylevel 1|2|3|4
-              Highest level (default 3): P1, P2, P3,  or  4  =  P3  and  GQTor
+              Highest  level  (default  3):  P1,  P2,  P3, or 4 = P3 and GQTor
               (Signum-to-Signum, ALPHA; the same as the GQTor 1 command).
 
        --gqtor-call off|known|always|only
               With GQTor on (MYLevel 4), how a call is placed (the GQCall com‐
               mand). known (the default): a direct GQTor call to a station re‐
-              membered  as  a  GQTor  Signum, then P1; always: for every call;
-              only: GQTor calls for 90 s, never P1 (for a station  that  scans
+              membered as a GQTor Signum, then P1;  always:  for  every  call;
+              only:  GQTor  calls for 90 s, never P1 (for a station that scans
               frequencies); off: always P1.
 
        --gqtor-only
               The same as --mylevel 4 --gqtor-call only.
 
        --gqtor-min N
-              The  slowest GQTor M-FSK floor rung offered and called at: MF N,
+              The slowest GQTor M-FSK floor rung offered and called at: MF  N,
               1-5 (default 3); 6 = none (the GQMIn command).
 
        --allow-calls LIST
-              Answer incoming calls only from these stations  (comma-separated
-              call  signs, SSID ignored); others are answered, then dropped at
+              Answer  incoming calls only from these stations (comma-separated
+              call signs, SSID ignored); others are answered, then dropped  at
               once. Empty (the default): answer any.
 
        --pduplex on|off
-              Automatic changeover in every mode (the PDuplex  command:  1  or
-              0).   off (the default, as the reference unit): while receiving,
-              Signum breaks in only when the sender hands the link over,  when
-              the  operator  presses the break-in key (Ctrl-Y; host mode %O or
-              %I) or to disconnect; text typed while  receiving  waits.  While
-              sending,  it  hands the link over only on Ctrl-Y (host mode %O).
-              on: it also breaks in whenever text is  waiting,  except  within
-              --pdtimer  seconds  of  the  other station's break-in, and hands
+              Automatic  changeover  in  every mode (the PDuplex command: 1 or
+              0).  off (the default, as the reference unit): while  receiving,
+              Signum  breaks in only when the sender hands the link over, when
+              the operator presses the break-in key (Ctrl-Y; host mode  %O  or
+              %I)  or  to  disconnect; text typed while receiving waits. While
+              sending, it hands the link over only on Ctrl-Y (host  mode  %O).
+              on:  it  also  breaks in whenever text is waiting, except within
+              --pdtimer seconds of the other  station's  break-in,  and  hands
               over whenever its text has run out.
 
        --pdtimer S
-              The PDTimer command: 2-30 s, default  12  (used  with  --pduplex
+              The  PDTimer  command:  2-30  s, default 12 (used with --pduplex
               on).
 
        --listen [on|off]
-              Listen  mode  at start (default on; a bare --listen is on; "off"
+              Listen mode at start (default on; a bare --listen is  on;  "off"
               saves CPU).
 
        --tune-tone S
               Tune for up to S seconds (1-10; default 0 = off) before each new
-              call we place, so an automatic antenna tuner can tune:  the  ra‐
-              dio's  own  tuner  cycle  through rigctld, or a steady tone (see
-              --tune-method); then call as usual. Not on the  call's  own  re‐
+              call  we  place, so an automatic antenna tuner can tune: the ra‐
+              dio's own tuner cycle through rigctld, or  a  steady  tone  (see
+              --tune-method);  then  call  as usual. Not on the call's own re‐
               peats, not as callee, not for unproto.  Console command TUnetone
               [S [HZ [DB]]] [auto|tone|radio].
 
        --tune-method auto|tone|radio
-              How  to  tune.  auto  (the  default): the radio's own tune cycle
-              (rigctld G TUNE) when --ptt rig  reaches  a  rigctld  whose  rig
+              How to tune. auto (the default):  the  radio's  own  tune  cycle
+              (rigctld  G  TUNE)  when  --ptt  rig reaches a rigctld whose rig
               lists the TUNE VFO operation (\dump_caps, asked once per connec‐
-              tion),  otherwise  the  tone.  tone: always the tone. radio: the
+              tion), otherwise the tone.  tone: always the  tone.  radio:  the
               radio's tune; when that is not possible the log says why and the
-              tone is sent, never nothing. The radio's tune transmits  at  the
+              tone  is  sent, never nothing. The radio's tune transmits at the
               radio's RF POWER setting, not at the data level; Signum does not
-              key  itself; an abort drops the call. The wait ends when the ra‐
-              dio has keyed and is back in receive, else after S seconds.  The
+              key itself; an abort drops the call. The wait ends when the  ra‐
+              dio  has keyed and is back in receive, else after S seconds. The
               log's [tune] lines say which method was used and why.
 
        --tune-hz HZ
@@ -187,27 +186,27 @@ OPTIONS
 
        --alc-warn on|off
               Warn when the radio's ALC acts while we send P2/P3 (console com‐
-              mand  ALCwarn  1 or 0). on (the default): while keyed on a P2/P3
-              link, when the PTT is rig:, Signum reads the radio's  ALC  meter
+              mand ALCwarn 1 or 0). on (the default): while keyed on  a  P2/P3
+              link,  when  the PTT is rig:, Signum reads the radio's ALC meter
               through rigctld (l ALC) every 0.25 s on a connection of its own,
-              and  writes  one  [alc] warning to the log per link (also on the
-              GUI's Drive (ALC) card and in the WebSocket panel's alc  object)
+              and writes one [alc] warning to the log per link  (also  on  the
+              GUI's  Drive (ALC) card and in the WebSocket panel's alc object)
               when the ALC reached 0.50 on 3 of the last 6 bursts, with a sum‐
-              mary  at  the link's end. It only warns: it never changes the TX
-              gain or the radio's power. Without a rigctld PTT,  or  when  the
-              radio  gives  no  ALC reading, it says so once and does nothing.
+              mary at the link's end. It only warns: it never changes  the  TX
+              gain  or  the  radio's power. Without a rigctld PTT, or when the
+              radio gives no ALC reading, it says so once  and  does  nothing.
               off reads nothing.
 
        --peer-marker on|off
-              The Signum peer marker (console command PEERmark  1  or  0).  on
-              (the  default,  a deliberate difference from the reference unit,
-              which has none): once on each P2/P3 link Signum  sends  a  short
-              system  sequence that the reference unit skips silently, so that
-              two Signums recognise each other (the front panel's Peer  lamps:
+              The  Signum  peer  marker  (console command PEERmark 1 or 0). on
+              (the default, a deliberate difference from the  reference  unit,
+              which  has  none):  once on each P2/P3 link Signum sends a short
+              system sequence that the reference unit skips silently, so  that
+              two  Signums recognise each other (the front panel's Peer lamps:
               Signum, Other). Never sent on P1. off: nothing extra is sent.
 
        --p3-unproto-rx
-              Listen  mode also prints P3 unproto transmissions (U 30-41). Off
+              Listen mode also prints P3 unproto transmissions (U 30-41).  Off
               by default: the reference unit has no P3 unproto receiver.
 
        --prime-ms MS
@@ -223,94 +222,94 @@ OPTIONS
               Override the calibration file.
 
        --no-autocal
-              No self-calibration (by default the sound card's rate error  and
-              the  hardware  round  trip are measured from links when the file
+              No  self-calibration (by default the sound card's rate error and
+              the hardware round trip are measured from links  when  the  file
               does not give them).
 
        --autocal-state FILE
-              Where the  self-calibration  keeps  what  it  measured  (default
+              Where  the  self-calibration  keeps  what  it  measured (default
               ~/.config/signum/autocal-DEV.conf, one per sound card).
 
        --autocal-max-ms N
-              Self-calibration:  hardware  round-trip  readings above N ms are
-              refused (default 45; environment AUTOCAL_HW_MAX_MS=N  the  same,
-              the  option wins).  Raise it for a radio path known to be slower
-              (an SDR transceiver); a far station on this  modem  code,  which
-              answers  some 60 ms later than the reference unit, is then taken
+              Self-calibration: hardware round-trip readings above  N  ms  are
+              refused  (default  45; environment AUTOCAL_HW_MAX_MS=N the same,
+              the option wins).  Raise it for a radio path known to be  slower
+              (an  SDR  transceiver);  a far station on this modem code, which
+              answers some 60 ms later than the reference unit, is then  taken
               for hardware too.
 
        --cpu-adaptive on|off
-              Adaptive CPU features at start (the CPUadapt command: 1  or  0).
+              Adaptive  CPU  features at start (the CPUadapt command: 1 or 0).
               on (the default): features that need more computing are used and
-              switched  off, level by level, when this computer's decodes come
-              late; for now one feature, long packets as P3 receiver  (a  late
-              long  decode  at  level  n stops them above n - 1, one with less
-              than 8 ms to spare above n; kept from link to link). off:  never
-              used  (no  retries on a slow computer). The environment variable
+              switched off, level by level, when this computer's decodes  come
+              late;  for  now one feature, long packets as P3 receiver (a late
+              long decode at level n stops them above n -  1,  one  with  less
+              than  8 ms to spare above n; kept from link to link). off: never
+              used (no retries on a slow computer). The  environment  variable
               P3_LONG_RT=0 or 1 forces never or always (tests).
 
        --cpu-clock auto|max|off
-              With --alsa: hold the CPU clock at its maximum while a  link  is
+              With  --alsa:  hold the CPU clock at its maximum while a link is
               up (auto, the default), for the whole run (max), or never (off).
-              Each  cpufreq  policy's  scaling_min_freq  is  set  to its scal‐
-              ing_max_freq and written back in standby and on exit;  it  needs
-              that  file  writable (example unit signum-cpufreq.service in the
+              Each cpufreq policy's  scaling_min_freq  is  set  to  its  scal‐
+              ing_max_freq  and  written back in standby and on exit; it needs
+              that file writable (example unit signum-cpufreq.service  in  the
               examples directory).
 
        --telnet PORT
-              Command interpreter on TCP (default 3000; 0 = off), with  --tel‐
+              Command  interpreter on TCP (default 3000; 0 = off), with --tel‐
               net-bind ADDR and --telnet-auth PASS.
 
        --vara PORT
-              VARA-style  host  interface  for  programs  written  for VARA HF
-              (Pat's varahf, Winlink  Express):  commands  on  PORT,  data  on
-              PORT+1  (default  8300; 0 = off), with --vara-bind ADDR (default
-              127.0.0.1; no login) and --vara-ptt on|off (send PTT  ON/OFF  to
-              the  client;  default  off).  Over  the  air the links are still
+              VARA-style host interface  for  programs  written  for  VARA  HF
+              (Pat's  varahf,  Winlink  Express):  commands  on  PORT, data on
+              PORT+1 (default 8300; 0 = off), with --vara-bind  ADDR  (default
+              127.0.0.1;  no  login) and --vara-ptt on|off (send PTT ON/OFF to
+              the client; default off). Over  the  air  the  links  are  still
               P1/P2/P3.
 
        --ardop PORT
-              ARDOP host interface for  programs  written  for  an  ARDOP  TNC
-              (Pat's  ardop  transport): commands on PORT, data on PORT+1 (de‐
+              ARDOP  host  interface  for  programs  written  for an ARDOP TNC
+              (Pat's ardop transport): commands on PORT, data on  PORT+1  (de‐
               fault 8515; 0 = off), with --ardop-bind ADDR (default 127.0.0.1;
-              no login) and --ardop-ptt on|off (send  PTT  TRUE/FALSE  to  the
+              no  login)  and  --ardop-ptt  on|off (send PTT TRUE/FALSE to the
               client; default off). Over the air the links are still P1/P2/P3.
 
        --metrics [ADDR:]PORT
-              A  read-only Prometheus metrics endpoint (HTTP GET /metrics) for
-              LibreNMS, Prometheus or a plain scrape: link state,  throughput,
-              CPU  health, the xruns, stuck-key count and SNR. Off by default;
-              ADDR default 127.0.0.1 (use 0.0.0.0 for the LAN). It cannot  key
+              A read-only Prometheus metrics endpoint (HTTP GET /metrics)  for
+              LibreNMS,  Prometheus or a plain scrape: link state, throughput,
+              CPU health, the xruns, stuck-key count and SNR. Off by  default;
+              ADDR  default 127.0.0.1 (use 0.0.0.0 for the LAN). It cannot key
               the radio or change a setting.
 
        --mqtt HOST[:PORT]
               Publish state, events and stats to an MQTT broker (publish-only,
-              QoS  0,  no  TLS; off by default; port 1883) under signum/<id>/:
-              status, state, event, stats.  --mqtt-id NAME names this  station
-              on  the  broker (default the lowercased call sign), --mqtt-topic
-              PREFIX replaces the topic prefix, --mqtt-user U and  --mqtt-pass
-              P  (or  --mqtt-pass-file  F, the first line that is not a # com‐
+              QoS 0, no TLS; off by default; port  1883)  under  signum/<id>/:
+              status,  state, event, stats.  --mqtt-id NAME names this station
+              on the broker (default the lowercased call  sign),  --mqtt-topic
+              PREFIX  replaces the topic prefix, --mqtt-user U and --mqtt-pass
+              P (or --mqtt-pass-file F, the first line that is not  a  #  com‐
               ment) give the broker login.
 
        --ws [ADDR:]PORT
-              GUI and  WebSocket  address  (default  127.0.0.1:8770);  --no-ws
+              GUI  and  WebSocket  address  (default  127.0.0.1:8770); --no-ws
               turns them off.
 
        --web-auth USER:PASS, --ws-auth USER:PASS
-              Logins  for the GUI pages and for the WebSocket API (open by de‐
-              fault); --web-auth-file F and --ws-auth-file  F  read  USER:PASS
+              Logins for the GUI pages and for the WebSocket API (open by  de‐
+              fault);  --web-auth-file  F  and --ws-auth-file F read USER:PASS
               from the first line of a file that is not a # comment.
 
        --gui DIR
-              Directory  served  over  HTTP (default: the installed www direc‐
+              Directory served over HTTP (default: the  installed  www  direc‐
               tory).
 
        --chat-dir DIR, --sync-dir DIR
-              Where native chat keeps its per-call-sign  histories  and  where
-              file   sync   keeps   its   per-peer   folders   (default  under
-              $XDG_STATE_HOME/signum,       else       ~/.local/state/signum).
-              --chat-listen and --sync-listen [on|off] accept incoming chat or
-              sync calls from the start.
+              Where  native  chat  keeps its per-call-sign histories and where
+              file sync keeps its per-peer folders (default:  chat  under  the
+              state  folder,  sync  in ~/signum, or in STATE/sync with a named
+              --state-dir).  --chat-listen and --sync-listen  [on|off]  accept
+              incoming chat or sync calls from the start.
 
        --watch "TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [lis‐
        ten|nolisten]"
@@ -562,14 +561,15 @@ OPTIONS
               none.
 
        --state-dir DIR
-              This  station's state folder: chat, sync, schedules, the channel
-              chart, positions, the station log  and  the  node  key  (default
+              This station's state folder: chat, schedules, the channel chart,
+              positions,   the   station   log   and  the  node  key  (default
               $XDG_STATE_HOME/signum, else ~/.local/state/signum). One running
-              Signum  per  folder:  a  second  one  finding it taken keeps its
+              Signum per folder: a second  one  finding  it  taken  keeps  its
               scheduler off.
 
        --chat-dir DIR, --sync-dir DIR
-              Chat   histories   and   sync   folders   (default   STATE/chat,
+              Chat  histories  (default  STATE/chat) and sync folders (default
+              ~/signum, the folder you work  in;  with  a  named  --state-dir,
               STATE/sync); --chat-listen, --sync-listen on|off (default on).
 
        --modem-only [on|off]
@@ -695,8 +695,8 @@ FILES
               serials, backup.
 
        ~/.local/state/signum/
-              The state folder (--state-dir): chat/, sync/,  schedule/,  lqa/,
-              positions.json, stationlog.jsonl, keys/node.key, and .lock.
+              The state folder (--state-dir): chat/,  schedule/,  lqa/,  posi‐
+              tions.json, stationlog.jsonl, keys/node.key, and .lock.
 
        ~/.config/signum/address-book
               Which transports reach which station (--address-book).

@@ -40,6 +40,7 @@ record. [Signing](signing.md#what-a-signing-build-does-with-unsigned-objects) ha
 | flavor (`fl`) | the network flavor the station speaks (`{"n":"alpha-1"}`), and any format it writes at another version than its flavor's. A record of another flavor is refused, said why and listed (`other_flavor`); the station is not routed to until one side updates ([Compatibility](compatibility.md)). A record without `fl` (before 3.0.0-pre5) speaks `alpha-1` |
 | area (`ar`, `bb`) | the station's [area](routing.md#areas-and-the-backbone) (`"ar":"ROCKY"`), and `"bb":1` on a backbone node. Both keys are left out when no area is set, so such a record is byte for byte as before. A record with an area floods only within its area, and a backbone node's record among the backbone nodes too ([Areas and the active list](#areas-and-the-active-list)) |
 | watch plan (`w`) | which modems or transports and frequencies the station sits on at what UTC times of day, and whether it answers calls there: from its active schedule, its external modems and what its operator declares ([The watch plan](#the-watch-plan-modems-and-frequencies-by-time-of-day)). At most 32 entries |
+| operation (`kd`) | how the station is operated: letters, any combination of `f` fixed, `p` portable, `m` mobile (`"kd":"fp"`). Left out when not said, so such a record is byte for byte as before; a letter this build does not know is kept and passed on ([below](#fixed-portable-mobile)) |
 
 The format is `SGNR`, format 1. It has three parts:
 
@@ -221,6 +222,26 @@ the call key.
 Files: `call.key` in the key directory (mode 0600, text `signum-call-key 1`, the call, the seed). `forget` renames it
 to `call.key.old`.
 
+## Fixed, portable, mobile
+
+A station can say how it is operated: **fixed** (it stays where it is), **portable** (set up away from home for a while:
+field day, a trip, an exercise) and **mobile** (it operates while moving). They are not exclusive: a station can be fixed
+and portable (a home station that also goes to the park), or portable and mobile, and so on. Not said is a fourth state,
+and the default: nothing is assumed from a missing word.
+
+- **In the record:** `"kd":"fpm"`, the letters of the ones that apply, always in the order f, p, m. Left out when none is
+  said, so a record without it is byte for byte as before, and it is not a flavor change (additive; `node_v` stays 1). An
+  older build keeps the key and passes the signed bytes on as they came; a letter a newer build adds is kept the same way
+  and shown as it is.
+- **Set** with `--station-kind fixed,portable` (letters work too: `fp`; `none` says nothing; for the run, never saved; the
+  settings file's `station-kind`), the Network tab's **Operation** line in the This station card (three checkboxes, saved
+  and the record reissued at once) or the API's `node_kind` (`kind`: `"fixed,portable"` or a list; `none`).
+- **Shown** in the Network tab (a small `F`, `P`, `M` tag after the call in the node list, the words in Details), on the
+  Soundings map next to the station's call, and in the API: `node_list` gives each node `kind` (the letters) and
+  `kind_words`; `kind` at the top (`saved`, `run`, `fixed` when `--station-kind` set it) is this station's own.
+- **Use:** information for the person reading the map. A mobile or portable station's position is more likely to be old
+  (the position's age is shown as before). Routing does not use it today.
+
 ## The watch plan: modems and frequencies by time of day
 
 A record can say where its station listens and when: on which modem or transport, on which frequency, at what
@@ -395,6 +416,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 | `node_key` | `action` (`rotate`, `revoke`), `why`, `confirm: true` | |
 | `node_position` | `share` | the position in our record or not |
 | `node_watch` | `watch` (a list of lines, as `--watch` takes them; `[]` = none) | the declared watch plan; a line that does not read refuses the whole request, naming it; the record is reissued at once |
+| `node_kind` | `kind` (`"fixed,portable"`, a list of words, or `none`) | how this station is operated ([fixed, portable, mobile](#fixed-portable-mobile)); saved, the record is reissued at once (`--station-kind` still wins for the run) |
 | `node_area` | `area` (a name, or empty / `none`), `backbone` (bool) | this station's [area](routing.md#areas-and-the-backbone) and whether it is a backbone node; saved, the record is reissued at once (`--area` / `--backbone` still win for the run) |
 | `node_alias_set` | `name`, `members` (list), `desc` | make or change one of our aliases; published at once |
 | `node_alias_delete` | `name` | withdraw it (a signed tombstone) |

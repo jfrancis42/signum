@@ -26,21 +26,11 @@ mkdir -p "$prefix/bin" "$prefix/share/man/man1" "$prefix/share/doc" "$etc/signum
 install -m 755 "$here/usr/bin/signum" "$prefix/bin/signum"
 [ -e "$here/usr/bin/signum-training" ] && install -m 755 "$here/usr/bin/signum-training" "$prefix/bin/signum-training"
 [ -e "$here/usr/bin/signum-release-sign" ] && install -m 755 "$here/usr/bin/signum-release-sign" "$prefix/bin/signum-release-sign"
-for s in signum-start signum-loopback-default signum-gps-time-setup; do
-	[ -e "$here/usr/bin/$s" ] || continue          # (signum-comms has no modem to start or loop back)
+for s in signum-start signum-loopback signum-gps-time-setup; do
+	[ -e "$here/usr/bin/$s" ] || continue          # (signum-comms has no modem to start)
 	sed "s|^datadir=/usr/share/signum|datadir=$prefix/share/signum|" "$here/usr/bin/$s" > "$prefix/bin/$s"
 	chmod 755 "$prefix/bin/$s"
 done
-# the external-modem loopback commands (packages with the comms layer): one engine and a link per modem
-if [ -e "$here/usr/bin/signum-loopback-modem" ]; then
-	sed "s|^datadir=/usr/share/signum|datadir=$prefix/share/signum|" "$here/usr/bin/signum-loopback-modem" > "$prefix/bin/signum-loopback-modem"
-	chmod 755 "$prefix/bin/signum-loopback-modem"
-	for l in "$here"/usr/bin/signum-loopback-*; do
-		n=$(basename "$l")
-		[ "$n" = signum-loopback-modem ] || [ "$n" = signum-loopback-default ] || [ "$n" = signum-loopback ] || ln -sf signum-loopback-modem "$prefix/bin/$n"
-	done
-fi
-[ -e "$prefix/bin/signum-loopback-default" ] && ln -sf signum-loopback-default "$prefix/bin/signum-loopback"   # the old name still works
 rm -rf "$prefix/share/signum" "$prefix/share/doc/signum"
 cp -R "$here/usr/share/signum" "$prefix/share/signum"
 cp -R "$here/usr/share/doc/signum" "$prefix/share/doc/signum"

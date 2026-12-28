@@ -81,12 +81,12 @@ mid-exercise (`signum-training dark`, `link`), and the traffic waits and goes ar
 Give each station's sync root and API address (its `--ws`):
 
 ```
-exercise.py spring-storm.json --station EOC1=~/.local/state/signum/sync@127.0.0.1:8770 \
+exercise.py spring-storm.json --station EOC1=~/signum@127.0.0.1:8770 \
                               --station SHLT1=/mnt/shelter/signum/sync@10.0.0.12:8770 ...
 ```
 
 The calls in the scenario must be the stations' calls (edit the file: in the sample they are placeholders), and
-the script must reach each station's files and API, so this suits stations on one computer (`signum-loopback-default`,
+the script must reach each station's files and API, so this suits stations on one computer (`signum-loopback`,
 [Running](running.md#two-signums-on-one-machine)) or a lab network. A real exercise on the air also needs the
 stations' [schedules](example-schedules.md). Everything stays marked EXERCISE.
 

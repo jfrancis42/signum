@@ -85,9 +85,10 @@ struct Options {
 	std::string gui;                   // directory served over HTTP ("" = found at start)
 	std::string chat_dir;              // --chat-dir: where chat histories live ("" = default state dir)
 	bool chat_listen = true;           // --chat-listen [on|off]: accept incoming chat calls at start (on by default)
-	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = default state dir)
+	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = ~/signum)
 	bool sync_listen = true;           // --sync-listen [on|off]: accept incoming sync calls at start (on by default)
 	std::vector<std::string> watch;    // --watch LINE (repeatable): the declared watch plan in our node record (nodes.md)
+	std::string station_kind;          // --station-kind fixed,portable,mobile|none: how this station is operated, letters ("" = the saved one, "-" = none)
 	std::string area;                  // --area NAME|none: this station's area for the run (routing.md "Areas and the backbone"; "" = the saved one)
 	int backbone = -1;                 // --backbone on|off: a backbone node for the run (-1: the saved setting)
 	// the scheduler (docs/md/schedule.md)
@@ -307,9 +308,10 @@ public:
 			chat_.start(c, cerr);
 			if (opt.chat_listen) chat_.set_listen(true);
 		}
-		// file sync (the Sync tab): folders under STATE/sync.
+		// file sync (the Sync tab): folders in ~/signum (state_dir.hpp sync_default_root(): STATE/sync only for a named state folder).
 		{
-			sync_.root = opt.sync_dir.empty() ? state_root() + "/sync" : opt.sync_dir;
+			sync_.root = opt.sync_dir.empty() ? sync_default_root() : opt.sync_dir;
+			if (opt.sync_dir.empty() && !sync_default_note().empty()) std::printf("[sync] %s\n", sync_default_note().c_str());
 			// the node key (docs/md/nodes.md) beside the soundings' signing chain: it outlives the sync folders
 			sync_.node_key = state_root() + "/keys/node.key";
 			sync_.on_event = [this](const std::string &kind, const std::string &json) {
@@ -394,6 +396,7 @@ public:
 			if (network_built()) sync_.hub = &g_transports.hub;   // (the modem-only package: a sync goes over Signum's radio link only)
 			for (const std::string &l : opt.watch) { hfsync::NodeWatch w; if (hfsync::watch_parse(l, w).empty()) sync_.watch.push_back(w); }   // (checked at start)
 			sync_.area = opt.area;           // (areas: routing.md "Areas and the backbone")
+			sync_.station_kind = opt.station_kind;   // (nodes.md "Fixed, portable, mobile")
 			sync_.backbone = opt.backbone;
 			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
 				sync_.gw.spacewx = true;
@@ -1369,7 +1372,7 @@ private:
 			                                                            {"node_controlled", "controlled"}, {"node_key", "key"},
 			                                                            {"node_alias_set", "alias_set"}, {"node_alias_delete", "alias_delete"},
 			                                                            {"node_alias_trust", "alias_trust"}, {"node_home", "home"}, {"node_callkey", "callkey"},
-			                                                            {"node_position", "position"}, {"node_watch", "watch"}, {"node_area", "area"}, {"po_status", "po_status"}, {"po_set", "po_set"},
+			                                                            {"node_position", "position"}, {"node_watch", "watch"}, {"node_area", "area"}, {"node_kind", "kind"}, {"po_status", "po_status"}, {"po_set", "po_set"},
 			                                                            {"po_mailboxes", "po_mailboxes"}};
 			auto it = node_ops.find(type);
 			if (it != node_ops.end()) {
@@ -1610,7 +1613,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
 		                               "--tcp-sign", "--tcp-public", "--tcp-port", "--tcp-lan", "--lan-sync", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack", "--use-modem",
-		                               "--address-book", "--watch", "--area", "--backbone"
+		                               "--address-book", "--watch", "--area", "--backbone", "--station-kind"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"
 #endif
@@ -1677,6 +1680,14 @@ bool frontend_arg(int &i, int argc, char **argv)
 		const std::string n = hfsync::area_norm(v);
 		if (n.empty() && v != "none" && v != "NONE" && v != "-") { std::fprintf(stderr, "--area: 1-16 letters, digits, - or _, or none\n"); std::exit(2); }
 		opt.area = n.empty() ? "-" : n;
+		return true;
+	}
+	if (a == "--station-kind") {   // how this station is operated (docs/md/nodes.md "Fixed, portable, mobile"): fixed for the run
+		arg_value(i, argc, argv, v);
+		std::string why;
+		const std::string k = hfsync::kind_parse(v, why);
+		if (!why.empty()) { std::fprintf(stderr, "--station-kind: %s\n", why.c_str()); std::exit(2); }
+		opt.station_kind = k.empty() ? "-" : k;
 		return true;
 	}
 	if (a == "--backbone") {
@@ -1837,9 +1848,9 @@ void frontend_usage(FILE *f)
 	             "  --chat-dir DIR          where native chat keeps its per-callsign histories (default:\n"
 	             "                          STATE/chat; STATE = --state-dir)\n"
 	             "  --chat-listen [on|off]  accept incoming chat calls (default on; the Chat tab toggles it)\n"
-	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default:\n"
-	             "                          STATE/sync)\n"
-	             "  --state-dir DIR         this station's state folder: chat, sync, schedules, chart, positions, station log, node key\n"
+	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default ~/signum;\n"
+	             "                          with a named --state-dir: STATE/sync; STATE = --state-dir)\n"
+	             "  --state-dir DIR         this station's state folder: chat, schedules, chart, positions, station log, node key\n"
 	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
 	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n"
 	             "  --watch \"TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]\"   say in our node\n"
@@ -1848,6 +1859,8 @@ void frontend_usage(FILE *f)
 	             "  --area NAME|none        this station's area: records stay in their area, other areas are reached\n"
 	             "                          through the backbone (docs/md/routing.md \"Areas and the backbone\"; default: the\n"
 	             "                          Network tab's, none = the flat mesh)\n"
+	             "  --station-kind LIST     how this station is operated, shown on the map: any of fixed, portable, mobile\n"
+	             "                          (comma separated; none = not said): --station-kind fixed,portable\n"
 	             "  --backbone [on|off]     this station is a backbone node of its area (an HF hub; needs an area)\n"
 	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"
 	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"

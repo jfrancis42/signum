@@ -331,7 +331,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_XRUNGS", Type::Int, Cat::Tune, "0 (off)", "[undecided] rungs in the ladder's holes, both ends: 1 = 8-QAM 1/2 (SL7..SL8), 2 = 16-QAM 2/3 (SL8..SL9), 4 = 16-QAM 0.85 (SL9..SL10) (fable3)"},
 	{"HDR_DEBUG", Type::Flag, Cat::Debug, "no output", "Debug: print each decoded P2/P3 short-packet header (level, parity, status) to stderr"},
 	{"HL_DEBUG", Type::Int, Cat::Debug, "no output", "Debug: headerless/long decode hits to stderr (2 = every candidate)"},
-	{"HOME", Type::String, Cat::Env, "set by the login", "home directory: ~/.config, ~/.local/state when the XDG variables are unset"},
+	{"HOME", Type::String, Cat::Env, "set by the login", "home directory: ~/.config, ~/.local/state when the XDG variables are unset, and ~/signum, the default sync folder"},
 	{"HOST_ORDER_OLD", Type::Flag, Cat::Test, "CONNECTED, then data, then DISCONNECTED", "test: host-mode link messages in the old order (data first); the test must catch it"},
 	{"LISTEN_SILENCE_OLD", Type::Flag, Cat::Test, "digital silence: no unproto comb grid (fix 272)", "test: unproto comb grid searched in digital silence again (fix 272 off)"},
 	{"MON_MQDBG", Type::Flag, Cat::Debug, "plain \"not decoded\" debug line", "debug: Listen monitor P3 decode failures with phase, level hint and stored copies"},
@@ -638,6 +638,7 @@ inline constexpr Knob kKnobs[] = {
 	{"TX_WAIT_MS", Type::Double, Cat::Tune, "25 ms", "fix 290: the longest the audio loop waits for a burst's audio made on a worker; then what is not made by its time is not sent (0 = wait until made, as before)"},
 	{"UNPROTO_DEBUG", Type::Flag, Cat::Debug, "quiet", "debug: unproto receivers (comb, bursts, combining, ownership) on stderr"},
 	{"XDG_CONFIG_HOME", Type::String, Cat::Env, "~/.config", "XDG config base directory"},
+	{"SIGNUM_TEST_SYNC_EXDEV", Type::String, Cat::Test, "", "test: 1 makes the one-time move of STATE/sync to ~/signum fail as it does across file systems"},
 	{"XDG_STATE_HOME", Type::String, Cat::Env, "~/.local/state", "XDG state base directory"},
 };
 inline constexpr int kCount = int(sizeof(kKnobs) / sizeof(kKnobs[0]));

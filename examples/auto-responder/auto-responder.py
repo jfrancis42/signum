@@ -29,7 +29,7 @@ Usage:
   auto-responder.py [--url ws://127.0.0.1:8770/] [--auth USER:PASS] [--wx-dir DIR] [--log FILE]
                     [--per-sender N] [--window MIN] [--max-per-hour N] [--class 4] [--help-on-unknown] [--dry-run]
 
---wx-dir is the folder the weather files arrive in, e.g. ~/.local/state/signum/sync/FIELD1/shared/weather/nyc
+--wx-dir is the folder the weather files arrive in, e.g. ~/signum/FIELD1/shared/weather/nyc
 (searched recursively for wx-*.json). Standard library only (Python 3.7 or later): it carries its own minimal
 WebSocket client.
 """
@@ -257,7 +257,7 @@ def why_not(item, me):
 def main():
     global LOGF
     ap = argparse.ArgumentParser(description="Answer Signum messages by keyword: HELP, WX, PROP, PING.",
-                                 epilog="Example: auto-responder.py --wx-dir ~/.local/state/signum/sync/FIELD1/shared/weather/nyc "
+                                 epilog="Example: auto-responder.py --wx-dir ~/signum/FIELD1/shared/weather/nyc "
                                         "--log ~/.local/state/signum/auto-responder.log")
     ap.add_argument("--url", default="ws://127.0.0.1:8770/", help="the station's WebSocket API (default ws://127.0.0.1:8770/)")
     ap.add_argument("--auth", default=os.environ.get("SIGNUM_WS_AUTH", ""), help="USER:PASS for --ws-auth (or env SIGNUM_WS_AUTH)")

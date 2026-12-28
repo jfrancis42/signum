@@ -327,7 +327,7 @@ the call timing is fixed by these modes. Anything else gets `WRONG`.
   `--vara` that cannot be opened stops it.
 - The same options are in the [settings file](options.md#the-settings-file)
   (`vara = 8300`, ...) and on the GUI's **Configure** tab.
-- `signum-loopback-default` gives station A ports 8300/8301 and station B
+- `signum-loopback` gives station A ports 8300/8301 and station B
   8302/8303, so two VARA programs on one computer can call each other
   without a radio.
 
@@ -616,4 +616,4 @@ Anyone who can reach its ports can control it **and key your radio**.
 
 Give each its own pty, WebSocket port, telnet port and VARA port, e.g.
 `--pty /tmp/ttysignum1 --ws 127.0.0.1:8771 --telnet 3001 --vara 8302`. A WebSocket port
-in use stops the second one. `signum-loopback-default` does this for you.
+in use stops the second one. `signum-loopback` does this for you.

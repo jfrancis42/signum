@@ -23,13 +23,15 @@ Changed:
 Added:
 - **Picking a station in Chat or Sync selects its modem and frequency** (owner, 2026-12-28): Signum looks up the station's
   map entry (its node record's watch plan) for the current UTC time and day, keeps the entries where it answers calls on a
-  modem this station has, takes the best (the transport ranking's first for that station, else the plan's order), chooses
-  that modem for the calls to it (for that station only, until the entry's span ends; `--use-modem` is not changed) and
+  modem this station has, takes the best (the transport ranking's first for that station, else the plan's order), puts
+  that modem first for the Chat and Sync tab calls to it (for that station only, until the entry's span ends; not set
+  up or not connecting: the usual ranking, and the tab says so; scheduled and LAN syncs, bundles, probes and Link
+  Control's Connect keep the usual choice; `--use-modem` is not changed) and
   tunes the radio to the entry's frequency and mode through the scheduler's rigctld. Rig control only: nothing is keyed,
   and only when no link is up and nothing is being sent (a link already up is never retuned). The tab says what was chosen
   and done, or why not ("the modem's radio is not under Signum's control ..., tune it to 145050 kHz yourself", "TESTB's
   map entry lists nothing for now: Signum will use the usual route"). **Use my own modem and frequency** next to it names
-  the modem, the kHz and a mode for that station, this run; it wins over `--use-modem`, which wins over the map entry. A
+  the modem, the kHz and a mode for that station, this run, with no fallback; it wins over `--use-modem`, which wins over the map entry. A
   Call made while the radio is being tuned waits for it. New option `--dest-tune all|own|off` (an external modem on a
   radio of its own: `own`). API: `dest_select`, `dest_manual`, `dest_state`.
   [Transports: picking a station](transports.md#picking-a-station-its-map-entry).

@@ -2514,6 +2514,7 @@ function destMsg(m) {
   const d = m.data || {};
   if (m.event === "reply" && d.modems) { destModems = d.modems; (d.stations || []).forEach(s => destSt[s.peer] = s); destRender("chat"); destRender("sync"); return; }
   if (m.event === "call") { (d.kind === "sync" ? syncLog : chatSys)(d.text || ""); return; }
+  if (m.event === "fallback" && d.call_note) (d.tab === "sync" ? syncLog : chatSys)(d.call_note);
   if (!d.peer) return;
   destSt[d.peer] = d;
   destRender("chat"); destRender("sync");

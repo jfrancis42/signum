@@ -474,8 +474,9 @@ public:
 		dest_.log = [this](const std::string &l) { core->log(l + "\n"); };
 		dest_.do_call = [this](const std::string &kind, const std::string &peer) {
 			if (kbd_.busy()) return std::string("a keyboard link (Link Control) is up or being called over another transport: end it first");
-			return kind == "sync" ? sync_.call(peer, "") : chat_.call(peer);
+			return kind == "sync" ? sync_.call(peer, "", true) : chat_.call(peer);
 		};
+		sync_.on_dest_note = [this](const std::string &peer, const std::string &text) { dest_.note(peer, text); };
 		dest_.start();
 #endif   // SIGNUM_NO_NETWORK
 		return true;
@@ -1288,7 +1289,7 @@ private:
 			return;
 		}
 		if (type == "sync_list") { sync_folders(m.client); return; }
-		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer"), v.str("transport")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
+		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer"), v.str("transport"), true); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		// post offices (docs/md/postoffice.md): collect now = a sync with this station's post office, the first that
 		// can be called (the primary, else the backup), over whatever transport reaches it
 		if (type == "po_collect") {

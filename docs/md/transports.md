@@ -36,10 +36,15 @@ transport resumes on any other. The chat protocol is the same on all of them too
 The choice is made in this order, for each station:
 
 1. **Your own modem and frequency** for that station, when you set one (the Chat or Sync tab's **Use my own modem and
-   frequency**, below). It wins over everything else.
+   frequency**, below). It wins over everything else, for the calls you start from those tabs.
 2. **`--use-modem`**, when it forces a modem ([Forcing a modem](#forcing-a-modem---use-modem)).
-3. **The station's map entry** for now, when you picked it in the Chat or Sync tab (below).
+3. **The station's map entry** for now, when you picked it in the Chat or Sync tab (below): its modem first for the
+   calls you start from those tabs, then the ranking when that modem is not set up here or does not connect.
 4. **The ranking** of the ways to it (the address book and the measurements, below).
+
+Steps 1 and 3 count only for **Call** in the Chat tab and **Call & sync** in the Sync tab (the API's `chat_call` and
+`sync_call`). Everything else Signum calls by itself (scheduled syncs, the automatic LAN syncs, bundles passed on,
+probes) and Link Control's Connect go by steps 2 and 4 only.
 
 ### Picking a station: its map entry
 
@@ -50,9 +55,13 @@ calls whose transport this station has a modem for (Signum's own modem, a VARA-p
 Dire Wolf's AGW port, an SCS modem, TCP), and takes the best one: the one the ranking below puts first for that
 station, else the first in the plan. Then, at once:
 
-- **That modem is chosen for the calls to that station** (Call, Call & sync, Link Control's Connect, a scheduled sync):
-  only that modem, as `--use-modem` would, but for this station only, and only until the entry's time span ends. The
-  global `--use-modem` setting is not changed. When the span has ended, the next Call looks at the plan again.
+- **That modem goes first for the calls you start to that station from the Chat and Sync tabs** (**Call**, **Call &
+  sync**), for this station only and only until the entry's time span ends. The global `--use-modem` setting is not
+  changed. When the span has ended, the next Call looks at the plan again. **When that modem is not set up here or its
+  call does not connect, the call falls back to the usual ranking** and the tab says so ("TESTB's map entry says KISS,
+  it did not connect (...): calling over Signum's own modem instead"). **Nothing else is steered by a pick**: scheduled
+  syncs, the automatic LAN syncs, bundles passed on, probes and Link Control's Connect keep the router's usual choice,
+  and the automatic LAN sync with that station goes on as before.
 - **The radio is tuned to the entry's frequency** (and its mode, when the entry gives one) through the scheduler's
   rigctld (`--sched-rig`, by default `--rig-freq`'s: [Schedule](schedule.md#options)), the same path a schedule's
   frequency changes take. This is rig control only: nothing is keyed and nothing goes on the air until you press Call.
@@ -67,7 +76,7 @@ station, else the first in the plan. Then, at once:
   | `...: the modem's radio is not under Signum's control (...), tune it to 145050 kHz yourself` | no rigctld, or `--dest-tune` says not this modem |
   | `...: a link, a transmission or a sync is in progress: the radio is not retuned` | busy |
   | `TESTB's map entry lists nothing for now: Signum will use the usual route` | the plan has no entry for now (or none where it answers calls) |
-  | `TESTB listens now on ARDOP, 7102 kHz (...): this station has no ARDOP modem, so Signum will use the usual route` | no modem here for it |
+  | `TESTB listens now on ARDOP, 7102 kHz (...): ARDOP is not set up here: the call goes over KISS (127.0.0.1:8001) instead` | no modem here for it: the usual ranking's first |
   | `no map entry for TESTB: Signum will use the usual route` | no record of the station is held |
 
   With nothing chosen, everything is as before.
@@ -92,9 +101,10 @@ waits the second or two it takes.
 
 **Use my own modem and frequency.** The toggle next to the station opens a modem list (Signum's own modem and each
 modem this station has, by name: `KISS 127.0.0.1:8001`), a kHz field and an optional mode (`PKTUSB`, `FM`,
-`USB:2400`). **Use** applies it: the calls to that station go over that modem, and the radio is tuned to that
-frequency (as above; kHz empty or 0 leaves it where it is). It wins over the map entry and over `--use-modem`, for that
-station only. It holds for this run (Signum does not save it) until you untick the toggle, which goes back to the map
+`USB:2400`). **Use** applies it: the Chat and Sync tab calls to that station go over that modem only, and the radio is
+tuned to that frequency (as above; kHz empty or 0 leaves it where it is). **It does not fall back**: when that modem is
+not set up or its call does not connect, the call fails and says why (you chose it). It wins over the map entry and
+over `--use-modem`, for that station only. It holds for this run (Signum does not save it) until you untick the toggle, which goes back to the map
 entry. Picking the station again tunes to your own frequency again. To chat on a frequency and modem the map entry does
 not list, this is the way.
 

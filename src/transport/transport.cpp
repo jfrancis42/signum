@@ -180,13 +180,19 @@ std::string Hub::modem_of(const Adapter &a)
 	return sp == std::string::npos || f.empty() ? f : f + ":" + n.substr(sp + 1);
 }
 
-std::string Hub::modem_for(const std::string &peer, std::string *from) const
+const Hub::Pick *Hub::pick_of(const std::string &peer) const
+{
+	const auto it = picks.find(upper(peer));
+	return it == picks.end() || it->second.modem.empty() ? nullptr : &it->second;
+}
+
+std::string Hub::modem_for(const std::string &peer, std::string *from, bool user) const
 {
 	auto say = [&](const char *w) { if (from) *from = w; };
-	const auto it = picks.find(upper(peer));
-	if (it != picks.end() && it->second.manual && !it->second.modem.empty()) { say("manual"); return it->second.modem; }
+	const Pick *pk = user ? pick_of(peer) : nullptr;
+	if (pk && pk->manual) { say("manual"); return pk->modem; }
 	if (use_modem != "auto") { say("use-modem"); return use_modem; }
-	if (it != picks.end() && !it->second.modem.empty() && (it->second.until <= 0 || it->second.until > int64_t(std::time(nullptr)))) { say("map"); return it->second.modem; }
+	if (pk && (pk->until <= 0 || pk->until > int64_t(std::time(nullptr)))) { say("map"); return pk->modem; }
 	say("auto");
 	return "auto";
 }
@@ -209,10 +215,25 @@ std::string Hub::forced_panel() const
 	return "";
 }
 
-std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &pin) const
+std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &pin, bool user) const
+{
+	std::string from;
+	const std::string um = modem_for(peer, &from, user);   // --use-modem, or (user) this station's pick for the peer
+	if (from != "map") return routes_over(um, peer, pin);
+	// the map entry's modem first, then the usual ranking (without what is tried already): the call falls back
+	std::vector<Route> r = routes_over(um, peer, pin);
+	for (Route &x : r) x.picked = true;
+	for (const Route &x : routes_over("auto", peer, pin)) {
+		bool dup = false;
+		for (const Route &e : r) dup = dup || (e.kind == x.kind && e.addr == x.addr && e.ad == x.ad);
+		if (!dup) r.push_back(x);
+	}
+	return r;
+}
+
+std::vector<Hub::Route> Hub::routes_over(const std::string &um, const std::string &peer, const std::string &pin) const
 {
 	std::vector<Route> r;
-	const std::string um = modem_for(peer);   // --use-modem, or this station's pick for the peer (its map entry, the operator's)
 	if (um == "own") {   // Signum's radio link only
 		if (have_core && (pin.empty() || pin == "signum")) { Route x; x.kind = "signum"; r.push_back(x); }
 		return r;

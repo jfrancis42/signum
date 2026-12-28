@@ -322,7 +322,8 @@ example) is skipped, but the record is kept, and so are unknown keys inside an e
 no `w` key, so its bytes are as before.
 
 **Picking a station uses it.** When you pick a station in the Chat or Sync tab, Signum takes the entry of its plan that
-holds now (where it answers calls, on a modem this station has), chooses that modem for the calls to it and tunes the
+holds now (where it answers calls, on a modem this station has), puts that modem first for the calls you start to it
+from those tabs and tunes the
 radio to the entry's frequency and mode ([Transports: picking a station](transports.md#picking-a-station-its-map-entry)).
 So a plan entry with its frequency (`vara-fm 145050`, not `vara-fm 0`) is what lets other stations find you there.
 

@@ -180,8 +180,11 @@ points U+0000-U+00FF to one byte each; send text the same way).
 Picking a station in the Chat or Sync tab ([transports](../../docs/md/transports.md#which-transport-is-used), the map
 entry step) chooses the modem the calls to it go over and tunes the radio to the frequency its map entry (its node
 record's watch plan) gives for the current UTC time, or to the operator's own choice. Rig control only: nothing is
-keyed. The choice holds for every call to that station (`chat_call`, `sync_call`, `connect`, a scheduled sync): an
-automatic one until the map entry's span ends, the operator's own until it is cleared or Signum restarts.
+keyed. The choice counts only for the operator's calls from the Chat and Sync tabs (`chat_call`, `sync_call`): an
+automatic one until the map entry's span ends, the operator's own until it is cleared or Signum restarts. Scheduled and
+LAN syncs, bundles, probes and `connect` keep the usual choice. A map entry's modem goes first and the call falls back to
+the usual ranking when it is not set up here or does not connect (a `fallback` event says so); the operator's own choice
+is the only way (no fallback).
 
 | Request | Fields | Answer |
 |---|---|---|
@@ -195,12 +198,16 @@ STATION: `peer`, `tab`, `choice` (`auto` or `manual`), `node` (the record used, 
 none), `modem` (what the next call goes over: `own`, `FAMILY:WHERE`, `auto` = the usual route, or the forced
 `--use-modem`), `from` (`map`, `manual`, `use-modem`, `auto`), `khz`, `mode`, `bw`, `until` (UTC s; 0 = no end),
 `tune` (`tuning`, `tuned`, `not_controlled`, `busy`, `failed`, `none`), `text` (what the GUI shows: "TESTB listens now
-on KISS, 145050 kHz (map entry, 00:00-24:00 UTC): radio tuned (rigctld reads 145050 kHz)") and `manual` (`modem`,
+on KISS, 145050 kHz (map entry, 00:00-24:00 UTC): radio tuned (rigctld reads 145050 kHz)"), `call_note` (the last
+call's fallback, "" = none) and `manual` (`modem`,
 `khz`, `mode`: the operator's own choice, empty when none).
 
 On the `transport` stream: `{"type":"dest","event":"choice","data":STATION}` after each request (to every client),
 `{"type":"dest","event":"tuned","data":STATION}` when rigctld has answered (`tune` `tuned` or `failed`), and
-`{"type":"dest","event":"call","data":{"peer","kind","ok","text"}}` for a call that waited for the radio. A
+`{"type":"dest","event":"call","data":{"peer","kind","ok","text"}}` for a call that waited for the radio,
+`{"type":"dest","event":"fallback","data":STATION}` when a call left the map entry's modem for the usual ranking
+(STATION's `call_note`: "TESTB's map entry says KISS, it did not connect (...): calling over Signum's own modem
+instead"; also in `text`). A
 `chat_call` or `sync_call` that arrives while the radio is being tuned for that station waits for it (answered
 "calling N0XYZ once the radio is tuned for it"), and is not placed if the tuning fails; while it is tuned for
 another station the call is refused (call again in a moment).

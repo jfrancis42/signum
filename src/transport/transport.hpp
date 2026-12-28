@@ -230,12 +230,15 @@ public:
 		std::string kind, addr;
 		Adapter *ad = nullptr;           // null: Signum's radio link
 		double score = 0, rate = 0, p_ok = 1;
+		bool picked = false;             // over the modem of the station's map entry (user calls only: modem_for)
 		std::string key() const { return kind + " " + addr; }
 	};
 	// The ways to reach `peer`, best first. pin: only that transport (testing; the API's "transport").
-	// With a modem forced (use_modem below, or the station's pick: modem_for): only that modem's routes (Signum's
-	// radio link only for "own").
-	std::vector<Route> routes(const std::string &peer, const std::string &pin) const;
+	// With a modem forced (use_modem below): only that modem's routes (Signum's radio link only for "own").
+	// user: a call the operator starts from the Chat or Sync tab, where the station's pick counts (modem_for): the
+	// operator's own choice is the only way then; the map entry's modem goes first (picked), the usual routes after it.
+	// Every other call (scheduled and LAN syncs, bundles, probes, the keyboard link) leaves the picks alone.
+	std::vector<Route> routes(const std::string &peer, const std::string &pin, bool user = false) const;
 
 	// --use-modem (docs/md/transports.md "Forcing a modem"): which modem every outgoing link (chat, sync) goes over.
 	// "auto" (default): the choice above; "own": Signum's own radio link only; vara|ardop|kiss|agw|scs|tcp: that
@@ -258,13 +261,17 @@ public:
 	// dest_select / dest_manual set it): the modem the calls to that station go over, as use_modem takes it ("own",
 	// FAMILY[:WHERE]). manual: the operator's, which wins over use_modem; else the map entry's, which use_modem wins
 	// over, held until `until` (UTC s, the end of the entry's span).
-	struct Pick { std::string modem; bool manual = false; int64_t until = 0; };
+	// what: the map entry's transport in words ("VARA FM"), for the message when the call falls back.
+	struct Pick { std::string modem; bool manual = false; int64_t until = 0; std::string what; };
 	std::map<std::string, Pick> picks;   // by the station's call as called (upper case)
-	// The modem a call to `peer` goes over now ("auto": the ranking), and why (from: manual, use-modem, map, auto)
-	std::string modem_for(const std::string &peer, std::string *from = nullptr) const;
+	// The modem a call to `peer` goes over now ("auto": the ranking), and why (from: manual, use-modem, map, auto).
+	// user: a Chat or Sync tab call (the picks count); else use_modem or the ranking only.
+	std::string modem_for(const std::string &peer, std::string *from = nullptr, bool user = false) const;
+	const Pick *pick_of(const std::string &peer) const;   // the station's pick (null: none)
 	std::string forced_why() const;      // "" or why the forced modem cannot carry a link (none of that kind set up)
 	std::string forced_panel() const;    // the front panel use_modem names: an adapter's name(), "own", "" (auto)
 	Adapter *adapter_for(const std::string &kind, const std::string &addr) const;
+	std::vector<Route> routes_over(const std::string &um, const std::string &peer, const std::string &pin) const;   // (routes: over modem setting um)
 
 	// Every loop period: the adapters, and the wrappers around external modems' links (crypto_link.cpp)
 	void pump(double now);

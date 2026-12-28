@@ -9,8 +9,11 @@
 //   dest_manual {peer, clear: true}            back to the map entry
 //   dest_state                                 the modems to choose from, and every station's choice
 //
-// The choice is the Hub's pick for the station (Hub::picks, used by Hub::routes for every call to it: chat, sync,
-// the keyboard link). --use-modem forced wins over a map entry's choice; the operator's own choice wins over both.
+// The choice is the Hub's pick for the station (Hub::picks), used by Hub::routes only for the calls the operator
+// starts from the Chat and Sync tabs (chat_call, sync_call): scheduled and LAN syncs, bundles, probes and the keyboard
+// link keep the usual choice. A map entry's modem goes first and the call falls back to the usual routes when it is
+// not set up or does not connect (the tab is told: note); the operator's own choice is the only way (no fallback).
+// --use-modem forced wins over a map entry's choice; the operator's own choice wins over both.
 // A link already up is never retuned. Lives on the audio loop's thread (the front end's pump), never blocks.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -133,6 +136,16 @@ public:
 		return "";
 	}
 
+	// The call to `peer` left its map entry's modem for the usual routes (SyncIface::on_dest_note): shown in the tab.
+	void note(const std::string &peer, const std::string &text)
+	{
+		auto it = st_.find(up(peer));
+		if (it == st_.end()) return;
+		it->second.call_note = text;
+		say(text);
+		emit(it->second, "fallback");
+	}
+
 	void pump(double now)
 	{
 		if (tj_.on && now - tj_.t0 > 30) tuned(false, 0, "no answer from rigctld in 30 s");
@@ -154,10 +167,11 @@ private:
 		int64_t until = 0;
 		std::string tune;                    // none, tuning, tuned, already, not_controlled, busy, failed, off
 		std::string head, tune_text, note;   // what the GUI shows: head + ": " + tune_text (+ note)
+		std::string call_note;               // the last call's fallback from the map entry's modem (note())
 		// the operator's own choice
 		std::string m_modem, m_mode;
 		double m_khz = 0;
-		std::string text() const { return head + (tune_text.empty() ? "" : ": " + tune_text) + (note.empty() ? "" : "; " + note); }
+		std::string text() const { return head + (tune_text.empty() ? "" : ": " + tune_text) + (note.empty() ? "" : "; " + note) + (call_note.empty() ? "" : ". " + call_note); }
 		std::string json() const
 		{
 			std::string j = "{\"peer\":" + jsonm::quote(peer) + ",\"tab\":" + jsonm::quote(tab) + ",\"choice\":\"" + (manual ? "manual" : "auto") + "\",\"node\":" + jsonm::quote(node) +
@@ -169,7 +183,7 @@ private:
 				     ",\"utc\":\"" + t + "\",\"days\":" + jsonm::quote(entry.days_text()) + ",\"text\":" + jsonm::quote(entry.text()) + "}";
 			} else j += "null";
 			j += ",\"modem\":" + jsonm::quote(modem) + ",\"from\":" + jsonm::quote(from) + ",\"khz\":" + sched::khz_text(khz) + ",\"mode\":" + jsonm::quote(mode) + ",\"bw\":" + std::to_string(bw) +
-			     ",\"until\":" + std::to_string((long long)until) + ",\"tune\":" + jsonm::quote(tune) + ",\"text\":" + jsonm::quote(text()) +
+			     ",\"until\":" + std::to_string((long long)until) + ",\"tune\":" + jsonm::quote(tune) + ",\"text\":" + jsonm::quote(text()) + ",\"call_note\":" + jsonm::quote(call_note) +
 			     ",\"manual\":{\"modem\":" + jsonm::quote(m_modem) + ",\"khz\":" + sched::khz_text(m_khz) + ",\"mode\":" + jsonm::quote(m_mode) + "}}";
 			return j;
 		}
@@ -208,14 +222,18 @@ private:
 	void automatic(St &s, int64_t t)
 	{
 		s.chosen = false;
-		s.modem.clear(); s.khz = 0; s.mode.clear(); s.bw = 0; s.until = 0; s.tune = "none"; s.tune_text.clear(); s.note.clear();
+		s.modem.clear(); s.khz = 0; s.mode.clear(); s.bw = 0; s.until = 0; s.tune = "none"; s.tune_text.clear(); s.note.clear(); s.call_note.clear();
 		hub->picks.erase(s.peer);   // (the ranking below is the Hub's own, without a pick)
 		const std::vector<hfsync::NodeWatch> plan = sync->watch_of(s.peer, s.node);
 		s.record = !s.node.empty();
 		s.plan = int(plan.size());
 		const bool forced = hub->use_modem != "auto";
 		std::vector<std::string> ranked;
-		for (const auto &r : hub->routes(s.peer, "")) ranked.push_back(r.kind);
+		std::string first;   // the usual route's first way, in words (what the call goes over without a pick)
+		for (const auto &r : hub->routes(s.peer, "")) {
+			if (ranked.empty()) first = r.ad ? transport::dest::transport_text(r.kind) + " (" + (r.addr.empty() ? r.ad->name() : r.addr) + ")" : std::string("Signum's own modem");
+			ranked.push_back(r.kind);
+		}
 		const transport::dest::Choice c = transport::dest::choose(plan, t, [&](const hfsync::NodeWatch &w) {
 			const std::string m = transport::dest::modem_for_entry(*hub, w.tr);
 			return forced && !m.empty() && !same_modem(m, hub->use_modem) ? std::string() : m;
@@ -231,7 +249,8 @@ private:
 				const hfsync::NodeWatch &w = plan[size_t(c.unusable[0])];
 				s.head = s.peer + " listens now on " + entry_words(w) + " (map entry, " + span_words(w) + ")";
 				const std::string m = transport::dest::modem_for_entry(*hub, w.tr);
-				s.tune_text = m.empty() ? "this station has no " + transport::dest::transport_text(w.tr) + " modem, so " + usual
+				s.tune_text = m.empty() ? transport::dest::transport_text(w.tr) + " is not set up here: " +
+				                              (forced ? usual : first.empty() ? "and there is no other way to reach " + s.peer : "the call goes over " + first + " instead")
 				                        : "Modem (--use-modem " + hub->use_modem + ", Configure tab) wins over the map entry: the call goes over " +
 				                              transport::dest::modem_text(*hub, hub->use_modem) + " and the radio is not tuned";
 			} else {
@@ -249,7 +268,7 @@ private:
 		s.khz = w.khz;
 		s.mode = w.mode;
 		s.bw = w.bw;
-		if (!forced) { transport::Hub::Pick p; p.modem = c.modem; p.until = c.until; hub->picks[s.peer] = p; }
+		if (!forced) { transport::Hub::Pick p; p.modem = c.modem; p.until = c.until; p.what = transport::dest::transport_text(w.tr); hub->picks[s.peer] = p; }
 		s.head = s.peer + " listens now on " + entry_words(w) + " (map entry, " + span_words(w) + ")";
 		if (forced) s.note = "Modem (--use-modem " + hub->use_modem + ", Configure tab) is set to the same modem";
 		tune(s);
@@ -266,7 +285,7 @@ private:
 		s.mode = s.m_mode.substr(0, c);
 		s.bw = c == std::string::npos ? 0 : std::atoi(s.m_mode.c_str() + c + 1);
 		s.until = 0;
-		s.tune = "none"; s.tune_text.clear(); s.note.clear();
+		s.tune = "none"; s.tune_text.clear(); s.note.clear(); s.call_note.clear();
 		s.head = "your own choice for " + s.peer + ": " + transport::dest::modem_text(*hub, s.modem) + (s.khz > 0 ? ", " + sched::khz_text(s.khz) + " kHz" : "") + (s.mode.empty() ? "" : " " + s.m_mode);
 		if (hub->use_modem != "auto" && !same_modem(s.modem, hub->use_modem)) s.note = "it wins over Modem (--use-modem " + hub->use_modem + ") for " + s.peer;
 		tune(s);

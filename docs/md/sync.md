@@ -120,7 +120,8 @@ delete to the other station (and to `hf-sync`), so loose files at the top of `N0
 - **Picking a station** (typing its call and leaving the field, or clicking its folder) selects the modem and tunes
   the radio from that station's map entry (its [watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day))
   for the current UTC time, as the Chat tab does; the line under the call field says what was chosen and done, and
-  **Use my own modem and frequency** sets them yourself for that station. Nothing is sent until **Call & sync**.
+  **Use my own modem and frequency** sets them yourself for that station. Nothing is sent until **Call & sync**, the
+  only call that uses the choice: scheduled syncs and the automatic LAN sync with that station keep the usual route.
   [Transports: picking a station](transports.md#picking-a-station-its-map-entry).
 - **On a link that is already up** (a chat with that station, say), **Call & sync** syncs over it: no new call,
   no hang-up first. When the sync ends, the link stays up for the chat. A link with a different station is

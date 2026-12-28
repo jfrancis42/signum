@@ -37,7 +37,9 @@ in the queue and goes at the next connect; you never have to be linked to write.
   that the map entry lists nothing for now (then the call goes as above). **Use my own modem and frequency** next to it
   picks the modem and the kHz (and a mode) yourself, to chat on a frequency and modem the map entry does not list; it
   holds for that station until you untick it. [Transports: picking a station](transports.md#picking-a-station-its-map-entry)
-  has the rules (`--use-modem` wins over the map entry, your own choice over both; a link already up is never retuned).
+  has the rules (`--use-modem` wins over the map entry, your own choice over both; the map entry's modem falls back to
+  the usual route when it is not set up or does not connect, your own choice does not; a link already up is never
+  retuned). Only **Call** uses the choice: Link Control's Connect and everything automatic keep the usual route.
 - **On a link that is already up** (a sync with that station, say, on any transport), **Call** starts the chat
   over it: no new call, no hang-up first. A link with a different station is refused (end it first).
 - **Listen for calls** (ticked by default) lets Signum answer an incoming chat and chat with it. It answers

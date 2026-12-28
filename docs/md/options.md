@@ -173,8 +173,11 @@ Other ways for a sync to reach a station besides the radio link; Signum picks on
 
 | Option | Default | What it does |
 |---|---|---|
-| `--address-book FILE` | `~/.config/signum/address-book` | which transports reach which station: lines `CALL internet HOST:PORT`, (training only) `CALL sim-hf\|sim-vhf\|sim-vara-fm HOST:PORT [hours=H-H] [fail=P]`, `CALL rf-ip HOST:PORT`, `CALL ax25 CALL-SSID[@HOST:PORT]`, `CALL vara-fm [CALL][@HOST:PORT]`, `CALL vara-hf [CALL][@HOST:PORT]`, `CALL signum` |
-| `--tcp-listen MODE:[ADDR:]PORT` | off | accept TCP links: `internet` (encrypted, in every build) or `rf-ip` (an amateur IP mesh: identity proved, data in clear); repeatable; calling out needs none |
+| `--address-book FILE` | `~/.config/signum/address-book` | which transports reach which station: lines `CALL internet HOST:PORT [class=lan\|internet]`, `CALL lan HOST:PORT`, (training only) `CALL sim-hf\|sim-vhf\|sim-vara-fm HOST:PORT [hours=H-H] [fail=P]`, `CALL rf-ip HOST:PORT`, `CALL ax25 CALL-SSID[@HOST:PORT]`, `CALL vara-fm [CALL][@HOST:PORT]`, `CALL vara-hf [CALL][@HOST:PORT]`, `CALL signum` |
+| `--tcp-listen MODE[:[ADDR:]PORT][,class=lan\|internet\|auto]` | off | accept TCP links: `internet` (encrypted, in every build), `lan` (the same wire; every link answered is a LAN link, part of the mesh) or `rf-ip` (an amateur IP mesh: identity proved, data in clear); no port: the designated port (`--tcp-port`), or the next free one up to 9 above when it is taken; `class=` overrides the class by address (`internet` and `lan` only); repeatable; calling out needs none ([LAN, WAN, VPN](transports.md#signum-instances-over-a-lan-wan-or-vpn)) |
+| `--tcp-port N` | 7390 | the designated port of a `--tcp-listen` given without one |
+| `--tcp-lan HOST:PORT\|auto\|none` | `auto` | the LAN addresses this station's node record says (`r.l`); `auto`: the addresses its `lan` and `internet` listeners answer at on a LAN (private ones; never loopback or link-local); repeatable ([the map entry](transports.md#the-map-entry-lan-addresses-in-the-node-record)) |
+| `--lan-sync on\|off\|MIN` | `on` (5 min) | sync by itself with each neighbour whose best way is a LAN link: within seconds when something is queued for it, every MIN minutes (0.2 to 1440) otherwise; LAN ways only ([the LAN sync](transports.md#moving-traffic-on-by-itself-the-lan-sync)) |
 | `--tcp-trust stored\|verified` | `stored` | the far station's key must be stored here for its call (default), or stored and verified |
 | `--tcp-bootstrap CALL` | | allow first contact with CALL over TCP for 30 minutes: its key is stored (unverified) |
 | `--tcp-sign on\|off` | on | `rf-ip`: a 16-byte tag on every record |

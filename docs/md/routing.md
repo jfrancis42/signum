@@ -99,13 +99,30 @@ nearest by hops: a holder one hop away that is heard only at night loses to one 
 every hour. `Bundles::anycast_fn` stays as the hook for another policy. Group labels are copied at the source,
 then each copy is routed like any bundle.
 
+## LAN links are part of the mesh
+
+The **mesh** is every RF link (Signum's own modem, AX.25, KISS, VARA, ARDOP, PACTOR, `rf-ip`) **and every LAN link**
+(owner, 2026-12-27): a TCP link of class `lan`, the operator's own network or a VPN he counts as his
+([Signum instances over a LAN, WAN or VPN](transports.md#signum-instances-over-a-lan-wan-or-vpn)). A LAN link may be
+the only link between two parts of the mesh, carries every class, and is priced like any link (a prior of 200 kB/s
+and 5 s to set up until it is measured; no airtime limit, which is for radio). The public internet keeps the rule
+below. Where the two ends of one TCP link disagree (one says `lan`, the other `internet`), the link is taken as the
+internet. Records that say a link's transport is `lan` are read by an older build as not RF: it does not route over
+them (the safe side).
+
+Example (the owner's): N0AAA has only 1200 baud packet, N0CCC only HF; N0BBB-1 (packet) and N0BBB-2 (HF) are one
+operator's two nodes on one LAN. N0AAA's route table shows `N0CCC by N0BBB-1: N0BBB-1 kiss -> N0BBB-2 lan -> N0CCC
+signum`, of class rf (the mesh), with no address book entry for N0CCC anywhere; each node takes custody in turn and
+the receipt returns the same way. N0BBB-1 passes a bundle for N0BBB-2 on within seconds by itself (the LAN sync);
+the RF hops go with their next sync.
+
 ## The internet: an accelerator, never the only link
 
 - A bundle of class 0 to 4 never goes over the internet: small and urgent traffic stays on RF, which works when
   the internet does not.
 - A **bulk** bundle (class 5 or more; `internet_min_class` in the bundle config) may use an internet link as a
-  head start, but **only if an RF path to the same destination exists** in the RF-only graph. The internet speeds
-  up what RF could carry; it never joins two parts of the mesh by itself.
+  head start, but **only if a mesh path (RF or LAN) to the same destination exists**. The internet speeds
+  up what the mesh could carry; it never joins two parts of the mesh by itself.
 - A destination reached only through the internet is **held** ("reachable only through the internet") and shown
   as such, unless the sender explicitly allowed it: `bundle_send` with `"internet_ok": true` (the header carries
   `"inet":true` along the whole path).

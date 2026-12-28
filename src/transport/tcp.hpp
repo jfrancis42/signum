@@ -1,5 +1,8 @@
 // tcp.hpp: the TCP transports (docs/md/transports.md): `internet` (encrypted, both ends authenticated) and `rf-ip`
 // (the amateur IP meshes, AREDN and HamWAN: the same handshake in verify mode, identity proved, data in clear).
+// An `internet` link is of class `lan` or `internet` (reach.hpp, docs/md/transports.md "Signum instances over a LAN,
+// WAN or VPN"): the same wire and the same encryption; only the routing treats them differently (a LAN link is part of
+// the mesh). Its transport name is then "lan". Each end classes its own side; nothing about it goes on the wire.
 //
 // THE RULES. Internet links are encrypted, in every build (the amateur rules govern what goes out over the air, not
 // what crosses the internet); there is no plain mode. An amateur IP mesh is RF, so rf-ip never encrypts: the
@@ -152,6 +155,8 @@ public:
 	// the adapter's
 	void adopt(int fd);                          // an accepted socket (responder)
 	void dial(const std::string &host, const std::string &port);   // the connect thread (caller)
+	void set_lan(bool on) { lan_ = on; }         // an internet-mode link of class lan (its transport name is "lan")
+	bool lan() const { return lan_; }
 	// Through a relay (relay.hpp): before the link's own session, a control channel to the relay `relay_call` (its key
 	// checked by `rtrust`) sends `cmd` ("CALL X" or "ACC ID") and waits for the splice; then the link's own session
 	// runs end to end over the same socket. Call before dial().
@@ -165,6 +170,7 @@ public:
 
 private:
 	bool caller_;
+	bool lan_ = false;
 	State st_ = State::CALLING;
 	SecureChannel ch_;
 	std::string peer_, where_;
@@ -185,10 +191,20 @@ class RelayServer;   // relay.hpp
 
 class TcpAdapter : public Adapter {
 public:
+	// The designated port (docs/md/transports.md "Designated ports"): a listener given without a port takes it, or the
+	// next free one up to kPortSpan above it when another program (another Signum on this machine) holds it.
+	static constexpr int kDefaultPort = 7390;
+	static constexpr int kPortSpan = 9;
+	int default_port = kDefaultPort;             // --tcp-port
 	struct Listener {
 		SecureChannel::Mode mode;
-		std::string spec;                        // as given: "internet:7300"
+		std::string spec;                        // as given: "internet:7300", "lan", "lan:192.168.1.20:7390,class=lan"
+		std::string host;                        // "" = every address
+		int port = 0;                            // 0 = the designated port (default_port, or the next free one)
+		int bound = 0;                           // the port it listens on (0: not open)
+		char cls = 'a';                          // the class of the links it answers: 'a' by the caller's address, 'l' lan, 'i' internet
 		int fd = -1;
+		std::string where() const;               // "lan 0.0.0.0:7390"
 	};
 	std::function<std::string()> mycall;
 	std::function<void(const std::string &)> log;
@@ -213,8 +229,8 @@ public:
 	static bool parse_listen(const std::string &spec, Listener &l, std::string &err);
 
 	std::string name() const override { return "tcp"; }
-	bool serves(const std::string &kind) const override { return kind == "internet" || kind == "rf-ip"; }
-	bool rf(const std::string &kind) const override { return kind != "internet"; }
+	bool serves(const std::string &kind) const override { return kind == "internet" || kind == "lan" || kind == "rf-ip"; }
+	bool rf(const std::string &kind) const override { return kind == "rf-ip"; }
 	double prior_rate(const std::string &) const override { return 200000.0; }
 	void pump(double now) override;
 	std::shared_ptr<Link> call(const std::string &peer, const std::string &kind, const std::string &addr, std::string &err) override;

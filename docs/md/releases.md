@@ -6,6 +6,18 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (3.0.0-pre5)
 
 Added:
+- **Signum instances over a LAN, WAN or VPN, as part of the mesh** (owner, 2026-12-27): a TCP link is of class `lan`
+  (private, loopback, link-local and ULA addresses, `.local`/`.lan`/`.home.arpa` names, or marked: address book kind
+  `lan` or `class=lan|internet`, `--tcp-listen lan` or `,class=`) or `internet`. The router counts LAN links as
+  mesh links like RF (they may join two parts of the mesh; every class); the public internet stays an accelerator
+  only. Node records say the LAN addresses (`r.l`, set from the listeners; `--tcp-lan` for NAT/VPN), and a station
+  with the far station's key stored connects from them without an address-book line. Designated port 7390
+  (`--tcp-port`), the next free one when another Signum on the machine has it. A station whose best way to a
+  neighbour is a LAN link syncs with it by itself (`--lan-sync`), so N0AAA (packet) -> N0BBB-1 -(LAN)- N0BBB-2 ->
+  N0CCC (HF) delivers with the receipt back, routed from the map entries alone. The node details in the Network tab
+  show the LAN addresses and each link's class. Additive: no flavor change; an older build reads a `lan` link as not
+  RF. [Signum instances over a LAN, WAN or VPN](transports.md#signum-instances-over-a-lan-wan-or-vpn),
+  [Routing](routing.md#lan-links-are-part-of-the-mesh).
 - **A loopback command for every external modem** (owner, 2026-12-27): `signum-loopback-xara-licensed`, `-xara-unlicensed`
   (also `signum-loopback-unlicensed`), `-xara-fm`, `-wrol-xara` (`--crypto aes|pqc`), `-mercury`, `-data2g-hf`, `-data2g-fm`,
   `-aether-hf`, `-aether-fm`, `-ionhf`, `-vardefm`, `-ardop`, `-modem73`, `-1200-direwolf`, `-9600-direwolf`, `-agw-direwolf`.

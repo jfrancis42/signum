@@ -1605,7 +1605,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		// options are taken and ignored, so a settings file written for another package still starts it.
 		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
-		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack", "--use-modem",
+		                               "--tcp-sign", "--tcp-public", "--tcp-port", "--tcp-lan", "--lan-sync", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack", "--use-modem",
 		                               "--address-book", "--watch"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"

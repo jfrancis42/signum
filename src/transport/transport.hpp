@@ -5,6 +5,7 @@
 //
 //   signum  Signum's own radio link (P1-P3, GQTor): the station core's one ARQ link (CoreLink below)
 //   internet  TCP with a Noise session, encrypted, both ends proving their key for their call sign (tcp.hpp)
+//   lan     the same TCP link over the operator's own LAN or VPN (class lan, reach.hpp): part of the mesh in routing
 //   rf-ip   TCP over an amateur IP mesh (AREDN, HamWAN): the same handshake in verify mode, data in clear (tcp.hpp)
 //   ax25    AX.25 connected mode through Dire Wolf's AGW port (agw.hpp)
 //   vara-fm, vara-hf  an external VARA FM / VARA HF modem driven through its TCP ports (vara_modem.hpp)
@@ -50,7 +51,8 @@ std::string num(double v, int prec = 1);
 
 // What a link is, for the API and the GUI ("via"): never used to make security decisions above this layer.
 struct Info {
-	std::string transport;               // "signum", "internet", "rf-ip", "ax25", "vara-fm", "vara-hf", "pactor", "kiss"
+	std::string transport;               // "signum", "internet", "lan", "rf-ip", "ax25", "vara-fm", "vara-hf", "pactor", "kiss"
+	std::string net_class;               // a TCP link's class: "lan" or "internet" (reach.hpp); "" = not TCP
 	std::string detail;                  // "P3", "1200 baud", "host:port"
 	std::string channel;                 // where: host:port, CALL-SSID via host:port
 	bool rf = true;                      // amateur RF (internet: false)
@@ -159,6 +161,8 @@ private:
 
 // The address book: which transports reach a peer, and where. One line per way:  CALL TRANSPORT ADDRESS
 //   N0AAA internet n0aaa.example.org:7300      N0AAA rf-ip 10.54.1.2:7300      N0AAA ax25 N0AAA-7[@host:port]
+//   N0AAA lan 192.168.1.20:7390        (a LAN or VPN link: an internet line to a private address is one too, by
+//                                       its address; the word class=lan or class=internet after the address decides)
 //   N0AAA vara-hf [N0AAA][@host:port]   (the call the VARA modem connects to; default: the station's own call)
 //   N0AAA ardop [N0AAA][@host:port]      (the call the ARDOP modem connects to; default: the station's own call)
 //   N0AAA pactor [N0AAA][@PORT]          (the call an external SCS modem connects to; @PORT: which --scs-modem)
@@ -166,7 +170,8 @@ private:
 // A peer not in it is reached by Signum's radio link, as before.
 struct Address {
 	std::string call, kind, addr;
-	std::string opts;                    // words after the address (training's simulated links: hours=06-18)
+	std::string opts;                    // words after the address (training's simulated links: hours=06-18; class=lan)
+	std::string given;                   // the kind as written, when the class changed it (internet -> lan), else ""
 };
 class AddressBook {
 public:
@@ -179,7 +184,7 @@ public:
 	std::string station_for(const std::string &kind, const std::string &far_call) const;
 	std::string json() const;
 	// (the simulated transports, sim-hf, sim-vhf and sim-vara-fm, only in training mode: docs/md/training.md)
-	static bool valid_kind(const std::string &k) { return k == "internet" || k == "rf-ip" || k == "ax25" || k == "vara-fm" || k == "vara-hf" || k == "ardop" || k == "pactor" || k == "kiss" || k == "signum" || (training::on() && training::sim_kind(k)); }
+	static bool valid_kind(const std::string &k) { return k == "internet" || (k == "lan" && !training::on()) || k == "rf-ip" || k == "ax25" || k == "vara-fm" || k == "vara-hf" || k == "ardop" || k == "pactor" || k == "kiss" || k == "signum" || (training::on() && training::sim_kind(k)); }
 };
 
 // What each (peer, transport) has done: kept across runs, the cost the Hub ranks by.
@@ -214,6 +219,11 @@ public:
 	// external modem only (the first of that kind configured, or the one named: "vara:127.0.0.1:8300", "kiss:8001").
 	// Answering calls is never restricted. The GUI's front panel follows it while no link is up.
 	std::string use_modem = "auto";
+	// --lan-sync (docs/md/transports.md "Signum instances over a LAN, WAN or VPN"): a station reached over a LAN link
+	// is synced with by itself: within seconds when something is queued for it, and every lan_poll_s otherwise (so
+	// what it holds for us comes in too). A LAN costs no airtime; it is how N0BBB-1 passes a bundle on to N0BBB-2.
+	bool lan_sync = true;
+	double lan_poll_s = 300;
 	static bool use_modem_ok(const std::string &v);              // the syntax (auto, own, FAMILY, FAMILY:WHERE)
 	static std::string family_of(const Adapter &a);              // "vara", "ardop", "kiss", "agw", "scs", "tcp" ("": none)
 	std::string use_family() const { return use_modem.substr(0, use_modem.find(':')); }
@@ -240,7 +250,9 @@ public:
 
 private:
 	std::map<std::string, Measure> m_;   // "PEER kind addr"
-	static std::string mkey(const std::string &peer, const std::string &kind, const std::string &addr) { return base_call(peer) + " " + kind + " " + addr; }
+	// (per node: N0BBB-1 and N0BBB-2 are two stations with their own links; a line written before this was per call
+	// and is read for the bare call)
+	static std::string mkey(const std::string &peer, const std::string &kind, const std::string &addr) { return upper(peer) + " " + kind + " " + addr; }
 	void save_stats() const;
 };
 

@@ -419,6 +419,7 @@ std::string NodeBody::json() const
 		auto add = [&](const char *k, const std::string &v) { j += (f ? "\"" : ",\"") + std::string(k) + "\":" + v; f = false; };
 		if (!reach.tk.empty()) add("tk", qb(reach.tk));
 		if (!reach.a.empty()) add("a", strs_json(reach.a, true));
+		if (!reach.l.empty()) add("l", strs_json(reach.l, true));
 		if (!reach.ro.empty()) add("ro", qb(reach.ro));
 		if (!reach.via.empty()) add("via", strs_json(reach.via, true));
 		j += "}";
@@ -507,6 +508,8 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 		const std::string tk = r->str("tk");
 		if (b64_decode(tk, kb) && kb.size() == 32) reach.tk = tk;
 		for (const std::string &a : strs(r->get("a"))) if (reach.a.size() < 8 && signum::transport::reach_addr_ok(a)) reach.a.push_back(a);
+		// (LAN addresses: an addition of 3.0.0-pre5; a build before it ignores the key and passes the record on as it came)
+		for (const std::string &a : strs(r->get("l"))) if (reach.l.size() < 8 && signum::transport::reach_addr_ok(a)) reach.l.push_back(a);
 		if (signum::transport::reach_addr_ok(r->str("ro"))) reach.ro = r->str("ro");
 		for (const std::string &c : strs(r->get("via"))) if (reach.via.size() < 4 && call_ok(c)) reach.via.push_back(c);
 	}
@@ -1823,12 +1826,12 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	j += "],\"links\":[";
 	for (size_t i = 0; i < b.links.size(); i++) {
 		const NodeLink &l = b.links[i];
-		std::snprintf(nb, sizeof nb, ",\"bps\":%.0f,\"at\":%lld,\"hours\":%u,\"last\":%lld,\"q\":%.2f,\"rf\":%s}", l.bps, (long long)l.at, l.hours, (long long)l.last, l.q,
-		              transport_rf(l.tr) ? "true" : "false");
+		std::snprintf(nb, sizeof nb, ",\"bps\":%.0f,\"at\":%lld,\"hours\":%u,\"last\":%lld,\"q\":%.2f,\"rf\":%s,\"mesh\":%s}", l.bps, (long long)l.at, l.hours, (long long)l.last, l.q,
+		              transport_rf(l.tr) ? "true" : "false", transport_mesh(l.tr) ? "true" : "false");
 		j += (i ? "," : "") + std::string("{\"peer\":") + q(l.peer) + ",\"transport\":" + q(l.tr) + ",\"channel\":" + q(l.ch) + nb;
 	}
 	j += "],\"services\":" + strs_json(b.services, false) + ",\"store\":" + std::to_string(b.store) + ",\"revoked\":" + (b.revoked ? "true" : "false");
-	j += ",\"reach\":{\"tk\":" + q(b.reach.tk) + ",\"direct\":" + strs_json(b.reach.a, false) + ",\"relay\":" + q(b.reach.ro) + ",\"via\":" + strs_json(b.reach.via, false) + "}";
+	j += ",\"reach\":{\"tk\":" + q(b.reach.tk) + ",\"direct\":" + strs_json(b.reach.a, false) + ",\"lan\":" + strs_json(b.reach.l, false) + ",\"relay\":" + q(b.reach.ro) + ",\"via\":" + strs_json(b.reach.via, false) + "}";
 	// one call, several nodes: the call it proves it is a node of (op), and its setting of the call's mail home
 	const bool opok = b.has_op && op_proven(r);
 	j += ",\"base\":" + q(node_base_call(call)) + ",\"op_call\":" + q(b.op_call) + ",\"op_proven\":" + (opok ? "true" : "false") +

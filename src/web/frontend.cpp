@@ -92,6 +92,7 @@ struct Options {
 	std::string station_kind;          // --station-kind fixed,portable,mobile|none: how this station is operated, letters ("" = the saved one, "-" = none)
 	std::string area;                  // --area NAME|none: this station's area for the run (routing.md "Areas and the backbone"; "" = the saved one)
 	int backbone = -1;                 // --backbone on|off: a backbone node for the run (-1: the saved setting)
+	int emergency_power = -1;          // --emergency-power yes|no: backup power in an outage, for the run (-1: the saved setting)
 	// the scheduler (docs/md/schedule.md)
 	bool rules_us = true;              // --rules us|none
 	bool sched_off = false;            // --sched off
@@ -401,6 +402,7 @@ public:
 			sync_.area = opt.area;           // (areas: routing.md "Areas and the backbone")
 			sync_.station_kind = opt.station_kind;   // (nodes.md "Fixed, portable, mobile")
 			sync_.backbone = opt.backbone;
+			sync_.emergency_power = opt.emergency_power;   // (nodes.md "Emergency power")
 			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
 				sync_.gw.spacewx = true;
 				if (opt.gw_spacewx != "on") sync_.gw.swpc = opt.gw_spacewx;
@@ -1404,7 +1406,7 @@ private:
 			                                                            {"node_controlled", "controlled"}, {"node_key", "key"},
 			                                                            {"node_alias_set", "alias_set"}, {"node_alias_delete", "alias_delete"},
 			                                                            {"node_alias_trust", "alias_trust"}, {"node_home", "home"}, {"node_callkey", "callkey"},
-			                                                            {"node_position", "position"}, {"node_watch", "watch"}, {"node_area", "area"}, {"node_kind", "kind"}, {"po_status", "po_status"}, {"po_set", "po_set"},
+			                                                            {"node_position", "position"}, {"node_watch", "watch"}, {"node_area", "area"}, {"node_kind", "kind"}, {"node_power", "power"}, {"po_status", "po_status"}, {"po_set", "po_set"},
 			                                                            {"po_mailboxes", "po_mailboxes"}};
 			auto it = node_ops.find(type);
 			if (it != node_ops.end()) {
@@ -1655,7 +1657,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--dest-tune", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
 		                               "--tcp-sign", "--tcp-public", "--tcp-port", "--tcp-lan", "--lan-sync", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack", "--use-modem",
-		                               "--address-book", "--watch", "--area", "--backbone", "--station-kind"
+		                               "--address-book", "--watch", "--area", "--backbone", "--station-kind", "--emergency-power"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"
 #endif
@@ -1730,6 +1732,13 @@ bool frontend_arg(int &i, int argc, char **argv)
 		const std::string k = hfsync::kind_parse(v, why);
 		if (!why.empty()) { std::fprintf(stderr, "--station-kind: %s\n", why.c_str()); std::exit(2); }
 		opt.station_kind = k.empty() ? "-" : k;
+		return true;
+	}
+	if (a == "--emergency-power") {   // backup power available in an outage (docs/md/nodes.md "Emergency power"): for the run
+		arg_value(i, argc, argv, v);
+		if (v == "yes" || v == "on") opt.emergency_power = 1;
+		else if (v == "no" || v == "off") opt.emergency_power = 0;
+		else { std::fprintf(stderr, "--emergency-power: yes or no\n"); std::exit(2); }
 		return true;
 	}
 	if (a == "--backbone") {
@@ -1908,6 +1917,8 @@ void frontend_usage(FILE *f)
 	             "                          Network tab's, none = the flat mesh)\n"
 	             "  --station-kind LIST     how this station is operated, shown on the map: any of fixed, portable, mobile\n"
 	             "                          (comma separated; none = not said): --station-kind fixed,portable\n"
+	             "  --emergency-power yes|no  backup power is available in an outage (shown on the map; nodes.md); default:\n"
+	             "                          the Network tab's\n"
 	             "  --backbone [on|off]     this station is a backbone node of its area (an HF hub; needs an area)\n"
 	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"
 	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"

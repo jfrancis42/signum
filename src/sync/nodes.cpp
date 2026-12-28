@@ -738,6 +738,7 @@ void Nodes::load_config()
 	area = area_norm(v.str("area"));   // (areas: routing.md "Areas and the backbone"; a name that does not read is none)
 	backbone = v.get("backbone") && v.get("backbone")->kind == jsonm::Value::BOOL && v.get("backbone")->b;
 	{ std::string e; kind = kind_parse(v.str("kind"), e); if (!e.empty()) kind.clear(); }   // (a hand-edited word that does not read: none)
+	emergency_power = v.get("emergency_power") && v.get("emergency_power")->kind == jsonm::Value::BOOL && v.get("emergency_power")->b;
 	if (v.num("active_hours") > 0) active_s = v.num("active_hours") * 3600;
 	if (v.num("area_valid_days") > 0) area_valid_s = v.num("area_valid_days") * 86400;
 }
@@ -806,7 +807,7 @@ std::string Nodes::config_json() const
 	std::snprintf(pt, sizeof pt, "%.0f", po_t);
 	return j + "],\"home\":" + qb(home) + ",\"home_t\":" + ht + ",\"post_offices\":" + strs_json(po, true) + ",\"post_offices_t\":" + pt +
 	       ",\"post_office\":" + po_offer.json() + ",\"watch\":" + strs_json(watch_lines, true) + ",\"area\":" + qb(area) + ",\"backbone\":" + (backbone ? "true" : "false") +
-	       ",\"kind\":" + qb(kind) + ",\"active_hours\":" + std::to_string(active_s / 3600) + ",\"area_valid_days\":" + std::to_string(area_valid_s / 86400) + "}";
+	       ",\"kind\":" + qb(kind) + ",\"emergency_power\":" + (emergency_power ? "true" : "false") + ",\"active_hours\":" + std::to_string(active_s / 3600) + ",\"area_valid_days\":" + std::to_string(area_valid_s / 86400) + "}";
 }
 
 void Nodes::save()
@@ -1350,7 +1351,7 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 	b.watch = own_watch(dropped);   // the watch plan (nodes.md "The watch plan")
 	b.area = my_area();             // areas (routing.md "Areas and the backbone")
 	b.bb = !b.area.empty() && my_backbone();
-	b.kd = my_kind();               // fixed / portable / mobile (nodes.md)
+	b.kd = record_kd();             // fixed / portable / mobile, and e: emergency power (nodes.md)
 	if (own_reach) {
 		b.reach = own_reach();
 		// a relay is a named destination on the map: the anycast label @RELAY, beside its address
@@ -1861,6 +1862,7 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	auto o = other_.find(call);
 	j += ",\"area\":" + q(b.area) + ",\"backbone\":" + (b.bb ? "true" : "false");   // (areas: routing.md)
 	j += ",\"kind\":" + q(b.kd) + ",\"kind_words\":" + strs_json(kind_words(b.kd), false);   // (fixed, portable, mobile: nodes.md)
+	j += std::string(",\"emergency_power\":") + (kd_power(b.kd) ? "true" : "false");   // (nodes.md "Emergency power")
 	j += ",\"flavor\":" + q(b.flavor.flavor) + ",\"flavor_said\":" + (b.flavor.said ? "true" : "false") +
 	     ",\"flavor_note\":" + q(o != other_.end() && o->second.seq > r.env.seq ? o->second.why : std::string());
 	if (b.has_pos) {
@@ -1913,7 +1915,8 @@ std::string Nodes::list_json() const
 	now_ = now();
 	std::string j = "{\"me\":" + q(me) + ",\"key\":" + q(have_key_ ? key_fingerprint(pub_) : std::string()) + ",\"key_b64\":" + q(have_key_ ? key_b64(pub_) : std::string()) +
 	                ",\"config\":" + config_json() + ",\"kind\":{\"saved\":" + q(kind) + ",\"run\":" + q(my_kind()) + ",\"fixed\":" + (fixed_kind.empty() ? "false" : "true") +
-	                "},\"nodes\":[";
+	                "},\"power\":{\"saved\":" + (emergency_power ? "true" : "false") + ",\"run\":" + (my_power() ? "true" : "false") +
+	                ",\"fixed\":" + (fixed_power >= 0 ? "true" : "false") + "},\"nodes\":[";
 	bool f = true;
 	for (auto &kv : held_) { j += (f ? "" : ",") + held_json(kv.first, kv.second); f = false; }
 	j += "],\"refused\":[";

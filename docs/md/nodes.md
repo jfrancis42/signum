@@ -246,6 +246,26 @@ and the default: nothing is assumed from a missing word.
   that area and its home, and a large one follows the node it was last seen at
   ([routing.md](routing.md#portable-and-mobile-destinations)).
 
+## Emergency power
+
+A station can say that **emergency power is available**: in a power outage it has a backup source (a battery bank,
+solar, a generator) and is likely to be running on it. It does not say the station runs on backup power now, only that
+it should still be on the air when the grid is down. In a grid-down situation the other operators use it to decide
+which stations to try first.
+
+- **In the record:** the letter `e` among the `kd` letters ([Fixed, portable, mobile](#fixed-portable-mobile)), after
+  f, p, m: `"kd":"fe"` is a fixed station with emergency power. Carried in `kd` on purpose: the area summaries and the
+  active list copy a station's `kd`, so the flag reaches every station of the network, not only those holding the full
+  record; and an older build keeps the unknown letter and passes it on (no flavor change).
+- **Set** with `--emergency-power yes|no` (for the run, never saved; the settings file's `emergency-power`), the
+  Network tab's **Power** line in the This station card (a checkbox, saved and the record reissued at once), or the
+  API's `node_power` (`{"type":"node_power","on":true}`; refused while `--emergency-power` sets it for the run).
+- **Shown** as **⚡** after the call and its F/P/M tag on the Soundings map and in the Network tab's node list, as
+  "emergency power" in Details, and in the API: `node_list` gives each node `emergency_power` (true/false), and `power`
+  at the top (`saved`, `run`, `fixed`) is this station's own.
+- **Not used for routing.** It is information for the operator choosing whom to call; routing does not prefer these
+  stations on its own.
+
 ## The watch plan: modems and frequencies by time of day
 
 A record can say where its station listens and when: on which modem or transport, on which frequency, at what

@@ -196,6 +196,9 @@ struct NodeBody {
 	// p (portable), m (mobile), in that order when we write them; absent: not said. A letter this build does not know
 	// is kept when read (a newer build's), and the signed bytes pass on as they came. Left out when empty.
 	std::string kd;
+	// Emergency power ("e" among the kd letters, docs/md/nodes.md "Emergency power"): in an outage a backup power source
+	// is available and likely in use (not that the station runs on it now). Carried as a kd letter so the area
+	// summaries and the active list, which copy kd, carry it too, and an older build keeps it (unknown letters are kept).
 	// The network flavor and format versions it speaks ("fl", docs/md/compatibility.md): {"n":"alpha-1"} and, only
 	// for a format not at its flavor's version, "f":{"bundle":3}. Absent (a build before it was carried): the
 	// baseline flavor. A record of another flavor is refused (alpha: force update) and listed (other_flavor_json).
@@ -345,7 +348,8 @@ std::string area_norm(const std::string &a);   // upper case, 1-16 of A-Z 0-9 - 
 // How a station is operated (nodes.md "Fixed, portable, mobile"): "fixed,portable", "f p", "fpm", "none" -> the letters, always in
 // the order f p m ("" = none); err says the word that does not read.
 std::string kind_parse(const std::string &spec, std::string &err);
-std::vector<std::string> kind_words(const std::string &letters);   // the words of the letters this build knows: fixed, portable, mobile
+std::vector<std::string> kind_words(const std::string &letters);   // the words of the letters this build knows: fixed, portable, mobile (not e)
+inline bool kd_power(const std::string &letters) { return letters.find('e') != std::string::npos; }   // emergency power (nodes.md)
 struct AreaMember {
 	std::string call;
 	int64_t seen = 0;                          // UTC s (carried to the hour)
@@ -521,6 +525,11 @@ public:
 	std::string fixed_kind;                    // --station-kind: for the run, never saved ("-": none; "" = the saved one)
 	std::string my_kind() const { return fixed_kind.empty() ? kind : fixed_kind == "-" ? std::string() : fixed_kind; }
 	std::string set_kind(const std::string &spec);   // the API: saved; "" = taken
+	bool emergency_power = false;              // config.json "emergency_power": backup power available in an outage (nodes.md)
+	int fixed_power = -1;                      // --emergency-power yes|no: for the run, never saved (-1: the saved one)
+	bool my_power() const { return fixed_power >= 0 ? fixed_power == 1 : emergency_power; }
+	std::string record_kd() const { return my_kind() + (my_power() ? "e" : ""); }   // the letters our record carries
+	std::string set_power(bool on);            // the API: saved; "" = taken
 	std::string my_area() const;               // this station's area ("" = none)
 	bool my_backbone() const;                  // a backbone node (only with an area)
 	std::string set_area(const std::string &area, bool backbone);   // the API: saved; "" = taken

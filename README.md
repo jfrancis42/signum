@@ -150,6 +150,9 @@ history](docs/md/releases.md):
   ([Bundles](docs/md/bundles.md#one-bundle-for-many-destinations)).
 - **The watch plan** in node records: which modems and frequencies a station listens on, and when
   ([Node records](docs/md/nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)).
+- **Emergency power** in the map entries (`--emergency-power yes`, the Network tab's Power checkbox): the station has
+  backup power in an outage, shown as ⚡ on the map so others know whom to try first when the grid is down
+  ([nodes.md](docs/md/nodes.md#emergency-power)).
 - **Fixed, portable, mobile** in the map entries (`--station-kind`, the Network tab's Operation checkboxes), shown
   as F / P / M tags ([Node records](docs/md/nodes.md#fixed-portable-mobile)).
 - **Probes over external modems and TCP:** connect / PROBE / ACK, recorded in the channel chart

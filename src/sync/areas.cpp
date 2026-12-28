@@ -247,6 +247,13 @@ std::string Nodes::set_kind(const std::string &spec)
 	return save_config();
 }
 
+std::string Nodes::set_power(bool on)
+{
+	emergency_power = on;
+	force_ = true;
+	return save_config();
+}
+
 std::string Nodes::my_area() const { return fixed_area.empty() ? area : fixed_area == "-" ? std::string() : fixed_area; }
 
 bool Nodes::my_backbone() const { return !my_area().empty() && (fixed_backbone >= 0 ? fixed_backbone == 1 : backbone); }

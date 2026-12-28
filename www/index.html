@@ -1457,6 +1457,9 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <label class="chk" style="margin-top:0;display:inline-flex" title="this station is set up away from home for a while (field day, a trip) and then taken down"><input type="checkbox" id="ntkp"> portable</label>
           <label class="chk" style="margin-top:0;display:inline-flex" title="this station operates while moving (a vehicle, a boat): its position may be old by the time you read it"><input type="checkbox" id="ntkm"> mobile</label>
           <button class="btn sm" id="ntkindset">Set</button> <span class="saved" id="ntkindnote"></span></div>
+        <label title="docs/md/nodes.md, Emergency power">Power</label><div>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="in a power outage this station has backup power (battery, solar, generator) and is likely on it. It does not mean it runs on backup power now. Shown as ⚡ on the map, so others know whom to try first when the grid is down"><input type="checkbox" id="ntpow"> emergency power available</label>
+          <span class="saved" id="ntpownote"></span></div>
         <label>Call key</label><div><span class="saved" id="ntck"></span> <button class="btn sm" id="ntckmake" title="this call will have more than one node: make the key that vouches for each of them">Make call key</button> <button class="btn sm" id="ntckimp">Import…</button> <button class="btn sm" id="ntckexp">Export…</button> <button class="btn sm danger" id="ntckdrop">Forget</button>
           <div id="ntckbox" style="display:none;margin-top:6px"><textarea id="ntcktext" rows="3" spellcheck="false" style="width:100%;box-sizing:border-box" placeholder="signum-call-key 1 / CALL / key: paste the call key from the call's first node"></textarea><div class="mgbtns" style="margin:4px 0"><button class="btn sm primary" id="ntckok">Use this key</button><button class="btn sm" id="ntckclose">Close</button><span class="saved" id="ntcknote"></span></div></div></div>
         <label for="nthome">Mail home</label><div><select id="nthome"></select> <button class="btn sm" id="nthomeset">Set</button> <span class="saved" id="nthomenote"></span></div>
@@ -3746,8 +3749,9 @@ function keysRender() {
 // services, position in its record, call key and mail home, grants, its aliases). No raw JSON is ever edited here.
 let sndNodes = {}, ntSel = null, alEdit = null, alSugI = -1;
 // how a station is operated (its node record's "kd": f fixed, p portable, m mobile, any combination): words, and the short tag
-const ntKindWords = k => ((k || "").includes("f") ? ["fixed"] : []).concat((k || "").includes("p") ? ["portable"] : [], (k || "").includes("m") ? ["mobile"] : []).join(", ");
-const ntKindTag = k => (k || "").toUpperCase().split("").filter(c => "FPM".includes(c)).join("");
+// (and e: emergency power available, nodes.md "Emergency power": ⚡ after the tag)
+const ntKindWords = k => ((k || "").includes("f") ? ["fixed"] : []).concat((k || "").includes("p") ? ["portable"] : [], (k || "").includes("m") ? ["mobile"] : [], (k || "").includes("e") ? ["emergency power"] : []).join(", ");
+const ntKindTag = k => (k || "").toUpperCase().split("").filter(c => "FPM".includes(c)).join("") + ((k || "").includes("e") ? "⚡" : "");
 const ntKindOf = call => { const n = (sndNodes.nodes || []).find(x => x.call === call); return n ? n.kind || "" : ""; };
 const ndDate = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : "—";
 const ntIsInet = x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x);
@@ -3799,6 +3803,9 @@ function nodesRender() {
   // how this station is operated (nodes.md "Fixed, portable, mobile"): any combination, or none said
   const kd = d.kind || {};
   if (!["ntkf", "ntkp", "ntkm"].includes(document.activeElement.id)) { $("#ntkf").checked = (kd.saved || "").includes("f"); $("#ntkp").checked = (kd.saved || "").includes("p"); $("#ntkm").checked = (kd.saved || "").includes("m"); }
+  const pw = d.power || {};   // emergency power (nodes.md)
+  if (document.activeElement.id !== "ntpow") { $("#ntpow").checked = !!pw.run; $("#ntpow").disabled = !!pw.fixed; }
+  $("#ntpownote").textContent = pw.fixed ? `for this run: ${pw.run ? "yes" : "no"} (--emergency-power)` : "";
   $("#ntkindnote").textContent = kd.fixed ? `for this run: ${ntKindWords(kd.run) || "none"} (--station-kind)` : (kd.saved ? "" : "not said");
   const act = ar.active || [];
   $("#ntactbox").style.display = act.length || ar.area ? "" : "none";
@@ -3934,6 +3941,7 @@ $("#ndlabset").onclick = () => {
 $("#ntsvcset").onclick = () => ntReq({type: "node_services", services: $("#ntsvc").value.split(/[,\s]+/).filter(Boolean)});
 $("#ntsharepos").onchange = () => ntReq({type: "node_position", share: $("#ntsharepos").checked});
 $("#ntwatchset").onclick = () => ntReq({type: "node_watch", watch: $("#ntwatch").value.split("\n").map(x => x.trim()).filter(Boolean)});
+$("#ntpow").onchange = () => ntReq({type: "node_power", on: $("#ntpow").checked});
 $("#ntkindset").onclick = () => ntReq({type: "node_kind", kind: [["ntkf", "fixed"], ["ntkp", "portable"], ["ntkm", "mobile"]].filter(([id]) => $("#" + id).checked).map(x => x[1]).join(",") || "none"});
 $("#ntareaset").onclick = () => ntReq({type: "node_area", area: $("#ntarea").value.trim(), backbone: $("#ntbb").checked});
 $("#nthomeset").onclick = () => ntReq({type: "node_home", home: $("#nthome").value});

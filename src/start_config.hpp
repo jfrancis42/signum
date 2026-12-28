@@ -78,6 +78,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"sched", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"sched-rig", StartOpt::WSADDR, 0, 0, nullptr},
 	    {"sched-presence", StartOpt::INT, 1, 120, nullptr},
+	    {"dest-tune", StartOpt::CHOICE, 0, 0, "all|own|off"},   // picking a station in Chat or Sync tunes the radio (docs/md/transports.md)
 	    {"sound-sign", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"unsigned", StartOpt::CHOICE, 0, 0, "accept|refuse"},   // a signing build's policy for unsigned objects (docs/md/signing.md)
 	    {"on-event", StartOpt::TEXT, 0, 0, nullptr},

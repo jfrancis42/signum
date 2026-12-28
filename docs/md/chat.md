@@ -28,8 +28,18 @@ in the queue and goes at the next connect; you never have to be linked to write.
   over that modem; otherwise Signum connects on the **radio's current frequency** with its own modem (a
   `C <callsign>`), as it always did. Once the link is up, the two stations exchange whatever each has queued. The
   status line says which way the chat went: "linked with N0XYZ via 2300 Hz (N0XYZ via 127.0.0.1:8300)" (a VARA
-  HF modem), "via Signum's own modem (P3)"; after the chat, "last chat via ...". (Calling on a frequency designated per station, and a
-  time-of-day schedule the two radios step through together, are planned.)
+  HF modem), "via Signum's own modem (P3)"; after the chat, "last chat via ...".
+- **Picking a station selects its modem and frequency.** When you type a call (and leave the field) or click a
+  conversation, Signum looks up that station's map entry (its [watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day))
+  for the current UTC time, chooses the modem it listens on now and tunes the radio to its frequency (rig control
+  only: nothing is sent until you press **Call**). The line under the call field says what was chosen and done: "TESTB
+  listens now on VARA FM, 145050 kHz (map entry, 14:00-22:00 UTC): radio tuned", or why the radio was not tuned, or
+  that the map entry lists nothing for now (then the call goes as above). **Use my own modem and frequency** next to it
+  picks the modem and the kHz (and a mode) yourself, to chat on a frequency and modem the map entry does not list; it
+  holds for that station until you untick it. [Transports: picking a station](transports.md#picking-a-station-its-map-entry)
+  has the rules (`--use-modem` wins over the map entry, your own choice over both; the map entry's modem falls back to
+  the usual route when it is not set up or does not connect, your own choice does not; a link already up is never
+  retuned). Only **Call** uses the choice: Link Control's Connect and everything automatic keep the usual route.
 - **On a link that is already up** (a sync with that station, say, on any transport), **Call** starts the chat
   over it: no new call, no hang-up first. A link with a different station is refused (end it first).
 - **Listen for calls** (ticked by default) lets Signum answer an incoming chat and chat with it. It answers

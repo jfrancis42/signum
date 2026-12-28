@@ -771,6 +771,12 @@ Each has its own page; what is new in 3.0.0-pre5 is listed here.
 - **Chat** ([Chat](chat.md)): Call & chat goes over whichever transport reaches the station, as a sync does; the
   status line says which ("linked with N0XYZ via ...", then "last chat via ..."). With the switch on, the line also
   says how the link is protected.
+- **Chat and Sync: the station's map entry.** Picking a station (typing its call and leaving the field, clicking a
+  conversation or a folder) selects the modem and tunes the radio from its map entry for the current UTC time; a line
+  under the call field says what was chosen and done ("TESTB listens now on KISS, 145050 kHz (map entry, 00:00-24:00
+  UTC): radio tuned", in yellow when the radio was not tuned or the tuning failed). **Use my own modem and frequency**
+  opens a modem list, a kHz field and an optional mode, applied with **Use**, for that station until unticked
+  ([Transports: picking a station](transports.md#picking-a-station-its-map-entry)).
 - **Sync** ([File sync](sync.md)): the status says which transport carried the sync, and the **Messages and
   outbox** list shows each bundle on its way with its route and expected time ([Routing](routing.md#what-you-see)).
 - **Schedule** ([Scheduler](schedule.md)): the editor's **transport** column (with an external transport, `sound`

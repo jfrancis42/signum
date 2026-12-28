@@ -329,6 +329,12 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 #p-chat .crow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
 #p-chat input { font: 13px var(--mono); color: var(--text); background: rgba(255,255,255,.05); border: 1px solid var(--card-edge); border-radius: 8px; padding: 8px 10px; }
 #chatcall { width: 120px; text-transform: uppercase; }
+/* the station picked in Chat or Sync: its map entry's modem and frequency, or the operator's own (dest_*) */
+.destrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.destrow .desttext { flex: 1 1 380px; }
+.destrow .desttext.warn { color: #ffd27a; }
+.destrow select { font: 13px var(--mono); color: var(--text); background: rgba(255,255,255,.05); border: 1px solid var(--card-edge); border-radius: 8px; padding: 7px 8px; }
+.destrow input { text-transform: uppercase; }
 .chatwrap { display: flex; gap: 14px; margin-top: 14px; }
 #chatpeers { width: 190px; flex: 0 0 190px; height: 460px; overflow: auto; }
 .cpeer { padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
@@ -1121,6 +1127,11 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <button class="btn danger" id="chathangup">Hang up</button>
       <span class="saved" id="chatstate" style="align-self:center">not linked</span>
     </div>
+    <div class="crow destrow" id="chatdest" style="display:none" title="docs/md/transports.md &quot;Which transport is used&quot;: the map entry">
+      <span class="saved desttext" id="chatdesttext"></span>
+      <label class="chk" style="margin-top:0"><input type="checkbox" id="chatdestman"> Use my own modem and frequency</label>
+      <span id="chatdestbox" class="destbox" style="display:none"><select id="chatdestmodem"></select> <input id="chatdestkhz" placeholder="kHz" size="9"> <input id="chatdestmode" placeholder="mode (optional)" size="9"> <button class="btn" id="chatdestset">Use</button></span>
+    </div>
     <div class="chatwrap">
       <div id="chatpeers"></div>
       <div class="chatmain">
@@ -1208,6 +1219,11 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <label class="chk" style="margin-top:0"><input type="checkbox" id="synclisten"> Listen for sync calls</label>
       <button class="btn danger" id="syncstop">Stop</button>
       <span class="saved" id="syncstate" style="align-self:center">not syncing</span>
+    </div>
+    <div class="crow destrow" id="syncdest" style="display:none" title="docs/md/transports.md &quot;Which transport is used&quot;: the map entry">
+      <span class="saved desttext" id="syncdesttext"></span>
+      <label class="chk" style="margin-top:0"><input type="checkbox" id="syncdestman"> Use my own modem and frequency</label>
+      <span id="syncdestbox" class="destbox" style="display:none"><select id="syncdestmodem"></select> <input id="syncdestkhz" placeholder="kHz" size="9"> <input id="syncdestmode" placeholder="mode (optional)" size="9"> <button class="btn" id="syncdestset">Use</button></span>
     </div>
     <div id="syncmc" style="display:none;margin:4px 0 8px" title="docs/md/transports.md &quot;wrol-xara&quot;"></div>
     <div class="chatwrap">
@@ -2300,6 +2316,7 @@ function connect() {
     else if (m.type === "result") {
       if (paramReqs.get(m.id) === "_chat") { chatResult(m.id, m.ok, m.text); paramReqs.delete(m.id); }
       else if (paramReqs.get(m.id) === "_sched") { schResult(m); paramReqs.delete(m.id); }
+      else if (String(paramReqs.get(m.id)).startsWith("_dest:")) { if (m.ok === false) destErr(paramReqs.get(m.id).slice(6), m.text); paramReqs.delete(m.id); }
       else if (paramReqs.get(m.id) === "_po") { $("#ntmsg").style.color = m.ok ? "" : "#ffb3ad"; $("#ntmsg").textContent = (m.ok ? "" : "⚠ ") + m.text; paramReqs.delete(m.id); }
       else if (paramReqs.has(m.id)) { paramAnswer(paramReqs.get(m.id), m.text, m.ok); paramReqs.delete(m.id); }
       else if (m.text) addText("res", m.text.endsWith("\n") ? m.text : m.text + "\n");
@@ -2311,6 +2328,7 @@ function connect() {
     else if (m.type === "chat") chatMsg(m);
     else if (m.type === "sync") syncMsg(m);
     else if (m.type === "sched") schedMsg(m);
+    else if (m.type === "dest") { if (paramReqs.has(m.id)) paramReqs.delete(m.id); destMsg(m); }
     else if (m.type === "hello" && m.auth === "required") askLogin();
     else if (m.type === "hello") {
       if (m.mycall) setTitle(m.mycall);
@@ -2384,7 +2402,7 @@ function chatRenderPeers() {
   box.innerHTML = chatConvs.slice().sort((a, b) => b.last_at - a.last_at).map(c =>
     `<div class="cpeer${c.peer === chatSel ? " on" : ""}" data-peer="${esc(c.peer)}"><div class="cp-call">${esc(c.peer)}${c.unread ? `<span class="cp-un">${c.unread}</span>` : ""}</div><div class="cp-last">${esc(c.last || "")}</div></div>`).join("")
     || `<div class="saved" style="padding:8px">No conversations yet. Enter a call sign and press Call, or turn on Listen.</div>`;
-  box.querySelectorAll(".cpeer").forEach(e => e.onclick = () => chatOpen(e.dataset.peer));
+  box.querySelectorAll(".cpeer").forEach(e => e.onclick = () => { chatOpen(e.dataset.peer); destSelect("chat", e.dataset.peer); });
 }
 function chatOpen(peer) { chatSel = peer; chatRenderPeers(); send({type: "chat_history", peer, limit: 500}); }
 function chatRenderHistory(peer, msgs) {
@@ -2460,6 +2478,65 @@ $("#chatcallbtn").onclick = () => {   // call the typed call sign, else the sele
 };
 $("#chatlisten").onchange = () => send({type: "chat_listen", on: $("#chatlisten").checked});
 $("#chathangup").onclick = () => send({type: "chat_hangup"});
+$("#chatcall").addEventListener("change", () => destSelect("chat", $("#chatcall").value));
+
+// ---------------------------------------------------------------- the station picked in Chat or Sync
+// Picking a station (typing its call, clicking a conversation or a folder) selects the modem and tunes the radio
+// from its map entry for now (the API's dest_select; docs/md/transports.md "Which transport is used"), or from
+// the operator's own choice ("Use my own modem and frequency": dest_manual). Shown next to the station.
+let destModems = [], destCur = {chat: "", sync: ""};
+const destSt = {};                                 // peer -> the station's choice (dest_* replies and events)
+function destSelect(tab, peer) {
+  peer = (peer || "").trim().toUpperCase();
+  if (!peer || !build.network || modemOnly) return;
+  destCur[tab] = peer;
+  if (!destModems.length) quiet({type: "dest_state"});
+  paramReqs.set(nextId, "_dest:" + tab); send({type: "dest_select", peer, tab});
+}
+function destRender(tab) {
+  const p = destCur[tab], s = destSt[p], row = $("#" + tab + "dest");
+  if (!p || !s) { row.style.display = "none"; return; }
+  row.style.display = "";
+  const t = $("#" + tab + "desttext");
+  t.textContent = s.text || "";
+  t.classList.toggle("warn", s.tune === "not_controlled" || s.tune === "failed" || s.tune === "busy");
+  const man = s.choice === "manual";
+  if (document.activeElement !== $("#" + tab + "destman")) $("#" + tab + "destman").checked = man || $("#" + tab + "destbox").dataset.open === p;
+  $("#" + tab + "destbox").style.display = $("#" + tab + "destman").checked ? "" : "none";
+  const sel = $("#" + tab + "destmodem");
+  const cur = man ? s.manual.modem : (s.modem && s.modem !== "auto" ? s.modem : "");
+  sel.innerHTML = destModems.map(m => `<option value="${esc(m.modem)}">${esc(m.text)}</option>`).join("");
+  if (cur && destModems.some(m => m.modem === cur)) sel.value = cur;
+  if (document.activeElement !== $("#" + tab + "destkhz")) $("#" + tab + "destkhz").value = man ? (+s.manual.khz ? s.manual.khz : "") : (+s.khz ? s.khz : "");
+  if (document.activeElement !== $("#" + tab + "destmode")) $("#" + tab + "destmode").value = man ? s.manual.mode : (s.mode ? s.mode + (s.bw ? ":" + s.bw : "") : "");
+}
+function destMsg(m) {
+  const d = m.data || {};
+  if (m.event === "reply" && d.modems) { destModems = d.modems; (d.stations || []).forEach(s => destSt[s.peer] = s); destRender("chat"); destRender("sync"); return; }
+  if (m.event === "call") { (d.kind === "sync" ? syncLog : chatSys)(d.text || ""); return; }
+  if (m.event === "fallback" && d.call_note) (d.tab === "sync" ? syncLog : chatSys)(d.call_note);
+  if (!d.peer) return;
+  destSt[d.peer] = d;
+  destRender("chat"); destRender("sync");
+}
+function destErr(tab, text) { const t = $("#" + tab + "desttext"); $("#" + tab + "dest").style.display = ""; t.textContent = "⚠ " + text; t.classList.add("warn"); }
+for (const tab of ["chat", "sync"]) {
+  $("#" + tab + "destman").onchange = () => {
+    const p = destCur[tab];
+    if (!p) return;
+    if ($("#" + tab + "destman").checked) { $("#" + tab + "destbox").dataset.open = p; destRender(tab); return; }   // (applied with Use)
+    $("#" + tab + "destbox").dataset.open = "";
+    $("#" + tab + "destbox").style.display = "none";
+    if (destSt[p] && destSt[p].choice === "manual") { paramReqs.set(nextId, "_dest:" + tab); send({type: "dest_manual", peer: p, tab, clear: true}); }
+  };
+  $("#" + tab + "destset").onclick = () => {
+    const p = destCur[tab];
+    if (!p) return;
+    const khz = parseFloat(($("#" + tab + "destkhz").value || "0").replace(/,/g, "")) || 0;
+    paramReqs.set(nextId, "_dest:" + tab);
+    send({type: "dest_manual", peer: p, tab, modem: $("#" + tab + "destmodem").value, khz, mode: $("#" + tab + "destmode").value.trim().toUpperCase()});
+  };
+}
 
 // ---------------------------------------------------------------- Sync (Dropbox-like file sync)
 let syncSt = {}, syncStart = 0;
@@ -2472,7 +2549,7 @@ const syncFmtT = s => { if (s < 0 || !isFinite(s)) return "—"; s = Math.round(
 function syncRenderPeers(list) {
   $("#syncpeers").innerHTML = list.map(c => `<div class="cpeer" data-peer="${esc(c.peer)}"><div class="cp-call">${esc(c.peer)}</div><div class="cp-last">${c.files} file${c.files !== 1 ? "s" : ""}, ${syncFmtB(c.bytes)}</div></div>`).join("")
     || `<div class="saved" style="padding:8px">No synced folders yet. Enter a call sign and press Call &amp; sync.</div>`;
-  $("#syncpeers").querySelectorAll(".cpeer").forEach(e => e.onclick = () => { $("#synccall").value = e.dataset.peer; syncSel = e.dataset.peer; syncRenderChecks(); send({type: "sync_checks", peer: syncSel}); });
+  $("#syncpeers").querySelectorAll(".cpeer").forEach(e => e.onclick = () => { $("#synccall").value = e.dataset.peer; syncSel = e.dataset.peer; syncRenderChecks(); send({type: "sync_checks", peer: syncSel}); destSelect("sync", e.dataset.peer); });
 }
 function syncLog(text) { const l = $("#synclog"); l.insertAdjacentHTML("beforeend", `<div class="csys">${esc(text)}</div>`); l.scrollTop = l.scrollHeight; }
 function syncRenderFiles() {
@@ -2704,6 +2781,7 @@ function syncCheckMsg(ev, d) {
   }
 }
 $("#synccallbtn").onclick = () => { const p = $("#synccall").value.trim().toUpperCase(); if (p) send({type: "sync_call", peer: p}); };   // connect on the current frequency when no link is up, like chat
+$("#synccall").addEventListener("change", () => destSelect("sync", $("#synccall").value));
 $("#synclisten").onchange = () => send({type: "sync_listen", on: $("#synclisten").checked});
 $("#syncstop").onclick = () => send({type: "sync_stop"});
 $("#bndsend").onclick = () => {

@@ -113,10 +113,16 @@ delete to the other station (and to `hf-sync`), so loose files at the top of `N0
 ## The Sync tab
 
 - The **folders** you sync with are listed on the left (one per peer), with their file count and size.
-- **Call & sync:** type a call sign and press **Call & sync**. If no link is up, Signum connects on the
-  **radio's current frequency** (a `C <callsign>`, exactly like the Chat tab) and syncs. (Calling on a
-  frequency designated per station, and a time-of-day schedule the two radios step through together, are
-  planned.)
+- **Call & sync:** type a call sign and press **Call & sync**. If no link is up, Signum calls the station the
+  way it calls for a chat ([Transports](transports.md#which-transport-is-used)): over the modem its map entry gives
+  for now (below), else the address book's or `--use-modem`'s, else on the **radio's current frequency** with its
+  own modem (a `C <callsign>`, exactly like the Chat tab), and syncs.
+- **Picking a station** (typing its call and leaving the field, or clicking its folder) selects the modem and tunes
+  the radio from that station's map entry (its [watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day))
+  for the current UTC time, as the Chat tab does; the line under the call field says what was chosen and done, and
+  **Use my own modem and frequency** sets them yourself for that station. Nothing is sent until **Call & sync**, the
+  only call that uses the choice: scheduled syncs and the automatic LAN sync with that station keep the usual route.
+  [Transports: picking a station](transports.md#picking-a-station-its-map-entry).
 - **On a link that is already up** (a chat with that station, say), **Call & sync** syncs over it: no new call,
   no hang-up first. When the sync ends, the link stays up for the chat. A link with a different station is
   refused (end it first).

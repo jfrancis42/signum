@@ -59,6 +59,20 @@ public:
 	std::vector<hfsync::NodePos> positions() { std::lock_guard<std::mutex> g(pos_m_); return pos_; }
 	// this station's post offices (postoffice.md), as of the last pass: po_collect calls the first it can
 	std::vector<std::string> post_offices() { std::lock_guard<std::mutex> g(pos_m_); return po_offices_; }
+	// the watch plan of a station's valid record, as of the last pass (SyncIface::watch_of)
+	std::vector<hfsync::NodeWatch> watch_of(const std::string &call, std::string &node)
+	{
+		std::string c = call;
+		for (char &x : c) x = char(std::toupper((unsigned char)x));
+		std::lock_guard<std::mutex> g(pos_m_);
+		node.clear();
+		auto it = watch_.find(c);
+		if (it == watch_.end() && c.find('-') == std::string::npos)   // a bare call: the first of its nodes
+			for (auto i = watch_.begin(); i != watch_.end(); ++i) if (i->first.substr(0, i->first.find('-')) == c) { it = i; break; }
+		if (it == watch_.end()) return {};
+		node = it->first;
+		return it->second;
+	}
 	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE, GW, UPD };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
@@ -165,6 +179,7 @@ private:
 	std::mutex pos_m_;
 	std::vector<hfsync::NodePos> pos_;          // the records' positions (on_positions), read by the audio loop
 	std::vector<std::string> po_offices_;       // (under pos_m_) this station's post offices: the valid ones, else the named
+	std::map<std::string, std::vector<hfsync::NodeWatch>> watch_;   // (under pos_m_) every other valid record's watch plan
 	std::condition_variable cv_;
 	bool run_ = false;                   // (under in_m_)
 	std::deque<Cmd> in_;
@@ -309,8 +324,13 @@ private:
 			// post offices (postoffice.md): the ones po_collect calls
 			if (nodes_) {
 				const hfsync::PoView pv = nodes_->post_office(b->me);
+				std::map<std::string, std::vector<hfsync::NodeWatch>> wp;   // the watch plans (the Chat and Sync tabs' map entry choice)
+				for (const std::string &c : nodes_->calls())
+					if (c != b->me && nodes_->state(c) == "valid")
+						if (const hfsync::NodeRecord *r = nodes_->record(c)) wp[c] = r->body.watch;
 				std::lock_guard<std::mutex> g(pos_m_);
 				po_offices_ = pv.offices.empty() ? pv.named : pv.offices;
+				watch_.swap(wp);
 			}
 			// maps/network.json (layout.hpp: built here, read-only for users): the node records this station holds
 			if (nodes_) {
@@ -1277,6 +1297,9 @@ public:
 	// sync worker's last pass over the records. Our own record is left out.
 	std::vector<hfsync::NodePos> node_positions() { return w_.positions(); }
 	std::vector<std::string> post_offices() { return w_.post_offices(); }   // (postoffice.md: po_collect)
+	// A station's watch plan as its valid record says it (nodes.md "The watch plan"; the Chat and Sync tabs' map
+	// entry choice). node: the record it came from ("" = none held: the call exactly, else a node of that bare call).
+	std::vector<hfsync::NodeWatch> watch_of(const std::string &call, std::string &node) { return w_.watch_of(call, node); }
 
 	std::string root;                    // where the per-peer folders live
 	std::string node_key;                // the node key's file ("": ROOT/.hf-sync/nodes/node.key)
@@ -1517,7 +1540,8 @@ public:
 	// ---- driven by the GUI / WebSocket ----
 
 	// pin: only this transport ("signum", "internet", "rf-ip", "ax25"; "" = the Hub chooses). For testing.
-	std::string call(const std::string &peer, const std::string &pin = "")
+	// user: the operator's call from the Sync tab (the station's pick counts: Hub::routes); every automatic sync false.
+	std::string call(const std::string &peer, const std::string &pin = "", bool user = false)
 	{
 		if (!core_) return "sync not started";
 		const transport::Link::View L = hf_->view();
@@ -1550,9 +1574,10 @@ public:
 			flush();
 			return "";
 		}
-		if (hub) routes_ = hub->routes(p, pin);
+		if (hub) routes_ = hub->routes(p, pin, user);
 		else { routes_.clear(); if (pin.empty() || pin == "signum") { transport::Hub::Route r; r.kind = "signum"; routes_.push_back(r); } }
-		if (routes_.empty()) return no_route(p, pin);
+		if (routes_.empty()) return no_route(p, pin, user);
+		map_pick(p, user);
 		route_i_ = size_t(-1);
 		last_route_err_.clear();
 		want_call_ = p;
@@ -1570,16 +1595,18 @@ public:
 	// "" and radio = true: the best way is Signum's own radio link (the caller calls it itself, as before); "" and
 	// radio = false: calling over another transport (the link shows in ext_link()); else why not.
 	// purpose: "chat" or "keyboard" (for the messages and calling_for()).
-	std::string call_for_chat(const std::string &peer, bool &radio) { return call_link(peer, "chat", radio); }
-	std::string call_link(const std::string &peer, const std::string &purpose, bool &radio)
+	// (a chat is always the operator's call, from the Chat tab: the station's pick counts; the keyboard link's does not)
+	std::string call_for_chat(const std::string &peer, bool &radio) { return call_link(peer, "chat", radio, true); }
+	std::string call_link(const std::string &peer, const std::string &purpose, bool &radio, bool user = false)
 	{
 		radio = false;
 		const std::string p = up(peer);
 		if (!core_ || !hub) { radio = true; return ""; }
 		if (p.empty()) return "no call sign";
-		const std::vector<transport::Hub::Route> rs = hub->routes(p, "");
-		if (rs.empty()) return no_route(p, "");
-		if (!rs.front().ad) { radio = true; return ""; }   // (Signum's own link: whatever the other transports are doing, as before)
+		const std::vector<transport::Hub::Route> rs = hub->routes(p, "", user);
+		if (rs.empty()) return no_route(p, "", user);
+		map_pick(p, user);
+		if (!rs.front().ad) { map_note(rs.front()); radio = true; return ""; }   // (Signum's own link: whatever the other transports are doing, as before)
 		if (cur_ || !want_call_.empty()) return "a link is being set up or is up on another transport";
 		if (active_) return "a sync is running on Signum's radio link";
 		routes_ = rs;
@@ -1777,6 +1804,37 @@ private:
 	std::unique_ptr<transport::CoreLink> hf_;   // Signum's radio link
 	std::shared_ptr<transport::Link> cur_;      // another transport's link, while it is called or used (null: the radio link)
 	std::vector<transport::Hub::Route> routes_; // the ways to the peer being called, best first
+	// A Chat or Sync tab call with the station's map entry pick (Hub::routes: its modem's routes are `picked`, the usual
+	// ones follow): when the call moves on to a usual one, the tab is told (on_dest_note), once per call.
+	std::string map_peer_, map_why_;
+	bool map_noted_ = true;
+	void map_pick(const std::string &p, bool user)
+	{
+		std::string from;
+		if (user && hub) hub->modem_for(p, &from, true);
+		map_noted_ = from != "map";   // (nothing to tell unless the map entry's modem is tried first)
+		map_peer_ = p;
+		map_why_.clear();
+	}
+	void map_note(const transport::Hub::Route &r)
+	{
+		if (map_noted_ || r.picked || !hub) return;
+		map_noted_ = true;
+		const transport::Hub::Pick *pk = hub->pick_of(map_peer_);
+		const std::string um = pk ? pk->modem : std::string();
+		const std::string what = pk && !pk->what.empty() ? pk->what : um;
+		std::string K = r.kind;
+		for (char &c : K) c = char(std::toupper((unsigned char)c));
+		const std::string over = r.ad ? K + " (" + (r.addr.empty() ? r.ad->name() : r.addr) + ")" : std::string("Signum's own modem");
+		const std::string t = map_peer_ + "'s map entry says " + what + ", " +
+		                      (map_why_.empty() ? (um != "own" && !hub->adapter_named(um) ? std::string("not set up here") : std::string("no way to it")) : "it did not connect (" + map_why_ + ")") +
+		                      ": calling over " + over + " instead";
+		emit("info", "{\"text\":" + jsonm::quote(t) + "}");
+		if (on_dest_note) on_dest_note(map_peer_, t);
+	}
+public:
+	std::function<void(const std::string &peer, const std::string &text)> on_dest_note;   // (the front end: DestIface::note)
+private:
 	size_t route_i_ = size_t(-1);
 	std::string last_route_err_, last_via_;
 	double in_since_ = 0;
@@ -1987,8 +2045,18 @@ private:
 		maybe_post_state();
 	}
 	std::string what() const { return link_for_.empty() ? std::string("sync") : link_for_ == "keyboard" ? std::string("connect") : link_for_; }
-	std::string no_route(const std::string &p, const std::string &pin) const
+	std::string no_route(const std::string &p, const std::string &pin, bool user = false) const
 	{
+		std::string from;
+		const std::string um = hub ? hub->modem_for(p, &from, user) : std::string("auto");
+		if (from == "manual")   // (the operator's own choice for p in the Chat or Sync tab, docs/md/transports.md: no fallback)
+			return "the modem you chose for " + p + " (" + um + ") " +
+			       (um != "own" && !hub->adapter_named(um) ? "is not set up here" : "has no way to reach it" + (pin.empty() ? std::string() : " by " + pin));
+		if (from == "map") {
+			const transport::Hub::Pick *pk = hub->pick_of(p);
+			return p + "'s map entry says " + (pk && !pk->what.empty() ? pk->what : um) + ", " + (um != "own" && !hub->adapter_named(um) ? "not set up here" : "no way to it") +
+			       ", and there is no other way to reach " + p + (pin.empty() ? "" : " by " + pin);
+		}
 		if (hub && hub->use_modem != "auto") {
 			const std::string w = hub->forced_why();
 			return !w.empty() ? w : "the modem this station is set to use (--use-modem " + hub->use_modem + ") has no way to reach " + p + (pin.empty() ? "" : " by " + pin);
@@ -2035,10 +2103,13 @@ private:
 	// A call to want_call_ by the next route (after `why` for the one that failed); false: none left.
 	bool next_route(const std::string &why)
 	{
-		if (!why.empty() && route_i_ < routes_.size())
+		if (!why.empty() && route_i_ < routes_.size()) {
 			emit("info", "{\"text\":" + jsonm::quote("call to " + want_call_ + " over " + routes_[route_i_].kind + " did not connect: " + why) + "}");
+			if (routes_[route_i_].picked) map_why_ = why;
+		}
 		for (route_i_ = route_i_ == size_t(-1) ? 0 : route_i_ + 1; route_i_ < routes_.size(); route_i_++) {
 			const transport::Hub::Route &r = routes_[route_i_];
+			map_note(r);
 			if (!r.ad) {   // Signum's radio link, exactly as before the transport layer
 				if (hf_->view().state != transport::State::STANDBY) { last_route_err_ = "the radio link is busy"; continue; }
 				hf_->connect(want_call_);
@@ -2051,6 +2122,7 @@ private:
 			if (pr_.on && link_for_ == "probe") { pr_.kind = r.kind; if (!l) pr_.tried += r.kind + ": " + err + "; "; }
 			if (!l) {
 				last_route_err_ = r.kind + " " + r.addr + ": " + err;
+				if (r.picked) map_why_ = err;
 				emit("info", "{\"text\":" + jsonm::quote("cannot call " + want_call_ + " over " + r.kind + ": " + err) + "}");
 				if (hub) hub->note_call(want_call_, r, false);
 				continue;

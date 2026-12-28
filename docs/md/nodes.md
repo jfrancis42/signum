@@ -321,8 +321,14 @@ unknown keys are kept. A newer station's entry that this build cannot read (a fo
 example) is skipped, but the record is kept, and so are unknown keys inside an entry. A record without a plan has
 no `w` key, so its bytes are as before.
 
-**The router does not use the plan yet.** It is data for operators and for the map. Using it to prefer a
-transport or frequency that is open at the time is left for later ([Routing](routing.md)).
+**Picking a station uses it.** When you pick a station in the Chat or Sync tab, Signum takes the entry of its plan that
+holds now (where it answers calls, on a modem this station has), puts that modem first for the calls you start to it
+from those tabs and tunes the
+radio to the entry's frequency and mode ([Transports: picking a station](transports.md#picking-a-station-its-map-entry)).
+So a plan entry with its frequency (`vara-fm 145050`, not `vara-fm 0`) is what lets other stations find you there.
+
+**The router does not use the plan yet.** For bundles and messages it is data for operators and for the map. Using it to
+prefer a transport or frequency that is open at the time is left for later ([Routing](routing.md)).
 
 ## Areas and the active list
 

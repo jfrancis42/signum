@@ -171,6 +171,7 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--sched on\|off` | | `off`: start with the scheduler off whatever was saved |
 | `--sched-rig HOST:PORT` | `--rig-freq`'s, else the PTT's `rig:`, else `--own-rigctld`'s | the rigctld the scheduler changes frequency through |
 | `--sched-presence MIN` | 10 | how long the operator's presence confirmation lasts (1-120 minutes) |
+| `--dest-tune all\|own\|off` | `all` | picking a station in the Chat or Sync tab tunes the radio to its map entry's frequency through `--sched-rig`'s rigctld: for every modem on a radio (`all`: an external modem is taken to share that radio), for Signum's own modem only (`own`), or never (`off`: the modem is still chosen) ([Transports: picking a station](transports.md#picking-a-station-its-map-entry)) |
 | `--sound-sign on\|off` | off | sign our soundings (frame version 3, 41.6 s): keys go to our peers by sync and rotate by themselves ([soundings](sounding.md#signed-soundings)). A build with signing only: elsewhere `on` is ignored with a warning ([Signing](signing.md)) |
 
 See [Connecting programs](connections.md).

@@ -25,7 +25,7 @@ Start
 Where things are
 ----------------
   settings, keys, address book   %APPDATA%\signum            (signum.conf, keys\, address-book)
-  state (chat, sync, schedules)  %LOCALAPPDATA%\signum
+  state (chat, schedules, keys)  %LOCALAPPDATA%\signum
   the synced folder              the --sync-dir you give (the .bat uses %USERPROFILE%\Signum-sync)
 Two copies running on one computer each need their own --state-dir, --key-dir, --sync-dir and --ws port.
 

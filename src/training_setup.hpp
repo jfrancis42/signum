@@ -101,6 +101,7 @@ inline int training_setup(int argc, char **argv)
 	m.real_config = real_cfg;
 	for (const char *sub : {"", "/state", "/config", "/config/signum", "/config/signum/keys"}) ::mkdir((dir + sub).c_str(), 0700);
 	setenv("XDG_STATE_HOME", (dir + "/state").c_str(), 1);
+	setenv("SIGNUM_STATE_DIR", (dir + "/state/signum").c_str(), 1);   // (a named state folder: the sync folders stay inside it too, state_dir.hpp)
 	setenv("XDG_CONFIG_HOME", (dir + "/config").c_str(), 1);
 	setenv("SIGNUM_KEY_DIR", (dir + "/config/signum/keys").c_str(), 1);
 	setenv("SIGNUM_PAD_DIR", (dir + "/config/signum/pads").c_str(), 1);

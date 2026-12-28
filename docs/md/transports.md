@@ -93,7 +93,7 @@ says why (and the Configure field's "now:" says it is not set up).
   carrying it, as before.
 - It applies at once when changed on the Configure tab (the WebSocket `transport_use_modem`) and is kept in the
   settings file for the next start; the command line wins over the file, as for every option.
-- The `signum-loopback-MODE` commands give both stations `--use-modem` for their modem (`kiss` for the Dire Wolf
+- `signum-loopback MODEM` gives both stations `--use-modem` for their modem (`kiss` for the Dire Wolf
   1200/9600 and modem73 variants, `agw` for agw-direwolf, `ardop` for ardop, `vara` for the others), so even a
   signum-all station on a loopback never calls on its own modem.
 
@@ -159,10 +159,10 @@ modem (`[pt2] calling`), and the front panel's active modem is the external one 
 
 | Transport | How | Result |
 |---|---|---|
-| `kiss` | `signum-loopback-1200-direwolf` (Dire Wolf 1200 AFSK), `--use-modem kiss`; chat again with `auto` (the address book), and B calling A | chat, keyboard, terminal C/D, sync: all passed |
-| `ax25` | `signum-loopback-agw-direwolf`, `--use-modem agw` | chat, keyboard, the refusals, sync: all passed |
-| `ardop` | `signum-loopback-ardop` (ardopcf, 2000 Hz) | chat, keyboard, sync: all passed |
-| `vara-hf` | `signum-loopback-xara-licensed` (XARA) | chat, keyboard, sync: all passed |
+| `kiss` | `signum-loopback 1200-direwolf` (Dire Wolf 1200 AFSK), `--use-modem kiss`; chat again with `auto` (the address book), and B calling A | chat, keyboard, terminal C/D, sync: all passed |
+| `ax25` | `signum-loopback agw-direwolf`, `--use-modem agw` | chat, keyboard, the refusals, sync: all passed |
+| `ardop` | `signum-loopback ardop` (ardopcf, 2000 Hz) | chat, keyboard, sync: all passed |
+| `vara-hf` | `signum-loopback xara-licensed` (XARA) | chat, keyboard, sync: all passed |
 | `internet` | two stations, TCP on 127.0.0.1 with keys exchanged, `auto` | chat, keyboard, sync: all passed |
 | `signum` | the same two stations with no address book (the FIFO audio link): the chat and the Connect on P3, as before | passed (the keyboard link is Signum's own `C`: one call, P3, the text arrives) |
 
@@ -302,7 +302,7 @@ A listener given without a port takes the **designated port**, 7390 (`--tcp-port
 lan` is enough. When the port is taken (another Signum on this machine), the listener takes the next free one, up
 to 9 above, and says so (`--tcp-listen lan: port 7390 is taken (another Signum on this machine?): using 7391`); the
 node record says the port it got, so the other stations still find it. A port given (`lan:7391`) is that port or
-an error. Two instances on one machine therefore need nothing but their own folders (as `signum-loopback-default`
+an error. Two instances on one machine therefore need nothing but their own folders (as `signum-loopback`
 gives them) and `--tcp-listen lan` each; to pin the ports, give them (`lan:127.0.0.1:7391` and `lan:127.0.0.1:7392`).
 A firewall must let the designated port in on the LAN, and should not
 forward it from the internet unless the station is meant to be called from there (its links are refused without a
@@ -658,10 +658,11 @@ modems (the same adapter as XARA), and XARA unregistered since the 2026-12-21 ru
 
 ### The loopback commands: one per modem
 
-The method above is packaged as commands (2026-12-27): `signum-loopback-xara-licensed`, `-xara-unlicensed`, `-xara-fm`,
-`-wrol-xara`, `-mercury`, `-data2g-hf`, `-data2g-fm`, `-aether-hf`, `-aether-fm`, `-ionhf`, `-vardefm`, `-ardop`, `-modem73`,
-`-1200-direwolf`, `-9600-direwolf` and `-agw-direwolf` (one script, `signum-loopback-modem`; the command's name picks the
-modem; [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode)). Each starts the two
+The method above is packaged as one command (2026-12-27; one command with the modem as its first word since 3.0.0-pre5):
+`signum-loopback MODEM` with MODEM one of `xara-licensed`, `xara-unlicensed`, `xara-fm`, `wrol-xara`, `mercury`, `data2g-hf`,
+`data2g-fm`, `aether-hf`, `aether-fm`, `ionhf`, `vardefm`, `ardop`, `modem73`, `1200-direwolf`, `9600-direwolf` and
+`agw-direwolf` (`signum-loopback --list` shows them and which this computer has;
+[Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)). Each starts the two
 modems with the command lines of this section (the quirks too: XARA HF with `--audio-latency-ms 400` and FM without it;
 `--radio --ptt vox`; Mercury's `-b` different per instance; Ion and VardeFM and Aether given two named ALSA PCMs from a
 configuration of the variant's own, through `ALSA_CONFIG_PATH`; Aether not niced, its `recordings/` in the modem's folder

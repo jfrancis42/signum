@@ -8,8 +8,8 @@ station and an `hf-sync` station can keep a folder in step with each other on th
 It is **per-peer**: one folder per station you sync with, named by that station's call sign:
 
 ```
-~/.local/state/signum/sync/N0BBB/     at N0GQ: the files shared with N0BBB
-~/.local/state/signum/sync/N0AAA/     at N0BBB: the same files, shared with N0AAA
+~/signum/N0BBB/     at N0GQ: the files shared with N0BBB
+~/signum/N0AAA/     at N0BBB: the same files, shared with N0AAA
 ```
 
 Either side may add, change or delete files at any time. A sync calls the other station (or waits for its
@@ -22,6 +22,26 @@ transport** from the address book and what it has measured (`--use-modem` forces
 carried the sync. See [Transports](transports.md). The folder,
 the protocol and resume are the same on all of them.
 
+## Where the sync folders are
+
+The sync root is **`~/signum`** (Windows `%USERPROFILE%\signum`): the folder you work in, easy to find and to back up,
+holds one folder per station you sync with, `inbox/`, `sent/`, `maps/` and, hidden, `.hf-sync/` (Signum's own
+bookkeeping). `--sync-dir DIR` puts it elsewhere. Chat, keys, schedules, the channel chart and the logs stay in the
+state folder (`~/.local/state/signum`, `--state-dir`).
+
+- **A station that kept its sync folders in `~/.local/state/signum/sync`** (every version before 3.0.0-pre5): the
+  first start without `--sync-dir` that finds no `~/signum` moves the folder there (one rename, never a copy; mode
+  0700), leaves `~/.local/state/signum/sync` as a link to it, and logs one `[sync]` line. If the rename fails (another
+  file system), the old folder is used as it is, the reason is logged, and nothing is copied: move it by hand with
+  Signum stopped. While another Signum holds the state folder nothing moves.
+- **Both exist:** `~/signum` is used and the log says once that the old `sync/` is not.
+- **`~/signum` exists and is something else** (not empty, and without `.hf-sync/`, `inbox/`, `sent/` or `maps/`):
+  Signum does not adopt it: the sync folders stay in `STATE/sync` and the log says so and how to set `--sync-dir`.
+- **A named state folder** (`--state-dir DIR`, and a [training](training.md) node) keeps its sync folders inside it,
+  `DIR/sync`, so that two Signums on one machine do not share one sync root. Give each its own, or `--sync-dir`.
+- The `signum-loopback` test stations keep theirs in `~/signum-loopback/MODE/A` and `/B`, not in `~/signum`, where
+  a folder would look like a peer folder.
+
 ## Folder layout
 
 The sync root has a designated, versioned layout (layout 1). Signum makes every **mandatory folder** at start-up,
@@ -29,7 +49,7 @@ again before every sync and every 10 minutes, so a folder you delete comes back;
 left alone and reported once in the Sync tab. The Sync tab shows the same tree as a short legend.
 
 ```
-~/.local/state/signum/sync/          the sync root (--sync-dir)
+~/signum/          the sync root (--sync-dir)
   N0BBB/                             SYNCED with N0BBB (one folder per neighbour)
     shared/                            ordinary two-way shared files: the place for new files
     to/<CALL>/  to/@LABEL/             the outbox: a file dropped here is routed to CALL or the label (bundles.md)
@@ -137,7 +157,7 @@ delete to the other station (and to `hf-sync`), so loose files at the top of `N0
   its hash at the end as always; a partial that does not match costs a resend, never a bad file. Partials
   older than 30 days are thrown away.
 
-The sync cache lives beside the folder (`~/.local/state/signum/sync/.hf-sync/<PEER>/`) and holds content by
+The sync cache lives beside the folder (`~/signum/.hf-sync/<PEER>/`) and holds content by
 hash, so a move, rename, revert or restore never crosses the link again, and an edit goes as a difference. It
 is a copy-on-write clone where the file system can (btrfs, XFS: no extra disk space until the file changes),
 else a copy; it is limited to 1 GB and 30 days.
@@ -224,7 +244,7 @@ tells the other Signum why: the reasons ride in the sync's greeting, and the oth
 
 **The limits** (**Limits and folder policy** on the Sync tab; the WebSocket `sync_limits`): airtime per file
 (10 min), the hard cap (1 MB), the daily budget (120 min) and the assumed speed (100 bytes/s). They are kept per
-transport in `~/.local/state/signum/sync/.hf-sync/limits.json` (today one transport, `signum`, Signum's own HF
+transport in `~/signum/.hf-sync/limits.json` (today one transport, `signum`, Signum's own HF
 link). A change is applied at once: every folder is checked again.
 
 **Where the decisions live:** `.hf-sync/<PEER>/checks.json` beside the folder (this station's decisions, the
@@ -349,7 +369,7 @@ The on-air protocol is `hf-sync`'s (same framing, three-way merge, delta, compre
 verified against the real program: a Signum station and an `hf-sync` station sync a folder either way, in
 either role: new files, edits at both ends sent as differences, and a transfer dropped part way, the file moved,
 then resumed (each side resumes the other's); the deltas the two make are byte-identical. The two keep
-the **same per-peer layout** (so a Signum `~/.local/state/signum/sync` and an `hf-sync` `~/hf-sync` tree can
+the **same per-peer layout** (so a Signum `~/signum` and an `hf-sync` `~/hf-sync` tree can
 even be the same directory).
 
 The checks above add nothing to the protocol `hf-sync` has to know: held files are left out of the file list,
@@ -430,7 +450,7 @@ version is a new number offered in `cx`, never a silent change. Code: `src/sync/
 
 | Option | Effect |
 |---|---|
-| `--sync-dir DIR` | where the per-peer folders live (default `$XDG_STATE_HOME/signum/sync`, else `~/.local/state/signum/sync`) |
+| `--sync-dir DIR` | where the per-peer folders live (default `~/signum`) |
 | `--sync-listen [on\|off]` | accept incoming syncs (default on; the Sync tab toggles it too) |
 | `--address-book`, `--tcp-listen`, `--agw`, ... | the other transports: [Transports](transports.md) |
 

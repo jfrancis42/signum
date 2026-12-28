@@ -86,7 +86,7 @@ break in.
 
 ## Two stations on one computer
 
-Each Signum needs **its own key directory** (`--key-dir`; `signum-loopback-default` does this for its
+Each Signum needs **its own key directory** (`--key-dir`; `signum-loopback` does this for its
 two stations). A Signum locks its key directory while it runs. A second one started on the same
 directory refuses to start if `--encryption on` is set, and otherwise runs without being able to
 turn encryption on or change any key; the message names the directory and `--key-dir`. Two

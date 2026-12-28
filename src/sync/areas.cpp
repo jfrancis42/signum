@@ -186,6 +186,50 @@ std::string AreaSum::member_key() const
 
 // ---------------------------------------------------------------- this station's area
 
+std::string kind_parse(const std::string &spec, std::string &err)
+{
+	bool f = false, p = false, m = false;
+	std::string t;
+	auto word = [&](std::string w) {
+		for (auto &c : w) c = char(std::tolower((unsigned char)c));
+		if (w.empty() || w == "none" || w == "-" || w == "unspecified") return true;
+		if (w == "fixed" || w == "f") f = true;
+		else if (w == "portable" || w == "p") p = true;
+		else if (w == "mobile" || w == "m") m = true;
+		else if (w.size() > 1 && w.find_first_not_of("fpm") == std::string::npos) { f |= w.find('f') != std::string::npos; p |= w.find('p') != std::string::npos; m |= w.find('m') != std::string::npos; }
+		else { err = "\"" + w + "\": fixed, portable, mobile (any of them, with commas) or none"; return false; }
+		return true;
+	};
+	for (const char c : spec + ",") {
+		if (c == ',' || c == ' ' || c == '+' || c == '/' || c == ';') { if (!t.empty() && !word(t)) return ""; t.clear(); }
+		else t += c;
+	}
+	std::string o;
+	if (f) o += 'f';
+	if (p) o += 'p';
+	if (m) o += 'm';
+	return o;
+}
+
+std::vector<std::string> kind_words(const std::string &letters)
+{
+	std::vector<std::string> w;
+	if (letters.find('f') != std::string::npos) w.push_back("fixed");
+	if (letters.find('p') != std::string::npos) w.push_back("portable");
+	if (letters.find('m') != std::string::npos) w.push_back("mobile");
+	return w;
+}
+
+std::string Nodes::set_kind(const std::string &spec)
+{
+	std::string err;
+	const std::string k = kind_parse(spec, err);
+	if (!err.empty()) return err;
+	kind = k;
+	force_ = true;
+	return save_config();
+}
+
 std::string Nodes::my_area() const { return fixed_area.empty() ? area : fixed_area == "-" ? std::string() : fixed_area; }
 
 bool Nodes::my_backbone() const { return !my_area().empty() && (fixed_backbone >= 0 ? fixed_backbone == 1 : backbone); }

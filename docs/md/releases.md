@@ -5,7 +5,28 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased (3.0.0-pre5)
 
+Changed:
+- **One `signum-loopback`, the modem a parameter** (owner, 2026-12-28): `signum-loopback [MODEM] [start|stop|status|reset]`
+  replaces `signum-loopback-default`, `signum-loopback-modem` and the sixteen `signum-loopback-MODE` commands (gone, no aliases):
+  no MODEM is Signum's own modem, otherwise one of the external modems by the names in use (`1200-direwolf`, `xara-licensed`,
+  ..., `unlicensed` for `xara-unlicensed`). `--help` lists every option and every modem, and whether this computer has it;
+  `--list` keeps the list alone. It is installed in all three packages (the signum-comms package offers only the external
+  modems, the signum-modem package only its own). The test stations' sync folders are `~/signum-loopback/MODEM/A` and `/B`.
+  [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).
+- **The sync folders are in `~/signum`** (owner, 2026-12-28): the files you work with (one folder per station, `inbox/`,
+  `sent/`, `maps/`) are in `~/signum` (Windows `%USERPROFILE%\signum`) instead of `~/.local/state/signum/sync`; chat,
+  keys, schedules and logs stay in the state folder. An existing `STATE/sync` is moved there once (a rename, a link left
+  behind; nothing is copied, nothing moves while another Signum holds the state folder, and a `~/signum` that is something
+  else is not adopted). `--sync-dir` still names another; a named `--state-dir` keeps its sync folders inside it. The
+  `signum-loopback-*` stations use `~/signum-loopback/MODE/A` and `/B`. [Where the sync folders are](sync.md#where-the-sync-folders-are).
+
 Added:
+- **Fixed, portable, mobile in the map entries** (owner, 2026-12-28): a station says how it is operated, any combination of
+  fixed, portable and mobile (not exclusive; not said is the default). In the node record as `kd` (letters `f`, `p`, `m`;
+  additive, left out when not said, so no flavor change; an older build passes it on as it came). Set with
+  `--station-kind fixed,portable` (settings file `station-kind`), the Network tab's **Operation** checkboxes or the API's
+  `node_kind`; shown as small F / P / M tags in the Network tab and on the Soundings map, in the node details, and in
+  `node_list` (`kind`, `kind_words`). Routing does not use it. [Fixed, portable, mobile](nodes.md#fixed-portable-mobile).
 - **Soundings over external modems and TCP** (owner, 2026-12-27): a connect / PROBE / ACK connectivity check over any transport
   (VARA, ARDOP, KISS and AX.25, SCS PACTOR, TCP), recorded in the channel chart (pass or fail with the reason, connect time,
   round trip, and the S/N, speed level, bit rate and retries the modem gives), feeding routing's contact history and the
@@ -41,7 +62,7 @@ Added:
   Each starts two copies of that modem joined by the ALSA loopback and two Signum stations on them (one script,
   `signum-loopback-modem`; the name picks the modem), says what is missing and where to get it if the modem is not
   installed, and keeps its files in its own folder. All 16 were run with a small sync on the build VM.
-  [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode).
+  [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).
 - **Chat over every transport** (owner, 2026-12-27: Call & chat on `signum-loopback-1200-direwolf` went out on Signum's
   own modem): a chat call is chosen exactly as a sync's (address book, measured links, fallback), so it goes over the
   external modem (VARA-protocol modems, ardopcf, KISS, Dire Wolf AGW, SCS PACTOR) or TCP when that is the way to the

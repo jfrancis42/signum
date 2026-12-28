@@ -192,6 +192,10 @@ struct NodeBody {
 	// backbone node's record among the backbone nodes too (Nodes::in_scope).
 	std::string area;
 	bool bb = false;
+	// How the station is operated ("kd", docs/md/nodes.md "Fixed, portable, mobile"): letters, any combination of f (fixed),
+	// p (portable), m (mobile), in that order when we write them; absent: not said. A letter this build does not know
+	// is kept when read (a newer build's), and the signed bytes pass on as they came. Left out when empty.
+	std::string kd;
 	// The network flavor and format versions it speaks ("fl", docs/md/compatibility.md): {"n":"alpha-1"} and, only
 	// for a format not at its flavor's version, "f":{"bundle":3}. Absent (a build before it was carried): the
 	// baseline flavor. A record of another flavor is refused (alpha: force update) and listed (other_flavor_json).
@@ -324,6 +328,10 @@ constexpr int AREA_V = 1;                      // the document's "v": additive o
 constexpr size_t AREA_MAX_BYTES = 65536;
 constexpr size_t AREA_MAX_MEMBERS = 2000;
 std::string area_norm(const std::string &a);   // upper case, 1-16 of A-Z 0-9 - _; "" = not a valid name (or none)
+// How a station is operated (nodes.md "Fixed, portable, mobile"): "fixed,portable", "f p", "fpm", "none" -> the letters, always in
+// the order f p m ("" = none); err says the word that does not read.
+std::string kind_parse(const std::string &spec, std::string &err);
+std::vector<std::string> kind_words(const std::string &letters);   // the words of the letters this build knows: fixed, portable, mobile
 struct AreaMember {
 	std::string call;
 	int64_t seen = 0;                          // UTC s (carried to the hour)
@@ -486,6 +494,10 @@ public:
 	int fixed_backbone = -1;                   // --backbone on|off: 1 / 0 for the run; -1 = the saved setting
 	double area_valid_s = 3 * 86400;           // an area summary's validity (renewed daily, or at a change)
 	double active_s = 48 * 3600;               // on the active list and seen within this long: "active" (shown)
+	std::string kind;                          // config.json "kind": how this station is operated (letters; "" = not said)
+	std::string fixed_kind;                    // --station-kind: for the run, never saved ("-": none; "" = the saved one)
+	std::string my_kind() const { return fixed_kind.empty() ? kind : fixed_kind == "-" ? std::string() : fixed_kind; }
+	std::string set_kind(const std::string &spec);   // the API: saved; "" = taken
 	std::string my_area() const;               // this station's area ("" = none)
 	bool my_backbone() const;                  // a backbone node (only with an area)
 	std::string set_area(const std::string &area, bool backbone);   // the API: saved; "" = taken

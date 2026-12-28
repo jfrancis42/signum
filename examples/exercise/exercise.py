@@ -23,7 +23,7 @@ How each kind of item goes in (docs/md/bundles.md, sync.md, forms.md):
 
 Stations: --training DIR (a network started with `signum-training start --dir DIR --scenario FILE`: the same
 scenario file names the nodes and links), or --station CALL=SYNC_ROOT[@HOST:PORT] for each station (a real station,
-or a signum-loopback-default pair: the API address is its --ws).
+or a signum-loopback pair: the API address is its --ws).
 
 --reset wipes what earlier runs made, so a replay really transfers again: the generated files at every station (the
 shared exercise folders, the outbox leftovers, what arrived in inbox/, the originals in sent/), each station's
@@ -37,7 +37,7 @@ Usage:
   exercise.py SCENARIO ... --reset [--yes]
   exercise.py SCENARIO --list
 
-Suggested: SYNC_ROOT is a station's --sync-dir (default ~/.local/state/signum/sync); a training node's is
+Suggested: SYNC_ROOT is a station's --sync-dir (default ~/signum); a training node's is
 DIR/CALL/state/signum/sync. Standard library only (Python 3.7 or later).
 """
 import argparse

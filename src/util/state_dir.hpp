@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <string>
+#include <vector>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -62,5 +63,75 @@ inline bool state_lock(std::string &why)
 	if (::ftruncate(fd, 0) == 0) { const std::string p = std::to_string(::getpid()) + "\n"; (void)!os::pwrite(fd, p.data(), p.size(), 0); }
 	return true;   // (fd stays open: the lock lasts as long as the process)
 }
+
+// ---- the sync root: ~/signum
+// The files a person works with (the per-peer folders, inbox/, sent/, maps/, and .hf-sync inside) are in ~/signum
+// (Windows %USERPROFILE%\signum), not in the state folder: --sync-dir DIR names another. Before 3.0.0-pre5 they were in
+// STATE/sync; the first start that finds that and no ~/signum moves it (rename, never a copy) and leaves a link behind.
+// A state folder that was named (--state-dir, SIGNUM_STATE_DIR; a training node's too) keeps its sync folders inside it
+// (two Signums must not share one sync folder). Decided once; the one line to log is sync_default_note().
+struct SyncChoice { std::string root, note; };
+
+inline bool sync_is_root(const std::string &p)   // empty, or a Signum sync root (has .hf-sync or its layout folders)
+{
+	std::vector<std::string> names;
+	if (!os::list_dir(p, names)) return false;
+	if (names.empty()) return true;
+	for (const auto &n : names)
+		if (n == ".hf-sync" || n == "inbox" || n == "sent" || n == "maps") return true;
+	return false;
+}
+
+inline SyncChoice sync_choose()
+{
+	SyncChoice c;
+	const std::string old = state_root() + "/sync";
+	c.root = old;
+	const char *d = SIGNUM_KNOB("SIGNUM_STATE_DIR"), *h = SIGNUM_KNOB("HOME");
+	if ((d && *d) || !h || !*h) return c;
+	const std::string nw = std::string(h) + "/signum";
+	if (nw == old) return c;
+	const os::FileStat so = os::stat_file(old), sn = os::stat_file(nw);
+	if (so.is_link) {   // (what an earlier move left: the link leads to ~/signum, or to what the owner chose)
+		if (sn.exists && sn.is_dir) c.root = nw;
+		return c;
+	}
+	if (sn.exists && !sn.is_dir) { c.note = nw + " is a file, not a folder: the sync folders stay in " + old; return c; }
+	if (sn.exists) {
+		if (!sync_is_root(nw)) {
+			c.note = nw + " is in use by something else (it is not empty and has no .hf-sync, inbox/, sent/ or maps/): the sync folders stay in " + old +
+			         ". Give them a place with --sync-dir DIR (or move " + nw + " away to have them in it)";
+			return c;
+		}
+		c.root = nw;
+		if (so.is_dir) c.note = "the old sync folder " + old + " is still there and is not used: the sync folders are in " + nw + " (move what you want from it, or remove it)";
+		return c;
+	}
+	if (!so.exists) { c.root = nw; state_mkpath(nw); return c; }   // (a new station: ~/signum from the start)
+	if (!so.is_dir) return c;
+	if (!state_shared_why().empty()) { c.note = "another Signum is using the state folder: the sync folder " + old + " is not moved to " + nw + " this run"; return c; }
+	const char *t = SIGNUM_KNOB("SIGNUM_TEST_SYNC_EXDEV");   // (test: the move fails as it does across file systems)
+	int rc;
+	if (t && *t == '1') { errno = EXDEV; rc = -1; }
+	else rc = os::rename(old.c_str(), nw.c_str());
+	if (rc == 0) {
+		::chmod(nw.c_str(), 0700);
+		const bool linked = os::symlink(nw.c_str(), old.c_str()) == 0;
+		c.root = nw;
+		c.note = "moved the sync folders " + old + " to " + nw + (linked ? " (the old path is now a link to it)" : "");
+		return c;
+	}
+	c.note = "could not move the sync folders " + old + " to " + nw + " (" + std::strerror(errno) + "): using them where they are; move them by hand with Signum stopped (mv " +
+	         old + " " + nw + ")";
+	return c;
+}
+
+inline const SyncChoice &sync_choice()
+{
+	static const SyncChoice c = sync_choose();
+	return c;
+}
+inline std::string sync_default_root() { return sync_choice().root; }
+inline std::string sync_default_note() { return sync_choice().note; }
 
 }   // namespace signum

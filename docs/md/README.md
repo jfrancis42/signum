@@ -24,14 +24,14 @@ default, one switch ([Signing](signing.md#the-switch)); keys before the bad day
 ([Routing](routing.md#areas-and-the-backbone), [Node records](nodes.md#areas-and-the-active-list)); the watch plan
 ([Node records](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)); probes over external modems
 ([Soundings](sounding.md#probes-over-external-modems-and-ip)); a loopback command per modem
-([Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode)); format versions and the
+([Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)); format versions and the
 network flavor ([Compatibility](compatibility.md)). The full list: [Release history](releases.md).
 
 | Page | What it covers |
 |---|---|
 | [What's new in 3.0](whats-new-3.md) | the store-and-forward network added in 3.0 (messages, mail, post offices, routing, forms, transports, scheduler and ALE, map, training mode, build options), what it is for, and how far it has been tested |
 | [Installing](install.md) | the three release packages (`signum-modem`, the modems only; `signum-all`, everything; `signum-comms`, everything but the modems), package lists for Debian, Ubuntu, Linux Mint, Fedora and Arch, building unsigned, with signing or with encryption, `make install`, what goes where, real-time priority set-up |
-| [Getting started](getting-started.md) | trying it with no radio (`signum-loopback-default`), the same over somebody else's modem (`signum-loopback-xara-licensed`, `-1200-direwolf` and 14 more), `signum-start`, a first link on the air, where to go next for the network |
+| [Getting started](getting-started.md) | trying it with no radio (`signum-loopback`), the same over somebody else's modem (`signum-loopback xara-licensed`, `1200-direwolf` and 14 more), `signum-start`, a first link on the air, where to go next for the network |
 | [The GUI and the TUI](gui.md) | the browser GUI: front panel, every tab, card and setting; the terminal front panel |
 | [The LCD front panel](lcd.md) | the front panel on a 3.5" 480x320 ILI9488 SPI screen on a Raspberry Pi: wiring, set-up, the service, the browser simulator |
 | [The LCD: wiring and first start](display.md) | connecting the ILI9488 screen to the Pi: pins, checks before powering it, pins kept for touch, the first start and what to do if the picture is wrong |
@@ -59,7 +59,7 @@ network flavor ([Compatibility](compatibility.md)). The full list: [Release hist
 | [Console commands and host mode](commands.md) | every command Signum understands, converse-mode keys, host mode, differences from the reference firmware |
 | [Hardware and performance](performance.md) | minimum hardware (measured), real-time priority, the CPU clock unit, the CPU health lamp, adaptive CPU features |
 | [Running Signum](running.md) | foreground and background, the systemd service, stopping, exit status, files |
-| [Command-line options](options.md) | every option of `signum`, `signum-start`, `signum-training`, `signum-loopback-default` and the `signum-loopback-MODE` commands, and the settings file |
+| [Command-line options](options.md) | every option of `signum`, `signum-start`, `signum-training`, `signum-loopback` (with a MODEM or without), and the settings file |
 | [Signing](signing.md) | the switch (`--encryption off\|signing\|verify\|on\|otp`, off by default: nothing signed or encrypted over the air until it is switched on) and the three build tiers (unsigned, signing, encryption: the release packages); internet links always encrypted; the wire format of unsigned records, bundles and bulletins; what a signing station does with unsigned ones (`--unsigned accept\|refuse`) |
 | [Encryption](encryption.md) | encryption between two Signums (off by default, illegal on the amateur bands), over every modem: Signum's link encryption, the modem's own (wrol-xara), Signum's payload encryption over the other external modems; post-quantum; verify; keys, pre-shared keys, fingerprints, what you see when it cannot be used |
 | [Encryption keys](encryption-keys.md) | handling the keys: making, backing up, exchanging and verifying them (fingerprint and SAS), trust settings, a changed key, pre-shared keys and rotation, a compromised key, what is and is not protected; before the bad day: pre-approved keys, rosters signed by an HQ key, the readiness check; a quick recipe and a maximum-assurance recipe |
@@ -77,7 +77,7 @@ network flavor ([Compatibility](compatibility.md)). The full list: [Release hist
 | [Positions](position.md) | this station's position (GPS or set), what soundings carry of it (precision), other stations' positions, the offline map (the Soundings tab) |
 | [Modem only](modem-only.md) | one switch that makes Signum nothing but a modem: soundings, the scheduler, chat and sync listening, the network, gateways and updates off, only the modem's tabs shown; `--modem-only` or the Configure tab |
 | [Training mode](training.md) | a separate network for learning the software, no radio at all: `--training NAME` or the Configure tab's switch, simulated HF/VHF/VARA FM links over TCP with a speed dial, how real and training traffic are kept apart, `signum-training` for a whole class on one computer, the instructor's controls |
-| [Testing without radios](simulators.md) | the bench simulators that join two stations with no radio: `signum-loopback-default` (clean), `signum-simplex` (a proper simplex/half-duplex channel for turn-taking work — ARQ, the GQTor upgrade, break-in), and the optional realistic atmosphere (fading, QRM, QRN) behind them |
+| [Testing without radios](simulators.md) | the bench simulators that join two stations with no radio: `signum-loopback` (clean), `signum-simplex` (a proper simplex/half-duplex channel for turn-taking work — ARQ, the GQTor upgrade, break-in), and the optional realistic atmosphere (fading, QRM, QRN) behind them |
 | [Known issues](known-issues.md) | what is known to be wrong, partly fixed or untested, with the measurements behind each item |
 | [Troubleshooting and FAQ](troubleshooting.md) | common problems and what to do |
 | [Release history](releases.md) | what each version added and fixed, newest first |

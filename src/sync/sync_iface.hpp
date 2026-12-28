@@ -98,6 +98,7 @@ public:
 	std::vector<hfsync::NodeWatch> watch_fixed;   // --watch: the declared watch plan, for our node record (nodes.hpp)
 	std::string area_fixed;              // --area: this station's area for the run ("" = the saved one, "-" = none)
 	int backbone_fixed = -1;             // --backbone on|off (-1: the saved setting)
+	std::string kind_fixed;              // --station-kind: how this station is operated, for the run ("" = the saved one, "-" = none)
 
 	~SyncWorker() { stop(); }
 
@@ -223,6 +224,7 @@ private:
 			nodes_->fixed_watch = watch_fixed;
 			nodes_->fixed_area = area_fixed;   // (areas: routing.md "Areas and the backbone")
 			nodes_->fixed_backbone = backbone_fixed;
+			nodes_->fixed_kind = kind_fixed;   // (fixed / portable / mobile: nodes.md)
 			if (!watch_auto_.empty()) nodes_->set_auto_watch(watch_auto_);
 			nodes_->stats_path = links.stats_path;
 			nodes_->book_path = links.book_path;
@@ -806,6 +808,13 @@ private:
 			err = nodes_->set_area(v.str("area"), bbv && bbv->kind == jsonm::Value::BOOL && bbv->b);
 			if (err.empty()) { nodes_->force_issue(); bundle_pass(""); }
 		}
+		// fixed / portable / mobile (nodes.md): "kind" is a string ("fixed,portable"), a list, or "none"
+		else if (op == "kind") {
+			std::string spec = v.str("kind");
+			for (const auto &x : strs("kind")) spec += (spec.empty() ? "" : ",") + x;
+			err = nodes_->set_kind(spec);
+			if (err.empty()) { nodes_->force_issue(); bundle_pass(""); }
+		}
 		// post offices (postoffice.md): what this station names and offers, its mailboxes; answered by "po" too
 		else if (op == "po_status" || op == "po_mailboxes") {}
 		else if (op == "po_set") {
@@ -1280,6 +1289,7 @@ public:
 	std::vector<hfsync::NodeWatch> watch;   // --watch: the declared watch plan (nodes.md "The watch plan"; set before start)
 	std::string area;                    // --area (routing.md "Areas and the backbone"; "" = the saved one, "-" = none)
 	int backbone = -1;                   // --backbone on|off (-1: the saved setting)
+	std::string station_kind;            // --station-kind (nodes.md "Fixed, portable, mobile"; "" = the saved one, "-" = none)
 
 	~SyncIface() { stop(); }
 	bool listening() const { return listen_; }   // sync calls are answered (--sync-listen, the Sync tab)
@@ -1299,6 +1309,7 @@ public:
 		w_.watch_fixed = watch;
 		w_.area_fixed = area;
 		w_.backbone_fixed = backbone;
+		w_.kind_fixed = station_kind;
 		w_.mycall = core.mycall();
 		w_.start();
 		hf_.reset(new transport::CoreLink(core));      // (registers its on_rx listener, as sync did before)

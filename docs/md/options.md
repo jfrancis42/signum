@@ -159,13 +159,14 @@ See [Timing calibration](radio-setup.md#timing-calibration).
 | `--web-auth-file F`, `--ws-auth-file F` | | the same, read from the first line of F that is not a `#` comment |
 | `--gui DIR` | the installed or nearby `www/` | the directory served over HTTP |
 | `--chat-dir DIR`, `--chat-listen [on\|off]` | | where native chat keeps its histories, and whether it accepts incoming chats (default on; [Chat](chat.md)); command line only, not in the settings file |
-| `--use-modem auto\|own\|vara\|ardop\|kiss\|agw\|scs\|tcp[:WHERE]` | auto | the modem every outgoing **chat and sync** link goes over: `auto`, the station's choice (address book, measured links); `own`, Signum's own modem only (not in signum-comms); a kind, that external modem only, the first configured or the one at WHERE (`vara:127.0.0.1:8300`, `kiss:28100`), with no fallback. Answering is not restricted; Link Control's Connect goes the same way. The GUI's front panel shows the forced modem while no link is up. Settings file `use-modem`, the Configure tab's **Modem for chat and sync** (applies at once); the `signum-loopback-MODE` commands set it ([Forcing a modem](transports.md#forcing-a-modem---use-modem)) |
+| `--use-modem auto\|own\|vara\|ardop\|kiss\|agw\|scs\|tcp[:WHERE]` | auto | the modem every outgoing **chat and sync** link goes over: `auto`, the station's choice (address book, measured links); `own`, Signum's own modem only (not in signum-comms); a kind, that external modem only, the first configured or the one at WHERE (`vara:127.0.0.1:8300`, `kiss:28100`), with no fallback. Answering is not restricted; Link Control's Connect goes the same way. The GUI's front panel shows the forced modem while no link is up. Settings file `use-modem`, the Configure tab's **Modem for chat and sync** (applies at once); the `signum-loopback MODE` commands set it ([Forcing a modem](transports.md#forcing-a-modem---use-modem)) |
 | `--modem-only [on\|off]` | off | only a modem (settings file: `modem-only = on`): soundings, the scheduler, chat and sync listening, the network, gateways and updates off, the GUI shows the modem's tabs only ([Modem only](modem-only.md)) |
-| `--sync-dir DIR`, `--sync-listen [on\|off]` | | the same for file sync ([Sync](sync.md)). The limits on what a sync sends (airtime per file, the hard cap, the daily budget, the speed assumed before a link is measured) are not options: they are the Sync tab's **Limits**, kept in `DIR/.hf-sync/limits.json` ([What is sent, and what is not](sync.md#what-is-sent-and-what-is-not)) |
+| `--sync-dir DIR`, `--sync-listen [on\|off]` | `~/signum` (with a named `--state-dir`: `DIR/sync`) | the same for file sync ([Sync](sync.md)). The limits on what a sync sends (airtime per file, the hard cap, the daily budget, the speed assumed before a link is measured) are not options: they are the Sync tab's **Limits**, kept in `DIR/.hf-sync/limits.json` ([What is sent, and what is not](sync.md#what-is-sent-and-what-is-not)) |
 | `--watch "TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE[:BW]] [bw=HZ] [listen\|nolisten]"` | none | say in this station's node record where it listens and when (UTC), for what Signum cannot know (a VARA FM modem on its own radio: `vara-fm 145050 00:00-24:00 daily`); KHZ 0 = none or not known; repeatable, and `;` separates entries in one value (the settings file holds one line per option: `watch = vara-fm 145050; ardop 3585 06:00-08:00`); the settings file's and the command line's add up; at most 32. Fixed for the run; the Network tab's **Watch** and `node_watch` set the saved part. The schedule and the external modems are added by themselves ([The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)) |
 | `--area NAME\|none` | the Network tab's (none) | this station's area ([Areas and the backbone](routing.md#areas-and-the-backbone)): its node record then floods only within the area, and other areas are reached through the backbone; 1-16 of `A-Z 0-9 - _`; `none` = no area, the flat mesh as before. Fixed for the run (settings file `area = ROCKY`); the Network tab's **Area** and `node_area` set the saved one |
+| `--station-kind LIST` | the Network tab's (not said) | how this station is operated, shown on the map and in the Network tab: any of `fixed`, `portable`, `mobile`, comma separated (`fixed,portable`; letters `fp` work too), or `none`. Not exclusive. It is in the node record (`kd`), for the run only; the Network tab and `node_kind` save it. In the settings file as `station-kind` ([Fixed, portable, mobile](nodes.md#fixed-portable-mobile)) |
 | `--backbone [on\|off]` | the Network tab's (off) | this station is a backbone node of its area (area 0, typically an HF hub): its record also goes to the other backbone nodes, it publishes its area's part of the active list, and it carries bundles between areas. Needs an area. Fixed for the run (settings file `backbone = on`) |
-| `--state-dir DIR` | `$XDG_STATE_HOME/signum`, else `~/.local/state/signum` | this station's state folder: chat (`chat/`) and sync (`sync/`) unless `--chat-dir`/`--sync-dir` say otherwise, schedules (`schedule/`), the channel chart (`lqa/`), positions, the station log, the transports' state and the node key (`keys/node.key`). One running Signum per folder: a second Signum that finds the folder taken says so in its log and keeps its scheduler off ([Running Signum](running.md#two-signums-on-one-machine)). In the settings file as `state-dir` |
+| `--state-dir DIR` | `$XDG_STATE_HOME/signum`, else `~/.local/state/signum` | this station's state folder: chat (`chat/`) unless `--chat-dir` says otherwise, schedules (`schedule/`), the channel chart (`lqa/`), positions, the station log, the transports' state and the node key (`keys/node.key`). **The sync folders are not in it by default: they are in `~/signum`** ([`--sync-dir`](sync.md#where-the-sync-folders-are)); a named `--state-dir` keeps them inside it (`DIR/sync`), so two Signums do not share one. One running Signum per folder: a second Signum that finds the folder taken says so in its log and keeps its scheduler off ([Running Signum](running.md#two-signums-on-one-machine)). In the settings file as `state-dir` |
 | `--rules us\|none` | `us` | the [scheduler](schedule.md)'s U.S. amateur rule checks, or none |
 | `--sched on\|off` | | `off`: start with the scheduler off whatever was saved |
 | `--sched-rig HOST:PORT` | `--rig-freq`'s, else the PTT's `rig:`, else `--own-rigctld`'s | the rigctld the scheduler changes frequency through |
@@ -339,7 +340,7 @@ line uses that for every radio: put them in the radio files instead.
 
 A flag set in the file cannot be turned off on the command line; start with
 `--no-config` (or another `--config FILE`) to ignore the file.
-The test suite never reads it, and `signum-loopback-default` gives each of its stations a settings file of its own (below).
+The test suite never reads it, and `signum-loopback` gives each of its stations a settings file of its own (below).
 
 ## For tests and development
 
@@ -416,35 +417,24 @@ signum-training send --dir D FROM TO TEXT
 N training nodes on 127.0.0.1 (GUI on base-port+i, TCP on base-port+100+i), their keys exchanged, linked in the
 topology or as the scenario file says; the instructor's controls. See [Training mode](training.md#many-nodes-on-one-computer-signum-training).
 
-## `signum-loopback-default`
+## `signum-loopback` (two stations on one computer, over Signum's own modem or somebody else's)
 
 ```
-signum-loopback-default [start] [--bin PATH] [--calls A B] [-- signum options...]
-signum-loopback-default stop
-signum-loopback-default status
-signum-loopback-default reset
+signum-loopback [MODEM] [start] [--bin PATH] [--calls A B] [--sub N] [--crypto aes|pqc] [-- signum options...]
+signum-loopback [MODEM] stop | status | reset
+signum-loopback --list         # every MODEM, what it is, and whether this computer has the program
+signum-loopback --help         # all of it, with that list
 ```
 
-Each station keeps its own settings file and encryption keys in
-`~/.local/state/signum/loopback/A/` and `.../B/` (`signum.conf` and `keys/`), never your
-`~/.config/signum`. `reset` deletes both stations' files (stop them first).
-
-See [Getting started](getting-started.md#1-try-it-without-a-radio-signum-loopback-default).
-
-## `signum-loopback-MODE` (the same two stations on somebody else's modem)
-
-```
-signum-loopback-xara-licensed [start] [--bin PATH] [--calls A B] [--sub N] [-- signum options...]
-signum-loopback-xara-licensed stop | status | reset
-signum-loopback-wrol-xara --crypto aes|pqc          # the modem's own encryption (NOT for amateur bands)
-signum-loopback-modem --list                        # every mode, its modem, and whether the modem was found
-```
-
-One command per supported external modem, each a link to the one script `signum-loopback-modem` (the name picks the
-modem), in the packages with the comms layer (`signum-all`, `signum-comms`). Each starts two copies of the modem joined by
-the ALSA loopback and two Signum stations on them, and refuses to start if a port is in use (one loopback at a time) or
-the modem is missing (it says what and where to get it). The commands, their modems and what was tested are listed in
-[Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-mode). `--sub N` moves the two loopback
-subdevices the modems use (N and N+1, default 1; 7 is the stations' own). A station's files are under
-`~/.local/state/signum/loopback-MODE/A/` and `.../B/` (settings, keys, chat, `sync/`, address book), the modems' folders in
-`.../loopback-MODE/modem/`, the logs in `.../loopback-MODE/log/`; `reset` deletes the whole folder.
+No MODEM is Signum's own modem (`default`; not in the signum-comms package). With one of `1200-direwolf`, `9600-direwolf`,
+`agw-direwolf`, `xara-licensed`, `xara-unlicensed` (also `unlicensed`), `xara-fm`, `wrol-xara`, `mercury`, `data2g-hf`,
+`data2g-fm`, `aether-hf`, `aether-fm`, `ionhf`, `vardefm`, `ardop`, `modem73` (the packages with the comms layer), each
+station drives its own copy of that modem, and the two modems are joined by the ALSA loopback. It refuses to start if a port
+is in use (one loopback at a time) or the modem is missing (it says what and where to get it). `--sub N` moves the two loopback
+subdevices the modems use (N and N+1, default 1; 7 is the stations' own); `--crypto` is wrol-xara's (NOT for amateur bands).
+Each station keeps its own settings file and encryption keys in `~/.local/state/signum/loopback/A/` and `.../B/` (default;
+`loopback-MODEM/A/` and `/B/` with a modem, with the chat, address book, the modems' folders in `.../loopback-MODEM/modem/` and the
+logs in `.../loopback-MODEM/log/`), never your `~/.config/signum`; its sync folders are `~/signum-loopback/MODEM/A/` and `.../B/`
+(`default` for none). `reset` deletes them all (stop the stations first). The modems and what was tested are in
+[Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem); the default in
+[Getting started](getting-started.md#1-try-it-without-a-radio-signum-loopback).

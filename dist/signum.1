@@ -10,18 +10,15 @@ signum \- P1/P2/P3 HF data modem and store-and-forward comms over any modem
 .B signum-start
 [\-\-no\-tui] [\-\-bin PATH] [\fIsignum options\fR]
 .br
-.B signum-loopback-default
-start|stop|status
-.br
-.B signum-loopback-\fIMODE\fR
-start|stop|status|reset
+.B signum-loopback
+[\fIMODEM\fR] [start|stop|status|reset] [\-\-list] [\-\-help]
 .SH DESCRIPTION
 Signum is an HF data modem (P1, P2 and P3) behind the classic host-mode
 serial interface on a pty, with a web GUI, a WebSocket API, a command shell,
 a command interpreter on raw TCP (telnet), and VARA-style and ARDOP TCP host
 interfaces for programs written for VARA HF or an ARDOP TNC. \fBsignum-start\fR runs it
-together with the terminal front panel; \fBsignum-loopback-default\fR runs two
-stations joined by the ALSA loopback for trying it without a radio. \fBsignum-loopback-\fIMODE\fR (one per supported external modem: xara-licensed, 1200-direwolf, mercury, ...) does the same with two copies of that modem between the stations.
+together with the terminal front panel; \fBsignum-loopback\fR runs two
+stations joined by the ALSA loopback for trying it without a radio; with a \fIMODEM\fR as its first word (xara-licensed, 1200-direwolf, mercury, ...; \fBsignum-loopback \-\-list\fR shows them) it does the same with two copies of that external modem between the stations.
 .PP
 In the signum-all and signum-comms packages it is also store-and-forward
 communications software: chat, file sync, messages, mail, forms and routing
@@ -291,7 +288,8 @@ Directory served over HTTP (default: the installed www directory).
 .TP
 .BI \-\-chat\-dir " DIR" ", " \-\-sync\-dir " DIR"
 Where native chat keeps its per\-call\-sign histories and where file sync keeps its per\-peer
-folders (default under $XDG_STATE_HOME/signum, else ~/.local/state/signum).
+folders (default: chat under the state folder, sync in ~/signum, or in STATE/sync with a named
+\fB\-\-state\-dir\fR).
 .B \-\-chat\-listen
 and
 .B \-\-sync\-listen
@@ -506,13 +504,14 @@ The full list, with defaults, is in the user guide (options).
 The GUI and WebSocket API (default 127.0.0.1:8770); \fB\-\-no\-ws\fR: none.
 .TP
 .BI \-\-state\-dir " DIR"
-This station's state folder: chat, sync, schedules, the channel chart,
+This station's state folder: chat, schedules, the channel chart,
 positions, the station log and the node key (default
 $XDG_STATE_HOME/signum, else ~/.local/state/signum). One running Signum per
 folder: a second one finding it taken keeps its scheduler off.
 .TP
 .BI \-\-chat\-dir " DIR" "\fR, \fP" \-\-sync\-dir " DIR"
-Chat histories and sync folders (default STATE/chat, STATE/sync);
+Chat histories (default STATE/chat) and sync folders (default ~/signum, the folder
+you work in; with a named \fB\-\-state\-dir\fR, STATE/sync);
 \fB\-\-chat\-listen\fR, \fB\-\-sync\-listen\fR \fBon\fR|\fBoff\fR (default on).
 .TP
 .BR \-\-modem\-only " [" on | off ]
@@ -621,7 +620,7 @@ Encryption keys: station.key (the private key, 0600), peers, psk, received; sign
 rosters/ (rosters), roster-serials, backup.
 .TP
 .I ~/.local/state/signum/
-The state folder (\-\-state\-dir): chat/, sync/, schedule/, lqa/,
+The state folder (\-\-state\-dir): chat/, schedule/, lqa/,
 positions.json, stationlog.jsonl, keys/node.key, and .lock.
 .TP
 .I ~/.config/signum/address-book

@@ -1207,7 +1207,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <div id="syncpeers"></div>
       <div class="chatmain">
         <div id="syncprog">
-          <div class="saved" style="margin-bottom:8px">A folder kept identical with each station lives in <code id="syncroot">~/.local/state/signum/sync/&lt;CALL&gt;/</code>. Call a station (or Listen) to sync — only what changed moves, both ways.</div>
+          <div class="saved" style="margin-bottom:8px">A folder kept identical with each station lives in <code id="syncroot">~/signum/&lt;CALL&gt;/</code>. Call a station (or Listen) to sync — only what changed moves, both ways.</div>
           <details id="synclayout"><summary>Folder layout: which folder is for what</summary>
             <div class="saved" style="margin:6px 0 8px">Signum makes these folders and makes them again if one is deleted.</div>
             <table class="pk" style="font-size:12px">
@@ -1429,6 +1429,11 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <label for="ntarea" title="docs/md/routing.md, Areas and the backbone">Area</label><div><input id="ntarea" maxlength="16" placeholder="none" spellcheck="false" style="width:110px;text-transform:uppercase" title="this station's area: its record stays in the area, other areas are reached through the backbone (empty: none, the flat mesh)">
           <label class="chk" style="margin-top:0;display:inline-flex" title="a backbone node (area 0): typically an HF hub; it carries traffic between the areas and publishes its area's part of the active list"><input type="checkbox" id="ntbb"> backbone node</label>
           <button class="btn sm" id="ntareaset">Set area</button> <span class="saved" id="ntareanote"></span></div>
+        <label title="docs/md/nodes.md, Fixed, portable, mobile">Operation</label><div>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="this station stays where it is"><input type="checkbox" id="ntkf"> fixed</label>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="this station is set up away from home for a while (field day, a trip) and then taken down"><input type="checkbox" id="ntkp"> portable</label>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="this station operates while moving (a vehicle, a boat): its position may be old by the time you read it"><input type="checkbox" id="ntkm"> mobile</label>
+          <button class="btn sm" id="ntkindset">Set</button> <span class="saved" id="ntkindnote"></span></div>
         <label>Call key</label><div><span class="saved" id="ntck"></span> <button class="btn sm" id="ntckmake" title="this call will have more than one node: make the key that vouches for each of them">Make call key</button> <button class="btn sm" id="ntckimp">Import…</button> <button class="btn sm" id="ntckexp">Export…</button> <button class="btn sm danger" id="ntckdrop">Forget</button>
           <div id="ntckbox" style="display:none;margin-top:6px"><textarea id="ntcktext" rows="3" spellcheck="false" style="width:100%;box-sizing:border-box" placeholder="signum-call-key 1 / CALL / key: paste the call key from the call's first node"></textarea><div class="mgbtns" style="margin:4px 0"><button class="btn sm primary" id="ntckok">Use this key</button><button class="btn sm" id="ntckclose">Close</button><span class="saved" id="ntcknote"></span></div></div></div>
         <label for="nthome">Mail home</label><div><select id="nthome"></select> <button class="btn sm" id="nthomeset">Set</button> <span class="saved" id="nthomenote"></span></div>
@@ -3450,7 +3455,7 @@ function sndDraw() {
     g.beginPath(); g.arc(x, y, 5 * dpr, 0, 2 * Math.PI);
     if (s.status === "never" || p.box) { g.strokeStyle = c; g.lineWidth = 2 * dpr; g.stroke(); } else { g.fillStyle = c; g.fill(); }
     const sg = sndSig(s.call);
-    label(x, y, s.call, [s.label + (s.source === "manual" ? " (typed)" : ""), sg && sg !== "unsigned" ? "sig " + sg : ""].filter(Boolean).join(" · "), c);
+    label(x, y, s.call + (ntKindTag(ntKindOf(s.call)) ? " " + ntKindTag(ntKindOf(s.call)) : ""), [s.label + (s.source === "manual" ? " (typed)" : ""), sg && sg !== "unsigned" ? "sig " + sg : ""].filter(Boolean).join(" · "), c);
   }
   const onMap = new Set((sndStations.stations || []).filter(s => s.pos).map(s => s.call));
   for (const n of sndNodes.nodes || []) {   // stations known only from their node record: a square, grey when expired
@@ -3458,14 +3463,14 @@ function sndDraw() {
     const c = n.state === "valid" ? "#b78cff" : "#59606a";
     const [x, y] = mapXY(cv, n.pos.lon, n.pos.lat);
     g.strokeStyle = c; g.lineWidth = 2 * dpr; g.strokeRect(x - 4 * dpr, y - 4 * dpr, 8 * dpr, 8 * dpr);
-    label(x, y, n.call, [(n.labels || []).map(l => "@" + l.name).join(" "), ntWatchNow(n), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
+    label(x, y, n.call + (ntKindTag(n.kind) ? " " + ntKindTag(n.kind) : ""), [(n.labels || []).map(l => "@" + l.name).join(" "), ntWatchNow(n), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
   }
   mfDraw(cv, g, dpr, label);   // form results over the stations (Forms)
   const o = sndStations.own || {};
   if (o.have) {
     const [x, y] = mapXY(cv, o.lon, o.lat);
     g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillStyle = "#4aa8ff"; g.fillRect(-5 * dpr, -5 * dpr, 10 * dpr, 10 * dpr); g.restore();
-    label(x, y, sndStations.mycall || "", "this station", "#4aa8ff");
+    label(x, y, (sndStations.mycall || "") + (ntKindTag(ntKindOf(sndNodes.me)) ? " " + ntKindTag(ntKindOf(sndNodes.me)) : ""), "this station", "#4aa8ff");
   }
 }
 function sndFit() {   // the closest of the four levels that shows every station (and this one)
@@ -3603,6 +3608,10 @@ function keysRender() {
 // Every station's signed record and every alias, with filters; editing for what this station owns (its labels,
 // services, position in its record, call key and mail home, grants, its aliases). No raw JSON is ever edited here.
 let sndNodes = {}, ntSel = null, alEdit = null, alSugI = -1;
+// how a station is operated (its node record's "kd": f fixed, p portable, m mobile, any combination): words, and the short tag
+const ntKindWords = k => ((k || "").includes("f") ? ["fixed"] : []).concat((k || "").includes("p") ? ["portable"] : [], (k || "").includes("m") ? ["mobile"] : []).join(", ");
+const ntKindTag = k => (k || "").toUpperCase().split("").filter(c => "FPM".includes(c)).join("");
+const ntKindOf = call => { const n = (sndNodes.nodes || []).find(x => x.call === call); return n ? n.kind || "" : ""; };
 const ndDate = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : "—";
 const ntIsInet = x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x);
 const ntPos = n => !n.pos ? "—" : (n.pos.grid && /^grid/.test(n.pos.precision || "") ? n.pos.grid : n.pos.lat.toFixed(2) + ", " + n.pos.lon.toFixed(2)) + (n.pos.precision ? ` <span class="ntmem">(${esc(n.pos.precision)})</span>` : "");
@@ -3650,6 +3659,10 @@ function nodesRender() {
   $("#ntareanote").textContent = (ar.fixed ? `for this run: ${ar.area || "none"}${ar.backbone ? ", backbone" : ""} (--area / --backbone)` : "")
     + (ar.area ? `${ar.fixed ? " · " : ""}${ar.backbone ? "a backbone node of area " + ar.area : "backbone node(s) of area " + ar.area + ": " + ((ar.backbone_nodes || []).join(", ") || "none on the map yet")}` : (ar.fixed ? "" : "none: the flat mesh"))
     + (ar.note ? " · " + ar.note : "");
+  // how this station is operated (nodes.md "Fixed, portable, mobile"): any combination, or none said
+  const kd = d.kind || {};
+  if (!["ntkf", "ntkp", "ntkm"].includes(document.activeElement.id)) { $("#ntkf").checked = (kd.saved || "").includes("f"); $("#ntkp").checked = (kd.saved || "").includes("p"); $("#ntkm").checked = (kd.saved || "").includes("m"); }
+  $("#ntkindnote").textContent = kd.fixed ? `for this run: ${ntKindWords(kd.run) || "none"} (--station-kind)` : (kd.saved ? "" : "not said");
   const act = ar.active || [];
   $("#ntactbox").style.display = act.length || ar.area ? "" : "none";
   $("#ntactcount").textContent = act.length ? `${act.length} station(s), ${act.filter(e => e.active).length} active in the last ${ar.active_hours || 48} h` : "";
@@ -3690,7 +3703,7 @@ function nodesRender() {
     last = multi ? b : "";
     const lab = (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled && !l.proven ? " (no grant)" : "")).join(", ") || "—";
     const tr = n.call === d.me ? "own" : n.trust;
-    rows.push(`<tr class="ntrow nd-${esc(n.state)}${multi ? " ntsub" : ""}${ntSel && ntSel.k === "n" && ntSel.id === n.call ? " on" : ""}" data-node="${esc(n.call)}"><td class="nw"><b>${esc(n.call)}</b>${n.call === d.me ? ' <span class="ntmem">(this station)</span>' : ""}${n.op_proven ? ` <span class="ntmem" title="its record is signed for by ${esc(n.op_call)}'s call key">✓ ${esc(n.op_call)}</span>` : ""}${n.area ? ` <span class="ntmem" title="its area (routing.md, Areas and the backbone)">area ${esc(n.area)}${n.backbone ? " · backbone" : ""}</span>` : ""}</td>`
+    rows.push(`<tr class="ntrow nd-${esc(n.state)}${multi ? " ntsub" : ""}${ntSel && ntSel.k === "n" && ntSel.id === n.call ? " on" : ""}" data-node="${esc(n.call)}"><td class="nw"><b>${esc(n.call)}</b>${n.call === d.me ? ' <span class="ntmem">(this station)</span>' : ""}${n.op_proven ? ` <span class="ntmem" title="its record is signed for by ${esc(n.op_call)}'s call key">✓ ${esc(n.op_call)}</span>` : ""}${n.kind ? ` <span class="ntmem" title="${esc(ntKindWords(n.kind))}">${esc(ntKindTag(n.kind))}</span>` : ""}${n.area ? ` <span class="ntmem" title="its area (routing.md, Areas and the backbone)">area ${esc(n.area)}${n.backbone ? " · backbone" : ""}</span>` : ""}</td>`
       + `<td>${lab}</td><td class="nw">${ntPos(n)}</td><td>${(n.links || []).length ? (n.links || []).map(l => esc(l.peer)).join(", ") : "—"}</td><td>${esc((n.services || []).join(", ")) || "—"}</td>`
       + `<td class="nw">${ndDate(n.expires)}${n.state !== "valid" ? " (" + esc(n.state) + ")" : ""}</td><td class="nw">${esc(tr)} <code>${esc(n.key)}</code></td></tr>`);
   }
@@ -3735,7 +3748,7 @@ function ntDetail() {
     v.innerHTML = `<div class="mgsubj">${esc(n.call)}</div>` + kv2([
       ["State", esc(n.state) + (n.call === d.me ? " (this station)" : "")],
       cv ? ["Call", `${esc(n.base)}: ${cv.members.map(esc).join(", ")} · mail home ${esc(cv.home || "none")}`] : n.op_call ? ["Call", `${esc(n.op_call)} (its call key does not check here)`] : null,
-      ["Position", ntPos(n)], ["Labels", (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled ? (l.proven ? " (granted)" : " (no grant)") : "")).join(", ") || "—"],
+      ["Position", ntPos(n)], ["Operation", esc(ntKindWords(n.kind)) || "not said"], ["Labels", (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled ? (l.proven ? " (granted)" : " (no grant)") : "")).join(", ") || "—"],
       ["Services", esc((n.services || []).join(", ")) || "—"], ["Storage", n.store >= 0 ? "about 10^" + n.store + " MB free" : "—"],
       ["Internet", n.reach && (n.reach.direct.length || n.reach.relay || n.reach.via.length) ? esc([...n.reach.direct, n.reach.relay ? "relay " + n.reach.relay : "", ...(n.reach.via || []).map(x => "via " + x)].filter(x => x).join(", ")) : "—"],
       ["LAN", n.reach && (n.reach.lan || []).length ? esc(n.reach.lan.join(", ")) + " (class lan: part of the mesh)" : "—"],
@@ -3784,6 +3797,7 @@ $("#ndlabset").onclick = () => {
 $("#ntsvcset").onclick = () => ntReq({type: "node_services", services: $("#ntsvc").value.split(/[,\s]+/).filter(Boolean)});
 $("#ntsharepos").onchange = () => ntReq({type: "node_position", share: $("#ntsharepos").checked});
 $("#ntwatchset").onclick = () => ntReq({type: "node_watch", watch: $("#ntwatch").value.split("\n").map(x => x.trim()).filter(Boolean)});
+$("#ntkindset").onclick = () => ntReq({type: "node_kind", kind: [["ntkf", "fixed"], ["ntkp", "portable"], ["ntkm", "mobile"]].filter(([id]) => $("#" + id).checked).map(x => x[1]).join(",") || "none"});
 $("#ntareaset").onclick = () => ntReq({type: "node_area", area: $("#ntarea").value.trim(), backbone: $("#ntbb").checked});
 $("#nthomeset").onclick = () => ntReq({type: "node_home", home: $("#nthome").value});
 $("#ntckmake").onclick = () => { if (confirm("Make a call key for " + (sndNodes.me || "").split("-")[0] + "?\n\nDo this on the call's first node only; its other nodes import the same key. Each node needs its own SSID or name (N0GQ-2, N0GQ-HOME).")) ntReq({type: "node_callkey", action: "make"}); };

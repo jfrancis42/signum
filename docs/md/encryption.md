@@ -141,10 +141,10 @@ What was tested (2026-12-27, the build VM, two loopback stations each, no radio)
 
 | Modem | Setting | Result |
 |---|---|---|
-| Dire Wolf 1200 (KISS), `signum-loopback-1200-direwolf` | `on` at both (X25519); `verify` at both; off at both; `on` against off | payload: all passed (handshake 6-23 s); payload-verify: chat passed; off: chat passed, `none`; refused, the reason at both ends |
-| XARA HF, `signum-loopback-xara-licensed` | `on` + `--encryption-pq on` at both | payload, post-quantum: all passed (handshake 38-71 s) |
-| ardopcf, `signum-loopback-ardop` | `on` at both | payload: all passed (handshake 23 s) |
-| wrol-xara, `signum-loopback-wrol-xara` (no `--crypto`) | `on` at both | **native** (the modem's AES, switched on by the switch), Signum's layer not stacked: chat and sync passed |
+| Dire Wolf 1200 (KISS), `signum-loopback 1200-direwolf` | `on` at both (X25519); `verify` at both; off at both; `on` against off | payload: all passed (handshake 6-23 s); payload-verify: chat passed; off: chat passed, `none`; refused, the reason at both ends |
+| XARA HF, `signum-loopback xara-licensed` | `on` + `--encryption-pq on` at both | payload, post-quantum: all passed (handshake 38-71 s) |
+| ardopcf, `signum-loopback ardop` | `on` at both | payload: all passed (handshake 23 s) |
+| wrol-xara, `signum-loopback wrol-xara` (no `--crypto`) | `on` at both | **native** (the modem's AES, switched on by the switch), Signum's layer not stacked: chat and sync passed |
 | Dire Wolf 1200, signum-comms at both ends | `on` at both | payload: all passed |
 
 The readiness check (`--crypto-check`, the Configure tab's Readiness card) says which kind each modem will get. The wire format is in
@@ -553,7 +553,7 @@ store it like a password. Import it on the new computer with `CRYPTO IMPORT FILE
 ## Files
 
 `~/.config/signum/keys/` (`$XDG_CONFIG_HOME/signum/keys`, or `--key-dir DIR`), mode 0700. **Two Signums on one
-computer each need their own key directory** (`--key-dir`; `signum-loopback-default` does this): sharing one would give
+computer each need their own key directory** (`--key-dir`; `signum-loopback` does this): sharing one would give
 both the same station key and they would overwrite each other's list of known stations.
 
 **One key store for everything.** The key directory is shared by the modem, the Python SDK and the programs

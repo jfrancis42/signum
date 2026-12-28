@@ -85,7 +85,7 @@ legal advice. Over the internet and other non-radio links the amateur rules do n
 ## Running it
 
 ```
-auto-responder.py --wx-dir ~/.local/state/signum/sync/FIELD1/shared/weather/nyc --log ~/.local/state/signum/auto-responder.log
+auto-responder.py --wx-dir ~/signum/FIELD1/shared/weather/nyc --log ~/.local/state/signum/auto-responder.log
 ```
 
 - `--url ws://HOST:PORT/` (default `ws://127.0.0.1:8770/`), `--auth USER:PASS` (or `SIGNUM_WS_AUTH`) for a
@@ -103,7 +103,7 @@ It reconnects by itself when Signum restarts. To keep it running, a systemd user
 [Unit]
 Description=Signum message auto-responder
 [Service]
-ExecStart=/usr/share/signum/examples/auto-responder/auto-responder.py --wx-dir %h/.local/state/signum/sync/FIELD1/shared/weather/nyc
+ExecStart=/usr/share/signum/examples/auto-responder/auto-responder.py --wx-dir %h/signum/FIELD1/shared/weather/nyc
 Restart=on-failure
 [Install]
 WantedBy=default.target
@@ -117,7 +117,7 @@ line: every byte goes over the air.
 
 ## Trying it without radios
 
-`signum-loopback-default` runs two stations on one computer ([Two Signums on one
+`signum-loopback` runs two stations on one computer ([Two Signums on one
 machine](running.md#two-signums-on-one-machine)). Start the responder against station A
 (`--url ws://127.0.0.1:8771/`), and in B's Messages tab write to TESTA: `PING`, `wx`, `hello`. After a sync
 (Sync tab, or the API's `sync_call`) A's log shows what it answered and why not; after the next sync the answers

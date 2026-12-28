@@ -34,7 +34,8 @@ std::string Info::json() const
 	       ",\"authenticated\":" + (authenticated ? "true" : "false") + ",\"signed\":" + (signed_records ? "true" : "false") +
 	       ",\"pq\":" + (pq ? "true" : "false") + ",\"peer_key\":" + jsonm::quote(peer_key) + ",\"sas\":" + jsonm::quote(sas) +
 	       (modem_crypto.empty() ? std::string() : ",\"modem_crypto\":" + jsonm::quote(modem_crypto) + ",\"crypto_state\":" + jsonm::quote(crypto_state) +
-	                                                ",\"verified\":" + (verified ? "true" : "false")) + "}";
+	                                                ",\"verified\":" + (verified ? "true" : "false")) +
+	       ",\"protection\":" + jsonm::quote(protection_word()) + ",\"protection_text\":" + jsonm::quote(protection_text()) + "}";   // (crypto_link.cpp)
 }
 
 // ---- the address book --------------------------------------------------------------------------------

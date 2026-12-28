@@ -93,6 +93,10 @@ and dark: Armed lights only once encryption or verify is switched on. Each Crypt
 (Noise pattern and keys), the SAS, the failure reason, the other station's key and what to do. On a
 phone, tap a lamp to see its tooltip (tap again, or anywhere else, to close it); this works for the
 Computer lamp too. More in [Encryption](encryption.md#the-front-panels-crypto-lamps).
+An external modem's panel (KISS, VARA, ARDOP, ...) gets a Crypto group too while the switch is on or verify and
+Signum's payload encryption protects its links: Key, Secure and Verified follow that layer. The Chat and Sync tabs
+say which kind protects the link they run on (`encrypted: Signum payload (AES-256-GCM) inside the modem's link`,
+`encrypted by the modem (wrol-xara)`, ...): [Over every modem](encryption.md#over-every-modem-native-or-payload).
 
 The **Far end** lamps show how the other station hears us: while we send, it answers every packet with a short
 control signal, and the lamps show what its last answer meant, in words. They are dark while we receive, in

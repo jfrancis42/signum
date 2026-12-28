@@ -93,6 +93,7 @@ know.
 | Relay (`relay`) | 1 | 1 | `src/transport/relay.cpp` | none: inside a TCP channel (flag 4), ASCII verbs | an unknown verb refused, said why | — |
 | Capabilities, FE1 (`caps`) | 1 | 1 | `src/peer_caps.cpp` `caps_body` | `FE` + a digit; versions inside tags (`e1 a1 o1`) | a newer digit read | tags skipped |
 | Link encryption (`link_crypto`) | 1 | 1 | `src/crypto/link_crypto.hpp` | prologue `Signum encryption v1` / `verify v1`; caps `e`/`a`/`o` | no common version: link ended, said why | — |
+| Payload encryption over external modems (`payload`) | 1 | 1 | `src/crypto/payload_channel.hpp` `kPayloadVersion` | marker `ESC SIGNUM-SEC/1 CR`, the `P` preamble's first byte; prologue `Signum payload v1` / `verify v1` | link ended, both ends told why | 3.0.0-pre5 |
 | GQTor direct call (`gqcall`) | 2 | 1 | `src/modem/signum/p2_station_gqcall.cpp` `kGqCallVer` | `GQC`/`GQA`, then this byte; the compact call has 2 bits | a newer call frame ignored (not decoded) | trailing padding ignored |
 | Sounding (`sounding`) | 3 | 1 | `src/modem/signum/sounding.hpp` `kSoundVersion3` | byte 1 of the frame | not reported (dropped) | — |
 | Web API (`ws`) | 1 | 1 | `src/web/frontend.cpp` `hello` | hello `"proto"`, `"flavor"`, `"compat"` | clients do not check it yet | clients read the keys they know |

@@ -1713,7 +1713,7 @@ private:
 				return true;
 			}
 			std::string err;
-			auto l = r.ad->call(want_call_, r.kind, r.addr, err);
+			auto l = hub->call(r, want_call_, err);   // (the adapter's call, protected as the switch says: transport/crypto_link.hpp)
 			if (!l) {
 				last_route_err_ = r.kind + " " + r.addr + ": " + err;
 				emit("info", "{\"text\":" + jsonm::quote("cannot call " + want_call_ + " over " + r.kind + ": " + err) + "}");

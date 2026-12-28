@@ -36,6 +36,10 @@ quick recipe and a maximum-assurance recipe: [Encryption keys](encryption-keys.m
 Separate from all of this, and in every build, Signum can drive an **external modem's own encryption** (wrol-xara):
 [An external modem's encryption](#an-external-modems-encryption-wrol-xara).
 
+The same switch also protects the links over **external modems** (VARA, ARDOP, KISS, ...): the modem's own encryption
+where it has one (wrol-xara), Signum's **payload encryption** everywhere else, never clear text:
+[Over every modem](#over-every-modem-native-or-payload).
+
 Signum also offers **one-time-pad encryption (OTP)** — information-theoretic security from a shared
 file of random bytes instead of the AES/key-exchange scheme described here. It has the same
 `NOT-AMATEUR` acknowledgement and the same never-clear-text rule, but a different setup (you exchange
@@ -74,6 +78,67 @@ The status is shown wherever Signum shows link security. The front panel's Crypt
 encryption while the sync runs over a wrol-xara link. In a build without encryption the lamp group appears only while
 a wrol-xara modem is connected, and the lamps stay dark on any link the modem does not encrypt. The setup, status and
 API are in [Transports](transports.md#wrol-xara-the-modems-own-encryption).
+
+## Over every modem: native or payload
+
+Signum's own encryption (the rest of this chapter) protects **Signum's own radio link**. A link over an **external
+modem** (VARA, XARA, ARDOP, a KISS or AGW packet modem, an SCS modem as a transport: [Transports](transports.md))
+carries Signum's byte stream, and since 3.0.0-pre5 the same switch protects it too: `--encryption on` encrypts every
+link a sync, chat or the keyboard link makes over those modems, `--encryption verify` checks the other Signum's key on
+them. In signum-all and signum-modem and, since pre5, **signum-comms** (whose only links are those modems and the
+internet).
+
+Which kind is used, per link:
+
+| The modem | `--encryption on` | `--encryption verify` | `--encryption otp` |
+|---|---|---|---|
+| **wrol-xara** (`--vara-modem ...,ext`) | **native**: the modem's own encryption, switched on and required for every link (AES, or PQC with `--encryption-pq on`); Signum's layer is NOT stacked on it | Signum payload (identity check) | refused |
+| any other external modem (VARA, XARA, ARDOP, KISS, AGW, SCS) | **Signum payload encryption** | Signum payload (identity check) | refused: a pad is Signum's own link's |
+| the internet (TCP) | its own encryption (Noise) as always | the same | the same |
+| Signum's own modem | Signum's link encryption (this chapter) | the same | OTP |
+
+Status says which kind, everywhere link security is shown: the transport's status (`"protection"`:
+`payload`, `payload-verify`, `native`, `link`, `link-verify`, `link-otp`, `internet`, `rf-ip`, `none`, and
+`"protection_text"` in words), the chat and sync panels, the front panel's Crypto lamps (they follow the payload layer
+on an external modem) and the log (`kiss ...: ENCRYPTED (Signum payload, X25519, AES-256-GCM) ...`).
+
+**Signum payload encryption** is Signum's: the same keys (`--key-dir`), trust policies (`--encryption-trust`,
+`--verify-trust`), pre-shared keys, post-quantum hybrid (`--encryption-pq on`, both stations), compression and the
+changed-key handling (**Replace stored key…**) as the link encryption, run over the modem's byte stream: the Noise
+handshake (XX on first contact, IK with a stored key, NNpsk0 with only pre-shared keys), then records of at most
+1024 bytes, AES-256-GCM, rekeyed every 65536. It works between **two Signums** that both have it on, over any modem;
+it is not the modem's encryption and not compatible with any other program's.
+
+What each hides:
+
+| | Hidden | Not hidden |
+|---|---|---|
+| Signum payload (`on`) | every byte the sync, chat or keyboard link sends: messages, files, the sync's own records, the call signs inside them | the modem's own connect and its headers, the two **call signs** (the modem's addressing), when and how much is sent, a 14-byte marker and a short preamble (the two stations' settings and call sign) before the handshake |
+| native, wrol-xara (`on`) | what the modem encrypts: see the modem's documentation | the modem's addressing, timing and sizes |
+| payload identity check (`verify`) | nothing: data travels **in clear**, the other station's key is checked once at the start; with `--sign on` every record also carries a tag, so a change or a takeover mid-link is caught | everything |
+
+**Never in clear.** A link that cannot be protected is ended, the data is not sent, and **both** stations say why
+(the refusing one sends its reason in a short clear frame before it hangs up):
+
+| What happens | What you see |
+|---|---|
+| The other station's switch is off | at the station that requires it: `... FAILED: the other station sent its data IN CLEAR, not with Signum's payload encryption: its encryption is off ...`; at the other: `the other station requires Signum's payload encryption on this modem, and this station has it off ...` |
+| One station `on`, the other `verify` | `the two stations disagree: this one requires encryption, the other identity check ...` |
+| Post-quantum required at one end only | `this station requires post-quantum encryption and the other does not ...` |
+| No key pair and no pre-shared key in common | `no common way to prove who the stations are ...` |
+| The stored key does not match | `the other station's key is NOT the one stored for N0BBB (stored ..., presented ...)`; Replace stored key… is offered |
+| Trust `stored`/`verified` and the key is not known/verified | `no key stored for N0AAA here, and trust is "stored" ...` |
+| A record altered, repeated or reordered | `a record failed authentication ...: the link is ended` |
+| The handshake does not finish within `--encryption-wait` | `no encryption handshake with N0BBB within 60 s ...` |
+| `--encryption otp` over an external modem | the call is not made: `one-time-pad encryption (--encryption otp) runs on Signum's own HF link only ...`; an incoming link is answered with that reason |
+| A build without encryption | it never sends protected data; a station that requires it is answered with the reason |
+
+With the switch **off** nothing changes: the stream is byte-for-byte what it was before pre5 (the switch only
+listens for the payload marker, to tell a protected station why its link cannot be made).
+
+The readiness check (`--crypto-check`, the Keys tab) says which kind each modem will get. The wire format is in
+`src/crypto/payload_channel.hpp` and the [compatibility table](compatibility.md) (format `payload`, version 1; another
+version is refused with the reason).
 
 ## Post-quantum encryption (PQC)
 

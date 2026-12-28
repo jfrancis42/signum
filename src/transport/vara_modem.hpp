@@ -185,6 +185,14 @@ public:
 	std::string status_json() const override;
 	void panel(ModemPanel &p, double now) const override;   // (modem_panel.cpp)
 	std::shared_ptr<Link> panel_link() const override { return link_; }
+	// wrol-xara encrypts the link itself: with the station's switch on (docs/md/encryption.md "Over every modem"), every
+	// link through it is encrypted by the modem (aes, or pqc when post-quantum is required) and must be (require_crypto),
+	// and Signum's payload encryption is not stacked on top. The switch carries the NOT-AMATEUR acknowledgement.
+	std::string native_crypto() const override { return mc_.ext ? "wrol-xara" : ""; }
+	void require_native(bool on, bool pq) override { sw_on_ = on; sw_pq_ = pq; }
+	// the mode for incoming calls: crypto=, or what the switch requires
+	std::string incoming_mode() const { return sw_on_ && mc_.ext ? (sw_pq_ || crypto == "pqc" ? "pqc" : "aes") : crypto; }
+	bool acked() const { return sw_on_ || (crypto_ack && crypto_ack()); }
 
 	std::string wire_call() const;
 	// The bytes that may be outstanding at the modem: `window` (4096), or, for a modem that has VQ_RATE_WINDOW (XARA, wrol-xara,
@@ -229,6 +237,7 @@ private:
 	ModemCrypto mc_;
 	bool wrol_asked_ = false;            // WROL sent during identification (VQ_ASK_WROL), its answer not yet in
 	std::string mode_sent_;              // the mode last set at the modem by this adapter
+	bool sw_on_ = false, sw_pq_ = false; // the station's switch requires encryption (and post-quantum): require_native
 	long calls_ = 0, incoming_n_ = 0;
 
 	// The front panel (modem_panel.cpp): what the modem says beyond what the link needs (SN, BITRATE, PENDING, ...).

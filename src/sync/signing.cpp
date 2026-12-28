@@ -97,7 +97,9 @@ void set_level(const std::string &v)
 
 const char *levels()
 {
-	return air_encryption() ? "off|signing|verify|on|otp" : capable() ? "off|signing" : "off";
+	// (signum-comms with encryption: on and verify protect its links over the external modems, Signum's payload encryption;
+	// otp is Signum's own HF link's, which it does not have)
+	return air_encryption() ? "off|signing|verify|on|otp" : can_encrypt() ? "off|signing|verify|on" : capable() ? "off|signing" : "off";
 }
 
 std::string level_refusal(const std::string &v)
@@ -108,9 +110,10 @@ std::string level_refusal(const std::string &v)
 		return "--encryption " + v + ": this build can neither sign nor encrypt (it was made with ./configure --no-encryption); the release "
 		       "packages since 3.0.0-pre5 have both built in (docs/md/install.md)";
 	if (v == "signing" || air_encryption()) return "";
+	if (can_encrypt() && (v == "on" || v == "verify")) return "";   // signum-comms: Signum's payload encryption over the external modems
 	if (can_encrypt())
-		return "--encryption " + v + ": signum-comms has no HF modem, and encryption on the air is the modem's: this package signs "
-		       "(--encryption signing); its internet links are always encrypted (docs/md/signing.md)";
+		return "--encryption " + v + ": one-time-pad encryption runs on Signum's own HF link, which signum-comms does not have: this package "
+		       "takes off, signing, verify and on (payload encryption over its external modems; docs/md/encryption.md)";
 	return "--encryption " + v + ": this build signs but cannot encrypt (./configure --enable-signing); --encryption signing turns signing on";
 }
 
@@ -120,11 +123,11 @@ std::string level_text()
 	if (!capable()) return "this build signs and encrypts nothing on the air";
 	if (l == "off")
 		return std::string("the switch is OFF: nothing is signed or encrypted on the air (") +
-		       (can_encrypt() ? "signing and encryption are built in" : "signing is built in") + "; --encryption signing" + (air_encryption() ? "|verify|on" : "") + " turns it on)";
+		       (can_encrypt() ? "signing and encryption are built in" : "signing is built in") + "; --encryption signing" + (can_encrypt() ? "|verify|on" : "") + " turns it on)";
 	if (l == "signing") return "signing ON: records, aliases, bundles, bulletins and soundings are signed and checked; nothing on the air is encrypted";
-	if (l == "verify") return "signing ON and the identity check (verify) on links to other Signums; nothing on the air is encrypted";
-	if (l == "otp") return "signing ON and one-time-pad encryption on links to other Signums";
-	return "signing ON and encryption ON on links to other Signums";
+	if (l == "verify") return std::string("signing ON and the identity check (verify) on links to other Signums") + (air_encryption() ? "" : " over the external modems") + "; nothing on the air is encrypted";
+	if (l == "otp") return "signing ON and one-time-pad encryption on links to other Signums (Signum's own HF link only: none over an external modem)";
+	return std::string("signing ON and encryption ON on links to other Signums") + (air_encryption() ? " (Signum's own link; the external modems: the modem's own or Signum's payload encryption)" : " over the external modems (the modem's own, or Signum's payload encryption)");
 }
 
 bool refuse_unsigned() { return built() && g_refuse.load(); }

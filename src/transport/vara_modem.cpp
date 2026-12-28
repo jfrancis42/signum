@@ -409,7 +409,8 @@ void VaraModemAdapter::configure()
 	const std::string wc = wire_call();
 	if (!wc.empty() && wc != mycall_sent_ && !link_) { send_cmd("MYCALL " + wc); mycall_sent_ = wc; }
 	// wrol-xara: the mode for incoming calls (crypto=), set between links; a call with its own mode sets it in call()
-	if (mc_.ext && !link_ && !mc_.mode.empty() && !crypto.empty() && crypto != mc_.mode && crypto != mode_sent_) set_mode(crypto);
+	const std::string inc = incoming_mode();   // (crypto=, or the station's switch: native encryption)
+	if (mc_.ext && !link_ && !mc_.mode.empty() && !inc.empty() && inc != mc_.mode && inc != mode_sent_) set_mode(inc);
 	if (hf && (!quirk_ || quirk_->bw) && bw_sent_ != bw && !link_) { send_cmd("BW" + std::to_string(bw)); bw_sent_ = bw; }
 	const int want = want_listen_ && !mycall_sent_.empty() ? 1 : 0;
 	if (want != listen_sent_ && !mycall_sent_.empty()) { send_cmd(want ? "LISTEN ON" : "LISTEN OFF"); listen_sent_ = want; }
@@ -580,7 +581,7 @@ void VaraModemAdapter::on_event(const VaraEvent &e, double now)
 		l->bw_ = e.bw;
 		l->station_ = book ? book->station_for(kind(), remote) : "";
 		if (l->station_.empty()) l->station_ = base_call(remote);
-		bool require = require_crypto;
+		bool require = require_crypto || (sw_on_ && mc_.ext);   // (the switch on: the modem's encryption, never clear)
 		if (book) for (const Address &ad : book->for_call(l->station_)) if (ad.kind == kind()) { std::string m; bool r = false; crypto_opts(ad.opts, m, r); require = require || r; }
 		if (require && !encrypting()) {
 			send_cmd("ABORT");
@@ -707,12 +708,17 @@ std::shared_ptr<Link> VaraModemAdapter::call(const std::string &peer, const std:
 		if (!m.empty()) want = m;
 		require = require || r;
 	}
+	if (sw_on_ && mc_.ext) {   // the station's switch on: the modem encrypts this link (native), whatever the book says
+		if (want.empty() || want == "off") want = sw_pq_ ? "pqc" : "aes";
+		else if (sw_pq_ && want == "aes") want = "pqc";
+		require = true;
+	}
 	if ((require || want == "aes" || want == "pqc") && !mc_.ext) {
 		err = std::string(require ? "require_crypto" : "crypto=" + want) + ": the modem at " + where() + " is not wrol-xara (it did not answer WROL), so it cannot encrypt the link";
 		return nullptr;
 	}
 	if (require && want == "off") { err = "require_crypto with crypto=off: a link that must be encrypted cannot be placed with the modem's encryption off"; return nullptr; }
-	if ((want == "aes" || want == "pqc" || require) && !(crypto_ack && crypto_ack())) {
+	if ((want == "aes" || want == "pqc" || require) && !acked()) {
 		err = "the modem's encryption needs the NOT-AMATEUR acknowledgement (--modem-encryption-ack NOT-AMATEUR): ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS";
 		return nullptr;
 	}
@@ -758,7 +764,7 @@ static void mc_event(const std::string &what, const std::string &modem, const st
 bool VaraModemAdapter::set_mode(const std::string &m)
 {
 	if (!mc_.ext) return false;
-	if (m != "off" && !(crypto_ack && crypto_ack())) {
+	if (m != "off" && !acked()) {
 		if (log && mode_sent_ != m) log("the wrol-xara modem at " + where() + ": crypto=" + m + " not set: it needs the NOT-AMATEUR acknowledgement (--modem-encryption-ack NOT-AMATEUR)");
 		mode_sent_ = m;
 		return false;
@@ -910,7 +916,7 @@ std::string VaraModemAdapter::crypto_opts(const std::string &opts, std::string &
 		else if (w == "require_crypto" || w == "require_crypto=on" || w == "require_crypto=yes") require = true;
 	}
 	if (!mode.empty() && mode != "off" && mode != "aes" && mode != "pqc") return "address book: crypto=" + mode + ": off, aes or pqc";
-	if ((mode == "aes" || mode == "pqc" || require) && !(crypto_ack && crypto_ack()))
+	if ((mode == "aes" || mode == "pqc" || require) && !acked())
 		return "the modem's encryption (address book: crypto=" + mode + (require ? " require_crypto" : "") + ") needs the NOT-AMATEUR acknowledgement (--modem-encryption-ack NOT-AMATEUR): ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS";
 	return "";
 }

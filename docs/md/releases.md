@@ -6,6 +6,16 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (3.0.0-pre5)
 
 Added:
+- **Encryption over every modem** (owner, 2026-12-27): the switch now protects links over the external modems (VARA,
+  XARA, ARDOP, KISS, Dire Wolf AGW, SCS): `--encryption on` uses the modem's own encryption on wrol-xara (switched on
+  and required, not stacked) and **Signum's payload encryption** on every other (the same keys, trust, pre-shared keys,
+  post-quantum hybrid and compression as the link encryption, run over the modem's byte stream); `verify` checks the
+  other Signum's key there (data in clear, `--sign on` tags every record); `otp` refuses those links. Never clear
+  text: a link that cannot be protected is ended and both stations say why, also a station with the switch off. Sync,
+  chat and the keyboard link alike; signum-comms takes `--encryption verify|on` (with `--encryption-ack NOT-AMATEUR`).
+  The status says which kind (`protection`: `payload`, `native`, `link`, `internet`, ...), and so do the panels, the
+  Crypto lamps and the readiness check. With the switch off the stream is unchanged. New wire format `payload` v1.
+  [Over every modem](encryption.md#over-every-modem-native-or-payload).
 - **A loopback command for every external modem** (owner, 2026-12-27): `signum-loopback-xara-licensed`, `-xara-unlicensed`
   (also `signum-loopback-unlicensed`), `-xara-fm`, `-wrol-xara` (`--crypto aes|pqc`), `-mercury`, `-data2g-hf`, `-data2g-fm`,
   `-aether-hf`, `-aether-fm`, `-ionhf`, `-vardefm`, `-ardop`, `-modem73`, `-1200-direwolf`, `-9600-direwolf`, `-agw-direwolf`.

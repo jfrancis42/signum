@@ -2370,7 +2370,7 @@ function chatMsg(m) {
     $("#chatlisten").checked = !!d.listening;
     // which modem carries (or carried) the chat, as the Sync tab says it: shown, never chosen here (Signum picks it)
     const via = v => v ? " via " + (v.transport === "signum" ? "Signum's own modem" + (v.detail ? " (" + v.detail + ")" : "") : (v.detail || v.transport) + (v.channel ? " (" + v.channel + ")" : "")) +
-      (v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto})` : ", NOT encrypted") : "") : "";
+      (v.protection && v.protection.startsWith("payload") ? ", " + v.protection_text : v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto})` : ", NOT encrypted") : "") : "";
     $("#chatstate").textContent = d.linked ? ("linked with " + d.peer + via(d.via)) : d.calling ? ("calling " + d.calling + "…") : (d.listening ? "listening for calls" : "not linked") + (d.last_via ? "; last chat" + via(d.last_via) : "");
     if (d.linked && d.peer && chatSel !== d.peer) chatOpen(d.peer);
   } else if (m.event === "conversations") { chatConvs = d; chatRenderPeers(); }
@@ -2459,7 +2459,7 @@ function syncMsg(m) {
     if (d.root) $("#syncroot").textContent = d.root.replace(/\/+$/, "") + "/" + (d.peer || d.calling || "<CALL>") + "/";
     // which transport carries (or carried) the sync: shown, never chosen here (Signum picks the transport)
     const via = v => v ? " over " + (v.transport === "signum" ? "the radio link" : v.detail + (v.channel ? " (" + v.channel + ")" : "")) +
-      (v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto}${v.verified ? ", key verified" : ", key NOT verified"})` : ", NOT encrypted") : "") : "";
+      (v.protection && v.protection.startsWith("payload") ? ", " + v.protection_text : v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto}${v.verified ? ", key verified" : ", key NOT verified"})` : ", NOT encrypted") : "") : "";
     $("#syncstate").textContent = d.syncing ? ("syncing with " + d.peer + via(d.via)) : d.calling ? ("calling " + d.calling + (d.trying ? " over " + d.trying : "") + "…") : (d.listening ? "listening for sync calls" : "not syncing") + (d.last_via ? "; last sync" + via(d.last_via) : "");
     $("#syncbarwrap").style.display = d.syncing ? "block" : "none";
     if (d.syncing && !syncStart) syncStart = Date.now();

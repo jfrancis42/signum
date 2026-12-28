@@ -159,7 +159,7 @@ inline bool excursion(Action a) { return a == Action::SYNC || a == Action::PROBE
 inline const std::vector<std::string> &transport_kinds(const std::string &t)
 {
 	static const std::vector<std::string> none, vfm = {"vara-fm"}, vhf = {"vara-hf"}, ardop = {"ardop"}, pac = {"pactor"}, ax = {"ax25", "kiss"}, kiss = {"kiss"},
-	                                      ip = {"internet", "rf-ip"}, inet = {"internet"}, rfip = {"rf-ip"};
+	                                      ip = {"lan", "internet", "rf-ip"}, lan = {"lan"}, inet = {"internet"}, rfip = {"rf-ip"};
 	if (t == "vara-fm") return vfm;
 	if (t == "vara-hf") return vhf;
 	if (t == "ardop") return ardop;
@@ -167,6 +167,7 @@ inline const std::vector<std::string> &transport_kinds(const std::string &t)
 	if (t == "ax25-1200" || t == "ax25-9600" || t == "ax25") return ax;
 	if (t == "kiss") return kiss;
 	if (t == "tcp") return ip;
+	if (t == "lan") return lan;
 	if (t == "internet") return inet;
 	if (t == "rf-ip") return rfip;
 	return none;

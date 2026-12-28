@@ -129,7 +129,7 @@ inline std::vector<Finding> check(const Schedule &s, bool rules_us, const Statio
 		if (e.tune || e.also_current || e.ale) out.push_back(Finding{e.id, "error", "transport", "tune, also_current and ale are for transport signum-hf; " + e.transport + " is an external modem"});
 		if (e.action != Action::QSY) {
 			if (e.every_min > 0 && e.every_min < kProbeMinEveryMin) out.push_back(Finding{e.id, "error", "Signum rule", "a probe over " + e.transport + " repeating every " + std::to_string(e.every_min) + " min: at least " + std::to_string(kProbeMinEveryMin) + " min apart (each one is a connect, and its airtime is the modem's)"});
-			if (transport_kinds(e.transport).front() != "internet" && transport_kinds(e.transport).front() != "rf-ip" && e.transport != "tcp")
+			if (transport_kinds(e.transport).front() != "internet" && transport_kinds(e.transport).front() != "rf-ip" && transport_kinds(e.transport).front() != "lan" && e.transport != "tcp")
 				out.push_back(Finding{e.id, "note", "97.119", "a probe over " + e.transport + " is that modem's own connect: the station identification is the modem's (VARA, ARDOP, AX.25 and PACTOR identify themselves); Signum sends nothing else"});
 		}
 	}

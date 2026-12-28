@@ -67,7 +67,8 @@ KISS, SCS robust packet and TCP are the others:
 - An entry's channel is a frequency (or none) and a channel id **on a
   transport**. `transport` defaults to `signum-hf`. The other names are
   `vara-fm`, `vara-hf`, `ardop`, `ax25-1200`, `ax25-9600`, `robust-packet`
-  (`pactor`), `kiss` and `tcp` (`internet`, `rf-ip`).
+  (`pactor`), `kiss`, `lan` (a LAN link between Signum instances: [LAN, WAN or VPN](transports.md#signum-instances-over-a-lan-wan-or-vpn))
+  and `tcp` (a LAN link if there is one, else `internet`, `rf-ip`).
 - Over those, this build runs the **connectivity probe** ([soundings over
   external modems and IP](sounding.md#probes-over-external-modems-and-ip)): `sound` and
   `probe` entries call the stations in `peer` over the transport (the way the

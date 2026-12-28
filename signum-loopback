@@ -88,7 +88,7 @@ crypto_note() {
 # sets M_ENV (environment variable that names the program), M_EXES (names looked for in PATH, then in the places a build
 # leaves them), M_URL, M_KIND (vara|ardop|kiss|agw), M_BOOK (address-book kind), M_TITLE, M_NOTE
 mode_table() {
-	M_ENV="" M_EXES="" M_URL="" M_KIND=vara M_BOOK=vara-hf M_TITLE="" M_NOTE=""
+	M_ENV="" M_EXES="" M_NEEDS="" M_URL="" M_KIND=vara M_BOOK=vara-hf M_TITLE="" M_NOTE=""
 	case $1 in
 	1200-direwolf)   M_TITLE="Dire Wolf 1200 baud AFSK, as a KISS TNC"; M_ENV=DIREWOLF; M_EXES=direwolf; M_KIND=kiss; M_BOOK=kiss
 		M_URL=https://github.com/wb2osz/direwolf ;;
@@ -114,7 +114,8 @@ mode_table() {
 	vardefm)         M_TITLE="VardeFM, narrow mode (VARA FM's protocol)"; M_ENV=VARDEFM; M_EXES=vardefm; M_BOOK=vara-fm; M_URL=https://github.com/notepid/vardeFM ;;
 	ardop)           M_TITLE="ardopcf (ARDOP)"; M_ENV=ARDOPCF; M_EXES=ardopcf; M_KIND=ardop; M_BOOK=ardop; M_URL=https://github.com/pflarue/ardop
 		M_NOTE="ardopcf listens on every address, not only 127.0.0.1 (it has no option for that): run it only on a trusted machine or behind a firewall" ;;
-	modem73)         M_TITLE="modem73 (OFDM, KISS over TCP)"; M_ENV=MODEM73; M_EXES=modem73; M_KIND=kiss; M_BOOK=kiss; M_URL=https://github.com/RFnexus/modem73 ;;
+	modem73)         M_TITLE="modem73 (OFDM, KISS over TCP)"; M_ENV=MODEM73; M_EXES=modem73; M_KIND=kiss; M_BOOK=kiss; M_URL=https://github.com/RFnexus/modem73
+		M_NEEDS="--audio-backend --frame-auto" ;;   # (older builds lack them: one in /usr/local/bin was from 2026-10)
 	*) return 1 ;;
 	esac
 }
@@ -123,11 +124,29 @@ mode_table() {
 find_modem() {
 	local v=${!M_ENV:-} e
 	if [ -n "$v" ]; then [ -x "$v" ] && { echo "$v"; return 0; }; return 1; fi
-	for e in $M_EXES; do command -v "$e" && return 0; done
+	# every copy in PATH, the first one new enough (its --help names every option in M_NEEDS): an old copy earlier in
+	# PATH (e.g. /usr/local/bin) would otherwise start and only print its usage
+	local c o ok
+	old_modems=""
+	for e in $M_EXES; do
+		while read -r c; do
+			[ -n "$c" ] || continue
+			ok=1
+			for o in $M_NEEDS; do "$c" --help 2>&1 | grep -q -- "$o" || { ok=0; break; }; done
+			[ $ok = 1 ] && { echo "$c"; return 0; }
+			old_modems="$old_modems $c"
+		done < <(type -ap "$e" 2> /dev/null | awk '!seen[$0]++')
+	done
 	return 1
 }
 need_modem() {
 	modem_exe=$(find_modem) && return 0
+	find_modem > /dev/null   # (again, outside the subshell: which copies were too old)
+	if [ -n "${old_modems:-}" ]; then
+		echo "$self: $M_TITLE: the copy found is too old (no$(for o in $M_NEEDS; do printf ' %s' "$o"; done)):$old_modems" >&2
+		echo "  build a current one, or set $M_ENV=/path/to/a/newer/$M_EXES" >&2
+		exit 1
+	fi
 	echo "$self: $M_TITLE needs $M_EXES, and it was not found" >&2
 	if [ -n "${!M_ENV:-}" ]; then echo "  \$$M_ENV is set to '${!M_ENV}', which is not an executable" >&2
 	else echo "  not in PATH; or set $M_ENV=/path/to/$M_EXES" >&2; fi

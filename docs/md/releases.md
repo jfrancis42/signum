@@ -148,6 +148,9 @@ Added:
   book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
 
 Fixed:
+- **signum-loopback skips a modem copy too old for it**: it takes the first copy in PATH whose `--help` has the options
+  it uses (modem73: `--audio-backend`, `--frame-auto`), and names the old one if none fits; an old `/usr/local/bin/modem73`
+  ahead of `~/.local/bin` had started and only printed its usage.
 - **Encryption switched on with no key pair makes one** (owner, 2026-12-28): `--encryption on` or `verify` (start,
   GUI, console, API; signum-all and signum-comms) at a station with no key pair and no pre-shared key now makes the
   key pair instead of refusing every link.

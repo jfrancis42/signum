@@ -12,6 +12,7 @@
 
 #include "frame.hpp"
 #include "store.hpp"
+#include "../util/flavors.hpp"
 #include "../util/json_mini.hpp"
 
 #include <deque>
@@ -81,7 +82,7 @@ public:
 		send_(pad());
 		queue(HELLO, "{\"proto\":" + std::to_string(o_.proto) + ",\"app\":" + jsonm::quote(o_.app) + ",\"call\":" +
 		                 jsonm::quote(mycall_) + ",\"peer\":" + jsonm::quote(peer_) + ",\"role\":" + jsonm::quote(role_) +
-		                 ",\"pending\":" + std::to_string(conv_.queued().size()) + "}");
+		                 ",\"pending\":" + std::to_string(conv_.queued().size()) + ",\"fl\":" + jsonm::quote(signum::flavor::mine()) + "}");   // (fl: compatibility.md)
 	}
 
 	// Received link bytes.
@@ -322,6 +323,9 @@ private:
 		if (!parse(f, v)) { error_ = "a damaged frame"; finish("link", now); return; }
 		if (f.type == HELLO) {
 			if (int(v.num("proto", -1)) != o_.proto) { error_ = "protocol mismatch: update both"; return; }
+			// the network flavor (docs/md/compatibility.md; none said: hf-chat or an older Signum, judged by proto alone)
+			if (const jsonm::Value *fl = v.get("fl"))
+				if (const std::string w = signum::flavor::judge(signum::flavor::parse(fl), peer_); !w.empty()) { error_ = "network flavor: " + w; return; }
 			const std::string their = up(v.str("call"));
 			if (!their.empty() && base(their) != base(peer_)) { error_ = "the other side says it is " + their + ", not " + peer_; return; }
 			const std::string theirpeer = up(v.str("peer"));

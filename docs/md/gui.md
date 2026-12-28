@@ -713,7 +713,10 @@ edited as JSON. It works with no internet: everything comes from the records tha
   delivered when N0XYZ collects it*.
 - A warning line, with the tab's badge counting it, lists what waits for a person: a changed node key
   (**Accept this key**), a node under another call key (**Accept this call key**), an alias defined by someone
-  other than the owner pinned here (**Accept**).
+  other than the owner pinned here (**Accept**). It also lists each station whose record was refused for its
+  network flavor ("N0XYZ runs alpha-2, this station alpha-1: update this station"). Nothing can be accepted
+  there: one of the two stations has to be updated ([Compatibility](compatibility.md)). A station's details
+  show the flavor its record names under **Flavor**.
 
 At phone width the details and the editor go under the tables.
 

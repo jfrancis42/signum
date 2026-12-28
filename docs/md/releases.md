@@ -25,6 +25,21 @@ Added:
   unchanged; the router does not use it yet.
   [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day).
 
+- **Format versions and the network flavor** (owner, 2026-12-27): groundwork for stations of different releases
+  to work together. Every on-the-wire and synced format (node records, aliases, bundles, receipts, forms, mail,
+  bulletins, schedules, channel charts, the sync, chat, KISS and TCP handshakes, soundings, the web API; 31 in
+  all) is in one registry (`src/util/flavors.hpp`) with the version this build writes and the oldest it reads;
+  the build fails if a format's constant and the registry differ. Stations carry a **network flavor**, `alpha-1`:
+  in their node record (`fl`), the sync and chat HELLO and the API's hello (`flavor`, `compat`). During the alpha,
+  stations of different flavors refuse each other and say which side to update ("N0XYZ runs alpha-2, this
+  station alpha-1: update this station"): a refused record is listed on the Network tab and in `node_list`
+  (`other_flavor`), and that station is not routed to. Records and HELLOs from earlier builds name no flavor and
+  count as `alpha-1`, so nothing changes with them; hf-sync and hf-chat are never refused for it. A newer format
+  byte (node record, alias, bundle) is refused with the same kind of reason. Channel charts relayed for other
+  stations now pass on as their bytes came (unknown keys kept). Test knobs `SIGNUM_TEST_FLAVOR`,
+  `SIGNUM_TEST_FORMATS`. The policy after the first release (accept N-1, translate, degrade) is a documented stub.
+  [Compatibility](compatibility.md).
+
 Changed:
 - `signum-loopback` is now `signum-loopback-default` (behaviour unchanged); `signum-loopback` stays as another name for it.
 - `--front-panel own|external|auto` (new): which front panel the GUI opens on when none is picked. The

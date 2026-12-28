@@ -529,6 +529,7 @@ private:
 	std::string sync_error_;
 	Chart chart_;
 	std::map<std::string, Chart> others_;   // the other stations' charts (by station)
+	std::map<std::string, std::string> others_raw_;   // ... as their bytes came: relayed unchanged (unknown keys kept: compatibility.md)
 	int64_t ale_hold_until_ = 0;            // answered an ALE call: the schedule's frequency changes wait till then
 	std::string ale_hold_for_;
 	struct Answered { std::string first; int64_t second; double snr; };
@@ -591,7 +592,7 @@ private:
 			std::string t2, why;
 			Chart c;
 			if (!read_file(lqa_dir_ + "/" + n, t2) || !Chart::from_json(t2, c, why)) continue;
-			if (c.station == mycall_) chart_ = c; else others_[c.station] = c;
+			if (c.station == mycall_) chart_ = c; else { others_[c.station] = c; others_raw_[c.station] = t2; }
 		}
 		chart_.station = mycall_;
 		{ std::string t2, why; Chart c; if (read_file(state_root + "/ale-reported.json", t2) && Chart::from_json(t2, c, why)) rep_ = c; rep_.station = mycall_; }
@@ -780,7 +781,10 @@ private:
 		// what we hand the peers: our chart and the newest of every other we hold
 		std::vector<std::pair<std::string, std::string>> charts;
 		charts.push_back({mycall_, chart_.json()});
-		for (const auto &kv : others_) charts.push_back({kv.first, kv.second.json()});
+		for (const auto &kv : others_) {
+			auto raw = others_raw_.find(kv.first);   // (as it came: a newer station's keys are passed on)
+			charts.push_back({kv.first, raw != others_raw_.end() ? raw->second : kv.second.json()});
+		}
 		IoWorker *io = &io_;
 		const std::string kpub = sign_on && !signer_.own.empty() ? signer_.file(now() / tesla::kInterval * tesla::kInterval).json() : std::string();
 		auto kf = std::make_shared<std::vector<std::string>>();
@@ -854,6 +858,7 @@ private:
 					auto it = others_.find(c.station);
 					if (it == others_.end() || newer(c, it->second)) {
 						others_[c.station] = c;
+						others_raw_[c.station] = t;
 						const std::string p = lqa_dir_ + "/" + c.station + ".json";
 						io_.put([p, t]() { write_file(p, t); });
 					}

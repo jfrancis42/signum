@@ -483,6 +483,7 @@ body.nomodem .mdm, body.nomodem .mdm-card, body.nomodem #panel { display: none !
 /* the panel for other modems (#xpanel, built from each modem's layout): the same plate, lamps and windows; its
    readouts always shown (every modem's throughput); the selector sits on whichever panel is shown */
 .xreadouts { justify-content: flex-start; gap: 14px 12px; align-items: flex-start; }
+#xpbwrap { margin-left: auto; align-self: flex-end; }   /* bottom right, as on Signum's own panel */
 .xpanel .lampblk { justify-content: flex-start; }
 .xnote { grid-column: 1 / -1; font-size: 10px; letter-spacing: .12em; color: rgba(220,228,236,.45); text-transform: uppercase; margin-top: -6px; }
 .xnote:empty { display: none; }
@@ -764,10 +765,12 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <div class="cap" id="xdispcap">Display</div>
     </div>
     <div class="lampblk" id="xlamps"></div>
-    <div class="prow xreadouts" id="xro"></div>
-    <div class="pbwrap" id="xpbwrap">
-      <div class="pbbezel"><button class="pb" id="xpbdisc" type="button" aria-label="Disconnect this modem's link; press again while its lamp is lit to cut it at once"><i class="led" id="XL_end"></i>Disconnect</button></div>
-      <div class="cap">Twice: at once</div>
+    <div class="prow xreadouts" id="xrow">
+      <div id="xro" style="display:contents"></div>
+      <div class="pbwrap" id="xpbwrap">
+        <div class="pbbezel"><button class="pb" id="xpbdisc" type="button" aria-label="Disconnect this modem's link; press again while its lamp is lit to cut it at once"><i class="led" id="XL_end"></i>Disconnect</button></div>
+        <div class="cap">Twice: at once</div>
+      </div>
     </div>
     <div class="xnote" id="xnote"></div>
     <div class="brand" id="xbrand"></div>

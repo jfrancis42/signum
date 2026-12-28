@@ -7,6 +7,13 @@ a sync ([Transports](transports.md#which-transport-is-used)): Signum's own HF mo
 it is **wire-compatible with [`hf-chat`](https://github.com/jfrancis42/hf-tools)**: a Signum chat user and an
 `hf-chat` user can talk to each other on the air.
 
+**Chat is for two stations linked directly to each other.** Both ends are on the same link at the same time: one
+radio link, one external-modem link or one TCP link between them. It does **not** go across the network's
+store-and-forward paths: a chat cannot hop through a third station, wait in a backbone node, or be routed over
+the map the way messages and mail are ([Bundles and messages](bundles.md), [Routing](routing.md)). To reach a
+station you have no direct link with, send a message instead; it is routed hop by hop and a receipt comes back.
+Chat across store-and-forward links may be considered in a future release; it does not work today.
+
 It is one-to-one: a conversation is with one other station, named by its call sign, kept on disk per station
 and reloaded — stop, come back next week, read and continue it. A message you type while no link is up waits
 in the queue and goes at the next connect; you never have to be linked to write.

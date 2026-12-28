@@ -49,7 +49,7 @@ An incoming sync on any transport is answered the same way as one on the radio l
 one sync at a time: a call that comes in while a sync is running, on any transport, is not answered.
 
 A **chat** call (the Chat tab's Call & chat) is chosen exactly the same way, by the same ranking, with the same
-fallback: when the best way to the station is another transport, the chat goes over it; when it is Signum's radio
+fallback (chat is always a direct link between the two stations, never relayed through a third: [Chat](chat.md)): when the best way to the station is another transport, the chat goes over it; when it is Signum's radio
 link, the chat calls on the radio link as it always did (nothing about P1-P3 or GQTor changes). An incoming chat on
 any transport is answered when Listen for chat calls is on (`--chat-listen`, default on), as on the radio link. The
 other transports carry one link at a time, shared by the chat and the sync: a chat started while a sync's link is

@@ -14,6 +14,10 @@ does not know, and never says, that it went over 2 m packet to a hub, over 80 m 
 again, or that the second night it went the long way round because 80 m was closed. The stations work that out,
 again at every hop, from what each has measured.
 
+Routing carries bundles: messages, mail, files, forms, records and receipts. **Chat is not routed**: it is for two
+stations linked directly to each other ([Chat](chat.md)); chat across store-and-forward links may come later but
+does not work today.
+
 ![Signum mesh: three HF hubs over a USA map, each with VHF/UHF packet leaf nodes](../images/mesh-usa.png)
 
 *Three HF hubs (backbone nodes), each with VHF/UHF packet leaves; N0BBB-1 and N0BBB-2 are one operator's two

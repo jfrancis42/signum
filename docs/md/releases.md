@@ -143,6 +143,8 @@ Changed:
   `--use-modem` (above); `--front-panel`, added for this earlier in this release, is gone. The panel picked on the
   selector is now kept per set of modems, so a pick made on one loopback no longer follows the browser to another on the
   same port.
+- Docs: chat is stated as a direct link between two stations; it is not carried over store-and-forward paths (a
+  message is). Chat across store-and-forward links may be considered later ([Chat](chat.md)).
 
 ## 3.0.0-pre4 (pre-release, 2026-12-27)
 

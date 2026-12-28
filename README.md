@@ -25,7 +25,8 @@ down. Fictional calls and sites ([Routing](#routing-like-ospf-for-links-that-com
   256-QAM and is several times faster than P3 on a good channel ([speed table](#the-speed-table)).
 - **The modem is invisible.** Every feature (chat, sync, messages, mail, forms, routing, encryption) works over
   every modem Signum supports, so you use whichever modem suits your radio, location and conditions and lose
-  nothing ([below](#the-modem-is-invisible)). `signum-comms` has no modem of its own at all, and runs on Windows
+  nothing ([below](#the-modem-is-invisible)). Chat is for two stations linked directly to each other; it is not
+  carried across the network's store-and-forward paths (send a message for that). `signum-comms` has no modem of its own at all, and runs on Windows
   too.
 - **A network that finds its own way.** Messages, mail, files and forms to any station by call sign or label, hop
   by hop over HF, VHF packet, a LAN or (for bulk files only) the internet, with receipts back. Routing in the

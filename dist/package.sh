@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Jeff Francis, N0GQ
-# package.sh: build Signum once (prefix /usr, nothing signed or encrypted on the air) and make the release
-# files for this computer's architecture in out/. Three packages (docs/md/install.md "Three packages"), one per run:
+# package.sh: build Signum once (prefix /usr; signing and encryption built in and OFF at run time until the user
+# switches them on: --encryption, docs/md/signing.md) and make the release files for this computer's architecture in out/. Three packages (docs/md/install.md "Three packages"), one per run:
 #   dist/package.sh --variant=all     (the default) everything, package `signum-all` (./configure --profile=all):
 #     signum-all_VERSION_ARCH.deb            Debian, Ubuntu, Mint, Raspberry Pi OS (64-bit)
 #     signum-all-VERSION-linux-ARCH.tar.gz   any other distribution: unpack, sudo ./install.sh
@@ -18,6 +18,10 @@
 # Cross build: dist/package.sh --host=aarch64-linux-gnu (a Raspberry Pi package from a PC; needs the
 # cross compiler and binutils and the :arm64 -dev packages of ALSA, Opus, zlib, liblzma, zstd and OpenSSL; with
 # --enable-encryption OpenSSL 3.5 or later).
+# The release (.github/workflows/release.yml): dist/package.sh --variant=V --with-openssl=DIR CXX=g++-12, DIR an OpenSSL
+# 3.5 built with no-shared, so libcrypto is linked in statically: post-quantum on every distribution, no libssl in
+# Depends. Without --with-openssl the system's libcrypto is used (3.5 or later for post-quantum, else add --no-pqc).
+# --no-encryption (or --enable-signing) makes the old unsigned (or signing-only) package.
 # The binary finds its GUI next to itself (<bin>/../share/signum/www), so one build serves both.
 set -eu
 cd "$(dirname "$0")/.."
@@ -53,10 +57,16 @@ mkdir -p "$out"
 rm -rf "$stage" "$out/deb" && mkdir -p "$stage"
 rm -f "$out/${pkg}_${version}_"*.deb "$out/$pkg-$version-linux-"*
 
-# --enable-signing / --enable-encryption build signing or encryption in (a private build: the release packages
-# are built with neither, so nothing they send over the air is signed or encrypted; internet links always are)
+# The tier (docs/md/signing.md): --enable-encryption unless the command line names one (since 3.0.0-pre5 the release
+# packages have signing and encryption built in, OFF at run time until switched on; internet links always encrypted)
+case " $cfg " in *" --enable-encryption "*|*" --enable-signing "*|*" --no-encryption "*|*" --disable-encryption "*) ;; *) cfg="$cfg --enable-encryption" ;; esac
 crypto_note=" Nothing sent over the air is signed or encrypted; internet links are encrypted."
-case " $cfg " in *" --enable-encryption "*) crypto_note=" Built with encryption." ;; *" --enable-signing "*) crypto_note=" Built with signing (nothing encrypted on the air)." ;; esac
+case " $cfg " in
+	*" --no-encryption "*|*" --disable-encryption "*) ;;
+	*" --enable-encryption "*) crypto_note=" Signing and encryption are built in and OFF until switched on (--encryption, the GUI's Encryption card): until then nothing sent over the air is signed or encrypted. Internet links are always encrypted." ;;
+	*" --enable-signing "*) crypto_note=" Signing is built in and OFF until switched on (--encryption signing); nothing is encrypted on the air. Internet links are always encrypted." ;;
+esac
+case " $cfg " in *" --with-openssl="*) crypto_note="$crypto_note OpenSSL's libcrypto is linked in (post-quantum on every distribution); a release is rebuilt when OpenSSL publishes a security fix." ;; esac
 case $variant in
 	modem) crypto_note=" The modems only: no chat, file sync or network (everything is signum-all, the network without the modems is signum-comms).$crypto_note" ;;
 	comms) crypto_note=" No HF modem: PACTOR, GQTor and the sound card are in signum-all and signum-modem.$crypto_note" ;;

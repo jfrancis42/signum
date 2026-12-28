@@ -87,8 +87,9 @@ in standby.
 | Far end | **Long/short** | amber: it received the packet and asks to switch between long and short packets (P2, P3; the L/S lamp on the TX row then shows which we send) |
 
 The **Crypto** lamps are one row under the Display. The **Crypto** group is there only in a build with encryption (the page adds it when Signum
-says it has encryption); a build without encryption (the default) has no Crypto group at all, and its panel is
-exactly as it was before the group existed. Each Crypto lamp's tooltip has the detail: the method
+says it has encryption); a build without encryption (the configure default) has no Crypto group at all, and its panel is
+exactly as it was before the group existed. With the switch off (the release packages' default) the group is there
+and dark: Armed lights only once encryption or verify is switched on. Each Crypto lamp's tooltip has the detail: the method
 (Noise pattern and keys), the SAS, the failure reason, the other station's key and what to do. On a
 phone, tap a lamp to see its tooltip (tap again, or anywhere else, to close it); this works for the
 Computer lamp too. More in [Encryption](encryption.md#the-front-panels-crypto-lamps).
@@ -555,15 +556,24 @@ or "open", and **Clear** removes it.
 Host programs send them; Signum keeps and reports them but follows the
 reference firmware's own speed rules, and the FSK level follows the PSK level.
 
-**Encryption** (five cards, only in a build with encryption; [Encryption](encryption.md#in-the-gui)
-describes every control): the legal warning and the statement that it is not compatible with SCS
-modems; encryption now and at next start (the first time each asks for the acknowledgement `NOT-AMATEUR`, which is then stored; Withdraw acknowledgement takes it back),
+**Encryption** (seven cards, only in a build with encryption, as the release packages since 3.0.0-pre5;
+[Encryption](encryption.md#in-the-gui) describes every control): the switch's state ("Available, but OFF" until
+switched on), the legal warning and the statement that it is not compatible with SCS
+modems; **the switch** now and at next start, Off / Signing / Verify / On… / OTP… ([Signing](signing.md#the-switch):
+Signing signs records, bundles and bulletins without touching links, no dialog); encryption now and at next start (the first time each asks for the acknowledgement `NOT-AMATEUR`, which is then stored; Withdraw acknowledgement takes it back),
 the identity check without encryption (Protection Verify, `--encryption verify`), sign every record (`--sign`, default off) (the two Signum compression switches are on the Configure tab's **Compression** card),
 post-quantum (`--encryption-pq`, shown in an encryption build unless built `--no-pqc`, default off), trust (`--encryption-trust`, and `--verify-trust` for verify), set-up timeout
 (`--encryption-wait`), key directory (`--key-dir`, next start); this station's key pair (generate,
-copy, save, send over the air, export the private key); import of key blocks; known stations
+copy, save, send over the air, export the private key); import of key blocks (with **I compared the fingerprint
+with its owner**: pre-approved, stored verified at once); known stations
 (verify by fingerprint, replace a changed key, export, delete, add) and keys received over the air (review, accept,
-reject); pre-shared keys (generate, set, from a passphrase, export, delete).
+reject); pre-shared keys (generate, set, from a passphrase, export, delete); **Readiness** (green / amber / red per
+item and per known station: would a link work if encryption were switched on now, and what to do; **Check again**,
+**I backed up the keys**); **Rosters** (import a roster, trust a signer key by its fingerprint, export this station's
+verified stations as a roster, signed or not, this station's signer key, the rosters held and the trusted signers;
+[Rosters](encryption-keys.md#rosters)). In signum-comms the cards show the switch (Off / Signing), the keys, Readiness
+and Rosters, and none of the link-protection controls. With the switch off, the Network tab's signing fields (Grants,
+the Soundings tab's signing keys) give way to a line saying signing is off, as in a build without signing.
 
 **Settings file:** the file this run uses (none with `--no-config`), whether
 it was read at this start, and the order (the file first, then the command

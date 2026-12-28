@@ -8,8 +8,15 @@ build it from source (the rest of this page).
 
 Each [release](https://github.com/jfrancis42/signum/releases) has ready-built
 files for 64-bit x86 (`amd64`) and 64-bit ARM (`arm64`, a Raspberry Pi 4 or 5
-with the 64-bit OS), in [three packages](#three-packages), all built with nothing signed
-or encrypted over the air ([Signing](signing.md)):
+with the 64-bit OS), in [three packages](#three-packages). Since 3.0.0-pre5 all three have
+signing and encryption **built in and switched off** ([Signing](signing.md#the-switch)): out of the box nothing
+they send over the air is signed or encrypted, exactly as the unsigned packages before them, until you switch it on
+(`--encryption signing|verify|on`, the Configure tab's Encryption card). They carry **OpenSSL 3.5's libcrypto linked
+in** (statically), so post-quantum encryption (X25519 + ML-KEM-768) works on every distribution below, Ubuntu
+22.04 and Debian 12 (OpenSSL 3.0) included, and no package depends on the system's libssl. `signum --version`
+names the OpenSSL it carries (`crypto: OpenSSL 3.5.10 ... (statically linked), post-quantum X25519+ML-KEM-768`).
+The other side of linking it in: a distribution's OpenSSL security update does not reach Signum, so **a Signum
+release is rebuilt when OpenSSL publishes a security fix**; keep the package up to date.
 
 - **Debian 12 or later, Raspberry Pi OS (64-bit), Ubuntu 22.04 or later,
   Linux Mint 21 or later:** the `.deb`.
@@ -22,10 +29,9 @@ or encrypted over the air ([Signing](signing.md)):
   GUI, the man page, this documentation in `/usr/share/doc/signum`, and the
   example systemd units in `/usr/share/signum/examples` (not enabled).
 - **Any other distribution** (Fedora, Arch, ...): the `.tar.gz`. It needs
-  OpenSSL 3, zstd, zlib and liblzma, plus ALSA's library, Opus and, for real-time priority, `setcap`
-  (`signum-comms` needs none of the last three: it has no sound card or modem). On Fedora:
-  `sudo dnf install openssl3-libs libzstd zlib xz-libs alsa-lib opus libcap` (Fedora 45 and later ship
-  OpenSSL 4, so OpenSSL 3 comes as `openssl3-libs`; on older Fedora it is `openssl-libs`).
+  zstd, zlib and liblzma, plus ALSA's library, Opus and, for real-time priority, `setcap`
+  (`signum-comms` needs none of the last three: it has no sound card or modem); OpenSSL is linked in. On Fedora:
+  `sudo dnf install libzstd zlib xz-libs alsa-lib opus libcap`.
 
   ```
   tar xzf signum-*-linux-amd64.tar.gz
@@ -67,11 +73,14 @@ Terminal and Log.
 The three install `/usr/bin/signum` and the same documentation, so **only one can be installed at a time**: each `.deb`
 conflicts with and replaces the other two, and all three replace the old package name **`signum`** (it was the full
 suite: `signum-all` is its successor, and also *provides* `signum`). `apt install ./signum-comms_...deb` on a computer
-with `signum-all` swaps it, settings and sync folders kept. All three are built unsigned ([Signing](signing.md)): nothing they
-send over the air is signed or encrypted, and internet links (`signum-all`, `signum-comms`) are encrypted.
-Building `signum-comms` yourself: `--profile=comms --enable-signing` signs messages, records and receipts;
-`--enable-encryption` is refused for that profile, because encryption on the air rides inside the HF modem's own links
-(PACTOR, GQTor) and comms has none. Its internet links are encrypted regardless. `signum-comms` also has no virtual
+with `signum-all` swaps it, settings and sync folders kept. All three are built with signing and encryption in and
+the switch **off** ([Signing](signing.md#the-switch)): nothing they send over the air is signed or encrypted until it is
+switched on, and internet links (`signum-all`, `signum-comms`) are always encrypted. In `signum-comms` the switch
+stops at `signing` (`--encryption off|signing`): encryption on the air rides inside the HF modem's own links (PACTOR,
+GQTor) and comms has none. It still holds the station key, known stations, pre-shared keys, rosters and the
+readiness check ([Before the bad day](encryption-keys.md#before-the-bad-day)), and its internet links are
+post-quantum. Building `signum-comms` yourself: `--profile=comms --enable-encryption` (as the package) or
+`--enable-signing`. `signum-comms` also has no virtual
 front panel in the GUI and no terminal or LCD front panel.
 `signum --version` says on its second line which package it is (`build: signum-modem ...`, `signum-all`,
 `signum-comms`), and the GUI's `hello` message carries `"build":{"profile":"modem|all|comms","modem":bool,"network":bool,...}`;
@@ -115,11 +124,13 @@ the next sync and reported, never a failed sync.
 
 **Left out.** HF modems and everything in the list above; `--enable-images` (no photo re-sizing); software updates
 (off in every build); the IC-7300 set-up; serial PTT; a rigctld, if you want one, you run yourself
-(`--sched-rig HOST:PORT`). Signing: the release is built unsigned like the Linux packages; `./configure --enable-signing`
-works for a Windows build (checked: it builds and starts under Wine); `--enable-encryption` is refused for `comms`.
+(`--sched-rig HOST:PORT`). Signing: from 3.0.0-pre5 the release is built like the Linux `signum-comms`
+(`--enable-encryption`: signing, keys, rosters and the readiness check built in, the switch off; MSYS2's OpenSSL linked
+statically). That Windows build is made and started only by the release workflow; it was not built by hand for
+3.0.0-pre5. On Windows the readiness check does not judge the key folder's permissions (NTFS, not mode bits).
 
 **Building it yourself** (MSYS2 UCRT64 shell: `pacman -S make zip mingw-w64-ucrt-x86_64-{gcc,pkgconf,openssl,zlib,xz,zstd}`):
-`./configure --profile=comms && make windows-zip` writes `out/signum-comms-VERSION-windows-x64.zip`. `./configure`
+`./configure --profile=comms --enable-encryption && make windows-zip` writes `out/signum-comms-VERSION-windows-x64.zip`. `./configure`
 notices the MinGW compiler by itself. A cross build from Linux works the same with `CXX=x86_64-w64-mingw32-g++` and the
 MinGW builds of the libraries.
 
@@ -183,8 +194,9 @@ sudo pacman -S --needed hamlib python-websocket-client       # optional
 `--show-key` options, no `CRYPTO` subcommands but `STATUS` and `PLAINCOMPRESS`, no encryption settings keys, no Encryption
 cards in the GUI and no key files. Everything else, plain links and Signum's compression between two Signums
 (zstd, `--plaintext-compression`) included, is the same. OpenSSL is linked all the same: links over the internet ([Transports](transports.md)) are
-always encrypted, whatever the build. To build on-air encryption in, run
-`./configure --enable-encryption` ([Encryption](encryption.md#building-with-it)).
+always encrypted, whatever the build. To build on-air encryption in (off until switched on), as the release packages
+are, run `./configure --enable-encryption` ([Encryption](encryption.md#building-with-it)); add
+`--with-openssl=DIR` to link an OpenSSL 3.5 of your own in statically ([options](#configure-options)).
 Encryption needs OpenSSL 3.5 or later, because post-quantum encryption comes with it
 (Debian 13, Fedora 42, Arch; Ubuntu 24.04, Debian 12 and Raspberry Pi OS Bookworm have 3.0:
 there, build OpenSSL 3.5 into its own prefix as [Encryption](encryption.md#post-quantum-encryption-pqc)
@@ -277,9 +289,10 @@ reads.
 | `--sysconfdir=DIR` | `PREFIX/etc` (`/etc` when the prefix is `/usr`) |
 | `--mandir=DIR` | `DATADIR/man` |
 | `--host=TRIPLET` | none; for a cross build, `CXX` then defaults to `TRIPLET-g++` |
-| `--no-encryption` | the default: nothing sent over the air (HF, soundings, packet, VARA, rf-ip) is signed or encrypted, and no signature is checked ([Signing](signing.md)); internet links are encrypted all the same |
-| `--enable-signing` | node records, aliases, bundles, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked over the air; nothing encrypted ([Signing](signing.md)) |
-| `--enable-encryption` | no on-air encryption code, options, commands, settings or GUI controls (Signum's compression between two Signums is in every build); with this, encryption built in, post-quantum included (needs OpenSSL 3.5 or later). Implies `--enable-signing` |
+| `--no-encryption` | the configure default: nothing sent over the air (HF, soundings, packet, VARA, rf-ip) can be signed or encrypted, and no signature is checked ([Signing](signing.md)); internet links are encrypted all the same. The switch `--encryption` takes only `off` |
+| `--enable-signing` | node records, aliases, bundles, mail, receipts, forms, post-office grants, bulletins and soundings can be signed and checked over the air, once switched on (`--encryption signing`); nothing encrypted ([Signing](signing.md)) |
+| `--enable-encryption` | no on-air encryption code, options, commands, settings or GUI controls (Signum's compression between two Signums is in every build); with this, encryption built in (off until switched on), post-quantum included (needs OpenSSL 3.5 or later), plus the keys, rosters and readiness check. Implies `--enable-signing`. The release packages are built so, all three profiles |
+| `--with-openssl=DIR` | the system's libcrypto (dynamically linked, found with pkg-config); with this, OpenSSL's `libcrypto.a` from `DIR` (`DIR/include`, `DIR/lib` or `DIR/lib64`) linked in statically, as the release packages: build OpenSSL 3.5 with `./Configure no-shared no-dso no-engine no-docs no-tests no-apps --prefix=DIR --libdir=lib && make build_libs && make install_dev` |
 | `--profile=all\|modem\|comms` | `all`: everything (the package `signum-all`). `modem`: the HF modems and their front ends only, no chat, sync or network (`signum-modem`). `comms`: everything except the HF modems, no ALSA or Opus needed (`signum-comms`). [Three packages](#three-packages). `--disable-network` is the old spelling of `--profile=modem`, `--enable-network` of `--profile=all` |
 | `--enable-images` | the sync makes no radio-sized photo copies; with this, it does ([File sync](sync.md#radio-copies-of-photos)): needs libjpeg, and adds PNG, WebP and HEIC for each of libpng, libwebp and libheif it finds. Off by default, and in the released packages: one package built with it would not install on both Debian and Ubuntu (their libjpeg packages differ) |
 | `--no-pqc` | with `--enable-encryption`: leave out post-quantum encryption, so OpenSSL 3.0 is enough. `--enable-pqc` is the same as `--enable-encryption` |

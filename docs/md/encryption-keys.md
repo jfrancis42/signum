@@ -3,8 +3,13 @@
 This page covers everything you do with Signum's encryption keys: making them, keeping them
 safe, giving them to other stations, checking them, and what to do when something does not
 match. [Encryption](encryption.md) describes the feature itself, the failure messages and every
-control. Two ready-made recipes are at the end: [quick set-up](#recipe-1-quick-set-up-non-paranoid)
-and [maximum assurance](#recipe-2-maximum-assurance-paranoid).
+control. Two ready-made recipes are at the end, [quick set-up](#recipe-1-quick-set-up-non-paranoid) and
+[maximum assurance](#recipe-2-maximum-assurance-paranoid); a third, [before the bad day](#before-the-bad-day) (keys
+ready long before encryption is ever switched on), follows the rosters and the readiness check.
+
+The release packages have encryption built in and **off** ([the switch](signing.md#the-switch)). Everything on
+this page (keys, rosters, the readiness check) works with the switch off: keys can be made, exchanged, verified
+and checked months before the day encryption is needed, and nothing is signed or encrypted on the air until then.
 
 > **WARNING: encryption is illegal on the amateur radio bands.** In the USA, 47 CFR
 > 97.113(a)(4) forbids messages encoded for the purpose of obscuring their meaning, and most
@@ -14,7 +19,7 @@ and [maximum assurance](#recipe-2-maximum-assurance-paranoid).
 
 Console commands below are typed at the Signum console (terminal, telnet, the GUI's terminal
 or the TUI). GUI controls are on the **Configure** tab (cards *Encryption*, *This station's key
-pair*, *Import keys*, *Known stations*, *Pre-shared keys*) and the **Status** tab (card
+pair*, *Import keys*, *Known stations*, *Pre-shared keys*, *Readiness*, *Rosters*) and the **Status** tab (card
 *Encryption*).
 
 ## The kinds of key
@@ -46,7 +51,9 @@ break in.
   others.
 - `station.key` is your private key, `peers` the known stations, `psk` the pre-shared keys,
   `received` keys that arrived over the air and wait for you, `lock` the running Signum's
-  process id.
+  process id; `signer.key` your roster-signing key (secret, made on demand), `signers` the roster signers you
+  trust, `rosters/NAME.roster` the rosters you hold, `roster-serials` the last serial you exported per roster
+  name, `backup` when the keys were last backed up.
 - **The private key has no passphrase.** A station usually runs unattended, so a passphrase
   would have to sit next to the key anyway. The protection is the file mode and your disk:
   **use full-disk encryption** (LUKS on Linux, chosen when installing) on any computer whose
@@ -140,6 +147,95 @@ key the other station presented on this link, and only that key.
 
 After a key is verified, the panel's **Verified** lamp is green on links with that station; amber
 (labelled *Unverified*) means the key on this link is not verified.
+
+**Pre-approve at import.** When the key came out of band (a mail, a USB stick, paper) and you have already
+compared its fingerprint with its owner by a channel you trust, import it **verified** in one step: console
+`CRYPTO IMPORT FILE PATH VERIFIED`, or `CRYPTO IMPORT FILE PATH VERIFIED 1A2B 3C4D` with the fingerprint as you were
+given it (any leading part of at least 4 characters, spaces ignored), which Signum then checks against the key in
+the file and refuses on a mismatch; GUI *Import keys*: tick **I compared the fingerprint with its owner** (and type
+it, optionally); API `{"type":"crypto","op":"import","text":...,"verified":true,"fingerprint":"..."}`. It is never
+silent: without the word or the tick the key is stored NOT verified, as before. It never replaces a different key
+already stored for that call (that is [When a key changed](#when-a-key-changed)).
+
+## Rosters
+
+A **roster** is many stations' public keys in one printable, 8-bit-clean text file: easy to mail, print, carry
+on a USB stick or read out. One person (an HQ, a net control, a group's key keeper) collects and verifies the
+members' keys and issues the roster; every member imports the one file instead of each other's keys.
+
+```
+-----BEGIN SIGNUM ROSTER-----
+Roster: CO-ARES
+Version: 1
+Serial: 3
+Issued: 2026-12-27
+Fingerprint: 5F0C 91D2 77A1 0B3E 8C44 2D19 E6F0 A351
+Station: N0AAA 1fI0x...44 characters...=
+Station: N0BBB 9kq2T...=
+Signer: xY3d...44 characters (the issuer's Ed25519 signer key)
+Signature: ...88 characters...
+Check: 3A9F01C2
+-----END SIGNUM ROSTER-----
+```
+
+- **Signed rosters.** The issuer signs with their *signer key* (`CRYPTO SIGNER KEYGEN`; made on demand at the first
+  signed export; secret, `signer.key` in the key directory). Each member trusts that signer **once**, after
+  comparing its fingerprint with the issuer by a trusted channel: `CRYPTO SIGNER TRUST FILE PATH FP` (the signer's
+  public block from `CRYPTO SIGNER SHOW`; FP at least 8 characters, required), GUI *Rosters* → **Trust signer key**.
+  From then on **every roster signed by it is pre-approved**: its stations are imported VERIFIED.
+- **Unsigned rosters, or an unknown signer:** imported NOT verified, unless you compare the roster's own
+  fingerprint (the `Fingerprint:` line, also shown by `CRYPTO ROSTER LIST`) with the issuer and import it
+  `CRYPTO ROSTER IMPORT FILE PATH VERIFIED FP` (GUI: type it and tick **I compared it**).
+- **What a roster never does:** replace a key already stored for a station (the disagreement is reported, and the
+  readiness check shows it red until you sort it out with its operator), or take a roster with a bad signature or
+  Check line (nothing from it is taken), or an older serial than the one you hold (a newer serial replaces it).
+- **Making one:** `CRYPTO ROSTER EXPORT NAME SIGN` (GUI: **Export my roster…**): this station's own key and every
+  station you have *verified* (`ALL`: the unverified ones too), serial one more than your last export of that name.
+- `CRYPTO ROSTER LIST`, `ROSTER SHOW NAME`, `ROSTER DELETE NAME` (the keys it brought stay under Known stations),
+  `CRYPTO SIGNER LIST`, `SIGNER DELETE NAME`.
+
+The signer key is not the station key: it only ever signs rosters, so an HQ can keep it on an offline computer.
+
+## The readiness check
+
+"Am I ready?" Console `CRYPTO CHECK`, `signum --crypto-check` (prints and exits, without disturbing a running
+Signum), GUI Configure → *Readiness* (**Check again**), API `{"type":"crypto","op":"check"}`. Nothing in it switches
+anything on. Green, amber or red per item, each with what to do:
+
+| Item | Green | Amber / red |
+|---|---|---|
+| this build | can sign and encrypt (OpenSSL named) | red: a build without encryption (install a release package) |
+| post-quantum | ML-KEM-768 available | amber: built without it, or this libcrypto lacks it |
+| the switch | (on) | amber: off, the default; what switching on would find is below |
+| acknowledgement | stored | amber: `NOT-AMATEUR` will be asked when you switch encryption on |
+| this station's key pair | its fingerprint | red: none |
+| key directory | 0700, files 0600 | red: readable by others (the `chmod` to fix it); red: locked by another Signum |
+| backup | within the last year | amber: never recorded, or more than a year ago (`CRYPTO BACKUP DONE` after copying the key directory; **Export private key…** records one) |
+| rosters | held, signed by a trusted signer | amber: unsigned or from an untrusted signer |
+| each station | a link would **work** (verified key) | amber: it would work with an unverified key, or ask (a key received over the air waits), or only by first contact; red: it would be **refused** (no key under stored-only or verified-only trust), or its map entry advertises another key than the one stored, or a roster disagrees |
+
+The stations listed are every one known here: stored keys, keys received over the air, pre-shared keys, rosters,
+the address book and the network map (whose node records advertise each station's key). "Would" assumes the
+trust settings in force now (`--encryption-trust`).
+
+## Before the bad day
+
+Encryption off for years, then needed tomorrow, with no time to visit anyone. Do this now, with the switch off:
+
+1. **Install a release package** (3.0.0-pre5 or later): encryption is built in, and stays off.
+2. **Make the key pair** (`CRYPTO KEYGEN`, GUI **Generate key pair**) and **back it up** offline (**Export private
+   key…** → USB stick in a safe; this also marks the backup in the readiness check).
+3. **Exchange keys while it is easy.** Meet, or mail the public blocks and compare fingerprints by phone; import each
+   one **verified** at once (tick the box, or `CRYPTO IMPORT FILE PATH VERIFIED FP`).
+4. **For a group:** one person collects and verifies the members' keys and issues a **signed roster**
+   (`CRYPTO ROSTER EXPORT GROUP SIGN`); each member trusts that signer once (fingerprint by phone) and imports the
+   roster: every member's key verified in one go. A new member later: a new roster with a higher serial.
+5. **Run the readiness check** (Configure → *Readiness*, `CRYPTO CHECK`) until it is green for every station you
+   will need, or amber only for reasons you accept. Repeat after any change, and once a season.
+6. Optionally give the acknowledgement in advance (the check reminds you), only where encryption is lawful: switch
+   on once with `NOT-AMATEUR` and off again (`CRYPTO ON NOT-AMATEUR`, `CRYPTO OFF`); it stays stored, and is not
+   asked on the day.
+7. **On the day:** switch on (`--encryption on`, or the Encryption card's **On…**), at both ends. Nothing else to set up.
 
 ## Trust settings
 

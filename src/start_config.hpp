@@ -123,9 +123,10 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"modem-only", StartOpt::CHOICE, 0, 0, "on|off"},     // docs/md/modem-only.md
 	    {"training", StartOpt::TEXT, 0, 0, nullptr},          // training mode (docs/md/training.md): a network name, or off
 	    {"training-speed", StartOpt::TEXT, 0, 0, nullptr},
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
-	    // encryption (docs/md/encryption.md); none of these exist in a build without encryption (the default)
-	    {"encryption", StartOpt::CHOICE, 0, 0, "on|verify|off|otp"},
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO) && !defined(SIGNUM_NO_MODEM)
+	    // the switch and encryption (docs/md/signing.md, docs/md/encryption.md); only the switch exists in a build without
+	    // encryption, and only off in a build without signing
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing|verify|on|otp"},
 	    {"encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR"},
 	    {"encryption-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
 	    {"verify-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
@@ -137,7 +138,14 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"state-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"pad-dir", StartOpt::PATH, 0, 0, nullptr},
+#elif defined(SIGNUM_NO_MODEM)
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing"},   // the switch (signum-comms: signing; docs/md/signing.md)
+	    {"plaintext-compression", StartOpt::CHOICE, 0, 0, "on|off"},   // (a modem option: taken and ignored here)
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
+#endif
 #else
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing"},   // the switch (a build without encryption; docs/md/signing.md)
 	    {"plaintext-compression", StartOpt::CHOICE, 0, 0, "on|off"},   // Signum's compression on plain links: in every build
 #endif
 	};

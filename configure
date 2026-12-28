@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Jeff Francis, N0GQ
 # configure: hand-written (not autotools) for Signum. Checks the C++17
 # compiler and ALSA, writes config.mk, which the Makefile includes.
-windows=no prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no signing=default hfsim=no hfsim_inc= pqc=default images=no profile=all
+windows=no prefix=/usr/local bindir= datadir= sysconfdir= mandir= host= crypto=no signing=default hfsim=no hfsim_inc= pqc=default images=no profile=all openssl_dir=
 for a in "$@"; do
 	case $a in
 		--prefix=*) prefix=${a#*=} ;;
@@ -24,6 +24,7 @@ for a in "$@"; do
 		--hfsim-include=*) hfsim_inc=${a#*=}; hfsim=yes ;;
 		--enable-pqc) crypto=yes; pqc=yes ;;
 		--no-pqc|--disable-pqc) pqc=no ;;
+		--with-openssl=*) openssl_dir=${a#*=} ;;
 		--enable-images) images=yes ;;
 		--disable-images) images=no ;;
 		CXX=*) CXX=${a#*=} ;;
@@ -39,22 +40,32 @@ Usage: ./configure [options] [VAR=value ...]
   --sysconfdir=DIR   sample config (default PREFIX/etc, /etc for prefix /usr)
   --mandir=DIR       man pages (default DATADIR/man)
   --host=TRIPLET     cross build: CXX defaults to TRIPLET-g++
-What goes out over the air (docs/md/signing.md). Internet links (the TCP transport's
-internet mode) are encrypted in EVERY build; these choose only what radio carries:
-  --no-encryption    (the default) nothing sent over a radio transport is signed or
-                     encrypted: node records, aliases, mail, messages, files, receipts,
-                     forms, the space-weather bulletin and soundings go out unsigned
-                     (marked so), and what arrives is taken without checking a signature.
-                     Also --disable-encryption
-  --enable-signing   sign everything above with the station's node key (Ed25519) and
-                     check what arrives (who sent a record, a message, a form, mail);
-                     nothing on the air is encrypted. --disable-signing: the default
+What the program CAN do on the air (docs/md/signing.md). What it DOES is the run-time
+switch, --encryption off|signing|verify|on|otp, OFF by default in every build: with it
+off nothing sent over a radio transport is signed or encrypted. Internet links (the TCP
+transport's internet mode) are encrypted in EVERY build, whatever the switch says.
+  --no-encryption    (the default here) neither signing nor encryption is built: node
+                     records, aliases, mail, messages, files, receipts, forms, the
+                     space-weather bulletin and soundings always go out unsigned (marked
+                     so), and what arrives is never checked. Also --disable-encryption
+  --enable-signing   signing can be switched on (--encryption signing): everything above
+                     signed with the station's node key (Ed25519) and checked; nothing
+                     on the air can be encrypted. --disable-signing: the default
   --enable-encryption  signing as --enable-signing, plus encryption on the air between
                      two Signums (illegal on the amateur bands: docs/md/encryption.md),
-                     post-quantum (hybrid X25519 + ML-KEM-768) included: needs OpenSSL
-                     3.5 or later; add --no-pqc for classical encryption only
-                     (OpenSSL 3.0 is then enough). Without it the program, its options,
-                     commands, settings and the GUI have no encryption features at all
+                     the keys, rosters and the readiness check, post-quantum (hybrid
+                     X25519 + ML-KEM-768) included: needs OpenSSL 3.5 or later; add
+                     --no-pqc for classical encryption only (OpenSSL 3.0 is then
+                     enough). THE RELEASE PACKAGES ARE BUILT SO (since 3.0.0-pre5), with
+                     the switch off until the user turns it on. In --profile=comms: the
+                     keys, rosters, readiness check and post-quantum internet links
+                     (encryption on the air is the HF modem's)
+  --with-openssl=DIR link OpenSSL's libcrypto STATICALLY from DIR (DIR/include and
+                     DIR/lib/libcrypto.a or DIR/lib64/libcrypto.a: an OpenSSL 3.5 built
+                     with no-shared), so the program needs no system libcrypto and has
+                     post-quantum on every distribution (the release packages; a release
+                     is rebuilt when OpenSSL publishes a security fix). 'signum --version'
+                     names the OpenSSL it carries
 Software updates over the network (docs/md/updates.md) are turned off in every build.
 Which program this builds (docs/md/install.md "Three packages"): one code base, three profiles
 ('signum --version' says which):
@@ -70,8 +81,9 @@ Which program this builds (docs/md/install.md "Three packages"): one code base, 
                      the transports that need no modem of ours (internet TCP, AX.25 through Dire
                      Wolf, an external VARA modem). No PACTOR, no GQTor, no sound card, soundings,
                      ALE or tune tone, no host interfaces, no terminal or LCD front panel and
-                     no virtual front panel in the GUI. --enable-signing yes, --enable-encryption
-                     no (encryption on the air is a modem function). The package signum-comms
+                     no virtual front panel in the GUI. --enable-encryption builds its keys,
+                     rosters and readiness check (encryption on the air is a modem function:
+                     its switch stops at signing). The package signum-comms
                      (--disable-network is the old spelling of --profile=modem,
                      --enable-network of --profile=all)
   --enable-hfsim     build the audio-channel simulators (make tools: simplex-sim,
@@ -167,9 +179,9 @@ else PKG=;  echo "no (optional)"; fi
 
 [ "$windows" = yes ] && pkgstatic=--static || pkgstatic=
 case $profile in all|modem|comms) ;; *) fail "--profile=modem, all or comms (see --help)" ;; esac
-# encryption on the air is the HF modem's (it rides inside PACTOR / GQTor links): signum-comms may sign
-# (--enable-signing), not encrypt. Its internet links are encrypted in every build regardless.
-[ "$profile" = comms ] && [ "$crypto" = yes ] && fail "--enable-encryption is a modem function: --profile=comms can be built with --enable-signing, not with encryption (its internet links are always encrypted)"
+# encryption on the air is the HF modem's (it rides inside PACTOR / GQTor links): signum-comms built with
+# --enable-encryption has the keys, rosters, readiness check and post-quantum internet links, and its switch stops at
+# signing (src/sync/signing.hpp). Its internet links are encrypted in every build regardless.
 acf= alibs= pcf= plibs=
 if [ "$profile" = comms ]; then
 	echo "ALSA and Opus: not needed (--profile=comms has no HF modem and no sound card)"
@@ -230,9 +242,18 @@ cat > "$t/c.cpp" <<'C'
 int main() { unsigned char k[32] = {1}; EVP_PKEY *p = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, 0, k, 32); EVP_PKEY_free(p); return EVP_aes_256_gcm() ? 0 : 1; }
 C
 ocf= olibs="-lcrypto $winlibs"
-if [ -n "$PKG" ] && $PKG --exists 'libcrypto >= 3.0.0' 2>/dev/null; then ocf=$($PKG --cflags libcrypto); olibs=$($PKG $pkgstatic --libs libcrypto); fi
+if [ -n "$openssl_dir" ]; then
+	# --with-openssl=DIR: libcrypto.a linked in (no system libcrypto at run time); its own threads and dlopen
+	a=
+	for l in "$openssl_dir/lib/libcrypto.a" "$openssl_dir/lib64/libcrypto.a"; do [ -f "$l" ] && { a=$l; break; }; done
+	[ -n "$a" ] || fail "--with-openssl=$openssl_dir: no lib/libcrypto.a or lib64/libcrypto.a there (build OpenSSL with no-shared, then make install_sw)"
+	[ -f "$openssl_dir/include/openssl/evp.h" ] || fail "--with-openssl=$openssl_dir: no include/openssl/evp.h there"
+	ocf="-I$openssl_dir/include -DSIGNUM_OPENSSL_STATIC"
+	if [ "$windows" = yes ]; then olibs="$a $winlibs"; else olibs="$a -ldl -pthread"; fi
+elif [ -n "$PKG" ] && $PKG --exists 'libcrypto >= 3.0.0' 2>/dev/null; then ocf=$($PKG --cflags libcrypto); olibs=$($PKG $pkgstatic --libs libcrypto); fi
 if $CXX $CXXFLAGS $ocf $LDFLAGS "$t/c.cpp" -o "$t/c" $olibs >/dev/null 2>&1; then echo yes
 else echo no; fail "OpenSSL libcrypto 3.0 or later not found, needed for the encrypted internet links of file sync (every build). Install libssl-dev (Debian, Ubuntu, Raspberry Pi OS, Mint), openssl-devel (Fedora) or openssl (Arch)"; fi
+[ -n "$openssl_dir" ] && echo "OpenSSL: linked statically from $openssl_dir ($(sed -n 's/^# *define OPENSSL_VERSION_TEXT *"\(.*\)"/\1/p' "$openssl_dir/include/openssl/opensslv.h" | head -1))"
 # zstd: always (Signum's compression between two Signums, plain or encrypted links: docs/md/encryption.md "Compression")
 printf 'checking for zstd (dictionary streaming)... '
 cat > "$t/z.cpp" <<'C'
@@ -262,7 +283,7 @@ else
 	ccf="$ocf $zcf" clibs="$olibs $zlibs"
 	echo "encryption on the air: not built (./configure --enable-encryption to build it); internet links are encrypted all the same"
 fi
-if [ "$signing" = yes ]; then echo "signing on the air: built (records, aliases, bundles, bulletins, soundings signed and checked)"
+if [ "$signing" = yes ]; then echo "signing on the air: built, OFF until switched on at run time (--encryption signing; records, aliases, bundles, bulletins, soundings then signed and checked)"
 else echo "signing on the air: not built (./configure --enable-signing): what goes out over radio is unsigned"; fi
 case $profile in
 	all) echo "profile: all (the HF modems and the network)" ;;

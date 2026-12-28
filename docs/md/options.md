@@ -206,13 +206,16 @@ A separate network for learning the software, with no radio at all: [Training mo
 
 ## Signatures
 
-What a build **with signing** (`./configure --enable-signing` or `--enable-encryption`) does with a node
-record, alias, bundle, space-weather bulletin or rf-ip link that carries no signature. A build without signing
-(the default) signs and checks nothing over the air, and takes the option without effect. See
-[Signing](signing.md).
+**The switch** is in every build ([Signing](signing.md#the-switch)); `--unsigned` is what a build **with signing**
+(`./configure --enable-signing` or `--enable-encryption`, the release packages) does, once signing is switched on,
+with a node record, alias, bundle, space-weather bulletin or rf-ip link that carries no signature. With the switch
+off, or in a build without signing, nothing is signed or checked over the air and `--unsigned` has no effect (kept,
+so it is in force once signing is on).
 
 | Option | Default | What it does |
 |---|---|---|
+| `--encryption off\|signing\|verify\|on\|otp` | off | THE SWITCH. off: nothing on the air signed or encrypted, no signature checked (as a build without them). signing: records, aliases, bundles, mail, receipts, forms, bulletins and soundings signed and checked; links unchanged. verify, on, otp: signing, plus the link protection below ([Encryption](#encryption)). A build takes only what it can do: an unsigned build `off`, a signing build or signum-comms `off\|signing`; anything else is refused at start with the reason. Also `encryption = ...` in the settings file, console `CRYPTO OFF\|SIGNING\|VERIFY\|ON`, the Configure tab's Encryption card |
+| `--crypto-check` | | the readiness check (this build, post-quantum, the switch, keys, permissions, backup, rosters, every known station: would a link work if encryption were on now), printed; then exit. Does not take the key directory's lock, so it can run beside a running Signum. Every build with keys (an encryption build, signum-comms) ([Before the bad day](encryption-keys.md#before-the-bad-day)) |
 | `--unsigned accept\|refuse` | `accept` | `accept`: take it, marked unverified (a key it carries is a claim, never a signing key); `refuse`: refuse it. Also `unsigned = ...` in the settings file |
 
 ## Signum compression
@@ -226,12 +229,13 @@ Between two Signums only, in every build (since 3.0.0; the release packages incl
 
 ## Encryption
 
-Between two Signums only, off by default, **illegal on the amateur bands**; only in a build made
-with `./configure --enable-encryption` (not the default). See [Encryption](encryption.md).
+Between two Signums only, off by default, **illegal on the amateur bands**; in a build made with
+`./configure --enable-encryption` (the release packages since 3.0.0-pre5, not the configure default). See
+[Encryption](encryption.md).
 
 | Option | Default | What it does |
 |---|---|---|
-| `--encryption off\|verify\|on\|otp` | off | verify: check the other Signum's identity at link start (the same keys and handshake as encryption), then send the data in clear; no acknowledgement; a link where the check cannot be made is ended ([Verify](encryption.md#verify-identity-check-without-encryption)). on: encrypt every link (AES over Noise); a link that cannot be encrypted is ended, never sent in clear. otp: one-time-pad encryption — a pad is agreed per link from `--pad-dir` and marked used; the link ends when the pad runs out, never clear text ([OTP](otp.md)). on and otp need `--encryption-ack` the first time (it is then stored) |
+| `--encryption off\|signing\|verify\|on\|otp` | off | the switch ([Signatures](#signatures)); signing: signing alone. verify: check the other Signum's identity at link start (the same keys and handshake as encryption), then send the data in clear; no acknowledgement; a link where the check cannot be made is ended ([Verify](encryption.md#verify-identity-check-without-encryption)). on: encrypt every link (AES over Noise); a link that cannot be encrypted is ended, never sent in clear. otp: one-time-pad encryption — a pad is agreed per link from `--pad-dir` and marked used; the link ends when the pad runs out, never clear text ([OTP](otp.md)). on and otp need `--encryption-ack` the first time (it is then stored) |
 | `--encryption-ack NOT-AMATEUR` | | the acknowledgement that this station is not on the amateur bands; without it `--encryption on` refuses to start. Given once, it is stored in the settings file (`encryption-ack`) and not needed again; `none` withdraws it, removes `encryption` too and starts with encryption off (nothing is stored with `--no-config`) |
 | `--encryption-trust stored\|tofu\|verified` | tofu | encryption's first-contact policy: tofu: a new station's key is stored unverified at first contact; stored: only a key already stored here; verified: only keys you verified |
 | `--verify-trust stored\|tofu\|verified` | stored | the same for verify |

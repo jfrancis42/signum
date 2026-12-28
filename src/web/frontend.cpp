@@ -48,6 +48,7 @@
 #include "../start_config.hpp"
 #include "../sync/signing.hpp"
 #include "../util/flavors.hpp"
+#include "../crypto/keydesk.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #ifndef SIGNUM_NO_MODEM
@@ -381,6 +382,13 @@ public:
 			g_transports.panel_changed = [this](const std::string &j) { ws.post("modem_panel", j); };   // the modems' front panels (src/web/README.md "modem_panel")
 			const std::string terr = g_transports.start(c, state_root());
 			if (!terr.empty()) { err = terr; return false; }
+			// the readiness check's other lists (src/crypto/keydesk.hpp): the address book and the map's transport keys
+			crypto::set_station_source([]() {
+				std::vector<crypto::DeskStation> v;
+				for (const auto &e : g_transports.hub.book.entries) v.push_back({e.call, "address book", ""});
+				for (const auto &kv : g_transports.hub.reach.peers()) if (!kv.second.tk.empty()) v.push_back({kv.first, "map", kv.second.tk});
+				return v;
+			});
 			if (network_built()) sync_.hub = &g_transports.hub;   // (the modem-only package: a sync goes over Signum's radio link only)
 			for (const std::string &l : opt.watch) { hfsync::NodeWatch w; if (hfsync::watch_parse(l, w).empty()) sync_.watch.push_back(w); }   // (checked at start)
 			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
@@ -898,6 +906,8 @@ private:
 		send("{\"type\":\"hello\",\"proto\":1,\"server\":" + jsonm::quote(core->version()) + ",\"mycall\":" + jsonm::quote(core->mycall()) +
 		     ",\"flavor\":" + jsonm::quote(signum::flavor::mine()) + ",\"compat\":" + signum::flavor::status_json() +
 		     ",\"build\":{\"tier\":" + jsonm::quote(hfsync::signing::tier()) + ",\"signing\":" + (hfsync::signing::built() ? "true" : "false") +
+		     ",\"can_sign\":" + (hfsync::signing::capable() ? "true" : "false") + ",\"level\":" + jsonm::quote(hfsync::signing::level()) +
+		     ",\"openssl\":" + jsonm::quote(hfsync::signing::openssl_version()) + ",\"pqc\":" + (hfsync::signing::pqc_built() && hfsync::signing::pqc_works() ? "true" : "false") +
 		     ",\"unsigned\":" + jsonm::quote(hfsync::signing::refuse_unsigned() ? "refuse" : "accept") + ",\"network\":" + (network_built() ? "true" : "false") +
 		     ",\"modem\":" + (modem_built() ? "true" : "false") + ",\"profile\":" + jsonm::quote(profile_name()) +
 		     ",\"updates\":" + (updates_built() ? "true" : "false") + "}" +
@@ -1538,7 +1548,9 @@ private:
 			return;
 		}
 		if (type == "about") {
-			send("{\"type\":\"about\",\"id\":" + id + ",\"version\":" + jsonm::quote(core->version()) + ",\"built\":" + jsonm::quote(__DATE__ " " __TIME__) + "}");
+			send("{\"type\":\"about\",\"id\":" + id + ",\"version\":" + jsonm::quote(core->version()) + ",\"built\":" + jsonm::quote(__DATE__ " " __TIME__) +
+			     ",\"tier\":" + jsonm::quote(hfsync::signing::tier()) + ",\"level\":" + jsonm::quote(hfsync::signing::level()) + ",\"openssl\":" + jsonm::quote(hfsync::signing::openssl_version()) +
+			     ",\"pqc\":" + (hfsync::signing::pqc_built() && hfsync::signing::pqc_works() ? "true" : "false") + "}");
 			return;
 		}
 		send("{\"type\":\"error\",\"id\":" + id + ",\"error\":" + jsonm::quote("unknown request type: " + type) + "}");
@@ -1696,7 +1708,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		std::string v;
 		arg_value(i, argc, argv, v);
 		if (v != "accept" && v != "refuse") { std::fprintf(stderr, "--unsigned: accept or refuse (docs/md/signing.md)\n"); std::exit(2); }
-		if (!hfsync::signing::built() && v == "refuse")
+		if (!hfsync::signing::capable() && v == "refuse")   // (a signing build with the switch off: kept, and in force once signing is on)
 			std::fprintf(stderr, "--unsigned refuse: ignored: this build signs nothing and checks nothing, so it refuses nothing for want of a signature (docs/md/signing.md)\n");
 		hfsync::signing::set_refuse_unsigned(v == "refuse");
 		return true;
@@ -1751,7 +1763,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		std::string v; arg_value(i, argc, argv, v);
 		if (v != "on" && v != "off") { std::fprintf(stderr, "--sound-sign: on or off\n"); std::exit(2); }
 		opt.sound_sign = v == "on";
-		if (opt.sound_sign && !hfsync::signing::built()) {   // (a settings line from a signing build still starts)
+		if (opt.sound_sign && !hfsync::signing::capable()) {   // (a settings line from a signing build still starts; the switch decides at each sounding)
 			std::fprintf(stderr, "--sound-sign on: ignored: %s\n", hfsync::signing::needs_signing("signing soundings").c_str());
 			opt.sound_sign = false;
 		}
@@ -1825,8 +1837,9 @@ void frontend_usage(FILE *f)
 	             "  --sound-sign on|off     sign our soundings (keys go to peers through sync; default off; a build with\n"
 	             "                          signing only)\n"
 	             "Signatures (docs/md/signing.md; this build: %s):\n"
-	             "  --unsigned accept|refuse  a build with signing: what to do with a record, alias, bundle, bulletin or rf-ip link\n"
-	             "                          that carries no signature: accept it marked unverified (default), or refuse it\n"
+	             "  --unsigned accept|refuse  with signing on (--encryption signing or more): what to do with a record, alias,\n"
+	             "                          bundle, bulletin or rf-ip link that carries no signature: accept it marked unverified\n"
+	             "                          (default), or refuse it\n"
 	             "Gateway services (docs/md/gateways.md; off by default):\n"
 	             "  --gw-spacewx on|off|URL publish NOAA SWPC space weather (solar flux, Kp, A, X-rays, alerts) to @SPACEWX as a\n"
 	             "                          bulletin (fetched at most every 15 minutes; URL: a mirror of SWPC's files)\n"

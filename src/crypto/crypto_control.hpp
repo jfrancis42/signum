@@ -13,6 +13,7 @@
 #include <string>
 
 #include "json_mini.hpp"
+#include "keydesk.hpp"
 #include "keys.hpp"
 #include "legal.hpp"
 #include "link_crypto.hpp"
@@ -22,6 +23,7 @@ namespace signum::crypto {
 class CryptoControl {
 public:
 	KeyStore keys;
+	KeyDesk desk{keys};                                  // pre-approve, rosters, signers, the readiness check (keydesk.hpp)
 	CryptoConfig cfg;
 	LinkCrypto link{keys, cfg};
 	std::function<std::string()> mycall;                 // for the public key block's Call line

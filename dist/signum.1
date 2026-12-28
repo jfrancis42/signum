@@ -304,8 +304,10 @@ The GUI's Configure tab writes it.
 .B \-\-no\-config
 No settings file (SIGNUM_CONFIG=none does the same).
 .TP
-.BI \-\-encryption " off|verify|on|otp"
-off (default). \fBverify\fR: check the other Signum's identity at link start (the same keys
+.BI \-\-encryption " off|signing|verify|on|otp"
+The switch, off by default in every build. \fBoff\fR: nothing sent over the air is signed or
+encrypted and no signature is checked. \fBsigning\fR: node records, aliases, bundles, bulletins
+and soundings are signed and checked; links unchanged. Every other value signs too. \fBverify\fR: check the other Signum's identity at link start (the same keys
 and handshake as encryption), then send the data in clear; no acknowledgement; a link where the
 check cannot be made (the reference unit, an older Signum, an untrusted key) is ended, never
 continued unverified. \fBon\fR: encrypt links to other Signums (AES over Noise). \fBotp\fR:
@@ -313,8 +315,13 @@ one-time-pad encryption (information-theoretic) \(em a pad is agreed per link fr
 and marked used before any data; the link ends when the pad runs out. \fBIllegal on the amateur
 radio bands\fR (USA: 47 CFR 97.113(a)(4)); NOT compatible with the AES of SCS
 modems (the PTC series) or any other modem's; on and otp never fall back to clear text: a link that
-cannot be encrypted is ended. on and otp need \-\-encryption\-ack the first time. Only in a build made
-with \fB./configure \-\-enable\-encryption\fR (not the default).
+cannot be encrypted is ended. on and otp need \-\-encryption\-ack the first time. verify, on and otp
+only in a build made with \fB./configure \-\-enable\-encryption\fR (the release packages since
+3.0.0-pre5); signing in a build with signing; signum-comms takes off|signing.
+.TP
+.B \-\-crypto\-check
+Print the readiness check (keys, permissions, backup, rosters, every known station: would a link
+work if encryption were switched on now) and exit. In a build with encryption, and signum-comms.
 .TP
 .B \-\-encryption\-ack NOT-AMATEUR|none
 The acknowledgement that this station is not on the amateur bands. The first time
@@ -533,11 +540,11 @@ Be a relay for stations behind NAT, or be reached through one.
 Gateway services: space-weather bulletins, internet mail.
 .TP
 .BR \-\-unsigned " " accept | refuse
-In a build made with \fB./configure \-\-enable\-signing\fR (or \-\-enable\-encryption): what to do
+In a build that can sign, with signing switched on (\fB\-\-encryption signing\fR or more): what to do
 with a node record, alias, bundle, bulletin or rf-ip link that carries no signature: take it marked
-unverified (accept, the default) or refuse it. The default build signs nothing it sends over the air
-and checks no signature (the release packages are built so); internet links are encrypted in every
-build. \fBsignum \-\-version\fR names the build.
+unverified (accept, the default) or refuse it. With the switch off (the default) nothing sent over
+the air is signed and no signature is checked; internet links are encrypted in every
+build. \fBsignum \-\-version\fR names the build, the OpenSSL it carries and post-quantum.
 .TP
 .BR \-\-updates " " off | notify | fetch | install=auto
 Software updates over the network: turned off in every build; taken and ignored.
@@ -559,7 +566,8 @@ A radio's own options (sound card, mixer, PTT, TX gain, calibration and tuning
 options), used with radio = NAME or radio = auto in the settings file.
 .TP
 .I ~/.config/signum/keys/
-Encryption keys: station.key (the private key, 0600), peers, psk, received.
+Encryption keys: station.key (the private key, 0600), peers, psk, received; signer.key, signers,
+rosters/ (rosters), roster-serials, backup.
 .TP
 .I ~/.local/state/signum/
 The state folder (\-\-state\-dir): chat/, sync/, schedule/, lqa/,

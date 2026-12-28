@@ -123,11 +123,19 @@ picks, so it works over every modem in the table above. Chat and the keyboard li
 
 | Feature | Why | What it needs |
 |---|---|---|
-| Soundings, the scheduler's probes (`sched_probe`, PROBE entries), ALE, the channel chart's measurements | they are Signum's own waveform (a broadcast frame, a CALL answered by an ACK at the PHY) | a connect-and-ACK probe over the external modem (follow-on) |
+| Soundings as a broadcast frame, ALE, the chart's HF measurements (offset, fading, delay spread) | they are Signum's own waveform (a broadcast frame, a CALL answered by an ACK at the PHY) | nothing: an external modem has its own |
 | Signum's link encryption and authentication on a modem that has none | the internet transport has its own (Noise); a VARA, ARDOP, KISS, AGW or SCS link carries the stream in clear (wrol-xara: its own encryption) | a crypto layer wrapping the transport stream (follow-on; the stream is one byte stream per link, so it can) |
 | Pat and the other host programs over an external modem | `--vara`, `--ardop`, the pty and the SCS host interface are Signum's own modem's interfaces | nothing to build: point the host program at the external modem itself |
 | The telnet terminal's `C CALL` | it is the TNC command interpreter of Signum's own modem | the same routing as the GUI terminal (not done) |
 | Signum's own modem's knobs (P-levels, GQTor rungs, changeover, CMsg, the tuning, the throughput ladder) | they are that modem's | nothing: an external modem has its own |
+
+### Soundings and probes over the transports
+
+The equivalent of a sounding over an external modem or TCP is a **connectivity probe**: connect to the station, exchange
+a tiny PROBE and PROBE-ACK, disconnect, and record pass or fail (with the connect time, the round trip and whatever
+S/N, speed level, bit rate and retries the modem reports) in the channel chart. It runs from the scheduler's `sound` and
+`probe` entries with a `transport` and by hand (Soundings tab, `SCHED PROBE`, `sched_probe`), and the far Signum
+answers while it listens. [Probes over external modems and IP](sounding.md#probes-over-external-modems-and-ip).
 
 ### Chat and the keyboard link over the transports: what was tested
 

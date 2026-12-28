@@ -49,7 +49,7 @@ enum class Fmt : int {
 	NodeFile, NodeSchema, AliasFile, AliasSchema, Bundle, BundleHeader, Receipt, Custody, FormDef, FormFill, Mail, SpaceWx,
 	Schedule, Lqa, TeslaKeys, ReleaseBlob, ReleaseCert, ReleasePiece, ReleaseRequest,
 	// protocols and handshakes
-	SyncProto, SyncCompact, SyncLayout, ChatProto, KissArq, Tcp, Relay, Caps, LinkCrypto, GqCall, Sounding, WebApi,
+	SyncProto, SyncCompact, SyncLayout, ChatProto, KissArq, Tcp, Relay, Caps, LinkCrypto, GqCall, Sounding, Probe, WebApi,
 	COUNT
 };
 
@@ -78,7 +78,7 @@ inline constexpr Format kFormats[] = {
 	{Fmt::Mail, "mail", 1, 1, "src/sync/mail.hpp MAIL_FORMAT", "first byte", "refused, said why; unknown tags kept"},
 	{Fmt::SpaceWx, "spacewx", 1, 1, "src/sync/spacewx.hpp WX_FORMAT", "first byte (0x81: unsigned)", "refused, said why; unknown tags skipped"},
 	{Fmt::Schedule, "schedule", 1, 1, "src/sched/schedule.hpp kVersion", "\"format\":\"signum-schedule\",\"version\"", "refused, said why; unknown keys dropped"},
-	{Fmt::Lqa, "lqa", 1, 1, "src/sched/lqa.hpp kLqaVersion", "\"format\":\"signum-lqa\",\"version\"", "refused, said why; relayed charts re-serialised (unknown keys lost)"},
+	{Fmt::Lqa, "lqa", 2, 1, "src/sched/lqa.hpp kLqaVersion", "\"format\":\"signum-lqa\",\"version\" (1 until a probe is in the chart)", "refused, said why; relayed charts re-serialised (unknown keys lost)"},
 	{Fmt::TeslaKeys, "keys", 1, 1, "src/sched/tesla.hpp kVersion", "\"format\":\"signum-keys\",\"version\"", "refused, said why"},
 	{Fmt::ReleaseBlob, "release", 1, 1, "src/sync/release.hpp BLOB_FORMAT", "SGNU, kind, then this byte", "refused, said why; unknown manifest tags skipped"},
 	{Fmt::ReleaseCert, "release_cert", 1, 1, "src/sync/release.hpp CERT_FORMAT", "first byte", "refused"},
@@ -95,6 +95,7 @@ inline constexpr Format kFormats[] = {
 	{Fmt::LinkCrypto, "link_crypto", 1, 1, "src/crypto/link_crypto.hpp", "prologue \"Signum encryption v1\" / \"verify v1\"; caps e/a/o", "no common version: link ended, said why"},
 	{Fmt::GqCall, "gqcall", 2, 1, "src/modem/signum/p2_station_gqcall.cpp kGqCallVer", "GQC/GQA, then this byte; compact call 2 bits", "a newer call frame ignored (not decoded)"},
 	{Fmt::Sounding, "sounding", 3, 1, "src/modem/signum/sounding.hpp kSoundVersion3", "byte 1 of the frame", "not reported (dropped)"},
+	{Fmt::Probe, "probe", 1, 1, "src/transport/probe.hpp kVersion", "byte 5 of the frame, after the 4-byte magic A5 3C 50 52", "no ACK: the caller records a failed probe (\"no PROBE-ACK\")"},
 	{Fmt::WebApi, "ws", 1, 1, "src/web/frontend.cpp hello", "hello \"proto\"; \"flavor\"", "clients do not check it yet"},
 };
 inline constexpr int kCount = int(sizeof(kFormats) / sizeof(kFormats[0]));

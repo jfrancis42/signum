@@ -1276,11 +1276,18 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <div class="card mdm-card" style="margin-top:12px" title="ALE (docs/md/ale.md): call a station on the best channel its schedule puts it on, or probe the path both ways">
       <div class="crow" style="margin-top:0">
         <b>ALE</b>
-        <input id="alepeer" placeholder="call" maxlength="11" style="width:100px;text-transform:uppercase">
+        <input id="alepeer" placeholder="call" maxlength="60" style="width:110px;text-transform:uppercase" title="a call sign; for the link probe also a list, @LABEL or *">
         <button class="btn" id="aleplan" title="the channels an ALE call would try, best first, from the station's schedule and both charts">Channels</button>
         <button class="btn primary" id="alecall" title="call it on the best channel (CALL, its ACK) and sync with it there; no answer: the next channel">Call &amp; sync</button>
         <input id="alekhz" placeholder="kHz (here)" style="width:90px">
         <button class="btn" id="aleprobe" title="PROBE, its ACK, our REPORT: both stations learn the S/N both ways, no link (at this kHz, or here)">Probe</button>
+      </div>
+      <div class="crow">
+        <b title="docs/md/sounding.md, Probes over external modems and IP">Link probe</b>
+        <select id="prtr" title="the transport: an external modem or TCP. Calls the station (call, list, @LABEL, * = every station it has a way for), sends a PROBE, waits for the ACK, hangs up: the result goes into the channel chart">
+          <option>vara-fm</option><option>vara-hf</option><option>ardop</option><option>ax25-1200</option><option>ax25-9600</option><option>robust-packet</option><option>kiss</option><option>tcp</option>
+        </select>
+        <button class="btn" id="prlink" title="the connectivity check: can I connect over this transport and get an ACK from the other end? Uses the modem's own connect, nothing else">Probe link</button>
       </div>
       <div id="aleout"></div>
     </div>
@@ -1303,7 +1310,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="schtwrap"><table class="scht" id="schtab"><thead><tr>
           <th title="in use">on</th><th>id</th><th title="daily, mon,wed,..., weekdays, weekends, or a date YYYY-MM-DD">days</th><th title="UTC HH:MM">at (UTC)</th><th title="repeat every N minutes (0 once)">every</th><th title="UTC HH:MM (empty: end of day)">until</th>
           <th title="dial frequency, kHz (0: the current scheduled frequency, for sound and sync)">kHz</th><th title="Hamlib MODE[:PASSBAND] to hold there">mode</th><th title="RF POWER %">power</th><th title="run the tune after the frequency change (a transmission)">tune</th>
-          <th>action</th><th title="sync: the station to call">peer</th><th title="channel id in the sounding and chart">chan</th><th title="sync: if no link at its own frequency, call again on the current scheduled frequency">+cur</th><th title="sync: choose the channel by ALE (kHz 0): call on the best channel the station's schedule puts it on">ALE</th>
+          <th>action</th><th title="signum-hf: Signum's own modem. Any other: an external modem or TCP. Over those, sound and probe are a connect-and-ACK check of the station(s) in peer (docs/md/sounding.md), and qsy moves the rig; nothing else runs there">transport</th><th title="sync, probe: the station to call. Over an external transport (sound or probe): a call, a list (N0AAA,N0BBB), @LABEL (the label typed on the Soundings map) or * ; empty = every station the transport has a way for">peer</th><th title="channel id in the sounding and chart">chan</th><th title="sync: if no link at its own frequency, call again on the current scheduled frequency">+cur</th><th title="sync: choose the channel by ALE (kHz 0): call on the best channel the station's schedule puts it on">ALE</th>
           <th title="attended: transmits only while presence is confirmed; unattended: automatic control (97.221(b) segments only)">control</th><th title="minutes it may wait for a link to end">grace</th><th></th>
         </tr></thead><tbody></tbody></table></div>
         <div class="crow">
@@ -3157,8 +3164,9 @@ function schNewEntry(s) {
   let n = s.entries.length + 1; while (s.entries.some(e => e.id === "e" + n)) n++;
   return {id: "e" + n, on: true, days: "daily", at: "00:00", every: 0, until: "", khz: 0, mode: "", power: 0, tune: false, action: "qsy", peer: "", chan: "", also_current: false, ale: false, control: "attended", grace: 5, note: ""};
 }
+const SCH_TRANSPORTS = ["signum-hf", "vara-fm", "vara-hf", "ardop", "ax25-1200", "ax25-9600", "robust-packet", "kiss", "tcp"];
 const SCH_COLS = [["on", "chk"], ["id", "text", 8], ["days", "text", 14], ["at", "text", 8], ["every", "num", 5], ["until", "text", 6], ["khz", "num", 10], ["mode", "text", 11], ["power", "num", 4],
-  ["tune", "chk"], ["action", "sel", ["qsy", "sound", "listen", "sync", "probe"]], ["peer", "text", 9], ["chan", "text", 4], ["also_current", "chk"], ["ale", "chk"], ["control", "sel", ["attended", "unattended"]], ["grace", "num", 4]];
+  ["tune", "chk"], ["action", "sel", ["qsy", "sound", "listen", "sync", "probe"]], ["transport", "sel", SCH_TRANSPORTS], ["peer", "text", 12], ["chan", "text", 4], ["also_current", "chk"], ["ale", "chk"], ["control", "sel", ["attended", "unattended"]], ["grace", "num", 4]];
 function schRenderEditor() {
   const s = schEdit;
   $("#schname").value = s ? s.name : ""; $("#schowner").value = s ? s.owner : ""; $("#schnote").value = s ? (s.note || "") : "";
@@ -3240,6 +3248,7 @@ function schedMsg(m) {
   else if (m.event === "keys") { sndKeys = d; keysRender(); }
   else if (m.event === "ale_plan") aleRenderPlan(d);
   else if (m.event === "ale") aleLog(d);
+  else if (m.event === "probe") probeLog(d);
   else if (m.event === "heard") { if ($("#p-sound").classList.contains("on")) quiet({type: "lqa_get", station: $("#lqasel").value || ""}); }
 }
 $("#schon").onchange = () => schReq({type: "sched_on", on: $("#schon").checked});
@@ -3263,6 +3272,17 @@ function aleLog(d) {
 }
 $("#aleplan").onclick = () => { if (alePeer()) schReq({type: "sched_ale_plan", peer: alePeer()}); };
 $("#alecall").onclick = () => { if (alePeer()) { schReq({type: "sched_ale_call", peer: alePeer()}); schReq({type: "sched_ale_plan", peer: alePeer()}); } };
+$("#prlink").onclick = () => { const p = alePeer(); schReq({type: "sched_probe", peer: p === "ALL" ? "*" : p, transport: $("#prtr").value, khz: +$("#alekhz").value || 0}); };
+// a connectivity probe's result (docs/md/sounding.md): either end
+function probeLog(d) {
+  const x = d.ok ? `${d.inbound ? "answered" : "ACK"}${d.inbound ? "" : ", round trip " + (+d.rtt_s).toFixed(2) + " s"}${d.snr !== null ? ", S/N " + d.snr + " dB" : ""}${d.peer_snr !== null ? ", it heard us at " + d.peer_snr + " dB" : ""}${d.bps ? ", " + d.bps + " bit/s" : ""}${d.level ? ", level " + d.level : ""}${d.retries ? ", " + d.retries + " retries" : ""}` : "FAILED: " + d.reason;
+  aleLines.unshift(new Date().toISOString().slice(11, 19) + "Z probe " + (d.inbound ? "from " : "of ") + d.peer + " over " + d.transport + ": " + x);
+  aleLines = aleLines.slice(0, 8);
+  const out = $("#aleout");
+  out.querySelectorAll(".alel").forEach(e => e.remove());
+  out.insertAdjacentHTML("beforeend", aleLines.map(l => `<div class="saved alel">${esc(l)}</div>`).join(""));
+  if ($("#p-sound").classList.contains("on")) { quiet({type: "lqa_get", station: $("#lqasel").value || ""}); quiet({type: "station_list"}); }
+}
 $("#aleprobe").onclick = () => { if (alePeer()) schReq({type: "sched_probe", peer: alePeer(), khz: +$("#alekhz").value || 0}); };
 $("#schnew").onclick = () => { schSel = null; schEdit = schNewSchedule(); schEdit.entries.push(schNewEntry(schEdit)); schRenderEditor(); schRenderList(); schFindings([]); };
 $("#schadd").onclick = () => { if (!schEdit) schEdit = schNewSchedule(); schEdit.entries.push(schNewEntry(schEdit)); schRenderEditor(); };
@@ -3466,7 +3486,7 @@ function sndRender() {
   if (document.activeElement !== $("#myfixed") && o.fixed !== undefined && !$("#myfixed").value) $("#myfixed").value = o.fixed || "";
   $("#prefsent").checked = !!sndStations.prefer_sent;
   $("#sttab tbody").innerHTML = (sndStations.stations || []).map(s => `<tr data-call="${esc(s.call)}"><td><b>${esc(s.call)}</b></td><td>${esc(s.label)}</td><td>${sndPos(s.pos)}</td><td>${esc(s.source)}</td>`
-    + `<td class="st-${esc(s.status)}">${esc(s.status)}</td><td>${sndAgo(s.last_t)}</td><td>${s.last_t ? (+s.last_snr).toFixed(1) + " dB" : "—"}</td><td>${s.khz ? schKhz(s.khz) : "—"}</td><td>${esc(s.chan)}</td><td class="sig-${esc(sndSig(s.call))}">${esc(sndSig(s.call) || "—")}</td></tr>`).join("")
+    + `<td class="st-${esc(s.status)}">${esc(s.status)}</td><td>${sndAgo(s.last_t)}</td><td>${s.probe === true || s.probe === false ? `<span title="the last evidence is a connectivity probe over ${esc(s.transport)}: ${s.probes_ok} of ${s.probes} answered">probe ${s.probe ? "ACK" : "no ACK"} (${esc(s.transport)})</span>` : s.last_t ? (+s.last_snr).toFixed(1) + " dB" : "—"}</td><td>${s.khz ? schKhz(s.khz) : "—"}</td><td>${esc(s.chan)}</td><td class="sig-${esc(sndSig(s.call))}">${esc(sndSig(s.call) || "—")}</td></tr>`).join("")
     || `<tr><td colspan="10" class="saved">no stations yet: soundings heard (SOUNDRx), links, or a position typed here</td></tr>`;
   $("#sttab tbody").querySelectorAll("tr[data-call]").forEach(tr => tr.onclick = () => {
     const s = sndStations.stations.find(x => x.call === tr.dataset.call); if (!s) return;
@@ -3480,11 +3500,16 @@ function lqaRender() {
   const sel = $("#lqasel"), cur = sel.value;
   sel.innerHTML = (d.stations || []).map(s => `<option${s === (cur || d.station) ? " selected" : ""}>${esc(s)}</option>`).join("");
   const rows = new Map();
-  for (const c of d.chart.cells || []) { const k = c.from + "|" + c.khz + "|" + c.chan; if (!rows.has(k)) rows.set(k, {from: c.from, khz: c.khz, chan: c.chan, h: []}); rows.get(k).h[c.hour] = c; }
-  $("#lqatab thead").innerHTML = "<tr><th>heard</th><th>kHz</th><th>chan</th>" + Array.from({length: 24}, (_, i) => `<th>${String(i).padStart(2, "0")}</th>`).join("") + "</tr>";
+  for (const c of d.chart.cells || []) { const tr = c.transport || "signum-hf", k = c.from + "|" + tr + "|" + c.khz + "|" + c.chan; if (!rows.has(k)) rows.set(k, {from: c.from, tr, khz: c.khz, chan: c.chan, h: []}); rows.get(k).h[c.hour] = c; }
+  $("#lqatab thead").innerHTML = "<tr><th>heard</th><th>kHz</th><th title=\"signum-hf: Signum's sounding and links (mean S/N, dB). Others: the connectivity probe over that transport (docs/md/sounding.md): the number is probes answered/sent in that UTC hour; green when the last one was answered, red when it was not\">chan</th>" + Array.from({length: 24}, (_, i) => `<th>${String(i).padStart(2, "0")}</th>`).join("") + "</tr>";
   const colr = v => { const t = Math.max(0, Math.min(1, (v + 20) / 30)); return `hsl(${Math.round(t * 120)},70%,${45 + t * 10}%)`; };
-  $("#lqatab tbody").innerHTML = [...rows.values()].map(r => `<tr><td><b>${esc(r.from)}</b></td><td>${r.khz ? schKhz(r.khz) : "—"}</td><td>${esc(r.chan)}</td>` + Array.from({length: 24}, (_, i) => {
+  $("#lqatab tbody").innerHTML = [...rows.values()].map(r => `<tr><td><b>${esc(r.from)}</b></td><td>${r.khz ? schKhz(r.khz) : "—"}</td><td>${r.tr === "signum-hf" ? "" : "<i>" + esc(r.tr) + "</i> "}${esc(r.chan)}</td>` + Array.from({length: 24}, (_, i) => {
     const c = r.h[i];
+    if (c && c.pn) {   // a connectivity probe: answered/sent, green or red by the last one, with what the link gave
+      const w = `${esc(r.from)} over ${esc(r.tr)} ${String(i).padStart(2, "0")}Z: ${c.pk} of ${c.pn} probes answered` + (c.pk ? `; mean connect ${(+c.ct).toFixed(1)} s, round trip ${(+c.rtt).toFixed(2)} s${c.bps ? ", " + Math.round(c.bps) + " bit/s" : ""}${c.lvl ? ", level " + c.lvl : ""}${c.rt ? ", " + (+c.rt).toFixed(1) + " retries" : ""}` : "") +
+        `; the last, ${schUtc(c.pt)}: ${c.pok ? "answered" : "FAILED" + (c.why ? " (" + esc(c.why) + ")" : "")}${c.psnr !== null && c.psnr !== undefined ? ", S/N " + c.psnr + " dB" : ""}${c.n ? `; mean S/N ${c.snr.toFixed(1)} dB over ${c.n}` : ""}`;
+      return `<td class="h" style="background:${c.pok ? "hsl(120,55%,40%)" : "hsl(0,65%,45%)"}" title="${w}">${c.pk}/${c.pn}</td>`;
+    }
     return c ? `<td class="h" style="background:${colr(c.snr)}" title="${esc(r.from)} ${String(i).padStart(2, "0")}Z: mean ${c.snr.toFixed(1)} dB over ${c.n} (last ${c.last_snr.toFixed(1)} dB, ${schUtc(c.last_t)}, ${esc(c.src)})">${Math.round(c.snr)}</td>` : `<td class="h"></td>`;
   }).join("") + "</tr>").join("") || `<tr><td colspan="27" class="saved">${esc(d.station)}'s chart is empty</td></tr>`;
 }

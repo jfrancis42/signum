@@ -6,6 +6,13 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 ## Unreleased (3.0.0-pre5)
 
 Added:
+- **Soundings over external modems and TCP** (owner, 2026-12-27): a connect / PROBE / ACK connectivity check over any transport
+  (VARA, ARDOP, KISS and AX.25, SCS PACTOR, TCP), recorded in the channel chart (pass or fail with the reason, connect time,
+  round trip, and the S/N, speed level, bit rate and retries the modem gives), feeding routing's contact history and the
+  Soundings map. Run by the scheduler's `sound` and `probe` entries over a `transport` (a station, a list, `@LABEL` or
+  `*`), by the Soundings tab's **Link probe**, `SCHED PROBE PEER [KHZ] [TRANSPORT]` and `sched_probe`. The far Signum
+  answers while listening. The `signum-lqa` chart is version 2 once it holds a probe (an older build refuses it until
+  updated); `probe` is a new registered format. [Probes over external modems and IP](sounding.md#probes-over-external-modems-and-ip).
 - **A loopback command for every external modem** (owner, 2026-12-27): `signum-loopback-xara-licensed`, `-xara-unlicensed`
   (also `signum-loopback-unlicensed`), `-xara-fm`, `-wrol-xara` (`--crypto aes|pqc`), `-mercury`, `-data2g-hf`, `-data2g-fm`,
   `-aether-hf`, `-aether-fm`, `-ionhf`, `-vardefm`, `-ardop`, `-modem73`, `-1200-direwolf`, `-9600-direwolf`, `-agw-direwolf`.

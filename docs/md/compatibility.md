@@ -78,7 +78,7 @@ know.
 | Mail (`mail`) | 1 | 1 | `src/sync/mail.hpp` `MAIL_FORMAT` | first byte | refused, said why | tags kept (re-emitted at the end) |
 | Space weather (`spacewx`) | 1 | 1 | `src/sync/spacewx.hpp` `WX_FORMAT` | first byte (0x81 unsigned) | refused, said why | tags skipped; the bulletin passes on raw |
 | Schedule (`schedule`) | 1 | 1 | `src/sched/schedule.hpp` `kVersion` | `"format":"signum-schedule","version"` | refused, said why | dropped (fixed fields) |
-| Channel chart / LQA (`lqa`) | 1 | 1 | `src/sched/lqa.hpp` `kLqaVersion` | `"format":"signum-lqa","version"` | refused, said why | kept: relayed as the bytes came (since pre5) |
+| Channel chart / LQA (`lqa`) | 2 | 1 | `src/sched/lqa.hpp` `kLqaVersion` | `"format":"signum-lqa","version"` (written as 1 until a probe is in the chart) | refused, said why | kept: relayed as the bytes came (since pre5) |
 | Sounding keys (`keys`) | 1 | 1 | `src/sched/tesla.hpp` `kVersion` | `"format":"signum-keys","version"` | refused, said why | — (own file only) |
 | Release file (`release`) | 1 | 1 | `src/sync/release.hpp` `BLOB_FORMAT` | `SGNU`, kind, then this byte | refused, said why | manifest tags skipped |
 | Release certificate (`release_cert`) | 1 | 1 | `release.hpp` `CERT_FORMAT` | first byte | refused | — |
@@ -95,6 +95,7 @@ know.
 | Link encryption (`link_crypto`) | 1 | 1 | `src/crypto/link_crypto.hpp` | prologue `Signum encryption v1` / `verify v1`; caps `e`/`a`/`o` | no common version: link ended, said why | — |
 | GQTor direct call (`gqcall`) | 2 | 1 | `src/modem/signum/p2_station_gqcall.cpp` `kGqCallVer` | `GQC`/`GQA`, then this byte; the compact call has 2 bits | a newer call frame ignored (not decoded) | trailing padding ignored |
 | Sounding (`sounding`) | 3 | 1 | `src/modem/signum/sounding.hpp` `kSoundVersion3` | byte 1 of the frame | not reported (dropped) | — |
+| Connectivity probe (`probe`) | 1 | 1 | `src/transport/probe.hpp` `kVersion` | byte 5 of the frame, after the 4-byte magic `A5 3C 50 52` | no ACK: the caller records a failed probe | — (a frame is fixed) |
 | Web API (`ws`) | 1 | 1 | `src/web/frontend.cpp` `hello` | hello `"proto"`, `"flavor"`, `"compat"` | clients do not check it yet | clients read the keys they know |
 
 **Not in the table:** files that never leave the station: `contacts.json` (`v` 1, not checked),

@@ -33,6 +33,7 @@ struct StationParams {
 };
 
 struct Seg { double lo, hi; };          // kHz
+constexpr int kProbeMinEveryMin = 5;    // a probe over an external modem repeats at most this often (per entry)
 
 // RTTY/data band segments (97.305(c)), widest licence class; 902 MHz and up: all of it.
 inline const std::vector<Seg> &data_segments()
@@ -106,7 +107,7 @@ inline bool check_emission(double khz, bool lsb, bool unattended, const Emission
 inline std::vector<double> schedule_freqs(const Schedule &s)
 {
 	std::set<double> f;
-	for (const auto &e : s.entries) if (e.on && e.khz > 0 && !excursion(e.action)) f.insert(e.khz);
+	for (const auto &e : s.entries) if (e.on && e.khz > 0 && !excursion(e.action) && !e.external()) f.insert(e.khz);
 	return std::vector<double>(f.begin(), f.end());
 }
 
@@ -114,14 +115,29 @@ inline std::vector<double> schedule_freqs(const Schedule &s)
 inline std::vector<Finding> check(const Schedule &s, bool rules_us, const StationParams &p)
 {
 	std::vector<Finding> out;
-	for (const auto &e : s.entries)   // not a rule: what this build can run (with --rules none too)
-		if (e.on && !transport_here(e.transport))
-			out.push_back(Finding{e.id, "error", "transport", "transport " + e.transport + " is not in this build (only signum-hf so far)"});
+	for (const auto &e : s.entries) {   // not a rule: what this build can run (with --rules none too)
+		if (!e.on) continue;
+		if (!transport_runs(e.transport, e.action)) {
+			out.push_back(Finding{e.id, "error", "transport", transport_external(e.transport)
+			                          ? "transport " + e.transport + " carries the probe (probe, sound) and qsy in this build, not " + action_name(e.action)
+			                          : "transport " + e.transport + " is not in this build"});
+			continue;
+		}
+		if (!e.external()) continue;
+		// an external modem or TCP: Signum keys nothing itself; the modem's own connect is the transmission (and its ID the modem's
+		// concern), so the band-plan checks below do not apply. What is limited here is the airtime the probes take.
+		if (e.tune || e.also_current || e.ale) out.push_back(Finding{e.id, "error", "transport", "tune, also_current and ale are for transport signum-hf; " + e.transport + " is an external modem"});
+		if (e.action != Action::QSY) {
+			if (e.every_min > 0 && e.every_min < kProbeMinEveryMin) out.push_back(Finding{e.id, "error", "Signum rule", "a probe over " + e.transport + " repeating every " + std::to_string(e.every_min) + " min: at least " + std::to_string(kProbeMinEveryMin) + " min apart (each one is a connect, and its airtime is the modem's)"});
+			if (transport_kinds(e.transport).front() != "internet" && transport_kinds(e.transport).front() != "rf-ip" && e.transport != "tcp")
+				out.push_back(Finding{e.id, "note", "97.119", "a probe over " + e.transport + " is that modem's own connect: the station identification is the modem's (VARA, ARDOP, AX.25 and PACTOR identify themselves); Signum sends nothing else"});
+		}
+	}
 	if (!rules_us) return out;
 	const std::vector<double> freqs = schedule_freqs(s);
 	auto add = [&](const std::string &id, const char *lvl, const std::string &rule, const std::string &text) { out.push_back(Finding{id, lvl, rule, text}); };
 	for (const auto &e : s.entries) {
-		if (!e.on) continue;
+		if (!e.on || e.external()) continue;
 		const bool un = !e.attended;
 		std::vector<std::pair<std::string, std::string>> errs;   // (rule, text)
 		auto at = [&](double khz, bool also_fixed) {
@@ -179,7 +195,7 @@ inline std::vector<Finding> check(const Schedule &s, bool rules_us, const Statio
 	// unattended soundings: at most one per channel per 15 minutes (Signum's rule), over the whole schedule
 	std::map<double, std::vector<int64_t>> per;
 	for (const auto &e : s.entries) {
-		if (!e.on || e.attended || e.action != Action::SOUND) continue;
+		if (!e.on || e.attended || e.action != Action::SOUND || e.external()) continue;
 		std::vector<int64_t> v;
 		for (int64_t d = 0; d < 14; d++) e.occurrences(20000 + d, v);   // two weeks from a Monday-free fixed day: every weekday pattern seen
 		auto &w = per[e.khz];
@@ -191,7 +207,7 @@ inline std::vector<Finding> check(const Schedule &s, bool rules_us, const Statio
 		for (size_t i = 1; i < v.size(); i++)
 			if (v[i] - v[i - 1] < 15 * 60) {
 				std::string ids;
-				for (const auto &e : s.entries) if (e.on && !e.attended && e.action == Action::SOUND && e.khz == kv.first) ids += (ids.empty() ? "" : ",") + e.id;
+				for (const auto &e : s.entries) if (e.on && !e.attended && e.action == Action::SOUND && !e.external() && e.khz == kv.first) ids += (ids.empty() ? "" : ",") + e.id;
 				add(ids, "error", "Signum rule", "unattended soundings on " + (kv.first > 0 ? khz_text(kv.first) + " kHz" : std::string("the current frequency")) +
 				                                 " less than 15 minutes apart (at most one per channel per 15 minutes)");
 				break;
@@ -210,6 +226,7 @@ inline std::string check_now(const Entry &e, double khz, bool rules_us, bool pre
 	const bool tx = transmits(e.action) || e.tune;
 	if (!tx) return "";
 	if (e.attended && !present && !by_hand) { rule = "97.109(b), 97.203(d)"; return "attended entry and no operator presence confirmed: nothing sent (press I am here, or SCHED PRESENT)"; }
+	if (e.external()) return "";   // an external modem's own connect: its identification and its band are the modem's and the operator's (docs/md/sounding.md)
 	if (!rules_us) return "";   // --rules none: the operator answers for it (also on a frequency not known here)
 	if (khz <= 0) { rule = "97.305(c)"; return "the radio's frequency is not known (no rigctld): nothing is sent on an unknown frequency"; }
 	const bool un = !e.attended && !by_hand;

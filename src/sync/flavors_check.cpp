@@ -17,6 +17,7 @@
 #include "../sched/schedule.hpp"
 #include "../sched/tesla.hpp"
 #include "../transport/kiss_arq.hpp"
+#include "../transport/probe.hpp"
 
 namespace {
 using signum::flavor::cur;
@@ -42,5 +43,6 @@ SAME(ReleasePiece, hfsync::release::PIECE_FORMAT);
 SAME(SyncCompact, hfsync::cx::VERSION);
 SAME(SyncLayout, hfsync::layout::VERSION);
 SAME(KissArq, signum::transport::kiss::VERSION);
+SAME(Probe, signum::transport::probe::kVersion);
 #undef SAME
 }  // namespace

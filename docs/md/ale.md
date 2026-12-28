@@ -168,6 +168,9 @@ With `--rules none` the operator answers for every transmission.
 - **One call at a time:** an ALE call or a probe occupies the scheduler like a
   sync. Entries that fall due meanwhile wait (and are skipped after their
   grace).
+- **Signum's own modem only:** ALE (CALL, PROBE, ACK, REPORT) is the waveform of `signum-hf`. Over an external modem or
+  TCP the equivalent is the connect-and-ACK [probe](sounding.md#probes-over-external-modems-and-ip); its chart cells
+  are never read as HF channel evidence by ALE.
 - **Sync only:** an ALE call ends in a sync. A chat or terminal link after an
   ALE call is not offered yet.
 - **Clocks:** slot timing assumes both computers keep UTC to within a few

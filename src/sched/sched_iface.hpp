@@ -18,6 +18,7 @@
 #include "../tnc_core.hpp"
 #include "../sync/sync_iface.hpp"
 #include "../sync/signing.hpp"
+#include "../transport/probe.hpp"
 #include "../util/json_mini.hpp"
 
 #include <dirent.h>
@@ -186,6 +187,7 @@ public:
 		if (!rs.empty() && !rig_.set_endpoint(rs)) log("--sched-rig " + rs + ": not HOST:PORT; the scheduler cannot change frequency");
 		io_.start();
 		core.on_sounding([this](const std::string &j, const std::vector<std::string> &) { heard_sounding(j); });
+		sync.on_probe = [this](const transport::probe::Result &r) { probe_result(r); };   // a probe over an external modem or TCP: either end
 		core.set_sched_cmd([this](const std::string &a) { return console(a); });
 		last_t_ = now();
 		rig_read_t_ = last_t_ - 45;   // the first read after 15 s: the core's own poll (if any) comes first
@@ -197,6 +199,7 @@ public:
 	{
 		if (!core_) return;
 		save_chart(true);
+		if (sync_) sync_->on_probe = nullptr;
 		io_.stop();
 		io_.drain();
 		rig_.stop();
@@ -277,7 +280,7 @@ public:
 		if (type == "sched_run") { ok_or(run_now(v.str("entry")), "running " + v.str("entry")); return true; }
 		if (type == "sched_cancel") { ok_or(cancel(), "cancelled"); return true; }
 		if (type == "sched_ale_plan") { reply("{\"type\":\"sched\",\"event\":\"ale_plan\",\"data\":" + ale_plan_json(upper(v.str("peer"))) + "}"); return true; }
-		if (type == "sched_probe") { ok_or(probe_start(v.str("peer"), v.num("khz", 0)), "probe of " + upper(v.str("peer")) + " started"); return true; }
+		if (type == "sched_probe") { ok_or(probe_start(v.str("peer"), v.num("khz", 0), v.str("transport")), "probe of " + (v.str("peer").empty() ? std::string("every station") : upper(v.str("peer"))) + " started"); return true; }
 		if (type == "sched_ale_call") { ok_or(ale_start(v.str("peer")), "ALE call to " + upper(v.str("peer")) + " started"); return true; }
 		if (type == "sched_export") { ok_or(export_to(v.str("sched"), v.str("peer")), "written to " + upper(v.str("peer")) + "'s sync folder: it goes with the next sync"); return true; }
 		if (type == "sched_download") {
@@ -376,9 +379,23 @@ public:
 		}
 		if (verb == "USE") { const std::string why = activate(rest); return out(why.empty() ? "active: " + (active_.empty() ? std::string("none") : active_) : why); }
 		if (verb == "RUN") { const std::string why = run_now(rest); return out(why.empty() ? "running " + rest : why); }
-		if (verb == "PROBE") {   // SCHED PROBE PEER [KHZ]
-			const size_t s2 = rest.find(' ');
-			const std::string why = probe_start(rest.substr(0, s2), s2 == std::string::npos ? 0 : std::atof(rest.c_str() + s2 + 1));
+		if (verb == "PROBE") {   // SCHED PROBE PEER [KHZ] [TRANSPORT]: the ALE probe; with a transport (vara-fm, ax25-1200, tcp, ...) the connectivity probe
+			std::vector<std::string> w;
+			for (size_t a = 0; a < rest.size();) {
+				size_t b = rest.find(' ', a);
+				if (b == std::string::npos) b = rest.size();
+				if (b > a) w.push_back(rest.substr(a, b - a));
+				a = b + 1;
+			}
+			std::string tr, peer = w.empty() ? std::string() : w[0];
+			double khz = 0;
+			for (size_t i = 1; i < w.size(); i++) {
+				char *end = nullptr;
+				const double x = std::strtod(w[i].c_str(), &end);
+				if (end && *end == 0 && end != w[i].c_str()) khz = x; else tr = w[i];
+			}
+			if (w.size() == 1 && (w[0] == "*" || w[0][0] == '@')) peer = w[0];
+			const std::string why = probe_start(peer, khz, tr);
 			return out(why.empty() ? "probe started" : why);
 		}
 		if (verb == "ALE") {   // SCHED ALE PEER: call it by ALE and sync; SCHED ALE PEER ?: the channels it would try
@@ -402,7 +419,7 @@ public:
 			const std::string why = s2 == std::string::npos ? std::string("SCHED EXPORT ID PEER") : export_to(rest.substr(0, s2), rest.substr(s2 + 1));
 			return out(why.empty() ? "exported: it goes with the next sync" : why);
 		}
-		return "*** SCHED: SCHED, SCHED ON|OFF, SCHED PRESENT, SCHED LIST, SCHED USE ID|-, SCHED RUN ENTRY, SCHED ALE PEER [?], SCHED PROBE PEER [KHZ], SCHED ADOPT PEER ID, SCHED EXPORT ID PEER\r\n";
+		return "*** SCHED: SCHED, SCHED ON|OFF, SCHED PRESENT, SCHED LIST, SCHED USE ID|-, SCHED RUN ENTRY, SCHED ALE PEER [?], SCHED PROBE PEER [KHZ] [TRANSPORT], SCHED ADOPT PEER ID, SCHED EXPORT ID PEER\r\n";
 	}
 
 	// The active schedule's sync entries (while the scheduler is on), for the router's contact times (src/sync/route.hpp)
@@ -478,11 +495,11 @@ public:
 	}
 
 private:
-	enum Phase { IDLE, RIG, TUNE, CWID, ACTION, SOUNDING, SYNCING, RETRY_RIG, RETURN_RIG, ALE_SLOT, ALE_CALL, ALE_WAIT, ALE_REPORT };
+	enum Phase { IDLE, RIG, TUNE, CWID, ACTION, SOUNDING, SYNCING, RETRY_RIG, RETURN_RIG, ALE_SLOT, ALE_CALL, ALE_WAIT, ALE_REPORT, PROBING };
 	static const char *phase_name(Phase p)
 	{
 		static const char *const n[] = {"idle", "frequency", "tune", "cw-id", "action", "sounding", "sync", "frequency (also current)", "frequency (back)",
-		                                "ALE: waiting for the station's slot", "ALE: calling", "ALE: waiting for the answer", "ALE: reporting"};
+		                                "ALE: waiting for the station's slot", "ALE: calling", "ALE: waiting for the answer", "ALE: reporting", "probing"};
 		return n[int(p)];
 	}
 	struct Pending { Entry e; int64_t due = 0; bool by_hand = false; bool waited = false; };
@@ -505,6 +522,13 @@ private:
 		int ale_ack_snr = 0;
 		double ale_rx_snr = 0;            // the S/N we heard the ACK at
 		std::string ale_tried;            // "7102 (no answer), 10145 (ACK, -12 dB)"
+		// the connectivity probe over an external transport (docs/md/sounding.md): the stations, and how far we are
+		std::vector<std::string> pt;
+		size_t pi = 0;
+		int pok = 0, pn = 0;
+		bool p_started = false;
+		std::string p_peer, psum;
+		double p_khz = 0;
 	};
 	struct Received { std::string peer, path; Schedule s; std::vector<Finding> f; };
 
@@ -560,7 +584,7 @@ private:
 	bool standby_ok() const
 	{
 		const Core::LinkState L = core_->link_state();
-		return L.state == Core::LinkState::STANDBY && !L.transmitting && core_->quiet() && !sync_->active();
+		return L.state == Core::LinkState::STANDBY && !L.transmitting && core_->quiet() && !sync_->active() && !sync_->link_busy();
 	}
 
 	// ---- the files ----
@@ -717,6 +741,7 @@ private:
 		pending_.clear();
 		if (run_.phase == IDLE) return "";
 		if (run_.phase == SYNCING) sync_->stop_sync();
+		if (run_.phase == PROBING) sync_->cancel_probe();
 		finish("cancelled", "by the operator");
 		return "";
 	}
@@ -991,6 +1016,7 @@ private:
 		    (p.due < T - 1 ? ", due " + fmt_utc(p.due) : "") + ")");
 		pre_check(run_.target_khz);
 		if (e.khz > 0) {
+			if (!rig_.configured() && e.external()) { after_rig(); return; }   // (an external modem on its own radio: the frequency is declared, not set)
 			if (!rig_.configured()) { finish("failed", "no rigctld to change frequency through (--rig-freq, --ptt rig:, --own-rigctld or --sched-rig)"); return; }
 			rig_job(e.khz, RIG);
 			return;
@@ -1072,6 +1098,7 @@ private:
 			return;
 		}
 		if (!run_.tx_refused.empty()) { finish("refused", run_.tx_refused + (run_.rule.empty() ? "" : " [" + run_.rule + "]")); return; }
+		if (e.external() && (e.action == Action::SOUND || e.action == Action::PROBE)) { probe_begin(); return; }
 		if (e.action == Action::SOUND) { try_sound(); return; }
 		if (e.ale || e.action == Action::PROBE) { if (e.action == Action::PROBE) { run_.rx_set = !core_->sound_rx(); run_.rx_was = false; core_->set_sound_rx(true); } ale_call(); return; }
 		start_sync();
@@ -1196,6 +1223,7 @@ private:
 			if (el > kAleWaitS && run_.e.action == Action::PROBE) { ale_rx_restore(); end_with("no answer", "no ACK from " + upper(run_.e.peer) + " at " + khz_text(radio_khz_) + " kHz in " + std::to_string(kAleWaitS) + " s"); return; }
 			if (el > kAleWaitS) { run_.ale_tried += " (no answer)"; log(run_.e.id + ": no ACK from " + upper(run_.e.peer) + " at " + khz_text(radio_khz_) + " kHz"); ale_next(); }
 			return;
+		case PROBING: probe_step(el); return;
 		case SOUNDING:
 			if (L.transmitting || !core_->quiet()) { run_.keyed = true; if (el > 120) finish("failed", "the sounding did not end"); return; }
 			if (!run_.keyed && el < 3) return;
@@ -1260,9 +1288,24 @@ private:
 		return "";
 	}
 	// a probe by hand: CALL-for-an-ACK only, at khz (0: here), back after
-	std::string probe_start(const std::string &peer_in, double khz)
+	std::string probe_start(const std::string &peer_in, double khz, const std::string &transport = "")
 	{
 		const std::string peer = upper(peer_in);
+		if (!transport.empty() && transport != "signum-hf") {   // the connectivity probe over an external modem or TCP: the station(s), CALL, @LABEL, * or a list
+			if (!transport_external(transport)) return "transport " + transport + ": signum-hf (the ALE probe) or vara-fm, vara-hf, ardop, ax25-1200, ax25-9600, robust-packet, kiss, tcp";
+			for (const std::string &t : peer_tokens(peer))
+				if (!(t == "*" || (t.size() > 1 && t[0] == '@' && name_ok(t.substr(1), 24)) || call_ok(t))) return "not a call sign, @LABEL or *: " + t;
+			if (run_.phase != IDLE) return "busy: " + run_.e.id + " is running";
+			if (khz < 0 || khz > 10000000) return "khz out of range";
+			Pending p;
+			p.e.id = "PROBE-" + transport.substr(0, 9);
+			for (auto &c : p.e.id) if (!(std::isalnum(uint8_t(c)) || c == '-' || c == '_')) c = '_';
+			p.e.action = Action::PROBE; p.e.peer = peer; p.e.khz = khz; p.e.transport = transport; p.e.attended = true;
+			p.e.days.mask = 0x7F;
+			p.due = now(); p.by_hand = true;
+			pending_.push_front(p);
+			return "";
+		}
 		if (!call_ok(peer)) return "not a call sign: " + peer_in;
 		if (peer == mycall_) return "that is this station";
 		if (run_.phase != IDLE) return "busy: " + run_.e.id + " is running";
@@ -1275,6 +1318,117 @@ private:
 		p.due = now(); p.by_hand = true;
 		pending_.push_front(p);
 		return "";
+	}
+	// ---- connectivity probes over external modems and TCP (docs/md/sounding.md "Probes over external modems and IP") ----
+	// the stations an entry names: CALL, @LABEL (the label typed on the Soundings map), * or none (every station the transport has a way for)
+	std::vector<std::string> probe_targets(const Entry &e) const
+	{
+		std::vector<std::string> out;
+		auto add = [&](const std::string &c) { if (call_ok(c) && c != mycall_ && std::find(out.begin(), out.end(), c) == out.end()) out.push_back(c); };
+		std::vector<std::string> tok = peer_tokens(e.peer);
+		if (tok.empty()) tok.push_back("*");
+		for (const std::string &t : tok) {
+			if (t == "*") for (const std::string &c : sync_->probe_peers(e.transport)) add(upper(c));
+			else if (t[0] == '@') { for (const auto &kv : st_.manual) if (upper(kv.second.label) == t.substr(1)) add(kv.first); }
+			else add(t);
+		}
+		if (out.size() > size_t(kProbeMaxStations)) out.resize(size_t(kProbeMaxStations));   // (airtime: a run probes at most this many)
+		return out;
+	}
+	static constexpr int kProbeMaxStations = 20;
+	static constexpr int kProbeCooldownS = 60;   // the same station over the same transport is not probed again within this (not by hand)
+	std::map<std::string, int64_t> probe_last_;
+	void probe_begin()
+	{
+		const Entry &e = run_.e;
+		run_.pt = probe_targets(e);
+		run_.pi = 0; run_.pok = run_.pn = 0; run_.p_started = false; run_.psum.clear();
+		run_.p_khz = e.khz > 0 ? e.khz : sync_->declared_khz(e.transport, now());
+		if (run_.pt.empty()) {
+			end_with("failed", "no station to probe over " + e.transport + (e.peer.empty() ? ": the address book has no way for any station" : " (" + e.peer + "): none has a way for it"));
+			return;
+		}
+		std::string l;
+		for (const auto &c : run_.pt) l += (l.empty() ? "" : ", ") + c;
+		log(run_.e.id + ": probing " + l + " over " + e.transport + (run_.p_khz > 0 ? " at " + khz_text(run_.p_khz) + " kHz" : std::string(", frequency not known")));
+		run_.phase = PROBING;
+		run_.t0 = mono();
+	}
+	void probe_step(double el)
+	{
+		if (run_.p_started) {   // the result comes through probe_result(); the backstop is the modem's call timeout plus ours
+			if (el > 420) {
+				sync_->cancel_probe();   // (its result comes through probe_result and moves on)
+				if (run_.p_started && !sync_->probing()) { run_.p_started = false; run_.pi++; run_.t0 = mono(); }
+			}
+			return;
+		}
+		if (run_.pi >= run_.pt.size()) { probe_end(); return; }
+		const std::string peer = run_.pt[run_.pi];
+		const std::string key = peer + "|" + run_.e.transport;
+		auto it = probe_last_.find(key);
+		if (!run_.by_hand && it != probe_last_.end() && now() - it->second < kProbeCooldownS) {
+			run_.psum += (run_.psum.empty() ? "" : "; ") + peer + " skipped (probed " + std::to_string(now() - it->second) + " s ago)";
+			run_.pi++;
+			return;
+		}
+		if (sync_->link_busy()) {   // another link on a transport: wait for it, up to two minutes
+			if (el > 120) { run_.psum += (run_.psum.empty() ? "" : "; ") + peer + " skipped (a link stayed up)"; run_.pi++; run_.t0 = mono(); }
+			return;
+		}
+		const std::string why = sync_->probe_call(peer, run_.e.transport);
+		probe_last_[key] = now();
+		if (!why.empty()) {   // nothing was tried (no way to it, a modem not set up): not a measurement, so not in the chart
+			run_.pn++;
+			run_.psum += (run_.psum.empty() ? "" : "; ") + peer + " not tried: " + why;
+			run_.pi++;
+			return;
+		}
+		run_.p_started = true;
+		run_.p_peer = peer;
+		run_.t0 = mono();
+	}
+	void probe_end()
+	{
+		const Entry &e = run_.e;
+		char b[96];
+		std::snprintf(b, sizeof b, "%d of %d answered over %s", run_.pok, run_.pn, e.transport.c_str());
+		const std::string text = std::string(b) + (run_.p_khz > 0 ? " at " + khz_text(run_.p_khz) + " kHz" : "") + ": " + run_.psum;
+		end_with(run_.pok > 0 ? "ok" : "failed", text);
+	}
+	// one probe's outcome, either end (SyncIface::on_probe): into the chart, the stations' status, the event stream
+	void probe_result(const transport::probe::Result &r)
+	{
+		if (!core_ || !call_ok(r.peer)) return;
+		const bool mine = run_.phase == PROBING && run_.p_started && !r.inbound && r.peer == run_.p_peer;
+		const double khz = mine ? run_.p_khz : (r.inbound ? sync_->declared_khz(r.kind, r.t) : 0.0);
+		ProbeSample ps;
+		ps.ok = r.ok;
+		ps.why = r.reason;
+		ps.connect_s = r.connect_s;
+		ps.rtt_s = r.rtt_s;
+		ps.snr_ok = r.ex.snr_ok; ps.snr = r.ex.snr;
+		ps.bps = r.ex.bps; ps.level = r.ex.level;
+		ps.retries_ok = r.ex.retries_ok; ps.retries = r.ex.retries;
+		const std::string chan = mine ? upper(run_.e.chan) : std::string();
+		chart_.add_probe(upper(r.peer), khz, chan, r.t, r.kind, ps);
+		if (r.ok && r.peer_snr_ok) {   // how it hears us: what ALE keeps as "reported"
+			rep_.station = mycall_;
+			rep_.add(upper(r.peer), khz, chan, r.t, double(r.peer_snr), 0, "probe", r.kind);
+			rep_dirty_ = true;
+		}
+		chart_dirty_ = true;
+		log(std::string("probe ") + (r.inbound ? "from " : "of ") + r.text() + (khz > 0 ? " (" + khz_text(khz) + " kHz)" : ""));
+		emit("{\"type\":\"sched\",\"event\":\"probe\",\"data\":" + r.json() + "}");
+		emit(stations_msg());
+		if (mine) {
+			run_.pn++;
+			if (r.ok) run_.pok++;
+			run_.psum += (run_.psum.empty() ? "" : "; ") + r.text();
+			run_.p_started = false;
+			run_.pi++;
+			run_.t0 = mono();
+		}
 	}
 	void ale_begin()
 	{

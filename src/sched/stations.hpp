@@ -107,14 +107,18 @@ public:
 	// time and S/N we heard them, a sounding or a link).
 	std::string map_json(const Chart &chart, int64_t now) const
 	{
-		struct Row { std::string call, label, src; const Place *p = nullptr; int64_t last_t = 0; double last_snr = 0; double khz = 0; std::string chan; long n = 0; };
+		struct Row { std::string call, label, src; const Place *p = nullptr; int64_t last_t = 0; double last_snr = 0; double khz = 0; std::string chan; long n = 0;
+		             std::string transport = "signum-hf"; int probe = -1; /* the last evidence is a probe: 1 passed, 0 failed */ long pn = 0, pk = 0; };
 		std::map<std::string, Row> rows;
 		for (const auto &kv : chart.cells) {
 			const Cell &c = kv.second;
 			Row &r = rows[c.from];
 			r.call = c.from;
 			r.n += c.n;
-			if (c.last_t > r.last_t) { r.last_t = c.last_t; r.last_snr = c.last_snr; r.khz = c.khz; r.chan = c.chan; }
+			r.pn += c.pn; r.pk += c.pk;
+			if (c.last_t > r.last_t) { r.last_t = c.last_t; r.last_snr = c.last_snr; r.khz = c.khz; r.chan = c.chan; r.transport = c.transport; r.probe = -1; }
+			// a probe is the newest evidence: a pass counts as good (its S/N when the modem gave one), a fail as weak
+			if (c.p_t > r.last_t) { r.last_t = c.p_t; r.last_snr = c.p_ok ? (c.p_snr_ok ? c.p_snr : 0.0) : -99.0; r.khz = c.khz; r.chan = c.chan; r.transport = c.transport; r.probe = c.p_ok ? 1 : 0; }
 		}
 		for (const auto &kv : manual) rows[kv.first].call = kv.first;
 		for (const auto &kv : heard) rows[kv.first].call = kv.first;
@@ -140,7 +144,7 @@ public:
 			std::snprintf(b, sizeof b, ",\"last_t\":%lld,\"last_snr\":%.1f,\"khz\":%.1f,\"samples\":%ld", (long long)r.last_t, r.last_snr, r.khz, r.n);
 			j += std::string(first ? "" : ",") + "{\"call\":" + jsonm::quote(r.call) + ",\"label\":" + jsonm::quote(r.label) + ",\"source\":\"" + r.src +
 			     "\",\"pos\":" + (r.p ? place_json(*r.p) : std::string("null")) + ",\"sent\":" + (hs ? place_json(*hs) : std::string("null")) +
-			     ",\"manual\":" + (ms ? place_json(*ms) : std::string("null")) + ",\"status\":\"" + status_of(now, r.last_t, r.last_snr) + "\",\"chan\":" + jsonm::quote(r.chan) + b + "}";
+			     ",\"manual\":" + (ms ? place_json(*ms) : std::string("null")) + ",\"status\":\"" + status_of(now, r.last_t, r.last_snr) + "\",\"chan\":" + jsonm::quote(r.chan) + b + ",\"transport\":" + jsonm::quote(r.transport) + ",\"probe\":" + (r.probe < 0 ? std::string("null") : r.probe ? "true" : "false") + ",\"probes\":" + std::to_string(r.pn) + ",\"probes_ok\":" + std::to_string(r.pk) + "}";
 			first = false;
 		}
 		return j + "]";

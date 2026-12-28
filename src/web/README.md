@@ -195,7 +195,7 @@ text) and as `{"type":"sched","event":...,"data":...}` messages, which also go t
 | `sched_run`, `sched_cancel` | `entry` | run an entry of the active schedule now (the operator's act), or stop the one running |
 | `sched_ale_plan` | `peer` | `ale_plan` {`peer`, `where` (the schedule it is placed by, "" none), `their_chart`, `channels` [{`khz`, `chan`, `start`, `end` (unix s), `score`, `ours`, `theirs` (dB or null)}]}: the channels an ALE call would try, best first ([ALE](../../docs/md/ale.md)) |
 | `sched_ale_call` | `peer` | an ALE call by hand: the best channel, CALL, ACK, then a sync there; no answer, the next channel |
-| `sched_probe` | `peer`, `khz` (0: here) | PROBE, ACK, REPORT: the path both ways, no link |
+| `sched_probe` | `peer`, `khz` (0: here), `transport` (default `signum-hf`) | `signum-hf`: ALE PROBE, ACK, REPORT, the path both ways, no link. Any other transport (`vara-fm`, `vara-hf`, `ardop`, `ax25-1200`, `ax25-9600`, `robust-packet`, `kiss`, `tcp`): the connectivity probe ([sounding.md](../../docs/md/sounding.md#probes-over-external-modems-and-ip)): a connect, PROBE, ACK, disconnect; `peer` is a call, a list, `@LABEL` or `*`; the result arrives as the `probe` event |
 | `sched_export` | `sched`, `peer` | writes it to that peer's sync folder (`.signum/schedule/`) |
 | `sched_download` | `sched` | `download` {`name`, `text`} |
 | `sched_received` | | looks at the sync folders again; `list` |
@@ -213,7 +213,7 @@ text) and as `{"type":"sched","event":...,"data":...}` messages, which also go t
 
 Unprompted: `run` {`t`, `entry`, `action`, `khz`, `result` (`ok`, `waiting`, `skipped`, `missed`, `failed`,
 `refused`, `cancelled`, for a probe also `no answer`), `text`} for each entry; `ale` {`what` (`call`, `probe`,
-`report`), `from`, `khz`, `text`} for an ALE frame to us (answered or why not; a probe's result both ways); `heard` {`call`, `khz`} for a sounding put in the chart; `state`
+`report`), `from`, `khz`, `text`} for an ALE frame to us (answered or why not; a probe's result both ways); `heard` {`call`, `khz`} for a sounding put in the chart; `probe` {`peer`, `transport` (the link's kind), `via`, `ok`, `inbound` (we answered it), `reason` (a fail), `t`, `connect_s`, `rtt_s`, `snr`, `peer_snr` (how it heard us, from the ACK), `level`, `bps`, `retries`; absent data is null or 0} for each connectivity probe made or answered, with the `lqa` cell's probe keys (`pn` probes, `pk` answered, `rtt`, `ct`, `bps`, `rt`, `lvl`, `pt`, `pok`, `psnr`, `why`) and `stations` rows' `transport`, `probe` (true, false or -1), `probes`, `probes_ok`; a chart cell has `transport`; the chart file is `signum-lqa` version 2 once it holds a probe; `state`
 and `stations` when they change.
 
 ## Encryption

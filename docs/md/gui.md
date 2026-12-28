@@ -733,6 +733,16 @@ edited as JSON. It works with no internet: everything comes from the records tha
 
 At phone width the details and the editor go under the tables.
 
+## Link probe (Schedule tab)
+
+Under the ALE box on the Schedule tab, **Link probe** runs the connectivity check of
+[Probes over external modems and IP](sounding.md#probes-over-external-modems-and-ip) by hand: pick the transport
+(VARA, ARDOP, AX.25, KISS, SCS or TCP), type the station in the call box (a call, a list, `@LABEL` or `*`), and press
+**Probe link**. The result (answered with the round trip and what the modem reported, or the reason for the failure)
+is added to the lines under the box, and the Soundings tab's chart shows it as *answered/sent* per UTC hour (green
+after an answer, red after a failure, details in the tooltip) in a row marked with the transport. The schedule editor
+has a **transport** column: with an external transport, `sound` and `probe` entries are the same probe.
+
 ## Logins
 
 When Signum runs with `--web-auth USER:PASS`, the browser asks for that user

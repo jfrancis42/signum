@@ -152,12 +152,45 @@ inline bool transmits(Action a) { return a == Action::SOUND || a == Action::SYNC
 // an entry with a frequency of its own that goes back after (a sync or a probe there is an excursion)
 inline bool excursion(Action a) { return a == Action::SYNC || a == Action::PROBE; }
 
-// Transports (docs/md/schedule.md "Transports"): the names a schedule may carry. Only signum-hf runs in this build.
-inline bool transport_known(const std::string &t)
+// Transports (docs/md/schedule.md "Transports"): the names a schedule may carry. signum-hf is Signum's own modem. The
+// others are external modems and TCP, which this build runs for the connectivity probe (`sound` and `probe` entries,
+// docs/md/sounding.md "Probes over external modems and IP") and for `qsy`; they stand for these address-book kinds
+// (transport.hpp): the probe calls the station over the first of them it has a way for.
+inline const std::vector<std::string> &transport_kinds(const std::string &t)
 {
-	return t == "signum-hf" || t == "vara-fm" || t == "ax25-1200" || t == "ax25-9600" || t == "robust-packet" || t == "tcp";
+	static const std::vector<std::string> none, vfm = {"vara-fm"}, vhf = {"vara-hf"}, ardop = {"ardop"}, pac = {"pactor"}, ax = {"ax25", "kiss"}, kiss = {"kiss"},
+	                                      ip = {"internet", "rf-ip"}, inet = {"internet"}, rfip = {"rf-ip"};
+	if (t == "vara-fm") return vfm;
+	if (t == "vara-hf") return vhf;
+	if (t == "ardop") return ardop;
+	if (t == "robust-packet" || t == "pactor") return pac;
+	if (t == "ax25-1200" || t == "ax25-9600" || t == "ax25") return ax;
+	if (t == "kiss") return kiss;
+	if (t == "tcp") return ip;
+	if (t == "internet") return inet;
+	if (t == "rf-ip") return rfip;
+	return none;
 }
+inline bool transport_external(const std::string &t) { return !transport_kinds(t).empty(); }
+inline bool transport_known(const std::string &t) { return t == "signum-hf" || transport_external(t); }
 inline bool transport_here(const std::string &t) { return t == "signum-hf"; }
+// may an entry of this action run over this transport in this build? (external: the probe, and moving the radio)
+inline bool transport_runs(const std::string &t, Action a)
+{
+	return transport_here(t) || (transport_external(t) && (a == Action::SOUND || a == Action::PROBE || a == Action::QSY));
+}
+// the stations a `peer` field of a probe or sounding over an external transport names: CALL, @LABEL or * (every station
+// the transport has a way for); empty = all of them
+inline std::vector<std::string> peer_tokens(const std::string &peer)
+{
+	std::vector<std::string> v;
+	std::string cur;
+	for (char c : peer + ",") {
+		if (c == ',' || c == ' ' || c == ';') { if (!cur.empty()) v.push_back(cur); cur.clear(); }
+		else cur += char(std::toupper(static_cast<unsigned char>(c)));
+	}
+	return v;
+}
 
 struct Entry {
 	std::string id;                     // 1-16 of A-Z a-z 0-9 _ -
@@ -184,6 +217,7 @@ struct Entry {
 	int grace_min = 5;                  // how long a due entry may wait for a link to end
 	std::string note;
 
+	bool external() const { return transport_external(transport); }   // an external modem or TCP: the probe, not Signum's own modem
 	bool lsb() const { std::string m = mode; for (auto &c : m) c = char(std::toupper(static_cast<unsigned char>(c))); return m.find("LSB") != std::string::npos; }
 
 	// The occurrences on UTC day `day` (absolute Unix times), in order. A window past midnight (until <= at) runs
@@ -347,7 +381,7 @@ inline bool entry_from(const jsonm::Value &v, Entry &e, std::string &why)
 	if (!chan_ok(e.chan)) { why = pre + "chan \"" + e.chan + "\": up to 4 of A-Z 0-9 . -"; return false; }
 	e.transport = v.str("transport", "signum-hf");
 	if (e.transport.empty()) e.transport = "signum-hf";
-	if (!transport_known(e.transport)) { why = pre + "transport \"" + e.transport + "\": signum-hf, vara-fm, ax25-1200, ax25-9600, robust-packet or tcp"; return false; }
+	if (!transport_known(e.transport)) { why = pre + "transport \"" + e.transport + "\": signum-hf, vara-fm, vara-hf, ardop, ax25-1200, ax25-9600, robust-packet (pactor), kiss, tcp (internet, rf-ip)"; return false; }
 	e.also_current = b("also_current", false);
 	e.ale = b("ale", false);
 	const std::string ctl = v.str("control", "attended");
@@ -360,8 +394,13 @@ inline bool entry_from(const jsonm::Value &v, Entry &e, std::string &why)
 	if (!ascii_ok(e.note, 200)) { why = pre + "note: up to 200 printable ASCII characters"; return false; }
 	if ((e.action == Action::QSY || e.action == Action::LISTEN) && e.khz <= 0) { why = pre + std::string(action_name(e.action)) + " needs a frequency (khz)"; return false; }
 	if (e.action == Action::SYNC && !call_ok(e.peer)) { why = pre + "sync needs the call sign of the station to call (peer)"; return false; }
-	if (e.action == Action::PROBE && !call_ok(e.peer)) { why = pre + "probe needs the call sign of the station to probe (peer)"; return false; }
-	if (e.action != Action::SYNC && e.action != Action::PROBE && !e.peer.empty()) { why = pre + "peer is for sync and probe only"; return false; }
+	if (e.external() && (e.action == Action::SOUND || e.action == Action::PROBE)) {
+		// over an external modem or TCP: the stations to probe, a list (CALL, @LABEL, *); none = every station the transport has a way for
+		for (const std::string &t : peer_tokens(e.peer))
+			if (!(t == "*" || (t.size() > 1 && t[0] == '@' && name_ok(t.substr(1), 24)) || call_ok(t))) { why = pre + "peer \"" + t + "\": a call sign, @LABEL or * (a list is separated by commas)"; return false; }
+		if (e.peer.size() > 200) { why = pre + "peer: up to 200 characters"; return false; }
+	} else if (e.action == Action::PROBE && !call_ok(e.peer)) { why = pre + "probe needs the call sign of the station to probe (peer)"; return false; }
+	else if (e.action != Action::SYNC && e.action != Action::PROBE && !e.peer.empty()) { why = pre + "peer is for sync and probe only (and sound over an external transport)"; return false; }
 	if (e.also_current && e.action != Action::SYNC) { why = pre + "also_current is for sync only"; return false; }
 	if (e.ale && e.action != Action::SYNC) { why = pre + "ale is for sync only"; return false; }
 	if (e.ale && e.khz > 0) { why = pre + "ale chooses the frequency: leave khz 0"; return false; }

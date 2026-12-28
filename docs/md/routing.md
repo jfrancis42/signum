@@ -72,7 +72,8 @@ in hops × links per destination, small for a mesh of hundreds of stations.
   exact, but the windows are coarse and the estimate is recomputed at every station with fresher data.
 - Another station's schedule is not known (only its hours of past contacts, from its record); this station's own
   schedule is used for its own links.
-- No per-region summaries yet: every station keeps the whole map (n records); fine up to a few hundred stations.
+- Without areas every station keeps the whole map (n records), which is fine up to a few hundred stations. A
+  larger mesh splits into areas joined by a backbone ([Areas and the backbone](#areas-and-the-backbone)).
 
 ## The next hop
 
@@ -85,7 +86,8 @@ In this order:
    for what it makes. The router then picks the way to the office (of two, the one it expects first); at the office
    itself, the user's mailbox. A bundle with the fallback's *direct* flag skips this step;
 4. the router: the first hop of the earliest expected path, never through a station already on the bundle's
-   path (no loops) and within its hop limit;
+   path (no loops) and within its hop limit. A destination in another area goes toward a backbone node
+   ([Areas and the backbone](#areas-and-the-backbone));
 5. a `"*"` static route, as a last resort;
 6. else held, with the reason, until the map changes or the bundle expires.
 
@@ -115,6 +117,114 @@ operator's two nodes on one LAN. N0AAA's route table shows `N0CCC by N0BBB-1: N0
 signum`, of class rf (the mesh), with no address book entry for N0CCC anywhere; each node takes custody in turn and
 the receipt returns the same way. N0BBB-1 passes a bundle for N0BBB-2 on within seconds by itself (the LAN sync);
 the RF hops go with their next sync.
+
+## Areas and the backbone
+
+The idea is OSPF's area 0 (owner, 2026-12-27). A leaf only needs to know the way to the backbone. The backbone
+carries a bundle to the nearest backbone node of the destination's area, and that area's own records take it the
+rest of the way. So a leaf does not need a map entry for every other leaf.
+
+**Nothing changes without an area.** With no area set (the default), a record carries no `ar` key and the summary no
+`+areas` line, so both are byte for byte as before. Every record floods everywhere and the router is as described
+above. Small meshes need nothing.
+
+**Setting it up.**
+
+- Each station may name its **area**: `--area ROCKY`, the settings file's `area = ROCKY`, the Network tab's **This
+  station → Area**, or `node_area`. A name is 1-16 of `A-Z 0-9 - _`, and `none` means no area.
+- A **backbone node** is a station of an area that also joins the backbone (`--backbone on`, `backbone = on`, the
+  tab's **backbone node** box). It is typically an HF hub. It stays a member of its own area, like an OSPF area
+  border router.
+- `--area` and `--backbone` are fixed for the run and win over the saved setting. Without them, the tab's setting
+  (`.hf-sync/nodes/config.json`, `area`, `backbone`) is used.
+
+**What floods where.**
+
+- **A record with an area** (all of its detail: links, watch plan, position, labels, post offices) goes only to
+  neighbours of the same area. A backbone node's record also goes to the other backbone nodes. A leaf therefore
+  never holds the records of another area's stations, not even those of its backbone nodes.
+  - The exception is a direct neighbour: every station hands its own record to every neighbour, because that is
+    how the neighbour learns its area.
+  - A neighbour whose own record has not arrived yet gets only records without an area, plus ours. The rest
+    follow at the next pass, once its area is known.
+- **The active list** is the one master list (owner: "the only master list that needs to be shipped around").
+  Each backbone node publishes a small signed **area summary** of its area. For each station whose valid record it
+  holds, the summary gives the call, when the station was last seen (its record's issue time, to the hour) and its
+  labels. It carries no transports, frequencies or schedules.
+  - The summaries flood to every station that uses areas, in every area, through the same summary-first flood as
+    records (a station's summary says `+areas`).
+  - Together they are the active list: per station, its call, its area and when it was last seen.
+  - A summary is reissued when a member or a label changes (at most once in 10 minutes) and every day otherwise,
+    and it is valid 3 days. When a backbone node goes quiet, its area drops off the list everywhere 3 days later.
+  - A station on the list is **active** when it was seen within 48 hours (`active_hours`). That allows a day for
+    the station's own daily renewal and a day for the summary's.
+  - Each entry is about 20 bytes, plus its labels.
+
+**Routing with areas.** For a destination this station holds no record of (a call or a label), the router looks up
+its area on the active list:
+
+1. In this station's own area, or not on the active list at all: as before. With no record the bundle is held
+   ("not on the network map").
+2. **At a leaf**, a destination in another area goes to the **nearest reachable backbone node of the leaf's own
+   area**. The router uses the earliest-delivery search above, over the area's records. The bundle says so:
+   `TESTB2 is in area B: through backbone node TESTHA of area A (there in about 2 min)`.
+3. **At a backbone node**, it goes over the backbone records to the nearest backbone node of the destination's
+   area: `over the backbone to area B's backbone node TESTHB`.
+4. **In the destination's area**, that area's records hold the destination, and the router works exactly as
+   without areas.
+
+A destination this station *does* hold a record of (its own area, a direct neighbour, or, at a backbone node,
+another backbone node) is routed directly as before. The path vector and the hop limit still apply on every
+station, so areas cannot make a loop.
+
+Past the backbone node, the rest of the way is in another area's records. The source therefore has **no estimate**
+of the delivery itself. It waits for the receipt as it does with no router (twice `expected_s`, 12 hours, then
+doubling), not twice the time to the backbone node.
+
+**One backbone node is enough.** A leaf whose area has exactly **one** reachable backbone node works fully: nothing
+is refused and nothing nags. Some stations will only ever reach one, because of where they are, their licence or
+their equipment (owner, 2026-12-27). Two or more are a recommendation only. The Network tab's Area line and
+`node_list` → `areas.note` say, as information, when this station's area has one backbone node ("a second one, where
+one can be reached, would be an alternate") or none yet. With two or more, the router simply takes the one it
+expects to deliver first, and the other is the alternate.
+
+**Labels across areas (the decision).** Each backbone node puts the **labels** of its area's stations in its area
+summary: the anycast and group names, with any controlled label only if its grant checks there. So `@HQ`,
+`@INTERNET` or `@RELAY` held in area B is found from area A through the active list.
+
+- For an **anycast** label (`@HQ`), a holder whose record is held here (this area) is preferred. Only when none of
+  those is reachable does the bundle go toward the backbone, to the nearest backbone node of a holder's area. At
+  the holder's own area it is routed to the holder as before.
+- A **group** label (`@ALL-NM`) still expands at the source, to every holder in every area. Each copy is routed as a
+  call.
+- Why the active list and not the backbone alone: a leaf must know that a label exists somewhere before it sends
+  anything. Routing every unknown label to the backbone "to see" would send bundles for typing errors over HF. The
+  labels cost a few bytes per holder in a file that floods anyway.
+- **Controlled labels**: a remote holder's grant is checked by the backbone node that summarised it, under that
+  node's own settings. As without areas, control is each station's own setting, and two stations may disagree.
+
+**LAN links and the internet.** The rules do not change at any level. A LAN link is part of the mesh: inside an area,
+on the way to a backbone node, and between backbone nodes (two hubs on one operator's LAN are a backbone link). The
+public internet is only ever an accelerator for bulk files, and never the only link, on the backbone too.
+
+**What it saves.** A leaf holds its own area's records (each about 400 bytes, more with a watch plan) and the active
+list (about 20 bytes a station). A mesh of 10 areas of 50 stations costs a leaf about 50 records plus 500 list
+entries, about 30 KB, where the flat mesh costs 500 records, about 200 KB and more on every renewal.
+
+**Not covered (yet).**
+
+- The backbone must be **connected by itself**, as OSPF's area 0 must. Backbone records cross only between backbone
+  nodes, or inside the area of the node that issued them. Two backbone nodes joined only through another area's
+  leaves do not learn of each other.
+- **Post offices** and **mail homes** (a call with several nodes) are decided where the destination's record is
+  held: in its own area. A bundle for a station in another area goes there first.
+- In a build that **signs**, a bundle from another area arrives as "unknown key" (delivered, marked), because the
+  destination holds no record of the source. The release packages do not sign by default. Carrying each station's
+  key in the active list (44 bytes each) is a possible addition.
+- A station without an area neither uses nor carries the active list. A mixed mesh therefore works only where the
+  areas' stations are joined to one another, not only through stations with no area.
+- An older Signum (before areas) treats a record with an area as any record and floods it everywhere. It does not
+  read area summaries, and none are sent to it.
 
 ## The internet: an accelerator, never the only link
 

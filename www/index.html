@@ -1397,6 +1397,8 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="schtwrap"><table class="scht nttab" id="ndtab"><thead><tr><th>node</th><th>labels</th><th>position</th><th>links</th><th>services</th><th>valid until</th><th>trust</th></tr></thead><tbody></tbody></table></div>
         <div class="schh">Aliases <span class="saved" id="ntacount"></span> <button class="btn sm" id="alnew" title="a distribution list: calls, @labels, @aliases and internet addresses">New alias</button></div>
         <div class="schtwrap"><table class="scht nttab" id="altab"><thead><tr><th>alias</th><th>owner</th><th>members</th><th>expands to</th><th>valid until</th></tr></thead><tbody></tbody></table></div>
+        <div id="ntactbox" style="display:none"><div class="schh" title="docs/md/routing.md, Areas and the backbone">Active list <span class="saved" id="ntactcount"></span></div>
+        <div class="schtwrap"><table class="scht nttab" id="acttab"><thead><tr><th>station</th><th>area</th><th>last seen</th><th>labels</th><th>listed by</th></tr></thead><tbody></tbody></table></div></div>
       </div>
       <div class="ntside">
         <div id="ntdetail"><div class="mgempty">Pick a node or an alias to see all it says.</div></div>
@@ -1424,6 +1426,9 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <label>Position</label><div><label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntsharepos"> in our record</label> <span class="saved" id="ntposnote"></span></div>
         <label for="ntwatch" title="docs/md/nodes.md, The watch plan">Watch</label><div><textarea id="ntwatch" rows="2" spellcheck="false" style="width:420px;max-width:100%;box-sizing:border-box;vertical-align:top" placeholder="vara-fm 145050 00:00-24:00 daily&#10;signum-hf 7102 14:00-16:00 sat,sun mode=PKTUSB" title="where this station listens and when, beyond what the schedule and the modems say: one per line, TRANSPORT KHZ [HH:MM-HH:MM UTC] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]; KHZ 0 = none or not known"></textarea> <button class="btn sm" id="ntwatchset">Set watch</button>
           <div class="saved" id="ntwatchnote"></div></div>
+        <label for="ntarea" title="docs/md/routing.md, Areas and the backbone">Area</label><div><input id="ntarea" maxlength="16" placeholder="none" spellcheck="false" style="width:110px;text-transform:uppercase" title="this station's area: its record stays in the area, other areas are reached through the backbone (empty: none, the flat mesh)">
+          <label class="chk" style="margin-top:0;display:inline-flex" title="a backbone node (area 0): typically an HF hub; it carries traffic between the areas and publishes its area's part of the active list"><input type="checkbox" id="ntbb"> backbone node</label>
+          <button class="btn sm" id="ntareaset">Set area</button> <span class="saved" id="ntareanote"></span></div>
         <label>Call key</label><div><span class="saved" id="ntck"></span> <button class="btn sm" id="ntckmake" title="this call will have more than one node: make the key that vouches for each of them">Make call key</button> <button class="btn sm" id="ntckimp">Import…</button> <button class="btn sm" id="ntckexp">Export…</button> <button class="btn sm danger" id="ntckdrop">Forget</button>
           <div id="ntckbox" style="display:none;margin-top:6px"><textarea id="ntcktext" rows="3" spellcheck="false" style="width:100%;box-sizing:border-box" placeholder="signum-call-key 1 / CALL / key: paste the call key from the call's first node"></textarea><div class="mgbtns" style="margin:4px 0"><button class="btn sm primary" id="ntckok">Use this key</button><button class="btn sm" id="ntckclose">Close</button><span class="saved" id="ntcknote"></span></div></div></div>
         <label for="nthome">Mail home</label><div><select id="nthome"></select> <button class="btn sm" id="nthomeset">Set</button> <span class="saved" id="nthomenote"></span></div>
@@ -3638,6 +3643,19 @@ function nodesRender() {
   $("#ntwatchnote").innerHTML = [(wp.fixed || []).length ? "from --watch: " + wp.fixed.map(esc).join("; ") : "",
     (wp.modems || []).length ? "the modems: " + wp.modems.map(esc).join("; ") : "", (wp.schedule || []).length ? "the active schedule: " + wp.schedule.map(esc).join("; ") : "",
     wp.dropped ? `⚠ ${wp.dropped} left out (the record carries ${wp.max})` : ""].filter(Boolean).join("<br>") || "nothing from the schedule or the modems (the scheduler is off, or no external modem on a radio)";
+  // areas (routing.md "Areas and the backbone"): ours, the backbone nodes of our area, the active list
+  const ar = d.areas || {};
+  if (document.activeElement !== $("#ntarea")) $("#ntarea").value = ar.saved_area || "";
+  $("#ntbb").checked = !!ar.saved_backbone;
+  $("#ntareanote").textContent = (ar.fixed ? `for this run: ${ar.area || "none"}${ar.backbone ? ", backbone" : ""} (--area / --backbone)` : "")
+    + (ar.area ? `${ar.fixed ? " · " : ""}${ar.backbone ? "a backbone node of area " + ar.area : "backbone node(s) of area " + ar.area + ": " + ((ar.backbone_nodes || []).join(", ") || "none on the map yet")}` : (ar.fixed ? "" : "none: the flat mesh"))
+    + (ar.note ? " · " + ar.note : "");
+  const act = ar.active || [];
+  $("#ntactbox").style.display = act.length || ar.area ? "" : "none";
+  $("#ntactcount").textContent = act.length ? `${act.length} station(s), ${act.filter(e => e.active).length} active in the last ${ar.active_hours || 48} h` : "";
+  $("#acttab tbody").innerHTML = act.map(e => `<tr class="${e.active ? "" : "nd-expired"}"><td class="nw"><b>${esc(e.call)}</b>${e.record ? ' <span class="ntmem">(record held)</span>' : ""}</td><td class="nw">${esc(e.area)}</td>`
+    + `<td class="nw">${ndDate(e.seen)}${e.active ? "" : " (quiet)"}</td><td>${(e.labels || []).map(l => esc("@" + l.replace(/^\+/, "")) + (l[0] === "+" ? " (group)" : "")).join(", ") || "—"}</td><td class="nw">${esc((e.by || []).join(", "))}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="saved">nothing yet: each area's backbone nodes publish it</td></tr>`;
   $("#ntposnote").textContent = mine.pos ? `${mine.pos.grid || ""} at the precision the soundings send (${mine.pos.precision || "?"}; Soundings tab)` : "no position (Soundings tab: a typed position, gpsd, and the precision sent)";
   $("#ndown").textContent = (d.key ? "our key " + d.key : "") + (d.me ? " · node " + d.me + (d.operator && d.operator !== d.me ? " of " + d.operator : "") : "");
   // the call key and the mail home (one call, several nodes)
@@ -3672,7 +3690,7 @@ function nodesRender() {
     last = multi ? b : "";
     const lab = (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled && !l.proven ? " (no grant)" : "")).join(", ") || "—";
     const tr = n.call === d.me ? "own" : n.trust;
-    rows.push(`<tr class="ntrow nd-${esc(n.state)}${multi ? " ntsub" : ""}${ntSel && ntSel.k === "n" && ntSel.id === n.call ? " on" : ""}" data-node="${esc(n.call)}"><td class="nw"><b>${esc(n.call)}</b>${n.call === d.me ? ' <span class="ntmem">(this station)</span>' : ""}${n.op_proven ? ` <span class="ntmem" title="its record is signed for by ${esc(n.op_call)}'s call key">✓ ${esc(n.op_call)}</span>` : ""}</td>`
+    rows.push(`<tr class="ntrow nd-${esc(n.state)}${multi ? " ntsub" : ""}${ntSel && ntSel.k === "n" && ntSel.id === n.call ? " on" : ""}" data-node="${esc(n.call)}"><td class="nw"><b>${esc(n.call)}</b>${n.call === d.me ? ' <span class="ntmem">(this station)</span>' : ""}${n.op_proven ? ` <span class="ntmem" title="its record is signed for by ${esc(n.op_call)}'s call key">✓ ${esc(n.op_call)}</span>` : ""}${n.area ? ` <span class="ntmem" title="its area (routing.md, Areas and the backbone)">area ${esc(n.area)}${n.backbone ? " · backbone" : ""}</span>` : ""}</td>`
       + `<td>${lab}</td><td class="nw">${ntPos(n)}</td><td>${(n.links || []).length ? (n.links || []).map(l => esc(l.peer)).join(", ") : "—"}</td><td>${esc((n.services || []).join(", ")) || "—"}</td>`
       + `<td class="nw">${ndDate(n.expires)}${n.state !== "valid" ? " (" + esc(n.state) + ")" : ""}</td><td class="nw">${esc(tr)} <code>${esc(n.key)}</code></td></tr>`);
   }
@@ -3766,6 +3784,7 @@ $("#ndlabset").onclick = () => {
 $("#ntsvcset").onclick = () => ntReq({type: "node_services", services: $("#ntsvc").value.split(/[,\s]+/).filter(Boolean)});
 $("#ntsharepos").onchange = () => ntReq({type: "node_position", share: $("#ntsharepos").checked});
 $("#ntwatchset").onclick = () => ntReq({type: "node_watch", watch: $("#ntwatch").value.split("\n").map(x => x.trim()).filter(Boolean)});
+$("#ntareaset").onclick = () => ntReq({type: "node_area", area: $("#ntarea").value.trim(), backbone: $("#ntbb").checked});
 $("#nthomeset").onclick = () => ntReq({type: "node_home", home: $("#nthome").value});
 $("#ntckmake").onclick = () => { if (confirm("Make a call key for " + (sndNodes.me || "").split("-")[0] + "?\n\nDo this on the call's first node only; its other nodes import the same key. Each node needs its own SSID or name (N0GQ-2, N0GQ-HOME).")) ntReq({type: "node_callkey", action: "make"}); };
 $("#ntckimp").onclick = () => { $("#ntckbox").style.display = ""; $("#ntcktext").value = ""; $("#ntckok").style.display = ""; $("#ntcknote").textContent = ""; $("#ntcktext").focus(); };

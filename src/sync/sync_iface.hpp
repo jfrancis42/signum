@@ -96,6 +96,8 @@ public:
 	hfsync::UpdatesOpts upd_opts;        // software updates (updates.hpp, --updates; set before start)
 	std::string upd_test_root;           // a TEST build's --updates-pubkey (64 hex); ignored by any other build
 	std::vector<hfsync::NodeWatch> watch_fixed;   // --watch: the declared watch plan, for our node record (nodes.hpp)
+	std::string area_fixed;              // --area: this station's area for the run ("" = the saved one, "-" = none)
+	int backbone_fixed = -1;             // --backbone on|off (-1: the saved setting)
 
 	~SyncWorker() { stop(); }
 
@@ -219,6 +221,8 @@ private:
 			nodes_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
 			nodes_->pos = node_pos_;
 			nodes_->fixed_watch = watch_fixed;
+			nodes_->fixed_area = area_fixed;   // (areas: routing.md "Areas and the backbone")
+			nodes_->fixed_backbone = backbone_fixed;
 			if (!watch_auto_.empty()) nodes_->set_auto_watch(watch_auto_);
 			nodes_->stats_path = links.stats_path;
 			nodes_->book_path = links.book_path;
@@ -796,6 +800,12 @@ private:
 		else if (op == "home") { err = nodes_->set_home(v.str("home")); if (err.empty()) bundle_pass(""); }
 		// the declared watch plan (nodes.md "The watch plan"): lines as --watch takes them; [] = none
 		else if (op == "watch") { err = nodes_->set_watch(strs("watch")); if (err.empty()) { nodes_->force_issue(); bundle_pass(""); } }
+		// areas (routing.md "Areas and the backbone"): this station's area and whether it is a backbone node
+		else if (op == "area") {
+			const jsonm::Value *bbv = v.get("backbone");
+			err = nodes_->set_area(v.str("area"), bbv && bbv->kind == jsonm::Value::BOOL && bbv->b);
+			if (err.empty()) { nodes_->force_issue(); bundle_pass(""); }
+		}
 		// post offices (postoffice.md): what this station names and offers, its mailboxes; answered by "po" too
 		else if (op == "po_status" || op == "po_mailboxes") {}
 		else if (op == "po_set") {
@@ -1268,6 +1278,8 @@ public:
 	std::function<void(const std::string &kind, const std::string &json)> on_event;   // "state","progress","info","ended",...
 	transport::Hub *hub = nullptr;       // the other transports (null: Signum's radio link only)
 	std::vector<hfsync::NodeWatch> watch;   // --watch: the declared watch plan (nodes.md "The watch plan"; set before start)
+	std::string area;                    // --area (routing.md "Areas and the backbone"; "" = the saved one, "-" = none)
+	int backbone = -1;                   // --backbone on|off (-1: the saved setting)
 
 	~SyncIface() { stop(); }
 	bool listening() const { return listen_; }   // sync calls are answered (--sync-listen, the Sync tab)
@@ -1285,6 +1297,8 @@ public:
 		w_.upd_opts = upd;
 		w_.upd_test_root = upd_test_root;
 		w_.watch_fixed = watch;
+		w_.area_fixed = area;
+		w_.backbone_fixed = backbone;
 		w_.mycall = core.mycall();
 		w_.start();
 		hf_.reset(new transport::CoreLink(core));      // (registers its on_rx listener, as sync did before)

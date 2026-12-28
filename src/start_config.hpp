@@ -106,6 +106,8 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"use-modem", StartOpt::TEXT, 0, 0, nullptr},          // the modem every outgoing chat/sync link uses (docs/md/transports.md "Forcing a modem")
 	    {"modem-encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR|none"},   // an external modem's own encryption (wrol-xara), every build
 	    {"watch", StartOpt::TEXT, 0, 0, nullptr},              // the declared watch plan (docs/md/nodes.md): entries split by ;
+	    {"area", StartOpt::TEXT, 0, 0, nullptr},               // this station's area (docs/md/routing.md "Areas and the backbone"), or none
+	    {"backbone", StartOpt::CHOICE, 0, 0, "on|off"},        // a backbone node of its area
 	    {"metrics", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt-id", StartOpt::TEXT, 0, 0, nullptr},

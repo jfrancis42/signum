@@ -186,6 +186,12 @@ struct NodeBody {
 	bool has_pof = false;
 	PoOffer pof;
 	std::vector<NodeWatch> watch;              // the watch plan ("w"): transports and frequencies by UTC time of day
+	// Areas (docs/md/routing.md "Areas and the backbone"): the area it is in ("ar", upper case; absent: none, the flat
+	// mesh) and whether it is a backbone node ("bb":1, an HF hub that also joins the areas). Both left out when not set,
+	// so a record without an area is byte for byte as before. A record with an area floods only within its area, and a
+	// backbone node's record among the backbone nodes too (Nodes::in_scope).
+	std::string area;
+	bool bb = false;
 	// The network flavor and format versions it speaks ("fl", docs/md/compatibility.md): {"n":"alpha-1"} and, only
 	// for a format not at its flavor's version, "f":{"bundle":3}. Absent (a build before it was carried): the
 	// baseline flavor. A record of another flavor is refused (alpha: force update) and listed (other_flavor_json).
@@ -304,6 +310,50 @@ struct AliasRecord {
 	std::string hash8() const { return env.body.substr(0, 8); }
 	static std::string signed_bytes(const std::string &env_bytes) { return "signum-alias-v1\n" + env_bytes; }
 };
+// An area summary (docs/md/routing.md "Areas and the backbone"): what a backbone node holds of its own area, flooded
+// to every station that uses areas, so that together they are the ACTIVE LIST (the one master list of the mesh): per
+// station its call, its area, when it was last seen (its record's issue time, to the hour) and its labels. Nothing
+// else (no links, frequencies or watch plan: those stay in the area). The file: "SGNS", format 1, kind (1; bit 7 set:
+// UNSIGNED, no signature), the document's length (u32 BE), the document (JSON: v, c the backbone node, a its area,
+// s seq, i issued, e expires, k its node key, fl its flavor, [net], m members: ["CALL", hours since 1970, "HQ +ALL"]
+// with a group label marked "+", the labels left out when none), then the Ed25519 signature (64 bytes) over
+// "signum-area-v1\n" + the document. In each peer folder as <ME>/<HUB>.ars, "%HUB SEQ HASH8" in the summary.
+inline const char *AREA_MAGIC = "SGNS";
+constexpr int AREA_FORMAT = 1;                 // the byte after the magic; a station refuses any other
+constexpr int AREA_V = 1;                      // the document's "v": additive only, unknown keys kept (signed bytes)
+constexpr size_t AREA_MAX_BYTES = 65536;
+constexpr size_t AREA_MAX_MEMBERS = 2000;
+std::string area_norm(const std::string &a);   // upper case, 1-16 of A-Z 0-9 - _; "" = not a valid name (or none)
+struct AreaMember {
+	std::string call;
+	int64_t seen = 0;                          // UTC s (carried to the hour)
+	std::vector<NodeLabel> labels;
+};
+struct AreaSum {
+	std::string doc;                           // as signed (kept byte for byte)
+	int v = AREA_V;
+	std::string call, area, net;
+	int64_t seq = 0, iss = 0, exp = 0;
+	ed25519::Pub key{};
+	signum::flavor::Peer flavor;
+	std::vector<AreaMember> members;
+	ed25519::Sig sig{};
+	bool is_signed = true;
+	std::string encode() const;
+	static bool decode(const std::string &bytes, AreaSum &s, std::string &err);
+	bool verify(std::string &err) const;       // the signature by its own key (not who the key is: Nodes::take_area)
+	std::string hash8() const;
+	static std::string signed_bytes(const std::string &doc) { return "signum-area-v1\n" + doc; }
+	std::string member_key() const;            // the members and their labels, not when they were seen (a change)
+};
+// One station on the active list, as this station sees it (the union of every valid area summary held).
+struct ActiveEntry {
+	std::string call, area;
+	int64_t seen = 0;
+	std::vector<NodeLabel> labels;
+	std::vector<std::string> by;               // the backbone nodes whose summaries list it
+};
+
 // One member as an alias expands: a destination (a call, a node id or an @label) or an internet address.
 struct AliasMember {
 	std::string dst;                           // as sent: CALL, CALL-2, @HQ, name@example.org
@@ -429,6 +479,29 @@ public:
 	std::vector<NodeWatch> own_watch(size_t &dropped) const;
 	std::string watch_json() const;            // the list's "watch": declared, fixed, auto, carried, dropped
 
+	// ---- areas (docs/md/routing.md "Areas and the backbone"; areas.cpp)
+	std::string area;                          // config.json "area" ("" = none: the flat mesh, as before)
+	bool backbone = false;                     // config.json "backbone"
+	std::string fixed_area;                    // --area / the settings file: wins for the run, never saved ("-": none)
+	int fixed_backbone = -1;                   // --backbone on|off: 1 / 0 for the run; -1 = the saved setting
+	double area_valid_s = 3 * 86400;           // an area summary's validity (renewed daily, or at a change)
+	double active_s = 48 * 3600;               // on the active list and seen within this long: "active" (shown)
+	std::string my_area() const;               // this station's area ("" = none)
+	bool my_backbone() const;                  // a backbone node (only with an area)
+	std::string set_area(const std::string &area, bool backbone);   // the API: saved; "" = taken
+	// Is the record of `call` (body b) passed to `peer`? No area: everywhere (as before). Else only within its area,
+	// and a backbone node's among backbone nodes; our own record always (a neighbour learns our area from it).
+	bool in_scope(const NodeBody &b, const std::string &call, const std::string &peer) const;
+	std::map<std::string, ActiveEntry> active() const;   // the active list: every station some area summary lists
+	std::string area_of(const std::string &call) const;   // its record's area if held, else the active list's; "" unknown
+	// Where a bundle for a station of another area goes next (routing.md "Areas and the backbone"): a backbone node
+	// routes to the destination area's backbone nodes, any other node to its own area's backbone nodes. Empty: not an
+	// area route (no area here, the destination's area unknown or ours), with `why` set when the area is known but no
+	// way to it is (no backbone node of it held).
+	std::vector<std::string> area_gateways(const std::string &dst_area, std::string &why) const;
+	std::vector<std::string> backbone_nodes(const std::string &area) const;   // routable records: backbone and of that area
+	std::string areas_json() const;            // node_list "areas": ours, the backbone, the summaries, the active list
+
 	// ---- aliases (docs/md/nodes.md "Aliases")
 	double alias_valid_s = 30 * 86400;         // an alias's validity, renewed every alias_renew_s while its node runs
 	double alias_renew_s = 10 * 86400;
@@ -475,6 +548,9 @@ private:
 		double recv = 0;
 		bool told_expired = false;
 	};
+	struct SHeld { AreaSum s; std::string from; double recv = 0; };
+	std::map<std::string, SHeld> sums_;        // backbone node -> its newest area summary held (areas.cpp)
+	std::map<std::string, std::string> sum_told_;   // backbone node -> the last refusal said (once per reason)
 	struct APin { std::string owner; double since = 0; };
 	std::map<std::string, AHeld> aliases_;     // name -> the newest definition held
 	std::map<std::string, APin> apins_;        // name -> its owner (first claim)
@@ -527,6 +603,13 @@ private:
 	bool alias_valid(const std::string &name) const;
 	void expand_into(const std::string &name, std::vector<std::string> &stack, AliasExpansion &x) const;
 	void op_check(const NodeRecord &r, const std::string &peer);   // pin a call key on first use, tell a mismatch once
+	// areas.cpp
+	bool areas_on() const;                     // this station uses areas (an area set, or summaries held): it says "+areas"
+	void load_areas();
+	void ingest_areas(const std::string &peer);
+	void take_area(const std::string &peer, const std::string &bytes, const std::string &file);
+	void issue_area();
+	void area_housekeeping();
 	// postoffice.cpp
 	bool po_serves(const PoOffer &o, const std::string &user, const NodeBody *ub) const;
 	std::string my_operator() const;

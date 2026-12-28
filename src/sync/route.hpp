@@ -174,7 +174,7 @@ private:
 	std::string state_file() const;
 	std::string reach_class(const std::string &dst, std::string &detail);
 	Router::Query query(const BundleHeader &h, const std::vector<std::string> &path) const;
-	std::vector<std::string> destinations() const;
+	std::vector<std::string> destinations(bool remote = true) const;   // remote: with other areas' (the active list)
 };
 
 }  // namespace hfsync

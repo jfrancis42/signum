@@ -69,6 +69,8 @@ know.
 | Node record schema (`node_v`) | 1 | 1 | `nodes.hpp` `NODE_V` | envelope and body `"v"` | read (additive only) | kept: the signed bytes pass on as they came |
 | Alias file (`alias`) | 1 | 1 | `nodes.hpp` `ALIAS_FORMAT` | `SGNA`, then this byte | refused, said why | — |
 | Alias schema (`alias_v`) | 1 | 1 | `nodes.hpp` `AliasBody::v` | envelope and body `"v"` | read | kept when relayed; lost when the owner reissues |
+| Area summary (`area`) | 1 | 1 | `nodes.hpp` `AREA_FORMAT` | `SGNS`, then this byte | refused, said why, kept in `bad/` | — |
+| Area summary schema (`area_v`) | 1 | 1 | `nodes.hpp` `AREA_V` | document `"v"` | read (additive only) | kept: the signed bytes pass on as they came |
 | Bundle (`bundle`) | 2 | 1 | `src/sync/bundle.hpp` `BUNDLE_FORMAT` | `SGNB`, then this byte (1 JSON header, 2 compact) | refused, said why | — (passed on in the format it came in) |
 | Bundle header (`bundle_v`) | 1 | 1 | `bundle.hpp` `BUNDLE_HEADER_V` | header `"v"` | read (not compared) | kept and passed on (format 1: re-serialised; format 2: unknown tags kept) |
 | Receipt (`receipt`) | 1 | 1 | `src/sync/bundle.cpp` `bundle_receipts_encode` | first byte (`{`: the older JSON form) | not read | ignored |

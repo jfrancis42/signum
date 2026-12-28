@@ -46,7 +46,7 @@ inline constexpr Policy kPolicy = Policy::ForceUpdate;
 
 enum class Fmt : int {
 	// synced and flooded objects
-	NodeFile, NodeSchema, AliasFile, AliasSchema, Bundle, BundleHeader, Receipt, Custody, FormDef, FormFill, Mail, SpaceWx,
+	NodeFile, NodeSchema, AliasFile, AliasSchema, AreaFile, AreaSchema, Bundle, BundleHeader, Receipt, Custody, FormDef, FormFill, Mail, SpaceWx,
 	Schedule, Lqa, TeslaKeys, ReleaseBlob, ReleaseCert, ReleasePiece, ReleaseRequest,
 	// protocols and handshakes
 	SyncProto, SyncCompact, SyncLayout, ChatProto, KissArq, Tcp, Relay, Caps, LinkCrypto, PayloadCrypto, GqCall, Sounding, Probe, WebApi,
@@ -69,6 +69,8 @@ inline constexpr Format kFormats[] = {
 	{Fmt::NodeSchema, "node_v", 1, 1, "src/sync/nodes.hpp NODE_V", "envelope and body \"v\"", "read (additive only); unknown keys kept: the signed bytes pass on as they came"},
 	{Fmt::AliasFile, "alias", 1, 1, "src/sync/nodes.hpp ALIAS_FORMAT", "SGNA, then this byte", "refused and reported"},
 	{Fmt::AliasSchema, "alias_v", 1, 1, "src/sync/nodes.hpp AliasBody::v", "envelope and body \"v\"", "read (additive only); unknown keys kept when relayed, lost when the owner reissues"},
+	{Fmt::AreaFile, "area", 1, 1, "src/sync/nodes.hpp AREA_FORMAT", "SGNS, then this byte", "refused and reported (event refused, bad/)"},
+	{Fmt::AreaSchema, "area_v", 1, 1, "src/sync/nodes.hpp AREA_V", "document \"v\"", "read (additive only); unknown keys kept: the signed bytes pass on as they came"},
 	{Fmt::Bundle, "bundle", 2, 1, "src/sync/bundle.hpp BUNDLE_FORMAT", "SGNB, then this byte (1 JSON header, 2 compact)", "refused and reported; passed on in the format it came in"},
 	{Fmt::BundleHeader, "bundle_v", 1, 1, "src/sync/bundle.hpp BUNDLE_HEADER_V", "header \"v\"", "read (additive only); unknown keys and tags kept and passed on"},
 	{Fmt::Receipt, "receipt", 1, 1, "src/sync/bundle.cpp bundle_receipts_encode", "first byte (a '{': the older JSON form)", "not read (the receipt is lost; the source resends)"},

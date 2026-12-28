@@ -3,7 +3,7 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased (3.0.0-pre4)
+## 3.0.0-pre4 (pre-release, 2026-12-27)
 
 Added:
 - **The front panel for other modems** (owner, 2026-12-27): with an external modem (VARA protocol, ardopcf, KISS,

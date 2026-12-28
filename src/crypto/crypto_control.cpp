@@ -60,6 +60,7 @@ std::string CryptoControl::enable(bool on, const std::string &ack)
 	const std::string e = link.set_on(on);
 	if (!e.empty()) return e;
 	sg::set_level(on ? "on" : "off");   // the switch (signing.hpp): on signs too; off is off for everything
+	if (on) { const std::string k = keys.auto_key(); if (!k.empty() && link.log) link.log(k); }
 	if (link.log) link.log(on ? std::string("encryption ON. ") + kLegalWarning + " " + kNotCompatible : std::string(was_verify ? "identity check (verify) off" : "encryption off"));
 	if (on && given && store_ack && !acked()) {
 		const std::string se = store_ack(true);
@@ -75,6 +76,7 @@ std::string CryptoControl::enable_verify()
 	const std::string e = link.set_mode("verify");
 	if (!e.empty()) return e;
 	sg::set_level("verify");
+	{ const std::string k = keys.auto_key(); if (!k.empty() && link.log) link.log(k); }
 	if (link.log) link.log(std::string("identity check ON (verify): links to other Signums check the other station's key at link start, then carry the data in clear") +
 	                       (cfg.sign ? " with a tag on every record" : "") + "; a link where the check cannot be made is ended");
 	return "";

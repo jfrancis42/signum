@@ -180,8 +180,7 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 		}
 		c.cfg.on = true;
 		std::printf("[crypto] ENCRYPTION ON. %s\n[crypto] %s\n[crypto] %s\n", kLegalWarning, kNotCompatible, kNoPlainFallback);
-		if (!c.keys.has_key() && c.keys.psks().empty())
-			std::printf("[crypto] note: no key pair and no pre-shared key yet: every link will be refused until you make one (CRYPTO KEYGEN or CRYPTO PSK GEN)\n");
+		{ const std::string k = c.keys.auto_key(); if (!k.empty()) std::printf("[crypto] %s\n", k.c_str()); }
 	} else if (o.encryption == "otp") {
 		if (upper(o.ack) != kAck) {
 			std::fprintf(stderr, "%s\n%s\nRefusing to start: --encryption otp needs --encryption-ack %s the first time (it is then stored as encryption-ack = %s in the settings file).\n",
@@ -198,8 +197,7 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 		c.cfg.verify = true;
 		std::printf("[crypto] IDENTITY CHECK ON (verify): the other Signum's key is checked at link start (trust %s), then the data goes IN CLEAR%s; a link where the check cannot be made is ended\n",
 		            o.vtrust.c_str(), c.cfg.sign ? ", every record with an authentication tag" : " (checked at link start only: a takeover after the check is not detected)");
-		if (!c.keys.has_key() && c.keys.psks().empty())
-			std::printf("[crypto] note: no key pair and no pre-shared key yet: every link will be refused until you make one (CRYPTO KEYGEN or CRYPTO PSK GEN)\n");
+		{ const std::string k = c.keys.auto_key(); if (!k.empty()) std::printf("[crypto] %s\n", k.c_str()); }
 	} else std::printf("[crypto] %s\n", hfsync::signing::level_text().c_str());   // off: say that it is built in, and off
 	return -1;
 }

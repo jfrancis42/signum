@@ -37,6 +37,9 @@ break in.
 ## Making the station key pair
 
 - Console: `CRYPTO KEYGEN`. GUI: **Generate key pair**. Command line: `signum --keygen`.
+- **Made for you when needed:** switching encryption or the identity check on (`--encryption on` or
+  `verify`, the GUI or `CRYPTO ON`) at a station with no key pair and no pre-shared key makes the key
+  pair then, and the log says so. Back it up as below.
 - `CRYPTO MYKEY` (GUI: the block under *This station's key pair*) shows the public key block and
   its **fingerprint**, 8 groups of 4 characters such as `1A2B 3C4D 5E6F 7081 92A3 B4C5 D6E7 F809`.
   The fingerprint is what people compare; the whole key is too long to read aloud.

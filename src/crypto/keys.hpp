@@ -135,6 +135,17 @@ public:
 	// the directory if it does not exist (else a missing directory is not locked, and "" is returned).
 	std::string lock(bool create = true);
 	bool locked() const { return lock_fd_ >= 0; }
+	// Encryption or the identity check switched on with no key pair and no pre-shared key: make the key pair now (owner,
+	// 2026-12-28: "make a keypair automatically"), instead of refusing every link. "" when nothing was needed; else the
+	// line to log (made, or why not).
+	std::string auto_key()
+	{
+		if (has_key() || !psks().empty()) return "";
+		if (!locked()) { const std::string le = ensure_lock(); if (!le.empty()) return "no key pair, and none can be made now (" + le + "): every link will be refused until one is made"; }
+		const std::string e = generate(false);
+		return e.empty() ? "no key pair yet: made one (" + dir() + "/station.key, mode 0600). Back it up; give its public key to the stations you link with"
+		                 : "no key pair, and making one failed: " + e;
+	}
 	// "" when this process holds the lock (taking it now if it can), else why not. Every change to the
 	// files goes through this, so a second Signum on the same directory changes nothing.
 	std::string ensure_lock() { return lock(true); }

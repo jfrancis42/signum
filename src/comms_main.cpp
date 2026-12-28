@@ -295,6 +295,7 @@ int main(int argc, char **argv)
 	hfsync::signing::set_level(level);
 	if (hfsync::signing::capable()) std::printf("[crypto] %s\n", hfsync::signing::level_text().c_str());
 	core.keys_start(key_dir);
+	if (level == "on" || level == "verify") { const std::string k = core.keys_auto(); if (!k.empty()) std::printf("[crypto] %s\n", k.c_str()); }
 	if (crypto_check) {   // the readiness check (keydesk.hpp): print, exit
 		std::fputs(core.desk().check_text(false).c_str(), stdout);
 		return 0;

@@ -275,8 +275,12 @@ void VaraModemAdapter::panel(ModemPanel &p, double now) const
 	           "for its answer. Lost (red): not connected (why: the Now line above).");
 	p.add_lamp("modem", "alive", {{'g', "Alive"}}, "Alive (green): the modem's IAMALIVE keep-alive line came in the last 3 minutes. Dark: none heard (not every "
 	           "modem of this protocol sends it). " + from);
-	p.add_lamp("modem", "reg", {{'g', "Registered"}}, "Registered (green): the modem said REGISTERED (VARA: a registered copy; others say it to name the calls they "
-	           "answer). Dark: it has not said so. " + from);
+	// Registered means a licensed copy only on VARA and XARA (which answers in VARA's words); Mercury, Data2G, Aether and
+	// the others say REGISTERED <call> only to acknowledge MYCALL, so the lamp would mean nothing there and is not shown
+	const bool reg_lamp = !quirk_ || std::string(quirk_->id).compare(0, 4, "vara") == 0;
+	if (reg_lamp)
+		p.add_lamp("modem", "reg", {{'g', "Registered"}}, "Registered (green): the modem said REGISTERED: a registered (licensed) copy of VARA or XARA. "
+		           "Dark: it has not said so (an unregistered copy). " + from);
 	p.add_lamp("modem", "listen", {{'g', "Listen"}}, "Listen (green): Signum told the modem to answer calls (LISTEN ON), because it listens for sync calls. Dark: LISTEN OFF.");
 	p.group("chan", "Channel");
 	p.add_lamp("chan", "busy", {{'g', "Free"}, {'r', "Busy"}}, "Free (green) / Busy (red): the modem's own busy detector, its last BUSY ON or BUSY OFF line. "
@@ -307,7 +311,7 @@ void VaraModemAdapter::panel(ModemPanel &p, double now) const
 	               (identity_.empty() ? "" : "; it said " + identity_);
 	if (up_ && t_alive_ > 0 && now - t_alive_ < 180) p.set("alive", "green");
 	if (t_alive_ > 0) p.now["alive"] = "last IAMALIVE " + num(now - t_alive_, 0) + " s ago";
-	if (up_ && pi_.registered) p.set("reg", "green");
+	if (reg_lamp && up_ && pi_.registered) p.set("reg", "green");
 	if (up_ && listen_sent_ == 1) p.set("listen", "green");
 	if (up_ && pi_.seen_busy) p.set("busy", busy_ ? "red" : "green");
 	if (up_ && pi_.t_pending > 0 && now - pi_.t_pending < 10) p.set("pend", "yellow");

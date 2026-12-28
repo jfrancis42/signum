@@ -275,7 +275,7 @@ port):
 |---|---|---|
 | Modem / Ident / Lost | connected and identified / waiting for `VERSION` / not connected (reason in the tooltip) | the ports, `VERSION` |
 | Alive | an `IAMALIVE` line in the last 3 minutes | `IAMALIVE` (XARA, Data2G, Aether, Ion HF, VardeFM send it) |
-| Registered | the modem said `REGISTERED` | `REGISTERED` |
+| Registered | VARA and XARA only: the modem said `REGISTERED`, a licensed copy (other modems say it only to acknowledge `MYCALL`, so they have no such lamp) | `REGISTERED` |
 | Listen | Signum told it to answer calls | `LISTEN ON` sent |
 | Free / Busy | the modem's busy detector; dark until its first report | `BUSY ON` / `BUSY OFF` |
 | Connect / Call | link up / call in progress | `CONNECTED` / `DISCONNECTED` |

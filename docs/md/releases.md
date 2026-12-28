@@ -148,6 +148,11 @@ Added:
   book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
 
 Fixed:
+- **Encryption switched on with no key pair makes one** (owner, 2026-12-28): `--encryption on` or `verify` (start,
+  GUI, console, API; signum-all and signum-comms) at a station with no key pair and no pre-shared key now makes the
+  key pair instead of refusing every link.
+- **The Registered lamp only on VARA and XARA**: Mercury, Data2G, Aether and the other VARA-protocol modems say
+  `REGISTERED <call>` only to acknowledge `MYCALL`, so their panels lit a lamp that meant nothing; it is not shown for them.
 - **A key stored over an external modem now shows in Known stations at once** (owner: "the key is not there for me to
   verify"): the payload encryption stored the other station's key but did not tell the GUI, so the Configure tab kept
   the old list until the page was reloaded.

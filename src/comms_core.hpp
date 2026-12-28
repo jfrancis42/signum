@@ -50,6 +50,7 @@ public:
 		if (!lk.empty()) log("[crypto] " + lk + ". Keys cannot be changed in this run.\n");
 	}
 	crypto::KeyDesk &desk() { return desk_; }
+	std::string keys_auto() { return keys_.auto_key(); }   // (--encryption on/verify at start: the key pair made if none)
 	// The switch's settings for links over the external modems (docs/md/encryption.md "Over every modem"): --encryption on
 	// = Signum's payload encryption (or the modem's own, wrol-xara), verify = its identity check. ack: NOT-AMATEUR given.
 	crypto::PayloadPolicy payload_opts;
@@ -169,7 +170,10 @@ public:
 			if (e.empty() && m == "on" && !payload_ack)
 				e = std::string("encryption on needs the NOT-AMATEUR acknowledgement (start with --encryption-ack ") + crypto::kAck + ", or encryption-ack = " + crypto::kAck +
 				    " in the settings file). ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS";
-			if (e.empty()) { sg::set_level(m); log("[crypto] " + sg::level_text() + "\n"); }
+			if (e.empty()) {
+				sg::set_level(m); log("[crypto] " + sg::level_text() + "\n");
+				if (m == "on" || m == "verify") { const std::string k = keys_.auto_key(); if (!k.empty()) log("[crypto] " + k + "\n"); }
+			}
 			r = "\"ok\":" + std::string(e.empty() ? "true" : "false") + ",\"text\":" + jsonm::quote(e.empty() ? sg::level_text() : e);
 		} else if (!desk_.request(v, true, r)) r = "\"ok\":false,\"text\":" + jsonm::quote("unknown op: " + op);
 		if (on_crypto_) on_crypto_();

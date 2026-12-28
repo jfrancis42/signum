@@ -22,14 +22,14 @@ FIELD1 (the weather station)                         HQ
   schedule: sync with HQ every 60 min  ---- radio --->
 ```
 
-`SYNC` is each station's sync root (`--sync-dir`, by default `~/.local/state/signum/sync`). At FIELD1 the folder
+`SYNC` is each station's sync root (`--sync-dir`, by default `~/signum`). At FIELD1 the folder
 shared with HQ is `SYNC/HQ/`; at HQ the same files are in `SYNC/FIELD1/` ([Folder layout](sync.md#folder-layout)).
 Put the readings under `shared/`, the ordinary two-way shared folder.
 
 ## 1. The readings, at FIELD1
 
 ```
-wx-station.py --dir ~/.local/state/signum/sync/HQ/shared/weather/nyc
+wx-station.py --dir ~/signum/HQ/shared/weather/nyc
 ```
 
 Every 300 s (`--interval SECONDS` to change it; `--once` for a single sample) it writes
@@ -48,7 +48,7 @@ To keep it running in the background, a systemd user unit is enough:
 [Unit]
 Description=weather readings into the Signum sync folder
 [Service]
-ExecStart=/usr/share/signum/examples/weather-station/wx-station.py --dir %h/.local/state/signum/sync/HQ/shared/weather/nyc
+ExecStart=/usr/share/signum/examples/weather-station/wx-station.py --dir %h/signum/HQ/shared/weather/nyc
 Restart=on-failure
 [Install]
 WantedBy=default.target
@@ -92,7 +92,7 @@ tool can read them; for example, everything so far as CSV:
 ```
 python3 - <<'EOF'
 import glob, json, os
-d = os.path.expanduser("~/.local/state/signum/sync/FIELD1/shared/weather/nyc")
+d = os.path.expanduser("~/signum/FIELD1/shared/weather/nyc")
 print("sampled,temp_c,pressure_hpa,humidity_pct,rain_mm,wind_kmh,wind_dir")
 for f in sorted(glob.glob(d + "/wx-*.json")):
     r = json.load(open(f))

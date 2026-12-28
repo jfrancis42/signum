@@ -39,8 +39,10 @@ endif
 # Software updates over the network (docs/md/updates.md) are turned off in every build: the code is kept, and only
 # `make UPDATES=yes` (a developer's build, never a release) compiles it back in (SIGNUM_UPDATES).
 UPDATES  ?= no
-# Encryption (docs/md/encryption.md), opt-in: ./configure --enable-encryption (CRYPTO = yes); the default (CRYPTO = no)
-# builds with no on-air encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled in with SIGNUM_CRYPTO (in DEFS).
+# Encryption (docs/md/encryption.md): ./configure --enable-encryption (CRYPTO = yes; the release packages since
+# 3.0.0-pre5, with the run-time switch --encryption off by default: src/sync/signing.hpp); a plain ./configure
+# (CRYPTO = no) builds with no on-air encryption code at all (SIGNUM_NO_CRYPTO). The code is compiled in with
+# SIGNUM_CRYPTO (in DEFS). ./configure --with-openssl=DIR links libcrypto.a statically (SIGNUM_OPENSSL_STATIC).
 # Signum's own compression between two Signums (zstd + an English dictionary: src/crypto/link_crypto.cpp, caps.cpp,
 # crypto_control.cpp, crypto_cli.cpp) is in EVERY build since 3.0.0, so libzstd is always linked.
 # Post-quantum (hybrid ML-KEM, wip/pqc-roadmap.md), opt-in: ./configure --enable-pqc (PQC = yes, which forces
@@ -81,7 +83,10 @@ MODEM_OBJ  := $(patsubst src/%.cpp,build/obj/modem/%.o,$(if $(filter comms,$(PRO
 CRYPTO_OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/crypto/*.cpp))
 # Noise + keys (the internet links) and the on-air layer for the modem's plaintext compression (compiled
 # without SIGNUM_CRYPTO it has no encryption, verify or OTP code). The on-air layer is the modem's: not in comms
-NET_CRYPTO := build/obj/crypto/noise.o build/obj/crypto/keys.o
+# (keydesk: pre-approve at import, rosters, signers, the readiness check, in every profile; ml_kem: the post-quantum
+# internet links of a comms build with encryption; payload_channel: the payload encryption over the external modems,
+# empty without SIGNUM_CRYPTO)
+NET_CRYPTO := build/obj/crypto/noise.o build/obj/crypto/keys.o build/obj/crypto/keydesk.o build/obj/crypto/payload_channel.o $(if $(filter yes,$(PQC)),build/obj/crypto/ml_kem.o)
 AIR_CRYPTO := build/obj/crypto/caps.o build/obj/crypto/link_crypto.o build/obj/crypto/crypto_control.o build/obj/crypto/crypto_cli.o
 NOISE_OBJ  := $(NET_CRYPTO) $(AIR_CRYPTO)
 # what each profile leaves out of src/*.cpp, src/sync, src/transport
@@ -219,14 +224,18 @@ clean:
 # network, so no training launcher
 HAS_MODEM := $(if $(filter comms,$(PROFILE)),,yes)
 HAS_NET   := $(if $(filter modem,$(PROFILE)),,yes)
+# one command, signum-loopback [MODEM]: Signum's own modem by default (not in the comms package, which has none), the external
+# modems only with the comms layer (not in the signum-modem package, which has no network): the installed copy has those two
+# facts filled in
 install: build/signum $(if $(UPD_DEFS),build/signum-release-sign)
 	install -d $(DESTDIR)$(bindir) $(DESTDIR)$(datadir)/signum/www $(DESTDIR)$(datadir)/signum/examples $(DESTDIR)$(mandir)/man1 \
 	  $(DESTDIR)$(datadir)/doc/signum/docs/md $(DESTDIR)$(datadir)/doc/signum/docs/images \
 	  $(if $(HAS_MODEM),$(DESTDIR)$(datadir)/signum/tui $(DESTDIR)$(sysconfdir)/signum)
 	install -m 755 build/signum $(DESTDIR)$(bindir)/signum
 	$(if $(DESTDIR),@echo "note: DESTDIR set: the package should run setcap $(CAPS) on $(bindir)/signum",$(call setcap,$(DESTDIR)$(bindir)/signum))
-	for s in $(if $(HAS_MODEM),signum-start signum-loopback) signum-gps-time-setup; do \
+	for s in $(if $(HAS_MODEM),signum-start) signum-gps-time-setup; do \
 	  sed 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $$s > $(DESTDIR)$(bindir)/$$s && chmod 755 $(DESTDIR)$(bindir)/$$s; done
+	sed -e 's|^datadir=@DATADIR@|datadir=$(datadir)/signum|' $(if $(HAS_MODEM),,-e 's|^DEFAULT_OK=yes|DEFAULT_OK=no|') $(if $(HAS_NET),,-e 's|^MODES=.*|MODES=""|') signum-loopback > $(DESTDIR)$(bindir)/signum-loopback && chmod 755 $(DESTDIR)$(bindir)/signum-loopback
 	install -m 755 dist/signum-snmp-extend $(DESTDIR)$(bindir)/signum-snmp-extend
 	install -m 755 dist/signum-pad-watch $(DESTDIR)$(bindir)/signum-pad-watch
 	$(if $(HAS_NET),install -m 755 signum-training $(DESTDIR)$(bindir)/signum-training)

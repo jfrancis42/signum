@@ -30,11 +30,11 @@ list of **entries**. Each entry says when, where and what:
 | frequency | `khz`: the dial frequency in kHz (`7102.0`); 0 for `sound` and `sync` = stay on the current scheduled frequency |
 | radio | `mode`: a Hamlib mode and filter to hold there (`PKTUSB:3000`, as `--rig-mode`); `power`: the RF POWER setting in % (as `--rig-power`); both optional |
 | `tune` | run the tuning (`--tune-method`: the radio's own tune cycle or the tone) after the frequency change |
-| `action` | `qsy` (change frequency only), `sound` (send one [sounding](sounding.md)), `listen` (change frequency and decode soundings: SOUNDRx on), `sync` (call `peer` and [sync](sync.md) with it), `probe` (an [ALE probe](ale.md#the-probe) of `peer`: the path both ways, no link) |
-| `peer` | `sync`, `probe`: the station to call |
+| `action` | `qsy` (change frequency only), `sound` (send one [sounding](sounding.md)), `listen` (change frequency and decode soundings: SOUNDRx on), `sync` (call `peer` and [sync](sync.md) with it), `probe` (an [ALE probe](ale.md#the-probe) of `peer`: the path both ways, no link). Over an external transport, `sound` and `probe` are the [connectivity probe](sounding.md#probes-over-external-modems-and-ip) |
+| `peer` | `sync`, `probe`: the station to call. Over an external transport (`sound` or `probe`): a call, a list (`N0AAA,N0BBB-7`), `@LABEL` (the label typed on the Soundings map) or `*`; empty = every station the transport has a way for |
 | `ale` | `sync` with `khz` 0: choose the channel by [ALE](ale.md) (where the station's schedule puts it, ranked by both charts), CALL there, sync on its ACK |
 | `chan` | the channel id put in a sounding and in the chart (up to 4 of A-Z 0-9 . -; else `SOUNDChan`) |
-| `transport` | the link the entry uses (below, "Transports"); default and, so far, only `signum-hf` |
+| `transport` | the link the entry uses (below, "Transports"): `signum-hf` (default, Signum's own modem) or an external modem or TCP |
 | `also_current` | `sync` at a frequency of its own: if that call does not connect, go back to the current scheduled frequency and call there too |
 | `control` | `attended` (an operator is present; the default) or `unattended` (automatic control) |
 | `grace` | minutes an entry may wait for a link to end before it is skipped (default 5) |
@@ -45,18 +45,50 @@ The **current scheduled frequency** is the frequency of the last `qsy`,
 frequency of its own is an excursion: after the sync the radio goes back to the
 current scheduled frequency.
 
+### It feeds the network map
+
+While the scheduler is on, the active schedule is part of this station's
+[watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day): its
+node record says where the station sits at each UTC time of day. Each `qsy`,
+`listen` or `sound` entry with a frequency counts from its time until the next
+such entry, with its transport and mode (`PKTUSB:3000` becomes the mode PKTUSB
+and 3000 Hz). A `sync` or `probe` excursion does not count. The plan covers the
+7 UTC days from today: an entry on some weekdays gives those weekdays, a one-off
+(a date) gives that date while it is in the week. A span that runs past
+midnight is one entry (`22:00-06:00`). Switching the scheduler off or making
+another schedule active changes the record (at most once in 10 minutes).
+
 ### Transports
 
 The model is transport-neutral. Signum's own HF modem (PACTOR/GQTor,
-`signum-hf`) is one transport; VARA FM, AX.25 1200/9600, SCS robust packet
-and TCP are to come, and the schedule, the chart and the sync action are
-written so they fit without a change of format:
+`signum-hf`) is one transport; VARA FM and HF, ARDOP, AX.25 1200/9600 and
+KISS, SCS robust packet and TCP are the others:
 
 - An entry's channel is a frequency (or none) and a channel id **on a
-  transport**. `transport` defaults to `signum-hf`; the names `vara-fm`,
-  `ax25-1200`, `ax25-9600`, `robust-packet` and `tcp` are reserved. A schedule
-  that uses one this build cannot run is refused at activation ("transport ...
-  is not in this build"), with `--rules none` too.
+  transport**. `transport` defaults to `signum-hf`. The other names are
+  `vara-fm`, `vara-hf`, `ardop`, `ax25-1200`, `ax25-9600`, `robust-packet`
+  (`pactor`), `kiss`, `lan` (a LAN link between Signum instances: [LAN, WAN or VPN](transports.md#signum-instances-over-a-lan-wan-or-vpn))
+  and `tcp` (a LAN link if there is one, else `internet`, `rf-ip`).
+- Over those, this build runs the **connectivity probe** ([soundings over
+  external modems and IP](sounding.md#probes-over-external-modems-and-ip)): `sound` and
+  `probe` entries call the stations in `peer` over the transport (the way the
+  address book or the node record gives), exchange a PROBE and its ACK, hang up,
+  and put the result (pass or fail with the reason, the connect time, the round
+  trip, and the S/N, speed level, bit rate and retries the modem reports) in the
+  channel chart. `qsy` is allowed too (it moves the scheduler's rig, for a modem
+  that shares the radio). A schedule that asks an external transport for
+  anything else (`sync`, `listen`, `tune`, `ale`) is refused at activation
+  ("transport ... carries the probe (probe, sound) and qsy in this build"), with
+  `--rules none` too.
+- `khz` on such an entry is the frequency the probe is recorded at. When the
+  scheduler has a rig it is set there (the shared-radio case); with none (an
+  external modem on its own radio) it is only declared, and with no `khz` the
+  declared [watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)
+  gives it, else "not known" (0).
+- The **U.S. rule checks do not apply** to these entries: a probe is the
+  modem's own connect, its identification is the modem's, and Signum keys
+  nothing itself. `attended` still needs the operator's presence, and a probe
+  entry may repeat at most every 5 minutes.
 - The chart is keyed by station, transport, channel and UTC hour.
 - A `sync` entry says **sync with STATION**. The operator does not pick the
   link: today it is the entry's frequency (or the current scheduled one) on
@@ -173,7 +205,7 @@ Schedules ride on [file sync](sync.md) in a folder Signum reserves inside each
 peer's sync folder:
 
 ```
-~/.local/state/signum/sync/N0BBB/.signum/schedule/N0GQ-net40.json
+~/signum/N0BBB/.signum/schedule/N0GQ-net40.json
 ```
 
 `.signum/` is an ordinary folder to the sync (hf-sync carries it unchanged:
@@ -244,7 +276,7 @@ Chart (`signum-lqa`, version 1):
 | Option | Default | What |
 |---|---|---|
 | `--rules us\|none` | `us` | the U.S. amateur rule checks above, or none |
-| `--sched-rig HOST:PORT` | `--rig-freq`'s, else `127.0.0.1:4532` with `--own-rigctld` or `--ptt rig:` | the rigctld the scheduler changes frequency through |
+| `--sched-rig HOST:PORT` | `--rig-freq`'s, else `127.0.0.1:4532` with `--own-rigctld` or `--ptt rig:` | the rigctld the scheduler changes frequency through (also when you pick a station in the Chat or Sync tab: [its map entry](transports.md#picking-a-station-its-map-entry)) |
 | `--sched-presence MIN` | 10 | how long a presence confirmation lasts (1-120 minutes) |
 | `--sched off` | | start with the scheduler off whatever was saved |
 | `--sound-sign on\|off` | `off` | sign our soundings ([soundings](sounding.md), "Signed soundings") |

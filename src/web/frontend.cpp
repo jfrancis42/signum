@@ -43,9 +43,13 @@
 #ifndef SIGNUM_NO_NETWORK
 #include "../sched/sched_iface.hpp"
 #include "../transport/station.hpp"
+#include "../transport/kbd_link.hpp"
+#include "dest_iface.hpp"
 #endif
 #include "../start_config.hpp"
 #include "../sync/signing.hpp"
+#include "../util/flavors.hpp"
+#include "../crypto/keydesk.hpp"
 #include "../util/json_mini.hpp"
 #include "../util/waterfall.hpp"
 #ifndef SIGNUM_NO_MODEM
@@ -82,12 +86,18 @@ struct Options {
 	std::string gui;                   // directory served over HTTP ("" = found at start)
 	std::string chat_dir;              // --chat-dir: where chat histories live ("" = default state dir)
 	bool chat_listen = true;           // --chat-listen [on|off]: accept incoming chat calls at start (on by default)
-	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = default state dir)
+	std::string sync_dir;              // --sync-dir: where the per-peer sync folders live ("" = ~/signum)
 	bool sync_listen = true;           // --sync-listen [on|off]: accept incoming sync calls at start (on by default)
+	std::vector<std::string> watch;    // --watch LINE (repeatable): the declared watch plan in our node record (nodes.md)
+	std::string station_kind;          // --station-kind fixed,portable,mobile|none: how this station is operated, letters ("" = the saved one, "-" = none)
+	std::string area;                  // --area NAME|none: this station's area for the run (routing.md "Areas and the backbone"; "" = the saved one)
+	int backbone = -1;                 // --backbone on|off: a backbone node for the run (-1: the saved setting)
+	int emergency_power = -1;          // --emergency-power yes|no: backup power in an outage, for the run (-1: the saved setting)
 	// the scheduler (docs/md/schedule.md)
 	bool rules_us = true;              // --rules us|none
 	bool sched_off = false;            // --sched off
 	std::string sched_rig;             // --sched-rig HOST:PORT
+	std::string dest_tune = "all";     // --dest-tune all|own|off: picking a station in Chat or Sync tunes the radio (dest_iface.hpp)
 	int sched_presence = 10;           // --sched-presence MIN
 	bool sound_sign = false;           // --sound-sign on|off (docs/md/sounding.md "Signed soundings")
 	// gateway services (docs/md/gateways.md)
@@ -219,6 +229,7 @@ public:
 	double node_pos_t = -1e9;                 // our position for our node record: last looked at, last sent
 	std::string node_pos_last;
 	std::string sched_sync_last;            // the schedule's sync entries last sent to the router
+	std::string watch_auto_last;            // the schedule's and the modems' watch plan last sent for our node record
 	wfall::Waterfall wf{10};
 	int wf_n = 0;
 	int wf_tx_tail = 0;     // samples of TX rows still to come after our audio ended (audio())
@@ -246,7 +257,9 @@ public:
 #ifndef SIGNUM_NO_NETWORK
 	signum::ChatIface chat_;                  // native keyboard-to-keyboard chat (the Chat tab), over the link
 	signum::SyncIface sync_;                  // Dropbox-like file sync (the Sync tab), over the link
+	signum::transport::KbdLink kbd_;          // Link Control's keyboard link over another transport (kbd_link.hpp)
 	signum::sched::SchedIface sched_;         // the scheduler, the channel chart, the stations' positions (the Schedule tab)
+	signum::DestIface dest_;                  // the station picked in Chat or Sync: its map entry's modem and frequency (dest_iface.hpp)
 #endif
 	// (the transports under sync besides the radio link: TCP, AX.25 through Dire Wolf; docs/md/transports.md)
 
@@ -299,9 +312,10 @@ public:
 			chat_.start(c, cerr);
 			if (opt.chat_listen) chat_.set_listen(true);
 		}
-		// file sync (the Sync tab): folders under STATE/sync.
+		// file sync (the Sync tab): folders in ~/signum (state_dir.hpp sync_default_root(): STATE/sync only for a named state folder).
 		{
-			sync_.root = opt.sync_dir.empty() ? state_root() + "/sync" : opt.sync_dir;
+			sync_.root = opt.sync_dir.empty() ? sync_default_root() : opt.sync_dir;
+			if (opt.sync_dir.empty() && !sync_default_note().empty()) std::printf("[sync] %s\n", sync_default_note().c_str());
 			// the node key (docs/md/nodes.md) beside the soundings' signing chain: it outlives the sync folders
 			sync_.node_key = state_root() + "/keys/node.key";
 			sync_.on_event = [this](const std::string &kind, const std::string &json) {
@@ -376,10 +390,23 @@ public:
 			g_transports.panel_changed = [this](const std::string &j) { ws.post("modem_panel", j); };   // the modems' front panels (src/web/README.md "modem_panel")
 			// beacons (docs/md/beacons.md): the "beacon" stream, the console's BEACON command; never in modem-only (no modems then)
 			g_transports.beacon_event = [this](const std::string &e, const std::string &j) { ws.post("beacon", "{\"type\":\"beacon\",\"event\":" + jsonm::quote(e) + ",\"data\":" + j + "}"); };
+			g_transports.beacons.flags = [this]() { return sync_.node_kd(); };   // (the map entry's letters: the fl field)
 			if (!opt.modem_only) c.set_beacon_cmd([](const std::string &a) { return g_transports.beacon_console(a); });
 			const std::string terr = g_transports.start(c, state_root());
 			if (!terr.empty()) { err = terr; return false; }
+			// the readiness check's other lists (src/crypto/keydesk.hpp): the address book and the map's transport keys
+			crypto::set_station_source([]() {
+				std::vector<crypto::DeskStation> v;
+				for (const auto &e : g_transports.hub.book.entries) v.push_back({e.call, "address book", ""});
+				for (const auto &kv : g_transports.hub.reach.peers()) if (!kv.second.tk.empty()) v.push_back({kv.first, "map", kv.second.tk});
+				return v;
+			});
 			if (network_built()) sync_.hub = &g_transports.hub;   // (the modem-only package: a sync goes over Signum's radio link only)
+			for (const std::string &l : opt.watch) { hfsync::NodeWatch w; if (hfsync::watch_parse(l, w).empty()) sync_.watch.push_back(w); }   // (checked at start)
+			sync_.area = opt.area;           // (areas: routing.md "Areas and the backbone")
+			sync_.station_kind = opt.station_kind;   // (nodes.md "Fixed, portable, mobile")
+			sync_.backbone = opt.backbone;
+			sync_.emergency_power = opt.emergency_power;   // (nodes.md "Emergency power")
 			if (!opt.gw_spacewx.empty() && opt.gw_spacewx != "off") {
 				sync_.gw.spacewx = true;
 				if (opt.gw_spacewx != "on") sync_.gw.swpc = opt.gw_spacewx;
@@ -405,10 +432,31 @@ public:
 		}
 		// chat and sync can share one link (either started on a link the other has up): each ends only its
 		// own session while the other runs, and hands over the PDuplex setting to restore at the end.
-		chat_.others_busy = [this]() { return sync_.active(); };
-		sync_.others_busy = [this]() { return chat_.active(); };
+		// "busy" = a session on the same link: Signum's radio link, or the other transports' one link (the sync's).
+		chat_.others_busy = [this]() { return sync_.active_on(chat_.on_ext()); };
+		sync_.others_busy = [this]() { return (chat_.active() && chat_.on_ext() == sync_.on_ext()) || (sync_.on_ext() && kbd_.on(sync_.ext_link().get())); };
 		chat_.hand_pduplex = [this](int v) { sync_.adopt_pduplex(v); };
 		sync_.hand_pduplex = [this](int v) { chat_.adopt_pduplex(v); };
+		// the chat over the other transports (chat_iface.hpp): the sync owns their link; calls are chosen as a sync's
+		chat_.ext_link = [this]() { return sync_.ext_link(); };
+		chat_.ext_call = [this](const std::string &p, bool &radio) { return sync_.call_for_chat(p, radio); };
+		chat_.ext_calling = [this]() { return sync_.chat_calling(); };
+		chat_.ext_cancel = [this]() { sync_.cancel_chat_call(); };
+		chat_.on_listen = [this](bool on) { sync_.set_chat_listen(on); };
+		sync_.on_link_rx = [this](const signum::transport::Link *l, const std::string &b) { chat_.ext_rx(l, b); kbd_.ext_rx(l, b); };
+		sync_.set_chat_listen(chat_.listening());
+		// the keyboard link (Link Control's Connect) over the other transports, chosen as a chat's or a sync's
+		kbd_.ext_link = [this]() { return sync_.ext_link(); };
+		sync_.link_taken = [this](const signum::transport::Link *l) { return kbd_.on(l) || (kbd_.busy() && !kbd_.up()); };
+		kbd_.ext_call = [this](const std::string &p, bool &radio) { return sync_.call_link(p, "keyboard", radio); };
+		kbd_.ext_calling = [this]() { return sync_.calling_for("keyboard"); };
+		kbd_.ext_cancel = [this]() { sync_.cancel_link_call("keyboard"); };
+		kbd_.radio_busy = [this]() { return core->link_state().state != Core::LinkState::STANDBY; };
+		kbd_.on_rx = [this](const std::string &t) { rx(t); };
+		kbd_.log = [this](const std::string &l) { core->log(l); };
+		kbd_.on_link = [this](bool up, const std::string &call, const std::string &via) {
+			ws.post("link", "{\"type\":\"link\",\"up\":" + std::string(up ? "true" : "false") + ",\"call\":" + jsonm::quote(call) + ",\"via\":" + via + "}");
+		};
 		// the scheduler (docs/md/schedule.md): STATE/schedule, lqa/, positions.json
 		{
 			sched_.state_root = state_root();
@@ -422,6 +470,20 @@ public:
 			std::string e2;
 			sched_.start(c, sync_, e2);
 		}
+		// the destination picked in Chat or Sync: its map entry's modem and frequency, or the operator's own
+		// (dest_iface.hpp, docs/md/transports.md "Which transport is used")
+		if (network_built()) dest_.hub = &g_transports.hub;
+		dest_.sync = &sync_;
+		dest_.sched = &sched_;
+		dest_.tune_policy = opt.dest_tune;
+		dest_.post = [this](const std::string &j) { ws.post("transport", j); };
+		dest_.log = [this](const std::string &l) { core->log(l + "\n"); };
+		dest_.do_call = [this](const std::string &kind, const std::string &peer) {
+			if (kbd_.busy()) return std::string("a keyboard link (Link Control) is up or being called over another transport: end it first");
+			return kind == "sync" ? sync_.call(peer, "", true) : chat_.call(peer);
+		};
+		sync_.on_dest_note = [this](const std::string &peer, const std::string &text) { dest_.note(peer, text); };
+		dest_.start();
 #endif   // SIGNUM_NO_NETWORK
 		return true;
 	}
@@ -452,7 +514,9 @@ public:
 		chat_.pump();                              // native chat: feed/tick the session, drive calls/listen
 		g_transports.pump(now_s());                // the transports under sync (sockets polled, never blocking)
 		sync_.pump();                              // file sync: feed/tick the session, drive calls/listen
+		kbd_.pump();                               // the keyboard link over another transport
 		sched_.pump();                             // the scheduler: its timetable, the chart, the files
+		dest_.pump(now_s());                       // a frequency change for a picked station that does not answer
 #endif
 		// the stream clients' output: raw (shell) or as term messages (the web terminal)
 		for (auto &kv : cl) {
@@ -491,6 +555,21 @@ public:
 			// the active schedule's sync entries: when this station expects to sync with whom (the router's contact times)
 			const std::string se = sched_.sync_entries_json();
 			if (se != sched_sync_last) { sched_sync_last = se; sync_.route(se); }
+			// the watch plan in our node record (nodes.md "The watch plan"): where the active schedule keeps the station,
+			// and the external modems on a radio (their frequency is the modem's radio's: not known here, so 0)
+			std::string wm = "[";
+			if (network_built())
+				for (const auto &ad : g_transports.hub.adapters) {
+					jsonm::Value st;
+					if (!jsonm::parse(ad->status_json(), st)) continue;
+					const jsonm::Value *sv = st.get("serves");
+					const std::string kind = sv && sv->kind == jsonm::Value::ARR && !sv->a.empty() ? sv->a[0].s : std::string();
+					if (kind.empty() || !ad->rf(kind)) continue;
+					const int bw = int(st.num("bw"));
+					wm += (wm.size() > 1 ? "," : "") + std::string("{\"t\":") + jsonm::quote(kind) + (bw > 0 ? ",\"bw\":" + std::to_string(bw) : std::string()) + "}";
+				}
+			const std::string wa = "{\"op\":\"watch_auto\",\"listen\":" + std::string(sync_.listening() ? "true" : "false") + ",\"modems\":" + wm + "],\"sched\":" + sched_.watch_json() + "}";
+			if (wa != watch_auto_last) { watch_auto_last = wa; sync_.node(wa); }
 		}
 #endif
 		ws.commit();
@@ -855,8 +934,12 @@ private:
 		const bool cr = core->crypto_built();
 		// "build": what this build has (docs/md/signing.md, docs/md/install.md "Two packages"): signing on the air, the
 		// network (false: the modem-only package), software updates (false: turned off in every build)
+		// "flavor": the network flavor this station speaks, "compat": every format's version (docs/md/compatibility.md)
 		send("{\"type\":\"hello\",\"proto\":1,\"server\":" + jsonm::quote(core->version()) + ",\"mycall\":" + jsonm::quote(core->mycall()) +
+		     ",\"flavor\":" + jsonm::quote(signum::flavor::mine()) + ",\"compat\":" + signum::flavor::status_json() +
 		     ",\"build\":{\"tier\":" + jsonm::quote(hfsync::signing::tier()) + ",\"signing\":" + (hfsync::signing::built() ? "true" : "false") +
+		     ",\"can_sign\":" + (hfsync::signing::capable() ? "true" : "false") + ",\"level\":" + jsonm::quote(hfsync::signing::level()) +
+		     ",\"openssl\":" + jsonm::quote(hfsync::signing::openssl_version()) + ",\"pqc\":" + (hfsync::signing::pqc_built() && hfsync::signing::pqc_works() ? "true" : "false") +
 		     ",\"unsigned\":" + jsonm::quote(hfsync::signing::refuse_unsigned() ? "refuse" : "accept") + ",\"network\":" + (network_built() ? "true" : "false") +
 		     ",\"modem\":" + (modem_built() ? "true" : "false") + ",\"profile\":" + jsonm::quote(profile_name()) +
 		     ",\"updates\":" + (updates_built() ? "true" : "false") + "}" +
@@ -992,7 +1075,7 @@ private:
 	}
 	static bool network_request(const std::string &t)
 	{
-		static const char *pre[] = {"chat_", "sync_", "bundle_", "msg_", "spacewx_", "gateway_", "updates_", "mail_", "route_", "node_", "po_", "form_", "sched_",
+		static const char *pre[] = {"chat_", "sync_", "dest_", "bundle_", "msg_", "spacewx_", "gateway_", "updates_", "mail_", "route_", "node_", "po_", "form_", "sched_",
 		                            "keys_", "transport_", "beacon_", "lqa_", "station_", "position_", "training_"};
 		if (t == "training_state") return false;   // (answers: off)
 		for (const char *p : pre) if (t.compare(0, std::strlen(p), p) == 0) return true;
@@ -1115,6 +1198,39 @@ private:
 		if (type == "term_close") { detach_core(c); result(""); return; }
 		if (type == "command") {
 			const std::string line = v.str("line");
+#ifndef SIGNUM_NO_NETWORK
+			{   // the terminal's C CALL and D over another transport, as the Connect button (kbd_link.hpp); anything
+			    // else, and a C with digipeaters, is the modem's command as before
+				std::string w[3];
+				int n = 0;
+				for (size_t i = 0; i < line.size() && n < 3;) {
+					while (i < line.size() && line[i] == ' ') ++i;
+					size_t j = i;
+					while (j < line.size() && line[j] != ' ') ++j;
+					if (j > i) w[n++] = line.substr(i, j - i);
+					i = j;
+				}
+				std::string c0 = w[0];
+				for (char &ch : c0) ch = char(std::toupper((unsigned char)ch));
+				if (kbd_.busy() && n == 1 && (c0 == "D" || c0 == "DD")) {
+					if (c0 == "D") kbd_.disconnect(); else kbd_.abort();
+					result("disconnecting");
+					return;
+				}
+				if (n == 2 && (c0 == "C" || c0 == "CONNECT") && network_built() && !opt.modem_only && !signum::training::on()) {
+					bool radio = true;
+					const std::string why = kbd_.call(w[1], radio);
+					if (!why.empty()) { core->log("[link] " + w[1] + ": " + why + "\n"); result(why, false); return; }
+					if (!radio) { result("calling " + w[1] + " over the station's way to it"); return; }
+				}
+				if (n >= 3 && (c0 == "C" || c0 == "CONNECT") && g_transports.hub.forced_external()) {   // (a C via digipeaters: never on our own modem while another is forced)
+					const std::string why = "not called: a C with digipeaters goes over Signum's own modem only, and Modem (--use-modem) is " + g_transports.hub.use_modem;
+					core->log("[link] " + why + "\n");
+					result(why, false);
+					return;
+				}
+			}
+#endif
 			const std::string r = core->command(line);
 			result(r, r.find("ERROR") == std::string::npos);   // ok: false on an ERROR answer
 			check_settings(false);
@@ -1123,6 +1239,16 @@ private:
 		if (type == "connect") {
 			const std::string call = v.str("call");
 			if (call.empty()) { result("no call", false); return; }
+#ifndef SIGNUM_NO_NETWORK
+			if (network_built() && !opt.modem_only && !signum::training::on()) {
+				// the way to the station, as for a chat or a sync: another transport's keyboard link (kbd_link.hpp), or
+				// Signum's own modem exactly as before
+				bool radio = true;
+				const std::string why = kbd_.call(call, radio);
+				if (!why.empty()) { core->log("[link] " + call + ": " + why + "\n"); result(why, false); return; }
+				if (!radio) { result("calling " + call + " over the station's way to it"); return; }
+			}
+#endif
 			core->connect(call);
 			result("calling " + call);
 			return;
@@ -1145,6 +1271,21 @@ private:
 			result(why.empty() ? "" : why, why.empty());
 			return;
 		}
+		if ((type == "chat_call" || type == "sync_call") && kbd_.busy()) { result("a keyboard link (Link Control) is up or being called over another transport: end it first", false); return; }
+		// ---- the destination picked in Chat or Sync: its map entry's modem and frequency (dest_iface.hpp) ----
+		if (type == "dest_select" || type == "dest_manual" || type == "dest_state") {
+			std::string err, j;
+			if (type == "dest_state") j = dest_.state_json();
+			else j = type == "dest_select" ? dest_.select(v.str("peer"), v.str("tab"), err) : dest_.manual(v, err);
+			if (!err.empty()) { result(err, false); return; }
+			send("{\"type\":\"dest\",\"event\":\"reply\",\"id\":" + id + ",\"ok\":true,\"data\":" + j + "}");
+			return;
+		}
+		if (type == "chat_call" || type == "sync_call") {   // (a map entry's frequency change still under way: the call waits for it)
+			const std::string w = dest_.before_call(type == "chat_call" ? "chat" : "sync", v.str("peer"));
+			if (w == "wait") { result("calling " + v.str("peer") + " once the radio is tuned for it"); return; }
+			if (!w.empty()) { result(w, false); return; }
+		}
 		if (type == "chat_call") { const std::string why = chat_.call(v.str("peer")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		if (type == "chat_listen") { chat_.set_listen(v.get("on") ? v.get("on")->b || v.num("on") != 0 : true); result(""); return; }
 		if (type == "chat_hangup") { chat_.hangup(); result("ending the chat"); return; }
@@ -1155,7 +1296,7 @@ private:
 			return;
 		}
 		if (type == "sync_list") { sync_folders(m.client); return; }
-		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer"), v.str("transport")); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
+		if (type == "sync_call") { const std::string why = sync_.call(v.str("peer"), v.str("transport"), true); result(why.empty() ? "calling " + v.str("peer") : why, why.empty()); return; }
 		// post offices (docs/md/postoffice.md): collect now = a sync with this station's post office, the first that
 		// can be called (the primary, else the backup), over whatever transport reaches it
 		if (type == "po_collect") {
@@ -1274,7 +1415,7 @@ private:
 			                                                            {"node_controlled", "controlled"}, {"node_key", "key"},
 			                                                            {"node_alias_set", "alias_set"}, {"node_alias_delete", "alias_delete"},
 			                                                            {"node_alias_trust", "alias_trust"}, {"node_home", "home"}, {"node_callkey", "callkey"},
-			                                                            {"node_position", "position"}, {"po_status", "po_status"}, {"po_set", "po_set"},
+			                                                            {"node_position", "position"}, {"node_watch", "watch"}, {"node_area", "area"}, {"node_kind", "kind"}, {"node_power", "power"}, {"po_status", "po_status"}, {"po_set", "po_set"},
 			                                                            {"po_mailboxes", "po_mailboxes"}};
 			auto it = node_ops.find(type);
 			if (it != node_ops.end()) {
@@ -1314,6 +1455,24 @@ private:
 		// ---- the scheduler, the channel chart, the stations (the Schedule and Soundings tabs) ----
 		if (sched_.handle(type, v, send, result)) return;
 #endif   // SIGNUM_NO_NETWORK
+#ifndef SIGNUM_NO_NETWORK
+		if (type == "link_end") {   // the Disconnect on the panel of another modem: whatever that modem's link carries
+			const jsonm::Value *h = v.get("hard");
+			const bool hard = h && h->kind == jsonm::Value::BOOL && h->b;
+			bool any = false;
+			if (kbd_.busy()) { if (hard) kbd_.abort(); else kbd_.disconnect(); any = true; }
+			if (sync_.ext_link()) { sync_.stop_sync(hard); any = true; }
+			if (chat_.end_ext(hard)) any = true;
+			result(any ? (hard ? "link cut" : "ending the link") : "no link is up on another modem", any);
+			return;
+		}
+		if (kbd_.busy() && (type == "disconnect" || type == "abort" || type == "send")) {   // the keyboard link over another transport
+			if (type == "disconnect") { kbd_.disconnect(); result("disconnecting"); }
+			else if (type == "abort") { kbd_.abort(); result("aborted"); }
+			else { kbd_.send(utf8_to_latin1(v.str("text"))); result(""); }
+			return;
+		}
+#endif
 		if (type == "disconnect") { core->disconnect(); result("disconnecting"); return; }
 		if (type == "abort") { core->abort(); result("aborted"); return; }
 		if (type == "send") { core->send(utf8_to_latin1(v.str("text"))); result(""); return; }
@@ -1449,7 +1608,9 @@ private:
 			return;
 		}
 		if (type == "about") {
-			send("{\"type\":\"about\",\"id\":" + id + ",\"version\":" + jsonm::quote(core->version()) + ",\"built\":" + jsonm::quote(__DATE__ " " __TIME__) + "}");
+			send("{\"type\":\"about\",\"id\":" + id + ",\"version\":" + jsonm::quote(core->version()) + ",\"built\":" + jsonm::quote(__DATE__ " " __TIME__) +
+			     ",\"tier\":" + jsonm::quote(hfsync::signing::tier()) + ",\"level\":" + jsonm::quote(hfsync::signing::level()) + ",\"openssl\":" + jsonm::quote(hfsync::signing::openssl_version()) +
+			     ",\"pqc\":" + (hfsync::signing::pqc_built() && hfsync::signing::pqc_works() ? "true" : "false") + "}");
 			return;
 		}
 		send("{\"type\":\"error\",\"id\":" + id + ",\"error\":" + jsonm::quote("unknown request type: " + type) + "}");
@@ -1502,10 +1663,10 @@ bool frontend_arg(int &i, int argc, char **argv)
 #ifdef SIGNUM_NO_NETWORK
 	{   // The signum-modem package has no chat, sync, scheduler or transports (docs/md/install.md "Three packages"). Their
 		// options are taken and ignored, so a settings file written for another package still starts it.
-		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--sound-sign", "--sched-presence",
+		static const char *valued[] = {"--chat-dir", "--sync-dir", "--rules", "--sched", "--sched-rig", "--dest-tune", "--sound-sign", "--sched-presence",
 		                               "--gw-spacewx", "--gw-mail", "--updates-installer", "--updates-pubkey", "--tcp-listen", "--tcp-trust",
-		                               "--tcp-sign", "--tcp-public", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack",
-		                               "--address-book", "--beacon", "--beacon-interval", "--beacon-expire", "--beacon-map-hours", "--beacon-station"
+		                               "--tcp-sign", "--tcp-public", "--tcp-port", "--tcp-lan", "--lan-sync", "--relay-offer", "--relay-use", "--tcp-bootstrap", "--agw", "--vara-modem", "--ardop-modem", "--scs-modem", "--kiss-modem", "--modem-encryption-ack", "--use-modem",
+		                               "--address-book", "--watch", "--area", "--backbone", "--station-kind", "--emergency-power", "--beacon", "--beacon-interval", "--beacon-expire", "--beacon-map-hours"
 #if !(defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO))
 		                               , "--key-dir"
 #endif
@@ -1549,6 +1710,52 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sync-dir") { arg_value(i, argc, argv, opt.sync_dir); return true; }
+#ifndef SIGNUM_NO_NETWORK   // (the modem profile takes and ignores it, above)
+	if (a == "--watch") {   // the declared watch plan (docs/md/nodes.md "The watch plan"): repeatable, and entries split by ';'
+		arg_value(i, argc, argv, v);   // (the settings file holds one line per option: watch = A; B)
+		for (size_t s = 0, e; s <= v.size(); s = e + 1) {
+			e = v.find(';', s);
+			if (e == std::string::npos) e = v.size();
+			const std::string one = v.substr(s, e - s);
+			if (one.find_first_not_of(" \t") == std::string::npos) continue;
+			hfsync::NodeWatch w;
+			const std::string why = hfsync::watch_parse(one, w);
+			if (!why.empty()) { std::fprintf(stderr, "--watch: %s\n", why.c_str()); std::exit(2); }
+			if (opt.watch.size() >= hfsync::NODE_WATCH_MAX) { std::fprintf(stderr, "--watch: at most %zu entries\n", hfsync::NODE_WATCH_MAX); std::exit(2); }
+			opt.watch.push_back(one);
+		}
+		return true;
+	}
+#endif
+#ifndef SIGNUM_NO_NETWORK   // (the modem profile takes and ignores them, above)
+	if (a == "--area") {   // this station's area (docs/md/routing.md "Areas and the backbone"): fixed for the run
+		arg_value(i, argc, argv, v);
+		const std::string n = hfsync::area_norm(v);
+		if (n.empty() && v != "none" && v != "NONE" && v != "-") { std::fprintf(stderr, "--area: 1-16 letters, digits, - or _, or none\n"); std::exit(2); }
+		opt.area = n.empty() ? "-" : n;
+		return true;
+	}
+	if (a == "--station-kind") {   // how this station is operated (docs/md/nodes.md "Fixed, portable, mobile"): fixed for the run
+		arg_value(i, argc, argv, v);
+		std::string why;
+		const std::string k = hfsync::kind_parse(v, why);
+		if (!why.empty()) { std::fprintf(stderr, "--station-kind: %s\n", why.c_str()); std::exit(2); }
+		opt.station_kind = k.empty() ? "-" : k;
+		return true;
+	}
+	if (a == "--emergency-power") {   // backup power available in an outage (docs/md/nodes.md "Emergency power"): for the run
+		arg_value(i, argc, argv, v);
+		if (v == "yes" || v == "on") opt.emergency_power = 1;
+		else if (v == "no" || v == "off") opt.emergency_power = 0;
+		else { std::fprintf(stderr, "--emergency-power: yes or no\n"); std::exit(2); }
+		return true;
+	}
+	if (a == "--backbone") {
+		if (i + 1 < argc && (!std::strcmp(argv[i + 1], "on") || !std::strcmp(argv[i + 1], "off"))) opt.backbone = !std::strcmp(argv[++i], "on");
+		else opt.backbone = 1;
+		return true;
+	}
+#endif
 	if (a == "--state-dir") {   // this station's state folder (src/util/state_dir.hpp): read by everything that keeps state
 		std::string d;
 		arg_value(i, argc, argv, d);
@@ -1590,7 +1797,7 @@ bool frontend_arg(int &i, int argc, char **argv)
 		std::string v;
 		arg_value(i, argc, argv, v);
 		if (v != "accept" && v != "refuse") { std::fprintf(stderr, "--unsigned: accept or refuse (docs/md/signing.md)\n"); std::exit(2); }
-		if (!hfsync::signing::built() && v == "refuse")
+		if (!hfsync::signing::capable() && v == "refuse")   // (a signing build with the switch off: kept, and in force once signing is on)
 			std::fprintf(stderr, "--unsigned refuse: ignored: this build signs nothing and checks nothing, so it refuses nothing for want of a signature (docs/md/signing.md)\n");
 		hfsync::signing::set_refuse_unsigned(v == "refuse");
 		return true;
@@ -1641,11 +1848,16 @@ bool frontend_arg(int &i, int argc, char **argv)
 		return true;
 	}
 	if (a == "--sched-rig") { arg_value(i, argc, argv, opt.sched_rig); return true; }
+	if (a == "--dest-tune") {   // picking a station in Chat or Sync: whose radio is tuned to its map entry (dest_iface.hpp)
+		arg_value(i, argc, argv, opt.dest_tune);
+		if (opt.dest_tune != "all" && opt.dest_tune != "own" && opt.dest_tune != "off") { std::fprintf(stderr, "--dest-tune: all, own or off\n"); std::exit(2); }
+		return true;
+	}
 	if (a == "--sound-sign") {
 		std::string v; arg_value(i, argc, argv, v);
 		if (v != "on" && v != "off") { std::fprintf(stderr, "--sound-sign: on or off\n"); std::exit(2); }
 		opt.sound_sign = v == "on";
-		if (opt.sound_sign && !hfsync::signing::built()) {   // (a settings line from a signing build still starts)
+		if (opt.sound_sign && !hfsync::signing::capable()) {   // (a settings line from a signing build still starts; the switch decides at each sounding)
 			std::fprintf(stderr, "--sound-sign on: ignored: %s\n", hfsync::signing::needs_signing("signing soundings").c_str());
 			opt.sound_sign = false;
 		}
@@ -1701,23 +1913,39 @@ void frontend_usage(FILE *f)
 	             "  --chat-dir DIR          where native chat keeps its per-callsign histories (default:\n"
 	             "                          STATE/chat; STATE = --state-dir)\n"
 	             "  --chat-listen [on|off]  accept incoming chat calls (default on; the Chat tab toggles it)\n"
-	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default:\n"
-	             "                          STATE/sync)\n"
-	             "  --state-dir DIR         this station's state folder: chat, sync, schedules, chart, positions, station log, node key\n"
+	             "  --sync-dir DIR          where file sync keeps its per-peer folders (default ~/signum;\n"
+	             "                          with a named --state-dir: STATE/sync; STATE = --state-dir)\n"
+	             "  --state-dir DIR         this station's state folder: chat, schedules, chart, positions, station log, node key\n"
 	             "                          (default $XDG_STATE_HOME/signum, else ~/.local/state/signum; one running Signum per folder)\n"
 	             "  --sync-listen [on|off]  accept incoming sync calls (default on; the Sync tab toggles it)\n"
+	             "  --watch \"TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]\"   say in our node\n"
+	             "                          record where the station listens and when (UTC; repeatable, ; between entries;\n"
+	             "                          KHZ 0 = none or not known): e.g. \"vara-fm 145050 00:00-24:00 daily\" (docs/md/nodes.md)\n"
+	             "  --area NAME|none        this station's area: records stay in their area, other areas are reached\n"
+	             "                          through the backbone (docs/md/routing.md \"Areas and the backbone\"; default: the\n"
+	             "                          Network tab's, none = the flat mesh)\n"
+	             "  --station-kind LIST     how this station is operated, shown on the map: any of fixed, portable, mobile\n"
+	             "                          (comma separated; none = not said): --station-kind fixed,portable\n"
+	             "  --emergency-power yes|no  backup power is available in an outage (shown on the map; nodes.md); default:\n"
+	             "                          the Network tab's\n"
+	             "  --backbone [on|off]     this station is a backbone node of its area (an HF hub; needs an area)\n"
 	             "  --modem-only [on|off]   only a modem: no soundings, scheduler, chat/sync listening, network, gateways or\n"
 	             "                          updates; the GUI shows the modem's tabs only (docs/md/modem-only.md; default off)\n"
 	             "  --rules us|none         the scheduler's U.S. amateur rule checks (default us; docs/md/schedule.md)\n"
 	             "  --sched on|off          off: start with the scheduler off whatever was saved\n"
+	             "  --dest-tune all|own|off picking a station in Chat or Sync tunes the radio to its map entry's frequency\n"
+	             "                          through --sched-rig's rigctld: for every modem on a radio (all, the default; an\n"
+	             "                          external modem is taken to share that radio), only Signum's own modem (own), or\n"
+	             "                          never (off; the modem is still chosen). docs/md/transports.md\n"
 	             "  --sched-rig HOST:PORT   the rigctld the scheduler changes frequency through (default: --rig-freq's,\n"
 	             "                          else the PTT's rig: or --own-rigctld's)\n"
 	             "  --sched-presence MIN    how long the operator's presence confirmation lasts (default 10)\n"
 	             "  --sound-sign on|off     sign our soundings (keys go to peers through sync; default off; a build with\n"
 	             "                          signing only)\n"
 	             "Signatures (docs/md/signing.md; this build: %s):\n"
-	             "  --unsigned accept|refuse  a build with signing: what to do with a record, alias, bundle, bulletin or rf-ip link\n"
-	             "                          that carries no signature: accept it marked unverified (default), or refuse it\n"
+	             "  --unsigned accept|refuse  with signing on (--encryption signing or more): what to do with a record, alias,\n"
+	             "                          bundle, bulletin or rf-ip link that carries no signature: accept it marked unverified\n"
+	             "                          (default), or refuse it\n"
 	             "Gateway services (docs/md/gateways.md; off by default):\n"
 	             "  --gw-spacewx on|off|URL publish NOAA SWPC space weather (solar flux, Kp, A, X-rays, alerts) to @SPACEWX as a\n"
 	             "                          bulletin (fetched at most every 15 minutes; URL: a mirror of SWPC's files)\n"

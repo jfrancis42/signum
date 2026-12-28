@@ -1,12 +1,19 @@
 # Signum
 
-**Two things in one code base: an HF data modem in software for Linux (P1/P2/P3 compatible with the real hardware, plus a faster mode of its own, GQTor), and store-and-forward comms software (chat, sync, mail, forms, routing) that runs over Signum's modems or over other people's: VARA, XARA, ARDOP, Mercury, Data2G, packet and more.**
+**Signum is two things in one code base: an HF data modem in software for Linux (P1, P2 and P3, compatible with the real hardware, plus a faster mode of its own, GQTor), and store-and-forward communications software (chat, file sync, messages, mail, forms and routing across a mesh of stations) that works the same over Signum's modems or anybody else's: VARA, XARA, ARDOP, Mercury, Data2G, Dire Wolf packet, KISS TNCs, SCS PACTOR modems, or TCP.**
 
 ![Signum's front panel during a P3 link](docs/images/gui-panel.png)
 
 | ![The terminal front panel](docs/images/tui.png) | ![The LCD front panel on a 3.5-inch screen beside the radio during a P3 link](docs/images/lcd.jpg) |
 |:---:|:---:|
 | The same panel in a terminal | On a 3.5" LCD beside the radio (Raspberry Pi) |
+
+![Signum mesh: three HF hubs over a USA map, each with VHF/UHF packet leaf nodes](docs/images/mesh-usa.png)
+
+*The network Signum is built for: HF hubs joined by HF, each with VHF/UHF packet leaves (two of them one
+operator's boxes on a LAN). N0AAA-1 sends a file to N0QQQ by call sign; the stations work out that it goes by
+packet to the N0AAA hub, over HF to the N0CCC hub and by packet to N0QQQ, and pick another way when a link is
+down. Fictional calls and sites ([Routing](#routing-like-ospf-for-links-that-come-and-go)).*
 
 **Why Signum:**
 - **No modem box.** A Linux computer (a Raspberry Pi 4 will do) and the radio's USB sound card replace a hardware
@@ -16,84 +23,163 @@
   gateways on the air.
 - **Faster between two Signums.** GQTor, Signum's own OFDM mode, adapts from a weak-signal M-FSK floor up to
   256-QAM and is several times faster than P3 on a good channel ([speed table](#the-speed-table)).
-- **A network on top.** New in 3.0.0: messages, mail, files and forms to any station, hop by hop over HF, VHF
-  packet, an external SCS PACTOR modem or the internet, with receipts, an offline map, soundings, a scheduler and a
-  training mode. Or switch it all off and run Signum as nothing but a modem.
-- **Works with the modem you already have.** The comms software is not tied to Signum's modems: it drives VARA
-  and XARA, ARDOP, Mercury, Data2G and other soundcard modems, Dire Wolf and KISS TNCs, and SCS PACTOR modems
-  ([modems it works with](#modems-it-works-with)). `signum-comms` has no modem of its own at all, and runs on
-  Windows too.
+- **The modem is invisible.** Every feature (chat, sync, messages, mail, forms, routing, encryption) works over
+  every modem Signum supports, so you use whichever modem suits your radio, location and conditions and lose
+  nothing ([below](#the-modem-is-invisible)). Chat is for two stations linked directly to each other; it is not
+  carried across the network's store-and-forward paths (send a message for that). `signum-comms` has no modem of its own at all, and runs on Windows
+  too.
+- **A network that finds its own way.** Messages, mail, files and forms to any station by call sign or label, hop
+  by hop over HF, VHF packet, a LAN or (for bulk files only) the internet, with receipts back. Routing in the
+  spirit of OSPF, rebuilt for links that meet once a night and stations that vanish for a week
+  ([below](#routing-like-ospf-for-links-that-come-and-go)). Or switch it all off and run Signum as nothing but a
+  modem.
 - **Built to be watched.** A browser front panel modelled on the hardware, a terminal and an LCD version of it, a
   waterfall, and an API for everything.
-- **Free software** (GPL-3), with optional encryption for links where it is legal.
+- **Free software** (GPL-3), with optional encryption, built in and off until switched on, for links where it is
+  legal.
 
-Signum turns a Linux computer with a sound card into an HF data modem for
-P1, P2 and P3 links, the protocol family widely used for e-mail over HF
-radio. Host programs such as Pat (Winlink) use it through a virtual serial
-port exactly as they would a hardware modem of the classic class (terminal
-commands and WA8DED/CRC host mode), and programs written for the VARA HF
-modem or for an ARDOP TNC use it through VARA-style and ARDOP-style TCP
-interfaces. You watch and drive it from a browser GUI modelled on a
-hardware front panel, a terminal front panel, telnet or a WebSocket.
+This README describes **3.0.0-pre5, in preparation** (the newest published pre-release is 3.0.0-pre4). The [user
+guide](docs/md/README.md) documents everything below in detail.
 
-On top of the modem, Signum has its own mode for two Signum stations
-(**GQTor**) and, new in 3.0.0, a **store-and-forward network**: messages
-and mail to any station, hop by hop over HF, VHF packet, other modems or the
-internet, with receipts back; forms; a scheduler with soundings and ALE; an
-offline map; and a training mode. The two halves ship separately or together
-([the three packages](#the-three-packages)).
+## Contents
 
-This README describes **3.0.0-pre4**, a pre-release. Documentation for
-everything below is in the [user guide](docs/md/README.md).
+- [The modem is invisible](#the-modem-is-invisible) · [Routing](#routing-like-ospf-for-links-that-come-and-go) · [New in 3.0.0-pre5](#new-in-300-pre5) · [Status](#status-what-is-solid-and-what-is-not)
+- [The modems](#the-modems): [hardware and radios](#hardware-and-radios), [P1/P2/P3](#p1-p2-and-p3), [GQTor](#gqtor-alpha), [the speed table](#the-speed-table), [programs that use the modem](#programs-that-use-the-modem)
+- [The comms software](#the-comms-software): [modems it works with](#modems-it-works-with), [the network features](#the-network-features)
+- [The three packages](#the-three-packages) · [Encryption and signing](#encryption-and-signing) · [Quick start](#quick-start) · [Documentation](#documentation)
+- [Installing](#installing), [interfaces](#interfaces), [other features](#other-features), [accurate time](#accurate-time), [security notes](#security-notes)
+- [Compatibility and trademarks](#compatibility-and-trademarks) and [VARA](#vara), [known issues](#known-issues), [earlier pre-releases](#earlier-pre-releases)
+- [The name](#the-name), [development](#development), [other operating systems](#other-operating-systems), [licence](#licence), [third-party software](#third-party-software)
 
-## The three packages
+## The modem is invisible
 
-Each release has a `.deb` (Debian, Raspberry Pi OS, Ubuntu, Mint; 64-bit x86
-and ARM) and a `.tar.gz` for anything else, in three packages built from one code
-base. All install `/usr/bin/signum`, so only one can be installed at a time (each
-replaces the other two, and the old package name `signum`):
+The goal is that the modem stops mattering. All modes, all encryption and all features work over every modem
+Signum supports, so the operator can swap modems for his preference, or for whatever works best with his
+equipment, location and circumstances, with **no change in what he can do**, provided he has one or more peers to
+connect to. A station with only a 2 m packet radio, one with an HF rig and an ARDOP or VARA-protocol modem, one with
+a hardware PACTOR modem and one on a LAN exchange the same messages, files and forms, and the network routes
+between them.
 
-| Package | What it is |
+In practice nobody picks a transport. Each station keeps an address book of the ways it can reach its neighbours,
+measures every link it uses (speed, reliability, the hours it works), and for each sync, chat or keyboard link
+picks the best way at that moment, falling back to the next one when a call fails. `--use-modem` forces one modem
+when the operator wants that. Picking a station in the Chat or Sync tab looks up its map entry (the modems and
+frequencies it says it listens on, and when), selects that modem for the call and tunes the radio to the entry's
+frequency (`--dest-tune all|own|off`; nothing is keyed, a link already up is never retuned); **Use my own modem and
+frequency** overrides it for that station. Every external modem's panel has a **Disconnect** button, as Signum's own
+does (one press ends the link in order, a second cuts it). Details: [Transports](docs/md/transports.md),
+[Picking a station](docs/md/transports.md#picking-a-station-its-map-entry).
+
+What works over every modem today (Signum's own P1-P3 and GQTor; the external modems: VARA-protocol modems such as
+XARA, Mercury and Data2G, ardopcf, KISS modems and TNCs, Dire Wolf's AGW port, SCS PACTOR modems; and TCP):
+
+| Feature | Over every modem? |
 |---|---|
-| `signum-modem` | the HF modems only: PACTOR-1/2/3 and GQTor, the browser GUI, the terminal and LCD front panels, rig control and the host (SCS/Pat) interface. No chat, no sync, no network (`./configure --profile=modem`) |
-| `signum-all` | everything: the modems, chat, file sync and all the 3.0.0 network features (`--profile=all`; was `signum`) |
-| `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet, an SCS PACTOR modem and external soundcard modems (VARA, XARA, ARDOP, Mercury, Data2G and [others](#modems-it-works-with)), with no sound card and no modem of its own: no P1/P2/P3, no GQTor, no soundings or ALE (`--profile=comms`) |
+| File sync, messages and mail, forms, bundles and their routing, receipts, node records and aliases, bulletins, scheduled syncs, gateways | yes: they ride on the sync, which uses whichever transport it picks |
+| Chat (Call & chat) and the keyboard link (Link Control's Connect) | yes, chosen the same way as a sync (since 3.0.0-pre5); over an external modem, Signum to Signum |
+| Encryption (`--encryption on`) | yes (since 3.0.0-pre5): Signum's link encryption on its own modem, the modem's own encryption on wrol-xara, Signum's payload encryption on every other external modem, Noise on the internet; never clear text |
+| Identity check (`--encryption verify`) and signing (`--encryption signing`) | yes |
+| A link check | a sounding on Signum's own modem; a connect / PROBE / ACK probe over the others (since 3.0.0-pre5), into the same channel chart |
 
-**Windows:** `signum-comms-VERSION-windows-x64.zip` is the `signum-comms` package for Windows 10 (1903) and later: **comms only, with no modems.** PACTOR-1/2/3 need audio and turnaround timing that ordinary Windows does not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever to exist; GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future. Built and smoke-tested in the release workflow on a Windows machine (it starts the program and syncs files between two copies); not yet tried by a person on a Windows desktop. Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`; file names Windows cannot hold are translated on the disk only ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)).
+Not yet, or not by nature: one-time-pad encryption runs on Signum's own modem only; soundings as a broadcast
+frame, ALE and the chart's HF measurements (offset, fading) are Signum's own waveform; Pat and other host programs
+are pointed at the external modem itself, not through Signum; the telnet terminal's `C` uses Signum's own modem;
+each modem's own settings (P-levels, GQTor rungs, a VARA modem's bandwidth) stay that modem's. The full table:
+[What works over every modem](docs/md/transports.md#what-works-over-every-modem-and-what-does-not-yet).
 
-Details, checksums and verifying a download: [Installing](docs/md/install.md).
+## Routing: like OSPF, for links that come and go
 
-## New in 3.0.0-pre4
+N0AAA-1 should be able to send a file to N0QQQ without knowing how the plumbing in the middle connects. In
+the diagram above that means 2 m packet to a hub in Colorado, 80 m to a hub in the Southeast and packet again; on
+a night 80 m is closed, it means 40 m to the Upper Midwest first. Nobody configures that path. It is worked out
+again at every hop, from what each station has measured, as links and paths come and go over days.
 
-Since 3.0.0-pre3 (loopback figures, no radio):
-- **The comms software works with other people's modems.** Tested over an audio loopback: XARA (HF and FM), Mercury,
-  Data2G (HF and FM), Aether HF and FM, Ion HF, VardeFM, ardopcf (ARDOP), modem73 and Dire Wolf. Full table:
-  [modems it works with](#modems-it-works-with).
-- **`--vara-modem` identifies the modem** behind the port by its `VERSION` reply and applies what is known about
-  it (HF or FM, bandwidth commands); FreeDATA, whose socket interface changes the bytes, is recognised and refused.
-- **`--ardop-modem`:** Signum drives an ARDOP modem (ardopcf). Until now it could only *be* one, for Pat.
-- **`--kiss-modem`:** any KISS modem or TNC, over TCP or a serial port (modem73, Dire Wolf, Kantronics TNCs), with
-  Signum's own reliable link on top. Kantronics hardware itself is untested.
-- **The README** is reorganised: the three packages first, then the modems, then the comms software.
-- **wrol-xara's encryption, driven by Signum** (in every package, comms included): `--vara-modem ...,crypto=aes|pqc`
-  turns on the modem's own encryption, `require_crypto` refuses any link the modem has not encrypted, and the GUI and
-  API show its state, SAS and keys and can verify or accept a changed key. **Illegal on the amateur bands**; it needs
-  `--modem-encryption-ack NOT-AMATEUR`. See [the modems table](#modems-it-works-with).
-- **The front panel shows other modems too** (`signum-all` and `signum-comms`): for every external modem the panel
-  lights what that modem reports (levels, TX, busy, errors, S/N and speed where it says them) and always the
-  seven-segment throughput windows; it follows the modem carrying the link.
+The idea is OSPF's, adapted to very slow links that connect only now and then:
+
+- **Every station publishes one small record** (a map entry, the counterpart of OSPF's link-state advertisement):
+  its key, position, labels and services, and each link it has really had, with the UTC hours it works in, its
+  measured speed, its reliability and the day of its last contact. Records flood from station to station on the
+  syncs that happen anyway, summary first; they are valid 7 days and renewed daily by a 175-byte envelope.
+- **Each station computes its own routes** from that map, as OSPF does, but instead of the shortest path over fixed
+  costs it looks for the **earliest expected delivery** over contacts that are periodic and slow: a link that
+  meets at 03 UTC is worth nothing to a bundle that reaches it at 04. A link's weight fades with silence (halving
+  every 3 days) and the link is gone after 21 days; there are no hello packets.
+- **Store and forward, hop by hop.** Each station holds a bundle until the next has taken custody of it, and the
+  sender keeps its copy until the destination's **receipt** comes back. A hop that does not take it in time is
+  avoided for that bundle; a station that vanishes for a week costs time, not data. Each bundle carries its path
+  and a hop limit, so maps that disagree between stations for days never make a loop.
+- **Areas and the backbone** (OSPF's area 0): a station may name its area, and an HF hub may be a backbone node. A
+  leaf then holds only its own area's records plus the **active list** (about 20 bytes a station: call, area, last
+  seen, labels), sends traffic for another area to its area's nearest backbone node, and the backbone carries it to
+  the destination's area. One backbone node per area works; two give an alternate. Without areas nothing changes.
+- **What counts as the mesh:** every radio link and every **LAN link** (two Signums on one operator's network or
+  VPN). The **public internet is only an accelerator**: it may speed up a bulk file along a path the mesh could
+  carry, and never holds the mesh together.
+
+In depth, with the OSPF comparison point by point and a worked example over several days (a band closing, a
+reroute, a hub going away and coming back): [Routing](docs/md/routing.md). The records: [Node
+records](docs/md/nodes.md). Two Signums on a LAN: [Signum instances over a LAN, WAN or
+VPN](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn).
+
+## New in 3.0.0-pre5
+
+Since 3.0.0-pre4 (tested on the loopback and the build VM, no radio). Each in full in the [release
+history](docs/md/releases.md):
+- **Chat and the keyboard link over every modem**, chosen like a sync; `--use-modem` forces one modem for every
+  outgoing link ([Transports](docs/md/transports.md#forcing-a-modem---use-modem)). Chat is for directly linked
+  stations; it is not carried over store-and-forward paths (that may be considered later).
+- **Picking a station selects its modem and tunes the radio:** in the Chat or Sync tab, from the station's map
+  entry for the current time; `--dest-tune all|own|off`, or set your own modem and frequency
+  ([Picking a station](docs/md/transports.md#picking-a-station-its-map-entry)).
+- **A Disconnect button on every external modem's panel** (bottom right, as on Signum's own).
+- **Encryption over every modem:** the one switch protects links over the external modems too (the modem's own
+  encryption on wrol-xara, Signum's payload encryption on the others), never clear text
+  ([Encryption](docs/md/encryption.md#over-every-modem-native-or-payload)).
+- **Encryption and signing built into every release package, off until switched on**, with OpenSSL 3.5 linked in
+  so post-quantum works on every distribution; one switch, `--encryption off|signing|verify|on|otp`
+  ([Signing](docs/md/signing.md#the-switch)).
+- **Keys before the bad day:** pre-approved keys, signed rosters and a readiness check
+  ([recipe](docs/md/encryption-keys.md#before-the-bad-day)).
+- **Signum instances over a LAN, WAN or VPN**, LAN links counted as part of the mesh (port 7390, `--lan-sync`)
+  ([Transports](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn)).
+- **Areas and the backbone** (OSPF's area 0) and the active list ([Routing](docs/md/routing.md#areas-and-the-backbone)).
+- **One bundle for many destinations:** a message to @group crosses the backbone once and splits only where its
+  destinations' paths part, near the stations they normally sync with; files never flood every backbone node. A small
+  bundle for a portable or mobile station is staged at the backbone nodes of its area so it can collect it wherever it
+  turns up; a large one follows the node it was last seen at. Every backbone node's map entry reaches every station
+  ([Bundles](docs/md/bundles.md#one-bundle-for-many-destinations)).
+- **The watch plan** in node records: which modems and frequencies a station listens on, and when
+  ([Node records](docs/md/nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)).
+- **Emergency power** in the map entries (`--emergency-power yes`, the Network tab's Power checkbox): the station has
+  backup power in an outage, shown as ⚡ on the map so others know whom to try first when the grid is down
+  ([nodes.md](docs/md/nodes.md#emergency-power)).
+- **Fixed, portable, mobile** in the map entries (`--station-kind`, the Network tab's Operation checkboxes), shown
+  as F / P / M tags ([Node records](docs/md/nodes.md#fixed-portable-mobile)).
+- **Probes over external modems and TCP:** connect / PROBE / ACK, recorded in the channel chart
+  ([Soundings](docs/md/sounding.md#probes-over-external-modems-and-ip)).
+- **One `signum-loopback`, the modem a parameter:** `signum-loopback [MODEM] [start|stop|status|reset]` with Signum's
+  own modem or any of 16 external ones, `--list`, `--help`, and `--crypto aes|pqc|verify|signing` with every modem.
+  ([Getting started](docs/md/getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)).
+- **The sync folders are in `~/signum`** (Windows `%USERPROFILE%\signum`), moved there once from
+  `~/.local/state/signum/sync`; keys, chat, schedules and logs stay in the state folder
+  ([Where the sync folders are](docs/md/sync.md#where-the-sync-folders-are)).
+- **Format versions and the network flavor:** every format in one registry (35); stations of different flavors
+  refuse each other and say which to update ([Compatibility](docs/md/compatibility.md)).
+- Fixed: a chat refused at its start now says why at both ends; switching encryption on at a station with no key
+  pair makes one instead of refusing every link; the Registered lamp shows only for VARA and XARA. Changed: an
+  encryption build of your own with the switch off no longer signs.
 
 ## Status: what is solid and what is not
 
 | Part | Status |
 |---|---|
 | **P1, P2, P3 modem** (serial port, VARA-style and ARDOP interfaces, Pat) | Stable. Tested on the air against real hardware modems and Winlink gateways, and against a software emulation of the reference firmware. |
-| **Chat and file sync** between two Signums | Has run for many hours between two stations on a loopback pair, syncing every five minutes; also over TCP, and over XARA. |
+| **Chat and file sync** between two Signums | Has run for many hours between two stations on a loopback pair, syncing every five minutes; also over TCP; on the loopback, syncs over every external modem below. |
 | **GQTor** (Signum-to-Signum only) | **Alpha, off by default.** Tested on the bench and in simulation, not over a real HF path. Its waveform may change between versions. See [GQTor](#gqtor-alpha). |
-| **The 3.0.0 network features** (messages, mail, post offices, routing, forms, gateways, scheduler, soundings, positions and map, training) | **New, believed to work.** Every feature has its own tests, but most have only run between stations on one computer or a local network, not across a real network on the air. Not every feature has been tested in every scenario. |
+| **The 3.0.0 network features** (messages, mail, post offices, routing, areas, LAN links, forms, gateways, scheduler, soundings and probes, positions and map, training) | **New, believed to work.** Every feature has its own tests, but most have only run between stations on one computer or a local network, not across a real network on the air. Not every feature has been tested in every scenario. |
 | **Internet mail** (the mail gateway) | **Incomplete, untested with real mail servers, still in development.** Mail between Signum stations does not depend on it. |
 | **ALE** | Alpha. Not yet tried on the air. |
-| **External soundcard modems and TNCs** (XARA, Mercury, Data2G, Aether, Ion HF, VardeFM, ARDOP, modem73, Dire Wolf, KISS TNCs) as transports | **Tested over a loopback, not yet over a radio** ([the list](#modems-it-works-with)). VARA itself is untested (Windows only); believed to work, since the others answer its host protocol the same way. |
+| **External soundcard modems and TNCs** (XARA, Mercury, Data2G, Aether, Ion HF, VardeFM, ARDOP, modem73, Dire Wolf, KISS TNCs) as transports | **Tested over a loopback, not yet over a radio** ([the list](#modems-it-works-with)): sync with each; chat, the keyboard link and Signum's payload encryption with Dire Wolf, ardopcf and XARA. VARA itself is untested (Windows only); believed to work, since the others answer its host protocol the same way. |
 | **Dire Wolf packet** | Tested through a loopback only, not with real radios yet. |
 | **An external SCS modem** (PTC-II, PTC-IIex, PTC-IIusb, PTC-IIIusb, P4dragon on a serial port, as a transport for sync, messages and mail; Linux and Windows) | **New, untested with real SCS hardware.** Tested over ptys against Signum's own emulation of the modem (passes) and against the emulated reference firmware (it answers a call and syncs; when it calls a Signum modem the data arrives changed, an open problem between the two modems). The Windows serial code compiles but has not been run. See [Transports](docs/md/transports.md#an-external-scs-modem-pactor). |
 | **Winlink** | Signum is the *modem* for Winlink (Pat or Winlink Express runs the session over it). Becoming a full Winlink client is a future goal; it needs the Winlink Development Team's approval, and the team has paused certifying new clients. See [What's new in 3.0](docs/md/whats-new-3.md#future-a-full-winlink-client). |
@@ -101,81 +187,6 @@ Since 3.0.0-pre3 (loopback figures, no radio):
 What has and has not been tried is spelled out in [What's new in
 3.0](docs/md/whats-new-3.md#how-far-it-has-been-tested). Please report what
 you find.
-
-## Contents
-
-- [The three packages](#the-three-packages) · [New in 3.0.0-pre4](#new-in-300-pre4) · [Status](#status-what-is-solid-and-what-is-not) · [Quick start](#quick-start)
-- [The modems](#the-modems): [hardware and radios](#hardware-and-radios), [P1/P2/P3](#p1-p2-and-p3), [GQTor](#gqtor-alpha), [the speed table](#the-speed-table), [programs that use the modem](#programs-that-use-the-modem)
-- [The comms software](#the-comms-software): [modems it works with](#modems-it-works-with), [the network features](#the-network-features)
-- [Installing](#installing): [building](#building-from-source), [build tiers](#what-goes-out-over-the-air-the-build-tiers)
-- [Interfaces](#interfaces), [other features](#other-features), [accurate time](#accurate-time), [security notes](#security-notes)
-- [Compatibility and trademarks](#compatibility-and-trademarks) and [VARA](#vara), [known issues](#known-issues), [earlier pre-releases](#earlier-pre-releases)
-- [Documentation](#documentation), [examples](#examples)
-- [The name](#the-name), [development](#development), [other operating systems](#other-operating-systems), [licence](#licence), [third-party software](#third-party-software)
-
-## Quick start
-
-Ready-built packages for 64-bit x86 and ARM are on the [releases
-page](https://github.com/jfrancis42/signum/releases) ([details](docs/md/install.md#release-packages)).
-To build it yourself on Debian, Ubuntu, Linux Mint or Raspberry Pi OS ([other
-distributions](docs/md/install.md#packages-by-distribution)):
-
-```
-sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libzstd-dev libssl-dev libcap2-bin alsa-utils python3
-./configure && make                  # nothing signed or encrypted on the air; see "Build tiers" below
-sudo make install                    # optional: it runs from the source tree too
-```
-
-Try it with no radio: two stations on this computer.
-
-```
-signum-loopback                  # station A: http://127.0.0.1:8771/  station B: http://127.0.0.1:8772/
-```
-
-Open station A's GUI, connect to `TESTB`, type. `signum-loopback stop` ends
-it. (More: [Getting started](docs/md/getting-started.md), [Testing without
-radios](docs/md/simulators.md).)
-
-With a radio:
-
-```
-signum-start --call N0CALL --alsa plughw:CARD=CODEC --ptt rts:/dev/ttyUSB0
-```
-
-then open **http://127.0.0.1:8770/** in a browser. The terminal shows the TUI;
-quitting it stops Signum.
-
-An **Icom IC-7300** needs nothing but its USB cable. Signum sets the radio up
-itself (after a backup of its settings and your typed confirmation; never its
-power or frequency) and fills in the sound card and PTT:
-
-```
-signum --configure-my-ic7300-and-overwrite-its-settings
-signum-start --call N0CALL
-```
-
-(or **Configure » Radio & audio » Set up my IC-7300…** in the GUI;
-[details](docs/md/radio-ic7300.md#zero-effort-set-up)). A **Yaesu FT-891 with
-a Digirig** is set up the same way, after a backup of every setting it has
-(`signum --configure-my-ft891-and-overwrite-its-settings --ft891-power 25`;
-[details](docs/md/radio-ft891.md)).
-
-**Connect Pat.** In Pat's `config.json`
-
-```json
-"pactor": {"path": "/tmp/ttysignum0", "baudrate": 57600, "rig": "", "custom_init_script": ""}
-```
-
-and `pat connect pactor:///CALL` (`pactor` is Pat's own name for this class of
-modem). Or through the VARA-style interface, which also lets Pat answer calls
-(`pat --listen varahf http`):
-
-```json
-"varahf": {"addr": "127.0.0.1:8300", "rig": "", "ptt_ctrl": false}
-```
-
-and `pat connect varahf:///CALL`. Keep `ptt_ctrl` false: Signum keys the
-radio itself.
 
 ## The modems
 
@@ -417,6 +428,9 @@ are the best case: an HF path is slower, often much slower. None has been tried 
 | wrol-xara FM narrow, encryption off | same | `--vara-modem` | 101 s | 48 s |
 | wrol-xara FM narrow, AES | same | `--vara-modem ...,crypto=aes` | 106 s (handshake 11-12 s a link) | 54 s |
 
+- **Chat and the keyboard link go over them too** (the Chat tab's Call & chat, Link Control's Connect), chosen the same way as a sync; `--use-modem` (the
+  Configure tab's Modem for chat and sync) forces one modem for every outgoing link
+  ([Forcing a modem](docs/md/transports.md#forcing-a-modem---use-modem)). The times above are syncs.
 - **One option for every VARA-protocol modem.** `--vara-modem` asks the modem who it is (`VERSION`) and applies what
   is known about it (HF or FM, whether it takes bandwidth commands); `modem=hf|fm` overrides. Data2G's FM program
   answers exactly like its HF one, so it needs `modem=fm`.
@@ -470,15 +484,26 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
   stations until they collect it ("held" and "delivered" receipts, a backup
   office, a fallback to a direct route) ([post offices](docs/md/postoffice.md)).
 - **The network map and routing:** each station publishes a [node
-  record](docs/md/nodes.md) (key, position, labels, links); the
-  [router](docs/md/routing.md) picks the next hop over every link it knows.
+  record](docs/md/nodes.md) (key, position, labels, links, the modems and
+  frequencies it watches at what times, and whether it is fixed, portable or
+  mobile); the [router](docs/md/routing.md) picks
+  the next hop over every link it knows, by earliest expected delivery
+  ([above](#routing-like-ospf-for-links-that-come-and-go)). Large meshes split
+  into **areas** joined by a backbone of HF hubs.
+- **Mixed releases:** every format on the air and in sync is versioned in one
+  registry, and stations compare a network flavor (`alpha-1`). During the
+  alpha, stations of different flavors refuse each other and say which one
+  to update ([compatibility](docs/md/compatibility.md)).
 - **Forms:** sent once; only the short answers travel back to HQ and show on
   the map. Winlink's Standard Forms can be downloaded and adapted ([forms](docs/md/forms.md)).
 - **Transports** ([transports](docs/md/transports.md)): Signum's own HF
   modes, TCP (encrypted on the internet; an amateur IP mesh), AX.25 packet
   through Dire Wolf, an SCS PACTOR modem, and the external soundcard modems
   [above](#modems-it-works-with). Signum picks the transport; relays get stations behind NAT onto
-  the internet.
+  the internet. **Signum instances on one LAN, WAN or VPN** link to each other
+  over TCP (port 7390) and those links count as part of the mesh, so one
+  operator's packet box and HF box on a LAN carry traffic between the two
+  ([LAN, WAN, VPN](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn)).
 - **Gateways:** a station with internet can serve the rest: mail in and out,
   and live space-weather bulletins ([gateways](docs/md/gateways.md)).
 - **Scheduler, soundings and ALE:** a UTC timetable of frequencies with an
@@ -496,16 +521,205 @@ each part has been tested: [What's new in 3.0](docs/md/whats-new-3.md).
   simulated HF, VHF and VARA FM links, never touching a radio; `signum-training`
   starts a whole class on one computer ([training](docs/md/training.md)).
 - **Chat** and **file sync** between two Signums (the base of all of the
-  above, also in `signum-modem` and `signum-all`): resuming where it left off,
-  compressed, so only what changed goes over the air ([chat](docs/md/chat.md),
+  above): resuming where it left off, compressed, so only what changed goes over
+  the air; over every transport. The sync folders are in `~/signum`, one per
+  station. Chat is between two stations linked directly ([chat](docs/md/chat.md),
   [file sync](docs/md/sync.md)).
 - **Modem only:** one switch (`--modem-only`, or the Configure tab) turns all
   of the above off in the full package ([modem only](docs/md/modem-only.md)).
 - **Several Signums on one account:** each with its own state folder
   (`--state-dir`; [running](docs/md/running.md#two-signums-on-one-machine)).
 
-## Installing
+## The three packages
 
+Each release has a `.deb` (Debian, Raspberry Pi OS, Ubuntu, Mint; 64-bit x86
+and ARM) and a `.tar.gz` for anything else, in three packages built from one code
+base. All install `/usr/bin/signum`, so only one can be installed at a time (each
+replaces the other two, and the old package name `signum`):
+
+| Package | What it is |
+|---|---|
+| `signum-modem` | the HF modems only: PACTOR-1/2/3 and GQTor, the browser GUI, the terminal and LCD front panels, rig control and the host (SCS/Pat) interface. No chat, no sync, no network (`./configure --profile=modem`) |
+| `signum-all` | everything: the modems, chat, file sync and all the 3.0.0 network features (`--profile=all`; was `signum`) |
+| `signum-comms` | everything except the HF modems: chat, sync, messages, mail, forms, routing and the scheduler over the internet, packet, an SCS PACTOR modem and external soundcard modems (VARA, XARA, ARDOP, Mercury, Data2G and [others](#modems-it-works-with)), with no sound card and no modem of its own: no P1/P2/P3, no GQTor, no soundings or ALE (`--profile=comms`) |
+
+**Windows:** `signum-comms-VERSION-windows-x64.zip` is the `signum-comms` package for Windows 10 (1903) and later: **comms only, with no modems.** PACTOR-1/2/3 need audio and turnaround timing that ordinary Windows does not guarantee, so a Windows P1/P2/P3 modem that stays reliably compatible with real SCS modems is very unlikely ever to exist; GQTor sets its own, more forgiving timing, so a Windows GQTor modem is plausible in the future. Built and smoke-tested in the release workflow on a Windows machine (it starts the program and syncs files between two copies); not yet tried by a person on a Windows desktop. Settings in `%APPDATA%\signum`, state in `%LOCALAPPDATA%\signum`, the sync folders in `%USERPROFILE%\signum`; file names Windows cannot hold are translated on the disk only ([Installing: Windows](docs/md/install.md#windows-signum-comms-only)).
+
+All three, and the Windows zip, have signing and encryption built in since 3.0.0-pre5, off until switched on
+([Encryption and signing](#encryption-and-signing)). Details, checksums and verifying a download:
+[Installing](docs/md/install.md).
+
+## Encryption and signing
+
+**Off by default, one switch, the same over every modem.** Every release package (and the Windows zip) since
+3.0.0-pre5 has signing and encryption built in and does nothing with them until you switch them on: with the switch
+off nothing on the air is signed or encrypted and nothing arriving is checked for a signature, exactly as before.
+**Encryption is illegal on the amateur bands**; it is there for non-amateur use (the first `--encryption on` asks
+for the `NOT-AMATEUR` acknowledgement). Internet links are encrypted in every build, whatever the switch says.
+
+| `--encryption` | What it does |
+|---|---|
+| `off` (default) | nothing signed, encrypted or checked over the air |
+| `signing` | node records, aliases, bundles, mail, receipts, forms, bulletins and soundings signed and checked; links unchanged |
+| `verify` | signing, and each link checks the other Signum's key at the start; data in clear (`--sign on` tags every record) |
+| `on` | signing, and every link encrypted: Signum's own (Noise, AES-256-GCM, fresh keys every link, optional post-quantum ML-KEM-768 hybrid), the modem's own on wrol-xara, Signum's payload encryption on every other external modem. A link that cannot be protected is ended and both stations say why: never a fallback to clear text |
+| `otp` | one-time-pad encryption, on Signum's own modem only |
+
+Also the settings file's `encryption`, the console's `CRYPTO OFF|SIGNING|VERIFY|ON|OTP` and the Configure tab's
+Encryption card ("Available, but OFF"). `signum-comms` takes `off|signing|verify|on` (its links are the external
+modems and TCP). Signum's encryption is between two Signums and not compatible with any other program's.
+
+**Keys before the bad day** ([recipe](docs/md/encryption-keys.md#before-the-bad-day)): exchange and verify keys
+while it is calm, so that switching encryption on during an emergency works the first time. Pre-approve a key
+whose fingerprint you compared at import; **rosters** put many stations' keys in one versioned, printable file,
+optionally signed by an HQ signer key so that trusting one key approves them all; the **readiness check**
+(`signum --crypto-check`, `CRYPTO CHECK`, the Configure tab's Readiness card) says green, amber or red for the
+build, the keys, their permissions and backup, the rosters and every known station: what a link would do if
+encryption were switched on now.
+
+**The build tiers**, for a build of your own ([Signing](docs/md/signing.md)): the tier decides what the program
+**can** do over the air; the switch decides what it **does**.
+
+| `./configure` | Can, over the air |
+|---|---|
+| nothing, or `--no-encryption` (the configure default) | nothing: node records, mail, messages, forms and soundings always go out unsigned and marked so |
+| `--enable-signing` | signing, once switched on (`--encryption signing`); nothing encrypted |
+| `--enable-encryption` (**what the release packages use, since 3.0.0-pre5**) | signing, encryption and the keys, rosters and readiness check. Post-quantum included; needs OpenSSL 3.5 or later (`--no-pqc` for classical only, OpenSSL 3.0); `--with-openssl=DIR` links an OpenSSL of your own in statically, as the release packages do |
+
+The release packages carry OpenSSL 3.5's libcrypto linked in, so post-quantum works on every distribution;
+`signum --version` names the OpenSSL, and a release is rebuilt when OpenSSL publishes a security fix. An external
+modem's **own** encryption (wrol-xara, `--vara-modem ...,crypto=aes|pqc`) is a separate setting, in every package,
+with its own acknowledgement (`--modem-encryption-ack NOT-AMATEUR`). Full detail: [Encryption](docs/md/encryption.md),
+[Encryption keys](docs/md/encryption-keys.md), [One-time pads](docs/md/otp.md).
+
+## Quick start
+
+Ready-built packages for 64-bit x86 and ARM are on the [releases
+page](https://github.com/jfrancis42/signum/releases) ([details](docs/md/install.md#release-packages)).
+To build it yourself on Debian, Ubuntu, Linux Mint or Raspberry Pi OS ([other
+distributions](docs/md/install.md#packages-by-distribution)):
+
+```
+sudo apt install g++ make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libzstd-dev libssl-dev libcap2-bin alsa-utils python3
+./configure && make                  # no signing or encryption built in: see "Encryption and signing" above
+sudo make install                    # optional: it runs from the source tree too
+```
+
+Try it with no radio: two stations on this computer.
+
+```
+signum-loopback                  # station A: http://127.0.0.1:8771/  station B: http://127.0.0.1:8772/
+```
+
+Open station A's GUI, connect to `TESTB`, type. `signum-loopback stop` ends
+it; `signum-loopback --help` lists every option and modem. The files the two stations sync are in
+`~/signum-loopback/default/A` and `/B`. (More: [Getting started](docs/md/getting-started.md), [Testing without
+radios](docs/md/simulators.md).)
+
+The same with somebody else's modem between the stations: `signum-loopback MODEM` (two copies of the modem joined by
+the ALSA loopback, a Signum on each; the comms packages; the modem must be installed, and the command says where to
+get it if not). `signum-loopback --list` shows which are found; `--crypto aes|pqc|verify|signing` works with every
+one. Each was run on 2026-12-27 with one small sync A to B (about 3 kB,
+trees identical):
+
+- `1200-direwolf`: Dire Wolf 1.7 as a KISS TNC, 1200 baud AFSK; passed, 60 s.
+- `9600-direwolf`: Dire Wolf 1.7 as a KISS TNC, 9600 baud G3RUH; passed, 27 s.
+- `agw-direwolf`: Dire Wolf 1.7, AX.25 connected mode through its AGW port (1200); passed, 46 s.
+- `xara-licensed`: XARA 0.1.2 HF 2300 Hz, `--registered`; passed, 77 s.
+- `xara-unlicensed` (also `unlicensed`): XARA 0.1.2 HF 2300 Hz, not registered (175 bps); passed, 182 s (1 kB).
+- `xara-fm`: XARA 0.1.2 FM narrow, `--registered`; passed, 47 s.
+- `wrol-xara`: wrol-xara 0.1.2 HF; `--crypto aes|pqc` for the modem's own encryption; passed, 77 s; with `--crypto aes` 91 s (pqc not run).
+- `mercury`: Mercury (Rhizomatica) 1.9.29 + 99 commits, `138b2e06`, HF 2300; passed, 50 s.
+- `data2g-hf`: Data2G 1.0.0 HF (joined by its own audio pipes); passed, 23 s.
+- `data2g-fm`: Data2G 1.0.0 FM (joined by its own audio pipes); passed, 18 s.
+- `aether-hf`: Aether HF 0.3.0-beta.30; passed, 126 s.
+- `aether-fm`: Aether FM 0.3.0-beta.30; passed, 88 s.
+- `ionhf`: Ion HF 0.1.0-beta.1; passed, 55 s.
+- `vardefm`: VardeFM 0.3.3, narrow; passed, 16 s.
+- `ardop`: ardopcf 1.0.4.1.3, 2000 Hz; passed, 102 s.
+- `modem73`: modem73 (build of 2026-12-27), OFDM QPSK 1/2, KISS over TCP; passed, 96 s.
+
+(`unlicensed` is the same as `xara-unlicensed`. `--crypto aes` and `pqc` are illegal on the amateur bands.
+Details: [Getting started](docs/md/getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).)
+
+With a radio:
+
+```
+signum-start --call N0CALL --alsa plughw:CARD=CODEC --ptt rts:/dev/ttyUSB0
+```
+
+then open **http://127.0.0.1:8770/** in a browser. The terminal shows the TUI;
+quitting it stops Signum.
+
+An **Icom IC-7300** needs nothing but its USB cable. Signum sets the radio up
+itself (after a backup of its settings and your typed confirmation; never its
+power or frequency) and fills in the sound card and PTT:
+
+```
+signum --configure-my-ic7300-and-overwrite-its-settings
+signum-start --call N0CALL
+```
+
+(or **Configure » Radio & audio » Set up my IC-7300…** in the GUI;
+[details](docs/md/radio-ic7300.md#zero-effort-set-up)). A **Yaesu FT-891 with
+a Digirig** is set up the same way, after a backup of every setting it has
+(`signum --configure-my-ft891-and-overwrite-its-settings --ft891-power 25`;
+[details](docs/md/radio-ft891.md)).
+
+**Connect Pat.** In Pat's `config.json`
+
+```json
+"pactor": {"path": "/tmp/ttysignum0", "baudrate": 57600, "rig": "", "custom_init_script": ""}
+```
+
+and `pat connect pactor:///CALL` (`pactor` is Pat's own name for this class of
+modem). Or through the VARA-style interface, which also lets Pat answer calls
+(`pat --listen varahf http`):
+
+```json
+"varahf": {"addr": "127.0.0.1:8300", "rig": "", "ptt_ctrl": false}
+```
+
+and `pat connect varahf:///CALL`. Keep `ptt_ctrl` false: Signum keys the
+radio itself.
+
+## Documentation
+
+The [user guide](docs/md/README.md) has a page for everything; the main ones:
+
+- [What's new in 3.0](docs/md/whats-new-3.md) and the [release history](docs/md/releases.md)
+- [Installing](docs/md/install.md) and [Getting started](docs/md/getting-started.md)
+- [The GUI and the TUI](docs/md/gui.md), [the LCD front panel](docs/md/lcd.md) and [its wiring](docs/md/display.md)
+- [Connecting programs](docs/md/connections.md): Pat, gateways and listeners, telnet, the VARA-style and ARDOP interfaces, WebSocket, logins
+- [Radio set-up](docs/md/radio-setup.md): the [Icom IC-7300](docs/md/radio-ic7300.md), the [Yaesu FT-891](docs/md/radio-ft891.md), the [Yaesu FT-817](docs/md/radio-ft817.md), [any other radio](docs/md/radio-other.md)
+- [Modes and speed levels](docs/md/modes.md), [GQTor](docs/md/gqtor.md), [waveforms and protocols](docs/md/waveforms.md) (engineering reference: signal, framing, FEC, rates and S/N per level), [console commands and host mode](docs/md/commands.md)
+- The network: [routing](docs/md/routing.md) (the OSPF-like idea, areas, a worked example), [bundles and messages](docs/md/bundles.md), [forms](docs/md/forms.md), [node records](docs/md/nodes.md), [compatibility between releases](docs/md/compatibility.md), [post offices](docs/md/postoffice.md), [gateways](docs/md/gateways.md), [transports](docs/md/transports.md), [file sync](docs/md/sync.md), [chat](docs/md/chat.md), [scheduler](docs/md/schedule.md), [ALE](docs/md/ale.md), [soundings](docs/md/sounding.md), [positions](docs/md/position.md), [training](docs/md/training.md), [modem only](docs/md/modem-only.md)
+- [Signing and the switch](docs/md/signing.md), [Encryption](docs/md/encryption.md) (non-amateur use only), [encryption keys](docs/md/encryption-keys.md) (rosters, the readiness check), [one-time pads](docs/md/otp.md), [software updates](docs/md/updates.md) (turned off)
+- [Hardware and performance](docs/md/performance.md), [Running Signum](docs/md/running.md) (systemd service), [command-line options and the settings file](docs/md/options.md), [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
+- [Known issues](docs/md/known-issues.md), [troubleshooting and FAQ](docs/md/troubleshooting.md)
+
+The same as PDF: the [user guide](docs/signum-user-guide.pdf), the
+[WebSocket API](docs/signum-websocket-api.pdf) and the [man
+page](docs/signum.1.pdf) (`man signum` after installing); `make docs`
+rebuilds them (needs pandoc, LuaLaTeX and groff:
+[docs/pdf/README.md](docs/pdf/README.md)). Developers: the WebSocket
+protocol is in [src/web/README.md](src/web/README.md), the environment knobs
+in [development](docs/md/development.md).
+
+### Examples
+
+[`examples/`](examples/) has small programs that use Signum's APIs, each with
+a README and a page in the guide:
+
+- [`weather-station`](examples/weather-station/): a field station that reports to HQ on an hourly scheduled sync ([guide](docs/md/example-weather-station.md))
+- [`status-roundup`](examples/status-roundup/): HQ sends a status form and counts the answers ([guide](docs/md/example-status-roundup.md))
+- [`auto-responder`](examples/auto-responder/): answers messages by keyword (HELP, WX, PROP, PING) ([guide](docs/md/example-auto-responder.md))
+- [`position-reports`](examples/position-reports/): publishes a GPS position at a chosen precision ([guide](docs/md/example-position-reports.md))
+- [`bulletins`](examples/bulletins/): a daily bulletin to a group label ([guide](docs/md/example-bulletins.md))
+- [`exercise`](examples/exercise/): plays a drill's messages, forms and reports into the stations ([guide](docs/md/example-exercise.md))
+- [`schedules`](examples/schedules/): ready-made schedules, such as a daily NVIS net ([guide](docs/md/example-schedules.md))
+
+## Installing
 
 The three packages (`signum-modem`, `signum-all`, `signum-comms`) and the Windows zip: [The three packages](#the-three-packages).
 
@@ -530,25 +744,6 @@ Arch, and the optional extras (Hamlib's `rigctld`, Pat):
 cross-compile from a big x86-64 system or build on a bigger Pi. You could
 grow old waiting for it on a Pi with 2 GB of RAM. Running needs very little
 memory.
-
-### What goes out over the air: the build tiers
-
-Signum is built in one of three tiers ([Signing](docs/md/signing.md)). The
-tier decides whether anything sent **over the air** is signed or encrypted:
-
-| `./configure` | Over the air |
-|---|---|
-| nothing, or `--no-encryption` (**the default, and what the release packages use**) | nothing signed, nothing encrypted; node records, mail, messages, forms and soundings are sent unsigned and marked so |
-| `--enable-signing` | records, aliases, mail, receipts, forms, post-office grants, bulletins and soundings signed and checked; nothing encrypted |
-| `--enable-encryption` | signing, plus encryption between two Signums, **for non-amateur use only** (illegal on the amateur bands). Post-quantum included; needs OpenSSL 3.5 or later (`--no-pqc` for classical only, OpenSSL 3.0) |
-
-**Internet links are encrypted in every build.** The packages are unsigned
-because it has not been settled whether a signature on amateur-band traffic
-is allowed in the U.S. Other switches: `--profile=modem|all|comms` (the
-three packages), `--enable-images` (radio-sized copies of photos in
-file sync), `--enable-hfsim` (the audio-channel simulators with the
-realistic atmosphere). Software updates over the network are turned off in
-every build ([why](docs/md/updates.md)).
 
 ## Interfaces
 
@@ -584,12 +779,8 @@ every build ([why](docs/md/updates.md)).
 - **The clock from GPS in the field:** `signum-gps-time-setup` (opt-in)
   sets chrony and gpsd up so the clock comes from the network when there is
   one and from a USB GPS when there is not.
-- **Optional encryption between two Signums, for non-amateur use only**
-  (illegal on the amateur bands), only in a `--enable-encryption` build:
-  pre-shared keys or station key pairs (Noise, AES-256-GCM, fresh keys every
-  link), post-quantum key exchange (ML-KEM-768), a **Verify** mode, and a
-  one-time-pad mode; never a fallback to clear text. Not compatible with any
-  other modem's encryption ([Encryption](docs/md/encryption.md)).
+- **Encryption and signing**, built in and off until switched on, the same over
+  every modem: [Encryption and signing](#encryption-and-signing).
 
 ## Accurate time
 
@@ -604,13 +795,22 @@ matters](docs/md/running.md#why-the-time-matters-and-how-accurate-it-must-be)).
 
 ## Security notes
 
-- Nothing sent over the air is signed or encrypted by default (see the build
-  tiers). Anyone can read it, and an unsigned record, message or mail is
-  taken on trust. Build with `--enable-signing` where signing is allowed.
+- Nothing sent over the air is signed or encrypted by default: the switch
+  is off in every build ([Encryption and signing](#encryption-and-signing)). Anyone can read it, and an
+  unsigned record, message or mail is taken on trust. Switch signing on
+  (`--encryption signing`) where signing is allowed.
 - Internet links are encrypted and authenticated in every build.
-- **Encryption on the amateur bands is illegal.** It is built in only with
-  `--enable-encryption`, off until turned on, and its first use needs the
+- **Encryption on the amateur bands is illegal.** The release packages have
+  it built in, off until turned on, and its first use needs the
   `NOT-AMATEUR` acknowledgement.
+- **OpenSSL is linked into the release packages** (3.5, statically), so a
+  distribution's OpenSSL update does not reach them: a Signum release is
+  rebuilt when OpenSSL publishes a security fix. `signum --version` says
+  which OpenSSL it carries.
+- **Links over external modems** (VARA, ARDOP, KISS, AGW, SCS) are protected by the same switch since 3.0.0-pre5:
+  `--encryption on` uses the modem's own encryption on wrol-xara and Signum's payload encryption on the others
+  (Signum to Signum, never clear text); it hides the data, not the call signs, timing or sizes
+  ([Over every modem](docs/md/encryption.md#over-every-modem-native-or-payload)).
 - **An external modem's own encryption** (wrol-xara) is a separate switch, in every package, since the modem
   encrypts and Signum does not: `--modem-encryption-ack NOT-AMATEUR`. It is just as illegal on the amateur bands.
 - The IC-7300 keys on RTS when USB SEND = RTS: any program that opens the
@@ -689,6 +889,25 @@ The full list, with the measurements, is in [Known issues](docs/md/known-issues.
 
 ## Earlier pre-releases
 
+### New in 3.0.0-pre4
+
+Since 3.0.0-pre3 (loopback figures, no radio):
+- **The comms software works with other people's modems.** Tested over an audio loopback: XARA (HF and FM), Mercury,
+  Data2G (HF and FM), Aether HF and FM, Ion HF, VardeFM, ardopcf (ARDOP), modem73 and Dire Wolf. Full table:
+  [modems it works with](#modems-it-works-with).
+- **`--vara-modem` identifies the modem** behind the port by its `VERSION` reply and applies what is known about
+  it (HF or FM, bandwidth commands); FreeDATA, whose socket interface changes the bytes, is recognised and refused.
+- **`--ardop-modem`:** Signum drives an ARDOP modem (ardopcf). Until now it could only *be* one, for Pat.
+- **`--kiss-modem`:** any KISS modem or TNC, over TCP or a serial port (modem73, Dire Wolf, Kantronics TNCs), with
+  Signum's own reliable link on top. Kantronics hardware itself is untested.
+- **wrol-xara's encryption, driven by Signum** (in every package, comms included): `--vara-modem ...,crypto=aes|pqc`
+  turns on the modem's own encryption, `require_crypto` refuses any link the modem has not encrypted, and the GUI and
+  API show its state, SAS and keys and can verify or accept a changed key. **Illegal on the amateur bands**; it needs
+  `--modem-encryption-ack NOT-AMATEUR`. See [the modems table](#modems-it-works-with).
+- **The front panel shows other modems too** (`signum-all` and `signum-comms`): for every external modem the panel
+  lights what that modem reports (levels, TX, busy, errors, S/N and speed where it says them) and always the
+  seven-segment throughput windows; it follows the modem carrying the link.
+
 ### New in 3.0.0-pre3
 
 Since 3.0.0-pre2 (simulator figures; on-air figures are pending):
@@ -710,71 +929,7 @@ Since 3.0.0-pre2 (simulator figures; on-air figures are pending):
   pre2 regression), and our answer to a 100 Bd set-up came ~2.5 ms early, costing 6-19 s per call.
 - **The Key, Secure and Verified lamps** no longer light on unencrypted links.
 
-### New in 3.0.0-pre2
-
-Receiver work since 3.0.0-pre1 (simulator figures, paired links; on-air figures are pending):
-- **P2 and P3 under static.** The receiver now blanks static crashes in every P2 and P3 window, the control
-  signals included. P3 on NVIS static at 12 dB went from 45 to about 2,500 characters a minute, noisy urban static
-  at 12 dB from about 1,000 to 3,000; channels without static are unchanged. Receive side only, so links with a
-  hardware modem are unaffected. A second, Viterbi-fed P3 detection adds a few percent more.
-- **GQTor's fast levels at full power.** Since 2026-12-07 SL10-SL14 went out 1.1-1.5 dB below what the
-  transmitter could give (up to 3 dB in an unlucky burst); fixed, +11 % over 85 paired simulated links, +21 to
-  43 % on clean 23-29 dB channels. A link-up collision after a direct call and selective repeat that was silently
-  off on one-way transfers are fixed too: +12.5 % over 73 paired links.
-- **GQTor under static behind a radio's AGC.** The powerline-comb canceller now learns and follows the comb
-  while an AGC moves the level, and the burst detector no longer mistakes AGC-pumped noise for a burst's end:
-  on urban static with crashes behind a slow AGC, simulated links nearly doubled (4,825 to 9,188 characters a
-  minute at 15 dB, 19 of 20 links better).
-- **GQTor on fading channels.** A channel estimate fitted to each block (+0.7 to 1.3 dB a block on fading,
-  never worse), and memory ARQ that finally combines a resent block
-  with its earlier copies (+2.7 to 4.2 dB on a resend). Simulated links: +3 to 6 % on everyday channels, up to
-  about +30 % under fast polar flutter.
-- **GQTor's speed control** no longer drops two levels after one failed burst at a marginal level.
-- **Less CPU, the same decodes** (aimed at the Raspberry Pi 4): decodes that cannot succeed are skipped, and the
-  M-FSK and OFDM receivers are faster (link CPU -27 % in the simulator).
-- **Compression in every build.** Signum-to-Signum compression no longer needs an encryption build, so both
-  release packages have it. Every build now needs zstd (`libzstd-dev`).
-- **Per-file expiry** for the network: a file, message or bulletin can carry a deadline (or never expire, or be
-  renewed), so a slow link does not fill up with traffic nobody needs any more. The sender is always told.
-- **Containers:** how to run Signum in Docker or Podman ([install](docs/md/install.md)).
-
-Details: [release history](docs/md/releases.md).
-
-## Documentation
-
-The [user guide](docs/md/README.md) has a page for everything; the main ones:
-
-- [What's new in 3.0](docs/md/whats-new-3.md) and the [release history](docs/md/releases.md)
-- [Installing](docs/md/install.md) and [Getting started](docs/md/getting-started.md)
-- [The GUI and the TUI](docs/md/gui.md), [the LCD front panel](docs/md/lcd.md) and [its wiring](docs/md/display.md)
-- [Connecting programs](docs/md/connections.md): Pat, gateways and listeners, telnet, the VARA-style and ARDOP interfaces, WebSocket, logins
-- [Radio set-up](docs/md/radio-setup.md): the [Icom IC-7300](docs/md/radio-ic7300.md), the [Yaesu FT-891](docs/md/radio-ft891.md), the [Yaesu FT-817](docs/md/radio-ft817.md), [any other radio](docs/md/radio-other.md)
-- [Modes and speed levels](docs/md/modes.md), [GQTor](docs/md/gqtor.md), [waveforms and protocols](docs/md/waveforms.md) (engineering reference: signal, framing, FEC, rates and S/N per level), [console commands and host mode](docs/md/commands.md)
-- The network: [bundles and messages](docs/md/bundles.md), [forms](docs/md/forms.md), [node records](docs/md/nodes.md), [routing](docs/md/routing.md), [post offices](docs/md/postoffice.md), [gateways](docs/md/gateways.md), [transports](docs/md/transports.md), [file sync](docs/md/sync.md), [chat](docs/md/chat.md), [scheduler](docs/md/schedule.md), [ALE](docs/md/ale.md), [soundings](docs/md/sounding.md), [positions](docs/md/position.md), [training](docs/md/training.md), [modem only](docs/md/modem-only.md)
-- [Signing and the build tiers](docs/md/signing.md), [Encryption](docs/md/encryption.md) (non-amateur use only), [software updates](docs/md/updates.md) (turned off)
-- [Hardware and performance](docs/md/performance.md), [Running Signum](docs/md/running.md) (systemd service), [command-line options and the settings file](docs/md/options.md), [monitoring](docs/md/monitoring.md), [testing without radios](docs/md/simulators.md)
-- [Known issues](docs/md/known-issues.md), [troubleshooting and FAQ](docs/md/troubleshooting.md)
-
-The same as PDF: the [user guide](docs/signum-user-guide.pdf), the
-[WebSocket API](docs/signum-websocket-api.pdf) and the [man
-page](docs/signum.1.pdf) (`man signum` after installing); `make docs`
-rebuilds them (needs pandoc, LuaLaTeX and groff:
-[docs/pdf/README.md](docs/pdf/README.md)). Developers: the WebSocket
-protocol is in [src/web/README.md](src/web/README.md), the environment knobs
-in [development](docs/md/development.md).
-
-### Examples
-
-[`examples/`](examples/) has small programs that use Signum's APIs, each with
-a README and a page in the guide:
-
-- [`weather-station`](examples/weather-station/): a field station that reports to HQ on an hourly scheduled sync ([guide](docs/md/example-weather-station.md))
-- [`status-roundup`](examples/status-roundup/): HQ sends a status form and counts the answers ([guide](docs/md/example-status-roundup.md))
-- [`auto-responder`](examples/auto-responder/): answers messages by keyword (HELP, WX, PROP, PING) ([guide](docs/md/example-auto-responder.md))
-- [`position-reports`](examples/position-reports/): publishes a GPS position at a chosen precision ([guide](docs/md/example-position-reports.md))
-- [`bulletins`](examples/bulletins/): a daily bulletin to a group label ([guide](docs/md/example-bulletins.md))
-- [`exercise`](examples/exercise/): plays a drill's messages, forms and reports into the stations ([guide](docs/md/example-exercise.md))
-- [`schedules`](examples/schedules/): ready-made schedules, such as a daily NVIS net ([guide](docs/md/example-schedules.md))
+Earlier versions (3.0.0-pre2 and before): [release history](docs/md/releases.md).
 
 ## The Name
 
@@ -943,7 +1098,7 @@ PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 | Opus (libopus) | BSD-3-Clause | the receive-audio stream to the GUI; dynamically linked |
 | zlib | Zlib | GQTor and chat compression; dynamically linked |
 | liblzma (xz) | 0BSD / public domain | file sync compression; dynamically linked |
-| OpenSSL libcrypto 3 | Apache-2.0 | every build: X25519, AES-256-GCM, SHA-256 and Ed25519 for the internet links' encryption and the node key; with `--enable-signing`, Ed25519 signatures on the air; with `--enable-encryption` also HMAC, PBKDF2 and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); dynamically linked |
+| OpenSSL libcrypto 3 | Apache-2.0 | every build: X25519, AES-256-GCM, SHA-256 and Ed25519 for the internet links' encryption and the node key; with `--enable-signing`, Ed25519 signatures on the air; with `--enable-encryption` also HMAC, PBKDF2 and ML-KEM-768 (OpenSSL 3.5+, not in a `--no-pqc` build); the release packages link OpenSSL 3.5 statically (`--with-openssl`), a build of your own dynamically |
 | zstd (libzstd) | BSD-3-Clause (or GPL-2.0) | Signum's compression (every build from 3.0.0-pre2; before that only with `--enable-encryption`); dynamically linked |
 | libjpeg-turbo, libpng, libwebp, libheif (for radio copies) | IJG/BSD-3-Clause/zlib, libpng, BSD-3-Clause, LGPL-3.0 | the sync's radio-sized photo copies; dynamically linked; only with `--enable-images` (libjpeg needed, the others when found) |
 

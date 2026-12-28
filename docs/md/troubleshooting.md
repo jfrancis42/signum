@@ -136,7 +136,7 @@ off.
 
 ## Frequency offset
 
-The **Offset Hz** readout and the tuning row show the other station's offset.
+The GUI's **Offset Hz** readout (and the TUI's tuning row) show the other station's offset.
 Small offsets (a few Hz to tens of Hz) are normal and followed automatically.
 A sudden step during a link (one station retuning) is measured and followed
 within about two failed packets, up to about ±70 Hz on P3 data and ±90-100 Hz

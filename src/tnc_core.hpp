@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-namespace signum::crypto { class KeyStore; }
+namespace signum::crypto { class KeyStore; struct PayloadPolicy; }
 
 namespace signum {
 
@@ -177,6 +177,12 @@ public:
 	// The station's key store (src/crypto/keys.hpp) when the core holds one (an encryption build: one key
 	// directory, one lock); null otherwise, and the front end opens its own for the TCP transports.
 	virtual crypto::KeyStore *key_store() { return nullptr; }
+	// How Signum's own radio link is protected now (src/transport/transport.hpp Info::protection): "link", "link-verify"
+	// or "link-otp" while its encryption, identity check or one-time pad is up; "" otherwise.
+	virtual std::string link_protection() const { return ""; }
+	// What the switch asks for on a link over an external modem (src/crypto/payload_channel.hpp, docs/md/encryption.md
+	// "Over every modem: native or payload"): false = nothing (the switch off or signing; links in clear).
+	virtual bool payload_policy(crypto::PayloadPolicy &) const { return false; }
 };
 
 // ---- what the front ends provide (src/web/frontend.cpp; src/frontend_none.cpp

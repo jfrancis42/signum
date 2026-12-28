@@ -33,8 +33,10 @@ std::string Info::json() const
 	       ",\"rf\":" + (rf ? "true" : "false") + ",\"encrypted\":" + (encrypted ? "true" : "false") +
 	       ",\"authenticated\":" + (authenticated ? "true" : "false") + ",\"signed\":" + (signed_records ? "true" : "false") +
 	       ",\"pq\":" + (pq ? "true" : "false") + ",\"peer_key\":" + jsonm::quote(peer_key) + ",\"sas\":" + jsonm::quote(sas) +
+	       (net_class.empty() ? std::string() : ",\"class\":" + jsonm::quote(net_class)) +
 	       (modem_crypto.empty() ? std::string() : ",\"modem_crypto\":" + jsonm::quote(modem_crypto) + ",\"crypto_state\":" + jsonm::quote(crypto_state) +
-	                                                ",\"verified\":" + (verified ? "true" : "false")) + "}";
+	                                                ",\"verified\":" + (verified ? "true" : "false")) +
+	       ",\"protection\":" + jsonm::quote(protection_word()) + ",\"protection_text\":" + jsonm::quote(protection_text()) + "}";   // (crypto_link.cpp)
 }
 
 // ---- the address book --------------------------------------------------------------------------------
@@ -72,7 +74,7 @@ std::string AddressBook::load()
 			continue;
 		}
 		if (w.size() < 2 || !valid_kind(kind) || (kind != "signum" && kind.compare(0, 5, "vara-") != 0 && kind != "ardop" && kind != "pactor" && kind != "kiss" && w.size() < 3)) {
-			err += path + ":" + std::to_string(ln) + ": expected CALL internet|rf-ip|ax25|vara-fm|vara-hf|ardop|pactor|kiss|signum ADDRESS; ";
+			err += path + ":" + std::to_string(ln) + ": expected CALL internet|lan|rf-ip|ax25|vara-fm|vara-hf|ardop|pactor|kiss|signum ADDRESS; ";
 			continue;
 		}
 		const bool modem_call = kind.compare(0, 5, "vara-") == 0 || kind == "ardop" || kind == "pactor" || kind == "kiss";   // (an external modem's: CALL[@WHICH])
@@ -81,7 +83,14 @@ std::string AddressBook::load()
 		for (size_t k = 3; k < w.size(); k++) opts += (opts.empty() ? "" : " ") + w[k];
 		if (modem_call && w.size() < 3) w.push_back(upper(w[0]));   // the modem calls the station by its own call
 		if (modem_call && w[2][0] == '@') w[2] = upper(w[0]) + w[2];
-		entries.push_back(Address{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || modem_call ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2]), opts});
+		Address e{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || modem_call ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2]), opts, ""};
+		// a TCP line's class (reach.hpp): lan or internet, by its marking or its address (never in training: its
+		// links are internet on 127.0.0.1, presented as simulated transports)
+		if ((kind == "internet" || kind == "lan") && !training::on()) {
+			e.kind = tcp_kind(kind, e.addr, opts);
+			if (e.kind != kind) e.given = kind;
+		}
+		entries.push_back(e);
 	}
 	std::fclose(f);
 	return err;
@@ -112,7 +121,9 @@ std::string AddressBook::json() const
 	std::string j = "[";
 	for (size_t i = 0; i < entries.size(); i++)
 		j += (i ? "," : "") + std::string("{\"call\":") + jsonm::quote(entries[i].call) + ",\"transport\":" + jsonm::quote(entries[i].kind) +
-		     ",\"address\":" + jsonm::quote(entries[i].addr) + (entries[i].opts.empty() ? "" : ",\"opts\":" + jsonm::quote(entries[i].opts)) + "}";
+		     ",\"address\":" + jsonm::quote(entries[i].addr) + (entries[i].opts.empty() ? "" : ",\"opts\":" + jsonm::quote(entries[i].opts)) +
+		     (entries[i].kind == "lan" || (entries[i].kind == "internet" && !training::on()) ? ",\"class\":" + jsonm::quote(entries[i].kind) : std::string()) +
+		     (entries[i].given.empty() ? "" : ",\"given\":" + jsonm::quote(entries[i].given)) + "}";
 	return j + "]";
 }
 
@@ -123,9 +134,137 @@ Adapter *Hub::adapter_for(const std::string &kind, const std::string &addr) cons
 	return nullptr;
 }
 
-std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &pin) const
+// ---- --use-modem ---------------------------------------------------------------------------------------
+static const char *const kFamilies[] = {"vara", "ardop", "kiss", "agw", "scs", "tcp"};
+
+bool Hub::use_modem_ok(const std::string &v)
+{
+	if (v == "auto" || v == "own") return true;
+	const std::string f = v.substr(0, v.find(':'));
+	bool fam = false;
+	for (const char *x : kFamilies) fam = fam || f == x;
+	return fam && (v.find(':') == std::string::npos || v.size() > f.size() + 1);
+}
+
+std::string Hub::family_of(const Adapter &a)
+{
+	const std::string n = a.name(), w = n.substr(0, n.find(' '));
+	if (w == "vara-fm" || w == "vara-hf") return "vara";
+	if (w == "ax25") return "agw";
+	if (w == "tcp" || w == "training") return "tcp";
+	if (w == "ardop" || w == "kiss" || w == "scs") return w;
+	return "";
+}
+
+Adapter *Hub::adapter_named(const std::string &modem) const
+{
+	const std::string f = modem.substr(0, modem.find(':'));
+	if (f == "auto" || f == "own") return nullptr;
+	const size_t c = modem.find(':');
+	const std::string inst = c == std::string::npos ? "" : modem.substr(c + 1);
+	for (auto &a : adapters) {
+		if (family_of(*a) != f) continue;
+		if (inst.empty()) return a.get();
+		const std::string n = a->name(), where = n.find(' ') == std::string::npos ? "" : n.substr(n.find(' ') + 1);
+		// the whole place (127.0.0.1:8300, /dev/ttyUSB0), or only its port (8300)
+		if (where == inst) return a.get();
+		if (where.size() > inst.size() && where.compare(where.size() - inst.size(), inst.size(), inst) == 0 && where[where.size() - inst.size() - 1] == ':') return a.get();
+	}
+	return nullptr;
+}
+
+std::string Hub::modem_of(const Adapter &a)
+{
+	const std::string n = a.name(), f = family_of(a);
+	const size_t sp = n.find(' ');
+	return sp == std::string::npos || f.empty() ? f : f + ":" + n.substr(sp + 1);
+}
+
+const Hub::Pick *Hub::pick_of(const std::string &peer) const
+{
+	const auto it = picks.find(upper(peer));
+	return it == picks.end() || it->second.modem.empty() ? nullptr : &it->second;
+}
+
+std::string Hub::modem_for(const std::string &peer, std::string *from, bool user) const
+{
+	auto say = [&](const char *w) { if (from) *from = w; };
+	const Pick *pk = user ? pick_of(peer) : nullptr;
+	if (pk && pk->manual) { say("manual"); return pk->modem; }
+	if (use_modem != "auto") { say("use-modem"); return use_modem; }
+	if (pk && (pk->until <= 0 || pk->until > int64_t(std::time(nullptr)))) { say("map"); return pk->modem; }
+	say("auto");
+	return "auto";
+}
+
+std::string Hub::forced_why() const
+{
+	if (use_modem == "own") return have_core ? "" : "--use-modem own: this build has no modem of its own (signum-comms)";
+	if (!forced_external() || forced_adapter()) return "";
+	static const std::map<std::string, std::string> opt = {{"vara", "--vara-modem"}, {"ardop", "--ardop-modem"}, {"kiss", "--kiss-modem"},
+	                                                        {"agw", "--agw"}, {"scs", "--scs-modem"}, {"tcp", "the TCP transport"}};
+	const auto it = opt.find(use_family());
+	return "--use-modem " + use_modem + ": no such modem is set up" + (it != opt.end() ? " (" + it->second + ")" : std::string()) +
+	       ", so nothing is called (Modem on the Configure tab: auto, or set that modem up)";
+}
+
+std::string Hub::forced_panel() const
+{
+	if (use_modem == "own") return have_core ? "own" : "";
+	if (Adapter *a = forced_adapter()) return a->name();
+	return "";
+}
+
+std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &pin, bool user) const
+{
+	std::string from;
+	const std::string um = modem_for(peer, &from, user);   // --use-modem, or (user) this station's pick for the peer
+	if (from != "map") return routes_over(um, peer, pin);
+	// the map entry's modem first, then the usual ranking (without what is tried already): the call falls back
+	std::vector<Route> r = routes_over(um, peer, pin);
+	for (Route &x : r) x.picked = true;
+	for (const Route &x : routes_over("auto", peer, pin)) {
+		bool dup = false;
+		for (const Route &e : r) dup = dup || (e.kind == x.kind && e.addr == x.addr && e.ad == x.ad);
+		if (!dup) r.push_back(x);
+	}
+	return r;
+}
+
+std::vector<Hub::Route> Hub::routes_over(const std::string &um, const std::string &peer, const std::string &pin) const
 {
 	std::vector<Route> r;
+	if (um == "own") {   // Signum's radio link only
+		if (have_core && (pin.empty() || pin == "signum")) { Route x; x.kind = "signum"; r.push_back(x); }
+		return r;
+	}
+	if (um != "auto") {
+		// that modem only: the ways to the peer it can carry (address book, node records), else one of its own kind
+		Adapter *F = adapter_named(um);
+		if (!F) return r;
+		std::vector<Address> ways = book.for_call(peer);
+		if (learnt) for (const Address &a : learnt(peer)) ways.push_back(a);
+		auto add = [&](const std::string &kind, const std::string &addr) {
+			if (!pin.empty() && kind != pin) return;
+			for (const Route &e : r) if (e.kind == kind && e.addr == addr) return;
+			Route x;
+			x.kind = kind;
+			x.addr = addr;
+			x.ad = F;
+			x.rate = F->prior_rate(kind);
+			x.score = x.rate;
+			r.push_back(x);
+		};
+		for (const Address &e : ways) {
+			if (e.kind == "signum" || !F->serves(e.kind)) continue;
+			if (F->reaches(e.kind, e.addr)) add(e.kind, e.addr);
+			else if (e.addr.find('@') != std::string::npos && e.addr[0] != '@') add(e.kind, e.addr.substr(0, e.addr.find('@')));   // (another instance named: the call, through this one)
+		}
+		if (r.empty())   // nothing listed that this modem carries: call the peer by its own call through it
+			for (const char *k : {"vara-hf", "vara-fm", "ardop", "pactor", "kiss", "ax25"})
+				if (F->serves(k)) { add(k, std::string(k) == "ax25" ? upper(peer) : std::string()); break; }
+		return r;
+	}
 	bool core_listed = false;
 	std::vector<Address> ways = book.for_call(peer);
 	if (learnt)
@@ -152,6 +291,7 @@ std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &
 		const bool relayed = x.addr.compare(0, 6, "relay:") == 0;
 		// a direct internet address that failed more than a day ago is tried again as if new (it may have become
 		// reachable: a forwarded port, IPv6): that is the upgrade from a relay back to a direct link
+		if (it == m_.end() && upper(peer) != base_call(peer)) it = m_.find(mkey(base_call(peer), x.kind, x.addr));   // (a line from before: per call)
 		if (it != m_.end() && x.kind == "internet" && !relayed && it->second.failed > 0 && unix_now - it->second.last > 86400) it = m_.end();
 		x.rate = relayed ? prior / 2 : prior;   // a relay's extra hop: a direct way first, until measured
 		x.p_ok = 1;
@@ -236,11 +376,12 @@ std::string Hub::status_json() const
 	for (size_t i = 0; i < adapters.size(); i++) j += (i ? "," : "") + adapters[i]->status_json();
 	const NodeReach me = reach.own();
 	auto strs = [](const std::vector<std::string> &v) { std::string s = "["; for (size_t i = 0; i < v.size(); i++) s += (i ? "," : "") + jsonm::quote(v[i]); return s + "]"; };
-	j += "],\"reach\":{\"direct\":" + strs(me.a) + ",\"relay\":" + jsonm::quote(me.ro) + ",\"via\":" + strs(me.via) + ",\"map_relays\":[";
+	j += "],\"reach\":{\"direct\":" + strs(me.a) + ",\"lan\":" + strs(me.l) + ",\"relay\":" + jsonm::quote(me.ro) + ",\"via\":" + strs(me.via) + ",\"map_relays\":[";
 	bool fr = true;
 	for (const auto &kv : reach.peers()) if (!kv.second.ro.empty()) { j += (fr ? "" : ",") + std::string("{\"call\":") + jsonm::quote(kv.first) + ",\"address\":" + jsonm::quote(kv.second.ro) + "}"; fr = false; }
 	j += "]";
-	j += "},\"core\":" + std::string(have_core ? "true" : "false") + ",\"address_book\":" + jsonm::quote(book.path) + ",\"peers\":" + book.json() + ",\"measured\":[";
+	j += "},\"use_modem\":" + jsonm::quote(use_modem) + ",\"use_modem_panel\":" + jsonm::quote(forced_panel()) + ",\"use_modem_why\":" + jsonm::quote(forced_why()) +
+	     ",\"core\":" + std::string(have_core ? "true" : "false") + ",\"address_book\":" + jsonm::quote(book.path) + ",\"peers\":" + book.json() + ",\"measured\":[";
 	bool first = true;
 	for (const auto &kv : m_) {
 		const Measure &m = kv.second;

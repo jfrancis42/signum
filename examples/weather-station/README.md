@@ -11,7 +11,7 @@ Python 3.7 or later, standard library only.
 **Quick start** (`--help` lists every option)
 
 ```
-wx-station.py --dir ~/.local/state/signum/sync/HQ/shared/weather/nyc
+wx-station.py --dir ~/signum/HQ/shared/weather/nyc
 wx-station.py --dir DIR --interval 60 --once        # one sample, then exit
 ```
 

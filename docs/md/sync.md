@@ -8,17 +8,39 @@ station and an `hf-sync` station can keep a folder in step with each other on th
 It is **per-peer**: one folder per station you sync with, named by that station's call sign:
 
 ```
-~/.local/state/signum/sync/N0BBB/     at N0GQ: the files shared with N0BBB
-~/.local/state/signum/sync/N0AAA/     at N0BBB: the same files, shared with N0AAA
+~/signum/N0BBB/     at N0GQ: the files shared with N0BBB
+~/signum/N0AAA/     at N0BBB: the same files, shared with N0AAA
 ```
 
 Either side may add, change or delete files at any time. A sync calls the other station (or waits for its
 call), compares the two folders, moves only what changed — in both directions — and ends.
 
 The radio link is not the only way any more: a sync can also go over TCP (encrypted on the internet, verify mode
-on an amateur IP mesh) or AX.25 packet through Dire Wolf. **Signum picks the transport** from the address book and
-what it has measured; the Sync tab shows which one carried the sync. See [Transports](transports.md). The folder,
+on an amateur IP mesh, a LAN link between your own Signums), AX.25 packet through Dire Wolf, a KISS modem or TNC, an
+external VARA-protocol modem (XARA, Mercury, Data2G, ...), ardopcf or an SCS PACTOR modem. **Signum picks the
+transport** from the address book and what it has measured (`--use-modem` forces one); the Sync tab shows which one
+carried the sync. See [Transports](transports.md). The folder,
 the protocol and resume are the same on all of them.
+
+## Where the sync folders are
+
+The sync root is **`~/signum`** (Windows `%USERPROFILE%\signum`): the folder you work in, easy to find and to back up,
+holds one folder per station you sync with, `inbox/`, `sent/`, `maps/` and, hidden, `.hf-sync/` (Signum's own
+bookkeeping). `--sync-dir DIR` puts it elsewhere. Chat, keys, schedules, the channel chart and the logs stay in the
+state folder (`~/.local/state/signum`, `--state-dir`).
+
+- **A station that kept its sync folders in `~/.local/state/signum/sync`** (every version before 3.0.0-pre5): the
+  first start without `--sync-dir` that finds no `~/signum` moves the folder there (one rename, never a copy; mode
+  0700), leaves `~/.local/state/signum/sync` as a link to it, and logs one `[sync]` line. If the rename fails (another
+  file system), the old folder is used as it is, the reason is logged, and nothing is copied: move it by hand with
+  Signum stopped. While another Signum holds the state folder nothing moves.
+- **Both exist:** `~/signum` is used and the log says once that the old `sync/` is not.
+- **`~/signum` exists and is something else** (not empty, and without `.hf-sync/`, `inbox/`, `sent/` or `maps/`):
+  Signum does not adopt it: the sync folders stay in `STATE/sync` and the log says so and how to set `--sync-dir`.
+- **A named state folder** (`--state-dir DIR`, and a [training](training.md) node) keeps its sync folders inside it,
+  `DIR/sync`, so that two Signums on one machine do not share one sync root. Give each its own, or `--sync-dir`.
+- The `signum-loopback` test stations keep theirs in `~/signum-loopback/MODE/A` and `/B`, not in `~/signum`, where
+  a folder would look like a peer folder.
 
 ## Folder layout
 
@@ -27,7 +49,7 @@ again before every sync and every 10 minutes, so a folder you delete comes back;
 left alone and reported once in the Sync tab. The Sync tab shows the same tree as a short legend.
 
 ```
-~/.local/state/signum/sync/          the sync root (--sync-dir)
+~/signum/          the sync root (--sync-dir)
   N0BBB/                             SYNCED with N0BBB (one folder per neighbour)
     shared/                            ordinary two-way shared files: the place for new files
     to/<CALL>/  to/@LABEL/             the outbox: a file dropped here is routed to CALL or the label (bundles.md)
@@ -91,10 +113,16 @@ delete to the other station (and to `hf-sync`), so loose files at the top of `N0
 ## The Sync tab
 
 - The **folders** you sync with are listed on the left (one per peer), with their file count and size.
-- **Call & sync:** type a call sign and press **Call & sync**. If no link is up, Signum connects on the
-  **radio's current frequency** (a `C <callsign>`, exactly like the Chat tab) and syncs. (Calling on a
-  frequency designated per station, and a time-of-day schedule the two radios step through together, are
-  planned.)
+- **Call & sync:** type a call sign and press **Call & sync**. If no link is up, Signum calls the station the
+  way it calls for a chat ([Transports](transports.md#which-transport-is-used)): over the modem its map entry gives
+  for now (below), else the address book's or `--use-modem`'s, else on the **radio's current frequency** with its
+  own modem (a `C <callsign>`, exactly like the Chat tab), and syncs.
+- **Picking a station** (typing its call and leaving the field, or clicking its folder) selects the modem and tunes
+  the radio from that station's map entry (its [watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day))
+  for the current UTC time, as the Chat tab does; the line under the call field says what was chosen and done, and
+  **Use my own modem and frequency** sets them yourself for that station. Nothing is sent until **Call & sync**, the
+  only call that uses the choice: scheduled syncs and the automatic LAN sync with that station keep the usual route.
+  [Transports: picking a station](transports.md#picking-a-station-its-map-entry).
 - **On a link that is already up** (a chat with that station, say), **Call & sync** syncs over it: no new call,
   no hang-up first. When the sync ends, the link stays up for the chat. A link with a different station is
   refused (end it first).
@@ -135,7 +163,7 @@ delete to the other station (and to `hf-sync`), so loose files at the top of `N0
   its hash at the end as always; a partial that does not match costs a resend, never a bad file. Partials
   older than 30 days are thrown away.
 
-The sync cache lives beside the folder (`~/.local/state/signum/sync/.hf-sync/<PEER>/`) and holds content by
+The sync cache lives beside the folder (`~/signum/.hf-sync/<PEER>/`) and holds content by
 hash, so a move, rename, revert or restore never crosses the link again, and an edit goes as a difference. It
 is a copy-on-write clone where the file system can (btrfs, XFS: no extra disk space until the file changes),
 else a copy; it is limited to 1 GB and 30 days.
@@ -222,7 +250,7 @@ tells the other Signum why: the reasons ride in the sync's greeting, and the oth
 
 **The limits** (**Limits and folder policy** on the Sync tab; the WebSocket `sync_limits`): airtime per file
 (10 min), the hard cap (1 MB), the daily budget (120 min) and the assumed speed (100 bytes/s). They are kept per
-transport in `~/.local/state/signum/sync/.hf-sync/limits.json` (today one transport, `signum`, Signum's own HF
+transport in `~/signum/.hf-sync/limits.json` (today one transport, `signum`, Signum's own HF
 link). A change is applied at once: every folder is checked again.
 
 **Where the decisions live:** `.hf-sync/<PEER>/checks.json` beside the folder (this station's decisions, the
@@ -347,12 +375,18 @@ The on-air protocol is `hf-sync`'s (same framing, three-way merge, delta, compre
 verified against the real program: a Signum station and an `hf-sync` station sync a folder either way, in
 either role: new files, edits at both ends sent as differences, and a transfer dropped part way, the file moved,
 then resumed (each side resumes the other's); the deltas the two make are byte-identical. The two keep
-the **same per-peer layout** (so a Signum `~/.local/state/signum/sync` and an `hf-sync` `~/hf-sync` tree can
+the **same per-peer layout** (so a Signum `~/signum` and an `hf-sync` `~/hf-sync` tree can
 even be the same directory).
 
 The checks above add nothing to the protocol `hf-sync` has to know: held files are left out of the file list,
 ignore rules travel in the greeting's ignore list `hf-sync` already honours, and the reasons ride in an extra
 greeting field that `hf-sync` ignores.
+
+The greeting also carries Signum's **network flavor** (`"fl":"alpha-1"`, since 3.0.0-pre5). A Signum of
+another flavor ends the sync and says why ("network flavor: N0XYZ runs alpha-2, this station alpha-1: update
+this station"). A greeting without it (`hf-sync`, an older Signum) is judged by the protocol number alone, so
+hf-sync is never refused for it. [Compatibility](compatibility.md) has every format's version and the rules for
+changing one.
 
 ### Compact mode (Signum to Signum)
 
@@ -422,7 +456,7 @@ version is a new number offered in `cx`, never a silent change. Code: `src/sync/
 
 | Option | Effect |
 |---|---|
-| `--sync-dir DIR` | where the per-peer folders live (default `$XDG_STATE_HOME/signum/sync`, else `~/.local/state/signum/sync`) |
+| `--sync-dir DIR` | where the per-peer folders live (default `~/signum`) |
 | `--sync-listen [on\|off]` | accept incoming syncs (default on; the Sync tab toggles it too) |
 | `--address-book`, `--tcp-listen`, `--agw`, ... | the other transports: [Transports](transports.md) |
 

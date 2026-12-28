@@ -20,7 +20,7 @@ CLUBSTN (has the bulletin, perhaps internet)              members N0AAA, N0BBB, 
   Signum: one copy per member of @ALL-CLUB  --- syncs --->  SYNC/inbox/files/CLUBSTN/bulletin-club.txt
 ```
 
-`SYNC` is each station's sync root (`--sync-dir`, by default `~/.local/state/signum/sync`).
+`SYNC` is each station's sync root (`--sync-dir`, by default `~/signum`).
 
 ## 1. The label: group, not anycast
 

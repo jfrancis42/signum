@@ -329,6 +329,12 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 #p-chat .crow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
 #p-chat input { font: 13px var(--mono); color: var(--text); background: rgba(255,255,255,.05); border: 1px solid var(--card-edge); border-radius: 8px; padding: 8px 10px; }
 #chatcall { width: 120px; text-transform: uppercase; }
+/* the station picked in Chat or Sync: its map entry's modem and frequency, or the operator's own (dest_*) */
+.destrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.destrow .desttext { flex: 1 1 380px; }
+.destrow .desttext.warn { color: #ffd27a; }
+.destrow select { font: 13px var(--mono); color: var(--text); background: rgba(255,255,255,.05); border: 1px solid var(--card-edge); border-radius: 8px; padding: 7px 8px; }
+.destrow input { text-transform: uppercase; }
 .chatwrap { display: flex; gap: 14px; margin-top: 14px; }
 #chatpeers { width: 190px; flex: 0 0 190px; height: 460px; overflow: auto; }
 .cpeer { padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
@@ -483,6 +489,7 @@ body.nomodem .mdm, body.nomodem .mdm-card, body.nomodem #panel { display: none !
 /* the panel for other modems (#xpanel, built from each modem's layout): the same plate, lamps and windows; its
    readouts always shown (every modem's throughput); the selector sits on whichever panel is shown */
 .xreadouts { justify-content: flex-start; gap: 14px 12px; align-items: flex-start; }
+#xpbwrap { margin-left: auto; align-self: flex-end; }   /* bottom right, as on Signum's own panel */
 .xpanel .lampblk { justify-content: flex-start; }
 .xnote { grid-column: 1 / -1; font-size: 10px; letter-spacing: .12em; color: rgba(220,228,236,.45); text-transform: uppercase; margin-top: -6px; }
 .xnote:empty { display: none; }
@@ -496,6 +503,9 @@ body:not(.advpanel) .readouts > .ro:not(.ro-narrow) { display: none; }
 .crwarn b { color: #fff; }
 .crwarn.amber { border-color: rgba(255,190,46,.7); background: rgba(255,190,46,.09); color: #ffe7b0; }
 .crnote { font-size: 12px; color: var(--dim); line-height: 1.45; margin: 0 0 8px; }
+.rdy { display: inline-block; min-width: 52px; padding: 1px 6px; border-radius: 4px; font: 600 10px var(--sans); letter-spacing: .08em; text-align: center; }
+.rdy.green { background: rgba(46,204,113,.22); color: #9ff5b9; } .rdy.amber { background: rgba(255,190,46,.2); color: #ffe7b0; } .rdy.red { background: rgba(255,82,82,.25); color: #ffd6d2; }
+body.cr-noair .air-only { display: none !important; }
 .crbtns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .crbtns .btn, .crrow .btn, table.pk .btn { padding: 5px 9px; font-size: 12px; }
 .btn:disabled { opacity: .4; cursor: not-allowed; }
@@ -761,7 +771,13 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <div class="cap" id="xdispcap">Display</div>
     </div>
     <div class="lampblk" id="xlamps"></div>
-    <div class="prow xreadouts" id="xro"></div>
+    <div class="prow xreadouts" id="xrow">
+      <div id="xro" style="display:contents"></div>
+      <div class="pbwrap" id="xpbwrap">
+        <div class="pbbezel"><button class="pb" id="xpbdisc" type="button" aria-label="Disconnect this modem's link; press again while its lamp is lit to cut it at once"><i class="led" id="XL_end"></i>Disconnect</button></div>
+        <div class="cap">Twice: at once</div>
+      </div>
+    </div>
     <div class="xnote" id="xnote"></div>
     <div class="brand" id="xbrand"></div>
   </div>
@@ -777,7 +793,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <button class="tab" data-p="sync">Sync<span class="tbadge" id="syncbadge" title="files held back or waiting for a faster link (the Sync tab says why)"></span></button>
     <button class="tab" data-p="sched">Schedule</button>
     <button class="tab" data-p="sound">Soundings</button>
-    <button class="tab" data-p="net">Network<span class="tbadge" id="netbadge" title="a changed key or a refused alias waits for you on the Network tab"></span></button>
+    <button class="tab" data-p="net">Network<span class="tbadge" id="netbadge" title="a changed key, a refused alias or a station on another network flavor waits for you on the Network tab"></span></button>
     <button class="tab" data-p="forms">Forms<span class="tbadge" id="formbadge" title="forms due for a report (a repeating form), or reports waiting for their form"></span></button>
   </div>
 
@@ -792,7 +808,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     </div>
   </div>
   <div class="grid" id="cards"><div id="cards_rt" style="display:contents"></div>
-    <div class="card crypto-only" id="crcard" title="this link's protection (docs/md/encryption.md): encryption, or the identity check without encryption (verify); Signum to Signum only; a link where the protection asked for cannot be had is ended, never continued with less; on a link made by signum-chat or signum-sync, the protection is the one chosen in that program, not the Configure tab's"><h2>Encryption <span>this link</span></h2>
+    <div class="card crypto-only air-only" id="crcard" title="this link's protection (docs/md/encryption.md): encryption, or the identity check without encryption (verify); Signum to Signum only; a link where the protection asked for cannot be had is ended, never continued with less; on a link made by signum-chat or signum-sync, the protection is the one chosen in that program, not the Configure tab's"><h2>Encryption <span>this link</span></h2>
       <div class="kv">
         <div class="k">State</div><div class="v" id="crs_state">—</div>
         <div class="k">Station</div><div class="v" id="crs_call">—</div>
@@ -901,7 +917,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <div class="hint">the compression every PACTOR station understands (SCS included): default PMC (Huffman or PMC, whichever is shorter); at once</div>
           <div class="k">Signum compression, plain links</div><div class="seg" id="c_pcomp" data-opt="--plaintext-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint">zstd with an English dictionary on an unencrypted P2/P3 link when both stations are Signums with it on (it replaces the PACTOR compression above on that link); any other station gets the PACTOR compression, unchanged; default on; from the next link</div>
-          <div class="k crypto-only">Signum compression, encrypted links</div><div class="seg crypto-only" id="cr_comp" data-opt="--encryption-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="k crypto-only air-only">Signum compression, encrypted links</div><div class="seg crypto-only air-only" id="cr_comp" data-opt="--encryption-compression"><button data-v="1">On</button><button data-v="0">Off</button></div>
           <div class="hint crypto-only">the same, before encrypting, when both Signums have it on; default on; from the next link</div>
         </div>
       </div>
@@ -982,26 +998,27 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="form" id="c_compat"></div>
       </div>
       <div class="card crypto-only" id="cr_main" style="grid-column:1/-1" title="signum-chat and signum-sync override this setting for their own links: the protection chosen in chat or sync (off, verify, verify and sign, encrypt) replaces what is set here for that link, up or down; off in chat or sync means plain text even when encryption is on here. This setting comes back when their link ends and applies to every other link (docs/md/encryption.md)"><h2>Encryption and identity check <span>Signum to Signum only · off by default</span></h2>
-        <div class="crwarn" id="cr_warnbox"><span id="cr_warning"></span></div>
-        <div class="crwarn amber"><b>NOT compatible with SCS.</b> <span id="cr_notcomp"></span></div>
+        <div class="crnote" id="cr_level" style="font-size:13px"></div>
+        <div class="crwarn air-only" id="cr_warnbox"><span id="cr_warning"></span></div>
+        <div class="crwarn amber air-only"><b>NOT compatible with SCS.</b> <span id="cr_notcomp"></span></div>
         <div class="crnote" id="cr_noplain"></div>
         <div class="form">
-          <div class="k">Protection (now)</div><div class="seg" id="cr_on" data-opt="--encryption --encryption-ack"><button data-v="0">Off</button><button data-v="v">Verify</button><button data-v="1">On…</button><button data-v="otp" title="one-time-pad encryption: each link agrees an unused pad (from --pad-dir) and is encrypted with it, or ended; never clear text. Make and exchange pads out of band (signum --make-pad). Needs the NOT-AMATEUR acknowledgement">OTP…</button></div>
-          <div class="hint">verify: every P2/P3 link to another Signum checks the other station's key at link start (the same keys and handshake as encryption), then the data goes in clear; no acknowledgement; a link where the check cannot be made (the reference unit, an older Signum, an untrusted key) is ended. On: every link is encrypted, or ended with the reason, never sent in clear; the first On asks for the acknowledgement NOT-AMATEUR; once given it is stored in the settings file and On (and Off) act at once. Not while a link is up; this run</div>
-          <div class="k">Protection at next start</div><div class="seg" id="s_encryption" data-opt="--encryption --encryption-ack"><button data-v="">Off</button><button data-v="verify">Verify</button><button data-v="on">On…</button><button data-v="otp" title="one-time-pad encryption at next start (writes encryption = otp); pads in --pad-dir (default ~/.config/signum/pads), made and exchanged out of band">OTP…</button></div>
-          <div class="hint">writes encryption = verify or encryption = on to the settings file (On: and encryption-ack = NOT-AMATEUR, after the acknowledgement, when it is not stored yet); Off removes the line; default off · <span class="now" id="n_s_encryption"></span></div>
-          <div class="k">Sign every record</div><div class="seg" id="cr_sign" data-opt="--sign"><button data-v="1">On</button><button data-v="0">Off</button></div>
-          <div class="hint">verify only: on adds a 16-byte authentication tag to every record (the data still in clear; a bad tag ends the link; used when either Signum asks for it); off (default): the identity is checked at link start only, and a station taking the link over after the check is NOT detected. No extra effect with encryption on (every record is authenticated anyway); from the next link</div>
-          <div class="k">Acknowledgement</div><div style="display:flex;gap:6px;align-items:center;min-width:0"><button class="btn" id="cr_ackoff" data-opt="--encryption-ack" title="removes encryption-ack from the settings file and turns encryption off: the next On asks for NOT-AMATEUR again">Withdraw acknowledgement</button></div>
-          <div class="hint">NOT-AMATEUR, given once, is kept in the settings file so that encryption and its options can be turned on and off without typing it again; withdrawing it also turns encryption off · <span class="now" id="n_cr_ack"></span></div>
-          <div class="k" id="cr_pq_k">Post-quantum</div><div class="seg" id="cr_pq" data-opt="--encryption-pq"><button data-v="1">Required</button><button data-v="0">Off</button></div>
-          <div class="hint" id="cr_pq_h">require the hybrid post-quantum key exchange (X25519 + ML-KEM-768): both stations must, or the link ends, never a fallback; a longer connect; default off; from the next link. Only in a build made with ./configure --enable-pqc</div>
-          <div class="k">Trust (encryption)</div><div class="seg" id="cr_trust" data-opt="--encryption-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
-          <div class="hint">first contact (default): a new station's key is stored, not verified, at the first link (compare the SAS); stored only: only stations whose key is already stored here; verified only: links only with stations whose key you marked verified</div>
-          <div class="k">Trust (verify)</div><div class="seg" id="cr_vtrust" data-opt="--verify-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
-          <div class="hint">the identity check's policy: stored only (default): only a key already stored here passes; first contact: a new station's key is stored, not verified, and the link goes on; verified only: only keys you marked verified. A "*" pre-shared key alone passes only with first contact (it does not show which station this is)</div>
-          <div class="k">Set-up timeout (s)</div><div><input class="in" type="number" min="10" max="600" id="cr_wait" data-opt="--encryption-wait" style="width:100px"></div>
-          <div class="hint">the other station's capability record and the handshake, each at most this long, 10-600; default 60; then the link is ended</div>
+          <div class="k">Protection (now)</div><div class="seg" id="cr_on" data-opt="--encryption --encryption-ack"><button data-v="0">Off</button><button data-v="s" title="signing alone: node records, aliases, bundles, bulletins and soundings signed and checked; links neither checked nor encrypted; no acknowledgement">Signing</button><button data-v="v" class="air-only">Verify</button><button data-v="1" class="air-only">On…</button><button data-v="otp" class="air-only" title="one-time-pad encryption: each link agrees an unused pad (from --pad-dir) and is encrypted with it, or ended; never clear text. Make and exchange pads out of band (signum --make-pad). Needs the NOT-AMATEUR acknowledgement">OTP…</button></div>
+          <div class="hint">THE SWITCH, off by default: off: nothing on the air is signed or encrypted, nothing arriving is checked for a signature (as a build without them). Signing: records, aliases, bundles, bulletins and soundings are signed and checked; links as with off. Every other value signs too. <span class="air-only">verify: every P2/P3 link to another Signum checks the other station's key at link start (the same keys and handshake as encryption), then the data goes in clear; no acknowledgement; a link where the check cannot be made (the reference unit, an older Signum, an untrusted key) is ended. On: every link is encrypted, or ended with the reason, never sent in clear; the first On asks for the acknowledgement NOT-AMATEUR; once given it is stored in the settings file and On (and Off) act at once. Not while a link is up;</span> this run</div>
+          <div class="k">Protection at next start</div><div class="seg" id="s_encryption" data-opt="--encryption --encryption-ack"><button data-v="">Off</button><button data-v="signing">Signing</button><button data-v="verify" class="air-only">Verify</button><button data-v="on" class="air-only">On…</button><button data-v="otp" class="air-only" title="one-time-pad encryption at next start (writes encryption = otp); pads in --pad-dir (default ~/.config/signum/pads), made and exchanged out of band">OTP…</button></div>
+          <div class="hint">writes encryption = signing, verify or on to the settings file (On: and encryption-ack = NOT-AMATEUR, after the acknowledgement, when it is not stored yet); Off removes the line; default off · <span class="now" id="n_s_encryption"></span></div>
+          <div class="k air-only">Sign every record</div><div class="seg air-only" id="cr_sign" data-opt="--sign"><button data-v="1">On</button><button data-v="0">Off</button></div>
+          <div class="hint air-only">verify only: on adds a 16-byte authentication tag to every record (the data still in clear; a bad tag ends the link; used when either Signum asks for it); off (default): the identity is checked at link start only, and a station taking the link over after the check is NOT detected. No extra effect with encryption on (every record is authenticated anyway); from the next link</div>
+          <div class="k air-only">Acknowledgement</div><div class="air-only" style="display:flex;gap:6px;align-items:center;min-width:0"><button class="btn" id="cr_ackoff" data-opt="--encryption-ack" title="removes encryption-ack from the settings file and turns encryption off: the next On asks for NOT-AMATEUR again">Withdraw acknowledgement</button></div>
+          <div class="hint air-only">NOT-AMATEUR, given once, is kept in the settings file so that encryption and its options can be turned on and off without typing it again; withdrawing it also turns encryption off · <span class="now" id="n_cr_ack"></span></div>
+          <div class="k air-only" id="cr_pq_k">Post-quantum</div><div class="seg air-only" id="cr_pq" data-opt="--encryption-pq"><button data-v="1">Required</button><button data-v="0">Off</button></div>
+          <div class="hint air-only" id="cr_pq_h">require the hybrid post-quantum key exchange (X25519 + ML-KEM-768): both stations must, or the link ends, never a fallback; a longer connect; default off; from the next link. Only in a build made with ./configure --enable-pqc</div>
+          <div class="k air-only">Trust (encryption)</div><div class="seg air-only" id="cr_trust" data-opt="--encryption-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
+          <div class="hint air-only">first contact (default): a new station's key is stored, not verified, at the first link (compare the SAS); stored only: only stations whose key is already stored here; verified only: links only with stations whose key you marked verified</div>
+          <div class="k air-only">Trust (verify)</div><div class="seg air-only" id="cr_vtrust" data-opt="--verify-trust"><button data-v="stored">Stored only</button><button data-v="tofu">First contact</button><button data-v="verified">Verified only</button></div>
+          <div class="hint air-only">the identity check's policy: stored only (default): only a key already stored here passes; first contact: a new station's key is stored, not verified, and the link goes on; verified only: only keys you marked verified. A "*" pre-shared key alone passes only with first contact (it does not show which station this is)</div>
+          <div class="k air-only">Set-up timeout (s)</div><div class="air-only"><input class="in" type="number" min="10" max="600" id="cr_wait" data-opt="--encryption-wait" style="width:100px"></div>
+          <div class="hint air-only">the other station's capability record and the handshake, each at most this long, 10-600; default 60; then the link is ended</div>
           <div class="k">Key directory</div><div style="display:flex;gap:6px;align-items:center;min-width:0"><input class="in" id="s_key_dir" data-opt="--key-dir" spellcheck="false" style="width:100%;max-width:300px"></div>
           <div class="hint">where the keys are kept (mode 0700); applies at next start; default ~/.config/signum/keys · <span class="now" id="n_s_key_dir"></span></div>
         </div>
@@ -1014,7 +1031,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <button class="btn" id="cr_keygen" data-opt="--keygen">Generate key pair</button>
           <button class="btn" id="cr_copy" data-opt="--show-key">Copy public key</button>
           <button class="btn" id="cr_save">Save public key…</button>
-          <button class="btn" id="cr_sendkey" title="sends this station's public key block as text on the current link (in clear on a plain link: a public key is not secret)">Send over the air</button>
+          <button class="btn air-only" id="cr_sendkey" title="sends this station's public key block as text on the current link (in clear on a plain link: a public key is not secret)">Send over the air</button>
           <button class="btn danger" id="cr_priv">Export private key…</button>
         </div>
         <textarea class="ta" id="cr_pub" readonly spellcheck="false" placeholder="no key pair yet: Generate key pair"></textarea>
@@ -1027,8 +1044,10 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="crrow"><input class="in" id="cri_call" placeholder="call (block without a Call line)" spellcheck="false" style="text-transform:uppercase;width:230px">
           <label class="saved" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="cri_force"> replace this station's key pair</label>
           <button class="btn primary" id="cri_go">Import</button></div>
+        <div class="crrow"><label class="saved" style="display:flex;gap:6px;align-items:center" title="pre-approve: the key is stored as verified at once. Only when you compared its fingerprint with its owner by a channel you trust (in person, by telephone). Never replaces a different stored key"><input type="checkbox" id="cri_ver"> I compared the fingerprint with its owner: store it VERIFIED</label>
+          <input class="in" id="cri_fp" placeholder="fingerprint you were given (optional: checked)" spellcheck="false" style="flex:1;min-width:180px"></div>
         <div class="crmsg" id="cri_msg"></div>
-        <div class="crnote">Imported public keys are stored as NOT verified: verify each one under Known stations after comparing the fingerprint.</div>
+        <div class="crnote">Imported public keys are stored as NOT verified unless you tick the box: verify each one under Known stations after comparing the fingerprint, or pre-approve it here (docs/md/encryption-keys.md "Before the bad day").</div>
       </div>
       <div class="card crypto-only" id="cr_peers" style="grid-column:1/-1"><h2>Known stations <span>public keys</span></h2>
         <div class="crtw"><table class="pk" id="cr_peer_t"><tr><td class="muted">—</td></tr></table></div>
@@ -1048,6 +1067,29 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="crrow"><input class="in" id="crp_phrase" type="password" autocomplete="off" placeholder="passphrase, at least 20 characters" style="flex:1;min-width:200px"><button class="btn" id="crp_ph">From passphrase</button></div>
         <div class="crmsg" id="cr_psk_msg"></div>
         <div class="crnote">A random key is stronger than a passphrase. The 4-character id is the same at both ends when the keys are the same. Export shows the block to give to the other operator (in person, encrypted mail; never over the air).</div>
+      </div>
+      <div class="card crypto-only" id="cr_ready" style="grid-column:1/-1"><h2>Readiness <span>if encryption were switched on now</span></h2>
+        <div class="crrow"><span class="rdy" id="crr_all">—</span><span class="saved" id="crr_sum"></span><button class="btn" id="crr_go">Check again</button><button class="btn" id="crr_bak" title="say that the private key (and the key directory) is backed up now; Export private key… records it too">I backed up the keys</button></div>
+        <div class="crtw"><table class="pk" id="crr_items"><tr><td class="muted">—</td></tr></table></div>
+        <div class="crtw"><table class="pk" id="crr_st"><tr><td class="muted">—</td></tr></table></div>
+        <div class="crmsg" id="crr_msg"></div>
+        <div class="crnote">Nothing here switches anything on. It says what a link to each station known here (stored keys, rosters, the address book, the map) would do if encryption were on, and what to do before the day. Console: CRYPTO CHECK; command line: signum --crypto-check.</div>
+      </div>
+      <div class="card crypto-only" id="cr_rost" style="grid-column:1/-1"><h2>Rosters <span>many stations' keys in one file</span></h2>
+        <div class="crtw"><table class="pk" id="crro_t"><tr><td class="muted">—</td></tr></table></div>
+        <textarea class="ta" id="crro_text" spellcheck="false" placeholder="paste a -----BEGIN SIGNUM ROSTER----- block (or a SIGNER KEY block to trust), or open a file"></textarea>
+        <div class="crrow"><input type="file" id="crro_file" accept=".txt,.roster,text/plain" style="max-width:100%;font-size:12px;color:var(--dim)"></div>
+        <div class="crrow"><input class="in" id="crro_fp" placeholder="its fingerprint, as given by its issuer (at least 8 characters)" spellcheck="false" style="flex:1;min-width:200px">
+          <label class="saved" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="crro_ver"> I compared it: stations VERIFIED</label>
+          <button class="btn primary" id="crro_imp">Import roster</button><button class="btn" id="crro_trust">Trust signer key</button></div>
+        <div class="crrow"><input class="in" id="crro_name" placeholder="roster name (e.g. GROUP-A)" spellcheck="false" style="text-transform:uppercase;width:200px">
+          <label class="saved" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="crro_sign" checked> sign it</label>
+          <label class="saved" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="crro_all"> unverified stations too</label>
+          <button class="btn" id="crro_exp">Export my roster…</button><button class="btn" id="crro_sk">My signer key…</button></div>
+        <h2 style="margin-top:10px">Trusted signers <span>a roster signed by one is pre-approved</span></h2>
+        <div class="crtw"><table class="pk" id="crro_sg"><tr><td class="muted">—</td></tr></table></div>
+        <div class="crmsg" id="crro_msg"></div>
+        <div class="crnote">A roster from a signer you trust (an HQ key, compared once out of band) pre-approves every station in it. An unsigned roster, or one from an unknown signer, is imported NOT verified unless you compare its fingerprint and tick the box. A roster never replaces a key already stored for a station; a disagreement is shown in Readiness.</div>
       </div>
       <div class="card"><h2>Settings file <span>read at start</span></h2>
         <div id="c_file" class="kv"></div>
@@ -1084,6 +1126,11 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <label class="chk" style="margin-top:0"><input type="checkbox" id="chatlisten"> Listen for calls</label>
       <button class="btn danger" id="chathangup">Hang up</button>
       <span class="saved" id="chatstate" style="align-self:center">not linked</span>
+    </div>
+    <div class="crow destrow" id="chatdest" style="display:none" title="docs/md/transports.md &quot;Which transport is used&quot;: the map entry">
+      <span class="saved desttext" id="chatdesttext"></span>
+      <label class="chk" style="margin-top:0"><input type="checkbox" id="chatdestman"> Use my own modem and frequency</label>
+      <span id="chatdestbox" class="destbox" style="display:none"><select id="chatdestmodem"></select> <input id="chatdestkhz" placeholder="kHz" size="9"> <input id="chatdestmode" placeholder="mode (optional)" size="9"> <button class="btn" id="chatdestset">Use</button></span>
     </div>
     <div class="chatwrap">
       <div id="chatpeers"></div>
@@ -1173,12 +1220,17 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
       <button class="btn danger" id="syncstop">Stop</button>
       <span class="saved" id="syncstate" style="align-self:center">not syncing</span>
     </div>
+    <div class="crow destrow" id="syncdest" style="display:none" title="docs/md/transports.md &quot;Which transport is used&quot;: the map entry">
+      <span class="saved desttext" id="syncdesttext"></span>
+      <label class="chk" style="margin-top:0"><input type="checkbox" id="syncdestman"> Use my own modem and frequency</label>
+      <span id="syncdestbox" class="destbox" style="display:none"><select id="syncdestmodem"></select> <input id="syncdestkhz" placeholder="kHz" size="9"> <input id="syncdestmode" placeholder="mode (optional)" size="9"> <button class="btn" id="syncdestset">Use</button></span>
+    </div>
     <div id="syncmc" style="display:none;margin:4px 0 8px" title="docs/md/transports.md &quot;wrol-xara&quot;"></div>
     <div class="chatwrap">
       <div id="syncpeers"></div>
       <div class="chatmain">
         <div id="syncprog">
-          <div class="saved" style="margin-bottom:8px">A folder kept identical with each station lives in <code id="syncroot">~/.local/state/signum/sync/&lt;CALL&gt;/</code>. Call a station (or Listen) to sync — only what changed moves, both ways.</div>
+          <div class="saved" style="margin-bottom:8px">A folder kept identical with each station lives in <code id="syncroot">~/signum/&lt;CALL&gt;/</code>. Call a station (or Listen) to sync — only what changed moves, both ways.</div>
           <details id="synclayout"><summary>Folder layout: which folder is for what</summary>
             <div class="saved" style="margin:6px 0 8px">Signum makes these folders and makes them again if one is deleted.</div>
             <table class="pk" style="font-size:12px">
@@ -1247,11 +1299,18 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <div class="card mdm-card" style="margin-top:12px" title="ALE (docs/md/ale.md): call a station on the best channel its schedule puts it on, or probe the path both ways">
       <div class="crow" style="margin-top:0">
         <b>ALE</b>
-        <input id="alepeer" placeholder="call" maxlength="11" style="width:100px;text-transform:uppercase">
+        <input id="alepeer" placeholder="call" maxlength="60" style="width:110px;text-transform:uppercase" title="a call sign; for the link probe also a list, @LABEL or *">
         <button class="btn" id="aleplan" title="the channels an ALE call would try, best first, from the station's schedule and both charts">Channels</button>
         <button class="btn primary" id="alecall" title="call it on the best channel (CALL, its ACK) and sync with it there; no answer: the next channel">Call &amp; sync</button>
         <input id="alekhz" placeholder="kHz (here)" style="width:90px">
         <button class="btn" id="aleprobe" title="PROBE, its ACK, our REPORT: both stations learn the S/N both ways, no link (at this kHz, or here)">Probe</button>
+      </div>
+      <div class="crow">
+        <b title="docs/md/sounding.md, Probes over external modems and IP">Link probe</b>
+        <select id="prtr" title="the transport: an external modem or TCP. Calls the station (call, list, @LABEL, * = every station it has a way for), sends a PROBE, waits for the ACK, hangs up: the result goes into the channel chart">
+          <option>vara-fm</option><option>vara-hf</option><option>ardop</option><option>ax25-1200</option><option>ax25-9600</option><option>robust-packet</option><option>kiss</option><option>tcp</option>
+        </select>
+        <button class="btn" id="prlink" title="the connectivity check: can I connect over this transport and get an ACK from the other end? Uses the modem's own connect, nothing else">Probe link</button>
       </div>
       <div id="aleout"></div>
     </div>
@@ -1274,7 +1333,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="schtwrap"><table class="scht" id="schtab"><thead><tr>
           <th title="in use">on</th><th>id</th><th title="daily, mon,wed,..., weekdays, weekends, or a date YYYY-MM-DD">days</th><th title="UTC HH:MM">at (UTC)</th><th title="repeat every N minutes (0 once)">every</th><th title="UTC HH:MM (empty: end of day)">until</th>
           <th title="dial frequency, kHz (0: the current scheduled frequency, for sound and sync)">kHz</th><th title="Hamlib MODE[:PASSBAND] to hold there">mode</th><th title="RF POWER %">power</th><th title="run the tune after the frequency change (a transmission)">tune</th>
-          <th>action</th><th title="sync: the station to call">peer</th><th title="channel id in the sounding and chart">chan</th><th title="sync: if no link at its own frequency, call again on the current scheduled frequency">+cur</th><th title="sync: choose the channel by ALE (kHz 0): call on the best channel the station's schedule puts it on">ALE</th>
+          <th>action</th><th title="signum-hf: Signum's own modem. Any other: an external modem or TCP. Over those, sound and probe are a connect-and-ACK check of the station(s) in peer (docs/md/sounding.md), and qsy moves the rig; nothing else runs there">transport</th><th title="sync, probe: the station to call. Over an external transport (sound or probe): a call, a list (N0AAA,N0BBB), @LABEL (the label typed on the Soundings map) or * ; empty = every station the transport has a way for">peer</th><th title="channel id in the sounding and chart">chan</th><th title="sync: if no link at its own frequency, call again on the current scheduled frequency">+cur</th><th title="sync: choose the channel by ALE (kHz 0): call on the best channel the station's schedule puts it on">ALE</th>
           <th title="attended: transmits only while presence is confirmed; unattended: automatic control (97.221(b) segments only)">control</th><th title="minutes it may wait for a link to end">grace</th><th></th>
         </tr></thead><tbody></tbody></table></div>
         <div class="crow">
@@ -1361,6 +1420,8 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="schtwrap"><table class="scht nttab" id="ndtab"><thead><tr><th>node</th><th>labels</th><th>position</th><th>links</th><th>services</th><th>valid until</th><th>trust</th></tr></thead><tbody></tbody></table></div>
         <div class="schh">Aliases <span class="saved" id="ntacount"></span> <button class="btn sm" id="alnew" title="a distribution list: calls, @labels, @aliases and internet addresses">New alias</button></div>
         <div class="schtwrap"><table class="scht nttab" id="altab"><thead><tr><th>alias</th><th>owner</th><th>members</th><th>expands to</th><th>valid until</th></tr></thead><tbody></tbody></table></div>
+        <div id="ntactbox" style="display:none"><div class="schh" title="docs/md/routing.md, Areas and the backbone">Active list <span class="saved" id="ntactcount"></span></div>
+        <div class="schtwrap"><table class="scht nttab" id="acttab"><thead><tr><th>station</th><th>area</th><th>last seen</th><th>labels</th><th>listed by</th></tr></thead><tbody></tbody></table></div></div>
       </div>
       <div class="ntside">
         <div id="ntdetail"><div class="mgempty">Pick a node or an alias to see all it says.</div></div>
@@ -1386,6 +1447,19 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <label for="ndlabels">Labels</label><div><input id="ndlabels" placeholder="HQ, ALL-NM (group)" style="width:260px" title="labels this station offers; a group label ends in (group)"> <button class="btn sm" id="ndlabset">Set labels</button></div>
         <label for="ntsvc">Services</label><div><input id="ntsvc" placeholder="relay, winlink" style="width:260px" title="what this station offers, said in its record (free words)"> <button class="btn sm" id="ntsvcset">Set services</button> <span class="saved" id="ntfixed"></span></div>
         <label>Position</label><div><label class="chk" style="margin-top:0;display:inline-flex"><input type="checkbox" id="ntsharepos"> in our record</label> <span class="saved" id="ntposnote"></span></div>
+        <label for="ntwatch" title="docs/md/nodes.md, The watch plan">Watch</label><div><textarea id="ntwatch" rows="2" spellcheck="false" style="width:420px;max-width:100%;box-sizing:border-box;vertical-align:top" placeholder="vara-fm 145050 00:00-24:00 daily&#10;signum-hf 7102 14:00-16:00 sat,sun mode=PKTUSB" title="where this station listens and when, beyond what the schedule and the modems say: one per line, TRANSPORT KHZ [HH:MM-HH:MM UTC] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]; KHZ 0 = none or not known"></textarea> <button class="btn sm" id="ntwatchset">Set watch</button>
+          <div class="saved" id="ntwatchnote"></div></div>
+        <label for="ntarea" title="docs/md/routing.md, Areas and the backbone">Area</label><div><input id="ntarea" maxlength="16" placeholder="none" spellcheck="false" style="width:110px;text-transform:uppercase" title="this station's area: its record stays in the area, other areas are reached through the backbone (empty: none, the flat mesh)">
+          <label class="chk" style="margin-top:0;display:inline-flex" title="a backbone node (area 0): typically an HF hub; it carries traffic between the areas and publishes its area's part of the active list"><input type="checkbox" id="ntbb"> backbone node</label>
+          <button class="btn sm" id="ntareaset">Set area</button> <span class="saved" id="ntareanote"></span></div>
+        <label title="docs/md/nodes.md, Fixed, portable, mobile">Operation</label><div>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="this station stays where it is"><input type="checkbox" id="ntkf"> fixed</label>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="this station is set up away from home for a while (field day, a trip) and then taken down"><input type="checkbox" id="ntkp"> portable</label>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="this station operates while moving (a vehicle, a boat): its position may be old by the time you read it"><input type="checkbox" id="ntkm"> mobile</label>
+          <button class="btn sm" id="ntkindset">Set</button> <span class="saved" id="ntkindnote"></span></div>
+        <label title="docs/md/nodes.md, Emergency power">Power</label><div>
+          <label class="chk" style="margin-top:0;display:inline-flex" title="in a power outage this station has backup power (battery, solar, generator) and is likely on it. It does not mean it runs on backup power now. Shown as ⚡ on the map, so others know whom to try first when the grid is down"><input type="checkbox" id="ntpow"> emergency power available</label>
+          <span class="saved" id="ntpownote"></span></div>
         <label>Call key</label><div><span class="saved" id="ntck"></span> <button class="btn sm" id="ntckmake" title="this call will have more than one node: make the key that vouches for each of them">Make call key</button> <button class="btn sm" id="ntckimp">Import…</button> <button class="btn sm" id="ntckexp">Export…</button> <button class="btn sm danger" id="ntckdrop">Forget</button>
           <div id="ntckbox" style="display:none;margin-top:6px"><textarea id="ntcktext" rows="3" spellcheck="false" style="width:100%;box-sizing:border-box" placeholder="signum-call-key 1 / CALL / key: paste the call key from the call's first node"></textarea><div class="mgbtns" style="margin:4px 0"><button class="btn sm primary" id="ntckok">Use this key</button><button class="btn sm" id="ntckclose">Close</button><span class="saved" id="ntcknote"></span></div></div></div>
         <label for="nthome">Mail home</label><div><select id="nthome"></select> <button class="btn sm" id="nthomeset">Set</button> <span class="saved" id="nthomenote"></span></div>
@@ -1746,9 +1820,17 @@ function buildApply(b) {
     ["mocard", "compcard"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
   }
   if (!build.updates) ["updcard", "updbanner"].forEach(id => { const e = D(id); if (e) e.style.display = "none"; });
-  const s = build.signing;
+  signingShow(build.signing);
+}
+// Signing now (the run-time switch, docs/md/signing.md): the signing fields, or the line saying why there are none
+function signingShow(s) {
+  build.signing = !!s;
   ["ksignh", "ktabwrap", "ntglab", "ntgdiv"].forEach(id => { const e = D(id); if (e) e.style.display = s ? "" : "none"; });
   ["knosign", "ntunsigned"].forEach(id => { const e = D(id); if (e) e.style.display = s ? "none" : ""; });
+  if (build.can_sign && !s) {   // a build that can sign, with the switch off
+    D("knosign").innerHTML = `Signing keys <span class="saved">signing is OFF (the switch: Configure, Encryption): soundings go out unsigned and none is checked (docs/md/signing.md)</span>`;
+    D("ntunsigned").textContent = "Signing is off (the switch on the Configure tab; built in, off by default): nothing sent over the air is signed and no signature received is checked, so every record, alias and message on this map is only what it claims. Internet links are still encrypted and their keys still checked (Network transports).";
+  }
 }
 function setBrand() { D("brand").innerHTML = `<span class="mk">${makerText.replace(/[&<>"]/g, "")}</span> &nbsp;&middot;&nbsp; <b>HF data modem</b>`; }
 setBrand();
@@ -2082,7 +2164,10 @@ function peerPanel(p) {
 // the panel is rebuilt only when the shown modem's key changes; otherwise only lamps and windows change. Which modem:
 // the one carrying the link; with no link, the one picked here (kept in this browser), by default Signum's own modem
 // where the build has one, else the first radio modem configured.
-const XP = {lay: {}, st: {}, order: [], active: "", built: "", choice: "", asked: 0, pick: (() => { try { return localStorage.getItem("signum.panel.modem") || ""; } catch (e) { return ""; } })()};
+// pick: the modem chosen on the selector, kept per set of modems this Signum has (a pick made with another set, e.g. on
+// another loopback on the same port, does not carry over); forced: the modem --use-modem names (the Configure tab's
+// Modem: a panel id, "own", "" = auto), shown while no link is up, ahead of the pick (the selector is hidden then)
+const XP = {lay: {}, st: {}, order: [], active: "", built: "", choice: "", asked: 0, pick: "", pickKey: "", forced: ""};
 const xpWanted = () => build.network && !modemOnly;
 function xpReq() { if (xpWanted() && Date.now() - XP.asked > 2000) { XP.asked = Date.now(); quiet({type: "modem_panel"}); } }
 function xpMsg(m) {
@@ -2094,13 +2179,17 @@ function xpMsg(m) {
   }
   if (m.event === "state" && mods.some(x => !XP.lay[x.id] || XP.lay[x.id].key !== x.key)) xpReq();   // a layout missed
   XP.active = d.active || "";
-  xpSelector(); xpShow();
+  XP.forced = d.forced || "";
+  if (d.use_modem) { UM.now = d.use_modem; UM.why = d.use_modem_why || ""; }
+  xpSelector(); xpShow(); umField();
 }
 function xpRadio() { return XP.order.filter(id => XP.lay[id].L.radio); }
 function xpChoose() {
   const own = build.modem && !!last && last.detail && (last.detail.state === "connected" || last.detail.state === "calling");
   if (own) return "own";
   if (XP.active && XP.lay[XP.active]) return XP.active;
+  if (XP.forced === "own" && build.modem) return "own";
+  if (XP.forced && XP.lay[XP.forced]) return XP.forced;
   if (XP.pick === "own" && build.modem) return "own";
   if (XP.pick && XP.lay[XP.pick]) return XP.pick;
   if (build.modem) return "own";
@@ -2109,13 +2198,15 @@ function xpChoose() {
 function xpSelector() {
   const sel = D("psel"), opts = (build.modem ? [["own", "Signum modem"]] : []).concat(XP.order.map(id => { const L = XP.lay[id].L, t = L.title.length > 34 ? L.title.slice(0, 33) + "…" : L.title; return [id, t + (L.where ? " · " + L.where : "")]; }));
   const sig = JSON.stringify(opts);
+  const key = "signum.panel.modem:" + opts.map(o => o[0]).join(",");
+  if (XP.pickKey !== key) { XP.pickKey = key; try { XP.pick = localStorage.getItem(key) || ""; } catch (e) { XP.pick = ""; } }
   if (sel.dataset.sig !== sig) {
     sel.dataset.sig = sig;
     sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
   }
-  sel.style.display = opts.length > 1 && xpWanted() ? "" : "none";
+  sel.style.display = opts.length > 1 && xpWanted() && !XP.forced ? "" : "none";
 }
-D("psel").onchange = () => { XP.pick = D("psel").value; try { localStorage.setItem("signum.panel.modem", XP.pick); } catch (e) {} xpShow(); };
+D("psel").onchange = () => { XP.pick = D("psel").value; try { localStorage.setItem(XP.pickKey, XP.pick); } catch (e) {} xpShow(); };
 const xsafe = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
 function xpBuild(id) {
   const L = id === "none" ? {title: "No modem", where: "", note: "", groups: [], readouts: []} : XP.lay[id].L;
@@ -2161,7 +2252,30 @@ function xpRender(id) {
     if (box.title !== t) { box.title = t; tipRefresh(box); }
   }
 }
+// The Disconnect on this panel (owner, 2026-12-28: "it should work like the native one. one click acts nicely. two
+// clicks forces it"): the first press ends the link in order (link_end: the chat's and the sync's own ends, then the
+// modem's disconnect), its lamp lit until the link is down; a second press while lit (or within 2 s) cuts it at once
+// (link_end hard). With no link on this modem it does nothing.
+const xd = {at: 0, ending: false};
+(() => {
+  const b = D("xpbdisc"), up = () => b.classList.remove("down");
+  b.addEventListener("pointerdown", e => { b.classList.add("down"); try { b.setPointerCapture(e.pointerId); } catch (x) {} });
+  ["pointerup", "pointercancel", "lostpointercapture", "blur"].forEach(ev => b.addEventListener(ev, up));
+  b.addEventListener("click", () => {
+    if (!online || !XP.active) return;
+    if (xd.ending || Date.now() - xd.at < 2000) { send({type: "link_end", hard: true}); xd.at = 0; }
+    else { send({type: "link_end"}); xd.at = Date.now(); xd.ending = true; }
+    xdLamp();
+  });
+})();
+function xdLamp() {
+  if (!XP.active) xd.ending = false;
+  const l = D("XL_end");
+  if (l) setLed(l, xd.ending ? "yellow" : "off");
+  D("xpbdisc").disabled = !XP.active;
+}
 function xpShow() {
+  xdLamp();
   if (!xpWanted() && build.modem) { D("xpanel").style.display = "none"; return; }
   const c = xpWanted() ? xpChoose() : "none";
   const ownShown = c === "own";
@@ -2200,11 +2314,12 @@ function connect() {
     else if (m.type === "modem_panel") xpMsg(m);
     else if (m.type === "rx") addText("", m.text);
     else if (m.type === "monitor") addText("mon", (m.who ? `[listen] ${m.who}> ` : "[listen] *** ") + m.text + "\n");
-    else if (m.type === "link") { addText("ev", `\n[${m.up ? "link up" : "link down"}: ${m.call}]\n`); if ($("#linksbox").open) send({type: "links", limit: 100}); }
+    else if (m.type === "link") { addText("ev", `\n[${m.up ? "link up" : "link down"}: ${m.call}${m.via && m.via.transport ? " over " + m.via.transport : ""}]\n`); if ($("#linksbox").open) send({type: "links", limit: 100}); }
     else if (m.type === "link_logged") { if ($("#linksbox").open) send({type: "links", limit: 100}); }
     else if (m.type === "result") {
       if (paramReqs.get(m.id) === "_chat") { chatResult(m.id, m.ok, m.text); paramReqs.delete(m.id); }
       else if (paramReqs.get(m.id) === "_sched") { schResult(m); paramReqs.delete(m.id); }
+      else if (String(paramReqs.get(m.id)).startsWith("_dest:")) { if (m.ok === false) destErr(paramReqs.get(m.id).slice(6), m.text); paramReqs.delete(m.id); }
       else if (paramReqs.get(m.id) === "_po") { $("#ntmsg").style.color = m.ok ? "" : "#ffb3ad"; $("#ntmsg").textContent = (m.ok ? "" : "⚠ ") + m.text; paramReqs.delete(m.id); }
       else if (paramReqs.has(m.id)) { paramAnswer(paramReqs.get(m.id), m.text, m.ok); paramReqs.delete(m.id); }
       else if (m.text) addText("res", m.text.endsWith("\n") ? m.text : m.text + "\n");
@@ -2216,6 +2331,7 @@ function connect() {
     else if (m.type === "chat") chatMsg(m);
     else if (m.type === "sync") syncMsg(m);
     else if (m.type === "sched") schedMsg(m);
+    else if (m.type === "dest") { if (paramReqs.has(m.id)) paramReqs.delete(m.id); destMsg(m); }
     else if (m.type === "hello" && m.auth === "required") askLogin();
     else if (m.type === "hello") {
       if (m.mycall) setTitle(m.mycall);
@@ -2289,7 +2405,7 @@ function chatRenderPeers() {
   box.innerHTML = chatConvs.slice().sort((a, b) => b.last_at - a.last_at).map(c =>
     `<div class="cpeer${c.peer === chatSel ? " on" : ""}" data-peer="${esc(c.peer)}"><div class="cp-call">${esc(c.peer)}${c.unread ? `<span class="cp-un">${c.unread}</span>` : ""}</div><div class="cp-last">${esc(c.last || "")}</div></div>`).join("")
     || `<div class="saved" style="padding:8px">No conversations yet. Enter a call sign and press Call, or turn on Listen.</div>`;
-  box.querySelectorAll(".cpeer").forEach(e => e.onclick = () => chatOpen(e.dataset.peer));
+  box.querySelectorAll(".cpeer").forEach(e => e.onclick = () => { chatOpen(e.dataset.peer); destSelect("chat", e.dataset.peer); });
 }
 function chatOpen(peer) { chatSel = peer; chatRenderPeers(); send({type: "chat_history", peer, limit: 500}); }
 function chatRenderHistory(peer, msgs) {
@@ -2320,7 +2436,10 @@ function chatMsg(m) {
   if (m.event === "state") {
     chatSt = d;
     $("#chatlisten").checked = !!d.listening;
-    $("#chatstate").textContent = d.linked ? ("linked with " + d.peer) : d.calling ? ("calling " + d.calling + "…") : d.listening ? "listening for calls" : "not linked";
+    // which modem carries (or carried) the chat, as the Sync tab says it: shown, never chosen here (Signum picks it)
+    const via = v => v ? " via " + (v.transport === "signum" ? "Signum's own modem" + (v.detail ? " (" + v.detail + ")" : "") : (v.detail || v.transport) + (v.channel ? " (" + v.channel + ")" : "")) +
+      (v.protection && v.protection.startsWith("payload") ? ", " + v.protection_text : v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto})` : ", NOT encrypted") : "") : "";
+    $("#chatstate").textContent = d.linked ? ("linked with " + d.peer + via(d.via)) : d.calling ? ("calling " + d.calling + "…") : (d.listening ? "listening for calls" : "not linked") + (d.last_via ? "; last chat" + via(d.last_via) : "");
     if (d.linked && d.peer && chatSel !== d.peer) chatOpen(d.peer);
   } else if (m.event === "conversations") { chatConvs = d; chatRenderPeers(); }
   else if (m.event === "history") chatRenderHistory(m.peer, d);
@@ -2362,6 +2481,65 @@ $("#chatcallbtn").onclick = () => {   // call the typed call sign, else the sele
 };
 $("#chatlisten").onchange = () => send({type: "chat_listen", on: $("#chatlisten").checked});
 $("#chathangup").onclick = () => send({type: "chat_hangup"});
+$("#chatcall").addEventListener("change", () => destSelect("chat", $("#chatcall").value));
+
+// ---------------------------------------------------------------- the station picked in Chat or Sync
+// Picking a station (typing its call, clicking a conversation or a folder) selects the modem and tunes the radio
+// from its map entry for now (the API's dest_select; docs/md/transports.md "Which transport is used"), or from
+// the operator's own choice ("Use my own modem and frequency": dest_manual). Shown next to the station.
+let destModems = [], destCur = {chat: "", sync: ""};
+const destSt = {};                                 // peer -> the station's choice (dest_* replies and events)
+function destSelect(tab, peer) {
+  peer = (peer || "").trim().toUpperCase();
+  if (!peer || !build.network || modemOnly) return;
+  destCur[tab] = peer;
+  if (!destModems.length) quiet({type: "dest_state"});
+  paramReqs.set(nextId, "_dest:" + tab); send({type: "dest_select", peer, tab});
+}
+function destRender(tab) {
+  const p = destCur[tab], s = destSt[p], row = $("#" + tab + "dest");
+  if (!p || !s) { row.style.display = "none"; return; }
+  row.style.display = "";
+  const t = $("#" + tab + "desttext");
+  t.textContent = s.text || "";
+  t.classList.toggle("warn", s.tune === "not_controlled" || s.tune === "failed" || s.tune === "busy");
+  const man = s.choice === "manual";
+  if (document.activeElement !== $("#" + tab + "destman")) $("#" + tab + "destman").checked = man || $("#" + tab + "destbox").dataset.open === p;
+  $("#" + tab + "destbox").style.display = $("#" + tab + "destman").checked ? "" : "none";
+  const sel = $("#" + tab + "destmodem");
+  const cur = man ? s.manual.modem : (s.modem && s.modem !== "auto" ? s.modem : "");
+  sel.innerHTML = destModems.map(m => `<option value="${esc(m.modem)}">${esc(m.text)}</option>`).join("");
+  if (cur && destModems.some(m => m.modem === cur)) sel.value = cur;
+  if (document.activeElement !== $("#" + tab + "destkhz")) $("#" + tab + "destkhz").value = man ? (+s.manual.khz ? s.manual.khz : "") : (+s.khz ? s.khz : "");
+  if (document.activeElement !== $("#" + tab + "destmode")) $("#" + tab + "destmode").value = man ? s.manual.mode : (s.mode ? s.mode + (s.bw ? ":" + s.bw : "") : "");
+}
+function destMsg(m) {
+  const d = m.data || {};
+  if (m.event === "reply" && d.modems) { destModems = d.modems; (d.stations || []).forEach(s => destSt[s.peer] = s); destRender("chat"); destRender("sync"); return; }
+  if (m.event === "call") { (d.kind === "sync" ? syncLog : chatSys)(d.text || ""); return; }
+  if (m.event === "fallback" && d.call_note) (d.tab === "sync" ? syncLog : chatSys)(d.call_note);
+  if (!d.peer) return;
+  destSt[d.peer] = d;
+  destRender("chat"); destRender("sync");
+}
+function destErr(tab, text) { const t = $("#" + tab + "desttext"); $("#" + tab + "dest").style.display = ""; t.textContent = "⚠ " + text; t.classList.add("warn"); }
+for (const tab of ["chat", "sync"]) {
+  $("#" + tab + "destman").onchange = () => {
+    const p = destCur[tab];
+    if (!p) return;
+    if ($("#" + tab + "destman").checked) { $("#" + tab + "destbox").dataset.open = p; destRender(tab); return; }   // (applied with Use)
+    $("#" + tab + "destbox").dataset.open = "";
+    $("#" + tab + "destbox").style.display = "none";
+    if (destSt[p] && destSt[p].choice === "manual") { paramReqs.set(nextId, "_dest:" + tab); send({type: "dest_manual", peer: p, tab, clear: true}); }
+  };
+  $("#" + tab + "destset").onclick = () => {
+    const p = destCur[tab];
+    if (!p) return;
+    const khz = parseFloat(($("#" + tab + "destkhz").value || "0").replace(/,/g, "")) || 0;
+    paramReqs.set(nextId, "_dest:" + tab);
+    send({type: "dest_manual", peer: p, tab, modem: $("#" + tab + "destmodem").value, khz, mode: $("#" + tab + "destmode").value.trim().toUpperCase()});
+  };
+}
 
 // ---------------------------------------------------------------- Sync (Dropbox-like file sync)
 let syncSt = {}, syncStart = 0;
@@ -2374,7 +2552,7 @@ const syncFmtT = s => { if (s < 0 || !isFinite(s)) return "—"; s = Math.round(
 function syncRenderPeers(list) {
   $("#syncpeers").innerHTML = list.map(c => `<div class="cpeer" data-peer="${esc(c.peer)}"><div class="cp-call">${esc(c.peer)}</div><div class="cp-last">${c.files} file${c.files !== 1 ? "s" : ""}, ${syncFmtB(c.bytes)}</div></div>`).join("")
     || `<div class="saved" style="padding:8px">No synced folders yet. Enter a call sign and press Call &amp; sync.</div>`;
-  $("#syncpeers").querySelectorAll(".cpeer").forEach(e => e.onclick = () => { $("#synccall").value = e.dataset.peer; syncSel = e.dataset.peer; syncRenderChecks(); send({type: "sync_checks", peer: syncSel}); });
+  $("#syncpeers").querySelectorAll(".cpeer").forEach(e => e.onclick = () => { $("#synccall").value = e.dataset.peer; syncSel = e.dataset.peer; syncRenderChecks(); send({type: "sync_checks", peer: syncSel}); destSelect("sync", e.dataset.peer); });
 }
 function syncLog(text) { const l = $("#synclog"); l.insertAdjacentHTML("beforeend", `<div class="csys">${esc(text)}</div>`); l.scrollTop = l.scrollHeight; }
 function syncRenderFiles() {
@@ -2408,7 +2586,7 @@ function syncMsg(m) {
     if (d.root) $("#syncroot").textContent = d.root.replace(/\/+$/, "") + "/" + (d.peer || d.calling || "<CALL>") + "/";
     // which transport carries (or carried) the sync: shown, never chosen here (Signum picks the transport)
     const via = v => v ? " over " + (v.transport === "signum" ? "the radio link" : v.detail + (v.channel ? " (" + v.channel + ")" : "")) +
-      (v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto}${v.verified ? ", key verified" : ", key NOT verified"})` : ", NOT encrypted") : "") : "";
+      (v.protection && v.protection.startsWith("payload") ? ", " + v.protection_text : v.modem_crypto ? (v.encrypted ? `, encrypted by the modem (${v.modem_crypto}${v.verified ? ", key verified" : ", key NOT verified"})` : ", NOT encrypted") : "") : "";
     $("#syncstate").textContent = d.syncing ? ("syncing with " + d.peer + via(d.via)) : d.calling ? ("calling " + d.calling + (d.trying ? " over " + d.trying : "") + "…") : (d.listening ? "listening for sync calls" : "not syncing") + (d.last_via ? "; last sync" + via(d.last_via) : "");
     $("#syncbarwrap").style.display = d.syncing ? "block" : "none";
     if (d.syncing && !syncStart) syncStart = Date.now();
@@ -2478,6 +2656,17 @@ function bndExp(b) {
   const ex = b.never ? "never expires (kept until delivered or cancelled)" : b.expires ? `expires ${b.expires > now ? "in " + bndDur(b.expires - now) : "now"} (${new Date(b.expires * 1000).toISOString().slice(0, 16).replace("T", " ")}Z)` : "";
   return `<span class="bex">${esc([age, ex].filter(x => x).join(" · "))}</span>`;
 }
+// a destination set's copy and staging (docs/md/bundles.md "One bundle for many destinations", routing.md "Portable and
+// mobile destinations"): "one copy for 5 destinations via X", "split here: 2 via A, 3 via B", "staged at HB1, HB2 (...)"
+function bndMulti(b) {
+  const p = [];
+  if (b.carry && b.carry.length > 1) p.push(`one copy for ${b.carry.length} destinations${b.hop ? " via " + b.hop : ""} (${b.carry.join(", ")})`);
+  else if (b.carry && b.dsts) p.push(`the copy for ${b.carry.join(", ")} (of ${b.dsts.length} destinations)`);
+  if (b.split) p.push(b.split);
+  if (b.stage_at && !b.split) p.push(`staged copy for ${b.stage_at}` + (b.stage_set ? ` (staged at ${b.stage_set.join(", ")})` : ""));
+  if (b.mstat) { const done = Object.entries(b.mstat).filter(([, a]) => a.s === "delivered").length; if (b.dsts) p.push(`${done} of ${(b.carry || b.dsts).length} answered as delivered`); }
+  return p.join(" · ");
+}
 function bndRender() {
   const list = bndList.filter(b => b.type !== "custody");
   const rows = list.slice(0, 200).map(b => {
@@ -2485,7 +2674,7 @@ function bndRender() {
     const ch = b.chunk && b.chunk[1] > 1 ? ` (${b.chunk[0] + 1}/${b.chunk[1]})` : "";
     const t = b.updated ? new Date(b.updated * 1000).toISOString().slice(5, 16).replace("T", " ") : "";
     return `<div class="bndrow bnd-${esc(b.status)}" title="${esc(b.id)} · path ${esc((b.path || []).join(" → "))}"><span>${t}</span><span>${BND_ROLE[b.role] || esc(b.role)}</span>` +
-      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}${b.sig === "verified" ? " (verified)" : b.sig ? " (" + (b.sig === "bad" ? "signature failed" : "unverified") + ")" : ""}</span><span class="bd">${esc(b.detail || "")}</span>${bndExp(b)}${bndRoute(b)}</div>`;
+      `<span>${esc(b.src)} → ${esc(b.dst)}</span><span>${what}${ch}</span><span>${b.prio}</span><span>${syncFmtB(b.size || 0)}</span><span class="bst">${esc(b.status)}${b.sig === "verified" ? " (verified)" : b.sig ? " (" + (b.sig === "bad" ? "signature failed" : "unverified") + ")" : ""}</span><span class="bd">${esc(b.detail || "")}</span>${bndExp(b)}${bndRoute(b)}${b.dsts || b.split || b.stage_at ? `<span class="bex">${esc(bndMulti(b))}</span>` : ""}</div>`;
   });
   $("#bndlist").innerHTML = rows.length ? rows.join("") : `<div class="saved">No bundles yet.</div>`;
   $("#bndlist").querySelectorAll(".bnr").forEach(e => e.onclick = () => send({type: "route_explain", id: e.dataset.id}));
@@ -2606,6 +2795,7 @@ function syncCheckMsg(ev, d) {
   }
 }
 $("#synccallbtn").onclick = () => { const p = $("#synccall").value.trim().toUpperCase(); if (p) send({type: "sync_call", peer: p}); };   // connect on the current frequency when no link is up, like chat
+$("#synccall").addEventListener("change", () => destSelect("sync", $("#synccall").value));
 $("#synclisten").onchange = () => send({type: "sync_listen", on: $("#synclisten").checked});
 $("#syncstop").onclick = () => send({type: "sync_stop"});
 $("#bndsend").onclick = () => {
@@ -2655,7 +2845,24 @@ function mgRecState(r) {
   if (st === "custody") return ["way", "on its way: " + hop + " has it" + eta];
   if (st === "mailbox") return ["way", "held at the post office " + hop + ver + ": delivered when " + r.dst + " collects it"];
   if (st === "group") return ["way", r.detail || "on its way to the group"];
+  if (st === "staged") return ["way", r.detail || "staged for a portable/mobile destination"];
+  if (st === "withdrawn") return ["delivered", r.detail || "delivered elsewhere; this staged copy withdrawn"];
   return ["way", st + (r.detail ? ": " + r.detail : "")];
+}
+// one member of a destination set (bundles.md "One bundle for many destinations"): its own answer, else its copy's state
+function mgMemState(r, to) {
+  const a = r && r.mstat && r.mstat[to];
+  if (!a) return mgRecState(r);
+  if (a.s === "delivered" || a.s === "failed" || a.s === "expired") return [a.s, a.d];
+  return ["way", a.d || a.s];
+}
+// a copy's split and staging lines ("one copy for N destinations via X", "split here: ...", "staged at ...")
+function mgCopyLines(r) {
+  let h = "";
+  if (r.carry && r.carry.length > 1) h += `<div class="d">one copy for ${r.carry.length} destinations${r.hop ? " via " + esc(r.hop) : ""}</div>`;
+  if (r.split) h += `<div class="d">${esc(r.split)}</div>`;
+  if (r.carry) h += r.carry.map(m => { const [cc, ss] = mgMemState(r, m); return `<div class="d"><span class="st-${cc}">${esc(m)}: ${esc(ss)}</span></div>`; }).join("");
+  return h;
 }
 // a sent item's overall status, from its bundles' records (chunks and copies per recipient)
 function mgOutState(o) {
@@ -2814,9 +3021,10 @@ function mgOpen(f, id) {
       return `<div class="one"><span class="st-${cc}">${esc(r.dst)}${r.chunk && r.chunk[1] > 1 ? ` (part ${r.chunk[0] + 1} of ${r.chunk[1]})` : ""}${r.type === "file" ? " · " + esc(r.name) : ""}: ${esc(ss)}</span>` +
         (r.route && r.route.length && cc !== "delivered" && cc !== "failed" && cc !== "expired" ? `<div class="d">route ${esc(r.route.join(" → "))}${r.internet ? " (an internet head start)" : ""}</div>` : "") +
         (r.path && r.path.length > 1 ? `<div class="d">so far: ${esc(r.path.join(" → "))}</div>` : "") +
-        (cc === "delivered" && r.detail ? `<div class="d">${esc(r.detail)}</div>` : "") + `</div>`; }).join("");
+        (cc === "delivered" && r.detail ? `<div class="d">${esc(r.detail)}</div>` : "") + mgCopyLines(r) + `</div>`; }).join("");
     const mem = (o.members || []).map(m => {
-      const r = (o.recs || []).find(x => x.id === m.id), [cc, ss] = r ? mgRecState(r) : (m.id && m.kind === "inet" ? ["delivered", "sent out by this station (the mail gateway)"] : ["held", "not sent"]);
+      const r = (o.recs || []).find(x => x.id === m.id && (!x.carry || x.carry.includes(m.to) || (x.mstat && x.mstat[m.to]))) || (o.recs || []).find(x => x.id === m.id),
+        [cc, ss] = r ? mgMemState(r, m.to) : (m.id && m.kind === "inet" ? ["delivered", "sent out by this station (the mail gateway)"] : ["held", "not sent"]);
       return `<div class="one"><span class="st-${cc}">${esc(m.to)}${m.kind === "inet" ? " (internet, by mail)" : ""}: ${esc(ss)}</span><div class="d">member of ${esc(m.via)}</div></div>`;
     }).join("");
     v.innerHTML = (o.net ? `<div class="mgtrain">TRAINING (network ${esc(o.net)}): not real traffic</div>` : "") +
@@ -3106,8 +3314,9 @@ function schNewEntry(s) {
   let n = s.entries.length + 1; while (s.entries.some(e => e.id === "e" + n)) n++;
   return {id: "e" + n, on: true, days: "daily", at: "00:00", every: 0, until: "", khz: 0, mode: "", power: 0, tune: false, action: "qsy", peer: "", chan: "", also_current: false, ale: false, control: "attended", grace: 5, note: ""};
 }
+const SCH_TRANSPORTS = ["signum-hf", "vara-fm", "vara-hf", "ardop", "ax25-1200", "ax25-9600", "robust-packet", "kiss", "tcp"];
 const SCH_COLS = [["on", "chk"], ["id", "text", 8], ["days", "text", 14], ["at", "text", 8], ["every", "num", 5], ["until", "text", 6], ["khz", "num", 10], ["mode", "text", 11], ["power", "num", 4],
-  ["tune", "chk"], ["action", "sel", ["qsy", "sound", "listen", "sync", "probe"]], ["peer", "text", 9], ["chan", "text", 4], ["also_current", "chk"], ["ale", "chk"], ["control", "sel", ["attended", "unattended"]], ["grace", "num", 4]];
+  ["tune", "chk"], ["action", "sel", ["qsy", "sound", "listen", "sync", "probe"]], ["transport", "sel", SCH_TRANSPORTS], ["peer", "text", 12], ["chan", "text", 4], ["also_current", "chk"], ["ale", "chk"], ["control", "sel", ["attended", "unattended"]], ["grace", "num", 4]];
 function schRenderEditor() {
   const s = schEdit;
   $("#schname").value = s ? s.name : ""; $("#schowner").value = s ? s.owner : ""; $("#schnote").value = s ? (s.note || "") : "";
@@ -3189,6 +3398,7 @@ function schedMsg(m) {
   else if (m.event === "keys") { sndKeys = d; keysRender(); }
   else if (m.event === "ale_plan") aleRenderPlan(d);
   else if (m.event === "ale") aleLog(d);
+  else if (m.event === "probe") probeLog(d);
   else if (m.event === "heard") { if ($("#p-sound").classList.contains("on")) quiet({type: "lqa_get", station: $("#lqasel").value || ""}); }
 }
 $("#schon").onchange = () => schReq({type: "sched_on", on: $("#schon").checked});
@@ -3212,6 +3422,17 @@ function aleLog(d) {
 }
 $("#aleplan").onclick = () => { if (alePeer()) schReq({type: "sched_ale_plan", peer: alePeer()}); };
 $("#alecall").onclick = () => { if (alePeer()) { schReq({type: "sched_ale_call", peer: alePeer()}); schReq({type: "sched_ale_plan", peer: alePeer()}); } };
+$("#prlink").onclick = () => { const p = alePeer(); schReq({type: "sched_probe", peer: p === "ALL" ? "*" : p, transport: $("#prtr").value, khz: +$("#alekhz").value || 0}); };
+// a connectivity probe's result (docs/md/sounding.md): either end
+function probeLog(d) {
+  const x = d.ok ? `${d.inbound ? "answered" : "ACK"}${d.inbound ? "" : ", round trip " + (+d.rtt_s).toFixed(2) + " s"}${d.snr !== null ? ", S/N " + d.snr + " dB" : ""}${d.peer_snr !== null ? ", it heard us at " + d.peer_snr + " dB" : ""}${d.bps ? ", " + d.bps + " bit/s" : ""}${d.level ? ", level " + d.level : ""}${d.retries ? ", " + d.retries + " retries" : ""}` : "FAILED: " + d.reason;
+  aleLines.unshift(new Date().toISOString().slice(11, 19) + "Z probe " + (d.inbound ? "from " : "of ") + d.peer + " over " + d.transport + ": " + x);
+  aleLines = aleLines.slice(0, 8);
+  const out = $("#aleout");
+  out.querySelectorAll(".alel").forEach(e => e.remove());
+  out.insertAdjacentHTML("beforeend", aleLines.map(l => `<div class="saved alel">${esc(l)}</div>`).join(""));
+  if ($("#p-sound").classList.contains("on")) { quiet({type: "lqa_get", station: $("#lqasel").value || ""}); quiet({type: "station_list"}); }
+}
 $("#aleprobe").onclick = () => { if (alePeer()) schReq({type: "sched_probe", peer: alePeer(), khz: +$("#alekhz").value || 0}); };
 $("#schnew").onclick = () => { schSel = null; schEdit = schNewSchedule(); schEdit.entries.push(schNewEntry(schEdit)); schRenderEditor(); schRenderList(); schFindings([]); };
 $("#schadd").onclick = () => { if (!schEdit) schEdit = schNewSchedule(); schEdit.entries.push(schNewEntry(schEdit)); schRenderEditor(); };
@@ -3374,7 +3595,7 @@ function sndDraw() {
     g.beginPath(); g.arc(x, y, 5 * dpr, 0, 2 * Math.PI);
     if (s.status === "never" || p.box) { g.strokeStyle = c; g.lineWidth = 2 * dpr; g.stroke(); } else { g.fillStyle = c; g.fill(); }
     const sg = sndSig(s.call);
-    label(x, y, s.call, [s.label + (s.source === "manual" ? " (typed)" : ""), sg && sg !== "unsigned" ? "sig " + sg : ""].filter(Boolean).join(" · "), c);
+    label(x, y, s.call + (ntKindTag(ntKindOf(s.call)) ? " " + ntKindTag(ntKindOf(s.call)) : ""), [s.label + (s.source === "manual" ? " (typed)" : ""), sg && sg !== "unsigned" ? "sig " + sg : ""].filter(Boolean).join(" · "), c);
   }
   const onMap = new Set((sndStations.stations || []).filter(s => s.pos).map(s => s.call));
   for (const n of sndNodes.nodes || []) {   // stations known only from their node record: a square, grey when expired
@@ -3382,14 +3603,14 @@ function sndDraw() {
     const c = n.state === "valid" ? "#b78cff" : "#59606a";
     const [x, y] = mapXY(cv, n.pos.lon, n.pos.lat);
     g.strokeStyle = c; g.lineWidth = 2 * dpr; g.strokeRect(x - 4 * dpr, y - 4 * dpr, 8 * dpr, 8 * dpr);
-    label(x, y, n.call, [(n.labels || []).map(l => "@" + l.name).join(" "), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
+    label(x, y, n.call + (ntKindTag(n.kind) ? " " + ntKindTag(n.kind) : ""), [(n.labels || []).map(l => "@" + l.name).join(" "), ntWatchNow(n), n.state !== "valid" ? n.state : ""].filter(Boolean).join(" · "), c);
   }
   mfDraw(cv, g, dpr, label);   // form results over the stations (Forms)
   const o = sndStations.own || {};
   if (o.have) {
     const [x, y] = mapXY(cv, o.lon, o.lat);
     g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillStyle = "#4aa8ff"; g.fillRect(-5 * dpr, -5 * dpr, 10 * dpr, 10 * dpr); g.restore();
-    label(x, y, sndStations.mycall || "", "this station", "#4aa8ff");
+    label(x, y, (sndStations.mycall || "") + (ntKindTag(ntKindOf(sndNodes.me)) ? " " + ntKindTag(ntKindOf(sndNodes.me)) : ""), "this station", "#4aa8ff");
   }
 }
 function sndFit() {   // the closest of the four levels that shows every station (and this one)
@@ -3415,7 +3636,7 @@ function sndRender() {
   if (document.activeElement !== $("#myfixed") && o.fixed !== undefined && !$("#myfixed").value) $("#myfixed").value = o.fixed || "";
   $("#prefsent").checked = !!sndStations.prefer_sent;
   $("#sttab tbody").innerHTML = (sndStations.stations || []).map(s => `<tr data-call="${esc(s.call)}"><td><b>${esc(s.call)}</b></td><td>${esc(s.label)}</td><td>${sndPos(s.pos)}</td><td>${esc(s.source)}</td>`
-    + `<td class="st-${esc(s.status)}">${esc(s.status)}</td><td>${sndAgo(s.last_t)}</td><td>${s.last_t ? (+s.last_snr).toFixed(1) + " dB" : "—"}</td><td>${s.khz ? schKhz(s.khz) : "—"}</td><td>${esc(s.chan)}</td><td class="sig-${esc(sndSig(s.call))}">${esc(sndSig(s.call) || "—")}</td></tr>`).join("")
+    + `<td class="st-${esc(s.status)}">${esc(s.status)}</td><td>${sndAgo(s.last_t)}</td><td>${s.probe === true || s.probe === false ? `<span title="the last evidence is a connectivity probe over ${esc(s.transport)}: ${s.probes_ok} of ${s.probes} answered">probe ${s.probe ? "ACK" : "no ACK"} (${esc(s.transport)})</span>` : s.last_t ? (+s.last_snr).toFixed(1) + " dB" : "—"}</td><td>${s.khz ? schKhz(s.khz) : "—"}</td><td>${esc(s.chan)}</td><td class="sig-${esc(sndSig(s.call))}">${esc(sndSig(s.call) || "—")}</td></tr>`).join("")
     || `<tr><td colspan="10" class="saved">no stations yet: soundings heard (SOUNDRx), links, or a position typed here</td></tr>`;
   $("#sttab tbody").querySelectorAll("tr[data-call]").forEach(tr => tr.onclick = () => {
     const s = sndStations.stations.find(x => x.call === tr.dataset.call); if (!s) return;
@@ -3429,11 +3650,16 @@ function lqaRender() {
   const sel = $("#lqasel"), cur = sel.value;
   sel.innerHTML = (d.stations || []).map(s => `<option${s === (cur || d.station) ? " selected" : ""}>${esc(s)}</option>`).join("");
   const rows = new Map();
-  for (const c of d.chart.cells || []) { const k = c.from + "|" + c.khz + "|" + c.chan; if (!rows.has(k)) rows.set(k, {from: c.from, khz: c.khz, chan: c.chan, h: []}); rows.get(k).h[c.hour] = c; }
-  $("#lqatab thead").innerHTML = "<tr><th>heard</th><th>kHz</th><th>chan</th>" + Array.from({length: 24}, (_, i) => `<th>${String(i).padStart(2, "0")}</th>`).join("") + "</tr>";
+  for (const c of d.chart.cells || []) { const tr = c.transport || "signum-hf", k = c.from + "|" + tr + "|" + c.khz + "|" + c.chan; if (!rows.has(k)) rows.set(k, {from: c.from, tr, khz: c.khz, chan: c.chan, h: []}); rows.get(k).h[c.hour] = c; }
+  $("#lqatab thead").innerHTML = "<tr><th>heard</th><th>kHz</th><th title=\"signum-hf: Signum's sounding and links (mean S/N, dB). Others: the connectivity probe over that transport (docs/md/sounding.md): the number is probes answered/sent in that UTC hour; green when the last one was answered, red when it was not\">chan</th>" + Array.from({length: 24}, (_, i) => `<th>${String(i).padStart(2, "0")}</th>`).join("") + "</tr>";
   const colr = v => { const t = Math.max(0, Math.min(1, (v + 20) / 30)); return `hsl(${Math.round(t * 120)},70%,${45 + t * 10}%)`; };
-  $("#lqatab tbody").innerHTML = [...rows.values()].map(r => `<tr><td><b>${esc(r.from)}</b></td><td>${r.khz ? schKhz(r.khz) : "—"}</td><td>${esc(r.chan)}</td>` + Array.from({length: 24}, (_, i) => {
+  $("#lqatab tbody").innerHTML = [...rows.values()].map(r => `<tr><td><b>${esc(r.from)}</b></td><td>${r.khz ? schKhz(r.khz) : "—"}</td><td>${r.tr === "signum-hf" ? "" : "<i>" + esc(r.tr) + "</i> "}${esc(r.chan)}</td>` + Array.from({length: 24}, (_, i) => {
     const c = r.h[i];
+    if (c && c.pn) {   // a connectivity probe: answered/sent, green or red by the last one, with what the link gave
+      const w = `${esc(r.from)} over ${esc(r.tr)} ${String(i).padStart(2, "0")}Z: ${c.pk} of ${c.pn} probes answered` + (c.pk ? `; mean connect ${(+c.ct).toFixed(1)} s, round trip ${(+c.rtt).toFixed(2)} s${c.bps ? ", " + Math.round(c.bps) + " bit/s" : ""}${c.lvl ? ", level " + c.lvl : ""}${c.rt ? ", " + (+c.rt).toFixed(1) + " retries" : ""}` : "") +
+        `; the last, ${schUtc(c.pt)}: ${c.pok ? "answered" : "FAILED" + (c.why ? " (" + esc(c.why) + ")" : "")}${c.psnr !== null && c.psnr !== undefined ? ", S/N " + c.psnr + " dB" : ""}${c.n ? `; mean S/N ${c.snr.toFixed(1)} dB over ${c.n}` : ""}`;
+      return `<td class="h" style="background:${c.pok ? "hsl(120,55%,40%)" : "hsl(0,65%,45%)"}" title="${w}">${c.pk}/${c.pn}</td>`;
+    }
     return c ? `<td class="h" style="background:${colr(c.snr)}" title="${esc(r.from)} ${String(i).padStart(2, "0")}Z: mean ${c.snr.toFixed(1)} dB over ${c.n} (last ${c.last_snr.toFixed(1)} dB, ${schUtc(c.last_t)}, ${esc(c.src)})">${Math.round(c.snr)}</td>` : `<td class="h"></td>`;
   }).join("") + "</tr>").join("") || `<tr><td colspan="27" class="saved">${esc(d.station)}'s chart is empty</td></tr>`;
 }
@@ -3522,6 +3748,11 @@ function keysRender() {
 // Every station's signed record and every alias, with filters; editing for what this station owns (its labels,
 // services, position in its record, call key and mail home, grants, its aliases). No raw JSON is ever edited here.
 let sndNodes = {}, ntSel = null, alEdit = null, alSugI = -1;
+// how a station is operated (its node record's "kd": f fixed, p portable, m mobile, any combination): words, and the short tag
+// (and e: emergency power available, nodes.md "Emergency power": ⚡ after the tag)
+const ntKindWords = k => ((k || "").includes("f") ? ["fixed"] : []).concat((k || "").includes("p") ? ["portable"] : [], (k || "").includes("m") ? ["mobile"] : [], (k || "").includes("e") ? ["emergency power"] : []).join(", ");
+const ntKindTag = k => (k || "").toUpperCase().split("").filter(c => "FPM".includes(c)).join("") + ((k || "").includes("e") ? "⚡" : "");
+const ntKindOf = call => { const n = (sndNodes.nodes || []).find(x => x.call === call); return n ? n.kind || "" : ""; };
 const ndDate = t => t ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : "—";
 const ntIsInet = x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x);
 const ntPos = n => !n.pos ? "—" : (n.pos.grid && /^grid/.test(n.pos.precision || "") ? n.pos.grid : n.pos.lat.toFixed(2) + ", " + n.pos.lon.toFixed(2)) + (n.pos.precision ? ` <span class="ntmem">(${esc(n.pos.precision)})</span>` : "");
@@ -3536,7 +3767,7 @@ function ntNodes() {
     if (show === "labels" && !(n.labels || []).length) return false;
     if (show === "mine" && base(n) !== (d.me || "").split("-")[0]) return false;
     if (!f) return true;
-    return [n.call, base(n), ...(n.labels || []).map(l => "@" + l.name), ...(n.services || [])].some(x => String(x).toUpperCase().includes(f));
+    return [n.call, base(n), ...(n.labels || []).map(l => "@" + l.name), ...(n.services || []), ...(n.watch || []).map(w => w.transport + " " + w.khz)].some(x => String(x).toUpperCase().includes(f));
   }).sort((a, b) => base(a).localeCompare(base(b)) || a.call.localeCompare(b.call));
 }
 function ntAliases() {
@@ -3556,6 +3787,32 @@ function nodesRender() {
   if (document.activeElement !== $("#ntsvc")) $("#ntsvc").value = (cfg.services || []).join(", ");
   $("#ntfixed").textContent = fixed.length ? "offered by running services: " + fixed.join(", ") : "";
   $("#ntsharepos").checked = cfg.share_position !== false;
+  // the watch plan: what a person declared (editable), and what the record also carries from elsewhere
+  const wp = d.watch || {};
+  if (document.activeElement !== $("#ntwatch")) $("#ntwatch").value = (wp.declared || []).join("\n");
+  $("#ntwatchnote").innerHTML = [(wp.fixed || []).length ? "from --watch: " + wp.fixed.map(esc).join("; ") : "",
+    (wp.modems || []).length ? "the modems: " + wp.modems.map(esc).join("; ") : "", (wp.schedule || []).length ? "the active schedule: " + wp.schedule.map(esc).join("; ") : "",
+    wp.dropped ? `⚠ ${wp.dropped} left out (the record carries ${wp.max})` : ""].filter(Boolean).join("<br>") || "nothing from the schedule or the modems (the scheduler is off, or no external modem on a radio)";
+  // areas (routing.md "Areas and the backbone"): ours, the backbone nodes of our area, the active list
+  const ar = d.areas || {};
+  if (document.activeElement !== $("#ntarea")) $("#ntarea").value = ar.saved_area || "";
+  $("#ntbb").checked = !!ar.saved_backbone;
+  $("#ntareanote").textContent = (ar.fixed ? `for this run: ${ar.area || "none"}${ar.backbone ? ", backbone" : ""} (--area / --backbone)` : "")
+    + (ar.area ? `${ar.fixed ? " · " : ""}${ar.backbone ? "a backbone node of area " + ar.area : "backbone node(s) of area " + ar.area + ": " + ((ar.backbone_nodes || []).join(", ") || "none on the map yet")}` : (ar.fixed ? "" : "none: the flat mesh"))
+    + (ar.note ? " · " + ar.note : "");
+  // how this station is operated (nodes.md "Fixed, portable, mobile"): any combination, or none said
+  const kd = d.kind || {};
+  if (!["ntkf", "ntkp", "ntkm"].includes(document.activeElement.id)) { $("#ntkf").checked = (kd.saved || "").includes("f"); $("#ntkp").checked = (kd.saved || "").includes("p"); $("#ntkm").checked = (kd.saved || "").includes("m"); }
+  const pw = d.power || {};   // emergency power (nodes.md)
+  if (document.activeElement.id !== "ntpow") { $("#ntpow").checked = !!pw.run; $("#ntpow").disabled = !!pw.fixed; }
+  $("#ntpownote").textContent = pw.fixed ? `for this run: ${pw.run ? "yes" : "no"} (--emergency-power)` : "";
+  $("#ntkindnote").textContent = kd.fixed ? `for this run: ${ntKindWords(kd.run) || "none"} (--station-kind)` : (kd.saved ? "" : "not said");
+  const act = ar.active || [];
+  $("#ntactbox").style.display = act.length || ar.area ? "" : "none";
+  $("#ntactcount").textContent = act.length ? `${act.length} station(s), ${act.filter(e => e.active).length} active in the last ${ar.active_hours || 48} h` : "";
+  $("#acttab tbody").innerHTML = act.map(e => `<tr class="${e.active ? "" : "nd-expired"}"><td class="nw"><b>${esc(e.call)}</b>${e.record ? ' <span class="ntmem">(record held)</span>' : ""}</td><td class="nw">${esc(e.area)}</td>`
+    + `<td class="nw">${ndDate(e.seen)}${e.active ? "" : " (quiet)"}</td><td>${(e.labels || []).map(l => esc("@" + l.replace(/^\+/, "")) + (l[0] === "+" ? " (group)" : "")).join(", ") || "—"}</td><td class="nw">${esc((e.by || []).join(", "))}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="saved">nothing yet: each area's backbone nodes publish it</td></tr>`;
   $("#ntposnote").textContent = mine.pos ? `${mine.pos.grid || ""} at the precision the soundings send (${mine.pos.precision || "?"}; Soundings tab)` : "no position (Soundings tab: a typed position, gpsd, and the precision sent)";
   $("#ndown").textContent = (d.key ? "our key " + d.key : "") + (d.me ? " · node " + d.me + (d.operator && d.operator !== d.me ? " of " + d.operator : "") : "");
   // the call key and the mail home (one call, several nodes)
@@ -3573,7 +3830,9 @@ function nodesRender() {
   const ref = d.refused || [], opr = d.op_refused || [], aref = (d.aliases || {}).refused || [];
   const warn = ref.map(r => `${esc(r.call)}: ${esc(r.why)} (key ${esc(r.key)}, ${ndDate(r.t)}) <button class="btn sm danger" data-ndtrust="${esc(r.call)}">Accept this key</button>`)
     .concat(opr.map(r => `${esc(r.node)} says it is a node of ${esc(r.call)} under another call key (${esc(r.key)}) <button class="btn sm danger" data-ndtrust="=${esc(r.call)}">Accept this call key</button>`))
-    .concat(aref.map(r => `@${esc(r.name)}: ${esc(r.why)} (${ndDate(r.t)}) <button class="btn sm danger" data-altrust="${esc(r.name)}">Accept ${esc(r.owner)}'s @${esc(r.name)}</button>`));
+    .concat(aref.map(r => `@${esc(r.name)}: ${esc(r.why)} (${ndDate(r.t)}) <button class="btn sm danger" data-altrust="${esc(r.name)}">Accept ${esc(r.owner)}'s @${esc(r.name)}</button>`))
+    // another network flavor (compatibility.md): its records are refused until one side updates; nothing to accept
+    .concat((d.other_flavor || []).map(r => `${esc(r.why)} (its record by ${esc(r.from)}, ${ndDate(r.t)}; not routed to)`));
   $("#ndwarn").style.display = warn.length ? "" : "none";
   $("#ndwarn").innerHTML = warn.join("<br>");
   $("#netbadge").textContent = warn.length ? String(warn.length) : "";
@@ -3588,7 +3847,7 @@ function nodesRender() {
     last = multi ? b : "";
     const lab = (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled && !l.proven ? " (no grant)" : "")).join(", ") || "—";
     const tr = n.call === d.me ? "own" : n.trust;
-    rows.push(`<tr class="ntrow nd-${esc(n.state)}${multi ? " ntsub" : ""}${ntSel && ntSel.k === "n" && ntSel.id === n.call ? " on" : ""}" data-node="${esc(n.call)}"><td class="nw"><b>${esc(n.call)}</b>${n.call === d.me ? ' <span class="ntmem">(this station)</span>' : ""}${n.op_proven ? ` <span class="ntmem" title="its record is signed for by ${esc(n.op_call)}'s call key">✓ ${esc(n.op_call)}</span>` : ""}</td>`
+    rows.push(`<tr class="ntrow nd-${esc(n.state)}${multi ? " ntsub" : ""}${ntSel && ntSel.k === "n" && ntSel.id === n.call ? " on" : ""}" data-node="${esc(n.call)}"><td class="nw"><b>${esc(n.call)}</b>${n.call === d.me ? ' <span class="ntmem">(this station)</span>' : ""}${n.op_proven ? ` <span class="ntmem" title="its record is signed for by ${esc(n.op_call)}'s call key">✓ ${esc(n.op_call)}</span>` : ""}${n.kind ? ` <span class="ntmem" title="${esc(ntKindWords(n.kind))}">${esc(ntKindTag(n.kind))}</span>` : ""}${n.area ? ` <span class="ntmem" title="its area (routing.md, Areas and the backbone)">area ${esc(n.area)}${n.backbone ? " · backbone" : ""}</span>` : ""}</td>`
       + `<td>${lab}</td><td class="nw">${ntPos(n)}</td><td>${(n.links || []).length ? (n.links || []).map(l => esc(l.peer)).join(", ") : "—"}</td><td>${esc((n.services || []).join(", ")) || "—"}</td>`
       + `<td class="nw">${ndDate(n.expires)}${n.state !== "valid" ? " (" + esc(n.state) + ")" : ""}</td><td class="nw">${esc(tr)} <code>${esc(n.key)}</code></td></tr>`);
   }
@@ -3608,6 +3867,14 @@ function nodesRender() {
   ntDetail();
   if ($("#p-sound").classList.contains("on")) sndDraw();
 }
+// a station's watch plan (nodes.md "The watch plan"): each transport and frequency, when, and whether it answers there
+function ntWatchOne(w) {
+  return `${esc(w.transport)}${w.khz ? " " + esc(String(w.khz)) + " kHz" : " (no frequency said)"}${w.mode ? " " + esc(w.mode) : ""}${w.bw ? " " + w.bw + " Hz" : ""}`;
+}
+function ntWatchRows(n) {
+  return (n.watch || []).map(w => `<div class="ntmem${w.now && w.listen ? " st-delivered" : ""}">${ntWatchOne(w)} · ${esc(w.from)}-${esc(w.to)} ${esc(w.days)}${w.listen ? "" : " · does not answer calls"}${w.now ? " · now" : ""}${w.source ? " · " + esc(w.source) : ""}</div>`).join("");
+}
+function ntWatchNow(n) { return (n.watch || []).filter(w => w.now && w.listen).map(w => w.transport + (w.khz ? " " + w.khz : "")).join(", "); }
 function ntRaw(env, body) {
   const pretty = t => { try { return JSON.stringify(JSON.parse(t), null, 1); } catch (e) { return t; } };
   return $("#ntraw").checked ? `<div class="schh">as signed (read only)</div><pre class="ntraw">envelope ${esc(pretty(env))}\nbody ${esc(pretty(body))}</pre>` : "";
@@ -3625,12 +3892,15 @@ function ntDetail() {
     v.innerHTML = `<div class="mgsubj">${esc(n.call)}</div>` + kv2([
       ["State", esc(n.state) + (n.call === d.me ? " (this station)" : "")],
       cv ? ["Call", `${esc(n.base)}: ${cv.members.map(esc).join(", ")} · mail home ${esc(cv.home || "none")}`] : n.op_call ? ["Call", `${esc(n.op_call)} (its call key does not check here)`] : null,
-      ["Position", ntPos(n)], ["Labels", (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled ? (l.proven ? " (granted)" : " (no grant)") : "")).join(", ") || "—"],
+      ["Position", ntPos(n)], ["Operation", esc(ntKindWords(n.kind)) || "not said"], ["Labels", (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled ? (l.proven ? " (granted)" : " (no grant)") : "")).join(", ") || "—"],
       ["Services", esc((n.services || []).join(", ")) || "—"], ["Storage", n.store >= 0 ? "about 10^" + n.store + " MB free" : "—"],
       ["Internet", n.reach && (n.reach.direct.length || n.reach.relay || n.reach.via.length) ? esc([...n.reach.direct, n.reach.relay ? "relay " + n.reach.relay : "", ...(n.reach.via || []).map(x => "via " + x)].filter(x => x).join(", ")) : "—"],
+      ["LAN", n.reach && (n.reach.lan || []).length ? esc(n.reach.lan.join(", ")) + " (class lan: part of the mesh)" : "—"],
       ["Issued", ndDate(n.issued) + " (sequence " + n.seq + ")"], ["Valid until", ndDate(n.expires)], ["From", esc(n.from || "—")],
-      ["Key", `${esc(n.trust)} <code>${esc(n.key)}</code>`], ["Size", n.bytes + " bytes"]]) +
-      `<div class="schh">Links</div>` + ((n.links || []).map(l => `<div class="ntmem">${esc(l.peer)} · ${esc(l.transport)}${l.channel ? " " + esc(l.channel) + " kHz" : ""}${l.bps ? " · " + Math.round(l.bps) + " B/s" : ""}${l.q >= 0 ? " · " + Math.round(l.q * 100) + "% reliable" : ""}${l.last ? " · last " + ndDate(l.last).slice(0, 10) : ""}</div>`).join("") || `<div class="ntmem">none</div>`) +
+      ["Key", `${esc(n.trust)} <code>${esc(n.key)}</code>`], ["Size", n.bytes + " bytes"],
+      ["Flavor", esc(n.flavor || "?") + (n.flavor_said ? "" : " (not said: an older build)") + (n.flavor_note ? ` <span class="bad-t">⚠ ${esc(n.flavor_note)}</span>` : "")]]) +
+      `<div class="schh">Watch (UTC)</div>` + (ntWatchRows(n) || `<div class="ntmem">nothing said</div>`) +
+      `<div class="schh">Links</div>` + ((n.links || []).map(l => `<div class="ntmem">${esc(l.peer)} · ${esc(l.transport)}${l.transport === "lan" ? " (LAN: part of the mesh)" : l.mesh === false ? " (internet: an accelerator only)" : ""}${l.channel ? " " + esc(l.channel) + " kHz" : ""}${l.bps ? " · " + Math.round(l.bps) + " B/s" : ""}${l.q >= 0 ? " · " + Math.round(l.q * 100) + "% reliable" : ""}${l.last ? " · last " + ndDate(l.last).slice(0, 10) : ""}</div>`).join("") || `<div class="ntmem">none</div>`) +
       ntRaw(n.raw_env, n.raw_body);
   } else {
     const a = ((d.aliases || {}).list || []).find(x => x.name === ntSel.id);
@@ -3652,7 +3922,7 @@ function ntResult(d) {
   $("#ntmsg").style.color = d.ok ? "" : "#ffb3ad";
   if (!d.ok) { $("#ntmsg").textContent = "⚠ " + (d.error || "refused"); if (alEdit && /^alias/.test(r.op || "")) $("#almsg").textContent = "⚠ " + (d.error || "refused"); return; }
   const said = {alias_set: "Published: the alias goes out with the next syncs.", alias_delete: "Withdrawn: every station stops using it as the withdrawal arrives.", alias_trust: "Accepted.", home: "Mail home set.",
-    po_set: "Post office settings saved: our record says so at once.", labels: "Labels set: our record says so at once.", services: "Services set.", position: "Saved.", trust: "Key accepted.", grant_add: "Grant added.", controlled: "Saved."}[r.op] || "";
+    po_set: "Post office settings saved: our record says so at once.", labels: "Labels set: our record says so at once.", services: "Services set.", position: "Saved.", watch: "Watch plan set: our record says so at once.", trust: "Key accepted.", grant_add: "Grant added.", controlled: "Saved."}[r.op] || "";
   if (r.op === "grant") { $("#ntgout").style.display = ""; $("#ntgout").textContent = d.grant || ""; $("#ntmsg").textContent = "The grant: send this text to its holder (it adds it under Grants)."; return; }
   if (r.op === "callkey") {
     if (r.action === "export") { $("#ntckbox").style.display = ""; $("#ntcktext").value = d.call_key || ""; $("#ntcknote").textContent = "A SECRET: copy it to the call's other node by a safe path (not over the air), then Close."; $("#ntckok").style.display = "none"; return; }
@@ -3670,6 +3940,10 @@ $("#ndlabset").onclick = () => {
 };
 $("#ntsvcset").onclick = () => ntReq({type: "node_services", services: $("#ntsvc").value.split(/[,\s]+/).filter(Boolean)});
 $("#ntsharepos").onchange = () => ntReq({type: "node_position", share: $("#ntsharepos").checked});
+$("#ntwatchset").onclick = () => ntReq({type: "node_watch", watch: $("#ntwatch").value.split("\n").map(x => x.trim()).filter(Boolean)});
+$("#ntpow").onchange = () => ntReq({type: "node_power", on: $("#ntpow").checked});
+$("#ntkindset").onclick = () => ntReq({type: "node_kind", kind: [["ntkf", "fixed"], ["ntkp", "portable"], ["ntkm", "mobile"]].filter(([id]) => $("#" + id).checked).map(x => x[1]).join(",") || "none"});
+$("#ntareaset").onclick = () => ntReq({type: "node_area", area: $("#ntarea").value.trim(), backbone: $("#ntbb").checked});
 $("#nthomeset").onclick = () => ntReq({type: "node_home", home: $("#nthome").value});
 $("#ntckmake").onclick = () => { if (confirm("Make a call key for " + (sndNodes.me || "").split("-")[0] + "?\n\nDo this on the call's first node only; its other nodes import the same key. Each node needs its own SSID or name (N0GQ-2, N0GQ-HOME).")) ntReq({type: "node_callkey", action: "make"}); };
 $("#ntckimp").onclick = () => { $("#ntckbox").style.display = ""; $("#ntcktext").value = ""; $("#ntckok").style.display = ""; $("#ntcknote").textContent = ""; $("#ntcktext").focus(); };
@@ -4023,6 +4297,38 @@ const srow = ([o, l, kind, x, def, h]) => {
 };
 for (const card of new Set(START.map(r => r[6]))) $("#" + card).insertAdjacentHTML("beforeend", START.filter(r => r[6] === card).map(srow).join(""));
 const startSet = o => { $("#c_serr").textContent = ""; const id = nextId; paramReqs.set(id, "_start"); send({type: "startup_set", options: o}); };
+// Modem (--use-modem, docs/md/transports.md "Forcing a modem"): which modem every outgoing chat and sync link uses.
+// Only what this station has: auto, Signum's own (a build with a modem), each kind of external modem set up, and each
+// one of a kind when there are several. Applies at once (transport_use_modem) and is kept in the settings file.
+$("#c_net").insertAdjacentHTML("afterbegin", `<div class="k um-row">Modem for chat and sync</div><div class="um-row"><select class="in" id="s_use_modem" data-opt="--use-modem" style="max-width:260px"></select></div>` +
+  `<div class="hint um-row">auto (default): the station picks the way to each station (address book, measured links); own: Signum's own modem only; an external modem: that one only, for every chat and sync this station calls (Link Control calls stay on Signum's own modem: refused while an external one is set here). Calls are answered on every modem. Applies at once and at every start · <span class="now" id="n_s_use_modem"></span></div>`);
+const UM = {now: "auto", why: ""};
+function umField() {
+  const el = D("s_use_modem");
+  if (!el) return;
+  document.querySelectorAll(".um-row").forEach(e => e.style.display = build.network && !modemOnly ? "" : "none");
+  const fam = id => { const w = id.split(" ")[0]; return w === "ax25" ? "agw" : w.startsWith("vara-") ? "vara" : w === "training" ? "tcp" : w; };
+  const names = {vara: "VARA-protocol modem", ardop: "ARDOP modem", kiss: "KISS modem", agw: "Dire Wolf (AGW)", scs: "SCS PACTOR modem", tcp: "TCP (internet, rf-ip)"};
+  const opts = [["auto", "auto (the station picks)"]].concat(build.modem ? [["own", "Signum's own modem"]] : []);
+  const ids = XP.order.slice(), seen = {};
+  for (const id of ids) { const f = fam(id); (seen[f] = seen[f] || []).push(id); }
+  for (const f of Object.keys(seen)) {
+    if (!names[f]) continue;
+    opts.push([f, names[f] + (seen[f].length > 1 ? " (the first)" : "")]);
+    if (seen[f].length > 1) for (const id of seen[f]) { const w = id.slice(id.indexOf(" ") + 1); opts.push([f + ":" + w, names[f] + " " + w]); }
+  }
+  const want = ((startup.values || {})["use-modem"]) || UM.now || "auto";
+  if (!opts.some(o => o[0] === want)) opts.push([want, want + " (not set up here)"]);
+  const sig = JSON.stringify(opts);
+  if (el.dataset.sig !== sig) { el.dataset.sig = sig; el.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(""); }
+  if (document.activeElement !== el) el.value = UM.now || want;
+  D("n_s_use_modem").textContent = "now: " + (UM.now || "auto") + (UM.why ? " — " + UM.why : "");
+}
+D("s_use_modem").addEventListener("change", e => {
+  const v = e.target.value;
+  startSet({"use-modem": v === "auto" ? null : v});
+  quiet({type: "transport_use_modem", modem: v});
+});
 for (const [o, , kind] of START) {
   const el = $("#s_" + o.replace(/-/g, "_"));
   if (kind === "flag" || kind === "choice") el.querySelectorAll("button").forEach(b => b.onclick = () => startSet({[o]: b.dataset.v || null}));
@@ -4043,6 +4349,7 @@ function showStartup(m) {
     $("#n_" + id).textContent = "now: " + (o in run ? run[o] : (o === "alsa" && station.alsa ? station.alsa : o === "ptt" && station.ptt ? station.ptt : o === "pty" && station.pty ? station.pty : "default"));
   }
   $("#c_keep").disabled = none;
+  umField();
   if (crBuilt) crStartup();
   $("#c_file").innerHTML = [["File", startup.file || "none this run (--no-config or SIGNUM_CONFIG=none)"],
     ["At this start", startup.file ? (startup.read ? "read" : "not there yet (written on the first change)") : "—"],
@@ -4220,10 +4527,11 @@ D("crack_go").onclick = () => {
   });
 };
 document.querySelectorAll("#cr_on button").forEach(b => b.onclick = () => {
-  if (b.dataset.v === "1") { if (!cr || !cr.on) { if (crAcked()) crReq("set", {on: true}, crAct("cr_msg", "encryption ON: links to other Signums are encrypted or ended, never in clear")); else crAsk("now"); } }
+  if (b.dataset.v === "s") { if (!cr || cr.level !== "signing") crReq("set", {protection: "signing"}, crAct("cr_msg", "signing ON: records, aliases, bundles, bulletins and soundings are signed and checked; links are not encrypted")); }
+  else if (b.dataset.v === "1") { if (!cr || !cr.on) { if (crAcked()) crReq("set", {on: true}, crAct("cr_msg", "encryption ON: links to other Signums are encrypted or ended, never in clear")); else crAsk("now"); } }
   else if (b.dataset.v === "otp") { if (!cr || cr.protection !== "otp") { if (crAcked()) crReq("set", {protection: "otp"}, crAct("cr_msg", "OTP encryption ON: each link agrees a one-time pad or is ended, never in clear")); else crAsk("otp-now"); } }
   else if (b.dataset.v === "v") { if (!cr || cr.protection !== "verify") crReq("set", {protection: "verify"}, crAct("cr_msg", "identity check ON (verify): the other Signum's key is checked at link start, then the data goes in clear; a link where the check cannot be made is ended")); }
-  else if (cr && (cr.on || cr.protection === "verify" || cr.protection === "otp")) crReq("set", {protection: "off"}, crAct("cr_msg", cr.on ? "encryption off: the next links are not encrypted" : cr.protection === "otp" ? "OTP off: the next links are not encrypted" : "identity check off: the next links are not checked"));
+  else if (cr && cr.level !== "off") crReq("set", {protection: "off"}, crAct("cr_msg", "everything off: nothing on the air is signed or encrypted"));
 });
 document.querySelectorAll("#s_encryption button").forEach(b => b.onclick = () => {
   if (b.dataset.v === "on") { if (crAcked()) startSet({"encryption": "on"}); else crAsk("start"); }
@@ -4257,9 +4565,9 @@ D("cri_file").addEventListener("change", e => { const f = e.target.files[0]; if 
 D("cri_go").onclick = () => {
   const text = D("cri_text").value;
   if (!text.trim()) return crSay("cri_msg", {ok: false, text: "paste a key block or open a file first"});
-  crReq("import", {text, call: D("cri_call").value.trim().toUpperCase(), force: D("cri_force").checked}, r => {
-    crSay("cri_msg", r, r.text + (/public key of/.test(r.text) ? " Verify each public key's fingerprint (Known stations)." : ""));
-    if (r.ok) { D("cri_text").value = ""; D("cri_file").value = ""; D("cri_force").checked = false; }
+  crReq("import", {text, call: D("cri_call").value.trim().toUpperCase(), force: D("cri_force").checked, verified: D("cri_ver").checked, fingerprint: D("cri_fp").value.trim()}, r => {
+    crSay("cri_msg", r, r.text + (/NOT verified/.test(r.text) ? " Verify each public key's fingerprint (Known stations)." : ""));
+    if (r.ok) { D("cri_text").value = ""; D("cri_file").value = ""; D("cri_force").checked = false; D("cri_ver").checked = false; D("cri_fp").value = ""; crCheck(); }
   });
 };
 // ---- known stations, received keys, pre-shared keys (the tables are redrawn only when their contents change)
@@ -4386,6 +4694,7 @@ function mcReq(f, msg) {
   if (msg) { const el = D("syncmcmsg"); if (el) { el.classList.remove("bad"); el.textContent = msg; } }
 }
 function mcState(t) {
+  if (t && t.use_modem) { UM.now = t.use_modem; UM.why = t.use_modem_why || ""; umField(); }
   const had = mcAds.length;
   mcAds = ((t && t.adapters) || []).filter(a => a.crypto);
   if (!!had !== !!mcAds.length) crGroup(crBuilt || mcAds.length > 0);
@@ -4522,7 +4831,10 @@ D("crs_replace").onclick = crReplaceDlg;
 function showCrypto(c) {
   cr = c; if (!c) return;
   D("cr_warning").textContent = c.warning || ""; D("cr_notcomp").textContent = c.not_compatible || ""; D("cr_noplain").textContent = c.no_plain || "";
-  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0);
+  document.body.classList.toggle("cr-noair", c.air === false);
+  if (c.signing !== undefined && c.signing !== build.signing) signingShow(c.signing);   // signum-comms: no encryption on the air, the switch stops at signing
+  D("cr_level").innerHTML = `<b>${c.level === "off" ? "Available, but OFF" : "Switched on: " + esc(c.level)}.</b> ` + esc(c.level_text || "");
+  segSet("cr_on", c.on ? 1 : c.protection === "otp" ? "otp" : c.protection === "verify" ? "v" : c.level === "signing" ? "s" : 0); segSet("cr_comp", c.compress === false ? 0 : 1); segSet("cr_pq", c.pq ? 1 : 0);
   for (const id of ["cr_pq_k", "cr_pq", "cr_pq_h"]) { const e = D(id); if (e) e.style.display = c.pq_available ? "" : "none"; } segSet("cr_trust", c.trust);
   segSet("cr_sign", c.sign ? 1 : 0); segSet("cr_vtrust", c.verify_trust || "stored");
   if (document.activeElement !== D("cr_wait")) D("cr_wait").value = c.wait_s;
@@ -4532,16 +4844,56 @@ function showCrypto(c) {
   D("cr_copy").disabled = D("cr_save").disabled = D("cr_priv").disabled = !c.have_key;
   crSendKey();
   crTables(c);
+  crRosters(c);
   crCard();
   crStartup();
+  if (!crChecked) crCheck();
 }
+// ---- readiness (keydesk.hpp): asked for on the first status and on request, not on every change
+let crChecked = false;
+function crCheck() {
+  crChecked = true;
+  crReq("check", {}, r => {
+    if (!r.ok || !r.check) return crSay("crr_msg", r);
+    const k = r.check, up = s => String(s).toUpperCase();
+    D("crr_all").className = "rdy " + k.overall; D("crr_all").textContent = up(k.overall);
+    D("crr_sum").textContent = `switch ${k.level}, trust ${k.trust}`;
+    D("crr_items").innerHTML = k.items.map(i => `<tr><td><span class="rdy ${esc(i.state)}">${up(esc(i.state))}</span></td><td>${esc(i.what)}</td><td>${esc(i.text)}${i.todo ? `<br><span class="muted">→ ${esc(i.todo)}</span>` : ""}</td></tr>`).join("");
+    D("crr_st").innerHTML = !k.stations.length ? `<tr><td class="muted">no station known yet</td></tr>` :
+      `<tr><th></th><th>station</th><th>a link would</th><th>key</th><th>roster</th><th>map</th><th>why</th></tr>` +
+      k.stations.map(s => `<tr><td><span class="rdy ${esc(s.state)}">${up(esc(s.state))}</span></td><td>${esc(s.call)}</td><td>${esc(s.would)}</td><td>${s.fingerprint ? esc(s.fingerprint) + (s.verified ? " ✓" : " (not verified)") : "—"}</td><td>${esc(s.roster || "—")}</td><td>${esc(s.map || "—")}</td><td style="white-space:normal">${esc(s.why)}</td></tr>`).join("");
+  });
+}
+D("crr_go").onclick = crCheck;
+D("crr_bak").onclick = () => crReq("backup_done", {}, r => { crSay("crr_msg", r, "backup recorded"); crCheck(); });
+function crRosters(c) {
+  const rs = c.rosters || [], sg = c.signers || [];
+  D("crro_t").innerHTML = !rs.length ? `<tr><td class="muted">no rosters</td></tr>` :
+    `<tr><th>roster</th><th>serial</th><th>issued</th><th>stations</th><th>signed</th><th>fingerprint</th><th></th></tr>` +
+    rs.map(r => `<tr><td>${esc(r.name)}</td><td>${r.serial}</td><td>${esc(r.issued)}</td><td>${r.stations}</td><td>${r.signed ? (r.trusted_by ? "by " + esc(r.trusted_by) : "unknown signer " + esc(r.signer)) : "no"}</td><td>${esc(r.fingerprint)}</td>` +
+      `<td><button class="btn" data-rs="${esc(r.name)}">Show</button> <button class="btn danger" data-rd="${esc(r.name)}">Delete</button></td></tr>`).join("");
+  D("crro_sg").innerHTML = !sg.length ? `<tr><td class="muted">no trusted signers</td></tr>` :
+    sg.map(s => `<tr><td>${esc(s.name)}</td><td>${esc(s.fingerprint)}</td><td>${crWhen(s.since)}</td><td><button class="btn danger" data-sd="${esc(s.name)}">Do not trust</button></td></tr>`).join("");
+  D("crro_sk").textContent = c.signer_key ? "My signer key…" : "Make my signer key…";
+}
+D("crro_file").addEventListener("change", e => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { D("crro_text").value = String(rd.result).slice(0, 1 << 20); }; rd.readAsText(f); });
+D("crro_imp").onclick = () => crReq("roster_import", {text: D("crro_text").value, verified: D("crro_ver").checked, fingerprint: D("crro_fp").value.trim()}, r => { crSay("crro_msg", r); if (r.ok) { D("crro_text").value = ""; D("crro_fp").value = ""; D("crro_ver").checked = false; crCheck(); } });
+D("crro_trust").onclick = () => crReq("signer_trust", {text: D("crro_text").value, fingerprint: D("crro_fp").value.trim()}, r => { crSay("crro_msg", r); if (r.ok) { D("crro_text").value = ""; D("crro_fp").value = ""; } });
+D("crro_exp").onclick = () => crReq("roster_export", {name: D("crro_name").value.trim().toUpperCase(), sign: D("crro_sign").checked, all: D("crro_all").checked}, r => r.ok ? crShowBlock("Roster", "", r.roster, (D("crro_name").value.trim() || "roster").replace(/[^A-Za-z0-9-]/g, "_") + ".roster") : crSay("crro_msg", r));
+D("crro_sk").onclick = () => crReq(cr && cr.signer_key ? "signer_show" : "signer_keygen", {}, r => r.ok ? crShowBlock("Signer key " + r.fingerprint, "", r.block, "signer-key.txt") : crSay("crro_msg", r));
+D("cr_rost").addEventListener("click", e => {
+  const d = e.target.dataset || {};
+  if (d.rs) crReq("roster_show", {name: d.rs}, r => r.ok ? crShowBlock("Roster " + d.rs, "", r.roster, d.rs + ".roster") : crSay("crro_msg", r));
+  else if (d.rd) crReq("roster_delete", {name: d.rd}, r => { crSay("crro_msg", r); crCheck(); });
+  else if (d.sd) crReq("signer_delete", {name: d.sd}, crAct("crro_msg"));
+});
 function crSendKey() { const d = (last && last.detail) || {}; D("cr_sendkey").disabled = !(online && cr && cr.have_key && d.state === "connected"); }
 function crStartup() {                             // the next-start fields: from the settings file
   const v = startup.values || {}, run = startup.running || {}, none = !startup.file;
-  segSet("s_encryption", /^on$/i.test(v.encryption || "") && v["encryption-ack"] ? "on" : /^otp$/i.test(v.encryption || "") && v["encryption-ack"] ? "otp" : /^verify$/i.test(v.encryption || "") ? "verify" : "");
+  segSet("s_encryption", /^on$/i.test(v.encryption || "") && v["encryption-ack"] ? "on" : /^otp$/i.test(v.encryption || "") && v["encryption-ack"] ? "otp" : /^verify$/i.test(v.encryption || "") ? "verify" : /^signing$/i.test(v.encryption || "") ? "signing" : "");
   D("cr_ackoff").disabled = none || !crAcked();
   D("n_cr_ack").textContent = none ? "no settings file this run" : crAcked() ? "stored" : "not given yet";
-  D("n_s_encryption").textContent = "now: " + (cr && cr.on ? "on" : cr && cr.protection === "otp" ? "otp" : cr && cr.protection === "verify" ? "verify" : "off") + (none ? " (no settings file this run)" : "");
+  D("n_s_encryption").textContent = "now: " + (cr ? cr.level || "off" : "off") + (none ? " (no settings file this run)" : "");
   document.querySelectorAll("#s_encryption button").forEach(b => b.disabled = none);
   const kd = D("s_key_dir");
   if (document.activeElement !== kd) { kd.value = v["key-dir"] || ""; kd.placeholder = "~/.config/signum/keys"; }

@@ -1,10 +1,16 @@
 # Release: on a tag vX.Y.Z, build Signum for amd64 and arm64, install each package on the
 # distributions it is meant for, then attach the files to the GitHub release of that tag.
-# Three packages from one code base (docs/md/install.md "Three packages"), all built with nothing signed or encrypted
-# on the air (the configure default; internet links are always encrypted): `signum-modem` (the HF modems and their
+# Three packages from one code base (docs/md/install.md "Three packages"): `signum-modem` (the HF modems and their
 # front ends, no chat, sync or network: ./configure --profile=modem), `signum-all` (everything, the old `signum`:
 # --profile=all) and `signum-comms` (everything but the HF modems: --profile=comms). All install /usr/bin/signum, so
 # each conflicts with and replaces the other two and the old package name `signum`.
+# Since 3.0.0-pre5 all three are built with signing and encryption IN (./configure --enable-encryption, dist/package.sh's
+# default) and OFF at run time until the user switches them on (--encryption, docs/md/signing.md): out of the box a
+# package signs and encrypts nothing on the air, as the unsigned packages before it. Internet links are always encrypted.
+# OpenSSL: 3.5 (post-quantum ML-KEM-768) built here from its release tarball (version and SHA-256 pinned below, cached
+# per architecture) with no-shared, and its libcrypto.a linked in (./configure --with-openssl): no package depends on
+# the distribution's libssl, and post-quantum works on every distribution, Ubuntu 22.04's OpenSSL 3.0 included. When
+# OpenSSL publishes a security fix: raise OPENSSL_VERSION and OPENSSL_SHA256 and tag a release (docs/md/install.md).
 # Built on Ubuntu 22.04 (glibc 2.35) with g++ 12, so the packages run on it and everything newer:
 # Debian 12+, Raspberry Pi OS (64-bit, bookworm)+, Ubuntu 22.04+, Mint 21+.
 # Plus a Windows zip of signum-comms only (job `windows`, MSYS2/MinGW-w64).
@@ -17,6 +23,10 @@ permissions:
   contents: write
   id-token: write
   attestations: write
+
+env:
+  OPENSSL_VERSION: 3.5.10
+  OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 
 jobs:
   build:
@@ -34,15 +44,35 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            g++-12 make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libzstd-dev libssl-dev dpkg-dev binutils ca-certificates
+            g++-12 make pkg-config libasound2-dev libopus-dev zlib1g-dev liblzma-dev libzstd-dev dpkg-dev binutils ca-certificates curl perl
       - uses: actions/checkout@v4
+      # OpenSSL, static (no libssl-dev above: nothing can link the system's): built once per version and architecture
+      - uses: actions/cache@v4
+        id: openssl
+        with:
+          path: .openssl
+          key: openssl-${{ env.OPENSSL_VERSION }}-${{ matrix.arch }}-ubuntu22.04-gcc12-static
+      - name: OpenSSL ${{ env.OPENSSL_VERSION }} (static libcrypto)
+        if: steps.openssl.outputs.cache-hit != 'true'
+        run: |
+          d=$(mktemp -d)
+          curl -fsSL -o "$d/o.tgz" "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+          echo "$OPENSSL_SHA256  $d/o.tgz" | sha256sum -c -
+          tar xzf "$d/o.tgz" -C "$d"
+          cd "$d/openssl-$OPENSSL_VERSION"
+          CC=gcc-12 ./Configure no-shared no-dso no-engine no-docs no-tests no-apps --prefix="$GITHUB_WORKSPACE/.openssl" --libdir=lib
+          make -j"$(nproc)" build_libs
+          make install_dev
+      - name: OpenSSL is the pinned one
+        run: grep -q "OPENSSL_VERSION_TEXT *\"OpenSSL $OPENSSL_VERSION " .openssl/include/openssl/opensslv.h
       - name: The tag matches VERSION
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
       - name: Build and package (everything, then the modems only, then the network without the modems)
         run: |
-          dist/package.sh --variant=all CXX=g++-12
-          dist/package.sh --variant=modem CXX=g++-12
-          dist/package.sh --variant=comms CXX=g++-12
+          # (--enable-encryption is package.sh's default; the switch is off at run time)
+          dist/package.sh --variant=all --with-openssl="$PWD/.openssl" CXX=g++-12
+          dist/package.sh --variant=modem --with-openssl="$PWD/.openssl" CXX=g++-12
+          dist/package.sh --variant=comms --with-openssl="$PWD/.openssl" CXX=g++-12
       - uses: actions/upload-artifact@v4
         with:
           name: signum-${{ matrix.arch }}
@@ -77,7 +107,15 @@ jobs:
           signum --version | head -2
           test -f /usr/share/signum/www/index.html
           signum --version | grep -q "build: ${{ matrix.pkg }} "          # the program says which package it is
-          signum --version | grep -q 'nothing signed or encrypted'
+          # signing and encryption built in, OFF until switched on; OpenSSL linked in; post-quantum on every distribution
+          signum --version | grep -q 'built in (off until switched on'
+          signum --version | grep -q "crypto: OpenSSL $OPENSSL_VERSION .*(statically linked), post-quantum X25519+ML-KEM-768"
+          ! ldd /usr/bin/signum | grep -qE 'libcrypto|libssl'
+          ! dpkg -s ${{ matrix.pkg }} | grep '^Depends:' | grep -q libssl
+          k=$(mktemp -d)
+          signum --no-config --key-dir "$k/keys" --crypto-check | tee "$k/check"
+          grep -q 'the switch: OFF' "$k/check"
+          grep -q 'GREEN  post-quantum' "$k/check"
           if [ "${{ matrix.pkg }}" = signum-comms ]; then
             # no HF modem: no real-time priority, no sound-card libraries, no LCD panel, no front panels
             ! getcap /usr/bin/signum | grep -q cap_sys_nice
@@ -131,11 +169,12 @@ jobs:
       - name: Install the tarball
         if: ${{ startsWith(matrix.image, 'fedora') }}
         run: |
-          dnf install -y alsa-lib libcap opus libzstd 'libcrypto.so.3()(64bit)' zlib xz-libs tar gzip   # (signum-comms needs neither alsa-lib, opus nor libcap)
+          dnf install -y alsa-lib libcap opus libzstd zlib xz-libs tar gzip   # (signum-comms needs neither alsa-lib, opus nor libcap; libcrypto is linked in)
           tar xzf ${{ matrix.pkg }}-[0-9]*.tar.gz
           ./${{ matrix.pkg }}-[0-9]*/install.sh
           signum --version | head -2
           signum --version | grep -q "build: ${{ matrix.pkg }} "
+          signum --version | grep -q 'post-quantum X25519+ML-KEM-768'
           if [ "${{ matrix.pkg }}" != signum-comms ]; then getcap /usr/local/bin/signum | grep -q cap_sys_nice; fi
           test -f /usr/local/share/signum/www/index.html
           ./${{ matrix.pkg }}-[0-9]*/install.sh --uninstall
@@ -168,7 +207,9 @@ jobs:
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
       - name: Build signum-comms.exe and the zip
         run: |
-          ./configure --profile=comms
+          # keys, rosters, the readiness check and post-quantum internet links (MSYS2's OpenSSL, linked statically by
+          # make windows-zip); the switch stops at signing in signum-comms, off by default
+          ./configure --profile=comms --enable-encryption
           make -j4 windows-zip
       - name: The program says it is the comms build
         run: |

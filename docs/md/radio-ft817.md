@@ -135,6 +135,10 @@ Signum's `tx-gain`) until the radio's **ALC** meter just begins to move, then
 back off slightly. The FT-817 is a 5 W QRP radio; overdriving it splatters and
 distorts the data. See also [Radio set-up](radio-setup.md#audio-levels).
 
+## On 2 m SSB
+
+At 144 MHz the FT-817's drive level, its frequency error and the Digirig's capture gain all matter far more than on HF. The measured settings are in [2 m SSB: FT-817 to IC-9700](radio-2m-ssb.md).
+
 ## Switching between radios
 
 `radio = auto` picks the radio by its USB: an IC-7300 or FT-891 by its own

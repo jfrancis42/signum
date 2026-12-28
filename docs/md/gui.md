@@ -24,8 +24,9 @@ internet; it works offline.
   ([Logins and security](connections.md#logins-and-security)).
 - `--no-ws` turns the GUI, the WebSocket API and the TUI's connection off.
 
-The tabs can be opened directly: `#status`, `#config`, `#terminal`, `#log`, `#msgs` (Messages)
-at the end of the address (http://127.0.0.1:8770/#terminal).
+Every tab can be opened directly by its name at the end of the address: `#status`, `#config`, `#terminal`,
+`#log`, `#chat`, `#msgs` (Messages), `#sync`, `#sched` (Schedule), `#sound` (Soundings), `#net` (Network),
+`#forms` (http://127.0.0.1:8770/#terminal). The comms tabs are hidden in `signum-modem` and in modem-only mode.
 
 ## The title bar
 
@@ -87,11 +88,16 @@ in standby.
 | Far end | **Long/short** | amber: it received the packet and asks to switch between long and short packets (P2, P3; the L/S lamp on the TX row then shows which we send) |
 
 The **Crypto** lamps are one row under the Display. The **Crypto** group is there only in a build with encryption (the page adds it when Signum
-says it has encryption); a build without encryption (the default) has no Crypto group at all, and its panel is
-exactly as it was before the group existed. Each Crypto lamp's tooltip has the detail: the method
+says it has encryption); a build without encryption (the configure default) has no Crypto group at all, and its panel is
+exactly as it was before the group existed. With the switch off (the release packages' default) the group is there
+and dark: Armed lights only once encryption or verify is switched on. Each Crypto lamp's tooltip has the detail: the method
 (Noise pattern and keys), the SAS, the failure reason, the other station's key and what to do. On a
 phone, tap a lamp to see its tooltip (tap again, or anywhere else, to close it); this works for the
 Computer lamp too. More in [Encryption](encryption.md#the-front-panels-crypto-lamps).
+An external modem's panel (KISS, VARA, ARDOP, ...) gets a Crypto group too while the switch is on or verify and
+Signum's payload encryption protects its links: Key, Secure and Verified follow that layer. The Chat and Sync tabs
+say which kind protects the link they run on (`encrypted: Signum payload (AES-256-GCM) inside the modem's link`,
+`encrypted by the modem (wrol-xara)`, ...): [Over every modem](encryption.md#over-every-modem-native-or-payload).
 
 The **Far end** lamps show how the other station hears us: while we send, it answers every packet with a short
 control signal, and the lamps show what its last answer meant, in words. They are dark while we receive, in
@@ -237,8 +243,11 @@ change. Every lamp and window has a tooltip: what it means, where the informatio
 
 **Which modem it shows:** the one carrying the current link, so `signum-all` switches to the external modem's panel
 during a link over it and back to its own panel afterwards. With no link, the one picked in the small selector at the
-top right of the panel (kept in the browser); by default Signum's own modem where the build has one, else the first
-radio modem configured. The comms build (`signum-comms`) has no modem of its own: it always shows this panel, and with
+top right of the panel (kept in the browser, separately for each set of modems, so a pick made on one loopback does
+not follow you to another on the same port), unless a modem is forced: then the forced one (the Configure tab's
+**Modem for chat and sync**, `--use-modem`, which `signum-loopback MODEM` sets; the selector is hidden
+while it is). With nothing picked or forced, Signum's own modem where the build has one, else the first radio modem
+configured. The comms build (`signum-comms`) has no modem of its own: it always shows this panel, and with
 no external modem set up the panel is dark and its display says `NO MODEM SET UP`, with a note on how to set one up
 ([Transports](transports.md)). The modem build is unchanged.
 
@@ -252,6 +261,11 @@ buffer, or acknowledged by Signum's own ARQ; each modem's tooltip says which), C
 last minute of the link, from its start while it is shorter, as on Signum's own panel) and To send (given and not yet
 delivered). The **Data** lamps In and Out flash when those counts grow.
 
+**The Disconnect button** works as on Signum's own panel: one press ends the link in order (the chat and the sync each
+finish their own end, then the modem disconnects), its lamp lit yellow until the link is down; a second press while the
+lamp is lit (or within 2 s) cuts the link at once. It ends whatever that modem's link carries (a chat, a sync, the
+keyboard link). With no link on that modem it does nothing. API: `link_end` (`hard`).
+
 A window with no number for this link shows dashes; the lamps a modem cannot report are not on its panel at all.
 
 **VARA-protocol modems** (XARA, VARA, Mercury, Data2G, Aether, Ion HF, VardeFM, wrol-xara; from the modem's command
@@ -261,7 +275,7 @@ port):
 |---|---|---|
 | Modem / Ident / Lost | connected and identified / waiting for `VERSION` / not connected (reason in the tooltip) | the ports, `VERSION` |
 | Alive | an `IAMALIVE` line in the last 3 minutes | `IAMALIVE` (XARA, Data2G, Aether, Ion HF, VardeFM send it) |
-| Registered | the modem said `REGISTERED` | `REGISTERED` |
+| Registered | VARA and XARA only: the modem said `REGISTERED`, a licensed copy (other modems say it only to acknowledge `MYCALL`, so they have no such lamp) | `REGISTERED` |
 | Listen | Signum told it to answer calls | `LISTEN ON` sent |
 | Free / Busy | the modem's busy detector; dark until its first report | `BUSY ON` / `BUSY OFF` |
 | Connect / Call | link up / call in progress | `CONNECTED` / `DISCONNECTED` |
@@ -304,7 +318,9 @@ Key, Secure and Verified from the link's own session (internet: always encrypted
 ![Status tab](../images/gui-status-idle.png)
 
 - **Link control:** type a call sign and press **Connect** (the same as
-  `C CALL`). Disconnecting is the front panel's button.
+  `C CALL`). Disconnecting is the front panel's button. The call goes the way a chat or a sync would: over an external
+  modem or TCP when that is the way to the station (or the Configure tab's **Modem for chat and sync** forces one),
+  else on Signum's own modem as before ([The keyboard link over the transports](transports.md#the-keyboard-link-over-the-transports)).
 - **Computer** card (CPU health): **State**, **Why** (what was late in the
   last minute), **Here** (standing causes on this computer: no real-time
   priority, a CPU clock that cannot be held up or that Signum is told not to hold (`--cpu-clock off`), other load), **What to do**,
@@ -539,26 +555,47 @@ advanced), playback buffer (`--prime-ms`, 5-500 ms, default 40, advanced).
 serial port (`--pty`, an absolute path or `none`), telnet port (`--telnet`,
 0 = off) and address (`--telnet-bind`), telnet password (`--telnet-auth`),
 VARA port (`--vara`, 0 = off), address (`--vara-bind`) and PTT messages
-(`--vara-ptt`),
+(`--vara-ptt`), the same for the ARDOP interface (`--ardop`, `--ardop-bind`,
+`--ardop-ptt`), an external SCS modem (`--scs-modem`), Prometheus metrics
+(`--metrics`), MQTT (`--mqtt`, `--mqtt-id`, `--mqtt-topic`, `--mqtt-user`,
+`--mqtt-pass`),
 GUI / WebSocket address (`--ws`), no GUI / WebSocket (`--no-ws`), GUI login
 (`--web-auth`), WebSocket login (`--ws-auth`), GUI directory (`--gui`), quiet
 (`--quiet`). Passwords are never shown again: the field says "set (hidden)"
-or "open", and **Clear** removes it.
+or "open", and **Clear** removes it. At the top of the card, in the comms
+packages, **Modem for chat and sync** (`--use-modem`: auto, Signum's own modem, or
+one of the external modems and TCP this station has) applies **at once**, not at
+the next start ([Forcing a modem](transports.md#forcing-a-modem---use-modem)).
+
+The other transports (`--tcp-listen`, `--tcp-port`, `--tcp-lan`, `--lan-sync`,
+`--address-book`, `--agw`, `--vara-modem`, `--ardop-modem`, `--kiss-modem`) are
+set on the command line or in the settings file, not on this tab
+([Command-line options](options.md#transports)); the area, the backbone setting
+and the watch plan are on the [Network tab](#network-tab).
 
 **Kept for compatibility** (no effect in Signum): `MAXUp` 2-30 (4), `MAXDown`
 2-30 (5), `MAXTry` 1-9 (2), `MAXSum` 5-60 (30), `FSKAmpl` 10-1000 mV (60).
 Host programs send them; Signum keeps and reports them but follows the
 reference firmware's own speed rules, and the FSK level follows the PSK level.
 
-**Encryption** (five cards, only in a build with encryption; [Encryption](encryption.md#in-the-gui)
-describes every control): the legal warning and the statement that it is not compatible with SCS
-modems; encryption now and at next start (the first time each asks for the acknowledgement `NOT-AMATEUR`, which is then stored; Withdraw acknowledgement takes it back),
+**Encryption** (seven cards, only in a build with encryption, as the release packages since 3.0.0-pre5;
+[Encryption](encryption.md#in-the-gui) describes every control): the switch's state ("Available, but OFF" until
+switched on), the legal warning and the statement that it is not compatible with SCS
+modems; **the switch** now and at next start, Off / Signing / Verify / On… / OTP… ([Signing](signing.md#the-switch):
+Signing signs records, bundles and bulletins without touching links, no dialog); encryption now and at next start (the first time each asks for the acknowledgement `NOT-AMATEUR`, which is then stored; Withdraw acknowledgement takes it back),
 the identity check without encryption (Protection Verify, `--encryption verify`), sign every record (`--sign`, default off) (the two Signum compression switches are on the Configure tab's **Compression** card),
 post-quantum (`--encryption-pq`, shown in an encryption build unless built `--no-pqc`, default off), trust (`--encryption-trust`, and `--verify-trust` for verify), set-up timeout
 (`--encryption-wait`), key directory (`--key-dir`, next start); this station's key pair (generate,
-copy, save, send over the air, export the private key); import of key blocks; known stations
+copy, save, send over the air, export the private key); import of key blocks (with **I compared the fingerprint
+with its owner**: pre-approved, stored verified at once); known stations
 (verify by fingerprint, replace a changed key, export, delete, add) and keys received over the air (review, accept,
-reject); pre-shared keys (generate, set, from a passphrase, export, delete).
+reject); pre-shared keys (generate, set, from a passphrase, export, delete); **Readiness** (green / amber / red per
+item and per known station: would a link work if encryption were switched on now, and what to do; **Check again**,
+**I backed up the keys**); **Rosters** (import a roster, trust a signer key by its fingerprint, export this station's
+verified stations as a roster, signed or not, this station's signer key, the rosters held and the trusted signers;
+[Rosters](encryption-keys.md#rosters)). In signum-comms the cards show the switch (Off / Signing), the keys, Readiness
+and Rosters, and none of the link-protection controls. With the switch off, the Network tab's signing fields (Grants,
+the Soundings tab's signing keys) give way to a line saying signing is off, as in a build without signing.
 
 **Settings file:** the file this run uses (none with `--no-config`), whether
 it was read at this start, and the order (the file first, then the command
@@ -613,7 +650,12 @@ receipt came back, signed by the destination: [signatures](bundles.md#signatures
 *failed* (and why), *expired early: it would arrive too late* (the network expected it after its expiry and spent no
 airtime on it). Each shows when it **expires** (or *never*) and its **age**. A message for several recipients, or a file in several parts, shows each. Mail to an alias
 lists **each member** with its own status (*TESTC: delivered ... (verified)*, *bob@example.org (internet, by
-mail): on its way*). **Cancel**
+mail): on its way*). A message for several stations goes as ONE bundle ([bundles.md](bundles.md#one-bundle-for-many-destinations)):
+its line says *one copy for 4 destinations via TESTHA*, then each destination with its own answer; where a station
+on the way split it, *split here: 2 via TESTA, 3 via TESTB*; for a portable or mobile member, *staged at TESTHB1,
+TESTHB2 (mobile destination TESTB2)* and, once it took a copy, *delivered at TESTHB2; staged copies at TESTHB1
+withdrawn* ([routing.md](routing.md#portable-and-mobile-destinations)). The Sync tab's bundle list says the same per
+copy, and a staging station's copy ends as *withdrawn*. **Cancel**
 withdraws what is still on its way (a copy already handed to the next station cannot be called back, and may
 still be delivered); **Send again** sends a failed or expired message again as a new one (with an attachment:
 write it again and attach the file, which is not kept here).
@@ -682,7 +724,16 @@ edited as JSON. It works with no internet: everything comes from the records tha
 - **Nodes**: node name (with *✓ N0GQ* when its call key checks), labels, position (at the precision it was sent),
   links, services, valid until (and expired or revoked), trust and key fingerprint. A call with several nodes gets
   a heading line (*N0GQ · 2 nodes · mail home N0GQ-2*) with its nodes under it. A click shows everything the
-  record says, links with speed and reliability included.
+  record says, links with speed and reliability included (a LAN link says *LAN: part of the mesh*, an internet one
+  *internet: an accelerator only*), the **LAN** addresses it is called at beside the **Internet** ones, and its **watch plan** (UTC): each transport and
+  frequency, the times and days, whether it answers calls there, where the entry came from, and *now* on the ones
+  that hold at the moment. Find also matches a transport or a frequency in a plan. On the Soundings map, a station
+  known only from its record shows the transports and frequencies it is listening on now beside its labels.
+- A node's area shows beside its name (*area B · backbone*).
+- **Active list** (shown when this station has an area or holds the list): every station of every area that a
+  backbone node's summary lists: call, area, when it was last seen, its labels and which backbone nodes list it.
+  A station not seen within 48 hours is greyed (*quiet*); *record held* marks one this station also holds the
+  record of. The heading counts the stations and how many are active.
 - **Aliases**: name, owner, members, what it expands to (*2 station(s), 1 internet*) and valid until. A click
   shows the full expansion and any notes, and **Write to @NAME** opens the Messages tab.
 - **raw JSON**: the selected record or alias as signed (envelope and body), read only.
@@ -691,7 +742,13 @@ edited as JSON. It works with no internet: everything comes from the records tha
   address too). Adding an internet address shows a warning that every station on the map can read it, and
   Publish asks again. **Withdraw** retires the alias. Another owner's alias opens read only.
 - **This station**: our **labels** (`HQ, ALL-NM (group)`), **services**, whether our record carries the
-  **position**, the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
+  **position**, the **watch** plan we declare (one entry per line, as `--watch` takes it:
+  `vara-fm 145050 00:00-24:00 daily`; **Set watch**; the line under it lists what the record also carries from
+  `--watch`, the external modems and the active schedule, and anything left out over the limit of 32;
+  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)), the **area** and whether this
+  station is a **backbone node** (**Set area**; empty = none, the flat mesh; the line beside it says what is in force
+  for the run when `--area` / `--backbone` set it, this area's backbone nodes on the map, and, as information only,
+  when there is one or none; [Areas and the backbone](routing.md#areas-and-the-backbone)), **Power** (a checkbox: emergency power available in an outage, shown as ⚡ after the call on the map and in the node list; saved at once; [Emergency power](nodes.md#emergency-power)), **Operation** (checkboxes fixed, portable, mobile, any combination or none; **Set**; shown as F / P / M tags after the call in the node list and on the Soundings map, in full in Details; [Fixed, portable, mobile](nodes.md#fixed-portable-mobile)), the **call key** (Make, Import, Export with a confirmation: it is a secret; Forget), the **mail
   home** for a call with several nodes, and **grants** (make one as a label's authority; add one we were given).
 - **This station → Post office** ([post offices](postoffice.md)): the primary and an optional backup office,
   **send all mail through it** (the smart host), **route directly after N h with no word from it** (the fallback),
@@ -705,9 +762,43 @@ edited as JSON. It works with no internet: everything comes from the records tha
   delivered when N0XYZ collects it*.
 - A warning line, with the tab's badge counting it, lists what waits for a person: a changed node key
   (**Accept this key**), a node under another call key (**Accept this call key**), an alias defined by someone
-  other than the owner pinned here (**Accept**).
+  other than the owner pinned here (**Accept**). It also lists each station whose record was refused for its
+  network flavor ("N0XYZ runs alpha-2, this station alpha-1: update this station"). Nothing can be accepted
+  there: one of the two stations has to be updated ([Compatibility](compatibility.md)). A station's details
+  show the flavor its record names under **Flavor**.
 
 At phone width the details and the editor go under the tables.
+
+## Chat, Sync, Schedule and Soundings tabs
+
+Each has its own page; what is new in 3.0.0-pre5 is listed here.
+
+- **Chat** ([Chat](chat.md)): Call & chat goes over whichever transport reaches the station, as a sync does; the
+  status line says which ("linked with N0XYZ via ...", then "last chat via ..."). With the switch on, the line also
+  says how the link is protected.
+- **Chat and Sync: the station's map entry.** Picking a station (typing its call and leaving the field, clicking a
+  conversation or a folder) selects the modem and tunes the radio from its map entry for the current UTC time; a line
+  under the call field says what was chosen and done ("TESTB listens now on KISS, 145050 kHz (map entry, 00:00-24:00
+  UTC): radio tuned", in yellow when the radio was not tuned or the tuning failed). **Use my own modem and frequency**
+  opens a modem list, a kHz field and an optional mode, applied with **Use**, for that station until unticked
+  ([Transports: picking a station](transports.md#picking-a-station-its-map-entry)).
+- **Sync** ([File sync](sync.md)): the status says which transport carried the sync, and the **Messages and
+  outbox** list shows each bundle on its way with its route and expected time ([Routing](routing.md#what-you-see)).
+- **Schedule** ([Scheduler](schedule.md)): the editor's **transport** column (with an external transport, `sound`
+  and `probe` entries are a connectivity probe), the ALE box, and **Link probe** (below).
+- **Soundings** ([Soundings](sounding.md), [Positions](position.md)): the channel chart, with probe rows marked by
+  transport, and the offline map; a station known only from its record shows beside its labels the transports and
+  frequencies its watch plan says it listens on now.
+
+## Link probe (Schedule tab)
+
+Under the ALE box on the Schedule tab, **Link probe** runs the connectivity check of
+[Probes over external modems and IP](sounding.md#probes-over-external-modems-and-ip) by hand: pick the transport
+(VARA, ARDOP, AX.25, KISS, SCS or TCP), type the station in the call box (a call, a list, `@LABEL` or `*`), and press
+**Probe link**. The result (answered with the round trip and what the modem reported, or the reason for the failure)
+is added to the lines under the box, and the Soundings tab's chart shows it as *answered/sent* per UTC hour (green
+after an answer, red after a failure, details in the tooltip) in a row marked with the transport. The schedule editor
+has a **transport** column: with an external transport, `sound` and `probe` entries are the same probe.
 
 ## Logins
 

@@ -36,6 +36,7 @@
 #include "merge.hpp"
 #include "partial.hpp"
 #include "transfer.hpp"
+#include "../util/flavors.hpp"
 #include "../util/json_mini.hpp"
 
 #include <deque>
@@ -101,7 +102,8 @@ public:
 		                    ",\"fresh\":" + (state_.session == 0 && state_.base.empty() ? "true" : "false") +
 		                    ",\"date\":" + jsonm::quote(date) + ",\"ignore\":" + strarr(o_.ignore) + ",\"max_size\":" + std::to_string(o_.max_size) +
 		                    ",\"methods\":" + strarr(o_.methods) + ",\"partials\":" + partials_.held_json() + ",\"dry_run\":" + (o_.dry_run ? "true" : "false") +
-		                    ",\"delta\":" + (o_.delta ? "true" : "false") + held_field + (o_.compact ? ",\"cx\":" + std::to_string(cx::VERSION) : "") + "}";
+		                    ",\"delta\":" + (o_.delta ? "true" : "false") + held_field + (o_.compact ? ",\"cx\":" + std::to_string(cx::VERSION) : "") +
+		                    ",\"fl\":" + jsonm::quote(signum::flavor::mine()) + "}";   // (the network flavor: compatibility.md; hf-sync ignores it)
 		hello_json_ = hello;
 		last_rx_ = now;
 		up_at_ = now;
@@ -313,7 +315,16 @@ private:
 	void on_frame(const Frame &f)
 	{
 		if (f.type == RESEND) { on_resend(f); return; }
-		if (f.type == ERROR) { jsonm::Value v; error_ = "the other side stopped" + std::string(parse(f, v) ? ": " + v.str("why") : ""); finish("link", error_); return; }
+		if (f.type == ERROR) {
+			jsonm::Value v;
+			const bool ok = parse(f, v);
+			error_ = "the other side stopped" + std::string(ok ? ": " + v.str("why") : "");
+			// refused for the network flavor (its "fl": what it speaks): said from here, naming the side to update
+			if (const jsonm::Value *fl = ok ? v.get("fl") : nullptr)
+				if (const std::string w = signum::flavor::judge(signum::flavor::parse(fl), peer_); !w.empty()) error_ = "network flavor: " + w + " (" + error_ + ")";
+			finish("link", error_);
+			return;
+		}
 		const uint16_t d = uint16_t(f.seq - rx_expect_);
 		if (d >= 0x8000) return;
 		if (d > 0) { if (d < 512 && ahead_.size() < 512) ahead_[f.seq] = f; ask_gap(); return; }
@@ -398,6 +409,20 @@ private:
 		if (int(v.num("proto", -1)) != 1) { error_ = "protocol mismatch"; finish("link", error_); return; }
 		const std::string their = up(v.str("call"));
 		if (!their.empty() && base_call(their) != base_call(peer_)) { error_ = "the other side is " + their + ", not " + peer_; finish("link", error_); return; }
+		// the network flavor (docs/md/compatibility.md): a Signum of another flavor is refused, said why. A HELLO that
+		// names none (hf-sync, a Signum before 3.0.0-pre5) is judged by "proto" alone: plain file sync stays open to it.
+		if (const jsonm::Value *fl = v.get("fl")) {
+			const std::string why = signum::flavor::judge(signum::flavor::parse(fl), their.empty() ? peer_ : their);
+			if (!why.empty()) {
+				error_ = "network flavor: " + why;
+				// (the other side reads "the other side stopped: ...": said from here)
+				queue(ERROR, "{\"why\":" + jsonm::quote(mycall_ + " runs network flavor " + signum::flavor::mine() + " and refuses " +
+				                                         signum::flavor::parse(fl).flavor + ": update one of them") +
+				                     ",\"fl\":" + jsonm::quote(signum::flavor::mine()) + "}");
+				finish("link", error_);
+				return;
+			}
+		}
 		peer_hello_ok_ = true;
 		// compact mode: both offered it (a Signum's HELLO "cx"; hf-sync sends none). From here on what this side sends
 		// is compact; what arrives is read in either form.

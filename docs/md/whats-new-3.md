@@ -1,6 +1,6 @@
 # What's new in 3.0: from a modem to a network
 
-**3.0.0-pre4 is a pre-release** (the fourth, after 3.0.0-pre1, pre2 and pre3). Everything described here is built, has its own tests and is believed to work,
+**3.0 is in pre-release:** 3.0.0-pre4 is published, 3.0.0-pre5 is in preparation (this guide describes it). Everything described here is built, has its own tests and is believed to work,
 but **not every feature has been tested in every scenario yet**: most of the network features have so far run
 on a computer's simulated audio link (the ALSA loopback), in simulations and in unit tests, not across a real
 network of stations on the air. The section [How far it has been tested](#how-far-it-has-been-tested) at the end
@@ -11,6 +11,13 @@ stations, with chat and file sync on top. 3.0 adds a **store-and-forward network
 mail, files and forms travel from any station to any other, hop by hop, over whatever links exist (HF, VHF packet,
 VARA, an IP mesh, or the internet), and the sender gets a receipt when they arrive. Nobody picks a route or a
 transport; each station works that out from what it has measured.
+
+Two ideas run through all of it. **The modem is invisible:** every feature works over every modem Signum supports,
+its own or somebody else's, so the operator picks the modem that suits his equipment, location and conditions and
+loses nothing ([Transports](transports.md)). **Routing is OSPF's idea adapted to slow links that connect only now
+and then:** each station publishes its links in a small record, the records flood, and each station computes the
+earliest expected delivery over contacts that come and go over days, with custody hop by hop, receipts back, and
+areas joined by a backbone for large meshes ([Routing](routing.md), with a worked example).
 
 If you only want the modem, nothing changes: the **`signum-modem`** package (or `--modem-only` in the full
 package) is the HF modems with no chat, sync or network ([Modem only](modem-only.md),
@@ -56,13 +63,15 @@ package) is the HF modems with no chat, sync or network ([Modem only](modem-only
   `CALL@winlink.org` leaves as Winlink's own message and XML, which Winlink Express and Pat open with their viewer
   ([Winlink Standard Forms](forms.md#winlink-standard-forms)).
 
-**More than one kind of link** ([Transports](transports.md))
-: Besides Signum's own HF modes: TCP over the internet (always encrypted) or an amateur IP mesh, AX.25 packet
-  through Dire Wolf, and VARA FM / VARA HF modems (tested with XARA, an open-source modem that speaks VARA's
-  protocol). Only XARA has been tested, not VARA
-  itself: VARA runs only on Windows and no Windows machine was available to test with. Since XARA speaks the same
-  host protocol, VARA is believed to work fine. Relays get stations behind NAT onto the internet. The internet is a way to bring a new station up to
-  date quickly, never the only thing joining two parts of the network.
+**Every modem, not just Signum's** ([Transports](transports.md))
+: Besides Signum's own HF modes: TCP over the internet (always encrypted), over an amateur IP mesh, or between your
+  own Signums on a LAN, WAN or VPN (counted as part of the mesh); AX.25 packet through Dire Wolf; KISS modems and
+  TNCs (modem73, Dire Wolf's KISS port, Kantronics); modems that speak VARA's host protocol (XARA, wrol-xara,
+  Mercury, Data2G, Aether, Ion HF, VardeFM); ardopcf; and SCS PACTOR modems. Sync, chat, the keyboard link and
+  encryption work over all of them; each was tested over an audio loopback, none yet over a radio. VARA itself is
+  untested (it runs only on Windows); the modems that speak its protocol work, so VARA is believed to. Relays get
+  stations behind NAT onto the internet. The internet is a way to bring a new station up to date quickly, never the
+  only thing joining two parts of the network.
 
 **Scheduler, soundings and ALE** ([Scheduler](schedule.md), [Soundings](sounding.md), [ALE](ale.md))
 : A UTC timetable that changes frequency (with an optional tune), sends soundings, listens, probes a path and runs
@@ -87,12 +96,14 @@ package) is the HF modems with no chat, sync or network ([Modem only](modem-only
   feature behaves as it would on the air, at instant, fast or real speed, with an instructor console. It cannot be
   mistaken for the real thing or reach the real network.
 
-**Build options** ([Signing](signing.md))
-: By default nothing sent over the radio is signed or encrypted (internet links are always encrypted).
-  `--enable-signing` signs and checks records, mail and stations without hiding anything;
-  `--enable-encryption` is unchanged, for where encryption is legal. The release packages are built with the
-  default until signing on the U.S. amateur bands has been confirmed as allowed. Software updates over the network
-  exist but are turned off.
+**Signing and encryption: built in, off by default** ([Signing](signing.md), [Encryption](encryption.md))
+: Since 3.0.0-pre5 every release package has signing and encryption built in and does nothing with them until
+  switched on: nothing sent over the radio is signed or encrypted by default (internet links are always
+  encrypted). One switch, `--encryption off|signing|verify|on|otp`: `signing` signs and checks records, mail and
+  stations without hiding anything; `on` encrypts every link, over every modem, for where encryption is legal (it
+  is illegal on the amateur bands). Keys can be exchanged, verified and checked for readiness before they are
+  needed ([Before the bad day](encryption-keys.md#before-the-bad-day)). Software updates over the network exist but
+  are turned off.
 
 ## What it is for
 
@@ -145,8 +156,10 @@ that approval, not only on the code. Until then, Pat (an approved client) over S
 
 **Tested:** every feature has unit tests and end-to-end tests between stations on one computer (simulated audio
 links, the ALSA loopback, TCP on the local machine). File sync, chat and the scheduler have run for
-many hours on a two-station loopback pair, syncing every five minutes. Sync over XARA was tested with two real XARA modems on one computer
-(loopback audio). P1/P2/P3 and GQTor themselves have been tested on the air between real radios (see the release
+many hours on a two-station loopback pair, syncing every five minutes. Sync over every external modem in
+[the table](transports.md#loopback-tests-with-real-modems-2026-12-21-and-2026-12-27) was tested with two copies of
+the real modem on one computer (loopback audio); chat, the keyboard link and Signum's payload encryption over Dire
+Wolf, ardopcf and XARA; LAN links between stations on the build VM. P1/P2/P3 and GQTor themselves have been tested on the air between real radios (see the release
 history for each version).
 
 **Not yet tested, or only partly:**
@@ -155,9 +168,9 @@ history for each version).
   network of stations on the air**: so far they have run between stations on one computer or a local network.
 - Routes with several hops over **mixed transports** on real links, and the behaviour over days when stations
   come and go.
-- **Dire Wolf packet** and **VARA** with real radios. **VARA itself has not been tested, only XARA:** VARA runs only
-  on Windows and no Windows machine was available. XARA speaks the same host protocol, so VARA is believed to work
-  fine.
+- **Every external modem with real radios** (so far all were tested on the loopback only). **VARA itself has not
+  been tested**: it runs only on Windows and no Windows machine was available. XARA and the others speak the same
+  host protocol, so VARA is believed to work fine.
 - **ALE calls and probes on the air**, and channel charts built from real propagation.
 - **Internet mail (the mail gateway) is incomplete and untested** with real mail servers in either direction:
   treat it as still in development. Mail between Signum stations does not depend on it.

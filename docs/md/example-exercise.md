@@ -81,7 +81,7 @@ mid-exercise (`signum-training dark`, `link`), and the traffic waits and goes ar
 Give each station's sync root and API address (its `--ws`):
 
 ```
-exercise.py spring-storm.json --station EOC1=~/.local/state/signum/sync@127.0.0.1:8770 \
+exercise.py spring-storm.json --station EOC1=~/signum@127.0.0.1:8770 \
                               --station SHLT1=/mnt/shelter/signum/sync@10.0.0.12:8770 ...
 ```
 

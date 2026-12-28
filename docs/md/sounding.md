@@ -13,6 +13,9 @@ rules (below). A sounding goes out when the operator asks for one (`SOUND`,
 waveform carries [ALE](ale.md) frames: CALL, PROBE, ACK and REPORT (type
 letters `C`, `P`, `A`, `R`, the same 24-byte payload), described there.
 
+Over an external modem (VARA, ARDOP, KISS, AX.25, SCS) or TCP there is no sounding waveform: the equivalent is a
+connect-and-ACK [probe](#probes-over-external-modems-and-ip), recorded in the same channel chart.
+
 This page is the public documentation of the format: everything needed to
 build a compatible transmitter or receiver is here or in the named GPL source
 files.
@@ -199,10 +202,11 @@ by default.
 
 ## Signed soundings
 
-Only in a build with signing (`./configure --enable-signing` or `--enable-encryption`; [Signing](signing.md)).
-The release packages are built without it: their soundings are always the unsigned version 2 frame, a
-`--sound-sign on` is ignored with a warning, received signatures are not checked, and the Soundings tab shows
-no signing keys.
+Only in a build with signing (`./configure --enable-signing` or `--enable-encryption`, the release packages since
+3.0.0-pre5) **with signing switched on** (`--encryption signing` or more; [the switch](signing.md#the-switch)). With
+the switch off (the default), or in a build without signing, soundings are always the unsigned version 2 frame,
+received signatures are not checked, and the Soundings tab shows no signing keys; `--sound-sign on` is kept (and
+acts once signing is on) in a build that can sign, ignored with a warning in one that cannot.
 
 Off by default (`--sound-sign on`, or the Soundings tab). A signed sounding
 proves it came from the station whose call it carries; it hides nothing. The
@@ -301,6 +305,106 @@ from it (data-aided), symbol by symbol:
   in the simulator a 3 ms two-path channel read 2.5-3.2 ms in 6 frames of 8,
   while 0.5-2 ms channels read anywhere from 0 to 3 ms. Treat a reading under
   ~2.5 ms as "short".
+
+## Probes over external modems and IP
+
+Signum's own sounding is a broadcast frame on Signum's own waveform; a VARA, ARDOP, KISS, AX.25 or SCS modem cannot
+carry it, and neither can TCP. Over those, "sounding" means what the owner asked for (2026-12-27): **can I connect,
+with this mode on this frequency, and get an ACK from the other end?** A **probe** is exactly that: the station calls
+a named station over the transport, a tiny **PROBE** goes over the link, the far Signum answers **PROBE-ACK**, and
+the link is closed. It is a periodic connectivity check, recorded in the [channel chart](schedule.md) beside the
+HF soundings, so an FM or packet path, or an IP path, shows up the way an HF sounding does.
+
+It is **Signum to Signum**: the far station must be a Signum that is listening on that transport (the same switch
+that answers sync and chat calls: `--sync-listen` or `--chat-listen`; no other action). Against anything else the call
+may connect but no ACK comes, and the probe is recorded as failed ("connected, but no PROBE-ACK in 45 s").
+
+### What goes over the link
+
+Two frames, versioned (`probe` in [compatibility.md](compatibility.md); source `src/transport/probe.hpp`), 8-bit clean,
+about 25 bytes with a six-letter call, the first bytes on the link:
+
+| Field | Bytes | |
+|---|---|---|
+| magic | 4 | `A5 3C 50 52` (not a sync or chat marker, so the far end tells a probe from a sync at once) |
+| version | 1 | 1 |
+| type | 1 | `P` PROBE, `A` PROBE-ACK |
+| flags | 1 | 0 |
+| nonce | 4 | chosen by the caller; the ACK echoes it |
+| S/N | 1 | an ACK: the S/N in dB (signed byte) that the answering modem reports of the caller; `80` = none |
+| call length, call | 1 + n | the sender's call sign (the call the transport proves wins when it knows one: an AX.25 or VARA call, the TCP handshake's) |
+| CRC-16 | 2 | CCITT-FALSE over every byte before it |
+
+A station that gets a PROBE of a version it does not read says so in its log and does not answer; the caller records
+"no PROBE-ACK". The answering station closes the link after 20 s if the caller has not.
+
+### What is recorded
+
+Each probe, at either end, is one sample in that station's channel chart, in the cell for **the far station, the
+transport the link ran on** (`vara-fm`, `vara-hf`, `ardop`, `ax25`, `kiss`, `pactor`, `internet`, `rf-ip`), **the
+frequency** and the UTC hour:
+
+- **pass or fail**, with the reason for a fail: no answer from the station (the modem's own words: "no answer",
+  "refused the call"), "connected, but no PROBE-ACK in 45 s", "the link dropped before the PROBE-ACK came",
+  "no answer in 240 s". A probe that could not be tried at all (no way to that station over the transport, the modem
+  not set up, another link up for two minutes) is **not** a sample: it is reported in the run's result and nowhere
+  else, so a missing modem does not look like a dead path.
+- **the connect time** (from the call to the link coming up) and **the round trip of the PROBE and its ACK** (the
+  link's own latency, measured end to end through the modem), as means over the passes.
+- **what the link gives**, where the modem says it (each is left out when it does not): the **S/N** its modem reports
+  of the far station (VARA, ARDOP and XARA FM and the others that send one: a sample in the chart's S/N, so the Soundings
+  map colours and the chart's S/N cells use it); the **S/N the far modem heard us at** (in the ACK; kept the way ALE
+  keeps an ACK's: how it hears us); the **speed level** (VARA-style levels, the PACTOR level); the **bit rate**
+  (VARA's BITRATE, or the KISS link's measured rate); the **retries** (frames sent again, rejects, the SCS modem's tries).
+- the **frequency**: the entry's `khz` when it has one (and the scheduler's radio is moved to it when it controls a
+  radio: the shared-radio case); else the frequency the declared [watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)
+  gives that transport at that time; else **0, "not known"**. An external modem keeps its own radio and Signum cannot
+  read it, so nothing is guessed.
+
+A chart cell that holds probes carries: the probes made and answered, the aged pass count (the same 7-day half-life
+the S/N means use), the means of connect time, round trip, bit rate and retries, the last speed level, and the last
+probe's time, result, S/N and reason. The chart file is `signum-lqa` version 2 once it holds a probe, and is still
+written as version 1 while it holds none (so an older build keeps reading it; **an older build refuses a version 2
+chart**, said why, until it is updated). Soundings and links are unchanged. The chart tab shows a probe cell as
+*answered/sent* for that UTC hour, green when the last one was answered and red when it failed, with the details in its
+tooltip; the Soundings map and its station list count a probe as the station's latest evidence: an ACK is **good**, a
+failure is **weak**, and either is **stale** after an hour. ALE reads only Signum-modem cells, so a probe over FM is
+never mistaken for an HF sounding.
+
+Everything else that learns from links learns from a probe: the transport Hub's call statistics (a call that connected
+or failed counts for the ranking of the transports), and the contact history routing uses (a probe that was answered is
+a contact over that transport at that hour; one that connected and got no ACK is a lost one).
+
+### Running probes
+
+- **From a schedule** ([schedule.md](schedule.md)): a `probe` or `sound` entry whose `transport` is an external one
+  (`vara-fm`, `vara-hf`, `ardop`, `ax25-1200`, `ax25-9600`, `robust-packet`, `kiss`, `tcp`) probes the stations in
+  `peer`: a call, a list (`N0AAA,N0BBB-7`), `@LABEL` (every station given that label on the Soundings map) or `*`;
+  empty means every station the address book (and the node records) has a way for over that transport, at most 20 per run,
+  one after the other. The result of the entry is "3 of 4 answered over vara-fm" with each station's line. An entry can
+  repeat (`every`) down to every 5 minutes. A `qsy` entry on the transport moves the rig (the shared-radio case);
+  `sync` and `listen` do not exist over an external transport.
+- **By hand**: the Schedule tab's **Link probe** (transport, the station in the call box, **Probe link**; the result shows in the Soundings tab's chart), the console's
+  `SCHED PROBE PEER [KHZ] [TRANSPORT]`, and the WebSocket's `sched_probe` with a `transport`. Without a transport it is the
+  ALE probe on Signum's own modem, as before.
+- **Answering**: nothing to switch on beyond listening. Each probe answered is logged (`[probe]`), put in the chart, and
+  sent as the `probe` event.
+
+### Airtime, the radio, the law
+
+- A probe is the modem's **own connect**: nothing is keyed by Signum, and nothing is sent that the modem was not
+  already set up to send. **The station identification is the modem's** (VARA, ARDOP, AX.25 and PACTOR identify
+  themselves in their frames; TCP is not on the air). The U.S. rule checks in `--rules us` are for Signum's own
+  emissions and are **not applied** to an entry over an external transport (a schedule says so with a note); the operator
+  answers for the modem's emission and, where it matters, for a control operator being present: an `attended` entry
+  still sends only while **I am here** is pressed (or run by hand).
+- Airtime is limited: a repeating probe entry must be at least 5 minutes apart (a schedule that asks for less is
+  refused), a run probes at most 20 stations, the same station over the same transport is not probed again within a
+  minute by a scheduled entry, and only one link exists at a time (a probe waits up to two minutes for another link to end
+  and then skips the station, saying so).
+- Over **TCP** (`tcp`, `internet`, `rf-ip`) the probe is the same code with no radio: this is how **soundings over IP**
+  work for the IP mesh. A probe that connects and is answered tells the path is up, with the connect time and round trip;
+  there is no S/N or bit rate to report.
 
 ## Thresholds (simulator)
 

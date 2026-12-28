@@ -2,7 +2,7 @@
 .\" Copyright (C) 2026 Jeff Francis, N0GQ
 .TH SIGNUM 1 "2026" "Signum" "User Commands"
 .SH NAME
-signum \- P1/P2/P3 HF data modem with the classic host-mode interface
+signum \- P1/P2/P3 HF data modem and store-and-forward comms over any modem
 .SH SYNOPSIS
 .B signum
 [\fIoptions\fR]
@@ -11,14 +11,22 @@ signum \- P1/P2/P3 HF data modem with the classic host-mode interface
 [\-\-no\-tui] [\-\-bin PATH] [\fIsignum options\fR]
 .br
 .B signum-loopback
-start|stop|status
+[\fIMODEM\fR] [start|stop|status|reset] [\-\-list] [\-\-help]
 .SH DESCRIPTION
 Signum is an HF data modem (P1, P2 and P3) behind the classic host-mode
 serial interface on a pty, with a web GUI, a WebSocket API, a command shell,
 a command interpreter on raw TCP (telnet), and VARA-style and ARDOP TCP host
 interfaces for programs written for VARA HF or an ARDOP TNC. \fBsignum-start\fR runs it
 together with the terminal front panel; \fBsignum-loopback\fR runs two
-stations joined by the ALSA loopback for trying it without a radio.
+stations joined by the ALSA loopback for trying it without a radio; with a \fIMODEM\fR as its first word (xara-licensed, 1200-direwolf, mercury, ...; \fBsignum-loopback \-\-list\fR shows them) it does the same with two copies of that external modem between the stations.
+.PP
+In the signum-all and signum-comms packages it is also store-and-forward
+communications software: chat, file sync, messages, mail, forms and routing
+across a mesh of stations, over Signum's own modem, over external modems (VARA
+protocol, ARDOP, KISS, Dire Wolf's AGW port, SCS PACTOR) or over TCP, with the same
+features over every one. Routing works out the path from node records that flood
+between stations, for links that meet only now and then; areas joined by a
+backbone keep a large mesh's map small. signum-comms has no modem of its own.
 .SH OPTIONS
 .TP
 .BI \-\-call " CALL"
@@ -280,11 +288,17 @@ Directory served over HTTP (default: the installed www directory).
 .TP
 .BI \-\-chat\-dir " DIR" ", " \-\-sync\-dir " DIR"
 Where native chat keeps its per\-call\-sign histories and where file sync keeps its per\-peer
-folders (default under $XDG_STATE_HOME/signum, else ~/.local/state/signum).
+folders (default: chat under the state folder, sync in ~/signum, or in STATE/sync with a named
+\fB\-\-state\-dir\fR).
 .B \-\-chat\-listen
 and
 .B \-\-sync\-listen
 [on|off] accept incoming chat or sync calls from the start.
+.TP
+.BI \-\-watch " ""TRANSPORT KHZ [HH:MM\-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]"""
+Say in this station's node record where it listens and when (UTC), for what Signum cannot know, e.g.
+"vara\-fm 145050 00:00\-24:00 daily"; KHZ 0 = none or not known. Repeatable, and ";" separates entries (at most 32). The active
+schedule and the external modems are added by themselves.
 .TP
 .BI \-\-config " FILE"
 The settings file (default ~/.config/signum/signum.conf, or
@@ -296,8 +310,10 @@ The GUI's Configure tab writes it.
 .B \-\-no\-config
 No settings file (SIGNUM_CONFIG=none does the same).
 .TP
-.BI \-\-encryption " off|verify|on|otp"
-off (default). \fBverify\fR: check the other Signum's identity at link start (the same keys
+.BI \-\-encryption " off|signing|verify|on|otp"
+The switch, off by default in every build. \fBoff\fR: nothing sent over the air is signed or
+encrypted and no signature is checked. \fBsigning\fR: node records, aliases, bundles, bulletins
+and soundings are signed and checked; links unchanged. Every other value signs too. \fBverify\fR: check the other Signum's identity at link start (the same keys
 and handshake as encryption), then send the data in clear; no acknowledgement; a link where the
 check cannot be made (the reference unit, an older Signum, an untrusted key) is ended, never
 continued unverified. \fBon\fR: encrypt links to other Signums (AES over Noise). \fBotp\fR:
@@ -305,8 +321,13 @@ one-time-pad encryption (information-theoretic) \(em a pad is agreed per link fr
 and marked used before any data; the link ends when the pad runs out. \fBIllegal on the amateur
 radio bands\fR (USA: 47 CFR 97.113(a)(4)); NOT compatible with the AES of SCS
 modems (the PTC series) or any other modem's; on and otp never fall back to clear text: a link that
-cannot be encrypted is ended. on and otp need \-\-encryption\-ack the first time. Only in a build made
-with \fB./configure \-\-enable\-encryption\fR (not the default).
+cannot be encrypted is ended. on and otp need \-\-encryption\-ack the first time. verify, on and otp
+only in a build made with \fB./configure \-\-enable\-encryption\fR (the release packages since
+3.0.0-pre5); signing in a build with signing; signum-comms takes off|signing.
+.TP
+.B \-\-crypto\-check
+Print the readiness check (keys, permissions, backup, rosters, every known station: would a link
+work if encryption were switched on now) and exit. In a build with encryption, and signum-comms.
 .TP
 .B \-\-encryption\-ack NOT-AMATEUR|none
 The acknowledgement that this station is not on the amateur bands. The first time
@@ -483,13 +504,14 @@ The full list, with defaults, is in the user guide (options).
 The GUI and WebSocket API (default 127.0.0.1:8770); \fB\-\-no\-ws\fR: none.
 .TP
 .BI \-\-state\-dir " DIR"
-This station's state folder: chat, sync, schedules, the channel chart,
+This station's state folder: chat, schedules, the channel chart,
 positions, the station log and the node key (default
 $XDG_STATE_HOME/signum, else ~/.local/state/signum). One running Signum per
 folder: a second one finding it taken keeps its scheduler off.
 .TP
 .BI \-\-chat\-dir " DIR" "\fR, \fP" \-\-sync\-dir " DIR"
-Chat histories and sync folders (default STATE/chat, STATE/sync);
+Chat histories (default STATE/chat) and sync folders (default ~/signum, the folder
+you work in; with a named \fB\-\-state\-dir\fR, STATE/sync);
 \fB\-\-chat\-listen\fR, \fB\-\-sync\-listen\fR \fBon\fR|\fBoff\fR (default on).
 .TP
 .BR \-\-modem\-only " [" on | off ]
@@ -506,17 +528,71 @@ chart, and probes (PROBE, ACK, REPORT) that measure a path both ways
 (the console's SCHED ALE and SCHED PROBE).
 .TP
 .BI \-\-address\-book " FILE"
-Which transports reach which station: internet, rf-ip, ax25, vara-fm,
-vara-hf.
+Which transports reach which station: internet, lan, rf-ip, ax25, vara-fm,
+vara-hf, ardop, kiss, pactor.
 .TP
-.BI \-\-tcp\-listen " MODE:[ADDR:]PORT"
-Accept TCP links (internet: encrypted; rf-ip: verify mode).
+.BI \-\-use\-modem " auto|own|vara|ardop|kiss|agw|scs|tcp[:WHERE]"
+The modem every outgoing chat, sync and keyboard link uses (auto, the default:
+the station's choice from the address book and what it has measured). Answering
+is not restricted. Also on the Configure tab, applied at once.
+.TP
+.BR \-\-dest\-tune " " all | own | off
+Picking a station in the Chat or Sync tab selects the modem from its map entry
+and tunes the radio to the entry's frequency through \-\-sched\-rig's rigctld:
+for every modem on a radio (all, the default; an external modem is taken to
+share that radio), for Signum's own modem only (own), or never (off; the modem
+is still chosen).
+.TP
+.BI \-\-tcp\-listen " MODE[:[ADDR:]PORT][,class=lan|internet|auto]"
+Accept TCP links: internet (encrypted, in every build), lan (the same wire; the
+links count as part of the mesh) or rf-ip (an amateur IP mesh: identity proved,
+data in clear). Without a port, the designated port.
+.TP
+.BI \-\-tcp\-port " N"
+The designated port of a \-\-tcp\-listen given without one (default 7390; the
+next free one when another Signum on the machine has it).
+.TP
+.BI \-\-tcp\-lan " HOST:PORT|auto|none"
+The LAN addresses this station's node record gives (default auto: those its
+listeners answer at on a LAN). For NAT and VPNs.
+.TP
+.BR \-\-lan\-sync " " on | off | \fIMIN\fR
+Sync by itself with each neighbour whose best way is a LAN link: at once when
+something is queued for it, otherwise every MIN minutes (default on, 5).
 .TP
 .BI \-\-agw " [HOST:]PORT[,...]"
 AX.25 packet through Dire Wolf's AGW port.
 .TP
 .BI \-\-vara\-modem " [HOST:]PORT[,...]"
-Drive an external VARA HF or VARA FM modem (or XARA) as a sync transport.
+Drive an external modem that speaks VARA's host protocol (VARA HF or FM, XARA,
+wrol-xara, Mercury, Data2G, Aether, Ion HF, VardeFM) as a transport.
+.TP
+.BI \-\-ardop\-modem " [HOST:]PORT[,...]"
+Drive an external ARDOP modem (ardopcf) as a transport.
+.TP
+.BI \-\-kiss\-modem " [HOST:]PORT|SERIAL[,...]"
+A KISS modem or TNC (modem73, Dire Wolf's KISS port, Kantronics) over TCP or a
+serial port, with Signum's own reliable link on top; both ends must be Signum.
+.TP
+.BI \-\-scs\-modem " [scs:]PORT[,SPEED][,...]"
+An external SCS PACTOR modem on a serial port, in CRC host mode, as a transport.
+.TP
+.B \-\-modem\-encryption\-ack NOT-AMATEUR|none
+Allow an external modem's own encryption (wrol-xara crypto=aes|pqc). Illegal on
+the amateur bands.
+.TP
+.BI \-\-area " NAME|none"
+This station's area: its node record then floods only within the area, and
+traffic for another area goes through the backbone (default: the Network tab's
+setting, none).
+.TP
+.BI \-\-station\-kind " LIST"
+How this station is operated, shown on the map: any of fixed, portable, mobile,
+comma separated (none = not said). In the node record; routing does not use it.
+.TP
+.BR \-\-backbone " [" on | off ]
+This station is a backbone node of its area (typically an HF hub): its record
+also goes to the other backbone nodes and it publishes its area's summary.
 .TP
 .BI \-\-relay\-offer " [ADDR:]PORT" "\fR, \fP" \-\-relay\-use " MODE"
 Be a relay for stations behind NAT, or be reached through one.
@@ -525,11 +601,11 @@ Be a relay for stations behind NAT, or be reached through one.
 Gateway services: space-weather bulletins, internet mail.
 .TP
 .BR \-\-unsigned " " accept | refuse
-In a build made with \fB./configure \-\-enable\-signing\fR (or \-\-enable\-encryption): what to do
+In a build that can sign, with signing switched on (\fB\-\-encryption signing\fR or more): what to do
 with a node record, alias, bundle, bulletin or rf-ip link that carries no signature: take it marked
-unverified (accept, the default) or refuse it. The default build signs nothing it sends over the air
-and checks no signature (the release packages are built so); internet links are encrypted in every
-build. \fBsignum \-\-version\fR names the build.
+unverified (accept, the default) or refuse it. With the switch off (the default) nothing sent over
+the air is signed and no signature is checked; internet links are encrypted in every
+build. \fBsignum \-\-version\fR names the build, the OpenSSL it carries and post-quantum.
 .TP
 .BR \-\-updates " " off | notify | fetch | install=auto
 Software updates over the network: turned off in every build; taken and ignored.
@@ -551,10 +627,11 @@ A radio's own options (sound card, mixer, PTT, TX gain, calibration and tuning
 options), used with radio = NAME or radio = auto in the settings file.
 .TP
 .I ~/.config/signum/keys/
-Encryption keys: station.key (the private key, 0600), peers, psk, received.
+Encryption keys: station.key (the private key, 0600), peers, psk, received; signer.key, signers,
+rosters/ (rosters), roster-serials, backup.
 .TP
 .I ~/.local/state/signum/
-The state folder (\-\-state\-dir): chat/, sync/, schedule/, lqa/,
+The state folder (\-\-state\-dir): chat/, schedule/, lqa/,
 positions.json, stationlog.jsonl, keys/node.key, and .lock.
 .TP
 .I ~/.config/signum/address-book

@@ -9,6 +9,7 @@
 #include "sha256.hpp"
 #include "signing.hpp"
 #include "../sched/lqa.hpp"
+#include "../sched/schedule.hpp"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -212,6 +213,158 @@ bool NodeGrant::valid(int64_t now) const
 	return key_from_b64(by, k) && sig_from_b64(sig, g) && ed25519::verify(k, covered(), g);
 }
 
+// ---------------------------------------------------------------- the watch plan (nodes.md "The watch plan")
+
+namespace {
+std::string khz_text(double k) { char b[32]; std::snprintf(b, sizeof b, "%.10g", k); return b; }
+std::string hhmm(int m) { char b[16]; std::snprintf(b, sizeof b, "%02d:%02d", m / 60, m % 60); return b; }
+bool watch_word_ok(const std::string &s, size_t max)   // a transport or mode as typed: plain, no spaces
+{
+	if (s.empty() || s.size() > max) return false;
+	for (unsigned char c : s) if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) return false;
+	return true;
+}
+}  // namespace
+
+std::string NodeWatch::days_text() const
+{
+	signum::sched::Days d;
+	if (date >= 0) { d.kind = signum::sched::Days::DATE; d.date = date; }
+	else if ((mask & 0x7F) != 0x7F) { d.kind = signum::sched::Days::WEEKDAYS; d.mask = mask & 0x7F; }
+	return d.text();
+}
+
+std::string NodeWatch::json() const
+{
+	std::string j = "{\"t\":" + qb(tr);
+	if (khz > 0) j += ",\"f\":" + khz_text(khz);
+	if (!mode.empty()) j += ",\"m\":" + qb(mode);
+	if (bw > 0) j += ",\"bw\":" + std::to_string(bw);
+	if (from) j += ",\"s\":" + std::to_string(from);
+	if (to != 1440) j += ",\"e\":" + std::to_string(to);
+	if (date >= 0) j += ",\"d\":" + qb(days_text());
+	else if ((mask & 0x7F) != 0x7F) j += ",\"d\":" + std::to_string(mask & 0x7F);
+	if (!listen) j += ",\"l\":0";
+	if (src) j += ",\"o\":\"" + std::string(1, src) + "\"";
+	return j + "}";
+}
+
+bool NodeWatch::from_json(const jsonm::Value &v)
+{
+	*this = NodeWatch();
+	if (v.kind != jsonm::Value::OBJ) return false;
+	tr = v.str("t");
+	if (tr.empty() || tr.size() > 32) return false;
+	khz = v.num("f");
+	if (!(khz >= 0 && khz < 1e9)) return false;
+	mode = v.str("m");
+	if (mode.size() > 32) return false;
+	const double b = v.num("bw");
+	if (!(b >= 0 && b <= 1e6)) return false;
+	bw = int(b);
+	const double s = v.has("s") ? v.num("s") : 0, e = v.has("e") ? v.num("e") : 1440;
+	if (!(s >= 0 && s < 1440 && e > 0 && e <= 1440) || s == e) return false;
+	from = int(s);
+	to = int(e);
+	if (const jsonm::Value *d = v.get("d")) {
+		if (d->kind == jsonm::Value::NUM) {
+			if (!(d->n >= 1 && d->n <= 127)) return false;
+			mask = unsigned(d->n);
+		} else if (d->kind == jsonm::Value::STR) {
+			signum::sched::Days x;
+			if (!signum::sched::Days::parse(d->s, x) || x.kind != signum::sched::Days::DATE) return false;
+			date = x.date;
+		} else return false;   // (a form of days this build does not know: the entry is skipped, the record kept)
+	}
+	if (const jsonm::Value *l = v.get("l")) listen = l->kind == jsonm::Value::BOOL ? l->b : l->n != 0;
+	const std::string o = v.str("o");
+	if (o == "s" || o == "x" || o == "m") src = o[0];
+	return true;
+}
+
+std::string NodeWatch::text() const
+{
+	std::string t = tr + " " + khz_text(khz) + " " + hhmm(from) + "-" + hhmm(to) + " " + days_text();
+	if (!mode.empty()) t += " mode=" + mode;
+	if (bw > 0) t += " bw=" + std::to_string(bw);
+	if (!listen) t += " nolisten";
+	return t;
+}
+
+std::string NodeWatch::key() const { NodeWatch w = *this; w.src = 0; return w.json(); }
+
+bool NodeWatch::active_at(int64_t t) const
+{
+	const int64_t day = signum::sched::floor_div(t, 86400);
+	const int m = int((t - day * 86400) / 60);
+	auto on = [&](int64_t d) { return date >= 0 ? d == date : ((mask >> signum::sched::weekday(d)) & 1u) != 0; };
+	if (from < to) return on(day) && m >= from && m < to;
+	return (on(day) && m >= from) || (on(day - 1) && m < to);   // past midnight: it began the day before
+}
+
+std::string watch_parse(const std::string &line, NodeWatch &w)
+{
+	w = NodeWatch();
+	w.src = 'm';
+	std::vector<std::string> t;
+	for (size_t a = 0; a < line.size();) {
+		while (a < line.size() && std::isspace((unsigned char)line[a])) a++;
+		size_t b = a;
+		while (b < line.size() && !std::isspace((unsigned char)line[b])) b++;
+		if (b > a) t.push_back(line.substr(a, b - a));
+		a = b;
+	}
+	if (t.size() < 2) return "\"" + line + "\": TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE] [bw=HZ] [listen|nolisten]";
+	for (char &c : t[0]) c = char(std::tolower((unsigned char)c));
+	if (!watch_word_ok(t[0], 24)) return "\"" + t[0] + "\" is not a transport name (signum-hf, vara-hf, vara-fm, ardop, ax25-1200, ...)";
+	w.tr = t[0];
+	char *end = nullptr;
+	w.khz = std::strtod(t[1].c_str(), &end);
+	if (end == t[1].c_str() || *end || !(w.khz >= 0 && w.khz < 1e9)) return "\"" + t[1] + "\" is not a frequency in kHz (0: none, or not known)";
+	bool have_t = false, have_d = false, have_l = false;
+	for (size_t i = 2; i < t.size(); i++) {
+		const std::string &x = t[i];
+		std::string lx = x;
+		for (char &c : lx) c = char(std::tolower((unsigned char)c));
+		const size_t dash = x.find('-');
+		if (lx == "listen" || lx == "nolisten") {
+			if (have_l) return "listen or nolisten twice";
+			have_l = true;
+			w.listen = lx == "listen";
+		} else if (lx.compare(0, 5, "mode=") == 0) {
+			std::string m = x.substr(5);
+			const size_t c = m.find(':');
+			if (c != std::string::npos) {
+				const std::string p = m.substr(c + 1);
+				m = m.substr(0, c);
+				w.bw = std::atoi(p.c_str());
+				if (p.empty() || p.find_first_not_of("0123456789") != std::string::npos || w.bw <= 0 || w.bw > 200000) return "\"" + x + "\": the passband after : is in Hz";
+			}
+			if (!watch_word_ok(m, 16)) return "\"" + x + "\": mode=MODE, a Hamlib mode (PKTUSB, FM, USB)";
+			w.mode = signum::sched::upper(m);
+		} else if (lx.compare(0, 3, "bw=") == 0) {
+			const std::string p = x.substr(3);
+			w.bw = std::atoi(p.c_str());
+			if (p.empty() || p.find_first_not_of("0123456789") != std::string::npos || w.bw <= 0 || w.bw > 200000) return "\"" + x + "\": bw=HZ (1-200000)";
+		} else if (dash != std::string::npos && x.find(':') != std::string::npos && x.find(':') < dash) {
+			if (have_t) return "two times of day";
+			have_t = true;
+			const int a = signum::sched::parse_hms(x.substr(0, dash)), b = signum::sched::parse_hms(x.substr(dash + 1), true);
+			if (a < 0 || b < 0 || a % 60 || b % 60) return "\"" + x + "\": HH:MM-HH:MM, UTC (24:00 = the end of the day; the end before the start: past midnight)";
+			if (a == b) return "\"" + x + "\": the start and the end are the same (00:00-24:00 is all day)";
+			w.from = a / 60;
+			w.to = b / 60;
+		} else {
+			signum::sched::Days d;
+			if (have_d || !signum::sched::Days::parse(lx, d)) return "\"" + x + "\": not a time (HH:MM-HH:MM), days (daily, mon,wed, weekdays, YYYY-MM-DD), mode=, bw= or listen/nolisten";
+			have_d = true;
+			if (d.kind == signum::sched::Days::DATE) w.date = d.date;
+			else if (d.kind == signum::sched::Days::WEEKDAYS) w.mask = d.mask;
+		}
+	}
+	return "";
+}
+
 // ---------------------------------------------------------------- the body and the envelope
 
 std::string NodeBody::rotation_covered(const std::string &call, const ed25519::Pub &new_key)
@@ -223,6 +376,7 @@ std::string NodeBody::json() const
 {
 	std::string j = "{\"v\":" + std::to_string(v) + ",\"c\":" + qb(call) + ",\"k\":" + qb(key_b64(key));
 	if (!net.empty()) j += ",\"net\":" + qb(net);   // (training only: a real record's bytes are unchanged)
+	if (!fl_json.empty()) j += ",\"fl\":" + fl_json;   // (the network flavor: compatibility.md)
 	if (revoked) return j + ",\"rev\":1" + (why.empty() ? std::string() : ",\"why\":" + qb(why)) + "}";
 	char b[160];
 	if (has_pos) {
@@ -265,6 +419,7 @@ std::string NodeBody::json() const
 		auto add = [&](const char *k, const std::string &v) { j += (f ? "\"" : ",\"") + std::string(k) + "\":" + v; f = false; };
 		if (!reach.tk.empty()) add("tk", qb(reach.tk));
 		if (!reach.a.empty()) add("a", strs_json(reach.a, true));
+		if (!reach.l.empty()) add("l", strs_json(reach.l, true));
 		if (!reach.ro.empty()) add("ro", qb(reach.ro));
 		if (!reach.via.empty()) add("via", strs_json(reach.via, true));
 		j += "}";
@@ -274,6 +429,14 @@ std::string NodeBody::json() const
 	if (!home.empty()) j += ",\"home\":" + qb(home) + ",\"hs\":" + i64(home_t);
 	if (!po.empty()) j += ",\"po\":" + strs_json(po, true) + ",\"pot\":" + i64(po_t);   // (post offices: postoffice.md)
 	if (has_pof) j += ",\"pof\":" + pof.json();
+	if (!watch.empty()) {   // (the watch plan: left out when empty, so a record without one is byte for byte as before)
+		j += ",\"w\":[";
+		for (size_t i = 0; i < watch.size() && i < NODE_WATCH_MAX; i++) j += (i ? "," : "") + watch[i].json();
+		j += "]";
+	}
+	// areas (routing.md "Areas and the backbone"): left out when none, so a record without an area is as before
+	if (!area.empty()) j += ",\"ar\":" + qb(area) + (bb ? ",\"bb\":1" : "");
+	if (!kd.empty()) j += ",\"kd\":" + qb(kd);   // (fixed/portable/mobile: left out when not said, so a record without it is as before)
 	return j + "}";
 }
 
@@ -294,6 +457,9 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 	revoked = v.num("rev") != 0;
 	why = v.str("why");
 	net = v.str("net");
+	// the network flavor (compatibility.md): absent = the baseline (a build before it was carried). Only read here;
+	// Nodes::take() judges it (a record of another flavor is refused there, and listed). The bytes are kept as they came.
+	flavor = signum::flavor::parse(v.get("fl"));
 	if (const jsonm::Value *p = v.get("pos")) {
 		if (p->kind == jsonm::Value::OBJ && p->get("lat") && p->get("lon")) {
 			has_pos = true;
@@ -345,6 +511,8 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 		const std::string tk = r->str("tk");
 		if (b64_decode(tk, kb) && kb.size() == 32) reach.tk = tk;
 		for (const std::string &a : strs(r->get("a"))) if (reach.a.size() < 8 && signum::transport::reach_addr_ok(a)) reach.a.push_back(a);
+		// (LAN addresses: an addition of 3.0.0-pre5; a build before it ignores the key and passes the record on as it came)
+		for (const std::string &a : strs(r->get("l"))) if (reach.l.size() < 8 && signum::transport::reach_addr_ok(a)) reach.l.push_back(a);
 		if (signum::transport::reach_addr_ok(r->str("ro"))) reach.ro = r->str("ro");
 		for (const std::string &c : strs(r->get("via"))) if (reach.via.size() < 4 && call_ok(c)) reach.via.push_back(c);
 	}
@@ -363,6 +531,19 @@ bool NodeBody::from_json(const std::string &bytes, std::string &err)
 	for (const std::string &x : strs(v.get("po"))) if (call_ok(x) && po.size() < size_t(PO_MAX) && std::find(po.begin(), po.end(), x) == po.end()) po.push_back(x);
 	po_t = int64_t(v.num("pot"));
 	if (const jsonm::Value *o = v.get("pof"); o && o->kind == jsonm::Value::OBJ) has_pof = pof.from_json(*o);
+	// the watch plan: an entry that does not read is skipped, and what is past NODE_WATCH_MAX is not read; never the
+	// record (its bytes, every entry and unknown key in them, are kept and passed on as they came)
+	if (const jsonm::Value *a = v.get("w"); a && a->kind == jsonm::Value::ARR)
+		for (const auto &x : a->a) {
+			if (watch.size() >= NODE_WATCH_MAX) break;
+			NodeWatch w;
+			if (w.from_json(x)) watch.push_back(w);
+		}
+	// areas: a name that does not read is no area (the record is kept, and floods as a record without one would)
+	area = area_norm(v.str("ar"));
+	bb = !area.empty() && v.num("bb") != 0;
+	// how it is operated: lower-case letters, each once; one this build does not know is kept (never the record)
+	for (const char c : v.str("kd")) if (c >= 'a' && c <= 'z' && kd.find(c) == std::string::npos && kd.size() < 8) kd += c;
 	return true;
 }
 
@@ -410,7 +591,7 @@ bool NodeRecord::decode(const std::string &b, NodeRecord &r, std::string &err)
 	r = NodeRecord();
 	if (b.size() > NODE_MAX_BYTES) { err = "larger than " + std::to_string(NODE_MAX_BYTES) + " bytes"; return false; }
 	if (b.size() < 8 || b.compare(0, 4, NODE_MAGIC) != 0) { err = "not a node record"; return false; }
-	if ((unsigned char)b[4] != NODE_FORMAT) { err = "node record format " + std::to_string((unsigned char)b[4]) + " is not known here"; return false; }
+	if (const std::string w = signum::flavor::check(signum::flavor::Fmt::NodeFile, (unsigned char)b[4]); !w.empty()) { err = w; return false; }
 	const int kind = (unsigned char)b[5] & ~NODE_UNSIGNED;
 	r.is_signed = !((unsigned char)b[5] & NODE_UNSIGNED);
 	if (kind != NODE_FULL && kind != NODE_RENEWAL) { err = "an unknown record kind"; return false; }
@@ -552,6 +733,14 @@ void Nodes::load_config()
 	po_t = v.num("post_offices_t");
 	po_offer = PoOffer();
 	if (const jsonm::Value *o = v.get("post_office"); o && o->kind == jsonm::Value::OBJ) po_offer.from_json(*o);
+	watch_lines.clear();   // (a line edited by hand that does not read is left out of the record, and kept in the file)
+	for (const std::string &x : strs(v.get("watch"))) watch_lines.push_back(x);
+	area = area_norm(v.str("area"));   // (areas: routing.md "Areas and the backbone"; a name that does not read is none)
+	backbone = v.get("backbone") && v.get("backbone")->kind == jsonm::Value::BOOL && v.get("backbone")->b;
+	{ std::string e; kind = kind_parse(v.str("kind"), e); if (!e.empty()) kind.clear(); }   // (a hand-edited word that does not read: none)
+	emergency_power = v.get("emergency_power") && v.get("emergency_power")->kind == jsonm::Value::BOOL && v.get("emergency_power")->b;
+	if (v.num("active_hours") > 0) active_s = v.num("active_hours") * 3600;
+	if (v.num("area_valid_days") > 0) area_valid_s = v.num("area_valid_days") * 86400;
 }
 
 void Nodes::load()
@@ -595,6 +784,7 @@ void Nodes::load()
 	read_dir("records", held_, "held");
 	read_dir("revoked", revs_, "revs");
 	load_aliases();
+	load_areas();
 	if (have_ix) {
 		if (const jsonm::Value *m = ix.get("refused"))
 			for (auto &kv : m->o) refused_[kv.first] = Refused{kv.second.str("why"), kv.second.str("key"), kv.second.num("t")};
@@ -616,7 +806,8 @@ std::string Nodes::config_json() const
 	std::snprintf(ht, sizeof ht, "%.0f", home_t);
 	std::snprintf(pt, sizeof pt, "%.0f", po_t);
 	return j + "],\"home\":" + qb(home) + ",\"home_t\":" + ht + ",\"post_offices\":" + strs_json(po, true) + ",\"post_offices_t\":" + pt +
-	       ",\"post_office\":" + po_offer.json() + "}";
+	       ",\"post_office\":" + po_offer.json() + ",\"watch\":" + strs_json(watch_lines, true) + ",\"area\":" + qb(area) + ",\"backbone\":" + (backbone ? "true" : "false") +
+	       ",\"kind\":" + qb(kind) + ",\"emergency_power\":" + (emergency_power ? "true" : "false") + ",\"active_hours\":" + std::to_string(active_s / 3600) + ",\"area_valid_days\":" + std::to_string(area_valid_s / 86400) + "}";
 }
 
 void Nodes::save()
@@ -718,6 +909,8 @@ bool Nodes::routable(const std::string &call) const
 	if (it == held_.end()) return false;
 	const NodeRecord &r = it->second.rec;
 	if (double(r.env.exp) <= now_ || r.body.revoked) return false;
+	// a newer record of it was refused for its flavor: it runs another release now (compatibility.md), not routed to
+	if (auto o = other_.find(call); o != other_.end() && o->second.seq > r.env.seq) return false;
 	auto p = pins_.find(call);
 	return p != pins_.end() && !p->second.revoked && p->second.key == key_b64(r.body.key);
 }
@@ -738,8 +931,9 @@ const NodeRecord *Nodes::record(const std::string &call) const
 std::string Nodes::state(const std::string &call) const
 {
 	auto it = held_.find(call);
-	if (it == held_.end()) return refused_.count(call) ? "refused" : "";
+	if (it == held_.end()) return refused_.count(call) ? "refused" : other_.count(call) ? "other_flavor" : "";
 	if (key_retired(call, key_b64(it->second.rec.body.key))) return "revoked";
+	if (auto o = other_.find(call); o != other_.end() && o->second.seq > it->second.rec.env.seq) return "other_flavor";
 	if (double(it->second.rec.env.exp) <= now_) return "expired";
 	return "valid";
 }
@@ -816,6 +1010,14 @@ LabelView Nodes::label(const std::string &name0) const
 			break;
 		}
 	}
+	// areas (routing.md "Areas and the backbone"): holders in other areas, from the active list (the backbone node that
+	// summarised each one checked its grant, under its own settings); routed through the backbone
+	if (!my_area().empty())
+		for (const auto &kv : active()) {
+			if (kv.first == me || held_.count(kv.first)) continue;   // (a record held here: judged above)
+			for (const NodeLabel &l : kv.second.labels)
+				if (l.name == name) { lv.holders.push_back(kv.first); (l.group ? ng : na)++; break; }
+		}
 	lv.group = ng > 0 && ng >= na;
 	if (ng && na) lv.note = "@" + name + " is claimed as a group by " + std::to_string(ng) + " and as anycast by " + std::to_string(na) + ": treated as " + (lv.group ? "a group" : "anycast");
 	return lv;
@@ -940,6 +1142,23 @@ void Nodes::take(const std::string &peer, const std::string &bytes, const std::s
 		r.body_bytes = it->second.rec.body_bytes;
 		r.body = it->second.rec.body;
 		r.has_body = true;
+	}
+	// the network flavor (docs/md/compatibility.md): alpha builds of different flavors refuse each other's records
+	// (force update), with the reason shown on the Network tab (other_flavor) and as an event once per change (after a
+	// renewal took its body: a renewal of a body held here is of our flavor, and clears the mark). Not a
+	// revocation: a withdrawn key is honoured whatever the flavor. Not our own call (that is refused below anyway).
+	if (r.has_body && !r.body.revoked && call != me) {
+		const std::string why = signum::flavor::judge(r.body.flavor, call);
+		if (!why.empty()) {
+			Other &o = other_[call];
+			const bool again = o.flavor == r.body.flavor.flavor && o.why == why;
+			if (r.env.seq >= o.seq) { o.flavor = r.body.flavor.flavor; o.why = why; o.from = peer; o.seq = r.env.seq; o.t = now_; }
+			if (!again)
+				ev("refused", call, "the record of " + call + " from " + peer + " was refused: " + why,
+				   ",\"from\":" + q(peer) + ",\"flavor\":" + q(r.body.flavor.flavor) + ",\"reason\":\"flavor\"");
+			return;
+		}
+		if (auto o = other_.find(call); o != other_.end() && r.env.seq > o->second.seq) other_.erase(o);   // (it speaks ours again)
 	}
 	if (!r.verify(err)) { refuse(r, peer, "refused: " + err, false); return; }
 	if (double(r.env.iss) > now_ + kSkew) { refuse(r, peer, "refused: issued " + fmt_utc(double(r.env.iss)) + ", ahead of this station's clock", false); return; }
@@ -1076,6 +1295,7 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 	NodeBody b;
 	b.call = me;
 	b.net = net;
+	b.fl_json = signum::flavor::advert_json();   // (the network flavor: compatibility.md)
 	b.key = pub_;
 	if (share_position && pos.have) { b.has_pos = true; b.lat = pos.lat; b.lon = pos.lon; b.prec = pos.prec; b.grid = pos.grid; }
 	std::set<std::string> all;
@@ -1127,6 +1347,11 @@ NodeBody Nodes::own_body(const std::set<std::string> &labels, const std::set<std
 		b.pof = po_offer;
 		if (std::find(b.services.begin(), b.services.end(), "postoffice") == b.services.end()) b.services.push_back("postoffice");
 	}
+	size_t dropped = 0;
+	b.watch = own_watch(dropped);   // the watch plan (nodes.md "The watch plan")
+	b.area = my_area();             // areas (routing.md "Areas and the backbone")
+	b.bb = !b.area.empty() && my_backbone();
+	b.kd = record_kd();             // fixed / portable / mobile, and e: emergency power (nodes.md)
 	if (own_reach) {
 		b.reach = own_reach();
 		// a relay is a named destination on the map: the anycast label @RELAY, beside its address
@@ -1411,6 +1636,13 @@ std::string Nodes::summary() const
 	for (auto &kv : held_) if (forwardable(kv.second)) s += kv.first + " " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
 	for (auto &kv : revs_) if (forwardable(kv.second)) s += kv.first + "! " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
 	for (auto &kv : aliases_) if (double(kv.second.rec.env.exp) > now_) s += "@" + kv.first + " " + i64(kv.second.rec.env.seq) + " " + kv.second.rec.hash8() + "\n";
+	// areas (routing.md "Areas and the backbone"): "+areas" says this station takes area summaries (a line of one word,
+	// which a build before areas does not read), then one line per summary held. A station that uses no area writes
+	// neither, so its summary is as before
+	if (areas_on()) {
+		s += "+areas\n";
+		for (auto &kv : sums_) if (double(kv.second.s.exp) > now_) s += "%" + kv.first + " " + i64(kv.second.s.seq) + " " + kv.second.s.hash8() + "\n";
+	}
 	return s;
 }
 
@@ -1436,6 +1668,7 @@ void Nodes::flood()
 		// the peer's summary: what it holds
 		std::map<std::string, std::pair<int64_t, std::string>> ps;
 		std::string t;
+		bool p_areas = false;   // the peer takes area summaries ("+areas" in its summary)
 		if (f.read_rel(nd + node_file_name(peer) + ".sum", t)) {
 			size_t a = 0;
 			while (a < t.size()) {
@@ -1443,7 +1676,8 @@ void Nodes::flood()
 				if (e == std::string::npos) e = t.size();
 				char c[64] = {0}, h[16] = {0};
 				long long s = 0;
-				if (std::sscanf(t.substr(a, e - a).c_str(), "%40s %lld %9s", c, &s, h) == 3) ps[c] = {int64_t(s), h};
+				if (t.compare(a, e - a, "+areas") == 0) p_areas = true;
+				else if (std::sscanf(t.substr(a, e - a).c_str(), "%40s %lld %9s", c, &s, h) == 3) ps[c] = {int64_t(s), h};
 				a = e + 1;
 			}
 		}
@@ -1453,6 +1687,7 @@ void Nodes::flood()
 		auto consider = [&](const std::string &call, const Held &h, bool rev) {
 			if (!forwardable(h) || call == P || h.from == P) return;
 			if (!sp && handed && call != me) return;   // the peer does not act on records (hf-sync, an older Signum): ours only
+			if (!rev && !in_scope(h.rec.body, call, P)) return;   // (areas: another area's record stays in its area)
 			const std::string key = rev ? call + "!" : call;
 			auto it = ps.find(key);
 			const std::string base = node_file_name(call);
@@ -1473,6 +1708,16 @@ void Nodes::flood()
 			if (it != ps.end() && it->second.second == h.rec.hash8()) want[kv.first + ".aln"] = h.rec.encode(false);
 			else want[kv.first + ".ali"] = h.rec.encode(true);
 		}
+		// area summaries (routing.md "Areas and the backbone"): to every peer that takes them, whatever its area (the
+		// active list floods everywhere areas are used); never back to the peer that sent one
+		if (p_areas && areas_on())
+			for (auto &kv : sums_) {
+				const SHeld &h = kv.second;
+				if (double(h.s.exp) <= now_ || h.from == P || kv.first == P) continue;
+				auto it = ps.find("%" + kv.first);
+				if (it != ps.end() && it->second.first >= h.s.seq) continue;
+				want[node_file_name(kv.first) + ".ars"] = h.s.encode();
+			}
 		const std::string od = nd + node_file_name(me) + "/";
 		for (const std::string &n : ls(root + "/" + peer + "/" + od, false))
 			if (!want.count(n) && n[0] != '.') ::unlink((root + "/" + peer + "/" + od + n).c_str());
@@ -1490,6 +1735,7 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 	load_config();   // (a person may have edited it by hand)
 	for (const std::string &p : peers()) ingest(p);
 	for (const std::string &p : peers()) ingest_aliases(p);   // (after the records: an alias is checked against its owner's)
+	for (const std::string &p : peers()) ingest_areas(p);     // (after the records: a summary's key against its origin's)
 	if (have_key_) {
 		const NodeBody b = own_body(labels, groups);
 		for (const NodeLabel &l : b.labels) {
@@ -1502,9 +1748,19 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 				if (emit) emit("info", "{\"text\":" + q("this station offers @" + l.name + ", a controlled label, with no grant: other stations ignore the claim until a grant from its authority is added") + "}");
 			}
 		}
+		size_t dropped = 0;
+		own_watch(dropped);
+		if (dropped != watch_told_) {   // (said once per change: the record carries the first NODE_WATCH_MAX)
+			watch_told_ = dropped;
+			if (dropped && emit)
+				emit("info", "{\"text\":" + q("the watch plan has " + std::to_string(NODE_WATCH_MAX + dropped) + " entries; our node record carries " + std::to_string(NODE_WATCH_MAX) +
+				                               ": the last " + std::to_string(dropped) + " (the schedule's first, then the modems') are left out") + "}");
+		}
 		issue(b);
 	}
 	housekeeping();
+	area_housekeeping();
+	if (have_key_) issue_area();   // (a backbone node: the summary of its area, from the records just taken in)
 	if (have_key_) renew_aliases();
 	alias_housekeeping();
 	flood();
@@ -1526,6 +1782,71 @@ void Nodes::process(const std::set<std::string> &labels, const std::set<std::str
 	}
 }
 
+// ---------------------------------------------------------------- our watch plan
+
+std::string Nodes::set_watch(const std::vector<std::string> &lines)
+{
+	std::vector<std::string> keep;
+	for (const std::string &l : lines) {
+		if (l.find_first_not_of(" \t\r\n") == std::string::npos) continue;   // (a blank line)
+		NodeWatch w;
+		const std::string e = watch_parse(l, w);
+		if (!e.empty()) return "watch: " + e;
+		keep.push_back(w.text());
+	}
+	if (keep.size() > NODE_WATCH_MAX) return "watch: at most " + std::to_string(NODE_WATCH_MAX) + " entries";
+	watch_lines = keep;
+	return save_config();
+}
+
+std::string Nodes::set_auto_watch(const std::string &json)
+{
+	jsonm::Value v;
+	if (!jsonm::parse(json, v) || v.kind != jsonm::Value::OBJ) return "bad watch";
+	const jsonm::Value *l = v.get("listen");
+	const bool listen = !l || (l->kind == jsonm::Value::BOOL ? l->b : l->n != 0);
+	std::vector<NodeWatch> a;
+	for (const char *k : {"modems", "sched"})   // (the order they are carried in: the modems before the schedule)
+		if (const jsonm::Value *x = v.get(k); x && x->kind == jsonm::Value::ARR)
+			for (const auto &e : x->a) {
+				NodeWatch w;
+				if (!w.from_json(e)) continue;
+				w.src = k[0] == 'm' ? 'x' : 's';
+				w.listen = w.listen && listen;   // (nothing is answered while sync does not listen)
+				a.push_back(w);
+			}
+	auto_watch = a;
+	return "";
+}
+
+std::vector<NodeWatch> Nodes::own_watch(size_t &dropped) const
+{
+	std::vector<NodeWatch> out;
+	std::set<std::string> seen;
+	dropped = 0;
+	auto add = [&](const NodeWatch &w) {
+		if (!seen.insert(w.key()).second) return;   // (the same entry from two sources: the first, the person's, wins)
+		if (out.size() >= NODE_WATCH_MAX) { dropped++; return; }
+		out.push_back(w);
+	};
+	for (const std::string &l : watch_lines) { NodeWatch w; if (watch_parse(l, w).empty()) add(w); }
+	for (const NodeWatch &w : fixed_watch) add(w);
+	for (const NodeWatch &w : auto_watch) add(w);
+	return out;
+}
+
+std::string Nodes::watch_json() const
+{
+	size_t dropped = 0;
+	const std::vector<NodeWatch> c = own_watch(dropped);
+	auto texts = [](const std::vector<NodeWatch> &v) { std::vector<std::string> t; for (const NodeWatch &w : v) t.push_back(w.text()); return t; };
+	std::vector<NodeWatch> x, s;
+	for (const NodeWatch &w : auto_watch) (w.src == 'x' ? x : s).push_back(w);
+	return "{\"declared\":" + strs_json(watch_lines, false) + ",\"fixed\":" + strs_json(texts(fixed_watch), false) + ",\"modems\":" + strs_json(texts(x), false) +
+	       ",\"schedule\":" + strs_json(texts(s), false) + ",\"carried\":" + strs_json(texts(c), false) + ",\"dropped\":" + std::to_string(dropped) +
+	       ",\"max\":" + std::to_string(NODE_WATCH_MAX) + "}";
+}
+
 std::string Nodes::held_json(const std::string &call, const Held &h) const
 {
 	const NodeRecord &r = h.rec;
@@ -1537,6 +1858,13 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	                ",\"from\":" + q(h.from) + nb + ",\"key\":" + q(key_fingerprint(b.key)) + ",\"key_b64\":" + q(key_b64(b.key)) +
 	                ",\"signed\":" + (r.is_signed ? "true" : "false") + ",\"verified\":" + (r.is_signed && signing::built() ? "true" : "false") +
 	                ",\"trust\":" + q(p == pins_.end() ? std::string() : call == me ? std::string("own") : p->second.how) + ",\"bytes\":" + std::to_string(r.encode(true).size());
+	// the flavor its record names (compatibility.md), and why a newer record of it was refused, if one was
+	auto o = other_.find(call);
+	j += ",\"area\":" + q(b.area) + ",\"backbone\":" + (b.bb ? "true" : "false");   // (areas: routing.md)
+	j += ",\"kind\":" + q(b.kd) + ",\"kind_words\":" + strs_json(kind_words(b.kd), false);   // (fixed, portable, mobile: nodes.md)
+	j += std::string(",\"emergency_power\":") + (kd_power(b.kd) ? "true" : "false");   // (nodes.md "Emergency power")
+	j += ",\"flavor\":" + q(b.flavor.flavor) + ",\"flavor_said\":" + (b.flavor.said ? "true" : "false") +
+	     ",\"flavor_note\":" + q(o != other_.end() && o->second.seq > r.env.seq ? o->second.why : std::string());
 	if (b.has_pos) {
 		std::snprintf(nb, sizeof nb, ",\"pos\":{\"lat\":%.5f,\"lon\":%.5f,\"precision\":%s,\"grid\":%s}", b.lat, b.lon, q(b.prec).c_str(), q(b.grid).c_str());
 		j += nb;
@@ -1551,12 +1879,12 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 	j += "],\"links\":[";
 	for (size_t i = 0; i < b.links.size(); i++) {
 		const NodeLink &l = b.links[i];
-		std::snprintf(nb, sizeof nb, ",\"bps\":%.0f,\"at\":%lld,\"hours\":%u,\"last\":%lld,\"q\":%.2f,\"rf\":%s}", l.bps, (long long)l.at, l.hours, (long long)l.last, l.q,
-		              transport_rf(l.tr) ? "true" : "false");
+		std::snprintf(nb, sizeof nb, ",\"bps\":%.0f,\"at\":%lld,\"hours\":%u,\"last\":%lld,\"q\":%.2f,\"rf\":%s,\"mesh\":%s}", l.bps, (long long)l.at, l.hours, (long long)l.last, l.q,
+		              transport_rf(l.tr) ? "true" : "false", transport_mesh(l.tr) ? "true" : "false");
 		j += (i ? "," : "") + std::string("{\"peer\":") + q(l.peer) + ",\"transport\":" + q(l.tr) + ",\"channel\":" + q(l.ch) + nb;
 	}
 	j += "],\"services\":" + strs_json(b.services, false) + ",\"store\":" + std::to_string(b.store) + ",\"revoked\":" + (b.revoked ? "true" : "false");
-	j += ",\"reach\":{\"tk\":" + q(b.reach.tk) + ",\"direct\":" + strs_json(b.reach.a, false) + ",\"relay\":" + q(b.reach.ro) + ",\"via\":" + strs_json(b.reach.via, false) + "}";
+	j += ",\"reach\":{\"tk\":" + q(b.reach.tk) + ",\"direct\":" + strs_json(b.reach.a, false) + ",\"lan\":" + strs_json(b.reach.l, false) + ",\"relay\":" + q(b.reach.ro) + ",\"via\":" + strs_json(b.reach.via, false) + "}";
 	// one call, several nodes: the call it proves it is a node of (op), and its setting of the call's mail home
 	const bool opok = b.has_op && op_proven(r);
 	j += ",\"base\":" + q(node_base_call(call)) + ",\"op_call\":" + q(b.op_call) + ",\"op_proven\":" + (opok ? "true" : "false") +
@@ -1567,6 +1895,16 @@ std::string Nodes::held_json(const std::string &call, const Held &h) const
 		const PoView pv = post_office(call);
 		j += ",\"po_ok\":" + strs_json(pv.offices, false) + ",\"po_note\":" + q(pv.note);
 	}
+	// the watch plan (nodes.md "The watch plan"): which transports and frequencies, at what UTC times of day
+	j += ",\"watch\":[";
+	for (size_t i = 0; i < b.watch.size(); i++) {
+		const NodeWatch &w = b.watch[i];
+		std::snprintf(nb, sizeof nb, ",\"khz\":%s,\"bw\":%d,\"from\":\"%02d:%02d\",\"to\":\"%02d:%02d\",\"listen\":%s,\"now\":%s", khz_text(w.khz).c_str(), w.bw,
+		              w.from / 60, w.from % 60, w.to / 60, w.to % 60, w.listen ? "true" : "false", w.active_at(int64_t(now_)) ? "true" : "false");
+		j += (i ? "," : "") + std::string("{\"transport\":") + q(w.tr) + nb + ",\"mode\":" + q(w.mode) + ",\"days\":" + q(w.days_text()) +
+		     ",\"source\":" + q(w.src == 's' ? "schedule" : w.src == 'x' ? "modem" : w.src == 'm' ? "declared" : "") + ",\"text\":" + q(w.text()) + "}";
+	}
+	j += "]";
 	// the record as it travels, for the expert's read-only view (the envelope and the body as signed)
 	j += ",\"raw_env\":" + q(r.env_bytes) + ",\"raw_body\":" + q(r.body_bytes) + "}";
 	return j;
@@ -1576,7 +1914,9 @@ std::string Nodes::list_json() const
 {
 	now_ = now();
 	std::string j = "{\"me\":" + q(me) + ",\"key\":" + q(have_key_ ? key_fingerprint(pub_) : std::string()) + ",\"key_b64\":" + q(have_key_ ? key_b64(pub_) : std::string()) +
-	                ",\"config\":" + config_json() + ",\"nodes\":[";
+	                ",\"config\":" + config_json() + ",\"kind\":{\"saved\":" + q(kind) + ",\"run\":" + q(my_kind()) + ",\"fixed\":" + (fixed_kind.empty() ? "false" : "true") +
+	                "},\"power\":{\"saved\":" + (emergency_power ? "true" : "false") + ",\"run\":" + (my_power() ? "true" : "false") +
+	                ",\"fixed\":" + (fixed_power >= 0 ? "true" : "false") + "},\"nodes\":[";
 	bool f = true;
 	for (auto &kv : held_) { j += (f ? "" : ",") + held_json(kv.first, kv.second); f = false; }
 	j += "],\"refused\":[";
@@ -1624,8 +1964,25 @@ std::string Nodes::list_json() const
 		j += (f ? "" : ",") + std::string("{\"node\":") + q(kv.first) + ",\"call\":" + q(node_base_call(kv.first)) + ",\"key\":" + q(key_from_b64(kv.second, k) ? key_fingerprint(k) : std::string()) + "}";
 		f = false;
 	}
-	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"post_office\":" + po_json() + ",\"aliases\":" + aliases_json();
+	j += "],\"operator\":" + q(my_operator()) + ",\"call_key\":" + q(call_key_fp()) + ",\"home\":" + q(home) + ",\"post_office\":" + po_json() + ",\"aliases\":" + aliases_json() + ",\"watch\":" + watch_json();
+	// the network flavor (compatibility.md): ours with every format's version, and the stations on another one
+	j += ",\"compat\":" + signum::flavor::status_json() + ",\"other_flavor\":" + other_flavor_json();
+	j += ",\"areas\":" + areas_json();   // (areas: routing.md "Areas and the backbone")
 	return j + "}";
+}
+
+std::string Nodes::other_flavor_json() const
+{
+	std::string j = "[";
+	bool f = true;
+	for (auto &kv : other_) {
+		char b[64];
+		std::snprintf(b, sizeof b, "%.0f", kv.second.t);
+		j += (f ? "" : ",") + std::string("{\"call\":") + q(kv.first) + ",\"flavor\":" + q(kv.second.flavor) + ",\"mine\":" + q(signum::flavor::mine()) +
+		     ",\"why\":" + q(kv.second.why) + ",\"from\":" + q(kv.second.from) + ",\"seq\":" + i64(kv.second.seq) + ",\"t\":" + b + "}";
+		f = false;
+	}
+	return j + "]";
 }
 
 }  // namespace hfsync

@@ -33,7 +33,7 @@ Usage:
   bulletin.py --to @LABEL (--from FILE|DIR | --swpc PRODUCT) [--via outbox --sync-root DIR --peer PEER]
               [--via api --api HOST:PORT] [--at HH:MM[,HH:MM]] [--once] [--expire HOURS] [--name NAME]
 
-Suggested paths: --sync-root is Signum's --sync-dir, by default ~/.local/state/signum/sync; --peer is any station
+Suggested paths: --sync-root is Signum's --sync-dir, by default ~/signum; --peer is any station
 this one syncs with (the folder SYNC_ROOT/PEER exists); --api is Signum's --ws address, 127.0.0.1:8770 by default.
 The last text sent is remembered in --state (default $XDG_STATE_HOME/signum-bulletins/NAME.json, else
 ~/.local/state/signum-bulletins/NAME.json), so an unchanged bulletin is not sent twice.
@@ -295,14 +295,14 @@ def next_time(times, after):
 def main():
     ap = argparse.ArgumentParser(
         description="A daily bulletin to a label (a club's members, say), through Signum's store-and-forward network.",
-        epilog="Suggested: --sync-root ~/.local/state/signum/sync (Signum's --sync-dir), --peer a station this one syncs "
+        epilog="Suggested: --sync-root ~/signum (Signum's --sync-dir), --peer a station this one syncs "
                "with, --api 127.0.0.1:8770 (Signum's --ws). Guide: docs/md/example-bulletins.md.")
     ap.add_argument("--to", required=True, help="the destination: a group label such as @ALL-CLUB (or an anycast label, or a call)")
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--from", dest="src", help="a text file, or a folder of dated files (today's is sent)")
     src.add_argument("--swpc", choices=sorted(SWPC), help="a NOAA SWPC text product (needs internet)")
     ap.add_argument("--via", choices=("outbox", "api"), default="outbox", help="the outbox folder (default) or the WebSocket API")
-    ap.add_argument("--sync-root", default="~/.local/state/signum/sync", help="Signum's sync root (--via outbox)")
+    ap.add_argument("--sync-root", default="~/signum", help="Signum's sync root (--via outbox)")
     ap.add_argument("--peer", help="the sync folder whose outbox is used: any station this one syncs with (--via outbox)")
     ap.add_argument("--api", default="127.0.0.1:8770", help="Signum's WebSocket, HOST:PORT (--via api; default 127.0.0.1:8770)")
     ap.add_argument("--api-auth", help="USER:PASS when Signum runs with --ws-auth")

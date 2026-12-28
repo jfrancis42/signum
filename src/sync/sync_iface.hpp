@@ -28,6 +28,7 @@
 #include "session.hpp"
 #include "../knobs.hpp"
 #include "../tnc_core.hpp"
+#include "../transport/probe.hpp"
 #include "../transport/sim.hpp"
 #include "../transport/transport.hpp"
 #include "../util/json_mini.hpp"
@@ -58,6 +59,20 @@ public:
 	std::vector<hfsync::NodePos> positions() { std::lock_guard<std::mutex> g(pos_m_); return pos_; }
 	// this station's post offices (postoffice.md), as of the last pass: po_collect calls the first it can
 	std::vector<std::string> post_offices() { std::lock_guard<std::mutex> g(pos_m_); return po_offices_; }
+	// the watch plan of a station's valid record, as of the last pass (SyncIface::watch_of)
+	std::vector<hfsync::NodeWatch> watch_of(const std::string &call, std::string &node)
+	{
+		std::string c = call;
+		for (char &x : c) x = char(std::toupper((unsigned char)x));
+		std::lock_guard<std::mutex> g(pos_m_);
+		node.clear();
+		auto it = watch_.find(c);
+		if (it == watch_.end() && c.find('-') == std::string::npos)   // a bare call: the first of its nodes
+			for (auto i = watch_.begin(); i != watch_.end(); ++i) if (i->first.substr(0, i->first.find('-')) == c) { it = i; break; }
+		if (it == watch_.end()) return {};
+		node = it->first;
+		return it->second;
+	}
 	enum Kind { START, FEED, TXP, LINK_DOWN, END, MKDIR, FOLDERS, CHECKS, ACTION, LIMITS, RATE, BUNDLE, NODE, FORM, CONTACT, ROUTE, GW, UPD };
 	struct Cmd {
 		explicit Cmd(Kind k) : kind(k) {}
@@ -94,6 +109,11 @@ public:
 	hfsync::GatewayOpts gw_opts;         // the gateway services this station offers (gateway.hpp; set before start)
 	hfsync::UpdatesOpts upd_opts;        // software updates (updates.hpp, --updates; set before start)
 	std::string upd_test_root;           // a TEST build's --updates-pubkey (64 hex); ignored by any other build
+	std::vector<hfsync::NodeWatch> watch_fixed;   // --watch: the declared watch plan, for our node record (nodes.hpp)
+	std::string area_fixed;              // --area: this station's area for the run ("" = the saved one, "-" = none)
+	int backbone_fixed = -1;             // --backbone on|off (-1: the saved setting)
+	int power_fixed = -1;                // --emergency-power yes|no (-1: the saved setting; nodes.md "Emergency power")
+	std::string kind_fixed;              // --station-kind: how this station is operated, for the run ("" = the saved one, "-" = none)
 
 	~SyncWorker() { stop(); }
 
@@ -153,6 +173,8 @@ public:
 		}
 		return j + "]";
 	}
+	// the letters of this station's map entry (f p m, e = emergency power: nodes.md): the beacon's fl field (beacon.hpp)
+	std::string node_kd() const { return nodes_ ? nodes_->record_kd() : std::string(); }
 
 private:
 	std::thread th_;
@@ -160,6 +182,7 @@ private:
 	std::mutex pos_m_;
 	std::vector<hfsync::NodePos> pos_;          // the records' positions (on_positions), read by the audio loop
 	std::vector<std::string> po_offices_;       // (under pos_m_) this station's post offices: the valid ones, else the named
+	std::map<std::string, std::vector<hfsync::NodeWatch>> watch_;   // (under pos_m_) every other valid record's watch plan
 	std::condition_variable cv_;
 	bool run_ = false;                   // (under in_m_)
 	std::deque<Cmd> in_;
@@ -183,6 +206,7 @@ private:
 	std::unique_ptr<hfsync::Routing> routing_;   // the next hop for each bundle, over the network map (route.hpp)
 	std::string sched_json_;                     // the active schedule's sync entries, as the front end last sent them
 	hfsync::Nodes::Pos node_pos_;                // our position as sent (the front end's), for our record
+	std::string watch_auto_;                     // the schedule's and the modems' watch plan (the front end's), for our record
 	double next_bundles_ = 0;            // the next bundle pass while no session runs
 	std::unique_ptr<hfsync::Gateway> gw_;        // space weather and mail: every station's handlers, a gateway's services
 	std::unique_ptr<hfsync::Updates> upd_;       // signed software updates (updates.hpp): every station checks what it passes on
@@ -215,6 +239,12 @@ private:
 			}
 			nodes_->emit = [this](const std::string &kind, const std::string &json) { event(kind, json); };
 			nodes_->pos = node_pos_;
+			nodes_->fixed_watch = watch_fixed;
+			nodes_->fixed_area = area_fixed;   // (areas: routing.md "Areas and the backbone")
+			nodes_->fixed_backbone = backbone_fixed;
+			nodes_->fixed_kind = kind_fixed;   // (fixed / portable / mobile: nodes.md)
+			nodes_->fixed_power = power_fixed;   // (emergency power: nodes.md)
+			if (!watch_auto_.empty()) nodes_->set_auto_watch(watch_auto_);
 			nodes_->stats_path = links.stats_path;
 			nodes_->book_path = links.book_path;
 			if (reach) {
@@ -298,8 +328,13 @@ private:
 			// post offices (postoffice.md): the ones po_collect calls
 			if (nodes_) {
 				const hfsync::PoView pv = nodes_->post_office(b->me);
+				std::map<std::string, std::vector<hfsync::NodeWatch>> wp;   // the watch plans (the Chat and Sync tabs' map entry choice)
+				for (const std::string &c : nodes_->calls())
+					if (c != b->me && nodes_->state(c) == "valid")
+						if (const hfsync::NodeRecord *r = nodes_->record(c)) wp[c] = r->body.watch;
 				std::lock_guard<std::mutex> g(pos_m_);
 				po_offices_ = pv.offices.empty() ? pv.named : pv.offices;
+				watch_.swap(wp);
 			}
 			// maps/network.json (layout.hpp: built here, read-only for users): the node records this station holds
 			if (nodes_) {
@@ -514,6 +549,24 @@ private:
 			for (const std::string &x : mi) got.push_back(x);
 			kind = "mail";
 		}
+		// a message for several stations (calls, anycast labels): ONE bundle with the destination set, split only where
+		// the routes to them diverge (docs/md/bundles.md "One bundle for many destinations"). A group label keeps its own
+		// bundle (its members are resolved along the way, new members get it later)
+		std::vector<std::string> set;
+		if (!mail_calls) {
+			set = calls;
+			for (const std::string &l : labels) if (!(b->label_view && b->label_view(l.substr(1)).group)) set.push_back(l);
+		}
+		if (set.size() > 1) {
+			std::string id;
+			const std::string e = b->submit_multi(set, "msg", "", text, prio, "", id, ttl);
+			if (!e.empty()) errs.push_back(e);
+			else got.push_back(id);
+			calls.clear();
+			std::vector<std::string> rest;
+			for (const std::string &l : labels) if (std::find(set.begin(), set.end(), l) == set.end()) rest.push_back(l);
+			labels = rest;
+		}
 		for (const std::string &c : calls) {
 			if (mail_calls) break;
 			std::string id;
@@ -550,7 +603,8 @@ private:
 				const hfsync::BundleRec *r = b->record(id);
 				const std::string d = r ? r->h.dest() : std::string("@") + hfsync::MAIL_INTERNET;
 				if (r && r->h.chunk > 0) continue;   // (a file's later chunks: the first stands for it)
-				if (m.kind == "inet" ? d == std::string("@") + hfsync::MAIL_INTERNET : d == m.to) { m.id = id; break; }
+				// (a destination set: the copy that carries the member; its answer is the record's mstat)
+				if (m.kind == "inet" ? d == std::string("@") + hfsync::MAIL_INTERNET : (r && r->h.multi() ? r->h.carries(m.to) : d == m.to)) { m.id = id; break; }
 			}
 		}
 		hfsync::MsgBox::Out o;
@@ -761,6 +815,12 @@ private:
 			if (nodes_) nodes_->pos = node_pos_;
 			return;
 		}
+		if (op == "watch_auto") {   // (from the front end when the schedule's or the modems' part changes: no answer;
+			                        // the record follows at the next pass, at most once in min_interval_s)
+			watch_auto_ = req;
+			if (nodes_) nodes_->set_auto_watch(req);
+			return;
+		}
 		if (!b || !nodes_) err = "no call sign set";
 		else if (!parsed) err = "bad request";
 		else if (op == "list") {}
@@ -783,6 +843,29 @@ private:
 		else if (op == "alias_delete") { err = nodes_->alias_delete(v.str("name")); if (err.empty()) bundle_pass(""); }
 		else if (op == "alias_trust") { err = nodes_->alias_trust(v.str("name")); if (err.empty()) bundle_pass(""); }
 		else if (op == "home") { err = nodes_->set_home(v.str("home")); if (err.empty()) bundle_pass(""); }
+		// the declared watch plan (nodes.md "The watch plan"): lines as --watch takes them; [] = none
+		else if (op == "watch") { err = nodes_->set_watch(strs("watch")); if (err.empty()) { nodes_->force_issue(); bundle_pass(""); } }
+		// areas (routing.md "Areas and the backbone"): this station's area and whether it is a backbone node
+		else if (op == "area") {
+			const jsonm::Value *bbv = v.get("backbone");
+			err = nodes_->set_area(v.str("area"), bbv && bbv->kind == jsonm::Value::BOOL && bbv->b);
+			if (err.empty()) { nodes_->force_issue(); bundle_pass(""); }
+		}
+		// fixed / portable / mobile (nodes.md): "kind" is a string ("fixed,portable"), a list, or "none"
+		else if (op == "kind") {
+			std::string spec = v.str("kind");
+			for (const auto &x : strs("kind")) spec += (spec.empty() ? "" : ",") + x;
+			err = nodes_->set_kind(spec);
+			if (err.empty()) { nodes_->force_issue(); bundle_pass(""); }
+		}
+		// emergency power (nodes.md "Emergency power"): {"type":"node_power","on":true}
+		else if (op == "power") {
+			const jsonm::Value *o = v.get("on");
+			if (!o || o->kind != jsonm::Value::BOOL) err = "node_power: \"on\": true or false";
+			else if (nodes_->fixed_power >= 0) err = "set for this run by --emergency-power";
+			else err = nodes_->set_power(o->b);
+			if (err.empty()) { nodes_->force_issue(); bundle_pass(""); }
+		}
 		// post offices (postoffice.md): what this station names and offers, its mailboxes; answered by "po" too
 		else if (op == "po_status" || op == "po_mailboxes") {}
 		else if (op == "po_set") {
@@ -1245,6 +1328,9 @@ public:
 	// sync worker's last pass over the records. Our own record is left out.
 	std::vector<hfsync::NodePos> node_positions() { return w_.positions(); }
 	std::vector<std::string> post_offices() { return w_.post_offices(); }   // (postoffice.md: po_collect)
+	// A station's watch plan as its valid record says it (nodes.md "The watch plan"; the Chat and Sync tabs' map
+	// entry choice). node: the record it came from ("" = none held: the call exactly, else a node of that bare call).
+	std::vector<hfsync::NodeWatch> watch_of(const std::string &call, std::string &node) { return w_.watch_of(call, node); }
 
 	std::string root;                    // where the per-peer folders live
 	std::string node_key;                // the node key's file ("": ROOT/.hf-sync/nodes/node.key)
@@ -1254,8 +1340,14 @@ public:
 	std::string upd_test_root;           // --updates-pubkey in a TEST build only (64 hex)
 	std::function<void(const std::string &kind, const std::string &json)> on_event;   // "state","progress","info","ended",...
 	transport::Hub *hub = nullptr;       // the other transports (null: Signum's radio link only)
+	std::vector<hfsync::NodeWatch> watch;   // --watch: the declared watch plan (nodes.md "The watch plan"; set before start)
+	std::string area;                    // --area (routing.md "Areas and the backbone"; "" = the saved one, "-" = none)
+	int backbone = -1;                   // --backbone on|off (-1: the saved setting)
+	int emergency_power = -1;            // --emergency-power yes|no (-1: the saved setting)
+	std::string station_kind;            // --station-kind (nodes.md "Fixed, portable, mobile"; "" = the saved one, "-" = none)
 
 	~SyncIface() { stop(); }
+	bool listening() const { return listen_; }   // sync calls are answered (--sync-listen, the Sync tab)
 
 	bool start(Core &core, std::string &err)
 	{
@@ -1269,10 +1361,15 @@ public:
 		w_.gw_opts = gw;
 		w_.upd_opts = upd;
 		w_.upd_test_root = upd_test_root;
+		w_.watch_fixed = watch;
+		w_.area_fixed = area;
+		w_.backbone_fixed = backbone;
+		w_.kind_fixed = station_kind;
+		w_.power_fixed = emergency_power;
 		w_.mycall = core.mycall();
 		w_.start();
 		hf_.reset(new transport::CoreLink(core));      // (registers its on_rx listener, as sync did before)
-		if (hub) hub->set_listen(listen_);
+		if (hub) hub->set_listen(listen_ || chat_listen_);
 		return true;
 	}
 
@@ -1292,7 +1389,13 @@ public:
 		if (L.state == transport::State::CONNECTED && last_ != transport::State::CONNECTED && !active_) {
 			if (L.caller && !want_call_.empty()) {
 				if (hub && route_i_ < routes_.size()) hub->note_call(want_call_, routes_[route_i_], true);
-				start_session("caller", want_call_);
+				if (link_for_ == "probe") probe_connected(LK, now);   // the connectivity probe: the PROBE goes out, no sync session
+				else if (!link_for_.empty()) {   // a call placed for the chat or the keyboard link (call_link): theirs; no sync session
+					emit("info", "{\"text\":" + jsonm::quote("linked with " + want_call_ + " over " + LK.info().transport + " for " + (link_for_ == "chat" ? "a chat" : "a keyboard link")) + "}");
+					want_call_.clear();
+					link_for_.clear();
+					in_since_ = now;
+				} else start_session("caller", want_call_);
 			}
 			// The answering side starts when the caller's sync HELLO arrives (below), not when the link comes up:
 			// the link may be for a chat or a host interface, or a sync may be started on a link already up.
@@ -1300,6 +1403,9 @@ public:
 		if (L.state != transport::State::CONNECTED) { probe_ = hfsync::Scanner{}; pre_.clear(); }
 		std::string rx = LK.take_rx();
 		if (cur_) hf_->take_rx();   // (the radio link's text while another transport has the sync: not ours)
+		if (cur_ && !rx.empty()) rx = probe_rx(L, rx, now);   // a probe's ACK, or a probe asking us: not the sync's or the chat's
+		probe_tick(L, now);
+		if (cur_ && !rx.empty() && on_link_rx) on_link_rx(cur_.get(), rx);   // the chat reads the same stream (the radio link's it reads itself)
 		if (!rx.empty()) sess_rx_ += int64_t(rx.size());
 		bool released = false;
 		if (L.state == transport::State::STANDBY && last_ != transport::State::STANDBY) {
@@ -1313,9 +1419,12 @@ public:
 				const std::string why = LK.why();
 				if (hub && route_i_ < routes_.size()) hub->note_call(want_call_, routes_[route_i_], false);
 				if (cur_) { cur_.reset(); released = true; }
+				if (pr_.on && link_for_ == "probe" && route_i_ < routes_.size()) pr_.tried += routes_[route_i_].kind + ": " + (why.empty() ? std::string("no answer") : why) + "; ";
 				if (next_route(why.empty() ? std::string("no link") : why)) { last_ = lk().view().state; maybe_post_state(); return; }
+				if (pr_.on && link_for_ == "probe") { probe_finish(false, pr_.why.empty() ? pr_.tried : pr_.why); released = true; }
 			}
 			want_call_.clear();
+			link_for_.clear();
 			if (cur_) { cur_.reset(); released = true; }
 		}
 		last_ = released ? hf_->view().state : L.state;
@@ -1335,8 +1444,9 @@ public:
 			}
 		}
 		// a link of another transport that came to us and never asked for a sync: end it
-		if (cur_ && !active_ && want_call_.empty() && L.state == transport::State::CONNECTED && now - in_since_ > 120) {
-			emit("info", "{\"text\":" + jsonm::quote("the " + cur_->info().transport + " link from " + L.remote + " asked for no sync in 2 minutes: ended") + "}");
+		// (or for a chat: one running on it keeps it, others_busy)
+		if (cur_ && !active_ && want_call_.empty() && L.state == transport::State::CONNECTED && now - in_since_ > 120 && !(others_busy && others_busy())) {
+			emit("info", "{\"text\":" + jsonm::quote("the " + cur_->info().transport + " link with " + L.remote + " carried no sync or chat in 2 minutes: ended") + "}");
 			cur_->disconnect();
 			in_since_ = now;
 		}
@@ -1352,13 +1462,14 @@ public:
 				stage_.push_back(std::move(c));
 			}
 			if (done_) {
-				if (!cur_ && others_busy && others_busy()) end_session(false);   // a chat shares the link: leave it up
+				if (others_busy && others_busy()) end_session(false);   // a chat shares the link (radio or another transport): leave it up
 				else if (L.state == transport::State::CONNECTED && !(cur_ && disc_asked_)) { disc_asked_ = true; LK.disconnect(); }
 			}
 		}
 		if (w_.try_put(stage_, wake_)) wake_ = false;
 		maybe_post_state();
 		if (training::on()) training_tick(now);
+		else lan_tick(now);
 	}
 
 	void stop() { w_.stop(); }
@@ -1383,6 +1494,44 @@ public:
 	}
 
 private:
+	// LAN links (docs/md/transports.md "Signum instances over a LAN, WAN or VPN", Hub::lan_sync): a station whose best
+	// way is a LAN link is synced with by itself, as training does with every neighbour: within seconds when something
+	// is queued for it (a bundle passed on: N0BBB-1 to N0BBB-2), and every poll otherwise. Never while a link or a
+	// sync is up or being set up, nor when not listening (the operator stopped the station's syncs).
+	std::map<std::string, double> lan_next_, lan_called_;
+	double lan_look_ = 0;
+	void lan_tick(double now)
+	{
+		if (!hub || !hub->lan_sync || !core_ || now < lan_look_) return;
+		lan_look_ = now + 2;
+		if (active_ || cur_ || !want_call_.empty() || !listen_ || hf_->view().state != transport::State::STANDBY) return;
+		const std::string me = up(core_->mycall());
+		std::set<std::string> cand;
+		for (const auto &a : hub->book.entries) if (a.kind == "lan") cand.insert(a.call);
+		for (const auto &kv : hub->reach.peers()) if (!kv.second.l.empty()) cand.insert(up(kv.first));
+		cand.erase(me);
+		std::string pick;
+		double pick_t = 0;
+		for (const std::string &p : cand) {
+			const std::vector<transport::Hub::Route> rs = hub->routes(p, "");
+			if (rs.empty() || rs.front().kind != "lan") { lan_next_.erase(p); continue; }   // (not reached over a LAN: the schedule's, or by hand)
+			// the first poll: within a poll interval of the start (spread, so two stations do not always call at once)
+			if (!lan_next_.count(p)) lan_next_[p] = now + hub->lan_poll_s * (0.5 + 0.5 * double(std::hash<std::string>()(me + p) % 1000) / 1000.0);
+			bool queued = false;
+			if (DIR *d = ::opendir((root + "/" + p + "/.signum/out/" + me).c_str())) {
+				for (dirent *e; (e = ::readdir(d));) if (e->d_name[0] != '.') { queued = true; break; }
+				::closedir(d);
+			}
+			double due = lan_next_[p];
+			if (queued) due = std::min(due, (lan_called_.count(p) ? lan_called_[p] + 10 : now));
+			if (due <= now && (pick.empty() || due < pick_t)) { pick = p; pick_t = due; }
+		}
+		if (pick.empty()) return;
+		const std::string why = call(pick, "lan");   // (the LAN ways only: an automatic sync never falls back to a radio)
+		lan_called_[pick] = now;
+		lan_next_[pick] = now + (why.empty() ? hub->lan_poll_s : 30);
+		if (!why.empty()) emit("info", "{\"text\":" + jsonm::quote("the automatic sync with " + pick + " over the LAN did not start: " + why) + "}");
+	}
 	std::map<std::string, double> tr_next_;   // peer -> the next poll (now_s)
 	std::map<std::string, double> tr_called_; // peer -> the last automatic call
 	double tr_look_ = 0;
@@ -1424,16 +1573,30 @@ public:
 	// ---- driven by the GUI / WebSocket ----
 
 	// pin: only this transport ("signum", "internet", "rf-ip", "ax25"; "" = the Hub chooses). For testing.
-	std::string call(const std::string &peer, const std::string &pin = "")
+	// user: the operator's call from the Sync tab (the station's pick counts: Hub::routes); every automatic sync false.
+	std::string call(const std::string &peer, const std::string &pin = "", bool user = false)
 	{
 		if (!core_) return "sync not started";
 		const transport::Link::View L = hf_->view();
 		if (active_) return "a sync is already running";
+		const std::string p = up(peer);
+		if (cur_ && link_taken && link_taken(cur_.get())) return "a keyboard link is up over " + cur_->info().transport + ": end it first to sync";
+		if (cur_ && want_call_.empty() && cur_->view().state == transport::State::CONNECTED && (pin.empty() || pin == cur_->info().transport)) {
+			// another transport's link is up already (a chat's): sync over it, no new call
+			const std::string r = up(cur_->view().remote);
+			if (!r.empty() && !p.empty() && transport::base_call(r) != transport::base_call(p)) return "linked with " + r + " over " + cur_->info().transport + ": end that link first to sync with " + p;
+			if (r.empty() && p.empty()) return "no call sign";
+			routes_.clear();
+			route_i_ = size_t(-1);
+			start_session("caller", r.empty() ? p : r);
+			emit("info", "{\"text\":" + jsonm::quote("syncing with " + (r.empty() ? p : r) + " over the " + cur_->info().transport + " link that is up") + "}");
+			flush();
+			return "";
+		}
 		if (cur_ || !want_call_.empty()) return "a link is being set up or is up on another transport";
 		if (L.state == transport::State::CALLING) return "a link is being set up";
-		const std::string p = up(peer);
 		if (p.empty()) return "no call sign";
-		if (L.state == transport::State::CONNECTED && (pin.empty() || pin == "signum")) {
+		if (L.state == transport::State::CONNECTED && (pin.empty() || pin == "signum") && !(hub && hub->forced_external())) {
 			// a link is up already (a chat, or a sync that ended): sync over it, no new call
 			const std::string r = up(L.remote);
 			if (!r.empty() && r != p) return "linked with " + r + ": end that link first to sync with " + p;
@@ -1444,39 +1607,173 @@ public:
 			flush();
 			return "";
 		}
-		if (hub) routes_ = hub->routes(p, pin);
+		if (hub) routes_ = hub->routes(p, pin, user);
 		else { routes_.clear(); if (pin.empty() || pin == "signum") { transport::Hub::Route r; r.kind = "signum"; routes_.push_back(r); } }
-		if (routes_.empty()) return pin.empty() ? "no way to reach " + p : "no " + pin + " route to " + p + " (address book, and this station's transports)";
+		if (routes_.empty()) return no_route(p, pin, user);
+		map_pick(p, user);
 		route_i_ = size_t(-1);
 		last_route_err_.clear();
 		want_call_ = p;
+		link_for_.clear();
 		{ SyncWorker::Cmd c{SyncWorker::MKDIR}; c.a = root + "/" + p; stage_.push_back(std::move(c)); wake_ = true; }   // the folder we keep in sync with p — ready for files now
 		if (!next_route("")) { const std::string w = last_route_err_; want_call_.clear(); flush(); maybe_post_state(); return w.empty() ? "cannot call " + p : w; }
 		flush();
 		return "";
 	}
 
+	// ---- the other applications' links over the other transports (chat: src/chat/chat_iface.hpp; the keyboard
+	// link: src/transport/kbd_link.hpp) ----
+	// The sync is the one owner of the other transports' link (one at a time, as the radio link): their calls are
+	// placed here, chosen exactly as a sync's (Hub::routes: the address book, the measurements, --use-modem).
+	// "" and radio = true: the best way is Signum's own radio link (the caller calls it itself, as before); "" and
+	// radio = false: calling over another transport (the link shows in ext_link()); else why not.
+	// purpose: "chat" or "keyboard" (for the messages and calling_for()).
+	// (a chat is always the operator's call, from the Chat tab: the station's pick counts; the keyboard link's does not)
+	std::string call_for_chat(const std::string &peer, bool &radio) { return call_link(peer, "chat", radio, true); }
+	std::string call_link(const std::string &peer, const std::string &purpose, bool &radio, bool user = false)
+	{
+		radio = false;
+		const std::string p = up(peer);
+		if (!core_ || !hub) { radio = true; return ""; }
+		if (p.empty()) return "no call sign";
+		const std::vector<transport::Hub::Route> rs = hub->routes(p, "", user);
+		if (rs.empty()) return no_route(p, "", user);
+		map_pick(p, user);
+		if (!rs.front().ad) { map_note(rs.front()); radio = true; return ""; }   // (Signum's own link: whatever the other transports are doing, as before)
+		if (cur_ || !want_call_.empty()) return "a link is being set up or is up on another transport";
+		if (active_) return "a sync is running on Signum's radio link";
+		routes_ = rs;
+		route_i_ = size_t(-1);
+		last_route_err_.clear();
+		want_call_ = p;
+		link_for_ = purpose;
+		if (!next_route("")) { const std::string w = last_route_err_; want_call_.clear(); link_for_.clear(); flush(); maybe_post_state(); return w.empty() ? "cannot call " + p : w; }
+		flush();
+		return "";
+	}
+	bool calling_for(const std::string &purpose) const { return link_for_ == purpose && !want_call_.empty(); }   // still calling for it (on any route)
+	bool chat_calling() const { return calling_for("chat"); }
+	void cancel_chat_call() { cancel_link_call("chat"); }
+	void cancel_link_call(const std::string &purpose)
+	{
+		if (!calling_for(purpose)) return;
+		if (cur_) cur_->abort();
+		else if (hf_->view().state != transport::State::STANDBY) hf_->disconnect();
+		routes_.clear();
+		want_call_.clear();
+		link_for_.clear();
+	}
+	// the other transport's link now (calling or up; null: none, the radio link is the one)
+	std::shared_ptr<transport::Link> ext_link() const { return cur_; }
+	// every chunk received on it (the sync reads it; the chat reads the same stream: set by the front end)
+	std::function<void(const transport::Link *, const std::string &)> on_link_rx;
+	std::function<bool(const transport::Link *)> link_taken;   // that link carries what no sync may join (the keyboard link)
+	// ---- connectivity probes (docs/md/sounding.md "Probes over external modems and IP") ----
+	// A probe of `peer` over the external transport `transport` (a schedule's name: vara-fm, ax25-1200, robust-packet,
+	// tcp, ...): the call is placed through the Hub over the first way that transport has for the peer, a PROBE goes
+	// over the link, the far Signum answers PROBE-ACK, the link is closed. "" or why it cannot start; the outcome
+	// (pass or fail, with the reason and what the link reported) comes to on_probe. A station that answers a probe
+	// reports it too (inbound). The probe is the modem's own connect: nothing else is sent, nothing keys by itself.
+	std::function<void(const transport::probe::Result &)> on_probe;
+	std::string probe_call(const std::string &peer, const std::string &tr)
+	{
+		if (!core_) return "sync not started";
+		if (!hub) return "no transports are set up (a probe needs an external modem or TCP)";
+		const std::string p = up(peer);
+		if (p.empty()) return "no call sign";
+		const std::vector<std::string> &kinds = sched::transport_kinds(tr);
+		if (kinds.empty()) return "transport " + tr + " is not an external modem or TCP";
+		if (link_busy()) return "busy: a link or a sync is in progress";
+		std::vector<transport::Hub::Route> ours;
+		for (const auto &r : hub->routes(p, ""))
+			if (r.ad && std::find(kinds.begin(), kinds.end(), r.kind) != kinds.end()) ours.push_back(r);
+		if (ours.empty()) {
+			const std::string w = hub->forced_why();
+			return !w.empty() ? w : "no " + tr + " way to " + p + " (the address book or its node record, and a " + tr + " modem set up here)";
+		}
+		pr_ = ProbeRun{};
+		pr_.on = true;
+		pr_.peer = p;
+		pr_.transport = tr;
+		pr_.t_start = transport::mono_now();
+		routes_ = ours;
+		route_i_ = size_t(-1);
+		last_route_err_.clear();
+		want_call_ = p;
+		link_for_ = "probe";
+		if (!next_route("")) {
+			const std::string w = pr_.tried.empty() ? last_route_err_ : pr_.tried;
+			pr_ = ProbeRun{};
+			want_call_.clear();
+			link_for_.clear();
+			flush();
+			maybe_post_state();
+			return w.empty() ? "cannot call " + p : w;
+		}
+		flush();
+		return "";
+	}
+	bool probing() const { return pr_.on; }
+	void cancel_probe() { if (pr_.on) { pr_.why = "cancelled"; probe_finish(false, "cancelled"); } }
+	// a link or a sync is in progress on any transport (the scheduler waits for it)
+	bool link_busy() const { return active_ || cur_ || !want_call_.empty() || pr_.on || (hf_ && hf_->view().state != transport::State::STANDBY); }
+	// the stations the address book has a way for over `tr` (a probe of "every station")
+	std::vector<std::string> probe_peers(const std::string &tr) const
+	{
+		std::vector<std::string> v;
+		if (!hub) return v;
+		const std::vector<std::string> &kinds = sched::transport_kinds(tr);
+		for (const auto &a : hub->book.entries)
+			if (std::find(kinds.begin(), kinds.end(), a.kind) != kinds.end() && std::find(v.begin(), v.end(), a.call) == v.end()) v.push_back(a.call);
+		return v;
+	}
+	// the frequency the declared watch plan (--watch) gives `tr` now (kHz, 0: none declared): where an external modem on
+	// its own radio is, as far as this station knows
+	double declared_khz(const std::string &tr, int64_t unix_now) const
+	{
+		const std::vector<std::string> &kinds = sched::transport_kinds(tr);
+		const int64_t day = unix_now / 86400;
+		const int min = int(unix_now % 86400 / 60);
+		for (const hfsync::NodeWatch &w : watch) {
+			bool same = w.tr == tr || std::find(kinds.begin(), kinds.end(), w.tr) != kinds.end();
+			for (const std::string &k : sched::transport_kinds(w.tr)) same = same || std::find(kinds.begin(), kinds.end(), k) != kinds.end();
+			if (!same || w.khz <= 0) continue;
+			const bool in = w.from <= w.to ? (min >= w.from && min < w.to) : (min >= w.from || min < w.to);
+			const bool days = w.date >= 0 ? w.date == day : (w.mask >> sched::weekday(day)) & 1u;
+			if (in && days) return w.khz;
+		}
+		return 0;
+	}
+
+	// the chat listens too: the other transports answer calls when either does
+	void set_chat_listen(bool on) { chat_listen_ = on; if (hub && core_) hub->set_listen(listen_ || chat_listen_); }
+	bool on_ext() const { return bool(cur_); }
+	bool active_on(bool ext) const { return active_ && bool(cur_) == ext; }
+
 	void set_listen(bool on)
 	{
 		listen_ = on;
-		if (hub) hub->set_listen(on);
+		if (hub) hub->set_listen(on || chat_listen_);
 		emit("info", on ? "{\"text\":\"listening for sync calls\"}" : "{\"text\":\"not listening for sync calls\"}");
 		if (core_) maybe_post_state();
 	}
 
-	void stop_sync()
+	// hard: on another transport, cut the link at once; else the modem's own orderly disconnect (the panel's Disconnect,
+	// first press). The Sync tab's Stop cuts at once, as before (an orderly end would first deliver everything queued).
+	void stop_sync(bool hard = true)
 	{
-		if (cur_) {   // another transport: cut at once (an orderly end would first deliver everything queued)
-			if (active_) cmd(SyncWorker::LINK_DOWN);
-			cur_->abort();
-		} else if (others_busy && others_busy()) {   // a chat shares the link: end the sync only, keep the link
+		if (others_busy && others_busy()) {   // a chat shares the link (radio or another transport): end the sync only, keep the link
 			if (active_) { cmd(SyncWorker::LINK_DOWN); end_session(false); }
+		} else if (cur_) {   // another transport
+			if (active_) cmd(SyncWorker::LINK_DOWN);
+			if (hard) cur_->abort(); else cur_->disconnect();
 		} else {
 			if (active_) cmd(SyncWorker::LINK_DOWN);
 			if (core_ && hf_->view().state != transport::State::STANDBY) hf_->disconnect();
 		}
 		routes_.clear();
 		want_call_.clear();
+		link_for_.clear();
 		flush();
 	}
 
@@ -1527,11 +1824,11 @@ public:
 	std::string state_json() const
 	{
 		const transport::Link::View L = hf_ ? (cur_ ? cur_->view() : hf_->view()) : transport::Link::View{};
-		const bool busy = active_ || !want_call_.empty() || cur_;
+		const bool busy = active_ || (!want_call_.empty() && link_for_.empty()) || cur_;
 		const std::string via = busy && hf_ ? (cur_ ? cur_->info() : hf_->info()).json() : "null";
 		const std::string trying = route_i_ < routes_.size() && !want_call_.empty() ? routes_[route_i_].kind : "";
 		return "{\"syncing\":" + std::string(active_ ? "true" : "false") + ",\"peer\":" + jsonm::quote(active_ ? sess_peer_ : std::string()) +
-		       ",\"listening\":" + (listen_ ? "true" : "false") + ",\"calling\":" + jsonm::quote(want_call_) + ",\"link\":" + std::to_string(int(L.state)) +
+		       ",\"listening\":" + (listen_ ? "true" : "false") + ",\"calling\":" + jsonm::quote(link_for_.empty() ? want_call_ : std::string()) + ",\"link\":" + std::to_string(int(L.state)) +
 		       ",\"root\":" + jsonm::quote(root) + ",\"via\":" + via + ",\"trying\":" + jsonm::quote(trying) + ",\"last_via\":" + (last_via_.empty() ? "null" : last_via_) + "}";
 	}
 
@@ -1540,6 +1837,37 @@ private:
 	std::unique_ptr<transport::CoreLink> hf_;   // Signum's radio link
 	std::shared_ptr<transport::Link> cur_;      // another transport's link, while it is called or used (null: the radio link)
 	std::vector<transport::Hub::Route> routes_; // the ways to the peer being called, best first
+	// A Chat or Sync tab call with the station's map entry pick (Hub::routes: its modem's routes are `picked`, the usual
+	// ones follow): when the call moves on to a usual one, the tab is told (on_dest_note), once per call.
+	std::string map_peer_, map_why_;
+	bool map_noted_ = true;
+	void map_pick(const std::string &p, bool user)
+	{
+		std::string from;
+		if (user && hub) hub->modem_for(p, &from, true);
+		map_noted_ = from != "map";   // (nothing to tell unless the map entry's modem is tried first)
+		map_peer_ = p;
+		map_why_.clear();
+	}
+	void map_note(const transport::Hub::Route &r)
+	{
+		if (map_noted_ || r.picked || !hub) return;
+		map_noted_ = true;
+		const transport::Hub::Pick *pk = hub->pick_of(map_peer_);
+		const std::string um = pk ? pk->modem : std::string();
+		const std::string what = pk && !pk->what.empty() ? pk->what : um;
+		std::string K = r.kind;
+		for (char &c : K) c = char(std::toupper((unsigned char)c));
+		const std::string over = r.ad ? K + " (" + (r.addr.empty() ? r.ad->name() : r.addr) + ")" : std::string("Signum's own modem");
+		const std::string t = map_peer_ + "'s map entry says " + what + ", " +
+		                      (map_why_.empty() ? (um != "own" && !hub->adapter_named(um) ? std::string("not set up here") : std::string("no way to it")) : "it did not connect (" + map_why_ + ")") +
+		                      ": calling over " + over + " instead";
+		emit("info", "{\"text\":" + jsonm::quote(t) + "}");
+		if (on_dest_note) on_dest_note(map_peer_, t);
+	}
+public:
+	std::function<void(const std::string &peer, const std::string &text)> on_dest_note;   // (the front end: DestIface::note)
+private:
 	size_t route_i_ = size_t(-1);
 	std::string last_route_err_, last_via_;
 	double in_since_ = 0;
@@ -1562,6 +1890,212 @@ private:
 	std::string pre_;                    // what arrived meanwhile (fed to the session it starts)
 	int saved_pduplex_ = 0;
 	transport::State last_ = transport::State::STANDBY;
+	std::string link_for_;               // want_call_ is another application's call (call_link: "chat", "keyboard"): no sync session on its link
+	bool chat_listen_ = false;           // the chat listens (the other transports answer calls for it too)
+	// ---- connectivity probes: the caller's run (pr_), and answering a probe asked of us ----
+	struct ProbeRun {
+		bool on = false, sent = false, got_ack = false;
+		std::string peer, transport, kind, via, why, tried;
+		uint32_t nonce = 0;
+		double t_start = 0, t_up = 0, t_sent = 0, t_ack = 0, grace_until = 0;
+		transport::probe::Reader rd;
+		transport::probe::Extras ex;
+		bool peer_snr_ok = false;
+		int peer_snr = 0;
+	} pr_;
+	static constexpr double kProbeCallMaxS = 240, kProbeAckS = 45, kProbeGraceS = 3;
+	transport::probe::Reader in_rd_;     // an incoming link's first bytes: a probe, or another protocol's
+	const transport::Link *in_for_ = nullptr;
+	bool in_acked_ = false;
+	double in_ack_t_ = 0;
+
+	transport::Adapter *adapter_of(const transport::Link *l) const
+	{
+		if (!hub || !l) return nullptr;
+		for (auto &a : hub->adapters) if (a->panel_link().get() == l) return a.get();
+		return nullptr;
+	}
+	transport::probe::Extras link_extras(const transport::Link *l) const
+	{
+		transport::probe::Extras e;
+		if (transport::Adapter *a = adapter_of(l)) { transport::ModemPanel p; a->panel(p, transport::mono_now()); e = transport::probe::extras_from_panel(p); }
+		return e;
+	}
+	static uint32_t probe_nonce()
+	{
+		static uint32_t n = 0;
+		if (!n) n = uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) ^ (uint32_t(::getpid()) << 16);
+		n = n * 1664525u + 1013904223u;
+		return n ? n : 1;
+	}
+	// the link is up for our probe: send the PROBE
+	void probe_connected(transport::Link &LK, double now)
+	{
+		const double t = transport::mono_now();
+		pr_.t_up = t;
+		const transport::Info inf = LK.info();
+		if (pr_.kind.empty()) pr_.kind = inf.transport;
+		pr_.via = inf.channel;
+		pr_.nonce = probe_nonce();
+		transport::probe::Frame f;
+		f.nonce = pr_.nonce;
+		f.call = core_->mycall();
+		LK.send(transport::probe::encode(f));
+		pr_.t_sent = transport::mono_now();
+		pr_.sent = true;
+		want_call_.clear();    // (the link is the probe's now: no sync session, no other route)
+		link_for_.clear();
+		routes_.clear();
+		in_since_ = now;
+		emit("info", "{\"text\":" + jsonm::quote("probe: connected to " + pr_.peer + " over " + pr_.kind + ", PROBE sent") + "}");
+	}
+	// what the link brought, before the sync and the chat see it: the ACK of our PROBE, or a PROBE asking us.
+	// Returns what is left for the others.
+	std::string probe_rx(const transport::Link::View &L, const std::string &rx, double now)
+	{
+		if (pr_.on && pr_.sent) {
+			for (const transport::probe::Frame &f : pr_.rd.feed(rx).frames)
+				if (f.ack && f.nonce == pr_.nonce && !pr_.got_ack) {
+					pr_.got_ack = true;
+					pr_.t_ack = transport::mono_now();
+					pr_.peer_snr_ok = f.snr_ok;
+					pr_.peer_snr = f.snr;
+					pr_.ex = link_extras(cur_.get());
+					const bool vara_like = pr_.kind.compare(0, 5, "vara-") == 0 || pr_.kind == "ardop";
+					pr_.grace_until = pr_.ex.snr_ok || !vara_like ? 0 : transport::mono_now() + kProbeGraceS;   // those modems send their S/N a moment later
+				}
+			return "";
+		}
+		if (!cur_ || active_ || pr_.on || !want_call_.empty() || L.state != transport::State::CONNECTED) return rx;
+		if (link_taken && link_taken(cur_.get())) return rx;
+		if (in_for_ != cur_.get()) { in_for_ = cur_.get(); in_rd_.reset(); in_acked_ = false; }
+		transport::probe::Reader::Out o = in_rd_.feed(rx);
+		for (const transport::probe::Frame &f : o.frames) {
+			if (f.ack || in_acked_) continue;
+			const transport::Info inf = cur_->info();
+			transport::probe::Result r;
+			r.inbound = true;
+			r.kind = inf.transport;
+			r.via = inf.channel;
+			r.t = int64_t(std::time(nullptr));
+			r.peer = !L.remote.empty() ? up(L.remote) : up(f.call);   // the far call as the transport knows it, else as it says
+			r.ex = link_extras(cur_.get());
+			if (f.ver != transport::probe::kVersion) {
+				r.ok = false;
+				r.reason = "PROBE version " + std::to_string(f.ver) + " (this station reads " + std::to_string(transport::probe::kVersion) + "): not answered";
+			} else {
+				transport::probe::Frame a;
+				a.ack = true;
+				a.nonce = f.nonce;
+				a.call = core_->mycall();
+				a.snr_ok = r.ex.snr_ok;
+				a.snr = int(std::lround(r.ex.snr));
+				cur_->send(transport::probe::encode(a));
+				r.ok = true;
+				in_acked_ = true;
+				in_ack_t_ = now;
+			}
+			emit("info", "{\"text\":" + jsonm::quote("probe from " + r.peer + " over " + r.kind + (r.ok ? ": answered" : ": " + r.reason)) + "}");
+			emit("probe", r.json());
+			if (on_probe) on_probe(r);
+		}
+		return o.other;
+	}
+	// every pump: the probe's timeouts and ends
+	void probe_tick(const transport::Link::View &L, double now)
+	{
+		if (in_acked_ && cur_ && now - in_ack_t_ > 20) { cur_->disconnect(); in_acked_ = false; }   // the caller closes it; this is the backstop
+		if (!cur_) { in_for_ = nullptr; in_acked_ = false; }
+		if (!pr_.on) return;
+		const double t = transport::mono_now();
+		if (!pr_.sent) {   // still calling
+			if (t - pr_.t_start > kProbeCallMaxS && cur_ && L.state == transport::State::CALLING) {
+				pr_.why = "no answer from " + pr_.peer + " in " + std::to_string(int(kProbeCallMaxS)) + " s";
+				pr_.tried += pr_.kind + ": " + pr_.why + "; ";
+				if (hub && route_i_ < routes_.size()) hub->note_call(want_call_, routes_[route_i_], false);
+				routes_.clear();   // no other way: the call's end finishes the probe
+				cur_->abort();
+			}
+			return;
+		}
+		if (pr_.got_ack) {
+			if (!pr_.ex.snr_ok && t < pr_.grace_until) {   // the modem's S/N, which it sends a moment after the data
+				const transport::probe::Extras e = link_extras(cur_.get());
+				if (e.snr_ok) { pr_.ex.snr_ok = true; pr_.ex.snr = e.snr; }
+				if (e.level && !pr_.ex.level) pr_.ex.level = e.level;
+				if (e.bps > 0) pr_.ex.bps = e.bps;
+				if (e.retries_ok) { pr_.ex.retries_ok = true; pr_.ex.retries = e.retries; }
+				if (!pr_.ex.snr_ok) return;
+			}
+			probe_finish(true, "");
+			return;
+		}
+		if (L.state != transport::State::CONNECTED) {
+			const std::string w = cur_ ? cur_->why() : std::string();
+			probe_finish(false, "the link dropped before the PROBE-ACK came" + (w.empty() ? std::string() : " (" + w + ")"));
+		} else if (t - pr_.t_sent > kProbeAckS)
+			probe_finish(false, "connected, but no PROBE-ACK in " + std::to_string(int(kProbeAckS)) + " s (the far station is not a Signum that answers probes, or it is not listening)");
+	}
+	void probe_finish(bool ok, const std::string &reason)
+	{
+		if (!pr_.on) return;
+		transport::probe::Result r;
+		r.ok = ok;
+		r.peer = pr_.peer;
+		r.kind = pr_.kind.empty() ? pr_.transport : pr_.kind;
+		r.via = pr_.via;
+		r.reason = ok ? std::string() : (reason.empty() ? std::string("failed") : reason);
+		r.t = int64_t(std::time(nullptr));
+		r.connect_s = pr_.t_up > 0 ? pr_.t_up - pr_.t_start : 0;
+		r.rtt_s = ok ? pr_.t_ack - pr_.t_sent : 0;
+		r.ex = pr_.ex;
+		r.peer_snr_ok = pr_.peer_snr_ok;
+		r.peer_snr = pr_.peer_snr;
+		const bool linked = pr_.sent;
+		bool rf = true;
+		if (cur_) rf = cur_->info().rf;
+		pr_.on = false;
+		want_call_.clear();
+		link_for_.clear();
+		routes_.clear();
+		if (cur_ && linked) { if (ok) cur_->disconnect(); else cur_->abort(); }
+		else if (cur_) cur_->abort();
+		if (ok || linked) {   // a contact with the peer for the routing's history (route.hpp); a probe that connected and got no ACK counts as a lost one
+			SyncWorker::Cmd c{SyncWorker::CONTACT};
+			c.a = r.peer;
+			c.b = r.kind;
+			c.c = rf ? "rf" : "";
+			c.handed = 0;
+			c.rate = r.rtt_s;
+			c.pending = ok ? 0 : 1;
+			stage_.push_back(std::move(c));
+			wake_ = true;
+		}
+		emit("info", "{\"text\":" + jsonm::quote("probe: " + r.text()) + "}");
+		emit("probe", r.json());
+		if (core_) core_->log("[probe] " + r.text() + "\n");
+		if (on_probe) on_probe(r);
+		maybe_post_state();
+	}
+	std::string what() const { return link_for_.empty() ? std::string("sync") : link_for_ == "keyboard" ? std::string("connect") : link_for_; }
+	std::string no_route(const std::string &p, const std::string &pin, bool user = false) const
+	{
+		std::string from;
+		const std::string um = hub ? hub->modem_for(p, &from, user) : std::string("auto");
+		if (from == "manual")   // (the operator's own choice for p in the Chat or Sync tab, docs/md/transports.md: no fallback)
+			return "the modem you chose for " + p + " (" + um + ") " +
+			       (um != "own" && !hub->adapter_named(um) ? "is not set up here" : "has no way to reach it" + (pin.empty() ? std::string() : " by " + pin));
+		if (from == "map") {
+			const transport::Hub::Pick *pk = hub->pick_of(p);
+			return p + "'s map entry says " + (pk && !pk->what.empty() ? pk->what : um) + ", " + (um != "own" && !hub->adapter_named(um) ? "not set up here" : "no way to it") +
+			       ", and there is no other way to reach " + p + (pin.empty() ? "" : " by " + pin);
+		}
+		if (hub && hub->use_modem != "auto") {
+			const std::string w = hub->forced_why();
+			return !w.empty() ? w : "the modem this station is set to use (--use-modem " + hub->use_modem + ") has no way to reach " + p + (pin.empty() ? "" : " by " + pin);
+		}
+		return pin.empty() ? "no way to reach " + p : "no " + pin + " route to " + p + " (address book, and this station's transports)";
+	}
 
 	// The link's speed, measured from what it carries (any link: a sync's, a chat's): bytes acknowledged out plus
 	// bytes in, over the seconds it had something to move. Conservative: idle turns and repeats count as time.
@@ -1602,27 +2136,35 @@ private:
 	// A call to want_call_ by the next route (after `why` for the one that failed); false: none left.
 	bool next_route(const std::string &why)
 	{
-		if (!why.empty() && route_i_ < routes_.size())
+		if (!why.empty() && route_i_ < routes_.size()) {
 			emit("info", "{\"text\":" + jsonm::quote("call to " + want_call_ + " over " + routes_[route_i_].kind + " did not connect: " + why) + "}");
+			if (routes_[route_i_].picked) map_why_ = why;
+		}
 		for (route_i_ = route_i_ == size_t(-1) ? 0 : route_i_ + 1; route_i_ < routes_.size(); route_i_++) {
 			const transport::Hub::Route &r = routes_[route_i_];
+			map_note(r);
 			if (!r.ad) {   // Signum's radio link, exactly as before the transport layer
 				if (hf_->view().state != transport::State::STANDBY) { last_route_err_ = "the radio link is busy"; continue; }
 				hf_->connect(want_call_);
-				emit("info", "{\"text\":\"calling " + want_call_ + " to sync\"}");
+				emit("info", "{\"text\":" + jsonm::quote("calling " + want_call_ + " to " + what()) + "}");
 				maybe_post_state();
 				return true;
 			}
 			std::string err;
-			auto l = r.ad->call(want_call_, r.kind, r.addr, err);
+			auto l = hub->call(r, want_call_, err);   // (the adapter's call, protected as the switch says: transport/crypto_link.hpp)
+			if (pr_.on && link_for_ == "probe") { pr_.kind = r.kind; if (!l) pr_.tried += r.kind + ": " + err + "; "; }
 			if (!l) {
 				last_route_err_ = r.kind + " " + r.addr + ": " + err;
+				if (r.picked) map_why_ = err;
 				emit("info", "{\"text\":" + jsonm::quote("cannot call " + want_call_ + " over " + r.kind + ": " + err) + "}");
 				if (hub) hub->note_call(want_call_, r, false);
 				continue;
 			}
 			cur_ = l;
-			emit("info", "{\"text\":" + jsonm::quote("calling " + want_call_ + " to sync over " + r.kind + " (" + r.addr + ")") + "}");
+			// (calling from now on: a connect refused at once, before the next tick looks, still ends the call; else the
+			// end is missed, want_call_ stays set and every later call and incoming link is refused as busy)
+			last_ = transport::State::CALLING;
+			emit("info", "{\"text\":" + jsonm::quote("calling " + want_call_ + " to " + what() + " over " + r.kind + " (" + (r.addr.empty() ? r.ad->name() : r.addr) + ")") + "}");
 			maybe_post_state();
 			return true;
 		}
@@ -1640,8 +2182,9 @@ private:
 		while (auto in = hub->take_incoming()) {
 			const transport::Link::View v = in->view();
 			const transport::Info inf = in->info();
-			if (!listen_ || cur_ || active_ || !want_call_.empty() || hf_->view().state != transport::State::STANDBY) {
-				emit("info", "{\"text\":" + jsonm::quote("a " + inf.transport + " call from " + v.remote + " was not answered (" + (listen_ ? "busy" : "not listening") + ")") + "}");
+			const bool listening = listen_ || chat_listen_;   // (for a sync or a chat: whichever the caller asks for)
+			if (!listening || cur_ || active_ || !want_call_.empty() || hf_->view().state != transport::State::STANDBY) {
+				emit("info", "{\"text\":" + jsonm::quote("a " + inf.transport + " call from " + v.remote + " was not answered (" + (listening ? "busy" : "not listening") + ")") + "}");
 				in->abort();
 				continue;
 			}

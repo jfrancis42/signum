@@ -152,6 +152,7 @@ ssize_t read(int fd, void *b, size_t n);
 ssize_t write(int fd, const void *b, size_t n);
 int rename(const char *from, const char *to);       // over an existing file, as POSIX does (Windows' own rename refuses)
 inline int fchmod(int, int) { return 0; }             // (a Windows file's access is its folder's)
+inline int symlink(const char *, const char *) { return -1; }   // (no links here: a moved folder leaves none behind)
 int getaddrinfo(const char *host, const char *port, const addrinfo *hints, addrinfo **res);
 inline void freeaddrinfo(addrinfo *r) { ::freeaddrinfo(r); }
 #else
@@ -171,6 +172,7 @@ using ::fchmod;
 using ::read;
 using ::recv;
 using ::rename;
+using ::symlink;
 using ::send;
 using ::sendto;
 using ::setsockopt;
@@ -216,6 +218,7 @@ bool process_exists(long pid);                          // is there a process wi
 bool random_bytes(void *buf, size_t n);                 // the system's random numbers
 double free_bytes(const std::string &path);              // the free space where path is (an unprivileged user's), -1 unknown
 std::vector<std::string> global_v6_addresses();         // this machine's global (2000::/3) IPv6 addresses
+std::vector<std::string> local_addresses();             // every unicast address of this machine (IPv4 and IPv6, numeric, no zone)
 std::string exe_path();                                 // this program's file, "" unknown
 
 // Called first thing in main(). Windows: points the variables the code reads for a user's folders where Windows keeps

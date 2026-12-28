@@ -65,6 +65,26 @@ static void usage(FILE *f)
 	    "                         --mqtt-pass, --mqtt-pass-file\n"
 	    "  --quiet                no log lines on the console\n"
 	    "  --list-knobs           every environment variable Signum reads (src/knobs.hpp), then exit\n"
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	    "  --encryption off|signing|verify|on  THE SWITCH (docs/md/signing.md): off (default) signs nothing on the air and\n"
+	    "                         checks no signature; signing signs node records, aliases, bundles and bulletins and\n"
+	    "                         checks what arrives; verify also checks the other Signum's key on every link over an\n"
+	    "                         external modem (data in clear); on ENCRYPTS those links (the modem's own encryption,\n"
+	    "                         wrol-xara, where it has it, else Signum's payload encryption; never in clear). on is\n"
+	    "                         ILLEGAL ON THE AMATEUR BANDS and needs --encryption-ack NOT-AMATEUR (docs/md/encryption.md)\n"
+	    "  --encryption-ack NOT-AMATEUR  the acknowledgement that this station is not on the amateur bands\n"
+	    "  --encryption-trust stored|tofu|verified  first contact with a station's key (default tofu); --verify-trust: the\n"
+	    "                         same for verify (default stored)\n"
+	    "  --sign on|off          verify: an authentication tag on every record (default off)\n"
+	    "  --encryption-wait S    the handshake at most S s (10-600, default 60; post-quantum at least 180)\n"
+	    "  --encryption-compression on|off  compress before encrypting (zstd, Signum to Signum; default on)\n"
+	    "  --encryption-pq on|off  require the post-quantum hybrid (X25519 + ML-KEM-768; both stations must; default off)\n"
+#else
+	    "  --encryption off|signing  THE SWITCH (docs/md/signing.md): off (default) signs nothing on the air and checks no\n"
+	    "                         signature; signing signs node records, aliases, bundles and bulletins and checks what\n"
+	    "                         arrives. (Encryption over the modems needs a build with encryption: the release packages)\n"
+#endif
+	    "  --crypto-check         the readiness check (keys, backup, rosters, every known station), print it, exit\n"
 #ifndef SIGNUM_NO_NETWORK
 	    "Training mode (docs/md/training.md): a separate network for learning, no radio at all\n"
 	    "  --training NAME|off    start as a node of training network NAME: its own keys, folders and settings (under\n"
@@ -132,7 +152,11 @@ int main(int argc, char **argv)
 		if (!std::strcmp(argv[i], "--list-knobs")) { signum::knobs::list(stdout); return 0; }
 	if (const int rc = training_setup(argc, argv)) return rc;   // (before anything reads a path: training.hpp)
 	std::string position_spec, position_prec, grid, gps_spec, on_event_cmd, station_log_spec = "on", call = "N0CALL";
-	bool quiet = false;
+	std::string key_dir, level = "off";   // --key-dir, --encryption (the switch; docs/md/signing.md)
+	// the switch's settings for the links over the external modems (an encryption build: payload_channel.hpp)
+	std::string enc_ack, enc_trust = "tofu", enc_vtrust = "stored", enc_sign = "off", enc_comp = "on", enc_pq = "off";
+	double enc_wait = 60;
+	bool quiet = false, crypto_check = false;
 	signum::MetricsServer metrics;
 	signum::mqtt::Telemetry mqtt;
 	// The settings file first (src/start_config.hpp), then the command line, which wins.
@@ -156,8 +180,34 @@ int main(int argc, char **argv)
 	argv = av.data();
 	for (int i = 1; i < argc; i++) {
 		const std::string a = argv[i];
-		if (signum::frontend_arg(i, argc, argv)) continue;
 		auto val = [&]() -> const char * { if (i + 1 >= argc) { std::fprintf(stderr, "%s needs a value\n", a.c_str()); std::exit(2); } return argv[++i]; };
+		if (a == "--key-dir") { key_dir = val(); continue; }   // (this package's key store, shared with the transports: comms_core.hpp)
+		if (a == "--encryption") {
+			level = val();
+			const std::string e = hfsync::signing::level_refusal(level);
+			if (!e.empty()) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
+			continue;
+		}
+		if (a == "--crypto-check") { crypto_check = true; continue; }
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+		{
+			auto bad = [&](const char *why) { std::fprintf(stderr, "bad %s (%s)\n", a.c_str(), why); std::exit(2); };
+			signum::crypto::Trust t;
+			if (a == "--encryption-ack") { enc_ack = val(); continue; }
+			if (a == "--encryption-trust") { enc_trust = val(); if (!signum::crypto::parse_trust(enc_trust, t)) bad("stored, tofu or verified"); continue; }
+			if (a == "--verify-trust") { enc_vtrust = val(); if (!signum::crypto::parse_trust(enc_vtrust, t)) bad("stored, tofu or verified"); continue; }
+			if (a == "--sign") { enc_sign = val(); if (enc_sign != "on" && enc_sign != "off") bad("on or off"); continue; }
+			if (a == "--encryption-compression") { enc_comp = val(); if (enc_comp != "on" && enc_comp != "off") bad("on or off"); continue; }
+			if (a == "--encryption-pq") {
+				enc_pq = val();
+				if (enc_pq != "on" && enc_pq != "off") bad("on or off");
+				if (enc_pq == "on" && !hfsync::signing::pqc_built()) bad("this Signum was built without post-quantum encryption: ./configure --enable-pqc");
+				continue;
+			}
+			if (a == "--encryption-wait") { const char *v = val(); char *e = nullptr; enc_wait = std::strtod(v, &e); if (e == v || *e || enc_wait < 10 || enc_wait > 600) bad("10-600 s"); continue; }
+		}
+#endif
+		if (signum::frontend_arg(i, argc, argv)) continue;
 		if (a == "--no-config") continue;
 		if (a == "--config") { val(); continue; }
 		if (a == "--training" || a == "--training-dir" || a == "--training-speed") { val(); continue; }   // (training_setup read them)
@@ -186,12 +236,15 @@ int main(int argc, char **argv)
 		else if (a == "--quiet") quiet = true;
 		else if (a == "--version") {
 			// the second line says what this build is (docs/md/signing.md, docs/md/install.md "Three packages")
-			std::printf("Signum %s\nbuild: signum-comms (comms profile: the network and chat, no HF modems), %s on the air, internet links encrypted, software updates off\n"
+			namespace sg = hfsync::signing;
+			std::printf("Signum %s\nbuild: signum-comms (comms profile: the network and chat, no HF modems), %s, internet links encrypted, software updates off\n"
+			            "crypto: %s, post-quantum %s\n"
 			            "Copyright (C) 2026 Jeff Francis, N0GQ\n"
 			            "License GPLv3+: GNU GPL version 3 or later <https://www.gnu.org/licenses/gpl-3.0.html>.\n"
 			            "This is free software: you are free to change and redistribute it.\n"
 			            "There is NO WARRANTY, to the extent permitted by law.\n", SIGNUM_VERSION,
-			            !hfsync::signing::built() ? "nothing signed or encrypted" : std::string(hfsync::signing::tier()) == "encryption" ? "signing and encryption" : "signed, not encrypted");
+			            !sg::capable() ? "nothing signed or encrypted on the air" : sg::can_encrypt() ? "signing, keys and rosters built in (off until switched on: --encryption signing)" : "signing built in (off until switched on: --encryption signing)",
+			            sg::openssl_version().c_str(), sg::pqc_built() ? (sg::pqc_works() ? "X25519+ML-KEM-768 (internet links)" : "built, but this libcrypto has no ML-KEM-768") : "not built");
 			return 0;
 		}
 		else if (a == "--help" || a == "-h") { usage(stdout); return 0; }
@@ -219,10 +272,37 @@ int main(int argc, char **argv)
 
 	signum::CommsCore core(SIGNUM_VERSION);
 	core.set_mycall(call);
+	core.log_out = [&](const std::string &s) { if (!quiet) std::fputs(s.c_str(), stdout); };
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	{   // the switch over the external modems (payload_channel.hpp): on needs the acknowledgement, as in signum-all
+		namespace sc = signum::crypto;
+		std::string ackw = enc_ack;
+		for (auto &c : ackw) c = char(std::toupper(uint8_t(c)));
+		core.payload_ack = ackw == sc::kAck;
+		if (level == "on" && !core.payload_ack) {
+			std::fprintf(stderr, "%s\nRefusing to start: --encryption on needs --encryption-ack %s (or encryption-ack = %s in the settings file).\n", sc::kLegalWarning, sc::kAck, sc::kAck);
+			return 2;
+		}
+		sc::PayloadPolicy &po = core.payload_opts;
+		sc::parse_trust(level == "verify" ? enc_vtrust : enc_trust, po.trust);
+		po.sign = enc_sign == "on";
+		po.compress = enc_comp == "on";
+		po.pq = enc_pq == "on";
+		po.wait_s = enc_wait;
+		if (level == "on") std::printf("[crypto] ENCRYPTION ON over the external modems. %s\n[crypto] %s\n", sc::kLegalWarning, sc::kNoPlainFallback);
+	}
+#endif
+	hfsync::signing::set_level(level);
+	if (hfsync::signing::capable()) std::printf("[crypto] %s\n", hfsync::signing::level_text().c_str());
+	core.keys_start(key_dir);
+	if (level == "on" || level == "verify") { const std::string k = core.keys_auto(); if (!k.empty()) std::printf("[crypto] %s\n", k.c_str()); }
+	if (crypto_check) {   // the readiness check (keydesk.hpp): print, exit
+		std::fputs(core.desk().check_text(false).c_str(), stdout);
+		return 0;
+	}
 	if (!position_spec.empty() && !core.position().set_fixed(position_spec)) { std::fprintf(stderr, "bad --position %s: LAT,LON (decimal degrees) or a locator\n", position_spec.c_str()); return 2; }
 	if (!position_prec.empty()) { signum::pos::Prec pp; if (!signum::pos::parse_prec(position_prec, pp)) { std::fprintf(stderr, "bad --position-precision %s: none, grid4, grid6, ll2, ll3, ll4, ll5 (exact)\n", position_prec.c_str()); return 2; } core.position().prec = pp; }
 	if (!grid.empty()) core.position().set_legacy_grid(grid);
-	core.log_out = [&](const std::string &s) { if (!quiet) std::fputs(s.c_str(), stdout); };
 	{
 		// What this run was started with (the settings file's and the command line's options, the last of each), for
 		// the Configure tab's "now" beside each next-start setting.

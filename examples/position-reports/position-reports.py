@@ -22,7 +22,7 @@ Usage:
   position-reports.py (--dir DIR | --api URL) [--precision grid6] [--interval MIN] [--once] [--name NAME]
                       [--gpsd HOST:PORT | --fake LAT,LON[,STEP]] [--track] [--auth USER:PASS]
 
-Suggested DIR: SYNC_ROOT/HQ/shared/positions (SYNC_ROOT is Signum's --sync-dir, by default ~/.local/state/signum/sync).
+Suggested DIR: SYNC_ROOT/HQ/shared/positions (SYNC_ROOT is Signum's --sync-dir, by default ~/signum).
 Standard library only (Python 3.7 or later); the API mode carries its own minimal WebSocket client.
 """
 import argparse
@@ -240,7 +240,7 @@ def write(dirpath, name, t, rec, track):
 
 def main():
     ap = argparse.ArgumentParser(description="Report this station's position from gpsd (or a fake one) at a chosen precision.",
-                                 epilog="Suggested --dir: ~/.local/state/signum/sync/HQ/shared/positions (HQ: the station it goes to). "
+                                 epilog="Suggested --dir: ~/signum/HQ/shared/positions (HQ: the station it goes to). "
                                         "--api: ws://127.0.0.1:8770/ (this station's own Signum).")
     ap.add_argument("--dir", default="", help="write the position as JSON into this (synced) folder")
     ap.add_argument("--api", default="", help="set this station's own position through Signum's WebSocket API at this URL")

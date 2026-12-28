@@ -427,7 +427,8 @@ std::string Service::payload() const
 	Fields f;
 	f.emplace_back("call", mycall ? mycall() : std::string());
 	if (!sw.empty()) f.emplace_back("sw", sw);
-	if (!station.empty()) f.emplace_back("fl", station);
+	const std::string fl = flags ? flags() : std::string();
+	if (!fl.empty()) f.emplace_back("fl", fl);
 	return encode(f);
 }
 
@@ -524,7 +525,7 @@ std::string Service::state_json(double now) const
 	return "{\"on\":" + std::string(enabled ? "true" : "false") + ",\"interval_min\":" + std::to_string(interval_min) +
 	       ",\"dither_min\":3,\"interval_s\":" + numj(tm.interval_s, 0) + ",\"dither_s\":" + numj(tm.dither_s, 0) +
 	       ",\"test_interval\":" + (tm.interval_s != interval_min * 60.0 ? "true" : "false") +
-	       ",\"expire_days\":" + numj(heard.expire_days, 0) + ",\"map_hours\":" + numj(map_hours, 2) + ",\"station\":" + jsonm::quote(station) +
+	       ",\"expire_days\":" + numj(heard.expire_days, 0) + ",\"map_hours\":" + numj(map_hours, 2) + ",\"flags\":" + jsonm::quote(flags ? flags() : std::string()) +
 	       ",\"payload\":" + jsonm::quote(payload()) + ",\"now\":" + std::to_string((long long)un) + ",\"senders\":" + s + ",\"stations\":" + heard.json(un) + "}";
 }
 
@@ -533,17 +534,15 @@ bool Service::request(const std::string &type, const jsonm::Value &v, std::strin
 	auto ok = [&](const std::string &text) { reply = "\"ok\":true,\"text\":" + jsonm::quote(text) + ",\"beacon\":" + state_json(now); };
 	auto bad = [&](const std::string &text) { reply = "\"ok\":false,\"text\":" + jsonm::quote(text) + ",\"beacon\":" + state_json(now); };
 	if (type == "beacon_state") { ok(""); return true; }
-	if (type == "beacon_set") {   // {on?, interval_min?, expire_days?, map_hours?, station?}: what is given, all checked first
-		const jsonm::Value *on = v.get("on"), *iv = v.get("interval_min"), *ex = v.get("expire_days"), *mh = v.get("map_hours"), *st = v.get("station");
+	if (type == "beacon_set") {   // {on?, interval_min?, expire_days?, map_hours?}: what is given, all checked first
+		const jsonm::Value *on = v.get("on"), *iv = v.get("interval_min"), *ex = v.get("expire_days"), *mh = v.get("map_hours");
 		if (iv && (iv->kind != jsonm::Value::NUM || iv->n != double(int(iv->n)) || !interval_ok(int(iv->n)))) { bad("interval_min: 15 to 60 (minutes)"); return true; }
 		if (ex && (ex->kind != jsonm::Value::NUM || ex->n < 1 || ex->n > 3650)) { bad("expire_days: 1 to 3650"); return true; }
 		if (mh && (mh->kind != jsonm::Value::NUM || mh->n < 0.1 || mh->n > 24 * 3650)) { bad("map_hours: 0.1 or more"); return true; }
-		if (st && (st->kind != jsonm::Value::STR || !(st->s.empty() || st->s == "none" || st->s == "fixed" || st->s == "portable" || st->s == "mobile"))) { bad("station: fixed, portable, mobile or none"); return true; }
 		if (on && on->kind != jsonm::Value::BOOL) { bad("on: true or false"); return true; }
 		if (iv) set_interval(int(iv->n), now);
 		if (ex) { heard.expire_days = ex->n; if (heard.expire(unix_now()) > 0) dirty_ = true; }
 		if (mh) map_hours = mh->n;
-		if (st) station = st->s == "none" ? "" : st->s;
 		if (on) set_enabled(on->b, now);
 		if (emit) emit("state", state_json(now));
 		ok(enabled ? "beacons on (every " + std::to_string(interval_min) + " min)" : "beacons off");

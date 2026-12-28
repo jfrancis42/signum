@@ -239,7 +239,7 @@ bool AliasEnv::from_json(const std::string &bytes, std::string &err)
 std::string AliasRecord::encode(bool whole) const
 {
 	std::string o = ALIAS_MAGIC;
-	o += char(1);
+	o += char(ALIAS_FORMAT);
 	o += char((whole ? 1 : 2) | (is_signed ? 0 : NODE_UNSIGNED));
 	o += char((env_bytes.size() >> 8) & 0xFF);
 	o += char(env_bytes.size() & 0xFF);
@@ -258,7 +258,7 @@ bool AliasRecord::decode(const std::string &b, AliasRecord &r, std::string &err)
 	r = AliasRecord();
 	if (b.size() > ALIAS_MAX_BYTES) { err = "larger than " + std::to_string(ALIAS_MAX_BYTES) + " bytes"; return false; }
 	if (b.size() < 8 || b.compare(0, 4, ALIAS_MAGIC) != 0) { err = "not an alias"; return false; }
-	if ((unsigned char)b[4] != 1) { err = "alias format " + std::to_string((unsigned char)b[4]) + " is not known here"; return false; }
+	if (const std::string w = signum::flavor::check(signum::flavor::Fmt::AliasFile, (unsigned char)b[4]); !w.empty()) { err = w; return false; }
 	const int kind = (unsigned char)b[5] & ~NODE_UNSIGNED;
 	r.is_signed = !((unsigned char)b[5] & NODE_UNSIGNED);
 	if (kind != 1 && kind != 2) { err = "an unknown alias file kind"; return false; }

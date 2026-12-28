@@ -4,6 +4,7 @@
 // CoreImpl member functions (out of core_impl.hpp, so that they build in parallel).
 #include "core_impl.hpp"
 #include "knobs.hpp"
+#include "crypto/payload_channel.hpp"
 
 namespace signum {
 static std::string sound_prec(const signum::sound::Frame &f);   // (below)
@@ -646,6 +647,40 @@ void CoreImpl::position_service()
 			notify("position", {a, b, pos::prec_name(s.prec), n.source});
 		}
 	}
+}
+
+// The switch, for a link over an external modem (src/transport/crypto_link.hpp): encryption on = Signum's payload
+// encryption (or the modem's own, wrol-xara), verify = its identity check, otp = no such link (the pads are Signum's own
+// link's), off and signing = nothing.
+bool CoreImpl::payload_policy(crypto::PayloadPolicy &p) const
+{
+#ifdef SIGNUM_AIR_CRYPTO
+	const crypto::CryptoConfig &c = crypto_.cfg;
+	if (c.on) p.need = crypto::PayloadPolicy::ENCRYPT;
+	else if (c.verify) p.need = crypto::PayloadPolicy::VERIFY;
+	else if (c.otp) {
+		p.need = crypto::PayloadPolicy::REFUSE;
+		p.refuse_why = "one-time-pad encryption (--encryption otp) runs on Signum's own HF link only: no link over an external modem is made "
+		               "(nothing is sent in clear). Use Signum's own modem, or --encryption on for payload encryption over the other modems";
+		return true;
+	} else return false;
+	p.trust = c.policy();
+	p.pq = c.on && c.pq;
+	p.compress = c.compress;
+	p.sign = c.sign;
+	p.wait_s = c.wait_s;
+	CoreImpl *self = const_cast<CoreImpl *>(this);   // (the key store and the changed-key note are the loop's, as every crypto call)
+	p.ks = &self->crypto_.keys;
+	p.changed_key = [self](const std::string &call, const std::string &stored_as, const crypto::Key32 &o, const crypto::Key32 &n) {
+		self->crypto_.link.note_changed_key(call, stored_as, o, n);
+		self->crypto_dirty_ = true;
+	};
+	p.changed = [self]() { self->crypto_dirty_ = true; };   // (a key stored: the GUI's crypto status is sent again)
+	return true;
+#else
+	(void)p;
+	return false;
+#endif
 }
 
 }  // namespace signum

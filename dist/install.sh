@@ -15,7 +15,7 @@ prefix=${1:-/usr/local}
 if [ "$prefix" = /usr ]; then etc=/etc; else etc=$prefix/etc; fi
 
 if [ $un = yes ]; then
-	rm -f "$prefix/bin/signum" "$prefix/bin/signum-start" "$prefix/bin/signum-loopback" "$prefix/bin/signum-gps-time-setup" "$prefix/bin/signum-training" "$prefix/bin/signum-release-sign" "$prefix/share/man/man1/signum.1.gz"
+	rm -f "$prefix/bin/signum" "$prefix/bin/signum-start" "$prefix/bin/signum-loopback" "$prefix/bin/signum-loopback-default" "$prefix/bin"/signum-loopback-* "$prefix/bin/signum-gps-time-setup" "$prefix/bin/signum-training" "$prefix/bin/signum-release-sign" "$prefix/share/man/man1/signum.1.gz"
 	rm -rf "$prefix/share/signum" "$prefix/share/doc/signum"
 	rm -f "$etc/signum/calibration.conf"; rmdir "$etc/signum" 2>/dev/null || true
 	echo "Signum removed from $prefix"
@@ -27,7 +27,7 @@ install -m 755 "$here/usr/bin/signum" "$prefix/bin/signum"
 [ -e "$here/usr/bin/signum-training" ] && install -m 755 "$here/usr/bin/signum-training" "$prefix/bin/signum-training"
 [ -e "$here/usr/bin/signum-release-sign" ] && install -m 755 "$here/usr/bin/signum-release-sign" "$prefix/bin/signum-release-sign"
 for s in signum-start signum-loopback signum-gps-time-setup; do
-	[ -e "$here/usr/bin/$s" ] || continue          # (signum-comms has no modem to start or loop back)
+	[ -e "$here/usr/bin/$s" ] || continue          # (signum-comms has no modem to start)
 	sed "s|^datadir=/usr/share/signum|datadir=$prefix/share/signum|" "$here/usr/bin/$s" > "$prefix/bin/$s"
 	chmod 755 "$prefix/bin/$s"
 done

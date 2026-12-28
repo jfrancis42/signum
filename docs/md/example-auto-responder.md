@@ -85,7 +85,7 @@ legal advice. Over the internet and other non-radio links the amateur rules do n
 ## Running it
 
 ```
-auto-responder.py --wx-dir ~/.local/state/signum/sync/FIELD1/shared/weather/nyc --log ~/.local/state/signum/auto-responder.log
+auto-responder.py --wx-dir ~/signum/FIELD1/shared/weather/nyc --log ~/.local/state/signum/auto-responder.log
 ```
 
 - `--url ws://HOST:PORT/` (default `ws://127.0.0.1:8770/`), `--auth USER:PASS` (or `SIGNUM_WS_AUTH`) for a
@@ -103,7 +103,7 @@ It reconnects by itself when Signum restarts. To keep it running, a systemd user
 [Unit]
 Description=Signum message auto-responder
 [Service]
-ExecStart=/usr/share/signum/examples/auto-responder/auto-responder.py --wx-dir %h/.local/state/signum/sync/FIELD1/shared/weather/nyc
+ExecStart=/usr/share/signum/examples/auto-responder/auto-responder.py --wx-dir %h/signum/FIELD1/shared/weather/nyc
 Restart=on-failure
 [Install]
 WantedBy=default.target

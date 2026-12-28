@@ -64,7 +64,7 @@ inline double chart_snr(const Chart &c, const std::string &from, double khz, int
 	double best = -1e9, sum = 0, w = 0;
 	for (const auto &kv : c.cells) {
 		const Cell &x = kv.second;
-		if (x.from != from || Chart::kkey(x.khz) != Chart::kkey(khz) || x.n == 0) continue;
+		if (x.from != from || x.transport != "signum-hf" || Chart::kkey(x.khz) != Chart::kkey(khz) || x.n == 0) continue;
 		if (x.hour == hour) best = std::max(best, x.snr);
 		sum += x.snr * x.w; w += x.w;
 	}

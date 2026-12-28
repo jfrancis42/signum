@@ -9,6 +9,7 @@ them touches a radio.
 | Tool | Channel | Keying | Atmosphere |
 |---|---|---|---|
 | `signum-loopback` | clean, **full-duplex** (ALSA `snd-aloop`) | none — both stations hear each other at all times | no |
+| `signum-loopback MODEM` (`xara-licensed`, `1200-direwolf`, `mercury`, ... [list](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)) | the same clean full-duplex loopback, but between **two copies of another modem** (not Signum's own) | none | no |
 | `signum-hfsim-loopback` | **full-duplex**, two independent channels (`tools/hfsim-bridge`) | none | yes (always; needs atmos) |
 | `signum-simplex` | **simplex** (half-duplex), one shared channel (`tools/simplex-sim`) | yes — a keyed station is deaf, two keyed at once collide | optional |
 

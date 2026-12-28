@@ -4,6 +4,7 @@
 // The functions of crypto_cli.hpp (out of the header, so that they build in parallel).
 #include "crypto_cli.hpp"
 
+#include "../sync/signing.hpp"
 #ifdef SIGNUM_AIR_CRYPTO
 #include "otp_pad.hpp"
 #endif
@@ -11,16 +12,25 @@
 namespace signum::crypto {
 
 #ifndef SIGNUM_AIR_CRYPTO
-// A build without encryption: Signum's plaintext compression is the one option of this layer.
+// A build without encryption: the switch (off, or signing in a signing build) and Signum's plaintext compression.
 void crypto_usage(FILE *f)
 {
 	std::fprintf(f,
+	    "  --encryption %s     THE SWITCH (docs/md/signing.md): off (default) signs nothing on the air; signing signs\n"
+	    "                         node records, aliases, bundles, bulletins and soundings and checks what arrives.\n"
+	    "                         This build has no encryption on the air (the release packages have it)\n"
 	    "  --plaintext-compression on|off  compress a plain Signum-to-Signum link (zstd with an English dictionary;\n"
-	    "                         default on); any other station gets plain text. Encryption is not in this build\n");
+	    "                         default on); any other station gets plain text. Encryption is not in this build\n", hfsync::signing::levels());
 }
 
 bool crypto_arg(const std::string &a, const std::function<const char *()> &val, CryptoOptions &o)
 {
+	if (a == "--encryption") {
+		o.encryption = val();
+		const std::string e = hfsync::signing::level_refusal(o.encryption);
+		if (!e.empty()) { std::fprintf(stderr, "%s\n", e.c_str()); std::exit(2); }
+		return true;
+	}
 	if (a != "--plaintext-compression") return false;
 	o.compression_plain = val();
 	if (o.compression_plain != "on" && o.compression_plain != "off") { std::fprintf(stderr, "bad %s (on or off)\n", a.c_str()); std::exit(2); }
@@ -30,19 +40,27 @@ bool crypto_arg(const std::string &a, const std::function<const char *()> &val, 
 int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &)
 {
 	c.cfg.compress_plain = o.compression_plain != "off";
+	hfsync::signing::set_level(o.encryption);
+	if (hfsync::signing::capable()) std::printf("[crypto] %s\n", hfsync::signing::level_text().c_str());
 	return -1;
 }
 #else
 void crypto_usage(FILE *f)
 {
 	std::fprintf(f,
-	    "  --encryption off|verify|on|otp  off (default, as the reference unit); verify: check the other Signum's\n"
+	    "  --encryption off|signing|verify|on|otp  THE SWITCH (docs/md/signing.md, docs/md/encryption.md). off (the\n"
+	    "                         default): nothing on the air is signed or encrypted, nothing arriving is checked for a\n"
+	    "                         signature (as a build without them). signing: node records, aliases, bundles,\n"
+	    "                         bulletins and soundings are signed and checked; links as with off. Every other value\n"
+	    "                         signs as well, and protects the link: verify: check the other Signum's\n"
 	    "                         key at link start (the same handshake and keys as encryption), then send the\n"
 	    "                         data IN CLEAR; no acknowledgement needed; a link where the check cannot be made\n"
 	    "                         (the reference unit, an older Signum, an untrusted key) is ended, never\n"
 	    "                         continued unverified. on: encrypt links to other Signums (AES-256-GCM over Noise).\n"
 	    "                         otp: one-time-pad encryption (information-theoretic; a pad is agreed per link from\n"
-	    "                         --pad-dir and marked used; the link ends when the pad runs out). on and otp are\n"
+	    "                         --pad-dir and marked used; the link ends when the pad runs out). verify and on also\n"
+	    "                         protect links over external modems (the modem's own encryption on wrol-xara, Signum's\n"
+	    "                         payload encryption on the others); otp makes none there. on and otp are\n"
 	    "                         ILLEGAL ON THE AMATEUR BANDS (USA: 47 CFR 97.113(a)(4)); NOT compatible with SCS\n"
 	    "                         modems' AES; never fall back to clear text (docs/md/encryption.md, docs/md/otp.md).\n"
 	    "                         Need --encryption-ack the first time; the acknowledgement is then stored\n"
@@ -70,13 +88,16 @@ void crypto_usage(FILE *f)
 	    "  --key-dir DIR          the encryption keys (default ~/.config/signum/keys); one Signum per\n"
 	    "                         directory (it is locked while Signum runs)\n"
 	    "  --keygen               make this station's key pair (if it has none), print the public key, exit\n"
-	    "  --show-key             print this station's public key and fingerprint, exit\n", kAck);
+	    "  --show-key             print this station's public key and fingerprint, exit\n"
+	    "  --crypto-check         the readiness check (keys, backup, rosters, every known station: would a link work\n"
+	    "                         if encryption were switched on now), print it, exit (console CRYPTO CHECK)\n", kAck);
 }
 
 bool crypto_arg(const std::string &a, const std::function<const char *()> &val, CryptoOptions &o)
 {
 	auto bad = [&](const char *why) { std::fprintf(stderr, "bad %s (%s)\n", a.c_str(), why); std::exit(2); };
-	if (a == "--encryption") { o.encryption = val(); if (o.encryption != "on" && o.encryption != "off" && o.encryption != "verify" && o.encryption != "otp") bad("off, verify, on or otp"); return true; }
+	if (a == "--encryption") { o.encryption = val(); if (o.encryption != "on" && o.encryption != "off" && o.encryption != "signing" && o.encryption != "verify" && o.encryption != "otp") bad("off, signing, verify, on or otp"); return true; }
+	if (a == "--crypto-check") { o.check = true; return true; }
 	if (a == "--pad-dir") { o.pad_dir = val(); return true; }
 	if (a == "--make-pad") { o.make_pad = upper(val()); return true; }
 	if (a == "--pad-id") { o.pad_id = val(); return true; }
@@ -119,6 +140,11 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 	if (!le.empty()) std::fprintf(stderr, "[crypto] %s\n", le.c_str());
 	// One Signum per key directory (docs/md/encryption.md "Files"): the lock is taken here for the whole run
 	// (an existing directory, or a new one when encryption is on; --keygen takes it when it writes).
+	if (o.check) {   // the readiness check, without taking the lock (a running Signum may hold it)
+		c.desk.policy = [&o]() { KeyDesk::Policy p; p.level = o.encryption; p.trust = o.trust; p.vtrust = o.vtrust; p.pq = o.pq == "on"; p.acked = upper(o.ack) == kAck; p.air = true; return p; };
+		std::fputs(c.desk.check_text(false).c_str(), stdout);
+		return 0;
+	}
 	if (!o.keygen && !o.show_key) {
 		const bool want = o.encryption == "on" || o.encryption == "verify" || o.encryption == "otp";
 		const std::string lk = c.keys.lock(want);
@@ -138,6 +164,7 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 		std::fputs(c.keys.public_block(mycall).c_str(), stdout);
 		return 0;
 	}
+	hfsync::signing::set_level(o.encryption);   // the switch: signing with any value but off (signing.hpp)
 	parse_trust(o.trust, c.cfg.trust);
 	parse_trust(o.vtrust, c.cfg.vtrust);
 	c.cfg.sign = o.sign == "on";
@@ -153,8 +180,7 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 		}
 		c.cfg.on = true;
 		std::printf("[crypto] ENCRYPTION ON. %s\n[crypto] %s\n[crypto] %s\n", kLegalWarning, kNotCompatible, kNoPlainFallback);
-		if (!c.keys.has_key() && c.keys.psks().empty())
-			std::printf("[crypto] note: no key pair and no pre-shared key yet: every link will be refused until you make one (CRYPTO KEYGEN or CRYPTO PSK GEN)\n");
+		{ const std::string k = c.keys.auto_key(); if (!k.empty()) std::printf("[crypto] %s\n", k.c_str()); }
 	} else if (o.encryption == "otp") {
 		if (upper(o.ack) != kAck) {
 			std::fprintf(stderr, "%s\n%s\nRefusing to start: --encryption otp needs --encryption-ack %s the first time (it is then stored as encryption-ack = %s in the settings file).\n",
@@ -165,13 +191,14 @@ int crypto_setup(const CryptoOptions &o, CryptoControl &c, const std::string &my
 		c.cfg.pad_dir = o.pad_dir;
 		std::printf("[crypto] OTP ENCRYPTION ON (one-time pad). %s\n[crypto] %s\n[crypto] %s\n", kLegalWarning, kNotCompatible, kNoPlainFallback);
 		std::printf("[crypto] pads in %s/<PEERCALL>/ ; each link agrees an unused pad and marks it used before any data. Make one with: signum --make-pad <peer>\n", otp::pads_root(o.pad_dir).c_str());
+	} else if (o.encryption == "signing") {
+		std::printf("[crypto] %s\n", hfsync::signing::level_text().c_str());
 	} else if (o.encryption == "verify") {
 		c.cfg.verify = true;
 		std::printf("[crypto] IDENTITY CHECK ON (verify): the other Signum's key is checked at link start (trust %s), then the data goes IN CLEAR%s; a link where the check cannot be made is ended\n",
 		            o.vtrust.c_str(), c.cfg.sign ? ", every record with an authentication tag" : " (checked at link start only: a takeover after the check is not detected)");
-		if (!c.keys.has_key() && c.keys.psks().empty())
-			std::printf("[crypto] note: no key pair and no pre-shared key yet: every link will be refused until you make one (CRYPTO KEYGEN or CRYPTO PSK GEN)\n");
-	}
+		{ const std::string k = c.keys.auto_key(); if (!k.empty()) std::printf("[crypto] %s\n", k.c_str()); }
+	} else std::printf("[crypto] %s\n", hfsync::signing::level_text().c_str());   // off: say that it is built in, and off
 	return -1;
 }
 #endif

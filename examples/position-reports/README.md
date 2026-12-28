@@ -11,7 +11,7 @@ Python 3.7 or later, standard library only. It needs the full suite (`signum-all
 **Quick start** (`--help` lists every option)
 
 ```
-position-reports.py --dir ~/.local/state/signum/sync/HQ/shared/positions --call N0FLD --precision grid6
+position-reports.py --dir ~/signum/HQ/shared/positions --call N0FLD --precision grid6
 position-reports.py --api ws://127.0.0.1:8770/ --precision ll2 --set-station-precision
 position-reports.py --dir DIR --fake 39.53,-104.77 --once     # no GPS: a made-up fix
 ```

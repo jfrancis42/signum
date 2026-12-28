@@ -40,6 +40,7 @@
 
 #include "ed25519.hpp"
 #include "../transport/reach.hpp"
+#include "../util/flavors.hpp"
 #include "../util/json_mini.hpp"
 
 #include <cstdint>
@@ -57,6 +58,7 @@ constexpr int NODE_V = 1;                      // the envelope's and the body's 
 constexpr int NODE_FULL = 1, NODE_RENEWAL = 2;
 constexpr int NODE_UNSIGNED = 0x80;            // the kind's bit 7: no signature follows (signing.hpp)
 constexpr size_t NODE_MAX_BYTES = 16384;       // a record larger than this is refused
+// (every format's version is also in src/util/flavors.hpp: src/sync/flavors_check.cpp fails the build if they differ)
 
 std::string b64_encode(const uint8_t *p, size_t n);
 bool b64_decode(const std::string &s, std::string &out);
@@ -89,6 +91,35 @@ struct NodeLink {
 	int64_t last = 0;                          // the last contact (UTC s; in a record, to the day); 0 = not known
 	double q = -1;                             // reliability 0..1 (calls that connected x syncs that ended); -1 = not known
 };
+
+// The watch plan (docs/md/nodes.md "The watch plan"): which transports and frequencies the station sits on at what UTC
+// times of day, and whether it answers calls there. In the record as "w": a list (at most NODE_WATCH_MAX), each
+// {"t" transport, "f" kHz (0 or absent: no frequency, or not known), "m" mode, "bw" bandwidth Hz, "s" start and "e"
+// end (minutes of the UTC day; absent: 0 and 1440; e < s: past midnight), "d" days (absent: daily; a number: the
+// weekdays, bit 0 = Sunday; "YYYY-MM-DD": that date only), "l" 0 (does not answer calls there; absent: it does),
+// "o" where it came from (s the schedule, x an external modem, m declared)}. An entry this build cannot read is
+// skipped, never the record; unknown keys inside an entry are kept with the body's bytes, as any.
+constexpr size_t NODE_WATCH_MAX = 32;
+struct NodeWatch {
+	std::string tr;                            // the schedule's transport names (signum-hf, vara-fm, ...) or the address book's
+	double khz = 0;                            // 0: no frequency, or not known (never a guess)
+	std::string mode;                          // a Hamlib mode (PKTUSB, FM), "" = not said
+	int bw = 0;                                // bandwidth or passband, Hz (0 = not said)
+	int from = 0, to = 1440;                   // minutes of the UTC day; to < from: past midnight
+	unsigned mask = 0x7F;                      // the weekdays (bit 0 = Sunday); 0x7F = daily
+	int64_t date = -1;                         // a one-off: that UTC day (days since 1970-01-01); -1 = by weekday
+	bool listen = true;                        // it answers calls there
+	char src = 0;                              // 's' the schedule, 'x' an external modem, 'm' declared, 0 = not said
+	std::string json() const;                  // the record's form (short keys, defaults left out)
+	bool from_json(const jsonm::Value &v);
+	std::string text() const;                  // "vara-fm 145050 00:00-24:00 daily mode=FM" (what --watch takes)
+	std::string days_text() const;             // daily, mon,wed,fri, 2026-12-24
+	std::string key() const;                   // everything but where it came from (duplicates merge)
+	bool active_at(int64_t t) const;           // it holds at UTC time t
+};
+// One line as --watch, the settings file and the API take it: "TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE[:BW]]
+// [bw=HZ] [listen|nolisten]" (defaults 00:00-24:00, daily, listen). "" = read, else why not.
+std::string watch_parse(const std::string &line, NodeWatch &w);
 
 // Post offices (docs/md/postoffice.md): a node that holds mail for other stations until they collect it. What it
 // offers, in its record ("pof"): whom it serves (anyone, or listed calls, node ids and @labels), how long it keeps
@@ -154,6 +185,25 @@ struct NodeBody {
 	int64_t po_t = 0;
 	bool has_pof = false;
 	PoOffer pof;
+	std::vector<NodeWatch> watch;              // the watch plan ("w"): transports and frequencies by UTC time of day
+	// Areas (docs/md/routing.md "Areas and the backbone"): the area it is in ("ar", upper case; absent: none, the flat
+	// mesh) and whether it is a backbone node ("bb":1, an HF hub that also joins the areas). Both left out when not set,
+	// so a record without an area is byte for byte as before. A record with an area floods only within its area, and a
+	// backbone node's record among the backbone nodes too (Nodes::in_scope).
+	std::string area;
+	bool bb = false;
+	// How the station is operated ("kd", docs/md/nodes.md "Fixed, portable, mobile"): letters, any combination of f (fixed),
+	// p (portable), m (mobile), in that order when we write them; absent: not said. A letter this build does not know
+	// is kept when read (a newer build's), and the signed bytes pass on as they came. Left out when empty.
+	std::string kd;
+	// Emergency power ("e" among the kd letters, docs/md/nodes.md "Emergency power"): in an outage a backup power source
+	// is available and likely in use (not that the station runs on it now). Carried as a kd letter so the area
+	// summaries and the active list, which copy kd, carry it too, and an older build keeps it (unknown letters are kept).
+	// The network flavor and format versions it speaks ("fl", docs/md/compatibility.md): {"n":"alpha-1"} and, only
+	// for a format not at its flavor's version, "f":{"bundle":3}. Absent (a build before it was carried): the
+	// baseline flavor. A record of another flavor is refused (alpha: force update) and listed (other_flavor_json).
+	signum::flavor::Peer flavor;
+	std::string fl_json;                       // json(): the "fl" value to write ("" = none; own records: advert_json())
 
 	std::string json() const;
 	bool from_json(const std::string &bytes, std::string &err);
@@ -214,6 +264,20 @@ struct LabelView {
 	std::vector<std::string> inet;             // (an alias) its internet addresses
 };
 
+// What the bundle layer asks of a destination for staging and following it (docs/md/routing.md "Portable and mobile
+// destinations"): whether it roams (its record, or the active list, says portable or mobile), its area and that area's
+// backbone nodes on this station's map, its home (the mail home of a call with several nodes, else its post office),
+// and where it was last seen (the station it last had a contact with, from the records and the active list).
+struct StageView {
+	bool roams = false;
+	std::string kind;                          // "portable" or "mobile" (from the record's kd)
+	std::string area;
+	std::vector<std::string> backbone;         // the area's routable backbone nodes (this station too, when it is one)
+	std::string home;                          // "" = none known
+	std::string seen_at;                       // "" = not known
+	int64_t seen_t = 0;                        // UTC s (to the hour, or the day from a record's link)
+};
+
 // A call with more than one node (docs/md/nodes.md "One call, several nodes"): its nodes proven by the call key, and the
 // node that takes the mail for the bare call. Empty `members`: not such a call (the call is a node id as before).
 struct CallView {
@@ -231,6 +295,7 @@ struct CallView {
 // signature (64 bytes) over "signum-alias-v1\n" + the envelope; kind bit 7 set (0x81, 0x82): UNSIGNED, no signature
 // (a build without signing, signing.hpp), taken as nodes records are.
 inline const char *ALIAS_MAGIC = "SGNA";
+constexpr int ALIAS_FORMAT = 1;                // the byte after the magic; a station refuses any other
 constexpr size_t ALIAS_MAX_BYTES = 8192;
 constexpr size_t ALIAS_MAX_MEMBERS = 100;
 constexpr int ALIAS_MAX_DEPTH = 6;             // aliases inside aliases, at most this deep
@@ -266,6 +331,64 @@ struct AliasRecord {
 	std::string hash8() const { return env.body.substr(0, 8); }
 	static std::string signed_bytes(const std::string &env_bytes) { return "signum-alias-v1\n" + env_bytes; }
 };
+// An area summary (docs/md/routing.md "Areas and the backbone"): what a backbone node holds of its own area, flooded
+// to every station that uses areas, so that together they are the ACTIVE LIST (the one master list of the mesh): per
+// station its call, its area, when it was last seen (its record's issue time, to the hour) and its labels. Nothing
+// else (no links, frequencies or watch plan: those stay in the area). The file: "SGNS", format 1, kind (1; bit 7 set:
+// UNSIGNED, no signature), the document's length (u32 BE), the document (JSON: v, c the backbone node, a its area,
+// s seq, i issued, e expires, k its node key, fl its flavor, [net], m members: ["CALL", hours since 1970, "HQ +ALL"]
+// with a group label marked "+", the labels left out when none), then the Ed25519 signature (64 bytes) over
+// "signum-area-v1\n" + the document. In each peer folder as <ME>/<HUB>.ars, "%HUB SEQ HASH8" in the summary.
+inline const char *AREA_MAGIC = "SGNS";
+constexpr int AREA_FORMAT = 1;                 // the byte after the magic; a station refuses any other
+constexpr int AREA_V = 1;                      // the document's "v": additive only, unknown keys kept (signed bytes)
+constexpr size_t AREA_MAX_BYTES = 65536;
+constexpr size_t AREA_MAX_MEMBERS = 2000;
+std::string area_norm(const std::string &a);   // upper case, 1-16 of A-Z 0-9 - _; "" = not a valid name (or none)
+// How a station is operated (nodes.md "Fixed, portable, mobile"): "fixed,portable", "f p", "fpm", "none" -> the letters, always in
+// the order f p m ("" = none); err says the word that does not read.
+std::string kind_parse(const std::string &spec, std::string &err);
+std::vector<std::string> kind_words(const std::string &letters);   // the words of the letters this build knows: fixed, portable, mobile (not e)
+inline bool kd_power(const std::string &letters) { return letters.find('e') != std::string::npos; }   // emergency power (nodes.md)
+struct AreaMember {
+	std::string call;
+	int64_t seen = 0;                          // UTC s (carried to the hour)
+	std::vector<NodeLabel> labels;
+	// Where it was last seen (docs/md/routing.md "Portable and mobile destinations"): the station of this area it last had
+	// a contact with, and when (to the hour); its operation letters (f p m). The member's 4th to 6th elements, or, for a
+	// station of another area seen here (a visitor, "x"), [call, at, hours, kd]. "" / 0 = not said.
+	std::string at;
+	int64_t at_t = 0;
+	std::string kd;
+};
+struct AreaSum {
+	std::string doc;                           // as signed (kept byte for byte)
+	int v = AREA_V;
+	std::string call, area, net;
+	int64_t seq = 0, iss = 0, exp = 0;
+	ed25519::Pub key{};
+	signum::flavor::Peer flavor;
+	std::vector<AreaMember> members;
+	std::vector<AreaMember> visitors;          // ("x") stations of other areas this area's stations had a contact with
+	ed25519::Sig sig{};
+	bool is_signed = true;
+	std::string encode() const;
+	static bool decode(const std::string &bytes, AreaSum &s, std::string &err);
+	bool verify(std::string &err) const;       // the signature by its own key (not who the key is: Nodes::take_area)
+	std::string hash8() const;
+	static std::string signed_bytes(const std::string &doc) { return "signum-area-v1\n" + doc; }
+	std::string member_key() const;            // the members and their labels, not when they were seen (a change)
+};
+// One station on the active list, as this station sees it (the union of every valid area summary held).
+struct ActiveEntry {
+	std::string call, area;
+	int64_t seen = 0;
+	std::vector<NodeLabel> labels;
+	std::vector<std::string> by;               // the backbone nodes whose summaries list it
+	std::string at, kd;                        // last seen at (the newest sighting in any summary) and its operation letters
+	int64_t at_t = 0;
+};
+
 // One member as an alias expands: a destination (a call, a node id or an @label) or an internet address.
 struct AliasMember {
 	std::string dst;                           // as sent: CALL, CALL-2, @HQ, name@example.org
@@ -331,6 +454,7 @@ public:
 	std::string state(const std::string &call) const;   // valid, expired, revoked, refused, "" (unknown)
 
 	std::string list_json() const;
+	std::string other_flavor_json() const;     // stations whose records were refused for their flavor (compatibility.md)
 	std::string config_json() const;
 	// A person accepts the key a refused record carries (a key change without the old key's signature). "" = done.
 	std::string trust(const std::string &call);
@@ -379,6 +503,53 @@ public:
 	std::vector<std::string> po_users() const;   // (at an office) the stations that name it and that it serves
 	std::string po_json() const;               // this station's side: what it names, what it offers, its users
 
+	// ---- the watch plan (docs/md/nodes.md "The watch plan"): what our record's "w" says, merged in this order (the
+	// first of duplicates kept, at most NODE_WATCH_MAX: what is past that is dropped, the schedule's first, and said)
+	std::vector<std::string> watch_lines;      // declared by a person (config.json "watch": the GUI, node_watch)
+	std::vector<NodeWatch> fixed_watch;        // declared by --watch / the settings file: never saved
+	std::vector<NodeWatch> auto_watch;         // the program's: the external modems (x), then the active schedule (s)
+	std::string set_watch(const std::vector<std::string> &lines);   // "" = taken and saved, else the first line that does not read
+	// {"listen":bool,"modems":[entries],"sched":[entries]} (the front end, now and then): "" = taken
+	std::string set_auto_watch(const std::string &json);
+	std::vector<NodeWatch> own_watch(size_t &dropped) const;
+	std::string watch_json() const;            // the list's "watch": declared, fixed, auto, carried, dropped
+
+	// ---- areas (docs/md/routing.md "Areas and the backbone"; areas.cpp)
+	std::string area;                          // config.json "area" ("" = none: the flat mesh, as before)
+	bool backbone = false;                     // config.json "backbone"
+	std::string fixed_area;                    // --area / the settings file: wins for the run, never saved ("-": none)
+	int fixed_backbone = -1;                   // --backbone on|off: 1 / 0 for the run; -1 = the saved setting
+	double area_valid_s = 3 * 86400;           // an area summary's validity (renewed daily, or at a change)
+	double active_s = 48 * 3600;               // on the active list and seen within this long: "active" (shown)
+	std::string kind;                          // config.json "kind": how this station is operated (letters; "" = not said)
+	std::string fixed_kind;                    // --station-kind: for the run, never saved ("-": none; "" = the saved one)
+	std::string my_kind() const { return fixed_kind.empty() ? kind : fixed_kind == "-" ? std::string() : fixed_kind; }
+	std::string set_kind(const std::string &spec);   // the API: saved; "" = taken
+	bool emergency_power = false;              // config.json "emergency_power": backup power available in an outage (nodes.md)
+	int fixed_power = -1;                      // --emergency-power yes|no: for the run, never saved (-1: the saved one)
+	bool my_power() const { return fixed_power >= 0 ? fixed_power == 1 : emergency_power; }
+	std::string record_kd() const { return my_kind() + (my_power() ? "e" : ""); }   // the letters our record carries
+	std::string set_power(bool on);            // the API: saved; "" = taken
+	std::string my_area() const;               // this station's area ("" = none)
+	bool my_backbone() const;                  // a backbone node (only with an area)
+	std::string set_area(const std::string &area, bool backbone);   // the API: saved; "" = taken
+	// Is the record of `call` (body b) passed to `peer`? No area: everywhere (as before). Else only within its area,
+	// and a backbone node's among backbone nodes; our own record always (a neighbour learns our area from it).
+	bool in_scope(const NodeBody &b, const std::string &call, const std::string &peer) const;
+	std::map<std::string, ActiveEntry> active() const;   // the active list: every station some area summary lists
+	std::string area_of(const std::string &call) const;   // its record's area if held, else the active list's; "" unknown
+	// Where a bundle for a station of another area goes next (routing.md "Areas and the backbone"): a backbone node
+	// routes to the destination area's backbone nodes, any other node to its own area's backbone nodes. Empty: not an
+	// area route (no area here, the destination's area unknown or ours), with `why` set when the area is known but no
+	// way to it is (no backbone node of it held).
+	std::vector<std::string> area_gateways(const std::string &dst_area, std::string &why) const;
+	std::vector<std::string> backbone_nodes(const std::string &area) const;   // routable records: backbone and of that area
+	// Where `call` was last seen: the station with the newest contact with it, from the links of the records held here
+	// (both ends), this station's own contacts and the active list (members and visitors). false: not known.
+	bool last_seen(const std::string &call, std::string &at, int64_t &t) const;
+	StageView stage_view(const std::string &call) const;   // (docs/md/routing.md "Portable and mobile destinations")
+	std::string areas_json() const;            // node_list "areas": ours, the backbone, the summaries, the active list
+
 	// ---- aliases (docs/md/nodes.md "Aliases")
 	double alias_valid_s = 30 * 86400;         // an alias's validity, renewed every alias_renew_s while its node runs
 	double alias_renew_s = 10 * 86400;
@@ -416,6 +587,8 @@ private:
 	std::map<std::string, Held> revs_;         // call -> a revocation (flooded beside the record, until it expires)
 	std::map<std::string, Pin> pins_;
 	std::map<std::string, Refused> refused_;   // call -> the last refused record (refused/<call>.rec)
+	struct Other { std::string flavor, why, from; int64_t seq = 0; double t = 0; };
+	std::map<std::string, Other> other_;       // call -> its newest record refused for its flavor (not routed to)
 	std::map<std::string, std::string> seen_files_;   // path -> content hash already taken in (this run)
 	struct AHeld {
 		AliasRecord rec;
@@ -423,6 +596,9 @@ private:
 		double recv = 0;
 		bool told_expired = false;
 	};
+	struct SHeld { AreaSum s; std::string from; double recv = 0; };
+	std::map<std::string, SHeld> sums_;        // backbone node -> its newest area summary held (areas.cpp)
+	std::map<std::string, std::string> sum_told_;   // backbone node -> the last refusal said (once per reason)
 	struct APin { std::string owner; double since = 0; };
 	std::map<std::string, AHeld> aliases_;     // name -> the newest definition held
 	std::map<std::string, APin> apins_;        // name -> its owner (first claim)
@@ -432,6 +608,7 @@ private:
 	bool have_ck_ = false;
 	std::map<std::string, std::string> op_told_;   // node -> the call key it claimed that was not taken (told once)
 	std::map<std::string, double> drop_told_;  // call -> when a rate-limited record was last reported
+	size_t watch_told_ = 0;                    // the watch entries dropped, as last said
 	ed25519::Seed seed_{};
 	ed25519::Pub pub_{};
 	bool have_key_ = false;
@@ -474,6 +651,13 @@ private:
 	bool alias_valid(const std::string &name) const;
 	void expand_into(const std::string &name, std::vector<std::string> &stack, AliasExpansion &x) const;
 	void op_check(const NodeRecord &r, const std::string &peer);   // pin a call key on first use, tell a mismatch once
+	// areas.cpp
+	bool areas_on() const;                     // this station uses areas (an area set, or summaries held): it says "+areas"
+	void load_areas();
+	void ingest_areas(const std::string &peer);
+	void take_area(const std::string &peer, const std::string &bytes, const std::string &file);
+	void issue_area();
+	void area_housekeeping();
 	// postoffice.cpp
 	bool po_serves(const PoOffer &o, const std::string &user, const NodeBody *ub) const;
 	std::string my_operator() const;

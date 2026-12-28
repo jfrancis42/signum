@@ -3,6 +3,218 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased (3.0.0-pre5)
+
+Changed:
+- **One bundle for many destinations** (pre5 item 14): a message for several stations (typed, or an alias's members, or
+  anycast labels) goes as ONE bundle carrying the destination set, split at each station only where the routes diverge
+  ("one copy for 20 destinations via N0HUB", "split here: 2 via A, 3 via B"); held destinations stay in one held copy
+  with their reasons; custody per copy; a receipt from each destination, the sent item tracking each member. A group
+  label's copies for the members known at once are one set too. New bundle format 3 (written only for a set: a single
+  destination is format 2 as before) and receipt format 2 (only when it names members): an older station refuses a
+  format 3 bundle with the reason and does not read a format 2 receipt. The network flavor stays `alpha-1`: the flavor
+  itself is new in pre5 and has never been released, so its first release includes bundle format 3
+  ([compatibility](compatibility.md)). Mail to stations is still one bundle per station (Bcc stays blind).
+  [bundles](bundles.md#one-bundle-for-many-destinations)
+- **Portable and mobile destinations**: a small bundle (`stage_kb`, default 32 kB) for a station whose record says
+  portable or mobile is staged by the first backbone node of its area at every backbone node of that area and its home;
+  the first it syncs with hands it over, its receipt goes to the source and a `taken` notice withdraws the other
+  copies. A larger one (or any, with no area) follows the node it was last seen at; area summaries now carry where
+  each member and each visitor was last seen, and how it is operated. [routing](routing.md#portable-and-mobile-destinations)
+- **Backbone node records go to every station**, whatever its area (they went only among the backbone nodes): every
+  leaf knows every hub. [routing](routing.md#areas-and-the-backbone)
+- **One `signum-loopback`, the modem a parameter** (owner, 2026-12-28): `signum-loopback [MODEM] [start|stop|status|reset]`
+  replaces the separate per-modem commands of the earlier pre5 work (gone, no aliases): no MODEM is Signum's own modem, otherwise one of the external modems by the names in use (`1200-direwolf`, `xara-licensed`,
+  ..., `unlicensed` for `xara-unlicensed`). `--help` lists every option and every modem, and whether this computer has it;
+  `--list` keeps the list alone. It is installed in all three packages (the signum-comms package offers only the external
+  modems, the signum-modem package only its own). The test stations' sync folders are `~/signum-loopback/MODEM/A` and `/B`.
+  [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).
+- **The sync folders are in `~/signum`** (owner, 2026-12-28): the files you work with (one folder per station, `inbox/`,
+  `sent/`, `maps/`) are in `~/signum` (Windows `%USERPROFILE%\signum`) instead of `~/.local/state/signum/sync`; chat,
+  keys, schedules and logs stay in the state folder. An existing `STATE/sync` is moved there once (a rename, a link left
+  behind; nothing is copied, nothing moves while another Signum holds the state folder, and a `~/signum` that is something
+  else is not adopted). `--sync-dir` still names another; a named `--state-dir` keeps its sync folders inside it. The
+  `signum-loopback` stations use `~/signum-loopback/MODEM/A` and `/B`. [Where the sync folders are](sync.md#where-the-sync-folders-are).
+
+Added:
+- **Picking a station in Chat or Sync selects its modem and frequency** (owner, 2026-12-28): Signum looks up the station's
+  map entry (its node record's watch plan) for the current UTC time and day, keeps the entries where it answers calls on a
+  modem this station has, takes the best (the transport ranking's first for that station, else the plan's order), puts
+  that modem first for the Chat and Sync tab calls to it (for that station only, until the entry's span ends; not set
+  up or not connecting: the usual ranking, and the tab says so; scheduled and LAN syncs, bundles, probes and Link
+  Control's Connect keep the usual choice; `--use-modem` is not changed) and
+  tunes the radio to the entry's frequency and mode through the scheduler's rigctld. Rig control only: nothing is keyed,
+  and only when no link is up and nothing is being sent (a link already up is never retuned). The tab says what was chosen
+  and done, or why not ("the modem's radio is not under Signum's control ..., tune it to 145050 kHz yourself", "TESTB's
+  map entry lists nothing for now: Signum will use the usual route"). **Use my own modem and frequency** next to it names
+  the modem, the kHz and a mode for that station, this run, with no fallback; it wins over `--use-modem`, which wins over the map entry. A
+  Call made while the radio is being tuned waits for it. New option `--dest-tune all|own|off` (an external modem on a
+  radio of its own: `own`). API: `dest_select`, `dest_manual`, `dest_state`.
+  [Transports: picking a station](transports.md#picking-a-station-its-map-entry).
+- **Fixed, portable, mobile in the map entries** (owner, 2026-12-28): a station says how it is operated, any combination of
+  fixed, portable and mobile (not exclusive; not said is the default). In the node record as `kd` (letters `f`, `p`, `m`;
+  additive, left out when not said, so no flavor change; an older build passes it on as it came). Set with
+  `--station-kind fixed,portable` (settings file `station-kind`), the Network tab's **Operation** checkboxes or the API's
+  `node_kind`; shown as small F / P / M tags in the Network tab and on the Soundings map, in the node details, and in
+  `node_list` (`kind`, `kind_words`). Routing does not use it. [Fixed, portable, mobile](nodes.md#fixed-portable-mobile).
+- **Soundings over external modems and TCP** (owner, 2026-12-27): a connect / PROBE / ACK connectivity check over any transport
+  (VARA, ARDOP, KISS and AX.25, SCS PACTOR, TCP), recorded in the channel chart (pass or fail with the reason, connect time,
+  round trip, and the S/N, speed level, bit rate and retries the modem gives), feeding routing's contact history and the
+  Soundings map. Run by the scheduler's `sound` and `probe` entries over a `transport` (a station, a list, `@LABEL` or
+  `*`), by the Schedule tab's **Link probe**, `SCHED PROBE PEER [KHZ] [TRANSPORT]` and `sched_probe`. The far Signum
+  answers while listening. The `signum-lqa` chart is version 2 once it holds a probe (an older build refuses it until
+  updated); `probe` is a new registered format. [Probes over external modems and IP](sounding.md#probes-over-external-modems-and-ip).
+- **Signum instances over a LAN, WAN or VPN, as part of the mesh** (owner, 2026-12-27): a TCP link is of class `lan`
+  (private, loopback, link-local and ULA addresses, `.local`/`.lan`/`.home.arpa` names, or marked: address book kind
+  `lan` or `class=lan|internet`, `--tcp-listen lan` or `,class=`) or `internet`. The router counts LAN links as
+  mesh links like RF (they may join two parts of the mesh; every class); the public internet stays an accelerator
+  only. Node records say the LAN addresses (`r.l`, set from the listeners; `--tcp-lan` for NAT/VPN), and a station
+  with the far station's key stored connects from them without an address-book line. Designated port 7390
+  (`--tcp-port`), the next free one when another Signum on the machine has it. A station whose best way to a
+  neighbour is a LAN link syncs with it by itself (`--lan-sync`), so N0AAA (packet) -> N0BBB-1 -(LAN)- N0BBB-2 ->
+  N0CCC (HF) delivers with the receipt back, routed from the map entries alone. The node details in the Network tab
+  show the LAN addresses and each link's class. Additive: no flavor change; an older build reads a `lan` link as not
+  RF. [Signum instances over a LAN, WAN or VPN](transports.md#signum-instances-over-a-lan-wan-or-vpn),
+  [Routing](routing.md#lan-links-are-part-of-the-mesh).
+- **Encryption over every modem** (owner, 2026-12-27): the switch now protects links over the external modems (VARA,
+  XARA, ARDOP, KISS, Dire Wolf AGW, SCS): `--encryption on` uses the modem's own encryption on wrol-xara (switched on
+  and required, not stacked) and **Signum's payload encryption** on every other (the same keys, trust, pre-shared keys,
+  post-quantum hybrid and compression as the link encryption, run over the modem's byte stream); `verify` checks the
+  other Signum's key there (data in clear, `--sign on` tags every record); `otp` refuses those links. Never clear
+  text: a link that cannot be protected is ended and both stations say why, also a station with the switch off. Sync,
+  chat and the keyboard link alike; signum-comms takes `--encryption verify|on` (with `--encryption-ack NOT-AMATEUR`).
+  The status says which kind (`protection`: `payload`, `native`, `link`, `internet`, ...), and so do the panels, the
+  Crypto lamps and the readiness check. With the switch off the stream is unchanged. New wire format `payload` v1.
+  [Over every modem](encryption.md#over-every-modem-native-or-payload).
+- **A loopback for every external modem** (owner, 2026-12-27): `signum-loopback MODEM` with MODEM one of
+  `xara-licensed`, `xara-unlicensed` (also `unlicensed`), `xara-fm`, `wrol-xara`, `mercury`, `data2g-hf`, `data2g-fm`,
+  `aether-hf`, `aether-fm`, `ionhf`, `vardefm`, `ardop`, `modem73`, `1200-direwolf`, `9600-direwolf`, `agw-direwolf`
+  (one command, `signum-loopback MODEM`, above). Each starts two
+  copies of that modem joined by the ALSA loopback and two Signum stations on them, says what is missing and where to
+  get it if the modem is not installed, and keeps its files in its own folder. All 16 were run with a small sync on
+  the build VM. [Getting started](getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem).
+- **Chat over every transport** (owner, 2026-12-27: Call & chat on the Dire Wolf 1200 loopback went out on Signum's
+  own modem): a chat call is chosen exactly as a sync's (address book, measured links, fallback), so it goes over the
+  external modem (VARA-protocol modems, ardopcf, KISS, Dire Wolf AGW, SCS PACTOR) or TCP when that is the way to the
+  station, and over Signum's own modem only when that is (unchanged on the air). Incoming chats are answered on every
+  transport (`--chat-listen`). A chat and a sync share one link of any transport. The Chat tab says which way the chat
+  went ("via ..."; the chat state gains `via` and `last_via`). Tested on the loopback over Dire Wolf (KISS and AGW),
+  ardopcf, XARA and TCP. [Transports](transports.md#which-transport-is-used), [Chat](chat.md).
+- **`--use-modem auto|own|vara|ardop|kiss|agw|scs|tcp[:WHERE]`** (owner, 2026-12-27): forces the modem every outgoing
+  chat and sync link uses (settings file `use-modem`; the Configure tab's **Modem for chat and sync**, applied at once;
+  WebSocket `transport_use_modem`). Answering is not restricted. The front panel shows the forced modem while no link is up (`modem_panel`
+  gains `forced`, `use_modem`, `use_modem_why`). `signum-loopback MODEM` sets it for that modem, so a
+  signum-all station on a loopback never calls on its own modem. [Forcing a modem](transports.md#forcing-a-modem---use-modem).
+
+- **The keyboard link over every transport**: Link Control's Connect (and the GUI terminal's `C CALL`, the WebSocket
+  `connect`) goes the way a chat or a sync would, so on a loopback or with an external modem the two operators type to
+  each other over that modem; Signum's own `C` is unchanged when the way is its own modem. Signum to Signum (a marker
+  at the start of the stream, versioned for a later encryption layer). The `link` event gains `via`.
+  [The keyboard link over the transports](transports.md#the-keyboard-link-over-the-transports), with a list of what
+  does not work over an external modem yet (probes and payload encryption, then missing, came later in this release).
+
+- **Areas and the backbone** (OSPF's area 0 idea; owner, 2026-12-27): a station may name an area (`--area ROCKY`,
+  settings file `area`, the Network tab's **Area**, `node_area`) and be a backbone node (`--backbone on`, typically an
+  HF hub). A record with an area (`ar`, and `bb` on a backbone node) floods only within its area, and a backbone node's
+  among the backbone nodes too, so a leaf holds no detailed records of other areas. The one list that crosses every
+  area is the **active list**: each backbone node publishes a small signed area summary (call, last seen, labels;
+  about 20 bytes a station; the new registered format `area`, file `SGNS`), flooded to every station that uses areas
+  and aged out 3 days after its backbone node goes quiet. A leaf routes a bundle for another area to the nearest
+  reachable backbone node of its own area, the backbone routes it on backbone records to the destination area's
+  backbone node, and that area's records take it on; the receipt returns the same way. One backbone node per area
+  works fully (two or more are only recommended, an informational note says when there is one). Labels held in
+  other areas (`@HQ`) are carried in the active list and stay findable everywhere. LAN links count as mesh at every
+  level; the internet stays an accelerator. With no area set nothing changes (records and summaries byte for byte
+  as before). The Network tab shows each node's area, this station's area and backbone setting, and the active
+  list; `node_list` gains `areas`. Additive: no flavor change. [Areas and the backbone](routing.md#areas-and-the-backbone),
+  [Areas and the active list](nodes.md#areas-and-the-active-list).
+
+- **The watch plan in node records** (owner, 2026-12-27): a station's record (the map entry) says which modems or
+  transports and frequencies it uses at what UTC times of day, and whether it answers calls there (body key `w`, at
+  most 32 entries, about 2 KB when full). It is built from the active schedule (where the station sits, from each
+  qsy/listen/sound entry until the next), the external modems on a radio (frequency 0: Signum does not know the
+  modem radio's frequency) and what the operator declares: `--watch "vara-fm 145050 00:00-24:00 daily"`
+  (repeatable, settings file too), the Network tab's **This station → Watch**, or the new request `node_watch`.
+  Shown in each station's details on the Network tab, beside a station's labels on the map (what it listens on
+  now), and in `node_list` (`watch` per node and for this station). Older stations keep and pass the field on
+  unchanged; the router does not use it yet.
+  [The watch plan](nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day).
+
+- **Format versions and the network flavor** (owner, 2026-12-27): groundwork for stations of different releases
+  to work together. Every on-the-wire and synced format (node records, aliases, bundles, receipts, forms, mail,
+  bulletins, schedules, channel charts, the sync, chat, KISS and TCP handshakes, soundings, connectivity probes, payload encryption, area summaries, the web API; 35 in
+  all) is in one registry (`src/util/flavors.hpp`) with the version this build writes and the oldest it reads;
+  the build fails if a format's constant and the registry differ. Stations carry a **network flavor**, `alpha-1`:
+  in their node record (`fl`), the sync and chat HELLO and the API's hello (`flavor`, `compat`). During the alpha,
+  stations of different flavors refuse each other and say which side to update ("N0XYZ runs alpha-2, this
+  station alpha-1: update this station"): a refused record is listed on the Network tab and in `node_list`
+  (`other_flavor`), and that station is not routed to. Records and HELLOs from earlier builds name no flavor and
+  count as `alpha-1`, so nothing changes with them; hf-sync and hf-chat are never refused for it. A newer format
+  byte (node record, alias, bundle) is refused with the same kind of reason. Channel charts relayed for other
+  stations now pass on as their bytes came (unknown keys kept). Test knobs `SIGNUM_TEST_FLAVOR`,
+  `SIGNUM_TEST_FORMATS`. The policy after the first release (accept N-1, translate, degrade) is a documented stub.
+  [Compatibility](compatibility.md).
+
+- **Signing and encryption in every release package, OFF until switched on** (owner, 2026-12-27): all three packages
+  (and the Windows zip) are now built `--enable-encryption`, and do nothing new out of the box: with the switch off
+  nothing on the air is signed or encrypted and nothing arriving is checked for a signature, exactly as the unsigned
+  packages before. **One switch** turns it on: `--encryption off|signing|verify|on|otp` (settings file `encryption`,
+  console `CRYPTO OFF|SIGNING|VERIFY|ON|OTP`, the Configure tab's Encryption card, which says "Available, but OFF");
+  `signing` is its own level (records, bundles, bulletins and soundings signed and checked, links untouched); encryption
+  still asks for `NOT-AMATEUR`. signum-comms takes `off|signing` and carries the keys, rosters and readiness check.
+  [Signing](signing.md#the-switch).
+- **OpenSSL 3.5 linked into the release packages** (statically, built in the release workflow from the pinned
+  tarball): post-quantum (X25519 + ML-KEM-768) works on every distribution, Debian 12 and Ubuntu 22.04 included, and
+  no package depends on the system's libssl. `signum --version` has a third line naming the OpenSSL and post-quantum,
+  and the GUI's About and `hello` carry them. A release is rebuilt when OpenSSL publishes a security fix.
+  `./configure --with-openssl=DIR` does the same for a build of your own. [Installing](install.md#release-packages).
+- **Keys before the bad day** ([recipe](encryption-keys.md#before-the-bad-day)): pre-approve a key whose fingerprint
+  you compared, at import (`CRYPTO IMPORT FILE PATH VERIFIED [FP]`, the Import card's tick, the API's `verified`);
+  **rosters**: many stations' keys in one versioned, printable file, optionally signed by an HQ signer key, so that
+  trusting one key pre-approves the whole roster (`CRYPTO ROSTER ...`, `CRYPTO SIGNER ...`, the Rosters card;
+  export of this station's verified stations as a roster); the **readiness check** (`CRYPTO CHECK`, `signum
+  --crypto-check`, the Readiness card, API op `check`): green / amber / red for the build, post-quantum, the switch,
+  the keys, their permissions, the backup, the rosters and every known station (stored keys, rosters, the address
+  book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
+
+Fixed:
+- **signum-loopback skips a modem copy too old for it**: it takes the first copy in PATH whose `--help` has the options
+  it uses (modem73: `--audio-backend`, `--frame-auto`), and names the old one if none fits; an old `/usr/local/bin/modem73`
+  ahead of `~/.local/bin` had started and only printed its usage.
+- **Encryption switched on with no key pair makes one** (owner, 2026-12-28): `--encryption on` or `verify` (start,
+  GUI, console, API; signum-all and signum-comms) at a station with no key pair and no pre-shared key now makes the
+  key pair instead of refusing every link.
+- **The Registered lamp only on VARA and XARA**: Mercury, Data2G, Aether and the other VARA-protocol modems say
+  `REGISTERED <call>` only to acknowledge `MYCALL`, so their panels lit a lamp that meant nothing; it is not shown for them.
+- **A key stored over an external modem now shows in Known stations at once** (owner: "the key is not there for me to
+  verify"): the payload encryption stored the other station's key but did not tell the GUI, so the Configure tab kept
+  the old list until the page was reloaded.
+- **A Disconnect button on the panel of every external modem** (owner: "there's no way to shut down the link"): one press
+  ends the link in order, a second press while its lamp is lit cuts it at once, as on Signum's own panel. API `link_end`.
+- **A sync call over TCP refused at once no longer wedges the station** (found by the multi-destination live test): a
+  call to a station that was gone (connection refused on the spot) could end before the station looked, the end went
+  unnoticed and the station then refused every later call and every incoming link as busy, until restarted.
+- **A chat refused at its start now says why at both ends** (found while testing the network flavor): the refusing end
+  logs the reason and sends it to the other side (an ERROR frame), and the caller reads what arrived with the link's end
+  instead of dropping it, so a chat to a station on another flavor, an older protocol or the wrong call ends with the
+  reason in both logs and on the Chat tab instead of a bare hang-up.
+
+Changed:
+- `signum-loopback --crypto aes|pqc|verify|signing` now works with every modem (it was wrol-xara's only): it switches
+  on Signum's encryption at both stations (`--encryption on` and the NOT-AMATEUR acknowledgement for aes and pqc, plus
+  `--encryption-pq on` for pqc), and refuses with the reason when the binary has no encryption built in.
+- **An encryption build of your own with `encryption = off` (or no line) no longer signs.** Before 3.0.0-pre5 such a
+  build signed everything whatever the setting; now off is off for everything. Write `encryption = signing` to keep
+  signing without link protection. `--unsigned refuse` and `--sound-sign on` are kept with the switch off and act once
+  signing is on. A mail gateway's verified-sender rule and an rf-ip listener's preamble follow the switch at the next
+  start; everything else at once.
+- The loopback GUIs open on their modem's panel (owner: `-1200-direwolf` showed Signum's own panel), through
+  `--use-modem` (above); `--front-panel`, added for this earlier in this release, is gone. The panel picked on the
+  selector is now kept per set of modems, so a pick made on one loopback no longer follows the browser to another on the
+  same port.
+- Docs: chat is stated as a direct link between two stations; it is not carried over store-and-forward paths (a
+  message is). Chat across store-and-forward links may be considered later ([Chat](chat.md)).
+
 ## 3.0.0-pre4 (pre-release, 2026-12-27)
 
 Added:

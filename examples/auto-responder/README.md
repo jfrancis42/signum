@@ -11,7 +11,7 @@ Python 3.7 or later, standard library only. It needs the full suite (`signum-all
 **Quick start** (`--help` lists every option)
 
 ```
-auto-responder.py --wx-dir ~/.local/state/signum/sync/FIELD1/shared/weather/nyc
+auto-responder.py --wx-dir ~/signum/FIELD1/shared/weather/nyc
 auto-responder.py --dry-run                # log what it would answer, send nothing
 ```
 

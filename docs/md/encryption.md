@@ -2,9 +2,12 @@
 
 Signum can encrypt an ARQ link between **two Signum stations that both have it on**.
 It can also, without encrypting anything, **check that the other station is who it claims to be**
-([Verify](#verify-identity-check-without-encryption)). Both are off by default, and neither is in
-the program unless it was built with `./configure --enable-encryption`
-([Building with it](#building-with-it)).
+([Verify](#verify-identity-check-without-encryption)). Both are **off by default**. They are built into the
+release packages since 3.0.0-pre5 (a build of your own: `./configure --enable-encryption`,
+[Building with it](#building-with-it)) and do nothing until switched on: `--encryption verify|on|otp`, the
+Configure tab's Encryption card, console `CRYPTO VERIFY` / `CRYPTO ON` ([the switch](signing.md#the-switch); every
+value but `off` also signs records, bundles and bulletins). Get the keys ready before you need them:
+[Before the bad day](encryption-keys.md#before-the-bad-day).
 
 > **WARNING: encryption is illegal on the amateur radio bands.** In the USA, 47 CFR
 > 97.113(a)(4) forbids messages encoded for the purpose of obscuring their meaning, and most
@@ -33,6 +36,10 @@ quick recipe and a maximum-assurance recipe: [Encryption keys](encryption-keys.m
 Separate from all of this, and in every build, Signum can drive an **external modem's own encryption** (wrol-xara):
 [An external modem's encryption](#an-external-modems-encryption-wrol-xara).
 
+The same switch also protects the links over **external modems** (VARA, ARDOP, KISS, ...): the modem's own encryption
+where it has one (wrol-xara), Signum's **payload encryption** everywhere else, never clear text:
+[Over every modem](#over-every-modem-native-or-payload).
+
 Signum also offers **one-time-pad encryption (OTP)** — information-theoretic security from a shared
 file of random bytes instead of the AES/key-exchange scheme described here. It has the same
 `NOT-AMATEUR` acknowledgement and the same never-clear-text rule, but a different setup (you exchange
@@ -47,7 +54,7 @@ that encryption through the modem's host port: turn it on or off, show its state
 | | Signum's encryption (this chapter) | A wrol-xara modem's encryption |
 |---|---|---|
 | Who encrypts | Signum, end to end between two Signums, on its own radio link | the modem, between two wrol-xara modems, over the VARA-protocol transport (`--vara-modem`) |
-| In which builds | only `./configure --enable-encryption` | **every build**, the comms and release packages included (`--no-encryption`): Signum itself encrypts nothing there |
+| In which builds | `./configure --enable-encryption`: the release packages since 3.0.0-pre5 (off until switched on) | **every build**, the comms and release packages included (`--no-encryption`): Signum itself encrypts nothing there |
 | Keys | Signum's key store (`--key-dir`) | the modem's key directory: Signum never sees a private key or a pre-shared key |
 | Turning it on | `--encryption on` with `--encryption-ack NOT-AMATEUR` | `--vara-modem ...,crypto=aes\|pqc` or an address-book `crypto=` with **`--modem-encryption-ack NOT-AMATEUR`** (or `"ack":"NOT-AMATEUR"` in the API's `transport_modem_crypto`) |
 | Never in clear | Signum ends a link it cannot encrypt | the modem ends a link it cannot encrypt; with `require_crypto` Signum also ends a link the modem has not encrypted, before any sync data |
@@ -71,6 +78,78 @@ The status is shown wherever Signum shows link security. The front panel's Crypt
 encryption while the sync runs over a wrol-xara link. In a build without encryption the lamp group appears only while
 a wrol-xara modem is connected, and the lamps stay dark on any link the modem does not encrypt. The setup, status and
 API are in [Transports](transports.md#wrol-xara-the-modems-own-encryption).
+
+## Over every modem: native or payload
+
+Signum's own encryption (the rest of this chapter) protects **Signum's own radio link**. A link over an **external
+modem** (VARA, XARA, ARDOP, a KISS or AGW packet modem, an SCS modem as a transport: [Transports](transports.md))
+carries Signum's byte stream, and since 3.0.0-pre5 the same switch protects it too: `--encryption on` encrypts every
+link a sync, chat or the keyboard link makes over those modems, `--encryption verify` checks the other Signum's key on
+them. In signum-all and signum-modem and, since pre5, **signum-comms** (whose only links are those modems and the
+internet).
+
+Which kind is used, per link:
+
+| The modem | `--encryption on` | `--encryption verify` | `--encryption otp` |
+|---|---|---|---|
+| **wrol-xara** (`--vara-modem ...,ext`) | **native**: the modem's own encryption, switched on and required for every link (AES, or PQC with `--encryption-pq on`); Signum's layer is NOT stacked on it | Signum payload (identity check) | refused |
+| any other external modem (VARA, XARA, ARDOP, KISS, AGW, SCS) | **Signum payload encryption** | Signum payload (identity check) | refused: a pad is Signum's own link's |
+| the internet (TCP) | its own encryption (Noise) as always | the same | the same |
+| Signum's own modem | Signum's link encryption (this chapter) | the same | OTP |
+
+Status says which kind, everywhere link security is shown: the transport's status (`"protection"`:
+`payload`, `payload-verify`, `native`, `link`, `link-verify`, `link-otp`, `internet`, `rf-ip`, `none`, and
+`"protection_text"` in words), the chat and sync panels, the front panel's Crypto lamps (they follow the payload layer
+on an external modem) and the log (`kiss ...: ENCRYPTED (Signum payload, X25519, AES-256-GCM) ...`).
+
+**Signum payload encryption** is Signum's: the same keys (`--key-dir`), trust policies (`--encryption-trust`,
+`--verify-trust`), pre-shared keys, post-quantum hybrid (`--encryption-pq on`, both stations), compression and the
+changed-key handling (**Replace stored key…**) as the link encryption, run over the modem's byte stream: the Noise
+handshake (XX on first contact, IK with a stored key, NNpsk0 with only pre-shared keys), then records of at most
+1024 bytes, AES-256-GCM, rekeyed every 65536. It works between **two Signums** that both have it on, over any modem;
+it is not the modem's encryption and not compatible with any other program's.
+
+What each hides:
+
+| | Hidden | Not hidden |
+|---|---|---|
+| Signum payload (`on`) | every byte the sync, chat or keyboard link sends: messages, files, the sync's own records, the call signs inside them | the modem's own connect and its headers, the two **call signs** (the modem's addressing), when and how much is sent, a 14-byte marker and a short preamble (the two stations' settings and call sign) before the handshake |
+| native, wrol-xara (`on`) | what the modem encrypts: see the modem's documentation | the modem's addressing, timing and sizes |
+| payload identity check (`verify`) | nothing: data travels **in clear**, the other station's key is checked once at the start; with `--sign on` every record also carries a tag, so a change or a takeover mid-link is caught | everything |
+
+**Never in clear.** A link that cannot be protected is ended, the data is not sent, and **both** stations say why
+(the refusing one sends its reason in a short clear frame before it hangs up):
+
+| What happens | What you see |
+|---|---|
+| The other station's switch is off | at the station that requires it: `... FAILED: the other station sent its data IN CLEAR, not with Signum's payload encryption: its encryption is off ...`; at the other: `the other station requires Signum's payload encryption on this modem, and this station has it off ...` |
+| One station `on`, the other `verify` | `the two stations disagree: this one requires encryption, the other identity check ...` |
+| Post-quantum required at one end only | `this station requires post-quantum encryption and the other does not ...` |
+| No key pair and no pre-shared key in common | `no common way to prove who the stations are ...` |
+| The stored key does not match | `the other station's key is NOT the one stored for N0BBB (stored ..., presented ...)`; Replace stored key… is offered |
+| Trust `stored`/`verified` and the key is not known/verified | `no key stored for N0AAA here, and trust is "stored" ...` |
+| A record altered, repeated or reordered | `a record failed authentication ...: the link is ended` |
+| The handshake does not finish within `--encryption-wait` | `no encryption handshake with N0BBB within 60 s ...` |
+| `--encryption otp` over an external modem | the call is not made: `one-time-pad encryption (--encryption otp) runs on Signum's own HF link only ...`; an incoming link is answered with that reason |
+| A build without encryption | it never sends protected data; a station that requires it is answered with the reason |
+
+With the switch **off** nothing changes: the stream is byte-for-byte what it was before pre5 (the switch only
+listens for the payload marker, to tell a protected station why its link cannot be made).
+
+What was tested (2026-12-27, the build VM, two loopback stations each, no radio): chat (a line each way), a sync
+(a file A to B) and the keyboard link (a line each way), each link saying which kind protected it:
+
+| Modem | Setting | Result |
+|---|---|---|
+| Dire Wolf 1200 (KISS), `signum-loopback 1200-direwolf` | `on` at both (X25519); `verify` at both; off at both; `on` against off | payload: all passed (handshake 6-23 s); payload-verify: chat passed; off: chat passed, `none`; refused, the reason at both ends |
+| XARA HF, `signum-loopback xara-licensed` | `on` + `--encryption-pq on` at both | payload, post-quantum: all passed (handshake 38-71 s) |
+| ardopcf, `signum-loopback ardop` | `on` at both | payload: all passed (handshake 23 s) |
+| wrol-xara, `signum-loopback wrol-xara` (no `--crypto`) | `on` at both | **native** (the modem's AES, switched on by the switch), Signum's layer not stacked: chat and sync passed |
+| Dire Wolf 1200, signum-comms at both ends | `on` at both | payload: all passed |
+
+The readiness check (`--crypto-check`, the Configure tab's Readiness card) says which kind each modem will get. The wire format is in
+`src/crypto/payload_channel.hpp` and the [compatibility table](compatibility.md) (format `payload`, version 1; another
+version is refused with the reason).
 
 ## Post-quantum encryption (PQC)
 
@@ -338,7 +417,8 @@ signum ... --encryption on --encryption-ack NOT-AMATEUR
 Without `--encryption-ack NOT-AMATEUR` Signum prints the warning and does not start, unless the
 acknowledgement is already stored. At the console (terminal, telnet, the GUI's Terminal tab):
 `CRYPTO ON` shows the warning (or, with the acknowledgement stored, turns it on);
-`CRYPTO ON NOT-AMATEUR` turns it on; `CRYPTO OFF` turns it off. Not while a link is up.
+`CRYPTO ON NOT-AMATEUR` turns it on; `CRYPTO OFF` turns it off (signing too: off is off for everything); `CRYPTO
+SIGNING` leaves only signing on. Not while a link is up.
 
 #### The acknowledgement is stored
 
@@ -512,7 +592,9 @@ encryption on a station whose key matters.
 | Console | What |
 |---|---|
 | `CRYPTO` / `CRYPTO STATUS` | on/off, this link's state, the station's fingerprint, counts |
-| `CRYPTO ON NOT-AMATEUR` / `CRYPTO OFF` | turn it on (with the acknowledgement, the first time: it is then stored) / off; not during a link. `CRYPTO ON` alone works once it is stored |
+| `CRYPTO ON NOT-AMATEUR` / `CRYPTO OFF` | turn it on (with the acknowledgement, the first time: it is then stored) / off (everything, signing included: [the switch](signing.md#the-switch)); not during a link. `CRYPTO ON` alone works once it is stored |
+| `CRYPTO SIGNING` | signing alone: records, bundles, bulletins and soundings signed and checked, links neither checked nor encrypted; no acknowledgement. In every build that can sign (signum-comms: the switch's only other value) |
+| `CRYPTO CHECK` | the readiness check: green / amber / red per item and per known station, with what to do ([Before the bad day](encryption-keys.md#before-the-bad-day)); also `signum --crypto-check` |
 | `CRYPTO VERIFY` | the identity check without encryption (verify); no acknowledgement; not during a link. `CRYPTO OFF` turns it off, `CRYPTO ON` switches to encryption |
 | `CRYPTO SIGN ON\|OFF` | verify: an authentication tag on every record (default off; from the next link) |
 | `CRYPTO ACK` / `CRYPTO ACK OFF` | whether the acknowledgement is stored / withdraw it and turn encryption off (verify is not affected) |
@@ -529,19 +611,25 @@ encryption on a station whose key matters.
 | `CRYPTO PEER ADD CALL KEY [VERIFIED]`, `PEER VERIFY\|UNVERIFY\|DELETE\|SHOW CALL` | manage them |
 | `CRYPTO PEER REPLACE CALL NEWFP [VERIFIED]` | after a link failed on a changed key: store the key CALL presented (NEWFP: its fingerprint, at least the first 4 digits) |
 | `CRYPTO RECEIVED`, `ACCEPT CALL [VERIFIED]`, `REJECT CALL` | keys received over the air |
-| `CRYPTO IMPORT FILE PATH` | every key block in a file |
+| `CRYPTO IMPORT FILE PATH [VERIFIED [FP]] [FORCE]` | every key block in a file; VERIFIED: pre-approve (you compared the fingerprint with its owner by another channel; FP, as shown, in groups, is then checked against the one public key in the file); a different key already stored is never replaced this way |
+| `CRYPTO ROSTER [LIST]`, `ROSTER IMPORT FILE PATH [VERIFIED FP]`, `ROSTER EXPORT [NAME] [SIGN] [ALL]`, `ROSTER SHOW\|DELETE NAME` | rosters: many stations' keys in one file ([Rosters](encryption-keys.md#rosters)) |
+| `CRYPTO SIGNER [SHOW]\|KEYGEN\|LIST`, `SIGNER TRUST FILE PATH FP`, `SIGNER DELETE NAME` | this station's roster-signing key; the signers whose rosters are pre-approved |
+| `CRYPTO BACKUP [DONE]` | when the keys were last backed up (`CRYPTO MYKEY PRIVATE` records one); DONE: record one now |
 | `CRYPTO PSK`, `PSK GEN\|SHOW\|DELETE NAME`, `PSK SET NAME KEY`, `PSK PHRASE NAME words...` | pre-shared keys |
 
 Command-line options (also settings-file keys without the `--`; [Options](options.md#encryption)):
-`--encryption off|verify|on`, `--encryption-ack NOT-AMATEUR|none`, `--encryption-trust stored|tofu|verified`,
+`--encryption off|signing|verify|on|otp`, `--encryption-ack NOT-AMATEUR|none`, `--encryption-trust stored|tofu|verified`,
 `--verify-trust stored|tofu|verified`, `--sign on|off`, `--encryption-wait S`, `--encryption-compression on|off`, `--encryption-pq on|off` (not in a `--no-pqc` build), `--key-dir DIR`, and the one-shot
-`--keygen`, `--show-key`.
+`--keygen`, `--show-key`, `--crypto-check`.
 
 ## In the GUI
 
 Everything above can be done in the browser GUI too (through the WebSocket API's `crypto`
 request: [src/web/README.md](../../src/web/README.md#encryption)). A build made without
-`./configure --enable-encryption` (the default) shows none of it, in the GUI or the TUI.
+`./configure --enable-encryption` (the configure default; not the release packages) shows none of it, in the GUI or the TUI.
+With the switch off the card says **"Available, but OFF"** and the line under it; the front panel's Crypto lamps stay
+dark (they light only on a protected link). signum-comms shows the switch (Off / Signing), the keys, rosters and the
+readiness check, and none of the link-protection controls (no modem of its own).
 
 **Chat and sync override the Encryption card** for their own links (above): what is set here applies to every
 other link, and comes back when theirs ends.
@@ -550,14 +638,15 @@ other link, and comes back when theirs ends.
 the statement that this encryption is not compatible with SCS modems; then the rule that it never
 falls back to clear text. The controls:
 
-- **Protection (now): Off / Verify / On…** turns it off, to the identity check without encryption
+- **Protection (now): Off / Signing / Verify / On… / OTP…** (the switch). Signing: records signed and checked,
+  links neither checked nor encrypted, no dialog. The other buttons turn it off, to the identity check without encryption
   ([Verify](#verify-identity-check-without-encryption), as `CRYPTO VERIFY`, at once, no dialog) or
   to encryption for this run (as `CRYPTO ON` / `CRYPTO OFF`).
   The first **On…** opens a dialog with the warning and the compatibility statement again, and a
   field where you type `NOT-AMATEUR`; its button stays disabled until you have. Cancel leaves it
   off. The acknowledgement is then stored in the settings file and On acts at once from then on.
   Refused while a link is up (the reason is shown under the card).
-- **Protection at next start: Off / Verify / On…** writes `encryption = verify` or `encryption = on`
+- **Protection at next start: Off / Signing / Verify / On… / OTP…** writes `encryption = signing`, `verify` or `on`
   to the settings file (On the first time with `encryption-ack = NOT-AMATEUR`, after the same dialog);
   Off removes the line. "now:" shows this run's state.
 - **Sign every record: On / Off** (`--sign`, default off): verify only; from the next link.
@@ -661,11 +750,12 @@ work on its command line.
 
 ## Building with it
 
-Signum builds in three tiers ([Signing](signing.md)): unsigned (the default and the release packages), signing
-(`--enable-signing`: records, bundles and soundings signed on the air, nothing encrypted) and encryption (this
-page, which implies signing). Internet links between Signums are encrypted in all three.
+Signum builds in three tiers ([Signing](signing.md)): unsigned (the configure default), signing
+(`--enable-signing`: records, bundles and soundings can be signed on the air, nothing encrypted) and encryption (this
+page, which implies signing; the release packages since 3.0.0-pre5). In every tier the switch is off until turned on.
+Internet links between Signums are encrypted in all three.
 
-Encryption is opt-in at build time. The default build (`./configure && make`) has no
+Encryption is opt-in at build time (the release packages opt in). The configure default build (`./configure && make`) has no
 link encryption code at all: OpenSSL is linked only for the internet links' encryption
 and the node key, and there are no
 encryption options, `CRYPTO` subcommands, settings keys or WebSocket request fields; the GUI hides every
@@ -689,6 +779,8 @@ needs only OpenSSL 3.0:
 
 `./configure --enable-encryption` stops with a message naming these packages when they
 are missing, and when OpenSSL is older than 3.5 (then: a newer OpenSSL, see "Turning it on" under post-quantum,
-or `--no-pqc`). `./configure` alone builds without encryption. With `--no-pqc`, OpenSSL 3.0 or later (Debian 12, Ubuntu 22.04, Raspberry Pi OS
+or `--no-pqc`). `./configure` alone builds without encryption. `--with-openssl=DIR` links an OpenSSL of your own
+(`DIR/lib/libcrypto.a`, built with `no-shared`) in statically, as the release packages do: post-quantum then works on
+a distribution whose OpenSSL is 3.0 ([configure options](install.md#configure-options)). With `--no-pqc`, OpenSSL 3.0 or later (Debian 12, Ubuntu 22.04, Raspberry Pi OS
 bookworm or newer) is enough: its Apache-2.0 licence may be combined with Signum's GPL-3.0, OpenSSL
 1.1.1's may not. Nothing is built from source.

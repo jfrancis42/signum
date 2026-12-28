@@ -20,6 +20,37 @@ static std::string active_of(const std::vector<ModemPanel> &v)
 	return calling;
 }
 
+// The Crypto lamps of Signum's payload encryption on a modem that has none of its own (crypto_link.hpp): shown while the
+// switch asks for protection, or while such a link runs; lit from the wrapper around the modem's link.
+void Station::payload_lamps(ModemPanel &p, const Adapter &a, const Link *l) const
+{
+	sc::PayloadPolicy pol;
+	const bool asks = external_modem(a) && hub.policy(pol) && pol.protects() && (pol.need != sc::PayloadPolicy::ENCRYPT || a.native_crypto().empty());
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	const auto w = hub.wrap_of(l);
+	const PayloadLink *pl = dynamic_cast<const PayloadLink *>(w.get());
+#else
+	(void)l;
+	const void *pl = nullptr;
+#endif
+	if (!asks && !pl) return;
+	if (!p.has_lamp("key"))
+		panel_crypto_group(p, "Signum's payload encryption inside this modem's link (docs/md/encryption.md \"Over every modem\"): the modem's own connect, call signs, timing and sizes are not hidden.");
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	if (!pl) return;
+	const std::string s = pl->state_word();
+	const crypto::PayloadChannel &c = pl->channel();
+	p.set("key", s == "secure" ? "green" : s == "failed" ? "red" : s == "handshake" ? "yellow" : "");
+	p.now["key"] = "Signum payload " + std::string(c.encrypt() ? "encryption" : "identity check") + ": " + (s.empty() ? std::string("waiting for the link") : s) +
+	               (c.pattern().empty() ? "" : ", " + c.pattern()) + (c.failed() ? " (" + c.why() + ")" : "");
+	if (s == "secure") {
+		if (c.encrypt()) p.set("secure", "green");
+		p.set("verified", c.peer_verified() ? "green" : "yellow");
+		p.now["verified"] = "SAS " + c.sas() + (c.peer_fp().empty() ? std::string() : ", their key " + c.peer_fp()) + (c.key_note().empty() ? std::string() : " (" + c.key_note() + ")");
+	}
+#endif
+}
+
 // 4 times a second while a link is up or being called, else once a second; sent only on change, the layout only when
 // a modem's layout changed (then the state too, so the GUI never draws a state against an old layout).
 void Station::panel_pump(double now)
@@ -31,7 +62,8 @@ void Station::panel_pump(double now)
 	panel_t_ = now;
 	const std::vector<ModemPanel> v = panels(now);
 	const std::string active = active_of(v);
-	const std::string lay = panels_json(v, true, false, active), st = panels_json(v, false, true, active);
+	const std::string forced = forced_json();
+	const std::string lay = panels_json(v, true, false, active, forced), st = panels_json(v, false, true, active, forced);
 	if (lay != panel_layout_) {
 		panel_layout_ = lay;
 		panel_changed("{\"type\":\"modem_panel\",\"event\":\"layout\",\"data\":" + lay + "}");
@@ -55,6 +87,7 @@ std::vector<ModemPanel> Station::panels(double now)
 		p.id = a.name();
 		a.panel(p, now);
 		const std::shared_ptr<Link> l = a.panel_link();
+		payload_lamps(p, a, l.get());
 		std::vector<PanelReadout> own;
 		own.swap(p.readouts);
 		p.add_readout("time", "Link time", 5, "time", "How long the link has been up (Signum's own count).");
@@ -99,9 +132,16 @@ std::vector<ModemPanel> Station::panels(double now)
 	return out;
 }
 
-std::string Station::panels_json(const std::vector<ModemPanel> &v, bool layout, bool state, const std::string &active)
+// The panel --use-modem names (an adapter's name, "own", "" = auto), the setting, and why it cannot be used ("" = it can)
+std::string Station::forced_json() const
 {
-	std::string j = "{\"active\":" + jsonm::quote(active) + ",\"modems\":[";
+	return "\"forced\":" + jsonm::quote(hub.forced_panel()) + ",\"use_modem\":" + jsonm::quote(hub.use_modem) + ",\"use_modem_why\":" + jsonm::quote(hub.forced_why());
+}
+
+std::string Station::panels_json(const std::vector<ModemPanel> &v, bool layout, bool state, const std::string &active, const std::string &forced)
+{
+	// forced: forced_json(), the modem --use-modem names (the GUI shows it while no link is up)
+	std::string j = "{\"active\":" + jsonm::quote(active) + "," + forced + ",\"modems\":[";
 	for (size_t i = 0; i < v.size(); i++) {
 		j += (i ? "," : "") + std::string("{\"id\":") + jsonm::quote(v[i].id) + ",\"key\":" + jsonm::quote(v[i].key());
 		if (layout) j += ",\"layout\":" + v[i].layout_json();
@@ -114,7 +154,7 @@ std::string Station::panels_json(const std::vector<ModemPanel> &v, bool layout, 
 std::string Station::modem_panel_reply()
 {
 	const std::vector<ModemPanel> v = panels(mono_now());
-	return "\"data\":" + panels_json(v, true, true, active_of(v));
+	return "\"data\":" + panels_json(v, true, true, active_of(v), forced_json());
 }
 
 }  // namespace signum::transport

@@ -159,7 +159,9 @@ public:
 	bool enabled = false;                // --beacon on|off (default off)
 	int interval_min = kDefaultInterval; // --beacon-interval MIN (15-60)
 	double map_hours = 3;                // --beacon-map-hours H: the map drops a beacon station not heard this long
-	std::string station;                 // --beacon-station fixed|portable|mobile ("" = not said): the fl field
+	// the fl field: the letters of this station's map entry (nodes.md "Fixed, portable, mobile", "Emergency power"): f p m,
+	// e = emergency power; set with --station-kind / --emergency-power or the Nodes tab. Unset or "": no fl field
+	std::function<std::string()> flags;
 	std::string sw;                      // the software field (set by the station: "signum 3.0.0")
 	HeardList heard;                     // heard.expire_days: --beacon-expire DAYS (default 30)
 

@@ -220,8 +220,9 @@ One account can run two Signums at once (two radios, or a test pair like `signum
 
 - its own **settings file** (`--config`), **ports** (`--ws`, `--telnet`, `--vara`, `--ardop`, `--pty`) and **sound card**;
 - its own **encryption keys** (`--key-dir`), if the build has encryption;
-- its own **state folder** (`--state-dir DIR`): chat, sync, schedules, the channel chart, positions, the station
-  log and the node key are kept there. Without it both use `~/.local/state/signum`.
+- its own **state folder** (`--state-dir DIR`): chat, schedules, the channel chart, positions, the station
+  log and the node key are kept there, and the sync folders too (`DIR/sync`). Without it both use `~/.local/state/signum`
+  and, as sync folders, `~/signum`: give each its own `--state-dir` (or `--sync-dir`).
 
 Signum takes its state folder for itself while it runs. A second Signum that finds it taken starts anyway, but
 logs `[state] WARNING: another Signum (pid N) is using the state folder ...`, keeps its scheduler off (it would
@@ -244,8 +245,8 @@ signum --config ~/.config/signum/radio2.conf --key-dir ~/.config/signum/radio2-k
 | `~/.config/signum/autocal-DEV.conf` | what self-calibration measured, one per sound card (`--autocal-state`) |
 | `~/.local/state/signum/tnc.log` | the log while `signum-start` runs the TUI |
 | `~/.local/state/signum/loopback-A.log`, `-B.log` | `signum-loopback`'s logs |
-| `~/.local/state/signum/` | the state folder (`--state-dir`): `chat/`, `sync/`, `schedule/`, `lqa/`, `positions.json`, `stationlog.jsonl`, `keys/node.key`, and `.lock`, held by the Signum using it |
-| `~/.local/state/signum/loopback/A/`, `.../B/` | each `signum-loopback` station's own settings file (`signum.conf`), encryption keys (`keys/`), chat, sync and state folder (`state/`) |
+| `~/.local/state/signum/` | the state folder (`--state-dir`): `chat/`, `schedule/`, `lqa/`, `positions.json`, `stationlog.jsonl`, `keys/node.key`, and `.lock`, held by the Signum using it |
+| `~/.local/state/signum/loopback/A/`, `.../B/` | each `signum-loopback` station's own settings file (`signum.conf`), encryption keys (`keys/`), chat and state folder (`state/`); its sync folder is `~/signum-loopback/default/A/` (`.../B/`) |
 
 `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` replace `~/.config` and
 `~/.local/state` when set. Station settings changed with commands are not

@@ -48,11 +48,11 @@ still goes out as `DM79`. `--set-station-precision` sets the station's precision
 From gpsd, every 10 minutes, into the folder this station shares with HQ:
 
 ```
-position-reports.py --dir ~/.local/state/signum/sync/HQ/shared/positions --call N0FLD --precision grid6
+position-reports.py --dir ~/signum/HQ/shared/positions --call N0FLD --precision grid6
 ```
 
 ```
-2026-12-22 20:45:19Z a grid6 position every 10 min into /home/op/.local/state/signum/sync/HQ/shared/positions, from gpsd 127.0.0.1:2947
+2026-12-22 20:45:19Z a grid6 position every 10 min into /home/op/signum/HQ/shared/positions, from gpsd 127.0.0.1:2947
 2026-12-22 20:45:19Z pos-n0fld.json: DM65qc
 ```
 
@@ -107,7 +107,7 @@ A systemd user unit keeps it running:
 Description=position reports from gpsd
 After=gpsd.service
 [Service]
-ExecStart=/usr/share/signum/examples/position-reports/position-reports.py --dir %h/.local/state/signum/sync/HQ/shared/positions --call N0FLD
+ExecStart=/usr/share/signum/examples/position-reports/position-reports.py --dir %h/signum/HQ/shared/positions --call N0FLD
 Restart=on-failure
 [Install]
 WantedBy=default.target
@@ -139,7 +139,7 @@ machine](running.md#two-signums-on-one-machine)). Point the script at station B 
 
 ```
 position-reports.py --api ws://127.0.0.1:8772/ --fake 39.53,-104.77,2 --interval 1 \
-  --dir ~/.local/state/signum/loopback/B/sync/TESTA/shared/positions --call TESTB
+  --dir ~/signum-loopback/default/B/TESTA/shared/positions --call TESTB
 ```
 
 B's Soundings tab shows its own position moving east; after a sync the file is in A's `TESTB/shared/positions`,

@@ -152,12 +152,46 @@ inline bool transmits(Action a) { return a == Action::SOUND || a == Action::SYNC
 // an entry with a frequency of its own that goes back after (a sync or a probe there is an excursion)
 inline bool excursion(Action a) { return a == Action::SYNC || a == Action::PROBE; }
 
-// Transports (docs/md/schedule.md "Transports"): the names a schedule may carry. Only signum-hf runs in this build.
-inline bool transport_known(const std::string &t)
+// Transports (docs/md/schedule.md "Transports"): the names a schedule may carry. signum-hf is Signum's own modem. The
+// others are external modems and TCP, which this build runs for the connectivity probe (`sound` and `probe` entries,
+// docs/md/sounding.md "Probes over external modems and IP") and for `qsy`; they stand for these address-book kinds
+// (transport.hpp): the probe calls the station over the first of them it has a way for.
+inline const std::vector<std::string> &transport_kinds(const std::string &t)
 {
-	return t == "signum-hf" || t == "vara-fm" || t == "ax25-1200" || t == "ax25-9600" || t == "robust-packet" || t == "tcp";
+	static const std::vector<std::string> none, vfm = {"vara-fm"}, vhf = {"vara-hf"}, ardop = {"ardop"}, pac = {"pactor"}, ax = {"ax25", "kiss"}, kiss = {"kiss"},
+	                                      ip = {"lan", "internet", "rf-ip"}, lan = {"lan"}, inet = {"internet"}, rfip = {"rf-ip"};
+	if (t == "vara-fm") return vfm;
+	if (t == "vara-hf") return vhf;
+	if (t == "ardop") return ardop;
+	if (t == "robust-packet" || t == "pactor") return pac;
+	if (t == "ax25-1200" || t == "ax25-9600" || t == "ax25") return ax;
+	if (t == "kiss") return kiss;
+	if (t == "tcp") return ip;
+	if (t == "lan") return lan;
+	if (t == "internet") return inet;
+	if (t == "rf-ip") return rfip;
+	return none;
 }
+inline bool transport_external(const std::string &t) { return !transport_kinds(t).empty(); }
+inline bool transport_known(const std::string &t) { return t == "signum-hf" || transport_external(t); }
 inline bool transport_here(const std::string &t) { return t == "signum-hf"; }
+// may an entry of this action run over this transport in this build? (external: the probe, and moving the radio)
+inline bool transport_runs(const std::string &t, Action a)
+{
+	return transport_here(t) || (transport_external(t) && (a == Action::SOUND || a == Action::PROBE || a == Action::QSY));
+}
+// the stations a `peer` field of a probe or sounding over an external transport names: CALL, @LABEL or * (every station
+// the transport has a way for); empty = all of them
+inline std::vector<std::string> peer_tokens(const std::string &peer)
+{
+	std::vector<std::string> v;
+	std::string cur;
+	for (char c : peer + ",") {
+		if (c == ',' || c == ' ' || c == ';') { if (!cur.empty()) v.push_back(cur); cur.clear(); }
+		else cur += char(std::toupper(static_cast<unsigned char>(c)));
+	}
+	return v;
+}
 
 struct Entry {
 	std::string id;                     // 1-16 of A-Z a-z 0-9 _ -
@@ -184,6 +218,7 @@ struct Entry {
 	int grace_min = 5;                  // how long a due entry may wait for a link to end
 	std::string note;
 
+	bool external() const { return transport_external(transport); }   // an external modem or TCP: the probe, not Signum's own modem
 	bool lsb() const { std::string m = mode; for (auto &c : m) c = char(std::toupper(static_cast<unsigned char>(c))); return m.find("LSB") != std::string::npos; }
 
 	// The occurrences on UTC day `day` (absolute Unix times), in order. A window past midnight (until <= at) runs
@@ -347,7 +382,7 @@ inline bool entry_from(const jsonm::Value &v, Entry &e, std::string &why)
 	if (!chan_ok(e.chan)) { why = pre + "chan \"" + e.chan + "\": up to 4 of A-Z 0-9 . -"; return false; }
 	e.transport = v.str("transport", "signum-hf");
 	if (e.transport.empty()) e.transport = "signum-hf";
-	if (!transport_known(e.transport)) { why = pre + "transport \"" + e.transport + "\": signum-hf, vara-fm, ax25-1200, ax25-9600, robust-packet or tcp"; return false; }
+	if (!transport_known(e.transport)) { why = pre + "transport \"" + e.transport + "\": signum-hf, vara-fm, vara-hf, ardop, ax25-1200, ax25-9600, robust-packet (pactor), kiss, tcp (internet, rf-ip)"; return false; }
 	e.also_current = b("also_current", false);
 	e.ale = b("ale", false);
 	const std::string ctl = v.str("control", "attended");
@@ -360,8 +395,13 @@ inline bool entry_from(const jsonm::Value &v, Entry &e, std::string &why)
 	if (!ascii_ok(e.note, 200)) { why = pre + "note: up to 200 printable ASCII characters"; return false; }
 	if ((e.action == Action::QSY || e.action == Action::LISTEN) && e.khz <= 0) { why = pre + std::string(action_name(e.action)) + " needs a frequency (khz)"; return false; }
 	if (e.action == Action::SYNC && !call_ok(e.peer)) { why = pre + "sync needs the call sign of the station to call (peer)"; return false; }
-	if (e.action == Action::PROBE && !call_ok(e.peer)) { why = pre + "probe needs the call sign of the station to probe (peer)"; return false; }
-	if (e.action != Action::SYNC && e.action != Action::PROBE && !e.peer.empty()) { why = pre + "peer is for sync and probe only"; return false; }
+	if (e.external() && (e.action == Action::SOUND || e.action == Action::PROBE)) {
+		// over an external modem or TCP: the stations to probe, a list (CALL, @LABEL, *); none = every station the transport has a way for
+		for (const std::string &t : peer_tokens(e.peer))
+			if (!(t == "*" || (t.size() > 1 && t[0] == '@' && name_ok(t.substr(1), 24)) || call_ok(t))) { why = pre + "peer \"" + t + "\": a call sign, @LABEL or * (a list is separated by commas)"; return false; }
+		if (e.peer.size() > 200) { why = pre + "peer: up to 200 characters"; return false; }
+	} else if (e.action == Action::PROBE && !call_ok(e.peer)) { why = pre + "probe needs the call sign of the station to probe (peer)"; return false; }
+	else if (e.action != Action::SYNC && e.action != Action::PROBE && !e.peer.empty()) { why = pre + "peer is for sync and probe only (and sound over an external transport)"; return false; }
 	if (e.also_current && e.action != Action::SYNC) { why = pre + "also_current is for sync only"; return false; }
 	if (e.ale && e.action != Action::SYNC) { why = pre + "ale is for sync only"; return false; }
 	if (e.ale && e.khz > 0) { why = pre + "ale chooses the frequency: leave khz 0"; return false; }
@@ -412,6 +452,95 @@ inline int64_t next_due(const Schedule &s, int64_t t, int &which)
 		if (x >= 0 && (best < 0 || x < best)) { best = x; which = int(i); }
 	}
 	return best;
+}
+
+// Where the schedule keeps the station, by UTC time of day (docs/md/nodes.md "The watch plan", schedule.md "It feeds
+// the map"): from each qsy, listen or sound entry with a frequency of its own until the next one (a sync or probe
+// with a frequency is an excursion and goes back: not counted), over the 7 UTC days from the start of `now`'s day.
+// One span per entry and time of day, the days it holds on as a weekday mask (or the date, for a one-off entry); a
+// span that runs to 24:00 and goes on at 00:00 the next day is one span past midnight (to < from). Bounded: an entry
+// gives at most 7 spans.
+struct Span {
+	size_t entry = 0;                    // index in s.entries
+	int from = 0, to = 86400;            // seconds of the UTC day; to < from: past midnight
+	Days days;
+};
+inline std::vector<Span> sit_spans(const Schedule &s, int64_t now)
+{
+	struct Ev { int64_t t; size_t i; };
+	std::vector<Ev> ev;
+	const int64_t d0 = floor_div(now, kDay), w0 = d0 * kDay, w1 = w0 + 7 * kDay;
+	auto sets = [](const Entry &e) { return e.on && e.khz > 0 && (e.action == Action::QSY || e.action == Action::LISTEN || e.action == Action::SOUND); };
+	std::vector<int64_t> v;
+	for (size_t i = 0; i < s.entries.size(); i++) {
+		if (!sets(s.entries[i])) continue;
+		for (int64_t d = d0 - 8; d < d0 + 7; d++) { v.clear(); s.entries[i].occurrences(d, v); for (int64_t t : v) if (t < w1) ev.push_back({t, i}); }
+	}
+	std::stable_sort(ev.begin(), ev.end(), [](const Ev &a, const Ev &b) { return a.t != b.t ? a.t < b.t : a.i < b.i; });
+	// pieces within one day: (day, from, to, entry); entries due at the same time run in order, the last one stays
+	struct Piece { int64_t day; int from, to; size_t i; };
+	std::vector<Piece> pc;
+	long cur = -1;
+	int64_t since = w0;
+	size_t k = 0;
+	for (; k < ev.size() && ev[k].t <= w0; k++) cur = long(ev[k].i);
+	auto cut = [&](int64_t a, int64_t b, long i) {   // [a, b) held by entry i, split at midnights
+		if (i < 0) return;
+		while (a < b) {
+			const int64_t day = floor_div(a, kDay), end = std::min(b, (day + 1) * kDay);
+			if (!pc.empty() && pc.back().i == size_t(i) && pc.back().day == day && day * kDay + pc.back().to == a) pc.back().to = int(end - day * kDay);
+			else pc.push_back({day, int(a - day * kDay), int(end - day * kDay), size_t(i)});
+			a = end;
+		}
+	};
+	for (; k < ev.size(); k++) {
+		if (long(ev[k].i) == cur) continue;
+		cut(since, ev[k].t, cur);
+		since = ev[k].t;
+		cur = long(ev[k].i);
+	}
+	cut(since, w1, cur);
+	// the same entry and times on several days: one span with those days
+	std::vector<Span> out;
+	std::vector<bool> used(pc.size(), false);
+	for (size_t a = 0; a < pc.size(); a++) {
+		if (used[a]) continue;
+		const Entry &e = s.entries[pc[a].i];
+		Span sp;
+		sp.entry = pc[a].i;
+		sp.from = pc[a].from;
+		sp.to = pc[a].to;
+		if (e.days.kind == Days::DATE) { sp.days.kind = Days::DATE; sp.days.date = pc[a].day; used[a] = true; out.push_back(sp); continue; }
+		unsigned mask = 0;
+		for (size_t b = a; b < pc.size(); b++)
+			if (!used[b] && pc[b].i == pc[a].i && pc[b].from == pc[a].from && pc[b].to == pc[a].to) { mask |= 1u << weekday(pc[b].day); used[b] = true; }
+		sp.days.kind = mask == 0x7F ? Days::DAILY : Days::WEEKDAYS;
+		sp.days.mask = mask;
+		out.push_back(sp);
+	}
+	// a span to 24:00 that goes on at 00:00 the day after (the same entry): one span past midnight
+	auto next_days = [](const Days &d) { Days n = d; if (d.kind == Days::DATE) n.date++; else if (d.kind == Days::WEEKDAYS) n.mask = ((d.mask << 1) | (d.mask >> 6)) & 0x7F; return n; };
+	for (size_t a = 0; a < out.size(); a++) {
+		if (out[a].to != 86400 || out[a].from == 0) continue;
+		const Days want = next_days(out[a].days);
+		for (size_t b = 0; b < out.size(); b++) {
+			if (b == a || out[b].entry != out[a].entry || out[b].from != 0 || out[b].to == 86400 || out[b].to >= out[a].from) continue;
+			if (out[b].days.kind != want.kind || (want.kind == Days::DATE ? out[b].days.date != want.date : out[b].days.mask != want.mask)) continue;
+			out[a].to = out[b].to;
+			out.erase(out.begin() + long(b));
+			if (b < a) a--;
+			break;
+		}
+	}
+	// in a fixed order (by entry, then time of day), not the order of the week as it falls from today: the node
+	// record's body then stays the same from day to day, and its daily renewal is the envelope alone
+	std::sort(out.begin(), out.end(), [](const Span &x, const Span &y) {
+		if (x.entry != y.entry) return x.entry < y.entry;
+		if (x.from != y.from) return x.from < y.from;
+		if (x.days.kind != y.days.kind) return x.days.kind < y.days.kind;
+		return x.days.kind == Days::DATE ? x.days.date < y.days.date : x.days.mask < y.days.mask;
+	});
+	return out;
 }
 
 }  // namespace sched

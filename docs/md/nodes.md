@@ -34,9 +34,13 @@ record. [Signing](signing.md#what-a-signing-build-does-with-unsigned-objects) ha
 | position | what the soundings carry ([position.md](position.md): `none`, a locator, or lat/lon to the precision set) |
 | labels | each label is anycast or group, and may carry a grant (see below) |
 | links | each station this one has had a contact with, per transport (Signum on HF, AX.25, rf-ip, the internet, ...): channel, the measured speed, the UTC hours contacts happened or it was heard in (the contact history and the channel chart), the day of the last contact (`ls`) and the link's reliability in percent (`q`). Only proved links: a peer folder or an address book entry alone is not listed. What the [router](routing.md) builds its map from |
-| reach (`r`) | how it is reached over the internet ([transports.md](transports.md#getting-through-nat-direct-addresses-and-relays)): `tk` its transport key (X25519, base64: what a relay checks its clients against), `a` the addresses it can be called at directly (at most 8), `ro` the address of the relay it offers (it then also holds `@RELAY`), `via` the relays it is registered with (at most 4). A part that does not check is left out, never the whole record |
+| reach (`r`) | how it is reached over the internet ([transports.md](transports.md#getting-through-nat-direct-addresses-and-relays)): `tk` its transport key (X25519, base64: what a relay checks its clients against), `a` the addresses it can be called at directly over the internet (at most 8), `l` the addresses it is called at on a LAN or VPN (HOST:PORT, at most 8, class lan: [LAN links](transports.md#the-map-entry-lan-addresses-in-the-node-record); a station with its key stored connects from them without an address book line), `ro` the address of the relay it offers (it then also holds `@RELAY`), `via` the relays it is registered with (at most 4). A part that does not check is left out, never the whole record |
 | post offices | `po`: the [post offices](postoffice.md) it names (primary, backup) and when (`pot`); `pof`: at a post office, what it offers (whom it serves, retention, quota; the service `postoffice`). Mail is redirected only when both records agree |
 | services, storage | what it offers (free text, for example `relay`, `internet`, `winlink`; a [gateway](gateways.md) adds `spacewx` and `mail`, with the labels `@SPACEWX` and `@INTERNET`, while its option is on), and free disk space to the nearest power of ten |
+| flavor (`fl`) | the network flavor the station speaks (`{"n":"alpha-1"}`), and any format it writes at another version than its flavor's. A record of another flavor is refused, said why and listed (`other_flavor`); the station is not routed to until one side updates ([Compatibility](compatibility.md)). A record without `fl` (before 3.0.0-pre5) speaks `alpha-1` |
+| area (`ar`, `bb`) | the station's [area](routing.md#areas-and-the-backbone) (`"ar":"ROCKY"`), and `"bb":1` on a backbone node. Both keys are left out when no area is set, so such a record is byte for byte as before. A record with an area floods only within its area; a backbone node's record goes to every station ([Areas and the active list](#areas-and-the-active-list)) |
+| watch plan (`w`) | which modems or transports and frequencies the station sits on at what UTC times of day, and whether it answers calls there: from its active schedule, its external modems and what its operator declares ([The watch plan](#the-watch-plan-modems-and-frequencies-by-time-of-day)). At most 32 entries |
+| operation (`kd`) | how the station is operated: letters, any combination of `f` fixed, `p` portable, `m` mobile (`"kd":"fp"`). Left out when not said, so such a record is byte for byte as before; a letter this build does not know is kept and passed on ([below](#fixed-portable-mobile)) |
 
 The format is `SGNR`, format 1. It has three parts:
 
@@ -50,7 +54,7 @@ survives an older one. A whole record is about 400 bytes.
 **A renewal is only the envelope** (about 175 bytes): a new sequence number and expiry over the same body hash.
 A station reissues its record:
 
-- when something in it changes (labels, links, position, services; a link only when it changes noticeably:
+- when something in it changes (labels, links, position, services, the watch plan; a link only when it changes noticeably:
   another hour or speed, reliability by a quarter, the last contact by three days);
 - every day otherwise;
 - at most once in 10 minutes, unless the change is a key event.
@@ -67,6 +71,9 @@ There are two kinds of file in each per-peer folder:
 Before each sync, a station compares the peer's summary with what it holds. It writes only the records the peer
 lacks or holds an older copy of. It never writes one the peer itself sent. Once the peer's summary shows it has
 them, the station deletes those files.
+
+A station that uses [areas](#areas-and-the-active-list) adds a line `+areas` to its summary, then one line
+`%HUB SEQ HASH8` for each area summary it holds. A station with no area writes neither, so its summary is as before.
 
 A quiet pair of stations therefore trades two small summaries, which sync sends as deltas. After a renewal they
 trade one envelope each.
@@ -172,8 +179,10 @@ An alias (`@NETS`) is a list kept by one station and known to all: its members a
   expands in turn; a group label expands to its holders; an anycast label stays one destination (its best holder).
   Loops are cut (a note says where), depth is at most 6, one definition holds at most 100 members and the
   expansion at most 200 destinations (the rest is dropped with a note). The sender is left out.
-- **Each member gets its own bundle and receipt** ([bundles.md](bundles.md#aliases-expanded-at-the-source)): one
-  per station, and one mail bundle to `@INTERNET` carrying every internet address of the expansion.
+- **One bundle for the members, a receipt from each** ([bundles.md](bundles.md#one-bundle-for-many-destinations)):
+  a message goes as ONE bundle carrying the members' calls (split only where their routes diverge), mail as one
+  bundle per station (a Bcc stays blind), and one mail bundle to `@INTERNET` carries every internet address of the
+  expansion.
 - **Privacy.** A definition floods to every station, internet addresses included: anyone on the map can read
   them. The GUI says so when one is added, and asks again before publishing.
 - **Validity.** 30 days, renewed by the owner every 10 days (a renewal is a small `.aln` file, as for records).
@@ -215,6 +224,180 @@ the call key.
 Files: `call.key` in the key directory (mode 0600, text `signum-call-key 1`, the call, the seed). `forget` renames it
 to `call.key.old`.
 
+## Fixed, portable, mobile
+
+A station can say how it is operated: **fixed** (it stays where it is), **portable** (set up away from home for a while:
+field day, a trip, an exercise) and **mobile** (it operates while moving). They are not exclusive: a station can be fixed
+and portable (a home station that also goes to the park), or portable and mobile, and so on. Not said is a fourth state,
+and the default: nothing is assumed from a missing word.
+
+- **In the record:** `"kd":"fpm"`, the letters of the ones that apply, always in the order f, p, m. Left out when none is
+  said, so a record without it is byte for byte as before, and it is not a flavor change (additive; `node_v` stays 1). An
+  older build keeps the key and passes the signed bytes on as they came; a letter a newer build adds is kept the same way
+  and shown as it is.
+- **Set** with `--station-kind fixed,portable` (letters work too: `fp`; `none` says nothing; for the run, never saved; the
+  settings file's `station-kind`), the Network tab's **Operation** line in the This station card (three checkboxes, saved
+  and the record reissued at once) or the API's `node_kind` (`kind`: `"fixed,portable"` or a list; `none`).
+- **Shown** in the Network tab (a small `F`, `P`, `M` tag after the call in the node list, the words in Details), on the
+  Soundings map next to the station's call, and in the API: `node_list` gives each node `kind` (the letters) and
+  `kind_words`; `kind` at the top (`saved`, `run`, `fixed` when `--station-kind` set it) is this station's own.
+- **Use:** information for the person reading the map (a mobile or portable station's position is more likely to be
+  old), and **routing**: a small bundle for a portable or mobile station of an area is staged at every backbone node of
+  that area and its home, and a large one follows the node it was last seen at
+  ([routing.md](routing.md#portable-and-mobile-destinations)).
+
+## Emergency power
+
+A station can say that **emergency power is available**: in a power outage it has a backup source (a battery bank,
+solar, a generator) and is likely to be running on it. It does not say the station runs on backup power now, only that
+it should still be on the air when the grid is down. In a grid-down situation the other operators use it to decide
+which stations to try first.
+
+- **In the record:** the letter `e` among the `kd` letters ([Fixed, portable, mobile](#fixed-portable-mobile)), after
+  f, p, m: `"kd":"fe"` is a fixed station with emergency power. Carried in `kd` on purpose: the area summaries and the
+  active list copy a station's `kd`, so the flag reaches every station of the network, not only those holding the full
+  record; and an older build keeps the unknown letter and passes it on (no flavor change).
+- **Set** with `--emergency-power yes|no` (for the run, never saved; the settings file's `emergency-power`), the
+  Network tab's **Power** line in the This station card (a checkbox, saved and the record reissued at once), or the
+  API's `node_power` (`{"type":"node_power","on":true}`; refused while `--emergency-power` sets it for the run).
+- **Shown** as **⚡** after the call and its F/P/M tag on the Soundings map and in the Network tab's node list, as
+  "emergency power" in Details, and in the API: `node_list` gives each node `emergency_power` (true/false), and `power`
+  at the top (`saved`, `run`, `fixed`) is this station's own.
+- **Not used for routing.** It is information for the operator choosing whom to call; routing does not prefer these
+  stations on its own.
+
+## The watch plan: modems and frequencies by time of day
+
+A record can say where its station listens and when: on which modem or transport, on which frequency, at what
+UTC times of day, on which days, and whether it answers calls there. Other operators see it on the
+[Network tab](gui.md#network-tab) and on the map, so they know where to find the station without asking.
+
+The plan is built from three sources, in this order:
+
+1. **What the operator declares.** These are things Signum cannot know, such as a VARA FM modem on its own radio
+   on 145,050 kHz all day. They are set on the Network tab (**This station → Watch**, one entry per line), or
+   with `node_watch`, or with `--watch` (repeatable; `;` separates entries, so the
+   [settings file](options.md#the-settings-file)'s one `watch = ...` line can hold several). A line from `--watch` or the settings file is fixed for the
+   run and is not saved; a line set on the tab or through the API is kept in `config.json`.
+2. **The external modems** on a radio (`--vara-modem`, `--ardop-modem`, `--scs-modem`, `--kiss-modem`, `--agw`).
+   Each is listed all day under its address-book word (`vara-hf`, `vara-fm`, `ardop`, `pactor`, `kiss`, `ax25`),
+   with its bandwidth when the modem reports one. The frequency is **0**: it belongs to the modem's own radio, and
+   Signum does not know it and does not guess it. To give the frequency, declare the entry yourself.
+3. **The active schedule** (only while the scheduler is on). Each `qsy`, `listen` or `sound` entry with a frequency
+   counts from its time until the next such entry, with its transport and mode
+   ([Schedule](schedule.md#it-feeds-the-network-map)). A `sync` or `probe` with a frequency of its own is an
+   excursion and does not count. The plan covers the 7 UTC days from today, so a one-off entry (a date) appears
+   only in the week it falls in.
+
+The same entry from two sources is carried once, and the first source wins (yours, before the program's). An
+entry from the modems or the schedule says it answers calls only while the station listens for sync calls
+(`--sync-listen`, the Sync tab).
+
+**Size.** A record carries at most **32** entries. If the merged plan has more, the last are left out: the
+schedule's first, then the modems'. Signum says so once in the log (`the watch plan has N entries; ... are left
+out`), and the tab shows how many. Each entry takes about 30 to 70 bytes, so a full plan adds about 2 KB to the
+whole record. A renewal is still only the envelope.
+
+**When it changes.** A change reissues the record under the usual rules: at most once in 10 minutes
+(`min_interval_s`). A plan set on the tab or with `node_watch` reissues it at once, as labels do.
+
+The text form, as `--watch`, the tab and `node_watch` take it:
+
+```
+TRANSPORT KHZ [HH:MM-HH:MM] [DAYS] [mode=MODE[:BW]] [bw=HZ] [listen|nolisten]
+
+vara-fm 145050 00:00-24:00 daily
+signum-hf 7102 14:00-16:00 sat,sun mode=PKTUSB:3000
+ardop 3585 22:00-06:00 weekdays nolisten
+vara-hf 0
+```
+
+- `TRANSPORT`: one of the schedule's names (`signum-hf`, `vara-hf`, `vara-fm`, `ardop`, `ax25-1200`,
+  `ax25-9600`, `robust-packet`, `tcp`) or an address-book word. Any plain word is taken, so a newer transport
+  needs no change of format.
+- `KHZ`: the dial frequency in kHz, or 0 for none or not known.
+- The times are UTC. The default is `00:00-24:00`. An end before the start runs past midnight and belongs to the
+  day it starts.
+- `DAYS`: `daily` (the default), weekdays (`mon,wed,fri`, `weekdays`, `weekends`) or one date (`2026-12-24`), as in a
+  schedule.
+- `mode=`: a Hamlib mode, optionally with the passband in Hz. `bw=` gives the bandwidth on its own.
+- `nolisten`: the station is there but does not answer calls (`listen`, the default, says it does).
+
+**In the record** the plan is the body key `w`, a list of objects with short keys. A key at its default value is
+left out.
+
+| Key | | Default |
+|---|---|---|
+| `t` | transport | (required) |
+| `f` | frequency, kHz | 0: none, or not known |
+| `m` | mode | none |
+| `bw` | bandwidth or passband, Hz | none |
+| `s`, `e` | start and end, minutes of the UTC day (`e` < `s`: past midnight) | 0, 1440 |
+| `d` | days: a number is the weekdays (bit 0 = Sunday, so 62 = Monday to Friday); `"YYYY-MM-DD"` is that date only | daily |
+| `l` | `0`: does not answer calls there | answers |
+| `o` | where it came from: `m` declared, `x` an external modem, `s` the schedule | |
+
+For example: `"w":[{"t":"vara-fm","f":145050,"o":"m"},{"t":"signum-hf","f":7102,"m":"PKTUSB","bw":3000,"s":840,"e":960,"d":65,"o":"m"}]`.
+
+The plan is ordinary body JSON. It is covered by the body's hash, and so by the signature over the envelope, like
+every other field. An older Signum reads a record with `w`, verifies it, and passes it on unchanged, because
+unknown keys are kept. A newer station's entry that this build cannot read (a form of `d` it does not know, for
+example) is skipped, but the record is kept, and so are unknown keys inside an entry. A record without a plan has
+no `w` key, so its bytes are as before.
+
+**Picking a station uses it.** When you pick a station in the Chat or Sync tab, Signum takes the entry of its plan that
+holds now (where it answers calls, on a modem this station has), puts that modem first for the calls you start to it
+from those tabs and tunes the
+radio to the entry's frequency and mode ([Transports: picking a station](transports.md#picking-a-station-its-map-entry)).
+So a plan entry with its frequency (`vara-fm 145050`, not `vara-fm 0`) is what lets other stations find you there.
+
+**The router does not use the plan yet.** For bundles and messages it is data for operators and for the map. Using it to
+prefer a transport or frequency that is open at the time is left for later ([Routing](routing.md)).
+
+## Areas and the active list
+
+With an [area](routing.md#areas-and-the-backbone) set (`--area`, the Network tab, `node_area`), a record no longer
+floods everywhere. It goes only to neighbours of the same area. A **backbone node's record goes to every station**,
+whatever its area (since 3.0.0-pre5): every leaf knows every hub, so it has another to try when its own fail. Every
+station still hands its own record to each neighbour. A neighbour whose record has not arrived yet (so its area is
+not known) gets only records without an area, and backbone nodes' records, until it has. Revocations and aliases
+flood everywhere, as before.
+
+**The active list.** It is the one list that crosses every area. Each backbone node issues an **area summary** of
+its area: one signed file listing, for each station whose valid record it holds (itself included), the call, when it
+was last seen (the record's issue time, to the hour) and its labels (a controlled label only with a grant that
+checks there). Nothing more: no links, frequencies, positions or plans.
+
+- Summaries flood to every station whose summary says `+areas`, whatever its area, by the same summary-first
+  rule: `<HUB>.ars` beside the records in the peer folder, never back to the peer that sent it. Each station keeps
+  the newest summary from each backbone node in `.hf-sync/nodes/areas/`.
+- The union of the valid summaries is the active list: per station, its call, its area, when it was last seen and
+  which backbone nodes list it. A station seen within `active_hours` (48) is **active**; older entries are shown as
+  quiet.
+- A summary is reissued when a member or a label changes (at most once in `min_interval_s`) and every day
+  otherwise. It is valid `area_valid_days` (3). When it expires its area drops off the list (aged out), with no
+  event.
+- **The file** (`area` format 1 in the [format registry](compatibility.md)): `SGNS`, the format byte, the kind (1;
+  bit 7 set: unsigned), the document's length (u32), the document (JSON), then the Ed25519 signature over
+  `signum-area-v1\n` + the document. A build without signing writes it unsigned.
+  - The document holds `v`, `c` (the backbone node), `a` (its area), `s`, `i`, `e` (sequence, issued, expires),
+    `k` (its node key), `fl` (its flavor), `net` in training, and `m`, the members: `["N0RRR",491234,"HQ +ALL-NM"]`.
+    The number is hours since 1970, and a group label is marked `+`. When known, a member goes on with where it was
+    last seen and how it is operated: `["N0RRR",491234,"","N0HUB",491230,"pm"]` (the node, its hour, the `kd`
+    letters; an older build reads the first three).
+  - `x`, the **visitors**: stations of another area (or none) that a station of this area had a contact with in the
+    last `active_hours`, where: `["N0MOB","N0HB2",491233,"m"]`. Backbone nodes are left out (their records are on
+    every station). The active list takes from both the newest last-seen node per station (`at`, `at_t` in
+    `areas_json`), which the follow rule for large bundles uses
+    ([routing.md](routing.md#portable-and-mobile-destinations)).
+  - Unknown keys are kept in the signed bytes. A summary of 2 stations is about 230 bytes, and each further station
+    adds about 20.
+- **Taking one in**: the same checks as a record (format, training network, flavor, signature, clock, expiry,
+  `--unsigned refuse`). The key must be the one pinned for that backbone node when its record was ever held here.
+  Otherwise it must be the key of its earlier summaries (trusted on first use). Where the node's record is held, the
+  record must say the same area and that it is a backbone node. A refused summary is an event `refused` with
+  `"reason":"area"`, said once per reason and kept in `bad/`. A backbone node's first summary is an `info` line.
+
 ## Why one file per node, not one file with deltas
 
 Measured with `alias_test` (52 records, one changed): the whole map is 16,439 bytes; one record is about 340 bytes.
@@ -241,8 +424,17 @@ So aliases are their own small files too.
 
 ```json
 {"valid_days": 7, "renew_hours": 24, "min_interval_s": 600, "grace_days": 7, "key_grace_days": 30, "share_position": true,
- "services": ["relay"], "controlled": {"HQ": ["N0GQ"]}, "grants": ["..."]}
+ "services": ["relay"], "controlled": {"HQ": ["N0GQ"]}, "grants": ["..."], "watch": ["vara-fm 145050 00:00-24:00 daily"]}
 ```
+
+`watch`: the declared [watch plan](#the-watch-plan-modems-and-frequencies-by-time-of-day), one entry per line, as
+the tab and `node_watch` set it (a line edited by hand that does not read is left out of the record and kept in
+the file).
+
+`area`, `backbone`: this station's [area](routing.md#areas-and-the-backbone) and whether it is a backbone node (as
+the Network tab and `node_area` set them; `--area` and `--backbone` win for the run). `active_hours` (48): seen
+within this long counts as active on the active list. `area_valid_days` (3): how long this station's area summary is
+valid, at a backbone node.
 
 `grace_days`: how long an expired record is still listed. `key_grace_days`: how long a rotated-away key still
 verifies bundles.
@@ -252,7 +444,7 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 
 | WebSocket request | Fields | |
 |---|---|---|
-| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`, `calls` (a call with several nodes: `members`, `home`, `note`), `op_refused`, `operator`, `call_key`, `home`, `aliases` (`list`, `refused`; each alias with `name`, `owner`, `node`, `state`, `members`, `desc`, `expanded`, `notes`, `expires`, `raw_env`, `raw_body`). Each node has `call`, `base`, `op_call`, `op_proven`, `raw_env`, `raw_body`, `state` (valid, expired, revoked), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store` and `bytes`. Each label lists its `holders` and whether it is a `group` |
+| `node_list` | | a `sync` event `nodes`: `me`, `key`, `config`, `nodes`, `refused`, `revocations`, `labels`, `calls` (a call with several nodes: `members`, `home`, `note`), `op_refused`, `operator`, `call_key`, `home`, `watch` (this station's plan by source: `declared`, `fixed` (from `--watch`), `modems`, `schedule`, then `carried` (what the record says), `dropped`, `max`), `aliases` (`list`, `refused`; each alias with `name`, `owner`, `node`, `state`, `members`, `desc`, `expanded`, `notes`, `expires`, `raw_env`, `raw_body`), `areas` (this station's `area`, `backbone`, `saved_area`, `saved_backbone`, `fixed` (from `--area`/`--backbone`), `backbone_nodes` (of its area, on the map), `note` (one backbone node or none: information only), `active_hours`, `summaries` (each `by`, `area`, `seq`, `issued`, `expires`, `members`, `bytes`, `from`, `valid`) and `active` (the active list: each `call`, `area`, `seen`, `active`, `labels` (a group marked `+`), `by`, `record` (its record is held here too))), `compat` (this station's network flavor, policy and every format's version) and `other_flavor` (stations whose records were refused for their flavor: `call`, `flavor`, `mine`, `why`, `from`, `seq`, `t`; [compatibility](compatibility.md)). Each node has `call`, `base`, `op_call`, `op_proven`, `raw_env`, `raw_body`, `state` (valid, expired, revoked, other_flavor), `seq`, `issued`, `expires`, `from`, `age`, `key`, `trust` (own, tofu, rotated, manual), `pos`, `labels`, `links` (each with `peer`, `transport`, `bps`, `hours`, `last`, `q`, `rf`), `services`, `store`, `watch` (each entry with `transport`, `khz`, `mode`, `bw`, `from`, `to` (UTC `HH:MM`), `days`, `listen`, `now` (it holds at the time of the list), `source` (`declared`, `modem`, `schedule`) and `text`), `bytes`, `area` and `backbone` (what its record says), `flavor` (what its record names), `flavor_said` (false: it names none, an older build) and `flavor_note` (why a newer record of it was refused). Each label lists its `holders` and whether it is a `group` |
 | `node_labels_set` | `labels`, `groups` (lists), optionally `services`, `grants` | the labels this station holds; the record is reissued at once |
 | `node_trust` | `call` | accept a refused (changed) key by hand |
 | `node_grant` | `label`, `call` or `key`, `days`, `group` | as an authority: make a grant (answered with `grant`) |
@@ -261,6 +453,9 @@ The labels themselves live with the bundles (`.hf-sync/bundles/config.json`, `la
 | `node_controlled` | `label`, `authorities` (empty: uncontrolled) | |
 | `node_key` | `action` (`rotate`, `revoke`), `why`, `confirm: true` | |
 | `node_position` | `share` | the position in our record or not |
+| `node_watch` | `watch` (a list of lines, as `--watch` takes them; `[]` = none) | the declared watch plan; a line that does not read refuses the whole request, naming it; the record is reissued at once |
+| `node_kind` | `kind` (`"fixed,portable"`, a list of words, or `none`) | how this station is operated ([fixed, portable, mobile](#fixed-portable-mobile)); saved, the record is reissued at once (`--station-kind` still wins for the run) |
+| `node_area` | `area` (a name, or empty / `none`), `backbone` (bool) | this station's [area](routing.md#areas-and-the-backbone) and whether it is a backbone node; saved, the record is reissued at once (`--area` / `--backbone` still win for the run) |
 | `node_alias_set` | `name`, `members` (list), `desc` | make or change one of our aliases; published at once |
 | `node_alias_delete` | `name` | withdraw it (a signed tombstone) |
 | `node_alias_trust` | `name` | accept another owner's definition refused as "claimed it first here" |
@@ -286,4 +481,5 @@ The Soundings map still draws stations known only from their record, as purple s
 - **Speed by hour** is not in the record. A link carries the heard-hours mask from the channel chart and one
   measured speed.
 - **First contact** with a Signum peer sends every record once, before its summary is known.
-- **Regions** and summaries of summaries (for a large mesh) are not built.
+- **Areas** are one level deep: areas and a backbone ([Areas and the backbone](routing.md#areas-and-the-backbone)),
+  with no summaries of summaries.

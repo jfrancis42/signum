@@ -15,7 +15,7 @@ Three ways, all ending as bundles:
 
 | How | What happens |
 |---|---|
-| **Drop a file in `to/<CALL>/`** in any sync folder, for example `~/.local/state/signum/sync/N0BBB/to/N0CCC/report.pdf` | within a minute (or at the start of the next sync) it becomes a bundle for N0CCC. The file is **moved out** of the synced folder into `sent/N0CCC/` under the sync root, so it is never also sent as a plain file, and a status file **`report.pdf.signum-status`** appears beside where it was: queued, handed on, custody, delivered (with the time), expired or failed, and where the original is kept. Sub-folders keep their names. A file written in the last few seconds waits for the next pass. `to/@HQ/` sends to a label |
+| **Drop a file in `to/<CALL>/`** in any sync folder, for example `~/signum/N0BBB/to/N0CCC/report.pdf` | within a minute (or at the start of the next sync) it becomes a bundle for N0CCC. The file is **moved out** of the synced folder into `sent/N0CCC/` under the sync root, so it is never also sent as a plain file, and a status file **`report.pdf.signum-status`** appears beside where it was: queued, handed on, custody, delivered (with the time), expired or failed, and where the original is kept. Sub-folders keep their names. A file written in the last few seconds waits for the next pass. `to/@HQ/` sends to a label |
 | **A `.signum-dest` file** in a folder | every file in that folder (and its sub-folders, unless one has its own `.signum-dest`) goes to the listed destinations, and again whenever it changes. The files stay where they are (the folder is still an ordinary synced folder with that peer). Status in `.signum-dest.signum-status` beside it |
 | **The [Messages tab](gui.md#messages-tab)** (or the Messages list in the Sync tab, or the WebSocket `bundle_send`, `msg_send`) | a text message, mail or a file to a call sign, a label or an internet address; the route and ETA shown before sending, the status after |
 
@@ -267,23 +267,58 @@ silently.
 counterpart is `prune = 30d` in the folder's `.signum-sync`: files older than that are deleted at both ends
 ([Pruning old files](sync.md#pruning-old-files)).
 
-### Aliases expanded at the source
+### One bundle for many destinations
 
-An [alias](nodes.md#aliases-distribution-lists) (`@NETS`) is expanded by the sending station when the message or
-mail is written (`msg_send`), not on the way: relays never see the list. The expansion, recursive, gives station
-destinations and internet addresses. The station sends:
+A message for several stations is **one bundle until the paths split**. The sending station resolves what was
+typed (calls, an [alias](nodes.md#aliases-distribution-lists) such as `@NETS`, anycast labels) into a
+**destination set** and sends ONE bundle whose header carries the whole set (format 3, up to 255 destinations).
+Relays never see the alias, only the set it resolved to.
 
-- **one bundle per station**, addressed to its call. A member that is a call with several nodes goes to that call's
-  mail home ([nodes.md](nodes.md#one-call-several-nodes)); an anycast label member stays one `@label` bundle;
-- **one mail bundle to `@INTERNET`** carrying every internet address of the expansion, not one per address. The
-  body is the big part of a mail and would be repeated per address; a gateway's receipt then covers them all (the
-  gateway hands the one mail to its SMTP server with each address as a recipient).
+**At every station** the router takes each destination still carried, picks its next hop as it would for a
+bundle to that destination alone, and groups the destinations by next hop. One next hop: the bundle goes on as
+one copy ("one copy for 20 destinations via N0HUB"). Several: one copy per next hop, each carrying only the
+destinations that lie that way ("split here: 2 via N0AAA, 3 via N0BBB"). Destinations with no route yet stay
+together in one held copy, each with its reason ("held: N0XYZ: no route to N0XYZ yet"). A destination whose post
+office is in the way, or that is staged ([Portable and mobile destinations](routing.md#portable-and-mobile-destinations)),
+gets a copy of its own.
 
-Each bundle asks for its own receipt. The sent item keeps a `members` list (`to`, `kind`, `via`: the alias path
-that led there, `id`: the bundle) so the Messages tab shows each member delivered, on its way or held. With a
-subject or an attachment the station members get it as mail, otherwise as a message; either way the internet
-members get mail. A member that is the sender is left out. A receipt for a bare call with several nodes is
-accepted from any node of that call.
+- **What is in the header.** The set (`dst`, in the id and the signature as it was made) and, per copy, a
+  bitmask of the destinations this copy carries (tag 10, not in the id or the signature: a relay changes it when it
+  splits). A copy that carries one destination behaves everywhere as a bundle for that one destination: routing,
+  post offices, receipts, the inbox.
+- **Custody is per copy.** Each copy is a record of its own at the station that split it (the same bundle id,
+  its own destinations, its own next hop, its own custody and resends). The stored bundle is kept until the last
+  copy of it here is off this station's hands.
+- **Receipts.** Every destination sends its own receipt; a receipt about a destination set names the destinations
+  it is about (receipt format 2). The source keeps each destination's answer on its record (`mstat`): the record is
+  final when every destination it carries has its answer ("delivered to all 4 destinations", or "delivered to 3 of
+  4: N0XYZ: failed: ..."). A copy sent again for want of receipts carries only the destinations that have not
+  answered.
+- **Each destination gets it once.** A station takes each destination of a set once, whichever copy brings it (a
+  later copy is taken for the destinations it has not seen and dropped for the others); a destination that gets
+  the same bundle again sends its receipt again, as for any bundle.
+- **What is a set and what is not.** Calls and anycast labels go in one set. A **group label** keeps its own
+  bundle (its members are found along the way and later members still get it); its copies for the members known
+  at once are one destination set. **Internet addresses** keep the one mail bundle for `@INTERNET` (one per
+  message, every address in it, a gateway's receipt covering them all). **Mail to stations** (a subject or an
+  attachment) is still one mail bundle per station, so a Bcc stays blind: a destination set would show every
+  member's call to every member.
+- **Privacy.** A destination set is visible to every relay and every member (the header carries it, as it carries
+  a single destination). An alias's members were blind copies of each other before: as messages, they now see the
+  set in the header (the inbox shows only the member's own call). Send mail (a subject) when that matters.
+
+The sent item keeps a `members` list (`to`, `kind`, `via`: the alias path that led there, `id`: the bundle) so
+the Messages tab shows each member delivered, on its way, staged or held. A member that is the sender is left out.
+A receipt for a bare call with several nodes is accepted from any node of that call.
+
+Files go only toward their destinations' usual nodes, the way the router chooses for any bundle: a bundle is
+never flooded to every backbone node. Only node records, aliases and area summaries flood
+([nodes.md](nodes.md)); the one exception, staging, is small bundles for portable and mobile stations, below the
+`stage_kb` limit ([routing.md](routing.md#portable-and-mobile-destinations)).
+
+A station before this format refuses a format 3 bundle with the reason ("bundle format 3 is not known here"), and
+a format 2 receipt is not read there (the source sends again). Single-destination bundles and their receipts are
+byte for byte as before ([compatibility.md](compatibility.md)).
 
 ## Signatures
 
@@ -410,6 +445,10 @@ Events (`sync` stream): `bundle` (one bundle's status changed: `id`, `src`, `dst
   station waits there until it expires (the source is told). The ignore rules the bundle layer adds (`to/*`,
   `*.signum-status`) travel in the sync greeting, which hf-sync honours.
 - **Transport-neutral:** the layer works on the folders only, before and after any sync, whatever link carried it.
+- **Versions:** a bundle reads formats 1 (JSON header) and 2 (compact) and passes each on in the format it came
+  in; a newer format is refused with a reason that names the side to update, and unknown header keys and tags
+  are kept and passed on. Every format's version, and the network flavor that stations of different releases
+  compare: [Compatibility](compatibility.md).
 - Not yet: group copies made anywhere but the source, `replicate` and `flood`, daily airtime budgets per class, starting a link
   for class 0 traffic, re-splitting a chunk for a slower link further on.
 - Handlers built: `form`, `fill`, `formreq` ([forms](forms.md)); `mail` and `wx` ([gateways](gateways.md)). A `wx`

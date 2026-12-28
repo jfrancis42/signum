@@ -78,6 +78,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"sched", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"sched-rig", StartOpt::WSADDR, 0, 0, nullptr},
 	    {"sched-presence", StartOpt::INT, 1, 120, nullptr},
+	    {"dest-tune", StartOpt::CHOICE, 0, 0, "all|own|off"},   // picking a station in Chat or Sync tunes the radio (docs/md/transports.md)
 	    {"sound-sign", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"unsigned", StartOpt::CHOICE, 0, 0, "accept|refuse"},   // a signing build's policy for unsigned objects (docs/md/signing.md)
 	    {"on-event", StartOpt::TEXT, 0, 0, nullptr},
@@ -103,12 +104,17 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"ardop-bind", StartOpt::TEXT, 0, 0, nullptr},
 	    {"ardop-ptt", StartOpt::CHOICE, 0, 0, "on|off"},
 	    {"scs-modem", StartOpt::TEXT, 0, 0, nullptr},          // an external SCS PACTOR modem (docs/md/transports.md)
-	    {"modem-encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR|none"},
+	    {"use-modem", StartOpt::TEXT, 0, 0, nullptr},          // the modem every outgoing chat/sync link uses (docs/md/transports.md "Forcing a modem")
+	    {"modem-encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR|none"},   // an external modem's own encryption (wrol-xara), every build
+	    {"watch", StartOpt::TEXT, 0, 0, nullptr},              // the declared watch plan (docs/md/nodes.md): entries split by ;
+	    {"area", StartOpt::TEXT, 0, 0, nullptr},               // this station's area (docs/md/routing.md "Areas and the backbone"), or none
+	    {"backbone", StartOpt::CHOICE, 0, 0, "on|off"},        // a backbone node of its area
+	    {"emergency-power", StartOpt::CHOICE, 0, 0, "yes|no"},   // backup power available in an outage (docs/md/nodes.md)
+	    {"station-kind", StartOpt::TEXT, 0, 0, nullptr},       // how this station is operated: fixed, portable, mobile (any of them; docs/md/nodes.md), or none
 	    {"beacon", StartOpt::CHOICE, 0, 0, "on|off"},                 // beacons (docs/md/beacons.md)
 	    {"beacon-interval", StartOpt::INT, 15, 60, nullptr},
-	    {"beacon-station", StartOpt::CHOICE, 0, 0, "fixed|portable|mobile|none"},
 	    {"beacon-expire", StartOpt::NUM, 1, 3650, nullptr},
-	    {"beacon-map-hours", StartOpt::NUM, 0.1, 87600, nullptr},   // an external modem's own encryption (wrol-xara), every build
+	    {"beacon-map-hours", StartOpt::NUM, 0.1, 87600, nullptr},
 	    {"metrics", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt", StartOpt::TEXT, 0, 0, nullptr},
 	    {"mqtt-id", StartOpt::TEXT, 0, 0, nullptr},
@@ -126,9 +132,10 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"modem-only", StartOpt::CHOICE, 0, 0, "on|off"},     // docs/md/modem-only.md
 	    {"training", StartOpt::TEXT, 0, 0, nullptr},          // training mode (docs/md/training.md): a network name, or off
 	    {"training-speed", StartOpt::TEXT, 0, 0, nullptr},
-#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
-	    // encryption (docs/md/encryption.md); none of these exist in a build without encryption (the default)
-	    {"encryption", StartOpt::CHOICE, 0, 0, "on|verify|off|otp"},
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO) && !defined(SIGNUM_NO_MODEM)
+	    // the switch and encryption (docs/md/signing.md, docs/md/encryption.md); only the switch exists in a build without
+	    // encryption, and only off in a build without signing
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing|verify|on|otp"},
 	    {"encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR"},
 	    {"encryption-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
 	    {"verify-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
@@ -140,7 +147,27 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"state-dir", StartOpt::PATH, 0, 0, nullptr},
 	    {"pad-dir", StartOpt::PATH, 0, 0, nullptr},
+#elif defined(SIGNUM_NO_MODEM)
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	    // signum-comms with encryption: the switch protects its links over the external modems (docs/md/encryption.md
+	    // "Over every modem"): Signum's payload encryption, or the modem's own
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing|verify|on"},
+	    {"encryption-ack", StartOpt::CHOICE, 0, 0, "NOT-AMATEUR"},
+	    {"encryption-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
+	    {"verify-trust", StartOpt::CHOICE, 0, 0, "stored|tofu|verified"},
+	    {"sign", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"encryption-wait", StartOpt::NUM, 10, 600, nullptr},
+	    {"encryption-compression", StartOpt::CHOICE, 0, 0, "on|off"},
+	    {"encryption-pq", StartOpt::CHOICE, 0, 0, "on|off"},
 #else
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing"},   // the switch (signum-comms without encryption: signing; docs/md/signing.md)
+#endif
+	    {"plaintext-compression", StartOpt::CHOICE, 0, 0, "on|off"},   // (a modem option: taken and ignored here)
+#if defined(SIGNUM_CRYPTO) && !defined(SIGNUM_NO_CRYPTO)
+	    {"key-dir", StartOpt::PATH, 0, 0, nullptr},
+#endif
+#else
+	    {"encryption", StartOpt::CHOICE, 0, 0, "off|signing"},   // the switch (a build without encryption; docs/md/signing.md)
 	    {"plaintext-compression", StartOpt::CHOICE, 0, 0, "on|off"},   // Signum's compression on plain links: in every build
 #endif
 	};

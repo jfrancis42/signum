@@ -22,6 +22,10 @@
 
 #include "tnc_core.hpp"
 #include "cpu_health.hpp"
+#include "crypto/keydesk.hpp"
+#include "crypto/legal.hpp"
+#include "crypto/payload_channel.hpp"
+#include "sync/signing.hpp"
 #include "util/json_mini.hpp"
 #include "util/position_service.hpp"
 
@@ -29,7 +33,38 @@ namespace signum {
 
 class CommsCore : public Core {
 public:
-	explicit CommsCore(const std::string &version) : version_(version) {}
+	explicit CommsCore(const std::string &version) : version_(version)
+	{
+		desk_.mycall = [this]() { return mycall_; };
+		desk_.log = [this](const std::string &s) { log("[crypto] " + s + "\n"); };
+		desk_.policy = []() { crypto::KeyDesk::Policy p; p.level = hfsync::signing::level(); return p; };
+	}
+	// The key store (src/crypto/keys.hpp): this package's own, shared with the TCP transports (key_store()). Its
+	// directory (--key-dir, else the default), read and locked (when it exists) at start.
+	void keys_start(const std::string &dir)
+	{
+		keys_.set_dir(dir);
+		const std::string le = keys_.load();
+		if (!le.empty()) log("[crypto] " + le + "\n");
+		const std::string lk = keys_.lock(false);
+		if (!lk.empty()) log("[crypto] " + lk + ". Keys cannot be changed in this run.\n");
+	}
+	crypto::KeyDesk &desk() { return desk_; }
+	std::string keys_auto() { return keys_.auto_key(); }   // (--encryption on/verify at start: the key pair made if none)
+	// The switch's settings for links over the external modems (docs/md/encryption.md "Over every modem"): --encryption on
+	// = Signum's payload encryption (or the modem's own, wrol-xara), verify = its identity check. ack: NOT-AMATEUR given.
+	crypto::PayloadPolicy payload_opts;
+	bool payload_ack = false;
+	bool payload_policy(crypto::PayloadPolicy &p) const override
+	{
+		const std::string l = hfsync::signing::level();
+		if (!hfsync::signing::can_encrypt() || (l != "on" && l != "verify")) return false;
+		p = payload_opts;
+		p.need = l == "on" ? crypto::PayloadPolicy::ENCRYPT : crypto::PayloadPolicy::VERIFY;
+		p.ks = const_cast<crypto::KeyStore *>(&keys_);
+		p.changed = [this]() { if (on_crypto_) on_crypto_(); };   // (a key stored: the GUI's Known stations refresh)
+		return true;
+	}
 
 	// ---- the program's side ----
 	CpuHealth &health() { return health_; }
@@ -108,6 +143,42 @@ public:
 	void notify(const std::string &e, const std::vector<std::string> &a) override { if (notify_fn) notify_fn(e, a); }
 	void set_sched_cmd(std::function<std::string(const std::string &)>) override {}
 	std::string position_json() const override { return pos_.json(mono_s); }
+	// ---- keys, the switch, rosters and the readiness check (docs/md/encryption-keys.md "Before the bad day"); no
+	// encryption on the air here (the modem's), so the switch is off or signing. The GUI's cards: a build with encryption.
+	bool crypto_built() const override { return hfsync::signing::can_encrypt(); }
+	crypto::KeyStore *key_store() override { return &keys_; }
+	void on_crypto(std::function<void()> f) override { on_crypto_ = std::move(f); }
+	std::string crypto_status() const override
+	{
+		namespace sg = hfsync::signing;
+		auto q = [](const std::string &s) { return jsonm::quote(s); };
+		return "{\"available\":true,\"air\":false,\"level\":" + q(sg::level()) + ",\"levels\":" + q(sg::levels()) + ",\"signing\":" + (sg::built() ? "true" : "false") +
+		       ",\"level_text\":" + q(sg::level_text()) + ",\"openssl\":" + q(sg::openssl_version()) + ",\"on\":false,\"protection\":\"off\",\"ack\":" + q(crypto::kAck) +
+		       ",\"pq_available\":" + (sg::pqc_built() && sg::pqc_works() ? "true" : "false") + desk_.keys_json() + desk_.extra_json() + ",\"link\":{\"state\":\"idle\"}}";
+	}
+	std::string crypto_request(const std::string &j) override
+	{
+		namespace sg = hfsync::signing;
+		jsonm::Value v;
+		if (!jsonm::parse(j, v) || v.kind != jsonm::Value::OBJ) return "\"ok\":false,\"text\":\"not a JSON object\"";
+		const std::string op = v.str("op");
+		std::string r;
+		if (op == "status" || op.empty()) r = "\"ok\":true,\"text\":\"\",\"crypto\":" + crypto_status();
+		else if (op == "set" && v.has("protection")) {
+			const std::string m = v.str("protection");
+			std::string e = sg::level_refusal(m);
+			if (e.empty() && m == "on" && !payload_ack)
+				e = std::string("encryption on needs the NOT-AMATEUR acknowledgement (start with --encryption-ack ") + crypto::kAck + ", or encryption-ack = " + crypto::kAck +
+				    " in the settings file). ENCRYPTION IS ILLEGAL ON THE AMATEUR RADIO BANDS";
+			if (e.empty()) {
+				sg::set_level(m); log("[crypto] " + sg::level_text() + "\n");
+				if (m == "on" || m == "verify") { const std::string k = keys_.auto_key(); if (!k.empty()) log("[crypto] " + k + "\n"); }
+			}
+			r = "\"ok\":" + std::string(e.empty() ? "true" : "false") + ",\"text\":" + jsonm::quote(e.empty() ? sg::level_text() : e);
+		} else if (!desk_.request(v, true, r)) r = "\"ok\":false,\"text\":" + jsonm::quote("unknown op: " + op);
+		if (on_crypto_) on_crypto_();
+		return r;
+	}
 	std::string position_set(const std::string &key, const std::string &value) override
 	{
 		if (key == "precision") {
@@ -146,6 +217,9 @@ private:
 	std::function<void(const std::string &)> on_log_;
 	std::mutex gps_req_m_;
 	std::string gps_req_;
+	crypto::KeyStore keys_;
+	crypto::KeyDesk desk_{keys_};
+	std::function<void()> on_crypto_;
 };
 
 }  // namespace signum

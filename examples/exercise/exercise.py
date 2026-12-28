@@ -37,7 +37,7 @@ Usage:
   exercise.py SCENARIO ... --reset [--yes]
   exercise.py SCENARIO --list
 
-Suggested: SYNC_ROOT is a station's --sync-dir (default ~/.local/state/signum/sync); a training node's is
+Suggested: SYNC_ROOT is a station's --sync-dir (default ~/signum); a training node's is
 DIR/CALL/state/signum/sync. Standard library only (Python 3.7 or later).
 """
 import argparse

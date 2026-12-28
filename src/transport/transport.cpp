@@ -33,6 +33,7 @@ std::string Info::json() const
 	       ",\"rf\":" + (rf ? "true" : "false") + ",\"encrypted\":" + (encrypted ? "true" : "false") +
 	       ",\"authenticated\":" + (authenticated ? "true" : "false") + ",\"signed\":" + (signed_records ? "true" : "false") +
 	       ",\"pq\":" + (pq ? "true" : "false") + ",\"peer_key\":" + jsonm::quote(peer_key) + ",\"sas\":" + jsonm::quote(sas) +
+	       (net_class.empty() ? std::string() : ",\"class\":" + jsonm::quote(net_class)) +
 	       (modem_crypto.empty() ? std::string() : ",\"modem_crypto\":" + jsonm::quote(modem_crypto) + ",\"crypto_state\":" + jsonm::quote(crypto_state) +
 	                                                ",\"verified\":" + (verified ? "true" : "false")) + "}";
 }
@@ -72,7 +73,7 @@ std::string AddressBook::load()
 			continue;
 		}
 		if (w.size() < 2 || !valid_kind(kind) || (kind != "signum" && kind.compare(0, 5, "vara-") != 0 && kind != "ardop" && kind != "pactor" && kind != "kiss" && w.size() < 3)) {
-			err += path + ":" + std::to_string(ln) + ": expected CALL internet|rf-ip|ax25|vara-fm|vara-hf|ardop|pactor|kiss|signum ADDRESS; ";
+			err += path + ":" + std::to_string(ln) + ": expected CALL internet|lan|rf-ip|ax25|vara-fm|vara-hf|ardop|pactor|kiss|signum ADDRESS; ";
 			continue;
 		}
 		const bool modem_call = kind.compare(0, 5, "vara-") == 0 || kind == "ardop" || kind == "pactor" || kind == "kiss";   // (an external modem's: CALL[@WHICH])
@@ -81,7 +82,14 @@ std::string AddressBook::load()
 		for (size_t k = 3; k < w.size(); k++) opts += (opts.empty() ? "" : " ") + w[k];
 		if (modem_call && w.size() < 3) w.push_back(upper(w[0]));   // the modem calls the station by its own call
 		if (modem_call && w[2][0] == '@') w[2] = upper(w[0]) + w[2];
-		entries.push_back(Address{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || modem_call ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2]), opts});
+		Address e{upper(w[0]), kind, kind == "signum" ? std::string() : (kind == "ax25" || modem_call ? upper(w[2].substr(0, w[2].find('@'))) + (w[2].find('@') == std::string::npos ? "" : w[2].substr(w[2].find('@'))) : w[2]), opts, ""};
+		// a TCP line's class (reach.hpp): lan or internet, by its marking or its address (never in training: its
+		// links are internet on 127.0.0.1, presented as simulated transports)
+		if ((kind == "internet" || kind == "lan") && !training::on()) {
+			e.kind = tcp_kind(kind, e.addr, opts);
+			if (e.kind != kind) e.given = kind;
+		}
+		entries.push_back(e);
 	}
 	std::fclose(f);
 	return err;
@@ -112,7 +120,9 @@ std::string AddressBook::json() const
 	std::string j = "[";
 	for (size_t i = 0; i < entries.size(); i++)
 		j += (i ? "," : "") + std::string("{\"call\":") + jsonm::quote(entries[i].call) + ",\"transport\":" + jsonm::quote(entries[i].kind) +
-		     ",\"address\":" + jsonm::quote(entries[i].addr) + (entries[i].opts.empty() ? "" : ",\"opts\":" + jsonm::quote(entries[i].opts)) + "}";
+		     ",\"address\":" + jsonm::quote(entries[i].addr) + (entries[i].opts.empty() ? "" : ",\"opts\":" + jsonm::quote(entries[i].opts)) +
+		     (entries[i].kind == "lan" || (entries[i].kind == "internet" && !training::on()) ? ",\"class\":" + jsonm::quote(entries[i].kind) : std::string()) +
+		     (entries[i].given.empty() ? "" : ",\"given\":" + jsonm::quote(entries[i].given)) + "}";
 	return j + "]";
 }
 
@@ -240,6 +250,7 @@ std::vector<Hub::Route> Hub::routes(const std::string &peer, const std::string &
 		const bool relayed = x.addr.compare(0, 6, "relay:") == 0;
 		// a direct internet address that failed more than a day ago is tried again as if new (it may have become
 		// reachable: a forwarded port, IPv6): that is the upgrade from a relay back to a direct link
+		if (it == m_.end() && upper(peer) != base_call(peer)) it = m_.find(mkey(base_call(peer), x.kind, x.addr));   // (a line from before: per call)
 		if (it != m_.end() && x.kind == "internet" && !relayed && it->second.failed > 0 && unix_now - it->second.last > 86400) it = m_.end();
 		x.rate = relayed ? prior / 2 : prior;   // a relay's extra hop: a direct way first, until measured
 		x.p_ok = 1;
@@ -324,7 +335,7 @@ std::string Hub::status_json() const
 	for (size_t i = 0; i < adapters.size(); i++) j += (i ? "," : "") + adapters[i]->status_json();
 	const NodeReach me = reach.own();
 	auto strs = [](const std::vector<std::string> &v) { std::string s = "["; for (size_t i = 0; i < v.size(); i++) s += (i ? "," : "") + jsonm::quote(v[i]); return s + "]"; };
-	j += "],\"reach\":{\"direct\":" + strs(me.a) + ",\"relay\":" + jsonm::quote(me.ro) + ",\"via\":" + strs(me.via) + ",\"map_relays\":[";
+	j += "],\"reach\":{\"direct\":" + strs(me.a) + ",\"lan\":" + strs(me.l) + ",\"relay\":" + jsonm::quote(me.ro) + ",\"via\":" + strs(me.via) + ",\"map_relays\":[";
 	bool fr = true;
 	for (const auto &kv : reach.peers()) if (!kv.second.ro.empty()) { j += (fr ? "" : ",") + std::string("{\"call\":") + jsonm::quote(kv.first) + ",\"address\":" + jsonm::quote(kv.second.ro) + "}"; fr = false; }
 	j += "]";

@@ -48,7 +48,7 @@ public:
 	std::string start(Core &core, const std::string &state_dir);
 	// Modem-only (docs/md/modem-only.md): before start, forget every network transport (no TCP listener, no
 	// Direwolf, no external VARA, ARDOP, SCS or KISS modem, no relay, no bootstrap): nothing is opened, nothing listens.
-	void modem_only() { o_.tcp_listen.clear(); o_.agw.clear(); o_.vara_modem.clear(); o_.ardop_modem.clear(); o_.scs_modem.clear(); o_.kiss_modem.clear(); o_.bootstrap.clear(); o_.pub.clear(); o_.pub_auto = false; o_.relay_offer.clear(); o_.relay_use = "off"; o_.use_modem = "auto"; }
+	void modem_only() { o_.tcp_listen.clear(); o_.agw.clear(); o_.vara_modem.clear(); o_.ardop_modem.clear(); o_.scs_modem.clear(); o_.kiss_modem.clear(); o_.bootstrap.clear(); o_.pub.clear(); o_.pub_auto = false; o_.lan.clear(); o_.lan_auto = false; o_.relay_offer.clear(); o_.relay_use = "off"; o_.use_modem = "auto"; }
 	void pump(double now);
 
 	// A WebSocket request of ours ("transport_..."): true when it was one, `reply` the fields after "type"/"id".
@@ -62,6 +62,9 @@ private:
 		bool sign = true;
 		std::vector<std::string> pub;            // --tcp-public HOST:PORT (as given)
 		bool pub_auto = true;                    // --tcp-public auto (default) / none: the global IPv6 addresses we listen on
+		std::vector<std::string> lan;            // --tcp-lan HOST:PORT (as given): LAN addresses our record says (reach "l")
+		bool lan_auto = true;                    // --tcp-lan auto (default) / none: the private addresses our lan/internet listeners answer at
+		int tcp_port = TcpAdapter::kDefaultPort; // --tcp-port: the designated port (a listener given without one)
 		std::string relay_offer, relay_use = "auto";
 		bool modem_ack = false;                  // --modem-encryption-ack NOT-AMATEUR: an external modem's encryption (wrol-xara) may be on
 		std::string use_modem = "auto";          // --use-modem (Hub::use_modem)
@@ -70,6 +73,7 @@ private:
 	bool modem_acked() const { return o_.modem_ack || modem_ack_rt_; }
 	std::unique_ptr<RelayServer> relay_;
 	std::vector<std::string> pub_now_;           // what our record says we are reachable at (configured + found)
+	std::vector<std::string> lan_now_;           // the LAN addresses it says (configured + found)
 	double pub_t_ = -1e9;
 	bool tk_said_ = false;                       // our record carries our transport key
 	void refresh_reach(double now);

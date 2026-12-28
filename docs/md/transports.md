@@ -188,7 +188,11 @@ folder is the same whichever transport it came by. For `vara-fm` and `vara-hf` t
 ```
 signum --tcp-listen internet:7390                 # accept encrypted links on every address, port 7390
 signum --tcp-listen rf-ip:10.54.1.2:7390          # accept verify-mode links on the mesh address only
+signum --tcp-listen lan                           # encrypted, as internet, but every link answered is a LAN link (port 7390)
 ```
+
+`lan` is the `internet` wire (encrypted) with the link counted as part of the mesh: [Signum instances over a LAN,
+WAN or VPN](#signum-instances-over-a-lan-wan-or-vpn).
 
 Calling out needs no listener. Both modes use the station key (`--key-dir`, the same keys as
 [Encryption](encryption-keys.md); made on first use) and a Noise XX handshake (`Noise_XX_25519_AESGCM_SHA256`; `Noise_XXhfs_25519+MLKEM768_AESGCM_SHA256`, with the hybrid ML-KEM-768 when **both** ends were built with
@@ -231,6 +235,144 @@ Wire format, version 1: `type(1) length(2, big-endian) body`. `P` preamble (`SGN
 [rf-ip: call sign]), `H` the three handshake messages, `A` accept, `D` data (at most 16 kB a record), `E` an
 error in words, `C` orderly end. Both preambles are in the handshake prologue: a changed mode, flag or call sign
 fails the handshake. TCP keepalive (30 s, 6 × 10 s) notices a dead peer.
+
+## Signum instances over a LAN, WAN or VPN
+
+Two or more Signum stations joined by a network (a LAN, a WAN between sites, a VPN) exchange data the same way as
+over the air: sync and file transfer, messages, mail, forms and bundles with their routing and receipts, chat, the
+keyboard link, node records, schedules. The link is the `internet` transport's TCP link (Noise, encrypted, both
+ends proving their key); what differs is its **class**.
+
+### LAN or internet: the class of a link
+
+Every TCP link and address is of one of two classes (owner, 2026-12-27: "lan links count as part of the mesh"):
+
+| Class | What it is | In [routing](routing.md#lan-links-are-part-of-the-mesh) |
+|---|---|---|
+| `lan` | the operator's own network: a LAN, a VPN he marks | part of the mesh, like an RF link: it may be the only link between two parts of the mesh (N0BBB-1 on packet and N0BBB-2 on HF, joined by a LAN) |
+| `internet` | the public internet | an accelerator only, never the only link ([the rule](routing.md#the-internet-an-accelerator-never-the-only-link)) |
+
+A LAN link's transport name is `lan` (the Sync tab, the Chat tab, the node record's links, the route table:
+`TESTB-1 kiss -> TESTB-2 lan -> TESTC signum`). An explicit marking always wins; without one, the address decides:
+
+| Address | Class |
+|---|---|
+| private IPv4 (10/8, 172.16/12, 192.168/16), loopback (127/8, `::1`), link-local (169.254/16, fe80::/10), unique local IPv6 (fc00::/7), a v4-mapped one of those | `lan` |
+| 100.64/10 (carrier-grade NAT; also Tailscale's addresses) | `internet`, unless marked: a carrier's NAT is not the operator's network |
+| a name: `localhost`, or ending in `.local`, `.lan`, `.home.arpa`, `.localhost` | `lan` |
+| any other name or address | `internet` (names are not looked up for this: the class must not depend on DNS) |
+
+**Markings.** In the address book, the kind `lan` or the word `class=lan` / `class=internet` after the address:
+
+```
+N0BBB-2    lan        192.168.1.21:7390               # a LAN link (also what an internet line to this address is)
+N0BBB-2    internet   192.168.1.21:7390               # the same: a private address is lan by itself
+N0XYZ      lan        n0xyz.vpn.example.org:7390      # a VPN the operator counts as his own network
+N0XYZ      internet   10.8.0.2:7390  class=internet   # a VPN over the internet, NOT counted as the mesh
+```
+
+On a listener: `--tcp-listen lan[:[ADDR:]PORT]` (encrypted; every link answered there is a LAN link),
+`--tcp-listen internet[:...]` (a caller from a private address is a LAN link, any other the internet), and
+`,class=lan|internet|auto` after either. A relay is always the internet. `rf-ip` (an amateur IP mesh) is RF
+already, and takes no class.
+
+**A VPN over the internet fails when the internet does.** A WireGuard or OpenVPN tunnel with private addresses is
+`lan` by its addresses, so the router counts it as part of the mesh; if it rides the public internet and the
+mesh must not depend on the internet (the reason for the accelerator rule), mark it `class=internet` (address
+book) or listen with `,class=internet`.
+
+**Each end classes its own side** (the address it called, the listener it answered on); nothing about the class
+goes on the wire. When the two ends of one link disagree, the router takes it as the internet (the safe side).
+
+### Designated ports
+
+A listener given without a port takes the **designated port**, 7390 (`--tcp-port N` sets another): `--tcp-listen
+lan` is enough. When the port is taken (another Signum on this machine), the listener takes the next free one, up
+to 9 above, and says so (`--tcp-listen lan: port 7390 is taken (another Signum on this machine?): using 7391`); the
+node record says the port it got, so the other stations still find it. A port given (`lan:7391`) is that port or
+an error. Two instances on one machine therefore need nothing but their own folders (as `signum-loopback-default`
+gives them) and `--tcp-listen lan` each; to pin the ports, give them (`lan:127.0.0.1:7391` and `lan:127.0.0.1:7392`).
+A firewall must let the designated port in on the LAN, and should not
+forward it from the internet unless the station is meant to be called from there (its links are refused without a
+stored key either way).
+
+### The map entry: LAN addresses in the node record
+
+A station's [node record](nodes.md#what-a-record-holds) says where it is called on a LAN or VPN (`r` → `l`, at most
+8 addresses, each `HOST:PORT`; the class is the field: `a` holds the internet ones). By default (`--tcp-lan auto`)
+these are the addresses its `lan` and `internet` listeners answer at: the bound address when a listener is bound to
+one (a private one, or any one on a `lan` listener), or every private address of the machine for a listener on all
+addresses (never loopback or link-local: no use to another machine). `--tcp-lan HOST:PORT` (repeatable) adds the
+address others should use where it differs from the bound one (a VPN, a NAT between sites); `--tcp-lan none` says
+nothing. A listener with `class=internet` adds none. The record floods the mesh like any record, so every station
+learns these addresses: say none if the LAN's addressing is private information.
+
+**A station that reads it connects without an address-book line**, under the TCP trust rules, which do not change:
+the far station's transport key must be **stored here** for its call (`transport_import`, the Keys tab; or a
+bootstrap running for that call, `--tcp-bootstrap` / `transport_bootstrap`, which stores it on the first link). A
+record never makes a key trusted for data. So the one step between two of an operator's own nodes is the key
+exchange (once); after it, either reaches the other at the address its record gives, and the router uses the link.
+A LAN address is called as the record gives it (a private address learnt for the *internet* class is still never
+called: `learnt_addr_ok`).
+
+**The first contact needs a way to get the record.** A record travels with a sync. Two stations that have never
+linked get each other's records over any other link (two that met on the air, or through a third station), or the
+first link is made from an address-book line; after that the record's address is enough. Finding each other on a
+LAN with no record and no address-book line (a broadcast or mDNS announcement) is not built.
+
+### Moving traffic on by itself: the LAN sync
+
+A station whose best way to a neighbour is a LAN link syncs with it **by itself** (`--lan-sync on|off|MIN`, default
+on, every 5 minutes): within seconds when something is queued for that neighbour (a bundle passed on), and every
+`MIN` minutes otherwise, so what the neighbour holds comes in too. That is how N0BBB-1 hands a bundle to N0BBB-2
+without anyone calling. It uses the LAN ways only (it never falls back to a radio), and never while another link or
+sync is up or being set up, or while the station is not listening for sync calls. Each sync takes the station's
+one sync at a time for its few seconds, so an HF call that comes in during one is not answered (it is called
+again). RF hops are not called by themselves: they go with the next sync (the [schedule](schedule.md), or by hand),
+as before.
+
+### The owner's example: packet, a LAN, HF
+
+N0AAA has 1200 baud packet only; N0CCC Pactor/P3 on HF only; N0BBB runs two nodes, N0BBB-1 on packet and N0BBB-2
+on HF, joined by his LAN:
+
+```
+N0BBB-1:  signum --call N0BBB-1 --kiss-modem 127.0.0.1:8001 --tcp-listen lan        # address book: N0AAA kiss N0AAA
+N0BBB-2:  signum --call N0BBB-2 --tcp-listen lan                                     # (HF: Signum's own modem)
+          (once: transport_import of each other's key; the first link from an address-book line or a record)
+```
+
+Once each link has had a contact and the records have flooded, N0AAA's router finds `N0BBB-1 kiss -> N0BBB-2 lan ->
+N0CCC signum` from the map entries alone (no address book entry for N0CCC anywhere). N0AAA hands the bundle to
+N0BBB-1 at its next packet sync; N0BBB-1 passes it to N0BBB-2 over the LAN by itself; N0BBB-2 to N0CCC at its next
+HF sync; the receipt comes back the same way. Every hop takes custody, as on RF ([Bundles](bundles.md)).
+
+### Every feature over IP
+
+| Feature | Over a LAN link | Notes |
+|---|---|---|
+| File sync, messages, mail, forms, bundles, receipts, node records, aliases, schedules (`sched_export`), bulletins | yes | they ride the sync, which runs over any transport |
+| Routing across transports (packet -> LAN -> HF) with custody and a receipt | yes | tested (below) |
+| Chat | yes | chosen as a sync's way; tested |
+| The keyboard link (Link Control's Connect) | yes | the same choice of way as a chat; not run over a `lan` link in these tests |
+| Soundings and the connectivity probes | not a sounding | a sounding is Signum's own on-air waveform; over IP the equivalent is a reachability probe, built separately as a transport-agnostic feature. The hook it needs is here: a TCP link of class `lan` or `internet`, its transport name in `Link::info()` (`lan`, `internet`), `Hub::routes()` for the ways to a station, and each sync's contact (`contacts.json`) as the link's history |
+| The channel chart (LQA) | no | it is measured from soundings on the air |
+| Pat and the host interfaces | no | they are Signum's own modem's interfaces |
+
+### What was tested (2026-12-27, build VM, no radio)
+
+`tests/ipmesh_live_test.py` (not in the public repository): part 1, four stations: TESTA and TESTB-1 over two Dire
+Wolfs (1200 AFSK, KISS) on the ALSA loopback, TESTB-1 and TESTB-2 over TCP on 127.0.0.1 (class lan; TESTB-1's address
+book names TESTB-2 once, TESTB-2 learns TESTB-1's address from its record), TESTB-2 and TESTC on Signum's own modem
+(P3) over a FIFO audio pair. A's message to TESTC went by the path A found from the records, TESTB-1 passed it on
+over the LAN by itself, it was delivered and the receipt came back (235 s from the send to the receipt at A, with the test's syncs called by hand on the RF hops; 27 checks, all ok). Part 2, two instances on one machine with
+`--tcp-listen lan`: the second took the next port by itself; after one sync on the air (the records), a sync and a
+chat went over the LAN with no address book. `tests/ipmesh_test.cpp`: the classes and markings, the listener's
+syntax, the address book, the record's addresses, the router (a LAN-only bridge used, an internet-only one held,
+a disagreeing link held), per-node measurements, and the same four-station example in memory.
+
+Not tested: a real LAN between two machines, a VPN, IPv6 LAN addresses on the wire, Windows (the address listing
+is written for it, not run), a station behind a firewall that drops the designated port.
 
 ## AX.25 packet through Dire Wolf
 

@@ -697,7 +697,8 @@ edited as JSON. It works with no internet: everything comes from the records tha
 - **Nodes**: node name (with *✓ N0GQ* when its call key checks), labels, position (at the precision it was sent),
   links, services, valid until (and expired or revoked), trust and key fingerprint. A call with several nodes gets
   a heading line (*N0GQ · 2 nodes · mail home N0GQ-2*) with its nodes under it. A click shows everything the
-  record says, links with speed and reliability included, and its **watch plan** (UTC): each transport and
+  record says, links with speed and reliability included (a LAN link says *LAN: part of the mesh*, an internet one
+  *internet: an accelerator only*), the **LAN** addresses it is called at beside the **Internet** ones, and its **watch plan** (UTC): each transport and
   frequency, the times and days, whether it answers calls there, where the entry came from, and *now* on the ones
   that hold at the moment. Find also matches a transport or a frequency in a plan. On the Soundings map, a station
   known only from its record shows the transports and frequencies it is listening on now beside its labels.

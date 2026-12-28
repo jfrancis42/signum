@@ -460,8 +460,9 @@ size_t TcpLink::kernel_unacked() const
 Info TcpLink::info() const
 {
 	Info i;
-	i.transport = ch_.mode() == SecureChannel::INTERNET ? "internet" : "rf-ip";
-	i.detail = ch_.mode() == SecureChannel::INTERNET ? (relay_.empty() ? "TCP, encrypted" : "TCP through relay " + relay_ + ", encrypted end to end")
+	i.transport = ch_.mode() == SecureChannel::INTERNET ? (lan_ ? "lan" : "internet") : "rf-ip";
+	if (ch_.mode() == SecureChannel::INTERNET) i.net_class = lan_ ? "lan" : "internet";
+	i.detail = ch_.mode() == SecureChannel::INTERNET ? (relay_.empty() ? (lan_ ? "TCP on a LAN, encrypted" : "TCP, encrypted") : "TCP through relay " + relay_ + ", encrypted end to end")
 	                                                 : ch_.plain() ? "TCP over amateur RF, unsigned" : "TCP over amateur RF, verify";
 	i.channel = where_;
 	i.rf = ch_.mode() != SecureChannel::INTERNET;
@@ -555,7 +556,7 @@ void TcpLink::pump(double now)
 		st_ = State::CONNECTED;
 		t_up_ = now;
 		if (ch_.plain()) { if (log) log((caller_ ? "linked to " : "link from ") + ch_.peer_call + " over rf-ip (unsigned: nothing proves who it is)"); }
-		else if (log) log((caller_ ? "linked to " : "link from ") + ch_.peer_call + " over " + (ch_.mode() == SecureChannel::INTERNET ? "the internet (encrypted" : "rf-ip (verify") +
+		else if (log) log((caller_ ? "linked to " : "link from ") + ch_.peer_call + " over " + (ch_.mode() == SecureChannel::INTERNET ? (lan_ ? "a LAN (encrypted" : "the internet (encrypted") : "rf-ip (verify") +
 		             (ch_.pq ? ", post-quantum" : "") + (ch_.sign ? ", signed" : "") + "), key " + sc::fingerprint(ch_.peer_pub) + ", SAS " + ch_.sas);
 	}
 	// write what is waiting (the relay's control channel first: nothing of ours goes before the splice)
@@ -590,16 +591,59 @@ TcpAdapter::~TcpAdapter()
 	for (auto &l : listeners) if (l.fd >= 0) os::close(l.fd);
 }
 
-bool TcpAdapter::parse_listen(const std::string &spec, Listener &l, std::string &err)
+bool TcpAdapter::parse_listen(const std::string &spec0, Listener &l, std::string &err)
 {
+	// MODE[:[ADDR:]PORT][,class=lan|internet|auto]; MODE internet, lan (internet mode, every link it answers of class
+	// lan) or rf-ip; no port: the designated one
+	std::string spec = spec0, cls;
+	const size_t comma = spec.find(',');
+	if (comma != std::string::npos) {
+		const std::string o = spec.substr(comma + 1);
+		spec = spec.substr(0, comma);
+		if (o.compare(0, 6, "class=") != 0) { err = "--tcp-listen " + spec0 + ": the only option is class=lan|internet|auto"; return false; }
+		cls = o.substr(6);
+		if (cls != "lan" && cls != "internet" && cls != "auto") { err = "--tcp-listen " + spec0 + ": class=lan, class=internet or class=auto"; return false; }
+	}
 	const size_t c = spec.find(':');
 	const std::string m = spec.substr(0, c);
+	l.cls = 'a';
 	if (m == "internet") l.mode = SecureChannel::INTERNET;
+	else if (m == "lan") { l.mode = SecureChannel::INTERNET; l.cls = 'l'; }
 	else if (m == "rf-ip") l.mode = SecureChannel::RFIP;
-	else { err = "--tcp-listen " + spec + ": give internet:[ADDR:]PORT or rf-ip:[ADDR:]PORT"; return false; }
-	if (c == std::string::npos || c + 1 >= spec.size()) { err = "--tcp-listen " + spec + ": no port"; return false; }
-	l.spec = spec;
+	else { err = "--tcp-listen " + spec0 + ": give internet|lan|rf-ip[:[ADDR:]PORT][,class=lan|internet]"; return false; }
+	if (!cls.empty()) {
+		if (l.mode != SecureChannel::INTERNET) { err = "--tcp-listen " + spec0 + ": class= is for internet and lan listeners (rf-ip is amateur RF)"; return false; }
+		l.cls = cls == "lan" ? 'l' : cls == "internet" ? 'i' : 'a';
+	}
+	l.host.clear();
+	l.port = 0;
+	if (c != std::string::npos) {
+		const std::string rest = spec.substr(c + 1);
+		if (rest.empty()) { err = "--tcp-listen " + spec0 + ": no port after the colon"; return false; }
+		size_t k = rest.rfind(':');
+		if (rest.back() == ']') k = std::string::npos;   // [V6] alone: the designated port there
+		std::string port = k == std::string::npos ? rest : rest.substr(k + 1);
+		if (k != std::string::npos) l.host = rest.substr(0, k);
+		if (l.host.size() > 1 && l.host.front() == '[' && l.host.back() == ']') l.host = l.host.substr(1, l.host.size() - 2);
+		if (port.empty() && !l.host.empty()) { err = "--tcp-listen " + spec0 + ": no port"; return false; }
+		bool digits = !port.empty() && port.size() <= 5;
+		for (char ch : port) digits = digits && ch >= '0' && ch <= '9';
+		if (!digits) {   // MODE:ADDR without a port (an IPv4 address or a name): the designated port at that address
+			if (k != std::string::npos) { err = "--tcp-listen " + spec0 + ": " + port + " is not a port"; return false; }
+			l.host = rest;
+		} else {
+			l.port = std::atoi(port.c_str());
+			if (l.port < 1 || l.port > 65535) { err = "--tcp-listen " + spec0 + ": " + port + " is not a port"; return false; }
+		}
+	}
+	l.spec = spec0;
 	return true;
+}
+
+std::string TcpAdapter::Listener::where() const
+{
+	const std::string h = host.empty() ? std::string("*") : host.find(':') != std::string::npos ? "[" + host + "]" : host;
+	return std::string(mode == SecureChannel::RFIP ? "rf-ip " : cls == 'l' ? "lan " : cls == 'i' ? "internet " : "internet/lan ") + h + ":" + std::to_string(bound ? bound : port);
 }
 
 std::string TcpAdapter::ensure_key()
@@ -615,32 +659,41 @@ std::string TcpAdapter::ensure_key()
 std::string TcpAdapter::open_listeners()
 {
 	for (auto &l : listeners) {
-		std::string rest = l.spec.substr(l.spec.find(':') + 1), host, port;
-		const size_t c = rest.rfind(':');
-		if (c == std::string::npos) port = rest;
-		else { host = rest.substr(0, c); port = rest.substr(c + 1); }
-		if (host.size() > 1 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
-		addrinfo hints{}, *res = nullptr;
-		hints.ai_socktype = SOCK_STREAM;
-		hints.ai_flags = AI_PASSIVE;
-		hints.ai_family = host.empty() ? AF_INET6 : AF_UNSPEC;
-		if (os::getaddrinfo(host.empty() ? nullptr : host.c_str(), port.c_str(), &hints, &res) != 0 || !res) return "--tcp-listen " + l.spec + ": bad address";
-		const int fd = os::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
-		const int one = 1, zero = 0;
-		if (fd >= 0) {
-			os::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-			if (res->ai_family == AF_INET6 && host.empty()) os::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);   // both v4 and v6
-		}
-		if (fd < 0 || os::bind(fd, res->ai_addr, res->ai_addrlen) != 0 || os::listen(fd, 8) != 0) {
-			const std::string e = std::strerror(errno);
-			if (fd >= 0) os::close(fd);
+		const std::string &host = l.host;
+		// the port given, or the designated one; that one taken (another Signum on this machine): the next free one
+		const int first = l.port ? l.port : default_port, last = l.port ? l.port : default_port + kPortSpan;
+		std::string why;
+		for (int p = first; p <= last && l.fd < 0; p++) {
+			const std::string port = std::to_string(p);
+			addrinfo hints{}, *res = nullptr;
+			hints.ai_socktype = SOCK_STREAM;
+			hints.ai_flags = AI_PASSIVE;
+			hints.ai_family = host.empty() ? AF_INET6 : AF_UNSPEC;
+			if (os::getaddrinfo(host.empty() ? nullptr : host.c_str(), port.c_str(), &hints, &res) != 0 || !res) return "--tcp-listen " + l.spec + ": bad address";
+			const int fd = os::socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
+			const int one = 1, zero = 0;
+			if (fd >= 0) {
+				os::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+				if (res->ai_family == AF_INET6 && host.empty()) os::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);   // both v4 and v6
+			}
+			if (fd < 0 || os::bind(fd, res->ai_addr, res->ai_addrlen) != 0 || os::listen(fd, 8) != 0) {
+				const int en = errno;
+				why = std::strerror(en);
+				if (fd >= 0) os::close(fd);
+				os::freeaddrinfo(res);
+				if (en == EADDRINUSE && p < last) continue;
+				return "--tcp-listen " + l.spec + " (port " + port + "): " + why;
+			}
 			os::freeaddrinfo(res);
-			return "--tcp-listen " + l.spec + ": " + e;
+			os::fcntl(fd, F_SETFL, os::fcntl(fd, F_GETFL) | O_NONBLOCK);
+			l.fd = fd;
+			l.bound = p;
+			if (p != first && log) log("--tcp-listen " + l.spec + ": port " + std::to_string(first) + " is taken (another Signum on this machine?): using " + port);
 		}
-		os::freeaddrinfo(res);
-		os::fcntl(fd, F_SETFL, os::fcntl(fd, F_GETFL) | O_NONBLOCK);
-		l.fd = fd;
-		if (log) log("listening on " + l.spec + (l.mode == SecureChannel::INTERNET ? " (internet: encrypted)" : hfsync::signing::built() ? " (rf-ip: verify, data in clear)" : " (rf-ip: unsigned, data in clear)"));
+		if (l.fd < 0) return "--tcp-listen " + l.spec + ": " + why;
+		if (log)
+			log("listening on " + l.where() + (l.mode == SecureChannel::INTERNET ? (l.cls == 'l' ? " (lan: encrypted; every link answered here is a LAN link)" : l.cls == 'i' ? " (internet: encrypted)" : " (encrypted; a caller from a private address is a LAN link, else the internet)")
+		                                   : hfsync::signing::built() ? " (rf-ip: verify, data in clear)" : " (rf-ip: unsigned, data in clear)"));
 	}
 	return listeners.empty() ? "" : ensure_key();
 }
@@ -685,15 +738,16 @@ std::shared_ptr<Link> TcpAdapter::call(const std::string &peer, const std::strin
 	if (addr.compare(0, 6, "relay:") == 0) {
 		// through a relay: relay:CALL@HOST:PORT (an internet link only: an amateur IP mesh needs no relay)
 		const size_t at = addr.find('@');
-		if (kind != "internet") { err = "a relay carries internet links only"; return nullptr; }
+		if (kind != "internet") { err = "a relay carries internet links only (not " + kind + ")"; return nullptr; }
 		if (at == std::string::npos || at <= 6) { err = "address " + addr + ": give relay:CALL@HOST:PORT"; return nullptr; }
 		relay = upper(addr.substr(6, at - 6));
 		if (!sc::valid_call(relay)) { err = "address " + addr + ": not a call sign before the @"; return nullptr; }
 		where = addr.substr(at + 1);
 	}
 	if (!split_hostport(where, host, port)) { err = "address " + addr + ": give HOST:PORT"; return nullptr; }
-	auto l = std::make_shared<TcpLink>(true, kind == "internet" ? SecureChannel::INTERNET : SecureChannel::RFIP, mycall ? mycall() : "", peer,
+	auto l = std::make_shared<TcpLink>(true, kind == "rf-ip" ? SecureChannel::RFIP : SecureChannel::INTERNET, mycall ? mycall() : "", peer,
 	                                   relay.empty() ? addr : relay + "@" + where, &trust, sign);
+	l->set_lan(kind == "lan" && relay.empty());   // (the Hub's kind is the class: the address book's marking or the address, reach.hpp)
 	l->log = log;
 	if (!relay.empty()) { l->via_relay(relay, "CALL " + upper(peer) + "\n", &relay_trust, mycall ? mycall() : ""); relayed_out_++; }
 	l->dial(host, port);
@@ -720,6 +774,8 @@ void TcpAdapter::pump(double now)
 				continue;
 			}
 			auto l = std::make_shared<TcpLink>(false, L.mode, mycall ? mycall() : "", "", from, &trust, sign);
+			// its class: the listener's marking, else the caller's address (reach.hpp)
+			if (L.mode == SecureChannel::INTERNET) l->set_lan(L.cls == 'l' || (L.cls == 'a' && host_is_lan(host)));
 			l->log = log;
 			l->adopt(fd);
 			live_.push_back(l);
@@ -751,10 +807,15 @@ void TcpAdapter::pump(double now)
 std::string TcpAdapter::status_json() const
 {
 	std::string ls = "[";
-	for (size_t i = 0; i < listeners.size(); i++) ls += (i ? "," : "") + std::string("{\"spec\":") + jsonm::quote(listeners[i].spec) + ",\"open\":" + (listeners[i].fd >= 0 ? "true" : "false") + "}";
+	for (size_t i = 0; i < listeners.size(); i++) {
+		const Listener &L = listeners[i];
+		ls += (i ? "," : "") + std::string("{\"spec\":") + jsonm::quote(L.spec) + ",\"open\":" + (L.fd >= 0 ? "true" : "false") + ",\"port\":" + std::to_string(L.bound) +
+		      ",\"address\":" + jsonm::quote(L.host) + ",\"mode\":" + jsonm::quote(L.mode == SecureChannel::RFIP ? "rf-ip" : "internet") +
+		      ",\"class\":" + jsonm::quote(L.mode == SecureChannel::RFIP ? "rf" : L.cls == 'l' ? "lan" : L.cls == 'i' ? "internet" : "auto") + "}";
+	}
 	ls += "]";
 	const bool key = trust.ks && trust.ks->has_key();
-	return "{\"name\":\"tcp\",\"serves\":[\"internet\",\"rf-ip\"],\"listeners\":" + ls + ",\"listening\":" + (listen_ ? "true" : "false") +
+	return "{\"name\":\"tcp\",\"serves\":[\"internet\",\"lan\",\"rf-ip\"],\"default_port\":" + std::to_string(default_port) + ",\"listeners\":" + ls + ",\"listening\":" + (listen_ ? "true" : "false") +
 	       ",\"trust\":" + (trust.need_verified ? "\"verified\"" : "\"stored\"") + ",\"sign\":" + (sign ? "true" : "false") +
 	       ",\"key\":" + jsonm::quote(key ? sc::fingerprint(trust.ks->me().pub) : std::string()) +
 	       ",\"pq\":" +

@@ -216,6 +216,7 @@ bool process_exists(long pid);                          // is there a process wi
 bool random_bytes(void *buf, size_t n);                 // the system's random numbers
 double free_bytes(const std::string &path);              // the free space where path is (an unprivileged user's), -1 unknown
 std::vector<std::string> global_v6_addresses();         // this machine's global (2000::/3) IPv6 addresses
+std::vector<std::string> local_addresses();             // every unicast address of this machine (IPv4 and IPv6, numeric, no zone)
 std::string exe_path();                                 // this program's file, "" unknown
 
 // Called first thing in main(). Windows: points the variables the code reads for a user's folders where Windows keeps

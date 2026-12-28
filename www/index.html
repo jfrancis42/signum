@@ -3720,11 +3720,12 @@ function ntDetail() {
       ["Position", ntPos(n)], ["Labels", (n.labels || []).map(l => esc("@" + l.name) + (l.group ? " (group)" : "") + (l.controlled ? (l.proven ? " (granted)" : " (no grant)") : "")).join(", ") || "—"],
       ["Services", esc((n.services || []).join(", ")) || "—"], ["Storage", n.store >= 0 ? "about 10^" + n.store + " MB free" : "—"],
       ["Internet", n.reach && (n.reach.direct.length || n.reach.relay || n.reach.via.length) ? esc([...n.reach.direct, n.reach.relay ? "relay " + n.reach.relay : "", ...(n.reach.via || []).map(x => "via " + x)].filter(x => x).join(", ")) : "—"],
+      ["LAN", n.reach && (n.reach.lan || []).length ? esc(n.reach.lan.join(", ")) + " (class lan: part of the mesh)" : "—"],
       ["Issued", ndDate(n.issued) + " (sequence " + n.seq + ")"], ["Valid until", ndDate(n.expires)], ["From", esc(n.from || "—")],
       ["Key", `${esc(n.trust)} <code>${esc(n.key)}</code>`], ["Size", n.bytes + " bytes"],
       ["Flavor", esc(n.flavor || "?") + (n.flavor_said ? "" : " (not said: an older build)") + (n.flavor_note ? ` <span class="bad-t">⚠ ${esc(n.flavor_note)}</span>` : "")]]) +
       `<div class="schh">Watch (UTC)</div>` + (ntWatchRows(n) || `<div class="ntmem">nothing said</div>`) +
-      `<div class="schh">Links</div>` + ((n.links || []).map(l => `<div class="ntmem">${esc(l.peer)} · ${esc(l.transport)}${l.channel ? " " + esc(l.channel) + " kHz" : ""}${l.bps ? " · " + Math.round(l.bps) + " B/s" : ""}${l.q >= 0 ? " · " + Math.round(l.q * 100) + "% reliable" : ""}${l.last ? " · last " + ndDate(l.last).slice(0, 10) : ""}</div>`).join("") || `<div class="ntmem">none</div>`) +
+      `<div class="schh">Links</div>` + ((n.links || []).map(l => `<div class="ntmem">${esc(l.peer)} · ${esc(l.transport)}${l.transport === "lan" ? " (LAN: part of the mesh)" : l.mesh === false ? " (internet: an accelerator only)" : ""}${l.channel ? " " + esc(l.channel) + " kHz" : ""}${l.bps ? " · " + Math.round(l.bps) + " B/s" : ""}${l.q >= 0 ? " · " + Math.round(l.q * 100) + "% reliable" : ""}${l.last ? " · last " + ndDate(l.last).slice(0, 10) : ""}</div>`).join("") || `<div class="ntmem">none</div>`) +
       ntRaw(n.raw_env, n.raw_body);
   } else {
     const a = ((d.aliases || {}).list || []).find(x => x.name === ntSel.id);

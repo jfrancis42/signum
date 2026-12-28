@@ -38,6 +38,30 @@ bool Station::arg(int &i, int argc, char **argv)
 		o_.tcp_listen.push_back(v);
 		return true;
 	}
+	if (a == "--tcp-port") {
+		value(i, argc, argv, v);
+		const int p = std::atoi(v.c_str());
+		if (p < 1 || p > 65535 - TcpAdapter::kPortSpan) { std::fprintf(stderr, "--tcp-port: the designated TCP port (1-%d; default %d)\n", 65535 - TcpAdapter::kPortSpan, TcpAdapter::kDefaultPort); std::exit(2); }
+		o_.tcp_port = p;
+		return true;
+	}
+	if (a == "--tcp-lan") {
+		value(i, argc, argv, v);
+		if (v == "auto") o_.lan_auto = true;
+		else if (v == "none") { o_.lan_auto = false; o_.lan.clear(); }
+		else if (reach_addr_ok(v)) o_.lan.push_back(v);
+		else { std::fprintf(stderr, "--tcp-lan: HOST:PORT ([V6]:PORT), auto or none\n"); std::exit(2); }
+		return true;
+	}
+	if (a == "--lan-sync") {
+		value(i, argc, argv, v);
+		const double m = std::atof(v.c_str());
+		if (v == "on") hub.lan_sync = true;
+		else if (v == "off") hub.lan_sync = false;
+		else if (m >= 0.2 && m <= 1440) { hub.lan_sync = true; hub.lan_poll_s = m * 60; }
+		else { std::fprintf(stderr, "--lan-sync: on, off or MINUTES (0.2-1440) between syncs with a station reached over a LAN (default on, 5)\n"); std::exit(2); }
+		return true;
+	}
 	if (a == "--tcp-trust") {
 		value(i, argc, argv, v);
 		if (v != "stored" && v != "verified") { std::fprintf(stderr, "--tcp-trust: stored or verified (first contact only by --tcp-bootstrap CALL)\n"); std::exit(2); }
@@ -146,13 +170,22 @@ void Station::usage(FILE *f)
 	std::fprintf(f,
 	             "Transports for sync besides Signum's radio link (docs/md/transports.md; the station picks one, never the user):\n"
 	             "  --address-book FILE     which transports reach which station (default $XDG_CONFIG_HOME/signum/address-book):\n"
-	             "                          lines CALL internet HOST:PORT | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n                          | CALL vara-fm|vara-hf [CALL][@HOST:PORT] | CALL ardop [CALL][@HOST:PORT] | CALL pactor [CALL][@PORT]\n                          | CALL kiss [CALL-SSID][@HOST:PORT|@SERIAL]\n"
+	             "                          lines CALL internet|lan HOST:PORT [class=lan|internet] | CALL rf-ip HOST:PORT | CALL ax25 CALL-SSID[@HOST:PORT]\n                          | CALL vara-fm|vara-hf [CALL][@HOST:PORT] | CALL ardop [CALL][@HOST:PORT] | CALL pactor [CALL][@PORT]\n                          | CALL kiss [CALL-SSID][@HOST:PORT|@SERIAL]\n"
 	             "  --use-modem auto|own|vara|ardop|kiss|agw|scs|tcp[:WHERE]  the modem every outgoing chat and sync link uses:\n"
 	             "                          auto (default) = the station's choice (address book, measurements); own = Signum's\n"
 	             "                          own radio link only; a kind = that external modem only (the first configured, or the\n"
 	             "                          one at WHERE, e.g. vara:127.0.0.1:8300). Calls are answered on every modem either way\n"
-	             "  --tcp-listen MODE:[ADDR:]PORT  accept TCP links: MODE internet (encrypted) or rf-ip (an amateur IP mesh:\n"
-	             "                          verify, data in clear); repeatable. Calling out needs no listener\n"
+	             "  --tcp-listen MODE[:[ADDR:]PORT][,class=lan|internet]  accept TCP links: MODE internet (encrypted; a caller\n"
+	             "                          from a private address is a LAN link, else the internet), lan (encrypted; every link\n"
+	             "                          answered there is a LAN link: part of the mesh) or rf-ip (an amateur IP mesh: verify,\n"
+	             "                          data in clear); no port: the designated one (--tcp-port), or the next free one when\n"
+	             "                          another Signum on this machine holds it; repeatable. Calling out needs no listener\n"
+	             "  --tcp-port N            the designated TCP port (default 7390): what a --tcp-listen without a port uses\n"
+	             "  --lan-sync on|off|MIN   sync by itself with each station reached over a LAN link: within seconds when\n"
+	             "                          something is queued for it, else every MIN minutes (default on, 5)\n"
+	             "  --tcp-lan HOST:PORT|auto|none  where stations on the same LAN or VPN call this one, said in its node record\n"
+	             "                          (repeatable; auto, the default: the private addresses of this machine that a lan or\n"
+	             "                          internet listener answers at; none: say nothing)\n"
 	             "  --tcp-trust stored|verified  a TCP link needs the far station's key stored here (default), or stored and verified\n"
 	             "  --tcp-bootstrap CALL    allow first contact with CALL over TCP for 30 minutes (its key is then stored)\n"
 	             "  --tcp-sign on|off       rf-ip: a tag on every record (default on)\n"
@@ -237,6 +270,7 @@ std::string Station::start(Core &core, const std::string &state_dir)
 	tcp->trust.need_verified = o_.trust == "verified";
 	tcp->trust.log = tcp->log;
 	tcp->sign = o_.sign;
+	tcp->default_port = o_.tcp_port;
 	for (const std::string &b : o_.bootstrap) tcp->trust.bootstrap[base_call(b)] = mono_now() + 1800;
 	for (const std::string &s : o_.tcp_listen) {
 		TcpAdapter::Listener l; std::string e; TcpAdapter::parse_listen(s, l, e);
@@ -395,28 +429,62 @@ void Station::refresh_reach(double now)
 			}
 		}
 	pub_now_ = p;
+	// the LAN addresses (class lan, reach.hpp): given by hand, then those our lan and internet listeners answer at
+	// (bound to one address: that one, when it is a private one or the listener is lan; on every address: this
+	// machine's private addresses, never loopback, which is no use to another machine)
+	std::vector<std::string> lp = o_.lan;
+	if (o_.lan_auto && tcp_ && !training::on()) {
+		std::vector<std::string> mine;
+		bool got = false;
+		for (const auto &l : tcp_->listeners) {
+			if (l.mode != SecureChannel::INTERNET || l.fd < 0 || l.cls == 'i') continue;
+			const std::string port = std::to_string(l.bound);
+			auto add = [&](const std::string &h) {
+				const std::string x = (h.find(':') != std::string::npos ? "[" + h + "]" : h) + ":" + port;
+				if (std::find(lp.begin(), lp.end(), x) == lp.end() && lp.size() < 8 && reach_addr_ok(x)) lp.push_back(x);
+			};
+			if (!l.host.empty() && l.host != "::" && l.host != "0.0.0.0") {
+				if (l.cls == 'l' || host_is_lan(l.host)) add(l.host);
+				continue;
+			}
+			if (!got) { mine = os::local_addresses(); got = true; }
+			for (const std::string &h : mine) {
+				if (h == "::1" || h.compare(0, 4, "127.") == 0 || h.compare(0, 5, "fe80:") == 0) continue;   // (link-local needs a zone: not callable from a record)
+				if (host_is_lan(h)) add(h);
+			}
+		}
+	}
+	lan_now_ = lp;
 	NodeReach r;
 	if (ks_ && ks_->has_key()) { r.tk = hfsync::b64_encode(ks_->me().pub.data(), ks_->me().pub.size()); tk_said_ = true; }
 	r.a = p;
+	r.l = lp;
 	if (relay_ && relay_->is_open()) r.ro = relay_->o.advert;
 	if (tcp_ && !tcp_->registered().empty()) r.via.push_back(tcp_->registered());
 	if (hub.reach.set_own(r)) say("this station's node record will say: reachable at " + (r.a.empty() ? std::string("no public address") : r.a.front() + (r.a.size() > 1 ? " (+" + std::to_string(r.a.size() - 1) + ")" : "")) +
+	                              (r.l.empty() ? "" : "; on the LAN at " + r.l.front() + (r.l.size() > 1 ? " (+" + std::to_string(r.l.size() - 1) + ")" : "")) +
 	                              (r.ro.empty() ? "" : "; relay at " + r.ro) + (r.via.empty() ? "" : "; through relay " + r.via.front()));
 }
 
-// The ways to `peer` its node record gives: its direct addresses, then each relay it is registered with (at the
-// address that relay's own record gives). Only for a peer whose transport key is stored here (nothing else can link
-// to it), and never a private address (learnt_addr_ok).
+// The ways to `peer` its node record gives: its LAN addresses (class lan: docs/md/transports.md "Signum instances
+// over a LAN, WAN or VPN"), its direct addresses, then each relay it is registered with (at the address that relay's
+// own record gives). Only for a peer whose transport key is stored here, or for which a bootstrap (first contact,
+// started by hand) is running: nothing else can link to it (the TCP trust rules: a record never makes a key trusted).
+// A direct (internet) address is never a private one (learnt_addr_ok); a LAN address is called as the record gives it.
 std::vector<Address> Station::learnt(const std::string &peer) const
 {
 	std::vector<Address> out;
 	NodeReach r;
-	const std::string b = base_call(peer);
-	if (!ks_ || !ks_->peer(b) || (!hub.reach.peer(upper(peer), r) && !hub.reach.peer(b, r))) return out;
-	for (const std::string &a : r.a) if (learnt_addr_ok(a)) out.push_back(Address{b, "internet", a, ""});
+	const std::string b = base_call(peer), u = upper(peer);
+	if (!ks_ || (!hub.reach.peer(u, r) && !hub.reach.peer(b, r))) return out;
+	bool boot = false;
+	if (tcp_) for (const auto &kv : tcp_->trust.bootstrap) boot = boot || ((kv.first == b || kv.first == u) && kv.second > mono_now());
+	if (!ks_->peer(u) && !boot) return out;
+	if (!training::on()) for (const std::string &a : r.l) out.push_back(Address{u, "lan", a, "", ""});
+	for (const std::string &a : r.a) if (learnt_addr_ok(a)) out.push_back(Address{u, "internet", a, "", ""});
 	for (const std::string &v : r.via) {
 		NodeReach rr;
-		if (hub.reach.peer(v, rr) && !rr.ro.empty() && learnt_addr_ok(rr.ro)) out.push_back(Address{b, "internet", "relay:" + v + "@" + rr.ro, ""});
+		if (hub.reach.peer(v, rr) && !rr.ro.empty() && learnt_addr_ok(rr.ro)) out.push_back(Address{u, "internet", "relay:" + v + "@" + rr.ro, "", ""});
 	}
 	return out;
 }

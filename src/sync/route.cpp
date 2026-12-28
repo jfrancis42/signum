@@ -15,6 +15,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <limits>
 
@@ -81,8 +82,10 @@ bool transport_rf(const std::string &tr)
 	static const char *rf[] = {"signum", "signum-hf", "ax25", "ax25-1200", "ax25-9600", "rf-ip", "vara-fm", "vara-hf", "ardop", "pactor", "kiss", "robust-packet"};
 	for (const char *x : rf) if (tr == x) return true;
 	if (signum::training::sim_kind(tr)) return true;   // training's simulated transports count as RF (training.md)
-	return false;   // internet, tcp, and anything not known here: never part of an RF path
+	return false;   // internet, tcp, lan, and anything not known here: never part of an RF path
 }
+
+bool transport_mesh(const std::string &tr) { return tr == "lan" || transport_rf(tr); }
 
 double transport_prior_bps(const std::string &tr)
 {
@@ -90,7 +93,7 @@ double transport_prior_bps(const std::string &tr)
 		const double f = signum::training::mode().factor;
 		return f > 0 ? p->prior_rf_bps * f : 1e6;
 	}
-	if (tr == "internet" || tr == "tcp" || tr == "rf-ip") return 200000;
+	if (tr == "internet" || tr == "tcp" || tr == "rf-ip" || tr == "lan") return 200000;
 	if (tr == "ax25-9600") return 700;
 	if (tr == "ax25" || tr == "ax25-1200") return 90;
 	if (tr == "vara-fm") return 1000;
@@ -107,7 +110,7 @@ double transport_setup_s(const std::string &tr)
 		const double f = signum::training::mode().factor;
 		return f > 0 ? p->setup_s / f : 1;
 	}
-	if (tr == "internet" || tr == "tcp" || tr == "rf-ip") return 5;
+	if (tr == "internet" || tr == "tcp" || tr == "rf-ip" || tr == "lan") return 5;
 	if (tr.compare(0, 4, "ax25") == 0 || tr == "vara-fm") return 30;
 	return 90;   // an HF call: the call, the link's setup, the sync's greeting and plan
 }
@@ -189,7 +192,7 @@ std::vector<NodeLink> own_links(const std::string &root, const std::string &me, 
 			Stat s{};
 			int c = 0, f = 0, y = 0, l = 0;
 			if (std::sscanf(line.c_str(), "%63s %15s %255s %d %d %d %d %lf %lf", peer, kind, addr, &c, &f, &y, &l, &s.rate, &s.last) == 9) {
-				s.peer = base_call(peer);
+				s.peer = up(peer);   // (per node; a line from before 3.0.0-pre5: the bare call)
 				s.kind = kind;
 				s.calls = c; s.failed = f; s.syncs = y; s.lost = l;
 				stats.push_back(s);
@@ -206,8 +209,17 @@ std::vector<NodeLink> own_links(const std::string &root, const std::string &me, 
 			a = e + 1;
 			const size_t h = line.find('#');
 			if (h != std::string::npos) line.erase(h);
-			char call[64], kind[16];
-			if (std::sscanf(line.c_str(), "%63s %15s", call, kind) == 2) book.emplace_back(base_call(call), kind);
+			char call[64], kind[16], addr[256];
+			const int nw = std::sscanf(line.c_str(), "%63s %15s %255s", call, kind, addr);
+			if (nw < 2) continue;
+			std::string k = kind;
+			if ((k == "internet" || k == "lan") && nw == 3 && !signum::training::on()) {   // its class, as the address book reads it (reach.hpp)
+				const char *rest = std::strstr(line.c_str(), addr) + std::strlen(addr);
+				std::string opts = rest;
+				for (char &ch : opts) if (ch == '\t' || ch == '\r' || ch == '\n') ch = ' ';
+				k = signum::transport::tcp_kind(k, addr, opts);
+			}
+			book.emplace_back(up(call), k);
 		}
 	}
 	const Limits lim = LimitsStore(root + "/.hf-sync/limits.json").get("signum");
@@ -236,7 +248,7 @@ std::vector<NodeLink> own_links(const std::string &root, const std::string &me, 
 				}
 		// 2. the calls this station placed (the transport Hub)
 		for (const Stat &x : stats) {
-			if (x.peer != base_call(P)) continue;
+			if (x.peer != P && x.peer != base_call(P)) continue;
 			Acc &a = get(x.kind);
 			a.calls += x.calls;
 			a.failed += x.failed;
@@ -281,7 +293,7 @@ std::vector<NodeLink> own_links(const std::string &root, const std::string &me, 
 			}
 		}
 		// 4. the address book: a way the operator says P is reached (an edge here, not yet in the record)
-		for (auto &b : book) if (b.first == base_call(P)) get(b.second).listed = true;
+		for (auto &b : book) if (b.first == P || b.first == base_call(P)) get(b.second).listed = true;
 		// a peer folder and nothing else known: Signum's radio link, as before (unproven: this station's own view
 		// only, never in its record)
 		if (acc.empty()) get("signum");
@@ -356,6 +368,7 @@ void Router::add(const std::string &from0, const NodeLink &l, bool own)
 	e.l.peer = to;
 	e.own = own;
 	e.rf = transport_rf(l.tr);
+	e.mesh = transport_mesh(l.tr);
 	e.rate = l.bps > 0 ? l.bps : transport_prior_bps(l.tr);
 	known_.insert(from);
 	known_.insert(to);
@@ -369,15 +382,29 @@ void Router::add(const std::string &from0, const NodeLink &l, bool own)
 	adj_[from].push_back(e);
 }
 
+// One TCP link between two stations may be classed differently at its two ends (each end classes its own side: an
+// address it called, the listener it answered on). It counts as part of the mesh only when neither end calls it the
+// internet: a LAN link the far end sees as the internet is the internet (the safe side of the rule).
+static bool tcp_family(const std::string &tr) { return tr == "lan" || tr == "internet" || tr == "tcp"; }
+
 void Router::finish()
 {
+	for (auto &kv : adj_)
+		for (Edge &e : kv.second) {
+			if (e.l.tr != "lan") continue;
+			auto it = adj_.find(e.to);
+			if (it != adj_.end())
+				for (const Edge &x : it->second)
+					if (x.to == e.from && (x.l.tr == "internet" || x.l.tr == "tcp") && !gone(x)) e.mesh = false;
+		}
 	std::vector<Edge> add_;
 	for (auto &kv : adj_)
 		for (const Edge &e : kv.second) {
 			if (e.mirrored) continue;
 			bool back = false;
 			auto it = adj_.find(e.to);
-			if (it != adj_.end()) for (const Edge &x : it->second) if (x.to == e.from && x.l.tr == e.l.tr) back = true;
+			// (a TCP link the far end reports under the other class is the same link: not mirrored again)
+			if (it != adj_.end()) for (const Edge &x : it->second) if (x.to == e.from && (x.l.tr == e.l.tr || (tcp_family(x.l.tr) && tcp_family(e.l.tr)))) back = true;
 			if (back) continue;
 			Edge m = e;   // a sync goes both ways: the link as the other end would see it
 			m.from = e.to;
@@ -441,7 +468,7 @@ double Router::contact(const Edge &e, double t) const
 
 bool Router::usable(const Edge &e, bool rf_only) const
 {
-	if (rf_only && !e.rf) return false;
+	if (rf_only && !e.mesh) return false;   // (the "RF-only" graph is the mesh: RF and LAN links)
 	if (gone(e) || dead_.count(e.to) || dead_.count(e.from)) return false;
 	return true;
 }
@@ -509,7 +536,7 @@ RoutePath Router::best(const Query &qq, const std::vector<std::string> &targets,
 		h.from = lab.e->from;
 		h.to = v;
 		h.tr = lab.e->l.tr;
-		h.rf = lab.e->rf;
+		h.rf = lab.e->mesh;
 		h.contact = lab.contact;
 		h.arrive = lab.t;
 		out.internet = out.internet || !h.rf;
@@ -544,12 +571,12 @@ RoutePath Router::route(const Query &qq, const std::vector<std::string> &targets
 	if (bestp.ok) return bestp;
 	const std::string what = targets.size() == 1 ? targets[0] : "any of them";
 	if (any_full)
-		why = what + " is reachable only through the internet: it waits for an RF path (the internet only speeds up bulk files where an RF path "
+		why = what + " is reachable only through the internet: it waits for an RF or LAN path (the internet only speeds up bulk files where one "
 		             "exists, and is never the only link)";
 	else if (targets.size() == 1 && !known_.count(up(targets[0])))
 		why = "no route to " + what + " yet: not on the network map";
 	else
-		why = "no route to " + what + " yet (no RF path within the hop limit, avoiding the stations it has passed)";
+		why = "no route to " + what + " yet (no RF or LAN path within the hop limit, avoiding the stations it has passed)";
 	return bestp;
 }
 

@@ -12,9 +12,12 @@
 // likelihood that grows with use and decays with silence is the idea of PRoPHET (RFC 6693). Ideas credited, no code
 // taken from either.
 //
-// The internet is never the only thing joining two parts of the mesh: an internet edge may carry a bundle only when an
-// RF-only path to the same destination exists too, and only for the bulk classes (the internet is a bulk
-// accelerator), unless the sender marked the bundle internet-ok (API only). The RF-only graph's islands are shown.
+// The internet is never the only thing joining two parts of the mesh: an internet edge may carry a bundle only when a
+// mesh path to the same destination exists too, and only for the bulk classes (the internet is a bulk
+// accelerator), unless the sender marked the bundle internet-ok (API only). The mesh graph's islands are shown.
+// The mesh is every RF link AND every LAN link (owner, 2026-12-27: "lan links count as part of the mesh"): an
+// operator's own LAN or VPN between two Signum instances (N0BBB-1 on packet, N0BBB-2 on HF) may be the only bridge
+// between two parts of the mesh, as an RF link may. Only the public internet is held to the accelerator rule.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Jeff Francis, N0GQ
@@ -36,6 +39,8 @@ namespace hfsync {
 // RF or not, by transport name: Signum's radio link, AX.25, the amateur IP meshes and VARA are RF; the internet is not;
 // a transport this station does not know is treated as not RF (it can never make an RF path).
 bool transport_rf(const std::string &tr);
+// Part of the mesh: RF, or a LAN link ("lan": a TCP link of class lan, reach.hpp). Never the public internet.
+bool transport_mesh(const std::string &tr);
 double transport_prior_bps(const std::string &tr);   // before anything is measured (transports.md's priors)
 double transport_setup_s(const std::string &tr);     // calling, connecting, the sync's greeting: per contact
 
@@ -70,7 +75,7 @@ struct RouteParams {
 
 struct RouteHop {
 	std::string from, to, tr;
-	bool rf = true;
+	bool rf = true;                    // part of the mesh (RF or a LAN link): not the internet
 	double contact = 0, arrive = 0;    // the expected contact (UTC s) and the expected custody there
 };
 
@@ -79,7 +84,7 @@ struct RoutePath {
 	std::string target;                // the station reached (a label: the holder)
 	double eta = 0;                    // expected arrival at the target (UTC s)
 	std::vector<RouteHop> hops;
-	bool internet = false;             // a hop is not RF
+	bool internet = false;             // a hop is the internet (not RF, not a LAN)
 	std::string hop() const { return hops.empty() ? std::string() : hops[0].to; }
 	std::string text() const;          // "TESTB (rf-ip) -> TESTD (signum)"
 	std::string json(double now) const;
@@ -97,7 +102,8 @@ public:
 		std::string from, to;
 		NodeLink l;                    // as measured here (own) or as the record says
 		bool own = false, mirrored = false;
-		bool rf = true;
+		bool rf = true;                // amateur RF: its airtime limits what it carries
+		bool mesh = true;              // part of the mesh (RF or LAN): may be the only link; else the internet
 		double rate = 0;               // bytes/s used (measured, else the transport's prior)
 	};
 	struct Query {
@@ -129,7 +135,7 @@ public:
 	const std::set<std::string> &known() const { return known_; }
 	bool dead(const std::string &c) const { return dead_.count(c) > 0; }
 	const std::map<std::string, std::vector<Edge>> &edges() const { return adj_; }
-	// Islands of the RF-only graph (every known station, gone links left out), this station's first.
+	// Islands of the mesh graph (RF and LAN links; every known station, gone links left out), this station's first.
 	std::vector<std::vector<std::string>> islands() const;
 	std::set<std::string> reachable(bool rf_only) const;   // from me, within the horizon's links
 

@@ -1388,6 +1388,7 @@ public:
 		if (w_.try_put(stage_, wake_)) wake_ = false;
 		maybe_post_state();
 		if (training::on()) training_tick(now);
+		else lan_tick(now);
 	}
 
 	void stop() { w_.stop(); }
@@ -1412,6 +1413,44 @@ public:
 	}
 
 private:
+	// LAN links (docs/md/transports.md "Signum instances over a LAN, WAN or VPN", Hub::lan_sync): a station whose best
+	// way is a LAN link is synced with by itself, as training does with every neighbour: within seconds when something
+	// is queued for it (a bundle passed on: N0BBB-1 to N0BBB-2), and every poll otherwise. Never while a link or a
+	// sync is up or being set up, nor when not listening (the operator stopped the station's syncs).
+	std::map<std::string, double> lan_next_, lan_called_;
+	double lan_look_ = 0;
+	void lan_tick(double now)
+	{
+		if (!hub || !hub->lan_sync || !core_ || now < lan_look_) return;
+		lan_look_ = now + 2;
+		if (active_ || cur_ || !want_call_.empty() || !listen_ || hf_->view().state != transport::State::STANDBY) return;
+		const std::string me = up(core_->mycall());
+		std::set<std::string> cand;
+		for (const auto &a : hub->book.entries) if (a.kind == "lan") cand.insert(a.call);
+		for (const auto &kv : hub->reach.peers()) if (!kv.second.l.empty()) cand.insert(up(kv.first));
+		cand.erase(me);
+		std::string pick;
+		double pick_t = 0;
+		for (const std::string &p : cand) {
+			const std::vector<transport::Hub::Route> rs = hub->routes(p, "");
+			if (rs.empty() || rs.front().kind != "lan") { lan_next_.erase(p); continue; }   // (not reached over a LAN: the schedule's, or by hand)
+			// the first poll: within a poll interval of the start (spread, so two stations do not always call at once)
+			if (!lan_next_.count(p)) lan_next_[p] = now + hub->lan_poll_s * (0.5 + 0.5 * double(std::hash<std::string>()(me + p) % 1000) / 1000.0);
+			bool queued = false;
+			if (DIR *d = ::opendir((root + "/" + p + "/.signum/out/" + me).c_str())) {
+				for (dirent *e; (e = ::readdir(d));) if (e->d_name[0] != '.') { queued = true; break; }
+				::closedir(d);
+			}
+			double due = lan_next_[p];
+			if (queued) due = std::min(due, (lan_called_.count(p) ? lan_called_[p] + 10 : now));
+			if (due <= now && (pick.empty() || due < pick_t)) { pick = p; pick_t = due; }
+		}
+		if (pick.empty()) return;
+		const std::string why = call(pick, "lan");   // (the LAN ways only: an automatic sync never falls back to a radio)
+		lan_called_[pick] = now;
+		lan_next_[pick] = now + (why.empty() ? hub->lan_poll_s : 30);
+		if (!why.empty()) emit("info", "{\"text\":" + jsonm::quote("the automatic sync with " + pick + " over the LAN did not start: " + why) + "}");
+	}
 	std::map<std::string, double> tr_next_;   // peer -> the next poll (now_s)
 	std::map<std::string, double> tr_called_; // peer -> the last automatic call
 	double tr_look_ = 0;

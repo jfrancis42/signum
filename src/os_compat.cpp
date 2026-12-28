@@ -223,6 +223,22 @@ std::vector<std::string> global_v6_addresses()
 	return r;
 }
 
+std::vector<std::string> local_addresses()
+{
+	std::vector<std::string> r;
+	ifaddrs *ifa = nullptr;
+	if (::getifaddrs(&ifa) != 0) return r;
+	for (ifaddrs *i = ifa; i; i = i->ifa_next) {
+		if (!i->ifa_addr) continue;
+		char b[INET6_ADDRSTRLEN] = "";
+		if (i->ifa_addr->sa_family == AF_INET) ::inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in *>(i->ifa_addr)->sin_addr, b, sizeof b);
+		else if (i->ifa_addr->sa_family == AF_INET6) ::inet_ntop(AF_INET6, &reinterpret_cast<sockaddr_in6 *>(i->ifa_addr)->sin6_addr, b, sizeof b);
+		if (b[0] && std::find(r.begin(), r.end(), b) == r.end()) r.push_back(b);
+	}
+	::freeifaddrs(ifa);
+	return r;
+}
+
 std::string exe_path()
 {
 	char exe[4096];
@@ -699,6 +715,27 @@ std::vector<std::string> global_v6_addresses()
 			if ((ad.s6_addr[0] & 0xE0) != 0x20) continue;
 			char b[INET6_ADDRSTRLEN];
 			if (::inet_ntop(AF_INET6, const_cast<in6_addr *>(&ad), b, sizeof b) && std::find(r.begin(), r.end(), b) == r.end()) r.push_back(b);
+		}
+	return r;
+}
+
+std::vector<std::string> local_addresses()
+{
+	std::vector<std::string> r;
+	ULONG sz = 16384;
+	std::vector<char> buf(sz);
+	ULONG rc = ::GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buf.data()), &sz);
+	if (rc == ERROR_BUFFER_OVERFLOW) { buf.resize(sz); rc = ::GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buf.data()), &sz); }
+	if (rc != NO_ERROR) return r;
+	for (auto *a = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buf.data()); a; a = a->Next)
+		for (auto *u = a->FirstUnicastAddress; u; u = u->Next) {
+			if (!u->Address.lpSockaddr) continue;
+			char b[INET6_ADDRSTRLEN] = "";
+			if (u->Address.lpSockaddr->sa_family == AF_INET)
+				::inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in *>(u->Address.lpSockaddr)->sin_addr, b, sizeof b);
+			else if (u->Address.lpSockaddr->sa_family == AF_INET6)
+				::inet_ntop(AF_INET6, const_cast<in6_addr *>(&reinterpret_cast<sockaddr_in6 *>(u->Address.lpSockaddr)->sin6_addr), b, sizeof b);
+			if (b[0] && std::find(r.begin(), r.end(), b) == r.end()) r.push_back(b);
 		}
 	return r;
 }

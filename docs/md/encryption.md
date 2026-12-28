@@ -136,6 +136,17 @@ What each hides:
 With the switch **off** nothing changes: the stream is byte-for-byte what it was before pre5 (the switch only
 listens for the payload marker, to tell a protected station why its link cannot be made).
 
+What was tested (2026-12-27, the build VM, two loopback stations each, no radio): chat (a line each way), a sync
+(a file A to B) and the keyboard link (a line each way), each link saying which kind protected it:
+
+| Modem | Setting | Result |
+|---|---|---|
+| Dire Wolf 1200 (KISS), `signum-loopback-1200-direwolf` | `on` at both (X25519); `verify` at both; off at both; `on` against off | payload: all passed (handshake 6-23 s); payload-verify: chat passed; off: chat passed, `none`; refused, the reason at both ends |
+| XARA HF, `signum-loopback-xara-licensed` | `on` + `--encryption-pq on` at both | payload, post-quantum: all passed (handshake 38-71 s) |
+| ardopcf, `signum-loopback-ardop` | `on` at both | payload: all passed (handshake 23 s) |
+| wrol-xara, `signum-loopback-wrol-xara` (no `--crypto`) | `on` at both | **native** (the modem's AES, switched on by the switch), Signum's layer not stacked: chat and sync passed |
+| Dire Wolf 1200, signum-comms at both ends | `on` at both | payload: all passed |
+
 The readiness check (`--crypto-check`, the Keys tab) says which kind each modem will get. The wire format is in
 `src/crypto/payload_channel.hpp` and the [compatibility table](compatibility.md) (format `payload`, version 1; another
 version is refused with the reason).

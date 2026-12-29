@@ -148,7 +148,28 @@ double P2Station::cs_shift_hz(double afc) const
 	return std::fabs(hz) > mn ? hz : 0.0;
 }
 
+P2Station::DemodMemo::DemodMemo(const Snap *s) : sp(s), was(demod_memo())
+{
+	static const bool off = SIGNUM_KNOB("P3_LOOK_MEMO_OLD") != nullptr;
+	if (!off) demod_memo() = this;
+}
+P2Station::DemodMemo::~DemodMemo() { if (demod_memo() == this) demod_memo() = was; }
+
 auto P2Station::demod_cs(int64_t from, int64_t to, int npulses, const Snap *sp, const double *cc, double afc) const -> Demod
+{
+	DemodMemo *const memo = sp ? demod_memo() : nullptr;
+	if (memo && memo->sp == sp) {
+		for (const auto &x : memo->e)
+			if (x.from == from && x.to == to && x.npulses == npulses && x.afc == afc && x.cc == (cc != nullptr) && (!cc || (x.c0 == cc[0] && x.c1 == cc[1])))
+				return x.d;
+		const Demod d = demod_cs_work(from, to, npulses, sp, cc, afc);
+		memo->e.push_back(DemodMemoEntry{from, to, npulses, cc != nullptr, cc ? cc[0] : 0.0, cc ? cc[1] : 0.0, afc, d});
+		return d;
+	}
+	return demod_cs_work(from, to, npulses, sp, cc, afc);
+}
+
+auto P2Station::demod_cs_work(int64_t from, int64_t to, int npulses, const Snap *sp, const double *cc, double afc) const -> Demod
 {
 	const double fs_hz = cs_shift_hz(afc);
 	Demod d = demod(from, to, npulses, sp, cc, fs_hz);

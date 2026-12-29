@@ -1867,6 +1867,17 @@ private:
 		std::vector<float> v; int64_t t0 = 0, end = 0;
 		float at(int64_t t) const { return t >= t0 && t < end ? v[size_t(t - t0)] : 0.0f; }
 	};
+	// Fix 302: one look's demod_cs results, by their inputs. A P3 look (break-in, then the control signal) demodulated
+	// the same window with the same carriers up to five times: 4-33 ms of work where it often had none to spare (on
+	// the air the audio loop waited up to 38 ms for it, our bursts went that late). Set by DemodMemo for one task on
+	// one thread, for one snapshot only. P3_LOOK_MEMO_OLD=1: off.
+	struct DemodMemoEntry { int64_t from, to; int npulses; bool cc; double c0, c1, afc; Demod d; };
+	struct DemodMemo {
+		const Snap *sp; std::vector<DemodMemoEntry> e; DemodMemo *was;
+		explicit DemodMemo(const Snap *s);
+		~DemodMemo();
+	};
+	static DemodMemo *&demod_memo() { static thread_local DemodMemo *m = nullptr; return m; }
 	Snap snapshot(int64_t from, int64_t to) const
 	{
 		Snap sp; sp.t0 = from; sp.end = to;
@@ -1905,6 +1916,7 @@ private:
 	// instead, fix 49). P2_CS_AFC_MIN (Hz, default 1, as data packets): the smallest offset acted on.
 	double cs_shift_hz(double afc) const;
 	Demod demod_cs(int64_t from, int64_t to, int npulses, const Snap *sp, const double *cc, double afc) const;
+	Demod demod_cs_work(int64_t from, int64_t to, int npulses, const Snap *sp, const double *cc, double afc) const;
 	// The demodulation with one carrier slipped a pulse against the other
 	// (v 0: the earlier carrier a pulse later; v 1: the later one a pulse
 	// earlier), taken from d's fit by re-indexing: the joint fit already has
@@ -3794,7 +3806,7 @@ private:
 	// (bk_look and classify_reply, from a snapshot) is made on a worker, polled every 2 ms, and what
 	// it changes is applied here when it is in. At `deadline` (just before our next burst) the look
 	// waits for it, so no answer is lost to a slow computer; nothing is read differently.
-	struct P3Look { BkLook bk; ReplyRx cs; double q_ms = 0, run_ms = 0; };   // (q/run: the look's wait in the pool and its work, for the log)
+	struct P3Look { BkLook bk; ReplyRx cs; double q_ms = 0, run_ms = 0, bk_ms = 0; };   // (q/run: the look's wait in the pool and its work, for the log)
 	std::chrono::steady_clock::time_point p3k_t_sub_{};
 	int64_t p3k_n_sub_ = 0;
 	std::future<P3Look> p3k_fut_;

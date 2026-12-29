@@ -315,9 +315,11 @@ bool P2Station::p3_look(int64_t exp, bool want_bk, bool bk_track, int track, int
 		p3k_t_sub_ = std::chrono::steady_clock::now(); p3k_n_sub_ = n_;
 		p3k_fut_ = pool_.submit([this, exp, want_bk, lp, a = afc_, heard = n_, pbk = p3k_pbk_, pcs = p3k_pcs_, sp = snapshot(from, to), t_sub = p3k_t_sub_]() {
 			const auto t_run = std::chrono::steady_clock::now();
+			DemodMemo memo(&sp);                     // fix 302
 			P3Look l;
 			l.q_ms = std::chrono::duration<double, std::milli>(t_run - t_sub).count();
 			if (want_bk) l.bk = bk_look(exp, pbk, &sp, a, heard);
+			l.bk_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_run).count();
 			if (l.bk.hit == 0) l.cs = classify_reply(exp, false, &sp, a, pcs);
 			if (lp && l.bk.hit == 0 && l.cs.cross_cs < 0 && !(l.cs.cs >= 0 && l.cs.score >= 0.9) && !cs_soft_ok(l.cs)) heard_cs(exp, &sp, a, heard, l.cs);   // fix 257
 			l.run_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_run).count();
@@ -332,9 +334,9 @@ bool P2Station::p3_look(int64_t exp, bool want_bk, bool bk_track, int track, int
 		p3k_fut_.wait();
 		// (fix 290: logged in real time too, with the time the audio loop waited: our next burst goes that much late)
 		const P3Look &lr = p3k_fut_.get();   // (valid once: copied below)
-		char b[240]; std::snprintf(b, sizeof b, "P3: control-signal look not done by our next burst: the audio loop waited %.1f ms for it (asked %.0f ms before; %.1f ms waiting for a worker, %.1f ms of work)",
+		char b[240]; std::snprintf(b, sizeof b, "P3: control-signal look not done by our next burst: the audio loop waited %.1f ms for it (asked %.0f ms before; %.1f ms waiting for a worker, %.1f ms of work, %.1f of it the break-in look)",
 		                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count(),
-		                           std::chrono::duration<double, std::milli>(w0 - p3k_t_sub_).count(), lr.q_ms, lr.run_ms);
+		                           std::chrono::duration<double, std::milli>(w0 - p3k_t_sub_).count(), lr.q_ms, lr.run_ms, lr.bk_ms);
 		p3k_res_ = lr; p3k_fut_ = {};
 		if (debug_ || cfg_.realtime) log(b);
 	}

@@ -156,6 +156,7 @@ int main(int argc, char **argv)
 	// the switch's settings for the links over the external modems (an encryption build: payload_channel.hpp)
 	std::string enc_ack, enc_trust = "tofu", enc_vtrust = "stored", enc_sign = "off", enc_comp = "on", enc_pq = "off";
 	double enc_wait = 60;
+	(void)enc_wait;   // (read only in a build with encryption)
 	bool quiet = false, crypto_check = false;
 	signum::MetricsServer metrics;
 	signum::mqtt::Telemetry mqtt;

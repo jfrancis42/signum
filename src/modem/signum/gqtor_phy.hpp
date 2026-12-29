@@ -87,8 +87,13 @@ struct Phy {
 		// the level set of a rung of `bits` bits a symbol and code rate `rate` (0 = uniform)
 		static int nuc_set(int bits, double rate) { if (!nuc_mode()) return 0; return bits == 6 ? (rate < 0.75 ? 1 : 2) : bits == 8 ? (rate < 0.8 ? 1 : 2) : 0; }
 		static double demap_axis(const uint8_t *hb, int nbits, const std::vector<double> &amp) {
-			if (nbits == 0) return 0.0; int gv = 0; for (int j = 0; j < nbits; j++) gv = (gv << 1) | hb[j];
-			const int L = 1 << nbits; for (int n = 0; n < L; n++) if ((n ^ (n >> 1)) == gv) return amp[size_t(n)]; return 0.0;
+			if (nbits == 0) return 0.0;
+			int gv = 0;
+			for (int j = 0; j < nbits; j++) gv = (gv << 1) | hb[j];
+			const int L = 1 << nbits;
+			for (int n = 0; n < L; n++)
+				if ((n ^ (n >> 1)) == gv) return amp[size_t(n)];
+			return 0.0;
 		}
 		cd map(const uint8_t *bits) const { return cd(demap_axis(bits, hi, ampI), demap_axis(bits + hi, hq, ampQ)); }
 		// GQTOR_LOGMAP=1: the exact per-axis bit LLR (log-sum-exp over the axis' levels) instead of max-log
@@ -882,7 +887,8 @@ struct Phy {
 			// solve A2 w = rv (symmetric positive definite: Gaussian elimination without pivoting)
 			for (int c = 0; c < npl; c++) { const double d = A2[size_t(c * npl + c)]; if (d <= 1e-12) return false;
 				for (int r2 = c + 1; r2 < npl; r2++) { const double f = A2[size_t(r2 * npl + c)] / d; if (f == 0) continue;
-					for (int j = c; j < npl; j++) A2[size_t(r2 * npl + j)] -= f * A2[size_t(c * npl + j)]; w[size_t(r2)] -= f * w[size_t(c)]; } }
+					for (int j = c; j < npl; j++) A2[size_t(r2 * npl + j)] -= f * A2[size_t(c * npl + j)];
+					w[size_t(r2)] -= f * w[size_t(c)]; } }
 			for (int c = npl - 1; c >= 0; c--) { double sacc = w[size_t(c)]; for (int j = c + 1; j < npl; j++) sacc -= A2[size_t(c * npl + j)] * w[size_t(j)]; w[size_t(c)] = sacc / A2[size_t(c * npl + c)]; }
 			double rw = 0; for (int i = 0; i < npl; i++) rw += rv[size_t(i)] * w[size_t(i)];
 			mse[size_t(p)] = std::max(0.0, Ph * (1.0 - rw));

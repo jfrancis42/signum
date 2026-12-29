@@ -109,7 +109,6 @@ std::string norm_name(std::string l)
 	return name_ok(l) ? l : std::string();
 }
 bool reserved(const std::string &n) { return n == "INTERNET" || n == "SPACEWX" || n == "RELAY"; }
-std::string sig_b64(const ed25519::Sig &g) { return b64_encode(g.data(), g.size()); }
 bool random_seed(ed25519::Seed &s)
 {
 	return os::random_bytes(s.data(), s.size());

@@ -187,7 +187,9 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 			double hdr = 0;
 			{
 				static const auto tm = [] { std::array<std::array<std::vector<uint8_t>, 4>, 7> t; const std::vector<uint8_t> z(512, 0);
-				                            for (int lv : {3, 4, 6}) for (int c = 0; c < 4; c++) t[size_t(lv)][size_t(c)] = encode_level(lv, z.data(), uint8_t(c)); return t; }();
+				                            for (int lv : {3, 4, 6})
+				                                for (int c = 0; c < 4; c++) t[size_t(lv)][size_t(c)] = encode_level(lv, z.data(), uint8_t(c));
+				                            return t; }();
 				const int h0 = L.carriers(0), h1 = level == 3 ? lv23::kHdr3 : level == 4 ? lv4::kHdr4 : 162;
 				// (st holds this map's steps only for the map decoded last: read them from zf)
 				for (int c = 0; c < 4; c++) {

@@ -997,11 +997,11 @@ std::string Forms::list_json() const
 		for (auto it = kv.second.begin(); it != kv.second.end(); ++it) vs += (it == kv.second.begin() ? "" : ",") + std::to_string(it->first);
 		vs += "]";
 		int64_t mine = 0;
-		int in = 0, waiting = 0;
+		int in = 0;
 		for (const Fill &f : fills_) {
 			if (f.form != d.name) continue;
 			if (f.src == me) mine = std::max(mine, f.t);
-			if (f.dir == "in") { in++; if (!get(f.form, f.version)) waiting++; }
+			if (f.dir == "in") in++;
 		}
 		const bool due = d.repeat_h > 0 && t - double(mine) >= d.repeat_h * 3600;
 		const std::string s = d.summary_json();

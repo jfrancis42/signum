@@ -235,7 +235,7 @@ private:
 	static std::string up(const std::string &s) { std::string r = s; for (char &c : r) c = char(std::toupper((unsigned char)c)); return r; }
 	static std::string base_call(const std::string &c) { return c.substr(0, c.find('-')); }
 	static std::string strarr(const std::vector<std::string> &v) { std::string j = "["; for (size_t i = 0; i < v.size(); i++) j += (i ? "," : "") + jsonm::quote(v[i]); return j + "]"; }
-	std::string today() const { time_t t = ::time(nullptr); struct tm g; gmtime_r(&t, &g); char b[16]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday); return b; }
+	std::string today() const { time_t t = ::time(nullptr); struct tm g; gmtime_r(&t, &g); char b[32]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday); return b; }
 
 	void out(const std::string &b) { given_ += int64_t(b.size()); send_(b); }
 	// a JSON message: in compact mode the compact layout when it can carry it (else the JSON, in the PACK)

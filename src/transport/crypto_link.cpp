@@ -251,6 +251,7 @@ bool Hub::policy(sc::PayloadPolicy &p) const
 
 std::shared_ptr<Link> Hub::wrap(const std::shared_ptr<Link> &l, Adapter &ad, bool caller, const std::string &peer, std::string &err)
 {
+	(void)peer;   // (used only in a build with encryption)
 	if (!l || !external_modem(ad)) return l;
 	sc::PayloadPolicy p;
 	policy(p);

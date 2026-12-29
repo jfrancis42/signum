@@ -1719,6 +1719,7 @@ private:
 	}
 	static void pack(const uint8_t *bits, int n, uint8_t *bytes)
 	{
+		if (n <= 0) return;
 		std::memset(bytes, 0, size_t((n + 7) / 8));
 		for (int i = 0; i < n; i++) if (bits[i]) bytes[i / 8] |= uint8_t(1u << (i % 8));
 	}

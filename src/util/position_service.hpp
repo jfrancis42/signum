@@ -26,7 +26,7 @@ public:
 	bool set_fixed(const std::string &s)
 	{
 		if (s.empty()) { fixed_ = false; fixed_text_.clear(); return true; }
-		double la, lo;
+		double la = 0, lo = 0;
 		std::string g;
 		if (!pos::parse(s, la, lo, g)) return false;
 		fixed_ = true; flat_ = la; flon_ = lo; fixed_text_ = s;

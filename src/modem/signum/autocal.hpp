@@ -73,8 +73,12 @@ struct AutoCal {
 	{
 		float s[kRing];
 		const int n = std::min(nhw_, kRing);
-		std::copy(hw_, hw_ + n, s);
-		std::sort(s, s + n);
+		for (int i = 0; i < n; i++) {   // insertion sort: at most kRing values (std::sort on so short an array
+			const float v = hw_[i];      //  trips a false -Warray-bounds in GCC 13)
+			int k = i;
+			for (; k > 0 && s[k - 1] > v; k--) s[k] = s[k - 1];
+			s[k] = v;
+		}
 		for (int i = 0; i + kConfirm <= n; i++) {
 			int j = i;
 			while (j + 1 < n && s[j + 1] - s[i] <= kCluster) j++;

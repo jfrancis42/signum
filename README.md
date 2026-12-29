@@ -1099,6 +1099,8 @@ PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.
 | Pat (optional) | MIT | a separate program; the tests run it if installed |
 | Pillow (Python, optional) | MIT-CMU (HPND) | drawing the LCD front panel (`signum-panel`) only |
 | DejaVu fonts (optional) | Bitstream Vera licence / public domain | the LCD front panel's lettering; read from the system, not shipped |
+| An emoji font, e.g. Noto Color Emoji (optional) | OFL-1.1 (Noto) | the Chat tab's emoji, drawn by the browser from its own computer's fonts; not shipped ([Install](docs/md/install.md#an-emoji-font-for-the-gui)) |
+| Unicode emoji list and CLDR annotations | Unicode License v3 | the emoji picker's table (`www/emoji-data.js`, made by `tools/emoji-data.py`) |
 | Opus (libopus) | BSD-3-Clause | the receive-audio stream to the GUI; dynamically linked |
 | zlib | Zlib | GQTor and chat compression; dynamically linked |
 | liblzma (xz) | 0BSD / public domain | file sync compression; dynamically linked |

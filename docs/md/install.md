@@ -352,6 +352,28 @@ Rebuilding the program clears the capabilities; `make` sets them again when
 it can. Details, the alternative without capabilities, and how to check that
 it worked are in [Hardware and performance](performance.md#real-time-priority).
 
+## An emoji font for the GUI
+
+The Chat tab's [emoji picker](chat.md#emoji), and any emoji in a message received, are drawn with the emoji font of
+**the computer whose browser shows the GUI**, which is not always the computer running Signum (a Raspberry Pi in the
+shack, the GUI on a laptop). Signum ships no font. Without an emoji font, emoji show as empty boxes or blank squares;
+the messages are still sent and received intact.
+
+- **Windows 10 and 11, macOS, iPhone and iPad, Android, ChromeOS:** an emoji font is built in. Nothing to do.
+- **Linux:** most desktop installs have one; a minimal or server install often does not. Install the Noto Color
+  Emoji font:
+
+| Distribution | Command |
+|---|---|
+| Debian, Ubuntu, Raspberry Pi OS, Linux Mint | `sudo apt install fonts-noto-color-emoji` |
+| Fedora | `sudo dnf install google-noto-color-emoji-fonts` |
+| Arch Linux, Manjaro, EndeavourOS, Omarchy | `sudo pacman -S noto-fonts-emoji` |
+| openSUSE | `sudo zypper install google-noto-coloremoji-fonts` |
+
+To check that a font is there: `fc-list | grep -i emoji` prints at least one line. After installing, close the
+browser completely and start it again (an open browser does not see a new font); a long-running session may also want
+`fc-cache -f`. The package names were checked on 2026-12-28 (Fedora 45, openSUSE Tumbleweed, Ubuntu 24.04, Arch).
+
 ## Next
 
 [Getting started](getting-started.md): try Signum without a radio, then

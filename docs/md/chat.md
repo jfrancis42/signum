@@ -76,9 +76,13 @@ The **smiley** button next to **Send** opens a panel over the message box, laid 
 - **Skin tone:** the six dots at the bottom right choose one skin tone for every emoji that takes one (people, hands),
   as Android's keyboard does; the choice and the recently used list are kept in the browser.
 - **Nothing from the internet:** the table (`www/emoji-data.js`, about 105 kB, made by `tools/emoji-data.py` from
-  Unicode's emoji list and CLDR's English keywords) is loaded the first time the panel opens. What you see is drawn
-  by the computer's own emoji font: a Linux system with none shows boxes (Debian/Ubuntu: `fonts-noto-color-emoji`;
-  Arch: `noto-fonts-emoji`).
+  Unicode's emoji list and CLDR's English keywords) is loaded the first time the panel opens.
+- **An emoji font is needed** on the computer whose browser shows the GUI: Signum ships none. Windows, macOS, iPhone,
+  iPad and Android have one built in; on Linux a minimal install may not, and every emoji then shows as an empty box
+  (the messages are still sent and received intact). Install one, then restart the browser:
+  `sudo apt install fonts-noto-color-emoji` (Debian, Ubuntu, Raspberry Pi OS, Mint),
+  `sudo dnf install google-noto-color-emoji-fonts` (Fedora), `sudo pacman -S noto-fonts-emoji` (Arch);
+  more in [Install: an emoji font](install.md#an-emoji-font-for-the-gui).
 - **On the air an emoji is 4 bytes or more** (UTF-8; a flag 8, a family of three 18), against 1 for a letter: worth
   remembering on a slow link. Signum carries them unchanged; the other station sees them if its browser has an emoji
   font. A terminal or another chat program shows whatever its font makes of them.

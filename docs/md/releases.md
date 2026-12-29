@@ -10,7 +10,9 @@ Added:
   keyboard's: categories with tabs, recently used, search by name and CLDR keyword, one skin tone for every emoji that
   takes one, Enter / arrow keys / Escape. All 1,898 emoji of Unicode emoji 15.1, from a table in the GUI
   (`www/emoji-data.js`, `tools/emoji-data.py`): nothing is fetched from the internet. Emoji cross a link as UTF-8,
-  unchanged (tested over TCP: skin tone, variation selector, flag, ZWJ family). [Emoji](chat.md#emoji)
+  unchanged (tested over TCP: skin tone, variation selector, flag, ZWJ family). The emoji are drawn by the browser
+  computer's emoji font: built into Windows, macOS, iOS and Android; on Linux install one (`fonts-noto-color-emoji`
+  and others, [Install: an emoji font](install.md#an-emoji-font-for-the-gui)). [Emoji](chat.md#emoji)
 
 ## 3.0.0-pre5 (pre-release, 2026-12-28)
 

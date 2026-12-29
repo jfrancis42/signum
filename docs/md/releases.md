@@ -5,6 +5,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- `radio = auto` (or a named radio) with no `radio-NAME.conf` yet now uses the settings file's own radio lines (sound card, PTT, rigctld, TX gain) instead of dropping them and stopping for want of a sound card.
+
 Added:
 - **An emoji picker in the Chat tab** (owner, 2026-12-28): the smiley button next to Send opens a panel like a phone
   keyboard's: categories with tabs, recently used, search by name and CLDR keyword, one skin tone for every emoji that

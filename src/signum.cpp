@@ -638,11 +638,19 @@ int main(int argc, char **argv)
 		args_s = base.args();
 	} else if (!radio_name.empty() && radio_name != "none" && !scfg.path.empty()) {
 		rcfg.path = signum::StartConfig::radio_path(scfg.path, radio_name);
-		if (!rcfg.load()) std::fprintf(stderr, "[radio] %s: no such file: no settings for the %s (run its set-up, or write the file)\n", rcfg.path.c_str(), radio_name.c_str());
+		const bool have_rfile = rcfg.load();
 		for (const auto &w : rcfg.warnings) std::fprintf(stderr, "[config] %s\n", w.c_str());
 		signum::StartConfig base = scfg;
 		std::vector<std::string> dropped;
-		base.drop_radio_keys(&dropped);
+		if (!have_rfile) {                         // no radio file: the settings file's own radio options stay (owner, 2026-12-29)
+			signum::StartConfig probe = scfg;
+			probe.drop_radio_keys(&dropped);
+			std::string d;
+			for (const auto &k : dropped) d += " " + k;
+			std::printf("[radio] %s: no such file: the %s's options come from the settings file%s%s\n", rcfg.path.c_str(), radio_name.c_str(),
+			            dropped.empty() ? " (it has none: run the radio's set-up, or write the file)" : ":", d.c_str());
+			dropped.clear();
+		} else base.drop_radio_keys(&dropped);
 		if (!dropped.empty()) {
 			std::string d;
 			for (const auto &k : dropped) d += " " + k;

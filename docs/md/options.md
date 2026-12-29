@@ -333,7 +333,9 @@ logins (`--web-auth`, `--ws-auth`) when the GUI listens beyond this computer.
 the settings file: the sound card and its mixer, the PTT, the TX gain, the prime, the calibration and tuning
 options, `alc-warn`, and the rigctld Signum runs for it (`own-rigctld`, `rig-freq`). With a radio named, those
 lines in the settings file itself are not used (the start log
-lists them); everything else (call sign, connections, ...) stays in the settings file and is shared.
+lists them); everything else (call sign, connections, ...) stays in the settings file and is shared. When the
+radio's file does not exist yet, the settings file's own radio lines are used instead (the start log says so), so
+a station set up before it had a radio file keeps working with `radio = auto`.
 
 `radio = auto` picks the radio plugged in, by its USB serial chip alone (nothing is sent to it): an IC-7300's
 names the radio, an FT-891 has a CP2105, and a Digirig with no FT-891 is taken to be an FT-817/818's. An IC-7300 and

@@ -5,6 +5,10 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- The playback prime is chosen automatically (fix 301) when `--prime-ms` is not given: 40 ms until a run with a link has measured the audio loop, then its worst period plus 10 ms, 20-40 ms, from the next start; a playback underrun raises it. The IC-7300 set-up no longer writes `prime-ms = 40` (delete such a line to let Signum choose). `SIGNUM_PRIME_AUTO_OLD=1`: always 40 ms.
+
+- P3 between two Signums (fix 300): after a short packet the sender now reads the receiver's answer just before its next burst is due, as it already did after a long packet. A chat (both stations breaking in) locked up on the air when the real round trip was 10-20 ms longer than Signum's estimate: the receiver's break-in ended after the sender had decided, the sender repeated its packet every cycle and the receiver broke in every cycle until the link was aborted. `--prime-ms 20` on the sender was the workaround. `P3_SHORT_LOOK_OLD=1` gives the old timing.
+
 - `radio = auto` (or a named radio) with no `radio-NAME.conf` yet now uses the settings file's own radio lines (sound card, PTT, rigctld, TX gain) instead of dropping them and stopping for want of a sound card.
 
 Added:

@@ -549,7 +549,7 @@ calibration file (`--cal`), no self-calibration (`--no-autocal`),
 self-calibration state (`--autocal-state`), hardware round trip max
 (`--autocal-max-ms`, 1-1000 ms, default 45), sound card rate error
 (`--audio-ppm`, -2000 to 2000 ppm), timing override (`--rt-latency`, 0-2 s,
-advanced), playback buffer (`--prime-ms`, 5-500 ms, default 40, advanced).
+advanced), playback buffer (`--prime-ms`, 5-500 ms, default automatic 20-40, advanced).
 
 **Connections & logins** (next start; [Connecting programs](connections.md)):
 serial port (`--pty`, an absolute path or `none`), telnet port (`--telnet`,

@@ -400,6 +400,8 @@ inline constexpr Knob kKnobs[] = {
 	{"P2_CS_WIDE_MIN", Type::Double, Cat::Tune, "0.9", "Control signals: min score for a carrier re-aligned reading (fix 196; 0.9)"},
 	{"P2_DATA_SHIFT_MS", Type::Double, Cat::Test, "computed fix 201 shift", "Test: fixed offset (ms) of our packets after our break-in"},
 	{"P2_DEBUG", Type::Flag, Cat::Debug, "off", "Debug: P2/P3 station debug log lines"},
+	{"P3_SHORT_LOOK_OLD", Type::Flag, Cat::Test, "fix 300 on", "Old (fix 300 off): after a short P3 packet the sender reads the receiver's answer at its place + 300 ms, not just before its next burst"},
+	{"SIGNUM_PRIME_AUTO_OLD", Type::Flag, Cat::Test, "fix 301 on", "Old (fix 301 off): the playback prime stays 40 ms when --prime-ms is not given"},
 	{"P2_FP_DEBUG", Type::Flag, Cat::Debug, "no output", "Debug: every P2 decode candidate (header fit, metric) to stderr"},
 	{"P2_GAIN_DB", Type::Double, Cat::Tune, "+2 dB", "P2 PSK bursts level over the P1 level, dB (default +2)"},
 	{"P2_HDR_RMS", Type::Double, Cat::Tune, "2.0", "Short-packet header fit limit, rms in 1/16 turn (fix 52; 2.0)"},

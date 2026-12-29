@@ -332,6 +332,8 @@ bool P2Station::p3_look(int64_t exp, bool want_bk, bool bk_track, int track, int
 		if (debug_ || cfg_.realtime) log(b);
 	}
 	p3k_res_ = p3k_fut_.get();
+	if (debug_ && want_bk && p3k_res_.bk.hit == 0)
+		log("P3: break-in look: none (tracked soft " + std::to_string(p3k_res_.bk.trk_soft) + ", heard to " + std::to_string(int(p3k_res_.bk.heard_ms)) + " ms after its place)");
 	p3k_fut_ = {}; p3k_exp_ = -1; p3k_ev_ = -1;
 	return true;
 }

@@ -357,6 +357,16 @@ int64_t P2Station::reply_check_at(int64_t ref, bool lng) const
 		// break-in (18 words) and read "cs -"; B's break-in went unseen for 87 s (B's set-up timeout), A sent
 		// on until killed. The recorded audio cut where A looked: no break-in; cut 25 ms later: the break-in.
 		if (lng) at = std::max(at, cap - samples(0.015));
+		// Fix 300 (on the air 2026-12-29, two Signums chatting, IC-7300s at 7101 kHz): after a SHORT packet too. The
+		// receiver's break-in (24 words, ~220 ms) starts ~100 ms after the control signal's place; with our real
+		// round trip ~10-20 ms longer than our model's (the 20 ms hardware guess, or a late break-in of ours that
+		// moved the grid), its last words arrived after our look at exp + 300 ms, it was read as nothing heard and
+		// we repeated our packet every cycle while the receiver broke in every cycle, until the operator aborted
+		// (both stations at the default 40 ms prime; --prime-ms 20 on the sender cured it: the look 20 ms later).
+		// Reproduced: tests/p3_late_bk_aloop_test.py with SIGNUM_TEST_HW_DELAY_MS=15 on both. So the look waits
+		// until 15 ms before the decision is due, as after a long packet. P3_SHORT_LOOK_OLD=1: as before.
+		static const bool short_old = SIGNUM_KNOB("P3_SHORT_LOOK_OLD") != nullptr;
+		if (!lng && !short_old && cfg_.realtime) at = std::max(at, cap - samples(0.015));
 		return std::min(at, cap);
 	}
 	const int64_t next = ref + samples(lng ? lcyc_s() : cyc_s());
@@ -366,6 +376,7 @@ int64_t P2Station::reply_check_at(int64_t ref, bool lng) const
 auto P2Station::bk_look(int64_t exp, const CsPred &pred, const Snap *sp, double afc, int64_t heard) const -> BkLook
 {
 	BkLook b;
+	b.heard_ms = double(heard - exp) / cfg_.fs * 1000.0;
 	// fix 63 (P3): the break-in at the tracked timing, scored softly (as P2's
 	// classify_reply); a control signal there scores ~-0.14 against it
 	if (pred.ok) {
@@ -374,6 +385,7 @@ auto P2Station::bk_look(int64_t exp, const CsPred &pred, const Snap *sp, double 
 			const int ot = std::max(0, std::min(2, 1 + int(std::lround((pred.start - dp.start) / T_))));
 			double bias = afc;
 			const double sb = bk_soft(dp, ot - 1, afc, &bias);
+			b.trk_soft = sb;
 			std::vector<std::array<double, 2>> st;
 			steps_of(dp, false, ot, 21, st);
 			double cs_best = -1;

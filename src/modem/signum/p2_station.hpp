@@ -2106,7 +2106,7 @@ private:
 	// Is the burst starting near `exp` a break-in packet (its header)?
 	// Fix 250: the reading (bk_look, const, from a snapshot on a worker in real time) and what it
 	// changes (looks_like_bk_apply) are apart; looks_like_bk does both at once, as before.
-	struct BkLook { int hit = 0; double start = 0, bias = 0, soft = 0, c[2] = {0, 0}; double own_soft = -1, own_moved = 0, own_rej = -2; int own_slip = 0; double own_lag = 0; double own_hard = -999; };   // hit: 1 at the tracked timing (soft), 2 hard;
+	struct BkLook { int hit = 0; double start = 0, bias = 0, soft = 0, c[2] = {0, 0}; double own_soft = -1, own_moved = 0, own_rej = -2; int own_slip = 0; double own_lag = 0; double own_hard = -999; double trk_soft = -9, heard_ms = 0; };   // hit: 1 at the tracked timing (soft), 2 hard;
 	                                                                 // own_*: fix 266 (the burst's own timing took over a weak tracked reading)
 	BkLook bk_look(int64_t exp, const CsPred &pred, const Snap *sp, double afc, int64_t heard) const;
 	// The break-in's pattern matched hard on the burst's own demodulation (untracked).

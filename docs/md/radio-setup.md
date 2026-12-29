@@ -328,12 +328,12 @@ elsewhere.
 
 ### How long an audio path Signum tolerates
 
-Each station's **audio round trip** is its software part (the playback buffer, `--prime-ms`, 40 ms by
-default) plus its hardware part (sound card, codec, radio). A USB sound server (PipeWire, PulseAudio),
+Each station's **audio round trip** is its software part (the playback buffer, `--prime-ms`: chosen
+automatically, 20-40 ms) plus its hardware part (sound card, codec, radio). A USB sound server (PipeWire, PulseAudio),
 a USB hub or a slow Raspberry Pi can make either part longer. Check yours in the log, a few seconds
 after start and after a call:
 
-- `[rt] software round trip 43.31 ms` (at 5 s): the software part (default prime: about 43 ms);
+- `[rt] software round trip 43.31 ms` (at 5 s): the software part (about 43 ms at a 40 ms prime, 23 ms at 20 ms);
 - `[cal] self-calibration: hardware round trip 21.50 ms (confirmed by 3 readings)`: the hardware part;
 - `[cal] self-timing: round trip ... ms`: the sum Signum times itself with.
 

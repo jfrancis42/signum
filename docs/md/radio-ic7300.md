@@ -224,7 +224,6 @@ When every setting is right, the set-up writes into
 alsa = plughw:CARD=CODEC
 ptt = rts:/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_IC-7300_<serial>-if00-port0
 tx-gain = 4
-prime-ms = 40
 no-autocal = off
 own-rigctld = 3073:/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_IC-7300_<serial>-if00-port0:115200:civaddr=0x94,rts_state=OFF,dtr_state=OFF
 rig-freq = 127.0.0.1:4532
@@ -509,7 +508,6 @@ call = N0CALL
 alsa = plughw:CARD=CODEC
 ptt = rts:/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_IC-7300_<serial>-if00-port0
 tx-gain = 4
-prime-ms = 40
 ```
 
 PSK level (`PSKAmpl`) stays at its default 140 and self-calibration stays
@@ -793,7 +791,7 @@ does not transmit.
 | FSK level | `FSKAmpl` command | Kept for compatibility » FSKAmpl | has no effect: the FSK follows the PSK level | default |
 | key-down watchdog | `--max-key` (`max-key`) | Link parameters » Key-down watchdog | 90 s | default |
 | self-calibration | on unless `--no-autocal` | Timing calibration | on | default, bench |
-| playback buffer | `--prime-ms` (`prime-ms`) | Timing calibration » playback buffer | 40 ms (leave it) | default, bench |
+| playback buffer | `--prime-ms` (`prime-ms`) | Timing calibration » playback buffer | automatic, 20-40 ms (leave it unset) | default (fix 301), on the air 2026-12-29 |
 | tuning tone | `--tune-tone`, `--tune-method`, `--tune-hz`, `--tune-db` | Tuning tone | off; [below](#tuning-tone-and-the-tuner) | default |
 | ALC warning | `--alc-warn` (`alc-warn`) | ALC warning (at once) | on (needs `--ptt rig:`); [above](#alc-warning) | default |
 

@@ -103,6 +103,7 @@ struct AutoCal {
 	double cyc_ = 0;
 	double ppm_applied = 0;                           // the correction in place (the host's)
 	int ppm_links = 0;                                // readings taken (persisted)
+	double loop_stall_ms = -1;                        // the audio loop's worst period in a run with a link, ms (persisted; -1: none yet)
 	void close_piece(Chain &c)
 	{
 		if (c.span > 0 && nseg_ < kSegs) seg_[nseg_++] = Seg{c.dev, c.span};
@@ -165,6 +166,7 @@ struct AutoCal {
 	int to_text(char *buf, size_t n) const
 	{
 		int k = std::snprintf(buf, n, "audio_ppm_auto = %.2f\nppm_links = %d\n", ppm_applied, ppm_links);
+		if (loop_stall_ms >= 0 && k > 0 && size_t(k) < n) k += std::snprintf(buf + k, n - size_t(k), "loop_stall_ms = %.1f\n", loop_stall_ms);
 		for (int i = 0; i < nhw_ && k > 0 && size_t(k) < n; i++) k += std::snprintf(buf + k, n - size_t(k), "hw_reading = %.5f\n", double(hw_[(ihw_ - nhw_ + i + kRing) % kRing]));
 		return k;
 	}
@@ -175,6 +177,7 @@ struct AutoCal {
 		if (!std::strcmp(key, "audio_ppm_auto")) ppm_applied = v;
 		else if (!std::strcmp(key, "ppm_links")) ppm_links = int(v);
 		else if (!std::strcmp(key, "hw_reading")) add_hw(v);
+		else if (!std::strcmp(key, "loop_stall_ms")) loop_stall_ms = v;
 	}
 };
 

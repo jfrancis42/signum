@@ -383,7 +383,7 @@ std::vector<std::pair<std::string, std::string>> signum_settings(const Radio &r,
 	char g[16];
 	std::snprintf(g, sizeof g, "%g", kTxGain);
 	v.emplace_back("tx-gain", g);
-	v.emplace_back("prime-ms", "40");
+	// (no prime-ms: the prime is chosen automatically, fix 301)
 	v.emplace_back("no-autocal", "off");
 	// Pat's QSY and the panel frequency: Signum runs its own rigctld (model 3073, the IC-7300's USB CAT at 115200,
 	// CI-V address 0x94) on 127.0.0.1:4532, so no rigctld service is needed. CAT only: Signum keys by RTS, and the

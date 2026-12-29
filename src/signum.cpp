@@ -86,6 +86,15 @@
 
 static const snd_pcm_uframes_t kPeriod = 24;            // 2.5 ms at 9600 Hz
 static const long kPrime = 384;                         // 40 ms at 9600 Hz
+// Automatic prime (fix 301): the shortest playback prime that covers the audio loop's worst period seen in a run
+// with a link (self-calibration's state, per sound card), with 10 ms to spare, in 5 ms steps, 20-40 ms. A long prime
+// costs answer time: on the air (2026-12-29, two Signums, IC-7300s) every one of our short answers and break-ins was
+// ready after its instant at 40 ms and went 18-22 ms late; --prime-ms 20 sent them on time.
+static double prime_for_stall(double stall_ms)
+{
+	const double want = 5.0 * std::ceil((stall_ms + 10.0) / 5.0);
+	return std::max(20.0, std::min(40.0, want));
+}
 static radio::Ptt g_ptt;
 static signum::CpuClock g_cpu;
 static AsyncOut g_out;
@@ -455,7 +464,7 @@ static void usage(FILE *f)
 	    "  --cpu-adaptive on|off  adaptive CPU features at start (CPUadapt): on (default) uses long packets as P3\n"
 	    "                         receiver and drops them by level when this computer's decodes come late; off\n"
 	    "                         never asks for them (env P3_LONG_RT=0/1 forces never/always, for tests)\n"
-	    "  --prime-ms MS          playback prime (default 40)\n"
+	    "  --prime-ms MS          playback prime (default: automatic, 20-40)\n"
 	    "  --cpu-clock MODE       with --alsa: auto (the CPU clock at its maximum while a link is up), max (while\n"
 	    "                         running), off (left to the governor); default auto. Needs a writable\n"
 	    "                         scaling_min_freq (docs/md/performance.md \"CPU clock\")\n"
@@ -861,6 +870,7 @@ int main(int argc, char **argv)
 
 	// ---- timing calibration (ALSA only: the FIFO link has no audio round trip) ----
 	long prime = kPrime;
+	bool prime_auto = false;                           // fix 301: the prime chosen from the state file (no --prime-ms)
 	bool self_timing = false, ac_hw = false, ac_ppm = false;
 	fmodem::AutoCal ac;
 	if (autocal_max_ms < 0) if (const char *e = SIGNUM_KNOB("AUTOCAL_HW_MAX_MS")) { autocal_max_ms = std::atof(e); if (!(autocal_max_ms > 0 && autocal_max_ms <= 1000)) { std::fprintf(stderr, "bad AUTOCAL_HW_MAX_MS (0 < N <= 1000)\n"); return 2; } }
@@ -894,6 +904,14 @@ int main(int argc, char **argv)
 		g_skew_s = g_audio_ppm != 0 ? 2.0 * fmodem::ClockSkew::H / 9600.0 : 0.0;
 		std::printf("[cal] %s; audio_ppm %.1f\n", in_file ? ("calibration " + cal_path).c_str() : ("no calibration file (" + cal_path + ")" + (ac_hw ? std::string(": self-calibrating") : std::string(": as callee P3 set-up may fail"))).c_str(), g_audio_ppm);
 		if (prime_ms > 0) prime = std::max(48L, long(std::lround(prime_ms * 9.6)));
+		else if ((ac_hw || ac_ppm) && ac.loop_stall_ms >= 0 && !SIGNUM_KNOB("SIGNUM_PRIME_AUTO_OLD")) {
+			prime = long(std::lround(prime_for_stall(ac.loop_stall_ms) * 9.6));
+			prime_auto = true;
+			std::printf("[rt] prime %.0f ms, chosen from the audio loop's worst period in earlier runs (%.1f ms; --prime-ms sets it)\n", prime / 9.6, ac.loop_stall_ms);
+		} else if ((ac_hw || ac_ppm) && !SIGNUM_KNOB("SIGNUM_PRIME_AUTO_OLD")) {
+			prime_auto = true;
+			std::printf("[rt] prime 40 ms until a run with a link has measured the audio loop (--prime-ms sets it)\n");
+		}
 		self_timing = !rtl_given && g_hw_latency >= 0;
 		if (self_timing) {
 			const float rt = float(prime) / 9600.0f + float(fmodem::Resample5::kTaps - 1) / 48000.0f + float(g_skew_s) + g_hw_latency;
@@ -1513,6 +1531,16 @@ int main(int argc, char **argv)
 	MonoRate mono_rate;
 	double sw_rt_last = -1;
 	uint64_t resyncs = 0, xruns = 0, play_restarts = 0;
+	double run_stall_ms = 0; bool prime_up = false;   // fix 301 (automatic prime)
+	auto prime_learn = [&](uint64_t at) {
+		if (run_stall_ms <= 0) return;
+		const double was = ac.loop_stall_ms, now = was >= 0 ? std::max(run_stall_ms, 0.8 * was) : run_stall_ms;
+		if (std::fabs(now - was) < 0.5) return;
+		ac.loop_stall_ms = now;
+		g_out.say(g_so, "%8.3f [rt] automatic prime: worst audio-loop period %.1f ms (this run %.1f): the next start uses %.0f ms (now %.0f)\n",
+		          at / 9600.0, now, run_stall_ms, prime_for_stall(now), prime / 9.6);
+		ac_save();
+	};
 	double swrt_sum = 0; long swrt_n = 0;
 	bool play_wait = false;
 	long play_dropped = 0;
@@ -1666,6 +1694,13 @@ int main(int argc, char **argv)
 		}
 		if (play_wait) play_resume(hw_out);
 		else if (snd_pcm_writei(play, hw_out.data(), hw_out.size()) < 0) {
+			if (prime_auto && n > 96000) {             // fix 301: an underrun at this prime: the next start uses a longer one
+				const double was = ac.loop_stall_ms;
+				ac.loop_stall_ms = std::max({ac.loop_stall_ms, prime / 9.6, run_stall_ms});
+				ac_save();
+				g_out.say(g_so, "%8.3f [rt] automatic prime: a playback underrun at %.0f ms: the next start uses %.0f ms (worst period %.1f ms, was %.1f)\n",
+				          n / 9600.0, prime / 9.6, prime_for_stall(ac.loop_stall_ms), ac.loop_stall_ms, was);
+			}
 			xruns++;
 			work_ms = (mono_s() - t_read) * 1000.0;
 			snd_pcm_drop(play); snd_pcm_prepare(play);
@@ -1675,6 +1710,13 @@ int main(int argc, char **argv)
 			play_resume(hw_out);
 			core.st().note_audio_slip();               // the restart holds the round trip, but late periods were dropped
 			ac.interrupt();
+		}
+		if (prime_auto && n > 96000) {                // fix 301: the audio loop's worst period this run (read to write)
+			const double w = (mono_s() - t_read) * 1000.0;
+			if (w > run_stall_ms) run_stall_ms = w;
+			const bool up = core.st().link_up();
+			if (prime_up && !up) prime_learn(n);        // a link ended: what the loop needed, for the next start
+			prime_up = up;
 		}
 		// No far station measured yet: the monotonic clock's figure, once, between links
 		if (ac_ppm && ac.ppm_links == 0 && !use_skew && !core.st().link_up() && !core.st().setting_up() && n % 96000 < kPeriod) {
@@ -1746,6 +1788,7 @@ int main(int argc, char **argv)
 		}
 		g_out.commit();
 	}
+	if (prime_auto && prime_up) prime_learn(n);      // fix 301: stopped during a link
 	g_ptt.close();                                  // unkeyed, RTS/DTR low, the port left at B0
 	g_cpu.restore();
 	if (g_stop) g_out.say_str(g_so, stop_text(can_key));

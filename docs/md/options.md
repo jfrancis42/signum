@@ -128,7 +128,7 @@ None of these changes the frequency, and none transmits.
 | `--autocal-max-ms N` | 45 | hardware round-trip readings above N ms are refused (the environment variable `AUTOCAL_HW_MAX_MS=N` does the same; the option wins) |
 | `--audio-ppm E` | | the sound card's rate error in ppm (else `AUDIO_PPM` in the environment, else the file, else self-calibration) |
 | `--rt-latency S` | | a direct timing override instead of the file's (advanced) |
-| `--prime-ms MS` | 40 | the playback buffer ahead of the sound card (advanced) |
+| `--prime-ms MS` | automatic, 20-40 | the playback buffer ahead of the sound card (advanced). Unset, Signum chooses it: 40 ms until a run with a link has measured the audio loop, then the loop's worst period plus 10 ms (5 ms steps, 20-40 ms, kept in the self-calibration state file `autocal-DEV.conf` as `loop_stall_ms`, used from the next start); a playback underrun raises it for the next start. A shorter prime leaves more answer time: at 40 ms two Signums' short answers went 18-22 ms late on the air. An older IC-7300 set-up wrote `prime-ms = 40` into the settings file: delete that line to let Signum choose |
 
 See [Timing calibration](radio-setup.md#timing-calibration).
 

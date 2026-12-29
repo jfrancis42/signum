@@ -364,9 +364,12 @@ int64_t P2Station::reply_check_at(int64_t ref, bool lng) const
 		// we repeated our packet every cycle while the receiver broke in every cycle, until the operator aborted
 		// (both stations at the default 40 ms prime; --prime-ms 20 on the sender cured it: the look 20 ms later).
 		// Reproduced: tests/p3_late_bk_aloop_test.py with SIGNUM_TEST_HW_DELAY_MS=15 on both. So the look waits
-		// until 15 ms before the decision is due, as after a long packet. P3_SHORT_LOOK_OLD=1: as before.
+		// until its own audio (p3_look_to: the place + 300 ms + two symbols) is all in, 5 ms after it: the look at
+		// the place + 300 ms read a window cut 2 symbols short. (First as after a long packet, 15 ms before the
+		// decision: on the air minime's look then took longer than those 15 ms in 38 cycles of one link, the audio
+		// loop waited up to 38 ms and our bursts went that much late.) P3_SHORT_LOOK_OLD=1: as before fix 300.
 		static const bool short_old = SIGNUM_KNOB("P3_SHORT_LOOK_OLD") != nullptr;
-		if (!lng && !short_old && cfg_.realtime) at = std::max(at, cap - samples(0.015));
+		if (!lng && !short_old && cfg_.realtime) at = std::max(at, p3_look_to(ref + reply_delay_theirs()) + samples(0.005));
 		return std::min(at, cap);
 	}
 	const int64_t next = ref + samples(lng ? lcyc_s() : cyc_s());

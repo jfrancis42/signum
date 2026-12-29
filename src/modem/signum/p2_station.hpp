@@ -3794,7 +3794,9 @@ private:
 	// (bk_look and classify_reply, from a snapshot) is made on a worker, polled every 2 ms, and what
 	// it changes is applied here when it is in. At `deadline` (just before our next burst) the look
 	// waits for it, so no answer is lost to a slow computer; nothing is read differently.
-	struct P3Look { BkLook bk; ReplyRx cs; };
+	struct P3Look { BkLook bk; ReplyRx cs; double q_ms = 0, run_ms = 0; };   // (q/run: the look's wait in the pool and its work, for the log)
+	std::chrono::steady_clock::time_point p3k_t_sub_{};
+	int64_t p3k_n_sub_ = 0;
 	std::future<P3Look> p3k_fut_;
 	int64_t p3k_exp_ = -1; int p3k_ev_ = -1;
 	CsPred p3k_pbk_, p3k_pcs_;
@@ -3827,6 +3829,8 @@ private:
 	void heard_cs(int64_t exp, const Snap *sp, double afc, int64_t heard, ReplyRx &r) const;
 	int p3_look_cs(int64_t exp, double &start, int track) { return find_psk_cs_from(exp, p3k_res_.cs, start, track); }
 	// The last instant a look may finish before our burst at `next` (its leading tail first)
+	// The end of the audio a P3 control-signal / break-in look reads (p3_look; fix 300 waits for it)
+	int64_t p3_look_to(int64_t exp) const { return exp + samples(0.30) + int64_t(2 * T_) + 1; }
 	int64_t p3_look_deadline(int64_t next) const
 	{
 		const int64_t d = next - int64_t(std::lround(p2::preroll(cfg_.fs))) - samples(0.003);

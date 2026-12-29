@@ -3,6 +3,15 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+Added:
+- **An emoji picker in the Chat tab** (owner, 2026-12-28): the smiley button next to Send opens a panel like a phone
+  keyboard's: categories with tabs, recently used, search by name and CLDR keyword, one skin tone for every emoji that
+  takes one, Enter / arrow keys / Escape. All 1,898 emoji of Unicode emoji 15.1, from a table in the GUI
+  (`www/emoji-data.js`, `tools/emoji-data.py`): nothing is fetched from the internet. Emoji cross a link as UTF-8,
+  unchanged (tested over TCP: skin tone, variation selector, flag, ZWJ family). [Emoji](chat.md#emoji)
+
 ## 3.0.0-pre5 (pre-release, 2026-12-28)
 
 Changed:
@@ -198,6 +207,8 @@ Added:
   book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
 
 Fixed:
+- **No build warnings on GCC 16** (mother's Arch): misleading indentation in the GQTor and P3 code, unused variables
+  and a function, a date buffer and a memset GCC could not prove safe. No behaviour change.
 - **Beacon ages in the GUI follow the station's clock**, not the browser's: a browser whose clock was off showed hours
   for a beacon heard a minute before.
 - **signum-loopback skips a modem copy too old for it**: it takes the first copy in PATH whose `--help` has the options

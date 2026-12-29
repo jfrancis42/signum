@@ -775,7 +775,8 @@ Each has its own page; what is new in 3.0.0-pre5 is listed here.
 
 - **Chat** ([Chat](chat.md)): Call & chat goes over whichever transport reaches the station, as a sync does; the
   status line says which ("linked with N0XYZ via ...", then "last chat via ..."). With the switch on, the line also
-  says how the link is protected.
+  says how the link is protected. The **smiley** button next to **Send** opens an emoji picker: categories, search by
+  name or keyword, a skin tone, recently used ([Emoji](chat.md#emoji)).
 - **Chat and Sync: the station's map entry.** Picking a station (typing its call and leaving the field, clicking a
   conversation or a folder) selects the modem and tunes the radio from its map entry for the current UTC time; a line
   under the call field says what was chosen and done ("TESTB listens now on KISS, 145050 kHz (map entry, 00:00-24:00

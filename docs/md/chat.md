@@ -48,6 +48,7 @@ in the queue and goes at the next connect; you never have to be linked to write.
   transport the station has (an external modem's incoming link too), whatever `--use-modem` says.
 - **Type a message** in the box and press **Enter** (or **Send**). It is stored at once and sent on the link;
   if no link is up it waits in the queue.
+- **Emoji:** the **smiley** button next to **Send** opens an emoji picker like a phone keyboard's (see [Emoji](#emoji)).
 - **Hang up** ends the chat gracefully (the acknowledgements are awaited, then the link is dropped).
 
 Each message of yours shows what became of it:
@@ -60,6 +61,27 @@ Each message of yours shows what became of it:
 | **failed** | it went out on several links and was never acknowledged |
 
 A message from the other station is shown as it arrives.
+
+### Emoji
+
+The **smiley** button next to **Send** opens a panel over the message box, laid out like the emoji keyboard of a phone:
+
+- **Categories** along the top (recently used, smileys, people, animals, food, travel, activities, objects, symbols,
+  flags): click one to jump there; the one in view is underlined. All 1,898 emoji of Unicode emoji 15.1.
+- **Search:** type in the box at the top. A word matches the emoji's name or any of its keywords ("happy", "lol",
+  "+1", "usa"); several words must all match; names that start with what you typed come first. **Enter** inserts the
+  first result, the **arrow keys** move through the results.
+- **Click an emoji** to put it in the message where the cursor is. The panel stays open for the next one; **Escape**
+  or a click anywhere else closes it.
+- **Skin tone:** the six dots at the bottom right choose one skin tone for every emoji that takes one (people, hands),
+  as Android's keyboard does; the choice and the recently used list are kept in the browser.
+- **Nothing from the internet:** the table (`www/emoji-data.js`, about 105 kB, made by `tools/emoji-data.py` from
+  Unicode's emoji list and CLDR's English keywords) is loaded the first time the panel opens. What you see is drawn
+  by the computer's own emoji font: a Linux system with none shows boxes (Debian/Ubuntu: `fonts-noto-color-emoji`;
+  Arch: `noto-fonts-emoji`).
+- **On the air an emoji is 4 bytes or more** (UTF-8; a flag 8, a family of three 18), against 1 for a letter: worth
+  remembering on a slow link. Signum carries them unchanged; the other station sees them if its browser has an emoji
+  font. A terminal or another chat program shows whatever its font makes of them.
 
 ## How it works
 

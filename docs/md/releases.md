@@ -3,7 +3,7 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
-## Unreleased (3.0.0-pre5)
+## 3.0.0-pre5 (pre-release, 2026-12-28)
 
 Changed:
 - **One bundle for many destinations** (pre5 item 14): a message for several stations (typed, or an alias's members, or
@@ -37,6 +37,26 @@ Changed:
   `signum-loopback` stations use `~/signum-loopback/MODEM/A` and `/B`. [Where the sync folders are](sync.md#where-the-sync-folders-are).
 
 Added:
+- **Beacons on 2 m and 70 cm** (owner, 2026-12-28): one connectionless frame, never a link, through a KISS modem or
+  Dire Wolf (an AX.25 UI frame to `BEACON`, PID F0; AGW as unproto) or VARA FM / XARA FM through the modem's KISS port
+  (`kiss=PORT` on `--vara-modem`, FM only). Off by default; every 15 to 60 min (default 30), each interval +/- a random
+  0 to 3 min counted from the last beacon actually sent; the first 5 to 30 s after switching on; never while a link is up,
+  the modem is busy or a frame was heard in the last 3 s. Readable text, versioned and extensible:
+  `SGNB1|call=N0GQ-8|sw=signum 3.0.0-pre5|fl=fe` (`fl`: the map entry's letters, e = emergency power); unknown keys are kept
+  and shown, lat/lon/temp and others reserved for later versions, no position sent in version 1. Every station heard
+  is listed (also other software's UI frames to BEACON, ID or CQ, marked "not Signum") with its metadata, first/last
+  heard, count, modem and frequency, kept in `STATE/beacons.json` for 30 days; a 24 h chart, and an orange triangle on
+  the Soundings map for 3 h when its map entry has a position. A heard beacon also counts as hearing the station in the
+  Soundings tab's station list. HF beacons are not available (the design leaves room for them). Options `--beacon`,
+  `--beacon-interval`, `--beacon-expire`, `--beacon-map-hours`; the Beacons tab; API `beacon_state`, `beacon_set`,
+  `beacon_forget`. Tested on the air on 2 m (FT-817 and IC-9700 through Dire Wolf, 145,070 kHz). [Beacons](beacons.md)
+- **Emergency power in the map entries** (owner, 2026-12-28): in an outage the station has backup power and is likely on
+  it (not that it runs on it now), so others know whom to try first when the grid is down. The letter `e` among the node
+  record's `kd` letters, so the area summaries and the active list carry it too and older builds keep it. Set with
+  `--emergency-power yes|no`, the Network tab's **Power** checkbox or the API's `node_power`; shown as a lightning mark after the call
+  on the Soundings map and in the node list. Routing does not use it. [Emergency power](nodes.md#emergency-power)
+- **2 m SSB and packet between an FT-817 and an IC-9700, as measured**: the settings, levels, keying and timing that
+  worked on the bench (P3 at level 5, GQTor, Dire Wolf 1200 baud). [2 m SSB](radio-2m-ssb.md)
 - **Picking a station in Chat or Sync selects its modem and frequency** (owner, 2026-12-28): Signum looks up the station's
   map entry (its node record's watch plan) for the current UTC time and day, keeps the entries where it answers calls on a
   modem this station has, takes the best (the transport ranking's first for that station, else the plan's order), puts
@@ -178,6 +198,8 @@ Added:
   book, the map's advertised keys), with what a link would do if encryption were switched on now and what to do.
 
 Fixed:
+- **Beacon ages in the GUI follow the station's clock**, not the browser's: a browser whose clock was off showed hours
+  for a beacon heard a minute before.
 - **signum-loopback skips a modem copy too old for it**: it takes the first copy in PATH whose `--help` has the options
   it uses (modem73: `--audio-backend`, `--frame-auto`), and names the old one if none fits; an old `/usr/local/bin/modem73`
   ahead of `~/.local/bin` had started and only printed its usage.

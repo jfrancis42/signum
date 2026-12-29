@@ -38,7 +38,7 @@ down. Fictional calls and sites ([Routing](#routing-like-ospf-for-links-that-com
 - **Free software** (GPL-3), with optional encryption, built in and off until switched on, for links where it is
   legal.
 
-This README describes **3.0.0-pre5, in preparation** (the newest published pre-release is 3.0.0-pre4). The [user
+This README describes **3.0.0-pre5**, the newest pre-release. The [user
 guide](docs/md/README.md) documents everything below in detail.
 
 ## Contents
@@ -123,7 +123,7 @@ VPN](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn).
 
 ## New in 3.0.0-pre5
 
-Since 3.0.0-pre4 (tested on the loopback and the build VM, no radio). Each in full in the [release
+Since 3.0.0-pre4 (most of it tested on the loopback and the build VM; beacons and the external-modem packet path also on the air on 2 m). Each in full in the [release
 history](docs/md/releases.md):
 - **Chat and the keyboard link over every modem**, chosen like a sync; `--use-modem` forces one modem for every
   outgoing link ([Transports](docs/md/transports.md#forcing-a-modem---use-modem)). Chat is for directly linked

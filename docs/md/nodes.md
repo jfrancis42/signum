@@ -260,7 +260,7 @@ which stations to try first.
 - **Set** with `--emergency-power yes|no` (for the run, never saved; the settings file's `emergency-power`), the
   Network tab's **Power** line in the This station card (a checkbox, saved and the record reissued at once), or the
   API's `node_power` (`{"type":"node_power","on":true}`; refused while `--emergency-power` sets it for the run).
-- **Shown** as **⚡** after the call and its F/P/M tag on the Soundings map and in the Network tab's node list, as
+- **Shown** as a **lightning mark** after the call and its F/P/M tag on the Soundings map and in the Network tab's node list, as
   "emergency power" in Details, and in the API: `node_list` gives each node `emergency_power` (true/false), and `power`
   at the top (`saved`, `run`, `fixed`) is this station's own.
 - **Not used for routing.** It is information for the operator choosing whom to call; routing does not prefer these

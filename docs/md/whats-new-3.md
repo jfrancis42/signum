@@ -1,6 +1,6 @@
 # What's new in 3.0: from a modem to a network
 
-**3.0 is in pre-release:** 3.0.0-pre4 is published, 3.0.0-pre5 is in preparation (this guide describes it). Everything described here is built, has its own tests and is believed to work,
+**3.0 is in pre-release:** 3.0.0-pre5 is the newest published pre-release (this guide describes it). Everything described here is built, has its own tests and is believed to work,
 but **not every feature has been tested in every scenario yet**: most of the network features have so far run
 on a computer's simulated audio link (the ALSA loopback), in simulations and in unit tests, not across a real
 network of stations on the air. The section [How far it has been tested](#how-far-it-has-been-tested) at the end

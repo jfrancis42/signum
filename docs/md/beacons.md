@@ -114,6 +114,9 @@ only), so the field is there and empty.
   by the same call, else one of the same bare call). One with no position in its map entry is listed, not drawn;
   after 3 h its marker goes, and it stays in the table and chart until it expires. The map is in the Soundings tab,
   which the `signum-comms` package does not have: there the list and chart are shown, not the map.
+- **The Soundings tab's station list** counts a beacon as hearing the station: when its beacon is newer than the last
+  sounding, link or probe, the row's last heard is the beacon's (marked "(beacon)") and its status is good for an hour.
+- Every age shown (the table, the map, the chart) is worked out on the station's clock, not the browser's.
 
 ## Settings
 

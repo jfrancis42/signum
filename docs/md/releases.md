@@ -5,6 +5,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- Deaf while keyed from where the key-down shows in what we hear (fix 303): our key-down plus half the hardware round trip (10 ms with the 20 ms guess). It was deaf from the key-down itself and threw away the last milliseconds heard before it: as caller, the end of the callee's P1 answer when the audio paths are long, so no link was set up. On the loopback, with both stations' receive delay raised, links now set up with 20 ms more (default 40 ms prime; before 15) and 30 ms more at a 20 ms prime (before 25). On the air today, minime's answer to the call was lost twice before the link came up. `SIGNUM_RX_MUTE_OLD=1`: as before.
+
 - A P3 look demodulates its window once per set of carriers (fix 302): it did the same work up to five times. The look's work fell from 9-10 to 6-7 ms on average on the build VM, so fewer of our bursts wait for it (on the air minime's waited up to 38 ms). `P3_LOOK_MEMO_OLD=1`: as before.
 
 - The playback prime is chosen automatically (fix 301) when `--prime-ms` is not given: 40 ms until a run with a link has measured the audio loop, then its worst period plus 10 ms, 20-40 ms, from the next start; a playback underrun raises it. The IC-7300 set-up no longer writes `prime-ms = 40` (delete such a line to let Signum choose). `SIGNUM_PRIME_AUTO_OLD=1`: always 40 ms.

@@ -933,6 +933,17 @@ int main(int argc, char **argv)
 			cfg.rx_mute_delay = int(g_key_delay);
 			std::printf("[ptt] keyed %.1f ms after our audio starts (the playback path is %.1f ms longer than the default)\n", g_key_delay / 9.6, g_key_delay / 9.6);
 		}
+		// Fix 303: deaf while keyed from where the radio's deafness shows in what we hear: our key-down, plus the
+		// receive path's delay (half the hardware round trip; 10 ms with the 20 ms guess, at most 20). It was deaf
+		// from the key-down itself, so the last ms of audio heard before it were thrown away: as caller the end of
+		// the callee's P1 answer when our round trips are long (loopback, both stations 20 ms more receive delay:
+		// "p1 reply ... read after the decision: not taken" at 0.69 every cycle, no link; with this, links). Our own
+		// audio reaches the radio a playback buffer (20-40 ms) after the key-down, so none of it is heard in that
+		// time. SIGNUM_RX_MUTE_OLD=1: as before.
+		if (!SIGNUM_KNOB("SIGNUM_RX_MUTE_OLD") && g_hw_latency > 0) {
+			const int rx_part = int(std::lround(std::min(0.5 * double(g_hw_latency), 0.020) * 9600.0));
+			cfg.rx_mute_delay += std::min(rx_part, int(prime) - 48);   // (never past our own audio: the prime less 5 ms)
+		}
 	}
 
 	// The radio's own tune cycle (--tune-method): only with rigctld control, which is the rig PTT's rigctld

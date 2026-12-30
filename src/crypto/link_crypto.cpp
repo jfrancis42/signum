@@ -254,6 +254,7 @@ Caps LinkCrypto::make_caps() const
 	if ((cfg_.encrypting() || prot_ == Agreement::COMPRESS) && cfg_.compress && !SIGNUM_KNOB("SIGNUM_CRYPTO_NO_COMPRESS"))
 		c.comp = {prot_ == Agreement::COMPRESS ? "zen2" : "zen1"};   // zen2: plaintext, plain until 'FZ' (2.10.0); 2.9.0's zen1 held the text from the start   // tests: the records uncompressed (the measurement without it)
 	if (gqtor_ids) c.gqtor = gqtor_ids();   // GQTor now carries the system sequences these records ride on (2026-12-05)
+	if (path_late_ms && caller_) c.late_ms = path_late_ms();   // fix 315
 	c.valid = true;
 	return c;
 }

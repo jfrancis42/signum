@@ -841,6 +841,10 @@ void P2Station::disconnect_quiet()
 	bk_tx_.clear(); p3_greet_off_ = 0; greet_long_ = false; rle_ = text::RleExpander(); si_rx_.clear(); rle_tx_ = text::RleCompressor(); hdr_flip_ = 0; acc_first_ = -1; p1_slow_ = false; p1_hdr_ = 0xAA; p1_sd_ = false; p3_rx_long_ = false; p3_r_pending_ = false; p3l_slot_ = -1; p3_last_lv_ = -1; p3_last_data_.clear(); mq3_.clear(); mql_.clear(); p3_su_mq_cnt_ = -1;
 	new_send_turn(); bk_ans_at_ = -1; a2_ans_at_ = -1; p3_rx_df_ = 0; p3_df_set_ = false; fs_prev_ = {}; fs_prev2_ = {}; fs_reseeds_ = 0; fs_anchor_ok_ = false; fs_fails_ = 0; fs_wait_ = kFsMinFails; fs_trial_ = false; led_ir_ = led_te_ = led_tx_type_ = 0; led_good_role_ = -1; led_trk_n_ = -1; led_rx_data_ = led_rx_idle_ = false;
 	link_up_ = false; watch_since_ = -1; watch_p3_next_ = -1;
+	if (path_late_s_ != 0.0) {                       // fix 315: the next link starts from our own timing
+		cfg_.rt_latency_s -= float(path_late_s_); cfg_.reply_adjust_s += float(path_late_s_); path_late_s_ = 0.0; chain_path_s_ = 0.0;
+		if (p1_) p1_->set_rt_latency(cfg_.rt_latency_s);
+	}
 	// GQTor: tear the waveform mode down WITH the link. Without this the receiver keeps polling (injecting
 	// garbage into rx_ and burning CPU) and a stale gqtor_active_ suspends P1/P2/P3 on the NEXT link (its
 	// events are dropped in handle()), so a later plain P3 connect misbehaves or drops. Reset every runtime

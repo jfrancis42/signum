@@ -139,6 +139,7 @@ public:
 	std::function<void()> changed;                         // the status changed
 	std::function<std::string()> mycall;                   // this station's callsign (OTP: the pad direction split)
 	std::function<std::vector<int>()> gqtor_ids;           // our GQTor ladder (empty: GQTor off) — the record carries it, as the plain marker does, so an encrypted link can upgrade too
+	std::function<int()> path_late_ms;                     // fix 315: the caller's reading of the callee's answers (ms late), the record's d tag
 	std::function<void(const std::string &call, const Key32 &pub)> key_received;   // a public key block arrived
 	std::string version = "0";
 

@@ -15,6 +15,7 @@ bool P2Station::a1_nomatch_decoded(const RxPacket &q, int64_t ref)
 	deliver(q.info, p3::kSl1Data, q.info[size_t(p3::kSl1Data)]);
 	bk_tx_.clear(); b1_reset();
 	int64_t b1 = a1 + samples(kP3CalleeReply - cfg_.rt_latency_s);
+	path_chain_new();                                 // fix 315
 	const int64_t dl = b1 - int64_t(std::lround(p2::preroll(cfg_.fs))) - samples(0.003);
 	if (!setup_late_old() && n_ > dl) {
 		log("P3: A1 decoded " + std::to_string(int(std::lround(1000.0 * double(n_ - dl) / cfg_.fs))) +
@@ -956,9 +957,15 @@ void P2Station::on_p3(int64_t ref, int step)
 			if (cs == p2arq::CS_Q) log("P3: break-in answered with Q (repeat request), sending it again");
 			// fix 265: a Q is "not taken": its next answer is a first one; fix 277: so is the peer's data packet
 			if (cs == p2arq::CS_NONE && !peer_pk) p3_bk_tries_++; else { p3_bk_tries_ = 0; p3_bk_guess_ = -1; }
-			queue_words(ref + cyc, my_bk(false), 82);
+			// Fix 315: a running lattice moves once; and a break-in of ours that went late and whole (fix 257, only to a
+			// Signum) is sent again where it was meant to go: every repeat followed the late copy, the master never read
+			// one, and both repeated for the rest of the link (loopback, 30 ms more on each side: 13 ms late).
+			const bool meant = !master_ && !peer_path_old() && bk_meant_ >= 0 && ref > bk_meant_ && ref - bk_meant_ < samples(0.1);
+			const int64_t nx = (meant ? bk_meant_ : ref) + cyc - (master_ ? 0 : path_chain_shift());
+			if (!master_) bk_meant_ = nx;
+			queue_words(nx, my_bk(false), 82);
 			premod_after_bk();                      // fix 254
-			schedule(master_ ? caller_look_at(ref + cyc) : callee_look_at(ref + cyc), EV_P3, ref + cyc, 20);
+			schedule(master_ ? caller_look_at(nx) : callee_look_at(nx), EV_P3, nx, 20);
 		}
 		return;
 	}
@@ -1011,6 +1018,7 @@ void P2Station::on_p3(int64_t ref, int step)
 	case 14: {                                       // fix 218: the A1 whose header matched at p3_a1_at_ (slot `ref`)
 		const int64_t a1 = p3_a1_at_;
 		int64_t b1 = a1 + samples(kP3CalleeReply - cfg_.rt_latency_s);
+		path_chain_new();                                 // fix 315
 		RxPacket q;
 		if (a1_async()) {                            // fix 252: decoded on a worker
 			const int64_t dl = b1 - int64_t(std::lround(p2::preroll(cfg_.fs))) - samples(0.003);

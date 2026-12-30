@@ -162,6 +162,7 @@ void CoreImpl::service(uint64_t n, const int16_t *rx, const int16_t *tx, size_t 
 			log_line("[peer] no marker in the other station's first " + std::to_string(PeerId::kOtherAfter) + " characters: not a Signum with its marker on\n", t);
 		if (ch) panel_.last.clear();                 // the lamps: the panel goes out again
 		st().set_peer_signum(sh_.peer.begun() && sh_.peer.kind() == PeerId::SIGNUM);   // fix 269
+		if (sh_.peer.kind() == PeerId::SIGNUM && sh_.peer.peer_late_ms() > 0) st().set_path_late(sh_.peer.peer_late_ms());   // fix 315 (once per link, the callee)
 	}
 	// GQTor toggled ON during a live link (e.g. the GUI switch, after connecting): the capability marker has
 	// already gone out WITHOUT the `g` tag, so re-send it now carrying g, and — if the peer already advertised
@@ -470,6 +471,7 @@ void CoreImpl::crypto_init(const std::string &version)
 	crypto_.link.modem_unsent = [this]() { return st().tx_unsent(); };
 	crypto_.link.modem_sending = [this]() { return st().sending(); };
 	crypto_.link.gqtor_ids = [this]() { return st().allow_gqtor() ? signum::gqtor::supported_ids(st().gqtor_max(), st().gqtor_min()) : std::vector<int>{}; };
+	crypto_.link.path_late_ms = [this]() { return st().path_late_ms(); };   // fix 315
 	crypto_.link.modem_break_in = [this]() { return st().changeover_key(fmodem::P1Station::KEY_BK); };
 	crypto_.link.modem_changeover = [this]() { return st().changeover_key(fmodem::P1Station::KEY_CHO); };
 	crypto_.link.log = [this](const std::string &l) { log_line("[crypto] " + l + "\n", last_t_); };

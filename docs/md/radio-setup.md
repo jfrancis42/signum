@@ -370,7 +370,25 @@ longer too, and read an answer from the part already heard.
   cycle later. A truly deaf radio gives no tones there, so this never triggers on what the radio itself cut. It
   changes only what Signum reads, never when it sends. `SIGNUM_RX_MUTE_ADAPT_OLD=1` turns it off. Measured on the
   loopback (prime 40 ms): links set up with up to 35 ms more receive delay at each station; a two-way chat (break-ins
-  both ways) works up to 25 ms, not at 30 ms, where each station's break-in reaches the other after its look.
+  both ways) works up to 25 ms without fix 315 (below), not at 30 ms, where each station's break-in reaches the
+  other after its look.
+- **Two Signums learn their combined path (fix 315).** Between two Signums neither station's hardware estimate is
+  ever measured, so both may be wrong; what counts is the sum of the two errors, and the caller can see it: the
+  callee's P1 answers to the call come that much later than both stations' timing expects. The caller puts the
+  figure in its capability record (`d` tag, whole ms, only when 4 ms or more late, at most 80) and the callee, once it
+  has read that record from a Signum, answers that much less 6 ms earlier for the rest of the P3 link (its control
+  signals and break-ins, as if its own hardware round trip were that much longer; its own packets move once with
+  them). The 6 ms are left because answering earlier shortens the callee's own time to decode, and a look takes an
+  answer 10 ms late anyway. A break-in of the callee that went out late and whole is sent again where it was meant to
+  go, not after the late copy. The log shows `compression capability sent (FE1;pSignum;...;d20)` at the caller and
+  `the other Signum read our answers 20 ms later than both stations' timing expects ... (fix 315)` at the callee.
+  The caller never changes its own timing, and the reference unit (or any other modem) skips the record: an SCS sees
+  nothing different. A Signum 3.0.0-pre5 or older at either end does not send or does not read the tag, and the link
+  runs as before. `SIGNUM_PEER_PATH_OLD=1` turns it off. Loopback, prime 40 ms, a two-way chat, both stations' receive
+  delay raised: 0/15/20/25 ms passed as before (25 ms: `d10`); 30 ms now passes 5 of 5 (`d20`; before: nothing
+  delivered, 3 of 3); 35 ms passes 2 of 3, the third 15 of 16 lines in 60 s (`d31`; before: nothing, 3 of 3); 40 ms
+  sets up no link, as before. One station 0 ms and the other 30 ms (the sum is then 10 ms early, no tag) passed 3 of 3
+  either way, as before.
 
 If calls to another Signum are never answered, or a P3 set-up repeats until it times out, and the
 log shows `goes out ... late` lines or `read after the decision` lines, the audio path is too long:

@@ -36,6 +36,10 @@
 //      (2.0.0 and later; older Signums skip it.)
 //   t  timing class: "r" = relaxed turnaround (VOX-tolerant), "t" (or absent) = tight (hardware/CAT
 //      keying). The link uses the looser of the two ends. (2.0.0 and later; older Signums skip it.)
+//   d  the master's (caller's) reading of how much later the callee's P1 answers to its call came than both
+//      stations' own timing expects, in whole ms (1-80; absent: none or earlier): the callee answers that much (less 6 ms)
+//      earlier for the rest of the link (P2Station::set_path_late, fix 315). Sent by the caller only.
+//      (3.0.0 and later; older Signums skip it and keep their timing.)
 // The meaning of e/a/s/k/q/c and the agreement on them: crypto/caps.hpp. GQTor (g/t) agreement is done
 // where the mode is negotiated at link setup, not here.
 // No OS calls (the core may run on a small controller).
@@ -62,6 +66,7 @@ struct Caps {
 	std::vector<std::string> comp;        // c
 	std::vector<int> gqtor;               // g: supported GQTor mode-IDs (Signum↔Signum only)
 	std::string timing;                   // t: "r" relaxed (VOX) / "t" or empty = tight
+	int late_ms = 0;                      // d: the caller's reading of the callee's answers, ms late (fix 315); 0: none
 	bool heard = false;                   // h1: the sender has already received OUR record on this link (stop re-sending ours)
 	bool valid = false;
 };

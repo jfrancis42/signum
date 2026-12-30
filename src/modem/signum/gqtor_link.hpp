@@ -115,9 +115,11 @@ public:
 	{
 		if (infos.empty()) return {};
 		std::vector<float> body;
-		for (const auto &info : infos) {
-			std::vector<float> f = codec.encode(id, info, pilotP);
+		const size_t cut = size_t(frame_body(id, pilotP) - pitch(id, pilotP));   // GQTOR_SHPILOT: the trailing pilot row is the next block's lead row
+		for (size_t bi = 0; bi < infos.size(); bi++) {
+			std::vector<float> f = codec.encode(id, infos[bi], pilotP);
 			if (f.empty()) return {};
+			if (bi + 1 < infos.size() && cut > 0 && f.size() > cut) f.resize(f.size() - cut);
 			body.insert(body.end(), f.begin(), f.end());
 		}
 		double p = 0; for (float v : body) p += double(v) * v;
@@ -150,6 +152,19 @@ public:
 	// the longest a block of this rung can be (dense pilots, and the long prefix when GQTOR_LONGCP is on): for sizing
 	// receive windows
 	int frame_body_max(int id) { return std::max(frame_body(id), frame_body(id, Codec::kDenseP | (long_cp_on() ? Codec::kLongCP : 0))); }
+	// From one block's start to the next block's in a burst. An OFDM block's window (frame_body) ends with its trailing
+	// pilot row, which with GQTOR_SHPILOT (Phy::shp_on) is the next block's lead pilot row: the blocks are one row
+	// closer than they are long. An M-FSK block, or without the switch: the block's length.
+	int pitch(int id, int pilotP = 0)
+	{
+		const int b = frame_body(id, pilotP);
+		const ModeDef *m = mode(id);
+		if (!::gqtor::Phy::shp_on() || !m || is_fsk(*m)) return b;
+		const int row = Codec::cp_of(pilotP) + ::gqtor::Phy::kBody;
+		return b >= 3 * row ? b - row : b;
+	}
+	// the samples of a burst's nb blocks behind its chirp(s)
+	long burst_body(int id, int nb, int pilotP = 0) { return nb <= 0 ? 0 : long(nb - 1) * pitch(id, pilotP) + frame_body(id, pilotP); }
 	std::array<int, 256> body_cache_ = [] { std::array<int, 256> a{}; a.fill(-1); return a; }();
 	int info_bits(int id) { return codec.info_bits(id); }
 };
@@ -1545,9 +1560,9 @@ inline DecodedBurst find_decode_burst(Framer &fr, int id, const std::vector<floa
 		                    // ok — made the receiver eat whole bursts and the ARQ window barely advance.
 		Decoded d; d.ok = true; d.info = o.info; d.consumed = pos + body; d.corr = best; d.snr_db = o.snr_db; d.snr_rob = o.snr_rob;
 		r.blocks.push_back(std::move(d));
-		pos += body;
+		pos += fr.pitch(id);
 	}
-	r.consumed = pos;
+	r.consumed = r.blocks.empty() ? pos : r.blocks.back().consumed;   // (the last block's window end: a row past pos with GQTOR_SHPILOT)
 	r.id = id;
 	return r;
 }
@@ -2035,7 +2050,8 @@ inline DecodedBurst find_decode_burst_auto(Framer &fr, const std::vector<int> &i
 		if (gate1[ci] || (!have1[ci] && gated(ci, pass, id, P, buf, start, body))) { if (dkeyed) dnow.tries.push_back({id, P, pass, round}); continue; }
 		bool failed_out = false;
 		std::vector<std::pair<int, std::vector<double>>> fails;
-		for (int b = 0; b < maxblocks; b++, pos += body) {
+		const long pitch = fr.pitch(id, P);   // block to block (GQTOR_SHPILOT: one pilot row less than a block's window)
+		for (int b = 0; b < maxblocks; b++, pos += pitch) {
 			if (pos + body > long(buf.size())) break;
 			const long w0 = std::max(0L, pos - adv_of(P));
 			std::vector<float> win(buf.begin() + w0, buf.begin() + w0 + body);

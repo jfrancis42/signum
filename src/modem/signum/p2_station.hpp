@@ -1653,7 +1653,7 @@ private:
 	int64_t gqtor_make_burst(TxBurst &tb, int id, std::vector<std::vector<uint8_t>> infos, int pilotP = 0)
 	{
 		if (infos.empty() || id <= 0 || id >= 128) return 0;
-		const int64_t len = int64_t(gqtor_fr_.pre_len(id)) + int64_t(infos.size()) * int64_t(gqtor_fr_.frame_body(id, pilotP));
+		const int64_t len = int64_t(gqtor_fr_.pre_len(id)) + int64_t(gqtor_fr_.burst_body(id, int(infos.size()), pilotP));
 		if (corpus_.active()) { tb.truth = std::make_shared<signum::gqtor::CorpusTruth>(); tb.truth->id = id; tb.truth->pilotP = pilotP; tb.truth->infos = infos; }
 		static const bool async_on = [] { const char *e = SIGNUM_KNOB("GQTOR_TX_ASYNC"); return !e || std::atoi(e) != 0; }();
 		if (!cfg_.realtime || !async_on || len <= 0 || pool_.size() == 0) {

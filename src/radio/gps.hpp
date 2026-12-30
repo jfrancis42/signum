@@ -37,7 +37,7 @@ public:
 	double fix_stale_s = 5.0;
 
 	void on_connect() { connected_ = true; }
-	void on_disconnect() { connected_ = false; device_ = false; mode_ = 0; tpv_t_ = -1e9; }
+	void on_disconnect() { connected_ = false; device_ = false; mode_ = 0; tpv_t_ = -1e9; sats_t_ = -1e9; }
 
 	void on_json(const std::string &s, double now)
 	{
@@ -56,7 +56,18 @@ public:
 				d_.speed_ok = num_field(s, "speed", v) && v >= 0; d_.speed_ms = d_.speed_ok ? v : 0;
 				d_.track_ok = num_field(s, "track", v) && v >= 0 && v < 361; d_.track_deg = d_.track_ok ? v : 0;
 				d_.alt_ok = mode_ >= 3 && (num_field(s, "altMSL", v) || num_field(s, "altHAE", v) || num_field(s, "alt", v)); d_.alt_m = d_.alt_ok ? v : 0;
+				// TPV status: 2 DGPS, 3 RTK fixed, 4 RTK float (all differential); absent or 1: a plain fix
+				const int st = int_field(s, "status", 1);
+				d_.dgps = st == 2 || st == 3 || st == 4;
 			}
+		} else if (cls == "SKY") {
+			// the satellites used in the fix: uSat (gpsd 3.20+), else the "used":true entries of the satellites list
+			int u = int_field(s, "uSat", -1);
+			if (u < 0 && s.find("\"satellites\"") != std::string::npos) {
+				u = 0;
+				for (size_t k = s.find("\"used\":true"); k != std::string::npos; k = s.find("\"used\":true", k + 1)) u++;
+			}
+			if (u >= 0) { sats_ = u; sats_t_ = now; }
 		} else if (cls == "DEVICES") {
 			const size_t k = s.find("\"devices\"");
 			const size_t b = k == std::string::npos ? std::string::npos : s.find('[', k);
@@ -75,15 +86,18 @@ public:
 	}
 	int mode() const { return mode_; }
 	// What the GPS readouts show besides the position (from the last TPV with a fix)
-	struct Extras { bool speed_ok = false, track_ok = false, alt_ok = false; double speed_ms = 0, track_deg = 0, alt_m = 0; };
+	struct Extras { bool speed_ok = false, track_ok = false, alt_ok = false, dgps = false; double speed_ms = 0, track_deg = 0, alt_m = 0; };
 	const Extras &extras() const { return d_; }
+	// The satellites used in the fix (gpsd's SKY reports): -1 when not known or the last report is over 10 s old
+	int sats(double now) const { return connected_ && device_ && now - sats_t_ < 10.0 ? sats_ : -1; }
 	// The last position with a fix: false if none (or older than max_age_s).
 	bool position(double now, double max_age_s, double &lat, double &lon) const { if (now - pos_t_ > max_age_s) return false; lat = lat_; lon = lon_; return true; }
 
 private:
 	bool connected_ = false, device_ = false;
 	int mode_ = 0;
-	double tpv_t_ = -1e9, pos_t_ = -1e9, lat_ = 0, lon_ = 0;
+	double tpv_t_ = -1e9, pos_t_ = -1e9, lat_ = 0, lon_ = 0, sats_t_ = -1e9;
+	int sats_ = -1;
 	Extras d_;
 	static bool num_field(const std::string &s, const char *name, double &v)
 	{
@@ -180,20 +194,23 @@ public:
 	// The GPS readouts' data (one gpsd connection serves them and the position): the last fix as above plus speed,
 	// track and altitude. mode 0 = no fix; age: seconds since the fix.
 	struct Data {
-		int mode = 0; double lat = 0, lon = 0, age = 0; GpsStatus::Extras x;
-		// the panel's "gps_fix" object, SI units; "" without a fix. Speed, track and altitude are null when gpsd gave none
-		// (a 2D fix has no altitude)
+		int mode = 0, sats = -1; double lat = 0, lon = 0, age = 0; GpsStatus::Extras x;
+		// the panel's "gps_fix" object, SI units: always the mode (0/1 = no fix) and the satellites used (null: not
+		// known); with a 2D/3D fix also the position, dgps, and speed, track and altitude (null when gpsd gave none:
+		// a 2D fix has no altitude)
 		std::string json() const
 		{
-			if (mode < 2) return "";
-			char b[256], v[3][32];
+			char b[300], v[3][32], sv[16];
+			if (sats >= 0) std::snprintf(sv, sizeof sv, "%d", sats); else std::snprintf(sv, sizeof sv, "null");
+			if (mode < 2) { std::snprintf(b, sizeof b, "{\"mode\":%d,\"sats\":%s}", mode, sv); return b; }
 			auto f = [&](int k, bool ok, double x, const char *fmt) { if (ok) std::snprintf(v[k], sizeof v[k], fmt, x); else std::snprintf(v[k], sizeof v[k], "null"); };
 			f(0, x.speed_ok, x.speed_ms, "%.2f"); f(1, x.track_ok, x.track_deg, "%.1f"); f(2, x.alt_ok, x.alt_m, "%.1f");
-			std::snprintf(b, sizeof b, "{\"mode\":%d,\"lat\":%.6f,\"lon\":%.6f,\"speed_ms\":%s,\"track\":%s,\"alt_m\":%s}", mode, lat, lon, v[0], v[1], v[2]);
+			std::snprintf(b, sizeof b, "{\"mode\":%d,\"sats\":%s,\"dgps\":%s,\"lat\":%.6f,\"lon\":%.6f,\"speed_ms\":%s,\"track\":%s,\"alt_m\":%s}",
+			              mode, sv, x.dgps ? "true" : "false", lat, lon, v[0], v[1], v[2]);
 			return b;
 		}
 	};
-	Data data() const { std::lock_guard<std::mutex> g(pm_); Data d; d.mode = pmode_; d.lat = plat_; d.lon = plon_; d.age = now() - pt_; d.x = px_; return d; }
+	Data data() const { std::lock_guard<std::mutex> g(pm_); Data d; d.mode = pmode_; d.sats = psats_; d.lat = plat_; d.lon = plon_; d.age = now() - pt_; d.x = px_; return d; }
 
 private:
 	std::string host_;
@@ -208,7 +225,7 @@ private:
 	std::thread th_;
 	mutable std::mutex pm_;
 	double plat_ = 0, plon_ = 0, pt_ = -1e9;
-	int pmode_ = 0;
+	int pmode_ = 0, psats_ = -1;
 	GpsStatus::Extras px_;
 
 	static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -218,6 +235,7 @@ private:
 		status_ = c[0] == 'g' ? 2 : c[0] == 'y' ? 1 : 0;
 		double la, lo;
 		std::lock_guard<std::mutex> l(pm_);
+		psats_ = g.sats(now());
 		if (status_ == 2 && g.position(now(), 5.0, la, lo)) { plat_ = la; plon_ = lo; pt_ = now(); pmode_ = g.mode(); px_ = g.extras(); }
 		else if (status_ != 2) pmode_ = 0;
 	}

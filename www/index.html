@@ -102,12 +102,12 @@ body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
   background: linear-gradient(165deg, rgba(255,255,255,.08) 0%, rgba(255,255,255,0) 40%); }
 .segwin svg { display: block; height: 27px; width: auto; }
 
-/* the GPS readouts (owner, 2026-12-29): lat, lon, speed, course, altitude from gpsd in seven-segment windows, a row of
-   their own, shown only while the GPS lamp is (--gps on); the status text is engraved like the captions */
-#gpsrow { align-items: flex-end; gap: 14px 18px; }
-#gpsrow .segwin svg { height: 24px; }
-#gps_st { font-size: 9px; letter-spacing: .24em; text-transform: uppercase; color: rgba(220,228,236,.5); text-shadow: 0 -1px 0 rgba(0,0,0,.6); white-space: nowrap; padding-bottom: 6px; min-width: 6em; }
-#gps_st.nogps { color: #ff9a92; } #gps_st.nofix { color: #ffe08a; } #gps_st.fix { color: #8fe9a8; }
+/* the GPS readouts (owner, 2026-12-29): fix, satellites used, lat, lon, speed, course, altitude from gpsd in seven-segment
+   windows, one compact row (small digits, little padding: the panel grows as little as it can), shown only while gpsd is
+   there (the GPS lamp yellow or green); never with no gpsd or under --no-gps-position */
+#gpsrow { align-items: flex-end; gap: 8px 14px; padding-top: 8px; }
+#gpsrow .segwin { padding: 4px 6px; } #gpsrow .segwin svg { height: 18px; }
+#gpsrow .cap { margin-top: 3px; }
 /* bicolour LEDs with a two-line engraved label (green name over red name), as the original */
 .lamps { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
 .lc { display: flex; align-items: center; gap: 9px; }
@@ -790,8 +790,9 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
         <div class="cap">Twice: at once</div>
       </div>
     </div>
-    <div class="prow" id="gpsrow" style="display:none">
-      <span id="gps_st" data-tip tabindex="0">GPS</span>
+    <div class="prow" id="gpsrow" style="display:none" data-tip tabindex="0">
+      <div class="ro"><div class="segwin" id="ro_gfix"></div><div class="cap">GPS fix</div></div>
+      <div class="ro"><div class="segwin" id="ro_gsat"></div><div class="cap">Sats</div></div>
       <div class="ro"><div class="segwin" id="ro_glat"></div><div class="cap">Latitude &deg;</div></div>
       <div class="ro"><div class="segwin" id="ro_glon"></div><div class="cap">Longitude &deg;</div></div>
       <div class="ro"><div class="segwin" id="ro_gspd"></div><div class="cap" id="cap_gspd">Speed mph</div></div>
@@ -1904,7 +1905,8 @@ setBrand();
 
 // Seven-segment readouts (SVG): every digit's segments drawn dark, the lit ones red. text: digits,
 // "-", " ", "." (the decimal point of the digit before), ":" (a colon cell); n: digit cells.
-const SEGS = {"0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg", "5": "acdfg", "6": "acdefg", "7": "abc", "8": "abcdefg", "9": "abcdfg", "-": "g", " ": ""};
+const SEGS = {"0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg", "5": "acdfg", "6": "acdefg", "7": "abc", "8": "abcdefg", "9": "abcdfg", "-": "g", " ": "",
+  "d": "bcdeg", "G": "acdef", "P": "abefg", "S": "acdfg", "n": "ceg", "o": "cdeg"};   // the letters the GPS fix window spells
 const SEG_GEOM = (() => {
   const w = 12, h = 22, t = 2.3, x0 = 1.6, x1 = w - 1.6, ya = 1.6, yg = h / 2, yd = h - 1.6;
   const H = y => `${x0 + t / 2 + .3},${y} ${x0 + t},${y - t / 2} ${x1 - t},${y - t / 2} ${x1 - t / 2 - .3},${y} ${x1 - t},${y + t / 2} ${x0 + t},${y + t / 2}`;
@@ -2124,14 +2126,16 @@ function cpuTemp(st) {
 // The GPS readouts (owner, 2026-12-29; docs/md/gui.md "GPS readouts"): the panel's gps (lamp colour or "locked"), gps_units
 // (imperial: mph, ft; metric: km/h, m) and, with a fix, gps_fix {mode 2|3, lat, lon, speed_ms, track, alt_m} in SI units
 // (null where gpsd gave none: a 2D fix has no altitude). Dark with no GPS and while locked (--no-gps-position: never data).
-const GPSTIP = "GPS readouts from gpsd: latitude and longitude in decimal degrees (south and west negative), speed, course (true) and altitude. " +
-  "Shown only with --gps (or the Soundings tab's gpsd) and never with --no-gps-position. Dashes: gpsd gave no value (a stopped receiver has no course; a 2D fix has no altitude). " +
+const GPSTIP = "GPS readouts from gpsd: the fix (no, 2d, 3d, dGPS for a differential fix), the satellites used, latitude and longitude in decimal degrees (south and west negative), speed, course (true) and altitude. " +
+  "Shown only while gpsd is there (--gps or the Soundings tab's gpsd): not at all with no gpsd, and never with --no-gps-position. Dashes: gpsd gave no value (a stopped receiver has no course; a 2D fix has no altitude). " +
   "Units: Configure tab, --gps-units, or the API (position_set units).";
 let gpsUnits = "imperial";
 function gpsReadouts(st, g) {
-  D("gpsrow").style.display = g ? "" : "none";
-  if (!g) { gpsFill("", "", "", "", ""); return; }
-  const units = st.gps_units === "metric" ? "metric" : "imperial", fx = g !== "locked" && st.gps_fix && typeof st.gps_fix === "object" ? st.gps_fix : null;
+  const show = g === "yellow" || g === "green";   // gpsd there: no row at all with no gpsd (red) or locked (--no-gps-position)
+  D("gpsrow").style.display = show ? "" : "none";
+  if (!show) { gpsFill("", "", "", "", "", "", ""); return; }
+  const units = st.gps_units === "metric" ? "metric" : "imperial", go = st.gps_fix && typeof st.gps_fix === "object" ? st.gps_fix : null;
+  const fx = go && go.mode >= 2 ? go : null;
   if (units !== gpsUnits) { gpsUnits = units; gpsUnitsShow(); }
   D("cap_gspd").textContent = units === "metric" ? "Speed km/h" : "Speed mph"; D("cap_galt").textContent = units === "metric" ? "Altitude m" : "Altitude ft";
   const num = (v, f) => typeof v === "number" ? f(v) : null;
@@ -2142,20 +2146,21 @@ function gpsReadouts(st, g) {
     crs = num(fx.track, v => String(Math.round(v) % 360).padStart(3, "0")) || "---";
     alt = num(fx.alt_m, v => String(Math.round(v * (units === "metric" ? 1 : 3.280839895)))) || "-----";
   }
-  gpsFill(lat, lon, spd, crs, alt);
-  const lab = g === "locked" ? ["LOCKED", "nogps"] : !fx ? (g === "red" ? ["NO GPS", "nogps"] : ["NO FIX", "nofix"]) : [fx.mode >= 3 ? "3D FIX" : "2D FIX", "fix"];
-  const e = D("gps_st"); e.textContent = lab[0]; e.className = lab[1];
-  e.title = g === "locked" ? "GPS position locked off (--no-gps-position on the command line): no gpsd is read and these readouts never show data; only a restart without that option allows a GPS\n" + GPSTIP :
-    (g === "red" ? "NO GPS: gpsd cannot be reached, or it has no receiver." : !fx ? "NO FIX: a receiver, but no 2D/3D fix (or the last one is stale)." : lab[0] + ": from gpsd's last TPV report.") + "\n" + GPSTIP;
+  // the fix: "no" (no fix), "2d", "3d", "dGPS" (a differential fix: gpsd's TPV status DGPS or RTK)
+  const fix = !fx ? "no" : fx.dgps ? "dGPS" : fx.mode >= 3 ? "3d" : "2d";
+  const sats = go && typeof go.sats === "number" ? String(Math.min(99, go.sats)) : "--";
+  gpsFill(fix, sats, lat, lon, spd, crs, alt);
+  const what = !fx ? "no fix: a receiver, but no 2D/3D fix (or the last one is stale)" : fix === "dGPS" ? "a differential (DGPS/RTK) fix" : fix + " fix";
+  D("gpsrow").title = "GPS (gpsd): " + what + "; " + (sats === "--" ? "satellites used not known" : sats + " satellites used") + ".\n" + GPSTIP;
 }
-function gpsFill(lat, lon, spd, crs, alt) {
-  for (const [k, id, n, t] of [["glat", "ro_glat", 8, lat], ["glon", "ro_glon", 9, lon], ["gspd", "ro_gspd", 5, spd], ["gcrs", "ro_gcrs", 3, crs], ["galt", "ro_galt", 6, alt]])
+function gpsFill(fix, sats, lat, lon, spd, crs, alt) {
+  for (const [k, id, n, t] of [["gfix", "ro_gfix", 4, fix], ["gsat", "ro_gsat", 2, sats], ["glat", "ro_glat", 8, lat], ["glon", "ro_glon", 9, lon], ["gspd", "ro_gspd", 5, spd], ["gcrs", "ro_gcrs", 3, crs], ["galt", "ro_galt", 6, alt]])
     if (roLast[k] !== t) { roLast[k] = t; D(id).innerHTML = seg7(t, n); }
 }
 function gpsUnitsShow() { document.querySelectorAll("#g_gpsu button").forEach(b => b.classList.toggle("on", b.dataset.v === gpsUnits)); }
 gpsUnitsShow();
 document.querySelectorAll("#g_gpsu button").forEach(b => b.onclick = () => schReq({type: "position_set", key: "units", value: b.dataset.v}));
-gpsFill("", "", "", "", "");
+gpsFill("", "", "", "", "", "", "");
 // CPU health: the panel's "cpu" {state ok|busy|starved, reason, applies[], advice}; information only
 function cpuHealth(st) {
   const c = online && st && st.cpu && typeof st.cpu === "object" ? st.cpu : null, state = c ? c.state : "";

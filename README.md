@@ -752,7 +752,7 @@ memory.
 ## Interfaces
 
 - **Browser GUI** (http://127.0.0.1:8770/): a hardware-style front panel
-  (lamps, seven-segment readouts, GPS position/speed/course/altitude readouts, UTC and local clocks), waterfall, every
+  (lamps, seven-segment readouts, GPS fix/satellites/position/speed/course/altitude readouts, UTC and local clocks), waterfall, every
   setting on one Configure tab, a terminal, the log; and tabs for the
   network features. Self-contained, works offline ([GUI](docs/md/gui.md)).
 - **Terminal front panel (TUI)** for SSH sessions; a **telnet** command

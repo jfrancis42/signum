@@ -811,12 +811,17 @@ private:
 		const std::string op = parsed ? v.str("op") : "";
 		auto strs = [&](const char *k) { std::vector<std::string> l; if (const jsonm::Value *a = v.get(k)) for (auto &x : a->a) if (x.kind == jsonm::Value::STR) l.push_back(x.s); return l; };
 		if (op == "pos") {   // (from the front end, now and then: no answer)
+			const hfsync::Nodes::Pos was = node_pos_;
 			node_pos_.have = v.get("have") && v.get("have")->b;
 			node_pos_.lat = v.num("lat");
 			node_pos_.lon = v.num("lon");
 			node_pos_.prec = v.str("precision");
 			node_pos_.grid = v.str("grid");
 			if (nodes_) nodes_->pos = node_pos_;
+			// a move is a change of our record: a pass now, so it is reissued as soon as the usual rate limit (min_interval_s)
+			// allows, not at the next minute's pass (fix 312); a limited one is caught up by the passes that follow
+			if (nodes_ && (was.have != node_pos_.have || was.lat != node_pos_.lat || was.lon != node_pos_.lon || was.prec != node_pos_.prec || was.grid != node_pos_.grid))
+				bundle_pass("");
 			return;
 		}
 		if (op == "watch_auto") {   // (from the front end when the schedule's or the modems' part changes: no answer;

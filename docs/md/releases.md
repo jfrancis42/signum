@@ -28,6 +28,15 @@ Added:
   computer's emoji font: built into Windows, macOS, iOS and Android; on Linux install one (`fonts-noto-color-emoji`
   and others, [Install: an emoji font](install.md#an-emoji-font-for-the-gui)). [Emoji](chat.md#emoji)
 
+- **knobs lint clean** (fix 310): the Windows `set_dir_env` read the system variables through a computed `getenv`/`_wgetenv`
+  name, which `tools/knobs_lint.sh` rejects; it now uses `GetEnvironmentVariableW` (HOME, XDG_* stay registered knobs).
+- **`--alsa null` runs at real time** (fix 311): the null device returns silence at once and nothing paced the audio loop, so
+  the sample clock, the log's timestamps and every timer ran about 15 times faster than the wall clock. The loop now waits
+  for the wall clock on `null`; the `--det-ctl` link and the `--audio-in`/`--audio-out` FIFOs are untouched.
+- **A move reissues the node record promptly** (fix 312): a changed position (as the soundings send it) now starts a node/bundle
+  pass at once instead of waiting for the minute's pass, so the record other stations hold follows as soon as
+  `min_interval_s` allows (a change held back by the limit is picked up by the next passes). [nodes](nodes.md)
+
 ## 3.0.0-pre5 (pre-release, 2026-12-28)
 
 Changed:

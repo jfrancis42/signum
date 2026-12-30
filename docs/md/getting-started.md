@@ -121,6 +121,8 @@ on every other external modem Signum's payload encryption, on Signum's own modem
 ./signum-start --call N0CALL --alsa plughw:CARD=CODEC --ptt rts:/dev/ttyUSB0
 ```
 
+(`--alsa null` runs with no sound card at all, for trying the software out; it keeps real time.)
+
 Replace `N0CALL` with your call sign, and the sound card and PTT with yours
 ([Radio set-up](radio-setup.md) explains how to find them).
 

@@ -59,6 +59,10 @@ A station reissues its record:
 - every day otherwise;
 - at most once in 10 minutes, unless the change is a key event.
 
+A move (a new position as the soundings send it: a GPS fix, a typed position, a changed precision) is looked at every 30 s
+and starts a pass at once, so the record follows as soon as the 10 minutes allow; one held back by the limit is
+reissued by the passes that follow (every minute), never left with the old position.
+
 ## How records move: summary first
 
 There are two kinds of file in each per-peer folder:

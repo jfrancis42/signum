@@ -404,6 +404,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_LOOK_MEMO_OLD", Type::Flag, Cat::Test, "fix 302 on", "Old (fix 302 off): a P3 look demodulates its window again for every reading, not once per set of carriers"},
 	{"P3_BK_ERR_T_SIGNUM", Type::Double, Cat::Tune, "8 (fix 305)", "P3: to a Signum peer, a break-in is answered T below this phase error (degrees); 0: 1.94, as to any station (the reference unit's)"},
 	{"SIGNUM_PRIME_AUTO_OLD", Type::Flag, Cat::Test, "fix 301 on", "Old (fix 301 off): the playback prime stays 40 ms when --prime-ms is not given"},
+	{"SIGNUM_GPS_AUTO_OLD", Type::Flag, Cat::Test, "fix 322 on", "Old (fix 322 off): without --gps the front panel's GPS readouts do not look for gpsd"},
 	{"SIGNUM_RX_MUTE_ADAPT_OLD", Type::Flag, Cat::Test, "fix 308 on", "Old (fix 308 off): deaf from a fixed time after our key-down; it no longer moves to the prime less 5 ms when the far station's tones are still coming in there (as caller, the end of its answer)"},
 	{"SIGNUM_RX_MUTE_OLD", Type::Flag, Cat::Test, "fix 303 on", "Old (fix 303 off): deaf from our key-down itself, not from where it shows in what we hear (key-down + half the hardware round trip)"},
 	{"P2_FP_DEBUG", Type::Flag, Cat::Debug, "no output", "Debug: every P2 decode candidate (header fit, metric) to stderr"},

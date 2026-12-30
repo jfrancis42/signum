@@ -793,6 +793,7 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
     <div class="prow" id="gpsrow" style="display:none" data-tip tabindex="0">
       <div class="ro"><div class="segwin" id="ro_gfix"></div><div class="cap">GPS fix</div></div>
       <div class="ro"><div class="segwin" id="ro_gsat"></div><div class="cap">Sats</div></div>
+      <div class="ro"><div class="segwin" id="ro_ggrid"></div><div class="cap">Grid</div></div>
       <div class="ro"><div class="segwin" id="ro_glat"></div><div class="cap">Latitude &deg;</div></div>
       <div class="ro"><div class="segwin" id="ro_glon"></div><div class="cap">Longitude &deg;</div></div>
       <div class="ro"><div class="segwin" id="ro_gspd"></div><div class="cap" id="cap_gspd">Speed mph</div></div>
@@ -966,6 +967,8 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <div class="hint">the row of readouts on the front panel (link time, characters in and out, characters a minute, to send, quality, offset); off (default) keeps the panel shorter; kept in this browser</div>
           <div class="k">GPS units</div><div class="seg" id="g_gpsu" data-opt="--gps-units"><button data-v="imperial">mph, ft</button><button data-v="metric">km/h, m</button></div>
           <div class="hint">the units of the front panel's GPS readouts (speed, altitude); imperial (default) or metric; kept by the station (the settings file's gps-units, the API's position_set units), not in this browser</div>
+          <div class="k">Position from GPS</div><div class="seg" id="g_gpspos" data-opt="--position-from-gps"><button data-v="on">On</button><button data-v="off">Off</button></div>
+          <div class="hint">gpsd's fix becomes this station's position (its map entry and soundings, at the Soundings tab's precision); off (default): gpsd feeds the front panel's readouts only and a typed position stays; kept by the station (the settings file's position-from-gps, --position-from-gps, the API's position_set from_gps); locked off with --no-gps-position</div>
         </div>
       </div>
       <div class="card mdm-card"><h2>Listen &amp; unproto <span>Listen and repetitions at once</span></h2>
@@ -2126,41 +2129,93 @@ function cpuTemp(st) {
 // The GPS readouts (owner, 2026-12-29; docs/md/gui.md "GPS readouts"): the panel's gps (lamp colour or "locked"), gps_units
 // (imperial: mph, ft; metric: km/h, m) and, with a fix, gps_fix {mode 2|3, lat, lon, speed_ms, track, alt_m} in SI units
 // (null where gpsd gave none: a 2D fix has no altitude). Dark with no GPS and while locked (--no-gps-position: never data).
-const GPSTIP = "GPS readouts from gpsd: the fix (no, 2d, 3d, dGPS for a differential fix), the satellites used, latitude and longitude in decimal degrees (south and west negative), speed, course (true) and altitude. " +
-  "Shown only while gpsd is there (--gps or the Soundings tab's gpsd): not at all with no gpsd, and never with --no-gps-position. Dashes: gpsd gave no value (a stopped receiver has no course; a 2D fix has no altitude). " +
+const GPSTIP = "GPS readouts from gpsd: the fix (no, 2d, 3d, dGPS for a differential fix), the satellites used, the 8-character Maidenhead locator, latitude and longitude in decimal degrees (south and west negative), speed, course (true) and altitude. " +
+  "Shown only while gpsd is there (127.0.0.1:2947 by default, --gps HOST:PORT, or the Soundings tab's gpsd): not at all with no gpsd, --gps off or --no-gps-position; a gpsd that drops out briefly keeps the row (it goes after 30 s without gpsd). Dashes: gpsd gave no value (a stopped receiver has no course; a 2D fix has no altitude). " +
+  "Display only unless Position from GPS is on (Configure tab, --position-from-gps on, position_set from_gps): then the fix is also this station's position. " +
   "Units: Configure tab, --gps-units, or the API (position_set units).";
 let gpsUnits = "imperial";
+// Hysteresis (owner 2026-12-29: no flashing when gpsd is slow or flaky): the row appears after gpsd has been there for
+// GPS_ON_S, and goes only after it has been gone for GPS_OFF_S; a fix that drops out keeps its last values for GPS_HOLD_S
+// before the windows show dashes.
+const GPS_ON_S = 2, GPS_OFF_S = 30, GPS_HOLD_S = 10;
+let gpsOkSince = 0, gpsLastOk = 0, gpsShown = false, gpsLastFix = null, gpsLastFixAt = 0, gpsLastSats = null;
 function gpsReadouts(st, g) {
-  const show = g === "yellow" || g === "green";   // gpsd there: no row at all with no gpsd (red) or locked (--no-gps-position)
-  D("gpsrow").style.display = show ? "" : "none";
-  if (!show) { gpsFill("", "", "", "", "", "", ""); return; }
-  const units = st.gps_units === "metric" ? "metric" : "imperial", go = st.gps_fix && typeof st.gps_fix === "object" ? st.gps_fix : null;
-  const fx = go && go.mode >= 2 ? go : null;
+  const t = Date.now() / 1000, ok = g === "yellow" || g === "green";   // gpsd there (red: missing; "locked": --no-gps-position)
+  if (g === "locked") { gpsShown = false; gpsOkSince = 0; }
+  else if (ok) { if (!gpsOkSince) gpsOkSince = t; gpsLastOk = t; if (t - gpsOkSince >= GPS_ON_S) gpsShown = true; }
+  else { gpsOkSince = 0; if (t - gpsLastOk >= GPS_OFF_S) gpsShown = false; }
+  D("gpsrow").style.display = gpsShown ? "" : "none";
+  if (!gpsShown) { gpsLastFix = null; gpsLastSats = null; gpsFill("", "", "", "", "", "", "", ""); return; }
+  const units = st.gps_units === "metric" ? "metric" : "imperial", go = ok && st.gps_fix && typeof st.gps_fix === "object" ? st.gps_fix : null;
+  if (go && go.mode >= 2) { gpsLastFix = go; gpsLastFixAt = t; }
+  if (go && typeof go.sats === "number") gpsLastSats = go.sats;
+  const fx = gpsLastFix && t - gpsLastFixAt <= GPS_HOLD_S ? gpsLastFix : null;
   if (units !== gpsUnits) { gpsUnits = units; gpsUnitsShow(); }
   D("cap_gspd").textContent = units === "metric" ? "Speed km/h" : "Speed mph"; D("cap_galt").textContent = units === "metric" ? "Altitude m" : "Altitude ft";
   const num = (v, f) => typeof v === "number" ? f(v) : null;
-  let lat = "", lon = "", spd = "", crs = "", alt = "";
+  let lat = "", lon = "", spd = "", crs = "", alt = "", grid = "";
   if (fx) {
     lat = num(fx.lat, v => v.toFixed(4)) || "---.----"; lon = num(fx.lon, v => v.toFixed(4)) || "----.----";
     spd = num(fx.speed_ms, v => (v * (units === "metric" ? 3.6 : 2.2369362921)).toFixed(1)) || "---.-";
     crs = num(fx.track, v => String(Math.round(v) % 360).padStart(3, "0")) || "---";
     alt = num(fx.alt_m, v => String(Math.round(v * (units === "metric" ? 1 : 3.280839895)))) || "-----";
+    grid = typeof fx.lat === "number" && typeof fx.lon === "number" ? maidenhead8(fx.lat, fx.lon) : "--------";
   }
   // the fix: "no" (no fix), "2d", "3d", "dGPS" (a differential fix: gpsd's TPV status DGPS or RTK)
   const fix = !fx ? "no" : fx.dgps ? "dGPS" : fx.mode >= 3 ? "3d" : "2d";
-  const sats = go && typeof go.sats === "number" ? String(Math.min(99, go.sats)) : "--";
-  gpsFill(fix, sats, lat, lon, spd, crs, alt);
+  const sats = typeof gpsLastSats === "number" && (ok || t - gpsLastOk <= GPS_HOLD_S) ? String(Math.min(99, gpsLastSats)) : "--";
+  gpsFill(fix, sats, grid, lat, lon, spd, crs, alt);
   const what = !fx ? "no fix: a receiver, but no 2D/3D fix (or the last one is stale)" : fix === "dGPS" ? "a differential (DGPS/RTK) fix" : fix + " fix";
-  D("gpsrow").title = "GPS (gpsd): " + what + "; " + (sats === "--" ? "satellites used not known" : sats + " satellites used") + ".\n" + GPSTIP;
+  D("gpsrow").title = "GPS (gpsd): " + what + "; " + (sats === "--" ? "satellites used not known" : sats + " satellites used") + (ok ? "" : "; gpsd not heard for " + Math.round(t - gpsLastOk) + " s") + ".\n" + GPSTIP;
 }
-function gpsFill(fix, sats, lat, lon, spd, crs, alt) {
+// The 8-character Maidenhead locator (field, square, subsquare, extended square), e.g. DM79PI12; subsquare letters shown
+// as capitals (the starburst window's letters)
+function maidenhead8(lat, lon) {
+  let x = Math.min(359.9999999, Math.max(0, lon + 180)), y = Math.min(179.9999999, Math.max(0, lat + 90));
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWX";
+  let s = A[Math.floor(x / 20)] + A[Math.floor(y / 10)];
+  x %= 20; y %= 10; s += Math.floor(x / 2) + "" + Math.floor(y);
+  x = (x % 2) * 12; y = (y % 1) * 24; s += A[Math.floor(x)] + A[Math.floor(y)];
+  x = (x % 1) * 10; y = (y % 1) * 10; s += Math.floor(x) + "" + Math.floor(y);
+  return s;
+}
+// A fourteen-segment ("starburst") window: the grid locator needs letters seven segments cannot draw (M, K, V, W, X)
+const SEG14 = {" ": "", "-": "gG", "0": "abcdefjk", "1": "bcj", "2": "abdegG", "3": "abcdG", "4": "bcfgG", "5": "acdfgG", "6": "acdefgG", "7": "abc",
+  "8": "abcdefgG", "9": "abcdfgG", A: "abcefgG", B: "abcdilG", C: "adef", D: "abcdil", E: "adefg", F: "aefg", G: "acdefG", H: "bcefgG", I: "adil",
+  J: "bcde", K: "efgjm", L: "def", M: "bcefhj", N: "bcefhm", O: "abcdef", P: "abefgG", Q: "abcdefm", R: "abefgGm", S: "acdfgG", T: "ail",
+  U: "bcdef", V: "efkj", W: "bcefkm", X: "hjkm"};
+function seg14(text, n) {
+  const ch = [...String(text).toUpperCase()]; while (ch.length < n) ch.unshift(" ");
+  const x0 = 1.9, x1 = 10.1, xm = 6, y0 = 1.6, ym = 11, y1 = 20.4, off = "#2c0c0a", on = "#ff3b2f";
+  const L = {a: [x0 + 1, y0, x1 - 1, y0], d: [x0 + 1, y1, x1 - 1, y1], f: [x0, y0 + 1, x0, ym - 1], e: [x0, ym + 1, x0, y1 - 1], b: [x1, y0 + 1, x1, ym - 1],
+    c: [x1, ym + 1, x1, y1 - 1], g: [x0 + 1, ym, xm - .8, ym], G: [xm + .8, ym, x1 - 1, ym], i: [xm, y0 + 1.3, xm, ym - 1.3], l: [xm, ym + 1.3, xm, y1 - 1.3],
+    h: [x0 + 1.3, y0 + 1.5, xm - 1, ym - 1.5], j: [x1 - 1.3, y0 + 1.5, xm + 1, ym - 1.5], k: [xm - 1, ym + 1.5, x0 + 1.3, y1 - 1.5], m: [xm + 1, ym + 1.5, x1 - 1.3, y1 - 1.5]};
+  let s = "", x = 2;
+  for (const c of ch) {
+    const lit = SEG14[c] !== undefined ? SEG14[c] : "";
+    s += `<g transform="translate(${x},0) skewX(-7) translate(2.6,0)">`;
+    for (const k of "abcdefgGhijklm") { const p = L[k], o = lit.includes(k); s += `<line x1="${p[0]}" y1="${p[1]}" x2="${p[2]}" y2="${p[3]}" stroke="${o ? on : off}" stroke-width="${k === "h" || k === "j" || k === "k" || k === "m" ? 1.5 : 2.1}" stroke-linecap="round"${o ? ' filter="url(#sglow14)"' : ""}/>`; }
+    s += `</g>`; x += 15;
+  }
+  // the glow's region in user space: a horizontal or vertical line has an empty bounding box, which the default
+  // (objectBoundingBox) filter region would make invisible
+  return `<svg viewBox="0 0 ${x + 1} 22"><defs><filter id="sglow14" filterUnits="userSpaceOnUse" x="-4" y="-4" width="${x + 9}" height="30"><feGaussianBlur stdDeviation=".7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>${s}</svg>`;
+}
+function gpsFill(fix, sats, grid, lat, lon, spd, crs, alt) {
   for (const [k, id, n, t] of [["gfix", "ro_gfix", 4, fix], ["gsat", "ro_gsat", 2, sats], ["glat", "ro_glat", 8, lat], ["glon", "ro_glon", 9, lon], ["gspd", "ro_gspd", 5, spd], ["gcrs", "ro_gcrs", 3, crs], ["galt", "ro_galt", 6, alt]])
     if (roLast[k] !== t) { roLast[k] = t; D(id).innerHTML = seg7(t, n); }
+  if (roLast.ggrid !== grid) { roLast.ggrid = grid; D("ro_ggrid").innerHTML = seg14(grid, 8); }
 }
+let gpsPosOn = false, gpsLocked = false;
+function gpsPosShow() {
+  document.querySelectorAll("#g_gpspos button").forEach(b => { b.classList.toggle("on", (b.dataset.v === "on") === gpsPosOn); b.disabled = gpsLocked; });
+  D("g_gpspos").title = gpsLocked ? "locked off: --no-gps-position on the command line" : "";
+}
+document.querySelectorAll("#g_gpspos button").forEach(b => b.onclick = () => schReq({type: "position_set", key: "from_gps", value: b.dataset.v}));
 function gpsUnitsShow() { document.querySelectorAll("#g_gpsu button").forEach(b => b.classList.toggle("on", b.dataset.v === gpsUnits)); }
 gpsUnitsShow();
 document.querySelectorAll("#g_gpsu button").forEach(b => b.onclick = () => schReq({type: "position_set", key: "units", value: b.dataset.v}));
-gpsFill("", "", "", "", "", "", "");
+gpsFill("", "", "", "", "", "", "", "");
 // CPU health: the panel's "cpu" {state ok|busy|starved, reason, applies[], advice}; information only
 function cpuHealth(st) {
   const c = online && st && st.cpu && typeof st.cpu === "object" ? st.cpu : null, state = c ? c.state : "";
@@ -3951,6 +4006,7 @@ function sndRender() {
   $("#mypos").textContent = "this station: " + (o.have ? `${(+o.lat).toFixed(5)}, ${(+o.lon).toFixed(5)} (${o.grid}, ${o.source})` + (o.sent ? (o.sent.precision ? ", soundings carry " + (o.sent.grid || o.sent.lat_s + "," + o.sent.lon_s) : o.sent.legacy_grid ? ", soundings carry " + o.sent.legacy_grid + " (--grid)" : "") : ", soundings carry none") : "no position (--position, --gps or --grid)");
   if (o.precision && document.activeElement !== $("#myprec")) $("#myprec").value = o.precision;
   if (o.gps_units && o.gps_units !== gpsUnits) { gpsUnits = o.gps_units; gpsUnitsShow(); }
+  if (o.from_gps !== undefined) { gpsPosOn = !!o.from_gps; gpsLocked = !!o.gps_locked; gpsPosShow(); }
   if (o.gpsd !== undefined && document.activeElement !== $("#mygpsd")) $("#mygpsd").value = o.gpsd === "off" ? "" : o.gpsd;
   $("#mygpsd").disabled = $("#mygpsdbtn").disabled = !!o.gps_locked;   // --no-gps-position: shown, never changed here
   if (o.gps_locked) { $("#mygpsd").value = ""; $("#mygpsd").placeholder = "GPS locked off (--no-gps-position)"; $("#mygpsd").title = "--no-gps-position was given on the command line: no GPS position is ever read; only a restart of Signum without it allows one"; }

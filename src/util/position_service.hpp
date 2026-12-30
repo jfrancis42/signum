@@ -38,6 +38,10 @@ public:
 	// sending: the locator in soundings stays exactly the one given (as before positions existed).
 	void set_legacy_grid(const std::string &g) { legacy_ = g; }
 	void gps_enabled(bool on) { gps_on_ = on && !gps_locked_; }
+	// Whether gpsd's fix is this station's position (fix 322, owner 2026-12-29: off by default; --position-from-gps,
+	// the settings file's position-from-gps, the Configure tab, position_set from_gps). Off: gpsd feeds the panel only.
+	bool set_from_gps(bool on) { if (on && gps_locked_) return false; from_gps_ = on; return true; }
+	bool from_gps() const { return from_gps_ && !gps_locked_; }
 	// --no-gps-position (command line only): never a position from gpsd; set once at start, never cleared
 	void gps_lock() { gps_locked_ = true; gps_on_ = false; gmode_ = 0; }
 	bool gps_locked() const { return gps_locked_; }
@@ -57,10 +61,10 @@ public:
 	Now now(double t) const
 	{
 		Now n;
-		if (gps_on_ && gmode_ >= 2 && t - gt_ <= gps_stale_s) { n.have = true; n.lat = glat_; n.lon = glon_; n.source = "gps"; n.src_prec = pos::Prec::LL5; n.sends = true; return n; }
+		if (gps_on_ && from_gps() && gmode_ >= 2 && t - gt_ <= gps_stale_s) { n.have = true; n.lat = glat_; n.lon = glon_; n.source = "gps"; n.src_prec = pos::Prec::LL5; n.sends = true; return n; }
 		if (fixed_) { n.have = true; n.lat = flat_; n.lon = flon_; n.source = fixed_grid_.empty() ? "fixed" : "fixed-grid"; n.src_prec = fixed_src_; n.sends = true; return n; }
 		if (!legacy_.empty() && pos::grid_centre(legacy_, n.lat, n.lon)) { n.have = true; n.source = "grid"; n.src_prec = legacy_.size() >= 6 ? pos::Prec::GRID6 : pos::Prec::GRID4; n.sends = false; return n; }
-		n.source = gps_on_ ? "gps-no-fix" : "none";
+		n.source = gps_on_ && from_gps() ? "gps-no-fix" : "none";
 		return n;
 	}
 	// The effective precision: the setting, never finer than the source.
@@ -74,7 +78,7 @@ public:
 		const pos::Sent s = sent(n);
 		char b[160];
 		std::string j = "{\"have\":" + std::string(n.have ? "true" : "false") + ",\"source\":" + jsonm::quote(n.source) + ",\"precision\":\"" + pos::prec_name(prec) +
-		                "\",\"gps\":" + (gps_on_ ? "true" : "false") + ",\"gpsd\":" + jsonm::quote(gps_target_.empty() ? std::string("off") : gps_target_) + ",\"gps_mode\":" + std::to_string(gmode_) + ",\"gps_locked\":" + (gps_locked_ ? "true" : "false") + ",\"gps_units\":\"" + units_ + "\"" + ",\"fixed\":" + jsonm::quote(fixed_text_);
+		                "\",\"gps\":" + (gps_on_ ? "true" : "false") + ",\"gpsd\":" + jsonm::quote(gps_target_.empty() ? std::string("off") : gps_target_) + ",\"gps_mode\":" + std::to_string(gmode_) + ",\"gps_locked\":" + (gps_locked_ ? "true" : "false") + ",\"gps_units\":\"" + units_ + "\"" + ",\"from_gps\":" + (from_gps() ? "true" : "false") + ",\"fixed\":" + jsonm::quote(fixed_text_);
 		if (n.have) {
 			std::snprintf(b, sizeof b, ",\"lat\":%.6f,\"lon\":%.6f,\"grid\":\"%s\"", n.lat, n.lon, pos::to_grid(n.lat, n.lon, 6).c_str());
 			j += b;
@@ -90,7 +94,7 @@ public:
 	}
 
 private:
-	bool fixed_ = false, gps_on_ = false, gps_locked_ = false;
+	bool fixed_ = false, gps_on_ = false, gps_locked_ = false, from_gps_ = false;
 	std::string gps_target_, units_ = "imperial";
 	double flat_ = 0, flon_ = 0;
 	pos::Prec fixed_src_ = pos::Prec::LL5;

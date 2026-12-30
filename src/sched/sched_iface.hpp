@@ -343,7 +343,7 @@ public:
 		if (type == "position_set") {
 			const std::string why = core_->position_set(v.str("key"), v.str("value"));
 			ok_or(why, "done");
-			if (why.empty()) { core_->startup_set(v.str("key") == "precision" ? "position-precision" : v.str("key") == "units" ? "gps-units" : v.str("key") == "gps" ? "gps" : "position", v.str("key") == "gps" && v.str("value") == "on" ? std::string("127.0.0.1:2947") : v.str("value")); emit(stations_msg()); }
+			if (why.empty()) { core_->startup_set(v.str("key") == "precision" ? "position-precision" : v.str("key") == "units" ? "gps-units" : v.str("key") == "from_gps" ? "position-from-gps" : v.str("key") == "gps" ? "gps" : "position", v.str("key") == "gps" && v.str("value") == "on" ? std::string("127.0.0.1:2947") : v.str("value")); emit(stations_msg()); }
 			return true;
 		}
 		result("unknown " + type, false);

@@ -18,14 +18,19 @@ or a Maidenhead locator (`DM79`, `DM79om`). Never degrees-minutes-seconds.
 
 In order of preference:
 
-1. **GPS** (`--gps [HOST:PORT]`, gpsd; the same connection as the GPS lamp):
-   its position while it has a 2D or 3D fix no older than 30 s. Signum never
+1. **GPS** (gpsd, the same connection as the GPS lamp; only with
+   **Position from GPS** on: `--position-from-gps on`, the settings file's
+   `position-from-gps`, the Configure tab, or `position_set {key:"from_gps"}`;
+   off by default, fix 322): its position while it has a 2D or 3D fix no
+   older than 30 s. gpsd itself is read at 127.0.0.1:2947 unless `--gps
+   HOST:PORT` names another or `--gps off`. Signum never
    opens the GPS's serial port itself. The gpsd can also be set, changed or
    turned off while Signum runs: the Soundings tab's **gpsd** field (`HOST:PORT`,
    a name, an address or `[IPv6]`; blank or `off` for none), or `position_set
    {key:"gps"}`. It is saved in the settings file as `gps`.
    The same gpsd connection also feeds the front panel's **GPS readouts**
-   (fix, satellites used, latitude, longitude, speed, course, altitude in seven-segment windows;
+   (on by default, a display only unless Position from GPS is on:
+   fix, satellites used, 8-character Maidenhead locator, latitude, longitude, speed, course, altitude in seven-segment windows;
    [GUI](gui.md)); their units are `--gps-units imperial|metric` (settings
    file `gps-units`, Configure tab, or `position_set {key:"units"}`; `own`
    in `station_list` carries `gps_units`). They are not shown at all with no

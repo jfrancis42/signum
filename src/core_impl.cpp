@@ -605,6 +605,10 @@ std::string CoreImpl::position_set(const std::string &key, const std::string &va
 		// the GPS readouts' units (docs/md/position.md): imperial (mph, ft) or metric (km/h, m)
 		if (!pos_.set_units(value)) return "units: imperial (mph, ft) or metric (km/h, m)";
 		panel_.gps_units = value;
+	} else if (key == "from_gps") {
+		// fix 322: gpsd's fix as this station's position (default off: the display only)
+		if (value != "on" && value != "off") return "from_gps: on or off";
+		if (!pos_.set_from_gps(value == "on")) return "the GPS position is locked off (--no-gps-position on the command line): only a restart of Signum without that option allows a GPS";
 	} else if (key == "gps") {
 		// gpsd at run time: "off", or HOST:PORT (HOST a name, an IPv4 address or [IPv6]); applied by the main loop
 		std::string v = value.empty() ? "off" : value;

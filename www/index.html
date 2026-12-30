@@ -374,6 +374,7 @@ details summary::before { content: "▸ "; } details[open] summary::before { con
 .cmsg.local { opacity: .75; }
 .cmsg.delivered .cst { color: #5fd38a; }
 .csys { color: var(--dim); font-size: 12px; margin: 6px 0; font-style: italic; }
+.csys .ct { font-size: 11px; font-family: var(--mono); font-style: normal; margin-right: 4px; }
 .chatin { display: flex; gap: 8px; margin-top: 8px; position: relative; }
 #chatinput { flex: 1; }
 /* the emoji picker (docs/md/chat.md "Emoji"): a panel over the message box, like a phone keyboard's */
@@ -2681,7 +2682,8 @@ function chatUpsert(peer, m) {
   if (atBottom) log.scrollTop = log.scrollHeight;
 }
 function chatSys(text) {
-  const log = $("#chatlog"); log.insertAdjacentHTML("beforeend", `<div class="csys">${esc(text)}</div>`); log.scrollTop = log.scrollHeight;
+  const log = $("#chatlog");
+  log.insertAdjacentHTML("beforeend", `<div class="csys"><span class="ct">${hhmm(Date.now() / 1000)}</span> ${esc(text)}</div>`); log.scrollTop = log.scrollHeight;
 }
 function chatMsg(m) {
   const d = m.data || {};

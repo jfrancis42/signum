@@ -943,6 +943,10 @@ int main(int argc, char **argv)
 		if (!SIGNUM_KNOB("SIGNUM_RX_MUTE_OLD") && g_hw_latency > 0) {
 			const int rx_part = int(std::lround(std::min(0.5 * double(g_hw_latency), 0.020) * 9600.0));
 			cfg.rx_mute_delay += std::min(rx_part, int(prime) - 48);   // (never past our own audio: the prime less 5 ms)
+			// Fix 308: half the hardware guess is only a guess at the receive path. Where the far station's tones are
+			// still coming in at the start of our blanking (as caller, the end of its answer), it moves to the prime less
+			// 5 ms after our key-down (P2Station::mute_edge). SIGNUM_RX_MUTE_ADAPT_OLD=1: it never moves.
+			if (!SIGNUM_KNOB("SIGNUM_RX_MUTE_ADAPT_OLD")) cfg.rx_mute_max = std::max(cfg.rx_mute_delay, int(prime) - 48);
 		}
 	}
 

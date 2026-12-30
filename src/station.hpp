@@ -72,6 +72,7 @@ public:
 		pending_.compress = st_->compress();
 		pending_.allow_pmc = st_->tx_mode() >= 2;
 		pending_.rt_latency_s = st_->rt_latency(); pending_.reply_adjust_s = st_->reply_adjust();
+		pending_.rx_mute_delay = st_->rx_mute_delay();   // fix 308: as grown
 		pending_.p3_greeting = cfg_.p3_greeting;
 		pending_.p3_request_long = st_->p3_long();
 		pending_.pduplex = st_->pduplex(); pending_.pdtimer_s = st_->pdtimer();

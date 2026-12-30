@@ -215,7 +215,10 @@ inline uint8_t burst_rem_put(int seq, int rem)   // byte 0 of a data block: the 
 	return uint8_t(0x70 | std::min(15, rem - 7));
 }
 inline int burst_rem_get(uint8_t b0) { const int r = (b0 >> 4) & 7; return (r == 7 && burst_rem_wide()) ? 7 + (b0 & 0x0f) : r; }
-inline const ModeDef &ack_mode() { static const ModeDef a{kAckId, 22, 100, 1, 1.0 / 6, "general", "ACK", 1}; return a; }
+// GQTOR_ACK_BITS (2026-12-29): 2 = the short ACK's 576 coded bits on QPSK (18 rows, 0.225 s) instead of BPSK (33 rows,
+// 0.4125 s): 3 dB less robust, 0.19 s less of every cycle. Part of the waveform, not negotiated: both ends the same.
+inline int ack_bits() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_ACK_BITS"); return e && std::atoi(e) == 2 ? 2 : 1; }(); return v; }
+inline const ModeDef &ack_mode() { static const ModeDef a{kAckId, 22, 100, ack_bits(), 1.0 / 6, "general", "ACK", 1}; return a; }
 
 // The SL number of registry entry i: its place in the ladder, where a steady_only rung shares the number of
 // the rung below it (SL7b is SL7 for GQMax), so adding one did not renumber the rungs above it.

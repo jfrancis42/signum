@@ -121,9 +121,25 @@ struct Phy {
 	// for every reference the receiver rebuilds of what was sent).
 	std::vector<std::vector<cd>> table(int ns, double fo = 0.0) const {
 		std::vector<std::vector<cd>> w(size_t(nc), std::vector<cd>(size_t(ns), cd(0, 0)));
-		for (int k = 0; k < nc; k++) { double f = kF0 + 100.0 * k + fo; for (int i = 0; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * f * i / kFs); }
+		const int L = shp_origin(ns);                       // GQTOR_SHPILOT: the trailing pilot row counts its carriers' phase from its own start
+		for (int k = 0; k < nc; k++) { double f = kF0 + 100.0 * k + fo; for (int i = 0; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * f * i / kFs);
+			if (L > 0) { const double fn = kF0 + 100.0 * k; for (int i = L; i < ns; i++) w[size_t(k)][size_t(i)] = std::polar(1.0, 2 * M_PI * (f * i - fn * L) / kFs); } }
 		return w;
 	}
+	// GQTOR_SHPILOT (2026-12-29; both ends; OFF: clean channels +2 to +4 % on deterministic links, but NVIS 20 dB
+	// -11 % over 26 pairs with single blocks decoding the same, cause not found: docs/md/gqtor.md): one pilot row
+	// between two blocks of a burst, not two. Every block began
+	// with a pilot row and ended with one, so inside a burst each block's trailing pilot row was followed at once by
+	// the next block's lead pilot row: the same known row twice (1 row in 28 on SL8-SL11 and SL13, 1 in 31 on SL14,
+	// 1 in 40 on SL12, 1 in 55 on SL7). Now a block's trailing pilot row is sent with its carriers' phase counted from
+	// the row's own start (shp_origin), which makes it sample for sample the lead pilot row of a block, and in a burst
+	// every block but the last is sent without it (Framer::make_tx_multi): the receiver's window for a block ends with
+	// the next block's lead row. Each block is still decoded alone from a window of the same length with the same
+	// pilots in the same places, so nothing changes in the decoder but the carrier table of that last row; the blocks
+	// of a burst are Framer::pitch apart (one row less than a block's length).
+	static bool shp_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_SHPILOT"); return e && std::atoi(e) != 0; }(); return v; }
+	// the first sample of the trailing pilot row of a block of ns samples, whose carriers count their phase from there (0: off)
+	int shp_origin(int ns) const { return shp_on() && ns >= 2 * stride() ? ns - stride() : 0; }
 	// The same table, kept (GQTOR_TABCACHE, 2026-12-23, CPU for the Raspberry Pi 4; =0: made at every use): a look
 	// decodes the same rung at the same offset many times (each candidate start, each second decode), and every call
 	// made nc x ns sines and cosines. On a Pi 4, whose libm sincos is slow, that was 9 % of an NVIS receiver's decode
@@ -133,18 +149,19 @@ struct Phy {
 	static bool tabcache_on() { static const bool v = [] { const char *e = SIGNUM_KNOB("GQTOR_TABCACHE"); return !e || std::atoi(e) != 0; }(); return v; }
 	std::shared_ptr<const Table> table_sp(int ns, double fo = 0.0) const {
 		if (!tabcache_on()) return std::make_shared<const Table>(table(ns, fo));
-		struct Ent { int nc, ns; double fo; std::shared_ptr<const Table> t; };
+		struct Ent { int nc, ns, org; double fo; std::shared_ptr<const Table> t; };
+		const int org = shp_origin(ns);
 		static std::mutex mu; static std::vector<Ent> cache;   // most recently used last
 		{
 			std::lock_guard<std::mutex> lk(mu);
 			for (size_t i = cache.size(); i-- > 0;)
-				if (cache[i].nc == nc && cache[i].ns == ns && std::memcmp(&cache[i].fo, &fo, sizeof fo) == 0) {
+				if (cache[i].nc == nc && cache[i].ns == ns && cache[i].org == org && std::memcmp(&cache[i].fo, &fo, sizeof fo) == 0) {
 					Ent e = cache[i]; cache.erase(cache.begin() + long(i)); cache.push_back(e); return e.t;
 				}
 		}
 		auto t = std::make_shared<const Table>(table(ns, fo));
 		std::lock_guard<std::mutex> lk(mu);
-		cache.push_back(Ent{nc, ns, fo, t});
+		cache.push_back(Ent{nc, ns, org, fo, t});
 		size_t bytes = 0; for (const auto &e : cache) bytes += size_t(e.nc) * size_t(e.ns) * sizeof(cd);
 		while (cache.size() > 1 && bytes > (size_t(48) << 20)) { bytes -= size_t(cache.front().nc) * size_t(cache.front().ns) * sizeof(cd); cache.erase(cache.begin()); }
 		return t;
@@ -184,7 +201,8 @@ struct Phy {
 			for (int k = 0; k < nc; k++) {
 				const double f = kF0 + 100.0 * k + rx_foff();
 				const cd step = std::polar(1.0, -2 * M_PI * f / kFs);
-				cd ph = std::polar(1.0, -2 * M_PI * f * i0 / kFs), acc = 0;
+				const int org = ppos[j] == np - 1 ? shp_origin(np * stride()) : 0;   // GQTOR_SHPILOT: the trailing row's own phase origin
+				cd ph = org ? std::polar(1.0, -2 * M_PI * (f * i0 - (kF0 + 100.0 * k) * org) / kFs) : std::polar(1.0, -2 * M_PI * f * i0 / kFs), acc = 0;
 				for (int i = 0; i < kBody; i++) { acc += double(y[size_t(i0 + i)]) * ph; ph *= step; }
 				zp[j][size_t(k)] = acc;
 			}
@@ -343,16 +361,34 @@ struct Phy {
 		for (int p = 0; p < np; p++) if (!isp[size_t(p)]) for (int i = cp; i < stride(); i++) { const double v = y[size_t(p * stride() + i)]; pw += v * v; cnt++; }
 		if (!cnt || pw <= 0) return;
 		const double A = std::sqrt(pw / double(cnt)) * std::pow(10.0, cdb / 20.0);
-		static const std::vector<cd> tw = [] { std::vector<cd> t(kBody); for (int n = 0; n < kBody; n++) t[size_t(n)] = std::polar(1.0, -2 * M_PI * n / kBody); return t; }();
+		// The DFT's factors exp(-2 pi i b j / 96) laid out for both loops (2026-12-29): by bin for the forward sums, by
+		// sample for the inverse ones. The same factors in the same order as the one table indexed (b j) mod 96 that
+		// this replaced (the bursts come out sample for sample the same), without the division in the inner loops:
+		// the clipping was most of the time a burst takes to make.
+		struct Tw { std::vector<double> fr, fi, ir, ii; };   // forward [b][j] re, im; inverse [j][b] re, im (im of the conjugate)
+		static const Tw T = [] { Tw t; const int nb = kBody / 2;
+			std::vector<cd> tw(kBody); for (int n = 0; n < kBody; n++) tw[size_t(n)] = std::polar(1.0, -2 * M_PI * n / kBody);
+			t.fr.resize(size_t(nb) * kBody); t.fi.resize(size_t(nb) * kBody); t.ir.resize(size_t(nb) * kBody); t.ii.resize(size_t(nb) * kBody);
+			for (int b = 0; b < nb; b++) for (int j = 0; j < kBody; j++) { const cd v = tw[size_t((b * j) % kBody)];
+				t.fr[size_t(b) * kBody + size_t(j)] = v.real(); t.fi[size_t(b) * kBody + size_t(j)] = v.imag();
+				t.ir[size_t(j) * size_t(nb) + size_t(b)] = v.real(); t.ii[size_t(j) * size_t(nb) + size_t(b)] = -v.imag(); }
+			return t; }();
+		const int nbin = kBody / 2;
 		const int b0 = int(kF0 / 100.0), b1 = b0 + nc - 1;   // in-band DFT bins
 		std::vector<double> x(kBody);
 		std::vector<cd> X0(static_cast<size_t>(nc)), X(static_cast<size_t>(nc));
+		std::vector<double> Xr(static_cast<size_t>(nc)), Xi(static_cast<size_t>(nc));
 		for (int p = 0; p < np; p++) {
 			if (isp[size_t(p)]) continue;
 			float *row = &y[size_t(p * stride())];
 			for (int j = 0; j < kBody; j++) x[size_t(j)] = row[cp + j];
 			auto dft = [&](std::vector<cd> &out) {   // in-band bins only
-				for (int b = b0; b <= b1; b++) { cd acc = 0; for (int j = 0; j < kBody; j++) acc += x[size_t(j)] * tw[size_t((b * j) % kBody)]; out[size_t(b - b0)] = acc; }
+				for (int b = b0; b <= b1; b++) {
+					const double *fr = &T.fr[size_t(b) * kBody], *fi = &T.fi[size_t(b) * kBody];
+					double ar = 0, ai = 0;
+					for (int j = 0; j < kBody; j++) { ar += x[size_t(j)] * fr[j]; ai += x[size_t(j)] * fi[j]; }
+					out[size_t(b - b0)] = cd(ar, ai);
+				}
 			};
 			dft(X0);
 			// 3 passes, more (up to 10) while the filtered row still peaks 2 dB over the clip level: with 3 a rare
@@ -365,9 +401,11 @@ struct Phy {
 				for (int b = 0; b < nc; b++) { num += X[size_t(b)] * std::conj(X0[size_t(b)]); den += std::norm(X0[size_t(b)]); }
 				const double g = den > 0 ? num.real() / den : 1.0;     // Bussgang gain of this pass
 				const double ig = g > 0.2 ? 1.0 / g : 1.0;
+				for (int b = 0; b < nc; b++) { Xr[size_t(b)] = X[size_t(b)].real(); Xi[size_t(b)] = X[size_t(b)].imag(); }
 				for (int j = 0; j < kBody; j++) {                      // inverse DFT of the in-band bins (real signal)
+					const double *ir = &T.ir[size_t(j) * size_t(nbin) + size_t(b0)], *ii = &T.ii[size_t(j) * size_t(nbin) + size_t(b0)];
 					double acc = 0;
-					for (int b = b0; b <= b1; b++) acc += (X[size_t(b - b0)] * std::conj(tw[size_t((b * j) % kBody)])).real();
+					for (int b = 0; b < nc; b++) acc += Xr[size_t(b)] * ir[b] - Xi[size_t(b)] * ii[b];   // Re(X conj(tw))
 					x[size_t(j)] = ig * 2.0 * acc / kBody;
 				}
 			}
@@ -427,40 +465,50 @@ struct Phy {
 	double rx_fo() const { return genie() ? 0.0 : rx_foff(); }
 	bool img_on() const { return std::fabs(std::remainder(2.0 * rx_fo(), 100.0)) > 0.01; }
 	// S[k * nc + l] = sum over row p's body of w_k w_l (the carriers' sum frequency; a geometric series)
-	void img_sums(int p, std::vector<cd> &S) const
+	void img_sums(int p, int np, std::vector<cd> &S) const
 	{
 		S.assign(size_t(nc) * size_t(nc), cd(0, 0));
 		const double fo = rx_fo(), i0 = double(p * stride() + cp);
+		const int org = p == np - 1 ? shp_origin(np * stride()) : 0;   // GQTOR_SHPILOT: the trailing row's own phase origin
 		for (int k = 0; k < nc; k++) for (int l = k; l < nc; l++) {
 			const double th = 2 * M_PI * (2 * kF0 + 100.0 * (k + l) + 2 * fo) / kFs;
-			const cd v = std::polar(1.0, th * i0) * (std::polar(1.0, th * kBody) - 1.0) / (std::polar(1.0, th) - 1.0);
+			const double a0 = org ? th * i0 - 2 * M_PI * (2 * kF0 + 100.0 * (k + l)) / kFs * double(org) : th * i0;
+			const cd v = std::polar(1.0, a0) * (std::polar(1.0, th * kBody) - 1.0) / (std::polar(1.0, th) - 1.0);
 			S[size_t(k) * size_t(nc) + size_t(l)] = S[size_t(l) * size_t(nc) + size_t(k)] = v;
 		}
 	}
 	// A row's least-squares carriers with the image terms, from its plain demodulation zb (B'y / 48): what the plain
 	// demodulation would be without images. Unchanged on failure.
-	void img_ls(int p, std::vector<cd> &zb) const
+	void img_ls(int p, int np, std::vector<cd> &zb) const
 	{
 		std::vector<double> rhs(static_cast<size_t>(2 * nc)), f;
 		for (int k = 0; k < nc; k++) { rhs[size_t(k)] = 0.5 * kBody * zb[size_t(k)].real(); rhs[size_t(nc + k)] = 0.5 * kBody * zb[size_t(k)].imag(); }
 		std::vector<cd> out(static_cast<size_t>(nc));
-		if (wls_row({}, p, {}, {}, rhs, out, f, false)) zb = out;
+		if (wls_row({}, p, np, {}, {}, rhs, out, f, false)) zb = out;
 	}
 	// One row's weighted least squares: (B'GB) theta = rhs, with B'GB = 48 I - sum_j rr_j b_j b_j' (R = 1 - G sparse:
 	// the samples idxs with weight 1 - rr), b = the carriers' columns at a sample (cos for Re z_k, -sin for Im z_k).
 	// rhs = B'Gx (2 nc entries, Re parts then Im parts). zp (out): the carriers; f (out): each carrier's noise factor,
 	// diag((B'GB)^-1) x 48 averaged over its two parts (1 = an untouched row). false: singular (left unchanged).
 	// p: the row (for the image terms, GQTOR_CFO_RX: B'B = 48 I + 1/2 [[Re S, -Im S], [-Im S, -Re S]], img_sums).
-	bool wls_row(const std::vector<std::vector<cd>> &w, int p, const std::vector<int> &idxs, const std::vector<double> &rr,
-	             std::vector<double> &rhs, std::vector<cd> &zp, std::vector<double> &f, bool want_f = true) const
+	// base: a weight every sample of the row has in common (GQTOR_LSQ_FLOOR): G = base I - diag(rr), so B'GB =
+	// base B'B - sum_j rr_j b_j b_j' and only the samples that differ from it cost a rank-one update. f is then
+	// relative to a row of weight base (the common weight scales signal and noise alike).
+	// idx0, d0 (GQTOR_LSQ_FLOOR): samples whose weight differs from base by a little, d0 (either sign), left out of
+	// the matrix M~ that is factored: the true matrix is M = M~ - D, D = sum_j d0_j b_j b_j', and the solution is
+	// taken to first order in D, theta = M~^-1 rhs + M~^-1 D M~^-1 rhs (two more triangular solves and one pass over
+	// those samples, no matrix update). rhs must be the exact B'Gx. What is left is second order in d0.
+	bool wls_row(const std::vector<std::vector<cd>> &w, int p, int np, const std::vector<int> &idxs, const std::vector<double> &rr,
+	             std::vector<double> &rhs, std::vector<cd> &zp, std::vector<double> &f, bool want_f = true, double base = 1.0,
+	             const std::vector<int> *idx0 = nullptr, const std::vector<double> *d0 = nullptr) const
 	{
 		const int n2 = 2 * nc;
 		std::vector<double> M(size_t(n2) * size_t(n2), 0.0), col(static_cast<size_t>(n2));
-		for (int a = 0; a < n2; a++) M[size_t(a) * size_t(n2) + size_t(a)] = 0.5 * kBody;
+		for (int a = 0; a < n2; a++) M[size_t(a) * size_t(n2) + size_t(a)] = 0.5 * kBody * base;
 		if (img_on()) {
-			std::vector<cd> S; img_sums(p, S);
+			std::vector<cd> S; img_sums(p, np, S);
 			for (int k = 0; k < nc; k++) for (int l = 0; l < nc; l++) {
-				const cd v = 0.5 * S[size_t(k) * size_t(nc) + size_t(l)];
+				const cd v = 0.5 * base * S[size_t(k) * size_t(nc) + size_t(l)];
 				if (l <= k) M[size_t(k) * size_t(n2) + size_t(l)] += v.real();
 				M[size_t(nc + k) * size_t(n2) + size_t(l)] -= v.imag();
 				if (l <= k) M[size_t(nc + k) * size_t(n2) + size_t(nc + l)] -= v.real();
@@ -480,8 +528,23 @@ struct Phy {
 				else M[size_t(a) * size_t(n2) + size_t(b2)] = s / M[size_t(b2) * size_t(n2) + size_t(b2)];
 			}
 		}
-		for (int a = 0; a < n2; a++) { double s = rhs[size_t(a)]; for (int c = 0; c < a; c++) s -= M[size_t(a) * size_t(n2) + size_t(c)] * rhs[size_t(c)]; rhs[size_t(a)] = s / M[size_t(a) * size_t(n2) + size_t(a)]; }
-		for (int a = n2 - 1; a >= 0; a--) { double s = rhs[size_t(a)]; for (int c = a + 1; c < n2; c++) s -= M[size_t(c) * size_t(n2) + size_t(a)] * rhs[size_t(c)]; rhs[size_t(a)] = s / M[size_t(a) * size_t(n2) + size_t(a)]; }
+		auto solve = [&](std::vector<double> &v) {                      // L L' x = v, in place
+			for (int a = 0; a < n2; a++) { double s = v[size_t(a)]; for (int c = 0; c < a; c++) s -= M[size_t(a) * size_t(n2) + size_t(c)] * v[size_t(c)]; v[size_t(a)] = s / M[size_t(a) * size_t(n2) + size_t(a)]; }
+			for (int a = n2 - 1; a >= 0; a--) { double s = v[size_t(a)]; for (int c = a + 1; c < n2; c++) s -= M[size_t(c) * size_t(n2) + size_t(a)] * v[size_t(c)]; v[size_t(a)] = s / M[size_t(a) * size_t(n2) + size_t(a)]; }
+		};
+		solve(rhs);
+		if (idx0 && d0 && !idx0->empty()) {                             // + M~^-1 D (M~^-1 rhs)
+			std::vector<double> u(static_cast<size_t>(n2), 0.0);
+			for (size_t j = 0; j < idx0->size(); j++) {
+				const int idx = (*idx0)[j];
+				double dot = 0;
+				for (int k = 0; k < nc; k++) { const cd e = w[size_t(k)][size_t(idx)]; dot += e.real() * rhs[size_t(k)] - e.imag() * rhs[size_t(nc + k)]; }
+				const double g = (*d0)[j] * dot;
+				for (int k = 0; k < nc; k++) { const cd e = w[size_t(k)][size_t(idx)]; u[size_t(k)] += g * e.real(); u[size_t(nc + k)] -= g * e.imag(); }
+			}
+			solve(u);
+			for (int a = 0; a < n2; a++) rhs[size_t(a)] += u[size_t(a)];
+		}
 		for (int k = 0; k < nc; k++) zp[size_t(k)] = cd(rhs[size_t(k)], rhs[size_t(nc + k)]);
 		if (!want_f) return true;
 		// diag(M^-1)_a = sum_r (L^-1)_{r a}^2; column a of L^-1 by a forward solve L v = e_a
@@ -492,7 +555,7 @@ struct Phy {
 			for (int r2 = a; r2 < n2; r2++) { double s = v[size_t(r2)]; for (int c = a; c < r2; c++) s -= M[size_t(r2) * size_t(n2) + size_t(c)] * v[size_t(c)]; v[size_t(r2)] = s / M[size_t(r2) * size_t(n2) + size_t(r2)]; s2 += v[size_t(r2)] * v[size_t(r2)]; }
 			dg[size_t(a)] = s2;
 		}
-		for (int k = 0; k < nc; k++) f[size_t(k)] = std::max(1.0, 0.25 * kBody * (dg[size_t(k)] + dg[size_t(nc + k)]));
+		for (int k = 0; k < nc; k++) f[size_t(k)] = std::max(1.0, 0.25 * kBody * base * (dg[size_t(k)] + dg[size_t(nc + k)]));
 		return true;
 	}
 
@@ -555,7 +618,7 @@ struct Phy {
 			} else {
 				std::vector<double> rhs(static_cast<size_t>(2 * nc));             // B'y = 48 z (the plain demod of y)
 				for (int k = 0; k < nc; k++) { rhs[size_t(k)] = 0.5 * kBody * zp[size_t(k)].real(); rhs[size_t(nc + k)] = 0.5 * kBody * zp[size_t(k)].imag(); }
-				if (!wls_row(w, p, idxs, rr, rhs, zp, lsqf[size_t(p)])) { changed--; continue; }
+				if (!wls_row(w, p, np, idxs, rr, rhs, zp, lsqf[size_t(p)])) { changed--; continue; }
 			}
 		}
 		return changed;
@@ -582,7 +645,7 @@ struct Phy {
 			for (int i = 0; i < kBody; i++) { const int idx = p * stride() + cp + i; acc += double(x[idx]) * std::conj(wk[size_t(idx)]); }
 			zx[size_t(p)][size_t(k)] = acc * (2.0 / kBody); }
 		std::vector<std::vector<cd>> zu = zx;                       // ... without the image terms (GQTOR_CFO_RX; = zx else)
-		if (img_on()) for (int p = 0; p < np; p++) img_ls(p, zu[size_t(p)]);
+		if (img_on()) for (int p = 0; p < np; p++) img_ls(p, np, zu[size_t(p)]);
 		const size_t nb = size_t(np) * size_t(kBody);
 		std::vector<double> r(nb, 0.0), e(nb, 0.0);                  // per body sample (row p, i): p * kBody + i
 		if (gw) for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) r[size_t(p) * kBody + size_t(i)] = 1.0 - double(gw[p * stride() + cp + i]);
@@ -605,22 +668,50 @@ struct Phy {
 			}
 		}
 		std::vector<std::vector<double>> f(size_t(np), std::vector<double>(size_t(nc), 1.0));
-		std::vector<int> idxs; std::vector<double> rr; std::vector<double> rhs(static_cast<size_t>(2 * nc));
+		std::vector<int> idxs, idx0; std::vector<double> rr, d0; std::vector<double> rhs(static_cast<size_t>(2 * nc));
 		bool found = false;
+		// GQTOR_LSQ_FLOOR (default 0.05; 0 = every sample its own weight, as before 2026-12-29): the two-Gaussian fit
+		// gives EVERY sample of a block with static in it a small static probability (~0.01 for a sample with no
+		// residual at all), so each row's solve paid a rank-one update of the 2nc x 2nc matrix for all 96 samples (the
+		// largest single cost of an OFDM decode: 45 % of a clean SL9 burst's, where the transmitter's own clipping is
+		// what the fit finds). The samples under the floor now share one weight in the matrix, their mean r0: B'GB =
+		// (1 - r0) B'B less the updates of the samples over the floor only (weight r - r0); what each small weight
+		// differs from r0 by is put back to first order in the solution (wls_row, idx0 / d0), so the answer differs
+		// from the full solve only in second order of those differences (under 0.05).
+		static const double rfloor = [] { const char *e2 = SIGNUM_KNOB("GQTOR_LSQ_FLOOR"); return e2 ? std::atof(e2) : 0.05; }();
 		for (int it = 0; it <= iters; it++) {
+			bool solved = false;                                  // a row of this round had a sample to weigh down
 			for (int p = 0; p < np; p++) {
-				idxs.clear(); rr.clear();
+				idxs.clear(); rr.clear(); idx0.clear(); d0.clear();
+				double r0 = 0;
+				if (rfloor > 0) {
+					// (a weight of 1e-3 or less counts as none, as in the full solve)
+					auto rv = [&](int i) { const double ri = r[size_t(p) * kBody + size_t(i)]; return ri > 1e-3 ? ri : 0.0; };
+					int n0 = 0; bool any = false;
+					for (int i = 0; i < kBody; i++) { const double ri = rv(i); if (ri < rfloor) { r0 += ri; n0++; } any = any || ri > 0; }
+					if (!any) n0 = 0;                                 // nothing to weigh down: the plain demod
+					r0 = n0 ? r0 / n0 : 0.0;
+					if (any) for (int i = 0; i < kBody; i++) { const double ri = rv(i);
+						if (ri >= rfloor) { idxs.push_back(p * stride() + cp + i); rr.push_back(ri - r0); }
+						else if (ri != r0) { idx0.push_back(p * stride() + cp + i); d0.push_back(ri - r0); } }
+				} else
 				for (int i = 0; i < kBody; i++) { const double ri = r[size_t(p) * kBody + size_t(i)]; if (ri > 1e-3) { idxs.push_back(p * stride() + cp + i); rr.push_back(ri); } }
 				zs[size_t(p)] = zu[size_t(p)];
 				std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0);
-				if (idxs.empty()) continue;
-				// B'Gx = B'x - sum_j rr_j x_j b_j = 48 zx - ...
-				for (int k = 0; k < nc; k++) { rhs[size_t(k)] = 0.5 * kBody * zx[size_t(p)][size_t(k)].real(); rhs[size_t(nc + k)] = 0.5 * kBody * zx[size_t(p)][size_t(k)].imag(); }
+				if (idxs.empty() && idx0.empty()) continue;
+				solved = true;
+				const double base = 1.0 - r0;
+				// B'Gx = base B'x - sum_j (r_j - r0) x_j b_j = 48 base zx - ... (every sample, over the floor or under it)
+				for (int k = 0; k < nc; k++) { rhs[size_t(k)] = 0.5 * kBody * base * zx[size_t(p)][size_t(k)].real(); rhs[size_t(nc + k)] = 0.5 * kBody * base * zx[size_t(p)][size_t(k)].imag(); }
 				for (size_t j = 0; j < idxs.size(); j++) {
 					const double v = rr[j] * double(x[idxs[j]]);
 					for (int k = 0; k < nc; k++) { const cd ew = w[size_t(k)][size_t(idxs[j])]; rhs[size_t(k)] -= v * ew.real(); rhs[size_t(nc + k)] += v * ew.imag(); }
 				}
-				if (!wls_row(w, p, idxs, rr, rhs, zs[size_t(p)], f[size_t(p)], it == iters)) { zs[size_t(p)] = zu[size_t(p)]; std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0); }
+				for (size_t j = 0; j < idx0.size(); j++) {
+					const double v = d0[j] * double(x[idx0[j]]);
+					for (int k = 0; k < nc; k++) { const cd ew = w[size_t(k)][size_t(idx0[j])]; rhs[size_t(k)] -= v * ew.real(); rhs[size_t(nc + k)] += v * ew.imag(); }
+				}
+				if (!wls_row(w, p, np, idxs, rr, rhs, zs[size_t(p)], f[size_t(p)], it == iters, base, &idx0, &d0)) { zs[size_t(p)] = zu[size_t(p)]; std::fill(f[size_t(p)].begin(), f[size_t(p)].end(), 1.0); }
 			}
 			if (it == iters) break;
 			for (int p = 0; p < np; p++) for (int i = 0; i < kBody; i++) {
@@ -652,6 +743,8 @@ struct Phy {
 			static const double kq = [] { const char *e2 = SIGNUM_KNOB("GQTOR_LSQ_Q"); return e2 ? std::atof(e2) : 0.05; }();
 			if (!imp || q < 2e-3 || q * v1 / v0 < kq) {
 				if (it == 0 && !gw) return 0;                         // no static in this block
+				if (!solved) break;                                   // every row was the plain demod already: the rounds left would
+				                                                      // fit the same residual and end here too (zs = zu, f = 1)
 				std::fill(r.begin(), r.end(), 0.0);                   // the suppressor's find was not static: plain demod
 				continue;
 			}
@@ -1258,7 +1351,7 @@ struct Phy {
 			}
 		}
 		// GQTOR_CFO_RX: every row the static reconstruction left as demodulated is solved with the image terms
-		if (img) for (int p = 0; p < np; p++) if (z[size_t(p)] == zb[size_t(p)]) img_ls(p, z[size_t(p)]);
+		if (img) for (int p = 0; p < np; p++) if (z[size_t(p)] == zb[size_t(p)]) img_ls(p, np, z[size_t(p)]);
 		// pilot pulses: remove the pilot's own phase, so z there is the channel itself (as with all-ones pilots)
 		for (int pp : ppos) for (int k = 0; k < nc; k++) z[size_t(pp)][size_t(k)] *= std::conj(pilot(k));
 		std::vector<cd> rowT(size_t(np), cd(1, 0));   // what the common phase and gain below did to each row (GQTOR_DDIMP undoes it)

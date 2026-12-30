@@ -64,7 +64,7 @@ int P2Station::gqtor_eff_window()
 	// monopolised the half-duplex channel and outlasted the engage failsafe (the FORCE_GQ pathology). Both ends
 	// compute this from the same agreed rung with no signalling; the receiver sizes its burst wait to match.
 	if (w == 0) {
-		const int64_t body = gqtor_fr_.frame_body(gqtor_mode_, gqtor_tx_layout(gqtor_peer_dense_));   // the layout we send
+		const int64_t body = gqtor_fr_.pitch(gqtor_mode_, gqtor_tx_layout(gqtor_peer_dense_));   // the layout we send (block to block)
 		w = (body > 0) ? int(samples(gqtor_burst_s_) / body) : 1;
 	}
 	// An M-FSK floor rung: W_mf blocks a burst (GQTOR_MF_WINDOW, default 3). The receiver decodes every quarter block
@@ -750,7 +750,7 @@ static double gp_min() { static const double m = [] { const char *e = SIGNUM_KNO
 
 double P2Station::gqtor_gp_rate(int id)
 {
-	const int k = gqtor_fr_.info_bits(id), body = gqtor_fr_.frame_body(id);
+	const int k = gqtor_fr_.info_bits(id), body = gqtor_fr_.pitch(id);
 	if (k <= 0 || body <= 0) return 0;
 	return double(gq_frame_bytes(id, k) - kGqHdr) / double(body);
 }
@@ -911,7 +911,7 @@ void P2Station::gqtor_ctrl_model(std::vector<int> &ids, std::vector<double> &p, 
 	for (size_t i = 0; i < N; i++) {
 		const int id = ids[i];
 		const bool fsk = ctrl_fsk(id);
-		const double body = double(gqtor_fr_.frame_body(id, fsk ? 0 : gqtor_tx_layout(gqtor_peer_dense_)));
+		const double body = double(gqtor_fr_.pitch(id, fsk ? 0 : gqtor_tx_layout(gqtor_peer_dense_)));   // block to block in a burst
 		if (body <= 0) continue;
 		const double W = fsk ? double(gq_mf_window()) : std::max(1.0, std::min(double(kWindowMax), std::floor(double(samples(gqtor_burst_s_)) / body)));
 		const double E = gqtor_ctrl_eloss(fsk ? 1 : 0);
@@ -995,7 +995,7 @@ int P2Station::gqtor_ctrl_pick()
 		                 && gqtor_ctrl_clean_id_ == gqtor_mode_ && gqtor_ctrl_cleanrun_ >= 2;
 		const bool due = gqtor_ctrl_again_ == u || g.tried == 0 || n_ - g.tried >= samples(every) || ret;
 		if (ru && ru->need_db < 90 && p[ui] > 0 && due && (exitp ? gqtor_ctrl_[size_t(ids[best])].n >= 1.0 : gqtor_ctrl_[size_t(ids[best])].n >= 1.5 && p[best] >= 0.85)) {
-			const int body = gqtor_fr_.frame_body(u, gqtor_tx_layout(gqtor_peer_dense_));
+			const int body = gqtor_fr_.pitch(u, gqtor_tx_layout(gqtor_peer_dense_));
 			if (gqtor_ctrl_again_ != u) g.again = 0;
 			gqtor_ctrl_probe_ = u; g.tried = n_; gqtor_ctrl_probe_from_ = ids[best];
 			gqtor_ctrl_wcap_ = (gqtor_ctrl_again_ == u || ctrl_fsk(u)) ? 0 : std::max(1, int(samples(2.0) / std::max(1, body)));
@@ -1006,7 +1006,7 @@ int P2Station::gqtor_ctrl_pick()
 	// The first burst at a faster rung with no record of its own is a short one (it is an exploration like a probe).
 	if (cur < ids.size() && best > cur && !ctrl_fsk(ids[best]) && gqtor_ctrl_[size_t(ids[best])].n < 0.5) {
 		gqtor_ctrl_probe_ = ids[best]; gqtor_ctrl_probe_from_ = ids[cur];
-		gqtor_ctrl_wcap_ = std::max(1, int(samples(2.0) / std::max(1, gqtor_fr_.frame_body(ids[best], gqtor_tx_layout(gqtor_peer_dense_)))));
+		gqtor_ctrl_wcap_ = std::max(1, int(samples(2.0) / std::max(1, gqtor_fr_.pitch(ids[best], gqtor_tx_layout(gqtor_peer_dense_)))));
 	}
 	if (ids[best] != gqtor_mode_) {
 		char b[240]; std::snprintf(b, sizeof b, "[gqtor] ctrl: rung %d (p %.2f, %.0f bit/s) -> rung %d (p %.2f, %.0f bit/s); reply loss %.2f, OFDM down %.2f, advice %d",
@@ -1652,7 +1652,7 @@ void P2Station::gqtor_note_burst_rem(const std::vector<uint8_t> &f, int id, int 
 	const int rem = signum::gqtor::burst_rem_get(f[0]);
 	// The burst's own pilot spacing: a dense block is ~30 % longer. The first version used the normal length, so under
 	// fading most remaining collisions keyed 0.4-0.85 s early (simulator NVIS 25 dB, 17 pairs: +20 %, collisions 2.8 -> 2.3/link).
-	const int64_t fb = int64_t(gqtor_rx_fr_.frame_body(id, pilotP));
+	const int64_t fb = int64_t(gqtor_rx_fr_.pitch(id, pilotP));   // block to block
 	if (rem == 0 || fb <= 0) return;
 	{ static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr; if (rxdbg && rem >= signum::gqtor::burst_rem_sat()) log("[gqtor] rxdbg: burst rem saturated (" + std::to_string(rem) + " or more)"); }
 	const int64_t end = std::min(block_end + int64_t(rem) * fb, n_ + samples(gqtor_burst_max() + 1.0));

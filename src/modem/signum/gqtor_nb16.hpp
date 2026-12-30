@@ -38,6 +38,14 @@ template <size_t Q> inline void wht(std::array<double, Q> &a)
 
 // GQTOR_NB_FAST (2026-12-23, CPU for the Raspberry Pi 4; =0 the old loops): the decoder below without recomputing
 // the shared part of each "every other edge" product (bit-identical)
+// GQTOR_NB_PLATEAU (2026-12-29, default 20; 0 = off): a decode whose hard decisions have not changed for this many
+// iterations in a row, with the checks still failing, stops: it is at a fixed point that is not a codeword. Measured
+// (simulator): of 2,721 decodes that succeeded none had gone more than 4 iterations without a change on the way;
+// of the ones that failed, 94 % sat still for 10 by iteration ~15 and then ran to the limit of 100. The M-FSK
+// candidates of a link's looks fail nearly always (a look over an OFDM burst or noise tries them), and those decodes
+// were the largest single cost of the link receiver. 20, not 10: at points under the waterfall (5-50 % of the blocks
+// decoding) a stop at 10 cost 3 of 332 blocks on the same audio, at 20 it cost 1, at 30 none.
+inline int nb_plateau() { static const int v = [] { const char *ev = SIGNUM_KNOB("GQTOR_NB_PLATEAU"); return ev ? std::max(0, std::atoi(ev)) : 20; }(); return v; }
 inline bool nb_fast_on() { static const bool v = [] { const char *ev = SIGNUM_KNOB("GQTOR_NB_FAST"); return !ev || std::atoi(ev) != 0; }(); return v; }
 
 template <int P> struct CodeT {
@@ -118,6 +126,10 @@ template <int P> struct CodeT {
 		x.assign(size_t(n), 0);
 		std::vector<PV> W, Pre;
 		const bool fast = nb_fast_on();
+		const int plat = nb_plateau();
+		std::vector<int> xprev; int still = 0;
+		// true: the decisions x have stood still for `plat` iterations (called after an iteration whose checks failed)
+		auto stuck = [&] { if (plat <= 0) return false; if (x == xprev) return ++still >= plat; xprev = x; still = 0; return false; };
 		// GQTOR_NB_FAST: g.mul(h, a) read from a table (the same values)
 		static const std::vector<std::array<uint8_t, size_t(q)>> mt = [] {
 			std::vector<std::array<uint8_t, size_t(q)>> t(static_cast<size_t>(q)); const GFq<P> &gg = gfq<P>();
@@ -169,6 +181,7 @@ template <int P> struct CodeT {
 					}
 				}
 				if (syndrome_ok(x)) { if (used) *used = it + 1; return true; }
+				if (stuck()) return false;
 				continue;
 			}
 			for (int c = 0; c < m; c++) {
@@ -205,6 +218,7 @@ template <int P> struct CodeT {
 				}
 			}
 			if (syndrome_ok(x)) { if (used) *used = it + 1; return true; }
+			if (stuck()) return false;
 		}
 		return false;
 	}

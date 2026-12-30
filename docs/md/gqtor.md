@@ -3693,6 +3693,121 @@ identical to 3.0.0-pre2 (the block harness against the unchanged source; `gqtor_
 differ). Not measured: on the air, the CPU on a Pi 4 (a row costs two 22-point transforms more), SL7b's
 steady-only rule (it now holds under fading in single blocks, 2.2-2.65 dB better, and may no longer need it).
 
+### Less CPU in the receiver, and a shared pilot row that is not on (2026-12-29/30, simulator)
+
+Three changes cut the link receiver's CPU by 18 % with nothing lost; one waveform change gained on clean channels
+and lost on NVIS, and is in as a switch that is off.
+
+**The static solver's matrix (`GQTOR_LSQ_FLOOR`, 0.05; fix 330).** The receiver's least-squares demodulation
+(LSQ) weighs every sample of a row by the probability that it holds static, and paid a rank-one update of the
+row's 44 x 44 matrix for every sample with any probability at all. The two-Gaussian fit gives nearly every sample
+a small one (about 0.01 for a sample with no residual; on a clean channel what it finds is the transmitter's own
+clipping), so 18,239 of 20,000 solves on a clean SL9 link updated 80 or more of the 96 samples, and that solve was
+45 % of an OFDM burst's decode (perf). Now the samples under the floor share their mean weight in the matrix (one
+scale factor, no update), and what each differs from the mean by is put back to first order in the solution (two
+more triangular solves). A round that solved no row and found no static ends the iterations (the rest would
+repeat it exactly).
+
+- A clean SL9 burst at 20 dB decodes in 262 ms instead of 457, an SL8 burst on NVIS in 269 instead of 337 (build
+  VM, one core; timed before the first-order term was added).
+- 24 recorded deterministic links replayed (12 channels, 3,673 looks, 6,182 blocks decoded by the unchanged
+  build): 7 looks differ, 5 with more blocks and 2 with fewer, 6,200 blocks; the receiver's CPU time 862 -> 770 s
+  (-10.7 %). Without the first-order term the same replay lost a block or two in 8 looks on residential and noisy
+  urban static against 2 that gained: it is needed. A floor of 0.15 was no faster and 12 looks differed (4 better,
+  8 worse). `GQTOR_LSQ_FLOOR=0` replays as the unchanged build.
+
+**The M-FSK floor's decoder stops at a standstill (`GQTOR_NB_PLATEAU`, 20; fix 331).** Every look tries the M-FSK
+candidates, and on an OFDM burst or on noise their GF(16) decodes fail: in the 24 links 5,267 decodes ran all 100
+iterations and failed against 4 that succeeded, and that was the largest single item of the link receiver's CPU
+(17.7 %, perf). A decode that will succeed keeps changing its hard decisions until it does: of 2,721 successful
+decodes on six channels (MF1-MF5 at and 2 dB over their waterfalls) none had gone more than 4 iterations without
+a change. A decode that fails mostly reaches a fixed point that is not a codeword: of 1,405 failures on five
+recorded stations 1,318 (94 %) had stood still for 10 iterations by iteration 11-15 and then ran on to 100. So a
+decode whose decisions have not changed for 20 iterations in a row, with the checks still failing, stops.
+
+- The 24 links replayed: no look differs (3,673), CPU 780 -> 706 s (-9.5 %).
+- Single M-FSK blocks under their waterfalls, where 5-50 % decode (MF3, MF4, MF5 clean; 1,800 blocks, the same
+  audio): 332 decoded without the stop, 331 with it at 20, 329 at 10, 332 at 30. That is why it is 20: 10 saves
+  a little more (replay CPU 693 s) and costs 3 blocks in 332 there. From the waterfall up, 3,000 blocks on eleven
+  channel and rung pairs: the only blocks lost at 10 were at two points decoding 7 and 15 %.
+
+**Making a burst: the clipping's transform tables (fix 332).** The peak clipping of a burst looked its 96-point
+transform factors up by `(b * j) % 96` in the inner loops; they are now two tables laid out in the loops' order,
+the same factors in the same order. All 207 bursts of six recorded stations come out sample for sample as
+recorded (`gqtor-corpus --resynth`), and making them takes 27 % less time (four data senders' 110 bursts: 2.87 ->
+2.09 s). On a real-time station a burst starts 1.5 x its make time + 20 ms after the decision to send, so this is
+turnaround as well as CPU.
+
+Together: the 24 links replayed take 862 -> 706 s of receiver CPU (-18.1 %) with 6,200 blocks decoded against
+6,182. On live deterministic links (200 s each; NVIS 20 dB 10 seeds, noisy urban 20 dB and residential 22 dB 4
+seeds each), the new build against the old: 10 of 18 links moved exactly the same number of characters, 5 more
+and 3 fewer, +2.4 % ± 2.6 over the 18, and the CPU of the whole link (two stations and the channel simulator) was
+12 % lower. A deterministic link gives the decode a fixed 250 ms, so the turnaround a faster decode saves on a real
+station is not in these figures. The seven GQTor unit tests pass with the defaults and with the three switches
+off; `tests/emu_signum_link_test.py` (plain) against the SCS emulator passes.
+
+**One pilot row between two blocks of a burst (`GQTOR_SHPILOT`, OFF; both ends).** Every OFDM block begins with a
+pilot row and ends with one, so inside a burst each block's last pilot row is followed at once by the next
+block's first: the same known row sent twice, one row in 28 on SL8-SL10 and SL13. With the switch a block's last
+pilot row counts its carriers' phase from its own start, which makes it sample for sample a first pilot row, and
+every block of a burst but the last is sent without it: the receiver's window for a block ends with the next
+block's first row. Each block is still decoded alone, from a window of the same length with the same pilots in
+the same places; only the blocks' spacing in the burst changes (`Framer::pitch`). Airtime of a burst's data: SL8,
+SL9, SL10 and SL13 -3.6 %, SL14 -3.2 %, SL11 -3.1 %, SL12 -2.5 %, SL7 and SL7b -1.8 %, SL5 and SL6 -0.9 %
+(calculated).
+
+- Blocks, the same noise and channel for both: 6-block bursts on clean, moderate, poor, flutter, polar flutter and
+  residential at offsets 13 and -37 Hz, 15,266 decoded with the shared row against 15,303 of 29,760; NVIS, noisy
+  urban and polar flutter on SL6-SL9, 4,411 against 4,423 of 7,920; single-block bursts on NVIS and clean, 1,870
+  against 1,856 of 2,200; at the waterfalls of SL9, SL10, SL12 and SL13 on the clean channel, 20,170 against
+  20,453 of 32,400 (about 0.03 dB: a pilot row used to have a copy of itself as a neighbour, so a timing error
+  leaked pilot into pilot, and now the neighbour is the next block's data).
+- Deterministic links, clean channels: 14 dB +8.5 % (4 of 4 better), 20 dB +4.1 % (4 of 4) and +3.5 % (3 of 3),
+  26 dB +1.0 % (4 of 4), 32 dB +2.5 % (4 of 4) and +2.3 % (3 of 3); 8 dB +6.2 % (3 of 4) and -0.9 % (2 of 3).
+- Deterministic links, **NVIS 20 dB: -11 % over 28 pairs in four batches** (-12.7 % of 2, -21.3 % of 4, -3.6 %
+  of 10, -14.4 % ± 3.3 of 12; 9 better, 19 worse). The links that lose spend most of their bursts on SL7 where
+  the old build holds SL8 or SL7b; the ones that win hold SL8 and move 11-38 % more. The cause was not found: blocks
+  decode the same alone and in bursts (above), the delay-spread estimate and the steady-channel test read the
+  same, and the build with the switch off behaves as the old build (10 of 18 links identical). Other impaired
+  channels have no clear sign: noisy urban 20 dB -6.9 % and -3.4 % (4 pairs each), noisy urban 14 dB +1.2 %,
+  polar flutter 18 dB -1.1 %, 25 dB -2.7 %, residential 14 dB -3.3 % and -1.2 %, residential 22 dB +13.1 %, 0.0 %
+  and +7.9 %, NVIS 12 dB +11.2 % (4 pairs).
+
+So it is off: a gain of 2-4 % on clean channels does not pay for a loss on NVIS that is not understood. It is not
+negotiated; with `GQTOR_SHPILOT=1` both ends need it (single blocks, the M-FSK floor and P1/P2/P3 are the same
+either way). What to look at next: why a link with it leaves SL8 for SL7 on NVIS 20 dB.
+
+Measured and left (deterministic links, 38 pairs on clean 2-32 dB, residential 14 and 22 dB, NVIS 12 and 20 dB,
+unless said):
+
+- **QPSK for the short ACK** (`GQTOR_ACK_BITS=2`, a test switch, off; both ends): 0.225 s on the air instead of
+  0.4125 s. Clean 8 / 20 / 26 / 32 dB +3.9 / +8.0 / +1.1 / +1.6 %, but residential 14 dB -15.1 % and NVIS 12 dB
+  -17.9 % (0 of 4 better on each): alone it needs 8 dB PEP for 98 % where the BPSK one needs 3, and a lost ack
+  costs a whole burst. It would have to follow the rung, which the receiver of a burst it could not read does not
+  know.
+- **Bursts up to 12 s** (`GQTOR_BURST_MAX=12`, 8 is the default): +1.8 % ± 1.1 (21 better, 9 worse, 8 the same);
+  an earlier batch of 50 pairs +2.3 % ± 1.9. Clean channels +2 to +3 %, NVIS 20 dB -7.6 and -11.1 % in the two
+  batches. Left at 8 s: the gain is small where it is sure, and a longer burst is a longer key-down and a slower
+  break-in.
+- **Bursts growing after every clean burst** instead of every third (`GQTOR_GROW=1`): residential 14 dB -23 %,
+  NVIS 12 dB -14.5 %, NVIS 20 dB -35 %.
+- **A shorter quiet window before a burst counts as ended** (60 ms instead of 100): +0.4 % ± 2.3 with clean 8 dB
+  -5.1 %, residential 14 dB -6.8 %, NVIS 12 dB -7.9 %. Not kept, no switch.
+- An early stop for failing binary LDPC decodes: on the 24 links a stop at iteration 20 would save about 2 % of
+  the receiver and lose about 5 of 13,507 good blocks.
+
+Found and not fixed: the short ACK decoded cold (no offset known yet) fails 12-15 % of the time at 0 dB PEP, where
+an SL5 block decodes 98 % at -2 dB: the whole-carrier step of the offset estimate is read from the band edges of a
+0.4 s burst and takes a step that is not there. From the third decoded burst of a link the offset memory decodes
+such a burst again at the link's offset, so it costs the first acks of a link only. And the reply to a burst is
+the short BPSK ACK only when that is shorter than a block of the replying station's own rung: at SL8-SL11, SL13
+and SL14 the reply is a block of the rung itself (0.35-0.40 s against 0.41), and a single SL8 block on NVIS at
+20 dB decodes 72 % of the time (216 of 300) where the BPSK ACK decodes 85 % at 10 dB. The short ACK at every rung
+(tried, not kept, no switch) did not show as a gain on deterministic links: +1.6 % ± 1.9 over 26 pairs (7
+better, 9 worse, 10 the same; NVIS 20 dB +3.1 % of 10 pairs, clean 14 / 20 / 32 dB 0.0 / 0.0 / -0.1 %,
+residential 22 dB -3.4 %, polar flutter 25 dB +3.8 %, noisy urban 20 dB 0.0 %). Not measured: any of this on the
+air or on a Pi 4.
+
 ## Over-the-air bench results
 
 **Over-the-air bench results (2.5.0 development build, 2026-12-15).** These are bench

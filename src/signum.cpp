@@ -391,6 +391,8 @@ static void usage(FILE *f)
 	    "                         IC-7300 the one --ic7300-power W sets and prints)\n"
 	    "  --gps [HOST:PORT]      the GPS status lamp from gpsd (default 127.0.0.1:2947; 'off' to disable): red no\n"
 	    "                         GPS, yellow a receiver but no lock, green locked\n"
+	    "  --gps-units imperial|metric  the GUI's GPS readouts (lat, lon, speed, course, altitude) in mph and ft (default) or\n"
+	    "                         km/h and m; also the GUI's Configure tab and the API (position_set units)\n"
 	    "  --no-gps-position      never read a position from a GPS: Signum never connects to gpsd, and refuses every way\n"
 	    "                         of setting one (--gps, the GUI's gpsd field, the API). Command line only (not the\n"
 	    "                         settings file); only a restart without it allows a GPS. The GUI and API show it locked\n"
@@ -595,6 +597,7 @@ int main(int argc, char **argv)
 	cfg.p3_greeting = "\rSignum: P1/P2/P3/GQTor station\r";   // the callee's connect text (CMsg 0: none)
 	signum::HostParams par;
 	radio::RigHold rig_hold;                          // --rig-mode / --rig-power (src/radio/rig_hold.hpp)
+	std::string gps_units;                             // --gps-units (the GUI's GPS readouts: imperial, metric)
 	std::string position_spec, position_prec;          // --position, --position-precision (docs/md/position.md)
 	std::string pty_path = "/tmp/ttysignum0", alsa, alsa_mixer, rig_freq_spec, own_rigctld_spec, gps_spec, on_event_cmd, station_log_spec = "on", ain, aout, cal_path = default_cal_path();
 	std::vector<std::string> allow_calls;      // --allow-calls: answer incoming calls only from these stations
@@ -694,6 +697,7 @@ int main(int argc, char **argv)
 		else if (a == "--rig-power") { if (!rig_hold.set_power(val())) { std::fprintf(stderr, "--rig-power: PERCENT, the RF POWER setting (1-100)\n"); return 2; } }
 		else if (a == "--allow-calls") { const std::string v = val(); allow_calls.clear(); for (size_t p = 0; p < v.size();) { size_t c = v.find(',', p); std::string one = v.substr(p, c == std::string::npos ? std::string::npos : c - p); while (!one.empty() && (one.front() == ' ')) one.erase(0, 1); while (!one.empty() && one.back() == ' ') one.pop_back(); if (!one.empty()) allow_calls.push_back(one); if (c == std::string::npos) break; p = c + 1; } }
 		else if (a == "--no-gps-position") {}   // (read from the real command line only, before the settings file: below)
+		else if (a == "--gps-units") { gps_units = val(); if (gps_units != "imperial" && gps_units != "metric") { std::fprintf(stderr, "bad --gps-units %s (imperial or metric)\n", gps_units.c_str()); return 2; } }
 		else if (a == "--gps") gps_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
 		else if (a == "--on-event") on_event_cmd = val();
 		else if (a == "--station-log") station_log_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
@@ -952,6 +956,7 @@ int main(int argc, char **argv)
 	signum::CoreImpl core(cfg, par, SIGNUM_VERSION);
 	// this station's position (docs/md/position.md): --position, else the GPS (fed below), else --grid alone (shown, not sent)
 	if (!position_spec.empty() && !core.position().set_fixed(position_spec)) { std::fprintf(stderr, "bad --position %s: LAT,LON (decimal degrees) or a locator\n", position_spec.c_str()); return 2; }
+	if (!gps_units.empty()) { core.position().set_units(gps_units); core.gps_units(gps_units); }
 	if (!position_prec.empty()) { signum::pos::Prec pp; if (!signum::pos::parse_prec(position_prec, pp)) { std::fprintf(stderr, "bad --position-precision %s: none, grid4, grid6, ll2, ll3, ll4, ll5 (exact)\n", position_prec.c_str()); return 2; } core.position().prec = pp; }
 	core.position().set_legacy_grid(cfg.sound_grid);
 	// the rigctld the scheduler sets the frequency through: --rig-freq's, else the PTT's (rig:), else --own-rigctld's
@@ -1439,8 +1444,8 @@ int main(int argc, char **argv)
 			if (n % 960 == 0) rig_hold.standby(core.rig_standby());                                                      // (--rig-mode/--rig-power)
 			if (rig_freq_on && n % 960 == 0) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }        // (--rig-freq)
 			if (n % 960 == 0) core.mono_s = mono_s();
-			if (n % 960 == 0) { std::string gq; if (core.take_gps_request(gq)) { if (gps_reader.retarget(gq)) { gps_on = gq != "off"; core.position().gps_enabled(gps_on); core.position().gps_target(gq); if (!gps_on) core.gps_color(""); std::printf("[gps] gpsd: %s\n", gq.c_str()); } } }   // (position_set gps)
-			if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); double la, lo, age; const int m = gps_reader.fix(la, lo, age); core.position().gps_fix(la, lo, m, core.mono_s - age); }   // (--gps)
+			if (n % 960 == 0) { std::string gq; if (core.take_gps_request(gq)) { if (gps_reader.retarget(gq)) { gps_on = gq != "off"; core.position().gps_enabled(gps_on); core.position().gps_target(gq); if (!gps_on) { core.gps_color(""); core.gps_data(""); } std::printf("[gps] gpsd: %s\n", gq.c_str()); } } }   // (position_set gps)
+			if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); const auto gd = gps_reader.data(); core.gps_data(gd.json()); core.position().gps_fix(gd.lat, gd.lon, gd.mode, core.mono_s - gd.age); }   // (--gps)
 			if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                              // (--on-event)
 			if (slog_on && n % 960 == 0) pump_log();                                                                        // (--station-log)
 			if (sound_once_state && n % 960 == 0) sound_once_tick(n);   // (--sound-once)
@@ -1674,8 +1679,8 @@ int main(int argc, char **argv)
 		rig_hold.standby(core.rig_standby());                                                                           // (--rig-mode/--rig-power)
 		if (rig_freq_on) { rig_freq.standby(core.rig_standby()); core.rig_freq(rig_freq.hz()); }                     // (--rig-freq)
 		if (n % 960 == 0) core.mono_s = mono_s();
-		if (n % 960 == 0) { std::string gq; if (core.take_gps_request(gq)) { if (gps_reader.retarget(gq)) { gps_on = gq != "off"; core.position().gps_enabled(gps_on); core.position().gps_target(gq); if (!gps_on) core.gps_color(""); std::printf("[gps] gpsd: %s\n", gq.c_str()); } } }   // (position_set gps)
-			if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); double la, lo, age; const int m = gps_reader.fix(la, lo, age); core.position().gps_fix(la, lo, m, core.mono_s - age); }   // (--gps)
+		if (n % 960 == 0) { std::string gq; if (core.take_gps_request(gq)) { if (gps_reader.retarget(gq)) { gps_on = gq != "off"; core.position().gps_enabled(gps_on); core.position().gps_target(gq); if (!gps_on) { core.gps_color(""); core.gps_data(""); } std::printf("[gps] gpsd: %s\n", gq.c_str()); } } }   // (position_set gps)
+			if (gps_on && n % 960 == 0) { core.gps_color(gps_reader.color()); const auto gd = gps_reader.data(); core.gps_data(gd.json()); core.position().gps_fix(gd.lat, gd.lon, gd.mode, core.mono_s - gd.age); }   // (--gps)
 		if ((notifier.on() || mqtt.on()) && n % 960 == 0) check_events();                                                          // (--on-event)
 		if (slog_on && n % 960 == 0) pump_log();                                                                    // (--station-log)
 		if (sound_once_state && n % 960 == 0) sound_once_tick(n);   // (--sound-once)

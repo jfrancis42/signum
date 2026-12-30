@@ -68,6 +68,7 @@ inline const std::vector<StartOpt> &start_opts()
 	    {"rig-mode", StartOpt::TEXT, 0, 0, nullptr},
 	    {"rig-power", StartOpt::TEXT, 0, 0, nullptr},
 	    {"gps", StartOpt::TEXT, 0, 0, nullptr},
+	    {"gps-units", StartOpt::CHOICE, 0, 0, "imperial|metric"},
 	    {"position", StartOpt::TEXT, 0, 0, nullptr},
 	    {"position-precision", StartOpt::CHOICE, 0, 0, "none|grid4|grid6|ll2|ll3|ll4|ll5|exact"},
 	    {"sound-rx", StartOpt::FLAG, 0, 0, nullptr},

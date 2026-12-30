@@ -24,6 +24,12 @@ In order of preference:
    turned off while Signum runs: the Soundings tab's **gpsd** field (`HOST:PORT`,
    a name, an address or `[IPv6]`; blank or `off` for none), or `position_set
    {key:"gps"}`. It is saved in the settings file as `gps`.
+   The same gpsd connection also feeds the front panel's **GPS readouts**
+   (latitude, longitude, speed, course, altitude in seven-segment windows;
+   [GUI](gui.md)); their units are `--gps-units imperial|metric` (settings
+   file `gps-units`, Configure tab, or `position_set {key:"units"}`; `own`
+   in `station_list` carries `gps_units`). They show nothing under
+   `--no-gps-position`.
 2. **Fixed** (`--position LAT,LON` or `--position LOC`, or typed in the
    Soundings tab; **Clear** forgets it).
 3. **`--grid` alone**: shown on the map (the square's centre) but not a source

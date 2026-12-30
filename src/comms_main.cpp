@@ -57,6 +57,7 @@ static void usage(FILE *f)
 	    "  --position-precision P what a node record carries of it: none, grid4 (default), grid6, ll2, ll3, ll4, ll5 (exact)\n"
 	    "  --grid LOC             a locator for the position, when nothing else gives one\n"
 	    "  --gps [on|off|HOST:PORT]  this station's position from gpsd (default 127.0.0.1:2947); --no-gps-position: never\n"
+	    "  --gps-units imperial|metric  the units of the GPS readouts (this build has no front panel; the API reports it)\n"
 	    "  --config FILE          the settings file (default ~/.config/signum/signum.conf); --no-config: none\n"
 	    "  --on-event CMD         run a command on key events (docs/md/monitoring.md)\n"
 	    "  --station-log [off|PATH]  one JSON line per event (default STATE/stationlog.jsonl)\n"
@@ -151,7 +152,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++)
 		if (!std::strcmp(argv[i], "--list-knobs")) { signum::knobs::list(stdout); return 0; }
 	if (const int rc = training_setup(argc, argv)) return rc;   // (before anything reads a path: training.hpp)
-	std::string position_spec, position_prec, grid, gps_spec, on_event_cmd, station_log_spec = "on", call = "N0CALL";
+	std::string position_spec, position_prec, grid, gps_spec, gps_units, on_event_cmd, station_log_spec = "on", call = "N0CALL";
 	std::string key_dir, level = "off";   // --key-dir, --encryption (the switch; docs/md/signing.md)
 	// the switch's settings for the links over the external modems (an encryption build: payload_channel.hpp)
 	std::string enc_ack, enc_trust = "tofu", enc_vtrust = "stored", enc_sign = "off", enc_comp = "on", enc_pq = "off";
@@ -217,6 +218,7 @@ int main(int argc, char **argv)
 		else if (a == "--position-precision") position_prec = val();
 		else if (a == "--grid") { grid = val(); for (auto &c : grid) c = char(std::toupper(uint8_t(c))); }
 		else if (a == "--no-gps-position") {}   // (read from the real command line only, below)
+		else if (a == "--gps-units") { gps_units = val(); if (gps_units != "imperial" && gps_units != "metric") { std::fprintf(stderr, "bad --gps-units %s (imperial or metric)\n", gps_units.c_str()); return 2; } }
 		else if (a == "--gps") gps_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
 		else if (a == "--on-event") on_event_cmd = val();
 		else if (a == "--station-log") station_log_spec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::string(argv[++i]) : std::string("on");
@@ -358,6 +360,7 @@ int main(int argc, char **argv)
 	os::install_stop_signals(on_stop_signal);
 
 	signum::GpsReader gps_reader;                     // --gps: this station's position from gpsd (src/radio/gps.hpp)
+	if (!gps_units.empty()) core.position().set_units(gps_units);
 	bool gps_on = false;
 	// --no-gps-position (docs/md/position.md): from the real command line only; with --gps: refuse to start
 	bool no_gps_position = false, gps_cmdline = false;

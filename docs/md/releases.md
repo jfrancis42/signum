@@ -5,6 +5,11 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+## 3.0.0-pre6 (pre-release, 2026-12-30)
+
+Mostly the simulator and the loopback; the PACTOR-3 lockup fix (fixes 300, 301) was also tried on the air between two IC-7300s about ten miles apart. Every change below has a switch back to the old behaviour unless it says otherwise.
+
+- The Disconnect button is about half as wide, square, gunmetal grey like the faceplate, with its lamp above the word ([GUI](gui.md)).
 - Chat: the status lines in the conversation (linked with, chat ended, and the other notices) show the time they happened, like the chat lines ([GUI](gui.md)).
 - GQTor direct calls: two stations calling each other at about the same time no longer each ignore the other's call until both give up; the lower call sign drops its own call and answers (fix 360, `GQTOR_CROSS_OLD=1`: as before). Simulator: calls 5 s apart now link in 15 s instead of falling back to P1 after about a minute. Calls within about 3 s of each other still collide on the air ([known issues](known-issues.md)).
 - GUI audio cues (Configure, Sounds): incoming chat and sync connections, chat lines received and acknowledged, sync finished, mail, messages and files received; each on or off, all on by default, with a volume and a Play button each, kept in the browser ([GUI](gui.md#sounds)).

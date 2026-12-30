@@ -661,7 +661,7 @@ Unlike P3's parallel carriers, P4 is a **single-carrier** system. It has three p
 
 | Layer | Levels | Signal |
 |---|---|---|
-| Chirp | SL1 | two differential-BPSK carriers starting at 550 and 1530 Hz and sweeping upward at 294 Hz/s; 15 ms symbols (66⅔ symbols/s on each carrier), staggered by half a symbol |
+| Chirp | SL1 | two differential-BPSK carriers starting at 550 and 1530 Hz and sweeping upward at 294 Hz/s; 15 ms symbols (66.7 symbols/s on each carrier), staggered by half a symbol |
 | Robust | SL2-SL4 | a differential symbol spread by a complex sequence of 16 chips (SF16: 112.5 symbols/s) or 8 chips (SF8: 225 symbols/s), at 1800 chips/s |
 | Normal | SL5-SL10 | one carrier centred at 1500 Hz, 1800 symbols/s, BPSK, QPSK, 8-PSK, 16-QAM or 32-QAM (specific 16- and 32-point constellations, not square grids), root-raised-cosine pulse (129 taps); a known 32-symbol training sequence every 208 symbols for the receiver's equaliser |
 

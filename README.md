@@ -38,12 +38,12 @@ down. Fictional calls and sites ([Routing](#routing-like-ospf-for-links-that-com
 - **Free software** (GPL-3), with optional encryption, built in and off until switched on, for links where it is
   legal.
 
-This README describes **3.0.0-pre5**, the newest pre-release. The [user
+This README describes **3.0.0-pre6**, the newest pre-release. The [user
 guide](docs/md/README.md) documents everything below in detail.
 
 ## Contents
 
-- [The modem is invisible](#the-modem-is-invisible) · [Routing](#routing-like-ospf-for-links-that-come-and-go) · [New in 3.0.0-pre5](#new-in-300-pre5) · [Status](#status-what-is-solid-and-what-is-not)
+- [The modem is invisible](#the-modem-is-invisible) · [Routing](#routing-like-ospf-for-links-that-come-and-go) · [New in 3.0.0-pre6](#new-in-300-pre6) · [Status](#status-what-is-solid-and-what-is-not)
 - [The modems](#the-modems): [hardware and radios](#hardware-and-radios), [P1/P2/P3](#p1-p2-and-p3), [GQTor](#gqtor-alpha), [the speed table](#the-speed-table), [programs that use the modem](#programs-that-use-the-modem)
 - [The comms software](#the-comms-software): [modems it works with](#modems-it-works-with), [the network features](#the-network-features)
 - [The three packages](#the-three-packages) · [Encryption and signing](#encryption-and-signing) · [Quick start](#quick-start) · [Documentation](#documentation)
@@ -121,57 +121,27 @@ reroute, a hub going away and coming back): [Routing](docs/md/routing.md). The r
 records](docs/md/nodes.md). Two Signums on a LAN: [Signum instances over a LAN, WAN or
 VPN](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn).
 
-## New in 3.0.0-pre5
+## New in 3.0.0-pre6
 
-Since 3.0.0-pre4 (most of it tested on the loopback and the build VM; beacons and the external-modem packet path also on the air on 2 m). Each in full in the [release
-history](docs/md/releases.md):
-- **Chat and the keyboard link over every modem**, chosen like a sync; `--use-modem` forces one modem for every
-  outgoing link ([Transports](docs/md/transports.md#forcing-a-modem---use-modem)). Chat is for directly linked
-  stations; it is not carried over store-and-forward paths (that may be considered later).
-- **Picking a station selects its modem and tunes the radio:** in the Chat or Sync tab, from the station's map
-  entry for the current time; `--dest-tune all|own|off`, or set your own modem and frequency
-  ([Picking a station](docs/md/transports.md#picking-a-station-its-map-entry)).
-- **A Disconnect button on every external modem's panel** (bottom right, as on Signum's own).
-- **Encryption over every modem:** the one switch protects links over the external modems too (the modem's own
-  encryption on wrol-xara, Signum's payload encryption on the others), never clear text
-  ([Encryption](docs/md/encryption.md#over-every-modem-native-or-payload)).
-- **Encryption and signing built into every release package, off until switched on**, with OpenSSL 3.5 linked in
-  so post-quantum works on every distribution; one switch, `--encryption off|signing|verify|on|otp`
-  ([Signing](docs/md/signing.md#the-switch)).
-- **Keys before the bad day:** pre-approved keys, signed rosters and a readiness check
-  ([recipe](docs/md/encryption-keys.md#before-the-bad-day)).
-- **Signum instances over a LAN, WAN or VPN**, LAN links counted as part of the mesh (port 7390, `--lan-sync`)
-  ([Transports](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn)).
-- **Areas and the backbone** (OSPF's area 0) and the active list ([Routing](docs/md/routing.md#areas-and-the-backbone)).
-- **One bundle for many destinations:** a message to @group crosses the backbone once and splits only where its
-  destinations' paths part, near the stations they normally sync with; files never flood every backbone node. A small
-  bundle for a portable or mobile station is staged at the backbone nodes of its area so it can collect it wherever it
-  turns up; a large one follows the node it was last seen at. Every backbone node's map entry reaches every station
-  ([Bundles](docs/md/bundles.md#one-bundle-for-many-destinations)).
-- **The watch plan** in node records: which modems and frequencies a station listens on, and when
-  ([Node records](docs/md/nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)).
-- **Emergency power** in the map entries (`--emergency-power yes`, the Network tab's Power checkbox): the station has
-  backup power in an outage, shown as ⚡ on the map so others know whom to try first when the grid is down
-  ([nodes.md](docs/md/nodes.md#emergency-power)).
-- **Fixed, portable, mobile** in the map entries (`--station-kind`, the Network tab's Operation checkboxes), shown
-  as F / P / M tags ([Node records](docs/md/nodes.md#fixed-portable-mobile)).
-- **Beacons on 2 m and 70 cm** (packet through a KISS modem or Dire Wolf, VARA FM / XARA FM through the modem's KISS
-  port): one connectionless frame every 15-60 min (+/- 0-3 min, never while a link is up), off by default; every
-  station heard is listed with its metadata, a 24 h chart, and on the Soundings map from its map entry
-  ([Beacons](docs/md/beacons.md)).
-- **Probes over external modems and TCP:** connect / PROBE / ACK, recorded in the channel chart
-  ([Soundings](docs/md/sounding.md#probes-over-external-modems-and-ip)).
-- **One `signum-loopback`, the modem a parameter:** `signum-loopback [MODEM] [start|stop|status|reset]` with Signum's
-  own modem or any of 16 external ones, `--list`, `--help`, and `--crypto aes|pqc|verify|signing` with every modem.
-  ([Getting started](docs/md/getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)).
-- **The sync folders are in `~/signum`** (Windows `%USERPROFILE%\signum`), moved there once from
-  `~/.local/state/signum/sync`; keys, chat, schedules and logs stay in the state folder
-  ([Where the sync folders are](docs/md/sync.md#where-the-sync-folders-are)).
-- **Format versions and the network flavor:** every format in one registry (35); stations of different flavors
-  refuse each other and say which to update ([Compatibility](docs/md/compatibility.md)).
-- Fixed: a chat refused at its start now says why at both ends; switching encryption on at a station with no key
-  pair makes one instead of refusing every link; the Registered lamp shows only for VARA and XARA. Changed: an
-  encryption build of your own with the switch off no longer signs.
+Since 3.0.0-pre5. Most of it was tested in the simulator and on the loopback; the PACTOR-3 lockup fix was also tried
+on the air. Each item is in full in the [release history](docs/md/releases.md):
+- **PACTOR-3 between two Signums no longer locks up** on a break-in when the audio path is longer than Signum
+  assumes (fix 300; the same in 2.10.0 and every 3.0.0 pre-release). The playback prime is now chosen from the
+  measured audio loop (fix 301), and two Signums learn their real round trip from each other (fix 315). Fixes 300
+  and 301 were tried on the air between two IC-7300s about ten miles apart.
+- **PACTOR-3 receive:** a second detection on long packets and on memory-ARQ sums, and steady carriers (mains hum,
+  a tuner-upper) subtracted. +17 % characters a minute over 96 simulated links, no kind of band worse. Receive side
+  only, so a real SCS modem sees the same station.
+- **GQTor under static:** stations no longer key into a burst they should have heard. +19 % characters a minute over
+  152 paired simulated links (noisy urban +52 to +74 %), and link CPU −13 %. The receiver uses 18 % less CPU too.
+- **GQTor direct calls:** two stations calling each other at the same moment link at once; the lower call sign
+  answers. Before, each ignored the other until both gave up.
+- **GPS on the front panel:** latitude, longitude, speed, course, altitude, fix, satellites and the 8-character
+  Maidenhead locator, read from gpsd by default and shown only while gpsd answers. gpsd sets the station's position
+  only with `--position-from-gps on` (**a change**: `--gps` used to do that).
+- **The GUI:** audio cues (chat and sync connections, chat received and acknowledged, mail, messages, files), each
+  switchable; a button that folds the front panel to its top row of lamps; an emoji picker in Chat; times on chat
+  notices; a smaller Disconnect button.
 
 ## Status: what is solid and what is not
 
@@ -892,6 +862,58 @@ The full list, with the measurements, is in [Known issues](docs/md/known-issues.
   not finished or not tested (see Status).
 
 ## Earlier pre-releases
+
+### New in 3.0.0-pre5
+
+Since 3.0.0-pre4 (most of it tested on the loopback and the build VM; beacons and the external-modem packet path also on the air on 2 m). Each in full in the [release
+history](docs/md/releases.md):
+- **Chat and the keyboard link over every modem**, chosen like a sync; `--use-modem` forces one modem for every
+  outgoing link ([Transports](docs/md/transports.md#forcing-a-modem---use-modem)). Chat is for directly linked
+  stations; it is not carried over store-and-forward paths (that may be considered later).
+- **Picking a station selects its modem and tunes the radio:** in the Chat or Sync tab, from the station's map
+  entry for the current time; `--dest-tune all|own|off`, or set your own modem and frequency
+  ([Picking a station](docs/md/transports.md#picking-a-station-its-map-entry)).
+- **A Disconnect button on every external modem's panel** (bottom right, as on Signum's own).
+- **Encryption over every modem:** the one switch protects links over the external modems too (the modem's own
+  encryption on wrol-xara, Signum's payload encryption on the others), never clear text
+  ([Encryption](docs/md/encryption.md#over-every-modem-native-or-payload)).
+- **Encryption and signing built into every release package, off until switched on**, with OpenSSL 3.5 linked in
+  so post-quantum works on every distribution; one switch, `--encryption off|signing|verify|on|otp`
+  ([Signing](docs/md/signing.md#the-switch)).
+- **Keys before the bad day:** pre-approved keys, signed rosters and a readiness check
+  ([recipe](docs/md/encryption-keys.md#before-the-bad-day)).
+- **Signum instances over a LAN, WAN or VPN**, LAN links counted as part of the mesh (port 7390, `--lan-sync`)
+  ([Transports](docs/md/transports.md#signum-instances-over-a-lan-wan-or-vpn)).
+- **Areas and the backbone** (OSPF's area 0) and the active list ([Routing](docs/md/routing.md#areas-and-the-backbone)).
+- **One bundle for many destinations:** a message to @group crosses the backbone once and splits only where its
+  destinations' paths part, near the stations they normally sync with; files never flood every backbone node. A small
+  bundle for a portable or mobile station is staged at the backbone nodes of its area so it can collect it wherever it
+  turns up; a large one follows the node it was last seen at. Every backbone node's map entry reaches every station
+  ([Bundles](docs/md/bundles.md#one-bundle-for-many-destinations)).
+- **The watch plan** in node records: which modems and frequencies a station listens on, and when
+  ([Node records](docs/md/nodes.md#the-watch-plan-modems-and-frequencies-by-time-of-day)).
+- **Emergency power** in the map entries (`--emergency-power yes`, the Network tab's Power checkbox): the station has
+  backup power in an outage, shown as ⚡ on the map so others know whom to try first when the grid is down
+  ([nodes.md](docs/md/nodes.md#emergency-power)).
+- **Fixed, portable, mobile** in the map entries (`--station-kind`, the Network tab's Operation checkboxes), shown
+  as F / P / M tags ([Node records](docs/md/nodes.md#fixed-portable-mobile)).
+- **Beacons on 2 m and 70 cm** (packet through a KISS modem or Dire Wolf, VARA FM / XARA FM through the modem's KISS
+  port): one connectionless frame every 15-60 min (+/- 0-3 min, never while a link is up), off by default; every
+  station heard is listed with its metadata, a 24 h chart, and on the Soundings map from its map entry
+  ([Beacons](docs/md/beacons.md)).
+- **Probes over external modems and TCP:** connect / PROBE / ACK, recorded in the channel chart
+  ([Soundings](docs/md/sounding.md#probes-over-external-modems-and-ip)).
+- **One `signum-loopback`, the modem a parameter:** `signum-loopback [MODEM] [start|stop|status|reset]` with Signum's
+  own modem or any of 16 external ones, `--list`, `--help`, and `--crypto aes|pqc|verify|signing` with every modem.
+  ([Getting started](docs/md/getting-started.md#1b-the-same-with-another-modem-signum-loopback-modem)).
+- **The sync folders are in `~/signum`** (Windows `%USERPROFILE%\signum`), moved there once from
+  `~/.local/state/signum/sync`; keys, chat, schedules and logs stay in the state folder
+  ([Where the sync folders are](docs/md/sync.md#where-the-sync-folders-are)).
+- **Format versions and the network flavor:** every format in one registry (35); stations of different flavors
+  refuse each other and say which to update ([Compatibility](docs/md/compatibility.md)).
+- Fixed: a chat refused at its start now says why at both ends; switching encryption on at a station with no key
+  pair makes one instead of refusing every link; the Registered lamp shows only for VARA and XARA. Changed: an
+  encryption build of your own with the switch off no longer signs.
 
 ### New in 3.0.0-pre4
 

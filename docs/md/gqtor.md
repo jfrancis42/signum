@@ -3802,8 +3802,11 @@ an SL5 block decodes 98 % at -2 dB: the whole-carrier step of the offset estimat
 such a burst again at the link's offset, so it costs the first acks of a link only. And the reply to a burst is
 the short BPSK ACK only when that is shorter than a block of the replying station's own rung: at SL8-SL11, SL13
 and SL14 the reply is a block of the rung itself (0.35-0.40 s against 0.41), and a single SL8 block on NVIS at
-20 dB decodes 72 % of the time (216 of 300) where the BPSK ACK decodes 85 % at 10 dB; whether the short ACK at
-every rung is better was not measured. Not measured: any of this on the air or on a Pi 4.
+20 dB decodes 72 % of the time (216 of 300) where the BPSK ACK decodes 85 % at 10 dB. The short ACK at every rung
+(tried, not kept, no switch) did not show as a gain on deterministic links: +1.6 % ± 1.9 over 26 pairs (7
+better, 9 worse, 10 the same; NVIS 20 dB +3.1 % of 10 pairs, clean 14 / 20 / 32 dB 0.0 / 0.0 / -0.1 %,
+residential 22 dB -3.4 %, polar flutter 25 dB +3.8 %, noisy urban 20 dB 0.0 %). Not measured: any of this on the
+air or on a Pi 4.
 
 ## Over-the-air bench results
 

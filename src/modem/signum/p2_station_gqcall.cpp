@@ -305,6 +305,24 @@ bool P2Station::gqtor_callframe_rx(const std::vector<uint8_t> &by, double snr_db
 	if (agreed.empty()) { log("[gqtor] direct GQTor call from " + from + ": no shared GQTor ladder; ignored"); return true; }
 	if (!answer) {
 		if (!cfg_.allow_gqtor) { log("[gqtor] direct GQTor call from " + from + ": GQTor is off here; ignored"); return true; }
+		// Crossed calls (fix 360, 2026-12-30): we are calling `from` while it calls us. Each used to ignore the other's
+		// CALL as "busy" until both gave up (the loopback lost ~45 s: a schedule and an operator called at once). Now
+		// the lower call sign drops its own call and answers (if this station takes calls at all); the higher one
+		// keeps calling and takes that ANSWER. Both decide the same way from the same two calls.
+		if (state_ == ST_GQCALL && gqtor_calling_ && !SIGNUM_KNOB("GQTOR_CROSS_OLD")) {
+			std::string a = me, b = from, r = remote_;
+			for (auto *x : {&a, &b, &r}) for (auto &ch : *x) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+			if (r == b) {
+				if (answer_ && a < b) {
+					log("[gqtor] " + from + " is calling us while we call it: the lower call sign answers; dropping our call");
+					gqtor_calling_ = false; master_ = false;
+					state_ = ST_LISTEN;                  // the scanner keeps running; the CALL below is answered as a fresh one
+				} else {
+					log("[gqtor] " + from + " is calling us while we call it: the lower call sign (" + (a < b ? me + ", which takes no calls" : from) + ") answers; we keep calling");
+					return true;
+				}
+			}
+		}
 		// A CALL for us. Answer it — also when we already answered (the caller missed our ANSWER and called
 		// again) and the link has carried nothing yet.
 		const bool fresh = state_ == ST_LISTEN && gqtor_scan_ && !gqtor_calling_;

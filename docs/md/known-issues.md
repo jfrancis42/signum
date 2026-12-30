@@ -33,6 +33,12 @@ version; this page keeps the detail. Each item says what was measured and where 
   changed but a CAT frequency write to the FT-817. The cause is not
   known and may be in the radio. GQTor on the same path delivered
   every line in every run.
+- **GQTor: two stations calling each other at the same moment.** Since fix 360 a station that hears the
+  station it is calling call it too lets the lower call sign answer, so the two link at once (simulator: calls
+  5 s apart linked in 15 s, where before both gave up and fell back to P1 after about a minute). Calls that
+  start within about 3 s of each other still key over each other every call cycle, neither is heard, and both
+  fall back to P1, as before. Spreading the call timing would fix that, but the called station's repeated
+  answers rely on the caller's fixed cycle, so it is not done yet.
 - **GQTor: a late NAK can collide with the sender's retransmit.** A
   receiver that could not decode two bursts answers with a "late NAK",
   and now and then it keys within about 0.15 s of the sender's

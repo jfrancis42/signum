@@ -66,6 +66,7 @@ inline constexpr Knob kKnobs[] = {
 	{"GQTOR_CALL_MEM", Type::Int, Cat::Tune, "0", "[undecided] 1 = the call scanner's tone-level memory ARQ: failed CALL/ANSWER copies decoded together (A/B 2026-12-13)"},
 	{"GQTOR_CALL_RUNG", Type::Int, Cat::Tune, "0 (auto)", "force the calling rung id; 0 = the M-FSK call rungs from GQMIN"},
 	{"GQTOR_CALL_TRIES", Type::Int, Cat::Tune, "4", "number of call attempts (clamped >=1)"},
+	{"GQTOR_CROSS_OLD", Type::Flag, Cat::Test, "fix 360 on", "Old (fix 360 off): two stations calling each other with direct GQTor calls each ignore the other's CALL until both give up"},
 	{"GQTOR_CAP_INCOMPLETE", Type::Flag, Cat::Tune, "on", "keep a begun-but-incomplete burst for the next look; =0 turns off"},
 	{"GQTOR_CE", Type::Int, Cat::Tune, "1", "channel estimator mode: 0 two-pilot interpolation only, 1 LMMSE estimate then interpolation"},
 	{"GQTOR_CE2", Type::Int, Cat::Tune, "1 (on, 2026-12-24)", "channel estimate whose delay window, time coherence and noise are fitted by maximum likelihood on every pilot of the block: 1 = in place of the LMMSE's, 2 = only where the LMMSE reads a steady channel or declines (fable3)"},

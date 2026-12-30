@@ -167,6 +167,15 @@ listening when it has heard nothing from the caller for 22 s after its last
 ANSWER, so it is listening again when that P1 call comes. Encryption, signing and
 the capability marker work exactly as on any other link.
 
+**Two stations calling each other (fix 360, 2026-12-30).** A station that is calling another and hears
+that station's CALL for it used to ignore it as "busy", and the other did the same, until both gave up and
+fell back to P1 (the loopback lost about 45 s when a schedule and an operator called at once). Now the
+lower call sign (compared in capitals) drops its own call and answers, if it takes calls at all (Listen
+on), and the higher one keeps calling and takes that ANSWER; both decide the same way from the same two
+calls, so nothing new goes on the air. Calls that start within about 3 s of each other still key over
+each other every cycle and fall back to P1, as before ([known issues](known-issues.md)).
+`GQTOR_CROSS_OLD=1`: as before.
+
 **A missed ANSWER is answered again (fixed 2026-12-17).** The answering station's
 link listens for a repeated CALL until the caller's first burst arrives, and answers
 it again. With an M-FSK CALL that never worked: the link's frame check read the CALL

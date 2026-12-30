@@ -5,6 +5,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- GQTor direct calls: two stations calling each other at about the same time no longer each ignore the other's call until both give up; the lower call sign drops its own call and answers (fix 360, `GQTOR_CROSS_OLD=1`: as before). Simulator: calls 5 s apart now link in 15 s instead of falling back to P1 after about a minute. Calls within about 3 s of each other still collide on the air ([known issues](known-issues.md)).
 - GUI audio cues (Configure, Sounds): incoming chat and sync connections, chat lines received and acknowledged, sync finished, mail, messages and files received; each on or off, all on by default, with a volume and a Play button each, kept in the browser ([GUI](gui.md#sounds)).
 - Front panel: a small button in its top-left corner folds the panel to its top row of lamps (channel, link, TX, RX audio, and the Crypto lamps while encryption is switched on) and back; kept in the browser, the same for the panel for other modems ([GUI](gui.md)).
 - PACTOR-3 receiver, four changes, receive side only: nothing sent and no timing changes, so a real SCS modem sees the same station (fixes 340-343; simulator only, not yet on the air; [waveforms](waveforms.md)).

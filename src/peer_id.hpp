@@ -47,10 +47,11 @@ public:
 	// The marker's body: the capability record with the product and version; plus the GQTor capability
 	// (supported mode-ids `g` and timing class `t`) when GQTor is enabled, so GQTor is negotiated in
 	// plaintext (empty gqtor => the tags are omitted and the marker is exactly as before).
-	static std::string marker_body(const std::string &version, const std::vector<int> &gqtor = {}, const std::string &timing = "", bool heard = false)
+	static std::string marker_body(const std::string &version, const std::vector<int> &gqtor = {}, const std::string &timing = "", bool heard = false, int late_ms = 0)
 	{
 		Caps c;
 		c.heard = heard;
+		c.late_ms = late_ms;                      // fix 315 (the caller's reading; 0: no tag)
 		c.product = "Signum";
 		c.version = version;
 		c.gqtor = gqtor;
@@ -98,6 +99,7 @@ public:
 		version_ = c.version;
 		peer_gqtor_ = c.gqtor;
 		peer_timing_ = c.timing;
+		peer_late_ms_ = c.late_ms;
 		return true;
 	}
 
@@ -107,6 +109,7 @@ public:
 	const std::string &version() const { return version_; }   // the other Signum's version, from its record
 	const std::vector<int> &peer_gqtor() const { return peer_gqtor_; }   // GQTor mode-ids the peer advertised
 	const std::string &peer_timing() const { return peer_timing_; }      // peer timing class ("r"/"t"/"")
+	int peer_late_ms() const { return peer_late_ms_; }                    // fix 315: the caller's reading of our answers (ms late; 0 none)
 	// The agreed GQTor ladder on this link: intersection of our supported ids and the peer's (empty => none).
 	std::vector<int> agreed_gqtor(const std::vector<int> &mine) const { return gqtor::agree(mine, peer_gqtor_); }
 	bool marker_link() const { return marker_link_; }         // the marker switch was on at this link's start (P2/P3)
@@ -142,6 +145,7 @@ private:
 	std::string version_;
 	std::vector<int> peer_gqtor_;
 	std::string peer_timing_;
+	int peer_late_ms_ = 0;
 };
 
 }  // namespace signum

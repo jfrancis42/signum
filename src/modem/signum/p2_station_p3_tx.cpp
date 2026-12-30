@@ -263,6 +263,7 @@ auto P2Station::tx_words(const std::vector<uint8_t> &data, uint8_t st, int count
 
 void P2Station::transmit_pending()
 {
+	if (p3_ && !master_) next_start_ -= path_chain_shift();   // fix 315: a running lattice moves once
 	if (qrt_end_sent_) {                           // repeat the QRT end packet
 		queue_psk(next_start_, qrt_end_words(counter_));
 		my_start_ = next_start_;

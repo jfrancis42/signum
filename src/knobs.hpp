@@ -31,7 +31,7 @@ struct Knob {
 	const char *purpose;   // one line
 };
 
-// 566 entries, sorted by name.
+// 567 entries, sorted by name.
 inline constexpr Knob kKnobs[] = {
 	{"AFC_DEBUG", Type::Flag, Cat::Debug, "afc log line without raw measurement", "Debug: add the raw measured bias and modulus to each AFC log line"},
 	{"AUDIO_PPM", Type::Double, Cat::Tune, "from --audio-ppm, else calibration file, else self-calibration", "sound card sample-rate error in ppm (same as --audio-ppm; the option wins)"},
@@ -403,6 +403,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_SHORT_LOOK_OLD", Type::Flag, Cat::Test, "fix 300 on", "Old (fix 300 off): after a short P3 packet the sender reads the receiver's answer at its place + 300 ms, not just before its next burst"},
 	{"P3_LOOK_MEMO_OLD", Type::Flag, Cat::Test, "fix 302 on", "Old (fix 302 off): a P3 look demodulates its window again for every reading, not once per set of carriers"},
 	{"P3_BK_ERR_T_SIGNUM", Type::Double, Cat::Tune, "8 (fix 305)", "P3: to a Signum peer, a break-in is answered T below this phase error (degrees); 0: 1.94, as to any station (the reference unit's)"},
+	{"SIGNUM_PEER_PATH_OLD", Type::Flag, Cat::Test, "fix 315 on", "Old (fix 315 off): as caller, the callee's late P1 answers are not reported in the capability record (tag d); as callee, such a report does not move our answers earlier"},
 	{"SIGNUM_PRIME_AUTO_OLD", Type::Flag, Cat::Test, "fix 301 on", "Old (fix 301 off): the playback prime stays 40 ms when --prime-ms is not given"},
 	{"SIGNUM_GPS_AUTO_OLD", Type::Flag, Cat::Test, "fix 322 on", "Old (fix 322 off): without --gps the front panel's GPS readouts do not look for gpsd"},
 	{"SIGNUM_RX_MUTE_ADAPT_OLD", Type::Flag, Cat::Test, "fix 308 on", "Old (fix 308 off): deaf from a fixed time after our key-down; it no longer moves to the prime less 5 ms when the far station's tones are still coming in there (as caller, the end of its answer)"},

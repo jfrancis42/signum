@@ -154,6 +154,8 @@ void P2Station::reply_as_irs(int64_t start, bool was_long, bool new_info, bool o
 			must_break_in_ = false;
 			bk_tx_.clear();
 			const int64_t bat = queue_words(at, my_bk(false), 82);   // our first 3 characters; the rest follows in P3 packets (fix 257: bat, where it went)
+			path_chain_new();                        // fix 315: placed from what we heard
+			bk_meant_ = at;
 			premod_after_bk();                       // fix 254
 			if (master_) grid_ = bat - samples(0.6); // our packets follow our break-in's lattice
 			state_ = ST_P3SETUP; misses_ = 0;

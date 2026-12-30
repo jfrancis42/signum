@@ -4,6 +4,8 @@
 // The functions of peer_caps.hpp (out of the header, so that they build in parallel).
 #include "peer_caps.hpp"
 
+#include <cstdlib>
+
 namespace signum {
 
 std::string caps_body(const Caps &c)
@@ -28,6 +30,7 @@ std::string caps_body(const Caps &c)
 	// code sent twice). An older build skips the unknown tag.
 	if (!c.gqtor.empty()) b += ";S" + caps_list(c.gqtor);
 	if (!c.timing.empty()) b += ";t" + c.timing;
+	if (c.late_ms > 0) b += ";d" + std::to_string(c.late_ms);
 	if (c.heard) b += ";h1";
 	return b.substr(0, kCapsMaxBody);
 }
@@ -70,6 +73,7 @@ Caps parse_caps(const std::string &b)
 		else if (t == 'S') { if (!nums(v, c.gqtor)) return c; }   // `g` / `G` / `N` / `O` / `R` (older GQTor waveforms and link formats) are skipped
 		else if (t == 't') c.timing = v;
 		else if (t == 'h') c.heard = v == "1";
+		else if (t == 'd') { if (!v.empty() && v.size() <= 3 && std::isdigit(uint8_t(v[0])) && std::isdigit(uint8_t(v.back()))) c.late_ms = std::atoi(v.c_str()); }   // (a bad value: ignored, never a link failure)
 		// other tags: a newer station's; skipped
 	}
 	c.valid = !c.product.empty();

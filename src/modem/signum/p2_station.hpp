@@ -1479,6 +1479,57 @@ public:
 	// core sets it from src/peer_id.hpp every audio period, false while not known).
 	void set_peer_signum(bool on) { peer_signum_ = on; }
 	bool peer_signum() const { return peer_signum_; }
+	// Fix 315: a longer audio path between two Signums, learnt. Each station times itself with its own round trip,
+	// whose hardware part (radio + sound card) is a 20 ms guess until it calibrates against the reference unit,
+	// which between two Signums it never does. As the link's master (the caller) our transmissions are on our own
+	// grid and the callee times its answers to land on it: its answers reach us by both stations' estimate errors
+	// late (each round trip less what that station expects of it). That sum is what the callee's P1 answers to our
+	// call show: path_late_ms() is how much later they came than two exact estimates would give (0: earlier, a few ms
+	// late, not read, not a real-time link or not the caller). It travels to the callee in the capability record
+	// (tag d, peer_caps.hpp), and the callee (set_path_late) answers that much (less kPathSlackS) earlier for the rest of the link, as if
+	// its own hardware round trip were that much longer: our looks then find its control signals and break-ins in
+	// place. Loopback, both stations' receive 30 ms longer (prime 40 ms): the callee's answers came 19.7 ms late
+	// (true sum 20 ms), every break-in of the callee was read too late and the chat never turned over; with the callee
+	// 20 ms earlier it passed. kPathAnsS: where a Signum callee's P1 answers come with both estimates exact, measured
+	// on the ALSA loopback (known hardware round trip 0 ms; delays 0 and 30 ms: answers at +1.0827 and +1.1429 s with
+	// our rt_latency -1.7 ms, sums -40 and +20 ms): kP1Reply + 0.1255 s + rt_latency, to 0.2 ms. Only the master
+	// measures, only the slave applies, only on the record of a Signum: the reference unit never reads the tag (it
+	// skips the record) and never sees our timing change. SIGNUM_PEER_PATH_OLD=1: neither.
+	// kPathSlackS: the callee moves by the reading less this. Its own turnaround shrinks by what it moves (the decode must
+	// be in before the answer goes): at 30 ms more on each side, moved by the whole 20 ms, its control signals were queued
+	// 5-10 ms after their start in every cycle, a break-in went out 13 ms late and the chat stalled (2 of 3 runs). Our looks
+	// take a control signal or break-in 10 ms late (25 ms more on each side passed 3 of 3 unmoved).
+	static constexpr double kPathAnsS = 0.1255, kPathMinS = 0.004, kPathMaxS = 0.080, kPathSlackS = 0.006;
+	static bool peer_path_old() { static const bool v = SIGNUM_KNOB("SIGNUM_PEER_PATH_OLD") != nullptr; return v; }
+	int path_late_ms() const
+	{
+		if (peer_path_old() || !cfg_.realtime || !master_ || p1_trk_n_ <= 0) return 0;
+		if (p1_trk_hi_ - p1_trk_lo_ > double(samples(0.003))) return 0;                 // (answers that disagree: no reading)
+		const double s = p1_trk_sum_ / p1_trk_n_ / cfg_.fs - kP1Reply - kPathAnsS - double(cfg_.rt_latency_s);
+		return s >= kPathMinS ? int(std::lround(std::min(s, kPathMaxS) * 1000.0)) : 0;
+	}
+	// The callee: the master's reading (ms); once per link, slave only, P3 links only, undone when the link ends.
+	bool set_path_late(int ms)
+	{
+		if (peer_path_old() || !cfg_.realtime || !link_up_ || !p3_ || master_ || path_late_s_ != 0.0 || ms <= 0) return false;   // (P3 only: what was measured)
+		path_late_s_ = std::min(double(ms) / 1000.0, kPathMaxS) - kPathSlackS;
+		if (path_late_s_ <= 0.0) { path_late_s_ = 0.0; return false; }
+		cfg_.rt_latency_s += float(path_late_s_); cfg_.reply_adjust_s -= float(path_late_s_);
+		if (p1_) p1_->set_rt_latency(cfg_.rt_latency_s);
+		// What we send on our own lattice (our P3 packets, a break-in sent again) follows our last burst, not what we
+		// hear: if such a chain is running, its next burst moves the same amount once (path_chain_shift). On the
+		// loopback the record came in the packet our first break-in answered, and every repeat of that break-in went
+		// at the old time: none was read.
+		chain_path_s_ = state_ == ST_ISS || state_ == ST_P3SETUP || state_ == ST_BK_SENT ? 0.0 : path_late_s_;
+		char b[220];
+		std::snprintf(b, sizeof b, "the other Signum read our answers %d ms later than both stations' timing expects (a longer audio path): we answer %d ms earlier on this link (fix 315)", ms, int(std::lround(path_late_s_ * 1000.0)));
+		log(b);
+		return true;
+	}
+	double path_late_s() const { return path_late_s_; }
+	// Fix 315: samples our next burst on our own lattice moves earlier (once), and the lattice is then on the new timing
+	int64_t path_chain_shift() { const double d = path_late_s_ - chain_path_s_; chain_path_s_ = path_late_s_; return d != 0.0 ? samples(d) : 0; }
+	void path_chain_new() { chain_path_s_ = path_late_s_; }   // a burst placed from what we heard: on the new timing already
 	bool p3_late_whole() const { return late_psk_whole(); }   // a late short P3 burst goes whole (fix 257) now
 	uint8_t standby_status() const { return !standby() ? 0 : listen_cmd_ ? 0xE7 : busy_.busy() ? 0xF7 : 0x87; }
 	int busy_lamp() const { return !standby() ? -1 : busy_.busy_lamp() ? 1 : 0; }
@@ -4200,6 +4251,9 @@ private:
 	int fsk_late_logs_ = 0;                                                  // fix 243: "our answer went out late" lines this link
 	int gqtor_p3_idle_run_ = 0;                                                // GQTor link, P3 phase: the peer's text-less packets in a row while our text waits
 	bool peer_signum_ = false;                                                // fix 269: late short bursts whole only to a Signum
+	double path_late_s_ = 0.0;                                                 // fix 315: our answers this much earlier on this link (slave)
+	double chain_path_s_ = 0.0;                                                // fix 315: the path_late_s_ our own lattice was last placed with
+	int64_t bk_meant_ = -1;                                                    // fix 315: where our last P3 break-in (callee) was meant to go (it may have gone late, whole)
 	int psk_late_logs_ = 0;                                                    // fix 257: the same for short PSK bursts
 	int late_cs_logs_ = 0;                                                     // fix 257: control signals read from their first steps
 	bool long_ = false, want_qrt_ = false, pending_qrt_ = false, must_break_in_ = false;

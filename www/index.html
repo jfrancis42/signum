@@ -987,6 +987,12 @@ table.lqa td.h { width: 22px; text-align: center; font-size: 10px; color: #0d101
           <div class="hint">gpsd's fix becomes this station's position (its map entry and soundings, at the Soundings tab's precision); off (default): gpsd feeds the front panel's readouts only and a typed position stays; kept by the station (the settings file's position-from-gps, --position-from-gps, the API's position_set from_gps); locked off with --no-gps-position</div>
         </div>
       </div>
+      <div class="card" id="sndcard"><h2>Sounds <span>this browser only</span></h2>
+        <div class="form" id="snd_form">
+          <div class="k">Volume</div><div><input id="snd_vol" type="range" min="0" max="100" step="5" style="width:160px;vertical-align:middle"> <span id="snd_volv" class="hint" style="margin:0"></span></div>
+          <div class="hint">how loud the cues below are; a browser plays no sound until you have clicked or typed in the page once</div>
+        </div>
+      </div>
       <div class="card mdm-card"><h2>Listen &amp; unproto <span>Listen and repetitions at once</span></h2>
         <div class="form">
           <div class="k">Listen mode (Listen)</div><div class="seg" id="c_listen" data-opt="--listen Listen"><button data-v="0">Off</button><button data-v="1">On</button></div>
@@ -2397,6 +2403,60 @@ function panelFold(on) {
 }
 for (const b of document.querySelectorAll(".pfold")) b.onclick = () => panelFold(!D("panel").classList.contains("compact"));
 try { panelFold(localStorage.getItem("signum.panel.compact") === "1"); } catch (e) {}
+// ---- audio cues (docs/md/gui.md "Sounds"): short tones made in the browser (Web Audio, no files), each on or off,
+// all on by default, kept in this browser. A browser plays nothing until the page has had a click or a key press.
+const SND = [
+  ["chat_call", "Incoming chat connection", "another station links to this one for chat", [[660, .12], [880, .12], [1100, .18]]],
+  ["chat_in",   "Chat message received",    "a chat line arrives",                           [[1320, .07], [990, .1]]],
+  ["chat_ack",  "Chat message acknowledged","a chat line you sent is delivered (acknowledged by the other station)", [[1760, .05]]],
+  ["sync_call", "Incoming sync connection", "another station calls this one to sync",        [[523, .12], [659, .12], [784, .12], [1047, .2]]],
+  ["sync_done", "Sync finished",            "a sync (either way round) has ended",            [[784, .1], [523, .18]]],
+  ["mail_in",   "Mail received",            "an e-mail (internet mail through a gateway) arrives in the Messages inbox", [[880, .1], [0, .05], [880, .1], [1175, .2]]],
+  ["msg_in",    "Message received",         "a Signum message arrives in the Messages inbox", [[988, .1], [1319, .2]]],
+  ["file_in",   "File received",            "a file sent to this station arrives in the Messages inbox", [[740, .08], [988, .08], [740, .14]]],
+];
+const sndCfg = (() => { try { return JSON.parse(localStorage.getItem("signum.sounds") || "{}"); } catch (e) { return {}; } })();
+const sndOn = k => sndCfg[k] !== false;
+const sndVol = () => (sndCfg.vol === undefined ? 60 : +sndCfg.vol) / 100;
+const sndSave = () => { try { localStorage.setItem("signum.sounds", JSON.stringify(sndCfg)); } catch (e) {} };
+let sndCtx = null;
+function sndUnlock() {
+  try { if (!sndCtx) sndCtx = new (window.AudioContext || window.webkitAudioContext)(); if (sndCtx.state === "suspended") sndCtx.resume(); } catch (e) { sndCtx = null; }
+}
+for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, sndUnlock, {capture: true, passive: true});
+let sndLast = {};
+function sndPlay(k, force) {
+  const c = SND.find(x => x[0] === k); if (!c || (!force && !sndOn(k))) return;
+  const now = Date.now(); if (!force && now - (sndLast[k] || 0) < 700) return;   // a burst of events: one cue
+  sndLast[k] = now;
+  if (!sndCtx) sndUnlock(); if (!sndCtx || sndCtx.state !== "running") return;
+  let t = sndCtx.currentTime + 0.02; const v = 0.25 * sndVol(); if (v <= 0) return;
+  for (const [f, d] of c[3]) {
+    if (f > 0) {
+      const o = sndCtx.createOscillator(), g = sndCtx.createGain();
+      o.type = "sine"; o.frequency.value = f; o.connect(g); g.connect(sndCtx.destination);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.01); g.gain.setValueAtTime(v, t + d - 0.03); g.gain.linearRampToValueAtTime(0, t + d);
+      o.start(t); o.stop(t + d + 0.01);
+    }
+    t += d;
+  }
+}
+(function sndCard() {
+  const f = D("snd_form");
+  for (const [k, name, what] of SND) f.insertAdjacentHTML("beforeend",
+    `<div class="k">${name}</div><div><span class="seg" id="snd_${k}"><button data-v="1">On</button><button data-v="0">Off</button></span>` +
+    ` <button class="btn" data-sndtest="${k}" style="margin-left:6px">Play</button></div><div class="hint">${what}; default on</div>`);
+  const show = () => {
+    for (const [k] of SND) document.querySelectorAll(`#snd_${k} button`).forEach(b => b.classList.toggle("on", (b.dataset.v === "1") === sndOn(k)));
+    D("snd_vol").value = Math.round(sndVol() * 100); D("snd_volv").textContent = Math.round(sndVol() * 100) + " %";
+  };
+  for (const [k] of SND) document.querySelectorAll(`#snd_${k} button`).forEach(b => b.onclick = () => { sndCfg[k] = b.dataset.v === "1"; sndSave(); show(); });
+  f.querySelectorAll("[data-sndtest]").forEach(b => b.onclick = () => { sndUnlock(); setTimeout(() => sndPlay(b.dataset.sndtest, true), 30); });
+  D("snd_vol").oninput = () => { sndCfg.vol = +D("snd_vol").value; sndSave(); show(); };
+  show();
+})();
+// what the cues watch: transitions only (the first state after the page loads is a snapshot, never a cue)
+const sndSeen = {chat: null, sync: null, chatIds: new Map()};
 const xsafe = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
 function xpBuild(id) {
   const L = id === "none" ? {title: "No modem", where: "", note: "", groups: [], readouts: []} : XP.lay[id].L;
@@ -2626,6 +2686,8 @@ function chatSys(text) {
 function chatMsg(m) {
   const d = m.data || {};
   if (m.event === "state") {
+    if (sndSeen.chat && d.linked && !sndSeen.chat.linked && !sndSeen.chat.calling) sndPlay("chat_call");
+    sndSeen.chat = {linked: !!d.linked, calling: d.calling || ""};
     chatSt = d;
     $("#chatlisten").checked = !!d.listening;
     // which modem carries (or carried) the chat, as the Sync tab says it: shown, never chosen here (Signum picks it)
@@ -2635,7 +2697,17 @@ function chatMsg(m) {
     if (d.linked && d.peer && chatSel !== d.peer) chatOpen(d.peer);
   } else if (m.event === "conversations") { chatConvs = d; chatRenderPeers(); }
   else if (m.event === "history") chatRenderHistory(m.peer, d);
-  else if (m.event === "message" || m.event === "status") { if (d.message) chatUpsert(d.peer, d.message); send({type: "chat_list"}); }
+  else if (m.event === "message" || m.event === "status") {
+    if (d.message) {
+      const x = d.message, was = sndSeen.chatIds.get(x.id);
+      if (x.dir === "in" && was === undefined) sndPlay("chat_in");
+      if (x.dir === "out" && x.status === "delivered" && was !== "delivered") sndPlay("chat_ack");
+      sndSeen.chatIds.set(x.id, x.status || "");
+      if (sndSeen.chatIds.size > 2000) sndSeen.chatIds.delete(sndSeen.chatIds.keys().next().value);
+      chatUpsert(d.peer, x);
+    }
+    send({type: "chat_list"});
+  }
   else if (m.event === "hello") chatSys("linked with " + d.peer + (d.pending ? ` (${d.pending} message${d.pending > 1 ? "s" : ""} waiting)` : ""));
   else if (m.event === "info") chatSys(d.text || "");
   else if (m.event === "ended") chatSys("chat ended" + (d.by ? " (" + d.by + ")" : "") + (d.error ? ": " + d.error : ""));
@@ -2881,6 +2953,11 @@ function syncRenderFiles() {
 function syncMsg(m) {
   const d = m.data || {};
   if (m.event === "state") {
+    if (sndSeen.sync) {
+      if (d.syncing && !sndSeen.sync.syncing && !sndSeen.sync.calling) sndPlay("sync_call");
+      if (!d.syncing && sndSeen.sync.syncing) sndPlay("sync_done");
+    }
+    sndSeen.sync = {syncing: !!d.syncing, calling: d.calling || ""};
     syncSt = d;
     $("#synclisten").checked = !!d.listening;
     if (d.root) $("#syncroot").textContent = d.root.replace(/\/+$/, "") + "/" + (d.peer || d.calling || "<CALL>") + "/";
@@ -3578,7 +3655,10 @@ function mgMsg(ev, d) {
     else if (mgSel && $("#mgview").style.display !== "none") mgOpen(mgSel.f, mgSel.id);
     if ($("#mgcompose").style.display !== "none") mgToHint();
   } else if (ev === "msg_in") {
-    if (!mg.inbox.some(x => x.id === d.id && x.kind === d.kind)) { mg.inbox.unshift(d); if (!d.read) mg.unread = (mg.unread || 0) + 1; }
+    if (!mg.inbox.some(x => x.id === d.id && x.kind === d.kind)) {
+      mg.inbox.unshift(d); if (!d.read) mg.unread = (mg.unread || 0) + 1;
+      sndPlay(d.kind === "mail" ? "mail_in" : d.kind === "file" ? "file_in" : "msg_in");
+    }
     mgBadge(); mgRenderList();
     if ($("#p-msgs").classList.contains("on")) $("#mgmsg").textContent = `New ${d.kind === "mail" ? "mail" : d.kind === "file" ? "file" : "message"} from ${d.from || d.src}.`;
   } else if (ev === "msg_preview") mgPrevShow(d);

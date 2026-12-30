@@ -610,6 +610,27 @@ it was read at this start, and the order (the file first, then the command
 line). An answer that refuses a value (out of range, a malformed address) is
 shown below it and nothing is written.
 
+### Sounds
+
+The Configure tab's **Sounds** card gives the GUI audio cues, short tones made in the browser (no sound
+files). Each one is on or off by itself, all are on by default, and a **Play** button beside each one lets
+you hear it. The settings and the volume are kept in that browser, not by the station, so each computer
+or browser can have its own.
+
+| Cue | When |
+|---|---|
+| Incoming chat connection | another station links to this one for chat (not your own call) |
+| Chat message received | a chat line arrives |
+| Chat message acknowledged | a chat line you sent is delivered |
+| Incoming sync connection | another station calls this one to sync (not your own call) |
+| Sync finished | a sync, either way round, has ended |
+| Mail received | an e-mail through a mail gateway arrives in the Messages inbox |
+| Message received | a Signum message arrives in the Messages inbox |
+| File received | a file sent to this station arrives in the Messages inbox |
+
+A cue plays only in an open page. Browsers play no sound in a page until it has had a click or a key
+press, so a page that was just opened, or reloaded, stays silent until you click in it once.
+
 ## Terminal tab
 
 ![Terminal tab](../images/gui-terminal.png)

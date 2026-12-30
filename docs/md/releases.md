@@ -8,6 +8,9 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 Fixed:
 - **knobs lint clean** (fix 310): the Windows `set_dir_env` read the system variables through a computed `getenv`/`_wgetenv`
   name, which `tools/knobs_lint.sh` rejects; it now uses `GetEnvironmentVariableW` (HOME, XDG_* stay registered knobs).
+- **`--alsa null` runs at real time** (fix 311): the null device returns silence at once and nothing paced the audio loop, so
+  the sample clock, the log's timestamps and every timer ran about 15 times faster than the wall clock. The loop now waits
+  for the wall clock on `null`; the `--det-ctl` link and the `--audio-in`/`--audio-out` FIFOs are untouched.
 
 ## 3.0.0-pre5 (pre-release, 2026-12-28)
 

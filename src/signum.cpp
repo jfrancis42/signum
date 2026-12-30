@@ -360,7 +360,7 @@ static void usage(FILE *f)
 	    "signum %s: Signum, a P1/P2/P3 HF data modem on a pty\n\n"
 	    "  --call CALL            MYcall (default N0CALL)\n"
 	    "  --pty PATH             the host-mode serial interface (default /tmp/ttysignum0; 'none': no pty)\n"
-	    "  --alsa DEV             sound card (e.g. plughw:CARD=CODEC), real time, 48 kHz mono\n"
+	    "  --alsa DEV             sound card (e.g. plughw:CARD=CODEC), real time, 48 kHz mono (`null`: no card, paced to real time)\n"
 	    "  --alsa-mixer \"N=V;...\"  sound-card mixer controls set at every start (on/off, a step count or max)\n"
 	    "  --audio-in F --audio-out F   instead: the lockstep FIFO link (tests, a second instance, the emulator)\n"
 	    "  --pace                 FIFO link at real time (else as fast as the peer)\n"
@@ -1554,7 +1554,17 @@ int main(int argc, char **argv)
 	if (const char *e = SIGNUM_KNOB("SIGNUM_TEST_STALL")) { double a = 0, b = 0; if (std::sscanf(e, "%lf:%lf", &a, &b) == 2) { test_stall_n = uint64_t(a * 9600); test_stall_ms = long(b); } }
 	resync("start");
 	signum::sd_notify("READY=1");                      // set up and about to run: the service is up (Type=notify)
+	// ALSA's "null" device (no sound card) hands back silence at once, so nothing paced the loop and the sample clock,
+	// the log's timestamps and every timer ran many times faster than the wall clock (fix 311): it is paced to real time
+	const bool null_dev = alsa == "null";
+	const double null_t0 = mono_s();
+	uint64_t null_frames = 0;
 	while (!g_stop) {
+		if (null_dev) {
+			null_frames += kPeriod * 5;
+			const double ahead = double(null_frames) / 48000.0 - (mono_s() - null_t0);
+			if (ahead > 0.0005) std::this_thread::sleep_for(std::chrono::microseconds(long(ahead * 1e6)));
+		}
 		const snd_pcm_sframes_t got = snd_pcm_readi(cap, hw_in, kPeriod * 5);
 		if (got != snd_pcm_sframes_t(kPeriod * 5)) {
 			if (g_stop) break;                         // the read was interrupted by the stop signal: no resync

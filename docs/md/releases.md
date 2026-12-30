@@ -5,6 +5,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- The P3 looks' least-squares fits (26 pulses) are split across cores, as fits of 40 pulses and more already were (fix 304, `P2_LS_MIN_SPLIT` default 20). The fit was 60 % of a look's work; on the loopback a look fell from 11-12 to 7-8 ms and our bursts' waits for it from 12 to 7-8 ms. `P2_LS_MIN_SPLIT=40`: as before.
+
 - Deaf while keyed from where the key-down shows in what we hear (fix 303): our key-down plus half the hardware round trip (10 ms with the 20 ms guess). It was deaf from the key-down itself and threw away the last milliseconds heard before it: as caller, the end of the callee's P1 answer when the audio paths are long, so no link was set up. On the loopback, with both stations' receive delay raised, links now set up with 20 ms more (default 40 ms prime; before 15) and 30 ms more at a 20 ms prime (before 25). On the air today, minime's answer to the call was lost twice before the link came up. `SIGNUM_RX_MUTE_OLD=1`: as before.
 
 - A P3 look demodulates its window once per set of carriers (fix 302): it did the same work up to five times. The look's work fell from 9-10 to 6-7 ms on average on the build VM, so fewer of our bursts wait for it (on the air minime's waited up to 38 ms). `P3_LOOK_MEMO_OLD=1`: as before.

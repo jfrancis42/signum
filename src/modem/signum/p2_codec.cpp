@@ -146,7 +146,10 @@ std::vector<std::complex<double>> ls_pulses_core(const std::vector<float> &x, do
 	const long t0 = std::max(0L, lo), t1 = std::min(hi, long(x.size()));
 	// Short packets too (2026-10-22, the Pi 4: 84 pulses summed on one core took 10 ms of a
 	// 31 ms reply window); P2_LS_MIN_SPLIT sets the smallest burst split (default 40 pulses).
-	static const int min_split = SIGNUM_KNOB("P2_LS_MIN_SPLIT") ? std::atoi(SIGNUM_KNOB("P2_LS_MIN_SPLIT")) : 40;
+	// Fix 304 (2026-12-29): 20, so the P3 looks' 26-pulse fits (break-in, control signal) are split too. Those looks
+	// run where our next burst waits for them: on the air minime's audio loop waited up to 38 ms. Loopback, both
+	// stations: the fit 6.6-7.4 -> 2.7-3.2 ms a look, the look 11-12 -> 7-8 ms, the waits 12 -> 7-8 ms (two runs each).
+	static const int min_split = SIGNUM_KNOB("P2_LS_MIN_SPLIT") ? std::atoi(SIGNUM_KNOB("P2_LS_MIN_SPLIT")) : 20;
 	const int parts = n >= min_split ? std::min(par::ways(), 8) : 1;
 	std::vector<std::vector<double>> Np(size_t(parts - 1)), rp(size_t(parts - 1));
 	// the sums of earlier ranges, made while the packet arrived (LsPre): only for exactly this fit

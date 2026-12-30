@@ -416,7 +416,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P2_LONG_RATE_GAIN", Type::Double, Cat::Tune, "0.08 or kLongRateGainOnset", "Long-cycle follow rate gain (default 0.08, onset mode kLongRateGainOnset)"},
 	{"P2_LONG_RMS", Type::Double, Cat::Tune, "1.0", "Long-packet header fit limit, rms in 1/16 turn (1.0)"},
 	{"P2_LONG_STEP_MS", Type::Double, Cat::Tune, "1 ms per cycle", "Long-cycle follow step limit per cycle, ms (default 1)"},
-	{"P2_LS_MIN_SPLIT", Type::Int, Cat::Tune, "bursts of >=40 pulses split over cores", "P2 LS fit: smallest burst (pulses) whose sums are split across cores (default 40)"},
+	{"P2_LS_MIN_SPLIT", Type::Int, Cat::Tune, "bursts of >=20 pulses split over cores", "P2 LS fit: smallest burst (pulses) whose sums are split across cores (default 20, fix 304; was 40)"},
 	{"P2_LS_SLOW", Type::Flag, Cat::Test, "fast banded LS accumulation", "Test: P2 LS fit by the old reference accumulation loop (equivalence check of the fast path)"},
 	{"P2_MASTER_GRID_OLD", Type::Flag, Cat::Test, "grid_ follows long moves (fix 259)", "Old-behaviour guard (tests): caller's reply lattice not moved by the long follow (pre fix 259)"},
 	{"P2_NO_HUNT", Type::Flag, Cat::Tune, "answer-time hunt on", "[undecided] Turns off the P2 answer-time hunt (fix 171/208); for timing measurements"},

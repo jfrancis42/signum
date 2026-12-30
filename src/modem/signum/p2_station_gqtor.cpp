@@ -1521,6 +1521,43 @@ int64_t P2Station::gqtor_unread_chirp()
 	return off >= 0 && best >= signum::gqtor::chirp_min() ? from + int64_t(off) : -1;
 }
 
+// Fix 353 (2026-12-30): is the peer in the middle of a burst, as far as the protocol can tell? Carrier sense reads
+// power, and under static or a fade of a few tenths of a second a burst that is on reads as an empty band: text typed
+// meanwhile (the "kick") and the reply timer's retransmit then keyed 0.4-3.4 s into the peer's burst (simulator,
+// noisy urban 25 dB and NVIS 10 dB: every both-keyed stretch left after fixes 351 and 352 but one). Two things say
+// more than the power does. (1) A block of the burst that decoded gave the count of the blocks after it
+// (gqtor_note_burst_rem): until that end the burst is on, whatever the band sounds like; replies have waited for
+// it since 12-11, our own transmissions did not. (2) A chirp of the peer's in audio no look has read yet
+// (gqtor_unread_chirp, which holds replies since 12-12): a burst began there, and it is over only when a look has
+// read past it, or after the longest burst + 1 s. The chirp is searched for once per stretch of audio (only what
+// came since the last search, with a chirp's overlap). Not at an M-FSK floor rung (no chirp there).
+// GQTOR_OWN_TX_HOLD_OLD=1: off (carrier sense alone, as before).
+bool P2Station::gqtor_peer_sending()
+{
+	static const bool old = SIGNUM_KNOB("GQTOR_OWN_TX_HOLD_OLD") != nullptr;
+	if (old || !gqtor_estab_) return false;
+	if (gqtor_peer_burst_end_ != 0 && n_ < gqtor_peer_burst_end_ + samples(0.05)) return true;
+	{ auto fsk = [](int id) { const auto *m = id > 0 ? signum::gqtor::mode(id) : nullptr; return m && signum::gqtor::is_fsk(*m); };
+	  if (fsk(gqtor_mode_) || fsk(gqtor_peer_rung_)) return false; }
+	const long pre = gqtor_rx_fr_.pre_n;
+	const int64_t base = std::max({gqtor_rx_fed_, gqtor_looked_to_, gqtor_tx_end_});
+	if (gqtor_own_scan_base_ != base) { gqtor_own_scan_base_ = base; gqtor_own_scan_ = base; gqtor_own_chirp_ = -1; }
+	if (gqtor_own_chirp_ < 0) {
+		const int64_t from = std::max({base, gqtor_own_scan_ - 2 * int64_t(pre), n_ - samples(30.0)}), len = n_ - from;
+		if (len >= 3 * pre) {
+			std::vector<float> b(static_cast<size_t>(len));
+			for (int64_t i = 0; i < len; i++) b[size_t(i)] = raw_[size_t((from + i) & (kRing - 1))];
+			static thread_local std::vector<float> tmpl; static thread_local double tme = 0;
+			if (tmpl.empty()) { tmpl = gqtor_rx_fr_.chirp(); for (float v : tmpl) tme += double(v) * v; }
+			double best = 0; long off = -1;
+			signum::gqtor::chirp_search(b, tmpl, tme, pre, long(len) - pre - 1, best, off);
+			gqtor_own_scan_ = n_;
+			if (off >= 0 && best >= signum::gqtor::chirp_min()) gqtor_own_chirp_ = from + int64_t(off);
+		}
+	}
+	return gqtor_own_chirp_ >= 0 && n_ - gqtor_own_chirp_ < samples(gqtor_burst_max() + 1.0);
+}
+
 // GQTOR_TURN (2026-12-18): the late NAK's turn. After each burst the peer listens for its reply for at least the reply
 // timer it computes in gqtor_arq_tx: the reply burst it expects (a preamble and a block at least as long as the
 // shortest agreed one, dense pilots counted) plus 1.2 s for the link's lead, 2.2 s for the other end (exactly one end
@@ -2476,7 +2513,10 @@ void P2Station::gqtor_rx_poll()
 				else if (gq_robust_cap() && zeros < int(qc / 10)) e = gq_qpow_median(raw_, kRing - 1, gqtor_qchunk_at_, gqtor_qchunk_at_ + qc) * double(qc);
 				// (not a chunk within 300 ms after our burst: the receiver is still coming back from transmit, see above)
 				const bool recovering = gqtor_tx_end_ > 0 && gqtor_qchunk_at_ + qc > gqtor_tx_end_ && gqtor_qchunk_at_ < gqtor_tx_end_ + samples(0.3);
-				if (zeros < int(qc / 10) && !recovering) { gqtor_qchunks_.push_back(e / double(qc)); if (gqtor_qchunks_.size() > 60) gqtor_qchunks_.pop_front(); }
+				if (zeros < int(qc / 10) && !recovering) {
+					gqtor_qchunks_.push_back(e / double(qc)); if (gqtor_qchunks_.size() > 60) gqtor_qchunks_.pop_front();
+					gqtor_qlong_.push_back(e / double(qc)); if (gqtor_qlong_.size() > 120) gqtor_qlong_.pop_front();   // (fix 351)
+				}
 				// the same chunk's in-band contrast, for carrier sense (gqtor_cs_contrast): ~10 s of them
 				if (zeros < int(qc / 10) && !recovering && signum::gqtor::cs_contrast_on()) {
 					std::vector<float> w(static_cast<size_t>(qc));
@@ -2495,7 +2535,34 @@ void P2Station::gqtor_rx_poll()
 				// (its AGC), the floor only came down, and carrier sense held our replies 10 s at a time with neither
 				// radio keyed. The 20th percentile of 6 s is the noise unless the peer was on the air 80 % of it; the 3x
 				// bound keeps even then a burst 6 dB over the noise from becoming the floor.
-				if (gqtor_floor_ > 0 && v[k] > gqtor_floor_ && v[k] < 3.0 * gqtor_floor_) gqtor_floor_ = v[k];
+				// Fix 351 (2026-12-30): upward only to the 5th percentile of the last ~12 s, not the 20th of ~6 s. A station
+				// that mostly listens hears the peer more than 80 % of the time it is not keyed itself (a data burst of
+				// 4-8 s, then ~0.5 s of band before and after its own ack; a caller after the 4.6 s answer to its call),
+				// so the 20th percentile of 6 s was the peer's burst, and when that stood less than 3x over the noise
+				// (under static, or a weak signal: where it matters) the floor went up to the burst. Carrier sense then
+				// read the peer's burst as an empty band and the burst-end test fired inside it: the caller's first
+				// retransmit keyed 2-3 s into the callee's first burst on nearly every noisy urban 25 dB and NVIS 10 dB
+				// link, and replies and retransmits keyed into bursts later on. 12 s holds the gaps on both sides of
+				// the longest OFDM burst. A noise that really rose (the FT-817's AGC) is followed after ~11 s instead
+				// of ~5, and carrier sense's own re-read (GQTOR_CS_STALE) still acts at 12 s. GQTOR_FLOOR_UP_OLD=1: as before.
+				static const bool up_old = SIGNUM_KNOB("GQTOR_FLOOR_UP_OLD") != nullptr;
+				double up = v[k];
+				if (!up_old) {
+					std::vector<double> w(gqtor_qlong_.begin(), gqtor_qlong_.end());
+					const size_t k2 = w.size() / 20;
+					std::nth_element(w.begin(), w.begin() + long(k2), w.end());
+					// (the 20th percentile still, while it lies within 1.3x of that quiet tail: then it is noise too, and the
+					// steadier reading: the lowest twentieth of 100 ms noise chunks sits ~10 % under their 20th percentile)
+					if (!(w[k2] > 0 && v[k] <= 1.3 * w[k2])) up = w[k2];
+					// ... and only when that quiet tail is level: under a long burst on a clean channel fewer than a twentieth
+					// of the chunks are band noise, the 5th percentile is a chunk that straddles a burst's edge (between
+					// the two levels, so inside the 3x bound), and the floor climbed to the burst in two steps (clean 14 dB:
+					// 1.76M -> 4.6M -> 9.8M, the next burst's end not seen, 4 links in 14 lost 6 %).
+					const size_t k1 = k2 / 3;
+					std::nth_element(w.begin(), w.begin() + long(k1), w.begin() + long(k2) + 1);
+					if (w[k2] > 1.5 * w[k1]) up = 0;
+				}
+				if (gqtor_floor_ > 0 && up > gqtor_floor_ && up < 3.0 * gqtor_floor_) gqtor_floor_ = up;
 			}
 			{ static const bool fdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 			  if (fdbg && (gqtor_floor_ > 1.5 * gqtor_floor_logged_ || gqtor_floor_ < gqtor_floor_logged_ / 1.5 || (gqtor_floor_ == 0) != (gqtor_floor_logged_ == 0))) {
@@ -2768,6 +2835,14 @@ void P2Station::gqtor_rx_poll()
 			};
 			if (pool_.size() > 0) {
 				gqtor_dec_n_ = n_;
+				// GQTOR_DET_SLOPE=<s> (test, the deterministic simulator link only): a look's result is seen this much later
+				// for every second of audio it covers, on top of --det-decode-ms. The fixed delay alone models a receiver
+				// that never falls behind the air; a real one under static decodes 10 s of audio in a second or more, and
+				// the late replies that come of it are what collides with the sender's retransmit.
+				if (cfg_.det) {
+					static const double slope = [] { const char *e = SIGNUM_KNOB("GQTOR_DET_SLOPE"); return e ? std::max(0.0, std::atof(e)) : 0.0; }();
+					if (slope > 0) gqtor_dec_n_ += int64_t(slope * double(cnt));
+				}
 				gqtor_dec_ = pool_.submit([dec, snap = std::move(snap), cands, maxb]() { return dec(cands, snap, maxb); }).share();
 			} else {
 				const auto br = dec(cands, snap, maxb);   // no workers: inline

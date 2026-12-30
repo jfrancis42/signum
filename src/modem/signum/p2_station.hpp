@@ -555,6 +555,8 @@ public:
 	int64_t gqtor_nak_owed_at_ = -1;           // when it was first owed (owed 15 s: sent without a window)
 	int gqtor_turn_gen_ = 0;                   // the reply window a -21 event belongs to (stale events ignored)
 	static int gq_turn_on() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_TURN"); return e ? std::atoi(e) : 0; }(); return v; }
+	bool gqtor_peer_sending();                 // fix 353: the peer's burst is on (blocks to come, or its chirp in audio not yet looked at)
+	int64_t gqtor_own_scan_base_ = -1, gqtor_own_scan_ = 0, gqtor_own_chirp_ = -1;   // its chirp search: the audio it covers, how far it has searched, the chirp found
 	int64_t gqtor_turn_window();               // how long after the end of its burst the peer is surely still listening, less a margin
 	int64_t gqtor_burst_tail_end(int64_t from, int64_t to, double floor_p);   // where the last loud stretch of audio in [from, to) ends
 	void gqtor_turn_key(int gen);              // key the owed/decided late NAK if still inside the peer's reply window
@@ -786,6 +788,7 @@ public:
 		return v;
 	}
 	std::deque<double> gqtor_qchunks_;        // energies of the last ~6 s of 100 ms receive chunks (muted ones left out)
+	std::deque<double> gqtor_qlong_;          // the same, the last ~12 s: the floor moves up only to its 5th percentile (fix 351)
 	std::deque<double> gqtor_qcon_;           // the same chunks' in-band contrast (dB), the last ~10 s (gqtor_cs_contrast)
 	// Carrier sense by in-band contrast (2026-12-10): a receiver's AGC hides a burst from the power test (the IC-7300
 	// on the bench: the noise outside the burst's band fell 6-13 dB while it was on, the total rose ~1 dB) and moves the
@@ -1161,6 +1164,7 @@ public:
 	// Listen-before-talk: is the peer transmitting RIGHT NOW? A short-window RMS of what we just heard, judged
 	// against a self-calibrating noise floor. Used to defer a retransmit so we never key over the peer's reply
 	// (the half-duplex collision that corrupts the tail of a multi-block burst and stalls the window at W>1).
+	static bool cs_spread_old() { static const bool v = SIGNUM_KNOB("GQTOR_CS_SPREAD_OLD") != nullptr; return v; }
 	bool gqtor_channel_busy()
 	{
 		const int64_t w = gqtor_fr_.pre_n;              // ~0.1 s window
@@ -1210,11 +1214,22 @@ public:
 			double thr = 1.5;
 			{ static const double fixed = [] { const char *e = SIGNUM_KNOB("GQTOR_CS_RATIO"); return e ? std::atof(e) : 0.0; }();
 			  if (fixed > 0) thr = fixed;
-			  else if (gqtor_qchunks_.size() >= 20) {
+			  else if (cs_spread_old() && gqtor_qchunks_.size() >= 20) {
 				  std::vector<double> v(gqtor_qchunks_.begin(), gqtor_qchunks_.end());
 				  std::sort(v.begin(), v.end());
 				  const double p10 = v[v.size() / 10], p40 = v[v.size() * 4 / 10];
 				  if (p10 > 0) thr = std::min(3.0, std::max(1.5, 1.25 * p40 / p10));
+			  } else if (!cs_spread_old() && gqtor_qlong_.size() >= 40) {
+				  // Fix 352 (2026-12-30): the spread of the QUIET noise is read in the lowest twentieth of the last ~12 s
+				  // (5th over 2nd percentile). The 40th over the 10th of ~6 s was noise against the peer's burst for a
+				  // station that mostly listens (the peer on the air 60 % of the time it is not keyed itself, or more),
+				  // so the threshold came out 1.25 x the burst's own level over the noise: a burst less than 2.4x over
+				  // the noise could never read busy, by construction (noisy urban 25 dB and NVIS 10 dB: 1.5-2.2x).
+				  // GQTOR_CS_SPREAD_OLD=1: as before.
+				  std::vector<double> v(gqtor_qlong_.begin(), gqtor_qlong_.end());
+				  std::sort(v.begin(), v.end());
+				  const double p2 = v[v.size() / 50], p5 = v[v.size() / 20];
+				  if (p2 > 0) thr = std::min(3.0, std::max(1.5, 1.25 * p5 / p2));
 			  } }
 			gqtor_cs_thr_ = thr;
 			const int cv = gqtor_cs_contrast(med);

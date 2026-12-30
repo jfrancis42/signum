@@ -49,6 +49,12 @@ same place with the same label; only lamps light up or go dark, and values
 change only inside their windows. Explanations are in tooltips: hover over
 any part.
 
+**Folding the panel:** the small button in the panel's top-left corner folds it to its top row of lamps:
+Channel (free/busy), Link (connect/call, send/change-over, traffic/error, TX), RX audio and, when
+shown, the far end's lamps. The display, the mode lamps, the readouts, the GPS row and the Disconnect
+button are hidden until you press it again. The choice applies to the panel for other modems too and
+is kept in this browser.
+
 The panel uses the window's width to stay short. At 1640 px and wider, every lamp, including the whole
 mode row (P1, P2, P3, L/S and the GQTor levels on one line), sits beside the display. From 1101 to 1639 px the
 mode row still sits beside the display, under the other lamps, its GQTor levels on a second line, so the Crypto

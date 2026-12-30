@@ -752,6 +752,7 @@ public:
 	bool gqtor_retx_jittered_ = false;
 	int gqtor_kick_dec_ = 0;               // GQTOR_KICK_DEC: defers of a send kick for a look in flight (p2_station_link.cpp)
 	double gqtor_cs_med_ = 0;
+	int gqtor_cs_by_ = 0;                 // carrier sense's last verdict by: 1/-1 the level test busy/quiet, 2/-2 the contrast test, 0 the noiseless test
 	double gqtor_cs_thr_ = 1.5;          // carrier sense: the busy threshold it used last (x the floor)            // carrier sense: the last median chunk power it read (for gqtor_cs_note)
 	// A burst held by carrier sense for ~2 s, and again at the cap, is logged with what it read: silences on the air
 	// with no log line on either station could not be explained (bench 2026-12-10).
@@ -763,7 +764,8 @@ public:
 		if (gqtor_cs_defer_ == 8 || gqtor_cs_defer_ == kCsDefers)
 			log("[gqtor] carrier sense: our burst held " + std::to_string(gqtor_cs_defer_ == 8 ? 2 : 10) + " s by a busy channel"
 			    + (gqtor_cs_decn_ > 0 ? " or our own decode in flight (" + std::to_string(gqtor_cs_decn_) + " of " + std::to_string(gqtor_cs_defer_) + " defers the decode alone)" : std::string())
-			    + " (level " + std::to_string(int(gqtor_cs_med_)) + ", floor " + std::to_string(int(gqtor_floor_)) + ", threshold x" + std::to_string(gqtor_cs_thr_).substr(0, 4) + ")");
+			    + " (level " + std::to_string(int(gqtor_cs_med_)) + ", floor " + std::to_string(int(gqtor_floor_)) + ", threshold x" + std::to_string(gqtor_cs_thr_).substr(0, 4)
+			    + (gqtor_cs_by_ == 2 ? "; the signal's contrast read busy" : gqtor_cs_by_ == -2 ? "; the signal's contrast read quiet" : gqtor_cs_by_ == 1 ? "; the level read busy" : gqtor_cs_by_ == -1 ? "; the level read quiet" : "") + ", last read)");
 	}
 	int gqtor_cs_decn_ = 0;   // of gqtor_cs_defer_, the reply timer's defers for our decode in flight with the channel quiet   // this retransmit timer has had its random back-off (p2_station_link.cpp)
 	bool gqtor_floor_seeded_ = false;      // the floor was seeded from the gap after our upgrade request (once per link)
@@ -1173,7 +1175,7 @@ public:
 			}
 			if (pc.empty()) return false;
 			std::nth_element(pc.begin(), pc.begin() + long(pc.size() / 2), pc.end());
-			gqtor_cs_med_ = pc[pc.size() / 2]; gqtor_cs_thr_ = 0;
+			gqtor_cs_med_ = pc[pc.size() / 2]; gqtor_cs_thr_ = 0; gqtor_cs_by_ = 0;
 			gqtor_busy_since_ = 0;
 			return gqtor_cs_med_ > 150.0 * 150.0;
 		}
@@ -1212,6 +1214,7 @@ public:
 			gqtor_cs_thr_ = thr;
 			const int cv = gqtor_cs_contrast(med);
 			bool busy = cv != 0 ? cv > 0 : med > thr * gqtor_floor_;
+			gqtor_cs_by_ = cv != 0 ? (cv > 0 ? 2 : -2) : (busy ? 1 : -1);
 			gqtor_cs_med_ = med;
 			// A floor read while the receiver's AGC was pulled down (just after a strong burst) is too low once the
 			// AGC recovers: the noise then reads "busy" for good, every reply waits out its defers and the idle

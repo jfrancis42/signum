@@ -5,7 +5,7 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
-- Front panel: a small button in its top-left corner folds the panel to its top row of lamps (channel, link, TX, RX audio) and back; kept in the browser, the same for the panel for other modems ([GUI](gui.md)).
+- Front panel: a small button in its top-left corner folds the panel to its top row of lamps (channel, link, TX, RX audio, and the Crypto lamps while encryption is switched on) and back; kept in the browser, the same for the panel for other modems ([GUI](gui.md)).
 - PACTOR-3 receiver, four changes, receive side only: nothing sent and no timing changes, so a real SCS modem sees the same station (fixes 340-343; simulator only, not yet on the air; [waveforms](waveforms.md)).
   - Long packets get the second detection that short ones have had since 2026-12-24 (fix 340, `P3_LONG_VFB_OLD=1`: as before): a long packet that fails is detected again with the failed Viterbi output as the phase reference. White noise, single copy, the S/N at which half the packets decode: SL3 -0.9 -> -1.75 dB, SL4 2.5 -> 1.25, SL5 5.8 -> 4.55, SL6 8.25 -> 7.2 (200 packets a point). On a real-time station a round starts only while there is time left before the answer, and none while the CPU fallback is on.
   - The same on the memory-ARQ sum of failed copies (fixes 341 long, 343 short; `P3_MQ_VFB_OLD=1`: as before): the sum's failed decode is the reference, every stored copy is detected again against it, the copies are summed again. About 1 dB at every level, two and three copies, white noise (long, two copies, SL4 at -0.5 dB: 3 % -> 95 %; short, two copies, SL5 at 2 dB: 22 % -> 95 %).

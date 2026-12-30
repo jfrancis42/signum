@@ -51,7 +51,8 @@ any part.
 
 **Folding the panel:** the small button in the panel's top-left corner folds it to its top row of lamps:
 Channel (free/busy), Link (connect/call, send/change-over, traffic/error, TX), RX audio and, when
-shown, the far end's lamps. The display, the mode lamps, the readouts, the GPS row and the Disconnect
+shown, the far end's lamps, plus the Crypto lamps (armed, key, secure, verified) while encryption is
+switched on at any level but off, or a wrol-xara modem's encryption is in use. The display, the mode lamps, the readouts, the GPS row and the Disconnect
 button are hidden until you press it again. The choice applies to the panel for other modems too and
 is kept in this browser.
 

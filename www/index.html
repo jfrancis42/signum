@@ -82,9 +82,13 @@ body.training .panel { outline: 3px dashed #ffbe2e; outline-offset: 4px; }
   border: 1px solid rgba(0,0,0,.55); background: linear-gradient(180deg, #7b8189 0%, #5b6168 55%, #43484e 100%);
   box-shadow: 0 1px 0 rgba(255,255,255,.18) inset, 0 1px 2px rgba(0,0,0,.5); color: #d3d7dc; font: 700 9px/14px system-ui, sans-serif; }
 .pfold:hover { filter: brightness(1.12); } .pfold:active { transform: translateY(1px); }
-.panel.compact { grid-template-columns: minmax(0, 1fr); padding: 26px 30px 16px; }
-.panel.compact #dispcol, .panel.compact #modegrp, .panel.compact .prow, .panel.compact .brand,
+.panel.compact { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; padding: 26px 30px 16px; }
+.panel.compact #modegrp, .panel.compact .prow, .panel.compact .brand,
 .panel.compact #xdispcol, .panel.compact .xnote { display: none !important; }
+/* folded, the Crypto lamps stay (after the lamp block) while encryption is switched on, else the display's column goes */
+.panel.compact #dispcol { order: 2; }
+.panel.compact #dispcol > :not(#crgrp), .panel.compact:not(.cr-show) #dispcol { display: none !important; }
+.panel.compact #crgrp { margin-top: 0; }
 .panel.compact .lampblk { justify-content: flex-start; }
 .notaffil { margin: 10px 0 12px; padding: 10px 14px; border: 2px solid #ff8a80; border-radius: 8px; background: rgba(255,82,82,.12); color: #ffd6d2; font-weight: 700; font-size: 14px; line-height: 1.4; }
 .brand .mk { text-transform: none; letter-spacing: .12em; font-size: 11px; font-weight: 600; color: rgba(220,228,236,.72); }
@@ -4848,7 +4852,7 @@ function crBuiltSet(on) {
   crBuilt = !!on;
   document.body.classList.toggle("crypto", crBuilt);
   if (!crBuilt) cr = null;
-  crGroup(crBuilt || mcAds.length > 0);
+  crGroup(crBuilt || mcAds.length > 0); crFoldShow();
 }
 // The front panel's Crypto lamp group exists only once hello says the TNC has encryption (owner): it is not in
 // the page's markup, so a build without encryption never has it, not even for a moment before hello, and its
@@ -5098,6 +5102,7 @@ function mcState(t) {
   const had = mcAds.length;
   mcAds = ((t && t.adapters) || []).filter(a => a.crypto);
   if (!!had !== !!mcAds.length) crGroup(crBuilt || mcAds.length > 0);
+  crFoldShow();
   mcRender();
   crPanel(cr);
 }
@@ -5228,8 +5233,11 @@ function crPanel(c) {
 }
 D("crs_verify").onclick = () => { const l = cr && cr.link; if (l && l.peer_fingerprint) crVerifyDlg(l.call, l.peer_fingerprint, l.sas); };
 D("crs_replace").onclick = crReplaceDlg;
+// Folded panel: the Crypto lamps stay only while encryption is switched on (any level but off) or a wrol-xara modem's is.
+function crFoldShow() { D("panel").classList.toggle("cr-show", !!D("crgrp") && ((cr && cr.level && cr.level !== "off") || mcAds.length > 0)); }
 function showCrypto(c) {
   cr = c; if (!c) return;
+  crFoldShow();
   D("cr_warning").textContent = c.warning || ""; D("cr_notcomp").textContent = c.not_compatible || ""; D("cr_noplain").textContent = c.no_plain || "";
   document.body.classList.toggle("cr-noair", c.air === false);
   if (c.signing !== undefined && c.signing !== build.signing) signingShow(c.signing);   // signum-comms: no encryption on the air, the switch stops at signing

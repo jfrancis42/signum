@@ -362,7 +362,7 @@ void P2Station::handle(const Event &e)
 					}
 				}
 				if (!gqtor_waiting_ && gqtor_tx_end_ > 0 && react < gqtor_busy_until_) {
-					if (n_ >= react && !gqtor_channel_busy()) {
+					if (n_ >= react && !gqtor_channel_busy() && !gqtor_peer_sending()) {
 						if (gqtor_active_ && gqtor_conn_ && (gqtor_have_tx() || gqtor_want_qrt_)) gqtor_arq_tx(n_ + samples(0.05));
 						break;
 					}
@@ -371,7 +371,7 @@ void P2Station::handle(const Event &e)
 				gqtor_kick_pending_ = true; schedule(gqtor_busy_until_, EV_GQTOR_TX, -2, 0); break;
 			}
 			// listen before talk here too (new text sent with no check keyed over the peer's burst: simplex-sim, 2026-12-10)
-			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_) && gqtor_channel_busy() && gqtor_cs_defer_ < kCsDefers) {
+			if (gqtor_active_ && gqtor_conn_ && !gqtor_waiting_ && (gqtor_have_tx() || gqtor_want_qrt_) && (gqtor_channel_busy() || gqtor_peer_sending()) && gqtor_cs_defer_ < kCsDefers) {
 				gqtor_cs_defer_++; gqtor_cs_note(); gqtor_kick_pending_ = true; schedule(n_ + samples(0.3), EV_GQTOR_TX, -2, 0); break;
 			}
 			// GQTOR_KICK_DEC (2026-12-24; 0 = off): ...and not while a look at the peer's burst is in flight: the channel has
@@ -431,7 +431,7 @@ void P2Station::handle(const Event &e)
 						      + " (no new chirp of the peer's since " + std::to_string(double(gqtor_fresh_scan_tx_) / cfg_.fs).substr(0, 7) + " s)");
 					  }
 				  }
-				  const bool cs = gqtor_channel_busy();
+				  const bool cs = gqtor_channel_busy() || gqtor_peer_sending();   // (fix 353: or its burst is on by the protocol's own count)
 				  const bool busy = cs || decoding;
 				  static const bool rxdbg = SIGNUM_KNOB("GQTOR_RXDBG") != nullptr;
 				  if (rxdbg) log("[gqtor] rxdbg: reply timer: busy " + std::to_string(busy) + " cs " + std::to_string(cs) + " dec " + std::to_string(decoding) + " defers " + std::to_string(gqtor_cs_defer_) + "/" + std::to_string(gqtor_dec_defer_)
@@ -860,9 +860,9 @@ void P2Station::disconnect_quiet()
 	gqtor_switch_to_ = 0; gqtor_rung_alt_ = 0; gqtor_rung_trial_until_ = 0; gqtor_force_reply_ = false; gqtor_switch_tested_ = false; gqtor_last_progress_ = 0; gqtor_rung_ceiling_ = 0; gqtor_ceiling_seen_ = 0; gqtor_ceiling_at_ = 0; gqtor_follow_revert_rung_ = 0; gqtor_follow_at_ = 0; gqtor_stall_resets_ = 0;
 	gqtor_climb_backoff_ = 1; gqtor_retx_run_ = 0; gqtor_adapt_hold_ = 0; gqtor_switch_tries_ = 0; gqtor_last_decode_ = 0; gqtor_decode_fail_ = 0; gqtor_w_cap_ = 0;
 	gqtor_ka_ = 0;
-	gqtor_agreed_.clear(); gqtor_short_ack_ = false; gqtor_burst_rem_ = false; gqtor_peer_burst_end_ = 0; gqtor_rem_hold_logged_ = false; gqtor_chirp_hold_at_ = -1; gqtor_turn_end_ = -1; gqtor_nak_owed_ = false; gqtor_looked_to_ = 0; gqtor_look_empty_ = false; gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
+	gqtor_agreed_.clear(); gqtor_short_ack_ = false; gqtor_burst_rem_ = false; gqtor_peer_burst_end_ = 0; gqtor_own_scan_base_ = -1; gqtor_own_chirp_ = -1; gqtor_rem_hold_logged_ = false; gqtor_chirp_hold_at_ = -1; gqtor_turn_end_ = -1; gqtor_nak_owed_ = false; gqtor_looked_to_ = 0; gqtor_look_empty_ = false; gqtor_tx_pending_.clear(); gqtor_sent_len_.clear();
 	gqtor_plain_.clear(); gqtor_stx_.reset(); gqtor_srx_.reset();
-	gqtor_ooo_.clear(); gqtor_ooo_bytes_ = 0; gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = gqtor_fail_step_at_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_want_long_ = gqtor_peer_long_ = false; gqtor_long_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_probe_up_ = false; gqtor_burst_s_ = gqtor_burst_start(); gqtor_burst_ok_ = 0; gqtor_noack_run_ = 0; gqtor_heard_failed_run_ = 0; gqtor_floor_ = 0; gqtor_floor_seeded_ = false; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qcon_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>(); gqtor_mem_gen_++; gqtor_chased_ = 0; gqtor_starve_dense_ = false; gqtor_cfo_ = 0; gqtor_call_heard_id_ = 0; gqtor_ans_adv_ = -1; gqtor_ans_left_ = 0; gqtor_ans_gen_++; gqtor_mf_owe_ = false; gqtor_mf_held_ = 0; gqtor_rx_last_full_ = false; gqtor_peer_data_at_ = 0;
+	gqtor_ooo_.clear(); gqtor_ooo_bytes_ = 0; gqtor_mode_ = 0; gqtor_tx_base_ = 0; gqtor_rx_next_ = 0; gqtor_tx_off_ = gqtor_tx_hi_ = gqtor_rx_off_ = 0; gqtor_peer_rung_ = gqtor_loss_cap_ = gqtor_loss_at_ = 0; gqtor_last_heard_ = gqtor_last_sent_ = gqtor_fail_step_at_ = 0; gqtor_ping_ = false; gqtor_want_dense_ = gqtor_peer_dense_ = false; gqtor_dense_votes_ = 0; gqtor_want_long_ = gqtor_peer_long_ = false; gqtor_long_votes_ = 0; gqtor_blanking_ = false; gqtor_probe_rung_ = gqtor_ok_run_ = gqtor_probe_good_ = 0; gqtor_probe_backoff_ = 1; gqtor_probe_up_ = false; gqtor_burst_s_ = gqtor_burst_start(); gqtor_burst_ok_ = 0; gqtor_noack_run_ = 0; gqtor_heard_failed_run_ = 0; gqtor_floor_ = 0; gqtor_floor_seeded_ = false; gqtor_steady_ = false; gqtor_steady_votes_ = 0; gqtor_qchunks_.clear(); gqtor_qlong_.clear(); gqtor_qcon_.clear(); gqtor_qchunk_at_ = 0; gqtor_lines_ = false; gqtor_linemem_ = std::make_shared<signum::LineMemory>(); gqtor_chasemem_ = std::make_shared<signum::gqtor::ChaseMemory>(); gqtor_offmem_ = std::make_shared<signum::gqtor::OffsetMemory>(); gqtor_mem_gen_++; gqtor_chased_ = 0; gqtor_starve_dense_ = false; gqtor_cfo_ = 0; gqtor_call_heard_id_ = 0; gqtor_ans_adv_ = -1; gqtor_ans_left_ = 0; gqtor_ans_gen_++; gqtor_mf_owe_ = false; gqtor_mf_held_ = 0; gqtor_rx_last_full_ = false; gqtor_peer_data_at_ = 0;
 	gqtor_gp_.fill(GqGp{}); gqtor_gp_open_ = false; gqtor_gp_rung_ = 0; gqtor_gp_end_ = 0; gqtor_gp_frames_.clear();
 	gqtor_ctrl_reset();
 	gqtor_rx_fed_ = 0; gqtor_snap_base_ = 0; gqtor_tx_at_ = 0; gqtor_snap_len_ = 0; gqtor_poll_hold_ = 0; gqtor_poll_defers_ = 0; gqtor_poll_launch_ = false; gqtor_look_capped_ = false; gqtor_dead_base_ = -1; gqtor_contrast_.clear();

@@ -923,7 +923,7 @@ struct ChaseMemory {
 	// frame, so a copy sent at one adds to a resend at another: the sender often steps a rung down for the resend.
 	struct C { long key; int id, P; long abs, len; float med; std::vector<float> llr; };
 	std::deque<C> c;
-	struct Basis { int m = 0; std::vector<uint16_t> sig; };
+	struct Basis { int m = 0; std::vector<uint16_t> sig; };   // (m <= 16)
 	std::map<long, Basis> basis;
 	long c2_tries = 0, c2_match = 0, c2_won = 0, c2_hdr = 0, c2_forgot = 0, c2_settled = 0, c2_refused = 0;   // counters (GQTOR_CHASE2_DBG)
 	static int chase2() { static const int v = [] { const char *e = SIGNUM_KNOB("GQTOR_CHASE2"); return e ? std::atoi(e) : 1; }(); return v; }
@@ -943,6 +943,21 @@ struct ChaseMemory {
 		return std::max(a[a.size() / 2], 1e-9f);
 	}
 	static void fwht(std::vector<double> &a) { for (size_t h = 1; h < a.size(); h <<= 1) for (size_t i = 0; i < a.size(); i += h << 1) for (size_t j = i; j < i + h; j++) { const double x = a[j], y = a[j + h]; a[j] = x + y; a[j + h] = x - y; } }
+	// The header bits that may differ between two sendings of one frame (byte, mask). With GQTOR_REM_WIDE a count of
+	// 7 or more blocks to come also fills byte 0's low nibble (in place of the sequence number), so those four bits
+	// differ as well whenever either sending sat 7 or more blocks from the end of its burst (fix 350). Without them a
+	// copy of such a frame was not known for one and never summed: a resend in a long burst lost its memory ARQ, and
+	// with the first block the whole burst (residential 25 dB, seed 9301: 9 of 11 blocks of a burst decoded with
+	// GQTOR_REM_WIDE=0, none with it on). GQTOR_CHASE2_REMW_OLD=1: the twelve bits as before.
+	static const std::vector<std::array<int, 2>> &hdr_bits()
+	{
+		static const std::vector<std::array<int, 2>> v = [] {
+			std::vector<std::array<int, 2>> h{{0, 0x10}, {0, 0x20}, {0, 0x40}, {5, 0x80}, {6, 0x01}, {6, 0x02}, {6, 0x04}, {6, 0x08}, {6, 0x10}, {6, 0x20}, {6, 0x40}, {6, 0x80}};
+			if (burst_rem_wide() && !SIGNUM_KNOB("GQTOR_CHASE2_REMW_OLD")) for (int m : {0x01, 0x02, 0x04, 0x08}) h.push_back({0, m});
+			return h;
+		}();
+		return v;
+	}
 	const Basis &basis_for(Codec &codec, int id)
 	{
 		const long key = codec.code_key(id);
@@ -961,7 +976,7 @@ struct ChaseMemory {
 			return codec.coded_bits(id, bits);
 		};
 		if (md && !is_fsk(*md) && nb >= 10) {
-			static const int hb[][2] = {{0, 0x10}, {0, 0x20}, {0, 0x40}, {5, 0x80}, {6, 0x01}, {6, 0x02}, {6, 0x04}, {6, 0x08}, {6, 0x10}, {6, 0x20}, {6, 0x40}, {6, 0x80}};
+			const auto &hb = hdr_bits();
 			const auto c0 = coded(-1, 0);
 			B.sig.assign(c0.size(), 0);
 			for (const auto &h : hb) {
@@ -1069,7 +1084,7 @@ struct ChaseMemory {
 			return -1;
 		}
 		if (bi == 0) return 0;
-		static const int hb[][2] = {{0, 0x10}, {0, 0x20}, {0, 0x40}, {5, 0x80}, {6, 0x01}, {6, 0x02}, {6, 0x04}, {6, 0x08}, {6, 0x10}, {6, 0x20}, {6, 0x40}, {6, 0x80}};
+		const auto &hb = hdr_bits();
 		const int nb = int(info.size()) / 8;
 		std::vector<uint8_t> f(size_t(nb), 0);
 		for (int i = 0; i < nb * 8; i++) if (info[size_t(i)]) f[size_t(i / 8)] |= uint8_t(1 << (7 - (i % 8)));

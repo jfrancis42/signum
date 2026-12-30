@@ -2866,7 +2866,7 @@ the run above went from 58 to 21.
 One measure went the other way. Late NAKs that collided with the sender's retransmit: 0 in 64 static links
 without the fixes, 7 with them (5 of the 7 on NVIS 10 dB, in 3 links). All 7 are the timer race of the previous
 section: the sender keyed 0.06-1.8 s before the NAK. Pooled over all three batches: 4 in 159 links without, 11 in
-95 with both. The cause is not known. Fewer acks collide, and those cost about as much as a NAK collision, so the
+95 with both. The cause was not known then (part of it found 2026-12-30: "Keying into the peer's burst" below). Fewer acks collide, and those cost about as much as a NAK collision, so the
 total still falls by more than half.
 
 **Cost.** Two shifts and a compare per decoded block. The saturated count no longer leaves the decoder on the
@@ -3807,6 +3807,91 @@ and SL14 the reply is a block of the rung itself (0.35-0.40 s against 0.41), and
 better, 9 worse, 10 the same; NVIS 20 dB +3.1 % of 10 pairs, clean 14 / 20 / 32 dB 0.0 / 0.0 / -0.1 %,
 residential 22 dB -3.4 %, polar flutter 25 dB +3.8 %, noisy urban 20 dB 0.0 %). Not measured: any of this on the
 air or on a Pi 4.
+
+### Keying into the peer's burst: memory ARQ, the noise floor, carrier sense, the reply timer (2026-12-30, simulator; four fixes on)
+
+The late NAK's collisions were looked at again on deterministic links with the simulator's keying log. Nearly all
+stretches with both stations keyed were not races: 35 of 36 were a station keying 0.4-3.4 s into a burst it should
+have heard. Four causes, four fixes, each with a switch that restores the old behaviour.
+
+**Memory ARQ and the long count (fix 350, `GQTOR_CHASE2_REMW_OLD=1`: as before).** The combiner of failed copies
+(`GQTOR_CHASE2`) tries every difference between two copies' headers that the protocol allows. `GQTOR_REM_WIDE`
+(12-19) put the count of blocks to come, past 7, in the low four bits of byte 0, and the combiner still took those
+bits for fixed. Copies from bursts of more than 7 blocks were then not recognised as the same block, memory ARQ
+did nothing, and under static whole bursts were lost (residential 25 dB, one seed: 9 of 11 blocks of a burst
+decoded with `GQTOR_REM_WIDE=0`, none with it on). The four bits are in the model now (16 header bits, a
+65,536-point transform against 4,096). 76 pairs: +4.5 % ± 1.6 (25 better, 10 worse, 41 identical); residential
+25 dB +9.9 % ± 3.0, NVIS 25 dB +2.4 %, noisy urban 25 dB +5.5 %, NVIS 10 dB and clean 14 / 25 dB identical. Late
+NAKs decided in 64 links of static: 15 -> 7 (8 with the burst-length fixes off). Cost: where memory ARQ runs often
+and gains nothing (NVIS 10 dB, all 16 links identical) the link used about 6 % more CPU; measured once, and not on
+a Pi 4.
+
+**The noise floor followed the burst (fix 351, `GQTOR_FLOOR_UP_OLD=1`: as before).** The floor moved up to the
+20th percentile of the last 6 s of 100 ms chunks, by at most 3x. That history holds only chunks with the receiver
+not muted, and a station that mostly listens hears the peer for more than 80 % of them (a 4-8 s data burst, then
+about 0.5 s of band either side of its own ack; a caller after the 4.6 s answer). So the 20th percentile was the
+burst, and where the burst stood less than 3x over the noise (static, weak signals) the floor became the burst.
+Carrier sense then read the burst as an empty band and the burst-end test fired inside bursts: on noisy urban
+25 dB and NVIS 10 dB the caller's first retransmit keyed 2-3 s into the callee's first burst on nearly every link.
+Now the floor moves up only to the 5th percentile of the last 12 s, and only when that quiet tail is level (the
+5th percentile within 1.5x of the chunk a third of the way down to it). Without the last condition a chunk that
+straddles a burst's edge was taken on a clean band under 7.8 s bursts, and the floor climbed to the burst in two
+steps (clean 14 dB: 4 links in 14 lost 6 %; with it all 14 are identical to before).
+
+**Carrier sense's threshold followed the burst (fix 352, `GQTOR_CS_SPREAD_OLD=1`: as before).** The threshold was
+1.25 x (40th / 10th percentile of the same 6 s), between 1.5 and 3. With the peer on the air 60 % of the history
+that is 1.25 x the burst over the noise, so a burst less than 2.4x over the noise could never read busy. Now
+1.25 x (5th / 2nd percentile of the 12 s): how much the quiet noise itself moves, which is what the rule was made
+for (the FT-817's AGC, 12-10).
+
+**The reply timer and the text kick know the peer is sending (fix 353, `GQTOR_OWN_TX_HOLD_OLD=1`: as before).**
+What was left keyed into a burst during a fade or a gap in the static, when the energy read free. The protocol
+knows better: a decoded header gives the burst's end, and a chirp in audio not yet decoded means a burst has
+begun. The reply timer and both paths of the typed-text kick now wait for the announced end (+50 ms), or for the
+longest burst + 1 s after a chirp found in the audio since the last look (OFDM rungs only).
+
+All four against fix 350 alone, 152 deterministic links, the same seeds (characters a minute; CPU of the link):
+
+| channel | links | before | after | change | better / worse / same | CPU |
+|---|---|---|---|---|---|---|
+| noisy urban 25 dB | 16 | 12,971 | 19,723 | +52.0 % | 14 / 2 / 0 | -36 % |
+| NVIS 10 dB | 16 | 6,846 | 10,562 | +54.3 % | 15 / 1 / 0 | -10 % |
+| NVIS 25 dB | 16 | 29,489 | 29,740 | +0.9 % | 3 / 2 / 11 | +3 % |
+| residential 25 dB | 16 | 33,150 | 33,467 | +1.0 % | 9 / 7 / 0 | -5 % |
+| noisy urban 14 dB | 6 | 7,106 | 12,365 | +74.0 % | 6 / 0 / 0 | -7 % |
+| residential 14 dB | 6 | 12,828 | 16,390 | +27.8 % | 6 / 0 / 0 | -19 % |
+| quiet rural 14 dB | 6 | 19,992 | 21,897 | +9.5 % | 5 / 1 / 0 | -1 % |
+| polar flutter 18 dB | 14 | 28,109 | 28,569 | +1.6 % | 4 / 5 / 5 | -5 % |
+| polar flutter 25 dB | 8 | 41,775 | 40,993 | -1.9 % | 0 / 1 / 7 | -4 % |
+| clean 8 dB | 8 | 30,506 | 32,327 | +6.0 % | 8 / 0 / 0 | -11 % |
+| clean 14 dB | 14 | 40,041 | 40,041 | 0 | 0 / 0 / 14 | -2 % |
+| clean 20 dB | 8 | 56,962 | 59,801 | +5.0 % | 8 / 0 / 0 | -5 % |
+| clean 25 dB | 6 | 83,002 | 83,002 | 0 | 0 / 0 / 6 | -1 % |
+| bench radio model, 30 dB | 6 | 57,749 | 59,769 | +3.5 % | 2 / 0 / 4 | -4 % |
+| a radio's AGC, clean 20 dB | 6 | 57,204 | 60,117 | +5.1 % | 6 / 0 / 0 | -4 % |
+
+Mean +19.0 % ± 2.9, 86 better, 19 worse, 47 identical, CPU -12.8 % (fewer wasted looks and bursts). Stretches
+with both stations keyed, over the 112 links run at every step: 49 with fix 350 alone, 39 with 351, 10 with 352,
+5 with 353, 2 in the final tree (2 in all 152: a timer retransmit 1.4 and 2.7 s into a burst of which the station
+found no chirp and too little energy). Fix 352 is kept for the collisions; it moved characters by +0.6 % ± 1.2.
+
+**The race proper is not fixed.** Deterministic links decode in a fixed 250 ms, so the race of the 12-18 section
+(a decode that finishes late keys its reply as the sender's timer runs out) does not occur in them. With a test
+hook that makes the decode take 0.15 s more for each second of audio (`GQTOR_DET_SLOPE=0.15`; the build machine
+measures 0.07-0.12, 3-4 s at most), 48 links of static: the four fixes +20.5 % ± 4.9 (32 better, 11 worse),
+both-keyed stretches 29 -> 14, but those that began within 0.2 s of the other station's key-up were 6 before and
+6 after (four acks 0-0.11 s after the sender's retransmit keyed, two retransmits 0.02 and 0.09 s after the reply
+keyed). Four of the six are under 40 ms apart; no listening catches that.
+
+Why late-NAK collisions rose on 12-19 is explained only in part. Measured: the burst-length fixes doubled the
+late NAKs decided (8 -> 15 in 64 links), and fix 350 takes that back. But `GQTOR_CHASE2` dates from 12-23, so on
+12-19 it was something else; the likely reading (not proven) is that exchanges which used to end in an ack
+collision reached the late-NAK stage instead, and the floor and carrier-sense faults above let the NAK key into
+the retransmit.
+
+Not measured: any of this on the air. To check there: the floor and threshold rules behind a real AGC (the
+FT-817's noise steps were the reason for the old rules; the simulator's AGC case is identical or better), the
+chirp hold's false alarms on a band with other signals, and fix 350's transform on a Pi 4.
 
 ## Over-the-air bench results
 

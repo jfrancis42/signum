@@ -51,8 +51,17 @@ version; this page keeps the detail. Each item says what was measured and where 
   `GQTOR_REM_SL5`, on after 2.8.0) acks collide far less (all
   collisions under static 51 → 18 in 64 links), but late-NAK
   collisions rose to about 1 in 9 links (7 in 64; 11 in 95 over three
-  batches, against 4 in 159 without). The cause of the rise is not
-  known.
+  batches, against 4 in 159 without). Since fixes 350-353
+  (2026-12-30) far fewer late NAKs are sent at all (the burst-length
+  fix had broken memory ARQ on long bursts: 15 late NAKs in 64 links
+  of static, 7 with fix 350), and stations no longer key into a burst
+  they should have heard (both stations keyed 49 times in 112
+  simulated links before, twice after). The race itself is not fixed:
+  with a simulated receiver whose decode lags (0.15 s for each second
+  of audio) two stations still key within 0.15 s of each other in
+  about 1 link in 8 under heavy static (6 in 48, the same with and
+  without the fixes); four of the six were under 40 ms apart, which
+  no listening can catch. All of this is simulator only.
 - **GQTor under heavy static** (NVIS, noisy urban, in the simulator)
   still moves only part of a 60,000-character text in 200 s, although
   2.3.0 moves about twice what 2.2.0 did. 2.5.0's receiver no

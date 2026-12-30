@@ -5,6 +5,7 @@
 #include <cstring>
 #include "p3_modem.hpp"
 #include "p3_lv23.hpp"
+#include "p3_lines.hpp"
 #include "knobs.hpp"
 
 namespace fmodem::p3 {
@@ -434,7 +435,8 @@ Sync5 sync_at(const float *x, long n, double fs, double t0, double search_ms)
 	return s;
 }
 
-RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vector<std::complex<double>> *dd, const DemodPlan *plan)
+RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vector<std::complex<double>> *dd, const DemodPlan *plan,
+                   std::vector<std::complex<double>> *zs)
 {
 	RxPacket out;
 	const HeaderScore &hb = s.hb; const double tb = s.tb;
@@ -442,7 +444,18 @@ RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vecto
 	const double df = hb.bias / (16 * kT);
 	// a plan made while the packet arrived (fix 152), if it is for this timing and offset
 	const bool planned = plan && plan->ok && plan->t0 == tb && plan->df == df && plan->fs == fs && plan->p0 == 0 && plan->p1 == kAllPulses;
-	const auto d = planned ? demod_run(*plan, x, n) : demod(x, n, fs, tb, 0, kAllPulses, df);
+	auto d = planned ? demod_run(*plan, x, n) : demod(x, n, fs, tb, 0, kAllPulses, df);
+	if (lines_on()) {                                  // fix 342: steady carriers under the data tones (1-16) taken out
+		std::vector<std::vector<std::complex<double>>> rows(kHdrCarriers);
+		for (int k = 1; k <= kCarriers; k++) {
+			rows[size_t(k)].resize(size_t(kAllPulses));
+			for (int p = 0; p < kAllPulses; p++) rows[size_t(k)][size_t(p)] = d.at(p, k);
+		}
+		const LineStats ls = cancel_lines(rows, kHdrPulses);
+		if (ls.joint || ls.single)
+			for (int k = 1; k <= kCarriers; k++)
+				for (int p = 0; p < kAllPulses; p++) d.z[size_t(d.col0[size_t(p - d.p0)] / 2 + (pulse_carriers(p) == kHdrCarriers ? k : k - 1))] = rows[size_t(k)][size_t(p)];
+	}
 	const auto h2 = score_header(d);
 	if (dd) {                                          // memory ARQ: this copy's products, bias removed (same demodulation)
 		const std::complex<double> rot = std::polar(1.0, 2 * M_PI * h2.bias / 16.0);
@@ -452,6 +465,13 @@ RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vecto
 				const int k = slot_carrier(p, j, hb.odd);
 				(*dd)[size_t((p - kHdrPulses) * kCarriers + j)] = d.at(p, k) * std::conj(d.at(p - 1, k)) * rot;
 			}
+	}
+	if (zs) {                                          // fix 343: the data tones' pulses in slot order, the bias turned out
+		zs->assign(size_t(kCarriers * (kDataPulses + 1)), {0, 0});
+		for (int j = 0; j < kCarriers; j++) {
+			const int k = slot_carrier(kHdrPulses, j, hb.odd);
+			for (int q = 0; q <= kDataPulses; q++) (*zs)[size_t(j * (kDataPulses + 1) + q)] = d.at(kHdrPulses - 1 + q, k) * std::polar(1.0, 2 * M_PI * h2.bias * double(q) / 16.0);
+		}
 	}
 	std::vector<double> st(size_t(kDataPulses * kCarriers)), wt(st.size(), 1.0);
 	double wm = 0;
@@ -525,6 +545,27 @@ std::vector<std::complex<double>> sl5_diffs(const float *x, long n, double fs, c
 			out[size_t((p - kHdrPulses) * kCarriers + j)] = d.at(p, k) * std::conj(d.at(p - 1, k)) * rot;
 		}
 	return out;
+}
+
+std::vector<std::complex<double>> sl5_vfb_products(const std::vector<std::complex<double>> &rows, const std::vector<uint8_t> &wg, double mem)
+{
+	constexpr int NP = kDataPulses;
+	std::vector<std::complex<double>> dd(size_t(NP * kCarriers), {0, 0});
+	if (rows.size() < size_t(kCarriers * (NP + 1)) || wg.size() < size_t(kHdrWords + NP * kCarriers)) return dd;
+	std::array<std::complex<double>, 16> rot;                       // z_q against z_(q-1), by the word
+	for (int w = 0; w < 16; w++) rot[size_t(w)] = std::polar(1.0, -2 * M_PI * double(w) / 16.0);
+	std::vector<std::complex<double>> F(size_t(NP + 1)), G(size_t(NP + 1));
+	std::vector<double> nf(size_t(NP + 1)), ng(size_t(NP + 1));
+	for (int j = 0; j < kCarriers; j++) {
+		const std::complex<double> *z = &rows[size_t(j * (NP + 1))];
+		auto turn = [&](int q) { return rot[size_t(wg[size_t(kHdrWords + (q - 1) * kCarriers + j)] & 15)]; };
+		F[0] = z[0]; nf[0] = 1;
+		for (int q = 1; q <= NP; q++) { F[size_t(q)] = z[q] + mem * F[size_t(q - 1)] * turn(q); nf[size_t(q)] = 1 + mem * nf[size_t(q - 1)]; }
+		G[size_t(NP)] = z[NP]; ng[size_t(NP)] = 1;
+		for (int q = NP - 1; q >= 0; q--) { G[size_t(q)] = z[q] + mem * G[size_t(q + 1)] * std::conj(turn(q + 1)); ng[size_t(q)] = 1 + mem * ng[size_t(q + 1)]; }
+		for (int q = 1; q <= NP; q++) dd[size_t((q - 1) * kCarriers + j)] = (G[size_t(q)] / ng[size_t(q)]) * std::conj(F[size_t(q - 1)] / nf[size_t(q - 1)]);
+	}
+	return dd;
 }
 
 RxResult sl5_decode_diffs(const std::vector<std::complex<double>> &dd)

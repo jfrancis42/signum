@@ -233,7 +233,18 @@ Signum's receiver fits every pulse of every carrier jointly by least squares (a 
 pulses overlapping their neighbours), takes the phase steps, forms soft bits and runs a soft-decision
 Viterbi decoder. Since 2026-12-24 (`P3_VFB=2`) a flat-level packet that fails is detected again with the
 failed Viterbi output as the phase reference; the impulse blanker runs on the data windows and the control
-signals.
+signals. Since 2026-12-30 the second detection also runs on long packets (fix 340) and on the memory-ARQ
+sum of failed copies, long and short (fixes 341, 343): the sum's failed decode is the reference, every copy
+is detected again against it and the copies are summed again.
+
+Steady carriers under the tones are taken out after the fit (fix 342, `P3_LINES_OLD=1`: off). A tone
+carries scrambled, coded phase steps, so the row of its pulses along the packet has a flat spectrum; a
+steady carrier inside the tone's filter adds one line to it, at (carrier - tone) x 10 ms turns per pulse.
+The line is found, fitted and subtracted. The audio spectrum cannot tell a carrier that sits on a tone
+from the tone; this one can, because the tone is modulated and the carrier is not. A comb whose spacing
+divides the tones' 120 Hz (mains combs of 60 or 120 Hz) puts its lines at the same place in every tone
+and is found in the tones' summed spectra, far below what one tone shows; a lone carrier is found in
+its own tone. All of this is receive side: nothing sent changes.
 
 ### Coding
 

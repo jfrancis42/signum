@@ -392,6 +392,9 @@ SCS modem are unaffected.
 | `P2_BLANK` | as `P3_BLANK` (default `soft`) | the same on every PACTOR-2 look (packets and control signals of a PACTOR-2 link). |
 | `P3_VFB` | `0`, `1`, `2` (default) | rounds of a second detection of a PACTOR-3 packet (SL3-SL6) that failed its frame check, with the failed decode's own output as the phase reference. Receive side only. |
 | `P3_VFB_HDR` | `0.4` (default); one number, or four for SL3,SL4,SL5,SL6; `0` = no gate | the second detection runs only when the packet's known header is there (its score, 1 = clean). Without the gate every window that holds no packet got one or two more frame checks: counted on 6,000 noise windows with the check cut to 8 bits, chance passes went from 195 to 417 (static: 190 to 430); with it they are 195 again. Noise scores 0.26 at most, packets the second detection rescued 0.42-0.96 on white noise. |
+| `P3_LONG_VFB_OLD` | unset (default), `1` | `1`: a long packet that fails gets no second detection (as before fix 340). On a real-time station a round of it starts only while there is time before the answer, and never while the CPU fallback is on. |
+| `P3_MQ_VFB_OLD` | unset (default), `1` | `1`: a memory-ARQ sum that fails gets no second detection (as before fixes 341 and 343). |
+| `P3_LINES_OLD` | unset (default), `1` | `1`: steady carriers under the packet's tones (comb lines, a tuner-upper) are not taken out of the demodulated pulses (as before fix 342). `P3_LINES_DBG=1` prints each line found. |
 
 Measured 2026-12-24 in the simulator, deterministic links of 200 s, characters a minute, off against `soft`:
 PACTOR-3 with `P3_BLANK=soft P3_CS_BLANK=soft` (55 paired links): NVIS static at 9 / 12 / 15 / 20 / 30 dB PEP

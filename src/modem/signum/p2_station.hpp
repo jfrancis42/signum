@@ -2988,8 +2988,13 @@ private:
 	// SL1 has its own, P2-style): combined per word as differential products
 	// (maximum-ratio combining for DPSK). Offline (a bench tool, white
 	// noise, 3 copies): SL3 noise 3500 0 -> 73 %, SL4 noise 2500 0 -> 55 %.
-	struct MqCopy { int level; std::vector<std::complex<double>> d0, d1; };
+	struct MqCopy { int level; std::vector<std::complex<double>> d0, d1; p3::FlatZ zf; std::vector<std::complex<double>> z5; };   // zf, z5: fix 343 (the copy's pulses: SL3/4/6, SL5)
 	std::vector<MqCopy> mq3_;
+	// SL5's memory ARQ (one product stream: its map is known from the header). hscore, parity: this copy's header.
+	static bool p3_marq_sl5(const std::vector<std::complex<double>> &dd, const std::vector<std::complex<double>> &z5, double hscore, int parity,
+	                        const std::vector<const MqCopy *> &st, int mq_cnt, p3::RxResult &out, int &vfb_round);
+	static bool p3_marq_flat(int l, const std::vector<std::complex<double>> &d0, const std::vector<std::complex<double>> &d1, const p3::FlatZ &zf,
+	                         const std::vector<const MqCopy *> &st, int mq_cnt, p3::Lv23Rx &out, int &vfb_round);
 	static constexpr size_t kMq3Max = 2;            // stored copies (with the newest: 3)
 	// P3_MQ_MAX=N (2026-12-23, receive only, test switch): N stored copies instead of kMq3Max.
 	static size_t mq3_max() { static const size_t v = [] { const char *e = SIGNUM_KNOB("P3_MQ_MAX"); const int n = e ? std::atoi(e) : 0; return n > 0 ? size_t(n) : kMq3Max; }(); return v; }
@@ -3471,15 +3476,19 @@ private:
 	void p3_note_rx(int lv, const uint8_t *d, int n) { p3_last_lv_ = lv; p3_last_data_.assign(d, d + std::min(n, 8)); }
 	// ---- P3 long packets as receiver (2026-10-17) ----------------------------
 	bool p3_rx_long_ = false, p3_r_pending_ = false;
+	typedef std::vector<std::array<std::complex<double>, 18>> P3LongZ;         // a long packet's pulses per tone (wide levels)
 	struct P3Long { bool ok = false; int level = 0; std::vector<uint8_t> data; uint8_t status = 0; double perr = -1;   // perr: fix 229
 		double bias = 0;                                                         // fix 241: the common phase step removed (1/16 turn)
-		int mq_level = 0, marq = 0; std::vector<std::complex<double>> d0, d1; };   // memory ARQ (long): this copy's products, both maps
+		int mq_level = 0, marq = 0; std::vector<std::complex<double>> d0, d1;   // memory ARQ (long): this copy's products, both maps
+		int vfb = 0; bool vfb_skipped = false;                                    // fix 340: decoded by the second detection's round n; a round left out for time
+		P3LongZ zf; double b0 = 0, b1 = 0; };                                     // fix 341: this copy's pulses and the phase step taken off each map
+	static double long_hdr_score(int lv, const std::vector<std::complex<double>> &d);
 	// Memory ARQ for long packets (2026-10-18, as fix 86 for short ones): the
 	// per-word differential products z_p conj(z_(p-1)) of failed copies at the
 	// expected level, for both carrier maps; on the next failure they are summed
 	// with the new copy's (the map alternates with every transmission) and the
 	// sum decoded; the expected counter must match. P3_NO_MARQ turns it off.
-	struct MqLong { int level; std::vector<std::complex<double>> d0, d1; };
+	struct MqLong { int level; std::vector<std::complex<double>> d0, d1; P3LongZ zf; double b0 = 0, b1 = 0; };   // zf, b0, b1: fix 341
 	std::vector<MqLong> mql_;
 	static constexpr size_t kMqlMax = 4;   // stored copies (with the newest: 5; SL3 at noise 2500 needed 4-5 offline)
 	std::future<P3Long> p3l_fut_;
@@ -3547,10 +3556,10 @@ private:
 	// and, if `both`, map true (d1). Wide levels: one demodulation serves
 	// both maps; narrow ones demodulate per map.
 	static void long_products(int lv, const std::vector<float> &x, double fs, double t, bool both, bool first_odd,
-	                          std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1);
+	                          std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1, P3LongZ *zf_out = nullptr);
 	// Fix 236: long_products for a wide level from a plan made early (the same demodulation, both maps).
 	static void long_products_planned(const p3::FlatPlan &P, const std::vector<float> &x,
-	                                  std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1, p3::FlatProgress *prog = nullptr);
+	                                  std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1, p3::FlatProgress *prog = nullptr, P3LongZ *zf_out = nullptr);
 	// A long packet from summed products: phase steps, each word's soft bits
 	// weighted by its product's magnitude (normalised; 2026-10-18).
 	static p3::LongRx long_decode_d(int lv, const std::vector<std::complex<double>> &d);
@@ -3578,7 +3587,8 @@ private:
 	struct P3LProg { std::mutex m; p3::FlatProgress g; };
 	struct P3LSync { p3::LvSync s; std::shared_ptr<const p3::FlatPlan> plan; std::shared_ptr<P3LProg> prog; };
 	P3Long decode_p3_long_lv(int64_t slot, const std::vector<float> &x, int64_t a, int lv, const Snap &sp,
-	                         int mq_lv, int mq_cnt, const std::vector<MqLong> *mq_store, const P3LSync *pre);
+	                         int mq_lv, int mq_cnt, const std::vector<MqLong> *mq_store, const P3LSync *pre,
+	                         const std::chrono::steady_clock::time_point *vfb_until = nullptr);   // fix 340: no round of the second detection started later than this (null: no limit)
 	// The levels in order, as one decode tried them in turn: the first that decodes; memory ARQ products
 	// from the level that made them (the expected level, first).
 	static P3Long p3_long_pick(std::vector<P3Long> &rs);

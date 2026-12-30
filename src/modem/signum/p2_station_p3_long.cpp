@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Jeff Francis, N0GQ
 //
 // P2Station member functions, part 5 of 8 (split out of p2_station.hpp so they build in parallel).
+#include "p3_lines.hpp"
 #include "p2_station.hpp"
 #include "knobs.hpp"
 
@@ -327,7 +328,7 @@ void P2Station::link_watch()
 }
 
 void P2Station::long_products(int lv, const std::vector<float> &x, double fs, double t, bool both, bool first_odd,
-	                          std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1)
+	                          std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1, P3LongZ *zf_out)
 {
 	const p3::Layout &L = p3::layout_long(lv);
 	auto fill_wide = [&](const std::vector<std::array<std::complex<double>, 18>> &zf, bool odd, std::vector<std::complex<double>> &d) {
@@ -350,9 +351,11 @@ void P2Station::long_products(int lv, const std::vector<float> &x, double fs, do
 			}
 	};
 	if (!L.narrow) {
-		const auto zf = p3::demod_flat(lv, x.data(), long(x.size()), fs, t, 0, nullptr, -1, true);
+		auto zf = p3::demod_flat(lv, x.data(), long(x.size()), fs, t, 0, nullptr, -1, true);
+		if (p3::lines_on()) p3::cancel_lines(zf, L);    // fix 342: steady carriers under the tones taken out
 		if (both || !first_odd) fill_wide(zf, false, d0);
 		if (both || first_odd) fill_wide(zf, true, d1);
+		if (zf_out) *zf_out = std::move(zf);
 	} else {
 		if (both || !first_odd) fill_narrow(false, d0);
 		if (both || first_odd) fill_narrow(true, d1);
@@ -360,10 +363,12 @@ void P2Station::long_products(int lv, const std::vector<float> &x, double fs, do
 }
 
 void P2Station::long_products_planned(const p3::FlatPlan &P, const std::vector<float> &x,
-	                                  std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1, p3::FlatProgress *prog)
+	                                  std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1, p3::FlatProgress *prog, P3LongZ *zf_out)
 {
 	const p3::Layout &L = p3::layout_long(P.level);
-	const auto zf = p3::demod_flat_run(P, x.data(), long(x.size()), nullptr, prog);
+	auto zf = p3::demod_flat_run(P, x.data(), long(x.size()), nullptr, prog);
+	if (p3::lines_on()) p3::cancel_lines(zf, L);        // fix 342
+	struct Keep { P3LongZ *o; P3LongZ &z; ~Keep() { if (o) *o = std::move(z); } } keep{zf_out, zf};
 	for (int m = 0; m < 2; m++) {
 		auto &d = m ? d1 : d0;
 		d.assign(size_t(L.nwords()), std::complex<double>(0, 0));
@@ -421,8 +426,31 @@ double P2Station::long_debias(int lv, std::vector<std::complex<double>> &d)
 	return b;
 }
 
+// Fix 340: the header of a long packet at a wide level (SL3-6), read from one carrier map's products: the known
+// header words (pulses 1-8; two templates, by the counter's low bit) against the steps received, the common
+// rotation removed. 1 on a clean packet, about 1/sqrt(words) on noise (112-144 words: 0.08-0.09).
+double P2Station::long_hdr_score(int lv, const std::vector<std::complex<double>> &d)
+{
+	static const int kHdr[7] = {0, 0, 6, 14, 16, 18, 18};
+	if (lv < 3 || lv > 6) return 0;
+	const p3::lng::Level &T = p3::lng::level(lv);
+	const size_t h0 = size_t(kHdr[lv]), h1 = std::min(size_t(9 * kHdr[lv]), d.size());
+	double best = 0;
+	for (int c = 0; c < 2; c++) {
+		std::complex<double> acc = 0; int nw = 0;
+		for (size_t w = h0; w < h1; w++) {
+			const double a = std::abs(d[w]);
+			if (a > 0) acc += d[w] / a * std::polar(1.0, 2 * M_PI * double(T.tmpl[c][w] & 15) / 16.0);
+			nw++;
+		}
+		if (nw) best = std::max(best, std::abs(acc) / nw);
+	}
+	return best;
+}
+
 auto P2Station::decode_p3_long_lv(int64_t slot, const std::vector<float> &x, int64_t a, int lv, const Snap &sp,
-	                         int mq_lv, int mq_cnt, const std::vector<MqLong> *mq_store, const P3LSync *pre) -> P3Long
+	                         int mq_lv, int mq_cnt, const std::vector<MqLong> *mq_store, const P3LSync *pre,
+	                         const std::chrono::steady_clock::time_point *vfb_until) -> P3Long
 {
 	P3Long out;
 	const double fs = cfg_.fs, base = double(slot) + 0.8 * T_ - double(a);
@@ -460,11 +488,16 @@ auto P2Station::decode_p3_long_lv(int64_t slot, const std::vector<float> &x, int
 	static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;
 	const auto t0 = std::chrono::steady_clock::now();
 	const bool planned = !L.narrow && pre && pre->plan && pre->plan->ok && pre->plan->t0 == sy.t && pre->plan->df == 0 && pre->plan->lng && pre->plan->level == lv;
+	// Fix 340 (P3_LONG_VFB_OLD=1: off): the pulses are kept for the second detection below
+	static const int vfb = SIGNUM_KNOB("P3_LONG_VFB_OLD") ? 0 : [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 2; }();
+	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.2; }();
+	P3LongZ zf;
+	P3LongZ *const zk = vfb > 0 && !L.narrow ? &zf : nullptr;
 	if (planned) {
-		if (pre->prog) { std::lock_guard<std::mutex> lk(pre->prog->m); long_products_planned(*pre->plan, x, d0, d1, &pre->prog->g); }
-		else long_products_planned(*pre->plan, x, d0, d1);
+		if (pre->prog) { std::lock_guard<std::mutex> lk(pre->prog->m); long_products_planned(*pre->plan, x, d0, d1, &pre->prog->g, zk); }
+		else long_products_planned(*pre->plan, x, d0, d1, nullptr, zk);
 	}
-	else long_products(lv, x, fs, sy.t, !L.narrow, sy.odd, d0, d1);
+	else long_products(lv, x, fs, sy.t, !L.narrow, sy.odd, d0, d1, zk);
 	if (prof) std::fprintf(stderr, "P3 long level %d: demodulation %.1f ms (planned %d)\n", lv, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), int(planned));
 	const double b0 = long_debias(lv, d0), b1 = long_debias(lv, d1);   // fix 241
 	// Wide levels: both maps' Viterbis side by side (the compute pool), the sync's map taken first as
@@ -474,14 +507,41 @@ auto P2Station::decode_p3_long_lv(int64_t slot, const std::vector<float> &x, int
 	static const bool par_off = SIGNUM_KNOB("P3_LONG_PAR_OFF") != nullptr;
 	p3::LongRx rs[2];
 	const bool par2 = !par_off && !L.narrow && !d0.empty() && !d1.empty();
+	const auto v0 = std::chrono::steady_clock::now();
 	if (par2) par::parallel_for(2, [&](int oi) { const bool odd = oi ? !sy.odd : sy.odd; rs[oi] = long_decode_d(lv, odd ? d1 : d0); });
 	for (int oi = 0; oi < 2; oi++) {
 		const bool odd = oi ? !sy.odd : sy.odd;
 		const auto &d = odd ? d1 : d0;
 		if (d.empty()) continue;
-		const p3::LongRx r = par2 ? std::move(rs[oi]) : long_decode_d(lv, d);
+		if (!par2) rs[oi] = long_decode_d(lv, d);
+		const p3::LongRx &r = rs[oi];
 		if (r.ok) { out.ok = true; out.level = lv; out.data = r.data; out.status = r.status; out.perr = long_phase_err(lv, d); out.bias = odd ? b1 : b0; return out; }
 		if (L.narrow) break;                       // the sync's map only
+	}
+	// Fix 340: the Viterbi-fed second detection (P3_VFB, p3_rx.cpp finish_level) for long packets at the wide levels.
+	// A long packet that fails costs 3.75 s. Its failed decode's best guess, sent through the encoder again, is the
+	// phase reference of a second detection (P3_VFB rounds, memory P3_VFB_G). Only the carrier map whose header
+	// reads better is tried, and only where the header is there at all (P3_VFB_HDR), so noise alone gets no extra
+	// frame check. On a real-time station a round is started only while there is time for it before the answer
+	// (vfb_until: the decode's deadline less a margin; a round is taken to cost what the plain decodes just did),
+	// and never while the CPU fallback is on. Receive side only. P3_LONG_VFB_OLD=1: off.
+	if (zk && !zf.empty() && !d0.empty() && !d1.empty()) {
+		const double h0 = long_hdr_score(lv, d0), h1 = long_hdr_score(lv, d1);
+		const bool odd = h1 > h0;
+		p3::LongRx g = rs[(odd == sy.odd) ? 0 : 1];
+		const auto cost = std::chrono::steady_clock::now() - v0;
+		if (std::max(h0, h1) >= p3::vfb_hdr(lv) && !g.data.empty()) {
+			for (int round = 0; round < vfb; round++) {
+				if (vfb_until && std::chrono::steady_clock::now() + cost > *vfb_until) { out.vfb_skipped = true; break; }
+				auto dv = p3::vfb_products(L, zf, odd, p3::long_encode(lv, g.data.data(), g.status), odd ? b1 : b0, vfb_g);
+				const double b = long_debias(lv, dv);
+				const p3::LongRx r = long_decode_d(lv, dv);
+				if (p3::vfb_dbg()) std::fprintf(stderr, "[vfb] long SL%d round %d hdr %.3f ok %d\n", lv, round + 1, std::max(h0, h1), int(r.ok));
+				if (r.ok) { out.ok = true; out.level = lv; out.data = r.data; out.status = r.status; out.perr = long_phase_err(lv, dv); out.bias = (odd ? b1 : b0) + b; out.vfb = round + 1; return out; }
+				if (r.data.empty() || (r.data == g.data && r.status == g.status)) break;   // the same guess again: no further round can differ
+				g = r;
+			}
+		}
 	}
 	// memory ARQ: this copy's products (both maps), combined with the stored ones
 	if (mq) {
@@ -511,6 +571,43 @@ auto P2Station::decode_p3_long_lv(int64_t slot, const std::vector<float> &x, int
 				return out;
 			}
 		}
+		// Fix 341 (P3_MQ_VFB_OLD=1: off): the second detection on the memory-ARQ sum. The sum's failed decode is a
+		// better guess than any one copy's; every copy is detected again against it (its own carrier map and its own
+		// phase step) and the copies are summed again. The carrier maps by this copy's header, as fix 340.
+		static const bool mqv = SIGNUM_KNOB("P3_MQ_VFB_OLD") == nullptr;
+		bool all_z = mqv && zk && !zf.empty() && !stc.empty();
+		for (const auto *c : stc) if (c->zf.empty()) all_z = false;
+		if (all_z) {
+			const double h0 = long_hdr_score(lv, out.d0), h1 = long_hdr_score(lv, out.d1);
+			const int m0 = h1 > h0 ? 1 : 0;
+			p3::LongRx g = mr[m0];
+			const auto cost = (std::chrono::steady_clock::now() - v0) / 2;
+			if (std::max(h0, h1) >= p3::vfb_hdr(lv) && !g.data.empty()) {
+				for (int round = 0; round < vfb; round++) {
+					if (vfb_until && std::chrono::steady_clock::now() + cost > *vfb_until) { out.vfb_skipped = true; break; }
+					const auto wg = p3::long_encode(lv, g.data.data(), g.status);
+					auto sum = p3::vfb_products(L, zf, m0 != 0, wg, m0 ? b1 : b0, vfb_g);
+					long_debias(lv, sum);
+					sum = p3_mq_capped(sum);
+					for (size_t c = 0; c < stc.size(); c++) {
+						const bool odd = ((stc.size() - c) & 1) ? !m0 : m0;
+						auto d = p3::vfb_products(L, stc[c]->zf, odd, wg, odd ? stc[c]->b1 : stc[c]->b0, vfb_g);
+						long_debias(lv, d);
+						d = p3_mq_capped(d);
+						for (size_t w = 0; w < sum.size() && w < d.size(); w++) sum[w] += d[w];
+					}
+					const p3::LongRx r = long_decode_d(lv, sum);
+					if (p3::vfb_dbg()) std::fprintf(stderr, "[vfb] long SL%d memory ARQ (%zu copies) round %d ok %d\n", lv, stc.size() + 1, round + 1, int(r.ok));
+					if (r.ok && (mq_cnt < 0 || (r.status & 3) == mq_cnt)) {
+						out.ok = true; out.level = lv; out.data = r.data; out.status = r.status; out.marq = int(stc.size()) + 1; out.vfb = round + 1;
+						return out;
+					}
+					if (r.data.empty() || (r.data == g.data && r.status == g.status)) break;
+					g = r;
+				}
+			}
+		}
+		if (zk) { out.zf = std::move(zf); out.b0 = b0; out.b1 = b1; }   // kept with the products for the next copy
 	}
 	return out;
 }
@@ -519,8 +616,9 @@ auto P2Station::p3_long_pick(std::vector<P3Long> &rs) -> P3Long
 {
 	P3Long out;
 	for (auto &r : rs) {
-		if (r.mq_level) { out.mq_level = r.mq_level; out.d0 = std::move(r.d0); out.d1 = std::move(r.d1); }
-		if (r.ok) { out.ok = true; out.level = r.level; out.data = std::move(r.data); out.status = r.status; out.marq = r.marq; out.perr = r.perr; out.bias = r.bias; return out; }
+		if (r.mq_level) { out.mq_level = r.mq_level; out.d0 = std::move(r.d0); out.d1 = std::move(r.d1); out.zf = std::move(r.zf); out.b0 = r.b0; out.b1 = r.b1; }
+		if (r.vfb_skipped) out.vfb_skipped = true;
+		if (r.ok) { out.ok = true; out.level = r.level; out.data = std::move(r.data); out.status = r.status; out.marq = r.marq; out.perr = r.perr; out.bias = r.bias; out.vfb = r.vfb; return out; }
 	}
 	return out;
 }
@@ -614,17 +712,22 @@ void P2Station::launch_p3_long(int64_t slot)
 	static const bool prof = SIGNUM_KNOB("P3_PROF") != nullptr;
 	const auto w0 = std::chrono::steady_clock::now();
 	std::vector<std::shared_future<P3Long>> fin;
+	// Fix 340: the long packet's second detection only while there is time before the answer (two thin margins
+	// short of the decode's deadline), and not at all while the CPU fallback is on. Not real time: always.
+	const bool rt = cfg_.realtime;
+	const int64_t vfb_dl = std::max(reply_at(slot, true) - samples(0.003), slot + samples(kP3LongIn + 0.03));
+	const auto vfb_until = w0 + std::chrono::microseconds(cpu_fb_at(slot) ? 0 : int64_t(std::max(0.0, double(vfb_dl - n_) / cfg_.fs * 1e3 - 2 * kThinMs) * 1e3));
 	for (int lv : lvs) {
 		std::shared_future<P3LSync> sf;
 		std::shared_ptr<P3LProg> prog;
 		if (es_use) for (const auto &e : es.f) if (e.first == lv) sf = e.second;
 		if (es_use) for (const auto &e : es.prog) if (e.first == lv) prog = e.second;
-		auto job = [this, slot, x, a, lv, sp, mq_lv, mq_cnt, store, sf, prog, w0]() {
+		auto job = [this, slot, x, a, lv, sp, mq_lv, mq_cnt, store, sf, prog, w0, rt, vfb_until]() {
 			const auto q0 = std::chrono::steady_clock::now();
 			P3LSync pre;
 			if (sf.valid()) { pre = sf.get(); pre.prog = prog; }
 			const auto q1 = std::chrono::steady_clock::now();
-			P3Long r = decode_p3_long_lv(slot, *x, a, lv, *sp, mq_lv, mq_cnt, store.get(), sf.valid() ? &pre : nullptr);
+			P3Long r = decode_p3_long_lv(slot, *x, a, lv, *sp, mq_lv, mq_cnt, store.get(), sf.valid() ? &pre : nullptr, rt ? &vfb_until : nullptr);
 			if (prof) std::fprintf(stderr, "P3 long level %d: started %.1f ms after launch, sync wait %.1f ms, early %d, decode %.1f ms, ok %d\n", lv,
 			                       std::chrono::duration<double, std::milli>(q0 - w0).count(), std::chrono::duration<double, std::milli>(q1 - q0).count(), int(sf.valid()),
 			                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - q1).count(), int(r.ok));
@@ -740,7 +843,7 @@ void P2Station::on_p3_long(int64_t exp)
 		fs_submit(exp, exp - samples(0.02), exp + samples(1.3), 0);   // the frequency search (2026-11-14)
 		if (++misses_ > cfg_.timeout_cycles) { disconnect("timeout"); return; }
 		if (!r_short_pending && r.mq_level && r.mq_level == p3_rx_level_) {   // (not a copy of short packets)
-			mql_.push_back({r.mq_level, r.d0, r.d1});
+			mql_.push_back({r.mq_level, r.d0, r.d1, std::move(r.zf), r.b0, r.b1});
 			if (mql_.size() > kMqlMax) mql_.erase(mql_.begin());
 		}
 		const int lv_before = p3_rx_level_;
@@ -752,7 +855,8 @@ void P2Station::on_p3_long(int64_t exp)
 	p3l_last_ok_ = r.level;                      // the CPU fallback's steady state (p3_long_levels)
 	marq_clear();
 	mql_.clear();
-	if (r.marq) log("P3: memory ARQ: long packet decoded at SL" + std::to_string(r.level) + " from " + std::to_string(r.marq) + " copies");
+	if (r.marq) log("P3: memory ARQ: long packet decoded at SL" + std::to_string(r.level) + " from " + std::to_string(r.marq) + " copies" + (r.vfb ? ", by the second detection" : ""));
+	else if (r.vfb && debug_) log("P3: long packet decoded at SL" + std::to_string(r.level) + " by the second detection (round " + std::to_string(r.vfb) + ")");
 	const uint8_t status = r.status;
 	const int cnt = status & 3;
 	const bool fresh = p3_fresh(cnt, 10 + r.level, r.data.data(), int(r.data.size()));

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include "p3_rx.hpp"
+#include "p3_lines.hpp"
 #include "knobs.hpp"
 
 namespace fmodem::p3 {
@@ -55,7 +56,7 @@ LvSync sync_level(int level, const float *x, long n, double fs, double t0, doubl
 
 LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s, double df,
                          std::vector<std::complex<double>> *dd0, std::vector<std::complex<double>> *dd1,
-                         const FlatPlan *plan)
+                         const FlatPlan *plan, FlatZ *zf_out)
 {
 	LvRx out; out.level = level;
 	const Layout &L = layout(level);
@@ -88,6 +89,8 @@ LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s,
 	// a plan made while the packet arrived (fix 152), if it is for this level, timing and offset
 	const bool planned = plan && plan->ok && plan->level == level && plan->t0 == best_t && plan->df == df && plan->fs == fs && plan->p1 < 0 && !plan->lng;
 	if (flat) zf = planned ? demod_flat_run(*plan, x, n) : demod_flat(level, x, n, fs, best_t, df);
+	if (flat && lines_on()) cancel_lines(zf, L);       // fix 342: steady carriers under the tones taken out
+	struct KeepZ { FlatZ *o; FlatZ &z; ~KeepZ() { if (o) *o = std::move(z); } } keep_z{flat ? zf_out : nullptr, zf};   // fix 343 (at every return)
 	// memory ARQ: this copy's differential products for both maps, from the
 	// same demodulation (no second solve; 2026-10-18: a second one doubled
 	// the decode time of failed packets on the air)
@@ -333,7 +336,8 @@ void level_diffs(int level, const float *x, long n, double fs, const LvSync &s, 
 	const Layout &L = layout(level);
 	d0.assign(size_t(L.nwords()), {0, 0}); d1.assign(size_t(L.nwords()), {0, 0});
 	if (!L.narrow) {
-		const auto zf = demod_flat(level, x, n, fs, s.t, df);
+		auto zf = demod_flat(level, x, n, fs, s.t, df);
+		if (lines_on()) cancel_lines(zf, L);            // fix 342
 		for (int p = 1; p < L.npulses(); p++)
 			for (int j = 0; j < L.carriers(p); j++)
 				for (int odd = 0; odd < 2; odd++) {
@@ -355,7 +359,62 @@ void level_diffs(int level, const float *x, long n, double fs, const LvSync &s, 
 	}
 }
 
-Lv23Rx decode_level_diffs(int level, const std::vector<std::complex<double>> &d)
+std::vector<std::complex<double>> vfb_products(const Layout &L, const FlatZ &zf, bool odd, const std::vector<uint8_t> &wg, double bias, double mem)
+{
+	const int NP = std::min(L.npulses(), int(zf.size()));
+	std::vector<std::complex<double>> d(size_t(L.nwords()), std::complex<double>(0, 0));
+	// per pulse and tone: the word (if any) that steps into the pulse
+	std::vector<std::array<int, 18>> wi(static_cast<size_t>(NP));
+	for (auto &a : wi) a.fill(-1);
+	for (int p = 1; p < NP; p++)
+		for (int j = 0; j < L.carriers(p); j++) { const int idx = L.word_index(p, j); if (idx < int(wg.size())) wi[size_t(p)][size_t(L.carrier(p, j, odd))] = idx; }
+	std::array<std::complex<double>, 16> rot;                       // z_p against z_(p-1), by the word
+	for (int w = 0; w < 16; w++) rot[size_t(w)] = std::polar(1.0, -2 * M_PI * (double(w) + bias) / 16.0);
+	std::vector<std::complex<double>> F(static_cast<size_t>(NP)), G(static_cast<size_t>(NP));
+	std::vector<double> nf(static_cast<size_t>(NP)), ng(static_cast<size_t>(NP));
+	for (int k = 0; k < 18; k++) {
+		for (int p = 0; p < NP; p++) {
+			const int idx = p > 0 ? wi[size_t(p)][size_t(k)] : -1;
+			F[size_t(p)] = zf[size_t(p)][size_t(k)]; nf[size_t(p)] = 1.0;
+			if (idx >= 0) { F[size_t(p)] += mem * F[size_t(p - 1)] * rot[size_t(wg[size_t(idx)] & 15)]; nf[size_t(p)] += mem * nf[size_t(p - 1)]; }
+		}
+		for (int p = NP - 1; p >= 0; p--) {
+			const int idx = p + 1 < NP ? wi[size_t(p + 1)][size_t(k)] : -1;
+			G[size_t(p)] = zf[size_t(p)][size_t(k)]; ng[size_t(p)] = 1.0;
+			if (idx >= 0) { G[size_t(p)] += mem * G[size_t(p + 1)] * std::conj(rot[size_t(wg[size_t(idx)] & 15)]); ng[size_t(p)] += mem * ng[size_t(p + 1)]; }
+		}
+		for (int p = 1; p < NP; p++) {
+			const int idx = wi[size_t(p)][size_t(k)];
+			if (idx >= 0) d[size_t(idx)] = (G[size_t(p)] / ng[size_t(p)]) * std::conj(F[size_t(p - 1)] / nf[size_t(p - 1)]);
+		}
+	}
+	return d;
+}
+
+double level_hdr_score(int level, const std::vector<std::complex<double>> &d)
+{
+	if (level != 3 && level != 4 && level != 6) return 0;
+	static const auto tm = [] { std::array<std::array<std::vector<uint8_t>, 4>, 7> t; const std::vector<uint8_t> z(512, 0);
+	                            for (int lv : {3, 4, 6})
+	                                for (int c = 0; c < 4; c++) t[size_t(lv)][size_t(c)] = encode_level(lv, z.data(), uint8_t(c));
+	                            return t; }();
+	const Layout &L = layout(level);
+	const size_t h0 = size_t(L.carriers(0)), h1 = std::min(d.size(), size_t(level == 3 ? lv23::kHdr3 : level == 4 ? lv4::kHdr4 : 162));
+	double best = 0;
+	for (int c = 0; c < 4; c++) {
+		const auto &w = tm[size_t(level)][size_t(c)];
+		std::complex<double> acc = 0; int nw = 0;
+		for (size_t i = h0; i < h1; i++) {
+			const double a = std::abs(d[i]);
+			if (a > 0) acc += d[i] / a * std::polar(1.0, 2 * M_PI * double(w[i]) / 16.0);
+			nw++;
+		}
+		if (nw) best = std::max(best, std::abs(acc) / nw);
+	}
+	return best;
+}
+
+Lv23Rx decode_level_diffs(int level, const std::vector<std::complex<double>> &d, int counter)
 {
 	static const bool use_wt = SIGNUM_KNOB("P3_NO_WT") == nullptr;
 	std::vector<double> st(d.size(), 0.0), wt(d.size(), 1.0);
@@ -366,7 +425,7 @@ Lv23Rx decode_level_diffs(int level, const std::vector<std::complex<double>> &d)
 	}
 	if (c) for (size_t i = 0; i < d.size(); i++) wt[i] = std::abs(d[i]) / (m / c);
 	const double *w = use_wt && c ? wt.data() : nullptr;
-	return level == 6 ? sl6_decode(st.data(), w) : level == 4 ? lv4_decode(st.data(), w) : lv23_decode(level, st.data(), -1, w);
+	return level == 6 ? sl6_decode(st.data(), w) : level == 4 ? lv4_decode(st.data(), w) : lv23_decode(level, st.data(), counter, w);
 }
 
 }  // namespace fmodem::p3

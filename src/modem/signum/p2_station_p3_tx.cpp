@@ -614,6 +614,87 @@ std::vector<int> P2Station::p3_try_levels(int lv, bool up)
 	return v;
 }
 
+bool P2Station::p3_marq_sl5(const std::vector<std::complex<double>> &dd, const std::vector<std::complex<double>> &z5, double hscore, int parity,
+                            const std::vector<const MqCopy *> &st, int mq_cnt, p3::RxResult &out, int &vfb_round)
+{
+	vfb_round = 0;
+	if (st.empty()) return false;
+	auto sum = p3_mq_capped(dd);
+	for (const auto *c : st) { const auto cd = p3_mq_capped(c->d0); for (size_t w = 0; w < sum.size() && w < cd.size(); w++) sum[w] += cd[w]; }
+	p3::RxResult g = p3::sl5_decode_diffs(sum);
+	if (g.ok && (g.info[p3::kDataBytes] & 3) == mq_cnt) { out = g; return true; }
+	// fix 343 (P3_MQ_VFB_OLD=1: off): the second detection on the sum, as p3_marq_flat
+	static const bool mqv = SIGNUM_KNOB("P3_MQ_VFB_OLD") == nullptr;
+	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 2; }();
+	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.2; }();
+	if (!mqv || vfb <= 0 || z5.empty() || hscore < p3::vfb_hdr(5)) return false;
+	for (const auto *c : st) if (c->z5.empty()) return false;
+	for (int round = 0; round < vfb; round++) {
+		const auto wg = p3::encode(g.info, parity, false);
+		sum = p3_mq_capped(p3::sl5_vfb_products(z5, wg, vfb_g));
+		for (const auto *c : st) { const auto cd = p3_mq_capped(p3::sl5_vfb_products(c->z5, wg, vfb_g)); for (size_t w = 0; w < sum.size() && w < cd.size(); w++) sum[w] += cd[w]; }
+		const p3::RxResult rr = p3::sl5_decode_diffs(sum);
+		if (p3::vfb_dbg()) std::fprintf(stderr, "[vfb] SL5 memory ARQ (%zu copies) round %d ok %d\n", st.size() + 1, round + 1, int(rr.ok));
+		if (rr.ok && (rr.info[p3::kDataBytes] & 3) == mq_cnt) { out = rr; vfb_round = round + 1; return true; }
+		if (std::memcmp(rr.info, g.info, sizeof rr.info) == 0) break;   // the same guess again
+		g = rr;
+	}
+	return false;
+}
+
+// Memory ARQ for a short packet at SL2, SL3, SL4 or SL6: the newest copy's products (both carrier maps: a failed
+// copy's map is unknown) summed with the stored copies' (oldest first) and decoded. The carrier map alternates with
+// every transmission, so there are two combinations (which map the newest copy has). The expected counter must
+// match. True: decoded, in `out`; vfb_round: 0, or the round of the second detection that decoded it (fix 343).
+bool P2Station::p3_marq_flat(int l, const std::vector<std::complex<double>> &d0, const std::vector<std::complex<double>> &d1, const p3::FlatZ &zf,
+                             const std::vector<const MqCopy *> &st, int mq_cnt, p3::Lv23Rx &out, int &vfb_round)
+{
+	vfb_round = 0;
+	if (st.empty()) return false;
+	p3::Lv23Rx gs[2];                              // each combination's failed guess (fix 343)
+	for (int m0 = 0; m0 < 2; m0++) {
+		auto sum = p3_mq_capped(m0 ? d1 : d0);
+		for (size_t c = 0; c < st.size(); c++) {
+			const bool odd = ((st.size() - c) & 1) ? !m0 : m0;   // one map flip per transmission back
+			const auto d = p3_mq_capped(odd ? st[c]->d1 : st[c]->d0);
+			for (size_t w = 0; w < sum.size() && w < d.size(); w++) sum[w] += d[w];
+		}
+		const p3::Lv23Rx rr = p3::decode_level_diffs(l, sum);
+		if (rr.ok && (rr.status & 3) == mq_cnt) { out = rr; return true; }
+		gs[m0] = p3::last_try();
+	}
+	// Fix 343 (P3_MQ_VFB_OLD=1: off): the second detection (P3_VFB) on the memory-ARQ sum, as fix 341 does for long
+	// packets. The sum's failed decode is a better guess than one copy's; every copy is detected again against it
+	// (its own carrier map) and the copies are summed again. The newest copy's map by its header, and only where
+	// the header is there (P3_VFB_HDR). SL3: the expected counter's template only (one frame check a round).
+	static const bool mqv = SIGNUM_KNOB("P3_MQ_VFB_OLD") == nullptr;
+	static const int vfb = [] { const char *e = SIGNUM_KNOB("P3_VFB"); return e ? std::atoi(e) : 2; }();
+	static const double vfb_g = [] { const char *e = SIGNUM_KNOB("P3_VFB_G"); return e ? std::atof(e) : 0.2; }();
+	if (!mqv || vfb <= 0 || zf.empty() || (l != 3 && l != 4 && l != 6)) return false;
+	for (const auto *c : st) if (c->zf.empty()) return false;
+	const p3::Layout &L = p3::layout(l);
+	const double h0 = p3::level_hdr_score(l, d0), h1 = p3::level_hdr_score(l, d1);
+	if (std::max(h0, h1) < p3::vfb_hdr(l)) return false;
+	const int m0 = h1 > h0 ? 1 : 0;
+	p3::Lv23Rx g = gs[m0];
+	for (int round = 0; round < vfb && !g.data.empty(); round++) {
+		const auto wg = p3::encode_level(l, g.data.data(), g.status);
+		auto sum = p3_mq_capped(p3::vfb_products(L, zf, m0 != 0, wg, 0, vfb_g));
+		for (size_t c = 0; c < st.size(); c++) {
+			const bool odd = ((st.size() - c) & 1) ? !m0 : m0;
+			const auto d = p3_mq_capped(p3::vfb_products(L, st[c]->zf, odd, wg, 0, vfb_g));
+			for (size_t w = 0; w < sum.size() && w < d.size(); w++) sum[w] += d[w];
+		}
+		const p3::Lv23Rx rr = p3::decode_level_diffs(l, sum, mq_cnt);
+		if (p3::vfb_dbg()) std::fprintf(stderr, "[vfb] SL%d memory ARQ (%zu copies) round %d ok %d\n", l, st.size() + 1, round + 1, int(rr.ok));
+		if (rr.ok && (rr.status & 3) == mq_cnt) { out = rr; vfb_round = round + 1; return true; }
+		const p3::Lv23Rx &t = p3::last_try();
+		if (t.data.empty() || (t.data == g.data && t.status == g.status)) break;   // the same guess again
+		g = t;
+	}
+	return false;
+}
+
 std::vector<float> P2Station::p3_window(int64_t a, int64_t b, bool blank) const
 {
 	std::vector<float> x(size_t(std::max<int64_t>(b - a, 1)), 0.0f);
@@ -912,39 +993,28 @@ void P2Station::launch_p3(int64_t slot, double search_ms)
 			if (l == 5) {
 				const bool want = l == mq_lv && !SIGNUM_KNOB("P3_NO_MARQ");
 				std::vector<std::complex<double>> dd;
-				r = p3::finish_at(xd, n, fs, sy.s5, want ? &dd : nullptr, sy.plan5.get());
+				std::vector<std::complex<double>> zs5;       // fix 343
+				r = p3::finish_at(xd, n, fs, sy.s5, want ? &dd : nullptr, sy.plan5.get(), want ? &zs5 : nullptr);
 				r.t0 += double(a);
 				r.hscore = 5;
 				if (!r.ok && want) {
 					r.mq_level = 5; r.mq_d0 = std::move(dd);
-					if (!st.empty()) {
-						auto sum = p3_mq_capped(r.mq_d0);
-						for (const auto *c : st) { const auto cd = p3_mq_capped(c->d0); for (size_t w = 0; w < sum.size() && w < cd.size(); w++) sum[w] += cd[w]; }
-						const p3::RxResult rr = p3::sl5_decode_diffs(sum);
-						if (rr.ok && (rr.info[p3::kDataBytes] & 3) == mq_cnt) { r.r = rr; r.ok = true; r.marq = int(st.size()) + 1; }
-					}
+					r.mq_z5 = std::move(zs5);
+					p3::RxResult rr; int vr = 0;
+					if (p3_marq_sl5(r.mq_d0, r.mq_z5, sy.s5.hb.score, sy.s5.hb.parity, st, mq_cnt, rr, vr)) { r.r = rr; r.ok = true; r.marq = int(st.size()) + 1; r.vfb = vr; }
 				}
 				if (p3_diag()) std::fprintf(stderr, "P3 diag: SL5 %s, sync %.2f ms from the slot, header %.3f (slot %.4f s)\n", r.ok ? "ok" : "failed", (sy.s5.tb - base) / fs * 1000.0, sy.s5.hb.score, (double(a) + base) / fs - 0.8 * p3::kT);
 				return r;
 			}
 			const bool want = l == mq_lv && !SIGNUM_KNOB("P3_NO_MARQ");
-			auto q = p3::finish_level(l, xd, n, fs, sy.s, 0, want ? &r.mq_d0 : nullptr, want ? &r.mq_d1 : nullptr, sy.plan.get());
+			auto q = p3::finish_level(l, xd, n, fs, sy.s, 0, want ? &r.mq_d0 : nullptr, want ? &r.mq_d1 : nullptr, sy.plan.get(), want ? &r.mq_z : nullptr);
+			if (q.ok) r.mq_z.clear();
 			if (!q.ok && want) {
 				r.mq_level = l;
-				// the carrier map alternates with every transmission: two
-				// combinations (which map the newest copy has)
-				for (int m0 = 0; m0 < 2 && !st.empty() && !q.ok; m0++) {
-					auto sum = p3_mq_capped(m0 ? r.mq_d1 : r.mq_d0);
-					for (size_t c = 0; c < st.size(); c++) {
-						const bool odd = ((st.size() - c) & 1) ? !m0 : m0;   // one map flip per transmission back
-						const auto d = p3_mq_capped(odd ? st[c]->d1 : st[c]->d0);
-						for (size_t w = 0; w < sum.size() && w < d.size(); w++) sum[w] += d[w];
-					}
-					const p3::Lv23Rx rr = p3::decode_level_diffs(l, sum);
-					if (rr.ok && (rr.status & 3) == mq_cnt) {
-						q.ok = true; q.data = rr.data; q.status = rr.status; q.t0 = sy.s.t; q.step_bias = 0; q.agree = rr.agree;
-						r.marq = int(st.size()) + 1;
-					}
+				p3::Lv23Rx rr; int vr = 0;
+				if (!st.empty() && p3_marq_flat(l, r.mq_d0, r.mq_d1, r.mq_z, st, mq_cnt, rr, vr)) {
+					q.ok = true; q.data = rr.data; q.status = rr.status; q.t0 = sy.s.t; q.step_bias = 0; q.agree = rr.agree;
+					r.marq = int(st.size()) + 1; r.vfb = vr;
 				}
 			}
 			if (p3_diag()) std::fprintf(stderr, "P3 diag: SL%d %s, sync %.2f ms from the slot, fit %.3f (slot %.4f s)\n", l, q.ok ? "ok" : "failed", (sy.s.t - base) / fs * 1000.0, sy.s.r, (double(a) + base) / fs - 0.8 * p3::kT);

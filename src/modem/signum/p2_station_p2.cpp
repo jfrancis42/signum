@@ -1046,7 +1046,7 @@ void P2Station::on_packet(int64_t exp, bool waited_long, bool relook)
 			if (p3_bk_repeat(exp)) return;                 // fix 270: the peer's break-in again
 			// memory ARQ: keep this copy (at the expected level) for the repeat
 			if (r.mq_level && r.mq_level == p3_rx_level_) {
-				mq3_.push_back({r.mq_level, r.mq_d0, r.mq_d1});
+				mq3_.push_back({r.mq_level, r.mq_d0, r.mq_d1, std::move(r.mq_z), std::move(r.mq_z5)});
 				if (mq3_.size() > mq3_max()) mq3_.erase(mq3_.begin());
 			}
 			const int lv_before = p3_rx_level_;

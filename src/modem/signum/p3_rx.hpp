@@ -32,16 +32,32 @@ inline std::vector<uint8_t> encode_level(int level, const uint8_t *data, uint8_t
 // Demodulate the whole packet at the sync_level() timing and decode.
 // df: the carrier frequency offset (Hz) to remove, tracked by the caller
 // (P3 link: from the SL5 headers).
+typedef std::vector<std::array<std::complex<double>, 18>> FlatZ;   // a flat level's pulses per tone (demod_flat)
+// zf_out (fix 343): the packet's pulses, for the second detection of a memory-ARQ sum (flat levels).
 LvRx finish_level(int level, const float *x, long n, double fs, const LvSync &s, double df = 0,
                          std::vector<std::complex<double>> *dd0 = nullptr, std::vector<std::complex<double>> *dd1 = nullptr,
-                         const FlatPlan *plan = nullptr);
+                         const FlatPlan *plan = nullptr, FlatZ *zf_out = nullptr);
+
+// The second detection's products (P3_VFB; fixes 340, 341, 343): every step of the packet read again with a guess
+// of the packet's words (wg, in the layout's word order) as the phase reference. For the step into pulse p of a
+// tone, the pulses before p-1, turned forward to p-1 by the guess's words, and the pulses after p, turned back to
+// p, are more looks at the same two phasors; each pulse further away counts mem times less. The guess's word at p
+// itself is in neither sum. bias: a common phase step (1/16 turn) added to every word of the guess (long packets:
+// what long_debias took off). L: the packet's layout (short or long); odd: its carrier map.
+std::vector<std::complex<double>> vfb_products(const Layout &L, const FlatZ &zf, bool odd, const std::vector<uint8_t> &wg, double bias, double mem);
+
+// The header of a short packet at SL3, SL4 or SL6 read from one carrier map's products: the known header words
+// (four templates, by the packet counter) against the steps, the common rotation removed. 1: clean; noise: about
+// 1/sqrt(words). (finish_level's own P3_VFB_HDR check reads the same from the pulses.)
+double level_hdr_score(int level, const std::vector<std::complex<double>> &d);
 
 // Memory ARQ (2026-10-18): one copy's differential products per word for
 // both carrier maps (a failed copy's map is unknown), and a decode from
 // (summed) products.
 void level_diffs(int level, const float *x, long n, double fs, const LvSync &s, double df,
                         std::vector<std::complex<double>> &d0, std::vector<std::complex<double>> &d1);
-Lv23Rx decode_level_diffs(int level, const std::vector<std::complex<double>> &d);
+// counter (SL2, SL3): the packet counter whose template alone is tried (-1: all four, as always).
+Lv23Rx decode_level_diffs(int level, const std::vector<std::complex<double>> &d, int counter = -1);
 
 inline LvRx decode_level(int level, const float *x, long n, double fs, double t0, double search_ms, double df = 0)
 {

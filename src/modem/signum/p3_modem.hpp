@@ -326,7 +326,9 @@ struct RxPacket { bool ok = false; double t0 = 0; bool odd = false; int parity =
 	// z_p conj(z_(p-1)) at the expected level, for both carrier maps (SL5:
 	// one, its map known from the header, bias removed); marq = decoded only
 	// from copies combined
-	int mq_level = 0; std::vector<std::complex<double>> mq_d0, mq_d1; int marq = 0; double agree = 1; };   // agree: the decode's (p3::RxResult)
+	int mq_level = 0; std::vector<std::complex<double>> mq_d0, mq_d1; int marq = 0; double agree = 1;
+	std::vector<std::array<std::complex<double>, 18>> mq_z; int vfb = 0;
+	std::vector<std::complex<double>> mq_z5; };       // fix 343, SL5: this copy's data-tone pulses (sl5 rows, below)   // fix 343: this copy's pulses (flat levels); decoded by the second detection's round n   // agree: the decode's (p3::RxResult)
 
 // Timing and frequency from the header alone (pulses 0..kHdrPulses): needs
 // only the first ~0.1 s of the packet, so a real-time receiver can run it
@@ -335,12 +337,19 @@ struct Sync5 { HeaderScore hb; double tb = 0; };
 Sync5 sync_at(const float *x, long n, double fs, double t0, double search_ms = 5.0);
 
 // Demodulate the whole packet at the sync_at() timing, Viterbi.
-RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vector<std::complex<double>> *dd = nullptr, const DemodPlan *plan = nullptr);
+RxPacket finish_at(const float *x, long n, double fs, const Sync5 &s, std::vector<std::complex<double>> *dd = nullptr, const DemodPlan *plan = nullptr,
+                   std::vector<std::complex<double>> *zs = nullptr);
 
 // SL5 memory ARQ: the data words' differential products of one copy (its
 // own map and bias removed), and a decode from summed products.
 std::vector<std::complex<double>> sl5_diffs(const float *x, long n, double fs, const Sync5 &s);
 RxResult sl5_decode_diffs(const std::vector<std::complex<double>> &dd);
+// Fix 343: SL5's second detection (P3_VFB) for a memory-ARQ sum. rows: one copy's pulses in word-slot order, the
+// header's bias turned out: rows[j * (kDataPulses + 1) + q], q = 0 the last header pulse, q = i + 1 data pulse i, so
+// that rows_q conj(rows_(q-1)) is the copy's product for word i * kCarriers + j (as finish_at's dd). finish_at fills
+// them (zs). sl5_vfb_products: every step read again with the guess's words wg (encode()'s, all kWords of them)
+// as the phase reference, as p3::vfb_products (p3_rx.hpp) does for the other levels.
+std::vector<std::complex<double>> sl5_vfb_products(const std::vector<std::complex<double>> &rows, const std::vector<uint8_t> &wg, double mem);
 
 // Decode one packet whose pulse 0 centre is near t0 (samples): refine timing
 // on the header, estimate the frequency offset, demodulate, Viterbi.

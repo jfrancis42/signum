@@ -815,7 +815,7 @@ void P2Station::on_p3(int64_t ref, int step)
 			++su_fail_;
 			const int su_mq_lv = p3_su_mq_level();
 			if (p3_su_mq_cnt_ >= 0 && su_mq_src.mq_level && su_mq_src.mq_level == su_mq_lv) {   // fix 295
-				mq3_.push_back({su_mq_src.mq_level, su_mq_src.mq_d0, su_mq_src.mq_d1});
+				mq3_.push_back({su_mq_src.mq_level, su_mq_src.mq_d0, su_mq_src.mq_d1, su_mq_src.mq_z, su_mq_src.mq_z5});
 				if (mq3_.size() > mq3_max()) mq3_.erase(mq3_.begin());
 			}
 			if (su_fail_ == 2 && p3_rx_level_ > 1) {

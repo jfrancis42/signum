@@ -850,7 +850,8 @@ void P2Station::on_p3(int64_t ref, int step)
 			// Fix 268: R is SL1 long, as for a break-in's answer (the reference unit answered our repeated A2 with R
 			// in the emulator; sent short, nothing was taken). P3_A2_Q_OLD=1: short as before.
 			if (cs == p2arq::CS_R && !a2_q_old && !SIGNUM_KNOB("P3_NO_LONG") && p3::long_payload(1) > 0) p3_long_ = true;
-			log("P3: A2 answered with " + std::string(1, p2arq::kCsName[cs]) + ", level " + std::to_string(p3_level_) + (p3_long_ ? " (long)" : ""));
+			p3_soft_r_ = p3_long_ && !p3_hard_read(cs) ? 0 : -1;   // fix 306
+			log("P3: A2 answered with " + std::string(1, p2arq::kCsName[cs]) + ", level " + std::to_string(p3_level_) + (p3_long_ ? " (long)" : "") + (p3_soft_r_ >= 0 ? " (a soft reading)" : ""));
 			state_ = ST_ISS; new_send_turn(); misses_ = 0;
 			counter_ = 2;                                   // the first P3 packet is counter 3
 			expect_ack_ = 1;                                // then Q, P, Q ...
@@ -942,7 +943,8 @@ void P2Station::on_p3(int64_t ref, int step)
 		if (cs == p2arq::CS_T || cs == p2arq::CS_S || cs == p2arq::CS_P || cs == p2arq::CS_R) {
 			p3_level_ = bk_letter_level(cs);
 			p3_long_ = cs == p2arq::CS_R && !SIGNUM_KNOB("P3_NO_LONG") && p3::long_payload(1) > 0;
-			log("P3: break-in answered with " + std::string(1, p2arq::kCsName[cs]) + ", sending at level " + std::to_string(p3_level_) + (p3_long_ ? " (long)" : ""));
+			p3_soft_r_ = p3_long_ && !p3_hard_read(cs) ? 0 : -1;   // fix 306
+			log("P3: break-in answered with " + std::string(1, p2arq::kCsName[cs]) + ", sending at level " + std::to_string(p3_level_) + (p3_long_ ? " (long)" : "") + (p3_soft_r_ >= 0 ? " (a soft reading)" : ""));
 			state_ = ST_ISS; new_send_turn(); misses_ = 0;
 			if (lv_guessed) p3_guess_rep_ = 0;      // fix 276
 			counter_ = 2;
@@ -1148,6 +1150,19 @@ void P2Station::on_p3(int64_t ref, int step)
 		if (cs < 0 && soft_ans && look_soft_ >= 0.45 && look_margin_ >= 0.40) {
 			cs = look_soft_cs_; guess = true;
 			log(std::string("P3: B1 answer read as soft ") + p2arq::kCsName[cs] + " only: taken (fix 210)");
+		}
+		// Fix 307: (2) for a soft P too. A caller that took our B1 answers each B1 sent after it as a failed
+		// packet, P after two, then P and T for good: it never sends its first letter again. Read only as a soft
+		// P, it was never taken, and we sent B1 for the whole set-up timeout (simulator, residential 8 dB, seed
+		// 9203: the caller's T read as nothing, its P's as soft P 0.50-0.59, margin 0.38-0.66, 90 s, nothing
+		// delivered either way). The bar is (1)'s. Unlike (1), no B1 again when the greeting draws no letter: after
+		// its P the caller's letters are weak P's and T's, and going back to B1 there would undo the set-up (inferred, not measured). A soft P that
+		// was noise (the caller still waiting for B1) is then handled no better than a misread hard P was before.
+		// P3_B1_SOFT_P_OLD=1: as before (a hard P only).
+		static const bool soft_p_old = SIGNUM_KNOB("P3_B1_SOFT_P_OLD") != nullptr;
+		if (cs < 0 && !soft_p_old && b1_resends_ > 0 && look_soft_cs_ == p2arq::CS_P && look_soft_ >= 0.45 && look_margin_ >= 0.40) {
+			cs = p2arq::CS_P;
+			log("P3: B1 answer read as soft P only after our B1 went again: its fall-back, taken (fix 307)");
 		}
 		if (cs == p2arq::CS_P && b1_resends_ > 0) {
 			const int path = b1_soft_ == p2arq::CS_S ? p2arq::CS_S : p2arq::CS_T;

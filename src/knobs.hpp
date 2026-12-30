@@ -490,6 +490,8 @@ inline constexpr Knob kKnobs[] = {
 	{"P3_ANS_T_OLD", Type::Flag, Cat::Test, "fix 265: 5th T after T answer lowers", "Old (fix 265 off): T after the break-in's T answer is always a repeat request"},
 	{"P3_BACKOFF_OLD", Type::Flag, Cat::Test, "computer back-off on evidence (fix 264)", "Test: old computer back-off (every late or thin decode counts at once)"},
 	{"P3_BKGATE_EXACT", Type::Flag, Cat::Test, "one pulse of slack", "Old (fix 289 off): an off-track P3 break-in paired only with a look exactly one cycle earlier"},
+	{"P3_B1_SOFT_P_OLD", Type::Flag, Cat::Test, "fix 307 on", "Old (fix 307 off): the callee takes the caller's fall-back P after B1 sent again only when read hard"},
+	{"P3_SOFT_R_OLD", Type::Flag, Cat::Test, "fix 306 on", "Old (fix 306 off): our long SL1 packets sent on a soft R reading stay long when the receiver answers T"},
 	{"P3_BK_GUESS_OLD", Type::Flag, Cat::Test, "fix 276 on", "Old (fix 276 off): the guessed level kept on repeated P"},
 	{"P3_BK_OWN_BELOW", Type::Double, Cat::Tune, "0.75", "P3 break-in: tracked soft score below which the burst's own timing is tried (0.75)"},
 	{"P3_BK_OWN_OLD", Type::Flag, Cat::Test, "fix 266 on", "Old (fix 266 off): weak tracked break-in reading kept as is"},

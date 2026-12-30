@@ -19,7 +19,14 @@ version; this page keeps the detail. Each item says what was measured and where 
   long level-1 packet now notices and follows the caller (fix 288). In
   the simulator no stall was seen in 138 links on polar flutter 25 dB
   with these fixes, but a cause rarer than about 1 in 100 links cannot
-  be ruled out, and none of this has been seen on the air.
+  be ruled out, and none of this has been seen on the air. A sweep of
+  two-way chat (2026-12-29, 288 links, 8-16 dB) found two more, both
+  fixed: the caller reading the called station's S as a weak R and
+  sending long level-1 packets it could not read (fix 306), and the
+  called station never taking the caller's fall-back P because it read
+  it only weakly (fix 307). A sender that misreads a plain
+  acknowledgement as R later in the link (not in set-up) is not covered
+  by fix 306; it has not been seen.
 - **P3 calls on one bench radio pair.** On the air bench, P3 calls from
   an IC-7300 to an FT-817 connected and delivered nothing in 13 of 13
   runs one morning, then every line in 10 of the next 11, with nothing

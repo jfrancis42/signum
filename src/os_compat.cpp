@@ -758,11 +758,18 @@ std::string exe_path()
 	return p;
 }
 
+// the process environment's value of a variable (a Win32 call: these are system variables, not Signum knobs)
+static std::wstring win_env(const char *name)
+{
+	wchar_t b[MAX_PATH * 4];
+	const DWORD n = ::GetEnvironmentVariableW(widen(name).c_str(), b, DWORD(sizeof b / sizeof b[0]));
+	return n > 0 && n < DWORD(sizeof b / sizeof b[0]) ? std::wstring(b, n) : std::wstring();
+}
 static void set_dir_env(const char *name, const char *from)
 {
-	if (const char *have = std::getenv(name)) if (*have) return;
-	const wchar_t *e = _wgetenv(widen(from).c_str());
-	if (!e || !*e) return;
+	if (!win_env(name).empty()) return;
+	const std::wstring e = win_env(from);
+	if (e.empty()) return;
 	std::string d = narrow(e);
 	for (char &c : d) if (c == '\\') c = '/';
 	::_putenv_s(name, d.c_str());

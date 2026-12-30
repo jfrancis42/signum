@@ -3,6 +3,12 @@
 What each version added and fixed, newest first. Packages for 1.0.2 and
 later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
+## Unreleased
+
+Fixed:
+- **knobs lint clean** (fix 310): the Windows `set_dir_env` read the system variables through a computed `getenv`/`_wgetenv`
+  name, which `tools/knobs_lint.sh` rejects; it now uses `GetEnvironmentVariableW` (HOME, XDG_* stay registered knobs).
+
 ## 3.0.0-pre5 (pre-release, 2026-12-28)
 
 Changed:

@@ -48,6 +48,9 @@ struct PanelOut {
 	// The radio's frequency (Hz) from the rig control the PTT uses (src/radio/ptt.hpp, rig:): set by the program;
 	// < 0: no rig control, 0: not known (yet, or no answer for 10 s). The panel's "freq_khz".
 	double rig_hz = -1;
+	// The GPS readouts (the GUI's seven-segment lat/lon/speed/course/altitude): gps_fix is the object's JSON ("" = no fix,
+	// none while the lamp is "locked" or off), in SI units (speed m/s, altitude m); gps_units is what the GUI shows them in.
+	std::string gps_fix, gps_units = "imperial";
 	std::string gps;                                 // the GPS lamp colour ("red"/"yellow"/"green"), or "" for no lamp (--gps off)
 	bool open(const char *path) { f = std::fopen(path, "w"); return f != nullptr; }
 	// settings: the station's MODEM settings (OFDM build), shown by the TUI.
@@ -119,7 +122,11 @@ struct PanelOut {
 			j += a;
 			if (rig_hz > 0) { std::snprintf(a, sizeof a, ",\"freq_khz\":%.2f", rig_hz / 1000.0); j += a; }
 			else j += ",\"freq_khz\":null";
-			if (!gps.empty()) j += ",\"gps\":\"" + gps + "\"";   // the GPS status lamp (--gps)
+			if (!gps.empty()) {
+				j += ",\"gps\":\"" + gps + "\"";   // the GPS status lamp (--gps)
+				j += ",\"gps_units\":\"" + gps_units + "\"";
+				if (!gps_fix.empty() && gps != "locked") j += ",\"gps_fix\":" + gps_fix;
+			}
 		}
 		const auto &ps = st.panel_stats();
 		auto letters = [](const std::array<int, 5> &c) { std::string r; for (int k = 0; k < 5; k++) r += (k ? "," : "") + std::to_string(c[size_t(k)]); return r; };

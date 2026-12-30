@@ -23,6 +23,7 @@
 #include <atomic>
 #include <mutex>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -47,7 +48,15 @@ public:
 			if (m >= 0) mode_ = m;
 			tpv_t_ = now;
 			double la, lo;   // the position (docs/md/position.md), with a 2D/3D fix
-			if (mode_ >= 2 && num_field(s, "lat", la) && num_field(s, "lon", lo) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180) { lat_ = la; lon_ = lo; pos_t_ = now; }
+			if (mode_ >= 2 && num_field(s, "lat", la) && num_field(s, "lon", lo) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180) {
+				lat_ = la; lon_ = lo; pos_t_ = now;
+				// the display's extras (the GUI's GPS readouts): speed (m/s), track (degrees true), altitude (m, 3D only);
+				// each from this report alone, so a field gpsd leaves out is not shown stale
+				double v;
+				d_.speed_ok = num_field(s, "speed", v) && v >= 0; d_.speed_ms = d_.speed_ok ? v : 0;
+				d_.track_ok = num_field(s, "track", v) && v >= 0 && v < 361; d_.track_deg = d_.track_ok ? v : 0;
+				d_.alt_ok = mode_ >= 3 && (num_field(s, "altMSL", v) || num_field(s, "altHAE", v) || num_field(s, "alt", v)); d_.alt_m = d_.alt_ok ? v : 0;
+			}
 		} else if (cls == "DEVICES") {
 			const size_t k = s.find("\"devices\"");
 			const size_t b = k == std::string::npos ? std::string::npos : s.find('[', k);
@@ -65,6 +74,9 @@ public:
 		return "yellow";
 	}
 	int mode() const { return mode_; }
+	// What the GPS readouts show besides the position (from the last TPV with a fix)
+	struct Extras { bool speed_ok = false, track_ok = false, alt_ok = false; double speed_ms = 0, track_deg = 0, alt_m = 0; };
+	const Extras &extras() const { return d_; }
 	// The last position with a fix: false if none (or older than max_age_s).
 	bool position(double now, double max_age_s, double &lat, double &lon) const { if (now - pos_t_ > max_age_s) return false; lat = lat_; lon = lon_; return true; }
 
@@ -72,6 +84,7 @@ private:
 	bool connected_ = false, device_ = false;
 	int mode_ = 0;
 	double tpv_t_ = -1e9, pos_t_ = -1e9, lat_ = 0, lon_ = 0;
+	Extras d_;
 	static bool num_field(const std::string &s, const char *name, double &v)
 	{
 		const std::string key = std::string("\"") + name + "\"";
@@ -164,6 +177,24 @@ public:
 		return pmode_;
 	}
 
+	// The GPS readouts' data (one gpsd connection serves them and the position): the last fix as above plus speed,
+	// track and altitude. mode 0 = no fix; age: seconds since the fix.
+	struct Data {
+		int mode = 0; double lat = 0, lon = 0, age = 0; GpsStatus::Extras x;
+		// the panel's "gps_fix" object, SI units; "" without a fix. Speed, track and altitude are null when gpsd gave none
+		// (a 2D fix has no altitude)
+		std::string json() const
+		{
+			if (mode < 2) return "";
+			char b[256], v[3][32];
+			auto f = [&](int k, bool ok, double x, const char *fmt) { if (ok) std::snprintf(v[k], sizeof v[k], fmt, x); else std::snprintf(v[k], sizeof v[k], "null"); };
+			f(0, x.speed_ok, x.speed_ms, "%.2f"); f(1, x.track_ok, x.track_deg, "%.1f"); f(2, x.alt_ok, x.alt_m, "%.1f");
+			std::snprintf(b, sizeof b, "{\"mode\":%d,\"lat\":%.6f,\"lon\":%.6f,\"speed_ms\":%s,\"track\":%s,\"alt_m\":%s}", mode, lat, lon, v[0], v[1], v[2]);
+			return b;
+		}
+	};
+	Data data() const { std::lock_guard<std::mutex> g(pm_); Data d; d.mode = pmode_; d.lat = plat_; d.lon = plon_; d.age = now() - pt_; d.x = px_; return d; }
+
 private:
 	std::string host_;
 	int port_ = 0;
@@ -178,6 +209,7 @@ private:
 	mutable std::mutex pm_;
 	double plat_ = 0, plon_ = 0, pt_ = -1e9;
 	int pmode_ = 0;
+	GpsStatus::Extras px_;
 
 	static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 	void publish(const GpsStatus &g)
@@ -186,7 +218,7 @@ private:
 		status_ = c[0] == 'g' ? 2 : c[0] == 'y' ? 1 : 0;
 		double la, lo;
 		std::lock_guard<std::mutex> l(pm_);
-		if (status_ == 2 && g.position(now(), 5.0, la, lo)) { plat_ = la; plon_ = lo; pt_ = now(); pmode_ = g.mode(); }
+		if (status_ == 2 && g.position(now(), 5.0, la, lo)) { plat_ = la; plon_ = lo; pt_ = now(); pmode_ = g.mode(); px_ = g.extras(); }
 		else if (status_ != 2) pmode_ = 0;
 	}
 

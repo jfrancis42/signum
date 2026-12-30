@@ -89,6 +89,8 @@ public:
 	bool rig_standby() { return !st().link_up() && !st().setting_up() && !sh_.tune.keyed(); }
 	void rig_freq(double hz) { panel_.rig_hz = hz; }
 	double rig_hz() const override { return panel_.rig_hz; }   // the panel's current frequency (0 if unknown)
+	void gps_units(const std::string &u) { panel_.gps_units = u; }   // --gps-units
+	void gps_data(const std::string &fix_json) { panel_.gps_fix = fix_json; }   // the GPS readouts' fix ("" = none)
 	void gps_color(const std::string &c) { panel_.gps = c; }   // the GPS status lamp (--gps), from gpsd
 	// Log lines (the modem's, the hosts'): to stdout (the program) and the front ends.
 	std::function<void(const std::string &)> log_out;

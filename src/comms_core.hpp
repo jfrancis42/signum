@@ -188,7 +188,10 @@ public:
 		} else if (key == "fixed") {
 			if (value.empty() || value == "none") pos_.clear_fixed();
 			else if (!pos_.set_fixed(value)) return "position: LAT,LON in decimal degrees (south and west negative) or a Maidenhead locator";
-		} else if (key == "gps") {
+		} else if (key == "units") {
+		// the GPS readouts' units (docs/md/position.md): imperial (mph, ft) or metric (km/h, m)
+		if (!pos_.set_units(value)) return "units: imperial (mph, ft) or metric (km/h, m)";
+	} else if (key == "gps") {
 			std::string v = value.empty() ? "off" : value;
 			if (v == "on") v = "127.0.0.1:2947";
 			if (pos_.gps_locked() && v != "off")

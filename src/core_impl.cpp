@@ -601,6 +601,10 @@ std::string CoreImpl::position_set(const std::string &key, const std::string &va
 	} else if (key == "fixed") {
 		if (value.empty() || value == "none") pos_.clear_fixed();
 		else if (!pos_.set_fixed(value)) return "position: LAT,LON in decimal degrees (south and west negative) or a Maidenhead locator";
+	} else if (key == "units") {
+		// the GPS readouts' units (docs/md/position.md): imperial (mph, ft) or metric (km/h, m)
+		if (!pos_.set_units(value)) return "units: imperial (mph, ft) or metric (km/h, m)";
+		panel_.gps_units = value;
 	} else if (key == "gps") {
 		// gpsd at run time: "off", or HOST:PORT (HOST a name, an IPv4 address or [IPv6]); applied by the main loop
 		std::string v = value.empty() ? "off" : value;

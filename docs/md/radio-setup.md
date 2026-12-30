@@ -359,6 +359,19 @@ longer too, and read an answer from the part already heard.
   its first 12 of 21 steps, which gains the rest. At about 0.2 s together, links set up but may
   switch to long packets slowly; a few repeated packets are normal.
 
+- **A slow radio or sound card (the hardware part):** Signum measures its software part, but its hardware part
+  only from answers to its calls by stations that are not Signum; between two Signums each keeps the 20 ms guess.
+  While it transmits it is deaf from its key-down plus half that guess (the radio's receive path: what it heard
+  just before keying still arrives). With a longer receive path, as caller, the end of the other Signum's call answer
+  fell after that point and was thrown away (loopback, 25 ms more receive delay at both stations, prime 40 ms: every
+  answer read 0.66, no link). When the far station's tones are still coming in where it goes deaf, Signum now stays
+  listening up to its prime less 5 ms after the key-down for the rest of the run
+  (`the far station's tones were still coming in where we went deaf ... (fix 308)`); the answer is then read one
+  cycle later. A truly deaf radio gives no tones there, so this never triggers on what the radio itself cut. It
+  changes only what Signum reads, never when it sends. `SIGNUM_RX_MUTE_ADAPT_OLD=1` turns it off. Measured on the
+  loopback (prime 40 ms): links set up with up to 35 ms more receive delay at each station; a two-way chat (break-ins
+  both ways) works up to 25 ms, not at 30 ms, where each station's break-in reaches the other after its look.
+
 If calls to another Signum are never answered, or a P3 set-up repeats until it times out, and the
 log shows `goes out ... late` lines or `read after the decision` lines, the audio path is too long:
 use the sound card directly (`plughw:...`, not `default` or `pipewire`), keep `--prime-ms` at its

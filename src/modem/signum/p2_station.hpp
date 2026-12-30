@@ -262,7 +262,11 @@ struct P2Config {
 	// this much, so an answer still arriving before the radio keys is heard. 0: blanked as we
 	// transmit (the old way, and the default path).
 	int rx_mute_delay = 0;
-	int p3_level = 5;                              // 1: as callee ask for level 1 (answer P), as caller send level 1
+	// Fix 308: how far rx_mute_delay may grow (samples, counted like it from our key-down; 0: it never grows). As
+	// caller in P1, when the far station's tones are still arriving where we go deaf (its answer cut by our own
+	// blanking, not by the radio), rx_mute_delay is raised to this, once (P2Station::mute_edge).
+	int rx_mute_max = 0;
+	int p3_level = 5;                             // 1: as callee ask for level 1 (answer P), as caller send level 1
 	std::string p3_greeting = "\r\nSignum P3 station\r\n";
 	// Break-in as receiver and "over" as sender (owner decision a): PDuplex / PDTimer, every mode (P1 through
 	// P1Config::pduplex, P2/P3 in P2Station::auto_break_in / over_due).
@@ -383,6 +387,7 @@ public:
 	bool setting_up() const { return state_ == ST_CALLING || state_ == ST_GQCALL || state_ == ST_SETUP_M || state_ == ST_SETUP_S || state_ == ST_P3SETUP || (state_ == ST_P1 && p1_->calling()); }
 	bool qrt_pending() const { return state_ == ST_P1 && p1_ ? p1_->qrt_pending() : (want_qrt_ || gqtor_want_qrt_); }   // a D (orderly disconnect) in progress
 	bool link_up() const { return link_up_; }       // from "connected" to "disconnected", changeovers included
+	int rx_mute_delay() const { return cfg_.rx_mute_delay; }   // fix 308: as grown (kept across a rebuild)
 	int watch_fires() const { return watch_fires_; }   // times the link watchdog found the link stalled (link_watch)
 	// Self-timing (the real-time audio loop): the callee reply instants from the measured
 	// round trip. Applied between links only (a change mid-link would move
@@ -1730,6 +1735,7 @@ private:
 	// Power at the two FSK tones against two tones outside the signal, in dB,
 	// over n samples from t0 (Goertzel on the received audio).
 	double p1_tone_snr_db(int64_t t0, int n) const;
+	double p1_tone_ratio_db(int64_t t0, int n) const;   // the same measurement on any window (no minimum length)
 	// The answer search's bits from running sums (Signum, 2026-11-13). bit_soft's correlation of
 	// a 100 Bd bit with the two tones, done directly, cost the search 12 bits x 88 samples per
 	// place: about 80 ms of one audio period on an x86 build machine for the nominal tones and the
@@ -4181,7 +4187,9 @@ private:
 	int64_t my_first_ = 0, my_start_ = 0, next_start_ = 0, grid_ = 0;
 	int level_ = 2, rx_level_ = 2, counter_ = 0, last_rx_counter_ = -1, misses_ = 0, pending_used_ = 0;
 	int64_t p1_late_ref_ = -1, p1_late_dec_ = -1, p3_b1_prev_ = -1; int p1_late_which_ = -1;   // fix 243: our last P1 packet whose answer we decided on
-	int fsk_late_logs_ = 0;                                                    // fix 243: "our answer went out late" lines this link
+	bool mute_was_ = false;                                                    // fix 308: the previous sample was blanked
+	void mute_edge();                                                          // fix 308: at the start of our blanking
+	int fsk_late_logs_ = 0;                                                  // fix 243: "our answer went out late" lines this link
 	int gqtor_p3_idle_run_ = 0;                                                // GQTor link, P3 phase: the peer's text-less packets in a row while our text waits
 	bool peer_signum_ = false;                                                // fix 269: late short bursts whole only to a Signum
 	int psk_late_logs_ = 0;                                                    // fix 257: the same for short PSK bursts

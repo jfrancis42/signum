@@ -184,6 +184,8 @@ int16_t P2Station::tick_inner(int16_t rx_sample)
 {
 	const int64_t i = n_ % kRing;
 	const bool muted = cfg_.rx_mute_delay > 0 ? (n_ > cfg_.rx_mute_delay && ptt_hist_[size_t((n_ - 1 - cfg_.rx_mute_delay) % kRing)]) : ptt_;
+	if (muted && !mute_was_ && cfg_.rx_mute_max > cfg_.rx_mute_delay) mute_edge();   // fix 308
+	mute_was_ = muted;
 	const float x = muted ? 0.0f : float(rx_sample);
 	raw_[size_t(i)] = x;
 	gqtor_silence_tick(muted, x);   // (a noiseless channel: GQTOR_NOISELESS)
@@ -293,6 +295,12 @@ double P2Station::p1_tone_snr_db(int64_t t0, int n) const
 	if (t0 < 0 || n_ - t0 >= kRing - 1) return 0.0;
 	if (t0 + n > n_) n = int(n_ - t0);
 	if (n < int(0.75 * 12 * cfg_.fs / 100)) return 0.0;
+	return p1_tone_ratio_db(t0, n);
+}
+
+double P2Station::p1_tone_ratio_db(int64_t t0, int n) const
+{
+	if (t0 < 0 || n <= 0 || n_ - t0 >= kRing - 1 || t0 + n > n_) return 0.0;
 	auto power = [&](double fq) {
 		const double w = 2 * M_PI * fq / cfg_.fs, c = 2 * std::cos(w);
 		double s1 = 0, s2 = 0;
@@ -302,6 +310,30 @@ double P2Station::p1_tone_snr_db(int64_t t0, int n) const
 	const double sig = power(cfg_.tone_lo + p1_df_) + power(cfg_.tone_hi + p1_df_);
 	const double ref = power(cfg_.tone_hi + p1_df_ + 800.0) + power(cfg_.tone_hi + p1_df_ + 1000.0) + 1e-9;
 	return 10.0 * std::log10(sig / ref + 1e-12);
+}
+
+// Fix 308 (2026-12-29): we go deaf (our blanking starts, rx_mute_delay after our key-down) while the far station's
+// P1 tones are still coming in. As caller that is the end of the callee's answer: with a longer receive path than our
+// estimate (half the hardware round trip, 10 ms with the 20 ms guess), the radio heard it whole before it keyed, and
+// our own blanking threw its last bits away. On the loopback with 25 ms of receive delay at each station (prime 40 ms)
+// every answer read 0.66, "not taken", and no link was set up. The tones are checked over the last 10 ms before the
+// blanking (the find_p1_code signal rule, +6 dB); if they are there, the blanking starts rx_mute_max after the key-down
+// from now on (the prime less 5 ms: our own audio is never heard before that). The callee repeats its answer, so the
+// next one is read whole (fix 243's late look). Only what we read moves, never when we send: an SCS sees no change.
+// What a radio gives while it is truly deaf (silence, or its T/R click) has no P1 tones, so it never triggers this.
+// SIGNUM_RX_MUTE_ADAPT_OLD=1 (the host leaves rx_mute_max 0): never.
+void P2Station::mute_edge()
+{
+	if (!cfg_.realtime || ptt_hist_.empty() || (state_ != ST_CALLING && state_ != ST_SETUP_M)) return;
+	const int w = int(samples(0.010));
+	if (n_ < w) return;
+	const double db = p1_tone_ratio_db(n_ - w, w);
+	if (db < 6.0) return;
+	char b[240];
+	std::snprintf(b, sizeof b, "the far station's tones were still coming in where we went deaf (%.1f dB over the last 10 ms): "
+	              "deaf from %.1f ms after our key-down from now on, not %.1f ms (fix 308)", db, 1000.0 * cfg_.rx_mute_max / cfg_.fs, 1000.0 * cfg_.rx_mute_delay / cfg_.fs);
+	log(b);
+	cfg_.rx_mute_delay = cfg_.rx_mute_max;
 }
 
 bool P2Station::p1_tone_sums(int64_t a, int64_t b) const

@@ -5,6 +5,8 @@ later are on the [releases page](https://github.com/jfrancis42/signum/releases).
 
 ## Unreleased
 
+- P3 between two Signums: a break-in is answered T (the new sender starts at level 5) below 8° phase error, not the SCS's 1.94° (fix 305, `P3_BK_ERR_T_SIGNUM`; 0 restores 1.94). On the air (2026-12-29, 10 miles on 40 m) mother's break-ins read 2.9-6.5° at minime, so every turnover of a two-way chat restarted at level 3. Simulated two-way chat, 288 links over five channel types at 8-20 dB: +10.6 % and +1.8 % characters a second (geometric means of two sweeps; clean 16 dB 74 s to 37 s). An SCS is answered as before.
+
 - The P3 looks' least-squares fits (26 pulses) are split across cores, as fits of 40 pulses and more already were (fix 304, `P2_LS_MIN_SPLIT` default 20). The fit was 60 % of a look's work; on the loopback a look fell from 11-12 to 7-8 ms and our bursts' waits for it from 12 to 7-8 ms. `P2_LS_MIN_SPLIT=40`: as before.
 
 - Deaf while keyed from where the key-down shows in what we hear (fix 303): our key-down plus half the hardware round trip (10 ms with the 20 ms guess). It was deaf from the key-down itself and threw away the last milliseconds heard before it: as caller, the end of the callee's P1 answer when the audio paths are long, so no link was set up. On the loopback, with both stations' receive delay raised, links now set up with 20 ms more (default 40 ms prime; before 15) and 30 ms more at a 20 ms prime (before 25). On the air today, minime's answer to the call was lost twice before the link came up. `SIGNUM_RX_MUTE_OLD=1`: as before.

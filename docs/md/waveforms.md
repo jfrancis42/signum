@@ -261,6 +261,12 @@ needed before the next request (4, 8, 16 good packets). It asks for long packets
 time ([adaptive CPU features](performance.md#adaptive-cpu-features-cpuadapt)). Memory ARQ combines up to 2
 stored short copies by default (`P3_MQ_MAX`). Text: ASCII, Huffman or PMC, whichever is shortest.
 
+When the link changes direction, the station that was sending answers the other's break-in with a letter
+that sets the new sender's first level: T (level 5) if the break-in's phase error is below 1.94°, S (level 3)
+below 19.3°, otherwise P (level 1). These are the thresholds that match an SCS's answers on the emulator. Between two
+Signums the T threshold is 8° (fix 305, `P3_BK_ERR_T_SIGNUM`): with chat both ways the link turns over
+every few seconds, and an S answer kept each turn at level 3.
+
 ### Rates and S/N
 
 | SL | Gross (carriers × 100 Bd × bits) | Net, short / long (calculated) | Characters a minute uncompressed, short / long (calculated) | S/N per level |

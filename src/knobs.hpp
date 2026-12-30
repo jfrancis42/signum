@@ -402,6 +402,7 @@ inline constexpr Knob kKnobs[] = {
 	{"P2_DEBUG", Type::Flag, Cat::Debug, "off", "Debug: P2/P3 station debug log lines"},
 	{"P3_SHORT_LOOK_OLD", Type::Flag, Cat::Test, "fix 300 on", "Old (fix 300 off): after a short P3 packet the sender reads the receiver's answer at its place + 300 ms, not just before its next burst"},
 	{"P3_LOOK_MEMO_OLD", Type::Flag, Cat::Test, "fix 302 on", "Old (fix 302 off): a P3 look demodulates its window again for every reading, not once per set of carriers"},
+	{"P3_BK_ERR_T_SIGNUM", Type::Double, Cat::Tune, "8 (fix 305)", "P3: to a Signum peer, a break-in is answered T below this phase error (degrees); 0: 1.94, as to any station (the reference unit's)"},
 	{"SIGNUM_PRIME_AUTO_OLD", Type::Flag, Cat::Test, "fix 301 on", "Old (fix 301 off): the playback prime stays 40 ms when --prime-ms is not given"},
 	{"SIGNUM_RX_MUTE_OLD", Type::Flag, Cat::Test, "fix 303 on", "Old (fix 303 off): deaf from our key-down itself, not from where it shows in what we hear (key-down + half the hardware round trip)"},
 	{"P2_FP_DEBUG", Type::Flag, Cat::Debug, "no output", "Debug: every P2 decode candidate (header fit, metric) to stderr"},

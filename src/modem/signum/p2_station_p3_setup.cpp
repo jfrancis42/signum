@@ -405,10 +405,20 @@ void P2Station::p3_bk_decode(int64_t start, int kind)
 		int letter = bk_ans_cap_;
 		if (p.ok) {
 			const double q = bk_error(start, p.has_bkc ? p.bkc : nullptr);
-			const int by_q = q < kBkErrT ? p2arq::CS_T : q < kBkErrS ? p2arq::CS_S : p2arq::CS_P;
+			// Fix 305: between two Signums T is answered below kBkErrTSignum (8 degrees), not the reference unit's
+			// 1.94. On the air (2026-12-29, 10 miles on 40 m) minime read mother's break-ins at 2.9-6.5 degrees and
+			// answered S, and with chat both ways the link turned over every 4-5 s, so each turn ran at SL3 before it
+			// could climb back. Simulated chat both ways (288 links: clean, residential, NVIS, urban, polar flutter,
+			// 8-20 dB): characters a second +10.6% and +1.8% (geometric means of two sweeps), clean 16 dB 74 -> 37 s;
+			// a T that fails costs one packet and the speed-down. A reference unit is answered as before (its letters
+			// were matched on the emulator). P3_BK_ERR_T_SIGNUM=x: x degrees instead; 0: as to any station.
+			static const double t_sig = SIGNUM_KNOB("P3_BK_ERR_T_SIGNUM") ? std::atof(SIGNUM_KNOB("P3_BK_ERR_T_SIGNUM")) : kBkErrTSignum;
+			const double err_t = peer_signum_ && t_sig > 0 ? std::max(kBkErrT, t_sig) : kBkErrT;
+			const int by_q = q < err_t ? p2arq::CS_T : q < kBkErrS ? p2arq::CS_S : p2arq::CS_P;
 			if (letter_level(by_q) < letter_level(letter)) letter = by_q;   // never above our configured level
-			char m[96];
-			std::snprintf(m, sizeof m, "P3: break-in phase error %.1f deg, answering %c", q, p2arq::kCsName[letter]);
+			char m[128];
+			std::snprintf(m, sizeof m, "P3: break-in phase error %.1f deg, answering %c%s", q, p2arq::kCsName[letter],
+			              err_t > kBkErrT && q >= kBkErrT && by_q == p2arq::CS_T ? " (a Signum: T below 8 deg, fix 305)" : "");
 			log(m);
 		}
 		if (bk_ans_at_ > n_) send_cs(letter, bk_ans_at_);

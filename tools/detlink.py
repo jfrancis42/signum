@@ -9,7 +9,7 @@
 # seed and the same binary then give the same link, byte for byte, as fast as the CPU allows.
 #
 #   detlink.py SIGNUM_DIR TAG [--preset P] [--snr S] [--sim-args "..."] [--chars N] [--secs T] [--textfile F]
-#              [--cmds "C1;C2"] [--cmds-b "C1"] [--idle S] [--det-decode-ms MS (default 250)] [--logs DIR] [-- station opts]
+#              [--chars-b N] [--cmds "C1;C2"] [--cmds-b "C1"] [--idle S] [--det-decode-ms MS (default 250)] [--logs DIR] [-- station opts]
 #
 # Result: {'tag', 'connect_s', 'delivered', 'chars' (how much of the text B had printed when the wait ended), 'frac', 'secs', 'cpm', 'tail_Bps',
 #          'first_s' (when B printed the text's first 8 characters, from the typing), 'max_level', 'gqtor', 'det': True,
@@ -172,6 +172,17 @@ def main():
             wait(lambda: False, 1)
             t1 = now()
             sa.type(text)
+            # --chars-b N: B types N characters too (a chat both ways: the link turns over by break-ins); B's are
+            # counted in 'chars_b' (how much of them A had printed when the wait ended)
+            nb = int(opt("--chars-b", "0"))
+            text_b = ""
+            if nb > 0:
+                k = 0
+                while len(text_b) < nb:
+                    text_b += "b%05d reply text from the other station " % k + ("\r" if k % 3 == 2 else "")
+                    k += 1
+                text_b = text_b[:nb - 1] + "\r"
+                sb.type(text_b)
             want = text.encode().replace(b"\r", b"\r\n")
             prog = []
             head = text[:8].encode()
@@ -197,6 +208,16 @@ def main():
                 else:
                     hi = m - 1
             res.update(delivered=got, chars=lo, frac=round(lo / len(text), 3), secs=round(dt, 1), cpm=round(lo / dt * 60) if dt > 0 else 0)
+            if text_b:
+                rxa = sa.buf.replace(b"\r\n", b"\r")
+                lo, hi = 0, len(text_b)
+                while lo < hi:
+                    m = (lo + hi + 1) // 2
+                    if text_b[:m].encode() in rxa:
+                        lo = m
+                    else:
+                        hi = m - 1
+                res.update(chars_b=lo)
             idle = float(opt("--idle", "0"))
             if idle > 0 and got:
                 wait(lambda: False, idle)

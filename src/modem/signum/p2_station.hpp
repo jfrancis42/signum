@@ -3122,7 +3122,8 @@ private:
 	// pulses late: under fading it answered S and P where the reference unit answers T. Without cc
 	// the timing is found as before and only steps whose pulses are both above a quarter of their
 	// carrier's median count.
-	static constexpr double kBkImbDeg = 0.185, kBkErrT = 1.94, kBkErrS = 19.3;
+	// Fix 305: to a Signum peer a break-in is answered T below kBkErrTSignum (P3_BK_ERR_T_SIGNUM overrides; 0: kBkErrT).
+	static constexpr double kBkImbDeg = 0.185, kBkErrT = 1.94, kBkErrS = 19.3, kBkErrTSignum = 8.0;
 	double bk_error(int64_t start, const double *cc = nullptr) const;
 	void p3_bk_decode(int64_t start, int kind);
 	// Our break-in burst: the callee's B1 carries the first characters of its

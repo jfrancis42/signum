@@ -660,6 +660,33 @@ void P2Station::on_reply(int64_t ref, int arg)
 		if (cs == p2arq::CS_Q) { expect_ack_ = 1; last_rx_cs_ = p2arq::CS_P; }   // Q acknowledges (the check below)
 	}
 	if (cs == p2arq::CS_T) p3_guess_rep_ = -1;     // fix 276: the receiver is above level 1: the T rule takes over
+	// Fix 306: a T to our long SL1 packets sent on a soft R (the answer to our A2 or break-in). A receiver that
+	// asked for long SL1 has no lower level and sends no T (as fix 276: it repeats its last letter); a T comes from
+	// a receiver above SL1 whose letter (S or T) we read as R, which since stepped down to short SL1 and cannot
+	// read our long packets, and every later T was a repeat request to us at SL1: the link stayed up with nothing
+	// delivered (simulator, polar flutter 16 dB, seed 9204, two-way chat: B answered our A2 with S, read here twice
+	// as a soft R; our long SL1 packets met T for 85 s, B's short SL1 looks failing, until B's timeout). Now the T
+	// takes us to short SL1 packets, with the same information. A hard R, or one acknowledged twice, is not touched.
+	// P3_SOFT_R_OLD=1: as before (long kept).
+	if (p3_ && cs == p2arq::CS_T && p3_long_ && lv == 1 && p3_soft_r_ >= 0 && !p3_soft_r_old()) {
+		// The receiver's letter we took as the acknowledgement of our first long packet was its own (a fall-back
+		// P or Q of the episode our misread letter started): it decoded none of our long packets. That packet's
+		// text goes again, first, with its counter (the chat lost its first words to the "acknowledgement").
+		const bool resend = p3_soft_r_ == 1;
+		if (resend) {
+			txq_ = p3_soft_r_txq_ + txq_; txq_tok_ = p3_soft_r_tok_;
+			counter_ = (counter_ + 3) & 3;
+			pending_status_ = uint8_t((pending_status_ & ~3) | counter_);
+		}
+		p3_soft_r_ = -1; p3_soft_r_txq_.clear();
+		p3_long_ = false;
+		p3_up_fails_ = -1; p3_clean_run_ = 0; p3_t_run_ = 1;
+		expect_ack_ = 0; last_rx_cs_ = p2arq::CS_T;  // the next acknowledgement is P
+		far_set(FAR_REPEAT | FAR_SLOWER);
+		log(std::string("P3: T to our long SL1 packets sent on a soft R: the R was misread, now short SL1 packets") + (resend ? ", the packet its letter seemed to acknowledge again" : "") + " (fix 306)");
+		rebuild_same();
+		return;
+	}
 	if (cs == p2arq::CS_T) {
 		// The receiver sends T after 5 failures and lowers its own level once;
 		// further T's are repeat requests, and it lowers again after 5 more
@@ -748,6 +775,8 @@ void P2Station::on_reply(int64_t ref, int arg)
 	}
 	p3_t_run_ = 0;
 	p3_up_fails_ = -1;
+	if (p3_soft_r_ == 0) { p3_soft_r_txq_ = txq_.substr(0, std::min(txq_.size(), size_t(std::max(0, pending_used_)))); p3_soft_r_tok_ = txq_tok_; }   // fix 306
+	if (p3_soft_r_ >= 0 && ++p3_soft_r_ >= 2) { p3_soft_r_ = -1; p3_soft_r_txq_.clear(); }   // fix 306: long packets acknowledged twice: the R stands
 	tx_rep_run_ = 0;                                 // fix 293: acknowledged
 	p3_guess_rep_ = -1;                              // fix 276: the guessed level acknowledged
 	p3_clean_run_++;                                 // fix 217

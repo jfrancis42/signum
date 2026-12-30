@@ -831,7 +831,7 @@ void P2Station::disconnect_quiet()
 	tx_df_ = 0; tx_est_ = 0; tx_est_n_ = 0; tx_est_out_ = 0; tx_step_at_ = -(int64_t(1) << 40);   // the next link (or unproto) measures afresh
 	txq_reset(); want_qrt_ = false; pending_qrt_ = false; pending_used_ = 0; qrt_hold_ = 0; qrt_takes_ = 0; qrt_tx_since_take_ = false;
 	bk_rep_watch_ = false; bk_rep_dedup_ = false; bk_last_info_.clear();   // fix 270
-	last_rx_counter_ = -1; must_break_in_ = false; bk_req_ = cho_req_ = false; gqtor_p3_idle_run_ = 0; bk_hold_until_ = 0; p3_long_ = false; rx_long_ = false; p2_quick_s_ = false; rx_last_fail_ = -(int64_t(1) << 40); rx_full_ = false; p3_last_full_ = false; p3_full_ok_ = true; last_pkt_full_ = false; p3_clean_run_ = 0; marq_clear(); led_marq_ = 0; p2_late_ = {}; late_slot_ = -1; p2_decided_ = -1; bk_late_ = {}; trk_clear(); cst_clear(); p3_backoff_ = 1;
+	last_rx_counter_ = -1; must_break_in_ = false; bk_req_ = cho_req_ = false; gqtor_p3_idle_run_ = 0; bk_hold_until_ = 0; p3_long_ = false; p3_soft_r_ = -1; rx_long_ = false; p2_quick_s_ = false; rx_last_fail_ = -(int64_t(1) << 40); rx_full_ = false; p3_last_full_ = false; p3_full_ok_ = true; last_pkt_full_ = false; p3_clean_run_ = 0; marq_clear(); led_marq_ = 0; p2_late_ = {}; late_slot_ = -1; p2_decided_ = -1; bk_late_ = {}; trk_clear(); cst_clear(); p3_backoff_ = 1;
 	last_rx_cs_ = -1; last_tx_cs_ = -1; p3_a2_rx_t_ = false;
 	if (!SIGNUM_KNOB("P3_RX_EPISODE_OLD")) rx_episode_clear();   // fix 293: no speed-change episode survives the link
 	tx_rep_run_ = 0;

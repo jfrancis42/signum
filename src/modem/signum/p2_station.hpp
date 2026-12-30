@@ -3057,6 +3057,14 @@ private:
 	int p3_ans_rep_ = 0;                                          // fix 265: the break-in answer's letter repeated, in a row
 	int p3_bk_tries_ = 0, p3_bk_guess_ = -1;                      // fix 265: our break-in sent again (its answer unread), and what those looks read
 	int p3_guess_rep_ = -1;                                       // fix 276: our level guessed by fix 265 (>= 0: repeat P's since, -1: not guessed)
+	// Fix 306: our long SL1 packets follow an R that was a soft reading only (the answer to our A2 or break-in):
+	// >= 0 acknowledgements since (dropped after 2), -1: not so. A T there is no letter a receiver that asked for
+	// long SL1 sends: the R was a misreading of its S or T (on_reply).
+	int p3_soft_r_ = -1;
+	std::string p3_soft_r_txq_;                      // fix 306: what the first acknowledgement of those long packets took off txq_
+	text::TxTokenizer p3_soft_r_tok_;                // (and txq_tok_ before it)
+	static bool p3_soft_r_old() { static const bool v = SIGNUM_KNOB("P3_SOFT_R_OLD") != nullptr; return v; }
+	bool p3_hard_read(int cs) const { return look_hard_cs_ == cs && look_score_ >= 0.8; }
 	// Fix 277: a look after our P3 break-in that found the peer's data packet, not an answer. The peer still sends: it has not
 	// taken our break-in, so that look is no unread answer for fix 265. On the air 2026-11-23 (link 22, 80 m, an RMS) the five
 	// looks fix 265 counted as unread answers read hard 0.38-0.45, soft 0.23-0.28: what a P3 data packet reads as a control
